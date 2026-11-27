@@ -97,10 +97,6 @@ VR\config.txt yet, create it (plain text, one Key=value per line).
                       at a GPU cost. 0.8-0.9 if you are GPU-bound.
   MaxEyeSize=4096     Largest eye side in pixels. Raise only if a high
                       RenderScale hits it (bmvr_log.txt shows the size used).
-  IPDScale=1.0        Stereo depth strength, 0.8-1.2. Leave at 1.0; set your
-                      own IPD on the headset or in SteamVR.
-  HeightOffset=0      Player height in cm (+ = taller; also in the VR panel,
-                      General > View).
 
 VR\config.example.txt lists these settings and more, with explanations;
 it is never read itself.
