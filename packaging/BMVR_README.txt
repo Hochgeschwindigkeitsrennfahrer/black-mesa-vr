@@ -37,7 +37,7 @@ Full guide, screenshots and bug tracker:
    - Virtual Desktop: Streamer -> Options -> OpenXR Runtime = VDXR.
      "SteamVR" in that dropdown shows the world upside-down.
 6. Launch Black Mesa from Steam. bmvr_log.txt next to bms.exe should appear
-   and start with "BMVR d3d9.dll loaded".
+   and start with "Black Mesa VR" and the release name.
 
 Blue Shift: same install, plus -game bshift in the launch options.
 
