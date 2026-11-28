@@ -470,7 +470,7 @@ namespace
             { "God rays steady with head pitch", RowKind::Toggle, "GodRayRadialMask", &bmvr::g_GodRayRadialMask, nullptr, 0, 0, 0, nullptr },
             // User 2026-11-28: the blur's 64 taps read as stacked layers that tilt with head yaw.
             { "God rays smooth layers", RowKind::Toggle, nullptr, &bmvr::g_GodRayJitter, nullptr, 0, 0, 0, nullptr },
-            { "God rays samples (test)", RowKind::Choice, nullptr, nullptr, &bmvr::g_GodRaySamples, 1.f, 0.f, 2.f, "Game|32|16" },
+            { "God rays samples (test)", RowKind::Choice, nullptr, nullptr, &bmvr::g_GodRaySamples, 1.f, 0.f, 3.f, "Game|32|16|128" },
             { "God rays blur size", RowKind::Choice, "GodRayBlurScale", nullptr, &bmvr::g_GodRayBlurScale, 1.f, 0.f, 2.f, "Full|Half|Quarter" },
             { "Particles after water", RowKind::Toggle, "ParticlesLast", &bmvr::g_ParticlesLast, nullptr, 0, 0, 0, nullptr },
             { "Titles glow + scanlines", RowKind::Toggle, nullptr, &bmvr::g_TitleGlow, nullptr, 0, 0, 0, nullptr },
@@ -2910,7 +2910,7 @@ namespace
     void TickGodRaySamples(Game* game, bool inLevel)
     {
         const int row = static_cast<int>(bmvr::g_GodRaySamples + 0.5f);
-        const int want = row == 1 ? 2 : row == 2 ? 1 : -1;   // 2 = 32 taps, 1 = 16
+        const int want = row == 1 ? 2 : row == 2 ? 1 : row == 3 ? 4 : -1;   // 2 = 32 taps, 1 = 16, 4 = 128
         int cur = -1;
         if (!game->GetConVarInt("np_gr_quality_sample_count", cur))
             return;

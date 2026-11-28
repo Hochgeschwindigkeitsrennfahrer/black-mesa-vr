@@ -719,7 +719,7 @@ namespace bmvr
     // draws (eye, light index, screen position, mask constants), then stop.
     extern float g_GodRayLog;
     // Debug A/B (not saved): god ray taps, 0 = the game's (the menus force
-    // np_gr_quality_sample_count 3 = 64), 1 = 32, 2 = 16. Applied only while a
+    // np_gr_quality_sample_count 3 = 64), 1 = 32, 2 = 16, 3 = 128 (cvar 4). Applied only while a
     // level is loaded; the game's value goes back on level shutdown so the
     // archived cvar never reaches config.cfg (vr_settings_panel.cpp).
     extern float g_GodRaySamples;
