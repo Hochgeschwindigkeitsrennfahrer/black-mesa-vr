@@ -487,7 +487,7 @@ namespace bmvr
     extern bool g_CrowbarHitDrawnBar;    // crowbar hit sweep along the drawn v_crowbar bar (not the old HL2VR grip frame)
     extern bool g_NoLowerAtFriendly;     // no lowered clip at friendlies (one or two hands), laser stays on
     extern bool g_ScopeClipIdle;         // crossbow to/from-scope clips show idle (the clip moves the gun to the eye)
-    extern bool g_MuteFidgetSounds;      // weapon fidget clips play no sound (the pose is frozen in VR)
+    extern bool g_MuteFidgetSounds;      // weapon fidget + draw_admire clips play no sound (the pose is frozen in VR)
     // Optional features, default off:
     // Grab zones (grip with the hand there). Every zone has a slot per hand
     // (user 2026-11-23): the left hand does an action, the right hand takes a

@@ -247,7 +247,7 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_NoLowerAtFriendly, nullptr },
             { "bmvr_scope_clip_idle", "VR: the crossbow stays in the hand while the scope opens/closes (no to-scope animation)",
               Kind::Bool, 0.f, 1.f, &g_ScopeClipIdle, nullptr },
-            { "bmvr_mute_fidget_sound", "VR: weapon fidget clips play no sound (the gun does not fidget in VR)",
+            { "bmvr_mute_fidget_sound", "VR: weapon fidget and draw-admire clips play no sound (the gun shows neither in VR)",
               Kind::Bool, 0.f, 1.f, &g_MuteFidgetSounds, nullptr },
             { "bmvr_laser_width", "VR: laser beam half width in game units (0.06 = ~3 mm beam)",
               Kind::Float, 0.01f, 0.5f, nullptr, &g_VrLaserWidth },

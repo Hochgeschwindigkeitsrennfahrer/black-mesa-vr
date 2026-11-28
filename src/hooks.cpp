@@ -6804,6 +6804,11 @@ namespace
     // of the clip (cycle 2) means they never fire; other events in the clip
     // stay. One-time write per studio header, restored with the arm patches.
     // Toggling off restores the header being drawn.
+    // Draw "admire" clips too (user 2026-11-28: the glock racked its slide
+    // audibly on the first draw after a map load): Black Mesa plays
+    // draw_admire instead of the plain draw on some draws, and every gun's
+    // admire clip carries its whole flourish sound at cycle 0. With SkipDrawAnim
+    // the gun shows idle through it, so the sound came without the motion.
     constexpr int kStudioSeqNumEvents = 24;
     constexpr int kStudioSeqEventIndex = 28;
     constexpr int kStudioEventSize = 80;      // cycle, event, type, options[64], szeventindex
@@ -6815,7 +6820,8 @@ namespace
 
     // Headers already handled (gun + the always-idle hands viewmodel take
     // turns here, so one slot would re-walk both every frame).
-    struct FidgetHdrState { unsigned char* hdr; bool muted; };
+    // muted: bit 0 fidget clips, bit 1 admire clips.
+    struct FidgetHdrState { unsigned char* hdr; int muted; };
     FidgetHdrState g_FidgetHdrs[8]{};
     unsigned g_FidgetHdrNext = 0;
 
@@ -6828,19 +6834,21 @@ namespace
 
     void ApplyFidgetSoundMute(unsigned char* hdr)
     {
-        const bool mute = bmvr::g_MuteFidgetSounds;
+        const bool muteFidget = bmvr::g_MuteFidgetSounds;
+        const bool muteAdmire = bmvr::g_MuteFidgetSounds && bmvr::g_SkipDrawAnim;
+        const int want = (muteFidget ? 1 : 0) | (muteAdmire ? 2 : 0);
         if (!hdr)
             return;
         FidgetHdrState* slot = nullptr;
         for (auto& st : g_FidgetHdrs)
             if (st.hdr == hdr)
                 slot = &st;
-        if (slot && slot->muted == mute)
+        if (slot && slot->muted == want)
             return;
         if (!slot)
             slot = &g_FidgetHdrs[g_FidgetHdrNext++ & 7];
         slot->hdr = hdr;
-        slot->muted = mute;
+        slot->muted = want;
         int numSeq = 0, seqIndex = 0;
         BMVR_TRY
         {
@@ -6862,7 +6870,12 @@ namespace
             char low[96]{};
             for (int i = 0; i < 95 && label[i]; ++i)
                 low[i] = static_cast<char>(tolower(static_cast<unsigned char>(label[i])));
-            if (!std::strstr(low, "fidget"))
+            bool mute = false;
+            if (std::strstr(low, "fidget"))
+                mute = muteFidget;
+            else if (std::strstr(low, "admire"))
+                mute = muteAdmire;
+            else
                 continue;
             unsigned char* desc = hdr + seqIndex + s * kStudioSeqDescSize;
             int numEv = 0, evIndex = 0;
@@ -6927,7 +6940,8 @@ namespace
             char name[65]{};
             BMVR_TRY { std::memcpy(name, hdr + 12, 64); }
             __except (EXCEPTION_EXECUTE_HANDLER) {}
-            Game::logMsg("Fidget sounds %s on %s: %d event(s)", mute ? "muted" : "restored", name, changed);
+            Game::logMsg("Fidget/admire sounds (fidget %s, admire %s) on %s: %d event(s) changed",
+                muteFidget ? "muted" : "on", muteAdmire ? "muted" : "on", name, changed);
         }
     }
 
@@ -7393,6 +7407,96 @@ namespace
         return r;
     }
 
+    // The header patches above run on the gun's first draw, but cycle-0
+    // events fire as the clip starts, before that draw: the first draw after
+    // a map load (often draw_admire) still played its sound. Headers are new
+    // per map (the map change restores the patches). So the precached
+    // viewmodels are patched from CreateMove as soon as they exist, before
+    // any of them is drawn; unresolved names are retried once a second
+    // (weapons picked up later). IVModelInfoClient::GetStudiomodel is slot
+    // 28 (CModelInfoClient, build 26768221); its prologue is checked first:
+    // "if (model->type == mod_studio) return mdlcache->GetStudioHdr(...)".
+    std::atomic<unsigned> g_VmPrepatchGen{ 1 };
+    constexpr int kModelInfoGetStudiomodelSlot = 28;
+    const unsigned char kGetStudiomodelPrologue[] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x83, 0x78, 0x14, 0x03 };
+    const char* const kPrepatchViewmodels[] = {
+        "models/weapons/v_357.mdl", "models/weapons/v_crossbow.mdl", "models/weapons/v_gauss.mdl",
+        "models/weapons/v_glock.mdl", "models/weapons/v_grenade.mdl", "models/weapons/v_hgun.mdl",
+        "models/weapons/v_mp5.mdl", "models/weapons/v_rpg.mdl", "models/weapons/v_shotgun.mdl",
+        "models/weapons/v_squeak.mdl", "models/weapons/v_tripmine.mdl",
+    };
+    constexpr int kPrepatchViewmodelCount = static_cast<int>(sizeof(kPrepatchViewmodels) / sizeof(kPrepatchViewmodels[0]));
+
+    void PrepatchViewmodelHeaders()
+    {
+        static unsigned s_gen = 0;
+        static unsigned s_done = 0;          // bit per kPrepatchViewmodels entry
+        static ULONGLONG s_nextMs = 0;
+        static int s_slotState = 0;          // 0 unchecked, 1 ok, -1 prologue mismatch
+        const unsigned gen = g_VmPrepatchGen.load(std::memory_order_acquire);
+        if (gen != s_gen)
+        {
+            s_gen = gen;
+            s_done = 0;
+            s_nextMs = 0;
+        }
+        constexpr unsigned kAll = (1u << kPrepatchViewmodelCount) - 1u;
+        const ULONGLONG now = GetTickCount64();
+        if (s_done == kAll || now < s_nextMs || s_slotState < 0 || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
+            return;
+        s_nextMs = now + 1000;
+        IModelInfo* mi = Hooks::m_Game->m_ModelInfo;
+        using GetStudiomodelFn = void*(__thiscall*)(void*, void*);
+        GetStudiomodelFn getStudio = nullptr;
+        BMVR_TRY
+        {
+            void** vt = *reinterpret_cast<void***>(mi);
+            getStudio = reinterpret_cast<GetStudiomodelFn>(vt[kModelInfoGetStudiomodelSlot]);
+            if (s_slotState == 0)
+                s_slotState = std::memcmp(reinterpret_cast<const void*>(getStudio), kGetStudiomodelPrologue,
+                    sizeof(kGetStudiomodelPrologue)) == 0 ? 1 : -1;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            s_slotState = -1;
+        }
+        if (s_slotState < 0)
+        {
+            Game::logMsg("WARNING: IVModelInfoClient::GetStudiomodel (slot %d) not recognised after a game update: "
+                "gun admire/fidget/reload sounds are muted only from each gun's first draw. Please report this.",
+                kModelInfoGetStudiomodelSlot);
+            return;
+        }
+        int patched = 0;
+        for (int i = 0; i < kPrepatchViewmodelCount; ++i)
+        {
+            if (s_done & (1u << i))
+                continue;
+            unsigned char* hdr = nullptr;
+            BMVR_TRY
+            {
+                const int idx = mi->GetModelIndex(kPrepatchViewmodels[i]);
+                void* model = idx > 0 ? mi->GetModel(idx) : nullptr;
+                if (model)
+                    hdr = AsStudioHdr(getStudio(mi, model));
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                hdr = nullptr;
+            }
+            if (!hdr)
+                continue;
+            s_done |= 1u << i;
+            ApplyFidgetSoundMute(hdr);
+            Apply357BrassMute(hdr);
+            ApplyStockReloadSoundMute(hdr);
+            ++patched;
+        }
+        if (patched)
+            Game::logMsg("Viewmodel headers pre-patched at map start: %d (%d/%d precached)", patched,
+                static_cast<int>(__popcnt(s_done)), kPrepatchViewmodelCount);
+    }
+
     void ApplyViewmodelStudioWork(void* state, const char* modelName, int body, int skin,
         bool hideArms, void* pCustomBoneToWorld)
     {
@@ -7459,10 +7563,13 @@ namespace
         if (g_ArmHdrPatchCount)
             Game::logMsg("HideViewmodelArms restored %d studiohdr patches (%d left alone: header gone or changed)", n, stale);
         g_ArmHdrPatchCount = 0;
-        // The event moves above were undone too: walk those headers again.
+        // The event moves above were undone too: walk those headers again,
+        // and pre-patch the undrawn guns again (the first gun draw of a
+        // session lands here through the GunRightHand toggle).
         std::memset(g_FidgetHdrs, 0, sizeof(g_FidgetHdrs));
         std::memset(g_BrassHdrs, 0, sizeof(g_BrassHdrs));
         std::memset(g_ReloadHdrs, 0, sizeof(g_ReloadHdrs));
+        g_VmPrepatchGen.fetch_add(1, std::memory_order_release);
     }
 
     struct SourceRenderQueueBuildScope
@@ -10891,6 +10998,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     } cmdYawNote{ cmd };
     if (m_VR && m_VR->m_IsVREnabled && cmd->command_number)
         m_VR->SyncTurnToRestoredYaw(cmd->viewangles.y);
+    if (m_VR && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && cmd->command_number)
+        PrepatchViewmodelHeaders();
 
     // Yaw actually written to cmd->viewangles this tick. Movement is expressed
     // relative to viewangles, so the stick-to-usercmd conversion below has to
@@ -12258,6 +12367,7 @@ void Hooks::RestoreViewmodelArmHides()
 void Hooks::ForgetViewmodelStudioHdr()
 {
     g_LastViewmodelStudioHdr = nullptr;
+    g_VmPrepatchGen.fetch_add(1, std::memory_order_release);
 }
 
 void __fastcall Hooks::dEndFrame(void* ecx, void* edx)
