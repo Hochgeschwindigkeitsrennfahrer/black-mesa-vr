@@ -468,6 +468,8 @@ namespace
             { "Xen fog: centre eye from", RowKind::Number, "XenFogWorldFar", nullptr, &bmvr::g_XenFogWorldFar, 100.f, 100.f, 8000.f, "%.0f u" },
             // User 2026-11-27: god rays changed with head pitch (mask depth along the view axis).
             { "God rays steady with head pitch", RowKind::Toggle, "GodRayRadialMask", &bmvr::g_GodRayRadialMask, nullptr, 0, 0, 0, nullptr },
+            // User 2026-11-28: the blur's 64 taps read as stacked layers that tilt with head yaw.
+            { "God rays smooth layers", RowKind::Toggle, nullptr, &bmvr::g_GodRayJitter, nullptr, 0, 0, 0, nullptr },
             { "God rays samples (test)", RowKind::Choice, nullptr, nullptr, &bmvr::g_GodRaySamples, 1.f, 0.f, 2.f, "Game|32|16" },
             { "God rays blur size", RowKind::Choice, "GodRayBlurScale", nullptr, &bmvr::g_GodRayBlurScale, 1.f, 0.f, 2.f, "Full|Half|Quarter" },
             { "Particles after water", RowKind::Toggle, "ParticlesLast", &bmvr::g_ParticlesLast, nullptr, 0, 0, 0, nullptr },

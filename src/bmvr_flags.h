@@ -723,6 +723,12 @@ namespace bmvr
     // level is loaded; the game's value goes back on level shutdown so the
     // archived cvar never reaches config.cfg (vr_settings_panel.cpp).
     extern float g_GodRaySamples;
+    // God rays (Debug row "God rays smooth layers", not saved, cvar
+    // bmvr_godray_jitter, default on): the blur starts each pixel's taps at a
+    // per-pixel offset (src/vr_godrays.h GodRayJitterBlurPs), so its 64 evenly
+    // spaced copies of the mask blend instead of reading as stacked cards
+    // that swing with the head. false = the game's blur.
+    extern bool g_GodRayJitter;
     extern float g_XenFogNoiseSize;
     extern float g_XenFogWorldNear;
     extern float g_XenFogWorldFar;

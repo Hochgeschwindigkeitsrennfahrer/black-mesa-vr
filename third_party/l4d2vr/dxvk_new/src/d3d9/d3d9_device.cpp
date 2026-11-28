@@ -4798,6 +4798,25 @@ namespace dxvk {
     if (ps && (ps->bmvrGrBlur || ps->bmvrGrFinal)) {
       if (ps->bmvrGrBlur)
         bmvr::GodRayNoteBlur(eye, m_state.psConsts->fConsts[10].data);
+      // GodRayJitter: the blur's taps start at a per-pixel offset.
+      if (ps->bmvrGrBlur && bmvr::g_GodRayJitter && !ps->bmvrGrJitterFailed && !ps->bmvrGrJitterCode.empty()) {
+        if (ps->bmvrGrJitterPs == nullptr) {
+          IDirect3DPixelShader9* created = nullptr;
+          if (FAILED(CreatePixelShader(reinterpret_cast<const DWORD*>(ps->bmvrGrJitterCode.data()), &created)) || !created) {
+            ps->bmvrGrJitterFailed = true;
+            bmvr::Log("God rays: jittered blur shader rejected, game's blur kept");
+          } else {
+            ps->bmvrGrJitterPs = static_cast<D3D9PixelShader*>(created);
+            created->Release();
+          }
+        }
+        if (ps->bmvrGrJitterPs != nullptr) {
+          saved.ps = ps;
+          saved.psSwapped = true;
+          SetPixelShader(ps->bmvrGrJitterPs.ptr());
+          any = true;
+        }
+      }
       // GodRayBlurScale: the blur writes our smaller target; anything that
       // samples a blur result (final pass, a second blur pass) reads it,
       // filtered linearly.
@@ -5905,6 +5924,11 @@ namespace dxvk {
       bytecodeLength);
     shader->bmvrXenFog = bmvrUsePatch;
     shader->bmvrGrBlur = bmvr::GodRayIsBlurPs(reinterpret_cast<const uint32_t*>(pFunction));
+    if (shader->bmvrGrBlur && bmvr::GodRayJitterBlurPs(reinterpret_cast<const uint32_t*>(pFunction), shader->bmvrGrJitterCode)) {
+      static std::atomic<int> s_jitterLogs{0};
+      if (s_jitterLogs.fetch_add(1) < 4)
+        bmvr::Log("God rays: blur PS %p jittered copy ready (%u tokens)", (void*)shader, unsigned(shader->bmvrGrJitterCode.size()));
+    }
     shader->bmvrGrFinal = bmvr::GodRayIsFinalPs(reinterpret_cast<const uint32_t*>(pFunction));
     *ppShader = ref(shader);
 
