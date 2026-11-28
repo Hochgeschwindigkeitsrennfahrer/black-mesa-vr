@@ -9945,6 +9945,76 @@ ITexture* __fastcall Hooks::dGetRenderTarget(void* ecx, void* edx)
     return hkGetRenderTarget.fOriginal(ecx);
 }
 
+namespace
+{
+    unsigned char* FindPatternInModule(HMODULE mod, const char* hex, bool unique);
+
+    // client.dll g_pIntroData (IntroData_t*, SDK viewrender.cpp): set while a
+    // script_intro is active (bm_c5a1a ending: planet, Black Mesa fly-by,
+    // pre-tram G-Man). CViewRender::RenderView then draws ViewDrawScene_Intro,
+    // which takes origin + angles (+ fov when set) from the intro data instead
+    // of the view it was given: in VR both eyes got the flat camera, the scene
+    // stuck to the head. Layout as the SDK: bool m_bDrawPrimary @0, Vector
+    // m_vecCameraView @4, QAngle m_vecCameraViewAngles @0x10, float
+    // m_playerViewFOV @0x1C. HL2VR solves the same in its client
+    // (C_BaseVRPlayer::CalcIntroCameraView: camera yaw + head). Found in
+    // C_ScriptIntro::PostDataUpdate (beta
+    // 26768221 RVA 0x2B1087, global RVA 0x6CC660):
+    //   cmp byte [esi+m_bActive],0; je; mov [g],ebx; jmp; mov eax,[g];
+    //   xor ecx,ecx; cmp eax,ebx; cmove eax,ecx; mov [g],eax
+    struct IntroData
+    {
+        bool drawPrimary;
+        Vector camOrigin;
+        QAngle camAngles;
+        float fov;
+    };
+    static_assert(offsetof(IntroData, camOrigin) == 4 && offsetof(IntroData, camAngles) == 0x10
+        && offsetof(IntroData, fov) == 0x1C, "IntroData_t layout");
+
+    IntroData** IntroDataSlot()
+    {
+        static bool s_tried;
+        static IntroData** s_slot;
+        if (s_tried)
+            return s_slot;
+        HMODULE client = ClientModule();
+        if (!client)
+            return nullptr;
+        s_tried = true;
+        auto* p = FindPatternInModule(client,
+            "80BE????000000 74?? 891D???????? EB?? A1???????? 33C9 3BC3 0F44C1 A3????????", true);
+        if (p)
+        {
+            uint32_t a = 0, b = 0, c = 0;
+            memcpy(&a, p + 11, 4);
+            memcpy(&b, p + 18, 4);
+            memcpy(&c, p + 30, 4);
+            if (a == b && b == c)
+                s_slot = reinterpret_cast<IntroData**>(static_cast<uintptr_t>(a));
+        }
+        if (s_slot)
+            Game::logMsg("Intro camera: g_pIntroData at client+0x%X",
+                static_cast<unsigned>(reinterpret_cast<uintptr_t>(s_slot) - reinterpret_cast<uintptr_t>(client)));
+        else
+        {
+            Game::logMsg("Intro camera: g_pIntroData not found (script_intro scenes stay head-locked)");
+            Game::noteMissingOffset("intro camera (script_intro)");
+        }
+        return s_slot;
+    }
+
+    // The active intro data this frame, or null.
+    IntroData* ActiveIntroData()
+    {
+        IntroData** slot = IntroDataSlot();
+        IntroData* d = slot ? *slot : nullptr;
+        if (!d || !d->drawPrimary || !std::isfinite(d->camOrigin.x) || !std::isfinite(d->camAngles.y))
+            return nullptr;
+        return d;
+    }
+}
+
 void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int nClearFlags, int whatToDraw)
 {
     ApplyPerfLogLive();
@@ -9981,8 +10051,46 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         return;
     }
 
+    // Eye views applyL4d2VrHead put on the intro camera: their origin/angles
+    // go into the intro data for their own pass (restored after it).
+    IntroData* intro = nullptr;
+    if (m_VR && m_VR->m_IsVREnabled)
+    {
+        intro = bmvr::g_FollowScriptedCamera ? ActiveIntroData() : nullptr;
+        m_VR->UpdateIntroCamera(intro != nullptr, intro ? intro->camOrigin : Vector(),
+            intro ? intro->camAngles : QAngle());
+    }
+    const CViewSetup* introEyes[4]{};
+    int introEyeCount = 0;
+
     auto callOriginal = [&](CViewSetup& view, int clearFlags, int drawFlags) {
         BMVR_PROF("RenderView eye pass (game)");
+        bool introEye = false;
+        for (int i = 0; i < introEyeCount; ++i)
+            introEye = introEye || introEyes[i] == &view;
+        struct IntroRestore
+        {
+            IntroData* d = nullptr;
+            IntroData v{};
+            ~IntroRestore()
+            {
+                if (d)
+                {
+                    d->camOrigin = v.camOrigin;
+                    d->camAngles = v.camAngles;
+                    d->fov = v.fov;
+                }
+            }
+        } introRestore;
+        if (intro && introEye)
+        {
+            introRestore.v = *intro;
+            introRestore.d = intro;
+            intro->camOrigin = view.origin;
+            intro->camAngles = QAngle(view.angles.x, view.angles.y, view.angles.z);
+            // Intro zooms (SetFOV 10..100) would replace the eye's fov.
+            intro->fov = 0.f;
+        }
         if (m_VR)
             ReplayOccluderView(m_VR->m_StereoEye);
         if (bmvr::g_DebugModelReset)
@@ -10110,9 +10218,20 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
     auto applyL4d2VrHead = [&](CViewSetup& view, bool stereo, bool leftEye) {
         if (!m_VR || !m_VR->m_HmdPoseValid)
             return;
-        // A scripted camera (point_viewcontrol, cutscene) drives the view:
-        // its orientation, with the head turning relative to it.
+        // A script_intro camera (bm_c5a1a ending) or a scripted camera
+        // (point_viewcontrol, cutscene) drives the view: its orientation, with
+        // the head turning relative to it.
         Vector camRight;
+        if (intro && introEyeCount < 4
+            && m_VR->CameraHeadView(intro->camAngles, m_VR->m_IntroCamHmdYaw0, view.angles, camRight))
+        {
+            const float halfIpd = m_VR->RenderHalfIpd();
+            view.origin = intro->camOrigin;
+            if (stereo)
+                view.origin += camRight * (leftEye ? -halfIpd : halfIpd);
+            introEyes[introEyeCount++] = &view;
+            return;
+        }
         if (m_VR->ScriptedCameraActive() && m_VR->ScriptedCameraView(view.angles, camRight))
         {
             const float halfIpd = m_VR->RenderHalfIpd();

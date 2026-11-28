@@ -839,6 +839,15 @@ public:
     bool ScriptedCameraActive() const;
     // Camera x head orientation for the eyes (pitch, yaw, roll), and its right vector.
     bool ScriptedCameraView(Vector& angles, Vector& right) const;
+    // Any camera x head (head yaw measured from hmdYaw0), as ScriptedCameraView.
+    bool CameraHeadView(const QAngle& camAngles, float hmdYaw0, Vector& angles, Vector& right) const;
+    // script_intro (C_ScriptIntro, the bm_c5a1a ending): the client's intro
+    // render replaces the eye origin + angles with its camera's, so the scene
+    // stuck to the head. Hooks::dRenderView writes camera x head per eye into
+    // the intro data instead; the head reference is taken when it starts.
+    bool m_IntroCamActive = false;
+    float m_IntroCamHmdYaw0 = 0.f;
+    void UpdateIntroCamera(bool active, const Vector& camOrigin, const QAngle& camAngles);
     // Save thumbnails: Black Mesa grabs whatever render target is bound at the
     // end of the frame render, which in VR is not a picture of the game (black
     // behind the pause menu; a corner of the eye in gameplay). So every save

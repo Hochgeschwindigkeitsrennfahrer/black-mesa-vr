@@ -6942,6 +6942,31 @@ void VR::UpdateScriptedCamera(const Vector& engineAngles)
 
 bool VR::ScriptedCameraView(Vector& angles, Vector& right) const
 {
+    return CameraHeadView(m_ScriptedCamAngles, m_ScriptedCamHmdYaw0, angles, right);
+}
+
+void VR::UpdateIntroCamera(bool active, const Vector& camOrigin, const QAngle& camAngles)
+{
+    if (active == m_IntroCamActive)
+        return;
+    m_IntroCamActive = active;
+    if (active)
+    {
+        QAngle hmd{};
+        {
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            hmd = m_StereoFramePoseActive ? m_StereoFrameAngles : m_HmdAngAbs;
+        }
+        m_IntroCamHmdYaw0 = hmd.y;
+        Game::logMsg("Intro camera on (script_intro): camera (%.0f %.0f %.0f) angles (%.1f %.1f %.1f), head yaw %.1f",
+            camOrigin.x, camOrigin.y, camOrigin.z, camAngles.x, camAngles.y, camAngles.z, hmd.y);
+    }
+    else
+        Game::logMsg("Intro camera off (script_intro)");
+}
+
+bool VR::CameraHeadView(const QAngle& camAngles, float hmdYaw0, Vector& angles, Vector& right) const
+{
     QAngle hmd{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -6950,8 +6975,8 @@ bool VR::ScriptedCameraView(Vector& angles, Vector& right) const
     // Head orientation relative to where it pointed when the camera took over,
     // expressed in the camera's frame: world = camera * head.
     Vector cf, cr, cu, hf, hr, hu;
-    QAngle::AngleVectors(m_ScriptedCamAngles, &cf, &cr, &cu);
-    QAngle::AngleVectors(QAngle(hmd.x, WrapYaw(hmd.y - m_ScriptedCamHmdYaw0), hmd.z), &hf, &hr, &hu);
+    QAngle::AngleVectors(camAngles, &cf, &cr, &cu);
+    QAngle::AngleVectors(QAngle(hmd.x, WrapYaw(hmd.y - hmdYaw0), hmd.z), &hf, &hr, &hu);
     const Vector cl = cr * -1.f;
     auto toWorld = [&](const Vector& v) { return cf * v.x + cl * v.y + cu * v.z; };
     const Vector f = toWorld(hf);
