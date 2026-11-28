@@ -10051,8 +10051,11 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         return;
     }
 
-    // Eye views applyL4d2VrHead put on the intro camera: their origin/angles
-    // go into the intro data for their own pass (restored after it).
+    // Eye views applyL4d2VrHead prepared: their camera x head origin/angles go
+    // into the intro data for their own pass (restored after it). The view
+    // itself stays the normal eye view: the intro draws it as the second pass
+    // (VIEW_INTRO_CAMERA) and blends both on screen; the ending's moving
+    // backdrop is that pass (on the camera too it went black, 2026-11-28).
     IntroData* intro = nullptr;
     if (m_VR && m_VR->m_IsVREnabled)
     {
@@ -10060,14 +10063,21 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         m_VR->UpdateIntroCamera(intro != nullptr, intro ? intro->camOrigin : Vector(),
             intro ? intro->camAngles : QAngle());
     }
-    const CViewSetup* introEyes[4]{};
+    struct IntroEye
+    {
+        const CViewSetup* view;
+        Vector origin;
+        Vector angles;
+    };
+    IntroEye introEyes[4]{};
     int introEyeCount = 0;
 
     auto callOriginal = [&](CViewSetup& view, int clearFlags, int drawFlags) {
         BMVR_PROF("RenderView eye pass (game)");
-        bool introEye = false;
+        const IntroEye* introEye = nullptr;
         for (int i = 0; i < introEyeCount; ++i)
-            introEye = introEye || introEyes[i] == &view;
+            if (introEyes[i].view == &view)
+                introEye = &introEyes[i];
         struct IntroRestore
         {
             IntroData* d = nullptr;
@@ -10086,8 +10096,8 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         {
             introRestore.v = *intro;
             introRestore.d = intro;
-            intro->camOrigin = view.origin;
-            intro->camAngles = QAngle(view.angles.x, view.angles.y, view.angles.z);
+            intro->camOrigin = introEye->origin;
+            intro->camAngles = QAngle(introEye->angles.x, introEye->angles.y, introEye->angles.z);
             // Intro zooms (SetFOV 10..100) would replace the eye's fov.
             intro->fov = 0.f;
         }
@@ -10218,20 +10228,24 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
     auto applyL4d2VrHead = [&](CViewSetup& view, bool stereo, bool leftEye) {
         if (!m_VR || !m_VR->m_HmdPoseValid)
             return;
-        // A script_intro camera (bm_c5a1a ending) or a scripted camera
-        // (point_viewcontrol, cutscene) drives the view: its orientation, with
-        // the head turning relative to it.
+        // script_intro (bm_c5a1a ending): note this eye's camera x head for
+        // the intro's camera pass; the view itself goes on as usual.
         Vector camRight;
-        if (intro && introEyeCount < 4
-            && m_VR->CameraHeadView(intro->camAngles, m_VR->m_IntroCamHmdYaw0, view.angles, camRight))
+        if (intro && introEyeCount < 4)
         {
-            const float halfIpd = m_VR->RenderHalfIpd();
-            view.origin = intro->camOrigin;
-            if (stereo)
-                view.origin += camRight * (leftEye ? -halfIpd : halfIpd);
-            introEyes[introEyeCount++] = &view;
-            return;
+            IntroEye& e = introEyes[introEyeCount];
+            if (m_VR->CameraHeadView(intro->camAngles, m_VR->m_IntroCamHmdYaw0, e.angles, camRight))
+            {
+                const float halfIpd = m_VR->RenderHalfIpd();
+                e.view = &view;
+                e.origin = intro->camOrigin;
+                if (stereo)
+                    e.origin += camRight * (leftEye ? -halfIpd : halfIpd);
+                ++introEyeCount;
+            }
         }
+        // A scripted camera (point_viewcontrol, cutscene) drives the view:
+        // its orientation, with the head turning relative to it.
         if (m_VR->ScriptedCameraActive() && m_VR->ScriptedCameraView(view.angles, camRight))
         {
             const float halfIpd = m_VR->RenderHalfIpd();
