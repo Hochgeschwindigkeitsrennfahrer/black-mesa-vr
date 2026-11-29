@@ -165,6 +165,7 @@ namespace bmvr
     void NoteClientSizeRefreshThread();
     void InvalidateClientSizeCache();  // device Reset: the window size may have changed
     void InstallEarlyFramebufferHook();
+    void InstallEngineRestartGuard();  // src/bmvr_restart_guard.cpp
     void SetGameplayWorldRts(bool gameplayMap);
 
     extern uint32_t g_RecommendedEyeWidth;

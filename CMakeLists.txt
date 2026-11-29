@@ -58,6 +58,7 @@ set(BMVR_SOURCES
   src/bmvr_glowtrace.cpp
   src/bmvr_cvars.cpp
   src/bmvr_seh.cpp
+  src/bmvr_restart_guard.cpp
   src/sdk/checksum_crc.cpp
   third_party/l4d2vr/L4D2VR/vr_hands/vr_hand_asset_loader.cpp
   third_party/minhook/src/buffer.c

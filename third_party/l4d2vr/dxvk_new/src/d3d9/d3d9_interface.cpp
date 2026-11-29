@@ -403,6 +403,8 @@ namespace dxvk {
       pPresentationParameters->Windowed = TRUE;
     }
     if (!noHmd)
+      bmvr::InstallEngineRestartGuard();
+    if (!noHmd)
     {
       const OpenXrHelperLaunchConfig helperConfig = L4D2VR_ReadOpenXrHelperLaunchConfig();
       if (helperConfig.enabled)

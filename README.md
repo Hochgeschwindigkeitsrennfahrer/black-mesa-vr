@@ -192,9 +192,10 @@ text, one `Key=value` per line).
 - **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws every eye separately,
   and its render thread is the limit there.
 - **Your hands disappear below the water surface** when you reach into water.
-- **Switching to an addon from the game's new menu (Blue Shift, Military, ...) does not work in VR:** the game
-  restarts its engine in place, the menu then runs at a few fps and starting a game crashes. Start the addon directly
-  instead, e.g. with the Steam launch option `-game bshift`.
+- **Switching to an addon from the game's new menu (Blue Shift, Military, ...) restarts the game:** the game would
+  restart its engine in place, which the mod cannot follow, so the mod closes the game and starts it again with the
+  addon. This takes as long as a normal start. Starting the addon directly (Steam launch option `-game bshift`)
+  still works too.
 - **Subtitle height and size do not apply while other titles are on screen** (e.g. the intro credits on the tram).
 - **Roomscale is a beta:** please report spots where it misbehaves; turning it off brings back the old behaviour.
 - The first launch after an update recompiles shaders: expect some hitches in the first minutes.
