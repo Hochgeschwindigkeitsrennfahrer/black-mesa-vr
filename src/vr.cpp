@@ -3930,7 +3930,7 @@ void VR::OnLevelInit(const char* newmap)
     m_EligiblePresents = 0;
     m_SafeLookActive = false;
     m_LookApplyEnabled = false;
-    m_HmdOriginLatched = false;
+    ReleaseHmdOriginKeepCrouch();
     m_PassThroughMainViews = 0;
     m_AutoMatQueueModeLastRequested = -999;
     ResetMcPipeline();
@@ -9547,6 +9547,21 @@ void VR::RoomscaleTurnPivot(float yawBefore, float yawAfter)
     m_HmdPosAbsZero.y = m_HmdPosAbs.y - v.y;
 }
 
+void VR::ReleaseHmdOriginKeepCrouch()
+{
+    // Automatic re-latches (level change, pause menu closed) while physically
+    // crouched would take the crouched head as the new standing height (=
+    // stood up): remember the old one for the re-latch. A pending carry from
+    // an earlier release (loading -> pause close) stays.
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (m_HmdOriginLatched)
+    {
+        m_CrouchView.carryZero = m_CrouchView.active;
+        m_CrouchView.carryZeroZ = m_HmdPosAbsZero.z;
+    }
+    m_HmdOriginLatched = false;
+}
+
 void VR::UpdatePhysicalCrouch(uint32_t& buttons)
 {
     CrouchViewState& c = m_CrouchView;
@@ -9564,6 +9579,8 @@ void VR::UpdatePhysicalCrouch(uint32_t& buttons)
             const float enter = bmvr::g_PhysicalCrouchDropCm;
             want = c.active ? dropCm > enter - 6.f : dropCm >= enter;
         }
+        else if (!m_HmdOriginLatched && c.carryZero)
+            want = c.active;   // re-latch pending with the standing height kept
     }
     if (want != c.active)
         Game::logMsg("Physical crouch %s (head %.0f cm below the recenter height, threshold %.0f)",
@@ -23442,6 +23459,19 @@ void VR::UpdateTracking()
         if (!m_HmdOriginLatched && (openXrLatch || openVrLatch))
         {
             m_HmdPosAbsZero = m_HmdPosAbs;
+            CrouchViewState& cv = m_CrouchView;
+            if (cv.carryZero && bmvr::g_PhysicalCrouch && m_VRScale > 0.f)
+            {
+                // Still below the stand-up height (threshold - 6 cm): keep the
+                // old standing height so the crouch carries over.
+                const float dropCm = (cv.carryZeroZ - m_HmdPosAbs.z) / m_VRScale * 100.f;
+                const bool keep = dropCm > bmvr::g_PhysicalCrouchDropCm - 6.f;
+                if (keep)
+                    m_HmdPosAbsZero.z = cv.carryZeroZ;
+                Game::logMsg("Physical crouch: re-latch while crouched, head %.0f cm below the old recenter height -> %s",
+                    dropCm, keep ? "kept standing height" : "stood up, new height");
+            }
+            cv.carryZero = false;
             m_HmdAngAbsZero = m_HmdAngAbs;
             m_HmdOriginLatched = true;
             m_PrevAppliedHmdYaw = m_HmdAngAbs.y;

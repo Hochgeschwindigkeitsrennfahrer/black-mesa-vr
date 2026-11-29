@@ -1094,6 +1094,10 @@ public:
     // the view stays at the real head (frozen in the air: a duck there lifts
     // the origin instead).
     void UpdatePhysicalCrouch(uint32_t& buttons);
+    // Drop the recenter latch (level change, pause closed): a physical crouch
+    // keeps its standing height through the re-latch. Explicit recenters
+    // (Recenter) reset it.
+    void ReleaseHmdOriginKeepCrouch();
     float PhysicalCrouchViewOffset(float eyeZ);
     struct CrouchViewState
     {
@@ -1103,6 +1107,10 @@ public:
         float standEye = 64.f;    // eye above the origin standing (learnt)
         float offset = 0.f;       // last offset sent
         ULONGLONG lastMs = 0;
+        // Released while physically crouched (ReleaseHmdOriginKeepCrouch):
+        // the re-latch keeps this standing height instead of the crouched head.
+        bool carryZero = false;
+        float carryZeroZ = 0.f;
     } m_CrouchView;
     // Roomscale (bmvr::g_Roomscale). CreateMove: world-space horizontal
     // velocity (units/s) that walks the body toward the real head, false =
