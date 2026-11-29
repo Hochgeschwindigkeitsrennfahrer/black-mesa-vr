@@ -194,8 +194,7 @@ text, one `Key=value` per line).
 - **Your hands disappear below the water surface** when you reach into water.
 - **Switching to an addon from the game's new menu (Blue Shift, Military, ...) restarts the game:** the game would
   restart its engine in place, which the mod cannot follow, so the mod closes the game and starts it again with the
-  addon. This takes as long as a normal start. Starting the addon directly (Steam launch option `-game bshift`)
-  still works too.
+  addon. This takes as long as a normal start.
 - **Subtitle height and size do not apply while other titles are on screen** (e.g. the intro credits on the tram).
 - **Roomscale is a beta:** please report spots where it misbehaves; turning it off brings back the old behaviour.
 - The first launch after an update recompiles shaders: expect some hitches in the first minutes.

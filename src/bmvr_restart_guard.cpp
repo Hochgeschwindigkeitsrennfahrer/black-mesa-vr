@@ -58,21 +58,18 @@ const char* CmdLineParm(const char* key)
     return fn(cl, key, "");
 }
 
-// Game folder name from -game (the launcher may hand over a path). Empty if it is not a plain name.
-std::string GameFolder(const char* game)
+// -game for the new process: a plain folder name as is, a path quoted. Empty if unusable.
+std::string GameArg(const char* game)
 {
     std::string dir = game ? game : "";
     while (!dir.empty() && (dir.back() == '\\' || dir.back() == '/'))
         dir.pop_back();
-    const size_t slash = dir.find_last_of("\\/");
-    if (slash != std::string::npos)
-        dir = dir.substr(slash + 1);
     if (dir.empty())
         return "bms";
     for (char c : dir)
-        if (!(isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.'))
+        if (c == '"' || static_cast<unsigned char>(c) < 0x20)
             return {};
-    return dir;
+    return dir.find_first_of(" \\/:") == std::string::npos ? dir : "\"" + dir + "\"";
 }
 
 // Windows command line -> tokens with their quotes kept (only re-joined, never unquoted).
@@ -151,7 +148,7 @@ void OnEngineReload()
         bmvr::Log("Engine restart: BMVR_RESTART_ACTION=off, letting the engine reload in place (VR will not work after this)");
         return;
     }
-    const std::string dir = GameFolder(game);
+    const std::string dir = GameArg(game);
     if (dir.empty())
     {
         bmvr::Log("Engine restart: WARNING: unexpected -game '%s', letting the engine reload in place (VR will not work after this; please report)",

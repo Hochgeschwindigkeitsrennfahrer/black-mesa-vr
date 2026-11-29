@@ -1114,6 +1114,9 @@ namespace bmvr
     bool IsAzureSheep();
     bool IsAzureSheepReborn();   // -game asheep_reborn (own guard arms in v_glock)
     bool IsBmMilitary();         // -game bmmilitary (marine arms: v_glock HEV rig with marine_d)
+    // Folder of the running game: <game root>\bms, or the -game folder (a name next to bms.exe or a full
+    // path, e.g. a workshop addon started from the addon list).
+    std::wstring GameDirPath();
     // Wrist HUD, weapon-wheel chrome, HUD icons, and the pause cursor use
     // Calhoun blue (64,168,255) instead of HEV orange.
     bool UseBlueHud();

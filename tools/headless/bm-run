@@ -21,6 +21,8 @@
 #      BMVR_PUT="src:game/relative/dst ..." (extra files for the run, e.g. a test cfg to +exec; never in the real folder)
 #      BMVR_PUTMOD="src:mod/relative/dst ..." (same, into the -game mod folder, e.g. a save: save/x.sav)
 #      BMVR_KEEP_UPPER=1 (keep the overlay's written files, e.g. to read a save the run made)
+#      BMVR_HIDE="bshift ..." (hide these entries next to bms.exe for the run, e.g. a mod's game link)
+#      -game 'Z:\...\<mod>' (an addon by its own folder, e.g. in the workshop: overlaid like a linked mod)
 set -euo pipefail
 out=$(realpath -m "$1"); shift
 STEAM=~/.local/share/Steam
@@ -66,18 +68,33 @@ put() { mkdir -p "$upper/$(dirname "$2")"; cp -p "$1" "$upper/$2"; }
 GAMEDIR=bms
 args=("$@")
 for ((i = 0; i + 1 < ${#args[@]}; i++)); do [[ ${args[i]} == -game ]] && GAMEDIR=${args[i + 1]}; done
-[[ $GAMEDIR =~ ^[A-Za-z0-9_.-]+$ && -d $GAME/$GAMEDIR ]] || { echo "unknown -game folder '$GAMEDIR'" >&2; exit 1; }
+# -game 'Z:\home\...\workshop\content\362890\<id>\<mod>' = an addon by its own folder (as the addon list starts it,
+# no link next to bms.exe needed): gets the mod overlay on that folder.
+modpath=''
+if [[ $GAMEDIR == [Zz]:\\* ]]; then
+	modpath=${GAMEDIR:2}; modpath=${modpath//\\//}
+	[[ -d $modpath ]] || { echo "unknown -game folder '$GAMEDIR' ($modpath)" >&2; exit 1; }
+	GAMEDIR=$(basename "$modpath")
+else
+	[[ $GAMEDIR =~ ^[A-Za-z0-9_.-]+$ && -d $GAME/$GAMEDIR ]] || { echo "unknown -game folder '$GAMEDIR'" >&2; exit 1; }
+fi
 # A workshop mod is usually a symlink (Black Mesa/bshift -> workshop/content/362890/<id>/bshift), outside the game
 # overlay: writes through it would reach the real workshop folder, and a put would replace the link in the upper
 # layer. Such a mod folder gets its own overlay (mod-upper), mounted on the link target in the namespace.
 modreal='' modupper=''
-if [[ -L $GAME/$GAMEDIR ]]; then
-	modreal=$(readlink -f "$GAME/$GAMEDIR"); modupper=$out/overlay/mod-upper
+if [[ -n $modpath || -L $GAME/$GAMEDIR ]]; then
+	modreal=$(readlink -f "${modpath:-$GAME/$GAMEDIR}"); modupper=$out/overlay/mod-upper
 	mkdir -p "$modupper" "$out/overlay/mod-work"
 fi
 putmod() { if [[ -n $modreal ]]; then mkdir -p "$modupper/$(dirname "$2")"; cp -p "$1" "$modupper/$2"; else put "$1" "$GAMEDIR/$2"; fi; }
 modfile() { if [[ -n $modreal ]]; then echo "$modupper/$1"; else echo "$upper/$GAMEDIR/$1"; fi; }
 remove=("$GAMEDIR/console.log")
+# BMVR_HIDE="bshift asheep ...": entries next to bms.exe that do not exist for this run (e.g. a mod's game link, to
+# test a player setup without it). Removed in the overlay only.
+for h in ${BMVR_HIDE:-}; do
+	[[ $h =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "BMVR_HIDE: bad name '$h'" >&2; exit 1; }
+	remove+=("$h")
+done
 if [[ -n ${BMVR_FLAT:-} ]]; then
 	stock=$GAME/.bmvr-backup/bin/thirdparty/dxvk-windows-x86/d3d9.dll
 	[[ -f $stock ]] || { echo "stock DXVK missing: $stock" >&2; exit 1; }

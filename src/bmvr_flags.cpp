@@ -2323,6 +2323,13 @@ namespace bmvr
         return _wcsicmp(leaf, name) == 0;
     }
 
+    static std::wstring g_GameDirPath;  // folder of the running game, set by DetectCampaignSession
+
+    std::wstring GameDirPath()
+    {
+        return g_GameDirPath.empty() ? ExeDir() + L"\\bms" : g_GameDirPath;
+    }
+
     static void DetectCampaignSession()
     {
         g_IsBlueShift = false;
@@ -2363,6 +2370,17 @@ namespace bmvr
                 continue;
             if (!nextTok())
                 return;
+            // -game is a folder name next to bms.exe (bms, or a link a mod's gamelink.bat made) or a full
+            // path: the addon list hands workshop addons over by their own folder.
+            {
+                std::wstring dir(tok);
+                while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/'))
+                    dir.pop_back();
+                const bool absolute = dir.find(L':') != std::wstring::npos
+                    || (dir.size() > 1 && (dir[0] == L'\\' || dir[0] == L'/'));
+                g_GameDirPath = absolute ? dir : ExeDir() + L"\\" + dir;
+                Log("Game folder: %ls", g_GameDirPath.c_str());
+            }
             if (PathLeafEquals(tok, L"bshift"))
             {
                 g_IsBlueShift = true;
