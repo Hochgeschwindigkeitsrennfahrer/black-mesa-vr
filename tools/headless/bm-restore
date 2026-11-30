@@ -119,8 +119,27 @@ def main():
     # The save.
     save = (eng.get("save") or [None])[0]
     game_args = ["-condebug", "+sv_cheats", "1"]
+    # Addon captures (Blue Shift, ...): the capture's log names the game folder. Run that addon (-game by its
+    # full path; no game links next to bms.exe) and look for the save in its own save folder.
+    save_dir = os.path.join(GAME, "bms", "save")
+    cap_log = base + "-bmvr_log.txt"
+    if os.path.exists(cap_log):
+        with open(cap_log, encoding="utf-8", errors="replace") as f:
+            for line in f.readlines()[:20]:
+                m = re.match(r"^Game folder: (.+?)\s*$", line)
+                if m:
+                    win = m.group(1)
+                    mm = re.match(r"^[A-Za-z]:\\steamapps\\(.+)$", win)
+                    if mm and not win.lower().endswith("\\bms"):
+                        unix = os.path.join(os.path.expanduser("~/.local/share/Steam/steamapps"),
+                                            *mm.group(1).split("\\"))
+                        if os.path.isdir(unix):
+                            game_args += ["-game", "Z:" + unix.replace("/", "\\")]
+                            save_dir = os.path.join(unix, "save")
+                            print(f"addon capture: -game {unix}")
+                    break
     if save:
-        live = os.path.join(GAME, "bms", "save", save + ".sav")
+        live = os.path.join(save_dir, save + ".sav")
         near = None
         d = os.path.dirname(state_path)
         for cand in (os.path.join(d, "..", "overlay", "upper", "bms", "save", save + ".sav"),):

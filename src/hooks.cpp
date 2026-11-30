@@ -15965,6 +15965,57 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
                 && std::fabs(norm180(yaw - last.yaw)) < kAngleEps
                 && std::fabs(roll + last.roll) < kAngleEps
                 && (std::fabs(pitch) > kAngleEps || (sameXY && std::fabs(view->origin.z - last.z) > 1.f));
+            // Reflective glass (any plane, e.g. Blue Shift's tram windows reflectives/reflect_window):
+            // the camera is the eye's camera reflected about the glass plane (origin, forward and up
+            // reflected). The right vector is then the negated reflected right, so the rendered image
+            // is the true mirror image flipped left-right, like the floor case above (which is this
+            // case with a horizontal plane). Vertical glass has roll ~0, so the floor test missed it
+            // and each eye read its reflection from the wrong part of the window (double, sliding
+            // reflections in the bs_c0m0c tram, 2026-11-30). Plane normal = eye origin - view origin.
+            if (!mirrored && last.valid)
+            {
+                const auto dirs = [](float p, float y, float r, float* f, float* u) {
+                    constexpr float d2r = 3.14159265f / 180.f;
+                    const float sp = std::sin(p * d2r), cp = std::cos(p * d2r);
+                    const float sy = std::sin(y * d2r), cy = std::cos(y * d2r);
+                    const float sr = std::sin(r * d2r), cr = std::cos(r * d2r);
+                    f[0] = cp * cy; f[1] = cp * sy; f[2] = -sp;
+                    u[0] = cr * sp * cy + sr * sy; u[1] = cr * sp * sy - sr * cy; u[2] = cr * cp;
+                };
+                float n[3] = { last.x - view->origin.x, last.y - view->origin.y, last.z - view->origin.z };
+                const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if (len > 1.f)
+                {
+                    for (float& c : n) c /= len;
+                    float fE[3], uE[3], fV[3], uV[3];
+                    dirs(last.pitch, last.yaw, last.roll, fE, uE);
+                    dirs(pitch, yaw, roll, fV, uV);
+                    const float fn = fE[0] * n[0] + fE[1] * n[1] + fE[2] * n[2];
+                    const float un = uE[0] * n[0] + uE[1] * n[1] + uE[2] * n[2];
+                    float err = 0.f;
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        err = std::max(err, std::fabs(fE[i] - 2.f * fn * n[i] - fV[i]));
+                        err = std::max(err, std::fabs(uE[i] - 2.f * un * n[i] - uV[i]));
+                    }
+                    if (err < 0.002f && bmvr::g_GlassMirrorFix)
+                    {
+                        CViewSetup glass = *view;
+                        glass.m_flOffCenterLeft = 1.f - view->m_flOffCenterRight;
+                        glass.m_flOffCenterRight = 1.f - view->m_flOffCenterLeft;
+                        static int s_log;
+                        if (s_log < 4)
+                        {
+                            Game::logMsg("Glass mirror view: eye %d plane n=(%.2f,%.2f,%.2f), off-centre window mirrored left-right L/R %.3f/%.3f -> %.3f/%.3f (%dx%d)",
+                                eye, n[0], n[1], n[2], view->m_flOffCenterLeft, view->m_flOffCenterRight,
+                                glass.m_flOffCenterLeft, glass.m_flOffCenterRight, view->width, view->height);
+                            ++s_log;
+                        }
+                        hkComputeViewMatrices.fOriginal(&glass, worldToView, viewToProjection, worldToProjection);
+                        return;
+                    }
+                }
+            }
             if (!mirrored)
             {
                 last = { true, view->origin.x, view->origin.y, view->origin.z, pitch, yaw, roll };

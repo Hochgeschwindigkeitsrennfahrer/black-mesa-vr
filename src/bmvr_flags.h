@@ -696,6 +696,9 @@ namespace bmvr
     // identity model matrix around the draw. Both set identity view + projection but inherit the model
     // matrix; a leftover translation drew the warp / flares shifted for a whole launch (2026-11-17).
     extern bool g_ScreenSpaceModelFix;
+    // Reflective glass views (any plane, e.g. vertical tram windows): mirror the eye's off-centre window
+    // left-right, as for mirror floors (2026-11-30, bs_c0m0c double/sliding reflections).
+    extern bool g_GlassMirrorFix;
     // Debug (not saved): identity MODEL matrix before each eye pass. Some launches draw world brushes
     // with a leftover model translation of (+1,+1,0) (2026-11-26: lobby walls ~2.5 cm off doors/props;
     // Capture debug frame logs "audit world model"); this repairs it headless. A/B row for bad launches.
