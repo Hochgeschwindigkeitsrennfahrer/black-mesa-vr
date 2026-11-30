@@ -260,6 +260,11 @@ namespace bmvr
     extern bool g_MatchHmdHz;
     extern bool g_DisableViewBob;
     extern bool g_LeftHanded;
+    // Left-handed mode: also mirror the controls (fire on the left trigger,
+    // move on the right stick, weapon wheel on the left hand). Off = the
+    // normal control scheme with only the hands, gun and HUD mirrored.
+    extern bool g_LeftHandedControls;
+    inline bool MirrorControls() { return g_LeftHanded && g_LeftHandedControls; }
     // AutoRecenterOnResume (default true): closing the pause menu (GameUI) in
     // a map recenters the head position (not the turn direction), so a walk
     // away from the play spot while paused does not leave the eye in walls.
@@ -988,6 +993,17 @@ namespace bmvr
     extern bool g_VrReloadGuides;
     // Their brightness (1 = default, 0.2..2).
     extern float g_ReloadGuideStrength;
+    // Game menus: A (MenuSelect: right A, WMR right menu) clicks where the
+    // pointer is, like the trigger (off by default: PS VR2 Sense read a/click
+    // while only pointing, 2026-10-15). B / MenuBack is back either way.
+    extern bool g_MenuAConfirm;
+    // Shotgun manual reload: one push loads two shells (on by default).
+    extern bool g_ShotgunTwoShells;
+    // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
+    // controllers, e.g. for hand tremor). Off by default; strength 0..1.
+    // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).
+    extern bool g_MotionSmoothing;
+    extern float g_MotionSmoothingStrength;
     // Eye near clip plane, game units (BM's own is 7, ~18 cm at the VR
     // scale). Lower = guns/hands held at the face clip later (sights), at
     // some depth precision far away. Only ever lowers the game's value.

@@ -27,6 +27,7 @@ namespace ReloadGhost
         kShotgunPump,
         kXbowMag,
         kPin,          // frag grenade: rod + ring
+        kRevolverLoader, // .357 speed loader at the open cylinder
         kCount,
     };
     constexpr int kMaxBones = 3;
@@ -49,6 +50,21 @@ namespace ReloadGhost
     extern std::atomic<float> g_Near;                 // 0..1: the hand is at the part
     extern std::atomic<unsigned> g_Ms;
     extern std::atomic<unsigned> g_SinceMs;           // when this part started showing (fade-in)
+
+    // Guides only show once the player has tried to use an empty weapon
+    // (user 2026-11-30): set by the input code when a trigger pull is
+    // blocked (MagReload weapon id, -1 = none), cleared when that gun can
+    // fire again or is put away. Grenade: a throw tried with the pin in.
+    extern std::atomic<int> g_ArmedWeapon;
+    extern std::atomic<bool> g_PinArmed;
+    // Shotgun: the blocked pull was on an empty tube, so the guide shows
+    // the loading port until the tube is full, then the pump (a pull with
+    // shells in but not pumped shows the pump straight away).
+    extern std::atomic<bool> g_ArmedReload;
+    // Shotgun: a shell went in since the last blocked pull, so the pump
+    // guide waits (user 2026-11-30: it came back after every shell) until
+    // the next blocked pull or a full tube.
+    extern std::atomic<bool> g_PumpQuiet;
 
     // Which guide the hands' reload state asks for now (MagReload atomics),
     // kNone with the feature off. Grenade pin excluded (PinPart).

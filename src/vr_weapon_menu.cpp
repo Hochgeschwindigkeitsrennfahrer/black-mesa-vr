@@ -1723,7 +1723,7 @@ void VR::ToggleEmptyHands()
         Game::logMsg("Right-stick tap: weapon entity=%d", prev);
     }
     // No menu sound: the quick swap never opens the weapon menu.
-    PulseHandHaptic(vr::TrackedControllerRole_RightHand, 900, 0.35f);
+    PulseHandHaptic(WeaponMenuHandRole(), 900, 0.35f);
 }
 
 void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
@@ -1762,7 +1762,7 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
             m_WeaponMenuOpenedThisHold = true;
             m_WeaponMenuLatched = false;
             m_WeaponMenuHover = -1;
-            PulseHandHaptic(vr::TrackedControllerRole_RightHand, 900, 0.35f);
+            PulseHandHaptic(WeaponMenuHandRole(), 900, 0.35f);
             Game::logMsg("Weapon menu opened (right stick hold)");
         }
     }
@@ -1790,7 +1790,7 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
                 Vector eye{};
                 {
                     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-                    hand = ControllerTrackingToWorld(body, m_PhysicalRightPosAbs);
+                    hand = ControllerTrackingToWorld(body, WeaponMenuHandPosAbs());
                     eye = ControllerTrackingToWorld(body, m_HmdPosAbs);
                 }
 
@@ -1973,7 +1973,7 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
         {
             std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
             const Vector trackingBody = MenuPlayerBody(this);
-            hand = ControllerTrackingToWorld(trackingBody, m_PhysicalRightPosAbs);
+            hand = ControllerTrackingToWorld(trackingBody, WeaponMenuHandPosAbs());
         }
         // Hover = the hand's sideways and vertical travel since the menu
         // opened, mapped 1:1 onto the menu's own right/up. Projecting along
@@ -2370,13 +2370,13 @@ bool VR::UpdateWeaponFireHaptics()
     // drop: it must not cut the pattern short.
     if (m_LastShotHapticMs != 0 && now - m_LastShotHapticMs < 300 && m_LastFireClip == 0)
         return true;
-    PulseHandHaptic(vr::TrackedControllerRole_RightHand, 2500, 0.85f);
+    PulseHandHaptic(GunHandRole(), 2500, 0.85f);
     return true;
 }
 
 void VR::StartLastShotHaptic()
 {
-    constexpr auto hand = vr::TrackedControllerRole_RightHand;
+    const auto hand = GunHandRole();
     const float amp = std::clamp(bmvr::g_LastShotHapticStrength, 0.05f, 1.f);
     const int mode = static_cast<int>(bmvr::g_LastShotHaptic + 0.5f);
     static int s_log;
@@ -2401,7 +2401,7 @@ void VR::StartLastShotHaptic()
 
 void VR::StartDryFireHaptic()
 {
-    constexpr auto hand = vr::TrackedControllerRole_RightHand;
+    const auto hand = GunHandRole();
     const float amp = std::clamp(bmvr::g_DryFireHapticStrength, 0.05f, 1.f);
     const int mode = static_cast<int>(bmvr::g_DryFireHaptic + 0.5f);
     static int s_log;
@@ -2432,7 +2432,7 @@ void VR::PumpHapticFollowUp()
     if (static_cast<long>(GetTickCount() - m_HapticFollowUpMs) < 0)
         return;
     m_HapticFollowUpMs = 0;
-    PulseHandHapticSeconds(vr::TrackedControllerRole_RightHand, m_HapticFollowUpSec, m_HapticFollowUpAmp);
+    PulseHandHapticSeconds(GunHandRole(), m_HapticFollowUpSec, m_HapticFollowUpAmp);
 }
 
 void VR::AfterCreateMoveFireHaptics()

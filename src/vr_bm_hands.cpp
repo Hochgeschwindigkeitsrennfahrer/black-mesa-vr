@@ -1047,6 +1047,29 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
             break;
         a.indices.insert(a.indices.end(), { idx[0], idx[1], idx[2] });
     }
+    // Outline direction: the normal averaged over every vertex at the same
+    // spot (the game splits vertices at hard edges, and pushing those apart
+    // along their own normals opens cracks in the outline). Stored in
+    // weights[1..3]: the guide's vertex shader is rigid (joint 0 only).
+    {
+        std::unordered_map<long long, V3> sum;
+        auto key = [](const VrHandVertex& v, int joint) {
+            auto q = [](float x) { return static_cast<long long>(std::llround(x * 200.f)) & 0xFFFFF; };
+            return (static_cast<long long>(joint) << 60) | (q(v.position[0]) << 40) | (q(v.position[1]) << 20) | q(v.position[2]);
+        };
+        for (const auto& v : a.vertices)
+        {
+            V3& s = sum[key(v, v.joints[0])];
+            s = s + V3{ v.normal[0], v.normal[1], v.normal[2] };
+        }
+        for (auto& v : a.vertices)
+        {
+            const V3 n = Norm(sum[key(v, v.joints[0])]);
+            v.weights[1] = n.x;
+            v.weights[2] = n.y;
+            v.weights[3] = n.z;
+        }
+    }
     for (const char* w : wanted)
     {
         a.jointNames.push_back(w);

@@ -17,6 +17,8 @@
 #include "d3d9_vr.h"
 #include "bmvr_cvars.h"
 #include "vr_button_map.h"
+#include "vr_hud_font.h"
+#include "vr_mag_reload.h"
 #include "vr_controller_models.h"
 #include "openxr_helper_bridge.h"
 
@@ -153,6 +155,8 @@ namespace
             { "Cutscene cameras move the view", RowKind::Toggle, "FollowScriptedCamera", &bmvr::g_FollowScriptedCamera, nullptr, 0, 0, 0, nullptr },
             // Main + pause menu at the room's front (STAGE forward) instead of the head (user 2026-11-24: off by default).
             { "Room-anchored menus", RowKind::Toggle, "MenuRoomFront", &bmvr::g_MenuRoomFront, nullptr, 0, 0, 0, nullptr },
+            // A clicks the menu item under the pointer like the trigger (B is back either way).
+            { "A button clicks in menus", RowKind::Toggle, "MenuAConfirm", &bmvr::g_MenuAConfirm, nullptr, 0, 0, 0, nullptr },
             // HeightOffset in cm; applies live to the view and hands.
             { "Height offset", RowKind::Number, "HeightOffset", nullptr, &bmvr::g_HeightOffsetCm, 2.f, -60.f, 60.f, "%+.0f cm" },
             // Subtitles / closed captions (turn them on in the game's audio options).
@@ -180,6 +184,11 @@ namespace
             // developer rows (size, gun hand, roll, HUD offsets) only show with
             // "Show developer rows"; the tab reset covers them.
             { "HANDS & HUD", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Gun in the left hand, everything mirrored: the weapon model, buttons and
+            // move/turn sticks, grab zones, manual reloads with the right hand.
+            { "Left-handed", RowKind::Toggle, "LeftHanded", &bmvr::g_LeftHanded, nullptr, 0, 0, 0, nullptr },
+            // Off: the normal control scheme, only the hands, gun and HUD mirrored.
+            { "Left-handed controls", RowKind::Toggle, "LeftHandedControls", &bmvr::g_LeftHandedControls, nullptr, 0, 0, 0, nullptr },
             { "Health/ammo on the hands", RowKind::Toggle, "VrHandHud", &bmvr::g_HandHud, nullptr, 0, 0, 0, nullptr },
             { "Red edges when hit", RowKind::Toggle, "DamageFlash", &bmvr::g_DamageFlash, nullptr, 0, 0, 0, nullptr },
             { "Hit flash strength", RowKind::Number, "DamageFlashStrength", nullptr, &bmvr::g_DamageFlashStrength, 0.1f, 0.1f, 1.f, "%.1f" },
@@ -211,6 +220,9 @@ namespace
             { "Aim marker", RowKind::Choice, "AimMarker", nullptr, &bmvr::g_AimMarker, 1.f, 0.f, 3.f, "Off|Guns without sights|Red dot|Dot + laser beam" },
             { "Red dot size", RowKind::Number, "VrCrosshairScale", nullptr, &bmvr::g_VrCrosshairScale, 0.1f, 0.2f, 3.f, "%.1f" },
             { "Laser width", RowKind::Number, "VrLaserWidth", nullptr, &bmvr::g_VrLaserWidth, 0.01f, 0.01f, 0.3f, "%.2f" },
+            // One Euro filter on both controllers (VR::ConsumeOpenXrTracking), e.g. for hand tremor.
+            { "Motion smoothing", RowKind::Toggle, "MotionSmoothing", &bmvr::g_MotionSmoothing, nullptr, 0, 0, 0, nullptr },
+            { "Smoothing strength", RowKind::Number, "MotionSmoothingStrength", nullptr, &bmvr::g_MotionSmoothingStrength, 0.1f, 0.f, 1.f, "%.1f" },
             { "Gun angle", RowKind::Number, "GunPitchOffset", nullptr, &bmvr::g_GunPitchOffset, 1.f, -45.f, 45.f, "%+.0f\xB0" },
             { "GRENADES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Throw at hand speed", RowKind::Toggle, "VrHandThrow", &bmvr::g_VrHandThrow, nullptr, 0, 0, 0, nullptr },
@@ -242,9 +254,9 @@ namespace
             { "PHYSICAL WEAPONS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Physical weapons", RowKind::Toggle, "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr, 0, 0, 0, nullptr },
             { "Ejected rounds are lost", RowKind::Toggle, "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr, 0, 0, 0, nullptr },
+            { "Shotgun: two shells at once", RowKind::Toggle, "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr, 0, 0, 0, nullptr },
             // Orange hologram on the gun of the next reload step (vr_reload_ghost.h).
             { "Reload guides", RowKind::Toggle, "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr, 0, 0, 0, nullptr },
-            { "Reload guide brightness", RowKind::Number, "ReloadGuideStrength", nullptr, &bmvr::g_ReloadGuideStrength, 0.1f, 0.2f, 2.f, "%.1f" },
             // Developer row: A/B for the hand poses taken from Black Mesa's reload clips.
             { "Hand pose from reload clips", RowKind::Toggle, "VrClipHandPose", &bmvr::g_VrClipHandPose, nullptr, 0, 0, 0, nullptr },
             { "Hand locks onto bolt/slide", RowKind::Toggle, "VrClipHandSnap", &bmvr::g_VrClipHandSnap, nullptr, 0, 0, 0, nullptr },
@@ -580,6 +592,33 @@ namespace
     bool g_BindsChanged = false;     // saved on close (Bind.<family>.* keys)
     int g_PickerRow = -1;            // Bind row whose action picker is open
 
+    // Left-handed mode: bind hand 0 (the off hand) is read from the right
+    // controller and 1 (the gun hand) from the left (ButtonMapper), so the
+    // CONTROLS tab names and pictures that controller for it.
+    int PhysHand(int bindHand) { return bmvr::MirrorControls() ? 1 - bindHand : bindHand; }
+    // Left/right swapped in a label (left-handed mode: the gesture slots and
+    // controller headings are by role, the words by side).
+    std::string SwapLeftRight(const std::string& s)
+    {
+        std::string out;
+        out.reserve(s.size() + 8);
+        for (size_t i = 0; i < s.size();)
+        {
+            auto at = [&](const char* w) { return s.compare(i, std::strlen(w), w) == 0; };
+            if (at("left")) { out += "right"; i += 4; }
+            else if (at("Left")) { out += "Right"; i += 4; }
+            else if (at("LEFT")) { out += "RIGHT"; i += 4; }
+            else if (at("right")) { out += "left"; i += 5; }
+            else if (at("Right")) { out += "Left"; i += 5; }
+            else if (at("RIGHT")) { out += "LEFT"; i += 5; }
+            else out += s[i++];
+        }
+        return out;
+    }
+    std::string ByHandedness(const char* s)
+    {
+        return bmvr::g_LeftHanded ? SwapLeftRight(s ? s : "") : std::string(s ? s : "");
+    }
     struct BindRowSpec { int hand = 0; bmvr::BindInput input = bmvr::BindInput::Trigger; bool hold = false; bool ok = false; };
     BindRowSpec ParseBindRow(const Row& r)
     {
@@ -603,14 +642,14 @@ namespace
     bool BindRowHidden(const Row& r)
     {
         const BindRowSpec b = ParseBindRow(r);
-        return !b.ok || !bmvr::BindInputExists(g_PanelFamily, g_PanelRaw[b.hand], b.hand, b.input);
+        return !b.ok || !bmvr::BindInputExists(g_PanelFamily, g_PanelRaw[PhysHand(b.hand)], PhysHand(b.hand), b.input);
     }
     std::string BindRowLabel(const Row& r)
     {
         const BindRowSpec b = ParseBindRow(r);
         if (!b.ok)
             return r.label;
-        std::string s = bmvr::BindInputLabel(g_PanelFamily, g_PanelSystem, b.hand, b.input);
+        std::string s = bmvr::BindInputLabel(g_PanelFamily, g_PanelSystem, PhysHand(b.hand), b.input);
         if (b.hold)
             s += " (hold)";
         return s;
@@ -640,10 +679,20 @@ namespace
     // 2026-11-18: it was in both controller headings).
     std::string SectionText(const Row& r)
     {
+        // Left-handed mode: the controller headings name the physical side
+        // and the role.
+        if (bmvr::MirrorControls() && r.fmt && std::strcmp(r.fmt, "bind_head_left") == 0)
+            return "RIGHT CONTROLLER (OFF HAND)";
+        if (bmvr::MirrorControls() && r.fmt && std::strcmp(r.fmt, "bind_head_right") == 0)
+            return "LEFT CONTROLLER (GUN HAND)";
+        if (bmvr::MirrorControls() && r.label && std::strstr(r.label, "STICK"))
+            return SwapLeftRight(r.label);
         return r.label;
     }
     std::string RowLabelText(const Row& r)
     {
+        if (bmvr::g_LeftHanded && r.key && std::strncmp(r.key, "Gesture", 7) == 0)
+            return SwapLeftRight(r.label);
         if (r.b == &bmvr::g_ControlsPicture)
         {
             const char* name = ControllerName();
@@ -703,7 +752,7 @@ namespace
         if (!bmvr::g_ControlsPicture || hand < 0 || hand > 1)
             return false;
         const bmvr::ctlmodel::Models* m = PanelModels();
-        return m && m->hand[hand].ok;
+        return m && m->hand[PhysHand(hand)].ok;
     }
     // Hand of a Bind / BindPicture / fixed Info row, else -1.
     int RowHand(const Row& r)
@@ -746,9 +795,9 @@ namespace
     {
         std::vector<Card> cards;
         const bmvr::ctlmodel::Models* m = PanelModels();
-        if (!m || !m->hand[hand].ok)
+        if (!m || !m->hand[PhysHand(hand)].ok)
             return cards;
-        const bmvr::ctlmodel::HandModel& hm = m->hand[hand];
+        const bmvr::ctlmodel::HandModel& hm = m->hand[PhysHand(hand)];
         auto cardFor = [&](int part, const std::string& head) -> Card& {
             for (Card& c : cards)
                 if (c.part == part)
@@ -806,7 +855,7 @@ namespace
                     part = bmvr::ctlmodel::kStick;   // drawn without a line if that is missing too
                 const std::string head = part == bmvr::ctlmodel::kStick ? (pad ? "Pad" : "Stick")
                     : dpad ? "D-pad"
-                    : bmvr::BindInputLabel(g_PanelFamily, g_PanelSystem, hand, b.input);
+                    : bmvr::BindInputLabel(g_PanelFamily, g_PanelSystem, PhysHand(hand), b.input);
                 CardLine line;
                 line.row = i;
                 line.caption = caption;
@@ -1489,10 +1538,12 @@ namespace
             return !g_DamageFlash;
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll" }))
             return !g_HandHud;
-        if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides" }))
+        if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells" }))
             return !g_PhysicalWeapons;
-        if (is({ "ReloadGuideStrength" }))
-            return !PhysicalWeapon(g_VrReloadGuides);
+        if (is({ "LeftHandedControls" }))
+            return !g_LeftHanded;
+        if (is({ "MotionSmoothingStrength" }))
+            return !g_MotionSmoothing;
         if (is({ "VrRecoilScale", "VrRecoilTwoHand" }))
             return !PhysicalWeapon(g_VrRecoil);
         if (is({ "VrCrosshairScale" }))
@@ -1734,7 +1785,7 @@ namespace
         IDirect3DTexture9* gpu = nullptr;
         IDirect3DTexture9* gearGpu = nullptr;
         IDirect3DTexture9* toastGpu = nullptr;
-        char toastText[32]{};
+        char toastText[64]{};
         char toastDetail[128]{};
         int toastW = 512; // texture width: wider than 512 for a long one-line message
         int w = 0, h = 0;
@@ -2122,7 +2173,7 @@ namespace
                 continue;
             const int top = l.top[i];
             const int colX = wing + hand * kColW;   // column origin in out
-            const bmvr::ctlmodel::Picture& pic = m->hand[hand].picture;
+            const bmvr::ctlmodel::Picture& pic = m->hand[PhysHand(hand)].picture;
             const int px0 = colX + PicX(hand), py0 = top + PictureTop(hand);
             for (int y = 0; y < pic.h; ++y)
             {
@@ -2206,6 +2257,13 @@ namespace
         case bmvr::kGestureHipRight:      b = { kFigCx + 85, 375, kFigCx + 205, 535 }; break;
         default:                          b = { kFigCx - 58, 2, kFigCx + 58, 82 }; break;   // forehead (seen through the head)
         }
+        // Left-handed mode: the zones mirror (the off hand's at the right).
+        if (bmvr::g_LeftHanded)
+        {
+            const int x0 = 2 * kFigCx - b.x1, x1 = 2 * kFigCx - b.x0;
+            b.x0 = x0;
+            b.x1 = x1;
+        }
         b.y0 += kFigDy;
         b.y1 += kFigDy;
         return b;
@@ -2251,18 +2309,21 @@ namespace
         auto add = [&](int z, int y0, bool withRight) {
             GestureCard c;
             c.zone = z;
-            std::string head = bmvr::GestureZoneName(z);
+            // Left-handed mode: the zones and the hands are mirrored, the
+            // words name the side they are on.
+            std::string head = ByHandedness(bmvr::GestureZoneName(z));
             head[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(head[0])));
             c.head = head;
-            c.lines.push_back(line("Left hand", &bmvr::g_GestureLeft[z]));
+            c.lines.push_back(line(bmvr::g_LeftHanded ? "Right hand" : "Left hand", &bmvr::g_GestureLeft[z]));
             if (withRight)
-                c.lines.push_back(line("Right hand", &bmvr::g_GestureRight[z]));
+                c.lines.push_back(line(bmvr::g_LeftHanded ? "Left hand" : "Right hand", &bmvr::g_GestureRight[z]));
             c.y0 = y0;
             c.y1 = y0 + kCardHeadPx + static_cast<int>(c.lines.size()) * kCardLinePx + 6;
             cards.push_back(c);
         };
         // Forehead is left hand only: its card sits on the left (user 2026-11-23).
-        if (!rightSide)
+        // Left-handed mode: each side shows the mirrored zones.
+        if (rightSide == bmvr::g_LeftHanded)
         {
             add(bmvr::kGestureHead, 10, false);
             add(bmvr::kGestureShoulderLeft, 230, true);
@@ -2455,7 +2516,8 @@ namespace
             for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
                 ammoZone = ammoZone || std::lround(bmvr::g_GestureLeft[z]) == bmvr::kGestureAmmo;
             if (bmvr::PhysicalWeapon(bmvr::g_VrMagReload) && !ammoZone)
-                c.text("! Manual reload is on, but no zone gives ammo: set a left hand to Ammo",
+                c.text(bmvr::g_LeftHanded ? "! Manual reload is on, but no zone gives ammo: set a right hand to Ammo"
+                    : "! Manual reload is on, but no zone gives ammo: set a left hand to Ammo",
                     40, top + kGestureFigureH - 34, kTexW - 40, top + kGestureFigureH, kAlert, 28, true, DT_CENTER);
         }
         const int cx0 = rightSide ? kGCardR0 : kGCardL0, cx1 = cx0 + kGCardW;
@@ -3384,7 +3446,7 @@ void VR::UpdateSettingsPanel()
     if (row != m_SettingsHover || zone != m_SettingsHoverZone)
     {
         if (row >= 0 && row != m_SettingsHover)
-            PulseHandHaptic(vr::TrackedControllerRole_RightHand, 300, 0.15f);
+            PulseHandHaptic(GunHandRole(), 300, 0.15f);
         m_SettingsHover = row;
         m_SettingsHoverZone = zone;
         m_SettingsHoverDirty = true;
@@ -3437,7 +3499,7 @@ void VR::UpdateSettingsPanel()
             return;
         // Set the value, then the usual Choice-row path below saves it.
         *pr.f = std::clamp(pr.lo + pr.step * static_cast<float>(cell), pr.lo, pr.hi);
-        PulseHandHaptic(vr::TrackedControllerRole_RightHand, 700, 0.3f);
+        PulseHandHaptic(GunHandRole(), 700, 0.3f);
         row = pickedRow;
         choicePicked = true;
     }
@@ -3454,7 +3516,7 @@ void VR::UpdateSettingsPanel()
             g_BindsChanged = true;
             m_SettingsChanged = true;
             Game::logMsg("VR settings: %s = %s", key.c_str(), value.empty() ? "(default)" : value.c_str());
-            PulseHandHaptic(vr::TrackedControllerRole_RightHand, 700, 0.3f);
+            PulseHandHaptic(GunHandRole(), 700, 0.3f);
         }
         // An action, Cancel or a click beside the grid closes the picker.
         g_PickerRow = -1;
@@ -3513,7 +3575,7 @@ void VR::UpdateSettingsPanel()
         g_PickerRow = row;
         m_SettingsHover = -1;
         m_SettingsDirty = true;
-        PulseHandHaptic(vr::TrackedControllerRole_RightHand, 500, 0.25f);
+        PulseHandHaptic(GunHandRole(), 500, 0.25f);
         Game::logMsg("VR settings: picker for %s", r.fmt);
         return;
     case RowKind::BindPreset:
@@ -3557,7 +3619,7 @@ void VR::UpdateSettingsPanel()
             g_PickerRow = row;
             m_SettingsHover = -1;
             m_SettingsDirty = true;
-            PulseHandHaptic(vr::TrackedControllerRole_RightHand, 500, 0.25f);
+            PulseHandHaptic(GunHandRole(), 500, 0.25f);
             Game::logMsg("VR settings: picker for %s", r.label);
             return;
         }
@@ -3589,7 +3651,7 @@ void VR::UpdateSettingsPanel()
                 m_SettingsHover = -1;
                 m_SettingsHoverZone = -1;
             }
-            PulseHandHaptic(vr::TrackedControllerRole_RightHand, 500, 0.25f);
+            PulseHandHaptic(GunHandRole(), 500, 0.25f);
             Game::logMsg("VR settings tab: %s", r.label);
         }
         return;
@@ -3606,7 +3668,7 @@ void VR::UpdateSettingsPanel()
                 g_TabResetArmed = g_Tab;
                 g_TabResetArmedAt = GetTickCount();
                 m_SettingsDirty = true;
-                PulseHandHaptic(vr::TrackedControllerRole_RightHand, 700, 0.3f);
+                PulseHandHaptic(GunHandRole(), 700, 0.3f);
                 Game::logMsg("VR settings: Reset this tab armed (tab %d)", g_Tab);
                 return;
             }
@@ -3764,10 +3826,10 @@ void VR::UpdateSettingsPanel()
     m_SettingsDirty = true;
     if (repeat)
     {
-        PulseHandHaptic(vr::TrackedControllerRole_RightHand, 200, 0.1f);
+        PulseHandHaptic(GunHandRole(), 200, 0.1f);
         return;
     }
-    PulseHandHaptic(vr::TrackedControllerRole_RightHand, 700, 0.3f);
+    PulseHandHaptic(GunHandRole(), 700, 0.3f);
     if (r.kind == RowKind::Button)
         Game::logMsg("VR settings: %s pressed", r.label);
     else if (r.kind == RowKind::Preset || r.kind == RowKind::BindPreset)
@@ -3816,10 +3878,10 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
     {
         unsigned hot = 0;
         for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
-            if (m_LeftControllerTrackingValid && LeftHandInSlotZone(z))
+            if (OffHandTrackingValid() && LeftHandInSlotZone(z))
                 hot |= 1u << z;
         for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
-            if (m_PhysicalRightTrackingValid && RightHandInSlotZone(z))
+            if (GunHandPhysTrackingValid() && RightHandInSlotZone(z))
                 hot |= 1u << (8 + z);
         if (hot != g_GestureHot)
         {
@@ -4126,17 +4188,336 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
     device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
 }
 
-void VR::ShowUsageHint(UsageHint id, const char* text, int maxPerStart, const char* detail)
+namespace
 {
-    static int s_shown[static_cast<int>(UsageHint::Count)]{};
+    // Usage hints are remembered per playthrough, on disk (user 2026-11-30:
+    // they came back every time the game was started again). VR\
+    // hints_seen.txt (Blue Shift: hints_seen_bshift.txt): "hint <name>
+    // <count>" and "sound <group>" lines; the campaign's first map clears it
+    // (a new game). Names, not numbers, so new hints never shift old counts.
+    const char* const kUsageHintNames[] = {
+        "ChargingHandle", "RackSlide", "Pump", "FlickClose", "TiltDump", "CarryThrow", "MountedFire",
+        "GrabMag", "GrabShell", "GrabRocket", "GrabLoader", "EjectMag", "InsertMag", "GrenadeThrow",
+    };
+    struct HintMemory
+    {
+        bool loaded = false;
+        bool blueShift = false;
+        int shown[64]{};
+        std::vector<std::string> sounded; // groups whose first hint already blipped
+    };
+    HintMemory g_HintMemory;
+
+    std::string HintMemoryFile()
+    {
+        return bmvr::VrFilePath(bmvr::IsBlueShift() ? "hints_seen_bshift.txt" : "hints_seen.txt");
+    }
+
+    void SaveHintMemory()
+    {
+        FILE* f = nullptr;
+        if (fopen_s(&f, HintMemoryFile().c_str(), "wb") != 0 || !f)
+            return;
+        std::fprintf(f, "# Black Mesa VR: usage hints shown this playthrough (a new game clears it).\n");
+        for (size_t i = 0; i < sizeof(kUsageHintNames) / sizeof(kUsageHintNames[0]); ++i)
+            if (g_HintMemory.shown[i] > 0)
+                std::fprintf(f, "hint %s %d\n", kUsageHintNames[i], g_HintMemory.shown[i]);
+        for (const std::string& g : g_HintMemory.sounded)
+            std::fprintf(f, "sound %s\n", g.c_str());
+        std::fclose(f);
+    }
+
+    void LoadHintMemory()
+    {
+        if (g_HintMemory.loaded && g_HintMemory.blueShift == bmvr::IsBlueShift())
+            return;
+        g_HintMemory = HintMemory{};
+        g_HintMemory.loaded = true;
+        g_HintMemory.blueShift = bmvr::IsBlueShift();
+        FILE* f = nullptr;
+        if (fopen_s(&f, HintMemoryFile().c_str(), "rb") != 0 || !f)
+            return;
+        char line[128];
+        int hints = 0;
+        while (std::fgets(line, sizeof(line), f))
+        {
+            char kind[16]{}, name[64]{};
+            int count = 0;
+            const int got = std::sscanf(line, "%15s %63s %d", kind, name, &count);
+            if (got >= 3 && std::strcmp(kind, "hint") == 0)
+            {
+                for (size_t i = 0; i < sizeof(kUsageHintNames) / sizeof(kUsageHintNames[0]); ++i)
+                    if (std::strcmp(name, kUsageHintNames[i]) == 0)
+                    {
+                        g_HintMemory.shown[i] = count;
+                        ++hints;
+                    }
+            }
+            else if (got >= 2 && std::strcmp(kind, "sound") == 0)
+                g_HintMemory.sounded.emplace_back(name);
+        }
+        std::fclose(f);
+        Game::logMsg("Usage hints: %d already shown this playthrough (%s)", hints, HintMemoryFile().c_str());
+    }
+}
+
+void VR::ResetUsageHints(const char* why)
+{
+    LoadHintMemory();
+    const bool blue = g_HintMemory.blueShift;
+    g_HintMemory = HintMemory{};
+    g_HintMemory.loaded = true;
+    g_HintMemory.blueShift = blue;
+    SaveHintMemory();
+    Game::logMsg("Usage hints: reset (%s)", why);
+}
+
+bool VR::ShowUsageHint(UsageHint id, const char* text, int maxPerStart, const char* detail)
+{
+    static_assert(sizeof(kUsageHintNames) / sizeof(kUsageHintNames[0]) == static_cast<size_t>(UsageHint::Count),
+        "a name for every usage hint");
     const int i = static_cast<int>(id);
-    if (!bmvr::g_VrUsageHints || i < 0 || i >= static_cast<int>(UsageHint::Count) || s_shown[i] >= maxPerStart)
-        return;
-    ++s_shown[i];
-    ShowToast(text, detail ? 4000 : 1800, detail);
+    if (!bmvr::g_VrUsageHints || i < 0 || i >= static_cast<int>(UsageHint::Count))
+        return false;
+    LoadHintMemory();
+    if (g_HintMemory.shown[i] >= maxPerStart)
+        return false;
+    ++g_HintMemory.shown[i];
+    // 3.6 s (user 2026-11-30: 1.8 s went too quickly).
+    ShowToast(text, detail ? 4000 : 3600, detail);
     m_ToastSmall = !detail;
-    Game::logMsg("Usage hint %d: \"%s\"%s (%d/%d this game start)", i, text, detail ? " + detail line" : "",
-        s_shown[i], maxPerStart);
+    // A short notification blip, like Half-Life: Alyx's hint sound: the HEV
+    // suit's own (hev_vox). Only with a weapon's (or action's) first hint
+    // this playthrough, not with each step after it (user 2026-11-30).
+    char group[32];
+    if (id == UsageHint::GrenadeThrow)
+        strncpy_s(group, "grenade", _TRUNCATE);
+    else if (id == UsageHint::CarryThrow)
+        strncpy_s(group, "carry", _TRUNCATE);
+    else if (id == UsageHint::MountedFire)
+        strncpy_s(group, "mounted", _TRUNCATE);
+    else
+        std::snprintf(group, sizeof(group), "%s", MagReload::Def(MagReload::g_Weapon.load()).name);
+    const bool firstOfGroup = std::find(g_HintMemory.sounded.begin(), g_HintMemory.sounded.end(), group)
+        == g_HintMemory.sounded.end();
+    if (firstOfGroup)
+    {
+        g_HintMemory.sounded.emplace_back(group);
+        if (m_Game)
+            m_Game->PlayUiSound("hev_vox/blip.wav");
+    }
+    SaveHintMemory();
+    Game::logMsg("Usage hint %d: \"%s\"%s (%d/%d this playthrough%s)", i, text, detail ? " + detail line" : "",
+        g_HintMemory.shown[i], maxPerStart, firstOfGroup ? ", blip" : "");
+    return true;
+}
+
+// Usage hints and LOADING in the wrist HUD's 5x7 pixel font (vr_hud_font.h)
+// and its amber, with a dark orange glow round the letters and the reload
+// guides' VHS look: thin scanlines rolling down, the same tape flicker and
+// pulse; new hints type in left to right. One time per frame (both eyes
+// alike), head-locked where the old toast sat.
+void VR::DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
+    const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
+{
+    const float pixelAspect = (h > 0) ? (static_cast<float>(w) / static_cast<float>(h)) : m_Aspect;
+    const float aspect = m_OffCenterActive ? m_OffCenterAspect
+        : (bmvr::UseGbMatchViewLock() && m_Aspect > 0.1f) ? m_Aspect : pixelAspect;
+    const float projFov = m_OffCenterActive ? WorldRenderFov() : HorizontalFovForAspect(aspect);
+    const float tanHalf = tanf(projFov * 0.5f * kPi / 180.f);
+    if (!(tanHalf > 0.01f))
+        return;
+    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
+    OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy);
+    auto project = [&](const Vector& world, float& sx, float& sy, float& rhw) -> bool {
+        const Vector d = world - eyeOrig;
+        const float z = d.Dot(fwd);
+        if (z < 0.5f)
+            return false;
+        rhw = 1.f / z;
+        const float ndcX = (d.Dot(right) * rhw) / tanHalf * ocSx + ocOx;
+        const float ndcY = ((d.Dot(up) * rhw) * aspect) / tanHalf * ocSy + ocOy;
+        sx = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
+        sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
+        return true;
+    };
+    // One time per frame (the HUD's present tick), so both eyes match.
+    static uint32_t s_tick = ~0u;
+    static float s_t = 0.f;
+    if (m_PresentTick != s_tick)
+    {
+        s_tick = m_PresentTick;
+        LARGE_INTEGER f{}, c{};
+        QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&c);
+        s_t = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
+    }
+    const float t = s_t;
+    auto hash = [](float n) { const float x = std::sin(n) * 43758.5453f; return x - std::floor(x); };
+
+    const char* text = m_ToastText;
+    const int len = static_cast<int>(std::strlen(text));
+    if (len <= 0)
+        return;
+    const bool loading = std::strcmp(text, "LOADING") == 0;
+    // Same spot as the old toast: 30 units ahead, 5 down, head-locked.
+    const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    const Vector po = GetViewOrigin(body) + fwd * 30.f - up * 5.f;
+    // Cell = one font pixel; advance 6 cells, line pitch 10. Every hint has
+    // the same letter size (user 2026-11-30: long ones came out smaller);
+    // a long one wraps at spaces onto more lines instead.
+    const float cell = loading ? 0.17f : 0.11f;
+    const int maxCols = (std::max)(8, static_cast<int>(16.f / (6.f * cell)));
+    struct Line { int start, count; };
+    Line lines[6]{};
+    int lineCount = 0;
+    for (int pos = 0; pos < len && lineCount < 6;)
+    {
+        while (pos < len && text[pos] == ' ')
+            ++pos;
+        if (pos >= len)
+            break;
+        int end = (std::min)(len, pos + maxCols);
+        if (end < len)
+        {
+            int brk = end;
+            while (brk > pos && text[brk] != ' ')
+                --brk;
+            if (brk > pos)
+                end = brk;
+        }
+        int count = end - pos;
+        while (count > 0 && text[pos + count - 1] == ' ')
+            --count;
+        lines[lineCount++] = { pos, count };
+        pos = end;
+    }
+    if (lineCount == 0)
+        return;
+    const float linePitch = 10.f * cell;
+    const float blockH = (lineCount - 1) * linePitch + 7.f * cell;
+
+    const DWORD now = GetTickCount();
+    const float age = m_ToastStartMs ? (now - m_ToastStartMs) * 0.001f : 1.f;
+    const int left = static_cast<int>(m_ToastUntilMs - now);
+    // LOADING is painted on the eye pair the helper then holds, frozen,
+    // through the load: no fade-in (painted at age 0 it was invisible until
+    // the load ended) and no animation (user 2026-11-30), a still frame of
+    // the same look.
+    const float fadeIn = loading ? 1.f : (std::min)(1.f, age / 0.12f);
+    const float fade = (std::min)(1.f, (std::max)(0.f, left / 400.f)) * fadeIn;
+    const float ta = loading ? 0.f : t;
+    // The reload guides' VHS look, stronger (user 2026-11-30): a deeper tape
+    // flicker, a strong breathing glow, scanlines rolling down through the
+    // letters with a clear dark gap, and now and then one row slipping
+    // sideways like a tracking error.
+    const float flicker = loading ? 1.f : 0.6f + 0.4f * hash(std::floor(ta * 14.f));
+    const float pulse = loading ? 0.6f : 0.5f + 0.5f * std::sin(ta * 4.4f);
+    auto scanline = [&](float v) {
+        // v in font pixels; one thin line per ~1.2 pixels, rolling down.
+        const float x = v / 1.2f - ta * 2.6f;
+        const float d = std::fabs(x - std::floor(x) - 0.5f) * 2.f; // 1 at a line
+        return d > 0.65f ? 1.f : 0.f;
+    };
+    const float slot = std::floor(ta * 6.f);
+    const int slipRow = (!loading && hash(slot * 1.7f) > 0.8f) ? static_cast<int>(hash(slot * 3.1f) * 7.f) : -1;
+    const float slip = (hash(slot * 5.3f) - 0.5f) * 1.6f * cell;
+    // Typing in: ~30 characters a second, line after line.
+    const int shown = loading ? len : static_cast<int>(age * 30.f) + 1;
+
+    // The wrist HUD's colours (amber, or Blue Shift blue) with a dark glow.
+    const bool blue = bmvr::UseBlueHud();
+    struct Rgb { int r, g, b; };
+    const Rgb core = blue ? Rgb{ 64, 168, 255 } : Rgb{ 255, 176, 0 };
+    const Rgb glow = blue ? Rgb{ 10, 50, 150 } : Rgb{ 150, 48, 0 };
+
+    std::vector<MenuVert> quads;
+    quads.reserve(static_cast<size_t>(len) * 35 * 18);
+    bool ok = true;
+    Vector origin = po;
+    auto quad = [&](float u, float v, float qw, float qh, const Rgb& c, float a) {
+        if (a <= 0.003f)
+            return;
+        const int ai = (std::min)(255, static_cast<int>(a * 255.f));
+        const D3DCOLOR col = D3DCOLOR_ARGB(ai, (std::min)(255, c.r), (std::min)(255, c.g), (std::min)(255, c.b));
+        const Vector p[4] = { origin + right * u - up * v, origin + right * (u + qw) - up * v,
+            origin + right * u - up * (v + qh), origin + right * (u + qw) - up * (v + qh) };
+        MenuVert mv[4]{};
+        for (int i = 0; i < 4; ++i)
+        {
+            if (!project(p[i], mv[i].x, mv[i].y, mv[i].rhw))
+            {
+                ok = false;
+                return;
+            }
+            mv[i].color = col;
+        }
+        const int order[6] = { 0, 1, 2, 1, 3, 2 };
+        for (int k : order)
+            quads.push_back(mv[k]);
+    };
+    // Layer: 0 = outer glow, 1 = inner glow, 2 = the letters (three strips
+    // per font pixel, so the scanlines are thinner than the pixels).
+    const float glowA = fade * flicker * (0.65f + 0.7f * pulse);
+    const float letterFlicker = 0.72f + 0.28f * (flicker - 0.6f) / 0.4f;
+    for (int layer = 0; layer < 3 && ok; ++layer)
+    {
+        int typed = 0;
+        for (int ln = 0; ln < lineCount && ok; ++ln)
+        {
+            const Line& L = lines[ln];
+            const float lineW = (L.count * 6.f - 1.f) * cell;
+            origin = po - right * (lineW * 0.5f) + up * (blockH * 0.5f - ln * linePitch);
+            for (int i = 0; i < L.count && ok; ++i, ++typed)
+            {
+                if (typed >= shown)
+                    break;
+                const uint8_t* g = bmvr::HudGlyph5x7(text[L.start + i]);
+                if (!g)
+                    continue;
+                for (int row = 0; row < 7; ++row)
+                {
+                    const float dx = (row == slipRow && ln == static_cast<int>(slot) % lineCount) ? slip : 0.f;
+                    for (int col = 0; col < 5; ++col)
+                    {
+                        if (!(g[row] & (0x10 >> col)))
+                            continue;
+                        const float u = (i * 6.f + col) * cell + dx, v = row * cell;
+                        switch (layer)
+                        {
+                        case 0: { const float e = cell * 1.2f; quad(u - e, v - e, cell + 2.f * e, cell + 2.f * e, glow, 0.11f * glowA); break; }
+                        case 1: { const float e = cell * 0.5f; quad(u - e, v - e, cell + 2.f * e, cell + 2.f * e, glow, 0.22f * glowA); break; }
+                        default:
+                            for (int s3 = 0; s3 < 3; ++s3)
+                            {
+                                // The wrist HUD's own amber at its opacity; the
+                                // scanlines and flicker change only how bright
+                                // it is, so the dark glow under the letters
+                                // never shifts the tone.
+                                const float sv = v + s3 * cell * 0.28f;
+                                const float k = (0.6f + 0.4f * scanline(row + (s3 + 0.5f) / 3.f)) * letterFlicker;
+                                const Rgb c{ static_cast<int>(core.r * k), static_cast<int>(core.g * k), static_cast<int>(core.b * k) };
+                                quad(u, sv, cell * 0.84f, cell * 0.28f, c, (235.f / 255.f) * fade);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (!ok || quads.empty())
+        return;
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    device->SetTexture(0, nullptr);
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(quads.size() / 3), quads.data(), sizeof(MenuVert));
 }
 
 bool VR::FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label, int& hand, bool& hold) const
@@ -4185,7 +4566,9 @@ bool VR::BoundButtonHint(bmvr::BindAction a, const char* fallback, const char* w
             const char* o = bmvr::BindInputLabel(in.reserved0, in.systemName, 1 - hand, static_cast<bmvr::BindInput>(i));
             shared = o && std::strcmp(o, label) == 0;
         }
-        std::snprintf(button, sizeof(button), "%s%s%s", hold ? "HOLD " : "", shared ? (hand == 0 ? "LEFT " : "RIGHT ") : "", label);
+        // Left-handed: bind hand 0 is the right controller (ButtonMapper).
+        const bool leftCtrl = (hand == 0) != bmvr::MirrorControls();
+        std::snprintf(button, sizeof(button), "%s%s%s", hold ? "HOLD " : "", shared ? (leftCtrl ? "LEFT " : "RIGHT ") : "", label);
     }
     else
         strncpy_s(button, fallback, _TRUNCATE);
@@ -4195,9 +4578,31 @@ bool VR::BoundButtonHint(bmvr::BindAction a, const char* fallback, const char* w
     return bound;
 }
 
+bool VR::BoundButtonPhrase(bmvr::BindAction a, const char* fallback, const char* what, char* out, size_t n) const
+{
+    // "PRESS A TO <what>" / "HOLD B TO <what>" (user 2026-11-30: reads
+    // better than "A = <what>"); the button named as in BoundButtonHint.
+    char eq[64]{};
+    const bool bound = BoundButtonHint(a, fallback, what, eq, sizeof(eq));
+    const char* sep = std::strstr(eq, " = ");
+    std::string button = sep ? std::string(eq, static_cast<size_t>(sep - eq)) : std::string(fallback);
+    bool hold = false;
+    if (button.rfind("HOLD ", 0) == 0)
+    {
+        hold = true;
+        button.erase(0, 5);
+    }
+    std::snprintf(out, n, "%s %s TO %s", hold ? "HOLD" : "PRESS", button.c_str(), what);
+    return bound;
+}
+
 void VR::ShowToast(const char* text, DWORD ms, const char* detail)
 {
     m_ToastSmall = false;
+    // A new message types in again (holographic hints); the same one shown
+    // again while still up keeps going.
+    if (!ToastVisible() || std::strcmp(m_ToastText, text ? text : "") != 0 || m_ToastStartMs == 0)
+        m_ToastStartMs = GetTickCount();
     strncpy_s(m_ToastText, text ? text : "", _TRUNCATE);
     strncpy_s(m_ToastDetail, detail ? detail : "", _TRUNCATE);
     m_ToastUntilMs = GetTickCount() + ms;
@@ -4230,6 +4635,12 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     }
     if (!device || !ToastVisible())
         return;
+    // Usage hints and LOADING: the holographic HUD-font look.
+    if (m_ToastDetail[0] == 0 && (m_ToastSmall || std::strcmp(m_ToastText, "LOADING") == 0))
+    {
+        DrawHoloToast(device, stereoEye, w, h, eyeOrig, fwd, right, up);
+        return;
+    }
     if (g_Gfx.device && g_Gfx.device != device)
         ReleaseGfx();
     g_Gfx.device = device;

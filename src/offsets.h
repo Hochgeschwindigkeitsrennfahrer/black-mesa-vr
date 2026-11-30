@@ -511,6 +511,10 @@ public:
     // GetRenderTargetDimensions (8) and BindLightmapPage (10).
     static constexpr int kIMatRenderContext_Bind = 0x24;
     static constexpr int kIMatRenderContext_GetViewport = 0x9C;
+    // CullMode(MaterialCullMode_t: 0 = CCW, 1 = CW): SDK slot 38 + IRefCounted = 40, between GetViewport (39) and
+    // SetHeightClipMode (41), the Source 2013 order every slot above matches. Left-handed mode: the reflected
+    // viewmodel is drawn with CW culling (Hooks::dDepthRange). Inferred, not traced in the binary.
+    static constexpr int kIMatRenderContext_CullMode = 0xA0;
     // SetHeightClipMode(MaterialHeightClipMode_t) / SetHeightClipZ(float): SDK slots 39/40 + IRefCounted = 41/42.
     // client.dll CBaseWorldView::PushView calls [ctx+0xA8](waterZ) then [ctx+0xA4](mode) (beta 26672462: 0x1FDD2F,
     // 0x1FDDF2, 0x2033D6, 0x2034E2).

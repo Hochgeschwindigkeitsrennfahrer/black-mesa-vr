@@ -15,6 +15,10 @@ std::atomic<float> ReloadGhost::g_Bones[ReloadGhost::kMaxBones][12]{};
 std::atomic<float> ReloadGhost::g_Near{ 0.f };
 std::atomic<unsigned> ReloadGhost::g_Ms{ 0 };
 std::atomic<unsigned> ReloadGhost::g_SinceMs{ 0 };
+std::atomic<int> ReloadGhost::g_ArmedWeapon{ -1 };
+std::atomic<bool> ReloadGhost::g_PinArmed{ false };
+std::atomic<bool> ReloadGhost::g_ArmedReload{ false };
+std::atomic<bool> ReloadGhost::g_PumpQuiet{ false };
 
 const ReloadGhost::PartDef& ReloadGhost::Def(int part)
 {
@@ -28,6 +32,7 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part)
         { "shotgun_pump", "models/weapons/v_shotgun.mdl", { "bone_pump", nullptr, nullptr }, false },
         { "crossbow_mag", "models/weapons/v_crossbow.mdl", { "clip_export_bone", nullptr, nullptr }, true },
         { "grenade_pin", "models/weapons/v_grenade.mdl", { "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" }, false },
+        { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
     };
     static const PartDef kNoneDef{ "none", nullptr, { nullptr, nullptr, nullptr }, false };
     return (part >= 0 && part < kCount) ? kDefs[part] : kNoneDef;
@@ -37,7 +42,7 @@ namespace
 {
     bool GuidesOn()
     {
-        return bmvr::g_VrReloadGuides && bmvr::PhysicalWeapon(bmvr::g_VrMagReload) && !bmvr::g_LeftHanded;
+        return bmvr::g_VrReloadGuides && bmvr::PhysicalWeapon(bmvr::g_VrMagReload);
     }
 }
 
@@ -47,7 +52,25 @@ int ReloadGhost::WantedGunPart()
     if (!GuidesOn())
         return kNone;
     const int weapon = g_Weapon.load(std::memory_order_relaxed);
+    if (weapon == kWeaponNone)
+        return kNone;
     const int st = g_State.load(std::memory_order_relaxed);
+    // A magazine / shell in the hand always shows where it goes (user
+    // 2026-11-30: also without a click on the empty gun first). The .357's
+    // speed loader stays with its hints.
+    if (st == kInHand)
+    {
+        switch (weapon)
+        {
+        case kWeaponGlock: return kGlockMag;
+        case kWeaponMp5: return kMp5Mag;
+        case kWeaponCrossbow: return kXbowMag;
+        case kWeaponShotgun: return kShotgunShell;
+        default: break;
+        }
+    }
+    if (g_ArmedWeapon.load(std::memory_order_relaxed) != weapon)
+        return kNone;
     const bool grabbed = g_BoltGrab.load(std::memory_order_relaxed);
     const bool needRack = g_NeedRack.load(std::memory_order_relaxed);
     switch (weapon)
@@ -67,20 +90,31 @@ int ReloadGhost::WantedGunPart()
     }
     case kWeaponShotgun:
     {
-        // A shell in the hand: the port. Else after a shot the pump (only
-        // with shells in: an empty tube is loaded first), else an empty tube:
-        // the port. The pump guide goes as soon as the support hand works it.
+        // A shell in the hand: the port. Fired dry (pull on an empty tube):
+        // the port until the tube is full, then the pump (user 2026-11-30:
+        // not the pump after every shell). A pull with shells in that were
+        // not pumped: the pump.
         if (st == kInHand)
             return kShotgunShell;
-        if (grabbed)
-            return kNone;
         const int shells = g_DisplayClip.load(std::memory_order_relaxed);
-        if (needRack && shells > 0)
+        // The pump stays lit while the hand works it, until the whole
+        // stroke (back and forward) is done (user 2026-11-30: both motions
+        // are needed); it moves with the pump.
+        if (grabbed)
+            return (needRack && shells > 0) ? kShotgunPump : kNone;
+        const int maxShells = MagReload::Def(kWeaponShotgun).maxClip;
+        if (ReloadGhost::g_ArmedReload.load(std::memory_order_relaxed) && shells < maxShells)
+            return kShotgunShell;
+        if (needRack && shells > 0 && !(ReloadGhost::g_PumpQuiet.load(std::memory_order_relaxed) && shells < maxShells))
             return kShotgunPump;
         if (shells == 0)
             return kShotgunShell;
         return kNone;
     }
+    case kWeapon357:
+        // Armed only by the .357's own hints (vr.cpp): the cylinder is open
+        // and waits for a speed loader (in the hand or not yet taken).
+        return (st == kEmpty || st == kInHand) ? kRevolverLoader : kNone;
     default:
         return kNone;
     }
@@ -89,7 +123,8 @@ int ReloadGhost::WantedGunPart()
 int ReloadGhost::PinPart()
 {
     using namespace MagReload;
-    if (!GuidesOn() || !bmvr::g_VrGrenadePin || !g_PinWeapon.load(std::memory_order_relaxed))
+    if (!GuidesOn() || !bmvr::g_VrGrenadePin || !g_PinWeapon.load(std::memory_order_relaxed)
+        || !ReloadGhost::g_PinArmed.load(std::memory_order_relaxed))
         return kNone;
     return g_PinState.load(std::memory_order_relaxed) == kPinIn ? kPin : kNone;
 }
@@ -103,6 +138,7 @@ float ReloadGhost::Nearness(int part)
     case kMp5Mag:
     case kXbowMag:
     case kShotgunShell:
+    case kRevolverLoader:
     {
         // Magazine / shell in the hand: brightens over the last 20 cm to the
         // seat (g_SeatDistCm is updated while one is in the hand).

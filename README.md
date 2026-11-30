@@ -26,9 +26,15 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   again to let go) and **Grip area scale** (a bigger zone if the gun is hard to take).
 - **Manual reloads:** pull the magazine, take a new one from your hip and seat it, rack the slide or bolt, load
   shotgun shells one by one. On by default; Hands & Weapons > Physical weapons off = reload with a button.
+- **Left-handed mode** (Hands & Weapons > Hands & HUD > Left-handed): the gun in the left hand with everything else
+  mirrored: the weapon model (Black Mesa's own hands on it), the controls (fire on the left trigger, move with the
+  right stick, turn with the left), the grab zones (ammo at the right hip, pistol at the left hip) and the manual
+  reloads with the right hand. The sights stay where they are, so aim is unchanged. "Left-handed controls" off keeps
+  the normal control scheme and only mirrors the hands, gun and HUD.
 - **Reload guides:** an orange, VHS-style hologram on the gun shows the next reload step: where the ejected magazine
   goes back in, then the slide or charging handle to pull, the shotgun's loading port and pump, and the grenade's pin.
-  It brightens as your hand gets there. Hands & Weapons > Physical weapons > Reload guides (and its brightness).
+  It shows once a magazine comes out or the trigger clicks on an empty gun, and brightens as your hand gets there.
+  Hands & Weapons > Physical weapons > Reload guides. Shotgun shells go in two at a time (same section, can be off).
 - **Grab gestures:** a hand behind a shoulder, at a hip or (left hand) at the forehead + grip. Each zone has a setting
   per hand: the right hand draws a weapon (default: right shoulder crowbar, right hip pistol, above the left hip MP5;
   "Dynamic" zones keep what you put away there), the left hand does an action (quick save, flashlight, ammo, quick
@@ -50,7 +56,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   you get hit**.
 - **Usage hints:** short messages the first times you carry a prop or take a mounted gun, naming your own alt-fire
   button, and when a reload step is missing ("PUMP IT"). General tab > Usage hints.
-- **Aim marker and laser:** one preset: off, a red dot only on guns without sights (tau, gluon, crossbow), a red dot (default), or a red dot with a laser beam.
+- **Aim marker and laser:** one preset: off, a red dot only on guns without sights (tau, gluon, crossbow; default), a red dot on every gun, or a red dot with a laser beam.
 - **Flashlight** on the right grip, optionally in the left hand or on the left Square/X button.
 - Snap or smooth turning, crouch while held or toggle, sprint toggle, recenter. Cutscene cameras can take your view
   with them as the scene was made; turn that off if it is too much for your VR legs.
