@@ -14015,7 +14015,7 @@ void VR::DrawRpgLockRing(IDirect3DDevice9* device, float sx, float sy, UINT h) c
         float x, y, z, rhw;
         D3DCOLOR color;
     };
-    // Own size (Debug tab, "RPG laser ring size"), not the aim marker's: the
+    // Own size (bmvr_rpg_ring_scale), not the aim marker's: the
     // marker size floored at 1 here made the ring flat-HUD sized, which reads
     // large in the headset, most of all on far targets (user 2026-11-23).
     float scale = bmvr::g_VrRpgRingScale;
@@ -17792,7 +17792,7 @@ bool VR::TwoHandGunHudAngles(const QAngle& gunCtrlAng, QAngle& out, Vector& shif
     // two-hand one, so the per-weapon placement (VR/ammo_hud.txt) keeps its
     // meaning and nothing moves at the moment the support hand grabs.
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    if (!m_TwoHandActive || !m_TwoHandHudValid || bmvr::g_TwoHandAmmoHudFollowsHand)
+    if (!m_TwoHandActive || !m_TwoHandHudValid)
         return false;
     Vector f, r, u;
     QAngle::AngleVectors(gunCtrlAng, &f, &r, &u);

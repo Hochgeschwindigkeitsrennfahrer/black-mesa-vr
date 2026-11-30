@@ -411,38 +411,17 @@ namespace
             { "Show developer rows", RowKind::Toggle, "VrPanelDevRows", &bmvr::g_PanelDevRows, nullptr, 0, 0, 0, nullptr },
             // Every row of this tab back to its built-in default (logs, A/B fixes, tests, engine rows;
             // god/noclip/notarget off). "Show developer rows" stays as it is.
-            // CPU/GPU work removed without changing the image; off = the stock path, for A/B.
-            { "SAVINGS (SAME IMAGE)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Post copies: swap, no copy", RowKind::Toggle, "PostCopySwap", &bmvr::g_PostCopySwap, nullptr, 0, 0, 0, nullptr },
-            { "Light shadows: once per frame", RowKind::Toggle, "ShadowsOncePerFrame", &bmvr::g_ShadowsOncePerFrame, nullptr, 0, 0, 0, nullptr },
-            { "Limit refractions per eye", RowKind::Toggle, "RefractOncePerEye", &bmvr::g_RefractOncePerEye, nullptr, 0, 0, 0, nullptr },
-            // Copies per eye the row above lets through (1 = once); more = glass behind glass refracts again.
-            { "Refraction copies per eye", RowKind::Number, "RefractCopiesPerEye", nullptr, &bmvr::g_RefractCopiesPerEye, 6.f, 1.f, 20.f, "%.0f" },
-            // Capture/view tests are not saved (no key): always off after a restart.
-            { "LOGS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // Lens flare positions per eye into the log; switch on when a flare sits in the wrong place.
-            { "Flare position log", RowKind::Toggle, nullptr, &bmvr::g_FlareLog, nullptr, 0, 0, 0, nullptr },
-            { "VIEW TESTS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Freeze head pose", RowKind::Toggle, nullptr, &bmvr::g_FreezeHead, nullptr, 0, 0, 0, nullptr },
-            // Skips Black Mesa's Xen fog (Xog) draws by material: global = __gbxog0,
-            // volumes = the local fog volumes. Draw hooks run while on.
-            { "Hide Xen fog", RowKind::Choice, nullptr, nullptr, &bmvr::g_DebugHideXog, 1.f, 0.f, 3.f, "Off|Global|Volumes|Both" },
-            // Experiments; saved like the other settings, off by default.
-            { "TESTS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Glow test area size", RowKind::Number, "GlowProxyScale", nullptr, &bmvr::g_GlowProxyScale, 0.5f, 1.f, 8.f, "%.1fx" },
-            // User 2026-11-27: "006" rockets; A/B the HUD without the dim leading zeros.
-            { "HUD leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
-            { "RPG laser ring size", RowKind::Number, "VrRpgRingScale", nullptr, &bmvr::g_VrRpgRingScale, 0.05f, 0.1f, 3.f, "%.2fx" },
-            // Grab-zone body frame (see "Grab zones follow the body" under FIXES).
-            { "Body yaw: dead zone", RowKind::Number, "BodyYawDeadzoneDeg", nullptr, &bmvr::g_BodyYawDeadzoneDeg, 5.f, 0.f, 90.f, "%.0f\xB0" },
-            { "Body yaw: hard limit", RowKind::Number, "BodyYawHardLimitDeg", nullptr, &bmvr::g_BodyYawHardLimitDeg, 5.f, 20.f, 180.f, "%.0f\xB0" },
-            { "Body yaw: catch-up delay", RowKind::Number, "BodyYawCatchUpSec", nullptr, &bmvr::g_BodyYawCatchUpSec, 0.1f, 0.f, 5.f, "%.1f s" },
-            { "Head hold: angle", RowKind::Number, "PoseHoldDeg", nullptr, &bmvr::g_PoseHoldDeg, 0.02f, 0.f, 1.f, "%.2f\xB0" },
-            { "Head hold: distance", RowKind::Number, "PoseHoldMm", nullptr, &bmvr::g_PoseHoldMm, 0.5f, 0.f, 20.f, "%.1f mm" },
             // Engine cvars: "cvar:" keys go to the console on the game thread
             // (never saved); the shown value is read back while the panel is open.
-            { "ENGINE (CONSOLE)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "CHEATS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "sv_cheats", RowKind::Toggle, "cvar:sv_cheats", &g_EngSvCheats, nullptr, 0, 0, 0, nullptr },
+            // Turning one on also sets sv_cheats 1.
+            { "God mode", RowKind::Toggle, "cmd:god", &g_DevGod, nullptr, 0, 0, 0, nullptr },
+            { "No clip", RowKind::Toggle, "cmd:noclip", &g_DevNoclip, nullptr, 0, 0, 0, nullptr },
+            { "No target", RowKind::Toggle, "cmd:notarget", &g_DevNotarget, nullptr, 0, 0, 0, nullptr },
+            // sv_cheats 1 + impulse 101: all weapons and ammo (applied when the game runs again).
+            { "All weapons", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "impulse101" },
+            { "ENGINE CVARS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "r_occlusion", RowKind::Toggle, "cvar:r_occlusion", &g_EngOcclusion, nullptr, 0, 0, 0, nullptr },
             // Black Mesa's GPU-query occlusion (engine/occlusionproxy draws + query readback, per eye).
             { "r_occlusion_tracker_enabled", RowKind::Toggle, "cvar:r_occlusion_tracker_enabled", &g_EngOccTracker, nullptr, 0, 0, 0, nullptr },
@@ -450,50 +429,6 @@ namespace
             { "r_dopixelvisibility", RowKind::Toggle, "cvar:r_dopixelvisibility", &g_EngPixelVis, nullptr, 0, 0, 0, nullptr },
             { "r_3dsky", RowKind::Toggle, "cvar:r_3dsky", &g_Eng3dSky, nullptr, 0, 0, 0, nullptr },
             { "rope_smooth_minwidth", RowKind::Number, "cvar:rope_smooth_minwidth", nullptr, &g_EngRopeMinWidth, 0.1f, 0.f, 3.f, "%.1f" },
-            // Turning one on also sets sv_cheats 1.
-            { "God mode", RowKind::Toggle, "cmd:god", &g_DevGod, nullptr, 0, 0, 0, nullptr },
-            { "No clip", RowKind::Toggle, "cmd:noclip", &g_DevNoclip, nullptr, 0, 0, 0, nullptr },
-            { "No target", RowKind::Toggle, "cmd:notarget", &g_DevNotarget, nullptr, 0, 0, 0, nullptr },
-            // sv_cheats 1 + impulse 101: all weapons and ammo (applied when the game runs again).
-            { "All weapons", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "impulse101" },
-            // bmvr_* fixes and tests (on/off for A/B); not saved: a restart
-            // brings back the defaults.
-            { "FIXES: RENDERING", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Glow queries per eye", RowKind::Toggle, nullptr, &bmvr::g_PixelVisPerEye, nullptr, 0, 0, 0, nullptr },
-            // User 2026-11-30: Blue Shift tram glass doubled reflections (mirror the window per eye) and
-            // slow (see-through = one more world render per eye; on = copy of the eye image instead).
-            { "Glass reflection per eye", RowKind::Toggle, "GlassMirrorFix", &bmvr::g_GlassMirrorFix, nullptr, 0, 0, 0, nullptr },
-            { "Glass see-through from eye (faster)", RowKind::Toggle, "GlassRefractFromEye", &bmvr::g_GlassRefractFromEye, nullptr, 0, 0, 0, nullptr },
-            { "World model leak fix", RowKind::Toggle, "WorldModelFix", &bmvr::g_WorldModelFix, nullptr, 0, 0, 0, nullptr },
-            { "Glow through objects fix", RowKind::Toggle, nullptr, &bmvr::g_GlowCountDepthFix, nullptr, 0, 0, 0, nullptr },
-            { "Lights culled per eye", RowKind::Toggle, nullptr, &bmvr::g_LightCullEyeView, nullptr, 0, 0, 0, nullptr },
-            { "Flares on each eye's axis", RowKind::Toggle, nullptr, &bmvr::g_FlareEyeAxis, nullptr, 0, 0, 0, nullptr },
-            { "Sky water per eye", RowKind::Toggle, nullptr, &bmvr::g_SkyWaterPerEye, nullptr, 0, 0, 0, nullptr },
-            { "Underwater world fix", RowKind::Toggle, nullptr, &bmvr::g_EyeUnderwaterWorld, nullptr, 0, 0, 0, nullptr },
-            { "Xen ground fog off", RowKind::Toggle, nullptr, &bmvr::g_XenGlobalFogOff, nullptr, 0, 0, 0, nullptr },
-            // User 2026-11-27: fog noise was looked up by view direction (at infinity in stereo).
-            // Auto (user 2026-11-27): the lab floor needs World, far walls blotch with it.
-            { "Xen fog noise", RowKind::Choice, "XenFogNoise", nullptr, &bmvr::g_XenFogNoiseMode, 1.f, 0.f, 3.f, "Stock|Centre eye|World|Auto" },
-            { "Xen fog noise size", RowKind::Number, "XenFogNoiseSize", nullptr, &bmvr::g_XenFogNoiseSize, 32.f, 32.f, 2048.f, "%.0f u" },
-            { "Xen fog: world noise up to", RowKind::Number, "XenFogWorldNear", nullptr, &bmvr::g_XenFogWorldNear, 50.f, 0.f, 4000.f, "%.0f u" },
-            { "Xen fog: centre eye from", RowKind::Number, "XenFogWorldFar", nullptr, &bmvr::g_XenFogWorldFar, 100.f, 100.f, 8000.f, "%.0f u" },
-            // User 2026-11-27: god rays changed with head pitch (mask depth along the view axis).
-            { "God rays steady with head pitch", RowKind::Toggle, "GodRayRadialMask", &bmvr::g_GodRayRadialMask, nullptr, 0, 0, 0, nullptr },
-            // User 2026-11-28: the blur's 64 taps read as stacked layers that tilt with head yaw.
-            { "God rays smooth layers", RowKind::Toggle, nullptr, &bmvr::g_GodRayJitter, nullptr, 0, 0, 0, nullptr },
-            { "God rays samples (test)", RowKind::Choice, nullptr, nullptr, &bmvr::g_GodRaySamples, 1.f, 0.f, 3.f, "Game|32|16|128" },
-            { "God rays blur size", RowKind::Choice, "GodRayBlurScale", nullptr, &bmvr::g_GodRayBlurScale, 1.f, 0.f, 2.f, "Full|Half|Quarter" },
-            { "Particles after water", RowKind::Toggle, "ParticlesLast", &bmvr::g_ParticlesLast, nullptr, 0, 0, 0, nullptr },
-            { "Titles glow + scanlines", RowKind::Toggle, nullptr, &bmvr::g_TitleGlow, nullptr, 0, 0, 0, nullptr },
-            { "HEV boot-up HUD inset", RowKind::Number, nullptr, nullptr, &bmvr::g_BootHudInset, 25.f, 0.f, 500.f, "%.0f px" },
-            { "HEV boot-up HUD size", RowKind::Number, nullptr, nullptr, &bmvr::g_BootHudScale, 0.05f, 0.5f, 2.f, "%.2fx" },
-            { "FIXES: TRACKING, WEAPONS, GAME", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Hands + laser per-frame snapshot", RowKind::Toggle, nullptr, &bmvr::g_McHandSnapshot, nullptr, 0, 0, 0, nullptr },
-            { "No stun/blur overlays", RowKind::Toggle, nullptr, &bmvr::g_VrSkipScreenEffects, nullptr, 0, 0, 0, nullptr },
-            { "Gun hand cuff closed", RowKind::Toggle, nullptr, &bmvr::g_GunHandCuffCap, nullptr, 0, 0, 0, nullptr },
-            { "Grab zones follow the body", RowKind::Toggle, nullptr, &bmvr::g_GestureBodyFrame, nullptr, 0, 0, 0, nullptr },
-            { "Pump stroke at the controller", RowKind::Toggle, nullptr, &bmvr::g_PumpStrokeAtController, nullptr, 0, 0, 0, nullptr },
-            { "Tripmine placed along its face", RowKind::Toggle, nullptr, &bmvr::g_TripmineFaceAim, nullptr, 0, 0, 0, nullptr },
             // Live per-weapon support hand + mag seat trim for the weapon in the hand (saved in
             // VR/viewmodel_offsets.txt by VR::SyncHeldWeaponAngleRows). The angle trims
             // (pitch/yaw/roll) have no rows since the hand-pose hold (user 2026-11-24);
@@ -517,20 +452,70 @@ namespace
             // (user 2026-11-27), in the ammo panel's plane.
             { "Health HUD with two hands", RowKind::Choice, nullptr, nullptr, &bmvr::g_AmmoHudHealthSide, 1.f, 0.f, 3.f, "Above ammo|Left of ammo|Right of ammo|Below ammo" },
             { "Health HUD gap", RowKind::Number, nullptr, nullptr, &bmvr::g_AmmoHudHealthGap, 0.05f, -1.f, 2.f, "%+.2f" },
-            // A/B (user 2026-11-25): off = with both hands on a long gun the panel
-            // stays on the gun's aim; on = the old gun-hand controller rotation.
-            { "Two hands: ammo HUD follows hand", RowKind::Toggle, nullptr, &bmvr::g_TwoHandAmmoHudFollowsHand, nullptr, 0, 0, 0, nullptr },
             // Per ladder model, for the last rung held (VR::SyncLadderGripRows).
             { "LADDER GRIP TUNING (SAVED PER LADDER MODEL)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Grip out (toward you)", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneOutCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
             { "Grip up", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneUpCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
             { "Grip curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
-            { "G-MAN GESTURE TUNING", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Force gesture (tuning)", RowKind::Toggle, nullptr, &bmvr::g_VrGmanGestureForce, nullptr, 0, 0, 0, nullptr },
-            { "Finger straight", RowKind::Number, nullptr, nullptr, &bmvr::g_VrGmanFingerStraight, 0.05f, 0.f, 0.5f, "%.2f" },
-            { "Thumb curl", RowKind::Number, nullptr, nullptr, &bmvr::g_VrGmanThumbCurl, 0.1f, 0.f, 2.f, "%.1f" },
-            { "Thumb swing", RowKind::Number, nullptr, nullptr, &bmvr::g_VrGmanThumbSwing, 0.1f, 0.f, 1.5f, "%.1f" },
-            { "Finger twist", RowKind::Number, "VrGmanFingerTwist", nullptr, &bmvr::g_VrGmanFingerTwistDeg, 1.f, -30.f, 30.f, "%+.0f deg" },
+            // Right column with developer rows on. bmvr_* fixes and tests (on/off for
+            // A/B) by subject; rows without a key are not saved: a restart brings back
+            // the defaults.
+            { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "GLOWS & FLARES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Glow queries per eye", RowKind::Toggle, nullptr, &bmvr::g_PixelVisPerEye, nullptr, 0, 0, 0, nullptr },
+            { "Glow through objects fix", RowKind::Toggle, nullptr, &bmvr::g_GlowCountDepthFix, nullptr, 0, 0, 0, nullptr },
+            { "Flares on each eye's axis", RowKind::Toggle, nullptr, &bmvr::g_FlareEyeAxis, nullptr, 0, 0, 0, nullptr },
+            // Lens flare positions per eye into the log; switch on when a flare sits in the wrong place.
+            { "Flare position log", RowKind::Toggle, nullptr, &bmvr::g_FlareLog, nullptr, 0, 0, 0, nullptr },
+            { "GLASS & WATER", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // User 2026-11-30: Blue Shift tram glass doubled reflections (mirror the window per eye) and
+            // slow (see-through = one more world render per eye; on = copy of the eye image instead).
+            { "Glass reflection per eye", RowKind::Toggle, "GlassMirrorFix", &bmvr::g_GlassMirrorFix, nullptr, 0, 0, 0, nullptr },
+            { "Glass see-through from eye (faster)", RowKind::Toggle, "GlassRefractFromEye", &bmvr::g_GlassRefractFromEye, nullptr, 0, 0, 0, nullptr },
+            { "Limit refractions per eye", RowKind::Toggle, "RefractOncePerEye", &bmvr::g_RefractOncePerEye, nullptr, 0, 0, 0, nullptr },
+            // Copies per eye the row above lets through (1 = once); more = glass behind glass refracts again.
+            { "Refraction copies per eye", RowKind::Number, "RefractCopiesPerEye", nullptr, &bmvr::g_RefractCopiesPerEye, 6.f, 1.f, 20.f, "%.0f" },
+            { "Sky water per eye", RowKind::Toggle, nullptr, &bmvr::g_SkyWaterPerEye, nullptr, 0, 0, 0, nullptr },
+            { "Underwater world fix", RowKind::Toggle, nullptr, &bmvr::g_EyeUnderwaterWorld, nullptr, 0, 0, 0, nullptr },
+            { "Particles after water", RowKind::Toggle, "ParticlesLast", &bmvr::g_ParticlesLast, nullptr, 0, 0, 0, nullptr },
+            { "XEN FOG", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Xen ground fog off", RowKind::Toggle, nullptr, &bmvr::g_XenGlobalFogOff, nullptr, 0, 0, 0, nullptr },
+            // User 2026-11-27: fog noise was looked up by view direction (at infinity in stereo).
+            // Auto (user 2026-11-27): the lab floor needs World, far walls blotch with it.
+            { "Xen fog noise", RowKind::Choice, "XenFogNoise", nullptr, &bmvr::g_XenFogNoiseMode, 1.f, 0.f, 3.f, "Stock|Centre eye|World|Auto" },
+            { "Xen fog noise size", RowKind::Number, "XenFogNoiseSize", nullptr, &bmvr::g_XenFogNoiseSize, 32.f, 32.f, 2048.f, "%.0f u" },
+            { "Xen fog: world noise up to", RowKind::Number, "XenFogWorldNear", nullptr, &bmvr::g_XenFogWorldNear, 50.f, 0.f, 4000.f, "%.0f u" },
+            { "Xen fog: centre eye from", RowKind::Number, "XenFogWorldFar", nullptr, &bmvr::g_XenFogWorldFar, 100.f, 100.f, 8000.f, "%.0f u" },
+            // Skips Black Mesa's Xen fog (Xog) draws by material: global = __gbxog0,
+            // volumes = the local fog volumes. Draw hooks run while on.
+            { "Hide Xen fog", RowKind::Choice, nullptr, nullptr, &bmvr::g_DebugHideXog, 1.f, 0.f, 3.f, "Off|Global|Volumes|Both" },
+            { "GOD RAYS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // User 2026-11-27: god rays changed with head pitch (mask depth along the view axis).
+            { "God rays steady with head pitch", RowKind::Toggle, "GodRayRadialMask", &bmvr::g_GodRayRadialMask, nullptr, 0, 0, 0, nullptr },
+            // User 2026-11-28: the blur's 64 taps read as stacked layers that tilt with head yaw.
+            { "God rays smooth layers", RowKind::Toggle, nullptr, &bmvr::g_GodRayJitter, nullptr, 0, 0, 0, nullptr },
+            { "God rays samples (test)", RowKind::Choice, nullptr, nullptr, &bmvr::g_GodRaySamples, 1.f, 0.f, 3.f, "Game|32|16|128" },
+            { "God rays blur size", RowKind::Choice, "GodRayBlurScale", nullptr, &bmvr::g_GodRayBlurScale, 1.f, 0.f, 2.f, "Full|Half|Quarter" },
+            { "LIGHTS & FRAME", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Lights culled per eye", RowKind::Toggle, nullptr, &bmvr::g_LightCullEyeView, nullptr, 0, 0, 0, nullptr },
+            { "Light shadows: once per frame", RowKind::Toggle, "ShadowsOncePerFrame", &bmvr::g_ShadowsOncePerFrame, nullptr, 0, 0, 0, nullptr },
+            { "Post copies: swap, no copy", RowKind::Toggle, "PostCopySwap", &bmvr::g_PostCopySwap, nullptr, 0, 0, 0, nullptr },
+            { "World model leak fix", RowKind::Toggle, "WorldModelFix", &bmvr::g_WorldModelFix, nullptr, 0, 0, 0, nullptr },
+            { "TRACKING, HANDS & HUD", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Hands + laser per-frame snapshot", RowKind::Toggle, nullptr, &bmvr::g_McHandSnapshot, nullptr, 0, 0, 0, nullptr },
+            { "Pump stroke at the controller", RowKind::Toggle, nullptr, &bmvr::g_PumpStrokeAtController, nullptr, 0, 0, 0, nullptr },
+            { "Head hold: angle", RowKind::Number, "PoseHoldDeg", nullptr, &bmvr::g_PoseHoldDeg, 0.02f, 0.f, 1.f, "%.2f\xB0" },
+            { "Head hold: distance", RowKind::Number, "PoseHoldMm", nullptr, &bmvr::g_PoseHoldMm, 0.5f, 0.f, 20.f, "%.1f mm" },
+            { "Freeze head pose", RowKind::Toggle, nullptr, &bmvr::g_FreezeHead, nullptr, 0, 0, 0, nullptr },
+            // User 2026-11-27: "006" rockets; A/B the HUD without the dim leading zeros.
+            { "HUD leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
+            { "GRAB ZONES: FOLLOW YOUR BODY", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Shoulder / hip / pouch zones turn with an estimated body direction
+            // instead of the head (VR::UpdateBodyFrame).
+            { "Grab zones follow the body", RowKind::Toggle, nullptr, &bmvr::g_GestureBodyFrame, nullptr, 0, 0, 0, nullptr },
+            { "Body yaw: dead zone", RowKind::Number, "BodyYawDeadzoneDeg", nullptr, &bmvr::g_BodyYawDeadzoneDeg, 5.f, 0.f, 90.f, "%.0f\xB0" },
+            { "Body yaw: hard limit", RowKind::Number, "BodyYawHardLimitDeg", nullptr, &bmvr::g_BodyYawHardLimitDeg, 5.f, 20.f, 180.f, "%.0f\xB0" },
+            { "Body yaw: catch-up delay", RowKind::Number, "BodyYawCatchUpSec", nullptr, &bmvr::g_BodyYawCatchUpSec, 0.1f, 0.f, 5.f, "%.1f s" },
             // Drawn at the bottom of every tab.
             { "Close", RowKind::Close, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // In the bottom bar, far left: resets the tab shown (second click confirms).
@@ -1340,9 +1325,14 @@ namespace
                 total += hidden[i] ? 0 : RowHeight(rows[i]);
             int split = last, best = total, acc = 0;
             int forced = -1;
-            for (int i = first; i < last; ++i)
-                if (rows[i].kind == RowKind::ColumnBreak)
+            // A break with nothing shown after it (developer rows off) does not count.
+            bool shownAfter = false;
+            for (int i = last - 1; i >= first && forced < 0; --i)
+            {
+                if (rows[i].kind == RowKind::ColumnBreak && shownAfter)
                     forced = i;
+                shownAfter = shownAfter || !hidden[i];
+            }
             for (int i = first; i < last && forced < 0; ++i)
             {
                 if (hidden[i])

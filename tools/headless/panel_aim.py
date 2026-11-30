@@ -10,7 +10,7 @@ def layout(dev):
     for i,(l,k) in enumerate(rows):
         if k in('Tab','Close','Section'): inDev=False
         elif k=='DevSection': inDev=True
-        hidden[i]=inDev and not dev
+        hidden[i]=(inDev and not dev) or k=='ColumnBreak'
     tabs=[i for i,(l,k) in enumerate(rows) if k=='Tab']
     tabW=(kTexW-80-(len(tabs)-1)*kGap)//len(tabs)
     pos={}; bottom=kTop
@@ -21,7 +21,10 @@ def layout(dev):
         while last<n and rows[last][1] not in('Tab','Close'): last+=1
         total=sum(0 if hidden[i] else H(rows[i][1]) for i in range(first,last))
         split=last;best=total;acc=0
+        # A column break counts only with rows shown after it.
         for i in range(first,last):
+            if rows[i][1]=='ColumnBreak' and not all(hidden[i:last]): split=i
+        for i in range(first,last) if split==last else ():
             if hidden[i]: continue
             if i>first and rows[i][1] in('Section','DevSection'):
                 worst=max(acc,total-acc)

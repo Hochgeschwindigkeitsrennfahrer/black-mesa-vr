@@ -223,13 +223,13 @@ namespace bmvr
     extern float g_MsaaF;           // VR panel copy of g_Msaa (0/2/4); applied live by recreating the eyes
     extern bool g_MsaaParticles1x; // MsaaParticles1x (default true, needs Msaa): particles drawn last, on the 1x resolve (the gun too in frames with particles)
     extern bool g_MsaaPostSwitch;   // MsaaPostSwitch (default true): post chain on the 1x resolve
-    // PostCopySwap (default true, panel DEBUG > GPU SAVINGS): the post chain's
+    // PostCopySwap (default true, panel DEBUG > LIGHTS & FRAME): the post chain's
     // eye -> _rt_FullFrameFB copies swap image storage in DXVK instead of copying
     // (same image; the copy still runs if anything reads the eye before the
     // next full-screen pass). The arm values are the thread id of the hook
     // that may swap / overwrite, 0 = not armed.
     extern bool g_PostCopySwap;
-    // ShadowsOncePerFrame (default true, panel DEBUG > SAVINGS): the deferred lights' shadow
+    // ShadowsOncePerFrame (default true, panel DEBUG > LIGHTS & FRAME): the deferred lights' shadow
     // atlas tiles are rendered by the first eye only; the second eye skips a light whose
     // render call (light, atlas slot, flags) matches one the first eye made in this stereo
     // pair (same frame, same content). Saves engine CPU (shadow views) and GPU.
@@ -300,7 +300,7 @@ namespace bmvr
     // Replaces the VrCrosshair / VrLaserBeam switches (still read once as a
     // migration when AimMarker is missing).
     extern float g_AimMarker;
-    // Dim "0" backing digits on the wrist HUD (HudLeadingZeros, TESTS row, user 2026-11-27:
+    // Dim "0" backing digits on the wrist HUD (HudLeadingZeros, DEBUG row, user 2026-11-27:
     // "006" rockets looks lame): 0 = shown everywhere, 1 = off on ammo, 2 = off on ammo + health.
     extern float g_HudLeadingZeros;
     inline int AimMarkerMode()
@@ -545,7 +545,7 @@ namespace bmvr
     int GestureWeaponAt(int zone);
     // Grab zones follow an estimated body yaw + neck point, not the headset
     // (debug A/B, not saved; on by default). Tunables in VR/config.txt and the
-    // Debug tab TESTS rows.
+    // Debug tab GRAB ZONES rows.
     extern bool g_GestureBodyFrame;
     // MenuRoomFront (panel GENERAL > MENUS, saved; default off): main menu +
     // pause overlay face the room's front (STAGE forward) at eye height unless
@@ -722,7 +722,7 @@ namespace bmvr
     // with XenFogNoiseSize units per repeat, 3 Auto (default, user
     // 2026-11-27): world up to XenFogWorldNear units from the centre eye,
     // centre-eye direction from XenFogWorldFar on, faded between. Live, Debug
-    // FIXES rows.
+    // XEN FOG rows.
     extern float g_XenFogNoiseMode;
     // God rays (GodRayRadialMask, default on): mask depth tested as if the head
     // looked level toward the light (src/vr_godrays.h). false = stock depth
@@ -815,7 +815,7 @@ namespace bmvr
     // 0 this long shows the glow at 0 at once (no glow through walls).
     extern float g_GlowSmooth;
     extern float g_GlowHideMs;
-    // Tests (VR panel Debug -> TESTS, developer rows), default off:
+    // Tuning cvars; the PoseHold pair also has Debug-tab developer rows.
     // GlowProxyScale (bmvr_glow_proxy_scale, default 1 since 2026-11-22 (was 1.5),
     // 1 = stock): the glow occlusion test area is this many times wider, so a query counts more pixels and
     // its visible fraction moves in finer steps.
@@ -833,23 +833,23 @@ namespace bmvr
     // LOADING card on in-game loads (bmvr_loading_card, default on). Test switch
     // for the 2026-11-11 stuck-head-pose-after-load report.
     extern bool g_LoadingCard;
-    // TitleLevel (default true since 2026-11-17, panel DEBUG > FIXES: RENDERING): intro logo / chapter
+    // TitleLevel (default true since 2026-11-17, no panel row): intro logo / chapter
     // titles placed level with the room at the head's yaw when they appear and
     // left there (like the pause menu) instead of head-locked (turning,
     // pitching and rolling with the headset).
     extern bool g_TitleLevel;
-    // TitleGlow (default on, panel DEBUG > FIXES: RENDERING, not saved): the
+    // TitleGlow (default on, bmvr_title_glow, not saved): the
     // title layer gets flat Black Mesa's hud_post look (bloom + scanlines,
     // client 0x267c40). Skipped while a boot-up panel shows (HEV / long jump).
     extern bool g_TitleGlow;
     // HEV suit / long jump boot-up sequence on the head-locked title layer
-    // (panel DEBUG > FIXES: RENDERING, not saved). BootHudInset: the left and
+    // (cvars only, not saved). BootHudInset: the left and
     // right parts moved this many pixels (of the 1920-wide screen) toward the
     // centre for the paint, so the text sits inside the clear part of the
     // lens. BootHudScale: the layer's width while a boot-up shows.
     extern float g_BootHudInset;
     extern float g_BootHudScale;
-    // ParticlesLast (default true since 2026-11-17, panel DEBUG > FIXES: RENDERING): hold the main view's
+    // ParticlesLast (default true since 2026-11-17, panel DEBUG > GLASS & WATER): hold the main view's
     // particles to the end of the translucent pass also when "MSAA skips
     // particles" does not (MSAA 0 or that row off), as a pure draw-order change
     // without the 1x switch. The engine's distance sort can put a big water
@@ -912,7 +912,7 @@ namespace bmvr
     extern float g_VrGmanThumbSwing;
     // Gesture middle finger turned about its own length, degrees (same visual
     // direction on both hands; Black Mesa gloves). Config VrGmanFingerTwist,
-    // cvar bmvr_gman_finger_twist, dev row G-MAN GESTURE TUNING.
+    // cvar bmvr_gman_finger_twist, no panel row.
     extern float g_VrGmanFingerTwistDeg;
     // Test aid (cvar bmvr_gman_gesture_force, not saved): gesture on without a G-Man in view.
     extern bool g_VrGmanGestureForce;
@@ -1085,9 +1085,6 @@ namespace bmvr
     // Panel row `f` is one of the ammo HUD rows: `def` = its built-in value
     // for the weapon in the hand (what "Reset tab" puts back).
     bool AmmoHudRowDefault(const float* f, float& def);
-    // DEBUG row: two-handed long gun, ammo panel on the gun-hand controller
-    // (old) instead of the gun's two-hand aim (default, user 2026-11-25).
-    extern bool g_TwoHandAmmoHudFollowsHand;
     extern float g_SatchelBagDepth;
     extern float g_RpgFistCurl, g_RpgFistOutCm;
     extern float g_RpgHandTurn, g_RpgHandRoll, g_RpgHandSpin, g_RpgHandFwdCm, g_RpgHandUpCm, g_RpgHandSideCm; // RPG rocket in the left hand: finger curl, rocket out of the palm (cm)

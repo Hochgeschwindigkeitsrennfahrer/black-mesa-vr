@@ -492,7 +492,6 @@ namespace bmvr
     float g_AmmoHudForward = 0.f, g_AmmoHudSide = 0.f, g_AmmoHudUp = 0.f, g_AmmoHudTilt = 0.f, g_AmmoHudTurn = 0.f, g_AmmoHudRoll = 0.f, g_AmmoHudSize = 2.f;
     float g_AmmoHudHealthSide = 0.f;
     float g_AmmoHudHealthGap = 0.f;
-    bool g_TwoHandAmmoHudFollowsHand = false;
     float g_SatchelGripCurl = 0.75f;
     float g_SatchelBagDepth = 1.5f;
     // User's headset tuning 2026-11-20 (was curl 0.45, out 2, rest 0).
