@@ -700,7 +700,9 @@ namespace
     }
     std::string RowLabelText(const Row& r)
     {
-        if (bmvr::g_LeftHanded && r.key && std::strncmp(r.key, "Gesture", 7) == 0)
+        // Hip height rows are by the physical hip already (not swapped).
+        if (bmvr::g_LeftHanded && r.key && std::strncmp(r.key, "Gesture", 7) == 0
+            && std::strncmp(r.key, "GestureHip", 10) != 0)
             return SwapLeftRight(r.label);
         if (r.b == &bmvr::g_ControlsPicture)
         {
@@ -4627,11 +4629,15 @@ bool VR::FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label,
                                                    : bmvr::DefaultBind(family, h, input);
                 if ((wantHold ? slot.hold : slot.press) != a)
                     continue;
-                const char* l = bmvr::BindInputLabel(family, in.systemName, h, input);
+                // The controller that bind hand reads (left-handed mode with
+                // mirrored controls: the other one, ButtonMapper): its own
+                // button name ("X", not "A") and side for the hints.
+                const int phys = bmvr::MirrorControls() ? 1 - h : h;
+                const char* l = bmvr::BindInputLabel(family, in.systemName, phys, input);
                 if (!l || !l[0] || l[0] == '?')
                     continue;
                 label = l;
-                hand = h;
+                hand = phys;
                 hold = wantHold;
                 return true;
             }
@@ -4656,8 +4662,8 @@ bool VR::BoundButtonHint(bmvr::BindAction a, const char* fallback, const char* w
             const char* o = bmvr::BindInputLabel(in.reserved0, in.systemName, 1 - hand, static_cast<bmvr::BindInput>(i));
             shared = o && std::strcmp(o, label) == 0;
         }
-        // Left-handed: bind hand 0 is the right controller (ButtonMapper).
-        const bool leftCtrl = (hand == 0) != bmvr::MirrorControls();
+        // hand = the physical controller (FindBoundButton).
+        const bool leftCtrl = hand == 0;
         std::snprintf(button, sizeof(button), "%s%s%s", hold ? "HOLD " : "", shared ? (leftCtrl ? "LEFT " : "RIGHT ") : "", label);
     }
     else
