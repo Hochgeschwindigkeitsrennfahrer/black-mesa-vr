@@ -2296,7 +2296,9 @@ namespace
     constexpr int kHipArrowH = 54, kHipArrowGap = 2, kHipArrowDrawW = 36, kHipArrowDrawH = 18;
     ZoneBox HipArrowBox(int hip, bool up)
     {
-        const ZoneBox b = GestureZoneBox(hip == 0 ? bmvr::kGestureHipLeft : bmvr::kGestureHipRight);
+        // hip = the physical hip (0 left); left-handed mode: the zone boxes are
+        // drawn mirrored, so the left hip is the right zone's box.
+        const ZoneBox b = GestureZoneBox((hip == 0) != bmvr::g_LeftHanded ? bmvr::kGestureHipLeft : bmvr::kGestureHipRight);
         return up ? ZoneBox{ b.x0, b.y0 - kHipArrowGap - kHipArrowH, b.x1, b.y0 - kHipArrowGap }
                   : ZoneBox{ b.x0, b.y1 + kHipArrowGap, b.x1, b.y1 + kHipArrowGap + kHipArrowH };
     }
@@ -2590,7 +2592,7 @@ namespace
                 }
                 if (std::fabs(cm) > 1e-3f)
                 {
-                    const ZoneBox b = GestureZoneBox(hip == 0 ? bmvr::kGestureHipLeft : bmvr::kGestureHipRight);
+                    const ZoneBox b = GestureZoneBox((hip == 0) != bmvr::g_LeftHanded ? bmvr::kGestureHipLeft : bmvr::kGestureHipRight);
                     char val[24]{};
                     _snprintf(val, sizeof(val) - 1, "%+.0f cm", cm);
                     c.text(val, b.x0, top + (b.y0 + b.y1) / 2 - 20, b.x1, top + (b.y0 + b.y1) / 2 + 20, kAmber, 30, true, DT_CENTER);

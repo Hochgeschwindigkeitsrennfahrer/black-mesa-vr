@@ -17482,7 +17482,9 @@ bool VR::HandInGestureZone(const Vector& hand, GestureZone zone, float growM) co
     case GestureZone::HipRight: case GestureZone::HipCrossLeft: case GestureZone::HipAmmo:
     case GestureZone::AmmoWideLeft: case GestureZone::AmmoWideRight: case GestureZone::HipCrossRight:
     {
-        const float up = bmvr::g_GestureHipUpCm[b.side < 0.f ? 0 : 1] * 0.01f;
+        // By the physical hip: in the left-handed mode the zones are
+        // mirrored (ZoneCoords), so a "left" box sits at the right hip.
+        const float up = bmvr::g_GestureHipUpCm[(b.side < 0.f) != bmvr::g_LeftHanded ? 0 : 1] * 0.01f;
         b.lo += up;
         b.hi += up;
         break;
