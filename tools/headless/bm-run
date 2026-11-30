@@ -204,6 +204,9 @@ export DXVK_LOG_PATH="Z:${out//\//\\}" DXVK_STATE_CACHE=0 DXVK_LOG_LEVEL=${DXVK_
 [[ -n ${BMVR_PROTON_LOG:-} ]] && export PROTON_LOG=1 PROTON_LOG_DIR="$out" WINEDEBUG=${WINEDEBUG:-+seh,+loaddll}
 export STEAM_COMPAT_CLIENT_INSTALL_PATH=$STEAM STEAM_COMPAT_DATA_PATH=$BMVR_PREFIX STEAM_COMPAT_INSTALL_PATH=$GAME
 export STEAM_COMPAT_APP_ID=362890 SteamAppId=362890 SteamGameId=362890
+# No Steam Fossilize recording: harness pipelines would land in the game's shader cache and make Steam
+# re-process it (as the launch wrapper does for VR, 2026-11-30).
+export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
 # BMVR_DLLOVERRIDES: the player's WINEDLLOVERRIDES (default d3d9=n,b as in the install notes); empty = none, to check
 # what Proton's own overrides load.
 if [[ -n ${BMVR_DLLOVERRIDES-d3d9=n,b} ]]; then export WINEDLLOVERRIDES="${BMVR_DLLOVERRIDES-d3d9=n,b}"; else unset WINEDLLOVERRIDES; fi
