@@ -100,8 +100,8 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   <img src="docs/images/panel-hands.jpg" alt="VR settings: Hands & Weapons tab" width="90%">
 
 - **Gestures:** what each hand does in each grab zone, on a picture of the HEV suit. A zone lights up while your hand
-  is in it. While this tab is open the zones also show around your body as orange holograms: put a hand in one,
-  hold grip and move it to where you want it (saved when you close the panel; Reset tab puts them back).
+  is in it. While this tab is open each hand's zones show around your body as orange holograms when the hand comes
+  near one: put the hand in it, hold grip and move it to where you want it (saved when you close the panel; Reset tab puts them back).
 
   <img src="docs/images/panel-gestures.jpg" alt="VR settings: Gestures tab" width="90%">
 

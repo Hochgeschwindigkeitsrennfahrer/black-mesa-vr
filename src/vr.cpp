@@ -17638,6 +17638,46 @@ bool VR::PointInSlotZone(const Vector& pos, int zone, bool offHand, float growM)
     return HandInGestureZone(pos, gz, growM);
 }
 
+float VR::SlotZoneDistance(const Vector& pos, int zone, bool offHand) const
+{
+    GestureBox b{};
+    float along = 0.f, lateral = 0.f, height = 0.f;
+    if (zone == bmvr::kGestureHead)
+    {
+        Vector origin, fwd, right;
+        if (!offHand || !ForeheadFrame(origin, fwd, right))
+            return -1.f;
+        const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
+        const Vector d = pos - origin;
+        along = d.Dot(fwd) / scale;
+        lateral = d.Dot(right) / scale;
+        height = d.z / scale;
+        b = ForeheadBoxMeters();
+    }
+    else
+    {
+        GestureZone gz;
+        if (!m_BodyFrameValid || !SlotGestureZone(zone, offHand, gz))
+            return -1.f;
+        ZoneCoords(pos, along, lateral, height);
+        b = GestureBoxMeters(gz);
+        lateral *= b.side;
+    }
+    auto out = [](float v, float lo, float hi) { return v < lo ? lo - v : v > hi ? v - hi : 0.f; };
+    const float x = out(along, b.back, b.front), y = out(lateral, b.latLo, b.latHi), z = out(height, b.lo, b.hi);
+    return std::sqrt(x * x + y * y + z * z);
+}
+
+bool VR::SlotAssigned(int zone, bool offHand)
+{
+    if (zone < 0 || zone >= bmvr::kGestureZoneCount)
+        return false;
+    if (!offHand)
+        return zone < bmvr::kGestureWeaponZoneCount && std::lround(bmvr::g_GestureRight[zone]) >= 0;
+    const int a = static_cast<int>(std::lround(bmvr::g_GestureLeft[zone]));
+    return a >= 0 && (a != bmvr::kGestureAmmo || bmvr::PhysicalWeapon(bmvr::g_VrMagReload));
+}
+
 bool VR::LeftHandInSlotZone(int zone, float growM) const
 {
     // "Left hand" = the off hand (left-handed mode: the right one, zones mirrored).
@@ -17725,13 +17765,16 @@ void VR::UpdateGestureZoneDrag(bool tabShown)
         }
         if (!edge || !valid || m_ZoneDrag.hand >= 0)
             continue;
-        // The zone under the hand: either hand's box of a slot counts.
+        // The zone under the hand: only this hand's own boxes, of slots it
+        // uses (the ones the holograms show it; user 2026-11-30).
+        const bool isOff = (h == 0) != bmvr::g_LeftHanded;
         for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
         {
-            if (!PointInSlotZone(pos, z, true, 0.03f) && !PointInSlotZone(pos, z, false, 0.03f))
+            if (!SlotAssigned(z, isOff) || !PointInSlotZone(pos, z, isOff, 0.03f))
                 continue;
             m_ZoneDrag.hand = h;
             m_ZoneDrag.zone = z;
+            m_ZoneDrag.offHand = isOff;
             m_ZoneDrag.startPos = pos;
             Vector origin;
             if (!ForeheadFrame(origin, m_ZoneDrag.fwd, m_ZoneDrag.right))

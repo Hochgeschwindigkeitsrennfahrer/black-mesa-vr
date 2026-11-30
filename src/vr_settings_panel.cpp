@@ -4633,11 +4633,11 @@ void VR::DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(quads.size() / 3), quads.data(), sizeof(MenuVert));
 }
 
-// GESTURES tab: every grab zone as a hologram around the body, in the reload
-// guides' VHS look (user 2026-11-30): faint orange walls with scanlines
-// rolling up through them, bright glowing edges, a tape flicker. A zone with
-// a hand in it lights up, the one being dragged (grip, UpdateGestureZoneDrag)
-// most. Drawn over the eye before the panel, without depth (the panel and the
+// GESTURES tab: the grab zones near a hand as holograms around the body, in
+// the reload guides' VHS look (user 2026-11-30): faint orange walls with
+// scanlines rolling up through them, bright glowing edges, a tape flicker.
+// A zone with the hand in it lights up, the one being dragged (grip,
+// UpdateGestureZoneDrag) most. Drawn over the eye before the panel, without depth (the panel and the
 // zones never overlap: the zones are at the body, the panel ahead).
 void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
@@ -4761,7 +4761,7 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
     const float px = static_cast<float>(h) / 1000.f;   // line widths scale with the eye size
 
     // Corner i: bit 0 = front, bit 1 = far side (latHi), bit 2 = top.
-    // level: 0.35 unused zone, 1 in use, 1.8 a hand in it, 2.6 dragged.
+    // level: 0..1 a hand coming near, 1.8 a hand in it, 2.6 dragged.
     auto drawBox = [&](const Vector (&c)[8], float height, float level, bool walls) {
         const float a = level * flicker;
         // Walls: thin horizontal slices, every fourth one a scanline,
@@ -4819,52 +4819,75 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
         drawBox(c, b.hi - b.lo, level, true);
     };
 
-    const int dragZone = m_ZoneDrag.hand >= 0 ? m_ZoneDrag.zone : -1;
-    const bool offOk = OffHandTrackingValid(), gunOk = GunHandPhysTrackingValid();
-    for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
+    // Only what a hand is near (user 2026-11-30: every box at once, the
+    // forehead one included, was a mess): each hand shows its own boxes of
+    // the slots it uses, fading in over the last 20 cm; the box being
+    // dragged stays. Shared boxes (shoulders) draw once, the brighter.
+    constexpr float kShowM = 0.20f;
+    constexpr int kHeadKey = 16;            // GestureZone values are 0..7
+    float levelOf[kHeadKey + 1]{};
+    bool insideOf[kHeadKey + 1]{};
+    for (int role = 0; role < 2; ++role)
     {
-        const int la = static_cast<int>(std::lround(bmvr::g_GestureLeft[z]));
-        const bool offOn = la >= 0 && (la != bmvr::kGestureAmmo || bmvr::PhysicalWeapon(bmvr::g_VrMagReload));
-        const bool gunOn = z < bmvr::kGestureWeaponZoneCount && std::lround(bmvr::g_GestureRight[z]) >= 0;
-        const bool offIn = offOk && LeftHandInSlotZone(z);
-        const bool gunIn = gunOk && RightHandInSlotZone(z);
-        auto level = [&](bool on, bool in) {
-            return z == dragZone ? 2.6f : in ? 1.8f : on ? 1.f : 0.35f;
-        };
-        if (z == bmvr::kGestureHead)
+        const bool isOff = role == 0;
+        const bool ok = isOff ? OffHandTrackingValid() : GunHandPhysTrackingValid();
+        const Vector& pos = isOff ? OffHandPosAbs() : GunHandPhysPosAbs();
+        for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
         {
-            Vector o, hf, hr;
-            if (!ForeheadFrame(o, hf, hr))
+            const bool dragged = m_ZoneDrag.hand >= 0 && m_ZoneDrag.zone == z && m_ZoneDrag.offHand == isOff;
+            if (!dragged && (!ok || !SlotAssigned(z, isOff)))
                 continue;
-            const GestureBox b = ForeheadBoxMeters();
-            Vector c[8];
-            for (int i = 0; i < 8; ++i)
+            int key = kHeadKey;
+            if (z != bmvr::kGestureHead)
             {
-                const float along = (i & 1) ? b.front : b.back;
-                const float lat = (i & 2) ? b.latHi : b.latLo;
-                const float ht = (i & 4) ? b.hi : b.lo;
-                c[i] = ControllerTrackingToWorld(body, o + hf * (along * scale) + hr * (lat * scale) + Vector(0.f, 0.f, ht * scale));
+                GestureZone gz;
+                if (!SlotGestureZone(z, isOff, gz))
+                    continue;
+                key = static_cast<int>(gz);
             }
-            // Right in front of the eyes: edges only, walls while a hand is
-            // in it or it is dragged.
-            const float lv = level(offOn, offIn);
-            drawBox(c, b.hi - b.lo, lv, offIn || z == dragZone);
-            continue;
+            float lv = 0.f;
+            bool inside = false;
+            if (dragged)
+            {
+                lv = 2.6f;
+                inside = true;
+            }
+            else
+            {
+                const float d = SlotZoneDistance(pos, z, isOff);
+                if (d < 0.f || d >= kShowM)
+                    continue;
+                inside = d <= 0.f;
+                lv = inside ? 1.8f : 1.f - d / kShowM;
+            }
+            if (lv > levelOf[key])
+                levelOf[key] = lv;
+            insideOf[key] = insideOf[key] || inside;
         }
-        GestureZone offBox, gunBox;
-        const bool hasOff = SlotGestureZone(z, true, offBox);
-        const bool hasGun = SlotGestureZone(z, false, gunBox);
-        if (hasOff && hasGun && offBox == gunBox)
+    }
+    for (int key = 0; key <= kHeadKey; ++key)
+    {
+        if (levelOf[key] <= 0.01f)
+            continue;
+        if (key != kHeadKey)
         {
-            bodyBox(offBox, level(offOn || gunOn, offIn || gunIn));   // shoulders: one box for both hands
+            bodyBox(static_cast<GestureZone>(key), levelOf[key]);
             continue;
         }
-        // Hips: the off hand's box (ammo / action) and the gun hand's
-        // (holster); an unused slot shows its off-hand box, dim.
-        if (hasOff && (offOn || !gunOn))
-            bodyBox(offBox, level(offOn, offIn));
-        if (hasGun && gunOn)
-            bodyBox(gunBox, level(gunOn, gunIn));
+        Vector o, hf, hr;
+        if (!ForeheadFrame(o, hf, hr))
+            continue;
+        const GestureBox b = ForeheadBoxMeters();
+        Vector c[8];
+        for (int i = 0; i < 8; ++i)
+        {
+            const float along = (i & 1) ? b.front : b.back;
+            const float lat = (i & 2) ? b.latHi : b.latLo;
+            const float ht = (i & 4) ? b.hi : b.lo;
+            c[i] = ControllerTrackingToWorld(body, o + hf * (along * scale) + hr * (lat * scale) + Vector(0.f, 0.f, ht * scale));
+        }
+        // Right in front of the eyes: walls only with the hand in it.
+        drawBox(c, b.hi - b.lo, levelOf[key], insideOf[key]);
     }
     if (tris.empty())
         return;

@@ -2029,11 +2029,17 @@ private:
     bool ForeheadFrame(Vector& origin, Vector& fwd, Vector& right) const;
     GestureBox ForeheadBoxMeters() const;
     bool PointInSlotZone(const Vector& pos, int zone, bool offHand, float growM = 0.f) const;
+    // Metres from pos to that hand's box of the slot (0 inside), -1 = no box.
+    float SlotZoneDistance(const Vector& pos, int zone, bool offHand) const;
+    // That hand has something set in the slot (the off hand's Ammo only
+    // with manual reloads on).
+    static bool SlotAssigned(int zone, bool offHand);
     // GESTURES tab: grab a zone with either grip and move it (user 2026-11-30).
     struct ZoneDrag
     {
         int hand = -1;          // physical hand dragging (0 left, 1 right), -1 none
         int zone = -1;          // bmvr::GestureZoneId
+        bool offHand = true;    // whose box was taken (the off hand's or the gun hand's)
         Vector startPos{};      // tracking space
         Vector fwd{ 1.f, 0.f, 0.f }, right{ 0.f, -1.f, 0.f };   // forehead frame at the grab
         float startCm[3]{};
