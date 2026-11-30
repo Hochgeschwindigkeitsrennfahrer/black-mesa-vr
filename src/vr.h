@@ -2029,8 +2029,9 @@ private:
     bool ForeheadFrame(Vector& origin, Vector& fwd, Vector& right) const;
     GestureBox ForeheadBoxMeters() const;
     bool PointInSlotZone(const Vector& pos, int zone, bool offHand, float growM = 0.f) const;
-    // Metres from pos to that hand's box of the slot (0 inside), -1 = no box.
-    float SlotZoneDistance(const Vector& pos, int zone, bool offHand) const;
+    // Signed metres from pos to that hand's box of the slot (outside: the
+    // distance; inside: minus the depth to the nearest wall). False = no box.
+    bool SlotZoneDistance(const Vector& pos, int zone, bool offHand, float& dist) const;
     // That hand has something set in the slot (the off hand's Ammo only
     // with manual reloads on).
     static bool SlotAssigned(int zone, bool offHand);

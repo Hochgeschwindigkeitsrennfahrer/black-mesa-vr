@@ -17638,7 +17638,7 @@ bool VR::PointInSlotZone(const Vector& pos, int zone, bool offHand, float growM)
     return HandInGestureZone(pos, gz, growM);
 }
 
-float VR::SlotZoneDistance(const Vector& pos, int zone, bool offHand) const
+bool VR::SlotZoneDistance(const Vector& pos, int zone, bool offHand, float& dist) const
 {
     GestureBox b{};
     float along = 0.f, lateral = 0.f, height = 0.f;
@@ -17646,7 +17646,7 @@ float VR::SlotZoneDistance(const Vector& pos, int zone, bool offHand) const
     {
         Vector origin, fwd, right;
         if (!offHand || !ForeheadFrame(origin, fwd, right))
-            return -1.f;
+            return false;
         const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
         const Vector d = pos - origin;
         along = d.Dot(fwd) / scale;
@@ -17658,14 +17658,25 @@ float VR::SlotZoneDistance(const Vector& pos, int zone, bool offHand) const
     {
         GestureZone gz;
         if (!m_BodyFrameValid || !SlotGestureZone(zone, offHand, gz))
-            return -1.f;
+            return false;
         ZoneCoords(pos, along, lateral, height);
         b = GestureBoxMeters(gz);
         lateral *= b.side;
     }
     auto out = [](float v, float lo, float hi) { return v < lo ? lo - v : v > hi ? v - hi : 0.f; };
     const float x = out(along, b.back, b.front), y = out(lateral, b.latLo, b.latHi), z = out(height, b.lo, b.hi);
-    return std::sqrt(x * x + y * y + z * z);
+    if (x > 0.f || y > 0.f || z > 0.f)
+    {
+        dist = std::sqrt(x * x + y * y + z * z);
+        return true;
+    }
+    // Inside: the depth to the nearest wall (the shoulder boxes' far back
+    // does not count: it reaches 10 m behind).
+    float depthIn = (std::min)(along - (std::max)(b.back, -0.35f), b.front - along);
+    depthIn = (std::min)(depthIn, (std::min)(lateral - b.latLo, b.latHi - lateral));
+    depthIn = (std::min)(depthIn, (std::min)(height - b.lo, b.hi - height));
+    dist = -(std::max)(0.f, depthIn);
+    return true;
 }
 
 bool VR::SlotAssigned(int zone, bool offHand)
@@ -17766,12 +17777,31 @@ void VR::UpdateGestureZoneDrag(bool tabShown)
         if (!edge || !valid || m_ZoneDrag.hand >= 0)
             continue;
         // The zone under the hand: only this hand's own boxes, of slots it
-        // uses (the ones the holograms show it; user 2026-11-30).
+        // uses, the one it is deepest in; the forehead only at the forehead
+        // itself (what the holograms show; user 2026-11-30).
         const bool isOff = (h == 0) != bmvr::g_LeftHanded;
+        int pick = -1;
+        float pickD = 0.03f;
         for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
         {
-            if (!SlotAssigned(z, isOff) || !PointInSlotZone(pos, z, isOff, 0.03f))
+            float d = 0.f;
+            if (!SlotAssigned(z, isOff) || !SlotZoneDistance(pos, z, isOff, d) || d > pickD)
                 continue;
+            if (z == bmvr::kGestureHead)
+            {
+                Vector fo, ff, fr;
+                if (!ForeheadFrame(fo, ff, fr))
+                    continue;
+                const Vector foreheadPt = fo + ff * (0.08f * scale) + Vector(0.f, 0.f, 0.04f * scale);
+                if ((pos - foreheadPt).Length() / scale >= 0.16f)
+                    continue;
+            }
+            pick = z;
+            pickD = d;
+        }
+        if (pick >= 0)
+        {
+            const int z = pick;
             m_ZoneDrag.hand = h;
             m_ZoneDrag.zone = z;
             m_ZoneDrag.offHand = isOff;
@@ -17792,7 +17822,6 @@ void VR::UpdateGestureZoneDrag(bool tabShown)
             m_SettingsChanged = true;
             PulseHandHaptic(role, 2000, 0.6f);
             Game::logMsg("Gesture zone %d taken with the %s grip", z, h == 0 ? "left" : "right");
-            break;
         }
     }
 }

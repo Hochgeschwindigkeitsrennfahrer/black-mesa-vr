@@ -4819,75 +4819,117 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
         drawBox(c, b.hi - b.lo, level, true);
     };
 
-    // Only what a hand is near (user 2026-11-30: every box at once, the
-    // forehead one included, was a mess): each hand shows its own boxes of
-    // the slots it uses, fading in over the last 20 cm; the box being
-    // dragged stays. Shared boxes (shoulders) draw once, the brighter.
-    constexpr float kShowM = 0.20f;
+    // One box at a time (user 2026-11-30: all at once was a mess, and the
+    // forehead one kept showing while setting up the shoulders): the box
+    // being dragged; else, of each hand's own boxes of the slots it uses,
+    // the one a hand is deepest in, or nearest to within 20 cm (fading in).
+    // A new box takes over only when 3 cm better, so neighbours do not
+    // flicker. The forehead box only with the hand at the forehead itself
+    // (within 16 cm of a point just ahead of and above the eyes) and in or
+    // touching its box. Chosen once per frame, so both eyes match.
+    constexpr float kShowM = 0.20f, kSwitchM = 0.03f, kForeheadM = 0.16f;
     constexpr int kHeadKey = 16;            // GestureZone values are 0..7
-    float levelOf[kHeadKey + 1]{};
-    bool insideOf[kHeadKey + 1]{};
-    for (int role = 0; role < 2; ++role)
+    static uint32_t s_pickTick = ~0u;
+    static int s_key = -1;
+    static float s_level = 0.f;
+    static bool s_inside = false;
+    if (s_pickTick != m_PresentTick)
     {
-        const bool isOff = role == 0;
-        const bool ok = isOff ? OffHandTrackingValid() : GunHandPhysTrackingValid();
-        const Vector& pos = isOff ? OffHandPosAbs() : GunHandPhysPosAbs();
-        for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
+        s_pickTick = m_PresentTick;
+        int bestKey = -1, curKey = -1;
+        float bestScore = 1e9f, curScore = 1e9f, bestLevel = 0.f, curLevel = 0.f;
+        bool bestInside = false, curInside = false, dragged = false;
+        Vector fo, ff, fr;
+        const bool foreheadOk = ForeheadFrame(fo, ff, fr);
+        const Vector foreheadPt = fo + ff * (0.08f * scale) + Vector(0.f, 0.f, 0.04f * scale);
+        for (int role = 0; role < 2 && !dragged; ++role)
         {
-            const bool dragged = m_ZoneDrag.hand >= 0 && m_ZoneDrag.zone == z && m_ZoneDrag.offHand == isOff;
-            if (!dragged && (!ok || !SlotAssigned(z, isOff)))
-                continue;
-            int key = kHeadKey;
-            if (z != bmvr::kGestureHead)
+            const bool isOff = role == 0;
+            const bool ok = isOff ? OffHandTrackingValid() : GunHandPhysTrackingValid();
+            const Vector& pos = isOff ? OffHandPosAbs() : GunHandPhysPosAbs();
+            for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
             {
-                GestureZone gz;
-                if (!SlotGestureZone(z, isOff, gz))
+                int key = kHeadKey;
+                if (z != bmvr::kGestureHead)
+                {
+                    GestureZone gz;
+                    if (!SlotGestureZone(z, isOff, gz))
+                        continue;
+                    key = static_cast<int>(gz);
+                }
+                if (m_ZoneDrag.hand >= 0 && m_ZoneDrag.zone == z && m_ZoneDrag.offHand == isOff)
+                {
+                    bestKey = key;
+                    bestLevel = 2.6f;
+                    bestInside = true;
+                    dragged = true;
+                    break;
+                }
+                if (!ok || !SlotAssigned(z, isOff))
                     continue;
-                key = static_cast<int>(gz);
-            }
-            float lv = 0.f;
-            bool inside = false;
-            if (dragged)
-            {
-                lv = 2.6f;
-                inside = true;
-            }
-            else
-            {
-                const float d = SlotZoneDistance(pos, z, isOff);
-                if (d < 0.f || d >= kShowM)
+                float d = 0.f;
+                if (!SlotZoneDistance(pos, z, isOff, d))
                     continue;
-                inside = d <= 0.f;
-                lv = inside ? 1.8f : 1.f - d / kShowM;
+                float level;
+                if (key == kHeadKey)
+                {
+                    const float fd = foreheadOk ? (pos - foreheadPt).Length() / scale : 1e9f;
+                    if (fd >= kForeheadM || d > 0.02f)
+                        continue;
+                    level = d <= 0.f ? 1.8f : 1.f - fd / kForeheadM;
+                }
+                else
+                {
+                    if (d >= kShowM)
+                        continue;
+                    level = d <= 0.f ? 1.8f : 1.f - d / kShowM;
+                }
+                if (d < bestScore)
+                {
+                    bestScore = d;
+                    bestKey = key;
+                    bestLevel = level;
+                    bestInside = d <= 0.f;
+                }
+                if (key == s_key && d < curScore)
+                {
+                    curScore = d;
+                    curKey = key;
+                    curLevel = level;
+                    curInside = d <= 0.f;
+                }
             }
-            if (lv > levelOf[key])
-                levelOf[key] = lv;
-            insideOf[key] = insideOf[key] || inside;
         }
+        // Keep the shown box unless another is clearly better.
+        if (!dragged && curKey >= 0 && bestKey != curKey && bestScore > curScore - kSwitchM)
+        {
+            bestKey = curKey;
+            bestLevel = curLevel;
+            bestInside = curInside;
+        }
+        s_key = bestKey;
+        s_level = bestLevel;
+        s_inside = bestInside;
     }
-    for (int key = 0; key <= kHeadKey; ++key)
+    if (s_key >= 0 && s_key < kHeadKey)
+        bodyBox(static_cast<GestureZone>(s_key), s_level);
+    else if (s_key == kHeadKey)
     {
-        if (levelOf[key] <= 0.01f)
-            continue;
-        if (key != kHeadKey)
-        {
-            bodyBox(static_cast<GestureZone>(key), levelOf[key]);
-            continue;
-        }
         Vector o, hf, hr;
-        if (!ForeheadFrame(o, hf, hr))
-            continue;
-        const GestureBox b = ForeheadBoxMeters();
-        Vector c[8];
-        for (int i = 0; i < 8; ++i)
+        if (ForeheadFrame(o, hf, hr))
         {
-            const float along = (i & 1) ? b.front : b.back;
-            const float lat = (i & 2) ? b.latHi : b.latLo;
-            const float ht = (i & 4) ? b.hi : b.lo;
-            c[i] = ControllerTrackingToWorld(body, o + hf * (along * scale) + hr * (lat * scale) + Vector(0.f, 0.f, ht * scale));
+            const GestureBox b = ForeheadBoxMeters();
+            Vector c[8];
+            for (int i = 0; i < 8; ++i)
+            {
+                const float along = (i & 1) ? b.front : b.back;
+                const float lat = (i & 2) ? b.latHi : b.latLo;
+                const float ht = (i & 4) ? b.hi : b.lo;
+                c[i] = ControllerTrackingToWorld(body, o + hf * (along * scale) + hr * (lat * scale) + Vector(0.f, 0.f, ht * scale));
+            }
+            // Right in front of the eyes: walls only with the hand in it.
+            drawBox(c, b.hi - b.lo, s_level, s_inside);
         }
-        // Right in front of the eyes: walls only with the hand in it.
-        drawBox(c, b.hi - b.lo, levelOf[key], insideOf[key]);
     }
     if (tris.empty())
         return;
