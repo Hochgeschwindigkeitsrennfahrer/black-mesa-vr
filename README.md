@@ -1,5 +1,5 @@
 # Black Mesa VR
-
+## Click the picture to watch the overview video!
 <a href="https://www.youtube.com/watch?v=L-oPvayEqik">
   <img src="https://i.imgur.com/B38kXAz.jpeg" alt="Black Mesa VR — Weapon Menu" width="90%">
 </a>
