@@ -1861,6 +1861,12 @@ private:
     unsigned m_LoadEpoch = 0;   // +1 each time the Loading phase starts (map change, save load, death reload)
     DWORD m_VrPhaseSinceMs = 0;
     bool m_PauseFromLoading = false;   // this pause phase came straight from loading (load end)
+    // Terrain blend watch (2026-11-30): log Black Mesa's 4-way / lights cvars
+    // on phase changes when they changed; toast once when the full 4-way
+    // blend (r_4way_minimal_mode 0, ~2.5 ms/frame in VR) is on in gameplay.
+    void CheckTerrainBlendCvars();
+    int m_TerrainCvars[4] = { -99, -99, -99, -99 };
+    bool m_TerrainToastShown = false;
     // In-game load without the game's loading dialog (trigger changelevel,
     // reload after death): a LOADING card painted onto the held eye pair,
     // as flat Black Mesa shows its small LOADING box. Painted on the eyes

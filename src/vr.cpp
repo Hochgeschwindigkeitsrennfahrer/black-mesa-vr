@@ -4073,11 +4073,57 @@ void VR::UpdateVrPhase(bool inGame)
     m_PauseFromLoading = prev == VrPhase::Loading && phase == VrPhase::Pause;
     m_VrPhase = phase;
     m_VrPhaseSinceMs = now;
+    CheckTerrainBlendCvars();
     // Test aid (BMVR_PHASE_DUMP=1, headless): dump what the next publish shows
     // after each change, plus the window backbuffer (dump verb, "-bb.bmp").
     static const bool s_phaseDump = [] { char v[8] = {}; return GetEnvironmentVariableA("BMVR_PHASE_DUMP", v, sizeof(v)) > 0 && v[0] == '1'; }();
     if (s_phaseDump)
         m_PhaseDumpAtMs = now + 150;   // after the switch has reached a publish
+}
+
+void VR::CheckTerrainBlendCvars()
+{
+    if (!m_Game)
+        return;
+    // The video menus write these (both UIs: lights quality 3+ -> minimal
+    // mode 0); addon autoexecs set fast normals 0 / unlock 1 and an addon
+    // switch saves them into Black Mesa's config.cfg (2026-11-30). Not
+    // forced: players keep the game menu's choice. Takes effect on map load.
+    static const char* const kNames[4] = { "r_4way_minimal_mode", "r_4way_use_fast_normals",
+        "mat_unlock_gfx_highend_unsupported", "nr_lights_quality" };
+    int v[4];
+    bool changed = false;
+    for (int i = 0; i < 4; ++i)
+    {
+        if (!m_Game->GetConVarInt(kNames[i], v[i]))
+            v[i] = -1;
+        changed = changed || v[i] != m_TerrainCvars[i];
+    }
+    if (changed)
+    {
+        const bool first = m_TerrainCvars[0] == -99;
+        Game::logMsg("Terrain blend cvars%s: r_4way_minimal_mode %d%s r_4way_use_fast_normals %d%s "
+            "mat_unlock_gfx_highend_unsupported %d%s nr_lights_quality %d%s (phase %s, map %s)%s",
+            first ? "" : " CHANGED",
+            v[0], !first && v[0] != m_TerrainCvars[0] ? "*" : "", v[1], !first && v[1] != m_TerrainCvars[1] ? "*" : "",
+            v[2], !first && v[2] != m_TerrainCvars[2] ? "*" : "", v[3], !first && v[3] != m_TerrainCvars[3] ? "*" : "",
+            VrPhaseName(m_VrPhase), m_CurrentMapName.c_str(),
+            v[0] == 0 ? " -- full 4-way blend: ~2.5 ms/frame in VR (Xen caves), cheap = 2" : "");
+        for (int i = 0; i < 4; ++i)
+            m_TerrainCvars[i] = v[i];
+    }
+    if (v[0] != 0)
+    {
+        m_TerrainToastShown = false;
+        return;
+    }
+    if (!m_TerrainToastShown && m_VrPhase == VrPhase::Gameplay && !ToastVisible())
+    {
+        m_TerrainToastShown = true;
+        ShowToast("TERRAIN BLEND: FULL QUALITY", 8000,
+            "r_4way_minimal_mode 0 (video settings): ~2.5 ms per frame in VR. Cheap blend = 2.");
+        Game::logMsg("Terrain blend: full 4-way blend toast shown");
+    }
 }
 
 // One line per second for 30 s after a load (2026-11-11: head pose stuck
