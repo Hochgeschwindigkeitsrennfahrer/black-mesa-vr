@@ -29,6 +29,13 @@ Full guide, screenshots and bug tracker:
    -oldgameui is required (the new game UI is upside-down in the headset).
    If the game's video menu shows "Direct3D 9" as the renderer, also add
    -enabledxvk.
+   Linux, optional: after a VR session Steam often spends a while
+   "Processing Vulkan shaders" for Black Mesa. Steam's shader pre-cache
+   doesn't cover the mod's DXVK, so it recompiles what you played. The mod
+   keeps its own shader cache, so you can skip that step for Black Mesa
+   only by starting the launch options with
+     DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1 %command%
+   followed by the options above.
 4. Turn off Steam Input for Black Mesa
    (Properties -> Controller -> Disable Steam Input).
 5. Pick ONE OpenXR runtime and start it before the game:
