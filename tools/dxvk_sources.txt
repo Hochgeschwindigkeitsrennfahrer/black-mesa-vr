@@ -28,7 +28,6 @@ src/d3d9/d3d9_util.cpp
 src/d3d9/d3d9_vertex_declaration.cpp
 src/d3d9/d3d9_volume.cpp
 src/d3d9/d3d9_vr.cpp
-src/d3d9/d3d9_reshade_vr.cpp
 src/dxbc/dxbc_analysis.cpp
 src/dxbc/dxbc_chunk_isgn.cpp
 src/dxbc/dxbc_chunk_shex.cpp

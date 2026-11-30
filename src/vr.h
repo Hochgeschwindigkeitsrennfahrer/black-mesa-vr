@@ -463,7 +463,6 @@ public:
     bool m_VrGlovesDrawnIntoScene = false;
     IDirect3DBaseTexture9* m_SceneCubemap = nullptr;
 
-    bool m_ReShadeVRCompat = false;
     vr::VRTextureBounds_t m_TextureBounds[2]{};
 
     enum TextureID

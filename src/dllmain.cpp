@@ -97,7 +97,6 @@ static LONG CALLBACK FaultVeh(PEXCEPTION_POINTERS info)
 }
 
 extern "C" void __cdecl L4D2VR_ShutdownSystemMouseInputSuppression();
-extern "C" void __cdecl L4D2VR_ShutdownReShadeVRBridge();
 
 static BOOL CALLBACK RestoreMonitorMode(HMONITOR monitor, HDC, LPRECT, LPARAM)
 {
@@ -328,7 +327,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
     case DLL_PROCESS_DETACH:
         bmvr::crashinfo::NoteDetach(reserved != nullptr);
         RestoreDesktopDisplayModes();
-        L4D2VR_ShutdownReShadeVRBridge();
         L4D2VR_ShutdownSystemMouseInputSuppression();
         break;
     default:

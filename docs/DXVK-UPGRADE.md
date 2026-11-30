@@ -84,7 +84,6 @@ Grep the **currently working** `third_party/l4d2vr/dxvk_new` (or the fork’s eq
 These files do not exist upstream. Copy from the live VR tree into the new tree:
 
 - `src/d3d9/d3d9_vr.cpp` / `d3d9_vr.h`
-- `src/d3d9/d3d9_reshade_vr.cpp` / `d3d9_reshade_vr.h` / `d3d9_reshade_api.h`
 - `src/d3d9/d3d9_multithread.h` — **must** keep exclusive lock + `BeginSourceFrameOwnership`. PresentEx and `IDirect3DVR9` need this. Do not take upstream’s multithread header.
 
 ### Port by hand (upstream file exists; VR is a patch)
@@ -93,11 +92,10 @@ Diff live vs a clean copy of the *current* DXVK version, then replay those diffs
 
 | File | What the VR/BMVR hunks do |
 | --- | --- |
-| `src/d3d9/d3d9_device.cpp` | Helpers, ReShade depth atlas, overlay draw, Reset/ResetEx **windowed skip**, `CreateTexture` **eye capture** (`m_CreatingTextureID`), CreateDepthStencilSurfaceEx MSAA/ReShade, SetViewport eye RT, **entire Present / PresentEx** (desktop present then `VR::Update`), `NotifyWindowActivated` skip, destructor ReShade clear |
-| `src/d3d9/d3d9_device.h` | `class VR;`, `LockDeviceExclusive`, overlay methods, ReShade atlas members, null-safe `EmitCs` |
+| `src/d3d9/d3d9_device.cpp` | Helpers, overlay draw, Reset/ResetEx **windowed skip**, `CreateTexture` **eye capture** (`m_CreatingTextureID`), CreateDepthStencilSurfaceEx MSAA, SetViewport eye RT, **entire Present / PresentEx** (desktop present then `VR::Update`), `NotifyWindowActivated` skip |
+| `src/d3d9/d3d9_device.h` | `class VR;`, `LockDeviceExclusive`, overlay methods, null-safe `EmitCs` |
 | `src/d3d9/d3d9_interface.cpp` | `-nohmd`, CreateDevice HMD backbuffer (if still used), `Direct3DCreateVRImpl` |
 | `src/d3d9/d3d9_window.cpp` | Skip exclusive-fullscreen alt-tab helper while VR is on |
-| `src/d3d9/d3d9_main.cpp` | `D3D9ReShadeVrPrepareConfiguration` |
 | `src/d3d9/d3d9_swapchain.cpp` | Usually already has `DXVK_FORCE_WINDOWED` on GPLALL; FramePacer ctor may take `DxvkDevice*` — use the **new** signature, do not paste the old one |
 | `src/util/config/config.cpp` | `bms.exe` profile: `d3d9.customVendorId=10de`, `d3d9.deviceLossOnFocusLoss=False` (regex `\\bms\.exe$`) |
 | `src/dxvk/dxvk_openvr.cpp` | `-nohmd` also sets `m_no_vr` |
@@ -153,7 +151,7 @@ Diff the new `meson.build` files (`src/d3d9`, `src/dxvk`, `src/util`, `src/wsi`,
 
 - **Add** new `.cpp` (2.6.8-2 examples: `dxvk_descriptor_pool.cpp` replacing `dxvk_descriptor.cpp`, `framepacer/dxvk_calibrated_device_timestamps.cpp`, `hud/dxvk_hud_item_latency.cpp`, `util/util_unmap.cpp` replacing `d3d9_mem.cpp`, `com/com_destruction_notifier.cpp`).
 - **Remove** files that no longer exist.
-- **Keep** `d3d9_vr.cpp` and `d3d9_reshade_vr.cpp`.
+- **Keep** `d3d9_vr.cpp`.
 - **Do not add** GLFW/SDL WSI (`src/wsi/sdl*`, `src/wsi/glfw*`). Win32 only: `wsi_edid.cpp`, `wsi_platform.cpp`, `win32/wsi_*`.
 - **Do not add** d3d11/dxgi/d3d8/d3d10.
 

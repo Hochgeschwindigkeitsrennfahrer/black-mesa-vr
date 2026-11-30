@@ -1373,7 +1373,6 @@ namespace dxvk {
     }
 
     void DrawQueuedEyeSubmitOverlays(VR* vr);
-    void UpdateReShadeVrDepthAtlas(VR* vr);
 
   private:
 
@@ -1696,12 +1695,6 @@ namespace dxvk {
     D3D9Adapter*                    m_adapter;
     Rc<DxvkDevice>                  m_dxvkDevice;
 
-    Rc<DxvkImage>                   m_reShadeVrDepthAtlas;
-    Rc<DxvkImageView>               m_reShadeVrDepthAtlasView;
-    VkExtent3D                      m_reShadeVrDepthEyeExtent = { 0u, 0u, 0u };
-    VkFormat                        m_reShadeVrDepthFormat = VK_FORMAT_UNDEFINED;
-    VkSampleCountFlagBits           m_reShadeVrDepthSourceSamples = VK_SAMPLE_COUNT_1_BIT;
-    bool                            m_reShadeVrDepthMismatchLogged = false;
 
     MemoryFilePool                  m_memoryAllocator;
 
