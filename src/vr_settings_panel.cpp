@@ -4982,14 +4982,28 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
         v.d[3] = std::fabs(p.n.z);
         verts.push_back(v);
     };
-    // Only the side facing the eye (a clean shell, like the guides'
-    // silhouette; the eye is never inside a zone).
+    // Seen from outside: only the side facing the eye (a clean shell, like
+    // the guides' silhouette). The shoulder and forehead boxes reach to the
+    // head (user 2026-11-30: with the head in or at them only the one wall
+    // facing the eye showed): within 15 cm of the box, every side.
+    bool bothSides = false;
+    {
+        // The eye (eye-space origin) in the box frame: the axes are orthogonal.
+        auto coord = [&](const Vector& axis) {
+            const float l2 = axis.Dot(axis);
+            return l2 > 1e-6f ? -e0.Dot(axis) / l2 : 0.f;
+        };
+        const float px = coord(ex), py = coord(ey), pz = coord(ez);
+        auto out = [](float v, float lo, float hi) { return v < lo ? lo - v : v > hi ? v - hi : 0.f; };
+        const float ox = out(px, b.back, b.front), oy = out(py, b.latLo, b.latHi), oz = out(pz, b.lo, b.hi);
+        bothSides = ox * ox + oy * oy + oz * oz < 0.15f * 0.15f;
+    }
     auto quad = [&](const P& a, const P& b2, const P& c, const P& d) {
         const Vector mid = (a.box + b2.box + c.box + d.box) * 0.25f;
         const Vector nb = a.n + b2.n + c.n + d.n;
         const Vector e = e0 + ex * mid.x + ey * mid.y + ez * mid.z;
         const Vector n = nx * nb.x + ny * nb.y + nz * nb.z;
-        if (n.Dot(e) >= 0.f)
+        if (!bothSides && n.Dot(e) >= 0.f)
             return;
         emit(a); emit(b2); emit(c);
         emit(b2); emit(d); emit(c);
