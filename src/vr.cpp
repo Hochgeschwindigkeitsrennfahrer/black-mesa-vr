@@ -11207,6 +11207,15 @@ void VR::ExecVrConfigsOnce()
         const DWORD attr = GetFileAttributesW((cfgDir + name).c_str());
         return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
     };
+    // Cheap 4-way terrain blending in VR, whatever the video menus wrote. Both
+    // game UIs set r_4way_minimal_mode from their lights setting (0 = full
+    // blend at lights quality 3+) and archive it; a flat or new-UI session can
+    // leave 0 behind: ~2.5 ms/frame in the Xen caves (bm_c4a1b, 2026-11-30).
+    // The _override cvar is not archived (config.cfg stays the player's) and
+    // takes effect on the next map load; the save loaded from the menu gets it.
+    // Opt out: r_4way_minimal_mode_override -1 in bmvr_local.cfg.
+    m_Game->ClientCmd_Unrestricted("r_4way_minimal_mode_override 2");
+    Game::logMsg("VR config: r_4way_minimal_mode_override 2 (cheap 4-way blend; -1 in bmvr_local.cfg follows the video menu)");
     if (exists(L"bmvr.cfg"))
     {
         const bool ok = m_Game->ClientCmd_Unrestricted("exec bmvr");
