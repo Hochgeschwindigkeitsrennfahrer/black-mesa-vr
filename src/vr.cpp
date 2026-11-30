@@ -13349,9 +13349,9 @@ void VR::DrawMenuCursorOnSurface(IDirect3DDevice9* device, IDirect3DSurface9* su
 
 bool VR::PauseVrButtonShown() const
 {
-    // In-game pause only (the VR panel needs a map); not the new QML UI,
-    // whose menu is not the VGUI layer this is stamped on.
-    return m_GameplayEligible && WantPauseWorldOverlay() && !bmvr::NewUiWindow();
+    // In-game pause only (the VR panel needs a map). Both UIs: it is stamped
+    // on the finished overlay (VGUI paint or the QML layer).
+    return m_GameplayEligible && WantPauseWorldOverlay();
 }
 
 bool VR::PauseVrButtonRect(int w, int h, RECT& r)
@@ -13366,7 +13366,8 @@ bool VR::PauseVrButtonRect(int w, int h, RECT& r)
     const int margin = h * 5 / 100;
     r.right = w - margin;
     r.left = r.right - bw;
-    r.top = h * 398 / 1000;
+    // New QML UI: its logo text starts higher, y 296 of 1080 (dump 2026-11-30).
+    r.top = bmvr::NewUiWindow() ? h * 274 / 1000 : h * 398 / 1000;
     r.bottom = r.top + bh;
     return true;
 }
@@ -22299,9 +22300,11 @@ void VR::StampPauseOverlayCursor()
     // New game UI: the menu is the QML layer, not VGUI (that paint is empty,
     // so the old alpha-from-paint path published a transparent overlay).
     const bool qml = !title && bmvr::NewUiWindow() && DrawNewUiLayerTo(device, m_D9HUDSurface);
+    // The QML layer brings its own alpha (backdrop 0.74, text 1): the classic
+    // menu's alpha boost turned that backdrop opaque black (user 2026-11-30).
     if (title)
         TitleLayerPremultiplied(device, m_D9HUDSurface);
-    else if (alphaPasses > 0)
+    else if (alphaPasses > 0 && !qml)
         FixPauseLayerAlpha(device, m_D9HUDSurface, alphaPasses > 6 ? 6 : alphaPasses);
     if (bmvr::g_PauseMenuColourFromFrame && !title && !qml)
         PauseLayerColourFromBackbuffer(device, m_D9HUDSurface);
