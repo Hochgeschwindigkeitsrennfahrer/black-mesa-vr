@@ -21,6 +21,7 @@
 #include "vr_mag_reload.h"
 #include "vr_controller_models.h"
 #include "openxr_helper_bridge.h"
+#include <d3dcompiler.h>
 
 #include <algorithm>
 #include <cctype>
@@ -4633,12 +4634,133 @@ void VR::DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(quads.size() / 3), quads.data(), sizeof(MenuVert));
 }
 
-// GESTURES tab: the grab zones near a hand as holograms around the body, in
-// the reload guides' VHS look (user 2026-11-30): faint orange walls with
-// scanlines rolling up through them, bright glowing edges, a tape flicker.
-// A zone with the hand in it lights up, the one being dragged (grip,
-// UpdateGestureZoneDrag) most. Drawn over the eye before the panel, without depth (the panel and the
-// zones never overlap: the zones are at the body, the panel ahead).
+namespace
+{
+    // Grab-zone hologram shaders (GESTURES tab). The vertex shader takes eye
+    // space (x right, y up, z ahead, Source units) and projects like the
+    // panel's overlay (off-center NDC), with the near plane as clip z, so
+    // the GPU clips what reaches past the eye. The pixel shader is the
+    // reload guides' look (vr_hand_renderer_d3d9.cpp ghost): 3 scanlines per
+    // cm rolling ~1.2 cm/s, faded to their average where finer than ~2
+    // pixels (fwidth), plus a glow along the rounded edges and the outline.
+    const char kZoneHoloVs[] = R"HLSL(
+float4 gProj : register(c0);   // x, y = scale (right, up); z, w = off-center offset (x, y)
+float4 gMisc : register(c1);   // x = near plane
+struct VS_IN { float3 pos : POSITION0; float3 n : NORMAL0; float4 d : TEXCOORD0; };
+struct VS_OUT { float4 pos : POSITION0; float3 eyePos : TEXCOORD0; float3 n : TEXCOORD1; float4 d : TEXCOORD2; };
+VS_OUT main(VS_IN i)
+{
+    VS_OUT o;
+    float z = i.pos.z;
+    o.pos = float4(i.pos.x * gProj.x + gProj.z * z, i.pos.y * gProj.y + gProj.w * z, z - gMisc.x, z);
+    o.eyePos = i.pos;
+    o.n = i.n;
+    o.d = i.d;
+    return o;
+}
+)HLSL";
+
+    const char kZoneHoloPs[] = R"HLSL(
+float4 gParams : register(c0);  // x = time, y = level, z = walls (0/1), w = flicker
+float4 gGlow : register(c1);    // rgb = dark orange glow
+float4 gCore : register(c2);    // rgb = bright core
+struct PS_IN { float3 eyePos : TEXCOORD0; float3 n : TEXCOORD1; float4 d : TEXCOORD2; };
+float Lines(float x, float width)
+{
+    float w = max(fwidth(x), 1e-4);
+    float d = abs(frac(x) - 0.5) * 2.0;
+    float l = smoothstep(1.0 - width - w, 1.0 - width + w, d);
+    return lerp(width, l, saturate(1.0 - w * 1.5));
+}
+float4 main(PS_IN i) : COLOR0
+{
+    float t = gParams.x;
+    float level = gParams.y;
+    float pulse = 0.5 + 0.5 * sin(t * 4.4);
+    float3 V = normalize(i.eyePos);
+    float3 N = normalize(i.n + 1e-6);
+    float rim = 1.0 - abs(dot(N, V));
+    // d.x = height in lines (3 per cm), d.y = along in lines (lids: the
+    // lines run across them instead), d.z = edge (0 flat .. 1 mid-bevel),
+    // d.w = |up| of the normal.
+    float coord = i.d.w > 0.7 ? i.d.y : i.d.x;
+    float scan = Lines(coord - t * 3.6, 0.2);
+    float edge = saturate(i.d.z);
+    float fill = (0.03 + 0.02 * pulse + scan * 0.10) * gParams.z;
+    float glow = 0.22 * edge + 0.18 * pow(rim, 4.0);
+    float core = 0.55 * edge * edge + 0.75 * smoothstep(0.88, 0.99, rim);
+    float k = level * gParams.w;
+    float3 c = (gGlow.rgb * (fill + glow) + gCore.rgb * core * (0.85 + 0.3 * pulse)) * k;
+    return float4(c, 0.0);
+}
+)HLSL";
+
+    struct ZoneHoloShaders
+    {
+        IDirect3DDevice9* device = nullptr;
+        IDirect3DVertexShader9* vs = nullptr;
+        IDirect3DPixelShader9* ps = nullptr;
+        bool failed = false;
+    };
+
+    bool ZoneHoloShadersFor(IDirect3DDevice9* device, ZoneHoloShaders& s)
+    {
+        if (s.device == device)
+            return s.vs && s.ps;
+        // A new device: the old shaders went with the old one.
+        s = ZoneHoloShaders{};
+        s.device = device;
+        HMODULE dll = LoadLibraryA("d3dcompiler_47.dll");
+        if (!dll)
+            dll = LoadLibraryA("d3dcompiler_43.dll");
+        using Compile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const void*, void*, LPCSTR, LPCSTR, UINT, UINT,
+            ID3DBlob**, ID3DBlob**);
+        auto compile = dll ? reinterpret_cast<Compile>(GetProcAddress(dll, "D3DCompile")) : nullptr;
+        if (!compile)
+        {
+            Game::logMsg("Gesture zone holograms: D3DCompile missing");
+            return false;
+        }
+        auto build = [&](const char* src, size_t len, const char* target, void** out) {
+            ID3DBlob* code = nullptr;
+            ID3DBlob* err = nullptr;
+            HRESULT hr = compile(src, len, "zone_holo.hlsl", nullptr, nullptr, "main", target, 0, 0, &code, &err);
+            if (SUCCEEDED(hr) && code)
+            {
+                const DWORD* fn = static_cast<const DWORD*>(code->GetBufferPointer());
+                hr = target[0] == 'v' ? device->CreateVertexShader(fn, reinterpret_cast<IDirect3DVertexShader9**>(out))
+                                      : device->CreatePixelShader(fn, reinterpret_cast<IDirect3DPixelShader9**>(out));
+            }
+            else
+                Game::logMsg("Gesture zone holograms: %s compile failed: %s", target,
+                    err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
+            if (code)
+                code->Release();
+            if (err)
+                err->Release();
+            return SUCCEEDED(hr) && *out;
+        };
+        const bool ok = build(kZoneHoloVs, sizeof(kZoneHoloVs) - 1, "vs_3_0", reinterpret_cast<void**>(&s.vs))
+            && build(kZoneHoloPs, sizeof(kZoneHoloPs) - 1, "ps_3_0", reinterpret_cast<void**>(&s.ps));
+        Game::logMsg("Gesture zone holograms: shaders %s", ok ? "ready" : "unavailable");
+        return ok;
+    }
+
+    struct ZoneHoloVert
+    {
+        float x, y, z;      // eye space
+        float nx, ny, nz;   // eye space
+        float d[4];         // height lines, along lines, edge, |up|
+    };
+}
+
+// GESTURES tab: the grab zone a hand is in or near as a hologram, in the
+// reload guides' look (user 2026-11-30): a rounded box (user: round, or at
+// least smooth edges) with faint walls, fine scanlines rolling up through
+// them, a glow along its rounded edges and outline, a tape flicker. One box
+// at a time; brighter with the hand in it, brightest while dragged (grip,
+// UpdateGestureZoneDrag). Drawn over the eye before the panel, without depth
+// (the zones are at the body, the panel ahead).
 void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
 {
@@ -4653,18 +4775,6 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
         return;
     float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
     OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy);
-    // Clipped at 1 unit ahead of the eye (the shoulder and forehead boxes
-    // reach past it); everything then projects.
-    constexpr float kNear = 1.f;
-    struct Px { float x, y, rhw; };
-    auto project = [&](const Vector& world) -> Px {
-        const Vector d = world - eyeOrig;
-        const float rhw = 1.f / (std::max)(kNear, d.Dot(fwd));
-        const float ndcX = (d.Dot(right) * rhw) / tanHalf * ocSx + ocOx;
-        const float ndcY = ((d.Dot(up) * rhw) * aspect) / tanHalf * ocSy + ocOy;
-        return { (ndcX * 0.5f + 0.5f) * static_cast<float>(w), (-ndcY * 0.5f + 0.5f) * static_cast<float>(h), rhw };
-    };
-    auto depth = [&](const Vector& p) { return (p - eyeOrig).Dot(fwd); };
 
     // One time per frame (the present tick), so both eyes match.
     static uint32_t s_tick = ~0u;
@@ -4680,144 +4790,9 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
     const float t = s_t;
     auto hash = [](float n) { const float x = std::sin(n) * 43758.5453f; return x - std::floor(x); };
     const float flicker = 0.75f + 0.25f * hash(std::floor(t * 14.f));
-
-    const bool blue = bmvr::UseBlueHud();
-    struct Rgb { int r, g, b; };
-    const Rgb core = blue ? Rgb{ 90, 180, 255 } : Rgb{ 255, 150, 40 };
-    const Rgb glow = blue ? Rgb{ 20, 70, 190 } : Rgb{ 200, 70, 0 };
-
-    std::vector<MenuVert> tris;
-    tris.reserve(24000);
-    auto vert = [&](const Px& p, D3DCOLOR col) {
-        MenuVert v{};
-        v.x = p.x;
-        v.y = p.y;
-        v.rhw = p.rhw;
-        v.color = col;
-        tris.push_back(v);
-    };
-    auto color = [](const Rgb& c, float a) {
-        const int ai = (std::min)(255, (std::max)(0, static_cast<int>(a * 255.f)));
-        return D3DCOLOR_ARGB(ai, c.r, c.g, c.b);
-    };
-    // A flat polygon (world, convex, up to 4 points) clipped to the near
-    // plane, as a triangle fan.
-    auto poly = [&](const Vector* in, int n, const Rgb& c, float a) {
-        if (a <= 0.003f)
-            return;
-        Vector out[8];
-        int m = 0;
-        for (int i = 0; i < n; ++i)
-        {
-            const Vector& p = in[i];
-            const Vector& q = in[(i + 1) % n];
-            const float dp = depth(p) - kNear, dq = depth(q) - kNear;
-            if (dp >= 0.f)
-                out[m++] = p;
-            if ((dp >= 0.f) != (dq >= 0.f))
-                out[m++] = p + (q - p) * (dp / (dp - dq));
-        }
-        if (m < 3)
-            return;
-        const D3DCOLOR col = color(c, a);
-        const Px p0 = project(out[0]);
-        for (int i = 1; i + 1 < m; ++i)
-        {
-            vert(p0, col);
-            vert(project(out[i]), col);
-            vert(project(out[i + 1]), col);
-        }
-    };
-    // A screen-space line of halfW px, clipped to the near plane.
-    auto line = [&](Vector a, Vector b, float halfW, const Rgb& c, float alpha) {
-        if (alpha <= 0.003f)
-            return;
-        const float da = depth(a) - kNear, db = depth(b) - kNear;
-        if (da < 0.f && db < 0.f)
-            return;
-        if (da < 0.f)
-            a = a + (b - a) * (da / (da - db));
-        else if (db < 0.f)
-            b = b + (a - b) * (db / (db - da));
-        const Px pa = project(a), pb = project(b);
-        float dx = pb.x - pa.x, dy = pb.y - pa.y;
-        const float len = std::sqrt(dx * dx + dy * dy);
-        if (len < 0.01f)
-            return;
-        dx /= len;
-        dy /= len;
-        const float nx = -dy * halfW, ny = dx * halfW, ex = dx * halfW, ey = dy * halfW;
-        const D3DCOLOR col = color(c, alpha);
-        const Px q[4] = { { pa.x - ex + nx, pa.y - ey + ny, pa.rhw }, { pa.x - ex - nx, pa.y - ey - ny, pa.rhw },
-            { pb.x + ex + nx, pb.y + ey + ny, pb.rhw }, { pb.x + ex - nx, pb.y + ey - ny, pb.rhw } };
-        const int order[6] = { 0, 1, 2, 1, 3, 2 };
-        for (int k : order)
-            vert(q[k], col);
-    };
-
     const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
     const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
     const float lh = bmvr::g_LeftHanded ? -1.f : 1.f;
-    const float px = static_cast<float>(h) / 1000.f;   // line widths scale with the eye size
-
-    // Corner i: bit 0 = front, bit 1 = far side (latHi), bit 2 = top.
-    // level: 0..1 a hand coming near, 1.8 a hand in it, 2.6 dragged.
-    auto drawBox = [&](const Vector (&c)[8], float height, float level, bool walls) {
-        const float a = level * flicker;
-        // Walls: thin horizontal slices, every fourth one a scanline,
-        // rolling up a slice at a time (the guides' VHS lines).
-        if (walls)
-        {
-            // The four upright walls: back (0,2), front (1,3), near (0,1), far (2,3).
-            static const int walls4[4][2] = { { 0, 2 }, { 1, 3 }, { 0, 1 }, { 2, 3 } };
-            const int slices = (std::max)(1, (std::min)(160, static_cast<int>(height / 0.006f)));
-            const int roll = static_cast<int>(std::floor(t * 9.f));
-            for (int wi = 0; wi < 4; ++wi)
-            {
-                const Vector& b0 = c[walls4[wi][0]];
-                const Vector& b1 = c[walls4[wi][1]];
-                const Vector& t0 = c[walls4[wi][0] + 4];
-                const Vector& t1 = c[walls4[wi][1] + 4];
-                for (int s = 0; s < slices; ++s)
-                {
-                    const float f0 = static_cast<float>(s) / slices, f1 = static_cast<float>(s + 1) / slices;
-                    const bool scan = ((s - roll) & 3) == 0;
-                    const Vector q[4] = { b0 + (t0 - b0) * f0, b1 + (t1 - b1) * f0, b1 + (t1 - b1) * f1, b0 + (t0 - b0) * f1 };
-                    poly(q, 4, scan ? core : glow, a * (scan ? 0.075f : 0.035f));
-                }
-            }
-            // Floor and lid: a faint plain fill.
-            const Vector lo[4] = { c[0], c[1], c[3], c[2] };
-            const Vector hi[4] = { c[4], c[5], c[7], c[6] };
-            poly(lo, 4, glow, a * 0.04f);
-            poly(hi, 4, glow, a * 0.04f);
-        }
-        // Edges: a wide dark-orange glow, then a thin bright core.
-        static const int edges[12][2] = { { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 }, { 4, 6 }, { 5, 7 },
-            { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
-        for (const auto& e : edges)
-            line(c[e[0]], c[e[1]], 5.f * px, glow, a * 0.16f);
-        for (const auto& e : edges)
-            line(c[e[0]], c[e[1]], 1.4f * px, core, (std::min)(1.f, a * 0.55f));
-    };
-
-    auto bodyBox = [&](GestureZone gz, float level) {
-        const GestureBox b = GestureBoxMeters(gz);
-        // The shoulder boxes reach far behind (any reach back counts): drawn
-        // to 35 cm behind the eyes.
-        const float back = (std::max)(b.back, -0.35f);
-        Vector c[8];
-        for (int i = 0; i < 8; ++i)
-        {
-            const float along = (i & 1) ? b.front : back;
-            const float lat = ((i & 2) ? b.latHi : b.latLo) * b.side * lh;   // inverse of ZoneCoords
-            const float ht = (i & 4) ? b.hi : b.lo;
-            const Vector tp = m_ZoneOrigin + m_ZoneFwd * (along * scale) + m_ZoneRight * (lat * scale)
-                + Vector(0.f, 0.f, ht * scale);
-            c[i] = ControllerTrackingToWorld(body, tp);
-        }
-        drawBox(c, b.hi - b.lo, level, true);
-    };
 
     // One box at a time (user 2026-11-30: all at once was a mess, and the
     // forehead one kept showing while setting up the shoulders): the box
@@ -4860,7 +4835,7 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
                 if (m_ZoneDrag.hand >= 0 && m_ZoneDrag.zone == z && m_ZoneDrag.offHand == isOff)
                 {
                     bestKey = key;
-                    bestLevel = 2.6f;
+                    bestLevel = 2.2f;
                     bestInside = true;
                     dragged = true;
                     break;
@@ -4876,13 +4851,13 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
                     const float fd = foreheadOk ? (pos - foreheadPt).Length() / scale : 1e9f;
                     if (fd >= kForeheadM || d > 0.02f)
                         continue;
-                    level = d <= 0.f ? 1.8f : 1.f - fd / kForeheadM;
+                    level = d <= 0.f ? 1.6f : 1.f - fd / kForeheadM;
                 }
                 else
                 {
                     if (d >= kShowM)
                         continue;
-                    level = d <= 0.f ? 1.8f : 1.f - d / kShowM;
+                    level = d <= 0.f ? 1.6f : 1.f - d / kShowM;
                 }
                 if (d < bestScore)
                 {
@@ -4911,39 +4886,186 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
         s_level = bestLevel;
         s_inside = bestInside;
     }
-    if (s_key >= 0 && s_key < kHeadKey)
-        bodyBox(static_cast<GestureZone>(s_key), s_level);
-    else if (s_key == kHeadKey)
+    if (s_key < 0 || s_level <= 0.01f)
+        return;
+
+    // The box: metres in its own frame (x along, y toward its side, z up)
+    // and that frame in tracking space.
+    GestureBox b{};
+    Vector o, ax, ay;
+    bool walls = true;
+    if (s_key == kHeadKey)
     {
-        Vector o, hf, hr;
-        if (ForeheadFrame(o, hf, hr))
+        Vector hf, hr;
+        if (!ForeheadFrame(o, hf, hr))
+            return;
+        b = ForeheadBoxMeters();
+        ax = hf;
+        ay = hr;
+        // Right in front of the eyes: walls only with the hand in it.
+        walls = s_inside;
+    }
+    else
+    {
+        b = GestureBoxMeters(static_cast<GestureZone>(s_key));
+        // The shoulder boxes reach far behind (any reach back counts): drawn
+        // to 35 cm behind the eyes.
+        b.back = (std::max)(b.back, -0.35f);
+        o = m_ZoneOrigin;
+        ax = m_ZoneFwd;
+        ay = m_ZoneRight * (b.side * lh);   // inverse of ZoneCoords
+    }
+    // Box frame (metres) -> world -> eye space, all affine: map the frame's
+    // origin and axes once.
+    const Vector w0 = ControllerTrackingToWorld(body, o);
+    const Vector wx = ControllerTrackingToWorld(body, o + ax * scale) - w0;
+    const Vector wy = ControllerTrackingToWorld(body, o + ay * scale) - w0;
+    const Vector wz = ControllerTrackingToWorld(body, o + Vector(0.f, 0.f, scale)) - w0;
+    auto toEye = [&](const Vector& world) {
+        const Vector d = world - eyeOrig;
+        return Vector(d.Dot(right), d.Dot(up), d.Dot(fwd));
+    };
+    auto dirToEye = [&](const Vector& d) { return Vector(d.Dot(right), d.Dot(up), d.Dot(fwd)); };
+    const Vector e0 = toEye(w0);
+    const Vector ex = dirToEye(wx), ey = dirToEye(wy), ez = dirToEye(wz);
+    // Normals: the frame's axes are orthogonal (a reflection at most).
+    Vector nx = ex, ny = ey, nz = ez;
+    VectorNormalize(nx);
+    VectorNormalize(ny);
+    VectorNormalize(nz);
+
+    // Rounded box: a smaller box grown by a sphere of radius r. Built as a
+    // sphere split at its equator and meridians, each part moved out to its
+    // corner, the seams stretched into the flat walls; plus the lids.
+    const float dx = b.front - b.back, dy = b.latHi - b.latLo, dz = b.hi - b.lo;
+    const float r = (std::min)(0.05f, 0.25f * (std::min)(dx, (std::min)(dy, dz)));
+    const float cx = 0.5f * (b.back + b.front), cy = 0.5f * (b.latLo + b.latHi), cz = 0.5f * (b.lo + b.hi);
+    const float hx = (std::max)(0.f, 0.5f * dx - r), hy = (std::max)(0.f, 0.5f * dy - r), hz = (std::max)(0.f, 0.5f * dz - r);
+    constexpr int kSeg = 5;                 // segments per quarter circle
+    constexpr int kRows = 2 * (kSeg + 1), kCols = 4 * (kSeg + 1);
+    // At 45 degrees a bevel normal's largest component is 0.707.
+    constexpr float kMidBevel = 1.f - 0.70710678f;
+    struct P { Vector box, n; float edge; };
+    P grid[kRows][kCols];
+    for (int i = 0; i < kRows; ++i)
+    {
+        const bool top = i > kSeg;
+        const float phi = (top ? (i - (kSeg + 1)) : (i - kSeg)) * (0.5f * kPi / kSeg);   // -90..0, 0..90
+        for (int j = 0; j < kCols; ++j)
         {
-            const GestureBox b = ForeheadBoxMeters();
-            Vector c[8];
-            for (int i = 0; i < 8; ++i)
-            {
-                const float along = (i & 1) ? b.front : b.back;
-                const float lat = (i & 2) ? b.latHi : b.latLo;
-                const float ht = (i & 4) ? b.hi : b.lo;
-                c[i] = ControllerTrackingToWorld(body, o + hf * (along * scale) + hr * (lat * scale) + Vector(0.f, 0.f, ht * scale));
-            }
-            // Right in front of the eyes: walls only with the hand in it.
-            drawBox(c, b.hi - b.lo, s_level, s_inside);
+            const int q = j / (kSeg + 1);
+            const float th = (q + static_cast<float>(j % (kSeg + 1)) / kSeg) * (0.5f * kPi);
+            const float sx = (q == 0 || q == 3) ? 1.f : -1.f, sy = (q < 2) ? 1.f : -1.f;
+            const Vector n(std::cos(phi) * std::cos(th), std::cos(phi) * std::sin(th), std::sin(phi));
+            P& p = grid[i][j];
+            p.n = n;
+            p.box = Vector(cx + sx * hx + r * n.x, cy + sy * hy + r * n.y, cz + (top ? hz : -hz) + r * n.z);
+            const float m = (std::max)(std::fabs(n.x), (std::max)(std::fabs(n.y), std::fabs(n.z)));
+            p.edge = (1.f - m) / kMidBevel;
         }
     }
-    if (tris.empty())
+    std::vector<ZoneHoloVert> verts;
+    verts.reserve(kRows * kCols * 6 + 12);
+    auto emit = [&](const P& p) {
+        const Vector e = e0 + ex * p.box.x + ey * p.box.y + ez * p.box.z;
+        Vector n = nx * p.n.x + ny * p.n.y + nz * p.n.z;
+        ZoneHoloVert v{};
+        v.x = e.x;
+        v.y = e.y;
+        v.z = e.z;
+        v.nx = n.x;
+        v.ny = n.y;
+        v.nz = n.z;
+        v.d[0] = p.box.z * 300.f;   // 3 lines per cm, like the guides
+        v.d[1] = p.box.x * 300.f;
+        v.d[2] = p.edge;
+        v.d[3] = std::fabs(p.n.z);
+        verts.push_back(v);
+    };
+    // Only the side facing the eye (a clean shell, like the guides'
+    // silhouette; the eye is never inside a zone).
+    auto quad = [&](const P& a, const P& b2, const P& c, const P& d) {
+        const Vector mid = (a.box + b2.box + c.box + d.box) * 0.25f;
+        const Vector nb = a.n + b2.n + c.n + d.n;
+        const Vector e = e0 + ex * mid.x + ey * mid.y + ez * mid.z;
+        const Vector n = nx * nb.x + ny * nb.y + nz * nb.z;
+        if (n.Dot(e) >= 0.f)
+            return;
+        emit(a); emit(b2); emit(c);
+        emit(b2); emit(d); emit(c);
+    };
+    for (int i = 0; i + 1 < kRows; ++i)
+        for (int j = 0; j < kCols; ++j)
+        {
+            const int j1 = (j + 1) % kCols;
+            quad(grid[i][j], grid[i][j1], grid[i + 1][j], grid[i + 1][j1]);
+        }
+    // Lids: the flat top and bottom between the poles' four corners.
+    for (int lid = 0; lid < 2; ++lid)
+    {
+        const float s = lid ? 1.f : -1.f;
+        const float z = cz + s * (hz + r);
+        P c[4];
+        const float cxs[4] = { 1.f, -1.f, 1.f, -1.f }, cys[4] = { 1.f, 1.f, -1.f, -1.f };
+        for (int k = 0; k < 4; ++k)
+        {
+            c[k].box = Vector(cx + cxs[k] * hx, cy + cys[k] * hy, z);
+            c[k].n = Vector(0.f, 0.f, s);
+            c[k].edge = 0.f;
+        }
+        quad(c[0], c[1], c[2], c[3]);
+    }
+    if (verts.empty())
         return;
+
+    static ZoneHoloShaders s_shaders;
+    if (!ZoneHoloShadersFor(device, s_shaders))
+        return;
+    const bool blue = bmvr::UseBlueHud();
+    const float glow[4] = { blue ? 0.08f : 0.78f, blue ? 0.27f : 0.27f, blue ? 0.75f : 0.f, 1.f };
+    const float core[4] = { blue ? 0.35f : 1.f, blue ? 0.70f : 0.62f, blue ? 1.f : 0.18f, 1.f };
+    const float params[4] = { t, s_level, walls ? 1.f : 0.f, flicker };
+    const float proj[4] = { ocSx / tanHalf, ocSy * aspect / tanHalf, ocOx, ocOy };
+    const float misc[4] = { 1.f, 0.f, 0.f, 0.f };   // near plane: 1 unit
+
+    IDirect3DVertexShader9* oldVs = nullptr;
+    IDirect3DPixelShader9* oldPs = nullptr;
+    device->GetVertexShader(&oldVs);
+    device->GetPixelShader(&oldPs);
+    DWORD oldZ = 0, oldCull = 0, oldBlend = 0, oldSrc = 0, oldDst = 0;
+    device->GetRenderState(D3DRS_ZENABLE, &oldZ);
+    device->GetRenderState(D3DRS_CULLMODE, &oldCull);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &oldBlend);
+    device->GetRenderState(D3DRS_SRCBLEND, &oldSrc);
+    device->GetRenderState(D3DRS_DESTBLEND, &oldDst);
+
+    device->SetVertexShader(s_shaders.vs);
+    device->SetPixelShader(s_shaders.ps);
+    device->SetVertexShaderConstantF(0, proj, 1);
+    device->SetVertexShaderConstantF(1, misc, 1);
+    device->SetPixelShaderConstantF(0, params, 1);
+    device->SetPixelShaderConstantF(1, glow, 1);
+    device->SetPixelShaderConstantF(2, core, 1);
+    device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
     device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);   // additive, like the guides
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);    // additive, like the guides
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
     device->SetTexture(0, nullptr);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(tris.size() / 3), tris.data(), sizeof(MenuVert));
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    device->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE4(0));
+    device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(verts.size() / 3), verts.data(), sizeof(ZoneHoloVert));
+
+    device->SetVertexShader(oldVs);
+    device->SetPixelShader(oldPs);
+    if (oldVs)
+        oldVs->Release();
+    if (oldPs)
+        oldPs->Release();
+    device->SetRenderState(D3DRS_ZENABLE, oldZ);
+    device->SetRenderState(D3DRS_CULLMODE, oldCull);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, oldBlend);
+    device->SetRenderState(D3DRS_SRCBLEND, oldSrc);
+    device->SetRenderState(D3DRS_DESTBLEND, oldDst);
 }
 
 bool VR::FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label, int& hand, bool& hold) const
