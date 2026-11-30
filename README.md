@@ -1,10 +1,14 @@
 # Black Mesa VR
 
 <a href="https://www.youtube.com/watch?v=S9kmK95yqgM">
-  <img src="docs/images/weapon-menu.jpg" alt="Black Mesa VR — Weapon Menu" width="90%">
+  <img src="https://i.imgur.com/B38kXAz.jpeg" alt="Black Mesa VR — Weapon Menu" width="90%">
 </a>
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/P5P56X4HH)
+
+All donations are shared between both developers!
+
+
 
 A VR mod for the Steam version of **Black Mesa**: true stereo rendering, 6DOF motion controls, OpenXR, and
 weapon handling built for VR. The whole campaign is playable from start to finish, and **Black Mesa: Blue Shift**
@@ -26,6 +30,15 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   again to let go) and **Grip area scale** (a bigger zone if the gun is hard to take).
 - **Manual reloads:** pull the magazine, take a new one from your hip and seat it, rack the slide or bolt, load
   shotgun shells one by one. On by default; Hands & Weapons > Physical weapons off = reload with a button.
+- **Left-handed mode** (Hands & Weapons > Hands & HUD > Left-handed): the gun in the left hand with everything else
+  mirrored: the weapon model (Black Mesa's own hands on it), the controls (fire on the left trigger, move with the
+  right stick, turn with the left), the grab zones (ammo at the right hip, pistol at the left hip) and the manual
+  reloads with the right hand. The sights stay where they are, so aim is unchanged. "Left-handed controls" off keeps
+  the normal control scheme and only mirrors the hands, gun and HUD.
+- **Reload guides:** an orange, VHS-style hologram on the gun shows the next reload step: where the ejected magazine
+  goes back in, then the slide or charging handle to pull, the shotgun's loading port and pump, and the grenade's pin.
+  It shows once a magazine comes out or the trigger clicks on an empty gun, and brightens as your hand gets there.
+  Hands & Weapons > Physical weapons > Reload guides. Shotgun shells go in two at a time (same section, can be off).
 - **Grab gestures:** a hand behind a shoulder, at a hip or (left hand) at the forehead + grip. Each zone has a setting
   per hand: the right hand draws a weapon (default: right shoulder crowbar, right hip pistol, above the left hip MP5;
   "Dynamic" zones keep what you put away there), the left hand does an action (quick save, flashlight, ammo, quick
@@ -47,7 +60,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   you get hit**.
 - **Usage hints:** short messages the first times you carry a prop or take a mounted gun, naming your own alt-fire
   button, and when a reload step is missing ("PUMP IT"). General tab > Usage hints.
-- **Aim marker and laser:** one preset: off, a red dot only on guns without sights (tau, gluon, crossbow), a red dot (default), or a red dot with a laser beam.
+- **Aim marker and laser:** one preset: off, a red dot only on guns without sights (tau, gluon, crossbow; default), a red dot on every gun, or a red dot with a laser beam.
 - **Flashlight** on the right grip, optionally in the left hand or on the left Square/X button.
 - Snap or smooth turning, crouch while held or toggle, sprint toggle, recenter. Cutscene cameras can take your view
   with them as the scene was made; turn that off if it is too much for your VR legs.
@@ -91,7 +104,8 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   <img src="docs/images/panel-hands.jpg" alt="VR settings: Hands & Weapons tab" width="90%">
 
 - **Gestures:** what each hand does in each grab zone, on a picture of the HEV suit. A zone lights up while your hand
-  is in it.
+  is in it. While this tab is open each hand's zones show around your body as orange holograms when the hand comes
+  near one: put the hand in it, hold grip and move it to where you want it (saved when you close the panel; Reset tab puts them back).
 
   <img src="docs/images/panel-gestures.jpg" alt="VR settings: Gestures tab" width="90%">
 
@@ -125,10 +139,15 @@ defaults reach you with each update.
    This puts `d3d9.dll` in all three places it has to be: the game folder, `bin\` and `bin\thirdparty\dxvk-windows-x86\`.
 4. **Steam → Black Mesa → Properties → Launch Options:**
    ```text
-   -heapsize 524288 -processheap -high -novid -windowed -oldgameui
+   -heapsize 524288 -processheap -high -novid -windowed -oldgameui -enabledxvk
    ```
-   `-oldgameui` is required (the new game UI is upside-down in the headset). If the game's video menu shows
-   **Direct3D 9** as the renderer, also add `-enabledxvk`.
+   `-oldgameui` is required (the new game UI is upside-down in the headset). `-enabledxvk` makes the game load the
+   mod whatever renderer its video menu shows.
+
+   **Linux, optional:** after a VR session Steam often spends a while "Processing Vulkan shaders" for Black Mesa.
+   Steam's shader pre-cache doesn't cover the mod's DXVK, so it recompiles what you played. The mod keeps its own
+   shader cache, so you can skip that step for Black Mesa only by starting the launch options with
+   `DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1 %command%`, followed by the options above.
 5. **Turn off Steam Input for Black Mesa** (Properties → Controller → Disable Steam Input).
 6. Pick **one OpenXR runtime** and start it before the game:
    - **SteamVR:** SteamVR → Settings → OpenXR → Set SteamVR as OpenXR runtime.
@@ -182,8 +201,6 @@ text, one `Key=value` per line).
 | `RefractCopyRtScale` | `0.5` | Resolution of the screen copy that **shiny floors and wired glass** sample. At the game's 1024×1024 the edges where floors meet walls look jagged. It is only a copy, so it is cheap: leave it at 0.5. |
 | `OffCenterEyes` | `true` | Renders each eye's own field of view instead of one wide view for both eyes. Most headsets see further outward than inward, so this is sharper at the same cost. Set to `false` only if the view looks wrong on your headset. |
 | `DesktopEye` | `right` | Which eye the desktop window (and stream/recording) shows: `right` or `left`. |
-| `IPDScale` | `1.0` | Stereo depth strength (0.8–1.2): multiplies the eye separation your headset reports. Higher = more depth and a smaller-feeling world. Leave it at 1.0; it does not change movement or hand scale, and it is not the place to fix your headset's IPD. |
-| `HeightOffset` | `0.0` | Player height in cm (+ = taller; also in the VR panel, General > View). |
 
 `VR\config.example.txt` lists these and more settings with explanations; it is never read itself.
 
@@ -194,9 +211,9 @@ text, one `Key=value` per line).
 - **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws every eye separately,
   and its render thread is the limit there.
 - **Your hands disappear below the water surface** when you reach into water.
-- **Switching to an addon from the game's new menu (Blue Shift, Military, ...) does not work in VR:** the game
-  restarts its engine in place, the menu then runs at a few fps and starting a game crashes. Start the addon directly
-  instead, e.g. with the Steam launch option `-game bshift`.
+- **Switching to an addon from the game's new menu (Blue Shift, Military, ...) restarts the game:** the game would
+  restart its engine in place, which the mod cannot follow, so the mod closes the game and starts it again with the
+  addon. This takes as long as a normal start.
 - **Subtitle height and size do not apply while other titles are on screen** (e.g. the intro credits on the tram).
 - **Roomscale is a beta:** please report spots where it misbehaves; turning it off brings back the old behaviour.
 - The first launch after an update recompiles shaders: expect some hitches in the first minutes.
@@ -222,13 +239,17 @@ Huge thanks to:
 Custom models:
 - [HEV gloves](https://steamcommunity.com/sharedfiles/filedetails/?id=2969302231)
 
+Third-party code (a modified DXVK, MinHook, OpenVR and OpenXR headers, the OpenXR loader and others) and its
+licenses: [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt), also included in the release zip.
+
 ## Disclaimer
 
 This is an **unofficial, free fan project** and is not affiliated with, endorsed by,
 or supported by Crowbar Collective or Valve Corporation.
 
 - **You need a legitimate copy of Black Mesa** (e.g. on Steam) to use this mod.
-- This mod does **not** include or distribute any Black Mesa or Valve game files, code, or assets.
+- This mod does **not** include or distribute any Black Mesa or Valve game files or assets. (It uses parts of Valve's
+  freely licensed Source SDK; see [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt).)
 - This mod is **not sold** and never will be. It's made purely for the love of the game.
 - Please don't report problems with this mod to Crowbar Collective or Valve.
   Use our [issue tracker](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues) instead.
