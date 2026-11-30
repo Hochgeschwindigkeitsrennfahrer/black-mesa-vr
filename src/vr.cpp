@@ -13366,8 +13366,10 @@ bool VR::PauseVrButtonRect(int w, int h, RECT& r)
     const int margin = h * 5 / 100;
     r.right = w - margin;
     r.left = r.right - bw;
-    // New QML UI: its logo text starts higher, y 296 of 1080 (dump 2026-11-30).
-    r.top = bmvr::NewUiWindow() ? h * 274 / 1000 : h * 398 / 1000;
+    // New QML UI: just above the bottom-right hint bar (SELECT / BACK, top
+    // at y 990 of 1080 on the pause, Load and Options pages; user 2026-11-30:
+    // level with the logo looked odd on the subpages).
+    r.top = bmvr::NewUiWindow() ? h * 840 / 1000 : h * 398 / 1000;
     r.bottom = r.top + bh;
     return true;
 }
