@@ -8,6 +8,7 @@
 #include "openxr_bridge_protocol.h"
 #include "vr_runtime_backend.h"
 #include "vr_button_map.h"
+#include "vr_reload_ghost.h"
 #include <cstdint>
 #include <array>
 #include <atomic>
@@ -1361,6 +1362,9 @@ public:
         // MagReload::g_GunWrist when the snapshot was taken.
         bool gunWristOk = false;
         float gunWrist[12]{};
+        // Reload guide of this frame (ReloadGhost::ReadLatest at capture).
+        bool ghostOk = false;
+        ReloadGhost::GhostFrame ghost{};
         // Turn offset of this frame: world-latched menus (weapon menu, VR
         // panel) rebuild their pose from body + turn at draw time.
         float rotationOffsetY = 0.f;
@@ -1415,6 +1419,9 @@ public:
     // frame's snapshot while one is drawn (MC), else the latest published
     // (within 100 ms). False = no cap.
     bool GunCapWristForDraw(float out[12]) const;
+    // Reload guide to draw: the drawing frame's snapshot while one is drawn
+    // (MC), else the latest fresh publish. False = none.
+    bool ReloadGhostForDraw(ReloadGhost::GhostFrame& out) const;
     void McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, const HandDrawSnap* hands = nullptr);
     bool CopyEyesToOpenXrPublishSlot(IDirect3DSurface9* left, IDirect3DSurface9* right,
         const OpenXrPendingPublish& pend);

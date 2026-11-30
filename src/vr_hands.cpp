@@ -8,6 +8,7 @@
 #include "vr_hand_math.h"
 #include "vr_hand_renderer_d3d9.h"
 #include "vr_mag_reload.h"
+#include "vr_reload_ghost.h"
 
 #include "openvr.h"
 
@@ -719,6 +720,27 @@ struct BmVrGloves::Impl
     // HEV cuff caps drawn over the gun's own hands (BmHands::GunCuffCap).
     VrHandMeshAsset gunCap[2];
     bool gunCapLoaded[2] = { false, false };
+    // Reload guide meshes (BmHands::GhostPart), cut from the game's
+    // viewmodels once; ghostTried keeps a missing part from retrying.
+    VrHandMeshAsset ghost[ReloadGhost::kCount];
+    bool ghostLoaded[ReloadGhost::kCount] = {};
+    bool ghostTried = false;
+    std::vector<VrHandMatrixRows3x4> ghostPalette;
+
+    void LoadReloadGhosts()
+    {
+        if (ghostTried)
+            return;
+        ghostTried = true;
+        int ok = 0;
+        for (int p = 0; p < ReloadGhost::kCount; ++p)
+        {
+            std::string error;
+            ghostLoaded[p] = BmHands::GhostPart(p, ghost[p], error);
+            ok += ghostLoaded[p] ? 1 : 0;
+        }
+        Game::logMsg("Reload guides: %d/%d part meshes built", ok, static_cast<int>(ReloadGhost::kCount));
+    }
     VrHandRendererD3D9 renderer;
     bool assetAttempted = false;
     bool assetsLoaded = false;
@@ -849,6 +871,9 @@ struct BmVrGloves::Impl
             scale,
             static_cast<unsigned>(hev[0].asset.vertices.size()), static_cast<unsigned>(hev[1].asset.vertices.size()),
             static_cast<unsigned>(bare[0].asset.vertices.size()), static_cast<unsigned>(bare[1].asset.vertices.size()));
+        // Same game files: build the reload guide meshes now, not on the
+        // first reload (a VPK read mid-fight would hitch).
+        LoadReloadGhosts();
         return true;
     }
 
@@ -1017,6 +1042,20 @@ bool BmVrGloves::WarmupGpu(IDirect3DDevice9* device)
     {
         ok |= warmup(2, m_Impl->bare[0], "bare-left");
         warmup(3, m_Impl->bare[1], "bare-right");
+    }
+    // Reload guide meshes: uploaded with the gloves, not on the first reload.
+    for (int p = 0; p < ReloadGhost::kCount; ++p)
+    {
+        if (!m_Impl->ghostLoaded[p])
+            continue;
+        std::string error;
+        static int s_ghostWarmLog;
+        if (!m_Impl->renderer.EnsureHandMesh(device, VrHandRendererD3D9::kGhostMeshBase + p, m_Impl->ghost[p], error)
+            && !error.empty() && s_ghostWarmLog < 8)
+        {
+            ++s_ghostWarmLog;
+            Game::logMsg("Reload guide %s warmup: %s", ReloadGhost::Def(p).name, error.c_str());
+        }
     }
     return ok;
 }
@@ -1674,6 +1713,52 @@ bool BmVrGloves::DrawForEye(
                 static int s_capFail;
                 if (s_capFail++ < 4)
                     Game::logMsg("Gun hand cuff cap draw %d: %s", h, error.c_str());
+            }
+        }
+    }
+
+    // Reload guide (vr_reload_ghost.h): the part the next manual-reload step
+    // needs, as an orange hologram on the gun, from the bone matrices the
+    // viewmodel was drawn with this frame.
+    if (g_Game && g_Game->m_VR && bmvr::g_VrReloadGuides)
+    {
+        ReloadGhost::GhostFrame gs;
+        if (g_Game->m_VR->ReloadGhostForDraw(gs) && gs.part >= 0 && gs.part < ReloadGhost::kCount)
+        {
+            m_Impl->LoadReloadGhosts();
+            const VrHandMeshAsset& ga = m_Impl->ghost[gs.part];
+            if (m_Impl->ghostLoaded[gs.part])
+            {
+                const size_t n = (std::min)(ga.jointNames.size(), static_cast<size_t>(ReloadGhost::kMaxBones));
+                m_Impl->ghostPalette.resize(n);
+                for (size_t j = 0; j < n; ++j)
+                    std::copy(std::begin(gs.bones[j]), std::end(gs.bones[j]), m_Impl->ghostPalette[j].v.begin());
+                // One time per frame, so both eyes animate (and flicker) alike.
+                static uint32_t s_tick = ~0u;
+                static float s_time = 0.f;
+                const uint32_t tick = g_Game->m_VR->m_PresentTick;
+                if (tick != s_tick)
+                {
+                    s_tick = tick;
+                    LARGE_INTEGER f{}, c{};
+                    QueryPerformanceFrequency(&f);
+                    QueryPerformanceCounter(&c);
+                    s_time = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
+                }
+                // Fades in over 0.25 s when a step starts.
+                const DWORD now = GetTickCount();
+                const float fade = gs.sinceMs ? std::clamp((now - gs.sinceMs) / 250.f, 0.f, 1.f) : 1.f;
+                const float params[4] = { s_time, fade * std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f), gs.nearness,
+                    (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f };
+                const VrHandMatrix4 viewProj = VrHandMath::Multiply(projection, camera);
+                std::string error;
+                if (!m_Impl->renderer.DrawGhost(device, VrHandRendererD3D9::kGhostMeshBase + gs.part, ga,
+                        m_Impl->ghostPalette, viewProj, eyeOrigin, params, error))
+                {
+                    static int s_ghostFail;
+                    if (s_ghostFail++ < 4)
+                        Game::logMsg("Reload guide %s draw: %s", ReloadGhost::Def(gs.part).name, error.c_str());
+                }
             }
         }
     }

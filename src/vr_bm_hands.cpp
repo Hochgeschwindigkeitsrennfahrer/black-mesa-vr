@@ -6,10 +6,12 @@
 
 #include "bmvr_flags.h"
 #include "game.h"
+#include "vr_reload_ghost.h"
 
 #include <Windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <array>
@@ -769,6 +771,305 @@ namespace
         }
         return best;
     }
+
+    // ---- reload guide meshes (BmHands::GhostPart) ----
+    // Bones + vertices of a viewmodel, and the LOD 0 triangles of every body
+    // part whose dominant bones all map to a palette entry (owner[bone] >= 0).
+    // Per body part only its first model (bodygroup) that has any such
+    // triangle, so alternative bodygroups are not drawn twice.
+    bool ParseBoneTriangles(const Bytes& mdl, const Bytes& vvd, const Bytes& vtx,
+        const std::vector<const char*>& wanted, bool withChildren, Model& out, std::vector<int>& owner,
+        std::string& err)
+    {
+        auto I = [&](const Bytes& d, size_t o) { std::int32_t v = 0; Rd(d, o, v); return v; };
+        const int nb = I(mdl, 156), bi = I(mdl, 160);
+        if (nb <= 0 || nb > 256)
+        {
+            err = "bad bone count";
+            return false;
+        }
+        out.bones.resize(nb);
+        for (int i = 0; i < nb; ++i)
+        {
+            const size_t o = bi + static_cast<size_t>(i) * 216;
+            Bone& b = out.bones[i];
+            b.name = CStr(mdl, o + I(mdl, o));
+            b.parent = I(mdl, o + 4);
+            V3 p;
+            float q[4]{};
+            Rd(mdl, o + 32, p);
+            Rd(mdl, o + 44, q);
+            const M4 local = FromPosQuat(p, q[0], q[1], q[2], q[3]);
+            b.world = (b.parent >= 0 && b.parent < i) ? Mul(out.bones[b.parent].world, local) : local;
+        }
+        // Palette entry per bone: a wanted bone, or (withChildren) the first
+        // wanted ancestor. Never the arms/hands riding along (pump hand).
+        owner.assign(nb, -1);
+        int found = 0;
+        for (int i = 0; i < nb; ++i)
+            for (size_t w = 0; w < wanted.size(); ++w)
+                if (wanted[w] && _stricmp(out.bones[i].name.c_str(), wanted[w]) == 0)
+                {
+                    owner[i] = static_cast<int>(w);
+                    ++found;
+                }
+        if (found != static_cast<int>(wanted.size()))
+        {
+            err = "bones missing";
+            return false;
+        }
+        if (withChildren)
+        {
+            auto handBone = [](const std::string& n) {
+                std::string l = n;
+                for (char& c : l)
+                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                return l.rfind("l_", 0) == 0 || l.rfind("r_", 0) == 0 || l.find("wrist") != std::string::npos
+                    || l.find("arm") != std::string::npos || l.find("valvebiped") != std::string::npos;
+            };
+            for (int i = 0; i < nb; ++i)
+            {
+                if (owner[i] >= 0 || handBone(out.bones[i].name))
+                    continue;
+                int p = out.bones[i].parent, guard = 0;
+                while (p >= 0 && p < nb && owner[p] < 0 && guard++ < 64)
+                    p = out.bones[p].parent;
+                if (p >= 0 && p < nb && owner[p] >= 0 && out.bones[p].name == wanted[owner[p]])
+                    owner[i] = owner[p];
+            }
+        }
+        // Vertices (LOD 0, with fixups), as ParseModel.
+        const int vds = I(vvd, 56), nfix = I(vvd, 48), fixs = I(vvd, 52), n0 = I(vvd, 16);
+        std::vector<int> order;
+        if (nfix > 0)
+            for (int k = 0; k < nfix; ++k)
+            {
+                const int lod = I(vvd, fixs + k * 12), src = I(vvd, fixs + k * 12 + 4), num = I(vvd, fixs + k * 12 + 8);
+                if (lod >= 0)
+                    for (int j = 0; j < num; ++j)
+                        order.push_back(src + j);
+            }
+        const int nverts = nfix > 0 ? static_cast<int>(order.size()) : n0;
+        if (nverts <= 0 || nverts > (1 << 20))
+        {
+            err = "bad vertex count";
+            return false;
+        }
+        out.verts.resize(nverts);
+        for (int i = 0; i < nverts; ++i)
+        {
+            const size_t o = vds + static_cast<size_t>(nfix > 0 ? order[i] : i) * 48;
+            SrcVert& v = out.verts[i];
+            if (!Rd(vvd, o, v.w) || !Rd(vvd, o + 12, v.b) || !Rd(vvd, o + 15, v.nb)
+                || !Rd(vvd, o + 16, v.pos) || !Rd(vvd, o + 28, v.nrm) || !Rd(vvd, o + 40, v.u) || !Rd(vvd, o + 44, v.v))
+            {
+                err = "vvd truncated";
+                return false;
+            }
+        }
+        auto ours = [&](int vi) {
+            const int b = DominantBone(out.verts[vi]);
+            return b >= 0 && b < nb && owner[b] >= 0;
+        };
+        const int nbp = I(mdl, 232), bpi = I(mdl, 236);
+        const size_t vtxBp = static_cast<size_t>(I(vtx, 32));
+        for (int p = 0; p < nbp && p < 64; ++p)
+        {
+            const size_t o = bpi + static_cast<size_t>(p) * 16;
+            const int nm = I(mdl, o + 4), mi = I(mdl, o + 12);
+            const size_t bp = vtxBp + static_cast<size_t>(p) * 8;
+            for (int m = 0; m < nm && m < 64; ++m)
+            {
+                const size_t modelOff = o + mi + static_cast<size_t>(m) * 148;
+                const int nmesh = I(mdl, modelOff + 72), meshi = I(mdl, modelOff + 76), vidx = I(mdl, modelOff + 84);
+                const size_t mh = bp + I(vtx, bp + 4) + static_cast<size_t>(m) * 8;
+                const size_t lh = mh + I(vtx, mh + 4);
+                const int nvm = I(vtx, lh);
+                const size_t meshBase = lh + I(vtx, lh + 4);
+                const size_t before = out.tris.size();
+                for (int k = 0; k < nmesh && k < nvm && k < 256; ++k)
+                {
+                    const size_t mmo = modelOff + meshi + static_cast<size_t>(k) * 116;
+                    const int voff = vidx / 48 + I(mdl, mmo + 12);
+                    const size_t moff = meshBase + static_cast<size_t>(k) * 9;
+                    const int nsg = I(vtx, moff);
+                    for (int si = 0; si < nsg && si < 64; ++si)
+                    {
+                        const size_t sgo = moff + I(vtx, moff + 4) + static_cast<size_t>(si) * 25;
+                        const int nv = I(vtx, sgo), vrel = I(vtx, sgo + 4), ni = I(vtx, sgo + 8), irel = I(vtx, sgo + 12);
+                        if (nv <= 0 || ni <= 0 || nv > 65536 || ni > (1 << 22))
+                            continue;
+                        std::vector<int> orig(nv);
+                        for (int q = 0; q < nv; ++q)
+                        {
+                            std::uint16_t id = 0;
+                            Rd(vtx, sgo + vrel + static_cast<size_t>(q) * 9 + 4, id);
+                            orig[q] = voff + id;
+                        }
+                        for (int q = 0; q + 2 < ni; q += 3)
+                        {
+                            std::uint16_t a = 0, b = 0, c = 0;
+                            Rd(vtx, sgo + irel + 2 * static_cast<size_t>(q), a);
+                            Rd(vtx, sgo + irel + 2 * static_cast<size_t>(q + 1), b);
+                            Rd(vtx, sgo + irel + 2 * static_cast<size_t>(q + 2), c);
+                            if (a >= nv || b >= nv || c >= nv || orig[a] < 0 || orig[b] < 0 || orig[c] < 0
+                                || orig[a] >= nverts || orig[b] >= nverts || orig[c] >= nverts)
+                                continue;
+                            if (ours(orig[a]) && ours(orig[b]) && ours(orig[c]))
+                                out.tris.push_back({ orig[a], orig[b], orig[c] });
+                        }
+                    }
+                }
+                if (out.tris.size() > before)
+                    break; // this body part's first model with the part
+            }
+        }
+        if (out.tris.empty())
+        {
+            err = "no triangles on the part's bones";
+            return false;
+        }
+        return true;
+    }
+
+    struct GhostCache
+    {
+        bool tried = false;
+        bool ok = false;
+        VrHandMeshAsset asset;
+    };
+    GhostCache g_Ghost[ReloadGhost::kCount];
+    Vpk g_GhostVpk;
+    bool g_GhostVpkTried = false, g_GhostVpkOk = false;
+}
+
+bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
+{
+    std::lock_guard<std::mutex> lock(g_Mutex);
+    if (part < 0 || part >= ReloadGhost::kCount)
+    {
+        error = "bad part";
+        return false;
+    }
+    GhostCache& cache = g_Ghost[part];
+    if (cache.tried)
+    {
+        if (cache.ok)
+            out = cache.asset;
+        else
+            error = "failed earlier";
+        return cache.ok;
+    }
+    cache.tried = true;
+    const ReloadGhost::PartDef& def = ReloadGhost::Def(part);
+    if (!g_GhostVpkTried)
+    {
+        g_GhostVpkTried = true;
+        g_GhostVpkOk = g_GhostVpk.Open(GameDir() / "bms_models_dir.vpk");
+    }
+    if (!g_GhostVpkOk)
+    {
+        error = "cannot open bms_models_dir.vpk";
+        Game::logMsg("Reload guide %s: %s", def.name, error.c_str());
+        return false;
+    }
+    std::string base = def.model;
+    const size_t dot = base.rfind(".mdl");
+    if (dot != std::string::npos)
+        base.resize(dot);
+    Bytes mdl, vvd, vtx;
+    if (!g_GhostVpk.Get(base + ".mdl", mdl) || !g_GhostVpk.Get(base + ".vvd", vvd) || !g_GhostVpk.Get(base + ".dx90.vtx", vtx))
+    {
+        error = "model files missing: " + base;
+        Game::logMsg("Reload guide %s: %s", def.name, error.c_str());
+        return false;
+    }
+    std::vector<const char*> wanted;
+    for (const char* b : def.bones)
+        if (b)
+            wanted.push_back(b);
+    Model model;
+    std::vector<int> owner;
+    if (!ParseBoneTriangles(mdl, vvd, vtx, wanted, def.withChildren, model, owner, error))
+    {
+        Game::logMsg("Reload guide %s (%s): %s", def.name, def.model, error.c_str());
+        return false;
+    }
+    // Vertices in their palette bone's own frame (model units), the frame the
+    // viewmodel's bone-to-world matrices place them from.
+    std::vector<M4> toBone(wanted.size());
+    std::vector<int> boneIndex(wanted.size(), -1);
+    for (size_t i = 0; i < model.bones.size(); ++i)
+        for (size_t w = 0; w < wanted.size(); ++w)
+            if (_stricmp(model.bones[i].name.c_str(), wanted[w]) == 0)
+                boneIndex[w] = static_cast<int>(i);
+    for (size_t w = 0; w < wanted.size(); ++w)
+        toBone[w] = Inv(model.bones[boneIndex[w]].world);
+    VrHandMeshAsset& a = cache.asset;
+    a = VrHandMeshAsset{};
+    std::unordered_map<int, std::uint16_t> remap;
+    V3 lo{ 1e9f, 1e9f, 1e9f }, hi{ -1e9f, -1e9f, -1e9f };
+    for (const auto& t : model.tris)
+    {
+        std::uint16_t idx[3];
+        bool ok = true;
+        for (int k = 0; k < 3 && ok; ++k)
+        {
+            const int src = t[k];
+            auto it = remap.find(src);
+            if (it != remap.end())
+            {
+                idx[k] = it->second;
+                continue;
+            }
+            if (a.vertices.size() >= 65535)
+            {
+                ok = false;
+                break;
+            }
+            const SrcVert& sv = model.verts[src];
+            const int j = owner[DominantBone(sv)];
+            VrHandVertex v{};
+            const V3 p = XformP(toBone[j], sv.pos);
+            const V3 n = Norm(XformN(toBone[j], sv.nrm));
+            v.position[0] = p.x; v.position[1] = p.y; v.position[2] = p.z;
+            v.normal[0] = n.x; v.normal[1] = n.y; v.normal[2] = n.z;
+            v.uv[0] = sv.u; v.uv[1] = sv.v;
+            v.weights[0] = 1.f;
+            v.joints[0] = static_cast<std::uint8_t>(j);
+            lo = { (std::min)(lo.x, sv.pos.x), (std::min)(lo.y, sv.pos.y), (std::min)(lo.z, sv.pos.z) };
+            hi = { (std::max)(hi.x, sv.pos.x), (std::max)(hi.y, sv.pos.y), (std::max)(hi.z, sv.pos.z) };
+            idx[k] = static_cast<std::uint16_t>(a.vertices.size());
+            remap.emplace(src, idx[k]);
+            a.vertices.push_back(v);
+        }
+        if (!ok)
+            break;
+        a.indices.insert(a.indices.end(), { idx[0], idx[1], idx[2] });
+    }
+    for (const char* w : wanted)
+    {
+        a.jointNames.push_back(w);
+        a.jointParents.push_back(-1);
+        VrHandMatrix4 id;
+        for (int k = 0; k < 4; ++k)
+            id.m[k * 5] = 1.f;
+        a.bindMatrices.push_back(id);
+        a.inverseBindMatrices.push_back(id);
+    }
+    a.fallbackColorArgb = 0xFFFFFFFFu;
+    a.sourcePath = std::string("bmghost:") + def.name;
+    cache.ok = a.IsValid();
+    Game::logMsg("Reload guide %s: %zu triangles, %zu vertices from %s (model-space size %.1f x %.1f x %.1f)%s",
+        def.name, a.indices.size() / 3, a.vertices.size(), def.model, hi.x - lo.x, hi.y - lo.y, hi.z - lo.z,
+        cache.ok ? "" : " - INVALID");
+    if (!cache.ok)
+    {
+        error = "built asset invalid";
+        return false;
+    }
+    out = cache.asset;
+    return true;
 }
 
 bool BmHands::GunCuffCap(int hand, VrHandMeshAsset& out)

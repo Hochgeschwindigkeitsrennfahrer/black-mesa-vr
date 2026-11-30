@@ -456,6 +456,8 @@ namespace bmvr
     bool g_VrClipHandRpg = true;
     bool g_VrClipHandRpgFlip = true;
     bool g_VrMagDiscard = false;     // user 2026-11-26 (was true)
+    bool g_VrReloadGuides = true;
+    float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
     float g_CaptionHeightDeg = 0.f;
     float g_CaptionScale = 1.f;
@@ -1600,6 +1602,10 @@ namespace bmvr
                 g_CaptionScale = std::clamp(static_cast<float>(std::atof(val)), 0.5f, 2.f);
             else if (std::strcmp(n, "VrMagDiscard") == 0)
                 g_VrMagDiscard = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrReloadGuides") == 0)
+                g_VrReloadGuides = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ReloadGuideStrength") == 0)
+                g_ReloadGuideStrength = std::clamp(static_cast<float>(std::atof(val)), 0.2f, 2.f);
             else if (std::strcmp(n, "VrUsageHints") == 0)
                 g_VrUsageHints = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrReloadHints") == 0)

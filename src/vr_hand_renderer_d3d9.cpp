@@ -270,6 +270,78 @@ float4 main(PS_INPUT input) : COLOR0
 }
 )HLSL";
 
+    // BMVR reload guide hologram (VrHandRendererD3D9::DrawGhost): additive
+    // orange glow, Titanfall-2-VR style with a VHS look. Everything is in
+    // world space (scanlines along world height, hatching across the part),
+    // so both eyes agree; fwidth fades any pattern finer than ~2 pixels to
+    // its average, so it does not shimmer at headset resolution. No texture
+    // reads, no lighting: a handful of ALU per pixel on a few hundred
+    // triangles.
+    const char* kGhostPixelShaderSource = R"HLSL(
+float4 gColor : register(c0);  // rgb glow colour, a = brightness
+float4 gEye : register(c1);    // xyz eye position, w = time (s)
+float4 gParams : register(c2); // x = nearness 0..1, y = units per cm, z = front-face VFACE sign
+float4 gUnused : register(c3);
+
+struct PS_INPUT
+{
+    float2 uv : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float3 worldPos : TEXCOORD2;
+    float face : VFACE;
+};
+
+float Hash(float n) { return frac(sin(n) * 43758.5453); }
+
+// 1 on thin bright lines, 0 between; faded to the average when the lines
+// get finer than a couple of pixels.
+float Lines(float x, float width)
+{
+    float w = max(fwidth(x), 1e-4);
+    float d = abs(frac(x) - 0.5) * 2.0;           // 1 at the line, 0 halfway
+    float l = smoothstep(1.0 - width - w, 1.0 - width + w, d);
+    return lerp(width, l, saturate(1.0 - w * 1.5));
+}
+
+float4 main(PS_INPUT i) : COLOR0
+{
+    float t = gEye.w;
+    float cm = max(gParams.y, 1e-3);
+    float nearness = saturate(gParams.x);
+    float3 N = normalize(i.worldNormal);
+    float3 V = normalize(gEye.xyz - i.worldPos);
+    float ndv = abs(dot(N, V));
+    float rim = pow(saturate(1.0 - ndv), 2.2);
+
+    // VHS scanlines: 2.5 per cm of world height, drifting slowly upward.
+    float h = i.worldPos.z / cm;
+    float scan = Lines(h * 2.5 - t * 0.9, 0.35);
+    // Diagonal hatch across the part (the Titanfall look), ~1 per cm.
+    float diag = (i.worldPos.x + i.worldPos.y - i.worldPos.z) / cm * 0.75;
+    float hatch = Lines(diag + t * 0.25, 0.18);
+    // Tracking band: a brighter stripe sweeping up the part every ~2 s.
+    float band = frac(h * 0.12 - t * 0.5);
+    float track = smoothstep(0.0, 0.03, band) * (1.0 - smoothstep(0.03, 0.14, band));
+    // Breathing pulse (~0.7 Hz) and a faint tape flicker (same for both
+    // eyes of a frame: t is per frame).
+    float pulse = 0.5 + 0.5 * sin(t * 4.4);
+    float flicker = 0.93 + 0.07 * Hash(floor(t * 14.0));
+
+    float body = 0.16 + 0.08 * pulse + 0.14 * nearness;
+    float a = body + scan * 0.22 + hatch * 0.16 + rim * (0.75 + 0.35 * pulse) + track * 0.35;
+    // Back faces (seen through the part) dimmer, so it reads as a solid.
+    if (gParams.z != 0.0 && i.face * gParams.z < 0.0)
+        a *= 0.45;
+    a *= flicker * gColor.a * (0.8 + 0.6 * nearness);
+    // Edges and the band run hotter (toward amber-white), the body stays a
+    // deep orange; a hint of red fringing on the rim like worn tape.
+    float3 hot = float3(1.0, 0.86, 0.52);
+    float3 col = lerp(gColor.rgb, hot, saturate(rim * 0.7 + track * 0.6 + nearness * 0.25));
+    col.r += rim * 0.12;
+    return float4(col * a, 0.0);
+}
+)HLSL";
+
     template <typename T>
     void SafeRelease(T*& pointer)
     {
@@ -567,6 +639,14 @@ bool VrHandRendererD3D9::EnsureSharedResources(IDirect3DDevice9* device, std::st
         return false;
     if (!CompilePixelShader(device, &m_PixelShader, outError))
         return false;
+    // Reload guide shader: optional, a failure only hides the guides.
+    if (!m_GhostPixelShader)
+    {
+        std::string ghostError;
+        if (!CompileHlsl(device, kGhostPixelShaderSource, "ps_3_0", false,
+                reinterpret_cast<void**>(&m_GhostPixelShader), ghostError))
+            m_GhostPixelShader = nullptr;
+    }
     return true;
 }
 
@@ -1024,6 +1104,108 @@ bool VrHandRendererD3D9::Draw(
     return true;
 }
 
+bool VrHandRendererD3D9::DrawGhost(
+    IDirect3DDevice9* device,
+    int meshIndex,
+    const VrHandMeshAsset& asset,
+    const std::vector<VrHandMatrixRows3x4>& palette,
+    const VrHandMatrix4& worldViewProjection,
+    const Vector& eyeOrigin,
+    const float params[4],
+    std::string& outError)
+{
+    outError.clear();
+    if (palette.empty() || palette.size() > kMaxShaderBones)
+    {
+        outError = "reload guide palette count is invalid";
+        return false;
+    }
+    if (!EnsureSharedResources(device, outError) || !EnsureMeshResources(device, meshIndex, asset, outError))
+        return false;
+    if (!m_GhostPixelShader)
+    {
+        outError = "reload guide shader unavailable";
+        return false;
+    }
+    bool ownedBlock = false;
+    IDirect3DStateBlock9* stateBlock = BeginHandStateScope(device, m_VertexDeclaration, ownedBlock);
+    if (!stateBlock)
+    {
+        outError = "CreateStateBlock failed before reload guide draw";
+        return false;
+    }
+    const MeshResources& mesh = m_Meshes[static_cast<size_t>(meshIndex)];
+    const std::array<float, 16> wvpRows = VrHandMath::ToRows4x4(worldViewProjection);
+    static const float kIdentityRows[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+
+    // On top of everything (the magazine well and slide sit inside the gun
+    // and the hands), additive, no depth or alpha written: it never hides
+    // anything and never punches through a dest-alpha composite.
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE,
+        D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetFVF(0);
+    device->SetVertexDeclaration(m_VertexDeclaration);
+    device->SetVertexShader(m_VertexShader);
+    device->SetPixelShader(m_GhostPixelShader);
+    device->SetTexture(0, nullptr);
+    device->SetTexture(1, nullptr);
+    device->SetStreamSource(0, mesh.vertexBuffer, 0, sizeof(VrHandVertex));
+    device->SetIndices(mesh.indexBuffer);
+    device->SetVertexShaderConstantF(0, wvpRows.data(), 4);
+    device->SetVertexShaderConstantF(5, kIdentityRows, 3);
+    device->SetVertexShaderConstantF(kBoneConstantStart, palette.front().v.data(), static_cast<UINT>(palette.size() * 3u));
+    // Deep VHS orange; brightness = fade-in * setting.
+    const float color[4] = { 1.0f, 0.42f, 0.06f, std::clamp(params[1], 0.f, 3.f) };
+    const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params[0] };
+    // Front faces have VFACE > 0 with the game's winding (as the gloves,
+    // BMVR_TEST_HAND_FACE flips / disables for checking).
+    static const float s_faceSign = [] {
+        char buf[16]{};
+        return GetEnvironmentVariableA("BMVR_TEST_HAND_FACE", buf, sizeof(buf)) ? static_cast<float>(atof(buf)) : 1.f;
+    }();
+    const float p2[4] = { std::clamp(params[2], 0.f, 1.f), params[3] > 0.01f ? params[3] : 0.3937f, s_faceSign, 0.f };
+    const float zero[4] = { 0.f, 0.f, 0.f, 0.f };
+    device->SetPixelShaderConstantF(0, color, 1);
+    device->SetPixelShaderConstantF(1, eye, 1);
+    device->SetPixelShaderConstantF(2, p2, 1);
+    device->SetPixelShaderConstantF(3, zero, 1);
+
+    D3DVIEWPORT9 oldViewport{};
+    const bool haveOldViewport = SUCCEEDED(device->GetViewport(&oldViewport));
+    if (haveOldViewport)
+    {
+        D3DVIEWPORT9 vp = oldViewport;
+        vp.MinZ = kWorldDepthRangeMin;
+        vp.MaxZ = kWorldDepthRangeMax;
+        device->SetViewport(&vp);
+    }
+    const HRESULT drawResult = device->DrawIndexedPrimitive(
+        D3DPT_TRIANGLELIST, 0, 0, mesh.vertexCount, 0, mesh.indexCount / 3u);
+    if (haveOldViewport)
+        device->SetViewport(&oldViewport);
+    EndHandStateScope(stateBlock, ownedBlock);
+    if (FAILED(drawResult))
+    {
+        outError = "DrawIndexedPrimitive failed for a reload guide";
+        return false;
+    }
+    return true;
+}
+
 void VrHandRendererD3D9::ReleaseMesh(MeshResources& mesh)
 {
     SafeRelease(mesh.vertexBuffer);
@@ -1040,6 +1222,7 @@ void VrHandRendererD3D9::ReleaseShared()
     SafeRelease(m_VertexDeclaration);
     SafeRelease(m_VertexShader);
     SafeRelease(m_PixelShader);
+    SafeRelease(m_GhostPixelShader);
 }
 
 void VrHandRendererD3D9::OnDeviceLost()

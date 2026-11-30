@@ -14416,6 +14416,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             for (int k = 0; k < 12; ++k)
                 s.gunWrist[k] = MagReload::g_GunWrist[1][k].load(std::memory_order_relaxed);
     }
+    s.ghostOk = ReloadGhost::ReadLatest(s.ghost);
     s.valid = true;
 }
 
@@ -14547,6 +14548,17 @@ bool VR::HudValuesForDraw(int& health, int& armor, int& clip, int& reserve, int&
     }
     health = armor = clip = reserve = secondary = air = -1;
     return m_Game && m_Game->ReadWristHudValues(health, armor, clip, reserve, secondary, air);
+}
+
+bool VR::ReloadGhostForDraw(ReloadGhost::GhostFrame& out) const
+{
+    // MC: the guide of the gun this frame draws (as GunCapWristForDraw).
+    if (const HandDrawSnap* snap = t_HandSnap)
+    {
+        out = snap->ghost;
+        return snap->ghostOk;
+    }
+    return ReloadGhost::ReadLatest(out);
 }
 
 bool VR::GunCapWristForDraw(float out[12]) const

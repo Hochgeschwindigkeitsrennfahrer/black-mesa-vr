@@ -1,5 +1,6 @@
 #include "hooks.h"
 #include "vr_mag_reload.h"
+#include "vr_reload_ghost.h"
 #include "offset_checks.h"
 #include "game.h"
 #include "sdk.h"
@@ -5294,6 +5295,58 @@ namespace
     void ApplyMagReloadBonesInner(VR* vr, unsigned char* hdr, float* bones, int nBones,
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale);
 
+    // Reload guides (vr_reload_ghost.h): where each guide would sit this
+    // draw, captured by ApplyMagReloadBonesInner, published by
+    // ApplyMagReloadBones once every bone edit is done.
+    // mag  = the magazine bone as the gun's own animation seats it (before
+    //        the hands' code drops it / puts it in the hand);
+    // bolt = the slide / charging handle / pump as drawn (held back included);
+    // port = a shotgun shell pushed up into the loading port, tip at the port.
+    struct GhostCapture
+    {
+        bool mag = false, bolt = false, port = false;
+        float magM[12]{}, boltM[12]{}, portM[12]{};
+    };
+    thread_local GhostCapture t_Ghost;
+
+    bool GhostMatrixUsable(const float* m)
+    {
+        // Hidden bones are zero-scaled.
+        const float sx = m[0] * m[0] + m[4] * m[4] + m[8] * m[8];
+        return std::isfinite(sx) && sx > 0.01f && std::isfinite(m[3]) && std::isfinite(m[7]) && std::isfinite(m[11]);
+    }
+
+    void PublishGunGhost()
+    {
+        // The frag grenade publishes its pin from ApplyGrenadePinBones.
+        if (MagReload::g_PinWeapon.load(std::memory_order_relaxed))
+            return;
+        const int part = ReloadGhost::WantedGunPart();
+        const float* b[ReloadGhost::kMaxBones] = {};
+        switch (part)
+        {
+        case ReloadGhost::kGlockMag:
+        case ReloadGhost::kMp5Mag:
+        case ReloadGhost::kXbowMag:
+            b[0] = t_Ghost.mag ? t_Ghost.magM : nullptr;
+            break;
+        case ReloadGhost::kGlockSlide:
+        case ReloadGhost::kMp5Bolt:
+        case ReloadGhost::kShotgunPump:
+            b[0] = t_Ghost.bolt ? t_Ghost.boltM : nullptr;
+            break;
+        case ReloadGhost::kShotgunShell:
+            b[0] = t_Ghost.port ? t_Ghost.portM : nullptr;
+            break;
+        default:
+            break;
+        }
+        if (b[0])
+            ReloadGhost::Publish(part, b, ReloadGhost::Nearness(part));
+        else
+            ReloadGhost::PublishNone();
+    }
+
     // .357 extras after the loader is placed (user, 2026-11-18):
     // - the speed loader (bind pose ~11 units under the gun) is hidden unless
     //   it is in the hand, falling, or going in (stock clip, cycle >= 0.6):
@@ -5668,8 +5721,10 @@ namespace
     void ApplyMagReloadBones(VR* vr, unsigned char* hdr, float* bones, int nBones,
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
     {
+        t_Ghost = GhostCapture{};
         ApplyMagReloadBonesTracked(vr, hdr, bones, nBones, gunOrigin, gunAng, vmScale);
         ApplyCrossbowBolts(hdr, bones, nBones);
+        PublishGunGhost();
     }
 
     void ApplyMagReloadBonesTracked(VR* vr, unsigned char* hdr, float* bones, int nBones,
@@ -5858,6 +5913,12 @@ namespace
                     lh[11] -= f.z * back;
                 }
             }
+            // Reload guide: the slide / handle / pump where it is drawn.
+            if (GhostMatrixUsable(b))
+            {
+                std::memcpy(t_Ghost.boltM, b, sizeof(t_Ghost.boltM));
+                t_Ghost.bolt = true;
+            }
         }
         else
             MagReload::g_NearBolt.store(false);
@@ -5874,6 +5935,38 @@ namespace
             if (s_wellBone < 0 || s_wellBone >= nBones)
                 return;
             well = local(bones + s_wellBone * 12, def.wellCenter);
+        }
+        // Reload guides (see GhostCapture). Untouched so far, m is the
+        // magazine where the gun's own idle pose seats it.
+        if (!def.tube && !def.wellBone && GhostMatrixUsable(m))
+        {
+            std::memcpy(t_Ghost.magM, m, sizeof(t_Ghost.magM));
+            t_Ghost.mag = true;
+        }
+        else if (def.tube)
+        {
+            // Shotgun: a shell (bone x = its long axis, 4.27 units at scale
+            // 1) standing in the loading port, tip at the port the seat
+            // check measures (the measured point, 2 cm to the gun's left),
+            // pushed up from below. Columns: x = up, y = forward, z = left.
+            const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+            const Vector port = well - r * (2.f * 0.01f * upm);
+            const Vector col[3] = { u * vmScale, f * vmScale, r * -vmScale };
+            const Vector centre = port - u * (0.5f * 4.27f * vmScale);
+            float* g = t_Ghost.portM;
+            for (int c = 0; c < 3; ++c)
+            {
+                g[0 * 4 + c] = col[c].x;
+                g[1 * 4 + c] = col[c].y;
+                g[2 * 4 + c] = col[c].z;
+            }
+            // Origin so that the mesh centre (magCenter, bone frame) lands on centre.
+            const float* mc = def.magCenter;
+            const Vector rc = col[0] * mc[0] + col[1] * mc[1] + col[2] * mc[2];
+            g[3] = centre.x - rc.x;
+            g[7] = centre.y - rc.y;
+            g[11] = centre.z - rc.z;
+            t_Ghost.port = true;
         }
         static thread_local float s_handMag[12]{};
         static thread_local bool s_handMagValid = false;
@@ -6498,6 +6591,15 @@ namespace
         const float ringDist = (std::min)((fist - ringPos).Length(), (ctrlSpot - ringPos).Length());
         MagReload::g_PinNear.store(st == MagReload::kPinIn
             && ringDist < 1.5f * bmvr::g_VrBoltGrabRadius * vmScale);
+        // Reload guide: the pin (rod + ring) where it sits, while it waits
+        // to be pulled (bones not moved yet at this point).
+        if (const int gp = ReloadGhost::PinPart(); gp != ReloadGhost::kNone)
+        {
+            const float* pb[ReloadGhost::kMaxBones] = { bones + s_pin[0] * 12, bones + s_pin[1] * 12, bones + s_pin[2] * 12 };
+            ReloadGhost::Publish(gp, pb, ReloadGhost::Nearness(gp));
+        }
+        else
+            ReloadGhost::PublishNone();
         {
             // For harness hand placement; first 30 only.
             static thread_local DWORD s_ringLogMs = 0;

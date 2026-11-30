@@ -59,6 +59,21 @@ public:
         const VrHandMeshAsset& asset,
         std::string& outError);
 
+    // BMVR reload guide (vr_reload_ghost.h): the mesh in slot meshIndex as an
+    // additive orange hologram, on top of everything (no depth test), lit by
+    // nothing. palette = the part's bone-to-world rows; worldViewProjection =
+    // projection * camera (world is identity). params: x = time (s), y =
+    // brightness (fade-in * setting), z = nearness 0..1, w = units per cm.
+    bool DrawGhost(
+        IDirect3DDevice9* device,
+        int meshIndex,
+        const VrHandMeshAsset& asset,
+        const std::vector<VrHandMatrixRows3x4>& palette,
+        const VrHandMatrix4& worldViewProjection,
+        const Vector& eyeOrigin,
+        const float params[4],
+        std::string& outError);
+
     bool ClearViewmodelOcclusionStencil(IDirect3DDevice9* device, std::string& outError);
     void OnDeviceLost();
 
@@ -83,6 +98,10 @@ private:
     IDirect3DVertexDeclaration9* m_VertexDeclaration = nullptr;
     IDirect3DVertexShader9* m_VertexShader = nullptr;
     IDirect3DPixelShader9* m_PixelShader = nullptr;
+    IDirect3DPixelShader9* m_GhostPixelShader = nullptr; // BMVR reload guides
     // 0-3 gloves (hev/bare x left/right), 4 the satchel detonator (BMVR).
-    std::array<MeshResources, 7> m_Meshes{}; // BMVR: 5/6 = gun-hand cuff caps
+    // BMVR: 5/6 = gun-hand cuff caps, 8.. = reload guide parts (kGhostMeshBase).
+    std::array<MeshResources, 24> m_Meshes{};
+public:
+    static constexpr int kGhostMeshBase = 8;
 };

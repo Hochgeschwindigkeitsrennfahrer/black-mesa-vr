@@ -26,6 +26,9 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   again to let go) and **Grip area scale** (a bigger zone if the gun is hard to take).
 - **Manual reloads:** pull the magazine, take a new one from your hip and seat it, rack the slide or bolt, load
   shotgun shells one by one. On by default; Hands & Weapons > Physical weapons off = reload with a button.
+- **Reload guides:** an orange, VHS-style hologram on the gun shows the next reload step: where the ejected magazine
+  goes back in, then the slide or charging handle to pull, the shotgun's loading port and pump, and the grenade's pin.
+  It brightens as your hand gets there. Hands & Weapons > Physical weapons > Reload guides (and its brightness).
 - **Grab gestures:** a hand behind a shoulder, at a hip or (left hand) at the forehead + grip. Each zone has a setting
   per hand: the right hand draws a weapon (default: right shoulder crowbar, right hip pistol, above the left hip MP5;
   "Dynamic" zones keep what you put away there), the left hand does an action (quick save, flashlight, ammo, quick

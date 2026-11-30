@@ -982,6 +982,12 @@ namespace bmvr
     // cylinder are lost (not topped up again); a chambered MP5/glock round
     // stays. Only while there is reserve ammo (user, 2026-11-18).
     extern bool g_VrMagDiscard;
+    // Reload guides (vr_reload_ghost.h): an orange hologram of the part the
+    // next manual-reload step needs (magazine well, slide/handle, shotgun
+    // port/pump, grenade pin). On by default; needs Physical weapons.
+    extern bool g_VrReloadGuides;
+    // Their brightness (1 = default, 0.2..2).
+    extern float g_ReloadGuideStrength;
     // Eye near clip plane, game units (BM's own is 7, ~18 cm at the VR
     // scale). Lower = guns/hands held at the face clip later (sights), at
     // some depth precision far away. Only ever lowers the game's value.
