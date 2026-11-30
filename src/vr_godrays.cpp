@@ -3,6 +3,7 @@
 #include "bmvr_flags.h"
 #include "game.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -180,6 +181,89 @@ namespace bmvr
         return add && mul && texld >= 4;
     }
 
+    bool GodRayJitterBlurPs(const uint32_t* t, std::vector<uint32_t>& out)
+    {
+        out.clear();
+        if (!GodRayIsBlurPs(t))
+            return false;
+        // Pass 1: end, highest temp + constant register, vPos already declared?
+        size_t end = 0, firstCode = 0;
+        uint32_t maxTemp = 0, maxConst = 0;
+        bool vpos = false;
+        for (size_t i = 1; i < 8192; )
+        {
+            const uint32_t tok = t[i];
+            if (tok == 0x0000FFFFu)
+            {
+                end = i;
+                break;
+            }
+            if ((tok & 0xFFFFu) == 0xFFFEu)
+            {
+                i += 1 + ((tok >> 16) & 0x7FFFu);
+                continue;
+            }
+            const uint32_t op = tok & 0xFFFFu;
+            const uint32_t len = (tok >> 24) & 0xFu;
+            if (op != 0x1F && op != 0x51 && firstCode == 0)
+                firstCode = i;
+            const uint32_t nParams = op == 0x51 ? 1u : len;   // def: register + 4 raw floats
+            for (uint32_t k = 1; k <= nParams; ++k)
+            {
+                const uint32_t p = t[i + k];
+                const uint32_t type = RegType(p);
+                if (type == 0)
+                    maxTemp = std::max(maxTemp, RegNum(p));
+                else if (type == 2)
+                    maxConst = std::max(maxConst, RegNum(p));
+                else if (type == 17 && RegNum(p) == 0)
+                    vpos = true;
+            }
+            i += 1 + len;
+        }
+        if (end == 0 || firstCode == 0 || vpos || maxTemp >= 31 || maxConst >= 223)
+            return false;
+        const uint32_t J = maxTemp + 1, K = std::max(maxConst + 1, 1u);
+        // Instructions 0 and 1 are the add/mul GodRayIsBlurPs checked; the
+        // third must be the first tap position: mad rA.zw, rD, c(1/N), vM.
+        size_t third = firstCode;
+        for (int n = 0; n < 2; ++n)
+        {
+            third += 1 + ((t[third] >> 24) & 0xFu);
+            while ((t[third] & 0xFFFFu) == 0xFFFEu)
+                third += 1 + ((t[third] >> 16) & 0x7FFFu);
+        }
+        if ((t[third] & 0xFFFFu) != 0x04 || ((t[third] >> 24) & 0xFu) != 4
+            || RegType(t[third + 3]) != 2 || RegType(t[third + 4]) != 1)
+            return false;
+        const uint32_t step = t[third + 3];   // c(1/N), the game's tap spacing
+        const uint32_t rJ = 0x80000000u | J;
+        const uint32_t cK = 0xA0000000u | K;
+        out.assign(t, t + firstCode);
+        // dcl vPos.xy; def cK = interleaved gradient noise + 0.5 offset
+        const uint32_t head[] = {
+            0x0200001Fu, 0x80000000u, 0x90031000u,
+            0x05000051u, cK | 0x000F0000u, F(0.06711056f), F(0.00583715f), F(52.9829189f), F(0.5f),
+        };
+        out.insert(out.end(), std::begin(head), std::end(head));
+        out.insert(out.end(), t + firstCode, t + third);
+        // rJ.x = (frac(52.98 * frac(dot(vPos, c.xy))) + 0.5) * step
+        const uint32_t jitter[] = {
+            0x03000005u, rJ | 0x00030000u, 0x90E41000u, cK | 0x00E40000u,      // mul rJ.xy, vPos, cK
+            0x03000002u, rJ | 0x00010000u, rJ | 0x00000000u, rJ | 0x00550000u, // add rJ.x, rJ.x, rJ.y
+            0x02000013u, rJ | 0x00010000u, rJ | 0x00000000u,                   // frc rJ.x, rJ.x
+            0x03000005u, rJ | 0x00010000u, rJ | 0x00000000u, cK | 0x00AA0000u, // mul rJ.x, rJ.x, cK.z
+            0x02000013u, rJ | 0x00010000u, rJ | 0x00000000u,                   // frc rJ.x, rJ.x
+            0x03000002u, rJ | 0x00010000u, rJ | 0x00000000u, cK | 0x00FF0000u, // add rJ.x, rJ.x, cK.w
+            0x03000005u, rJ | 0x00010000u, rJ | 0x00000000u, step,             // mul rJ.x, rJ.x, step
+        };
+        out.insert(out.end(), std::begin(jitter), std::end(jitter));
+        const size_t at = out.size();
+        out.insert(out.end(), t + third, t + end + 1);
+        out[at + 3] = rJ;                                                       // mad rA.zw, rD, rJ.x, vM
+        return true;
+    }
+
     bool GodRayIsFinalPs(const uint32_t* t)
     {
         if (!t || t[0] != 0xFFFF0300u)
@@ -202,7 +286,13 @@ namespace bmvr
                 }
             return count < 256;
         });
-        return c10 && c11 && dp2add && pw && texld >= 1 && texld <= 4 && count < 64;
+        // count: the plain variant is ~30 instructions; the one with a sun
+        // disc (newLight DiskRadius, bm_c5a1a ending) 68. Missed, the
+        // quarter blur left it reading the game's unwritten full-size blur
+        // (0 = nothing occluded): full glow everywhere, also for a light
+        // behind the eye (stock: clipped mask -> nothing), with the disc cut
+        // out as a black star (2026-11-28 #10/#11).
+        return c10 && c11 && dp2add && pw && texld >= 1 && texld <= 4 && count < 160;
     }
 
     int GodRayBlurDivisor()

@@ -1,5 +1,13 @@
 # DXVK-GPLALL (DXVK GPLAsync-LowLatency)
 
+> **Modified version.** This is not the original DXVK or DXVK-GPLALL source. It is
+> DXVK-GPLALL 2.6.8-2 ([Digger1955/dxvk-gplall](https://github.com/Digger1955/dxvk-gplall), itself based on
+> [DXVK](https://github.com/doitsujin/dxvk)) altered by the [L4D2VR](https://github.com/keyou91/l4d2vr) and
+> Black Mesa VR contributors: an added `IDirect3DVR9` interface, stereo eye capture and VR presentation hooks, and
+> Black Mesa specific rendering changes. It is built into Black Mesa VR's `d3d9.dll` and is not an official DXVK
+> release; please don't report problems with it to the DXVK or DXVK-GPLALL developers. License: zlib/libpng
+> (`LICENSE`).
+
 A Vulkan 1.3-based translation layer for Direct3D 8/9/10/11 which allows running 3D applications on: 
 
 1. Windows 10/11, if GPU has Vulkan driver that is Vulkan 1.3 compliant. Requires SSE2 CPU.

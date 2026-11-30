@@ -1156,6 +1156,7 @@ namespace dxvk {
       uint32_t w = 0, h = 0;              // eye size in pixels
       int32_t  cx = INT32_MIN, cy = 0;    // centre in texels (quantised)
       float    r[3] = { };                // ring radii (fraction of half eye height)
+      float    soft = 0.f;                // blend band width (same units), 0 = hard edges
       uint32_t level = 0;
       uint32_t uploads = 0;               // re-uploads into the same image
     };
@@ -1165,7 +1166,7 @@ namespace dxvk {
     bool              m_bmvrFovBoundValid = false;
     VkExtent2D        m_bmvrFovTexel = { };
     void BmvrFoveationBuild(BmvrFovMap& map, int eyeIndex, uint32_t eyeW, uint32_t eyeH,
-      int32_t cx, int32_t cy, const float r[3], uint32_t level);
+      int32_t cx, int32_t cy, const float r[3], float soft, uint32_t level);
 
     void EnsureSamplerLimit();
 

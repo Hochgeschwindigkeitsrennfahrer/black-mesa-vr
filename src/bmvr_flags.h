@@ -165,6 +165,7 @@ namespace bmvr
     void NoteClientSizeRefreshThread();
     void InvalidateClientSizeCache();  // device Reset: the window size may have changed
     void InstallEarlyFramebufferHook();
+    void InstallEngineRestartGuard();  // src/bmvr_restart_guard.cpp
     void SetGameplayWorldRts(bool gameplayMap);
 
     extern uint32_t g_RecommendedEyeWidth;
@@ -463,6 +464,11 @@ namespace bmvr
     extern float g_FoveatedMid;
     extern float g_FoveatedOuter;
     extern float g_FoveatedRingScale;
+    // FoveatedSoftEdge: width of a blend band around each ring edge (same units
+    // as the radii, 0 = hard edges). Inside the band texels take the sharper or
+    // the coarser rate by a fixed per-texel noise, the coarse share rising
+    // across the band, so no hard line where texture detail steps down.
+    extern float g_FoveatedSoftEdge;
     // Panel/log status: "off", "eye-tracked", "fixed (no eye tracking)", ...
     std::string FoveationStatusText();
     extern float g_FoveatedGazeStep;
@@ -492,7 +498,7 @@ namespace bmvr
     extern bool g_CrowbarHitDrawnBar;    // crowbar hit sweep along the drawn v_crowbar bar (not the old HL2VR grip frame)
     extern bool g_NoLowerAtFriendly;     // no lowered clip at friendlies (one or two hands), laser stays on
     extern bool g_ScopeClipIdle;         // crossbow to/from-scope clips show idle (the clip moves the gun to the eye)
-    extern bool g_MuteFidgetSounds;      // weapon fidget clips play no sound (the pose is frozen in VR)
+    extern bool g_MuteFidgetSounds;      // weapon fidget + draw_admire clips play no sound (the pose is frozen in VR)
     // Optional features, default off:
     // Grab zones (grip with the hand there). Every zone has a slot per hand
     // (user 2026-11-23): the left hand does an action, the right hand takes a
@@ -522,6 +528,9 @@ namespace bmvr
         kGestureActionMax = kGestureRecenter
     };
     extern float g_GestureLeft[kGestureZoneCount];
+    // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves
+    // every box at that hip (holster, cross draw, ammo). GESTURES tab arrows.
+    extern float g_GestureHipUpCm[2];
     // Right-hand slots: -1 off, a weapon (index into GestureWeaponName / parts:
     // 0 crowbar, 1 pistol, 2 .357, 3 MP5, 4 shotgun, 5 crossbow, 6 RPG, 7 tau,
     // 8 gluon, 9 hivehand, 10 grenade), or kGestureDynamic: the zone holds the
@@ -724,10 +733,16 @@ namespace bmvr
     // draws (eye, light index, screen position, mask constants), then stop.
     extern float g_GodRayLog;
     // Debug A/B (not saved): god ray taps, 0 = the game's (the menus force
-    // np_gr_quality_sample_count 3 = 64), 1 = 32, 2 = 16. Applied only while a
+    // np_gr_quality_sample_count 3 = 64), 1 = 32, 2 = 16, 3 = 128 (cvar 4). Applied only while a
     // level is loaded; the game's value goes back on level shutdown so the
     // archived cvar never reaches config.cfg (vr_settings_panel.cpp).
     extern float g_GodRaySamples;
+    // God rays (Debug row "God rays smooth layers", not saved, cvar
+    // bmvr_godray_jitter, default on): the blur starts each pixel's taps at a
+    // per-pixel offset (src/vr_godrays.h GodRayJitterBlurPs), so its 64 evenly
+    // spaced copies of the mask blend instead of reading as stacked cards
+    // that swing with the head. false = the game's blur.
+    extern bool g_GodRayJitter;
     extern float g_XenFogNoiseSize;
     extern float g_XenFogWorldNear;
     extern float g_XenFogWorldFar;
@@ -1129,6 +1144,9 @@ namespace bmvr
     bool IsAzureSheep();
     bool IsAzureSheepReborn();   // -game asheep_reborn (own guard arms in v_glock)
     bool IsBmMilitary();         // -game bmmilitary (marine arms: v_glock HEV rig with marine_d)
+    // Folder of the running game: <game root>\bms, or the -game folder (a name next to bms.exe or a full
+    // path, e.g. a workshop addon started from the addon list).
+    std::wstring GameDirPath();
     // Wrist HUD, weapon-wheel chrome, HUD icons, and the pause cursor use
     // Calhoun blue (64,168,255) instead of HEV orange.
     bool UseBlueHud();

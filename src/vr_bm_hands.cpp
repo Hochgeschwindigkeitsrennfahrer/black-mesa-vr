@@ -719,7 +719,7 @@ namespace
             mod = &kMilitary;
         if (mod)
         {
-            const auto modDir = dir.parent_path() / mod->folder;
+            const std::filesystem::path modDir(bmvr::GameDirPath());  // the addon may live in the workshop folder
             Vpk modModels, modMaterials;
             Bytes mMdl, mVvd, mVtx, mVtf, mBmp;
             Model mModel;

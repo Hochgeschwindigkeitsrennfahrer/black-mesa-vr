@@ -3931,7 +3931,7 @@ void VR::OnLevelInit(const char* newmap)
     m_EligiblePresents = 0;
     m_SafeLookActive = false;
     m_LookApplyEnabled = false;
-    m_HmdOriginLatched = false;
+    ReleaseHmdOriginKeepCrouch();
     m_PassThroughMainViews = 0;
     m_AutoMatQueueModeLastRequested = -999;
     ResetMcPipeline();
@@ -4074,11 +4074,57 @@ void VR::UpdateVrPhase(bool inGame)
     m_PauseFromLoading = prev == VrPhase::Loading && phase == VrPhase::Pause;
     m_VrPhase = phase;
     m_VrPhaseSinceMs = now;
+    CheckTerrainBlendCvars();
     // Test aid (BMVR_PHASE_DUMP=1, headless): dump what the next publish shows
     // after each change, plus the window backbuffer (dump verb, "-bb.bmp").
     static const bool s_phaseDump = [] { char v[8] = {}; return GetEnvironmentVariableA("BMVR_PHASE_DUMP", v, sizeof(v)) > 0 && v[0] == '1'; }();
     if (s_phaseDump)
         m_PhaseDumpAtMs = now + 150;   // after the switch has reached a publish
+}
+
+void VR::CheckTerrainBlendCvars()
+{
+    if (!m_Game)
+        return;
+    // The video menus write these (both UIs: lights quality 3+ -> minimal
+    // mode 0); addon autoexecs set fast normals 0 / unlock 1 and an addon
+    // switch saves them into Black Mesa's config.cfg (2026-11-30). Not
+    // forced: players keep the game menu's choice. Takes effect on map load.
+    static const char* const kNames[4] = { "r_4way_minimal_mode", "r_4way_use_fast_normals",
+        "mat_unlock_gfx_highend_unsupported", "nr_lights_quality" };
+    int v[4];
+    bool changed = false;
+    for (int i = 0; i < 4; ++i)
+    {
+        if (!m_Game->GetConVarInt(kNames[i], v[i]))
+            v[i] = -1;
+        changed = changed || v[i] != m_TerrainCvars[i];
+    }
+    if (changed)
+    {
+        const bool first = m_TerrainCvars[0] == -99;
+        Game::logMsg("Terrain blend cvars%s: r_4way_minimal_mode %d%s r_4way_use_fast_normals %d%s "
+            "mat_unlock_gfx_highend_unsupported %d%s nr_lights_quality %d%s (phase %s, map %s)%s",
+            first ? "" : " CHANGED",
+            v[0], !first && v[0] != m_TerrainCvars[0] ? "*" : "", v[1], !first && v[1] != m_TerrainCvars[1] ? "*" : "",
+            v[2], !first && v[2] != m_TerrainCvars[2] ? "*" : "", v[3], !first && v[3] != m_TerrainCvars[3] ? "*" : "",
+            VrPhaseName(m_VrPhase), m_CurrentMapName.c_str(),
+            v[0] == 0 ? " -- full 4-way blend: ~2.5 ms/frame in VR (Xen caves), cheap = 2" : "");
+        for (int i = 0; i < 4; ++i)
+            m_TerrainCvars[i] = v[i];
+    }
+    if (v[0] != 0)
+    {
+        m_TerrainToastShown = false;
+        return;
+    }
+    if (!m_TerrainToastShown && m_VrPhase == VrPhase::Gameplay && !ToastVisible())
+    {
+        m_TerrainToastShown = true;
+        ShowToast("TERRAIN BLEND: FULL QUALITY", 8000,
+            "r_4way_minimal_mode 0 (video settings): ~2.5 ms per frame in VR. Cheap blend = 2.");
+        Game::logMsg("Terrain blend: full 4-way blend toast shown");
+    }
 }
 
 // One line per second for 30 s after a load (2026-11-11: head pose stuck
@@ -7059,6 +7105,31 @@ void VR::UpdateScriptedCamera(const Vector& engineAngles)
 
 bool VR::ScriptedCameraView(Vector& angles, Vector& right) const
 {
+    return CameraHeadView(m_ScriptedCamAngles, m_ScriptedCamHmdYaw0, angles, right);
+}
+
+void VR::UpdateIntroCamera(bool active, const Vector& camOrigin, const QAngle& camAngles)
+{
+    if (active == m_IntroCamActive)
+        return;
+    m_IntroCamActive = active;
+    if (active)
+    {
+        QAngle hmd{};
+        {
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            hmd = m_StereoFramePoseActive ? m_StereoFrameAngles : m_HmdAngAbs;
+        }
+        m_IntroCamHmdYaw0 = hmd.y;
+        Game::logMsg("Intro camera on (script_intro): camera (%.0f %.0f %.0f) angles (%.1f %.1f %.1f), head yaw %.1f",
+            camOrigin.x, camOrigin.y, camOrigin.z, camAngles.x, camAngles.y, camAngles.z, hmd.y);
+    }
+    else
+        Game::logMsg("Intro camera off (script_intro)");
+}
+
+bool VR::CameraHeadView(const QAngle& camAngles, float hmdYaw0, Vector& angles, Vector& right) const
+{
     QAngle hmd{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -7067,8 +7138,8 @@ bool VR::ScriptedCameraView(Vector& angles, Vector& right) const
     // Head orientation relative to where it pointed when the camera took over,
     // expressed in the camera's frame: world = camera * head.
     Vector cf, cr, cu, hf, hr, hu;
-    QAngle::AngleVectors(m_ScriptedCamAngles, &cf, &cr, &cu);
-    QAngle::AngleVectors(QAngle(hmd.x, WrapYaw(hmd.y - m_ScriptedCamHmdYaw0), hmd.z), &hf, &hr, &hu);
+    QAngle::AngleVectors(camAngles, &cf, &cr, &cu);
+    QAngle::AngleVectors(QAngle(hmd.x, WrapYaw(hmd.y - hmdYaw0), hmd.z), &hf, &hr, &hu);
     const Vector cl = cr * -1.f;
     auto toWorld = [&](const Vector& v) { return cf * v.x + cl * v.y + cu * v.z; };
     const Vector f = toWorld(hf);
@@ -9647,6 +9718,21 @@ void VR::RoomscaleTurnPivot(float yawBefore, float yawAfter)
     m_HmdPosAbsZero.y = m_HmdPosAbs.y - v.y;
 }
 
+void VR::ReleaseHmdOriginKeepCrouch()
+{
+    // Automatic re-latches (level change, pause menu closed) while physically
+    // crouched would take the crouched head as the new standing height (=
+    // stood up): remember the old one for the re-latch. A pending carry from
+    // an earlier release (loading -> pause close) stays.
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (m_HmdOriginLatched)
+    {
+        m_CrouchView.carryZero = m_CrouchView.active;
+        m_CrouchView.carryZeroZ = m_HmdPosAbsZero.z;
+    }
+    m_HmdOriginLatched = false;
+}
+
 void VR::UpdatePhysicalCrouch(uint32_t& buttons)
 {
     CrouchViewState& c = m_CrouchView;
@@ -9664,6 +9750,8 @@ void VR::UpdatePhysicalCrouch(uint32_t& buttons)
             const float enter = bmvr::g_PhysicalCrouchDropCm;
             want = c.active ? dropCm > enter - 6.f : dropCm >= enter;
         }
+        else if (!m_HmdOriginLatched && c.carryZero)
+            want = c.active;   // re-latch pending with the standing height kept
     }
     if (want != c.active)
         Game::logMsg("Physical crouch %s (head %.0f cm below the recenter height, threshold %.0f)",
@@ -13459,9 +13547,9 @@ void VR::DrawMenuCursorOnSurface(IDirect3DDevice9* device, IDirect3DSurface9* su
 
 bool VR::PauseVrButtonShown() const
 {
-    // In-game pause only (the VR panel needs a map); not the new QML UI,
-    // whose menu is not the VGUI layer this is stamped on.
-    return m_GameplayEligible && WantPauseWorldOverlay() && !bmvr::NewUiWindow();
+    // In-game pause only (the VR panel needs a map). Both UIs: it is stamped
+    // on the finished overlay (VGUI paint or the QML layer).
+    return m_GameplayEligible && WantPauseWorldOverlay();
 }
 
 bool VR::PauseVrButtonRect(int w, int h, RECT& r)
@@ -13476,7 +13564,10 @@ bool VR::PauseVrButtonRect(int w, int h, RECT& r)
     const int margin = h * 5 / 100;
     r.right = w - margin;
     r.left = r.right - bw;
-    r.top = h * 398 / 1000;
+    // New QML UI: just above the bottom-right hint bar (SELECT / BACK, top
+    // at y 990 of 1080 on the pause, Load and Options pages; user 2026-11-30:
+    // level with the logo looked odd on the subpages).
+    r.top = bmvr::NewUiWindow() ? h * 840 / 1000 : h * 398 / 1000;
     r.bottom = r.top + bh;
     return true;
 }
@@ -17384,6 +17475,20 @@ bool VR::HandInGestureZone(const Vector& hand, GestureZone zone, float growM) co
     case GestureZone::AmmoWideRight: b = { 1.f, -0.43f, 0.16f, -1.03f, -0.48f, 0.10f, 0.45f }; break;
     // Left hand, a bit above the right hip: mirror of the cross draw.
     case GestureZone::HipCrossRight: b = { 1.f, -0.25f, 0.20f, -0.80f, -0.35f, 0.00f, 0.40f }; break;
+    }
+    // Hip boxes follow that hip's height offset (GESTURES tab arrows).
+    switch (zone)
+    {
+    case GestureZone::HipRight: case GestureZone::HipCrossLeft: case GestureZone::HipAmmo:
+    case GestureZone::AmmoWideLeft: case GestureZone::AmmoWideRight: case GestureZone::HipCrossRight:
+    {
+        const float up = bmvr::g_GestureHipUpCm[b.side < 0.f ? 0 : 1] * 0.01f;
+        b.lo += up;
+        b.hi += up;
+        break;
+    }
+    default:
+        break;
     }
     lateral *= b.side;
     return along > b.back - growM && along < b.front + growM && height > b.lo - growM && height < b.hi + growM
@@ -22461,9 +22566,11 @@ void VR::StampPauseOverlayCursor()
     // New game UI: the menu is the QML layer, not VGUI (that paint is empty,
     // so the old alpha-from-paint path published a transparent overlay).
     const bool qml = !title && bmvr::NewUiWindow() && DrawNewUiLayerTo(device, m_D9HUDSurface);
+    // The QML layer brings its own alpha (backdrop 0.74, text 1): the classic
+    // menu's alpha boost turned that backdrop opaque black (user 2026-11-30).
     if (title)
         TitleLayerPremultiplied(device, m_D9HUDSurface);
-    else if (alphaPasses > 0)
+    else if (alphaPasses > 0 && !qml)
         FixPauseLayerAlpha(device, m_D9HUDSurface, alphaPasses > 6 ? 6 : alphaPasses);
     if (bmvr::g_PauseMenuColourFromFrame && !title && !qml)
         PauseLayerColourFromBackbuffer(device, m_D9HUDSurface);
@@ -23630,6 +23737,19 @@ void VR::UpdateTracking()
         if (!m_HmdOriginLatched && (openXrLatch || openVrLatch))
         {
             m_HmdPosAbsZero = m_HmdPosAbs;
+            CrouchViewState& cv = m_CrouchView;
+            if (cv.carryZero && bmvr::g_PhysicalCrouch && m_VRScale > 0.f)
+            {
+                // Still below the stand-up height (threshold - 6 cm): keep the
+                // old standing height so the crouch carries over.
+                const float dropCm = (cv.carryZeroZ - m_HmdPosAbs.z) / m_VRScale * 100.f;
+                const bool keep = dropCm > bmvr::g_PhysicalCrouchDropCm - 6.f;
+                if (keep)
+                    m_HmdPosAbsZero.z = cv.carryZeroZ;
+                Game::logMsg("Physical crouch: re-latch while crouched, head %.0f cm below the old recenter height -> %s",
+                    dropCm, keep ? "kept standing height" : "stood up, new height");
+            }
+            cv.carryZero = false;
             m_HmdAngAbsZero = m_HmdAngAbs;
             m_HmdOriginLatched = true;
             m_PrevAppliedHmdYaw = m_HmdAngAbs.y;

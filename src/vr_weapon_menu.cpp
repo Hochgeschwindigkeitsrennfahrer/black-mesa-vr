@@ -1677,6 +1677,7 @@ bool VR::WeaponMenuStickHeld() const
 void VR::Recenter(const char* why)
 {
     m_HmdOriginLatched = false;
+    m_CrouchView.carryZero = false;   // explicit: the head here is the new standing height
     m_MenuPanelPoseValid = false;
     ++m_MenuOverlayEpoch;
     Game::logMsg("Recenter (%s)", why);
@@ -1686,8 +1687,9 @@ void VR::RecenterPosition(const char* why)
 {
     // The next tracking update re-latches the HMD origin (position only;
     // the latched angles are never applied), so the eye lands back on the
-    // body. Stick-turn yaw and the menu panel stay as they are.
-    m_HmdOriginLatched = false;
+    // body. Stick-turn yaw and the menu panel stay as they are; a physical
+    // crouch keeps its standing height.
+    ReleaseHmdOriginKeepCrouch();
     Game::logMsg("Recenter position (%s)", why);
 }
 

@@ -188,6 +188,7 @@ namespace bmvr
     float g_FoveatedMid = 0.65f;
     float g_FoveatedOuter = 0.8f;
     float g_FoveatedRingScale = 1.f;
+    float g_FoveatedSoftEdge = 0.f;
     float g_FoveatedGazeStep = 0.02f;
     bool g_PerfLog = false;
     int g_ReflectionRtH = 0;
@@ -215,6 +216,7 @@ namespace bmvr
     float g_GestureLeft[kGestureZoneCount] = { 0.f, -1.f, 2.f, -1.f, 1.f };
     float g_GestureRight[kGestureWeaponZoneCount] = { -1.f, 0.f, 3.f, 1.f };
     float g_GestureDyn[kGestureWeaponZoneCount] = { -1.f, -1.f, -1.f, -1.f };
+    float g_GestureHipUpCm[2] = { 0.f, 0.f };
     namespace
     {
         // Old keys kept: GestureLeftShoulder, GestureWeaponShoulder (right shoulder).
@@ -251,6 +253,13 @@ namespace bmvr
     {
         if (std::strncmp(n, "Gesture", 7) != 0)
             return false;
+        if (std::strcmp(n, "GestureHipLeftUpCm") == 0 || std::strcmp(n, "GestureHipRightUpCm") == 0)
+        {
+            const float cm = static_cast<float>(atof(val));
+            if (cm >= -30.f && cm <= 20.f)
+                g_GestureHipUpCm[n[10] == 'L' ? 0 : 1] = cm;
+            return true;
+        }
         const int v = atoi(val);
         auto set = [&](float& f, int hi) {
             if (v >= -1 && v <= hi)
@@ -353,6 +362,7 @@ namespace bmvr
     float g_GodRayBlurScale = 2.f;   // quarter: blur 0.80 -> 0.17 ms, same look (user headset 2026-11-27)
     float g_GodRayLog = 0.f;
     float g_GodRaySamples = 0.f;
+    bool g_GodRayJitter = true;   // user 2026-11-28: layers tilt with head yaw
     float g_XenFogNoiseSize = 256.f;
     float g_XenFogWorldNear = 300.f;
     float g_XenFogWorldFar = 1200.f;
@@ -1229,6 +1239,8 @@ namespace bmvr
                 g_FoveatedGazeStep = std::clamp(static_cast<float>(atof(val)), 0.f, 0.2f);
             else if (std::strcmp(n, "FoveatedOuter") == 0)
                 g_FoveatedOuter = std::clamp(static_cast<float>(atof(val)), 0.05f, 4.f);
+            else if (std::strcmp(n, "FoveatedSoftEdge") == 0)
+                g_FoveatedSoftEdge = std::clamp(static_cast<float>(atof(val)), 0.f, 0.3f);
             else if (std::strcmp(n, "LodBias") == 0)
                 g_LodBias = std::clamp(static_cast<float>(atof(val)), -1.f, 2.f);
             else if (std::strcmp(n, "AlphaToCoverage") == 0)
@@ -2343,6 +2355,13 @@ namespace bmvr
         return _wcsicmp(leaf, name) == 0;
     }
 
+    static std::wstring g_GameDirPath;  // folder of the running game, set by DetectCampaignSession
+
+    std::wstring GameDirPath()
+    {
+        return g_GameDirPath.empty() ? ExeDir() + L"\\bms" : g_GameDirPath;
+    }
+
     static void DetectCampaignSession()
     {
         g_IsBlueShift = false;
@@ -2383,6 +2402,17 @@ namespace bmvr
                 continue;
             if (!nextTok())
                 return;
+            // -game is a folder name next to bms.exe (bms, or a link a mod's gamelink.bat made) or a full
+            // path: the addon list hands workshop addons over by their own folder.
+            {
+                std::wstring dir(tok);
+                while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/'))
+                    dir.pop_back();
+                const bool absolute = dir.find(L':') != std::wstring::npos
+                    || (dir.size() > 1 && (dir[0] == L'\\' || dir[0] == L'/'));
+                g_GameDirPath = absolute ? dir : ExeDir() + L"\\" + dir;
+                Log("Game folder: %ls", g_GameDirPath.c_str());
+            }
             if (PathLeafEquals(tok, L"bshift"))
             {
                 g_IsBlueShift = true;

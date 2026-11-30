@@ -840,6 +840,15 @@ public:
     bool ScriptedCameraActive() const;
     // Camera x head orientation for the eyes (pitch, yaw, roll), and its right vector.
     bool ScriptedCameraView(Vector& angles, Vector& right) const;
+    // Any camera x head (head yaw measured from hmdYaw0), as ScriptedCameraView.
+    bool CameraHeadView(const QAngle& camAngles, float hmdYaw0, Vector& angles, Vector& right) const;
+    // script_intro (C_ScriptIntro, the bm_c5a1a ending): the client's intro
+    // render replaces the eye origin + angles with its camera's, so the scene
+    // stuck to the head. Hooks::dRenderView writes camera x head per eye into
+    // the intro data instead; the head reference is taken when it starts.
+    bool m_IntroCamActive = false;
+    float m_IntroCamHmdYaw0 = 0.f;
+    void UpdateIntroCamera(bool active, const Vector& camOrigin, const QAngle& camAngles);
     // Save thumbnails: Black Mesa grabs whatever render target is bound at the
     // end of the frame render, which in VR is not a picture of the game (black
     // behind the pause menu; a corner of the eye in gameplay). So every save
@@ -1086,6 +1095,10 @@ public:
     // the view stays at the real head (frozen in the air: a duck there lifts
     // the origin instead).
     void UpdatePhysicalCrouch(uint32_t& buttons);
+    // Drop the recenter latch (level change, pause closed): a physical crouch
+    // keeps its standing height through the re-latch. Explicit recenters
+    // (Recenter) reset it.
+    void ReleaseHmdOriginKeepCrouch();
     float PhysicalCrouchViewOffset(float eyeZ);
     struct CrouchViewState
     {
@@ -1095,6 +1108,10 @@ public:
         float standEye = 64.f;    // eye above the origin standing (learnt)
         float offset = 0.f;       // last offset sent
         ULONGLONG lastMs = 0;
+        // Released while physically crouched (ReleaseHmdOriginKeepCrouch):
+        // the re-latch keeps this standing height instead of the crouched head.
+        bool carryZero = false;
+        float carryZeroZ = 0.f;
     } m_CrouchView;
     // Roomscale (bmvr::g_Roomscale). CreateMove: world-space horizontal
     // velocity (units/s) that walks the body toward the real head, false =
@@ -1891,6 +1908,12 @@ private:
     unsigned m_LoadEpoch = 0;   // +1 each time the Loading phase starts (map change, save load, death reload)
     DWORD m_VrPhaseSinceMs = 0;
     bool m_PauseFromLoading = false;   // this pause phase came straight from loading (load end)
+    // Terrain blend watch (2026-11-30): log Black Mesa's 4-way / lights cvars
+    // on phase changes when they changed; toast once when the full 4-way
+    // blend (r_4way_minimal_mode 0, ~2.5 ms/frame in VR) is on in gameplay.
+    void CheckTerrainBlendCvars();
+    int m_TerrainCvars[4] = { -99, -99, -99, -99 };
+    bool m_TerrainToastShown = false;
     // In-game load without the game's loading dialog (trigger changelevel,
     // reload after death): a LOADING card painted onto the held eye pair,
     // as flat Black Mesa shows its small LOADING box. Painted on the eyes

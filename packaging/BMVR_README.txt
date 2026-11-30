@@ -25,10 +25,17 @@ Full guide, screenshots and bug tracker:
      bin\d3d9.dll
      bin\thirdparty\dxvk-windows-x86\d3d9.dll
 3. Steam -> Black Mesa -> Properties -> Launch Options:
-     -heapsize 524288 -processheap -high -novid -windowed -oldgameui
+     -heapsize 524288 -processheap -high -novid -windowed -oldgameui -enabledxvk
    -oldgameui is required (the new game UI is upside-down in the headset).
-   If the game's video menu shows "Direct3D 9" as the renderer, also add
-   -enabledxvk.
+   -enabledxvk makes the game load the mod whatever renderer its video
+   menu shows.
+   Linux, optional: after a VR session Steam often spends a while
+   "Processing Vulkan shaders" for Black Mesa. Steam's shader pre-cache
+   doesn't cover the mod's DXVK, so it recompiles what you played. The mod
+   keeps its own shader cache, so you can skip that step for Black Mesa
+   only by starting the launch options with
+     DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1 %command%
+   followed by the options above.
 4. Turn off Steam Input for Black Mesa
    (Properties -> Controller -> Disable Steam Input).
 5. Pick ONE OpenXR runtime and start it before the game:
@@ -37,7 +44,7 @@ Full guide, screenshots and bug tracker:
    - Virtual Desktop: Streamer -> Options -> OpenXR Runtime = VDXR.
      "SteamVR" in that dropdown shows the world upside-down.
 6. Launch Black Mesa from Steam. bmvr_log.txt next to bms.exe should appear
-   and start with "BMVR d3d9.dll loaded".
+   and start with "Black Mesa VR" and the release name.
 
 Blue Shift: same install, plus -game bshift in the launch options.
 
@@ -97,10 +104,6 @@ VR\config.txt yet, create it (plain text, one Key=value per line).
                       at a GPU cost. 0.8-0.9 if you are GPU-bound.
   MaxEyeSize=4096     Largest eye side in pixels. Raise only if a high
                       RenderScale hits it (bmvr_log.txt shows the size used).
-  IPDScale=1.0        Stereo depth strength, 0.8-1.2. Leave at 1.0; set your
-                      own IPD on the headset or in SteamVR.
-  HeightOffset=0      Player height in cm (+ = taller; also in the VR panel,
-                      General > View).
 
 VR\config.example.txt lists these settings and more, with explanations;
 it is never read itself.
@@ -110,7 +113,7 @@ it is never read itself.
 ----------------------
 - No bmvr_log.txt next to bms.exe: the mod did not load. Check that the
   game was closed while you copied, that d3d9.dll is in all three places,
-  and add -enabledxvk if the video menu shows Direct3D 9.
+  and that -enabledxvk is in the launch options.
 - Steam "Verify integrity of game files" puts the game's own d3d9.dll
   back in the DXVK folder: copy the mod files again afterwards.
 - World upside-down with Virtual Desktop: set its OpenXR Runtime to VDXR.
@@ -140,6 +143,14 @@ Disclaimer
 This is an unofficial, free fan project and is not affiliated with,
 endorsed by, or supported by Crowbar Collective or Valve Corporation. You
 need a legitimate copy of Black Mesa. This mod does not include or
-distribute any Black Mesa or Valve game files, code or assets, and it is
+distribute any Black Mesa or Valve game files or assets (it uses parts of
+Valve's freely licensed Source SDK, see THIRD_PARTY_NOTICES.txt), and it is
 not sold. Black Mesa is a trademark of Crowbar Collective. Half-Life is a
 trademark of Valve Corporation.
+
+
+Third-party licenses
+--------------------
+Black Mesa VR includes open-source software (DXVK, MinHook, OpenVR and
+OpenXR headers, the OpenXR loader and others). Their copyright notices and
+licenses are in THIRD_PARTY_NOTICES.txt next to this file.

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 #include "../util/util_unmap.h"
 
@@ -203,6 +204,11 @@ namespace dxvk {
     bool bmvrXenFog = false;
     // BMVR: god ray blur PS (its c10 = the light's screen position).
     bool bmvrGrBlur = false;
+    // BMVR: jittered copy of this blur (bmvr::GodRayJitterBlurPs); the
+    // bytecode is kept from creation, the shader made on first use.
+    std::vector<uint32_t> bmvrGrJitterCode;
+    Com<D3D9PixelShader, false> bmvrGrJitterPs;
+    bool bmvrGrJitterFailed = false;
     // BMVR: god ray final PS (reads the blur result; vr_godrays.h).
     bool bmvrGrFinal = false;
 

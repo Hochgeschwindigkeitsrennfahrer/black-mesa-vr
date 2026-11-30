@@ -4,6 +4,7 @@
 #include "bmvr_version.h"
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include "bmvr_seh.h"
 #include "bmvr_crashinfo.h"
 
@@ -263,7 +264,11 @@ static DWORD WINAPI InitBMVR(LPVOID param)
     // Three install copies (game root, bin\, DXVK folder) can map as distinct
     // modules. A second Game()/pose waiter calling WaitGetPoses wedged the
     // load-to-menu (2026-08-18, two "BMVR d3d9.dll loaded" then no LevelInit).
-    HANDLE initGate = CreateMutexW(nullptr, TRUE, L"Local\\BlackMesaVR-InitBMVR");
+    // Per process: after an addon switch the mod starts the new game process while the old one still
+    // holds its gate; a session-wide name made the new process skip init (flat Blue Shift, 2026-11-30).
+    wchar_t gateName[64];
+    swprintf_s(gateName, L"Local\\BlackMesaVR-InitBMVR-%lu", static_cast<unsigned long>(GetCurrentProcessId()));
+    HANDLE initGate = CreateMutexW(nullptr, TRUE, gateName);
     if (!initGate)
     {
         bmvr::Log("InitBMVR CreateMutex failed err=%lu", GetLastError());

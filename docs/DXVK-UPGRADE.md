@@ -16,7 +16,7 @@ This repo’s rules: `AGENTS.md`. Failed approaches: `docs/RETIRED.md`.
 3. **Never enable GPL** (`dxvk.enableGraphicsPipelineLibrary = True`). Keep `d3d9.deviceLossOnFocusLoss = False`.
 4. **Never `ExitProcess` if `VR_Init` fails** at `CreateDevice`. Desktop Black Mesa must still launch.
 5. **Do not Y-flip the 2D capture path** to “fix” the new game UI. Require `-oldgameui`.
-6. **Do not change Steam launch options** unless a verified incompatibility is documented. Install the DLL to **all three** load paths (below). Add `-enabledxvk` only if the launcher video menu is still native D3D9.
+6. **Do not change Steam launch options** unless a verified incompatibility is documented. Install the DLL to **all three** load paths (below). Player launch options include `-enabledxvk` (README), which forces the DXVK path whatever the video menu says.
 7. **Do not inherit prototype bans.** Crash-sticky `bmvr_in_*.flag` files next to a loaded `d3d9.dll` disable only the attempt that killed the *previous* launch of *this* DLL.
 8. **Do not claim it works** without a session log **and** a headset check. Status vocabulary: implemented / compiled / launched / runtime-initialized / head tracking verified / rendering verified / stereo verified / headset presentation verified / gameplay verified.
 9. **Do not splice VR onto an old tree by overlaying new DXVK files.** Always copy the **new** DXVK source as the base, then replay VR hunks onto it. The reverse (drop new files into the live VR tree) misses renames and silently keeps stale `.cpp`.
@@ -268,7 +268,7 @@ Close `bms.exe`, then copy `d3d9.dll` to:
 2. `Black Mesa\bin\d3d9.dll` — `shaderapidx9` `LoadLibrary("d3d9.dll")` with `LOAD_LIBRARY_SEARCH_USER_DIRS`
 3. `Black Mesa\d3d9.dll` — next to `bms.exe`
 
-A copy in only one of these is a **failed** install. Native D3D9 never loads the thirdparty folder; `-enabledxvk` is required if the video menu is Direct3D 9.
+A copy in only one of these is a **failed** install. Native D3D9 never loads the thirdparty folder; `-enabledxvk` (in the README launch options) forces the DXVK path whatever the video menu says.
 
 Keep `d3d9.dll.stock-dxvk` in the thirdparty folder (non-VR rollback only).
 

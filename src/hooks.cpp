@@ -2795,8 +2795,11 @@ namespace
         if (!pModel)
             return false;
         const unsigned i = (static_cast<unsigned>(reinterpret_cast<uintptr_t>(pModel) >> 4)) & 255u;
-        if (cache[i].filled && cache[i].model == pModel)
-            return cache[i].isVm;
+        // Positive entries are rechecked by name: Source can recycle a model
+        // address without a map change, and a stale "viewmodel" entry pins an
+        // unrelated model (effect, prop) to the gun. Idea from armax9's PR #19.
+        if (cache[i].filled && cache[i].model == pModel && !cache[i].isVm)
+            return false;
         const char* name = nullptr;
         if (Hooks::m_Game && Hooks::m_Game->m_ModelInfo)
             name = SafeModelName(Hooks::m_Game->m_ModelInfo, pModel);
@@ -7058,6 +7061,11 @@ namespace
     // of the clip (cycle 2) means they never fire; other events in the clip
     // stay. One-time write per studio header, restored with the arm patches.
     // Toggling off restores the header being drawn.
+    // Draw "admire" clips too (user 2026-11-28: the glock racked its slide
+    // audibly on the first draw after a map load): Black Mesa plays
+    // draw_admire instead of the plain draw on some draws, and every gun's
+    // admire clip carries its whole flourish sound at cycle 0. With SkipDrawAnim
+    // the gun shows idle through it, so the sound came without the motion.
     constexpr int kStudioSeqNumEvents = 24;
     constexpr int kStudioSeqEventIndex = 28;
     constexpr int kStudioEventSize = 80;      // cycle, event, type, options[64], szeventindex
@@ -7069,7 +7077,8 @@ namespace
 
     // Headers already handled (gun + the always-idle hands viewmodel take
     // turns here, so one slot would re-walk both every frame).
-    struct FidgetHdrState { unsigned char* hdr; bool muted; };
+    // muted: bit 0 fidget clips, bit 1 admire clips.
+    struct FidgetHdrState { unsigned char* hdr; int muted; };
     FidgetHdrState g_FidgetHdrs[8]{};
     unsigned g_FidgetHdrNext = 0;
 
@@ -7082,19 +7091,21 @@ namespace
 
     void ApplyFidgetSoundMute(unsigned char* hdr)
     {
-        const bool mute = bmvr::g_MuteFidgetSounds;
+        const bool muteFidget = bmvr::g_MuteFidgetSounds;
+        const bool muteAdmire = bmvr::g_MuteFidgetSounds && bmvr::g_SkipDrawAnim;
+        const int want = (muteFidget ? 1 : 0) | (muteAdmire ? 2 : 0);
         if (!hdr)
             return;
         FidgetHdrState* slot = nullptr;
         for (auto& st : g_FidgetHdrs)
             if (st.hdr == hdr)
                 slot = &st;
-        if (slot && slot->muted == mute)
+        if (slot && slot->muted == want)
             return;
         if (!slot)
             slot = &g_FidgetHdrs[g_FidgetHdrNext++ & 7];
         slot->hdr = hdr;
-        slot->muted = mute;
+        slot->muted = want;
         int numSeq = 0, seqIndex = 0;
         BMVR_TRY
         {
@@ -7116,7 +7127,12 @@ namespace
             char low[96]{};
             for (int i = 0; i < 95 && label[i]; ++i)
                 low[i] = static_cast<char>(tolower(static_cast<unsigned char>(label[i])));
-            if (!std::strstr(low, "fidget"))
+            bool mute = false;
+            if (std::strstr(low, "fidget"))
+                mute = muteFidget;
+            else if (std::strstr(low, "admire"))
+                mute = muteAdmire;
+            else
                 continue;
             unsigned char* desc = hdr + seqIndex + s * kStudioSeqDescSize;
             int numEv = 0, evIndex = 0;
@@ -7181,7 +7197,8 @@ namespace
             char name[65]{};
             BMVR_TRY { std::memcpy(name, hdr + 12, 64); }
             __except (EXCEPTION_EXECUTE_HANDLER) {}
-            Game::logMsg("Fidget sounds %s on %s: %d event(s)", mute ? "muted" : "restored", name, changed);
+            Game::logMsg("Fidget/admire sounds (fidget %s, admire %s) on %s: %d event(s) changed",
+                muteFidget ? "muted" : "on", muteAdmire ? "muted" : "on", name, changed);
         }
     }
 
@@ -7647,6 +7664,96 @@ namespace
         return r;
     }
 
+    // The header patches above run on the gun's first draw, but cycle-0
+    // events fire as the clip starts, before that draw: the first draw after
+    // a map load (often draw_admire) still played its sound. Headers are new
+    // per map (the map change restores the patches). So the precached
+    // viewmodels are patched from CreateMove as soon as they exist, before
+    // any of them is drawn; unresolved names are retried once a second
+    // (weapons picked up later). IVModelInfoClient::GetStudiomodel is slot
+    // 28 (CModelInfoClient, build 26768221); its prologue is checked first:
+    // "if (model->type == mod_studio) return mdlcache->GetStudioHdr(...)".
+    std::atomic<unsigned> g_VmPrepatchGen{ 1 };
+    constexpr int kModelInfoGetStudiomodelSlot = 28;
+    const unsigned char kGetStudiomodelPrologue[] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x83, 0x78, 0x14, 0x03 };
+    const char* const kPrepatchViewmodels[] = {
+        "models/weapons/v_357.mdl", "models/weapons/v_crossbow.mdl", "models/weapons/v_gauss.mdl",
+        "models/weapons/v_glock.mdl", "models/weapons/v_grenade.mdl", "models/weapons/v_hgun.mdl",
+        "models/weapons/v_mp5.mdl", "models/weapons/v_rpg.mdl", "models/weapons/v_shotgun.mdl",
+        "models/weapons/v_squeak.mdl", "models/weapons/v_tripmine.mdl",
+    };
+    constexpr int kPrepatchViewmodelCount = static_cast<int>(sizeof(kPrepatchViewmodels) / sizeof(kPrepatchViewmodels[0]));
+
+    void PrepatchViewmodelHeaders()
+    {
+        static unsigned s_gen = 0;
+        static unsigned s_done = 0;          // bit per kPrepatchViewmodels entry
+        static ULONGLONG s_nextMs = 0;
+        static int s_slotState = 0;          // 0 unchecked, 1 ok, -1 prologue mismatch
+        const unsigned gen = g_VmPrepatchGen.load(std::memory_order_acquire);
+        if (gen != s_gen)
+        {
+            s_gen = gen;
+            s_done = 0;
+            s_nextMs = 0;
+        }
+        constexpr unsigned kAll = (1u << kPrepatchViewmodelCount) - 1u;
+        const ULONGLONG now = GetTickCount64();
+        if (s_done == kAll || now < s_nextMs || s_slotState < 0 || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
+            return;
+        s_nextMs = now + 1000;
+        IModelInfo* mi = Hooks::m_Game->m_ModelInfo;
+        using GetStudiomodelFn = void*(__thiscall*)(void*, void*);
+        GetStudiomodelFn getStudio = nullptr;
+        BMVR_TRY
+        {
+            void** vt = *reinterpret_cast<void***>(mi);
+            getStudio = reinterpret_cast<GetStudiomodelFn>(vt[kModelInfoGetStudiomodelSlot]);
+            if (s_slotState == 0)
+                s_slotState = std::memcmp(reinterpret_cast<const void*>(getStudio), kGetStudiomodelPrologue,
+                    sizeof(kGetStudiomodelPrologue)) == 0 ? 1 : -1;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            s_slotState = -1;
+        }
+        if (s_slotState < 0)
+        {
+            Game::logMsg("WARNING: IVModelInfoClient::GetStudiomodel (slot %d) not recognised after a game update: "
+                "gun admire/fidget/reload sounds are muted only from each gun's first draw. Please report this.",
+                kModelInfoGetStudiomodelSlot);
+            return;
+        }
+        int patched = 0;
+        for (int i = 0; i < kPrepatchViewmodelCount; ++i)
+        {
+            if (s_done & (1u << i))
+                continue;
+            unsigned char* hdr = nullptr;
+            BMVR_TRY
+            {
+                const int idx = mi->GetModelIndex(kPrepatchViewmodels[i]);
+                void* model = idx > 0 ? mi->GetModel(idx) : nullptr;
+                if (model)
+                    hdr = AsStudioHdr(getStudio(mi, model));
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                hdr = nullptr;
+            }
+            if (!hdr)
+                continue;
+            s_done |= 1u << i;
+            ApplyFidgetSoundMute(hdr);
+            Apply357BrassMute(hdr);
+            ApplyStockReloadSoundMute(hdr);
+            ++patched;
+        }
+        if (patched)
+            Game::logMsg("Viewmodel headers pre-patched at map start: %d (%d/%d precached)", patched,
+                static_cast<int>(__popcnt(s_done)), kPrepatchViewmodelCount);
+    }
+
     void ApplyViewmodelStudioWork(void* state, const char* modelName, int body, int skin,
         bool hideArms, void* pCustomBoneToWorld)
     {
@@ -7713,10 +7820,13 @@ namespace
         if (g_ArmHdrPatchCount)
             Game::logMsg("HideViewmodelArms restored %d studiohdr patches (%d left alone: header gone or changed)", n, stale);
         g_ArmHdrPatchCount = 0;
-        // The event moves above were undone too: walk those headers again.
+        // The event moves above were undone too: walk those headers again,
+        // and pre-patch the undrawn guns again (the first gun draw of a
+        // session lands here through the GunRightHand toggle).
         std::memset(g_FidgetHdrs, 0, sizeof(g_FidgetHdrs));
         std::memset(g_BrassHdrs, 0, sizeof(g_BrassHdrs));
         std::memset(g_ReloadHdrs, 0, sizeof(g_ReloadHdrs));
+        g_VmPrepatchGen.fetch_add(1, std::memory_order_release);
     }
 
     struct SourceRenderQueueBuildScope
@@ -10092,6 +10202,76 @@ ITexture* __fastcall Hooks::dGetRenderTarget(void* ecx, void* edx)
     return hkGetRenderTarget.fOriginal(ecx);
 }
 
+namespace
+{
+    unsigned char* FindPatternInModule(HMODULE mod, const char* hex, bool unique);
+
+    // client.dll g_pIntroData (IntroData_t*, SDK viewrender.cpp): set while a
+    // script_intro is active (bm_c5a1a ending: planet, Black Mesa fly-by,
+    // pre-tram G-Man). CViewRender::RenderView then draws ViewDrawScene_Intro,
+    // which takes origin + angles (+ fov when set) from the intro data instead
+    // of the view it was given: in VR both eyes got the flat camera, the scene
+    // stuck to the head. Layout as the SDK: bool m_bDrawPrimary @0, Vector
+    // m_vecCameraView @4, QAngle m_vecCameraViewAngles @0x10, float
+    // m_playerViewFOV @0x1C. HL2VR solves the same in its client
+    // (C_BaseVRPlayer::CalcIntroCameraView: camera yaw + head). Found in
+    // C_ScriptIntro::PostDataUpdate (beta
+    // 26768221 RVA 0x2B1087, global RVA 0x6CC660):
+    //   cmp byte [esi+m_bActive],0; je; mov [g],ebx; jmp; mov eax,[g];
+    //   xor ecx,ecx; cmp eax,ebx; cmove eax,ecx; mov [g],eax
+    struct IntroData
+    {
+        bool drawPrimary;
+        Vector camOrigin;
+        QAngle camAngles;
+        float fov;
+    };
+    static_assert(offsetof(IntroData, camOrigin) == 4 && offsetof(IntroData, camAngles) == 0x10
+        && offsetof(IntroData, fov) == 0x1C, "IntroData_t layout");
+
+    IntroData** IntroDataSlot()
+    {
+        static bool s_tried;
+        static IntroData** s_slot;
+        if (s_tried)
+            return s_slot;
+        HMODULE client = ClientModule();
+        if (!client)
+            return nullptr;
+        s_tried = true;
+        auto* p = FindPatternInModule(client,
+            "80BE????000000 74?? 891D???????? EB?? A1???????? 33C9 3BC3 0F44C1 A3????????", true);
+        if (p)
+        {
+            uint32_t a = 0, b = 0, c = 0;
+            memcpy(&a, p + 11, 4);
+            memcpy(&b, p + 18, 4);
+            memcpy(&c, p + 30, 4);
+            if (a == b && b == c)
+                s_slot = reinterpret_cast<IntroData**>(static_cast<uintptr_t>(a));
+        }
+        if (s_slot)
+            Game::logMsg("Intro camera: g_pIntroData at client+0x%X",
+                static_cast<unsigned>(reinterpret_cast<uintptr_t>(s_slot) - reinterpret_cast<uintptr_t>(client)));
+        else
+        {
+            Game::logMsg("Intro camera: g_pIntroData not found (script_intro scenes stay head-locked)");
+            Game::noteMissingOffset("intro camera (script_intro)");
+        }
+        return s_slot;
+    }
+
+    // The active intro data this frame, or null.
+    IntroData* ActiveIntroData()
+    {
+        IntroData** slot = IntroDataSlot();
+        IntroData* d = slot ? *slot : nullptr;
+        if (!d || !d->drawPrimary || !std::isfinite(d->camOrigin.x) || !std::isfinite(d->camAngles.y))
+            return nullptr;
+        return d;
+    }
+}
+
 void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int nClearFlags, int whatToDraw)
 {
     ApplyPerfLogLive();
@@ -10128,8 +10308,56 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         return;
     }
 
+    // Eye views applyL4d2VrHead prepared: their camera x head origin/angles go
+    // into the intro data for their own pass (restored after it). The view
+    // itself stays the normal eye view: the intro draws it as the second pass
+    // (VIEW_INTRO_CAMERA) and blends both on screen; the ending's moving
+    // backdrop is that pass (on the camera too it went black, 2026-11-28).
+    IntroData* intro = nullptr;
+    if (m_VR && m_VR->m_IsVREnabled)
+    {
+        intro = bmvr::g_FollowScriptedCamera ? ActiveIntroData() : nullptr;
+        m_VR->UpdateIntroCamera(intro != nullptr, intro ? intro->camOrigin : Vector(),
+            intro ? intro->camAngles : QAngle());
+    }
+    struct IntroEye
+    {
+        const CViewSetup* view;
+        Vector origin;
+        Vector angles;
+    };
+    IntroEye introEyes[4]{};
+    int introEyeCount = 0;
+
     auto callOriginal = [&](CViewSetup& view, int clearFlags, int drawFlags) {
         BMVR_PROF("RenderView eye pass (game)");
+        const IntroEye* introEye = nullptr;
+        for (int i = 0; i < introEyeCount; ++i)
+            if (introEyes[i].view == &view)
+                introEye = &introEyes[i];
+        struct IntroRestore
+        {
+            IntroData* d = nullptr;
+            IntroData v{};
+            ~IntroRestore()
+            {
+                if (d)
+                {
+                    d->camOrigin = v.camOrigin;
+                    d->camAngles = v.camAngles;
+                    d->fov = v.fov;
+                }
+            }
+        } introRestore;
+        if (intro && introEye)
+        {
+            introRestore.v = *intro;
+            introRestore.d = intro;
+            intro->camOrigin = introEye->origin;
+            intro->camAngles = QAngle(introEye->angles.x, introEye->angles.y, introEye->angles.z);
+            // Intro zooms (SetFOV 10..100) would replace the eye's fov.
+            intro->fov = 0.f;
+        }
         if (m_VR)
             ReplayOccluderView(m_VR->m_StereoEye);
         if (bmvr::g_DebugModelReset)
@@ -10257,9 +10485,24 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
     auto applyL4d2VrHead = [&](CViewSetup& view, bool stereo, bool leftEye) {
         if (!m_VR || !m_VR->m_HmdPoseValid)
             return;
+        // script_intro (bm_c5a1a ending): note this eye's camera x head for
+        // the intro's camera pass; the view itself goes on as usual.
+        Vector camRight;
+        if (intro && introEyeCount < 4)
+        {
+            IntroEye& e = introEyes[introEyeCount];
+            if (m_VR->CameraHeadView(intro->camAngles, m_VR->m_IntroCamHmdYaw0, e.angles, camRight))
+            {
+                const float halfIpd = m_VR->RenderHalfIpd();
+                e.view = &view;
+                e.origin = intro->camOrigin;
+                if (stereo)
+                    e.origin += camRight * (leftEye ? -halfIpd : halfIpd);
+                ++introEyeCount;
+            }
+        }
         // A scripted camera (point_viewcontrol, cutscene) drives the view:
         // its orientation, with the head turning relative to it.
-        Vector camRight;
         if (m_VR->ScriptedCameraActive() && m_VR->ScriptedCameraView(view.angles, camRight))
         {
             const float halfIpd = m_VR->RenderHalfIpd();
@@ -11145,6 +11388,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     } cmdYawNote{ cmd };
     if (m_VR && m_VR->m_IsVREnabled && cmd->command_number)
         m_VR->SyncTurnToRestoredYaw(cmd->viewangles.y);
+    if (m_VR && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && cmd->command_number)
+        PrepatchViewmodelHeaders();
 
     // Yaw actually written to cmd->viewangles this tick. Movement is expressed
     // relative to viewangles, so the stick-to-usercmd conversion below has to
@@ -12571,6 +12816,7 @@ void Hooks::RestoreViewmodelArmHides()
 void Hooks::ForgetViewmodelStudioHdr()
 {
     g_LastViewmodelStudioHdr = nullptr;
+    g_VmPrepatchGen.fetch_add(1, std::memory_order_release);
 }
 
 void __fastcall Hooks::dEndFrame(void* ecx, void* edx)

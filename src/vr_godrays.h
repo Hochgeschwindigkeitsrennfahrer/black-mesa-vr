@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 // Black Mesa's god rays (np_gr_quality, passes __grmask0 / __grblur0 /
 // __grfinal0): the mask pass draws a full-screen quad at the light's depth
@@ -28,8 +29,19 @@ namespace bmvr
     // CreatePixelShader: the blur PS (first `add rN.xy, c10, -vM`, then
     // `mul rN.xy, rN, c9.x`, radial taps toward the light at c10.xy).
     bool GodRayIsBlurPs(const uint32_t* bytecode);
+    // God ray blur PS (`_sunShaftDENSITY` c9, `_SunPosUV` c10, stock 64 taps
+    // at 1/64 steps): every pixel starts its taps one step toward the light, so
+    // the sum is 64 copies of the mask, each shrunk toward the light's screen
+    // point. In stereo those copies read as flat stacked cards that swing as
+    // the head turns (user 2026-11-28). The jittered copy starts each pixel at
+    // 0.5..1.5 steps from interleaved gradient noise on vPos, so the copies
+    // blend into fine noise (the quarter-size blur + linear read smooth it).
+    // Same tap count and spacing. Builds `out` from the game's blur bytecode;
+    // false = not the expected layout (game's blur kept).
+    bool GodRayJitterBlurPs(const uint32_t* bytecode, std::vector<uint32_t>& out);
     // CreatePixelShader: the final PS (blends the blur result into the eye:
-    // reads c10 + c11, dp2add for the distance to the light, pow falloff).
+    // reads c10 + c11, dp2add for the distance to the light, pow falloff;
+    // plain or with a sun disc).
     bool GodRayIsFinalPs(const uint32_t* bytecode);
     // GodRayBlurScale (Debug row "God rays blur size"): the blur pass draws
     // into a 1/divisor-size stand-in for the game's eye-sized _rt_lsBlur*

@@ -1398,14 +1398,11 @@ const char* Game::PumpHalfSound(bool forward)
                     cut = f + win / 2;
                 }
             }
-            char exe[MAX_PATH]{};
-            GetModuleFileNameA(nullptr, exe, MAX_PATH - 1);
-            std::string root(exe);
-            root = root.substr(0, root.find_last_of("\\/") + 1);
-            // The running game's folder (Blue Shift / Azure Sheep run from their own).
-            const char* gameDir = bmvr::g_IsBlueShift ? "bshift" : bmvr::g_IsAzureSheep ? "asheep" : "bms";
-            const std::string dir = root + gameDir + "\\sound\\bmvr\\";
-            CreateDirectoryA((root + gameDir + "\\sound").c_str(), nullptr);
+            // The running game's folder (an addon runs from its own, possibly in the workshop folder).
+            char gameDir[MAX_PATH * 2]{};
+            WideCharToMultiByte(CP_ACP, 0, bmvr::GameDirPath().c_str(), -1, gameDir, sizeof(gameDir), nullptr, nullptr);
+            const std::string dir = std::string(gameDir) + "\\sound\\bmvr\\";
+            CreateDirectoryA((std::string(gameDir) + "\\sound").c_str(), nullptr);
             CreateDirectoryA(dir.c_str(), nullptr);
             auto writePart = [&](const char* name, uint32_t from, uint32_t to) {
                 std::vector<int16_t> part(pcm + from * channels, pcm + to * channels);
