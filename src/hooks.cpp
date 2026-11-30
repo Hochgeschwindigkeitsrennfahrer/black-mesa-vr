@@ -2794,8 +2794,11 @@ namespace
         if (!pModel)
             return false;
         const unsigned i = (static_cast<unsigned>(reinterpret_cast<uintptr_t>(pModel) >> 4)) & 255u;
-        if (cache[i].filled && cache[i].model == pModel)
-            return cache[i].isVm;
+        // Positive entries are rechecked by name: Source can recycle a model
+        // address without a map change, and a stale "viewmodel" entry pins an
+        // unrelated model (effect, prop) to the gun. Idea from armax9's PR #19.
+        if (cache[i].filled && cache[i].model == pModel && !cache[i].isVm)
+            return false;
         const char* name = nullptr;
         if (Hooks::m_Game && Hooks::m_Game->m_ModelInfo)
             name = SafeModelName(Hooks::m_Game->m_ModelInfo, pModel);
