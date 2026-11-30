@@ -17286,6 +17286,20 @@ bool VR::HandInGestureZone(const Vector& hand, GestureZone zone, float growM) co
     // Left hand, a bit above the right hip: mirror of the cross draw.
     case GestureZone::HipCrossRight: b = { 1.f, -0.25f, 0.20f, -0.80f, -0.35f, 0.00f, 0.40f }; break;
     }
+    // Hip boxes follow that hip's height offset (GESTURES tab arrows).
+    switch (zone)
+    {
+    case GestureZone::HipRight: case GestureZone::HipCrossLeft: case GestureZone::HipAmmo:
+    case GestureZone::AmmoWideLeft: case GestureZone::AmmoWideRight: case GestureZone::HipCrossRight:
+    {
+        const float up = bmvr::g_GestureHipUpCm[b.side < 0.f ? 0 : 1] * 0.01f;
+        b.lo += up;
+        b.hi += up;
+        break;
+    }
+    default:
+        break;
+    }
     lateral *= b.side;
     return along > b.back - growM && along < b.front + growM && height > b.lo - growM && height < b.hi + growM
         && lateral > b.latLo - growM && lateral < b.latHi + growM;

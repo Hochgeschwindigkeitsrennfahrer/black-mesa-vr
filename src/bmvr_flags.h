@@ -523,6 +523,9 @@ namespace bmvr
         kGestureActionMax = kGestureRecenter
     };
     extern float g_GestureLeft[kGestureZoneCount];
+    // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves
+    // every box at that hip (holster, cross draw, ammo). GESTURES tab arrows.
+    extern float g_GestureHipUpCm[2];
     // Right-hand slots: -1 off, a weapon (index into GestureWeaponName / parts:
     // 0 crowbar, 1 pistol, 2 .357, 3 MP5, 4 shotgun, 5 crossbow, 6 RPG, 7 tau,
     // 8 gluon, 9 hivehand, 10 grenade), or kGestureDynamic: the zone holds the

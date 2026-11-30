@@ -215,6 +215,7 @@ namespace bmvr
     float g_GestureLeft[kGestureZoneCount] = { 0.f, -1.f, 2.f, -1.f, 1.f };
     float g_GestureRight[kGestureWeaponZoneCount] = { -1.f, 0.f, 3.f, 1.f };
     float g_GestureDyn[kGestureWeaponZoneCount] = { -1.f, -1.f, -1.f, -1.f };
+    float g_GestureHipUpCm[2] = { 0.f, 0.f };
     namespace
     {
         // Old keys kept: GestureLeftShoulder, GestureWeaponShoulder (right shoulder).
@@ -251,6 +252,13 @@ namespace bmvr
     {
         if (std::strncmp(n, "Gesture", 7) != 0)
             return false;
+        if (std::strcmp(n, "GestureHipLeftUpCm") == 0 || std::strcmp(n, "GestureHipRightUpCm") == 0)
+        {
+            const float cm = static_cast<float>(atof(val));
+            if (cm >= -30.f && cm <= 20.f)
+                g_GestureHipUpCm[n[10] == 'L' ? 0 : 1] = cm;
+            return true;
+        }
         const int v = atoi(val);
         auto set = [&](float& f, int hi) {
             if (v >= -1 && v <= hi)

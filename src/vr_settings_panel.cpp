@@ -268,6 +268,10 @@ namespace
             { "Right hip, left hand", RowKind::Choice, "GestureLeftHandHipRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipRight], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
             { "Right hip, right hand", RowKind::Choice, "GestureWeaponHipRight", nullptr, &bmvr::g_GestureRight[bmvr::kGestureHipRight], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
             { "Forehead, left hand", RowKind::Choice, "GestureLeftHandHead", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHead], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            // Hip zone heights (user 2026-11-30: hips start too high): the
+            // up/down arrows above and below each hip zone on the figure.
+            { "Left hip height", RowKind::Number, "GestureHipLeftUpCm", nullptr, &bmvr::g_GestureHipUpCm[0], 2.f, -30.f, 20.f, "%+.0f cm" },
+            { "Right hip height", RowKind::Number, "GestureHipRightUpCm", nullptr, &bmvr::g_GestureHipUpCm[1], 2.f, -30.f, 20.f, "%+.0f cm" },
             { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "", RowKind::GestureFigure, nullptr, nullptr, nullptr, 0, 0, 0, "R" },
             { "CONTROLS", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -2220,8 +2224,28 @@ namespace
         for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
             if (r.f == &bmvr::g_GestureRight[z])
                 return true;
-        return false;
+        return r.f == &bmvr::g_GestureHipUpCm[0] || r.f == &bmvr::g_GestureHipUpCm[1];
     }
+    // Hip height arrows on the figure: up above the hip zone box, down below.
+    // Texture px, y from the figure row's top (both figure rows share it).
+    constexpr int kHipArrowW = 84, kHipArrowH = 46, kHipArrowGap = 8;
+    ZoneBox HipArrowBox(int hip, bool up)
+    {
+        const ZoneBox b = GestureZoneBox(hip == 0 ? bmvr::kGestureHipLeft : bmvr::kGestureHipRight);
+        const int cx = (b.x0 + b.x1) / 2;
+        return up ? ZoneBox{ cx - kHipArrowW / 2, b.y0 - kHipArrowGap - kHipArrowH, cx + kHipArrowW / 2, b.y0 - kHipArrowGap }
+                  : ZoneBox{ cx - kHipArrowW / 2, b.y1 + kHipArrowGap, cx + kHipArrowW / 2, b.y1 + kHipArrowGap + kHipArrowH };
+    }
+    int HipHeightRow(int hip)
+    {
+        const auto& rows = Rows();
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+            if (rows[i].f == &bmvr::g_GestureHipUpCm[hip] && rows[i].kind == RowKind::Number)
+                return i;
+        return -1;
+    }
+    // Set by GestureFigureHit on an arrow: the number row zone (0 = down/-, 2 = up/+).
+    int g_HipArrowZone = 1;
     struct GestureCard
     {
         int zone = 0;
@@ -2277,6 +2301,16 @@ namespace
     }
     int GestureFigureHit(bool rightSide, int px, int ly)
     {
+        for (int hip = 0; hip < 2; ++hip)
+            for (int up = 0; up < 2; ++up)
+            {
+                const ZoneBox a = HipArrowBox(hip, up != 0);
+                if (px >= a.x0 && px < a.x1 && ly >= a.y0 && ly < a.y1)
+                {
+                    g_HipArrowZone = up ? 2 : 0;
+                    return HipHeightRow(hip);
+                }
+            }
         const int x0 = rightSide ? kGCardR0 : kGCardL0;
         if (px < x0 || px >= x0 + kGCardW)
             return -1;
@@ -2427,7 +2461,7 @@ namespace
         DeleteObject(br);
     }
 
-    void PaintGestureFigure(Canvas& c, bool rightSide, int top, int hoverRow)
+    void PaintGestureFigure(Canvas& c, bool rightSide, int top, int hoverRow, int hoverZone)
     {
         HDC dc = c.dc;
         if (!rightSide)
@@ -2449,6 +2483,48 @@ namespace
                 SelectObject(dc, ob);
                 SelectObject(dc, op);
                 DeleteObject(pen);
+            }
+            // Hip height arrows (+ value inside the box while moved).
+            for (int hip = 0; hip < 2; ++hip)
+            {
+                const int row = HipHeightRow(hip);
+                const float cm = bmvr::g_GestureHipUpCm[hip];
+                for (int up = 0; up < 2; ++up)
+                {
+                    const ZoneBox a = HipArrowBox(hip, up != 0);
+                    const bool limit = up ? cm >= 20.f - 1e-3f : cm <= -30.f + 1e-3f;
+                    const bool hov = row >= 0 && hoverRow == row && hoverZone == (up ? 2 : 0);
+                    const COLORREF fill = limit ? kDisabledBtn : hov ? kBtnHover : kBtn;
+                    HBRUSH br = CreateSolidBrush(fill);
+                    HPEN pen = CreatePen(PS_SOLID, 2, hov ? kAmber : RGB(200, 206, 214));
+                    HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, pen);
+                    const int cx = (a.x0 + a.x1) / 2;
+                    POINT tri[3];
+                    if (up)
+                    {
+                        tri[0] = POINT{ cx, top + a.y0 };
+                        tri[1] = POINT{ a.x1, top + a.y1 };
+                        tri[2] = POINT{ a.x0, top + a.y1 };
+                    }
+                    else
+                    {
+                        tri[0] = POINT{ a.x0, top + a.y0 };
+                        tri[1] = POINT{ a.x1, top + a.y0 };
+                        tri[2] = POINT{ cx, top + a.y1 };
+                    }
+                    Polygon(dc, tri, 3);
+                    SelectObject(dc, op);
+                    SelectObject(dc, ob);
+                    DeleteObject(pen);
+                    DeleteObject(br);
+                }
+                if (std::fabs(cm) > 1e-3f)
+                {
+                    const ZoneBox b = GestureZoneBox(hip == 0 ? bmvr::kGestureHipLeft : bmvr::kGestureHipRight);
+                    char val[24]{};
+                    _snprintf(val, sizeof(val) - 1, "%+.0f cm", cm);
+                    c.text(val, b.x0, top + (b.y0 + b.y1) / 2 - 20, b.x1, top + (b.y0 + b.y1) / 2 + 20, kAmber, 30, true, DT_CENTER);
+                }
             }
             // Manual reload with no zone set to Ammo: no way to reload.
             bool ammoZone = false;
@@ -2536,7 +2612,8 @@ namespace
             return false;
         const Row& r = rows[hover];
         const bool always = r.kind == RowKind::Tab || r.kind == RowKind::Close || r_IsTabReset(r);
-        if (!always && (GetLayout().tab[hover] != g_Tab || r.kind == RowKind::BindPicture || r.kind == RowKind::GestureFigure))
+        if (!always && (GetLayout().tab[hover] != g_Tab || r.kind == RowKind::BindPicture || r.kind == RowKind::GestureFigure
+            || IsGestureSlotRow(r)))
             return false;
         out.push_back(RowPaintRect(hover));
         return true;
@@ -2670,7 +2747,7 @@ namespace
             }
             if (r.kind == RowKind::GestureFigure)
             {
-                PaintGestureFigure(c, r.fmt && r.fmt[0] == 'R', y0, hoverRow);
+                PaintGestureFigure(c, r.fmt && r.fmt[0] == 'R', y0, hoverRow, hoverZone);
                 continue;
             }
             if (hover && r.kind != RowKind::Close)
@@ -3373,7 +3450,9 @@ void VR::UpdateSettingsPanel()
                     // -/+ zones only on number rows; elsewhere the zone
                     // flickered across the pill and repainted every frame.
                     const int cx = px - RowX(r);
-                    if (Rows()[r].kind == RowKind::Number)
+                    if (Rows()[r].kind == RowKind::Number && IsGestureSlotRow(Rows()[r]))
+                        zone = g_HipArrowZone;   // hip height arrow on the figure
+                    else if (Rows()[r].kind == RowKind::Number)
                         zone = (cx >= kMinusX0 && cx < kMinusX1) ? 0 : (cx >= kPlusX0 && cx < kPlusX1) ? 2 : 1;
                     else
                         zone = 1;
