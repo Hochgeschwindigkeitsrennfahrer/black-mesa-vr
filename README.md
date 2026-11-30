@@ -234,7 +234,8 @@ This is an **unofficial, free fan project** and is not affiliated with, endorsed
 or supported by Crowbar Collective or Valve Corporation.
 
 - **You need a legitimate copy of Black Mesa** (e.g. on Steam) to use this mod.
-- This mod does **not** include or distribute any Black Mesa or Valve game files, code, or assets.
+- This mod does **not** include or distribute any Black Mesa or Valve game files or assets. (It uses parts of Valve's
+  freely licensed Source SDK; see [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt).)
 - This mod is **not sold** and never will be. It's made purely for the love of the game.
 - Please don't report problems with this mod to Crowbar Collective or Valve.
   Use our [issue tracker](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues) instead.

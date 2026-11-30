@@ -143,7 +143,8 @@ Disclaimer
 This is an unofficial, free fan project and is not affiliated with,
 endorsed by, or supported by Crowbar Collective or Valve Corporation. You
 need a legitimate copy of Black Mesa. This mod does not include or
-distribute any Black Mesa or Valve game files, code or assets, and it is
+distribute any Black Mesa or Valve game files or assets (it uses parts of
+Valve's freely licensed Source SDK, see THIRD_PARTY_NOTICES.txt), and it is
 not sold. Black Mesa is a trademark of Crowbar Collective. Half-Life is a
 trademark of Valve Corporation.
 
