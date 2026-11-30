@@ -8,6 +8,7 @@
 #include "openxr_bridge_protocol.h"
 #include "vr_runtime_backend.h"
 #include "vr_button_map.h"
+#include "vr_reload_ghost.h"
 #include <cstdint>
 #include <array>
 #include <atomic>
@@ -1379,6 +1380,9 @@ public:
         // MagReload::g_GunWrist when the snapshot was taken.
         bool gunWristOk = false;
         float gunWrist[12]{};
+        // Reload guide of this frame (ReloadGhost::ReadLatest at capture).
+        bool ghostOk = false;
+        ReloadGhost::GhostFrame ghost{};
         // Turn offset of this frame: world-latched menus (weapon menu, VR
         // panel) rebuild their pose from body + turn at draw time.
         float rotationOffsetY = 0.f;
@@ -1433,6 +1437,9 @@ public:
     // frame's snapshot while one is drawn (MC), else the latest published
     // (within 100 ms). False = no cap.
     bool GunCapWristForDraw(float out[12]) const;
+    // Reload guide to draw: the drawing frame's snapshot while one is drawn
+    // (MC), else the latest fresh publish. False = none.
+    bool ReloadGhostForDraw(ReloadGhost::GhostFrame& out) const;
     void McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, const HandDrawSnap* hands = nullptr);
     bool CopyEyesToOpenXrPublishSlot(IDirect3DSurface9* left, IDirect3DSurface9* right,
         const OpenXrPendingPublish& pend);
@@ -1500,6 +1507,13 @@ public:
     static constexpr float kMenuTriggerPress = 0.9f;
     static constexpr float kMenuTriggerRearm = 0.5f;
     bool MenuTriggerClickHeld(bool& latch) const;
+    // The trigger that clicks in menus (0..1): the fire trigger, and in the
+    // left-handed mode the left trigger too. False = no analog value.
+    bool MenuTriggerValue(float& value) const;
+    // Menu confirm / back buttons (A / B; left-handed mode with mirrored
+    // controls also the left controller's X / Y).
+    bool MenuSelectHeld() const;
+    bool MenuBackHeld() const;
     void DrawMenuCursorOnSurface(IDirect3DDevice9* device, IDirect3DSurface9* surf);
     // "VR SETTINGS" button stamped on the in-game pause menu (top right):
     // a click closes the pause menu and opens the VR settings panel.
@@ -1680,11 +1694,21 @@ public:
     {
         ChargingHandle, RackSlide, Pump, FlickClose, TiltDump, // reload steps
         CarryThrow, MountedFire,                               // first two carries / mounted guns
+        GrabMag, GrabShell, GrabRocket, GrabLoader,            // where the ammo pouch is
+        EjectMag, InsertMag, GrenadeThrow,                     // first steps (pistol, grenade)
         Count
     };
     // With `detail`: the larger toast with a second line, 4 s (e.g. the action
     // is on no button).
-    void ShowUsageHint(UsageHint id, const char* text, int maxPerStart = 2, const char* detail = nullptr);
+    // Forget which usage hints were shown (a new game).
+    void ResetUsageHints(const char* why);
+    // True when it showed (not over its count this playthrough, hints on).
+    bool ShowUsageHint(UsageHint id, const char* text, int maxPerStart = 2, const char* detail = nullptr);
+    // "LEFT HIP" etc.: the first grab zone set to Ammo for the off hand
+    // (nullptr = none).
+    const char* AmmoZoneName() const;
+    // "<what> AT <zone>" usage hint for the ammo pouch (nothing without a zone).
+    bool ShowAmmoZoneHint(UsageHint id, const char* what);
     // The button the player has set to action `a` on the detected controller
     // (press slot first unless holdFirst; the default layout while mapping is
     // off). False = none bound.
@@ -1693,15 +1717,23 @@ public:
     // "RIGHT GRIP = FIRE" (hand named when the other hand has the same button);
     // "<fallback> = <what>" and false when the action is not bound.
     bool BoundButtonHint(bmvr::BindAction a, const char* fallback, const char* what, char* out, size_t n) const;
+    // "PRESS <BUTTON> TO <what>" ("HOLD ..." for a hold slot).
+    bool BoundButtonPhrase(bmvr::BindAction a, const char* fallback, const char* what, char* out, size_t n) const;
     bool m_ToastSmall = false;
     bool ToastVisible() const;
     void DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
+    // Usage hints and LOADING (one line, no detail): the HUD's 5x7 pixel font
+    // as an animated orange hologram (glow, scanlines, flicker, typing in),
+    // matching the reload guides (user 2026-11-30).
+    void DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
+        const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
+    DWORD m_ToastStartMs = 0;
     // Window-blit fallback: the hand renderer (which draws toasts) does not run
     // there, so draw a visible toast straight onto an eye surface.
     void DrawToastOnEyeSurface(IDirect3DSurface9* eyeSurf, int stereoEye);
     static constexpr DWORD kToastMs = 2500;
-    char m_ToastText[32]{};
+    char m_ToastText[64]{};
     char m_ToastDetail[128]{};
     DWORD m_ToastUntilMs = 0;
     int m_MissingOffsetsWarned = 0;   // Game::missingOffsetCount() at the last "out of date" toast
@@ -1831,6 +1863,25 @@ public:
     void NoteViewmodelModel(const char* modelName);
     void NoteViewmodelWeaponBake(const char* modelName, const char* boneName, float restX, float restY, float restZ);
     vr::ETrackedControllerRole AimControllerRole() const;
+    // Hand roles (left-handed mode, bmvr::g_LeftHanded): the gun hand is the
+    // aim controller, the off hand the other one. Physical poses (not the
+    // aim pose): m_LeftControllerPosAbs / m_PhysicalRightPosAbs by role.
+    vr::ETrackedControllerRole GunHandRole() const { return AimControllerRole(); }
+    vr::ETrackedControllerRole OffHandRole() const;
+    bool GunHandIsLeft() const;
+    // The weapon wheel's hand (physical): the one whose stick opens it, the
+    // gun hand with mirrored left-handed controls, else the right.
+    bool WeaponMenuHandLeft() const;
+    const Vector& WeaponMenuHandPosAbs() const;
+    vr::ETrackedControllerRole WeaponMenuHandRole() const;
+    bool OffHandTrackingValid() const;
+    const Vector& OffHandPosAbs() const;
+    bool GunHandPhysTrackingValid() const;
+    const Vector& GunHandPhysPosAbs() const;
+    // Grip squeeze of a physical hand (0 left, 1 right): raw when the helper
+    // sends it (the action slots may carry mapped actions), else the fixed
+    // grip actions.
+    float PhysicalGripValue(int hand) const;
     bool DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, bool drawOverlays = true, bool drawGloves = true);
     bool DrawVrGlovesIntoBlitSource(int stereoEye);
     void DrawIndependentHandsOnDesktop();
@@ -1969,6 +2020,38 @@ private:
     enum class GestureZone { ShoulderLeft, ShoulderRight, HipRight, HipCrossLeft, HipAmmo, HipCrossRight, AmmoWideLeft, AmmoWideRight };
     void UpdateBodyFrame();
     bool HandInGestureZone(const Vector& hand, GestureZone zone, float growM = 0.f) const;
+    // A grab box in metres: side (-1 left, +1 right), along (back..front),
+    // height (lo..hi) and lateral toward its side (latLo..latHi), with the
+    // hip height and the slot's dragged offset applied.
+    struct GestureBox { float side, back, front, lo, hi, latLo, latHi; };
+    GestureBox GestureBoxMeters(GestureZone zone) const;
+    static int GestureZoneSlot(GestureZone zone);
+    bool SlotGestureZone(int zone, bool offHand, GestureZone& out) const;
+    bool ForeheadFrame(Vector& origin, Vector& fwd, Vector& right) const;
+    GestureBox ForeheadBoxMeters() const;
+    bool PointInSlotZone(const Vector& pos, int zone, bool offHand, float growM = 0.f) const;
+    // Signed metres from pos to that hand's box of the slot (outside: the
+    // distance; inside: minus the depth to the nearest wall). False = no box.
+    bool SlotZoneDistance(const Vector& pos, int zone, bool offHand, float& dist) const;
+    // That hand has something set in the slot (the off hand's Ammo only
+    // with manual reloads on).
+    static bool SlotAssigned(int zone, bool offHand);
+    // GESTURES tab: grab a zone with either grip and move it (user 2026-11-30).
+    struct ZoneDrag
+    {
+        int hand = -1;          // physical hand dragging (0 left, 1 right), -1 none
+        int zone = -1;          // bmvr::GestureZoneId
+        bool offHand = true;    // whose box was taken (the off hand's or the gun hand's)
+        Vector startPos{};      // tracking space
+        Vector fwd{ 1.f, 0.f, 0.f }, right{ 0.f, -1.f, 0.f };   // forehead frame at the grab
+        float startCm[3]{};
+        bool gripDown[2]{ true, true };   // a grip held when the tab opens must be let go first
+    };
+    ZoneDrag m_ZoneDrag;
+    void UpdateGestureZoneDrag(bool tabShown);
+    // The grab zones as orange holograms around the body (GESTURES tab).
+    void DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
+        const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
     // Hand in that slot's zone (bmvr::GestureZoneId); the left hand's forehead
     // zone is head-framed. No setting / tracking checks.
     bool LeftHandInSlotZone(int zone, float growM = 0.f) const;

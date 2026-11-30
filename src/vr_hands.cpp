@@ -8,6 +8,7 @@
 #include "vr_hand_math.h"
 #include "vr_hand_renderer_d3d9.h"
 #include "vr_mag_reload.h"
+#include "vr_reload_ghost.h"
 
 #include "openvr.h"
 
@@ -526,7 +527,7 @@ namespace
     // the MP5 charging handle, the glock slide and the grenade pin ring.
     bool LeftGlovePinch()
     {
-        if (!bmvr::g_VrStockHandPose || bmvr::g_LeftHanded)
+        if (!bmvr::g_VrStockHandPose)
             return false;
         if (bmvr::g_VrPinchForce)
             return true;
@@ -719,6 +720,49 @@ struct BmVrGloves::Impl
     // HEV cuff caps drawn over the gun's own hands (BmHands::GunCuffCap).
     VrHandMeshAsset gunCap[2];
     bool gunCapLoaded[2] = { false, false };
+    // Reload guide meshes (BmHands::GhostPart), cut from the game's
+    // viewmodels once; ghostTried keeps a missing part from retrying.
+    VrHandMeshAsset ghost[ReloadGhost::kCount];
+    bool ghostLoaded[ReloadGhost::kCount] = {};
+    bool ghostTried = false;
+    std::vector<VrHandMatrixRows3x4> ghostPalette;
+    // Per part: its long axis and its second axis, in the mesh's own frame
+    // (the guide's scanlines run along the part, not the world).
+    float ghostAxis[ReloadGhost::kCount][3]{};
+    float ghostAxis2[ReloadGhost::kCount][3]{};
+
+    void LoadReloadGhosts()
+    {
+        if (ghostTried)
+            return;
+        ghostTried = true;
+        int ok = 0;
+        for (int p = 0; p < ReloadGhost::kCount; ++p)
+        {
+            std::string error;
+            ghostLoaded[p] = BmHands::GhostPart(p, ghost[p], error);
+            ghostAxis[p][0] = 1.f;
+            ghostAxis2[p][1] = 1.f;
+            if (ghostLoaded[p])
+            {
+                float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+                for (const auto& v : ghost[p].vertices)
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        lo[k] = (std::min)(lo[k], v.position[k]);
+                        hi[k] = (std::max)(hi[k], v.position[k]);
+                    }
+                int order[3] = { 0, 1, 2 };
+                std::sort(order, order + 3, [&](int x, int y) { return hi[x] - lo[x] > hi[y] - lo[y]; });
+                ghostAxis[p][0] = ghostAxis[p][1] = ghostAxis[p][2] = 0.f;
+                ghostAxis2[p][0] = ghostAxis2[p][1] = ghostAxis2[p][2] = 0.f;
+                ghostAxis[p][order[0]] = 1.f;
+                ghostAxis2[p][order[1]] = 1.f;
+            }
+            ok += ghostLoaded[p] ? 1 : 0;
+        }
+        Game::logMsg("Reload guides: %d/%d part meshes built", ok, static_cast<int>(ReloadGhost::kCount));
+    }
     VrHandRendererD3D9 renderer;
     bool assetAttempted = false;
     bool assetsLoaded = false;
@@ -849,6 +893,9 @@ struct BmVrGloves::Impl
             scale,
             static_cast<unsigned>(hev[0].asset.vertices.size()), static_cast<unsigned>(hev[1].asset.vertices.size()),
             static_cast<unsigned>(bare[0].asset.vertices.size()), static_cast<unsigned>(bare[1].asset.vertices.size()));
+        // Same game files: build the reload guide meshes now, not on the
+        // first reload (a VPK read mid-fight would hitch).
+        LoadReloadGhosts();
         return true;
     }
 
@@ -1017,6 +1064,20 @@ bool BmVrGloves::WarmupGpu(IDirect3DDevice9* device)
     {
         ok |= warmup(2, m_Impl->bare[0], "bare-left");
         warmup(3, m_Impl->bare[1], "bare-right");
+    }
+    // Reload guide meshes: uploaded with the gloves, not on the first reload.
+    for (int p = 0; p < ReloadGhost::kCount; ++p)
+    {
+        if (!m_Impl->ghostLoaded[p])
+            continue;
+        std::string error;
+        static int s_ghostWarmLog;
+        if (!m_Impl->renderer.EnsureHandMesh(device, VrHandRendererD3D9::kGhostMeshBase + p, m_Impl->ghost[p], error)
+            && !error.empty() && s_ghostWarmLog < 8)
+        {
+            ++s_ghostWarmLog;
+            Game::logMsg("Reload guide %s warmup: %s", ReloadGhost::Def(p).name, error.c_str());
+        }
     }
     return ok;
 }
@@ -1343,10 +1404,17 @@ bool BmVrGloves::DrawForEye(
     const VrHandMatrix4 camera = VrHandMath::BuildSourceView(eyeOrigin, viewAngles);
 
     bool drew = false;
-    const vr::VRActionHandle_t actions[2] = { leftSkeleton, rightSkeleton };
-    const bool valid[2] = { leftOk, rightOk };
-    const Vector* origins[2] = { &leftWorld, &rightWorld };
-    const QAngle* angles[2] = { &leftAngles, &rightAngles };
+    // Index 0 = the off hand's glove (Black Mesa's left glove and its poses:
+    // magazine, pinch, pin...), 1 = the gun hand's. Left-handed mode: the
+    // off hand is the right controller, so each glove draws at the other
+    // controller and is reflected sideways there (the left glove mirrored is
+    // a right hand), and all the left-glove data the reload code reads stays
+    // as it is (vr_hand ... hooks.cpp GunMirror).
+    const bool lefty = bmvr::g_LeftHanded;
+    const vr::VRActionHandle_t actions[2] = { lefty ? rightSkeleton : leftSkeleton, lefty ? leftSkeleton : rightSkeleton };
+    const bool valid[2] = { lefty ? rightOk : leftOk, lefty ? leftOk : rightOk };
+    const Vector* origins[2] = { lefty ? &rightWorld : &leftWorld, lefty ? &leftWorld : &rightWorld };
+    const QAngle* angles[2] = { lefty ? &rightAngles : &leftAngles, lefty ? &leftAngles : &rightAngles };
 
     const bool wearingSuit = g_Game && g_Game->m_VR && g_Game->m_VR->WearingHevSuit();
     Impl::Hand* pair = nullptr;
@@ -1375,6 +1443,75 @@ bool BmVrGloves::DrawForEye(
     else
         return false;
 
+    // Reload guide (vr_reload_ghost.h): the part the next manual-reload step
+    // needs, as an orange hologram on the gun, from the bone matrices the
+    // viewmodel was drawn with this frame. Drawn before the gloves, so a
+    // glove in front of it (the hand bringing the magazine) covers it.
+    if (g_Game && g_Game->m_VR && bmvr::g_VrReloadGuides)
+    {
+        ReloadGhost::GhostFrame gs;
+        if (g_Game->m_VR->ReloadGhostForDraw(gs) && gs.part >= 0 && gs.part < ReloadGhost::kCount)
+        {
+            m_Impl->LoadReloadGhosts();
+            const VrHandMeshAsset& ga = m_Impl->ghost[gs.part];
+            if (m_Impl->ghostLoaded[gs.part])
+            {
+                const size_t n = (std::min)(ga.jointNames.size(), static_cast<size_t>(ReloadGhost::kMaxBones));
+                m_Impl->ghostPalette.resize(n);
+                for (size_t j = 0; j < n; ++j)
+                    std::copy(std::begin(gs.bones[j]), std::end(gs.bones[j]), m_Impl->ghostPalette[j].v.begin());
+                // One time per frame, so both eyes animate (and flicker) alike.
+                static uint32_t s_tick = ~0u;
+                static float s_time = 0.f;
+                const uint32_t tick = g_Game->m_VR->m_PresentTick;
+                if (tick != s_tick)
+                {
+                    s_tick = tick;
+                    LARGE_INTEGER f{}, c{};
+                    QueryPerformanceFrequency(&f);
+                    QueryPerformanceCounter(&c);
+                    s_time = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
+                }
+                VrGhostParams gp;
+                gp.time = s_time;
+                // Fades in over 0.25 s when a step starts.
+                const DWORD now = GetTickCount();
+                const float fade = gs.sinceMs ? std::clamp((now - gs.sinceMs) / 250.f, 0.f, 1.f) : 1.f;
+                gp.brightness = fade * std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f);
+                gp.nearness = gs.nearness;
+                gp.worldUnitsPerCm = (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f;
+                gp.partUnitsPerCm = 39.37f * 0.01f; // model units (inches) before the viewmodel scale
+                for (int k = 0; k < 3; ++k)
+                {
+                    gp.axis[k] = m_Impl->ghostAxis[gs.part][k];
+                    gp.axis2[k] = m_Impl->ghostAxis2[gs.part][k];
+                }
+                // Parts that go into the gun: what the gun (or a hand) covers
+                // is dimmer (user 2026-11-30: half the crossbow magazine sits
+                // inside the gun). Parts drawn over the gun's own (slide,
+                // handle, pump, pin) are not depth-tested: they would flicker.
+                switch (gs.part)
+                {
+                case ReloadGhost::kXbowMag: gp.occludedDim = 0.25f; break;
+                case ReloadGhost::kGlockMag:
+                case ReloadGhost::kMp5Mag:
+                case ReloadGhost::kShotgunShell:
+                case ReloadGhost::kRevolverLoader: gp.occludedDim = 0.45f; break;
+                default: gp.occludedDim = 1.f; break;
+                }
+                const VrHandMatrix4 viewProj = VrHandMath::Multiply(projection, camera);
+                std::string error;
+                if (!m_Impl->renderer.DrawGhost(device, VrHandRendererD3D9::kGhostMeshBase + gs.part, ga,
+                        m_Impl->ghostPalette, viewProj, eyeOrigin, gp, error))
+                {
+                    static int s_ghostFail;
+                    if (s_ghostFail++ < 4)
+                        Game::logMsg("Reload guide %s draw: %s", ReloadGhost::Def(gs.part).name, error.c_str());
+                }
+            }
+        }
+    }
+
     for (int i = 0; i < 2; ++i)
     {
         const bool rightHand = (i == 1);
@@ -1400,7 +1537,9 @@ bool BmVrGloves::DrawForEye(
         int drawnClip = ClipHandPose::kNone; // reload-clip hand pose drawn on this glove
         Vector rungPoint{}, rungAxis{};
         float rungCurl = bmvr::g_LadderGripCurl;
-        const bool rungGrip = g_Game && g_Game->m_VR && g_Game->m_VR->LadderRungGrip(!rightHand, rungPoint, rungAxis, &rungCurl);
+        // Ladders go by the physical hand.
+        const bool physLeft = (!rightHand) != lefty;
+        const bool rungGrip = g_Game && g_Game->m_VR && g_Game->m_VR->LadderRungGrip(physLeft, rungPoint, rungAxis, &rungCurl);
         const bool gripCurl = !rungGrip && g_Game && g_Game->m_VR && (
             (rightHand && g_Game->m_VR->WantsRightGloveWeaponGripCurl())
             || (!rightHand && g_Game->m_VR->WantsOffhandGloveWeaponGripCurl()));
@@ -1574,12 +1713,33 @@ bool BmVrGloves::DrawForEye(
             posOffset,
             rotOffset);
         if (rungGrip)
-            WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, g_VrGloveRungXform[rightHand ? 1 : 0]);
-        const VrHandMatrix4 wvp = VrHandMath::Multiply(projection, VrHandMath::Multiply(camera, world));
+            WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, g_VrGloveRungXform[physLeft ? 0 : 1]);
+        // The left-glove data is stored unreflected: it is read in the gun's
+        // unreflected frame (hooks.cpp GunMirror) with the same controller.
         if (i == 0 && !gripCurl)
             StoreLeftFistCentre(hand.asset, hand.palette, world, *origins[0], *angles[0]);
         if (i == 0)
             StoreLeftClipWrist(hand.asset, world, *origins[0], *angles[0], drawnClip);
+        // Left-handed mode: reflect the glove across its controller's own
+        // vertical plane (through the controller, normal = its right axis).
+        if (lefty)
+        {
+            Vector cf, cr, cu;
+            QAngle::AngleVectors(*angles[i], &cf, &cr, &cu);
+            const Vector& p = *origins[i];
+            const float n[3] = { cr.x, cr.y, cr.z };
+            const float pd = p.Dot(cr);
+            VrHandMatrix4 mirror;
+            for (int c = 0; c < 3; ++c)
+                for (int r = 0; r < 3; ++r)
+                    mirror.m[c * 4 + r] = (r == c ? 1.f : 0.f) - 2.f * n[r] * n[c];
+            for (int r = 0; r < 3; ++r)
+                mirror.m[12 + r] = 2.f * pd * n[r];
+            mirror.m[3] = mirror.m[7] = mirror.m[11] = 0.f;
+            mirror.m[15] = 1.f;
+            world = VrHandMath::Multiply(mirror, world);
+        }
+        const VrHandMatrix4 wvp = VrHandMath::Multiply(projection, VrHandMath::Multiply(camera, world));
 
         // GetLightForPoint + flashlight cone once per hand per frame; the
         // second eye reuses it (same palm position, same Present tick).

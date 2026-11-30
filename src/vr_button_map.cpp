@@ -570,7 +570,9 @@ namespace bmvr
         bool down[kBindHands][kBindInputCount + 1] = {};
         for (int hand = 0; hand < kBindHands; ++hand)
         {
-            const L4D2VROpenXrRawHandDesc& r = in.rawHands[hand];
+            // Left-handed: each bind hand reads the other controller, so
+            // the whole layout (fire on the gun hand's trigger...) mirrors.
+            const L4D2VROpenXrRawHandDesc& r = in.rawHands[bmvr::MirrorControls() ? 1 - hand : hand];
             if (!r.valid)
                 continue;
             // Same thresholds as the helper's float actions (trigger 0.45),
@@ -595,7 +597,7 @@ namespace bmvr
         // centre (or pushed up), so sliding along the bottom edge to turn
         // keeps the player crouched. (Moved from ProcessInput.)
         {
-            const L4D2VROpenXrRawHandDesc& r = in.rawHands[1];
+            const L4D2VROpenXrRawHandDesc& r = in.rawHands[bmvr::MirrorControls() ? 0 : 1];
             bool up = false, dn = false;
             if (r.valid && !ctx.stickBlocked)
             {

@@ -18,6 +18,7 @@
 #include "texture.h"
 #include "vr_hands.h"
 #include "vr_hud_icons.h"
+#include "vr_hud_font.h"
 #include "openxr_helper_bridge.h"
 
 #include <d3dcompiler.h>
@@ -4577,6 +4578,111 @@ namespace
     }
 }
 
+namespace
+{
+    // Motion smoothing (bmvr::g_MotionSmoothing, for hand tremor): a One Euro
+    // filter (Casiez et al. 2012) on every controller pose the helper sends,
+    // before anything reads it, so the gun, gloves, laser, grabs and throws
+    // all see the same smoothed hand. Slow motion (tremor, holding still) is
+    // filtered hard; fast motion raises the cutoff, so deliberate moves keep
+    // little lag. Strength 0..1 sets the low-speed cutoff (3 Hz .. 0.4 Hz).
+    struct EuroPose
+    {
+        bool have = false;
+        int64_t time = 0;
+        float pos[3]{}, rot[4]{ 0, 0, 0, 1 };      // filtered
+        float rawPos[3]{}, rawRot[4]{ 0, 0, 0, 1 }; // last raw sample
+        float speed = 0.f, angSpeed = 0.f;          // filtered derivatives
+    };
+    EuroPose g_EuroPose[2][L4D2VR_OPENXR_HAND_COUNT]; // [grip, aim][hand]
+
+    float EuroAlpha(float cutoffHz, float dt)
+    {
+        const float tau = 1.f / (2.f * 3.14159265f * cutoffHz);
+        return 1.f / (1.f + tau / dt);
+    }
+
+    void SmoothControllerPose(L4D2VROpenXrControllerPoseDesc& d, EuroPose& f)
+    {
+        if (!d.valid || !d.active)
+        {
+            f.have = false;
+            return;
+        }
+        float q[4] = { d.orientation[0], d.orientation[1], d.orientation[2], d.orientation[3] };
+        const double dtd = (d.displayTime - f.time) * 1e-9;
+        if (!f.have || dtd > 0.25 || dtd < 0.0)
+        {
+            f.have = true;
+            f.time = d.displayTime;
+            std::memcpy(f.pos, d.position, sizeof(f.pos));
+            std::memcpy(f.rot, q, sizeof(f.rot));
+            std::memcpy(f.rawPos, d.position, sizeof(f.rawPos));
+            std::memcpy(f.rawRot, q, sizeof(f.rawRot));
+            f.speed = f.angSpeed = 0.f;
+            return;
+        }
+        if (dtd > 1e-5)
+        {
+            const float dt = static_cast<float>(dtd);
+            // Raw speeds (m/s, rad/s), low-passed at 1 Hz.
+            float dp = 0.f;
+            for (int k = 0; k < 3; ++k)
+                dp += (d.position[k] - f.rawPos[k]) * (d.position[k] - f.rawPos[k]);
+            float dq = std::fabs(q[0] * f.rawRot[0] + q[1] * f.rawRot[1] + q[2] * f.rawRot[2] + q[3] * f.rawRot[3]);
+            const float ang = 2.f * std::acos(std::clamp(dq, 0.f, 1.f));
+            const float aD = EuroAlpha(1.f, dt);
+            f.speed += (std::sqrt(dp) / dt - f.speed) * aD;
+            f.angSpeed += (ang / dt - f.angSpeed) * aD;
+            const float s = std::clamp(bmvr::g_MotionSmoothingStrength, 0.f, 1.f);
+            const float minCut = 3.f + (0.4f - 3.f) * s;
+            const float aP = EuroAlpha(minCut + 6.f * f.speed, dt);
+            const float aR = EuroAlpha(minCut + 0.8f * f.angSpeed, dt);
+            for (int k = 0; k < 3; ++k)
+                f.pos[k] += (d.position[k] - f.pos[k]) * aP;
+            // nlerp toward the raw orientation (same hemisphere).
+            const float sign = (q[0] * f.rot[0] + q[1] * f.rot[1] + q[2] * f.rot[2] + q[3] * f.rot[3]) < 0.f ? -1.f : 1.f;
+            float len = 0.f;
+            for (int k = 0; k < 4; ++k)
+            {
+                f.rot[k] += (q[k] * sign - f.rot[k]) * aR;
+                len += f.rot[k] * f.rot[k];
+            }
+            len = std::sqrt(len);
+            if (len > 1e-6f)
+                for (int k = 0; k < 4; ++k)
+                    f.rot[k] /= len;
+            f.time = d.displayTime;
+            std::memcpy(f.rawPos, d.position, sizeof(f.rawPos));
+            std::memcpy(f.rawRot, q, sizeof(f.rawRot));
+        }
+        // Same sample read again: the same smoothed pose.
+        std::memcpy(d.position, f.pos, sizeof(f.pos));
+        std::memcpy(d.orientation, f.rot, sizeof(f.rot));
+    }
+
+    void SmoothControllerPoses(L4D2VROpenXrInputStateDesc& in)
+    {
+        static bool s_wasOn = false;
+        const bool on = bmvr::g_MotionSmoothing;
+        if (on != s_wasOn)
+        {
+            s_wasOn = on;
+            for (auto& set : g_EuroPose)
+                for (auto& f : set)
+                    f.have = false;
+            Game::logMsg("Motion smoothing %s (strength %.2f)", on ? "on" : "off", bmvr::g_MotionSmoothingStrength);
+        }
+        if (!on)
+            return;
+        for (uint32_t h = 0; h < L4D2VR_OPENXR_HAND_COUNT; ++h)
+        {
+            SmoothControllerPose(in.controllerPoses[h], g_EuroPose[0][h]);
+            SmoothControllerPose(in.controllerAimPoses[h], g_EuroPose[1][h]);
+        }
+    }
+}
+
 bool VR::ConsumeOpenXrTracking()
 {
     if (!m_OpenXrHelperBridgeActive)
@@ -4673,6 +4779,7 @@ bool VR::ConsumeOpenXrTracking()
             m_Ipd = ipd;
     }
     L4D2VR_ReadOpenXrInputState(m_OpenXrLastInputState, &m_OpenXrLastInputStateGeneration);
+    SmoothControllerPoses(m_OpenXrLastInputState);
 
     const L4D2VROpenXrControllerPoseDesc& physicalLeft = PickOpenXrHandPose(
         m_OpenXrLastInputState.controllerPoses[L4D2VR_OPENXR_HAND_LEFT],
@@ -6702,9 +6809,19 @@ bool VR::GetAnalogActionData(vr::VRActionHandle_t handle, vr::InputAnalogActionD
     out = {};
     if (m_RuntimeBackend == VrRuntimeBackend::OpenXR)
     {
-        const uint32_t actionIndex = static_cast<uint32_t>(handle);
+        uint32_t actionIndex = static_cast<uint32_t>(handle);
         if (actionIndex == 0 || actionIndex >= L4D2VR_OPENXR_ACTION_COUNT)
             return false;
+        // Left-handed with mirrored controls: move with the right stick, turn with the left.
+        if (bmvr::MirrorControls())
+        {
+            const uint32_t walk = static_cast<uint32_t>(L4D2VROpenXrActionId::Walk);
+            const uint32_t turn = static_cast<uint32_t>(L4D2VROpenXrActionId::Turn);
+            if (actionIndex == walk)
+                actionIndex = turn;
+            else if (actionIndex == turn)
+                actionIndex = walk;
+        }
         const L4D2VROpenXrAnalogActionDesc& action = m_OpenXrLastInputState.analogActions[actionIndex];
         if (!action.active)
             return false;
@@ -7282,8 +7399,16 @@ void VR::UpdateButtonMap()
     // On a ladder (hand climbing) both grips hold the ladder: no mapped
     // grip action (flashlight) even with the hand off to the side.
     const bool onLadderNow = m_LadderActive.load(std::memory_order_acquire);
-    ctx.gripInGestureZone[0] = m_GestureZoneLeft || onLadderNow || m_LadderTouch[0].load(std::memory_order_acquire);
-    ctx.gripInGestureZone[1] = m_GestureZoneRight || onLadderNow || m_LadderTouch[1].load(std::memory_order_acquire);
+    // Bind hand b reads physical hand (mirrored controls: the other one,
+    // ButtonMapper); the gesture flags are by role (left = the off hand),
+    // the ladder touches by physical hand.
+    const int offPhys = bmvr::g_LeftHanded ? 1 : 0;
+    for (int b = 0; b < 2; ++b)
+    {
+        const int phys = bmvr::MirrorControls() ? 1 - b : b;
+        ctx.gripInGestureZone[b] = (phys == offPhys ? m_GestureZoneLeft : m_GestureZoneRight) || onLadderNow
+            || m_LadderTouch[phys].load(std::memory_order_acquire);
+    }
     ctx.stickBlocked = m_WeaponMenuOpen;
     m_ButtonMapper.Update(in, ctx, GetTickCount());
 
@@ -11146,7 +11271,7 @@ void VR::ApplyMenuNavigation()
     dpad(sideways && !pointerLive && turnX < 0.f, VK_LEFT, s_tl, s_tlMs, "turn-left");
     dpad(sideways && !pointerLive && turnX > 0.f, VK_RIGHT, s_tr, s_trMs, "turn-right");
 
-    const bool select = PressedDigitalAction(m_ActionMenuSelect);
+    const bool select = MenuSelectHeld();
     // While the pointer is on the menu, menus click with the trigger only
     // (Enter would activate whatever has keyboard focus instead). Otherwise
     // Cross confirms. m_MenuCursorValid stays true once the pointer has hit
@@ -11159,7 +11284,7 @@ void VR::ApplyMenuNavigation()
     s_ok = select;
 
     TickSyntheticMenuClick();
-    const bool back = PressedDigitalAction(m_ActionMenuBack)
+    const bool back = MenuBackHeld()
         || (!m_GameplayEligible && PressedDigitalAction(m_ActionPause));
     if (back && !s_back)
     {
@@ -12730,16 +12855,19 @@ bool VR::IntersectMenuPanelUv(float& u, float& v)
     // the panel for kLeftAfterRightMs.
     constexpr DWORD kLeftAfterRightMs = 400;
     const DWORD now = GetTickCount();
+    // Left-handed mode: the left hand first, the right after it.
     const int was = m_MenuPointerHand;
-    if (tryHand(L4D2VR_OPENXR_HAND_RIGHT))
+    const uint32_t firstHand = bmvr::g_LeftHanded ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT;
+    const uint32_t secondHand = bmvr::g_LeftHanded ? L4D2VR_OPENXR_HAND_RIGHT : L4D2VR_OPENXR_HAND_LEFT;
+    if (tryHand(firstHand))
     {
         m_MenuRightHitMs = now;
-        m_MenuPointerHand = 1;
+        m_MenuPointerHand = firstHand == L4D2VR_OPENXR_HAND_RIGHT ? 1 : 0;
     }
     else if (m_MenuRightHitMs != 0 && now - m_MenuRightHitMs < kLeftAfterRightMs)
         return false;
-    else if (tryHand(L4D2VR_OPENXR_HAND_LEFT))
-        m_MenuPointerHand = 0;
+    else if (tryHand(secondHand))
+        m_MenuPointerHand = secondHand == L4D2VR_OPENXR_HAND_RIGHT ? 1 : 0;
     else
         return false;
     if (m_MenuPointerHand != was)
@@ -13186,15 +13314,15 @@ void VR::ApplyMenuCursor()
     // the trigger resting between the thresholds starts from its real state.
     bool click = m_MenuTriggerLatch;
     float triggerValue = -1.f;
-    vr::InputAnalogActionData_t trig{};
     static float s_trigMinSinceClick = 1.f;
-    if (GetAnalogActionData(m_ActionPrimaryAttack, trig))
+    float trigX = 0.f;
+    if (MenuTriggerValue(trigX))
     {
-        triggerValue = trig.x;
-        s_trigMinSinceClick = (std::min)(s_trigMinSinceClick, trig.x);
-        if (trig.x >= kMenuTriggerPress)
+        triggerValue = trigX;
+        s_trigMinSinceClick = (std::min)(s_trigMinSinceClick, trigX);
+        if (trigX >= kMenuTriggerPress)
             click = true;
-        else if (trig.x <= kMenuTriggerRearm)
+        else if (trigX <= kMenuTriggerRearm)
             click = false;
     }
     else
@@ -13204,7 +13332,7 @@ void VR::ApplyMenuCursor()
     // pointed (PS VR2 Sense via Touch emulation, 2026-10-15) and clicked
     // whatever was under the pointer; Cross still confirms (Enter) when the
     // pointer is not on the menu (ApplyMenuNavigation). Its edges are logged.
-    const bool selectHeld = PressedDigitalAction(m_ActionMenuSelect);
+    const bool selectHeld = MenuSelectHeld();
     static bool s_selectWas;
     static int s_selectLog;
     if (selectHeld != s_selectWas && s_selectLog < 40)
@@ -13213,8 +13341,12 @@ void VR::ApplyMenuCursor()
             static_cast<unsigned long>(GetTickCount()));
         ++s_selectLog;
     }
+    // MenuAConfirm (user 2026-11-30, on by default since the next-patch merge): A / MenuSelect also
+    // clicks where the pointer is, like the trigger. Off by default for the
+    // reason above (Sense controllers read a/click while only pointing).
+    const bool aClick = bmvr::g_MenuAConfirm && haveHit && selectHeld && !s_selectWas;
     s_selectWas = selectHeld;
-    if (click && !m_MenuTriggerWasDown)
+    if ((click && !m_MenuTriggerWasDown) || aClick)
     {
         for (int i = 1; i <= 128 && i <= s_histN; ++i)
         {
@@ -13302,14 +13434,63 @@ void VR::ApplyMenuCursor()
     m_MenuTriggerWasDown = click;
 }
 
-bool VR::MenuTriggerClickHeld(bool& latch) const
+bool VR::MenuTriggerValue(float& value) const
 {
     vr::InputAnalogActionData_t trig{};
-    if (GetAnalogActionData(m_ActionPrimaryAttack, trig))
+    bool have = GetAnalogActionData(m_ActionPrimaryAttack, trig);
+    float v = have ? trig.x : 0.f;
+    // Left-handed mode (user 2026-11-30): the left trigger confirms too
+    // (the menus point with the left hand there). Raw when the helper
+    // sends it, else the left trigger's own action.
+    if (bmvr::g_LeftHanded)
     {
-        if (trig.x >= kMenuTriggerPress)
+        const L4D2VROpenXrRawHandDesc& r = m_OpenXrLastInputState.rawHands[0];
+        float left = 0.f;
+        vr::InputAnalogActionData_t use{};
+        if (m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid)
+            left = r.trigger;
+        else if (GetAnalogActionData(m_ActionUse, use))
+            left = use.x;
+        else
+            left = -1.f;
+        if (left >= 0.f)
+        {
+            v = (std::max)(v, left);
+            have = true;
+        }
+    }
+    value = v;
+    return have;
+}
+
+bool VR::MenuSelectHeld() const
+{
+    if (PressedDigitalAction(m_ActionMenuSelect))
+        return true;
+    // Mirrored left-handed controls: the left face buttons are the A / B
+    // of the gun hand (the fixed menu layout binds the right ones).
+    const L4D2VROpenXrRawHandDesc& r = m_OpenXrLastInputState.rawHands[0];
+    return bmvr::MirrorControls() && m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid
+        && (r.buttons & L4D2VR_RAW_BUTTON_FACE1) != 0;
+}
+
+bool VR::MenuBackHeld() const
+{
+    if (PressedDigitalAction(m_ActionMenuBack))
+        return true;
+    const L4D2VROpenXrRawHandDesc& r = m_OpenXrLastInputState.rawHands[0];
+    return bmvr::MirrorControls() && m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid
+        && (r.buttons & L4D2VR_RAW_BUTTON_FACE2) != 0;
+}
+
+bool VR::MenuTriggerClickHeld(bool& latch) const
+{
+    float v = 0.f;
+    if (MenuTriggerValue(v))
+    {
+        if (v >= kMenuTriggerPress)
             latch = true;
-        else if (trig.x <= kMenuTriggerRearm)
+        else if (v <= kMenuTriggerRearm)
             latch = false;
         return latch;
     }
@@ -14254,7 +14435,10 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
         auto stampVel = [&](Sample& s) {
             if (!s.valid || (s.idx != 1 && s.idx != 2))
                 return;
-            const vr::TrackedDevicePose_t& src = (s.idx == 1) ? waitedLeft : waitedRight;
+            // m_WaitedPoses[1]/[2] are swapped in the left-handed mode
+            // (legacy aim order); the samples here are physical.
+            const bool leftSrc = (s.idx == 1) != bmvr::g_LeftHanded;
+            const vr::TrackedDevicePose_t& src = leftSrc ? waitedLeft : waitedRight;
             s.pose.vVelocity = src.vVelocity;
             s.pose.vAngularVelocity = src.vAngularVelocity;
         };
@@ -14275,8 +14459,9 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
         // Throw samples: the weapon hand's grip (where the grenade sits),
         // stamped with the runtime's pose time.
         // Satchel (VrSatchelHands): thrown from the left hand.
-        const bool aimLeftHand = AimControllerRole() == vr::TrackedControllerRole_LeftHand
-            || m_ThrowFromLeft.load(std::memory_order_relaxed);
+        // m_ThrowFromLeft = from the off hand (satchel bag): the right hand
+        // in the left-handed mode.
+        const bool aimLeftHand = m_ThrowFromLeft.load(std::memory_order_relaxed) ? !GunHandIsLeft() : GunHandIsLeft();
         const Sample& throwHand = aimLeftHand ? physLeft : physRight;
         if (throwHand.valid)
         {
@@ -14354,6 +14539,40 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
 vr::ETrackedControllerRole VR::AimControllerRole() const
 {
     return bmvr::g_LeftHanded ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
+}
+
+// Hand roles for the left-handed mode (vr.h): everything that is "the left
+// hand" in the right-handed code (support grip, magazines, ammo pouch, pin,
+// satchel bag) is the off hand, everything "right" the gun hand.
+bool VR::GunHandIsLeft() const { return bmvr::g_LeftHanded; }
+bool VR::WeaponMenuHandLeft() const { return bmvr::MirrorControls(); }
+const Vector& VR::WeaponMenuHandPosAbs() const { return WeaponMenuHandLeft() ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs; }
+vr::ETrackedControllerRole VR::WeaponMenuHandRole() const
+{
+    return WeaponMenuHandLeft() ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
+}
+vr::ETrackedControllerRole VR::OffHandRole() const
+{
+    return bmvr::g_LeftHanded ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand;
+}
+bool VR::OffHandTrackingValid() const { return bmvr::g_LeftHanded ? m_PhysicalRightTrackingValid : m_LeftControllerTrackingValid; }
+const Vector& VR::OffHandPosAbs() const { return bmvr::g_LeftHanded ? m_PhysicalRightPosAbs : m_LeftControllerPosAbs; }
+bool VR::GunHandPhysTrackingValid() const { return bmvr::g_LeftHanded ? m_LeftControllerTrackingValid : m_PhysicalRightTrackingValid; }
+const Vector& VR::GunHandPhysPosAbs() const { return bmvr::g_LeftHanded ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs; }
+
+float VR::PhysicalGripValue(int hand) const
+{
+    hand = hand ? 1 : 0;
+    const L4D2VROpenXrRawHandDesc& r = m_OpenXrLastInputState.rawHands[hand];
+    if (m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid)
+        return std::clamp(r.grip, 0.f, 1.f);
+    vr::InputAnalogActionData_t analog{};
+    if (GetAnalogActionData(hand ? m_ActionFlashlight : m_ActionInventoryGripLeft, analog))
+        return std::clamp(analog.x, 0.f, 1.f);
+    float curls[5]{};
+    if (GetFingerCurls(hand ? m_ActionSkeletonRight : m_ActionSkeletonLeft, curls))
+        return (std::max)(curls[2], (std::max)(curls[3], curls[4]));
+    return 0.f;
 }
 
 bool VR::GetFingerCurls(vr::VRActionHandle_t skeletonAction, float outCurls[5]) const
@@ -14512,6 +14731,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             for (int k = 0; k < 12; ++k)
                 s.gunWrist[k] = MagReload::g_GunWrist[1][k].load(std::memory_order_relaxed);
     }
+    s.ghostOk = ReloadGhost::ReadLatest(s.ghost);
     s.valid = true;
 }
 
@@ -14643,6 +14863,17 @@ bool VR::HudValuesForDraw(int& health, int& armor, int& clip, int& reserve, int&
     }
     health = armor = clip = reserve = secondary = air = -1;
     return m_Game && m_Game->ReadWristHudValues(health, armor, clip, reserve, secondary, air);
+}
+
+bool VR::ReloadGhostForDraw(ReloadGhost::GhostFrame& out) const
+{
+    // MC: the guide of the gun this frame draws (as GunCapWristForDraw).
+    if (const HandDrawSnap* snap = t_HandSnap)
+    {
+        out = snap->ghost;
+        return snap->ghostOk;
+    }
+    return ReloadGhost::ReadLatest(out);
 }
 
 bool VR::GunCapWristForDraw(float out[12]) const
@@ -15151,7 +15382,11 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         }
 
         if (SettingsPanelOpen())
+        {
+            // Under the panel: the grab zones (GESTURES tab only).
+            DrawGestureZoneHolograms(device, stereoEye, w, h, eyeOrig, fwd, right, up);
             DrawSettingsPanel(device, stereoEye, w, h, eyeOrig, fwd, right, up);
+        }
         else if (WeaponMenuOpen())
             DrawWeaponMenu(device, stereoEye, w, h, eyeOrig, fwd, right, up);
         // Laser dropout log (below): keep entering for 300 ms after a beam.
@@ -15549,46 +15784,6 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
 
 namespace
 {
-    // 5x7 glyphs, bit 4 = left column. 0-9 then A-Z. Digit 0 is slashed so
-    // it does not read as O/8; 6/8/9 keep open counters.
-    const uint8_t kHud5x7[36][7] = {
-        { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E },
-        { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E },
-        { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F },
-        { 0x0E, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0E },
-        { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 },
-        { 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E },
-        { 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E },
-        { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 },
-        { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E },
-        { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C },
-        { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 },
-        { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E },
-        { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E },
-        { 0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C },
-        { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F },
-        { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10 },
-        { 0x0E, 0x11, 0x10, 0x13, 0x11, 0x11, 0x0F },
-        { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 },
-        { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E },
-        { 0x01, 0x01, 0x01, 0x01, 0x11, 0x11, 0x0E },
-        { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 },
-        { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F },
-        { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 },
-        { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 },
-        { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E },
-        { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 },
-        { 0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D },
-        { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 },
-        { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E },
-        { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 },
-        { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E },
-        { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04 },
-        { 0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11 },
-        { 0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11 },
-        { 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04 },
-        { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F },
-    };
 
     struct HudVert
     {
@@ -15658,7 +15853,9 @@ namespace
         // Size/offsets/angles from the panel (Hands & Weapons -> HUD POSITION) / bmvr_hand_hud_*.
         const float size = bmvr::g_HandHudSize;
         const float lift = bmvr::g_HandHudUp;
-        Vector offset = up * lift + fwd * bmvr::g_HandHudForward + left * bmvr::g_HandHudSide;
+        // Right hand (the off hand in the left-handed mode): "sideways" is
+        // mirrored, so the tuned left-hand spot maps onto the right wrist.
+        Vector offset = up * lift + fwd * bmvr::g_HandHudForward + left * (rightHand ? -bmvr::g_HandHudSide : bmvr::g_HandHudSide);
         {
             // The HUD rows place the HUD on the hand as is; the glove roll then turns the
             // whole panel with the hand (same z rule as the glove in vr_hands.cpp), so roll
@@ -15680,6 +15877,14 @@ namespace
             offset = remap(offset);
         }
         const Vector center = ctrlPos + offset;
+        // Right hand: the panel turned half round in its own plane, so its
+        // text runs left to right for the player (laid out like the left
+        // hand's it read backwards and upside down, user 2026-11-30).
+        if (rightHand)
+        {
+            fwd = fwd * -1.f;
+            left = left * -1.f;
+        }
         const Vector origin = center - fwd * (size * 0.5f) - left * (size * 0.5f);
         HudMakePanel(origin, fwd, left, up, size, out);
     }
@@ -15739,14 +15944,6 @@ namespace
         HudMakePanel(origin, xaxis, left, face, size, out);
     }
 
-    int HudGlyphIndex(char c)
-    {
-        if (c >= '0' && c <= '9')
-            return c - '0';
-        if (c >= 'A' && c <= 'Z')
-            return 10 + (c - 'A');
-        return -1;
-    }
 }
 
 void VR::UpdateDamageFlash(int stereoEye)
@@ -15993,13 +16190,13 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         s_quadBatch.push_back(v01);
     };
     auto panelGlyph = [&](const HudPanel& p, float x, float y, float cell, char c, D3DCOLOR color) {
-        const int idx = HudGlyphIndex(c);
-        if (idx < 0)
+        const uint8_t* glyph = bmvr::HudGlyph5x7(c);
+        if (!glyph)
             return;
         const float fill = cell * 0.84f;
         for (int row = 0; row < 7; ++row)
         {
-            const uint8_t bits = kHud5x7[idx][row];
+            const uint8_t bits = glyph[row];
             for (int col = 0; col < 5; ++col)
             {
                 if (bits & (0x10 >> col))
@@ -16139,9 +16336,9 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
 
     auto drawValueIcon = [&](const HudPanel& p, float x0, float yTop, float valueCell,
         float fieldWidth, float rowH, float iconSize, int value, D3DCOLOR color, D3DCOLOR backing,
-        IDirect3DTexture9* icon) {
+        IDirect3DTexture9* icon, int digits = 3) {
         const float gap = p.width * 0.04f;
-        panelNumberField(p, x0 + fieldWidth, yTop, valueCell, value, 3, color, backing);
+        panelNumberField(p, x0 + fieldWidth, yTop, valueCell, value, digits, color, backing);
         panelIcon(p, icon, x0 + fieldWidth + gap, yTop + (rowH - iconSize) * 0.5f,
             iconSize, iconSize, color);
     };
@@ -16151,13 +16348,13 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     const bool healthZeros = leadingZeros < 2;
 
     auto layoutRow = [&](const HudPanel& p, float pad, float yTop, float rowH, float cell,
-        int value, D3DCOLOR color, D3DCOLOR backing, IDirect3DTexture9* icon) {
+        int value, D3DCOLOR color, D3DCOLOR backing, IDirect3DTexture9* icon, int digits = 3) {
         const float gap = p.width * 0.04f;
-        const float fieldW = 3.f * 6.f * cell;
+        const float fieldW = static_cast<float>(digits) * 6.f * cell;
         const float iconS = rowH;
         const float total = fieldW + gap + iconS;
         const float x0 = pad + (p.width - 2.f * pad - total) * 0.5f;
-        drawValueIcon(p, x0, yTop, cell, fieldW, rowH, iconS, value, color, backing, icon);
+        drawValueIcon(p, x0, yTop, cell, fieldW, rowH, iconS, value, color, backing, icon, digits);
     };
 
     if (health >= 0 && health <= 200)
@@ -16285,6 +16482,16 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             const char* model = weaponModel.c_str();
             IDirect3DTexture9* ammoIcon =
                 bmvr::AcquireHudIcon(device, bmvr::PrimaryAmmoIconVtf(model, nullptr));
+            // Two-digit fields (leading zeros "05", not "005") where the count
+            // never reaches 100: crossbow, RPG and the grenades (user
+            // 2026-11-30); three everywhere else.
+            std::string lowerModel = weaponModel;
+            for (char& ch : lowerModel)
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            auto modelHas = [&](const char* s) { return lowerModel.find(s) != std::string::npos; };
+            const bool twoDigits = modelHas("crossbow") || modelHas("rpg") || modelHas("grenade")
+                || modelHas("satchel") || modelHas("tripmine") || modelHas("squeak");
+            const int ammoDigits = twoDigits ? 2 : 3;
 
             const float pad = weaponPanel.width * 0.08f;
             const float gap = weaponPanel.width * 0.06f;
@@ -16297,12 +16504,13 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             // Nothing left in the gun: the count goes red, as low health does.
             if (primary >= 0 && primary <= 999)
                 layoutRow(weaponPanel, pad, pad, primaryH, cell, primary,
-                    primary == 0 ? red : theme, ammoZeros ? (primary == 0 ? redBack : themeBack) : 0, ammoIcon);
+                    primary == 0 ? red : theme, ammoZeros ? (primary == 0 ? redBack : themeBack) : 0, ammoIcon,
+                    ammoDigits);
 
             const bool showRes = showClip && reserve >= 0 && reserve <= 999;
             const bool showSec = secondary >= 0 && secondary <= 999;
             const float smallGap = weaponPanel.width * 0.04f;
-            const float smallFieldW = 3.f * 6.f * smallCell;
+            const float smallFieldW = static_cast<float>(ammoDigits) * 6.f * smallCell;
             const float smallIconS = lowerH;
             const float cellW = smallFieldW + smallGap + smallIconS;
             float total = 0.f;
@@ -16315,7 +16523,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             if (showRes)
             {
                 drawValueIcon(weaponPanel, cursor, y1, smallCell, smallFieldW, lowerH, smallIconS,
-                    reserve, themeDim, ammoZeros ? themeBack : 0, ammoIcon);
+                    reserve, themeDim, ammoZeros ? themeBack : 0, ammoIcon, ammoDigits);
                 cursor += cellW + smallGap * 2.f;
             }
             if (showSec)
@@ -16873,7 +17081,8 @@ void VR::ApplyTwoHandWeaponAim()
     // controller sat at ~(-3.6, -0.4, -5.4) units (fwd, right, up) from the
     // gun hand.
     const float underX = -0.071f * scale + (gx - m_VmClass.offhandMetersX * scale);
-    const float underY = -0.01f * scale, underZ = -0.127f * scale;
+    // Left-handed mode: mirrored (the gun is).
+    const float underY = (leftHanded ? 0.01f : -0.01f) * scale, underZ = -0.127f * scale;
     const float distUnder = pistol
         ? (d - (F0 * underX + R0 * underY + U0 * underZ)).Length() : 1e9f;
     const float underR = 0.08f * gripScale * scale;
@@ -17250,20 +17459,21 @@ void VR::ZoneCoords(const Vector& hand, float& along, float& lateral, float& hei
     const Vector d = hand - m_ZoneOrigin;
     along = d.Dot(m_ZoneFwd) / scale;
     lateral = d.Dot(m_ZoneRight) / scale;   // + = right
+    // Left-handed mode: every grab zone mirrors (the off hand's ammo pouch
+    // at the right hip, the gun hand's holster at the left hip...); the
+    // zone names then read from the gun hand's side (UI wording mirrored).
+    if (bmvr::g_LeftHanded)
+        lateral = -lateral;
     height = d.z / scale;
 }
 
-// Zone boxes in metres from the (body-frame) eye point: along = ahead,
-// lateral = toward that zone's side, height = up. growM widens every side
-// (holster lock margin).
-bool VR::HandInGestureZone(const Vector& hand, GestureZone zone, float growM) const
+// Grab zone box in metres in the body frame (ZoneCoords): along = ahead,
+// lateral = toward the zone's side (side -1 left / +1 right), height = up;
+// with the hip heights and the zone's own offsets (GESTURES tab, dragged
+// with a grip: bmvr::g_GestureZoneCm).
+VR::GestureBox VR::GestureBoxMeters(GestureZone zone) const
 {
-    if (!m_BodyFrameValid)
-        return false;
-    float along, lateral, height;
-    ZoneCoords(hand, along, lateral, height);
-    struct Box { float side, back, front, lo, hi, latLo, latHi; };
-    Box b{};
+    GestureBox b{};
     switch (zone)
     {
     // Behind the head (the HMD sits ~10 cm ahead of the neck), above chest
@@ -17297,7 +17507,9 @@ bool VR::HandInGestureZone(const Vector& hand, GestureZone zone, float growM) co
     case GestureZone::HipRight: case GestureZone::HipCrossLeft: case GestureZone::HipAmmo:
     case GestureZone::AmmoWideLeft: case GestureZone::AmmoWideRight: case GestureZone::HipCrossRight:
     {
-        const float up = bmvr::g_GestureHipUpCm[b.side < 0.f ? 0 : 1] * 0.01f;
+        // By the physical hip: in the left-handed mode the zones are
+        // mirrored (ZoneCoords), so a "left" box sits at the right hip.
+        const float up = bmvr::g_GestureHipUpCm[(b.side < 0.f) != bmvr::g_LeftHanded ? 0 : 1] * 0.01f;
         b.lo += up;
         b.hi += up;
         break;
@@ -17305,61 +17517,341 @@ bool VR::HandInGestureZone(const Vector& hand, GestureZone zone, float growM) co
     default:
         break;
     }
+    // The slot's own offset (dragged on the GESTURES tab): forward, outward
+    // (toward its side), up. Hips go up / down with their hip height above.
+    const int slot = GestureZoneSlot(zone);
+    if (slot >= 0)
+    {
+        const float* o = bmvr::g_GestureZoneCm[slot];
+        b.back += o[0] * 0.01f;
+        b.front += o[0] * 0.01f;
+        b.latLo += o[1] * 0.01f;
+        b.latHi += o[1] * 0.01f;
+        if (slot != bmvr::kGestureHipLeft && slot != bmvr::kGestureHipRight)
+        {
+            b.lo += o[2] * 0.01f;
+            b.hi += o[2] * 0.01f;
+        }
+    }
+    return b;
+}
+
+int VR::GestureZoneSlot(GestureZone zone)
+{
+    switch (zone)
+    {
+    case GestureZone::ShoulderLeft: return bmvr::kGestureShoulderLeft;
+    case GestureZone::ShoulderRight: return bmvr::kGestureShoulderRight;
+    case GestureZone::HipRight: case GestureZone::HipCrossRight: case GestureZone::AmmoWideRight: return bmvr::kGestureHipRight;
+    case GestureZone::HipCrossLeft: case GestureZone::HipAmmo: case GestureZone::AmmoWideLeft: return bmvr::kGestureHipLeft;
+    }
+    return -1;
+}
+
+bool VR::HandInGestureZone(const Vector& hand, GestureZone zone, float growM) const
+{
+    if (!m_BodyFrameValid)
+        return false;
+    float along, lateral, height;
+    ZoneCoords(hand, along, lateral, height);
+    const GestureBox b = GestureBoxMeters(zone);
     lateral *= b.side;
     return along > b.back - growM && along < b.front + growM && height > b.lo - growM && height < b.hi + growM
         && lateral > b.latLo - growM && lateral < b.latHi + growM;
 }
 
-bool VR::LeftHandInSlotZone(int zone, float growM) const
+// The box a slot uses for that hand (bmvr::GestureZoneId): the off hand's
+// ("left hand" slots) or the gun hand's ("right hand"). False = the forehead
+// (head-framed, ForeheadZoneHit) or no such box.
+bool VR::SlotGestureZone(int zone, bool offHand, GestureZone& out) const
 {
+    if (offHand)
+    {
+        const bool ammo = zone >= 0 && zone < bmvr::kGestureZoneCount
+            && static_cast<int>(std::lround(bmvr::g_GestureLeft[zone])) == bmvr::kGestureAmmo;
+        switch (zone)
+        {
+        case bmvr::kGestureShoulderLeft: out = GestureZone::ShoulderLeft; return true;
+        case bmvr::kGestureShoulderRight: out = GestureZone::ShoulderRight; return true;
+        // A slot set to Ammo gets the wide ammo box; other actions keep theirs.
+        case bmvr::kGestureHipLeft: out = ammo ? GestureZone::AmmoWideLeft : GestureZone::HipAmmo; return true;
+        case bmvr::kGestureHipRight: out = ammo ? GestureZone::AmmoWideRight : GestureZone::HipCrossRight; return true;
+        default: return false;
+        }
+    }
     switch (zone)
     {
-    case bmvr::kGestureShoulderLeft:  return HandInGestureZone(m_LeftControllerPosAbs, GestureZone::ShoulderLeft, growM);
-    case bmvr::kGestureShoulderRight: return HandInGestureZone(m_LeftControllerPosAbs, GestureZone::ShoulderRight, growM);
-    // A slot set to Ammo gets the wide ammo box; other actions keep theirs.
-    case bmvr::kGestureHipLeft:
-        return HandInGestureZone(m_LeftControllerPosAbs, static_cast<int>(std::lround(bmvr::g_GestureLeft[zone])) == bmvr::kGestureAmmo
-            ? GestureZone::AmmoWideLeft : GestureZone::HipAmmo, growM);
-    case bmvr::kGestureHipRight:
-        return HandInGestureZone(m_LeftControllerPosAbs, static_cast<int>(std::lround(bmvr::g_GestureLeft[zone])) == bmvr::kGestureAmmo
-            ? GestureZone::AmmoWideRight : GestureZone::HipCrossRight, growM);
-    case bmvr::kGestureHead:
+    case bmvr::kGestureShoulderLeft: out = GestureZone::ShoulderLeft; return true;
+    case bmvr::kGestureShoulderRight: out = GestureZone::ShoulderRight; return true;
+    case bmvr::kGestureHipLeft: out = GestureZone::HipCrossLeft; return true;
+    case bmvr::kGestureHipRight: out = GestureZone::HipRight; return true;
+    default: return false;
+    }
+}
+
+// Forehead: just ahead of the eyes (the headset front is ~8 cm ahead of
+// them), from just below eye level up, within 25 cm of the middle. Reaches
+// 40 cm ahead and 15 cm down so the hand need not hit the headset (user
+// 2026-11-22). Starts where the shoulder zones end (along 0.04), so they
+// never overlap. Head frame (the headset's flattened forward), not the body
+// frame; plus its own offset (GESTURES tab drag).
+bool VR::ForeheadFrame(Vector& origin, Vector& fwd, Vector& right) const
+{
+    if (!m_HmdPoseValid)
+        return false;
+    fwd = m_HmdForward;
+    fwd.z = 0.f;
+    if (VectorNormalize(fwd) <= 0.01f)
+        return false;
+    right = CrossProduct(fwd, Vector(0.f, 0.f, 1.f));   // Source: x fwd, y left, z up
+    origin = m_HmdPosAbs;
+    return true;
+}
+
+VR::GestureBox VR::ForeheadBoxMeters() const
+{
+    const float* o = bmvr::g_GestureZoneCm[bmvr::kGestureHead];
+    GestureBox b{ 1.f, 0.04f, 0.40f, -0.15f, 0.25f, -0.25f, 0.25f };
+    b.back += o[0] * 0.01f;
+    b.front += o[0] * 0.01f;
+    b.latLo += o[1] * 0.01f;
+    b.latHi += o[1] * 0.01f;
+    b.lo += o[2] * 0.01f;
+    b.hi += o[2] * 0.01f;
+    return b;
+}
+
+bool VR::PointInSlotZone(const Vector& pos, int zone, bool offHand, float growM) const
+{
+    if (zone == bmvr::kGestureHead)
     {
-        // Forehead: just ahead of the eyes (the headset front is ~8 cm ahead
-        // of them), from just below eye level up, within 25 cm of the middle.
-        // Reaches 40 cm ahead and 15 cm down so the hand need not hit the
-        // headset (user 2026-11-22). Starts where the shoulder zones end
-        // (along 0.04), so they never overlap. Head frame (the headset's
-        // flattened forward), not the body frame.
-        if (!m_HmdPoseValid)
+        Vector origin, fwd, right;
+        if (!offHand || !ForeheadFrame(origin, fwd, right))
             return false;
-        Vector fwd = m_HmdForward;
-        fwd.z = 0.f;
-        if (VectorNormalize(fwd) <= 0.01f)
-            return false;
-        const Vector right = CrossProduct(fwd, Vector(0.f, 0.f, 1.f));   // Source: x fwd, y left, z up
         const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
-        const Vector d = m_LeftControllerPosAbs - m_HmdPosAbs;
+        const Vector d = pos - origin;
         const float along = d.Dot(fwd) / scale;
         const float lateral = d.Dot(right) / scale;
         const float height = d.z / scale;
-        return along > 0.04f - growM && along < 0.40f + growM && std::fabs(lateral) < 0.25f + growM
-            && height > -0.15f - growM && height < 0.25f + growM;
+        const GestureBox b = ForeheadBoxMeters();
+        return along > b.back - growM && along < b.front + growM && lateral > b.latLo - growM && lateral < b.latHi + growM
+            && height > b.lo - growM && height < b.hi + growM;
     }
+    GestureZone gz;
+    if (!SlotGestureZone(zone, offHand, gz))
+        return false;
+    return HandInGestureZone(pos, gz, growM);
+}
+
+bool VR::SlotZoneDistance(const Vector& pos, int zone, bool offHand, float& dist) const
+{
+    GestureBox b{};
+    float along = 0.f, lateral = 0.f, height = 0.f;
+    if (zone == bmvr::kGestureHead)
+    {
+        Vector origin, fwd, right;
+        if (!offHand || !ForeheadFrame(origin, fwd, right))
+            return false;
+        const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
+        const Vector d = pos - origin;
+        along = d.Dot(fwd) / scale;
+        lateral = d.Dot(right) / scale;
+        height = d.z / scale;
+        b = ForeheadBoxMeters();
     }
-    return false;
+    else
+    {
+        GestureZone gz;
+        if (!m_BodyFrameValid || !SlotGestureZone(zone, offHand, gz))
+            return false;
+        ZoneCoords(pos, along, lateral, height);
+        b = GestureBoxMeters(gz);
+        lateral *= b.side;
+    }
+    auto out = [](float v, float lo, float hi) { return v < lo ? lo - v : v > hi ? v - hi : 0.f; };
+    const float x = out(along, b.back, b.front), y = out(lateral, b.latLo, b.latHi), z = out(height, b.lo, b.hi);
+    if (x > 0.f || y > 0.f || z > 0.f)
+    {
+        dist = std::sqrt(x * x + y * y + z * z);
+        return true;
+    }
+    // Inside: the depth to the nearest wall (the shoulder boxes' far back
+    // does not count: it reaches 10 m behind).
+    float depthIn = (std::min)(along - (std::max)(b.back, -0.35f), b.front - along);
+    depthIn = (std::min)(depthIn, (std::min)(lateral - b.latLo, b.latHi - lateral));
+    depthIn = (std::min)(depthIn, (std::min)(height - b.lo, b.hi - height));
+    dist = -(std::max)(0.f, depthIn);
+    return true;
+}
+
+bool VR::SlotAssigned(int zone, bool offHand)
+{
+    if (zone < 0 || zone >= bmvr::kGestureZoneCount)
+        return false;
+    if (!offHand)
+        return zone < bmvr::kGestureWeaponZoneCount && std::lround(bmvr::g_GestureRight[zone]) >= 0;
+    const int a = static_cast<int>(std::lround(bmvr::g_GestureLeft[zone]));
+    return a >= 0 && (a != bmvr::kGestureAmmo || bmvr::PhysicalWeapon(bmvr::g_VrMagReload));
+}
+
+bool VR::LeftHandInSlotZone(int zone, float growM) const
+{
+    // "Left hand" = the off hand (left-handed mode: the right one, zones mirrored).
+    return PointInSlotZone(OffHandPosAbs(), zone, true, growM);
 }
 
 bool VR::RightHandInSlotZone(int zone, float growM) const
 {
-    switch (zone)
+    // "Right hand" = the gun hand.
+    return zone != bmvr::kGestureHead && PointInSlotZone(GunHandPhysPosAbs(), zone, false, growM);
+}
+
+// GESTURES tab (VR panel open on it): a grip squeezed with a hand inside a
+// grab zone takes the zone; it follows the hand until the grip is let go
+// (user 2026-11-30). Forward / outward / up go to bmvr::g_GestureZoneCm
+// (hips: up = their hip height row), saved with the panel.
+void VR::UpdateGestureZoneDrag(bool tabShown)
+{
+    const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
+    if (!tabShown || !m_BodyFrameValid)
     {
-    case bmvr::kGestureShoulderLeft:  return HandInGestureZone(m_PhysicalRightPosAbs, GestureZone::ShoulderLeft, growM);
-    case bmvr::kGestureShoulderRight: return HandInGestureZone(m_PhysicalRightPosAbs, GestureZone::ShoulderRight, growM);
-    case bmvr::kGestureHipLeft:       return HandInGestureZone(m_PhysicalRightPosAbs, GestureZone::HipCrossLeft, growM);
-    case bmvr::kGestureHipRight:      return HandInGestureZone(m_PhysicalRightPosAbs, GestureZone::HipRight, growM);
+        if (m_ZoneDrag.hand >= 0)
+            m_SettingsDirty = true;
+        m_ZoneDrag = ZoneDrag{};
+        return;
     }
-    return false;
+    for (int h = 0; h < 2; ++h)
+    {
+        const bool valid = h == 0 ? m_LeftControllerTrackingValid : m_PhysicalRightTrackingValid;
+        const Vector& pos = h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
+        const float grip = PhysicalGripValue(h);
+        const bool down = grip >= (m_ZoneDrag.gripDown[h] ? 0.40f : 0.60f);
+        const bool edge = down && !m_ZoneDrag.gripDown[h];
+        m_ZoneDrag.gripDown[h] = down;
+        const vr::ETrackedControllerRole role = h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
+        if (m_ZoneDrag.hand == h)
+        {
+            if (!down || !valid)
+            {
+                Game::logMsg("Gesture zone %d let go: %.0f / %.0f / %.0f cm (hip up %.0f / %.0f)", m_ZoneDrag.zone,
+                    bmvr::g_GestureZoneCm[m_ZoneDrag.zone][0], bmvr::g_GestureZoneCm[m_ZoneDrag.zone][1],
+                    bmvr::g_GestureZoneCm[m_ZoneDrag.zone][2], bmvr::g_GestureHipUpCm[0], bmvr::g_GestureHipUpCm[1]);
+                m_ZoneDrag.hand = -1;
+                m_SettingsChanged = true;
+                m_SettingsDirty = true;
+                PulseHandHaptic(role, 900, 0.3f);
+                continue;
+            }
+            const int z = m_ZoneDrag.zone;
+            const Vector d = (pos - m_ZoneDrag.startPos) * (100.f / scale);   // cm
+            float fwdCm, outCm;
+            if (z == bmvr::kGestureHead)
+            {
+                fwdCm = d.Dot(m_ZoneDrag.fwd);
+                outCm = d.Dot(m_ZoneDrag.right);
+            }
+            else
+            {
+                // Outward = toward the zone's side (mirrored in the left-handed mode, ZoneCoords).
+                const float side = (z == bmvr::kGestureShoulderRight || z == bmvr::kGestureHipRight) ? 1.f : -1.f;
+                fwdCm = d.Dot(m_ZoneFwd);
+                outCm = d.Dot(m_ZoneRight) * side * (bmvr::g_LeftHanded ? -1.f : 1.f);
+            }
+            // Whole centimetres (config.txt stays readable).
+            auto cm = [](float v, float lo, float hi) { return std::clamp(std::round(v), lo, hi); };
+            float* o = bmvr::g_GestureZoneCm[z];
+            o[0] = cm(m_ZoneDrag.startCm[0] + fwdCm, -40.f, 40.f);
+            o[1] = cm(m_ZoneDrag.startCm[1] + outCm, -40.f, 40.f);
+            if (z == bmvr::kGestureHipLeft || z == bmvr::kGestureHipRight)
+            {
+                // The hip's own height row (by the physical hip); the figure
+                // shows it, so repaint when it changes. The rest is drawn
+                // live (holograms), no panel repaint per frame.
+                const bool leftBox = z == bmvr::kGestureHipLeft;
+                const int hip = leftBox != bmvr::g_LeftHanded ? 0 : 1;
+                const float up = cm(m_ZoneDrag.startCm[2] + d.z, -30.f, 20.f);
+                if (up != bmvr::g_GestureHipUpCm[hip])
+                    m_SettingsDirty = true;
+                bmvr::g_GestureHipUpCm[hip] = up;
+            }
+            else
+                o[2] = cm(m_ZoneDrag.startCm[2] + d.z, -40.f, 40.f);
+            m_SettingsChanged = true;
+            continue;
+        }
+        if (!edge || !valid || m_ZoneDrag.hand >= 0)
+            continue;
+        // The zone under the hand: only this hand's own boxes, of slots it
+        // uses, the one it is deepest in; the forehead only at the forehead
+        // itself (what the holograms show; user 2026-11-30).
+        const bool isOff = (h == 0) != bmvr::g_LeftHanded;
+        int pick = -1;
+        float pickD = 0.03f;
+        for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
+        {
+            float d = 0.f;
+            if (!SlotAssigned(z, isOff) || !SlotZoneDistance(pos, z, isOff, d) || d > pickD)
+                continue;
+            if (z == bmvr::kGestureHead)
+            {
+                Vector fo, ff, fr;
+                if (!ForeheadFrame(fo, ff, fr))
+                    continue;
+                const Vector foreheadPt = fo + ff * (0.08f * scale) + Vector(0.f, 0.f, 0.04f * scale);
+                if ((pos - foreheadPt).Length() / scale >= 0.16f)
+                    continue;
+            }
+            pick = z;
+            pickD = d;
+        }
+        if (pick >= 0)
+        {
+            const int z = pick;
+            m_ZoneDrag.hand = h;
+            m_ZoneDrag.zone = z;
+            m_ZoneDrag.offHand = isOff;
+            m_ZoneDrag.startPos = pos;
+            Vector origin;
+            if (!ForeheadFrame(origin, m_ZoneDrag.fwd, m_ZoneDrag.right))
+            {
+                m_ZoneDrag.fwd = m_ZoneFwd;
+                m_ZoneDrag.right = m_ZoneRight;
+            }
+            for (int k = 0; k < 3; ++k)
+                m_ZoneDrag.startCm[k] = bmvr::g_GestureZoneCm[z][k];
+            if (z == bmvr::kGestureHipLeft || z == bmvr::kGestureHipRight)
+            {
+                const bool leftBox = z == bmvr::kGestureHipLeft;
+                m_ZoneDrag.startCm[2] = bmvr::g_GestureHipUpCm[leftBox != bmvr::g_LeftHanded ? 0 : 1];
+            }
+            m_SettingsChanged = true;
+            PulseHandHaptic(role, 2000, 0.6f);
+            Game::logMsg("Gesture zone %d taken with the %s grip", z, h == 0 ? "left" : "right");
+        }
+    }
+}
+
+const char* VR::AmmoZoneName() const
+{
+    static const char* kZone[bmvr::kGestureZoneCount] = { "LEFT SHOULDER", "RIGHT SHOULDER", "LEFT HIP", "RIGHT HIP", "FOREHEAD" };
+    // Left-handed mode: the zones are mirrored (ZoneCoords).
+    static const char* kZoneMirrored[bmvr::kGestureZoneCount] = { "RIGHT SHOULDER", "LEFT SHOULDER", "RIGHT HIP", "LEFT HIP", "FOREHEAD" };
+    for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
+        if (static_cast<int>(std::lround(bmvr::g_GestureLeft[z])) == bmvr::kGestureAmmo)
+            return bmvr::g_LeftHanded ? kZoneMirrored[z] : kZone[z];
+    return nullptr;
+}
+
+bool VR::ShowAmmoZoneHint(UsageHint id, const char* what)
+{
+    // Where the manual-reload ammo is taken from (user 2026-11-30): the
+    // first time or two a gun needs it in a game start.
+    const char* zone = AmmoZoneName();
+    if (!zone)
+        return false;
+    char text[32];
+    std::snprintf(text, sizeof(text), "%s AT %s", what, zone);
+    return ShowUsageHint(id, text);
 }
 
 bool VR::LeftHandInAmmoZone() const
@@ -17466,7 +17958,9 @@ bool VR::UpdateShoulderGestures(bool paused)
     // Not while both hands hold the gun: that grip squeeze is the gun's.
     // Every slot arms after resting there ~0.25 s (a light buzz), so a fast
     // swing past does nothing. Quick load also needs a ~1 s grip hold.
-    const float leftGrip = gripValue(m_ActionInventoryGripLeft);
+    // "Left" slots = the off hand, "right" slots = the gun hand (left-handed mode).
+    const float leftGrip = PhysicalGripValue(GunHandIsLeft() ? 1 : 0);
+    (void)gripValue;
     bool leftAny = false;
     for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
     {
@@ -17477,7 +17971,7 @@ bool VR::UpdateShoulderGestures(bool paused)
         const bool ladderBlocked = z == bmvr::kGestureHead
             && (m_LadderActive.load(std::memory_order_relaxed) || m_LadderView.active
                 || m_LadderPin[0].valid || m_LadderPin[1].valid);
-        const bool in = leftOn(z) && m_LeftControllerTrackingValid && !m_TwoHandActive && !ladderBlocked && LeftHandInSlotZone(z);
+        const bool in = leftOn(z) && OffHandTrackingValid() && !m_TwoHandActive && !ladderBlocked && LeftHandInSlotZone(z);
         leftAny = leftAny || in;
         // Ammo: no gesture, the manual-reload grab takes ammo there
         // (LeftHandInAmmoZone); the zone keeps the grip out of its mapped
@@ -17487,12 +17981,12 @@ bool VR::UpdateShoulderGestures(bool paused)
         {
             // Only while a grip there would take ammo (user 2026-11-24:
             // it buzzed with nothing to grab).
-            step(s_left[z], in && m_AmmoGrabReady, leftGrip, vr::TrackedControllerRole_LeftHand, 250, 0);
+            step(s_left[z], in && m_AmmoGrabReady, leftGrip, OffHandRole(), 250, 0);
             continue;
         }
-        if (!step(s_left[z], in, leftGrip, vr::TrackedControllerRole_LeftHand, 250, a == bmvr::kGestureQuickLoad ? 1000 : 0))
+        if (!step(s_left[z], in, leftGrip, OffHandRole(), 250, a == bmvr::kGestureQuickLoad ? 1000 : 0))
             continue;
-        PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 3000, 0.8f);
+        PulseHandHaptic(OffHandRole(), 3000, 0.8f);
         switch (a)
         {
         case bmvr::kGestureQuickSave:
@@ -17627,7 +18121,7 @@ bool VR::UpdateShoulderGestures(bool paused)
             m_PendingWeaponSelect.store(inv[i].entityIndex, std::memory_order_release);
             PulseHandHaptic(vr::TrackedControllerRole_RightHand, 3000, 0.8f);
             float along, lateral, height;
-            ZoneCoords(m_PhysicalRightPosAbs, along, lateral, height);
+            ZoneCoords(GunHandPhysPosAbs(), along, lateral, height);
             Game::logMsg("Grab gesture: %s entity=%d (hand %.2f m ahead, %.2f m up, %.2f m right of the %s; head %+.0f deg off the body)",
                 label, inv[i].entityIndex, along, height, lateral, bmvr::g_GestureBodyFrame ? "body" : "head",
                 std::remainder(m_BodyHeadYawDeg - m_BodyYawDeg, 360.f));
@@ -17637,14 +18131,14 @@ bool VR::UpdateShoulderGestures(bool paused)
     };
     // Not while both hands hold the gun. Weapon zones arm at once (a buzz on
     // entry): the grip squeeze is needed anyway, and a wait lost hurried grabs.
-    const bool rightOk = m_PhysicalRightTrackingValid && !m_TwoHandActive;
-    const float rightGrip = gripValue(m_ActionFlashlight);
+    const bool rightOk = GunHandPhysTrackingValid() && !m_TwoHandActive;
+    const float rightGrip = PhysicalGripValue(GunHandIsLeft() ? 0 : 1);
     bool anyRightIn = false;
     for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
     {
         const bool in = rightOk && rightSetting(z) >= 0 && RightHandInSlotZone(z) && zoneLive(z);
         anyRightIn = anyRightIn || in;
-        if (!step(s_right[z], in, rightGrip, vr::TrackedControllerRole_RightHand, 0, 0))
+        if (!step(s_right[z], in, rightGrip, GunHandRole(), 0, 0))
             continue;
         const int w = bmvr::GestureWeaponAt(z);
         if (storesHere(z))
@@ -17662,20 +18156,8 @@ bool VR::UpdateShoulderGestures(bool paused)
 
 float VR::LeftSupportGripValue() const
 {
-    if (bmvr::g_LeftHanded)
-    {
-        float curls[5]{};
-        if (GetFingerCurls(m_ActionSkeletonRight, curls))
-            return (std::max)(curls[2], (std::max)(curls[3], curls[4]));
-        return 0.f;
-    }
-    vr::InputAnalogActionData_t analog{};
-    if (GetAnalogActionData(m_ActionInventoryGripLeft, analog))
-        return std::clamp(analog.x, 0.f, 1.f);
-    float curls[5]{};
-    if (GetFingerCurls(m_ActionSkeletonLeft, curls))
-        return (std::max)(curls[2], (std::max)(curls[3], curls[4]));
-    return 0.f;
+    // The off hand's grip (the right hand in the left-handed mode).
+    return PhysicalGripValue(GunHandIsLeft() ? 1 : 0);
 }
 
 namespace vm_numpad { float SupportForwardCm(const std::string& key); }
@@ -17709,6 +18191,12 @@ bool VR::ResolveOffhandGripLocal(float& gx, float& gy, float& gz) const
     gx = m_VmClass.offhandMetersX * scale * vis + trim;
     gy = m_VmClass.offhandMetersY * scale * vis;
     gz = m_VmClass.offhandMetersZ * scale * vis;
+    // Left-handed mode: the gun is drawn mirrored, so a fixed support spot
+    // (MP5 handguard, pistol grip) is on the other side (user 2026-11-30:
+    // the MP5 could not be taken). Bone-sampled spots (shotgun, crossbow,
+    // RPG) come mirrored already (hooks.cpp SampleViewmodelOffhandGrip).
+    if (bmvr::g_LeftHanded)
+        gy = -gy;
     if (m_VmClass.offhandPistol)
         return std::fabs(gy) > 0.3f || gx > 0.3f;
     return gx > 0.5f;
@@ -18123,8 +18611,6 @@ bool VR::WantsRightGloveVisible() const
     // Weapons (including crowbar): no gun-hand glove. Empty hands match the left.
     if (m_EmptyHands || !m_HasHeldWeapon)
         return true;
-    if (bmvr::g_LeftHanded && m_TwoHandActive)
-        return true;
     // Satchel before its first charge: no detonator viewmodel yet, so the
     // right hand would be missing (user 2026-11-18).
     if (SatchelHandsActive())
@@ -18135,14 +18621,17 @@ bool VR::WantsRightGloveVisible() const
     return false;
 }
 
+// The gloves draw by role (left-handed mode: each physical hand with the
+// other hand's glove, mirrored; vr_hands.cpp), so "right glove" = the gun
+// hand's, "off-hand glove" = the support hand's in both modes.
 bool VR::WantsRightGloveWeaponGripCurl() const
 {
-    return bmvr::g_LeftHanded && m_TwoHandActive;
+    return false;
 }
 
 bool VR::WantsOffhandGloveWeaponGripCurl() const
 {
-    return m_TwoHandActive && !bmvr::g_LeftHanded;
+    return m_TwoHandActive;
 }
 
 Vector VR::GunGripHandOffset(bool rightHand, const QAngle& gunAngles) const
@@ -23854,8 +24343,8 @@ void VR::PumpHapticQueue()
 
 void VR::ReloadHaptic(ReloadFeel feel)
 {
-    const auto L = vr::TrackedControllerRole_LeftHand;
-    const auto R = vr::TrackedControllerRole_RightHand;
+    const auto L = OffHandRole();
+    const auto R = GunHandRole();
     auto later = [&](DWORD ms, vr::ETrackedControllerRole hand, unsigned short us, float amp) {
         for (auto& q : g_HapticQueue)
         {
@@ -23908,7 +24397,7 @@ bool VR::SatchelHandsActive() const
     // Not with empty hands: the viewmodel class stays "satchel" after
     // holstering it, which kept L2 as throw (haptic) and the left grip as
     // Use ("cannot use" sound) on bare hands (user, 2026-11-21).
-    return bmvr::g_VrSatchelHands && !bmvr::g_LeftHanded && ViewmodelIsSatchel()
+    return bmvr::g_VrSatchelHands && ViewmodelIsSatchel()
         && !m_EmptyHands && m_HasHeldWeapon;
 }
 
@@ -23924,7 +24413,7 @@ void VR::UpdateSnarkThrow(uint32_t& buttons)
     m_ThrowFromLeft.store(SatchelHandsActive(), std::memory_order_relaxed);
     // Satchel too (VrSatchelHands): thrown from the left hand on the release.
     // Snarks from the hand only with "Physical weapons" on.
-    const bool snark = bmvr::g_VrHandThrow && !bmvr::g_LeftHanded && m_GameplayEligible
+    const bool snark = bmvr::g_VrHandThrow && m_GameplayEligible
         && ((bmvr::g_PhysicalWeapons && ViewmodelIsSnark()) || SatchelHandsActive());
     if (!snark)
     {
@@ -23948,7 +24437,15 @@ void VR::UpdateSnarkThrow(uint32_t& buttons)
         Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
         if (m_ControllerPoseValid && body.LengthSqr() > 1.f)
         {
-            const Vector hand = SatchelHandsActive() ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
+            // Satchel bag: the off hand (the right one in the left-handed mode).
+            Vector hand;
+            if (SatchelHandsActive())
+            {
+                std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+                hand = ControllerTrackingToWorld(body, OffHandPosAbs());
+            }
+            else
+                hand = GetRightControllerAbsPos(body);
             const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
             std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
             m_ThrowReleaseT = t;
@@ -23969,7 +24466,7 @@ void VR::UpdateGrenadePin(uint32_t& buttons)
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         isGrenade = m_VmClass.numpadKey == "grenade";
     }
-    const bool on = bmvr::g_VrGrenadePin && bmvr::PhysicalWeapon(bmvr::g_VrMagReload) && !bmvr::g_LeftHanded
+    const bool on = bmvr::g_VrGrenadePin && bmvr::PhysicalWeapon(bmvr::g_VrMagReload)
         && isGrenade && m_HasHeldWeapon && !m_EmptyHands && m_GameplayEligible;
     static int s_state = kPinIn;
     static bool s_gripWas = false, s_trigSeen = false;
@@ -23985,12 +24482,27 @@ void VR::UpdateGrenadePin(uint32_t& buttons)
         s_trigSeen = false;
     }
     g_PinWeapon.store(on);
+    // Without the pin step (setting off, or physical weapons off) the throw
+    // hint comes with the grenade itself.
+    {
+        static bool s_grenadeWas = false;
+        const bool grenadeOut = isGrenade && m_HasHeldWeapon && !m_EmptyHands && m_GameplayEligible;
+        if (grenadeOut && !s_grenadeWas && !on && bmvr::g_VrHandThrow)
+            ShowUsageHint(UsageHint::GrenadeThrow, "HOLD TRIGGER, LET GO TO THROW");
+        s_grenadeWas = grenadeOut;
+    }
     if (!on)
     {
         g_PinState.store(kPinIn);
+        ReloadGhost::g_PinArmed.store(false);
         return;
     }
     const bool trigger = (buttons & IN_ATTACK) != 0;
+    // Reload guide: a throw tried with the pin still in shows the pin.
+    if (trigger && (s_state == kPinIn || s_state == kPinHeld))
+        ReloadGhost::g_PinArmed.store(true);
+    else if (s_state == kPinPulledInHand || s_state == kPinDropped)
+        ReloadGhost::g_PinArmed.store(false);
     const DWORD now = GetTickCount();
     switch (s_state)
     {
@@ -24007,7 +24519,7 @@ void VR::UpdateGrenadePin(uint32_t& buttons)
                 if (!s_buzzed && !gripDown)
                 {
                     s_buzzed = true;
-                    PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 400, 0.25f);
+                    PulseHandHaptic(OffHandRole(), 400, 0.25f);
                 }
             }
             else if (s_buzzed)
@@ -24031,6 +24543,7 @@ void VR::UpdateGrenadePin(uint32_t& buttons)
         else if (g_PinPull.load() >= 2.5f)
         {
             s_state = kPinPulledInHand;
+            ShowUsageHint(UsageHint::GrenadeThrow, "HOLD TRIGGER, LET GO TO THROW");
             s_trigSeen = false;
             if (m_Game)
                 m_Game->PlayUiSound("weapons/grenade/special1.wav");
@@ -24112,7 +24625,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
 
 bool MagReload::RocketInFist()
 {
-    return bmvr::g_VrClipHandRpg && bmvr::g_PhysicalWeapons && !bmvr::g_LeftHanded
+    return bmvr::g_VrClipHandRpg && bmvr::g_PhysicalWeapons
         && g_Weapon.load(std::memory_order_relaxed) == kWeaponRpg
         && g_State.load(std::memory_order_relaxed) == kInHand;
 }
@@ -24136,7 +24649,7 @@ int MagReload::InHandClipPose(int weapon)
 
 int MagReload::WantedClipHandPose()
 {
-    if (!bmvr::g_VrClipHandPose || !bmvr::g_VrStockHandPose || !bmvr::g_PhysicalWeapons || bmvr::g_LeftHanded)
+    if (!bmvr::g_VrClipHandPose || !bmvr::g_VrStockHandPose || !bmvr::g_PhysicalWeapons)
         return ClipHandPose::kNone;
     // Grenade pin by hand: Black Mesa's pinpullthrow fingers on the ring.
     if (g_PinWeapon.load(std::memory_order_relaxed))
@@ -24165,19 +24678,21 @@ int MagReload::WantedClipHandPose()
 bool VR::OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    // The off hand (physical): the right one in the left-handed mode.
     bool ok;
     Vector tracking;
+    const bool right = bmvr::g_LeftHanded;
     if (m_StereoFramePoseActive)
     {
-        ok = m_StereoFrameLeftCtrlValid;
-        tracking = m_StereoFrameLeftCtrlPos;
-        ang = m_StereoFrameLeftCtrlAng;
+        ok = right ? m_StereoFrameRightCtrlValid : m_StereoFrameLeftCtrlValid;
+        tracking = right ? m_StereoFrameRightCtrlPos : m_StereoFrameLeftCtrlPos;
+        ang = right ? m_StereoFrameRightCtrlAng : m_StereoFrameLeftCtrlAng;
     }
     else
     {
-        ok = m_LeftControllerTrackingValid;
-        tracking = m_LeftControllerPosAbs;
-        ang = m_LeftControllerAngAbs;
+        ok = right ? m_PhysicalRightTrackingValid : m_LeftControllerTrackingValid;
+        tracking = right ? m_PhysicalRightPosAbs : m_LeftControllerPosAbs;
+        ang = right ? m_PhysicalRightAngAbs : m_LeftControllerAngAbs;
     }
     if (!ok)
         return false;
@@ -24188,7 +24703,7 @@ bool VR::OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const
 
 int VR::MagReloadWeaponNow(bool holstered) const
 {
-    if (!bmvr::PhysicalWeapon(bmvr::g_VrMagReload) || bmvr::g_LeftHanded || !m_GameplayEligible)
+    if (!bmvr::PhysicalWeapon(bmvr::g_VrMagReload) || !m_GameplayEligible)
         return MagReload::kWeaponNone;
     // holstered: the gun empty hands put away (still the game's active
     // weapon). m_LastViewmodelModel can be stale (never cleared), harmless
@@ -24264,6 +24779,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
     if (s_level != m_CurrentMapName || s_loadEpoch != m_LoadEpoch)
     {
         const bool sameMap = s_level == m_CurrentMapName;
+        // A new game (the campaign's first map): the usage hints start over.
+        if (!sameMap && (m_CurrentMapName == "bm_c0a0a" || m_CurrentMapName == "bs_c0m0a"))
+            ResetUsageHints(m_CurrentMapName.c_str());
         if (s_loadEpoch != m_LoadEpoch && sameMap)
             Game::logMsg("Mag reload: load, hands' weapon state reset to the game's");
         for (int k = 0; k < kWeaponCount; ++k)
@@ -24297,6 +24815,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         if (weapon != kWeaponNone && s_w[weapon].mag == kInHand)
             s_w[weapon].mag = kEmpty;
         g_ScrubSeq.store(nullptr);
+        ReloadGhost::g_ArmedWeapon.store(-1);
         Game::logMsg("Mag reload: weapon %s (mag %d, chambered %d)", Def(weapon).name,
             weapon ? s_w[weapon].mag : 0, weapon ? (s_w[weapon].chambered ? 1 : 0) : 1);
     }
@@ -24373,7 +24892,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         if (now - s_buzzMs > 400)
         {
             s_buzzMs = now;
-            PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 800, 0.4f);
+            PulseHandHaptic(OffHandRole(), 800, 0.4f);
             Game::logMsg("Mag reload: no %s at the hip (clip %d, reserve %d)", what, clip, reserve);
         }
     };
@@ -24406,14 +24925,14 @@ void VR::UpdateMagReload(uint32_t& buttons)
 
     // Left hip: mirror of the right-hand pistol holster zone.
     auto atLeftHip = [&]() -> bool {
-        if (!m_HmdPoseValid || !m_LeftControllerTrackingValid)
+        if (!m_HmdPoseValid || !OffHandTrackingValid())
             return false;
         if (!m_BodyFrameValid)
             return false;
         // Every left-hand slot set to Ammo (default: the left hip).
         const bool in = LeftHandInAmmoZone();
         float along, lateral, height;
-        ZoneCoords(m_LeftControllerPosAbs, along, lateral, height);
+        ZoneCoords(OffHandPosAbs(), along, lateral, height);
         lateral = -lateral;
         static int s_missLog;
         if (!in && s_missLog < 20)
@@ -24461,6 +24980,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         {
             w.mag = kEmpty;
             Game::logMsg("Mag reload: rpg tube empty (%s)", fired ? "fired" : "empty at draw");
+            if (rounds != 0)
+                ShowAmmoZoneHint(UsageHint::GrabRocket, "ROCKETS");
         }
         s_lastNeed = need;
         s_lastRounds = rounds;
@@ -24473,7 +24994,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             g_RpgInsert.store(-1.f);
             g_NearWell.store(false);
             s_wasEngaged = false;
-            PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 2500, 0.7f);
+            PulseHandHaptic(OffHandRole(), 2500, 0.7f);
             Game::logMsg("Mag reload: rpg rocket taken from the hip (%d rockets)", rounds);
         }
         else if (w.mag == kInHand)
@@ -24483,7 +25004,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             if (engaged && !s_wasEngaged)
             {
                 sound("weapons/ar2/ar2_reload_rotate.wav");
-                PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 1500, 0.5f);
+                PulseHandHaptic(OffHandRole(), 1500, 0.5f);
                 Game::logMsg("Mag reload: rpg rocket at the muzzle");
             }
             else if (engaged)
@@ -24492,7 +25013,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 if (now - s_slideMs > 120)
                 {
                     s_slideMs = now;
-                    PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 300 + static_cast<int>(in * 900.f), 0.2f);
+                    PulseHandHaptic(OffHandRole(), 300 + static_cast<int>(in * 900.f), 0.2f);
                 }
             }
             s_wasEngaged = engaged;
@@ -24595,7 +25116,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < def.maxClip && atLeftHip())
         {
             w.mag = kInHand;
-            PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 2500, 0.7f);
+            PulseHandHaptic(OffHandRole(), 2500, 0.7f);
             Game::logMsg("Mag reload: shotgun shell taken from the hip (%d in the tube)", w.shells);
         }
         if (w.mag == kInHand)
@@ -24603,7 +25124,20 @@ void VR::UpdateMagReload(uint32_t& buttons)
             if (g_NearWell.load())
             {
                 w.mag = kLoaded;
-                ++w.shells;
+                // ShotgunTwoShells: two shells go in with one push (as many
+                // as the tube and the ammo allow, at least one).
+                int add = 1;
+                if (bmvr::g_ShotgunTwoShells)
+                {
+                    add = (std::min)(2, def.maxClip - w.shells);
+                    if (gameRounds >= 0)
+                        add = (std::min)(add, gameRounds - w.shells);
+                    add = (std::max)(add, 1);
+                }
+                w.shells += add;
+                // Reload guide: no pump guide until the next blocked pull
+                // or a full tube.
+                ReloadGhost::g_PumpQuiet.store(true);
                 static const char* kInsert[3] = { "weapons/shotgun/reload1.wav", "weapons/shotgun/reload2.wav", "weapons/shotgun/reload3.wav" };
                 sound(kInsert[now % 3]);
                 ReloadHaptic(ReloadFeel::ShellIn);
@@ -24613,8 +25147,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
                     s_pulseReload = true;
                     s_pulseUntil = now + 200;
                 }
-                Game::logMsg("Mag reload: shotgun shell in (%.1f cm, %.0f deg; %d in the tube, game %d)",
-                    g_SeatDistCm.load(), g_SeatAngleDeg.load(), w.shells, clip);
+                Game::logMsg("Mag reload: shotgun %s in (%.1f cm, %.0f deg; %d in the tube, game %d)",
+                    add > 1 ? "two shells" : "shell", g_SeatDistCm.load(), g_SeatAngleDeg.load(), w.shells, clip);
             }
             else if (released)
             {
@@ -24637,7 +25171,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 // is not available).
                 const char* back = m_Game ? m_Game->PumpHalfSound(false) : nullptr;
                 sound(back ? back : def.boltSound);
-                PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 2000, 0.7f);
+                PulseHandHaptic(OffHandRole(), 2000, 0.7f);
                 // Back stroke: the spent hull flies out of the port, once
                 // per shot (pumping an empty gun ejected a hull each time,
                 // user 2026-11-18).
@@ -24675,11 +25209,18 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_BoltGrab.store(boltGrab);
         const bool canFire = w.shells > 0 && !w.needPump && pull < 0.1f;
         const bool attack2 = (buttons & IN_ATTACK2) != 0;
+        if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
+            ReloadGhost::g_ArmedWeapon.store(-1);
         if (!canFire)
         {
             if (attack && !s_attackWas)
             {
+                ReloadGhost::g_ArmedWeapon.store(weapon);
+                ReloadGhost::g_ArmedReload.store(w.shells <= 0);
+                ReloadGhost::g_PumpQuiet.store(false);
                 sound(def.emptyClick);
+                if (w.shells <= 0 && gameRounds != 0)
+                    ShowAmmoZoneHint(UsageHint::GrabShell, "SHELLS");
                 if (w.shells > 0 && w.needPump)
                     ShowUsageHint(UsageHint::Pump, "PUMP IT");
                 Game::logMsg("Mag reload: shotgun fire blocked (tube %d, game %d, needPump %d, pull %.2f, pump grabbed %d)",
@@ -24762,13 +25303,24 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // loader cannot be taken from the hip before that. Back from a
         // weapon switch with the cylinder open, the old tick stays (empties gone).
         const bool emptiesIn = s_phase == 2 && g_357EjectTick.load() == 0;
+        // Reload guide for the .357 (user 2026-11-30): the speed loader at
+        // the cylinder, only as often as its hints show (each hint that
+        // shows arms it; the loader going in disarms it).
+        auto arm357 = [&](bool shown) {
+            if (shown)
+                ReloadGhost::g_ArmedWeapon.store(weapon);
+        };
         if (s_phase == 1 && scrub(0.02f, 0.5f, 0.7f))
         {
             s_phase = 2;
             if (!bmvr::g_Vr357Tilt)
+            {
                 g_357EjectTick.store(now ? now : 1);
+                if (gameRounds != 0)
+                    arm357(ShowAmmoZoneHint(UsageHint::GrabLoader, "SPEED LOADERS"));
+            }
             else
-                ShowUsageHint(UsageHint::TiltDump, "TILT UP TO DUMP");
+                arm357(ShowUsageHint(UsageHint::TiltDump, "TILT UP TO DUMP"));
         }
         else if (s_phase == 2)
             scrub(0.5f, 0.5f, 1.f);
@@ -24791,8 +25343,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
             if (m_RightControllerTrackingValid && pitch >= bmvr::g_Vr357TiltPitch)
             {
                 g_357EjectTick.store(now ? now : 1);
-                PulseHandHaptic(vr::TrackedControllerRole_RightHand, 1500, 0.5f);
+                PulseHandHaptic(GunHandRole(), 1500, 0.5f);
                 Game::logMsg("Mag reload: 357 tilted %.0f deg, empties out", pitch);
+                if (gameRounds != 0)
+                    arm357(ShowAmmoZoneHint(UsageHint::GrabLoader, "SPEED LOADERS"));
             }
         }
         m_AmmoGrabReady = !emptiesIn && w.mag == kEmpty && s_phase == 2 && gameRounds != 0;
@@ -24807,7 +25361,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         else if (w.mag == kEmpty && s_phase == 2 && gripEdge && atLeftHip())
         {
             w.mag = kInHand;
-            PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 2500, 0.7f);
+            PulseHandHaptic(OffHandRole(), 2500, 0.7f);
             Game::logMsg("Mag reload: 357 speed loader taken from the hip");
         }
         else if (w.mag == kInHand && s_phase == 2)
@@ -24816,6 +25370,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
             {
                 s_phase = 3;
                 s_phaseMs = now;
+                if (ReloadGhost::g_ArmedWeapon.load() == weapon)
+                    ReloadGhost::g_ArmedWeapon.store(-1);
                 sound("weapons/357/357_reload3.wav");
                 ReloadHaptic(ReloadFeel::Seat);
                 Game::logMsg("Mag reload: 357 speed loader in");
@@ -24898,7 +25454,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 s_phaseMs = now;
                 s_fastUpdates = 0;
                 sound("weapons/357/357_reload4.wav");
-                PulseHandHaptic(vr::TrackedControllerRole_RightHand, 2500, 0.8f);
+                PulseHandHaptic(GunHandRole(), 2500, 0.8f);
                 Game::logMsg("Mag reload: 357 cylinder flicked shut (%s, %.0f deg/s)",
                     byButton ? "reload button" : "wrist", flickRate);
             }
@@ -24915,6 +25471,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // While the loader goes in, it is the clip's own loader, not the hand's.
         g_State.store(s_phase >= 3 ? kEmpty : w.mag);
         const bool canFire = w.mag == kLoaded && s_phase == 0;
+        if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
+            ReloadGhost::g_ArmedWeapon.store(-1);
         if (!canFire)
         {
             if (attack && !s_attackWas)
@@ -24965,6 +25523,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
         w.mag = kEmpty;
         g_DropFrom.store(0);
         g_DropTick.store(now ? now : 1);
+        if (reserve != 0)
+            ShowAmmoZoneHint(UsageHint::GrabMag, "MAGAZINES");
+        // Reload guide from the moment the magazine is out (user
+        // 2026-11-30: not only after a click on the empty gun).
+        ReloadGhost::g_ArmedWeapon.store(weapon);
         // The game's own (hidden) reload starts now and runs while the hands
         // swap (the trigger is blocked meanwhile). Started at the seat, a
         // shot right after cancelled it and the old count stayed (user).
@@ -24982,7 +25545,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             const Clip c = weapon == kWeaponGlock ? kGlockMagOut : (weapon == kWeaponCrossbow ? kCrossbowMagOut : kMp5MagOut);
             sound(Sample(c, "weapons/ar2/ar2_reload_rotate.wav"));
         }
-        PulseHandHaptic(vr::TrackedControllerRole_RightHand, 1500, 0.5f);
+        PulseHandHaptic(GunHandRole(), 1500, 0.5f);
         Game::logMsg("Mag reload: %s ejected (clip %d, chambered %d)", def.name, clip, w.chambered ? 1 : 0);
     }
     // Bolt / slide: left grip held at it, pull back; letting go of the grip
@@ -24993,7 +25556,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     {
         boltGrab = true;
         s_boltFull = false;
-        PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 1500, 0.5f);
+        PulseHandHaptic(OffHandRole(), 1500, 0.5f);
         Game::logMsg("Mag reload: %s bolt grabbed", def.name);
     }
     else if (w.mag == kEmpty && gripEdge && atLeftHip() && gameRounds == 0)
@@ -25001,8 +25564,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
     else if (w.mag == kEmpty && gripEdge && atLeftHip())
     {
         w.mag = kInHand;
-        PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 2500, 0.7f);
+        PulseHandHaptic(OffHandRole(), 2500, 0.7f);
         Game::logMsg("Mag reload: %s magazine taken from the hip", def.name);
+        ShowUsageHint(UsageHint::InsertMag, weapon == kWeaponGlock ? "PUSH IT UP INTO THE GRIP"
+            : weapon == kWeaponMp5 ? "PUSH IT INTO THE MAG WELL" : "PUSH IT INTO THE CROSSBOW");
     }
     else if (w.mag == kInHand)
     {
@@ -25022,6 +25587,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
             ReloadHaptic(ReloadFeel::Seat);
             Game::logMsg("Mag reload: %s seated (%.1f cm, %.0f deg; clip %d, game reload %d, chambered %d)",
                 def.name, g_SeatDistCm.load(), g_SeatAngleDeg.load(), clip, s_pulseReload ? 1 : 0, w.chambered ? 1 : 0);
+            // Next step right away (the pistol is the first gun: user
+            // 2026-11-30), not only after a click on the unchambered gun.
+            if (!w.chambered && def.boltBone)
+                ShowUsageHint(weapon == kWeaponGlock ? UsageHint::RackSlide : UsageHint::ChargingHandle,
+                    weapon == kWeaponGlock ? "RACK THE SLIDE" : "PULL THE CHARGING HANDLE");
         }
         else if (released)
         {
@@ -25038,7 +25608,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         static bool s_wasNear = false;
         const bool atBolt = !boltGrab && !w.chambered && w.mag != kInHand && slideReadyNow() && g_NearBolt.load();
         if (atBolt && !s_wasNear)
-            PulseHandHaptic(vr::TrackedControllerRole_LeftHand, 600, 0.3f);
+            PulseHandHaptic(OffHandRole(), 600, 0.3f);
         s_wasNear = atBolt;
     }
     if (boltGrab && def.slideLocksBack)
@@ -25097,10 +25667,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
     g_BoltGrab.store(boltGrab);
 
     const bool canFire = w.mag == kLoaded && w.chambered && !boltGrab;
+    if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
+        ReloadGhost::g_ArmedWeapon.store(-1);
     if (!canFire)
     {
         if (attack && !s_attackWas)
         {
+            ReloadGhost::g_ArmedWeapon.store(weapon);
             sound(def.emptyClick);
             Game::logMsg("Mag reload: %s fire blocked (mag state %d, chambered %d, bolt grabbed %d, game clip %d)",
                 def.name, w.mag, w.chambered ? 1 : 0, boltGrab ? 1 : 0, clip);
@@ -25108,6 +25681,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
             if (w.mag == kLoaded && !w.chambered && clip > 0)
                 ShowUsageHint(weapon == kWeaponGlock ? UsageHint::RackSlide : UsageHint::ChargingHandle,
                     weapon == kWeaponGlock ? "RACK THE SLIDE" : "PULL THE CHARGING HANDLE");
+            // Fired dry: the first step is the eject button.
+            else if (w.mag == kDry)
+            {
+                char hint[64]{};
+                BoundButtonPhrase(bmvr::BindAction::Reload, "RELOAD", "EJECT MAGAZINE", hint, sizeof(hint));
+                ShowUsageHint(UsageHint::EjectMag, hint);
+            }
         }
         buttons &= ~IN_ATTACK;
         if (weapon == kWeaponGlock)
