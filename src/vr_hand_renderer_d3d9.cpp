@@ -354,6 +354,10 @@ float4 main(PS_INPUT i) : COLOR0
     float nearness = saturate(gParams.x);
     float mode = gParams.w; // 0 = fill, 1 = outline, 2 = glow ring
     float pulse = 0.5 + 0.5 * sin(t * 4.4);
+    // Beat: every 2 s a brighter flash, up in ~80 ms, fading over ~0.5 s
+    // (user 2026-12-01), on top of the breathing above.
+    float beatPhase = frac(t * 0.5);
+    float beat = saturate(beatPhase * 25.0) * exp(-beatPhase * 5.0);
     // Tape flicker: a random dip ~14 times a second, deeper on the fill
     // than on the outline (same for both eyes: one t per frame; user
     // 2026-11-30: more apparent).
@@ -365,14 +369,14 @@ float4 main(PS_INPUT i) : COLOR0
     if (mode > 1.5)
     {
         // Soft orange glow round the outline (two fading rings).
-        float ga = (0.85 + 0.3 * pulse) * edgeFlicker * gColor.a;
+        float ga = (0.85 + 0.3 * pulse) * (1.0 + 0.9 * beat) * edgeFlicker * gColor.a;
         return float4(gColor.rgb * ga, 0.0);
     }
     if (mode > 0.5)
     {
         // Outline: solid, hot amber, breathing.
-        float oa = (0.95 + 0.3 * pulse + 0.35 * nearness) * edgeFlicker * gColor.a;
-        float3 oc = lerp(gColor.rgb, hot, 0.55 + 0.3 * nearness);
+        float oa = (0.95 + 0.3 * pulse + 0.35 * nearness) * (1.0 + 0.7 * beat) * edgeFlicker * gColor.a;
+        float3 oc = lerp(gColor.rgb, hot, saturate(0.55 + 0.3 * nearness + 0.3 * beat));
         return float4(oc * oa, 0.0);
     }
     // Fill: a faint body with thin scanlines across the part, rolling along
@@ -383,7 +387,7 @@ float4 main(PS_INPUT i) : COLOR0
     float scan = Lines(along * 3.0 - t * 3.6, 0.2);
     float a = 0.07 + 0.04 * pulse + 0.12 * nearness + scan * 0.24;
     float3 col = lerp(gColor.rgb, hot, nearness * 0.2);
-    a *= flicker * gColor.a * (0.8 + 0.6 * nearness);
+    a *= flicker * gColor.a * (0.8 + 0.6 * nearness) * (1.0 + 1.2 * beat);
     return float4(col * a, 0.0);
 }
 )HLSL";
