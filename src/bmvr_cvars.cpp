@@ -275,6 +275,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_ScreenSpaceModelFix, nullptr },
             { "bmvr_glass_mirror_fix", "VR: reflective glass (any plane, e.g. tram windows) reads each eye's reflection from the matching part of the window (0 = old: only mirror floors did; glass reflections doubled and slid with the head)",
               Kind::Bool, 0.f, 1.f, &g_GlassMirrorFix, nullptr },
+            { "bmvr_glass_refract_from_eye", "VR: reflective glass (tram windows) shows a copy of the eye image as its see-through picture instead of rendering the world once more per eye (0 = stock refraction view)",
+              Kind::Bool, 0.f, 1.f, &g_GlassRefractFromEye, nullptr },
             { "bmvr_world_model_fix", "VR: when the leftover (+1,+1,0) model matrix is seen on uploads (world ~2.5 cm off doors/props), load an identity model once (0 = leave it)",
               Kind::Bool, 0.f, 1.f, &g_WorldModelFix, nullptr },
             { "bmvr_debug_model_reset", "VR debug: load an identity MODEL matrix before each eye pass (repairs world brushes drawn with a leftover (+1,+1,0) model offset)",

@@ -682,6 +682,14 @@ public:
     // DrawTranslucentRenderable: cdecl (IClientRenderable* ent, bool twoPass, bool, bool, void* viewData),
     // called per sorted translucent renderable from A, B and their helper 0x1FF510; viewData = view object + 0x988.
     static constexpr uint32_t kClientDrawTranslucentRenderableRva = 0x1FED00;
+    // CRefractiveGlassView (func_reflective_glass see-through view, SDK 2013 viewrender.cpp): vtable from
+    // the RTTI complete object locator; slot 3 = Draw (SetupCurrentView(.., VIEW_REFRACTION=4) + DrawSetup +
+    // DrawExecute = a full world render into _rt_WaterRefraction per eye). Stable 26768221.
+    static constexpr uint32_t kClientRefractiveGlassViewVtableRva = 0x469930;
+    static constexpr uint32_t kClientRefractiveGlassViewDrawRva = 0x1FA6E0;
+    // IMatRenderContext slot 17 = CopyRenderTargetToTexture(ITexture*) (calls the Ex slot with 0/NULL/NULL;
+    // materialsystem CMatRenderContext 0x687A0, queued context 0x49310).
+    static constexpr int kIMatRenderContext_CopyRenderTargetToTexture = 17 * 4;
     // Deferred lights: render one shadowed light into the shadow atlas (_rt_gbShadowMapRT /
     // StaticRT), thiscall (lightingMgr, light*, bool static, int, bool copyStatic, bool, bool), ret 0x18.
     // Called per queued light from "CViewRender::RenderShadows" (VPROF name; 26234270: 0x181C60),

@@ -1589,8 +1589,127 @@ namespace
     }
 }
 
+// GlassRefractFromEye: func_reflective_glass renders a reflection view and a refraction (see-through)
+// view per eye before the main view, each a full world render (Blue Shift tram: ~5.8k of 8.5k draws per
+// frame outside the eye passes, 2026-11-30). The see-through view is the eye's own view clipped at the
+// glass, so the eye image is a close stand-in: skip CRefractiveGlassView::Draw and copy the eye (opaques
+// drawn) into _rt_WaterRefraction right before the glass draws in the main view's translucent pass.
+// Through the existing CopyRenderTargetToTextureEx hook (MSAA resolve + RT scale, as for the underwater copy).
+namespace
+{
+    using ViewDrawFn = void(__fastcall*)(void* self, void* edx);
+    ViewDrawFn g_OrigRefractiveGlassDraw = nullptr;
+    bool g_GlassRefractPending[3] = {};   // game thread: refraction view skipped for this eye, copy owed
+    int g_GlassRefractSkips = 0, g_GlassRefractCopies = 0;
+
+    bool IsReflectiveGlassRenderable(void* ent)
+    {
+        static std::unordered_map<const void*, bool> s_byVtable;
+        const void* vt = nullptr;
+        BMVR_TRY { vt = *reinterpret_cast<const void* const*>(ent); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        const auto it = s_byVtable.find(vt);
+        if (it != s_byVtable.end())
+            return it->second;
+        char name[96] = {};
+        BMVR_TRY
+        {
+            const auto* col = reinterpret_cast<const uint32_t* const*>(vt)[-1];
+            strncpy_s(name, reinterpret_cast<const char*>(col[3]) + 8, _TRUNCATE);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { name[0] = 0; }
+        const bool glass = std::strstr(name, "ReflectiveGlass") != nullptr;
+        s_byVtable.emplace(vt, glass);
+        if (glass)
+            Game::logMsg("Glass see-through from eye: renderable class %s gets the eye copy", name);
+        return glass;
+    }
+
+    ITexture* WaterRefractionTexture()
+    {
+        static ITexture* s_tex = nullptr;
+        if (s_tex)
+            return s_tex;
+        Game* game = Hooks::m_Game;
+        if (!game || !game->m_MaterialSystem)
+            return nullptr;
+        using FindFn = ITexture*(__thiscall*)(void*, const char*, const char*, bool, int);
+        BMVR_TRY
+        {
+            void** vt = *reinterpret_cast<void***>(game->m_MaterialSystem);
+            s_tex = reinterpret_cast<FindFn>(vt[Offsets::kIMaterialSystem_FindTextureVt])(
+                game->m_MaterialSystem, "_rt_WaterRefraction", "RenderTargets", false, 0);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { s_tex = nullptr; }
+        return s_tex;
+    }
+
+    void __fastcall RefractiveGlassDrawHook(void* self, void* edx)
+    {
+        VR* vr = Hooks::m_VR;
+        const int eye = vr ? vr->m_StereoEye : 0;
+        if (bmvr::g_GlassRefractFromEye && vr && vr->m_IsVREnabled && (eye == 1 || eye == 2)
+            && WaterRefractionTexture())
+        {
+            g_GlassRefractPending[eye] = true;
+            if (++g_GlassRefractSkips == 1 || g_GlassRefractSkips % 5000 == 0)
+                Game::logMsg("Glass see-through from eye: refraction views skipped %d, eye copies %d",
+                    g_GlassRefractSkips, g_GlassRefractCopies);
+            return;
+        }
+        g_OrigRefractiveGlassDraw(self, edx);
+    }
+
+    void CopyEyeForGlass(void* ent)
+    {
+        VR* vr = Hooks::m_VR;
+        const int eye = vr ? vr->m_StereoEye : 0;
+        if ((eye != 1 && eye != 2) || !g_GlassRefractPending[eye] || !g_TranslucentMainView
+            || !IsReflectiveGlassRenderable(ent))
+            return;
+        g_GlassRefractPending[eye] = false;
+        ITexture* tex = WaterRefractionTexture();
+        ScreenModel::ClientCtx cc;
+        if (!cc.ctx || !tex)
+            return;
+        using CopyFn = void(__thiscall*)(void*, ITexture*);
+        reinterpret_cast<CopyFn>(ScreenModel::Vt(cc.ctx)[Offsets::kIMatRenderContext_CopyRenderTargetToTexture / 4])(cc.ctx, tex);
+        ++g_GlassRefractCopies;
+    }
+}
+
+static void InstallRefractiveGlassHook(uintptr_t client)
+{
+    auto** vt = reinterpret_cast<void**>(client + Offsets::kClientRefractiveGlassViewVtableRva);
+    const uintptr_t want = client + Offsets::kClientRefractiveGlassViewDrawRva;
+    char name[64] = {};
+    BMVR_TRY
+    {
+        const auto* col = reinterpret_cast<const uint32_t*>(vt[-1]);
+        strncpy_s(name, reinterpret_cast<const char*>(col[3]) + 8, _TRUNCATE);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { name[0] = 0; }
+    if (reinterpret_cast<uintptr_t>(vt[3]) != want || std::strcmp(name, ".?AVCRefractiveGlassView@@") != 0)
+    {
+        Game::logMsg("Glass see-through from eye: MISMATCH (vtable class '%s', slot 3 %p, want %p); glass renders stock",
+            name, vt[3], reinterpret_cast<void*>(want));
+        Game::noteMissingOffset("Reflective glass see-through view (glass see-through from eye)");
+        return;
+    }
+    DWORD old = 0;
+    if (!VirtualProtect(&vt[3], sizeof(void*), PAGE_READWRITE, &old))
+        return;
+    g_OrigRefractiveGlassDraw = reinterpret_cast<ViewDrawFn>(vt[3]);
+    vt[3] = reinterpret_cast<void*>(&RefractiveGlassDrawHook);
+    VirtualProtect(&vt[3], sizeof(void*), old, &old);
+    Game::logMsg("Glass see-through from eye: CRefractiveGlassView::Draw hooked (%s)",
+        bmvr::g_GlassRefractFromEye ? "on" : "off");
+}
+
 static void __cdecl DrawTranslucentRenderableHook(void* ent, int twoPass, int a3, int a4, void* viewData)
 {
+    if (ent)
+        CopyEyeForGlass(ent);
     if (g_TranslucentHold && ent && IsParticleRenderable(ent))
     {
         g_HeldParticles.push_back({ ent, twoPass, a3, a4, viewData });
@@ -1963,6 +2082,7 @@ static void InstallPixelVisPerEye()
     InstallParticleLevel(client);
     InstallSoundListenerHmd();
     InstallTranslucentPassHooks(client);
+    InstallRefractiveGlassHook(client);
     InstallRenderLightShadowHook(client);
     InstallEngineWorldBatchStats();
     InstallBoneParticleProf(client);

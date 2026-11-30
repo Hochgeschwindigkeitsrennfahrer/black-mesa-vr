@@ -460,6 +460,10 @@ namespace
             // brings back the defaults.
             { "FIXES: RENDERING", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Glow queries per eye", RowKind::Toggle, nullptr, &bmvr::g_PixelVisPerEye, nullptr, 0, 0, 0, nullptr },
+            // User 2026-11-30: Blue Shift tram glass doubled reflections (mirror the window per eye) and
+            // slow (see-through = one more world render per eye; on = copy of the eye image instead).
+            { "Glass reflection per eye", RowKind::Toggle, "GlassMirrorFix", &bmvr::g_GlassMirrorFix, nullptr, 0, 0, 0, nullptr },
+            { "Glass see-through from eye (faster)", RowKind::Toggle, "GlassRefractFromEye", &bmvr::g_GlassRefractFromEye, nullptr, 0, 0, 0, nullptr },
             { "World model leak fix", RowKind::Toggle, "WorldModelFix", &bmvr::g_WorldModelFix, nullptr, 0, 0, 0, nullptr },
             { "Glow through objects fix", RowKind::Toggle, nullptr, &bmvr::g_GlowCountDepthFix, nullptr, 0, 0, 0, nullptr },
             { "Lights culled per eye", RowKind::Toggle, nullptr, &bmvr::g_LightCullEyeView, nullptr, 0, 0, 0, nullptr },

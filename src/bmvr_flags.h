@@ -699,6 +699,10 @@ namespace bmvr
     // Reflective glass views (any plane, e.g. vertical tram windows): mirror the eye's off-centre window
     // left-right, as for mirror floors (2026-11-30, bs_c0m0c double/sliding reflections).
     extern bool g_GlassMirrorFix;
+    // Reflective glass see-through (CRefractiveGlassView = one more world render per eye into
+    // _rt_WaterRefraction): skipped; the eye image is copied into that texture right before the glass
+    // draws (2026-11-30, Blue Shift tram perf). Downside: things between eye and glass show in it.
+    extern bool g_GlassRefractFromEye;
     // Debug (not saved): identity MODEL matrix before each eye pass. Some launches draw world brushes
     // with a leftover model translation of (+1,+1,0) (2026-11-26: lobby walls ~2.5 cm off doors/props;
     // Capture debug frame logs "audit world model"); this repairs it headless. A/B row for bad launches.
