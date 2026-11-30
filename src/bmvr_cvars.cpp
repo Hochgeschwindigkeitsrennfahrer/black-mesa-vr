@@ -357,6 +357,8 @@ namespace bmvr
               Kind::Float, 0.05f, 3.f, nullptr, &g_FoveatedMid },
             { "bmvr_foveated_outer", "VR: foveated 2x2 ring outer radius (4x4 beyond, where supported)",
               Kind::Float, 0.05f, 4.f, nullptr, &g_FoveatedOuter },
+            { "bmvr_foveated_soft", "VR: foveation ring edges blended over this width (same units as the radii, 0 = hard edges)",
+              Kind::Float, 0.f, 0.3f, nullptr, &g_FoveatedSoftEdge },
             { "bmvr_particles_last", "VR: particles drawn after the rest of the translucent pass also without MSAA (splash over water; with MSAA the 1x switch already does it)",
               Kind::Bool, 0.f, 1.f, &g_ParticlesLast, nullptr },
             { "bmvr_title_level", "VR: intro logo / chapter titles level in the room at the head's yaw (0 = head-locked)",

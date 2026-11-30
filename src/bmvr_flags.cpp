@@ -187,6 +187,7 @@ namespace bmvr
     float g_FoveatedMid = 0.65f;
     float g_FoveatedOuter = 0.8f;
     float g_FoveatedRingScale = 1.f;
+    float g_FoveatedSoftEdge = 0.f;
     float g_FoveatedGazeStep = 0.02f;
     bool g_PerfLog = false;
     int g_ReflectionRtH = 0;
@@ -1221,6 +1222,8 @@ namespace bmvr
                 g_FoveatedGazeStep = std::clamp(static_cast<float>(atof(val)), 0.f, 0.2f);
             else if (std::strcmp(n, "FoveatedOuter") == 0)
                 g_FoveatedOuter = std::clamp(static_cast<float>(atof(val)), 0.05f, 4.f);
+            else if (std::strcmp(n, "FoveatedSoftEdge") == 0)
+                g_FoveatedSoftEdge = std::clamp(static_cast<float>(atof(val)), 0.f, 0.3f);
             else if (std::strcmp(n, "LodBias") == 0)
                 g_LodBias = std::clamp(static_cast<float>(atof(val)), -1.f, 2.f);
             else if (std::strcmp(n, "AlphaToCoverage") == 0)

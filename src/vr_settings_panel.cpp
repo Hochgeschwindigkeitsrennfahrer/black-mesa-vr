@@ -335,6 +335,9 @@ namespace
             { "Foveation now", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "foveation" },
             { "Foveated: sharp radius", RowKind::Number, "FoveatedInner", nullptr, &bmvr::g_FoveatedInner, 0.05f, 0.1f, 1.f, "%.2f" },
             { "Foveated: half-rate radius", RowKind::Number, "FoveatedMid", nullptr, &bmvr::g_FoveatedMid, 0.05f, 0.2f, 1.5f, "%.2f" },
+            // Blend band around each ring edge (0 = hard edges): hides the line
+            // where texture detail steps down on concrete / foliage.
+            { "Foveated: soft edge", RowKind::Number, "FoveatedSoftEdge", nullptr, &bmvr::g_FoveatedSoftEdge, 0.02f, 0.f, 0.3f, "%.2f" },
             { "ANTI-ALIASING", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "MSAA on edges", RowKind::Choice, "Msaa", nullptr, &bmvr::g_MsaaF, 2.f, 0.f, 4.f, "Off|2x|4x" },
             // Leaves, grass, fences: their cut-out edges get the MSAA samples
@@ -1502,7 +1505,7 @@ namespace
             return g_DryFireHaptic < 0.5f;
         if (is({ "ThrowScale", "ThrowStroke" }))
             return !g_VrHandThrow;
-        if (is({ "FoveatedInner", "FoveatedMid" }))
+        if (is({ "FoveatedInner", "FoveatedMid", "FoveatedSoftEdge" }))
             return g_Foveated < 0.5f;
         if (is({ "AlphaToCoverage", "MsaaParticles1x" }))
             return g_MsaaF < 0.5f;

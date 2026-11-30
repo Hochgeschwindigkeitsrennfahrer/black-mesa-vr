@@ -12349,9 +12349,14 @@ namespace dxvk {
   //   < r1 1x1, r1..r2 2x1 / 1x2 (coarse along the axis pointing away from
   //   the centre), r2..r3 2x2, > r3 4x4 (clamped by the driver to its
   //   largest supported rate, 2x2 on RDNA4).
+  // soft > 0: each edge becomes a band of that width centred on the radius;
+  // a texel in it goes coarser when its noise value is below its position
+  // across the band (0 inner side .. 1 outer side). One noise value per texel
+  // for all edges keeps the rings nested. The noise is fixed per texel
+  // (interleaved gradient noise), so a moving centre does not re-roll it.
   // Ring layout adapted from HL2VR (OpenVRDirectMode.cpp, VRS map).
   void D3D9DeviceEx::BmvrFoveationBuild(BmvrFovMap& map, int eyeIndex, uint32_t eyeW, uint32_t eyeH,
-      int32_t cx, int32_t cy, const float r[3], uint32_t level) {
+      int32_t cx, int32_t cy, const float r[3], float soft, uint32_t level) {
     const VkExtent2D texel = m_bmvrFovTexel;
     const uint32_t tw = (eyeW + texel.width - 1u) / texel.width;
     const uint32_t th = (eyeH + texel.height - 1u) / texel.height;
@@ -12362,6 +12367,11 @@ namespace dxvk {
     const float halfH = 0.5f * float(eyeH);
     const float r1 = r[0] * halfH, r2 = r[1] * halfH, r3 = r[2] * halfH;
     const float r1s = r1 * r1, r2s = r2 * r2, r3s = r3 * r3;
+    const float band = soft * halfH;
+    // Squared distances where the outermost band ends: inside r1 - band/2 all
+    // texels are 1x1 without the sqrt.
+    const float hb = 0.5f * band;
+    const float sharpS = band > 0.f && r1 > hb ? (r1 - hb) * (r1 - hb) : (band > 0.f ? 0.f : r1s);
     const float centreX = (float(cx) + 0.5f) * float(texel.width);
     const float centreY = (float(cy) + 0.5f) * float(texel.height);
     uint32_t counts[4] = { };
@@ -12376,10 +12386,26 @@ namespace dxvk {
         // Rate texel value: (log2(width) << 2) | log2(height)
         uint8_t v;
         int ring;
-        if (d2 < r1s)      { v = 0u; ring = 0; }
-        else if (d2 < r2s) { v = dx * dx >= dy2 ? 4u : 1u; ring = 1; }
-        else if (d2 < r3s) { v = 5u; ring = 2; }
-        else               { v = 10u; ring = 3; }
+        if (band > 0.f && d2 >= sharpS) {
+          // Interleaved gradient noise (Jimenez 2014): even spread, no clumps
+          float n = 0.06711056f * float(x) + 0.00583715f * float(y);
+          n = 52.9829189f * (n - std::floor(n));
+          n -= std::floor(n);
+          const float d = std::sqrt(d2);
+          ring = 0;
+          const float rr[3] = { r1, r2, r3 };
+          for (int k = 0; k < 3; k++) {
+            const float t = std::clamp((d - (rr[k] - hb)) / band, 0.f, 1.f);
+            if (n < t)
+              ring = k + 1;
+            else
+              break;
+          }
+        } else {
+          ring = d2 < r1s ? 0 : d2 < r2s ? 1 : d2 < r3s ? 2 : 3;
+        }
+        static const uint8_t kRate[4] = { 0u, 0u, 5u, 10u };
+        v = ring == 1 ? (dx * dx >= dy2 ? 4u : 1u) : kRate[ring];
         row[x] = v;
         counts[ring]++;
       }
@@ -12419,13 +12445,14 @@ namespace dxvk {
       map.r[0] = r[0];
       map.r[1] = r[1];
       map.r[2] = r[2];
+      map.soft = soft;
       map.level = level;
       map.uploads++;
 
       // Log the first few moves, then only a count (eye-tracked: many)
       if (map.uploads <= 3u || (map.uploads % 500u) == 0u)
-        bmvr::Log("Foveation map %c re-upload #%u: centre px %.0f,%.0f",
-          eyeIndex == 0 ? 'L' : 'R', map.uploads, centreX, centreY);
+        bmvr::Log("Foveation map %c re-upload #%u: centre px %.0f,%.0f, rings %.2f/%.2f/%.2f soft %.2f",
+          eyeIndex == 0 ? 'L' : 'R', map.uploads, centreX, centreY, r[0], r[1], r[2], soft);
       return;
     }
 
@@ -12476,13 +12503,14 @@ namespace dxvk {
     map.r[0]  = r[0];
     map.r[1]  = r[1];
     map.r[2]  = r[2];
+    map.soft  = soft;
     map.level = level;
 
     const float n = float(tw * th) / 100.f;
-    bmvr::Log("Foveation map %c: eye %ux%u texel %ux%u -> %ux%u, centre px %.0f,%.0f, rings %.2f/%.2f/%.2f, "
+    bmvr::Log("Foveation map %c: eye %ux%u texel %ux%u -> %ux%u, centre px %.0f,%.0f, rings %.2f/%.2f/%.2f soft %.2f, "
       "1x1 %.0f%% 2x1/1x2 %.0f%% 2x2 %.0f%% 4x4 %.0f%%",
       eyeIndex == 0 ? 'L' : 'R', eyeW, eyeH, texel.width, texel.height, tw, th, centreX, centreY,
-      r[0], r[1], r[2], counts[0] / n, counts[1] / n, counts[2] / n, counts[3] / n);
+      r[0], r[1], r[2], soft, counts[0] / n, counts[1] / n, counts[2] / n, counts[3] / n);
   }
 
 
@@ -12519,10 +12547,12 @@ namespace dxvk {
       const int32_t cx = int32_t(std::floor(std::clamp(centreU, 0.f, 1.f) * float(eyeW) / float(m_bmvrFovTexel.width)));
       const int32_t cy = int32_t(std::floor(std::clamp(centreV, 0.f, 1.f) * float(eyeH) / float(m_bmvrFovTexel.height)));
 
+      const float soft = std::clamp(bmvr::g_FoveatedSoftEdge, 0.0f, 0.3f) * ringScale;
+
       BmvrFovMap& map = m_bmvrFovMap[stereoEye - 1];
       if (map.view == nullptr || map.w != eyeW || map.h != eyeH || map.cx != cx || map.cy != cy
-       || map.r[0] != r[0] || map.r[1] != r[1] || map.r[2] != r[2] || map.level != level)
-        BmvrFoveationBuild(map, stereoEye - 1, eyeW, eyeH, cx, cy, r, level);
+       || map.r[0] != r[0] || map.r[1] != r[1] || map.r[2] != r[2] || map.soft != soft || map.level != level)
+        BmvrFoveationBuild(map, stereoEye - 1, eyeW, eyeH, cx, cy, r, soft, level);
 
       want = map.view;
     }

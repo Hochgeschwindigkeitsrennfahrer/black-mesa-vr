@@ -459,6 +459,11 @@ namespace bmvr
     extern float g_FoveatedMid;
     extern float g_FoveatedOuter;
     extern float g_FoveatedRingScale;
+    // FoveatedSoftEdge: width of a blend band around each ring edge (same units
+    // as the radii, 0 = hard edges). Inside the band texels take the sharper or
+    // the coarser rate by a fixed per-texel noise, the coarse share rising
+    // across the band, so no hard line where texture detail steps down.
+    extern float g_FoveatedSoftEdge;
     // Panel/log status: "off", "eye-tracked", "fixed (no eye tracking)", ...
     std::string FoveationStatusText();
     extern float g_FoveatedGazeStep;
