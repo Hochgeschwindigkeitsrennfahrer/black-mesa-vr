@@ -1509,6 +1509,10 @@ public:
     // The trigger that clicks in menus (0..1): the fire trigger, and in the
     // left-handed mode the left trigger too. False = no analog value.
     bool MenuTriggerValue(float& value) const;
+    // Menu confirm / back buttons (A / B; left-handed mode with mirrored
+    // controls also the left controller's X / Y).
+    bool MenuSelectHeld() const;
+    bool MenuBackHeld() const;
     void DrawMenuCursorOnSurface(IDirect3DDevice9* device, IDirect3DSurface9* surf);
     // "VR SETTINGS" button stamped on the in-game pause menu (top right):
     // a click closes the pause menu and opens the VR settings panel.
@@ -2015,6 +2019,31 @@ private:
     enum class GestureZone { ShoulderLeft, ShoulderRight, HipRight, HipCrossLeft, HipAmmo, HipCrossRight, AmmoWideLeft, AmmoWideRight };
     void UpdateBodyFrame();
     bool HandInGestureZone(const Vector& hand, GestureZone zone, float growM = 0.f) const;
+    // A grab box in metres: side (-1 left, +1 right), along (back..front),
+    // height (lo..hi) and lateral toward its side (latLo..latHi), with the
+    // hip height and the slot's dragged offset applied.
+    struct GestureBox { float side, back, front, lo, hi, latLo, latHi; };
+    GestureBox GestureBoxMeters(GestureZone zone) const;
+    static int GestureZoneSlot(GestureZone zone);
+    bool SlotGestureZone(int zone, bool offHand, GestureZone& out) const;
+    bool ForeheadFrame(Vector& origin, Vector& fwd, Vector& right) const;
+    GestureBox ForeheadBoxMeters() const;
+    bool PointInSlotZone(const Vector& pos, int zone, bool offHand, float growM = 0.f) const;
+    // GESTURES tab: grab a zone with either grip and move it (user 2026-11-30).
+    struct ZoneDrag
+    {
+        int hand = -1;          // physical hand dragging (0 left, 1 right), -1 none
+        int zone = -1;          // bmvr::GestureZoneId
+        Vector startPos{};      // tracking space
+        Vector fwd{ 1.f, 0.f, 0.f }, right{ 0.f, -1.f, 0.f };   // forehead frame at the grab
+        float startCm[3]{};
+        bool gripDown[2]{ true, true };   // a grip held when the tab opens must be let go first
+    };
+    ZoneDrag m_ZoneDrag;
+    void UpdateGestureZoneDrag(bool tabShown);
+    // The grab zones as orange holograms around the body (GESTURES tab).
+    void DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
+        const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
     // Hand in that slot's zone (bmvr::GestureZoneId); the left hand's forehead
     // zone is head-framed. No setting / tracking checks.
     bool LeftHandInSlotZone(int zone, float growM = 0.f) const;

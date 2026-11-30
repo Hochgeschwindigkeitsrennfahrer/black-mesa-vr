@@ -531,6 +531,11 @@ namespace bmvr
     // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves
     // every box at that hip (holster, cross draw, ammo). GESTURES tab arrows.
     extern float g_GestureHipUpCm[2];
+    // Each grab zone's own offset in cm: forward, outward (toward its side;
+    // the forehead: to the right), up (hips: their hip height above instead).
+    // Set by dragging the zone with a grip on the GESTURES tab; config keys
+    // GestureZone<n>Fwd / Out / Up, n = GestureZoneId.
+    extern float g_GestureZoneCm[kGestureZoneCount][3];
     // Right-hand slots: -1 off, a weapon (index into GestureWeaponName / parts:
     // 0 crowbar, 1 pistol, 2 .357, 3 MP5, 4 shotgun, 5 crossbow, 6 RPG, 7 tau,
     // 8 gluon, 9 hivehand, 10 grenade), or kGestureDynamic: the zone holds the
@@ -1009,8 +1014,9 @@ namespace bmvr
     // Their brightness (1 = default, 0.2..2).
     extern float g_ReloadGuideStrength;
     // Game menus: A (MenuSelect: right A, WMR right menu) clicks where the
-    // pointer is, like the trigger (off by default: PS VR2 Sense read a/click
-    // while only pointing, 2026-10-15). B / MenuBack is back either way.
+    // pointer is, like the trigger (on by default since 2026-11-30; turn it
+    // off if a/click reads pressed while only pointing, as on PS VR2 Sense
+    // 2026-10-15). B / MenuBack is back either way.
     extern bool g_MenuAConfirm;
     // Shotgun manual reload: one push loads two shells (on by default).
     extern bool g_ShotgunTwoShells;

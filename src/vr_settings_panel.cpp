@@ -287,6 +287,22 @@ namespace
             // up/down arrows above and below each hip zone on the figure.
             { "Left hip height", RowKind::Number, "GestureHipLeftUpCm", nullptr, &bmvr::g_GestureHipUpCm[0], 2.f, -30.f, 20.f, "%+.0f cm" },
             { "Right hip height", RowKind::Number, "GestureHipRightUpCm", nullptr, &bmvr::g_GestureHipUpCm[1], 2.f, -30.f, 20.f, "%+.0f cm" },
+            // Each zone's own offset (user 2026-11-30): set by grabbing the
+            // zone's hologram with a grip and moving it; hidden rows, saved
+            // with the panel, put back by "Reset tab".
+            { "Left shoulder zone forward", RowKind::Number, "GestureZone0Fwd", nullptr, &bmvr::g_GestureZoneCm[0][0], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Left shoulder zone outward", RowKind::Number, "GestureZone0Out", nullptr, &bmvr::g_GestureZoneCm[0][1], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Left shoulder zone up", RowKind::Number, "GestureZone0Up", nullptr, &bmvr::g_GestureZoneCm[0][2], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Right shoulder zone forward", RowKind::Number, "GestureZone1Fwd", nullptr, &bmvr::g_GestureZoneCm[1][0], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Right shoulder zone outward", RowKind::Number, "GestureZone1Out", nullptr, &bmvr::g_GestureZoneCm[1][1], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Right shoulder zone up", RowKind::Number, "GestureZone1Up", nullptr, &bmvr::g_GestureZoneCm[1][2], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Left hip zone forward", RowKind::Number, "GestureZone2Fwd", nullptr, &bmvr::g_GestureZoneCm[2][0], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Left hip zone outward", RowKind::Number, "GestureZone2Out", nullptr, &bmvr::g_GestureZoneCm[2][1], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Right hip zone forward", RowKind::Number, "GestureZone3Fwd", nullptr, &bmvr::g_GestureZoneCm[3][0], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Right hip zone outward", RowKind::Number, "GestureZone3Out", nullptr, &bmvr::g_GestureZoneCm[3][1], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Forehead zone forward", RowKind::Number, "GestureZone4Fwd", nullptr, &bmvr::g_GestureZoneCm[4][0], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Forehead zone outward", RowKind::Number, "GestureZone4Out", nullptr, &bmvr::g_GestureZoneCm[4][1], 1.f, -40.f, 40.f, "%+.0f cm" },
+            { "Forehead zone up", RowKind::Number, "GestureZone4Up", nullptr, &bmvr::g_GestureZoneCm[4][2], 1.f, -40.f, 40.f, "%+.0f cm" },
             { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "", RowKind::GestureFigure, nullptr, nullptr, nullptr, 0, 0, 0, "R" },
             { "CONTROLS", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -2289,6 +2305,8 @@ namespace
         for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
             if (r.f == &bmvr::g_GestureRight[z])
                 return true;
+        if (r.f >= &bmvr::g_GestureZoneCm[0][0] && r.f <= &bmvr::g_GestureZoneCm[bmvr::kGestureZoneCount - 1][2])
+            return true;
         return r.f == &bmvr::g_GestureHipUpCm[0] || r.f == &bmvr::g_GestureHipUpCm[1];
     }
     // Hip height arrows on the figure: up above the hip zone box, down below.
@@ -3329,6 +3347,7 @@ void VR::CloseSettingsPanel(const char* why)
     if (!m_SettingsOpen)
         return;
     m_SettingsOpen = false;
+    m_ZoneDrag = ZoneDrag{};
     if (m_SettingsChanged)
     {
         std::vector<std::pair<std::string, std::string>> kv;
@@ -3470,6 +3489,8 @@ void VR::UpdateSettingsPanel()
         CloseSettingsPanel("pause");
         return;
     }
+    // GESTURES tab: grab a zone with a grip and move it.
+    UpdateGestureZoneDrag(GestureTabShown());
     if (SetPanelController(m_OpenXrLastInputState))
     {
         m_SettingsDirty = true;
@@ -3548,7 +3569,7 @@ void VR::UpdateSettingsPanel()
     // both read as presses on the PS VR2 Sense, see the menu).
     static bool s_panelTrigLatch;
     const bool click = MenuTriggerClickHeld(s_panelTrigLatch);
-    const bool back = PressedDigitalAction(m_ActionMenuBack);
+    const bool back = MenuBackHeld();
     const bool clickEdge = click && !m_SettingsClickHeld;
     const bool backEdge = back && !m_SettingsBackHeld;
     // Diagnostic (2026-11-11: clicks on some Debug rows seemed lost): every
@@ -4610,6 +4631,254 @@ void VR::DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
     device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(quads.size() / 3), quads.data(), sizeof(MenuVert));
+}
+
+// GESTURES tab: every grab zone as a hologram around the body, in the reload
+// guides' VHS look (user 2026-11-30): faint orange walls with scanlines
+// rolling up through them, bright glowing edges, a tape flicker. A zone with
+// a hand in it lights up, the one being dragged (grip, UpdateGestureZoneDrag)
+// most. Drawn over the eye before the panel, without depth (the panel and the
+// zones never overlap: the zones are at the body, the panel ahead).
+void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
+    const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
+{
+    if (!device || !m_SettingsOpen || !m_BodyFrameValid || !GestureTabShown() || w == 0 || h == 0)
+        return;
+    const float pixelAspect = static_cast<float>(w) / static_cast<float>(h);
+    const float aspect = m_OffCenterActive ? m_OffCenterAspect
+        : (bmvr::UseGbMatchViewLock() && m_Aspect > 0.1f) ? m_Aspect : pixelAspect;
+    const float projFov = m_OffCenterActive ? WorldRenderFov() : HorizontalFovForAspect(aspect);
+    const float tanHalf = tanf(projFov * 0.5f * kPi / 180.f);
+    if (!(tanHalf > 0.01f))
+        return;
+    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
+    OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy);
+    // Clipped at 1 unit ahead of the eye (the shoulder and forehead boxes
+    // reach past it); everything then projects.
+    constexpr float kNear = 1.f;
+    struct Px { float x, y, rhw; };
+    auto project = [&](const Vector& world) -> Px {
+        const Vector d = world - eyeOrig;
+        const float rhw = 1.f / (std::max)(kNear, d.Dot(fwd));
+        const float ndcX = (d.Dot(right) * rhw) / tanHalf * ocSx + ocOx;
+        const float ndcY = ((d.Dot(up) * rhw) * aspect) / tanHalf * ocSy + ocOy;
+        return { (ndcX * 0.5f + 0.5f) * static_cast<float>(w), (-ndcY * 0.5f + 0.5f) * static_cast<float>(h), rhw };
+    };
+    auto depth = [&](const Vector& p) { return (p - eyeOrig).Dot(fwd); };
+
+    // One time per frame (the present tick), so both eyes match.
+    static uint32_t s_tick = ~0u;
+    static float s_t = 0.f;
+    if (m_PresentTick != s_tick)
+    {
+        s_tick = m_PresentTick;
+        LARGE_INTEGER f{}, c{};
+        QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&c);
+        s_t = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
+    }
+    const float t = s_t;
+    auto hash = [](float n) { const float x = std::sin(n) * 43758.5453f; return x - std::floor(x); };
+    const float flicker = 0.75f + 0.25f * hash(std::floor(t * 14.f));
+
+    const bool blue = bmvr::UseBlueHud();
+    struct Rgb { int r, g, b; };
+    const Rgb core = blue ? Rgb{ 90, 180, 255 } : Rgb{ 255, 150, 40 };
+    const Rgb glow = blue ? Rgb{ 20, 70, 190 } : Rgb{ 200, 70, 0 };
+
+    std::vector<MenuVert> tris;
+    tris.reserve(24000);
+    auto vert = [&](const Px& p, D3DCOLOR col) {
+        MenuVert v{};
+        v.x = p.x;
+        v.y = p.y;
+        v.rhw = p.rhw;
+        v.color = col;
+        tris.push_back(v);
+    };
+    auto color = [](const Rgb& c, float a) {
+        const int ai = (std::min)(255, (std::max)(0, static_cast<int>(a * 255.f)));
+        return D3DCOLOR_ARGB(ai, c.r, c.g, c.b);
+    };
+    // A flat polygon (world, convex, up to 4 points) clipped to the near
+    // plane, as a triangle fan.
+    auto poly = [&](const Vector* in, int n, const Rgb& c, float a) {
+        if (a <= 0.003f)
+            return;
+        Vector out[8];
+        int m = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            const Vector& p = in[i];
+            const Vector& q = in[(i + 1) % n];
+            const float dp = depth(p) - kNear, dq = depth(q) - kNear;
+            if (dp >= 0.f)
+                out[m++] = p;
+            if ((dp >= 0.f) != (dq >= 0.f))
+                out[m++] = p + (q - p) * (dp / (dp - dq));
+        }
+        if (m < 3)
+            return;
+        const D3DCOLOR col = color(c, a);
+        const Px p0 = project(out[0]);
+        for (int i = 1; i + 1 < m; ++i)
+        {
+            vert(p0, col);
+            vert(project(out[i]), col);
+            vert(project(out[i + 1]), col);
+        }
+    };
+    // A screen-space line of halfW px, clipped to the near plane.
+    auto line = [&](Vector a, Vector b, float halfW, const Rgb& c, float alpha) {
+        if (alpha <= 0.003f)
+            return;
+        const float da = depth(a) - kNear, db = depth(b) - kNear;
+        if (da < 0.f && db < 0.f)
+            return;
+        if (da < 0.f)
+            a = a + (b - a) * (da / (da - db));
+        else if (db < 0.f)
+            b = b + (a - b) * (db / (db - da));
+        const Px pa = project(a), pb = project(b);
+        float dx = pb.x - pa.x, dy = pb.y - pa.y;
+        const float len = std::sqrt(dx * dx + dy * dy);
+        if (len < 0.01f)
+            return;
+        dx /= len;
+        dy /= len;
+        const float nx = -dy * halfW, ny = dx * halfW, ex = dx * halfW, ey = dy * halfW;
+        const D3DCOLOR col = color(c, alpha);
+        const Px q[4] = { { pa.x - ex + nx, pa.y - ey + ny, pa.rhw }, { pa.x - ex - nx, pa.y - ey - ny, pa.rhw },
+            { pb.x + ex + nx, pb.y + ey + ny, pb.rhw }, { pb.x + ex - nx, pb.y + ey - ny, pb.rhw } };
+        const int order[6] = { 0, 1, 2, 1, 3, 2 };
+        for (int k : order)
+            vert(q[k], col);
+    };
+
+    const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
+    const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    const float lh = bmvr::g_LeftHanded ? -1.f : 1.f;
+    const float px = static_cast<float>(h) / 1000.f;   // line widths scale with the eye size
+
+    // Corner i: bit 0 = front, bit 1 = far side (latHi), bit 2 = top.
+    // level: 0.35 unused zone, 1 in use, 1.8 a hand in it, 2.6 dragged.
+    auto drawBox = [&](const Vector (&c)[8], float height, float level, bool walls) {
+        const float a = level * flicker;
+        // Walls: thin horizontal slices, every fourth one a scanline,
+        // rolling up a slice at a time (the guides' VHS lines).
+        if (walls)
+        {
+            // The four upright walls: back (0,2), front (1,3), near (0,1), far (2,3).
+            static const int walls4[4][2] = { { 0, 2 }, { 1, 3 }, { 0, 1 }, { 2, 3 } };
+            const int slices = (std::max)(1, (std::min)(160, static_cast<int>(height / 0.006f)));
+            const int roll = static_cast<int>(std::floor(t * 9.f));
+            for (int wi = 0; wi < 4; ++wi)
+            {
+                const Vector& b0 = c[walls4[wi][0]];
+                const Vector& b1 = c[walls4[wi][1]];
+                const Vector& t0 = c[walls4[wi][0] + 4];
+                const Vector& t1 = c[walls4[wi][1] + 4];
+                for (int s = 0; s < slices; ++s)
+                {
+                    const float f0 = static_cast<float>(s) / slices, f1 = static_cast<float>(s + 1) / slices;
+                    const bool scan = ((s - roll) & 3) == 0;
+                    const Vector q[4] = { b0 + (t0 - b0) * f0, b1 + (t1 - b1) * f0, b1 + (t1 - b1) * f1, b0 + (t0 - b0) * f1 };
+                    poly(q, 4, scan ? core : glow, a * (scan ? 0.075f : 0.035f));
+                }
+            }
+            // Floor and lid: a faint plain fill.
+            const Vector lo[4] = { c[0], c[1], c[3], c[2] };
+            const Vector hi[4] = { c[4], c[5], c[7], c[6] };
+            poly(lo, 4, glow, a * 0.04f);
+            poly(hi, 4, glow, a * 0.04f);
+        }
+        // Edges: a wide dark-orange glow, then a thin bright core.
+        static const int edges[12][2] = { { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 }, { 4, 6 }, { 5, 7 },
+            { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
+        for (const auto& e : edges)
+            line(c[e[0]], c[e[1]], 5.f * px, glow, a * 0.16f);
+        for (const auto& e : edges)
+            line(c[e[0]], c[e[1]], 1.4f * px, core, (std::min)(1.f, a * 0.55f));
+    };
+
+    auto bodyBox = [&](GestureZone gz, float level) {
+        const GestureBox b = GestureBoxMeters(gz);
+        // The shoulder boxes reach far behind (any reach back counts): drawn
+        // to 35 cm behind the eyes.
+        const float back = (std::max)(b.back, -0.35f);
+        Vector c[8];
+        for (int i = 0; i < 8; ++i)
+        {
+            const float along = (i & 1) ? b.front : back;
+            const float lat = ((i & 2) ? b.latHi : b.latLo) * b.side * lh;   // inverse of ZoneCoords
+            const float ht = (i & 4) ? b.hi : b.lo;
+            const Vector tp = m_ZoneOrigin + m_ZoneFwd * (along * scale) + m_ZoneRight * (lat * scale)
+                + Vector(0.f, 0.f, ht * scale);
+            c[i] = ControllerTrackingToWorld(body, tp);
+        }
+        drawBox(c, b.hi - b.lo, level, true);
+    };
+
+    const int dragZone = m_ZoneDrag.hand >= 0 ? m_ZoneDrag.zone : -1;
+    const bool offOk = OffHandTrackingValid(), gunOk = GunHandPhysTrackingValid();
+    for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
+    {
+        const int la = static_cast<int>(std::lround(bmvr::g_GestureLeft[z]));
+        const bool offOn = la >= 0 && (la != bmvr::kGestureAmmo || bmvr::PhysicalWeapon(bmvr::g_VrMagReload));
+        const bool gunOn = z < bmvr::kGestureWeaponZoneCount && std::lround(bmvr::g_GestureRight[z]) >= 0;
+        const bool offIn = offOk && LeftHandInSlotZone(z);
+        const bool gunIn = gunOk && RightHandInSlotZone(z);
+        auto level = [&](bool on, bool in) {
+            return z == dragZone ? 2.6f : in ? 1.8f : on ? 1.f : 0.35f;
+        };
+        if (z == bmvr::kGestureHead)
+        {
+            Vector o, hf, hr;
+            if (!ForeheadFrame(o, hf, hr))
+                continue;
+            const GestureBox b = ForeheadBoxMeters();
+            Vector c[8];
+            for (int i = 0; i < 8; ++i)
+            {
+                const float along = (i & 1) ? b.front : b.back;
+                const float lat = (i & 2) ? b.latHi : b.latLo;
+                const float ht = (i & 4) ? b.hi : b.lo;
+                c[i] = ControllerTrackingToWorld(body, o + hf * (along * scale) + hr * (lat * scale) + Vector(0.f, 0.f, ht * scale));
+            }
+            // Right in front of the eyes: edges only, walls while a hand is
+            // in it or it is dragged.
+            const float lv = level(offOn, offIn);
+            drawBox(c, b.hi - b.lo, lv, offIn || z == dragZone);
+            continue;
+        }
+        GestureZone offBox, gunBox;
+        const bool hasOff = SlotGestureZone(z, true, offBox);
+        const bool hasGun = SlotGestureZone(z, false, gunBox);
+        if (hasOff && hasGun && offBox == gunBox)
+        {
+            bodyBox(offBox, level(offOn || gunOn, offIn || gunIn));   // shoulders: one box for both hands
+            continue;
+        }
+        // Hips: the off hand's box (ammo / action) and the gun hand's
+        // (holster); an unused slot shows its off-hand box, dim.
+        if (hasOff && (offOn || !gunOn))
+            bodyBox(offBox, level(offOn, offIn));
+        if (hasGun && gunOn)
+            bodyBox(gunBox, level(gunOn, gunIn));
+    }
+    if (tris.empty())
+        return;
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);   // additive, like the guides
+    device->SetTexture(0, nullptr);
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(tris.size() / 3), tris.data(), sizeof(MenuVert));
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
 }
 
 bool VR::FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label, int& hand, bool& hold) const

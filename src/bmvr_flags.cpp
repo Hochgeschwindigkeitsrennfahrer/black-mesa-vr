@@ -217,6 +217,7 @@ namespace bmvr
     float g_GestureRight[kGestureWeaponZoneCount] = { -1.f, 0.f, 3.f, 1.f };
     float g_GestureDyn[kGestureWeaponZoneCount] = { -1.f, -1.f, -1.f, -1.f };
     float g_GestureHipUpCm[2] = { 0.f, 0.f };
+    float g_GestureZoneCm[kGestureZoneCount][3] = {};
     namespace
     {
         // Old keys kept: GestureLeftShoulder, GestureWeaponShoulder (right shoulder).
@@ -259,6 +260,17 @@ namespace bmvr
             if (cm >= -30.f && cm <= 20.f)
                 g_GestureHipUpCm[n[10] == 'L' ? 0 : 1] = cm;
             return true;
+        }
+        // GestureZone<n>Fwd / Out / Up (dragged on the GESTURES tab).
+        if (std::strncmp(n, "GestureZone", 11) == 0 && n[11] >= '0' && n[11] < '0' + kGestureZoneCount)
+        {
+            const char* axis = n + 12;
+            const int k = std::strcmp(axis, "Fwd") == 0 ? 0 : std::strcmp(axis, "Out") == 0 ? 1
+                : std::strcmp(axis, "Up") == 0 ? 2 : -1;
+            const float cm = static_cast<float>(atof(val));
+            if (k >= 0 && cm >= -40.f && cm <= 40.f)
+                g_GestureZoneCm[n[11] - '0'][k] = cm;
+            return k >= 0;
         }
         const int v = atoi(val);
         auto set = [&](float& f, int hi) {
@@ -470,7 +482,7 @@ namespace bmvr
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
-    bool g_MenuAConfirm = false;
+    bool g_MenuAConfirm = true;   // user 2026-11-30: on by default
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;

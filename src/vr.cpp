@@ -11266,7 +11266,7 @@ void VR::ApplyMenuNavigation()
     dpad(sideways && !pointerLive && turnX < 0.f, VK_LEFT, s_tl, s_tlMs, "turn-left");
     dpad(sideways && !pointerLive && turnX > 0.f, VK_RIGHT, s_tr, s_trMs, "turn-right");
 
-    const bool select = PressedDigitalAction(m_ActionMenuSelect);
+    const bool select = MenuSelectHeld();
     // While the pointer is on the menu, menus click with the trigger only
     // (Enter would activate whatever has keyboard focus instead). Otherwise
     // Cross confirms. m_MenuCursorValid stays true once the pointer has hit
@@ -11279,7 +11279,7 @@ void VR::ApplyMenuNavigation()
     s_ok = select;
 
     TickSyntheticMenuClick();
-    const bool back = PressedDigitalAction(m_ActionMenuBack)
+    const bool back = MenuBackHeld()
         || (!m_GameplayEligible && PressedDigitalAction(m_ActionPause));
     if (back && !s_back)
     {
@@ -13327,7 +13327,7 @@ void VR::ApplyMenuCursor()
     // pointed (PS VR2 Sense via Touch emulation, 2026-10-15) and clicked
     // whatever was under the pointer; Cross still confirms (Enter) when the
     // pointer is not on the menu (ApplyMenuNavigation). Its edges are logged.
-    const bool selectHeld = PressedDigitalAction(m_ActionMenuSelect);
+    const bool selectHeld = MenuSelectHeld();
     static bool s_selectWas;
     static int s_selectLog;
     if (selectHeld != s_selectWas && s_selectLog < 40)
@@ -13336,7 +13336,7 @@ void VR::ApplyMenuCursor()
             static_cast<unsigned long>(GetTickCount()));
         ++s_selectLog;
     }
-    // MenuAConfirm (user 2026-11-30, off by default): A / MenuSelect also
+    // MenuAConfirm (user 2026-11-30, on by default since the next-patch merge): A / MenuSelect also
     // clicks where the pointer is, like the trigger. Off by default for the
     // reason above (Sense controllers read a/click while only pointing).
     const bool aClick = bmvr::g_MenuAConfirm && haveHit && selectHeld && !s_selectWas;
@@ -13456,6 +13456,26 @@ bool VR::MenuTriggerValue(float& value) const
     }
     value = v;
     return have;
+}
+
+bool VR::MenuSelectHeld() const
+{
+    if (PressedDigitalAction(m_ActionMenuSelect))
+        return true;
+    // Mirrored left-handed controls: the left face buttons are the A / B
+    // of the gun hand (the fixed menu layout binds the right ones).
+    const L4D2VROpenXrRawHandDesc& r = m_OpenXrLastInputState.rawHands[0];
+    return bmvr::MirrorControls() && m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid
+        && (r.buttons & L4D2VR_RAW_BUTTON_FACE1) != 0;
+}
+
+bool VR::MenuBackHeld() const
+{
+    if (PressedDigitalAction(m_ActionMenuBack))
+        return true;
+    const L4D2VROpenXrRawHandDesc& r = m_OpenXrLastInputState.rawHands[0];
+    return bmvr::MirrorControls() && m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid
+        && (r.buttons & L4D2VR_RAW_BUTTON_FACE2) != 0;
 }
 
 bool VR::MenuTriggerClickHeld(bool& latch) const
@@ -15357,7 +15377,11 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         }
 
         if (SettingsPanelOpen())
+        {
+            // Under the panel: the grab zones (GESTURES tab only).
+            DrawGestureZoneHolograms(device, stereoEye, w, h, eyeOrig, fwd, right, up);
             DrawSettingsPanel(device, stereoEye, w, h, eyeOrig, fwd, right, up);
+        }
         else if (WeaponMenuOpen())
             DrawWeaponMenu(device, stereoEye, w, h, eyeOrig, fwd, right, up);
         // Laser dropout log (below): keep entering for 300 ms after a beam.
@@ -17438,17 +17462,13 @@ void VR::ZoneCoords(const Vector& hand, float& along, float& lateral, float& hei
     height = d.z / scale;
 }
 
-// Zone boxes in metres from the (body-frame) eye point: along = ahead,
-// lateral = toward that zone's side, height = up. growM widens every side
-// (holster lock margin).
-bool VR::HandInGestureZone(const Vector& hand, GestureZone zone, float growM) const
+// Grab zone box in metres in the body frame (ZoneCoords): along = ahead,
+// lateral = toward the zone's side (side -1 left / +1 right), height = up;
+// with the hip heights and the zone's own offsets (GESTURES tab, dragged
+// with a grip: bmvr::g_GestureZoneCm).
+VR::GestureBox VR::GestureBoxMeters(GestureZone zone) const
 {
-    if (!m_BodyFrameValid)
-        return false;
-    float along, lateral, height;
-    ZoneCoords(hand, along, lateral, height);
-    struct Box { float side, back, front, lo, hi, latLo, latHi; };
-    Box b{};
+    GestureBox b{};
     switch (zone)
     {
     // Behind the head (the HMD sits ~10 cm ahead of the neck), above chest
@@ -17492,64 +17512,246 @@ bool VR::HandInGestureZone(const Vector& hand, GestureZone zone, float growM) co
     default:
         break;
     }
+    // The slot's own offset (dragged on the GESTURES tab): forward, outward
+    // (toward its side), up. Hips go up / down with their hip height above.
+    const int slot = GestureZoneSlot(zone);
+    if (slot >= 0)
+    {
+        const float* o = bmvr::g_GestureZoneCm[slot];
+        b.back += o[0] * 0.01f;
+        b.front += o[0] * 0.01f;
+        b.latLo += o[1] * 0.01f;
+        b.latHi += o[1] * 0.01f;
+        if (slot != bmvr::kGestureHipLeft && slot != bmvr::kGestureHipRight)
+        {
+            b.lo += o[2] * 0.01f;
+            b.hi += o[2] * 0.01f;
+        }
+    }
+    return b;
+}
+
+int VR::GestureZoneSlot(GestureZone zone)
+{
+    switch (zone)
+    {
+    case GestureZone::ShoulderLeft: return bmvr::kGestureShoulderLeft;
+    case GestureZone::ShoulderRight: return bmvr::kGestureShoulderRight;
+    case GestureZone::HipRight: case GestureZone::HipCrossRight: case GestureZone::AmmoWideRight: return bmvr::kGestureHipRight;
+    case GestureZone::HipCrossLeft: case GestureZone::HipAmmo: case GestureZone::AmmoWideLeft: return bmvr::kGestureHipLeft;
+    }
+    return -1;
+}
+
+bool VR::HandInGestureZone(const Vector& hand, GestureZone zone, float growM) const
+{
+    if (!m_BodyFrameValid)
+        return false;
+    float along, lateral, height;
+    ZoneCoords(hand, along, lateral, height);
+    const GestureBox b = GestureBoxMeters(zone);
     lateral *= b.side;
     return along > b.back - growM && along < b.front + growM && height > b.lo - growM && height < b.hi + growM
         && lateral > b.latLo - growM && lateral < b.latHi + growM;
 }
 
-bool VR::LeftHandInSlotZone(int zone, float growM) const
+// The box a slot uses for that hand (bmvr::GestureZoneId): the off hand's
+// ("left hand" slots) or the gun hand's ("right hand"). False = the forehead
+// (head-framed, ForeheadZoneHit) or no such box.
+bool VR::SlotGestureZone(int zone, bool offHand, GestureZone& out) const
 {
-    // "Left hand" = the off hand (left-handed mode: the right one, zones mirrored).
-    const Vector& offPos = OffHandPosAbs();
+    if (offHand)
+    {
+        const bool ammo = zone >= 0 && zone < bmvr::kGestureZoneCount
+            && static_cast<int>(std::lround(bmvr::g_GestureLeft[zone])) == bmvr::kGestureAmmo;
+        switch (zone)
+        {
+        case bmvr::kGestureShoulderLeft: out = GestureZone::ShoulderLeft; return true;
+        case bmvr::kGestureShoulderRight: out = GestureZone::ShoulderRight; return true;
+        // A slot set to Ammo gets the wide ammo box; other actions keep theirs.
+        case bmvr::kGestureHipLeft: out = ammo ? GestureZone::AmmoWideLeft : GestureZone::HipAmmo; return true;
+        case bmvr::kGestureHipRight: out = ammo ? GestureZone::AmmoWideRight : GestureZone::HipCrossRight; return true;
+        default: return false;
+        }
+    }
     switch (zone)
     {
-    case bmvr::kGestureShoulderLeft:  return HandInGestureZone(offPos, GestureZone::ShoulderLeft, growM);
-    case bmvr::kGestureShoulderRight: return HandInGestureZone(offPos, GestureZone::ShoulderRight, growM);
-    // A slot set to Ammo gets the wide ammo box; other actions keep theirs.
-    case bmvr::kGestureHipLeft:
-        return HandInGestureZone(offPos, static_cast<int>(std::lround(bmvr::g_GestureLeft[zone])) == bmvr::kGestureAmmo
-            ? GestureZone::AmmoWideLeft : GestureZone::HipAmmo, growM);
-    case bmvr::kGestureHipRight:
-        return HandInGestureZone(offPos, static_cast<int>(std::lround(bmvr::g_GestureLeft[zone])) == bmvr::kGestureAmmo
-            ? GestureZone::AmmoWideRight : GestureZone::HipCrossRight, growM);
-    case bmvr::kGestureHead:
+    case bmvr::kGestureShoulderLeft: out = GestureZone::ShoulderLeft; return true;
+    case bmvr::kGestureShoulderRight: out = GestureZone::ShoulderRight; return true;
+    case bmvr::kGestureHipLeft: out = GestureZone::HipCrossLeft; return true;
+    case bmvr::kGestureHipRight: out = GestureZone::HipRight; return true;
+    default: return false;
+    }
+}
+
+// Forehead: just ahead of the eyes (the headset front is ~8 cm ahead of
+// them), from just below eye level up, within 25 cm of the middle. Reaches
+// 40 cm ahead and 15 cm down so the hand need not hit the headset (user
+// 2026-11-22). Starts where the shoulder zones end (along 0.04), so they
+// never overlap. Head frame (the headset's flattened forward), not the body
+// frame; plus its own offset (GESTURES tab drag).
+bool VR::ForeheadFrame(Vector& origin, Vector& fwd, Vector& right) const
+{
+    if (!m_HmdPoseValid)
+        return false;
+    fwd = m_HmdForward;
+    fwd.z = 0.f;
+    if (VectorNormalize(fwd) <= 0.01f)
+        return false;
+    right = CrossProduct(fwd, Vector(0.f, 0.f, 1.f));   // Source: x fwd, y left, z up
+    origin = m_HmdPosAbs;
+    return true;
+}
+
+VR::GestureBox VR::ForeheadBoxMeters() const
+{
+    const float* o = bmvr::g_GestureZoneCm[bmvr::kGestureHead];
+    GestureBox b{ 1.f, 0.04f, 0.40f, -0.15f, 0.25f, -0.25f, 0.25f };
+    b.back += o[0] * 0.01f;
+    b.front += o[0] * 0.01f;
+    b.latLo += o[1] * 0.01f;
+    b.latHi += o[1] * 0.01f;
+    b.lo += o[2] * 0.01f;
+    b.hi += o[2] * 0.01f;
+    return b;
+}
+
+bool VR::PointInSlotZone(const Vector& pos, int zone, bool offHand, float growM) const
+{
+    if (zone == bmvr::kGestureHead)
     {
-        // Forehead: just ahead of the eyes (the headset front is ~8 cm ahead
-        // of them), from just below eye level up, within 25 cm of the middle.
-        // Reaches 40 cm ahead and 15 cm down so the hand need not hit the
-        // headset (user 2026-11-22). Starts where the shoulder zones end
-        // (along 0.04), so they never overlap. Head frame (the headset's
-        // flattened forward), not the body frame.
-        if (!m_HmdPoseValid)
+        Vector origin, fwd, right;
+        if (!offHand || !ForeheadFrame(origin, fwd, right))
             return false;
-        Vector fwd = m_HmdForward;
-        fwd.z = 0.f;
-        if (VectorNormalize(fwd) <= 0.01f)
-            return false;
-        const Vector right = CrossProduct(fwd, Vector(0.f, 0.f, 1.f));   // Source: x fwd, y left, z up
         const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
-        const Vector d = OffHandPosAbs() - m_HmdPosAbs;
+        const Vector d = pos - origin;
         const float along = d.Dot(fwd) / scale;
         const float lateral = d.Dot(right) / scale;
         const float height = d.z / scale;
-        return along > 0.04f - growM && along < 0.40f + growM && std::fabs(lateral) < 0.25f + growM
-            && height > -0.15f - growM && height < 0.25f + growM;
+        const GestureBox b = ForeheadBoxMeters();
+        return along > b.back - growM && along < b.front + growM && lateral > b.latLo - growM && lateral < b.latHi + growM
+            && height > b.lo - growM && height < b.hi + growM;
     }
-    }
-    return false;
+    GestureZone gz;
+    if (!SlotGestureZone(zone, offHand, gz))
+        return false;
+    return HandInGestureZone(pos, gz, growM);
+}
+
+bool VR::LeftHandInSlotZone(int zone, float growM) const
+{
+    // "Left hand" = the off hand (left-handed mode: the right one, zones mirrored).
+    return PointInSlotZone(OffHandPosAbs(), zone, true, growM);
 }
 
 bool VR::RightHandInSlotZone(int zone, float growM) const
 {
-    switch (zone)
-    {
     // "Right hand" = the gun hand.
-    case bmvr::kGestureShoulderLeft:  return HandInGestureZone(GunHandPhysPosAbs(), GestureZone::ShoulderLeft, growM);
-    case bmvr::kGestureShoulderRight: return HandInGestureZone(GunHandPhysPosAbs(), GestureZone::ShoulderRight, growM);
-    case bmvr::kGestureHipLeft:       return HandInGestureZone(GunHandPhysPosAbs(), GestureZone::HipCrossLeft, growM);
-    case bmvr::kGestureHipRight:      return HandInGestureZone(GunHandPhysPosAbs(), GestureZone::HipRight, growM);
+    return zone != bmvr::kGestureHead && PointInSlotZone(GunHandPhysPosAbs(), zone, false, growM);
+}
+
+// GESTURES tab (VR panel open on it): a grip squeezed with a hand inside a
+// grab zone takes the zone; it follows the hand until the grip is let go
+// (user 2026-11-30). Forward / outward / up go to bmvr::g_GestureZoneCm
+// (hips: up = their hip height row), saved with the panel.
+void VR::UpdateGestureZoneDrag(bool tabShown)
+{
+    const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
+    if (!tabShown || !m_BodyFrameValid)
+    {
+        if (m_ZoneDrag.hand >= 0)
+            m_SettingsDirty = true;
+        m_ZoneDrag = ZoneDrag{};
+        return;
     }
-    return false;
+    for (int h = 0; h < 2; ++h)
+    {
+        const bool valid = h == 0 ? m_LeftControllerTrackingValid : m_PhysicalRightTrackingValid;
+        const Vector& pos = h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
+        const float grip = PhysicalGripValue(h);
+        const bool down = grip >= (m_ZoneDrag.gripDown[h] ? 0.40f : 0.60f);
+        const bool edge = down && !m_ZoneDrag.gripDown[h];
+        m_ZoneDrag.gripDown[h] = down;
+        const vr::ETrackedControllerRole role = h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
+        if (m_ZoneDrag.hand == h)
+        {
+            if (!down || !valid)
+            {
+                Game::logMsg("Gesture zone %d let go: %.0f / %.0f / %.0f cm (hip up %.0f / %.0f)", m_ZoneDrag.zone,
+                    bmvr::g_GestureZoneCm[m_ZoneDrag.zone][0], bmvr::g_GestureZoneCm[m_ZoneDrag.zone][1],
+                    bmvr::g_GestureZoneCm[m_ZoneDrag.zone][2], bmvr::g_GestureHipUpCm[0], bmvr::g_GestureHipUpCm[1]);
+                m_ZoneDrag.hand = -1;
+                m_SettingsChanged = true;
+                m_SettingsDirty = true;
+                PulseHandHaptic(role, 900, 0.3f);
+                continue;
+            }
+            const int z = m_ZoneDrag.zone;
+            const Vector d = (pos - m_ZoneDrag.startPos) * (100.f / scale);   // cm
+            float fwdCm, outCm;
+            if (z == bmvr::kGestureHead)
+            {
+                fwdCm = d.Dot(m_ZoneDrag.fwd);
+                outCm = d.Dot(m_ZoneDrag.right);
+            }
+            else
+            {
+                // Outward = toward the zone's side (mirrored in the left-handed mode, ZoneCoords).
+                const float side = (z == bmvr::kGestureShoulderRight || z == bmvr::kGestureHipRight) ? 1.f : -1.f;
+                fwdCm = d.Dot(m_ZoneFwd);
+                outCm = d.Dot(m_ZoneRight) * side * (bmvr::g_LeftHanded ? -1.f : 1.f);
+            }
+            // Whole centimetres (config.txt stays readable).
+            auto cm = [](float v, float lo, float hi) { return std::clamp(std::round(v), lo, hi); };
+            float* o = bmvr::g_GestureZoneCm[z];
+            o[0] = cm(m_ZoneDrag.startCm[0] + fwdCm, -40.f, 40.f);
+            o[1] = cm(m_ZoneDrag.startCm[1] + outCm, -40.f, 40.f);
+            if (z == bmvr::kGestureHipLeft || z == bmvr::kGestureHipRight)
+            {
+                // The hip's own height row (by the physical hip); the figure
+                // shows it, so repaint when it changes. The rest is drawn
+                // live (holograms), no panel repaint per frame.
+                const bool leftBox = z == bmvr::kGestureHipLeft;
+                const int hip = leftBox != bmvr::g_LeftHanded ? 0 : 1;
+                const float up = cm(m_ZoneDrag.startCm[2] + d.z, -30.f, 20.f);
+                if (up != bmvr::g_GestureHipUpCm[hip])
+                    m_SettingsDirty = true;
+                bmvr::g_GestureHipUpCm[hip] = up;
+            }
+            else
+                o[2] = cm(m_ZoneDrag.startCm[2] + d.z, -40.f, 40.f);
+            m_SettingsChanged = true;
+            continue;
+        }
+        if (!edge || !valid || m_ZoneDrag.hand >= 0)
+            continue;
+        // The zone under the hand: either hand's box of a slot counts.
+        for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
+        {
+            if (!PointInSlotZone(pos, z, true, 0.03f) && !PointInSlotZone(pos, z, false, 0.03f))
+                continue;
+            m_ZoneDrag.hand = h;
+            m_ZoneDrag.zone = z;
+            m_ZoneDrag.startPos = pos;
+            Vector origin;
+            if (!ForeheadFrame(origin, m_ZoneDrag.fwd, m_ZoneDrag.right))
+            {
+                m_ZoneDrag.fwd = m_ZoneFwd;
+                m_ZoneDrag.right = m_ZoneRight;
+            }
+            for (int k = 0; k < 3; ++k)
+                m_ZoneDrag.startCm[k] = bmvr::g_GestureZoneCm[z][k];
+            if (z == bmvr::kGestureHipLeft || z == bmvr::kGestureHipRight)
+            {
+                const bool leftBox = z == bmvr::kGestureHipLeft;
+                m_ZoneDrag.startCm[2] = bmvr::g_GestureHipUpCm[leftBox != bmvr::g_LeftHanded ? 0 : 1];
+            }
+            m_SettingsChanged = true;
+            PulseHandHaptic(role, 2000, 0.6f);
+            Game::logMsg("Gesture zone %d taken with the %s grip", z, h == 0 ? "left" : "right");
+            break;
+        }
+    }
 }
 
 const char* VR::AmmoZoneName() const
