@@ -40,7 +40,8 @@ namespace bmvr
     // false = not the expected layout (game's blur kept).
     bool GodRayJitterBlurPs(const uint32_t* bytecode, std::vector<uint32_t>& out);
     // CreatePixelShader: the final PS (blends the blur result into the eye:
-    // reads c10 + c11, dp2add for the distance to the light, pow falloff).
+    // reads c10 + c11, dp2add for the distance to the light, pow falloff;
+    // plain or with a sun disc).
     bool GodRayIsFinalPs(const uint32_t* bytecode);
     // GodRayBlurScale (Debug row "God rays blur size"): the blur pass draws
     // into a 1/divisor-size stand-in for the game's eye-sized _rt_lsBlur*

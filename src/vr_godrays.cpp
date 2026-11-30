@@ -286,7 +286,13 @@ namespace bmvr
                 }
             return count < 256;
         });
-        return c10 && c11 && dp2add && pw && texld >= 1 && texld <= 4 && count < 64;
+        // count: the plain variant is ~30 instructions; the one with a sun
+        // disc (newLight DiskRadius, bm_c5a1a ending) 68. Missed, the
+        // quarter blur left it reading the game's unwritten full-size blur
+        // (0 = nothing occluded): full glow everywhere, also for a light
+        // behind the eye (stock: clipped mask -> nothing), with the disc cut
+        // out as a black star (2026-11-28 #10/#11).
+        return c10 && c11 && dp2add && pw && texld >= 1 && texld <= 4 && count < 160;
     }
 
     int GodRayBlurDivisor()

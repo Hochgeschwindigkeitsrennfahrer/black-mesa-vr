@@ -5930,6 +5930,11 @@ namespace dxvk {
         bmvr::Log("God rays: blur PS %p jittered copy ready (%u tokens)", (void*)shader, unsigned(shader->bmvrGrJitterCode.size()));
     }
     shader->bmvrGrFinal = bmvr::GodRayIsFinalPs(reinterpret_cast<const uint32_t*>(pFunction));
+    if (shader->bmvrGrFinal) {
+      static std::atomic<int> s_finalLogs{0};
+      if (s_finalLogs.fetch_add(1) < 8)
+        bmvr::Log("God rays: final PS %p recognised (%u bytes)", (void*)shader, unsigned(bytecodeLength));
+    }
     *ppShader = ref(shader);
 
     return D3D_OK;
