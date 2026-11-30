@@ -867,9 +867,25 @@ namespace bmvr
             dropped, dropped == 1 ? "" : "s", kept, kept == 1 ? "" : "s", ok ? "ok" : "FAILED");
     }
 
+    // Leaf of the running game's folder, lower case ("bms", "bshift", ...): `Key.<leaf>=` lines in
+    // config.txt apply only in that game (2026-11-30: RenderScale.bshift, Blue Shift GPU-bound at 1.2).
+    static std::string GameFolderLeafLower()
+    {
+        std::wstring dir = GameDirPath();
+        const size_t slash = dir.find_last_of(L"\\/");
+        if (slash != std::wstring::npos)
+            dir.erase(0, slash + 1);
+        std::string leaf;
+        for (wchar_t c : dir)
+            leaf.push_back(c < 128 ? static_cast<char>(std::tolower(static_cast<int>(c))) : '?');
+        return leaf;
+    }
+
     static void ReadUserConfig(const std::wstring& path)
     {
         std::string text = ReadConfigFileText(path);
+        const std::string gameLeaf = GameFolderLeafLower();
+        bool renderScaleForGame = false;
         if (text.empty())
         {
             Log("VR config %ls: none, built-in defaults", path.c_str());
@@ -920,8 +936,22 @@ namespace bmvr
             if (std::strcmp(n, "RenderScale") == 0 || std::strcmp(n, "VRRenderScale") == 0)
             {
                 const float s = static_cast<float>(atof(val));
-                if (s >= 0.5f && s <= 2.0f)
+                if (s >= 0.5f && s <= 2.0f && !renderScaleForGame)
                     g_RenderScale = s;
+            }
+            else if (std::strncmp(n, "RenderScale.", 12) == 0)
+            {
+                // Per game (folder leaf, any case): wins over plain RenderScale in any line order.
+                std::string leaf(n + 12);
+                for (char& c : leaf)
+                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const float s = static_cast<float>(atof(val));
+                if (leaf == gameLeaf && s >= 0.5f && s <= 2.0f)
+                {
+                    g_RenderScale = s;
+                    renderScaleForGame = true;
+                    Log("VR config: RenderScale.%s=%.2f applies (this game's folder is '%s')", leaf.c_str(), s, gameLeaf.c_str());
+                }
             }
             else if (std::strncmp(n, "Bind.", 5) == 0)
                 SetBindFromConfig(n + 5, val);

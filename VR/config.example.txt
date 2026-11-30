@@ -11,6 +11,9 @@
 # shimmer, costs GPU). With GPU headroom try 1.2-1.4 together with
 # OpenXRHelperDownsample=box below (PSVR2: 1.39 = 4016x4096 per eye).
 #RenderScale=1.0
+# Per game: RenderScale.<game folder> wins in that game only, e.g. a lighter
+# Blue Shift (heavier glass/reflections) while Black Mesa keeps RenderScale:
+#RenderScale.bshift=1.0
 
 # Largest eye side in pixels (2048-8192, default 4096). Above it both axes
 # shrink by one factor, so the eye keeps its shape. MulticoreMode caps the
