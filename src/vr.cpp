@@ -10299,7 +10299,7 @@ bool VR::TryGetVrUseOrigin(Vector& origin) const
     return origin.LengthSqr() > 1.f;
 }
 
-bool VR::TryGetVrGrabTarget(Vector& origin) const
+bool VR::TryGetVrGrabTarget(Vector& origin, float carryRadius) const
 {
     if (!TryGetVrUseOrigin(origin))
         return false;
@@ -10309,13 +10309,18 @@ bool VR::TryGetVrGrabTarget(Vector& origin) const
         origin = origin + fwd * 18.f;
 
     // Palm+6 sat inside the player hull and blocked walking. Keep the hold
-    // point near the hand but outside a standing hull (~16) plus a small crate.
+    // point near the hand but outside the hull: at least 40 (small props),
+    // and for bigger ones the game's own radius (prop extent along the view
+    // + hull corner 22.6) plus a little slack for the prop lagging behind a
+    // running player. A fixed 40 let crates overlap the hull: walking into
+    // the carried prop (user 2026-11-30). Flat holds at R + 24 from the eye.
     Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
     if (body.LengthSqr() > 1.f)
     {
         Vector d = origin - body;
         const float dist2d = sqrtf(d.x * d.x + d.y * d.y);
-        constexpr float kMinBodyXy = 40.f;
+        constexpr float kCarrySlack = 8.f;
+        const float kMinBodyXy = (std::max)(40.f, carryRadius > 0.f ? carryRadius + kCarrySlack : 0.f);
         if (dist2d > 0.01f && dist2d < kMinBodyXy)
         {
             const float s = kMinBodyXy / dist2d;

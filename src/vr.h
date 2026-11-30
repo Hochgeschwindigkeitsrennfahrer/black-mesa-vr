@@ -1241,7 +1241,9 @@ public:
         return m_GrabHandLeft ? m_LeftControllerTrackingValid : m_RightControllerTrackingValid;
     }
     bool TryGetVrUseOrigin(Vector& origin) const;
-    bool TryGetVrGrabTarget(Vector& origin) const;
+    // carryRadius: the game's own hold clearance (prop extent + player hull,
+    // from CGrabController::UpdateObject), 0 when unknown.
+    bool TryGetVrGrabTarget(Vector& origin, float carryRadius = 0.f) const;
     void UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse);
     void ClearUseGrab();
     // Last aim written to cmd->viewangles. GetShootAngles must use this, not

@@ -14621,14 +14621,43 @@ void __fastcall Hooks::dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle*
         a = *ang;
     if (m_VR && m_VR->UseGrabActive())
     {
+        // The game's carry radius (prop extent along the view + player hull),
+        // read from UpdateObject's frame: the VR hold point keeps the same
+        // clearance from the player, or large props overlap the hull and
+        // block walking. 0 = not that call site (fixed minimum only).
+        float carryRadius = 0.f;
+        const uint32_t callerRva = ServerRva(reinterpret_cast<uintptr_t>(_ReturnAddress()));
+        if (pos && ang && callerRva == Offsets::kGrabUpdateObjectSetTargetReturnRva
+            && reinterpret_cast<char*>(ang) == reinterpret_cast<char*>(pos) + Offsets::kGrabSetTargetPosToAngles)
+        {
+            BMVR_TRY
+            {
+                const float r = *reinterpret_cast<const float*>(reinterpret_cast<const char*>(pos) + Offsets::kGrabSetTargetPosToRadius);
+                if (r > 16.f && r < 512.f)
+                    carryRadius = r;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { carryRadius = 0.f; }
+        }
+        else
+        {
+            static bool s_siteLog;
+            if (!s_siteLog && callerRva != Offsets::kGrabUpdateObjectSetTargetReturnRva)
+            {
+                s_siteLog = true;
+                Game::logMsg("Grab SetTarget: caller rva 0x%X is not UpdateObject (0x%X): carry clearance uses the fixed minimum",
+                    callerRva, Offsets::kGrabUpdateObjectSetTargetReturnRva);
+            }
+        }
         Vector hand{};
-        if (m_VR->TryGetVrGrabTarget(hand))
+        if (m_VR->TryGetVrGrabTarget(hand, carryRadius))
         {
             static int s_tgtLog;
-            if (s_tgtLog < 8)
+            static float s_lastLoggedRadius = -1.f;
+            if (s_tgtLog < 16 && fabsf(carryRadius - s_lastLoggedRadius) > 4.f)
             {
-                Game::logMsg("Grab SetTarget palm (%.1f,%.1f,%.1f) was (%.1f,%.1f,%.1f)",
-                    hand.x, hand.y, hand.z, p.x, p.y, p.z);
+                Game::logMsg("Grab SetTarget palm (%.1f,%.1f,%.1f) was (%.1f,%.1f,%.1f) carry radius %.1f",
+                    hand.x, hand.y, hand.z, p.x, p.y, p.z, carryRadius);
+                s_lastLoggedRadius = carryRadius;
                 ++s_tgtLog;
             }
             p = hand;

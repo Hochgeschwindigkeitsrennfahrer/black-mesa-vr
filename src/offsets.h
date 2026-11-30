@@ -183,6 +183,14 @@ public:
     // beta 26234270. Was a server-byte pattern scan that never matched the client.
     static constexpr int kC_BlackMesaPlayer_GetShootAngles = 0x25E9A0; // beta 26627981 (26234270: 0x25AC20)
     static constexpr int kCGrabController_SetTargetPosition = 0x471FB0; // beta 26627981 (26234270: 0x4715E0)
+    // Return address of UpdateObject's SetTargetPosition call. Its caller frame
+    // (stable 26768221): pos = ebp-0x108, angles = ebp-0x120, and the carry
+    // radius R = |prop extent along the view| + player hull Length2D at
+    // ebp-0xC4 (= pos+0x44). The game keeps the hold point >= R from the
+    // player's centre line; the VR hold point (dGrabSetTarget) does the same.
+    static constexpr uint32_t kGrabUpdateObjectSetTargetReturnRva = 0x472BF5;
+    static constexpr int kGrabSetTargetPosToRadius = 0x44;
+    static constexpr int kGrabSetTargetPosToAngles = -0x18;
     // server.dll CBasePlayer::PlayerUse (stable 26768221, disassembled
     // 2026-11-24): thiscall, no args; early out unless IN_USE (0x20) is in
     // m_nButtons 0xAD8 | m_afButtonPressed 0xADC | m_afButtonReleased 0xAE0;
