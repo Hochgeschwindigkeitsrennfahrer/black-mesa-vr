@@ -125,10 +125,10 @@ defaults reach you with each update.
    This puts `d3d9.dll` in all three places it has to be: the game folder, `bin\` and `bin\thirdparty\dxvk-windows-x86\`.
 4. **Steam → Black Mesa → Properties → Launch Options:**
    ```text
-   -heapsize 524288 -processheap -high -novid -windowed -oldgameui
+   -heapsize 524288 -processheap -high -novid -windowed -oldgameui -enabledxvk
    ```
-   `-oldgameui` is required (the new game UI is upside-down in the headset). If the game's video menu shows
-   **Direct3D 9** as the renderer, also add `-enabledxvk`.
+   `-oldgameui` is required (the new game UI is upside-down in the headset). `-enabledxvk` makes the game load the
+   mod whatever renderer its video menu shows.
 
    **Linux, optional:** after a VR session Steam often spends a while "Processing Vulkan shaders" for Black Mesa.
    Steam's shader pre-cache doesn't cover the mod's DXVK, so it recompiles what you played. The mod keeps its own

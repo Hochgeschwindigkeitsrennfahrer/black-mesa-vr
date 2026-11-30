@@ -25,10 +25,10 @@ Full guide, screenshots and bug tracker:
      bin\d3d9.dll
      bin\thirdparty\dxvk-windows-x86\d3d9.dll
 3. Steam -> Black Mesa -> Properties -> Launch Options:
-     -heapsize 524288 -processheap -high -novid -windowed -oldgameui
+     -heapsize 524288 -processheap -high -novid -windowed -oldgameui -enabledxvk
    -oldgameui is required (the new game UI is upside-down in the headset).
-   If the game's video menu shows "Direct3D 9" as the renderer, also add
-   -enabledxvk.
+   -enabledxvk makes the game load the mod whatever renderer its video
+   menu shows.
    Linux, optional: after a VR session Steam often spends a while
    "Processing Vulkan shaders" for Black Mesa. Steam's shader pre-cache
    doesn't cover the mod's DXVK, so it recompiles what you played. The mod
@@ -113,7 +113,7 @@ it is never read itself.
 ----------------------
 - No bmvr_log.txt next to bms.exe: the mod did not load. Check that the
   game was closed while you copied, that d3d9.dll is in all three places,
-  and add -enabledxvk if the video menu shows Direct3D 9.
+  and that -enabledxvk is in the launch options.
 - Steam "Verify integrity of game files" puts the game's own d3d9.dll
   back in the DXVK folder: copy the mod files again afterwards.
 - World upside-down with Virtual Desktop: set its OpenXR Runtime to VDXR.
