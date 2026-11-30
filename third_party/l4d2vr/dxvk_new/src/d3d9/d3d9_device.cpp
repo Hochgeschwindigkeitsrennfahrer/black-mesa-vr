@@ -12430,6 +12430,13 @@ namespace dxvk {
       && map.view->image()->info().extent.height == th;
 
     if (reuse) {
+      // Ring/soft/level changes (panel) are always logged; gaze-only moves are not
+      const bool settingsChanged = map.r[0] != r[0] || map.r[1] != r[1] || map.r[2] != r[2]
+        || map.soft != soft || map.level != level;
+      if (settingsChanged)
+        bmvr::Log("Foveation map %c settings: rings %.2f/%.2f/%.2f soft %.2f level %u",
+          eyeIndex == 0 ? 'L' : 'R', r[0], r[1], r[2], soft, level);
+
       EmitCs([
         cImage   = map.view->image(),
         cStaging = std::move(staging),

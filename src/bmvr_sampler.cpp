@@ -12,6 +12,7 @@
 // (The first version suspended threads ~1 kHz to sample them; that paused
 // lock holders and invented contention, and its stack chains were stale.)
 #include "bmvr_sampler.h"
+#include "bmvr_flags.h"
 #include "bmvr_prof.h"
 #include "bmvr_seh.h"
 #include "game.h"
@@ -702,10 +703,15 @@ namespace bmvr::sampler
                 if (n >= 20)
                 {
                     std::sort(s_intervals, s_intervals + n);
-                    Game::logMsg("Frame times (%.0f s): %d frames, %.1f %% <= %.1f ms (%d Hz%s), p50 %.2f, p95 %.2f, p99 %.2f, max %.1f ms",
+                    // Foveation settings on the same line, so panel changes during play
+                    // can be matched to frame times afterwards.
+                    Game::logMsg("Frame times (%.0f s): %d frames, %.1f %% <= %.1f ms (%d Hz%s), p50 %.2f, p95 %.2f, p99 %.2f, max %.1f ms"
+                        " | foveated %d sharp %.2f half %.2f soft %.2f",
                         (now - s_startMs) / 1000.0, n, 100.0 * fast / n, onTimeMs, refHz, hz > 0 ? " headset" : ", headset rate not known yet",
                         s_intervals[n / 2], s_intervals[n * 95 / 100],
-                        s_intervals[n * 99 / 100], s_intervals[n - 1]);
+                        s_intervals[n * 99 / 100], s_intervals[n - 1],
+                        static_cast<int>(bmvr::g_Foveated + 0.5f), bmvr::g_FoveatedInner,
+                        std::max(bmvr::g_FoveatedMid, bmvr::g_FoveatedInner), bmvr::g_FoveatedSoftEdge);
                 }
             }
         }
