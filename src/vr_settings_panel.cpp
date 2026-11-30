@@ -2228,13 +2228,14 @@ namespace
     }
     // Hip height arrows on the figure: up above the hip zone box, down below.
     // Texture px, y from the figure row's top (both figure rows share it).
-    constexpr int kHipArrowW = 84, kHipArrowH = 46, kHipArrowGap = 8;
+    // Hit area = the box's width x 54 px (easy to point at in VR); the drawn
+    // triangle is small, near the box (user 2026-11-30: big ones spoilt the figure).
+    constexpr int kHipArrowH = 54, kHipArrowGap = 2, kHipArrowDrawW = 36, kHipArrowDrawH = 18;
     ZoneBox HipArrowBox(int hip, bool up)
     {
         const ZoneBox b = GestureZoneBox(hip == 0 ? bmvr::kGestureHipLeft : bmvr::kGestureHipRight);
-        const int cx = (b.x0 + b.x1) / 2;
-        return up ? ZoneBox{ cx - kHipArrowW / 2, b.y0 - kHipArrowGap - kHipArrowH, cx + kHipArrowW / 2, b.y0 - kHipArrowGap }
-                  : ZoneBox{ cx - kHipArrowW / 2, b.y1 + kHipArrowGap, cx + kHipArrowW / 2, b.y1 + kHipArrowGap + kHipArrowH };
+        return up ? ZoneBox{ b.x0, b.y0 - kHipArrowGap - kHipArrowH, b.x1, b.y0 - kHipArrowGap }
+                  : ZoneBox{ b.x0, b.y1 + kHipArrowGap, b.x1, b.y1 + kHipArrowGap + kHipArrowH };
     }
     int HipHeightRow(int hip)
     {
@@ -2494,23 +2495,26 @@ namespace
                     const ZoneBox a = HipArrowBox(hip, up != 0);
                     const bool limit = up ? cm >= 20.f - 1e-3f : cm <= -30.f + 1e-3f;
                     const bool hov = row >= 0 && hoverRow == row && hoverZone == (up ? 2 : 0);
-                    const COLORREF fill = limit ? kDisabledBtn : hov ? kBtnHover : kBtn;
+                    const COLORREF fill = limit ? RGB(70, 74, 80) : hov ? kBtnHover : RGB(150, 156, 164);
                     HBRUSH br = CreateSolidBrush(fill);
-                    HPEN pen = CreatePen(PS_SOLID, 2, hov ? kAmber : RGB(200, 206, 214));
+                    HPEN pen = CreatePen(PS_SOLID, 1, fill);
                     HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, pen);
-                    const int cx = (a.x0 + a.x1) / 2;
+                    // Small triangle at the zone box's edge (hovered: a bit bigger).
+                    const int cx = (a.x0 + a.x1) / 2, hw = (hov ? kHipArrowDrawW + 8 : kHipArrowDrawW) / 2;
+                    const int th = hov ? kHipArrowDrawH + 4 : kHipArrowDrawH;
+                    const int ty0 = up ? top + a.y1 - 6 - th : top + a.y0 + 6;
                     POINT tri[3];
                     if (up)
                     {
-                        tri[0] = POINT{ cx, top + a.y0 };
-                        tri[1] = POINT{ a.x1, top + a.y1 };
-                        tri[2] = POINT{ a.x0, top + a.y1 };
+                        tri[0] = POINT{ cx, ty0 };
+                        tri[1] = POINT{ cx + hw, ty0 + th };
+                        tri[2] = POINT{ cx - hw, ty0 + th };
                     }
                     else
                     {
-                        tri[0] = POINT{ a.x0, top + a.y0 };
-                        tri[1] = POINT{ a.x1, top + a.y0 };
-                        tri[2] = POINT{ cx, top + a.y1 };
+                        tri[0] = POINT{ cx - hw, ty0 };
+                        tri[1] = POINT{ cx + hw, ty0 };
+                        tri[2] = POINT{ cx, ty0 + th };
                     }
                     Polygon(dc, tri, 3);
                     SelectObject(dc, op);
