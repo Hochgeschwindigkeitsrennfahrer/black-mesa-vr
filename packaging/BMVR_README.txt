@@ -146,3 +146,10 @@ need a legitimate copy of Black Mesa. This mod does not include or
 distribute any Black Mesa or Valve game files, code or assets, and it is
 not sold. Black Mesa is a trademark of Crowbar Collective. Half-Life is a
 trademark of Valve Corporation.
+
+
+Third-party licenses
+--------------------
+Black Mesa VR includes open-source software (DXVK, MinHook, OpenVR and
+OpenXR headers, the OpenXR loader and others). Their copyright notices and
+licenses are in THIRD_PARTY_NOTICES.txt next to this file.
