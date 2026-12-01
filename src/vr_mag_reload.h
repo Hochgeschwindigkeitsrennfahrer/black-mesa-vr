@@ -99,6 +99,10 @@ namespace MagReload
         // well from where its top meets the well's mouth to seated (model
         // units at scale 1); 0 = it snaps in near the well.
         float slideDepth = 0.f;
+        // Rail direction: -1 = the seated magazine's axis that points up the
+        // gun; 0..2 = this bone axis (Blue Shift's crossbow bolt slides along
+        // its own length onto the rail), the magazine coming from its - side.
+        int slideAxis = -1;
     };
     const WeaponDef& Def(int weapon);
 
@@ -138,6 +142,12 @@ namespace MagReload
     extern std::atomic<float> g_SeatDistCm;   // last magazine -> well distance (cm)
     extern std::atomic<float> g_SeatAngleDeg; // last magazine angle off its seated pose
     extern std::atomic<bool> g_NearBolt;   // left hand is at the bolt/slide
+    // Tighter (1x the grab radius, hand anchor only): racking a gun that is
+    // already chambered, which must not steal a two-hand grip squeeze.
+    extern std::atomic<bool> g_NearBoltTight;
+    // GetTickCount() of the last frame the two-hand grip was on (game ->
+    // game: the grip may be let go by the same squeeze that grabs a bolt).
+    extern std::atomic<unsigned long> g_TwoHandOnMs;
     extern std::atomic<float> g_BoltPull;  // 0..1 of boltTravel while grabbed
     // RPG: the rocket in the hand is on the tube axis in front of the muzzle
     // (0 = just engaged at the muzzle .. 1 = seated), -1 = not in the tube.

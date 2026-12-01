@@ -1041,7 +1041,8 @@ namespace bmvr
     extern bool g_MenuAConfirm;
     // Shotgun manual reload: one push loads two shells (on by default).
     extern bool g_ShotgunTwoShells;
-    // Magazines slide in (MagReload WeaponDef::slideDepth, the glock): one in
+    // Magazines slide in (MagReload WeaponDef::slideDepth: glock, MP5,
+    // crossbow magazine / Blue Shift's bolt): one in
     // line with the magwell locks onto its axis and has to be pushed home
     // (click) instead of snapping in near it. On by default.
     extern bool g_MagSlideIn;

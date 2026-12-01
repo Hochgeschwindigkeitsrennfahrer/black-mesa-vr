@@ -6358,6 +6358,7 @@ namespace
         {
             MagReload::g_NearWell.store(false);
             MagReload::g_NearBolt.store(false);
+            MagReload::g_NearBoltTight.store(false);
             return;
         }
         const MagReload::WeaponDef& def = MagReload::Def(weapon);
@@ -6431,6 +6432,7 @@ namespace
             const float boltDist = (std::min)(segDist(anchor), segDist(fistCentre));
             const bool atBolt = handOk && boltDist < 1.5f * bmvr::g_VrBoltGrabRadius * vmScale;
             MagReload::g_NearBolt.store(atBolt);
+            MagReload::g_NearBoltTight.store(handOk && segDist(anchor) < bmvr::g_VrBoltGrabRadius * vmScale);
             static thread_local DWORD s_boltLogMs = 0;
             if (handOk && MagReload::g_NeedRack.load() && GetTickCount() - s_boltLogMs > 1000)
             {
@@ -6511,6 +6513,7 @@ namespace
         }
         else
             MagReload::g_NearBolt.store(false);
+            MagReload::g_NearBoltTight.store(false);
 
         // ---- magazine ----
         if (s_mag < 0 || s_mag >= nBones)
@@ -7181,6 +7184,13 @@ namespace
                     bestDot = d;
                     best = j;
                 }
+            }
+            // Or a fixed bone axis (WeaponDef::slideAxis: Blue Shift's bolt
+            // slides along its own length onto the rail).
+            if (rail && def.slideAxis >= 0 && def.slideAxis < 3)
+            {
+                best = def.slideAxis;
+                bestDot = 1.f;
             }
             Vector A, H;
             if (best >= 0)

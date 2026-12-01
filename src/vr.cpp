@@ -17574,6 +17574,8 @@ void VR::ApplyTwoHandWeaponAim()
     }
 
     const bool was = m_TwoHandActive;
+    if (was)
+        MagReload::g_TwoHandOnMs.store(GetTickCount(), std::memory_order_relaxed);
     if (m_TwoHandActive && bmvr::g_TwoHandGripToggle)
     {
         // Latched: a new squeeze lets go, and so does a support hand taken
@@ -17624,7 +17626,8 @@ void VR::ApplyTwoHandWeaponAim()
         // attaches as usual instead of being a separate pump grab.
         && (MagReload::PumpFollowsSupportHand()
             || (!MagReload::g_BoltGrab.load(std::memory_order_relaxed)
-                && !(MagReload::g_NeedRack.load(std::memory_order_relaxed) && MagReload::g_NearBolt.load(std::memory_order_relaxed)))))
+                && !(MagReload::g_NeedRack.load(std::memory_order_relaxed) && MagReload::g_NearBolt.load(std::memory_order_relaxed))
+                && !MagReload::g_NearBoltTight.load(std::memory_order_relaxed))))
     {
         bool onPoint = pistol
             ? (distToGrip < enterR)
@@ -24820,6 +24823,8 @@ std::atomic<bool> MagReload::g_NearWell{ false };
 std::atomic<float> MagReload::g_SeatDistCm{ 0.f };
 std::atomic<float> MagReload::g_SeatAngleDeg{ 0.f };
 std::atomic<bool> MagReload::g_NearBolt{ false };
+std::atomic<bool> MagReload::g_NearBoltTight{ false };
+std::atomic<unsigned long> MagReload::g_TwoHandOnMs{ 0 };
 std::atomic<float> MagReload::g_BoltPull{ 0.f };
 std::atomic<float> MagReload::g_RpgInsert{ -1.f };
 std::atomic<float> MagReload::g_MagSlide{ -1.f };
@@ -25127,15 +25132,19 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
     // come from the Half-Life 2 sounds the game mounts itself (hl2/).
     // Trailing fields: objLength, magBelowCentre, entryCm, scrubSeq,
     // roundBone, roundTip, boltRider, seatAxis, singleShot, seatBody, seatRel,
-    // handRaiseCm, slideDepth (glock: magazine 7.0 long along the gun's up,
-    // Blue Shift 6.7, its base ~0.3 under the grip when seated).
+    // handRaiseCm, slideDepth, slideAxis. slideDepth: glock 6.5 (magazine
+    // 7.0 long along the gun's up, its base under the grip; Black Mesa's own
+    // clip slides it in straight ~6 units), MP5 3 (its clips rock the
+    // magazine in: a short straight push), crossbow magazine 2 (its clip:
+    // ~1.8 straight), Blue Shift's bolt 3 along its own length (its clip:
+    // 3.0 straight along bone y).
     static const WeaponDef kDefs[kWeaponCount] = {
         { "none", nullptr, nullptr, 0, 0.f, false, nullptr, nullptr, { 0, 0, 0 }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, nullptr },
         // Centres measured from v_mp5 / v_glock / v_shotgun (bind pose, 2026-11-17).
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -8.93f, -8.32f }, { 1.04f, -14.23f, 1.49f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.26f },
+          0.f, 5.26f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 3.f },
         // Slide locks back when fired dry (user 2026-11-24: realistic, and
         // shows the gun is empty); a short rack with the new magazine seated
         // lets it forward.
@@ -25153,7 +25162,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "crossbow", "clip_export_bone", nullptr, 5, 0.f, false,
           "weapons/crossbow/empty.wav", nullptr,
           { 0.01f, -0.33f, 0.20f }, { 1.88f, -0.77f, 0.06f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
-          0.f, 6.21f },
+          0.f, 6.21f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f },
         // .357: speed loader into the swung-out cylinder (Chamber); the
         // cylinder scrubs the stock gun_reload1 clip.
         { "357", "speed_loader", nullptr, 6, 0.f, false,
@@ -25181,7 +25190,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -0.39f, 0.94f }, { 0.67f, -0.07f, -0.02f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.31f },
+          0.f, 5.31f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 3.f },
         // Magazine (bodygroup mag, carries its top round) only drawn while
         // the hands need it (BlueShiftMagBody in hooks.cpp). Its reload pose
         // holds it deep in the palm (user 2026-12-01: hard to bring up to the
@@ -25208,7 +25217,8 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
           "weapons/crossbow/empty.wav", nullptr,
           { 0.01f, -1.52f, 0.01f }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
           0.f, 0.f, 0.f, nullptr, nullptr, nullptr, nullptr, 1, true,
-          "body_export_bone", { 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 1.073f, 0.f, 1.f, 0.f, -12.679f } },
+          "body_export_bone", { 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 1.073f, 0.f, 1.f, 0.f, -12.679f },
+          0.f, 3.f, 1 },
         // gun_reload_empty1 is Black Mesa's gun_reload1 with Blue Shift's arms:
         // cylinder out, empties out, loader in, cylinder shut at the same
         // cycles, so the timed scrub carries over. A round is a casing
@@ -25364,6 +25374,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     static bool s_carryPending[kWeaponCount] = {};
     static bool s_reloadWas = false, s_gripWas = false, s_attackWas = false;
     static bool s_boltFull = false;
+    static bool s_boltWasChambered = false; // grabbed with a round in the chamber
     static DWORD s_pulseUntil = 0;
     static bool s_pulseReload = false;
     static int s_lastWeapon = kWeaponNone;
@@ -26176,12 +26187,17 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // lets go of the handle (also with the two-hand grip toggle: user
     // 2026-11-19, the toggle kept the MP5 handle held after the grip was
     // released and the hand moving back still finished the pull).
-    else if (!boltGrab && gripEdge && w.mag != kInHand && !w.chambered && slideReadyNow() && g_NearBolt.load())
+    // Also on a chambered gun (user 2026-12-01: rack it any time; a full
+    // stroke throws out the chambered round), then only right at the
+    // slide/handle and not out of a two-hand grip.
+    else if (!boltGrab && gripEdge && w.mag != kInHand && slideReadyNow()
+        && (w.chambered ? (g_NearBoltTight.load() && now - g_TwoHandOnMs.load() > 300) : g_NearBolt.load()))
     {
         boltGrab = true;
         s_boltFull = false;
+        s_boltWasChambered = w.chambered;
         PulseHandHaptic(OffHandRole(), 1500, 0.5f);
-        Game::logMsg("Mag reload: %s bolt grabbed", def.name);
+        Game::logMsg("Mag reload: %s bolt grabbed (chambered %d)", def.name, w.chambered ? 1 : 0);
     }
     else if (w.mag == kEmpty && gripEdge && atLeftHip() && gameRounds == 0)
         outOfAmmo("magazine");
@@ -26199,8 +26215,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // Slide-in rail (WeaponDef::slideDepth): a buzz when the magazine
         // locks onto the well, light ticks while it slides (stronger the
         // further in), the click when it seats (a quarter in, the draw code).
-        // Let go once it has started into the well (20 % in), it goes home
-        // (user 2026-12-01); a magazine only touched onto the mouth falls.
+        // Let go once it is a quarter into the well, it goes home (user
+        // 2026-12-01); a magazine only touched onto the mouth falls.
         const float slide = g_MagSlide.load();
         const bool onRail = slide >= 0.f;
         {
@@ -26215,7 +26231,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             }
             s_railWas = onRail;
         }
-        if (g_NearWell.load() || (released && onRail && slide >= 0.2f))
+        if (g_NearWell.load() || (released && onRail && slide >= 0.25f))
         {
             if (!g_NearWell.load())
                 Game::logMsg("Mag reload: %s magazine let go %.0f%% in, pushed home", def.name, slide * 100.f);
@@ -26268,11 +26284,27 @@ void VR::UpdateMagReload(uint32_t& buttons)
         const float pull = g_BoltPull.load();
         if (pull >= 0.2f)
             s_slideArmed = true;
-        if (pull >= 0.85f || (released && s_slideArmed))
+        // Chambered (a rack that was not needed): only a full stroke cycles
+        // it and throws the round out; a partial one lets the slide go home.
+        if (s_boltWasChambered && w.chambered && pull < 0.85f && released)
+        {
+            boltGrab = false;
+            s_slideArmed = false;
+            s_boltWasChambered = false;
+            sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideForward, def.boltSound));
+            Game::logMsg("Mag reload: %s slide let go part way (pull %.2f), round stays chambered", def.name, pull);
+        }
+        else if (pull >= 0.85f || (released && s_slideArmed && !s_boltWasChambered))
         {
             boltGrab = false;
             s_boltFull = false;
             s_slideArmed = false;
+            if (s_boltWasChambered && w.chambered && clip > 0 && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+            {
+                Game::logMsg("Mag reload: %s racked while chambered, round ejected (clip %d -> %d)", def.name, clip, clip - 1);
+                clip -= 1;
+            }
+            s_boltWasChambered = false;
             w.chambered = (w.mag == kLoaded) && clip > 0;
             sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideForward, def.boltSound));
             ReloadHaptic(ReloadFeel::Chamber);
@@ -26295,6 +26327,15 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // round; without one it only cycles (and closes a locked slide).
             boltGrab = false;
             s_boltFull = false;
+            // Racked with a round chambered: that round is thrown out (as on
+            // the real Glock and MP5: a full pull of the slide / charging
+            // handle extracts it), the next one comes up from the magazine.
+            if (s_boltWasChambered && w.chambered && clip > 0 && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+            {
+                Game::logMsg("Mag reload: %s racked while chambered, round ejected (clip %d -> %d)", def.name, clip, clip - 1);
+                clip -= 1;
+            }
+            s_boltWasChambered = false;
             w.chambered = (w.mag == kLoaded) && clip > 0;
             // MP5: Black Mesa's own charging handle (HL2's smg1 switch was
             // louder on the left).
