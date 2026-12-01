@@ -6358,7 +6358,7 @@ namespace
         {
             MagReload::g_NearWell.store(false);
             MagReload::g_NearBolt.store(false);
-            MagReload::g_NearBoltTight.store(false);
+            MagReload::g_BoltScore.store(9.f);
             return;
         }
         const MagReload::WeaponDef& def = MagReload::Def(weapon);
@@ -6432,7 +6432,7 @@ namespace
             const float boltDist = (std::min)(segDist(anchor), segDist(fistCentre));
             const bool atBolt = handOk && boltDist < 1.5f * bmvr::g_VrBoltGrabRadius * vmScale;
             MagReload::g_NearBolt.store(atBolt);
-            MagReload::g_NearBoltTight.store(handOk && segDist(anchor) < bmvr::g_VrBoltGrabRadius * vmScale);
+            MagReload::g_BoltScore.store(handOk ? boltDist / (1.5f * bmvr::g_VrBoltGrabRadius * vmScale) : 9.f);
             static thread_local DWORD s_boltLogMs = 0;
             if (handOk && MagReload::g_NeedRack.load() && GetTickCount() - s_boltLogMs > 1000)
             {
@@ -6513,7 +6513,7 @@ namespace
         }
         else
             MagReload::g_NearBolt.store(false);
-            MagReload::g_NearBoltTight.store(false);
+            MagReload::g_BoltScore.store(9.f);
 
         // ---- magazine ----
         if (s_mag < 0 || s_mag >= nBones)
@@ -6554,6 +6554,22 @@ namespace
         {
             std::memcpy(t_Ghost.magM, haveSeatFixed ? seatFixed : m, sizeof(t_Ghost.magM));
             t_Ghost.mag = true;
+            // A bolt that slides on along its own axis (Blue Shift's
+            // crossbow, WeaponDef::slideAxis): the guide sits where it goes
+            // onto the rail, not where it ends up (user 2026-12-01: the
+            // guide at the seat suggested putting it straight there).
+            if (def.slideDepth > 0.f && def.slideAxis >= 0 && def.slideAxis < 3 && bmvr::g_MagSlideIn)
+            {
+                const int k = def.slideAxis;
+                Vector a(t_Ghost.magM[k], t_Ghost.magM[4 + k], t_Ghost.magM[8 + k]);
+                if (VectorNormalize(a) > 1e-5f)
+                {
+                    const float back = def.slideDepth * vmScale;
+                    t_Ghost.magM[3] -= a.x * back;
+                    t_Ghost.magM[7] -= a.y * back;
+                    t_Ghost.magM[11] -= a.z * back;
+                }
+            }
         }
         else if (weapon == MagReload::kWeapon357 && GhostMatrixUsable(bones + s_wellBone * 12))
         {
@@ -7219,8 +7235,10 @@ namespace
                 // within 25 deg. Was up to 45 % in, past the seat point, so
                 // smacking it onto the grip from the side seated it at once
                 // (user 2026-12-01).
+                // Tilt allowed per gun (WeaponDef::slideConeDeg; 25 deg).
+                const float cone = def.slideConeDeg * (3.14159265f / 180.f);
                 if (!s_railOn && along >= -1.3f * depth && along <= -0.85f * depth && radial < 3.f * cm
-                    && cosA > 0.906f)
+                    && cosA > std::cos(cone))
                 {
                     s_railOn = true;
                     s_railStart = (std::max)(0.f, 1.f + along / (depth > 1e-4f ? depth : 1.f));
@@ -7228,8 +7246,9 @@ namespace
                         def.name, -along / cm, radial / cm, std::acos(std::clamp(cosA, -1.f, 1.f)) * 57.2958f);
                 }
                 // Off again: hand 6 cm off the axis, pulled out past the mouth,
-                // or turned 45 deg away.
-                else if (s_railOn && (radial > 6.f * cm || along < -1.45f * depth || cosA < 0.707f))
+                // or turned 20 deg past the lock-on tilt.
+                else if (s_railOn && (radial > 6.f * cm || along < -1.45f * depth
+                    || cosA < std::cos((std::min)(cone + 0.349f, 1.4f))))
                 {
                     s_railOn = false;
                     Game::logMsg("Mag reload: %s magazine off the rail (%.1f cm below the seat, %.1f cm off the axis)",
@@ -7247,9 +7266,10 @@ namespace
                     const float in = 1.f + p / (depth > 1e-4f ? depth : 1.f);
                     MagReload::g_MagSlide.store(in, std::memory_order_relaxed);
                     // Seated from a quarter in (user 2026-12-01: the controllers
-                    // collide long before the magazine is home), and only once
+                    // collide long before the magazine is home; WeaponDef::
+                    // slideSeat, more for the MP5), and only once
                     // pushed at least 15 % of the travel along the rail.
-                    MagReload::g_NearWell.store(in >= 0.25f && in >= s_railStart + 0.15f);
+                    MagReload::g_NearWell.store(in >= def.slideSeat && in >= s_railStart + 0.15f);
                     MagReload::g_SeatDistCm.store(-p / cm, std::memory_order_relaxed);
                     MagReload::g_SeatAngleDeg.store(0.f, std::memory_order_relaxed);
                     if (now - s_railLogMs > 1000)
@@ -13381,6 +13401,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     {
                         const int want = MagReload::WantedClipHandPose();
                         if ((want == ClipHandPose::kMp5Bolt && std::strstr(modelName, "v_mp5"))
+                            || (want == ClipHandPose::kMp5Mag && std::strstr(modelName, "v_mp5")
+                                && MagReload::g_MagHold.load(std::memory_order_relaxed))
                             || (want == ClipHandPose::kGlockSlide && std::strstr(modelName, "v_glock")))
                             t_SnapClipPose = want;
                     }

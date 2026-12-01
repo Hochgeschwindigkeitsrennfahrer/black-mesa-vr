@@ -103,6 +103,12 @@ namespace MagReload
         // gun; 0..2 = this bone axis (Blue Shift's crossbow bolt slides along
         // its own length onto the rail), the magazine coming from its - side.
         int slideAxis = -1;
+        // How far in (0..1 of slideDepth) it seats, held or let go, and how
+        // far (deg) it may be tilted off the well's axis to lock on. The MP5
+        // went home in the air at 25 % and only took a magazine held straight
+        // (user 2026-12-01: its curved magazine is rocked in).
+        float slideSeat = 0.25f;
+        float slideConeDeg = 25.f;
     };
     const WeaponDef& Def(int weapon);
 
@@ -118,6 +124,9 @@ namespace MagReload
     // still moves it (glock fired dry).
     constexpr float kSlideHeldBack = 0.9f;
     extern std::atomic<bool> g_BoltGrab;    // left grip holds the bolt/slide
+    // MP5: the hand that seated the magazine still holds it (grip kept
+    // held, user 2026-12-01); the gun's own left hand is drawn on it.
+    extern std::atomic<bool> g_MagHold;
     extern std::atomic<bool> g_NeedRack;    // chamber empty: the bolt/slide is grabbable
     extern std::atomic<unsigned> g_DropTick; // a magazine left the gun/hand at this GetTickCount
     extern std::atomic<int> g_DropFrom;     // 0 = from the gun, 1 = from the hand
@@ -142,9 +151,16 @@ namespace MagReload
     extern std::atomic<float> g_SeatDistCm;   // last magazine -> well distance (cm)
     extern std::atomic<float> g_SeatAngleDeg; // last magazine angle off its seated pose
     extern std::atomic<bool> g_NearBolt;   // left hand is at the bolt/slide
-    // Tighter (1x the grab radius, hand anchor only): racking a gun that is
-    // already chambered, which must not steal a two-hand grip squeeze.
-    extern std::atomic<bool> g_NearBoltTight;
+    // Hand distance to the bolt/slide over its grab radius (< 1 = in reach,
+    // 9 = no bolt), and to the two-hand grip spot over its grab zone (same
+    // scale). A squeeze where both reach takes the nearer one (BoltWins).
+    extern std::atomic<float> g_BoltScore;
+    extern std::atomic<float> g_SupportScore;
+    inline bool BoltWins()
+    {
+        const float b = g_BoltScore.load(std::memory_order_relaxed);
+        return b < 1.f && b < g_SupportScore.load(std::memory_order_relaxed);
+    }
     // GetTickCount() of the last frame the two-hand grip was on (game ->
     // game: the grip may be let go by the same squeeze that grabs a bolt).
     extern std::atomic<unsigned long> g_TwoHandOnMs;
