@@ -8311,6 +8311,8 @@ namespace
             if (!hdr)
                 continue;
             s_done |= 1u << i;
+            if (Hooks::m_VR)
+                Hooks::m_VR->NoteViewmodelIdlePose(kPrepatchViewmodels[i], hdr);
             ApplyFidgetSoundMute(hdr);
             Apply357BrassMute(hdr);
             ApplyStockReloadSoundMute(hdr);
@@ -8335,6 +8337,14 @@ namespace
             }
         }
         NoteWeaponRootFromHdr(hdr, modelName);
+        // Guns not precached at map start (picked up later): their idle pose
+        // for the auto pose, once per header (the call itself is once per model).
+        static unsigned char* s_autoPoseHdr = nullptr;
+        if (hdr && hdr != s_autoPoseHdr && Hooks::m_VR)
+        {
+            s_autoPoseHdr = hdr;
+            Hooks::m_VR->NoteViewmodelIdlePose(modelName, hdr);
+        }
         if (hdr)
         {
             g_LastViewmodelStudioHdr = hdr;

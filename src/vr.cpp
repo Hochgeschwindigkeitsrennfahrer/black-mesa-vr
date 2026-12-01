@@ -3,6 +3,8 @@
 #include "vr_sound_cuts.h"
 #include "vr_mag_reload.h"
 #include "vr_clip_hand_poses_bshift.h"
+#include "vm_autopose.h"
+#include "bmvr_seh.h"
 #include "bmvr_prof.h"
 #include "bmvr_sampler.h"
 #include "game.h"
@@ -16814,13 +16816,90 @@ void VR::NoteSceneCubemap(IDirect3DBaseTexture9* texture)
     }
 }
 
+namespace
+{
+    // Idle poses measured from the loaded viewmodels (vm_autopose), keyed by
+    // the lowercase file name ("v_mp5.mdl"). Models stay the same for the
+    // session; a failed measurement is kept too (not retried).
+    struct AutoPoseEntry
+    {
+        bool ok = false;
+        vm_autopose::IdlePose pose;
+    };
+    std::mutex g_AutoPoseMutex;
+    std::unordered_map<std::string, AutoPoseEntry> g_AutoPoses;
+
+    std::string AutoPoseName(const char* modelName)
+    {
+        std::string s = modelName ? modelName : "";
+        const size_t slash = s.find_last_of("/\\");
+        if (slash != std::string::npos)
+            s.erase(0, slash + 1);
+        for (char& c : s)
+            c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+        return s;
+    }
+
+    bool FindAutoPose(const char* modelName, AutoPoseEntry& out)
+    {
+        std::lock_guard<std::mutex> lock(g_AutoPoseMutex);
+        const auto it = g_AutoPoses.find(AutoPoseName(modelName));
+        if (it == g_AutoPoses.end())
+            return false;
+        out = it->second;
+        return true;
+    }
+}
+
+void VR::NoteViewmodelIdlePose(const char* modelName, const unsigned char* hdr)
+{
+    if (!modelName || !modelName[0] || !hdr)
+        return;
+    const std::string name = AutoPoseName(modelName);
+    if (name.compare(0, 2, "v_") != 0)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(g_AutoPoseMutex);
+        if (g_AutoPoses.count(name))
+            return;
+    }
+    AutoPoseEntry e;
+    const char* why = "header not readable";
+    if (bmvr::seh::IsReadable(hdr, 408))
+    {
+        int len = 0;
+        std::memcpy(&len, hdr + 76, sizeof(len));
+        if (len >= 408 && len < (64 << 20) && bmvr::seh::IsReadable(hdr, static_cast<size_t>(len)))
+            e.ok = vm_autopose::Measure(hdr, static_cast<size_t>(len), e.pose, &why);
+        else
+            why = "header length";
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_AutoPoseMutex);
+        if (!g_AutoPoses.emplace(name, e).second)
+            return;
+    }
+    if (e.ok)
+        Game::logMsg("Gun idle pose %s: checksum %d, %s yaw %.2f pitch %.2f, fist %s(%.2f %.2f %.2f)", name.c_str(),
+            e.pose.checksum, e.pose.attachment[0] ? e.pose.attachment : "no barrel attachment", e.pose.yaw,
+            e.pose.pitch, e.pose.hasFist ? "" : "none ", e.pose.fist[0], e.pose.fist[1], e.pose.fist[2]);
+    else
+        Game::logMsg("Gun idle pose %s: not measured (%s), no auto pose", name.c_str(), why ? why : "?");
+    // The held gun was classified before its pose was known: classify again.
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (m_VmClass.autoPosePending && AutoPoseName(m_LastViewmodelModel.c_str()) == name)
+        m_LastViewmodelModel.clear();
+}
+
 void VR::NoteViewmodelModel(const char* modelName)
 {
     if (!modelName || !modelName[0])
         return;
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    if (m_LastViewmodelModel != modelName)
+    const int autoPoseMode = static_cast<int>(bmvr::g_GunAutoPose + 0.5f);
+    if (m_LastViewmodelModel != modelName || autoPoseMode != m_VmClassAutoPoseMode)
     {
+        m_VmClassAutoPoseMode = autoPoseMode;
         m_LastViewmodelModel = modelName;
         ClassifyViewmodel(modelName, m_VmClass);
         m_OffhandGripBoneValid = false;
@@ -16843,6 +16922,69 @@ void VR::NoteViewmodelModel(const char* modelName)
         if (m_VmClass.numpadKey == "satchel") flags |= kVmFlagSatchel;
         m_VmClassFlags.store(flags, std::memory_order_relaxed);
         Game::logMsg("Viewmodel model %s", modelName);
+    }
+}
+
+namespace
+{
+    // A mod's own gun model (other checksum than Black Mesa's) without hand
+    // tuning for that game: move it so its barrel and fist sit where Black
+    // Mesa's model for the same weapon has them (vm_autopose). Logged once
+    // per model, also when not applied, for later tuning.
+    void ApplyAutoPose(const char* modelName, VR::ViewmodelClass& out)
+    {
+        if (out.numpadKey.empty() || out.numpadKey == "default" || static_cast<int>(bmvr::g_GunAutoPose + 0.5f) == 0)
+            return;
+        AutoPoseEntry e;
+        if (!FindAutoPose(modelName, e))
+        {
+            out.autoPosePending = true;
+            return;
+        }
+        if (!e.ok)
+            return;
+        const vm_autopose::Delta d = vm_autopose::Correction(out.numpadKey.c_str(), e.pose);
+        if (!d.known || d.sameModel)
+            return;
+        const bool angle = d.angle && d.angleInRange
+            && (std::fabs(d.dax) >= vm_autopose::kMinAngleDeg || std::fabs(d.day) >= vm_autopose::kMinAngleDeg);
+        const bool move = d.position && d.positionInRange
+            && std::sqrt(d.dox * d.dox + d.doy * d.doy + d.doz * d.doz) >= vm_autopose::kMinMoveUnits;
+        const char* verdict = "applied";
+        if (out.poseTunedForGame)
+            verdict = "NOT applied (hand-tuned for this game)";
+        else if (!angle && !move)
+            verdict = "nothing to apply (below the minimum or out of range)";
+        static std::mutex s_logMutex;
+        static std::vector<std::string> s_logged;
+        {
+            std::lock_guard<std::mutex> lock(s_logMutex);
+            const std::string name = AutoPoseName(modelName);
+            const std::string logKey = name + "#" + std::to_string(static_cast<int>(bmvr::g_GunAutoPose + 0.5f));
+            if (std::find(s_logged.begin(), s_logged.end(), logKey) == s_logged.end())
+            {
+                s_logged.push_back(logKey);
+                Game::logMsg("Gun auto pose %s (%s, checksum %d, Black Mesa's %d): ax %+.2f ay %+.2f deg%s, "
+                    "ox %+.2f oy %+.2f oz %+.2f%s -> %s", name.c_str(), out.numpadKey.c_str(), e.pose.checksum,
+                    d.refChecksum, d.dax, d.day,
+                    d.angle ? (d.angleInRange ? "" : " (out of range)") : " (no barrel attachment)",
+                    d.dox, d.doy, d.doz,
+                    d.position ? (d.positionInRange ? "" : " (out of range)") : " (no fist bones)", verdict);
+            }
+        }
+        if (out.poseTunedForGame)
+            return;
+        if (angle)
+        {
+            out.ax += d.dax;
+            out.ay += d.day;
+        }
+        if (move)
+        {
+            out.ox += d.dox;
+            out.oy += d.doy;
+            out.oz += d.doz;
+        }
     }
 }
 
@@ -16915,7 +17057,9 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
     // its hand came out ~7 cm ahead of the controller (log 2026-12-01: fist
     // 3.0 cm behind it, the glock's 10.1 as in Black Mesa) and the ammo
     // counter sat on the hand (user). Back by the same 7 cm.
-    if (out.revolver && bmvr::IsBlueShift())
+    // "All mod guns" (GunAutoPose 2) replaces this game's hand tuning below.
+    const bool handTuning = static_cast<int>(bmvr::g_GunAutoPose + 0.5f) != 2;
+    if (out.revolver && bmvr::IsBlueShift() && handTuning)
         out.ox += 2.75f;
     // Blue Shift's MP5, shotgun and crossbow barrels point further right in
     // their idle than Black Mesa's (barrel direction from the mesh, front vs
@@ -16924,8 +17068,11 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
     // cancels Black Mesa's: the guns pointed right of the aim, so the shots
     // landed left of the barrel (user 2026-12-01). Negative ay turns the gun
     // right, so the difference goes back on.
-    if (bmvr::IsBlueShift())
+    if (bmvr::IsBlueShift() && handTuning)
     {
+        if (out.numpadKey == "mp5" || out.numpadKey == "shotgun" || out.numpadKey == "crossbow"
+            || out.numpadKey == "357")
+            out.poseTunedForGame = true;
         if (out.numpadKey == "mp5")
             out.ay += 1.7f;
         else if (out.numpadKey == "shotgun")
@@ -16943,6 +17090,8 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
             out.oz += 3.03f;
         }
     }
+
+    ApplyAutoPose(modelName, out);
 
     // ViewmodelVisualScale table (order matters: later rules override).
     if (has("crowbar") || has("wrench"))

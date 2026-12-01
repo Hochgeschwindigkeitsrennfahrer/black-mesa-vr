@@ -355,6 +355,11 @@ public:
         float ax = 0.f, ay = 0.f, az = 0.f;   // built-in angle table (degrees)
         float fixedScale = 0.f;     // >0: use this instead of g_ViewmodelScale
         float scaleMul = 1.f;       // multiplier on top of the base scale
+        // This game's own model has hand-tuned pose values (no auto pose).
+        bool poseTunedForGame = false;
+        // Auto pose (vm_autopose) not measured yet for this model: classify
+        // again once NoteViewmodelIdlePose has it.
+        bool autoPosePending = false;
         bool shotgun = false;
         bool crowbar = false;
         bool scoped = false;
@@ -380,6 +385,7 @@ public:
         float offhandEnterMeters = 0.05f;
     };
     ViewmodelClass m_VmClass;
+    int m_VmClassAutoPoseMode = -1;   // g_GunAutoPose the class was built with
     static void ClassifyViewmodel(const char* modelName, ViewmodelClass& out);
     // Lock-free-ish mirror of the class flags for hot hooks (sprite quads,
     // beam FX) that must not take m_ControllerMutex per call.
@@ -1881,6 +1887,9 @@ public:
     static constexpr uint32_t kWeaponSoundHover = 1u;
     static constexpr uint32_t kWeaponSoundSelect = 2u;
     void NoteViewmodelModel(const char* modelName);
+    // Measures a viewmodel's idle pose from its studio header once per model
+    // (vm_autopose); ClassifyViewmodel corrects mod guns from it.
+    void NoteViewmodelIdlePose(const char* modelName, const unsigned char* hdr);
     void NoteViewmodelWeaponBake(const char* modelName, const char* boneName, float restX, float restY, float restZ);
     vr::ETrackedControllerRole AimControllerRole() const;
     // Hand roles (left-handed mode, bmvr::g_LeftHanded): the gun hand is the

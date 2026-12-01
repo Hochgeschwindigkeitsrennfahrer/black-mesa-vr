@@ -306,6 +306,11 @@ namespace bmvr
     // Dim "0" backing digits on the wrist HUD (HudLeadingZeros, DEBUG row, user 2026-11-27:
     // "006" rockets looks lame): 0 = shown everywhere, 1 = off on ammo, 2 = off on ammo + health.
     extern float g_HudLeadingZeros;
+    // Gun auto pose (GunAutoPose, DEBUG row, vm_autopose): mod guns whose model
+    // differs from Black Mesa's are moved so barrel + fist match Black Mesa's.
+    // 0 = off, 1 = guns without hand tuning for that game (default), 2 = every
+    // mod gun (hand tuning ignored; A/B against it).
+    extern float g_GunAutoPose;
     inline int AimMarkerMode()
     {
         const int m = static_cast<int>(g_AimMarker + 0.5f);

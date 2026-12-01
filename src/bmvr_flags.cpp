@@ -123,6 +123,7 @@ namespace bmvr
     float g_HandHudRoll = 14.f;
     float g_AimMarker = 1.f;   // guns without sights (user 2026-11-30; was red dot on every gun)
     float g_HudLeadingZeros = 0.f;
+    float g_GunAutoPose = 1.f;
     float g_VrCrosshairScale = 0.5f;
     bool g_VrCrosshairDot = true;
     float g_VrLaserWidth = 0.06f;
@@ -1104,6 +1105,8 @@ namespace bmvr
                 g_HandHudRoll = std::clamp(static_cast<float>(atof(val)), -180.f, 180.f);
             else if (std::strcmp(n, "HudLeadingZeros") == 0)
                 g_HudLeadingZeros = static_cast<float>(std::clamp(atoi(val), 0, 2));
+            else if (std::strcmp(n, "GunAutoPose") == 0)
+                g_GunAutoPose = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "AimMarker") == 0)
             {
                 const int v = atoi(val);

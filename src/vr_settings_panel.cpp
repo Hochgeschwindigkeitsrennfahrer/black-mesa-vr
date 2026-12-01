@@ -544,6 +544,9 @@ namespace
             // squashed to a short stump (off = folded to a point, before), and the wrist cap.
             { "Gun hand: short forearm stump", RowKind::Toggle, nullptr, &bmvr::g_GunHandStump, nullptr, 0, 0, 0, nullptr },
             { "Gun hand: wrist cap", RowKind::Toggle, nullptr, &bmvr::g_GunHandCuffCap, nullptr, 0, 0, 0, nullptr },
+            // User 2026-12-01: mod guns (Blue Shift, ...) placed from their model vs Black Mesa's;
+            // "All mod guns" replaces the hand tuning (A/B).
+            { "Gun auto pose (mod guns)", RowKind::Choice, "GunAutoPose", nullptr, &bmvr::g_GunAutoPose, 1.f, 0.f, 2.f, "Off|Untuned guns|All mod guns" },
             { "Head hold: angle", RowKind::Number, "PoseHoldDeg", nullptr, &bmvr::g_PoseHoldDeg, 0.02f, 0.f, 1.f, "%.2f\xB0" },
             { "Head hold: distance", RowKind::Number, "PoseHoldMm", nullptr, &bmvr::g_PoseHoldMm, 0.5f, 0.f, 20.f, "%.1f mm" },
             { "Freeze head pose", RowKind::Toggle, nullptr, &bmvr::g_FreezeHead, nullptr, 0, 0, 0, nullptr },
