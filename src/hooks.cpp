@@ -7160,6 +7160,7 @@ namespace
         const bool rail = def.slideDepth > 0.f && bmvr::g_MagSlideIn;
         {
             static thread_local bool s_railOn = false;
+            static thread_local float s_railStart = 0.f; // how far in it was when it locked on
             static thread_local DWORD s_railMs = 0;
             static thread_local DWORD s_railLogMs = 0;
             // A magazine newly in the hand starts off the rail.
@@ -7203,12 +7204,16 @@ namespace
                 const float along = d.Dot(A);              // < 0: below the seat
                 const float radial = (d - A * along).Length();
                 const float cosA = H.Dot(A);
-                // Lock on: top at the mouth (centre 55..130 % of the travel
-                // below the seat), within 3 cm of the axis, within 25 deg.
-                if (!s_railOn && along >= -1.3f * depth && along <= -0.55f * depth && radial < 3.f * cm
+                // Lock on: top at the mouth (centre 85..130 % of the travel
+                // below the seat: at most 15 % in), within 3 cm of the axis,
+                // within 25 deg. Was up to 45 % in, past the seat point, so
+                // smacking it onto the grip from the side seated it at once
+                // (user 2026-12-01).
+                if (!s_railOn && along >= -1.3f * depth && along <= -0.85f * depth && radial < 3.f * cm
                     && cosA > 0.906f)
                 {
                     s_railOn = true;
+                    s_railStart = (std::max)(0.f, 1.f + along / (depth > 1e-4f ? depth : 1.f));
                     Game::logMsg("Mag reload: %s magazine on the rail (%.1f cm below the seat, %.1f cm off the axis, %.0f deg)",
                         def.name, -along / cm, radial / cm, std::acos(std::clamp(cosA, -1.f, 1.f)) * 57.2958f);
                 }
@@ -7232,8 +7237,9 @@ namespace
                     const float in = 1.f + p / (depth > 1e-4f ? depth : 1.f);
                     MagReload::g_MagSlide.store(in, std::memory_order_relaxed);
                     // Seated from a quarter in (user 2026-12-01: the controllers
-                    // collide long before the magazine is home).
-                    MagReload::g_NearWell.store(in >= 0.25f);
+                    // collide long before the magazine is home), and only once
+                    // pushed at least 15 % of the travel along the rail.
+                    MagReload::g_NearWell.store(in >= 0.25f && in >= s_railStart + 0.15f);
                     MagReload::g_SeatDistCm.store(-p / cm, std::memory_order_relaxed);
                     MagReload::g_SeatAngleDeg.store(0.f, std::memory_order_relaxed);
                     if (now - s_railLogMs > 1000)

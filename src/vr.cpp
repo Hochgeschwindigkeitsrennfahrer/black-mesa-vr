@@ -26195,7 +26195,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // Slide-in rail (WeaponDef::slideDepth): a buzz when the magazine
         // locks onto the well, light ticks while it slides (stronger the
         // further in), the click when it seats (a quarter in, the draw code).
-        // Let go anywhere on the rail, it goes home (user 2026-12-01).
+        // Let go once it has started into the well (20 % in), it goes home
+        // (user 2026-12-01); a magazine only touched onto the mouth falls.
         const float slide = g_MagSlide.load();
         const bool onRail = slide >= 0.f;
         {
@@ -26210,7 +26211,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             }
             s_railWas = onRail;
         }
-        if (g_NearWell.load() || (released && onRail))
+        if (g_NearWell.load() || (released && onRail && slide >= 0.2f))
         {
             if (!g_NearWell.load())
                 Game::logMsg("Mag reload: %s magazine let go %.0f%% in, pushed home", def.name, slide * 100.f);
