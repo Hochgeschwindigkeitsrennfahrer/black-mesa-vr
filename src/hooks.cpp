@@ -6474,11 +6474,11 @@ namespace
                     s_startAlong = along;
                 }
                 // Shotgun with a live shell chambered: the pump is locked
-                // until the hand has pulled back 0.6 of a stroke on purpose
+                // until the hand has pulled back 0.9 of a stroke on purpose
                 // (user 2026-12-01: moving the gun around pumped it by
                 // accident, throwing shells out).
                 const float lock = (def.tube && !MagReload::g_NeedRack.load(std::memory_order_relaxed))
-                    ? 0.6f * handStroke : 0.f;
+                    ? 0.9f * handStroke : 0.f;
                 handBack = std::clamp(s_startAlong - along - lock, 0.f, handStroke);
                 pull = handBack / (handStroke > 0.01f ? handStroke : 1.f);
             }
@@ -6522,10 +6522,13 @@ namespace
             }
         }
         else
+        {
             MagReload::g_NearBolt.store(false);
             MagReload::g_BoltScore.store(9.f);
+        }
 
         // ---- magazine ----
+        MagReload::g_MagScore.store(9.f);
         if (s_mag < 0 || s_mag >= nBones)
             return;
         float* m = bones + s_mag * 12;
@@ -6680,6 +6683,31 @@ namespace
             // frame the unloaded idle is still shown after the seat.
             if (haveSeatFixed)
                 std::memcpy(m, seatFixed, sizeof(seatFixed));
+            // MP5 (WeaponDef::tipSnapCm): the seated magazine can be taken
+            // hold of (fist within 7 cm of its centre) and pulled out: held,
+            // the hand 8 cm further down the gun than where it took hold
+            // (user 2026-12-01: possible, but harder than putting it in).
+            if (def.tipSnapCm > 0.f && handOk && st == MagReload::kLoaded)
+            {
+                const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                const Vector c = local(m, def.magCenter);
+                MagReload::g_MagScore.store((fistCentre - c).Length() / (0.07f * upm));
+                static thread_local bool s_held = false;
+                static thread_local float s_startUp = 0.f;
+                const bool hold = MagReload::g_MagHold.load(std::memory_order_relaxed);
+                const float up = (fistCentre - c).Dot(u);
+                if (hold && !s_held)
+                    s_startUp = up;
+                // Pushed further up while held: counts from there.
+                if (hold && up > s_startUp)
+                    s_startUp = up;
+                if (hold && s_startUp - up > 0.08f * upm && !MagReload::g_MagPulled.load())
+                {
+                    MagReload::g_MagPulled.store(true);
+                    Game::logMsg("Mag reload: %s magazine pulled %.1f cm down out of the well", def.name, (s_startUp - up) / upm * 100.f);
+                }
+                s_held = hold;
+            }
             // Shotgun pump back stroke: the gun's own shell flies out of the
             // ejection port (ShellEject bone) up and to the right, tumbling,
             // and falls; gone after ~1 s. Stands in for the stock pump clip's
@@ -7401,7 +7429,18 @@ namespace
                     const Vector mouth = local(seat, tipLocal) - A * (def.slideDepth * vmScale);
                     const Vector tip = local(m, tipLocal);
                     const float tipCm = (tip - mouth).Length() / unitsPerM * 100.f;
-                    atWell = tipCm <= def.tipSnapCm;
+                    // Armed once the top has been well clear of the mouth
+                    // (a magazine just pulled out does not drop straight back).
+                    static thread_local bool s_tipArmed = false;
+                    static thread_local DWORD s_tipSeenMs = 0;
+                    if (now - s_tipSeenMs > 250)
+                        s_tipArmed = false;
+                    s_tipSeenMs = now;
+                    if (tipCm > 2.f * def.tipSnapCm + 2.f)
+                        s_tipArmed = true;
+                    atWell = s_tipArmed && tipCm <= def.tipSnapCm;
+                    if (atWell)
+                        s_tipArmed = false;
                     static thread_local DWORD s_tipLogMs = 0;
                     if (atWell || (tipCm < 15.f && now - s_tipLogMs > 1000))
                     {

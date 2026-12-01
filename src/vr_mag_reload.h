@@ -169,6 +169,18 @@ namespace MagReload
         const float b = g_BoltScore.load(std::memory_order_relaxed);
         return b < 1.f && b < g_SupportScore.load(std::memory_order_relaxed);
     }
+    // MP5: hand to the seated magazine over its grab reach (same scale, 9 =
+    // none). A squeeze there holds the magazine (g_MagHold) when it is
+    // nearer than the grip spot and the handle.
+    extern std::atomic<float> g_MagScore;
+    inline bool MagWins()
+    {
+        const float m = g_MagScore.load(std::memory_order_relaxed);
+        return m < 1.f && m < g_SupportScore.load(std::memory_order_relaxed)
+            && m < g_BoltScore.load(std::memory_order_relaxed);
+    }
+    // Draw -> game: the held seated magazine was pulled down out of the well.
+    extern std::atomic<bool> g_MagPulled;
     // GetTickCount() of the last frame the two-hand grip was on (game ->
     // game: the grip may be let go by the same squeeze that grabs a bolt).
     extern std::atomic<unsigned long> g_TwoHandOnMs;

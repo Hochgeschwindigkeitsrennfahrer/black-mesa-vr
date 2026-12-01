@@ -60,6 +60,7 @@ namespace
 
     // Panel copies of engine cvars (rows with a "cvar:" key).
     bool g_EngSvCheats = false;
+    bool g_EngInfiniteAmmo = false;
     // mat_fxaa_enabled (the game's video-settings FXAA), read while the panel is open.
     bool g_FxaaVideoOn = true;
     bool g_EngOcclusion = true;
@@ -464,6 +465,8 @@ namespace
             { "No target", RowKind::Toggle, "cmd:notarget", &g_DevNotarget, nullptr, 0, 0, 0, nullptr },
             // sv_cheats 1 + impulse 101: all weapons and ammo (applied when the game runs again).
             { "All weapons", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "impulse101" },
+            // The game's own sv_infinite_ammo (a cheat cvar: turning it on also sets sv_cheats 1).
+            { "Infinite ammo", RowKind::Toggle, "cvar:sv_infinite_ammo", &g_EngInfiniteAmmo, nullptr, 0, 0, 0, nullptr },
             { "ENGINE CVARS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "r_occlusion", RowKind::Toggle, "cvar:r_occlusion", &g_EngOcclusion, nullptr, 0, 0, 0, nullptr },
             // Black Mesa's GPU-query occlusion (engine/occlusionproxy draws + query readback, per eye).
@@ -3926,6 +3929,9 @@ void VR::UpdateSettingsPanel()
         else
             _snprintf(cmd, sizeof(cmd) - 1, "%s %g", r.key + 5, r.f ? *r.f : 0.f);
         std::lock_guard<std::mutex> lock(g_EngCmdLock);
+        // Cheat cvars need sv_cheats first.
+        if (r.b && *r.b && r.b == &g_EngInfiniteAmmo)
+            g_EngCmds.emplace_back("sv_cheats 1");
         g_EngCmds.emplace_back(cmd);
     }
     else

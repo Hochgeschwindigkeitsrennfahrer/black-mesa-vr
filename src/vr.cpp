@@ -17635,7 +17635,8 @@ void VR::ApplyTwoHandWeaponAim()
                 && !(MagReload::g_NeedRack.load(std::memory_order_relaxed) && MagReload::g_NearBolt.load(std::memory_order_relaxed))
                 // A slide/handle that can be racked any time (user
                 // 2026-12-01): the nearer of it and the grip spot.
-                && !MagReload::BoltWins())))
+                && !MagReload::BoltWins()
+                && !MagReload::MagWins())))
     {
         bool onPoint = pistol
             ? (distToGrip < enterR)
@@ -24822,6 +24823,8 @@ std::atomic<bool> MagReload::g_SlideLocked{ false };
 std::atomic<bool> MagReload::g_BoltGrab{ false };
 std::atomic<bool> MagReload::g_MagHold{ false };
 std::atomic<bool> MagReload::g_BoltRearm{ false };
+std::atomic<float> MagReload::g_MagScore{ 9.f };
+std::atomic<bool> MagReload::g_MagPulled{ false };
 std::atomic<bool> MagReload::g_NeedRack{ false };
 std::atomic<unsigned> MagReload::g_DropTick{ 0 };
 std::atomic<int> MagReload::g_DropFrom{ 0 };
@@ -25156,7 +25159,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -8.93f, -8.32f }, { 1.04f, -14.23f, 1.49f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.26f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 3.f, -1, 0.55f, 45.f, 4.f },
+          0.f, 5.26f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 1.5f, -1, 0.55f, 45.f, 2.5f },
         // Slide locks back when fired dry (user 2026-11-24: realistic, and
         // shows the gun is empty); a short rack with the new magazine seated
         // lets it forward.
@@ -25202,7 +25205,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -0.39f, 0.94f }, { 0.67f, -0.07f, -0.02f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.31f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 3.f, -1, 0.55f, 45.f, 4.f },
+          0.f, 5.31f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 1.5f, -1, 0.55f, 45.f, 2.5f },
         // Magazine (bodygroup mag, carries its top round) only drawn while
         // the hands need it (BlueShiftMagBody in hooks.cpp). Its reload pose
         // holds it deep in the palm (user 2026-12-01: hard to bring up to the
@@ -25383,6 +25386,14 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // took several), so the mod keeps them out of what can be loaded.
         int discarded = 0;
         int lastReserve = -1;
+        // Magazine guns: game clip right after the magazine came out; the
+        // game's own reload then moves rounds from the reserve into its
+        // count, shown in the reserve until the next magazine is seated
+        // (user 2026-12-01: ammo should change on insertion). -1 = none.
+        int outBase = -1;
+        // MP5: the magazine in the hand was pulled out of the gun by hand
+        // (rounds still in the game's count; seated again, nothing reloads).
+        bool magPulled = false;
     };
     static WeaponState s_w[kWeaponCount];
     // Map change: the hands' state from the previous map, taken over per gun
@@ -26201,6 +26212,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
             }
         }
         w.mag = kEmpty;
+        w.outBase = clip;
+        w.magPulled = false;
         g_DropFrom.store(0);
         g_DropTick.store(now ? now : 1);
         if (reserve != 0)
@@ -26227,6 +26240,15 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
         PulseHandHaptic(GunHandRole(), 1500, 0.5f);
         Game::logMsg("Mag reload: %s ejected (clip %d, chambered %d)", def.name, clip, w.chambered ? 1 : 0);
+    }
+    // MP5: a squeeze on the seated magazine holds it (pulled down, it comes
+    // out: g_MagPulled from the draw code).
+    else if (weapon == kWeaponMp5 && !boltGrab && gripEdge && w.mag == kLoaded && !g_MagHold.load() && MagWins())
+    {
+        g_MagHold.store(true);
+        g_MagPulled.store(false);
+        PulseHandHaptic(OffHandRole(), 1200, 0.4f);
+        Game::logMsg("Mag reload: %s seated magazine grabbed (reach %.2f)", def.name, g_MagScore.load());
     }
     // Bolt / slide: left grip held at it, pull back; letting go of the grip
     // lets go of the handle (also with the two-hand grip toggle: user
@@ -26285,7 +26307,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
             g_MagSlide.store(-1.f);
             w.mag = kLoaded;
             w.dryRefill = false;
-            s_pulseReload = clip >= 0 && clip < def.maxClip;
+            w.outBase = -1;
+            // The same magazine back in (pulled out by hand): its rounds are
+            // still the game's, nothing to reload.
+            s_pulseReload = clip >= 0 && clip < def.maxClip && !w.magPulled;
+            w.magPulled = false;
             s_pulseUntil = now + 200;
             {
                 // The gun's own magazine-in (was HL2's AR2 push, user
@@ -26311,6 +26337,27 @@ void VR::UpdateMagReload(uint32_t& buttons)
         {
             w.mag = kEmpty;
             g_MagSlide.store(-1.f);
+            // A magazine pulled out by hand and let go away from the well:
+            // its rounds go with it (as an eject), the game reloads.
+            if (w.magPulled)
+            {
+                w.magPulled = false;
+                const int keep = w.chambered ? 1 : 0;
+                if (bmvr::g_VrMagDiscard && m_Game && clip > keep && reserve > 0
+                    && m_Game->SetServerActiveWeaponClip(clip, keep))
+                {
+                    Game::logMsg("Mag reload: %s pulled magazine dropped with %d rounds, lost", def.name, clip - keep);
+                    clip = keep;
+                }
+                w.outBase = clip;
+                if (clip >= 0 && clip < def.maxClip && reserve != 0)
+                {
+                    s_pulseReload = true;
+                    s_pulseUntil = now + 200;
+                }
+                if (reserve != 0)
+                    ShowAmmoZoneHint(UsageHint::GrabMag, "MAGAZINES");
+            }
             g_DropFrom.store(1);
             g_DropTick.store(now ? now : 1);
             Game::logMsg("Mag reload: %s magazine dropped", def.name);
@@ -26330,6 +26377,19 @@ void VR::UpdateMagReload(uint32_t& buttons)
     if (gripEdge && w.chambered && def.boltBone && w.mag != kInHand)
         Game::logMsg("Mag reload: %s squeeze on a chambered gun: bolt %.2f grip spot %.2f (reach < 1, nearer wins), two-hand %u ms ago, grabbed %d",
             def.name, g_BoltScore.load(), g_SupportScore.load(), static_cast<unsigned>(now - g_TwoHandOnMs.load()), boltGrab ? 1 : 0);
+    if (g_MagPulled.exchange(false) && g_MagHold.load() && w.mag == kLoaded && weapon == kWeaponMp5)
+    {
+        g_MagHold.store(false);
+        w.mag = kInHand;
+        w.magPulled = true;
+        g_MagSlide.store(-1.f);
+        {
+            using namespace bmvr::soundcuts;
+            sound(Sample(kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
+        }
+        PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+        Game::logMsg("Mag reload: %s magazine pulled out by hand (clip %d, chambered %d)", def.name, clip, w.chambered ? 1 : 0);
+    }
     if (g_MagHold.load() && (released || w.mag != kLoaded || weapon != kWeaponMp5 || boltGrab))
     {
         g_MagHold.store(false);
@@ -26462,7 +26522,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // the reserve into its count; until the new magazine is seated the HUD
     // shows those rounds in the reserve (user 2026-11-19: the reserve dropped
     // the moment the gun ran dry).
-    g_DisplayReserveExtra.store(w.dryRefill && w.mag != kLoaded && clip > 0 ? clip : 0);
+    g_DisplayReserveExtra.store(w.mag == kLoaded || clip <= 0 ? 0
+        : w.dryRefill ? clip
+        : w.outBase >= 0 ? (std::max)(0, clip - w.outBase) : 0);
     g_State.store(w.mag);
     if (clip > w.lastClip && w.lastClip >= 0)
         Game::logMsg("Mag reload: %s clip %d -> %d (mag %d, reserve %d)", def.name, w.lastClip, clip, w.mag, reserve);
