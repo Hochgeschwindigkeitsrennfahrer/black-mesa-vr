@@ -14740,8 +14740,14 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         const DWORD now = GetTickCount();
         s.gunWristOk = ms != 0 && now - ms <= 100;
         if (s.gunWristOk)
+        {
             for (int k = 0; k < 12; ++k)
                 s.gunWrist[k] = MagReload::g_GunWrist[1][k].load(std::memory_order_relaxed);
+            s.gunArmMask = MagReload::g_GunArmMask.load(std::memory_order_relaxed);
+            for (int j = 0; j < 5; ++j)
+                for (int k = 0; k < 12; ++k)
+                    s.gunArm[j][k] = MagReload::g_GunArmBones[j][k].load(std::memory_order_relaxed);
+        }
     }
     s.ghostOk = ReloadGhost::ReadLatest(s.ghost);
     s.valid = true;
@@ -14906,6 +14912,24 @@ bool VR::GunCapWristForDraw(float out[12]) const
     for (int k = 0; k < 12; ++k)
         out[k] = MagReload::g_GunWrist[1][k].load(std::memory_order_relaxed);
     return true;
+}
+
+unsigned VR::GunArmBonesForDraw(float out[5][12]) const
+{
+    if (const HandDrawSnap* snap = t_HandSnap)
+    {
+        if (!snap->gunWristOk)
+            return 0;
+        std::memcpy(out, snap->gunArm, sizeof(snap->gunArm));
+        return snap->gunArmMask;
+    }
+    const unsigned ms = MagReload::g_GunWristMs[1].load(std::memory_order_acquire);
+    if (ms == 0 || GetTickCount() - ms > 100)
+        return 0;
+    for (int j = 0; j < 5; ++j)
+        for (int k = 0; k < 12; ++k)
+            out[j][k] = MagReload::g_GunArmBones[j][k].load(std::memory_order_relaxed);
+    return MagReload::g_GunArmMask.load(std::memory_order_relaxed);
 }
 
 bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, bool drawOverlays, bool drawGloves)
@@ -24318,6 +24342,8 @@ std::atomic<unsigned> MagReload::g_SupportHandFromGunMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelRadioMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelBagMs{ 0 };
 std::atomic<float> MagReload::g_GunWrist[2][12]{};
+std::atomic<float> MagReload::g_GunArmBones[5][12]{};
+std::atomic<unsigned> MagReload::g_GunArmMask{ 0 };
 std::atomic<unsigned> MagReload::g_GunWristMs[2]{};
 std::atomic<float> MagReload::g_LeftTunnelLocal[6]{};
 std::atomic<unsigned> MagReload::g_LeftTunnelMs{ 0 };

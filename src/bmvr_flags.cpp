@@ -526,6 +526,9 @@ namespace bmvr
     bool g_PauseCaptureArm = false;
     bool g_DesktopMouseGuard = true;
     bool g_GunHandCuffCap = true;
+    bool g_GunHandStump = true;
+    float g_GunHandStumpWidth = 0.7f;   // user 2026-12-01 (high-res A/B 0.3 / 0.5 / 0.7 / 1.0)
+    float g_GunHandStumpWidthHev = 0.3f; // HEV armour: wider shows its inner lining
     bool g_PumpStrokeAtController = true;
     float g_PauseSkipPaints = 0.f;
     float g_VrRecoilScale = 1.f;

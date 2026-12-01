@@ -314,6 +314,15 @@ namespace
         std::vector<Bone> bones;
         std::vector<SrcVert> verts;
         std::vector<std::array<int, 3>> tris; // hand-skin mesh only
+        // Every mesh of the arms model (sleeves, armour, watch too), and
+        // whether each triangle is the skin/glove material (arm caps).
+        std::vector<std::array<int, 3>> allTris;
+        std::vector<std::uint8_t> allTriSkin;
+        std::vector<std::uint8_t> allTriMat;   // index into materials
+        std::vector<std::string> materials;    // arms model mesh materials
+        // Mean texture colour (RGB 0..255) per non-skin material, filled by
+        // LoadSource (TintClothMaterials): the arm caps' cloth fill.
+        std::map<std::string, std::array<float, 3>> clothRgb;
     };
 
     bool ParseModel(const Bytes& mdl, const Bytes& vvd, const Bytes& vtx, const char* variantSmd,
@@ -419,9 +428,15 @@ namespace
         const size_t meshBase = lh + I(vtx, lh + 4);
         for (int mi = 0; mi < nm && mi < static_cast<int>(meshes.size()); ++mi)
         {
-            if (_stricmp(meshes[mi].first.c_str(), skinMaterial) != 0
-                && (!extraMaterial || _stricmp(meshes[mi].first.c_str(), extraMaterial) != 0))
-                continue;
+            const bool skinMesh = _stricmp(meshes[mi].first.c_str(), skinMaterial) == 0
+                || (extraMaterial && _stricmp(meshes[mi].first.c_str(), extraMaterial) == 0);
+            std::uint8_t matIdx = 0;
+            {
+                auto it = std::find(out.materials.begin(), out.materials.end(), meshes[mi].first);
+                matIdx = static_cast<std::uint8_t>(it - out.materials.begin());
+                if (it == out.materials.end() && out.materials.size() < 255)
+                    out.materials.push_back(meshes[mi].first);
+            }
             const int voff = meshes[mi].second;
             const size_t moff = meshBase + static_cast<size_t>(mi) * 9;
             const int nsg = I(vtx, moff);
@@ -444,7 +459,11 @@ namespace
                     Rd(vtx, sgo + irel + 2 * static_cast<size_t>(k + 2), c);
                     if (a >= nv || b >= nv || c >= nv || orig[a] >= nverts || orig[b] >= nverts || orig[c] >= nverts)
                         continue;
-                    out.tris.push_back({ orig[a], orig[b], orig[c] });
+                    out.allTris.push_back({ orig[a], orig[b], orig[c] });
+                    out.allTriSkin.push_back(skinMesh ? 1 : 0);
+                    out.allTriMat.push_back(matIdx);
+                    if (skinMesh)
+                        out.tris.push_back({ orig[a], orig[b], orig[c] });
                 }
             }
         }
@@ -603,6 +622,41 @@ namespace
         return true;
     }
 
+    // Arm caps (BmHands::GunArmCaps): mean colour of every non-skin material
+    // of the arms model (sleeves, armour), read from materials/models/
+    // weapons/v_hand/<name>.vtf in the first VPK that has it.
+    void TintClothMaterials(Model& m, const char* skin, std::initializer_list<Vpk*> vpks)
+    {
+        for (const std::string& mat : m.materials)
+        {
+            if (_stricmp(mat.c_str(), skin) == 0 || m.clothRgb.count(mat))
+                continue;
+            Bytes vtf, bmp;
+            std::string e;
+            bool got = false;
+            for (Vpk* v : vpks)
+                if (v && v->Get("materials/models/weapons/v_hand/" + mat + ".vtf", vtf))
+                {
+                    got = true;
+                    break;
+                }
+            if (!got || !VtfToBmp(vtf, bmp, e) || bmp.size() <= 54)
+                continue;
+            double s[3]{}, n = 0;
+            for (size_t o = 54; o + 3 < bmp.size(); o += 4)
+            {
+                if (bmp[o + 3] < 128)
+                    continue;
+                s[0] += bmp[o + 2];
+                s[1] += bmp[o + 1];
+                s[2] += bmp[o];
+                n += 1;
+            }
+            if (n > 0)
+                m.clothRgb[mat] = { static_cast<float>(s[0] / n), static_cast<float>(s[1] / n), static_cast<float>(s[2] / n) };
+        }
+    }
+
     // ---- cache of the parsed game files (both hands, both variants) ----
     struct Source
     {
@@ -613,9 +667,10 @@ namespace
         Bytes bmp[2];
     };
     std::mutex g_Mutex;
-    // Cuff caps for the gun's own hands (BmHands::GunCuffCap), wrist-bone local.
-    VrHandMeshAsset g_GunCap[2];
-    bool g_GunCapValid[2] = { false, false };
+    // Cuff caps for the gun's own hands (BmHands::GunCuffCap), wrist-bone
+    // local, per variant (0 HEV, 1 bare / the addon's hands) and hand.
+    VrHandMeshAsset g_GunCap[2][2];
+    bool g_GunCapValid[2][2] = {};
     Source g_Src;
 
     const char* kVariantSmd[2] = { "_hev_standardrig", "_sci_standardrig" };
@@ -662,6 +717,7 @@ namespace
                 err = g_Src.error;
                 return false;
             }
+            TintClothMaterials(g_Src.model[v], kSkin[v], { &textures });
             Bytes vtf;
             const std::string tn = std::string("materials/models/weapons/v_hand/") + kSkin[v] + ".vtf";
             if (!textures.Get(tn, vtf) || !VtfToBmp(vtf, g_Src.bmp[v], g_Src.error))
@@ -743,6 +799,10 @@ namespace
                 for (size_t o = 54; o + 3 < mBmp.size(); o += 4)
                     for (int c = 0; c < 3; ++c)
                         mBmp[o + c] = static_cast<std::uint8_t>(mBmp[o + c] * mod->tint[2 - c] + 0.5f);
+                if (mod->textureFromBms)
+                    TintClothMaterials(mModel, mod->skin, { &textures });
+                else
+                    TintClothMaterials(mModel, mod->skin, { &modMaterials, &textures });
                 if (mod->both)
                 {
                     g_Src.model[0] = mModel;
@@ -1103,12 +1163,372 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
     return true;
 }
 
-bool BmHands::GunCuffCap(int hand, VrHandMeshAsset& out)
+bool BmHands::GunCuffCap(Variant variant, int hand, VrHandMeshAsset& out)
 {
     std::lock_guard<std::mutex> lock(g_Mutex);
-    if (hand < 0 || hand > 1 || !g_GunCapValid[hand])
+    const int vi = variant == Variant::Hev ? 0 : 1;
+    if (hand < 0 || hand > 1 || !g_GunCapValid[vi][hand])
         return false;
-    out = g_GunCap[hand];
+    out = g_GunCap[vi][hand];
+    return true;
+}
+
+const char* const BmHands::kArmCapBones[BmHands::kArmCapBoneCount] = {
+    "R_Wrist", "R_Forearm", "R_Arm", "SCI_Hand_Forearm_R", "gman_arms_r" };
+
+namespace
+{
+    // Gun-hand arm caps (BmHands::GunArmCaps), per variant, built once.
+    BmHands::ArmCaps g_ArmCaps[2];
+    int g_ArmCapsState[2] = {}; // 0 not built, 1 built, -1 failed
+
+    bool IsRightArmBone(const std::string& n)
+    {
+        return _strnicmp(n.c_str(), "R_", 2) == 0 || _stricmp(n.c_str(), "SCI_Hand_Forearm_R") == 0
+            || _stricmp(n.c_str(), "gman_arms_r") == 0;
+    }
+
+    // 16 x 4 BMP, texel column i = colours[i] (cloth caps' per-loop colour).
+    void PaletteBmp(Bytes& bmp, const std::vector<std::array<float, 3>>& colours)
+    {
+        const int w = 16, h = 4;
+        const size_t pix = static_cast<size_t>(w) * h * 4;
+        bmp.assign(54 + pix, 0);
+        auto put32 = [&](size_t o, std::uint32_t v) { std::memcpy(bmp.data() + o, &v, 4); };
+        auto put16 = [&](size_t o, std::uint16_t v) { std::memcpy(bmp.data() + o, &v, 2); };
+        bmp[0] = 'B';
+        bmp[1] = 'M';
+        put32(2, static_cast<std::uint32_t>(bmp.size()));
+        put32(10, 54);
+        put32(14, 40);
+        put32(18, w);
+        put32(22, h);
+        put16(26, 1);
+        put16(28, 32);
+        put32(34, static_cast<std::uint32_t>(pix));
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const std::array<float, 3> c = x < static_cast<int>(colours.size()) ? colours[x]
+                    : std::array<float, 3>{ 46.f, 44.f, 42.f };
+                std::uint8_t* o = bmp.data() + 54 + (static_cast<size_t>(y) * w + x) * 4;
+                o[0] = static_cast<std::uint8_t>((std::min)(255.f, c[2]));
+                o[1] = static_cast<std::uint8_t>((std::min)(255.f, c[1]));
+                o[2] = static_cast<std::uint8_t>((std::min)(255.f, c[0]));
+                o[3] = 255;
+            }
+    }
+
+    // Open edge loops of the right arm (all materials), each fanned to its
+    // centre; positions in model space (bind pose, model units), weights of
+    // the loop's own vertices (the centre takes their mean).
+    bool BuildArmCaps(const Model& mdl, const Bytes& skinBmp, int vi, BmHands::ArmCaps& out)
+    {
+        using BmHands::kArmCapBoneCount;
+        out = BmHands::ArmCaps{};
+        int boneIdx[kArmCapBoneCount];
+        for (int j = 0; j < kArmCapBoneCount; ++j)
+        {
+            boneIdx[j] = -1;
+            for (size_t b = 0; b < mdl.bones.size(); ++b)
+                if (_stricmp(mdl.bones[b].name.c_str(), BmHands::kArmCapBones[j]) == 0)
+                    boneIdx[j] = static_cast<int>(b);
+            const M4 inv = boneIdx[j] >= 0 ? Inv(mdl.bones[boneIdx[j]].world) : M4{};
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c)
+                    out.invBind[j][r * 4 + c] = inv.m[c * 4 + r];
+        }
+        auto jointOf = [&](int bone) {
+            for (int j = 0; j < kArmCapBoneCount; ++j)
+                if (boneIdx[j] == bone)
+                    return j;
+            return -1;
+        };
+        auto dominant = [&](const SrcVert& v) {
+            int best = v.b[0];
+            float bw = -1.f;
+            for (int k = 0; k < std::min<int>(3, v.nb); ++k)
+                if (v.w[k] > bw)
+                {
+                    bw = v.w[k];
+                    best = v.b[k];
+                }
+            return best;
+        };
+        std::vector<std::array<float, 3>> clothColors;   // cloth texture palette, 16 x 4 texels
+        // Weld seam-split vertices by position (0.001 units).
+        std::map<std::array<int, 3>, int> weld;
+        std::vector<int> wid(mdl.verts.size(), -1);
+        auto welded = [&](int v) {
+            if (wid[v] >= 0)
+                return wid[v];
+            const V3& p = mdl.verts[v].pos;
+            const std::array<int, 3> k = { static_cast<int>(std::lround(p.x * 1e3f)),
+                static_cast<int>(std::lround(p.y * 1e3f)), static_cast<int>(std::lround(p.z * 1e3f)) };
+            auto it = weld.find(k);
+            if (it == weld.end())
+                it = weld.emplace(k, v).first;
+            return wid[v] = it->second;
+        };
+        struct E { int n = 0; int a = 0, b = 0; bool skin = false; int mat = 0; };
+        std::map<std::pair<int, int>, E> edges;
+        for (size_t t = 0; t < mdl.allTris.size(); ++t)
+        {
+            const auto& tri = mdl.allTris[t];
+            bool right = true;
+            for (int k = 0; k < 3 && right; ++k)
+            {
+                const int d = dominant(mdl.verts[tri[k]]);
+                right = d >= 0 && d < static_cast<int>(mdl.bones.size()) && IsRightArmBone(mdl.bones[d].name);
+            }
+            if (!right)
+                continue;
+            for (int e = 0; e < 3; ++e)
+            {
+                const int a = tri[e], b = tri[(e + 1) % 3];
+                int u = welded(a), w = welded(b);
+                if (u == w)
+                    continue;
+                E& x = edges[{ std::min(u, w), std::max(u, w) }];
+                ++x.n;
+                x.a = a;
+                x.b = b;
+                x.skin = mdl.allTriSkin[t] != 0;
+                x.mat = t < mdl.allTriMat.size() ? mdl.allTriMat[t] : 0;
+            }
+        }
+        // Chain the open edges (a -> b in triangle order) into loops.
+        std::multimap<int, const E*> from;
+        for (const auto& kv : edges)
+            if (kv.second.n == 1)
+                from.emplace(welded(kv.second.a), &kv.second);
+        std::set<const E*> used;
+        for (const auto& start : from)
+        {
+            if (used.count(start.second))
+                continue;
+            std::vector<const E*> loop{ start.second };
+            used.insert(start.second);
+            const int first = welded(start.second->a);
+            int at = welded(start.second->b);
+            bool closed = false;
+            while (loop.size() < 512)
+            {
+                if (at == first)
+                {
+                    closed = true;
+                    break;
+                }
+                const E* next = nullptr;
+                auto range = from.equal_range(at);
+                for (auto it = range.first; it != range.second; ++it)
+                    if (!used.count(it->second))
+                    {
+                        next = it->second;
+                        break;
+                    }
+                if (!next)
+                    break;
+                used.insert(next);
+                loop.push_back(next);
+                at = welded(next->b);
+            }
+            if (!closed || loop.size() < 3)
+            {
+                ++out.rejected;
+                continue;
+            }
+            int skinEdges = 0;
+            for (const E* e : loop)
+                skinEdges += e->skin ? 1 : 0;
+            const bool skin = skinEdges * 2 >= static_cast<int>(loop.size());
+            VrHandMeshAsset& cap = skin ? out.skin : out.cloth;
+            // Cloth: the loop's own material colour, a little darker (the
+            // inside of the sleeve; user 2026-12-01: "tinted same color").
+            int clothTexel = -1;
+            if (!skin)
+            {
+                std::map<int, int> votes;
+                for (const E* e : loop)
+                    ++votes[e->mat];
+                int mat = loop[0]->mat, best = -1;
+                for (const auto& kv : votes)
+                    if (kv.second > best)
+                    {
+                        best = kv.second;
+                        mat = kv.first;
+                    }
+                std::array<float, 3> rgb = { 46.f, 44.f, 42.f };
+                if (mat >= 0 && mat < static_cast<int>(mdl.materials.size()))
+                {
+                    auto it = mdl.clothRgb.find(mdl.materials[mat]);
+                    if (it != mdl.clothRgb.end())
+                        rgb = { it->second[0] * 0.8f, it->second[1] * 0.8f, it->second[2] * 0.8f };
+                }
+                for (size_t i = 0; i < clothColors.size(); ++i)
+                    if (clothColors[i] == rgb)
+                        clothTexel = static_cast<int>(i);
+                if (clothTexel < 0 && clothColors.size() < 16)
+                {
+                    clothColors.push_back(rgb);
+                    clothTexel = static_cast<int>(clothColors.size()) - 1;
+                }
+                if (clothTexel < 0)
+                    clothTexel = 0;
+            }
+            // Ring vertices -> cap vertices; reject loops on other bones.
+            auto toCapVertex = [&](const SrcVert& s, VrHandVertex& o) {
+                o.position[0] = s.pos.x; o.position[1] = s.pos.y; o.position[2] = s.pos.z;
+                o.uv[0] = s.u; o.uv[1] = s.v;
+                int n = 0;
+                for (int k = 0; k < std::min<int>(3, s.nb); ++k)
+                {
+                    if (s.w[k] <= 0.f)
+                        continue;
+                    const int j = jointOf(s.b[k]);
+                    if (j < 0)
+                        return false;
+                    o.joints[n] = static_cast<std::uint8_t>(j);
+                    o.weights[n] = s.w[k];
+                    ++n;
+                }
+                return n > 0;
+            };
+            std::vector<VrHandVertex> ring;
+            bool ok = true;
+            for (const E* e : loop)
+            {
+                VrHandVertex v{};
+                ok = ok && toCapVertex(mdl.verts[e->a], v);
+                if (clothTexel >= 0)
+                {
+                    v.uv[0] = (clothTexel + 0.5f) / 16.f;
+                    v.uv[1] = 0.5f;
+                }
+                ring.push_back(v);
+            }
+            if (!ok || cap.vertices.size() + ring.size() + 1 >= 65535)
+            {
+                ++out.rejected;
+                continue;
+            }
+            VrHandVertex c{};
+            float jw[kArmCapBoneCount]{};
+            for (const auto& v : ring)
+            {
+                for (int k = 0; k < 3; ++k)
+                    c.position[k] += v.position[k] / static_cast<float>(ring.size());
+                c.uv[0] += v.uv[0] / static_cast<float>(ring.size());
+                c.uv[1] += v.uv[1] / static_cast<float>(ring.size());
+                for (int k = 0; k < 4; ++k)
+                    if (v.weights[k] > 0.f)
+                        jw[v.joints[k]] += v.weights[k];
+            }
+            {
+                int n = 0;
+                float sum = 0.f;
+                for (int j = 0; j < kArmCapBoneCount && n < 4; ++j)
+                    if (jw[j] > 0.f)
+                    {
+                        c.joints[n] = static_cast<std::uint8_t>(j);
+                        c.weights[n] = jw[j];
+                        sum += jw[j];
+                        ++n;
+                    }
+                for (int k = 0; k < n; ++k)
+                    c.weights[k] /= sum;
+            }
+            // Fan winding continues the mesh's (edge b -> a, centre); one
+            // normal for the whole cap.
+            float nrm[3]{};
+            for (size_t i = 0; i < ring.size(); ++i)
+            {
+                const float* a = ring[i].position;
+                const float* b = ring[(i + 1) % ring.size()].position;
+                const float u[3] = { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+                const float w[3] = { c.position[0] - b[0], c.position[1] - b[1], c.position[2] - b[2] };
+                nrm[0] += u[1] * w[2] - u[2] * w[1];
+                nrm[1] += u[2] * w[0] - u[0] * w[2];
+                nrm[2] += u[0] * w[1] - u[1] * w[0];
+            }
+            const float nl = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
+            if (nl < 1e-6f)
+            {
+                ++out.rejected;
+                continue;
+            }
+            const std::uint16_t base = static_cast<std::uint16_t>(cap.vertices.size());
+            for (auto& v : ring)
+            {
+                for (int k = 0; k < 3; ++k)
+                    v.normal[k] = nrm[k] / nl;
+                cap.vertices.push_back(v);
+            }
+            for (int k = 0; k < 3; ++k)
+                c.normal[k] = nrm[k] / nl;
+            const std::uint16_t ci = static_cast<std::uint16_t>(cap.vertices.size());
+            cap.vertices.push_back(c);
+            for (size_t i = 0; i < ring.size(); ++i)
+            {
+                cap.indices.push_back(static_cast<std::uint16_t>(base + (i + 1) % ring.size()));
+                cap.indices.push_back(static_cast<std::uint16_t>(base + i));
+                cap.indices.push_back(ci);
+            }
+            for (const auto& v : cap.vertices)
+                for (int k = 0; k < 4; ++k)
+                    if (v.weights[k] > 0.f)
+                        out.usedMask |= 1u << v.joints[k];
+            ++(skin ? out.skinLoops : out.clothLoops);
+        }
+        for (int s = 0; s < 2; ++s)
+        {
+            VrHandMeshAsset& cap = s == 0 ? out.skin : out.cloth;
+            if (cap.vertices.empty())
+                continue;
+            cap.jointNames.assign(BmHands::kArmCapBones, BmHands::kArmCapBones + kArmCapBoneCount);
+            cap.jointParents.assign(kArmCapBoneCount, -1);
+            cap.bindMatrices.resize(kArmCapBoneCount);
+            cap.inverseBindMatrices.resize(kArmCapBoneCount);
+            for (int j = 0; j < kArmCapBoneCount; ++j)
+                for (int k = 0; k < 4; ++k)
+                {
+                    cap.bindMatrices[j].m[k * 5] = 1.f;
+                    cap.inverseBindMatrices[j].m[k * 5] = 1.f;
+                }
+            if (s == 0)
+                cap.baseColorTextureBytes = skinBmp;
+            else
+                PaletteBmp(cap.baseColorTextureBytes, clothColors);
+            cap.sourcePath = std::string("bm:arm_caps_") + (vi == 0 ? "hev_" : "bare_") + (s == 0 ? "skin" : "cloth");
+        }
+        return out.skinLoops + out.clothLoops > 0;
+    }
+}
+
+bool BmHands::GunArmCaps(Variant variant, ArmCaps& out)
+{
+    std::lock_guard<std::mutex> lock(g_Mutex);
+    const int vi = variant == Variant::Hev ? 0 : 1;
+    if (g_ArmCapsState[vi] == 0)
+    {
+        std::string err;
+        if (!LoadSource(err))
+            g_ArmCapsState[vi] = -1;
+        else
+        {
+            const bool ok = BuildArmCaps(g_Src.model[vi], g_Src.bmp[vi], vi, g_ArmCaps[vi]);
+            g_ArmCapsState[vi] = ok ? 1 : -1;
+            for (const auto& kv : g_Src.model[vi].clothRgb)
+                Game::logMsg("BM hands %s: arm material %s mean colour %.0f %.0f %.0f", vi == 0 ? "hev" : "bare",
+                    kv.first.c_str(), kv.second[0], kv.second[1], kv.second[2]);
+            Game::logMsg("BM hands %s: gun arm caps %d skin + %d cloth loops (%d rejected), %zu + %zu triangles, joints 0x%x",
+                vi == 0 ? "hev" : "bare", g_ArmCaps[vi].skinLoops, g_ArmCaps[vi].clothLoops, g_ArmCaps[vi].rejected,
+                g_ArmCaps[vi].skin.indices.size() / 3, g_ArmCaps[vi].cloth.indices.size() / 3, g_ArmCaps[vi].usedMask);
+        }
+    }
+    if (g_ArmCapsState[vi] != 1)
+        return false;
+    out = g_ArmCaps[vi];
     return true;
 }
 
@@ -1321,10 +1741,11 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
             // The same fan for the gun's own hand (viewmodel arms with the
             // forearm folded away show this open cuff too, user 2026-11-19):
             // positions in the wrist bone's frame, model units, one joint.
-            if (variant == Variant::Hev)
+            // Every variant whose cuff is open (user 2026-12-01: Blue Shift's
+            // guard hands too; the scientist's are closed and get none).
             {
                 const M4 toWrist = Inv(mdl.bones[srcIds[0]].world);
-                VrHandMeshAsset& cap = g_GunCap[hand];
+                VrHandMeshAsset& cap = g_GunCap[vi][hand];
                 cap = VrHandMeshAsset{};
                 std::map<std::uint16_t, std::uint16_t> capIdx;
                 auto addVert = [&](std::uint16_t src) -> std::uint16_t {
@@ -1360,8 +1781,8 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
                     cap.inverseBindMatrices[0].m[k * 5] = 1.f;
                 }
                 cap.baseColorTextureBytes = g_Src.bmp[vi];
-                cap.sourcePath = std::string("bm:gun_cuff_cap_") + (hand == 0 ? "left" : "right");
-                g_GunCapValid[hand] = cap.IsValid();
+                cap.sourcePath = std::string("bm:gun_cuff_cap_") + (vi == 0 ? "hev_" : "bare_") + (hand == 0 ? "left" : "right");
+                g_GunCapValid[vi][hand] = cap.IsValid();
             }
         }
         Game::logMsg("BM hands %s %c: cuff %s (%zu open edges at the wrist, %d elsewhere)",

@@ -1,5 +1,6 @@
 #include "hooks.h"
 #include "vr_mag_reload.h"
+#include "vr_bm_hands.h"
 #include "vr_reload_ghost.h"
 #include "offset_checks.h"
 #include "game.h"
@@ -4571,11 +4572,28 @@ namespace
     {
         static thread_local unsigned char* s_hdr = nullptr;
         static thread_local int s_w[2] = { -1, -1 };
+        static thread_local int s_arm[BmHands::kArmCapBoneCount];
         if (s_hdr != hdr)
         {
             s_hdr = hdr;
             s_w[0] = FindStudioBoneIndex(hdr, "L_Wrist");
             s_w[1] = FindStudioBoneIndex(hdr, "R_Wrist");
+            for (int j = 0; j < BmHands::kArmCapBoneCount; ++j)
+                s_arm[j] = FindStudioBoneIndex(hdr, BmHands::kArmCapBones[j]);
+        }
+        {
+            // Arm caps (BmHands::GunArmCaps): before the wrist's release store.
+            unsigned mask = 0;
+            for (int j = 0; j < BmHands::kArmCapBoneCount; ++j)
+            {
+                if (s_arm[j] < 0 || s_arm[j] >= nBones)
+                    continue;
+                const float* m = bones + s_arm[j] * 12;
+                for (int k = 0; k < 12; ++k)
+                    MagReload::g_GunArmBones[j][k].store(m[k], std::memory_order_relaxed);
+                mask |= 1u << j;
+            }
+            MagReload::g_GunArmMask.store(mask, std::memory_order_relaxed);
         }
         const DWORD now = GetTickCount();
         for (int h = 0; h < 2; ++h)
@@ -5078,7 +5096,9 @@ namespace
         int bone = -1, wrist = -1;
         float rel[3][4]{};
     };
-    thread_local KeptForearm t_KeptForearm[2];
+    // Stump fold (bmvr_gun_hand_stump, every rig): all folded arm bones of a
+    // shown hand ride its final wrist, so up to one side's arm list each.
+    thread_local KeptForearm t_KeptForearm[16];
     thread_local int t_KeptForearmCount = 0;
 
     void RestoreKeptForearms(float* bones, int nBones)
@@ -5125,6 +5145,7 @@ namespace
             bool leftHand[48]{}; // L_Wrist + fingers (kept with keepLeftHand)
             bool leftArm[48]{};  // other left bones (folded into L_Wrist then)
             bool forearm[48]{};  // SCI_Hand_Forearm_R/L (Blue Shift: kept whole)
+            bool upper[48]{};    // R_Arm / L_Arm (upper arm: stump end point)
         };
         static thread_local Cache c;
         if (!hdr || !bones || nBones <= 0)
@@ -5172,6 +5193,7 @@ namespace
                         c.leftHand[c.count] = left && hand;
                         c.leftArm[c.count] = left && !hand;
                         c.forearm[c.count] = _strnicmp(n, "SCI_Hand_Forearm_", 17) == 0;
+                        c.upper[c.count] = _stricmp(n, "R_Arm") == 0 || _stricmp(n, "L_Arm") == 0;
                         c.idx[c.count++] = i;
                     }
                 }
@@ -5233,7 +5255,122 @@ namespace
                         ltBack[r] += d[r] / len * back;
                 }
             }
-            for (int k = 0; k < c.count; ++k)
+            // Stump fold (all rigs, user 2026-12-01): the forearm is squashed
+            // along its own axis (wrist -> elbow) to bmvr_gun_hand_cuff behind
+            // the wrist instead of folding to a point. Its cross-section stays,
+            // so wrist skin that blends with a forearm bone keeps its shape
+            // (Blue Shift's guard arms skin the whole forearm to one bone, and
+            // the point fold pulled their wrist into a long open cone). Its
+            // width shrinks too (bmvr_gun_hand_stump_width): at full width
+            // Blue Shift's sleeve stood out as a wide collar behind the wrist. Upper arm bones go to the
+            // stump's end. Each folded bone then rides its final wrist
+            // (RestoreKeptForearms), whatever later edits do to the hand.
+            if (bmvr::g_GunHandStump && forearm >= 0)
+            {
+                struct Side { bool ok = false; int wrist = -1; float o[3]{}, a[3]{}, s = 1.f, end[3]{}; };
+                auto makeSide = [&](int wi, int fi) {
+                    Side sd;
+                    if (wi < 0 || wi >= nBones || fi < 0 || fi >= nBones)
+                        return sd;
+                    const float* wm = bones + wi * 12;
+                    const float* fm = bones + fi * 12;
+                    const float d[3] = { fm[3] - wm[3], fm[7] - wm[7], fm[11] - wm[11] };
+                    const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    if (len < 1e-3f)
+                        return sd;
+                    const float sc = std::sqrt(wm[0] * wm[0] + wm[4] * wm[4] + wm[8] * wm[8]);
+                    const float cuff = (std::min)((std::max)(bmvr::g_GunHandCuff, 0.05f) * (sc > 0.05f ? sc : 1.f), 0.5f * len);
+                    sd.ok = true;
+                    sd.wrist = wi;
+                    sd.s = cuff / len;
+                    for (int r = 0; r < 3; ++r)
+                    {
+                        sd.o[r] = wm[r * 4 + 3];
+                        sd.a[r] = d[r] / len;
+                        sd.end[r] = sd.o[r] + sd.a[r] * cuff;
+                    }
+                    return sd;
+                };
+                // HEV-suit arms keep a narrow stump: wider, the armour's red
+                // inner lining showed behind the wrist (headless 2026-12-01);
+                // cloth sleeves (Blue Shift, Reborn, scientist, addons) look
+                // right a bit wider than the wrist (user pick 0.7). Same arm
+                // choice as the gloves (VR hands: forceBare / WearingHevSuit).
+                const bool hevArms = !(bmvr::IsBlueShift() || bmvr::IsAzureSheep())
+                    && Hooks::m_VR && Hooks::m_VR->WearingHevSuit();
+                const float width = (std::max)(0.f, (std::min)(hevArms ? bmvr::g_GunHandStumpWidthHev : bmvr::g_GunHandStumpWidth, 1.f));
+                const Side right = makeSide(c.wrist, forearm);
+                const Side left = keepLeft ? makeSide(c.lwrist, c.lforearm) : Side{};
+                auto* all = reinterpret_cast<float (*)[3][4]>(bones);
+                for (int k = 0; k < c.count; ++k)
+                {
+                    const int b = c.idx[k];
+                    if (b >= nBones)
+                        continue;
+                    if (keepLeft && c.leftHand[k])
+                    {
+                        if (t_LeftHandCount < 24)
+                            t_LeftHandBones[t_LeftHandCount++] = b;
+                        continue;
+                    }
+                    const bool isLeft = c.leftHand[k] || c.leftArm[k];
+                    const Side& sd = isLeft ? left : right;
+                    float* m = bones + b * 12;
+                    if (!sd.ok)
+                    {
+                        // Hidden left arm (or a rig without a forearm bone):
+                        // to the right stump's end, as before.
+                        const float* to = right.ok ? right.end : t;
+                        for (int r = 0; r < 3; ++r)
+                        {
+                            m[r * 4 + 0] = m[r * 4 + 1] = m[r * 4 + 2] = 0.f;
+                            m[r * 4 + 3] = to[r];
+                        }
+                        continue;
+                    }
+                    if (isLeft && t_LeftArmCount < 24)
+                        t_LeftArmBones[t_LeftArmCount++] = b;
+                    if (c.upper[k])
+                    {
+                        for (int r = 0; r < 3; ++r)
+                        {
+                            m[r * 4 + 0] = m[r * 4 + 1] = m[r * 4 + 2] = 0.f;
+                            m[r * 4 + 3] = sd.end[r];
+                        }
+                    }
+                    else
+                    {
+                        // m' = Q m about the wrist, Q = w I + (s - w) a a^T:
+                        // length s along the forearm, width w across it.
+                        float out[12];
+                        for (int r = 0; r < 3; ++r)
+                            for (int col = 0; col < 4; ++col)
+                            {
+                                float v = 0.f;
+                                for (int q = 0; q < 3; ++q)
+                                {
+                                    const float Q = (r == q ? width : 0.f) + (sd.s - width) * sd.a[r] * sd.a[q];
+                                    v += Q * (col == 3 ? m[q * 4 + 3] - sd.o[q] : m[q * 4 + col]);
+                                }
+                                out[r * 4 + col] = col == 3 ? sd.o[r] + v : v;
+                            }
+                        std::memcpy(m, out, sizeof(out));
+                    }
+                    if (t_KeptForearmCount < 16)
+                    {
+                        KeptForearm& kf = t_KeptForearm[t_KeptForearmCount];
+                        float inv[3][4];
+                        if (InvertMatrix3x4General(all[sd.wrist], inv))
+                        {
+                            kf.bone = b;
+                            kf.wrist = sd.wrist;
+                            MulMatrix3x4(inv, all[b], kf.rel);
+                            ++t_KeptForearmCount;
+                        }
+                    }
+                }
+            }
+            for (int k = 0; k < c.count && !(bmvr::g_GunHandStump && forearm >= 0); ++k)
             {
                 if (c.idx[k] >= nBones)
                     continue;

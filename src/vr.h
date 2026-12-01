@@ -1380,6 +1380,8 @@ public:
         // MagReload::g_GunWrist when the snapshot was taken.
         bool gunWristOk = false;
         float gunWrist[12]{};
+        unsigned gunArmMask = 0;   // + the right arm bones (arm caps)
+        float gunArm[5][12]{};
         // Reload guide of this frame (ReloadGhost::ReadLatest at capture).
         bool ghostOk = false;
         ReloadGhost::GhostFrame ghost{};
@@ -1437,6 +1439,9 @@ public:
     // frame's snapshot while one is drawn (MC), else the latest published
     // (within 100 ms). False = no cap.
     bool GunCapWristForDraw(float out[12]) const;
+    // Right arm bones of the same drawn gun (MagReload::g_GunArmBones), bit j
+    // of the return = bone j valid; 0 = none.
+    unsigned GunArmBonesForDraw(float out[5][12]) const;
     // Reload guide to draw: the drawing frame's snapshot while one is drawn
     // (MC), else the latest fresh publish. False = none.
     bool ReloadGhostForDraw(ReloadGhost::GhostFrame& out) const;

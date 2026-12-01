@@ -24,6 +24,36 @@
 
 namespace
 {
+    // Source 3x4 bone matrices (rows): out = a * b.
+    void Mul3x4(const float a[12], const float b[12], float out[12])
+    {
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c)
+                out[r * 4 + c] = a[r * 4 + 0] * b[0 * 4 + c] + a[r * 4 + 1] * b[1 * 4 + c] + a[r * 4 + 2] * b[2 * 4 + c]
+                    + (c == 3 ? a[r * 4 + 3] : 0.f);
+    }
+    // General affine inverse (scaled / sheared bones).
+    bool Invert3x4(const float m[12], float out[12])
+    {
+        const float a = m[0], b = m[1], c = m[2], d = m[4], e = m[5], f = m[6], g = m[8], h = m[9], i = m[10];
+        const float A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+        const float det = a * A + b * B + c * C;
+        if (std::fabs(det) < 1e-12f)
+            return false;
+        const float k = 1.f / det;
+        const float r[9] = { A * k, -(b * i - c * h) * k, (b * f - c * e) * k,
+                             B * k, (a * i - c * g) * k, -(a * f - c * d) * k,
+                             C * k, -(a * h - b * g) * k, (a * e - b * d) * k };
+        for (int row = 0; row < 3; ++row)
+        {
+            out[row * 4 + 0] = r[row * 3 + 0];
+            out[row * 4 + 1] = r[row * 3 + 1];
+            out[row * 4 + 2] = r[row * 3 + 2];
+            out[row * 4 + 3] = -(r[row * 3 + 0] * m[3] + r[row * 3 + 1] * m[7] + r[row * 3 + 2] * m[11]);
+        }
+        return true;
+    }
+
     constexpr float kEyeZNear = 7.f;
     constexpr float kEyeZFar = 28377.f;
 
@@ -718,8 +748,10 @@ struct BmVrGloves::Impl
     Hand hev[2];
     Hand bare[2];
     // HEV cuff caps drawn over the gun's own hands (BmHands::GunCuffCap).
-    VrHandMeshAsset gunCap[2];
-    bool gunCapLoaded[2] = { false, false };
+    VrHandMeshAsset gunCap[2][2];          // [0 HEV, 1 bare][hand]
+    BmHands::ArmCaps armCaps[2];           // [0 HEV, 1 bare] (BmHands::GunArmCaps)
+    int armCapsState[2] = {};              // 0 not tried, 1 loaded, -1 none
+    int gunCapLoaded[2][2] = {};           // 0 not tried, 1 loaded, -1 none (cuff closed)
     // Reload guide meshes (BmHands::GhostPart), cut from the game's
     // viewmodels once; ghostTried keeps a missing part from retrying.
     VrHandMeshAsset ghost[ReloadGhost::kCount];
@@ -1797,8 +1829,9 @@ bool BmVrGloves::DrawForEye(
     // open cuff is capped with the same fan as the gloves', placed on the
     // wrist bone as drawn (user 2026-11-19: hands looked hollow from the
     // wrist side). Bare hands are closed.
-    if (bmvr::g_GunHandCuffCap && pair == m_Impl->hev)
+    if (bmvr::g_GunHandCuffCap && (pair == m_Impl->hev || pair == m_Impl->bare))
     {
+        const int vi = pair == m_Impl->hev ? 0 : 1;
         // Right only: the left one (support-hand lock) sat off the hand and
         // that cuff was not seen open (user 2026-11-19). Never with the
         // right glove showing (switch to empty hands: the cap stayed a frame).
@@ -1808,15 +1841,83 @@ bool BmVrGloves::DrawForEye(
             float W[12];
             if (!g_Game || !g_Game->m_VR || !g_Game->m_VR->GunCapWristForDraw(W))
                 continue;
-            if (!m_Impl->gunCapLoaded[h])
+            // Arm caps (user 2026-12-01): every open loop of the gun's own
+            // arm (sleeve end, glove cuff, armour) fanned and skinned to its
+            // bones, so the caps follow the forearm stump and the wrist.
+            // They replace the wrist-only cap when the drawn gun has the bones.
+            if (m_Impl->armCapsState[vi] == 0)
+                m_Impl->armCapsState[vi] = BmHands::GunArmCaps(vi == 0 ? BmHands::Variant::Hev : BmHands::Variant::Bare,
+                    m_Impl->armCaps[vi]) ? 1 : -1;
+            if (m_Impl->armCapsState[vi] == 1 && h == 1)
             {
-                m_Impl->gunCapLoaded[h] = BmHands::GunCuffCap(h, m_Impl->gunCap[h]);
-                if (m_Impl->gunCapLoaded[h])
-                    Game::logMsg("Gun hand cuff cap %s: %zu triangles", h ? "right" : "left",
-                        m_Impl->gunCap[h].indices.size() / 3);
-                else
+                const BmHands::ArmCaps& ac = m_Impl->armCaps[vi];
+                float B[BmHands::kArmCapBoneCount][12];
+                const unsigned mask = g_Game->m_VR->GunArmBonesForDraw(B);
+                float invW[12];
+                if ((mask & ac.usedMask) == ac.usedMask && Invert3x4(W, invW))
+                {
+                    std::vector<VrHandMatrixRows3x4> palette(BmHands::kArmCapBoneCount);
+                    for (int j = 0; j < BmHands::kArmCapBoneCount; ++j)
+                    {
+                        float t[12], p[12];
+                        if (mask & (1u << j))
+                        {
+                            Mul3x4(B[j], ac.invBind[j], t);
+                            Mul3x4(invW, t, p);
+                        }
+                        else
+                        {
+                            const float id[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+                            std::memcpy(p, id, sizeof(p));
+                        }
+                        for (int k = 0; k < 12; ++k)
+                            palette[j].v[k] = p[k];
+                    }
+                    VrHandMatrix4 world;
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 4; ++c)
+                            world.m[c * 4 + r] = W[r * 4 + c];
+                    world.m[3] = world.m[7] = world.m[11] = 0.f;
+                    world.m[15] = 1.f;
+                    const VrHandMatrix4 wvp = VrHandMath::Multiply(projection, VrHandMath::Multiply(camera, world));
+                    float exposure = 0.45f;
+                    const Vector rgb = SamplePalmSceneLight(Vector(W[3], W[7], W[11]), exposure);
+                    IDirect3DBaseTexture9* envCube = g_Game->m_VR->SceneCubemap();
+                    for (int s = 0; s < 2; ++s)
+                    {
+                        const VrHandMeshAsset& mesh = s == 0 ? ac.skin : ac.cloth;
+                        if (!mesh.IsValid())
+                            continue;
+                        std::string error;
+                        if (!m_Impl->renderer.Draw(device, 20 + s, mesh, palette, world, wvp,
+                                (overlayNoDepth || stereoEye == 0) ? VrHandDrawPass::OverlayNoDepth : VrHandDrawPass::WorldDepth,
+                                rgb, eyeOrigin, exposure, envCube, error))
+                        {
+                            static int s_armFail;
+                            if (s_armFail++ < 4)
+                                Game::logMsg("Gun arm caps draw %d: %s", s, error.c_str());
+                        }
+                    }
+                    static int s_armLog;
+                    if (s_armLog++ < 1)
+                        Game::logMsg("Gun arm caps drawn (%s): bones 0x%x, needed 0x%x", vi == 0 ? "hev" : "bare", mask, ac.usedMask);
                     continue;
+                }
+                static int s_armMiss;
+                if (s_armMiss++ < 4)
+                    Game::logMsg("Gun arm caps skipped: drawn gun bones 0x%x, caps need 0x%x (wrist cap instead)", mask, ac.usedMask);
             }
+            if (m_Impl->gunCapLoaded[vi][h] == 0)
+            {
+                const bool ok = BmHands::GunCuffCap(vi == 0 ? BmHands::Variant::Hev : BmHands::Variant::Bare, h,
+                    m_Impl->gunCap[vi][h]);
+                m_Impl->gunCapLoaded[vi][h] = ok ? 1 : -1;
+                Game::logMsg("Gun hand cuff cap %s %s: %s", vi == 0 ? "hev" : "bare", h ? "right" : "left",
+                    ok ? (std::to_string(m_Impl->gunCap[vi][h].indices.size() / 3) + " triangles").c_str()
+                       : "none (cuff closed)");
+            }
+            if (m_Impl->gunCapLoaded[vi][h] != 1)
+                continue;
             VrHandMatrix4 world;
             for (int r = 0; r < 3; ++r)
                 for (int c = 0; c < 4; ++c)
@@ -1831,7 +1932,7 @@ bool BmVrGloves::DrawForEye(
             const Vector rgb = SamplePalmSceneLight(at, exposure);
             IDirect3DBaseTexture9* envCube = (g_Game && g_Game->m_VR) ? g_Game->m_VR->SceneCubemap() : nullptr;
             std::string error;
-            if (!m_Impl->renderer.Draw(device, 5 + h, m_Impl->gunCap[h], palette, world, wvp,
+            if (!m_Impl->renderer.Draw(device, 5 + h, m_Impl->gunCap[vi][h], palette, world, wvp,
                     (overlayNoDepth || stereoEye == 0) ? VrHandDrawPass::OverlayNoDepth : VrHandDrawPass::WorldDepth,
                     rgb, eyeOrigin, exposure, envCube, error))
             {

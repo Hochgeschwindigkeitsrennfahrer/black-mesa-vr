@@ -19,9 +19,25 @@ namespace BmHands
 
     // hand: 0 left, 1 right. scale: 1 = Black Mesa's viewmodel size.
     bool Build(Variant variant, int hand, float scale, VrHandMeshAsset& out, std::string& error);
-    // HEV cuff cap for the gun's own hand (viewmodel arms): positions in the
-    // R_/L_Wrist bone frame, model units, one joint. After a Hev Build.
-    bool GunCuffCap(int hand, VrHandMeshAsset& out);
+    // Cuff cap for the gun's own hand (viewmodel arms): positions in the
+    // R_/L_Wrist bone frame, model units, one joint. After a Build of that
+    // variant; false when its cuff is closed already.
+    bool GunCuffCap(Variant variant, int hand, VrHandMeshAsset& out);
+    // Caps over every open edge loop of the gun's own right arm (viewmodel
+    // arms model of that variant: sleeve end, glove cuff, armour), skinned
+    // like the loop to kArmCapBones. Draw with palette[j] = bone_j as drawn
+    // x invBind[j] (model units). skin = loops on the hand material (glove
+    // texture), cloth = the rest (dark: the inside of a sleeve).
+    constexpr int kArmCapBoneCount = 5;
+    extern const char* const kArmCapBones[kArmCapBoneCount];
+    struct ArmCaps
+    {
+        VrHandMeshAsset skin, cloth;
+        float invBind[kArmCapBoneCount][12]{}; // 3x4 rows
+        unsigned usedMask = 0;                 // joints any cap vertex uses
+        int skinLoops = 0, clothLoops = 0, rejected = 0;
+    };
+    bool GunArmCaps(Variant variant, ArmCaps& out);
     // Reload guide mesh (ReloadGhost::Part): the part's triangles from its
     // viewmodel, vertices in their palette bone's own frame (model units),
     // joint j = ReloadGhost::Def(part).bones[j]. Built once, then cached.
