@@ -7231,8 +7231,9 @@ namespace
                     m[11] += A.z * p;
                     const float in = 1.f + p / (depth > 1e-4f ? depth : 1.f);
                     MagReload::g_MagSlide.store(in, std::memory_order_relaxed);
-                    // Seated in the last 12 % (the gun fist sits round the grip).
-                    MagReload::g_NearWell.store(in >= 0.88f);
+                    // Seated from a quarter in (user 2026-12-01: the controllers
+                    // collide long before the magazine is home).
+                    MagReload::g_NearWell.store(in >= 0.25f);
                     MagReload::g_SeatDistCm.store(-p / cm, std::memory_order_relaxed);
                     MagReload::g_SeatAngleDeg.store(0.f, std::memory_order_relaxed);
                     if (now - s_railLogMs > 1000)

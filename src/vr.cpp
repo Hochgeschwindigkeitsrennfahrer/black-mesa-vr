@@ -15626,14 +15626,20 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             device->SetRenderState(D3DRS_ALPHABLENDENABLE, blendOld);
         }
 
+        // GpuPassDetail labels of their own (user 2026-12-01: frame drops in
+        // Blue Shift with the panel or the wheel open).
         if (SettingsPanelOpen())
         {
+            GpuTimerScope panelScope(g_GpuTimer.device, "mod VR settings panel");
             // Under the panel: the grab zones (GESTURES tab only).
             DrawGestureZoneHolograms(device, stereoEye, w, h, eyeOrig, fwd, right, up);
             DrawSettingsPanel(device, stereoEye, w, h, eyeOrig, fwd, right, up);
         }
         else if (WeaponMenuOpen())
+        {
+            GpuTimerScope wheelScope(g_GpuTimer.device, "mod weapon wheel");
             DrawWeaponMenu(device, stereoEye, w, h, eyeOrig, fwd, right, up);
+        }
         // Laser dropout log (below): keep entering for 300 ms after a beam.
         static DWORD s_lastDrawn[3];
         static int s_lines;
@@ -15976,6 +15982,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     snap ? snap->viewAngles.y : GetViewAngle().y, capYaw, rightAng.y, GetCurrentThreadId());
             }
         }
+        GpuTimerScope handHudScope(g_GpuTimer.device, "mod hand/gun HUD");
         DrawHandHud(device, stereoEye, w, h,
             leftOk, toWorld(leftPos), leftAng,
             rightOk, toWorld(rightPos), rightAng,
@@ -26187,8 +26194,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     {
         // Slide-in rail (WeaponDef::slideDepth): a buzz when the magazine
         // locks onto the well, light ticks while it slides (stronger the
-        // further in), the click when it seats. Let go at least 80 % in, it
-        // goes home; less, it falls out.
+        // further in), the click when it seats (a quarter in, the draw code).
+        // Let go anywhere on the rail, it goes home (user 2026-12-01).
         const float slide = g_MagSlide.load();
         const bool onRail = slide >= 0.f;
         {
@@ -26203,7 +26210,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             }
             s_railWas = onRail;
         }
-        if (g_NearWell.load() || (released && onRail && slide >= 0.8f))
+        if (g_NearWell.load() || (released && onRail))
         {
             if (!g_NearWell.load())
                 Game::logMsg("Mag reload: %s magazine let go %.0f%% in, pushed home", def.name, slide * 100.f);
@@ -26234,7 +26241,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             g_MagSlide.store(-1.f);
             g_DropFrom.store(1);
             g_DropTick.store(now ? now : 1);
-            Game::logMsg("Mag reload: %s magazine dropped%s", def.name, onRail ? " (less than 80 % in)" : "");
+            Game::logMsg("Mag reload: %s magazine dropped", def.name);
         }
     }
 
