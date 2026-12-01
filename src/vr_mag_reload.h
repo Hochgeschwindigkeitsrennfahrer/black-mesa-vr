@@ -100,8 +100,10 @@ namespace MagReload
         // units at scale 1); 0 = it snaps in near the well.
         float slideDepth = 0.f;
         // Rail direction: -1 = the seated magazine's axis that points up the
-        // gun; 0..2 = this bone axis (Blue Shift's crossbow bolt slides along
-        // its own length onto the rail), the magazine coming from its - side.
+        // gun; 0..2 = this bone axis, the magazine coming from its - side;
+        // 3 = drawn back along the gun from slideDepth in front of the seat
+        // (Blue Shift's crossbow: the bolt nocks on the loose string and
+        // pulling it back draws the string, as its own reload clip does).
         int slideAxis = -1;
         // How far in (0..1 of slideDepth) it seats, held or let go, and how
         // far (deg) it may be tilted off the well's axis to lock on. The MP5
@@ -109,10 +111,11 @@ namespace MagReload
         // (user 2026-12-01: its curved magazine is rocked in).
         float slideSeat = 0.25f;
         float slideConeDeg = 25.f;
-        // > 0: no rail; the magazine's top within this many cm of the well's
-        // mouth (slideDepth below its seated top) seats it at once, at any
-        // angle (MP5, user 2026-12-01: the rail felt artificial and only took
-        // a magazine coming straight from below).
+        // > 0: the magazine locks onto the rail when its top is within this
+        // many cm of the well's mouth (slideDepth below its seated top) and it
+        // is turned at most slideConeDeg from its seated pose, from any
+        // approach; the hand then pushes it the rest of the way (MP5, user
+        // 2026-12-01).
         float tipSnapCm = 0.f;
     };
     const WeaponDef& Def(int weapon);

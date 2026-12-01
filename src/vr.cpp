@@ -25161,7 +25161,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -8.93f, -8.32f }, { 1.04f, -14.23f, 1.49f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.26f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 1.5f, -1, 0.55f, 45.f, 2.5f },
+          0.f, 5.26f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f, -1, 0.85f, 40.f, 3.f },
         // Slide locks back when fired dry (user 2026-11-24: realistic, and
         // shows the gun is empty); a short rack with the new magazine seated
         // lets it forward.
@@ -25207,7 +25207,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -0.39f, 0.94f }, { 0.67f, -0.07f, -0.02f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.31f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 1.5f, -1, 0.55f, 45.f, 2.5f },
+          0.f, 5.31f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f, -1, 0.85f, 40.f, 3.f },
         // Magazine (bodygroup mag, carries its top round) only drawn while
         // the hands need it (BlueShiftMagBody in hooks.cpp). Its reload pose
         // holds it deep in the palm (user 2026-12-01: hard to bring up to the
@@ -25235,7 +25235,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
           { 0.01f, -1.52f, 0.01f }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
           0.f, 0.f, 0.f, nullptr, nullptr, nullptr, nullptr, 1, true,
           "body_export_bone", { 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 1.073f, 0.f, 1.f, 0.f, -12.679f },
-          0.f, 3.f, 1 },
+          0.f, 11.44f, 3, 0.9f, 30.f },
         // gun_reload_empty1 is Black Mesa's gun_reload1 with Blue Shift's arms:
         // cylinder out, empties out, loader in, cylinder shut at the same
         // cycles, so the timed scrub carries over. A round is a casing
@@ -26453,8 +26453,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         const float lift = g_BoltLiftCm.load();
         if (w.handleLocked)
         {
-            // Out of the notch: a tug, or letting go of it.
-            if (pull >= 0.2f)
+            // Out of the notch: a tug back, or a flick down off the notch.
+            if (pull >= 0.2f || lift <= -2.5f)
                 s_tug = true;
             if (s_tug)
             {
@@ -26480,7 +26480,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 w.chambered = false;
                 PulseHandHaptic(OffHandRole(), 1500, 0.5f);
             }
-            if (s_back && lift - s_liftAtBack >= 3.f)
+            if (s_back && lift - s_liftAtBack >= 2.5f)
             {
                 s_back = false;
                 w.handleLocked = true;
