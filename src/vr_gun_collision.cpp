@@ -666,92 +666,131 @@ void VR::UpdateCrowbarWallBlock(float dt)
             return 2;
         return tr.fraction < 1.f ? 1 : 0;
     };
-    // Hand proxy: held on this side of surfaces until the hand goes around.
-    const Vector chest = GetViewOrigin(body) - Vector(0.f, 0.f, kChestBelowEyeM * scale);
-    Vector proxyNormal{};
-    StepHandProxy(pivot, chest, scale, proxyNormal);
-    const Vector pull = m_HandProxy - pivot;
-    const Vector hand = pivot + pull;
+    // The crowbar (hand + bar) is one solid piece (user 2026-12-01: turning
+    // the bar about a hand that kept moving forward only tilted the hand
+    // while the rod slid through). Each frame the drawn pose moves from last
+    // frame's toward the controller's, position and bar direction together,
+    // and stops before the first contact on the way, then slides the rest of
+    // the hand motion along that surface. A free swing is not touched.
+    auto turnTo = [&](const Vector& d, Vector& axis) -> float {
+        axis = CrossProduct(tDir, d);
+        const float deg = acosf(std::clamp(tDir.Dot(d), -1.f, 1.f)) * 57.29578f;
+        if (VectorNormalize(axis) < 0.001f)
+        {
+            axis = cu;
+            return deg > 90.f ? 180.f : 0.f;
+        }
+        return deg;
+    };
+    // 0 clear, 1 hit (normal), 2 in solid.
+    auto poseHit = [&](const Vector& hand, const Vector& d, Vector* normal) -> int {
+        Vector axis{};
+        const float deg = turnTo(d, axis);
+        const Vector s0 = hand + (deg > 0.01f ? VectorRotate(relS, axis, deg) : relS);
+        const Vector t0 = hand + (deg > 0.01f ? VectorRotate(relT, axis, deg) : relT);
+        Vector along = t0 - s0;
+        if (VectorNormalize(along) < 1.f)
+            return 0;
+        Ray_t ray;
+        ray.Init(s0, t0 + along * kMuzzleMargin, mins, maxs);
+        CGameTrace tr{};
+        tr.fraction = 1.f;
+        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+        if (tr.startsolid)
+            return 2;
+        if (tr.fraction < 1.f)
+        {
+            if (normal)
+                *normal = tr.plane.normal;
+            return 1;
+        }
+        return 0;
+    };
+    (void)barHit;
+    auto lerpDir = [&](const Vector& from, const Vector& to, float t) {
+        Vector ax = CrossProduct(from, to);
+        const float deg = acosf(std::clamp(from.Dot(to), -1.f, 1.f)) * 57.29578f;
+        if (VectorNormalize(ax) < 0.001f)
+            return t < 0.5f ? from : to;
+        Vector d = VectorRotate(from, ax, deg * t);
+        VectorNormalize(d);
+        return d;
+    };
 
-    // Turn the bar from where the controller puts it back toward where it was
-    // drawn last frame. Walk the swing from last frame's side: the bar stops
-    // before the first surface on the way (also a thin wall it would have
-    // skipped between frames); a swing with nothing in the way is not touched.
-    if (!m_CrowbarWallPrevValid)
+    // Start over: no previous pose, or it is far off (teleport, level change).
+    if (!m_CrowbarWallPrevValid || !m_HandProxyValid || (m_HandProxy - pivot).Length() > kProxyResetM * scale)
     {
+        m_HandProxy = pivot;
         m_CrowbarWallPrevDir = tDir;
         m_CrowbarWallPrevValid = true;
+        m_HandProxyValid = true;
     }
-    Vector axis = CrossProduct(tDir, m_CrowbarWallPrevDir);
-    const float fullDeg = acosf(std::clamp(tDir.Dot(m_CrowbarWallPrevDir), -1.f, 1.f)) * 57.29578f;
-    if (VectorNormalize(axis) < 0.001f)
-        axis = cu;
-    float turn = 0.f;
-    const bool rawHit = barHit(hand, axis, 0.f) != 0;
-    bool pathHit = rawHit;
-    if (!rawHit && fullDeg > 2.f)
+    const Vector p0 = m_HandProxy;
+    const Vector d0 = m_CrowbarWallPrevDir;
+    Vector drawnP = pivot, drawnD = tDir;
+    Vector normal{};
+    bool held = false;
+    if (poseHit(p0, d0, nullptr) == 0)
     {
-        for (int i = 1; i < kCoarseSteps && !pathHit; ++i)
-            pathHit = barHit(hand, axis, fullDeg * i / kCoarseSteps) != 0;
-    }
-    if (pathHit && fullDeg > 0.5f)
-    {
-        if (barHit(hand, axis, fullDeg) == 0)
+        // Walk last frame's pose toward the controller's.
+        auto at = [&](float t, Vector& p, Vector& d) {
+            p = p0 + (pivot - p0) * t;
+            d = lerpDir(d0, tDir, t);
+        };
+        float clear = 0.f, blocked = -1.f;
+        for (int i = 1; i <= kCoarseSteps; ++i)
         {
-            // Last frame's pose is clear: go from it toward the controller
-            // until the first contact.
-            float clear = fullDeg, blocked = 0.f;
-            for (int i = 1; i <= kCoarseSteps; ++i)
+            const float t = static_cast<float>(i) / kCoarseSteps;
+            Vector p, d, n{};
+            at(t, p, d);
+            if (poseHit(p, d, &n) != 0)
             {
-                const float a = fullDeg * (1.f - static_cast<float>(i) / kCoarseSteps);
-                if (barHit(hand, axis, a) != 0)
-                {
-                    blocked = a;
-                    break;
-                }
-                clear = a;
+                blocked = t;
+                normal = n;
+                break;
             }
-            for (int b = 0; b < kBisectSteps; ++b)
+            clear = t;
+        }
+        if (blocked >= 0.f)
+        {
+            for (int b = 0; b < kBisectSteps + 1; ++b)
             {
-                const float mid = 0.5f * (blocked + clear);
-                if (barHit(hand, axis, mid) == 0)
+                const float mid = 0.5f * (clear + blocked);
+                Vector p, d, n{};
+                at(mid, p, d);
+                if (poseHit(p, d, &n) == 0)
                     clear = mid;
                 else
-                    blocked = mid;
-            }
-            turn = clear;
-        }
-        else
-        {
-            // Last frame's pose is blocked too (the hand moved): the smallest
-            // turn from the controller that clears, else hold last frame's.
-            turn = fullDeg;
-            float blocked = 0.f;
-            for (int i = 1; i <= kCoarseSteps; ++i)
-            {
-                const float a = fullDeg * i / kCoarseSteps;
-                if (barHit(hand, axis, a) == 0)
                 {
-                    float clear = a;
-                    for (int b = 0; b < kBisectSteps; ++b)
-                    {
-                        const float mid = 0.5f * (blocked + clear);
-                        if (barHit(hand, axis, mid) == 0)
-                            clear = mid;
-                        else
-                            blocked = mid;
-                    }
-                    turn = clear;
+                    blocked = mid;
+                    normal = n;
+                }
+            }
+            at(clear, drawnP, drawnD);
+            held = true;
+            // Slide: the rest of the hand motion along the surface.
+            Vector rest = pivot - drawnP;
+            rest -= normal * rest.Dot(normal);
+            for (int k = 0; k < 2 && rest.LengthSqr() > 0.01f; ++k)
+            {
+                if (poseHit(drawnP + rest, drawnD, nullptr) == 0)
+                {
+                    drawnP += rest;
                     break;
                 }
-                blocked = a;
+                rest *= 0.5f;
             }
         }
     }
-    m_CrowbarWallPrevDir = turn > 0.f ? VectorRotate(tDir, axis, turn) : tDir;
-    VectorNormalize(m_CrowbarWallPrevDir);
+    // else: last frame's pose is blocked now (a mover, a door): follow the
+    // controller rather than fight it.
+    m_HandProxy = drawnP;
+    m_CrowbarWallPrevDir = drawnD;
 
-    const bool touching = turn > 0.f || pull.LengthSqr() > 0.01f;
+    Vector axis{};
+    const float turn = held ? turnTo(drawnD, axis) : 0.f;
+    const Vector pull = drawnP - pivot;
+    const bool touching = held;
     if (touching && !m_GunWallTouching)
     {
         static DWORD s_logMs;
@@ -759,7 +798,8 @@ void VR::UpdateCrowbarWallBlock(float dt)
         if (now - s_logMs > 5000)
         {
             s_logMs = now;
-            Game::logMsg("Crowbar wall contact: turn=%.0f/%.0fdeg pull=%.1fHU", turn, fullDeg, pull.Length());
+            Game::logMsg("Crowbar wall contact: turn=%.0fdeg pull=%.1fHU normal=%.2f,%.2f,%.2f", turn, pull.Length(),
+                normal.x, normal.y, normal.z);
         }
     }
     Vector shift = pull;
