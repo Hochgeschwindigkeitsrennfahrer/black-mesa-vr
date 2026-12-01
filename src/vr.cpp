@@ -7656,7 +7656,7 @@ void VR::ProcessInput()
         if (pendingFire == 2)
             StartDryFireHaptic();
         else if (pendingFire)
-            PulseHandHaptic(vr::TrackedControllerRole_RightHand, 2500, 0.85f);
+            PulseHandHaptic(GunHandRole(), 2500, 0.85f);
     }
 
     {
@@ -7726,7 +7726,7 @@ void VR::ProcessInput()
                 MagReload::g_DetonateHeldMs.store(nowMs ? nowMs : 1, std::memory_order_relaxed);
                 // Detonator click (user 2026-11-22): a buzz on the press.
                 if (!s_detWas)
-                    PulseHandHaptic(vr::TrackedControllerRole_RightHand, 1500, 0.7f);
+                    PulseHandHaptic(GunHandRole(), 1500, 0.7f);
                 s_detWas = true;
             }
             else
@@ -8434,11 +8434,15 @@ void VR::UpdateScopeAimOffset()
         if (VectorNormalize(aim) < 0.01f)
             return;
         const double nowMs = static_cast<double>(GetTickCount64());
-        const float tau = bmvr::g_ScopeGunSmoothSec;
+        // Motion smoothing already filters the controller pose this aim comes
+        // from (adaptive: little lag on fast moves); smoothing it again here
+        // stacked a second lag on slow aiming while zoomed. The dev row
+        // "Zoom smoothing" applies only with motion smoothing off.
+        const float tau = bmvr::g_MotionSmoothing ? 0.f : bmvr::g_ScopeGunSmoothSec;
         if (!m_ScopeGunDirValid || !(tau > 0.005f))
         {
             if (!m_ScopeGunDirValid)
-                Game::logMsg("Scope follows gun: on (smoothing %.2f s)", tau);
+                Game::logMsg("Scope follows gun: on (smoothing %.2f s%s)", tau, bmvr::g_MotionSmoothing ? ", off: motion smoothing on" : "");
             m_ScopeGunDir = aim;
             m_ScopeGunDirValid = true;
             m_ScopeGunDirMs = nowMs;
@@ -18088,7 +18092,7 @@ bool VR::UpdateShoulderGestures(bool paused)
         kv.emplace_back(bmvr::GestureDynKey(z), std::to_string(heldW));
         const bool ok = bmvr::WriteVrConfigValues(kv, {});
         ToggleEmptyHands();
-        PulseHandHaptic(vr::TrackedControllerRole_RightHand, 3000, 0.8f);
+        PulseHandHaptic(GunHandRole(), 3000, 0.8f);
         Game::logMsg("Dynamic holster: %s put away at the %s (was %s%s%s), config %s",
             bmvr::GestureWeaponName(heldW), bmvr::GestureZoneName(z), oldW >= 0 ? bmvr::GestureWeaponName(oldW) : "empty",
             swapped >= 0 ? ", that weapon moves to the " : "", swapped >= 0 ? bmvr::GestureZoneName(swapped) : "",
@@ -18107,7 +18111,7 @@ bool VR::UpdateShoulderGestures(bool paused)
             if (m_EmptyHands)
             {
                 m_EmptyHands = false;
-                PulseHandHaptic(vr::TrackedControllerRole_RightHand, 3000, 0.8f);
+                PulseHandHaptic(GunHandRole(), 3000, 0.8f);
                 Game::logMsg("Grab gesture: %s already active, hands -> weapon", label);
                 return;
             }
@@ -18117,7 +18121,7 @@ bool VR::UpdateShoulderGestures(bool paused)
             // toggle, off by default; user: the toggle bought nothing and
             // made Dynamic zones awkward).
             ToggleEmptyHands();
-            PulseHandHaptic(vr::TrackedControllerRole_RightHand, 3000, 0.8f);
+            PulseHandHaptic(GunHandRole(), 3000, 0.8f);
             Game::logMsg("Holster gesture: %s put back, empty hands", label);
             return;
         }
@@ -18127,7 +18131,7 @@ bool VR::UpdateShoulderGestures(bool paused)
                 continue;
             m_EmptyHands = false;
             m_PendingWeaponSelect.store(inv[i].entityIndex, std::memory_order_release);
-            PulseHandHaptic(vr::TrackedControllerRole_RightHand, 3000, 0.8f);
+            PulseHandHaptic(GunHandRole(), 3000, 0.8f);
             float along, lateral, height;
             ZoneCoords(GunHandPhysPosAbs(), along, lateral, height);
             Game::logMsg("Grab gesture: %s entity=%d (hand %.2f m ahead, %.2f m up, %.2f m right of the %s; head %+.0f deg off the body)",

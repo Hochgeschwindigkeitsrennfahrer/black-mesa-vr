@@ -12640,6 +12640,21 @@ static void SetViewmodelCullMode(void* ctx, int mode)
     void* slot = SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_CullMode);
     if (!slot)
         return;
+    // Only the traced CullMode (immediate or queued context): after a game
+    // update that moved the slot, the flip is skipped (gun drawn inside out)
+    // rather than calling whatever sits there now.
+    static const uintptr_t s_matsys = reinterpret_cast<uintptr_t>(GetModuleHandleA("materialsystem.dll"));
+    const uintptr_t fn = reinterpret_cast<uintptr_t>(slot);
+    if (!s_matsys || (fn != s_matsys + Offsets::kCMatRenderContext_CullModeRva
+        && fn != s_matsys + Offsets::kCMatQueuedRenderContext_CullModeRva))
+    {
+        static int s_skip;
+        if (s_skip++ < 2)
+            Game::logMsg("Left-handed: context slot 0x%X is materialsystem+0x%X, not CullMode (game update?): "
+                "viewmodel culling not flipped", Offsets::kIMatRenderContext_CullMode,
+                static_cast<unsigned>(s_matsys ? fn - s_matsys : fn));
+        return;
+    }
     using tCullMode = void(__thiscall*)(void*, int);
     BMVR_TRY
     {

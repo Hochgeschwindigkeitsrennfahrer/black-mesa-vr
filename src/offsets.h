@@ -520,9 +520,14 @@ public:
     static constexpr int kIMatRenderContext_Bind = 0x24;
     static constexpr int kIMatRenderContext_GetViewport = 0x9C;
     // CullMode(MaterialCullMode_t: 0 = CCW, 1 = CW): SDK slot 38 + IRefCounted = 40, between GetViewport (39) and
-    // SetHeightClipMode (41), the Source 2013 order every slot above matches. Left-handed mode: the reflected
-    // viewmodel is drawn with CW culling (Hooks::dDepthRange). Inferred, not traced in the binary.
+    // SetHeightClipMode (41). Left-handed mode: the reflected viewmodel is drawn with CW culling
+    // (Hooks::dDepthRange). Traced 2026-12-01 (build 26768221): CMatRenderContext slot 40 = a forward to
+    // g_pShaderAPI->[0x28C], the shaderapi function with "CullMode: invalid cullMode"; CMatQueuedRenderContext
+    // slot 40 queues that call. The call is made only when the slot holds one of the two RVAs below (checked at
+    // startup like every RVA), so a game update that moves the slot skips the flip instead of calling a stranger.
     static constexpr int kIMatRenderContext_CullMode = 0xA0;
+    static constexpr int kCMatRenderContext_CullModeRva = 0x688F0;
+    static constexpr int kCMatQueuedRenderContext_CullModeRva = 0x49DF0;
     // SetHeightClipMode(MaterialHeightClipMode_t) / SetHeightClipZ(float): SDK slots 39/40 + IRefCounted = 41/42.
     // client.dll CBaseWorldView::PushView calls [ctx+0xA8](waterZ) then [ctx+0xA4](mode) (beta 26672462: 0x1FDD2F,
     // 0x1FDDF2, 0x2033D6, 0x2034E2).

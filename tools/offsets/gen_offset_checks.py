@@ -68,7 +68,7 @@ MODULES = {
         kBmWeaponEquipSwitchJeInsn_Server''',
     'engine': '''kEngineSetAudioStateRva kAreaPortalComputeViewReturnRva kEngineWorldBatchRva kEngineWorldStaticMeshesRva
         kMixPlayInsnRva''',
-    'materialsystem': 'kCreateNamedRTExRva',
+    'materialsystem': 'kCreateNamedRTExRva kCMatRenderContext_CullModeRva kCMatQueuedRenderContext_CullModeRva',
 }
 MODULE_OF = {n: m for m, names in MODULES.items() for n in names.split()}
 # Constants that only feed debug features (PerfLog stats and profiling, BMVR_*_STATS / flare
