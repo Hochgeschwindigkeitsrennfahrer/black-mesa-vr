@@ -728,6 +728,9 @@ namespace bmvr
     // (off = old behaviour: RoomscaleFollow kept running on the ladder).
     extern bool g_LadderMountFacesRung;
     extern bool g_RoomscaleLadderPause;
+    // Side grab (user 2026-12-01): the hand mount slides the body onto the ladder's centre and the
+    // hand with it; on = the hand keeps its rung (gap at the mount end = zero), off = old drop at 24 u.
+    extern bool g_LadderMountKeepsHand;
     // World model leak fix (bmvr_world_model_fix, default on): the VS constant hook sees the leftover
     // (+1,+1,0) model rows being uploaded (g_ModelLeakSeen set); the next eye pass then loads an identity
     // MODEL matrix once. A launch without the leak never triggers it.

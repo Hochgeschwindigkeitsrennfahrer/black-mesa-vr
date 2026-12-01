@@ -9262,6 +9262,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             m_LadderPin[h].hasAxis = false;
             m_LadderPin[h].model = rungModel;
             m_LadderPin[h].face = Vector(0.f, 0.f, 0.f);
+            m_LadderPin[h].slack = Vector(0.f, 0.f, 0.f);
             if (m_LadderPin[h].valid)
             {
                 Vector fc = onRung - origin;
@@ -9396,11 +9397,16 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         s_prevGrip[h] = grip[h];
         // A hand lets go of its rung on release, or when it is pulled far
         // off it (the other hand climbing with this one still squeezed).
+        // Not while a hand mount slides the body onto the ladder (a grab
+        // from the side moves the hand 25-37 u with it, user 2026-12-01);
+        // after the mount, distance counts from where the hand ended up
+        // (slack).
         if (m_LadderPin[h].valid)
         {
-            const float pd = (world[h] - m_LadderPin[h].world).Length();
+            const float pd = (world[h] - m_LadderPin[h].world - m_LadderPin[h].slack).Length();
+            const bool mounting = s_mountUntil != 0 && bmvr::g_LadderMountKeepsHand;
             const char* why = !grip[h] ? "grip released" : !valid[h] ? "tracking lost"
-                : pd > kRungLeaveHu ? "hand pulled off the rung" : nullptr;
+                : (pd > kRungLeaveHu && !mounting) ? "hand pulled off the rung" : nullptr;
             if (why)
             {
                 m_LadderPin[h].valid = false;
@@ -9409,8 +9415,9 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
                 {
                     ++s_pinLog;
                     Game::logMsg("Ladder pin: %s hand lets go (%s), hand %.1f u from its rung (leave at %.0f), "
-                        "%s, climb hand %d, hand (%.1f,%.1f,%.1f) pin (%.1f,%.1f,%.1f) origin (%.1f,%.1f,%.1f) yaw turn %.1f head %.1f",
+                        "%s, slack %.1f, climb hand %d, hand (%.1f,%.1f,%.1f) pin (%.1f,%.1f,%.1f) origin (%.1f,%.1f,%.1f) yaw turn %.1f head %.1f",
                         h == 0 ? "left" : "right", why, pd, kRungLeaveHu, onLadder ? "on the ladder" : (s_mountUntil ? "mounting" : "off"),
+                        m_LadderPin[h].slack.Length(),
                         s_climbHand, world[h].x, world[h].y, world[h].z, m_LadderPin[h].world.x, m_LadderPin[h].world.y,
                         m_LadderPin[h].world.z, origin.x, origin.y, origin.z, PairYaw(), headYaw);
                 }
@@ -9523,7 +9530,20 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
                 Game::logMsg("Ladder grab: mount did not happen in %.1f s (no ladder within use range facing it?)",
                     (now - s_mountStart) * 0.001f);
             else if (onLadder && s_mountStart)
-                Game::logMsg("Ladder grab: mounted after %.2f s", (now - s_mountStart) * 0.001f);
+            {
+                // The hands still on their rungs keep them: the gap the mount
+                // made (body slid onto the ladder's centre) is the new zero.
+                float slack[2]{};
+                for (int h = 0; h < 2; ++h)
+                {
+                    if (!m_LadderPin[h].valid || !bmvr::g_LadderMountKeepsHand)
+                        continue;
+                    m_LadderPin[h].slack = world[h] - m_LadderPin[h].world;
+                    slack[h] = m_LadderPin[h].slack.Length();
+                }
+                Game::logMsg("Ladder grab: mounted after %.2f s (hand slack L %.1f R %.1f units)",
+                    (now - s_mountStart) * 0.001f, slack[0], slack[1]);
+            }
             m_LadderMountActive.store(false, std::memory_order_relaxed);
             s_mountUntil = 0;
         }
@@ -10116,7 +10136,7 @@ Vector VR::PhysicalLadderViewShift(const Vector& body)
             }
             if (!ok)
                 continue;
-            const Vector hand = ControllerTrackingToWorld(body, tracking);
+            const Vector hand = ControllerTrackingToWorld(body, tracking) - m_LadderPin[h].slack;
             // Only toward / away from the ladder: along the rung's normal
             // (horizontal, perpendicular to the rung). The eye-to-rung line
             // used before is diagonal for a hand out to the side, so each
@@ -18766,7 +18786,8 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
         return false;
     const Vector handWorld = ControllerTrackingToWorld(body, trackingPos);
     Vector d = pin.world - handWorld;
-    if (d.LengthSqr() > 32.f * 32.f)
+    const Vector moved = d + pin.slack;   // past where a hand mount left the hand
+    if (moved.LengthSqr() > 32.f * 32.f)
         return false;
     PivotYaw(d, -PairYaw());
     trackingPos += d;

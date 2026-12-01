@@ -503,6 +503,7 @@ namespace
             { "LADDER FIXES (ISSUE #30)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Mount faces the grabbed rung", RowKind::Toggle, nullptr, &bmvr::g_LadderMountFacesRung, nullptr, 0, 0, 0, nullptr },
             { "Roomscale pauses on ladders", RowKind::Toggle, nullptr, &bmvr::g_RoomscaleLadderPause, nullptr, 0, 0, 0, nullptr },
+            { "Side grab keeps the hand on", RowKind::Toggle, nullptr, &bmvr::g_LadderMountKeepsHand, nullptr, 0, 0, 0, nullptr },
             // Right column with developer rows on. bmvr_* fixes and tests (on/off for
             // A/B) by subject; rows without a key are not saved: a restart brings back
             // the defaults.

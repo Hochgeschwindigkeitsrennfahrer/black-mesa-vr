@@ -1191,6 +1191,10 @@ public:
         bool hasAxis = false;
         int model = -1;   // ladder model of the rung (per-model grip tuning)
         Vector face{};    // player -> rung, flat, unit (grip tuning "out" = against it)
+        // Hand -> pin (world) when a hand mount finished: a side mount slides
+        // the body (and the hand with it) onto the ladder's centre, so the
+        // hand is far off its rung without having moved. Counts as on it.
+        Vector slack{};
     };
     LadderPin m_LadderPin[2];
     bool TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos) const;
