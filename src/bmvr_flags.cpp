@@ -161,6 +161,7 @@ namespace bmvr
     unsigned long g_ScreenshotAt = 0;
     unsigned long g_SteamScreenshotAt = 0;
     float g_DebugBlankEye = 0.f;
+    bool g_DebugGripZones = false;
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
     bool g_FreezeHead = false;

@@ -15365,6 +15365,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         || SettingsPanelOpen()
         || AimCrosshairVisible()
         || ToastVisible()
+        || bmvr::g_DebugGripZones
         || bmvr::g_DebugBlankEye >= 0.5f); // keep the blanked eye after the panel closes
     if ((wantOverlay || wantHandHud) && !bmvr::TryHandOverlay())
     {
@@ -15449,6 +15450,52 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             if (rightOk && (bmvr::g_VrHandsRightEnabled
                 || (g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible())))
                 drawHandProxy(toWorld(rightPos), rightAng, D3DCOLOR_XRGB(255, 0, 255), false, m_ActionSkeletonRight);
+        }
+
+        // Debug tab "Show grip zones": support-hand grab zones as wire boxes,
+        // on top of everything (yellow; green = hand in the zone; cyan = held).
+        if (bmvr::g_DebugGripZones && stereoEye > 0)
+        {
+            GripZoneDebug z;
+            {
+                std::lock_guard<std::mutex> lk(m_GripZoneDbgMutex);
+                z = m_GripZoneDbg;
+            }
+            if (z.valid)
+            {
+                const D3DCOLOR c = z.held ? D3DCOLOR_XRGB(0, 220, 255)
+                    : z.inZone ? D3DCOLOR_XRGB(40, 255, 40) : D3DCOLOR_XRGB(255, 220, 0);
+                static const int kEdges[12][2] = { { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 },
+                    { 4, 6 }, { 5, 7 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
+                for (int b = 0; b < z.count; ++b)
+                {
+                    float sx[8], sy[8];
+                    bool ok[8];
+                    for (int i = 0; i < 8; ++i)
+                    {
+                        const Vector d = toWorld(z.corners[b][i]) - eyeOrig;
+                        const float zz = d.Dot(fwd);
+                        ok[i] = zz >= 1.f;
+                        if (!ok[i])
+                            continue;
+                        const float ndcX = (d.Dot(right) / zz) / tanHalf * ocSx + ocOx;
+                        const float ndcY = ((d.Dot(up) / zz) * aspect) / tanHalf * ocSy + ocOy;
+                        sx[i] = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
+                        sy[i] = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
+                    }
+                    Vert lines[24];
+                    int n = 0;
+                    for (const auto& e : kEdges)
+                    {
+                        if (!ok[e[0]] || !ok[e[1]])
+                            continue;
+                        lines[n++] = { sx[e[0]], sy[e[0]], 0.f, 1.f, c };
+                        lines[n++] = { sx[e[1]], sy[e[1]], 0.f, 1.f, c };
+                    }
+                    if (n)
+                        device->DrawPrimitiveUP(D3DPT_LINELIST, n / 2, lines, sizeof(Vert));
+                }
+            }
         }
 
         // Debug (VR panel): black out one eye, so "which eye shows it?" needs
@@ -17280,6 +17327,11 @@ void VR::ApplyTwoHandWeaponAim()
     // Re-set below once the support hand's distance to the gun is known
     // (PhysicalLadderStep: a support grip on the gun is not a ladder grab).
     m_SupportNearGun.store(false, std::memory_order_release);
+    if (m_GripZoneDbg.valid)
+    {
+        std::lock_guard<std::mutex> lk(m_GripZoneDbgMutex);
+        m_GripZoneDbg.valid = false;
+    }
 
     if (!m_VmClass.twoHand || m_EmptyHands || !m_HasHeldWeapon || IsMenuUp() || WeaponMenuOpen())
     {
@@ -17370,6 +17422,37 @@ void VR::ApplyTwoHandWeaponAim()
         if (inZone && !s_wasInZone)
             PulseHandHaptic(leftHanded ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand, 600, 0.3f);
         s_wasInZone = inZone;
+
+        // Debug tab "Show grip zones": the zones above as boxes in tracking
+        // space (gun axes, same yaw pivot as finishDraw below).
+        if (bmvr::g_DebugGripZones)
+        {
+            const float rotYaw = m_RotationOffsetY.load(std::memory_order_acquire);
+            GripZoneDebug z;
+            auto addBox = [&](float f0, float f1, float r0, float r1, float u0, float u1) {
+                for (int i = 0; i < 8; ++i)
+                {
+                    Vector v = F0 * ((i & 1) ? f1 : f0) + R0 * ((i & 2) ? r1 : r0) + U0 * ((i & 4) ? u1 : u0);
+                    PivotYaw(v, -rotYaw);
+                    z.corners[z.count][i] = gunTracking + v;
+                }
+                ++z.count;
+            };
+            if (pistol)
+            {
+                addBox(gx - enterR, gx + enterR, gy - enterR, gy + enterR, gz - enterR, gz + enterR);
+                addBox(underX - underR, underX + underR, underY - underR, underY + underR, underZ - underR, underZ + underR);
+            }
+            else
+                addBox(alongMin, alongMax, gy - enterR, gy + enterR, gz - enterR, gz + enterR);
+            z.inZone = m_TwoHandActive ? false
+                : (pistol ? (distToGrip < enterR || distUnder < underR)
+                          : (lat < enterR && along >= alongMin && along <= alongMax));
+            z.held = m_TwoHandActive;
+            z.valid = true;
+            std::lock_guard<std::mutex> lk(m_GripZoneDbgMutex);
+            m_GripZoneDbg = z;
+        }
     }
 
     const bool was = m_TwoHandActive;
@@ -20523,7 +20606,7 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
         && (bmvr::g_VrHandsGlovesEnabled || bmvr::g_VrHandsDebugBoxes || bmvr::g_HandHud || bmvr::g_DamageFlash
             || WeaponMenuOpen() || SettingsPanelOpen() || AimCrosshairVisible()
             || (hands && hands->valid && (hands->aimBeamValid || hands->aimCrosshairValid))
-            || ToastVisible() || bmvr::g_DebugBlankEye >= 0.5f))
+            || ToastVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones))
     {
         t_HandSnap = (hands && hands->valid && bmvr::g_McHandSnapshot) ? hands : nullptr;
         DrawIndependentHandMarkers(left, 1, true, true);

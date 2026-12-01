@@ -2097,6 +2097,19 @@ private:
     Vector m_ZoneRight{ 0.f, -1.f, 0.f };
     bool ResolveOffhandGripLocal(float& gx, float& gy, float& gz) const;
     bool m_TwoHandActive = false;
+    // Debug tab "Show grip zones": the support-hand grab zones as boxes in
+    // tracking space (8 corners each), written by ApplyTwoHandWeaponAim, drawn
+    // by DrawIndependentHandMarkers. Box 1 = pistol under-grip spot.
+    struct GripZoneDebug
+    {
+        bool valid = false;
+        int count = 0;
+        Vector corners[2][8]{};
+        bool inZone = false;    // support hand inside a grab zone
+        bool held = false;      // two-hand grip active
+    };
+    GripZoneDebug m_GripZoneDbg;
+    mutable std::mutex m_GripZoneDbgMutex;
     std::atomic<bool> m_SupportNearGun{ false };   // support hand at the gun (ApplyTwoHandWeaponAim)
     bool m_TwoHandGripWasDown = false;   // TwoHandGripToggle press edge
     bool m_OffhandGripBoneValid = false;
