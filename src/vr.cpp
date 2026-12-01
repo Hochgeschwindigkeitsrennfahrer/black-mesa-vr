@@ -18580,12 +18580,10 @@ namespace ammo_hud
             { "tripmine", { 1.f, -0.75f, 2.25f, 0.f, 65.f, -10.f, 2.f, 0.f, 0.f } },
         };
         // Blue Shift: the user's headset tuning there (2026-12-01, the 357
-        // after its 7 cm move). The crossbow: Black Mesa's spot with the
-        // user's size and health side (it was tuned on a crossbow that sat
-        // ~10 cm off the hand, moved onto it since).
+        // after its 7 cm move; the crossbow retuned once it sat on the hand).
         static const Row kRowsBlueShift[] = {
             { "357", { 2.25f, 0.25f, 0.5f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
-            { "crossbow", { 3.25f, 0.75f, 2.5f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
+            { "crossbow", { 0.f, 1.75f, 1.f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
             { "glock", { 0.5f, -0.25f, 1.75f, 0.f, 0.f, 0.f, 1.5f, 1.f, 0.f } },
             { "grenade", { -0.75f, 0.f, -0.5f, 0.f, 20.f, 10.f, 1.5f, 0.f, 0.f } },
             { "mp5", { 0.25f, 0.f, 2.f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
