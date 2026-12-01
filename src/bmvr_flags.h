@@ -261,6 +261,11 @@ namespace bmvr
     extern bool g_MatchHmdHz;
     extern bool g_DisableViewBob;
     extern bool g_LeftHanded;
+    // Left-handed mode: also mirror the controls (fire on the left trigger,
+    // move on the right stick, weapon wheel on the left hand). Off = the
+    // normal control scheme with only the hands, gun and HUD mirrored.
+    extern bool g_LeftHandedControls;
+    inline bool MirrorControls() { return g_LeftHanded && g_LeftHandedControls; }
     // AutoRecenterOnResume (default true): closing the pause menu (GameUI) in
     // a map recenters the head position (not the turn direction), so a walk
     // away from the play spot while paused does not leave the eye in walls.
@@ -526,6 +531,11 @@ namespace bmvr
     // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves
     // every box at that hip (holster, cross draw, ammo). GESTURES tab arrows.
     extern float g_GestureHipUpCm[2];
+    // Each grab zone's own offset in cm: forward, outward (toward its side;
+    // the forehead: to the right), up (hips: their hip height above instead).
+    // Set by dragging the zone with a grip on the GESTURES tab; config keys
+    // GestureZone<n>Fwd / Out / Up, n = GestureZoneId.
+    extern float g_GestureZoneCm[kGestureZoneCount][3];
     // Right-hand slots: -1 off, a weapon (index into GestureWeaponName / parts:
     // 0 crowbar, 1 pistol, 2 .357, 3 MP5, 4 shotgun, 5 crossbow, 6 RPG, 7 tau,
     // 8 gluon, 9 hivehand, 10 grenade), or kGestureDynamic: the zone holds the
@@ -1004,6 +1014,24 @@ namespace bmvr
     // cylinder are lost (not topped up again); a chambered MP5/glock round
     // stays. Only while there is reserve ammo (user, 2026-11-18).
     extern bool g_VrMagDiscard;
+    // Reload guides (vr_reload_ghost.h): an orange hologram of the part the
+    // next manual-reload step needs (magazine well, slide/handle, shotgun
+    // port/pump, grenade pin). On by default; needs Physical weapons.
+    extern bool g_VrReloadGuides;
+    // Their brightness (1 = default, 0.2..2).
+    extern float g_ReloadGuideStrength;
+    // Game menus: A (MenuSelect: right A, WMR right menu) clicks where the
+    // pointer is, like the trigger (on by default since 2026-11-30; turn it
+    // off if a/click reads pressed while only pointing, as on PS VR2 Sense
+    // 2026-10-15). B / MenuBack is back either way.
+    extern bool g_MenuAConfirm;
+    // Shotgun manual reload: one push loads two shells (on by default).
+    extern bool g_ShotgunTwoShells;
+    // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
+    // controllers, e.g. for hand tremor). Off by default; strength 0..1.
+    // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).
+    extern bool g_MotionSmoothing;
+    extern float g_MotionSmoothingStrength;
     // Eye near clip plane, game units (BM's own is 7, ~18 cm at the VR
     // scale). Lower = guns/hands held at the face clip later (sights), at
     // some depth precision far away. Only ever lowers the game's value.

@@ -22,4 +22,8 @@ namespace BmHands
     // HEV cuff cap for the gun's own hand (viewmodel arms): positions in the
     // R_/L_Wrist bone frame, model units, one joint. After a Hev Build.
     bool GunCuffCap(int hand, VrHandMeshAsset& out);
+    // Reload guide mesh (ReloadGhost::Part): the part's triangles from its
+    // viewmodel, vertices in their palette bone's own frame (model units),
+    // joint j = ReloadGhost::Def(part).bones[j]. Built once, then cached.
+    bool GhostPart(int part, VrHandMeshAsset& out, std::string& error);
 }

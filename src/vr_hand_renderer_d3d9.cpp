@@ -1,6 +1,7 @@
 #include "vr_hand_renderer_d3d9.h"
 
 #include "vr_hand_math.h"
+#include "bmvr_flags.h"
 
 #include <Windows.h>
 #include <d3d9.h>
@@ -267,6 +268,129 @@ float4 main(PS_INPUT input) : COLOR0
     spec += envCol * saturate(metalFresnel) * (0.85 * metal) * envDim;
 
     return float4(saturate(lit + spec), 1.0);
+}
+)HLSL";
+
+    // BMVR reload guide hologram (VrHandRendererD3D9::DrawGhost): a
+    // Titanfall-2-VR-style ghost of the gun part. Drawn as a silhouette
+    // (stencil: every pixel of the part once, no insides) with thin
+    // scanlines, a bright outline (the part pushed out along its welded
+    // normals, drawn only outside the silhouette) and a soft glow around it.
+    // The lines run in the part's own frame, so they move with the gun; on
+    // faces across the part's long axis (a magazine's floor plate) they run
+    // along the second axis, so every face gets the same thin lines. One
+    // time per frame, so both eyes match; fwidth fades lines finer than ~2
+    // pixels to their average, so nothing shimmers. No texture reads.
+    const char* kGhostVertexShaderSource = R"HLSL(
+float4 gViewProjRows[4] : register(c0);
+float4 gInflate : register(c4);      // x = push along the welded normal (world units)
+float4 gBoneRows[192] : register(c8);
+
+struct VS_INPUT
+{
+    float3 position : POSITION0;
+    float3 normal : NORMAL0;
+    float2 uv : TEXCOORD0;
+    float4 weights : BLENDWEIGHT0;   // yzw = welded normal (bone frame)
+    float4 joints : BLENDINDICES0;
+};
+
+struct VS_OUTPUT
+{
+    float4 position : POSITION0;
+    float3 localPos : TEXCOORD3;
+    float3 localNormal : TEXCOORD4;
+};
+
+VS_OUTPUT main(VS_INPUT input)
+{
+    VS_OUTPUT o;
+    int row = int(input.joints.x) * 3;
+    float4 p = float4(input.position, 1.0);
+    float3 wp = float3(dot(p, gBoneRows[row + 0]), dot(p, gBoneRows[row + 1]), dot(p, gBoneRows[row + 2]));
+    float3 sn = input.weights.yzw;
+    if (dot(sn, sn) < 1e-8)
+        sn = input.normal;
+    sn = float3(dot(sn, gBoneRows[row + 0].xyz), dot(sn, gBoneRows[row + 1].xyz), dot(sn, gBoneRows[row + 2].xyz));
+    float l = dot(sn, sn);
+    sn = l > 1e-12 ? sn * rsqrt(l) : float3(0.0, 0.0, 0.0);
+    wp += sn * gInflate.x;
+    float4 w = float4(wp, 1.0);
+    o.position = float4(dot(w, gViewProjRows[0]), dot(w, gViewProjRows[1]), dot(w, gViewProjRows[2]), dot(w, gViewProjRows[3]));
+    o.localPos = input.position;
+    o.localNormal = input.normal;
+    return o;
+}
+)HLSL";
+
+    const char* kGhostPixelShaderSource = R"HLSL(
+float4 gColor : register(c0);  // rgb glow colour, a = brightness of this pass
+float4 gEye : register(c1);    // w = time (s)
+float4 gParams : register(c2); // x = nearness 0..1, y = part units per cm, w = mode
+float4 gAxis : register(c3);   // xyz = the part's long axis (its own frame)
+float4 gAxis2 : register(c4);  // xyz = its second axis
+float4 gHot : register(c5);    // rgb = the hot outline colour
+
+struct PS_INPUT
+{
+    float3 localPos : TEXCOORD3;
+    float3 localNormal : TEXCOORD4;
+};
+
+// 1 on thin lines, 0 between; faded to the average when the lines get
+// finer than a couple of pixels.
+float Lines(float x, float width)
+{
+    float w = max(fwidth(x), 1e-4);
+    float d = abs(frac(x) - 0.5) * 2.0;
+    float l = smoothstep(1.0 - width - w, 1.0 - width + w, d);
+    return lerp(width, l, saturate(1.0 - w * 1.5));
+}
+
+float Hash(float n) { return frac(sin(n) * 43758.5453); }
+
+float4 main(PS_INPUT i) : COLOR0
+{
+    float t = gEye.w;
+    float cm = max(gParams.y, 1e-3);
+    float nearness = saturate(gParams.x);
+    float mode = gParams.w; // 0 = fill, 1 = outline, 2 = glow ring
+    float pulse = 0.5 + 0.5 * sin(t * 4.4);
+    // Beat: every 2 s a brighter flash, up in ~80 ms, fading over ~0.5 s
+    // (user 2026-12-01), on top of the breathing above.
+    float beatPhase = frac(t * 0.5);
+    float beat = saturate(beatPhase * 25.0) * exp(-beatPhase * 5.0);
+    // Tape flicker: a random dip ~14 times a second, deeper on the fill
+    // than on the outline (same for both eyes: one t per frame; user
+    // 2026-11-30: more apparent).
+    float h = Hash(floor(t * 14.0));
+    float flicker = 0.72 + 0.28 * h;
+    float edgeFlicker = 0.82 + 0.18 * h;
+    float3 hot = gHot.rgb;
+
+    if (mode > 1.5)
+    {
+        // Soft orange glow round the outline (two fading rings).
+        float ga = (0.85 + 0.3 * pulse) * (1.0 + 0.9 * beat) * edgeFlicker * gColor.a;
+        return float4(gColor.rgb * ga, 0.0);
+    }
+    if (mode > 0.5)
+    {
+        // Outline: solid, hot amber, breathing.
+        float oa = (0.95 + 0.3 * pulse + 0.35 * nearness) * (1.0 + 0.7 * beat) * edgeFlicker * gColor.a;
+        float3 oc = lerp(gColor.rgb, hot, saturate(0.55 + 0.3 * nearness + 0.3 * beat));
+        return float4(oc * oa, 0.0);
+    }
+    // Fill: a faint body with thin scanlines across the part, rolling along
+    // it (~1.2 cm/s, user 2026-11-30: the slow drift was not noticeable).
+    float across = abs(dot(normalize(i.localNormal + 1e-6), gAxis.xyz));
+    float3 lineAxis = across > 0.7 ? gAxis2.xyz : gAxis.xyz;
+    float along = dot(i.localPos, lineAxis) / cm;
+    float scan = Lines(along * 3.0 - t * 3.6, 0.2);
+    float a = 0.07 + 0.04 * pulse + 0.12 * nearness + scan * 0.24;
+    float3 col = lerp(gColor.rgb, hot, nearness * 0.2);
+    a *= flicker * gColor.a * (0.8 + 0.6 * nearness) * (1.0 + 1.2 * beat);
+    return float4(col * a, 0.0);
 }
 )HLSL";
 
@@ -567,6 +691,21 @@ bool VrHandRendererD3D9::EnsureSharedResources(IDirect3DDevice9* device, std::st
         return false;
     if (!CompilePixelShader(device, &m_PixelShader, outError))
         return false;
+    // Reload guide shaders: optional, a failure only hides the guides.
+    if (!m_GhostPixelShader || !m_GhostVertexShader)
+    {
+        SafeRelease(m_GhostPixelShader);
+        SafeRelease(m_GhostVertexShader);
+        std::string ghostError;
+        if (!CompileHlsl(device, kGhostVertexShaderSource, "vs_3_0", true,
+                reinterpret_cast<void**>(&m_GhostVertexShader), ghostError)
+            || !CompileHlsl(device, kGhostPixelShaderSource, "ps_3_0", false,
+                reinterpret_cast<void**>(&m_GhostPixelShader), ghostError))
+        {
+            SafeRelease(m_GhostPixelShader);
+            SafeRelease(m_GhostVertexShader);
+        }
+    }
     return true;
 }
 
@@ -924,7 +1063,13 @@ bool VrHandRendererD3D9::Draw(
         char buf[16]{};
         return GetEnvironmentVariableA("BMVR_TEST_HAND_FACE", buf, sizeof(buf)) ? static_cast<float>(atof(buf)) : 1.f;
     }();
-    const float faceConst[4] = { opaqueStandaloneMesh ? 0.f : s_faceSign, 0.f, 0.f, 0.f };
+    // A reflected world (left-handed mode: mirrored gloves, the cuff cap on
+    // the mirrored gun's wrist) turns the winding around: VFACE flips too.
+    const float* wm = world.m.data();
+    const float det = wm[0] * (wm[5] * wm[10] - wm[9] * wm[6]) - wm[4] * (wm[1] * wm[10] - wm[9] * wm[2])
+        + wm[8] * (wm[1] * wm[6] - wm[5] * wm[2]);
+    const float faceSign = det < 0.f ? -s_faceSign : s_faceSign;
+    const float faceConst[4] = { opaqueStandaloneMesh ? 0.f : faceSign, 0.f, 0.f, 0.f };
     device->SetPixelShaderConstantF(4, faceConst, 1);
 
     D3DVIEWPORT9 oldViewport{};
@@ -1024,6 +1169,231 @@ bool VrHandRendererD3D9::Draw(
     return true;
 }
 
+namespace
+{
+    // Reload guide stencil bits (the VR-hand occlusion bit is 0x80): 0x40 =
+    // inside the part's silhouette, 0x20 = outline drawn, 0x10 = glow drawn.
+    // All are cleared before and after every guide draw.
+    constexpr DWORD kGhostInsideBit = 0x40u;
+    constexpr DWORD kGhostOutlineBit = 0x20u;
+    constexpr DWORD kGhostGlowBit = 0x10u;
+    constexpr DWORD kGhostBits = kGhostInsideBit | kGhostOutlineBit | kGhostGlowBit;
+
+    // Full-viewport quad that only zeroes the given stencil bits.
+    HRESULT ZeroStencilBits(IDirect3DDevice9* device, const D3DVIEWPORT9& vp, DWORD bits)
+    {
+        struct V { float x, y, z, rhw; };
+        const float l = static_cast<float>(vp.X) - 0.5f, t = static_cast<float>(vp.Y) - 0.5f;
+        const float r = static_cast<float>(vp.X + vp.Width) - 0.5f, b = static_cast<float>(vp.Y + vp.Height) - 0.5f;
+        const V quad[4] = { { l, t, 0.f, 1.f }, { r, t, 0.f, 1.f }, { l, b, 0.f, 1.f }, { r, b, 0.f, 1.f } };
+        device->SetRenderState(D3DRS_COLORWRITEENABLE, 0u);
+        device->SetRenderState(D3DRS_STENCILENABLE, TRUE);
+        device->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
+        device->SetRenderState(D3DRS_STENCILREF, 0u);
+        device->SetRenderState(D3DRS_STENCILMASK, 0xFFu);
+        device->SetRenderState(D3DRS_STENCILWRITEMASK, bits);
+        device->SetRenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+        device->SetRenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+        device->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
+        device->SetVertexShader(nullptr);
+        device->SetPixelShader(nullptr);
+        device->SetVertexDeclaration(nullptr);
+        device->SetFVF(D3DFVF_XYZRHW);
+        return device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(V));
+    }
+
+    bool DepthHasStencil(IDirect3DDevice9* device)
+    {
+        IDirect3DSurface9* ds = nullptr;
+        D3DSURFACE_DESC desc{};
+        const bool ok = SUCCEEDED(device->GetDepthStencilSurface(&ds)) && ds && SUCCEEDED(ds->GetDesc(&desc));
+        if (ds)
+            ds->Release();
+        return ok && (desc.Format == D3DFMT_D15S1 || desc.Format == D3DFMT_D24S8 || desc.Format == D3DFMT_D24X4S4
+            || desc.Format == D3DFMT_D24FS8);
+    }
+}
+
+bool VrHandRendererD3D9::DrawGhost(
+    IDirect3DDevice9* device,
+    int meshIndex,
+    const VrHandMeshAsset& asset,
+    const std::vector<VrHandMatrixRows3x4>& palette,
+    const VrHandMatrix4& worldViewProjection,
+    const Vector& eyeOrigin,
+    const VrGhostParams& params,
+    std::string& outError)
+{
+    outError.clear();
+    if (palette.empty() || palette.size() > kMaxShaderBones)
+    {
+        outError = "reload guide palette count is invalid";
+        return false;
+    }
+    if (!EnsureSharedResources(device, outError) || !EnsureMeshResources(device, meshIndex, asset, outError))
+        return false;
+    if (!m_GhostPixelShader || !m_GhostVertexShader)
+    {
+        outError = "reload guide shaders unavailable";
+        return false;
+    }
+    D3DVIEWPORT9 oldViewport{};
+    if (FAILED(device->GetViewport(&oldViewport)))
+    {
+        outError = "reload guide: no viewport";
+        return false;
+    }
+    const bool stencil = DepthHasStencil(device);
+    bool ownedBlock = false;
+    IDirect3DStateBlock9* stateBlock = BeginHandStateScope(device, m_VertexDeclaration, ownedBlock);
+    if (!stateBlock)
+    {
+        outError = "CreateStateBlock failed before reload guide draw";
+        return false;
+    }
+    const MeshResources& mesh = m_Meshes[static_cast<size_t>(meshIndex)];
+    const std::array<float, 16> wvpRows = VrHandMath::ToRows4x4(worldViewProjection);
+
+    // On top of the scene (the magazine well and slide sit inside the gun),
+    // additive, no depth or alpha written: it never hides anything and never
+    // punches through a dest-alpha composite.
+    D3DVIEWPORT9 vp = oldViewport;
+    vp.MinZ = kWorldDepthRangeMin;
+    vp.MaxZ = kWorldDepthRangeMax;
+    device->SetViewport(&vp);
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    device->SetTexture(0, nullptr);
+    device->SetTexture(1, nullptr);
+
+    HRESULT hr = S_OK;
+    if (stencil)
+        hr = ZeroStencilBits(device, vp, kGhostBits);
+
+    auto bindMesh = [&]() {
+        device->SetFVF(0);
+        device->SetVertexDeclaration(m_VertexDeclaration);
+        device->SetVertexShader(m_GhostVertexShader);
+        device->SetPixelShader(m_GhostPixelShader);
+        device->SetStreamSource(0, mesh.vertexBuffer, 0, sizeof(VrHandVertex));
+        device->SetIndices(mesh.indexBuffer);
+        device->SetVertexShaderConstantF(0, wvpRows.data(), 4);
+        device->SetVertexShaderConstantF(kBoneConstantStart, palette.front().v.data(), static_cast<UINT>(palette.size() * 3u));
+    };
+    auto pass = [&](float inflateCm, float mode, float strength) {
+        const float inflate[4] = { inflateCm * params.worldUnitsPerCm, 0.f, 0.f, 0.f };
+        device->SetVertexShaderConstantF(4, inflate, 1);
+        // Deep VHS orange (Blue Shift / Azure Sheep: Calhoun blue, as their
+        // HUD); brightness = fade-in * setting.
+        const bool blue = bmvr::UseBlueHud();
+        const float a = std::clamp(params.brightness, 0.f, 3.f) * strength;
+        const float color[4] = { blue ? 0.06f : 1.0f, blue ? 0.45f : 0.42f, blue ? 1.0f : 0.06f, a };
+        const float hot[4] = { blue ? 0.62f : 1.0f, blue ? 0.88f : 0.86f, blue ? 1.0f : 0.52f, 0.f };
+        const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params.time };
+        const float p2[4] = { std::clamp(params.nearness, 0.f, 1.f),
+            params.partUnitsPerCm > 1e-3f ? params.partUnitsPerCm : 0.3937f, 0.f, mode };
+        const float axis[4] = { params.axis[0], params.axis[1], params.axis[2], 0.f };
+        const float axis2[4] = { params.axis2[0], params.axis2[1], params.axis2[2], 0.f };
+        device->SetPixelShaderConstantF(0, color, 1);
+        device->SetPixelShaderConstantF(1, eye, 1);
+        device->SetPixelShaderConstantF(2, p2, 1);
+        device->SetPixelShaderConstantF(3, axis, 1);
+        device->SetPixelShaderConstantF(4, axis2, 1);
+        device->SetPixelShaderConstantF(5, hot, 1);
+        const HRESULT r = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, mesh.vertexCount, 0, mesh.indexCount / 3u);
+        if (FAILED(r))
+            hr = r;
+    };
+    auto stencilState = [&](D3DCMPFUNC func, DWORD ref, DWORD mask, DWORD writeMask, D3DSTENCILOP op) {
+        device->SetRenderState(D3DRS_STENCILENABLE, TRUE);
+        device->SetRenderState(D3DRS_STENCILFUNC, func);
+        device->SetRenderState(D3DRS_STENCILREF, ref);
+        device->SetRenderState(D3DRS_STENCILMASK, mask);
+        device->SetRenderState(D3DRS_STENCILWRITEMASK, writeMask);
+        device->SetRenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+        device->SetRenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+        device->SetRenderState(D3DRS_STENCILPASS, op);
+    };
+    const DWORD rgb = D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE;
+    // Depth-tested where the part is not drawn over the gun's own: what the
+    // gun (or a hand) covers is drawn at occludedDim.
+    const bool depthDim = params.occludedDim < 0.999f;
+    const float dim = std::clamp(params.occludedDim, 0.f, 1.f);
+    auto depth = [&](bool on) {
+        device->SetRenderState(D3DRS_ZENABLE, on ? TRUE : FALSE);
+        device->SetRenderState(D3DRS_ZFUNC, on ? D3DCMP_LESSEQUAL : D3DCMP_ALWAYS);
+    };
+    // One layer, split into the visible part (depth-tested, full) and the
+    // covered part (no depth test, dim); the stencil op marks each pixel
+    // as drawn, so the second pass only fills what the first left.
+    auto layer = [&](float inflateCm, float mode, float strength) {
+        if (depthDim)
+        {
+            depth(true);
+            pass(inflateCm, mode, strength);
+            depth(false);
+            pass(inflateCm, mode, strength * dim);
+        }
+        else
+            pass(inflateCm, mode, strength);
+    };
+    if (stencil && SUCCEEDED(hr))
+    {
+        bindMesh();
+        // 1. Silhouette into the stencil (no colour).
+        device->SetRenderState(D3DRS_COLORWRITEENABLE, 0u);
+        stencilState(D3DCMP_ALWAYS, kGhostInsideBit, 0xFFu, kGhostInsideBit, D3DSTENCILOP_REPLACE);
+        pass(0.f, 0.f, 1.f);
+        device->SetRenderState(D3DRS_COLORWRITEENABLE, rgb);
+        // 2. Outline: the part pushed out, only outside the silhouette, each
+        //    pixel once (its bit set as it is drawn).
+        stencilState(D3DCMP_EQUAL, 0u, kGhostBits, kGhostOutlineBit, D3DSTENCILOP_INVERT);
+        layer(params.outlineCm, 1.f, 1.f);
+        // 3. Soft glow round the outline: two wider rings, fading out, each
+        //    only where nothing is drawn yet.
+        stencilState(D3DCMP_EQUAL, 0u, kGhostBits, kGhostGlowBit, D3DSTENCILOP_INVERT);
+        layer(params.outlineCm + params.glowCm * 0.45f, 2.f, 0.22f);
+        layer(params.outlineCm + params.glowCm, 2.f, 0.09f);
+        // 4. Fill: inside the silhouette, each pixel once (its bit cleared as
+        //    it is drawn), so the insides never add up.
+        stencilState(D3DCMP_EQUAL, kGhostInsideBit, kGhostInsideBit, kGhostInsideBit, D3DSTENCILOP_INVERT);
+        layer(0.f, 0.f, 1.f);
+        // 5. Leave the stencil as it was found (bits zero).
+        depth(false);
+        const HRESULT z = ZeroStencilBits(device, vp, kGhostBits);
+        if (FAILED(z))
+            hr = z;
+    }
+    else if (SUCCEEDED(hr))
+    {
+        // No stencil on this depth surface: the fill, every layer.
+        bindMesh();
+        device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+        device->SetRenderState(D3DRS_COLORWRITEENABLE, rgb);
+        pass(0.f, 0.f, 0.6f);
+    }
+
+    device->SetViewport(&oldViewport);
+    EndHandStateScope(stateBlock, ownedBlock);
+    if (FAILED(hr))
+    {
+        outError = "draw failed for a reload guide";
+        return false;
+    }
+    return true;
+}
+
 void VrHandRendererD3D9::ReleaseMesh(MeshResources& mesh)
 {
     SafeRelease(mesh.vertexBuffer);
@@ -1040,6 +1410,8 @@ void VrHandRendererD3D9::ReleaseShared()
     SafeRelease(m_VertexDeclaration);
     SafeRelease(m_VertexShader);
     SafeRelease(m_PixelShader);
+    SafeRelease(m_GhostPixelShader);
+    SafeRelease(m_GhostVertexShader);
 }
 
 void VrHandRendererD3D9::OnDeviceLost()

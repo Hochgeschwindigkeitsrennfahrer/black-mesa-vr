@@ -9,6 +9,16 @@
 // (render thread, ApplyMagReloadBones in hooks.cpp), which moves the gun's
 // own magazine and bolt/slide bones. Nothing new is drawn: the magazine in
 // the hand is the gun's own magazine bone placed at the left hand.
+// Black Mesa: Blue Shift ships its own viewmodels (other bones, mesh centres,
+// clips, a single-shot crossbow) under the same names: Def() and
+// ClipHandPose::Get() hand out the running game's numbers.
+namespace ClipHandPose
+{
+    // The running game's baked poses: Blue Shift's own (vr_clip_hand_poses_bshift.h)
+    // or Black Mesa's (vr_clip_hand_poses.h). Same ids.
+    const Pose& Get(int id);
+}
+
 namespace MagReload
 {
     enum : int
@@ -52,6 +62,39 @@ namespace MagReload
         // Gun body bone: held at its idle pose while a stock clip is
         // scrubbed by the hands (nullptr = no scrubbing for this gun).
         const char* bodyBone;
+        // Held shell / rocket length along its bone x (model units, from
+        // the mesh): the shell is held by its base, the rocket by its body.
+        float objLength = 0.f;
+        // Magazine centre to its bottom along the gun's up axis (model
+        // units, idle): its bottom goes to the bottom of the fist.
+        float magBelowCentre = 0.f;
+        // Below the well along the gun's up axis, the first entryCm count
+        // as at the well (glock: the seated magazine is up in the grip).
+        float entryCm = 0.f;
+        // Stock clip the hands scrub (.357 cylinder), nullptr = none.
+        const char* scrubSeq = nullptr;
+        // .357 round bones (1..6) and, where a round is two bones, its tip
+        // that rides it (Blue Shift: casing Shell%d + bullet Bullet%d).
+        const char* roundBone = nullptr;
+        const char* roundTip = nullptr;
+        // Bone that moves with the bolt/pump (Blue Shift shotgun: the
+        // action bar in the ejection port), nullptr = none.
+        const char* boltRider = nullptr;
+        // Seat check: -1 = the magazine's whole turn against its seated
+        // pose; 0..2 = only that bone axis (a round bolt can roll).
+        int seatAxis = -1;
+        // One round, no magazine (Blue Shift crossbow): the shot empties
+        // the gun, a round from the hip goes straight in, the reload
+        // button does nothing.
+        bool singleShot = false;
+        // Seated magazine pose in this body bone's frame (3x4 rows, model
+        // units), nullptr = the pose the shown clip gives it. Blue Shift's
+        // unloaded crossbow idle parks the bolt off the rail.
+        const char* seatBody = nullptr;
+        float seatRel[12] = {};
+        // Magazine in the hand moved towards its top (cm): a pose that holds
+        // it deep in the palm left it below the grip, against the gun fist.
+        float handRaiseCm = 0.f;
     };
     const WeaponDef& Def(int weapon);
 

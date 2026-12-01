@@ -105,6 +105,7 @@ namespace bmvr
     bool g_MatchHmdHz = false;
     bool g_DisableViewBob = true;
     bool g_LeftHanded = false;
+    bool g_LeftHandedControls = true;
     bool g_AutoRecenterOnResume = true;
     bool g_HideLocalPlayerModel = true;
     bool g_HideViewmodelArms = true;
@@ -121,7 +122,7 @@ namespace bmvr
     float g_HandHudSide = 0.3f;
     float g_HandHudTilt = -18.f;
     float g_HandHudRoll = 14.f;
-    float g_AimMarker = 2.f;
+    float g_AimMarker = 1.f;   // guns without sights (user 2026-11-30; was red dot on every gun)
     float g_HudLeadingZeros = 0.f;
     float g_VrCrosshairScale = 0.5f;
     bool g_VrCrosshairDot = true;
@@ -216,6 +217,7 @@ namespace bmvr
     float g_GestureRight[kGestureWeaponZoneCount] = { -1.f, 0.f, 3.f, 1.f };
     float g_GestureDyn[kGestureWeaponZoneCount] = { -1.f, -1.f, -1.f, -1.f };
     float g_GestureHipUpCm[2] = { 0.f, 0.f };
+    float g_GestureZoneCm[kGestureZoneCount][3] = {};
     namespace
     {
         // Old keys kept: GestureLeftShoulder, GestureWeaponShoulder (right shoulder).
@@ -258,6 +260,17 @@ namespace bmvr
             if (cm >= -30.f && cm <= 20.f)
                 g_GestureHipUpCm[n[10] == 'L' ? 0 : 1] = cm;
             return true;
+        }
+        // GestureZone<n>Fwd / Out / Up (dragged on the GESTURES tab).
+        if (std::strncmp(n, "GestureZone", 11) == 0 && n[11] >= '0' && n[11] < '0' + kGestureZoneCount)
+        {
+            const char* axis = n + 12;
+            const int k = std::strcmp(axis, "Fwd") == 0 ? 0 : std::strcmp(axis, "Out") == 0 ? 1
+                : std::strcmp(axis, "Up") == 0 ? 2 : -1;
+            const float cm = static_cast<float>(atof(val));
+            if (k >= 0 && cm >= -40.f && cm <= 40.f)
+                g_GestureZoneCm[n[11] - '0'][k] = cm;
+            return k >= 0;
         }
         const int v = atoi(val);
         auto set = [&](float& f, int hi) {
@@ -468,6 +481,12 @@ namespace bmvr
     bool g_VrClipHandRpg = true;
     bool g_VrClipHandRpgFlip = true;
     bool g_VrMagDiscard = false;     // user 2026-11-26 (was true)
+    bool g_VrReloadGuides = true;
+    bool g_MotionSmoothing = false;
+    bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
+    bool g_MenuAConfirm = true;   // user 2026-11-30: on by default
+    float g_MotionSmoothingStrength = 0.5f;
+    float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
     float g_CaptionHeightDeg = 0.f;
     float g_CaptionScale = 1.f;
@@ -1040,6 +1059,8 @@ namespace bmvr
                 g_DisableViewBob = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "LeftHanded") == 0)
                 g_LeftHanded = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "LeftHandedControls") == 0)
+                g_LeftHandedControls = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "RecenterResetsYaw") == 0)
                 ;   // retired 2026-11-11: recenter never resets the turn direction
             else if (std::strcmp(n, "AutoRecenterOnResume") == 0)
@@ -1647,6 +1668,18 @@ namespace bmvr
                 g_CaptionScale = std::clamp(static_cast<float>(std::atof(val)), 0.5f, 2.f);
             else if (std::strcmp(n, "VrMagDiscard") == 0)
                 g_VrMagDiscard = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "MenuAConfirm") == 0)
+                g_MenuAConfirm = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ShotgunTwoShells") == 0)
+                g_ShotgunTwoShells = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "MotionSmoothing") == 0)
+                g_MotionSmoothing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "MotionSmoothingStrength") == 0)
+                g_MotionSmoothingStrength = std::clamp(static_cast<float>(std::atof(val)), 0.f, 1.f);
+            else if (std::strcmp(n, "VrReloadGuides") == 0)
+                g_VrReloadGuides = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ReloadGuideStrength") == 0)
+                g_ReloadGuideStrength = std::clamp(static_cast<float>(std::atof(val)), 0.2f, 2.f);
             else if (std::strcmp(n, "VrUsageHints") == 0)
                 g_VrUsageHints = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrReloadHints") == 0)
