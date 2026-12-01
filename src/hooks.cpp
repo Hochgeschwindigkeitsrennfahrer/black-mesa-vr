@@ -6473,7 +6473,13 @@ namespace
                     s_grabbing = true;
                     s_startAlong = along;
                 }
-                handBack = std::clamp(s_startAlong - along, 0.f, handStroke);
+                // Shotgun with a live shell chambered: the pump is locked
+                // until the hand has pulled back 0.6 of a stroke on purpose
+                // (user 2026-12-01: moving the gun around pumped it by
+                // accident, throwing shells out).
+                const float lock = (def.tube && !MagReload::g_NeedRack.load(std::memory_order_relaxed))
+                    ? 0.6f * handStroke : 0.f;
+                handBack = std::clamp(s_startAlong - along - lock, 0.f, handStroke);
                 pull = handBack / (handStroke > 0.01f ? handStroke : 1.f);
             }
             else

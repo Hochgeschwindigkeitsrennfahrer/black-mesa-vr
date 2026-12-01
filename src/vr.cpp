@@ -25377,6 +25377,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
         bool needPump = false;
         bool spentHull = false; // shotgun: a fired hull waits for the back stroke
         bool dryRefill = false; // fired dry: the game's own reload filled its count from the reserve
+        // Shotgun: live shells pumped out. They stay in the game's count
+        // (its own reload put a removed one straight back from the reserve,
+        // user 2026-12-01: shells came back, the counts drifted and one shot
+        // took several), so the mod keeps them out of what can be loaded.
+        int discarded = 0;
         int lastReserve = -1;
     };
     static WeaponState s_w[kWeaponCount];
@@ -25745,6 +25750,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // one shell without firing), so its count is only an upper bound.
         if (w.shells < 0)
             w.shells = (std::max)(0, clip);
+        // Rounds the hands can still load: the game's, less the shells
+        // pumped out (WeaponState::discarded).
+        if (gameRounds >= 0)
+            w.discarded = std::clamp(w.discarded, 0, (std::max)(0, gameRounds - w.shells));
+        const int tubeRounds = gameRounds >= 0 ? gameRounds - w.discarded : -1;
         if (clip >= 0 && w.lastClip >= 0 && clip < w.lastClip)
         {
             w.shells = (std::max)(0, w.shells - (w.lastClip - clip));
@@ -25758,7 +25768,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // stroke re-anchors forward), so it does not block the trigger.
         const bool handOnPump = PumpFollowsSupportHand() && TwoHandGripActive();
         m_AmmoGrabReady = !boltGrab && w.mag != kInHand && w.shells < def.maxClip
-            && !(gameRounds >= 0 && w.shells >= gameRounds);
+            && !(tubeRounds >= 0 && w.shells >= tubeRounds);
         if (!boltGrab && handOnPump && w.mag != kInHand)
         {
             boltGrab = true;
@@ -25766,7 +25776,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             Game::logMsg("Mag reload: shotgun pump grabbed (support hand, %s)", bmvr::g_TwoHandGripToggle ? "toggle" : "hold");
         }
         else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < def.maxClip && atLeftHip()
-            && gameRounds >= 0 && w.shells >= gameRounds)
+            && tubeRounds >= 0 && w.shells >= tubeRounds)
             outOfAmmo("shell");
         else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < def.maxClip && atLeftHip())
         {
@@ -25785,8 +25795,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 if (bmvr::g_ShotgunTwoShells)
                 {
                     add = (std::min)(2, def.maxClip - w.shells);
-                    if (gameRounds >= 0)
-                        add = (std::min)(add, gameRounds - w.shells);
+                    if (tubeRounds >= 0)
+                        add = (std::min)(add, tubeRounds - w.shells);
                     add = (std::max)(add, 1);
                 }
                 w.shells += add;
@@ -25838,14 +25848,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 // A live shell in the chamber comes out whole (user
                 // 2026-12-01): one round less, the next one is fed on the
                 // forward stroke.
-                else if (!w.needPump && w.shells > 0 && clip > 0 && m_Game
-                    && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+                else if (!w.needPump && w.shells > 0)
                 {
-                    Game::logMsg("Mag reload: shotgun pumped with a live shell, ejected (clip %d -> %d)", clip, clip - 1);
-                    clip -= 1;
-                    s_ownClip = clip;
-                    s_ownClipMs = now;
                     w.shells -= 1;
+                    w.discarded += 1;
+                    Game::logMsg("Mag reload: shotgun pumped with a live shell, ejected (%d left in the tube, %d pumped out, game clip %d)",
+                        w.shells, w.discarded, clip);
                     w.needPump = true;
                     g_EjectTick.store(now ? now : 1);
                 }
@@ -25885,7 +25893,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 ReloadGhost::g_ArmedReload.store(w.shells <= 0);
                 ReloadGhost::g_PumpQuiet.store(false);
                 sound(def.emptyClick);
-                if (w.shells <= 0 && gameRounds != 0)
+                if (w.shells <= 0 && tubeRounds != 0)
                     ShowAmmoZoneHint(UsageHint::GrabShell, "SHELLS");
                 if (w.shells > 0 && w.needPump)
                     ShowUsageHint(UsageHint::Pump, "PUMP IT");
@@ -25911,7 +25919,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // (two at a time outruns it) are still in its reserve; shown there,
         // the hip "had" rounds it refused (user 2026-12-01: tube 7, reserve
         // 2 shown, all 7 rounds already in the tube).
-        g_DisplayReserveExtra.store(clip >= 0 ? clip - w.shells : 0);
+        g_DisplayReserveExtra.store(clip >= 0 ? clip - w.shells - w.discarded : 0);
         g_State.store(w.mag);
         if (clip != w.lastClip && w.lastClip >= 0)
             Game::logMsg("Mag reload: shotgun game clip %d -> %d (tube %d, pump %d)", w.lastClip, clip, w.shells, w.needPump ? 1 : 0);
