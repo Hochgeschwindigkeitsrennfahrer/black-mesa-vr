@@ -34,8 +34,24 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part)
         { "grenade_pin", "models/weapons/v_grenade.mdl", { "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" }, false },
         { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
     };
+    // Black Mesa: Blue Shift's own viewmodels (bshift_models_dir.vpk), same
+    // bone names (each magazine carries its top round as a child) except the
+    // single-shot crossbow, whose "magazine" is its one bolt.
+    static const PartDef kBlueShift[kCount] = {
+        { "glock_mag", "models/weapons/v_glock.mdl", { "bone_clip", nullptr, nullptr }, true },
+        { "glock_slide", "models/weapons/v_glock.mdl", { "Bone01", nullptr, nullptr }, false },
+        { "mp5_mag", "models/weapons/v_mp5.mdl", { "Clip_New", nullptr, nullptr }, true },
+        { "mp5_bolt", "models/weapons/v_mp5.mdl", { "Bolt_New", nullptr, nullptr }, false },
+        { "shotgun_shell", "models/weapons/v_shotgun.mdl", { "bone_shell", nullptr, nullptr }, false },
+        { "shotgun_pump", "models/weapons/v_shotgun.mdl", { "bone_pump", nullptr, nullptr }, false },
+        { "crossbow_bolt", "models/weapons/v_crossbow.mdl", { "Bolt01_bone", nullptr, nullptr }, false },
+        { "grenade_pin", "models/weapons/v_grenade.mdl", { "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" }, false },
+        { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
+    };
     static const PartDef kNoneDef{ "none", nullptr, { nullptr, nullptr, nullptr }, false };
-    return (part >= 0 && part < kCount) ? kDefs[part] : kNoneDef;
+    if (part < 0 || part >= kCount)
+        return kNoneDef;
+    return bmvr::IsBlueShift() ? kBlueShift[part] : kDefs[part];
 }
 
 namespace

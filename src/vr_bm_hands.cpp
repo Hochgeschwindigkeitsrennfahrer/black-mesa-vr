@@ -962,14 +962,20 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
     }
     cache.tried = true;
     const ReloadGhost::PartDef& def = ReloadGhost::Def(part);
+    // The running game's own guns: Blue Shift ships its own viewmodels under
+    // the same names (no fallback to Black Mesa's: other meshes, other bones).
+    const bool blueShift = bmvr::IsBlueShift();
+    const std::filesystem::path vpkPath = blueShift
+        ? GameDir().parent_path() / "bshift" / "bshift_models_dir.vpk"
+        : GameDir() / "bms_models_dir.vpk";
     if (!g_GhostVpkTried)
     {
         g_GhostVpkTried = true;
-        g_GhostVpkOk = g_GhostVpk.Open(GameDir() / "bms_models_dir.vpk");
+        g_GhostVpkOk = g_GhostVpk.Open(vpkPath);
     }
     if (!g_GhostVpkOk)
     {
-        error = "cannot open bms_models_dir.vpk";
+        error = blueShift ? "cannot open bshift_models_dir.vpk" : "cannot open bms_models_dir.vpk";
         Game::logMsg("Reload guide %s: %s", def.name, error.c_str());
         return false;
     }

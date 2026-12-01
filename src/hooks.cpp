@@ -6298,10 +6298,11 @@ namespace
             well = local(bones + s_wellBone * 12, def.wellCenter);
         }
         // Reload guides (see GhostCapture). Untouched so far, m is the
-        // magazine where the gun's own idle pose seats it.
-        if (!def.tube && !def.wellBone && GhostMatrixUsable(m))
+        // magazine where the gun's own idle pose seats it (Blue Shift's
+        // crossbow bolt: its seat from the body, the unloaded idle parks it).
+        if (!def.tube && !def.wellBone && GhostMatrixUsable(haveSeatFixed ? seatFixed : m))
         {
-            std::memcpy(t_Ghost.magM, m, sizeof(t_Ghost.magM));
+            std::memcpy(t_Ghost.magM, haveSeatFixed ? seatFixed : m, sizeof(t_Ghost.magM));
             t_Ghost.mag = true;
         }
         else if (weapon == MagReload::kWeapon357 && GhostMatrixUsable(bones + s_wellBone * 12))
@@ -6356,8 +6357,8 @@ namespace
         }
         else if (def.tube)
         {
-            // Shotgun: a shell (bone x = its long axis, 4.27 units at scale
-            // 1) lying flat along the gun just under the loading port the
+            // Shotgun: a shell (bone x = its long axis, def.objLength units at
+            // scale 1) lying flat along the gun just under the loading port the
             // seat check measures (the measured point, 2 cm to the gun's
             // left; user 2026-11-30: flat underneath, not pointing up into
             // it). Columns: x = forward, y = left, z = up.
