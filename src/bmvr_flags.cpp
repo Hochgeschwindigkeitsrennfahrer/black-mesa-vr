@@ -2400,6 +2400,11 @@ namespace bmvr
         return g_IsAzureSheepReborn;
     }
 
+    bool ModArmRig()
+    {
+        return g_IsBlueShift || g_IsAzureSheep || g_IsBmMilitary;
+    }
+
     bool UseBlueHud()
     {
         return g_IsBlueShift || g_IsAzureSheep;

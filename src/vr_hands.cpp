@@ -1854,7 +1854,11 @@ bool BmVrGloves::DrawForEye(
     // open cuff is capped with the same fan as the gloves', placed on the
     // wrist bone as drawn (user 2026-11-19: hands looked hollow from the
     // wrist side). Bare hands are closed.
-    if (bmvr::g_GunHandCuffCap && (pair == m_Impl->hev || pair == m_Impl->bare))
+    // Arm caps and bare / left caps: mods with their own arm models only
+    // (bmvr::ModArmRig). Black Mesa keeps the HEV right wrist cap (user
+    // 2026-12-01: the arm caps showed yellow beside the MP5's left hand).
+    const bool modArms = bmvr::ModArmRig();
+    if (bmvr::g_GunHandCuffCap && (pair == m_Impl->hev || (modArms && pair == m_Impl->bare)))
     {
         const int vi = pair == m_Impl->hev ? 0 : 1;
         // Right: never with the right glove showing (switch to empty hands:
@@ -1866,7 +1870,7 @@ bool BmVrGloves::DrawForEye(
         const bool rightGlove = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible();
         for (int h = 0; h < 2; ++h)
         {
-            if (h == 1 && rightGlove)
+            if ((h == 1 && rightGlove) || (h == 0 && !modArms))
                 continue;
             float W[12];
             if (!g_Game || !g_Game->m_VR
@@ -1876,10 +1880,10 @@ bool BmVrGloves::DrawForEye(
             // arm (sleeve end, glove cuff, armour) fanned and skinned to its
             // bones, so the caps follow the forearm stump and the wrist.
             // They replace the wrist-only cap when the drawn gun has the bones.
-            if (m_Impl->armCapsState[vi][h] == 0)
+            if (modArms && m_Impl->armCapsState[vi][h] == 0)
                 m_Impl->armCapsState[vi][h] = BmHands::GunArmCaps(vi == 0 ? BmHands::Variant::Hev : BmHands::Variant::Bare,
                     h, m_Impl->armCaps[vi][h]) ? 1 : -1;
-            if (m_Impl->armCapsState[vi][h] == 1)
+            if (modArms && m_Impl->armCapsState[vi][h] == 1)
             {
                 const BmHands::ArmCaps& ac = m_Impl->armCaps[vi][h];
                 float B[BmHands::kArmCapBoneCount][12];

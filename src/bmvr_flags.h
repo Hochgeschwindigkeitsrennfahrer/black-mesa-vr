@@ -1171,6 +1171,9 @@ namespace bmvr
     bool IsAzureSheep();
     bool IsAzureSheepReborn();   // -game asheep_reborn (own guard arms in v_glock)
     bool IsBmMilitary();         // -game bmmilitary (marine arms: v_glock HEV rig with marine_d)
+    // Gun's own hands get the forearm stump + arm caps (2026-12-01 Blue Shift work) only in mods
+    // with their own arm models; Black Mesa itself keeps the point fold + HEV wrist cap.
+    bool ModArmRig();
     // Folder of the running game: <game root>\bms, or the -game folder (a name next to bms.exe or a full
     // path, e.g. a workshop addon started from the addon list).
     std::wstring GameDirPath();

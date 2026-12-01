@@ -5292,7 +5292,10 @@ namespace
             // Blue Shift's sleeve stood out as a wide collar behind the wrist. Upper arm bones go to the
             // stump's end. Each folded bone then rides its final wrist
             // (RestoreKeptForearms), whatever later edits do to the hand.
-            if (bmvr::g_GunHandStump && forearm >= 0)
+            // Mods only (user 2026-12-01: in Black Mesa the HEV arm's stump showed
+            // yellow beside the MP5's left hand); Black Mesa keeps the point fold.
+            const bool stumpFold = bmvr::g_GunHandStump && forearm >= 0 && bmvr::ModArmRig();
+            if (stumpFold)
             {
                 struct Side { bool ok = false; int wrist = -1; float o[3]{}, a[3]{}, s = 1.f, end[3]{}; };
                 auto makeSide = [&](int wi, int fi) {
@@ -5397,7 +5400,7 @@ namespace
                     }
                 }
             }
-            for (int k = 0; k < c.count && !(bmvr::g_GunHandStump && forearm >= 0); ++k)
+            for (int k = 0; k < c.count && !stumpFold; ++k)
             {
                 if (c.idx[k] >= nBones)
                     continue;
