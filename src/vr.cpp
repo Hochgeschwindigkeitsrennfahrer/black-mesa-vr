@@ -25517,12 +25517,17 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
     }
     int clip = m_Game ? m_Game->ReadWeaponClip(m_Game->GetActiveWeaponEntity()) : -1;
+    // A clip the mod wrote (a round racked out) only reaches the client's
+    // copy once the game changes the clip itself (a shot); until then the
+    // server's is the real one (user 2026-12-01: the second rack brought the
+    // first round back, and nothing ejected after that).
     if (s_ownClip >= 0)
     {
-        if (clip == s_ownClip || now - s_ownClipMs > 1000)
+        const int sv = m_Game ? m_Game->ReadServerActiveWeaponClip() : -1;
+        if (sv < 0 || clip == sv || now - s_ownClipMs > 60000)
             s_ownClip = -1;
-        else if (clip == s_ownClip + 1)
-            clip = s_ownClip;
+        else
+            clip = sv;
     }
     const int reserve = m_Game ? m_Game->ReadWeaponReserve(m_Game->GetActiveWeaponEntity()) : -1;
     if (s_carryPending[weapon] && reserve >= 0)

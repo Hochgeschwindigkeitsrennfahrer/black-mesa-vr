@@ -164,10 +164,15 @@ namespace MagReload
     // scale). A squeeze where both reach takes the nearer one (BoltWins).
     extern std::atomic<float> g_BoltScore;
     extern std::atomic<float> g_SupportScore;
+    // A rack that is not needed (or a seated magazine) takes the squeeze only
+    // well inside its reach, and inside the grip zone only when much nearer
+    // than the grip spot (user 2026-12-01: the MP5 handle took squeezes
+    // meant for the handguard).
     inline bool BoltWins()
     {
         const float b = g_BoltScore.load(std::memory_order_relaxed);
-        return b < 1.f && b < g_SupportScore.load(std::memory_order_relaxed);
+        const float s = g_SupportScore.load(std::memory_order_relaxed);
+        return b < 0.7f && (s >= 1.f || b < 0.5f * s);
     }
     // MP5: hand to the seated magazine over its grab reach (same scale, 9 =
     // none). A squeeze there holds the magazine (g_MagHold) when it is
@@ -176,7 +181,8 @@ namespace MagReload
     inline bool MagWins()
     {
         const float m = g_MagScore.load(std::memory_order_relaxed);
-        return m < 1.f && m < g_SupportScore.load(std::memory_order_relaxed)
+        const float s = g_SupportScore.load(std::memory_order_relaxed);
+        return m < 0.8f && (s >= 1.f || m < 0.5f * s)
             && m < g_BoltScore.load(std::memory_order_relaxed);
     }
     // Draw -> game: the held seated magazine was pulled down out of the well.

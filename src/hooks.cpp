@@ -5815,6 +5815,10 @@ namespace
         float magM[12]{}, boltM[12]{}, portM[12]{}, loaderM[12]{};
     };
     thread_local GhostCapture t_Ghost;
+    // Glock slide: the kept left hand sits where along the slide the hand
+    // took it (user 2026-12-01: not one fixed spot). World offset added to
+    // the snapped hand (SnapLeftHandToClipObject).
+    thread_local Vector t_SnapShift(0.f, 0.f, 0.f);
 
     bool GhostMatrixUsable(const float* m)
     {
@@ -6243,6 +6247,12 @@ namespace
             std::memcpy(oldDistal[f], all[s_fing[f * 3 + 2]], sizeof(oldDistal[f]));
         float wristNew[3][4];
         MulMatrix3x4(all[s_obj], s_objInv, wristNew);
+        if (pose == ClipHandPose::kGlockSlide)
+        {
+            wristNew[0][3] += t_SnapShift.x;
+            wristNew[1][3] += t_SnapShift.y;
+            wristNew[2][3] += t_SnapShift.z;
+        }
         float fingNew[15][3][4];
         for (int j = 0; j < 15; ++j)
             MulMatrix3x4(wristNew, reinterpret_cast<const float (*)[4]>(P.fingers[j]), fingNew[j]);
@@ -6483,6 +6493,12 @@ namespace
                     s_homeHold = false;
                 if (s_homeHold && along > s_holdAlong + 0.33f * handStroke)
                     s_homeHold = false;
+                // Where along the slide the hand took it (glock: the hand
+                // stays there, t_SnapShift), within the slide's length.
+                static thread_local float s_grabAt = 0.f;
+                if (!s_grabbing)
+                    s_grabAt = std::clamp((fistCentre - boltPos).Dot(f), -2.5f * vmScale, 2.5f * vmScale);
+                t_SnapShift = weapon == MagReload::kWeaponGlock ? f * s_grabAt : Vector(0.f, 0.f, 0.f);
                 if (!s_grabbing || along > s_startAlong || s_homeHold)
                 {
                     s_grabbing = true;
@@ -6498,7 +6514,10 @@ namespace
                 pull = handBack / (handStroke > 0.01f ? handStroke : 1.f);
             }
             else
+            {
                 s_grabbing = false;
+                t_SnapShift = Vector(0.f, 0.f, 0.f);
+            }
             MagReload::g_BoltPull.store(pull);
             // Held back: almost fully, and the hand pulls it the rest of the way.
             const float back = MagReload::g_SlideLocked.load()
