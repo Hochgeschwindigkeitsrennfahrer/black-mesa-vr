@@ -25838,9 +25838,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
         if (boltGrab)
         {
             pull = g_BoltPull.load();
+            // Only a hand that still squeezes the pump works it: opening the
+            // hand let the gun swing back to one-handed aim, which read as a
+            // full back stroke (user 2026-12-01: letting go pumped a shell out).
+            const bool pumpHeld = handOnPump && grip >= 0.5f;
             // Back stroke at 3/4 of the hand stroke (was 0.85, user
             // 2026-11-21: more lenient).
-            if (pull >= (bmvr::g_PumpStrokeAtController ? 0.75f : 0.85f) && !s_boltFull)
+            if (pumpHeld && pull >= (bmvr::g_PumpStrokeAtController ? 0.75f : 0.85f) && !s_boltFull)
             {
                 s_boltFull = true;
                 // Back stroke: first half of pump.wav (whole wav if the split
@@ -25885,8 +25889,18 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 w.needPump = w.shells <= 0;
                 Game::logMsg("Mag reload: shotgun pumped (%d in the tube, chambered %d)", w.shells, w.needPump ? 0 : 1);
             }
-            if (!handOnPump)
+            // Let go with the pump back (HL2VR's PumpRelease): it goes home
+            // and feeds; let go anywhere else: nothing happens.
+            if (!pumpHeld)
             {
+                if (s_boltFull)
+                {
+                    if (const char* fwd = m_Game ? m_Game->PumpHalfSound(true) : nullptr)
+                        sound(fwd);
+                    w.needPump = w.shells <= 0;
+                    Game::logMsg("Mag reload: shotgun pump let go at the back, went home (%d in the tube, chambered %d)",
+                        w.shells, w.needPump ? 0 : 1);
+                }
                 boltGrab = false;
                 s_boltFull = false;
             }
@@ -26397,27 +26411,42 @@ void VR::UpdateMagReload(uint32_t& buttons)
     }
     if (boltGrab)
     {
-        // The hand stays on the slide / handle for as long as the grip is
-        // held (user 2026-12-01); each full stroke cycles the action once,
-        // the next one counts after the hand went forward again.
-        // Slide held back (glock fired or racked dry): pulled a little
-        // further (~1 cm of hand travel) and let go, it snaps forward.
+        // Slide / charging handle (user 2026-12-01, after HL:A and HL2VR's
+        // CBaseVRWeaponSlide): it follows the hand back; the hand stays on
+        // it for as long as the grip is held.
+        // - Fully back: once per stroke the action cycles (a chambered round
+        //   is thrown out, the next one comes up from the magazine). The next
+        //   stroke counts only after the slide has come home again, so
+        //   pulling on past the end does nothing.
+        // - On a gun that was loaded and chambered, the slide stays with the
+        //   hand and goes home as the hand goes forward.
+        // - Finishing a reload (nothing was chambered, or the glock slide
+        //   held open after the last round): it springs home by itself and
+        //   chambers; held open with a loaded magazine, a short tug does it.
         static bool s_slideArmed = false;
         const float pull = g_BoltPull.load();
-        if (s_boltFull && pull <= 0.3f)
+        if (s_boltFull && pull <= 0.1f)
             s_boltFull = false;
         if (!s_boltFull && pull >= 0.2f)
             s_slideArmed = true;
-        // Slide held open and a loaded magazine in: a short pull lets it go
-        // home and chamber at once, the hand stays on it (user 2026-12-01:
-        // was only on letting go of the grip).
+        auto chamberSound = [&]() {
+            if (def.slideLocksBack)
+                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideForward, def.boltSound));
+            // MP5: Black Mesa's own charging handle (HL2's smg1 switch was
+            // louder on the left).
+            else if (weapon == kWeaponMp5)
+                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
+            else
+                sound(def.boltSound);
+        };
         if (def.slideLocksBack && !w.chambered && s_slideArmed && !s_boltFull
             && w.mag == kLoaded && clip > 0 && pull < 0.85f)
         {
             s_slideArmed = false;
+            s_boltFull = true;
             w.chambered = true;
             g_BoltRearm.store(true);
-            sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideForward, def.boltSound));
+            chamberSound();
             ReloadHaptic(ReloadFeel::Chamber);
             Game::logMsg("Mag reload: %s slide released from the hold-open (pull %.2f), chambered 1", def.name, pull);
         }
@@ -26425,9 +26454,6 @@ void VR::UpdateMagReload(uint32_t& buttons)
         {
             s_boltFull = true;
             s_slideArmed = false;
-            // A round in the chamber is thrown out (as on the real Glock and
-            // MP5: a full pull of the slide / charging handle extracts it,
-            // user 2026-12-01), the next one comes up from the magazine.
             const bool wasChambered = w.chambered;
             if (wasChambered && clip > 0 && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
             {
@@ -26439,19 +26465,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // A loaded magazine chambers a round; without one it only
             // cycles (the glock slide then stays back).
             w.chambered = (w.mag == kLoaded) && clip > 0;
-            // Goes home by itself (held open on an empty glock), the hand
-            // stays on it (user 2026-12-01).
-            g_BoltRearm.store(true);
-            if (def.slideLocksBack)
-                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideForward, def.boltSound));
-            // MP5: Black Mesa's own charging handle (HL2's smg1 switch was
-            // louder on the left).
-            else if (weapon == kWeaponMp5)
-                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
-            else
-                sound(def.boltSound);
+            // Finishing a reload: home by itself, the hand stays on it.
+            if (!wasChambered && w.chambered)
+                g_BoltRearm.store(true);
+            chamberSound();
             ReloadHaptic(ReloadFeel::Chamber);
-            Game::logMsg("Mag reload: %s racked (pull %.2f), chambered %d", def.name, pull, w.chambered ? 1 : 0);
+            Game::logMsg("Mag reload: %s racked (pull %.2f), chambered %d%s", def.name, pull, w.chambered ? 1 : 0,
+                (!wasChambered && w.chambered) ? ", went home" : "");
         }
         else if (released)
         {
@@ -26460,7 +26480,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 w.chambered = (w.mag == kLoaded) && clip > 0;
                 if (w.chambered)
                 {
-                    sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideForward, def.boltSound));
+                    chamberSound();
                     ReloadHaptic(ReloadFeel::Chamber);
                 }
                 Game::logMsg("Mag reload: %s slide let go from the hold-open (pull %.2f), chambered %d", def.name, pull, w.chambered ? 1 : 0);

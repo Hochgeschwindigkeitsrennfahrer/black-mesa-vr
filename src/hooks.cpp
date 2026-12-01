@@ -6461,14 +6461,29 @@ namespace
                 // depending on where the hand snapped on).
                 // Dev A/B ("Pump stroke at the controller"): off = the old grab
                 // anchor point.
-                const float along = ((bmvr::g_PumpStrokeAtController ? hand : anchor) - gunOrigin).Dot(f);
+                const Vector strokeAt = bmvr::g_PumpStrokeAtController ? hand : anchor;
+                // Shotgun pump: the distance between the hands (HL2VR's
+                // shotgun), so the gun swinging between two- and one-handed
+                // aim does not read as a stroke. Slides / handles: along the gun.
+                const float along = def.tube ? (strokeAt - gunOrigin).Length() : (strokeAt - gunOrigin).Dot(f);
                 // Re-anchored forward: a hand that rests on the pump/handle
                 // and drifts forward does not then read as pulled.
-                // The action cycled (UpdateMagReload): it went home, the
-                // stroke counts from where the hand is now.
+                // The action went home by itself (UpdateMagReload): it stays
+                // home until the hand has come forward a third of a stroke,
+                // so a hand that keeps pulling does not cycle it again.
+                static thread_local bool s_homeHold = false;
+                static thread_local float s_holdAlong = 0.f;
                 if (MagReload::g_BoltRearm.exchange(false))
+                {
+                    s_homeHold = true;
+                    s_holdAlong = along;
                     s_startAlong = along;
-                if (!s_grabbing || along > s_startAlong)
+                }
+                if (!s_grabbing)
+                    s_homeHold = false;
+                if (s_homeHold && along > s_holdAlong + 0.33f * handStroke)
+                    s_homeHold = false;
+                if (!s_grabbing || along > s_startAlong || s_homeHold)
                 {
                     s_grabbing = true;
                     s_startAlong = along;
@@ -7438,15 +7453,15 @@ namespace
                     s_tipSeenMs = now;
                     if (tipCm > 2.f * def.tipSnapCm + 2.f)
                         s_tipArmed = true;
-                    atWell = s_tipArmed && tipCm <= def.tipSnapCm;
-                    if (atWell)
-                        s_tipArmed = false;
+                    // Only held about the way it goes in (user 2026-12-01: not
+                    // from any angle): within 40 deg of its seated pose.
+                    atWell = s_tipArmed && tipCm <= def.tipSnapCm && angleDeg <= 40.f;
                     static thread_local DWORD s_tipLogMs = 0;
-                    if (atWell || (tipCm < 15.f && now - s_tipLogMs > 1000))
+                    if (tipCm < 15.f && now - s_tipLogMs > 1000)
                     {
                         s_tipLogMs = now;
-                        Game::logMsg("Mag reload: %s magazine top %.1f cm from the well's mouth (takes %.1f), %.0f deg off",
-                            def.name, tipCm, def.tipSnapCm, angleDeg);
+                        Game::logMsg("Mag reload: %s magazine top %.1f cm from the well's mouth (takes %.1f), %.0f deg off (takes 40), armed %d",
+                            def.name, tipCm, def.tipSnapCm, angleDeg, s_tipArmed ? 1 : 0);
                     }
                 }
             }
