@@ -9079,8 +9079,15 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
     bool valid[2]{};
     Vector world[2]{};
     float trackZ[2]{};
+    Vector trackPos[2]{};   // mount trace: hand vs head in tracking space
+    Vector headPos{};
+    float headYaw = 0.f;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        headPos = m_HmdPosAbs;
+        headYaw = m_HmdAngAbs.y;
+        trackPos[0] = m_LeftControllerPosAbs;
+        trackPos[1] = m_PhysicalRightPosAbs;
         valid[0] = m_LeftControllerTrackingValid;
         valid[1] = m_PhysicalRightTrackingValid;
         if (valid[0])
@@ -9329,14 +9336,86 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             Game::logMsg("Ladder grab: %s hand%s", h == 0 ? "left" : "right", onLadder ? " (on the ladder)" : ", mounting");
         }
     }
+    // Mount trace (side-grab repro, user 2026-12-01: grabbing a ladder from
+    // the side moves the body onto the ladder while the view keeps its yaw,
+    // and the hand drops off its rung). Per tick for 2.5 s after a grab:
+    // origin and its drift since the grab, turn + head yaw vs the mount
+    // yaw, each hand's world position, its pin distance and the hand's
+    // offset from the head in tracking space.
+    {
+        static ULONGLONG s_traceStart = 0, s_traceUntil = 0;
+        static int s_windows = 0;
+        static Vector s_grabOrigin{};
+        bool fresh = false;
+        for (int h = 0; h < 2; ++h)
+            fresh = fresh || (grip[h] && !s_prevGrip[h] && touch[h]);
+        if (fresh && s_windows < 60)
+        {
+            ++s_windows;
+            s_traceStart = now;
+            s_traceUntil = now + 2500;
+            s_grabOrigin = origin;
+            float d = 0.f, yawToLine = 0.f;
+            const int li = nearestLadder(origin, d, yawToLine);
+            float lineYaw = 0.f;   // ladder line direction from the rung side (yaw the player faces on it)
+            if (li >= 0)
+            {
+                Vector r{};
+                if (bmvr::ladders::NearestRung(m_CurrentMapName.c_str(), origin, 96.f, r))
+                {
+                    float d2 = 0.f, y2 = 0.f;
+                    if (nearestLadder(r, d2, y2) >= 0 && d2 > 0.5f)
+                        lineYaw = y2 + 180.f;   // rung -> line points away from the player; face the other way
+                }
+            }
+            Game::logMsg("LadderMountTrace: window %d, %s, origin (%.1f,%.1f,%.1f), line %.1f u at yaw %.0f, "
+                "turn yaw %.1f head yaw %.1f (view %.1f), mount yaw %.1f, ladder faces %.1f, roomscale %d",
+                s_windows, onLadder ? "on the ladder" : "mounting", origin.x, origin.y, origin.z, d, yawToLine,
+                PairYaw(), headYaw, PairYaw() + headYaw, s_mountUntil ? s_mountYaw : 0.f, lineYaw,
+                bmvr::g_Roomscale ? 1 : 0);
+        }
+        if (s_traceUntil && now < s_traceUntil)
+        {
+            const Vector dOrg = origin - s_grabOrigin;
+            char hands[2][200];
+            for (int h = 0; h < 2; ++h)
+            {
+                const Vector rel = trackPos[h] - headPos;
+                const float pd = m_LadderPin[h].valid ? (world[h] - m_LadderPin[h].world).Length() : -1.f;
+                snprintf(hands[h], sizeof(hands[h]), "%c g%d t%d pin %s%.1f w (%.1f,%.1f,%.1f) trk-head (%.1f,%.1f,%.1f)",
+                    h == 0 ? 'L' : 'R', grip[h] ? 1 : 0, touch[h] ? 1 : 0, m_LadderPin[h].valid ? "" : "-",
+                    pd < 0.f ? 0.f : pd, world[h].x, world[h].y, world[h].z, rel.x, rel.y, rel.z);
+            }
+            Game::logMsg("LadderMountTrace +%.3f mt%d climb %d org (%.1f,%.1f,%.1f) moved (%.1f,%.1f,%.1f) yaw turn %.1f head %.1f | %s | %s",
+                (now - s_traceStart) * 0.001f, onLadder ? 9 : 0, s_climbHand, origin.x, origin.y, origin.z,
+                dOrg.x, dOrg.y, dOrg.z, PairYaw(), headYaw, hands[0], hands[1]);
+        }
+    }
     for (int h = 0; h < 2; ++h)
     {
         s_prevGrip[h] = grip[h];
         // A hand lets go of its rung on release, or when it is pulled far
         // off it (the other hand climbing with this one still squeezed).
-        if (m_LadderPin[h].valid && (!grip[h] || !valid[h]
-            || (world[h] - m_LadderPin[h].world).LengthSqr() > kRungLeaveHu * kRungLeaveHu))
-            m_LadderPin[h].valid = false;
+        if (m_LadderPin[h].valid)
+        {
+            const float pd = (world[h] - m_LadderPin[h].world).Length();
+            const char* why = !grip[h] ? "grip released" : !valid[h] ? "tracking lost"
+                : pd > kRungLeaveHu ? "hand pulled off the rung" : nullptr;
+            if (why)
+            {
+                m_LadderPin[h].valid = false;
+                static int s_pinLog;
+                if (s_pinLog < 200)
+                {
+                    ++s_pinLog;
+                    Game::logMsg("Ladder pin: %s hand lets go (%s), hand %.1f u from its rung (leave at %.0f), "
+                        "%s, climb hand %d, hand (%.1f,%.1f,%.1f) pin (%.1f,%.1f,%.1f) origin (%.1f,%.1f,%.1f) yaw turn %.1f head %.1f",
+                        h == 0 ? "left" : "right", why, pd, kRungLeaveHu, onLadder ? "on the ladder" : (s_mountUntil ? "mounting" : "off"),
+                        s_climbHand, world[h].x, world[h].y, world[h].z, m_LadderPin[h].world.x, m_LadderPin[h].world.y,
+                        m_LadderPin[h].world.z, origin.x, origin.y, origin.z, PairYaw(), headYaw);
+                }
+            }
+        }
     }
     // Holstered for the climb: the weapon comes back once off the ladder
     // (300 ms, so mounting does not flicker it), unless the player took
