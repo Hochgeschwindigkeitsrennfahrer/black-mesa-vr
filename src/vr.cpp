@@ -20313,6 +20313,7 @@ void VR::BeginStereoFramePose(const Vector* body)
         m_StereoFrameVmU = m_ViewmodelUp;
         m_StereoFrameGunLowerAxis = m_GunLowerAxis;
         m_StereoFrameGunLowerDeg = m_GunLowerDeg;
+        m_StereoFrameGunLowerShift = m_GunLowerShift;
         m_StereoFrameZero = m_HmdPosAbsZero;
         m_StereoFrameOriginLatched = m_HmdOriginLatched;
         m_StereoFrameHeightUnits = bmvr::g_HeightOffsetCm * 0.01f * m_VRScale;
