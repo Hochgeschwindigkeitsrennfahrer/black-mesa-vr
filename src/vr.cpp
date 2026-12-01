@@ -1481,13 +1481,13 @@ namespace
             g_FovGpu.store(bmvr::FoveationAvailable(device) ? 1 : 0, std::memory_order_relaxed);
         FoveationGazeState& g = g_FovGaze;
         int eye = 0;
-        // Full rate while the VR settings panel, the VR weapon menu or the game's menus are up: the
-        // panel floats in the scene and its text was the one place the coarse rings showed
-        // (2026-11-16 headset). The weapon menu is opened looking ahead and then read with
-        // glances, so its icons sat in the coarser rings (2026-11-18).
+        // Full rate while the game's menus are up. The VR settings panel and the VR weapon
+        // menu (their text / icons sat in the coarse rings, 2026-11-16 / 11-18 headset) are
+        // drawn at full rate on their own (DrawSettingsPanel / DrawWeaponMenu callers) while
+        // the world keeps its rings: the whole frame at full rate with either open cost the
+        // GPU ~2.5 ms and Blue Shift dropped frames every time one opened (user 2026-12-01).
         if (vr && bmvr::g_Foveated > 0.f && vr->StereoWorldPassActive() && !vr->HudPaintActive()
-            && !vr->m_CaptureReentry && !vr->SettingsPanelOpen() && !vr->WeaponMenuOpen()
-            && !vr->m_GameUiVisible)
+            && !vr->m_CaptureReentry && !vr->m_GameUiVisible)
             eye = GpuTimerEye(vr);
         if (eye == 1 && eye != g.lastEye)
         {
@@ -15646,6 +15646,10 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             device->SetRenderState(D3DRS_ALPHABLENDENABLE, blendOld);
         }
 
+        // Panel / weapon menu at full shading rate (no foveation rings on their text and
+        // icons); the next render-target bind picks the rings again (FoveationOnRt0).
+        if ((SettingsPanelOpen() || WeaponMenuOpen()) && bmvr::g_FoveatedAtStart)
+            bmvr::FoveationSelect(device, 0, m_RenderWidth, m_RenderHeight, 0.5f, 0.5f);
         if (SettingsPanelOpen())
         {
             // Under the panel: the grab zones (GESTURES tab only).
