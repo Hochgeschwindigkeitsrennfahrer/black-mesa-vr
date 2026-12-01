@@ -1677,6 +1677,14 @@ public:
     bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal);
     Vector m_HandProxy{};
     bool m_HandProxyValid = false;
+    // Solid weapon pose (world hand position + bar/barrel direction): moves
+    // from last frame's drawn pose toward the wanted one and stops before the
+    // first contact of the bar (relS..relT, given for rawDir), then slides
+    // the rest of the hand motion along the surface. True = held.
+    bool SolidPoseStep(const Vector& rawDir, const Vector& relS, const Vector& relT, const Vector& targetP,
+        const Vector& targetD, const Vector& chest, float scale, Vector& outP, Vector& outD, Vector& normal);
+    Vector m_SolidPoseP{}, m_SolidPoseD{};
+    bool m_SolidPoseValid = false;
     bool m_CrowbarWallPrevValid = false;
     // Hand throw: sampled every input frame; read by the server grenade hooks.
     void SampleThrowHand();

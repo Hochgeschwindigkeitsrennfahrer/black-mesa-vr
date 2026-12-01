@@ -38,7 +38,12 @@ namespace
     // 15 cm / 22 cm still clipped against a wall, logged lower=1.00).
     constexpr LowerPose kLongGunPose{ 0.10f, 0.30f, 0.10f, 1.f };
     constexpr float kHandHalf = 1.5f;        // hand proxy hull half size (HU)
-    constexpr float kProxyResetM = 0.5f;     // proxy this far off the controller = start over
+    // Proxy / solid pose this far off the controller: start over only when
+    // the controller's pose is clear and reachable from the chest (the hand
+    // came around), or at the teleport distance (user 2026-12-01: at 50 cm
+    // it was easy to push through).
+    constexpr float kProxyResetM = 0.5f;
+    constexpr float kProxyTeleportM = 1.2f;
     constexpr LowerPose kPistolPose{ 0.25f, 0.20f, 0.18f, 0.45f };
     constexpr float kMaxLiftM = 0.5f;        // resting on a table / low wall: lift at most this
     constexpr float kLiftMarginHu = 0.5f;
@@ -223,7 +228,14 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
     };
     // Start (or start over after a teleport / level change / stuck proxy):
     // the hand as seen from the chest, in front of any surface between.
-    if (!m_HandProxyValid || (m_HandProxy - target).Length() > kProxyResetM * scale)
+    bool restart = !m_HandProxyValid || (m_HandProxy - target).Length() > kProxyTeleportM * scale;
+    if (!restart && (m_HandProxy - target).Length() > kProxyResetM * scale)
+    {
+        CGameTrace tr;
+        sweep(chest, target, tr);
+        restart = !tr.startsolid && !(tr.fraction < 1.f);
+    }
+    if (restart)
     {
         CGameTrace tr;
         sweep(chest, target, tr);
@@ -261,6 +273,128 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
     return blocked || (pos - target).LengthSqr() > 0.25f;
 }
 
+bool VR::SolidPoseStep(const Vector& rawDir, const Vector& relS, const Vector& relT, const Vector& targetP,
+    const Vector& targetD, const Vector& chest, float scale, Vector& outP, Vector& outD, Vector& normal)
+{
+    C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
+    C_BaseEntity* vm = m_Game->GetViewModelEntity();
+    CTraceFilterSkipTwoEntities filter(player, vm, 0);
+    const Vector mins(-kBarrelHalf, -kBarrelHalf, -kBarrelHalf);
+    const Vector maxs(kBarrelHalf, kBarrelHalf, kBarrelHalf);
+    // 0 clear, 1 hit (normal), 2 in solid. The bar turned from rawDir to d.
+    auto poseHit = [&](const Vector& hand, const Vector& d, Vector* n) -> int {
+        Vector axis = CrossProduct(rawDir, d);
+        const float deg = acosf(std::clamp(rawDir.Dot(d), -1.f, 1.f)) * 57.29578f;
+        const bool turn = VectorNormalize(axis) > 0.001f && deg > 0.01f;
+        const Vector s0 = hand + (turn ? VectorRotate(relS, axis, deg) : relS);
+        const Vector t0 = hand + (turn ? VectorRotate(relT, axis, deg) : relT);
+        Vector along = t0 - s0;
+        if (VectorNormalize(along) < 1.f)
+            return 0;
+        Ray_t ray;
+        ray.Init(s0, t0 + along * kMuzzleMargin, mins, maxs);
+        CGameTrace tr{};
+        tr.fraction = 1.f;
+        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+        if (tr.startsolid)
+            return 2;
+        if (tr.fraction < 1.f)
+        {
+            if (n)
+                *n = tr.plane.normal;
+            return 1;
+        }
+        return 0;
+    };
+    auto lerpDir = [&](const Vector& from, const Vector& to, float t) {
+        Vector ax = CrossProduct(from, to);
+        const float deg = acosf(std::clamp(from.Dot(to), -1.f, 1.f)) * 57.29578f;
+        if (VectorNormalize(ax) < 0.001f)
+            return t < 0.5f ? from : to;
+        Vector d = VectorRotate(from, ax, deg * t);
+        VectorNormalize(d);
+        return d;
+    };
+    // Start over: first frame, teleport distance, or far off while the
+    // wanted pose is clear and the hand is reachable from the chest.
+    bool restart = !m_SolidPoseValid || (m_SolidPoseP - targetP).Length() > kProxyTeleportM * scale;
+    if (!restart && (m_SolidPoseP - targetP).Length() > kProxyResetM * scale && poseHit(targetP, targetD, nullptr) == 0)
+    {
+        Ray_t ray;
+        ray.Init(chest, targetP, Vector(-kHandHalf, -kHandHalf, -kHandHalf), Vector(kHandHalf, kHandHalf, kHandHalf));
+        CGameTrace tr{};
+        tr.fraction = 1.f;
+        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+        restart = !tr.startsolid && !(tr.fraction < 1.f);
+    }
+    if (restart)
+    {
+        m_SolidPoseP = targetP;
+        m_SolidPoseD = targetD;
+        m_SolidPoseValid = true;
+    }
+    const Vector p0 = m_SolidPoseP;
+    const Vector d0 = m_SolidPoseD;
+    outP = targetP;
+    outD = targetD;
+    bool held = false;
+    if (poseHit(p0, d0, nullptr) == 0)
+    {
+        auto at = [&](float t, Vector& p, Vector& d) {
+            p = p0 + (targetP - p0) * t;
+            d = lerpDir(d0, targetD, t);
+        };
+        float clear = 0.f, blocked = -1.f;
+        for (int i = 1; i <= kCoarseSteps; ++i)
+        {
+            const float t = static_cast<float>(i) / kCoarseSteps;
+            Vector p, d, n{};
+            at(t, p, d);
+            if (poseHit(p, d, &n) != 0)
+            {
+                blocked = t;
+                normal = n;
+                break;
+            }
+            clear = t;
+        }
+        if (blocked >= 0.f)
+        {
+            for (int b = 0; b < kBisectSteps + 1; ++b)
+            {
+                const float mid = 0.5f * (clear + blocked);
+                Vector p, d, n{};
+                at(mid, p, d);
+                if (poseHit(p, d, &n) == 0)
+                    clear = mid;
+                else
+                {
+                    blocked = mid;
+                    normal = n;
+                }
+            }
+            at(clear, outP, outD);
+            held = true;
+            // Slide: the rest of the hand motion along the surface.
+            Vector rest = targetP - outP;
+            rest -= normal * rest.Dot(normal);
+            for (int k = 0; k < 2 && rest.LengthSqr() > 0.01f; ++k)
+            {
+                if (poseHit(outP + rest, outD, nullptr) == 0)
+                {
+                    outP += rest;
+                    break;
+                }
+                rest *= 0.5f;
+            }
+        }
+    }
+    // else: last frame's pose is blocked now (a mover, a door): follow.
+    m_SolidPoseP = outP;
+    m_SolidPoseD = outD;
+    return held;
+}
+
 void VR::UpdateGunWallBlock()
 {
     const DWORD now = GetTickCount();
@@ -277,6 +411,7 @@ void VR::UpdateGunWallBlock()
         m_GunWallTouching = false;
         m_GunWallPrevGrip = Vector{};
         m_HandProxyValid = false;
+        m_SolidPoseValid = false;
     };
 
     if (ViewmodelIsCrowbar())
@@ -509,8 +644,8 @@ void VR::UpdateGunWallBlock()
         if (now - s_logMs > 5000)
         {
             s_logMs = now;
-            Game::logMsg("Gun wall contact: %s depth=%.1fHU through=%d below=%d pistol=%d speed=%.0fHU/s lower=%.2f (%.0f/%.0fdeg) block=%d", model.c_str(),
-                depth, through ? 1 : 0, fromBelow ? 1 : 0, pistol ? 1 : 0, speed, want, wantDeg, fullDeg, bmvr::g_GunWallBlock ? 1 : 0);
+            Game::logMsg("Gun wall contact: %s depth=%.1fHU through=%d below=%d pistol=%d twohand=%d barrel=%.1fHU speed=%.0fHU/s lower=%.2f (%.0f/%.0fdeg) block=%d", model.c_str(),
+                depth, through ? 1 : 0, fromBelow ? 1 : 0, pistol ? 1 : 0, m_TwoHandActive ? 1 : 0, barrelLen, speed, want, wantDeg, fullDeg, bmvr::g_GunWallBlock ? 1 : 0);
         }
     }
 
@@ -578,17 +713,39 @@ void VR::UpdateGunWallBlock()
         }
     }
     // The surface hold and the lift follow the surface (no easing); the pose eases.
-    Vector shift = pull + fullShift * cur + Vector(0.f, 0.f, lift);
+    Vector shiftW = pull + fullShift * cur + Vector(0.f, 0.f, lift);
+    Vector outAxis = axis;
+    float outDeg = cur * fullDeg;
+    bool held = false;
+    if (bmvr::g_GunWallBlock)
+    {
+        // Solid gun: the wanted (lowered / lifted) pose is reached from last
+        // frame's drawn pose without passing a surface; when lowering cannot
+        // clear, the gun stops at the contact instead of clipping.
+        Vector targetD = VectorRotate(dir, axis, outDeg);
+        VectorNormalize(targetD);
+        Vector drawnP{}, drawnD{}, n{};
+        held = SolidPoseStep(dir, Vector{}, rel, pivot + shiftW, targetD, chest, scale, drawnP, drawnD, n);
+        shiftW = drawnP - pivot;
+        outAxis = CrossProduct(dir, drawnD);
+        outDeg = acosf(std::clamp(dir.Dot(drawnD), -1.f, 1.f)) * 57.29578f;
+        if (VectorNormalize(outAxis) < 0.001f)
+        {
+            outAxis = axis;
+            outDeg = 0.f;
+        }
+    }
+    Vector shift = shiftW;
     YawRotate(shift, -yaw);
 
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     // Axis in the raw gun basis: the draw rebuilds it from the same basis it
     // turns, so gun, hands and panel get the identical rotation.
-    m_GunLowerAxis = Vector(axis.Dot(rawF), axis.Dot(rawR), axis.Dot(rawU));
+    m_GunLowerAxis = Vector(outAxis.Dot(rawF), outAxis.Dot(rawR), outAxis.Dot(rawU));
     m_GunLowerAmount = cur;
-    m_GunLowerDeg = cur * fullDeg;
+    m_GunLowerDeg = outDeg;
     m_GunLowerShift = shift;
-    m_GunWallTouching = touching;
+    m_GunWallTouching = touching || held;
 }
 
 void VR::UpdateCrowbarWallBlock(float dt)
@@ -603,6 +760,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         m_GunWallTouching = false;
         m_CrowbarWallPrevValid = false;
         m_HandProxyValid = false;
+        m_SolidPoseValid = false;
     };
     Vector body{}, startLocal{}, tipLocal{};
     DWORD drawnMs = 0;
@@ -668,125 +826,21 @@ void VR::UpdateCrowbarWallBlock(float dt)
     };
     // The crowbar (hand + bar) is one solid piece (user 2026-12-01: turning
     // the bar about a hand that kept moving forward only tilted the hand
-    // while the rod slid through). Each frame the drawn pose moves from last
-    // frame's toward the controller's, position and bar direction together,
-    // and stops before the first contact on the way, then slides the rest of
-    // the hand motion along that surface. A free swing is not touched.
+    // while the rod slid through): SolidPoseStep.
     auto turnTo = [&](const Vector& d, Vector& axis) -> float {
         axis = CrossProduct(tDir, d);
         const float deg = acosf(std::clamp(tDir.Dot(d), -1.f, 1.f)) * 57.29578f;
         if (VectorNormalize(axis) < 0.001f)
         {
             axis = cu;
-            return deg > 90.f ? 180.f : 0.f;
+            return 0.f;
         }
         return deg;
     };
-    // 0 clear, 1 hit (normal), 2 in solid.
-    auto poseHit = [&](const Vector& hand, const Vector& d, Vector* normal) -> int {
-        Vector axis{};
-        const float deg = turnTo(d, axis);
-        const Vector s0 = hand + (deg > 0.01f ? VectorRotate(relS, axis, deg) : relS);
-        const Vector t0 = hand + (deg > 0.01f ? VectorRotate(relT, axis, deg) : relT);
-        Vector along = t0 - s0;
-        if (VectorNormalize(along) < 1.f)
-            return 0;
-        Ray_t ray;
-        ray.Init(s0, t0 + along * kMuzzleMargin, mins, maxs);
-        CGameTrace tr{};
-        tr.fraction = 1.f;
-        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
-        if (tr.startsolid)
-            return 2;
-        if (tr.fraction < 1.f)
-        {
-            if (normal)
-                *normal = tr.plane.normal;
-            return 1;
-        }
-        return 0;
-    };
     (void)barHit;
-    auto lerpDir = [&](const Vector& from, const Vector& to, float t) {
-        Vector ax = CrossProduct(from, to);
-        const float deg = acosf(std::clamp(from.Dot(to), -1.f, 1.f)) * 57.29578f;
-        if (VectorNormalize(ax) < 0.001f)
-            return t < 0.5f ? from : to;
-        Vector d = VectorRotate(from, ax, deg * t);
-        VectorNormalize(d);
-        return d;
-    };
-
-    // Start over: no previous pose, or it is far off (teleport, level change).
-    if (!m_CrowbarWallPrevValid || !m_HandProxyValid || (m_HandProxy - pivot).Length() > kProxyResetM * scale)
-    {
-        m_HandProxy = pivot;
-        m_CrowbarWallPrevDir = tDir;
-        m_CrowbarWallPrevValid = true;
-        m_HandProxyValid = true;
-    }
-    const Vector p0 = m_HandProxy;
-    const Vector d0 = m_CrowbarWallPrevDir;
-    Vector drawnP = pivot, drawnD = tDir;
-    Vector normal{};
-    bool held = false;
-    if (poseHit(p0, d0, nullptr) == 0)
-    {
-        // Walk last frame's pose toward the controller's.
-        auto at = [&](float t, Vector& p, Vector& d) {
-            p = p0 + (pivot - p0) * t;
-            d = lerpDir(d0, tDir, t);
-        };
-        float clear = 0.f, blocked = -1.f;
-        for (int i = 1; i <= kCoarseSteps; ++i)
-        {
-            const float t = static_cast<float>(i) / kCoarseSteps;
-            Vector p, d, n{};
-            at(t, p, d);
-            if (poseHit(p, d, &n) != 0)
-            {
-                blocked = t;
-                normal = n;
-                break;
-            }
-            clear = t;
-        }
-        if (blocked >= 0.f)
-        {
-            for (int b = 0; b < kBisectSteps + 1; ++b)
-            {
-                const float mid = 0.5f * (clear + blocked);
-                Vector p, d, n{};
-                at(mid, p, d);
-                if (poseHit(p, d, &n) == 0)
-                    clear = mid;
-                else
-                {
-                    blocked = mid;
-                    normal = n;
-                }
-            }
-            at(clear, drawnP, drawnD);
-            held = true;
-            // Slide: the rest of the hand motion along the surface.
-            Vector rest = pivot - drawnP;
-            rest -= normal * rest.Dot(normal);
-            for (int k = 0; k < 2 && rest.LengthSqr() > 0.01f; ++k)
-            {
-                if (poseHit(drawnP + rest, drawnD, nullptr) == 0)
-                {
-                    drawnP += rest;
-                    break;
-                }
-                rest *= 0.5f;
-            }
-        }
-    }
-    // else: last frame's pose is blocked now (a mover, a door): follow the
-    // controller rather than fight it.
-    m_HandProxy = drawnP;
-    m_CrowbarWallPrevDir = drawnD;
-
+    const Vector chest = GetViewOrigin(body) - Vector(0.f, 0.f, kChestBelowEyeM * scale);
+    Vector drawnP{}, drawnD{}, normal{};
+    const bool held = SolidPoseStep(tDir, relS, relT, pivot, tDir, chest, scale, drawnP, drawnD, normal);
     Vector axis{};
     const float turn = held ? turnTo(drawnD, axis) : 0.f;
     const Vector pull = drawnP - pivot;
