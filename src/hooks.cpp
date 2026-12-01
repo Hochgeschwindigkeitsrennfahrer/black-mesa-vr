@@ -1,5 +1,6 @@
 #include "hooks.h"
 #include "vr_mag_reload.h"
+#include "vr_xbow_cock_bshift.h"
 #include "vr_bm_hands.h"
 #include "vr_reload_ghost.h"
 #include "offset_checks.h"
@@ -3883,7 +3884,13 @@ namespace
             // sequence index written into another model crashed the game.
             const bool crossbowHdr = MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
                 && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl");
-            const bool crossbowUnloaded = crossbowHdr
+            // Blue Shift's single-shot crossbow: the mod draws its unloaded /
+            // cocking pose itself (ApplyXbowCock) over the game's own idle, so
+            // its sequence never switches (switching blended the crossbow
+            // back for a moment after every reload, user 2026-12-01).
+            const bool xbowDrawnByMod = crossbowHdr && MagReload::Def(MagReload::kWeaponCrossbow).singleShot
+                && MagReload::Def(MagReload::kWeaponCrossbow).slideAxis == 3 && bmvr::g_MagSlideIn;
+            const bool crossbowUnloaded = crossbowHdr && !xbowDrawnByMod
                 && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kLoaded;
             const bool idleClip = std::strncmp(lb, "idle", 4) == 0 && std::strcmp(lb, "idle_unloaded") != 0;
             if (crossbowUnloaded && (idleClip || std::strstr(lb, "reload")))
@@ -3899,7 +3906,7 @@ namespace
             // the client until the game next changes the sequence (user
             // 2026-11-20: the string went back only a while after the
             // magazine was in). Back to the running idle at once.
-            if (!crossbowUnloaded && crossbowHdr && std::strcmp(lb, "idle_unloaded") == 0)
+            if (!crossbowUnloaded && crossbowHdr && !xbowDrawnByMod && std::strcmp(lb, "idle_unloaded") == 0)
             {
                 const int idle = FindIdleSequence(hdr);
                 BMVR_TRY
@@ -6305,11 +6312,122 @@ namespace
         }
     }
 
+    // Blue Shift crossbow (single shot, rail mode slideAxis 3): the string,
+    // limbs, wheels and slider are drawn by the mod between their unloaded and
+    // drawn poses (vr_xbow_cock_bshift.h, relative to body_export_bone) by how
+    // far the bolt has been drawn back on the string; loaded, the game's own
+    // idle shows them. The game's sequence never switches for it, so loading
+    // does not blend the crossbow back and forth (user 2026-12-01).
+    void XbowQuat(const float* m, float q[4])
+    {
+        // Rotation part of a 3x4 row matrix (scale-free) to a quaternion.
+        const float tr = m[0] + m[5] + m[10];
+        if (tr > 0.f)
+        {
+            const float s = std::sqrt(tr + 1.f) * 2.f;
+            q[3] = 0.25f * s; q[0] = (m[9] - m[6]) / s; q[1] = (m[2] - m[8]) / s; q[2] = (m[4] - m[1]) / s;
+        }
+        else if (m[0] > m[5] && m[0] > m[10])
+        {
+            const float s = std::sqrt(1.f + m[0] - m[5] - m[10]) * 2.f;
+            q[3] = (m[9] - m[6]) / s; q[0] = 0.25f * s; q[1] = (m[1] + m[4]) / s; q[2] = (m[2] + m[8]) / s;
+        }
+        else if (m[5] > m[10])
+        {
+            const float s = std::sqrt(1.f + m[5] - m[0] - m[10]) * 2.f;
+            q[3] = (m[2] - m[8]) / s; q[0] = (m[1] + m[4]) / s; q[1] = 0.25f * s; q[2] = (m[6] + m[9]) / s;
+        }
+        else
+        {
+            const float s = std::sqrt(1.f + m[10] - m[0] - m[5]) * 2.f;
+            q[3] = (m[4] - m[1]) / s; q[0] = (m[2] + m[8]) / s; q[1] = (m[6] + m[9]) / s; q[2] = 0.25f * s;
+        }
+    }
+
+    void XbowPoseAt(const XbowCock::Bone& b, float t, float out[12])
+    {
+        float qa[4], qb[4];
+        XbowQuat(b.unloaded, qa);
+        XbowQuat(b.loaded, qb);
+        float d = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+        if (d < 0.f)
+        {
+            for (float& v : qb)
+                v = -v;
+            d = -d;
+        }
+        float q[4];
+        if (d > 0.9995f)
+        {
+            for (int i = 0; i < 4; ++i)
+                q[i] = qa[i] + (qb[i] - qa[i]) * t;
+        }
+        else
+        {
+            const float th = std::acos(d), s = std::sin(th);
+            const float wa = std::sin((1.f - t) * th) / s, wb = std::sin(t * th) / s;
+            for (int i = 0; i < 4; ++i)
+                q[i] = qa[i] * wa + qb[i] * wb;
+        }
+        const float n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        const float x = q[0] / n, y = q[1] / n, z = q[2] / n, w = q[3] / n;
+        out[0] = 1 - 2 * (y * y + z * z); out[1] = 2 * (x * y - z * w); out[2] = 2 * (x * z + y * w);
+        out[4] = 2 * (x * y + z * w); out[5] = 1 - 2 * (x * x + z * z); out[6] = 2 * (y * z - x * w);
+        out[8] = 2 * (x * z - y * w); out[9] = 2 * (y * z + x * w); out[10] = 1 - 2 * (x * x + y * y);
+        out[3] = b.unloaded[3] + (b.loaded[3] - b.unloaded[3]) * t;
+        out[7] = b.unloaded[7] + (b.loaded[7] - b.unloaded[7]) * t;
+        out[11] = b.unloaded[11] + (b.loaded[11] - b.unloaded[11]) * t;
+    }
+
+    void ApplyXbowCock(unsigned char* hdr, float* bones, int nBones)
+    {
+        if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponCrossbow || !hdr || !bones)
+            return;
+        const MagReload::WeaponDef& def = MagReload::Def(MagReload::kWeaponCrossbow);
+        if (!def.singleShot || def.slideAxis != 3 || !bmvr::g_MagSlideIn)
+            return;
+        const int st = MagReload::g_State.load(std::memory_order_relaxed);
+        if (st == MagReload::kLoaded)
+            return;
+        constexpr int kCount = static_cast<int>(sizeof(XbowCock::kBones) / sizeof(XbowCock::kBones[0]));
+        static thread_local unsigned char* s_hdr = nullptr;
+        static thread_local int s_body = -1, s_idx[kCount]{};
+        if (s_hdr != hdr)
+        {
+            s_hdr = hdr;
+            s_body = FindStudioBoneIndex(hdr, "body_export_bone");
+            int found = 0;
+            for (int i = 0; i < kCount; ++i)
+            {
+                s_idx[i] = FindStudioBoneIndex(hdr, XbowCock::kBones[i].name);
+                found += s_idx[i] >= 0 ? 1 : 0;
+            }
+            Game::logMsg("Mag reload: crossbow cocking bones %d/%d, body %d", found, kCount, s_body);
+        }
+        if (s_body < 0 || s_body >= nBones)
+            return;
+        // Drawn this far back on the string (0 = loose).
+        const float slide = MagReload::g_MagSlide.load(std::memory_order_relaxed);
+        const float t = (st == MagReload::kInHand && slide >= 0.f) ? std::clamp(slide, 0.f, 1.f) : 0.f;
+        float body[3][4];
+        std::memcpy(body, bones + s_body * 12, sizeof(body));
+        for (int i = 0; i < kCount; ++i)
+        {
+            const int k = s_idx[i];
+            if (k < 0 || k >= nBones || k == s_body)
+                continue;
+            float rel[3][4];
+            XbowPoseAt(XbowCock::kBones[i], t, &rel[0][0]);
+            MulMatrix3x4(body, rel, reinterpret_cast<float (*)[4]>(bones + k * 12));
+        }
+    }
+
     void ApplyMagReloadBones(VR* vr, unsigned char* hdr, float* bones, int nBones,
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
     {
         t_Ghost = GhostCapture{};
         ApplyMagReloadBonesTracked(vr, hdr, bones, nBones, gunOrigin, gunAng, vmScale);
+        ApplyXbowCock(hdr, bones, nBones);
         ApplyCrossbowBolts(hdr, bones, nBones);
         PublishGunGhost();
     }
@@ -6777,39 +6895,6 @@ namespace
             // frame the unloaded idle is still shown after the seat.
             if (haveSeatFixed)
                 std::memcpy(m, seatFixed, sizeof(seatFixed));
-            // Blue Shift crossbow just loaded: the game still shows its
-            // unloaded idle for a moment, string loose in front of the bolt,
-            // so the string snapped forward (user 2026-12-01). Loaded with the
-            // string ahead of the bolt: drawn at the cocked spot.
-            if (def.slideAxis == 3 && st == MagReload::kLoaded && def.slideDepth > 0.f)
-            {
-                static thread_local unsigned char* s_strHdr = nullptr;
-                static thread_local int s_str[3] = { -1, -1, -1 };
-                if (s_strHdr != hdr)
-                {
-                    s_strHdr = hdr;
-                    s_str[0] = FindStudioBoneIndex(hdr, "String_C");
-                    s_str[1] = FindStudioBoneIndex(hdr, "String_C_R");
-                    s_str[2] = FindStudioBoneIndex(hdr, "String_C_L");
-                }
-                if (s_str[0] >= 0 && s_str[0] < nBones)
-                {
-                    const float* sc = bones + s_str[0] * 12;
-                    const Vector boltC = local(m, def.magCenter);
-                    if ((Vector(sc[3], sc[7], sc[11]) - boltC).Dot(f) > 0.f)
-                    {
-                        const Vector dv = f * (-def.slideDepth * vmScale);
-                        for (int k : s_str)
-                        {
-                            if (k < 0 || k >= nBones)
-                                continue;
-                            bones[k * 12 + 3] += dv.x;
-                            bones[k * 12 + 7] += dv.y;
-                            bones[k * 12 + 11] += dv.z;
-                        }
-                    }
-                }
-            }
             // MP5 (WeaponDef::tipSnapCm): the seated magazine can be taken
             // hold of (fist within 7 cm of its centre) and pulled out: held,
             // the hand 8 cm further down the gun than where it took hold
@@ -7495,31 +7580,6 @@ namespace
                     }
                     const float in = 1.f + p / (depth > 1e-4f ? depth : 1.f);
                     MagReload::g_MagSlide.store(in, std::memory_order_relaxed);
-                    // Blue Shift crossbow: the string (String_C and its two
-                    // halves) is nocked to the bolt: drawn back from where the
-                    // unloaded idle leaves it loose to the cocked spot, 11.4
-                    // units (idle_unloaded vs idle1).
-                    if (drawBack)
-                    {
-                        static thread_local unsigned char* s_strHdr = nullptr;
-                        static thread_local int s_str[3] = { -1, -1, -1 };
-                        if (s_strHdr != hdr)
-                        {
-                            s_strHdr = hdr;
-                            s_str[0] = FindStudioBoneIndex(hdr, "String_C");
-                            s_str[1] = FindStudioBoneIndex(hdr, "String_C_R");
-                            s_str[2] = FindStudioBoneIndex(hdr, "String_C_L");
-                        }
-                        const Vector dv = A * (p + depth);
-                        for (int k : s_str)
-                        {
-                            if (k < 0 || k >= nBones)
-                                continue;
-                            bones[k * 12 + 3] += dv.x;
-                            bones[k * 12 + 7] += dv.y;
-                            bones[k * 12 + 11] += dv.z;
-                        }
-                    }
                     // Seated from a quarter in (user 2026-12-01: the controllers
                     // collide long before the magazine is home; WeaponDef::
                     // slideSeat, more for the MP5), and only once
