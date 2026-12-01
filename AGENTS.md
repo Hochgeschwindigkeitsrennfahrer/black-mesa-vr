@@ -37,6 +37,14 @@ eyes and a clean `bmvr_log.txt`, and anything about feel or comfort is handed to
    otherwise wipes the caller's EBX/ESI/EDI. The build fails on a bare `__try`.
 3. **Offsets change with every game update.** Port them with `tools/offsets/`; the log line
    `Offset checks <dll>: N/N ok` confirms them at boot.
+   **Never ship a guessed address, vtable slot or field offset.** A number taken from Source SDK order, L4D2/HL2VR or
+   "the slots around it match" is a lead, not a result: trace it in the game binary first (vtable slots:
+   `tools/offsets/vtable_slots.py <module> <class> <slot>`, works on Windows too; or Ghidra/IDA) and write the
+   evidence in the `src/offsets.h` comment (function RVA, what it does, a string or call it uses). Every function the
+   mod calls or hooks gets its RVA as an `offsets.h` constant (in `gen_offset_checks.MODULES`), so the startup check
+   covers it. A call through a vtable slot is made only when the slot holds that checked function
+   (`SetViewmodelCullMode` in `src/hooks.cpp` is the pattern); on a mismatch log once and skip the feature, like a
+   missing hook. Never call an unverified slot "to see what happens".
 4. **Keep player config minimal.** The zip ships no `VR/config.txt` and no dev tuning files (`viewmodel_offsets.txt`,
    `ammo_hud.txt`): defaults live in code, `VR/config.example.txt` documents the file-only settings (commented out),
    and the player's `config.txt` holds only what they changed. New tunables get a code default (and a settings-panel

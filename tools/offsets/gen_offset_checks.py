@@ -17,6 +17,9 @@ Check kinds (all O(1) at runtime, no image scans):
          {char* name; int offset} pair in .data.
 Field constants whose comment names no registered field, vtable slots and
 other small numbers are listed as unchecked (printed, not emitted).
+A vtable slot the mod calls through needs the slot's function RVA as its own
+constant (traced with vtable_slots.py), which is checked here; the call site
+compares the slot with it (AGENTS.md rule 3).
 
 The module of each RVA constant is in MODULES below: a new RVA constant must be
 added there (the script stops otherwise). Run against the installed game:

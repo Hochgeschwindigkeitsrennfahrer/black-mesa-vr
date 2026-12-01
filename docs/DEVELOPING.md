@@ -129,6 +129,18 @@ Boot the game (or a headless run with `+map`) and check `Offset checks <dll>: N/
 as ambiguous or not found must be fixed before release. Every new address belongs in `src/offsets.h`; run
 `gen_offset_checks.py` after adding one.
 
+**New addresses and vtable slots are traced, never guessed** (AGENTS.md rule 3). For a slot:
+
+```sh
+python3 -I tools/offsets/vtable_slots.py materialsystem CMatRenderContext 0xA0 [--game "<Black Mesa dir>"]
+```
+
+lists the class's vtables (RTTI) and disassembles that slot with the strings it uses (e.g. slot 0xA0 forwards to the
+shader API function that prints "CullMode: invalid cullMode"). Put the evidence in the `offsets.h` comment, add the
+function's RVA as a constant (+ `gen_offset_checks.MODULES`), and call through the slot only when it holds that RVA.
+Without the headless harness (Windows), the minimum check is a normal game start: `Offset checks <dll>: N/N ok` in
+`bmvr_log.txt`, and the feature's own log line showing the checked path was taken.
+
 ## 5. Other tools
 
 | Tool | Use |
