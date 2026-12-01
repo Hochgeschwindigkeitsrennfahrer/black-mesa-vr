@@ -135,6 +135,12 @@ namespace MagReload
     // Game -> draw: the action just cycled; the slide / handle goes home
     // while the hand stays on it (the stroke restarts from the hand).
     extern std::atomic<bool> g_BoltRearm;
+    // Draw -> game (MP5 charging handle, HK slap): how far (cm) the hand
+    // holding the handle has moved up the gun since it took it (a flick up
+    // at the back locks it in the notch), and a fast strike of the free hand
+    // on a locked handle (slaps it home).
+    extern std::atomic<float> g_BoltLiftCm;
+    extern std::atomic<bool> g_BoltSlap;
     extern std::atomic<bool> g_NeedRack;    // chamber empty: the bolt/slide is grabbable
     extern std::atomic<unsigned> g_DropTick; // a magazine left the gun/hand at this GetTickCount
     extern std::atomic<int> g_DropFrom;     // 0 = from the gun, 1 = from the hand

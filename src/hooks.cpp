@@ -6496,8 +6496,17 @@ namespace
                 // Where along the slide the hand took it (glock: the hand
                 // stays there, t_SnapShift), within the slide's length.
                 static thread_local float s_grabAt = 0.f;
+                static thread_local float s_grabUp = 0.f;
+                const float upNow = (strokeAt - gunOrigin).Dot(u);
                 if (!s_grabbing)
+                {
                     s_grabAt = std::clamp((fistCentre - boltPos).Dot(f), -2.5f * vmScale, 2.5f * vmScale);
+                    s_grabUp = upNow;
+                }
+                {
+                    const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                    MagReload::g_BoltLiftCm.store((upNow - s_grabUp) / upm * 100.f);
+                }
                 t_SnapShift = weapon == MagReload::kWeaponGlock ? f * s_grabAt : Vector(0.f, 0.f, 0.f);
                 if (!s_grabbing || along > s_startAlong || s_homeHold)
                 {
@@ -6517,6 +6526,43 @@ namespace
             {
                 s_grabbing = false;
                 t_SnapShift = Vector(0.f, 0.f, 0.f);
+            }
+            // HK slap (MP5 handle locked back): the free hand strikes the
+            // handle, faster than 1.2 m/s relative to the gun, within reach.
+            // Speed from the fist in the gun's own axes (turning the gun is
+            // not a strike), measured over >= 5 ms (both eyes draw).
+            if (weapon == MagReload::kWeaponMp5 && MagReload::g_SlideLocked.load(std::memory_order_relaxed)
+                && !MagReload::g_BoltGrab.load() && handOk)
+            {
+                static thread_local Vector s_prevRel(0.f, 0.f, 0.f);
+                static thread_local LARGE_INTEGER s_prevT{};
+                static thread_local bool s_prevOk = false;
+                static thread_local DWORD s_slapMs = 0;
+                LARGE_INTEGER t, fq;
+                QueryPerformanceCounter(&t);
+                QueryPerformanceFrequency(&fq);
+                const Vector d = fistCentre - gunOrigin;
+                const Vector rel(d.Dot(f), d.Dot(r), d.Dot(u));
+                const double dt = s_prevOk ? double(t.QuadPart - s_prevT.QuadPart) / double(fq.QuadPart) : 0.0;
+                if (!s_prevOk || dt > 0.1)
+                {
+                    s_prevRel = rel;
+                    s_prevT = t;
+                    s_prevOk = true;
+                }
+                else if (dt >= 0.005)
+                {
+                    const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                    const float speed = static_cast<float>((rel - s_prevRel).Length() / upm / dt);
+                    s_prevRel = rel;
+                    s_prevT = t;
+                    if (speed > 1.2f && boltDist < 1.5f * bmvr::g_VrBoltGrabRadius * vmScale && now - s_slapMs > 500)
+                    {
+                        s_slapMs = now;
+                        MagReload::g_BoltSlap.store(true);
+                        Game::logMsg("Mag reload: mp5 handle slapped (%.1f m/s, %.1f units away)", speed, boltDist);
+                    }
+                }
             }
             MagReload::g_BoltPull.store(pull);
             // Held back: almost fully, and the hand pulls it the rest of the way.
@@ -13529,6 +13575,11 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         if ((want == ClipHandPose::kMp5Bolt && std::strstr(modelName, "v_mp5"))
                             || (want == ClipHandPose::kMp5Mag && std::strstr(modelName, "v_mp5")
                                 && MagReload::g_MagHold.load(std::memory_order_relaxed))
+                            // Blue Shift crossbow: the hand stays on the bolt while it
+                            // slides along the rail (user 2026-12-01), as the clip does.
+                            || (want == ClipHandPose::kXbowMag && std::strstr(modelName, "v_crossbow")
+                                && MagReload::Def(MagReload::kWeaponCrossbow).singleShot
+                                && MagReload::g_MagSlide.load(std::memory_order_relaxed) >= 0.f)
                             || (want == ClipHandPose::kGlockSlide && std::strstr(modelName, "v_glock")))
                             t_SnapClipPose = want;
                     }

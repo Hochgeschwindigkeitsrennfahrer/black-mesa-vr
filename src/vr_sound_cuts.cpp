@@ -172,13 +172,17 @@ namespace
         double t0, t1;
         const char* sample;   // below sound/
     };
-    // Glock reload.wav (2.06 s, measured 2026-11-20; parts named by the
-    // user by ear): magazine out 0-0.22 s, new magazine slid in 0.48-0.62
-    // (short), slide pulled back and let go 1.56-1.94.
+    // Glock reload.wav (2.06 s). Its first 1.62 s are the same as
+    // reload_roundchambered.wav (the reload without the slide), so only what
+    // follows is the slide (re-measured 2026-12-01 after a viewer's report:
+    // the old "slide back" was the magazine going in, the old "magazine in"
+    // a quiet part of the magazine coming out): magazine out 0.04-0.14 s,
+    // magazine slapped in 1.56-1.64, slide stop released / slide home
+    // 1.76-1.88. The empty reload never pulls the slide back by hand.
     const CutDef kCuts[bmvr::soundcuts::kClipCount] = {
         { "sound/weapons/glock/reload.wav", 0.00, 0.40, "bmvr/glock_magout.wav" },
-        { "sound/weapons/glock/reload.wav", 0.44, 0.70, "bmvr/glock_magin.wav" },
-        { "sound/weapons/glock/reload.wav", 1.45, 2.06, "bmvr/glock_slide.wav" },
+        { "sound/weapons/glock/reload.wav", 1.50, 1.72, "bmvr/glock_magin.wav" },
+        { "sound/weapons/glock/reload.wav", 1.72, 2.06, "bmvr/glock_slide.wav" },
         // MP5 reload.wav: magazine out 0.38-0.50 s, in 0.96-1.10.
         { "sound/weapons/mp5/reload.wav", 0.30, 0.62, "bmvr/mp5_magout.wav" },
         { "sound/weapons/mp5/reload.wav", 0.88, 1.22, "bmvr/mp5_magin.wav" },
@@ -188,11 +192,12 @@ namespace
         // MP5 reload_long.wav: charging handle back 0.16-0.46 s (then
         // magazine out 1.0, in 1.7, handle slapped 2.3).
         { "sound/weapons/mp5/reload_long.wav", 0.10, 0.52, "bmvr/mp5_bolt.wav" },
-        // Glock slide split at the quiet gap between its two hits (pulled
-        // back 1.58 s, snaps forward 1.76 s; measured 2026-11-24): fired dry,
-        // the slide goes back on its own, a short rack lets it go forward.
-        { "sound/weapons/glock/reload.wav", 1.45, 1.74, "bmvr/glock_slideback.wav" },
-        { "sound/weapons/glock/reload.wav", 1.74, 2.06, "bmvr/glock_slidefwd.wav" },
+        // Fired dry the slide locks back: the quiet click at 1.22 s (in both
+        // reload wavs, no slide hit); a rack / slide release: the slide home.
+        { "sound/weapons/glock/reload.wav", 1.15, 1.35, "bmvr/glock_slideback.wav" },
+        { "sound/weapons/glock/reload.wav", 1.72, 2.06, "bmvr/glock_slidefwd.wav" },
+        // MP5 reload_long.wav: the handle slapped home 2.30-2.38 s.
+        { "sound/weapons/mp5/reload_long.wav", 2.26, 2.46, "bmvr/mp5_slap.wav" },
     };
     // Black Mesa: Blue Shift ships its own reload wavs under the same names
     // (they shadow Black Mesa's through the game's file system), timed to its
@@ -220,6 +225,8 @@ namespace
         // for "back", the snap for "forward".
         { "sound/weapons/glock/reload.wav", 1.74, 1.94, "bmvr/bs_glock_slideback.wav" },
         { "sound/weapons/glock/reload.wav", 1.94, 2.24, "bmvr/bs_glock_slidefwd.wav" },
+        // MP5 reload_long.wav: the handle slapped home 2.32-2.44 s.
+        { "sound/weapons/mp5/reload_long.wav", 2.28, 2.50, "bmvr/bs_mp5_slap.wav" },
     };
     bool g_Made[bmvr::soundcuts::kClipCount]{};
     // Played name: "<sample minus .wav>_<t0 ms>_<t1 ms>.wav". A changed cut

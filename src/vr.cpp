@@ -24823,6 +24823,8 @@ std::atomic<bool> MagReload::g_SlideLocked{ false };
 std::atomic<bool> MagReload::g_BoltGrab{ false };
 std::atomic<bool> MagReload::g_MagHold{ false };
 std::atomic<bool> MagReload::g_BoltRearm{ false };
+std::atomic<float> MagReload::g_BoltLiftCm{ 0.f };
+std::atomic<bool> MagReload::g_BoltSlap{ false };
 std::atomic<float> MagReload::g_MagScore{ 9.f };
 std::atomic<bool> MagReload::g_MagPulled{ false };
 std::atomic<bool> MagReload::g_NeedRack{ false };
@@ -25394,6 +25396,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // MP5: the magazine in the hand was pulled out of the gun by hand
         // (rounds still in the game's count; seated again, nothing reloads).
         bool magPulled = false;
+        // MP5: charging handle locked back in its notch (bolt open, nothing
+        // chambered) until it is slapped or pulled out of the notch. Kept per
+        // gun over weapon switches and map changes, like the rest.
+        bool handleLocked = false;
     };
     static WeaponState s_w[kWeaponCount];
     // Map change: the hands' state from the previous map, taken over per gun
@@ -26414,7 +26420,90 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_MagHold.store(false);
         Game::logMsg("Mag reload: %s magazine let go", def.name);
     }
-    if (boltGrab)
+    // MP5 charging handle, the HK way (user 2026-12-01: "HK slap"):
+    // - pulled fully back, a chambered round is thrown out;
+    // - flicked up there (3 cm) it locks in the notch: bolt open, the hand
+    //   can let go; the state is kept with the gun;
+    // - else it goes home and chambers when the hand brings it forward or
+    //   lets go;
+    // - locked: a slap of the free hand on it, or a squeeze and a tug, sends
+    //   it home and chambers from a seated magazine.
+    auto mp5Home = [&](const char* how) {
+        const bool fromNotch = w.handleLocked;
+        w.handleLocked = false;
+        w.chambered = (w.mag == kLoaded) && clip > 0;
+        // Out of the notch: the gun's own handle slap; else the handle sound.
+        sound(fromNotch ? bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Slap, def.boltSound)
+                        : bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
+        ReloadHaptic(ReloadFeel::Chamber);
+        Game::logMsg("Mag reload: mp5 handle home (%s), chambered %d", how, w.chambered ? 1 : 0);
+    };
+    if (weapon == kWeaponMp5 && w.handleLocked && !boltGrab && g_BoltSlap.exchange(false))
+    {
+        mp5Home("slapped");
+        PulseHandHaptic(OffHandRole(), 3000, 0.9f);
+    }
+    if (weapon != kWeaponMp5)
+        g_BoltSlap.store(false);
+    if (boltGrab && weapon == kWeaponMp5)
+    {
+        static bool s_back = false, s_tug = false;
+        static float s_liftAtBack = 0.f;
+        const float pull = g_BoltPull.load();
+        const float lift = g_BoltLiftCm.load();
+        if (w.handleLocked)
+        {
+            // Out of the notch: a tug, or letting go of it.
+            if (pull >= 0.2f)
+                s_tug = true;
+            if (s_tug)
+            {
+                s_tug = false;
+                s_back = false;
+                mp5Home("pulled out of the notch");
+                g_BoltRearm.store(true);
+            }
+        }
+        else
+        {
+            if (!s_back && pull >= 0.85f)
+            {
+                s_back = true;
+                s_liftAtBack = lift;
+                if (w.chambered && clip > 0 && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+                {
+                    Game::logMsg("Mag reload: mp5 handle back, chambered round ejected (clip %d -> %d)", clip, clip - 1);
+                    clip -= 1;
+                    s_ownClip = clip;
+                    s_ownClipMs = now;
+                }
+                w.chambered = false;
+                PulseHandHaptic(OffHandRole(), 1500, 0.5f);
+            }
+            if (s_back && lift - s_liftAtBack >= 3.f)
+            {
+                s_back = false;
+                w.handleLocked = true;
+                w.chambered = false;
+                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
+                PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+                Game::logMsg("Mag reload: mp5 handle locked back in the notch");
+            }
+            else if (s_back && (pull <= 0.3f || released))
+            {
+                s_back = false;
+                mp5Home(released ? "let go at the back" : "brought forward");
+            }
+        }
+        if (released)
+        {
+            Game::logMsg("Mag reload: mp5 handle let go (pull %.2f, locked %d, chambered %d)", pull, w.handleLocked ? 1 : 0, w.chambered ? 1 : 0);
+            boltGrab = false;
+            s_back = false;
+            s_tug = false;
+        }
+    }
+    else if (boltGrab)
     {
         // Slide / charging handle (user 2026-12-01, after HL:A and HL2VR's
         // CBaseVRWeaponSlide): it follows the hand back; the hand stays on
@@ -26540,7 +26629,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             s_pulseReload = false;
     }
     // Open (locked back) slide: glock with an empty chamber.
-    g_SlideLocked.store(def.slideLocksBack && !w.chambered);
+    g_SlideLocked.store((def.slideLocksBack && !w.chambered) || w.handleLocked);
     g_NeedRack.store(!w.chambered && slideReadyNow());
     g_DisplayClip.store((w.mag == kLoaded) ? clip : 0);
     // After a dry fire the game's own reload already moved a magazine from
