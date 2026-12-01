@@ -493,6 +493,10 @@ namespace
             { "Grip out (toward you)", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneOutCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
             { "Grip up", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneUpCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
             { "Grip curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
+            // Issue #30 A/B (not saved, on = fixed): off = the old behaviour for a repro.
+            { "LADDER FIXES (ISSUE #30)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Mount faces the grabbed rung", RowKind::Toggle, nullptr, &bmvr::g_LadderMountFacesRung, nullptr, 0, 0, 0, nullptr },
+            { "Roomscale pauses on ladders", RowKind::Toggle, nullptr, &bmvr::g_RoomscaleLadderPause, nullptr, 0, 0, 0, nullptr },
             // Right column with developer rows on. bmvr_* fixes and tests (on/off for
             // A/B) by subject; rows without a key are not saved: a restart brings back
             // the defaults.

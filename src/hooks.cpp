@@ -12295,7 +12295,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             Vector roomWish;
             // Called on ladders too, so the pause (and RoomscaleFollow's
             // follow/hold) covers mounting and climbing (issue #30).
-            if (m_VR->RoomscaleWish(roomWish, ladderMode))
+            // Debug A/B off: the old call (skipped in ladder mode, pause never set).
+            const bool roomscaleCall = bmvr::g_RoomscaleLadderPause || !ladderMode;
+            if (roomscaleCall && m_VR->RoomscaleWish(roomWish, ladderMode && bmvr::g_RoomscaleLadderPause))
             {
                 cmd->forwardmove += DotProduct2D(roomWish, cF);
                 cmd->sidemove += DotProduct2D(roomWish, cR);

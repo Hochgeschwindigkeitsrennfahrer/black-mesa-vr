@@ -9304,7 +9304,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
                 // a few units in front of the rungs, and an origin already
                 // past it (standing close, issue #30) turned the yaw ~180
                 // deg away from the ladder, so the mount walked backwards.
-                if (m_LadderPin[h].valid)
+                if (m_LadderPin[h].valid && bmvr::g_LadderMountFacesRung)
                 {
                     const float rx = m_LadderPin[h].rung.x - origin.x;
                     const float ry = m_LadderPin[h].rung.y - origin.y;

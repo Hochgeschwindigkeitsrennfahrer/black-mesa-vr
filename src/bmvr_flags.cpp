@@ -369,6 +369,8 @@ namespace bmvr
     bool g_GlassMirrorFix = true;
     bool g_GlassRefractFromEye = true;
     bool g_DebugModelReset = false;
+    bool g_LadderMountFacesRung = true;
+    bool g_RoomscaleLadderPause = true;
     bool g_WorldModelFix = true;
     volatile long g_ModelLeakSeen = 0;
     bool g_XenGlobalFogOff = false;   // on since the Auto noise fix (user 2026-11-27)
