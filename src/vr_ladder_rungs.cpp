@@ -45,6 +45,10 @@ namespace
         { "props_silo/c2a2b_ladder_03.mdl", true, 0.f, 16.f, -216.f, 16.f, 27 },
         { "props_silo/silo_platformladder.mdl", true, 0.5f, 16.f, 11.5f, 20.f, 60 },
         { "props_xen/c4a1a/scafold_ladder00.mdl", true, 0.f, 18.f, 2.f, 17.1f, 8 },
+        // Hazard Course addon (props_hc) and the gasworks wall ladder it uses.
+        { "props_hc/ladders/ladder_256_free.mdl", false, -2.0f, 13.f, 15.5f, 16.f, 16 },
+        { "props_hc/ladders/ladder_128_free.mdl", false, -2.0f, 13.f, 15.5f, 16.f, 8 },
+        { "props_gasworks/gasworks_128_ladder.mdl", false, 10.0f, 15.2f, 22.5f, 20.17f, 5 },
     };
 
     // IBaseFileSystem (VBaseFileSystem011), first six entries; none of them
