@@ -2,7 +2,9 @@
 // Contact pulses the gun hand (GunWallHaptics). GunWallBlock lowers the gun
 // just far enough that it clears: muzzle turned down toward the off-side foot,
 // both hands dropped a little and pulled in toward the chest (arms hanging
-// relaxed), and held on this side of a railing the hand reaches through. The
+// relaxed). The hand itself is a proxy that sweeps and slides along surfaces
+// (StepHandProxy), so it stays on this side of a railing or wall until the
+// real hand goes around it. The
 // lowering is one rigid transform (turn about the controller's aim point, then
 // a shift), latched with the gun pose for each stereo pair and applied to the
 // gun, the gun-hand angles, the gloves on the gun and the ammo panel alike.
@@ -32,7 +34,11 @@ namespace
     // the off-side foot. Pistols mostly drop the hand (user 2026-12-01: the
     // turn about the hand looked like a wrist flick, not relaxed arms).
     struct LowerPose { float dropM, pullInM, keepM, turnScale; };
-    constexpr LowerPose kLongGunPose{ 0.10f, 0.15f, 0.22f, 1.f };
+    // Long guns: up to 30 cm in, to 10 cm from the chest (user 2026-12-01:
+    // 15 cm / 22 cm still clipped against a wall, logged lower=1.00).
+    constexpr LowerPose kLongGunPose{ 0.10f, 0.30f, 0.10f, 1.f };
+    constexpr float kHandHalf = 1.5f;        // hand proxy hull half size (HU)
+    constexpr float kProxyResetM = 0.5f;     // proxy this far off the controller = start over
     constexpr LowerPose kPistolPose{ 0.25f, 0.20f, 0.18f, 0.45f };
     constexpr float kMaxLiftM = 0.5f;        // resting on a table / low wall: lift at most this
     constexpr float kLiftMarginHu = 0.5f;
@@ -201,6 +207,60 @@ void VR::CheckGunLowerLock(const Vector& rawPos, const QAngle& rawAng, const Vec
     }
 }
 
+bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal)
+{
+    C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
+    C_BaseEntity* vm = m_Game->GetViewModelEntity();
+    CTraceFilterSkipTwoEntities filter(player, vm, 0);
+    const Vector mins(-kHandHalf, -kHandHalf, -kHandHalf);
+    const Vector maxs(kHandHalf, kHandHalf, kHandHalf);
+    auto sweep = [&](const Vector& from, const Vector& to, CGameTrace& tr) {
+        Ray_t ray;
+        ray.Init(from, to, mins, maxs);
+        tr = CGameTrace{};
+        tr.fraction = 1.f;
+        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+    };
+    // Start (or start over after a teleport / level change / stuck proxy):
+    // the hand as seen from the chest, in front of any surface between.
+    if (!m_HandProxyValid || (m_HandProxy - target).Length() > kProxyResetM * scale)
+    {
+        CGameTrace tr;
+        sweep(chest, target, tr);
+        m_HandProxy = (tr.startsolid || !(tr.fraction < 1.f)) ? target : tr.endpos;
+        m_HandProxyValid = true;
+    }
+    // Collide and slide: up to three planes.
+    Vector pos = m_HandProxy;
+    Vector want = target;
+    bool blocked = false;
+    for (int i = 0; i < 3; ++i)
+    {
+        if ((want - pos).LengthSqr() < 0.0001f)
+            break;
+        CGameTrace tr;
+        sweep(pos, want, tr);
+        if (tr.startsolid)
+        {
+            // Proxy inside something (a door closed on it, a mover): let go.
+            pos = target;
+            blocked = false;
+            break;
+        }
+        pos = tr.endpos;
+        if (!(tr.fraction < 1.f))
+            break;
+        blocked = true;
+        normal = tr.plane.normal;
+        pos += normal * 0.05f;
+        Vector rest = want - pos;
+        rest -= normal * rest.Dot(normal);
+        want = pos + rest;
+    }
+    m_HandProxy = pos;
+    return blocked || (pos - target).LengthSqr() > 0.25f;
+}
+
 void VR::UpdateGunWallBlock()
 {
     const DWORD now = GetTickCount();
@@ -216,6 +276,7 @@ void VR::UpdateGunWallBlock()
         m_GunLowerAmount = 0.f;
         m_GunWallTouching = false;
         m_GunWallPrevGrip = Vector{};
+        m_HandProxyValid = false;
     };
 
     if (ViewmodelIsCrowbar())
@@ -303,12 +364,16 @@ void VR::UpdateGunWallBlock()
         }
         return 0;
     };
-    // Chest to hand: a railing or wall between them = the arm went through.
     const Vector eye = GetViewOrigin(body);
     const Vector chest = eye - Vector(0.f, 0.f, kChestBelowEyeM * scale);
+    // Hand proxy: the drawn hand, held on this side of surfaces.
+    Vector armNormal{};
+    const bool through = bmvr::g_GunWallBlock && StepHandProxy(pivot, chest, scale, armNormal);
+    const Vector proxy = bmvr::g_GunWallBlock ? m_HandProxy : pivot;
+    // A pose's hand must be reachable from the proxy without passing a surface.
     auto armBlocked = [&](const Vector& hand, Vector* hitPos, Vector* normal = nullptr) -> bool {
         Ray_t ray;
-        ray.Init(chest, hand);
+        ray.Init(proxy, hand, Vector(-kHandHalf, -kHandHalf, -kHandHalf), Vector(kHandHalf, kHandHalf, kHandHalf));
         CGameTrace tr{};
         tr.fraction = 1.f;
         m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
@@ -322,23 +387,13 @@ void VR::UpdateGunWallBlock()
     };
 
     float depth = 0.f;
-    Vector hitNormal{}, armNormal{};
+    Vector hitNormal{};
     const int hit0 = barrelHit(pivot, rel, &depth, &hitNormal);
-    Vector pull{};
-    Vector armHit{};
-    const bool through = armBlocked(pivot, &armHit, &armNormal);
+    Vector pull = proxy - pivot;
     // Pushed down onto a table / low wall (surface facing up): lowering would
     // drive the gun further in. Rest on it instead (lift, below).
     const bool fromBelow = (hit0 == 1 && hitNormal.z > kUpFacing) || (through && armNormal.z > kUpFacing);
-    // Hand reached through a wall/railing side: hold the gun on the chest's
-    // side of the surface.
-    if (through && !fromBelow)
-    {
-        Vector toHand = pivot - chest;
-        VectorNormalize(toHand);
-        pull = (armHit - toHand * (kBarrelHalf + 1.f)) - pivot;
-    }
-    const Vector base = pivot + pull;
+    const Vector base = proxy;
     const LowerPose& pose = pistol ? kPistolPose : kLongGunPose;
     const bool touching = hit0 == 1 || through;
 
@@ -547,6 +602,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         m_GunLowerAmount = 0.f;
         m_GunWallTouching = false;
         m_CrowbarWallPrevValid = false;
+        m_HandProxyValid = false;
     };
     Vector body{}, startLocal{}, tipLocal{};
     DWORD drawnMs = 0;
@@ -610,22 +666,11 @@ void VR::UpdateCrowbarWallBlock(float dt)
             return 2;
         return tr.fraction < 1.f ? 1 : 0;
     };
-    // Hand through a wall (chest to hand blocked): hold it at the surface.
+    // Hand proxy: held on this side of surfaces until the hand goes around.
     const Vector chest = GetViewOrigin(body) - Vector(0.f, 0.f, kChestBelowEyeM * scale);
-    Vector pull{};
-    {
-        Ray_t ray;
-        ray.Init(chest, pivot);
-        CGameTrace tr{};
-        tr.fraction = 1.f;
-        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
-        if (!tr.startsolid && tr.fraction < 1.f)
-        {
-            Vector toHand = pivot - chest;
-            VectorNormalize(toHand);
-            pull = (tr.endpos - toHand * (kBarrelHalf + 1.f)) - pivot;
-        }
-    }
+    Vector proxyNormal{};
+    StepHandProxy(pivot, chest, scale, proxyNormal);
+    const Vector pull = m_HandProxy - pivot;
     const Vector hand = pivot + pull;
 
     // Turn the bar from where the controller puts it back toward where it was

@@ -1670,6 +1670,13 @@ public:
     // that would pass a wall between two frames. Called by UpdateGunWallBlock.
     void UpdateCrowbarWallBlock(float dt);
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
+    // Weapon hand proxy (world): follows the controller's aim point but
+    // sweeps from where it was and slides along surfaces, so the drawn hand
+    // never passes a railing or wall until the real hand goes around it.
+    // True = held off the controller (normal = last surface). Input thread.
+    bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal);
+    Vector m_HandProxy{};
+    bool m_HandProxyValid = false;
     bool m_CrowbarWallPrevValid = false;
     // Hand throw: sampled every input frame; read by the server grenade hooks.
     void SampleThrowHand();
