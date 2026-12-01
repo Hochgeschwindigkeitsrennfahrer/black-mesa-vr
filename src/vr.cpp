@@ -8104,6 +8104,13 @@ void VR::ProcessInput()
         s_pauseDownMs = GetTickCount();
         if (m_SettingsOpen)
             CloseSettingsPanel("triangle");
+        else if (!s_pauseDeferred && IsMenuUp() && m_MenuPanelUpForCursor.load(std::memory_order_relaxed))
+        {
+            // Pause menu up in game: Triangle is Back, as in the main menu
+            // (ApplyMenuNavigation: one page back, the pause menu's own
+            // "Back to game" at the top level). User 2026-12-01.
+            Game::logMsg("Pause action edge in the pause menu: Back (menu navigation)");
+        }
         else if (!s_pauseDeferred)
         {
             Game::logMsg("Pause action edge paused=%d gameUi=%d handle=%llu",
@@ -11407,8 +11414,18 @@ void VR::ApplyMenuNavigation()
     s_ok = select;
 
     TickSyntheticMenuClick();
-    const bool back = MenuBackHeld()
-        || (!m_GameplayEligible && PressedDigitalAction(m_ActionPause));
+    // Triangle (Pause) is Back too, in the main menu and in game (user
+    // 2026-12-01). Armed only after it was seen released with the menu up, so
+    // the press that opened the menu does not close it again.
+    static bool s_pauseArmed;
+    static DWORD s_navLastMs;
+    if (nowMs - s_navLastMs > 250)
+        s_pauseArmed = false;   // menu was gone: a new menu, a new arming
+    s_navLastMs = nowMs;
+    const bool pauseHeld = PressedDigitalAction(m_ActionPause);
+    if (!pauseHeld)
+        s_pauseArmed = true;
+    const bool back = MenuBackHeld() || (s_pauseArmed && pauseHeld);
     if (back && !s_back)
     {
         // New game UI (Qt): in game (pause menu and its pages) Backspace
@@ -11428,7 +11445,7 @@ void VR::ApplyMenuNavigation()
         }
         else
             QueueKeyToHwnd(hwnd, newUi ? VK_BACK : VK_ESCAPE);
-        Game::logMsg("Menu back %s (%s)", m_GameplayEligible ? "B/MenuBack" : "B/Pause",
+        Game::logMsg("Menu back %s (%s)", MenuBackHeld() ? "B/MenuBack" : "Triangle/Pause",
             !newUi ? "Escape" : inGame ? "new UI: corner Back button" : "new UI: Backspace");
     }
     s_back = back;
@@ -13400,7 +13417,11 @@ void VR::ApplyMenuCursor()
     {
         static DWORD s_lastMoveMs;
         const DWORD nowTick = GetTickCount();
-        if (s_lastMoveMs == 0 || nowTick - s_lastMoveMs >= 8)
+        // No laser moves while a synthetic click (Back = the new UI's corner
+        // button) hovers and presses elsewhere: a hand-held laser moved Qt's
+        // hover back onto the menu in between, and the press then did
+        // nothing (headset 2026-12-01; harness repro with a wobbling laser).
+        if (m_SynthClickX < 0 && (s_lastMoveMs == 0 || nowTick - s_lastMoveMs >= 8))
         {
             POINT pt{ wx, wy };
             ClientToScreen(hwnd, &pt);
