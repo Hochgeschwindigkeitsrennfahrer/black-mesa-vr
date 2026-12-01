@@ -2,6 +2,7 @@
 #include "vr_ladder_rungs.h"
 #include "vr_sound_cuts.h"
 #include "vr_mag_reload.h"
+#include "vr_clip_hand_poses_bshift.h"
 #include "bmvr_prof.h"
 #include "bmvr_sampler.h"
 #include "game.h"
@@ -24587,40 +24588,107 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
 {
     // Sounds: Black Mesa has one wav per whole reload, so the handling sounds
     // come from the Half-Life 2 sounds the game mounts itself (hl2/).
+    // Trailing fields: objLength, magBelowCentre, entryCm, scrubSeq,
+    // roundBone, roundTip, boltRider, seatAxis, singleShot, seatBody, seatRel.
     static const WeaponDef kDefs[kWeaponCount] = {
         { "none", nullptr, nullptr, 0, 0.f, false, nullptr, nullptr, { 0, 0, 0 }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, nullptr },
         // Centres measured from v_mp5 / v_glock / v_shotgun (bind pose, 2026-11-17).
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
-          { 0.00f, -8.93f, -8.32f }, { 1.04f, -14.23f, 1.49f }, false, nullptr, { 0, 0, 0 }, nullptr },
+          { 0.00f, -8.93f, -8.32f }, { 1.04f, -14.23f, 1.49f }, false, nullptr, { 0, 0, 0 }, nullptr,
+          0.f, 5.26f },
         // Slide locks back when fired dry (user 2026-11-24: realistic, and
         // shows the gun is empty); a short rack with the new magazine seated
         // lets it forward.
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
-          { 3.90f, -0.12f, 0.04f }, { 2.56f, -0.09f, 0.04f }, false, nullptr, { 0, 0, 0 }, nullptr },
+          { 3.90f, -0.12f, 0.04f }, { 2.56f, -0.09f, 0.04f }, false, nullptr, { 0, 0, 0 }, nullptr,
+          0.f, 3.93f, 6.f },
         { "shotgun", "bone_shell", "bone_pump", 8, 4.5f, false,
           "weapons/shotgun/empty.wav", "weapons/shotgun/pump.wav",
-          { 2.53f, -0.02f, 0.06f }, { 8.60f, 0.30f, -0.21f }, true, "bone_gun", { 7.20f, -1.22f, 0.68f }, nullptr },
+          { 2.53f, -0.02f, 0.06f }, { 8.60f, 0.30f, -0.21f }, true, "bone_gun", { 7.20f, -1.22f, 0.68f }, nullptr,
+          4.27f },
         // Crossbow: box magazine only. Black Mesa cocks it by sliding the
         // whole rear stock back with the gun hand, which has no natural VR
         // motion, so the stock cocking clip after each shot stays.
         { "crossbow", "clip_export_bone", nullptr, 5, 0.f, false,
           "weapons/crossbow/empty.wav", nullptr,
-          { 0.01f, -0.33f, 0.20f }, { 1.88f, -0.77f, 0.06f }, false, nullptr, { 0, 0, 0 }, "body_export_bone" },
+          { 0.01f, -0.33f, 0.20f }, { 1.88f, -0.77f, 0.06f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
+          0.f, 6.21f },
         // .357: speed loader into the swung-out cylinder (Chamber); the
         // cylinder scrubs the stock gun_reload1 clip.
         { "357", "speed_loader", nullptr, 6, 0.f, false,
           "weapons/pistol/pistol_empty.wav", nullptr,
-          { 0.00f, -0.01f, -0.15f }, { 0, 0, 0 }, false, "Chamber", { 0.03f, 0.01f, -0.51f }, "357" },
+          { 0.00f, -0.01f, -0.15f }, { 0, 0, 0 }, false, "Chamber", { 0.03f, 0.01f, -0.51f }, "357",
+          0.f, 0.f, 0.f, "gun_reload1", "Bullet%d" },
         // RPG: the rocket (bodygroup "rocket", rigid on RPG_Projectile; long
         // axis = bone x, -15.6..12.7, radius 2.1, measured from v_rpg) goes
         // into the tube from the front. "Clip" 1 = one rocket in the tube.
         { "rpg", "RPG_Projectile", nullptr, 1, 0.f, false,
           "weapons/ar2/ar2_empty.wav", nullptr,
-          { -1.46f, 0.f, 0.f }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, nullptr },
+          { -1.46f, 0.f, 0.f }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, nullptr,
+          28.3f },
     };
-    return kDefs[(weapon >= 0 && weapon < kWeaponCount) ? weapon : 0];
+    // Black Mesa: Blue Shift (its own v_*.mdl, measured with tools/mdl_anim.py
+    // 2026-12-01: centres = vertex mean in the bone's frame, as above; the
+    // rocket is the same mesh). Bolt / slide / pump travel in its clips is
+    // within 5 % of Black Mesa's (MP5 3.49 vs 3.41, glock 2.24 vs 2.26, pump
+    // 5.73 vs 5.93 units), so the tuned strokes stay.
+    static const WeaponDef kBlueShift[kWeaponCount] = {
+        { "none", nullptr, nullptr, 0, 0.f, false, nullptr, nullptr, { 0, 0, 0 }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, nullptr },
+        // Seated magazine = Clip_New (bodygroup mag_empty, carries Shell_New);
+        // the fresh one of its tactical reload (Clip_New001) is the same mesh
+        // in the same frame. Bolt_New's child bolt_port stays put in the clips.
+        { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
+          "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
+          { 0.00f, -0.33f, 0.85f }, { 0.57f, -0.11f, -0.01f }, false, nullptr, { 0, 0, 0 }, nullptr,
+          0.f, 5.31f },
+        // Magazine (bodygroup mag, carries its top round) only drawn while
+        // the hands need it (BlueShiftMagBody in hooks.cpp).
+        { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
+          "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
+          { 2.79f, -0.08f, 0.04f }, { 2.31f, -0.05f, 0.05f }, false, nullptr, { 0, 0, 0 }, nullptr,
+          0.f, 2.86f, 6.f },
+        // Port: Black Mesa's tuned point moved with the receiver, which sits
+        // ~0.35 lower and ~0.5 further right on bone_gun (tube axis and
+        // ejection port in both models); shell 3.96 long; the action bar
+        // ("slide") rides the pump.
+        { "shotgun", "bone_shell", "bone_pump", 8, 4.5f, false,
+          "weapons/shotgun/empty.wav", "weapons/shotgun/pump.wav",
+          { 1.90f, -0.03f, 0.05f }, { 8.17f, 0.43f, -0.18f }, true, "bone_gun", { 7.20f, -1.57f, 1.18f }, nullptr,
+          3.96f, 0.f, 0.f, nullptr, nullptr, nullptr, "slide" },
+        // Single-shot crossbow (clip_size 1, no magazine; its reload lays one
+        // bolt on the rail): the bolt (Bolt01_bone, bodygroup dart_live, long
+        // axis = bone y) is the "magazine": taken from the hip, laid on the
+        // rail, only its long axis has to line up. On the rail it sits at the
+        // same spot of body_export_bone in every loaded clip (idle, fidget,
+        // lowered, draw); idle_unloaded parks it far off the rail.
+        { "crossbow", "Bolt01_bone", nullptr, 1, 0.f, false,
+          "weapons/crossbow/empty.wav", nullptr,
+          { 0.01f, -1.52f, 0.01f }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
+          0.f, 0.f, 0.f, nullptr, nullptr, nullptr, nullptr, 1, true,
+          "body_export_bone", { 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 1.073f, 0.f, 1.f, 0.f, -12.679f } },
+        // gun_reload_empty1 is Black Mesa's gun_reload1 with Blue Shift's arms:
+        // cylinder out, empties out, loader in, cylinder shut at the same
+        // cycles, so the timed scrub carries over. A round is a casing
+        // (Shell%d) with its bullet (Bullet%d) as a child.
+        { "357", "speed_loader", nullptr, 6, 0.f, false,
+          "weapons/pistol/pistol_empty.wav", nullptr,
+          { 0.01f, -0.01f, -0.07f }, { 0, 0, 0 }, false, "Chamber", { 0.00f, 0.02f, -0.52f }, "357",
+          0.f, 0.f, 0.f, "gun_reload_empty1", "Shell%d", "Bullet%d" },
+        { "rpg", "RPG_Projectile", nullptr, 1, 0.f, false,
+          "weapons/ar2/ar2_empty.wav", nullptr,
+          { -1.46f, 0.f, 0.f }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, nullptr,
+          28.3f },
+    };
+    const int i = (weapon >= 0 && weapon < kWeaponCount) ? weapon : 0;
+    return bmvr::IsBlueShift() ? kBlueShift[i] : kDefs[i];
+}
+
+const ClipHandPose::Pose& ClipHandPose::Get(int id)
+{
+    const int i = (id >= 0 && id < kCount) ? id : 0;
+    return bmvr::IsBlueShift() ? kPosesBlueShift[i] : kPoses[i];
 }
 
 bool MagReload::RocketInFist()
@@ -24904,7 +24972,16 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // (checked headless 2026-11-17). The magazine stays in, the chamber is
     // empty and the trigger blocked until a swap; the game's refill is only
     // bookkeeping.
-    if (weapon != kWeaponRpg && w.mag == kLoaded && clip == 0 && w.lastClip > 0)
+    if (def.singleShot && w.mag == kLoaded && clip == 0 && w.lastClip > 0)
+    {
+        // One round, no magazine (Blue Shift crossbow): the shot took it.
+        // The game's own refill after it is bookkeeping, as for a dry
+        // magazine; the next round comes from the hip.
+        w.mag = kEmpty;
+        w.dryRefill = true;
+        Game::logMsg("Mag reload: %s fired, empty: next round from the hip", def.name);
+    }
+    else if (weapon != kWeaponRpg && w.mag == kLoaded && clip == 0 && w.lastClip > 0)
     {
         w.mag = kDry;
         w.chambered = def.boltBone == nullptr; // no bolt/slide to work: nothing to rack
@@ -25265,9 +25342,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // The clip's whole-reload sound sits at cycle 0, so it starts after.
         static int s_phase = 0; // 0 none, 1 opening, 2 open, 3 inserting, 4 waiting for the flick, 5 closing
         static DWORD s_phaseMs = 0;
+        // Blue Shift: gun_reload_empty1, the same clip timing (Def).
         auto scrub = [&](float a, float b, float secs) {
             const float t = std::clamp((now - s_phaseMs) * 0.001f / secs, 0.f, 1.f);
-            g_ScrubSeq.store("gun_reload1");
+            g_ScrubSeq.store(def.scrubSeq ? def.scrubSeq : "gun_reload1");
             g_ScrubCycle.store(a + (b - a) * t);
             return t >= 1.f;
         };
@@ -25501,7 +25579,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         return;
     }
 
-    if ((w.mag == kLoaded || w.mag == kDry) && reload && !s_reloadWas)
+    // Single round: nothing to eject (a loaded bolt stays on the rail).
+    if (!def.singleShot && (w.mag == kLoaded || w.mag == kDry) && reload && !s_reloadWas)
     {
         g_EjectedEmpty.store(w.mag == kDry || clip <= 0);
         // Rounds left in the magazine go with it (VrMagDiscard); a round in

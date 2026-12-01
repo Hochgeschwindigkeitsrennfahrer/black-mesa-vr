@@ -3391,6 +3391,59 @@ namespace
             Game::logMsg("RPG rocket: loaded but not shown (seq '%s'), body %d -> %d", label ? label : "?", body, fixed);
     }
 
+    // Black Mesa: Blue Shift switches its magazines on and off with client
+    // animation events: the glock's idle hides its magazine ("mag"), the
+    // MP5's reload clips show a second and a third magazine ("mag_tactical",
+    // "megasuperultradumbmagshow"), the crossbow's bolt ("dart_live") goes
+    // with its clips. With manual magazines the hands move the gun's own
+    // magazine bone (zeroed when it is not to be seen), so the draw shows
+    // exactly that one: on, the stock clips' extra ones off. Only the drawn
+    // copy's body changes (ModelRenderInfo_t::body); nothing for Black Mesa.
+    int BlueShiftMagBody(unsigned char* hdr, const char* modelName, int body)
+    {
+        if (!bmvr::IsBlueShift() || !hdr || !modelName)
+            return body;
+        struct Part { const char* name; int value; };
+        static const Part kMp5[] = { { "mag_empty", 1 }, { "mag_tactical", 0 }, { "megasuperultradumbmagshow", 0 } };
+        static const Part kGlock[] = { { "mag", 1 }, { "tacticalmag", 0 } };
+        static const Part kXbow[] = { { "dart_live", 1 }, { "ammo", 0 } };
+        const int weapon = MagReload::g_Weapon.load(std::memory_order_relaxed);
+        const Part* parts = nullptr;
+        int count = 0;
+        const char* model = nullptr;
+        if (weapon == MagReload::kWeaponMp5)
+            parts = kMp5, count = 3, model = "v_mp5";
+        else if (weapon == MagReload::kWeaponGlock)
+            parts = kGlock, count = 2, model = "v_glock";
+        else if (weapon == MagReload::kWeaponCrossbow)
+            parts = kXbow, count = 2, model = "v_crossbow";
+        // Around a switch the mod's weapon can still be the last one.
+        if (!parts || !std::strstr(modelName, model))
+            return body;
+        // Body part bases per header (a few draws per frame).
+        static thread_local unsigned char* s_hdr = nullptr;
+        static thread_local int s_weapon = -1;
+        static thread_local int s_base[3]{}, s_models[3]{};
+        if (s_hdr != hdr || s_weapon != weapon)
+        {
+            s_hdr = hdr;
+            s_weapon = weapon;
+            for (int i = 0; i < count; ++i)
+                if (!FindBodypartBase(hdr, parts[i].name, s_base[i], s_models[i]))
+                    s_base[i] = s_models[i] = 0;
+            Game::logMsg("Blue Shift magazine bodygroups (%s): %s base %d, %s base %d%s%s", model, parts[0].name,
+                s_base[0], parts[1].name, s_base[1], count > 2 ? ", third part " : "", count > 2 ? parts[2].name : "");
+        }
+        for (int i = 0; i < count; ++i)
+        {
+            if (s_base[i] <= 0 || s_models[i] <= parts[i].value)
+                continue;
+            const int current = (body / s_base[i]) % s_models[i];
+            body += (parts[i].value - current) * s_base[i];
+        }
+        return body;
+    }
+
     void ForceViewmodelIdlePose(void* viewmodel, unsigned char* hdr)
     {
         if (!viewmodel)
@@ -5259,9 +5312,11 @@ namespace
                 name, r[0][0], r[0][1], r[0][2], r[0][3], r[1][0], r[1][1], r[1][2], r[1][3],
                 r[2][0], r[2][1], r[2][2], r[2][3]);
         };
-        static const char* kObjects[] = { "Clip_New", "Bolt_New", "bone_clip", "Bone01", "bone_shell", "bone_pump",
-            "clip_export_bone", "speed_loader", "Chamber", "RPG_Projectile", "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1",
-            "R_Wrist" };
+        // Blue Shift adds the fresh magazines of its tactical reloads
+        // (Clip_New001, mag2_clip) and the crossbow bolt (Bolt01_bone).
+        static const char* kObjects[] = { "Clip_New", "Clip_New001", "Bolt_New", "bone_clip", "mag2_clip", "Bone01",
+            "bone_shell", "bone_pump", "clip_export_bone", "Bolt01_bone", "speed_loader", "Chamber", "RPG_Projectile",
+            "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1", "R_Wrist" };
         for (const char* n : kObjects)
             logRel(n);
         static const char* kFinger[5] = { "Thumb", "Index", "Middle", "Ring", "Pinky" };
@@ -5571,10 +5626,64 @@ namespace
     //   stock left hand was), and are gone until the loader brings new ones;
     // - in the hand / falling, the loader carries bullets (their place in the
     //   loader is sampled from the stock clip the first time it goes in).
+    void Apply357ExtrasRounds(unsigned char* hdr, float* bones, int nBones, const QAngle& gunAng, float vmScale);
+
+    // A round drawn as two bones (Blue Shift: casing Shell%d, its bullet
+    // Bullet%d a child) moves as one: the tip follows what the round bone
+    // did (placed, dropped, hidden).
     void Apply357Extras(unsigned char* hdr, float* bones, int nBones, const QAngle& gunAng, float vmScale)
     {
         if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeapon357 || !hdr || !bones)
             return;
+        const MagReload::WeaponDef& def = MagReload::Def(MagReload::kWeapon357);
+        static thread_local unsigned char* s_hdr = nullptr;
+        static thread_local int s_round[6]{}, s_tip[6]{};
+        static thread_local bool s_tips = false;
+        if (s_hdr != hdr)
+        {
+            s_hdr = hdr;
+            s_tips = def.roundBone && def.roundTip;
+            for (int i = 0; i < 6 && s_tips; ++i)
+            {
+                char n[16];
+                std::snprintf(n, sizeof(n), def.roundBone, i + 1);
+                s_round[i] = FindStudioBoneIndex(hdr, n);
+                std::snprintf(n, sizeof(n), def.roundTip, i + 1);
+                s_tip[i] = FindStudioBoneIndex(hdr, n);
+                s_tips = s_round[i] >= 0 && s_round[i] < nBones && s_tip[i] >= 0 && s_tip[i] < nBones;
+            }
+            if (def.roundTip)
+                Game::logMsg("Mag reload: 357 round tips follow their rounds: %s", s_tips ? "yes" : "BONES MISSING");
+        }
+        float (*all)[3][4] = reinterpret_cast<float (*)[3][4]>(bones);
+        float before[6][3][4];
+        if (s_tips)
+            for (int i = 0; i < 6; ++i)
+                std::memcpy(before[i], all[s_round[i]], sizeof(before[i]));
+        Apply357ExtrasRounds(hdr, bones, nBones, gunAng, vmScale);
+        if (!s_tips)
+            return;
+        for (int i = 0; i < 6; ++i)
+        {
+            float* r = &all[s_round[i]][0][0];
+            if (std::memcmp(before[i], r, sizeof(before[i])) == 0)
+                continue;
+            float* t = &all[s_tip[i]][0][0];
+            float inv[3][4], delta[3][4], out[3][4];
+            if ((r[0] == 0.f && r[1] == 0.f && r[2] == 0.f) || !InvertMatrix3x4General(before[i], inv))
+            {
+                for (int k = 0; k < 3; ++k)
+                    t[k * 4 + 0] = t[k * 4 + 1] = t[k * 4 + 2] = 0.f;
+                continue;
+            }
+            MulMatrix3x4(all[s_round[i]], inv, delta);
+            MulMatrix3x4(delta, all[s_tip[i]], out);
+            std::memcpy(all[s_tip[i]], out, sizeof(out));
+        }
+    }
+
+    void Apply357ExtrasRounds(unsigned char* hdr, float* bones, int nBones, const QAngle& gunAng, float vmScale)
+    {
         static thread_local unsigned char* s_hdr = nullptr;
         static thread_local int s_loader = -1, s_chamber = -1, s_bullet[6]{};
         static thread_local bool s_ok = false;
@@ -5588,10 +5697,12 @@ namespace
             s_loader = FindStudioBoneIndex(hdr, "speed_loader");
             s_chamber = FindStudioBoneIndex(hdr, "Chamber");
             s_ok = s_loader >= 0 && s_loader < nBones && s_chamber >= 0 && s_chamber < nBones;
+            // Round bones: Black Mesa Bullet1..6, Blue Shift its casings Shell1..6.
+            const char* roundFmt = MagReload::Def(MagReload::kWeapon357).roundBone;
             for (int i = 0; i < 6; ++i)
             {
                 char n[16];
-                std::snprintf(n, sizeof(n), "Bullet%d", i + 1);
+                std::snprintf(n, sizeof(n), roundFmt ? roundFmt : "Bullet%d", i + 1);
                 s_bullet[i] = FindStudioBoneIndex(hdr, n);
                 s_ok = s_ok && s_bullet[i] >= 0 && s_bullet[i] < nBones;
             }
@@ -5773,6 +5884,10 @@ namespace
     {
         if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponCrossbow || !hdr || !bones)
             return;
+        // Blue Shift's single-shot crossbow: its one bolt is the "magazine"
+        // the hands move (ApplyMagReloadBonesInner).
+        if (MagReload::Def(MagReload::kWeaponCrossbow).singleShot)
+            return;
         static thread_local unsigned char* s_hdr = nullptr;
         static thread_local int s_clip = -1, s_dart = -1, s_bolt[4]{};
         static thread_local bool s_ok = false;
@@ -5847,7 +5962,7 @@ namespace
     {
         if (pose < 0 || pose >= ClipHandPose::kCount || !hdr || !bones)
             return;
-        const ClipHandPose::Pose& P = ClipHandPose::kPoses[pose];
+        const ClipHandPose::Pose& P = ClipHandPose::Get(pose);
         static thread_local unsigned char* s_hdr = nullptr;
         static thread_local int s_pose = -1;
         static thread_local int s_obj = -1, s_wrist = -1, s_fing[15]{};
@@ -6000,7 +6115,7 @@ namespace
         }
         const MagReload::WeaponDef& def = MagReload::Def(weapon);
         static thread_local unsigned char* s_hdr = nullptr;
-        static thread_local int s_mag = -1, s_bolt = -1, s_wellBone = -1;
+        static thread_local int s_mag = -1, s_bolt = -1, s_wellBone = -1, s_rider = -1, s_seatBody = -1;
         static thread_local int s_weapon = -1;
         if (s_hdr != hdr || s_weapon != weapon)
         {
@@ -6009,7 +6124,10 @@ namespace
             s_mag = FindStudioBoneIndex(hdr, def.magBone);
             s_bolt = FindStudioBoneIndex(hdr, def.boltBone);
             s_wellBone = def.wellBone ? FindStudioBoneIndex(hdr, def.wellBone) : -1;
-            Game::logMsg("Mag reload: %s magazine bone %d, bolt bone %d, port bone %d", def.name, s_mag, s_bolt, s_wellBone);
+            s_rider = def.boltRider ? FindStudioBoneIndex(hdr, def.boltRider) : -1;
+            s_seatBody = def.seatBody ? FindStudioBoneIndex(hdr, def.seatBody) : -1;
+            Game::logMsg("Mag reload: %s magazine bone %d, bolt bone %d, port bone %d, rider bone %d", def.name, s_mag,
+                s_bolt, s_wellBone, s_rider);
         }
         Vector f, r, u;
         QAngle::AngleVectors(gunAng, &f, &r, &u);
@@ -6036,11 +6154,11 @@ namespace
         // Bottom of the magazine at the bottom of the fist, so the top sticks
         // out and is easy to seat (user, 2026-11-18). Magazine centre to its
         // bottom along the gun's up axis, measured from v_mp5 / v_glock /
-        // v_crossbow (model units at scale 1); the fist is ~8 cm tall (index
-        // to pinky) around its centre. Shell and speed loader: small, as is.
-        static const float kMagBelowCentre[MagReload::kWeaponCount] = { 0.f, 5.26f, 3.93f, 0.f, 6.21f, 0.f, 0.f };
+        // v_crossbow (model units at scale 1, WeaponDef::magBelowCentre); the
+        // fist is ~8 cm tall (index to pinky) around its centre. Shell and
+        // speed loader: small, as is.
         const float fistHalf = 0.04f * (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f);
-        const float lift = (std::max)(0.f, kMagBelowCentre[weapon] * vmScale - fistHalf);
+        const float lift = (std::max)(0.f, def.magBelowCentre * vmScale - fistHalf);
         const Vector fistCentre = magAnchor;
         magAnchor = magAnchor + hf * bmvr::g_VrMagHandForward + hu * (bmvr::g_VrMagHandUp + lift);
         auto local = [](const float* mm, const float* p) {
@@ -6115,6 +6233,15 @@ namespace
             b[3] -= f.x * back;
             b[7] -= f.y * back;
             b[11] -= f.z * back;
+            // A part the clips move with it (Blue Shift shotgun: the action
+            // bar in the ejection port) rides it.
+            if (s_rider >= 0 && s_rider < nBones && back > 0.f)
+            {
+                float* rb = bones + s_rider * 12;
+                rb[3] -= f.x * back;
+                rb[7] -= f.y * back;
+                rb[11] -= f.z * back;
+            }
             // The gun's own left hand on the pump rides it.
             if (def.tube && t_KeepLeftHand && back > 0.f)
             {
@@ -6142,9 +6269,28 @@ namespace
         if (s_mag < 0 || s_mag >= nBones)
             return;
         float* m = bones + s_mag * 12;
+        // Seated pose from the gun body where the shown clip parks the
+        // magazine elsewhere (WeaponDef::seatBody; Blue Shift's unloaded
+        // crossbow idle: the bolt off the rail). Bones carry the draw scale,
+        // so body * seatRel does too.
+        float seatFixed[12];
+        bool haveSeatFixed = false;
+        if (s_seatBody >= 0 && s_seatBody < nBones)
+        {
+            const float* bb = bones + s_seatBody * 12;
+            const float* sr = def.seatRel;
+            for (int i = 0; i < 3; ++i)
+            {
+                for (int j = 0; j < 4; ++j)
+                    seatFixed[i * 4 + j] = bb[i * 4 + 0] * sr[0 * 4 + j] + bb[i * 4 + 1] * sr[1 * 4 + j]
+                        + bb[i * 4 + 2] * sr[2 * 4 + j];
+                seatFixed[i * 4 + 3] += bb[i * 4 + 3];
+            }
+            haveSeatFixed = true;
+        }
         // Magazine guns: where the magazine sits in the gun. Shotgun: the
         // loading port on the gun body.
-        Vector well = local(m, def.magCenter);
+        Vector well = local(haveSeatFixed ? seatFixed : m, def.magCenter);
         if (def.wellBone)
         {
             if (s_wellBone < 0 || s_wellBone >= nBones)
@@ -6253,6 +6399,10 @@ namespace
         {
             MagReload::g_NearWell.store(false);
             s_handMagValid = false;
+            // Seated from the body (Blue Shift bolt on the rail), also on the
+            // frame the unloaded idle is still shown after the seat.
+            if (haveSeatFixed)
+                std::memcpy(m, seatFixed, sizeof(seatFixed));
             // Shotgun pump back stroke: the gun's own shell flies out of the
             // ejection port (ShellEject bone) up and to the right, tumbling,
             // and falls; gone after ~1 s. Stands in for the stock pump clip's
@@ -6359,7 +6509,10 @@ namespace
         if (!handOk)
             return;
         float seat[12];
-        std::memcpy(seat, m, sizeof(seat)); // the rocket's seated pose (RPG)
+        std::memcpy(seat, haveSeatFixed ? seatFixed : m, sizeof(seat)); // the rocket's seated pose (RPG)
+        // From the seated pose, as a magazine shown in the gun would be.
+        if (haveSeatFixed)
+            std::memcpy(m, seatFixed, sizeof(seatFixed));
         auto basis = [](const QAngle& a, float out[3][3]) {
             Vector fa, ra, ua;
             QAngle::AngleVectors(a, &fa, &ra, &ua);
@@ -6432,9 +6585,11 @@ namespace
                         for (int j = 0; j < 3; ++j)
                             m[i * 4 + j] = rot[i][j];
                 }
-                magAnchor = base + out * (bmvr::g_VrShellOut * 4.27f * vmScale);
+                // Shell length: def.objLength (Black Mesa 4.27, Blue Shift 3.96).
+                const float shellLen = def.objLength > 0.f ? def.objLength : 4.27f;
+                magAnchor = base + out * (bmvr::g_VrShellOut * shellLen * vmScale);
                 // Leading end (away from the fingers): what goes into the port.
-                shellTip = magAnchor + out * (0.5f * 4.27f * vmScale);
+                shellTip = magAnchor + out * (0.5f * shellLen * vmScale);
                 haveShellTip = true;
             }
         }
@@ -6458,7 +6613,7 @@ namespace
                 for (int c = 0; c < 3; ++c)
                     ax[c] = hf * W[0 * 4 + c] + hr * W[1 * 4 + c] + hu * W[2 * 4 + c];
                 const Vector wo = hand + hf * W[3] + hr * W[7] + hu * W[11];
-                const float* O = ClipHandPose::kPoses[want].object;
+                const float* O = ClipHandPose::Get(want).object;
                 for (int j = 0; j < 3; ++j)
                 {
                     const float len = std::sqrt(m[0 * 4 + j] * m[0 * 4 + j] + m[1 * 4 + j] * m[1 * 4 + j]
@@ -6469,7 +6624,7 @@ namespace
                     m[2 * 4 + j] = col.z;
                 }
                 float centre[3], grasp[3];
-                const float (*fing)[12] = ClipHandPose::kPoses[want].fingers;
+                const float (*fing)[12] = ClipHandPose::Get(want).fingers;
                 for (int i = 0; i < 3; ++i)
                 {
                     centre[i] = O[i * 4 + 3] + O[i * 4 + 0] * def.magCenter[0] + O[i * 4 + 1] * def.magCenter[1]
@@ -6486,7 +6641,9 @@ namespace
                 // shows little of its left hand, so the baked pose is tuned by
                 // hand: turned about the left controller's right / forward / up
                 // axes round the grip (palm), then moved forward / up / side (cm).
-                if (weapon == MagReload::kWeaponGlock)
+                // Blue Shift's empty reload holds the magazine still in the
+                // palm (baked from it), so its pose goes in as baked.
+                if (weapon == MagReload::kWeaponGlock && !bmvr::IsBlueShift())
                 {
                     const Vector grip = wo + ax[0] * (grasp[0] * unit) + ax[1] * (grasp[1] * unit) + ax[2] * (grasp[2] * unit);
                     auto rotateMag = [&](const Vector& axis, float deg) {
@@ -6579,7 +6736,7 @@ namespace
                 for (int i = 0; i < 3; ++i)
                     for (int j = 0; j < 3; ++j)
                         m[i * 4 + j] = rot[i][j];
-                const float len = 28.3f * vmScale;
+                const float len = (def.objLength > 0.f ? def.objLength : 28.3f) * vmScale;
                 magAnchor = tunnel + tail * (0.25f * len);
                 // The rocket is thicker than a closed fist (user screenshot
                 // 2026-11-19: fingers inside it): the hand opens partway
@@ -6666,7 +6823,7 @@ namespace
                 const float align = hx.Dot(ax);
                 // Rocket length 28.3 units; seated, ~5 stick out of the
                 // muzzle, so its tail reaches the muzzle at along ~0.8 L.
-                const float len = 28.3f * vmScale;
+                const float len = (def.objLength > 0.f ? def.objLength : 28.3f) * vmScale;
                 // Was lenient (5 units off the axis, ~45 deg, kept on the axis up
                 // to 10 units away): it snapped onto the muzzle too easily and
                 // then sat there without the hand (user 2026-11-19). Now 2.5
@@ -6742,17 +6899,16 @@ namespace
         // Glock: the seated magazine's centre is up inside the grip, inside
         // the right fist, so the left hand stopped 7-9 cm short below it
         // (log 2026-11-19, angle 12-22 deg). Below the well along the gun's
-        // up axis, the first kEntryCm count as at the well; sideways stays
-        // strict.
-        static const float kEntryCm[MagReload::kWeaponCount] = { 0.f, 0.f, 6.f, 0.f, 0.f, 0.f, 0.f };
-        if (kEntryCm[weapon] > 0.f)
+        // up axis, the first entryCm (WeaponDef) count as at the well;
+        // sideways stays strict.
+        if (def.entryCm > 0.f)
         {
             const Vector d = magAnchor - well;
             const float up = d.Dot(u);
             if (up < 0.f)
             {
                 const float lateral = (d - u * up).Length();
-                const float below = (std::max)(0.f, -up - kEntryCm[weapon] * 0.01f * unitsPerM);
+                const float below = (std::max)(0.f, -up - def.entryCm * 0.01f * unitsPerM);
                 dist = std::sqrt(lateral * lateral + below * below);
             }
         }
@@ -6766,6 +6922,16 @@ namespace
             Vector sx(m[0], m[4], m[8]);
             if (VectorNormalize(sx) > 1e-4f)
                 angleDeg = std::acos(std::clamp(std::fabs(sx.Dot(f)), 0.f, 1.f)) * (180.f / 3.14159265f);
+        }
+        else if (def.seatAxis >= 0 && def.seatAxis < 3)
+        {
+            // A round bolt (Blue Shift crossbow): only its long axis, tip
+            // first, against the seated one; it can roll about it.
+            const int k = def.seatAxis;
+            Vector a(m[k], m[4 + k], m[8 + k]);
+            Vector b(seat[k], seat[4 + k], seat[8 + k]);
+            if (VectorNormalize(a) > 1e-4f && VectorNormalize(b) > 1e-4f)
+                angleDeg = std::acos(std::clamp(a.Dot(b), -1.f, 1.f)) * (180.f / 3.14159265f);
         }
         else
         {
@@ -6940,7 +7106,7 @@ namespace
                 float W[12];
                 for (int k = 0; k < 12; ++k)
                     W[k] = MagReload::g_LeftClipWrist[k].load(std::memory_order_relaxed);
-                const float* O = ClipHandPose::kPoses[pinPose].object;
+                const float* O = ClipHandPose::Get(pinPose).object;
                 float p[3];
                 for (int i = 0; i < 3; ++i)
                     p[i] = (O[i * 4 + 0] * rc[0] + O[i * 4 + 1] * rc[1] + O[i * 4 + 2] * rc[2] + O[i * 4 + 3]) * unit;
@@ -7369,11 +7535,18 @@ namespace
         }
         if (numSeq <= 0 || numSeq > 256 || seqIndex <= 0)
             return;
+        // Every reload clip: Black Mesa's one (gun_reload1) and Blue Shift's
+        // four (the scrubbed gun_reload_empty1 and the variants the game's own
+        // hidden reload may pick), whose casings and speed loader are
+        // AE_CLIENT_EJECT_CUSTOM gibs. Black Mesa's clip has none of those.
         int changed = 0;
         for (int s = 0; s < numSeq; ++s)
         {
             const char* label = StudioSequenceLabel(hdr, s);
-            if (!label || _stricmp(label, "gun_reload1") != 0)
+            char lb[64]{};
+            for (int i = 0; label && i < 63 && label[i]; ++i)
+                lb[i] = static_cast<char>(tolower(static_cast<unsigned char>(label[i])));
+            if (!label || !std::strstr(lb, "reload"))
                 continue;
             unsigned char* desc = hdr + seqIndex + s * kStudioSeqDescSize;
             int numEv = 0, evIndex = 0;
@@ -7401,6 +7574,7 @@ namespace
                     const char* evName = reinterpret_cast<const char*>(ev + nameOff);
                     brass = (type & kStudioEventNewStyle) && nameOff > 0
                         && (std::strncmp(evName, "AE_CLIENT_EJECT_BRASS", 22) == 0
+                            || std::strncmp(evName, "AE_CLIENT_EJECT_CUSTOM", 23) == 0
                             || std::strncmp(evName, "AE_CL_PLAYSOUND", 16) == 0);
                 }
                 __except (EXCEPTION_EXECUTE_HANDLER)
@@ -7431,7 +7605,7 @@ namespace
                 }
             }
         }
-        Game::logMsg("Mag reload: 357 gun_reload1 brass + reload sound events %s (%d)", mute ? "off (bullets drawn from the cylinder)" : "restored", changed);
+        Game::logMsg("Mag reload: 357 reload clip brass + reload sound events %s (%d)", mute ? "off (bullets drawn from the cylinder)" : "restored", changed);
     }
 
     // Manual magazines: the game's own reload clips (hidden; they still run
@@ -7459,17 +7633,19 @@ namespace
             slot = &g_ReloadHdrs[g_ReloadHdrNext++ % 6];
         slot->hdr = hdr;
         slot->muted = mute;
-        // Sequences per model (v_*.mdl events, checked 2026-11-20).
-        static const struct { const char* model; const char* seqs[3]; } kGuns[] = {
-            { "models/weapons/v_crossbow.mdl", { "reload", "reload_long", nullptr } },
-            { "models/weapons/v_glock.mdl", { "gun_reload", "gun_reload_empty", nullptr } },
-            { "models/weapons/v_mp5.mdl", { "reload", "reload_long", nullptr } },
-        };
-        const char* const* seqs = nullptr;
-        for (const auto& g : kGuns)
-            if (StudioHdrMatchesModel(hdr, g.model))
-                seqs = g.seqs;
-        if (!seqs)
+        // Every clip with "reload" in its label (v_*.mdl events, checked
+        // 2026-11-20: Black Mesa's are crossbow reload / reload_long, glock
+        // gun_reload / gun_reload_empty, MP5 reload / reload_long; Blue Shift
+        // adds MP5 reload_long2..4 and glock gun_reload_empty2). Blue Shift's
+        // also drop a magazine gib (AE_CLIENT_EJECT_CUSTOM *_mag_brass) from
+        // the stock hand; the hands drop the gun's own magazine instead.
+        // Black Mesa's reload clips carry no AE_CLIENT_EJECT_CUSTOM.
+        static const char* kGuns[] = { "models/weapons/v_crossbow.mdl", "models/weapons/v_glock.mdl",
+            "models/weapons/v_mp5.mdl" };
+        bool gun = false;
+        for (const char* g : kGuns)
+            gun = gun || StudioHdrMatchesModel(hdr, g);
+        if (!gun)
             return;
         int numSeq = 0, seqIndex = 0;
         BMVR_TRY
@@ -7487,10 +7663,10 @@ namespace
         for (int s = 0; s < numSeq; ++s)
         {
             const char* label = StudioSequenceLabel(hdr, s);
-            bool want = false;
-            for (int k = 0; label && k < 3 && seqs[k]; ++k)
-                want = want || _stricmp(label, seqs[k]) == 0;
-            if (!want)
+            char lb[64]{};
+            for (int i = 0; label && i < 63 && label[i]; ++i)
+                lb[i] = static_cast<char>(tolower(static_cast<unsigned char>(label[i])));
+            if (!label || !std::strstr(lb, "reload"))
                 continue;
             unsigned char* desc = hdr + seqIndex + s * kStudioSeqDescSize;
             int numEv = 0, evIndex = 0;
@@ -7515,8 +7691,10 @@ namespace
                     cycle = *reinterpret_cast<float*>(ev);
                     const int type = *reinterpret_cast<int*>(ev + 8);
                     const int nameOff = *reinterpret_cast<int*>(ev + kStudioEventNameIndex);
+                    const char* evName = reinterpret_cast<const char*>(ev + nameOff);
                     sound = (type & kStudioEventNewStyle) && nameOff > 0
-                        && std::strncmp(reinterpret_cast<const char*>(ev + nameOff), "AE_CL_PLAYSOUND", 16) == 0;
+                        && (std::strncmp(evName, "AE_CL_PLAYSOUND", 16) == 0
+                            || std::strncmp(evName, "AE_CLIENT_EJECT_CUSTOM", 23) == 0);
                 }
                 __except (EXCEPTION_EXECUTE_HANDLER)
                 {
@@ -12859,6 +13037,9 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
 
             std::memcpy(g_ScaledViewmodelInfo[slot], &info, sizeof(ModelRenderInfo_t));
             auto* scaledInfo = reinterpret_cast<ModelRenderInfo_t*>(g_ScaledViewmodelInfo[slot]);
+            // Blue Shift: the magazine the hands move is the one drawn.
+            if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponNone)
+                scaledInfo->body = BlueShiftMagBody(hdr, modelName, info.body);
             scaledInfo->origin = targetOrigin;
             scaledInfo->angles = targetAng;
             float origin3[3] = { targetOrigin.x, targetOrigin.y, targetOrigin.z };

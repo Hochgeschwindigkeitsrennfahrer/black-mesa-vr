@@ -1150,7 +1150,7 @@ namespace
         {
             s_logMs = now;
             Game::logMsg("Clip hand pose: %s wrist %.1f fwd %.1f right %.1f up of the controller, %.3f units per model unit",
-                ClipHandPose::kPoses[clip].name, out[3], out[7], out[11], unit);
+                ClipHandPose::Get(clip).name, out[3], out[7], out[11], unit);
         }
     }
 
@@ -1601,18 +1601,21 @@ bool BmVrGloves::DrawForEye(
             if (clipId >= 0 && clipId < ClipHandPose::kCount)
             {
                 static const VrHandMeshAsset* s_clipAsset = nullptr;
+                static const ClipHandPose::Pose* s_clipPose = nullptr;
                 static int s_clipId = -1;
                 static float s_clipThumb = 0.f, s_clipThumbBase = 0.f;
                 static std::vector<VrHandMatrixRows3x4> s_clipPalette;
                 // Glock magazine: thumb curl tuning (DEBUG "GLOCK MAGAZINE IN THE HAND").
-                const bool glockMag = clipId == ClipHandPose::kGlockMag;
+                // Black Mesa only: Blue Shift's pose is a still hold, baked as is.
+                const bool glockMag = clipId == ClipHandPose::kGlockMag && !bmvr::IsBlueShift();
                 const float thumb = glockMag ? bmvr::g_GlockThumbCurl : 0.f;
                 const float thumbBase = glockMag ? bmvr::g_GlockThumbBase : 0.f;
+                const ClipHandPose::Pose* pose = &ClipHandPose::Get(clipId);
                 float fingers[15][12];
-                std::memcpy(fingers, ClipHandPose::kPoses[clipId].fingers, sizeof(fingers));
+                std::memcpy(fingers, pose->fingers, sizeof(fingers));
                 if (thumb != 0.f || thumbBase != 0.f)
                     CurlThumb(fingers, thumbBase, thumb);
-                if (s_clipAsset == &hand.asset && s_clipId == clipId && s_clipThumb == thumb
+                if (s_clipAsset == &hand.asset && s_clipPose == pose && s_clipId == clipId && s_clipThumb == thumb
                     && s_clipThumbBase == thumbBase && !s_clipPalette.empty())
                 {
                     hand.palette = s_clipPalette;
@@ -1621,6 +1624,7 @@ bool BmVrGloves::DrawForEye(
                 else if (BuildStockPosePalette(hand.asset, hand.rig, fingers, hand.palette))
                 {
                     s_clipAsset = &hand.asset;
+                    s_clipPose = pose;
                     s_clipId = clipId;
                     s_clipThumb = thumb;
                     s_clipThumbBase = thumbBase;
@@ -1650,8 +1654,8 @@ bool BmVrGloves::DrawForEye(
                 {
                     s_lastMode = mode;
                     if (clipPose)
-                        Game::logMsg("Stock hand pose: left glove clip pose (%s: %s @ %.2f)", ClipHandPose::kPoses[clipId].name,
-                            ClipHandPose::kPoses[clipId].clip, ClipHandPose::kPoses[clipId].cycle);
+                        Game::logMsg("Stock hand pose: left glove clip pose (%s: %s @ %.2f)", ClipHandPose::Get(clipId).name,
+                            ClipHandPose::Get(clipId).clip, ClipHandPose::Get(clipId).cycle);
                     else
                         Game::logMsg("Stock hand pose: left glove %s", mode == 2 ? "pinch" : mode == 1 ? "stock fingers"
                             : mode == 3 ? "grip curl (no stock pose)" : "controller curls");

@@ -194,6 +194,33 @@ namespace
         { "sound/weapons/glock/reload.wav", 1.45, 1.74, "bmvr/glock_slideback.wav" },
         { "sound/weapons/glock/reload.wav", 1.74, 2.06, "bmvr/glock_slidefwd.wav" },
     };
+    // Black Mesa: Blue Shift ships its own reload wavs under the same names
+    // (they shadow Black Mesa's through the game's file system), timed to its
+    // own clips; parts placed at their onsets, which lead the matching clip
+    // frame by 0.1-0.2 s (measured 2026-12-01). Its crossbow has no magazine:
+    // its own bolt samples instead. "bs_" names so a Black Mesa cut in
+    // bms/sound/bmvr (also on Blue Shift's search path) is never taken.
+    const CutDef kCutsBlueShift[bmvr::soundcuts::kClipCount] = {
+        // Glock reload.wav (2.24 s, gun_reload_empty): magazine released and
+        // out 0.20-0.46 s, new one slid in 1.09 and slapped home 1.24-1.33,
+        // slide stop 1.83-1.95, slide forward 1.97-2.06.
+        { "sound/weapons/glock/reload.wav", 0.17, 0.50, "bmvr/bs_glock_magout.wav" },
+        { "sound/weapons/glock/reload.wav", 1.06, 1.42, "bmvr/bs_glock_magin.wav" },
+        { "sound/weapons/glock/reload.wav", 1.74, 2.24, "bmvr/bs_glock_slide.wav" },
+        // MP5 reload.wav (2.43 s): magazine out 0.63-0.72 s, in 1.12-1.29.
+        { "sound/weapons/mp5/reload.wav", 0.55, 0.90, "bmvr/bs_mp5_magout.wav" },
+        { "sound/weapons/mp5/reload.wav", 1.06, 1.42, "bmvr/bs_mp5_magin.wav" },
+        // Crossbow: no magazine to eject (unused); the bolt laid on the rail.
+        { "sound/weapons/crossbow/samples/bolt_pullback.wav", 0.00, 0.45, "bmvr/bs_crossbow_out.wav" },
+        { "sound/weapons/crossbow/samples/bolt_inset.wav", 0.00, 0.67, "bmvr/bs_crossbow_in.wav" },
+        // MP5 reload_long.wav (3.10 s): charging handle grabbed 0.10 s,
+        // pulled back and locked 0.24-0.45.
+        { "sound/weapons/mp5/reload_long.wav", 0.06, 0.48, "bmvr/bs_mp5_bolt.wav" },
+        // Its empty reload releases a locked slide (no rack): the slide stop
+        // for "back", the snap for "forward".
+        { "sound/weapons/glock/reload.wav", 1.74, 1.94, "bmvr/bs_glock_slideback.wav" },
+        { "sound/weapons/glock/reload.wav", 1.94, 2.24, "bmvr/bs_glock_slidefwd.wav" },
+    };
     bool g_Made[bmvr::soundcuts::kClipCount]{};
     // Played name: "<sample minus .wav>_<t0 ms>_<t1 ms>.wav". A changed cut
     // gets a new file: Source's sound cache keeps a sound's length by name,
@@ -222,9 +249,10 @@ namespace
         Pcm pcm;
         bool parsed = false;
         int made = 0;
+        const CutDef* cuts = bmvr::g_IsBlueShift ? kCutsBlueShift : kCuts;
         for (int i = 0; i < bmvr::soundcuts::kClipCount; ++i)
         {
-            const CutDef& c = kCuts[i];
+            const CutDef& c = cuts[i];
             if (lastSource != c.source)
             {
                 lastSource = c.source;
