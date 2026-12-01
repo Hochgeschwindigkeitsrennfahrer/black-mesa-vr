@@ -81,7 +81,7 @@ public:
     bool GetEntityAttachment(C_BaseEntity* entity, const char* name, Vector& origin, QAngle& angles);
     void EmitPlayerSound(const char* soundName);
     void EmitEntitySound(C_BaseEntity* entity, const char* soundName);
-    void PlayUiSound(const char* sample);
+    void PlayUiSound(const char* sample, float volume = 1.f);
     // Shotgun pump in two parts, cut from the game's own pump.wav on first
     // use (bms/sound/bmvr/pump_back.wav, pump_forward.wav). Returns the
     // sample to play, or nullptr if the split is not available.

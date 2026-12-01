@@ -11050,10 +11050,14 @@ void VR::FlushPendingWeaponSounds()
     const uint32_t bits = m_PendingWeaponSounds.exchange(0, std::memory_order_acq_rel);
     if (!bits || !m_Game)
         return;
+    // Full volume was too loud in the headset (user 2026-12-01); the hover
+    // tick repeats while sweeping across slots, so it gets the lower level.
+    constexpr float kHoverVolume = 0.35f;
+    constexpr float kSelectVolume = 0.5f;
     if (bits & kWeaponSoundHover)
-        m_Game->PlayUiSound("common/wpn_moveselect.wav");
+        m_Game->PlayUiSound("common/wpn_moveselect.wav", kHoverVolume);
     if (bits & kWeaponSoundSelect)
-        m_Game->PlayUiSound("common/wpn_hudoff.wav");
+        m_Game->PlayUiSound("common/wpn_hudoff.wav", kSelectVolume);
 }
 
 QAngle VR::GetRightControllerAbsAngle() const

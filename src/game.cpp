@@ -649,7 +649,7 @@ void Game::EmitPlayerSound(const char* soundName)
     EmitEntitySound(GetLocalPlayerEntity(), soundName);
 }
 
-void Game::PlayUiSound(const char* sample)
+void Game::PlayUiSound(const char* sample, float volume)
 {
     if (!sample || !sample[0])
         return;
@@ -679,7 +679,7 @@ void Game::PlayUiSound(const char* sample)
             precache(m_EngineSound, sample, false, true);
         auto ambient = reinterpret_cast<AmbientFn>(vt[11]);
         if (ambient)
-            ambient(m_EngineSound, sample, 1.f, 100, 0, 0.f);
+            ambient(m_EngineSound, sample, volume, 100, 0, 0.f);
         if (s_logged < 4)
         {
             Game::logMsg("PlayUiSound '%s' engine=%p slot11=%p", sample, m_EngineSound, vt[11]);
