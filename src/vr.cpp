@@ -16917,6 +16917,32 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
     // counter sat on the hand (user). Back by the same 7 cm.
     if (out.revolver && bmvr::IsBlueShift())
         out.ox += 2.75f;
+    // Blue Shift's MP5, shotgun and crossbow barrels point further right in
+    // their idle than Black Mesa's (barrel direction from the mesh, front vs
+    // middle of the gun: MP5 +0.1 vs +1.8 deg, shotgun -0.8 vs +3.0 (muzzle
+    // attachment -1.0 vs +3.3), crossbow -0.3 vs +3.1), and the yaw above
+    // cancels Black Mesa's: the guns pointed right of the aim, so the shots
+    // landed left of the barrel (user 2026-12-01). Negative ay turns the gun
+    // right, so the difference goes back on.
+    if (bmvr::IsBlueShift())
+    {
+        if (out.numpadKey == "mp5")
+            out.ay += 1.7f;
+        else if (out.numpadKey == "shotgun")
+            out.ay += 4.0f;
+        else if (out.numpadKey == "crossbow")
+        {
+            out.ay += 3.4f;
+            // Its idle puts the gun and hand far off the controller (log
+            // 2026-12-01: fist 17.2 cm behind, 10.4 cm left of and 5.7 cm
+            // above it; the other guns' fists sit ~10 cm behind, level):
+            // 7.2 cm forward, 10.4 cm right, 7.7 cm down. Positive ox pulls
+            // back, positive oy moves left, positive oz moves down.
+            out.ox -= 2.83f;
+            out.oy -= 4.09f;
+            out.oz += 3.03f;
+        }
+    }
 
     // ViewmodelVisualScale table (order matters: later rules override).
     if (has("crowbar") || has("wrench"))
@@ -18529,7 +18555,9 @@ namespace ammo_hud
     std::string g_HeldKey;   // weapon the panel rows show (render thread)
     bool g_Loaded = false;
 
-    std::string Path() { return bmvr::VrFilePath("ammo_hud.txt"); }
+    // Per game: Blue Shift's guns sit differently in the hand, so its tuning
+    // (ammo_hud.bshift.txt) must not move Black Mesa's panels.
+    std::string Path() { return bmvr::VrFilePath(bmvr::IsBlueShift() ? "ammo_hud.bshift.txt" : "ammo_hud.txt"); }
 
     // Built-in per-weapon values = the user's headset tuning (2026-11-27,
     // VR/ammo_hud.txt then, incl. health side + gap); the file still overrides per weapon.
@@ -18551,6 +18579,25 @@ namespace ammo_hud
             { "snark", { 1.25f, -0.75f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
             { "tripmine", { 1.f, -0.75f, 2.25f, 0.f, 65.f, -10.f, 2.f, 0.f, 0.f } },
         };
+        // Blue Shift: the user's headset tuning there (2026-12-01, the 357
+        // after its 7 cm move). The crossbow: Black Mesa's spot with the
+        // user's size and health side (it was tuned on a crossbow that sat
+        // ~10 cm off the hand, moved onto it since).
+        static const Row kRowsBlueShift[] = {
+            { "357", { 2.25f, 0.25f, 0.5f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
+            { "crossbow", { 3.25f, 0.75f, 2.5f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
+            { "glock", { 0.5f, -0.25f, 1.75f, 0.f, 0.f, 0.f, 1.5f, 1.f, 0.f } },
+            { "grenade", { -0.75f, 0.f, -0.5f, 0.f, 20.f, 10.f, 1.5f, 0.f, 0.f } },
+            { "mp5", { 0.25f, 0.f, 2.f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
+            { "rpg", { 4.f, 0.75f, -0.5f, 20.f, 90.f, 0.f, 2.f, 0.f, 0.f } },
+            { "satchel", { -1.75f, 1.f, -0.75f, 0.f, 30.f, 0.f, 1.75f, 0.f, 0.f } },
+            { "shotgun", { 3.25f, 1.f, 1.25f, -5.f, -5.f, 0.f, 2.f, 1.f, 0.f } },
+            { "snark", { 0.f, -1.25f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
+        };
+        if (bmvr::IsBlueShift())
+            for (const Row& r : kRowsBlueShift)
+                if (key == r.key)
+                    return r.p;
         for (const Row& r : kRows)
             if (key == r.key)
                 return r.p;
