@@ -941,6 +941,8 @@ public:
     Vector m_StereoFrameGunPos{};
     QAngle m_StereoFrameGunAng{};
     Vector m_StereoFrameVmF{}, m_StereoFrameVmR{}, m_StereoFrameVmU{};
+    Vector m_StereoFrameGunLowerAxis{};
+    float m_StereoFrameGunLowerDeg = 0.f;
     Vector m_StereoFrameZero{};
     bool m_StereoFrameOriginLatched = false;
     float m_StereoFrameHeightUnits = 0.f;
@@ -1015,18 +1017,31 @@ public:
     // pair is drawn (live otherwise): the gun's draw-time bone re-target, the
     // laser start and the shot direction use the same tracking sample as the
     // HUD and gloves, also when the render thread updates tracking mid-pair.
-    // GunWallBlock: plus the push-back that keeps the barrel out of walls
-    // (tracking space, UpdateGunWallBlock), so gun, hands, laser and shot
-    // origin move back together. GunTrackPosRaw = where the controller is.
-    const Vector& GunTrackPosRaw() const { return m_StereoFramePoseActive ? m_StereoFrameGunPos : m_RightControllerPosAbs; }
-    Vector GunTrackPos() const { return GunTrackPosRaw() + m_GunBlockTrack; }
-    const QAngle& GunTrackAng() const { return m_StereoFramePoseActive ? m_StereoFrameGunAng : m_RightControllerAngAbs; }
-    void GunBasis(Vector& f, Vector& r, Vector& u) const
+    // GunWallBlock: the gun is lowered (turned about GunTrackPos toward the
+    // off-side foot, UpdateGunWallBlock) just far enough to keep the barrel
+    // out of walls. GunTrackAng / GunBasis include that turn, so gun, laser,
+    // shot, gloves on it and the ammo panel turn together; the *Raw ones are
+    // the controller's own aim.
+    const Vector& GunTrackPos() const { return m_StereoFramePoseActive ? m_StereoFrameGunPos : m_RightControllerPosAbs; }
+    const QAngle& GunTrackAngRaw() const { return m_StereoFramePoseActive ? m_StereoFrameGunAng : m_RightControllerAngAbs; }
+    QAngle GunTrackAng() const;
+    void GunBasisRaw(Vector& f, Vector& r, Vector& u) const
     {
         f = m_StereoFramePoseActive ? m_StereoFrameVmF : m_ViewmodelForward;
         r = m_StereoFramePoseActive ? m_StereoFrameVmR : m_ViewmodelRight;
         u = m_StereoFramePoseActive ? m_StereoFrameVmU : m_ViewmodelUp;
     }
+    void GunBasis(Vector& f, Vector& r, Vector& u) const;
+    // The lowering turn now (latched while a pair is drawn): world axis
+    // through GunTrackPos and degrees. False = not lowered. Under m_ControllerMutex.
+    bool GunLowerNow(Vector& axisWorld, float& deg) const;
+    // Turns a tracking-space hand pose with the lowered gun (gloves on it).
+    void ApplyGunLowerToHandPose(Vector& trackingPos, QAngle& ang) const;
+    // The gun-hand / offhand-on-gun draw poses, turned with the lowered gun.
+    void ApplyGunLowerToHandPoses(Vector& leftPos, QAngle& leftAng, Vector& rightPos, QAngle& rightAng) const;
+    // Self-check while lowered: the gun-hand draw pose must keep the same
+    // pose relative to the gun (basis + aim angles) as unlowered. Logs drift.
+    void CheckGunLowerLock(const Vector& rawPos, const QAngle& rawAng, const Vector& lowPos, const QAngle& lowAng) const;
     Vector GetRightControllerAbsPos(const Vector& eyePosition) const;
     QAngle GetRightControllerAbsAngle() const;
     Vector GetLeftControllerAbsPos(const Vector& eyePosition) const;
@@ -1639,7 +1654,8 @@ public:
     void UpdateCrowbarMelee();
     // Gun vs walls (vr_gun_collision.cpp, input thread): barrel trace from the
     // controller's grip to the muzzle; contact pulses the gun hand
-    // (GunWallHaptics), GunWallBlock pushes the gun back out (m_GunBlockTrack).
+    // (GunWallHaptics), GunWallBlock lowers the gun until it clears
+    // (m_GunLowerAxis / m_GunLowerDeg).
     void UpdateGunWallBlock();
     // Hand throw: sampled every input frame; read by the server grenade hooks.
     void SampleThrowHand();
@@ -2229,7 +2245,11 @@ private:
     DWORD m_CrowbarNextSwingSoundMs = 0;
     void* m_PhysicalCrowbarModel = nullptr;
     int m_PhysicalCrowbarLoadTries = 0;
-    Vector m_GunBlockTrack{};          // tracking-space push-back, read under m_ControllerMutex
+    // Gun lowering turn, read under m_ControllerMutex: axis in the raw gun
+    // basis (forward, right, up), so a body turn between the update and the
+    // draw cannot tilt it; degrees about it.
+    Vector m_GunLowerAxis{};
+    float m_GunLowerDeg = 0.f;
     bool m_GunWallTouching = false;
     float m_GunWallLastPulseDepth = 0.f;
     DWORD m_GunWallLastPulseMs = 0;

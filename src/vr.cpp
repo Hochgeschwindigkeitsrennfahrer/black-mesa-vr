@@ -14810,6 +14810,11 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             s.rightPos = snapPos;
             s.rightAng = snapAng;
         }
+        const Vector gunHandPosRaw = bmvr::g_LeftHanded ? s.leftPos : s.rightPos;
+        const QAngle gunHandAngRaw = bmvr::g_LeftHanded ? s.leftAng : s.rightAng;
+        ApplyGunLowerToHandPoses(s.leftPos, s.leftAng, s.rightPos, s.rightAng);
+        CheckGunLowerLock(gunHandPosRaw, gunHandAngRaw,
+            bmvr::g_LeftHanded ? s.leftPos : s.rightPos, bmvr::g_LeftHanded ? s.leftAng : s.rightAng);
         TryGetLadderPinDrawPos(true, s.body, s.leftPos);
         TryGetLadderPinDrawPos(false, s.body, s.rightPos);
         s.gunHudTwoHand = TwoHandGunHudAngles(
@@ -15143,6 +15148,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             rightPos = snapPos;
             rightAng = snapAng;
         }
+        ApplyGunLowerToHandPoses(leftPos, leftAng, rightPos, rightAng);
         TryGetLadderPinDrawPos(true, body, leftPos);
         TryGetLadderPinDrawPos(false, body, rightPos);
     }
@@ -18725,12 +18731,28 @@ bool VR::TwoHandGunHudAngles(const QAngle& gunCtrlAng, QAngle& out, Vector& shif
             + m_TwoHandHudTo[1] * v.Dot(m_TwoHandHudFrom[1])
             + m_TwoHandHudTo[2] * v.Dot(m_TwoHandHudFrom[2]);
     };
+    // A lowered gun (GunWallBlock): the hand angles come in turned with it;
+    // the remap is between raw aims, so turn back, remap, turn again.
+    Vector lowerAxis{};
+    float lowerDeg = 0.f;
+    const bool lowered = GunLowerNow(lowerAxis, lowerDeg);
+    if (lowered)
+    {
+        f = VectorRotate(f, lowerAxis, -lowerDeg);
+        u = VectorRotate(u, lowerAxis, -lowerDeg);
+    }
     Vector nf = remap(f), nu = remap(u);
+    shift = m_TwoHandHudShift;
+    if (lowered)
+    {
+        nf = VectorRotate(nf, lowerAxis, lowerDeg);
+        nu = VectorRotate(nu, lowerAxis, lowerDeg);
+        shift = VectorRotate(shift, lowerAxis, lowerDeg);
+    }
     if (VectorNormalize(nf) <= 0.01f || VectorNormalize(nu) <= 0.01f)
         return false;
     QAngle::VectorAngles(nf, nu, out);
     out.y = WrapYaw(out.y);
-    shift = m_TwoHandHudShift;
     return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
 }
 
@@ -20268,6 +20290,8 @@ void VR::BeginStereoFramePose(const Vector* body)
         m_StereoFrameVmF = m_ViewmodelForward;
         m_StereoFrameVmR = m_ViewmodelRight;
         m_StereoFrameVmU = m_ViewmodelUp;
+        m_StereoFrameGunLowerAxis = m_GunLowerAxis;
+        m_StereoFrameGunLowerDeg = m_GunLowerDeg;
         m_StereoFrameZero = m_HmdPosAbsZero;
         m_StereoFrameOriginLatched = m_HmdOriginLatched;
         m_StereoFrameHeightUnits = bmvr::g_HeightOffsetCm * 0.01f * m_VRScale;

@@ -1,9 +1,10 @@
 // Gun vs walls: the held gun's barrel is traced against the world every input
-// frame. Contact pulses the gun hand (GunWallHaptics); GunWallBlock pushes the
-// gun back along the barrel so it stops at the surface instead of clipping
-// through. The push goes into GunTrackPos (m_GunBlockTrack), so the viewmodel,
-// both gloves on it, the laser and the shot origin move back together while
-// the controller keeps tracking freely.
+// frame. Contact pulses the gun hand (GunWallHaptics); GunWallBlock lowers the
+// gun (turns it about the hand toward the off-side foot) just far enough that
+// the whole barrel clears, instead of letting it clip through. The turn is one
+// rigid rotation (axis + degrees, latched with the gun pose for each stereo
+// pair) applied to the gun basis, the gun-hand angles, the gloves on the gun
+// and the ammo panel, so they stay locked together.
 #include "vr.h"
 #include "game.h"
 #include "sdk.h"
@@ -20,13 +21,17 @@ namespace
     // not shove the gun), no debris (cans), no player clip (invisible).
     constexpr unsigned int kGunWallMask = CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_MOVEABLE;
     constexpr float kBarrelHalf = 1.25f;     // hull half size around the barrel (HU)
-    constexpr float kMuzzleMargin = 1.f;     // stop this far before the surface
-    constexpr float kMaxPushHu = 24.f;       // ~45 cm; deeper and the gun clips (no gun in the face)
-    constexpr float kReleaseHuPerSec = 140.f;
+    constexpr float kMuzzleMargin = 1.f;     // keep the muzzle this far off the surface
+    constexpr float kClearMarginDeg = 2.f;   // lower this much past the first clear angle
+    constexpr float kLowerDegPerSec = 720.f; // into the lowered pose
+    constexpr float kRaiseDegPerSec = 180.f; // back up when the wall is gone
+    constexpr int kCoarseSteps = 8;
+    constexpr int kBisectSteps = 4;
     constexpr DWORD kRearmMs = 100;          // clear this long before a new contact pulse
     constexpr float kScrapeStepHu = 3.f;
     constexpr DWORD kScrapeMinMs = 70;
 
+    // Tracking -> world orientation for yawDeg > 0 (as ControllerTrackingToWorld).
     void YawRotate(Vector& v, float yawDeg)
     {
         const float rad = yawDeg * (3.14159265f / 180.f);
@@ -36,6 +41,18 @@ namespace
         const float ny = v.x * s + v.y * c;
         v.x = nx;
         v.y = ny;
+    }
+
+    void RotateAngles(QAngle& ang, const Vector& axis, float deg)
+    {
+        Vector f, r, u;
+        QAngle::AngleVectors(ang, &f, &r, &u);
+        f = VectorRotate(f, axis, deg);
+        u = VectorRotate(u, axis, deg);
+        QAngle out{};
+        QAngle::VectorAngles(f, u, out);
+        if (std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z))
+            ang = out;
     }
 
     bool ThrownOrPlaced(const std::string& model)
@@ -49,18 +66,137 @@ namespace
     }
 }
 
+bool VR::GunLowerNow(Vector& axisWorld, float& deg) const
+{
+    const bool latched = m_StereoFramePoseActive;
+    deg = latched ? m_StereoFrameGunLowerDeg : m_GunLowerDeg;
+    if (!(deg > 0.01f))
+        return false;
+    const Vector& l = latched ? m_StereoFrameGunLowerAxis : m_GunLowerAxis;
+    Vector f, r, u;
+    GunBasisRaw(f, r, u);
+    axisWorld = f * l.x + r * l.y + u * l.z;
+    return VectorNormalize(axisWorld) > 0.5f;
+}
+
+void VR::GunBasis(Vector& f, Vector& r, Vector& u) const
+{
+    GunBasisRaw(f, r, u);
+    Vector k{};
+    float deg = 0.f;
+    if (!GunLowerNow(k, deg))
+        return;
+    f = VectorRotate(f, k, deg);
+    r = VectorRotate(r, k, deg);
+    u = VectorRotate(u, k, deg);
+}
+
+QAngle VR::GunTrackAng() const
+{
+    QAngle ang = GunTrackAngRaw();
+    Vector k{};
+    float deg = 0.f;
+    if (GunLowerNow(k, deg))
+        RotateAngles(ang, k, deg);
+    return ang;
+}
+
+void VR::ApplyGunLowerToHandPose(Vector& trackingPos, QAngle& ang) const
+{
+    Vector k{};
+    float deg = 0.f;
+    if (!GunLowerNow(k, deg))
+        return;
+    // About the gun pivot, in world orientation with the yaw toWorld uses
+    // (CurrentTrackFrame = PairYaw), so the drawn hand turns exactly with the gun.
+    const float yaw = PairYaw();
+    const Vector pivot = GunTrackPos();
+    Vector off = trackingPos - pivot;
+    YawRotate(off, yaw);
+    off = VectorRotate(off, k, deg);
+    YawRotate(off, -yaw);
+    trackingPos = pivot + off;
+    RotateAngles(ang, k, deg);
+}
+
+void VR::ApplyGunLowerToHandPoses(Vector& leftPos, QAngle& leftAng, Vector& rightPos, QAngle& rightAng) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (!m_HasHeldWeapon || m_EmptyHands)
+        return;
+    const bool gunLeft = bmvr::g_LeftHanded;
+    if (gunLeft)
+        ApplyGunLowerToHandPose(leftPos, leftAng);
+    else
+        ApplyGunLowerToHandPose(rightPos, rightAng);
+    // Support hand on the gun (its draw pose was put on the raw gun).
+    if (m_TwoHandActive && m_TwoHandDrawValid)
+    {
+        if (gunLeft)
+            ApplyGunLowerToHandPose(rightPos, rightAng);
+        else
+            ApplyGunLowerToHandPose(leftPos, leftAng);
+    }
+}
+
+void VR::CheckGunLowerLock(const Vector& rawPos, const QAngle& rawAng, const Vector& lowPos, const QAngle& lowAng) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    Vector k{};
+    float deg = 0.f;
+    if (!GunLowerNow(k, deg))
+        return;
+    // Hand pose in the gun's own frame (viewmodel basis and aim angles),
+    // raw vs lowered: equal when gun, gloves and ammo panel turn as one.
+    const float yaw = PairYaw();
+    Vector rF, rR, rU, lF, lR, lU;
+    GunBasisRaw(rF, rR, rU);
+    GunBasis(lF, lR, lU);
+    Vector aRF, aLF, hRF, hRU, hLF, hLU;
+    QAngle::AngleVectors(GunTrackAngRaw(), &aRF, nullptr, nullptr);
+    QAngle::AngleVectors(GunTrackAng(), &aLF, nullptr, nullptr);
+    QAngle::AngleVectors(rawAng, &hRF, nullptr, &hRU);
+    QAngle::AngleVectors(lowAng, &hLF, nullptr, &hLU);
+    Vector offR = rawPos - GunTrackPos(), offL = lowPos - GunTrackPos();
+    YawRotate(offR, yaw);
+    YawRotate(offL, yaw);
+    auto local = [](const Vector& v, const Vector& f, const Vector& r, const Vector& u) {
+        return Vector(v.Dot(f), v.Dot(r), v.Dot(u));
+    };
+    const float posHu = (local(offR, rF, rR, rU) - local(offL, lF, lR, lU)).Length();
+    const float fwdErr = (local(hRF, rF, rR, rU) - local(hLF, lF, lR, lU)).Length();
+    const float upErr = (local(hRU, rF, rR, rU) - local(hLU, lF, lR, lU)).Length();
+    const float aimErr = (local(aRF, rF, rR, rU) - local(aLF, lF, lR, lU)).Length();
+    const float angDeg = asinf(std::min(1.f, std::max({ fwdErr, upErr, aimErr }))) * 57.29578f;
+    const float cm = m_VRScale > 0.f ? posHu / m_VRScale * 100.f : 0.f;
+    static DWORD s_logMs;
+    static float s_maxCm, s_maxDeg;
+    static unsigned s_checks;
+    ++s_checks;
+    s_maxCm = std::max(s_maxCm, cm);
+    s_maxDeg = std::max(s_maxDeg, angDeg);
+    const DWORD now = GetTickCount();
+    if (now - s_logMs > 5000 || (s_logMs == 0))
+    {
+        s_logMs = now;
+        Game::logMsg("Gun lower lock: %u checks, max %.2f cm / %.2f deg hand-vs-gun drift (lowered %.0f deg)%s",
+            s_checks, s_maxCm, s_maxDeg, deg, (s_maxCm > 0.2f || s_maxDeg > 0.2f) ? " MISMATCH" : "");
+        s_checks = 0;
+        s_maxCm = s_maxDeg = 0.f;
+    }
+}
+
 void VR::UpdateGunWallBlock()
 {
-    static Vector s_blockWorld{};
     const DWORD now = GetTickCount();
     const float dt = (m_GunWallPrevMs != 0 && now > m_GunWallPrevMs)
         ? std::min(0.1f, (now - m_GunWallPrevMs) / 1000.f) : 0.011f;
     m_GunWallPrevMs = now;
 
     auto reset = [&]() {
-        s_blockWorld = Vector{};
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-        m_GunBlockTrack = Vector{};
+        m_GunLowerDeg = 0.f;
+        m_GunLowerAxis = Vector{};
         m_GunWallTouching = false;
         m_GunWallPrevGrip = Vector{};
     };
@@ -83,22 +219,26 @@ void VR::UpdateGunWallBlock()
         return;
     }
 
-    // Grip where the controller really is, muzzle as drawn (blocked pose)
-    // moved back by the same push: the push is a pure translation.
-    Vector rawGrip{}, blockedGrip{};
+    // Pivot (the gun's turn point = the hand) and the muzzle where the raw,
+    // unlowered gun would put it: the drawn muzzle turned back by the current
+    // lowering. One lock so both come from the same pose.
+    Vector pivot{}, muzzle{}, rawF{}, rawR{}, rawU{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-        rawGrip = ControllerTrackingToWorld(body, GunTrackPosRaw());
-        blockedGrip = ControllerTrackingToWorld(body, GunTrackPos());
+        pivot = GetRightControllerAbsPos(body);
+        if (!TryGetVrMuzzleWorld(muzzle))
+        {
+            reset();
+            return;
+        }
+        Vector k{};
+        float deg = 0.f;
+        if (GunLowerNow(k, deg))
+            muzzle = pivot + VectorRotate(muzzle - pivot, k, -deg);
+        GunBasisRaw(rawF, rawR, rawU);
     }
-    Vector muzzle{};
-    if (!TryGetVrMuzzleWorld(muzzle))
-    {
-        reset();
-        return;
-    }
-    const Vector rawMuzzle = muzzle - (blockedGrip - rawGrip);
-    Vector dir = rawMuzzle - rawGrip;
+    const Vector rel = muzzle - pivot;
+    Vector dir = rel;
     const float barrelLen = VectorNormalize(dir);
     if (!(barrelLen > 2.f && barrelLen < 80.f) || !std::isfinite(barrelLen))
     {
@@ -109,51 +249,98 @@ void VR::UpdateGunWallBlock()
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
     CTraceFilterSkipTwoEntities filter(player, vm, 0);
-
-    Vector target{};          // world push-back that puts the muzzle at the surface
-    bool touching = false;
-    {
-        const float traceLen = barrelLen + kMuzzleMargin;
-        const Vector end = rawGrip + dir * traceLen;
-        const Vector mins(-kBarrelHalf, -kBarrelHalf, -kBarrelHalf);
-        const Vector maxs(kBarrelHalf, kBarrelHalf, kBarrelHalf);
+    const Vector mins(-kBarrelHalf, -kBarrelHalf, -kBarrelHalf);
+    const Vector maxs(kBarrelHalf, kBarrelHalf, kBarrelHalf);
+    // Whole barrel, hand to muzzle (+margin), so a railing across the middle
+    // counts as much as a wall at the tip. 0 clear, 1 hit, 2 hand in solid.
+    auto barrelHit = [&](const Vector& muzzleRel, float* depth) -> int {
+        Vector d = muzzleRel;
+        const float len = VectorNormalize(d);
+        const float traceLen = len + kMuzzleMargin;
         Ray_t ray;
-        ray.Init(rawGrip, end, mins, maxs);
+        ray.Init(pivot, pivot + d * traceLen, mins, maxs);
         CGameTrace tr{};
         tr.fraction = 1.f;
         m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
-        if (!tr.startsolid && tr.fraction < 1.f)
+        if (tr.startsolid)
+            return 2;
+        if (tr.fraction < 1.f)
         {
-            touching = true;
-            target = dir * -((1.f - tr.fraction) * traceLen);
+            if (depth)
+                *depth = (1.f - tr.fraction) * traceLen;
+            return 1;
         }
-        else if (tr.startsolid)
+        return 0;
+    };
+
+    float depth = 0.f;
+    const int hit0 = barrelHit(rel, &depth);
+    const bool touching = hit0 == 1;
+
+    // Lowered pose: the barrel turned toward the off-side foot (right hand ->
+    // left foot), about the hand.
+    Vector vf, vr, vu;
+    GetViewBasis(&vf, &vr, &vu);
+    vf.z = 0.f;
+    vr.z = 0.f;
+    if (VectorNormalize(vf) < 0.01f || VectorNormalize(vr) < 0.01f)
+    {
+        vf = Vector(dir.x, dir.y, 0.f);
+        VectorNormalize(vf);
+        vr = Vector(vf.y, -vf.x, 0.f);
+    }
+    const Vector inward = bmvr::g_LeftHanded ? vr : vr * -1.f;
+    const Vector eye = GetViewOrigin(body);
+    Vector lowDir{};
+    const float eyeAboveFeet = eye.z - body.z;
+    if (eyeAboveFeet > 20.f && eyeAboveFeet < 100.f)
+        lowDir = Vector(eye.x, eye.y, body.z) + vf * 4.f + inward * 5.f - pivot;
+    else
+        lowDir = Vector(0.f, 0.f, -1.f) + vf * 0.15f + inward * 0.3f;
+    VectorNormalize(lowDir);
+    Vector axis = CrossProduct(dir, lowDir);
+    const float fullDeg = acosf(std::clamp(dir.Dot(lowDir), -1.f, 1.f)) * 57.29578f;
+    if (VectorNormalize(axis) < 0.01f)
+    {
+        axis = rawR * -1.f;   // straight up/down: turn muzzle-down about the gun's right
+        VectorNormalize(axis);
+    }
+
+    // Smallest turn that clears the barrel: coarse steps, then bisect.
+    float wantDeg = 0.f;
+    if (hit0 == 2)
+        wantDeg = m_GunLowerDeg;   // hand inside the wall: lowering cannot help, hold
+    else if (hit0 == 1 && fullDeg > 1.f)
+    {
+        wantDeg = fullDeg;
+        float blocked = 0.f;
+        for (int i = 1; i <= kCoarseSteps; ++i)
         {
-            // The hand itself is in the wall: find the surface between the
-            // eye and the hand and put the muzzle on it.
-            const Vector eye = GetViewOrigin(body);
-            Ray_t back;
-            back.Init(eye, rawGrip);
-            CGameTrace btr{};
-            btr.fraction = 1.f;
-            m_Game->m_EngineTrace->TraceRay(back, kGunWallMask, &filter, &btr);
-            if (!btr.startsolid && btr.fraction < 1.f)
+            const float a = fullDeg * i / kCoarseSteps;
+            if (barrelHit(VectorRotate(rel, axis, a), nullptr) == 0)
             {
-                touching = true;
-                target = (btr.endpos - dir * (barrelLen + kMuzzleMargin + kBarrelHalf)) - rawGrip;
+                float clear = a;
+                for (int b = 0; b < kBisectSteps; ++b)
+                {
+                    const float mid = 0.5f * (blocked + clear);
+                    if (barrelHit(VectorRotate(rel, axis, mid), nullptr) == 0)
+                        clear = mid;
+                    else
+                        blocked = mid;
+                }
+                wantDeg = std::min(fullDeg, clear + kClearMarginDeg);
+                break;
             }
+            blocked = a;
         }
     }
-    const float depth = target.Length();
-    if (depth > kMaxPushHu)
-        target *= kMaxPushHu / depth;
 
     // Haptics: a knock on contact, scaled by hand speed; light ticks while
     // the barrel is pushed further in or slides.
     float speed = 0.f;
     if (m_GunWallPrevGrip.LengthSqr() > 1.f && dt > 0.f)
-        speed = (rawGrip - m_GunWallPrevGrip).Length() / dt;
-    m_GunWallPrevGrip = rawGrip;
+        speed = (pivot - m_GunWallPrevGrip).Length() / dt;
+    m_GunWallPrevGrip = pivot;
     if (bmvr::g_GunWallHaptics)
     {
         if (touching && !m_GunWallTouching && now - m_GunWallClearSinceMs >= kRearmMs)
@@ -185,27 +372,23 @@ void VR::UpdateGunWallBlock()
         if (now - s_logMs > 5000)
         {
             s_logMs = now;
-            Game::logMsg("Gun wall contact: %s depth=%.1fHU speed=%.0fHU/s block=%d", model.c_str(), depth, speed,
-                bmvr::g_GunWallBlock ? 1 : 0);
+            Game::logMsg("Gun wall contact: %s depth=%.1fHU speed=%.0fHU/s lower=%.0f/%.0fdeg block=%d", model.c_str(),
+                depth, speed, wantDeg, fullDeg, bmvr::g_GunWallBlock ? 1 : 0);
         }
     }
 
-    // Push-back: snaps in (never clips), eases out when the hand pulls away.
     if (!bmvr::g_GunWallBlock)
-        target = Vector{};
-    if (target.Length() >= s_blockWorld.Length())
-        s_blockWorld = target;
+        wantDeg = 0.f;
+    float cur = m_GunLowerDeg;
+    if (wantDeg > cur)
+        cur = std::min(wantDeg, cur + kLowerDegPerSec * dt);
     else
-    {
-        const Vector diff = target - s_blockWorld;
-        const float len = diff.Length();
-        const float step = kReleaseHuPerSec * dt;
-        s_blockWorld = len <= step ? target : s_blockWorld + diff * (step / len);
-    }
+        cur = std::max(wantDeg, cur - kRaiseDegPerSec * dt);
 
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    Vector track = s_blockWorld;
-    YawRotate(track, -PairYaw());
-    m_GunBlockTrack = track;
+    // Axis in the raw gun basis: the draw rebuilds it from the same basis it
+    // turns, so gun, hands and panel get the identical rotation.
+    m_GunLowerAxis = Vector(axis.Dot(rawF), axis.Dot(rawR), axis.Dot(rawU));
+    m_GunLowerDeg = cur > 0.01f ? cur : 0.f;
     m_GunWallTouching = touching;
 }

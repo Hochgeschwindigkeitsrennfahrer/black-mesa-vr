@@ -220,9 +220,9 @@ namespace
             { "Motion smoothing", RowKind::Toggle, "MotionSmoothing", &bmvr::g_MotionSmoothing, nullptr, 0, 0, 0, nullptr },
             { "Smoothing strength", RowKind::Number, "MotionSmoothingStrength", nullptr, &bmvr::g_MotionSmoothingStrength, 0.1f, 0.f, 1.f, "%.1f" },
             { "Gun angle", RowKind::Number, "GunPitchOffset", nullptr, &bmvr::g_GunPitchOffset, 1.f, -45.f, 45.f, "%+.0f\xB0" },
-            // Barrel vs walls/props (VR::UpdateGunWallBlock): buzz on contact; the gun and hands stop at the surface.
+            // Barrel vs walls/props (VR::UpdateGunWallBlock): buzz on contact; the gun (hands, ammo panel) lowers until it clears.
             { "Feel walls with the gun", RowKind::Toggle, "GunWallHaptics", &bmvr::g_GunWallHaptics, nullptr, 0, 0, 0, nullptr },
-            { "Gun stops at walls", RowKind::Toggle, "GunWallBlock", &bmvr::g_GunWallBlock, nullptr, 0, 0, 0, nullptr },
+            { "Lower gun at walls", RowKind::Toggle, "GunWallBlock", &bmvr::g_GunWallBlock, nullptr, 0, 0, 0, nullptr },
             { "GRENADES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Throw at hand speed", RowKind::Toggle, "VrHandThrow", &bmvr::g_VrHandThrow, nullptr, 0, 0, 0, nullptr },
             { "Throw strength", RowKind::Number, "ThrowScale", nullptr, &bmvr::g_ThrowScale, 0.25f, 1.f, 8.f, "%.2f" },
