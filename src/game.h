@@ -120,7 +120,8 @@ public:
     int ModelPrecacheIndex(const char* name);
     // Entity lump (BSP lump 0) of maps/<map>.bsp through the engine filesystem
     // (VPKs included). Returns its size, or a negative code: -1 no filesystem,
-    // -2 open failed, -3 not a BSP, -4 bad lump, -5 short read, -6 compressed.
+    // -2 open failed, -3 not a BSP, -4 bad lump, -5 short read, -6 LZMA lump
+    // that did not decode (Blue Shift's lumps are LZMA; decoded here).
     // Reads up to ~1 MB, so call it once per map load, not per frame.
     int ReadMapEntityLump(const char* map, std::string& out);
     // Entity indexes whose model index is one of modelIndexes (no strings

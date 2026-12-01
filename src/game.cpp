@@ -20,6 +20,7 @@
 #include <mutex>
 #include <set>
 #include "bmvr_seh.h"
+#include "bmvr_lzma.h"
 using tCreateInterface = void*(__cdecl*)(const char* name, int* returnCode);
 
 static HMODULE GetModuleWithRetry(const char* dllname, int maxTries = 1800, int delayMs = 100)
@@ -1475,8 +1476,15 @@ int Game::ReadMapEntityLump(const char* map, std::string& out)
         if (SehFsReadAt(m_BaseFileSystem, file, ofs, &out[0], len) != len)
             rc = -5;
         else if (out.compare(0, 4, "LZMA") == 0)
-            rc = -6;
-        else if (out.find('{') > 64)
+        {
+            // Blue Shift ships every map with LZMA lumps.
+            std::vector<char> plain;
+            if (!bmvr::lzma::DecodeValve(out.data(), out.size(), plain, 64u << 20))
+                rc = -6;
+            else
+                out.assign(plain.begin(), plain.end());
+        }
+        if (rc == 0 && out.find('{') > 64)
             rc = -4;
     }
     SehFsClose(m_BaseFileSystem, file);
@@ -1485,7 +1493,7 @@ int Game::ReadMapEntityLump(const char* map, std::string& out)
         out.clear();
         return rc;
     }
-    return len;
+    return static_cast<int>(out.size());
 }
 
 namespace

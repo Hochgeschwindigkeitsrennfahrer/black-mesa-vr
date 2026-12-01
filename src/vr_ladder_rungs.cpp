@@ -2,6 +2,7 @@
 #include "vr_ladder_rungs.h"
 #include "game.h"
 #include "bmvr_seh.h"
+#include "bmvr_lzma.h"
 #include <windows.h>
 #include <cmath>
 #include <cstring>
@@ -27,7 +28,15 @@ namespace
         float half;         // half rung length
         float z0, step;
         int count;
+        const float* zs = nullptr;   // uneven rungs: count heights (z0/step unused)
     };
+    // Gasworks ladders: rung spacing varies 19.4..22.8 along the ladder.
+    const float kGasworks128[] = { 22.42f, 42.76f, 62.19f, 82.78f, 103.12f };
+    const float kGasworks256[] = { 22.42f, 42.76f, 62.19f, 83.88f, 104.81f, 125.11f, 147.88f, 168.81f, 189.11f,
+        210.78f, 231.12f };
+    const float kGasworks512[] = { 22.42f, 42.76f, 62.19f, 83.88f, 104.81f, 125.11f, 147.88f, 168.81f, 189.11f,
+        211.88f, 232.81f, 253.11f, 275.88f, 296.81f, 317.11f, 339.88f, 360.81f, 381.11f, 403.88f, 424.81f, 445.11f,
+        466.78f, 487.12f };
     const RungModel kModels[] = {
         { "props_c17/metalladder001.mdl", false, 0.0f, 10.5f, 8.f, 16.f, 8 },
         { "props_c17/metalladder002.mdl", false, 8.0f, 10.8f, 8.f, 16.f, 8 },
@@ -48,7 +57,24 @@ namespace
         // Hazard Course addon (props_hc) and the gasworks wall ladder it uses.
         { "props_hc/ladders/ladder_256_free.mdl", false, -2.0f, 13.f, 15.5f, 16.f, 16 },
         { "props_hc/ladders/ladder_128_free.mdl", false, -2.0f, 13.f, 15.5f, 16.f, 8 },
-        { "props_gasworks/gasworks_128_ladder.mdl", false, 10.0f, 15.2f, 22.5f, 20.17f, 5 },
+        { "props_gasworks/gasworks_128_ladder.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 5, kGasworks128 },
+        { "props_gasworks/gasworks_256_ladder.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 11, kGasworks256 },
+        { "props_gasworks/gasworks_512_ladder.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 23, kGasworks512 },
+        // metalladder002 pieces (Blue Shift uses them a lot): same rungs,
+        // origin in the middle for _64/_96/a, the _nospprt ones without the
+        // wall brackets (closer to the origin), _broken only its top three.
+        { "props_c17/metalladder002_96.mdl", false, 8.0f, 10.8f, -40.f, 16.f, 6 },
+        { "props_c17/metalladder002_64.mdl", false, 8.0f, 10.8f, -24.f, 16.f, 4 },
+        { "props_c17/metalladder002a.mdl", false, 8.0f, 10.8f, -56.f, 16.f, 8 },
+        { "props_c17/metalladder002_nospprt.mdl", false, 8.0f, 10.8f, 8.f, 16.f, 8 },
+        { "props_c17/metalladder002_96_nospprt.mdl", false, 2.1f, 10.8f, -37.7f, 16.f, 6 },
+        { "props_c17/metalladder002_64_nospprt.mdl", false, 2.6f, 10.8f, -23.8f, 16.f, 4 },
+        { "props_c17/metalladder002_broken.mdl", false, 8.0f, 10.8f, 24.f, 16.f, 3 },
+        // Blue Shift Xen ladders.
+        { "props_focalpoint/xen_scaffolding_ladder64.mdl", true, -1.0f, 11.8f, -9.4f, 10.8f, 7 },
+        { "props_focalpoint/xen_scaffolding_ladder128.mdl", true, -1.0f, 11.8f, 12.0f, 10.8f, 11 },
+        { "props_blueshift/bs_xen/bs_xen_survey_emergencyladder_frame.mdl", false, 0.f, 14.8f, -56.85f, 16.f, 8 },
+        { "props_blueshift/bs_xen/bs_xen_survey_emergencyladder_frame2.mdl", false, 0.f, 14.8f, 7.15f, 16.f, 4 },
     };
 
     // IBaseFileSystem (VBaseFileSystem011), first six entries; none of them
@@ -87,7 +113,10 @@ namespace
 
     // Reads the static prop lump of maps/<map>.bsp. Guarded: a file system
     // interface that does not match this layout must not take the game down.
-    bool ReadStaticProps(const char* map, std::vector<char>& lump, int& lumpVersion)
+    // The guarded file part: a plain lump into `lump`, or an LZMA one (its
+    // Valve header + stream) into `packed` with compressed = true.
+    bool ReadStaticPropsFile(const char* map, std::vector<char>& lump, int& lumpVersion, std::vector<char>& packed,
+        bool& compressed)
     {
         BMVR_SEH_SAVE_REGS();
         IBaseFileSystemMin* fs = FileSystem();
@@ -96,6 +125,7 @@ namespace
         char path[160];
         sprintf_s(path, "maps/%s.bsp", map);
         bool ok = false;
+        compressed = false;
         void* f = nullptr;
         BMVR_TRY
         {
@@ -117,14 +147,31 @@ namespace
                             {
                                 if (gl[i].id != 0x73707270)   // 'sprp'
                                     continue;
-                                if ((gl[i].flags & 1) || gl[i].len <= 12 || gl[i].len > (64 << 20))
+                                if (gl[i].len <= 12 || gl[i].len > (64 << 20))
                                 {
-                                    Game::logMsg("Ladder rungs: %s static props compressed or odd (flags %d len %d)",
+                                    Game::logMsg("Ladder rungs: %s static props odd (flags %d len %d)",
                                         map, gl[i].flags, gl[i].len);
                                     break;
                                 }
-                                lump.resize(gl[i].len);
                                 lumpVersion = gl[i].version;
+                                if (gl[i].flags & 1)
+                                {
+                                    // LZMA (all Blue Shift maps): len is the plain size,
+                                    // the packed size is in Valve's LZMA header.
+                                    char head[bmvr::lzma::kValveHeaderSize];
+                                    unsigned int actual = 0, packedLen = 0;
+                                    if (ReadAt(fs, f, gl[i].ofs, head, sizeof(head))
+                                        && bmvr::lzma::ValveHeader(head, sizeof(head), actual, packedLen)
+                                        && packedLen > 0 && packedLen < (64u << 20))
+                                    {
+                                        packed.resize(sizeof(head) + packedLen);
+                                        compressed = ReadAt(fs, f, gl[i].ofs, packed.data(), static_cast<int>(packed.size()));
+                                    }
+                                    if (!compressed)
+                                        Game::logMsg("Ladder rungs: %s static props: LZMA header not read", map);
+                                    break;
+                                }
+                                lump.resize(gl[i].len);
                                 ok = ReadAt(fs, f, gl[i].ofs, lump.data(), gl[i].len);
                                 break;
                             }
@@ -137,7 +184,22 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
             Game::logMsg("Ladder rungs: reading %s faulted (file system layout?)", path);
-            ok = false;
+            compressed = false;
+            return false;
+        }
+        return ok || compressed;
+    }
+
+    bool ReadStaticProps(const char* map, std::vector<char>& lump, int& lumpVersion)
+    {
+        std::vector<char> packed;
+        bool compressed = false;
+        bool ok = ReadStaticPropsFile(map, lump, lumpVersion, packed, compressed);
+        if (ok && compressed)
+        {
+            ok = bmvr::lzma::DecodeValve(packed.data(), packed.size(), lump, 64u << 20);
+            Game::logMsg("Ladder rungs: %s static props LZMA %u -> %u bytes%s", map,
+                static_cast<unsigned>(packed.size()), static_cast<unsigned>(lump.size()), ok ? "" : " (decode failed)");
         }
         return ok;
     }
@@ -226,7 +288,7 @@ namespace
             auto toWorld = [&](float x, float y, float z) { return origin + f * x + left * y + u * z; };
             for (int k = 0; k < m.count; ++k)
             {
-                const float z = m.z0 + m.step * k;
+                const float z = m.zs ? m.zs[k] : m.z0 + m.step * k;
                 bmvr::ladders::Rung rung;
                 rung.model = modelOf[type];
                 if (m.lateralX)
