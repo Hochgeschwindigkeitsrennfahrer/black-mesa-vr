@@ -6777,6 +6777,39 @@ namespace
             // frame the unloaded idle is still shown after the seat.
             if (haveSeatFixed)
                 std::memcpy(m, seatFixed, sizeof(seatFixed));
+            // Blue Shift crossbow just loaded: the game still shows its
+            // unloaded idle for a moment, string loose in front of the bolt,
+            // so the string snapped forward (user 2026-12-01). Loaded with the
+            // string ahead of the bolt: drawn at the cocked spot.
+            if (def.slideAxis == 3 && st == MagReload::kLoaded && def.slideDepth > 0.f)
+            {
+                static thread_local unsigned char* s_strHdr = nullptr;
+                static thread_local int s_str[3] = { -1, -1, -1 };
+                if (s_strHdr != hdr)
+                {
+                    s_strHdr = hdr;
+                    s_str[0] = FindStudioBoneIndex(hdr, "String_C");
+                    s_str[1] = FindStudioBoneIndex(hdr, "String_C_R");
+                    s_str[2] = FindStudioBoneIndex(hdr, "String_C_L");
+                }
+                if (s_str[0] >= 0 && s_str[0] < nBones)
+                {
+                    const float* sc = bones + s_str[0] * 12;
+                    const Vector boltC = local(m, def.magCenter);
+                    if ((Vector(sc[3], sc[7], sc[11]) - boltC).Dot(f) > 0.f)
+                    {
+                        const Vector dv = f * (-def.slideDepth * vmScale);
+                        for (int k : s_str)
+                        {
+                            if (k < 0 || k >= nBones)
+                                continue;
+                            bones[k * 12 + 3] += dv.x;
+                            bones[k * 12 + 7] += dv.y;
+                            bones[k * 12 + 11] += dv.z;
+                        }
+                    }
+                }
+            }
             // MP5 (WeaponDef::tipSnapCm): the seated magazine can be taken
             // hold of (fist within 7 cm of its centre) and pulled out: held,
             // the hand 8 cm further down the gun than where it took hold
@@ -7445,11 +7478,21 @@ namespace
                 {
                     // The seated pose, as far down the axis as the hand has not
                     // pushed it yet (never past the seat).
+                    const Vector handC = local(m, def.magCenter);
                     const float p = std::clamp(along, -depth, 0.f);
                     std::memcpy(m, seat, sizeof(seat));
                     m[3] += A.x * p;
                     m[7] += A.y * p;
                     m[11] += A.z * p;
+                    // The glove goes with it: it holds the magazine / bolt on
+                    // the rail, not the controller.
+                    {
+                        const Vector sh = local(m, def.magCenter) - handC;
+                        MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
+                        MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
+                        MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
+                        MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
+                    }
                     const float in = 1.f + p / (depth > 1e-4f ? depth : 1.f);
                     MagReload::g_MagSlide.store(in, std::memory_order_relaxed);
                     // Blue Shift crossbow: the string (String_C and its two

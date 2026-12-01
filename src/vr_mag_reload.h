@@ -138,6 +138,11 @@ namespace MagReload
     // Game -> draw: the action just cycled; the slide / handle goes home
     // while the hand stays on it (the stroke restarts from the hand).
     extern std::atomic<bool> g_BoltRearm;
+    // Draw -> glove draw: while a magazine / bolt rides its rail, the left
+    // glove is moved by this (world units) so it stays on it instead of the
+    // controller (user 2026-12-01); g_GloveShiftMs = when it was last set.
+    extern std::atomic<float> g_GloveShift[3];
+    extern std::atomic<unsigned> g_GloveShiftMs;
     // Draw -> game (MP5 charging handle, HK slap): how far (cm) the hand
     // holding the handle has moved up the gun since it took it (a flick up
     // at the back locks it in the notch), and a fast strike of the free hand

@@ -1765,6 +1765,19 @@ bool BmVrGloves::DrawForEye(
             StoreLeftFistCentre(hand.asset, hand.palette, world, *origins[0], *angles[0]);
         if (i == 0)
             StoreLeftClipWrist(hand.asset, world, *origins[0], *angles[0], drawnClip);
+        // A magazine / bolt riding its rail: the glove stays on it (moved
+        // after the fist measurements above, which must stay controller-based).
+        if (i == 0)
+        {
+            const unsigned ms = MagReload::g_GloveShiftMs.load(std::memory_order_relaxed);
+            if (ms != 0 && GetTickCount() - ms < 100
+                && MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand)
+            {
+                world.m[12] += MagReload::g_GloveShift[0].load(std::memory_order_relaxed);
+                world.m[13] += MagReload::g_GloveShift[1].load(std::memory_order_relaxed);
+                world.m[14] += MagReload::g_GloveShift[2].load(std::memory_order_relaxed);
+            }
+        }
         // Left-handed mode: reflect the glove across its controller's own
         // vertical plane (through the controller, normal = its right axis).
         if (lefty)

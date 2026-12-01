@@ -24823,6 +24823,8 @@ std::atomic<bool> MagReload::g_SlideLocked{ false };
 std::atomic<bool> MagReload::g_BoltGrab{ false };
 std::atomic<bool> MagReload::g_MagHold{ false };
 std::atomic<bool> MagReload::g_BoltRearm{ false };
+std::atomic<float> MagReload::g_GloveShift[3]{};
+std::atomic<unsigned> MagReload::g_GloveShiftMs{ 0 };
 std::atomic<float> MagReload::g_BoltLiftCm{ 0.f };
 std::atomic<bool> MagReload::g_BoltSlap{ false };
 std::atomic<float> MagReload::g_MagScore{ 9.f };
@@ -25161,7 +25163,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -8.93f, -8.32f }, { 1.04f, -14.23f, 1.49f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.26f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f, -1, 0.85f, 40.f, 3.f },
+          0.f, 5.26f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 0.8f, -1, 0.85f, 40.f, 3.f },
         // Slide locks back when fired dry (user 2026-11-24: realistic, and
         // shows the gun is empty); a short rack with the new magazine seated
         // lets it forward.
@@ -25207,7 +25209,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -0.39f, 0.94f }, { 0.67f, -0.07f, -0.02f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.31f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f, -1, 0.85f, 40.f, 3.f },
+          0.f, 5.31f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 0.8f, -1, 0.85f, 40.f, 3.f },
         // Magazine (bodygroup mag, carries its top round) only drawn while
         // the hands need it (BlueShiftMagBody in hooks.cpp). Its reload pose
         // holds it deep in the palm (user 2026-12-01: hard to bring up to the
@@ -26489,10 +26491,21 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 PulseHandHaptic(OffHandRole(), 2000, 0.6f);
                 Game::logMsg("Mag reload: mp5 handle locked back in the notch");
             }
-            else if (s_back && (pull <= 0.3f || released))
+            // Let go fully back: it stays there, bolt open (user 2026-12-01:
+            // it always sprang home, so the slap could not be used).
+            else if (s_back && released)
             {
                 s_back = false;
-                mp5Home(released ? "let go at the back" : "brought forward");
+                w.handleLocked = true;
+                w.chambered = false;
+                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
+                PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+                Game::logMsg("Mag reload: mp5 handle let go at the back, stays locked back");
+            }
+            else if (s_back && pull <= 0.3f)
+            {
+                s_back = false;
+                mp5Home("brought forward");
             }
         }
         if (released)
