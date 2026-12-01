@@ -1822,6 +1822,13 @@ public:
     // True while a G-Man is in front of the player (see UpdateGmanGesture).
     // Written on the game thread, read by the glove draw.
     bool GmanGestureActive() const { return m_GmanGestureActive.load(std::memory_order_relaxed); }
+    // Blue Shift first-person scenes (door knock, shooting range, keycard...)
+    // draw the game's own arms. While they do, the VR hands, held weapon, wrist
+    // HUD and aim aid are not drawn, or there would be a third arm.
+    bool OnBlueShiftMap() const { return m_BlueShiftMap.load(std::memory_order_relaxed); }
+    void NoteGameArmsDrawn() { m_GameArmsDrawnMs.store(GetTickCount64(), std::memory_order_relaxed); }
+    bool GameArmsShown() const { return m_GameArmsShown.load(std::memory_order_relaxed); }
+    void UpdateGameArms();
     bool TwoHandGripActive() const { return m_TwoHandActive; }
     // VrStockHandPose: the drawn gun's stock left-hand finger joints in idle,
     // relative to L_Wrist (thumb..pinky x 3 segments, 3x4 rows, game units).
@@ -2342,6 +2349,9 @@ private:
     int m_GmanEntityCount = 0;
     unsigned m_GmanLoadEpoch = 0;      // m_LoadEpoch the model indexes belong to
     std::atomic<bool> m_GmanGestureActive{ false };
+    std::atomic<bool> m_BlueShiftMap{ false };
+    std::atomic<bool> m_GameArmsShown{ false };
+    std::atomic<ULONGLONG> m_GameArmsDrawnMs{ 0 };
     bool m_OnGun = false;
     int m_GunPropIndex = 0;
     // Right hand within reach of a gun's mount while not on it: R2 grabs
