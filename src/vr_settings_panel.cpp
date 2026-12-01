@@ -2134,7 +2134,7 @@ namespace
         if (r.fmt && std::strncmp(r.fmt, "fixed", 5) == 0 && std::strchr(r.fmt, ':'))
             return std::string(std::strchr(r.fmt, ':') + 1) + " (fixed)";
         if (r.fmt && std::strcmp(r.fmt, "gunhand_note") == 0)
-            return bmvr::g_LeftHanded ? "Your own bindings are kept; pick the Left-handed preset to mirror them"
+            return bmvr::g_LeftHanded ? "Your own bindings are kept; the Left-handed preset replaces them with its layout"
                                       : "Buttons are still left-handed; pick a preset to change them";
         if (r.fmt && std::strcmp(r.fmt, "foveation") == 0)
             return bmvr::FoveationStatusText();
