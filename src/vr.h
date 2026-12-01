@@ -1015,7 +1015,11 @@ public:
     // pair is drawn (live otherwise): the gun's draw-time bone re-target, the
     // laser start and the shot direction use the same tracking sample as the
     // HUD and gloves, also when the render thread updates tracking mid-pair.
-    const Vector& GunTrackPos() const { return m_StereoFramePoseActive ? m_StereoFrameGunPos : m_RightControllerPosAbs; }
+    // GunWallBlock: plus the push-back that keeps the barrel out of walls
+    // (tracking space, UpdateGunWallBlock), so gun, hands, laser and shot
+    // origin move back together. GunTrackPosRaw = where the controller is.
+    const Vector& GunTrackPosRaw() const { return m_StereoFramePoseActive ? m_StereoFrameGunPos : m_RightControllerPosAbs; }
+    Vector GunTrackPos() const { return GunTrackPosRaw() + m_GunBlockTrack; }
     const QAngle& GunTrackAng() const { return m_StereoFramePoseActive ? m_StereoFrameGunAng : m_RightControllerAngAbs; }
     void GunBasis(Vector& f, Vector& r, Vector& u) const
     {
@@ -1633,6 +1637,10 @@ public:
     bool TakeHudPaintFor(int kind);
     bool HudPaintedThisFrame() const { return m_HudPaintedThisFrame.load(std::memory_order_acquire); }
     void UpdateCrowbarMelee();
+    // Gun vs walls (vr_gun_collision.cpp, input thread): barrel trace from the
+    // controller's grip to the muzzle; contact pulses the gun hand
+    // (GunWallHaptics), GunWallBlock pushes the gun back out (m_GunBlockTrack).
+    void UpdateGunWallBlock();
     // Hand throw: sampled every input frame; read by the server grenade hooks.
     void SampleThrowHand();
     void RecordThrowPose(const Vector& trackingPos, int64_t poseTimeNs);
@@ -2221,6 +2229,13 @@ private:
     DWORD m_CrowbarNextSwingSoundMs = 0;
     void* m_PhysicalCrowbarModel = nullptr;
     int m_PhysicalCrowbarLoadTries = 0;
+    Vector m_GunBlockTrack{};          // tracking-space push-back, read under m_ControllerMutex
+    bool m_GunWallTouching = false;
+    float m_GunWallLastPulseDepth = 0.f;
+    DWORD m_GunWallLastPulseMs = 0;
+    DWORD m_GunWallClearSinceMs = 0;
+    Vector m_GunWallPrevGrip{};
+    DWORD m_GunWallPrevMs = 0;
     Vector m_AimCrosshairWorld{};
     bool m_AimCrosshairValid = false;
     bool m_AimBeamValid = false;

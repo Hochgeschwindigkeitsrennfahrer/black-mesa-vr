@@ -7593,6 +7593,8 @@ void VR::ProcessInput()
     if (!paused && !MenuGameplayBlocked() && !m_WeaponMenuOpen && !m_EmptyHands)
         UpdateCrowbarMelee();
     if (!paused)
+        UpdateGunWallBlock();
+    if (!paused)
         SampleThrowHand();
     m_WearingHevSuit = m_Game->LocalPlayerHasSuit();
     m_HasHevSuit = !bmvr::g_HideHandsWithoutSuit || m_WearingHevSuit;

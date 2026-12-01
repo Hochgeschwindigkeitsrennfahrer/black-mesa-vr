@@ -37,6 +37,7 @@ set(BMVR_SOURCES
   src/vr_button_map.cpp
   src/vr_controller_models.cpp
   src/vr_crowbar.cpp
+  src/vr_gun_collision.cpp
   src/vr_xen_fog.cpp
   src/vr_godrays.cpp
   src/vr_xen_fog_patch.cpp
