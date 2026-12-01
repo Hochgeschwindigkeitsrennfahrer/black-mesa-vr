@@ -2909,6 +2909,25 @@ namespace
             || std::strstr(name, "\\V_") != nullptr;
     }
 
+    // Blue Shift's first-person scene arms (bs_interaction_hands*.mdl), a prop
+    // and not a viewmodel. Cached by pointer like CachedModelIsViewmodel.
+    bool CachedModelIsSceneArms(void* pModel)
+    {
+        struct Entry { void* model; bool isArms; bool filled; };
+        static Entry cache[256]{};
+        if (!pModel)
+            return false;
+        const unsigned i = (static_cast<unsigned>(reinterpret_cast<uintptr_t>(pModel) >> 4)) & 255u;
+        if (cache[i].filled && cache[i].model == pModel && !cache[i].isArms)
+            return false;
+        const char* name = nullptr;
+        if (Hooks::m_Game && Hooks::m_Game->m_ModelInfo)
+            name = SafeModelName(Hooks::m_Game->m_ModelInfo, pModel);
+        const bool arms = name && std::strstr(name, "bs_interaction_hands") != nullptr;
+        cache[i] = { pModel, arms, true };
+        return arms;
+    }
+
     bool CachedModelIsViewmodel(void* pModel)
     {
         struct Entry { void* model; bool isVm; bool filled; };
@@ -12927,6 +12946,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 modelName = modelNameBuf;
             }
         }
+        if (!isViewmodel && m_VR && m_VR->OnBlueShiftMap() && CachedModelIsSceneArms(pModel))
+            m_VR->NoteGameArmsDrawn();
         static int s_dmeEnter;
         if (s_dmeEnter < 6)
         {
@@ -12970,6 +12991,9 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         isViewmodel = false;
         Game::logMsg("DME info SEH - passthrough original");
     }
+    // Blue Shift scene arms on screen: the held weapon is not drawn either.
+    if (isViewmodel && m_VR && m_VR->GameArmsShown())
+        return;
     // Satchel (VrSatchelHands): the bag is thrown by the left hand, so the
     // stock throw clip (and the bag in it) is not drawn.
     if (isViewmodel && modelName && m_VR && m_VR->SatchelHandsActive() && std::strstr(modelName, "v_satchel")

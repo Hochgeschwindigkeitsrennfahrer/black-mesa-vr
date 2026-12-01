@@ -3950,6 +3950,9 @@ void VR::OnLevelInit(const char* newmap)
     m_GmanScanMs = 0;
     m_GmanEntityCount = 0;
     m_GmanGestureActive.store(false, std::memory_order_relaxed);
+    m_BlueShiftMap.store(m_CurrentMapName.find("bs_") == 0, std::memory_order_relaxed);
+    m_GameArmsDrawnMs.store(0, std::memory_order_relaxed);
+    m_GameArmsShown.store(false, std::memory_order_relaxed);
     Game::logMsg("LevelInit map=%s eligible=%d", m_CurrentMapName.c_str(), m_GameplayEligible ? 1 : 0);
     ResetDevCheatRows();
     m_DmgMapLoaded = true;
@@ -14947,7 +14950,9 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     // Scoped: the view is the magnified scope picture, so gloves and the hand
     // HUD would be drawn magnified across it (the two-hand support glove sat
     // over the lower half of the lens).
-    if (m_ScopeZoomActive)
+    // The game's own arms are acting out a scene: no second pair next to them.
+    const bool gameArms = GameArmsShown();
+    if (m_ScopeZoomActive || gameArms)
         drawGloves = false;
 
     // Offsets that no longer match the game (a Black Mesa update) only showed in bmvr_log.txt, so
@@ -15304,7 +15309,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     };
 
     const bool drawBoxes = drawOverlays && bmvr::g_VrHandsDebugBoxes && m_HasHevSuit;
-    bool wantHandHud = drawOverlays && bmvr::g_HandHud && m_Game && m_HasHevSuit && !m_ScopeZoomActive;
+    bool wantHandHud = drawOverlays && bmvr::g_HandHud && m_Game && m_HasHevSuit && !m_ScopeZoomActive && !gameArms;
     bool wantOverlay = drawOverlays && (drawBoxes
         || WeaponMenuOpen()
         || SettingsPanelOpen()
@@ -15432,7 +15437,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             && GetTickCount() - s_lastDrawn[stereoEye] < 300;
         if (SettingsPanelOpen() || WeaponMenuOpen())
             s_lastDrawn[1] = s_lastDrawn[2] = 0;
-        else if ((snap ? (aimBeamValid || aimCrosshairValid) : AimCrosshairVisible()) || RpgLockRingVisible() || beamRecent)
+        else if (!gameArms
+            && ((snap ? (aimBeamValid || aimCrosshairValid) : AimCrosshairVisible()) || RpgLockRingVisible() || beamRecent))
         {
             if (snap && bmvr::g_PerfLog && !AimCrosshairVisible())
             {
@@ -19209,6 +19215,7 @@ void VR::TickMatQueueFromRenderView()
         UpdateRpgLaserPoint();
     }
     UpdateGmanGesture();
+    UpdateGameArms();
     // Glove lighting samples GetLightForPoint here, not in the draw path.
     if (m_GameplayEligible && m_HmdPoseValid)
     {
@@ -19267,6 +19274,28 @@ void VR::ScanMapForGman()
     m_GmanMapListed = listed ? 1 : 0;
     Game::logMsg("G-Man gesture: entity lump of %s (%d bytes) %s",
         m_CurrentMapName.c_str(), rc, listed ? "lists a G-Man" : "has no G-Man");
+}
+
+// Once per frame. The arms count as shown while their model was drawn in the
+// last 300 ms; during a scene camera they stay so until the camera lets go,
+// so looking away from the arms (culled) does not bring the VR hands back.
+void VR::UpdateGameArms()
+{
+    const ULONGLONG drawn = m_GameArmsDrawnMs.load(std::memory_order_relaxed);
+    const bool was = m_GameArmsShown.load(std::memory_order_relaxed);
+    bool shown = drawn != 0 && GetTickCount64() - drawn < 300;
+    bool viewEntitySet = false;
+    if (!shown && was && m_Game && m_Game->ReadLocalPlayerViewEntitySet(viewEntitySet))
+        shown = viewEntitySet;
+    if (shown == was)
+        return;
+    m_GameArmsShown.store(shown, std::memory_order_relaxed);
+    static int s_log;
+    if (s_log < 40)
+    {
+        ++s_log;
+        Game::logMsg("Blue Shift scene arms %s", shown ? "shown: VR hands and weapon hidden" : "gone: VR hands back");
+    }
 }
 
 void VR::UpdateGmanGesture()
