@@ -154,6 +154,10 @@
 # Bind.<controller>.<hand>.<button>[.hold]=<action>. The old switches
 # FlashlightOnSquare, SettingsTriangleHold and CrouchStickHold are turned
 # into such lines once on start and then removed.
+# Bind.<controller>.movestick=right: walk with the right stick, turn and
+# jump/crouch with the left (the "Left-handed" preset sets it). LeftHanded
+# (Controls > Gun hand) only moves the gun; the buttons are these lines. The
+# old LeftHandedControls mode is turned into such lines once on start.
 
 # Weapon menu: VR gear slot below the crowbar (opens the VR settings panel).
 # Off by default (WeaponMenuSettingsGear=true shows it); it shows anyway while

@@ -56,6 +56,8 @@ namespace bmvr
         // Overrides from VR/config.txt / the panel, key "touch.right.face1[.hold]".
         std::mutex g_BindMutex;
         std::map<std::string, BindAction> g_BindOverrides;
+        // Families whose move stick is the right one (Bind.<family>.movestick=right).
+        std::map<uint32_t, bool> g_MoveStickRight;
 
         constexpr uint32_t kBindFamilies[] = { L4D2VR_OPENXR_CONTROLLER_FAMILY_TOUCH, L4D2VR_OPENXR_CONTROLLER_FAMILY_HP_G2,
             L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES, L4D2VR_OPENXR_CONTROLLER_FAMILY_VIVE,
@@ -75,6 +77,20 @@ namespace bmvr
             if (hold)
                 k += ".hold";
             return k;
+        }
+
+        std::string MoveStickKey(uint32_t family)
+        {
+            return std::string(L4D2VR_ControllerFamilyName(StorageFamily(family))) + ".movestick";
+        }
+
+        // Stick up / down rows exist on the jump/crouch stick only: the other
+        // hand's are not part of a layout (presets, matching, saving).
+        bool SlotInLayout(uint32_t family, int hand, BindInput input)
+        {
+            if (input != BindInput::StickUp && input != BindInput::StickDown)
+                return true;
+            return hand == JumpCrouchStickHand(family);
         }
 
         bool IsPlayStation(const char* systemName)
@@ -165,7 +181,7 @@ namespace bmvr
         {
         case BindInput::StickUp:
         case BindInput::StickDown:
-            return hand == 1;
+            return hand == JumpCrouchStickHand(family);
         case BindInput::Trigger:
             return true;
         case BindInput::Grip:
@@ -263,6 +279,13 @@ namespace bmvr
         return s;
     }
 
+    bool MoveStickRight(uint32_t family)
+    {
+        std::lock_guard<std::mutex> lock(g_BindMutex);
+        auto it = g_MoveStickRight.find(StorageFamily(family));
+        return it != g_MoveStickRight.end() && it->second;
+    }
+
     BindSlot EffectiveBind(uint32_t family, int hand, BindInput input)
     {
         BindSlot s = DefaultBind(family, hand, input);
@@ -291,6 +314,22 @@ namespace bmvr
                 break;
             *dot = 0;
             p = dot + 1;
+        }
+        if (n == 2 && _stricmp(parts[1], "movestick") == 0)
+        {
+            uint32_t family = ~0u;
+            for (uint32_t f : kBindFamilies)
+                if (_stricmp(parts[0], L4D2VR_ControllerFamilyName(f)) == 0)
+                    family = f;
+            const bool right = value && _stricmp(value, "right") == 0;
+            if (family == ~0u || !value || (!right && _stricmp(value, "left") != 0))
+            {
+                Game::logMsg("Button map: ignored config Bind.%s=%s", key, value ? value : "");
+                return false;
+            }
+            std::lock_guard<std::mutex> lock(g_BindMutex);
+            g_MoveStickRight[family] = right;
+            return true;
         }
         BindAction a;
         if (n < 3 || !ParseBindAction(value, a))
@@ -381,6 +420,38 @@ namespace bmvr
         }
     }
 
+    void MigrateMirroredControls(std::vector<std::pair<std::string, std::string>>& set,
+        std::vector<std::string>& drop)
+    {
+        // Old meaning: bind hand b (by role) was read from controller 1 - b.
+        // The slot (p, input) now gets what (1 - p, input) did, at its effective
+        // value (defaults included), so a custom bind stays on the button it was on.
+        for (uint32_t f : kBindFamilies)
+        {
+            BindSlot was[kBindHands][kBindInputCount];
+            for (int h = 0; h < kBindHands; ++h)
+                for (int in = 0; in < kBindInputCount; ++in)
+                    was[h][in] = EffectiveBind(f, h, static_cast<BindInput>(in));
+            ResetBinds(f);
+            {
+                std::lock_guard<std::mutex> lock(g_BindMutex);
+                g_MoveStickRight[f] = true;
+            }
+            std::string key, value;
+            for (int p = 0; p < kBindHands; ++p)
+                for (int in = 0; in < kBindInputCount; ++in)
+                {
+                    const BindInput input = static_cast<BindInput>(in);
+                    if (!SlotInLayout(f, p, input))
+                        continue;
+                    SetBind(f, p, input, false, was[1 - p][in].press, key, value);
+                    SetBind(f, p, input, true, was[1 - p][in].hold, key, value);
+                }
+            CollectBindConfig(f, set, drop);
+        }
+        Game::logMsg("Button map: LeftHandedControls migrated: binds moved to the controller they acted on, move stick right");
+    }
+
     bool VrSettingsMapped(uint32_t family)
     {
         for (int hand = 0; hand < kBindHands; ++hand)
@@ -399,12 +470,15 @@ namespace bmvr
         std::lock_guard<std::mutex> lock(g_BindMutex);
         for (auto it = g_BindOverrides.begin(); it != g_BindOverrides.end();)
             it = it->first.compare(0, prefix.size(), prefix) == 0 ? g_BindOverrides.erase(it) : std::next(it);
+        g_MoveStickRight.erase(StorageFamily(family));
     }
 
     namespace
     {
         struct PresetEntry { int hand; BindInput input; bool hold; BindAction action; };
-        struct BindPreset { const char* name; bool needsFaces; std::vector<PresetEntry> entries; };
+        // mirrored: the default layout with the controllers swapped (each slot
+        // gets the other hand's default) and the move stick on the right.
+        struct BindPreset { const char* name; bool needsFaces; std::vector<PresetEntry> entries; bool mirrored = false; };
         const std::vector<BindPreset>& BindPresets()
         {
             static const std::vector<BindPreset> presets = {
@@ -419,13 +493,18 @@ namespace bmvr
                     { 1, BindInput::Face2, false, BindAction::Reload },
                     { 1, BindInput::Face2, true, BindAction::AltFire },
                     { 1, BindInput::StickUp, false, BindAction::Nothing } } },
+                // Gun hand left (user 2026-12-01): Fire, Alt-fire, Reload,
+                // weapon wheel and the jump/crouch stick on the left controller,
+                // Use, sprint and the off-hand buttons on the right, right stick
+                // walks. The fixed menu button stays on its controller.
+                { "Left-handed", false, {}, true },
             };
             return presets;
         }
 
         BindSlot PresetSlot(const BindPreset& p, uint32_t family, int hand, BindInput input)
         {
-            BindSlot s = DefaultBind(family, hand, input);
+            BindSlot s = DefaultBind(family, p.mirrored ? 1 - hand : hand, input);
             for (const PresetEntry& e : p.entries)
             {
                 if (e.hand != hand || e.input != input)
@@ -455,16 +534,27 @@ namespace bmvr
         return index >= 0 && index < BindPresetCount() && (!BindPresets()[index].needsFaces || FamilyHasFaces(family));
     }
 
-    int MatchBindPreset(uint32_t family)
+    int BindPresetLeftHanded()
     {
         for (int i = 0; i < BindPresetCount(); ++i)
+            if (BindPresets()[i].mirrored)
+                return i;
+        return -1;
+    }
+
+    int MatchBindPreset(uint32_t family)
+    {
+        const bool moveRight = MoveStickRight(family);
+        for (int i = 0; i < BindPresetCount(); ++i)
         {
-            if (!BindPresetUsable(i, family))
+            if (!BindPresetUsable(i, family) || BindPresets()[i].mirrored != moveRight)
                 continue;
             bool match = true;
             for (int hand = 0; hand < kBindHands && match; ++hand)
                 for (int in = 0; in < kBindInputCount && match; ++in)
                 {
+                    if (!SlotInLayout(family, hand, static_cast<BindInput>(in)))
+                        continue;
                     const BindSlot want = PresetSlot(BindPresets()[i], family, hand, static_cast<BindInput>(in));
                     const BindSlot have = EffectiveBind(family, hand, static_cast<BindInput>(in));
                     match = want.press == have.press && want.hold == have.hold;
@@ -481,7 +571,25 @@ namespace bmvr
             return;
         ResetBinds(family);
         std::string key, value;
-        for (const PresetEntry& e : BindPresets()[index].entries)
+        const BindPreset& p = BindPresets()[index];
+        if (p.mirrored)
+        {
+            {
+                std::lock_guard<std::mutex> lock(g_BindMutex);
+                g_MoveStickRight[StorageFamily(family)] = true;
+            }
+            for (int hand = 0; hand < kBindHands; ++hand)
+                for (int in = 0; in < kBindInputCount; ++in)
+                {
+                    const BindInput input = static_cast<BindInput>(in);
+                    if (!SlotInLayout(family, hand, input))
+                        continue;
+                    const BindSlot s = PresetSlot(p, family, hand, input);
+                    SetBind(family, hand, input, false, s.press, key, value);
+                    SetBind(family, hand, input, true, s.hold, key, value);
+                }
+        }
+        for (const PresetEntry& e : p.entries)
             SetBind(family, e.hand, e.input, e.hold, e.action, key, value);
         Game::logMsg("Button map: preset '%s' (%s)", BindPresets()[index].name,
             L4D2VR_ControllerFamilyName(StorageFamily(family)));
@@ -491,6 +599,13 @@ namespace bmvr
         std::vector<std::string>& drop)
     {
         std::lock_guard<std::mutex> lock(g_BindMutex);
+        {
+            auto it = g_MoveStickRight.find(StorageFamily(family));
+            if (it != g_MoveStickRight.end() && it->second)
+                set.emplace_back("Bind." + MoveStickKey(family), "right");
+            else
+                drop.push_back("Bind." + MoveStickKey(family));
+        }
         for (int hand = 0; hand < kBindHands; ++hand)
             for (int in = 0; in < kBindInputCount; ++in)
                 for (int hold = 0; hold < 2; ++hold)
@@ -520,8 +635,9 @@ namespace bmvr
 
     void ButtonMapper::LogLayout(const L4D2VROpenXrInputStateDesc& in) const
     {
-        Game::logMsg("Button map: controller %s (system '%s'), hold %d ms",
-            L4D2VR_ControllerFamilyName(m_Family), in.systemName, static_cast<int>(g_ButtonHoldMs));
+        Game::logMsg("Button map: controller %s (system '%s'), hold %d ms, move stick %s",
+            L4D2VR_ControllerFamilyName(m_Family), in.systemName, static_cast<int>(g_ButtonHoldMs),
+            MoveStickRight(m_Family) ? "right" : "left");
         for (int hand = 0; hand < kBindHands; ++hand)
         {
             char line[512];
@@ -558,21 +674,37 @@ namespace bmvr
             bindGen = static_cast<uint32_t>(g_BindOverrides.size()) * 7919u;
             for (const auto& [k, v] : g_BindOverrides)
                 bindGen = bindGen * 31u + static_cast<uint32_t>(v) + static_cast<uint32_t>(k.size());
+            for (const auto& [f, right] : g_MoveStickRight)
+                bindGen = bindGen * 31u + f * 2u + (right ? 1u : 0u);
         }
         if (family != m_Family || bindGen != m_LayoutGeneration)
         {
             m_Family = family;
             m_LayoutGeneration = bindGen;
             LogLayout(in);
+            for (int a = 0; a < kBindActionCount; ++a)
+                m_ActionHand[a] = -1;
+            for (int hand = 0; hand < kBindHands; ++hand)
+                for (int i = 0; i < kBindInputCount; ++i)
+                {
+                    const BindInput input = static_cast<BindInput>(i);
+                    if (!BindInputExists(family, in.rawHands[hand].buttons, hand, input))
+                        continue;
+                    const BindSlot s = EffectiveBind(family, hand, input);
+                    for (BindAction a : { s.press, s.hold })
+                    {
+                        int8_t& h = m_ActionHand[static_cast<int>(a)];
+                        h = h < 0 ? static_cast<int8_t>(hand) : h == hand ? h : 2;
+                    }
+                }
         }
+        const int jumpHand = JumpCrouchStickHand(family);
 
         // Physical state per input.
         bool down[kBindHands][kBindInputCount + 1] = {};
         for (int hand = 0; hand < kBindHands; ++hand)
         {
-            // Left-handed: each bind hand reads the other controller, so
-            // the whole layout (fire on the gun hand's trigger...) mirrors.
-            const L4D2VROpenXrRawHandDesc& r = in.rawHands[bmvr::MirrorControls() ? 1 - hand : hand];
+            const L4D2VROpenXrRawHandDesc& r = in.rawHands[hand];
             if (!r.valid)
                 continue;
             // Same thresholds as the helper's float actions (trigger 0.45),
@@ -590,14 +722,14 @@ namespace bmvr
             down[hand][kBindInputCount] = (r.buttons & L4D2VR_RAW_BUTTON_MENU) != 0;
         }
 
-        // Right stick up / down: past StickJumpCrouchThreshold, within
+        // Jump/crouch stick (the turn stick) up / down: past StickJumpCrouchThreshold, within
         // StickJumpCrouchAngle of vertical; with TurnBlocksJumpCrouch a stick
         // that went sideways (turn) does neither until it is back near the
         // centre. A started "down" lasts until the stick is back near the
         // centre (or pushed up), so sliding along the bottom edge to turn
         // keeps the player crouched. (Moved from ProcessInput.)
         {
-            const L4D2VROpenXrRawHandDesc& r = in.rawHands[bmvr::MirrorControls() ? 0 : 1];
+            const L4D2VROpenXrRawHandDesc& r = in.rawHands[jumpHand];
             bool up = false, dn = false;
             if (r.valid && !ctx.stickBlocked)
             {
@@ -627,8 +759,8 @@ namespace bmvr
                 m_StickTurned = false;
                 m_StickCrouchHeld = false;
             }
-            down[1][static_cast<int>(BindInput::StickUp)] = up;
-            down[1][static_cast<int>(BindInput::StickDown)] = dn;
+            down[jumpHand][static_cast<int>(BindInput::StickUp)] = up;
+            down[jumpHand][static_cast<int>(BindInput::StickDown)] = dn;
         }
 
         const uint32_t holdMs = static_cast<uint32_t>(g_ButtonHoldMs);
@@ -643,7 +775,8 @@ namespace bmvr
                 BindSlot slot;
                 if (i == kBindInputCount)
                 {
-                    // Menu / system button: fixed Pause on the left hand.
+                    // Menu / system button: fixed Pause on the left controller
+                    // (PS VR2: Create), in every layout.
                     if (hand == 0)
                     {
                         slot.press = BindAction::Pause;

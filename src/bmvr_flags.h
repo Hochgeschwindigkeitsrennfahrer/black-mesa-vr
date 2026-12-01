@@ -260,12 +260,10 @@ namespace bmvr
     extern bool g_HideCrosshair;
     extern bool g_MatchHmdHz;
     extern bool g_DisableViewBob;
+    // Gun hand left (CONTROLS > Gun hand): weapon model, gloves, grab zones,
+    // manual reloads and HUD mirrored. The buttons and sticks are the bind
+    // layout's (the "Left-handed" preset, vr_button_map.h), not this flag's.
     extern bool g_LeftHanded;
-    // Left-handed mode: also mirror the controls (fire on the left trigger,
-    // move on the right stick, weapon wheel on the left hand). Off = the
-    // normal control scheme with only the hands, gun and HUD mirrored.
-    extern bool g_LeftHandedControls;
-    inline bool MirrorControls() { return g_LeftHanded && g_LeftHandedControls; }
     // AutoRecenterOnResume (default true): closing the pause menu (GameUI) in
     // a map recenters the head position (not the turn direction), so a walk
     // away from the play spot while paused does not leave the eye in walls.

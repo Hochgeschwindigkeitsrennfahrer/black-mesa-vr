@@ -1869,8 +1869,8 @@ public:
     vr::ETrackedControllerRole GunHandRole() const { return AimControllerRole(); }
     vr::ETrackedControllerRole OffHandRole() const;
     bool GunHandIsLeft() const;
-    // The weapon wheel's hand (physical): the one whose stick opens it, the
-    // gun hand with mirrored left-handed controls, else the right.
+    // The weapon wheel's hand (physical): the controller its button is
+    // mapped on (bind layout), the gun hand when that is unclear.
     bool WeaponMenuHandLeft() const;
     const Vector& WeaponMenuHandPosAbs() const;
     vr::ETrackedControllerRole WeaponMenuHandRole() const;

@@ -26,11 +26,12 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   again to let go) and **Grip area scale** (a bigger zone if the gun is hard to take).
 - **Manual reloads:** pull the magazine, take a new one from your hip and seat it, rack the slide or bolt, load
   shotgun shells one by one. On by default; Hands & Weapons > Physical weapons off = reload with a button.
-- **Left-handed mode** (Hands & Weapons > Hands & HUD > Left-handed): the gun in the left hand with everything else
-  mirrored: the weapon model (Black Mesa's own hands on it), the controls (fire on the left trigger, move with the
-  right stick, turn with the left), the grab zones (ammo at the right hip, pistol at the left hip) and the manual
-  reloads with the right hand. The sights stay where they are, so aim is unchanged. "Left-handed controls" off keeps
-  the normal control scheme and only mirrors the hands, gun and HUD.
+- **Left-handed mode** (Controls > Gun hand: Left): the gun in the left hand with everything else mirrored: the
+  weapon model (Black Mesa's own hands on it), the grab zones (ammo at the right hip, pistol at the left hip) and the
+  manual reloads with the right hand. The sights stay where they are, so aim is unchanged. The buttons are the
+  "Left-handed" preset (fire on the left trigger, move with the right stick, turn and jump/crouch with the left),
+  picked for you when your buttons were at the defaults; with your own bindings they stay as they are. Any other
+  preset (or your own layout) works with either gun hand.
 - **Reload guides:** an orange, VHS-style hologram on the gun shows the next reload step: where the ejected magazine
   goes back in, then the slide or charging handle to pull, the shotgun's loading port and pump, and the grenade's pin.
   It shows once a magazine comes out or the trigger clicks on an empty gun, and brightens as your hand gets there.

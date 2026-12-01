@@ -6813,8 +6813,9 @@ bool VR::GetAnalogActionData(vr::VRActionHandle_t handle, vr::InputAnalogActionD
         uint32_t actionIndex = static_cast<uint32_t>(handle);
         if (actionIndex == 0 || actionIndex >= L4D2VR_OPENXR_ACTION_COUNT)
             return false;
-        // Left-handed with mirrored controls: move with the right stick, turn with the left.
-        if (bmvr::MirrorControls())
+        // Bind layout with the move stick on the right (the Left-handed preset):
+        // move with the right stick, turn with the left.
+        if (bmvr::MoveStickRight(m_OpenXrLastInputState.reserved0))
         {
             const uint32_t walk = static_cast<uint32_t>(L4D2VROpenXrActionId::Walk);
             const uint32_t turn = static_cast<uint32_t>(L4D2VROpenXrActionId::Turn);
@@ -7400,16 +7401,12 @@ void VR::UpdateButtonMap()
     // On a ladder (hand climbing) both grips hold the ladder: no mapped
     // grip action (flashlight) even with the hand off to the side.
     const bool onLadderNow = m_LadderActive.load(std::memory_order_acquire);
-    // Bind hand b reads physical hand (mirrored controls: the other one,
-    // ButtonMapper); the gesture flags are by role (left = the off hand),
-    // the ladder touches by physical hand.
+    // Bind hands are physical; the gesture flags are by role (left = the
+    // off hand), the ladder touches by physical hand.
     const int offPhys = bmvr::g_LeftHanded ? 1 : 0;
-    for (int b = 0; b < 2; ++b)
-    {
-        const int phys = bmvr::MirrorControls() ? 1 - b : b;
-        ctx.gripInGestureZone[b] = (phys == offPhys ? m_GestureZoneLeft : m_GestureZoneRight) || onLadderNow
+    for (int phys = 0; phys < 2; ++phys)
+        ctx.gripInGestureZone[phys] = (phys == offPhys ? m_GestureZoneLeft : m_GestureZoneRight) || onLadderNow
             || m_LadderTouch[phys].load(std::memory_order_acquire);
-    }
     ctx.stickBlocked = m_WeaponMenuOpen;
     m_ButtonMapper.Update(in, ctx, GetTickCount());
 
@@ -13472,11 +13469,11 @@ bool VR::MenuSelectHeld() const
 {
     if (PressedDigitalAction(m_ActionMenuSelect))
         return true;
-    // Mirrored left-handed controls: the left face buttons are the A / B
-    // of the gun hand (the fixed menu layout binds the right ones).
+    // Left-handed bind layout (move stick right): the left face buttons are
+    // the A / B of the gun hand (the fixed menu layout binds the right ones).
     const L4D2VROpenXrRawHandDesc& r = m_OpenXrLastInputState.rawHands[0];
-    return bmvr::MirrorControls() && m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid
-        && (r.buttons & L4D2VR_RAW_BUTTON_FACE1) != 0;
+    return m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid && (r.buttons & L4D2VR_RAW_BUTTON_FACE1) != 0
+        && bmvr::MoveStickRight(m_OpenXrLastInputState.reserved0);
 }
 
 bool VR::MenuBackHeld() const
@@ -13484,8 +13481,8 @@ bool VR::MenuBackHeld() const
     if (PressedDigitalAction(m_ActionMenuBack))
         return true;
     const L4D2VROpenXrRawHandDesc& r = m_OpenXrLastInputState.rawHands[0];
-    return bmvr::MirrorControls() && m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid
-        && (r.buttons & L4D2VR_RAW_BUTTON_FACE2) != 0;
+    return m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid && (r.buttons & L4D2VR_RAW_BUTTON_FACE2) != 0
+        && bmvr::MoveStickRight(m_OpenXrLastInputState.reserved0);
 }
 
 bool VR::MenuTriggerClickHeld(bool& latch) const
@@ -14550,7 +14547,13 @@ vr::ETrackedControllerRole VR::AimControllerRole() const
 // hand" in the right-handed code (support grip, magazines, ammo pouch, pin,
 // satchel bag) is the off hand, everything "right" the gun hand.
 bool VR::GunHandIsLeft() const { return bmvr::g_LeftHanded; }
-bool VR::WeaponMenuHandLeft() const { return bmvr::MirrorControls(); }
+bool VR::WeaponMenuHandLeft() const
+{
+    // The controller the weapon menu is mapped on; mapped on both or neither
+    // (or no button mapping): the gun hand.
+    const int h = m_ButtonMapper.ActionHand(bmvr::BindAction::WeaponMenu);
+    return h == 0 || h == 1 ? h == 0 : bmvr::g_LeftHanded;
+}
 const Vector& VR::WeaponMenuHandPosAbs() const { return WeaponMenuHandLeft() ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs; }
 vr::ETrackedControllerRole VR::WeaponMenuHandRole() const
 {

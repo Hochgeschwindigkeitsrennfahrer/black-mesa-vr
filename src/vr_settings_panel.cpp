@@ -185,11 +185,6 @@ namespace
             // developer rows (size, gun hand, roll, HUD offsets) only show with
             // "Show developer rows"; the tab reset covers them.
             { "HANDS & HUD", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // Gun in the left hand, everything mirrored: the weapon model, buttons and
-            // move/turn sticks, grab zones, manual reloads with the right hand.
-            { "Left-handed", RowKind::Toggle, "LeftHanded", &bmvr::g_LeftHanded, nullptr, 0, 0, 0, nullptr },
-            // Off: the normal control scheme, only the hands, gun and HUD mirrored.
-            { "Left-handed controls", RowKind::Toggle, "LeftHandedControls", &bmvr::g_LeftHandedControls, nullptr, 0, 0, 0, nullptr },
             { "Health/ammo on the hands", RowKind::Toggle, "VrHandHud", &bmvr::g_HandHud, nullptr, 0, 0, 0, nullptr },
             { "Red edges when hit", RowKind::Toggle, "DamageFlash", &bmvr::g_DamageFlash, nullptr, 0, 0, 0, nullptr },
             { "Hit flash strength", RowKind::Number, "DamageFlashStrength", nullptr, &bmvr::g_DamageFlashStrength, 0.1f, 0.1f, 1.f, "%.1f" },
@@ -310,6 +305,12 @@ namespace
             // Left column = left controller, right column = right controller. Headings name
             // the detected controller; button names follow it (A/B, Cross/Circle).
             { "LAYOUT", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Gun in the left hand: weapon model, gloves, grab zones and manual reloads
+            // mirrored. With the buttons at the defaults it also picks the Left-handed
+            // preset (and back); own bindings are kept (note row below).
+            { "Gun hand", RowKind::Toggle, "LeftHanded", &bmvr::g_LeftHanded, nullptr, 0, 0, 0, "Right|Left" },
+            { "", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "gunhand_note" },
+            // Default / Jump on A / Left-handed (the controllers swapped, right stick walks).
             { "Preset", RowKind::BindPreset, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Hold this long for a button's hold action; let go earlier for its press action.
             { "Hold time", RowKind::Number, "ButtonHoldMs", nullptr, &bmvr::g_ButtonHoldMs, 50.f, 200.f, 1500.f, "%.0f ms" },
@@ -333,12 +334,15 @@ namespace
             { "", RowKind::Bind, nullptr, nullptr, nullptr, 0, 0, 0, "L.face4.hold" },
             { "", RowKind::Bind, nullptr, nullptr, nullptr, 0, 0, 0, "L.stickclick" },
             { "", RowKind::Bind, nullptr, nullptr, nullptr, 0, 0, 0, "L.stickclick.hold" },
-            { "Stick", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "fixedL:Move" },
+            { "", RowKind::Bind, nullptr, nullptr, nullptr, 0, 0, 0, "L.stickup" },
+            { "", RowKind::Bind, nullptr, nullptr, nullptr, 0, 0, 0, "L.stickdown" },
+            { "Stick", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "fixedL:stick" },
             { "Menu button", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "fixedL:Pause" },
             { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // Right stick pushed up / down = the Stick up / Stick down actions below.
-            // Crouch hold vs toggle is the Stick down mapping (was CrouchStickHold).
-            { "RIGHT STICK: JUMP / CROUCH", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // The turn stick (right; left in the Left-handed preset) pushed up / down =
+            // its Stick up / Stick down actions. Crouch hold vs toggle is the Stick down
+            // mapping (was CrouchStickHold).
+            { "JUMP / CROUCH STICK", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "How far to push", RowKind::Number, "StickJumpCrouchThreshold", nullptr, &bmvr::g_StickJumpCrouchThreshold, 0.05f, 0.3f, 0.95f, "%.2f" },
             { "Max sideways angle", RowKind::Number, "StickJumpCrouchAngle", nullptr, &bmvr::g_StickJumpCrouchAngle, 5.f, 10.f, 45.f, "%.0f\xB0" },
             { "No jump/crouch while turning", RowKind::Toggle, "TurnBlocksJumpCrouch", &bmvr::g_TurnBlocksJumpCrouch, nullptr, 0, 0, 0, nullptr },
@@ -360,7 +364,7 @@ namespace
             { "", RowKind::Bind, nullptr, nullptr, nullptr, 0, 0, 0, "R.stickclick.hold" },
             { "", RowKind::Bind, nullptr, nullptr, nullptr, 0, 0, 0, "R.stickup" },
             { "", RowKind::Bind, nullptr, nullptr, nullptr, 0, 0, 0, "R.stickdown" },
-            { "Stick sideways", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "fixedR:Turn" },
+            { "Stick sideways", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "fixedR:stick" },
             { "GRAPHICS", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "PERFORMANCE", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Frame cap", RowKind::Choice, "FrameCap", nullptr, &bmvr::g_FrameCapMode, 1.f, 0.f, 2.f, "Off|Headset +10|2x headset" },
@@ -607,10 +611,6 @@ namespace
     bool g_BindsChanged = false;     // saved on close (Bind.<family>.* keys)
     int g_PickerRow = -1;            // Bind row whose action picker is open
 
-    // Left-handed mode: bind hand 0 (the off hand) is read from the right
-    // controller and 1 (the gun hand) from the left (ButtonMapper), so the
-    // CONTROLS tab names and pictures that controller for it.
-    int PhysHand(int bindHand) { return bmvr::MirrorControls() ? 1 - bindHand : bindHand; }
     // Left/right swapped in a label (left-handed mode: the gesture slots and
     // controller headings are by role, the words by side).
     std::string SwapLeftRight(const std::string& s)
@@ -657,14 +657,14 @@ namespace
     bool BindRowHidden(const Row& r)
     {
         const BindRowSpec b = ParseBindRow(r);
-        return !b.ok || !bmvr::BindInputExists(g_PanelFamily, g_PanelRaw[PhysHand(b.hand)], PhysHand(b.hand), b.input);
+        return !b.ok || !bmvr::BindInputExists(g_PanelFamily, g_PanelRaw[b.hand], b.hand, b.input);
     }
     std::string BindRowLabel(const Row& r)
     {
         const BindRowSpec b = ParseBindRow(r);
         if (!b.ok)
             return r.label;
-        std::string s = bmvr::BindInputLabel(g_PanelFamily, g_PanelSystem, PhysHand(b.hand), b.input);
+        std::string s = bmvr::BindInputLabel(g_PanelFamily, g_PanelSystem, b.hand, b.input);
         if (b.hold)
             s += " (hold)";
         return s;
@@ -694,18 +694,34 @@ namespace
     // 2026-11-18: it was in both controller headings).
     std::string SectionText(const Row& r)
     {
-        // Left-handed mode: the controller headings name the physical side
-        // and the role.
-        if (bmvr::MirrorControls() && r.fmt && std::strcmp(r.fmt, "bind_head_left") == 0)
-            return "RIGHT CONTROLLER (OFF HAND)";
-        if (bmvr::MirrorControls() && r.fmt && std::strcmp(r.fmt, "bind_head_right") == 0)
+        // Columns are always the physical controllers (user 2026-12-01); with
+        // the gun in the left hand the headings add the role.
+        if (bmvr::g_LeftHanded && r.fmt && std::strcmp(r.fmt, "bind_head_left") == 0)
             return "LEFT CONTROLLER (GUN HAND)";
-        if (bmvr::MirrorControls() && r.label && std::strstr(r.label, "STICK"))
-            return SwapLeftRight(r.label);
+        if (bmvr::g_LeftHanded && r.fmt && std::strcmp(r.fmt, "bind_head_right") == 0)
+            return "RIGHT CONTROLLER (OFF HAND)";
         return r.label;
+    }
+    // The fixed stick line of a controller: the move stick tilts, the other
+    // one turns sideways (up / down = its Stick up / down binds).
+    bool FixedStickRow(const Row& r)
+    {
+        return r.kind == RowKind::Info && r.fmt && std::strncmp(r.fmt, "fixed", 5) == 0
+            && std::strcmp(r.fmt + 6, ":stick") == 0;
+    }
+    bool FixedStickMoves(const Row& r)
+    {
+        return (r.fmt[5] == 'R') == bmvr::MoveStickRight(g_PanelFamily);
+    }
+    // Gun hand and bind layout disagree (own bindings kept on a switch).
+    bool GunHandNoteShown()
+    {
+        return bmvr::g_LeftHanded != bmvr::MoveStickRight(g_PanelFamily);
     }
     std::string RowLabelText(const Row& r)
     {
+        if (FixedStickRow(r))
+            return FixedStickMoves(r) ? "Stick" : "Stick sideways";
         // Hip height rows are by the physical hip already (not swapped).
         if (bmvr::g_LeftHanded && r.key && std::strncmp(r.key, "Gesture", 7) == 0
             && std::strncmp(r.key, "GestureHip", 10) != 0)
@@ -769,7 +785,7 @@ namespace
         if (!bmvr::g_ControlsPicture || hand < 0 || hand > 1)
             return false;
         const bmvr::ctlmodel::Models* m = PanelModels();
-        return m && m->hand[PhysHand(hand)].ok;
+        return m && m->hand[hand].ok;
     }
     // Hand of a Bind / BindPicture / fixed Info row, else -1.
     int RowHand(const Row& r)
@@ -812,9 +828,9 @@ namespace
     {
         std::vector<Card> cards;
         const bmvr::ctlmodel::Models* m = PanelModels();
-        if (!m || !m->hand[PhysHand(hand)].ok)
+        if (!m || !m->hand[hand].ok)
             return cards;
-        const bmvr::ctlmodel::HandModel& hm = m->hand[PhysHand(hand)];
+        const bmvr::ctlmodel::HandModel& hm = m->hand[hand];
         auto cardFor = [&](int part, const std::string& head) -> Card& {
             for (Card& c : cards)
                 if (c.part == part)
@@ -872,7 +888,7 @@ namespace
                     part = bmvr::ctlmodel::kStick;   // drawn without a line if that is missing too
                 const std::string head = part == bmvr::ctlmodel::kStick ? (pad ? "Pad" : "Stick")
                     : dpad ? "D-pad"
-                    : bmvr::BindInputLabel(g_PanelFamily, g_PanelSystem, PhysHand(hand), b.input);
+                    : bmvr::BindInputLabel(g_PanelFamily, g_PanelSystem, hand, b.input);
                 CardLine line;
                 line.row = i;
                 line.caption = caption;
@@ -890,7 +906,7 @@ namespace
                 const int part = menu ? bmvr::ctlmodel::kMenu : bmvr::ctlmodel::kStick;
                 CardLine line;
                 line.row = i;
-                line.caption = menu ? "" : std::strcmp(r.label, "Stick sideways") == 0 ? "Sideways" : "Tilt";
+                line.caption = menu ? "" : FixedStickMoves(r) ? "Tilt" : "Sideways";
                 line.text = InfoText(r);
                 line.fixed = true;
                 const bool ps = L4D2VR_TextContainsI(g_PanelSystem, "PlayStation") || L4D2VR_TextContainsI(g_PanelSystem, "PS VR2");
@@ -910,7 +926,10 @@ namespace
                 ln.fixed = true;
                 c.lines.push_back(ln);
             };
-            std::string grab = hand == 0 ? "Gun with two hands" : "";
+            // Roles: the off hand (left, or right with the gun in the left hand)
+            // steadies the gun and has the action zones, the gun hand the weapon zones.
+            const bool offHand = hand == (bmvr::g_LeftHanded ? 1 : 0);
+            std::string grab = offHand ? "Gun with two hands" : "";
             if (bmvr::g_PhysicalLadders)
                 grab += grab.empty() ? "Ladders" : ", ladders";
             if (!grab.empty())
@@ -921,7 +940,7 @@ namespace
                 zones += zones.empty() ? "" : ", ";
                 zones += std::string(bmvr::GestureZoneName(z)) + " " + what;
             };
-            if (hand == 0)
+            if (offHand)
             {
                 for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
                 {
@@ -1357,7 +1376,8 @@ namespace
                 || (k == RowKind::Bind && BindRowHidden(rows[i]))
                 || (k == RowKind::BindPicture && !PictureShown(hand))
                 || (k != RowKind::BindPicture && hand >= 0 && PictureShown(hand))
-                || IsGestureSlotRow(rows[i]);   // the figure's card lines
+                || IsGestureSlotRow(rows[i])    // the figure's card lines
+                || (k == RowKind::Info && rows[i].fmt && std::strcmp(rows[i].fmt, "gunhand_note") == 0 && !GunHandNoteShown());
         }
         // A section heading whose rows are all hidden (developer rows) goes too.
         for (int i = 0; i < n; ++i)
@@ -1501,7 +1521,8 @@ namespace
         // Rebuilt when developer rows or the detected controller (its buttons) change.
         const int want = (bmvr::g_PanelDevRows ? 1 : 0) | static_cast<int>(g_PanelFamily << 1)
             | static_cast<int>(((g_PanelRaw[0] >> 16) & 0xF) << 8) | static_cast<int>(((g_PanelRaw[1] >> 16) & 0xF) << 12)
-            | (PictureShown(0) ? 1 << 16 : 0) | (PictureShown(1) ? 1 << 17 : 0);
+            | (PictureShown(0) ? 1 << 16 : 0) | (PictureShown(1) ? 1 << 17 : 0)
+            | (bmvr::MoveStickRight(g_PanelFamily) ? 1 << 18 : 0) | (GunHandNoteShown() ? 1 << 19 : 0);
         if (s_builtFor != want)
         {
             // Bit 0 only: the other bits are the controller (was want != 0, so
@@ -1562,8 +1583,6 @@ namespace
             return !g_HandHud;
         if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells" }))
             return !g_PhysicalWeapons;
-        if (is({ "LeftHandedControls" }))
-            return !g_LeftHanded;
         if (is({ "MotionSmoothingStrength" }))
             return !g_MotionSmoothing;
         if (is({ "VrRecoilScale", "VrRecoilTwoHand" }))
@@ -2110,8 +2129,13 @@ namespace
     // Text of an Info row.
     std::string InfoText(const Row& r)
     {
+        if (FixedStickRow(r))
+            return FixedStickMoves(r) ? "Move (fixed)" : "Turn (fixed)";
         if (r.fmt && std::strncmp(r.fmt, "fixed", 5) == 0 && std::strchr(r.fmt, ':'))
             return std::string(std::strchr(r.fmt, ':') + 1) + " (fixed)";
+        if (r.fmt && std::strcmp(r.fmt, "gunhand_note") == 0)
+            return bmvr::g_LeftHanded ? "Your own bindings are kept; pick the Left-handed preset to mirror them"
+                                      : "Buttons are still left-handed; pick a preset to change them";
         if (r.fmt && std::strcmp(r.fmt, "foveation") == 0)
             return bmvr::FoveationStatusText();
         if (!r.fmt || std::strcmp(r.fmt, "missing_hooks") != 0)
@@ -2195,7 +2219,7 @@ namespace
                 continue;
             const int top = l.top[i];
             const int colX = wing + hand * kColW;   // column origin in out
-            const bmvr::ctlmodel::Picture& pic = m->hand[PhysHand(hand)].picture;
+            const bmvr::ctlmodel::Picture& pic = m->hand[hand].picture;
             const int px0 = colX + PicX(hand), py0 = top + PictureTop(hand);
             for (int y = 0; y < pic.h; ++y)
             {
@@ -2885,10 +2909,18 @@ namespace
             if (r.kind == RowKind::Info)
             {
                 const std::string info = InfoText(r);
+                if (r.fmt && std::strcmp(r.fmt, "gunhand_note") == 0)
+                {
+                    int fontPx = 28;
+                    while (fontPx > 20 && c.textWidth(info.c_str(), fontPx, false) > cw - 80)
+                        fontPx -= 2;
+                    c.text(info.c_str(), x + 40, y0, x + cw - 40, y1, kAmber, fontPx, false, DT_LEFT);
+                    continue;
+                }
                 const int level = (r.fmt && std::strcmp(r.fmt, "missing_hooks") == 0) ? MissingHooksLevel() : 0;
                 if (level == 0)
                 {
-                    c.text(r.label, x + 40, y0, x + kMinusX0 - 10, y1, kDim, 34, false, DT_LEFT);
+                    c.text(RowLabelText(r).c_str(), x + 40, y0, x + kMinusX0 - 10, y1, kDim, 34, false, DT_LEFT);
                     c.text(info.c_str(), x + kMinusX0, y0, x + cw - 40, y1, kOn, 30, true, DT_RIGHT);
                     continue;
                 }
@@ -2922,8 +2954,20 @@ namespace
             else if (r.kind == RowKind::Toggle)
             {
                 const bool on = r.b && *r.b;
-                c.fill(x + kPillX0, y0 + 10, x + kPillX1, y1 - 10, dis ? kDisabledBtn : on ? kOn : kOff);
-                c.text(on ? "ON" : "OFF", x + kPillX0, y0, x + kPillX1, y1, dis ? kDim : RGB(255, 255, 255), 30, true, DT_CENTER);
+                // fmt "Off name|On name" (Gun hand: Right | Left): a named
+                // switch, both states in the button colour.
+                const char* bar = r.fmt ? std::strchr(r.fmt, '|') : nullptr;
+                if (bar)
+                {
+                    const std::string name = on ? std::string(bar + 1) : std::string(r.fmt, bar - r.fmt);
+                    c.fill(x + kPillX0, y0 + 10, x + kPillX1, y1 - 10, dis ? kDisabledBtn : hover ? kBtnHover : kBtn);
+                    c.text(name.c_str(), x + kPillX0, y0, x + kPillX1, y1, dis ? kDim : hover ? RGB(0, 0, 0) : ink, 30, true, DT_CENTER);
+                }
+                else
+                {
+                    c.fill(x + kPillX0, y0 + 10, x + kPillX1, y1 - 10, dis ? kDisabledBtn : on ? kOn : kOff);
+                    c.text(on ? "ON" : "OFF", x + kPillX0, y0, x + kPillX1, y1, dis ? kDim : RGB(255, 255, 255), 30, true, DT_CENTER);
+                }
             }
             else
             {
@@ -3874,6 +3918,22 @@ void VR::UpdateSettingsPanel()
     case RowKind::Toggle:
         if (r.b)
             *r.b = !*r.b;
+        // Gun hand (user 2026-12-01): with the buttons at the defaults the
+        // layout follows (Default <-> Left-handed preset); own bindings stay
+        // (the note row under it says so).
+        if (r.b == &bmvr::g_LeftHanded)
+        {
+            const int lh = bmvr::BindPresetLeftHanded();
+            const int cur = bmvr::MatchBindPreset(g_PanelFamily);
+            const int want = bmvr::g_LeftHanded ? (cur == 0 ? lh : -1) : (cur == lh ? 0 : -1);
+            if (want >= 0)
+            {
+                bmvr::ApplyBindPreset(g_PanelFamily, want);
+                g_BindsChanged = true;
+            }
+            Game::logMsg("VR settings: gun hand %s, buttons %s", bmvr::g_LeftHanded ? "left" : "right",
+                want >= 0 ? bmvr::BindPresetName(want) : "kept");
+        }
         break;
     case RowKind::Number:
         if (r.f && zone != 1)
@@ -5093,15 +5153,15 @@ bool VR::FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label,
                                                    : bmvr::DefaultBind(family, h, input);
                 if ((wantHold ? slot.hold : slot.press) != a)
                     continue;
-                // The controller that bind hand reads (left-handed mode with
-                // mirrored controls: the other one, ButtonMapper): its own
-                // button name ("X", not "A") and side for the hints.
-                const int phys = bmvr::MirrorControls() ? 1 - h : h;
-                const char* l = bmvr::BindInputLabel(family, in.systemName, phys, input);
+                // Bind hands are the physical controllers: its own button
+                // name ("X", not "A") and side for the hints.
+                if (!bmvr::BindInputExists(family, in.rawHands[h].valid ? in.rawHands[h].buttons : 0u, h, input))
+                    continue;
+                const char* l = bmvr::BindInputLabel(family, in.systemName, h, input);
                 if (!l || !l[0] || l[0] == '?')
                     continue;
                 label = l;
-                hand = phys;
+                hand = h;
                 hold = wantHold;
                 return true;
             }

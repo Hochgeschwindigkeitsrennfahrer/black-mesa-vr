@@ -42,8 +42,8 @@ namespace bmvr
         Count
     };
 
-    // Per hand. StickUp / StickDown exist on the right hand only (the left
-    // stick moves).
+    // Per hand. StickUp / StickDown exist on the jump/crouch stick only (the
+    // turn stick: right by default, left with MoveStick=right).
     enum class BindInput : uint8_t
     {
         Trigger = 0,
@@ -59,7 +59,9 @@ namespace bmvr
         Count
     };
 
-    constexpr int kBindHands = 2; // 0 = left, 1 = right
+    // Bind hand = the physical controller (0 = left, 1 = right), in every mode:
+    // the left-handed layout is a preset (binds + MoveStick), not a read-time swap.
+    constexpr int kBindHands = 2;
     constexpr int kBindActionCount = static_cast<int>(BindAction::Count);
     constexpr int kBindInputCount = static_cast<int>(BindInput::Count);
 
@@ -79,7 +81,13 @@ namespace bmvr
     // The input exists on that controller (rows of missing ones are hidden).
     bool BindInputExists(uint32_t family, uint32_t rawButtons, int hand, BindInput input);
 
-    // VR/config.txt: key without the "Bind." prefix, e.g. "touch.right.face1.hold".
+    // Which stick walks (per controller family, saved as Bind.<family>.movestick=right
+    // when not the left one). The other stick turns and does jump / crouch.
+    bool MoveStickRight(uint32_t family);
+    inline int JumpCrouchStickHand(uint32_t family) { return MoveStickRight(family) ? 0 : 1; }
+
+    // VR/config.txt: key without the "Bind." prefix, e.g. "touch.right.face1.hold"
+    // or "touch.movestick".
     // Returns false for an unknown key or action (logged).
     bool SetBindFromConfig(const char* key, const char* value);
 
@@ -90,6 +98,11 @@ namespace bmvr
     // mappings where the player has none. `set` gets the config lines to write.
     void MigrateLegacyBindSettings(bool flashlightOnSquare, bool triangleHold, bool crouchStickHold, bool sprintToggle,
         std::vector<std::pair<std::string, std::string>>& set);
+    // Startup, once: the old LeftHandedControls mode read bind hand b from the
+    // other controller. Its binds (custom ones included) move to the physical
+    // controller they acted on, and the move stick goes right, on every family.
+    void MigrateMirroredControls(std::vector<std::pair<std::string, std::string>>& set,
+        std::vector<std::string>& drop);
     // Some button (press or hold) opens the VR settings panel.
     bool VrSettingsMapped(uint32_t family);
     // VR/config.txt: set these keys and remove the `drop` keys, every other
@@ -110,6 +123,7 @@ namespace bmvr
     const char* BindPresetName(int index);
     bool BindPresetUsable(int index, uint32_t family); // its buttons exist on that controller
     int MatchBindPreset(uint32_t family);               // -1 = custom
+    int BindPresetLeftHanded();                         // index of the "Left-handed" preset
     void ApplyBindPreset(uint32_t family, int index);
     // Every Bind.<family>.* slot key with its config value ("" = at the
     // default: remove the key), for the panel's save on close.
@@ -136,6 +150,9 @@ namespace bmvr
         void Suspend();
 
         bool Held(BindAction a) const { return m_Held[static_cast<int>(a)]; }
+        // Physical hand an action is mapped on (press or hold) in the current
+        // layout: 0 / 1, 2 = both, -1 = none or the mapping never ran.
+        int ActionHand(BindAction a) const { return m_ActionHand[static_cast<int>(a)]; }
         bool Pressed(BindAction a) const { return m_Held[static_cast<int>(a)] && !m_PrevHeld[static_cast<int>(a)]; }
         uint32_t Family() const { return m_Family; }
         bool Active() const { return m_Active; }
@@ -153,7 +170,10 @@ namespace bmvr
 
         void LogLayout(const L4D2VROpenXrInputStateDesc& in) const;
 
-        InputState m_State[kBindHands][kBindInputCount + 1]{}; // +1: left menu (fixed Pause)
+        InputState m_State[kBindHands][kBindInputCount + 1]{}; // +1: menu button (fixed Pause, left)
+        int8_t m_ActionHand[kBindActionCount] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+        static_assert(kBindActionCount == 20, "m_ActionHand initializer: one -1 per action");
         bool m_Held[kBindActionCount]{};
         bool m_PrevHeld[kBindActionCount]{};
         bool m_Active = false;

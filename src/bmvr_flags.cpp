@@ -105,7 +105,6 @@ namespace bmvr
     bool g_MatchHmdHz = false;
     bool g_DisableViewBob = true;
     bool g_LeftHanded = false;
-    bool g_LeftHandedControls = true;
     bool g_AutoRecenterOnResume = true;
     bool g_HideLocalPlayerModel = true;
     bool g_HideViewmodelArms = true;
@@ -211,6 +210,7 @@ namespace bmvr
     static bool g_VrHolsterDynamic = false;    // old switch, read only for the migration
     static bool g_OldHolsterDynamicSeen = false;
     static bool g_OldReloadHintsSeen = false;  // VrReloadHints, renamed VrUsageHints 2026-11-26
+    static int g_OldLeftHandedControls = -1;   // LeftHandedControls (retired 2026-12-01): -1 absent, 0 / 1
     // Defaults: left shoulder quick save, left hip ammo, forehead flashlight;
     // right shoulder crowbar, above the left hip MP5, right hip pistol.
     float g_GestureLeft[kGestureZoneCount] = { 0.f, -1.f, 2.f, -1.f, 1.f };
@@ -1060,7 +1060,7 @@ namespace bmvr
             else if (std::strcmp(n, "LeftHanded") == 0)
                 g_LeftHanded = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "LeftHandedControls") == 0)
-                g_LeftHandedControls = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                g_OldLeftHandedControls = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0) ? 1 : 0;
             else if (std::strcmp(n, "RecenterResetsYaw") == 0)
                 ;   // retired 2026-11-11: recenter never resets the turn direction
             else if (std::strcmp(n, "AutoRecenterOnResume") == 0)
@@ -2679,6 +2679,26 @@ namespace bmvr
             const bool ok = WriteVrConfigValues(set, drop);
             Log("Button map: old button switches migrated (%zu mapping%s), removed from config.txt: %s",
                 set.size(), set.size() == 1 ? "" : "s", ok ? "ok" : "FAILED");
+        }
+        // LeftHandedControls (default on) read the binds from the other
+        // controller while LeftHanded was on. Retired 2026-12-01 for the
+        // "Left-handed" bind preset: those players get their (mirrored) binds
+        // written on the physical controllers + the right move stick, once.
+        if (g_ButtonMapping && g_LeftHanded && g_OldLeftHandedControls != 0)
+        {
+            std::vector<std::pair<std::string, std::string>> set;
+            std::vector<std::string> drop = { "LeftHandedControls" };
+            MigrateMirroredControls(set, drop);
+            // Only the slots that differ from the defaults are written.
+            const bool ok = WriteVrConfigValues(set, drop);
+            Log("Left-handed: mirrored controls (LeftHandedControls=%s) migrated to physical binds (%zu key%s), %s",
+                g_OldLeftHandedControls < 0 ? "absent" : "true", set.size(), set.size() == 1 ? "" : "s", ok ? "ok" : "FAILED");
+        }
+        else if (g_OldLeftHandedControls >= 0)
+        {
+            const bool ok = WriteVrConfigValues({}, { "LeftHandedControls" });
+            Log("Left-handed: retired LeftHandedControls=%d removed from config.txt, binds unchanged, %s",
+                g_OldLeftHandedControls, ok ? "ok" : "FAILED");
         }
         MigrateShippedUserConfig(ExeDir() + L"\\VR\\config.txt");   // after the key migrations above
         g_FoveatedAtStart = g_Foveated > 0.f;
