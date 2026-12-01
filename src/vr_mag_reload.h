@@ -185,10 +185,10 @@ namespace MagReload
     // the glove renderer caps their open HEV cuffs there.
     extern std::atomic<float> g_GunWrist[2][12];
     extern std::atomic<unsigned> g_GunWristMs[2];
-    // Right arm bones as drawn (BmHands::kArmCapBones order, same publish as
-    // g_GunWrist[1]): the arm caps are skinned to them. Bit j = bone found.
-    extern std::atomic<float> g_GunArmBones[5][12];
-    extern std::atomic<unsigned> g_GunArmMask;
+    // Arm bones as drawn (BmHands::kArmCapBones order, same publish as
+    // g_GunWrist): the arm caps are skinned to them. Bit j = bone found.
+    extern std::atomic<float> g_GunArmBones[2][5][12];   // [side 0 left][bone][3x4]
+    extern std::atomic<unsigned> g_GunArmMask[2];
     // GetTickCount of the last input frame with the detonate trigger held
     // (satchel hands): the radio's own thumb is drawn on the button at once,
     // the game's detonate clip only arrives a few frames after the blast.

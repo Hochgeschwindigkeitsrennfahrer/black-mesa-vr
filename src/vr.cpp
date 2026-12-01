@@ -14746,10 +14746,22 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         {
             for (int k = 0; k < 12; ++k)
                 s.gunWrist[k] = MagReload::g_GunWrist[1][k].load(std::memory_order_relaxed);
-            s.gunArmMask = MagReload::g_GunArmMask.load(std::memory_order_relaxed);
+            s.gunArmMask = MagReload::g_GunArmMask[1].load(std::memory_order_relaxed);
             for (int j = 0; j < 5; ++j)
                 for (int k = 0; k < 12; ++k)
-                    s.gunArm[j][k] = MagReload::g_GunArmBones[j][k].load(std::memory_order_relaxed);
+                    s.gunArm[j][k] = MagReload::g_GunArmBones[1][j][k].load(std::memory_order_relaxed);
+        }
+        // The gun's own left hand (support-hand lock / bolt snap), same frame.
+        const unsigned msL = MagReload::g_GunWristMs[0].load(std::memory_order_acquire);
+        s.gunWristLOk = msL != 0 && now - msL <= 100;
+        if (s.gunWristLOk)
+        {
+            for (int k = 0; k < 12; ++k)
+                s.gunWristL[k] = MagReload::g_GunWrist[0][k].load(std::memory_order_relaxed);
+            s.gunArmMaskL = MagReload::g_GunArmMask[0].load(std::memory_order_relaxed);
+            for (int j = 0; j < 5; ++j)
+                for (int k = 0; k < 12; ++k)
+                    s.gunArmL[j][k] = MagReload::g_GunArmBones[0][j][k].load(std::memory_order_relaxed);
         }
     }
     s.ghostOk = ReloadGhost::ReadLatest(s.ghost);
@@ -14917,22 +14929,47 @@ bool VR::GunCapWristForDraw(float out[12]) const
     return true;
 }
 
-unsigned VR::GunArmBonesForDraw(float out[5][12]) const
+unsigned VR::GunArmBonesForDraw(int side, float out[5][12]) const
 {
     if (const HandDrawSnap* snap = t_HandSnap)
     {
+        if (side == 0)
+        {
+            if (!snap->gunWristLOk)
+                return 0;
+            std::memcpy(out, snap->gunArmL, sizeof(snap->gunArmL));
+            return snap->gunArmMaskL;
+        }
         if (!snap->gunWristOk)
             return 0;
         std::memcpy(out, snap->gunArm, sizeof(snap->gunArm));
         return snap->gunArmMask;
     }
-    const unsigned ms = MagReload::g_GunWristMs[1].load(std::memory_order_acquire);
+    const int h = side == 0 ? 0 : 1;
+    const unsigned ms = MagReload::g_GunWristMs[h].load(std::memory_order_acquire);
     if (ms == 0 || GetTickCount() - ms > 100)
         return 0;
     for (int j = 0; j < 5; ++j)
         for (int k = 0; k < 12; ++k)
-            out[j][k] = MagReload::g_GunArmBones[j][k].load(std::memory_order_relaxed);
-    return MagReload::g_GunArmMask.load(std::memory_order_relaxed);
+            out[j][k] = MagReload::g_GunArmBones[h][j][k].load(std::memory_order_relaxed);
+    return MagReload::g_GunArmMask[h].load(std::memory_order_relaxed);
+}
+
+bool VR::GunLeftWristForDraw(float out[12]) const
+{
+    if (const HandDrawSnap* snap = t_HandSnap)
+    {
+        if (!snap->gunWristLOk)
+            return false;
+        std::memcpy(out, snap->gunWristL, sizeof(snap->gunWristL));
+        return true;
+    }
+    const unsigned ms = MagReload::g_GunWristMs[0].load(std::memory_order_acquire);
+    if (ms == 0 || GetTickCount() - ms > 100)
+        return false;
+    for (int k = 0; k < 12; ++k)
+        out[k] = MagReload::g_GunWrist[0][k].load(std::memory_order_relaxed);
+    return true;
 }
 
 bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, bool drawOverlays, bool drawGloves)
@@ -24371,8 +24408,8 @@ std::atomic<unsigned> MagReload::g_SupportHandFromGunMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelRadioMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelBagMs{ 0 };
 std::atomic<float> MagReload::g_GunWrist[2][12]{};
-std::atomic<float> MagReload::g_GunArmBones[5][12]{};
-std::atomic<unsigned> MagReload::g_GunArmMask{ 0 };
+std::atomic<float> MagReload::g_GunArmBones[2][5][12]{};
+std::atomic<unsigned> MagReload::g_GunArmMask[2]{};
 std::atomic<unsigned> MagReload::g_GunWristMs[2]{};
 std::atomic<float> MagReload::g_LeftTunnelLocal[6]{};
 std::atomic<unsigned> MagReload::g_LeftTunnelMs{ 0 };

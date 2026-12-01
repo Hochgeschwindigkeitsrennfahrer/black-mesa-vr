@@ -1382,6 +1382,11 @@ public:
         float gunWrist[12]{};
         unsigned gunArmMask = 0;   // + the right arm bones (arm caps)
         float gunArm[5][12]{};
+        // Gun's own left hand when it is drawn (support lock / bolt snap).
+        bool gunWristLOk = false;
+        float gunWristL[12]{};
+        unsigned gunArmMaskL = 0;
+        float gunArmL[5][12]{};
         // Reload guide of this frame (ReloadGhost::ReadLatest at capture).
         bool ghostOk = false;
         ReloadGhost::GhostFrame ghost{};
@@ -1439,9 +1444,12 @@ public:
     // frame's snapshot while one is drawn (MC), else the latest published
     // (within 100 ms). False = no cap.
     bool GunCapWristForDraw(float out[12]) const;
-    // Right arm bones of the same drawn gun (MagReload::g_GunArmBones), bit j
-    // of the return = bone j valid; 0 = none.
-    unsigned GunArmBonesForDraw(float out[5][12]) const;
+    // Arm bones of the same drawn gun (MagReload::g_GunArmBones), side 0 =
+    // the gun's own left hand (only while it is drawn); bit j of the return
+    // = bone j valid, 0 = none.
+    unsigned GunArmBonesForDraw(int side, float out[5][12]) const;
+    // The gun's own left wrist as drawn, only while that hand is drawn.
+    bool GunLeftWristForDraw(float out[12]) const;
     // Reload guide to draw: the drawing frame's snapshot while one is drawn
     // (MC), else the latest fresh publish. False = none.
     bool ReloadGhostForDraw(ReloadGhost::GhostFrame& out) const;

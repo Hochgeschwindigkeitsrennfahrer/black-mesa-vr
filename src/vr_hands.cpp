@@ -752,8 +752,8 @@ struct BmVrGloves::Impl
     Hand bare[2];
     // HEV cuff caps drawn over the gun's own hands (BmHands::GunCuffCap).
     VrHandMeshAsset gunCap[2][2];          // [0 HEV, 1 bare][hand]
-    BmHands::ArmCaps armCaps[2];           // [0 HEV, 1 bare] (BmHands::GunArmCaps)
-    int armCapsState[2] = {};              // 0 not tried, 1 loaded, -1 none
+    BmHands::ArmCaps armCaps[2][2];        // [0 HEV, 1 bare][side] (BmHands::GunArmCaps)
+    int armCapsState[2][2] = {};           // 0 not tried, 1 loaded, -1 none
     int gunCapLoaded[2][2] = {};           // 0 not tried, 1 loaded, -1 none (cuff closed)
     // Reload guide meshes (BmHands::GhostPart), cut from the game's
     // viewmodels once; ghostTried keeps a missing part from retrying.
@@ -1857,27 +1857,33 @@ bool BmVrGloves::DrawForEye(
     if (bmvr::g_GunHandCuffCap && (pair == m_Impl->hev || pair == m_Impl->bare))
     {
         const int vi = pair == m_Impl->hev ? 0 : 1;
-        // Right only: the left one (support-hand lock) sat off the hand and
-        // that cuff was not seen open (user 2026-11-19). Never with the
-        // right glove showing (switch to empty hands: the cap stayed a frame).
+        // Right: never with the right glove showing (switch to empty hands:
+        // the cap stayed a frame). Left (the gun's own left hand, support
+        // lock / bolt snap): only the skinned arm caps, only while that hand
+        // is drawn (its wrist is published then). The old wrist-local left
+        // cap sat off the hand (user 2026-11-19); these come from the gun
+        // model and its drawn bones.
         const bool rightGlove = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible();
-        for (int h = 1; h < 2 && !rightGlove; ++h)
+        for (int h = 0; h < 2; ++h)
         {
+            if (h == 1 && rightGlove)
+                continue;
             float W[12];
-            if (!g_Game || !g_Game->m_VR || !g_Game->m_VR->GunCapWristForDraw(W))
+            if (!g_Game || !g_Game->m_VR
+                || !(h == 1 ? g_Game->m_VR->GunCapWristForDraw(W) : g_Game->m_VR->GunLeftWristForDraw(W)))
                 continue;
             // Arm caps (user 2026-12-01): every open loop of the gun's own
             // arm (sleeve end, glove cuff, armour) fanned and skinned to its
             // bones, so the caps follow the forearm stump and the wrist.
             // They replace the wrist-only cap when the drawn gun has the bones.
-            if (m_Impl->armCapsState[vi] == 0)
-                m_Impl->armCapsState[vi] = BmHands::GunArmCaps(vi == 0 ? BmHands::Variant::Hev : BmHands::Variant::Bare,
-                    m_Impl->armCaps[vi]) ? 1 : -1;
-            if (m_Impl->armCapsState[vi] == 1 && h == 1)
+            if (m_Impl->armCapsState[vi][h] == 0)
+                m_Impl->armCapsState[vi][h] = BmHands::GunArmCaps(vi == 0 ? BmHands::Variant::Hev : BmHands::Variant::Bare,
+                    h, m_Impl->armCaps[vi][h]) ? 1 : -1;
+            if (m_Impl->armCapsState[vi][h] == 1)
             {
-                const BmHands::ArmCaps& ac = m_Impl->armCaps[vi];
+                const BmHands::ArmCaps& ac = m_Impl->armCaps[vi][h];
                 float B[BmHands::kArmCapBoneCount][12];
-                const unsigned mask = g_Game->m_VR->GunArmBonesForDraw(B);
+                const unsigned mask = g_Game->m_VR->GunArmBonesForDraw(h, B);
                 float invW[12];
                 if ((mask & ac.usedMask) == ac.usedMask && Invert3x4(W, invW))
                 {
@@ -1914,7 +1920,9 @@ bool BmVrGloves::DrawForEye(
                         if (!mesh.IsValid())
                             continue;
                         std::string error;
-                        if (!m_Impl->renderer.Draw(device, 20 + s, mesh, palette, world, wvp,
+                        // Slots: right 20/21, left 4/7 (one asset per slot: no re-upload).
+                        const int slot = h == 1 ? 20 + s : (s == 0 ? 4 : 7);
+                        if (!m_Impl->renderer.Draw(device, slot, mesh, palette, world, wvp,
                                 (overlayNoDepth || stereoEye == 0) ? VrHandDrawPass::OverlayNoDepth : VrHandDrawPass::WorldDepth,
                                 rgb, eyeOrigin, exposure, envCube, error))
                         {
@@ -1923,15 +1931,19 @@ bool BmVrGloves::DrawForEye(
                                 Game::logMsg("Gun arm caps draw %d: %s", s, error.c_str());
                         }
                     }
-                    static int s_armLog;
-                    if (s_armLog++ < 1)
-                        Game::logMsg("Gun arm caps drawn (%s): bones 0x%x, needed 0x%x", vi == 0 ? "hev" : "bare", mask, ac.usedMask);
+                    static int s_armLog[2];
+                    if (s_armLog[h]++ < 1)
+                        Game::logMsg("Gun arm caps drawn (%s %s): bones 0x%x, needed 0x%x", vi == 0 ? "hev" : "bare",
+                            h ? "right" : "left", mask, ac.usedMask);
                     continue;
                 }
-                static int s_armMiss;
-                if (s_armMiss++ < 4)
-                    Game::logMsg("Gun arm caps skipped: drawn gun bones 0x%x, caps need 0x%x (wrist cap instead)", mask, ac.usedMask);
+                static int s_armMiss[2];
+                if (s_armMiss[h]++ < 4)
+                    Game::logMsg("Gun arm caps skipped (%s): drawn gun bones 0x%x, caps need 0x%x", h ? "right, wrist cap instead" : "left",
+                        mask, ac.usedMask);
             }
+            if (h == 0)
+                continue;   // no wrist-only cap on the left (it sat off the hand)
             if (m_Impl->gunCapLoaded[vi][h] == 0)
             {
                 const bool ok = BmHands::GunCuffCap(vi == 0 ? BmHands::Variant::Hev : BmHands::Variant::Bare, h,

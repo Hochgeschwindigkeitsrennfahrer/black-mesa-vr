@@ -28,13 +28,13 @@ namespace BmHands
     // the glove's palette), and the fill of its open ends. False = none (the
     // hand's skin runs on past the wrist, or the arms have no sleeve).
     bool GloveCuff(Variant variant, int hand, VrHandMeshAsset& cuff, VrHandMeshAsset& cap);
-    // Caps over every open edge loop of the gun's own right arm (viewmodel
+    // Caps over every open edge loop of one of the gun's own arms (viewmodel
     // arms model of that variant: sleeve end, glove cuff, armour), skinned
-    // like the loop to kArmCapBones. Draw with palette[j] = bone_j as drawn
-    // x invBind[j] (model units). skin = loops on the hand material (glove
-    // texture), cloth = the rest (dark: the inside of a sleeve).
+    // like the loop to kArmCapBones[side]. Draw with palette[j] = bone_j as
+    // drawn x invBind[j] (model units). skin = loops on the hand material
+    // (glove texture), cloth = the rest (the sleeve's tint). side 0 left.
     constexpr int kArmCapBoneCount = 5;
-    extern const char* const kArmCapBones[kArmCapBoneCount];
+    extern const char* const kArmCapBones[2][kArmCapBoneCount];
     struct ArmCaps
     {
         VrHandMeshAsset skin, cloth;
@@ -42,7 +42,7 @@ namespace BmHands
         unsigned usedMask = 0;                 // joints any cap vertex uses
         int skinLoops = 0, clothLoops = 0, rejected = 0;
     };
-    bool GunArmCaps(Variant variant, ArmCaps& out);
+    bool GunArmCaps(Variant variant, int side, ArmCaps& out);
     // Reload guide mesh (ReloadGhost::Part): the part's triangles from its
     // viewmodel, vertices in their palette bone's own frame (model units),
     // joint j = ReloadGhost::Def(part).bones[j]. Built once, then cached.

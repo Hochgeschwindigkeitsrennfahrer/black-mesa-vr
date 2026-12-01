@@ -4591,30 +4591,38 @@ namespace
     {
         static thread_local unsigned char* s_hdr = nullptr;
         static thread_local int s_w[2] = { -1, -1 };
-        static thread_local int s_arm[BmHands::kArmCapBoneCount];
+        static thread_local int s_arm[2][BmHands::kArmCapBoneCount];
         if (s_hdr != hdr)
         {
             s_hdr = hdr;
             s_w[0] = FindStudioBoneIndex(hdr, "L_Wrist");
             s_w[1] = FindStudioBoneIndex(hdr, "R_Wrist");
-            for (int j = 0; j < BmHands::kArmCapBoneCount; ++j)
-                s_arm[j] = FindStudioBoneIndex(hdr, BmHands::kArmCapBones[j]);
+            for (int sd = 0; sd < 2; ++sd)
+                for (int j = 0; j < BmHands::kArmCapBoneCount; ++j)
+                    s_arm[sd][j] = FindStudioBoneIndex(hdr, BmHands::kArmCapBones[sd][j]);
         }
+        for (int sd = 0; sd < 2; ++sd)
         {
             // Arm caps (BmHands::GunArmCaps): before the wrist's release store.
+            if (sd == 0 && !left)
+                continue;
             unsigned mask = 0;
             for (int j = 0; j < BmHands::kArmCapBoneCount; ++j)
             {
-                if (s_arm[j] < 0 || s_arm[j] >= nBones)
+                if (s_arm[sd][j] < 0 || s_arm[sd][j] >= nBones)
                     continue;
-                const float* m = bones + s_arm[j] * 12;
+                const float* m = bones + s_arm[sd][j] * 12;
                 for (int k = 0; k < 12; ++k)
-                    MagReload::g_GunArmBones[j][k].store(m[k], std::memory_order_relaxed);
+                    MagReload::g_GunArmBones[sd][j][k].store(m[k], std::memory_order_relaxed);
                 mask |= 1u << j;
             }
-            MagReload::g_GunArmMask.store(mask, std::memory_order_relaxed);
+            MagReload::g_GunArmMask[sd].store(mask, std::memory_order_relaxed);
         }
         const DWORD now = GetTickCount();
+        // The left wrist (and with it the left arm caps) only while the gun's
+        // own left hand is drawn; otherwise it expires at once.
+        if (!left)
+            MagReload::g_GunWristMs[0].store(0, std::memory_order_release);
         for (int h = 0; h < 2; ++h)
         {
             if (s_w[h] < 0 || s_w[h] >= nBones || (h == 0 && !left))
@@ -13248,6 +13256,22 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         && !MagReload::g_ScrubActive.load(std::memory_order_relaxed)
                         && magSt != MagReload::kInHand && !otherGrab);
                     CollapseViewmodelArmBones(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, t_KeepLeftHand);
+                    if (bmvr::g_VrSupportHandForce)
+                    {
+                        // Test switch only: why the stock left hand is (not) kept.
+                        static unsigned s_lastKey = ~0u;
+                        const unsigned key = (SupportHandFromGunModel(modelName) ? 1u : 0u) | (m_VR->m_VmClass.twoHand ? 2u : 0u)
+                            | (MagReload::g_ScrubActive.load(std::memory_order_relaxed) ? 4u : 0u)
+                            | (magSt == MagReload::kInHand ? 8u : 0u) | (otherGrab ? 16u : 0u)
+                            | (t_KeepLeftHand ? 32u : 0u) | (t_LeftHandCount > 0 ? 64u : 0u);
+                        if (key != s_lastKey)
+                        {
+                            s_lastKey = key;
+                            Game::logMsg("Support hand force %s: gunModel=%d twoHand=%d scrub=%d magInHand=%d otherGrab=%d kept=%d leftBones=%d",
+                                modelName, key & 1 ? 1 : 0, key & 2 ? 1 : 0, key & 4 ? 1 : 0, key & 8 ? 1 : 0, key & 16 ? 1 : 0,
+                                key & 32 ? 1 : 0, t_LeftHandCount);
+                        }
+                    }
                     if (t_KeepLeftHand && t_LeftHandCount > 0)
                     {
                         const DWORD nowMs = GetTickCount();
@@ -13306,11 +13330,13 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 if (m_VR->m_VmClass.crowbar)
                     NoteDrawnCrowbarBar(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                 if (gunRightHand)
-                    PublishGunWrists(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, false);
+                    PublishGunWrists(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
+                        t_KeepLeftHand && t_LeftHandCount > 0);
                 else if (modelName && !std::strstr(modelName, "v_satchel"))
                 {
                     // A viewmodel without the gun's own hands: no cap, no
                     // hidden support glove from the last gun.
+                    MagReload::g_GunWristMs[0].store(0, std::memory_order_release);
                     MagReload::g_GunWristMs[1].store(0, std::memory_order_release);
                     MagReload::g_SupportHandFromGunMs.store(0, std::memory_order_relaxed);
                 }

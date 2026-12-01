@@ -1191,19 +1191,23 @@ bool BmHands::GunCuffCap(Variant variant, int hand, VrHandMeshAsset& out)
     return true;
 }
 
-const char* const BmHands::kArmCapBones[BmHands::kArmCapBoneCount] = {
-    "R_Wrist", "R_Forearm", "R_Arm", "SCI_Hand_Forearm_R", "gman_arms_r" };
+const char* const BmHands::kArmCapBones[2][BmHands::kArmCapBoneCount] = {
+    { "L_Wrist", "L_Forearm", "L_Arm", "SCI_Hand_Forearm_L", "gman_arms_l" },
+    { "R_Wrist", "R_Forearm", "R_Arm", "SCI_Hand_Forearm_R", "gman_arms_r" } };
 
 namespace
 {
     // Gun-hand arm caps (BmHands::GunArmCaps), per variant, built once.
-    BmHands::ArmCaps g_ArmCaps[2];
-    int g_ArmCapsState[2] = {}; // 0 not built, 1 built, -1 failed
+    BmHands::ArmCaps g_ArmCaps[2][2];     // [variant][side]
+    int g_ArmCapsState[2][2] = {};        // 0 not built, 1 built, -1 failed
 
-    bool IsRightArmBone(const std::string& n)
+    bool IsArmBone(const std::string& n, int side)
     {
-        return _strnicmp(n.c_str(), "R_", 2) == 0 || _stricmp(n.c_str(), "SCI_Hand_Forearm_R") == 0
-            || _stricmp(n.c_str(), "gman_arms_r") == 0;
+        return side == 0
+            ? (_strnicmp(n.c_str(), "L_", 2) == 0 || _stricmp(n.c_str(), "SCI_Hand_Forearm_L") == 0
+                || _stricmp(n.c_str(), "gman_arms_l") == 0)
+            : (_strnicmp(n.c_str(), "R_", 2) == 0 || _stricmp(n.c_str(), "SCI_Hand_Forearm_R") == 0
+                || _stricmp(n.c_str(), "gman_arms_r") == 0);
     }
 
     // 16 x 4 BMP, texel column i = colours[i] (cloth caps' per-loop colour).
@@ -1237,10 +1241,10 @@ namespace
             }
     }
 
-    // Open edge loops of the right arm (all materials), each fanned to its
+    // Open edge loops of one arm (all materials), each fanned to its
     // centre; positions in model space (bind pose, model units), weights of
     // the loop's own vertices (the centre takes their mean).
-    bool BuildArmCaps(const Model& mdl, const Bytes& skinBmp, int vi, BmHands::ArmCaps& out)
+    bool BuildArmCaps(const Model& mdl, const Bytes& skinBmp, int vi, int side, BmHands::ArmCaps& out)
     {
         using BmHands::kArmCapBoneCount;
         out = BmHands::ArmCaps{};
@@ -1249,7 +1253,7 @@ namespace
         {
             boneIdx[j] = -1;
             for (size_t b = 0; b < mdl.bones.size(); ++b)
-                if (_stricmp(mdl.bones[b].name.c_str(), BmHands::kArmCapBones[j]) == 0)
+                if (_stricmp(mdl.bones[b].name.c_str(), BmHands::kArmCapBones[side][j]) == 0)
                     boneIdx[j] = static_cast<int>(b);
             const M4 inv = boneIdx[j] >= 0 ? Inv(mdl.bones[boneIdx[j]].world) : M4{};
             for (int r = 0; r < 3; ++r)
@@ -1297,7 +1301,7 @@ namespace
             for (int k = 0; k < 3 && right; ++k)
             {
                 const int d = dominant(mdl.verts[tri[k]]);
-                right = d >= 0 && d < static_cast<int>(mdl.bones.size()) && IsRightArmBone(mdl.bones[d].name);
+                right = d >= 0 && d < static_cast<int>(mdl.bones.size()) && IsArmBone(mdl.bones[d].name, side);
             }
             if (!right)
                 continue;
@@ -1503,7 +1507,7 @@ namespace
             VrHandMeshAsset& cap = s == 0 ? out.skin : out.cloth;
             if (cap.vertices.empty())
                 continue;
-            cap.jointNames.assign(BmHands::kArmCapBones, BmHands::kArmCapBones + kArmCapBoneCount);
+            cap.jointNames.assign(BmHands::kArmCapBones[side], BmHands::kArmCapBones[side] + kArmCapBoneCount);
             cap.jointParents.assign(kArmCapBoneCount, -1);
             cap.bindMatrices.resize(kArmCapBoneCount);
             cap.inverseBindMatrices.resize(kArmCapBoneCount);
@@ -1517,36 +1521,40 @@ namespace
                 cap.baseColorTextureBytes = skinBmp;
             else
                 PaletteBmp(cap.baseColorTextureBytes, clothColors);
-            cap.sourcePath = std::string("bm:arm_caps_") + (vi == 0 ? "hev_" : "bare_") + (s == 0 ? "skin" : "cloth");
+            cap.sourcePath = std::string("bm:arm_caps_") + (vi == 0 ? "hev_" : "bare_") + (side == 0 ? "left_" : "right_")
+                + (s == 0 ? "skin" : "cloth");
         }
         return out.skinLoops + out.clothLoops > 0;
     }
 }
 
-bool BmHands::GunArmCaps(Variant variant, ArmCaps& out)
+bool BmHands::GunArmCaps(Variant variant, int side, ArmCaps& out)
 {
     std::lock_guard<std::mutex> lock(g_Mutex);
     const int vi = variant == Variant::Hev ? 0 : 1;
-    if (g_ArmCapsState[vi] == 0)
+    if (side < 0 || side > 1)
+        return false;
+    if (g_ArmCapsState[vi][side] == 0)
     {
         std::string err;
         if (!LoadSource(err))
-            g_ArmCapsState[vi] = -1;
+            g_ArmCapsState[vi][side] = -1;
         else
         {
-            const bool ok = BuildArmCaps(g_Src.model[vi], g_Src.bmp[vi], vi, g_ArmCaps[vi]);
-            g_ArmCapsState[vi] = ok ? 1 : -1;
-            for (const auto& kv : g_Src.model[vi].clothRgb)
+            const BmHands::ArmCaps& ac = g_ArmCaps[vi][side];
+            const bool ok = BuildArmCaps(g_Src.model[vi], g_Src.bmp[vi], vi, side, g_ArmCaps[vi][side]);
+            g_ArmCapsState[vi][side] = ok ? 1 : -1;
+            for (const auto& kv : side == 1 ? g_Src.model[vi].clothRgb : std::map<std::string, std::array<float, 3>>{})
                 Game::logMsg("BM hands %s: arm material %s mean colour %.0f %.0f %.0f", vi == 0 ? "hev" : "bare",
                     kv.first.c_str(), kv.second[0], kv.second[1], kv.second[2]);
-            Game::logMsg("BM hands %s: gun arm caps %d skin + %d cloth loops (%d rejected), %zu + %zu triangles, joints 0x%x",
-                vi == 0 ? "hev" : "bare", g_ArmCaps[vi].skinLoops, g_ArmCaps[vi].clothLoops, g_ArmCaps[vi].rejected,
-                g_ArmCaps[vi].skin.indices.size() / 3, g_ArmCaps[vi].cloth.indices.size() / 3, g_ArmCaps[vi].usedMask);
+            Game::logMsg("BM hands %s %s: gun arm caps %d skin + %d cloth loops (%d rejected), %zu + %zu triangles, joints 0x%x",
+                vi == 0 ? "hev" : "bare", side == 0 ? "left" : "right", ac.skinLoops, ac.clothLoops, ac.rejected,
+                ac.skin.indices.size() / 3, ac.cloth.indices.size() / 3, ac.usedMask);
         }
     }
-    if (g_ArmCapsState[vi] != 1)
+    if (g_ArmCapsState[vi][side] != 1)
         return false;
-    out = g_ArmCaps[vi];
+    out = g_ArmCaps[vi][side];
     return true;
 }
 
@@ -1940,6 +1948,51 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
             const float al = Dot(d, axis);
             return d * wa + axis * ((sa - wa) * al);
         };
+        // Straight on the hand (user 2026-12-01: the hand came out of the
+        // cuff at a slight angle): the bind pose bends the wrist ~7 deg off
+        // the forearm and the sleeve is not centred on the wrist joint. The
+        // squashed sleeve is turned from the forearm axis onto the hand's
+        // own (middle knuckle -> wrist) and its wrist end centred on the end
+        // of the hand's skin.
+        V3 handAxis = wristP - pos(1 + 2 * 3 + 0);   // finger_middle_0 -> wrist
+        handAxis = Len(handAxis) > 1e-4f ? handAxis * (1.f / Len(handAxis)) : axis;
+        const V3 rk = Cross(axis, handAxis);
+        const float rs = Len(rk), rc = Dot(axis, handAxis);
+        const V3 rkn = rs > 1e-6f ? rk * (1.f / rs) : V3{ 0, 0, 0 };
+        auto rotate = [&](V3 v) {   // Rodrigues: axis -> handAxis
+            if (rs <= 1e-6f)
+                return v;
+            return v * rc + Cross(rkn, v) * rs + rkn * (Dot(rkn, v) * (1.f - rc));
+        };
+        V3 sleeveEnd{}, skinEnd{};
+        {
+            float minAl = 1e9f;
+            for (size_t t = 0; t < mdl.allTris.size(); ++t)
+                if (t < mdl.allTriMat.size() && mdl.allTriMat[t] == sleeve && foreTri(t))
+                    for (int k = 0; k < 3; ++k)
+                        minAl = std::min(minAl, Dot(mdl.verts[mdl.allTris[t][k]].pos - wristP, axis));
+            int n = 0;
+            for (size_t t = 0; t < mdl.allTris.size(); ++t)
+                if (t < mdl.allTriMat.size() && mdl.allTriMat[t] == sleeve && foreTri(t))
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const V3 q = mdl.verts[mdl.allTris[t][k]].pos;
+                        if (Dot(q - wristP, axis) < minAl + 1.f)
+                        {
+                            sleeveEnd = sleeveEnd + q;
+                            ++n;
+                        }
+                    }
+            sleeveEnd = n ? sleeveEnd * (1.f / n) : wristP;
+            n = 0;
+            for (const int u : used)
+                if (srcToJoint.count(DominantBone(mdl.verts[u])) && Dot(mdl.verts[u].pos - wristP, axis) > reach - 0.5f)
+                {
+                    skinEnd = skinEnd + mdl.verts[u].pos;
+                    ++n;
+                }
+            skinEnd = n ? skinEnd * (1.f / n) : wristP;
+        }
         VrHandMeshAsset& cuff = g_Cuff[vi][hand];
         std::map<int, std::uint16_t> cuffIdx;
         auto addVert = [&](int src) -> std::uint16_t {
@@ -1947,11 +2000,11 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
             if (it != cuffIdx.end())
                 return it->second;
             const SrcVert& sv = mdl.verts[src];
-            const V3 pm = wristP + squash(sv.pos - wristP, s, w);
+            const V3 pm = skinEnd + rotate(squash(sv.pos - sleeveEnd, s, w));
             V3 p = XformP(toModel, pm) * (1.f / kUnitsPerMeter);
             p.z -= maxZ;
             p = p * scale;
-            const V3 n = Norm(XformN(toModel, Norm(squash(sv.nrm, 1.f / s, 1.f / w))));
+            const V3 n = Norm(XformN(toModel, rotate(Norm(squash(sv.nrm, 1.f / s, 1.f / w)))));
             VrHandVertex o{};
             o.position[0] = p.x; o.position[1] = p.y; o.position[2] = p.z;
             o.normal[0] = n.x; o.normal[1] = n.y; o.normal[2] = n.z;
