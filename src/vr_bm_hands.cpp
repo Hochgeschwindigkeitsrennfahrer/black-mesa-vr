@@ -964,9 +964,11 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
     const ReloadGhost::PartDef& def = ReloadGhost::Def(part);
     // The running game's own guns: Blue Shift ships its own viewmodels under
     // the same names (no fallback to Black Mesa's: other meshes, other bones).
+    // Its folder is the running game's (the Workshop copy is not Black
+    // Mesa\bshift, and the two can be different versions).
     const bool blueShift = bmvr::IsBlueShift();
     const std::filesystem::path vpkPath = blueShift
-        ? GameDir().parent_path() / "bshift" / "bshift_models_dir.vpk"
+        ? std::filesystem::path(bmvr::GameDirPath()) / "bshift_models_dir.vpk"
         : GameDir() / "bms_models_dir.vpk";
     if (!g_GhostVpkTried)
     {

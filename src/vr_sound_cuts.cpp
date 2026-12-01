@@ -232,15 +232,11 @@ namespace
     void MakeAll()
     {
         g_Tried = true;
-        wchar_t exe[MAX_PATH]{};
-        GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        std::wstring dir(exe);
-        const size_t slash = dir.find_last_of(L"\\/");
-        if (slash != std::wstring::npos)
-            dir.resize(slash);
-        // The running game's folder (Blue Shift / Azure Sheep run from their
-        // own), as the shotgun pump split (Game::ShotgunPumpSample).
-        dir += bmvr::g_IsBlueShift ? L"\\bshift\\sound" : bmvr::g_IsAzureSheep ? L"\\asheep\\sound" : L"\\bms\\sound";
+        // The running game's folder, as the shotgun pump split
+        // (Game::PumpHalfSound): Blue Shift from the Steam Workshop runs from
+        // workshop\content\...\bshift, not Black Mesa\bshift (user 2026-12-01:
+        // the cuts were written there and no reload sound played).
+        std::wstring dir = bmvr::GameDirPath() + L"\\sound";
         CreateDirectoryW(dir.c_str(), nullptr);
         dir += L"\\bmvr";
         CreateDirectoryW(dir.c_str(), nullptr);

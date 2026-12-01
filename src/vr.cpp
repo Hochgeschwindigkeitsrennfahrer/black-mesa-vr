@@ -24638,7 +24638,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
     };
     // Black Mesa: Blue Shift (its own v_*.mdl, measured with tools/mdl_anim.py
     // 2026-12-01: centres = vertex mean in the bone's frame, as above; the
-    // rocket is the same mesh). Bolt / slide / pump travel in its clips is
+    // rocket is the same mesh; Workshop copy of 2026-11-21). Bolt / slide / pump travel in its clips is
     // within 5 % of Black Mesa's (MP5 3.49 vs 3.41, glock 2.24 vs 2.26, pump
     // 5.73 vs 5.93 units), so the tuned strokes stay.
     static const WeaponDef kBlueShift[kWeaponCount] = {
@@ -24648,7 +24648,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         // in the same frame. Bolt_New's child bolt_port stays put in the clips.
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
-          { 0.00f, -0.33f, 0.85f }, { 0.57f, -0.11f, -0.01f }, false, nullptr, { 0, 0, 0 }, nullptr,
+          { 0.00f, -0.39f, 0.94f }, { 0.67f, -0.07f, -0.02f }, false, nullptr, { 0, 0, 0 }, nullptr,
           0.f, 5.31f },
         // Magazine (bodygroup mag, carries its top round) only drawn while
         // the hands need it (BlueShiftMagBody in hooks.cpp). Its reload pose
@@ -24664,7 +24664,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         // ("slide") rides the pump.
         { "shotgun", "bone_shell", "bone_pump", 8, 4.5f, false,
           "weapons/shotgun/empty.wav", "weapons/shotgun/pump.wav",
-          { 1.90f, -0.03f, 0.05f }, { 8.17f, 0.43f, -0.18f }, true, "bone_gun", { 7.20f, -1.57f, 1.18f }, nullptr,
+          { 1.72f, -0.03f, 0.05f }, { 8.27f, 0.21f, -0.17f }, true, "bone_gun", { 7.20f, -1.57f, 1.18f }, nullptr,
           3.96f, 0.f, 0.f, nullptr, nullptr, nullptr, "slide" },
         // Single-shot crossbow (clip_size 1, no magazine; its reload lays one
         // bolt on the rail): the bolt (Bolt01_bone, bodygroup dart_live, long
