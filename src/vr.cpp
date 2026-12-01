@@ -25327,7 +25327,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_SlideLocked.store(false);
         g_NeedRack.store(w.needPump);
         g_DisplayClip.store(w.shells);
-        g_DisplayReserveExtra.store(clip > w.shells ? clip - w.shells : 0);
+        // Signed: shells the hands loaded ahead of the game's own refill
+        // (two at a time outruns it) are still in its reserve; shown there,
+        // the hip "had" rounds it refused (user 2026-12-01: tube 7, reserve
+        // 2 shown, all 7 rounds already in the tube).
+        g_DisplayReserveExtra.store(clip >= 0 ? clip - w.shells : 0);
         g_State.store(w.mag);
         if (clip != w.lastClip && w.lastClip >= 0)
             Game::logMsg("Mag reload: shotgun game clip %d -> %d (tube %d, pump %d)", w.lastClip, clip, w.shells, w.needPump ? 1 : 0);

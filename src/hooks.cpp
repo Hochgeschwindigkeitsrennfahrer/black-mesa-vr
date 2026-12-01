@@ -5060,12 +5060,15 @@ namespace
     thread_local int t_SnapClipPose = -1;
     // Black Mesa: Blue Shift's guard arms skin the whole forearm (skin, watch,
     // sleeve) to one bone per side (SCI_Hand_Forearm_R/L) and blend the wrist
-    // skin between it and the wrist. Folded to a point like the HEV sleeve,
-    // that wrist skin stretched into a long twisted cone and the left sleeve
-    // poked through the hand (user screenshot 2026-12-01). There the forearm
-    // stays whole on its wrist instead: its pose relative to the wrist at the
-    // fold, put back on the final wrist once every hand edit is done
-    // (RestoreKeptForearms).
+    // skin between it and the wrist. Folded to a point that stayed where the
+    // fold left it, later hand edits (grenade wrist turn, left-hand snap)
+    // pulled that wrist skin into a long twisted cone, and the left one,
+    // folded into the palm, poked the sleeve through the hand (user
+    // screenshot 2026-12-01). Kept whole, a floating half arm looked odd
+    // (user 2026-12-01). So the forearm still folds to a point a little
+    // behind its wrist (both sides), and that point rides the final wrist:
+    // its place relative to the wrist at the fold is put back once every
+    // hand edit is done (RestoreKeptForearms).
     struct KeptForearm
     {
         int bone = -1, wrist = -1;
@@ -5112,6 +5115,7 @@ namespace
             int wrist = -1;
             int lwrist = -1;
             int rforearm = -1;
+            int lforearm = -1;
             int count = 0;
             int idx[48]{};
             bool leftHand[48]{}; // L_Wrist + fingers (kept with keepLeftHand)
@@ -5154,6 +5158,8 @@ namespace
                         || _stricmp(n, "SCI_Hand_Forearm_R") == 0 || _stricmp(n, "gman_arms_r") == 0;
                     if (_stricmp(n, "R_Forearm") == 0)
                         c.rforearm = i;
+                    if (_stricmp(n, "L_Forearm") == 0)
+                        c.lforearm = i;
                     if (left || rightArm)
                     {
                         const bool hand = _stricmp(n, "L_Wrist") == 0 || _strnicmp(n, "L_Thumb", 7) == 0
@@ -5207,6 +5213,22 @@ namespace
             }
             const float* lw = keepLeft ? bones + c.lwrist * 12 : w;
             const float lt[3] = { lw[3], lw[7], lw[11] };
+            // Blue Shift: the kept left hand's forearm folds behind its
+            // wrist too (into the palm it poked the sleeve through).
+            float ltBack[3] = { lt[0], lt[1], lt[2] };
+            if (keepForearms && keepLeft && c.lforearm >= 0 && c.lforearm < nBones && bmvr::g_GunHandCuff > 0.f)
+            {
+                const float* fa = bones + c.lforearm * 12;
+                const float d[3] = { fa[3] - lt[0], fa[7] - lt[1], fa[11] - lt[2] };
+                const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                const float sc = std::sqrt(lw[0] * lw[0] + lw[4] * lw[4] + lw[8] * lw[8]);
+                if (len > 1e-3f)
+                {
+                    const float back = (std::min)(bmvr::g_GunHandCuff * (sc > 0.05f ? sc : 1.f), 0.5f * len);
+                    for (int r = 0; r < 3; ++r)
+                        ltBack[r] += d[r] / len * back;
+                }
+            }
             for (int k = 0; k < c.count; ++k)
             {
                 if (c.idx[k] >= nBones)
@@ -5217,20 +5239,28 @@ namespace
                         t_LeftHandBones[t_LeftHandCount++] = c.idx[k];
                     continue;
                 }
-                // Blue Shift: the forearm of a shown hand stays on its wrist.
+                // Blue Shift: a shown hand's forearm folds behind its wrist
+                // and rides it (RestoreKeptForearms).
                 if (keepForearms && c.forearm[k] && (!c.leftArm[k] || keepLeft) && t_KeptForearmCount < 2)
                 {
                     KeptForearm& kf = t_KeptForearm[t_KeptForearmCount];
                     kf.bone = c.idx[k];
                     kf.wrist = c.leftArm[k] ? c.lwrist : c.wrist;
+                    const float* to = c.leftArm[k] ? ltBack : t;
+                    float* fm = bones + kf.bone * 12;
+                    for (int r = 0; r < 3; ++r)
+                    {
+                        fm[r * 4 + 0] = fm[r * 4 + 1] = fm[r * 4 + 2] = 0.f;
+                        fm[r * 4 + 3] = to[r];
+                    }
                     float inv[3][4];
                     auto* all = reinterpret_cast<float (*)[3][4]>(bones);
                     if (InvertMatrix3x4General(all[kf.wrist], inv))
                     {
                         MulMatrix3x4(inv, all[kf.bone], kf.rel);
                         ++t_KeptForearmCount;
-                        continue;
                     }
+                    continue;
                 }
                 // Left forearm folds into the kept left wrist (as the right
                 // forearm folds into the right one).
