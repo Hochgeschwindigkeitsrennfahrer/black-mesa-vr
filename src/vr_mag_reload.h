@@ -109,6 +109,11 @@ namespace MagReload
         // (user 2026-12-01: its curved magazine is rocked in).
         float slideSeat = 0.25f;
         float slideConeDeg = 25.f;
+        // > 0: no rail; the magazine's top within this many cm of the well's
+        // mouth (slideDepth below its seated top) seats it at once, at any
+        // angle (MP5, user 2026-12-01: the rail felt artificial and only took
+        // a magazine coming straight from below).
+        float tipSnapCm = 0.f;
     };
     const WeaponDef& Def(int weapon);
 
@@ -127,6 +132,9 @@ namespace MagReload
     // MP5: the hand that seated the magazine still holds it (grip kept
     // held, user 2026-12-01); the gun's own left hand is drawn on it.
     extern std::atomic<bool> g_MagHold;
+    // Game -> draw: the action just cycled; the slide / handle goes home
+    // while the hand stays on it (the stroke restarts from the hand).
+    extern std::atomic<bool> g_BoltRearm;
     extern std::atomic<bool> g_NeedRack;    // chamber empty: the bolt/slide is grabbable
     extern std::atomic<unsigned> g_DropTick; // a magazine left the gun/hand at this GetTickCount
     extern std::atomic<int> g_DropFrom;     // 0 = from the gun, 1 = from the hand

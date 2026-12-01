@@ -6464,6 +6464,10 @@ namespace
                 const float along = ((bmvr::g_PumpStrokeAtController ? hand : anchor) - gunOrigin).Dot(f);
                 // Re-anchored forward: a hand that rests on the pump/handle
                 // and drifts forward does not then read as pulled.
+                // The action cycled (UpdateMagReload): it went home, the
+                // stroke counts from where the hand is now.
+                if (MagReload::g_BoltRearm.exchange(false))
+                    s_startAlong = along;
                 if (!s_grabbing || along > s_startAlong)
                 {
                     s_grabbing = true;
@@ -7176,7 +7180,7 @@ namespace
         // pushed it, and seats (the game thread's click) near the end of its
         // travel. Pulled back out, sideways or turned away, it comes off the
         // rail and is in the hand again. Off the rail there is no snap.
-        const bool rail = def.slideDepth > 0.f && bmvr::g_MagSlideIn;
+        const bool rail = def.slideDepth > 0.f && bmvr::g_MagSlideIn && def.tipSnapCm <= 0.f;
         {
             static thread_local bool s_railOn = false;
             static thread_local float s_railStart = 0.f; // how far in it was when it locked on
@@ -7358,7 +7362,50 @@ namespace
         const float maxDeg = bmvr::g_VmTuneSeatDeg;
         const bool angleOk = maxDeg >= 179.5f || angleDeg <= maxDeg;
         // Slide-in rail weapons only seat on the rail (above).
-        const bool atWell = distCm <= maxCm && angleOk && !rail;
+        bool atWell = distCm <= maxCm && angleOk && !rail;
+        // Tip at the well's mouth (WeaponDef::tipSnapCm): the magazine's top
+        // within a few cm of where it enters the gun seats it, any angle.
+        // Top = the bone axis that points up the gun in the seated pose,
+        // magBelowCentre from the centre (as the bottom); the mouth is that
+        // point slideDepth down the seated axis.
+        if (def.tipSnapCm > 0.f && def.slideDepth > 0.f)
+        {
+            int best = -1;
+            float bestDot = 0.f;
+            for (int j = 0; j < 3; ++j)
+            {
+                const Vector c(seat[j], seat[4 + j], seat[8 + j]);
+                const float len = c.Length();
+                const float dd = len > 1e-5f ? c.Dot(u) / len : 0.f;
+                if (std::fabs(dd) > std::fabs(bestDot))
+                {
+                    bestDot = dd;
+                    best = j;
+                }
+            }
+            atWell = false;
+            if (best >= 0)
+            {
+                float tipLocal[3] = { def.magCenter[0], def.magCenter[1], def.magCenter[2] };
+                tipLocal[best] += (bestDot < 0.f ? -1.f : 1.f) * def.magBelowCentre;
+                Vector A(seat[best], seat[4 + best], seat[8 + best]);
+                A = A * (bestDot < 0.f ? -1.f : 1.f);
+                if (VectorNormalize(A) > 1e-5f)
+                {
+                    const Vector mouth = local(seat, tipLocal) - A * (def.slideDepth * vmScale);
+                    const Vector tip = local(m, tipLocal);
+                    const float tipCm = (tip - mouth).Length() / unitsPerM * 100.f;
+                    atWell = tipCm <= def.tipSnapCm;
+                    static thread_local DWORD s_tipLogMs = 0;
+                    if (atWell || (tipCm < 15.f && now - s_tipLogMs > 1000))
+                    {
+                        s_tipLogMs = now;
+                        Game::logMsg("Mag reload: %s magazine top %.1f cm from the well's mouth (takes %.1f), %.0f deg off",
+                            def.name, tipCm, def.tipSnapCm, angleDeg);
+                    }
+                }
+            }
+        }
         MagReload::g_NearWell.store(atWell);
         MagReload::g_SeatDistCm.store(distCm, std::memory_order_relaxed);
         MagReload::g_SeatAngleDeg.store(angleDeg, std::memory_order_relaxed);
