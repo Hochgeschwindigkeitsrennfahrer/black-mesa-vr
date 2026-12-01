@@ -1665,6 +1665,12 @@ public:
     // (GunWallHaptics), GunWallBlock lowers the gun until it clears
     // (m_GunLowerAxis / m_GunLowerDeg / m_GunLowerShift).
     void UpdateGunWallBlock();
+    // Crowbar vs walls (same rigid transform as the gun lowering): the bar
+    // turns about the hand so it stays on this side of walls, also on swings
+    // that would pass a wall between two frames. Called by UpdateGunWallBlock.
+    void UpdateCrowbarWallBlock(float dt);
+    Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
+    bool m_CrowbarWallPrevValid = false;
     // Hand throw: sampled every input frame; read by the server grenade hooks.
     void SampleThrowHand();
     void RecordThrowPose(const Vector& trackingPos, int64_t poseTimeNs);

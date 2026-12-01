@@ -218,6 +218,13 @@ void VR::UpdateGunWallBlock()
         m_GunWallPrevGrip = Vector{};
     };
 
+    if (ViewmodelIsCrowbar())
+    {
+        UpdateCrowbarWallBlock(dt);
+        return;
+    }
+    m_CrowbarWallPrevValid = false;
+
     std::string model;
     Vector body{};
     {
@@ -525,6 +532,197 @@ void VR::UpdateGunWallBlock()
     m_GunLowerAxis = Vector(axis.Dot(rawF), axis.Dot(rawR), axis.Dot(rawU));
     m_GunLowerAmount = cur;
     m_GunLowerDeg = cur * fullDeg;
+    m_GunLowerShift = shift;
+    m_GunWallTouching = touching;
+}
+
+void VR::UpdateCrowbarWallBlock(float dt)
+{
+    (void)dt;
+    auto reset = [&]() {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        m_GunLowerDeg = 0.f;
+        m_GunLowerAxis = Vector{};
+        m_GunLowerShift = Vector{};
+        m_GunLowerAmount = 0.f;
+        m_GunWallTouching = false;
+        m_CrowbarWallPrevValid = false;
+    };
+    Vector body{}, startLocal{}, tipLocal{};
+    DWORD drawnMs = 0;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        startLocal = m_DrawnCrowbarStartLocal;
+        tipLocal = m_DrawnCrowbarTipLocal;
+        drawnMs = m_DrawnCrowbarMs;
+    }
+    const bool eligible = bmvr::g_CrowbarWallBlock && m_IsVREnabled && m_ControllerPoseValid && m_Game
+        && m_Game->m_EngineTrace && !m_EmptyHands && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
+        && body.LengthSqr() > 1.f && drawnMs != 0 && GetTickCount() - drawnMs < 1000;
+    if (!eligible)
+    {
+        reset();
+        return;
+    }
+
+    // The bar where the real controller puts it (the drawn-bar locals are in
+    // the drawn controller frame, which the transform moves rigidly).
+    Vector pivot{}, cf{}, cr{}, cu{}, rawF{}, rawR{}, rawU{};
+    float yaw = 0.f;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        pivot = ControllerTrackingToWorld(body, GunTrackPosRaw());
+        QAngle::AngleVectors(GunTrackAngRaw(), &cf, &cr, &cu);
+        GunBasisRaw(rawF, rawR, rawU);
+        yaw = PairYaw();
+    }
+    const Vector relS = cf * startLocal.x + cr * startLocal.y + cu * startLocal.z;
+    const Vector relT = cf * tipLocal.x + cr * tipLocal.y + cu * tipLocal.z;
+    Vector tDir = relT;
+    const float tipDist = VectorNormalize(tDir);
+    if (!(tipDist > 4.f && tipDist < 80.f) || !std::isfinite(tipDist))
+    {
+        reset();
+        return;
+    }
+    const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
+
+    C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
+    C_BaseEntity* vm = m_Game->GetViewModelEntity();
+    CTraceFilterSkipTwoEntities filter(player, vm, 0);
+    const Vector mins(-kBarrelHalf, -kBarrelHalf, -kBarrelHalf);
+    const Vector maxs(kBarrelHalf, kBarrelHalf, kBarrelHalf);
+    // The bar turned by deg about axis, at hand: 0 clear, 1 hit, 2 in solid.
+    auto barHit = [&](const Vector& hand, const Vector& axis, float deg) -> int {
+        const Vector s = hand + (deg != 0.f ? VectorRotate(relS, axis, deg) : relS);
+        const Vector t = hand + (deg != 0.f ? VectorRotate(relT, axis, deg) : relT);
+        Vector d = t - s;
+        const float len = VectorNormalize(d);
+        if (len < 1.f)
+            return 0;
+        Ray_t ray;
+        ray.Init(s, t + d * kMuzzleMargin, mins, maxs);
+        CGameTrace tr{};
+        tr.fraction = 1.f;
+        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+        if (tr.startsolid)
+            return 2;
+        return tr.fraction < 1.f ? 1 : 0;
+    };
+    // Hand through a wall (chest to hand blocked): hold it at the surface.
+    const Vector chest = GetViewOrigin(body) - Vector(0.f, 0.f, kChestBelowEyeM * scale);
+    Vector pull{};
+    {
+        Ray_t ray;
+        ray.Init(chest, pivot);
+        CGameTrace tr{};
+        tr.fraction = 1.f;
+        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+        if (!tr.startsolid && tr.fraction < 1.f)
+        {
+            Vector toHand = pivot - chest;
+            VectorNormalize(toHand);
+            pull = (tr.endpos - toHand * (kBarrelHalf + 1.f)) - pivot;
+        }
+    }
+    const Vector hand = pivot + pull;
+
+    // Turn the bar from where the controller puts it back toward where it was
+    // drawn last frame. Walk the swing from last frame's side: the bar stops
+    // before the first surface on the way (also a thin wall it would have
+    // skipped between frames); a swing with nothing in the way is not touched.
+    if (!m_CrowbarWallPrevValid)
+    {
+        m_CrowbarWallPrevDir = tDir;
+        m_CrowbarWallPrevValid = true;
+    }
+    Vector axis = CrossProduct(tDir, m_CrowbarWallPrevDir);
+    const float fullDeg = acosf(std::clamp(tDir.Dot(m_CrowbarWallPrevDir), -1.f, 1.f)) * 57.29578f;
+    if (VectorNormalize(axis) < 0.001f)
+        axis = cu;
+    float turn = 0.f;
+    const bool rawHit = barHit(hand, axis, 0.f) != 0;
+    bool pathHit = rawHit;
+    if (!rawHit && fullDeg > 2.f)
+    {
+        for (int i = 1; i < kCoarseSteps && !pathHit; ++i)
+            pathHit = barHit(hand, axis, fullDeg * i / kCoarseSteps) != 0;
+    }
+    if (pathHit && fullDeg > 0.5f)
+    {
+        if (barHit(hand, axis, fullDeg) == 0)
+        {
+            // Last frame's pose is clear: go from it toward the controller
+            // until the first contact.
+            float clear = fullDeg, blocked = 0.f;
+            for (int i = 1; i <= kCoarseSteps; ++i)
+            {
+                const float a = fullDeg * (1.f - static_cast<float>(i) / kCoarseSteps);
+                if (barHit(hand, axis, a) != 0)
+                {
+                    blocked = a;
+                    break;
+                }
+                clear = a;
+            }
+            for (int b = 0; b < kBisectSteps; ++b)
+            {
+                const float mid = 0.5f * (blocked + clear);
+                if (barHit(hand, axis, mid) == 0)
+                    clear = mid;
+                else
+                    blocked = mid;
+            }
+            turn = clear;
+        }
+        else
+        {
+            // Last frame's pose is blocked too (the hand moved): the smallest
+            // turn from the controller that clears, else hold last frame's.
+            turn = fullDeg;
+            float blocked = 0.f;
+            for (int i = 1; i <= kCoarseSteps; ++i)
+            {
+                const float a = fullDeg * i / kCoarseSteps;
+                if (barHit(hand, axis, a) == 0)
+                {
+                    float clear = a;
+                    for (int b = 0; b < kBisectSteps; ++b)
+                    {
+                        const float mid = 0.5f * (blocked + clear);
+                        if (barHit(hand, axis, mid) == 0)
+                            clear = mid;
+                        else
+                            blocked = mid;
+                    }
+                    turn = clear;
+                    break;
+                }
+                blocked = a;
+            }
+        }
+    }
+    m_CrowbarWallPrevDir = turn > 0.f ? VectorRotate(tDir, axis, turn) : tDir;
+    VectorNormalize(m_CrowbarWallPrevDir);
+
+    const bool touching = turn > 0.f || pull.LengthSqr() > 0.01f;
+    if (touching && !m_GunWallTouching)
+    {
+        static DWORD s_logMs;
+        const DWORD now = GetTickCount();
+        if (now - s_logMs > 5000)
+        {
+            s_logMs = now;
+            Game::logMsg("Crowbar wall contact: turn=%.0f/%.0fdeg pull=%.1fHU", turn, fullDeg, pull.Length());
+        }
+    }
+    Vector shift = pull;
+    YawRotate(shift, -yaw);
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    m_GunLowerAxis = Vector(axis.Dot(rawF), axis.Dot(rawR), axis.Dot(rawU));
+    m_GunLowerDeg = turn;
+    m_GunLowerAmount = 0.f;
     m_GunLowerShift = shift;
     m_GunWallTouching = touching;
 }

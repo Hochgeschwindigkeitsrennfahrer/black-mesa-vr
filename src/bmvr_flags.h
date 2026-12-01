@@ -386,6 +386,7 @@ namespace bmvr
     extern bool g_TwoHandGripToggle;     // support grip latches: squeeze on the gun = on, squeeze again = off
     extern bool g_GunWallHaptics;        // gun barrel touching a wall/prop pulses the gun hand
     extern bool g_GunWallBlock;          // gun (and hands) stop at walls instead of clipping through
+    extern bool g_CrowbarWallBlock;      // crowbar stops at walls (pivots about the hand), no swinging through
     extern bool g_TwoHandToggleAutoRelease; // latched grip also lets go when the support hand leaves the gun
     extern float g_TwoHandGripScale;     // support-hand grip zone scale (1 = default; rear end fixed, 0.5..2)
     // Pistols (glock, .357): one shot per trigger pull; holding fires no more (off = hold repeats, game default).

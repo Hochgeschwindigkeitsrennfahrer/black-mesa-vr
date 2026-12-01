@@ -223,6 +223,8 @@ namespace
             // Barrel vs walls/props (VR::UpdateGunWallBlock): buzz on contact; the gun (hands, ammo panel) lowers until it clears.
             { "Feel walls with the gun", RowKind::Toggle, "GunWallHaptics", &bmvr::g_GunWallHaptics, nullptr, 0, 0, 0, nullptr },
             { "Lower gun at walls", RowKind::Toggle, "GunWallBlock", &bmvr::g_GunWallBlock, nullptr, 0, 0, 0, nullptr },
+            // VR::UpdateCrowbarWallBlock: the bar stops at the surface and pivots about the hand.
+            { "Crowbar stops at walls", RowKind::Toggle, "CrowbarWallBlock", &bmvr::g_CrowbarWallBlock, nullptr, 0, 0, 0, nullptr },
             { "GRENADES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Throw at hand speed", RowKind::Toggle, "VrHandThrow", &bmvr::g_VrHandThrow, nullptr, 0, 0, 0, nullptr },
             { "Throw strength", RowKind::Number, "ThrowScale", nullptr, &bmvr::g_ThrowScale, 0.25f, 1.f, 8.f, "%.2f" },
