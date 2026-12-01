@@ -47,8 +47,8 @@ def idle_seq(m):
     return None
 
 
-def measure(path):
-    m = Model(path)
+def measure(path, data=None):
+    m = Model(path, data)
     seq = idle_seq(m)
     if seq is None:
         return None
