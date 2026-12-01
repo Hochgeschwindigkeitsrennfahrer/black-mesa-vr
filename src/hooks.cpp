@@ -2918,8 +2918,8 @@ namespace
         if (!pModel)
             return false;
         const unsigned i = (static_cast<unsigned>(reinterpret_cast<uintptr_t>(pModel) >> 4)) & 255u;
-        if (cache[i].filled && cache[i].model == pModel && !cache[i].isArms)
-            return false;
+        if (cache[i].filled && cache[i].model == pModel)
+            return cache[i].isArms;
         const char* name = nullptr;
         if (Hooks::m_Game && Hooks::m_Game->m_ModelInfo)
             name = SafeModelName(Hooks::m_Game->m_ModelInfo, pModel);
