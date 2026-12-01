@@ -4318,7 +4318,7 @@ namespace
     // grenade, satchel, tripmine, snark and Hivehand viewmodels are hands
     // holding or wearing the thing (the satchel kept a whole arm, the
     // Hivehand a hand under the model): those keep the hidden arms. The
-    // crowbar is drawn at scale 1, not ViewmodelScale: ShrinkViewmodelRightHand
+    // crowbar is drawn at scale 1, not ViewmodelScale: ShrinkViewmodelHand
     // brings its hand to the gun hands' size.
     bool GunRightHandForModel(const char* modelName)
     {
@@ -4345,34 +4345,53 @@ namespace
 
     // Crowbar with its own right hand: the crowbar is drawn at scale 1 while
     // the guns (and their hands) use ViewmodelScale, so its hand looked ~1.5x
-    // too big. Scales R_Wrist and the finger bones by k around the fist
-    // centre (wrist + middle finger joints as posed), so the smaller fist
-    // still closes on the handle.
-    void ShrinkViewmodelRightHand(unsigned char* hdr, float* bones, int nBones, float k)
+    // too big. Scales the wrist and finger bones by k around the fist centre
+    // (wrist + middle finger joints as posed), so the smaller fist still
+    // closes on the handle. left: the gun's own left (support) hand instead
+    // (.357, drawn x1.15: user 2026-12-01, its hands looked bigger).
+    void ShrinkViewmodelHand(unsigned char* hdr, float* bones, int nBones, float k, bool left)
     {
-        static thread_local unsigned char* s_hdr = nullptr;
-        static thread_local int s_idx[24]{};
-        static thread_local int s_n = 0, s_centre[4]{ -1, -1, -1, -1 };
-        if (s_hdr != hdr)
+        const int side = left ? 1 : 0;
+        static thread_local unsigned char* s_hdrs[2]{};
+        static thread_local int s_idxs[2][24]{};
+        static thread_local int s_ns[2]{}, s_centres[2][4]{ { -1, -1, -1, -1 }, { -1, -1, -1, -1 } };
+        int* s_idx = s_idxs[side];
+        int& s_n = s_ns[side];
+        int* s_centre = s_centres[side];
+        if (s_hdrs[side] != hdr)
         {
-            s_hdr = hdr;
+            s_hdrs[side] = hdr;
             s_n = 0;
-            static const char* kHand[] = { "R_Wrist", "R_Thumb1", "R_Thumb2", "R_Thumb3", "R_Index1", "R_Index2",
-                "R_Index3", "R_Middle1", "R_Middle2", "R_Middle3", "R_Ring1", "R_Ring2", "R_Ring3", "R_Pinky1",
-                "R_Pinky2", "R_Pinky3", "R_Middlenub",
-                // Grenade: the grenade and its pin shrink with the hand (user
-                // 2026-11-19: the smaller fist cut through the x1.25 grenade).
-                "GrenadeSpawn", "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" };
+            static const char* kHand[] = { "Wrist", "Thumb1", "Thumb2", "Thumb3", "Index1", "Index2", "Index3",
+                "Middle1", "Middle2", "Middle3", "Ring1", "Ring2", "Ring3", "Pinky1", "Pinky2", "Pinky3",
+                "Middlenub" };
+            char name[32];
             for (const char* n : kHand)
             {
-                const int i = FindStudioBoneIndex(hdr, n);
+                std::snprintf(name, sizeof(name), "%s_%s", left ? "L" : "R", n);
+                const int i = FindStudioBoneIndex(hdr, name);
                 if (i >= 0 && s_n < 24)
                     s_idx[s_n++] = i;
             }
-            const char* kCentre[4] = { "R_Wrist", "R_Middle1", "R_Middle2", "R_Middle3" };
+            // Grenade: the grenade and its pin shrink with the hand (user
+            // 2026-11-19: the smaller fist cut through the x1.25 grenade).
+            if (!left)
+            {
+                static const char* kHeld[] = { "GrenadeSpawn", "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" };
+                for (const char* n : kHeld)
+                {
+                    const int i = FindStudioBoneIndex(hdr, n);
+                    if (i >= 0 && s_n < 24)
+                        s_idx[s_n++] = i;
+                }
+            }
+            const char* kCentre[4] = { "Wrist", "Middle1", "Middle2", "Middle3" };
             for (int c = 0; c < 4; ++c)
-                s_centre[c] = FindStudioBoneIndex(hdr, kCentre[c]);
-            Game::logMsg("Gun right hand: hand shrink over %d bones, k=%.2f", s_n, k);
+            {
+                std::snprintf(name, sizeof(name), "%s_%s", left ? "L" : "R", kCentre[c]);
+                s_centre[c] = FindStudioBoneIndex(hdr, name);
+            }
+            Game::logMsg("Gun %s hand: hand shrink over %d bones, k=%.2f", left ? "left" : "right", s_n, k);
         }
         if (!bones || !(k > 0.2f && k < 1.5f) || std::fabs(k - 1.f) < 0.01f)
             return;
@@ -4930,7 +4949,7 @@ namespace
     }
 
     // Diagnostic: the drawn own right fist (R_Wrist + R_Middle1-3 average, as
-    // ShrinkViewmodelRightHand) relative to the right controller, in the
+    // ShrinkViewmodelHand) relative to the right controller, in the
     // controller's forward/right/up, cm. Once per viewmodel header, so the
     // guns and the crowbar can be compared at one controller pose.
     void LogGunFistVsController(VR* vr, unsigned char* hdr, const float* bones, int nBones, const Vector& ctrl,
@@ -13302,11 +13321,16 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         MagReload::g_SupportHandFromGunMs.store(0, std::memory_order_relaxed);
                     }
                 }
-                    // Crowbar (scale 1) and grenade (x1.25): hand back to the
-                    // gun hands' size (user 2026-11-18: grenade hand too big).
-                    if (m_VR->m_VmClass.crowbar || std::strstr(modelName, "v_grenade"))
-                        ShrinkViewmodelRightHand(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
-                            bmvr::g_ViewmodelScale / scale);
+                    // Crowbar (scale 1), grenade (x1.25) and .357 (x1.15):
+                    // hands back to the gun hands' size (user 2026-11-18:
+                    // grenade hand too big; 2026-12-01: .357 hand too big).
+                    if (m_VR->m_VmClass.crowbar || std::strstr(modelName, "v_grenade")
+                        || std::strstr(modelName, "v_357"))
+                        ShrinkViewmodelHand(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
+                            bmvr::g_ViewmodelScale / scale, false);
+                    if (t_KeepLeftHand && std::strstr(modelName, "v_357"))
+                        ShrinkViewmodelHand(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
+                            bmvr::g_ViewmodelScale / scale, true);
                     if (std::strstr(modelName, "v_glock") || std::strstr(modelName, "v_357") || std::strstr(modelName, "v_mp5"))
                         NoteGunWristReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, modelName);
                     else if (std::strstr(modelName, "v_grenade") || std::strstr(modelName, "v_squeak")
