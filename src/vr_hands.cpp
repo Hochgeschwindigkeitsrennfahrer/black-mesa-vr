@@ -734,6 +734,9 @@ struct BmVrGloves::Impl
     {
         const char* fileName = nullptr;
         VrHandMeshAsset asset;
+        // Sleeve cuff + its end fill (BmHands::GloveCuff), drawn with the
+        // glove's palette; empty when the hand has none.
+        VrHandMeshAsset cuff, cuffCap;
         std::vector<VrHandMatrixRows3x4> palette;
         HandRig rig;
         // Palm scene light is sampled per hand per eye; both eyes of a frame
@@ -898,11 +901,17 @@ struct BmVrGloves::Impl
         {
             Game::logMsg("VR Black Mesa hands failed (%s); using the glove files", error.c_str());
             for (Hand* h : { &hev[0], &hev[1], &bare[0], &bare[1] })
-                h->asset = VrHandMeshAsset{};
+                h->asset = h->cuff = h->cuffCap = VrHandMeshAsset{};
             return false;
         }
         for (Hand* h : { &hev[0], &hev[1], &bare[0], &bare[1] })
             BuildBindPosePalette(h->asset, h->palette);
+        for (int i = 0; i < 2; ++i)
+        {
+            hev[i].cuff = hev[i].cuffCap = bare[i].cuff = bare[i].cuffCap = VrHandMeshAsset{};
+            BmHands::GloveCuff(BmHands::Variant::Hev, i, hev[i].cuff, hev[i].cuffCap);
+            BmHands::GloveCuff(BmHands::Variant::Bare, i, bare[i].cuff, bare[i].cuffCap);
+        }
         // Mesh size per glove (user 2026-11-19: right glove looked bigger).
         for (Hand* h : { &hev[0], &hev[1], &bare[0], &bare[1] })
         {
@@ -1823,6 +1832,22 @@ bool BmVrGloves::DrawForEye(
             continue;
         }
         drew = true;
+        // Sleeve cuff on the glove's wrist (same palette, world and light).
+        for (int c = 0; c < 2; ++c)
+        {
+            const VrHandMeshAsset& part = c == 0 ? hand.cuff : hand.cuffCap;
+            if (!part.IsValid())
+                continue;
+            std::string cuffError;
+            if (!m_Impl->renderer.Draw(device, (c == 0 ? 17 : 22) + i, part, hand.palette, world, wvp,
+                    (overlayNoDepth || stereoEye == 0) ? VrHandDrawPass::OverlayNoDepth : VrHandDrawPass::WorldDepth,
+                    sceneRgb, eyeOrigin, envExposure, envCube, cuffError))
+            {
+                static int s_cuffFail;
+                if (s_cuffFail++ < 4)
+                    Game::logMsg("VR glove cuff draw hand=%d part=%d: %s", i, c, cuffError.c_str());
+            }
+        }
     }
 
     // Gun's own hands (viewmodel arms, forearm folded away): the HEV glove's

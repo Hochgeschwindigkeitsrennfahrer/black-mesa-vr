@@ -323,6 +323,7 @@ namespace
         // Mean texture colour (RGB 0..255) per non-skin material, filled by
         // LoadSource (TintClothMaterials): the arm caps' cloth fill.
         std::map<std::string, std::array<float, 3>> clothRgb;
+        std::map<std::string, Bytes> clothBmp;  // same materials, decoded (glove cuffs)
     };
 
     bool ParseModel(const Bytes& mdl, const Bytes& vvd, const Bytes& vtx, const char* variantSmd,
@@ -653,7 +654,10 @@ namespace
                 n += 1;
             }
             if (n > 0)
+            {
                 m.clothRgb[mat] = { static_cast<float>(s[0] / n), static_cast<float>(s[1] / n), static_cast<float>(s[2] / n) };
+                m.clothBmp[mat] = std::move(bmp);
+            }
         }
     }
 
@@ -671,6 +675,9 @@ namespace
     // local, per variant (0 HEV, 1 bare / the addon's hands) and hand.
     VrHandMeshAsset g_GunCap[2][2];
     bool g_GunCapValid[2][2] = {};
+    // Sleeve cuffs of the VR gloves (BmHands::GloveCuff), per variant and hand.
+    VrHandMeshAsset g_Cuff[2][2], g_CuffCap[2][2];
+    bool g_CuffValid[2][2] = {};
     Source g_Src;
 
     const char* kVariantSmd[2] = { "_hev_standardrig", "_sci_standardrig" };
@@ -1160,6 +1167,17 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
         return false;
     }
     out = cache.asset;
+    return true;
+}
+
+bool BmHands::GloveCuff(Variant variant, int hand, VrHandMeshAsset& cuff, VrHandMeshAsset& cap)
+{
+    std::lock_guard<std::mutex> lock(g_Mutex);
+    const int vi = variant == Variant::Hev ? 0 : 1;
+    if (hand < 0 || hand > 1 || !g_CuffValid[vi][hand])
+        return false;
+    cuff = g_Cuff[vi][hand];
+    cap = g_CuffCap[vi][hand];
     return true;
 }
 
@@ -1846,6 +1864,250 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
         out.sourceBoneBind.push_back(b);
     }
     out.baseColorTextureBytes = g_Src.bmp[vi];
+
+    // Sleeve cuff (user 2026-12-01: Blue Shift's off hand ended in a flat
+    // block as wide as the palm). Where the hand's skin stops at the wrist
+    // because a sleeve starts there (guard arms: Blue Shift, Reborn), the
+    // glove gets that sleeve back as the same short stump as the gun hand:
+    // the forearm's sleeve triangles squashed along the wrist -> elbow axis
+    // to bmvr_gun_hand_cuff, bmvr_gun_hand_stump_width wide, rigid on the
+    // glove's wrist joint, its open ends filled with the sleeve's tint.
+    // Black Mesa's own hands keep their look: the scientist's skin runs on
+    // past the wrist, HEV arms have no separate sleeve material.
+    g_CuffValid[vi][hand] = false;
+    g_Cuff[vi][hand] = VrHandMeshAsset{};
+    g_CuffCap[vi][hand] = VrHandMeshAsset{};
+    do
+    {
+        const std::string sd(1, side);
+        auto boneId = [&](const std::string& n) {
+            for (size_t b = 0; b < mdl.bones.size(); ++b)
+                if (_stricmp(mdl.bones[b].name.c_str(), n.c_str()) == 0)
+                    return static_cast<int>(b);
+            return -1;
+        };
+        const int fore = boneId(sd + "_Forearm");
+        if (fore < 0)
+            break;
+        const V3 elbow = Col(mdl.bones[fore].world, 3);
+        V3 axis = elbow - wristP;
+        const float len = Len(axis);
+        if (len < 1e-3f)
+            break;
+        axis = axis * (1.f / len);
+        std::set<int> foreSet;
+        for (const std::string& n : { sd + "_Forearm", std::string("SCI_Hand_Forearm_") + sd,
+                 std::string("gman_arms_") + static_cast<char>(std::tolower(side)) })
+            if (boneId(n) >= 0)
+                foreSet.insert(boneId(n));
+        // Skin reach past the wrist (hand-weighted skin vertices).
+        float reach = 0.f;
+        for (const int u : used)
+            if (srcToJoint.count(DominantBone(mdl.verts[u])))
+                reach = std::max(reach, Dot(mdl.verts[u].pos - wristP, axis));
+        if (reach >= 1.f)
+            break;
+        // Sleeve = the non-skin material with the most forearm triangles.
+        std::map<int, int> perMat;
+        auto foreTri = [&](size_t t) {
+            for (int k = 0; k < 3; ++k)
+                if (!foreSet.count(DominantBone(mdl.verts[mdl.allTris[t][k]])))
+                    return false;
+            return true;
+        };
+        for (size_t t = 0; t < mdl.allTris.size(); ++t)
+            if (!mdl.allTriSkin[t] && t < mdl.allTriMat.size() && foreTri(t))
+                ++perMat[mdl.allTriMat[t]];
+        int sleeve = -1, best = 0;
+        for (const auto& kv : perMat)
+            if (kv.second > best)
+            {
+                best = kv.second;
+                sleeve = kv.first;
+            }
+        if (sleeve < 0 || best < 50 || sleeve >= static_cast<int>(mdl.materials.size()))
+            break;
+        const std::string& sleeveMat = mdl.materials[sleeve];
+        const auto bmpIt = mdl.clothBmp.find(sleeveMat);
+        if (bmpIt == mdl.clothBmp.end())
+            break;
+        // Squash about the wrist: P' = W + Q (P - W), Q = w I + (s - w) a a^T;
+        // normals by Q^-1. Then the glove's own transform, origin and size.
+        const float cuffLen = std::min(std::max(bmvr::g_GunHandCuff, 0.05f), 0.5f * len);
+        const float s = cuffLen / len;
+        const float w = std::max(0.05f, std::min(bmvr::g_GunHandStumpWidth, 1.f));
+        auto squash = [&](V3 d, float sa, float wa) {
+            const float al = Dot(d, axis);
+            return d * wa + axis * ((sa - wa) * al);
+        };
+        VrHandMeshAsset& cuff = g_Cuff[vi][hand];
+        std::map<int, std::uint16_t> cuffIdx;
+        auto addVert = [&](int src) -> std::uint16_t {
+            auto it = cuffIdx.find(src);
+            if (it != cuffIdx.end())
+                return it->second;
+            const SrcVert& sv = mdl.verts[src];
+            const V3 pm = wristP + squash(sv.pos - wristP, s, w);
+            V3 p = XformP(toModel, pm) * (1.f / kUnitsPerMeter);
+            p.z -= maxZ;
+            p = p * scale;
+            const V3 n = Norm(XformN(toModel, Norm(squash(sv.nrm, 1.f / s, 1.f / w))));
+            VrHandVertex o{};
+            o.position[0] = p.x; o.position[1] = p.y; o.position[2] = p.z;
+            o.normal[0] = n.x; o.normal[1] = n.y; o.normal[2] = n.z;
+            o.uv[0] = sv.u;
+            o.uv[1] = sv.v;
+            o.joints[0] = 0;
+            o.weights[0] = 1.f;
+            const std::uint16_t ni = static_cast<std::uint16_t>(cuff.vertices.size());
+            cuff.vertices.push_back(o);
+            cuffIdx[src] = ni;
+            return ni;
+        };
+        for (size_t t = 0; t < mdl.allTris.size() && cuff.vertices.size() < 60000; ++t)
+        {
+            if (t >= mdl.allTriMat.size() || mdl.allTriMat[t] != sleeve || !foreTri(t))
+                continue;
+            for (int k = 0; k < 3; ++k)
+                cuff.indices.push_back(addVert(mdl.allTris[t][k]));
+        }
+        if (cuff.indices.empty())
+            break;
+        // Open ends: fan each boundary loop (welded by position) to its centre.
+        VrHandMeshAsset& cap = g_CuffCap[vi][hand];
+        {
+            std::map<std::array<int, 3>, int> weld;
+            std::vector<int> wid(cuff.vertices.size());
+            for (size_t v = 0; v < cuff.vertices.size(); ++v)
+            {
+                const std::array<int, 3> k = { static_cast<int>(std::lround(cuff.vertices[v].position[0] * 1e5f)),
+                    static_cast<int>(std::lround(cuff.vertices[v].position[1] * 1e5f)),
+                    static_cast<int>(std::lround(cuff.vertices[v].position[2] * 1e5f)) };
+                wid[v] = weld.emplace(k, static_cast<int>(v)).first->second;
+            }
+            struct CE { int n = 0; std::uint16_t a = 0, b = 0; };
+            std::map<std::pair<int, int>, CE> edges;
+            for (size_t t = 0; t + 2 < cuff.indices.size(); t += 3)
+                for (int e = 0; e < 3; ++e)
+                {
+                    const std::uint16_t a = cuff.indices[t + e], b = cuff.indices[t + (e + 1) % 3];
+                    if (wid[a] == wid[b])
+                        continue;
+                    CE& x = edges[{ std::min(wid[a], wid[b]), std::max(wid[a], wid[b]) }];
+                    ++x.n;
+                    x.a = a;
+                    x.b = b;
+                }
+            std::multimap<int, const CE*> from;
+            for (const auto& kv : edges)
+                if (kv.second.n == 1)
+                    from.emplace(wid[kv.second.a], &kv.second);
+            std::set<const CE*> usedE;
+            for (const auto& st : from)
+            {
+                if (usedE.count(st.second))
+                    continue;
+                std::vector<const CE*> loop{ st.second };
+                usedE.insert(st.second);
+                const int first = wid[st.second->a];
+                int at = wid[st.second->b];
+                bool closed = false;
+                while (loop.size() < 512)
+                {
+                    if (at == first)
+                    {
+                        closed = true;
+                        break;
+                    }
+                    const CE* next = nullptr;
+                    auto range = from.equal_range(at);
+                    for (auto it = range.first; it != range.second; ++it)
+                        if (!usedE.count(it->second))
+                        {
+                            next = it->second;
+                            break;
+                        }
+                    if (!next)
+                        break;
+                    usedE.insert(next);
+                    loop.push_back(next);
+                    at = wid[next->b];
+                }
+                if (!closed || loop.size() < 3)
+                    continue;
+                VrHandVertex c{};
+                for (const CE* e : loop)
+                    for (int k = 0; k < 3; ++k)
+                        c.position[k] += cuff.vertices[e->a].position[k] / static_cast<float>(loop.size());
+                float nrm[3]{};
+                for (const CE* e : loop)
+                {
+                    const float* a = cuff.vertices[e->a].position;
+                    const float* b = cuff.vertices[e->b].position;
+                    const float u[3] = { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+                    const float q[3] = { c.position[0] - b[0], c.position[1] - b[1], c.position[2] - b[2] };
+                    nrm[0] += u[1] * q[2] - u[2] * q[1];
+                    nrm[1] += u[2] * q[0] - u[0] * q[2];
+                    nrm[2] += u[0] * q[1] - u[1] * q[0];
+                }
+                const float nl = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
+                if (nl < 1e-12f)
+                    continue;
+                const std::uint16_t base = static_cast<std::uint16_t>(cap.vertices.size());
+                for (const CE* e : loop)
+                {
+                    VrHandVertex v = cuff.vertices[e->a];
+                    for (int k = 0; k < 3; ++k)
+                        v.normal[k] = nrm[k] / nl;
+                    v.uv[0] = 0.5f / 16.f;   // PaletteBmp texel 0 (the sleeve tint)
+                    v.uv[1] = 0.5f;
+                    cap.vertices.push_back(v);
+                }
+                for (int k = 0; k < 3; ++k)
+                    c.normal[k] = nrm[k] / nl;
+                c.uv[0] = 0.5f / 16.f;
+                c.uv[1] = 0.5f;
+                c.joints[0] = 0;
+                c.weights[0] = 1.f;
+                const std::uint16_t ci = static_cast<std::uint16_t>(cap.vertices.size());
+                cap.vertices.push_back(c);
+                for (size_t i = 0; i < loop.size(); ++i)
+                {
+                    cap.indices.push_back(static_cast<std::uint16_t>(base + (i + 1) % loop.size()));
+                    cap.indices.push_back(static_cast<std::uint16_t>(base + i));
+                    cap.indices.push_back(ci);
+                }
+            }
+        }
+        auto finish = [&](VrHandMeshAsset& a, const char* what) {
+            a.jointNames = names;
+            a.jointParents = parents;
+            for (const M4& m : bind)
+            {
+                VrHandMatrix4 b, ib;
+                const M4 inv = Inv(m);
+                std::copy(std::begin(m.m), std::end(m.m), b.m.begin());
+                std::copy(std::begin(inv.m), std::end(inv.m), ib.m.begin());
+                a.bindMatrices.push_back(b);
+                a.inverseBindMatrices.push_back(ib);
+            }
+            a.sourcePath = std::string("bm:glove_") + what + (vi == 0 ? "_hev_" : "_bare_") + (hand == 0 ? "left" : "right");
+        };
+        cuff.baseColorTextureBytes = bmpIt->second;
+        finish(cuff, "cuff");
+        if (!cap.vertices.empty())
+        {
+            std::array<float, 3> rgb = { 46.f, 44.f, 42.f };
+            const auto c = mdl.clothRgb.find(sleeveMat);
+            if (c != mdl.clothRgb.end())
+                rgb = { c->second[0] * 0.8f, c->second[1] * 0.8f, c->second[2] * 0.8f };
+            PaletteBmp(cap.baseColorTextureBytes, { rgb });
+            finish(cap, "cuffcap");
+        }
+        g_CuffValid[vi][hand] = cuff.IsValid();
+        Game::logMsg("BM hands %s %c: sleeve cuff from %s (skin reach %.2f u past the wrist), %zu triangles, %zu cap triangles",
+            vi == 0 ? "hev" : "bare", side, sleeveMat.c_str(), reach, cuff.indices.size() / 3, cap.indices.size() / 3);
+    } while (false);
     // "hev_glove" / "bare_hand" in the path selects the ValveBiped curl sign.
     out.sourcePath = std::string("bm:") + (vi == 0 ? "hev_glove_" : "bare_hand_") + (hand == 0 ? "left" : "right");
     if (!out.IsValid())

@@ -23,6 +23,11 @@ namespace BmHands
     // R_/L_Wrist bone frame, model units, one joint. After a Build of that
     // variant; false when its cuff is closed already.
     bool GunCuffCap(Variant variant, int hand, VrHandMeshAsset& out);
+    // Sleeve cuff of a VR glove (after its Build): the arm's sleeve as a short
+    // stump on the glove's wrist joint (same joints as the glove: draw with
+    // the glove's palette), and the fill of its open ends. False = none (the
+    // hand's skin runs on past the wrist, or the arms have no sleeve).
+    bool GloveCuff(Variant variant, int hand, VrHandMeshAsset& cuff, VrHandMeshAsset& cap);
     // Caps over every open edge loop of the gun's own right arm (viewmodel
     // arms model of that variant: sleeve end, glove cuff, armour), skinned
     // like the loop to kArmCapBones. Draw with palette[j] = bone_j as drawn
