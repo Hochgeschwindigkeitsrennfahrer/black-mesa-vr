@@ -1,6 +1,7 @@
 #include "vr_hand_renderer_d3d9.h"
 
 #include "vr_hand_math.h"
+#include "bmvr_flags.h"
 
 #include <Windows.h>
 #include <d3d9.h>
@@ -328,6 +329,7 @@ float4 gEye : register(c1);    // w = time (s)
 float4 gParams : register(c2); // x = nearness 0..1, y = part units per cm, w = mode
 float4 gAxis : register(c3);   // xyz = the part's long axis (its own frame)
 float4 gAxis2 : register(c4);  // xyz = its second axis
+float4 gHot : register(c5);    // rgb = the hot outline colour
 
 struct PS_INPUT
 {
@@ -364,7 +366,7 @@ float4 main(PS_INPUT i) : COLOR0
     float h = Hash(floor(t * 14.0));
     float flicker = 0.72 + 0.28 * h;
     float edgeFlicker = 0.82 + 0.18 * h;
-    float3 hot = float3(1.0, 0.86, 0.52);
+    float3 hot = gHot.rgb;
 
     if (mode > 1.5)
     {
@@ -1292,8 +1294,12 @@ bool VrHandRendererD3D9::DrawGhost(
     auto pass = [&](float inflateCm, float mode, float strength) {
         const float inflate[4] = { inflateCm * params.worldUnitsPerCm, 0.f, 0.f, 0.f };
         device->SetVertexShaderConstantF(4, inflate, 1);
-        // Deep VHS orange; brightness = fade-in * setting.
-        const float color[4] = { 1.0f, 0.42f, 0.06f, std::clamp(params.brightness, 0.f, 3.f) * strength };
+        // Deep VHS orange (Blue Shift / Azure Sheep: Calhoun blue, as their
+        // HUD); brightness = fade-in * setting.
+        const bool blue = bmvr::UseBlueHud();
+        const float a = std::clamp(params.brightness, 0.f, 3.f) * strength;
+        const float color[4] = { blue ? 0.06f : 1.0f, blue ? 0.45f : 0.42f, blue ? 1.0f : 0.06f, a };
+        const float hot[4] = { blue ? 0.62f : 1.0f, blue ? 0.88f : 0.86f, blue ? 1.0f : 0.52f, 0.f };
         const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params.time };
         const float p2[4] = { std::clamp(params.nearness, 0.f, 1.f),
             params.partUnitsPerCm > 1e-3f ? params.partUnitsPerCm : 0.3937f, 0.f, mode };
@@ -1304,6 +1310,7 @@ bool VrHandRendererD3D9::DrawGhost(
         device->SetPixelShaderConstantF(2, p2, 1);
         device->SetPixelShaderConstantF(3, axis, 1);
         device->SetPixelShaderConstantF(4, axis2, 1);
+        device->SetPixelShaderConstantF(5, hot, 1);
         const HRESULT r = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, mesh.vertexCount, 0, mesh.indexCount / 3u);
         if (FAILED(r))
             hr = r;

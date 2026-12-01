@@ -16832,6 +16832,13 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
     { out.ox = 15.f; out.oy = 7.5f; out.oz = -6.5f; out.numpadKey = "snark"; }
     else
         out.numpadKey = "default";
+    // Black Mesa: Blue Shift's own .357 sits 4.3 model units further forward
+    // in its idle than Black Mesa's (tools/mdl_anim.py), so the revolver and
+    // its hand came out ~7 cm ahead of the controller (log 2026-12-01: fist
+    // 3.0 cm behind it, the glock's 10.1 as in Black Mesa) and the ammo
+    // counter sat on the hand (user). Back by the same 7 cm.
+    if (out.revolver && bmvr::IsBlueShift())
+        out.ox += 2.75f;
 
     // ViewmodelVisualScale table (order matters: later rules override).
     if (has("crowbar") || has("wrench"))
@@ -24644,11 +24651,13 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
           { 0.00f, -0.33f, 0.85f }, { 0.57f, -0.11f, -0.01f }, false, nullptr, { 0, 0, 0 }, nullptr,
           0.f, 5.31f },
         // Magazine (bodygroup mag, carries its top round) only drawn while
-        // the hands need it (BlueShiftMagBody in hooks.cpp).
+        // the hands need it (BlueShiftMagBody in hooks.cpp). Its reload pose
+        // holds it deep in the palm (user 2026-12-01: hard to bring up to the
+        // grip): 3 cm further out of the top of the hand, 9 cm entry below.
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 2.79f, -0.08f, 0.04f }, { 2.31f, -0.05f, 0.05f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 2.86f, 6.f },
+          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 3.f },
         // Port: Black Mesa's tuned point moved with the receiver, which sits
         // ~0.35 lower and ~0.5 further right on bone_gun (tube axis and
         // ejection port in both models); shell 3.96 long; the action bar

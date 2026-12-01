@@ -92,6 +92,9 @@ namespace MagReload
         // unloaded crossbow idle parks the bolt off the rail.
         const char* seatBody = nullptr;
         float seatRel[12] = {};
+        // Magazine in the hand moved towards its top (cm): a pose that holds
+        // it deep in the palm left it below the grip, against the gun fist.
+        float handRaiseCm = 0.f;
     };
     const WeaponDef& Def(int weapon);
 

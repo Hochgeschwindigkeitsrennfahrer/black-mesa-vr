@@ -5058,6 +5058,33 @@ namespace
     // VrClipHandSnap: reload-clip pose (ClipHandPose::Id) the gun's own left
     // hand takes on the bolt/slide in this draw, -1 = none.
     thread_local int t_SnapClipPose = -1;
+    // Black Mesa: Blue Shift's guard arms skin the whole forearm (skin, watch,
+    // sleeve) to one bone per side (SCI_Hand_Forearm_R/L) and blend the wrist
+    // skin between it and the wrist. Folded to a point like the HEV sleeve,
+    // that wrist skin stretched into a long twisted cone and the left sleeve
+    // poked through the hand (user screenshot 2026-12-01). There the forearm
+    // stays whole on its wrist instead: its pose relative to the wrist at the
+    // fold, put back on the final wrist once every hand edit is done
+    // (RestoreKeptForearms).
+    struct KeptForearm
+    {
+        int bone = -1, wrist = -1;
+        float rel[3][4]{};
+    };
+    thread_local KeptForearm t_KeptForearm[2];
+    thread_local int t_KeptForearmCount = 0;
+
+    void RestoreKeptForearms(float* bones, int nBones)
+    {
+        auto* all = reinterpret_cast<float (*)[3][4]>(bones);
+        for (int k = 0; k < t_KeptForearmCount; ++k)
+        {
+            const KeptForearm& f = t_KeptForearm[k];
+            if (f.bone >= 0 && f.bone < nBones && f.wrist >= 0 && f.wrist < nBones)
+                MulMatrix3x4(all[f.wrist], f.rel, all[f.bone]);
+        }
+        t_KeptForearmCount = 0;
+    }
 
     // Guns whose stock idle holds the left hand on the gun (headless dumps
     // 2026-11-18: MP5 magazine, shotgun pump, crossbow forestock, RPG front
@@ -5089,6 +5116,7 @@ namespace
             int idx[48]{};
             bool leftHand[48]{}; // L_Wrist + fingers (kept with keepLeftHand)
             bool leftArm[48]{};  // other left bones (folded into L_Wrist then)
+            bool forearm[48]{};  // SCI_Hand_Forearm_R/L (Blue Shift: kept whole)
         };
         static thread_local Cache c;
         if (!hdr || !bones || nBones <= 0)
@@ -5133,6 +5161,7 @@ namespace
                             || _strnicmp(n, "L_Ring", 6) == 0 || _strnicmp(n, "L_Pinky", 7) == 0;
                         c.leftHand[c.count] = left && hand;
                         c.leftArm[c.count] = left && !hand;
+                        c.forearm[c.count] = _strnicmp(n, "SCI_Hand_Forearm_", 17) == 0;
                         c.idx[c.count++] = i;
                     }
                 }
@@ -5149,6 +5178,8 @@ namespace
         const bool keepLeft = keepLeftHand && c.lwrist >= 0 && c.lwrist < nBones;
         t_LeftHandCount = 0;
         t_LeftArmCount = 0;
+        t_KeptForearmCount = 0;
+        const bool keepForearms = bmvr::IsBlueShift();
         // Right forearm/arm fold to a point a little behind the wrist (along
         // the forearm toward the elbow), not into the wrist origin inside the
         // hand: the sleeve then closes as a short cone over the cuff instead
@@ -5185,6 +5216,21 @@ namespace
                     if (t_LeftHandCount < 24)
                         t_LeftHandBones[t_LeftHandCount++] = c.idx[k];
                     continue;
+                }
+                // Blue Shift: the forearm of a shown hand stays on its wrist.
+                if (keepForearms && c.forearm[k] && (!c.leftArm[k] || keepLeft) && t_KeptForearmCount < 2)
+                {
+                    KeptForearm& kf = t_KeptForearm[t_KeptForearmCount];
+                    kf.bone = c.idx[k];
+                    kf.wrist = c.leftArm[k] ? c.lwrist : c.wrist;
+                    float inv[3][4];
+                    auto* all = reinterpret_cast<float (*)[3][4]>(bones);
+                    if (InvertMatrix3x4General(all[kf.wrist], inv))
+                    {
+                        MulMatrix3x4(inv, all[kf.bone], kf.rel);
+                        ++t_KeptForearmCount;
+                        continue;
+                    }
                 }
                 // Left forearm folds into the kept left wrist (as the right
                 // forearm folds into the right one).
@@ -6781,6 +6827,30 @@ namespace
                     Game::logMsg("Mag reload: rpg rocket through the left fist (tail out of the %s side), centre %.1f fwd %.1f right %.1f up of the controller",
                         bmvr::g_VrClipHandRpgFlip ? "pinky" : "thumb", d.Dot(hf), d.Dot(hr), d.Dot(hu));
                 }
+            }
+        }
+        // Held magazine moved towards its top (WeaponDef::handRaiseCm): its
+        // axis that points up the gun when seated, as it is turned now.
+        if (def.handRaiseCm > 0.f)
+        {
+            int best = -1;
+            float bestDot = 0.f;
+            for (int j = 0; j < 3; ++j)
+            {
+                const Vector c(seat[j], seat[4 + j], seat[8 + j]);
+                const float len = c.Length();
+                const float d = len > 1e-5f ? c.Dot(u) / len : 0.f;
+                if (std::fabs(d) > std::fabs(bestDot))
+                {
+                    bestDot = d;
+                    best = j;
+                }
+            }
+            Vector top = best >= 0 ? Vector(m[best], m[4 + best], m[8 + best]) : Vector(0.f, 0.f, 0.f);
+            if (best >= 0 && VectorNormalize(top) > 1e-5f)
+            {
+                const float ucm = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f;
+                magAnchor = magAnchor + top * ((bestDot < 0.f ? -1.f : 1.f) * def.handRaiseCm * ucm);
             }
         }
         // Magazine centre in the palm.
@@ -13008,6 +13078,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     SnapLeftHandToClipObject(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, t_SnapClipPose);
                 ApplyGrenadePinBones(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
                     needScale ? scale : 1.f);
+                if (gunRightHand)
+                    RestoreKeptForearms(&g_ScaledViewmodelBones[slot][0][0][0], nBones);
                 // Left-handed mode: every bone reflected to where it is drawn;
                 // what is measured from the drawn gun (muzzle, crowbar bar,
                 // wrists) is measured after this.
