@@ -767,7 +767,10 @@ void VR::UpdateCrowbarWallBlock(float dt)
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-        startLocal = m_DrawnCrowbarStartLocal;
+        // The whole bar, its own near end past the fist to the tip (user
+        // 2026-12-01: from the hand only, pushing down led with the
+        // unchecked end and went straight through).
+        startLocal = m_DrawnCrowbarButtLocal;
         tipLocal = m_DrawnCrowbarTipLocal;
         drawnMs = m_DrawnCrowbarMs;
     }

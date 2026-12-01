@@ -272,11 +272,12 @@ bool VR::ComputePhysicalCrowbarPose(Vector& origin, QAngle& angles, Vector& topP
     return origin.LengthSqr() > 1.f;
 }
 
-void VR::NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal)
+void VR::NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     m_DrawnCrowbarStartLocal = startLocal;
     m_DrawnCrowbarTipLocal = tipLocal;
+    m_DrawnCrowbarButtLocal = buttLocal;
     m_DrawnCrowbarMs = GetTickCount();
 }
 

@@ -1880,7 +1880,10 @@ public:
     bool TryGetMeleeTraceOrigin(Vector& origin) const;
     // Drawn v_crowbar bar (hand end projected on the bar, far end), in the
     // right controller's forward/right/up, noted by the viewmodel draw.
-    void NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal);
+    // startLocal = the controller projected on the bar (melee sweep start, so
+    // it does not run through the hand); buttLocal = the bar's own near end
+    // past the fist (CrowbarWallBlock collides the whole bar).
+    void NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal);
     // Visible crowbar strike point and blade axis while a VR swing is live, so
     // the engine's melee trace runs along the bar the player can see.
     bool TryGetMeleeAim(Vector& origin, QAngle& angles) const;
@@ -2242,6 +2245,7 @@ private:
     Vector m_MeleeTraceOrigin{};
     Vector m_DrawnCrowbarStartLocal{};
     Vector m_DrawnCrowbarTipLocal{};
+    Vector m_DrawnCrowbarButtLocal{};
     DWORD m_DrawnCrowbarMs = 0;
     QAngle m_MeleeBladeAngles{};
     bool m_MeleeBladeAnglesValid = false;

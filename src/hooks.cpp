@@ -5031,12 +5031,13 @@ namespace
         const Vector start = nearEnd + along * t;
         Vector f, r, u;
         QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &f, &r, &u);
-        const Vector ds = start - ctrl, dt = farEnd - ctrl;
-        vr->NoteDrawnCrowbarBar(Vector(ds.Dot(f), ds.Dot(r), ds.Dot(u)), Vector(dt.Dot(f), dt.Dot(r), dt.Dot(u)));
+        const Vector ds = start - ctrl, dt = farEnd - ctrl, db = nearEnd - ctrl;
+        vr->NoteDrawnCrowbarBar(Vector(ds.Dot(f), ds.Dot(r), ds.Dot(u)), Vector(dt.Dot(f), dt.Dot(r), dt.Dot(u)),
+            Vector(db.Dot(f), db.Dot(r), db.Dot(u)));
         static int s_log = 0;
         if (s_log < 3 && ++s_log)
-            Game::logMsg("Crowbar hit bar: start %.1f/%.1f/%.1f tip %.1f/%.1f/%.1f (controller fwd/right/up, units)",
-                ds.Dot(f), ds.Dot(r), ds.Dot(u), dt.Dot(f), dt.Dot(r), dt.Dot(u));
+            Game::logMsg("Crowbar hit bar: start %.1f/%.1f/%.1f tip %.1f/%.1f/%.1f butt %.1f/%.1f/%.1f (controller fwd/right/up, units)",
+                ds.Dot(f), ds.Dot(r), ds.Dot(u), dt.Dot(f), dt.Dot(r), dt.Dot(u), db.Dot(f), db.Dot(r), db.Dot(u));
     }
 
     // Support hand from the gun (VrSupportHandLock): set by the draw before
