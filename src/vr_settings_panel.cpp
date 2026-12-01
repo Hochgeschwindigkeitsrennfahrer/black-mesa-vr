@@ -156,8 +156,6 @@ namespace
             { "Cutscene cameras move the view", RowKind::Toggle, "FollowScriptedCamera", &bmvr::g_FollowScriptedCamera, nullptr, 0, 0, 0, nullptr },
             // Main + pause menu at the room's front (STAGE forward) instead of the head (user 2026-11-24: off by default).
             { "Room-anchored menus", RowKind::Toggle, "MenuRoomFront", &bmvr::g_MenuRoomFront, nullptr, 0, 0, 0, nullptr },
-            // A clicks the menu item under the pointer like the trigger (B is back either way).
-            { "A button clicks in menus", RowKind::Toggle, "MenuAConfirm", &bmvr::g_MenuAConfirm, nullptr, 0, 0, 0, nullptr },
             // HeightOffset in cm; applies live to the view and hands.
             { "Height offset", RowKind::Number, "HeightOffset", nullptr, &bmvr::g_HeightOffsetCm, 2.f, -60.f, 60.f, "%+.0f cm" },
             // Subtitles / closed captions (turn them on in the game's audio options).
@@ -3544,10 +3542,10 @@ void VR::UpdateSettingsPanel()
         m_SettingsHoverDirty = true;
     }
 
-    // Trigger only, full pull (Cross and a resting finger on the trigger
-    // both read as presses on the PS VR2 Sense, see the menu).
+    // Full trigger pull (a resting finger on the PS VR2 Sense trigger reads
+    // 0.6-0.7, see the menu) or A / Cross (MenuSelect), as in the game menus.
     static bool s_panelTrigLatch;
-    const bool click = MenuTriggerClickHeld(s_panelTrigLatch);
+    const bool click = MenuTriggerClickHeld(s_panelTrigLatch) || MenuSelectHeld();
     const bool back = MenuBackHeld();
     const bool clickEdge = click && !m_SettingsClickHeld;
     const bool backEdge = back && !m_SettingsBackHeld;

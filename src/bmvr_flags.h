@@ -1035,11 +1035,6 @@ namespace bmvr
     extern bool g_VrReloadGuides;
     // Their brightness (1 = default, 0.2..2).
     extern float g_ReloadGuideStrength;
-    // Game menus: A (MenuSelect: right A, WMR right menu) clicks where the
-    // pointer is, like the trigger (on by default since 2026-11-30; turn it
-    // off if a/click reads pressed while only pointing, as on PS VR2 Sense
-    // 2026-10-15). B / MenuBack is back either way.
-    extern bool g_MenuAConfirm;
     // Shotgun manual reload: one push loads two shells (on by default).
     extern bool g_ShotgunTwoShells;
     // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both

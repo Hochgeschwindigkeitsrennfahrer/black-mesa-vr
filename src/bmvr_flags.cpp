@@ -492,7 +492,6 @@ namespace bmvr
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
-    bool g_MenuAConfirm = true;   // user 2026-11-30: on by default
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
@@ -1688,7 +1687,7 @@ namespace bmvr
             else if (std::strcmp(n, "VrMagDiscard") == 0)
                 g_VrMagDiscard = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuAConfirm") == 0)
-                g_MenuAConfirm = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                ;   // retired 2026-12-01: A / Cross always clicks the menu item under the pointer
             else if (std::strcmp(n, "ShotgunTwoShells") == 0)
                 g_ShotgunTwoShells = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothing") == 0)

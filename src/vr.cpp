@@ -13451,10 +13451,8 @@ void VR::ApplyMenuCursor()
     else
         click = PressedDigitalAction(m_ActionPrimaryAttack);
     m_MenuTriggerLatch = click;
-    // Trigger only. Cross (a/click) read as pressed while the user only
-    // pointed (PS VR2 Sense via Touch emulation, 2026-10-15) and clicked
-    // whatever was under the pointer; Cross still confirms (Enter) when the
-    // pointer is not on the menu (ApplyMenuNavigation). Its edges are logged.
+    // Cross (A / MenuSelect) clicks under the pointer below (aClick); off the
+    // menu it confirms (Enter, ApplyMenuNavigation). Its edges are logged.
     const bool selectHeld = MenuSelectHeld();
     static bool s_selectWas;
     static int s_selectLog;
@@ -13464,10 +13462,11 @@ void VR::ApplyMenuCursor()
             static_cast<unsigned long>(GetTickCount()));
         ++s_selectLog;
     }
-    // MenuAConfirm (user 2026-11-30, on by default since the next-patch merge): A / MenuSelect also
-    // clicks where the pointer is, like the trigger. Off by default for the
-    // reason above (Sense controllers read a/click while only pointing).
-    const bool aClick = bmvr::g_MenuAConfirm && haveHit && selectHeld && !s_selectWas;
+    // A / Cross (MenuSelect) also clicks where the pointer is, like the
+    // trigger (always, user 2026-12-01: Cross tested fine on PS VR2 Sense; the
+    // 2026-10-15 ghost presses while pointing did not come back). Also in the
+    // VR panel (MenuSelectClickHeld there).
+    const bool aClick = haveHit && selectHeld && !s_selectWas;
     s_selectWas = selectHeld;
     if ((click && !m_MenuTriggerWasDown) || aClick)
     {
