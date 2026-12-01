@@ -12293,7 +12293,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             // Roomscale (beta): walk the body after the real head (world
             // velocity, same aim basis as the stick; engine collision/steps).
             Vector roomWish;
-            if (!ladderMode && m_VR->RoomscaleWish(roomWish))
+            // Called on ladders too, so the pause (and RoomscaleFollow's
+            // follow/hold) covers mounting and climbing (issue #30).
+            if (m_VR->RoomscaleWish(roomWish, ladderMode))
             {
                 cmd->forwardmove += DotProduct2D(roomWish, cF);
                 cmd->sidemove += DotProduct2D(roomWish, cR);

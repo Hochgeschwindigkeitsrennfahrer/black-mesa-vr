@@ -9300,6 +9300,17 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
                 float d = 0.f;
                 float yaw = 0.f;
                 const int li = nearestLadder(origin, d, yaw);
+                // Face the grabbed rung, not the mount line: the line is
+                // a few units in front of the rungs, and an origin already
+                // past it (standing close, issue #30) turned the yaw ~180
+                // deg away from the ladder, so the mount walked backwards.
+                if (m_LadderPin[h].valid)
+                {
+                    const float rx = m_LadderPin[h].rung.x - origin.x;
+                    const float ry = m_LadderPin[h].rung.y - origin.y;
+                    if (rx * rx + ry * ry > 1.f)
+                        yaw = atan2f(ry, rx) * 180.f / 3.14159265f;
+                }
                 if (d < 64.f)
                 {
                     s_mountLadder = li;
@@ -9514,7 +9525,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
     return true;
 }
 
-bool VR::RoomscaleWish(Vector& wish)
+bool VR::RoomscaleWish(Vector& wish, bool onLadder)
 {
     RoomscaleState& r = m_Roomscale;
     wish = Vector(0.f, 0.f, 0.f);
@@ -9527,7 +9538,7 @@ bool VR::RoomscaleWish(Vector& wish)
         why = "not in gameplay";
     else if (m_ScriptedCamActive)
         why = "cutscene camera";
-    else if (m_LadderView.active || m_LadderActive.load(std::memory_order_acquire))
+    else if (onLadder || m_LadderView.active || m_LadderActive.load(std::memory_order_acquire))
         why = "ladder";
     else if (m_Game->LocalPlayerMoveType() != 2)   // MOVETYPE_WALK
         why = "not walking (noclip, ladder, vehicle)";

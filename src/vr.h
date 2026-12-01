@@ -1121,7 +1121,8 @@ public:
     // Roomscale (bmvr::g_Roomscale). CreateMove: world-space horizontal
     // velocity (units/s) that walks the body toward the real head, false =
     // nothing to send (off, paused, stick in use, head inside the deadzone).
-    bool RoomscaleWish(Vector& wish);
+    // onLadder: the caller's ladder mode (mounting or climbing) = paused.
+    bool RoomscaleWish(Vector& wish, bool onLadder = false);
     // Stereo pair latch (main thread, before the zero is latched): the part
     // of the body's move since the last pair that went toward the head is
     // taken out of the head offset (zero shifts), so the view stays where
