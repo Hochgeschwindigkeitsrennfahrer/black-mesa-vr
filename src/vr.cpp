@@ -24811,6 +24811,7 @@ std::atomic<float> MagReload::g_SeatAngleDeg{ 0.f };
 std::atomic<bool> MagReload::g_NearBolt{ false };
 std::atomic<float> MagReload::g_BoltPull{ 0.f };
 std::atomic<float> MagReload::g_RpgInsert{ -1.f };
+std::atomic<float> MagReload::g_MagSlide{ -1.f };
 std::atomic<float> MagReload::g_LeftPalmLocal[3]{};
 std::atomic<unsigned> MagReload::g_LeftPalmMs{ 0 };
 std::atomic<float> MagReload::g_LeftPinchLocal[3]{};
@@ -25114,7 +25115,9 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
     // Sounds: Black Mesa has one wav per whole reload, so the handling sounds
     // come from the Half-Life 2 sounds the game mounts itself (hl2/).
     // Trailing fields: objLength, magBelowCentre, entryCm, scrubSeq,
-    // roundBone, roundTip, boltRider, seatAxis, singleShot, seatBody, seatRel.
+    // roundBone, roundTip, boltRider, seatAxis, singleShot, seatBody, seatRel,
+    // handRaiseCm, slideDepth (glock: magazine 7.0 long along the gun's up,
+    // Blue Shift 6.7, its base ~0.3 under the grip when seated).
     static const WeaponDef kDefs[kWeaponCount] = {
         { "none", nullptr, nullptr, 0, 0.f, false, nullptr, nullptr, { 0, 0, 0 }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, nullptr },
         // Centres measured from v_mp5 / v_glock / v_shotgun (bind pose, 2026-11-17).
@@ -25128,7 +25131,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 3.90f, -0.12f, 0.04f }, { 2.56f, -0.09f, 0.04f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 3.93f, 6.f },
+          0.f, 3.93f, 6.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 6.5f },
         { "shotgun", "bone_shell", "bone_pump", 8, 4.5f, false,
           "weapons/shotgun/empty.wav", "weapons/shotgun/pump.wav",
           { 2.53f, -0.02f, 0.06f }, { 8.60f, 0.30f, -0.21f }, true, "bone_gun", { 7.20f, -1.22f, 0.68f }, nullptr,
@@ -25175,7 +25178,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 2.79f, -0.08f, 0.04f }, { 2.31f, -0.05f, 0.05f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 3.f },
+          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 3.f, 6.4f },
         // Port: Black Mesa's tuned point moved with the receiver, which sits
         // ~0.35 lower and ~0.5 further right on bone_gun (tube axis and
         // ejection port in both models); shell 3.96 long; the action bar
@@ -26174,6 +26177,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     else if (w.mag == kEmpty && gripEdge && atLeftHip())
     {
         w.mag = kInHand;
+        g_MagSlide.store(-1.f);
         PulseHandHaptic(OffHandRole(), 2500, 0.7f);
         Game::logMsg("Mag reload: %s magazine taken from the hip", def.name);
         ShowUsageHint(UsageHint::InsertMag, weapon == kWeaponGlock ? "PUSH IT UP INTO THE GRIP"
@@ -26181,8 +26185,29 @@ void VR::UpdateMagReload(uint32_t& buttons)
     }
     else if (w.mag == kInHand)
     {
-        if (g_NearWell.load())
+        // Slide-in rail (WeaponDef::slideDepth): a buzz when the magazine
+        // locks onto the well, light ticks while it slides (stronger the
+        // further in), the click when it seats. Let go at least 80 % in, it
+        // goes home; less, it falls out.
+        const float slide = g_MagSlide.load();
+        const bool onRail = slide >= 0.f;
         {
+            static bool s_railWas = false;
+            static DWORD s_tickMs = 0;
+            if (onRail && !s_railWas)
+                PulseHandHaptic(OffHandRole(), 1200, 0.4f);
+            else if (onRail && now - s_tickMs > 120)
+            {
+                s_tickMs = now;
+                PulseHandHaptic(OffHandRole(), 250 + static_cast<int>(slide * 700.f), 0.15f);
+            }
+            s_railWas = onRail;
+        }
+        if (g_NearWell.load() || (released && onRail && slide >= 0.8f))
+        {
+            if (!g_NearWell.load())
+                Game::logMsg("Mag reload: %s magazine let go %.0f%% in, pushed home", def.name, slide * 100.f);
+            g_MagSlide.store(-1.f);
             w.mag = kLoaded;
             w.dryRefill = false;
             s_pulseReload = clip >= 0 && clip < def.maxClip;
@@ -26206,9 +26231,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
         else if (released)
         {
             w.mag = kEmpty;
+            g_MagSlide.store(-1.f);
             g_DropFrom.store(1);
             g_DropTick.store(now ? now : 1);
-            Game::logMsg("Mag reload: %s magazine dropped", def.name);
+            Game::logMsg("Mag reload: %s magazine dropped%s", def.name, onRail ? " (less than 80 % in)" : "");
         }
     }
 

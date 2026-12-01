@@ -95,6 +95,10 @@ namespace MagReload
         // Magazine in the hand moved towards its top (cm): a pose that holds
         // it deep in the palm left it below the grip, against the gun fist.
         float handRaiseCm = 0.f;
+        // Slide-in rail (bmvr::g_MagSlideIn): the magazine's travel into the
+        // well from where its top meets the well's mouth to seated (model
+        // units at scale 1); 0 = it snaps in near the well.
+        float slideDepth = 0.f;
     };
     const WeaponDef& Def(int weapon);
 
@@ -138,6 +142,9 @@ namespace MagReload
     // RPG: the rocket in the hand is on the tube axis in front of the muzzle
     // (0 = just engaged at the muzzle .. 1 = seated), -1 = not in the tube.
     extern std::atomic<float> g_RpgInsert;
+    // Magazine on its slide-in rail (WeaponDef::slideDepth): 0 = top at the
+    // well's mouth .. 1 = seated; -1 = not on the rail.
+    extern std::atomic<float> g_MagSlide;
 
     // Glove draw -> viewmodel draw: centre of the drawn left fist in the
     // left controller's frame (forward, right, up; game units) and when it

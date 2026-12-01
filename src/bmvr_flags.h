@@ -1041,6 +1041,10 @@ namespace bmvr
     extern bool g_MenuAConfirm;
     // Shotgun manual reload: one push loads two shells (on by default).
     extern bool g_ShotgunTwoShells;
+    // Magazines slide in (MagReload WeaponDef::slideDepth, the glock): one in
+    // line with the magwell locks onto its axis and has to be pushed home
+    // (click) instead of snapping in near it. On by default.
+    extern bool g_MagSlideIn;
     // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).

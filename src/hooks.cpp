@@ -7149,6 +7149,105 @@ namespace
             return;
         }
         MagReload::g_RpgInsert.store(-1.f);
+        // ---- slide-in rail (WeaponDef::slideDepth, bmvr::g_MagSlideIn) ----
+        // User 2026-12-01: the magazine should not snap in near the well but
+        // be pushed in. One whose top reaches the well's mouth upright (in
+        // line with the well, a few cm across) locks onto the well's axis:
+        // from then on it only moves along that axis, as far as the hand has
+        // pushed it, and seats (the game thread's click) near the end of its
+        // travel. Pulled back out, sideways or turned away, it comes off the
+        // rail and is in the hand again. Off the rail there is no snap.
+        const bool rail = def.slideDepth > 0.f && bmvr::g_MagSlideIn;
+        {
+            static thread_local bool s_railOn = false;
+            static thread_local DWORD s_railMs = 0;
+            static thread_local DWORD s_railLogMs = 0;
+            // A magazine newly in the hand starts off the rail.
+            if (now - s_railMs > 250)
+                s_railOn = false;
+            s_railMs = now;
+            // Insertion axis: the seated magazine's axis that points up the
+            // gun (towards its top); the same axis of the one in the hand.
+            int best = -1;
+            float bestDot = 0.f;
+            for (int j = 0; rail && j < 3; ++j)
+            {
+                const Vector c(seat[j], seat[4 + j], seat[8 + j]);
+                const float len = c.Length();
+                const float d = len > 1e-5f ? c.Dot(u) / len : 0.f;
+                if (std::fabs(d) > std::fabs(bestDot))
+                {
+                    bestDot = d;
+                    best = j;
+                }
+            }
+            Vector A, H;
+            if (best >= 0)
+            {
+                const float sg = bestDot < 0.f ? -1.f : 1.f;
+                A = Vector(seat[best], seat[4 + best], seat[8 + best]) * sg;
+                H = Vector(m[best], m[4 + best], m[8 + best]) * sg;
+            }
+            if (!rail || best < 0 || VectorNormalize(A) < 1e-5f || VectorNormalize(H) < 1e-5f)
+            {
+                s_railOn = false;
+                MagReload::g_MagSlide.store(-1.f);
+            }
+            else
+            {
+                const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                const float cm = upm * 0.01f;
+                const float depth = def.slideDepth * vmScale;
+                const Vector seatC = local(seat, def.magCenter);
+                const Vector d = magAnchor - seatC;
+                const float along = d.Dot(A);              // < 0: below the seat
+                const float radial = (d - A * along).Length();
+                const float cosA = H.Dot(A);
+                // Lock on: top at the mouth (centre 55..130 % of the travel
+                // below the seat), within 3 cm of the axis, within 25 deg.
+                if (!s_railOn && along >= -1.3f * depth && along <= -0.55f * depth && radial < 3.f * cm
+                    && cosA > 0.906f)
+                {
+                    s_railOn = true;
+                    Game::logMsg("Mag reload: %s magazine on the rail (%.1f cm below the seat, %.1f cm off the axis, %.0f deg)",
+                        def.name, -along / cm, radial / cm, std::acos(std::clamp(cosA, -1.f, 1.f)) * 57.2958f);
+                }
+                // Off again: hand 6 cm off the axis, pulled out past the mouth,
+                // or turned 45 deg away.
+                else if (s_railOn && (radial > 6.f * cm || along < -1.45f * depth || cosA < 0.707f))
+                {
+                    s_railOn = false;
+                    Game::logMsg("Mag reload: %s magazine off the rail (%.1f cm below the seat, %.1f cm off the axis)",
+                        def.name, -along / cm, radial / cm);
+                }
+                if (s_railOn)
+                {
+                    // The seated pose, as far down the axis as the hand has not
+                    // pushed it yet (never past the seat).
+                    const float p = std::clamp(along, -depth, 0.f);
+                    std::memcpy(m, seat, sizeof(seat));
+                    m[3] += A.x * p;
+                    m[7] += A.y * p;
+                    m[11] += A.z * p;
+                    const float in = 1.f + p / (depth > 1e-4f ? depth : 1.f);
+                    MagReload::g_MagSlide.store(in, std::memory_order_relaxed);
+                    // Seated in the last 12 % (the gun fist sits round the grip).
+                    MagReload::g_NearWell.store(in >= 0.88f);
+                    MagReload::g_SeatDistCm.store(-p / cm, std::memory_order_relaxed);
+                    MagReload::g_SeatAngleDeg.store(0.f, std::memory_order_relaxed);
+                    if (now - s_railLogMs > 1000)
+                    {
+                        s_railLogMs = now;
+                        Game::logMsg("Mag reload: %s magazine %.0f%% in (%.1f cm to go, hand %.1f cm off the axis)",
+                            def.name, in * 100.f, -p / cm, radial / cm);
+                    }
+                    std::memcpy(s_handMag, m, sizeof(s_handMag));
+                    s_handMagValid = true;
+                    return;
+                }
+                MagReload::g_MagSlide.store(-1.f);
+            }
+        }
         std::memcpy(s_handMag, m, sizeof(s_handMag));
         s_handMagValid = true;
         // Seats when the magazine centre is within the held weapon's seat
@@ -7221,7 +7320,8 @@ namespace
         const float maxCm = bmvr::g_VmTuneSeatCm;
         const float maxDeg = bmvr::g_VmTuneSeatDeg;
         const bool angleOk = maxDeg >= 179.5f || angleDeg <= maxDeg;
-        const bool atWell = distCm <= maxCm && angleOk;
+        // Slide-in rail weapons only seat on the rail (above).
+        const bool atWell = distCm <= maxCm && angleOk && !rail;
         MagReload::g_NearWell.store(atWell);
         MagReload::g_SeatDistCm.store(distCm, std::memory_order_relaxed);
         MagReload::g_SeatAngleDeg.store(angleDeg, std::memory_order_relaxed);
