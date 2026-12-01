@@ -3927,13 +3927,17 @@ namespace
             __except (EXCEPTION_EXECUTE_HANDLER) {}
         };
 
-        // Crowbar: keep only equip/draw. Attack/idle/sprint would otherwise
-        // snap to the first frame of HITCENTER. Force the idle sequence so
-        // the controller is the swing (implementation-plan §9).
+        // Crowbar: attack/idle/sprint would otherwise snap to the first frame
+        // of HITCENTER. Force the idle sequence so the controller is the
+        // swing (implementation-plan §9). Draw/holster/pickup clips play only
+        // with the draw skip off (or until the drawn header is the crowbar's).
         // Never freeze MP5 (or any other gun) fire/reload/draw here.
         if (crowbar)
         {
-            if (s_lc.equip)
+            const bool skipDraw = bmvr::g_SkipDrawAnim && Hooks::m_Game
+                && viewmodel == static_cast<void*>(Hooks::m_Game->GetViewModelEntity())
+                && StudioHdrMatchesModel(hdr, Hooks::m_Game->GetEntityModelName(static_cast<C_BaseEntity*>(viewmodel)));
+            if (s_lc.equip && !skipDraw)
                 restoreRate();
             else
                 ForceViewmodelIdlePose(viewmodel, hdr);
