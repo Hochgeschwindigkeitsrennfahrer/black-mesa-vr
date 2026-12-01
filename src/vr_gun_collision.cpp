@@ -774,7 +774,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         tipLocal = m_DrawnCrowbarTipLocal;
         drawnMs = m_DrawnCrowbarMs;
     }
-    const bool eligible = bmvr::g_CrowbarWallBlock && m_IsVREnabled && m_ControllerPoseValid && m_Game
+    const bool eligible = bmvr::g_GunWallBlock && m_IsVREnabled && m_ControllerPoseValid && m_Game
         && m_Game->m_EngineTrace && !m_EmptyHands && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
         && body.LengthSqr() > 1.f && drawnMs != 0 && GetTickCount() - drawnMs < 1000;
     if (!eligible)
