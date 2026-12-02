@@ -52,7 +52,11 @@ namespace EngineOffHand
     // it (knob axis, back toward the player, their cross; at the grip point):
     // the hand stays on the lever as the gun moves, not with the controller
     // (user 2026-12-02: it wobbled on the lever).
-    enum Anchor { kController = 0, kXbowKnob = 1 };
+    // kGunWrist: the tau / gluon side handle, where the glove takes the
+    // gun's own (stock) left wrist; the hand then moves with the drawn gun,
+    // not with the controller between frames (user 2026-12-02: it wobbled
+    // and sat off the handle).
+    enum Anchor { kController = 0, kXbowKnob = 1, kGunWrist = 2 };
     inline void Publish(int side, const float rel[kJoints][12], int anchor = kController)
     {
         Shared& s = State();

@@ -3168,6 +3168,8 @@ namespace
     constexpr int kStudioSeqFlagDelta = 0x4; // STUDIO_DELTA: additive layer, no pose of its own
 
     unsigned char* g_LastViewmodelStudioHdr = nullptr;
+    // Bumped on every level change: a borrowed hand's donor model (DrawBorrowedLeftHand) is dropped.
+    std::atomic<unsigned> g_HandDonorGen{ 1 };
     int g_LastViewmodelIdleSeq = -1;
     const char* StudioSequenceLabel(unsigned char* hdr, int seq);
 
@@ -5142,6 +5144,12 @@ namespace
     thread_local bool t_EngineOffHand = false;
     thread_local float t_EngineOffRel[EngineOffHand::kJoints][12];
     thread_local int t_EngineOffAnchor = 0;
+    // The drawn gun has no left hand (crowbar): the off hand is borrowed from
+    // the last gun model drawn with both (DrawBorrowedLeftHand).
+    thread_local bool t_BorrowLeft = false;
+    // Tau / gluon: the stock L_Wrist of this draw (kGunWrist anchor).
+    thread_local float t_XenWristNow[12];
+    thread_local bool t_XenWristNowOk = false;
     thread_local int t_LeftHandBones[24]{};
     thread_local int t_LeftHandCount = 0;
     // Left forearm/arm bones folded into the kept L_Wrist (keepLeftHand).
@@ -13968,6 +13976,7 @@ void __fastcall Hooks::dLevelInit(void* ecx, void* edx, const char* newmap)
     // load frees (user 2026-11-20: crash loading a save after the crossbow;
     // the last faults were reads of it). The next draw sets it again.
     g_LastViewmodelStudioHdr = nullptr;
+    g_HandDonorGen.fetch_add(1, std::memory_order_relaxed);
     EnsureServerFlashlightHook();
     EnsureClientFlashlightHook();
     EnsureFogColorPatch();
@@ -13984,6 +13993,7 @@ void __fastcall Hooks::dLevelShutdown(void* ecx, void* edx)
 {
     (void)edx;
     g_LastViewmodelStudioHdr = nullptr;
+    g_HandDonorGen.fetch_add(1, std::memory_order_relaxed);
     if (m_VR)
         m_VR->OnLevelShutdown();
     if (hkLevelShutdown.fOriginal)
@@ -14314,7 +14324,8 @@ namespace
     // side's wrist, so wrist skin blended with them stays put. A hand without
     // fresh glove data folds away too (its glove overlay draws). Returns
     // whether a hand was drawn.
-    bool DrawHandsOnlyViewmodel(void* ecx, void* state, const ModelRenderInfo_t& info, void* boneIn, const char* modelName)
+    bool DrawHandsOnlyViewmodel(void* ecx, void* state, const ModelRenderInfo_t& info, void* boneIn, const char* modelName,
+        int sideMask = 3)
     {
         VR* vr = Hooks::m_VR;
         unsigned char* hdr = ResolveStudioHdr(state);
@@ -14328,7 +14339,8 @@ namespace
         for (int s = 0; s < 2; ++s)
         {
             QAngle ha;
-            have[s] = EngineOffHand::Read(s, s_rel[s], 100) && vr->HandWorldPoseForDraw(s == 1, hp[s], ha);
+            have[s] = (sideMask & (1 << s)) && EngineOffHand::Read(s, s_rel[s], 100)
+                && vr->HandWorldPoseForDraw(s == 1, hp[s], ha);
             if (have[s])
                 QAngle::AngleVectors(ha, &hf[s], &hr[s], &hu[s]);
         }
@@ -14337,12 +14349,24 @@ namespace
             unsigned char* hdr = nullptr;
             int joint[2][EngineOffHand::kJoints];
             int nub[2][5];
+            int forearm[2];
             signed char side[kMaxStudioBones];
         };
-        static thread_local Cls c;
+        // Two models take turns with a borrowed left hand (crowbar + donor).
+        static thread_local Cls s_cls[2];
+        static thread_local int s_clsNext = 0;
+        Cls* cp = s_cls[0].hdr == hdr ? &s_cls[0] : s_cls[1].hdr == hdr ? &s_cls[1] : nullptr;
+        if (!cp)
+        {
+            cp = &s_cls[s_clsNext];
+            s_clsNext ^= 1;
+        }
+        Cls& c = *cp;
         if (c.hdr != hdr)
         {
             c.hdr = hdr;
+            c.forearm[0] = FindStudioBoneIndex(hdr, "L_Forearm");
+            c.forearm[1] = FindStudioBoneIndex(hdr, "R_Forearm");
             for (int s = 0; s < 2; ++s)
             {
                 for (int j = 0; j < EngineOffHand::kJoints; ++j)
@@ -14376,8 +14400,8 @@ namespace
                     else if (_strnicmp(n, "R_", 2) == 0 || _stricmp(n, "SCI_Hand_Forearm_R") == 0 || _stricmp(n, "gman_arms_r") == 0)
                         c.side[i] = 1;
                 }
-            Game::logMsg("Hands only (gun put away): %s, left wrist %d, right wrist %d", modelName ? modelName : "?",
-                c.joint[0][0], c.joint[1][0]);
+            Game::logMsg("Hands only (%s): %s, left wrist %d, right wrist %d", sideMask == 1 ? "borrowed left hand" : "gun put away",
+                modelName ? modelName : "?", c.joint[0][0], c.joint[1][0]);
         }
         for (int s = 0; s < 2; ++s)
             if (have[s] && (c.joint[s][0] < 0 || c.joint[s][0] >= nBones))
@@ -14401,6 +14425,32 @@ namespace
                     nubOk[s][f] = true;
                 }
             }
+        // The right forearm folds to a point a little behind its wrist, as
+        // with the gun out (CollapseViewmodelArmBones, bmvr_gun_hand_cuff):
+        // the HEV right cuff runs further down the wrist than the left one
+        // and stood out as an open tube (user 2026-12-02). In the wrist's
+        // frame of the game's pose, so it rides the posed wrist.
+        bool foldOk[2]{};
+        float foldLocal[2][3]{};
+        for (int s = 0; s < 2; ++s)
+        {
+            const int wb = c.joint[s][0], fb = c.forearm[s];
+            if (!have[s] || s != 1 || fb < 0 || fb >= nBones || bmvr::g_GunHandCuff <= 0.f)
+                continue;
+            const float d[3] = { B[fb][0][3] - B[wb][0][3], B[fb][1][3] - B[wb][1][3], B[fb][2][3] - B[wb][2][3] };
+            const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            float inv[3][4];
+            if (len < 1e-3f || !InvertMatrix3x4General(B[wb], inv))
+                continue;
+            const float sc = std::sqrt(B[wb][0][0] * B[wb][0][0] + B[wb][1][0] * B[wb][1][0] + B[wb][2][0] * B[wb][2][0]);
+            const float back = (std::min)(bmvr::g_GunHandCuff * (sc > 0.05f ? sc : 1.f), 0.5f * len);
+            float p[3];
+            for (int r = 0; r < 3; ++r)
+                p[r] = B[wb][r][3] + d[r] / len * back;
+            for (int r = 0; r < 3; ++r)
+                foldLocal[s][r] = inv[r][0] * p[0] + inv[r][1] * p[1] + inv[r][2] * p[2] + inv[r][3];
+            foldOk[s] = true;
+        }
         bool posed[kMaxStudioBones]{};
         for (int s = 0; s < 2; ++s)
         {
@@ -14434,15 +14484,26 @@ namespace
                 }
             }
         }
-        // Everything else to a point: its side's drawn wrist, or a drawn one.
+        // Everything else to a point: its side's drawn wrist (the right one's
+        // fold point), or a drawn one.
         const int anyWrist = have[0] ? c.joint[0][0] : c.joint[1][0];
+        float foldAt[2][3]{};
+        for (int s = 0; s < 2; ++s)
+            if (foldOk[s])
+            {
+                const float (*W)[4] = B[c.joint[s][0]];
+                for (int r = 0; r < 3; ++r)
+                    foldAt[s][r] = W[r][0] * foldLocal[s][0] + W[r][1] * foldLocal[s][1] + W[r][2] * foldLocal[s][2] + W[r][3];
+            }
         for (int i = 0; i < nBones; ++i)
         {
             if (posed[i])
                 continue;
             const int sd = c.side[i];
             const int w = (sd >= 0 && have[sd]) ? c.joint[sd][0] : anyWrist;
-            const float t[3] = { B[w][0][3], B[w][1][3], B[w][2][3] };
+            const bool fold = sd >= 0 && have[sd] && foldOk[sd];
+            const float t[3] = { fold ? foldAt[sd][0] : B[w][0][3], fold ? foldAt[sd][1] : B[w][1][3],
+                fold ? foldAt[sd][2] : B[w][2][3] };
             for (int r = 0; r < 3; ++r)
             {
                 B[i][r][0] = B[i][r][1] = B[i][r][2] = 0.f;
@@ -14463,7 +14524,145 @@ namespace
         for (int s = 0; s < 2; ++s)
             if (have[s])
                 EngineOffHand::g_DrawnMs[s].store(now ? now : 1, std::memory_order_relaxed);
+        // The right wrist as drawn, for its cuff cap (the glove pass).
+        if (have[1])
+        {
+            const float* m = &B[c.joint[1][0]][0][0];
+            for (int k = 0; k < 12; ++k)
+                MagReload::g_GunWrist[1][k].store(m[k], std::memory_order_relaxed);
+            MagReload::g_GunWristMs[1].store(now ? now : 1, std::memory_order_release);
+        }
         return true;
+    }
+
+    // The last gun model drawn with both hands (this thread: the viewmodel
+    // draws), kept to lend its left hand to a model that has none (the
+    // crowbar: only R_ bones). Its header / hardware data are the model's
+    // own and stay loaded for the map; a level change drops it.
+    struct HandDonor
+    {
+        void* model = nullptr;
+        void* hdrField = nullptr;   // the draw state's header field, as the engine set it
+        void* hw = nullptr;
+        unsigned char* hdr = nullptr;
+        int body = 0, skin = 0, nBones = 0;
+        unsigned gen = 0;
+        char name[96]{};
+        float bones[kMaxStudioBones][3][4];
+    };
+    thread_local HandDonor t_Donor;
+
+    // The "arms" bodygroup: its base and model count.
+    bool ArmsBodygroup(unsigned char* hdr, int& base, int& count)
+    {
+        if (!hdr)
+            return false;
+        BMVR_TRY
+        {
+            const int length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
+            const int numbody = *reinterpret_cast<int*>(hdr + kStudioHdrNumBodyparts);
+            const int bodyindex = *reinterpret_cast<int*>(hdr + kStudioHdrBodypartIndex);
+            if (numbody <= 0 || numbody > 16 || bodyindex < 0 || bodyindex + numbody * kStudioBodypartSize > length)
+                return false;
+            for (int bi = 0; bi < numbody; ++bi)
+            {
+                unsigned char* bp = hdr + bodyindex + bi * kStudioBodypartSize;
+                if (_stricmp(StudioRelString(bp, *reinterpret_cast<int*>(bp)), "arms") != 0)
+                    continue;
+                count = *reinterpret_cast<int*>(bp + 4);
+                base = *reinterpret_cast<int*>(bp + 8);
+                return count > 0 && count <= 16 && base > 0;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+        }
+        return false;
+    }
+
+    void NoteHandDonor(void* state, const ModelRenderInfo_t& info, void* boneIn, const char* modelName)
+    {
+        if (!state || !boneIn || !modelName || std::strstr(modelName, "v_satchel") || !GunRightHandForModel(modelName))
+            return;
+        unsigned char* hdr = ResolveStudioHdr(state);
+        if (!hdr)
+            return;
+        static thread_local unsigned char* s_hdr = nullptr;
+        static thread_local bool s_bothHands = false;
+        if (s_hdr != hdr)
+        {
+            s_hdr = hdr;
+            s_bothHands = FindStudioBoneIndex(hdr, "L_Wrist") >= 0 && FindStudioBoneIndex(hdr, "R_Wrist") >= 0;
+        }
+        if (!s_bothHands)
+            return;
+        HandDonor& d = t_Donor;
+        const unsigned gen = g_HandDonorGen.load(std::memory_order_relaxed);
+        const bool same = d.model == info.pModel && d.hdr == hdr && d.gen == gen;
+        BMVR_TRY
+        {
+            const auto* st = reinterpret_cast<const DrawModelStateLite*>(state);
+            d.body = info.body;
+            d.skin = info.skin;
+            d.hw = st->studioHWData;
+            if (!same)
+            {
+                // The fingertip nubs' place on their finger is all that is
+                // read from these (every other bone is posed or folded).
+                const int n = StudioHdrNumBones(hdr);
+                if (n <= 0 || n > kMaxStudioBones)
+                    return;
+                std::memcpy(d.bones, boneIn, static_cast<size_t>(n) * sizeof(d.bones[0]));
+                d.nBones = n;
+                d.hdrField = st->studioHdr;
+                d.model = info.pModel;
+                d.hdr = hdr;
+                d.gen = gen;
+                strncpy_s(d.name, modelName, _TRUNCATE);
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            d.model = nullptr;
+        }
+    }
+
+    // A gun model without a left hand (crowbar): the donor gun's model drawn
+    // with only its left hand, at this draw's place and light, wearing this
+    // model's arms (suit). Returns whether it drew.
+    bool DrawBorrowedLeftHand(void* ecx, void* state, const ModelRenderInfo_t& info)
+    {
+        HandDonor& d = t_Donor;
+        if (!d.model || d.gen != g_HandDonorGen.load(std::memory_order_relaxed) || !state)
+            return false;
+        unsigned char st[64];
+        BMVR_TRY { std::memcpy(st, state, sizeof(st)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        auto* s = reinterpret_cast<DrawModelStateLite*>(st);
+        if (s->lod != 0)
+            return false;   // the donor's LOD count is not known here
+        unsigned char* curHdr = ResolveStudioHdr(state);
+        s->studioHdr = static_cast<unsigned char*>(d.hdrField);
+        s->studioHWData = d.hw;
+        ModelRenderInfo_t di = info;
+        di.pModel = static_cast<model_t*>(d.model);
+        di.skin = d.skin;
+        di.body = d.body;
+        int cb = 0, cn = 0, db = 0, dn = 0;
+        if (ArmsBodygroup(curHdr, cb, cn) && ArmsBodygroup(d.hdr, db, dn))
+        {
+            const int sel = (info.body / cb) % cn, dsel = (d.body / db) % dn;
+            if (sel < dn)
+                di.body = d.body + (sel - dsel) * db;
+        }
+        const bool drawn = DrawHandsOnlyViewmodel(ecx, st, di, d.bones, d.name, 1);
+        static int s_log = 0;
+        if (s_log < 4)
+        {
+            ++s_log;
+            Game::logMsg("Borrowed left hand from %s: %s (body %d)", d.name, drawn ? "drawn" : "not drawn", di.body);
+        }
+        return drawn;
     }
 }
 
@@ -14611,14 +14810,27 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         return;
     }
 
+    if (isViewmodel)
+    {
+        t_BorrowLeft = false;
+        t_XenWristNowOk = false;
+        if (bmvr::g_EngineOffHand && pCustomBoneToWorld)
+            NoteHandDonor(state, info, pCustomBoneToWorld, modelName);
+    }
+
     if (isViewmodel && m_VR && m_VR->EmptyHands() && m_VR->IsGameplayEligible() && EngineInGame())
     {
         // Gun put away: its model drawn with only its two hands, posed by the
-        // gloves (vr_engine_offhand.h); else nothing (the gloves draw).
+        // gloves (vr_engine_offhand.h); else nothing (the gloves draw). A
+        // model with no left hand (crowbar) borrows one.
         if (bmvr::g_EngineOffHand && !bmvr::g_LeftHanded && pCustomBoneToWorld && hkDrawModelExecute.fOriginal
             && !m_VR->IsMenuUp() && m_VR->PassThroughWarmupDone() && m_VR->StereoWorldPassActive()
             && GunRightHandForModel(modelName) && !m_VR->OnMountedGun())
+        {
             DrawHandsOnlyViewmodel(ecx, state, info, pCustomBoneToWorld, modelName);
+            if (FindStudioBoneIndex(ResolveStudioHdr(state), "L_Wrist") < 0)
+                DrawBorrowedLeftHand(ecx, state, info);
+        }
         return;
     }
 
@@ -14824,6 +15036,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                             const float* wb = &g_ScaledViewmodelBones[slot][s_xenWrist][0][0];
                             for (int k = 0; k < 12; ++k)
                                 MagReload::g_XenWrist[k].store(wb[k], std::memory_order_relaxed);
+                            std::memcpy(t_XenWristNow, wb, sizeof(t_XenWristNow));
+                            t_XenWristNowOk = true;
                             const DWORD wms = GetTickCount();
                             MagReload::g_XenWristMs.store(wms ? wms : 1, std::memory_order_relaxed);
                         }
@@ -14893,6 +15107,9 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         t_EngineOffHand = true;
                         t_KeepLeftHand = true;
                     }
+                    else if (!t_KeepLeftHand && gunRightHand && bmvr::g_EngineOffHand && !bmvr::g_LeftHanded
+                        && !std::strstr(modelName, "v_satchel") && FindStudioBoneIndex(hdr, "L_Wrist") < 0)
+                        t_BorrowLeft = true;
                     CollapseViewmodelArmBones(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, t_KeepLeftHand);
                     if (bmvr::g_VrSupportHandForce)
                     {
@@ -15008,6 +15225,21 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         hu = Vector(kn.e[2][0], kn.e[2][1], kn.e[2][2]);
                         hp = Vector(kn.t[0], kn.t[1], kn.t[2]);
                         base = true;
+                    }
+                    else if (t_EngineOffAnchor == EngineOffHand::kGunWrist)
+                    {
+                        // The stock left wrist of this draw (unit axes); just
+                        // let go (none this draw): the last one, which the
+                        // glove's pose was taken against.
+                        float last[12];
+                        for (int k = 0; k < 12; ++k)
+                            last[k] = MagReload::g_XenWrist[k].load(std::memory_order_relaxed);
+                        const float* x = t_XenWristNowOk ? t_XenWristNow : last;
+                        hf = Vector(x[0], x[4], x[8]);
+                        hr = Vector(x[1], x[5], x[9]);
+                        hu = Vector(x[2], x[6], x[10]);
+                        hp = Vector(x[3], x[7], x[11]);
+                        base = VectorNormalize(hf) > 1e-4f && VectorNormalize(hr) > 1e-4f && VectorNormalize(hu) > 1e-4f;
                     }
                     else if (t_EngineOffAnchor == EngineOffHand::kController && OffhandPoseInGunFrame(m_VR, hp, ha))
                     {
@@ -15168,6 +15400,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             hkDrawModelExecute.fOriginal(ecx, state, *infoToDraw, bonesToDraw);
             if (g_Cost.active)
                 g_Cost.dmeOrigTicks += QpcNow() - t0;
+            if (isViewmodel && t_BorrowLeft)
+                DrawBorrowedLeftHand(ecx, state, *infoToDraw);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {

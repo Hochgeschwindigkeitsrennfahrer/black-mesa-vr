@@ -1346,6 +1346,11 @@ namespace
     bool g_KnobAnchorOn = false;
     Vector g_KnobE[3];
     Vector g_KnobT;
+    // The gun's own left wrist the off glove was set on this frame (tau /
+    // gluon side handle, fully taken hold).
+    bool g_XenAnchorOn = false;
+    Vector g_XenE[3];
+    Vector g_XenT;
 
     bool LeftFistFrameLocal(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         Vector& centre, Vector& axis, Vector& wrist)
@@ -2216,6 +2221,7 @@ bool BmVrGloves::DrawForEye(
         // the glove's own scale kept.
         if (!rightHand)
         {
+            g_XenAnchorOn = false;
             const unsigned xms = MagReload::g_XenWristMs.load(std::memory_order_relaxed);
             static const VrHandMeshAsset* s_xAsset = nullptr;
             static int s_xWrist = -1;
@@ -2306,6 +2312,13 @@ bool BmVrGloves::DrawForEye(
                     VrHandMath::Set(world, 1, 3, t.y);
                     VrHandMath::Set(world, 2, 3, t.z);
                     s_xLastT = t;
+                    if (kOn >= 1.f)
+                    {
+                        g_XenAnchorOn = true;
+                        for (int c = 0; c < 3; ++c)
+                            g_XenE[c] = Vector(Rk[0][c], Rk[1][c], Rk[2][c]);
+                        g_XenT = Vector(K[3], K[7], K[11]);
+                    }
                 }
             }
         }
@@ -2388,12 +2401,20 @@ bool BmVrGloves::DrawForEye(
                 QAngle::AngleVectors(*angles[i], &cf, &cr, &cu);
                 Vector co = *origins[i];
                 const bool knob = !rightHand && g_KnobAnchorOn;
+                const bool gunWrist = !rightHand && !knob && g_XenAnchorOn;
                 if (knob)
                 {
                     cf = g_KnobE[0];
                     cr = g_KnobE[1];
                     cu = g_KnobE[2];
                     co = g_KnobT;
+                }
+                else if (gunWrist)
+                {
+                    cf = g_XenE[0];
+                    cr = g_XenE[1];
+                    cu = g_XenE[2];
+                    co = g_XenT;
                 }
                 const float k = hand.asset.sourceUnitScale;
                 float rel[EngineOffHand::kJoints][12];
@@ -2417,7 +2438,8 @@ bool BmVrGloves::DrawForEye(
                         rel[j][2 * 4 + c] = col.Dot(cu);
                     }
                 }
-                EngineOffHand::Publish(rightHand ? 1 : 0, rel, knob ? EngineOffHand::kXbowKnob : EngineOffHand::kController);
+                EngineOffHand::Publish(rightHand ? 1 : 0, rel, knob ? EngineOffHand::kXbowKnob
+                    : gunWrist ? EngineOffHand::kGunWrist : EngineOffHand::kController);
             }
             const unsigned em = EngineOffHand::g_DrawnMs[rightHand ? 1 : 0].load(std::memory_order_relaxed);
             if (em && GetTickCount() - em < 150)
@@ -2506,7 +2528,11 @@ bool BmVrGloves::DrawForEye(
         // is drawn (its wrist is published then). The old wrist-local left
         // cap sat off the hand (user 2026-11-19); these come from the gun
         // model and its drawn bones.
-        const bool rightGlove = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible();
+        // The empty right hand drawn by the game (vr_engine_offhand.h) is the
+        // same open HEV cuff: capped too (user 2026-12-02: see-through).
+        const unsigned engineRightMs = EngineOffHand::g_DrawnMs[1].load(std::memory_order_relaxed);
+        const bool engineRight = engineRightMs && GetTickCount() - engineRightMs < 150;
+        const bool rightGlove = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible() && !engineRight;
         for (int h = 0; h < 2; ++h)
         {
             if ((h == 1 && rightGlove) || (h == 0 && !modArms))
