@@ -25868,11 +25868,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // user 2026-12-02) until that round is fired or the next magazine comes
     // off the hip.
     auto startGameReload = [&](bool roundWaits) {
-        if (roundWaits || clip < 0 || clip >= def.maxClip || reserve == 0)
+        if (roundWaits || clip < 0 || reserve == 0)
             return;
         // A round in the chamber: out of the count for the reload (the
-        // reserve then pays a whole magazine), back on top after it.
-        if (chamberWithoutMag && w.chambered && !w.parked && clip > 0 && m_Game
+        // reserve then pays a whole magazine), back on top after it. Also
+        // from a full count (user 2026-12-02: a full MP5 stayed at 30, a full
+        // glock at 17); not from one already a round over (31 / 18).
+        if (chamberWithoutMag && w.chambered && !w.parked && clip > 0 && clip <= def.maxClip && m_Game
             && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
         {
             clip -= 1;
@@ -25885,6 +25887,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
             w.parkMs = now ? now : 1;
             Game::logMsg("Mag reload: %s chambered round held out of the count for the reload (clip %d)", def.name, clip);
         }
+        if (clip >= def.maxClip)
+            return;
         s_pulseReload = true;
         s_pulseUntil = now + 200;
     };
