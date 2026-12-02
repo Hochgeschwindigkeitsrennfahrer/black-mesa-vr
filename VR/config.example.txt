@@ -205,5 +205,5 @@
 # Edge contrast needed to smooth: 0.063 most edges, 0.166 FXAA default, 0.333 fewest.
 # Darks below this contrast are skipped: 0.0312 treats most, 0.0833 FXAA default.
 
-# Black Mesa crossbow drawn mirrored, its cocking handle by the off hand (default true).
+# Black Mesa crossbow: its cocking handle on the off hand's side (default true).
 # CrossbowLeftHandle=true

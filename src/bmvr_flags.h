@@ -1046,13 +1046,11 @@ namespace bmvr
     // line with the magwell locks onto its axis and has to be pushed home
     // (click) instead of snapping in near it. On by default.
     extern bool g_MagSlideIn;
-    // Black Mesa crossbow drawn mirrored (user 2026-12-02): its cocking handle
-    // on the left, by the off hand (left-handed mode: on the right, its off
-    // hand's side, i.e. not mirrored). Both hands on it are the gloves then.
+    // Black Mesa crossbow: its cocking handle turned to the gun's other side,
+    // by the off hand (user 2026-12-02: hard to reach over to the right).
+    // Only the lever moves (turned 180 deg about the gun's up axis); the gun
+    // and the hands stay as they are.
     extern bool g_CrossbowLeftHandle;
-    // The gun hand's viewmodel is drawn mirrored now: left-handed mode, or
-    // the Black Mesa crossbow with its handle on the left (they cancel).
-    bool ViewmodelMirroredForCrossbow();
     // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).

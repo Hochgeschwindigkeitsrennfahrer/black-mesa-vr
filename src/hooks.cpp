@@ -4359,9 +4359,6 @@ namespace
     {
         if (!bmvr::g_VrGunRightHand || !modelName)
             return false;
-        // Mirrored crossbow: its right hand would be a left one; the glove.
-        if (bmvr::ViewmodelMirroredForCrossbow() && std::strstr(modelName, "v_crossbow"))
-            return false;
         // Not the gluon (v_egon): its idle pose holds the right hand a hand's
         // width beside the top grip, floating off the gun (headless dump
         // 2026-11-18); without it the gluon has no right hand, as the Hivehand.
@@ -5187,8 +5184,6 @@ namespace
     bool SupportHandFromGunModel(const char* modelName)
     {
         if (!modelName)
-            return false;
-        if (bmvr::ViewmodelMirroredForCrossbow() && std::strstr(modelName, "v_crossbow"))
             return false;
         static const char* kGuns[] = { "v_mp5", "v_shotgun", "v_crossbow", "v_rpg", "v_glock", "v_357" };
         char buf[128]{};
@@ -6527,6 +6522,50 @@ namespace
     // Blue Shift: by how far the bolt is drawn back on the string, until
     // loaded. Black Mesa: by how far the off hand has drawn the string
     // (MagReload::StringDrawn), loose from a shot until drawn.
+    // Black Mesa crossbow, handle by the off hand (bmvr::g_CrossbowLeftHandle):
+    // the cocking lever turned 180 deg about the gun's up axis through the
+    // stock's centre line (the body bone's vertical plane), so it sticks out
+    // of the other side. A turn, not a mirror: it draws as it is.
+    bool XbowHandleFlipped()
+    {
+        return bmvr::g_CrossbowLeftHandle
+            && MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
+            && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow));
+    }
+    void FlipXbowHandle(float* m, const float* body)
+    {
+        // body_export_bone (Black Mesa v_crossbow, every clip): x = the gun's
+        // right, y = up, z = back (measured from the model).
+        Vector cols[2];
+        for (int j = 0; j < 2; ++j)
+        {
+            cols[j] = Vector(body[j], body[4 + j], body[8 + j]);
+            VectorNormalize(cols[j]);
+        }
+        const Vector bo(body[3], body[7], body[11]);
+        const Vector lo(m[3], m[7], m[11]);
+        const Vector sn = cols[0], ax = cols[1];
+        // About the gun's centre line at the lever: its point moved onto the
+        // vertical plane through the body bone.
+        const Vector c = lo - sn * (lo - bo).Dot(sn);
+        // R = 2 a a^T - I (half turn about a), applied about c.
+        float R[3][3];
+        const float a[3] = { ax.x, ax.y, ax.z };
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                R[i][j] = 2.f * a[i] * a[j] - (i == j ? 1.f : 0.f);
+        float out[12];
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                out[i * 4 + j] = R[i][0] * m[0 * 4 + j] + R[i][1] * m[1 * 4 + j] + R[i][2] * m[2 * 4 + j];
+        const Vector d = lo - c;
+        const float dr[3] = { d.x, d.y, d.z };
+        const float cc[3] = { c.x, c.y, c.z };
+        for (int i = 0; i < 3; ++i)
+            out[i * 4 + 3] = cc[i] + R[i][0] * dr[0] + R[i][1] * dr[1] + R[i][2] * dr[2];
+        std::memcpy(m, out, sizeof(out));
+    }
+
     void ApplyXbowCock(unsigned char* hdr, float* bones, int nBones)
     {
         if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponCrossbow || !hdr || !bones)
@@ -6708,11 +6747,15 @@ namespace
         {
             static thread_local unsigned char* s_ghHdr = nullptr;
             static thread_local int s_gh = -1;
+            static thread_local int s_ghBody = -1;
             if (s_ghHdr != hdr)
             {
                 s_ghHdr = hdr;
                 s_gh = FindStudioBoneIndex(hdr, "handle");
+                s_ghBody = FindStudioBoneIndex(hdr, "body_export_bone");
             }
+            if (s_gh >= 0 && s_gh < nBones && s_ghBody >= 0 && s_ghBody < nBones && XbowHandleFlipped())
+                FlipXbowHandle(bones + s_gh * 12, bones + s_ghBody * 12);
             if (s_gh >= 0 && s_gh < nBones && GhostMatrixUsable(bones + s_gh * 12))
             {
                 std::memcpy(t_Ghost.boltM, bones + s_gh * 12, sizeof(t_Ghost.boltM));
@@ -6865,6 +6908,8 @@ namespace
                     XbowPoseAt(XbowCockBm::kBones[s_xhEntry], t, &rel[0][0]);
                     MulMatrix3x4(reinterpret_cast<const float (*)[4]>(bones + s_xhBody * 12), rel,
                         reinterpret_cast<float (*)[4]>(xbowHandle));
+                    if (XbowHandleFlipped())
+                        FlipXbowHandle(xbowHandle, bones + s_xhBody * 12);
                     zb = xbowHandle;
                 }
             }
@@ -14034,10 +14079,7 @@ void __fastcall Hooks::dDepthRange(void* ecx, void* edx, float zNear, float zFar
         static thread_local bool t_cullFlipped = false;
         const bool viewmodelRange = IsCompressedViewmodelDepthRange(zNear, zFar)
             && !IsGlowCountDepthRange(zNear, zFar);
-        // Reflected viewmodel (left-handed mode, or the mirrored crossbow;
-        // both together cancel).
-        const bool mirrored = bmvr::g_LeftHanded != bmvr::ViewmodelMirroredForCrossbow();
-        if (viewmodelRange && mirrored && m_VR && m_VR->m_IsVREnabled && !t_cullFlipped)
+        if (viewmodelRange && bmvr::g_LeftHanded && m_VR && m_VR->m_IsVREnabled && !t_cullFlipped)
         {
             SetViewmodelCullMode(ecx, 1);
             t_cullFlipped = true;
@@ -14413,10 +14455,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 // the gun hand's controller, not the viewmodel origin: that
                 // sits well to the side of the grip, so the gun came out
                 // floating beside the hand (user 2026-11-30).
-                // The mirrored crossbow (handle by the off hand) reflects the
-                // same way; with the left-handed mode they cancel.
-                t_Mirror.on = bmvr::g_LeftHanded != (bmvr::ViewmodelMirroredForCrossbow()
-                    && modelName && std::strstr(modelName, "v_crossbow"));
+                t_Mirror.on = bmvr::g_LeftHanded;
                 t_Mirror.o = pivot;
                 t_Mirror.n = gr;
                 SampleViewmodelOffhandGrip(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
