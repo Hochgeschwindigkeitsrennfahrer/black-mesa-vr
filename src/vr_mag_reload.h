@@ -152,6 +152,9 @@ namespace MagReload
     // holds it: the glove pass puts its pinch there after its turn lock.
     extern std::atomic<float> g_HandleTarget[3];
     extern std::atomic<unsigned> g_HandleTargetMs;
+    // The lever knob's axis (world, as drawn): the fist's grip tunnel is
+    // turned onto it.
+    extern std::atomic<float> g_HandleAxis[3];
     // GetTickCount() of the last shell pushed into the shotgun (its guide
     // stays on between shells while reloading).
     extern std::atomic<unsigned> g_ShellInMs;

@@ -1942,6 +1942,7 @@ bool BmVrGloves::DrawForEye(
             static bool s_lockWas = false;
             static float s_rel[3][3];
             static float s_pinch0[3]{};
+            static float s_tunAx0[3]{};
             const bool lock = MagReload::g_GloveLockTurn.load(std::memory_order_relaxed);
             float G[3][3];
             for (int c = 0; c < 3; ++c)
@@ -1967,10 +1968,13 @@ bool BmVrGloves::DrawForEye(
                 if (nowL - s_lockMs < 200)
                 {
                     const unsigned tms = MagReload::g_LeftTunnelMs.load(std::memory_order_relaxed);
+                    const bool tun = tms && nowL - tms < 500;
                     for (int k = 0; k < 3; ++k)
-                        s_pinch0[k] = (tms && nowL - tms < 500)
-                            ? MagReload::g_LeftTunnelLocal[k].load(std::memory_order_relaxed)
-                            : MagReload::g_LeftPalmLocal[k].load(std::memory_order_relaxed);
+                    {
+                        s_pinch0[k] = tun ? MagReload::g_LeftTunnelLocal[k].load(std::memory_order_relaxed)
+                                          : MagReload::g_LeftPalmLocal[k].load(std::memory_order_relaxed);
+                        s_tunAx0[k] = tun ? MagReload::g_LeftTunnelLocal[3 + k].load(std::memory_order_relaxed) : 0.f;
+                    }
                 }
                 if (!s_lockWas)
                 {
@@ -2014,11 +2018,51 @@ bool BmVrGloves::DrawForEye(
                     const float tg[3] = { MagReload::g_HandleTarget[0].load(std::memory_order_relaxed),
                         MagReload::g_HandleTarget[1].load(std::memory_order_relaxed),
                         MagReload::g_HandleTarget[2].load(std::memory_order_relaxed) };
-                    for (int r = 0; r < 3; ++r)
+                    // The grip tunnel turned onto the knob's axis (user
+                    // 2026-12-02: the fist sat a little skewed on it), about
+                    // the tunnel point.
                     {
-                        const float p1 = Fv[r] + N[r][0] * pl[0] + N[r][1] * pl[1] + N[r][2] * pl[2];
-                        VrHandMath::Set(world, r, 3, VrHandMath::Get(world, r, 3) + (tg[r] - p1));
+                        const Vector a0 = cf * s_tunAx0[0] + cr * s_tunAx0[1] + cu * s_tunAx0[2];
+                        float al[3];
+                        for (int k = 0; k < 3; ++k)
+                            al[k] = W[0][k] * a0.x + W[1][k] * a0.y + W[2][k] * a0.z;
+                        Vector a1(N[0][0] * al[0] + N[0][1] * al[1] + N[0][2] * al[2],
+                            N[1][0] * al[0] + N[1][1] * al[1] + N[1][2] * al[2],
+                            N[2][0] * al[0] + N[2][1] * al[1] + N[2][2] * al[2]);
+                        Vector K(MagReload::g_HandleAxis[0].load(std::memory_order_relaxed),
+                            MagReload::g_HandleAxis[1].load(std::memory_order_relaxed),
+                            MagReload::g_HandleAxis[2].load(std::memory_order_relaxed));
+                        if (VectorNormalize(a1) > 0.5f && VectorNormalize(K) > 0.5f)
+                        {
+                            if (a1.Dot(K) < 0.f)
+                                K = K * -1.f;
+                            const Vector v = CrossProduct(a1, K);
+                            const float c = a1.Dot(K);
+                            const float kk = 1.f / (1.f + c);
+                            const float V[3][3] = { { 0.f, -v.z, v.y }, { v.z, 0.f, -v.x }, { -v.y, v.x, 0.f } };
+                            float R[3][3];
+                            for (int r = 0; r < 3; ++r)
+                                for (int q = 0; q < 3; ++q)
+                                {
+                                    float v2 = 0.f;
+                                    for (int k = 0; k < 3; ++k)
+                                        v2 += V[r][k] * V[k][q];
+                                    R[r][q] = (r == q ? 1.f : 0.f) + V[r][q] + v2 * kk;
+                                }
+                            float N2[3][3];
+                            for (int r = 0; r < 3; ++r)
+                                for (int q = 0; q < 3; ++q)
+                                    N2[r][q] = R[r][0] * N[0][q] + R[r][1] * N[1][q] + R[r][2] * N[2][q];
+                            std::memcpy(N, N2, sizeof(N));
+                            for (int r = 0; r < 3; ++r)
+                                for (int q = 0; q < 3; ++q)
+                                    VrHandMath::Set(world, r, q, s * N[r][q]);
+                        }
                     }
+                    // Glove origin = target + N (lt - pl): the tunnel point on the target.
+                    for (int r = 0; r < 3; ++r)
+                        VrHandMath::Set(world, r, 3, tg[r] + N[r][0] * (lt[0] - pl[0]) + N[r][1] * (lt[1] - pl[1])
+                            + N[r][2] * (lt[2] - pl[2]));
                 }
             }
             s_lockWas = lock;

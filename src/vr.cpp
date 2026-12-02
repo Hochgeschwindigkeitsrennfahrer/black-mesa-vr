@@ -8509,15 +8509,11 @@ bool VR::UpdateScopeRaise(bool allowed)
     float dist = 1e9f;
     bool twoHand = false;
     QAngle head{};
-    Vector toHead{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
         if (m_RightControllerTrackingValid)
-        {
-            toHead = (m_HmdPosAbs - m_RightControllerPosAbs) * (1.f / scale);
-            dist = toHead.Length();
-        }
+            dist = (m_RightControllerPosAbs - m_HmdPosAbs).Length() / scale;
         twoHand = m_TwoHandActive && !m_VmClass.offhandPistol;
         head = m_HmdAngAbs;
     }
@@ -8527,26 +8523,20 @@ bool VR::UpdateScopeRaise(bool allowed)
     QAngle::AngleVectors(head, &hf, nullptr, nullptr);
     QAngle::AngleVectors(GetAimAngles(), &af, nullptr, nullptr);
     const float aimDot = DotProduct(hf, af);
-    // How far the head is off the gun's line (behind the hand): the scope
-    // is at the eye only when the head sits on that line (user 2026-12-02:
-    // just taking the grip zoomed, and the zoom stuck).
-    const float behind = -toHead.Dot(af);
-    const float offLine = (toHead + af * behind).Length();
     const float enter = std::clamp(bmvr::g_ScopeRaiseMeters, 0.1f, 0.6f);
     const float leave = enter + 0.10f;
     const bool was = m_ScopeRaised;
     if (!m_ScopeRaised)
-        // Two hands on the crossbow, the head behind it on its line (within
-        // 13 cm: the scope sits above the hand), pointing within ~25 deg of
-        // where the head looks.
-        m_ScopeRaised = twoHand && dist < enter && behind > 0.f && offLine < 0.13f && aimDot > 0.90f;
+        // Two hands on the crossbow, at the face, pointing within ~35 deg
+        // of where the head looks.
+        m_ScopeRaised = twoHand && dist < enter && aimDot > 0.82f;
     else
-        // Letting go with the support hand keeps the zoom; the gun off the
-        // eye (20 cm) or away from the face ends it.
-        m_ScopeRaised = dist < leave && offLine < 0.20f && aimDot > 0.75f;
+        // Out only by distance: letting go with the support hand or looking
+        // around while scoped keeps the zoom.
+        m_ScopeRaised = dist < leave;
     if (m_ScopeRaised != was)
-        Game::logMsg("Scope raise: %s (hand %.2f m from the head, head %.2f m off the gun's line, aim %.0f deg off the head, two-hand %d)",
-            m_ScopeRaised ? "at the face, zoom held" : "away from the face, zoom released", dist, offLine,
+        Game::logMsg("Scope raise: %s (hand %.2f m from the head, aim %.0f deg off the head, two-hand %d)",
+            m_ScopeRaised ? "at the face, zoom held" : "away from the face, zoom released", dist,
             acosf(std::clamp(aimDot, -1.f, 1.f)) * (180.f / 3.14159265358979323846f),
             twoHand ? 1 : 0);
     return m_ScopeRaised;
@@ -25050,6 +25040,7 @@ std::atomic<float> MagReload::g_GunAxes[9]{};
 std::atomic<bool> MagReload::g_GloveLockTurn{ false };
 std::atomic<float> MagReload::g_HandleTarget[3]{};
 std::atomic<unsigned> MagReload::g_HandleTargetMs{ 0 };
+std::atomic<float> MagReload::g_HandleAxis[3]{};
 std::atomic<unsigned> MagReload::g_ShellInMs{ 0 };
 std::atomic<float> MagReload::g_BoltLiftCm{ 0.f };
 std::atomic<bool> MagReload::g_BoltSlap{ false };

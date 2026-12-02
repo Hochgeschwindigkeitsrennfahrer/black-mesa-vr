@@ -346,7 +346,8 @@ namespace bmvr
     bool g_ScopeFollowsGun = true;
     float g_ScopeGunSmoothSec = 0.10f;
     bool g_ScopeRaiseToZoom = true;
-    float g_ScopeRaiseMeters = 0.30f;
+    // 25 cm (user 2026-12-02: 30 cm zoomed on just holding the crossbow).
+    float g_ScopeRaiseMeters = 0.25f;
     int g_ScopeEye = 2;
     bool g_ScopeMonoZoom = true;
     float g_LeftEyeCullPad = 0.f;

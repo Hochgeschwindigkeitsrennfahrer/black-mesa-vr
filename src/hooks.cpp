@@ -6963,7 +6963,18 @@ namespace
             {
                 // The lever's grip point (as drawn): the glove pass puts the
                 // pinch there after locking its turn (one place, no wobble).
-                const Vector tgt = MirrorGunPoint(boltPos);
+                // The knob runs along the handle's x (centre at x 1.3); its arm
+                // along -y, out from the gun: the fist sits 1.5 cm further out
+                // (user 2026-12-02 screenshot: the knob was at the fist's edge).
+                Vector knob(zb[0], zb[4], zb[8]), arm(-zb[1], -zb[5], -zb[9]);
+                VectorNormalize(knob);
+                VectorNormalize(arm);
+                const float upmH = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                const Vector tgt = MirrorGunPoint(boltPos + arm * (0.015f * upmH));
+                const Vector kw = MirrorGunDir(knob);
+                MagReload::g_HandleAxis[0].store(kw.x, std::memory_order_relaxed);
+                MagReload::g_HandleAxis[1].store(kw.y, std::memory_order_relaxed);
+                MagReload::g_HandleAxis[2].store(kw.z, std::memory_order_relaxed);
                 MagReload::g_HandleTarget[0].store(tgt.x, std::memory_order_relaxed);
                 MagReload::g_HandleTarget[1].store(tgt.y, std::memory_order_relaxed);
                 MagReload::g_HandleTarget[2].store(tgt.z, std::memory_order_relaxed);
@@ -7580,6 +7591,9 @@ namespace
                         Game::logMsg("Mag reload: %s magazine pulled %.1f cm out along the well", def.name, -p / upm * 100.f);
                     }
                 }
+                // (Was never set: the start point followed the hand and the
+                // pull stayed at 0, user 2026-12-02.)
+                s_held = hold;
             }
             // A live round racked out (glock / MP5, user 2026-12-02): the
             // magazine's top round bone (MP5 Shell_New, Blue Shift glock
