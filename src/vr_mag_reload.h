@@ -194,6 +194,15 @@ namespace MagReload
     // well inside its reach, and inside the grip zone only when much nearer
     // than the grip spot (user 2026-12-01: the MP5 handle took squeezes
     // meant for the handguard).
+    // Black Mesa crossbow not drawn yet (g_NeedRack): its handle takes a
+    // squeeze anywhere near it, before the grip spot (user 2026-12-02: the
+    // two fought over the hand).
+    inline bool XbowHandleFirst()
+    {
+        return g_Weapon.load(std::memory_order_relaxed) == kWeaponCrossbow
+            && g_NeedRack.load(std::memory_order_relaxed)
+            && g_BoltScore.load(std::memory_order_relaxed) < 1.8f;
+    }
     inline bool BoltWins()
     {
         const float b = g_BoltScore.load(std::memory_order_relaxed);

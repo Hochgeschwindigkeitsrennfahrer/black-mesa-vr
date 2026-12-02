@@ -1771,7 +1771,7 @@ bool BmVrGloves::DrawForEye(
                 // Round the rung / bag top: one fixed curl, thumb over the fingers.
                 for (int f = 0; f < 5; ++f)
                     summary.flFingerCurl[f] = rungGrip ? rungCurl
-                        : ((MagReload::RocketInFist() || xbowLever) ? bmvr::g_RpgFistCurl : bmvr::g_SatchelGripCurl);
+                        : (xbowLever ? 0.85f : (MagReload::RocketInFist() ? bmvr::g_RpgFistCurl : bmvr::g_SatchelGripCurl));
                 gmanThumb = 0.f;
                 straightMiddle = 0.f;
             }
@@ -1822,12 +1822,12 @@ bool BmVrGloves::DrawForEye(
                 gmanThumb = 0.f;
             }
             float stockRel[15][12];
-            const bool stockPose = !clipPose && !pinch && !rightHand && gripCurl && bmvr::g_VrStockHandPose
+            const bool stockPose = !clipPose && !pinch && !xbowLever && !rightHand && gripCurl && bmvr::g_VrStockHandPose
                 && g_Game->m_VR->GetStockOffhandFingers(stockRel)
                 && BuildStockPosePalette(hand.asset, hand.rig, stockRel, hand.palette);
             {
                 static int s_lastMode = -1;
-                const int mode = clipPose ? 10 + clipId : pinch ? 2 : (stockPose ? 1 : (gripCurl ? 3 : 0));
+                const int mode = clipPose ? 10 + clipId : pinch ? 2 : xbowLever ? 4 : (stockPose ? 1 : (gripCurl ? 3 : 0));
                 if (!rightHand && mode != s_lastMode)
                 {
                     s_lastMode = mode;
@@ -1835,13 +1835,13 @@ bool BmVrGloves::DrawForEye(
                         Game::logMsg("Stock hand pose: left glove clip pose (%s: %s @ %.2f)", ClipHandPose::Get(clipId).name,
                             ClipHandPose::Get(clipId).clip, ClipHandPose::Get(clipId).cycle);
                     else
-                        Game::logMsg("Stock hand pose: left glove %s", mode == 2 ? "pinch" : mode == 1 ? "stock fingers"
+                        Game::logMsg("Stock hand pose: left glove %s", mode == 2 ? "pinch" : mode == 4 ? "fist on the crossbow lever" : mode == 1 ? "stock fingers"
                             : mode == 3 ? "grip curl (no stock pose)" : "controller curls");
                 }
             }
             if (!stockPose && !clipPose
                 && !BuildSummaryCurlPalette(hand.asset, hand.rig, summary, hand.palette,
-                    (gripCurl && !pinch) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle))
+                    (gripCurl && !pinch && !xbowLever) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle))
                 BuildBindPosePalette(hand.asset, hand.palette);
             // The off hand going into a held pose (clip pose, pinch, fist, the
             // gun's grip) or out of it: blended over 0.12 s, so the fingers

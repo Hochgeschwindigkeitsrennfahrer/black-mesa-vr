@@ -7516,14 +7516,18 @@ namespace
             {
                 const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
                 const bmvr::grabzones::Tune smTune = bmvr::grabzones::Get(bmvr::grabzones::KeyOfMagWeapon(weapon), bmvr::grabzones::kSeatedMag);
-                const Vector c = local(m, def.magCenter) + (f * smTune.fwd + r * smTune.right + u * smTune.up) * (upm * 0.01f);
-                const float smBase = 0.07f * upm;
+                // Down the whole magazine (user 2026-12-02: its bottom did not
+                // take hold): 7 cm round it, from 4 cm above its centre to
+                // 18 cm below.
+                const Vector c = local(m, def.magCenter) - u * (0.07f * upm)
+                    + (f * smTune.fwd + r * smTune.right + u * smTune.up) * (upm * 0.01f);
+                const float smBase = 0.07f * upm, smTall = 0.11f * upm;
                 const Vector dm = fistCentre - c;
-                const float smScore = bmvr::grabzones::BoxScore(dm.Dot(f), dm.Dot(r), dm.Dot(u), smBase, smBase, smBase, smTune, upm * 0.01f);
+                const float smScore = bmvr::grabzones::BoxScore(dm.Dot(f), dm.Dot(r), dm.Dot(u), smBase, smBase, smTall, smTune, upm * 0.01f);
                 MagReload::g_MagScore.store(smScore);
                 {
                     float hb[6];
-                    bmvr::grabzones::BoxHalves(smBase, smBase, smBase, smTune, upm * 0.01f, hb);
+                    bmvr::grabzones::BoxHalves(smBase, smBase, smTall, smTune, upm * 0.01f, hb);
                     AddZoneBoxSides(bmvr::grabzones::kSeatedMag, c, f, r, u, hb, upm * 0.01f, smScore < 1.f ? 0xFF60C0FFu : 0xFF2060C0u);
                 }
                 // Held: it comes out along the well's axis (as it went in),
