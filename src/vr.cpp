@@ -25851,6 +25851,31 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 def.name, c.lastClip, clip, c.lastReserve, reserve);
     }
     w.lastReserve = reserve;
+    // MP5 magazine pulled out by hand and dropped: its rounds go with it (as
+    // an eject; a chambered round stays) and the game reloads. Also when it
+    // left the hand by a weapon switch or a map change, which only set the
+    // state to empty (the next magazine then seated with the old count and no
+    // reload, and the dropped rounds were never lost).
+    auto dropPulledMag = [&](const char* how) {
+        w.magPulled = false;
+        const int keep = w.chambered ? 1 : 0;
+        if (bmvr::g_VrMagDiscard && m_Game && clip > keep && reserve > 0
+            && m_Game->SetServerActiveWeaponClip(clip, keep))
+        {
+            Game::logMsg("Mag reload: %s pulled magazine %s with %d rounds, lost", def.name, how, clip - keep);
+            clip = keep;
+        }
+        w.outBase = clip;
+        if (clip >= 0 && clip < def.maxClip && reserve != 0)
+        {
+            s_pulseReload = true;
+            s_pulseUntil = now + 200;
+        }
+        if (reserve != 0)
+            ShowAmmoZoneHint(UsageHint::GrabMag, "MAGAZINES");
+    };
+    if (w.mag == kEmpty && w.magPulled && clip >= 0)
+        dropPulledMag("gone with a weapon switch / map change");
     // Rounds the game still holds for this gun (its own magazine count, kept
     // through the hands' swaps, plus the reserve): a new magazine/shell only
     // comes off the hip while there are any (user: manual reloads used no ammo).
@@ -26751,24 +26776,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // A magazine pulled out by hand and let go away from the well:
             // its rounds go with it (as an eject), the game reloads.
             if (w.magPulled)
-            {
-                w.magPulled = false;
-                const int keep = w.chambered ? 1 : 0;
-                if (bmvr::g_VrMagDiscard && m_Game && clip > keep && reserve > 0
-                    && m_Game->SetServerActiveWeaponClip(clip, keep))
-                {
-                    Game::logMsg("Mag reload: %s pulled magazine dropped with %d rounds, lost", def.name, clip - keep);
-                    clip = keep;
-                }
-                w.outBase = clip;
-                if (clip >= 0 && clip < def.maxClip && reserve != 0)
-                {
-                    s_pulseReload = true;
-                    s_pulseUntil = now + 200;
-                }
-                if (reserve != 0)
-                    ShowAmmoZoneHint(UsageHint::GrabMag, "MAGAZINES");
-            }
+                dropPulledMag("dropped");
             g_DropFrom.store(1);
             g_DropTick.store(now ? now : 1);
             Game::logMsg("Mag reload: %s magazine dropped", def.name);
