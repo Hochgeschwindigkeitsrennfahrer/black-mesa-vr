@@ -17,6 +17,8 @@ namespace bmvr::grabzones
         struct Builtin { const char* key; int zone; Tune t; };
         const Builtin kBuiltin[] = {
             { "357", kMagIn, { -4.5f, -2.0f, 0.0f, 0.45f } },
+            // Support grip 2 cm further back and 25 % bigger (user 2026-12-02).
+            { "357", kSupport, { -2.0f, 0.0f, 0.0f, 1.25f } },
             { "crossbow", kBolt, { 0.0f, 0.0f, 0.0f, 0.50f } },
             { "crossbow", kSupport, { -1.0f, 0.0f, 0.0f, 0.80f } },
             { "glock", kBolt, { 0.0f, 0.0f, 0.0f, 0.45f } },
