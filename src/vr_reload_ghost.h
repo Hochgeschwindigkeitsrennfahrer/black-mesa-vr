@@ -68,6 +68,9 @@ namespace ReloadGhost
     // guide waits (user 2026-11-30: it came back after every shell) until
     // the next blocked pull or a full tube.
     extern std::atomic<bool> g_PumpQuiet;
+    // GetTickCount() when the guide shown now started fading out (0 = not
+    // fading): the draw keeps publishing its live place for those 0.4 s.
+    extern std::atomic<unsigned> g_FadeOutMs;
 
     // Which guide the hands' reload state asks for now (MagReload atomics),
     // kNone with the feature off. Grenade pin excluded (PinPart).

@@ -19,6 +19,7 @@ std::atomic<int> ReloadGhost::g_ArmedWeapon{ -1 };
 std::atomic<bool> ReloadGhost::g_PinArmed{ false };
 std::atomic<bool> ReloadGhost::g_ArmedReload{ false };
 std::atomic<bool> ReloadGhost::g_PumpQuiet{ false };
+std::atomic<unsigned> ReloadGhost::g_FadeOutMs{ 0 };
 
 const ReloadGhost::PartDef& ReloadGhost::Def(int part)
 {

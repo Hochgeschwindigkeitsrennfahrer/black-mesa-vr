@@ -1558,12 +1558,16 @@ bool BmVrGloves::DrawForEye(
                 QueryPerformanceCounter(&c);
                 s_time = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
             }
-            if (s_lastPart != gs.part || s_offMs)
+            // Fading out (the draw keeps it on the gun): the start backwards.
+            const unsigned fadeMs = ReloadGhost::g_FadeOutMs.load(std::memory_order_relaxed);
+            static bool s_wasFading = false;
+            if (!fadeMs && (s_lastPart != gs.part || s_wasFading))
                 s_onMs = now;
-            s_offMs = 0;
+            s_wasFading = fadeMs != 0;
+            (void)s_offMs;
             gp.time = s_time;
             // Bulb start: on dim, off, on, off, on and up to full by 0.4 s.
-            const float t = (now - s_onMs) * 0.001f;
+            const float t = fadeMs ? (std::max)(0.f, 0.40f - (now - fadeMs) * 0.001f) : (now - s_onMs) * 0.001f;
             float bulb = 1.f;
             if (t < 0.04f) bulb = 0.55f;
             else if (t < 0.09f) bulb = 0.05f;
@@ -1618,31 +1622,8 @@ bool BmVrGloves::DrawForEye(
             s_lastGp = gp;
             drawPart = gs.part;
         }
-        else if (s_lastPart >= 0 && m_Impl->ghostLoaded[s_lastPart])
-        {
-            // Switched off: the start flicker backwards (user 2026-12-02: the
-            // squash left its box), in place, 0.4 s.
-            if (!s_offMs)
-                s_offMs = now ? now : 1;
-            const float t = 0.40f - (now - s_offMs) * 0.001f;
-            if (t <= 0.f)
-                s_lastPart = -1;
-            else
-            {
-                float bulb = 1.f;
-                if (t < 0.04f) bulb = 0.55f;
-                else if (t < 0.09f) bulb = 0.05f;
-                else if (t < 0.15f) bulb = 0.85f;
-                else if (t < 0.21f) bulb = 0.12f;
-                else if (t < 0.26f) bulb = 1.f;
-                else if (t < 0.30f) bulb = 0.45f;
-                else if (t < 0.40f) bulb = 0.6f + 4.f * (t - 0.30f);
-                m_Impl->ghostPalette = s_lastPal;
-                gp = s_lastGp;
-                gp.brightness = std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f) * bulb;
-                drawPart = s_lastPart;
-            }
-        }
+        else
+            s_lastPart = -1;
         if (drawPart >= 0)
         {
             const VrHandMatrix4 viewProj = VrHandMath::Multiply(projection, camera);

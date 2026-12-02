@@ -5943,7 +5943,33 @@ namespace
         // The frag grenade publishes its pin from ApplyGrenadePinBones.
         if (MagReload::g_PinWeapon.load(std::memory_order_relaxed))
             return;
-        const int part = ReloadGhost::WantedGunPart();
+        int part = ReloadGhost::WantedGunPart();
+        // A guide no longer wanted fades out for 0.4 s where it is, on the
+        // gun as drawn now (user 2026-12-02: the fade stayed where the gun had
+        // been).
+        {
+            static thread_local int s_prevPart = ReloadGhost::kNone;
+            static thread_local DWORD s_fadeStart = 0;
+            const DWORD nowG = GetTickCount();
+            if (part == ReloadGhost::kNone && s_prevPart != ReloadGhost::kNone)
+            {
+                if (!s_fadeStart)
+                    s_fadeStart = nowG ? nowG : 1;
+                if (nowG - s_fadeStart < 400)
+                    part = s_prevPart;
+                else
+                {
+                    s_prevPart = ReloadGhost::kNone;
+                    s_fadeStart = 0;
+                }
+            }
+            else if (part != ReloadGhost::kNone)
+            {
+                s_prevPart = part;
+                s_fadeStart = 0;
+            }
+            ReloadGhost::g_FadeOutMs.store(part != ReloadGhost::kNone ? s_fadeStart : 0, std::memory_order_relaxed);
+        }
         const float* b[ReloadGhost::kMaxBones] = {};
         switch (part)
         {
