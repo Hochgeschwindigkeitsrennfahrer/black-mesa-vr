@@ -17581,12 +17581,17 @@ void VR::ApplyTwoHandWeaponAim()
     // miss log (user 2026-11-18, "a tad too far forward"): the left
     // controller sat at ~(-3.6, -0.4, -5.4) units (fwd, right, up) from the
     // gun hand.
-    const float underX = -0.071f * scale + (gx - m_VmClass.offhandMetersX * scale);
+    // Tau / gluon: only their side handle (user 2026-12-02), no under-grip spot.
+    const bool xenHandle = m_VmClass.numpadKey == "gauss" || m_VmClass.numpadKey == "gluon";
+    const bmvr::grabzones::Tune zoneTune2 = bmvr::grabzones::Get(m_VmClass.numpadKey.c_str(), bmvr::grabzones::kSupport2);
+    const float underX = -0.071f * scale + (gx - m_VmClass.offhandMetersX * scale)
+        - zoneTune.fwd * 0.01f * scale + zoneTune2.fwd * 0.01f * scale;
     // Left-handed mode: mirrored (the gun is).
-    const float underY = (leftHanded ? 0.01f : -0.01f) * scale, underZ = -0.127f * scale;
-    const float distUnder = pistol
+    const float underY = (leftHanded ? 0.01f : -0.01f) * scale + zoneTune2.right * 0.01f * scale;
+    const float underZ = -0.127f * scale + zoneTune2.up * 0.01f * scale;
+    const float distUnder = (pistol && !xenHandle)
         ? (d - (F0 * underX + R0 * underY + U0 * underZ)).Length() : 1e9f;
-    const float underR = 0.08f * gripScale * scale * zoneTune.size;
+    const float underR = 0.08f * gripScale * scale * zoneTune2.size;
     // For a squeeze that reaches both the grip spot and a bolt/slide
     // (MagReload::BoltWins): how deep the hand is in the grip zone.
     MagReload::g_SupportScore.store(pistol
@@ -17623,7 +17628,8 @@ void VR::ApplyTwoHandWeaponAim()
             if (pistol)
             {
                 addBox(gx - enterR, gx + enterR, gy - enterR, gy + enterR, gz - enterR, gz + enterR);
-                addBox(underX - underR, underX + underR, underY - underR, underY + underR, underZ - underR, underZ + underR);
+                if (!xenHandle)
+                    addBox(underX - underR, underX + underR, underY - underR, underY + underR, underZ - underR, underZ + underR);
             }
             else
                 addBox(alongMin, alongMax, gy - enterR, gy + enterR, gz - enterR, gz + enterR);
@@ -24937,6 +24943,8 @@ std::atomic<unsigned> MagReload::g_KeptWristMs{ 0 };
 std::atomic<float> MagReload::g_SupportShift[3]{};
 std::atomic<unsigned> MagReload::g_SupportShiftMs{ 0 };
 std::atomic<bool> MagReload::g_XbowDart{ true };
+std::atomic<float> MagReload::g_XenWrist[12]{};
+std::atomic<unsigned> MagReload::g_XenWristMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelRadioMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelBagMs{ 0 };
 std::atomic<float> MagReload::g_GunWrist[2][12]{};
@@ -25259,12 +25267,13 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
           4.27f },
         // Crossbow: box magazine, and after every shot the off hand draws the
         // string back by hand (user 2026-12-02: the stock bolt_back clip took
-        // the gun out of the hand). The string (String_C) is the "bolt": 12.25
-        // units from loose to drawn (idle_unloaded vs idle1); the rest of the
-        // bow follows it (ApplyXbowCock, vr_xbow_cock_bm.h).
-        { "crossbow", "clip_export_bone", "String_C", 5, 12.25f, false,
+        // the gun out of the hand) with the cocking handle on its right
+        // ("handle": 12.25 units from loose to drawn, idle_unloaded vs idle1;
+        // grab point = its mesh centre); the string and the rest of the bow
+        // follow it (ApplyXbowCock, vr_xbow_cock_bm.h).
+        { "crossbow", "clip_export_bone", "handle", 5, 12.25f, false,
           "weapons/crossbow/empty.wav", "weapons/crossbow/draw_string.wav",
-          { 0.01f, -0.33f, 0.20f }, { 0.f, 0.f, 0.f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
+          { 0.01f, -0.33f, 0.20f }, { 1.30f, -1.87f, 0.05f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
           0.f, 6.21f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f },
         // .357: speed loader into the swung-out cylinder (Chamber); the
         // cylinder scrubs the stock gun_reload1 clip.
@@ -26500,8 +26509,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // Next step right away (the pistol is the first gun: user
             // 2026-11-30), not only after a click on the unchambered gun.
             if (!w.chambered && def.boltBone)
-                ShowUsageHint(weapon == kWeaponGlock ? UsageHint::RackSlide : UsageHint::ChargingHandle,
-                    weapon == kWeaponGlock ? "RACK THE SLIDE" : weapon == kWeaponCrossbow ? "DRAW THE STRING BACK" : "PULL THE CHARGING HANDLE");
+                ShowUsageHint(weapon == kWeaponGlock ? UsageHint::RackSlide
+                        : weapon == kWeaponCrossbow ? UsageHint::DrawString : UsageHint::ChargingHandle,
+                    weapon == kWeaponGlock ? "RACK THE SLIDE" : weapon == kWeaponCrossbow ? "PULL THE HANDLE BACK" : "PULL THE CHARGING HANDLE",
+                    weapon == kWeaponCrossbow ? 4 : 2);
         }
         else if (released)
         {
@@ -26762,8 +26773,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 def.name, w.mag, w.chambered ? 1 : 0, boltGrab ? 1 : 0, clip);
             // Loaded but nothing chambered: the step people miss.
             if (w.mag == kLoaded && !w.chambered && clip > 0)
-                ShowUsageHint(weapon == kWeaponGlock ? UsageHint::RackSlide : UsageHint::ChargingHandle,
-                    weapon == kWeaponGlock ? "RACK THE SLIDE" : weapon == kWeaponCrossbow ? "DRAW THE STRING BACK" : "PULL THE CHARGING HANDLE");
+                ShowUsageHint(weapon == kWeaponGlock ? UsageHint::RackSlide
+                        : weapon == kWeaponCrossbow ? UsageHint::DrawString : UsageHint::ChargingHandle,
+                    weapon == kWeaponGlock ? "RACK THE SLIDE" : weapon == kWeaponCrossbow ? "PULL THE HANDLE BACK" : "PULL THE CHARGING HANDLE",
+                    weapon == kWeaponCrossbow ? 4 : 2);
             // Fired dry: the first step is the eject button.
             else if (w.mag == kDry)
             {

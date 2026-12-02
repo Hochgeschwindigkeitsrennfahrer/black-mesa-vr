@@ -33,6 +33,7 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part)
         { "crossbow_mag", "models/weapons/v_crossbow.mdl", { "clip_export_bone", nullptr, nullptr }, true },
         { "grenade_pin", "models/weapons/v_grenade.mdl", { "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" }, false },
         { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
+        { "crossbow_handle", "models/weapons/v_crossbow.mdl", { "handle", nullptr, nullptr }, false },
     };
     // Black Mesa: Blue Shift's own viewmodels (bshift_models_dir.vpk), same
     // bone names (each magazine carries its top round as a child) except the
@@ -47,6 +48,7 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part)
         { "crossbow_bolt", "models/weapons/v_crossbow.mdl", { "Bolt01_bone", nullptr, nullptr }, false },
         { "grenade_pin", "models/weapons/v_grenade.mdl", { "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" }, false },
         { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
+        { "none", nullptr, { nullptr, nullptr, nullptr }, false },
     };
     static const PartDef kNoneDef{ "none", nullptr, { nullptr, nullptr, nullptr }, false };
     if (part < 0 || part >= kCount)
@@ -102,8 +104,11 @@ int ReloadGhost::WantedGunPart()
         if (st == kEmpty || st == kInHand)
             return weapon == kWeaponGlock ? kGlockMag : weapon == kWeaponMp5 ? kMp5Mag : kXbowMag;
         // 2. Magazine in, chamber empty: the slide / charging handle, until
-        //    the hand has it (the crossbow has none).
-        if (st == kLoaded && needRack && !grabbed && weapon != kWeaponCrossbow)
+        //    the hand has it (Black Mesa's crossbow: its cocking handle after a
+        //    shot; Blue Shift's has none).
+        if (st == kLoaded && needRack && !grabbed && weapon == kWeaponCrossbow)
+            return MagReload::StringDrawn(MagReload::Def(kWeaponCrossbow)) ? kXbowHandle : kNone;
+        if (st == kLoaded && needRack && !grabbed)
             return weapon == kWeaponGlock ? kGlockSlide : kMp5Bolt;
         return kNone;
     }
@@ -169,6 +174,7 @@ float ReloadGhost::Nearness(int part)
     case kGlockSlide:
     case kMp5Bolt:
     case kShotgunPump:
+    case kXbowHandle:
         return g_NearBolt.load(std::memory_order_relaxed) ? 1.f : 0.f;
     case kPin:
         return g_PinNear.load(std::memory_order_relaxed) ? 1.f : 0.f;

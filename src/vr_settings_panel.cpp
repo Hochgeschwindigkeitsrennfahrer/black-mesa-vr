@@ -455,8 +455,8 @@ namespace
             { "Show grip zones", RowKind::Toggle, nullptr, &bmvr::g_DebugGripZones, nullptr, 0, 0, 0, nullptr },
             // Per held gun (VR/grab_zones.txt): moves / sizes one of its grab zones; with "Show grip
             // zones" the slide (magenta), magazine (orange) and seated-magazine (blue) zones show too.
-            { "Zone to tune", RowKind::Choice, nullptr, nullptr, &bmvr::grabzones::g_EditZone, 1.f, 0.f, 3.f,
-              "Slide / handle|Magazine in|Seated magazine|Two-hand grip" },
+            { "Zone to tune", RowKind::Choice, nullptr, nullptr, &bmvr::grabzones::g_EditZone, 1.f, 0.f, 4.f,
+              "Slide / handle|Magazine in|Seated magazine|Two-hand grip|Second grip (pistol under)" },
             { "Zone forward (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Fwd, 0.5f, -20.f, 20.f, "%.1f" },
             { "Zone right (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Right, 0.5f, -20.f, 20.f, "%.1f" },
             { "Zone up (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Up, 0.5f, -20.f, 20.f, "%.1f" },
@@ -4320,6 +4320,7 @@ namespace
     const char* const kUsageHintNames[] = {
         "ChargingHandle", "RackSlide", "Pump", "FlickClose", "TiltDump", "CarryThrow", "MountedFire",
         "GrabMag", "GrabShell", "GrabRocket", "GrabLoader", "EjectMag", "InsertMag", "GrenadeThrow",
+        "DrawString",
     };
     struct HintMemory
     {

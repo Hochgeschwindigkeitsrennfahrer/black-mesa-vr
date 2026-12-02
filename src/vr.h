@@ -1748,6 +1748,7 @@ public:
         CarryThrow, MountedFire,                               // first two carries / mounted guns
         GrabMag, GrabShell, GrabRocket, GrabLoader,            // where the ammo pouch is
         EjectMag, InsertMag, GrenadeThrow,                     // first steps (pistol, grenade)
+        DrawString,                                            // crossbow (Black Mesa): handle back after a shot
         Count
     };
     // With `detail`: the larger toast with a second line, 4 s (e.g. the action

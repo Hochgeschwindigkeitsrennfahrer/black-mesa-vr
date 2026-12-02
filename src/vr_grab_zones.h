@@ -4,14 +4,17 @@
 // grip zones"; dev file VR/grab_zones.txt, never shipped). Offsets in cm in
 // the gun's frame (forward, right, up) and a size factor, per zone:
 //   0 slide / charging handle / pump, 1 where a magazine / shell / bolt goes
-//   in, 2 the seated MP5 magazine (pull it out), 3 the two-hand support grip.
+//   in, 2 the seated MP5 magazine (pull it out), 3 the two-hand support grip,
+//   4 a second support spot (pistols: under the grip, cupping).
+// Built-in defaults per gun (the user's tuning of 2026-12-02); the file
+// overrides them per zone.
 #include <string>
 
 struct Vector;
 
 namespace bmvr::grabzones
 {
-    enum Zone { kBolt = 0, kMagIn = 1, kSeatedMag = 2, kSupport = 3, kZoneCount = 4 };
+    enum Zone { kBolt = 0, kMagIn = 1, kSeatedMag = 2, kSupport = 3, kSupport2 = 4, kZoneCount = 5 };
     struct Tune
     {
         float fwd = 0.f, right = 0.f, up = 0.f, size = 1.f;

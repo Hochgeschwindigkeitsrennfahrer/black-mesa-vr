@@ -23,7 +23,23 @@ namespace bmvr::grabzones
         std::mutex g_Lock;
         std::map<std::string, Tune[kZoneCount]> g_Tunes;
         bool g_Loaded = false;
-        const char* kZoneNames[kZoneCount] = { "bolt", "magin", "seatedmag", "support" };
+        const char* kZoneNames[kZoneCount] = { "bolt", "magin", "seatedmag", "support", "support2" };
+
+        // Built-in tuning (user, headset 2026-12-02). The crossbow's draw zone
+        // is on its cocking handle now (was the string + an offset to reach
+        // the handle), so only its size carried over.
+        struct Builtin { const char* key; int zone; Tune t; };
+        const Builtin kBuiltin[] = {
+            { "357", kMagIn, { -4.5f, -2.0f, 0.0f, 0.45f } },
+            { "crossbow", kBolt, { 0.0f, 0.0f, 0.0f, 0.50f } },
+            { "crossbow", kSupport, { -1.0f, 0.0f, 0.0f, 0.80f } },
+            { "glock", kBolt, { 0.0f, 0.0f, 0.0f, 0.45f } },
+            { "glock", kSupport, { -10.0f, 1.5f, -2.5f, 0.65f } },
+            { "glock", kSupport2, { -10.0f, 1.5f, -2.5f, 0.65f } },
+            { "shotgun", kBolt, { 0.0f, 0.0f, 0.0f, 0.70f } },
+            { "shotgun", kMagIn, { 0.0f, 0.0f, 0.0f, 0.80f } },
+            { "shotgun", kSupport, { -5.0f, 0.0f, 0.0f, 1.00f } },
+        };
 
         std::string Path() { return bmvr::VrFilePath("grab_zones.txt"); }
 
@@ -33,6 +49,8 @@ namespace bmvr::grabzones
             if (g_Loaded)
                 return;
             g_Loaded = true;
+            for (const Builtin& b : kBuiltin)
+                g_Tunes[b.key][b.zone] = b.t;
             std::ifstream in(Path());
             std::string line;
             int n = 0;
@@ -51,6 +69,8 @@ namespace bmvr::grabzones
                         g_Tunes[key][z] = t;
                         ++n;
                     }
+                if (zone == "support")
+                    g_Tunes[key][kSupport2] = t;
             }
             if (n)
                 Game::logMsg("Grab zones: %d tuned zone(s) from VR/grab_zones.txt", n);
@@ -64,7 +84,11 @@ namespace bmvr::grabzones
                 for (int z = 0; z < kZoneCount; ++z)
                 {
                     const Tune& t = kv.second[z];
-                    if (t.fwd == 0.f && t.right == 0.f && t.up == 0.f && t.size == 1.f)
+                    Tune def{};
+                    for (const Builtin& b : kBuiltin)
+                        if (kv.first == b.key && z == b.zone)
+                            def = b.t;
+                    if (t.fwd == def.fwd && t.right == def.right && t.up == def.up && t.size == def.size)
                         continue;
                     char buf[160];
                     std::snprintf(buf, sizeof(buf), "%s %s %.1f %.1f %.1f %.2f\n", kv.first.c_str(), kZoneNames[z],

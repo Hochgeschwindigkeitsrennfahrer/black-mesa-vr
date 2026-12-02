@@ -28,6 +28,7 @@ namespace ReloadGhost
         kXbowMag,
         kPin,          // frag grenade: rod + ring
         kRevolverLoader, // .357 speed loader at the open cylinder
+        kXbowHandle,   // Black Mesa crossbow: its cocking handle (draw it back)
         kCount,
     };
     constexpr int kMaxBones = 3;

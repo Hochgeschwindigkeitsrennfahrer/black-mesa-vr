@@ -1791,15 +1791,67 @@ bool BmVrGloves::DrawForEye(
                 world.m[14] += w * MagReload::g_GloveShift[2].load(std::memory_order_relaxed);
             }
         }
-        // Tau / gluon side handle: the glove rides the drawn handle.
+        // Tau / gluon side handle: the glove takes Black Mesa's own left
+        // wrist on the drawn gun (place and turn, as the flat game holds the
+        // handle; follows the fire clips' shake, no turning with the wrist).
+        // world * wristBind = that wrist: rotation from the normalized frames,
+        // the glove's own scale kept.
         if (!rightHand)
         {
-            const unsigned sms = MagReload::g_SupportShiftMs.load(std::memory_order_relaxed);
-            if (sms && GetTickCount() - sms < 100)
+            const unsigned xms = MagReload::g_XenWristMs.load(std::memory_order_relaxed);
+            static const VrHandMeshAsset* s_xAsset = nullptr;
+            static int s_xWrist = -1;
+            if (s_xAsset != &hand.asset)
             {
-                world.m[12] += MagReload::g_SupportShift[0].load(std::memory_order_relaxed);
-                world.m[13] += MagReload::g_SupportShift[1].load(std::memory_order_relaxed);
-                world.m[14] += MagReload::g_SupportShift[2].load(std::memory_order_relaxed);
+                s_xAsset = &hand.asset;
+                s_xWrist = FindNameIndex(hand.asset.jointNames, "wrist_l");
+            }
+            if (xms && GetTickCount() - xms < 100 && s_xWrist >= 0
+                && static_cast<size_t>(s_xWrist) < hand.asset.sourceBoneBind.size())
+            {
+                float K[12];
+                for (int k = 0; k < 12; ++k)
+                    K[k] = MagReload::g_XenWrist[k].load(std::memory_order_relaxed);
+                const VrHandMatrix4& Bw = hand.asset.sourceBoneBind[static_cast<size_t>(s_xWrist)];
+                float Rk[3][3], Rb[3][3];
+                bool ok = true;
+                for (int c = 0; c < 3 && ok; ++c)
+                {
+                    float lk = 0.f, lb = 0.f;
+                    for (int r = 0; r < 3; ++r)
+                    {
+                        lk += K[r * 4 + c] * K[r * 4 + c];
+                        lb += VrHandMath::Get(Bw, r, c) * VrHandMath::Get(Bw, r, c);
+                    }
+                    lk = std::sqrt(lk);
+                    lb = std::sqrt(lb);
+                    ok = lk > 1e-5f && lb > 1e-5f;
+                    for (int r = 0; r < 3 && ok; ++r)
+                    {
+                        Rk[r][c] = K[r * 4 + c] / lk;
+                        Rb[r][c] = VrHandMath::Get(Bw, r, c) / lb;
+                    }
+                }
+                float s = 0.f;
+                for (int r = 0; r < 3; ++r)
+                    s += VrHandMath::Get(world, r, 0) * VrHandMath::Get(world, r, 0);
+                s = std::sqrt(s);
+                if (ok && s > 1e-6f)
+                {
+                    // Q = Rk * Rb^T; world rotation = s * Q.
+                    float Q[3][3];
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 3; ++c)
+                            Q[r][c] = Rk[r][0] * Rb[c][0] + Rk[r][1] * Rb[c][1] + Rk[r][2] * Rb[c][2];
+                    const float tb[3] = { VrHandMath::Get(Bw, 0, 3), VrHandMath::Get(Bw, 1, 3), VrHandMath::Get(Bw, 2, 3) };
+                    for (int r = 0; r < 3; ++r)
+                    {
+                        for (int c = 0; c < 3; ++c)
+                            VrHandMath::Set(world, r, c, s * Q[r][c]);
+                        const float rt = s * (Q[r][0] * tb[0] + Q[r][1] * tb[1] + Q[r][2] * tb[2]);
+                        VrHandMath::Set(world, r, 3, K[r * 4 + 3] - rt);
+                    }
+                }
             }
         }
         // Back from the gun's own hand (two-hand grip, slide / handle, held
