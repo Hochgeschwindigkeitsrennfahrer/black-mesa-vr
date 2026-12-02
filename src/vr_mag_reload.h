@@ -95,6 +95,28 @@ namespace MagReload
         // Magazine in the hand moved towards its top (cm): a pose that holds
         // it deep in the palm left it below the grip, against the gun fist.
         float handRaiseCm = 0.f;
+        // Slide-in rail (bmvr::g_MagSlideIn): the magazine's travel into the
+        // well from where its top meets the well's mouth to seated (model
+        // units at scale 1); 0 = it snaps in near the well.
+        float slideDepth = 0.f;
+        // Rail direction: -1 = the seated magazine's axis that points up the
+        // gun; 0..2 = this bone axis, the magazine coming from its - side;
+        // 3 = drawn back along the gun from slideDepth in front of the seat
+        // (Blue Shift's crossbow: the bolt nocks on the loose string and
+        // pulling it back draws the string, as its own reload clip does).
+        int slideAxis = -1;
+        // How far in (0..1 of slideDepth) it seats, held or let go, and how
+        // far (deg) it may be tilted off the well's axis to lock on. The MP5
+        // went home in the air at 25 % and only took a magazine held straight
+        // (user 2026-12-01: its curved magazine is rocked in).
+        float slideSeat = 0.25f;
+        float slideConeDeg = 25.f;
+        // > 0: the magazine locks onto the rail when its top is within this
+        // many cm of the well's mouth (slideDepth below its seated top) and it
+        // is turned at most slideConeDeg from its seated pose, from any
+        // approach; the hand then pushes it the rest of the way (MP5, user
+        // 2026-12-01).
+        float tipSnapCm = 0.f;
     };
     const WeaponDef& Def(int weapon);
 
@@ -110,6 +132,23 @@ namespace MagReload
     // still moves it (glock fired dry).
     constexpr float kSlideHeldBack = 0.9f;
     extern std::atomic<bool> g_BoltGrab;    // left grip holds the bolt/slide
+    // MP5: the hand that seated the magazine still holds it (grip kept
+    // held, user 2026-12-01); the gun's own left hand is drawn on it.
+    extern std::atomic<bool> g_MagHold;
+    // Game -> draw: the action just cycled; the slide / handle goes home
+    // while the hand stays on it (the stroke restarts from the hand).
+    extern std::atomic<bool> g_BoltRearm;
+    // Draw -> glove draw: while a magazine / bolt rides its rail, the left
+    // glove is moved by this (world units) so it stays on it instead of the
+    // controller (user 2026-12-01); g_GloveShiftMs = when it was last set.
+    extern std::atomic<float> g_GloveShift[3];
+    extern std::atomic<unsigned> g_GloveShiftMs;
+    // Draw -> game (MP5 charging handle, HK slap): how far (cm) the hand
+    // holding the handle has moved up the gun since it took it (a flick up
+    // at the back locks it in the notch), and a fast strike of the free hand
+    // on a locked handle (slaps it home).
+    extern std::atomic<float> g_BoltLiftCm;
+    extern std::atomic<bool> g_BoltSlap;
     extern std::atomic<bool> g_NeedRack;    // chamber empty: the bolt/slide is grabbable
     extern std::atomic<unsigned> g_DropTick; // a magazine left the gun/hand at this GetTickCount
     extern std::atomic<int> g_DropFrom;     // 0 = from the gun, 1 = from the hand
@@ -134,10 +173,44 @@ namespace MagReload
     extern std::atomic<float> g_SeatDistCm;   // last magazine -> well distance (cm)
     extern std::atomic<float> g_SeatAngleDeg; // last magazine angle off its seated pose
     extern std::atomic<bool> g_NearBolt;   // left hand is at the bolt/slide
+    // Hand distance to the bolt/slide over its grab radius (< 1 = in reach,
+    // 9 = no bolt), and to the two-hand grip spot over its grab zone (same
+    // scale). A squeeze where both reach takes the nearer one (BoltWins).
+    extern std::atomic<float> g_BoltScore;
+    extern std::atomic<float> g_SupportScore;
+    // A rack that is not needed (or a seated magazine) takes the squeeze only
+    // well inside its reach, and inside the grip zone only when much nearer
+    // than the grip spot (user 2026-12-01: the MP5 handle took squeezes
+    // meant for the handguard).
+    inline bool BoltWins()
+    {
+        const float b = g_BoltScore.load(std::memory_order_relaxed);
+        const float s = g_SupportScore.load(std::memory_order_relaxed);
+        return b < 0.7f && (s >= 1.f || b < 0.5f * s);
+    }
+    // MP5: hand to the seated magazine over its grab reach (same scale, 9 =
+    // none). A squeeze there holds the magazine (g_MagHold) when it is
+    // nearer than the grip spot and the handle.
+    extern std::atomic<float> g_MagScore;
+    inline bool MagWins()
+    {
+        const float m = g_MagScore.load(std::memory_order_relaxed);
+        const float s = g_SupportScore.load(std::memory_order_relaxed);
+        return m < 0.8f && (s >= 1.f || m < 0.5f * s)
+            && m < g_BoltScore.load(std::memory_order_relaxed);
+    }
+    // Draw -> game: the held seated magazine was pulled down out of the well.
+    extern std::atomic<bool> g_MagPulled;
+    // GetTickCount() of the last frame the two-hand grip was on (game ->
+    // game: the grip may be let go by the same squeeze that grabs a bolt).
+    extern std::atomic<unsigned long> g_TwoHandOnMs;
     extern std::atomic<float> g_BoltPull;  // 0..1 of boltTravel while grabbed
     // RPG: the rocket in the hand is on the tube axis in front of the muzzle
     // (0 = just engaged at the muzzle .. 1 = seated), -1 = not in the tube.
     extern std::atomic<float> g_RpgInsert;
+    // Magazine on its slide-in rail (WeaponDef::slideDepth): 0 = top at the
+    // well's mouth .. 1 = seated; -1 = not on the rail.
+    extern std::atomic<float> g_MagSlide;
 
     // Glove draw -> viewmodel draw: centre of the drawn left fist in the
     // left controller's frame (forward, right, up; game units) and when it

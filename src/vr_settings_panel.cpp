@@ -60,6 +60,7 @@ namespace
 
     // Panel copies of engine cvars (rows with a "cvar:" key).
     bool g_EngSvCheats = false;
+    bool g_EngInfiniteAmmo = false;
     // mat_fxaa_enabled (the game's video-settings FXAA), read while the panel is open.
     bool g_FxaaVideoOn = true;
     bool g_EngOcclusion = true;
@@ -254,6 +255,7 @@ namespace
             { "Physical weapons", RowKind::Toggle, "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr, 0, 0, 0, nullptr },
             { "Ejected rounds are lost", RowKind::Toggle, "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr, 0, 0, 0, nullptr },
             { "Shotgun: two shells at once", RowKind::Toggle, "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr, 0, 0, 0, nullptr },
+            { "Push magazines in", RowKind::Toggle, "MagSlideIn", &bmvr::g_MagSlideIn, nullptr, 0, 0, 0, nullptr },
             // Orange hologram on the gun of the next reload step (vr_reload_ghost.h).
             { "Reload guides", RowKind::Toggle, "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr, 0, 0, 0, nullptr },
             // Developer row: A/B for the hand poses taken from Black Mesa's reload clips.
@@ -461,6 +463,8 @@ namespace
             { "God mode", RowKind::Toggle, "cmd:god", &g_DevGod, nullptr, 0, 0, 0, nullptr },
             { "No clip", RowKind::Toggle, "cmd:noclip", &g_DevNoclip, nullptr, 0, 0, 0, nullptr },
             { "No target", RowKind::Toggle, "cmd:notarget", &g_DevNotarget, nullptr, 0, 0, 0, nullptr },
+            // The game's own sv_infinite_ammo (a cheat cvar: turning it on also sets sv_cheats 1).
+            { "Infinite ammo", RowKind::Toggle, "cvar:sv_infinite_ammo", &g_EngInfiniteAmmo, nullptr, 0, 0, 0, nullptr },
             // sv_cheats 1 + impulse 101: all weapons and ammo (applied when the game runs again).
             { "All weapons", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "impulse101" },
             { "ENGINE CVARS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -1599,7 +1603,7 @@ namespace
             return !g_DamageFlash;
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll" }))
             return !g_HandHud;
-        if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells" }))
+        if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "MagSlideIn" }))
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))
             return !g_MotionSmoothing;
@@ -3925,6 +3929,9 @@ void VR::UpdateSettingsPanel()
         else
             _snprintf(cmd, sizeof(cmd) - 1, "%s %g", r.key + 5, r.f ? *r.f : 0.f);
         std::lock_guard<std::mutex> lock(g_EngCmdLock);
+        // Cheat cvars need sv_cheats first.
+        if (r.b && *r.b && r.b == &g_EngInfiniteAmmo)
+            g_EngCmds.emplace_back("sv_cheats 1");
         g_EngCmds.emplace_back(cmd);
     }
     else

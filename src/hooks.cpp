@@ -1,5 +1,6 @@
 #include "hooks.h"
 #include "vr_mag_reload.h"
+#include "vr_xbow_cock_bshift.h"
 #include "vr_bm_hands.h"
 #include "vr_reload_ghost.h"
 #include "offset_checks.h"
@@ -3883,7 +3884,13 @@ namespace
             // sequence index written into another model crashed the game.
             const bool crossbowHdr = MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
                 && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl");
-            const bool crossbowUnloaded = crossbowHdr
+            // Blue Shift's single-shot crossbow: the mod draws its unloaded /
+            // cocking pose itself (ApplyXbowCock) over the game's own idle, so
+            // its sequence never switches (switching blended the crossbow
+            // back for a moment after every reload, user 2026-12-01).
+            const bool xbowDrawnByMod = crossbowHdr && MagReload::Def(MagReload::kWeaponCrossbow).singleShot
+                && MagReload::Def(MagReload::kWeaponCrossbow).slideAxis == 3 && bmvr::g_MagSlideIn;
+            const bool crossbowUnloaded = crossbowHdr && !xbowDrawnByMod
                 && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kLoaded;
             const bool idleClip = std::strncmp(lb, "idle", 4) == 0 && std::strcmp(lb, "idle_unloaded") != 0;
             if (crossbowUnloaded && (idleClip || std::strstr(lb, "reload")))
@@ -3899,7 +3906,7 @@ namespace
             // the client until the game next changes the sequence (user
             // 2026-11-20: the string went back only a while after the
             // magazine was in). Back to the running idle at once.
-            if (!crossbowUnloaded && crossbowHdr && std::strcmp(lb, "idle_unloaded") == 0)
+            if (!crossbowUnloaded && crossbowHdr && !xbowDrawnByMod && std::strcmp(lb, "idle_unloaded") == 0)
             {
                 const int idle = FindIdleSequence(hdr);
                 BMVR_TRY
@@ -5835,6 +5842,10 @@ namespace
         float magM[12]{}, boltM[12]{}, portM[12]{}, loaderM[12]{};
     };
     thread_local GhostCapture t_Ghost;
+    // Glock slide: the kept left hand sits where along the slide the hand
+    // took it (user 2026-12-01: not one fixed spot). World offset added to
+    // the snapped hand (SnapLeftHandToClipObject).
+    thread_local Vector t_SnapShift(0.f, 0.f, 0.f);
 
     bool GhostMatrixUsable(const float* m)
     {
@@ -6263,6 +6274,12 @@ namespace
             std::memcpy(oldDistal[f], all[s_fing[f * 3 + 2]], sizeof(oldDistal[f]));
         float wristNew[3][4];
         MulMatrix3x4(all[s_obj], s_objInv, wristNew);
+        if (pose == ClipHandPose::kGlockSlide)
+        {
+            wristNew[0][3] += t_SnapShift.x;
+            wristNew[1][3] += t_SnapShift.y;
+            wristNew[2][3] += t_SnapShift.z;
+        }
         float fingNew[15][3][4];
         for (int j = 0; j < 15; ++j)
             MulMatrix3x4(wristNew, reinterpret_cast<const float (*)[4]>(P.fingers[j]), fingNew[j]);
@@ -6315,11 +6332,122 @@ namespace
         }
     }
 
+    // Blue Shift crossbow (single shot, rail mode slideAxis 3): the string,
+    // limbs, wheels and slider are drawn by the mod between their unloaded and
+    // drawn poses (vr_xbow_cock_bshift.h, relative to body_export_bone) by how
+    // far the bolt has been drawn back on the string; loaded, the game's own
+    // idle shows them. The game's sequence never switches for it, so loading
+    // does not blend the crossbow back and forth (user 2026-12-01).
+    void XbowQuat(const float* m, float q[4])
+    {
+        // Rotation part of a 3x4 row matrix (scale-free) to a quaternion.
+        const float tr = m[0] + m[5] + m[10];
+        if (tr > 0.f)
+        {
+            const float s = std::sqrt(tr + 1.f) * 2.f;
+            q[3] = 0.25f * s; q[0] = (m[9] - m[6]) / s; q[1] = (m[2] - m[8]) / s; q[2] = (m[4] - m[1]) / s;
+        }
+        else if (m[0] > m[5] && m[0] > m[10])
+        {
+            const float s = std::sqrt(1.f + m[0] - m[5] - m[10]) * 2.f;
+            q[3] = (m[9] - m[6]) / s; q[0] = 0.25f * s; q[1] = (m[1] + m[4]) / s; q[2] = (m[2] + m[8]) / s;
+        }
+        else if (m[5] > m[10])
+        {
+            const float s = std::sqrt(1.f + m[5] - m[0] - m[10]) * 2.f;
+            q[3] = (m[2] - m[8]) / s; q[0] = (m[1] + m[4]) / s; q[1] = 0.25f * s; q[2] = (m[6] + m[9]) / s;
+        }
+        else
+        {
+            const float s = std::sqrt(1.f + m[10] - m[0] - m[5]) * 2.f;
+            q[3] = (m[4] - m[1]) / s; q[0] = (m[2] + m[8]) / s; q[1] = (m[6] + m[9]) / s; q[2] = 0.25f * s;
+        }
+    }
+
+    void XbowPoseAt(const XbowCock::Bone& b, float t, float out[12])
+    {
+        float qa[4], qb[4];
+        XbowQuat(b.unloaded, qa);
+        XbowQuat(b.loaded, qb);
+        float d = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+        if (d < 0.f)
+        {
+            for (float& v : qb)
+                v = -v;
+            d = -d;
+        }
+        float q[4];
+        if (d > 0.9995f)
+        {
+            for (int i = 0; i < 4; ++i)
+                q[i] = qa[i] + (qb[i] - qa[i]) * t;
+        }
+        else
+        {
+            const float th = std::acos(d), s = std::sin(th);
+            const float wa = std::sin((1.f - t) * th) / s, wb = std::sin(t * th) / s;
+            for (int i = 0; i < 4; ++i)
+                q[i] = qa[i] * wa + qb[i] * wb;
+        }
+        const float n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        const float x = q[0] / n, y = q[1] / n, z = q[2] / n, w = q[3] / n;
+        out[0] = 1 - 2 * (y * y + z * z); out[1] = 2 * (x * y - z * w); out[2] = 2 * (x * z + y * w);
+        out[4] = 2 * (x * y + z * w); out[5] = 1 - 2 * (x * x + z * z); out[6] = 2 * (y * z - x * w);
+        out[8] = 2 * (x * z - y * w); out[9] = 2 * (y * z + x * w); out[10] = 1 - 2 * (x * x + y * y);
+        out[3] = b.unloaded[3] + (b.loaded[3] - b.unloaded[3]) * t;
+        out[7] = b.unloaded[7] + (b.loaded[7] - b.unloaded[7]) * t;
+        out[11] = b.unloaded[11] + (b.loaded[11] - b.unloaded[11]) * t;
+    }
+
+    void ApplyXbowCock(unsigned char* hdr, float* bones, int nBones)
+    {
+        if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponCrossbow || !hdr || !bones)
+            return;
+        const MagReload::WeaponDef& def = MagReload::Def(MagReload::kWeaponCrossbow);
+        if (!def.singleShot || def.slideAxis != 3 || !bmvr::g_MagSlideIn)
+            return;
+        const int st = MagReload::g_State.load(std::memory_order_relaxed);
+        if (st == MagReload::kLoaded)
+            return;
+        constexpr int kCount = static_cast<int>(sizeof(XbowCock::kBones) / sizeof(XbowCock::kBones[0]));
+        static thread_local unsigned char* s_hdr = nullptr;
+        static thread_local int s_body = -1, s_idx[kCount]{};
+        if (s_hdr != hdr)
+        {
+            s_hdr = hdr;
+            s_body = FindStudioBoneIndex(hdr, "body_export_bone");
+            int found = 0;
+            for (int i = 0; i < kCount; ++i)
+            {
+                s_idx[i] = FindStudioBoneIndex(hdr, XbowCock::kBones[i].name);
+                found += s_idx[i] >= 0 ? 1 : 0;
+            }
+            Game::logMsg("Mag reload: crossbow cocking bones %d/%d, body %d", found, kCount, s_body);
+        }
+        if (s_body < 0 || s_body >= nBones)
+            return;
+        // Drawn this far back on the string (0 = loose).
+        const float slide = MagReload::g_MagSlide.load(std::memory_order_relaxed);
+        const float t = (st == MagReload::kInHand && slide >= 0.f) ? std::clamp(slide, 0.f, 1.f) : 0.f;
+        float body[3][4];
+        std::memcpy(body, bones + s_body * 12, sizeof(body));
+        for (int i = 0; i < kCount; ++i)
+        {
+            const int k = s_idx[i];
+            if (k < 0 || k >= nBones || k == s_body)
+                continue;
+            float rel[3][4];
+            XbowPoseAt(XbowCock::kBones[i], t, &rel[0][0]);
+            MulMatrix3x4(body, rel, reinterpret_cast<float (*)[4]>(bones + k * 12));
+        }
+    }
+
     void ApplyMagReloadBones(VR* vr, unsigned char* hdr, float* bones, int nBones,
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
     {
         t_Ghost = GhostCapture{};
         ApplyMagReloadBonesTracked(vr, hdr, bones, nBones, gunOrigin, gunAng, vmScale);
+        ApplyXbowCock(hdr, bones, nBones);
         ApplyCrossbowBolts(hdr, bones, nBones);
         PublishGunGhost();
     }
@@ -6378,6 +6506,7 @@ namespace
         {
             MagReload::g_NearWell.store(false);
             MagReload::g_NearBolt.store(false);
+            MagReload::g_BoltScore.store(9.f);
             return;
         }
         const MagReload::WeaponDef& def = MagReload::Def(weapon);
@@ -6451,6 +6580,7 @@ namespace
             const float boltDist = (std::min)(segDist(anchor), segDist(fistCentre));
             const bool atBolt = handOk && boltDist < 1.5f * bmvr::g_VrBoltGrabRadius * vmScale;
             MagReload::g_NearBolt.store(atBolt);
+            MagReload::g_BoltScore.store(handOk ? boltDist / (1.5f * bmvr::g_VrBoltGrabRadius * vmScale) : 9.f);
             static thread_local DWORD s_boltLogMs = 0;
             if (handOk && MagReload::g_NeedRack.load() && GetTickCount() - s_boltLogMs > 1000)
             {
@@ -6479,19 +6609,105 @@ namespace
                 // depending on where the hand snapped on).
                 // Dev A/B ("Pump stroke at the controller"): off = the old grab
                 // anchor point.
-                const float along = ((bmvr::g_PumpStrokeAtController ? hand : anchor) - gunOrigin).Dot(f);
+                const Vector strokeAt = bmvr::g_PumpStrokeAtController ? hand : anchor;
+                // Shotgun pump: the distance between the hands (HL2VR's
+                // shotgun), so the gun swinging between two- and one-handed
+                // aim does not read as a stroke. Slides / handles: along the gun.
+                const float along = def.tube ? (strokeAt - gunOrigin).Length() : (strokeAt - gunOrigin).Dot(f);
                 // Re-anchored forward: a hand that rests on the pump/handle
                 // and drifts forward does not then read as pulled.
-                if (!s_grabbing || along > s_startAlong)
+                // The action went home by itself (UpdateMagReload): it stays
+                // home until the hand has come forward a third of a stroke,
+                // so a hand that keeps pulling does not cycle it again.
+                static thread_local bool s_homeHold = false;
+                static thread_local float s_holdAlong = 0.f;
+                if (MagReload::g_BoltRearm.exchange(false))
+                {
+                    s_homeHold = true;
+                    s_holdAlong = along;
+                    s_startAlong = along;
+                }
+                if (!s_grabbing)
+                    s_homeHold = false;
+                if (s_homeHold && along > s_holdAlong + 0.33f * handStroke)
+                    s_homeHold = false;
+                // Where along the slide the hand took it (glock: the hand
+                // stays there, t_SnapShift), within the slide's length.
+                static thread_local float s_grabAt = 0.f;
+                static thread_local float s_grabUp = 0.f;
+                const float upNow = (strokeAt - gunOrigin).Dot(u);
+                if (!s_grabbing)
+                {
+                    // Front limit at the stock grab spot: further towards the
+                    // muzzle the fingers went through the gun (user 2026-12-01).
+                    const float raw = (fistCentre - boltPos).Dot(f);
+                    s_grabAt = std::clamp(raw, -2.5f * vmScale, 0.f);
+                    s_grabUp = upNow;
+                    if (weapon == MagReload::kWeaponGlock)
+                        Game::logMsg("Mag reload: glock slide taken %.2f units along it (hand at %.2f; back limit %.2f, front 0)",
+                            s_grabAt / vmScale, raw / vmScale, -2.5f);
+                }
+                {
+                    const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                    MagReload::g_BoltLiftCm.store((upNow - s_grabUp) / upm * 100.f);
+                }
+                t_SnapShift = weapon == MagReload::kWeaponGlock ? f * s_grabAt : Vector(0.f, 0.f, 0.f);
+                if (!s_grabbing || along > s_startAlong || s_homeHold)
                 {
                     s_grabbing = true;
                     s_startAlong = along;
                 }
-                handBack = std::clamp(s_startAlong - along, 0.f, handStroke);
+                // Shotgun with a live shell chambered: the pump is locked
+                // until the hand has pulled back 0.9 of a stroke on purpose
+                // (user 2026-12-01: moving the gun around pumped it by
+                // accident, throwing shells out).
+                const float lock = (def.tube && !MagReload::g_NeedRack.load(std::memory_order_relaxed))
+                    ? 0.9f * handStroke : 0.f;
+                handBack = std::clamp(s_startAlong - along - lock, 0.f, handStroke);
                 pull = handBack / (handStroke > 0.01f ? handStroke : 1.f);
             }
             else
+            {
                 s_grabbing = false;
+                t_SnapShift = Vector(0.f, 0.f, 0.f);
+            }
+            // HK slap (MP5 handle locked back): the free hand strikes the
+            // handle, faster than 1.2 m/s relative to the gun, within reach.
+            // Speed from the fist in the gun's own axes (turning the gun is
+            // not a strike), measured over >= 5 ms (both eyes draw).
+            if (weapon == MagReload::kWeaponMp5 && MagReload::g_SlideLocked.load(std::memory_order_relaxed)
+                && !MagReload::g_BoltGrab.load() && handOk)
+            {
+                static thread_local Vector s_prevRel(0.f, 0.f, 0.f);
+                static thread_local LARGE_INTEGER s_prevT{};
+                static thread_local bool s_prevOk = false;
+                static thread_local DWORD s_slapMs = 0;
+                LARGE_INTEGER t, fq;
+                QueryPerformanceCounter(&t);
+                QueryPerformanceFrequency(&fq);
+                const Vector d = fistCentre - gunOrigin;
+                const Vector rel(d.Dot(f), d.Dot(r), d.Dot(u));
+                const double dt = s_prevOk ? double(t.QuadPart - s_prevT.QuadPart) / double(fq.QuadPart) : 0.0;
+                if (!s_prevOk || dt > 0.1)
+                {
+                    s_prevRel = rel;
+                    s_prevT = t;
+                    s_prevOk = true;
+                }
+                else if (dt >= 0.005)
+                {
+                    const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                    const float speed = static_cast<float>((rel - s_prevRel).Length() / upm / dt);
+                    s_prevRel = rel;
+                    s_prevT = t;
+                    if (speed > 1.2f && boltDist < 1.5f * bmvr::g_VrBoltGrabRadius * vmScale && now - s_slapMs > 500)
+                    {
+                        s_slapMs = now;
+                        MagReload::g_BoltSlap.store(true);
+                        Game::logMsg("Mag reload: mp5 handle slapped (%.1f m/s, %.1f units away)", speed, boltDist);
+                    }
+                }
+            }
             MagReload::g_BoltPull.store(pull);
             // Held back: almost fully, and the hand pulls it the rest of the way.
             const float back = MagReload::g_SlideLocked.load()
@@ -6530,9 +6746,13 @@ namespace
             }
         }
         else
+        {
             MagReload::g_NearBolt.store(false);
+            MagReload::g_BoltScore.store(9.f);
+        }
 
         // ---- magazine ----
+        MagReload::g_MagScore.store(9.f);
         if (s_mag < 0 || s_mag >= nBones)
             return;
         float* m = bones + s_mag * 12;
@@ -6571,6 +6791,30 @@ namespace
         {
             std::memcpy(t_Ghost.magM, haveSeatFixed ? seatFixed : m, sizeof(t_Ghost.magM));
             t_Ghost.mag = true;
+            // A bolt that slides on along its own axis (Blue Shift's
+            // crossbow, WeaponDef::slideAxis): the guide sits where it goes
+            // onto the rail, not where it ends up (user 2026-12-01: the
+            // guide at the seat suggested putting it straight there).
+            if (def.slideDepth > 0.f && def.slideAxis == 3 && bmvr::g_MagSlideIn)
+            {
+                // Drawn back: the guide where the bolt nocks on the loose string.
+                const float fwd = def.slideDepth * vmScale;
+                t_Ghost.magM[3] += f.x * fwd;
+                t_Ghost.magM[7] += f.y * fwd;
+                t_Ghost.magM[11] += f.z * fwd;
+            }
+            else if (def.slideDepth > 0.f && def.slideAxis >= 0 && def.slideAxis < 3 && bmvr::g_MagSlideIn)
+            {
+                const int k = def.slideAxis;
+                Vector a(t_Ghost.magM[k], t_Ghost.magM[4 + k], t_Ghost.magM[8 + k]);
+                if (VectorNormalize(a) > 1e-5f)
+                {
+                    const float back = def.slideDepth * vmScale;
+                    t_Ghost.magM[3] -= a.x * back;
+                    t_Ghost.magM[7] -= a.y * back;
+                    t_Ghost.magM[11] -= a.z * back;
+                }
+            }
         }
         else if (weapon == MagReload::kWeapon357 && GhostMatrixUsable(bones + s_wellBone * 12))
         {
@@ -6671,6 +6915,31 @@ namespace
             // frame the unloaded idle is still shown after the seat.
             if (haveSeatFixed)
                 std::memcpy(m, seatFixed, sizeof(seatFixed));
+            // MP5 (WeaponDef::tipSnapCm): the seated magazine can be taken
+            // hold of (fist within 7 cm of its centre) and pulled out: held,
+            // the hand 8 cm further down the gun than where it took hold
+            // (user 2026-12-01: possible, but harder than putting it in).
+            if (def.tipSnapCm > 0.f && handOk && st == MagReload::kLoaded)
+            {
+                const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                const Vector c = local(m, def.magCenter);
+                MagReload::g_MagScore.store((fistCentre - c).Length() / (0.07f * upm));
+                static thread_local bool s_held = false;
+                static thread_local float s_startUp = 0.f;
+                const bool hold = MagReload::g_MagHold.load(std::memory_order_relaxed);
+                const float up = (fistCentre - c).Dot(u);
+                if (hold && !s_held)
+                    s_startUp = up;
+                // Pushed further up while held: counts from there.
+                if (hold && up > s_startUp)
+                    s_startUp = up;
+                if (hold && s_startUp - up > 0.08f * upm && !MagReload::g_MagPulled.load())
+                {
+                    MagReload::g_MagPulled.store(true);
+                    Game::logMsg("Mag reload: %s magazine pulled %.1f cm down out of the well", def.name, (s_startUp - up) / upm * 100.f);
+                }
+                s_held = hold;
+            }
             // Shotgun pump back stroke: the gun's own shell flies out of the
             // ejection port (ShellEject bone) up and to the right, tumbling,
             // and falls; gone after ~1 s. Stands in for the stock pump clip's
@@ -7169,6 +7438,188 @@ namespace
             return;
         }
         MagReload::g_RpgInsert.store(-1.f);
+        // ---- slide-in rail (WeaponDef::slideDepth, bmvr::g_MagSlideIn) ----
+        // User 2026-12-01: the magazine should not snap in near the well but
+        // be pushed in. One whose top reaches the well's mouth upright (in
+        // line with the well, a few cm across) locks onto the well's axis:
+        // from then on it only moves along that axis, as far as the hand has
+        // pushed it, and seats (the game thread's click) near the end of its
+        // travel. Pulled back out, sideways or turned away, it comes off the
+        // rail and is in the hand again. Off the rail there is no snap.
+        const bool rail = def.slideDepth > 0.f && bmvr::g_MagSlideIn;
+        {
+            static thread_local bool s_railOn = false;
+            static thread_local float s_railStart = 0.f; // how far in it was when it locked on
+            static thread_local DWORD s_railMs = 0;
+            static thread_local DWORD s_railLogMs = 0;
+            // A magazine newly in the hand starts off the rail.
+            if (now - s_railMs > 250)
+                s_railOn = false;
+            s_railMs = now;
+            // Insertion axis: the seated magazine's axis that points up the
+            // gun (towards its top); the same axis of the one in the hand.
+            int best = -1;
+            float bestDot = 0.f;
+            for (int j = 0; rail && j < 3; ++j)
+            {
+                const Vector c(seat[j], seat[4 + j], seat[8 + j]);
+                const float len = c.Length();
+                const float d = len > 1e-5f ? c.Dot(u) / len : 0.f;
+                if (std::fabs(d) > std::fabs(bestDot))
+                {
+                    bestDot = d;
+                    best = j;
+                }
+            }
+            // Or a fixed bone axis (WeaponDef::slideAxis: Blue Shift's bolt
+            // slides along its own length onto the rail).
+            if (rail && def.slideAxis >= 0 && def.slideAxis < 3)
+            {
+                best = def.slideAxis;
+                bestDot = 1.f;
+            }
+            const bool drawBack = rail && def.slideAxis == 3;
+            if (drawBack)
+            {
+                best = def.seatAxis >= 0 && def.seatAxis < 3 ? def.seatAxis : 1;
+                bestDot = 1.f;
+            }
+            Vector A, H, S;
+            if (best >= 0)
+            {
+                const float sg = bestDot < 0.f ? -1.f : 1.f;
+                A = Vector(seat[best], seat[4 + best], seat[8 + best]) * sg;
+                H = Vector(m[best], m[4 + best], m[8 + best]) * sg;
+                S = A;
+                VectorNormalize(S);
+            }
+            // Drawn back along the gun (the bolt's own long axis lines up
+            // with the seated one, either way round).
+            if (drawBack)
+                A = f * -1.f;
+            if (!rail || best < 0 || VectorNormalize(A) < 1e-5f || VectorNormalize(H) < 1e-5f)
+            {
+                s_railOn = false;
+                MagReload::g_MagSlide.store(-1.f);
+            }
+            else
+            {
+                const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                const float cm = upm * 0.01f;
+                const float depth = def.slideDepth * vmScale;
+                const Vector seatC = local(seat, def.magCenter);
+                const Vector d = magAnchor - seatC;
+                const float along = d.Dot(A);              // < 0: below the seat
+                const float radial = (d - A * along).Length();
+                const float cosA = drawBack ? std::fabs(H.Dot(S)) : H.Dot(A);
+                // Lock on: top at the mouth (centre 85..130 % of the travel
+                // below the seat: at most 15 % in), within 3 cm of the axis,
+                // within 25 deg. Was up to 45 % in, past the seat point, so
+                // smacking it onto the grip from the side seated it at once
+                // (user 2026-12-01).
+                // Tilt allowed per gun (WeaponDef::slideConeDeg; 25 deg).
+                const float cone = def.slideConeDeg * (3.14159265f / 180.f);
+                bool engage = false;
+                if (def.tipSnapCm > 0.f)
+                {
+                    // MP5 (WeaponDef::tipSnapCm): its top at the mouth, from any
+                    // approach, held about the way it goes in. Armed once the
+                    // top has been well clear of the mouth, so one just pulled
+                    // out does not go straight back on.
+                    static thread_local bool s_tipArmed = false;
+                    static thread_local DWORD s_tipSeenMs = 0;
+                    static thread_local DWORD s_tipLogMs = 0;
+                    if (now - s_tipSeenMs > 250)
+                        s_tipArmed = false;
+                    s_tipSeenMs = now;
+                    float tipLocal[3] = { def.magCenter[0], def.magCenter[1], def.magCenter[2] };
+                    tipLocal[best] += (bestDot < 0.f ? -1.f : 1.f) * def.magBelowCentre;
+                    const Vector mouth = local(seat, tipLocal) - A * depth;
+                    const float tipCm = (local(m, tipLocal) - mouth).Length() / cm;
+                    float tr = 0.f;
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        const Vector a(m[j], m[4 + j], m[8 + j]);
+                        const Vector b(seat[j], seat[4 + j], seat[8 + j]);
+                        const float la = a.Length(), lb = b.Length();
+                        if (la > 1e-5f && lb > 1e-5f)
+                            tr += a.Dot(b) / (la * lb);
+                    }
+                    const float rotDeg = std::acos(std::clamp((tr - 1.f) * 0.5f, -1.f, 1.f)) * 57.2958f;
+                    if (tipCm > 2.f * def.tipSnapCm + 2.f)
+                        s_tipArmed = true;
+                    engage = !s_railOn && s_tipArmed && tipCm <= def.tipSnapCm && rotDeg <= def.slideConeDeg;
+                    if (!s_railOn && tipCm < 15.f && now - s_tipLogMs > 1000)
+                    {
+                        s_tipLogMs = now;
+                        Game::logMsg("Mag reload: %s magazine top %.1f cm from the well's mouth (takes %.1f), %.0f deg off (takes %.0f), armed %d",
+                            def.name, tipCm, def.tipSnapCm, rotDeg, def.slideConeDeg, s_tipArmed ? 1 : 0);
+                    }
+                }
+                else
+                    engage = !s_railOn && along >= -1.3f * depth && along <= -0.85f * depth && radial < 3.f * cm
+                        && cosA > std::cos(cone);
+                if (engage)
+                {
+                    s_railOn = true;
+                    s_railStart = (std::max)(0.f, 1.f + along / (depth > 1e-4f ? depth : 1.f));
+                    Game::logMsg("Mag reload: %s magazine on the rail (%.1f cm below the seat, %.1f cm off the axis, %.0f deg)",
+                        def.name, -along / cm, radial / cm, std::acos(std::clamp(cosA, -1.f, 1.f)) * 57.2958f);
+                }
+                // Off again: hand 6 cm off the axis, pulled out past the mouth,
+                // or turned 20 deg past the lock-on tilt.
+                // MP5 (taken by its top, held up to 40 deg off): the hand's
+                // centre sits further off the axis, so 10 cm / 5 cm below.
+                else if (s_railOn && (def.tipSnapCm > 0.f
+                        ? (radial > 10.f * cm || along < -depth - 5.f * cm)
+                        : (radial > 6.f * cm || along < -1.45f * depth
+                            || cosA < std::cos((std::min)(cone + 0.349f, 1.4f)))))
+                {
+                    s_railOn = false;
+                    Game::logMsg("Mag reload: %s magazine off the rail (%.1f cm below the seat, %.1f cm off the axis)",
+                        def.name, -along / cm, radial / cm);
+                }
+                if (s_railOn)
+                {
+                    // The seated pose, as far down the axis as the hand has not
+                    // pushed it yet (never past the seat).
+                    const Vector handC = local(m, def.magCenter);
+                    const float p = std::clamp(along, -depth, 0.f);
+                    std::memcpy(m, seat, sizeof(seat));
+                    m[3] += A.x * p;
+                    m[7] += A.y * p;
+                    m[11] += A.z * p;
+                    // The glove goes with it: it holds the magazine / bolt on
+                    // the rail, not the controller.
+                    {
+                        const Vector sh = local(m, def.magCenter) - handC;
+                        MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
+                        MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
+                        MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
+                        MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
+                    }
+                    const float in = 1.f + p / (depth > 1e-4f ? depth : 1.f);
+                    MagReload::g_MagSlide.store(in, std::memory_order_relaxed);
+                    // Seated from a quarter in (user 2026-12-01: the controllers
+                    // collide long before the magazine is home; WeaponDef::
+                    // slideSeat, more for the MP5), and only once
+                    // pushed at least 15 % of the travel along the rail.
+                    MagReload::g_NearWell.store(in >= def.slideSeat && in >= s_railStart + 0.15f);
+                    MagReload::g_SeatDistCm.store(-p / cm, std::memory_order_relaxed);
+                    MagReload::g_SeatAngleDeg.store(0.f, std::memory_order_relaxed);
+                    if (now - s_railLogMs > 1000)
+                    {
+                        s_railLogMs = now;
+                        Game::logMsg("Mag reload: %s magazine %.0f%% in (%.1f cm to go, hand %.1f cm off the rail)",
+                            def.name, in * 100.f, -p / cm, radial / cm);
+                    }
+                    std::memcpy(s_handMag, m, sizeof(s_handMag));
+                    s_handMagValid = true;
+                    return;
+                }
+                MagReload::g_MagSlide.store(-1.f);
+            }
+        }
         std::memcpy(s_handMag, m, sizeof(s_handMag));
         s_handMagValid = true;
         // Seats when the magazine centre is within the held weapon's seat
@@ -7241,7 +7692,8 @@ namespace
         const float maxCm = bmvr::g_VmTuneSeatCm;
         const float maxDeg = bmvr::g_VmTuneSeatDeg;
         const bool angleOk = maxDeg >= 179.5f || angleDeg <= maxDeg;
-        const bool atWell = distCm <= maxCm && angleOk;
+        // Slide-in rail weapons only seat on the rail (above).
+        bool atWell = distCm <= maxCm && angleOk && !rail;
         MagReload::g_NearWell.store(atWell);
         MagReload::g_SeatDistCm.store(distCm, std::memory_order_relaxed);
         MagReload::g_SeatAngleDeg.store(angleDeg, std::memory_order_relaxed);
@@ -13284,6 +13736,9 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     {
                         const int want = MagReload::WantedClipHandPose();
                         if ((want == ClipHandPose::kMp5Bolt && std::strstr(modelName, "v_mp5"))
+                            || (want == ClipHandPose::kMp5Mag && std::strstr(modelName, "v_mp5")
+                                && MagReload::g_MagHold.load(std::memory_order_relaxed))
+
                             || (want == ClipHandPose::kGlockSlide && std::strstr(modelName, "v_glock")))
                             t_SnapClipPose = want;
                     }

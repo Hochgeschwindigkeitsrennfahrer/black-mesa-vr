@@ -274,6 +274,41 @@ void* Game::ServerEntityByIndex(int index)
     return edict ? *reinterpret_cast<void**>(static_cast<char*>(edict) + Offsets::kEdict_Unknown) : nullptr;
 }
 
+int Game::ReadServerActiveWeaponClip()
+{
+    void* player = GetLocalPlayerEntity();
+    if (!player)
+        return -1;
+    static void* s_engineServer = nullptr;
+    if (!s_engineServer)
+        s_engineServer = GetInterfaceAny("engine.dll", { "VEngineServer021" });
+    if (!s_engineServer)
+        return -1;
+    using tPEntityOfEntIndex = void*(__thiscall*)(void*, int);
+    int serverClip = -1;
+    BMVR_TRY
+    {
+        // Same lookup as SetServerActiveWeaponClip below.
+        constexpr int kActiveWeapon = 0xFA4;
+        const uint32_t h = *reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(player) + kActiveWeapon);
+        const int index = static_cast<int>(h & 0xFFF);
+        if (index > 0 && index < 0xFFF)
+        {
+            void** vt = *reinterpret_cast<void***>(s_engineServer);
+            auto pEnt = reinterpret_cast<tPEntityOfEntIndex>(vt[Offsets::kEngineServer_PEntityOfEntIndexVt]);
+            void* edict = pEnt(s_engineServer, index);
+            void* entity = edict ? *reinterpret_cast<void**>(static_cast<char*>(edict) + Offsets::kEdict_Unknown) : nullptr;
+            if (entity)
+                serverClip = *reinterpret_cast<int*>(static_cast<char*>(entity) + Offsets::kServerWeapon_Clip1);
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        serverClip = -1;
+    }
+    return serverClip;
+}
+
 bool Game::SetServerActiveWeaponClip(int expectClip, int newClip)
 {
     void* player = GetLocalPlayerEntity();

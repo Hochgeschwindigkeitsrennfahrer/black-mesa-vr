@@ -15646,18 +15646,24 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             device->SetRenderState(D3DRS_ALPHABLENDENABLE, blendOld);
         }
 
+        // GpuPassDetail labels of their own (user 2026-12-01: frame drops in
+        // Blue Shift with the panel or the wheel open).
         // Panel / weapon menu at full shading rate (no foveation rings on their text and
         // icons); the next render-target bind picks the rings again (FoveationOnRt0).
         if ((SettingsPanelOpen() || WeaponMenuOpen()) && bmvr::g_FoveatedAtStart)
             bmvr::FoveationSelect(device, 0, m_RenderWidth, m_RenderHeight, 0.5f, 0.5f);
         if (SettingsPanelOpen())
         {
+            GpuTimerScope panelScope(g_GpuTimer.device, "mod VR settings panel");
             // Under the panel: the grab zones (GESTURES tab only).
             DrawGestureZoneHolograms(device, stereoEye, w, h, eyeOrig, fwd, right, up);
             DrawSettingsPanel(device, stereoEye, w, h, eyeOrig, fwd, right, up);
         }
         else if (WeaponMenuOpen())
+        {
+            GpuTimerScope wheelScope(g_GpuTimer.device, "mod weapon wheel");
             DrawWeaponMenu(device, stereoEye, w, h, eyeOrig, fwd, right, up);
+        }
         // Laser dropout log (below): keep entering for 300 ms after a beam.
         static DWORD s_lastDrawn[3];
         static int s_lines;
@@ -16000,6 +16006,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     snap ? snap->viewAngles.y : GetViewAngle().y, capYaw, rightAng.y, GetCurrentThreadId());
             }
         }
+        GpuTimerScope handHudScope(g_GpuTimer.device, "mod hand/gun HUD");
         DrawHandHud(device, stereoEye, w, h,
             leftOk, toWorld(leftPos), leftAng,
             rightOk, toWorld(rightPos), rightAng,
@@ -16759,8 +16766,9 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             for (char& ch : lowerModel)
                 ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
             auto modelHas = [&](const char* s) { return lowerModel.find(s) != std::string::npos; };
+            // The .357 too (6 + 12 at most; user 2026-12-01).
             const bool twoDigits = modelHas("crossbow") || modelHas("rpg") || modelHas("grenade")
-                || modelHas("satchel") || modelHas("tripmine") || modelHas("squeak");
+                || modelHas("satchel") || modelHas("tripmine") || modelHas("squeak") || modelHas("357");
             const int ammoDigits = twoDigits ? 2 : 3;
 
             const float pad = weaponPanel.width * 0.08f;
@@ -17541,6 +17549,11 @@ void VR::ApplyTwoHandWeaponAim()
     const float distUnder = pistol
         ? (d - (F0 * underX + R0 * underY + U0 * underZ)).Length() : 1e9f;
     const float underR = 0.08f * gripScale * scale;
+    // For a squeeze that reaches both the grip spot and a bolt/slide
+    // (MagReload::BoltWins): how deep the hand is in the grip zone.
+    MagReload::g_SupportScore.store(pistol
+        ? (std::min)(distToGrip / enterR, distUnder / underR)
+        : ((along >= alongMin && along <= alongMax) ? lat / enterR : 9.f), std::memory_order_relaxed);
 
     // One light buzz in the support hand when it reaches the spot where a
     // squeeze takes the gun (user 2026-11-22; like the MP5 bolt buzz).
@@ -17587,6 +17600,8 @@ void VR::ApplyTwoHandWeaponAim()
     }
 
     const bool was = m_TwoHandActive;
+    if (was)
+        MagReload::g_TwoHandOnMs.store(GetTickCount(), std::memory_order_relaxed);
     if (m_TwoHandActive && bmvr::g_TwoHandGripToggle)
     {
         // Latched: a new squeeze lets go, and so does a support hand taken
@@ -17637,7 +17652,11 @@ void VR::ApplyTwoHandWeaponAim()
         // attaches as usual instead of being a separate pump grab.
         && (MagReload::PumpFollowsSupportHand()
             || (!MagReload::g_BoltGrab.load(std::memory_order_relaxed)
-                && !(MagReload::g_NeedRack.load(std::memory_order_relaxed) && MagReload::g_NearBolt.load(std::memory_order_relaxed)))))
+                && !(MagReload::g_NeedRack.load(std::memory_order_relaxed) && MagReload::g_NearBolt.load(std::memory_order_relaxed))
+                // A slide/handle that can be racked any time (user
+                // 2026-12-01): the nearer of it and the grip spot.
+                && !MagReload::BoltWins()
+                && !MagReload::MagWins())))
     {
         bool onPoint = pistol
             ? (distToGrip < enterR)
@@ -19203,7 +19222,8 @@ namespace vm_numpad
         }
         else if (key == "357")
         {
-            cm = 18.f;
+            // Was 18 cm: the loader went in far too early (user 2026-12-01).
+            cm = 8.f;
             deg = 180.f;
         }
     }
@@ -24821,6 +24841,14 @@ std::atomic<int> MagReload::g_HolsteredWeapon{ MagReload::kWeaponNone };
 std::atomic<int> MagReload::g_State{ MagReload::kLoaded };
 std::atomic<bool> MagReload::g_SlideLocked{ false };
 std::atomic<bool> MagReload::g_BoltGrab{ false };
+std::atomic<bool> MagReload::g_MagHold{ false };
+std::atomic<bool> MagReload::g_BoltRearm{ false };
+std::atomic<float> MagReload::g_GloveShift[3]{};
+std::atomic<unsigned> MagReload::g_GloveShiftMs{ 0 };
+std::atomic<float> MagReload::g_BoltLiftCm{ 0.f };
+std::atomic<bool> MagReload::g_BoltSlap{ false };
+std::atomic<float> MagReload::g_MagScore{ 9.f };
+std::atomic<bool> MagReload::g_MagPulled{ false };
 std::atomic<bool> MagReload::g_NeedRack{ false };
 std::atomic<unsigned> MagReload::g_DropTick{ 0 };
 std::atomic<int> MagReload::g_DropFrom{ 0 };
@@ -24833,8 +24861,12 @@ std::atomic<bool> MagReload::g_NearWell{ false };
 std::atomic<float> MagReload::g_SeatDistCm{ 0.f };
 std::atomic<float> MagReload::g_SeatAngleDeg{ 0.f };
 std::atomic<bool> MagReload::g_NearBolt{ false };
+std::atomic<float> MagReload::g_BoltScore{ 9.f };
+std::atomic<float> MagReload::g_SupportScore{ 9.f };
+std::atomic<unsigned long> MagReload::g_TwoHandOnMs{ 0 };
 std::atomic<float> MagReload::g_BoltPull{ 0.f };
 std::atomic<float> MagReload::g_RpgInsert{ -1.f };
+std::atomic<float> MagReload::g_MagSlide{ -1.f };
 std::atomic<float> MagReload::g_LeftPalmLocal[3]{};
 std::atomic<unsigned> MagReload::g_LeftPalmMs{ 0 };
 std::atomic<float> MagReload::g_LeftPinchLocal[3]{};
@@ -25138,21 +25170,27 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
     // Sounds: Black Mesa has one wav per whole reload, so the handling sounds
     // come from the Half-Life 2 sounds the game mounts itself (hl2/).
     // Trailing fields: objLength, magBelowCentre, entryCm, scrubSeq,
-    // roundBone, roundTip, boltRider, seatAxis, singleShot, seatBody, seatRel.
+    // roundBone, roundTip, boltRider, seatAxis, singleShot, seatBody, seatRel,
+    // handRaiseCm, slideDepth, slideAxis. slideDepth: glock 6.5 (magazine
+    // 7.0 long along the gun's up, its base under the grip; Black Mesa's own
+    // clip slides it in straight ~6 units), MP5 3 (its clips rock the
+    // magazine in: a short straight push), crossbow magazine 2 (its clip:
+    // ~1.8 straight), Blue Shift's bolt 3 along its own length (its clip:
+    // 3.0 straight along bone y).
     static const WeaponDef kDefs[kWeaponCount] = {
         { "none", nullptr, nullptr, 0, 0.f, false, nullptr, nullptr, { 0, 0, 0 }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, nullptr },
         // Centres measured from v_mp5 / v_glock / v_shotgun (bind pose, 2026-11-17).
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -8.93f, -8.32f }, { 1.04f, -14.23f, 1.49f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.26f },
+          0.f, 5.26f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 0.8f, -1, 0.85f, 40.f, 3.f },
         // Slide locks back when fired dry (user 2026-11-24: realistic, and
         // shows the gun is empty); a short rack with the new magazine seated
         // lets it forward.
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 3.90f, -0.12f, 0.04f }, { 2.56f, -0.09f, 0.04f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 3.93f, 6.f },
+          0.f, 3.93f, 6.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 6.5f },
         { "shotgun", "bone_shell", "bone_pump", 8, 4.5f, false,
           "weapons/shotgun/empty.wav", "weapons/shotgun/pump.wav",
           { 2.53f, -0.02f, 0.06f }, { 8.60f, 0.30f, -0.21f }, true, "bone_gun", { 7.20f, -1.22f, 0.68f }, nullptr,
@@ -25163,7 +25201,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "crossbow", "clip_export_bone", nullptr, 5, 0.f, false,
           "weapons/crossbow/empty.wav", nullptr,
           { 0.01f, -0.33f, 0.20f }, { 1.88f, -0.77f, 0.06f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
-          0.f, 6.21f },
+          0.f, 6.21f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f },
         // .357: speed loader into the swung-out cylinder (Chamber); the
         // cylinder scrubs the stock gun_reload1 clip.
         { "357", "speed_loader", nullptr, 6, 0.f, false,
@@ -25191,7 +25229,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -0.39f, 0.94f }, { 0.67f, -0.07f, -0.02f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.31f },
+          0.f, 5.31f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 0.8f, -1, 0.85f, 40.f, 3.f },
         // Magazine (bodygroup mag, carries its top round) only drawn while
         // the hands need it (BlueShiftMagBody in hooks.cpp). Its reload pose
         // holds it deep in the palm (user 2026-12-01: hard to bring up to the
@@ -25199,7 +25237,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 2.79f, -0.08f, 0.04f }, { 2.31f, -0.05f, 0.05f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 3.f },
+          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 3.f, 6.4f },
         // Port: Black Mesa's tuned point moved with the receiver, which sits
         // ~0.35 lower and ~0.5 further right on bone_gun (tube axis and
         // ejection port in both models); shell 3.96 long; the action bar
@@ -25218,7 +25256,8 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
           "weapons/crossbow/empty.wav", nullptr,
           { 0.01f, -1.52f, 0.01f }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
           0.f, 0.f, 0.f, nullptr, nullptr, nullptr, nullptr, 1, true,
-          "body_export_bone", { 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 1.073f, 0.f, 1.f, 0.f, -12.679f } },
+          "body_export_bone", { 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 1.073f, 0.f, 1.f, 0.f, -12.679f },
+          0.f, 11.44f, 3, 0.9f, 30.f },
         // gun_reload_empty1 is Black Mesa's gun_reload1 with Blue Shift's arms:
         // cylinder out, empties out, loader in, cylinder shut at the same
         // cycles, so the timed scrub carries over. A round is a casing
@@ -25280,6 +25319,9 @@ int MagReload::WantedClipHandPose()
             return ClipHandPose::kPinPulled;
     }
     const int w = g_Weapon.load(std::memory_order_relaxed);
+    if (w == kWeaponMp5 && g_MagHold.load(std::memory_order_relaxed)
+        && g_State.load(std::memory_order_relaxed) == kLoaded && !g_BoltGrab.load(std::memory_order_relaxed))
+        return ClipHandPose::kMp5Mag;
     if (g_BoltGrab.load(std::memory_order_relaxed))
     {
         // Shotgun pump: the gun's own left hand rides it already.
@@ -25362,7 +25404,24 @@ void VR::UpdateMagReload(uint32_t& buttons)
         bool needPump = false;
         bool spentHull = false; // shotgun: a fired hull waits for the back stroke
         bool dryRefill = false; // fired dry: the game's own reload filled its count from the reserve
+        // Shotgun: live shells pumped out. They stay in the game's count
+        // (its own reload put a removed one straight back from the reserve,
+        // user 2026-12-01: shells came back, the counts drifted and one shot
+        // took several), so the mod keeps them out of what can be loaded.
+        int discarded = 0;
         int lastReserve = -1;
+        // Magazine guns: game clip right after the magazine came out; the
+        // game's own reload then moves rounds from the reserve into its
+        // count, shown in the reserve until the next magazine is seated
+        // (user 2026-12-01: ammo should change on insertion). -1 = none.
+        int outBase = -1;
+        // MP5: the magazine in the hand was pulled out of the gun by hand
+        // (rounds still in the game's count; seated again, nothing reloads).
+        bool magPulled = false;
+        // MP5: charging handle locked back in its notch (bolt open, nothing
+        // chambered) until it is slapped or pulled out of the notch. Kept per
+        // gun over weapon switches and map changes, like the rest.
+        bool handleLocked = false;
     };
     static WeaponState s_w[kWeaponCount];
     // Map change: the hands' state from the previous map, taken over per gun
@@ -25374,6 +25433,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
     static bool s_carryPending[kWeaponCount] = {};
     static bool s_reloadWas = false, s_gripWas = false, s_attackWas = false;
     static bool s_boltFull = false;
+    // Clip the mod itself just wrote (a round racked out, a live shell
+    // pumped out): the client's copy lags a frame or two and must not read
+    // as a shot.
+    static int s_ownClip = -1;
+    static DWORD s_ownClipMs = 0;
     static DWORD s_pulseUntil = 0;
     static bool s_pulseReload = false;
     static int s_lastWeapon = kWeaponNone;
@@ -25481,6 +25545,18 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
     }
     int clip = m_Game ? m_Game->ReadWeaponClip(m_Game->GetActiveWeaponEntity()) : -1;
+    // A clip the mod wrote (a round racked out) only reaches the client's
+    // copy once the game changes the clip itself (a shot); until then the
+    // server's is the real one (user 2026-12-01: the second rack brought the
+    // first round back, and nothing ejected after that).
+    if (s_ownClip >= 0)
+    {
+        const int sv = m_Game ? m_Game->ReadServerActiveWeaponClip() : -1;
+        if (sv < 0 || clip == sv || now - s_ownClipMs > 60000)
+            s_ownClip = -1;
+        else
+            clip = sv;
+    }
     const int reserve = m_Game ? m_Game->ReadWeaponReserve(m_Game->GetActiveWeaponEntity()) : -1;
     if (s_carryPending[weapon] && reserve >= 0)
     {
@@ -25718,28 +25794,33 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // one shell without firing), so its count is only an upper bound.
         if (w.shells < 0)
             w.shells = (std::max)(0, clip);
+        // Rounds the hands can still load: the game's, less the shells
+        // pumped out (WeaponState::discarded).
+        if (gameRounds >= 0)
+            w.discarded = std::clamp(w.discarded, 0, (std::max)(0, gameRounds - w.shells));
+        const int tubeRounds = gameRounds >= 0 ? gameRounds - w.discarded : -1;
         if (clip >= 0 && w.lastClip >= 0 && clip < w.lastClip)
         {
             w.shells = (std::max)(0, w.shells - (w.lastClip - clip));
             w.needPump = true;
             w.spentHull = true;
         }
-        // The pump only moves when it needs working (after a shot); else it
-        // stays locked forward, so a hand resting on it never pulls it back,
-        // plays the pump sound or blocks the trigger (user, 2026-11-17).
-        // The attached support hand works it by moving: toggle hold without
-        // a held squeeze, hold mode while the grip (and so the attach) is held.
+        // The attached support hand works the pump by moving it, any time
+        // (user 2026-12-01; it was locked forward unless a shot needed it):
+        // toggle hold without a held squeeze, hold mode while the grip (and
+        // so the attach) is held. A hand resting on it reads as forward (the
+        // stroke re-anchors forward), so it does not block the trigger.
         const bool handOnPump = PumpFollowsSupportHand() && TwoHandGripActive();
         m_AmmoGrabReady = !boltGrab && w.mag != kInHand && w.shells < def.maxClip
-            && !(gameRounds >= 0 && w.shells >= gameRounds);
-        if (!boltGrab && w.needPump && handOnPump && w.mag != kInHand)
+            && !(tubeRounds >= 0 && w.shells >= tubeRounds);
+        if (!boltGrab && handOnPump && w.mag != kInHand)
         {
             boltGrab = true;
             s_boltFull = false;
             Game::logMsg("Mag reload: shotgun pump grabbed (support hand, %s)", bmvr::g_TwoHandGripToggle ? "toggle" : "hold");
         }
         else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < def.maxClip && atLeftHip()
-            && gameRounds >= 0 && w.shells >= gameRounds)
+            && tubeRounds >= 0 && w.shells >= tubeRounds)
             outOfAmmo("shell");
         else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < def.maxClip && atLeftHip())
         {
@@ -25758,8 +25839,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 if (bmvr::g_ShotgunTwoShells)
                 {
                     add = (std::min)(2, def.maxClip - w.shells);
-                    if (gameRounds >= 0)
-                        add = (std::min)(add, gameRounds - w.shells);
+                    if (tubeRounds >= 0)
+                        add = (std::min)(add, tubeRounds - w.shells);
                     add = (std::max)(add, 1);
                 }
                 w.shells += add;
@@ -25790,9 +25871,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
         if (boltGrab)
         {
             pull = g_BoltPull.load();
+            // Only a hand that still squeezes the pump works it: opening the
+            // hand let the gun swing back to one-handed aim, which read as a
+            // full back stroke (user 2026-12-01: letting go pumped a shell out).
+            const bool pumpHeld = handOnPump && grip >= 0.5f;
             // Back stroke at 3/4 of the hand stroke (was 0.85, user
             // 2026-11-21: more lenient).
-            if (pull >= (bmvr::g_PumpStrokeAtController ? 0.75f : 0.85f) && !s_boltFull)
+            if (pumpHeld && pull >= (bmvr::g_PumpStrokeAtController ? 0.75f : 0.85f) && !s_boltFull)
             {
                 s_boltFull = true;
                 // Back stroke: first half of pump.wav (whole wav if the split
@@ -25806,6 +25891,18 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 if (w.spentHull)
                 {
                     w.spentHull = false;
+                    g_EjectTick.store(now ? now : 1);
+                }
+                // A live shell in the chamber comes out whole (user
+                // 2026-12-01): one round less, the next one is fed on the
+                // forward stroke.
+                else if (!w.needPump && w.shells > 0)
+                {
+                    w.shells -= 1;
+                    w.discarded += 1;
+                    Game::logMsg("Mag reload: shotgun pumped with a live shell, ejected (%d left in the tube, %d pumped out, game clip %d)",
+                        w.shells, w.discarded, clip);
+                    w.needPump = true;
                     g_EjectTick.store(now ? now : 1);
                 }
             }
@@ -25824,18 +25921,25 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 // shells are in (user).
                 w.needPump = w.shells <= 0;
                 Game::logMsg("Mag reload: shotgun pumped (%d in the tube, chambered %d)", w.shells, w.needPump ? 0 : 1);
-                // Pumped: the pump locks forward again.
-                if (!w.needPump)
-                    boltGrab = false;
             }
-            if (!handOnPump)
+            // Let go with the pump back (HL2VR's PumpRelease): it goes home
+            // and feeds; let go anywhere else: nothing happens.
+            if (!pumpHeld)
             {
+                if (s_boltFull)
+                {
+                    if (const char* fwd = m_Game ? m_Game->PumpHalfSound(true) : nullptr)
+                        sound(fwd);
+                    w.needPump = w.shells <= 0;
+                    Game::logMsg("Mag reload: shotgun pump let go at the back, went home (%d in the tube, chambered %d)",
+                        w.shells, w.needPump ? 0 : 1);
+                }
                 boltGrab = false;
                 s_boltFull = false;
             }
         }
         g_BoltGrab.store(boltGrab);
-        const bool canFire = w.shells > 0 && !w.needPump && pull < 0.1f;
+        const bool canFire = w.shells > 0 && !w.needPump && pull < 0.15f;
         const bool attack2 = (buttons & IN_ATTACK2) != 0;
         if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
             ReloadGhost::g_ArmedWeapon.store(-1);
@@ -25847,7 +25951,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 ReloadGhost::g_ArmedReload.store(w.shells <= 0);
                 ReloadGhost::g_PumpQuiet.store(false);
                 sound(def.emptyClick);
-                if (w.shells <= 0 && gameRounds != 0)
+                if (w.shells <= 0 && tubeRounds != 0)
                     ShowAmmoZoneHint(UsageHint::GrabShell, "SHELLS");
                 if (w.shells > 0 && w.needPump)
                     ShowUsageHint(UsageHint::Pump, "PUMP IT");
@@ -25873,7 +25977,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // (two at a time outruns it) are still in its reserve; shown there,
         // the hip "had" rounds it refused (user 2026-12-01: tube 7, reserve
         // 2 shown, all 7 rounds already in the tube).
-        g_DisplayReserveExtra.store(clip >= 0 ? clip - w.shells : 0);
+        g_DisplayReserveExtra.store(clip >= 0 ? clip - w.shells - w.discarded : 0);
         g_State.store(w.mag);
         if (clip != w.lastClip && w.lastClip >= 0)
             Game::logMsg("Mag reload: shotgun game clip %d -> %d (tube %d, pump %d)", w.lastClip, clip, w.shells, w.needPump ? 1 : 0);
@@ -26155,6 +26259,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
             }
         }
         w.mag = kEmpty;
+        w.outBase = clip;
+        w.magPulled = false;
         g_DropFrom.store(0);
         g_DropTick.store(now ? now : 1);
         if (reserve != 0)
@@ -26182,22 +26288,39 @@ void VR::UpdateMagReload(uint32_t& buttons)
         PulseHandHaptic(GunHandRole(), 1500, 0.5f);
         Game::logMsg("Mag reload: %s ejected (clip %d, chambered %d)", def.name, clip, w.chambered ? 1 : 0);
     }
+    // MP5: a squeeze on the seated magazine holds it (pulled down, it comes
+    // out: g_MagPulled from the draw code).
+    else if (weapon == kWeaponMp5 && !boltGrab && gripEdge && w.mag == kLoaded && !g_MagHold.load() && MagWins())
+    {
+        g_MagHold.store(true);
+        g_MagPulled.store(false);
+        PulseHandHaptic(OffHandRole(), 1200, 0.4f);
+        Game::logMsg("Mag reload: %s seated magazine grabbed (reach %.2f)", def.name, g_MagScore.load());
+    }
     // Bolt / slide: left grip held at it, pull back; letting go of the grip
     // lets go of the handle (also with the two-hand grip toggle: user
     // 2026-11-19, the toggle kept the MP5 handle held after the grip was
     // released and the hand moving back still finished the pull).
-    else if (!boltGrab && gripEdge && w.mag != kInHand && !w.chambered && slideReadyNow() && g_NearBolt.load())
+    // Also on a chambered gun (user 2026-12-01: rack it any time; a full
+    // stroke throws out the chambered round), then only right at the
+    // slide/handle and not out of a two-hand grip.
+    else if (!boltGrab && gripEdge && w.mag != kInHand && slideReadyNow()
+        && (w.chambered ? (BoltWins()
+                // Toggle grip: the squeeze that let go of the gun is not a grab.
+                && !(bmvr::g_TwoHandGripToggle && now - g_TwoHandOnMs.load() < 250))
+            : g_NearBolt.load()))
     {
         boltGrab = true;
         s_boltFull = false;
         PulseHandHaptic(OffHandRole(), 1500, 0.5f);
-        Game::logMsg("Mag reload: %s bolt grabbed", def.name);
+        Game::logMsg("Mag reload: %s bolt grabbed (chambered %d)", def.name, w.chambered ? 1 : 0);
     }
     else if (w.mag == kEmpty && gripEdge && atLeftHip() && gameRounds == 0)
         outOfAmmo("magazine");
     else if (w.mag == kEmpty && gripEdge && atLeftHip())
     {
         w.mag = kInHand;
+        g_MagSlide.store(-1.f);
         PulseHandHaptic(OffHandRole(), 2500, 0.7f);
         Game::logMsg("Mag reload: %s magazine taken from the hip", def.name);
         ShowUsageHint(UsageHint::InsertMag, weapon == kWeaponGlock ? "PUSH IT UP INTO THE GRIP"
@@ -26205,11 +26328,37 @@ void VR::UpdateMagReload(uint32_t& buttons)
     }
     else if (w.mag == kInHand)
     {
-        if (g_NearWell.load())
+        // Slide-in rail (WeaponDef::slideDepth): a buzz when the magazine
+        // locks onto the well, light ticks while it slides (stronger the
+        // further in), the click when it seats (a quarter in, the draw code).
+        // Let go once it is a quarter into the well, it goes home (user
+        // 2026-12-01); a magazine only touched onto the mouth falls.
+        const float slide = g_MagSlide.load();
+        const bool onRail = slide >= 0.f;
         {
+            static bool s_railWas = false;
+            static DWORD s_tickMs = 0;
+            if (onRail && !s_railWas)
+                PulseHandHaptic(OffHandRole(), 1200, 0.4f);
+            else if (onRail && now - s_tickMs > 120)
+            {
+                s_tickMs = now;
+                PulseHandHaptic(OffHandRole(), 250 + static_cast<int>(slide * 700.f), 0.15f);
+            }
+            s_railWas = onRail;
+        }
+        if (g_NearWell.load() || (released && onRail && slide >= def.slideSeat))
+        {
+            if (!g_NearWell.load())
+                Game::logMsg("Mag reload: %s magazine let go %.0f%% in, pushed home", def.name, slide * 100.f);
+            g_MagSlide.store(-1.f);
             w.mag = kLoaded;
             w.dryRefill = false;
-            s_pulseReload = clip >= 0 && clip < def.maxClip;
+            w.outBase = -1;
+            // The same magazine back in (pulled out by hand): its rounds are
+            // still the game's, nothing to reload.
+            s_pulseReload = clip >= 0 && clip < def.maxClip && !w.magPulled;
+            w.magPulled = false;
             s_pulseUntil = now + 200;
             {
                 // The gun's own magazine-in (was HL2's AR2 push, user
@@ -26219,6 +26368,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 sound(Sample(c, "weapons/ar2/ar2_reload_push.wav"));
             }
             ReloadHaptic(ReloadFeel::Seat);
+            // MP5: seated with the grip still held, the hand stays on the
+            // magazine until the grip opens.
+            if (weapon == kWeaponMp5 && gripDown)
+                g_MagHold.store(true);
             Game::logMsg("Mag reload: %s seated (%.1f cm, %.0f deg; clip %d, game reload %d, chambered %d)",
                 def.name, g_SeatDistCm.load(), g_SeatAngleDeg.load(), clip, s_pulseReload ? 1 : 0, w.chambered ? 1 : 0);
             // Next step right away (the pistol is the first gun: user
@@ -26230,6 +26383,28 @@ void VR::UpdateMagReload(uint32_t& buttons)
         else if (released)
         {
             w.mag = kEmpty;
+            g_MagSlide.store(-1.f);
+            // A magazine pulled out by hand and let go away from the well:
+            // its rounds go with it (as an eject), the game reloads.
+            if (w.magPulled)
+            {
+                w.magPulled = false;
+                const int keep = w.chambered ? 1 : 0;
+                if (bmvr::g_VrMagDiscard && m_Game && clip > keep && reserve > 0
+                    && m_Game->SetServerActiveWeaponClip(clip, keep))
+                {
+                    Game::logMsg("Mag reload: %s pulled magazine dropped with %d rounds, lost", def.name, clip - keep);
+                    clip = keep;
+                }
+                w.outBase = clip;
+                if (clip >= 0 && clip < def.maxClip && reserve != 0)
+                {
+                    s_pulseReload = true;
+                    s_pulseUntil = now + 200;
+                }
+                if (reserve != 0)
+                    ShowAmmoZoneHint(UsageHint::GrabMag, "MAGAZINES");
+            }
             g_DropFrom.store(1);
             g_DropTick.store(now ? now : 1);
             Game::logMsg("Mag reload: %s magazine dropped", def.name);
@@ -26245,62 +26420,209 @@ void VR::UpdateMagReload(uint32_t& buttons)
             PulseHandHaptic(OffHandRole(), 600, 0.3f);
         s_wasNear = atBolt;
     }
-    if (boltGrab && def.slideLocksBack)
+    // Why a squeeze on a chambered gun did (not) take the slide / handle.
+    if (gripEdge && w.chambered && def.boltBone && w.mag != kInHand)
+        Game::logMsg("Mag reload: %s squeeze on a chambered gun: bolt %.2f grip spot %.2f (reach < 1, nearer wins), two-hand %u ms ago, grabbed %d",
+            def.name, g_BoltScore.load(), g_SupportScore.load(), static_cast<unsigned>(now - g_TwoHandOnMs.load()), boltGrab ? 1 : 0);
+    if (g_MagPulled.exchange(false) && g_MagHold.load() && w.mag == kLoaded && weapon == kWeaponMp5)
     {
-        // Slide held back (fired dry): pulled a little further
-        // (~1 cm of hand travel) and let go, or pulled fully back, it snaps
-        // forward with the second half of the slide sound.
-        static bool s_slideArmed = false;
-        const float pull = g_BoltPull.load();
-        if (pull >= 0.2f)
-            s_slideArmed = true;
-        if (pull >= 0.85f || (released && s_slideArmed))
+        g_MagHold.store(false);
+        w.mag = kInHand;
+        w.magPulled = true;
+        g_MagSlide.store(-1.f);
         {
-            boltGrab = false;
-            s_boltFull = false;
-            s_slideArmed = false;
-            w.chambered = (w.mag == kLoaded) && clip > 0;
-            sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideForward, def.boltSound));
-            ReloadHaptic(ReloadFeel::Chamber);
-            Game::logMsg("Mag reload: %s slide released (pull %.2f), chambered %d", def.name, pull, w.chambered ? 1 : 0);
+            using namespace bmvr::soundcuts;
+            sound(Sample(kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
         }
-        else if (released)
+        PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+        Game::logMsg("Mag reload: %s magazine pulled out by hand (clip %d, chambered %d)", def.name, clip, w.chambered ? 1 : 0);
+    }
+    if (g_MagHold.load() && (released || w.mag != kLoaded || weapon != kWeaponMp5 || boltGrab))
+    {
+        g_MagHold.store(false);
+        Game::logMsg("Mag reload: %s magazine let go", def.name);
+    }
+    // MP5 charging handle, the HK way (user 2026-12-01: "HK slap"):
+    // - pulled fully back, a chambered round is thrown out;
+    // - flicked up there (3 cm) it locks in the notch: bolt open, the hand
+    //   can let go; the state is kept with the gun;
+    // - else it goes home and chambers when the hand brings it forward or
+    //   lets go;
+    // - locked: a slap of the free hand on it, or a squeeze and a tug, sends
+    //   it home and chambers from a seated magazine.
+    auto mp5Home = [&](const char* how) {
+        const bool fromNotch = w.handleLocked;
+        w.handleLocked = false;
+        w.chambered = (w.mag == kLoaded) && clip > 0;
+        // Out of the notch: the gun's own handle slap; else the handle sound.
+        sound(fromNotch ? bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Slap, def.boltSound)
+                        : bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
+        ReloadHaptic(ReloadFeel::Chamber);
+        Game::logMsg("Mag reload: mp5 handle home (%s), chambered %d", how, w.chambered ? 1 : 0);
+    };
+    if (weapon == kWeaponMp5 && w.handleLocked && !boltGrab && g_BoltSlap.exchange(false))
+    {
+        mp5Home("slapped");
+        PulseHandHaptic(OffHandRole(), 3000, 0.9f);
+    }
+    if (weapon != kWeaponMp5)
+        g_BoltSlap.store(false);
+    if (boltGrab && weapon == kWeaponMp5)
+    {
+        static bool s_back = false, s_tug = false;
+        static float s_liftAtBack = 0.f;
+        const float pull = g_BoltPull.load();
+        const float lift = g_BoltLiftCm.load();
+        if (w.handleLocked)
         {
+            // Out of the notch: a tug back, or a flick down off the notch.
+            if (pull >= 0.2f || lift <= -2.5f)
+                s_tug = true;
+            if (s_tug)
+            {
+                s_tug = false;
+                s_back = false;
+                mp5Home("pulled out of the notch");
+                g_BoltRearm.store(true);
+            }
+        }
+        else
+        {
+            if (!s_back && pull >= 0.85f)
+            {
+                s_back = true;
+                s_liftAtBack = lift;
+                if (w.chambered && clip > 0 && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+                {
+                    Game::logMsg("Mag reload: mp5 handle back, chambered round ejected (clip %d -> %d)", clip, clip - 1);
+                    clip -= 1;
+                    s_ownClip = clip;
+                    s_ownClipMs = now;
+                }
+                w.chambered = false;
+                PulseHandHaptic(OffHandRole(), 1500, 0.5f);
+            }
+            if (s_back && lift - s_liftAtBack >= 2.5f)
+            {
+                s_back = false;
+                w.handleLocked = true;
+                w.chambered = false;
+                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
+                PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+                Game::logMsg("Mag reload: mp5 handle locked back in the notch");
+            }
+            // Let go fully back: it stays there, bolt open (user 2026-12-01:
+            // it always sprang home, so the slap could not be used).
+            else if (s_back && released)
+            {
+                s_back = false;
+                w.handleLocked = true;
+                w.chambered = false;
+                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
+                PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+                Game::logMsg("Mag reload: mp5 handle let go at the back, stays locked back");
+            }
+            else if (s_back && pull <= 0.3f)
+            {
+                s_back = false;
+                mp5Home("brought forward");
+            }
+        }
+        if (released)
+        {
+            Game::logMsg("Mag reload: mp5 handle let go (pull %.2f, locked %d, chambered %d)", pull, w.handleLocked ? 1 : 0, w.chambered ? 1 : 0);
             boltGrab = false;
-            s_slideArmed = false;
-            Game::logMsg("Mag reload: %s slide let go without a rack (pull %.2f), stays back", def.name, pull);
+            s_back = false;
+            s_tug = false;
         }
     }
     else if (boltGrab)
     {
+        // Slide / charging handle (user 2026-12-01, after HL:A and HL2VR's
+        // CBaseVRWeaponSlide): it follows the hand back; the hand stays on
+        // it for as long as the grip is held.
+        // - Fully back: once per stroke the action cycles (a chambered round
+        //   is thrown out, the next one comes up from the magazine). The next
+        //   stroke counts only after the slide has come home again, so
+        //   pulling on past the end does nothing.
+        // - On a gun that was loaded and chambered, the slide stays with the
+        //   hand and goes home as the hand goes forward.
+        // - Finishing a reload (nothing was chambered, or the glock slide
+        //   held open after the last round): it springs home by itself and
+        //   chambers; held open with a loaded magazine, a short tug does it.
+        static bool s_slideArmed = false;
         const float pull = g_BoltPull.load();
-        if (pull >= 0.85f)
-        {
-            // Pulled fully back: it springs forward on its own (no need to
-            // let go, so toggle hold works). A loaded magazine chambers a
-            // round; without one it only cycles (and closes a locked slide).
-            boltGrab = false;
+        if (s_boltFull && pull <= 0.1f)
             s_boltFull = false;
-            w.chambered = (w.mag == kLoaded) && clip > 0;
+        if (!s_boltFull && pull >= 0.2f)
+            s_slideArmed = true;
+        auto chamberSound = [&]() {
+            if (def.slideLocksBack)
+                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideForward, def.boltSound));
             // MP5: Black Mesa's own charging handle (HL2's smg1 switch was
             // louder on the left).
-            if (weapon == kWeaponMp5)
+            else if (weapon == kWeaponMp5)
                 sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
             else
                 sound(def.boltSound);
+        };
+        if (def.slideLocksBack && !w.chambered && s_slideArmed && !s_boltFull
+            && w.mag == kLoaded && clip > 0 && pull < 0.85f)
+        {
+            s_slideArmed = false;
+            s_boltFull = true;
+            w.chambered = true;
+            g_BoltRearm.store(true);
+            chamberSound();
             ReloadHaptic(ReloadFeel::Chamber);
-            Game::logMsg("Mag reload: %s bolt pulled back, chambered %d", def.name, w.chambered ? 1 : 0);
+            Game::logMsg("Mag reload: %s slide released from the hold-open (pull %.2f), chambered 1", def.name, pull);
+        }
+        else if (pull >= 0.85f && !s_boltFull)
+        {
+            s_boltFull = true;
+            s_slideArmed = false;
+            const bool wasChambered = w.chambered;
+            if (wasChambered && clip > 0 && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+            {
+                Game::logMsg("Mag reload: %s racked while chambered, round ejected (clip %d -> %d)", def.name, clip, clip - 1);
+                clip -= 1;
+                s_ownClip = clip;
+                s_ownClipMs = now;
+            }
+            // A loaded magazine chambers a round; without one it only
+            // cycles (the glock slide then stays back).
+            w.chambered = (w.mag == kLoaded) && clip > 0;
+            // Finishing a reload: home by itself, the hand stays on it.
+            if (!wasChambered && w.chambered)
+                g_BoltRearm.store(true);
+            chamberSound();
+            ReloadHaptic(ReloadFeel::Chamber);
+            Game::logMsg("Mag reload: %s racked (pull %.2f), chambered %d%s", def.name, pull, w.chambered ? 1 : 0,
+                (!wasChambered && w.chambered) ? ", went home" : "");
         }
         else if (released)
         {
+            if (def.slideLocksBack && !w.chambered && s_slideArmed)
+            {
+                w.chambered = (w.mag == kLoaded) && clip > 0;
+                if (w.chambered)
+                {
+                    chamberSound();
+                    ReloadHaptic(ReloadFeel::Chamber);
+                }
+                Game::logMsg("Mag reload: %s slide let go from the hold-open (pull %.2f), chambered %d", def.name, pull, w.chambered ? 1 : 0);
+            }
+            else
+                Game::logMsg("Mag reload: %s bolt let go (pull %.2f, chambered %d)", def.name, pull, w.chambered ? 1 : 0);
             boltGrab = false;
             s_boltFull = false;
-            Game::logMsg("Mag reload: %s bolt let go (pull %.2f)", def.name, pull);
+            s_slideArmed = false;
         }
     }
     g_BoltGrab.store(boltGrab);
 
-    const bool canFire = w.mag == kLoaded && w.chambered && !boltGrab;
+    // A hand resting on a closed slide / handle does not block the trigger.
+    const bool canFire = w.mag == kLoaded && w.chambered && (!boltGrab || g_BoltPull.load() < 0.1f);
     if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
         ReloadGhost::g_ArmedWeapon.store(-1);
     if (!canFire)
@@ -26340,14 +26662,16 @@ void VR::UpdateMagReload(uint32_t& buttons)
             s_pulseReload = false;
     }
     // Open (locked back) slide: glock with an empty chamber.
-    g_SlideLocked.store(def.slideLocksBack && !w.chambered);
+    g_SlideLocked.store((def.slideLocksBack && !w.chambered) || w.handleLocked);
     g_NeedRack.store(!w.chambered && slideReadyNow());
     g_DisplayClip.store((w.mag == kLoaded) ? clip : 0);
     // After a dry fire the game's own reload already moved a magazine from
     // the reserve into its count; until the new magazine is seated the HUD
     // shows those rounds in the reserve (user 2026-11-19: the reserve dropped
     // the moment the gun ran dry).
-    g_DisplayReserveExtra.store(w.dryRefill && w.mag != kLoaded && clip > 0 ? clip : 0);
+    g_DisplayReserveExtra.store(w.mag == kLoaded || clip <= 0 ? 0
+        : w.dryRefill ? clip
+        : w.outBase >= 0 ? (std::max)(0, clip - w.outBase) : 0);
     g_State.store(w.mag);
     if (clip > w.lastClip && w.lastClip >= 0)
         Game::logMsg("Mag reload: %s clip %d -> %d (mag %d, reserve %d)", def.name, w.lastClip, clip, w.mag, reserve);

@@ -146,6 +146,10 @@ public:
     // own count). Only when the server clip equals expectClip. Returns false
     // (nothing written) when the server weapon cannot be reached safely.
     bool SetServerActiveWeaponClip(int expectClip, int newClip);
+    // The server's own clip of the active weapon (-1 = not available). A clip
+    // the mod wrote there is not sent to the client copy until the game
+    // changes it itself (no network state change is flagged).
+    int ReadServerActiveWeaponClip();
     // Server CBaseEntity of an entity index (single player: the server is in
     // this process), via VEngineServer021 PEntityOfEntIndex; nullptr if none.
     void* ServerEntityByIndex(int index);
