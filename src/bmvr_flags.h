@@ -726,14 +726,6 @@ namespace bmvr
     // with a leftover model translation of (+1,+1,0) (2026-11-26: lobby walls ~2.5 cm off doors/props;
     // Capture debug frame logs "audit world model"); this repairs it headless. A/B row for bad launches.
     extern bool g_DebugModelReset;
-    // Debug A/B (not saved, default on), issue #30 ladders: hand mount faces the grabbed rung
-    // (off = old aim at the ladder's mount line), and roomscale pauses while mounting/climbing
-    // (off = old behaviour: RoomscaleFollow kept running on the ladder).
-    extern bool g_LadderMountFacesRung;
-    extern bool g_RoomscaleLadderPause;
-    // Side grab (user 2026-12-01): the hand mount slides the body onto the ladder's centre and the
-    // hand with it; on = the hand keeps its rung (gap at the mount end = zero), off = old drop at 24 u.
-    extern bool g_LadderMountKeepsHand;
     // World model leak fix (bmvr_world_model_fix, default on): the VS constant hook sees the leftover
     // (+1,+1,0) model rows being uploaded (g_ModelLeakSeen set); the next eye pass then loads an identity
     // MODEL matrix once. A launch without the leak never triggers it.

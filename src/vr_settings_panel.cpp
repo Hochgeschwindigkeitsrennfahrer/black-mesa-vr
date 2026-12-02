@@ -218,7 +218,8 @@ namespace
             { "Motion smoothing", RowKind::Toggle, "MotionSmoothing", &bmvr::g_MotionSmoothing, nullptr, 0, 0, 0, nullptr },
             { "Smoothing strength", RowKind::Number, "MotionSmoothingStrength", nullptr, &bmvr::g_MotionSmoothingStrength, 0.1f, 0.f, 1.f, "%.1f" },
             { "Gun angle", RowKind::Number, "GunPitchOffset", nullptr, &bmvr::g_GunPitchOffset, 1.f, -45.f, 45.f, "%+.0f\xB0" },
-            // Barrel vs walls/props (VR::UpdateGunWallBlock): buzz on contact; the gun (hands, ammo panel) lowers until it clears.
+            // Barrel vs walls/props (VR::UpdateGunWallBlock): buzz on contact. Developer row, on by
+            // default (user 2026-12-02: ships as its own small improvement, setting hidden).
             { "Feel walls with the gun", RowKind::Toggle, "GunWallHaptics", &bmvr::g_GunWallHaptics, nullptr, 0, 0, 0, nullptr },
             // Developer row (off by default): guns lower/stop at walls, the crowbar stops and
             // pivots about the hand (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
@@ -500,10 +501,6 @@ namespace
             { "Grip up", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneUpCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
             { "Grip curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
             // Issue #30 A/B (not saved, on = fixed): off = the old behaviour for a repro.
-            { "LADDER FIXES (ISSUE #30)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Mount faces the grabbed rung", RowKind::Toggle, nullptr, &bmvr::g_LadderMountFacesRung, nullptr, 0, 0, 0, nullptr },
-            { "Roomscale pauses on ladders", RowKind::Toggle, nullptr, &bmvr::g_RoomscaleLadderPause, nullptr, 0, 0, 0, nullptr },
-            { "Side grab keeps the hand on", RowKind::Toggle, nullptr, &bmvr::g_LadderMountKeepsHand, nullptr, 0, 0, 0, nullptr },
             // Right column with developer rows on. bmvr_* fixes and tests (on/off for
             // A/B) by subject; rows without a key are not saved: a restart brings back
             // the defaults.
@@ -590,7 +587,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "TwoHandToggleAutoRelease", "VrCrosshairScale", "VrLaserWidth", "GunWallBlock",
+            "TwoHandToggleAutoRelease", "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
