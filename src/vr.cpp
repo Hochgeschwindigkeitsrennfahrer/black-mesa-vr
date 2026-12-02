@@ -4951,13 +4951,24 @@ bool VR::AwaitOpenXrCompositorFrame()
     ConsumeOpenXrTracking();
     const uint32_t prevGen = m_OpenXrLatchedPoseGeneration;
     const int64_t prevTime = m_OpenXrLatchedDisplayTime;
-    bool gotNew = m_OpenXrLastHmdPoseGeneration != prevGen
-        || m_OpenXrLastHmdPose.displayTime != prevTime;
-    while (!gotNew && (QpcNowMs() - t0) < 22.0)
+    // Half-rate pacing: the pose must be at least 1.5 headset frames past the
+    // last latched one, i.e. every second helper frame.
+    const bool half = bmvr::g_HalfRatePacing && m_HalfRateActive.load(std::memory_order_relaxed);
+    const int hz = m_HeadsetNominalHz.load(std::memory_order_relaxed);
+    const int64_t minStepNs = half && prevTime > 0 ? 1500000000LL / (hz >= 60 ? hz : 90) : 0;
+    auto isNew = [&]() {
+        if (m_OpenXrLastHmdPoseGeneration == prevGen && m_OpenXrLastHmdPose.displayTime == prevTime)
+            return false;
+        if (minStepNs == 0)
+            return true;
+        const int64_t step = m_OpenXrLastHmdPose.displayTime - prevTime;
+        return step <= 0 || step >= minStepNs;
+    };
+    bool gotNew = isNew();
+    const double timeoutMs = half ? 36.0 : 22.0;
+    while (!gotNew && (QpcNowMs() - t0) < timeoutMs)
     {
-        if (ConsumeOpenXrTracking()
-            && (m_OpenXrLastHmdPoseGeneration != prevGen
-                || m_OpenXrLastHmdPose.displayTime != prevTime))
+        if (ConsumeOpenXrTracking() && isNew())
         {
             gotNew = true;
             break;
@@ -20593,6 +20604,92 @@ void VR::ApplyFrameCap(int nominalHz, float sourceHz, const char* source)
 // OpenVR backend: the HMD reports its refresh rate (Prop_DisplayFrequency_Float,
 // e.g. 89.99 / 119.88 on the PS VR2), so no measuring as on OpenXR. Checked
 // every 5 s: a FrameCap change from the panel applies without a restart.
+void VR::UpdateHalfRatePacing(double now, double dt)
+{
+    HalfRatePacer& p = m_HalfRatePacer;
+    if (!bmvr::g_HalfRatePacing)
+    {
+        if (m_HalfRateActive.exchange(false, std::memory_order_relaxed))
+            Game::logMsg("Half-rate pacing: off (setting)");
+        if (p.locks || p.n || p.probing)
+            p = HalfRatePacer{};
+        return;
+    }
+    const int hz = m_HeadsetNominalHz.load(std::memory_order_relaxed);
+    const double tick = 1000.0 / (hz >= 60 ? hz : 90);
+    // Lock below ~89 % of the headset rate (80 fps on 90 Hz); a probe has to
+    // reach that again to unlock.
+    const double slowMs = tick * 1.125;
+    if (dt > 250.0)
+    {
+        // Load / pause: start over at full rate.
+        if (m_HalfRateActive.exchange(false, std::memory_order_relaxed))
+            Game::logMsg("Half-rate pacing: full rate after a %.0f ms gap", dt);
+        p.windowStartMs = now;
+        p.sum = 0.0;
+        p.n = 0;
+        p.slowWindows = 0;
+        p.probing = false;
+        p.probeDelayMs = 5000.0;
+        return;
+    }
+    if (now < p.probeSettleUntilMs || p.windowStartMs <= 0.0)
+    {
+        p.windowStartMs = now;
+        p.sum = 0.0;
+        p.n = 0;
+        return;
+    }
+    p.sum += dt;
+    ++p.n;
+    if (now - p.windowStartMs < 500.0 || p.n < 10)
+        return;
+    const double avg = p.sum / p.n;
+    p.windowStartMs = now;
+    p.sum = 0.0;
+    p.n = 0;
+    if (!m_HalfRateActive.load(std::memory_order_relaxed))
+    {
+        if (p.probing)
+        {
+            // Half a second at full rate after a lock: keep it or lock again.
+            p.probing = false;
+            if (avg > slowMs)
+            {
+                m_HalfRateActive.store(true, std::memory_order_relaxed);
+                ++p.probesFailed;
+                p.probeDelayMs = (std::min)(p.probeDelayMs * 2.0, 20000.0);
+                p.nextProbeMs = now + p.probeDelayMs;
+            }
+            else
+            {
+                Game::logMsg("Half-rate pacing: full rate again (%.0f fps on a %d Hz headset, %u probes failed before)",
+                    1000.0 / avg, hz >= 60 ? hz : 90, p.probesFailed);
+                p.probesFailed = 0;
+                p.probeDelayMs = 5000.0;
+            }
+            return;
+        }
+        p.slowWindows = avg > slowMs ? p.slowWindows + 1 : 0;
+        if (p.slowWindows >= 2)
+        {
+            p.slowWindows = 0;
+            m_HalfRateActive.store(true, std::memory_order_relaxed);
+            ++p.locks;
+            p.nextProbeMs = now + p.probeDelayMs;
+            Game::logMsg("Half-rate pacing: on (%.0f fps on a %d Hz headset): every frame shown twice, full-rate try in %.0f s",
+                1000.0 / avg, hz >= 60 ? hz : 90, p.probeDelayMs / 1000.0);
+        }
+        return;
+    }
+    if (now >= p.nextProbeMs)
+    {
+        m_HalfRateActive.store(false, std::memory_order_relaxed);
+        p.probing = true;
+        p.probeSettleUntilMs = now + 150.0;
+    }
+}
+
 void VR::NotePublishEvenness()
 {
     PublishEvenness& e = m_PublishEven;
@@ -20600,6 +20697,7 @@ void VR::NotePublishEvenness()
     if (e.lastMs > 0)
     {
         const double dt = now - e.lastMs;
+        UpdateHalfRatePacing(now, dt);
         if (dt < 250.0)  // longer = load / pause, not pacing
         {
             const double tick = 1000.0 / 90.0;
@@ -20658,6 +20756,7 @@ void VR::LogOpenXrPublishRate()
                 break;
             }
         }
+        m_HeadsetNominalHz.store(s_nominal, std::memory_order_relaxed);
         ApplyFrameCap(s_nominal, hz, "measured");
     }
     Game::logMsg("OpenXR publish rate present=%.0f/s published=%.0f/s skipStale=%.0f/s skipVsync=%.0f/s skipNoPose=%.0f/s slots=%u copy=%d "
@@ -20665,7 +20764,7 @@ void VR::LogOpenXrPublishRate()
         "paceWait=%.0f/s avg=%.2fms max=%.2fms await=%.0f/s avg=%.2fms max=%.2fms handoffWait=%.0f/s "
         "helperHz=%.0f helperFeedback=%d consumedLag=%d pairs=%.0f/s "
         "copyWait=%.0f/s avg=%.2fms max=%.2fms pairTid=%u copyTid=%u presentTid=%u "
-        "mcQueued=%.0f/s mcQueueFail=%.0f/s mcMatCopied=%.0f/s mcPresentFallback=%.0f/s",
+        "mcQueued=%.0f/s mcQueueFail=%.0f/s mcMatCopied=%.0f/s mcPresentFallback=%.0f/s halfRate=%d/%d",
         m_OpenXrSubmitAttempts * scale, m_OpenXrPublishes * scale,
         m_OpenXrSkippedNoNewFrame * scale, m_OpenXrSkipSameVsync * scale,
         m_OpenXrSkipStereoNoPose * scale,
@@ -20691,7 +20790,8 @@ void VR::LogOpenXrPublishRate()
         m_OpenXrCopyWaitMaxMs,
         m_OpenXrPairThread, m_OpenXrCopyThread, static_cast<unsigned>(GetCurrentThreadId()),
         m_McCopyQueuedCount * scale, m_McCopyQueueFailCount * scale,
-        m_McCopyMatDoneCount * scale, m_McPresentFallbackCount * scale);
+        m_McCopyMatDoneCount * scale, m_McPresentFallbackCount * scale,
+        bmvr::g_HalfRatePacing ? 1 : 0, m_HalfRateActive.load(std::memory_order_relaxed) ? 1 : 0);
     m_McCopyQueuedCount = 0;
     m_McCopyQueueFailCount = 0;
     m_McCopyMatDoneCount = 0;

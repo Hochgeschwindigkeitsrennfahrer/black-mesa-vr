@@ -378,6 +378,9 @@ namespace
             { "GRAPHICS", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "PERFORMANCE", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Frame cap", RowKind::Choice, "FrameCap", nullptr, &bmvr::g_FrameCapMode, 1.f, 0.f, 2.f, "Off|Headset +10|2x headset" },
+            // Below the headset rate: every frame shown twice (45 on 90 Hz) instead
+            // of an uneven 2-2-1 mix; back to full rate when the game keeps up.
+            { "Half rate when slow", RowKind::Toggle, "HalfRatePacing", &bmvr::g_HalfRatePacing, nullptr, 0, 0, 0, nullptr },
             // Coarser shading away from the centre: fixed = around each lens centre,
             // eye-tracked = where you look (lens centre while there is no gaze). The GPU
             // feature turns on at game start when this is not off; "Foveation now" says when a restart is needed.
