@@ -295,6 +295,10 @@ namespace MagReload
     // Game -> draw: a live round racked out of a glock / MP5 (its magazine's
     // top round bone flies out of the ejection port).
     extern std::atomic<unsigned> g_RoundEjectTick;
+    // Black Mesa's glock (no round bone): the flying round's bone-to-world
+    // matrix (3x4 rows, as drawn), drawn by the glove pass while recent.
+    extern std::atomic<float> g_RoundWorld[12];
+    extern std::atomic<unsigned> g_RoundWorldMs;
 
     // Frag grenade pin (VrGrenadePin). Game thread -> draw: state; draw ->
     // game thread: left fist at the ring, how far the pin has been pulled.

@@ -34,6 +34,7 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part)
         { "grenade_pin", "models/weapons/v_grenade.mdl", { "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" }, false },
         { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
         { "crossbow_handle", "models/weapons/v_crossbow.mdl", { "handle", nullptr, nullptr }, false },
+        { "glock_round", "models/weapons/v_mp5.mdl", { "Shell_New", nullptr, nullptr }, false },
     };
     // Black Mesa: Blue Shift's own viewmodels (bshift_models_dir.vpk), same
     // bone names (each magazine carries its top round as a child) except the
@@ -48,6 +49,7 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part)
         { "crossbow_bolt", "models/weapons/v_crossbow.mdl", { "Bolt01_bone", nullptr, nullptr }, false },
         { "grenade_pin", "models/weapons/v_grenade.mdl", { "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" }, false },
         { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
+        { "none", nullptr, { nullptr, nullptr, nullptr }, false },
         { "none", nullptr, { nullptr, nullptr, nullptr }, false },
     };
     static const PartDef kNoneDef{ "none", nullptr, { nullptr, nullptr, nullptr }, false };

@@ -777,6 +777,13 @@ struct BmVrGloves::Impl
         {
             std::string error;
             ghostLoaded[p] = BmHands::GhostPart(p, ghost[p], error);
+            // The glock's stand-in round is drawn solid: brass (the glove
+            // shader gives orange-ish colours its metal shine).
+            if (p == ReloadGhost::kGlockRound && ghostLoaded[p])
+            {
+                ghost[p].baseColorTextureBytes.clear();
+                ghost[p].fallbackColorArgb = 0xFFB98A3Eu;
+            }
             ghostAxis[p][0] = 1.f;
             ghostAxis2[p][1] = 1.f;
             if (ghostLoaded[p])
@@ -1552,6 +1559,45 @@ bool BmVrGloves::DrawForEye(
                     static int s_ghostFail;
                     if (s_ghostFail++ < 4)
                         Game::logMsg("Reload guide %s draw: %s", ReloadGhost::Def(gs.part).name, error.c_str());
+                }
+            }
+        }
+    }
+
+    // A round racked out of Black Mesa's glock (no round of its own): the
+    // MP5's round mesh, solid, where the viewmodel draw threw it.
+    if (g_Game && g_Game->m_VR)
+    {
+        const unsigned rms = MagReload::g_RoundWorldMs.load(std::memory_order_relaxed);
+        if (rms && GetTickCount() - rms < 60)
+        {
+            m_Impl->LoadReloadGhosts();
+            const int rp = ReloadGhost::kGlockRound;
+            if (m_Impl->ghostLoaded[rp])
+            {
+                float W[12];
+                for (int k = 0; k < 12; ++k)
+                    W[k] = MagReload::g_RoundWorld[k].load(std::memory_order_relaxed);
+                VrHandMatrix4 world;
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 4; ++c)
+                        world.m[c * 4 + r] = W[r * 4 + c];
+                world.m[3] = world.m[7] = world.m[11] = 0.f;
+                world.m[15] = 1.f;
+                const VrHandMatrix4 wvp = VrHandMath::Multiply(projection, VrHandMath::Multiply(camera, world));
+                std::vector<VrHandMatrixRows3x4> palette(m_Impl->ghost[rp].jointNames.size());
+                for (auto& pr : palette)
+                    pr.v = { 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f };
+                float exposure = 0.45f;
+                const Vector rgb = SamplePalmSceneLight(Vector(W[3], W[7], W[11]), exposure);
+                std::string error;
+                if (!m_Impl->renderer.Draw(device, VrHandRendererD3D9::kGhostMeshBase + rp, m_Impl->ghost[rp], palette,
+                        world, wvp, (overlayNoDepth || stereoEye == 0) ? VrHandDrawPass::OverlayNoDepth : VrHandDrawPass::WorldDepth,
+                        rgb, eyeOrigin, exposure, g_Game->m_VR->SceneCubemap(), error))
+                {
+                    static int s_roundFail;
+                    if (s_roundFail++ < 4)
+                        Game::logMsg("Glock round draw: %s", error.c_str());
                 }
             }
         }

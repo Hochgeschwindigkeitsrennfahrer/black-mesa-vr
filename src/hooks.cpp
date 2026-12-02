@@ -5849,6 +5849,18 @@ namespace
         float magM[12]{}, boltM[12]{}, portM[12]{}, loaderM[12]{};
     };
     thread_local GhostCapture t_Ghost;
+    // Seconds on the performance counter: GetTickCount steps ~16 ms, so
+    // falling magazines / flying rounds timed by it stuttered at 90 fps
+    // (user 2026-12-02: dropped magazines low fps, rubber-banding).
+    double QpcSeconds()
+    {
+        static LARGE_INTEGER s_fq{};
+        if (!s_fq.QuadPart)
+            QueryPerformanceFrequency(&s_fq);
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        return double(t.QuadPart) / double(s_fq.QuadPart ? s_fq.QuadPart : 1);
+    }
     // "Show grip zones": this draw's slide / magazine / seated-magazine zones
     // as boxes along the gun's axes (published after ApplyMagReloadBones).
     thread_local bmvr::grabzones::Box t_ZoneBoxes[4];
@@ -7074,9 +7086,11 @@ namespace
                 s_prevT = t;
             }
         }
+        static thread_local double s_dropQ = 0.0;
         if (dropTick != s_seenDrop)
         {
             s_seenDrop = dropTick;
+            s_dropQ = QpcSeconds();
             if (MagReload::g_DropFrom.load() == 1 && s_handMagValid)
             {
                 std::memcpy(s_drop, s_handMag, sizeof(s_drop));
@@ -7179,22 +7193,38 @@ namespace
                     s_port = FindStudioBoneIndex(hdr, "ValveBiped.eject");
                 }
                 const unsigned rt = MagReload::g_RoundEjectTick.load(std::memory_order_relaxed);
-                const float tr = rt ? (now - rt) * 0.001f : 99.f;
-                if (s_round >= 0 && s_round < nBones && tr < 0.9f)
+                static thread_local unsigned s_rSeen = 0;
+                static thread_local double s_rQ = 0.0;
+                if (rt && s_rSeen != rt && now - rt < 500)
+                    s_rQ = QpcSeconds();
+                const float tr = (rt && s_rQ > 0.0) ? static_cast<float>(QpcSeconds() - s_rQ) : 99.f;
+                // Black Mesa's glock has no round: a stand-in bone frame for the
+                // MP5's round mesh, drawn solid by the glove pass.
+                static thread_local float s_standIn[12];
+                const bool standIn = s_round < 0 && s_port >= 0 && s_port < nBones;
+                if ((s_round >= 0 && s_round < nBones || standIn) && tr < 0.9f)
                 {
-                    static thread_local unsigned s_rSeen = 0;
                     static thread_local Vector s_rPos, s_rVel;
                     static thread_local float s_rRot[3][3];
-                    float* rb = bones + s_round * 12;
+                    float* rb = standIn ? s_standIn : bones + s_round * 12;
                     if (s_rSeen != rt)
                     {
                         s_rSeen = rt;
                         const float* src = (s_port >= 0 && s_port < nBones) ? bones + s_port * 12 : rb;
                         s_rPos = Vector(src[3], src[7], src[11]);
                         s_rVel = (r * 65.f + u * 55.f - f * 10.f) * vmScale;
-                        for (int i = 0; i < 3; ++i)
-                            for (int j = 0; j < 3; ++j)
-                                s_rRot[i][j] = rb[i * 4 + j];
+                        if (standIn)
+                        {
+                            // Along the gun, nose forward, at the viewmodel scale.
+                            const Vector col[3] = { f * vmScale, r * -vmScale, u * vmScale };
+                            for (int i = 0; i < 3; ++i)
+                                for (int j = 0; j < 3; ++j)
+                                    s_rRot[i][j] = (&col[j].x)[i];
+                        }
+                        else
+                            for (int i = 0; i < 3; ++i)
+                                for (int j = 0; j < 3; ++j)
+                                    s_rRot[i][j] = rb[i * 4 + j];
                     }
                     const float a = tr * 18.f;
                     const float c = std::cos(a), sn = std::sin(a);
@@ -7210,6 +7240,15 @@ namespace
                     rb[3] = pos.x;
                     rb[7] = pos.y;
                     rb[11] = pos.z;
+                    if (standIn)
+                    {
+                        float drawn[12];
+                        std::memcpy(drawn, s_standIn, sizeof(drawn));
+                        MirrorGunMatrix(drawn);
+                        for (int k = 0; k < 12; ++k)
+                            MagReload::g_RoundWorld[k].store(drawn[k], std::memory_order_relaxed);
+                        MagReload::g_RoundWorldMs.store(now ? now : 1, std::memory_order_relaxed);
+                    }
                 }
             }
             // Shotgun pump back stroke: the gun's own shell flies out of the
@@ -7224,7 +7263,14 @@ namespace
                 s_ejectBone = def.tube ? FindStudioBoneIndex(hdr, "ShellEject") : -1;
             }
             const unsigned ejectTick = MagReload::g_EjectTick.load(std::memory_order_relaxed);
-            const float te = ejectTick ? (now - ejectTick) * 0.001f : 99.f;
+            static thread_local unsigned s_eQSeen = 0;
+            static thread_local double s_eQ = 0.0;
+            if (ejectTick && s_eQSeen != ejectTick && now - ejectTick < 500)
+            {
+                s_eQSeen = ejectTick;
+                s_eQ = QpcSeconds();
+            }
+            const float te = (ejectTick && s_eQ > 0.0) ? static_cast<float>(QpcSeconds() - s_eQ) : 99.f;
             if (def.tube && s_ejectBone >= 0 && s_ejectBone < nBones && te < 1.0f)
             {
                 static thread_local unsigned s_ejectSeen = 0;
@@ -7276,7 +7322,7 @@ namespace
                 return;
             }
             // Shotgun: a shell let go of falls; the stock shell otherwise.
-            const float t = dropTick ? (now - dropTick) * 0.001f : 99.f;
+            const float t = dropTick ? static_cast<float>(QpcSeconds() - s_dropQ) : 99.f;
             if (def.wellBone && t < 1.2f && MagReload::g_DropFrom.load() == 1)
             {
                 fall(t);
@@ -7289,7 +7335,7 @@ namespace
         {
             MagReload::g_NearWell.store(false);
             s_handMagValid = false;
-            const float t = dropTick ? (now - dropTick) * 0.001f : 99.f;
+            const float t = dropTick ? static_cast<float>(QpcSeconds() - s_dropQ) : 99.f;
             if (t < 1.2f && MagReload::g_DropFrom.load() == 1)
             {
                 fall(t);
@@ -7300,7 +7346,7 @@ namespace
         {
             MagReload::g_NearWell.store(false);
             s_handMagValid = false;
-            const float t = dropTick ? (now - dropTick) * 0.001f : 99.f;
+            const float t = dropTick ? static_cast<float>(QpcSeconds() - s_dropQ) : 99.f;
             if (t < 1.2f)
             {
                 // Falls for ~0.5 s (gravity 386 in/s^2, at most 4 ft), then lies still.

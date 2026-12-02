@@ -24956,6 +24956,8 @@ std::atomic<unsigned> MagReload::g_LeftTunnelMs{ 0 };
 std::atomic<unsigned> MagReload::g_DetonateHeldMs{ 0 };
 std::atomic<unsigned> MagReload::g_EjectTick{ 0 };
 std::atomic<unsigned> MagReload::g_RoundEjectTick{ 0 };
+std::atomic<float> MagReload::g_RoundWorld[12]{};
+std::atomic<unsigned> MagReload::g_RoundWorldMs{ 0 };
 std::atomic<unsigned> MagReload::g_357EjectTick{ 0 };
 std::atomic<bool> MagReload::g_EjectedEmpty{ false };
 std::atomic<bool> MagReload::g_PinWeapon{ false };
