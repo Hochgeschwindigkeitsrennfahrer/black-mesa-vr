@@ -25679,6 +25679,14 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // chambered) until it is slapped or pulled out of the notch. Kept per
         // gun over weapon switches and map changes, like the rest.
         bool handleLocked = false;
+        // MP5 / glock: the chambered round taken out of the game's count while
+        // its reload fills a full magazine from the reserve, put back on top
+        // after it (user 2026-12-02: a full magazine behind a chambered round
+        // holds one more, glock 18, MP5 31). parkClip = the count right after
+        // it was taken out; parkMs = when.
+        bool parked = false;
+        int parkClip = -1;
+        DWORD parkMs = 0;
     };
     static WeaponState s_w[kWeaponCount];
     // Map change: the hands' state from the previous map, taken over per gun
@@ -25816,7 +25824,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     {
         s_switchCheck = kWeaponNone;
         if (def.boltBone && !def.tube && !def.singleShot && w.mag == kLoaded && w.lastClip >= 0 && w.lastClip <= 1
-            && clip > w.lastClip)
+            && clip > w.lastClip && !w.parked)
         {
             w.mag = kDry;
             w.chambered = false;
@@ -25862,9 +25870,39 @@ void VR::UpdateMagReload(uint32_t& buttons)
     auto startGameReload = [&](bool roundWaits) {
         if (roundWaits || clip < 0 || clip >= def.maxClip || reserve == 0)
             return;
+        // A round in the chamber: out of the count for the reload (the
+        // reserve then pays a whole magazine), back on top after it.
+        if (chamberWithoutMag && w.chambered && !w.parked && clip > 0 && m_Game
+            && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+        {
+            clip -= 1;
+            s_ownClip = clip;
+            s_ownClipMs = now;
+            if (w.outBase > 0)
+                w.outBase -= 1;
+            w.parked = true;
+            w.parkClip = clip;
+            w.parkMs = now ? now : 1;
+            Game::logMsg("Mag reload: %s chambered round held out of the count for the reload (clip %d)", def.name, clip);
+        }
         s_pulseReload = true;
         s_pulseUntil = now + 200;
     };
+    // Back on top once the reload has filled the magazine (the count went
+    // up), or after 4 s without it (no reload came: the count as it was).
+    if (w.parked && clip >= 0 && (clip > w.parkClip || now - w.parkMs > 4000))
+    {
+        if (m_Game && m_Game->SetServerActiveWeaponClip(clip, clip + 1, true))
+        {
+            Game::logMsg("Mag reload: %s chambered round back on top (clip %d -> %d)", def.name, clip, clip + 1);
+            clip += 1;
+            s_ownClip = clip;
+            s_ownClipMs = now;
+            if (w.outBase >= 0)
+                w.outBase += 1;
+        }
+        w.parked = false;
+    }
     // MP5 magazine pulled out by hand and dropped: its rounds go with it (as
     // an eject; a chambered round stays) and the game reloads. Also when it
     // left the hand by a weapon switch or a map change, which only set the
@@ -25962,7 +26000,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // Fired out to 0 the game refills by itself: that is the next magazine,
     // as after a dry fire (a hand-pulled one is then no longer "the same").
     const bool magOut = w.mag == kEmpty || w.mag == kInHand;
-    if (chamberWithoutMag && magOut && w.chambered && clip >= 0 && w.lastClip > clip)
+    if (chamberWithoutMag && magOut && w.chambered && !w.parked && clip >= 0 && w.lastClip > clip)
     {
         const int shots = w.lastClip - clip;
         w.chambered = false;
@@ -27041,7 +27079,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
 
     // A hand resting on a closed slide / handle does not block the trigger.
     const bool roundWithoutMag = chamberWithoutMag && (w.mag == kEmpty || w.mag == kInHand) && clip > 0;
-    const bool canFire = (w.mag == kLoaded || roundWithoutMag) && w.chambered && (!boltGrab || g_BoltPull.load() < 0.1f);
+    // Not while the chambered round is out of the count (the game's reload
+    // runs then and blocks the trigger anyway).
+    const bool canFire = (w.mag == kLoaded || roundWithoutMag) && w.chambered && !w.parked
+        && (!boltGrab || g_BoltPull.load() < 0.1f);
     if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
         ReloadGhost::g_ArmedWeapon.store(-1);
     if (!canFire)
@@ -27088,7 +27129,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     g_SlideLocked.store((def.slideLocksBack && !w.chambered) || w.handleLocked);
     g_NeedRack.store(!w.chambered && slideReadyNow());
     // Magazine out: the round in the chamber.
-    g_DisplayClip.store((w.mag == kLoaded) ? clip : (roundWithoutMag && w.chambered) ? 1 : 0);
+    g_DisplayClip.store((w.mag == kLoaded) ? clip + (w.parked ? 1 : 0)
+        : ((roundWithoutMag && w.chambered) || w.parked) ? 1 : 0);
     if (w.mag != kDry)
         g_DryClicks.store(0);
     if (StringDrawn(def))
