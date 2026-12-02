@@ -269,6 +269,12 @@ namespace MagReload
     extern std::atomic<unsigned> g_LeftClipMs;
     extern std::atomic<float> g_LeftClipWrist[12];
     extern std::atomic<float> g_LeftClipUnit;
+    // How far the left glove is eased off its clip wrist this frame (world):
+    // the glove shift fading out and the ease back from the gun's own hand.
+    // A magazine pulled out by hand rides it (user 2026-12-02: it popped out
+    // of the hand and back in). A shift still held (a magazine on its rail)
+    // is not in it: that is placed from the rail, not from the hand.
+    extern std::atomic<float> g_LeftClipEase[3];
     // Which reload-clip hand pose the left glove should take now
     // (ClipHandPose::Id, -1 = none): magazine in the hand, MP5 bolt or
     // glock slide held.

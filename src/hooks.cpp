@@ -4767,13 +4767,49 @@ namespace
     {
         static thread_local unsigned char* s_hdr = nullptr;
         static thread_local int s_bag = -1;
+        // Bones under SatchelSpawn (Blue Shift: the cover flap chain, radio,
+        // wires, snaps). Every bone is drawn from its own matrix, so they
+        // stayed where the clip has the bag, by the right hand, and the cover
+        // stretched across (user 2026-12-02 screenshot): they go with the bag.
+        static thread_local int s_kids[64];
+        static thread_local int s_kidCount = 0;
         if (!vr || !hdr || !bones || nBones <= 0)
             return;
         if (s_hdr != hdr)
         {
             s_hdr = hdr;
             s_bag = FindStudioBoneIndex(hdr, "SatchelSpawn");
-            Game::logMsg("Satchel bag bone %d", s_bag);
+            s_kidCount = 0;
+            int length = 0, numbones = 0, boneindex = 0;
+            BMVR_TRY
+            {
+                length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
+                numbones = *reinterpret_cast<int*>(hdr + kStudioHdrNumBones);
+                boneindex = *reinterpret_cast<int*>(hdr + kStudioHdrBoneIndex);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                numbones = 0;
+            }
+            if (s_bag >= 0 && numbones > 0 && numbones <= kMaxStudioBones && boneindex >= 0
+                && boneindex + numbones * kStudioBoneSize <= length)
+            {
+                // Parents come before their children in a studio model.
+                bool under[kMaxStudioBones]{};
+                under[s_bag] = true;
+                for (int i = s_bag + 1; i < numbones && s_kidCount < 64; ++i)
+                {
+                    int parent = -1;
+                    BMVR_TRY { parent = *reinterpret_cast<int*>(hdr + boneindex + i * kStudioBoneSize + 4); }
+                    __except (EXCEPTION_EXECUTE_HANDLER) { parent = -1; }
+                    if (parent >= 0 && parent < numbones && under[parent])
+                    {
+                        under[i] = true;
+                        s_kids[s_kidCount++] = i;
+                    }
+                }
+            }
+            Game::logMsg("Satchel bag bone %d, %d bones under it", s_bag, s_kidCount);
         }
         if (s_bag < 0 || s_bag >= nBones)
             return;
@@ -4805,6 +4841,8 @@ namespace
         BMVR_TRY
         {
             float* m = bones + s_bag * 12;
+            float bagOld[3][4];
+            std::memcpy(bagOld, m, sizeof(bagOld));
             const float L[3][3] = { { lf.x, lr.x, lu.x }, { lf.y, lr.y, lu.y }, { lf.z, lr.z, lu.z } };
             const float R[3][3] = { { rf.x, rr.x, ru.x }, { rf.y, rr.y, ru.y }, { rf.z, rr.z, ru.z } };
             float Q[3][3];
@@ -4944,6 +4982,22 @@ namespace
                 for (int col = 0; col < 3; ++col)
                     m[r * 4 + col] = rot[r][col];
                 m[r * 4 + 3] = t[r] - (rot[r][0] * top[0] + rot[r][1] * top[1] + rot[r][2] * top[2]);
+            }
+            // The bones under it keep their place on the bag.
+            float inv[3][4], D[3][4];
+            if (s_kidCount > 0 && InvertMatrix3x4General(bagOld, inv))
+            {
+                MulMatrix3x4(reinterpret_cast<const float (*)[4]>(m), inv, D);
+                auto* all = reinterpret_cast<float (*)[3][4]>(bones);
+                for (int k = 0; k < s_kidCount; ++k)
+                {
+                    const int b = s_kids[k];
+                    if (b < 0 || b >= nBones)
+                        continue;
+                    float out[3][4];
+                    MulMatrix3x4(D, all[b], out);
+                    std::memcpy(all[b], out, sizeof(out));
+                }
             }
             static int s_log;
             if (s_log++ < 2)
@@ -7968,6 +8022,11 @@ namespace
                 v.y = grasp[1] * unit + (centre[1] - grasp[1]) * vmScale;
                 v.z = grasp[2] * unit + (centre[2] - grasp[2]) * vmScale;
                 magAnchor = wo + ax[0] * v.x + ax[1] * v.y + ax[2] * v.z;
+                // With the glove as it eases (MagReload::g_LeftClipEase).
+                if (st == MagReload::kInHand)
+                    magAnchor = magAnchor + Vector(MagReload::g_LeftClipEase[0].load(std::memory_order_relaxed),
+                        MagReload::g_LeftClipEase[1].load(std::memory_order_relaxed),
+                        MagReload::g_LeftClipEase[2].load(std::memory_order_relaxed));
                 // Glock (DEBUG "GLOCK MAGAZINE IN THE HAND"): BM's glock reload
                 // shows little of its left hand, so the baked pose is tuned by
                 // hand: turned about the left controller's right / forward / up

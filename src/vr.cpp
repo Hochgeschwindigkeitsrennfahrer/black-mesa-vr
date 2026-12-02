@@ -15176,6 +15176,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     const HandDrawSnap* snap = t_HandSnap;
     // Set again by this eye's glove draw (no gloves drawn = no rung turn).
     g_VrGloveRungXform[0].valid = g_VrGloveRungXform[1].valid = false;
+    g_VrOffHandHudXform.valid = false;
     if (snap)
     {
         leftOk = snap->leftOk;
@@ -16715,7 +16716,8 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                     !rightDominant, handPanel);
                 // On a rung the glove is turned onto it (WrapGloveOnRung,
                 // drawn just before this): the panel takes the same turn.
-                const VrGloveRungXform& xf = g_VrGloveRungXform[rightDominant ? 0 : 1];
+                const VrGloveRungXform& xf = g_VrOffHandHudXform.valid ? g_VrOffHandHudXform
+                    : g_VrGloveRungXform[rightDominant ? 0 : 1];
                 if (handPanel.valid && xf.valid)
                 {
                     handPanel.ul = xf.Point(handPanel.ul);
@@ -25073,6 +25075,7 @@ std::atomic<int> MagReload::g_LeftClipPose{ -1 };
 std::atomic<unsigned> MagReload::g_LeftClipMs{ 0 };
 std::atomic<float> MagReload::g_LeftClipWrist[12]{};
 std::atomic<float> MagReload::g_LeftClipUnit{ 0.f };
+std::atomic<float> MagReload::g_LeftClipEase[3]{};
 std::atomic<unsigned> MagReload::g_SupportHandFromGunMs{ 0 };
 std::atomic<float> MagReload::g_KeptWrist[3]{};
 std::atomic<unsigned> MagReload::g_KeptWristMs{ 0 };
