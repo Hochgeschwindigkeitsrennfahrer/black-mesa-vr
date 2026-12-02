@@ -25520,6 +25520,10 @@ bool VR::OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const
     if (!ok)
         return false;
     const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    // A hand on a ladder rung is drawn there, as the glove pass places it
+    // (the game-drawn hands' pose is relative to that spot; from the bare
+    // controller they floated wherever it was, user 2026-12-02).
+    TryGetLadderPinDrawPos(!right, body, tracking);
     pos = ControllerTrackingToWorld(body, tracking);
     return true;
 }
@@ -25544,6 +25548,10 @@ bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang) const
     if (!ok)
         return false;
     const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    // A hand on a ladder rung is drawn there, as the glove pass places it
+    // (the game-drawn hands' pose is relative to that spot; from the bare
+    // controller they floated wherever it was, user 2026-12-02).
+    TryGetLadderPinDrawPos(!right, body, tracking);
     pos = ControllerTrackingToWorld(body, tracking);
     return true;
 }
