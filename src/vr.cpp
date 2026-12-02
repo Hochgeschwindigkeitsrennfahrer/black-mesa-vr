@@ -26616,7 +26616,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // Also on a chambered gun (user 2026-12-01: rack it any time; a full
     // stroke throws out the chambered round), then only right at the
     // slide/handle and not out of a two-hand grip.
-    else if (!boltGrab && gripRecent && w.mag != kInHand && slideReadyNow() && !TwoHandGripActive()
+    // Glock: the slide can be taken any time, also with no magazine or run
+    // dry and held open (user 2026-12-02: to play with it).
+    else if (!boltGrab && gripRecent && w.mag != kInHand && (slideReadyNow() || weapon == kWeaponGlock) && !TwoHandGripActive()
         && !(StringDrawn(def) && w.chambered)
         && (w.chambered ? (BoltWins()
                 // Toggle grip: the squeeze that let go of the gun is not a grab.
