@@ -247,6 +247,11 @@ namespace MagReload
     // GetTickCount of the last viewmodel draw that showed the gun's own
     // left hand as the support hand (VrSupportHandLock): the glove skips it.
     extern std::atomic<unsigned> g_SupportHandFromGunMs;
+    // World position of the gun's own (kept) left wrist while it is drawn as
+    // the support hand; the glove starts there when it comes back and eases
+    // onto the controller (user 2026-12-02: it teleported back).
+    extern std::atomic<float> g_KeptWrist[3];
+    extern std::atomic<unsigned> g_KeptWristMs;
     // GetTickCount of the last satchel radio (detonator) draw: until it
     // exists (first charge out) the right glove shows instead.
     extern std::atomic<unsigned> g_SatchelRadioMs;

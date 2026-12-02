@@ -13934,7 +13934,30 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 ApplyGrenadePinBones(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
                     needScale ? scale : 1.f);
                 if (gunRightHand)
+                {
                     RestoreKeptForearms(&g_ScaledViewmodelBones[slot][0][0][0], nBones);
+                    // Where the kept left wrist is drawn (unreflected, as the
+                    // glove's data): the glove eases back from there.
+                    if (t_KeepLeftHand && t_LeftHandCount > 0)
+                    {
+                        static thread_local unsigned char* s_kwHdr = nullptr;
+                        static thread_local int s_kw = -1;
+                        if (s_kwHdr != hdr)
+                        {
+                            s_kwHdr = hdr;
+                            s_kw = FindStudioBoneIndex(hdr, "L_Wrist");
+                        }
+                        if (s_kw >= 0 && s_kw < nBones)
+                        {
+                            const float (*kb)[4] = g_ScaledViewmodelBones[slot][s_kw];
+                            MagReload::g_KeptWrist[0].store(kb[0][3], std::memory_order_relaxed);
+                            MagReload::g_KeptWrist[1].store(kb[1][3], std::memory_order_relaxed);
+                            MagReload::g_KeptWrist[2].store(kb[2][3], std::memory_order_relaxed);
+                            const DWORD kms = GetTickCount();
+                            MagReload::g_KeptWristMs.store(kms ? kms : 1, std::memory_order_relaxed);
+                        }
+                    }
+                }
                 // Left-handed mode: every bone reflected to where it is drawn;
                 // what is measured from the drawn gun (muzzle, crowbar bar,
                 // wrists) is measured after this.

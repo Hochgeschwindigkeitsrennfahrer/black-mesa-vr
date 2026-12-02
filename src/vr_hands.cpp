@@ -1125,6 +1125,9 @@ bool BmVrGloves::WarmupGpu(IDirect3DDevice9* device)
 
 namespace
 {
+    // When the off-hand glove was last skipped for the gun's own hand.
+    DWORD g_OffGloveHiddenMs = 0;
+
     // Centre of the drawn left fist for the magazine in the hand
     // (MagReload::g_LeftPalmLocal): the mean of the wrist and the middle
     // finger's three joints as posed (curled around a held magazine, they
@@ -1570,7 +1573,10 @@ bool BmVrGloves::DrawForEye(
             const unsigned fromGun = MagReload::g_SupportHandFromGunMs.load(std::memory_order_relaxed);
             const bool emptyHands = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible();
             if (fromGun != 0 && GetTickCount() - fromGun < 150 && !emptyHands)
+            {
+                g_OffGloveHiddenMs = GetTickCount() ? GetTickCount() : 1;
                 continue;
+            }
         }
 
         Impl::Hand& hand = pair[i];
@@ -1766,16 +1772,68 @@ bool BmVrGloves::DrawForEye(
         if (i == 0)
             StoreLeftClipWrist(hand.asset, world, *origins[0], *angles[0], drawnClip);
         // A magazine / bolt riding its rail: the glove stays on it (moved
-        // after the fist measurements above, which must stay controller-based).
+        // after the fist measurements above, which must stay controller-based);
+        // once it is in (or off the rail) the glove eases back over 0.2 s.
         if (i == 0)
         {
             const unsigned ms = MagReload::g_GloveShiftMs.load(std::memory_order_relaxed);
-            if (ms != 0 && GetTickCount() - ms < 100
-                && MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand)
+            const DWORD age = ms ? GetTickCount() - ms : 0xFFFFFFFFu;
+            float w = 0.f;
+            if (age < 60)
+                w = 1.f;
+            else if (age < 260)
+                w = 1.f - (age - 60) / 200.f, w = w * w;
+            if (w > 0.f)
             {
-                world.m[12] += MagReload::g_GloveShift[0].load(std::memory_order_relaxed);
-                world.m[13] += MagReload::g_GloveShift[1].load(std::memory_order_relaxed);
-                world.m[14] += MagReload::g_GloveShift[2].load(std::memory_order_relaxed);
+                world.m[12] += w * MagReload::g_GloveShift[0].load(std::memory_order_relaxed);
+                world.m[13] += w * MagReload::g_GloveShift[1].load(std::memory_order_relaxed);
+                world.m[14] += w * MagReload::g_GloveShift[2].load(std::memory_order_relaxed);
+            }
+        }
+        // Back from the gun's own hand (two-hand grip, slide / handle, held
+        // magazine let go): the glove starts at the wrist that hand was drawn
+        // with and eases onto the controller over 0.22 s.
+        if (!rightHand)
+        {
+            static DWORD s_relMs = 0;
+            static Vector s_relOff(0.f, 0.f, 0.f);
+            const DWORD nowMs = GetTickCount();
+            if (g_OffGloveHiddenMs && nowMs - g_OffGloveHiddenMs < 120)
+            {
+                const unsigned km = MagReload::g_KeptWristMs.load(std::memory_order_relaxed);
+                static const VrHandMeshAsset* s_relAsset = nullptr;
+                static int s_relWrist = -1;
+                if (s_relAsset != &hand.asset)
+                {
+                    s_relAsset = &hand.asset;
+                    s_relWrist = FindNameIndex(hand.asset.jointNames, "wrist_l");
+                }
+                if (km && nowMs - km < 200 && s_relWrist >= 0
+                    && static_cast<size_t>(s_relWrist) < hand.asset.sourceBoneBind.size())
+                {
+                    const VrHandMatrix4 wr = VrHandMath::Multiply(world, hand.asset.sourceBoneBind[static_cast<size_t>(s_relWrist)]);
+                    const Vector gw(VrHandMath::Get(wr, 0, 3), VrHandMath::Get(wr, 1, 3), VrHandMath::Get(wr, 2, 3));
+                    const Vector kw(MagReload::g_KeptWrist[0].load(std::memory_order_relaxed),
+                        MagReload::g_KeptWrist[1].load(std::memory_order_relaxed),
+                        MagReload::g_KeptWrist[2].load(std::memory_order_relaxed));
+                    s_relOff = kw - gw;
+                    // Not across the room (a teleport, a weapon switch).
+                    s_relMs = s_relOff.Length() < 24.f ? (nowMs ? nowMs : 1) : 0;
+                }
+                g_OffGloveHiddenMs = 0;
+            }
+            if (s_relMs)
+            {
+                const float k = (nowMs - s_relMs) / 220.f;
+                if (k >= 1.f)
+                    s_relMs = 0;
+                else
+                {
+                    const float w = (1.f - k) * (1.f - k);
+                    world.m[12] += s_relOff.x * w;
+                    world.m[13] += s_relOff.y * w;
+                    world.m[14] += s_relOff.z * w;
+                }
             }
         }
         // Left-handed mode: reflect the glove across its controller's own
