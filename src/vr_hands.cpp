@@ -783,6 +783,15 @@ struct BmVrGloves::Impl
             {
                 ghost[p].baseColorTextureBytes.clear();
                 ghost[p].fallbackColorArgb = 0xFFB98A3Eu;
+                // Guide meshes keep a welded normal in weights 1-3 (their
+                // outline); the glove shader skins with all four weights, which
+                // stretched the round into a long black sliver.
+                for (VrHandVertex& gv : ghost[p].vertices)
+                {
+                    gv.weights[0] = 1.f;
+                    gv.weights[1] = gv.weights[2] = gv.weights[3] = 0.f;
+                    gv.joints[0] = gv.joints[1] = gv.joints[2] = gv.joints[3] = 0;
+                }
             }
             ghostAxis[p][0] = 1.f;
             ghostAxis2[p][1] = 1.f;

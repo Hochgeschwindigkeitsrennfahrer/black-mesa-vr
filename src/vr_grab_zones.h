@@ -10,7 +10,6 @@
 // overrides them per zone.
 #include <string>
 
-struct Vector;
 
 namespace bmvr::grabzones
 {

@@ -102,6 +102,10 @@ int ReloadGhost::WantedGunPart()
     case kWeaponMp5:
     case kWeaponCrossbow:
     {
+        // 0. Fired dry, the trigger pulled again (user 2026-12-02): the
+        //    magazine glows, it has to come out.
+        if (st == kDry && weapon == kWeaponGlock && g_DryClicks.load(std::memory_order_relaxed) >= 2)
+            return kGlockMag;
         // 1. Magazine out (on the floor or in the hand): where it goes in.
         if (st == kEmpty || st == kInHand)
             return weapon == kWeaponGlock ? kGlockMag : weapon == kWeaponMp5 ? kMp5Mag : kXbowMag;

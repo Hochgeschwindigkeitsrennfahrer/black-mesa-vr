@@ -3,6 +3,7 @@
 #include "vr_grab_zones.h"
 #include "vr_xbow_cock_bshift.h"
 #include "vr_xbow_cock_bm.h"
+#include "vr_gluon_grip.h"
 #include "vr_bm_hands.h"
 #include "vr_reload_ghost.h"
 #include "offset_checks.h"
@@ -4361,8 +4362,11 @@ namespace
         // Not the gluon (v_egon): its idle pose holds the right hand a hand's
         // width beside the top grip, floating off the gun (headless dump
         // 2026-11-18); without it the gluon has no right hand, as the Hivehand.
+        // The gluon (v_egon) too since 2026-12-02: its idle holds the right
+        // hand beside the gun, so SnapGluonRightHand puts it on the top handle
+        // in its fire clip's grip.
         static const char* kGuns[] = { "v_glock", "v_357", "v_mp5", "v_shotgun", "v_crossbow", "v_rpg",
-            "v_gauss", "v_tau", "v_crowbar", "v_grenade", "v_squeak", "v_tripmine" };
+            "v_gauss", "v_tau", "v_crowbar", "v_grenade", "v_squeak", "v_tripmine", "v_egon" };
         char buf[128]{};
         strncpy_s(buf, modelName, _TRUNCATE);
         for (char* c = buf; *c; ++c)
@@ -6499,6 +6503,65 @@ namespace
         }
     }
 
+    // Gluon: the gun's own right hand on the top handle (Egon_handle), every
+    // R_* bone as in its fire1 clip (vr_gluon_grip.h); the arm bones only
+    // follow the wrist (they stay folded as the mod draws them).
+    void SnapGluonRightHand(unsigned char* hdr, float* bones, int nBones)
+    {
+        constexpr int kN = static_cast<int>(sizeof(GluonGrip::kBones) / sizeof(GluonGrip::kBones[0]));
+        static thread_local unsigned char* s_hdr = nullptr;
+        static thread_local int s_handle = -1, s_wrist = -1, s_idx[kN]{};
+        if (s_hdr != hdr)
+        {
+            s_hdr = hdr;
+            s_handle = FindStudioBoneIndex(hdr, "Egon_handle");
+            s_wrist = FindStudioBoneIndex(hdr, "R_Wrist");
+            int found = 0;
+            for (int i = 0; i < kN; ++i)
+            {
+                s_idx[i] = FindStudioBoneIndex(hdr, GluonGrip::kBones[i].name);
+                found += s_idx[i] >= 0 ? 1 : 0;
+            }
+            Game::logMsg("Gluon: right hand on the top handle, %d/%d bones, handle %d", found, kN, s_handle);
+        }
+        if (s_handle < 0 || s_handle >= nBones || !bones)
+            return;
+        float H[3][4];
+        std::memcpy(H, bones + s_handle * 12, sizeof(H));
+        float wristNew[3] = { 0.f, 0.f, 0.f };
+        bool haveWrist = false;
+        for (int i = 0; i < kN; ++i)
+        {
+            const int k = s_idx[i];
+            if (k < 0 || k >= nBones)
+                continue;
+            const char* n = GluonGrip::kBones[i].name;
+            if (std::strcmp(n, "R_Arm") == 0 || std::strcmp(n, "R_Forearm") == 0)
+                continue;
+            MulMatrix3x4(H, reinterpret_cast<const float (*)[4]>(GluonGrip::kBones[i].rel),
+                reinterpret_cast<float (*)[4]>(bones + k * 12));
+            if (k == s_wrist)
+            {
+                wristNew[0] = bones[k * 12 + 3];
+                wristNew[1] = bones[k * 12 + 7];
+                wristNew[2] = bones[k * 12 + 11];
+                haveWrist = true;
+            }
+        }
+        if (!haveWrist)
+            return;
+        for (int i = 0; i < kN; ++i)
+        {
+            const int k = s_idx[i];
+            const char* n = GluonGrip::kBones[i].name;
+            if (k < 0 || k >= nBones || (std::strcmp(n, "R_Arm") != 0 && std::strcmp(n, "R_Forearm") != 0))
+                continue;
+            bones[k * 12 + 3] = wristNew[0];
+            bones[k * 12 + 7] = wristNew[1];
+            bones[k * 12 + 11] = wristNew[2];
+        }
+    }
+
     void ApplyMagReloadBones(VR* vr, unsigned char* hdr, float* bones, int nBones,
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
     {
@@ -6794,14 +6857,32 @@ namespace
                 // Then (user 2026-12-02, still too easy): the pump does not move
                 // at all until the hand has come back one whole stroke; from
                 // there the stroke is counted as usual (the back stroke at once).
+                // Still too easy, and the pump then jumped straight back (user
+                // 2026-12-02): two whole strokes of the hand first, then the
+                // pump starts from there and follows the hand; back home for
+                // 0.4 s, it locks again.
                 static thread_local bool s_pumpUnlocked = false;
+                static thread_local DWORD s_pumpHomeMs = 0;
                 const bool liveShell = def.tube && !MagReload::g_NeedRack.load(std::memory_order_relaxed);
                 if (!liveShell)
                     s_pumpUnlocked = false;
-                else if (s_startAlong - along >= handStroke)
+                else if (!s_pumpUnlocked && s_startAlong - along >= 2.f * handStroke)
+                {
                     s_pumpUnlocked = true;
+                    s_startAlong = along;
+                    s_pumpHomeMs = 0;
+                }
                 const float lock = (liveShell && !s_pumpUnlocked) ? 1e9f : 0.f;
                 handBack = std::clamp(s_startAlong - along - lock, 0.f, handStroke);
+                if (liveShell && s_pumpUnlocked)
+                {
+                    if (handBack > 0.05f * handStroke)
+                        s_pumpHomeMs = 0;
+                    else if (!s_pumpHomeMs)
+                        s_pumpHomeMs = now ? now : 1;
+                    else if (now - s_pumpHomeMs > 400)
+                        s_pumpUnlocked = false;
+                }
                 pull = handBack / (handStroke > 0.01f ? handStroke : 1.f);
             }
             else
@@ -6820,6 +6901,7 @@ namespace
                 static thread_local LARGE_INTEGER s_prevT{};
                 static thread_local bool s_prevOk = false;
                 static thread_local DWORD s_slapMs = 0;
+                static thread_local float s_prevBoltDist = 0.f;
                 LARGE_INTEGER t, fq;
                 QueryPerformanceCounter(&t);
                 QueryPerformanceFrequency(&fq);
@@ -6831,14 +6913,22 @@ namespace
                     s_prevRel = rel;
                     s_prevT = t;
                     s_prevOk = true;
+                    s_prevBoltDist = boltDist;
                 }
                 else if (dt >= 0.005)
                 {
                     const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
                     const float speed = static_cast<float>((rel - s_prevRel).Length() / upm / dt);
+                    // Closing in on the handle (m/s): the hand that just let
+                    // go of it moving away was taken for a slap (user
+                    // 2026-12-02: it jumped home after letting go).
+                    const float closing = static_cast<float>((s_prevBoltDist - boltDist) / upm / dt);
                     s_prevRel = rel;
                     s_prevT = t;
-                    if (speed > 1.2f && boltDist < 1.5f * bmvr::g_VrBoltGrabRadius * vmScale && now - s_slapMs > 500)
+                    s_prevBoltDist = boltDist;
+                    const DWORD grabMs = MagReload::g_BoltGrabEndMs.load(std::memory_order_relaxed);
+                    if (speed > 1.8f && closing > 1.0f && boltDist < bmvr::g_VrBoltGrabRadius * vmScale
+                        && now - s_slapMs > 500 && (grabMs == 0 || now - grabMs > 500))
                     {
                         s_slapMs = now;
                         MagReload::g_BoltSlap.store(true);
@@ -7150,12 +7240,16 @@ namespace
             // hold of (fist within 7 cm of its centre) and pulled out: held,
             // the hand 8 cm further down the gun than where it took hold
             // (user 2026-12-01: possible, but harder than putting it in).
-            if (def.tipSnapCm > 0.f && handOk && st == MagReload::kLoaded)
+            if ((def.tipSnapCm > 0.f || weapon == MagReload::kWeaponGlock) && handOk
+                && (st == MagReload::kLoaded || st == MagReload::kDry))
             {
                 const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
                 const bmvr::grabzones::Tune smTune = bmvr::grabzones::Get(bmvr::grabzones::KeyOfMagWeapon(weapon), bmvr::grabzones::kSeatedMag);
-                const Vector c = local(m, def.magCenter) + (f * smTune.fwd + r * smTune.right + u * smTune.up) * (upm * 0.01f);
-                const float smReach = 0.07f * upm * smTune.size;
+                // Glock: taken by its floor plate under the grip (5 cm).
+                const bool glockMag = weapon == MagReload::kWeaponGlock;
+                const Vector c = local(m, def.magCenter) - (glockMag ? u * (def.magBelowCentre * vmScale) : Vector(0.f, 0.f, 0.f))
+                    + (f * smTune.fwd + r * smTune.right + u * smTune.up) * (upm * 0.01f);
+                const float smReach = (glockMag ? 0.05f : 0.07f) * upm * smTune.size;
                 MagReload::g_MagScore.store((fistCentre - c).Length() / smReach);
                 AddZoneBox(c, f, r, u, smReach, smReach, smReach,
                     (fistCentre - c).Length() < smReach ? 0xFF60C0FFu : 0xFF2060C0u);
@@ -7172,6 +7266,14 @@ namespace
                 {
                     MagReload::g_MagPulled.store(true);
                     Game::logMsg("Mag reload: %s magazine pulled %.1f cm down out of the well", def.name, (s_startUp - up) / upm * 100.f);
+                }
+                // Held and pulled: it slides down out of the well with the hand.
+                if (hold)
+                {
+                    const float down = std::clamp(s_startUp - up, 0.f, 0.08f * upm);
+                    m[3] -= u.x * down;
+                    m[7] -= u.y * down;
+                    m[11] -= u.z * down;
                 }
                 s_held = hold;
             }
@@ -7978,6 +8080,70 @@ namespace
             well = well - r * (kShellPortLeftCm * 0.01f * unitsPerM);
         const bmvr::grabzones::Tune wellTune = bmvr::grabzones::Get(bmvr::grabzones::KeyOfMagWeapon(weapon), bmvr::grabzones::kMagIn);
         well = well + (f * wellTune.fwd + r * wellTune.right + u * wellTune.up) * (unitsPerM * 0.01f);
+        // Shotgun (push magazines in): a shell goes in by its tip at the
+        // loading port from below (a little wiggle room; not from the sides or
+        // the top), then slides forward into the tube with the hand and is in
+        // once 70 % of it is (user 2026-12-02: like the magazines).
+        if (def.tube && bmvr::g_MagSlideIn && haveShellTip)
+        {
+            static thread_local bool s_shOn = false;
+            static thread_local DWORD s_shMs = 0;
+            if (now - s_shMs > 250)
+                s_shOn = false;
+            s_shMs = now;
+            const float cm = unitsPerM * 0.01f;
+            const float shellLen = (def.objLength > 0.f ? def.objLength : 4.27f) * vmScale;
+            Vector lead = shellTip - magAnchor;
+            VectorNormalize(lead);
+            const Vector dTip = shellTip - well;
+            const float alongF = dTip.Dot(f), upT = dTip.Dot(u), sideT = dTip.Dot(r);
+            const float tol = 3.f * cm * wellTune.size;
+            AddZoneBox(well - u * (1.5f * cm), f, r, u, tol, tol, 2.5f * cm * wellTune.size, s_shOn ? 0xFFFFC040u : 0xFFC07000u);
+            if (!s_shOn && std::fabs(alongF) < tol && upT < 1.f * cm && upT > -4.f * cm * wellTune.size
+                && std::fabs(sideT) < tol && lead.Dot(f) > 0.766f)
+            {
+                s_shOn = true;
+                Game::logMsg("Mag reload: shell at the loading port (%.1f fwd %.1f up %.1f right cm)", alongF / cm, upT / cm, sideT / cm);
+            }
+            else if (s_shOn && (std::fabs(sideT) > 6.f * cm || upT < -8.f * cm || upT > 5.f * cm || alongF < -6.f * cm))
+                s_shOn = false;
+            if (s_shOn)
+            {
+                const float p = std::clamp(alongF, 0.f, shellLen);
+                // Lying along the tube, tip first.
+                Vector ax(m[0], m[4], m[8]);
+                const float s = ax.Length();
+                const float sx = ax.Dot(lead) >= 0.f ? 1.f : -1.f;
+                const Vector x = f * sx;
+                Vector y = CrossProduct(u, x);
+                VectorNormalize(y);
+                const Vector z = CrossProduct(x, y);
+                const Vector cols[3] = { x * s, y * s, z * s };
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                        m[i * 4 + j] = (&cols[j].x)[i];
+                // Shell centre: the tip p into the port, the shell behind it.
+                const float* mc = def.magCenter;
+                const Vector centre = well + f * p - f * (0.5f * shellLen);
+                const Vector rc = cols[0] * mc[0] + cols[1] * mc[1] + cols[2] * mc[2];
+                m[3] = centre.x - rc.x;
+                m[7] = centre.y - rc.y;
+                m[11] = centre.z - rc.z;
+                const float in = p / (shellLen > 1e-4f ? shellLen : 1.f);
+                MagReload::g_MagSlide.store(in, std::memory_order_relaxed);
+                MagReload::g_NearWell.store(in >= 0.7f);
+                MagReload::g_SeatDistCm.store((shellLen - p) / cm, std::memory_order_relaxed);
+                const Vector sh = centre - magAnchor;
+                MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
+                MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
+                MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
+                MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
+                std::memcpy(s_handMag, m, sizeof(s_handMag));
+                s_handMagValid = true;
+                return;
+            }
+            MagReload::g_MagSlide.store(-1.f);
+        }
         float dist = ((haveShellTip ? shellTip : magAnchor) - well).Length();
         // Glock: the seated magazine's centre is up inside the grip, inside
         // the right fist, so the left hand stopped 7-9 cm short below it
@@ -8036,7 +8202,8 @@ namespace
         const float maxDeg = bmvr::g_VmTuneSeatDeg;
         const bool angleOk = maxDeg >= 179.5f || angleDeg <= maxDeg;
         // Slide-in rail weapons only seat on the rail (above).
-        bool atWell = distCm <= maxCm && angleOk && !rail;
+        // Shotgun with push-in: only the loading port from below (above).
+        bool atWell = distCm <= maxCm && angleOk && !rail && !(def.tube && bmvr::g_MagSlideIn && haveShellTip);
         MagReload::g_NearWell.store(atWell);
         MagReload::g_SeatDistCm.store(distCm, std::memory_order_relaxed);
         MagReload::g_SeatAngleDeg.store(angleDeg, std::memory_order_relaxed);
@@ -14212,6 +14379,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     SnapLeftHandToClipObject(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, t_SnapClipPose);
                 ApplyGrenadePinBones(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
                     needScale ? scale : 1.f);
+                if (gunRightHand && modelName && std::strstr(modelName, "v_egon"))
+                    SnapGluonRightHand(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                 if (gunRightHand)
                 {
                     RestoreKeptForearms(&g_ScaledViewmodelBones[slot][0][0][0], nBones);

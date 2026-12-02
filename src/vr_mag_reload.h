@@ -295,6 +295,11 @@ namespace MagReload
     // Game -> draw: a live round racked out of a glock / MP5 (its magazine's
     // top round bone flies out of the ejection port).
     extern std::atomic<unsigned> g_RoundEjectTick;
+    // Trigger pulls on a gun fired dry since it ran dry (the magazine guide
+    // shows from the second).
+    extern std::atomic<int> g_DryClicks;
+    // GetTickCount() when the hand last let go of a slide / handle.
+    extern std::atomic<unsigned> g_BoltGrabEndMs;
     // Black Mesa's glock (no round bone): the flying round's bone-to-world
     // matrix (3x4 rows, as drawn), drawn by the glove pass while recent.
     extern std::atomic<float> g_RoundWorld[12];

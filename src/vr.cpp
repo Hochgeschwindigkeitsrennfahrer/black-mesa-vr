@@ -17361,7 +17361,9 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
     // the gun (why this was off since 2026-11-18): the glove now follows the
     // drawn handle every frame (MagReload::g_SupportShift). Hivehand: one hand.
     else if (has("gauss") || has("tau") || out.gluon)
-        setTwoHand(0.20f, 0.03f, 0.02f, true, true, 0.f, 0.07f);
+        // Aim mode (user 2026-12-02: the support hand should steer it, as on
+        // the shotgun), the glove locked to the gun's own left wrist.
+        setTwoHand(0.20f, 0.03f, 0.02f, true, false, 0.f, 0.07f);
     else if (has("glock") || has("pistol") || has("9mm") || has("beretta")
         || has("357") || has("python") || has("revolver"))
         // Beside the gun hand, on the grip — not the monitor two-hand pose.
@@ -24956,6 +24958,8 @@ std::atomic<unsigned> MagReload::g_LeftTunnelMs{ 0 };
 std::atomic<unsigned> MagReload::g_DetonateHeldMs{ 0 };
 std::atomic<unsigned> MagReload::g_EjectTick{ 0 };
 std::atomic<unsigned> MagReload::g_RoundEjectTick{ 0 };
+std::atomic<int> MagReload::g_DryClicks{ 0 };
+std::atomic<unsigned> MagReload::g_BoltGrabEndMs{ 0 };
 std::atomic<float> MagReload::g_RoundWorld[12]{};
 std::atomic<unsigned> MagReload::g_RoundWorldMs{ 0 };
 std::atomic<unsigned> MagReload::g_357EjectTick{ 0 };
@@ -25276,7 +25280,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "crossbow", "clip_export_bone", "handle", 5, 12.25f, false,
           "weapons/crossbow/empty.wav", "weapons/crossbow/draw_string.wav",
           { 0.01f, -0.33f, 0.20f }, { 1.30f, -1.87f, 0.05f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
-          0.f, 6.21f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f },
+          0.f, 6.21f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f, -1, 0.85f, 40.f, 3.f },
         // .357: speed loader into the swung-out cylinder (Chamber); the
         // cylinder scrubs the stock gun_reload1 clip.
         { "357", "speed_loader", nullptr, 6, 0.f, false,
@@ -25706,7 +25710,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
     if (s_tinkAt && static_cast<int>(now - s_tinkAt) >= 0)
     {
         s_tinkAt = 0;
-        sound(s_tinkWav);
+        // Played flat (2D): at a third, about as loud as the game's own brass
+        // landing (user 2026-12-02: much louder).
+        if (s_tinkWav && m_Game)
+            m_Game->PlayUiSound(s_tinkWav, 0.3f);
     }
     // Fired dry: the game reloads by itself once the trigger is let go
     // (checked headless 2026-11-17). The magazine stays in, the chamber is
@@ -26420,8 +26427,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     }
     // MP5: a squeeze on the seated magazine holds it (pulled down, it comes
     // out: g_MagPulled from the draw code).
-    else if (weapon == kWeaponMp5 && !boltGrab && gripRecent && w.mag == kLoaded && !g_MagHold.load() && MagWins()
-        && !TwoHandGripActive())
+    else if ((weapon == kWeaponMp5 || weapon == kWeaponGlock) && !boltGrab && gripRecent
+        && (w.mag == kLoaded || w.mag == kDry) && !g_MagHold.load() && MagWins() && !TwoHandGripActive())
     {
         s_gripEdgeMs = 0;
         g_MagHold.store(true);
@@ -26560,20 +26567,24 @@ void VR::UpdateMagReload(uint32_t& buttons)
     if (gripEdge && w.chambered && def.boltBone && w.mag != kInHand)
         Game::logMsg("Mag reload: %s squeeze on a chambered gun: bolt %.2f grip spot %.2f (reach < 1, nearer wins), two-hand %u ms ago, grabbed %d",
             def.name, g_BoltScore.load(), g_SupportScore.load(), static_cast<unsigned>(now - g_TwoHandOnMs.load()), boltGrab ? 1 : 0);
-    if (g_MagPulled.exchange(false) && g_MagHold.load() && w.mag == kLoaded && weapon == kWeaponMp5)
+    if (g_MagPulled.exchange(false) && g_MagHold.load() && (w.mag == kLoaded || w.mag == kDry)
+        && (weapon == kWeaponMp5 || weapon == kWeaponGlock))
     {
         g_MagHold.store(false);
+        // Fired dry: the empty magazine (the game's refill is the next one,
+        // as after an eject); else the same magazine with its rounds.
+        w.magPulled = w.mag == kLoaded;
         w.mag = kInHand;
-        w.magPulled = true;
         g_MagSlide.store(-1.f);
         {
             using namespace bmvr::soundcuts;
-            sound(Sample(kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
+            sound(Sample(weapon == kWeaponGlock ? kGlockMagOut : kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
         }
         PulseHandHaptic(OffHandRole(), 2000, 0.6f);
         Game::logMsg("Mag reload: %s magazine pulled out by hand (clip %d, chambered %d)", def.name, clip, w.chambered ? 1 : 0);
     }
-    if (g_MagHold.load() && (released || w.mag != kLoaded || weapon != kWeaponMp5 || boltGrab))
+    if (g_MagHold.load() && (released || (w.mag != kLoaded && w.mag != kDry)
+        || (weapon != kWeaponMp5 && weapon != kWeaponGlock) || boltGrab))
     {
         g_MagHold.store(false);
         Game::logMsg("Mag reload: %s magazine let go", def.name);
@@ -26668,6 +26679,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
         if (released)
         {
+            g_BoltGrabEndMs.store(now ? now : 1);
             Game::logMsg("Mag reload: mp5 handle let go (pull %.2f, locked %d, chambered %d)", pull, w.handleLocked ? 1 : 0, w.chambered ? 1 : 0);
             boltGrab = false;
             s_back = false;
@@ -26770,6 +26782,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         if (attack && !s_attackWas)
         {
             ReloadGhost::g_ArmedWeapon.store(weapon);
+            if (w.mag == kDry)
+                g_DryClicks.fetch_add(1);
             sound(def.emptyClick);
             Game::logMsg("Mag reload: %s fire blocked (mag state %d, chambered %d, bolt grabbed %d, game clip %d)",
                 def.name, w.mag, w.chambered ? 1 : 0, boltGrab ? 1 : 0, clip);
@@ -26807,6 +26821,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     g_SlideLocked.store((def.slideLocksBack && !w.chambered) || w.handleLocked);
     g_NeedRack.store(!w.chambered && slideReadyNow());
     g_DisplayClip.store((w.mag == kLoaded) ? clip : 0);
+    if (w.mag != kDry)
+        g_DryClicks.store(0);
     if (StringDrawn(def))
         g_XbowDart.store(w.mag == kLoaded && clip > 0 && (w.chambered || (boltGrab && g_BoltPull.load() > 0.85f)));
     // After a dry fire the game's own reload already moved a magazine from
