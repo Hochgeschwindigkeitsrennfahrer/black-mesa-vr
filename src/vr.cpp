@@ -20764,7 +20764,7 @@ void VR::LogOpenXrPublishRate()
         "paceWait=%.0f/s avg=%.2fms max=%.2fms await=%.0f/s avg=%.2fms max=%.2fms handoffWait=%.0f/s "
         "helperHz=%.0f helperFeedback=%d consumedLag=%d pairs=%.0f/s "
         "copyWait=%.0f/s avg=%.2fms max=%.2fms pairTid=%u copyTid=%u presentTid=%u "
-        "mcQueued=%.0f/s mcQueueFail=%.0f/s mcMatCopied=%.0f/s mcPresentFallback=%.0f/s halfRate=%d/%d",
+        "mcQueued=%.0f/s mcQueueFail=%.0f/s mcMatCopied=%.0f/s mcPresentFallback=%.0f/s mcDupSkip=%.0f/s halfRate=%d/%d",
         m_OpenXrSubmitAttempts * scale, m_OpenXrPublishes * scale,
         m_OpenXrSkippedNoNewFrame * scale, m_OpenXrSkipSameVsync * scale,
         m_OpenXrSkipStereoNoPose * scale,
@@ -20790,12 +20790,13 @@ void VR::LogOpenXrPublishRate()
         m_OpenXrCopyWaitMaxMs,
         m_OpenXrPairThread, m_OpenXrCopyThread, static_cast<unsigned>(GetCurrentThreadId()),
         m_McCopyQueuedCount * scale, m_McCopyQueueFailCount * scale,
-        m_McCopyMatDoneCount * scale, m_McPresentFallbackCount * scale,
+        m_McCopyMatDoneCount * scale, m_McPresentFallbackCount * scale, m_McPresentDupSkipCount * scale,
         bmvr::g_HalfRatePacing ? 1 : 0, m_HalfRateActive.load(std::memory_order_relaxed) ? 1 : 0);
     m_McCopyQueuedCount = 0;
     m_McCopyQueueFailCount = 0;
     m_McCopyMatDoneCount = 0;
     m_McPresentFallbackCount = 0;
+    m_McPresentDupSkipCount = 0;
     m_OpenXrCopyWaits = 0;
     m_OpenXrCopyWaitMs = 0.0;
     m_OpenXrCopyWaitMaxMs = 0.0;
@@ -21051,6 +21052,8 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     {
         m_McEyeCopyDone = true;
         ++m_McCopyMatDoneCount;
+        const DWORD tick = GetTickCount();
+        m_McCompositeTick.store(tick ? tick : 1, std::memory_order_release);
     }
     static int s_comp;
     if (s_comp < 8)
@@ -21526,6 +21529,7 @@ void VR::ResetMcPipeline()
     m_McPoses[2] = L4D2VROpenXrPoseDesc{};
     m_McEyeCopyQueued = false;
     m_McEyeCopyDone = false;
+    m_McCompositeTick.store(0, std::memory_order_release);
 }
 
 void VR::FinishMcStereoPair()
@@ -24534,7 +24538,26 @@ void VR::SubmitVRTextures()
         // (or already copied). Returning here with no copy froze the HMD on
         // the last menu letterbox: Index SteamVR 2026-09-09 published=0/s
         // after bm_c1a0a while stereo still ran (mc=1, ICallQueue dead).
-        if (McPipelineEnabled() && (m_McEyeCopyQueued || m_McEyeCopyDone))
+        // The material thread's copy publishes every pair with the pose it
+        // was drawn with. A Present that finds both flags already reset (the
+        // main thread has begun its next pair) has nothing new: the eye RTs on
+        // this thread still hold the pair that copy just published. Copied
+        // again here, it went out with the main thread's newer pose, so the
+        // runtime reprojected an old image one frame too far: the picture
+        // shook with head motion, more often the less GPU headroom there was
+        // (user 2026-12-02: mcPresentFallback 4-13/s at 2-4 ms pose wait,
+        // 0/s at 6 ms; constant shaking below 90 fps). Fall back only once
+        // that copy has stopped (queue gone), and never for menus / loading.
+        bool mcCopyLive = false;
+        if (McPipelineEnabled() && !m_McEyeCopyQueued && !m_McEyeCopyDone && m_DirectEyeSubmit
+            && !Want2dMenuPanel() && m_VrPhase != VrPhase::Loading)
+        {
+            const DWORD tick = m_McCompositeTick.load(std::memory_order_acquire);
+            mcCopyLive = tick != 0 && GetTickCount() - tick < 250u;
+            if (mcCopyLive)
+                ++m_McPresentDupSkipCount;
+        }
+        if (McPipelineEnabled() && (m_McEyeCopyQueued || m_McEyeCopyDone || mcCopyLive))
         {
             LogOpenXrPublishRate();
             if (WantHudLayer())
