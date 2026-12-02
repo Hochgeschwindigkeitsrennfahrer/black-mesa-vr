@@ -461,6 +461,16 @@ namespace
             { "Zone right (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Right, 0.5f, -20.f, 20.f, "%.1f" },
             { "Zone up (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Up, 0.5f, -20.f, 20.f, "%.1f" },
             { "Zone size", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Size, 0.05f, 0.2f, 3.f, "%.2f" },
+            // Each side of the box on its own (cm on top of the size).
+            { "Zone back side (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Ext[0], 0.5f, -15.f, 30.f, "%.1f" },
+            { "Zone front side (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Ext[1], 0.5f, -15.f, 30.f, "%.1f" },
+            { "Zone left side (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Ext[2], 0.5f, -15.f, 30.f, "%.1f" },
+            { "Zone right side (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Ext[3], 0.5f, -15.f, 30.f, "%.1f" },
+            { "Zone bottom side (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Ext[4], 0.5f, -15.f, 30.f, "%.1f" },
+            { "Zone top side (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Ext[5], 0.5f, -15.f, 30.f, "%.1f" },
+            // With "Show grip zones": left trigger held in the middle of the picked zone moves it,
+            // at one of its sides drags that side (slide, magazine and seated-magazine zones).
+            { "Edit zones with the left hand", RowKind::Toggle, nullptr, &bmvr::grabzones::g_HandEdit, nullptr, 0, 0, 0, nullptr },
             { "Show developer rows", RowKind::Toggle, "VrPanelDevRows", &bmvr::g_PanelDevRows, nullptr, 0, 0, 0, nullptr },
             // Every row of this tab back to its built-in default (logs, A/B fixes, tests, engine rows;
             // god/noclip/notarget off). "Show developer rows" stays as it is.

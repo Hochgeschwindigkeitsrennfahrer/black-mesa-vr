@@ -17772,8 +17772,9 @@ void VR::ApplyTwoHandWeaponAim()
     const float latchW = [&]() {
         if (!s_latchMs)
             return 1.f;
-        const float k = std::clamp((GetTickCount() - s_latchMs) / 200.f, 0.f, 1.f);
-        return k * k * (3.f - 2.f * k);
+        // Ease-out over 0.1 s (0.2 s smoothstep read as a slow slide on).
+        const float k = std::clamp((GetTickCount() - s_latchMs) / 100.f, 0.f, 1.f);
+        return 1.f - (1.f - k) * (1.f - k) * (1.f - k);
     }();
 
     if (!m_TwoHandActive)
@@ -18789,6 +18790,18 @@ bool VR::UpdateShoulderGestures(bool paused)
     return anyRightIn || (s_rightLeftMs && GetTickCount() - s_rightLeftMs < 1000);
 }
 
+float VR::OffHandTriggerValue() const
+{
+    const int hand = GunHandIsLeft() ? 1 : 0;
+    const L4D2VROpenXrRawHandDesc& r = m_OpenXrLastInputState.rawHands[hand];
+    if (m_RuntimeBackend == VrRuntimeBackend::OpenXR && r.valid)
+        return std::clamp(r.trigger, 0.f, 1.f);
+    vr::InputAnalogActionData_t a{};
+    if (GetAnalogActionData(hand ? m_ActionPrimaryAttack : m_ActionUse, a))
+        return std::clamp(a.x, 0.f, 1.f);
+    return 0.f;
+}
+
 float VR::LeftSupportGripValue() const
 {
     // The off hand's grip (the right hand in the left-handed mode).
@@ -19502,6 +19515,7 @@ void VR::SyncHeldWeaponAngleRows()
         key = m_VmClass.numpadKey;
     }
     bmvr::grabzones::SyncRows(key);
+    bmvr::grabzones::g_EditTrigger = OffHandTriggerValue();
     static std::string& s_key = vm_numpad::g_HeldKey;
     static float s_p = 0.f, s_y = 0.f, s_r = 0.f, s_s = 0.f, s_sc = 0.f, s_sd = 0.f;
     auto it = key.empty() ? vm_numpad::g_Off.end() : vm_numpad::g_Off.find(key);
@@ -26632,8 +26646,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
     }
     // Why a squeeze on a chambered gun did (not) take the slide / handle.
     if (gripEdge && w.chambered && def.boltBone && w.mag != kInHand)
-        Game::logMsg("Mag reload: %s squeeze on a chambered gun: bolt %.2f grip spot %.2f (reach < 1, nearer wins), two-hand %u ms ago, grabbed %d",
-            def.name, g_BoltScore.load(), g_SupportScore.load(), static_cast<unsigned>(now - g_TwoHandOnMs.load()), boltGrab ? 1 : 0);
+        Game::logMsg("Mag reload: %s squeeze on a chambered gun: bolt %.2f grip spot %.2f magazine %.2f (reach < 1), two-hand %u ms ago, grabbed %d",
+            def.name, g_BoltScore.load(), g_SupportScore.load(), g_MagScore.load(),
+            static_cast<unsigned>(now - g_TwoHandOnMs.load()), boltGrab ? 1 : 0);
     if (g_MagPulled.exchange(false) && g_MagHold.load() && (w.mag == kLoaded || w.mag == kDry)
         && (weapon == kWeaponMp5 || weapon == kWeaponGlock))
     {

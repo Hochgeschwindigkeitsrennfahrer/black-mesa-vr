@@ -1948,8 +1948,8 @@ bool BmVrGloves::DrawForEye(
                         VrHandMath::Set(world, r, 3, K[r * 4 + 3] - rt);
                     }
                     // Taking hold: travels from the controller onto the handle.
-                    const float kOn = std::clamp((GetTickCount() - s_xOnMs) / 200.f, 0.f, 1.f);
-                    const float wOn = kOn * kOn * (3.f - 2.f * kOn);
+                    const float kOn = std::clamp((GetTickCount() - s_xOnMs) / 100.f, 0.f, 1.f);
+                    const float wOn = 1.f - (1.f - kOn) * (1.f - kOn) * (1.f - kOn);
                     const Vector tgt(VrHandMath::Get(world, 0, 3), VrHandMath::Get(world, 1, 3), VrHandMath::Get(world, 2, 3));
                     const Vector t = ctrlT + (tgt - ctrlT) * wOn;
                     VrHandMath::Set(world, 0, 3, t.x);

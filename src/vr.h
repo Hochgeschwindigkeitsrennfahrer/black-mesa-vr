@@ -2073,6 +2073,8 @@ private:
     void ApplyViewmodelBasisOffsets();
     void ApplyTwoHandWeaponAim();
     float LeftSupportGripValue() const;
+    // The off hand's trigger, 0..1 (raw OpenXR, else its action).
+    float OffHandTriggerValue() const;
     bool UpdateShoulderGestures(bool paused);
     // Body frame for the grab zones (shoulders, hips, ammo pouch): a body yaw
     // that only follows the head on sustained or large turns, and a point

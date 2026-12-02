@@ -36,8 +36,29 @@ def main(argv):
     ax = [root[r][1] for r in range(3)]
     n = math.sqrt(sum(a * a for a in ax))
     ax = [a / n for a in ax]
-    m1, m3 = P[model.bone('R_Middle1')], P[model.bone('R_Middle3')]
-    piv = [(m1[r][3] + m3[r][3]) * 0.5 for r in range(3)]
+    # Pivot: the handle post's axis at the hand's height (centre of the
+    # Egon_handle vertices within 3 units of the middle knuckle's height);
+    # the middle finger's joints missed it by ~0.5 units, so the post came
+    # through the fingers (user 2026-12-02).
+    m1 = P[model.bone('R_Middle1')]
+    hk = model.bone('Egon_handle')
+    p2b = model.bones[hk]['poseToBone']
+    Hm = P[hk]
+    verts = []
+    for vert in model.rigid_vertices().get(hk, []):
+        b = ma.xform(p2b, vert)
+        verts.append([Hm[r][0] * b[0] + Hm[r][1] * b[1] + Hm[r][2] * b[2] + Hm[r][3] for r in range(3)])
+    knuckle = [m1[r][3] for r in range(3)]
+    def h_of(p):
+        return sum(p[i] * ax[i] for i in range(3))
+    band = [p for p in verts if abs(h_of(p) - h_of(knuckle)) < 3.0]
+    if not band:
+        raise SystemExit('no handle vertices near the hand')
+    cen = [sum(p[i] for p in band) / len(band) for i in range(3)]
+    # On the axis line through that centre, at the knuckle's height.
+    dh = h_of(knuckle) - h_of(cen)
+    piv = [cen[i] + ax[i] * dh for i in range(3)]
+    print('pivot (model space)', [round(x, 2) for x in piv], 'from', len(band), 'vertices')
     c, sn = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
     x, y, z = ax
     Rm = [[c + x * x * (1 - c), x * y * (1 - c) - z * sn, x * z * (1 - c) + y * sn],

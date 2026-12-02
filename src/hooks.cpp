@@ -5869,6 +5869,46 @@ namespace
     // as boxes along the gun's axes (published after ApplyMagReloadBones).
     thread_local bmvr::grabzones::Box t_ZoneBoxes[4];
     thread_local int t_ZoneBoxCount = 0;
+    // The zone picked on the Debug tab, as drawn this frame (hand editing).
+    struct ZoneEditFrame
+    {
+        bool valid = false;
+        Vector c, f, r, u;
+        float half[6]{};
+        float cm = 1.f;
+    };
+    thread_local ZoneEditFrame t_ZoneEdit;
+    thread_local Vector t_FistCentre(0.f, 0.f, 0.f);
+    thread_local bool t_FistOk = false;
+    void AddZoneBoxSides(int zone, const Vector& c, const Vector& f, const Vector& r, const Vector& u, const float half[6],
+        float cm, unsigned color)
+    {
+        if (!bmvr::g_DebugGripZones)
+            return;
+        if (zone == static_cast<int>(std::lround(bmvr::grabzones::g_EditZone)))
+        {
+            t_ZoneEdit.valid = true;
+            t_ZoneEdit.c = c;
+            t_ZoneEdit.f = f;
+            t_ZoneEdit.r = r;
+            t_ZoneEdit.u = u;
+            std::memcpy(t_ZoneEdit.half, half, sizeof(t_ZoneEdit.half));
+            t_ZoneEdit.cm = cm;
+            color = 0xFFFFFFFFu;
+        }
+        if (t_ZoneBoxCount >= 4)
+            return;
+        bmvr::grabzones::Box& b = t_ZoneBoxes[t_ZoneBoxCount++];
+        for (int i = 0; i < 8; ++i)
+        {
+            const Vector p = c + f * ((i & 1) ? half[1] : -half[0]) + r * ((i & 2) ? half[3] : -half[2])
+                + u * ((i & 4) ? half[5] : -half[4]);
+            b.corners[i][0] = p.x;
+            b.corners[i][1] = p.y;
+            b.corners[i][2] = p.z;
+        }
+        b.color = color;
+    }
     void AddZoneBox(const Vector& c, const Vector& f, const Vector& r, const Vector& u, float hf, float hr, float hu,
         unsigned color)
     {
@@ -6567,7 +6607,75 @@ namespace
     {
         t_Ghost = GhostCapture{};
         t_ZoneBoxCount = 0;
+        t_ZoneEdit.valid = false;
+        t_FistOk = false;
         ApplyMagReloadBonesTracked(vr, hdr, bones, nBones, gunOrigin, gunAng, vmScale);
+        // Debug: move / stretch the picked zone with the left hand (trigger).
+        {
+            static thread_local int s_mode = -1;     // -1 none, 6 move, 0..5 a side
+            static thread_local Vector s_hand0;
+            static thread_local bmvr::grabzones::Tune s_tune0;
+            static thread_local bool s_trigWas = false;
+            const bool trig = bmvr::grabzones::g_EditTrigger > 0.6f;
+            const char* key = bmvr::grabzones::KeyOfMagWeapon(MagReload::g_Weapon.load(std::memory_order_relaxed));
+            const int zone = static_cast<int>(std::lround(bmvr::grabzones::g_EditZone));
+            const ZoneEditFrame& z = t_ZoneEdit;
+            if (bmvr::grabzones::g_HandEdit && bmvr::g_DebugGripZones && key && z.valid && t_FistOk)
+            {
+                const Vector d = t_FistCentre - z.c;
+                const float a = d.Dot(z.f), b = d.Dot(z.r), e = d.Dot(z.u);
+                if (trig && !s_trigWas)
+                {
+                    const float na = a / (a < 0.f ? z.half[0] : z.half[1]);
+                    const float nb = b / (b < 0.f ? z.half[2] : z.half[3]);
+                    const float ne = e / (e < 0.f ? z.half[4] : z.half[5]);
+                    const float big = (std::max)(std::fabs(na), (std::max)(std::fabs(nb), std::fabs(ne)));
+                    s_mode = -1;
+                    if (big <= 0.5f)
+                        s_mode = 6;
+                    else if (big <= 1.5f)
+                    {
+                        if (std::fabs(na) >= std::fabs(nb) && std::fabs(na) >= std::fabs(ne))
+                            s_mode = na < 0.f ? 0 : 1;
+                        else if (std::fabs(nb) >= std::fabs(ne))
+                            s_mode = nb < 0.f ? 2 : 3;
+                        else
+                            s_mode = ne < 0.f ? 4 : 5;
+                    }
+                    s_hand0 = t_FistCentre;
+                    s_tune0 = bmvr::grabzones::Get(key, zone);
+                    if (s_mode >= 0)
+                        Game::logMsg("Grab zones: %s zone %d, hand edit %s", key, zone, s_mode == 6 ? "move" : "side");
+                }
+                if (trig && s_mode >= 0)
+                {
+                    const Vector dd = t_FistCentre - s_hand0;
+                    const float df = dd.Dot(z.f) / z.cm, dr = dd.Dot(z.r) / z.cm, du = dd.Dot(z.u) / z.cm;
+                    bmvr::grabzones::Tune t = s_tune0;
+                    if (s_mode == 6)
+                    {
+                        t.fwd += df;
+                        t.right += dr;
+                        t.up += du;
+                    }
+                    else
+                    {
+                        const float along = s_mode < 2 ? df : (s_mode < 4 ? dr : du);
+                        t.ext[s_mode] += (s_mode % 2 == 0) ? -along : along;
+                    }
+                    static thread_local DWORD s_setMs = 0;
+                    const DWORD nowMs = GetTickCount();
+                    if (nowMs - s_setMs > 100)
+                    {
+                        s_setMs = nowMs;
+                        bmvr::grabzones::Set(key, zone, t);
+                    }
+                }
+                if (!trig && s_trigWas && s_mode >= 0)
+                    s_mode = -1;
+            }
+            s_trigWas = trig;
+        }
         if (bmvr::g_DebugGripZones && t_ZoneBoxCount > 0)
         {
             // Where they are drawn (left-handed mode: reflected).
@@ -6707,6 +6815,8 @@ namespace
         const float fistHalf = 0.04f * (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f);
         const float lift = (std::max)(0.f, def.magBelowCentre * vmScale - fistHalf);
         const Vector fistCentre = magAnchor;
+        t_FistCentre = fistCentre;
+        t_FistOk = handOk;
         magAnchor = magAnchor + hf * bmvr::g_VrMagHandForward + hu * (bmvr::g_VrMagHandUp + lift);
         auto local = [](const float* mm, const float* p) {
             return Vector(mm[0] * p[0] + mm[1] * p[1] + mm[2] * p[2] + mm[3],
@@ -6768,12 +6878,22 @@ namespace
                 return (p - (boltPos + f * t)).Length();
             };
             const float boltDist = (std::min)(segDist(anchor), segDist(fistCentre));
-            const float boltReach = 1.5f * bmvr::g_VrBoltGrabRadius * vmScale * boltTune.size;
-            const bool atBolt = handOk && boltDist < boltReach;
+            // A box along the gun (the slide is long), each side tunable
+            // (Debug tab / hand editing); was a capsule of the same size.
+            const float boltR = 1.5f * bmvr::g_VrBoltGrabRadius * vmScale;
+            auto boltBox = [&](const Vector& p) {
+                const Vector dd = p - boltPos;
+                return bmvr::grabzones::BoxScore(dd.Dot(f), dd.Dot(r), dd.Dot(u), 3.f * vmScale + boltR, boltR, boltR, boltTune, zoneCm);
+            };
+            const float boltScore = (std::min)(boltBox(anchor), boltBox(fistCentre));
+            const bool atBolt = handOk && boltScore < 1.f;
             MagReload::g_NearBolt.store(atBolt);
-            MagReload::g_BoltScore.store(handOk ? boltDist / boltReach : 9.f);
-            AddZoneBox(boltPos, f, r, u, 3.f * vmScale + boltReach, boltReach, boltReach,
-                atBolt ? 0xFFFF60FFu : 0xFFC000C0u);
+            MagReload::g_BoltScore.store(handOk ? boltScore : 9.f);
+            {
+                float hb[6];
+                bmvr::grabzones::BoxHalves(3.f * vmScale + boltR, boltR, boltR, boltTune, zoneCm, hb);
+                AddZoneBoxSides(bmvr::grabzones::kBolt, boltPos, f, r, u, hb, zoneCm, atBolt ? 0xFFFF60FFu : 0xFFC000C0u);
+            }
             static thread_local DWORD s_boltLogMs = 0;
             if (handOk && MagReload::g_NeedRack.load() && GetTickCount() - s_boltLogMs > 1000)
             {
@@ -7204,10 +7324,59 @@ namespace
             m[11] += (std::max)(vz * tc - g * tc * tc, -48.f);
         };
         const int st = MagReload::g_State.load(std::memory_order_relaxed);
+        // Shotgun: a shell just went in: from where the fingers held it into
+        // the port and along the tube, 0.25 s (QPC), then the gun's own shell.
+        static thread_local int s_prevSt = -1;
+        static thread_local double s_shAnimQ = 0.0;
+        static thread_local float s_shFrom[12];
+        if (def.tube && st == MagReload::kLoaded && s_prevSt == MagReload::kInHand && s_handMagValid)
+        {
+            std::memcpy(s_shFrom, s_handMag, sizeof(s_shFrom));
+            s_shAnimQ = QpcSeconds();
+        }
+        s_prevSt = st;
         if (st == MagReload::kLoaded || st == MagReload::kDry)
         {
             MagReload::g_NearWell.store(false);
             s_handMagValid = false;
+            if (def.tube && s_shAnimQ > 0.0)
+            {
+                const float k = static_cast<float>((QpcSeconds() - s_shAnimQ) / 0.25);
+                if (k >= 1.f)
+                    s_shAnimQ = 0.0;
+                else
+                {
+                    const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                    const float shellLen = (def.objLength > 0.f ? def.objLength : 4.27f) * vmScale;
+                    const Vector port = well - r * (2.f * 0.01f * upm);
+                    // Target frame: along the tube, the scale of the held shell.
+                    const float s = Vector(s_shFrom[0], s_shFrom[4], s_shFrom[8]).Length();
+                    const float sx = Vector(s_shFrom[0], s_shFrom[4], s_shFrom[8]).Dot(f) >= 0.f ? 1.f : -1.f;
+                    const Vector x = f * sx;
+                    Vector yv = CrossProduct(u, x);
+                    VectorNormalize(yv);
+                    const Vector zv = CrossProduct(x, yv);
+                    const Vector cols[3] = { x * s, yv * s, zv * s };
+                    // 0..0.45: into the port (tip at it); then along the tube.
+                    const float k1 = (std::min)(k / 0.45f, 1.f);
+                    const float e1 = 1.f - (1.f - k1) * (1.f - k1);
+                    const float k2 = std::clamp((k - 0.45f) / 0.55f, 0.f, 1.f);
+                    const Vector centre = port - f * (0.5f * shellLen) + f * (k2 * 1.1f * shellLen);
+                    const float* mc = def.magCenter;
+                    const Vector rc = cols[0] * mc[0] + cols[1] * mc[1] + cols[2] * mc[2];
+                    float tgt[12];
+                    for (int i = 0; i < 3; ++i)
+                        for (int j = 0; j < 3; ++j)
+                            tgt[i * 4 + j] = (&cols[j].x)[i];
+                    tgt[3] = centre.x - rc.x;
+                    tgt[7] = centre.y - rc.y;
+                    tgt[11] = centre.z - rc.z;
+                    for (int q = 0; q < 12; ++q)
+                        m[q] = s_shFrom[q] + (tgt[q] - s_shFrom[q]) * e1;
+                    if (k1 >= 1.f)
+                        std::memcpy(m, tgt, sizeof(tgt));
+                }
+            }
             // Seated from the body (Blue Shift bolt on the rail), also on the
             // frame the unloaded idle is still shown after the seat.
             if (haveSeatFixed)
@@ -7249,10 +7418,15 @@ namespace
                 const bool glockMag = weapon == MagReload::kWeaponGlock;
                 const Vector c = local(m, def.magCenter) - (glockMag ? u * (def.magBelowCentre * vmScale) : Vector(0.f, 0.f, 0.f))
                     + (f * smTune.fwd + r * smTune.right + u * smTune.up) * (upm * 0.01f);
-                const float smReach = (glockMag ? 0.05f : 0.07f) * upm * smTune.size;
-                MagReload::g_MagScore.store((fistCentre - c).Length() / smReach);
-                AddZoneBox(c, f, r, u, smReach, smReach, smReach,
-                    (fistCentre - c).Length() < smReach ? 0xFF60C0FFu : 0xFF2060C0u);
+                const float smBase = (glockMag ? 0.07f : 0.07f) * upm;
+                const Vector dm = fistCentre - c;
+                const float smScore = bmvr::grabzones::BoxScore(dm.Dot(f), dm.Dot(r), dm.Dot(u), smBase, smBase, smBase, smTune, upm * 0.01f);
+                MagReload::g_MagScore.store(smScore);
+                {
+                    float hb[6];
+                    bmvr::grabzones::BoxHalves(smBase, smBase, smBase, smTune, upm * 0.01f, hb);
+                    AddZoneBoxSides(bmvr::grabzones::kSeatedMag, c, f, r, u, hb, upm * 0.01f, smScore < 1.f ? 0xFF60C0FFu : 0xFF2060C0u);
+                }
                 static thread_local bool s_held = false;
                 static thread_local float s_startUp = 0.f;
                 const bool hold = MagReload::g_MagHold.load(std::memory_order_relaxed);
@@ -7959,8 +8133,14 @@ namespace
                     const Vector mouth = local(seat, tipLocal) - A * depth
                         + (f * magTune.fwd + r * magTune.right + u * magTune.up) * cm;
                     const float tipCm = (local(m, tipLocal) - mouth).Length() / cm;
-                    AddZoneBox(mouth, f, r, u, def.tipSnapCm * magTune.size * cm, def.tipSnapCm * magTune.size * cm,
-                        def.tipSnapCm * magTune.size * cm, tipCm <= def.tipSnapCm * magTune.size ? 0xFFFFC040u : 0xFFC07000u);
+                    const Vector dTipM = local(m, tipLocal) - mouth;
+                    const float tipBox = bmvr::grabzones::BoxScore(dTipM.Dot(f), dTipM.Dot(r), dTipM.Dot(u),
+                        def.tipSnapCm * cm, def.tipSnapCm * cm, def.tipSnapCm * cm, magTune, cm);
+                    {
+                        float hb[6];
+                        bmvr::grabzones::BoxHalves(def.tipSnapCm * cm, def.tipSnapCm * cm, def.tipSnapCm * cm, magTune, cm, hb);
+                        AddZoneBoxSides(bmvr::grabzones::kMagIn, mouth, f, r, u, hb, cm, tipBox <= 1.f ? 0xFFFFC040u : 0xFFC07000u);
+                    }
                     float tr = 0.f;
                     for (int j = 0; j < 3; ++j)
                     {
@@ -7973,7 +8153,7 @@ namespace
                     const float rotDeg = std::acos(std::clamp((tr - 1.f) * 0.5f, -1.f, 1.f)) * 57.2958f;
                     if (tipCm > 2.f * def.tipSnapCm + 2.f)
                         s_tipArmed = true;
-                    engage = !s_railOn && s_tipArmed && tipCm <= def.tipSnapCm * magTune.size && rotDeg <= def.slideConeDeg;
+                    engage = !s_railOn && s_tipArmed && tipBox <= 1.f && rotDeg <= def.slideConeDeg;
                     if (!s_railOn && tipCm < 15.f && now - s_tipLogMs > 1000)
                     {
                         s_tipLogMs = now;
@@ -8088,74 +8268,26 @@ namespace
         // loading port from below (a little wiggle room; not from the sides or
         // the top), then slides forward into the tube with the hand and is in
         // once 70 % of it is (user 2026-12-02: like the magazines).
+        // Shotgun (push magazines in, user 2026-12-02): either end of the shell
+        // near the loading port, from below (a roomy box: 7 cm along, 6 cm to
+        // the sides, 10 cm below to 3 cm above) and it goes in: the shell
+        // slides out of the fingers into the port and along the tube by
+        // itself (drawn after the seat, below), the hand stays where it is.
+        bool shellAtPort = false;
         if (def.tube && bmvr::g_MagSlideIn && haveShellTip)
         {
-            static thread_local bool s_shOn = false;
-            static thread_local DWORD s_shMs = 0;
-            static thread_local float s_shF0 = 0.f, s_shU0 = 0.f;
-            if (now - s_shMs > 250)
-                s_shOn = false;
-            s_shMs = now;
             const float cm = unitsPerM * 0.01f;
-            const float shellLen = (def.objLength > 0.f ? def.objLength : 4.27f) * vmScale;
-            Vector lead = shellTip - magAnchor;
-            VectorNormalize(lead);
-            const Vector dTip = shellTip - well;
-            const float alongF = dTip.Dot(f), upT = dTip.Dot(u), sideT = dTip.Dot(r);
-            // Zone (user 2026-12-02: no shell went in): the tip within 6 cm
-            // along the port, 5 cm to either side, from 2 cm above it down to
-            // 10 cm below, pointing up or forward (not down / back).
-            const float sz = wellTune.size;
-            AddZoneBox(well + f * (-1.f * cm) - u * (4.f * cm), f, r, u, 6.f * cm * sz, 5.f * cm * sz, 6.f * cm * sz,
-                s_shOn ? 0xFFFFC040u : 0xFFC07000u);
-            if (!s_shOn && alongF > -7.f * cm * sz && alongF < 5.f * cm * sz && upT < 2.f * cm && upT > -10.f * cm * sz
-                && std::fabs(sideT) < 5.f * cm * sz && (lead.Dot(f) > 0.4f || lead.Dot(u) > 0.4f))
-            {
-                s_shOn = true;
-                s_shF0 = alongF;
-                s_shU0 = upT;
-                Game::logMsg("Mag reload: shell at the loading port (%.1f fwd %.1f up %.1f right cm)", alongF / cm, upT / cm, sideT / cm);
-            }
-            else if (s_shOn && (std::fabs(sideT) > 9.f * cm || upT < s_shU0 - 8.f * cm || upT > 8.f * cm
-                || alongF < s_shF0 - 8.f * cm))
-                s_shOn = false;
-            if (s_shOn)
-            {
-                // Pushed in: forward along the tube or up into the port from
-                // where it was taken, whichever is further.
-                const float p = std::clamp((std::max)(alongF - s_shF0, upT - s_shU0), 0.f, shellLen);
-                // Lying along the tube, tip first.
-                Vector ax(m[0], m[4], m[8]);
-                const float s = ax.Length();
-                const float sx = ax.Dot(lead) >= 0.f ? 1.f : -1.f;
-                const Vector x = f * sx;
-                Vector y = CrossProduct(u, x);
-                VectorNormalize(y);
-                const Vector z = CrossProduct(x, y);
-                const Vector cols[3] = { x * s, y * s, z * s };
-                for (int i = 0; i < 3; ++i)
-                    for (int j = 0; j < 3; ++j)
-                        m[i * 4 + j] = (&cols[j].x)[i];
-                // Shell centre: the tip p into the port, the shell behind it.
-                const float* mc = def.magCenter;
-                const Vector centre = well + f * p - f * (0.5f * shellLen);
-                const Vector rc = cols[0] * mc[0] + cols[1] * mc[1] + cols[2] * mc[2];
-                m[3] = centre.x - rc.x;
-                m[7] = centre.y - rc.y;
-                m[11] = centre.z - rc.z;
-                const float in = p / (shellLen > 1e-4f ? shellLen : 1.f);
-                MagReload::g_MagSlide.store(in, std::memory_order_relaxed);
-                MagReload::g_NearWell.store(in >= 0.7f);
-                MagReload::g_SeatDistCm.store((shellLen - p) / cm, std::memory_order_relaxed);
-                const Vector sh = centre - magAnchor;
-                MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
-                MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
-                MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
-                MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
-                std::memcpy(s_handMag, m, sizeof(s_handMag));
-                s_handMagValid = true;
-                return;
-            }
+            const Vector boxC = well - u * (3.5f * cm);
+            auto portScore = [&](const Vector& p) {
+                const Vector dd = p - boxC;
+                return bmvr::grabzones::BoxScore(dd.Dot(f), dd.Dot(r), dd.Dot(u), 7.f * cm, 6.f * cm, 6.5f * cm, wellTune, cm);
+            };
+            const Vector otherEnd = magAnchor * 2.f - shellTip;
+            const float sc = (std::min)(portScore(shellTip), portScore(otherEnd));
+            shellAtPort = sc <= 1.f;
+            float hb[6];
+            bmvr::grabzones::BoxHalves(7.f * cm, 6.f * cm, 6.5f * cm, wellTune, cm, hb);
+            AddZoneBoxSides(bmvr::grabzones::kMagIn, boxC, f, r, u, hb, cm, shellAtPort ? 0xFFFFC040u : 0xFFC07000u);
             MagReload::g_MagSlide.store(-1.f);
         }
         float dist = ((haveShellTip ? shellTip : magAnchor) - well).Length();
@@ -8216,8 +8348,9 @@ namespace
         const float maxDeg = bmvr::g_VmTuneSeatDeg;
         const bool angleOk = maxDeg >= 179.5f || angleDeg <= maxDeg;
         // Slide-in rail weapons only seat on the rail (above).
-        // Shotgun with push-in: only the loading port from below (above).
-        bool atWell = distCm <= maxCm && angleOk && !rail && !(def.tube && bmvr::g_MagSlideIn && haveShellTip);
+        // Shotgun with push-in: the port box above decides.
+        bool atWell = (def.tube && bmvr::g_MagSlideIn && haveShellTip) ? shellAtPort
+            : (distCm <= maxCm && angleOk && !rail);
         MagReload::g_NearWell.store(atWell);
         MagReload::g_SeatDistCm.store(distCm, std::memory_order_relaxed);
         MagReload::g_SeatAngleDeg.store(angleDeg, std::memory_order_relaxed);

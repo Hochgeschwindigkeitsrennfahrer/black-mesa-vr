@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -17,10 +18,14 @@
 namespace bmvr::grabzones
 {
     float g_EditZone = 0.f, g_Fwd = 0.f, g_Right = 0.f, g_Up = 0.f, g_Size = 1.f;
+    float g_Ext[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+    bool g_HandEdit = false;
+    float g_EditTrigger = 0.f;
 
     namespace
     {
         std::mutex g_Lock;
+        unsigned g_Revision = 0;   // bumped by Set (hand editing): the rows reload
         std::map<std::string, Tune[kZoneCount]> g_Tunes;
         bool g_Loaded = false;
         const char* kZoneNames[kZoneCount] = { "bolt", "magin", "seatedmag", "support", "support2" };
@@ -29,6 +34,13 @@ namespace bmvr::grabzones
         // is on its cocking handle now (was the string + an offset to reach
         // the handle), so only its size carried over.
         struct Builtin { const char* key; int zone; Tune t; };
+        bool Same(const Tune& a, const Tune& b)
+        {
+            for (int i = 0; i < 6; ++i)
+                if (a.ext[i] != b.ext[i])
+                    return false;
+            return a.fwd == b.fwd && a.right == b.right && a.up == b.up && a.size == b.size;
+        }
         const Builtin kBuiltin[] = {
             { "357", kMagIn, { -4.5f, -2.0f, 0.0f, 0.45f } },
             { "crossbow", kBolt, { 0.0f, 0.0f, 0.0f, 0.50f } },
@@ -63,6 +75,12 @@ namespace bmvr::grabzones
                 Tune t;
                 if (!(ss >> key >> zone >> t.fwd >> t.right >> t.up >> t.size))
                     continue;
+                for (float& e : t.ext)
+                    if (!(ss >> e))
+                    {
+                        e = 0.f;
+                        break;
+                    }
                 for (int z = 0; z < kZoneCount; ++z)
                     if (zone == kZoneNames[z])
                     {
@@ -88,11 +106,12 @@ namespace bmvr::grabzones
                     for (const Builtin& b : kBuiltin)
                         if (kv.first == b.key && z == b.zone)
                             def = b.t;
-                    if (t.fwd == def.fwd && t.right == def.right && t.up == def.up && t.size == def.size)
+                    if (Same(t, def))
                         continue;
-                    char buf[160];
-                    std::snprintf(buf, sizeof(buf), "%s %s %.1f %.1f %.1f %.2f\n", kv.first.c_str(), kZoneNames[z],
-                        t.fwd, t.right, t.up, t.size);
+                    char buf[256];
+                    std::snprintf(buf, sizeof(buf), "%s %s %.1f %.1f %.1f %.2f %.1f %.1f %.1f %.1f %.1f %.1f\n",
+                        kv.first.c_str(), kZoneNames[z], t.fwd, t.right, t.up, t.size,
+                        t.ext[0], t.ext[1], t.ext[2], t.ext[3], t.ext[4], t.ext[5]);
                     out << buf;
                 }
         }
@@ -118,6 +137,36 @@ namespace bmvr::grabzones
         return t;
     }
 
+    void BoxHalves(float hf, float hr, float hu, const Tune& t, float cm, float out[6])
+    {
+        const float base[6] = { hf, hf, hr, hr, hu, hu };
+        for (int i = 0; i < 6; ++i)
+            out[i] = (std::max)(base[i] * t.size + t.ext[i] * cm, 0.2f * cm);
+    }
+
+    float BoxScore(float a, float b, float e, float hf, float hr, float hu, const Tune& t, float cm)
+    {
+        float h[6];
+        BoxHalves(hf, hr, hu, t, cm, h);
+        const float sa = std::fabs(a) / (a < 0.f ? h[0] : h[1]);
+        const float sb = std::fabs(b) / (b < 0.f ? h[2] : h[3]);
+        const float se = std::fabs(e) / (e < 0.f ? h[4] : h[5]);
+        return (std::max)(sa, (std::max)(sb, se));
+    }
+
+    void Set(const char* weaponKey, int zone, const Tune& t)
+    {
+        if (!weaponKey || zone < 0 || zone >= kZoneCount)
+            return;
+        std::lock_guard<std::mutex> lk(g_Lock);
+        LoadLocked();
+        g_Tunes[weaponKey][zone] = t;
+        ++g_Revision;
+        SaveLocked();
+        Game::logMsg("Grab zones: %s %s set by hand -> %.1f fwd %.1f right %.1f up cm, size %.2f, sides %.1f %.1f %.1f %.1f %.1f %.1f",
+            weaponKey, kZoneNames[zone], t.fwd, t.right, t.up, t.size, t.ext[0], t.ext[1], t.ext[2], t.ext[3], t.ext[4], t.ext[5]);
+    }
+
     const char* KeyOfMagWeapon(int weapon)
     {
         switch (weapon)
@@ -136,16 +185,18 @@ namespace bmvr::grabzones
     {
         static std::string s_key;
         static int s_zone = -1;
-        static float s_f = 0.f, s_r = 0.f, s_u = 0.f, s_s = 1.f;
+        static float s_f = 0.f, s_r = 0.f, s_u = 0.f, s_s = 1.f, s_e[6]{};
+        static unsigned s_rev = 0;
         const int zone = static_cast<int>(std::lround(g_EditZone));
         if (zone < 0 || zone >= kZoneCount)
             return;
         std::lock_guard<std::mutex> lk(g_Lock);
         LoadLocked();
-        if (weaponKey != s_key || zone != s_zone)
+        if (weaponKey != s_key || zone != s_zone || s_rev != g_Revision)
         {
             s_key = weaponKey;
             s_zone = zone;
+            s_rev = g_Revision;
             Tune t{};
             auto it = g_Tunes.find(weaponKey);
             if (it != g_Tunes.end())
@@ -154,19 +205,28 @@ namespace bmvr::grabzones
             s_r = g_Right = t.right;
             s_u = g_Up = t.up;
             s_s = g_Size = t.size;
+            for (int i = 0; i < 6; ++i)
+                s_e[i] = g_Ext[i] = t.ext[i];
             return;
         }
-        if (weaponKey.empty() || (g_Fwd == s_f && g_Right == s_r && g_Up == s_u && g_Size == s_s))
+        bool extSame = true;
+        for (int i = 0; i < 6; ++i)
+            extSame = extSame && g_Ext[i] == s_e[i];
+        if (weaponKey.empty() || (g_Fwd == s_f && g_Right == s_r && g_Up == s_u && g_Size == s_s && extSame))
             return;
         s_f = g_Fwd;
         s_r = g_Right;
         s_u = g_Up;
         s_s = g_Size;
+        for (int i = 0; i < 6; ++i)
+            s_e[i] = g_Ext[i];
         Tune& t = g_Tunes[weaponKey][zone];
         t.fwd = g_Fwd;
         t.right = g_Right;
         t.up = g_Up;
         t.size = g_Size;
+        for (int i = 0; i < 6; ++i)
+            t.ext[i] = g_Ext[i];
         SaveLocked();
         Game::logMsg("Grab zones: %s %s -> %.1f fwd %.1f right %.1f up cm, size %.2f", weaponKey.c_str(), kZoneNames[zone],
             t.fwd, t.right, t.up, t.size);
