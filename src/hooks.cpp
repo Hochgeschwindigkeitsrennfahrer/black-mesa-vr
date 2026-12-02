@@ -1,5 +1,6 @@
 #include "hooks.h"
 #include "vr_mag_reload.h"
+#include "vr_engine_offhand.h"
 #include "vr_grab_zones.h"
 #include "vr_xbow_cock_bshift.h"
 #include "vr_xbow_cock_bm.h"
@@ -5137,6 +5138,9 @@ namespace
     }
 
     thread_local bool t_KeepLeftHand = false;
+    // The off hand drawn by the game this draw (vr_engine_offhand.h).
+    thread_local bool t_EngineOffHand = false;
+    thread_local float t_EngineOffRel[EngineOffHand::kJoints][12];
     thread_local int t_LeftHandBones[24]{};
     thread_local int t_LeftHandCount = 0;
     // Left forearm/arm bones folded into the kept L_Wrist (keepLeftHand).
@@ -14681,6 +14685,16 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         && m_VR->m_VmClass.twoHand && (m_VR->TwoHandGripActive() || bmvr::g_VrSupportHandForce)
                         && !MagReload::g_ScrubActive.load(std::memory_order_relaxed)
                         && magSt != MagReload::kInHand && !otherGrab);
+                    // Otherwise the off hand, posed by the glove, drawn as the
+                    // gun's own left hand (vr_engine_offhand.h).
+                    t_EngineOffHand = false;
+                    if (!t_KeepLeftHand && gunRightHand && bmvr::g_EngineOffHand && !bmvr::g_LeftHanded
+                        && !std::strstr(modelName, "v_satchel") && FindStudioBoneIndex(hdr, "L_Wrist") >= 0
+                        && EngineOffHand::Read(t_EngineOffRel, 100))
+                    {
+                        t_EngineOffHand = true;
+                        t_KeepLeftHand = true;
+                    }
                     CollapseViewmodelArmBones(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, t_KeepLeftHand);
                     if (bmvr::g_VrSupportHandForce)
                     {
@@ -14698,7 +14712,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                                 key & 32 ? 1 : 0, t_LeftHandCount);
                         }
                     }
-                    if (t_KeepLeftHand && t_LeftHandCount > 0)
+                    if (t_KeepLeftHand && t_LeftHandCount > 0 && !t_EngineOffHand)
                     {
                         const DWORD nowMs = GetTickCount();
                         MagReload::g_SupportHandFromGunMs.store(nowMs ? nowMs : 1, std::memory_order_relaxed);
@@ -14740,12 +14754,97 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     needScale ? scale : 1.f);
                 if (gunRightHand && modelName && std::strstr(modelName, "v_egon"))
                     SnapGluonRightHand(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
+                if (gunRightHand && t_EngineOffHand && t_KeepLeftHand && t_LeftHandCount > 0)
+                {
+                    // The glove's pose on the gun's own left hand, at the off
+                    // hand's pose of this frame.
+                    static thread_local unsigned char* s_eoHdr = nullptr;
+                    static thread_local int s_eoBone[EngineOffHand::kJoints];
+                    static thread_local int s_eoNub[5];
+                    if (s_eoHdr != hdr)
+                    {
+                        s_eoHdr = hdr;
+                        for (int j = 0; j < EngineOffHand::kJoints; ++j)
+                            s_eoBone[j] = FindStudioBoneIndex(hdr, EngineOffHand::kBoneNames[j]);
+                        static const char* kNubs[5] = { "L_Thumbnub", "L_Indexnub", "L_Middlenub", "L_Ringnub", "L_Pinkynub" };
+                        for (int f = 0; f < 5; ++f)
+                            s_eoNub[f] = FindStudioBoneIndex(hdr, kNubs[f]);
+                    }
+                    // The kept left-hand bones the glove has no joint for
+                    // (fingertip nubs: with their finger's last joint; any
+                    // other: with the wrist) ride along rigidly.
+                    struct Rider { int bone, carrier; float rel[3][4]; };
+                    Rider riders[24];
+                    int nRiders = 0;
+                    for (int q = 0; q < t_LeftHandCount && nRiders < 24; ++q)
+                    {
+                        const int b = t_LeftHandBones[q];
+                        bool own = false;
+                        for (int j = 0; j < EngineOffHand::kJoints; ++j)
+                            own = own || s_eoBone[j] == b;
+                        if (own || b < 0 || b >= nBones)
+                            continue;
+                        int carrier = s_eoBone[0];
+                        for (int f = 0; f < 5; ++f)
+                            if (s_eoNub[f] == b)
+                                carrier = s_eoBone[1 + f * 3 + 2];
+                        if (carrier < 0 || carrier >= nBones)
+                            continue;
+                        float inv[3][4];
+                        if (!InvertMatrix3x4General(g_ScaledViewmodelBones[slot][carrier], inv))
+                            continue;
+                        Rider& rd = riders[nRiders++];
+                        rd.bone = b;
+                        rd.carrier = carrier;
+                        MulMatrix3x4(inv, g_ScaledViewmodelBones[slot][b], rd.rel);
+                    }
+                    Vector hp;
+                    QAngle ha;
+                    if (OffhandPoseInGunFrame(m_VR, hp, ha))
+                    {
+                        Vector hf, hr, hu;
+                        QAngle::AngleVectors(ha, &hf, &hr, &hu);
+                        int done = 0;
+                        for (int j = 0; j < EngineOffHand::kJoints; ++j)
+                        {
+                            const int b = s_eoBone[j];
+                            if (b < 0 || b >= nBones)
+                                continue;
+                            float (*B)[4] = g_ScaledViewmodelBones[slot][b];
+                            const float* rl = t_EngineOffRel[j];
+                            for (int c = 0; c < 4; ++c)
+                            {
+                                const Vector w = hf * rl[0 * 4 + c] + hr * rl[1 * 4 + c] + hu * rl[2 * 4 + c]
+                                    + (c == 3 ? hp : Vector(0.f, 0.f, 0.f));
+                                B[0][c] = w.x;
+                                B[1][c] = w.y;
+                                B[2][c] = w.z;
+                            }
+                            ++done;
+                        }
+                        for (int q = 0; q < nRiders; ++q)
+                            MulMatrix3x4(g_ScaledViewmodelBones[slot][riders[q].carrier], riders[q].rel,
+                                g_ScaledViewmodelBones[slot][riders[q].bone]);
+                        if (done > 0)
+                        {
+                            const DWORD em = GetTickCount();
+                            EngineOffHand::g_DrawnMs.store(em ? em : 1, std::memory_order_relaxed);
+                        }
+                        static bool s_eoLogged = false;
+                        if (!s_eoLogged)
+                        {
+                            s_eoLogged = true;
+                            Game::logMsg("Off hand drawn by the game: %d of %d hand bones on %s", done,
+                                EngineOffHand::kJoints, modelName);
+                        }
+                    }
+                }
                 if (gunRightHand)
                 {
                     RestoreKeptForearms(&g_ScaledViewmodelBones[slot][0][0][0], nBones);
                     // Where the kept left wrist is drawn (unreflected, as the
                     // glove's data): the glove eases back from there.
-                    if (t_KeepLeftHand && t_LeftHandCount > 0)
+                    if (t_KeepLeftHand && t_LeftHandCount > 0 && !t_EngineOffHand)
                     {
                         static thread_local unsigned char* s_kwHdr = nullptr;
                         static thread_local int s_kw = -1;

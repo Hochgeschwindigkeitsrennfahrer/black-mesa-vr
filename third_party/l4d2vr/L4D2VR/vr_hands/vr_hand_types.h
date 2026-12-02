@@ -45,6 +45,9 @@ struct VrHandMeshAsset
     // space, unrolled (bindMatrices rebase the finger frames for the curl
     // hinges). Joint-local translations are in glove units. Empty otherwise.
     std::vector<VrHandMatrix4> sourceBoneBind;
+    // BMVR: glove units per source model unit (sourceBoneBind's rotations are
+    // unscaled; the mesh is scaled by this). 0 = not a Black Mesa hand.
+    float sourceUnitScale = 0.f;
     std::vector<std::uint8_t> baseColorTextureBytes;
     std::uint32_t fallbackColorArgb = 0xFFFFFFFFu;
     std::string sourcePath;

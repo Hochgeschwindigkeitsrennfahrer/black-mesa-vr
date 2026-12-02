@@ -966,6 +966,7 @@ namespace bmvr
     // (no config key since 2026-11-18); the glove files are only the fallback
     // when building them fails. Cvar bmvr_hands_blackmesa stays for A/B tests.
     extern bool g_VrHandsBlackMesa;
+    extern bool g_EngineOffHand; // off hand drawn by the game as the gun's own left hand (vr_engine_offhand.h)
     extern float g_VrHandsBlackMesaScale;
     // The weapon's own right hand (viewmodel arms, left arm + forearms collapsed) on the gun.
     extern bool g_VrGunRightHand;

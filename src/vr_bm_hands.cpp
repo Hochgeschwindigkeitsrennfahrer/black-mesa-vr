@@ -1856,6 +1856,7 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
 
     out.jointNames = names;
     out.jointParents = parents;
+    out.sourceUnitScale = scale / kUnitsPerMeter;
     for (const M4& m : bind)
     {
         VrHandMatrix4 b, ib;

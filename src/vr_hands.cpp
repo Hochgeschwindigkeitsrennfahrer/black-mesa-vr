@@ -8,6 +8,7 @@
 #include "vr_hand_math.h"
 #include "vr_hand_renderer_d3d9.h"
 #include "vr_mag_reload.h"
+#include "vr_engine_offhand.h"
 #include "vr_reload_ghost.h"
 
 #include "openvr.h"
@@ -2361,6 +2362,47 @@ bool BmVrGloves::DrawForEye(
             mirror.m[3] = mirror.m[7] = mirror.m[11] = 0.f;
             mirror.m[15] = 1.f;
             world = VrHandMath::Multiply(mirror, world);
+        }
+        // The off hand drawn by the game (vr_engine_offhand.h): every joint's
+        // source-bone frame (world x palette x source bind, rotation scaled to
+        // model units) in the controller's frame. Published after the last
+        // eye, so both eyes of the next frame use the same pose.
+        if (!rightHand && !lefty && bmvr::g_EngineOffHand && hand.asset.sourceUnitScale > 0.f
+            && hand.asset.sourceBoneBind.size() >= static_cast<size_t>(EngineOffHand::kJoints)
+            && hand.palette.size() >= static_cast<size_t>(EngineOffHand::kJoints))
+        {
+            if (stereoEye == 2)
+            {
+                Vector cf, cr, cu;
+                QAngle::AngleVectors(*angles[i], &cf, &cr, &cu);
+                const Vector& co = *origins[i];
+                const float k = hand.asset.sourceUnitScale;
+                float rel[EngineOffHand::kJoints][12];
+                for (int j = 0; j < EngineOffHand::kJoints; ++j)
+                {
+                    VrHandMatrix4 pal = VrHandMath::Identity();
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 4; ++c)
+                            VrHandMath::Set(pal, r, c, hand.palette[static_cast<size_t>(j)].v[r * 4 + c]);
+                    const VrHandMatrix4 M = VrHandMath::Multiply(world,
+                        VrHandMath::Multiply(pal, hand.asset.sourceBoneBind[static_cast<size_t>(j)]));
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        Vector col(VrHandMath::Get(M, 0, c), VrHandMath::Get(M, 1, c), VrHandMath::Get(M, 2, c));
+                        if (c < 3)
+                            col = col * k;
+                        else
+                            col = col - co;
+                        rel[j][0 * 4 + c] = col.Dot(cf);
+                        rel[j][1 * 4 + c] = col.Dot(cr);
+                        rel[j][2 * 4 + c] = col.Dot(cu);
+                    }
+                }
+                EngineOffHand::Publish(rel);
+            }
+            const unsigned em = EngineOffHand::g_DrawnMs.load(std::memory_order_relaxed);
+            if (em && GetTickCount() - em < 150)
+                continue;
         }
         const VrHandMatrix4 wvp = VrHandMath::Multiply(projection, VrHandMath::Multiply(camera, world));
 

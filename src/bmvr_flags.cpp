@@ -465,6 +465,8 @@ namespace bmvr
     float g_VrHandsRightGripRotZ = -180.f;
     bool g_VrHandsUseHevGloves = true;
     bool g_VrHandsBlackMesa = true;
+    // The off hand drawn by the game as the gun's own left hand (EngineOffHand).
+    bool g_EngineOffHand = true;
     bool g_VrGunRightHand = true;
     bool g_VrStockHandPose = true;
     bool g_VrSupportHandLock = true;
@@ -1721,6 +1723,8 @@ namespace bmvr
                 g_VrClipHandRpgFlip = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrGunRightHand") == 0)
                 g_VrGunRightHand = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrEngineOffHand") == 0)
+                g_EngineOffHand = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrStockHandPose") == 0)
                 g_VrStockHandPose = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrSatchelHands") == 0)

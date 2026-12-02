@@ -118,6 +118,8 @@ namespace bmvr
               Kind::Float, -135.f, 135.f, nullptr, &g_VrHandsRollDeg },
             { "bmvr_hands_blackmesa", "VR: hands built from Black Mesa's own first-person arms (game files) instead of the glove files",
               Kind::Bool, 0.f, 1.f, &g_VrHandsBlackMesa, nullptr },
+            { "bmvr_engine_off_hand", "VR: off hand drawn by the game as the gun's own left hand (same lighting as the gun hand); 0 = the mod's glove",
+              Kind::Bool, 0.f, 1.f, &g_EngineOffHand, nullptr },
             { "bmvr_physical_weapons", "VR: physical weapons master switch: manual reloads, grenade pin, support hand pose/lock, satchel/snark hand throw, recoil",
               Kind::Bool, 0.f, 1.f, &g_PhysicalWeapons, nullptr },
             { "bmvr_mag_reload", "VR: manual magazines, MP5 + glock (reload ejects, left grip at the left hip takes one, seat it, pull the bolt/slide)",
