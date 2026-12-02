@@ -1620,47 +1620,26 @@ bool BmVrGloves::DrawForEye(
         }
         else if (s_lastPart >= 0 && m_Impl->ghostLoaded[s_lastPart])
         {
-            // Switched off: squashed to a horizontal line (0.11 s, bright),
-            // the line to a dot (0.09 s), the dot fades (0.1 s).
+            // Switched off: the start flicker backwards (user 2026-12-02: the
+            // squash left its box), in place, 0.4 s.
             if (!s_offMs)
                 s_offMs = now ? now : 1;
-            const float t = (now - s_offMs) * 0.001f;
-            if (t >= 0.30f)
+            const float t = 0.40f - (now - s_offMs) * 0.001f;
+            if (t <= 0.f)
                 s_lastPart = -1;
             else
             {
-                float sz = 1.f, sxy = 1.f, br = 1.f;
-                if (t < 0.11f)
-                {
-                    const float k = t / 0.11f;
-                    sz = 1.f - 0.97f * k * k;
-                    br = 1.f + 0.8f * k;
-                }
-                else if (t < 0.20f)
-                {
-                    const float k = (t - 0.11f) / 0.09f;
-                    sz = 0.03f;
-                    sxy = 1.f - 0.97f * k;
-                    br = 1.8f;
-                }
-                else
-                {
-                    sz = 0.03f;
-                    sxy = 0.03f;
-                    br = 1.8f * (1.f - (t - 0.20f) / 0.10f);
-                }
+                float bulb = 1.f;
+                if (t < 0.04f) bulb = 0.55f;
+                else if (t < 0.09f) bulb = 0.05f;
+                else if (t < 0.15f) bulb = 0.85f;
+                else if (t < 0.21f) bulb = 0.12f;
+                else if (t < 0.26f) bulb = 1.f;
+                else if (t < 0.30f) bulb = 0.45f;
+                else if (t < 0.40f) bulb = 0.6f + 4.f * (t - 0.30f);
                 m_Impl->ghostPalette = s_lastPal;
-                const float S[3] = { sxy, sxy, sz };
-                for (auto& rw : m_Impl->ghostPalette)
-                    for (int r = 0; r < 3; ++r)
-                    {
-                        for (int c = 0; c < 3; ++c)
-                            rw.v[r * 4 + c] *= S[r];
-                        rw.v[r * 4 + 3] = s_lastC[r] + (rw.v[r * 4 + 3] - s_lastC[r]) * S[r];
-                    }
                 gp = s_lastGp;
-                gp.brightness = s_lastGp.brightness * br;
-                gp.time = s_lastGp.time;
+                gp.brightness = std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f) * bulb;
                 drawPart = s_lastPart;
             }
         }
