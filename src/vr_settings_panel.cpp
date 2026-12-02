@@ -4483,8 +4483,7 @@ void VR::DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         return;
     const bool loading = std::strcmp(text, "LOADING") == 0;
     // Same spot as the old toast: 30 units ahead, 5 down, head-locked.
-    const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    const Vector po = GetViewOrigin(body) + fwd * 30.f - up * 5.f;
+    const Vector po = HeadDrawOrigin() + fwd * 30.f - up * 5.f;
     // Cell = one font pixel; advance 6 cells, line pitch 10. Every hint has
     // the same letter size (user 2026-11-30: long ones came out smaller);
     // a long one wraps at spaces onto more lines instead.
@@ -5308,9 +5307,7 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         return true;
     };
     // Both eyes share the head-centred placement, so it fuses at 30 HU.
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    const Vector head = GetViewOrigin(body);
-    Vector po = head + fwd * 30.f - up * 5.f;
+    Vector po = HeadDrawOrigin() + fwd * 30.f - up * 5.f;
     Vector qr = right, qu = up;
     // Small (reload hints): 4.2 (3.5 was hard to read, user 2026-11-18).
     // hw is per 512 texels, so a wider texture keeps the letter size.

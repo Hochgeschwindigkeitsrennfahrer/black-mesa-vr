@@ -1477,6 +1477,9 @@ public:
     // Body origin + turn offset for drawing world-latched menus: the drawing
     // frame's snapshot while one is drawn (MC), else the live values.
     void MenuDrawBody(Vector& body, float& rotationOffsetY) const;
+    // The head (centre eye) for head-locked overlays, from the same snapshot
+    // as the eyes they are drawn into (see MenuDrawBody).
+    Vector HeadDrawOrigin() const;
     // Right wrist of the gun's own hands for the cuff cap: the drawing
     // frame's snapshot while one is drawn (MC), else the latest published
     // (within 100 ms). False = no cap.

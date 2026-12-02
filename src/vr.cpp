@@ -15002,6 +15002,19 @@ void VR::MenuDrawBody(Vector& body, float& rotationOffsetY) const
     rotationOffsetY = m_RotationOffsetY.load(std::memory_order_acquire);
 }
 
+Vector VR::HeadDrawOrigin() const
+{
+    // The live body is a tick ahead of the snapshot eyes while walking, so a
+    // head-locked toast placed from it rubber-banded (user 2026-12-02), like
+    // the weapon menu before MenuDrawBody.
+    if (const HandDrawSnap* snap = t_HandSnap)
+        return snap->eyeOrig[0];
+    Vector body;
+    float rotY = 0.f;
+    MenuDrawBody(body, rotY);
+    return GetViewOrigin(body);
+}
+
 bool VR::HudValuesForDraw(int& health, int& armor, int& clip, int& reserve, int& secondary, int& air) const
 {
     if (const HandDrawSnap* snap = t_HandSnap)
