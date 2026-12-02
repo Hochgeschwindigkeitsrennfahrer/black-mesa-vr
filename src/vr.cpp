@@ -9321,7 +9321,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
                 // a few units in front of the rungs, and an origin already
                 // past it (standing close, issue #30) turned the yaw ~180
                 // deg away from the ladder, so the mount walked backwards.
-                if (m_LadderPin[h].valid && bmvr::g_LadderMountFacesRung)
+                if (m_LadderPin[h].valid)
                 {
                     const float rx = m_LadderPin[h].rung.x - origin.x;
                     const float ry = m_LadderPin[h].rung.y - origin.y;
@@ -9411,7 +9411,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         if (m_LadderPin[h].valid)
         {
             const float pd = (world[h] - m_LadderPin[h].world - m_LadderPin[h].slack).Length();
-            const bool mounting = s_mountUntil != 0 && bmvr::g_LadderMountKeepsHand;
+            const bool mounting = s_mountUntil != 0;
             const char* why = !grip[h] ? "grip released" : !valid[h] ? "tracking lost"
                 : (pd > kRungLeaveHu && !mounting) ? "hand pulled off the rung" : nullptr;
             if (why)
@@ -9543,7 +9543,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
                 float slack[2]{};
                 for (int h = 0; h < 2; ++h)
                 {
-                    if (!m_LadderPin[h].valid || !bmvr::g_LadderMountKeepsHand)
+                    if (!m_LadderPin[h].valid)
                         continue;
                     m_LadderPin[h].slack = world[h] - m_LadderPin[h].world;
                     slack[h] = m_LadderPin[h].slack.Length();
