@@ -25549,8 +25549,11 @@ int MagReload::WantedClipHandPose()
             return ClipHandPose::kPinPulled;
     }
     const int w = g_Weapon.load(std::memory_order_relaxed);
+    // Also fired dry (user 2026-12-02: after emptying it the hand did not sit
+    // on the held magazine until it came free; only kLoaded snapped).
     if (w == kWeaponMp5 && g_MagHold.load(std::memory_order_relaxed)
-        && g_State.load(std::memory_order_relaxed) == kLoaded && !g_BoltGrab.load(std::memory_order_relaxed))
+        && (g_State.load(std::memory_order_relaxed) == kLoaded || g_State.load(std::memory_order_relaxed) == kDry)
+        && !g_BoltGrab.load(std::memory_order_relaxed))
         return ClipHandPose::kMp5Mag;
     if (g_BoltGrab.load(std::memory_order_relaxed))
     {
