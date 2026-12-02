@@ -6963,14 +6963,14 @@ namespace
             {
                 // The lever's grip point (as drawn): the glove pass puts the
                 // pinch there after locking its turn (one place, no wobble).
-                // The knob runs along the handle's x (centre at x 1.3); its arm
-                // along -y, out from the gun: the fist sits 1.5 cm further out
-                // (user 2026-12-02 screenshot: the knob was at the fist's edge).
-                Vector knob(zb[0], zb[4], zb[8]), arm(-zb[1], -zb[5], -zb[9]);
+                // The knob (v_crossbow "handle" mesh): a cylinder along the
+                // bone's y from -3.91 to -0.06 at x 2.05..2.70, z -0.28..0.38;
+                // the arm is the thin rod along x at y 0. The fist goes round
+                // the knob's middle, its axis +y (up to the arm).
+                static const float kKnobCentre[3] = { 2.37f, -2.0f, 0.05f };
+                Vector knob(zb[1], zb[5], zb[9]);
                 VectorNormalize(knob);
-                VectorNormalize(arm);
-                const float upmH = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
-                const Vector tgt = MirrorGunPoint(boltPos + arm * (0.015f * upmH));
+                const Vector tgt = MirrorGunPoint(local(zb, kKnobCentre));
                 const Vector kw = MirrorGunDir(knob);
                 MagReload::g_HandleAxis[0].store(kw.x, std::memory_order_relaxed);
                 MagReload::g_HandleAxis[1].store(kw.y, std::memory_order_relaxed);
@@ -7573,9 +7573,14 @@ namespace
                     s_a0 = alongA;
                 if (hold && alongA > s_a0)
                     s_a0 = alongA;
+                // Out only past the full travel and 3 cm more (user
+                // 2026-12-02: at 75 % it came out too easily and flapped back
+                // in); never from a hold that came from seating it.
+                const bool fromSeat = MagReload::g_MagHoldFromSeat.load(std::memory_order_relaxed);
                 if (hold)
                 {
-                    const float p = std::clamp(alongA - s_a0, -travel, 0.f);
+                    const float raw = alongA - s_a0;
+                    const float p = fromSeat ? 0.f : std::clamp(raw, -travel, 0.f);
                     m[3] += A.x * p;
                     m[7] += A.y * p;
                     m[11] += A.z * p;
@@ -7585,10 +7590,10 @@ namespace
                     MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
                     MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
                     MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
-                    if (-p >= 0.75f * travel && !MagReload::g_MagPulled.load())
+                    if (!fromSeat && -raw >= travel + 0.03f * upm && !MagReload::g_MagPulled.load())
                     {
                         MagReload::g_MagPulled.store(true);
-                        Game::logMsg("Mag reload: %s magazine pulled %.1f cm out along the well", def.name, -p / upm * 100.f);
+                        Game::logMsg("Mag reload: %s magazine pulled %.1f cm out along the well", def.name, -raw / upm * 100.f);
                     }
                 }
                 // (Was never set: the start point followed the hand and the

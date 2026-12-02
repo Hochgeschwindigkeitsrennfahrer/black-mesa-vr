@@ -1338,6 +1338,47 @@ namespace
         }
     }
 
+    // The left fist in the glove's own space (before its world matrix): the
+    // grip tunnel's centre (circumcentre of the middle finger's joints), its
+    // axis (pinky -> index knuckle) and the wrist.
+    bool LeftFistFrameLocal(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
+        Vector& centre, Vector& axis, Vector& wrist)
+    {
+        static const VrHandMeshAsset* s_asset = nullptr;
+        static int s_j[6] = { -1, -1, -1, -1, -1, -1 };
+        if (s_asset != &asset)
+        {
+            s_asset = &asset;
+            const char* names[6] = { "wrist_l", "finger_index_0_l", "finger_pinky_0_l", "finger_middle_0_l",
+                "finger_middle_1_l", "finger_middle_2_l" };
+            for (int k = 0; k < 6; ++k)
+                s_j[k] = FindNameIndex(asset.jointNames, names[k]);
+        }
+        Vector p[6];
+        for (int k = 0; k < 6; ++k)
+        {
+            const int j = s_j[k];
+            if (j < 0 || static_cast<size_t>(j) >= palette.size() || static_cast<size_t>(j) >= asset.bindMatrices.size())
+                return false;
+            const VrHandMatrix4& bind = asset.bindMatrices[static_cast<size_t>(j)];
+            const float b[3] = { VrHandMath::Get(bind, 0, 3), VrHandMath::Get(bind, 1, 3), VrHandMath::Get(bind, 2, 3) };
+            const auto& r = palette[static_cast<size_t>(j)].v;
+            p[k] = Vector(r[0] * b[0] + r[1] * b[1] + r[2] * b[2] + r[3], r[4] * b[0] + r[5] * b[1] + r[6] * b[2] + r[7],
+                r[8] * b[0] + r[9] * b[1] + r[10] * b[2] + r[11]);
+        }
+        wrist = p[0];
+        axis = p[1] - p[2];
+        if (VectorNormalize(axis) < 1e-3f)
+            return false;
+        const Vector m0 = p[3], uu = p[4] - p[3], vv = p[5] - p[3];
+        const Vector n = CrossProduct(uu, vv);
+        const float n2 = n.Dot(n);
+        centre = (p[3] + p[4] + p[5]) * (1.f / 3.f);
+        if (n2 > 1e-4f)
+            centre = m0 + (CrossProduct(n, uu) * vv.Dot(vv) + CrossProduct(vv, n) * uu.Dot(uu)) * (0.5f / n2);
+        return true;
+    }
+
     void StoreLeftFistCentre(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         const VrHandMatrix4& world, const Vector& controller, const QAngle& controllerAng)
     {
@@ -1952,7 +1993,77 @@ bool BmVrGloves::DrawForEye(
             for (int r = 0; r < 3; ++r)
                 s += VrHandMath::Get(world, r, 0) * VrHandMath::Get(world, r, 0);
             s = std::sqrt(s);
-            if (lock && s > 1e-6f)
+            // The fist set on the knob in one fixed way, whatever the hand's
+            // turn (user 2026-12-02: it followed the hand's turn and sat
+            // skewed): the grip tunnel along the knob, index side up to the
+            // arm, the wrist back toward the player (a handshake grip, the
+            // fingers round the knob's front), eased in over 0.1 s.
+            bool fixedGrip = false;
+            {
+                static bool s_fixWas = false;
+                static DWORD s_fixMs = 0;
+                static float s_fixFrom[16];
+                const unsigned hms = MagReload::g_HandleTargetMs.load(std::memory_order_relaxed);
+                Vector fc, fa, fw;
+                if (lock && s > 1e-6f && hms && GetTickCount() - hms < 100
+                    && LeftFistFrameLocal(hand.asset, hand.palette, fc, fa, fw))
+                {
+                    Vector K(MagReload::g_HandleAxis[0].load(std::memory_order_relaxed),
+                        MagReload::g_HandleAxis[1].load(std::memory_order_relaxed),
+                        MagReload::g_HandleAxis[2].load(std::memory_order_relaxed));
+                    Vector D(-MagReload::g_GunAxes[0].load(std::memory_order_relaxed),
+                        -MagReload::g_GunAxes[1].load(std::memory_order_relaxed),
+                        -MagReload::g_GunAxes[2].load(std::memory_order_relaxed));
+                    Vector e2 = fw - fc;
+                    e2 = e2 - fa * e2.Dot(fa);
+                    if (VectorNormalize(K) > 0.5f && VectorNormalize(e2) > 1e-3f)
+                    {
+                        D = D - K * D.Dot(K);
+                        if (VectorNormalize(D) > 1e-3f)
+                        {
+                            const Vector e3 = CrossProduct(fa, e2), E3 = CrossProduct(K, D);
+                            const Vector e[3] = { fa, e2, e3 }, E[3] = { K, D, E3 };
+                            float R[3][3];
+                            for (int r = 0; r < 3; ++r)
+                                for (int q = 0; q < 3; ++q)
+                                {
+                                    R[r][q] = 0.f;
+                                    for (int k = 0; k < 3; ++k)
+                                    {
+                                        const float Er = r == 0 ? E[k].x : r == 1 ? E[k].y : E[k].z;
+                                        const float eq = q == 0 ? e[k].x : q == 1 ? e[k].y : e[k].z;
+                                        R[r][q] += Er * eq;
+                                    }
+                                }
+                            const float tg[3] = { MagReload::g_HandleTarget[0].load(std::memory_order_relaxed),
+                                MagReload::g_HandleTarget[1].load(std::memory_order_relaxed),
+                                MagReload::g_HandleTarget[2].load(std::memory_order_relaxed) };
+                            const float cv[3] = { fc.x, fc.y, fc.z };
+                            if (!s_fixWas)
+                            {
+                                std::memcpy(s_fixFrom, world.m.data(), sizeof(s_fixFrom));
+                                s_fixMs = GetTickCount();
+                            }
+                            for (int r = 0; r < 3; ++r)
+                            {
+                                for (int q = 0; q < 3; ++q)
+                                    VrHandMath::Set(world, r, q, s * R[r][q]);
+                                VrHandMath::Set(world, r, 3, tg[r] - s * (R[r][0] * cv[0] + R[r][1] * cv[1] + R[r][2] * cv[2]));
+                            }
+                            const float k = (GetTickCount() - s_fixMs) / 100.f;
+                            if (k < 1.f)
+                            {
+                                const float wk = 1.f - (1.f - k) * (1.f - k);
+                                for (int q = 0; q < 16; ++q)
+                                    world.m[q] = s_fixFrom[q] + (world.m[q] - s_fixFrom[q]) * wk;
+                            }
+                            fixedGrip = true;
+                        }
+                    }
+                }
+                s_fixWas = fixedGrip;
+            }
+            if (lock && s > 1e-6f && !fixedGrip)
             {
                 float W[3][3];
                 for (int r = 0; r < 3; ++r)

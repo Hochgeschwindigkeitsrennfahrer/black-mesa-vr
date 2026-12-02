@@ -25033,6 +25033,7 @@ std::atomic<int> MagReload::g_State{ MagReload::kLoaded };
 std::atomic<bool> MagReload::g_SlideLocked{ false };
 std::atomic<bool> MagReload::g_BoltGrab{ false };
 std::atomic<bool> MagReload::g_MagHold{ false };
+std::atomic<bool> MagReload::g_MagHoldFromSeat{ false };
 std::atomic<bool> MagReload::g_BoltRearm{ false };
 std::atomic<float> MagReload::g_GloveShift[3]{};
 std::atomic<unsigned> MagReload::g_GloveShiftMs{ 0 };
@@ -26603,6 +26604,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     {
         s_gripEdgeMs = 0;
         g_MagHold.store(true);
+        g_MagHoldFromSeat.store(false);
         g_MagPulled.store(false);
         PulseHandHaptic(OffHandRole(), 1200, 0.4f);
         Game::logMsg("Mag reload: %s seated magazine grabbed (reach %.2f)", def.name, g_MagScore.load());
@@ -26683,7 +26685,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // MP5: seated with the grip still held, the hand stays on the
             // magazine until the grip opens.
             if (weapon == kWeaponMp5 && gripDown)
+            {
                 g_MagHold.store(true);
+                g_MagHoldFromSeat.store(true);
+            }
             Game::logMsg("Mag reload: %s seated (%.1f cm, %.0f deg; clip %d, game reload %d, chambered %d)",
                 def.name, g_SeatDistCm.load(), g_SeatAngleDeg.load(), clip, s_pulseReload ? 1 : 0, w.chambered ? 1 : 0);
             // Next step right away (the pistol is the first gun: user

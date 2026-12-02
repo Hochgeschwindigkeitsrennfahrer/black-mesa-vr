@@ -135,6 +135,9 @@ namespace MagReload
     // MP5: the hand that seated the magazine still holds it (grip kept
     // held, user 2026-12-01); the gun's own left hand is drawn on it.
     extern std::atomic<bool> g_MagHold;
+    // The hold came from seating it with the grip still held: no pull-out
+    // until the grip opens and takes it again (it flapped in and out).
+    extern std::atomic<bool> g_MagHoldFromSeat;
     // Game -> draw: the action just cycled; the slide / handle goes home
     // while the hand stays on it (the stroke restarts from the hand).
     extern std::atomic<bool> g_BoltRearm;
