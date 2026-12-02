@@ -143,6 +143,11 @@ namespace MagReload
     // controller (user 2026-12-01); g_GloveShiftMs = when it was last set.
     extern std::atomic<float> g_GloveShift[3];
     extern std::atomic<unsigned> g_GloveShiftMs;
+    // The gun's axes as drawn (forward, right, up: 9 floats, world) and
+    // whether the off hand holds the Black Mesa crossbow's handle: the glove
+    // then keeps the turn it had on the gun when it took hold.
+    extern std::atomic<float> g_GunAxes[9];
+    extern std::atomic<bool> g_GloveLockTurn;
     // Draw -> game (MP5 charging handle, HK slap): how far (cm) the hand
     // holding the handle has moved up the gun since it took it (a flick up
     // at the back locks it in the notch), and a fast strike of the free hand
@@ -302,9 +307,6 @@ namespace MagReload
     // Trigger pulls on a gun fired dry since it ran dry (the magazine guide
     // shows from the second).
     extern std::atomic<int> g_DryClicks;
-    // Game -> draw: the glock's seated magazine was taken out by hand now
-    // (it slides out along the well, then into the hand).
-    extern std::atomic<unsigned> g_MagOutTick;
     // GetTickCount() when the hand last let go of a slide / handle.
     extern std::atomic<unsigned> g_BoltGrabEndMs;
     // Black Mesa's glock (no round bone): the flying round's bone-to-world

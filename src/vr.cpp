@@ -25035,6 +25035,8 @@ std::atomic<bool> MagReload::g_MagHold{ false };
 std::atomic<bool> MagReload::g_BoltRearm{ false };
 std::atomic<float> MagReload::g_GloveShift[3]{};
 std::atomic<unsigned> MagReload::g_GloveShiftMs{ 0 };
+std::atomic<float> MagReload::g_GunAxes[9]{};
+std::atomic<bool> MagReload::g_GloveLockTurn{ false };
 std::atomic<float> MagReload::g_BoltLiftCm{ 0.f };
 std::atomic<bool> MagReload::g_BoltSlap{ false };
 std::atomic<float> MagReload::g_MagScore{ 9.f };
@@ -25085,7 +25087,6 @@ std::atomic<unsigned> MagReload::g_DetonateHeldMs{ 0 };
 std::atomic<unsigned> MagReload::g_EjectTick{ 0 };
 std::atomic<unsigned> MagReload::g_RoundEjectTick{ 0 };
 std::atomic<int> MagReload::g_DryClicks{ 0 };
-std::atomic<unsigned> MagReload::g_MagOutTick{ 0 };
 std::atomic<unsigned> MagReload::g_BoltGrabEndMs{ 0 };
 std::atomic<float> MagReload::g_RoundWorld[12]{};
 std::atomic<unsigned> MagReload::g_RoundWorldMs{ 0 };
@@ -25525,8 +25526,6 @@ int MagReload::WantedClipHandPose()
             return ClipHandPose::kPinPulled;
     }
     const int w = g_Weapon.load(std::memory_order_relaxed);
-    if (w == kWeaponGlock && g_MagHold.load(std::memory_order_relaxed) && !g_BoltGrab.load(std::memory_order_relaxed))
-        return ClipHandPose::kGlockMag;
     if (w == kWeaponMp5 && g_MagHold.load(std::memory_order_relaxed)
         && g_State.load(std::memory_order_relaxed) == kLoaded && !g_BoltGrab.load(std::memory_order_relaxed))
         return ClipHandPose::kMp5Mag;
@@ -26556,33 +26555,14 @@ void VR::UpdateMagReload(uint32_t& buttons)
     }
     // MP5: a squeeze on the seated magazine holds it (pulled down, it comes
     // out: g_MagPulled from the draw code).
-    else if ((weapon == kWeaponMp5 || weapon == kWeaponGlock) && !boltGrab && gripRecent
+    else if (weapon == kWeaponMp5 && !boltGrab && gripRecent
         && (w.mag == kLoaded || w.mag == kDry) && !g_MagHold.load() && MagWins() && !TwoHandGripActive())
     {
-        // Glock (user 2026-12-02): taken, it slides out along the well by
-        // itself (as far as it goes in by itself) and into the hand.
-        if (weapon == kWeaponGlock)
-        {
-            s_gripEdgeMs = 0;
-            w.magPulled = w.mag == kLoaded;
-            w.mag = kInHand;
-            g_MagSlide.store(-1.f);
-            g_MagOutTick.store(now ? now : 1);
-            {
-                using namespace bmvr::soundcuts;
-                sound(Sample(kGlockMagOut, "weapons/ar2/ar2_reload_rotate.wav"));
-            }
-            PulseHandHaptic(OffHandRole(), 2000, 0.6f);
-            Game::logMsg("Mag reload: glock magazine taken out by hand (reach %.2f, clip %d, chambered %d)",
-                g_MagScore.load(), clip, w.chambered ? 1 : 0);
-        }
-        else
-        {
+        s_gripEdgeMs = 0;
         g_MagHold.store(true);
         g_MagPulled.store(false);
         PulseHandHaptic(OffHandRole(), 1200, 0.4f);
         Game::logMsg("Mag reload: %s seated magazine grabbed (reach %.2f)", def.name, g_MagScore.load());
-        }
     }
     // Bolt / slide: left grip held at it, pull back; letting go of the grip
     // lets go of the handle (also with the two-hand grip toggle: user
@@ -26717,7 +26697,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             def.name, g_BoltScore.load(), g_SupportScore.load(), g_MagScore.load(),
             static_cast<unsigned>(now - g_TwoHandOnMs.load()), boltGrab ? 1 : 0);
     if (g_MagPulled.exchange(false) && g_MagHold.load() && (w.mag == kLoaded || w.mag == kDry)
-        && (weapon == kWeaponMp5 || weapon == kWeaponGlock))
+        && weapon == kWeaponMp5)
     {
         g_MagHold.store(false);
         // Fired dry: the empty magazine (the game's refill is the next one,
@@ -26727,13 +26707,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_MagSlide.store(-1.f);
         {
             using namespace bmvr::soundcuts;
-            sound(Sample(weapon == kWeaponGlock ? kGlockMagOut : kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
+            sound(Sample(kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
         }
         PulseHandHaptic(OffHandRole(), 2000, 0.6f);
         Game::logMsg("Mag reload: %s magazine pulled out by hand (clip %d, chambered %d)", def.name, clip, w.chambered ? 1 : 0);
     }
     if (g_MagHold.load() && (released || (w.mag != kLoaded && w.mag != kDry)
-        || (weapon != kWeaponMp5 && weapon != kWeaponGlock) || boltGrab))
+        || weapon != kWeaponMp5 || boltGrab))
     {
         g_MagHold.store(false);
         Game::logMsg("Mag reload: %s magazine let go", def.name);

@@ -1840,6 +1840,60 @@ bool BmVrGloves::DrawForEye(
             StoreLeftFistCentre(hand.asset, hand.palette, world, *origins[0], *angles[0]);
         if (i == 0)
             StoreLeftClipWrist(hand.asset, world, *origins[0], *angles[0], drawnClip);
+        // Holding the Black Mesa crossbow's handle: the glove keeps the turn it
+        // had on the gun when it took hold (turned about the fist, so it stays
+        // on the handle).
+        if (i == 0)
+        {
+            static bool s_lockWas = false;
+            static float s_rel[3][3];
+            const bool lock = MagReload::g_GloveLockTurn.load(std::memory_order_relaxed);
+            float G[3][3];
+            for (int c = 0; c < 3; ++c)
+                for (int r = 0; r < 3; ++r)
+                    G[r][c] = MagReload::g_GunAxes[c * 3 + r].load(std::memory_order_relaxed);
+            float s = 0.f;
+            for (int r = 0; r < 3; ++r)
+                s += VrHandMath::Get(world, r, 0) * VrHandMath::Get(world, r, 0);
+            s = std::sqrt(s);
+            if (lock && s > 1e-6f)
+            {
+                float W[3][3];
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 3; ++c)
+                        W[r][c] = VrHandMath::Get(world, r, c) / s;
+                if (!s_lockWas)
+                {
+                    // rel = G^T * W
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 3; ++c)
+                            s_rel[r][c] = G[0][r] * W[0][c] + G[1][r] * W[1][c] + G[2][r] * W[2][c];
+                }
+                float N[3][3];
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 3; ++c)
+                        N[r][c] = G[r][0] * s_rel[0][c] + G[r][1] * s_rel[1][c] + G[r][2] * s_rel[2][c];
+                // About the fist: t' = F + N W^T (t - F).
+                Vector cf, cr, cu;
+                QAngle::AngleVectors(*angles[0], &cf, &cr, &cu);
+                const Vector F = *origins[0] + cf * MagReload::g_LeftPalmLocal[0].load(std::memory_order_relaxed)
+                    + cr * MagReload::g_LeftPalmLocal[1].load(std::memory_order_relaxed)
+                    + cu * MagReload::g_LeftPalmLocal[2].load(std::memory_order_relaxed);
+                const float t[3] = { VrHandMath::Get(world, 0, 3) - F.x, VrHandMath::Get(world, 1, 3) - F.y,
+                    VrHandMath::Get(world, 2, 3) - F.z };
+                float lt[3];
+                for (int k = 0; k < 3; ++k)
+                    lt[k] = W[0][k] * t[0] + W[1][k] * t[1] + W[2][k] * t[2];
+                const float Fv[3] = { F.x, F.y, F.z };
+                for (int r = 0; r < 3; ++r)
+                {
+                    for (int c = 0; c < 3; ++c)
+                        VrHandMath::Set(world, r, c, s * N[r][c]);
+                    VrHandMath::Set(world, r, 3, Fv[r] + N[r][0] * lt[0] + N[r][1] * lt[1] + N[r][2] * lt[2]);
+                }
+            }
+            s_lockWas = lock;
+        }
         // A magazine / bolt riding its rail: the glove stays on it (moved
         // after the fist measurements above, which must stay controller-based);
         // once it is in (or off the rail) the glove eases back over 0.2 s.
