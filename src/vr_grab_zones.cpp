@@ -22,6 +22,9 @@ namespace bmvr::grabzones
             { "glock", kBolt, { 0.0f, 0.0f, 0.0f, 0.45f } },
             { "glock", kSupport, { -10.0f, 1.5f, -2.5f, 0.65f } },
             { "glock", kSupport2, { -10.0f, 1.5f, -2.5f, 0.65f } },
+            // Charging handle at 60 % (user 2026-12-02: it took the squeeze
+            // meant for the handguard grip far too often).
+            { "mp5", kBolt, { 0.0f, 0.0f, 0.0f, 0.60f } },
             { "shotgun", kBolt, { 0.0f, 0.0f, 0.0f, 0.70f } },
             { "shotgun", kMagIn, { 0.0f, 0.0f, 0.0f, 0.80f } },
             { "shotgun", kSupport, { -5.0f, 0.0f, 0.0f, 1.00f } },
