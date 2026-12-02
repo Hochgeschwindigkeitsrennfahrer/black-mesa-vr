@@ -3450,10 +3450,60 @@ void VR::SettingsPanelFrame(Vector& origin, Vector& fwd, Vector& right, Vector& 
     up = Vector(0.f, 0.f, 1.f);
 }
 
+// Show tab t (0 = GENERAL ... 5 = DEBUG): the tab buttons and the harness
+// (VR/paneltab.txt, bm-scenario "paneltab N") both come here.
+void VR::SwitchSettingsTab(int t)
+{
+    int tabs = 0;
+    const char* label = "?";
+    for (const Row& r : Rows())
+    {
+        if (r.kind != RowKind::Tab)
+            continue;
+        if (tabs == t)
+            label = r.label;
+        ++tabs;
+    }
+    if (t < 0 || t >= tabs || t == g_Tab)
+        return;
+    const int hBefore = TexH();
+    g_Tab = t;
+    m_SettingsDirty = true;
+    // A taller tab (DEBUG with developer rows) moves the panel back to
+    // fit, the others come forward again (in the latched frame, like
+    // the developer-rows switch).
+    if (TexH() != hBefore)
+    {
+        const float d = PanelDistanceHu();
+        m_SettingsLatchDelta = m_SettingsLatchDelta + m_SettingsLatchFwd * (d - g_LatchDistHu);
+        Game::logMsg("VR settings panel: tab %d is %d px tall (was %d), distance %.1f -> %.1f",
+            t, TexH(), hBefore, g_LatchDistHu, d);
+        g_LatchDistHu = d;
+        m_SettingsHover = -1;
+        m_SettingsHoverZone = -1;
+    }
+    Game::logMsg("VR settings tab: %s", label);
+}
+
 void VR::UpdateSettingsPanel()
 {
     if (!m_SettingsOpen)
         return;
+    // Test aid: VR/paneltab.txt "<n>" switches the open panel to tab n
+    // (bm-scenario "paneltab N"; aiming the fake laser at the tab bar was
+    // unreliable toward its ends).
+    {
+        const std::string tabFile = bmvr::VrFilePath("paneltab.txt");
+        if (FILE* tf = std::fopen(tabFile.c_str(), "rb"))
+        {
+            int t = -1;
+            const int got = std::fscanf(tf, "%d", &t);
+            std::fclose(tf);
+            std::remove(tabFile.c_str());
+            if (got == 1)
+                SwitchSettingsTab(t);
+        }
+    }
     // "Click again to reset this tab" goes back to normal after 3 s or on another tab.
     if (g_TabResetArmed >= 0 && (g_TabResetArmed != g_Tab || GetTickCount() - g_TabResetArmedAt > 3000))
     {
@@ -3722,24 +3772,8 @@ void VR::UpdateSettingsPanel()
             t += Rows()[i].kind == RowKind::Tab ? 1 : 0;
         if (t != g_Tab)
         {
-            const int hBefore = TexH();
-            g_Tab = t;
-            m_SettingsDirty = true;
-            // A taller tab (DEBUG with developer rows) moves the panel back to
-            // fit, the others come forward again (in the latched frame, like
-            // the developer-rows switch).
-            if (TexH() != hBefore)
-            {
-                const float d = PanelDistanceHu();
-                m_SettingsLatchDelta = m_SettingsLatchDelta + m_SettingsLatchFwd * (d - g_LatchDistHu);
-                Game::logMsg("VR settings panel: tab %d is %d px tall (was %d), distance %.1f -> %.1f",
-                    t, TexH(), hBefore, g_LatchDistHu, d);
-                g_LatchDistHu = d;
-                m_SettingsHover = -1;
-                m_SettingsHoverZone = -1;
-            }
+            SwitchSettingsTab(t);
             PulseHandHaptic(GunHandRole(), 500, 0.25f);
-            Game::logMsg("VR settings tab: %s", r.label);
         }
         return;
     }
