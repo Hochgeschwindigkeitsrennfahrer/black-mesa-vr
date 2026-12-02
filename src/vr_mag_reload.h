@@ -257,6 +257,11 @@ namespace MagReload
     // gun); the glove follows it.
     extern std::atomic<float> g_SupportShift[3];
     extern std::atomic<unsigned> g_SupportShiftMs;
+    // Black Mesa crossbow: its bolt on the string is shown (string drawn on a
+    // magazine with bolts); game -> viewmodel draw (dart_live bodygroup).
+    extern std::atomic<bool> g_XbowDart;
+    // The Black Mesa crossbow's string is drawn by hand (boltBone String_C).
+    inline bool StringDrawn(const WeaponDef& d) { return d.boltBone && d.boltBone[0] == 'S' && !d.singleShot; }
     // GetTickCount of the last satchel radio (detonator) draw: until it
     // exists (first charge out) the right glove shows instead.
     extern std::atomic<unsigned> g_SatchelRadioMs;

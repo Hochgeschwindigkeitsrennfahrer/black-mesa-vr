@@ -2,6 +2,7 @@
 #include "vr_mag_reload.h"
 #include "vr_grab_zones.h"
 #include "vr_xbow_cock_bshift.h"
+#include "vr_xbow_cock_bm.h"
 #include "vr_bm_hands.h"
 #include "vr_reload_ghost.h"
 #include "offset_checks.h"
@@ -3423,6 +3424,28 @@ namespace
     // copy's body changes (ModelRenderInfo_t::body); nothing for Black Mesa.
     int BlueShiftMagBody(unsigned char* hdr, const char* modelName, int body)
     {
+        // Black Mesa crossbow drawn by hand: the bolt on the string shows only
+        // with the string drawn (its clips' bodygroup events do not run).
+        if (!bmvr::IsBlueShift() && hdr && modelName && std::strstr(modelName, "v_crossbow")
+            && MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
+            && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow)))
+        {
+            static thread_local unsigned char* s_dHdr = nullptr;
+            static thread_local int s_dBase = 0, s_dModels = 0;
+            if (s_dHdr != hdr)
+            {
+                s_dHdr = hdr;
+                if (!FindBodypartBase(hdr, "dart_live", s_dBase, s_dModels))
+                    s_dBase = s_dModels = 0;
+            }
+            if (s_dBase > 0 && s_dModels > 1)
+            {
+                const int want = MagReload::g_XbowDart.load(std::memory_order_relaxed) ? 1 : 0;
+                const int current = (body / s_dBase) % s_dModels;
+                body += (want - current) * s_dBase;
+            }
+            return body;
+        }
         if (!bmvr::IsBlueShift() || !hdr || !modelName)
             return body;
         struct Part { const char* name; int value; };
@@ -3921,7 +3944,10 @@ namespace
                 Game::logMsg("Mag reload: crossbow loaded, idle_unloaded -> idle");
                 return;
             }
-            if (std::strstr(lb, "reload") || shotgunClip)
+            // Black Mesa crossbow: the hand draws the string, not the clips.
+            const bool xbowDrawClip = crossbowHdr && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow))
+                && (std::strncmp(lb, "bolt_back", 9) == 0 || std::strncmp(lb, "scopedraw", 9) == 0);
+            if (std::strstr(lb, "reload") || shotgunClip || xbowDrawClip)
             {
                 static int s_log;
                 if (s_log++ < 20)
@@ -6364,7 +6390,8 @@ namespace
         }
     }
 
-    void XbowPoseAt(const XbowCock::Bone& b, float t, float out[12])
+    template <class BoneT>
+    void XbowPoseAt(const BoneT& b, float t, float out[12])
     {
         float qa[4], qb[4];
         XbowQuat(b.unloaded, qa);
@@ -6399,46 +6426,63 @@ namespace
         out[11] = b.unloaded[11] + (b.loaded[11] - b.unloaded[11]) * t;
     }
 
-    void ApplyXbowCock(unsigned char* hdr, float* bones, int nBones)
+    template <class BoneT, int N>
+    void ApplyXbowCockTable(unsigned char* hdr, float* bones, int nBones, const BoneT (&table)[N], float t)
     {
-        if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponCrossbow || !hdr || !bones)
-            return;
-        const MagReload::WeaponDef& def = MagReload::Def(MagReload::kWeaponCrossbow);
-        if (!def.singleShot || def.slideAxis != 3 || !bmvr::g_MagSlideIn)
-            return;
-        const int st = MagReload::g_State.load(std::memory_order_relaxed);
-        if (st == MagReload::kLoaded)
-            return;
-        constexpr int kCount = static_cast<int>(sizeof(XbowCock::kBones) / sizeof(XbowCock::kBones[0]));
         static thread_local unsigned char* s_hdr = nullptr;
-        static thread_local int s_body = -1, s_idx[kCount]{};
-        if (s_hdr != hdr)
+        static thread_local const void* s_table = nullptr;
+        static thread_local int s_body = -1, s_idx[64]{};
+        if (s_hdr != hdr || s_table != static_cast<const void*>(table))
         {
             s_hdr = hdr;
+            s_table = table;
             s_body = FindStudioBoneIndex(hdr, "body_export_bone");
             int found = 0;
-            for (int i = 0; i < kCount; ++i)
+            for (int i = 0; i < N && i < 64; ++i)
             {
-                s_idx[i] = FindStudioBoneIndex(hdr, XbowCock::kBones[i].name);
+                s_idx[i] = FindStudioBoneIndex(hdr, table[i].name);
                 found += s_idx[i] >= 0 ? 1 : 0;
             }
-            Game::logMsg("Mag reload: crossbow cocking bones %d/%d, body %d", found, kCount, s_body);
+            Game::logMsg("Mag reload: crossbow cocking bones %d/%d, body %d", found, N, s_body);
         }
         if (s_body < 0 || s_body >= nBones)
             return;
-        // Drawn this far back on the string (0 = loose).
-        const float slide = MagReload::g_MagSlide.load(std::memory_order_relaxed);
-        const float t = (st == MagReload::kInHand && slide >= 0.f) ? std::clamp(slide, 0.f, 1.f) : 0.f;
-        float body[3][4];
-        std::memcpy(body, bones + s_body * 12, sizeof(body));
-        for (int i = 0; i < kCount; ++i)
+        float bodyM[3][4];
+        std::memcpy(bodyM, bones + s_body * 12, sizeof(bodyM));
+        for (int i = 0; i < N && i < 64; ++i)
         {
             const int k = s_idx[i];
             if (k < 0 || k >= nBones || k == s_body)
                 continue;
             float rel[3][4];
-            XbowPoseAt(XbowCock::kBones[i], t, &rel[0][0]);
-            MulMatrix3x4(body, rel, reinterpret_cast<float (*)[4]>(bones + k * 12));
+            XbowPoseAt(table[i], t, &rel[0][0]);
+            MulMatrix3x4(bodyM, rel, reinterpret_cast<float (*)[4]>(bones + k * 12));
+        }
+    }
+
+    // Blue Shift: by how far the bolt is drawn back on the string, until
+    // loaded. Black Mesa: by how far the off hand has drawn the string
+    // (MagReload::StringDrawn), loose from a shot until drawn.
+    void ApplyXbowCock(unsigned char* hdr, float* bones, int nBones)
+    {
+        if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponCrossbow || !hdr || !bones)
+            return;
+        const MagReload::WeaponDef& def = MagReload::Def(MagReload::kWeaponCrossbow);
+        const int st = MagReload::g_State.load(std::memory_order_relaxed);
+        if (def.singleShot && def.slideAxis == 3 && bmvr::g_MagSlideIn)
+        {
+            if (st == MagReload::kLoaded)
+                return;
+            const float slide = MagReload::g_MagSlide.load(std::memory_order_relaxed);
+            const float t = (st == MagReload::kInHand && slide >= 0.f) ? std::clamp(slide, 0.f, 1.f) : 0.f;
+            ApplyXbowCockTable(hdr, bones, nBones, XbowCock::kBones, t);
+        }
+        else if (MagReload::StringDrawn(def) && MagReload::g_NeedRack.load(std::memory_order_relaxed)
+            && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl"))
+        {
+            const float t = MagReload::g_BoltGrab.load(std::memory_order_relaxed)
+                ? std::clamp(MagReload::g_BoltPull.load(std::memory_order_relaxed), 0.f, 1.f) : 0.f;
+            ApplyXbowCockTable(hdr, bones, nBones, XbowCockBm::kBones, t);
         }
     }
 

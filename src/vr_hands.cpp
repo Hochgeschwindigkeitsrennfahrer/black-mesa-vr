@@ -564,7 +564,8 @@ namespace
         if (MagReload::g_BoltGrab.load(std::memory_order_relaxed))
         {
             const int w = MagReload::g_Weapon.load(std::memory_order_relaxed);
-            if (w == MagReload::kWeaponMp5 || w == MagReload::kWeaponGlock)
+            if (w == MagReload::kWeaponMp5 || w == MagReload::kWeaponGlock
+                || (w == MagReload::kWeaponCrossbow && MagReload::StringDrawn(MagReload::Def(w))))
                 return true;
         }
         // A shotgun shell in the hand, held by its base like the stock

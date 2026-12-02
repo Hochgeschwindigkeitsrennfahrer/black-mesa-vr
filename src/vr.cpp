@@ -24936,6 +24936,7 @@ std::atomic<float> MagReload::g_KeptWrist[3]{};
 std::atomic<unsigned> MagReload::g_KeptWristMs{ 0 };
 std::atomic<float> MagReload::g_SupportShift[3]{};
 std::atomic<unsigned> MagReload::g_SupportShiftMs{ 0 };
+std::atomic<bool> MagReload::g_XbowDart{ true };
 std::atomic<unsigned> MagReload::g_SatchelRadioMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelBagMs{ 0 };
 std::atomic<float> MagReload::g_GunWrist[2][12]{};
@@ -25256,12 +25257,14 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
           "weapons/shotgun/empty.wav", "weapons/shotgun/pump.wav",
           { 2.53f, -0.02f, 0.06f }, { 8.60f, 0.30f, -0.21f }, true, "bone_gun", { 7.20f, -1.22f, 0.68f }, nullptr,
           4.27f },
-        // Crossbow: box magazine only. Black Mesa cocks it by sliding the
-        // whole rear stock back with the gun hand, which has no natural VR
-        // motion, so the stock cocking clip after each shot stays.
-        { "crossbow", "clip_export_bone", nullptr, 5, 0.f, false,
-          "weapons/crossbow/empty.wav", nullptr,
-          { 0.01f, -0.33f, 0.20f }, { 1.88f, -0.77f, 0.06f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
+        // Crossbow: box magazine, and after every shot the off hand draws the
+        // string back by hand (user 2026-12-02: the stock bolt_back clip took
+        // the gun out of the hand). The string (String_C) is the "bolt": 12.25
+        // units from loose to drawn (idle_unloaded vs idle1); the rest of the
+        // bow follows it (ApplyXbowCock, vr_xbow_cock_bm.h).
+        { "crossbow", "clip_export_bone", "String_C", 5, 12.25f, false,
+          "weapons/crossbow/empty.wav", "weapons/crossbow/draw_string.wav",
+          { 0.01f, -0.33f, 0.20f }, { 0.f, 0.f, 0.f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
           0.f, 6.21f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f },
         // .357: speed loader into the swung-out cylinder (Chamber); the
         // cylinder scrubs the stock gun_reload1 clip.
@@ -25719,6 +25722,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
         if (def.slideLocksBack)
             sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideBack, nullptr));
         Game::logMsg("Mag reload: %s fired dry, swap the magazine%s", def.name, def.slideLocksBack ? " (slide held back)" : "");
+    }
+    // Black Mesa crossbow: every shot leaves the string loose until the off
+    // hand draws it back.
+    if (StringDrawn(def) && w.mag == kLoaded && clip >= 0 && w.lastClip > clip && w.chambered)
+    {
+        w.chambered = false;
+        Game::logMsg("Mag reload: crossbow fired, draw the string (clip %d)", clip);
     }
     const float grip = LeftSupportGripValue();
     const bool gripDown = grip > 0.6f;
@@ -26416,6 +26426,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // stroke throws out the chambered round), then only right at the
     // slide/handle and not out of a two-hand grip.
     else if (!boltGrab && gripRecent && w.mag != kInHand && slideReadyNow() && !TwoHandGripActive()
+        && !(StringDrawn(def) && w.chambered)
         && (w.chambered ? (BoltWins()
                 // Toggle grip: the squeeze that let go of the gun is not a grab.
                 && !(bmvr::g_TwoHandGripToggle && now - g_TwoHandOnMs.load() < 250))
@@ -26490,7 +26501,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // 2026-11-30), not only after a click on the unchambered gun.
             if (!w.chambered && def.boltBone)
                 ShowUsageHint(weapon == kWeaponGlock ? UsageHint::RackSlide : UsageHint::ChargingHandle,
-                    weapon == kWeaponGlock ? "RACK THE SLIDE" : "PULL THE CHARGING HANDLE");
+                    weapon == kWeaponGlock ? "RACK THE SLIDE" : weapon == kWeaponCrossbow ? "DRAW THE STRING BACK" : "PULL THE CHARGING HANDLE");
         }
         else if (released)
         {
@@ -26752,7 +26763,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // Loaded but nothing chambered: the step people miss.
             if (w.mag == kLoaded && !w.chambered && clip > 0)
                 ShowUsageHint(weapon == kWeaponGlock ? UsageHint::RackSlide : UsageHint::ChargingHandle,
-                    weapon == kWeaponGlock ? "RACK THE SLIDE" : "PULL THE CHARGING HANDLE");
+                    weapon == kWeaponGlock ? "RACK THE SLIDE" : weapon == kWeaponCrossbow ? "DRAW THE STRING BACK" : "PULL THE CHARGING HANDLE");
             // Fired dry: the first step is the eject button.
             else if (w.mag == kDry)
             {
@@ -26781,6 +26792,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     g_SlideLocked.store((def.slideLocksBack && !w.chambered) || w.handleLocked);
     g_NeedRack.store(!w.chambered && slideReadyNow());
     g_DisplayClip.store((w.mag == kLoaded) ? clip : 0);
+    if (StringDrawn(def))
+        g_XbowDart.store(w.mag == kLoaded && clip > 0 && (w.chambered || (boltGrab && g_BoltPull.load() > 0.85f)));
     // After a dry fire the game's own reload already moved a magazine from
     // the reserve into its count; until the new magazine is seated the HUD
     // shows those rounds in the reserve (user 2026-11-19: the reserve dropped
