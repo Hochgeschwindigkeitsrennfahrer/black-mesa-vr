@@ -2626,7 +2626,8 @@ bool BmVrGloves::DrawForEye(
     // (bmvr::ModArmRig). Black Mesa keeps the HEV right wrist cap (user
     // 2026-12-01: the arm caps showed yellow beside the MP5's left hand).
     const bool modArms = bmvr::ModArmRig();
-    if (bmvr::g_GunHandCuffCap && (pair == m_Impl->hev || (modArms && pair == m_Impl->bare)))
+    if (bmvr::g_GunHandCuffCap && (pair == m_Impl->hev || (modArms && pair == m_Impl->bare))
+        && !MagReload::g_GunArmsForeign.load(std::memory_order_relaxed))
     {
         const int vi = pair == m_Impl->hev ? 0 : 1;
         // Right: never with the right glove showing (switch to empty hands:

@@ -320,7 +320,10 @@ namespace MagReload
     extern std::atomic<unsigned> g_GunWristMs[2];
     // Arm bones as drawn (BmHands::kArmCapBones order, same publish as
     // g_GunWrist): the arm caps are skinned to them. Bit j = bone found.
-    extern std::atomic<float> g_GunArmBones[2][5][12];   // [side 0 left][bone][3x4]
+    extern std::atomic<float> g_GunArmBones[2][5][12];
+    // The drawn gun is Black Mesa's own model in Blue Shift (guard arms):
+    // no arm / cuff caps, they are cut from Blue Shift's own sleeves.
+    extern std::atomic<bool> g_GunArmsForeign;   // [side 0 left][bone][3x4]
     extern std::atomic<unsigned> g_GunArmMask[2];
     // GetTickCount of the last input frame with the detonate trigger held
     // (satchel hands): the radio's own thumb is drawn on the button at once,

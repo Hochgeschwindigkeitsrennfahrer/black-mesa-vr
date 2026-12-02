@@ -3095,6 +3095,7 @@ namespace
     constexpr int kStudioHdrNumBodyparts = 232;
     constexpr int kStudioHdrBodypartIndex = 236;
     constexpr int kStudioBoneSize = 216;
+    constexpr int kStudioBonePoseToBone = 96;   // mstudiobone_t::poseToBone (matrix3x4_t)
     constexpr int kStudioBodypartSize = 16;
     constexpr int kStudioModelSize = 148;
     constexpr int kStudioModelNumMeshes = 72;
@@ -3349,6 +3350,84 @@ namespace
             }
         }
         return false;
+    }
+
+    // Black Mesa's own viewmodel in Blue Shift (its snark, tripmine, tau,
+    // gluon and hivehand: Blue Shift ships none of them). Their "arms" body
+    // part holds Black Mesa's hev / marine / sci / grd / zomb arms and the
+    // game drew the HEV or the marine ones (user 2026-12-02). index = the
+    // guard arms ("_grd_") in it, -1 = not such a model (Blue Shift's own
+    // guns have a single arms model).
+    struct ForeignArms
+    {
+        unsigned char* hdr = nullptr;
+        int index = -1, base = 0, models = 0;
+    };
+    const ForeignArms& FindForeignArms(unsigned char* hdr)
+    {
+        static thread_local ForeignArms s;
+        if (s.hdr == hdr)
+            return s;
+        s = ForeignArms{};
+        s.hdr = hdr;
+        if (!hdr || !bmvr::IsBlueShift())
+            return s;
+        BMVR_TRY
+        {
+            const int length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
+            const int numbody = *reinterpret_cast<int*>(hdr + kStudioHdrNumBodyparts);
+            const int bodyindex = *reinterpret_cast<int*>(hdr + kStudioHdrBodypartIndex);
+            if (numbody > 0 && numbody <= 16 && bodyindex >= 0 && bodyindex + numbody * kStudioBodypartSize <= length)
+                for (int bi = 0; bi < numbody && s.index < 0; ++bi)
+                {
+                    unsigned char* bp = hdr + bodyindex + bi * kStudioBodypartSize;
+                    if (_stricmp(StudioRelString(bp, *reinterpret_cast<int*>(bp)), "arms") != 0)
+                        continue;
+                    const int nummodels = *reinterpret_cast<int*>(bp + 4);
+                    const int base = *reinterpret_cast<int*>(bp + 8);
+                    const int modelindex = *reinterpret_cast<int*>(bp + 12);
+                    const long long end = static_cast<long long>(bp - hdr) + modelindex
+                        + static_cast<long long>(nummodels) * kStudioModelSize;
+                    if (nummodels < 2 || nummodels > 16 || base <= 0 || end > length)
+                        break;
+                    for (int mi = 0; mi < nummodels; ++mi)
+                    {
+                        char name[65]{};
+                        std::memcpy(name, bp + modelindex + mi * kStudioModelSize, 64);
+                        for (char* ch = name; *ch; ++ch)
+                            *ch = static_cast<char>(std::tolower(static_cast<unsigned char>(*ch)));
+                        if (std::strstr(name, "_grd_"))
+                        {
+                            s.index = mi;
+                            s.base = base;
+                            s.models = nummodels;
+                            break;
+                        }
+                    }
+                }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            s.index = -1;
+        }
+        if (s.index >= 0)
+        {
+            char name[65]{};
+            BMVR_TRY { std::memcpy(name, hdr + 12, 64); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { name[0] = 0; }
+            Game::logMsg("Blue Shift: Black Mesa viewmodel %s drawn with its guard arms (arms %d of %d)", name, s.index,
+                s.models);
+        }
+        return s;
+    }
+
+    int GuardArmsBody(unsigned char* hdr, int body)
+    {
+        const ForeignArms& fa = FindForeignArms(hdr);
+        if (fa.index < 0)
+            return body;
+        const int current = (body / fa.base) % fa.models;
+        return body + (fa.index - current) * fa.base;
     }
 
     // RPG rocket: Black Mesa shows the rocket in the tube only through client
@@ -4661,6 +4740,10 @@ namespace
                 for (int j = 0; j < BmHands::kArmCapBoneCount; ++j)
                     s_arm[sd][j] = FindStudioBoneIndex(hdr, BmHands::kArmCapBones[sd][j]);
         }
+        // Black Mesa's own gun in Blue Shift: the caps (cut from Blue Shift's
+        // sleeves) do not fit its arms (user 2026-12-02: Blue Shift wrist bits
+        // round the snark's hands).
+        MagReload::g_GunArmsForeign.store(FindForeignArms(hdr).index >= 0, std::memory_order_relaxed);
         for (int sd = 0; sd < 2; ++sd)
         {
             // Arm caps (BmHands::GunArmCaps): before the wrist's release store.
@@ -5283,6 +5366,42 @@ namespace
         return false;
     }
 
+    // A bone in its bind-pose relation to a wrist of the same model: rel =
+    // wrist^-1 * bone at the bind pose (mstudiobone_t::poseToBone is a bone's
+    // bind bone-to-model inverted), so wrist * rel puts the bone where the
+    // bind pose has it next to that wrist. Every Blue Shift gun has the same
+    // arm bind (forearm straight behind the wrist, 15.5 units; measured from
+    // its v_*.mdl 2026-12-02); each gun's animation bends the wrist its own way.
+    bool StudioBindRelToBone(unsigned char* hdr, int wrist, int bone, float rel[3][4])
+    {
+        if (!hdr || wrist < 0 || bone < 0)
+            return false;
+        float p2bW[3][4], p2bB[3][4];
+        bool ok = false;
+        BMVR_TRY
+        {
+            const int length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
+            const int numbones = *reinterpret_cast<int*>(hdr + kStudioHdrNumBones);
+            const int boneindex = *reinterpret_cast<int*>(hdr + kStudioHdrBoneIndex);
+            if (wrist < numbones && bone < numbones && numbones <= kMaxStudioBones && boneindex >= 0
+                && boneindex + numbones * kStudioBoneSize <= length)
+            {
+                std::memcpy(p2bW, hdr + boneindex + wrist * kStudioBoneSize + kStudioBonePoseToBone, sizeof(p2bW));
+                std::memcpy(p2bB, hdr + boneindex + bone * kStudioBoneSize + kStudioBonePoseToBone, sizeof(p2bB));
+                ok = true;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            ok = false;
+        }
+        float bindB[3][4];
+        if (!ok || !InvertMatrix3x4General(p2bB, bindB))
+            return false;
+        MulMatrix3x4(p2bW, bindB, rel);
+        return true;
+    }
+
     bool CollapseViewmodelArmBones(unsigned char* hdr, float* bones, int nBones, bool keepLeftHand = false)
     {
         struct Cache
@@ -5345,7 +5464,8 @@ namespace
                         c.leftHand[c.count] = left && hand;
                         c.leftArm[c.count] = left && !hand;
                         c.forearm[c.count] = _strnicmp(n, "SCI_Hand_Forearm_", 17) == 0;
-                        c.upper[c.count] = _stricmp(n, "R_Arm") == 0 || _stricmp(n, "L_Arm") == 0;
+                        c.upper[c.count] = _stricmp(n, "R_Arm") == 0 || _stricmp(n, "L_Arm") == 0
+                            || _strnicmp(n, "L_Clavicle", 10) == 0;
                         c.idx[c.count++] = i;
                     }
                 }
@@ -5422,6 +5542,29 @@ namespace
             const bool stumpFold = bmvr::g_GunHandStump && forearm >= 0 && bmvr::ModArmRig();
             if (stumpFold)
             {
+                // Each folded bone first goes to its bind-pose place next to
+                // its side's wrist (StudioBindRelToBone), so the stub sits
+                // the same behind the hand on every gun. Taken from the
+                // animation, each gun bent the wrist its own way and the
+                // stubs (and the game-drawn left hand's sleeve) sat
+                // differently on every weapon (user 2026-12-02).
+                {
+                    auto* all = reinterpret_cast<float (*)[3][4]>(bones);
+                    for (int k = 0; k < c.count; ++k)
+                    {
+                        const int b = c.idx[k];
+                        const bool isLeft = c.leftHand[k] || c.leftArm[k];
+                        if (b >= nBones || c.leftHand[k] || (isLeft && !keepLeft))
+                            continue;
+                        const int wi = isLeft ? c.lwrist : c.wrist;
+                        float rel[3][4], out[3][4];
+                        if (wi >= 0 && wi < nBones && wi != b && StudioBindRelToBone(hdr, wi, b, rel))
+                        {
+                            MulMatrix3x4(all[wi], rel, out);
+                            std::memcpy(all[b], out, sizeof(out));
+                        }
+                    }
+                }
                 struct Side { bool ok = false; int wrist = -1; float o[3]{}, a[3]{}, s = 1.f, end[3]{}; };
                 auto makeSide = [&](int wi, int fi) {
                     Side sd;
@@ -14220,6 +14363,7 @@ namespace
             int nub[2][5];
             int forearm[2];
             signed char side[kMaxStudioBones];
+            bool upper[kMaxStudioBones];   // upper arm / clavicle: the stub's end point
         };
         // Two models take turns with a borrowed left hand (crowbar + donor).
         static thread_local Cls s_cls[2];
@@ -14255,7 +14399,10 @@ namespace
                 numbones = 0;
             }
             for (int i = 0; i < kMaxStudioBones; ++i)
+            {
                 c.side[i] = -1;
+                c.upper[i] = false;
+            }
             if (numbones > 0 && numbones <= kMaxStudioBones && boneindex >= 0 && boneindex + numbones * kStudioBoneSize <= length)
                 for (int i = 0; i < numbones; ++i)
                 {
@@ -14268,6 +14415,8 @@ namespace
                         c.side[i] = 0;
                     else if (_strnicmp(n, "R_", 2) == 0 || _stricmp(n, "SCI_Hand_Forearm_R") == 0 || _stricmp(n, "gman_arms_r") == 0)
                         c.side[i] = 1;
+                    c.upper[i] = _stricmp(n, "L_Arm") == 0 || _stricmp(n, "R_Arm") == 0
+                        || _strnicmp(n, "L_Clavicle", 10) == 0 || _strnicmp(n, "R_Clavicle", 10) == 0;
                 }
         }
         for (int s = 0; s < 2; ++s)
@@ -14351,6 +14500,69 @@ namespace
                 }
             }
         }
+        // Mods with their own arms (Blue Shift ...): each drawn hand keeps the
+        // short sleeve stub it has with the gun out (CollapseViewmodelArmBones'
+        // stump fold, arm at its bind pose next to the wrist). Folded to a
+        // point, the left hand had no wrist at all and Blue Shift's right
+        // sleeve (its whole forearm skinned to one bone) was pulled into a
+        // spike (user 2026-12-02).
+        const bool stumpHands = bmvr::g_GunHandStump && bmvr::ModArmRig();
+        if (stumpHands)
+        {
+            const bool hevArms = !(bmvr::IsBlueShift() || bmvr::IsAzureSheep()) && vr->WearingHevSuit();
+            const float width = (std::max)(0.f, (std::min)(hevArms ? bmvr::g_GunHandStumpWidthHev : bmvr::g_GunHandStumpWidth, 1.f));
+            for (int s = 0; s < 2; ++s)
+            {
+                const int wb = c.joint[s][0], fb = c.forearm[s];
+                float relF[3][4];
+                if (!have[s] || fb < 0 || fb >= nBones || !StudioBindRelToBone(hdr, wb, fb, relF))
+                    continue;
+                float F[3][4];
+                MulMatrix3x4(B[wb], relF, F);
+                const float o[3] = { B[wb][0][3], B[wb][1][3], B[wb][2][3] };
+                const float d[3] = { F[0][3] - o[0], F[1][3] - o[1], F[2][3] - o[2] };
+                const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                if (len < 1e-3f)
+                    continue;
+                const float sc = std::sqrt(B[wb][0][0] * B[wb][0][0] + B[wb][1][0] * B[wb][1][0] + B[wb][2][0] * B[wb][2][0]);
+                const float cuff = (std::min)((std::max)(bmvr::g_GunHandCuff, 0.05f) * (sc > 0.05f ? sc : 1.f), 0.5f * len);
+                const float sq = cuff / len;
+                const float a[3] = { d[0] / len, d[1] / len, d[2] / len };
+                const float end[3] = { o[0] + a[0] * cuff, o[1] + a[1] * cuff, o[2] + a[2] * cuff };
+                for (int i = 0; i < nBones; ++i)
+                {
+                    if (posed[i] || c.side[i] != s)
+                        continue;
+                    float rel[3][4], M[3][4];
+                    if (c.upper[i] || i == wb || !StudioBindRelToBone(hdr, wb, i, rel))
+                    {
+                        for (int r = 0; r < 3; ++r)
+                        {
+                            B[i][r][0] = B[i][r][1] = B[i][r][2] = 0.f;
+                            B[i][r][3] = end[r];
+                        }
+                    }
+                    else
+                    {
+                        // M' = Q M about the wrist, Q = w I + (s - w) a a^T:
+                        // length s along the forearm, width w across it.
+                        MulMatrix3x4(B[wb], rel, M);
+                        for (int r = 0; r < 3; ++r)
+                            for (int col = 0; col < 4; ++col)
+                            {
+                                float v = 0.f;
+                                for (int q = 0; q < 3; ++q)
+                                {
+                                    const float Q = (r == q ? width : 0.f) + (sq - width) * a[r] * a[q];
+                                    v += Q * (col == 3 ? M[q][3] - o[q] : M[q][col]);
+                                }
+                                B[i][r][col] = col == 3 ? o[r] + v : v;
+                            }
+                    }
+                    posed[i] = true;
+                }
+            }
+        }
         // Everything else to a point: its side's drawn wrist (the right one's
         // fold point), or a drawn one.
         const int anyWrist = have[0] ? c.joint[0][0] : c.joint[1][0];
@@ -14381,7 +14593,10 @@ namespace
         {
             if (vr->StereoWorldPassActive())
                 ForceStereoViewmodelWorldDepth(g_MatCtx);
-            Hooks::hkDrawModelExecute.fOriginal(ecx, state, info, static_cast<void*>(B));
+            // Black Mesa's own gun put away in Blue Shift: its guard arms.
+            ModelRenderInfo_t di = info;
+            di.body = GuardArmsBody(hdr, info.body);
+            Hooks::hkDrawModelExecute.fOriginal(ecx, state, di, static_cast<void*>(B));
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -14391,8 +14606,13 @@ namespace
         for (int s = 0; s < 2; ++s)
             if (have[s])
                 EngineOffHand::g_DrawnMs[s].store(now ? now : 1, std::memory_order_relaxed);
+        // With the stub: both wrists and the arm bones as drawn, for the arm
+        // caps (the glove pass). Only the wrist was new here, so the caps sat
+        // on the last gun's arm pose, off the hands.
+        if (have[1] && stumpHands)
+            PublishGunWrists(hdr, &B[0][0][0], nBones, have[0]);
         // The right wrist as drawn, for its cuff cap (the glove pass).
-        if (have[1])
+        else if (have[1])
         {
             const float* m = &B[c.joint[1][0]][0][0];
             for (int k = 0; k < 12; ++k)
@@ -15218,6 +15438,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             // Blue Shift: the magazine the hands move is the one drawn.
             if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponNone)
                 scaledInfo->body = BlueShiftMagBody(hdr, modelName, info.body);
+            // Black Mesa's own gun in Blue Shift: its guard arms.
+            scaledInfo->body = GuardArmsBody(hdr, scaledInfo->body);
             scaledInfo->origin = targetOrigin;
             scaledInfo->angles = targetAng;
             float origin3[3] = { targetOrigin.x, targetOrigin.y, targetOrigin.z };
