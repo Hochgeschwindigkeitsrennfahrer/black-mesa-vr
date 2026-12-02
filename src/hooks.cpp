@@ -5951,7 +5951,10 @@ namespace
             static thread_local int s_prevPart = ReloadGhost::kNone;
             static thread_local DWORD s_fadeStart = 0;
             const DWORD nowG = GetTickCount();
-            if (part == ReloadGhost::kNone && s_prevPart != ReloadGhost::kNone)
+            // Also when another guide takes over (the shotgun's last shell
+            // -> the pump): this one fades out first (user 2026-12-02: it just
+            // went off).
+            if (s_prevPart != ReloadGhost::kNone && part != s_prevPart)
             {
                 if (!s_fadeStart)
                     s_fadeStart = nowG ? nowG : 1;
@@ -5959,7 +5962,7 @@ namespace
                     part = s_prevPart;
                 else
                 {
-                    s_prevPart = ReloadGhost::kNone;
+                    s_prevPart = part;
                     s_fadeStart = 0;
                 }
             }
@@ -7361,6 +7364,11 @@ namespace
         static thread_local LARGE_INTEGER s_prevT{};
         static thread_local bool s_prevOk = false, s_prevHandOk = false;
         static thread_local Vector s_dropVel(0.f, 0.f, 0.f);
+        // From the gun (eject): it first slides out along the well (its
+        // insertion axis) as far as it goes in by itself, then falls (user
+        // 2026-12-02: it dropped straight down through the grip).
+        static thread_local Vector s_dropA(0.f, 0.f, 0.f);
+        static thread_local float s_dropOut = 0.f;
         {
             LARGE_INTEGER t, fq;
             QueryPerformanceCounter(&t);
@@ -7412,17 +7420,59 @@ namespace
                 std::memcpy(s_drop, m, sizeof(s_drop));
                 s_dropVel = s_velGun;
             }
+            s_dropOut = 0.f;
+            if (MagReload::g_DropFrom.load() == 0 && !def.tube && def.slideDepth > 0.f && !def.singleShot)
+            {
+                int bc = -1;
+                float bd = 0.f;
+                for (int j = 0; j < 3; ++j)
+                {
+                    const Vector cl(s_drop[j], s_drop[4 + j], s_drop[8 + j]);
+                    const float ln = cl.Length();
+                    const float dd = ln > 1e-5f ? cl.Dot(u) / ln : 0.f;
+                    if (std::fabs(dd) > std::fabs(bd))
+                    {
+                        bd = dd;
+                        bc = j;
+                    }
+                }
+                if (bc >= 0)
+                {
+                    s_dropA = Vector(s_drop[bc], s_drop[4 + bc], s_drop[8 + bc]) * (bd < 0.f ? -1.f : 1.f);
+                    if (VectorNormalize(s_dropA) > 1e-5f)
+                    {
+                        const float upmD = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                        s_dropOut = std::clamp(def.slideDepth * vmScale, 0.06f * upmD, 0.12f * upmD);
+                    }
+                }
+            }
         }
         // Falls with that velocity (gravity 386 in/s^2) until 4 ft down, then
         // lies still where it landed.
         auto fall = [&](float t) {
+            // Out of the well first (0.12 s), then the fall from there.
+            if (s_dropOut > 0.f)
+            {
+                const float ts = 0.12f;
+                const float k = (std::min)(t / ts, 1.f);
+                const float e = k * (2.f - k);
+                if (t < ts)
+                {
+                    std::memcpy(m, s_drop, sizeof(s_drop));
+                    m[3] -= s_dropA.x * s_dropOut * e;
+                    m[7] -= s_dropA.y * s_dropOut * e;
+                    m[11] -= s_dropA.z * s_dropOut * e;
+                    return;
+                }
+                t -= ts;
+            }
             const float g = 193.f, vz = s_dropVel.z;
             const float tLand = (vz + std::sqrt(vz * vz + 4.f * g * 48.f)) / (2.f * g);
             const float tc = (std::min)(t, tLand);
             std::memcpy(m, s_drop, sizeof(s_drop));
-            m[3] += s_dropVel.x * tc;
-            m[7] += s_dropVel.y * tc;
-            m[11] += (std::max)(vz * tc - g * tc * tc, -48.f);
+            m[3] += s_dropVel.x * tc - s_dropA.x * s_dropOut;
+            m[7] += s_dropVel.y * tc - s_dropA.y * s_dropOut;
+            m[11] += (std::max)(vz * tc - g * tc * tc, -48.f) - s_dropA.z * s_dropOut;
         };
         const int st = MagReload::g_State.load(std::memory_order_relaxed);
         if (st == MagReload::kLoaded || st == MagReload::kDry)
@@ -7631,6 +7681,11 @@ namespace
                 s_eQ = QpcSeconds();
             }
             const float te = (ejectTick && s_eQ > 0.0) ? static_cast<float>(QpcSeconds() - s_eQ) : 99.f;
+            // The shell the model keeps on its right side (not seen in the flat
+            // game, user 2026-12-02): hidden, except while it is thrown out.
+            if (def.tube && !(s_ejectBone >= 0 && s_ejectBone < nBones && te < 1.0f))
+                for (int q = 0; q < 3; ++q)
+                    m[q * 4 + 0] = m[q * 4 + 1] = m[q * 4 + 2] = 0.f;
             if (def.tube && s_ejectBone >= 0 && s_ejectBone < nBones && te < 1.0f)
             {
                 static thread_local unsigned s_ejectSeen = 0;

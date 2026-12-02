@@ -564,8 +564,7 @@ namespace
         if (MagReload::g_BoltGrab.load(std::memory_order_relaxed))
         {
             const int w = MagReload::g_Weapon.load(std::memory_order_relaxed);
-            if (w == MagReload::kWeaponMp5 || w == MagReload::kWeaponGlock
-                || (w == MagReload::kWeaponCrossbow && MagReload::StringDrawn(MagReload::Def(w))))
+            if (w == MagReload::kWeaponMp5 || w == MagReload::kWeaponGlock)
                 return true;
         }
         // A shotgun shell in the hand, held by its base like the stock
@@ -1758,8 +1757,13 @@ bool BmVrGloves::DrawForEye(
             // (user screenshot 2026-11-19).
             // Same for the RPG rocket held through the fist (RocketInFist).
             unsigned bagMs = 0;
+            // The Black Mesa crossbow's lever: a fist round it, as a crowbar
+            // is held (user 2026-12-02; was the pinch).
+            const bool xbowLever = !rightHand && !rungGrip && MagReload::g_BoltGrab.load(std::memory_order_relaxed)
+                && MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
+                && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow));
             const bool bagGrip = !rightHand && !rungGrip
-                && (MagReload::RocketInFist()
+                && (MagReload::RocketInFist() || xbowLever
                     || ((bagMs = MagReload::g_SatchelBagMs.load(std::memory_order_relaxed)) != 0
                         && GetTickCount() - bagMs < 200));
             if (rungGrip || bagGrip)
@@ -1767,7 +1771,7 @@ bool BmVrGloves::DrawForEye(
                 // Round the rung / bag top: one fixed curl, thumb over the fingers.
                 for (int f = 0; f < 5; ++f)
                     summary.flFingerCurl[f] = rungGrip ? rungCurl
-                        : (MagReload::RocketInFist() ? bmvr::g_RpgFistCurl : bmvr::g_SatchelGripCurl);
+                        : ((MagReload::RocketInFist() || xbowLever) ? bmvr::g_RpgFistCurl : bmvr::g_SatchelGripCurl);
                 gmanThumb = 0.f;
                 straightMiddle = 0.f;
             }
@@ -1839,6 +1843,38 @@ bool BmVrGloves::DrawForEye(
                 && !BuildSummaryCurlPalette(hand.asset, hand.rig, summary, hand.palette,
                     (gripCurl && !pinch) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle))
                 BuildBindPosePalette(hand.asset, hand.palette);
+            // The off hand going into a held pose (clip pose, pinch, fist, the
+            // gun's grip) or out of it: blended over 0.12 s, so the fingers
+            // are seen closing (user 2026-12-02: they jumped).
+            if (!rightHand)
+            {
+                static int s_prevMode = -100;
+                static DWORD s_blendMs = 0;
+                static std::vector<VrHandMatrixRows3x4> s_fromPal, s_lastPal;
+                const int poseMode = clipPose ? 10 + clipId : pinch ? 2 : stockPose ? 1 : gripCurl ? 3 : (bagGrip ? 4 : 0);
+                const DWORD nowP = GetTickCount();
+                if (poseMode != s_prevMode && s_prevMode != -100 && s_lastPal.size() == hand.palette.size())
+                {
+                    s_fromPal = s_lastPal;
+                    s_blendMs = nowP ? nowP : 1;
+                }
+                s_prevMode = poseMode;
+                if (s_blendMs && s_fromPal.size() == hand.palette.size())
+                {
+                    const float k = (nowP - s_blendMs) / 120.f;
+                    if (k >= 1.f)
+                        s_blendMs = 0;
+                    else
+                    {
+                        const float w = 1.f - (1.f - k) * (1.f - k);
+                        for (size_t j = 0; j < hand.palette.size(); ++j)
+                            for (int q = 0; q < 12; ++q)
+                                hand.palette[j].v[q] = s_fromPal[j].v[q] + (hand.palette[j].v[q] - s_fromPal[j].v[q]) * w;
+                        hand.rig.paletteValid = false;
+                    }
+                }
+                s_lastPal = hand.palette;
+            }
         }
         else if (hand.palette.empty())
         {
@@ -1921,12 +1957,23 @@ bool BmVrGloves::DrawForEye(
                 for (int r = 0; r < 3; ++r)
                     for (int c = 0; c < 3; ++c)
                         W[r][c] = VrHandMath::Get(world, r, c) / s;
+                // The fist's grip tunnel (where a bar runs through it,
+                // controller frame): followed while the fist closes (0.2 s),
+                // then kept while held (curls moving it made the hand wobble).
+                static DWORD s_lockMs = 0;
+                const DWORD nowL = GetTickCount();
+                if (!s_lockWas)
+                    s_lockMs = nowL ? nowL : 1;
+                if (nowL - s_lockMs < 200)
+                {
+                    const unsigned tms = MagReload::g_LeftTunnelMs.load(std::memory_order_relaxed);
+                    for (int k = 0; k < 3; ++k)
+                        s_pinch0[k] = (tms && nowL - tms < 500)
+                            ? MagReload::g_LeftTunnelLocal[k].load(std::memory_order_relaxed)
+                            : MagReload::g_LeftPalmLocal[k].load(std::memory_order_relaxed);
+                }
                 if (!s_lockWas)
                 {
-                    // The pinch point as it is now (controller frame), kept
-                    // while held: the curls moving it made the hand wobble.
-                    for (int k = 0; k < 3; ++k)
-                        s_pinch0[k] = MagReload::g_LeftPinchLocal[k].load(std::memory_order_relaxed);
                     // rel = G^T * W
                     for (int r = 0; r < 3; ++r)
                         for (int c = 0; c < 3; ++c)
