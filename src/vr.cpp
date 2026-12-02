@@ -19340,6 +19340,9 @@ bool VR::WantsRightGloveVisible() const
     // Weapons (including crowbar): no gun-hand glove. Empty hands match the left.
     if (m_EmptyHands || !m_HasHeldWeapon)
         return true;
+    // The mirrored crossbow: its own right hand would be drawn as a left one.
+    if (bmvr::ViewmodelMirroredForCrossbow())
+        return true;
     // Satchel before its first charge: no detonator viewmodel yet, so the
     // right hand would be missing (user 2026-11-18).
     if (SatchelHandsActive())
@@ -25071,6 +25074,14 @@ std::atomic<unsigned> MagReload::g_KeptWristMs{ 0 };
 std::atomic<float> MagReload::g_SupportShift[3]{};
 std::atomic<unsigned> MagReload::g_SupportShiftMs{ 0 };
 std::atomic<bool> MagReload::g_XbowDart{ true };
+
+bool bmvr::ViewmodelMirroredForCrossbow()
+{
+    // Only the Black Mesa crossbow (drawn by its handle), with manual reloads.
+    return g_CrossbowLeftHandle && PhysicalWeapon(g_VrMagReload)
+        && MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
+        && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow));
+}
 std::atomic<float> MagReload::g_XenWrist[12]{};
 std::atomic<unsigned> MagReload::g_XenWristMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelRadioMs{ 0 };

@@ -492,6 +492,7 @@ namespace bmvr
     bool g_MotionSmoothing = false;
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
+    bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
     bool g_MenuAConfirm = true;   // user 2026-11-30: on by default
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
@@ -1691,6 +1692,8 @@ namespace bmvr
                 g_ShotgunTwoShells = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MagSlideIn") == 0)
                 g_MagSlideIn = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "CrossbowLeftHandle") == 0)
+                g_CrossbowLeftHandle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothing") == 0)
                 g_MotionSmoothing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothingStrength") == 0)

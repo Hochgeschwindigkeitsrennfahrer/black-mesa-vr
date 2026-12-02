@@ -209,6 +209,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_ShotgunTwoShells, nullptr },
             { "bmvr_mag_slide_in", "VR: manual reload: magazines lock onto the magwell and are pushed in (off = snap in near it)",
               Kind::Bool, 0.f, 1.f, &g_MagSlideIn, nullptr },
+            { "bmvr_crossbow_left_handle", "VR: Black Mesa crossbow drawn mirrored, its cocking handle by the off hand",
+              Kind::Bool, 0.f, 1.f, &g_CrossbowLeftHandle, nullptr },
             { "bmvr_left_handed", "VR: gun hand left: weapon model, grab zones and manual reloads mirrored (buttons: the Left-handed bind preset)",
               Kind::Bool, 0.f, 1.f, &g_LeftHanded, nullptr },
             { "bmvr_motion_smoothing", "VR: smooth both controllers' motion (steadies a shaky hand), fast moves keep little lag",

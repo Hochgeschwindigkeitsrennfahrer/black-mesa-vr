@@ -4359,6 +4359,9 @@ namespace
     {
         if (!bmvr::g_VrGunRightHand || !modelName)
             return false;
+        // Mirrored crossbow: its right hand would be a left one; the glove.
+        if (bmvr::ViewmodelMirroredForCrossbow() && std::strstr(modelName, "v_crossbow"))
+            return false;
         // Not the gluon (v_egon): its idle pose holds the right hand a hand's
         // width beside the top grip, floating off the gun (headless dump
         // 2026-11-18); without it the gluon has no right hand, as the Hivehand.
@@ -5184,6 +5187,8 @@ namespace
     bool SupportHandFromGunModel(const char* modelName)
     {
         if (!modelName)
+            return false;
+        if (bmvr::ViewmodelMirroredForCrossbow() && std::strstr(modelName, "v_crossbow"))
             return false;
         static const char* kGuns[] = { "v_mp5", "v_shotgun", "v_crossbow", "v_rpg", "v_glock", "v_357" };
         char buf[128]{};
@@ -14029,7 +14034,10 @@ void __fastcall Hooks::dDepthRange(void* ecx, void* edx, float zNear, float zFar
         static thread_local bool t_cullFlipped = false;
         const bool viewmodelRange = IsCompressedViewmodelDepthRange(zNear, zFar)
             && !IsGlowCountDepthRange(zNear, zFar);
-        if (viewmodelRange && bmvr::g_LeftHanded && m_VR && m_VR->m_IsVREnabled && !t_cullFlipped)
+        // Reflected viewmodel (left-handed mode, or the mirrored crossbow;
+        // both together cancel).
+        const bool mirrored = bmvr::g_LeftHanded != bmvr::ViewmodelMirroredForCrossbow();
+        if (viewmodelRange && mirrored && m_VR && m_VR->m_IsVREnabled && !t_cullFlipped)
         {
             SetViewmodelCullMode(ecx, 1);
             t_cullFlipped = true;
@@ -14405,7 +14413,10 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 // the gun hand's controller, not the viewmodel origin: that
                 // sits well to the side of the grip, so the gun came out
                 // floating beside the hand (user 2026-11-30).
-                t_Mirror.on = bmvr::g_LeftHanded;
+                // The mirrored crossbow (handle by the off hand) reflects the
+                // same way; with the left-handed mode they cancel.
+                t_Mirror.on = bmvr::g_LeftHanded != (bmvr::ViewmodelMirroredForCrossbow()
+                    && modelName && std::strstr(modelName, "v_crossbow"));
                 t_Mirror.o = pivot;
                 t_Mirror.n = gr;
                 SampleViewmodelOffhandGrip(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);

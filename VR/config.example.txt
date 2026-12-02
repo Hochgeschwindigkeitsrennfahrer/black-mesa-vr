@@ -204,3 +204,6 @@
 # Sub-pixel smoothing: 0 off, 0.25 about as sharp as with FxaaApply=false, 0.75 FXAA's own default, 1 softest.
 # Edge contrast needed to smooth: 0.063 most edges, 0.166 FXAA default, 0.333 fewest.
 # Darks below this contrast are skipped: 0.0312 treats most, 0.0833 FXAA default.
+
+# Black Mesa crossbow drawn mirrored, its cocking handle by the off hand (default true).
+# CrossbowLeftHandle=true
