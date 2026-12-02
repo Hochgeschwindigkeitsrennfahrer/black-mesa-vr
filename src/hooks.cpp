@@ -5955,7 +5955,7 @@ namespace
             {
                 if (!s_fadeStart)
                     s_fadeStart = nowG ? nowG : 1;
-                if (nowG - s_fadeStart < 400)
+                if (nowG - s_fadeStart < 200)
                     part = s_prevPart;
                 else
                 {
@@ -6958,7 +6958,16 @@ namespace
             MagReload::g_GloveLockTurn.store(holdHandle, std::memory_order_relaxed);
             if (holdHandle)
             {
-                const Vector sh = boltPos - fistCentre;
+                // The hand pinches the lever (LeftGlovePinch): its pinch point
+                // on it, not the fist's middle (user 2026-12-02: the lever came
+                // through the back of the hand).
+                Vector grabAt = fistCentre;
+                const unsigned pinchMs = MagReload::g_LeftPinchMs.load(std::memory_order_relaxed);
+                if (pinchMs != 0 && now - pinchMs < 500)
+                    grabAt = hand + hf * MagReload::g_LeftPinchLocal[0].load(std::memory_order_relaxed)
+                        + hr * MagReload::g_LeftPinchLocal[1].load(std::memory_order_relaxed)
+                        + hu * MagReload::g_LeftPinchLocal[2].load(std::memory_order_relaxed);
+                const Vector sh = boltPos - grabAt;
                 MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
                 MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
                 MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);

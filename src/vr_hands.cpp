@@ -1567,7 +1567,7 @@ bool BmVrGloves::DrawForEye(
             (void)s_offMs;
             gp.time = s_time;
             // Bulb start: on dim, off, on, off, on and up to full by 0.4 s.
-            const float t = fadeMs ? (std::max)(0.f, 0.40f - (now - fadeMs) * 0.001f) : (now - s_onMs) * 0.001f;
+            const float t = (now - s_onMs) * 0.001f;
             float bulb = 1.f;
             if (t < 0.04f) bulb = 0.55f;
             else if (t < 0.09f) bulb = 0.05f;
@@ -1576,6 +1576,12 @@ bool BmVrGloves::DrawForEye(
             else if (t < 0.26f) bulb = 1.f;
             else if (t < 0.30f) bulb = 0.45f;
             else if (t < 0.40f) bulb = 0.6f + 4.f * (t - 0.30f);
+            // Fading out: a quick smooth fade (0.2 s), in place.
+            if (fadeMs)
+            {
+                const float k = std::clamp((now - fadeMs) / 200.f, 0.f, 1.f);
+                bulb = (1.f - k) * (1.f - k);
+            }
             gp.brightness = bulb * std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f);
             gp.nearness = gs.nearness;
             gp.worldUnitsPerCm = (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f;
