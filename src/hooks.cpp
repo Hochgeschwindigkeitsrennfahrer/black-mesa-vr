@@ -7303,6 +7303,15 @@ namespace
         // Rail -> seated: where along its rail the magazine was when it locked
         // in; it is drawn sliding the rest of the way home (user 2026-12-02:
         // it snapped all the way in at once).
+        // The seated magazine as last drawn, and the slide-out by hand.
+        static thread_local float s_lastSeat[12];
+        static thread_local bool s_lastSeatOk = false;
+        static thread_local unsigned s_outSeen = 0;
+        static thread_local double s_outQ = 0.0;
+        static thread_local float s_outFrom[12];
+        // A magazine just taken out must leave the rail's lock-on window
+        // before it can lock on again.
+        static thread_local bool s_railArmed = true;
         static thread_local float s_railLastP = 0.f;
         static thread_local Vector s_railLastA(0.f, 0.f, 0.f);
         static thread_local DWORD s_railLastMs = 0, s_seatAnimMs = 0;
@@ -7389,6 +7398,8 @@ namespace
             // frame the unloaded idle is still shown after the seat.
             if (haveSeatFixed)
                 std::memcpy(m, seatFixed, sizeof(seatFixed));
+            std::memcpy(s_lastSeat, m, sizeof(s_lastSeat));
+            s_lastSeatOk = GhostMatrixUsable(m);
             if (st == MagReload::kLoaded && s_railLastMs && now - s_railLastMs < 100)
             {
                 s_seatAnimMs = now ? now : 1;
@@ -8068,6 +8079,62 @@ namespace
             return;
         }
         MagReload::g_RpgInsert.store(-1.f);
+        // Glock magazine taken out by hand: from the seat it slides out along
+        // the well by as much as it goes in by itself (75 % of its travel),
+        // then on into the hand's carrying pose (0.12 + 0.13 s).
+        {
+            const unsigned ot = MagReload::g_MagOutTick.load(std::memory_order_relaxed);
+            if (ot && ot != s_outSeen && now - ot < 300 && s_lastSeatOk)
+            {
+                s_outSeen = ot;
+                s_outQ = QpcSeconds();
+                std::memcpy(s_outFrom, s_lastSeat, sizeof(s_outFrom));
+                s_railArmed = false;
+            }
+            if (s_outQ > 0.0)
+            {
+                const float k = static_cast<float>((QpcSeconds() - s_outQ) / 0.25);
+                if (k >= 1.f)
+                    s_outQ = 0.0;
+                else
+                {
+                    int bc = -1;
+                    float bd = 0.f;
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        const Vector cl(s_outFrom[j], s_outFrom[4 + j], s_outFrom[8 + j]);
+                        const float ln = cl.Length();
+                        const float dd = ln > 1e-5f ? cl.Dot(u) / ln : 0.f;
+                        if (std::fabs(dd) > std::fabs(bd))
+                        {
+                            bd = dd;
+                            bc = j;
+                        }
+                    }
+                    Vector A = bc >= 0 ? Vector(s_outFrom[bc], s_outFrom[4 + bc], s_outFrom[8 + bc]) * (bd < 0.f ? -1.f : 1.f) : u;
+                    if (VectorNormalize(A) < 1e-5f)
+                        A = u;
+                    const float upmO = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                    const float out = 0.75f * std::clamp(def.slideDepth * vmScale, 0.06f * upmO, 0.12f * upmO);
+                    float slid[12];
+                    std::memcpy(slid, s_outFrom, sizeof(slid));
+                    const float k1 = (std::min)(k / 0.48f, 1.f);
+                    const float e1 = 1.f - (1.f - k1) * (1.f - k1);
+                    slid[3] -= A.x * out * e1;
+                    slid[7] -= A.y * out * e1;
+                    slid[11] -= A.z * out * e1;
+                    const float k2 = std::clamp((k - 0.48f) / 0.52f, 0.f, 1.f);
+                    const float e2 = k2 * k2 * (3.f - 2.f * k2);
+                    for (int q = 0; q < 12; ++q)
+                        m[q] = slid[q] + (m[q] - slid[q]) * e2;
+                    MagReload::g_NearWell.store(false);
+                    MagReload::g_MagSlide.store(-1.f);
+                    std::memcpy(s_handMag, m, sizeof(s_handMag));
+                    s_handMagValid = true;
+                    return;
+                }
+            }
+        }
         // ---- slide-in rail (WeaponDef::slideDepth, bmvr::g_MagSlideIn) ----
         // User 2026-12-01: the magazine should not snap in near the well but
         // be pushed in. One whose top reaches the well's mouth upright (in
@@ -8202,8 +8269,10 @@ namespace
                     const Vector dz = d - (f * magTune.fwd + r * magTune.right + u * magTune.up) * cm;
                     const float alongZ = dz.Dot(A);
                     const float radialZ = (dz - A * alongZ).Length();
-                    engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= -0.85f * depth && radialZ < 3.f * cm * magTune.size
-                        && cosA > std::cos(cone);
+                    if (alongZ < -1.45f * depth || radialZ > 6.f * cm)
+                        s_railArmed = true;
+                    engage = s_railArmed && !s_railOn && alongZ >= -1.3f * depth && alongZ <= -0.85f * depth
+                        && radialZ < 3.f * cm * magTune.size && cosA > std::cos(cone);
                     AddZoneBox(seatC + (f * magTune.fwd + r * magTune.right + u * magTune.up) * cm - A * (1.075f * depth),
                         f, r, u, 3.f * cm * magTune.size, 3.f * cm * magTune.size, 3.f * cm * magTune.size,
                         engage ? 0xFFFFC040u : 0xFFC07000u);

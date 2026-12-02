@@ -25085,6 +25085,7 @@ std::atomic<unsigned> MagReload::g_DetonateHeldMs{ 0 };
 std::atomic<unsigned> MagReload::g_EjectTick{ 0 };
 std::atomic<unsigned> MagReload::g_RoundEjectTick{ 0 };
 std::atomic<int> MagReload::g_DryClicks{ 0 };
+std::atomic<unsigned> MagReload::g_MagOutTick{ 0 };
 std::atomic<unsigned> MagReload::g_BoltGrabEndMs{ 0 };
 std::atomic<float> MagReload::g_RoundWorld[12]{};
 std::atomic<unsigned> MagReload::g_RoundWorldMs{ 0 };
@@ -26558,11 +26559,30 @@ void VR::UpdateMagReload(uint32_t& buttons)
     else if ((weapon == kWeaponMp5 || weapon == kWeaponGlock) && !boltGrab && gripRecent
         && (w.mag == kLoaded || w.mag == kDry) && !g_MagHold.load() && MagWins() && !TwoHandGripActive())
     {
-        s_gripEdgeMs = 0;
+        // Glock (user 2026-12-02): taken, it slides out along the well by
+        // itself (as far as it goes in by itself) and into the hand.
+        if (weapon == kWeaponGlock)
+        {
+            s_gripEdgeMs = 0;
+            w.magPulled = w.mag == kLoaded;
+            w.mag = kInHand;
+            g_MagSlide.store(-1.f);
+            g_MagOutTick.store(now ? now : 1);
+            {
+                using namespace bmvr::soundcuts;
+                sound(Sample(kGlockMagOut, "weapons/ar2/ar2_reload_rotate.wav"));
+            }
+            PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+            Game::logMsg("Mag reload: glock magazine taken out by hand (reach %.2f, clip %d, chambered %d)",
+                g_MagScore.load(), clip, w.chambered ? 1 : 0);
+        }
+        else
+        {
         g_MagHold.store(true);
         g_MagPulled.store(false);
         PulseHandHaptic(OffHandRole(), 1200, 0.4f);
         Game::logMsg("Mag reload: %s seated magazine grabbed (reach %.2f)", def.name, g_MagScore.load());
+        }
     }
     // Bolt / slide: left grip held at it, pull back; letting go of the grip
     // lets go of the handle (also with the two-hand grip toggle: user

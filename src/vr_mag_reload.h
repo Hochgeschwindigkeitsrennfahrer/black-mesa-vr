@@ -302,6 +302,9 @@ namespace MagReload
     // Trigger pulls on a gun fired dry since it ran dry (the magazine guide
     // shows from the second).
     extern std::atomic<int> g_DryClicks;
+    // Game -> draw: the glock's seated magazine was taken out by hand now
+    // (it slides out along the well, then into the hand).
+    extern std::atomic<unsigned> g_MagOutTick;
     // GetTickCount() when the hand last let go of a slide / handle.
     extern std::atomic<unsigned> g_BoltGrabEndMs;
     // Black Mesa's glock (no round bone): the flying round's bone-to-world
