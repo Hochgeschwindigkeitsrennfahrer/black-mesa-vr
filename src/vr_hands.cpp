@@ -1579,7 +1579,7 @@ bool BmVrGloves::DrawForEye(
             // Fading out: a quick smooth fade (0.2 s), in place.
             if (fadeMs)
             {
-                const float k = std::clamp((now - fadeMs) / 200.f, 0.f, 1.f);
+                const float k = std::clamp((now - fadeMs) / 300.f, 0.f, 1.f);
                 bulb = (1.f - k) * (1.f - k);
             }
             gp.brightness = bulb * std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f);
@@ -1905,6 +1905,7 @@ bool BmVrGloves::DrawForEye(
         {
             static bool s_lockWas = false;
             static float s_rel[3][3];
+            static float s_pinch0[3]{};
             const bool lock = MagReload::g_GloveLockTurn.load(std::memory_order_relaxed);
             float G[3][3];
             for (int c = 0; c < 3; ++c)
@@ -1922,6 +1923,10 @@ bool BmVrGloves::DrawForEye(
                         W[r][c] = VrHandMath::Get(world, r, c) / s;
                 if (!s_lockWas)
                 {
+                    // The pinch point as it is now (controller frame), kept
+                    // while held: the curls moving it made the hand wobble.
+                    for (int k = 0; k < 3; ++k)
+                        s_pinch0[k] = MagReload::g_LeftPinchLocal[k].load(std::memory_order_relaxed);
                     // rel = G^T * W
                     for (int r = 0; r < 3; ++r)
                         for (int c = 0; c < 3; ++c)
@@ -1948,6 +1953,25 @@ bool BmVrGloves::DrawForEye(
                     for (int c = 0; c < 3; ++c)
                         VrHandMath::Set(world, r, c, s * N[r][c]);
                     VrHandMath::Set(world, r, 3, Fv[r] + N[r][0] * lt[0] + N[r][1] * lt[1] + N[r][2] * lt[2]);
+                }
+                // The pinch onto the lever: the held pinch point, turned with
+                // the glove, moved onto the lever's grip point.
+                const unsigned hms = MagReload::g_HandleTargetMs.load(std::memory_order_relaxed);
+                if (hms && GetTickCount() - hms < 100)
+                {
+                    const Vector P0 = *origins[0] + cf * s_pinch0[0] + cr * s_pinch0[1] + cu * s_pinch0[2];
+                    const float pd[3] = { P0.x - F.x, P0.y - F.y, P0.z - F.z };
+                    float pl[3];
+                    for (int k = 0; k < 3; ++k)
+                        pl[k] = W[0][k] * pd[0] + W[1][k] * pd[1] + W[2][k] * pd[2];
+                    const float tg[3] = { MagReload::g_HandleTarget[0].load(std::memory_order_relaxed),
+                        MagReload::g_HandleTarget[1].load(std::memory_order_relaxed),
+                        MagReload::g_HandleTarget[2].load(std::memory_order_relaxed) };
+                    for (int r = 0; r < 3; ++r)
+                    {
+                        const float p1 = Fv[r] + N[r][0] * pl[0] + N[r][1] * pl[1] + N[r][2] * pl[2];
+                        VrHandMath::Set(world, r, 3, VrHandMath::Get(world, r, 3) + (tg[r] - p1));
+                    }
                 }
             }
             s_lockWas = lock;

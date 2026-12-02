@@ -25037,6 +25037,9 @@ std::atomic<float> MagReload::g_GloveShift[3]{};
 std::atomic<unsigned> MagReload::g_GloveShiftMs{ 0 };
 std::atomic<float> MagReload::g_GunAxes[9]{};
 std::atomic<bool> MagReload::g_GloveLockTurn{ false };
+std::atomic<float> MagReload::g_HandleTarget[3]{};
+std::atomic<unsigned> MagReload::g_HandleTargetMs{ 0 };
+std::atomic<unsigned> MagReload::g_ShellInMs{ 0 };
 std::atomic<float> MagReload::g_BoltLiftCm{ 0.f };
 std::atomic<bool> MagReload::g_BoltSlap{ false };
 std::atomic<float> MagReload::g_MagScore{ 9.f };
@@ -26150,6 +26153,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 static const char* kInsert[3] = { "weapons/shotgun/reload1.wav", "weapons/shotgun/reload2.wav", "weapons/shotgun/reload3.wav" };
                 sound(kInsert[now % 3]);
                 ReloadHaptic(ReloadFeel::ShellIn);
+                g_ShellInMs.store(now ? now : 1);
                 // The game tops the tube up when it is behind the hands.
                 if (clip >= 0 && clip < w.shells)
                 {

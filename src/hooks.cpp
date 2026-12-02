@@ -5955,7 +5955,7 @@ namespace
             {
                 if (!s_fadeStart)
                     s_fadeStart = nowG ? nowG : 1;
-                if (nowG - s_fadeStart < 200)
+                if (nowG - s_fadeStart < 300)
                     part = s_prevPart;
                 else
                 {
@@ -6958,20 +6958,13 @@ namespace
             MagReload::g_GloveLockTurn.store(holdHandle, std::memory_order_relaxed);
             if (holdHandle)
             {
-                // The hand pinches the lever (LeftGlovePinch): its pinch point
-                // on it, not the fist's middle (user 2026-12-02: the lever came
-                // through the back of the hand).
-                Vector grabAt = fistCentre;
-                const unsigned pinchMs = MagReload::g_LeftPinchMs.load(std::memory_order_relaxed);
-                if (pinchMs != 0 && now - pinchMs < 500)
-                    grabAt = hand + hf * MagReload::g_LeftPinchLocal[0].load(std::memory_order_relaxed)
-                        + hr * MagReload::g_LeftPinchLocal[1].load(std::memory_order_relaxed)
-                        + hu * MagReload::g_LeftPinchLocal[2].load(std::memory_order_relaxed);
-                const Vector sh = boltPos - grabAt;
-                MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
-                MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
-                MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
-                MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
+                // The lever's grip point (as drawn): the glove pass puts the
+                // pinch there after locking its turn (one place, no wobble).
+                const Vector tgt = MirrorGunPoint(boltPos);
+                MagReload::g_HandleTarget[0].store(tgt.x, std::memory_order_relaxed);
+                MagReload::g_HandleTarget[1].store(tgt.y, std::memory_order_relaxed);
+                MagReload::g_HandleTarget[2].store(tgt.z, std::memory_order_relaxed);
+                MagReload::g_HandleTargetMs.store(now ? now : 1, std::memory_order_relaxed);
             }
             // Lenient (user: the MP5 handle and glock slide were hard to
             // catch): the fist centre or the old controller spot, against a
@@ -7571,6 +7564,10 @@ namespace
                         s_rSeen = rt;
                         const float* src = (s_port >= 0 && s_port < nBones) ? bones + s_port * 12 : rb;
                         s_rPos = Vector(src[3], src[7], src[11]);
+                        // Glock: the eject attachment sits ahead of the chamber;
+                        // the round starts 2 units further back (user 2026-12-02).
+                        if (weapon == MagReload::kWeaponGlock)
+                            s_rPos = s_rPos - f * (2.f * vmScale);
                         s_rVel = (r * 65.f + u * 55.f - f * 10.f) * vmScale;
                         if (standIn)
                         {

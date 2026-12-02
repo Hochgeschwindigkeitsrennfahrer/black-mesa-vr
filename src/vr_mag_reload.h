@@ -148,6 +148,13 @@ namespace MagReload
     // then keeps the turn it had on the gun when it took hold.
     extern std::atomic<float> g_GunAxes[9];
     extern std::atomic<bool> g_GloveLockTurn;
+    // The crossbow lever's grip point (world, as drawn) while the off hand
+    // holds it: the glove pass puts its pinch there after its turn lock.
+    extern std::atomic<float> g_HandleTarget[3];
+    extern std::atomic<unsigned> g_HandleTargetMs;
+    // GetTickCount() of the last shell pushed into the shotgun (its guide
+    // stays on between shells while reloading).
+    extern std::atomic<unsigned> g_ShellInMs;
     // Draw -> game (MP5 charging handle, HK slap): how far (cm) the hand
     // holding the handle has moved up the gun since it took it (a flick up
     // at the back locks it in the notch), and a fast strike of the free hand

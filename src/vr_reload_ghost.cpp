@@ -85,8 +85,17 @@ int ReloadGhost::WantedGunPart()
     // A magazine / shell already going in (locked onto its rail, a shell at
     // the port): the guide switches off (user 2026-12-02). Blue Shift's bolt
     // keeps its guide riding it.
-    if (st == kInHand && !xbowClickOnly && g_MagSlide.load(std::memory_order_relaxed) >= 0.f)
+    // The shotgun's port guide stays on through a reload (user 2026-12-02:
+    // it went off and on between shells).
+    if (st == kInHand && !xbowClickOnly && weapon != kWeaponShotgun && g_MagSlide.load(std::memory_order_relaxed) >= 0.f)
         return kNone;
+    if (weapon == kWeaponShotgun && st != kInHand && !g_BoltGrab.load(std::memory_order_relaxed))
+    {
+        const unsigned inMs = g_ShellInMs.load(std::memory_order_relaxed);
+        const int shells = g_DisplayClip.load(std::memory_order_relaxed);
+        if (inMs && GetTickCount() - inMs < 4000 && shells >= 0 && shells < MagReload::Def(kWeaponShotgun).maxClip)
+            return kShotgunShell;
+    }
     if (st == kInHand && !xbowClickOnly)
     {
         switch (weapon)
