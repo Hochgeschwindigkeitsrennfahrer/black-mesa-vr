@@ -7062,7 +7062,10 @@ namespace
                     s_startAlong = along;
                     s_pumpHomeMs = 0;
                 }
-                const float lock = (liveShell && !s_pumpUnlocked) ? 1e9f : 0.f;
+                // After a shot (the pump is needed): it starts once the hand has
+                // come back a fifth of a stroke (user 2026-12-02: pumped by
+                // accident; HL2VR waits for 2 units of the hands closing in).
+                const float lock = (liveShell && !s_pumpUnlocked) ? 1e9f : (def.tube ? 0.2f * handStroke : 0.f);
                 handBack = std::clamp(s_startAlong - along - lock, 0.f, handStroke);
                 if (liveShell && s_pumpUnlocked)
                 {
@@ -8382,6 +8385,7 @@ namespace
                 MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
                 MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
                 shellAtPort = k >= 1.f;
+                MagReload::g_MagSlide.store(std::clamp(k, 0.f, 1.f), std::memory_order_relaxed);
                 MagReload::g_NearWell.store(shellAtPort);
                 std::memcpy(s_handMag, m, sizeof(s_handMag));
                 s_handMagValid = true;

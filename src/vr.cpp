@@ -25403,11 +25403,12 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         // string back by hand (user 2026-12-02: the stock bolt_back clip took
         // the gun out of the hand) with the cocking handle on its right
         // ("handle": 12.25 units from loose to drawn, idle_unloaded vs idle1;
-        // grab point = its mesh centre); the string and the rest of the bow
+        // grab point = the outer end of its lever, mesh y -3.9..0.2: at its
+        // middle the fist sat in the stock, user 2026-12-02); the string and the rest of the bow
         // follow it (ApplyXbowCock, vr_xbow_cock_bm.h).
         { "crossbow", "clip_export_bone", "handle", 5, 12.25f, false,
           "weapons/crossbow/empty.wav", "weapons/crossbow/draw_string.wav",
-          { 0.01f, -0.33f, 0.20f }, { 1.30f, -1.87f, 0.05f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
+          { 0.01f, -0.33f, 0.20f }, { 1.30f, -3.40f, 0.05f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
           0.f, 6.21f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f, -1, 0.85f, 40.f, 3.f },
         // .357: speed loader into the swung-out cylinder (Chamber); the
         // cylinder scrubs the stock gun_reload1 clip.
@@ -25913,6 +25914,42 @@ void VR::UpdateMagReload(uint32_t& buttons)
 
     if (weapon == kWeaponRpg)
     {
+        // Diagnostics (user 2026-12-02: laser-guided mode shows no RPG
+        // crosshair): the game's m_bLaserOn byte around each alt-fire press.
+        {
+            static bool s_a2Was = false;
+            static DWORD s_probeUntil = 0;
+            static int s_lastByte = -2;
+            const bool a2 = (buttons & IN_ATTACK2) != 0;
+            auto laserByte = [&]() -> int {
+                C_BaseEntity* wp = m_Game ? m_Game->GetActiveWeaponEntity() : nullptr;
+                if (!wp)
+                    return -1;
+                int v = -1;
+                BMVR_TRY { v = *reinterpret_cast<unsigned char*>(reinterpret_cast<char*>(wp) + m_Game->RpgLaserOnOffset()); }
+                __except (EXCEPTION_EXECUTE_HANDLER) { v = -1; }
+                return v;
+            };
+            if (a2 && !s_a2Was)
+            {
+                s_probeUntil = now + 800;
+                s_lastByte = laserByte();
+                Game::logMsg("RPG: alt-fire pressed, laser flag %d (offset %d, netvar %s), mod laser active %d, point %d",
+                    s_lastByte, m_Game ? m_Game->RpgLaserOnOffset() : -1,
+                    (m_Game && m_Game->RpgLaserOnResolved()) ? "found" : "fallback", RpgLaserActive() ? 1 : 0,
+                    RpgLaserVisible() ? 1 : 0);
+            }
+            if (s_probeUntil && static_cast<int>(now - s_probeUntil) < 0)
+            {
+                const int b = laserByte();
+                if (b != s_lastByte)
+                {
+                    Game::logMsg("RPG: laser flag %d -> %d", s_lastByte, b);
+                    s_lastByte = b;
+                }
+            }
+            s_a2Was = a2;
+        }
         // RPG: the game's own (hidden) reload keeps the rocket count; the
         // hands take a rocket from the hip and push it into the tube from the
         // front (the draw code puts it on the tube axis and reports how far

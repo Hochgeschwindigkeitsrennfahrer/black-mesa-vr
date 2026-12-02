@@ -81,6 +81,11 @@ int ReloadGhost::WantedGunPart()
     // Blue Shift's single-shot crossbow: only after a click on the empty
     // crossbow (user 2026-12-02); the guide then rides the bolt on the string.
     const bool xbowClickOnly = weapon == kWeaponCrossbow && MagReload::Def(kWeaponCrossbow).singleShot;
+    // A magazine / shell already going in (locked onto its rail, a shell at
+    // the port): the guide switches off (user 2026-12-02). Blue Shift's bolt
+    // keeps its guide riding it.
+    if (st == kInHand && !xbowClickOnly && g_MagSlide.load(std::memory_order_relaxed) >= 0.f)
+        return kNone;
     if (st == kInHand && !xbowClickOnly)
     {
         switch (weapon)

@@ -1521,67 +1521,159 @@ bool BmVrGloves::DrawForEye(
     // needs, as an orange hologram on the gun, from the bone matrices the
     // viewmodel was drawn with this frame. Drawn before the gloves, so a
     // glove in front of it (the hand bringing the magazine) covers it.
+    // The guide switches on like an old bulb (a few flickers, then up to
+    // full) and off like an old TV (squashed to a line, then a dot, a flash)
+    // (user 2026-12-02).
     if (g_Game && g_Game->m_VR && bmvr::g_VrReloadGuides)
     {
+        static int s_lastPart = -1;
+        static std::vector<VrHandMatrixRows3x4> s_lastPal;
+        static VrGhostParams s_lastGp;
+        static DWORD s_onMs = 0, s_offMs = 0;
+        static float s_lastC[3]{};
+        const DWORD now = GetTickCount();
         ReloadGhost::GhostFrame gs;
-        if (g_Game->m_VR->ReloadGhostForDraw(gs) && gs.part >= 0 && gs.part < ReloadGhost::kCount)
-        {
+        const bool have = g_Game->m_VR->ReloadGhostForDraw(gs) && gs.part >= 0 && gs.part < ReloadGhost::kCount;
+        if (have)
             m_Impl->LoadReloadGhosts();
+        const bool drawable = have && m_Impl->ghostLoaded[gs.part];
+        int drawPart = -1;
+        VrGhostParams gp;
+        if (drawable)
+        {
             const VrHandMeshAsset& ga = m_Impl->ghost[gs.part];
-            if (m_Impl->ghostLoaded[gs.part])
+            const size_t n = (std::min)(ga.jointNames.size(), static_cast<size_t>(ReloadGhost::kMaxBones));
+            m_Impl->ghostPalette.resize(n);
+            for (size_t j = 0; j < n; ++j)
+                std::copy(std::begin(gs.bones[j]), std::end(gs.bones[j]), m_Impl->ghostPalette[j].v.begin());
+            // One time per frame, so both eyes animate (and flicker) alike.
+            static uint32_t s_tick = ~0u;
+            static float s_time = 0.f;
+            const uint32_t tick = g_Game->m_VR->m_PresentTick;
+            if (tick != s_tick)
             {
-                const size_t n = (std::min)(ga.jointNames.size(), static_cast<size_t>(ReloadGhost::kMaxBones));
-                m_Impl->ghostPalette.resize(n);
-                for (size_t j = 0; j < n; ++j)
-                    std::copy(std::begin(gs.bones[j]), std::end(gs.bones[j]), m_Impl->ghostPalette[j].v.begin());
-                // One time per frame, so both eyes animate (and flicker) alike.
-                static uint32_t s_tick = ~0u;
-                static float s_time = 0.f;
-                const uint32_t tick = g_Game->m_VR->m_PresentTick;
-                if (tick != s_tick)
+                s_tick = tick;
+                LARGE_INTEGER f{}, c{};
+                QueryPerformanceFrequency(&f);
+                QueryPerformanceCounter(&c);
+                s_time = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
+            }
+            if (s_lastPart != gs.part || s_offMs)
+                s_onMs = now;
+            s_offMs = 0;
+            gp.time = s_time;
+            // Bulb start: on dim, off, on, off, on and up to full by 0.4 s.
+            const float t = (now - s_onMs) * 0.001f;
+            float bulb = 1.f;
+            if (t < 0.04f) bulb = 0.55f;
+            else if (t < 0.09f) bulb = 0.05f;
+            else if (t < 0.15f) bulb = 0.85f;
+            else if (t < 0.21f) bulb = 0.12f;
+            else if (t < 0.26f) bulb = 1.f;
+            else if (t < 0.30f) bulb = 0.45f;
+            else if (t < 0.40f) bulb = 0.6f + 4.f * (t - 0.30f);
+            gp.brightness = bulb * std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f);
+            gp.nearness = gs.nearness;
+            gp.worldUnitsPerCm = (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f;
+            gp.partUnitsPerCm = 39.37f * 0.01f; // model units (inches) before the viewmodel scale
+            for (int k = 0; k < 3; ++k)
+            {
+                gp.axis[k] = m_Impl->ghostAxis[gs.part][k];
+                gp.axis2[k] = m_Impl->ghostAxis2[gs.part][k];
+            }
+            // Parts that go into the gun: what the gun (or a hand) covers
+            // is dimmer (user 2026-11-30: half the crossbow magazine sits
+            // inside the gun). Parts drawn over the gun's own (slide,
+            // handle, pump, pin) are not depth-tested: they would flicker.
+            switch (gs.part)
+            {
+            case ReloadGhost::kXbowMag: gp.occludedDim = 0.25f; break;
+            case ReloadGhost::kGlockMag:
+            case ReloadGhost::kMp5Mag:
+            case ReloadGhost::kShotgunShell:
+            case ReloadGhost::kRevolverLoader: gp.occludedDim = 0.45f; break;
+            default: gp.occludedDim = 1.f; break;
+            }
+            // Its middle (world): the mean of its vertices on its first bone.
+            double cx = 0.0, cy = 0.0, cz = 0.0;
+            const size_t nv = ga.vertices.size();
+            const size_t step = nv > 400 ? nv / 400 : 1;
+            size_t cnt = 0;
+            for (size_t vi = 0; vi < nv && !m_Impl->ghostPalette.empty(); vi += step, ++cnt)
+            {
+                const float* p = ga.vertices[vi].position;
+                const auto& r = m_Impl->ghostPalette[0].v;
+                cx += r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3];
+                cy += r[4] * p[0] + r[5] * p[1] + r[6] * p[2] + r[7];
+                cz += r[8] * p[0] + r[9] * p[1] + r[10] * p[2] + r[11];
+            }
+            if (cnt)
+            {
+                s_lastC[0] = static_cast<float>(cx / cnt);
+                s_lastC[1] = static_cast<float>(cy / cnt);
+                s_lastC[2] = static_cast<float>(cz / cnt);
+            }
+            s_lastPart = gs.part;
+            s_lastPal = m_Impl->ghostPalette;
+            s_lastGp = gp;
+            drawPart = gs.part;
+        }
+        else if (s_lastPart >= 0 && m_Impl->ghostLoaded[s_lastPart])
+        {
+            // Switched off: squashed to a horizontal line (0.11 s, bright),
+            // the line to a dot (0.09 s), the dot fades (0.1 s).
+            if (!s_offMs)
+                s_offMs = now ? now : 1;
+            const float t = (now - s_offMs) * 0.001f;
+            if (t >= 0.30f)
+                s_lastPart = -1;
+            else
+            {
+                float sz = 1.f, sxy = 1.f, br = 1.f;
+                if (t < 0.11f)
                 {
-                    s_tick = tick;
-                    LARGE_INTEGER f{}, c{};
-                    QueryPerformanceFrequency(&f);
-                    QueryPerformanceCounter(&c);
-                    s_time = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
+                    const float k = t / 0.11f;
+                    sz = 1.f - 0.97f * k * k;
+                    br = 1.f + 0.8f * k;
                 }
-                VrGhostParams gp;
-                gp.time = s_time;
-                // Fades in over 0.25 s when a step starts.
-                const DWORD now = GetTickCount();
-                const float fade = gs.sinceMs ? std::clamp((now - gs.sinceMs) / 250.f, 0.f, 1.f) : 1.f;
-                gp.brightness = fade * std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f);
-                gp.nearness = gs.nearness;
-                gp.worldUnitsPerCm = (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f;
-                gp.partUnitsPerCm = 39.37f * 0.01f; // model units (inches) before the viewmodel scale
-                for (int k = 0; k < 3; ++k)
+                else if (t < 0.20f)
                 {
-                    gp.axis[k] = m_Impl->ghostAxis[gs.part][k];
-                    gp.axis2[k] = m_Impl->ghostAxis2[gs.part][k];
+                    const float k = (t - 0.11f) / 0.09f;
+                    sz = 0.03f;
+                    sxy = 1.f - 0.97f * k;
+                    br = 1.8f;
                 }
-                // Parts that go into the gun: what the gun (or a hand) covers
-                // is dimmer (user 2026-11-30: half the crossbow magazine sits
-                // inside the gun). Parts drawn over the gun's own (slide,
-                // handle, pump, pin) are not depth-tested: they would flicker.
-                switch (gs.part)
+                else
                 {
-                case ReloadGhost::kXbowMag: gp.occludedDim = 0.25f; break;
-                case ReloadGhost::kGlockMag:
-                case ReloadGhost::kMp5Mag:
-                case ReloadGhost::kShotgunShell:
-                case ReloadGhost::kRevolverLoader: gp.occludedDim = 0.45f; break;
-                default: gp.occludedDim = 1.f; break;
+                    sz = 0.03f;
+                    sxy = 0.03f;
+                    br = 1.8f * (1.f - (t - 0.20f) / 0.10f);
                 }
-                const VrHandMatrix4 viewProj = VrHandMath::Multiply(projection, camera);
-                std::string error;
-                if (!m_Impl->renderer.DrawGhost(device, VrHandRendererD3D9::kGhostMeshBase + gs.part, ga,
-                        m_Impl->ghostPalette, viewProj, eyeOrigin, gp, error))
-                {
-                    static int s_ghostFail;
-                    if (s_ghostFail++ < 4)
-                        Game::logMsg("Reload guide %s draw: %s", ReloadGhost::Def(gs.part).name, error.c_str());
-                }
+                m_Impl->ghostPalette = s_lastPal;
+                const float S[3] = { sxy, sxy, sz };
+                for (auto& rw : m_Impl->ghostPalette)
+                    for (int r = 0; r < 3; ++r)
+                    {
+                        for (int c = 0; c < 3; ++c)
+                            rw.v[r * 4 + c] *= S[r];
+                        rw.v[r * 4 + 3] = s_lastC[r] + (rw.v[r * 4 + 3] - s_lastC[r]) * S[r];
+                    }
+                gp = s_lastGp;
+                gp.brightness = s_lastGp.brightness * br;
+                gp.time = s_lastGp.time;
+                drawPart = s_lastPart;
+            }
+        }
+        if (drawPart >= 0)
+        {
+            const VrHandMatrix4 viewProj = VrHandMath::Multiply(projection, camera);
+            std::string error;
+            if (!m_Impl->renderer.DrawGhost(device, VrHandRendererD3D9::kGhostMeshBase + drawPart, m_Impl->ghost[drawPart],
+                    m_Impl->ghostPalette, viewProj, eyeOrigin, gp, error))
+            {
+                static int s_ghostFail;
+                if (s_ghostFail++ < 4)
+                    Game::logMsg("Reload guide %s draw: %s", ReloadGhost::Def(drawPart).name, error.c_str());
             }
         }
     }
