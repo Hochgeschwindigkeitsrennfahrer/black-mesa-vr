@@ -25851,6 +25851,20 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 def.name, c.lastClip, clip, c.lastReserve, reserve);
     }
     w.lastReserve = reserve;
+    // MP5 / glock: a round left in the chamber with the magazine out fires
+    // once (below).
+    const bool chamberWithoutMag = def.boltBone && !def.tube && !def.singleShot
+        && weapon != kWeaponCrossbow && weapon != kWeaponRpg && weapon != kWeapon357;
+    // The game's own (hidden) reload, run while the hands swap. While a round
+    // waits in the chamber it is held back (it blocks the trigger for its ~1 s,
+    // user 2026-12-02) until that round is fired or the next magazine comes
+    // off the hip.
+    auto startGameReload = [&](bool roundWaits) {
+        if (roundWaits || clip < 0 || clip >= def.maxClip || reserve == 0)
+            return;
+        s_pulseReload = true;
+        s_pulseUntil = now + 200;
+    };
     // MP5 magazine pulled out by hand and dropped: its rounds go with it (as
     // an eject; a chambered round stays) and the game reloads. Also when it
     // left the hand by a weapon switch or a map change, which only set the
@@ -25866,11 +25880,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             clip = keep;
         }
         w.outBase = clip;
-        if (clip >= 0 && clip < def.maxClip && reserve != 0)
-        {
-            s_pulseReload = true;
-            s_pulseUntil = now + 200;
-        }
+        startGameReload(chamberWithoutMag && w.chambered && clip > 0);
         if (reserve != 0)
             ShowAmmoZoneHint(UsageHint::GrabMag, "MAGAZINES");
     };
@@ -25951,8 +25961,6 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // chamber, and the rounds counted for the next magazine (outBase) lose it.
     // Fired out to 0 the game refills by itself: that is the next magazine,
     // as after a dry fire (a hand-pulled one is then no longer "the same").
-    const bool chamberWithoutMag = def.boltBone && !def.tube && !def.singleShot
-        && weapon != kWeaponCrossbow && weapon != kWeaponRpg && weapon != kWeapon357;
     const bool magOut = w.mag == kEmpty || w.mag == kInHand;
     if (chamberWithoutMag && magOut && w.chambered && clip >= 0 && w.lastClip > clip)
     {
@@ -25967,6 +25975,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
         Game::logMsg("Mag reload: %s fired the chambered round with the magazine out (clip %d -> %d)",
             def.name, w.lastClip, clip);
+        // Held back while it waited (at 0 the game reloads by itself).
+        if (clip > 0)
+            startGameReload(false);
     }
     // Black Mesa crossbow: every shot leaves the string loose until the off
     // hand draws it back.
@@ -26672,11 +26683,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // The game's own (hidden) reload starts now and runs while the hands
         // swap (the trigger is blocked meanwhile). Started at the seat, a
         // shot right after cancelled it and the old count stayed (user).
-        if (clip >= 0 && clip < def.maxClip && reserve != 0)
-        {
-            s_pulseReload = true;
-            s_pulseUntil = now + 200;
-        }
+        // A round left in the chamber: from the hip / its shot instead.
+        startGameReload(chamberWithoutMag && w.chambered && clip > 0);
         // The gun's own reload sound, only its magazine-out start (was
         // HL2's AR2 rotate: user 2026-11-20, an odd electric sound).
         // (Cut from the wav at start: StopSound on the full one did not
@@ -26731,6 +26739,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_MagSlide.store(-1.f);
         PulseHandHaptic(OffHandRole(), 2500, 0.7f);
         Game::logMsg("Mag reload: %s magazine taken from the hip", def.name);
+        // The reload held back for a chambered round (no-op once it ran).
+        startGameReload(false);
         ShowUsageHint(UsageHint::InsertMag, weapon == kWeaponGlock ? "PUSH IT UP INTO THE GRIP"
             : weapon == kWeaponMp5 ? "PUSH IT INTO THE MAG WELL" : "PUSH IT INTO THE CROSSBOW");
     }
