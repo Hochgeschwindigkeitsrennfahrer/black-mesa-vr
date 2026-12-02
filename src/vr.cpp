@@ -25480,10 +25480,10 @@ int MagReload::WantedClipHandPose()
     const int w = g_Weapon.load(std::memory_order_relaxed);
     // Also fired dry (user 2026-12-02: after emptying it the hand did not sit
     // on the held magazine until it came free; only kLoaded snapped).
-    if (w == kWeaponMp5 && g_MagHold.load(std::memory_order_relaxed)
+    if ((w == kWeaponMp5 || w == kWeaponCrossbow) && g_MagHold.load(std::memory_order_relaxed)
         && (g_State.load(std::memory_order_relaxed) == kLoaded || g_State.load(std::memory_order_relaxed) == kDry)
         && !g_BoltGrab.load(std::memory_order_relaxed))
-        return ClipHandPose::kMp5Mag;
+        return InHandClipPose(w);
     if (g_BoltGrab.load(std::memory_order_relaxed))
     {
         // Shotgun pump: the gun's own left hand rides it already.
@@ -25790,6 +25790,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // once (below).
     const bool chamberWithoutMag = def.boltBone && !def.tube && !def.singleShot
         && weapon != kWeaponCrossbow && weapon != kWeaponRpg && weapon != kWeapon357;
+    // The seated magazine can be taken hold of and pulled out by hand (MP5,
+    // Black Mesa crossbow: WeaponDef::tipSnapCm, the draw code's pull).
+    const bool magPullable = def.tipSnapCm > 0.f && !def.singleShot;
     // The game's own (hidden) reload, run while the hands swap. While a round
     // waits in the chamber it is held back (it blocks the trigger for its ~1 s,
     // user 2026-12-02) until that round is fired or the next magazine comes
@@ -25832,14 +25835,15 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
         w.parked = false;
     }
-    // MP5 magazine pulled out by hand and dropped: its rounds go with it (as
-    // an eject; a chambered round stays) and the game reloads. Also when it
+    // Magazine pulled out by hand and dropped: its rounds go with it (as an
+    // eject; an MP5's chambered round stays, the crossbow's bolt goes with
+    // it, as its eject) and the game reloads. Also when it
     // left the hand by a weapon switch or a map change, which only set the
     // state to empty (the next magazine then seated with the old count and no
     // reload, and the dropped rounds were never lost).
     auto dropPulledMag = [&](const char* how) {
         w.magPulled = false;
-        const int keep = w.chambered ? 1 : 0;
+        const int keep = (weapon != kWeaponCrossbow && w.chambered) ? 1 : 0;
         if (bmvr::g_VrMagDiscard && m_Game && clip > keep && reserve > 0
             && m_Game->SetServerActiveWeaponClip(clip, keep))
         {
@@ -26620,9 +26624,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
         PulseHandHaptic(GunHandRole(), 1500, 0.5f);
         Game::logMsg("Mag reload: %s ejected (clip %d, chambered %d)", def.name, clip, w.chambered ? 1 : 0);
     }
-    // MP5: a squeeze on the seated magazine holds it (pulled down, it comes
-    // out: g_MagPulled from the draw code).
-    else if (weapon == kWeaponMp5 && !boltGrab && gripRecent
+    // MP5 / crossbow: a squeeze on the seated magazine holds it (pulled down,
+    // it comes out: g_MagPulled from the draw code).
+    else if (magPullable && !boltGrab && gripRecent
         && (w.mag == kLoaded || w.mag == kDry) && !g_MagHold.load() && MagWins() && !TwoHandGripActive())
     {
         s_gripEdgeMs = 0;
@@ -26706,9 +26710,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 sound(Sample(c, "weapons/ar2/ar2_reload_push.wav"));
             }
             ReloadHaptic(ReloadFeel::Seat);
-            // MP5: seated with the grip still held, the hand stays on the
-            // magazine until the grip opens.
-            if (weapon == kWeaponMp5 && gripDown)
+            // MP5 / crossbow: seated with the grip still held, the hand
+            // stays on the magazine until the grip opens.
+            if (magPullable && gripDown)
             {
                 g_MagHold.store(true);
                 g_MagHoldFromSeat.store(true);
@@ -26747,7 +26751,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         s_wasNear = atBolt;
     }
     if (g_MagPulled.exchange(false) && g_MagHold.load() && (w.mag == kLoaded || w.mag == kDry)
-        && weapon == kWeaponMp5)
+        && magPullable)
     {
         g_MagHold.store(false);
         // Fired dry: the empty magazine (the game's refill is the next one,
@@ -26757,12 +26761,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_MagSlide.store(-1.f);
         {
             using namespace bmvr::soundcuts;
-            sound(Sample(kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
+            sound(Sample(weapon == kWeaponCrossbow ? kCrossbowMagOut : kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
         }
         PulseHandHaptic(OffHandRole(), 2000, 0.6f);
     }
     if (g_MagHold.load() && (released || (w.mag != kLoaded && w.mag != kDry)
-        || weapon != kWeaponMp5 || boltGrab))
+        || !magPullable || boltGrab))
     {
         g_MagHold.store(false);
     }

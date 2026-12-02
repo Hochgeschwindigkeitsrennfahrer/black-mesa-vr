@@ -7463,7 +7463,7 @@ namespace
             }
             else
                 s_seatAnimMs = 0;
-            // MP5 (WeaponDef::tipSnapCm): the seated magazine can be taken
+            // MP5 / Black Mesa crossbow (WeaponDef::tipSnapCm): the seated magazine can be taken
             // hold of (fist within 7 cm of its centre) and pulled out: held,
             // the hand 8 cm further down the gun than where it took hold
             // (user 2026-12-01: possible, but harder than putting it in).
@@ -14947,6 +14947,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         const int want = MagReload::WantedClipHandPose();
                         if ((want == ClipHandPose::kMp5Bolt && std::strstr(modelName, "v_mp5"))
                             || (want == ClipHandPose::kMp5Mag && std::strstr(modelName, "v_mp5")
+                                && MagReload::g_MagHold.load(std::memory_order_relaxed))
+                            || (want == ClipHandPose::kXbowMag && std::strstr(modelName, "v_crossbow")
                                 && MagReload::g_MagHold.load(std::memory_order_relaxed))
 
                             || (want == ClipHandPose::kGlockSlide && std::strstr(modelName, "v_glock")))

@@ -132,7 +132,7 @@ namespace MagReload
     // still moves it (glock fired dry).
     constexpr float kSlideHeldBack = 0.9f;
     extern std::atomic<bool> g_BoltGrab;    // left grip holds the bolt/slide
-    // MP5: the hand that seated the magazine still holds it (grip kept
+    // MP5 / crossbow: the hand that seated the magazine still holds it (grip kept
     // held, user 2026-12-01); the gun's own left hand is drawn on it.
     extern std::atomic<bool> g_MagHold;
     // The hold came from seating it with the grip still held: no pull-out
