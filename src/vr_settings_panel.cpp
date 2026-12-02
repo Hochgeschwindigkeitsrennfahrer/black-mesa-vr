@@ -457,9 +457,6 @@ namespace
             // Support-hand grab zones on two-handed guns as wire boxes (yellow, green = hand in
             // the zone, cyan = held). Not saved.
             { "Show grip zones", RowKind::Toggle, nullptr, &bmvr::g_DebugGripZones, nullptr, 0, 0, 0, nullptr },
-            // With "Show grip zones": left trigger held in the middle of a zone moves it, at one of its
-            // sides drags that side; saved per gun in VR/grab_zones.txt.
-            { "Edit zones with the left hand", RowKind::Toggle, nullptr, &bmvr::grabzones::g_HandEdit, nullptr, 0, 0, 0, nullptr },
             { "Show developer rows", RowKind::Toggle, "VrPanelDevRows", &bmvr::g_PanelDevRows, nullptr, 0, 0, 0, nullptr },
             // Every row of this tab back to its built-in default (logs, A/B fixes, tests, engine rows;
             // god/noclip/notarget off). "Show developer rows" stays as it is.

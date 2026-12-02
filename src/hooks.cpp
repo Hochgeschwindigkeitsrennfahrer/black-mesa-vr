@@ -5952,67 +5952,6 @@ namespace
         QueryPerformanceCounter(&t);
         return double(t.QuadPart) / double(s_fq.QuadPart ? s_fq.QuadPart : 1);
     }
-    // "Show grip zones": this draw's slide / magazine / seated-magazine zones
-    // as boxes along the gun's axes (published after ApplyMagReloadBones).
-    thread_local bmvr::grabzones::Box t_ZoneBoxes[8];
-    thread_local int t_ZoneBoxCount = 0;
-    // The zones drawn this frame, for hand editing (gun frame, cm).
-    struct ZoneEditFrame
-    {
-        int zone = -1;
-        Vector c, f, r, u;
-        float half[6]{};
-        float cm = 1.f;
-    };
-    thread_local ZoneEditFrame t_ZoneEdit[6];
-    thread_local int t_ZoneEditCount = 0;
-    thread_local Vector t_GunOrigin(0.f, 0.f, 0.f);
-    thread_local Vector t_FistCentre(0.f, 0.f, 0.f);
-    thread_local bool t_FistOk = false;
-    void AddZoneBoxSides(int zone, const Vector& c, const Vector& f, const Vector& r, const Vector& u, const float half[6],
-        float cm, unsigned color)
-    {
-        if (!bmvr::g_DebugGripZones)
-            return;
-        if (t_ZoneEditCount < 6)
-        {
-            ZoneEditFrame& e = t_ZoneEdit[t_ZoneEditCount++];
-            e.zone = zone;
-            e.c = c;
-            e.f = f;
-            e.r = r;
-            e.u = u;
-            std::memcpy(e.half, half, sizeof(e.half));
-            e.cm = cm;
-        }
-        if (t_ZoneBoxCount >= 8)
-            return;
-        bmvr::grabzones::Box& b = t_ZoneBoxes[t_ZoneBoxCount++];
-        for (int i = 0; i < 8; ++i)
-        {
-            const Vector p = c + f * ((i & 1) ? half[1] : -half[0]) + r * ((i & 2) ? half[3] : -half[2])
-                + u * ((i & 4) ? half[5] : -half[4]);
-            b.corners[i][0] = p.x;
-            b.corners[i][1] = p.y;
-            b.corners[i][2] = p.z;
-        }
-        b.color = color;
-    }
-    void AddZoneBox(const Vector& c, const Vector& f, const Vector& r, const Vector& u, float hf, float hr, float hu,
-        unsigned color)
-    {
-        if (!bmvr::g_DebugGripZones || t_ZoneBoxCount >= 4)
-            return;
-        bmvr::grabzones::Box& b = t_ZoneBoxes[t_ZoneBoxCount++];
-        for (int i = 0; i < 8; ++i)
-        {
-            const Vector p = c + f * ((i & 1) ? hf : -hf) + r * ((i & 2) ? hr : -hr) + u * ((i & 4) ? hu : -hu);
-            b.corners[i][0] = p.x;
-            b.corners[i][1] = p.y;
-            b.corners[i][2] = p.z;
-        }
-        b.color = color;
-    }
     // Glock slide: the kept left hand sits where along the slide the hand
     // took it (user 2026-12-01: not one fixed spot). World offset added to
     // the snapped hand (SnapLeftHandToClipObject).
@@ -6612,13 +6551,8 @@ namespace
             s_hdr = hdr;
             s_table = table;
             s_body = FindStudioBoneIndex(hdr, "body_export_bone");
-            int found = 0;
             for (int i = 0; i < N && i < 64; ++i)
-            {
                 s_idx[i] = FindStudioBoneIndex(hdr, table[i].name);
-                found += s_idx[i] >= 0 ? 1 : 0;
-            }
-            Game::logMsg("Mag reload: crossbow cocking bones %d/%d, body %d", found, N, s_body);
         }
         if (s_body < 0 || s_body >= nBones)
             return;
@@ -6718,13 +6652,8 @@ namespace
             s_hdr = hdr;
             s_handle = FindStudioBoneIndex(hdr, "Egon_handle");
             s_wrist = FindStudioBoneIndex(hdr, "R_Wrist");
-            int found = 0;
             for (int i = 0; i < kN; ++i)
-            {
                 s_idx[i] = FindStudioBoneIndex(hdr, GluonGrip::kBones[i].name);
-                found += s_idx[i] >= 0 ? 1 : 0;
-            }
-            Game::logMsg("Gluon: right hand on the top handle, %d/%d bones, handle %d", found, kN, s_handle);
         }
         if (s_handle < 0 || s_handle >= nBones || !bones)
             return;
@@ -6768,95 +6697,7 @@ namespace
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
     {
         t_Ghost = GhostCapture{};
-        t_ZoneBoxCount = 0;
-        t_ZoneEditCount = 0;
-        t_FistOk = false;
-        t_GunOrigin = gunOrigin;
         ApplyMagReloadBonesTracked(vr, hdr, bones, nBones, gunOrigin, gunAng, vmScale);
-        // Debug: move / stretch a zone with the left hand (trigger). The box
-        // nearest the hand takes a press; the touched side / centre lights up.
-        {
-            static thread_local bmvr::grabzones::HandEditState s_edit;
-            static thread_local int s_editZone = -1;
-            static thread_local bool s_trigWas = false;
-            static thread_local DWORD s_edgeMs = 0;
-            const bool trig = bmvr::grabzones::g_EditTrigger > 0.6f;
-            const DWORD nowE = GetTickCount();
-            // Both eyes draw: one press edge per frame pair.
-            bool edge = false;
-            if (trig && !s_trigWas && nowE - s_edgeMs > 30)
-            {
-                edge = true;
-                s_edgeMs = nowE;
-            }
-            s_trigWas = trig;
-            const char* key = bmvr::grabzones::KeyOfMagWeapon(MagReload::g_Weapon.load(std::memory_order_relaxed));
-            float best = 99.f;
-            int bestI = -1;
-            float hc[6][3], cc[6][3], hh[6][6];
-            if (bmvr::grabzones::g_HandEdit && bmvr::g_DebugGripZones && key && t_FistOk)
-            {
-                for (int i = 0; i < t_ZoneEditCount; ++i)
-                {
-                    const ZoneEditFrame& z = t_ZoneEdit[i];
-                    const Vector dh = t_FistCentre - t_GunOrigin, dc = z.c - t_GunOrigin;
-                    hc[i][0] = dh.Dot(z.f) / z.cm; hc[i][1] = dh.Dot(z.r) / z.cm; hc[i][2] = dh.Dot(z.u) / z.cm;
-                    cc[i][0] = dc.Dot(z.f) / z.cm; cc[i][1] = dc.Dot(z.r) / z.cm; cc[i][2] = dc.Dot(z.u) / z.cm;
-                    for (int k = 0; k < 6; ++k)
-                        hh[i][k] = z.half[k] / z.cm;
-                    const float sc = bmvr::grabzones::EditScore(hc[i], cc[i], hh[i]);
-                    if (sc < best)
-                    {
-                        best = sc;
-                        bestI = i;
-                    }
-                }
-            }
-            bmvr::grabzones::g_DrawEditBest = best;
-            int show = -1, showMode = -1;
-            if (bestI >= 0)
-            {
-                const bool claim = best <= 1.5f && best < bmvr::grabzones::g_SupportEditBest;
-                if (edge && claim)
-                    s_editZone = t_ZoneEdit[bestI].zone;
-                int use = -1;
-                for (int i = 0; i < t_ZoneEditCount; ++i)
-                    if (t_ZoneEdit[i].zone == s_editZone)
-                        use = i;
-                if (use >= 0 && (s_edit.mode >= 0 || (edge && claim)))
-                {
-                    bmvr::grabzones::HandEditStep(s_edit, key, s_editZone, hc[use], cc[use], hh[use], trig, edge && claim, true);
-                    show = use;
-                    showMode = s_edit.mode;
-                }
-                if (showMode < 0 && best <= 1.5f && best < bmvr::grabzones::g_SupportEditBest)
-                {
-                    show = bestI;
-                    showMode = bmvr::grabzones::EditModeAt(hc[bestI], cc[bestI], hh[bestI]);
-                }
-            }
-            // Where the hand grabs: the side (a thin slab on it) or the centre.
-            if (show >= 0 && showMode >= 0 && t_ZoneBoxCount < 8)
-            {
-                const ZoneEditFrame& z = t_ZoneEdit[show];
-                float hb[6];
-                std::memcpy(hb, z.half, sizeof(hb));
-                Vector c = z.c;
-                if (showMode == 6)
-                    for (float& x : hb)
-                        x = 0.6f * z.cm;
-                else
-                {
-                    const Vector ax = showMode < 2 ? z.f : (showMode < 4 ? z.r : z.u);
-                    const float sgn = (showMode % 2) ? 1.f : -1.f;
-                    c = c + ax * (sgn * z.half[showMode]);
-                    hb[(showMode / 2) * 2] = hb[(showMode / 2) * 2 + 1] = 0.25f * z.cm;
-                    // The box's own centre on the other axes.
-                    c = c + ax * 0.f;
-                }
-                AddZoneBoxSides(-1, c, z.f, z.r, z.u, hb, z.cm, s_edit.mode >= 0 ? 0xFF40FF40u : 0xFFFFFFFFu);
-            }
-        }
         ApplyXbowCock(hdr, bones, nBones);
         if (MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
             && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow)))
@@ -6986,8 +6827,6 @@ namespace
         const float fistHalf = 0.04f * (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f);
         const float lift = (std::max)(0.f, def.magBelowCentre * vmScale - fistHalf);
         const Vector fistCentre = magAnchor;
-        t_FistCentre = fistCentre;
-        t_FistOk = handOk;
         magAnchor = magAnchor + hf * bmvr::g_VrMagHandForward + hu * (bmvr::g_VrMagHandUp + lift);
         auto local = [](const float* mm, const float* p) {
             return Vector(mm[0] * p[0] + mm[1] * p[1] + mm[2] * p[2] + mm[3],
@@ -7112,11 +6951,6 @@ namespace
             const bool atBolt = handOk && boltScore < 1.f;
             MagReload::g_NearBolt.store(atBolt);
             MagReload::g_BoltScore.store(handOk ? boltScore : 9.f);
-            {
-                float hb[6];
-                bmvr::grabzones::BoxHalves(3.f * vmScale + boltR, boltR, boltR, boltTune, zoneCm, hb);
-                AddZoneBoxSides(bmvr::grabzones::kBolt, boltPos, f, r, u, hb, zoneCm, atBolt ? 0xFFFF60FFu : 0xFFC000C0u);
-            }
             static thread_local DWORD s_boltLogMs = 0;
             if (handOk && MagReload::g_NeedRack.load() && GetTickCount() - s_boltLogMs > 1000)
             {
@@ -7179,9 +7013,6 @@ namespace
                     const float raw = (fistCentre - boltPos).Dot(f);
                     s_grabAt = std::clamp(raw, -2.5f * vmScale, 0.f);
                     s_grabUp = upNow;
-                    if (weapon == MagReload::kWeaponGlock)
-                        Game::logMsg("Mag reload: glock slide taken %.2f units along it (hand at %.2f; back limit %.2f, front 0)",
-                            s_grabAt / vmScale, raw / vmScale, -2.5f);
                 }
                 {
                     const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
@@ -7278,7 +7109,6 @@ namespace
                     {
                         s_slapMs = now;
                         MagReload::g_BoltSlap.store(true);
-                        Game::logMsg("Mag reload: mp5 handle slapped (%.1f m/s, %.1f units away)", speed, boltDist);
                     }
                 }
             }
@@ -7651,11 +7481,6 @@ namespace
                 const Vector dm = fistCentre - c;
                 const float smScore = bmvr::grabzones::BoxScore(dm.Dot(f), dm.Dot(r), dm.Dot(u), smBase, smBase, smTall, smTune, upm * 0.01f);
                 MagReload::g_MagScore.store(smScore);
-                {
-                    float hb[6];
-                    bmvr::grabzones::BoxHalves(smBase, smBase, smTall, smTune, upm * 0.01f, hb);
-                    AddZoneBoxSides(bmvr::grabzones::kSeatedMag, c, f, r, u, hb, upm * 0.01f, smScore < 1.f ? 0xFF60C0FFu : 0xFF2060C0u);
-                }
                 // Held: it comes out along the well's axis (as it went in),
                 // following the hand from where it took hold; the hand stays on
                 // it in its carrying pose; past 75 % of the way out (glock
@@ -7710,10 +7535,7 @@ namespace
                     MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
                     MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
                     if (!fromSeat && -raw >= pullOut && !MagReload::g_MagPulled.load())
-                    {
                         MagReload::g_MagPulled.store(true);
-                        Game::logMsg("Mag reload: %s magazine pulled %.1f cm out along the well", def.name, -raw / upm * 100.f);
-                    }
                 }
                 // (Was never set: the start point followed the hand and the
                 // pull stayed at 0, user 2026-12-02.)
@@ -8328,7 +8150,6 @@ namespace
             static thread_local bool s_railOn = false;
             static thread_local float s_railStart = 0.f; // how far in it was when it locked on
             static thread_local DWORD s_railMs = 0;
-            static thread_local DWORD s_railLogMs = 0;
             // A magazine newly in the hand starts off the rail.
             if (now - s_railMs > 250)
                 s_railOn = false;
@@ -8406,7 +8227,6 @@ namespace
                     // out does not go straight back on.
                     static thread_local bool s_tipArmed = false;
                     static thread_local DWORD s_tipSeenMs = 0;
-                    static thread_local DWORD s_tipLogMs = 0;
                     if (now - s_tipSeenMs > 250)
                         s_tipArmed = false;
                     s_tipSeenMs = now;
@@ -8418,11 +8238,6 @@ namespace
                     const Vector dTipM = local(m, tipLocal) - mouth;
                     const float tipBox = bmvr::grabzones::BoxScore(dTipM.Dot(f), dTipM.Dot(r), dTipM.Dot(u),
                         def.tipSnapCm * cm, def.tipSnapCm * cm, def.tipSnapCm * cm, magTune, cm);
-                    {
-                        float hb[6];
-                        bmvr::grabzones::BoxHalves(def.tipSnapCm * cm, def.tipSnapCm * cm, def.tipSnapCm * cm, magTune, cm, hb);
-                        AddZoneBoxSides(bmvr::grabzones::kMagIn, mouth, f, r, u, hb, cm, tipBox <= 1.f ? 0xFFFFC040u : 0xFFC07000u);
-                    }
                     float tr = 0.f;
                     for (int j = 0; j < 3; ++j)
                     {
@@ -8436,12 +8251,6 @@ namespace
                     if (tipCm > 2.f * def.tipSnapCm + 2.f)
                         s_tipArmed = true;
                     engage = !s_railOn && s_tipArmed && tipBox <= 1.f && rotDeg <= def.slideConeDeg;
-                    if (!s_railOn && tipCm < 15.f && now - s_tipLogMs > 1000)
-                    {
-                        s_tipLogMs = now;
-                        Game::logMsg("Mag reload: %s magazine top %.1f cm from the well's mouth (takes %.1f), %.0f deg off (takes %.0f), armed %d",
-                            def.name, tipCm, def.tipSnapCm, rotDeg, def.slideConeDeg, s_tipArmed ? 1 : 0);
-                    }
                 }
                 else
                 {
@@ -8451,16 +8260,11 @@ namespace
                     const float radialZ = (dz - A * alongZ).Length();
                     engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= -0.85f * depth && radialZ < 3.f * cm * magTune.size
                         && cosA > std::cos(cone);
-                    AddZoneBox(seatC + (f * magTune.fwd + r * magTune.right + u * magTune.up) * cm - A * (1.075f * depth),
-                        f, r, u, 3.f * cm * magTune.size, 3.f * cm * magTune.size, 3.f * cm * magTune.size,
-                        engage ? 0xFFFFC040u : 0xFFC07000u);
                 }
                 if (engage)
                 {
                     s_railOn = true;
                     s_railStart = (std::max)(0.f, 1.f + along / (depth > 1e-4f ? depth : 1.f));
-                    Game::logMsg("Mag reload: %s magazine on the rail (%.1f cm below the seat, %.1f cm off the axis, %.0f deg)",
-                        def.name, -along / cm, radial / cm, std::acos(std::clamp(cosA, -1.f, 1.f)) * 57.2958f);
                 }
                 // Off again: hand 6 cm off the axis, pulled out past the mouth,
                 // or turned 20 deg past the lock-on tilt.
@@ -8470,11 +8274,7 @@ namespace
                         ? (radial > 10.f * cm || along < -depth - 5.f * cm)
                         : (radial > 6.f * cm || along < -1.45f * depth
                             || cosA < std::cos((std::min)(cone + 0.349f, 1.4f)))))
-                {
                     s_railOn = false;
-                    Game::logMsg("Mag reload: %s magazine off the rail (%.1f cm below the seat, %.1f cm off the axis)",
-                        def.name, -along / cm, radial / cm);
-                }
                 if (s_railOn)
                 {
                     // The seated pose, as far down the axis as the hand has not
@@ -8513,12 +8313,6 @@ namespace
                     MagReload::g_NearWell.store(in >= def.slideSeat && in >= s_railStart + 0.15f);
                     MagReload::g_SeatDistCm.store(-p / cm, std::memory_order_relaxed);
                     MagReload::g_SeatAngleDeg.store(0.f, std::memory_order_relaxed);
-                    if (now - s_railLogMs > 1000)
-                    {
-                        s_railLogMs = now;
-                        Game::logMsg("Mag reload: %s magazine %.0f%% in (%.1f cm to go, hand %.1f cm off the rail)",
-                            def.name, in * 100.f, -p / cm, radial / cm);
-                    }
                     std::memcpy(s_handMag, m, sizeof(s_handMag));
                     s_handMagValid = true;
                     return;
@@ -8575,16 +8369,12 @@ namespace
             };
             const Vector otherEnd = magAnchor * 2.f - shellTip;
             const float sc = (std::min)(portScore(shellTip), portScore(otherEnd));
-            float hb[6];
-            bmvr::grabzones::BoxHalves(7.f * cm, 6.f * cm, 6.5f * cm, wellTune, cm, hb);
-            AddZoneBoxSides(bmvr::grabzones::kMagIn, boxC, f, r, u, hb, cm, sc <= 1.f ? 0xFFFFC040u : 0xFFC07000u);
             MagReload::g_MagSlide.store(-1.f);
             if (s_latchQ <= 0.0 && sc <= 1.f)
             {
                 s_latchQ = QpcSeconds();
                 std::memcpy(s_from, m, sizeof(s_from));
                 s_handC0 = local(m, def.magCenter);
-                Game::logMsg("Mag reload: shell latched at the loading port");
             }
             if (s_latchQ > 0.0)
             {
@@ -8678,9 +8468,6 @@ namespace
             angleDeg = std::acos(std::clamp((tr - 1.f) * 0.5f, -1.f, 1.f)) * (180.f / 3.14159265f);
         }
         const float maxCm = bmvr::g_VmTuneSeatCm * wellTune.size;
-        if (!rail)
-            AddZoneBox(well, f, r, u, maxCm * unitsPerM * 0.01f, maxCm * unitsPerM * 0.01f, maxCm * unitsPerM * 0.01f,
-                distCm <= maxCm ? 0xFFFFC040u : 0xFFC07000u);
         const float maxDeg = bmvr::g_VmTuneSeatDeg;
         const bool angleOk = maxDeg >= 179.5f || angleDeg <= maxDeg;
         // Slide-in rail weapons only seat on the rail (above).
@@ -14482,8 +14269,6 @@ namespace
                     else if (_strnicmp(n, "R_", 2) == 0 || _stricmp(n, "SCI_Hand_Forearm_R") == 0 || _stricmp(n, "gman_arms_r") == 0)
                         c.side[i] = 1;
                 }
-            Game::logMsg("Hands only (%s): %s, left wrist %d, right wrist %d", sideMask == 1 ? "borrowed left hand" : "gun put away",
-                modelName ? modelName : "?", c.joint[0][0], c.joint[1][0]);
         }
         for (int s = 0; s < 2; ++s)
             if (have[s] && (c.joint[s][0] < 0 || c.joint[s][0] >= nBones))
@@ -14737,14 +14522,7 @@ namespace
             if (sel < dn)
                 di.body = d.body + (sel - dsel) * db;
         }
-        const bool drawn = DrawHandsOnlyViewmodel(ecx, st, di, d.bones, d.name, 1);
-        static int s_log = 0;
-        if (s_log < 4)
-        {
-            ++s_log;
-            Game::logMsg("Borrowed left hand from %s: %s (body %d)", d.name, drawn ? "drawn" : "not drawn", di.body);
-        }
-        return drawn;
+        return DrawHandsOnlyViewmodel(ecx, st, di, d.bones, d.name, 1);
     }
 }
 
@@ -15375,13 +15153,6 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         {
                             const DWORD em = GetTickCount();
                             EngineOffHand::g_DrawnMs[0].store(em ? em : 1, std::memory_order_relaxed);
-                        }
-                        static bool s_eoLogged = false;
-                        if (!s_eoLogged)
-                        {
-                            s_eoLogged = true;
-                            Game::logMsg("Off hand drawn by the game: %d of %d hand bones on %s", done,
-                                EngineOffHand::kJoints, modelName);
                         }
                     }
                 }

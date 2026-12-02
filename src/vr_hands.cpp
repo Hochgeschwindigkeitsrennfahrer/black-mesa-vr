@@ -1771,14 +1771,9 @@ bool BmVrGloves::DrawForEye(
                 float exposure = 0.45f;
                 const Vector rgb = SamplePalmSceneLight(Vector(W[3], W[7], W[11]), exposure);
                 std::string error;
-                if (!m_Impl->renderer.Draw(device, VrHandRendererD3D9::kGhostMeshBase + rp, m_Impl->ghost[rp], palette,
-                        world, wvp, (overlayNoDepth || stereoEye == 0) ? VrHandDrawPass::OverlayNoDepth : VrHandDrawPass::WorldDepth,
-                        rgb, eyeOrigin, exposure, g_Game->m_VR->SceneCubemap(), error))
-                {
-                    static int s_roundFail;
-                    if (s_roundFail++ < 4)
-                        Game::logMsg("Glock round draw: %s", error.c_str());
-                }
+                m_Impl->renderer.Draw(device, VrHandRendererD3D9::kGhostMeshBase + rp, m_Impl->ghost[rp], palette,
+                    world, wvp, (overlayNoDepth || stereoEye == 0) ? VrHandDrawPass::OverlayNoDepth : VrHandDrawPass::WorldDepth,
+                    rgb, eyeOrigin, exposure, g_Game->m_VR->SceneCubemap(), error);
             }
         }
     }
