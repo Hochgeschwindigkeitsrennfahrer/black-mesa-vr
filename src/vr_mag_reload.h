@@ -252,6 +252,11 @@ namespace MagReload
     // onto the controller (user 2026-12-02: it teleported back).
     extern std::atomic<float> g_KeptWrist[3];
     extern std::atomic<unsigned> g_KeptWristMs;
+    // Tau / gluon held by the side handle: how far the drawn handle is from
+    // where the glove was put on it (their fire / charge clips shake the
+    // gun); the glove follows it.
+    extern std::atomic<float> g_SupportShift[3];
+    extern std::atomic<unsigned> g_SupportShiftMs;
     // GetTickCount of the last satchel radio (detonator) draw: until it
     // exists (first charge out) the right glove shows instead.
     extern std::atomic<unsigned> g_SatchelRadioMs;

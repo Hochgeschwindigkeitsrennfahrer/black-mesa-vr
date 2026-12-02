@@ -1790,6 +1790,17 @@ bool BmVrGloves::DrawForEye(
                 world.m[14] += w * MagReload::g_GloveShift[2].load(std::memory_order_relaxed);
             }
         }
+        // Tau / gluon side handle: the glove rides the drawn handle.
+        if (!rightHand)
+        {
+            const unsigned sms = MagReload::g_SupportShiftMs.load(std::memory_order_relaxed);
+            if (sms && GetTickCount() - sms < 100)
+            {
+                world.m[12] += MagReload::g_SupportShift[0].load(std::memory_order_relaxed);
+                world.m[13] += MagReload::g_SupportShift[1].load(std::memory_order_relaxed);
+                world.m[14] += MagReload::g_SupportShift[2].load(std::memory_order_relaxed);
+            }
+        }
         // Back from the gun's own hand (two-hand grip, slide / handle, held
         // magazine let go): the glove starts at the wrist that hand was drawn
         // with and eases onto the controller over 0.22 s.

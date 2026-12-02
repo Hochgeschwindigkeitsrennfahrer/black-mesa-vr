@@ -17317,12 +17317,14 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
         // right hand, flat bottom) is used once sampled. Crossbow-like radius
         // + a rail forward from it (user: hard to grab, not repeatable).
         setTwoHand(0.22f, 0.00f, 0.025f, true, false, 0.10f, 0.08f);
-    // Tau, gluon and hivehand: one hand only. Their fire / charge clips
-    // shake the whole gun away from a support glove on the controller grip,
-    // and holding them in idle lost the tau's cylinder spin and the
-    // hivehand's muzzle flash (user 2026-11-18). The handle point was
-    // setTwoHand(0.20f, 0.03f, 0.02f, true, true, 0.f, 0.07f) for tau/gluon
-    // (snap mode, SampleViewmodelOffhandGrip), (0.16f, 0.02f, 0.02f) hivehand.
+    // Tau and gluon: the handle on the gun's left side, as the flat game's
+    // left hand holds it (user 2026-12-02). Snap mode like the pistols (glove
+    // on the handle, aim stays on the gun hand; the point comes from the gun
+    // body bone, SampleViewmodelOffhandGrip). Their fire / charge clips shake
+    // the gun (why this was off since 2026-11-18): the glove now follows the
+    // drawn handle every frame (MagReload::g_SupportShift). Hivehand: one hand.
+    else if (has("gauss") || has("tau") || out.gluon)
+        setTwoHand(0.20f, 0.03f, 0.02f, true, true, 0.f, 0.07f);
     else if (has("glock") || has("pistol") || has("9mm") || has("beretta")
         || has("357") || has("python") || has("revolver"))
         // Beside the gun hand, on the grip — not the monitor two-hand pose.
@@ -24885,6 +24887,8 @@ std::atomic<float> MagReload::g_LeftClipUnit{ 0.f };
 std::atomic<unsigned> MagReload::g_SupportHandFromGunMs{ 0 };
 std::atomic<float> MagReload::g_KeptWrist[3]{};
 std::atomic<unsigned> MagReload::g_KeptWristMs{ 0 };
+std::atomic<float> MagReload::g_SupportShift[3]{};
+std::atomic<unsigned> MagReload::g_SupportShiftMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelRadioMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelBagMs{ 0 };
 std::atomic<float> MagReload::g_GunWrist[2][12]{};

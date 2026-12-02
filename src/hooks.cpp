@@ -13843,6 +13843,56 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 t_Mirror.o = pivot;
                 t_Mirror.n = gr;
                 SampleViewmodelOffhandGrip(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
+                // Tau / gluon held by the side handle: the glove follows the
+                // drawn handle (the same body-bone points as the grip sample)
+                // through the fire / charge clips' shake.
+                {
+                    static thread_local bool s_xenHeld = false;
+                    static thread_local Vector s_xenRel0(0.f, 0.f, 0.f);
+                    const bool xen = modelName && (std::strstr(modelName, "v_gauss") || std::strstr(modelName, "v_tau")
+                        || std::strstr(modelName, "v_egon") || std::strstr(modelName, "v_gluon"));
+                    bool held = false;
+                    if (xen && m_VR->TwoHandGripActive())
+                    {
+                        static thread_local unsigned char* s_xenHdr = nullptr;
+                        static thread_local int s_xenBone = -1;
+                        static thread_local float s_xenLocal[3]{};
+                        if (s_xenHdr != hdr)
+                        {
+                            s_xenHdr = hdr;
+                            s_xenBone = FindStudioBoneIndex(hdr, "Egon_Root");
+                            const float egon[3] = { 8.5f, -1.4f, -12.5f }, tau[3] = { 10.0f, -12.5f, -5.5f };
+                            const float* l = egon;
+                            if (s_xenBone < 0)
+                            {
+                                s_xenBone = FindStudioBoneIndex(hdr, "V_TauCannon_Ref");
+                                l = tau;
+                            }
+                            std::memcpy(s_xenLocal, l, sizeof(s_xenLocal));
+                        }
+                        if (s_xenBone >= 0 && s_xenBone < nBones)
+                        {
+                            const float (*B)[4] = g_ScaledViewmodelBones[slot][s_xenBone];
+                            const Vector hw(
+                                B[0][0] * s_xenLocal[0] + B[0][1] * s_xenLocal[1] + B[0][2] * s_xenLocal[2] + B[0][3],
+                                B[1][0] * s_xenLocal[0] + B[1][1] * s_xenLocal[1] + B[1][2] * s_xenLocal[2] + B[1][3],
+                                B[2][0] * s_xenLocal[0] + B[2][1] * s_xenLocal[1] + B[2][2] * s_xenLocal[2] + B[2][3]);
+                            const Vector d = hw - o;
+                            const Vector rel(d.Dot(gf), d.Dot(gr), d.Dot(gu));
+                            if (!s_xenHeld)
+                                s_xenRel0 = rel;
+                            const Vector rest = o + gf * s_xenRel0.x + gr * s_xenRel0.y + gu * s_xenRel0.z;
+                            const Vector sh = hw - rest;
+                            MagReload::g_SupportShift[0].store(sh.x, std::memory_order_relaxed);
+                            MagReload::g_SupportShift[1].store(sh.y, std::memory_order_relaxed);
+                            MagReload::g_SupportShift[2].store(sh.z, std::memory_order_relaxed);
+                            const DWORD xms = GetTickCount();
+                            MagReload::g_SupportShiftMs.store(xms ? xms : 1, std::memory_order_relaxed);
+                            held = true;
+                        }
+                    }
+                    s_xenHeld = held;
+                }
                 SampleStockOffhandFingers(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                 if (gunRightHand)
                 {
