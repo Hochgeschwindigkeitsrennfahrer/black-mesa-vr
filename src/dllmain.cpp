@@ -291,6 +291,19 @@ static DWORD WINAPI InitBMVR(LPVOID param)
     GetModuleFileNameA(static_cast<HMODULE>(param), path, MAX_PATH);
     bmvr::Log("BMVR d3d9.dll loaded (L4D2VR architecture, Black Mesa offsets) from %s",
         path[0] ? path : "?");
+    // Which game menu the player runs (support: "does it also happen with -oldgameui?"),
+    // and the launch options as the game got them (user 2026-12-02).
+    {
+        const char* cmd = GetCommandLineA();
+        bool oldUi = false;
+        if (cmd)
+        {
+            for (const char* c = cmd; *c && !oldUi; ++c)
+                oldUi = _strnicmp(c, "-oldgameui", 10) == 0;
+        }
+        bmvr::Log("Game UI: %s", oldUi ? "classic (-oldgameui)" : "new (no -oldgameui)");
+        bmvr::Log("Command line: %.900s", cmd ? cmd : "?");
+    }
     // One caught fault on purpose: checks BMVR_TRY keeps EBX/ESI/EDI (bmvr_seh.h).
     bmvr::seh::SelfTest();
     // Test switch: hold back the hooks so the engine's first render target pass runs without them, the startup

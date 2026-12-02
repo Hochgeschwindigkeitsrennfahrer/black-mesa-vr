@@ -1813,6 +1813,7 @@ public:
     bool m_VrConfigsExecuted = false; // bmvr.cfg / bmvr_local.cfg run once per game start
     void ExecVrConfigsOnce();
     void UpdateSettingsPanel();
+    void SwitchSettingsTab(int t);
     void DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
     void SettingsPanelFrame(Vector& origin, Vector& fwd, Vector& right, Vector& up) const;
