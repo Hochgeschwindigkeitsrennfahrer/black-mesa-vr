@@ -1,5 +1,6 @@
 #include "hooks.h"
 #include "vr_mag_reload.h"
+#include "vr_grab_zones.h"
 #include "vr_xbow_cock_bshift.h"
 #include "vr_bm_hands.h"
 #include "vr_reload_ghost.h"
@@ -5822,6 +5823,25 @@ namespace
         float magM[12]{}, boltM[12]{}, portM[12]{}, loaderM[12]{};
     };
     thread_local GhostCapture t_Ghost;
+    // "Show grip zones": this draw's slide / magazine / seated-magazine zones
+    // as boxes along the gun's axes (published after ApplyMagReloadBones).
+    thread_local bmvr::grabzones::Box t_ZoneBoxes[4];
+    thread_local int t_ZoneBoxCount = 0;
+    void AddZoneBox(const Vector& c, const Vector& f, const Vector& r, const Vector& u, float hf, float hr, float hu,
+        unsigned color)
+    {
+        if (!bmvr::g_DebugGripZones || t_ZoneBoxCount >= 4)
+            return;
+        bmvr::grabzones::Box& b = t_ZoneBoxes[t_ZoneBoxCount++];
+        for (int i = 0; i < 8; ++i)
+        {
+            const Vector p = c + f * ((i & 1) ? hf : -hf) + r * ((i & 2) ? hr : -hr) + u * ((i & 4) ? hu : -hu);
+            b.corners[i][0] = p.x;
+            b.corners[i][1] = p.y;
+            b.corners[i][2] = p.z;
+        }
+        b.color = color;
+    }
     // Glock slide: the kept left hand sits where along the slide the hand
     // took it (user 2026-12-01: not one fixed spot). World offset added to
     // the snapped hand (SnapLeftHandToClipObject).
@@ -6426,7 +6446,22 @@ namespace
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
     {
         t_Ghost = GhostCapture{};
+        t_ZoneBoxCount = 0;
         ApplyMagReloadBonesTracked(vr, hdr, bones, nBones, gunOrigin, gunAng, vmScale);
+        if (bmvr::g_DebugGripZones && t_ZoneBoxCount > 0)
+        {
+            // Where they are drawn (left-handed mode: reflected).
+            for (int b = 0; b < t_ZoneBoxCount; ++b)
+                for (int i = 0; i < 8; ++i)
+                {
+                    const Vector p = MirrorGunPoint(Vector(t_ZoneBoxes[b].corners[i][0], t_ZoneBoxes[b].corners[i][1],
+                        t_ZoneBoxes[b].corners[i][2]));
+                    t_ZoneBoxes[b].corners[i][0] = p.x;
+                    t_ZoneBoxes[b].corners[i][1] = p.y;
+                    t_ZoneBoxes[b].corners[i][2] = p.z;
+                }
+            bmvr::grabzones::PublishBoxes(t_ZoneBoxes, t_ZoneBoxCount);
+        }
         ApplyXbowCock(hdr, bones, nBones);
         ApplyCrossbowBolts(hdr, bones, nBones);
         PublishGunGhost();
@@ -6547,7 +6582,9 @@ namespace
         if (s_bolt >= 0 && s_bolt < nBones)
         {
             float* b = bones + s_bolt * 12;
-            const Vector boltPos = local(b, def.boltCenter);
+            const bmvr::grabzones::Tune boltTune = bmvr::grabzones::Get(bmvr::grabzones::KeyOfMagWeapon(weapon), bmvr::grabzones::kBolt);
+            const float zoneCm = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f;
+            const Vector boltPos = local(b, def.boltCenter) + (f * boltTune.fwd + r * boltTune.right + u * boltTune.up) * zoneCm;
             // Lenient (user: the MP5 handle and glock slide were hard to
             // catch): the fist centre or the old controller spot, against a
             // short segment along the gun (the glock slide is long), 1.5x
@@ -6558,9 +6595,12 @@ namespace
                 return (p - (boltPos + f * t)).Length();
             };
             const float boltDist = (std::min)(segDist(anchor), segDist(fistCentre));
-            const bool atBolt = handOk && boltDist < 1.5f * bmvr::g_VrBoltGrabRadius * vmScale;
+            const float boltReach = 1.5f * bmvr::g_VrBoltGrabRadius * vmScale * boltTune.size;
+            const bool atBolt = handOk && boltDist < boltReach;
             MagReload::g_NearBolt.store(atBolt);
-            MagReload::g_BoltScore.store(handOk ? boltDist / (1.5f * bmvr::g_VrBoltGrabRadius * vmScale) : 9.f);
+            MagReload::g_BoltScore.store(handOk ? boltDist / boltReach : 9.f);
+            AddZoneBox(boltPos, f, r, u, 3.f * vmScale + boltReach, boltReach, boltReach,
+                atBolt ? 0xFFFF60FFu : 0xFFC000C0u);
             static thread_local DWORD s_boltLogMs = 0;
             if (handOk && MagReload::g_NeedRack.load() && GetTickCount() - s_boltLogMs > 1000)
             {
@@ -6993,8 +7033,12 @@ namespace
             if (def.tipSnapCm > 0.f && handOk && st == MagReload::kLoaded)
             {
                 const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
-                const Vector c = local(m, def.magCenter);
-                MagReload::g_MagScore.store((fistCentre - c).Length() / (0.07f * upm));
+                const bmvr::grabzones::Tune smTune = bmvr::grabzones::Get(bmvr::grabzones::KeyOfMagWeapon(weapon), bmvr::grabzones::kSeatedMag);
+                const Vector c = local(m, def.magCenter) + (f * smTune.fwd + r * smTune.right + u * smTune.up) * (upm * 0.01f);
+                const float smReach = 0.07f * upm * smTune.size;
+                MagReload::g_MagScore.store((fistCentre - c).Length() / smReach);
+                AddZoneBox(c, f, r, u, smReach, smReach, smReach,
+                    (fistCentre - c).Length() < smReach ? 0xFF60C0FFu : 0xFF2060C0u);
                 static thread_local bool s_held = false;
                 static thread_local float s_startUp = 0.f;
                 const bool hold = MagReload::g_MagHold.load(std::memory_order_relaxed);
@@ -7638,6 +7682,7 @@ namespace
                 // (user 2026-12-01).
                 // Tilt allowed per gun (WeaponDef::slideConeDeg; 25 deg).
                 const float cone = def.slideConeDeg * (3.14159265f / 180.f);
+                const bmvr::grabzones::Tune magTune = bmvr::grabzones::Get(bmvr::grabzones::KeyOfMagWeapon(weapon), bmvr::grabzones::kMagIn);
                 bool engage = false;
                 if (def.tipSnapCm > 0.f)
                 {
@@ -7653,8 +7698,11 @@ namespace
                     s_tipSeenMs = now;
                     float tipLocal[3] = { def.magCenter[0], def.magCenter[1], def.magCenter[2] };
                     tipLocal[best] += (bestDot < 0.f ? -1.f : 1.f) * def.magBelowCentre;
-                    const Vector mouth = local(seat, tipLocal) - A * depth;
+                    const Vector mouth = local(seat, tipLocal) - A * depth
+                        + (f * magTune.fwd + r * magTune.right + u * magTune.up) * cm;
                     const float tipCm = (local(m, tipLocal) - mouth).Length() / cm;
+                    AddZoneBox(mouth, f, r, u, def.tipSnapCm * magTune.size * cm, def.tipSnapCm * magTune.size * cm,
+                        def.tipSnapCm * magTune.size * cm, tipCm <= def.tipSnapCm * magTune.size ? 0xFFFFC040u : 0xFFC07000u);
                     float tr = 0.f;
                     for (int j = 0; j < 3; ++j)
                     {
@@ -7667,7 +7715,7 @@ namespace
                     const float rotDeg = std::acos(std::clamp((tr - 1.f) * 0.5f, -1.f, 1.f)) * 57.2958f;
                     if (tipCm > 2.f * def.tipSnapCm + 2.f)
                         s_tipArmed = true;
-                    engage = !s_railOn && s_tipArmed && tipCm <= def.tipSnapCm && rotDeg <= def.slideConeDeg;
+                    engage = !s_railOn && s_tipArmed && tipCm <= def.tipSnapCm * magTune.size && rotDeg <= def.slideConeDeg;
                     if (!s_railOn && tipCm < 15.f && now - s_tipLogMs > 1000)
                     {
                         s_tipLogMs = now;
@@ -7676,8 +7724,17 @@ namespace
                     }
                 }
                 else
-                    engage = !s_railOn && along >= -1.3f * depth && along <= -0.85f * depth && radial < 3.f * cm
+                {
+                    // The lock-on window, moved / sized by the zone tuning.
+                    const Vector dz = d - (f * magTune.fwd + r * magTune.right + u * magTune.up) * cm;
+                    const float alongZ = dz.Dot(A);
+                    const float radialZ = (dz - A * alongZ).Length();
+                    engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= -0.85f * depth && radialZ < 3.f * cm * magTune.size
                         && cosA > std::cos(cone);
+                    AddZoneBox(seatC + (f * magTune.fwd + r * magTune.right + u * magTune.up) * cm - A * (1.075f * depth),
+                        f, r, u, 3.f * cm * magTune.size, 3.f * cm * magTune.size, 3.f * cm * magTune.size,
+                        engage ? 0xFFFFC040u : 0xFFC07000u);
+                }
                 if (engage)
                 {
                     s_railOn = true;
@@ -7767,6 +7824,8 @@ namespace
         // height was right).
         if (def.tube)
             well = well - r * (kShellPortLeftCm * 0.01f * unitsPerM);
+        const bmvr::grabzones::Tune wellTune = bmvr::grabzones::Get(bmvr::grabzones::KeyOfMagWeapon(weapon), bmvr::grabzones::kMagIn);
+        well = well + (f * wellTune.fwd + r * wellTune.right + u * wellTune.up) * (unitsPerM * 0.01f);
         float dist = ((haveShellTip ? shellTip : magAnchor) - well).Length();
         // Glock: the seated magazine's centre is up inside the grip, inside
         // the right fist, so the left hand stopped 7-9 cm short below it
@@ -7818,7 +7877,10 @@ namespace
             }
             angleDeg = std::acos(std::clamp((tr - 1.f) * 0.5f, -1.f, 1.f)) * (180.f / 3.14159265f);
         }
-        const float maxCm = bmvr::g_VmTuneSeatCm;
+        const float maxCm = bmvr::g_VmTuneSeatCm * wellTune.size;
+        if (!rail)
+            AddZoneBox(well, f, r, u, maxCm * unitsPerM * 0.01f, maxCm * unitsPerM * 0.01f, maxCm * unitsPerM * 0.01f,
+                distCm <= maxCm ? 0xFFFFC040u : 0xFFC07000u);
         const float maxDeg = bmvr::g_VmTuneSeatDeg;
         const bool angleOk = maxDeg >= 179.5f || angleDeg <= maxDeg;
         // Slide-in rail weapons only seat on the rail (above).

@@ -1,0 +1,39 @@
+#pragma once
+
+// Per-gun tuning of the hands' grab zones (VR panel Debug tab, under "Show
+// grip zones"; dev file VR/grab_zones.txt, never shipped). Offsets in cm in
+// the gun's frame (forward, right, up) and a size factor, per zone:
+//   0 slide / charging handle / pump, 1 where a magazine / shell / bolt goes
+//   in, 2 the seated MP5 magazine (pull it out), 3 the two-hand support grip.
+#include <string>
+
+struct Vector;
+
+namespace bmvr::grabzones
+{
+    enum Zone { kBolt = 0, kMagIn = 1, kSeatedMag = 2, kSupport = 3, kZoneCount = 4 };
+    struct Tune
+    {
+        float fwd = 0.f, right = 0.f, up = 0.f, size = 1.f;
+    };
+    // Any thread. weaponKey = the viewmodel's numpad key ("glock", "mp5", ...).
+    Tune Get(const char* weaponKey, int zone);
+    // Key of a MagReload weapon id (kWeaponGlock ...), nullptr for none.
+    const char* KeyOfMagWeapon(int weapon);
+
+    // Panel rows (the held gun's zone picked by g_EditZone).
+    extern float g_EditZone, g_Fwd, g_Right, g_Up, g_Size;
+    // Game thread, every frame: the rows show the held gun's zone; a changed
+    // row goes into it and the file.
+    void SyncRows(const std::string& weaponKey);
+
+    // Draw thread -> stereo overlay: up to 4 wire boxes (world space, as
+    // drawn) with a colour, shown with "Show grip zones".
+    struct Box
+    {
+        float corners[8][3];
+        unsigned color;
+    };
+    void PublishBoxes(const Box* boxes, int count);
+    int CopyBoxes(Box* out, int max);
+}

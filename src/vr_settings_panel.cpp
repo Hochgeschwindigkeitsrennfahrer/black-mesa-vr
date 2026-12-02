@@ -12,6 +12,7 @@
 // overlay) both run on the render thread; the game thread only reads the flags.
 
 #include "vr.h"
+#include "vr_grab_zones.h"
 #include "game.h"
 #include "bmvr_flags.h"
 #include "d3d9_vr.h"
@@ -452,6 +453,14 @@ namespace
             // Support-hand grab zones on two-handed guns as wire boxes (yellow, green = hand in
             // the zone, cyan = held). Not saved.
             { "Show grip zones", RowKind::Toggle, nullptr, &bmvr::g_DebugGripZones, nullptr, 0, 0, 0, nullptr },
+            // Per held gun (VR/grab_zones.txt): moves / sizes one of its grab zones; with "Show grip
+            // zones" the slide (magenta), magazine (orange) and seated-magazine (blue) zones show too.
+            { "Zone to tune", RowKind::Choice, nullptr, nullptr, &bmvr::grabzones::g_EditZone, 1.f, 0.f, 3.f,
+              "Slide / handle|Magazine in|Seated magazine|Two-hand grip" },
+            { "Zone forward (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Fwd, 0.5f, -20.f, 20.f, "%.1f" },
+            { "Zone right (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Right, 0.5f, -20.f, 20.f, "%.1f" },
+            { "Zone up (cm)", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Up, 0.5f, -20.f, 20.f, "%.1f" },
+            { "Zone size", RowKind::Number, nullptr, nullptr, &bmvr::grabzones::g_Size, 0.05f, 0.2f, 3.f, "%.2f" },
             { "Show developer rows", RowKind::Toggle, "VrPanelDevRows", &bmvr::g_PanelDevRows, nullptr, 0, 0, 0, nullptr },
             // Every row of this tab back to its built-in default (logs, A/B fixes, tests, engine rows;
             // god/noclip/notarget off). "Show developer rows" stays as it is.

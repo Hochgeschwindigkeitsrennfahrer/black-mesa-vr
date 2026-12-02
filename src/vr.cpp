@@ -2,6 +2,7 @@
 #include "vr_ladder_rungs.h"
 #include "vr_sound_cuts.h"
 #include "vr_mag_reload.h"
+#include "vr_grab_zones.h"
 #include "vr_clip_hand_poses_bshift.h"
 #include "vm_autopose.h"
 #include "bmvr_seh.h"
@@ -15563,6 +15564,42 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         // on top of everything (yellow; green = hand in the zone; cyan = held).
         if (bmvr::g_DebugGripZones && stereoEye > 0)
         {
+            // Slide / magazine / seated-magazine zones (world space, from the
+            // viewmodel draw).
+            {
+                bmvr::grabzones::Box boxes[4];
+                const int nb = bmvr::grabzones::CopyBoxes(boxes, 4);
+                static const int kEdgesW[12][2] = { { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 },
+                    { 4, 6 }, { 5, 7 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
+                for (int b = 0; b < nb; ++b)
+                {
+                    float sx[8], sy[8];
+                    bool ok[8];
+                    for (int i = 0; i < 8; ++i)
+                    {
+                        const Vector d = Vector(boxes[b].corners[i][0], boxes[b].corners[i][1], boxes[b].corners[i][2]) - eyeOrig;
+                        const float zz = d.Dot(fwd);
+                        ok[i] = zz >= 1.f;
+                        if (!ok[i])
+                            continue;
+                        const float ndcX = (d.Dot(right) / zz) / tanHalf * ocSx + ocOx;
+                        const float ndcY = ((d.Dot(up) / zz) * aspect) / tanHalf * ocSy + ocOy;
+                        sx[i] = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
+                        sy[i] = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
+                    }
+                    Vert lines[24];
+                    int n = 0;
+                    for (const auto& e : kEdgesW)
+                    {
+                        if (!ok[e[0]] || !ok[e[1]])
+                            continue;
+                        lines[n++] = { sx[e[0]], sy[e[0]], 0.f, 1.f, static_cast<D3DCOLOR>(boxes[b].color) };
+                        lines[n++] = { sx[e[1]], sy[e[1]], 0.f, 1.f, static_cast<D3DCOLOR>(boxes[b].color) };
+                    }
+                    if (n)
+                        device->DrawPrimitiveUP(D3DPT_LINELIST, n / 2, lines, sizeof(Vert));
+                }
+            }
             GripZoneDebug z;
             {
                 std::lock_guard<std::mutex> lk(m_GripZoneDbgMutex);
@@ -17493,6 +17530,15 @@ void VR::ApplyTwoHandWeaponAim()
         clearTwoHand("no grip");
         return;
     }
+    // Grab zone tuning (Debug tab, VR/grab_zones.txt): the grip spot moved
+    // in the gun's frame, its grab radius scaled.
+    const bmvr::grabzones::Tune zoneTune = bmvr::grabzones::Get(m_VmClass.numpadKey.c_str(), bmvr::grabzones::kSupport);
+    {
+        const float sc = m_VRScale > 1.f ? m_VRScale : 39.37f;
+        gx += zoneTune.fwd * 0.01f * sc;
+        gy += zoneTune.right * 0.01f * sc;
+        gz += zoneTune.up * 0.01f * sc;
+    }
     // Pistols latch beside the grip or under it (cupping, user 2026-11-18);
     // while held, distances are to the point that was taken.
     if (m_VmClass.offhandPistol && m_TwoHandActive)
@@ -17517,7 +17563,7 @@ void VR::ApplyTwoHandWeaponAim()
     // muzzle; the rear end (alongMin, toward the gun hand) stays where it is,
     // so a bigger zone does not reach back over the magwell / gun hand.
     const float gripScale = std::clamp(bmvr::g_TwoHandGripScale, 0.5f, 2.f);
-    const float enterR = (pistol ? 0.07f : m_VmClass.offhandEnterMeters) * gripScale * scale;
+    const float enterR = (pistol ? 0.07f : m_VmClass.offhandEnterMeters) * gripScale * scale * zoneTune.size;
     // Hold zone stays a bit larger than the grab zone, or a big grab zone
     // would let go right after the squeeze.
     const float stayR = (std::max)((pistol ? 0.14f : 0.12f) * scale, enterR + 0.03f * scale);
@@ -17540,7 +17586,7 @@ void VR::ApplyTwoHandWeaponAim()
     const float underY = (leftHanded ? 0.01f : -0.01f) * scale, underZ = -0.127f * scale;
     const float distUnder = pistol
         ? (d - (F0 * underX + R0 * underY + U0 * underZ)).Length() : 1e9f;
-    const float underR = 0.08f * gripScale * scale;
+    const float underR = 0.08f * gripScale * scale * zoneTune.size;
     // For a squeeze that reaches both the grip spot and a bolt/slide
     // (MagReload::BoltWins): how deep the hand is in the grip zone.
     MagReload::g_SupportScore.store(pistol
@@ -19380,6 +19426,7 @@ void VR::SyncHeldWeaponAngleRows()
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         key = m_VmClass.numpadKey;
     }
+    bmvr::grabzones::SyncRows(key);
     static std::string& s_key = vm_numpad::g_HeldKey;
     static float s_p = 0.f, s_y = 0.f, s_r = 0.f, s_s = 0.f, s_sc = 0.f, s_sd = 0.f;
     auto it = key.empty() ? vm_numpad::g_Off.end() : vm_numpad::g_Off.find(key);

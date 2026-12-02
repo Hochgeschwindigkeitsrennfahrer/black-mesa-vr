@@ -44,6 +44,7 @@ set(BMVR_SOURCES
   src/vr_ladder_rungs.cpp
   src/bmvr_lzma.cpp
   src/vr_sound_cuts.cpp
+  src/vr_grab_zones.cpp
   src/bmvr_crashinfo.cpp
   src/vr_weapon_menu.cpp
   src/vr_settings_panel.cpp
