@@ -17758,6 +17758,24 @@ void VR::ApplyTwoHandWeaponAim()
         Game::logMsg("Two-hand %s dist=%.1f lat=%.1f along=%.1f rail=%.1f grip=%.2f bone=%d gx=%.1f,%.1f,%.1f",
             m_TwoHandActive ? "on" : "off", distToGrip, lat, along, railHu, gripVal,
             m_OffhandGripBoneValid ? 1 : 0, gx, gy, gz);
+    // Taking hold (user 2026-12-02: the gun flicked to the support hand):
+    // the two-hand aim and the glove on the grip blend in over 0.2 s. The
+    // side-handle guns (tau, gluon) keep the turn they had when taken: the
+    // support hand's place in the gun's frame then, turned by how it moves.
+    static DWORD s_latchMs = 0;
+    static Vector s_latchRel(0.f, 0.f, 0.f);
+    if (!was && m_TwoHandActive)
+    {
+        s_latchMs = GetTickCount() ? GetTickCount() : 1;
+        s_latchRel = Vector(d.Dot(F0), d.Dot(R0), d.Dot(U0));
+    }
+    const float latchW = [&]() {
+        if (!s_latchMs)
+            return 1.f;
+        const float k = std::clamp((GetTickCount() - s_latchMs) / 200.f, 0.f, 1.f);
+        return k * k * (3.f - 2.f * k);
+    }();
+
     if (!m_TwoHandActive)
     {
         m_TwoHandDrawValid = false;
@@ -17776,6 +17794,9 @@ void VR::ApplyTwoHandWeaponAim()
         Vector gripYawed = f * local.x + r * local.y + u * local.z;
         PivotYaw(gripYawed, -rotYaw);
         m_TwoHandDrawPos = gunTracking + gripYawed;
+        // The glove travels from the controller onto the grip.
+        if (latchW < 1.f)
+            m_TwoHandDrawPos = offTracking + (m_TwoHandDrawPos - offTracking) * latchW;
         m_TwoHandDrawAng = leftHanded ? m_PhysicalRightAngAbs : m_LeftControllerAngAbs;
         m_TwoHandDrawValid = true;
         m_TwoHandDrawPhysicalLeft = !leftHanded;
@@ -17787,6 +17808,44 @@ void VR::ApplyTwoHandWeaponAim()
         m_TwoHandHudValid = false;
         finishDraw(F0, R0, U0, gx);
         return;
+    }
+
+    // Side handle (tau / gluon): the turn from where the support hand was in
+    // the gun's frame when it took hold to where it is now, on top of the
+    // gun hand's own aim.
+    if (xenHandle)
+    {
+        Vector v0 = F0 * s_latchRel.x + R0 * s_latchRel.y + U0 * s_latchRel.z;
+        Vector v1 = d;
+        if (VectorNormalize(v0) > 0.01f && VectorNormalize(v1) > 0.01f)
+        {
+            const Vector ax = CrossProduct(v0, v1);
+            const float sn = ax.Length(), cs = v0.Dot(v1);
+            Vector Fx = F0, Ux = U0;
+            if (sn > 1e-5f)
+            {
+                const Vector k = ax * (1.f / sn);
+                const float ang = std::atan2(sn, cs) * latchW;
+                auto rot = [&](const Vector& p) {
+                    const float c = std::cos(ang), s = std::sin(ang);
+                    return p * c + CrossProduct(k, p) * s + k * (k.Dot(p) * (1.f - c));
+                };
+                Fx = rot(F0);
+                Ux = rot(U0);
+            }
+            Vector Rx = CrossProduct(Fx, Ux);
+            if (VectorNormalize(Fx) > 0.01f && VectorNormalize(Rx) > 0.01f)
+            {
+                Ux = CrossProduct(Rx, Fx);
+                VectorNormalize(Ux);
+                m_ViewmodelForward = Fx;
+                m_ViewmodelRight = Rx;
+                m_ViewmodelUp = Ux;
+                m_TwoHandHudValid = false;
+                finishDraw(Fx, Rx, Ux, gx);
+                return;
+            }
+        }
     }
 
     Vector F = d;
@@ -17820,6 +17879,14 @@ void VR::ApplyTwoHandWeaponAim()
     if (!rebuild(F, R, U))
         return;
 
+    // Blend in from the one-handed aim while taking hold.
+    if (latchW < 1.f)
+    {
+        F = F0 + (F - F0) * latchW;
+        U = U0 + (U - U0) * latchW;
+        if (VectorNormalize(F) <= 0.01f || !rebuild(F, R, U))
+            return;
+    }
     if (m_TwoHandSmoothValid)
     {
         const float alpha = 0.40f;

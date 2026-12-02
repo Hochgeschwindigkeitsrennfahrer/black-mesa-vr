@@ -196,6 +196,10 @@ namespace MagReload
     {
         const float m = g_MagScore.load(std::memory_order_relaxed);
         const float s = g_SupportScore.load(std::memory_order_relaxed);
+        // Right on it (glock floor plate, inside the cupping grip spot under
+        // the grip, user 2026-12-02): the magazine.
+        if (m < 0.6f)
+            return m < g_BoltScore.load(std::memory_order_relaxed);
         return m < 0.8f && (s >= 1.f || m < 0.5f * s)
             && m < g_BoltScore.load(std::memory_order_relaxed);
     }

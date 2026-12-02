@@ -7317,8 +7317,9 @@ namespace
                         s_rVel = (r * 65.f + u * 55.f - f * 10.f) * vmScale;
                         if (standIn)
                         {
-                            // Along the gun, nose forward, at the viewmodel scale.
-                            const Vector col[3] = { f * vmScale, r * -vmScale, u * vmScale };
+                            // The MP5 round's long axis is its bone y: along the
+                            // gun, x to the right, z up (right-handed).
+                            const Vector col[3] = { r * vmScale, f * vmScale, u * vmScale };
                             for (int i = 0; i < 3; ++i)
                                 for (int j = 0; j < 3; ++j)
                                     s_rRot[i][j] = (&col[j].x)[i];
@@ -7328,9 +7329,12 @@ namespace
                                 for (int j = 0; j < 3; ++j)
                                     s_rRot[i][j] = rb[i * 4 + j];
                     }
-                    const float a = tr * 18.f;
+                    // The stand-in tumbles end over end (about up, its long
+                    // axis along the gun) at a calmer rate; the guns' own
+                    // rounds as before.
+                    const float a = tr * (standIn ? 11.f : 18.f);
                     const float c = std::cos(a), sn = std::sin(a);
-                    const Vector k = f;
+                    const Vector k = standIn ? u : f;
                     const float Rk[3][3] = {
                         { c + k.x * k.x * (1 - c), k.x * k.y * (1 - c) - k.z * sn, k.x * k.z * (1 - c) + k.y * sn },
                         { k.y * k.x * (1 - c) + k.z * sn, c + k.y * k.y * (1 - c), k.y * k.z * (1 - c) - k.x * sn },
@@ -8088,6 +8092,7 @@ namespace
         {
             static thread_local bool s_shOn = false;
             static thread_local DWORD s_shMs = 0;
+            static thread_local float s_shF0 = 0.f, s_shU0 = 0.f;
             if (now - s_shMs > 250)
                 s_shOn = false;
             s_shMs = now;
@@ -8097,19 +8102,28 @@ namespace
             VectorNormalize(lead);
             const Vector dTip = shellTip - well;
             const float alongF = dTip.Dot(f), upT = dTip.Dot(u), sideT = dTip.Dot(r);
-            const float tol = 3.f * cm * wellTune.size;
-            AddZoneBox(well - u * (1.5f * cm), f, r, u, tol, tol, 2.5f * cm * wellTune.size, s_shOn ? 0xFFFFC040u : 0xFFC07000u);
-            if (!s_shOn && std::fabs(alongF) < tol && upT < 1.f * cm && upT > -4.f * cm * wellTune.size
-                && std::fabs(sideT) < tol && lead.Dot(f) > 0.766f)
+            // Zone (user 2026-12-02: no shell went in): the tip within 6 cm
+            // along the port, 5 cm to either side, from 2 cm above it down to
+            // 10 cm below, pointing up or forward (not down / back).
+            const float sz = wellTune.size;
+            AddZoneBox(well + f * (-1.f * cm) - u * (4.f * cm), f, r, u, 6.f * cm * sz, 5.f * cm * sz, 6.f * cm * sz,
+                s_shOn ? 0xFFFFC040u : 0xFFC07000u);
+            if (!s_shOn && alongF > -7.f * cm * sz && alongF < 5.f * cm * sz && upT < 2.f * cm && upT > -10.f * cm * sz
+                && std::fabs(sideT) < 5.f * cm * sz && (lead.Dot(f) > 0.4f || lead.Dot(u) > 0.4f))
             {
                 s_shOn = true;
+                s_shF0 = alongF;
+                s_shU0 = upT;
                 Game::logMsg("Mag reload: shell at the loading port (%.1f fwd %.1f up %.1f right cm)", alongF / cm, upT / cm, sideT / cm);
             }
-            else if (s_shOn && (std::fabs(sideT) > 6.f * cm || upT < -8.f * cm || upT > 5.f * cm || alongF < -6.f * cm))
+            else if (s_shOn && (std::fabs(sideT) > 9.f * cm || upT < s_shU0 - 8.f * cm || upT > 8.f * cm
+                || alongF < s_shF0 - 8.f * cm))
                 s_shOn = false;
             if (s_shOn)
             {
-                const float p = std::clamp(alongF, 0.f, shellLen);
+                // Pushed in: forward along the tube or up into the port from
+                // where it was taken, whichever is further.
+                const float p = std::clamp((std::max)(alongF - s_shF0, upT - s_shU0), 0.f, shellLen);
                 // Lying along the tube, tip first.
                 Vector ax(m[0], m[4], m[8]);
                 const float s = ax.Length();

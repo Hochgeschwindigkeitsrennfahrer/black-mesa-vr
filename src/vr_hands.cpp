@@ -786,11 +786,24 @@ struct BmVrGloves::Impl
                 // Guide meshes keep a welded normal in weights 1-3 (their
                 // outline); the glove shader skins with all four weights, which
                 // stretched the round into a long black sliver.
+                // Centred on the round itself: the MP5's Shell_New bone origin
+                // sits ~10 units from its mesh, so it swung in wide circles.
+                double cx = 0.0, cy = 0.0, cz = 0.0;
+                for (const VrHandVertex& gv : ghost[p].vertices)
+                {
+                    cx += gv.position[0];
+                    cy += gv.position[1];
+                    cz += gv.position[2];
+                }
+                const double nv = ghost[p].vertices.empty() ? 1.0 : double(ghost[p].vertices.size());
                 for (VrHandVertex& gv : ghost[p].vertices)
                 {
                     gv.weights[0] = 1.f;
                     gv.weights[1] = gv.weights[2] = gv.weights[3] = 0.f;
                     gv.joints[0] = gv.joints[1] = gv.joints[2] = gv.joints[3] = 0;
+                    gv.position[0] -= static_cast<float>(cx / nv);
+                    gv.position[1] -= static_cast<float>(cy / nv);
+                    gv.position[2] -= static_cast<float>(cz / nv);
                 }
             }
             ghostAxis[p][0] = 1.f;
@@ -1861,8 +1874,36 @@ bool BmVrGloves::DrawForEye(
                 s_xAsset = &hand.asset;
                 s_xWrist = FindNameIndex(hand.asset.jointNames, "wrist_l");
             }
-            if (xms && GetTickCount() - xms < 100 && s_xWrist >= 0
-                && static_cast<size_t>(s_xWrist) < hand.asset.sourceBoneBind.size())
+            static DWORD s_xOnMs = 0, s_xOffMs = 0;
+            static Vector s_xLastT(0.f, 0.f, 0.f), s_xOffD(0.f, 0.f, 0.f);
+            const bool xenOn = xms && GetTickCount() - xms < 100 && s_xWrist >= 0
+                && static_cast<size_t>(s_xWrist) < hand.asset.sourceBoneBind.size();
+            const Vector ctrlT(VrHandMath::Get(world, 0, 3), VrHandMath::Get(world, 1, 3), VrHandMath::Get(world, 2, 3));
+            if (!xenOn && s_xOnMs)
+            {
+                // Let go: from where it held the handle back onto the controller.
+                s_xOnMs = 0;
+                s_xOffMs = GetTickCount() ? GetTickCount() : 1;
+                s_xOffD = s_xLastT - ctrlT;
+                if (s_xOffD.Length() > 24.f)
+                    s_xOffMs = 0;
+            }
+            if (!xenOn && s_xOffMs)
+            {
+                const float k = (GetTickCount() - s_xOffMs) / 220.f;
+                if (k >= 1.f)
+                    s_xOffMs = 0;
+                else
+                {
+                    const float w = (1.f - k) * (1.f - k);
+                    VrHandMath::Set(world, 0, 3, ctrlT.x + s_xOffD.x * w);
+                    VrHandMath::Set(world, 1, 3, ctrlT.y + s_xOffD.y * w);
+                    VrHandMath::Set(world, 2, 3, ctrlT.z + s_xOffD.z * w);
+                }
+            }
+            if (xenOn && !s_xOnMs)
+                s_xOnMs = GetTickCount() ? GetTickCount() : 1;
+            if (xenOn)
             {
                 float K[12];
                 for (int k = 0; k < 12; ++k)
@@ -1906,6 +1947,15 @@ bool BmVrGloves::DrawForEye(
                         const float rt = s * (Q[r][0] * tb[0] + Q[r][1] * tb[1] + Q[r][2] * tb[2]);
                         VrHandMath::Set(world, r, 3, K[r * 4 + 3] - rt);
                     }
+                    // Taking hold: travels from the controller onto the handle.
+                    const float kOn = std::clamp((GetTickCount() - s_xOnMs) / 200.f, 0.f, 1.f);
+                    const float wOn = kOn * kOn * (3.f - 2.f * kOn);
+                    const Vector tgt(VrHandMath::Get(world, 0, 3), VrHandMath::Get(world, 1, 3), VrHandMath::Get(world, 2, 3));
+                    const Vector t = ctrlT + (tgt - ctrlT) * wOn;
+                    VrHandMath::Set(world, 0, 3, t.x);
+                    VrHandMath::Set(world, 1, 3, t.y);
+                    VrHandMath::Set(world, 2, 3, t.z);
+                    s_xLastT = t;
                 }
             }
         }
