@@ -5141,6 +5141,7 @@ namespace
     // The off hand drawn by the game this draw (vr_engine_offhand.h).
     thread_local bool t_EngineOffHand = false;
     thread_local float t_EngineOffRel[EngineOffHand::kJoints][12];
+    thread_local int t_EngineOffAnchor = 0;
     thread_local int t_LeftHandBones[24]{};
     thread_local int t_LeftHandCount = 0;
     // Left forearm/arm bones folded into the kept L_Wrist (keepLeftHand).
@@ -6987,6 +6988,26 @@ namespace
                 MagReload::g_HandleTarget[1].store(tgt.y, std::memory_order_relaxed);
                 MagReload::g_HandleTarget[2].store(tgt.z, std::memory_order_relaxed);
                 MagReload::g_HandleTargetMs.store(now ? now : 1, std::memory_order_relaxed);
+                {
+                    Vector K = kw, D = MirrorGunDir(f) * -1.f;
+                    VectorNormalize(K);
+                    D = D - K * D.Dot(K);
+                    if (VectorNormalize(D) > 1e-3f)
+                    {
+                        const Vector E3 = CrossProduct(K, D);
+                        const Vector E[3] = { K, D, E3 };
+                        for (int a = 0; a < 3; ++a)
+                        {
+                            EngineOffHand::t_Knob.e[a][0] = E[a].x;
+                            EngineOffHand::t_Knob.e[a][1] = E[a].y;
+                            EngineOffHand::t_Knob.e[a][2] = E[a].z;
+                        }
+                        EngineOffHand::t_Knob.t[0] = tgt.x;
+                        EngineOffHand::t_Knob.t[1] = tgt.y;
+                        EngineOffHand::t_Knob.t[2] = tgt.z;
+                        EngineOffHand::t_Knob.ms = now ? now : 1;
+                    }
+                }
             }
             // Lenient (user: the MP5 handle and glock slide were hard to
             // catch): the fist centre or the old controller spot, against a
@@ -7181,7 +7202,11 @@ namespace
             }
             MagReload::g_BoltPull.store(pull);
             // Held back: almost fully, and the hand pulls it the rest of the way.
-            const float back = MagReload::g_SlideLocked.load()
+            // The Black Mesa crossbow's lever is posed by ApplyXbowCock while
+            // it is drawn; once drawn (still held) the game's pose stands:
+            // moved back too, it came off the gun (user 2026-12-02).
+            const float back = MagReload::StringDrawn(def) ? 0.f
+                : MagReload::g_SlideLocked.load()
                 ? (std::min)(travel * MagReload::kSlideHeldBack + handBack, travel)
                 : (std::min)(handBack, travel);
             b[3] -= f.x * back;
@@ -14863,7 +14888,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     t_EngineOffHand = false;
                     if (!t_KeepLeftHand && gunRightHand && bmvr::g_EngineOffHand && !bmvr::g_LeftHanded
                         && !std::strstr(modelName, "v_satchel") && FindStudioBoneIndex(hdr, "L_Wrist") >= 0
-                        && EngineOffHand::Read(0, t_EngineOffRel, 100))
+                        && EngineOffHand::Read(0, t_EngineOffRel, 100, &t_EngineOffAnchor))
                     {
                         t_EngineOffHand = true;
                         t_KeepLeftHand = true;
@@ -14972,10 +14997,25 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     }
                     Vector hp;
                     QAngle ha;
-                    if (OffhandPoseInGunFrame(m_VR, hp, ha))
+                    Vector hf, hr, hu;
+                    bool base = false;
+                    // On the crossbow lever: the knob frame of this draw.
+                    const EngineOffHand::KnobFrame& kn = EngineOffHand::t_Knob;
+                    if (t_EngineOffAnchor == EngineOffHand::kXbowKnob && kn.ms && GetTickCount() - kn.ms < 50)
                     {
-                        Vector hf, hr, hu;
+                        hf = Vector(kn.e[0][0], kn.e[0][1], kn.e[0][2]);
+                        hr = Vector(kn.e[1][0], kn.e[1][1], kn.e[1][2]);
+                        hu = Vector(kn.e[2][0], kn.e[2][1], kn.e[2][2]);
+                        hp = Vector(kn.t[0], kn.t[1], kn.t[2]);
+                        base = true;
+                    }
+                    else if (t_EngineOffAnchor == EngineOffHand::kController && OffhandPoseInGunFrame(m_VR, hp, ha))
+                    {
                         QAngle::AngleVectors(ha, &hf, &hr, &hu);
+                        base = true;
+                    }
+                    if (base)
+                    {
                         int done = 0;
                         for (int j = 0; j < EngineOffHand::kJoints; ++j)
                         {

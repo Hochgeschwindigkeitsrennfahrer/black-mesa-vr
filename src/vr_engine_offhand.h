@@ -38,31 +38,44 @@ namespace EngineOffHand
     struct Shared
     {
         std::mutex mu;
-        float rel[2][kJoints][12]{}; // 3x4 rows, in the controller's frame (forward, right, up), world units
+        float rel[2][kJoints][12]{}; // 3x4 rows, in the anchor's frame, world units
         unsigned ms[2]{};
+        int anchor[2]{};
     };
     inline Shared& State()
     {
         static Shared s;
         return s;
     }
-    inline void Publish(int side, const float rel[kJoints][12])
+    // What the pose is relative to: the hand's controller (forward, right,
+    // up), or the Black Mesa crossbow's lever knob while the off hand holds
+    // it (knob axis, back toward the player, their cross; at the grip point):
+    // the hand stays on the lever as the gun moves, not with the controller
+    // (user 2026-12-02: it wobbled on the lever).
+    enum Anchor { kController = 0, kXbowKnob = 1 };
+    inline void Publish(int side, const float rel[kJoints][12], int anchor = kController)
     {
         Shared& s = State();
         std::lock_guard<std::mutex> lock(s.mu);
         std::memcpy(s.rel[side], rel, sizeof(s.rel[side]));
+        s.anchor[side] = anchor;
         const DWORD now = GetTickCount();
         s.ms[side] = now ? now : 1;
     }
-    inline bool Read(int side, float rel[kJoints][12], unsigned maxAgeMs)
+    inline bool Read(int side, float rel[kJoints][12], unsigned maxAgeMs, int* anchor = nullptr)
     {
         Shared& s = State();
         std::lock_guard<std::mutex> lock(s.mu);
         if (!s.ms[side] || GetTickCount() - s.ms[side] > maxAgeMs)
             return false;
         std::memcpy(rel, s.rel[side], sizeof(s.rel[side]));
+        if (anchor)
+            *anchor = s.anchor[side];
         return true;
     }
+    // The crossbow knob frame as the viewmodel pass has it this draw (hooks).
+    struct KnobFrame { float e[3][3]; float t[3]; unsigned ms; };
+    inline thread_local KnobFrame t_Knob{};
     // GetTickCount() of the last viewmodel draw that drew that hand.
     inline std::atomic<unsigned> g_DrawnMs[2]{};
 }

@@ -1342,6 +1342,11 @@ namespace
     // The left fist in the glove's own space (before its world matrix): the
     // grip tunnel's centre (circumcentre of the middle finger's joints), its
     // axis (pinky -> index knuckle) and the wrist.
+    // The crossbow knob frame the off glove was set on this frame (fixed grip).
+    bool g_KnobAnchorOn = false;
+    Vector g_KnobE[3];
+    Vector g_KnobT;
+
     bool LeftFistFrameLocal(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         Vector& centre, Vector& axis, Vector& wrist)
     {
@@ -2000,6 +2005,7 @@ bool BmVrGloves::DrawForEye(
             // arm, the wrist back toward the player (a handshake grip, the
             // fingers round the knob's front), eased in over 0.1 s.
             bool fixedGrip = false;
+            g_KnobAnchorOn = false;
             {
                 static bool s_fixWas = false;
                 static DWORD s_fixMs = 0;
@@ -2059,6 +2065,11 @@ bool BmVrGloves::DrawForEye(
                                     world.m[q] = s_fixFrom[q] + (world.m[q] - s_fixFrom[q]) * wk;
                             }
                             fixedGrip = true;
+                            g_KnobAnchorOn = true;
+                            g_KnobE[0] = K;
+                            g_KnobE[1] = D;
+                            g_KnobE[2] = E3;
+                            g_KnobT = Vector(tg[0], tg[1], tg[2]);
                         }
                     }
                 }
@@ -2375,7 +2386,15 @@ bool BmVrGloves::DrawForEye(
             {
                 Vector cf, cr, cu;
                 QAngle::AngleVectors(*angles[i], &cf, &cr, &cu);
-                const Vector& co = *origins[i];
+                Vector co = *origins[i];
+                const bool knob = !rightHand && g_KnobAnchorOn;
+                if (knob)
+                {
+                    cf = g_KnobE[0];
+                    cr = g_KnobE[1];
+                    cu = g_KnobE[2];
+                    co = g_KnobT;
+                }
                 const float k = hand.asset.sourceUnitScale;
                 float rel[EngineOffHand::kJoints][12];
                 for (int j = 0; j < EngineOffHand::kJoints; ++j)
@@ -2398,7 +2417,7 @@ bool BmVrGloves::DrawForEye(
                         rel[j][2 * 4 + c] = col.Dot(cu);
                     }
                 }
-                EngineOffHand::Publish(rightHand ? 1 : 0, rel);
+                EngineOffHand::Publish(rightHand ? 1 : 0, rel, knob ? EngineOffHand::kXbowKnob : EngineOffHand::kController);
             }
             const unsigned em = EngineOffHand::g_DrawnMs[rightHand ? 1 : 0].load(std::memory_order_relaxed);
             if (em && GetTickCount() - em < 150)
