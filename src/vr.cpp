@@ -26904,7 +26904,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
             ReloadHaptic(ReloadFeel::Chamber);
             Game::logMsg("Mag reload: %s slide released from the hold-open (pull %.2f), chambered 1", def.name, pull);
         }
-        else if (pull >= 0.85f && !s_boltFull)
+        // A drawn crossbow still held (the hand stays on its lever until the
+        // grip opens): a second stroke does not throw the bolt out.
+        else if (pull >= 0.85f && !s_boltFull && !(StringDrawn(def) && w.chambered))
         {
             s_boltFull = true;
             s_slideArmed = false;

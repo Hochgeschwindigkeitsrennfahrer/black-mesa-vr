@@ -6920,7 +6920,11 @@ namespace
             // drawn, ApplyXbowCock runs after this), not the game's drawn pose.
             float xbowHandle[12];
             const float* zb = b;
-            if (MagReload::StringDrawn(def) && MagReload::g_NeedRack.load(std::memory_order_relaxed))
+            // Also drawn and still held (user 2026-12-02: the hand stays on
+            // the lever until the grip opens, as on the pistol's slide): the
+            // lever where the drawn pose has it.
+            const bool xbowNeedDraw = MagReload::g_NeedRack.load(std::memory_order_relaxed);
+            if (MagReload::StringDrawn(def) && (xbowNeedDraw || MagReload::g_BoltGrab.load(std::memory_order_relaxed)))
             {
                 static thread_local unsigned char* s_xhHdr = nullptr;
                 static thread_local int s_xhBody = -1, s_xhEntry = -1;
@@ -6935,7 +6939,7 @@ namespace
                 }
                 if (s_xhBody >= 0 && s_xhBody < nBones && s_xhEntry >= 0)
                 {
-                    const float t = MagReload::g_BoltGrab.load(std::memory_order_relaxed)
+                    const float t = !xbowNeedDraw ? 1.f : MagReload::g_BoltGrab.load(std::memory_order_relaxed)
                         ? std::clamp(MagReload::g_BoltPull.load(std::memory_order_relaxed), 0.f, 1.f) : 0.f;
                     float rel[3][4];
                     XbowPoseAt(XbowCockBm::kBones[s_xhEntry], t, &rel[0][0]);
@@ -14825,6 +14829,21 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         for (int q = 0; q < nRiders; ++q)
                             MulMatrix3x4(g_ScaledViewmodelBones[slot][riders[q].carrier], riders[q].rel,
                                 g_ScaledViewmodelBones[slot][riders[q].bone]);
+                        // The folded forearm (a point at the wrist's place on
+                        // the gun) to the new wrist, as SnapLeftHandToClipObject
+                        // does: the wrist skin blended with it was drawn as a
+                        // black strip back to the gun (user 2026-12-02). The
+                        // mods' stump fold rides the wrist (RestoreKeptForearms).
+                        const int wb = s_eoBone[0];
+                        if (wb >= 0 && wb < nBones)
+                            for (int q = 0; q < t_LeftArmCount; ++q)
+                            {
+                                const int b = t_LeftArmBones[q];
+                                if (b < 0 || b >= nBones)
+                                    continue;
+                                for (int r = 0; r < 3; ++r)
+                                    g_ScaledViewmodelBones[slot][b][r][3] = g_ScaledViewmodelBones[slot][wb][r][3];
+                            }
                         if (done > 0)
                         {
                             const DWORD em = GetTickCount();
