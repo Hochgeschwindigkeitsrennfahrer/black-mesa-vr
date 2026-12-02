@@ -417,6 +417,9 @@ public:
     int MagReloadWeaponNow(bool holstered = false) const;
     // Left controller world pose for the viewmodel draw (render thread).
     bool OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const;
+    // The physical left (false) / right (true) controller's world pose, from
+    // the same sample as the gloves and the gun.
+    bool HandWorldPoseForDraw(bool rightPhysical, Vector& pos, QAngle& ang) const;
     bool ViewmodelIsShotgun() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagShotgun) != 0; }
     bool ViewmodelIsCrossbow() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagCrossbow) != 0; }
     bool ViewmodelIs357() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlag357) != 0; }

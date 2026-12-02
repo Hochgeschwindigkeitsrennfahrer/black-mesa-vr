@@ -14281,6 +14281,167 @@ void __fastcall Hooks::dSetHeightClipModeQueued(void* ecx, void* edx, int mode)
     hkSetHeightClipModeQueued.fOriginal(ecx, WaterLineClipMode(mode));
 }
 
+namespace
+{
+    // Gun put away (empty hands): the gun's model drawn with only its hands,
+    // each posed by its glove (vr_engine_offhand.h). The rest of the model
+    // (gun, arms) folds to a point at a drawn wrist: arm bones at their own
+    // side's wrist, so wrist skin blended with them stays put. A hand without
+    // fresh glove data folds away too (its glove overlay draws). Returns
+    // whether a hand was drawn.
+    bool DrawHandsOnlyViewmodel(void* ecx, void* state, const ModelRenderInfo_t& info, void* boneIn, const char* modelName)
+    {
+        VR* vr = Hooks::m_VR;
+        unsigned char* hdr = ResolveStudioHdr(state);
+        const int nBones = StudioHdrNumBones(hdr);
+        if (!vr || !hdr || !boneIn || nBones <= 0 || nBones > kMaxStudioBones)
+            return false;
+        static thread_local float s_rel[2][EngineOffHand::kJoints][12];
+        bool have[2];
+        Vector hp[2];
+        Vector hf[2], hr[2], hu[2];
+        for (int s = 0; s < 2; ++s)
+        {
+            QAngle ha;
+            have[s] = EngineOffHand::Read(s, s_rel[s], 100) && vr->HandWorldPoseForDraw(s == 1, hp[s], ha);
+            if (have[s])
+                QAngle::AngleVectors(ha, &hf[s], &hr[s], &hu[s]);
+        }
+        struct Cls
+        {
+            unsigned char* hdr = nullptr;
+            int joint[2][EngineOffHand::kJoints];
+            int nub[2][5];
+            signed char side[kMaxStudioBones];
+        };
+        static thread_local Cls c;
+        if (c.hdr != hdr)
+        {
+            c.hdr = hdr;
+            for (int s = 0; s < 2; ++s)
+            {
+                for (int j = 0; j < EngineOffHand::kJoints; ++j)
+                    c.joint[s][j] = FindStudioBoneIndex(hdr, EngineOffHand::kBoneNames[s][j]);
+                for (int f = 0; f < 5; ++f)
+                    c.nub[s][f] = FindStudioBoneIndex(hdr, EngineOffHand::kNubNames[s][f]);
+            }
+            int length = 0, numbones = 0, boneindex = 0;
+            BMVR_TRY
+            {
+                length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
+                numbones = *reinterpret_cast<int*>(hdr + kStudioHdrNumBones);
+                boneindex = *reinterpret_cast<int*>(hdr + kStudioHdrBoneIndex);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                numbones = 0;
+            }
+            for (int i = 0; i < kMaxStudioBones; ++i)
+                c.side[i] = -1;
+            if (numbones > 0 && numbones <= kMaxStudioBones && boneindex >= 0 && boneindex + numbones * kStudioBoneSize <= length)
+                for (int i = 0; i < numbones; ++i)
+                {
+                    unsigned char* bone = hdr + boneindex + i * kStudioBoneSize;
+                    int szname = 0;
+                    BMVR_TRY { szname = *reinterpret_cast<int*>(bone); }
+                    __except (EXCEPTION_EXECUTE_HANDLER) { continue; }
+                    const char* n = StudioRelString(bone, szname);
+                    if (_strnicmp(n, "L_", 2) == 0 || _stricmp(n, "SCI_Hand_Forearm_L") == 0 || _stricmp(n, "gman_arms_l") == 0)
+                        c.side[i] = 0;
+                    else if (_strnicmp(n, "R_", 2) == 0 || _stricmp(n, "SCI_Hand_Forearm_R") == 0 || _stricmp(n, "gman_arms_r") == 0)
+                        c.side[i] = 1;
+                }
+            Game::logMsg("Hands only (gun put away): %s, left wrist %d, right wrist %d", modelName ? modelName : "?",
+                c.joint[0][0], c.joint[1][0]);
+        }
+        for (int s = 0; s < 2; ++s)
+            if (have[s] && (c.joint[s][0] < 0 || c.joint[s][0] >= nBones))
+                have[s] = false;
+        if (!have[0] && !have[1])
+            return false;
+        static thread_local float B[kMaxStudioBones][3][4];
+        BMVR_TRY { std::memcpy(B, boneIn, static_cast<size_t>(nBones) * sizeof(B[0])); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        // Fingertip nubs: with their finger's last joint (as posed by the game).
+        float nubRel[2][5][3][4];
+        bool nubOk[2][5]{};
+        for (int s = 0; s < 2; ++s)
+            for (int f = 0; f < 5 && have[s]; ++f)
+            {
+                const int nb = c.nub[s][f], cb = c.joint[s][1 + f * 3 + 2];
+                float inv[3][4];
+                if (nb >= 0 && nb < nBones && cb >= 0 && cb < nBones && InvertMatrix3x4General(B[cb], inv))
+                {
+                    MulMatrix3x4(inv, B[nb], nubRel[s][f]);
+                    nubOk[s][f] = true;
+                }
+            }
+        bool posed[kMaxStudioBones]{};
+        for (int s = 0; s < 2; ++s)
+        {
+            if (!have[s])
+                continue;
+            for (int j = 0; j < EngineOffHand::kJoints; ++j)
+            {
+                const int b = c.joint[s][j];
+                if (b < 0 || b >= nBones)
+                    continue;
+                const float* rl = s_rel[s][j];
+                for (int col = 0; col < 4; ++col)
+                {
+                    const Vector w = hf[s] * rl[0 * 4 + col] + hr[s] * rl[1 * 4 + col] + hu[s] * rl[2 * 4 + col]
+                        + (col == 3 ? hp[s] : Vector(0.f, 0.f, 0.f));
+                    B[b][0][col] = w.x;
+                    B[b][1][col] = w.y;
+                    B[b][2][col] = w.z;
+                }
+                posed[b] = true;
+            }
+            for (int f = 0; f < 5; ++f)
+            {
+                const int nb = c.nub[s][f], cb = c.joint[s][1 + f * 3 + 2];
+                if (nubOk[s][f])
+                {
+                    float out[3][4];
+                    MulMatrix3x4(B[cb], nubRel[s][f], out);
+                    std::memcpy(B[nb], out, sizeof(out));
+                    posed[nb] = true;
+                }
+            }
+        }
+        // Everything else to a point: its side's drawn wrist, or a drawn one.
+        const int anyWrist = have[0] ? c.joint[0][0] : c.joint[1][0];
+        for (int i = 0; i < nBones; ++i)
+        {
+            if (posed[i])
+                continue;
+            const int sd = c.side[i];
+            const int w = (sd >= 0 && have[sd]) ? c.joint[sd][0] : anyWrist;
+            const float t[3] = { B[w][0][3], B[w][1][3], B[w][2][3] };
+            for (int r = 0; r < 3; ++r)
+            {
+                B[i][r][0] = B[i][r][1] = B[i][r][2] = 0.f;
+                B[i][r][3] = t[r];
+            }
+        }
+        BMVR_TRY
+        {
+            if (vr->StereoWorldPassActive())
+                ForceStereoViewmodelWorldDepth(g_MatCtx);
+            Hooks::hkDrawModelExecute.fOriginal(ecx, state, info, static_cast<void*>(B));
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+        const DWORD now = GetTickCount();
+        for (int s = 0; s < 2; ++s)
+            if (have[s])
+                EngineOffHand::g_DrawnMs[s].store(now ? now : 1, std::memory_order_relaxed);
+        return true;
+    }
+}
+
 void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, const ModelRenderInfo_t& info, void* pCustomBoneToWorld)
 {
     (void)edx;
@@ -14426,7 +14587,15 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
     }
 
     if (isViewmodel && m_VR && m_VR->EmptyHands() && m_VR->IsGameplayEligible() && EngineInGame())
+    {
+        // Gun put away: its model drawn with only its two hands, posed by the
+        // gloves (vr_engine_offhand.h); else nothing (the gloves draw).
+        if (bmvr::g_EngineOffHand && !bmvr::g_LeftHanded && pCustomBoneToWorld && hkDrawModelExecute.fOriginal
+            && !m_VR->IsMenuUp() && m_VR->PassThroughWarmupDone() && m_VR->StereoWorldPassActive()
+            && GunRightHandForModel(modelName) && !m_VR->OnMountedGun())
+            DrawHandsOnlyViewmodel(ecx, state, info, pCustomBoneToWorld, modelName);
         return;
+    }
 
     // Pause / GameUI: keep controller poses updating, skip the gun mesh so it
     // does not track in front of the overlay. Next unpaused DME draws it again.
@@ -14694,7 +14863,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     t_EngineOffHand = false;
                     if (!t_KeepLeftHand && gunRightHand && bmvr::g_EngineOffHand && !bmvr::g_LeftHanded
                         && !std::strstr(modelName, "v_satchel") && FindStudioBoneIndex(hdr, "L_Wrist") >= 0
-                        && EngineOffHand::Read(t_EngineOffRel, 100))
+                        && EngineOffHand::Read(0, t_EngineOffRel, 100))
                     {
                         t_EngineOffHand = true;
                         t_KeepLeftHand = true;
@@ -14769,10 +14938,9 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     {
                         s_eoHdr = hdr;
                         for (int j = 0; j < EngineOffHand::kJoints; ++j)
-                            s_eoBone[j] = FindStudioBoneIndex(hdr, EngineOffHand::kBoneNames[j]);
-                        static const char* kNubs[5] = { "L_Thumbnub", "L_Indexnub", "L_Middlenub", "L_Ringnub", "L_Pinkynub" };
+                            s_eoBone[j] = FindStudioBoneIndex(hdr, EngineOffHand::kBoneNames[0][j]);
                         for (int f = 0; f < 5; ++f)
-                            s_eoNub[f] = FindStudioBoneIndex(hdr, kNubs[f]);
+                            s_eoNub[f] = FindStudioBoneIndex(hdr, EngineOffHand::kNubNames[0][f]);
                     }
                     // The kept left-hand bones the glove has no joint for
                     // (fingertip nubs: with their finger's last joint; any
@@ -14847,7 +15015,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         if (done > 0)
                         {
                             const DWORD em = GetTickCount();
-                            EngineOffHand::g_DrawnMs.store(em ? em : 1, std::memory_order_relaxed);
+                            EngineOffHand::g_DrawnMs[0].store(em ? em : 1, std::memory_order_relaxed);
                         }
                         static bool s_eoLogged = false;
                         if (!s_eoLogged)

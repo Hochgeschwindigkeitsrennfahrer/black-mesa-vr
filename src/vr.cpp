@@ -25576,6 +25576,30 @@ bool VR::OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const
     return true;
 }
 
+bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    bool ok;
+    Vector tracking;
+    if (m_StereoFramePoseActive)
+    {
+        ok = right ? m_StereoFrameRightCtrlValid : m_StereoFrameLeftCtrlValid;
+        tracking = right ? m_StereoFrameRightCtrlPos : m_StereoFrameLeftCtrlPos;
+        ang = right ? m_StereoFrameRightCtrlAng : m_StereoFrameLeftCtrlAng;
+    }
+    else
+    {
+        ok = right ? m_PhysicalRightTrackingValid : m_LeftControllerTrackingValid;
+        tracking = right ? m_PhysicalRightPosAbs : m_LeftControllerPosAbs;
+        ang = right ? m_PhysicalRightAngAbs : m_LeftControllerAngAbs;
+    }
+    if (!ok)
+        return false;
+    const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    pos = ControllerTrackingToWorld(body, tracking);
+    return true;
+}
+
 int VR::MagReloadWeaponNow(bool holstered) const
 {
     if (!bmvr::PhysicalWeapon(bmvr::g_VrMagReload) || !m_GameplayEligible)

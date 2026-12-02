@@ -2367,7 +2367,7 @@ bool BmVrGloves::DrawForEye(
         // source-bone frame (world x palette x source bind, rotation scaled to
         // model units) in the controller's frame. Published after the last
         // eye, so both eyes of the next frame use the same pose.
-        if (!rightHand && !lefty && bmvr::g_EngineOffHand && hand.asset.sourceUnitScale > 0.f
+        if (!lefty && bmvr::g_EngineOffHand && hand.asset.sourceUnitScale > 0.f
             && hand.asset.sourceBoneBind.size() >= static_cast<size_t>(EngineOffHand::kJoints)
             && hand.palette.size() >= static_cast<size_t>(EngineOffHand::kJoints))
         {
@@ -2398,9 +2398,9 @@ bool BmVrGloves::DrawForEye(
                         rel[j][2 * 4 + c] = col.Dot(cu);
                     }
                 }
-                EngineOffHand::Publish(rel);
+                EngineOffHand::Publish(rightHand ? 1 : 0, rel);
             }
-            const unsigned em = EngineOffHand::g_DrawnMs.load(std::memory_order_relaxed);
+            const unsigned em = EngineOffHand::g_DrawnMs[rightHand ? 1 : 0].load(std::memory_order_relaxed);
             if (em && GetTickCount() - em < 150)
                 continue;
         }
