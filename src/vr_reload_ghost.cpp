@@ -74,7 +74,10 @@ int ReloadGhost::WantedGunPart()
     // A magazine / shell in the hand always shows where it goes (user
     // 2026-11-30: also without a click on the empty gun first). The .357's
     // speed loader stays with its hints.
-    if (st == kInHand)
+    // Blue Shift's single-shot crossbow: only after a click on the empty
+    // crossbow (user 2026-12-02); the guide then rides the bolt on the string.
+    const bool xbowClickOnly = weapon == kWeaponCrossbow && MagReload::Def(kWeaponCrossbow).singleShot;
+    if (st == kInHand && !xbowClickOnly)
     {
         switch (weapon)
         {

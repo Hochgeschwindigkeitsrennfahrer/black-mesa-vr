@@ -24866,6 +24866,7 @@ std::atomic<float> MagReload::g_LeftTunnelLocal[6]{};
 std::atomic<unsigned> MagReload::g_LeftTunnelMs{ 0 };
 std::atomic<unsigned> MagReload::g_DetonateHeldMs{ 0 };
 std::atomic<unsigned> MagReload::g_EjectTick{ 0 };
+std::atomic<unsigned> MagReload::g_RoundEjectTick{ 0 };
 std::atomic<unsigned> MagReload::g_357EjectTick{ 0 };
 std::atomic<bool> MagReload::g_EjectedEmpty{ false };
 std::atomic<bool> MagReload::g_PinWeapon{ false };
@@ -25468,9 +25469,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
     }
     const int weapon = MagReloadWeaponNow();
     MagReload::g_HolsteredWeapon.store(weapon == kWeaponNone ? MagReloadWeaponNow(true) : kWeaponNone);
+    static int s_switchCheck = kWeaponNone;
     if (weapon != s_lastWeapon)
     {
         s_lastWeapon = weapon;
+        s_switchCheck = weapon;
         s_lastWeaponForRpg = kWeaponNone;
         s_boltFull = false;
         g_BoltGrab.store(false);
@@ -25529,6 +25532,23 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // copy once the game changes the clip itself (a shot); until then the
     // server's is the real one (user 2026-12-01: the second rack brought the
     // first round back, and nothing ejected after that).
+    // Back in the hand with more rounds than it was put away with, from its
+    // last round or none: the game switched away from the gun that ran dry
+    // and refilled it on the way back out (user 2026-12-02: the first reload
+    // after picking up ammo needed no rack). Treated as fired dry.
+    if (s_switchCheck == weapon && clip >= 0)
+    {
+        s_switchCheck = kWeaponNone;
+        if (def.boltBone && !def.tube && !def.singleShot && w.mag == kLoaded && w.lastClip >= 0 && w.lastClip <= 1
+            && clip > w.lastClip)
+        {
+            w.mag = kDry;
+            w.chambered = false;
+            w.dryRefill = true;
+            Game::logMsg("Mag reload: %s back with %d rounds after %d: ran dry while put away, swap the magazine and rack it",
+                def.name, clip, w.lastClip);
+        }
+    }
     if (s_ownClip >= 0)
     {
         const int sv = m_Game ? m_Game->ReadServerActiveWeaponClip() : -1;
@@ -25575,6 +25595,25 @@ void VR::UpdateMagReload(uint32_t& buttons)
         if (wav && m_Game)
             m_Game->PlayUiSound(wav);
     };
+    // Brass / a shell landing on the floor ~0.55 s after it was thrown out
+    // (user 2026-12-02: racked rounds made no sound).
+    static DWORD s_tinkAt = 0;
+    static const char* s_tinkWav = nullptr;
+    auto tinkLater = [&](bool shotgunShell) {
+        static const char* kBrass[4] = { "weapons/fx/tink/shell1.wav", "weapons/fx/tink/shell2.wav",
+            "weapons/fx/tink/shell3.wav", "weapons/fx/tink/shell4.wav" };
+        static const char* kShell[3] = { "weapons/fx/tink/shotgun_shell1.wav", "weapons/fx/tink/shotgun_shell2.wav",
+            "weapons/fx/tink/shotgun_shell3.wav" };
+        s_tinkWav = shotgunShell ? kShell[now % 3] : kBrass[now % 4];
+        s_tinkAt = now + 550;
+        if (!s_tinkAt)
+            s_tinkAt = 1;
+    };
+    if (s_tinkAt && static_cast<int>(now - s_tinkAt) >= 0)
+    {
+        s_tinkAt = 0;
+        sound(s_tinkWav);
+    }
     // Fired dry: the game reloads by itself once the trigger is let go
     // (checked headless 2026-11-17). The magazine stays in, the chamber is
     // empty and the trigger blocked until a swap; the game's refill is only
@@ -25872,6 +25911,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 {
                     w.spentHull = false;
                     g_EjectTick.store(now ? now : 1);
+                    tinkLater(true);
                 }
                 // A live shell in the chamber comes out whole (user
                 // 2026-12-01): one round less, the next one is fed on the
@@ -25884,6 +25924,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                         w.shells, w.discarded, clip);
                     w.needPump = true;
                     g_EjectTick.store(now ? now : 1);
+                    tinkLater(true);
                 }
             }
             // Forward stroke counts from halfway (user: a pump that did not
@@ -26478,6 +26519,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
                     clip -= 1;
                     s_ownClip = clip;
                     s_ownClipMs = now;
+                    g_RoundEjectTick.store(now ? now : 1);
+                    tinkLater(false);
                 }
                 w.chambered = false;
                 PulseHandHaptic(OffHandRole(), 1500, 0.5f);
@@ -26568,6 +26611,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 clip -= 1;
                 s_ownClip = clip;
                 s_ownClipMs = now;
+                g_RoundEjectTick.store(now ? now : 1);
+                tinkLater(false);
             }
             // A loaded magazine chambers a round; without one it only
             // cycles (the glock slide then stays back).

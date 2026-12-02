@@ -269,6 +269,9 @@ namespace MagReload
     // Shotgun pump back stroke: a spent hull flies out of the ejection port
     // (GetTickCount, 0 = none).
     extern std::atomic<unsigned> g_EjectTick;
+    // Game -> draw: a live round racked out of a glock / MP5 (its magazine's
+    // top round bone flies out of the ejection port).
+    extern std::atomic<unsigned> g_RoundEjectTick;
 
     // Frag grenade pin (VrGrenadePin). Game thread -> draw: state; draw ->
     // game thread: left fist at the ring, how far the pin has been pulled.
