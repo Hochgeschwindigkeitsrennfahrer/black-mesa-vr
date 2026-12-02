@@ -158,8 +158,6 @@ namespace
             { "Cutscene cameras move the view", RowKind::Toggle, "FollowScriptedCamera", &bmvr::g_FollowScriptedCamera, nullptr, 0, 0, 0, nullptr },
             // Main + pause menu at the room's front (STAGE forward) instead of the head (user 2026-11-24: off by default).
             { "Room-anchored menus", RowKind::Toggle, "MenuRoomFront", &bmvr::g_MenuRoomFront, nullptr, 0, 0, 0, nullptr },
-            // A clicks the menu item under the pointer like the trigger (B is back either way).
-            { "A button clicks in menus", RowKind::Toggle, "MenuAConfirm", &bmvr::g_MenuAConfirm, nullptr, 0, 0, 0, nullptr },
             // HeightOffset in cm; applies live to the view and hands.
             { "Height offset", RowKind::Number, "HeightOffset", nullptr, &bmvr::g_HeightOffsetCm, 2.f, -60.f, 60.f, "%+.0f cm" },
             // Subtitles / closed captions (turn them on in the game's audio options).
@@ -224,9 +222,12 @@ namespace
             { "Motion smoothing", RowKind::Toggle, "MotionSmoothing", &bmvr::g_MotionSmoothing, nullptr, 0, 0, 0, nullptr },
             { "Smoothing strength", RowKind::Number, "MotionSmoothingStrength", nullptr, &bmvr::g_MotionSmoothingStrength, 0.1f, 0.f, 1.f, "%.1f" },
             { "Gun angle", RowKind::Number, "GunPitchOffset", nullptr, &bmvr::g_GunPitchOffset, 1.f, -45.f, 45.f, "%+.0f\xB0" },
-            // Barrel vs walls/props (VR::UpdateGunWallBlock): buzz on contact; the gun (hands, ammo panel) lowers until it clears.
+            // Barrel vs walls/props (VR::UpdateGunWallBlock): buzz on contact. Developer row, on by
+            // default (user 2026-12-02: ships as its own small improvement, setting hidden).
             { "Feel walls with the gun", RowKind::Toggle, "GunWallHaptics", &bmvr::g_GunWallHaptics, nullptr, 0, 0, 0, nullptr },
-            { "Lower gun at walls", RowKind::Toggle, "GunWallBlock", &bmvr::g_GunWallBlock, nullptr, 0, 0, 0, nullptr },
+            // Developer row (off by default): guns lower/stop at walls, the crowbar stops and
+            // pivots about the hand (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
+            { "Weapons stop at walls", RowKind::Toggle, "GunWallBlock", &bmvr::g_GunWallBlock, nullptr, 0, 0, 0, nullptr },
             { "GRENADES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Throw at hand speed", RowKind::Toggle, "VrHandThrow", &bmvr::g_VrHandThrow, nullptr, 0, 0, 0, nullptr },
             { "Throw strength", RowKind::Number, "ThrowScale", nullptr, &bmvr::g_ThrowScale, 0.25f, 1.f, 8.f, "%.2f" },
@@ -511,10 +512,6 @@ namespace
             { "Grip up", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneUpCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
             { "Grip curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
             // Issue #30 A/B (not saved, on = fixed): off = the old behaviour for a repro.
-            { "LADDER FIXES (ISSUE #30)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Mount faces the grabbed rung", RowKind::Toggle, nullptr, &bmvr::g_LadderMountFacesRung, nullptr, 0, 0, 0, nullptr },
-            { "Roomscale pauses on ladders", RowKind::Toggle, nullptr, &bmvr::g_RoomscaleLadderPause, nullptr, 0, 0, 0, nullptr },
-            { "Side grab keeps the hand on", RowKind::Toggle, nullptr, &bmvr::g_LadderMountKeepsHand, nullptr, 0, 0, 0, nullptr },
             // Right column with developer rows on. bmvr_* fixes and tests (on/off for
             // A/B) by subject; rows without a key are not saved: a restart brings back
             // the defaults.
@@ -601,7 +598,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "TwoHandToggleAutoRelease", "VrCrosshairScale", "VrLaserWidth",
+            "TwoHandToggleAutoRelease", "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
@@ -3465,10 +3462,60 @@ void VR::SettingsPanelFrame(Vector& origin, Vector& fwd, Vector& right, Vector& 
     up = Vector(0.f, 0.f, 1.f);
 }
 
+// Show tab t (0 = GENERAL ... 5 = DEBUG): the tab buttons and the harness
+// (VR/paneltab.txt, bm-scenario "paneltab N") both come here.
+void VR::SwitchSettingsTab(int t)
+{
+    int tabs = 0;
+    const char* label = "?";
+    for (const Row& r : Rows())
+    {
+        if (r.kind != RowKind::Tab)
+            continue;
+        if (tabs == t)
+            label = r.label;
+        ++tabs;
+    }
+    if (t < 0 || t >= tabs || t == g_Tab)
+        return;
+    const int hBefore = TexH();
+    g_Tab = t;
+    m_SettingsDirty = true;
+    // A taller tab (DEBUG with developer rows) moves the panel back to
+    // fit, the others come forward again (in the latched frame, like
+    // the developer-rows switch).
+    if (TexH() != hBefore)
+    {
+        const float d = PanelDistanceHu();
+        m_SettingsLatchDelta = m_SettingsLatchDelta + m_SettingsLatchFwd * (d - g_LatchDistHu);
+        Game::logMsg("VR settings panel: tab %d is %d px tall (was %d), distance %.1f -> %.1f",
+            t, TexH(), hBefore, g_LatchDistHu, d);
+        g_LatchDistHu = d;
+        m_SettingsHover = -1;
+        m_SettingsHoverZone = -1;
+    }
+    Game::logMsg("VR settings tab: %s", label);
+}
+
 void VR::UpdateSettingsPanel()
 {
     if (!m_SettingsOpen)
         return;
+    // Test aid: VR/paneltab.txt "<n>" switches the open panel to tab n
+    // (bm-scenario "paneltab N"; aiming the fake laser at the tab bar was
+    // unreliable toward its ends).
+    {
+        const std::string tabFile = bmvr::VrFilePath("paneltab.txt");
+        if (FILE* tf = std::fopen(tabFile.c_str(), "rb"))
+        {
+            int t = -1;
+            const int got = std::fscanf(tf, "%d", &t);
+            std::fclose(tf);
+            std::remove(tabFile.c_str());
+            if (got == 1)
+                SwitchSettingsTab(t);
+        }
+    }
     // "Click again to reset this tab" goes back to normal after 3 s or on another tab.
     if (g_TabResetArmed >= 0 && (g_TabResetArmed != g_Tab || GetTickCount() - g_TabResetArmedAt > 3000))
     {
@@ -3554,10 +3601,10 @@ void VR::UpdateSettingsPanel()
         m_SettingsHoverDirty = true;
     }
 
-    // Trigger only, full pull (Cross and a resting finger on the trigger
-    // both read as presses on the PS VR2 Sense, see the menu).
+    // Full trigger pull (a resting finger on the PS VR2 Sense trigger reads
+    // 0.6-0.7, see the menu) or A / Cross (MenuSelect), as in the game menus.
     static bool s_panelTrigLatch;
-    const bool click = MenuTriggerClickHeld(s_panelTrigLatch);
+    const bool click = MenuTriggerClickHeld(s_panelTrigLatch) || MenuSelectHeld();
     const bool back = MenuBackHeld();
     const bool clickEdge = click && !m_SettingsClickHeld;
     const bool backEdge = back && !m_SettingsBackHeld;
@@ -3737,24 +3784,8 @@ void VR::UpdateSettingsPanel()
             t += Rows()[i].kind == RowKind::Tab ? 1 : 0;
         if (t != g_Tab)
         {
-            const int hBefore = TexH();
-            g_Tab = t;
-            m_SettingsDirty = true;
-            // A taller tab (DEBUG with developer rows) moves the panel back to
-            // fit, the others come forward again (in the latched frame, like
-            // the developer-rows switch).
-            if (TexH() != hBefore)
-            {
-                const float d = PanelDistanceHu();
-                m_SettingsLatchDelta = m_SettingsLatchDelta + m_SettingsLatchFwd * (d - g_LatchDistHu);
-                Game::logMsg("VR settings panel: tab %d is %d px tall (was %d), distance %.1f -> %.1f",
-                    t, TexH(), hBefore, g_LatchDistHu, d);
-                g_LatchDistHu = d;
-                m_SettingsHover = -1;
-                m_SettingsHoverZone = -1;
-            }
+            SwitchSettingsTab(t);
             PulseHandHaptic(GunHandRole(), 500, 0.25f);
-            Game::logMsg("VR settings tab: %s", r.label);
         }
         return;
     }

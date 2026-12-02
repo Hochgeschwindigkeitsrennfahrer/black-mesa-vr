@@ -8105,6 +8105,13 @@ void VR::ProcessInput()
         s_pauseDownMs = GetTickCount();
         if (m_SettingsOpen)
             CloseSettingsPanel("triangle");
+        else if (!s_pauseDeferred && IsMenuUp() && m_MenuPanelUpForCursor.load(std::memory_order_relaxed))
+        {
+            // Pause menu up in game: Triangle is Back, as in the main menu
+            // (ApplyMenuNavigation: one page back, the pause menu's own
+            // "Back to game" at the top level). User 2026-12-01.
+            Game::logMsg("Pause action edge in the pause menu: Back (menu navigation)");
+        }
         else if (!s_pauseDeferred)
         {
             Game::logMsg("Pause action edge paused=%d gameUi=%d handle=%llu",
@@ -9315,7 +9322,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
                 // a few units in front of the rungs, and an origin already
                 // past it (standing close, issue #30) turned the yaw ~180
                 // deg away from the ladder, so the mount walked backwards.
-                if (m_LadderPin[h].valid && bmvr::g_LadderMountFacesRung)
+                if (m_LadderPin[h].valid)
                 {
                     const float rx = m_LadderPin[h].rung.x - origin.x;
                     const float ry = m_LadderPin[h].rung.y - origin.y;
@@ -9405,7 +9412,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         if (m_LadderPin[h].valid)
         {
             const float pd = (world[h] - m_LadderPin[h].world - m_LadderPin[h].slack).Length();
-            const bool mounting = s_mountUntil != 0 && bmvr::g_LadderMountKeepsHand;
+            const bool mounting = s_mountUntil != 0;
             const char* why = !grip[h] ? "grip released" : !valid[h] ? "tracking lost"
                 : (pd > kRungLeaveHu && !mounting) ? "hand pulled off the rung" : nullptr;
             if (why)
@@ -9537,7 +9544,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
                 float slack[2]{};
                 for (int h = 0; h < 2; ++h)
                 {
-                    if (!m_LadderPin[h].valid || !bmvr::g_LadderMountKeepsHand)
+                    if (!m_LadderPin[h].valid)
                         continue;
                     m_LadderPin[h].slack = world[h] - m_LadderPin[h].world;
                     slack[h] = m_LadderPin[h].slack.Length();
@@ -11408,8 +11415,18 @@ void VR::ApplyMenuNavigation()
     s_ok = select;
 
     TickSyntheticMenuClick();
-    const bool back = MenuBackHeld()
-        || (!m_GameplayEligible && PressedDigitalAction(m_ActionPause));
+    // Triangle (Pause) is Back too, in the main menu and in game (user
+    // 2026-12-01). Armed only after it was seen released with the menu up, so
+    // the press that opened the menu does not close it again.
+    static bool s_pauseArmed;
+    static DWORD s_navLastMs;
+    if (nowMs - s_navLastMs > 250)
+        s_pauseArmed = false;   // menu was gone: a new menu, a new arming
+    s_navLastMs = nowMs;
+    const bool pauseHeld = PressedDigitalAction(m_ActionPause);
+    if (!pauseHeld)
+        s_pauseArmed = true;
+    const bool back = MenuBackHeld() || (s_pauseArmed && pauseHeld);
     if (back && !s_back)
     {
         // New game UI (Qt): in game (pause menu and its pages) Backspace
@@ -11429,7 +11446,7 @@ void VR::ApplyMenuNavigation()
         }
         else
             QueueKeyToHwnd(hwnd, newUi ? VK_BACK : VK_ESCAPE);
-        Game::logMsg("Menu back %s (%s)", m_GameplayEligible ? "B/MenuBack" : "B/Pause",
+        Game::logMsg("Menu back %s (%s)", MenuBackHeld() ? "B/MenuBack" : "Triangle/Pause",
             !newUi ? "Escape" : inGame ? "new UI: corner Back button" : "new UI: Backspace");
     }
     s_back = back;
@@ -13401,7 +13418,11 @@ void VR::ApplyMenuCursor()
     {
         static DWORD s_lastMoveMs;
         const DWORD nowTick = GetTickCount();
-        if (s_lastMoveMs == 0 || nowTick - s_lastMoveMs >= 8)
+        // No laser moves while a synthetic click (Back = the new UI's corner
+        // button) hovers and presses elsewhere: a hand-held laser moved Qt's
+        // hover back onto the menu in between, and the press then did
+        // nothing (headset 2026-12-01; harness repro with a wobbling laser).
+        if (m_SynthClickX < 0 && (s_lastMoveMs == 0 || nowTick - s_lastMoveMs >= 8))
         {
             POINT pt{ wx, wy };
             ClientToScreen(hwnd, &pt);
@@ -13452,10 +13473,8 @@ void VR::ApplyMenuCursor()
     else
         click = PressedDigitalAction(m_ActionPrimaryAttack);
     m_MenuTriggerLatch = click;
-    // Trigger only. Cross (a/click) read as pressed while the user only
-    // pointed (PS VR2 Sense via Touch emulation, 2026-10-15) and clicked
-    // whatever was under the pointer; Cross still confirms (Enter) when the
-    // pointer is not on the menu (ApplyMenuNavigation). Its edges are logged.
+    // Cross (A / MenuSelect) clicks under the pointer below (aClick); off the
+    // menu it confirms (Enter, ApplyMenuNavigation). Its edges are logged.
     const bool selectHeld = MenuSelectHeld();
     static bool s_selectWas;
     static int s_selectLog;
@@ -13465,10 +13484,11 @@ void VR::ApplyMenuCursor()
             static_cast<unsigned long>(GetTickCount()));
         ++s_selectLog;
     }
-    // MenuAConfirm (user 2026-11-30, on by default since the next-patch merge): A / MenuSelect also
-    // clicks where the pointer is, like the trigger. Off by default for the
-    // reason above (Sense controllers read a/click while only pointing).
-    const bool aClick = bmvr::g_MenuAConfirm && haveHit && selectHeld && !s_selectWas;
+    // A / Cross (MenuSelect) also clicks where the pointer is, like the
+    // trigger (always, user 2026-12-01: Cross tested fine on PS VR2 Sense; the
+    // 2026-10-15 ghost presses while pointing did not come back). Also in the
+    // VR panel (MenuSelectClickHeld there).
+    const bool aClick = haveHit && selectHeld && !s_selectWas;
     s_selectWas = selectHeld;
     if ((click && !m_MenuTriggerWasDown) || aClick)
     {

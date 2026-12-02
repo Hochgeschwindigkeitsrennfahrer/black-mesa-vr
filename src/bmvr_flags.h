@@ -385,7 +385,10 @@ namespace bmvr
     extern bool g_TwoHandHoldWhileGrip;  // long guns stay two-handed while the grip is held
     extern bool g_TwoHandGripToggle;     // support grip latches: squeeze on the gun = on, squeeze again = off
     extern bool g_GunWallHaptics;        // gun barrel touching a wall/prop pulses the gun hand
-    extern bool g_GunWallBlock;          // gun (and hands) stop at walls instead of clipping through
+    // Weapons stop at walls (one setting, user 2026-12-01; developer row, off
+    // by default until tuned): guns (and hands) lower / stop at the surface,
+    // the crowbar stops and pivots about the hand instead of swinging through.
+    extern bool g_GunWallBlock;
     extern bool g_TwoHandToggleAutoRelease; // latched grip also lets go when the support hand leaves the gun
     extern float g_TwoHandGripScale;     // support-hand grip zone scale (1 = default; rear end fixed, 0.5..2)
     // Pistols (glock, .357): one shot per trigger pull; holding fires no more (off = hold repeats, game default).
@@ -723,14 +726,6 @@ namespace bmvr
     // with a leftover model translation of (+1,+1,0) (2026-11-26: lobby walls ~2.5 cm off doors/props;
     // Capture debug frame logs "audit world model"); this repairs it headless. A/B row for bad launches.
     extern bool g_DebugModelReset;
-    // Debug A/B (not saved, default on), issue #30 ladders: hand mount faces the grabbed rung
-    // (off = old aim at the ladder's mount line), and roomscale pauses while mounting/climbing
-    // (off = old behaviour: RoomscaleFollow kept running on the ladder).
-    extern bool g_LadderMountFacesRung;
-    extern bool g_RoomscaleLadderPause;
-    // Side grab (user 2026-12-01): the hand mount slides the body onto the ladder's centre and the
-    // hand with it; on = the hand keeps its rung (gap at the mount end = zero), off = old drop at 24 u.
-    extern bool g_LadderMountKeepsHand;
     // World model leak fix (bmvr_world_model_fix, default on): the VS constant hook sees the leftover
     // (+1,+1,0) model rows being uploaded (g_ModelLeakSeen set); the next eye pass then loads an identity
     // MODEL matrix once. A launch without the leak never triggers it.
@@ -1035,11 +1030,6 @@ namespace bmvr
     extern bool g_VrReloadGuides;
     // Their brightness (1 = default, 0.2..2).
     extern float g_ReloadGuideStrength;
-    // Game menus: A (MenuSelect: right A, WMR right menu) clicks where the
-    // pointer is, like the trigger (on by default since 2026-11-30; turn it
-    // off if a/click reads pressed while only pointing, as on PS VR2 Sense
-    // 2026-10-15). B / MenuBack is back either way.
-    extern bool g_MenuAConfirm;
     // Shotgun manual reload: one push loads two shells (on by default).
     extern bool g_ShotgunTwoShells;
     // Magazines slide in (MagReload WeaponDef::slideDepth: glock, MP5,

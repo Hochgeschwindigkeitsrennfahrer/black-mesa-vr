@@ -373,9 +373,6 @@ namespace bmvr
     bool g_GlassMirrorFix = true;
     bool g_GlassRefractFromEye = true;
     bool g_DebugModelReset = false;
-    bool g_LadderMountFacesRung = true;
-    bool g_RoomscaleLadderPause = true;
-    bool g_LadderMountKeepsHand = true;
     bool g_WorldModelFix = true;
     volatile long g_ModelLeakSeen = 0;
     bool g_XenGlobalFogOff = false;   // on since the Auto noise fix (user 2026-11-27)
@@ -496,7 +493,6 @@ namespace bmvr
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
-    bool g_MenuAConfirm = true;   // user 2026-11-30: on by default
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
@@ -1206,6 +1202,8 @@ namespace bmvr
                 g_GunWallHaptics = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWallBlock") == 0)
                 g_GunWallBlock = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "CrowbarWallBlock") == 0)
+                ;   // retired 2026-12-01: GunWallBlock covers the crowbar too
             else if (std::strcmp(n, "TwoHandToggleAutoRelease") == 0)
                 g_TwoHandToggleAutoRelease = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "TwoHandGripScale") == 0)
@@ -1690,7 +1688,7 @@ namespace bmvr
             else if (std::strcmp(n, "VrMagDiscard") == 0)
                 g_VrMagDiscard = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuAConfirm") == 0)
-                g_MenuAConfirm = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                ;   // retired 2026-12-01: A / Cross always clicks the menu item under the pointer
             else if (std::strcmp(n, "ShotgunTwoShells") == 0)
                 g_ShotgunTwoShells = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MagSlideIn") == 0)

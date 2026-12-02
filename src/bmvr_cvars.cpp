@@ -205,8 +205,6 @@ namespace bmvr
             { "bmvr_satchel_fist_up", "VR: satchel hands: fist centre above the controller (cm)", Kind::Float, -15.f, 15.f, nullptr, &g_VrSatchelFist[2] },
             { "bmvr_mag_discard", "VR: manual reloads: rounds left in an ejected magazine / opened .357 cylinder are lost",
               Kind::Bool, 0.f, 1.f, &g_VrMagDiscard, nullptr },
-            { "bmvr_menu_a_confirm", "VR: game menus: A clicks the item under the pointer, like the trigger",
-              Kind::Bool, 0.f, 1.f, &g_MenuAConfirm, nullptr },
             { "bmvr_shotgun_two_shells", "VR: shotgun manual reload: one push loads two shells",
               Kind::Bool, 0.f, 1.f, &g_ShotgunTwoShells, nullptr },
             { "bmvr_mag_slide_in", "VR: manual reload: magazines lock onto the magwell and are pushed in (off = snap in near it)",

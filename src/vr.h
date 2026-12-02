@@ -1671,6 +1671,27 @@ public:
     // (GunWallHaptics), GunWallBlock lowers the gun until it clears
     // (m_GunLowerAxis / m_GunLowerDeg / m_GunLowerShift).
     void UpdateGunWallBlock();
+    // Crowbar vs walls (same rigid transform as the gun lowering): the bar
+    // turns about the hand so it stays on this side of walls, also on swings
+    // that would pass a wall between two frames. Called by UpdateGunWallBlock.
+    void UpdateCrowbarWallBlock(float dt);
+    Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
+    // Weapon hand proxy (world): follows the controller's aim point but
+    // sweeps from where it was and slides along surfaces, so the drawn hand
+    // never passes a railing or wall until the real hand goes around it.
+    // True = held off the controller (normal = last surface). Input thread.
+    bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal);
+    Vector m_HandProxy{};
+    bool m_HandProxyValid = false;
+    // Solid weapon pose (world hand position + bar/barrel direction): moves
+    // from last frame's drawn pose toward the wanted one and stops before the
+    // first contact of the bar (relS..relT, given for rawDir), then slides
+    // the rest of the hand motion along the surface. True = held.
+    bool SolidPoseStep(const Vector& rawDir, const Vector& relS, const Vector& relT, const Vector& targetP,
+        const Vector& targetD, const Vector& chest, float scale, Vector& outP, Vector& outD, Vector& normal);
+    Vector m_SolidPoseP{}, m_SolidPoseD{};
+    bool m_SolidPoseValid = false;
+    bool m_CrowbarWallPrevValid = false;
     // Hand throw: sampled every input frame; read by the server grenade hooks.
     void SampleThrowHand();
     void RecordThrowPose(const Vector& trackingPos, int64_t poseTimeNs);
@@ -1799,6 +1820,7 @@ public:
     bool m_VrConfigsExecuted = false; // bmvr.cfg / bmvr_local.cfg run once per game start
     void ExecVrConfigsOnce();
     void UpdateSettingsPanel();
+    void SwitchSettingsTab(int t);
     void DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
     void SettingsPanelFrame(Vector& origin, Vector& fwd, Vector& right, Vector& up) const;
@@ -1866,7 +1888,10 @@ public:
     bool TryGetMeleeTraceOrigin(Vector& origin) const;
     // Drawn v_crowbar bar (hand end projected on the bar, far end), in the
     // right controller's forward/right/up, noted by the viewmodel draw.
-    void NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal);
+    // startLocal = the controller projected on the bar (melee sweep start, so
+    // it does not run through the hand); buttLocal = the bar's own near end
+    // past the fist (CrowbarWallBlock collides the whole bar).
+    void NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal);
     // Visible crowbar strike point and blade axis while a VR swing is live, so
     // the engine's melee trace runs along the bar the player can see.
     bool TryGetMeleeAim(Vector& origin, QAngle& angles) const;
@@ -2230,6 +2255,7 @@ private:
     Vector m_MeleeTraceOrigin{};
     Vector m_DrawnCrowbarStartLocal{};
     Vector m_DrawnCrowbarTipLocal{};
+    Vector m_DrawnCrowbarButtLocal{};
     DWORD m_DrawnCrowbarMs = 0;
     QAngle m_MeleeBladeAngles{};
     bool m_MeleeBladeAnglesValid = false;

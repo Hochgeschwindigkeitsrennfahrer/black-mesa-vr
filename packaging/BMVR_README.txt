@@ -25,10 +25,12 @@ Full guide, screenshots and bug tracker:
      bin\d3d9.dll
      bin\thirdparty\dxvk-windows-x86\d3d9.dll
 3. Steam -> Black Mesa -> Properties -> Launch Options:
-     -heapsize 524288 -processheap -high -novid -windowed -oldgameui -enabledxvk
-   -oldgameui is required (the new game UI is upside-down in the headset).
+     -heapsize 524288 -processheap -high -novid -windowed -enabledxvk
    -enabledxvk makes the game load the mod whatever renderer its video
-   menu shows.
+   menu shows. The game's new menu works well in VR now, so -oldgameui is
+   no longer needed. If you run into a problem in the game, we may ask you
+   to check whether it also happens with -oldgameui added (the classic
+   menu); bmvr_log.txt records which menu was used.
    Linux, optional: after a VR session Steam often spends a while
    "Processing Vulkan shaders" for Black Mesa. Steam's shader pre-cache
    doesn't cover the mod's DXVK, so it recompiles what you played. The mod
@@ -46,7 +48,9 @@ Full guide, screenshots and bug tracker:
 6. Launch Black Mesa from Steam. bmvr_log.txt next to bms.exe should appear
    and start with "Black Mesa VR" and the release name.
 
-Blue Shift: same install, plus -game bshift in the launch options.
+Blue Shift: subscribe to Black Mesa: Blue Shift on the Steam Workshop,
+start Black Mesa as usual and pick Blue Shift in the game's addon list; the
+game restarts into it in VR. No extra install or launch options.
 
 Updating: copy the new files over the old install the same way. The zip
 has no VR\config.txt, so your settings are kept: that file holds only what
@@ -76,7 +80,8 @@ forehead and squeeze grip. By default the right hand draws the crowbar
 quick saves (left shoulder), takes ammo (left hip) and toggles the
 flashlight (forehead).
 
-Menus: point the right controller at them and pull the trigger.
+Menus: point the right controller at them and pull the trigger or press
+Cross (A). Circle (B) or Triangle (Y) goes back a page.
 
 Every button and gesture can be changed in the VR settings panel.
 
@@ -130,8 +135,9 @@ Crowbar Collective or Valve.
 ------------
 Quit the game, then delete in the Black Mesa folder: d3d9.dll,
 BMVR_README.txt, bmvr_* files, the VR folder, bin\d3d9.dll,
-bms\cfg\bmvr.cfg and bms\sound\bmvr (same under bshift if you played
-Blue Shift). Installs from before 2026-11 may also have openvr_api.dll next
+bms\cfg\bmvr.cfg and bms\sound\bmvr (if you played Blue Shift: also
+sound\bmvr in its Workshop folder,
+steamapps\workshop\content\362890\2424633574\bshift). Installs from before 2026-11 may also have openvr_api.dll next
 to bms.exe, bin\thirdparty\dxvk-windows-x86\openvr_api.dll and
 bin\sourcevr.dll.disabled: delete those too.
 Then Steam -> Black Mesa -> Properties -> Installed Files -> Verify

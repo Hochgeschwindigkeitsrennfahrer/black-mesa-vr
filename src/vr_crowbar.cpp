@@ -248,9 +248,17 @@ bool VR::ComputePhysicalCrowbarPose(Vector& origin, QAngle& angles, Vector& topP
     }
     if (bmvr::g_CrowbarHitDrawnBar && drawnMs != 0 && GetTickCount() - drawnMs < 1000)
     {
-        const Vector ctrl = GetRightControllerAbsPos(body);
+        // The real controller, not the drawn bar: CrowbarWallBlock holds the
+        // drawn bar at walls, the swing / hit test keeps working as before.
+        Vector ctrl{};
+        QAngle ctrlAng{};
+        {
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            ctrl = ControllerTrackingToWorld(body, GunTrackPosRaw());
+            ctrlAng = GunTrackAngRaw();
+        }
         Vector cf, cr, cu;
-        QAngle::AngleVectors(GetRightControllerAbsAngle(), &cf, &cr, &cu);
+        QAngle::AngleVectors(ctrlAng, &cf, &cr, &cu);
         const Vector s = ctrl + cf * startLocal.x + cr * startLocal.y + cu * startLocal.z;
         const Vector t = ctrl + cf * tipLocal.x + cr * tipLocal.y + cu * tipLocal.z;
         Vector along = t - s;
@@ -264,11 +272,12 @@ bool VR::ComputePhysicalCrowbarPose(Vector& origin, QAngle& angles, Vector& topP
     return origin.LengthSqr() > 1.f;
 }
 
-void VR::NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal)
+void VR::NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     m_DrawnCrowbarStartLocal = startLocal;
     m_DrawnCrowbarTipLocal = tipLocal;
+    m_DrawnCrowbarButtLocal = buttLocal;
     m_DrawnCrowbarMs = GetTickCount();
 }
 
