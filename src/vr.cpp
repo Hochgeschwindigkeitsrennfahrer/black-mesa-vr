@@ -15567,8 +15567,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             // Slide / magazine / seated-magazine zones (world space, from the
             // viewmodel draw).
             {
-                bmvr::grabzones::Box boxes[4];
-                const int nb = bmvr::grabzones::CopyBoxes(boxes, 4);
+                bmvr::grabzones::Box boxes[8];
+                const int nb = bmvr::grabzones::CopyBoxes(boxes, 8);
                 static const int kEdgesW[12][2] = { { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 },
                     { 4, 6 }, { 5, 7 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
                 for (int b = 0; b < nb; ++b)
@@ -17591,23 +17591,58 @@ void VR::ApplyTwoHandWeaponAim()
     // Left-handed mode: mirrored (the gun is).
     const float underY = (leftHanded ? 0.01f : -0.01f) * scale + zoneTune2.right * 0.01f * scale;
     const float underZ = -0.127f * scale + zoneTune2.up * 0.01f * scale;
-    const float distUnder = (pistol && !xenHandle)
-        ? (d - (F0 * underX + R0 * underY + U0 * underZ)).Length() : 1e9f;
+    // One spot only (user 2026-12-02: two were too many): the under-grip one is off.
+    const float distUnder = 1e9f;
     const float underR = 0.08f * gripScale * scale * zoneTune2.size;
+    (void)underX; (void)underY; (void)underZ; (void)xenHandle;
+    // The grip zone as a box in the gun's frame, each side tunable by hand
+    // (Debug: Edit zones with the left hand): pistols around the grip spot,
+    // long guns along their rail.
+    const float cmS = 0.01f * scale;
+    const float supC[3] = { pistol ? gx : (alongMin + alongMax) * 0.5f, gy, gz };
+    float supH[6];
+    {
+        const float baseF = pistol ? enterR : (alongMax - alongMin) * 0.5f;
+        const float base[6] = { baseF, baseF, enterR, enterR, enterR, enterR };
+        for (int i = 0; i < 6; ++i)
+            supH[i] = (std::max)(base[i] + zoneTune.ext[i] * cmS, 0.2f * cmS);
+    }
+    const float supHand[3] = { along, d.Dot(R0), d.Dot(U0) };
+    const float supScore = bmvr::grabzones::EditScore(supHand, supC, supH);
+    const bool inSupport = supScore < 1.f;
     // For a squeeze that reaches both the grip spot and a bolt/slide
     // (MagReload::BoltWins): how deep the hand is in the grip zone.
-    MagReload::g_SupportScore.store(pistol
-        ? (std::min)(distToGrip / enterR, distUnder / underR)
-        : ((along >= alongMin && along <= alongMax) ? lat / enterR : 9.f), std::memory_order_relaxed);
+    MagReload::g_SupportScore.store(supScore, std::memory_order_relaxed);
+    // Hand editing of this box (cm, gun frame).
+    int supEditMode = -1;
+    {
+        static bmvr::grabzones::HandEditState s_supEdit;
+        static bool s_trigWas = false;
+        const bool trig = bmvr::grabzones::g_EditTrigger > 0.6f;
+        const bool edge = trig && !s_trigWas;
+        s_trigWas = trig;
+        const float hc[3] = { supHand[0] / cmS, supHand[1] / cmS, supHand[2] / cmS };
+        const float cc[3] = { supC[0] / cmS, supC[1] / cmS, supC[2] / cmS };
+        float hh[6];
+        for (int i = 0; i < 6; ++i)
+            hh[i] = supH[i] / cmS;
+        const float sc = bmvr::grabzones::EditScore(hc, cc, hh);
+        bmvr::grabzones::g_SupportEditBest = (bmvr::grabzones::g_HandEdit && bmvr::g_DebugGripZones) ? sc : 99.f;
+        if (bmvr::grabzones::g_HandEdit && bmvr::g_DebugGripZones && !m_TwoHandActive)
+        {
+            const bool claim = sc <= 1.5f && sc <= bmvr::grabzones::g_DrawEditBest;
+            bmvr::grabzones::HandEditStep(s_supEdit, m_VmClass.numpadKey.c_str(), bmvr::grabzones::kSupport, hc, cc, hh,
+                trig, edge, claim);
+            supEditMode = s_supEdit.mode >= 0 ? s_supEdit.mode : (sc <= 1.5f ? 10 + bmvr::grabzones::EditModeAt(hc, cc, hh) : -1);
+        }
+    }
 
     // One light buzz in the support hand when it reaches the spot where a
     // squeeze takes the gun (user 2026-11-22; like the MP5 bolt buzz).
     // Pistols include the under-grip spot (user 2026-11-23: no buzz there).
     {
         static bool s_wasInZone = false;
-        const bool inZone = !m_TwoHandActive
-            && (pistol ? (distToGrip < enterR || distUnder < underR)
-                       : (lat < enterR && along >= alongMin && along <= alongMax));
+        const bool inZone = !m_TwoHandActive && inSupport;
         if (inZone && !s_wasInZone)
             PulseHandHaptic(leftHanded ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand, 600, 0.3f);
         s_wasInZone = inZone;
@@ -17627,17 +17662,29 @@ void VR::ApplyTwoHandWeaponAim()
                 }
                 ++z.count;
             };
-            if (pistol)
+            addBox(supC[0] - supH[0], supC[0] + supH[1], supC[1] - supH[2], supC[1] + supH[3], supC[2] - supH[4], supC[2] + supH[5]);
+            // Hand editing: the side / centre the hand touches (10+ = hover).
+            if (supEditMode >= 0)
             {
-                addBox(gx - enterR, gx + enterR, gy - enterR, gy + enterR, gz - enterR, gz + enterR);
-                if (!xenHandle)
-                    addBox(underX - underR, underX + underR, underY - underR, underY + underR, underZ - underR, underZ + underR);
+                const int md = supEditMode % 10;
+                float lo[3] = { supC[0] - supH[0], supC[1] - supH[2], supC[2] - supH[4] };
+                float hi[3] = { supC[0] + supH[1], supC[1] + supH[3], supC[2] + supH[5] };
+                if (md == 6)
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        lo[i] = supC[i] - 0.6f * cmS;
+                        hi[i] = supC[i] + 0.6f * cmS;
+                    }
+                else
+                {
+                    const int ax = md / 2;
+                    const float face = (md % 2) ? hi[ax] : lo[ax];
+                    lo[ax] = face - 0.25f * cmS;
+                    hi[ax] = face + 0.25f * cmS;
+                }
+                addBox(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
             }
-            else
-                addBox(alongMin, alongMax, gy - enterR, gy + enterR, gz - enterR, gz + enterR);
-            z.inZone = m_TwoHandActive ? false
-                : (pistol ? (distToGrip < enterR || distUnder < underR)
-                          : (lat < enterR && along >= alongMin && along <= alongMax));
+            z.inZone = m_TwoHandActive ? false : inSupport;
             z.held = m_TwoHandActive;
             z.valid = true;
             std::lock_guard<std::mutex> lk(m_GripZoneDbgMutex);
@@ -17704,9 +17751,7 @@ void VR::ApplyTwoHandWeaponAim()
                 && !MagReload::BoltWins()
                 && !MagReload::MagWins())))
     {
-        bool onPoint = pistol
-            ? (distToGrip < enterR)
-            : (lat < enterR && along >= alongMin && along <= alongMax);
+        bool onPoint = inSupport && !(bmvr::grabzones::g_HandEdit && bmvr::g_DebugGripZones);
         // A squeeze where the old held pump grab caught the pump (its
         // lenient grab radius) attaches too.
         if (!onPoint && MagReload::PumpFollowsSupportHand()
@@ -25479,6 +25524,8 @@ int MagReload::WantedClipHandPose()
             return ClipHandPose::kPinPulled;
     }
     const int w = g_Weapon.load(std::memory_order_relaxed);
+    if (w == kWeaponGlock && g_MagHold.load(std::memory_order_relaxed) && !g_BoltGrab.load(std::memory_order_relaxed))
+        return ClipHandPose::kGlockMag;
     if (w == kWeaponMp5 && g_MagHold.load(std::memory_order_relaxed)
         && g_State.load(std::memory_order_relaxed) == kLoaded && !g_BoltGrab.load(std::memory_order_relaxed))
         return ClipHandPose::kMp5Mag;

@@ -21,6 +21,7 @@ namespace bmvr::grabzones
     float g_Ext[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
     bool g_HandEdit = false;
     float g_EditTrigger = 0.f;
+    float g_DrawEditBest = 99.f, g_SupportEditBest = 99.f;
 
     namespace
     {
@@ -117,7 +118,7 @@ namespace bmvr::grabzones
         }
 
         std::mutex g_BoxLock;
-        Box g_Boxes[4];
+        Box g_Boxes[8];
         int g_BoxCount = 0;
         DWORD g_BoxMs = 0;
     }
@@ -165,6 +166,78 @@ namespace bmvr::grabzones
         SaveLocked();
         Game::logMsg("Grab zones: %s %s set by hand -> %.1f fwd %.1f right %.1f up cm, size %.2f, sides %.1f %.1f %.1f %.1f %.1f %.1f",
             weaponKey, kZoneNames[zone], t.fwd, t.right, t.up, t.size, t.ext[0], t.ext[1], t.ext[2], t.ext[3], t.ext[4], t.ext[5]);
+    }
+
+    float EditScore(const float hand[3], const float centre[3], const float half[6])
+    {
+        float s = 0.f;
+        for (int i = 0; i < 3; ++i)
+        {
+            const float d = hand[i] - centre[i];
+            const float h = d < 0.f ? half[i * 2] : half[i * 2 + 1];
+            s = (std::max)(s, std::fabs(d) / (h > 0.05f ? h : 0.05f));
+        }
+        return s;
+    }
+
+    int EditModeAt(const float hand[3], const float centre[3], const float half[6])
+    {
+        float n[3];
+        for (int i = 0; i < 3; ++i)
+        {
+            const float d = hand[i] - centre[i];
+            const float h = d < 0.f ? half[i * 2] : half[i * 2 + 1];
+            n[i] = d / (h > 0.05f ? h : 0.05f);
+        }
+        const float big = (std::max)(std::fabs(n[0]), (std::max)(std::fabs(n[1]), std::fabs(n[2])));
+        if (big <= 0.5f)
+            return 6;
+        int ax = 0;
+        for (int i = 1; i < 3; ++i)
+            if (std::fabs(n[i]) > std::fabs(n[ax]))
+                ax = i;
+        return ax * 2 + (n[ax] < 0.f ? 0 : 1);
+    }
+
+    void HandEditStep(HandEditState& s, const char* key, int zone, const float hand[3], const float centre[3],
+        const float half[6], bool trig, bool pressEdge, bool claim)
+    {
+        if (!key)
+            return;
+        if (pressEdge && claim)
+        {
+            s.mode = EditModeAt(hand, centre, half);
+            for (int i = 0; i < 3; ++i)
+                s.h0[i] = hand[i];
+            s.t0 = Get(key, zone);
+            Game::logMsg("Grab zones: %s %s, hand edit %s", key, kZoneNames[zone], s.mode == 6 ? "move" : "side");
+        }
+        if (!trig)
+        {
+            s.mode = -1;
+            return;
+        }
+        if (s.mode < 0)
+            return;
+        Tune t = s.t0;
+        const float dl[3] = { hand[0] - s.h0[0], hand[1] - s.h0[1], hand[2] - s.h0[2] };
+        if (s.mode == 6)
+        {
+            t.fwd += dl[0];
+            t.right += dl[1];
+            t.up += dl[2];
+        }
+        else
+        {
+            const float along = dl[s.mode / 2];
+            t.ext[s.mode] += (s.mode % 2 == 0) ? -along : along;
+        }
+        const unsigned nowMs = GetTickCount();
+        if (nowMs - s.setMs > 100)
+        {
+            s.setMs = nowMs;
+            Set(key, zone, t);
+        }
     }
 
     const char* KeyOfMagWeapon(int weapon)
@@ -235,7 +308,7 @@ namespace bmvr::grabzones
     void PublishBoxes(const Box* boxes, int count)
     {
         std::lock_guard<std::mutex> lk(g_BoxLock);
-        g_BoxCount = count < 0 ? 0 : (count > 4 ? 4 : count);
+        g_BoxCount = count < 0 ? 0 : (count > 8 ? 8 : count);
         for (int i = 0; i < g_BoxCount; ++i)
             g_Boxes[i] = boxes[i];
         g_BoxMs = GetTickCount();

@@ -35,11 +35,31 @@ namespace bmvr::grabzones
     // Panel rows (the held gun's zone picked by g_EditZone).
     extern float g_EditZone, g_Fwd, g_Right, g_Up, g_Size;
     extern float g_Ext[6];
-    // Debug row: move / stretch the picked zone's box with the left hand
-    // (trigger held at its centre moves it, at a side drags that side).
+    // Debug row: move / stretch a zone's box with the left hand (trigger held
+    // at its centre moves it, at a side drags that side). The box the hand is
+    // nearest takes the press.
     extern bool g_HandEdit;
     // Game -> draw: the off hand's trigger (0..1).
     extern float g_EditTrigger;
+    struct HandEditState
+    {
+        int mode = -1;          // -1 none, 0..5 a side (back front left right down up), 6 the whole box
+        float h0[3]{};
+        Tune t0;
+        unsigned setMs = 0;
+    };
+    // Hand / box centre in cm in the gun's frame, half sizes in cm. 0 at the
+    // centre, 1 on the surface.
+    float EditScore(const float hand[3], const float centre[3], const float half[6]);
+    // Which side / the whole box a press at the hand takes (as HandEditState::mode).
+    int EditModeAt(const float hand[3], const float centre[3], const float half[6]);
+    // A new press (pressEdge and this box nearest of all: claim) starts an
+    // edit; held, the hand's move goes into the zone (Set); let go ends it.
+    void HandEditStep(HandEditState& s, const char* key, int zone, const float hand[3], const float centre[3],
+        const float half[6], bool trig, bool pressEdge, bool claim);
+    // The two edit owners (the viewmodel draw's boxes, the two-hand grip box)
+    // pick the nearer box: each publishes its best score each frame.
+    extern float g_DrawEditBest, g_SupportEditBest;
     // Game thread, every frame: the rows show the held gun's zone; a changed
     // row goes into it and the file.
     void SyncRows(const std::string& weaponKey);
