@@ -1,7 +1,6 @@
 # Black Mesa VR
-## Click the picture to watch the overview video!
 <a href="https://www.youtube.com/watch?v=L-oPvayEqik">
-  <img src="https://i.imgur.com/B38kXAz.jpeg" alt="Black Mesa VR — Weapon Menu" width="90%">
+  <img src="docs/images/overview-video.jpg" alt="Black Mesa VR overview video on YouTube" width="90%">
 </a>
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/P5P56X4HH)
@@ -11,8 +10,8 @@ All donations are shared between both developers!
 
 
 A VR mod for the Steam version of **Black Mesa**: true stereo rendering, 6DOF motion controls, OpenXR, and
-weapon handling built for VR. The whole campaign is playable from start to finish, and **Black Mesa: Blue Shift**
-works too.
+weapon handling built for VR. The whole campaign is playable from start to finish, and **Black Mesa: Blue Shift** (Steam
+Workshop) works too.
 
 The VR foundation is based on the approach pioneered by **[L4D2VR](https://github.com/keyou91/l4d2vr)**, adapted and
 extended for Black Mesa, with weapon selection, crowbar swinging and more adapted from **HL2VR**.
@@ -30,11 +29,11 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   again to let go) and **Grip area scale** (a bigger zone if the gun is hard to take).
 - **Manual reloads:** pull the magazine, take a new one from your hip and seat it, rack the slide or bolt, load
   shotgun shells one by one. On by default; Hands & Weapons > Physical weapons off = reload with a button.
-- **Left-handed mode** (Hands & Weapons > Hands & HUD > Left-handed): the gun in the left hand with everything else
-  mirrored: the weapon model (Black Mesa's own hands on it), the controls (fire on the left trigger, move with the
-  right stick, turn with the left), the grab zones (ammo at the right hip, pistol at the left hip) and the manual
-  reloads with the right hand. The sights stay where they are, so aim is unchanged. "Left-handed controls" off keeps
-  the normal control scheme and only mirrors the hands, gun and HUD.
+- **Left-handed mode** (Controls > Layout > **Gun hand: Left**): the gun in the left hand, with the weapon model,
+  gloves, grab zones (ammo at the right hip, pistol at the left hip) and manual reloads mirrored. With the buttons
+  still at their defaults it also switches to the **Left-handed** button preset: the controllers swapped, so fire is
+  on the left trigger and the right stick walks. If you changed buttons yourself, they are kept: pick the
+  Left-handed preset in the same section if you want it.
 - **Reload guides:** an orange, VHS-style hologram on the gun shows the next reload step: where the ejected magazine
   goes back in, then the slide or charging handle to pull, the shotgun's loading port and pump, and the grenade's pin.
   It shows once a magazine comes out or the trigger clicks on an empty gun, and brightens as your hand gets there.
@@ -44,6 +43,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   "Dynamic" zones keep what you put away there), the left hand does an action (quick save, flashlight, ammo, quick
   load, screenshot into the Steam library, recenter; default: left shoulder quick save, left hip ammo, forehead flashlight).
 - **Crowbar swinging** that hits where you swing (HL2VR style).
+- **Feel walls with the gun:** the gun hand buzzes when the barrel touches a wall or prop.
 - **HL2VR-style weapon wheel** (the VR settings gear below the crowbar is optional, General > This panel).
 - **Grenades thrown at the speed of your hand.**
 - **Crossbow scope built for VR:** bring the crossbow to your face with both hands to zoom; the zoomed view follows the
@@ -71,8 +71,9 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 - **Subtitles / closed captions** below your view when they are on in the game's audio options; height and size in
   General > View.
 - **Bare hands until you get the HEV suit** (and throughout Blue Shift), HEV gloves after that.
-- **VR main menu and pause menu** in the world, with a motion-controller pointer, and Black Mesa's loading screens
-  as a flat panel.
+- **VR main menu and pause menu** in the world, with a motion-controller pointer: pull the trigger or press
+  Cross/A on what you point at, Circle/B or Triangle/Y goes back a page. Works with the game's new menu and with the
+  classic one (`-oldgameui`). Black Mesa's loading screens show as a flat panel.
 
 ### Image quality and performance
 - **True stereo rendering** with each eye's own field of view, so no pixels are wasted outside the lenses, at the
@@ -94,11 +95,12 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 
 ### The VR settings panel
 **Hold Triangle/Y** (about half a second) or click **VR SETTINGS** on the pause menu. Six tabs:
-- **General:** turning, ladders, view, usage hints, menus.
+- **General:** turning, physical ladders, physical crouching, view (roomscale, recenter, subtitles, usage hints),
+  this panel.
 
   <img src="docs/images/panel-general.jpg" alt="VR settings: General tab" width="90%">
 
-- **Hands & Weapons:** hand HUD and its position, flashlight, aim marker and laser,
+- **Hands & Weapons:** hand HUD, flashlight, weapon grip, aim marker and laser,
   ammo feedback, weapon auto-switch, pistols, physical weapons.
 
   <img src="docs/images/panel-hands.jpg" alt="VR settings: Hands & Weapons tab" width="90%">
@@ -109,8 +111,9 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 
   <img src="docs/images/panel-gestures.jpg" alt="VR settings: Gestures tab" width="90%">
 
-- **Controls:** every button of both controllers, shown on pictures of your own controllers (PS VR2 Sense, Quest
-  Touch, Index, WMR / Reverb G2, Steam Frame). Pick a preset or set each press and hold yourself.
+- **Controls:** gun hand (left-handed mode), and every button of both controllers, shown on pictures of your own
+  controllers (PS VR2 Sense, Quest Touch, Index, WMR / Reverb G2, Steam Frame). Pick a preset or set each press and
+  hold yourself.
 
   <img src="docs/images/panel-controls.png" alt="VR settings: Controls tab with PS VR2 Sense controller pictures" width="90%">
 
@@ -139,10 +142,13 @@ defaults reach you with each update.
    This puts `d3d9.dll` in all three places it has to be: the game folder, `bin\` and `bin\thirdparty\dxvk-windows-x86\`.
 4. **Steam → Black Mesa → Properties → Launch Options:**
    ```text
-   -heapsize 524288 -processheap -high -novid -windowed -oldgameui -enabledxvk
+   -heapsize 524288 -processheap -high -novid -windowed -enabledxvk
    ```
-   `-oldgameui` is required (the new game UI is upside-down in the headset). `-enabledxvk` makes the game load the
-   mod whatever renderer its video menu shows.
+   `-enabledxvk` makes the game load the mod whatever renderer its video menu shows.
+
+   The game's new menu works well in VR now, so `-oldgameui` is no longer needed. If you run into a problem in the
+   game, we may ask you to check whether it also happens with `-oldgameui` added (the classic menu); `bmvr_log.txt`
+   records which menu was used.
 
    **Linux, optional:** after a VR session Steam often spends a while "Processing Vulkan shaders" for Black Mesa.
    Steam's shader pre-cache doesn't cover the mod's DXVK, so it recompiles what you played. The mod keeps its own
@@ -161,14 +167,16 @@ are kept: that file holds only what you changed. Installs from before release 26
 start (old shipped defaults and comments removed, your own changes kept, the old file saved as `VR\config.txt.bak`).
 
 **Uninstall:** quit the game, then in the Black Mesa folder delete `d3d9.dll`, `BMVR_README.txt`, `bmvr_*` files,
-the `VR\` folder, `bin\d3d9.dll`, `bms\cfg\bmvr.cfg` and `bms\sound\bmvr\` (same under `bshift\` if you played Blue
-Shift). Installs from before 2026-11 may also have `openvr_api.dll` next to `bms.exe`,
+the `VR\` folder, `bin\d3d9.dll`, `bms\cfg\bmvr.cfg` and `bms\sound\bmvr\` (if you played Blue Shift: also
+`sound\bmvr\` in its own folder, `steamapps\workshop\content\362890\2424633574\bshift\`). Installs from before 2026-11 may also have `openvr_api.dll` next to `bms.exe`,
 `bin\thirdparty\dxvk-windows-x86\openvr_api.dll` and `bin\sourcevr.dll.disabled`: delete those too. Then run Steam → Black Mesa → Properties → Installed Files → **Verify integrity of game files**:
 it restores the game's own `d3d9.dll` in the DXVK folder, `bin\openvr_api.dll` and `bin\sourcevr.dll`. Verify alone
 is not enough: it does not delete the mod's extra files. Remove the launch options too.
 
-**Blue Shift:** same install, plus `-game bshift` in the launch options. Calhoun
-keeps bare hands for the whole campaign, and the weapon wheel and wrist HUD turn security-guard blue.
+**Blue Shift:** subscribe to Black Mesa: Blue Shift on the Steam Workshop, start Black Mesa as usual and pick Blue
+Shift in the game's addon list; the game restarts into it in VR. No extra install or launch options. Calhoun keeps
+bare hands for the whole campaign, and the weapon wheel and wrist HUD turn security-guard blue. Other addons
+(Black Mesa: Military, Azure Sheep: Reborn) start the same way but have had very little testing.
 
 ## Recommended setup
 
@@ -195,6 +203,7 @@ text, one `Key=value` per line).
 | Setting | Default | What it does |
 |---|---|---|
 | `RenderScale` | `1.0` | Multiplier on the headset's recommended eye size. **Above 1.0 = supersampling: sharper and much less shimmer**, at a GPU cost (1.2 renders about 44 % more pixels). If your PC can handle it, **1.2–1.4 is the biggest single image upgrade**; foveated rendering makes this a lot more affordable. Below 1.0 (0.8–0.9) if you are GPU-bound. |
+| `RenderScale.<game folder>` | empty | The same for one game only, e.g. `RenderScale.bshift=1.0` keeps Blue Shift (heavier in places) at 1.0 while Black Mesa uses a higher `RenderScale`. |
 | `OpenXRHelperDownsample` | empty | `box`: with RenderScale above 1.0, the mod scales the big eye image down to the headset size itself, for cleaner edges. Try it together with a higher RenderScale. |
 | `MaxEyeSize` | `4096` | Largest eye side in pixels. Raise it (up to 5456 with MulticoreMode) only if a high RenderScale hits the cap; `bmvr_log.txt` shows the eye size that was used. Far above 4096 can run the 32-bit game out of memory. |
 | `ReflectionRtScale` | `0.5` | Resolution of **water and mirror-floor reflections**, as a fraction of the eye size. Higher = sharper reflections and less shimmer at floor and wall edges, but costs GPU in rooms with big reflective floors. `0` = the game's fixed 1024×1024, which shimmers badly at headset resolution. |
@@ -216,6 +225,8 @@ text, one `Key=value` per line).
   addon. This takes as long as a normal start.
 - **Subtitle height and size do not apply while other titles are on screen** (e.g. the intro credits on the tram).
 - **Roomscale is a beta:** please report spots where it misbehaves; turning it off brings back the old behaviour.
+- **Blue Shift support is a first pass.** The tram's windows can show doubled reflections, and some heavy scenes
+  (the tram ride) run slower than Black Mesa: that is the game's own rendering. `RenderScale.bshift` (above) helps.
 - The first launch after an update recompiles shaders: expect some hitches in the first minutes.
 
 **Reporting a bug:** attach `bmvr_log.txt` (next to `bms.exe`). For visual problems, **Debug → Capture debug frame**
