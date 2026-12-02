@@ -16638,6 +16638,44 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             iconSize, iconSize, color);
     };
 
+    // Tau / gluon: the ammo panel moves with the drawn gun's clips
+    // (MagReload::g_GunAnimDelta, in the gun frame of this frame).
+    VrGloveRungXform gunAnim;
+    {
+        const unsigned gms = MagReload::g_GunAnimMs.load(std::memory_order_acquire);
+        Vector go, gf, gr, gu;
+        if (gms && GetTickCount() - gms < 100 && GunFrameNow(go, gf, gr, gu))
+        {
+            float D[12];
+            for (int k = 0; k < 12; ++k)
+                D[k] = MagReload::g_GunAnimDelta[k].load(std::memory_order_relaxed);
+            VectorNormalize(gr);
+            VectorNormalize(gu);
+            const Vector ax[3] = { gf, gr, gu };
+            // World R = G M G^T (G's columns: forward, right, up).
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                {
+                    float v = 0.f;
+                    for (int a = 0; a < 3; ++a)
+                        for (int b = 0; b < 3; ++b)
+                            v += (&ax[a].x)[i] * D[a * 4 + b] * (&ax[b].x)[j];
+                    gunAnim.R[i][j] = v;
+                }
+            gunAnim.from = go;
+            gunAnim.to = go + gf * D[3] + gr * D[7] + gu * D[11];
+            gunAnim.valid = true;
+        }
+    }
+    auto gunAnimPanel = [&](HudPanel& p) {
+        if (!gunAnim.valid || !p.valid)
+            return;
+        p.ul = gunAnim.Point(p.ul);
+        p.xaxis = gunAnim.Dir(p.xaxis);
+        p.yDown = gunAnim.Dir(p.yDown);
+        p.face = gunAnim.Dir(p.face);
+    };
+
     const int leadingZeros = static_cast<int>(bmvr::g_HudLeadingZeros + 0.5f);
     const bool ammoZeros = leadingZeros < 1;
     const bool healthZeros = leadingZeros < 2;
@@ -16670,6 +16708,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                 // wrist it turned away from the eye).
                 HudPanel gunPanel{};
                 BuildAmmoHudPanel(gunHudPos, gunHudAng, rightDominant, gunPanel);
+                gunAnimPanel(gunPanel);
                 if (gunPanel.valid)
                 {
                     // Per weapon (VR panel row "Health HUD with two hands"): above, left,
@@ -16768,6 +16807,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     {
         HudPanel weaponPanel{};
         BuildAmmoHudPanel(gunHudPos, gunHudAng, rightDominant, weaponPanel);
+        gunAnimPanel(weaponPanel);
         if (weaponPanel.valid && !HudIsBackfacing(weaponPanel, eyeOrig))
         {
             std::string weaponModel;
@@ -25083,6 +25123,8 @@ std::atomic<float> MagReload::g_SupportShift[3]{};
 std::atomic<unsigned> MagReload::g_SupportShiftMs{ 0 };
 std::atomic<bool> MagReload::g_XbowDart{ true };
 std::atomic<float> MagReload::g_XenWrist[12]{};
+std::atomic<float> MagReload::g_GunAnimDelta[12]{};
+std::atomic<unsigned> MagReload::g_GunAnimMs{ 0 };
 std::atomic<unsigned> MagReload::g_XenWristMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelRadioMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelBagMs{ 0 };

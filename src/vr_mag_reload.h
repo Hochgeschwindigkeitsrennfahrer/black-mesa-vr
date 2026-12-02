@@ -301,6 +301,12 @@ namespace MagReload
     // the drawn gun (3x4 rows, world, unreflected); the glove takes its
     // place and turn (as the flat game's hand holds it).
     extern std::atomic<float> g_XenWrist[12];
+    // Tau / gluon: how the drawn gun body is moved by its clips (fire, charge,
+    // spin) against its settled place, in the gun frame (VR::GunFrameNow):
+    // rotation rows 0..2 x cols 0..2 and translation in [r * 4 + 3]. The ammo
+    // HUD rides it (user 2026-12-02: it stood still while the gun moved).
+    extern std::atomic<float> g_GunAnimDelta[12];
+    extern std::atomic<unsigned> g_GunAnimMs;
     extern std::atomic<unsigned> g_XenWristMs;
     // The Black Mesa crossbow's string is drawn by hand (boltBone String_C).
     inline bool StringDrawn(const WeaponDef& d)

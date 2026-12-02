@@ -7668,14 +7668,18 @@ namespace
                     s_a0 = alongA;
                 if (hold && alongA > s_a0)
                     s_a0 = alongA;
-                // Out only past the full travel and 3 cm more (user
-                // 2026-12-02: at 75 % it came out too easily and flapped back
-                // in); never from a hold that came from seating it.
+                // Out past the full travel and 1 cm more (user 2026-12-02: at
+                // 75 % it came out too easily and flapped back in; 3 cm more
+                // left a thick gap between hand and magazine before it came
+                // free). Past the travel the magazine keeps following the
+                // hand, out of the well, so there is no gap. Never from a
+                // hold that came from seating it.
                 const bool fromSeat = MagReload::g_MagHoldFromSeat.load(std::memory_order_relaxed);
+                const float pullOut = travel + 0.01f * upm;
                 if (hold)
                 {
                     const float raw = alongA - s_a0;
-                    const float p = fromSeat ? 0.f : std::clamp(raw, -travel, 0.f);
+                    const float p = fromSeat ? 0.f : std::clamp(raw, -pullOut, 0.f);
                     m[3] += A.x * p;
                     m[7] += A.y * p;
                     m[11] += A.z * p;
@@ -7685,7 +7689,7 @@ namespace
                     MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
                     MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
                     MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
-                    if (!fromSeat && -raw >= travel + 0.03f * upm && !MagReload::g_MagPulled.load())
+                    if (!fromSeat && -raw >= pullOut && !MagReload::g_MagPulled.load())
                     {
                         MagReload::g_MagPulled.store(true);
                         Game::logMsg("Mag reload: %s magazine pulled %.1f cm out along the well", def.name, -raw / upm * 100.f);
@@ -15056,6 +15060,96 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 t_Mirror.o = pivot;
                 t_Mirror.n = gr;
                 SampleViewmodelOffhandGrip(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
+                // Tau / gluon: the gun body bone in the gun frame against a
+                // slow (1 s) average of it, so the clips' kicks, shakes and
+                // spins show and the settled pose is the HUD's tuned place.
+                if (!bmvr::g_LeftHanded && modelName && (std::strstr(modelName, "v_gauss") || std::strstr(modelName, "v_egon")))
+                {
+                    static thread_local unsigned char* s_bodyHdr = nullptr;
+                    static thread_local int s_body = -1;
+                    static thread_local bool s_refOk = false;
+                    static thread_local float s_refR[3][3], s_refT[3];
+                    static thread_local double s_refQ = 0.0;
+                    if (s_bodyHdr != hdr)
+                    {
+                        s_bodyHdr = hdr;
+                        s_body = FindStudioBoneIndex(hdr, "Egon_Root");
+                        if (s_body < 0)
+                            s_body = FindStudioBoneIndex(hdr, "V_TauCannon_Ref");
+                        s_refOk = false;
+                    }
+                    if (s_body >= 0 && s_body < nBones)
+                    {
+                        const float (*Bb)[4] = g_ScaledViewmodelBones[slot][s_body];
+                        const Vector ax[3] = { gf, gr, gu };
+                        float C[3][3], Ct[3];
+                        bool ok = true;
+                        for (int c = 0; c < 3 && ok; ++c)
+                        {
+                            Vector col(Bb[0][c], Bb[1][c], Bb[2][c]);
+                            ok = VectorNormalize(col) > 1e-5f;
+                            for (int a = 0; a < 3; ++a)
+                                C[a][c] = ax[a].Dot(col);
+                        }
+                        const Vector d = Vector(Bb[0][3], Bb[1][3], Bb[2][3]) - o;
+                        for (int a = 0; a < 3; ++a)
+                            Ct[a] = ax[a].Dot(d);
+                        const double q = QpcSeconds();
+                        if (ok)
+                        {
+                            const float dt = s_refOk ? static_cast<float>(q - s_refQ) : 0.f;
+                            // Back from a gap (weapon away, menu): start over.
+                            if (!s_refOk || dt > 0.5f || dt < 0.f)
+                            {
+                                std::memcpy(s_refR, C, sizeof(s_refR));
+                                std::memcpy(s_refT, Ct, sizeof(s_refT));
+                                s_refOk = true;
+                            }
+                            else
+                            {
+                                const float k = 1.f - std::exp(-dt / 1.0f);
+                                for (int a = 0; a < 3; ++a)
+                                {
+                                    s_refT[a] += (Ct[a] - s_refT[a]) * k;
+                                    for (int c = 0; c < 3; ++c)
+                                        s_refR[a][c] += (C[a][c] - s_refR[a][c]) * k;
+                                }
+                                // Re-orthonormalize the averaged turn (columns).
+                                Vector c0(s_refR[0][0], s_refR[1][0], s_refR[2][0]);
+                                Vector c1(s_refR[0][1], s_refR[1][1], s_refR[2][1]);
+                                VectorNormalize(c0);
+                                c1 = c1 - c0 * c1.Dot(c0);
+                                VectorNormalize(c1);
+                                const Vector c2 = CrossProduct(c0, c1);
+                                const Vector cs[3] = { c0, c1, c2 };
+                                for (int c = 0; c < 3; ++c)
+                                {
+                                    s_refR[0][c] = cs[c].x;
+                                    s_refR[1][c] = cs[c].y;
+                                    s_refR[2][c] = cs[c].z;
+                                }
+                            }
+                            s_refQ = q;
+                            // Delta: M = C refR^T, t = Ct - M refT.
+                            float out[12];
+                            for (int a = 0; a < 3; ++a)
+                            {
+                                float tm = 0.f;
+                                for (int b = 0; b < 3; ++b)
+                                {
+                                    const float mab = C[a][0] * s_refR[b][0] + C[a][1] * s_refR[b][1] + C[a][2] * s_refR[b][2];
+                                    out[a * 4 + b] = mab;
+                                    tm += mab * s_refT[b];
+                                }
+                                out[a * 4 + 3] = Ct[a] - tm;
+                            }
+                            for (int k2 = 0; k2 < 12; ++k2)
+                                MagReload::g_GunAnimDelta[k2].store(out[k2], std::memory_order_relaxed);
+                            const DWORD gms = GetTickCount();
+                            MagReload::g_GunAnimMs.store(gms ? gms : 1, std::memory_order_release);
+                        }
+                    }
+                }
                 // Tau / gluon held by the side handle: the glove follows the
                 // drawn handle (the same body-bone points as the grip sample)
                 // through the fire / charge clips' shake.
