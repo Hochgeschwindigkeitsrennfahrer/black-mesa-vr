@@ -2294,13 +2294,23 @@ bool BmVrGloves::DrawForEye(
         {
             static bool s_railTurnWas = false;
             static float s_railRel[3][3];
+            static DWORD s_railOffMs = 0;
             const unsigned rms = MagReload::g_GloveRailTurnMs.load(std::memory_order_relaxed);
-            const bool on = rms && GetTickCount() - rms < 100;
+            const DWORD nowT = GetTickCount();
+            const bool on = rms && nowT - rms < 100;
             float s = 0.f;
             for (int r = 0; r < 3; ++r)
                 s += VrHandMath::Get(world, r, 0) * VrHandMath::Get(world, r, 0);
             s = std::sqrt(s);
-            if (on && s > 1e-6f)
+            if (!on && s_railTurnWas)
+                s_railOffMs = nowT ? nowT : 1;
+            // Let go: back to the controller's turn over 0.15 s (it snapped).
+            const float offW = (!on && s_railOffMs && nowT - s_railOffMs < 150)
+                ? 1.f - (nowT - s_railOffMs) / 150.f : 0.f;
+            float ctrl[16];
+            if (offW > 0.f)
+                std::memcpy(ctrl, world.m.data(), sizeof(ctrl));
+            if ((on || offW > 0.f) && s > 1e-6f)
             {
                 float G[3][3], W[3][3];
                 for (int c = 0; c < 3; ++c)
@@ -2309,7 +2319,7 @@ bool BmVrGloves::DrawForEye(
                 for (int r = 0; r < 3; ++r)
                     for (int c = 0; c < 3; ++c)
                         W[r][c] = VrHandMath::Get(world, r, c) / s;
-                if (!s_railTurnWas)
+                if (on && !s_railTurnWas)
                     for (int r = 0; r < 3; ++r)
                         for (int c = 0; c < 3; ++c)
                             s_railRel[r][c] = G[0][r] * W[0][c] + G[1][r] * W[1][c] + G[2][r] * W[2][c];
@@ -2333,6 +2343,31 @@ bool BmVrGloves::DrawForEye(
                     for (int c = 0; c < 3; ++c)
                         VrHandMath::Set(world, r, c, s * N[r][c]);
                     VrHandMath::Set(world, r, 3, Pv[r] + N[r][0] * lt[0] + N[r][1] * lt[1] + N[r][2] * lt[2]);
+                }
+                if (!on)
+                {
+                    // Easing out: locked -> controller, the turn kept a rotation
+                    // (columns re-orthonormalised at the glove's scale).
+                    const float e = offW * offW;
+                    for (int q = 0; q < 16; ++q)
+                        world.m[q] = ctrl[q] + (world.m[q] - ctrl[q]) * e;
+                    Vector c0(VrHandMath::Get(world, 0, 0), VrHandMath::Get(world, 1, 0), VrHandMath::Get(world, 2, 0));
+                    Vector c1(VrHandMath::Get(world, 0, 1), VrHandMath::Get(world, 1, 1), VrHandMath::Get(world, 2, 1));
+                    VectorNormalize(c0);
+                    c1 = c1 - c0 * c1.Dot(c0);
+                    VectorNormalize(c1);
+                    Vector c2 = CrossProduct(c0, c1);
+                    // Keep the handedness the glove's frame had.
+                    const Vector o2(ctrl[8], ctrl[9], ctrl[10]);
+                    if (c2.Dot(o2) < 0.f)
+                        c2 = c2 * -1.f;
+                    const Vector cs[3] = { c0, c1, c2 };
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        VrHandMath::Set(world, 0, c, s * cs[c].x);
+                        VrHandMath::Set(world, 1, c, s * cs[c].y);
+                        VrHandMath::Set(world, 2, c, s * cs[c].z);
+                    }
                 }
             }
             s_railTurnWas = on && s > 1e-6f;

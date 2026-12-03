@@ -26943,6 +26943,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
     if (g_MagPulled.exchange(false) && g_MagHold.load() && (w.mag == kLoaded || w.mag == kDry)
         && magPullable)
     {
+        // "In hand" first, then the hold off: the draw code never sees the
+        // hold over with the magazine still seated (it drew it back in the
+        // well for a frame, user 2026-12-03).
+        g_State.store(kInHand);
         g_MagHold.store(false);
         Game::logMsg("Mag reload: %s magazine pulled out by hand (%s)", def.name,
             g_MagHoldFromSeat.load() ? "the squeeze that seated it" : "a new squeeze");

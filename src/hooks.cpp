@@ -6900,6 +6900,51 @@ namespace
         if (track)
             std::memcpy(before, bones + s_mag * 12, sizeof(before));
         ApplyMagReloadBonesInner(vr, hdr, bones, nBones, gunOrigin, gunAng, vmScale);
+        // A held seated magazine coming out into the hand: from where it was
+        // last drawn held, eased into the hand over 0.1 s. Frames between
+        // (the hold over, the state not yet "in hand"; the glove not yet in its
+        // magazine pose) drew it seated or at a stand-in spot: the MP5's
+        // magazine and hand jumped toward the trigger for a frame (user
+        // 2026-12-03).
+        if (weapon != MagReload::kWeaponNone && s_mag >= 0 && s_mag < nBones && bones)
+        {
+            static thread_local float s_last[12], s_from[12];
+            static thread_local DWORD s_heldMs = 0;
+            static thread_local double s_blendQ = 0.0;
+            static thread_local bool s_inHandWas = false;
+            float* mm = bones + s_mag * 12;
+            const int st = MagReload::g_State.load(std::memory_order_relaxed);
+            const bool hold = MagReload::g_MagHold.load(std::memory_order_relaxed);
+            const bool seated = st == MagReload::kLoaded || st == MagReload::kDry;
+            const bool inHand = st == MagReload::kInHand;
+            const DWORD nowB = GetTickCount();
+            const bool heldRecently = s_heldMs && nowB - s_heldMs < 150;
+            if (seated && !hold && heldRecently && nowB - s_heldMs < 100)
+                std::memcpy(mm, s_last, sizeof(s_last));
+            else if (inHand && !s_inHandWas && heldRecently)
+            {
+                std::memcpy(s_from, s_last, sizeof(s_from));
+                s_blendQ = QpcSeconds();
+            }
+            if (s_blendQ > 0.0)
+            {
+                const float k = static_cast<float>(QpcSeconds() - s_blendQ) / 0.1f;
+                if (k >= 1.f || !inHand)
+                    s_blendQ = 0.0;
+                else
+                {
+                    const float e = k * (2.f - k);
+                    for (int q = 0; q < 12; ++q)
+                        mm[q] = s_from[q] + (mm[q] - s_from[q]) * e;
+                }
+            }
+            if (seated && hold)
+            {
+                std::memcpy(s_last, mm, sizeof(s_last));
+                s_heldMs = nowB ? nowB : 1;
+            }
+            s_inHandWas = inHand;
+        }
         Apply357Extras(hdr, bones, nBones, gunAng, vmScale);
         if (!track)
             return;
@@ -7875,6 +7920,24 @@ namespace
                     if (weapon == MagReload::kWeaponCrossbow)
                         clipPoseAnchor(ClipHandPose::kXbowMag, holdAt);
                     const Vector sh = (seatC + A * p) - holdAt;
+                    // And its turn on the gun, about that grasp point (the
+                    // glove pass, vr_hands.cpp): from the rail it rode in on,
+                    // or from when the hold took it (user 2026-12-03: after
+                    // reinserting, the hand turned freely on the magazine).
+                    {
+                        const Vector pv = holdAt - hand;
+                        MagReload::g_GloveRailPivot[0].store(pv.Dot(hf), std::memory_order_relaxed);
+                        MagReload::g_GloveRailPivot[1].store(pv.Dot(hr), std::memory_order_relaxed);
+                        MagReload::g_GloveRailPivot[2].store(pv.Dot(hu), std::memory_order_relaxed);
+                        const Vector ax[3] = { MirrorGunDir(f), MirrorGunDir(r), MirrorGunDir(u) };
+                        for (int i = 0; i < 3; ++i)
+                        {
+                            MagReload::g_GunAxes[i * 3 + 0].store(ax[i].x, std::memory_order_relaxed);
+                            MagReload::g_GunAxes[i * 3 + 1].store(ax[i].y, std::memory_order_relaxed);
+                            MagReload::g_GunAxes[i * 3 + 2].store(ax[i].z, std::memory_order_relaxed);
+                        }
+                        MagReload::g_GloveRailTurnMs.store(now ? now : 1, std::memory_order_relaxed);
+                    }
                     MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
                     MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
                     MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
@@ -8677,7 +8740,9 @@ namespace
                     // Blue Shift crossbow bolt: the hand keeps its turn on the
                     // gun, about the bolt (user 2026-12-03: it could still be
                     // turned around the bolt going in; only its place was set).
-                    if (drawBack && handOk)
+                    // Every magazine on its rail (user 2026-12-03: the crossbow
+                    // hand turned freely on the magazine).
+                    if (handOk)
                     {
                         const Vector pv = handC - hand;
                         MagReload::g_GloveRailPivot[0].store(pv.Dot(hf), std::memory_order_relaxed);
