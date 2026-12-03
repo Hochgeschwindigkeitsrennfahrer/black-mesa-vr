@@ -131,6 +131,9 @@ namespace MagReload
     // Held back = this fraction of boltTravel: almost fully, so a short pull
     // still moves it (glock fired dry).
     constexpr float kSlideHeldBack = 0.9f;
+    // MP5: the hand's lift (cm) at full back that turns the charging handle
+    // all the way up into its notch (and down out of it).
+    constexpr float kMp5NotchLiftCm = 2.5f;
     extern std::atomic<bool> g_BoltGrab;    // left grip holds the bolt/slide
     // MP5 / crossbow: the hand that seated the magazine still holds it (grip kept
     // held, user 2026-12-01); the gun's own left hand is drawn on it.

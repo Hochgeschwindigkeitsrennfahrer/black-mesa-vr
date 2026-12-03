@@ -26941,14 +26941,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
     }
     if (weapon != kWeaponMp5)
         g_BoltSlap.store(false);
-    // Locked in the notch during this grab: the tug / flick out counts from
-    // the notch (least pull / lift since). It counted from the grab start, so
-    // the hand still back at the lock read as a tug on the next frame: the
-    // handle snapped home and then stayed home (BoltRearm) until the hand
-    // came forward a third of a stroke (user 2026-12-03: "resistance, then a
-    // snap").
+    // Locked in the notch during this grab: the flick down out of it counts
+    // from where the hand was at the lock (or the grab start). Counted from
+    // the grab start, the hand still back at the lock read as a pull out on
+    // the next frame: the handle snapped home (user 2026-12-03: "resistance,
+    // then a snap").
     static bool s_mp5GrabWas = false;
-    static float s_notchPull = 0.f, s_notchLift = 0.f;
+    static float s_notchLift = 0.f;
     if (!(boltGrab && weapon == kWeaponMp5))
         s_mp5GrabWas = false;
     if (boltGrab && weapon == kWeaponMp5)
@@ -26958,16 +26957,15 @@ void VR::UpdateMagReload(uint32_t& buttons)
         const float pull = g_BoltPull.load();
         const float lift = g_BoltLiftCm.load();
         if (!s_mp5GrabWas)
-        {
-            s_notchPull = 0.f;
             s_notchLift = 0.f;
-        }
         s_mp5GrabWas = true;
         if (w.handleLocked)
         {
-            s_notchPull = (std::min)(s_notchPull, pull);
-            // Out of the notch: a tug back, or a flick down off the notch.
-            if (pull >= s_notchPull + 0.2f || lift <= s_notchLift - 2.5f)
+            // Out of the notch: turned down out of it by hand (the drawn
+            // handle follows the hand's lift, hooks.cpp). A tug back no longer
+            // does it: the real handle has to come down out of the notch
+            // (user 2026-12-03).
+            if (lift <= s_notchLift - kMp5NotchLiftCm)
                 s_tug = true;
             if (s_tug)
             {
@@ -26994,25 +26992,29 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 w.chambered = false;
                 PulseHandHaptic(OffHandRole(), 1500, 0.5f);
             }
-            if (s_back && lift - s_liftAtBack >= 2.5f)
+            // The notch is at the rear of the slot: the lift counts from
+            // where the hand was while it was last short of fully back (as the
+            // drawn turn, hooks.cpp).
+            if (s_back && pull < 0.85f)
+                s_liftAtBack = lift;
+            if (s_back && pull >= 0.85f && lift - s_liftAtBack >= kMp5NotchLiftCm)
             {
                 s_back = false;
                 w.handleLocked = true;
                 w.chambered = false;
-                s_notchPull = pull;
                 s_notchLift = lift;
                 sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
                 PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+                Game::logMsg("Mag reload: mp5 handle in the notch");
             }
-            // Let go fully back: it stays there, bolt open (user 2026-12-01:
-            // it always sprang home, so the slap could not be used).
+            // Let go fully back without the notch: it springs home and
+            // chambers, as the real handle (user 2026-12-03; it used to stay
+            // back with nothing holding it).
             else if (s_back && released)
             {
                 s_back = false;
-                w.handleLocked = true;
-                w.chambered = false;
-                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
-                PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+                mp5Home("let go at the back");
+                Game::logMsg("Mag reload: mp5 handle let go at the back, home (chambered %d)", w.chambered ? 1 : 0);
             }
             else if (s_back && pull <= 0.3f)
             {

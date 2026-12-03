@@ -7304,13 +7304,91 @@ namespace
             // The Black Mesa crossbow's lever is posed by ApplyXbowCock while
             // it is drawn; once drawn (still held) the game's pose stands:
             // moved back too, it came off the gun (user 2026-12-02).
+            // MP5 in its notch: fully back (the notch is at the rear).
+            const bool mp5Notched = weapon == MagReload::kWeaponMp5 && MagReload::g_SlideLocked.load();
             const float back = MagReload::StringDrawn(def) ? 0.f
+                : mp5Notched ? travel
                 : MagReload::g_SlideLocked.load()
                 ? (std::min)(travel * MagReload::kSlideHeldBack + handBack, travel)
                 : (std::min)(handBack, travel);
             b[3] -= f.x * back;
             b[7] -= f.y * back;
             b[11] -= f.z * back;
+            // MP5 charging handle into the notch at the rear of its slot: turned
+            // up about the cocking tube as the hand lifts it there, fully turned
+            // while locked (user 2026-12-03: it locked back with nothing holding
+            // it). The turn from the gun's own reload_long clip (handle back,
+            // then up into the notch; tools/mdl_anim.py, Bolt_New relative to
+            // MP5_New, the notch held at cycle 0.25-0.80): Black Mesa 37.7 deg,
+            // Blue Shift 52.8 deg, about the tube's axis (MP5_New -y) through
+            // the pivot below (MP5_New frame, model units).
+            if (weapon == MagReload::kWeaponMp5)
+            {
+                static thread_local unsigned char* s_notchHdr = nullptr;
+                static thread_local int s_notchBody = -1;
+                if (s_notchHdr != hdr)
+                {
+                    s_notchHdr = hdr;
+                    s_notchBody = FindStudioBoneIndex(hdr, "MP5_New");
+                }
+                const bool bs = bmvr::IsBlueShift();
+                const float kAngle = (bs ? 52.82f : 37.68f) * (3.14159265f / 180.f);
+                static const float kAxisBm[3] = { -0.0249f, -0.9997f, 0.0003f }, kPivotBm[3] = { 0.421f, -0.010f, 1.335f };
+                static const float kAxisBs[3] = { 0.f, -1.f, 0.f }, kPivotBs[3] = { -0.041f, 0.f, 1.283f };
+                const float* ka = bs ? kAxisBs : kAxisBm;
+                const float* kp = bs ? kPivotBs : kPivotBm;
+                // How far into the notch: the hand's lift (cm, kMp5NotchLiftCm
+                // = all the way) since it came fully back; locked and held,
+                // from where it was when held so (a flick down takes it out:
+                // UpdateMagReload).
+                static thread_local float s_liftBase = 0.f, s_lockLift = 0.f;
+                static thread_local bool s_lockGrabWas = false;
+                const bool grabNow = MagReload::g_BoltGrab.load() && handOk;
+                const float lift = MagReload::g_BoltLiftCm.load(std::memory_order_relaxed);
+                float notch = 0.f;
+                if (mp5Notched)
+                {
+                    if (grabNow && !s_lockGrabWas)
+                        s_lockLift = lift;
+                    notch = grabNow ? std::clamp(1.f + (lift - s_lockLift) / MagReload::kMp5NotchLiftCm, 0.f, 1.f) : 1.f;
+                }
+                else if (grabNow)
+                {
+                    if (pull < 0.85f)
+                        s_liftBase = lift;
+                    else
+                        notch = std::clamp((lift - s_liftBase) / MagReload::kMp5NotchLiftCm, 0.f, 1.f);
+                }
+                s_lockGrabWas = mp5Notched && grabNow;
+                if (notch > 0.f && s_notchBody >= 0 && s_notchBody < nBones)
+                {
+                    const float* G = bones + s_notchBody * 12;
+                    Vector a(G[0] * ka[0] + G[1] * ka[1] + G[2] * ka[2], G[4] * ka[0] + G[5] * ka[1] + G[6] * ka[2],
+                        G[8] * ka[0] + G[9] * ka[1] + G[10] * ka[2]);
+                    const Vector c(G[0] * kp[0] + G[1] * kp[1] + G[2] * kp[2] + G[3],
+                        G[4] * kp[0] + G[5] * kp[1] + G[6] * kp[2] + G[7],
+                        G[8] * kp[0] + G[9] * kp[1] + G[10] * kp[2] + G[11]);
+                    if (VectorNormalize(a) > 1e-5f)
+                    {
+                        // Rodrigues: R v = v cos + (a x v) sin + a (a.v)(1 - cos).
+                        const float th = kAngle * notch, cs = std::cos(th), sn = std::sin(th);
+                        auto rot = [&](const Vector& v) {
+                            return v * cs + CrossProduct(a, v) * sn + a * (a.Dot(v) * (1.f - cs));
+                        };
+                        for (int j = 0; j < 3; ++j)
+                        {
+                            const Vector col = rot(Vector(b[j], b[4 + j], b[8 + j]));
+                            b[j] = col.x;
+                            b[4 + j] = col.y;
+                            b[8 + j] = col.z;
+                        }
+                        const Vector o = c + rot(Vector(b[3], b[7], b[11]) - c);
+                        b[3] = o.x;
+                        b[7] = o.y;
+                        b[11] = o.z;
+                    }
+                }
+            }
             // A part the clips move with it (Blue Shift shotgun: the action
             // bar in the ejection port) rides it.
             if (s_rider >= 0 && s_rider < nBones && back > 0.f)
