@@ -7770,6 +7770,10 @@ namespace
                 static thread_local bool s_held = false;
                 static thread_local float s_a0 = 0.f, s_lat0 = 0.f;
                 static thread_local unsigned s_holdSerial = 0;
+                // Per hold, for the log when it ends with the magazine still in.
+                static thread_local float s_dbgPull = 0.f, s_dbgLat = 0.f;
+                static thread_local bool s_dbgSeat = false;
+                static int s_holdLog = 0;
                 const bool hold = MagReload::g_MagHold.load(std::memory_order_relaxed);
                 int bestCol = -1;
                 float bestDot = 0.f;
@@ -7808,6 +7812,12 @@ namespace
                 // every frame (user 2026-12-03: insertion sound spam, the
                 // hands jumping).
                 const unsigned holdSerial = MagReload::g_MagHoldSerial.load(std::memory_order_relaxed);
+                if (hold && holdSerial != s_holdSerial)
+                {
+                    s_dbgPull = 0.f;
+                    s_dbgLat = 0.f;
+                    s_dbgSeat = MagReload::g_MagHoldFromSeat.load(std::memory_order_relaxed);
+                }
                 if (hold && (holdSerial != s_holdSerial || alongA > s_a0))
                 {
                     s_holdSerial = holdSerial;
@@ -7842,6 +7852,18 @@ namespace
                     MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
                     if (onLine && -raw >= pullOut && !MagReload::g_MagPulled.load())
                         MagReload::g_MagPulled.store(true);
+                    s_dbgPull = (std::max)(s_dbgPull, -raw);
+                    s_dbgLat = (std::max)(s_dbgLat, latA - s_lat0);
+                }
+                // Let go with the magazine still in: how far it got (user
+                // 2026-12-03: the MP5's could not be pulled out again right
+                // after going in; the log showed no cause).
+                else if (s_held && s_holdLog < 40)
+                {
+                    ++s_holdLog;
+                    const float cmU = upm * 0.01f;
+                    Game::logMsg("Mag reload: %s seated magazine let go (%s): pulled %.1f of %.1f cm, %.1f cm further off the well's line at most (limit 5.0)",
+                        def.name, s_dbgSeat ? "the squeeze that seated it" : "a new squeeze", s_dbgPull / cmU, pullOut / cmU, s_dbgLat / cmU);
                 }
                 // (Was never set: the start point followed the hand and the
                 // pull stayed at 0, user 2026-12-02.)
@@ -8605,7 +8627,14 @@ namespace
                     // The seated pose, as far down the axis as the hand has not
                     // pushed it yet (never past the seat).
                     const Vector handC = local(m, def.magCenter);
-                    const float p = std::clamp(along, -depth, 0.f);
+                    // Black Mesa crossbow: the magazine catches at 70 % in and
+                    // holds there (the glove with it) until the hand pushes
+                    // 1.2 cm on, then clicks home (the seat animation below):
+                    // following the hand all the way in, it slid in "like
+                    // butter" (user 2026-12-03).
+                    const bool detent = weapon == MagReload::kWeaponCrossbow && !def.singleShot;
+                    const float catchP = -0.3f * depth;
+                    const float p = detent ? std::clamp(along, -depth, catchP) : std::clamp(along, -depth, 0.f);
                     std::memcpy(m, seat, sizeof(seat));
                     m[3] += A.x * p;
                     m[7] += A.y * p;
@@ -8653,7 +8682,13 @@ namespace
                     // collide long before the magazine is home; WeaponDef::
                     // slideSeat, more for the MP5), and only once
                     // pushed at least 15 % of the travel along the rail.
-                    MagReload::g_NearWell.store(in >= def.slideSeat && in >= s_railStart + 0.15f);
+                    if (detent)
+                    {
+                        const float handIn = 1.f + along / (depth > 1e-4f ? depth : 1.f);
+                        MagReload::g_NearWell.store(along >= catchP + 1.2f * cm && handIn >= s_railStart + 0.15f);
+                    }
+                    else
+                        MagReload::g_NearWell.store(in >= def.slideSeat && in >= s_railStart + 0.15f);
                     MagReload::g_SeatDistCm.store(-p / cm, std::memory_order_relaxed);
                     MagReload::g_SeatAngleDeg.store(0.f, std::memory_order_relaxed);
                     std::memcpy(s_handMag, m, sizeof(s_handMag));
