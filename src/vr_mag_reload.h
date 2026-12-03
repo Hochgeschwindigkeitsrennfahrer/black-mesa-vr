@@ -144,6 +144,10 @@ namespace MagReload
     // +1 each time a hold on the seated magazine starts (the draw code starts
     // its pull measurement on a change; it cannot see every hold end).
     extern std::atomic<unsigned> g_MagHoldSerial;
+    // Draw -> game: the held seated magazine broke out of its latch / was
+    // pushed back into it (GetTickCount, for the click and the buzz).
+    extern std::atomic<unsigned> g_MagUnlatchMs;
+    extern std::atomic<unsigned> g_MagRelatchMs;
     // Game -> draw: the action just cycled; the slide / handle goes home
     // while the hand stays on it (the stroke restarts from the hand).
     extern std::atomic<bool> g_BoltRearm;

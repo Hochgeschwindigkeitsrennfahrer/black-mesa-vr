@@ -17710,6 +17710,9 @@ void VR::ApplyTwoHandWeaponAim()
     // hand drifts into the zone (user 2026-11-22).
     else if (squeezeRecent
         && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kInHand
+        // Nor while the hand holds the seated magazine (the same squeeze
+        // took both, user 2026-12-03).
+        && !MagReload::g_MagHold.load(std::memory_order_relaxed)
         // Shotgun: the attached support hand works the pump
         // (UpdateMagReload), so a squeeze on a pump that needs racking
         // attaches as usual instead of being a separate pump grab.
@@ -17768,6 +17771,12 @@ void VR::ApplyTwoHandWeaponAim()
             }
         }
     }
+    // A hand holding a magazine (seated, or out in the hand) is not on the
+    // foregrip: the crossbow kept its grip with the magazine pulled out, and
+    // a hold on the seated magazine went over to the grip (user 2026-12-03).
+    if (m_TwoHandActive && (MagReload::g_MagHold.load(std::memory_order_relaxed)
+            || MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand))
+        m_TwoHandActive = false;
     if (m_TwoHandActive != was)
         Game::logMsg("Two-hand %s dist=%.1f lat=%.1f along=%.1f rail=%.1f grip=%.2f bone=%d gx=%.1f,%.1f,%.1f",
             m_TwoHandActive ? "on" : "off", distToGrip, lat, along, railHu, gripVal,
@@ -25113,6 +25122,8 @@ std::atomic<bool> MagReload::g_BoltGrab{ false };
 std::atomic<bool> MagReload::g_MagHold{ false };
 std::atomic<bool> MagReload::g_MagHoldFromSeat{ false };
 std::atomic<unsigned> MagReload::g_MagHoldSerial{ 0 };
+std::atomic<unsigned> MagReload::g_MagUnlatchMs{ 0 };
+std::atomic<unsigned> MagReload::g_MagRelatchMs{ 0 };
 std::atomic<bool> MagReload::g_BoltRearm{ false };
 std::atomic<float> MagReload::g_GloveShift[3]{};
 std::atomic<unsigned> MagReload::g_GloveShiftMs{ 0 };
@@ -26905,6 +26916,30 @@ void VR::UpdateMagReload(uint32_t& buttons)
             PulseHandHaptic(OffHandRole(), 600, 0.3f);
         s_wasNear = atBolt;
     }
+    // The held magazine out of its latch: the gun's magazine-out click and a
+    // firm buzz (the pull itself then follows the hand); back in: the seat tick.
+    {
+        static unsigned s_unlatchSeen = 0, s_relatchSeen = 0;
+        const unsigned ul = g_MagUnlatchMs.load(std::memory_order_relaxed);
+        const unsigned rl = g_MagRelatchMs.load(std::memory_order_relaxed);
+        if (ul != s_unlatchSeen)
+        {
+            s_unlatchSeen = ul;
+            if (magPullable && g_MagHold.load())
+            {
+                using namespace bmvr::soundcuts;
+                sound(Sample(weapon == kWeaponCrossbow ? kCrossbowMagOut : kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
+                PulseHandHaptic(OffHandRole(), 2000, 0.7f);
+                Game::logMsg("Mag reload: %s magazine unlatched", def.name);
+            }
+        }
+        if (rl != s_relatchSeen)
+        {
+            s_relatchSeen = rl;
+            if (magPullable && g_MagHold.load())
+                PulseHandHaptic(OffHandRole(), 1500, 0.6f);
+        }
+    }
     if (g_MagPulled.exchange(false) && g_MagHold.load() && (w.mag == kLoaded || w.mag == kDry)
         && magPullable)
     {
@@ -26917,11 +26952,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         w.mag = kInHand;
         g_NearWell.store(false);
         g_MagSlide.store(-1.f);
-        {
-            using namespace bmvr::soundcuts;
-            sound(Sample(weapon == kWeaponCrossbow ? kCrossbowMagOut : kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
-        }
-        PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+        // (Its click was at the unlatch.) Free of the well: a light buzz.
+        PulseHandHaptic(OffHandRole(), 800, 0.35f);
     }
     if (g_MagHold.load() && (released || (w.mag != kLoaded && w.mag != kDry)
         || !magPullable || boltGrab))

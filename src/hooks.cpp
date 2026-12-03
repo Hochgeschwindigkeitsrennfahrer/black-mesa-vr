@@ -7767,12 +7767,25 @@ namespace
                 // 6.5 units, at least 6 cm) it is free in the hand (user
                 // 2026-12-02: it slid toward the barrel, the hand floated beside
                 // it and it jumped into the hand at the end).
-                static thread_local bool s_held = false;
-                static thread_local float s_a0 = 0.f, s_lat0 = 0.f;
+                // Latched in the well (user 2026-12-03: "it sits locked in
+                // after it clicks"): held, the magazine does not move and the
+                // hand stays on it while it pulls; 2.5 cm of pull away from
+                // the well (within a wide cone: the MP5's curved magazine came
+                // off 20-40 cm sideways on a natural pull, and a straight-line
+                // rule put it back in the well) breaks it out of the latch with
+                // its click; it pops onto the hand and follows it out along the
+                // well, free in the hand at the end of its travel. Once out of
+                // the latch it never goes back in by itself: off the line it is
+                // free in the hand; pushed back home it latches again.
+                // Measured in the gun's own axes from where the hold started
+                // (a new hold: g_MagHoldSerial; pushing in further moves the
+                // start, so the push that seated it never reads as a pull).
+                static thread_local bool s_held = false, s_broken = false;
+                static thread_local float s_h0[3]{};
+                static thread_local double s_breakQ = 0.0;
                 static thread_local unsigned s_holdSerial = 0;
-                // Per hold, for the log when it ends with the magazine still in.
-                static thread_local float s_dbgPull = 0.f, s_dbgLat = 0.f;
-                static thread_local bool s_dbgSeat = false;
+                static thread_local float s_dbgOut = 0.f;
+                static thread_local bool s_dbgSeat = false, s_dbgBroke = false;
                 static int s_holdLog = 0;
                 const bool hold = MagReload::g_MagHold.load(std::memory_order_relaxed);
                 int bestCol = -1;
@@ -7791,50 +7804,66 @@ namespace
                 Vector A = bestCol >= 0 ? Vector(m[bestCol], m[4 + bestCol], m[8 + bestCol]) * (bestDot < 0.f ? -1.f : 1.f) : u;
                 if (VectorNormalize(A) < 1e-5f)
                     A = u;
+                const float travel = std::clamp(def.slideDepth * vmScale, 0.06f * upm, 0.12f * upm);
                 const Vector seatC = local(m, def.magCenter);
                 const Vector dA = magAnchor - seatC;
-                const float alongA = dA.Dot(A);
-                const float latA = (dA - A * alongA).Length();
-                const float travel = std::clamp(def.slideDepth * vmScale, 0.06f * upm, 0.12f * upm);
-                // The pull counts from the deepest point the hand pushed to
-                // (the push that seated it never reads as a pull), and only
-                // while the hand stays on the well's line: within 5 cm of
-                // where it was there. So the squeeze that seated the magazine
-                // can pull it straight back out (user 2026-12-03: it could
-                // not be pulled out again right after going in; a hold from
-                // the seat never pulled), while the hand going on to the
-                // charging handle / lever, still squeezing, does not.
-                // A new hold starts its own measurement: this block only runs
-                // while a magazine is seated, so it missed the end of a hold
-                // that pulled one out, and the magazine pushed straight back in
-                // kept the old deepest point: the hand holding the new one
-                // lower read as pulled out at once, and it went out and in
-                // every frame (user 2026-12-03: insertion sound spam, the
-                // hands jumping).
+                const float hg[3] = { dA.Dot(f), dA.Dot(r), dA.Dot(u) };
                 const unsigned holdSerial = MagReload::g_MagHoldSerial.load(std::memory_order_relaxed);
+                const float cmU = upm * 0.01f;
+                const float breakU = 2.5f * cmU;
                 if (hold && holdSerial != s_holdSerial)
                 {
-                    s_dbgPull = 0.f;
-                    s_dbgLat = 0.f;
+                    s_holdSerial = holdSerial;
+                    for (int k = 0; k < 3; ++k)
+                        s_h0[k] = hg[k];
+                    s_broken = false;
+                    s_dbgOut = 0.f;
+                    s_dbgBroke = false;
                     s_dbgSeat = MagReload::g_MagHoldFromSeat.load(std::memory_order_relaxed);
                 }
-                if (hold && (holdSerial != s_holdSerial || alongA > s_a0))
-                {
-                    s_holdSerial = holdSerial;
-                    s_a0 = alongA;
-                    s_lat0 = latA;
-                }
-                const bool onLine = latA <= s_lat0 + 0.05f * upm;
-                // Out past the full travel and 1 cm more (user 2026-12-02: at
-                // 75 % it came out too easily and flapped back in; 3 cm more
-                // left a thick gap between hand and magazine before it came
-                // free). Past the travel the magazine keeps following the
-                // hand, out of the well, so there is no gap.
-                const float pullOut = travel + 0.01f * upm;
                 if (hold)
                 {
-                    const float raw = alongA - s_a0;
-                    const float p = onLine ? std::clamp(raw, -pullOut, 0.f) : 0.f;
+                    Vector d = f * (hg[0] - s_h0[0]) + r * (hg[1] - s_h0[1]) + u * (hg[2] - s_h0[2]);
+                    float out = -d.Dot(A);
+                    // Still latched, pushed in further: the start moves in.
+                    if (!s_broken && out < 0.f)
+                    {
+                        for (int k = 0; k < 3; ++k)
+                            s_h0[k] = hg[k];
+                        d = Vector(0.f, 0.f, 0.f);
+                        out = 0.f;
+                    }
+                    const float lat = (d + A * out).Length();
+                    float p = 0.f;
+                    if (!s_broken)
+                    {
+                        if (out >= breakU && lat <= 1.5f * out + 4.f * cmU)
+                        {
+                            s_broken = true;
+                            s_dbgBroke = true;
+                            s_breakQ = QpcSeconds();
+                            const DWORD t = now ? now : 1;
+                            MagReload::g_MagUnlatchMs.store(t, std::memory_order_relaxed);
+                        }
+                    }
+                    if (s_broken)
+                    {
+                        // Pops onto the hand in 60 ms, then follows it.
+                        const float k = (std::min)(static_cast<float>(QpcSeconds() - s_breakQ) / 0.06f, 1.f);
+                        p = -std::clamp(out, 0.f, travel) * (k * (2.f - k));
+                        if ((out >= travel + 1.f * cmU || lat > 1.5f * out + 6.f * cmU) && !MagReload::g_MagPulled.load())
+                            MagReload::g_MagPulled.store(true);
+                        else if (out <= 0.3f * cmU && k >= 1.f)
+                        {
+                            // Pushed back home: latched again.
+                            s_broken = false;
+                            for (int q = 0; q < 3; ++q)
+                                s_h0[q] = hg[q];
+                            const DWORD t = now ? now : 1;
+                            MagReload::g_MagRelatchMs.store(t, std::memory_order_relaxed);
+                        }
+                    }
+                    s_dbgOut = (std::max)(s_dbgOut, out);
                     m[3] += A.x * p;
                     m[7] += A.y * p;
                     m[11] += A.z * p;
@@ -7850,21 +7879,17 @@ namespace
                     MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
                     MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
                     MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
-                    if (onLine && -raw >= pullOut && !MagReload::g_MagPulled.load())
-                        MagReload::g_MagPulled.store(true);
-                    s_dbgPull = (std::max)(s_dbgPull, -raw);
-                    s_dbgLat = (std::max)(s_dbgLat, latA - s_lat0);
                 }
-                // Let go with the magazine still in: how far it got (user
-                // 2026-12-03: the MP5's could not be pulled out again right
-                // after going in; the log showed no cause).
+                // Let go with the magazine still in: how far it got.
                 else if (s_held && s_holdLog < 40)
                 {
                     ++s_holdLog;
-                    const float cmU = upm * 0.01f;
-                    Game::logMsg("Mag reload: %s seated magazine let go (%s): pulled %.1f of %.1f cm, %.1f cm further off the well's line at most (limit 5.0)",
-                        def.name, s_dbgSeat ? "the squeeze that seated it" : "a new squeeze", s_dbgPull / cmU, pullOut / cmU, s_dbgLat / cmU);
+                    Game::logMsg("Mag reload: %s seated magazine let go (%s): pulled %.1f cm (unlatches at 2.5, out at %.1f), %s",
+                        def.name, s_dbgSeat ? "the squeeze that seated it" : "a new squeeze", s_dbgOut / cmU,
+                        (travel + cmU) / cmU, s_dbgBroke ? "had unlatched" : "stayed latched");
                 }
+                if (!hold)
+                    s_broken = false;
                 // (Was never set: the start point followed the hand and the
                 // pull stayed at 0, user 2026-12-02.)
                 s_held = hold;
