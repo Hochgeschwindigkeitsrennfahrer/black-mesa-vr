@@ -970,26 +970,6 @@ public:
     };
     PublishEvenness m_PublishEven;
     void NotePublishEvenness();
-    // Half-rate pacing (bmvr::g_HalfRatePacing). Below the headset rate the
-    // game's pairs reached the headset unevenly (53 on 90 Hz = shown 2, 2, 1
-    // refreshes, each at a different age), and a saturated GPU made the
-    // helper miss refreshes (WaitFrame 19-33 ms) so the runtime filled in
-    // (user 2026-12-02: "not every frame in sync with my head"). When locked,
-    // AwaitOpenXrCompositorFrame waits for every second helper frame. Driven
-    // from the publish thread; read on the main thread.
-    struct HalfRatePacer
-    {
-        double windowStartMs = 0.0, sum = 0.0;
-        uint32_t n = 0;
-        int slowWindows = 0;
-        bool probing = false;
-        double probeSettleUntilMs = 0.0, nextProbeMs = 0.0, probeDelayMs = 5000.0;
-        uint32_t locks = 0, probesFailed = 0;
-    };
-    HalfRatePacer m_HalfRatePacer;
-    std::atomic<bool> m_HalfRateActive{ false };
-    std::atomic<int> m_HeadsetNominalHz{ 0 };
-    void UpdateHalfRatePacing(double nowMs, double dtMs);
     uint32_t m_OpenXrSkippedNoNewFrame = 0;
     uint32_t m_OpenXrSkippedHelperBusy = 0;
     uint32_t m_OpenXrPublishRateTick = 0;
