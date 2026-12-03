@@ -7757,7 +7757,7 @@ namespace
                 // 2026-12-02: it slid toward the barrel, the hand floated beside
                 // it and it jumped into the hand at the end).
                 static thread_local bool s_held = false;
-                static thread_local float s_a0 = 0.f;
+                static thread_local float s_a0 = 0.f, s_lat0 = 0.f;
                 const bool hold = MagReload::g_MagHold.load(std::memory_order_relaxed);
                 int bestCol = -1;
                 float bestDot = 0.f;
@@ -7776,24 +7776,34 @@ namespace
                 if (VectorNormalize(A) < 1e-5f)
                     A = u;
                 const Vector seatC = local(m, def.magCenter);
-                const float alongA = (magAnchor - seatC).Dot(A);
+                const Vector dA = magAnchor - seatC;
+                const float alongA = dA.Dot(A);
+                const float latA = (dA - A * alongA).Length();
                 const float travel = std::clamp(def.slideDepth * vmScale, 0.06f * upm, 0.12f * upm);
-                if (hold && !s_held)
+                // The pull counts from the deepest point the hand pushed to
+                // (the push that seated it never reads as a pull), and only
+                // while the hand stays on the well's line: within 5 cm of
+                // where it was there. So the squeeze that seated the magazine
+                // can pull it straight back out (user 2026-12-03: it could
+                // not be pulled out again right after going in; a hold from
+                // the seat never pulled), while the hand going on to the
+                // charging handle / lever, still squeezing, does not.
+                if (hold && (!s_held || alongA > s_a0))
+                {
                     s_a0 = alongA;
-                if (hold && alongA > s_a0)
-                    s_a0 = alongA;
+                    s_lat0 = latA;
+                }
+                const bool onLine = latA <= s_lat0 + 0.05f * upm;
                 // Out past the full travel and 1 cm more (user 2026-12-02: at
                 // 75 % it came out too easily and flapped back in; 3 cm more
                 // left a thick gap between hand and magazine before it came
                 // free). Past the travel the magazine keeps following the
-                // hand, out of the well, so there is no gap. Never from a
-                // hold that came from seating it.
-                const bool fromSeat = MagReload::g_MagHoldFromSeat.load(std::memory_order_relaxed);
+                // hand, out of the well, so there is no gap.
                 const float pullOut = travel + 0.01f * upm;
                 if (hold)
                 {
                     const float raw = alongA - s_a0;
-                    const float p = fromSeat ? 0.f : std::clamp(raw, -pullOut, 0.f);
+                    const float p = onLine ? std::clamp(raw, -pullOut, 0.f) : 0.f;
                     m[3] += A.x * p;
                     m[7] += A.y * p;
                     m[11] += A.z * p;
@@ -7809,7 +7819,7 @@ namespace
                     MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
                     MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
                     MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
-                    if (!fromSeat && -raw >= pullOut && !MagReload::g_MagPulled.load())
+                    if (onLine && -raw >= pullOut && !MagReload::g_MagPulled.load())
                         MagReload::g_MagPulled.store(true);
                 }
                 // (Was never set: the start point followed the hand and the

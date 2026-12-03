@@ -26901,6 +26901,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         && magPullable)
     {
         g_MagHold.store(false);
+        Game::logMsg("Mag reload: %s magazine pulled out by hand (%s)", def.name,
+            g_MagHoldFromSeat.load() ? "the squeeze that seated it" : "a new squeeze");
         // Fired dry: the empty magazine (the game's refill is the next one,
         // as after an eject); else the same magazine with its rounds.
         w.magPulled = w.mag == kLoaded;
