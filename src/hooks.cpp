@@ -7769,6 +7769,7 @@ namespace
                 // it and it jumped into the hand at the end).
                 static thread_local bool s_held = false;
                 static thread_local float s_a0 = 0.f, s_lat0 = 0.f;
+                static thread_local unsigned s_holdSerial = 0;
                 const bool hold = MagReload::g_MagHold.load(std::memory_order_relaxed);
                 int bestCol = -1;
                 float bestDot = 0.f;
@@ -7799,8 +7800,17 @@ namespace
                 // not be pulled out again right after going in; a hold from
                 // the seat never pulled), while the hand going on to the
                 // charging handle / lever, still squeezing, does not.
-                if (hold && (!s_held || alongA > s_a0))
+                // A new hold starts its own measurement: this block only runs
+                // while a magazine is seated, so it missed the end of a hold
+                // that pulled one out, and the magazine pushed straight back in
+                // kept the old deepest point: the hand holding the new one
+                // lower read as pulled out at once, and it went out and in
+                // every frame (user 2026-12-03: insertion sound spam, the
+                // hands jumping).
+                const unsigned holdSerial = MagReload::g_MagHoldSerial.load(std::memory_order_relaxed);
+                if (hold && (holdSerial != s_holdSerial || alongA > s_a0))
                 {
+                    s_holdSerial = holdSerial;
                     s_a0 = alongA;
                     s_lat0 = latA;
                 }

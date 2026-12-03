@@ -25112,6 +25112,7 @@ std::atomic<bool> MagReload::g_SlideLocked{ false };
 std::atomic<bool> MagReload::g_BoltGrab{ false };
 std::atomic<bool> MagReload::g_MagHold{ false };
 std::atomic<bool> MagReload::g_MagHoldFromSeat{ false };
+std::atomic<unsigned> MagReload::g_MagHoldSerial{ 0 };
 std::atomic<bool> MagReload::g_BoltRearm{ false };
 std::atomic<float> MagReload::g_GloveShift[3]{};
 std::atomic<unsigned> MagReload::g_GloveShiftMs{ 0 };
@@ -26777,6 +26778,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         && (w.mag == kLoaded || w.mag == kDry) && !g_MagHold.load() && MagWins() && !TwoHandGripActive())
     {
         s_gripEdgeMs = 0;
+        g_MagHoldSerial.fetch_add(1);
         g_MagHold.store(true);
         g_MagHoldFromSeat.store(false);
         g_MagPulled.store(false);
@@ -26840,6 +26842,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
         if (g_NearWell.load() || (released && onRail && slide >= def.slideSeat))
         {
+            // Used up: the draw code only sets it while a magazine is in the
+            // hand, so it stayed true while seated, and a magazine pulled out
+            // went straight back in on the next tick (user 2026-12-03: the
+            // insertion sound over and over).
+            g_NearWell.store(false);
             g_MagSlide.store(-1.f);
             w.mag = kLoaded;
             w.dryRefill = false;
@@ -26861,6 +26868,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // stays on the magazine until the grip opens.
             if (magPullable && gripDown)
             {
+                g_MagHoldSerial.fetch_add(1);
                 g_MagHold.store(true);
                 g_MagHoldFromSeat.store(true);
             }
@@ -26907,6 +26915,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // as after an eject); else the same magazine with its rounds.
         w.magPulled = w.mag == kLoaded;
         w.mag = kInHand;
+        g_NearWell.store(false);
         g_MagSlide.store(-1.f);
         {
             using namespace bmvr::soundcuts;
