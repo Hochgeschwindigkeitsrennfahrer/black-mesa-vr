@@ -490,6 +490,7 @@ namespace bmvr
     bool g_VrMagDiscard = false;     // user 2026-11-26 (was true)
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
+    bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
@@ -1697,6 +1698,8 @@ namespace bmvr
                 g_CrossbowLeftHandle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothing") == 0)
                 g_MotionSmoothing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HalfRatePacing") == 0)
+                g_HalfRatePacing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothingStrength") == 0)
                 g_MotionSmoothingStrength = std::clamp(static_cast<float>(std::atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "VrReloadGuides") == 0)

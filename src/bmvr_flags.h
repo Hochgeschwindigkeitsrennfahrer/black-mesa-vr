@@ -1046,6 +1046,10 @@ namespace bmvr
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).
     extern bool g_MotionSmoothing;
+    // Below the headset rate, draw on every second headset frame so each
+    // frame is shown exactly twice (VR::UpdateHalfRatePacing). Off = as fast
+    // as the game can.
+    extern bool g_HalfRatePacing;
     extern float g_MotionSmoothingStrength;
     // Eye near clip plane, game units (BM's own is 7, ~18 cm at the VR
     // scale). Lower = guns/hands held at the face clip later (sights), at
