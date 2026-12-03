@@ -6919,9 +6919,7 @@ namespace
             const bool inHand = st == MagReload::kInHand;
             const DWORD nowB = GetTickCount();
             const bool heldRecently = s_heldMs && nowB - s_heldMs < 150;
-            if (seated && !hold && heldRecently && nowB - s_heldMs < 100)
-                std::memcpy(mm, s_last, sizeof(s_last));
-            else if (inHand && !s_inHandWas && heldRecently)
+            if (inHand && !s_inHandWas && heldRecently)
             {
                 std::memcpy(s_from, s_last, sizeof(s_from));
                 s_blendQ = QpcSeconds();
@@ -7829,7 +7827,8 @@ namespace
                 static thread_local float s_h0[3]{};
                 static thread_local double s_breakQ = 0.0;
                 static thread_local unsigned s_holdSerial = 0;
-                static thread_local float s_dbgOut = 0.f;
+                static thread_local float s_dbgOut = 0.f, s_lastP = 0.f;
+                static thread_local Vector s_lastA(0.f, 0.f, 1.f);
                 static thread_local bool s_dbgSeat = false, s_dbgBroke = false;
                 static int s_holdLog = 0;
                 const bool hold = MagReload::g_MagHold.load(std::memory_order_relaxed);
@@ -7855,7 +7854,11 @@ namespace
                 const float hg[3] = { dA.Dot(f), dA.Dot(r), dA.Dot(u) };
                 const unsigned holdSerial = MagReload::g_MagHoldSerial.load(std::memory_order_relaxed);
                 const float cmU = upm * 0.01f;
-                const float breakU = 2.5f * cmU;
+                // The squeeze that seated it: 5 cm (the hand springs back
+                // 2-3 cm after the push, and that unlatched it: the magazine
+                // moved after clicking in, user 2026-12-03, log); a new
+                // squeeze: 3 cm.
+                const float breakU = (MagReload::g_MagHoldFromSeat.load(std::memory_order_relaxed) ? 5.f : 3.f) * cmU;
                 if (hold && holdSerial != s_holdSerial)
                 {
                     s_holdSerial = holdSerial;
@@ -7909,6 +7912,8 @@ namespace
                         }
                     }
                     s_dbgOut = (std::max)(s_dbgOut, out);
+                    s_lastP = p;
+                    s_lastA = A;
                     m[3] += A.x * p;
                     m[7] += A.y * p;
                     m[11] += A.z * p;
@@ -7951,8 +7956,25 @@ namespace
                         def.name, s_dbgSeat ? "the squeeze that seated it" : "a new squeeze", s_dbgOut / cmU,
                         (travel + cmU) / cmU, s_dbgBroke ? "had unlatched" : "stayed latched");
                 }
+                // Let go out of the latch, not yet out: it slides home and
+                // latches (the seat animation from where it was; it was kept
+                // there 0.1 s and then jumped home, user 2026-12-03).
+                if (!hold && s_held && s_broken && s_lastP < 0.f)
+                {
+                    s_seatAnimMs = now ? now : 1;
+                    s_seatAnimP = s_lastP;
+                    s_railLastA = s_lastA;
+                    MagReload::g_MagRelatchMs.store(now ? now : 1, std::memory_order_relaxed);
+                    // This frame too (the animation runs from the next one).
+                    m[3] += s_lastA.x * s_lastP;
+                    m[7] += s_lastA.y * s_lastP;
+                    m[11] += s_lastA.z * s_lastP;
+                }
                 if (!hold)
+                {
                     s_broken = false;
+                    s_lastP = 0.f;
+                }
                 // (Was never set: the start point followed the hand and the
                 // pull stayed at 0, user 2026-12-02.)
                 s_held = hold;
@@ -8664,7 +8686,13 @@ namespace
                             tr += a.Dot(b) / (la * lb);
                     }
                     const float rotDeg = std::acos(std::clamp((tr - 1.f) * 0.5f, -1.f, 1.f)) * 57.2958f;
-                    if (tipCm > 2.f * def.tipSnapCm + 2.f)
+                    // Armed once the top is clear of the mouth by 1.5 cm more
+                    // than the lock-on reach (was twice it + 2 cm, 8 cm: a
+                    // magazine just pulled out comes free only ~5 cm below the
+                    // mouth, so it would not go back on until taken further
+                    // away, user 2026-12-03; the loop that rule guarded against
+                    // was stale state, fixed).
+                    if (tipCm > def.tipSnapCm + 1.5f)
                         s_tipArmed = true;
                     engage = !s_railOn && s_tipArmed && tipBox <= 1.f && rotDeg <= def.slideConeDeg;
                 }

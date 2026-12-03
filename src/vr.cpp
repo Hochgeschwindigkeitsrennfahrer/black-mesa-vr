@@ -26851,7 +26851,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
             }
             s_railWas = onRail;
         }
-        if (g_NearWell.load() || (released && onRail && slide >= def.slideSeat))
+        // Black Mesa crossbow: held at its catch (70 % in, hooks.cpp), let go
+        // there it clicks home too (it fell out: user 2026-12-03, did not lock
+        // in when put back).
+        const float seatAt = (weapon == kWeaponCrossbow && !def.singleShot) ? 0.69f : def.slideSeat;
+        if (g_NearWell.load() || (released && onRail && slide >= seatAt))
         {
             // Used up: the draw code only sets it while a magazine is in the
             // hand, so it stayed true while seated, and a magazine pulled out
