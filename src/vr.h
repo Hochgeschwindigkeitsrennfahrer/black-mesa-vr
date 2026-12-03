@@ -205,9 +205,6 @@ public:
     uint32_t m_McCopyQueueFailCount = 0;
     uint32_t m_McCopyMatDoneCount = 0;
     uint32_t m_McPresentFallbackCount = 0;
-    // Presents that found the flags already reset by the main thread's next
-    // pair while the material-thread copy is live: nothing new to publish.
-    uint32_t m_McPresentDupSkipCount = 0;
     // Publish every pending slot whose copy the GPU has completed (newest
     // wins; older completed ones are dropped as stale).
     void PollOpenXrDeferredPublish();
@@ -466,10 +463,6 @@ public:
     int m_McCallQueueFailedSlot = -1;
     bool m_McEyeCopyQueued = false;
     bool m_McEyeCopyDone = false;
-    // GetTickCount of the last material-thread eye copy (McCompositeEyesToRing),
-    // 0 = none since the pipeline reset. Written and read on the material
-    // thread (it also runs Present in MulticoreMode).
-    std::atomic<DWORD> m_McCompositeTick{ 0 };
     Vector m_SetupOrigin{};
     Vector m_SetupOriginToHMD{};
     float m_StereoZNear = 7.f;
