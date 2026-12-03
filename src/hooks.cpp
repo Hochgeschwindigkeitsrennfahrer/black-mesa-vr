@@ -7362,6 +7362,17 @@ namespace
                 s_lockGrabWas = mp5Notched && grabNow;
                 if (notch > 0.f && s_notchBody >= 0 && s_notchBody < nBones)
                 {
+                    // Along the slot onto the notch as it turns: the clip
+                    // holds it 3.40 units back (Blue Shift 3.49, both solved
+                    // with the turn above), the pull's travel is 4.0, so it
+                    // sat 0.6 behind the notch (user 2026-12-03, pictures).
+                    {
+                        const float nb = (bs ? 3.488f : 3.401f) * vmScale;
+                        const float fix = (back - nb) * notch;
+                        b[3] += f.x * fix;
+                        b[7] += f.y * fix;
+                        b[11] += f.z * fix;
+                    }
                     const float* G = bones + s_notchBody * 12;
                     Vector a(G[0] * ka[0] + G[1] * ka[1] + G[2] * ka[2], G[4] * ka[0] + G[5] * ka[1] + G[6] * ka[2],
                         G[8] * ka[0] + G[9] * ka[1] + G[10] * ka[2]);
