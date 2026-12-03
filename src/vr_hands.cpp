@@ -2348,7 +2348,12 @@ bool BmVrGloves::DrawForEye(
                         VrHandMath::Set(world, r, c, s * N[r][c]);
                     VrHandMath::Set(world, r, 3, Pv[r] + N[r][0] * lt[0] + N[r][1] * lt[1] + N[r][2] * lt[2]);
                 }
-                g_MagAnchorOn = on;
+                // Only while the magazine pass refreshed it just now: the lock
+                // counts as on for 100 ms, and the hand published against a
+                // magazine frame no longer drawn was not placed at all: the
+                // gun's stock left hand showed on the MP5 grip for a moment
+                // after the pull-out (user 2026-12-04).
+                g_MagAnchorOn = on && nowT - rms < 40;
                 if (!on)
                 {
                     // Easing out: locked -> controller, the turn kept a rotation

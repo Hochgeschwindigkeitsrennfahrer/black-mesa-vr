@@ -15759,8 +15759,11 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         hp = Vector(x[3], x[7], x[11]);
                         base = VectorNormalize(hf) > 1e-4f && VectorNormalize(hr) > 1e-4f && VectorNormalize(hu) > 1e-4f;
                     }
+                    // (The last magazine frame for a short while after it is
+                    // no longer drawn: the hand published against it is still
+                    // in flight, and unplaced the stock hand showed.)
                     else if (t_EngineOffAnchor == EngineOffHand::kGunMag && EngineOffHand::t_MagHold.ms
-                        && GetTickCount() - EngineOffHand::t_MagHold.ms < 50)
+                        && GetTickCount() - EngineOffHand::t_MagHold.ms < 250)
                     {
                         const EngineOffHand::KnobFrame& mh = EngineOffHand::t_MagHold;
                         hf = Vector(mh.e[0][0], mh.e[0][1], mh.e[0][2]);
