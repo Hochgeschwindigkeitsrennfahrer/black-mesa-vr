@@ -6730,17 +6730,32 @@ namespace
         // body_export_bone (Black Mesa v_crossbow, every clip): x = the gun's
         // right, y = up, z = back (measured from the model).
         Vector cols[2];
+        float bodyScale = 1.f;
         for (int j = 0; j < 2; ++j)
         {
             cols[j] = Vector(body[j], body[4 + j], body[8 + j]);
-            VectorNormalize(cols[j]);
+            const float len = VectorNormalize(cols[j]);
+            if (j == 0 && len > 1e-4f)
+                bodyScale = len;
         }
-        const Vector bo(body[3], body[7], body[11]);
-        const Vector lo(m[3], m[7], m[11]);
         const Vector sn = cols[0], ax = cols[1];
-        // About the gun's centre line at the lever: its point moved onto the
-        // vertical plane through the body bone.
-        const Vector c = lo - sn * (lo - bo).Dot(sn);
+        // The slider the lever is mounted on is not centred on the body bone:
+        // its sides at body x -2.15 and +2.35 at the lever's height
+        // (v_crossbow.mdl slider_export_bone vertices, every clip). Turned
+        // about the body's plane the lever stood 0.17 units off the left side
+        // (user 2026-12-03: a gap); about the slider's mid plane (x 0.10) it
+        // sits 0.03 into it, as on the right. And about the lever's own middle
+        // (its vertices' box centre in the handle bone's frame), so it only
+        // changes side and does not also move 0.1 back.
+        constexpr float kSliderMidX = 0.10f;
+        static const float kHandleCentre[3] = { 1.295f, -1.867f, 0.053f };
+        const Vector bo = Vector(body[3], body[7], body[11]) + sn * (kSliderMidX * bodyScale);
+        const Vector lo(m[3], m[7], m[11]);
+        const Vector hc(m[0] * kHandleCentre[0] + m[1] * kHandleCentre[1] + m[2] * kHandleCentre[2] + m[3],
+            m[4] * kHandleCentre[0] + m[5] * kHandleCentre[1] + m[6] * kHandleCentre[2] + m[7],
+            m[8] * kHandleCentre[0] + m[9] * kHandleCentre[1] + m[10] * kHandleCentre[2] + m[11]);
+        // About the slider's centre line at the lever's middle.
+        const Vector c = hc - sn * (hc - bo).Dot(sn);
         // R = 2 a a^T - I (half turn about a), applied about c.
         float R[3][3];
         const float a[3] = { ax.x, ax.y, ax.z };
@@ -6975,6 +6990,35 @@ namespace
             return Vector(mm[0] * p[0] + mm[1] * p[1] + mm[2] * p[2] + mm[3],
                 mm[4] * p[0] + mm[5] * p[1] + mm[6] * p[2] + mm[7],
                 mm[8] * p[0] + mm[9] * p[1] + mm[10] * p[2] + mm[11]);
+        };
+        // The magazine centre where the reload-clip hand pose holds it, from
+        // the drawn glove's wrist (as the magazine in the hand below); false
+        // without a fresh glove in that pose.
+        auto clipPoseAnchor = [&](int want, Vector& out) -> bool {
+            const unsigned clipMs = MagReload::g_LeftClipMs.load(std::memory_order_relaxed);
+            const float unit = MagReload::g_LeftClipUnit.load(std::memory_order_relaxed);
+            if (want < 0 || MagReload::g_LeftClipPose.load(std::memory_order_relaxed) != want
+                || clipMs == 0 || now - clipMs >= 500 || !(unit > 1e-4f))
+                return false;
+            float W[12];
+            for (int k = 0; k < 12; ++k)
+                W[k] = MagReload::g_LeftClipWrist[k].load(std::memory_order_relaxed);
+            Vector ax[3];
+            for (int c = 0; c < 3; ++c)
+                ax[c] = hf * W[0 * 4 + c] + hr * W[1 * 4 + c] + hu * W[2 * 4 + c];
+            const Vector wo = hand + hf * W[3] + hr * W[7] + hu * W[11];
+            const float* O = ClipHandPose::Get(want).object;
+            const float (*fing)[12] = ClipHandPose::Get(want).fingers;
+            float v[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                const float centre = O[i * 4 + 3] + O[i * 4 + 0] * def.magCenter[0] + O[i * 4 + 1] * def.magCenter[1]
+                    + O[i * 4 + 2] * def.magCenter[2];
+                const float grasp = (fing[6][i * 4 + 3] + fing[7][i * 4 + 3] + fing[8][i * 4 + 3]) * 0.25f;
+                v[i] = grasp * unit + (centre - grasp) * vmScale;
+            }
+            out = wo + ax[0] * v[0] + ax[1] * v[1] + ax[2] * v[2];
+            return true;
         };
 
         // ---- bolt / slide ----
@@ -7346,7 +7390,11 @@ namespace
             // crossbow, WeaponDef::slideAxis): the guide sits where it goes
             // onto the rail, not where it ends up (user 2026-12-01: the
             // guide at the seat suggested putting it straight there).
-            if (def.slideDepth > 0.f && def.slideAxis == 3 && bmvr::g_MagSlideIn)
+            // Not once it is in: the guide fading out after the reload (0.3 s,
+            // PublishGunGhost) then jumped back to the start (user 2026-12-03);
+            // it fades where the bolt now sits.
+            if (def.slideDepth > 0.f && def.slideAxis == 3 && bmvr::g_MagSlideIn
+                && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kLoaded)
             {
                 // Drawn back: the guide where the bolt nocks on the loose string.
                 const float fwd = def.slideDepth * vmScale;
@@ -7671,8 +7719,14 @@ namespace
                     m[3] += A.x * p;
                     m[7] += A.y * p;
                     m[11] += A.z * p;
-                    // The hand on it.
-                    const Vector sh = (seatC + A * p) - magAnchor;
+                    // The hand on it. Black Mesa crossbow: the glove keeps the
+                    // controller's turn (as it held the magazine going in), its
+                    // clip-pose grasp on the magazine; the gun's own hand turned
+                    // onto the seated magazine looked tilted (user 2026-12-03).
+                    Vector holdAt = magAnchor;
+                    if (weapon == MagReload::kWeaponCrossbow)
+                        clipPoseAnchor(ClipHandPose::kXbowMag, holdAt);
+                    const Vector sh = (seatC + A * p) - holdAt;
                     MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
                     MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
                     MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
@@ -8404,10 +8458,21 @@ namespace
                     engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= -0.85f * depth && radialZ < 3.f * cm * magTune.size
                         && cosA > std::cos(cone);
                 }
+                // Rail on / off in the log (user 2026-12-03, Blue Shift
+                // crossbow: the hand moved around during the bolt reload; on
+                // the rail the hand is set on the bolt, off it on the
+                // controller, so a flicker shows as a jumping hand).
+                static int s_railLog = 0;
                 if (engage)
                 {
                     s_railOn = true;
                     s_railStart = (std::max)(0.f, 1.f + along / (depth > 1e-4f ? depth : 1.f));
+                    if (s_railLog < 40)
+                    {
+                        ++s_railLog;
+                        Game::logMsg("Mag reload: %s on the rail (%.0f%% in, %.1f cm off the axis, %.0f deg)", def.name,
+                            s_railStart * 100.f, radial / cm, std::acos(std::clamp(cosA, -1.f, 1.f)) * 57.2958f);
+                    }
                 }
                 // Off again: hand 6 cm off the axis, pulled out past the mouth,
                 // or turned 20 deg past the lock-on tilt.
@@ -8417,7 +8482,15 @@ namespace
                         ? (radial > 10.f * cm || along < -depth - 5.f * cm)
                         : (radial > 6.f * cm || along < -1.45f * depth
                             || cosA < std::cos((std::min)(cone + 0.349f, 1.4f)))))
+                {
                     s_railOn = false;
+                    if (s_railLog < 40)
+                    {
+                        ++s_railLog;
+                        Game::logMsg("Mag reload: %s off the rail (%.1f cm off the axis, %.1f cm along of %.1f, %.0f deg)",
+                            def.name, radial / cm, along / cm, depth / cm, std::acos(std::clamp(cosA, -1.f, 1.f)) * 57.2958f);
+                    }
+                }
                 if (s_railOn)
                 {
                     // The seated pose, as far down the axis as the hand has not
@@ -8500,8 +8573,6 @@ namespace
             const float cm = unitsPerM * 0.01f;
             static thread_local double s_latchQ = 0.0;
             static thread_local DWORD s_tubeSeenMs = 0;
-            static thread_local float s_from[12];
-            static thread_local Vector s_handC0;
             if (now - s_tubeSeenMs > 250)
                 s_latchQ = 0.0;
             s_tubeSeenMs = now;
@@ -8514,13 +8585,17 @@ namespace
             const float sc = (std::min)(portScore(shellTip), portScore(otherEnd));
             MagReload::g_MagSlide.store(-1.f);
             if (s_latchQ <= 0.0 && sc <= 1.f)
-            {
                 s_latchQ = QpcSeconds();
-                std::memcpy(s_from, m, sizeof(s_from));
-                s_handC0 = local(m, def.magCenter);
-            }
             if (s_latchQ > 0.0)
             {
+                // From the shell's pose in the hand this frame (m as posed
+                // above), not the world pose at the latch: walking, that one
+                // was left behind, and the glove's shift (port - latch spot)
+                // added the walk on top of the controller, which walks too:
+                // the hand ran ahead at walking speed (user 2026-12-03).
+                float from[12];
+                std::memcpy(from, m, sizeof(from));
+                const Vector handC = local(m, def.magCenter);
                 const float k = static_cast<float>((QpcSeconds() - s_latchQ) / 0.26);
                 // Under the port, lying along the gun (the guide's pose).
                 const float shellLen = (def.objLength > 0.f ? def.objLength : 4.27f) * vmScale;
@@ -8542,11 +8617,11 @@ namespace
                 tgt[7] = centre.y - rc.y;
                 tgt[11] = centre.z - rc.z;
                 for (int q = 0; q < 12; ++q)
-                    m[q] = s_from[q] + (tgt[q] - s_from[q]) * e1;
+                    m[q] = from[q] + (tgt[q] - from[q]) * e1;
                 if (k1 >= 1.f)
                     std::memcpy(m, tgt, sizeof(tgt));
                 // The hand carries it (still in its shell pose).
-                const Vector sh = local(m, def.magCenter) - s_handC0;
+                const Vector sh = local(m, def.magCenter) - handC;
                 MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
                 MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
                 MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
@@ -9005,6 +9080,20 @@ namespace
             same = false;
         }
         return same;
+    }
+
+    // An arms mesh count this session zeroed, back to the model's own (the
+    // entry stays: a later hide finds it and zeroes again). False if it is
+    // not one of ours or its header changed.
+    bool RestoreHdrPatch(int* p)
+    {
+        for (int i = 0; i < g_ArmHdrPatchCount; ++i)
+        {
+            const StudioHdrPatch& e = g_ArmHdrPatches[i];
+            if (e.p == p)
+                return HdrPatchStillOurs(e) && PokeInt(e.p, e.original);
+        }
+        return false;
     }
 
     // Fidget sounds: the fidget clips (tau coil spin, MP5 check...) play
@@ -9510,6 +9599,7 @@ namespace
         int armsModels = 0;
         int selected = -1;
         int meshesZeroed = 0;
+        int meshesRestored = 0;
         int alreadyZero = 0;
         char armsName[32]{};
         char gunName[64]{};
@@ -9616,7 +9706,16 @@ namespace
                     continue;
                 if (nMesh == 0)
                 {
-                    ++r.alreadyZero;
+                    // Zeroed by an earlier draw that hid this model's arms,
+                    // wanted now: back. A hide stayed until the map changed,
+                    // so one draw of the satchel radio before the satchel's
+                    // class was noted (SatchelHandsActive false: e.g. switching
+                    // to it with a charge out) left its hand invisible (user
+                    // 2026-12-03, Blue Shift: only the sleeve stub showed).
+                    if (!hideMeshes && RestoreHdrPatch(pMeshes))
+                        ++r.meshesRestored;
+                    else
+                        ++r.alreadyZero;
                     continue;
                 }
                 if (!hideMeshes)
@@ -9759,6 +9858,16 @@ namespace
             g_LastViewmodelIdleSeq = -1;
         }
         const HideArmsResult hide = InspectAndHideArmBodypart(state, body, hideArms);
+        if (hide.meshesRestored > 0)
+        {
+            static int s_restoreLog;
+            if (s_restoreLog < 20)
+            {
+                ++s_restoreLog;
+                Game::logMsg("HideViewmodelArms: %s arms shown again (%d model(s) an earlier draw had hidden)",
+                    modelName ? modelName : "?", hide.meshesRestored);
+            }
+        }
         static int s_armLog;
         if (s_armLog < 8 && (hideArms || hide.armsPart >= 0))
         {
@@ -13900,6 +14009,14 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         {
             ApplyPistolTrigger(m_Game, m_VR, cmd);
             ApplyPistolAltButton(m_Game, m_VR, cmd);
+            // Revolver: alt fire is the flat game's iron sight, which in VR
+            // only moved the gun to the left (user 2026-12-03).
+            if (m_Game && (cmd->buttons & IN_ATTACK2))
+            {
+                const char* wm = m_Game->GetActiveWeaponModelName();
+                if (wm && std::strstr(wm, "357"))
+                    cmd->buttons &= ~IN_ATTACK2;
+            }
         }
     }
     // Alt-fire while carrying a prop (VR input): the pickup controller's
@@ -15168,8 +15285,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         if ((want == ClipHandPose::kMp5Bolt && std::strstr(modelName, "v_mp5"))
                             || (want == ClipHandPose::kMp5Mag && std::strstr(modelName, "v_mp5")
                                 && MagReload::g_MagHold.load(std::memory_order_relaxed))
-                            || (want == ClipHandPose::kXbowMag && std::strstr(modelName, "v_crossbow")
-                                && MagReload::g_MagHold.load(std::memory_order_relaxed))
+                            // Not the Black Mesa crossbow's held magazine: the glove
+                            // keeps the controller's turn on it (ApplyMagReloadBones).
 
                             || (want == ClipHandPose::kGlockSlide && std::strstr(modelName, "v_glock")))
                             t_SnapClipPose = want;

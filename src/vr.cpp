@@ -17500,6 +17500,9 @@ void VR::ApplyTwoHandWeaponAim()
     // Re-set below once the support hand's distance to the gun is known
     // (PhysicalLadderStep: a support grip on the gun is not a ladder grab).
     m_SupportNearGun.store(false, std::memory_order_release);
+    // Set again below once the grip zone is known (an early return left the
+    // last gun's score for the bolt / magazine priority).
+    MagReload::g_SupportScore.store(9.f, std::memory_order_relaxed);
     if (m_GripZoneDbg.valid)
     {
         std::lock_guard<std::mutex> lk(m_GripZoneDbgMutex);
@@ -17668,6 +17671,10 @@ void VR::ApplyTwoHandWeaponAim()
         {
             m_TwoHandActive = false;
             s_leaveSinceMs = 0;
+            // The squeeze that let go is not a new grab: its 0.4 s grace
+            // (squeezeRecent) took the gun again on the next frame while the
+            // hand was still in the zone (user 2026-12-03: finicky to let go).
+            s_squeezeEdgeMs = 0;
         }
         else if (bmvr::g_TwoHandToggleAutoRelease && distToGrip > leaveR)
         {
@@ -17685,14 +17692,18 @@ void VR::ApplyTwoHandWeaponAim()
     }
     else if (m_TwoHandActive)
     {
-        if (pistol)
+        // TwoHandHoldWhileGrip: held for as long as the grip is, wherever
+        // the hand goes (a distance cap let go on tracking jumps with the
+        // grip held). Pistols too (user 2026-12-03: the revolver let go at
+        // 14 cm with the grip held, tester log "Two-hand off dist=5.7 ...
+        // grip=0.93").
+        if (bmvr::g_TwoHandHoldWhileGrip)
+            m_TwoHandActive = holdingSqueeze;
+        else if (pistol)
             m_TwoHandActive = holdingSqueeze && distToGrip <= stayR;
         else
-            // TwoHandHoldWhileGrip: held for as long as the grip is (a
-            // distance cap let go on tracking jumps with the grip held).
-            m_TwoHandActive = bmvr::g_TwoHandHoldWhileGrip ? holdingSqueeze
-                : (holdingSqueeze && lat <= stayR
-                    && along >= (alongMin - slop) && along <= (alongMax + slop));
+            m_TwoHandActive = holdingSqueeze && lat <= stayR
+                && along >= (alongMin - slop) && along <= (alongMax + slop);
     }
     // Press edge in both modes: a grip held since a mag/shell feed (or any
     // squeeze made away from the gun) must not snap onto the gun when the
@@ -17704,7 +17715,7 @@ void VR::ApplyTwoHandWeaponAim()
         // attaches as usual instead of being a separate pump grab.
         && (MagReload::PumpFollowsSupportHand()
             || (!MagReload::g_BoltGrab.load(std::memory_order_relaxed)
-                && !(MagReload::g_NeedRack.load(std::memory_order_relaxed) && MagReload::g_NearBolt.load(std::memory_order_relaxed))
+                && !(MagReload::g_NeedRack.load(std::memory_order_relaxed) && MagReload::RackWins())
                 && !MagReload::XbowHandleFirst()
                 // A slide/handle that can be racked any time (user
                 // 2026-12-01): the nearer of it and the grip spot.
@@ -26347,7 +26358,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // Only a hand that still squeezes the pump works it: opening the
             // hand let the gun swing back to one-handed aim, which read as a
             // full back stroke (user 2026-12-01: letting go pumped a shell out).
-            const bool pumpHeld = handOnPump && grip >= 0.5f;
+            // Toggle grip: the latched hand works it with the grip open
+            // (user 2026-12-03: pumping needed the grip held again).
+            const bool pumpHeld = handOnPump && (bmvr::g_TwoHandGripToggle || grip >= 0.5f);
             // Back stroke at 3/4 of the hand stroke (was 0.85, user
             // 2026-11-21: more lenient).
             if (pumpHeld && pull >= (bmvr::g_PumpStrokeAtController ? 0.75f : 0.85f) && !s_boltFull)
@@ -26781,7 +26794,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         && (w.chambered ? (BoltWins()
                 // Toggle grip: the squeeze that let go of the gun is not a grab.
                 && !(bmvr::g_TwoHandGripToggle && now - g_TwoHandOnMs.load() < 250))
-            : (g_NearBolt.load() || XbowHandleFirst())))
+            : (RackWins() || XbowHandleFirst())))
     {
         boltGrab = true;
         s_boltFull = false;
@@ -26926,16 +26939,33 @@ void VR::UpdateMagReload(uint32_t& buttons)
     }
     if (weapon != kWeaponMp5)
         g_BoltSlap.store(false);
+    // Locked in the notch during this grab: the tug / flick out counts from
+    // the notch (least pull / lift since). It counted from the grab start, so
+    // the hand still back at the lock read as a tug on the next frame: the
+    // handle snapped home and then stayed home (BoltRearm) until the hand
+    // came forward a third of a stroke (user 2026-12-03: "resistance, then a
+    // snap").
+    static bool s_mp5GrabWas = false;
+    static float s_notchPull = 0.f, s_notchLift = 0.f;
+    if (!(boltGrab && weapon == kWeaponMp5))
+        s_mp5GrabWas = false;
     if (boltGrab && weapon == kWeaponMp5)
     {
         static bool s_back = false, s_tug = false;
         static float s_liftAtBack = 0.f;
         const float pull = g_BoltPull.load();
         const float lift = g_BoltLiftCm.load();
+        if (!s_mp5GrabWas)
+        {
+            s_notchPull = 0.f;
+            s_notchLift = 0.f;
+        }
+        s_mp5GrabWas = true;
         if (w.handleLocked)
         {
+            s_notchPull = (std::min)(s_notchPull, pull);
             // Out of the notch: a tug back, or a flick down off the notch.
-            if (pull >= 0.2f || lift <= -2.5f)
+            if (pull >= s_notchPull + 0.2f || lift <= s_notchLift - 2.5f)
                 s_tug = true;
             if (s_tug)
             {
@@ -26967,6 +26997,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 s_back = false;
                 w.handleLocked = true;
                 w.chambered = false;
+                s_notchPull = pull;
+                s_notchLift = lift;
                 sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
                 PulseHandHaptic(OffHandRole(), 2000, 0.6f);
             }

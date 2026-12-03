@@ -209,6 +209,17 @@ namespace MagReload
             && g_NeedRack.load(std::memory_order_relaxed)
             && g_BoltScore.load(std::memory_order_relaxed) < 1.8f;
     }
+    // A bolt / handle that needs racking (MP5 right after a magazine): the
+    // nearer of it and the grip spot takes the squeeze. Was: anywhere in the
+    // (large) bolt zone the bolt took it and the grip could not be taken at
+    // all until the gun was racked (user 2026-12-03: no two-hand grip right
+    // after a reload).
+    inline bool RackWins()
+    {
+        const float b = g_BoltScore.load(std::memory_order_relaxed);
+        const float s = g_SupportScore.load(std::memory_order_relaxed);
+        return b < 1.f && (s >= 1.f || b < s);
+    }
     inline bool BoltWins()
     {
         const float b = g_BoltScore.load(std::memory_order_relaxed);
