@@ -151,6 +151,12 @@ namespace MagReload
     // then keeps the turn it had on the gun when it took hold.
     extern std::atomic<float> g_GunAxes[9];
     extern std::atomic<bool> g_GloveLockTurn;
+    // Blue Shift crossbow bolt on its rail: the glove keeps the turn it had on
+    // the gun when the bolt locked on (g_GunAxes), turned about the bolt's grip
+    // point (controller frame, as g_LeftPalmLocal); g_GloveRailTurnMs = when
+    // last set (0 = off).
+    extern std::atomic<float> g_GloveRailPivot[3];
+    extern std::atomic<unsigned> g_GloveRailTurnMs;
     // The crossbow lever's grip point (world, as drawn) while the off hand
     // holds it: the glove pass puts its pinch there after its turn lock.
     extern std::atomic<float> g_HandleTarget[3];

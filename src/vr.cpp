@@ -25117,6 +25117,8 @@ std::atomic<float> MagReload::g_GloveShift[3]{};
 std::atomic<unsigned> MagReload::g_GloveShiftMs{ 0 };
 std::atomic<float> MagReload::g_GunAxes[9]{};
 std::atomic<bool> MagReload::g_GloveLockTurn{ false };
+std::atomic<float> MagReload::g_GloveRailPivot[3]{};
+std::atomic<unsigned> MagReload::g_GloveRailTurnMs{ 0 };
 std::atomic<float> MagReload::g_HandleTarget[3]{};
 std::atomic<unsigned> MagReload::g_HandleTargetMs{ 0 };
 std::atomic<float> MagReload::g_HandleAxis[3]{};

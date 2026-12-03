@@ -2286,6 +2286,57 @@ bool BmVrGloves::DrawForEye(
             }
             s_lockWas = lock;
         }
+        // Blue Shift crossbow bolt on its rail: the glove keeps the turn it had
+        // on the gun when the bolt locked on, about the bolt's grip point, so
+        // the shift below still puts that point on the bolt (user 2026-12-03:
+        // the hand could be turned around the bolt going in).
+        if (i == 0)
+        {
+            static bool s_railTurnWas = false;
+            static float s_railRel[3][3];
+            const unsigned rms = MagReload::g_GloveRailTurnMs.load(std::memory_order_relaxed);
+            const bool on = rms && GetTickCount() - rms < 100;
+            float s = 0.f;
+            for (int r = 0; r < 3; ++r)
+                s += VrHandMath::Get(world, r, 0) * VrHandMath::Get(world, r, 0);
+            s = std::sqrt(s);
+            if (on && s > 1e-6f)
+            {
+                float G[3][3], W[3][3];
+                for (int c = 0; c < 3; ++c)
+                    for (int r = 0; r < 3; ++r)
+                        G[r][c] = MagReload::g_GunAxes[c * 3 + r].load(std::memory_order_relaxed);
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 3; ++c)
+                        W[r][c] = VrHandMath::Get(world, r, c) / s;
+                if (!s_railTurnWas)
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 3; ++c)
+                            s_railRel[r][c] = G[0][r] * W[0][c] + G[1][r] * W[1][c] + G[2][r] * W[2][c];
+                float N[3][3];
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 3; ++c)
+                        N[r][c] = G[r][0] * s_railRel[0][c] + G[r][1] * s_railRel[1][c] + G[r][2] * s_railRel[2][c];
+                Vector cf, cr, cu;
+                QAngle::AngleVectors(*angles[0], &cf, &cr, &cu);
+                const Vector P = *origins[0] + cf * MagReload::g_GloveRailPivot[0].load(std::memory_order_relaxed)
+                    + cr * MagReload::g_GloveRailPivot[1].load(std::memory_order_relaxed)
+                    + cu * MagReload::g_GloveRailPivot[2].load(std::memory_order_relaxed);
+                const float t[3] = { VrHandMath::Get(world, 0, 3) - P.x, VrHandMath::Get(world, 1, 3) - P.y,
+                    VrHandMath::Get(world, 2, 3) - P.z };
+                float lt[3];
+                for (int k = 0; k < 3; ++k)
+                    lt[k] = W[0][k] * t[0] + W[1][k] * t[1] + W[2][k] * t[2];
+                const float Pv[3] = { P.x, P.y, P.z };
+                for (int r = 0; r < 3; ++r)
+                {
+                    for (int c = 0; c < 3; ++c)
+                        VrHandMath::Set(world, r, c, s * N[r][c]);
+                    VrHandMath::Set(world, r, 3, Pv[r] + N[r][0] * lt[0] + N[r][1] * lt[1] + N[r][2] * lt[2]);
+                }
+            }
+            s_railTurnWas = on && s > 1e-6f;
+        }
         // A magazine / bolt riding its rail: the glove stays on it (moved
         // after the fist measurements above, which must stay controller-based);
         // once it is in (or off the rail) the glove eases back over 0.2 s.

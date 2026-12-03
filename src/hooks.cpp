@@ -8511,6 +8511,24 @@ namespace
                         std::memcpy(t_Ghost.magM, m, sizeof(t_Ghost.magM));
                         t_Ghost.mag = true;
                     }
+                    // Blue Shift crossbow bolt: the hand keeps its turn on the
+                    // gun, about the bolt (user 2026-12-03: it could still be
+                    // turned around the bolt going in; only its place was set).
+                    if (drawBack && handOk)
+                    {
+                        const Vector pv = handC - hand;
+                        MagReload::g_GloveRailPivot[0].store(pv.Dot(hf), std::memory_order_relaxed);
+                        MagReload::g_GloveRailPivot[1].store(pv.Dot(hr), std::memory_order_relaxed);
+                        MagReload::g_GloveRailPivot[2].store(pv.Dot(hu), std::memory_order_relaxed);
+                        const Vector ax[3] = { MirrorGunDir(f), MirrorGunDir(r), MirrorGunDir(u) };
+                        for (int i = 0; i < 3; ++i)
+                        {
+                            MagReload::g_GunAxes[i * 3 + 0].store(ax[i].x, std::memory_order_relaxed);
+                            MagReload::g_GunAxes[i * 3 + 1].store(ax[i].y, std::memory_order_relaxed);
+                            MagReload::g_GunAxes[i * 3 + 2].store(ax[i].z, std::memory_order_relaxed);
+                        }
+                        MagReload::g_GloveRailTurnMs.store(now ? now : 1, std::memory_order_relaxed);
+                    }
                     // The glove goes with it: it holds the magazine / bolt on
                     // the rail, not the controller.
                     {
