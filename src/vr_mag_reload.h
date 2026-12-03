@@ -166,6 +166,9 @@ namespace MagReload
     // point (controller frame, as g_LeftPalmLocal); g_GloveRailTurnMs = when
     // last set (0 = off).
     extern std::atomic<float> g_GloveRailPivot[3];
+    // Where that grip point goes on the gun (world, mirrored as drawn): the
+    // game-drawn hand's anchor (EngineOffHand::kGunMag).
+    extern std::atomic<float> g_GloveRailTarget[3];
     extern std::atomic<unsigned> g_GloveRailTurnMs;
     // The crossbow lever's grip point (world, as drawn) while the off hand
     // holds it: the glove pass puts its pinch there after its turn lock.

@@ -56,7 +56,11 @@ namespace EngineOffHand
     // gun's own (stock) left wrist; the hand then moves with the drawn gun,
     // not with the controller between frames (user 2026-12-02: it wobbled
     // and sat off the handle).
-    enum Anchor { kController = 0, kXbowKnob = 1, kGunWrist = 2 };
+    // kGunMag: a magazine on its rail or held seated (the hand is on it, so it
+    // goes with the gun of this draw; against the controller it lagged the
+    // gun a frame: the hand wiggled on the held crossbow magazine, user
+    // 2026-12-04).
+    enum Anchor { kController = 0, kXbowKnob = 1, kGunWrist = 2, kGunMag = 3 };
     inline void Publish(int side, const float rel[kJoints][12], int anchor = kController)
     {
         Shared& s = State();
@@ -80,6 +84,8 @@ namespace EngineOffHand
     // The crossbow knob frame as the viewmodel pass has it this draw (hooks).
     struct KnobFrame { float e[3][3]; float t[3]; unsigned ms; };
     inline thread_local KnobFrame t_Knob{};
+    // The held magazine's frame this draw (gun axes, the point the hand holds).
+    inline thread_local KnobFrame t_MagHold{};
     // GetTickCount() of the last viewmodel draw that drew that hand.
     inline std::atomic<unsigned> g_DrawnMs[2]{};
 }

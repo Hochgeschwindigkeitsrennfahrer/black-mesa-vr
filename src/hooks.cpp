@@ -7941,6 +7941,23 @@ namespace
                             MagReload::g_GunAxes[i * 3 + 1].store(ax[i].y, std::memory_order_relaxed);
                             MagReload::g_GunAxes[i * 3 + 2].store(ax[i].z, std::memory_order_relaxed);
                         }
+                        {
+                            // The game-drawn hand's anchor (kGunMag) this draw.
+                            const Vector tg = MirrorGunPoint((seatC + A * p));
+                            MagReload::g_GloveRailTarget[0].store(tg.x, std::memory_order_relaxed);
+                            MagReload::g_GloveRailTarget[1].store(tg.y, std::memory_order_relaxed);
+                            MagReload::g_GloveRailTarget[2].store(tg.z, std::memory_order_relaxed);
+                            for (int a = 0; a < 3; ++a)
+                            {
+                                EngineOffHand::t_MagHold.e[a][0] = ax[a].x;
+                                EngineOffHand::t_MagHold.e[a][1] = ax[a].y;
+                                EngineOffHand::t_MagHold.e[a][2] = ax[a].z;
+                            }
+                            EngineOffHand::t_MagHold.t[0] = tg.x;
+                            EngineOffHand::t_MagHold.t[1] = tg.y;
+                            EngineOffHand::t_MagHold.t[2] = tg.z;
+                            EngineOffHand::t_MagHold.ms = now ? now : 1;
+                        }
                         MagReload::g_GloveRailTurnMs.store(now ? now : 1, std::memory_order_relaxed);
                     }
                     MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
@@ -8782,6 +8799,23 @@ namespace
                             MagReload::g_GunAxes[i * 3 + 0].store(ax[i].x, std::memory_order_relaxed);
                             MagReload::g_GunAxes[i * 3 + 1].store(ax[i].y, std::memory_order_relaxed);
                             MagReload::g_GunAxes[i * 3 + 2].store(ax[i].z, std::memory_order_relaxed);
+                        }
+                        {
+                            // The game-drawn hand's anchor (kGunMag) this draw.
+                            const Vector tg = MirrorGunPoint(local(m, def.magCenter));
+                            MagReload::g_GloveRailTarget[0].store(tg.x, std::memory_order_relaxed);
+                            MagReload::g_GloveRailTarget[1].store(tg.y, std::memory_order_relaxed);
+                            MagReload::g_GloveRailTarget[2].store(tg.z, std::memory_order_relaxed);
+                            for (int a = 0; a < 3; ++a)
+                            {
+                                EngineOffHand::t_MagHold.e[a][0] = ax[a].x;
+                                EngineOffHand::t_MagHold.e[a][1] = ax[a].y;
+                                EngineOffHand::t_MagHold.e[a][2] = ax[a].z;
+                            }
+                            EngineOffHand::t_MagHold.t[0] = tg.x;
+                            EngineOffHand::t_MagHold.t[1] = tg.y;
+                            EngineOffHand::t_MagHold.t[2] = tg.z;
+                            EngineOffHand::t_MagHold.ms = now ? now : 1;
                         }
                         MagReload::g_GloveRailTurnMs.store(now ? now : 1, std::memory_order_relaxed);
                     }
@@ -15723,6 +15757,16 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         hr = Vector(x[1], x[5], x[9]);
                         hu = Vector(x[2], x[6], x[10]);
                         hp = Vector(x[3], x[7], x[11]);
+                        base = VectorNormalize(hf) > 1e-4f && VectorNormalize(hr) > 1e-4f && VectorNormalize(hu) > 1e-4f;
+                    }
+                    else if (t_EngineOffAnchor == EngineOffHand::kGunMag && EngineOffHand::t_MagHold.ms
+                        && GetTickCount() - EngineOffHand::t_MagHold.ms < 50)
+                    {
+                        const EngineOffHand::KnobFrame& mh = EngineOffHand::t_MagHold;
+                        hf = Vector(mh.e[0][0], mh.e[0][1], mh.e[0][2]);
+                        hr = Vector(mh.e[1][0], mh.e[1][1], mh.e[1][2]);
+                        hu = Vector(mh.e[2][0], mh.e[2][1], mh.e[2][2]);
+                        hp = Vector(mh.t[0], mh.t[1], mh.t[2]);
                         base = VectorNormalize(hf) > 1e-4f && VectorNormalize(hr) > 1e-4f && VectorNormalize(hu) > 1e-4f;
                     }
                     else if (t_EngineOffAnchor == EngineOffHand::kController && OffhandPoseInGunFrame(m_VR, hp, ha))

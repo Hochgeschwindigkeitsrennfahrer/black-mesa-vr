@@ -1392,6 +1392,9 @@ namespace
 
     // The crossbow knob frame the off glove was set on this frame (fixed grip).
     bool g_KnobAnchorOn = false;
+    // The glove on a magazine (rail / held seated, its turn locked): the
+    // game-drawn hand goes with the magazine (EngineOffHand::kGunMag).
+    bool g_MagAnchorOn = false;
     Vector g_KnobE[3];
     Vector g_KnobT;
     // The gun's own left wrist the off glove was set on this frame (tau /
@@ -2298,6 +2301,7 @@ bool BmVrGloves::DrawForEye(
             const unsigned rms = MagReload::g_GloveRailTurnMs.load(std::memory_order_relaxed);
             const DWORD nowT = GetTickCount();
             const bool on = rms && nowT - rms < 100;
+            g_MagAnchorOn = false;
             float s = 0.f;
             for (int r = 0; r < 3; ++r)
                 s += VrHandMath::Get(world, r, 0) * VrHandMath::Get(world, r, 0);
@@ -2344,6 +2348,7 @@ bool BmVrGloves::DrawForEye(
                         VrHandMath::Set(world, r, c, s * N[r][c]);
                     VrHandMath::Set(world, r, 3, Pv[r] + N[r][0] * lt[0] + N[r][1] * lt[1] + N[r][2] * lt[2]);
                 }
+                g_MagAnchorOn = on;
                 if (!on)
                 {
                     // Easing out: locked -> controller, the turn kept a rotation
@@ -2595,6 +2600,7 @@ bool BmVrGloves::DrawForEye(
                 Vector co = *origins[i];
                 const bool knob = !rightHand && g_KnobAnchorOn;
                 const bool gunWrist = !rightHand && !knob && g_XenAnchorOn;
+                const bool magHeld = !rightHand && !knob && !gunWrist && g_MagAnchorOn;
                 if (knob)
                 {
                     cf = g_KnobE[0];
@@ -2608,6 +2614,20 @@ bool BmVrGloves::DrawForEye(
                     cr = g_XenE[1];
                     cu = g_XenE[2];
                     co = g_XenT;
+                }
+                else if (magHeld)
+                {
+                    for (int a = 0; a < 3; ++a)
+                    {
+                        Vector e(MagReload::g_GunAxes[a * 3 + 0].load(std::memory_order_relaxed),
+                            MagReload::g_GunAxes[a * 3 + 1].load(std::memory_order_relaxed),
+                            MagReload::g_GunAxes[a * 3 + 2].load(std::memory_order_relaxed));
+                        VectorNormalize(e);
+                        (a == 0 ? cf : a == 1 ? cr : cu) = e;
+                    }
+                    co = Vector(MagReload::g_GloveRailTarget[0].load(std::memory_order_relaxed),
+                        MagReload::g_GloveRailTarget[1].load(std::memory_order_relaxed),
+                        MagReload::g_GloveRailTarget[2].load(std::memory_order_relaxed));
                 }
                 const float k = hand.asset.sourceUnitScale;
                 float rel[EngineOffHand::kJoints][12];
@@ -2632,7 +2652,7 @@ bool BmVrGloves::DrawForEye(
                     }
                 }
                 EngineOffHand::Publish(rightHand ? 1 : 0, rel, knob ? EngineOffHand::kXbowKnob
-                    : gunWrist ? EngineOffHand::kGunWrist : EngineOffHand::kController);
+                    : gunWrist ? EngineOffHand::kGunWrist : magHeld ? EngineOffHand::kGunMag : EngineOffHand::kController);
             }
             const unsigned em = EngineOffHand::g_DrawnMs[rightHand ? 1 : 0].load(std::memory_order_relaxed);
             if (em && GetTickCount() - em < 150)
