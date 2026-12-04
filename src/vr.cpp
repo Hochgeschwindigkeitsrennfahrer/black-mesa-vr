@@ -17741,10 +17741,12 @@ void VR::ApplyTwoHandWeaponAim()
     // Left-handed mode: mirrored (the gun is).
     const float underY = (leftHanded ? 0.01f : -0.01f) * scale + zoneTune2.right * 0.01f * scale;
     const float underZ = -0.127f * scale + zoneTune2.up * 0.01f * scale;
-    // One spot only (user 2026-12-02: two were too many): the under-grip one is off.
-    const float distUnder = 1e9f;
+    // Back on (user 2026-12-04: it was switched off in 76def5a for another
+    // issue and not switched on again before the release; the cupping hand
+    // under the grip is sorely missed).
+    const float distUnder = (pistol && !xenHandle)
+        ? (d - (F0 * underX + R0 * underY + U0 * underZ)).Length() : 1e9f;
     const float underR = 0.08f * gripScale * scale * zoneTune2.size;
-    (void)underX; (void)underY; (void)underZ; (void)xenHandle;
     // The grip zone as a box in the gun's frame, each side tuned
     // (vr_grab_zones.cpp): pistols around the grip spot, long guns along
     // their rail.
