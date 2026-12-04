@@ -26313,6 +26313,23 @@ void VR::UpdateMagReload(uint32_t& buttons)
         if (!s_tinkAt)
             s_tinkAt = 1;
     };
+    // A live round thrown out of the chamber by working the action (MP5
+    // charging handle, glock slide, ...): it flies out and lands either way;
+    // it leaves the count only with "Ejected rounds are lost" (VrMagDiscard).
+    // One place for every rack path (user 2026-12-04: the MP5 handle had its
+    // own copy and kept costing a round after the slide was fixed).
+    auto ejectChamberedRound = [&]() {
+        if (clip <= 0)
+            return;
+        if (bmvr::g_VrMagDiscard && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+        {
+            clip -= 1;
+            s_ownClip = clip;
+            s_ownClipMs = now;
+        }
+        g_RoundEjectTick.store(now ? now : 1);
+        tinkLater(false);
+    };
     if (s_tinkAt && static_cast<int>(now - s_tinkAt) >= 0)
     {
         s_tinkAt = 0;
@@ -27303,19 +27320,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
             {
                 s_back = true;
                 s_liftAtBack = lift;
-                // Lost only with "Ejected rounds are lost" (VrMagDiscard), as
-                // the glock slide below (user 2026-12-04).
-                if (w.chambered && clip > 0)
-                {
-                    if (bmvr::g_VrMagDiscard && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
-                    {
-                        clip -= 1;
-                        s_ownClip = clip;
-                        s_ownClipMs = now;
-                    }
-                    g_RoundEjectTick.store(now ? now : 1);
-                    tinkLater(false);
-                }
+                if (w.chambered)
+                    ejectChamberedRound();
                 w.chambered = false;
                 PulseHandHaptic(OffHandRole(), 1500, 0.5f);
             }
@@ -27413,21 +27419,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
             s_boltFull = true;
             s_slideArmed = false;
             const bool wasChambered = w.chambered;
-            // The thrown-out round is lost only with "Ejected rounds are lost"
-            // (VrMagDiscard; user 2026-12-04: a rack that was not needed cost a
-            // round with it off). Off: it flies out all the same, the count
-            // keeps it, as an ejected magazine's rounds.
-            if (wasChambered && clip > 0)
-            {
-                if (bmvr::g_VrMagDiscard && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
-                {
-                    clip -= 1;
-                    s_ownClip = clip;
-                    s_ownClipMs = now;
-                }
-                g_RoundEjectTick.store(now ? now : 1);
-                tinkLater(false);
-            }
+            if (wasChambered)
+                ejectChamberedRound();
             // A loaded magazine chambers a round; without one it only
             // cycles (the glock slide then stays back). Blue Shift's crossbow:
             // the bolt is on the string (the game's own refill of its one
