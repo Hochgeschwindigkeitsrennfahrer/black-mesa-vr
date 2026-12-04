@@ -7674,10 +7674,14 @@ void VR::ProcessInput()
             if (s_trainLog < 40)
             {
                 const uint32_t held = m_HeldButtons.load(std::memory_order_acquire);
-                Game::logMsg("Train controls %s: flags 0x%X (on ground %d), last buttons use %d fwd %d back %d left %d right %d jump %d",
+                // Eye position + map: Blue Shift bs_c2m0a sets this bit with no train in the map
+                // (2026-12-04, toggling while walking); the spot tells which entity does it.
+                Game::logMsg("Train controls %s: flags 0x%X (on ground %d), last buttons use %d fwd %d back %d left %d right %d jump %d, eye (%.0f,%.0f,%.0f) map=%s carrying=%d",
                     onTrain ? "taken" : "released", flags < 0 ? 0 : flags, flags >= 0 ? (flags & 1) : -1,
                     (held & IN_USE) ? 1 : 0, (held & IN_FORWARD) ? 1 : 0, (held & IN_BACK) ? 1 : 0,
-                    (held & IN_MOVELEFT) ? 1 : 0, (held & IN_MOVERIGHT) ? 1 : 0, (held & IN_JUMP) ? 1 : 0);
+                    (held & IN_MOVELEFT) ? 1 : 0, (held & IN_MOVERIGHT) ? 1 : 0, (held & IN_JUMP) ? 1 : 0,
+                    m_SetupOrigin.x, m_SetupOrigin.y, m_SetupOrigin.z, m_CurrentMapName.c_str(),
+                    GrabControllerRecentlyActive() ? 1 : 0);
                 ++s_trainLog;
             }
             m_OnTrainControls = onTrain;
@@ -7746,8 +7750,9 @@ void VR::ProcessInput()
         // hand while carrying). One short pulse per press, added to the final
         // usercmd in Hooks::dCreateMove (past the empty-hands fire strip and
         // the gun filters); never IN_ATTACK2 there, that drops the prop.
-        const bool carrying = m_GrabLatched && GrabControllerRecentlyActive()
-            && !m_OnGun && !m_OnTrainControls;
+        // The grab controller ticking = a prop is carried, whatever FL_ONTRAIN says: real
+        // train controls carry nothing, and Blue Shift sets that bit away from trains.
+        const bool carrying = m_GrabLatched && GrabControllerRecentlyActive() && !m_OnGun;
         static bool s_carryAltWas = false;
         const bool carryAlt = !menuOwnsButtons && carrying && PressedDigitalAction(m_ActionSecondaryAttack);
         if (carryAlt && !s_carryAltWas)
@@ -10954,8 +10959,9 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
     auto startDropPulse = [&]() {
         if (m_UseDropRetries >= 3)
             return;
-        // A second Use lets go of train controls; nothing is carried there.
-        if (m_OnTrainControls)
+        // A second Use lets go of train controls; nothing is carried there. A ticking grab
+        // controller means a carried prop (Blue Shift sets FL_ONTRAIN away from trains).
+        if (m_OnTrainControls && !GrabControllerRecentlyActive())
         {
             static int s_trainPulseLog;
             if (s_trainPulseLog < 8)
