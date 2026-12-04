@@ -6786,8 +6786,12 @@ namespace
     // the hand has pulled the knob; drawn once it clicked (g_NeedRack off).
     float BsXbowStringDraw()
     {
+        // No bolt on: the slider follows a hand on the knob (user 2026-12-04,
+        // to play with it), never as far as 1 (the game's own idle then
+        // stands, and unloaded that is the loose string).
         if (MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kLoaded)
-            return 0.f;
+            return MagReload::g_BoltGrab.load(std::memory_order_relaxed)
+                ? std::clamp(MagReload::g_BoltPull.load(std::memory_order_relaxed), 0.f, 0.999f) : 0.f;
         if (!MagReload::g_NeedRack.load(std::memory_order_relaxed))
             return 1.f;
         return MagReload::g_BoltGrab.load(std::memory_order_relaxed)

@@ -25795,6 +25795,56 @@ const ClipHandPose::Pose& ClipHandPose::Get(int id)
                     o[r * 4 + c] = p.object[r * 4 + 0] * T[c] + p.object[r * 4 + 1] * T[4 + c] + p.object[r * 4 + 2] * T[8 + c]
                         + (c == 3 ? p.object[r * 4 + 3] : 0.f);
             std::memcpy(p.object, o, sizeof(o));
+            // Fingers fitted to the magazine (user screenshots 2026-12-04):
+            // the thumb sank into its side (the magazine centre lands 0.19
+            // units nearer the thumb than in Black Mesa); turned 12 deg away
+            // it stood clear off it, so 5 deg. The four fingers curled past
+            // its far edge with a gap to it: turned 8 deg towards it. Each
+            // chain turns as a whole about its base joint, in the plane of
+            // base -> third joint and base -> magazine centre.
+            {
+                const float mc[3] = { 0.00f, -0.39f, 0.94f }; // WeaponDef magCenter, Blue Shift mp5
+                float c[3];
+                for (int r = 0; r < 3; ++r)
+                    c[r] = o[r * 4 + 0] * mc[0] + o[r * 4 + 1] * mc[1] + o[r * 4 + 2] * mc[2] + o[r * 4 + 3];
+                // deg > 0: towards the magazine centre.
+                auto turnChain = [&](int first, float deg) {
+                    float b[3], v[3], w[3];
+                    for (int r = 0; r < 3; ++r)
+                    {
+                        b[r] = p.fingers[first][r * 4 + 3];
+                        v[r] = p.fingers[first + 2][r * 4 + 3] - b[r];
+                        w[r] = c[r] - b[r];
+                    }
+                    float k[3] = { v[1] * w[2] - v[2] * w[1], v[2] * w[0] - v[0] * w[2], v[0] * w[1] - v[1] * w[0] };
+                    const float kl = std::sqrt(k[0] * k[0] + k[1] * k[1] + k[2] * k[2]);
+                    if (kl < 1e-4f)
+                        return;
+                    for (float& x : k)
+                        x /= kl;
+                    const float a = deg * (3.14159265f / 180.f);
+                    const float ca = std::cos(a), sa = std::sin(a), t = 1.f - ca;
+                    const float R[3][3] = {
+                        { ca + k[0] * k[0] * t, k[0] * k[1] * t - k[2] * sa, k[0] * k[2] * t + k[1] * sa },
+                        { k[1] * k[0] * t + k[2] * sa, ca + k[1] * k[1] * t, k[1] * k[2] * t - k[0] * sa },
+                        { k[2] * k[0] * t - k[1] * sa, k[2] * k[1] * t + k[0] * sa, ca + k[2] * k[2] * t } };
+                    for (int j = first; j < first + 3; ++j)
+                    {
+                        float* f = p.fingers[j];
+                        float n[12];
+                        for (int r = 0; r < 3; ++r)
+                        {
+                            for (int col = 0; col < 3; ++col)
+                                n[r * 4 + col] = R[r][0] * f[0 * 4 + col] + R[r][1] * f[1 * 4 + col] + R[r][2] * f[2 * 4 + col];
+                            n[r * 4 + 3] = b[r] + R[r][0] * (f[3] - b[0]) + R[r][1] * (f[7] - b[1]) + R[r][2] * (f[11] - b[2]);
+                        }
+                        std::memcpy(f, n, sizeof(n));
+                    }
+                };
+                turnChain(0, -5.f); // thumb
+                for (int first = 3; first < 15; first += 3)
+                    turnChain(first, 8.f); // index, middle, ring, pinky
+            }
             return p;
         }();
         return s_mp5Mag;
@@ -27019,7 +27069,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // slide/handle and not out of a two-hand grip.
     // Glock: the slide can be taken any time, also with no magazine or run
     // dry and held open (user 2026-12-02: to play with it).
-    else if (!boltGrab && gripRecent && w.mag != kInHand && (slideReadyNow() || weapon == kWeaponGlock) && !TwoHandGripActive()
+    // Blue Shift's crossbow: its handle too, with no bolt on (user
+    // 2026-12-04: to play with it); it then does not stay back (below).
+    else if (!boltGrab && gripRecent && w.mag != kInHand
+        && (slideReadyNow() || weapon == kWeaponGlock || (def.singleShot && StringDrawn(def))) && !TwoHandGripActive()
         && !(StringDrawn(def) && w.chambered)
         && (w.chambered ? (BoltWins()
                 // Toggle grip: the squeeze that let go of the gun is not a grab.
@@ -27339,6 +27392,14 @@ void VR::UpdateMagReload(uint32_t& buttons)
             chamberSound();
             ReloadHaptic(ReloadFeel::Chamber);
             Game::logMsg("Mag reload: %s slide released from the hold-open (pull %.2f), chambered 1", def.name, pull);
+        }
+        // Blue Shift's crossbow drawn with no bolt on: nothing catches the
+        // slider, so no click and no lock; it goes home when let go.
+        else if (pull >= 0.85f && !s_boltFull && def.singleShot && StringDrawn(def) && w.mag != kLoaded)
+        {
+            s_boltFull = true;
+            s_slideArmed = false;
+            Game::logMsg("Mag reload: %s handle drawn with no bolt on (pull %.2f), goes home when let go", def.name, pull);
         }
         // A drawn crossbow still held (the hand stays on its lever until the
         // grip opens): a second stroke does not throw the bolt out.
