@@ -27408,11 +27408,18 @@ void VR::UpdateMagReload(uint32_t& buttons)
             s_boltFull = true;
             s_slideArmed = false;
             const bool wasChambered = w.chambered;
-            if (wasChambered && clip > 0 && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+            // The thrown-out round is lost only with "Ejected rounds are lost"
+            // (VrMagDiscard; user 2026-12-04: a rack that was not needed cost a
+            // round with it off). Off: it flies out all the same, the count
+            // keeps it, as an ejected magazine's rounds.
+            if (wasChambered && clip > 0)
             {
-                clip -= 1;
-                s_ownClip = clip;
-                s_ownClipMs = now;
+                if (bmvr::g_VrMagDiscard && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+                {
+                    clip -= 1;
+                    s_ownClip = clip;
+                    s_ownClipMs = now;
+                }
                 g_RoundEjectTick.store(now ? now : 1);
                 tinkLater(false);
             }
