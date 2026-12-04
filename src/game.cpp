@@ -789,6 +789,7 @@ namespace
     int g_nvAirFinished = -1;
     int g_nvMoveType = -1;
     int g_nvFlags = -1;
+    int g_nvGroundEntity = -1;
     bool g_nvScanned = false;
 
     const char* FindStringInImage(const unsigned char* base, size_t size, const char* s)
@@ -980,6 +981,10 @@ void Game::ScanWristHudNetVars()
     // m_fFlags (FL_ONGROUND bit 0, FL_ONTRAIN bit 4, FL_CLIENT bit 8): train controls.
     g_nvFlags = FindRecvPropOffsetPlus4(
         base, imgSize, "m_fFlags", 0x100, 0x600);
+    // m_hGroundEntity (EHANDLE, index in the low 12 bits): train controls = FL_ONTRAIN while
+    // standing on a train. A game_ui sets FL_ONTRAIN too (Blue Shift bs_c2m0a, 2026-12-04).
+    g_nvGroundEntity = FindRecvPropOffsetPlus4(base, imgSize, "m_hGroundEntity", 0x100, 0x1000);
+    Game::logMsg("VR netvars m_fFlags=%d m_hGroundEntity=%d", g_nvFlags, g_nvGroundEntity);
     Game::logMsg("Wrist HUD netvars health=%d armor=%d clip1=%d clip2=%d ammo=%d primType=%d secType=%d",
         g_nvHealth, g_nvArmor, g_nvClip1, g_nvClip2, g_nvAmmoBase, g_nvPrimaryAmmoType,
         g_nvSecondaryAmmoType);
@@ -1109,6 +1114,42 @@ int Game::LocalPlayerFlags()
         return -1;
     }
     return value;
+}
+
+const char* Game::LocalPlayerGroundNetworkName()
+{
+    ScanWristHudNetVars();
+    if (g_nvGroundEntity < 0 || !m_EngineClient || !m_ClientEntityList)
+        return nullptr;
+    const int local = m_EngineClient->GetLocalPlayer();
+    void* player = local > 0 ? m_ClientEntityList->GetClientEntity(local) : nullptr;
+    if (!player)
+        return nullptr;
+    uint32_t handle = 0xFFFFFFFFu;
+    BMVR_TRY
+    {
+        handle = *reinterpret_cast<volatile uint32_t*>(static_cast<unsigned char*>(player) + g_nvGroundEntity);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        g_nvGroundEntity = -1;
+        return nullptr;
+    }
+    if (handle == 0xFFFFFFFFu)
+        return "";
+    // A valid EHANDLE: serial in the high bits, entity index < 4096 in the low 12. Anything
+    // else means the offset is wrong: retire it (back to the flag-only check).
+    const int index = static_cast<int>(handle & 0xFFFu);
+    if ((handle >> 12) > 0xFFFFFu || index >= 4096)
+    {
+        Game::logMsg("VR m_hGroundEntity at +0x%X read 0x%X, not a handle: offset retired", g_nvGroundEntity, handle);
+        g_nvGroundEntity = -1;
+        return nullptr;
+    }
+    if (index == 0)
+        return "";   // the world
+    const char* name = GetEntityNetworkName(index);
+    return name ? name : "";
 }
 
 bool Game::LocalPlayerAbsOrigin(Vector& out)

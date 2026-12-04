@@ -101,6 +101,10 @@ public:
     // MOVETYPE_* of the local player (9 = ladder), -1 when unavailable.
     int LocalPlayerMoveType();
     int LocalPlayerFlags();
+    // Network class name of what the local player stands on ("" = world/none), nullptr = unknown
+    // (m_hGroundEntity not found). Tells train controls (standing on an entity) from a game_ui
+    // (standing on the world): both set FL_ONTRAIN.
+    const char* LocalPlayerGroundNetworkName();
     int LocalPlayerWaterLevel();
     bool LocalPlayerAbsOrigin(Vector& out);
     // m_vecVelocity of the local player: its own movement, without what a

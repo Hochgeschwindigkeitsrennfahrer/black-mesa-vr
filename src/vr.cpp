@@ -7667,7 +7667,23 @@ void VR::ProcessInput()
 
     {
         const int flags = (!paused && m_Game) ? m_Game->LocalPlayerFlags() : -1;
-        const bool onTrain = flags >= 0 && (flags & (1 << 4)) != 0;
+        // FL_ONTRAIN alone is not train controls: a game_ui sets it too (Blue Shift bs_c2m0a,
+        // its fire-button watcher, while the player walks freely on the world). Real controls =
+        // also standing on an entity: the train or a solid part parented to it (Black Mesa's
+        // trams carry a func_breakable). Ground unknown (no m_hGroundEntity): the flag alone.
+        const char* ground = (flags >= 0 && (flags & (1 << 4))) ? m_Game->LocalPlayerGroundNetworkName() : nullptr;
+        const bool flagOnTrain = flags >= 0 && (flags & (1 << 4)) != 0;
+        const bool onTrain = flagOnTrain && (!ground || ground[0] != 0);
+        static bool s_gameUiFlagWas = false;
+        const bool gameUiFlag = flagOnTrain && !onTrain;
+        if (gameUiFlag != s_gameUiFlagWas)
+        {
+            static int s_gameUiLog;
+            if (s_gameUiLog++ < 20)
+                Game::logMsg("FL_ONTRAIN %s while standing on the world (map=%s): a game_ui, not train controls",
+                    gameUiFlag ? "set" : "cleared", m_CurrentMapName.c_str());
+            s_gameUiFlagWas = gameUiFlag;
+        }
         if (onTrain != m_OnTrainControls)
         {
             static int s_trainLog;
@@ -7676,12 +7692,12 @@ void VR::ProcessInput()
                 const uint32_t held = m_HeldButtons.load(std::memory_order_acquire);
                 // Eye position + map: Blue Shift bs_c2m0a sets this bit with no train in the map
                 // (2026-12-04, toggling while walking); the spot tells which entity does it.
-                Game::logMsg("Train controls %s: flags 0x%X (on ground %d), last buttons use %d fwd %d back %d left %d right %d jump %d, eye (%.0f,%.0f,%.0f) map=%s carrying=%d",
+                Game::logMsg("Train controls %s: flags 0x%X (on ground %d), last buttons use %d fwd %d back %d left %d right %d jump %d, eye (%.0f,%.0f,%.0f) map=%s carrying=%d ground '%s'",
                     onTrain ? "taken" : "released", flags < 0 ? 0 : flags, flags >= 0 ? (flags & 1) : -1,
                     (held & IN_USE) ? 1 : 0, (held & IN_FORWARD) ? 1 : 0, (held & IN_BACK) ? 1 : 0,
                     (held & IN_MOVELEFT) ? 1 : 0, (held & IN_MOVERIGHT) ? 1 : 0, (held & IN_JUMP) ? 1 : 0,
                     m_SetupOrigin.x, m_SetupOrigin.y, m_SetupOrigin.z, m_CurrentMapName.c_str(),
-                    GrabControllerRecentlyActive() ? 1 : 0);
+                    GrabControllerRecentlyActive() ? 1 : 0, ground ? ground : "?");
                 ++s_trainLog;
             }
             m_OnTrainControls = onTrain;
@@ -9660,7 +9676,8 @@ bool VR::RoomscaleWish(Vector& wish, bool onLadder)
     else
     {
         const int flags = m_Game->LocalPlayerFlags();
-        if (flags >= 0 && (flags & (16 | 64 | 128)))   // FL_ONTRAIN | FL_FROZEN | FL_ATCONTROLS
+        // FL_FROZEN | FL_ATCONTROLS, or real train controls (FL_ONTRAIN alone can be a game_ui).
+        if ((flags >= 0 && (flags & (64 | 128))) || m_OnTrainControls)
             why = "frozen or at controls";
         else if (m_Game->LocalPlayerWaterLevel() >= 2)
             why = "swimming";
