@@ -527,18 +527,62 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
     {
         m_SolidPoseP = targetP;
         m_SolidPoseD = targetD;
+        m_SolidPoseN = Vector{};
         m_SolidPoseValid = true;
     }
-    const Vector p0 = m_SolidPoseP;
+    Vector p0 = m_SolidPoseP;
     const Vector d0 = m_SolidPoseD;
     outP = targetP;
     outD = targetD;
     bool held = false;
-    if (poseHit(p0, d0, nullptr) == 0)
+    bool start = poseHit(p0, d0, nullptr) == 0;
+    if (!start)
+    {
+        // Last frame's pose slid into the surface it rests on (the crowbar's
+        // shape comes from the animated bones: idle sway alone did it, and the
+        // bar then followed the controller through the wall until all of it
+        // was clear again; user 2026-12-04 snapshots). Back out along the
+        // contact normal, or pull the weapon back along itself, before letting
+        // go (a mover / door closing on it).
+        for (float k : { 0.25f, 0.5f, 1.f, 2.f, 4.f })
+        {
+            const bool hasN = m_SolidPoseN.LengthSqr() > 0.25f;
+            for (const Vector& c : { hasN ? p0 + m_SolidPoseN * k : p0 - d0 * k, p0 - d0 * k })
+            {
+                if (poseHit(c, d0, nullptr) == 0)
+                {
+                    p0 = c;
+                    start = true;
+                    break;
+                }
+            }
+            if (start)
+                break;
+        }
+        // Started inside (first frame, after a reset or weapon switch with the
+        // controller in a wall): the same pose drawn back along the arm toward
+        // the chest, the nearest clear one; the sweep below then brings it to
+        // the surface. Before, it followed the controller through the wall
+        // until all of the weapon was clear again.
+        for (float f : { 0.85f, 0.7f, 0.5f, 0.3f })
+        {
+            if (start)
+                break;
+            const Vector c = chest + (targetP - chest) * f;
+            if (poseHit(c, targetD, nullptr) == 0)
+            {
+                p0 = c;
+                m_SolidPoseD = targetD;
+                start = true;
+            }
+        }
+    }
+    const Vector d0s = m_SolidPoseD;
+    if (start)
     {
         auto at = [&](float t, Vector& p, Vector& d) {
             p = p0 + (targetP - p0) * t;
-            d = lerpDir(d0, targetD, t);
+            d = lerpDir(d0s, targetD, t);
         };
         float clear = 0.f, blocked = -1.f;
         for (int i = 1; i <= kCoarseSteps; ++i)
@@ -571,6 +615,11 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
             }
             at(clear, outP, outD);
             held = true;
+            m_SolidPoseN = normal;
+            // A small gap to the surface, so a shape that sways a little (the
+            // crowbar's animated bones) does not start inside it next frame.
+            if (normal.LengthSqr() > 0.25f && poseHit(outP + normal * 0.25f, outD, nullptr) == 0)
+                outP += normal * 0.25f;
             // Slide: the rest of the hand motion along the surface.
             Vector rest = targetP - outP;
             rest -= normal * rest.Dot(normal);

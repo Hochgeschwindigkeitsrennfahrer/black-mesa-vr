@@ -1758,6 +1758,7 @@ public:
     bool SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, const Vector& targetP,
         const Vector& targetD, const Vector& chest, float scale, Vector& outP, Vector& outD, Vector& normal);
     Vector m_SolidPoseP{}, m_SolidPoseD{};
+    Vector m_SolidPoseN{};  // last contact normal (recovery direction)
     bool m_SolidPoseValid = false;
     bool m_CrowbarWallPrevValid = false;
     // Hand throw: sampled every input frame; read by the server grenade hooks.
