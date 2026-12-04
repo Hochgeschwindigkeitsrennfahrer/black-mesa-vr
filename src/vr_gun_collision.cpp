@@ -400,7 +400,8 @@ int VR::WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vect
     {
         CGameTrace tr;
         const Vector h(kHandSolidHalf, kHandSolidHalf, kHandSolidHalf);
-        trace(hand, hand, h * -1.f, h, tr);
+        const Vector palm = at(s.palm);
+        trace(palm, palm, h * -1.f, h, tr);
         handSolid = tr.startsolid;
         if (handSolid && !dbg)
             return 2;
@@ -593,6 +594,10 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
 void VR::StoreCollisionDebug(const CollisionDebug& d, const Vector& body)
 {
     CollisionDebug rel = d;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        rel.palmLocal = m_DrawnPalmMs ? m_DrawnPalmLocal : Vector{};
+    }
     for (int i = 0; i < rel.count; ++i)
     {
         CollisionDebug::Sweep& sw = rel.sweeps[i];
@@ -620,10 +625,10 @@ std::string VR::CollisionDebugText() const
     static const char* kKind[] = { "clear", "hit", "startsolid", "drawn", "hand", "handproxy", "arm" };
     std::string t;
     char b[320];
-    std::snprintf(b, sizeof(b), "collision %s model %s age_ms %lu block %d held %d lower %.2f turn %.1f traces %d us %.0f\n",
+    std::snprintf(b, sizeof(b), "collision %s model %s age_ms %lu block %d held %d lower %.2f turn %.1f traces %d us %.0f palm %.1f %.1f %.1f\n",
         cd.crowbar ? "crowbar" : "gun", cd.model[0] ? cd.model : "-",
         static_cast<unsigned long>(GetTickCount() - cd.ms), cd.block ? 1 : 0, cd.held ? 1 : 0, cd.lower, cd.turnDeg,
-        cd.traces, cd.us);
+        cd.traces, cd.us, cd.palmLocal.x, cd.palmLocal.y, cd.palmLocal.z);
     t += b;
     for (int i = 0; i < cd.count && i < 16; ++i)
     {
@@ -734,6 +739,10 @@ void VR::UpdateGunWallBlock()
             rel = VectorRotate(rel, k, -deg);
         BuildGunSweepShape(rel, drawnCtrl, lowered, k, deg, shape);
         GunBasisRaw(rawF, rawR, rawU);
+        Vector cf{}, cr{}, cu{};
+        QAngle::AngleVectors(GunTrackAngRaw(), &cf, &cr, &cu);
+        shape.palm = PalmRel(cf, cr, cu);
+        AddHandPart(cf, cr, cu, shape);
         yaw = PairYaw();
     }
     Vector dir = rel;
@@ -758,12 +767,15 @@ void VR::UpdateGunWallBlock()
     const Vector chest = eye - Vector(0.f, 0.f, kChestBelowEyeM * scale);
     // Hand proxy: the drawn hand, held on this side of surfaces.
     Vector armNormal{};
-    const bool through = bmvr::g_GunWallBlock && StepHandProxy(pivot, chest, scale, armNormal);
-    const Vector proxy = bmvr::g_GunWallBlock ? m_HandProxy : pivot;
+    // The proxy follows the palm; proxy = the controller point it carries.
+    const Vector palmRel = shape.palm;
+    const bool through = bmvr::g_GunWallBlock && StepHandProxy(pivot + palmRel, chest, scale, armNormal);
+    const Vector proxy = bmvr::g_GunWallBlock ? m_HandProxy - palmRel : pivot;
     // A pose's hand must be reachable from the proxy without passing a surface.
     auto armBlocked = [&](const Vector& hand, Vector* hitPos, Vector* normal = nullptr) -> bool {
         Ray_t ray;
-        ray.Init(proxy, hand, Vector(-kHandHalf, -kHandHalf, -kHandHalf), Vector(kHandHalf, kHandHalf, kHandHalf));
+        ray.Init(proxy + palmRel, hand + palmRel, Vector(-kHandHalf, -kHandHalf, -kHandHalf),
+            Vector(kHandHalf, kHandHalf, kHandHalf));
         CGameTrace tr{};
         tr.fraction = 1.f;
         m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
@@ -785,18 +797,18 @@ void VR::UpdateGunWallBlock()
     if (dbg.count <= 13)
     {
         CollisionDebug::Sweep& hs = dbg.sweeps[dbg.count++];
-        hs.s = hs.e = pivot;
+        hs.s = hs.e = pivot + palmRel;
         hs.half = kHandHalf;
         hs.kind = CollisionDebug::HandTracked;
         // The arm: chest to the hand the gun is drawn at (the proxy with GunWallBlock).
         CollisionDebug::Sweep& as = dbg.sweeps[dbg.count++];
         as.s = chest;
-        as.e = proxy;
+        as.e = proxy + palmRel;
         as.kind = CollisionDebug::Arm;
         if (bmvr::g_GunWallBlock && (proxy - pivot).LengthSqr() > 0.25f)
         {
             CollisionDebug::Sweep& ps = dbg.sweeps[dbg.count++];
-            ps.s = ps.e = proxy;
+            ps.s = ps.e = proxy + palmRel;
             ps.half = kHandHalf;
             ps.kind = CollisionDebug::HandProxy;
         }
@@ -1131,6 +1143,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         shape.a[0] = relS;
         shape.b[0] = relT + along * kMuzzleMargin;
         shape.half[0] = kBarrelHalf;
+        shape.palm = PalmRel(cf, cr, cu);
         // The claw (user 2026-12-04: the hook went through walls).
         const Vector hb = cf * hookBase.x + cr * hookBase.y + cu * hookBase.z;
         const Vector ht = cf * hookTip.x + cr * hookTip.y + cu * hookTip.z;
@@ -1141,6 +1154,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
             shape.half[1] = kCrowbarHookHalf;
             shape.n = 2;
         }
+        AddHandPart(cf, cr, cu, shape);
     }
     LARGE_INTEGER qpc0{}, qpcF{};
     QueryPerformanceCounter(&qpc0);
@@ -1165,14 +1179,14 @@ void VR::UpdateCrowbarWallBlock(float dt)
         WeaponShapeHit(shape, pivot, Vector{}, 0.f, nullptr, nullptr, &dbg);
         {
             CollisionDebug::Sweep& hs = dbg.sweeps[dbg.count++];
-            hs.s = hs.e = pivot;
+            hs.s = hs.e = pivot + shape.palm;
             hs.half = kHandHalf;
             hs.kind = CollisionDebug::HandTracked;
         }
         {
             CollisionDebug::Sweep& as = dbg.sweeps[dbg.count++];
             as.s = chest;
-            as.e = held ? drawnP : pivot;
+            as.e = (held ? drawnP : pivot) + shape.palm;
             as.kind = CollisionDebug::Arm;
         }
         if (held)

@@ -272,6 +272,55 @@ bool VR::ComputePhysicalCrowbarPose(Vector& origin, QAngle& angles, Vector& topP
     return origin.LengthSqr() > 1.f;
 }
 
+void VR::NoteDrawnPalm(const Vector& local, const Vector& wristLocal, const Vector& knuckleLocal)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    // While the wall check holds or turns the drawn hand, the bones are no
+    // longer in the controller's frame: keep the free-hand sample.
+    if (m_GunWallTouching && m_DrawnPalmMs != 0)
+    {
+        m_DrawnPalmMs = GetTickCount();
+        return;
+    }
+    if (local.Length() > 12.f)
+        return;
+    m_DrawnPalmLocal = local;
+    m_DrawnWristLocal = wristLocal;
+    m_DrawnKnuckleLocal = knuckleLocal;
+    m_DrawnPalmMs = GetTickCount();
+}
+
+bool VR::AddHandPart(const Vector& cf, const Vector& cr, const Vector& cu, WeaponSweepShape& shape) const
+{
+    Vector w{}, k{};
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        if (m_DrawnPalmMs == 0 || GetTickCount() - m_DrawnPalmMs > 1000)
+            return false;
+        w = m_DrawnWristLocal;
+        k = m_DrawnKnuckleLocal;
+    }
+    const float len = (k - w).Length();
+    if (!(len > 1.f && len < 12.f) || shape.n >= WeaponSweepShape::kMax)
+        return false;
+    // Black Mesa's hand mesh (v_crowbar / v_glock / v_shotgun / v_mp5 /
+    // v_357 at idle): ~10 long x 5 x 5.5 with the cuff, wrist to middle
+    // knuckle ~4.5 -> a box half of half that length covers the fist.
+    shape.a[shape.n] = cf * w.x + cr * w.y + cu * w.z;
+    shape.b[shape.n] = cf * k.x + cr * k.y + cu * k.z;
+    shape.half[shape.n] = std::clamp(len * 0.5f, 1.f, 3.f);
+    ++shape.n;
+    return true;
+}
+
+Vector VR::PalmRel(const Vector& cf, const Vector& cr, const Vector& cu) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (m_DrawnPalmMs == 0 || GetTickCount() - m_DrawnPalmMs > 1000)
+        return Vector{};
+    return cf * m_DrawnPalmLocal.x + cr * m_DrawnPalmLocal.y + cu * m_DrawnPalmLocal.z;
+}
+
 void VR::NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal,
     const Vector& hookBaseLocal, const Vector& hookTipLocal)
 {

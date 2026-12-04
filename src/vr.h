@@ -1726,6 +1726,7 @@ public:
         int traces = 0;               // engine traces in this update
         float us = 0.f;               // time of this update, microseconds
         char model[64]{};
+        Vector palmLocal{};     // drawn palm vs controller, fwd/right/up (units)
     };
     mutable int m_WallTraceCount = 0;   // engine traces of the wall check, per update
     struct WeaponSweepShape
@@ -1735,6 +1736,10 @@ public:
         Vector a[kMax]{}, b[kMax]{};
         float half[kMax]{};
         bool fromModel = false;
+        // The drawn palm relative to the hand point (the controller), turned
+        // with the parts: the "hand in a surface" test and the hand box sit
+        // here, not on the controller's tracking point.
+        Vector palm{};
     };
     // Gun parts on this frame's drawn gun (GunFrameNow, ViewmodelVisualScale),
     // relative to the drawn controller point and turned back through the
@@ -1953,6 +1958,12 @@ public:
     // startLocal = the controller projected on the bar (melee sweep start, so
     // it does not run through the hand); buttLocal = the bar's own near end
     // past the fist (CrowbarWallBlock collides the whole bar).
+    void NoteDrawnPalm(const Vector& local, const Vector& wristLocal, const Vector& knuckleLocal);
+    // m_DrawnPalmLocal on a controller basis; zero when no fresh sample.
+    Vector PalmRel(const Vector& cf, const Vector& cr, const Vector& cu) const;
+    // The drawn fist as one more part of the shape (wrist to the middle
+    // knuckles, as thick as the hand); false when no fresh sample.
+    bool AddHandPart(const Vector& cf, const Vector& cr, const Vector& cu, struct WeaponSweepShape& shape) const;
     void NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal,
         const Vector& hookBaseLocal, const Vector& hookTipLocal);
     // Visible crowbar strike point and blade axis while a VR swing is live, so
@@ -2331,6 +2342,12 @@ private:
     Vector m_DrawnCrowbarButtLocal{};
     // The claw at the head (bone z +10.5..13.5 sticks out to y -3.1, the bar
     // runs at y ~1.5): base on the bar, end at the claw tip.
+    // The drawn right palm (R_Wrist + R_Middle1-3 average) relative to the
+    // controller point, controller forward/right/up (NoteDrawnPalm).
+    Vector m_DrawnPalmLocal{};
+    Vector m_DrawnWristLocal{};
+    Vector m_DrawnKnuckleLocal{};
+    DWORD m_DrawnPalmMs = 0;
     Vector m_DrawnCrowbarHookBaseLocal{};
     Vector m_DrawnCrowbarHookTipLocal{};
     DWORD m_DrawnCrowbarMs = 0;

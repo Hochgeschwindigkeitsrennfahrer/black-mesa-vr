@@ -4991,6 +4991,52 @@ namespace
             d.Dot(f), d.Dot(r), d.Dot(u), modelName ? modelName : "?");
     }
 
+    // The drawn right palm (R_Wrist + R_Middle1-3 average, as
+    // LogGunFistVsController) relative to the controller point, in the right
+    // controller's forward/right/up: the wall check's hand box sits there.
+    void NoteDrawnPalm(VR* vr, unsigned char* hdr, const float* bones, int nBones, const Vector& ctrl)
+    {
+        static unsigned char* s_hdr = nullptr;
+        static int s_b[4] = { -1, -1, -1, -1 };
+        static int s_wrist = -1, s_knuckle = -1;
+        if (!vr || !hdr || !bones)
+            return;
+        if (s_hdr != hdr)
+        {
+            s_hdr = hdr;
+            const char* kCentre[4] = { "R_Wrist", "R_Middle1", "R_Middle2", "R_Middle3" };
+            for (int i = 0; i < 4; ++i)
+                s_b[i] = FindStudioBoneIndex(hdr, kCentre[i]);
+            s_wrist = s_b[0];
+            s_knuckle = s_b[1];
+        }
+        Vector c(0.f, 0.f, 0.f);
+        for (int b : s_b)
+        {
+            if (b < 0 || b >= nBones)
+                return;
+            const float* m = bones + b * 12;
+            c += Vector(m[3], m[7], m[11]) * 0.25f;
+        }
+        Vector f, r, u;
+        QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &f, &r, &u);
+        const Vector d = c - ctrl;
+        const Vector local(d.Dot(f), d.Dot(r), d.Dot(u));
+        auto loc = [&](int b) {
+            const float* m = bones + b * 12;
+            const Vector p = Vector(m[3], m[7], m[11]) - ctrl;
+            return Vector(p.Dot(f), p.Dot(r), p.Dot(u));
+        };
+        vr->NoteDrawnPalm(local, loc(s_wrist), loc(s_knuckle));
+        static unsigned char* s_logHdr = nullptr;
+        if (s_logHdr != hdr)
+        {
+            s_logHdr = hdr;
+            Game::logMsg("Wall check palm: fwd %.1f right %.1f up %.1f units from the controller", local.x, local.y,
+                local.z);
+        }
+    }
+
     // The drawn crowbar bar (bone crowbar_new, one rigid 845-vertex mesh)
     // for VR::ComputePhysicalCrowbarPose: the shaft from the hand to the far
     // end, in the right controller's forward/right/up. Bar centreline in the
@@ -13385,6 +13431,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 }
                 if (m_VR->m_VmClass.crowbar)
                     NoteDrawnCrowbarBar(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
+                if (gunRightHand || m_VR->m_VmClass.crowbar)
+                    NoteDrawnPalm(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                 if (gunRightHand)
                     PublishGunWrists(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
                         t_KeepLeftHand && t_LeftHandCount > 0);
