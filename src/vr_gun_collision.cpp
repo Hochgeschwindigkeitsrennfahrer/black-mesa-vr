@@ -50,6 +50,11 @@ namespace
     constexpr float kMaxLiftM = 0.5f;        // resting on a table / low wall: lift at most this
     constexpr float kLiftMarginHu = 0.5f;
     constexpr float kUpFacing = 0.6f;        // surface normal z above this = from below
+    // Lowering (muzzle down, pulled in) only for a surface the barrel runs into
+    // head-on: normal . barrel below -this (user 2026-12-04: MP5 resting on a
+    // railing and moved down got pulled in through it; the solid pose holds the
+    // gun on anything else).
+    constexpr float kFrontFacing = 0.5f;
     constexpr int kCoarseSteps = 8;
     constexpr int kBisectSteps = 4;
     constexpr DWORD kRearmMs = 100;          // clear this long before a new contact pulse
@@ -1032,6 +1037,9 @@ void VR::UpdateGunWallBlock()
         want = 0.f;                // resting on it: no lowering (lift below)
     else if (hitBase == 2)
         want = m_GunLowerAmount;   // hand inside the wall: lowering cannot help, hold
+    else if (hitBase == 1 && bmvr::g_GunWallBlock
+        && !(hitNormal.LengthSqr() > 0.25f && hitNormal.Dot(dir) < -kFrontFacing))
+        want = 0.f;                // under / beside the gun (or no normal): just held (SolidPoseStep)
     else if (hitBase == 1)
     {
         want = 1.f;
@@ -1367,6 +1375,36 @@ void VR::UpdateCrowbarWallBlock(float dt)
     }
     const Vector pull = drawnP - pivot;
     const bool touching = held;
+    // Haptics as the guns (user 2026-12-04: the crowbar on a railing gave no
+    // buzz): a knock on contact scaled by hand speed, light ticks while it is
+    // pushed further in / slides.
+    {
+        const DWORD now = GetTickCount();
+        const float depth = pull.Length();
+        float speed = 0.f;
+        if (m_GunWallPrevGrip.LengthSqr() > 1.f && dt > 0.f)
+            speed = (pivot - m_GunWallPrevGrip).Length() / dt;
+        m_GunWallPrevGrip = pivot;
+        if (bmvr::g_GunWallHaptics)
+        {
+            if (touching && !m_GunWallTouching && now - m_GunWallClearSinceMs >= kRearmMs)
+            {
+                const float amp = std::clamp(0.3f + speed / 150.f, 0.3f, 1.f);
+                PulseHandHapticSeconds(GunHandRole(), 0.025f + 0.025f * amp, amp);
+                m_GunWallLastPulseMs = now;
+                m_GunWallLastPulseDepth = depth;
+            }
+            else if (touching && m_GunWallTouching && now - m_GunWallLastPulseMs >= kScrapeMinMs
+                && (fabsf(depth - m_GunWallLastPulseDepth) >= kScrapeStepHu || speed > 60.f))
+            {
+                PulseHandHapticSeconds(GunHandRole(), 0.02f, 0.18f);
+                m_GunWallLastPulseMs = now;
+                m_GunWallLastPulseDepth = depth;
+            }
+        }
+        if (!touching && m_GunWallTouching)
+            m_GunWallClearSinceMs = now;
+    }
     if (touching && !m_GunWallTouching)
     {
         static DWORD s_logMs;
