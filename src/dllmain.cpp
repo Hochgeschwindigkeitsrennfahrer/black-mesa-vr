@@ -334,6 +334,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
         AddVectoredExceptionHandler(1, CountFaults);
         bmvr::crashinfo::Install();
         bmvr::StartWatchdog();
+        bmvr::StartVaMonitor();
         bmvr::SetStage("dll_attach");
         CreateThread(nullptr, 0, InitBMVR, hModule, 0, nullptr);
         break;

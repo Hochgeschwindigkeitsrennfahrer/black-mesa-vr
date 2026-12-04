@@ -4073,6 +4073,7 @@ void VR::UpdateVrPhase(bool inGame)
         if (std::strcmp(m_ToastText, "LOADING") == 0)
             m_ToastUntilMs = 0;
     }
+    bmvr::NoteVaPhase(phase == VrPhase::Loading ? 1 : phase == VrPhase::Gameplay ? 2 : 0, m_CurrentMapName.c_str());
     if (phase == VrPhase::Loading && prev != VrPhase::Loading)
         ++m_LoadEpoch;
     if (prev == VrPhase::Loading && phase != VrPhase::Loading)

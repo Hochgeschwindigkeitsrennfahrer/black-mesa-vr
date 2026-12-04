@@ -19,6 +19,9 @@ namespace bmvr
     HMODULE DllModule();
     void InitFromDisk();
     void StartWatchdog();
+    // Address-space monitor (src/bmvr_vamap.cpp): VA lines + VR/vamap-*.txt.
+    void StartVaMonitor();
+    void NoteVaPhase(int phase, const char* map);   // 0 other, 1 loading, 2 gameplay
 
     void Log(const char* fmt, ...);
     void SetStage(const char* stage);
