@@ -25627,6 +25627,47 @@ const ClipHandPose::Pose& ClipHandPose::Get(int id)
                     o[r * 4 + c] = p.object[r * 4 + 0] * T[c] + p.object[r * 4 + 1] * T[4 + c] + p.object[r * 4 + 2] * T[8 + c]
                         + (c == 3 ? p.object[r * 4 + 3] : 0.f);
             std::memcpy(p.object, o, sizeof(o));
+            // Thumb off the magazine (user screenshot 2026-12-04: it sank into
+            // its side; the magazine centre lands 0.19 units nearer the thumb
+            // than in Black Mesa). The whole thumb turned 12 deg about its base
+            // joint, in the plane of base -> thumb3 and base -> magazine
+            // centre, away from the magazine.
+            {
+                const float mc[3] = { 0.00f, -0.39f, 0.94f }; // WeaponDef magCenter, Blue Shift mp5
+                float c[3], b[3], v[3], w[3];
+                for (int r = 0; r < 3; ++r)
+                {
+                    c[r] = o[r * 4 + 0] * mc[0] + o[r * 4 + 1] * mc[1] + o[r * 4 + 2] * mc[2] + o[r * 4 + 3];
+                    b[r] = p.fingers[0][r * 4 + 3];
+                    v[r] = p.fingers[2][r * 4 + 3] - b[r];
+                    w[r] = c[r] - b[r];
+                }
+                float k[3] = { v[1] * w[2] - v[2] * w[1], v[2] * w[0] - v[0] * w[2], v[0] * w[1] - v[1] * w[0] };
+                const float kl = std::sqrt(k[0] * k[0] + k[1] * k[1] + k[2] * k[2]);
+                if (kl > 1e-4f)
+                {
+                    for (float& x : k)
+                        x /= kl;
+                    const float a = -12.f * (3.14159265f / 180.f); // negative: away from the magazine
+                    const float ca = std::cos(a), sa = std::sin(a), t = 1.f - ca;
+                    const float R[3][3] = {
+                        { ca + k[0] * k[0] * t, k[0] * k[1] * t - k[2] * sa, k[0] * k[2] * t + k[1] * sa },
+                        { k[1] * k[0] * t + k[2] * sa, ca + k[1] * k[1] * t, k[1] * k[2] * t - k[0] * sa },
+                        { k[2] * k[0] * t - k[1] * sa, k[2] * k[1] * t + k[0] * sa, ca + k[2] * k[2] * t } };
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        float* f = p.fingers[j];
+                        float n[12];
+                        for (int r = 0; r < 3; ++r)
+                        {
+                            for (int col = 0; col < 3; ++col)
+                                n[r * 4 + col] = R[r][0] * f[0 * 4 + col] + R[r][1] * f[1 * 4 + col] + R[r][2] * f[2 * 4 + col];
+                            n[r * 4 + 3] = b[r] + R[r][0] * (f[3] - b[0]) + R[r][1] * (f[7] - b[1]) + R[r][2] * (f[11] - b[2]);
+                        }
+                        std::memcpy(f, n, sizeof(n));
+                    }
+                }
+            }
             return p;
         }();
         return s_mp5Mag;
