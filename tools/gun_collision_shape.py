@@ -10,6 +10,7 @@ uncovered part (grip, magazine, pump, stock) until <1% of the vertices stick out
     python3 -I tools/gun_collision_shape.py DIR             # DIR holds models/weapons/v_*.mdl + .vvd
     python3 -I tools/gun_collision_shape.py DIR --cpp       # kGunShapes table
     python3 -I tools/gun_collision_shape.py DIR --slices W  # x-slices of one weapon (fitting by eye)
+    python3 -I tools/gun_collision_shape.py DIR --parts N   # capsules per gun (default 2: barrel + grip/magazine)
 """
 import os
 import struct
@@ -144,9 +145,10 @@ def capsule_for(Q, r_max):
     return (c + ax * t0, c + ax * t1, r)
 
 
-def fit(pts, r_spine=3.5, r_part=6.0, tol=0.75, max_caps=6, done=0.01):
-    """Capsules (a, b, r) covering the gun: a spine along x through the front 60% (barrel), then one capsule per
-    biggest uncovered cluster until <1% of the vertices stick out more than tol."""
+def fit(pts, r_spine=3.5, r_part=6.0, tol=0.75, max_caps=2, done=0.01):
+    """Capsules (a, b, r) covering the gun: a spine along x through the front 60% (barrel), then capsules for what
+    sticks out more than tol (default one: grip / magazine / pump together; user 2026-12-04: two parts per gun,
+    performance over the last few %)."""
     P = np.array(pts)
     if len(P) > 8000:
         P = P[np.random.default_rng(1).choice(len(P), 8000, replace=False)]
@@ -164,7 +166,9 @@ def fit(pts, r_spine=3.5, r_part=6.0, tol=0.75, max_caps=6, done=0.01):
         out = P[ex > tol]
         if len(out) <= done * len(P):
             break
-        grp = clusters(out)[0]
+        # Last part: everything still out (grip + magazine together); before
+        # that the biggest connected piece.
+        grp = np.arange(len(out)) if len(caps) == max_caps - 1 else clusters(out)[0]
         if len(grp) < 10:
             break
         cap = capsule_for(out[grp], r_part)
@@ -184,6 +188,7 @@ def coverage(pts, caps, tol=0.75):
 def main(argv):
     root = argv[1]
     cpp = '--cpp' in argv
+    parts = int(argv[argv.index('--parts') + 1]) if '--parts' in argv else 2
     if '--slices' in argv:
         w = argv[argv.index('--slices') + 1]
         m = Model(os.path.join(root, 'models', 'weapons', 'v_%s.mdl' % w))
@@ -200,7 +205,7 @@ def main(argv):
         lo = [min(p[i] for p in pts) for i in range(3)]
         hi = [max(p[i] for p in pts) for i in range(3)]
         att = attachments(m)
-        segs = fit(pts)
+        segs = fit(pts, max_caps=parts)
         cov, worst = coverage(pts, segs)
         if cpp:
             print('    // %s: %d verts, %.1f%% inside (+0.75), worst %.1f units out' % (name, len(pts), cov * 100, worst))
