@@ -26311,12 +26311,15 @@ void VR::UpdateMagReload(uint32_t& buttons)
             w.shells = (std::max)(0, w.shells - (w.lastClip - clip));
             w.needPump = true;
             w.spentHull = true;
+            // A shot ends the reload: the port guide's "between shells"
+            // window must not light it (user 2026-12-04: filled, pumped and
+            // fired within 4 s, the shell guide came on at 7 of 8).
+            g_ShellInMs.store(0);
         }
-        // The attached support hand works the pump by moving it, any time
-        // (user 2026-12-01; it was locked forward unless a shot needed it):
-        // toggle hold without a held squeeze, hold mode while the grip (and
-        // so the attach) is held. A hand resting on it reads as forward (the
-        // stroke re-anchors forward), so it does not block the trigger.
+        // The attached support hand takes the pump (toggle hold without a
+        // held squeeze, hold mode while the grip, and so the attach, is
+        // held); it moves only when a shot needs a pump (HL2VR, hooks.cpp
+        // stroke code), so a hand resting on it does not block the trigger.
         const bool handOnPump = PumpFollowsSupportHand() && TwoHandGripActive();
         m_AmmoGrabReady = !boltGrab && w.mag != kInHand && w.shells < def.maxClip
             && !(tubeRounds >= 0 && w.shells >= tubeRounds);
@@ -26385,9 +26388,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // Toggle grip: the latched hand works it with the grip open
             // (user 2026-12-03: pumping needed the grip held again).
             const bool pumpHeld = handOnPump && (bmvr::g_TwoHandGripToggle || grip >= 0.5f);
-            // Back stroke at 3/4 of the hand stroke (was 0.85, user
-            // 2026-11-21: more lenient).
-            if (pumpHeld && pull >= (bmvr::g_PumpStrokeAtController ? 0.75f : 0.85f) && !s_boltFull)
+            // Back stroke: the stroke code latches pull to 1 (HL2VR's
+            // thresholds, hands 5 cm closer), forward drops it to 0.
+            if (pumpHeld && pull >= 0.75f && !s_boltFull)
             {
                 s_boltFull = true;
                 // Back stroke: first half of pump.wav (whole wav if the split
@@ -26398,20 +26401,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 // Back stroke: the spent hull flies out of the port, once
                 // per shot (pumping an empty gun ejected a hull each time,
                 // user 2026-11-18).
+                // No live shell comes out: as in HL2VR the pump only goes
+                // back when a shot needs it (hooks.cpp stroke code; user
+                // 2026-12-04, was: an extra pump threw a live shell out).
                 if (w.spentHull)
                 {
                     w.spentHull = false;
-                    g_EjectTick.store(now ? now : 1);
-                    tinkLater(true);
-                }
-                // A live shell in the chamber comes out whole (user
-                // 2026-12-01): one round less, the next one is fed on the
-                // forward stroke.
-                else if (!w.needPump && w.shells > 0)
-                {
-                    w.shells -= 1;
-                    w.discarded += 1;
-                    w.needPump = true;
                     g_EjectTick.store(now ? now : 1);
                     tinkLater(true);
                 }
@@ -26427,6 +26422,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 if (const char* fwd = m_Game ? m_Game->PumpHalfSound(true) : nullptr)
                     sound(fwd);
                 ReloadHaptic(ReloadFeel::Chamber);
+                // A pump ends the reload too (the port guide's window).
+                g_ShellInMs.store(0);
                 // An empty tube chambers nothing: still needs a pump once
                 // shells are in (user).
                 w.needPump = w.shells <= 0;

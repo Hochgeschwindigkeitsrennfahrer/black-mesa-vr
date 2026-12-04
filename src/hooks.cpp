@@ -6099,6 +6099,8 @@ namespace
     // took it (user 2026-12-01: not one fixed spot). World offset added to
     // the snapped hand (SnapLeftHandToClipObject).
     thread_local Vector t_SnapShift(0.f, 0.f, 0.f);
+    // Shotgun pump latched back (HL2VR's m_pumpBack), set by the stroke code.
+    thread_local bool t_PumpBack = false;
 
     bool GhostMatrixUsable(const float* m)
     {
@@ -7249,53 +7251,87 @@ namespace
                     MagReload::g_BoltLiftCm.store((upNow - s_grabUp) / upm * 100.f);
                 }
                 t_SnapShift = weapon == MagReload::kWeaponGlock ? f * s_grabAt : Vector(0.f, 0.f, 0.f);
+                const bool grabStart = !s_grabbing;
                 if (!s_grabbing || along > s_startAlong || s_homeHold)
                 {
                     s_grabbing = true;
                     s_startAlong = along;
                 }
-                // Shotgun with a live shell chambered: the pump is locked
-                // (was: until the hand had pulled back 0.9 of a stroke)
-                // (user 2026-12-01: moving the gun around pumped it by
-                // accident, throwing shells out).
-                // Then (user 2026-12-02, still too easy): the pump does not move
-                // at all until the hand has come back one whole stroke; from
-                // there the stroke is counted as usual (the back stroke at once).
-                // Still too easy, and the pump then jumped straight back (user
-                // 2026-12-02): two whole strokes of the hand first, then the
-                // pump starts from there and follows the hand; back home for
-                // 0.4 s, it locks again.
-                static thread_local bool s_pumpUnlocked = false;
-                static thread_local DWORD s_pumpHomeMs = 0;
-                const bool liveShell = def.tube && !MagReload::g_NeedRack.load(std::memory_order_relaxed);
-                if (!liveShell)
-                    s_pumpUnlocked = false;
-                else if (!s_pumpUnlocked && s_startAlong - along >= 2.f * handStroke)
+                if (def.tube)
                 {
-                    s_pumpUnlocked = true;
-                    s_startAlong = along;
-                    s_pumpHomeMs = 0;
+                    // Shotgun pump as HL2VR's (hlvr_weapon_shotgun.cpp
+                    // ItemPostFrame, Pump, PumpRelease; user 2026-12-04: copy
+                    // it). The distance between the hands against a running
+                    // reference: not back, the reference follows the hands
+                    // apart and the pump goes back once they close in by
+                    // hlvr_shotgun_pump_distance (2 units at its 40 units/m =
+                    // 5 cm), only while a pump is needed and the tube has a
+                    // shell (no extra pump, no live shell thrown out); back,
+                    // the reference follows them together and the pump goes
+                    // forward once they open 5 cm. Taking the pump or a shot
+                    // takes a new reference. The pump does not follow the hand:
+                    // it snaps back or forward at the threshold (the clip).
+                    static thread_local bool s_pumpBack = false;
+                    static thread_local float s_pumpRef = 0.f;
+                    static thread_local bool s_needWas = false;
+                    const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                    const float pumpDist = 0.05f * upm;
+                    const bool need = MagReload::g_NeedRack.load(std::memory_order_relaxed);
+                    const bool canPump = need && MagReload::g_DisplayClip.load(std::memory_order_relaxed) > 0;
+                    if (grabStart || (need && !s_needWas))
+                    {
+                        s_pumpBack = false;
+                        s_pumpRef = along;
+                    }
+                    s_needWas = need;
+                    if (s_pumpBack)
+                    {
+                        if (along >= s_pumpRef + pumpDist)
+                        {
+                            s_pumpBack = false;
+                            s_pumpRef = along;
+                        }
+                        else if (along < s_pumpRef)
+                            s_pumpRef = along;
+                    }
+                    else
+                    {
+                        if (canPump && along <= s_pumpRef - pumpDist)
+                        {
+                            s_pumpBack = true;
+                            s_pumpRef = along;
+                        }
+                        else if (along > s_pumpRef)
+                            s_pumpRef = along;
+                    }
+                    pull = s_pumpBack ? 1.f : 0.f;
+                    t_PumpBack = s_pumpBack;
                 }
-                // After a shot (the pump is needed): it starts once the hand has
-                // come back a fifth of a stroke (user 2026-12-02: pumped by
-                // accident; HL2VR waits for 2 units of the hands closing in).
-                const float lock = (liveShell && !s_pumpUnlocked) ? 1e9f : (def.tube ? 0.2f * handStroke : 0.f);
-                handBack = std::clamp(s_startAlong - along - lock, 0.f, handStroke);
-                if (liveShell && s_pumpUnlocked)
+                else
                 {
-                    if (handBack > 0.05f * handStroke)
-                        s_pumpHomeMs = 0;
-                    else if (!s_pumpHomeMs)
-                        s_pumpHomeMs = now ? now : 1;
-                    else if (now - s_pumpHomeMs > 400)
-                        s_pumpUnlocked = false;
+                    handBack = std::clamp(s_startAlong - along, 0.f, handStroke);
+                    pull = handBack / (handStroke > 0.01f ? handStroke : 1.f);
                 }
-                pull = handBack / (handStroke > 0.01f ? handStroke : 1.f);
             }
             else
             {
                 s_grabbing = false;
                 t_SnapShift = Vector(0.f, 0.f, 0.f);
+                t_PumpBack = false;
+            }
+            // Shotgun pump as drawn: eases to the back or front stop in
+            // 0.12 s, like the pump clip (the gun's own left hand rides it).
+            if (def.tube)
+            {
+                static thread_local float s_pumpVis = 0.f;
+                static thread_local double s_pumpVisT = 0.0;
+                const double tq = QpcSeconds();
+                const float dt = s_pumpVisT > 0.0 ? static_cast<float>((std::min)(tq - s_pumpVisT, 0.1)) : 0.f;
+                s_pumpVisT = tq;
+                const float target = t_PumpBack ? 1.f : 0.f;
+                const float stepV = dt / 0.12f;
+                s_pumpVis = s_pumpVis < target ? (std::min)(target, s_pumpVis + stepV) : (std::max)(target, s_pumpVis - stepV);
+                handBack = s_pumpVis * travel;
             }
             // HK slap (MP5 handle locked back): the free hand strikes the
             // handle, faster than 1.2 m/s relative to the gun, within reach.

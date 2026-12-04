@@ -1143,7 +1143,7 @@ namespace bmvr
     extern bool g_TripmineFaceAim;
     extern bool g_PauseCaptureArm; // DEBUG: capture the next pause (not saved)
     extern bool g_DesktopMouseGuard; // VR: no desktop mouse fire, stuck desktop buttons released
-    extern bool g_PumpStrokeAtController; // bolt/pump stroke measured at the controller, back stroke at 0.75 (99c2b29); off = grab anchor, 0.85
+    extern bool g_PumpStrokeAtController; // bolt/pump stroke measured at the controller (99c2b29); off = at the grab anchor
     extern float g_GunHandStumpWidth;    // stump width vs the forearm's (1 = unchanged), cloth sleeves
     extern float g_GunHandStumpWidthHev; // same for HEV-suit arms
     extern bool g_GunHandStump; // gun's own hands: forearm squashed along its axis to a stump (off = folded to a point)
