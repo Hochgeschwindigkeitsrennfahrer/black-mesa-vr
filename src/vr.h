@@ -464,12 +464,22 @@ public:
     // Source slot 146 can return a non-null non-queue on BM. Remember it so
     // ProbeCallQueue does not latch 146 after QueueFunctorInternal SEH-fails.
     int m_McCallQueueFailedSlot = -1;
-    bool m_McEyeCopyQueued = false;
-    bool m_McEyeCopyDone = false;
+    // Queued: set on the main thread when this pair's eye copy is queued, Done:
+    // set on the material thread when it ran; both reset by the main thread at
+    // the start of each pair and read by Present on the material thread, hence
+    // atomic.
+    std::atomic<bool> m_McEyeCopyQueued{ false };
+    std::atomic<bool> m_McEyeCopyDone{ false };
     // GetTickCount of the last material-thread eye copy (McCompositeEyesToRing),
     // 0 = none since the pipeline reset. Written and read on the material
     // thread (it also runs Present in MulticoreMode).
     std::atomic<DWORD> m_McCompositeTick{ 0 };
+    // Eye copies that failed to queue (main thread counts up). Present compares
+    // it with the count it saw last (m_McQueueFailSeen, material thread only):
+    // a new failure means the eyes hold a pair nobody published, so the
+    // duplicate skip must not apply and the Present fallback sends it.
+    std::atomic<uint32_t> m_McQueueFailSeq{ 0 };
+    uint32_t m_McQueueFailSeen = 0;
     Vector m_SetupOrigin{};
     Vector m_SetupOriginToHMD{};
     float m_StereoZNear = 7.f;

@@ -21124,11 +21124,15 @@ bool VR::QueueMcCompositeToRing(uint32_t band)
     auto* functor = new (std::nothrow) McMatFunctor(
         this, McMatFunctor::Kind::Composite, 0, band, false, pose, &hands);
     if (!functor)
+    {
+        m_McQueueFailSeq.fetch_add(1, std::memory_order_release);
         return false;
+    }
     functor->AddRef();
     if (!QueueMcMatFunctor(functor, "QueueMcCompositeToRing"))
     {
         ++m_McCopyQueueFailCount;
+        m_McQueueFailSeq.fetch_add(1, std::memory_order_release);
         return false;
     }
     m_McEyeCopyQueued = true;
@@ -24568,8 +24572,13 @@ void VR::SubmitVRTextures()
         // (user 2026-12-02: mcPresentFallback 4-13/s at 2-4 ms pose wait,
         // 0/s at 6 ms; constant shaking below 90 fps). Fall back only once
         // that copy has stopped (queue gone), and never for menus / loading.
+        // A pair whose copy failed to queue was drawn but never published:
+        // that one still goes out through the fallback (m_McQueueFailSeq).
         bool mcCopyLive = false;
-        if (McPipelineEnabled() && !m_McEyeCopyQueued && !m_McEyeCopyDone && m_DirectEyeSubmit
+        const uint32_t mcFails = m_McQueueFailSeq.load(std::memory_order_acquire);
+        const bool mcNewQueueFail = mcFails != m_McQueueFailSeen;
+        m_McQueueFailSeen = mcFails;
+        if (McPipelineEnabled() && !mcNewQueueFail && !m_McEyeCopyQueued && !m_McEyeCopyDone && m_DirectEyeSubmit
             && !Want2dMenuPanel() && m_VrPhase != VrPhase::Loading)
         {
             const DWORD tick = m_McCompositeTick.load(std::memory_order_acquire);
