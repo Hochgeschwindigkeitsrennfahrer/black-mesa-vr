@@ -25602,7 +25602,36 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
 const ClipHandPose::Pose& ClipHandPose::Get(int id)
 {
     const int i = (id >= 0 && id < kCount) ? id : 0;
-    return bmvr::IsBlueShift() ? kPosesBlueShift[i] : kPoses[i];
+    if (!bmvr::IsBlueShift())
+        return kPoses[i];
+    // MP5 magazine: Black Mesa's grip (user 2026-12-04: Blue Shift's own
+    // reload frame looked strange). Blue Shift's magazine is Black Mesa's
+    // mesh: Clip_New's rigid vertices of both v_mp5.mdl (tools/mdl_anim.py)
+    // are the same points, 0.000 units apart once aligned, in a bone frame
+    // turned 11.44 deg; the hand rigs are the same (finger bases and lengths
+    // equal to 0.001 units). So Black Mesa's fingers, and its magazine pose
+    // times T (Blue Shift's Clip_New frame -> Black Mesa's, fitted on the
+    // vertices).
+    if (i == kMp5Mag)
+    {
+        static const Pose s_mp5Mag = [] {
+            static const float T[12] = {
+                0.999797f, -0.019670f, -0.004456f, 0.000576f,
+                0.020163f, 0.980119f, 0.197384f, -8.668118f,
+                0.000485f, -0.197434f, 0.980316f, -9.139543f,
+            };
+            Pose p = kPoses[kMp5Mag];
+            float o[12];
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c)
+                    o[r * 4 + c] = p.object[r * 4 + 0] * T[c] + p.object[r * 4 + 1] * T[4 + c] + p.object[r * 4 + 2] * T[8 + c]
+                        + (c == 3 ? p.object[r * 4 + 3] : 0.f);
+            std::memcpy(p.object, o, sizeof(o));
+            return p;
+        }();
+        return s_mp5Mag;
+    }
+    return kPosesBlueShift[i];
 }
 
 bool MagReload::RocketInFist()
