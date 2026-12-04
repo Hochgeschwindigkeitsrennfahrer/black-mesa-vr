@@ -164,6 +164,8 @@ namespace bmvr
     unsigned long g_SteamScreenshotAt = 0;
     float g_DebugBlankEye = 0.f;
     bool g_DebugGripZones = false;
+    bool g_DebugCollisionShapes = false;
+    float g_CollisionScale = 1.f;
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
     bool g_FreezeHead = false;
@@ -234,7 +236,7 @@ namespace bmvr
         const char* const kGestureZoneNames[kGestureZoneCount] = { "left shoulder", "right shoulder", "left hip",
             "right hip", "forehead" };
         const char* const kGestureActionNames[kGestureActionMax + 1] = { "quick save", "flashlight", "ammo",
-            "quick load", "screenshot", "recenter" };
+            "quick load", "screenshot", "recenter", "collision snapshot" };
     }
     const char* GestureLeftKey(int zone) { return zone >= 0 && zone < kGestureZoneCount ? kGestureLeftKeys[zone] : ""; }
     const char* GestureRightKey(int zone) { return zone >= 0 && zone < kGestureWeaponZoneCount ? kGestureRightKeys[zone] : ""; }
@@ -492,6 +494,7 @@ namespace bmvr
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
+    bool g_ActionGrabAnyTime = true;
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
     float g_MotionSmoothingStrength = 0.5f;
@@ -1690,6 +1693,8 @@ namespace bmvr
                 g_VrMagDiscard = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuAConfirm") == 0)
                 ;   // retired 2026-12-01: A / Cross always clicks the menu item under the pointer
+            else if (std::strcmp(n, "ActionGrabAnyTime") == 0)
+                g_ActionGrabAnyTime = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ShotgunTwoShells") == 0)
                 g_ShotgunTwoShells = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MagSlideIn") == 0)

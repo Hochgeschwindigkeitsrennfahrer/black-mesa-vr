@@ -3956,6 +3956,7 @@ void VR::OnLevelInit(const char* newmap)
     m_BlueShiftMap.store(m_CurrentMapName.find("bs_") == 0, std::memory_order_relaxed);
     m_GameArmsDrawnMs.store(0, std::memory_order_relaxed);
     m_GameArmsShown.store(false, std::memory_order_relaxed);
+    m_GameArmsNoCamera = false;
     Game::logMsg("LevelInit map=%s eligible=%d", m_CurrentMapName.c_str(), m_GameplayEligible ? 1 : 0);
     ResetDevCheatRows();
     m_DmgMapLoaded = true;
@@ -4074,6 +4075,7 @@ void VR::UpdateVrPhase(bool inGame)
         if (std::strcmp(m_ToastText, "LOADING") == 0)
             m_ToastUntilMs = 0;
     }
+    bmvr::NoteVaPhase(phase == VrPhase::Loading ? 1 : phase == VrPhase::Gameplay ? 2 : 0, m_CurrentMapName.c_str());
     if (phase == VrPhase::Loading && prev != VrPhase::Loading)
         ++m_LoadEpoch;
     if (prev == VrPhase::Loading && phase != VrPhase::Loading)
@@ -6206,6 +6208,12 @@ void VR::WriteCaptureState(const std::string& name, const L4D2VROpenXrPoseDesc* 
             m_RenderWidth, m_RenderHeight, bmvr::g_HeightOffsetCm, m_EyeZ, m_VRScale, m_IpdScale);
         t += b;
     }
+    // The gun / crowbar wall check of the newest update (as a collision snapshot).
+    {
+        const std::string c = CollisionDebugText();
+        t += c;
+        LogCollisionLines("debug capture " + name, c);
+    }
     const std::string base = bmvr::VrFilePath(name.c_str());
     const bool ok = WriteTextFile(base + "-state.txt", t);
     // The session's mod files (gun placement + settings), so a later edit of
@@ -7605,7 +7613,10 @@ void VR::ProcessInput()
     if (!paused && !MenuGameplayBlocked() && !m_WeaponMenuOpen && !m_EmptyHands)
         UpdateCrowbarMelee();
     if (!paused)
+    {
         UpdateGunWallBlock();
+        UpdateFreeHandsSolid();
+    }
     if (!paused)
         SampleThrowHand();
     m_WearingHevSuit = m_Game->LocalPlayerHasSuit();
@@ -7677,17 +7688,37 @@ void VR::ProcessInput()
 
     {
         const int flags = (!paused && m_Game) ? m_Game->LocalPlayerFlags() : -1;
-        const bool onTrain = flags >= 0 && (flags & (1 << 4)) != 0;
+        // FL_ONTRAIN alone is not train controls: a game_ui sets it too (Blue Shift bs_c2m0a,
+        // its fire-button watcher, while the player walks freely on the world). Real controls =
+        // also standing on an entity: the train or a solid part parented to it (Black Mesa's
+        // trams carry a func_breakable). Ground unknown (no m_hGroundEntity): the flag alone.
+        const char* ground = (flags >= 0 && (flags & (1 << 4))) ? m_Game->LocalPlayerGroundNetworkName() : nullptr;
+        const bool flagOnTrain = flags >= 0 && (flags & (1 << 4)) != 0;
+        const bool onTrain = flagOnTrain && (!ground || ground[0] != 0);
+        static bool s_gameUiFlagWas = false;
+        const bool gameUiFlag = flagOnTrain && !onTrain;
+        if (gameUiFlag != s_gameUiFlagWas)
+        {
+            static int s_gameUiLog;
+            if (s_gameUiLog++ < 20)
+                Game::logMsg("FL_ONTRAIN %s while standing on the world (map=%s): a game_ui, not train controls",
+                    gameUiFlag ? "set" : "cleared", m_CurrentMapName.c_str());
+            s_gameUiFlagWas = gameUiFlag;
+        }
         if (onTrain != m_OnTrainControls)
         {
             static int s_trainLog;
             if (s_trainLog < 40)
             {
                 const uint32_t held = m_HeldButtons.load(std::memory_order_acquire);
-                Game::logMsg("Train controls %s: flags 0x%X (on ground %d), last buttons use %d fwd %d back %d left %d right %d jump %d",
+                // Eye position + map: Blue Shift bs_c2m0a sets this bit with no train in the map
+                // (2026-12-04, toggling while walking); the spot tells which entity does it.
+                Game::logMsg("Train controls %s: flags 0x%X (on ground %d), last buttons use %d fwd %d back %d left %d right %d jump %d, eye (%.0f,%.0f,%.0f) map=%s carrying=%d ground '%s'",
                     onTrain ? "taken" : "released", flags < 0 ? 0 : flags, flags >= 0 ? (flags & 1) : -1,
                     (held & IN_USE) ? 1 : 0, (held & IN_FORWARD) ? 1 : 0, (held & IN_BACK) ? 1 : 0,
-                    (held & IN_MOVELEFT) ? 1 : 0, (held & IN_MOVERIGHT) ? 1 : 0, (held & IN_JUMP) ? 1 : 0);
+                    (held & IN_MOVELEFT) ? 1 : 0, (held & IN_MOVERIGHT) ? 1 : 0, (held & IN_JUMP) ? 1 : 0,
+                    m_SetupOrigin.x, m_SetupOrigin.y, m_SetupOrigin.z, m_CurrentMapName.c_str(),
+                    GrabControllerRecentlyActive() ? 1 : 0, ground ? ground : "?");
                 ++s_trainLog;
             }
             m_OnTrainControls = onTrain;
@@ -7756,8 +7787,9 @@ void VR::ProcessInput()
         // hand while carrying). One short pulse per press, added to the final
         // usercmd in Hooks::dCreateMove (past the empty-hands fire strip and
         // the gun filters); never IN_ATTACK2 there, that drops the prop.
-        const bool carrying = m_GrabLatched && GrabControllerRecentlyActive()
-            && !m_OnGun && !m_OnTrainControls;
+        // The grab controller ticking = a prop is carried, whatever FL_ONTRAIN says: real
+        // train controls carry nothing, and Blue Shift sets that bit away from trains.
+        const bool carrying = m_GrabLatched && GrabControllerRecentlyActive() && !m_OnGun;
         static bool s_carryAltWas = false;
         const bool carryAlt = !menuOwnsButtons && carrying && PressedDigitalAction(m_ActionSecondaryAttack);
         if (carryAlt && !s_carryAltWas)
@@ -9665,7 +9697,8 @@ bool VR::RoomscaleWish(Vector& wish, bool onLadder)
     else
     {
         const int flags = m_Game->LocalPlayerFlags();
-        if (flags >= 0 && (flags & (16 | 64 | 128)))   // FL_ONTRAIN | FL_FROZEN | FL_ATCONTROLS
+        // FL_FROZEN | FL_ATCONTROLS, or real train controls (FL_ONTRAIN alone can be a game_ui).
+        if ((flags >= 0 && (flags & (64 | 128))) || m_OnTrainControls)
             why = "frozen or at controls";
         else if (m_Game->LocalPlayerWaterLevel() >= 2)
             why = "swimming";
@@ -10964,8 +10997,9 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
     auto startDropPulse = [&]() {
         if (m_UseDropRetries >= 3)
             return;
-        // A second Use lets go of train controls; nothing is carried there.
-        if (m_OnTrainControls)
+        // A second Use lets go of train controls; nothing is carried there. A ticking grab
+        // controller means a carried prop (Blue Shift sets FL_ONTRAIN away from trains).
+        if (m_OnTrainControls && !GrabControllerRecentlyActive())
         {
             static int s_trainPulseLog;
             if (s_trainPulseLog < 8)
@@ -14869,6 +14903,8 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             bmvr::g_LeftHanded ? s.leftPos : s.rightPos, bmvr::g_LeftHanded ? s.leftAng : s.rightAng);
         TryGetLadderPinDrawPos(true, s.body, s.leftPos);
         TryGetLadderPinDrawPos(false, s.body, s.rightPos);
+        ApplyFreeHandSolid(true, s.leftPos);
+        ApplyFreeHandSolid(false, s.rightPos);
         s.gunHudTwoHand = TwoHandGunHudAngles(
             bmvr::g_LeftHanded ? s.leftAng : s.rightAng, s.gunHudAng, s.gunHudShift);
     }
@@ -15216,6 +15252,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         ApplyGunLowerToHandPoses(leftPos, leftAng, rightPos, rightAng);
         TryGetLadderPinDrawPos(true, body, leftPos);
         TryGetLadderPinDrawPos(false, body, rightPos);
+        ApplyFreeHandSolid(true, leftPos);
+        ApplyFreeHandSolid(false, rightPos);
     }
     const HandDrawSnap* snap = t_HandSnap;
     // Set again by this eye's glove draw (no gloves drawn = no rung turn).
@@ -15519,6 +15557,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         || AimCrosshairVisible()
         || ToastVisible()
         || bmvr::g_DebugGripZones
+        || bmvr::g_DebugCollisionShapes
         || bmvr::g_DebugBlankEye >= 0.5f); // keep the blanked eye after the panel closes
     if ((wantOverlay || wantHandHud) && !bmvr::TryHandOverlay())
     {
@@ -15648,6 +15687,111 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     if (n)
                         device->DrawPrimitiveUP(D3DPT_LINELIST, n / 2, lines, sizeof(Vert));
                 }
+            }
+        }
+
+        // Debug tab "Show collision shapes": the wall check's sweeps (world-axis
+        // boxes, see CollisionDebug), on top of everything.
+        if (bmvr::g_DebugCollisionShapes && stereoEye > 0)
+        {
+            CollisionDebug cd;
+            {
+                std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
+                cd = m_CollisionDbg;
+            }
+            FreeHandDebug fhd[2];
+            {
+                std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
+                fhd[0] = m_FreeHandDbg[0];
+                fhd[1] = m_FreeHandDbg[1];
+            }
+            const bool gunFresh = cd.ms != 0 && GetTickCount() - cd.ms < 250;
+            const bool fhFresh[2] = { fhd[0].ms && GetTickCount() - fhd[0].ms < 250,
+                fhd[1].ms && GetTickCount() - fhd[1].ms < 250 };
+            if (gunFresh || fhFresh[0] || fhFresh[1])
+            {
+                if (!gunFresh)
+                    cd.count = 0;
+                auto toEye = [&](const Vector& rel, float& sx, float& sy) -> bool {
+                    const Vector d = body + rel - eyeOrig;
+                    const float zz = d.Dot(fwd);
+                    if (zz < 1.f)
+                        return false;
+                    const float ndcX = (d.Dot(right) / zz) / tanHalf * ocSx + ocOx;
+                    const float ndcY = ((d.Dot(up) / zz) * aspect) / tanHalf * ocSy + ocOy;
+                    sx = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
+                    sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
+                    return true;
+                };
+                Vert lines[2200];
+                int n = 0;
+                auto line = [&](const Vector& a, const Vector& b, D3DCOLOR c) {
+                    float ax, ay, bx, by;
+                    if (n + 2 > 2200 || !toEye(a, ax, ay) || !toEye(b, bx, by))
+                        return;
+                    lines[n++] = { ax, ay, 0.f, 1.f, c };
+                    lines[n++] = { bx, by, 0.f, 1.f, c };
+                };
+                auto corner = [](const Vector& c, float h, int i) {
+                    return c + Vector((i & 1) ? h : -h, (i & 2) ? h : -h, (i & 4) ? h : -h);
+                };
+                static const int kEdges[12][2] = { { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 },
+                    { 4, 6 }, { 5, 7 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
+                auto box = [&](const Vector& c, float h, D3DCOLOR col) {
+                    for (const auto& e : kEdges)
+                        line(corner(c, h, e[0]), corner(c, h, e[1]), col);
+                };
+                // A swept box: both end boxes + the corner paths between them.
+                auto sweep = [&](const Vector& s, const Vector& e, float h, D3DCOLOR col) {
+                    box(s, h, col);
+                    if ((e - s).LengthSqr() < 0.01f)
+                        return;
+                    box(e, h, col);
+                    for (int i = 0; i < 8; ++i)
+                        line(corner(s, h, i), corner(e, h, i), col);
+                };
+                for (int i = 0; i < cd.count && i < 16; ++i)
+                {
+                    const CollisionDebug::Sweep& sw = cd.sweeps[i];
+                    D3DCOLOR col = D3DCOLOR_XRGB(40, 255, 40);
+                    switch (sw.kind)
+                    {
+                    case CollisionDebug::Hit: col = D3DCOLOR_XRGB(255, 40, 40); break;
+                    case CollisionDebug::StartSolid: col = D3DCOLOR_XRGB(255, 0, 255); break;
+                    case CollisionDebug::Drawn: col = D3DCOLOR_XRGB(0, 220, 255); break;
+                    case CollisionDebug::HandTracked: col = D3DCOLOR_XRGB(255, 255, 255); break;
+                    case CollisionDebug::HandProxy: col = D3DCOLOR_XRGB(255, 220, 0); break;
+                    case CollisionDebug::Arm: col = D3DCOLOR_XRGB(120, 160, 255); break;
+                    default: break;
+                    }
+                    if (sw.half <= 0.f)
+                    {
+                        line(sw.s, sw.e, col);
+                        continue;
+                    }
+                    sweep(sw.s, sw.e, sw.half, col);
+                    if (sw.kind == CollisionDebug::Hit)
+                    {
+                        box(sw.hitPos, sw.half, D3DCOLOR_XRGB(255, 150, 0));
+                        line(sw.hitPos, sw.hitPos + sw.hitNormal * 8.f, D3DCOLOR_XRGB(255, 150, 0));
+                    }
+                }
+                // Free hands (no weapon in them): the palm box where the
+                // controller has it (white), where it is drawn when a surface
+                // holds it (yellow), and the arm to it.
+                for (int i = 0; i < 2; ++i)
+                {
+                    if (!fhFresh[i])
+                        continue;
+                    const FreeHandDebug& d = fhd[i];
+                    const float hb = d.half;
+                    box(d.target, hb, D3DCOLOR_XRGB(255, 255, 255));
+                    if ((d.proxy - d.target).LengthSqr() > 0.25f)
+                        box(d.proxy, hb, D3DCOLOR_XRGB(255, 220, 0));
+                    line(d.chest, d.proxy, d.armBlocked ? D3DCOLOR_XRGB(255, 40, 40) : D3DCOLOR_XRGB(120, 160, 255));
+                }
+                if (n)
+                    device->DrawPrimitiveUP(D3DPT_LINELIST, n / 2, lines, sizeof(Vert));
             }
         }
 
@@ -17597,10 +17741,12 @@ void VR::ApplyTwoHandWeaponAim()
     // Left-handed mode: mirrored (the gun is).
     const float underY = (leftHanded ? 0.01f : -0.01f) * scale + zoneTune2.right * 0.01f * scale;
     const float underZ = -0.127f * scale + zoneTune2.up * 0.01f * scale;
-    // One spot only (user 2026-12-02: two were too many): the under-grip one is off.
-    const float distUnder = 1e9f;
+    // Back on (user 2026-12-04: it was switched off in 76def5a for another
+    // issue and not switched on again before the release; the cupping hand
+    // under the grip is sorely missed).
+    const float distUnder = (pistol && !xenHandle)
+        ? (d - (F0 * underX + R0 * underY + U0 * underZ)).Length() : 1e9f;
     const float underR = 0.08f * gripScale * scale * zoneTune2.size;
-    (void)underX; (void)underY; (void)underZ; (void)xenHandle;
     // The grip zone as a box in the gun's frame, each side tuned
     // (vr_grab_zones.cpp): pistols around the grip spot, long guns along
     // their rail.
@@ -17722,8 +17868,8 @@ void VR::ApplyTwoHandWeaponAim()
                 && !MagReload::XbowHandleFirst()
                 // A slide/handle that can be racked any time (user
                 // 2026-12-01): the nearer of it and the grip spot.
-                && !MagReload::BoltWins()
-                && !MagReload::MagWins())))
+                && !(bmvr::g_ActionGrabAnyTime && MagReload::BoltWins())
+                && !(bmvr::g_ActionGrabAnyTime && MagReload::MagWins()))))
     {
         bool onPoint = inSupport;
         // A squeeze where the old held pump grab caught the pump (its
@@ -18666,6 +18812,9 @@ bool VR::UpdateShoulderGestures(bool paused)
         }
         case bmvr::kGestureRecenter:
             Recenter("gesture");
+            break;
+        case bmvr::kGestureCollisionSnap:
+            CollisionSnapshot();
             break;
         }
         Game::logMsg("Gesture: left hand at the %s -> %s", bmvr::GestureZoneName(z), bmvr::GestureActionName(a));
@@ -19935,17 +20084,36 @@ void VR::ScanMapForGman()
         m_CurrentMapName.c_str(), rc, listed ? "lists a G-Man" : "has no G-Man");
 }
 
-// Once per frame. The arms count as shown while their model was drawn in the
-// last 300 ms; during a scene camera they stay so until the camera lets go,
-// so looking away from the arms (culled) does not bring the VR hands back.
+// Once per frame. The arms count as shown while a scene camera
+// (point_viewcontrol = player view entity) is active and their model was drawn
+// in the last 300 ms; they stay so until the camera lets go, so looking away
+// from the arms (culled) does not bring the VR hands back. Without a camera the
+// arms are a world prop outside its scene (bs_c1m0a sr_/equip_interact_vm,
+// bs_c0m0a, bs_c2m0a, bs_c3m1d, bs_c4m1b start enabled): drawn in view, they
+// hid both VR hands on and off (2026-12-04). The three camera-less blackout
+// scenes (bs_c2m0a crowbar, bs_c3m1c, bs_c4m1b part 2) keep the VR hands.
 void VR::UpdateGameArms()
 {
     const ULONGLONG drawn = m_GameArmsDrawnMs.load(std::memory_order_relaxed);
     const bool was = m_GameArmsShown.load(std::memory_order_relaxed);
-    bool shown = drawn != 0 && GetTickCount64() - drawn < 300;
+    const bool drawnRecently = drawn != 0 && GetTickCount64() - drawn < 300;
     bool viewEntitySet = false;
-    if (!shown && was && m_Game && m_Game->ReadLocalPlayerViewEntitySet(viewEntitySet))
-        shown = viewEntitySet;
+    const bool cameraRead = (drawnRecently || was) && m_Game && m_Game->ReadLocalPlayerViewEntitySet(viewEntitySet);
+    const bool camera = cameraRead && viewEntitySet;
+    const bool shown = camera && (drawnRecently || was);
+    const bool noCamera = drawnRecently && !camera;
+    if (noCamera != m_GameArmsNoCamera)
+    {
+        m_GameArmsNoCamera = noCamera;
+        static int s_noCamLog;
+        if (noCamera && s_noCamLog < 20)
+        {
+            ++s_noCamLog;
+            Game::logMsg("Blue Shift scene arms drawn without a scene camera (%s, %.0f u from the pass view): VR hands kept",
+                cameraRead ? "view entity unset" : "view entity unreadable",
+                m_GameArmsViewDist.load(std::memory_order_relaxed));
+        }
+    }
     if (shown == was)
         return;
     m_GameArmsShown.store(shown, std::memory_order_relaxed);
@@ -19953,7 +20121,9 @@ void VR::UpdateGameArms()
     if (s_log < 40)
     {
         ++s_log;
-        Game::logMsg("Blue Shift scene arms %s", shown ? "shown: VR hands and weapon hidden" : "gone: VR hands back");
+        Game::logMsg("Blue Shift scene arms %s (%.0f u from the pass view)",
+            shown ? "shown: VR hands and weapon hidden" : "gone: VR hands back",
+            m_GameArmsViewDist.load(std::memory_order_relaxed));
     }
 }
 
@@ -21033,7 +21203,7 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
         && (bmvr::g_VrHandsGlovesEnabled || bmvr::g_VrHandsDebugBoxes || bmvr::g_HandHud || bmvr::g_DamageFlash
             || WeaponMenuOpen() || SettingsPanelOpen() || AimCrosshairVisible()
             || (hands && hands->valid && (hands->aimBeamValid || hands->aimCrosshairValid))
-            || ToastVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones))
+            || ToastVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones || bmvr::g_DebugCollisionShapes))
     {
         t_HandSnap = (hands && hands->valid && bmvr::g_McHandSnapshot) ? hands : nullptr;
         DrawIndependentHandMarkers(left, 1, true, true);
@@ -25768,6 +25938,7 @@ bool VR::OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const
     // (the game-drawn hands' pose is relative to that spot; from the bare
     // controller they floated wherever it was, user 2026-12-02).
     TryGetLadderPinDrawPos(!right, body, tracking);
+    ApplyFreeHandSolid(!right, tracking);
     pos = ControllerTrackingToWorld(body, tracking);
     return true;
 }
@@ -25796,6 +25967,7 @@ bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang) const
     // (the game-drawn hands' pose is relative to that spot; from the bare
     // controller they floated wherever it was, user 2026-12-02).
     TryGetLadderPinDrawPos(!right, body, tracking);
+    ApplyFreeHandSolid(!right, tracking);
     pos = ControllerTrackingToWorld(body, tracking);
     return true;
 }
@@ -26142,6 +26314,23 @@ void VR::UpdateMagReload(uint32_t& buttons)
         s_tinkAt = now + 550;
         if (!s_tinkAt)
             s_tinkAt = 1;
+    };
+    // A live round thrown out of the chamber by working the action (MP5
+    // charging handle, glock slide, ...): it flies out and lands either way;
+    // it leaves the count only with "Ejected rounds are lost" (VrMagDiscard).
+    // One place for every rack path (user 2026-12-04: the MP5 handle had its
+    // own copy and kept costing a round after the slide was fixed).
+    auto ejectChamberedRound = [&]() {
+        if (clip <= 0)
+            return;
+        if (bmvr::g_VrMagDiscard && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+        {
+            clip -= 1;
+            s_ownClip = clip;
+            s_ownClipMs = now;
+        }
+        g_RoundEjectTick.store(now ? now : 1);
+        tinkLater(false);
     };
     if (s_tinkAt && static_cast<int>(now - s_tinkAt) >= 0)
     {
@@ -26881,7 +27070,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // MP5 / crossbow: a squeeze on the seated magazine holds it (pulled down,
     // it comes out: g_MagPulled from the draw code).
     else if (magPullable && !boltGrab && gripRecent
-        && (w.mag == kLoaded || w.mag == kDry) && !g_MagHold.load() && MagWins() && !TwoHandGripActive())
+        && (w.mag == kLoaded || w.mag == kDry) && !g_MagHold.load() && bmvr::g_ActionGrabAnyTime && MagWins()
+        && !TwoHandGripActive())
     {
         s_gripEdgeMs = 0;
         g_MagHoldSerial.fetch_add(1);
@@ -26904,7 +27094,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     else if (!boltGrab && gripRecent && w.mag != kInHand
         && (slideReadyNow() || weapon == kWeaponGlock || (def.singleShot && StringDrawn(def))) && !TwoHandGripActive()
         && !(StringDrawn(def) && w.chambered)
-        && (w.chambered ? (BoltWins()
+        // Off (developer row): not on a chambered gun, the reload does not need it.
+        && (w.chambered ? (bmvr::g_ActionGrabAnyTime && BoltWins()
                 // Toggle grip: the squeeze that let go of the gun is not a grab.
                 && !(bmvr::g_TwoHandGripToggle && now - g_TwoHandOnMs.load() < 250))
             : (RackWins() || XbowHandleFirst())))
@@ -27133,14 +27324,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
             {
                 s_back = true;
                 s_liftAtBack = lift;
-                if (w.chambered && clip > 0 && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
-                {
-                    clip -= 1;
-                    s_ownClip = clip;
-                    s_ownClipMs = now;
-                    g_RoundEjectTick.store(now ? now : 1);
-                    tinkLater(false);
-                }
+                if (w.chambered)
+                    ejectChamberedRound();
                 w.chambered = false;
                 PulseHandHaptic(OffHandRole(), 1500, 0.5f);
             }
@@ -27238,14 +27423,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
             s_boltFull = true;
             s_slideArmed = false;
             const bool wasChambered = w.chambered;
-            if (wasChambered && clip > 0 && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
-            {
-                clip -= 1;
-                s_ownClip = clip;
-                s_ownClipMs = now;
-                g_RoundEjectTick.store(now ? now : 1);
-                tinkLater(false);
-            }
+            if (wasChambered)
+                ejectChamberedRound();
             // A loaded magazine chambers a round; without one it only
             // cycles (the glock slide then stays back). Blue Shift's crossbow:
             // the bolt is on the string (the game's own refill of its one

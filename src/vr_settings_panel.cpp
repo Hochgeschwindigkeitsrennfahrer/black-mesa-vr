@@ -121,6 +121,7 @@ namespace
         float defF = 0.f;
     };
     bool g_DefaultsCaptured = false;
+    bool RowChanged(const Row& r);
     bool r_IsTabReset(const Row& r) { return r.fmt && std::strcmp(r.fmt, "tab_default") == 0; }
     constexpr int kTabResetX0 = 40, kTabResetX1 = 560;   // bottom bar, left of Close
     int TabChangedCount(int tab);
@@ -270,6 +271,9 @@ namespace
             { "Recoil strength", RowKind::Number, "VrRecoilScale", nullptr, &bmvr::g_VrRecoilScale, 0.25f, 0.25f, 3.f, "%.2f" },
             // Kick with the second hand on the gun, as a share of one-handed (pistols x5/3, capped at 1).
             { "Recoil with two hands", RowKind::Number, "VrRecoilTwoHand", nullptr, &bmvr::g_VrRecoilTwoHand, 0.05f, 0.f, 1.f, "%.2f" },
+            // A/B (user 2026-12-04): off = bolt / slide / magazine only when the reload needs them.
+            { "WEAPON PARTS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Bolt and magazine grabbable any time", RowKind::Toggle, "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr, 0, 0, 0, nullptr },
             { "GESTURES", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Back view of the body with a card per zone (GestureFigure, user
             // 2026-11-23): the left column's figure row paints the figure across
@@ -280,15 +284,15 @@ namespace
             // 2026-11-23). Left hand: an action (quick load = 1 s hold). Right hand:
             // a weapon, buzzes and takes the grip only while you carry it; Dynamic =
             // the weapon you last put away there (ChoiceText shows which).
-            { "Left shoulder, left hand", RowKind::Choice, "GestureLeftShoulder", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderLeft], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            { "Left shoulder, left hand", RowKind::Choice, "GestureLeftShoulder", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderLeft], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|Collision snapshot" },
             { "Left shoulder, right hand", RowKind::Choice, "GestureWeaponShoulderLeft", nullptr, &bmvr::g_GestureRight[bmvr::kGestureShoulderLeft], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Right shoulder, left hand", RowKind::Choice, "GestureLeftHandShoulderRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderRight], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            { "Right shoulder, left hand", RowKind::Choice, "GestureLeftHandShoulderRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderRight], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|Collision snapshot" },
             { "Right shoulder, right hand", RowKind::Choice, "GestureWeaponShoulder", nullptr, &bmvr::g_GestureRight[bmvr::kGestureShoulderRight], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Left hip, left hand", RowKind::Choice, "GestureLeftHandHipLeft", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipLeft], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            { "Left hip, left hand", RowKind::Choice, "GestureLeftHandHipLeft", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipLeft], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|Collision snapshot" },
             { "Left hip, right hand", RowKind::Choice, "GestureWeaponHipLeft", nullptr, &bmvr::g_GestureRight[bmvr::kGestureHipLeft], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Right hip, left hand", RowKind::Choice, "GestureLeftHandHipRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipRight], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            { "Right hip, left hand", RowKind::Choice, "GestureLeftHandHipRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipRight], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|Collision snapshot" },
             { "Right hip, right hand", RowKind::Choice, "GestureWeaponHipRight", nullptr, &bmvr::g_GestureRight[bmvr::kGestureHipRight], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Forehead, left hand", RowKind::Choice, "GestureLeftHandHead", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHead], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            { "Forehead, left hand", RowKind::Choice, "GestureLeftHandHead", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHead], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|Collision snapshot" },
             // Hip zone heights (user 2026-11-30: hips start too high): hidden
             // rows, set by dragging a hip hologram (the panel arrows are gone).
             { "Left hip height", RowKind::Number, "GestureHipLeftUpCm", nullptr, &bmvr::g_GestureHipUpCm[0], 2.f, -30.f, 20.f, "%+.0f cm" },
@@ -460,6 +464,15 @@ namespace
             // Support-hand grab zones on two-handed guns as wire boxes (yellow, green = hand in
             // the zone, cyan = held). Not saved.
             { "Show grip zones", RowKind::Toggle, nullptr, &bmvr::g_DebugGripZones, nullptr, 0, 0, 0, nullptr },
+            // What the gun / crowbar wall check traces each frame, as wire boxes on top of everything:
+            // green = clear, red = touching (orange box = where it stopped, line = surface normal),
+            // magenta = starts inside a surface, cyan = the pose as drawn (lowered / held), white = the
+            // tracked gun hand, yellow = the hand held on this side of a wall, blue line = the arm (chest to hand). "Capture debug frame"
+            // also writes them to VR/capture-*-state.txt and bmvr_log. Not saved.
+            { "Show collision shapes", RowKind::Toggle, nullptr, &bmvr::g_DebugCollisionShapes, nullptr, 0, 0, 0, nullptr },
+            // Every wall-check box (gun / crowbar parts, the fist, the hand boxes) x this, thickness
+            // only (the parts keep their length). User 2026-12-04: try sizes. Not saved.
+            { "Collision box scale", RowKind::Number, nullptr, nullptr, &bmvr::g_CollisionScale, 0.1f, 0.1f, 2.f, "%.1fx" },
             { "Show developer rows", RowKind::Toggle, "VrPanelDevRows", &bmvr::g_PanelDevRows, nullptr, 0, 0, 0, nullptr },
             // Every row of this tab back to its built-in default (logs, A/B fixes, tests, engine rows;
             // god/noclip/notarget off). "Show developer rows" stays as it is.
@@ -1142,13 +1155,13 @@ namespace
     // too (user 2026-11-19: a reset left it as the one changed row); a tab with button rows also gets the default buttons for this controller. Engine
     // rows get console commands: god/noclip/notarget (toggles) are switched off before the
     // cvars, so sv_cheats 0 comes last. Returns the number of rows changed; each one is logged.
-    // Row i is a developer row (DevSection group or IsDevRow) while
-    // "Show developer rows" is off: not counted as changed, not reset.
-    bool DevRowHidden(size_t i)
+    // Row i is a developer row: under a DevSection heading, or a single IsDevRow
+    // in a player section (whatever "Show developer rows" is set to).
+    bool IsDevRowAt(size_t i)
     {
-        if (bmvr::g_PanelDevRows)
-            return false;
         const auto& rows = Rows();
+        if (i >= rows.size() || IsHeading(rows[i].kind))
+            return false;
         if (IsDevRow(rows[i]))
             return true;
         for (size_t j = i + 1; j-- > 0;)
@@ -1160,6 +1173,35 @@ namespace
                 return false;
         }
         return false;
+    }
+    // A developer row set away from its default shows also with "Show
+    // developer rows" off (with its heading; user 2026-12-04: a changed debug
+    // setting must not hide). Once shown it stays until the panel is opened
+    // again, so putting it back to default does not pull it from under the
+    // pointer.
+    std::vector<char> g_DevShownSticky;
+    int g_DevShownGen = 0;   // bumped when the panel opens (sticky set cleared)
+    bool DevRowShownChanged(size_t i)
+    {
+        const auto& rows = Rows();
+        if (g_DevShownSticky.size() != rows.size())
+            g_DevShownSticky.assign(rows.size(), 0);
+        if (g_DevShownSticky[i])
+            return true;
+        if (RowChanged(rows[i]))
+        {
+            g_DevShownSticky[i] = 1;
+            return true;
+        }
+        return false;
+    }
+    // Row i is a developer row hidden right now ("Show developer rows" off,
+    // at its default): not counted as changed, not reset.
+    bool DevRowHidden(size_t i)
+    {
+        if (bmvr::g_PanelDevRows)
+            return false;
+        return IsDevRowAt(i) && !DevRowShownChanged(i);
     }
 
     int ResetTabRows(int tab)
@@ -1398,7 +1440,8 @@ namespace
                 inDev = true;
             // Picture shown: the hand's Bind and fixed rows are its card lines instead.
             const int hand = RowHand(rows[i]);
-            hidden[i] = ((inDev || IsDevRow(rows[i])) && !devRows) || k == RowKind::ColumnBreak
+            hidden[i] = ((inDev || IsDevRow(rows[i])) && !IsHeading(k) && !devRows && !DevRowShownChanged(i))
+                || k == RowKind::ColumnBreak
                 || (k == RowKind::Bind && BindRowHidden(rows[i]))
                 || (k == RowKind::BindPicture && !PictureShown(hand))
                 || (k != RowKind::BindPicture && hand >= 0 && PictureShown(hand))
@@ -1549,6 +1592,25 @@ namespace
             | static_cast<int>(((g_PanelRaw[0] >> 16) & 0xF) << 8) | static_cast<int>(((g_PanelRaw[1] >> 16) & 0xF) << 12)
             | (PictureShown(0) ? 1 << 16 : 0) | (PictureShown(1) ? 1 << 17 : 0)
             | (bmvr::MoveStickRight(g_PanelFamily) ? 1 << 18 : 0) | (GunHandNoteShown() ? 1 << 19 : 0);
+        // Changed developer rows shown with "Show developer rows" off: how many
+        // (re-counted at most every 200 ms) and the open count that clears them.
+        static int s_devSig = 0, s_devSigFor = -1;
+        static DWORD s_devSigMs = 0;
+        if (!bmvr::g_PanelDevRows && (GetTickCount() - s_devSigMs > 200 || s_devSigMs == 0))
+        {
+            s_devSigMs = GetTickCount();
+            int c = 0;
+            const size_t n = Rows().size();
+            for (size_t i = 0; i < n; ++i)
+                if (IsDevRowAt(i) && DevRowShownChanged(i))
+                    ++c;
+            s_devSig = c * 4096 + (g_DevShownGen & 4095);
+        }
+        if (s_devSigFor != s_devSig)
+        {
+            s_devSigFor = s_devSig;
+            s_builtFor = -1;
+        }
         if (s_builtFor != want)
         {
             // Bit 0 only: the other bits are the controller (was want != 0, so
@@ -1608,7 +1670,7 @@ namespace
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll" }))
             return !g_HandHud;
         if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "MagSlideIn",
-                "CrossbowLeftHandle" }))
+                "CrossbowLeftHandle", "ActionGrabAnyTime" }))
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))
             return !g_MotionSmoothing;
@@ -2136,6 +2198,7 @@ namespace
     constexpr COLORREF kBg = RGB(18, 22, 27);
     constexpr COLORREF kRowHover = RGB(46, 54, 64);
     constexpr COLORREF kAmber = RGB(255, 176, 0);
+    constexpr COLORREF kDevMark = RGB(150, 110, 230);   // developer-row bar (violet)
     constexpr COLORREF kText = RGB(225, 230, 235);
     constexpr COLORREF kDim = RGB(120, 128, 136);
     constexpr COLORREF kBtn = RGB(60, 68, 78);
@@ -2796,7 +2859,7 @@ namespace
             {
                 c.text(SectionText(r).c_str(), x + 40, y0 + 8, x + cw - 40, y1, kAmber, 26, true, DT_LEFT);
                 if (r.kind == RowKind::DevSection)
-                    c.text("developer", x + 40, y0 + 8, x + cw - 40, y1, kDim, 22, false, DT_RIGHT);
+                    c.text("developer", x + 40, y0 + 8, x + cw - 40, y1, kDevMark, 22, false, DT_RIGHT);
                 // 4 px: the panel is drawn minified without mipmaps, so 2 px lines dropped out.
                 c.fill(x + 40, y1 - 6, x + cw - 40, y1 - 2, RGB(90, 70, 20));
                 continue;
@@ -2813,6 +2876,11 @@ namespace
             }
             if (hover && r.kind != RowKind::Close)
                 c.fill(x + 16, y0 + 2, x + cw - 16, y1 - 2, kRowHover);
+            // Developer row (user 2026-12-04: tell them apart from player
+            // settings): a violet bar at its left edge, also when it only
+            // shows because it differs from the default.
+            if (r.kind != RowKind::Close && IsDevRowAt(static_cast<size_t>(i)))
+                c.fill(x + 20, y0 + 8, x + 28, y1 - 8, kDevMark);
             if (r.kind == RowKind::Bind || r.kind == RowKind::BindPreset)
             {
                 // Like a Choice row: one wide button; a bind opens the action picker,
@@ -3293,6 +3361,8 @@ void VR::OpenSettingsPanel()
     const Vector eye = GetViewOrigin(body);
     SetPanelController(m_OpenXrLastInputState);
     g_PickerRow = -1;
+    g_DevShownSticky.clear();
+    ++g_DevShownGen;
     g_LatchDistHu = PanelDistanceHu();
     const Vector center = eye + yawFwd * g_LatchDistHu - worldUp * kPanelDropHu;
     // Same latching as the weapon menu: stored relative to the body and the

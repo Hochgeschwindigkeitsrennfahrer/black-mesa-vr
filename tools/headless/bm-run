@@ -201,6 +201,12 @@ fi
 export VR_PATHREG_OVERRIDE=/nonexistent/openvrpaths.vrpath XR_RUNTIME_JSON=/nonexistent/openxr.json
 export SDL_AUDIODRIVER=dummy PULSE_SERVER=/nonexistent ALSA_CONFIG_PATH=/nonexistent
 export DXVK_LOG_PATH="Z:${out//\//\\}" DXVK_STATE_CACHE=0 DXVK_LOG_LEVEL=${DXVK_LOG_LEVEL:-warn}
+# BMVR_STATE_CACHE=<bms.dxvk-cache>: run with a COPY of that DXVK state cache (real sessions use Steam's
+# shadercache/362890/DXVK_state_cache/bms.dxvk-cache; its pipelines cost 32-bit address space).
+if [[ -n ${BMVR_STATE_CACHE:-} ]]; then
+	mkdir -p "$out/statecache" && cp "$BMVR_STATE_CACHE" "$out/statecache/bms.dxvk-cache"
+	export DXVK_STATE_CACHE=1 DXVK_STATE_CACHE_PATH="Z:${out//\//\\}\\statecache"
+fi
 [[ -n ${BMVR_PROTON_LOG:-} ]] && export PROTON_LOG=1 PROTON_LOG_DIR="$out" WINEDEBUG=${WINEDEBUG:-+seh,+loaddll}
 export STEAM_COMPAT_CLIENT_INSTALL_PATH=$STEAM STEAM_COMPAT_DATA_PATH=$BMVR_PREFIX STEAM_COMPAT_INSTALL_PATH=$GAME
 export STEAM_COMPAT_APP_ID=362890 SteamAppId=362890 SteamGameId=362890

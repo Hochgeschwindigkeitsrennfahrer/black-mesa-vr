@@ -19,6 +19,9 @@ namespace bmvr
     HMODULE DllModule();
     void InitFromDisk();
     void StartWatchdog();
+    // Address-space monitor (src/bmvr_vamap.cpp): VA lines + VR/vamap-*.txt.
+    void StartVaMonitor();
+    void NoteVaPhase(int phase, const char* map);   // 0 other, 1 loading, 2 gameplay
 
     void Log(const char* fmt, ...);
     void SetStage(const char* stage);
@@ -405,6 +408,8 @@ namespace bmvr
     extern float g_DebugHideXog;         // VR panel debug row: skip Xen fog draws, 1 = global (__gbxog0), 2 = volumes, 3 = both (not saved)
     extern float g_DebugBlankEye;        // VR panel debug row: 1 = blank the left eye, 2 = the right (not saved)
     extern bool g_DebugGripZones;        // VR panel debug row: support-hand grab zones on guns as wire boxes (not saved)
+    extern float g_CollisionScale;  // VR panel debug row: wall-check box sizes x this (0.1..2, not saved)
+    extern bool g_DebugCollisionShapes;  // VR panel debug row: gun/crowbar wall-check sweeps as wire boxes (not saved)
     extern bool g_PauseMenuColourFromFrame; // pause-menu layer colour from the presented desktop frame (VR repaint stacks windows wrongly)
     extern float g_PauseMenuAlphaPasses; // pause-menu layer: N passes of a -> a + a(1-a), i.e. 1-(1-a)^(2^N); 0 = off
     // Flashlight from (FlashlightFrom): 0 = right (gun) hand (default), 1 = left hand (along the
@@ -534,7 +539,8 @@ namespace bmvr
         kGestureQuickLoad,
         kGestureScreenshot,
         kGestureRecenter,
-        kGestureActionMax = kGestureRecenter
+        kGestureCollisionSnap,   // dev period: log the gun/crowbar wall check (VR::CollisionSnapshot)
+        kGestureActionMax = kGestureCollisionSnap
     };
     extern float g_GestureLeft[kGestureZoneCount];
     // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves
@@ -1032,6 +1038,11 @@ namespace bmvr
     extern float g_ReloadGuideStrength;
     // Shotgun manual reload: one push loads two shells (on by default).
     extern bool g_ShotgunTwoShells;
+    // MP5 handle / glock slide on a chambered gun and the seated MP5 magazine
+    // can be taken any time (user 2026-12-01). Off: the handle / slide only
+    // when the gun needs it (no round chambered), no squeeze on a seated
+    // magazine; the grip wins there (as the shotgun pump). Developer row.
+    extern bool g_ActionGrabAnyTime;
     // Magazines slide in (MagReload WeaponDef::slideDepth: glock, MP5,
     // crossbow magazine / Blue Shift's bolt): one in
     // line with the magwell locks onto its axis and has to be pushed home

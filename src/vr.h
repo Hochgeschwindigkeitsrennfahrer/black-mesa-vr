@@ -1717,16 +1717,110 @@ public:
     // sweeps from where it was and slides along surfaces, so the drawn hand
     // never passes a railing or wall until the real hand goes around it.
     // True = held off the controller (normal = last surface). Input thread.
-    bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal);
+    bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal, Vector& proxy, DWORD& armSince,
+        bool& proxyValid, float half = 0.f);   // half 0 = kHandHalf
+    // A hand that holds no weapon (the off hand, both with empty hands): its
+    // palm box collides and slides like the gun hand's proxy; the drawn hand
+    // (glove, game-drawn hand, wrist HUD) is moved by the difference
+    // (ApplyFreeHandSolid, next to every TryGetLadderPinDrawPos).
+    void UpdateFreeHandsSolid();
+    // The arm as a straight line (a thin box) from the chest to a hand box of
+    // half size handHalf: true when something is in the way (not when the
+    // chest itself starts inside something).
+    bool ArmBlocked(const Vector& chest, const Vector& hand, float handHalf) const;
+    // Where the arm line starts: that hand's shoulder (eye - 25 cm, 18 cm to
+    // its side along the view's yaw). Was the chest centre (user 2026-12-04:
+    // the arm check "doesn't do anything").
+    Vector ShoulderPoint(const Vector& body, bool physicalLeft, float scale) const;
+    mutable int m_ArmHolds = 0;   // steps the arm refused (snapshot / log)
+    // Since when a hand has been kept back because its arm crosses something
+    // (0 = not); after kArmGiveUpMs the hand follows again.
+    DWORD m_HandProxyArmSince = 0;
+    DWORD m_FreeHandArmSince[2] = {};
+    DWORD m_SolidPoseArmSince = 0;
+    mutable Vector m_ShoulderSide{};   // smoothed body-right vector for ShoulderPoint
+    mutable DWORD m_ShoulderSideMs = 0;
+    void ApplyFreeHandSolid(bool physicalLeft, Vector& trackingPos) const;
+    struct FreeHandDebug
+    {
+        DWORD ms = 0;
+        Vector target{}, proxy{}, chest{};   // body-relative
+        float half = 1.5f;                   // box half size (scaled)
+        bool armBlocked = false;             // shoulder -> controller hand crosses something
+        int armHolds = 0;                    // steps the arm refused, last second
+    };
+    FreeHandDebug m_FreeHandDbg[2];          // m_CollisionDbgMutex
+    Vector m_FreeHandProxy[2]{};
+    bool m_FreeHandProxyValid[2]{};
+    Vector m_FreeHandShift[2]{};             // tracking space, m_ControllerMutex
+    bool m_FreeHandShiftValid[2]{};
     Vector m_HandProxy{};
     bool m_HandProxyValid = false;
+    // The held weapon for the wall check: capsules (a..b, radius = half),
+    // relative to the controller's aim point for the raw (unlowered) pose.
+    // Traced as world-axis cubes of that half size swept a -> b, which
+    // contain the capsule at any gun angle. Guns: Black Mesa's model outline
+    // (kGunShapes, tools/gun_collision_shape.py); crowbar / unknown guns: one
+    // bar.
+    // Debug tab "Show collision shapes" + debug capture: what the gun/crowbar
+    // wall check traced this frame (UpdateGunWallBlock / UpdateCrowbarWallBlock),
+    // drawn by DrawIndependentHandMarkers. Positions relative to the body origin.
+    // Engine hull traces are world-axis boxes, so a sweep = box half size `half`
+    // moved from s to e (it does not turn with the gun).
+    struct CollisionDebug
+    {
+        enum Kind : int { Clear, Hit, StartSolid, Drawn, HandTracked, HandProxy, Arm };   // Arm: chest -> hand line (half 0)
+        struct Sweep
+        {
+            Vector s{}, e{};          // sweep start / end (box centres)
+            Vector hitPos{}, hitNormal{};   // Hit: box centre where it stopped, surface normal
+            float half = 0.f;
+            int kind = Clear;
+        };
+        DWORD ms = 0;                 // GetTickCount of the update; 0 = none
+        bool crowbar = false;
+        bool block = false;           // GunWallBlock on
+        bool held = false;            // solid pose held at a surface
+        float lower = 0.f;            // gun: lowered amount 0..1
+        float turnDeg = 0.f;          // drawn pose turn vs the controller
+        int count = 0;
+        Sweep sweeps[16]{};
+        int traces = 0;               // engine traces in this update
+        float us = 0.f;               // time of this update, microseconds
+        char model[64]{};
+        Vector palmLocal{};     // drawn palm vs controller, fwd/right/up (units)
+    };
+    mutable int m_WallTraceCount = 0;   // engine traces of the wall check, per update
+    struct WeaponSweepShape
+    {
+        static constexpr int kMax = 6;
+        int n = 0;
+        Vector a[kMax]{}, b[kMax]{};
+        float half[kMax]{};
+        bool fromModel = false;
+        // The drawn palm relative to the hand point (the controller), turned
+        // with the parts: the "hand in a surface" test and the hand box sit
+        // here, not on the controller's tracking point.
+        Vector palm{};
+    };
+    // Gun parts on this frame's drawn gun (GunFrameNow, ViewmodelVisualScale),
+    // relative to the drawn controller point and turned back through the
+    // current lowering, like the muzzle. Unknown gun: one bar to muzzleRel.
+    void BuildGunSweepShape(const Vector& muzzleRel, const Vector& drawnCtrl, bool lowered, const Vector& lowerAxis,
+        float lowerDeg, WeaponSweepShape& out) const;
+    // 0 clear, 1 hit (depth along that part, surface normal), 2 the hand
+    // itself inside a surface. The shape turned by deg about axis, at hand.
+    // dbg: one sweep per part (full test, no early out).
+    int WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vector& axis, float deg,
+        float* depth, Vector* normal, CollisionDebug* dbg, int dbgKind = -1) const;
     // Solid weapon pose (world hand position + bar/barrel direction): moves
     // from last frame's drawn pose toward the wanted one and stops before the
-    // first contact of the bar (relS..relT, given for rawDir), then slides
-    // the rest of the hand motion along the surface. True = held.
-    bool SolidPoseStep(const Vector& rawDir, const Vector& relS, const Vector& relT, const Vector& targetP,
+    // first contact of the shape (given for rawDir), then slides the rest of
+    // the hand motion along the surface. True = held.
+    bool SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, const Vector& targetP,
         const Vector& targetD, const Vector& chest, float scale, Vector& outP, Vector& outD, Vector& normal);
     Vector m_SolidPoseP{}, m_SolidPoseD{};
+    Vector m_SolidPoseN{};  // last contact normal (recovery direction)
     bool m_SolidPoseValid = false;
     bool m_CrowbarWallPrevValid = false;
     // Hand throw: sampled every input frame; read by the server grenade hooks.
@@ -1928,7 +2022,14 @@ public:
     // startLocal = the controller projected on the bar (melee sweep start, so
     // it does not run through the hand); buttLocal = the bar's own near end
     // past the fist (CrowbarWallBlock collides the whole bar).
-    void NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal);
+    void NoteDrawnPalm(const Vector& local, const Vector& wristLocal, const Vector& knuckleLocal);
+    // m_DrawnPalmLocal on a controller basis; zero when no fresh sample.
+    Vector PalmRel(const Vector& cf, const Vector& cr, const Vector& cu) const;
+    // The drawn fist as one more part of the shape (wrist to the middle
+    // knuckles, as thick as the hand); false when no fresh sample.
+    bool AddHandPart(const Vector& cf, const Vector& cr, const Vector& cu, struct WeaponSweepShape& shape) const;
+    void NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal,
+        const Vector& hookBaseLocal, const Vector& hookTipLocal);
     // Visible crowbar strike point and blade axis while a VR swing is live, so
     // the engine's melee trace runs along the bar the player can see.
     bool TryGetMeleeAim(Vector& origin, QAngle& angles) const;
@@ -1945,9 +2046,15 @@ public:
     bool GmanGestureActive() const { return m_GmanGestureActive.load(std::memory_order_relaxed); }
     // Blue Shift first-person scenes (door knock, shooting range, keycard...)
     // draw the game's own arms. While they do, the VR hands, held weapon, wrist
-    // HUD and aim aid are not drawn, or there would be a third arm.
+    // HUD and aim aid are not drawn, or there would be a third arm. Only while
+    // a scene camera is active: the same arms props stand in the world outside
+    // their scene (bs_c1m0a shooting range / equipment, 2026-12-04 headset).
     bool OnBlueShiftMap() const { return m_BlueShiftMap.load(std::memory_order_relaxed); }
-    void NoteGameArmsDrawn() { m_GameArmsDrawnMs.store(GetTickCount64(), std::memory_order_relaxed); }
+    void NoteGameArmsDrawn(float viewDist)
+    {
+        m_GameArmsViewDist.store(viewDist, std::memory_order_relaxed);
+        m_GameArmsDrawnMs.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     bool GameArmsShown() const { return m_GameArmsShown.load(std::memory_order_relaxed); }
     void UpdateGameArms();
     bool TwoHandGripActive() const { return m_TwoHandActive; }
@@ -2213,6 +2320,12 @@ private:
     };
     GripZoneDebug m_GripZoneDbg;
     mutable std::mutex m_GripZoneDbgMutex;
+    CollisionDebug m_CollisionDbg;
+    mutable std::mutex m_CollisionDbgMutex;
+    void StoreCollisionDebug(const CollisionDebug& d, const Vector& body);
+    std::string CollisionDebugText() const;   // "collision ..." + "collision_sweep ..." lines of the newest update
+    void CollisionSnapshot();                  // gesture: those lines into bmvr_log, numbered
+    static void LogCollisionLines(const std::string& prefix, const std::string& text);
     std::atomic<bool> m_SupportNearGun{ false };   // support hand at the gun (ApplyTwoHandWeaponAim)
     bool m_TwoHandGripWasDown = false;   // TwoHandGripToggle press edge
     bool m_OffhandGripBoneValid = false;
@@ -2293,6 +2406,16 @@ private:
     Vector m_DrawnCrowbarStartLocal{};
     Vector m_DrawnCrowbarTipLocal{};
     Vector m_DrawnCrowbarButtLocal{};
+    // The claw at the head (bone z +10.5..13.5 sticks out to y -3.1, the bar
+    // runs at y ~1.5): base on the bar, end at the claw tip.
+    // The drawn right palm (R_Wrist + R_Middle1-3 average) relative to the
+    // controller point, controller forward/right/up (NoteDrawnPalm).
+    Vector m_DrawnPalmLocal{};
+    Vector m_DrawnWristLocal{};
+    Vector m_DrawnKnuckleLocal{};
+    DWORD m_DrawnPalmMs = 0;
+    Vector m_DrawnCrowbarHookBaseLocal{};
+    Vector m_DrawnCrowbarHookTipLocal{};
     DWORD m_DrawnCrowbarMs = 0;
     QAngle m_MeleeBladeAngles{};
     bool m_MeleeBladeAnglesValid = false;
@@ -2505,6 +2628,8 @@ private:
     std::atomic<bool> m_BlueShiftMap{ false };
     std::atomic<bool> m_GameArmsShown{ false };
     std::atomic<ULONGLONG> m_GameArmsDrawnMs{ 0 };
+    std::atomic<float> m_GameArmsViewDist{ -1.f }; // arms origin to the drawing pass's view, -1 unknown
+    bool m_GameArmsNoCamera = false; // drawn without a scene camera (logged, VR hands kept)
     bool m_OnGun = false;
     int m_GunPropIndex = 0;
     // Right hand within reach of a gun's mount while not on it: R2 grabs
