@@ -1717,7 +1717,24 @@ public:
     // sweeps from where it was and slides along surfaces, so the drawn hand
     // never passes a railing or wall until the real hand goes around it.
     // True = held off the controller (normal = last surface). Input thread.
-    bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal);
+    bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal, Vector& proxy,
+        bool& proxyValid);
+    // A hand that holds no weapon (the off hand, both with empty hands): its
+    // palm box collides and slides like the gun hand's proxy; the drawn hand
+    // (glove, game-drawn hand, wrist HUD) is moved by the difference
+    // (ApplyFreeHandSolid, next to every TryGetLadderPinDrawPos).
+    void UpdateFreeHandsSolid();
+    void ApplyFreeHandSolid(bool physicalLeft, Vector& trackingPos) const;
+    struct FreeHandDebug
+    {
+        DWORD ms = 0;
+        Vector target{}, proxy{}, chest{};   // body-relative
+    };
+    FreeHandDebug m_FreeHandDbg[2];          // m_CollisionDbgMutex
+    Vector m_FreeHandProxy[2]{};
+    bool m_FreeHandProxyValid[2]{};
+    Vector m_FreeHandShift[2]{};             // tracking space, m_ControllerMutex
+    bool m_FreeHandShiftValid[2]{};
     Vector m_HandProxy{};
     bool m_HandProxyValid = false;
     // The held weapon for the wall check: capsules (a..b, radius = half),

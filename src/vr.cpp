@@ -7613,7 +7613,10 @@ void VR::ProcessInput()
     if (!paused && !MenuGameplayBlocked() && !m_WeaponMenuOpen && !m_EmptyHands)
         UpdateCrowbarMelee();
     if (!paused)
+    {
         UpdateGunWallBlock();
+        UpdateFreeHandsSolid();
+    }
     if (!paused)
         SampleThrowHand();
     m_WearingHevSuit = m_Game->LocalPlayerHasSuit();
@@ -14900,6 +14903,8 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             bmvr::g_LeftHanded ? s.leftPos : s.rightPos, bmvr::g_LeftHanded ? s.leftAng : s.rightAng);
         TryGetLadderPinDrawPos(true, s.body, s.leftPos);
         TryGetLadderPinDrawPos(false, s.body, s.rightPos);
+        ApplyFreeHandSolid(true, s.leftPos);
+        ApplyFreeHandSolid(false, s.rightPos);
         s.gunHudTwoHand = TwoHandGunHudAngles(
             bmvr::g_LeftHanded ? s.leftAng : s.rightAng, s.gunHudAng, s.gunHudShift);
     }
@@ -15247,6 +15252,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         ApplyGunLowerToHandPoses(leftPos, leftAng, rightPos, rightAng);
         TryGetLadderPinDrawPos(true, body, leftPos);
         TryGetLadderPinDrawPos(false, body, rightPos);
+        ApplyFreeHandSolid(true, leftPos);
+        ApplyFreeHandSolid(false, rightPos);
     }
     const HandDrawSnap* snap = t_HandSnap;
     // Set again by this eye's glove draw (no gloves drawn = no rung turn).
@@ -15692,8 +15699,19 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                 std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
                 cd = m_CollisionDbg;
             }
-            if (cd.ms != 0 && GetTickCount() - cd.ms < 250)
+            FreeHandDebug fhd[2];
             {
+                std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
+                fhd[0] = m_FreeHandDbg[0];
+                fhd[1] = m_FreeHandDbg[1];
+            }
+            const bool gunFresh = cd.ms != 0 && GetTickCount() - cd.ms < 250;
+            const bool fhFresh[2] = { fhd[0].ms && GetTickCount() - fhd[0].ms < 250,
+                fhd[1].ms && GetTickCount() - fhd[1].ms < 250 };
+            if (gunFresh || fhFresh[0] || fhFresh[1])
+            {
+                if (!gunFresh)
+                    cd.count = 0;
                 auto toEye = [&](const Vector& rel, float& sx, float& sy) -> bool {
                     const Vector d = body + rel - eyeOrig;
                     const float zz = d.Dot(fwd);
@@ -15757,6 +15775,19 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                         box(sw.hitPos, sw.half, D3DCOLOR_XRGB(255, 150, 0));
                         line(sw.hitPos, sw.hitPos + sw.hitNormal * 8.f, D3DCOLOR_XRGB(255, 150, 0));
                     }
+                }
+                // Free hands (no weapon in them): the palm box where the
+                // controller has it (white), where it is drawn when a surface
+                // holds it (yellow), and the arm to it.
+                for (int i = 0; i < 2; ++i)
+                {
+                    if (!fhFresh[i])
+                        continue;
+                    const FreeHandDebug& d = fhd[i];
+                    box(d.target, 1.5f, D3DCOLOR_XRGB(255, 255, 255));
+                    if ((d.proxy - d.target).LengthSqr() > 0.25f)
+                        box(d.proxy, 1.5f, D3DCOLOR_XRGB(255, 220, 0));
+                    line(d.chest, d.proxy, D3DCOLOR_XRGB(120, 160, 255));
                 }
                 if (n)
                     device->DrawPrimitiveUP(D3DPT_LINELIST, n / 2, lines, sizeof(Vert));
@@ -25854,6 +25885,7 @@ bool VR::OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const
     // (the game-drawn hands' pose is relative to that spot; from the bare
     // controller they floated wherever it was, user 2026-12-02).
     TryGetLadderPinDrawPos(!right, body, tracking);
+    ApplyFreeHandSolid(!right, tracking);
     pos = ControllerTrackingToWorld(body, tracking);
     return true;
 }
@@ -25882,6 +25914,7 @@ bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang) const
     // (the game-drawn hands' pose is relative to that spot; from the bare
     // controller they floated wherever it was, user 2026-12-02).
     TryGetLadderPinDrawPos(!right, body, tracking);
+    ApplyFreeHandSolid(!right, tracking);
     pos = ControllerTrackingToWorld(body, tracking);
     return true;
 }

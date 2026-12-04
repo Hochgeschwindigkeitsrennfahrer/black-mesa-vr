@@ -271,7 +271,8 @@ void VR::CheckGunLowerLock(const Vector& rawPos, const QAngle& rawAng, const Vec
     }
 }
 
-bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal)
+bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal, Vector& proxy,
+    bool& proxyValid)
 {
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
@@ -287,8 +288,8 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
     };
     // Start (or start over after a teleport / level change / stuck proxy):
     // the hand as seen from the chest, in front of any surface between.
-    bool restart = !m_HandProxyValid || (m_HandProxy - target).Length() > kProxyTeleportM * scale;
-    if (!restart && (m_HandProxy - target).Length() > kProxyResetM * scale)
+    bool restart = !proxyValid || (proxy - target).Length() > kProxyTeleportM * scale;
+    if (!restart && (proxy - target).Length() > kProxyResetM * scale)
     {
         CGameTrace tr;
         sweep(chest, target, tr);
@@ -298,11 +299,11 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
     {
         CGameTrace tr;
         sweep(chest, target, tr);
-        m_HandProxy = (tr.startsolid || !(tr.fraction < 1.f)) ? target : tr.endpos;
-        m_HandProxyValid = true;
+        proxy = (tr.startsolid || !(tr.fraction < 1.f)) ? target : tr.endpos;
+        proxyValid = true;
     }
     // Collide and slide: up to three planes.
-    Vector pos = m_HandProxy;
+    Vector pos = proxy;
     Vector want = target;
     bool blocked = false;
     for (int i = 0; i < 3; ++i)
@@ -328,7 +329,7 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
         rest -= normal * rest.Dot(normal);
         want = pos + rest;
     }
-    m_HandProxy = pos;
+    proxy = pos;
     return blocked || (pos - target).LengthSqr() > 0.25f;
 }
 
@@ -640,6 +641,90 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
     return held;
 }
 
+void VR::UpdateFreeHandsSolid()
+{
+    Vector body{}, pos[2]{};
+    QAngle ang[2]{};
+    bool ok[2]{}, gunHeld = false, twoHand = false, pinned[2]{};
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        ok[0] = m_LeftControllerTrackingValid;
+        ok[1] = m_PhysicalRightTrackingValid;
+        pos[0] = m_LeftControllerPosAbs;
+        pos[1] = m_PhysicalRightPosAbs;
+        ang[0] = m_LeftControllerAngAbs;
+        ang[1] = m_PhysicalRightAngAbs;
+        gunHeld = m_HasHeldWeapon && !m_EmptyHands;
+        twoHand = m_TwoHandActive;
+        pinned[0] = m_LadderPin[0].valid && bmvr::g_PhysicalLadders;
+        pinned[1] = m_LadderPin[1].valid && bmvr::g_PhysicalLadders;
+    }
+    const bool base = bmvr::g_GunWallBlock && m_IsVREnabled && m_ControllerPoseValid && m_Game
+        && m_Game->m_EngineTrace && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked() && body.LengthSqr() > 1.f;
+    const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
+    const Vector chest = GetViewOrigin(body) - Vector(0.f, 0.f, kChestBelowEyeM * scale);
+    const float yaw = PairYaw();
+    for (int hnd = 0; hnd < 2; ++hnd)
+    {
+        const bool left = hnd == 0;
+        const bool gunHand = left == bmvr::g_LeftHanded;
+        // The gun hand with a weapon: the gun / crowbar check owns it. The off
+        // hand on the gun goes with the gun; a hand on a rung stays there.
+        const bool isFree = base && ok[hnd] && !(gunHand && gunHeld) && !(!gunHand && twoHand) && !pinned[hnd];
+        if (!isFree)
+        {
+            m_FreeHandProxyValid[hnd] = false;
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            m_FreeHandShiftValid[hnd] = false;
+            continue;
+        }
+        // The palm: as the gun hand's (NoteDrawnPalm: ~3.9 units behind the
+        // controller point, a little down), mirrored for the left hand.
+        Vector f, r, u;
+        QAngle::AngleVectors(ang[hnd], &f, &r, &u);
+        const Vector ctrl = ControllerTrackingToWorld(body, pos[hnd]);
+        const Vector palm = ctrl - f * 3.9f + r * (left ? -0.2f : 0.2f) - u * 0.9f;
+        Vector normal{};
+        StepHandProxy(palm, chest, scale, normal, m_FreeHandProxy[hnd], m_FreeHandProxyValid[hnd]);
+        Vector d = m_FreeHandProxy[hnd] - palm;
+        {
+            std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
+            FreeHandDebug& fd = m_FreeHandDbg[hnd];
+            fd.ms = GetTickCount() ? GetTickCount() : 1;
+            fd.target = palm - body;
+            fd.proxy = m_FreeHandProxy[hnd] - body;
+            fd.chest = chest - body;
+        }
+        const bool moved = d.LengthSqr() > 0.0025f && d.LengthSqr() < 60.f * 60.f;
+        {
+            static bool s_was[2];
+            static DWORD s_logMs[2];
+            const bool touch = d.LengthSqr() > 0.25f;
+            if (touch && !s_was[hnd] && GetTickCount() - s_logMs[hnd] > 5000)
+            {
+                s_logMs[hnd] = GetTickCount();
+                Game::logMsg("Free hand %s held at a surface: %.1f units from the controller, normal %.2f,%.2f,%.2f",
+                    left ? "left" : "right", d.Length(), normal.x, normal.y, normal.z);
+            }
+            s_was[hnd] = touch;
+        }
+        if (moved)
+            YawRotate(d, -yaw);
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        m_FreeHandShift[hnd] = moved ? d : Vector{};
+        m_FreeHandShiftValid[hnd] = moved;
+    }
+}
+
+void VR::ApplyFreeHandSolid(bool physicalLeft, Vector& trackingPos) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    const int hnd = physicalLeft ? 0 : 1;
+    if (m_FreeHandShiftValid[hnd])
+        trackingPos += m_FreeHandShift[hnd];
+}
+
 void VR::StoreCollisionDebug(const CollisionDebug& d, const Vector& body)
 {
     CollisionDebug rel = d;
@@ -669,8 +754,23 @@ std::string VR::CollisionDebugText() const
         std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
         cd = m_CollisionDbg;
     }
+    std::string fh;
+    {
+        std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
+        for (int i = 0; i < 2; ++i)
+        {
+            const FreeHandDebug& d = m_FreeHandDbg[i];
+            if (!d.ms || GetTickCount() - d.ms > 250)
+                continue;
+            char b[200];
+            std::snprintf(b, sizeof(b), "collision_freehand %s palm %.2f %.2f %.2f drawn %.2f %.2f %.2f moved %.1f\n",
+                i == 0 ? "left" : "right", d.target.x, d.target.y, d.target.z, d.proxy.x, d.proxy.y, d.proxy.z,
+                (d.proxy - d.target).Length());
+            fh += b;
+        }
+    }
     if (!cd.ms)
-        return "collision none (no gun / crowbar wall check yet)\n";
+        return "collision none (no gun / crowbar wall check yet)\n" + fh;
     static const char* kKind[] = { "clear", "hit", "startsolid", "drawn", "hand", "handproxy", "arm" };
     std::string t;
     char b[320];
@@ -691,7 +791,7 @@ std::string VR::CollisionDebugText() const
         t += b;
         t += '\n';
     }
-    return t;
+    return t + fh;
 }
 
 void VR::CollisionSnapshot()
@@ -818,7 +918,7 @@ void VR::UpdateGunWallBlock()
     Vector armNormal{};
     // The proxy follows the palm; proxy = the controller point it carries.
     const Vector palmRel = shape.palm;
-    const bool through = bmvr::g_GunWallBlock && StepHandProxy(pivot + palmRel, chest, scale, armNormal);
+    const bool through = bmvr::g_GunWallBlock && StepHandProxy(pivot + palmRel, chest, scale, armNormal, m_HandProxy, m_HandProxyValid);
     const Vector proxy = bmvr::g_GunWallBlock ? m_HandProxy - palmRel : pivot;
     // A pose's hand must be reachable from the proxy without passing a surface.
     auto armBlocked = [&](const Vector& hand, Vector* hitPos, Vector* normal = nullptr) -> bool {
