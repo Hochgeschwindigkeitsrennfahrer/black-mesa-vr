@@ -736,7 +736,7 @@ void VR::UpdateFreeHandsSolid()
         }
         const Vector palm = ctrl + f * centreLocal.x + r * centreLocal.y + u * centreLocal.z;
         Vector normal{};
-        StepHandProxy(palm, chest, scale, normal, m_FreeHandProxy[hnd], m_FreeHandProxyValid[hnd], half);
+        const bool blocked = StepHandProxy(palm, chest, scale, normal, m_FreeHandProxy[hnd], m_FreeHandProxyValid[hnd], half);
         Vector d = m_FreeHandProxy[hnd] - palm;
         {
             std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
@@ -750,14 +750,46 @@ void VR::UpdateFreeHandsSolid()
         const bool moved = d.LengthSqr() > 0.0025f && d.LengthSqr() < 60.f * 60.f;
         {
             static bool s_was[2];
-            static DWORD s_logMs[2];
-            const bool touch = d.LengthSqr() > 0.25f;
-            if (touch && !s_was[hnd] && GetTickCount() - s_logMs[hnd] > 5000)
+            static DWORD s_logMs[2], s_clearSince[2], s_pulseMs[2], s_prevMs[2];
+            static float s_pulseDepth[2];
+            static Vector s_prevPalm[2];
+            const DWORD now = GetTickCount();
+            const bool touch = blocked || d.LengthSqr() > 0.25f;
+            const float depth = d.Length();
+            float speed = 0.f;
+            if (s_prevMs[hnd] && now > s_prevMs[hnd] && now - s_prevMs[hnd] < 200)
+                speed = (palm - s_prevPalm[hnd]).Length() / ((now - s_prevMs[hnd]) / 1000.f);
+            s_prevPalm[hnd] = palm;
+            s_prevMs[hnd] = now;
+            if (touch && !s_was[hnd] && now - s_logMs[hnd] > 5000)
             {
-                s_logMs[hnd] = GetTickCount();
+                s_logMs[hnd] = now;
                 Game::logMsg("Free hand %s held at a surface: %.1f units from the controller, normal %.2f,%.2f,%.2f",
-                    left ? "left" : "right", d.Length(), normal.x, normal.y, normal.z);
+                    left ? "left" : "right", depth, normal.x, normal.y, normal.z);
             }
+            // Haptics as the guns (user 2026-12-04: empty hands gave no buzz):
+            // a knock on contact by hand speed, ticks while pushed in / sliding.
+            if (bmvr::g_GunWallHaptics)
+            {
+                const vr::ETrackedControllerRole role = left ? vr::TrackedControllerRole_LeftHand
+                                                             : vr::TrackedControllerRole_RightHand;
+                if (touch && !s_was[hnd] && now - s_clearSince[hnd] >= kRearmMs)
+                {
+                    const float amp = std::clamp(0.3f + speed / 150.f, 0.3f, 1.f);
+                    PulseHandHapticSeconds(role, 0.025f + 0.025f * amp, amp);
+                    s_pulseMs[hnd] = now;
+                    s_pulseDepth[hnd] = depth;
+                }
+                else if (touch && s_was[hnd] && now - s_pulseMs[hnd] >= kScrapeMinMs
+                    && (fabsf(depth - s_pulseDepth[hnd]) >= kScrapeStepHu || speed > 60.f))
+                {
+                    PulseHandHapticSeconds(role, 0.02f, 0.18f);
+                    s_pulseMs[hnd] = now;
+                    s_pulseDepth[hnd] = depth;
+                }
+            }
+            if (!touch && s_was[hnd])
+                s_clearSince[hnd] = now;
             s_was[hnd] = touch;
         }
         if (moved)
