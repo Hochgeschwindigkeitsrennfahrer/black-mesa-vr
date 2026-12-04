@@ -15788,7 +15788,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     box(d.target, hb, D3DCOLOR_XRGB(255, 255, 255));
                     if ((d.proxy - d.target).LengthSqr() > 0.25f)
                         box(d.proxy, hb, D3DCOLOR_XRGB(255, 220, 0));
-                    line(d.chest, d.proxy, D3DCOLOR_XRGB(120, 160, 255));
+                    line(d.chest, d.proxy, d.armBlocked ? D3DCOLOR_XRGB(255, 40, 40) : D3DCOLOR_XRGB(120, 160, 255));
                 }
                 if (n)
                     device->DrawPrimitiveUP(D3DPT_LINELIST, n / 2, lines, sizeof(Vert));
@@ -27303,11 +27303,16 @@ void VR::UpdateMagReload(uint32_t& buttons)
             {
                 s_back = true;
                 s_liftAtBack = lift;
-                if (w.chambered && clip > 0 && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+                // Lost only with "Ejected rounds are lost" (VrMagDiscard), as
+                // the glock slide below (user 2026-12-04).
+                if (w.chambered && clip > 0)
                 {
-                    clip -= 1;
-                    s_ownClip = clip;
-                    s_ownClipMs = now;
+                    if (bmvr::g_VrMagDiscard && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+                    {
+                        clip -= 1;
+                        s_ownClip = clip;
+                        s_ownClipMs = now;
+                    }
                     g_RoundEjectTick.store(now ? now : 1);
                     tinkLater(false);
                 }

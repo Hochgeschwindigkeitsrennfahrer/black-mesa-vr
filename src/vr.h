@@ -1728,12 +1728,19 @@ public:
     // half size handHalf: true when something is in the way (not when the
     // chest itself starts inside something).
     bool ArmBlocked(const Vector& chest, const Vector& hand, float handHalf) const;
+    // Where the arm line starts: that hand's shoulder (eye - 25 cm, 18 cm to
+    // its side along the view's yaw). Was the chest centre (user 2026-12-04:
+    // the arm check "doesn't do anything").
+    Vector ShoulderPoint(const Vector& body, bool physicalLeft, float scale) const;
+    mutable int m_ArmHolds = 0;   // steps the arm refused (snapshot / log)
     void ApplyFreeHandSolid(bool physicalLeft, Vector& trackingPos) const;
     struct FreeHandDebug
     {
         DWORD ms = 0;
         Vector target{}, proxy{}, chest{};   // body-relative
         float half = 1.5f;                   // box half size (scaled)
+        bool armBlocked = false;             // shoulder -> controller hand crosses something
+        int armHolds = 0;                    // steps the arm refused, last second
     };
     FreeHandDebug m_FreeHandDbg[2];          // m_CollisionDbgMutex
     Vector m_FreeHandProxy[2]{};
