@@ -271,14 +271,25 @@ void VR::CheckGunLowerLock(const Vector& rawPos, const QAngle& rawAng, const Vec
     }
 }
 
+namespace
+{
+    // Panel "Collision box scale" (thickness of every wall-check box).
+    float CollisionScale()
+    {
+        const float k = bmvr::g_CollisionScale;
+        return std::isfinite(k) ? std::clamp(k, 0.1f, 2.f) : 1.f;
+    }
+}
+
 bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal, Vector& proxy,
     bool& proxyValid)
 {
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
     CTraceFilterSkipTwoEntities filter(player, vm, 0);
-    const Vector mins(-kHandHalf, -kHandHalf, -kHandHalf);
-    const Vector maxs(kHandHalf, kHandHalf, kHandHalf);
+    const float hh = kHandHalf * CollisionScale();
+    const Vector mins(-hh, -hh, -hh);
+    const Vector maxs(hh, hh, hh);
     auto sweep = [&](const Vector& from, const Vector& to, CGameTrace& tr) {
         Ray_t ray;
         ray.Init(from, to, mins, maxs);
@@ -400,13 +411,15 @@ int VR::WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vect
     bool handSolid = false;
     {
         CGameTrace tr;
-        const Vector h(kHandSolidHalf, kHandSolidHalf, kHandSolidHalf);
+        const float hs = kHandSolidHalf * CollisionScale();
+        const Vector h(hs, hs, hs);
         const Vector palm = at(s.palm);
         trace(palm, palm, h * -1.f, h, tr);
         handSolid = tr.startsolid;
         if (handSolid && !dbg)
             return 2;
     }
+    const float scaleHalf = CollisionScale();
     Vector pa[WeaponSweepShape::kMax], pb[WeaponSweepShape::kMax];
     Vector lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
     for (int i = 0; i < s.n; ++i)
@@ -416,8 +429,8 @@ int VR::WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vect
         for (const Vector& p : { pa[i], pb[i] })
             for (int k = 0; k < 3; ++k)
             {
-                lo[k] = std::min(lo[k], p[k] - s.half[i]);
-                hi[k] = std::max(hi[k], p[k] + s.half[i]);
+                lo[k] = std::min(lo[k], p[k] - (s.half[i] * scaleHalf));
+                hi[k] = std::max(hi[k], p[k] + (s.half[i] * scaleHalf));
             }
     }
     // Broadphase: the whole weapon's box touches nothing -> clear (one trace).
@@ -439,7 +452,7 @@ int VR::WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vect
             from = hand;
         else if ((pb[i] - hand).LengthSqr() < (pa[i] - hand).LengthSqr())
             std::swap(from, to);
-        const Vector h(s.half[i], s.half[i], s.half[i]);
+        const Vector h((s.half[i] * scaleHalf), (s.half[i] * scaleHalf), (s.half[i] * scaleHalf));
         CGameTrace tr;
         trace(from, to, h * -1.f, h, tr);
         const float len = (to - from).Length();
@@ -449,7 +462,7 @@ int VR::WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vect
             CollisionDebug::Sweep& sw = dbg->sweeps[dbg->count++];
             sw.s = from;
             sw.e = to;
-            sw.half = s.half[i];
+            sw.half = (s.half[i] * scaleHalf);
             sw.kind = dbgKind >= 0 ? dbgKind
                 : tr.startsolid ? CollisionDebug::StartSolid : hit ? CollisionDebug::Hit : CollisionDebug::Clear;
             sw.hitPos = tr.endpos;
@@ -467,7 +480,7 @@ int VR::WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vect
         {
             n = Vector{};
             const Vector low = from.z < to.z ? from : to;
-            const Vector top = low + Vector(0.f, 0.f, 2.f * s.half[i] + 4.f);
+            const Vector top = low + Vector(0.f, 0.f, 2.f * (s.half[i] * scaleHalf) + 4.f);
             CGameTrace up;
             trace(top, low, h * -1.f, h, up);
             if (!up.startsolid && up.fraction < 1.f)
@@ -475,7 +488,7 @@ int VR::WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vect
             if (dbg && dbg->count > 0)
                 dbg->sweeps[dbg->count - 1].hitNormal = n;
         }
-        const float dep = tr.startsolid ? len + s.half[i] : (1.f - tr.fraction) * len;
+        const float dep = tr.startsolid ? len + (s.half[i] * scaleHalf) : (1.f - tr.fraction) * len;
         if (dep > best)
         {
             best = dep;
@@ -947,7 +960,7 @@ void VR::UpdateGunWallBlock()
     {
         CollisionDebug::Sweep& hs = dbg.sweeps[dbg.count++];
         hs.s = hs.e = pivot + palmRel;
-        hs.half = kHandHalf;
+        hs.half = kHandHalf * CollisionScale();
         hs.kind = CollisionDebug::HandTracked;
         // The arm: chest to the hand the gun is drawn at (the proxy with GunWallBlock).
         CollisionDebug::Sweep& as = dbg.sweeps[dbg.count++];
@@ -958,7 +971,7 @@ void VR::UpdateGunWallBlock()
         {
             CollisionDebug::Sweep& ps = dbg.sweeps[dbg.count++];
             ps.s = ps.e = proxy + palmRel;
-            ps.half = kHandHalf;
+            ps.half = kHandHalf * CollisionScale();
             ps.kind = CollisionDebug::HandProxy;
         }
     }
@@ -1329,7 +1342,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         {
             CollisionDebug::Sweep& hs = dbg.sweeps[dbg.count++];
             hs.s = hs.e = pivot + shape.palm;
-            hs.half = kHandHalf;
+            hs.half = kHandHalf * CollisionScale();
             hs.kind = CollisionDebug::HandTracked;
         }
         {

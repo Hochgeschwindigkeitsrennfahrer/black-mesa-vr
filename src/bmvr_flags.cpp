@@ -165,6 +165,7 @@ namespace bmvr
     float g_DebugBlankEye = 0.f;
     bool g_DebugGripZones = false;
     bool g_DebugCollisionShapes = false;
+    float g_CollisionScale = 1.f;
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
     bool g_FreezeHead = false;

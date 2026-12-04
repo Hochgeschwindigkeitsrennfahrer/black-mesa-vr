@@ -15784,9 +15784,10 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     if (!fhFresh[i])
                         continue;
                     const FreeHandDebug& d = fhd[i];
-                    box(d.target, 1.5f, D3DCOLOR_XRGB(255, 255, 255));
+                    const float hb = 1.5f * std::clamp(bmvr::g_CollisionScale, 0.1f, 2.f);   // kHandHalf x scale
+                    box(d.target, hb, D3DCOLOR_XRGB(255, 255, 255));
                     if ((d.proxy - d.target).LengthSqr() > 0.25f)
-                        box(d.proxy, 1.5f, D3DCOLOR_XRGB(255, 220, 0));
+                        box(d.proxy, hb, D3DCOLOR_XRGB(255, 220, 0));
                     line(d.chest, d.proxy, D3DCOLOR_XRGB(120, 160, 255));
                 }
                 if (n)
