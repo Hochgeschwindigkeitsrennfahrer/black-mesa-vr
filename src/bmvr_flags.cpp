@@ -494,6 +494,7 @@ namespace bmvr
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
+    bool g_ActionGrabAnyTime = true;
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
     float g_MotionSmoothingStrength = 0.5f;
@@ -1692,6 +1693,8 @@ namespace bmvr
                 g_VrMagDiscard = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuAConfirm") == 0)
                 ;   // retired 2026-12-01: A / Cross always clicks the menu item under the pointer
+            else if (std::strcmp(n, "ActionGrabAnyTime") == 0)
+                g_ActionGrabAnyTime = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ShotgunTwoShells") == 0)
                 g_ShotgunTwoShells = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MagSlideIn") == 0)

@@ -271,6 +271,9 @@ namespace
             { "Recoil strength", RowKind::Number, "VrRecoilScale", nullptr, &bmvr::g_VrRecoilScale, 0.25f, 0.25f, 3.f, "%.2f" },
             // Kick with the second hand on the gun, as a share of one-handed (pistols x5/3, capped at 1).
             { "Recoil with two hands", RowKind::Number, "VrRecoilTwoHand", nullptr, &bmvr::g_VrRecoilTwoHand, 0.05f, 0.f, 1.f, "%.2f" },
+            // A/B (user 2026-12-04): off = bolt / slide / magazine only when the reload needs them.
+            { "WEAPON PARTS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Bolt and magazine grabbable any time", RowKind::Toggle, "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr, 0, 0, 0, nullptr },
             { "GESTURES", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Back view of the body with a card per zone (GestureFigure, user
             // 2026-11-23): the left column's figure row paints the figure across
@@ -1667,7 +1670,7 @@ namespace
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll" }))
             return !g_HandHud;
         if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "MagSlideIn",
-                "CrossbowLeftHandle" }))
+                "CrossbowLeftHandle", "ActionGrabAnyTime" }))
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))
             return !g_MotionSmoothing;

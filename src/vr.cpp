@@ -17866,8 +17866,8 @@ void VR::ApplyTwoHandWeaponAim()
                 && !MagReload::XbowHandleFirst()
                 // A slide/handle that can be racked any time (user
                 // 2026-12-01): the nearer of it and the grip spot.
-                && !MagReload::BoltWins()
-                && !MagReload::MagWins())))
+                && !(bmvr::g_ActionGrabAnyTime && MagReload::BoltWins())
+                && !(bmvr::g_ActionGrabAnyTime && MagReload::MagWins()))))
     {
         bool onPoint = inSupport;
         // A squeeze where the old held pump grab caught the pump (its
@@ -27068,7 +27068,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // MP5 / crossbow: a squeeze on the seated magazine holds it (pulled down,
     // it comes out: g_MagPulled from the draw code).
     else if (magPullable && !boltGrab && gripRecent
-        && (w.mag == kLoaded || w.mag == kDry) && !g_MagHold.load() && MagWins() && !TwoHandGripActive())
+        && (w.mag == kLoaded || w.mag == kDry) && !g_MagHold.load() && bmvr::g_ActionGrabAnyTime && MagWins()
+        && !TwoHandGripActive())
     {
         s_gripEdgeMs = 0;
         g_MagHoldSerial.fetch_add(1);
@@ -27091,7 +27092,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     else if (!boltGrab && gripRecent && w.mag != kInHand
         && (slideReadyNow() || weapon == kWeaponGlock || (def.singleShot && StringDrawn(def))) && !TwoHandGripActive()
         && !(StringDrawn(def) && w.chambered)
-        && (w.chambered ? (BoltWins()
+        // Off (developer row): not on a chambered gun, the reload does not need it.
+        && (w.chambered ? (bmvr::g_ActionGrabAnyTime && BoltWins()
                 // Toggle grip: the squeeze that let go of the gun is not a grab.
                 && !(bmvr::g_TwoHandGripToggle && now - g_TwoHandOnMs.load() < 250))
             : (RackWins() || XbowHandleFirst())))
