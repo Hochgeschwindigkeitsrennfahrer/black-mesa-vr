@@ -44,7 +44,11 @@ namespace
     constexpr float kArmHalf = 0.75f;        // the arm line's box half size (HU)
     constexpr float kShoulderBelowEyeM = 0.25f;
     constexpr float kShoulderSideM = 0.18f;
-    constexpr DWORD kArmGiveUpMs = 2000;     // an arm kept crossing something this long: let the hand go
+    // An arm kept crossing something this long, with the controller this far
+    // from the held hand (walked away, a door carried it): let the hand go.
+    // Playing in one spot it stays held (user 2026-12-04).
+    constexpr DWORD kArmGiveUpMs = 2000;
+    constexpr float kArmGiveUpM = 0.5f;
     // Proxy / solid pose this far off the controller: start over only when
     // the controller's pose is clear and reachable from the chest (the hand
     // came around), or at the teleport distance (user 2026-12-01: at 50 cm
@@ -427,7 +431,7 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
             pos = (!tr.startsolid && !(tr.fraction < 1.f) && !ArmBlocked(chest, half1, hh)) ? half1 : start;
             armHold = true;
         }
-        else if (!armSince || nowMs - armSince < kArmGiveUpMs)
+        else if (!armSince || nowMs - armSince < kArmGiveUpMs || (target - start).Length() < kArmGiveUpM * scale)
         {
             pos = start;
             armHold = true;
@@ -688,7 +692,8 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
             targetArm = ArmBlocked(chest, first + shape.palm, palmHalf)
                 || ArmBlocked(chest, targetP + shape.palm, palmHalf);
         }
-        if (startArm && targetArm && (!m_SolidPoseArmSince || nowMs - m_SolidPoseArmSince < kArmGiveUpMs))
+        if (startArm && targetArm && (!m_SolidPoseArmSince || nowMs - m_SolidPoseArmSince < kArmGiveUpMs
+            || (targetP - p0).Length() < kArmGiveUpM * scale))
         {
             if (!m_SolidPoseArmSince)
                 m_SolidPoseArmSince = nowMs ? nowMs : 1;
