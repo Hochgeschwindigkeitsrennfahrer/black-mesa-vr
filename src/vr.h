@@ -1717,7 +1717,7 @@ public:
     // sweeps from where it was and slides along surfaces, so the drawn hand
     // never passes a railing or wall until the real hand goes around it.
     // True = held off the controller (normal = last surface). Input thread.
-    bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal, Vector& proxy,
+    bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal, Vector& proxy, DWORD& armSince,
         bool& proxyValid, float half = 0.f);   // half 0 = kHandHalf
     // A hand that holds no weapon (the off hand, both with empty hands): its
     // palm box collides and slides like the gun hand's proxy; the drawn hand
@@ -1733,6 +1733,13 @@ public:
     // the arm check "doesn't do anything").
     Vector ShoulderPoint(const Vector& body, bool physicalLeft, float scale) const;
     mutable int m_ArmHolds = 0;   // steps the arm refused (snapshot / log)
+    // Since when a hand has been kept back because its arm crosses something
+    // (0 = not); after kArmGiveUpMs the hand follows again.
+    DWORD m_HandProxyArmSince = 0;
+    DWORD m_FreeHandArmSince[2] = {};
+    DWORD m_SolidPoseArmSince = 0;
+    mutable Vector m_ShoulderSide{};   // smoothed body-right vector for ShoulderPoint
+    mutable DWORD m_ShoulderSideMs = 0;
     void ApplyFreeHandSolid(bool physicalLeft, Vector& trackingPos) const;
     struct FreeHandDebug
     {

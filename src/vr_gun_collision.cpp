@@ -44,6 +44,7 @@ namespace
     constexpr float kArmHalf = 0.75f;        // the arm line's box half size (HU)
     constexpr float kShoulderBelowEyeM = 0.25f;
     constexpr float kShoulderSideM = 0.18f;
+    constexpr DWORD kArmGiveUpMs = 2000;     // an arm kept crossing something this long: let the hand go
     // Proxy / solid pose this far off the controller: start over only when
     // the controller's pose is clear and reachable from the chest (the hand
     // came around), or at the teleport distance (user 2026-12-01: at 50 cm
@@ -294,8 +295,12 @@ bool VR::ArmBlocked(const Vector& chest, const Vector& hand, float handHalf) con
 {
     Vector d = hand - chest;
     const float len = VectorNormalize(d);
-    // The hand box covers the arm's last bit (and its own contact).
-    const float stop = len - handHalf - 0.5f;
+    // Up to just short of the hand's centre (user 2026-12-04: the arm went
+    // past a thin railing). It stopped a hand box's half short (up to 5.5
+    // units for a free hand): with the hand just past the railing the bar sat
+    // in that unchecked piece, the hand box having slid over it.
+    (void)handHalf;
+    const float stop = len - 1.f;
     if (!(stop > 1.f) || !std::isfinite(stop))
         return false;
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
@@ -318,11 +323,26 @@ Vector VR::ShoulderPoint(const Vector& body, bool physicalLeft, float scale) con
     r.z = 0.f;
     if (VectorNormalize(r) < 0.01f)
         r = Vector(0.f, -1.f, 0.f);
+    // The body turns slower than the head (user 2026-12-04: a head turn swung
+    // the shoulder, and the arm line with it, through a railing): the side
+    // vector follows the head's with a ~0.5 s lag.
+    const DWORD now = GetTickCount();
+    if (!m_ShoulderSideMs || now - m_ShoulderSideMs > 500 || m_ShoulderSide.LengthSqr() < 0.25f)
+        m_ShoulderSide = r;
+    else if (now != m_ShoulderSideMs)
+    {
+        const float k = std::clamp((now - m_ShoulderSideMs) / 500.f, 0.f, 1.f);
+        Vector s = m_ShoulderSide + (r - m_ShoulderSide) * k;
+        if (VectorNormalize(s) > 0.01f)
+            m_ShoulderSide = s;
+    }
+    m_ShoulderSideMs = now;
+    r = m_ShoulderSide;
     return GetViewOrigin(body) - Vector(0.f, 0.f, kShoulderBelowEyeM * scale)
         + r * ((physicalLeft ? -kShoulderSideM : kShoulderSideM) * scale);
 }
 
-bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal, Vector& proxy,
+bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal, Vector& proxy, DWORD& armSince,
     bool& proxyValid, float half)
 {
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
@@ -383,17 +403,38 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
         want = pos + rest;
     }
     // The arm (user 2026-12-04: the hand went round a railing, which an arm
-    // through it cannot): a step that puts the chest-to-hand line through
-    // something is not taken, the hand stays. Only a newly blocked arm: one
-    // that already crosses something (the body turned, a door closed) does
-    // not freeze the hand.
-    if ((pos - start).LengthSqr() > 0.0001f && !ArmBlocked(chest, start, hh) && ArmBlocked(chest, pos, hh))
+    // through it cannot): a step that puts the shoulder-to-hand line through
+    // something is not taken, the hand stays. Also when the arm already
+    // crosses something (it got past: a fast move, the shoulder moved): the
+    // hand stays where it is until the arm to the controller's hand is clear
+    // again (pull back), at most kArmGiveUpMs (a door closed on the arm, the
+    // body walked round).
+    const DWORD nowMs = GetTickCount();
+    const bool startArm = ArmBlocked(chest, start, hh);
+    bool armHold = false;
+    if ((pos - start).LengthSqr() > 0.0001f && ArmBlocked(chest, pos, hh))
     {
-        // Half the step, else none.
-        const Vector half1 = start + (pos - start) * 0.5f;
-        CGameTrace tr;
-        sweep(start, half1, tr);
-        pos = (!tr.startsolid && !(tr.fraction < 1.f) && !ArmBlocked(chest, half1, hh)) ? half1 : start;
+        if (!startArm)
+        {
+            // Half the step, else none.
+            const Vector half1 = start + (pos - start) * 0.5f;
+            CGameTrace tr;
+            sweep(start, half1, tr);
+            pos = (!tr.startsolid && !(tr.fraction < 1.f) && !ArmBlocked(chest, half1, hh)) ? half1 : start;
+            armHold = true;
+        }
+        else if (!armSince || nowMs - armSince < kArmGiveUpMs)
+        {
+            pos = start;
+            armHold = true;
+        }
+    }
+    if (!armHold || !startArm)
+        armSince = (armHold && startArm) ? armSince : 0;
+    if (armHold && startArm && !armSince)
+        armSince = nowMs ? nowMs : 1;
+    if (armHold)
+    {
         blocked = true;
         ++m_ArmHolds;
         static DWORD s_logMs;
@@ -621,7 +662,32 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
     }
     Vector p0 = m_SolidPoseP;
     const Vector d0 = m_SolidPoseD;
-    armCheck = !ArmBlocked(chest, p0 + shape.palm, palmHalf);
+    // The arm: always checked. Already crossing something (it got past: a fast
+    // move, the shoulder moved; user 2026-12-04 snapshots: arm red, crowbar
+    // free): the pose stays until the controller's arm is clear again (pull
+    // back), at most kArmGiveUpMs (a door, walking round).
+    {
+        const DWORD nowMs = GetTickCount();
+        const bool startArm = ArmBlocked(chest, p0 + shape.palm, palmHalf);
+        const bool targetArm = startArm && ArmBlocked(chest, targetP + shape.palm, palmHalf);
+        if (startArm && targetArm && (!m_SolidPoseArmSince || nowMs - m_SolidPoseArmSince < kArmGiveUpMs))
+        {
+            if (!m_SolidPoseArmSince)
+                m_SolidPoseArmSince = nowMs ? nowMs : 1;
+            ++m_ArmHolds;
+            outP = p0;
+            outD = d0;
+            normal = Vector{};
+            m_SolidPoseP = outP;
+            m_SolidPoseD = outD;
+            return true;
+        }
+        if (!startArm || !targetArm)
+            m_SolidPoseArmSince = 0;
+        // Arm clear at the start: steps that would cross something are hits.
+        // Given up (held too long): no arm check this frame, the hand follows.
+        armCheck = !startArm;
+    }
     outP = targetP;
     outD = targetD;
     bool held = false;
@@ -807,7 +873,7 @@ void VR::UpdateFreeHandsSolid()
         const Vector palm = ctrl + f * centreLocal.x + r * centreLocal.y + u * centreLocal.z;
         Vector normal{};
         const int holdsBefore = m_ArmHolds;
-        const bool blocked = StepHandProxy(palm, chest, scale, normal, m_FreeHandProxy[hnd], m_FreeHandProxyValid[hnd], half);
+        const bool blocked = StepHandProxy(palm, chest, scale, normal, m_FreeHandProxy[hnd], m_FreeHandArmSince[hnd], m_FreeHandProxyValid[hnd], half);
         const bool armHeldNow = m_ArmHolds != holdsBefore;
         Vector d = m_FreeHandProxy[hnd] - palm;
         {
@@ -1085,7 +1151,7 @@ void VR::UpdateGunWallBlock()
     Vector armNormal{};
     // The proxy follows the palm; proxy = the controller point it carries.
     const Vector palmRel = shape.palm;
-    const bool through = bmvr::g_GunWallBlock && StepHandProxy(pivot + palmRel, chest, scale, armNormal, m_HandProxy, m_HandProxyValid);
+    const bool through = bmvr::g_GunWallBlock && StepHandProxy(pivot + palmRel, chest, scale, armNormal, m_HandProxy, m_HandProxyArmSince, m_HandProxyValid);
     const Vector proxy = bmvr::g_GunWallBlock ? m_HandProxy - palmRel : pivot;
     // A pose's hand must be reachable from the proxy without passing a surface.
     auto armBlocked = [&](const Vector& hand, Vector* hitPos, Vector* normal = nullptr) -> bool {
@@ -1460,7 +1526,9 @@ void VR::UpdateCrowbarWallBlock(float dt)
         VectorNormalize(along);
         shape.n = 1;
         shape.a[0] = relS;
-        shape.b[0] = relT + along * kMuzzleMargin;
+        // No muzzle margin: the bar's box already reaches its ends (user
+        // 2026-12-04: the crowbar's box was too long at the top).
+        shape.b[0] = relT;
         shape.half[0] = kBarrelHalf;
         shape.palm = PalmRel(cf, cr, cu);
         // The claw (user 2026-12-04: the hook went through walls).

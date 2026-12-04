@@ -5239,8 +5239,11 @@ namespace
                 m[4] * x + m[5] * y + m[6] * z + m[7],
                 m[8] * x + m[9] * y + m[10] * z + m[11]);
         };
-        const Vector a = pt(0.f, 1.5f, -13.5f);
-        const Vector b = pt(0.f, 1.5f, 13.5f);
+        // Bar ends pulled in by the collision box's half (1.25): the box then
+        // ends at the model's ends (+-13.5), not 2.25 past them (user
+        // 2026-12-04: the crowbar's box was too long at the top).
+        const Vector a = pt(0.f, 1.5f, -12.25f);
+        const Vector b = pt(0.f, 1.5f, 12.25f);
         // Hand end = the end nearer the controller; the sweep starts at the
         // controller projected on the bar so it does not run through the hand.
         const bool aNear = (a - ctrl).LengthSqr() < (b - ctrl).LengthSqr();
