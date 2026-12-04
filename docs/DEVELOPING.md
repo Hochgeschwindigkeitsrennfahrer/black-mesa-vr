@@ -155,6 +155,8 @@ Without the headless harness (Windows), the minimum check is a normal game start
 | `tools/bake_clip_hand_poses.py` | regenerate `src/vr_clip_hand_poses.h` from the game's reload animations |
 | `tools/mdl_anim.py` | pose a viewmodel at any clip/cycle offline (bones, clip events, bodygroups, mesh centres in a bone's frame); matches the in-game pose dumps to 0.0005 units |
 | `tools/bake_clip_hand_poses_mdl.py` | regenerate `src/vr_clip_hand_poses_bshift.h` (Blue Shift's reload-clip hand poses) straight from `bshift_models_dir.vpk`, no game run |
+| `tools/bake_gluon_grip.py` | regenerate `src/vr_gluon_grip.h` (the gluon's right hand on its top handle, from its fire clip) |
+| `tools/bake_xbow_cock.py` | regenerate `src/vr_xbow_cock_bshift.h` / `src/vr_xbow_cock_bm.h` (crossbow string / limbs / stock, loose vs drawn) from each game's `v_crossbow.mdl` |
 | `tools/headless/panel_aim.py` | controller angles to click a settings-panel row in a headless run |
 
 Run Python tools with `python3 -I`, and keep extracted game files in their own folder.

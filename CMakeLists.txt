@@ -45,6 +45,7 @@ set(BMVR_SOURCES
   src/bmvr_lzma.cpp
   src/bmvr_vamap.cpp
   src/vr_sound_cuts.cpp
+  src/vr_grab_zones.cpp
   src/bmvr_crashinfo.cpp
   src/vr_weapon_menu.cpp
   src/vr_settings_panel.cpp

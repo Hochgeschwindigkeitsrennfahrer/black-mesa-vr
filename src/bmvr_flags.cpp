@@ -347,7 +347,8 @@ namespace bmvr
     bool g_ScopeFollowsGun = true;
     float g_ScopeGunSmoothSec = 0.10f;
     bool g_ScopeRaiseToZoom = true;
-    float g_ScopeRaiseMeters = 0.30f;
+    // 25 cm (user 2026-12-02: 30 cm zoomed on just holding the crossbow).
+    float g_ScopeRaiseMeters = 0.25f;
     int g_ScopeEye = 2;
     bool g_ScopeMonoZoom = true;
     float g_LeftEyeCullPad = 0.f;
@@ -462,6 +463,8 @@ namespace bmvr
     float g_VrHandsRightGripRotZ = -180.f;
     bool g_VrHandsUseHevGloves = true;
     bool g_VrHandsBlackMesa = true;
+    // The off hand drawn by the game as the gun's own left hand (EngineOffHand).
+    bool g_EngineOffHand = true;
     bool g_VrGunRightHand = true;
     bool g_VrStockHandPose = true;
     bool g_VrSupportHandLock = true;
@@ -488,7 +491,10 @@ namespace bmvr
     bool g_VrMagDiscard = false;     // user 2026-11-26 (was true)
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
+    bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
+    bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
+    bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
@@ -1687,8 +1693,14 @@ namespace bmvr
                 ;   // retired 2026-12-01: A / Cross always clicks the menu item under the pointer
             else if (std::strcmp(n, "ShotgunTwoShells") == 0)
                 g_ShotgunTwoShells = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "MagSlideIn") == 0)
+                g_MagSlideIn = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "CrossbowLeftHandle") == 0)
+                g_CrossbowLeftHandle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothing") == 0)
                 g_MotionSmoothing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HalfRatePacing") == 0)
+                g_HalfRatePacing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothingStrength") == 0)
                 g_MotionSmoothingStrength = std::clamp(static_cast<float>(std::atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "VrReloadGuides") == 0)
@@ -1713,6 +1725,8 @@ namespace bmvr
                 g_VrClipHandRpgFlip = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrGunRightHand") == 0)
                 g_VrGunRightHand = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrEngineOffHand") == 0)
+                g_EngineOffHand = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrStockHandPose") == 0)
                 g_VrStockHandPose = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrSatchelHands") == 0)
