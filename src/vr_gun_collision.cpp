@@ -361,7 +361,11 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
     // Start (or start over after a teleport / level change / stuck proxy):
     // the hand as seen from the chest, in front of any surface between.
     bool restart = !proxyValid || (proxy - target).Length() > kProxyTeleportM * scale;
-    if (!restart && (proxy - target).Length() > kProxyResetM * scale)
+    // Not while the arm holds this hand or crosses something from it (user
+    // 2026-12-04: the hand jumped through the railing as soon as the
+    // controller was in plain view of the body).
+    if (!restart && (proxy - target).Length() > kProxyResetM * scale && !armSince
+        && !ArmBlocked(chest, proxy, hh))
     {
         CGameTrace tr;
         sweep(chest, target, tr);
@@ -644,7 +648,11 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
     // Start over: first frame, teleport distance, or far off while the
     // wanted pose is clear and the hand is reachable from the chest.
     bool restart = !m_SolidPoseValid || (m_SolidPoseP - targetP).Length() > kProxyTeleportM * scale;
-    if (!restart && (m_SolidPoseP - targetP).Length() > kProxyResetM * scale && poseHit(targetP, targetD, nullptr) == 0)
+    // Not while the arm holds the pose or crosses something from it (user
+    // 2026-12-04 snapshots: the crowbar jumped through the railing as soon as
+    // the controller was in plain view of the body).
+    if (!restart && (m_SolidPoseP - targetP).Length() > kProxyResetM * scale && !m_SolidPoseArmSince
+        && !ArmBlocked(chest, m_SolidPoseP + shape.palm, palmHalf) && poseHit(targetP, targetD, nullptr) == 0)
     {
         Ray_t ray;
         ray.Init(chest, targetP, Vector(-kHandHalf, -kHandHalf, -kHandHalf), Vector(kHandHalf, kHandHalf, kHandHalf));
@@ -669,7 +677,17 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
     {
         const DWORD nowMs = GetTickCount();
         const bool startArm = ArmBlocked(chest, p0 + shape.palm, palmHalf);
-        const bool targetArm = startArm && ArmBlocked(chest, targetP + shape.palm, palmHalf);
+        // The way out has to keep the arm clear too, not only its end (the
+        // controller in plain view of the body behind the railing): the
+        // first step toward the controller, a hand's width.
+        bool targetArm = startArm;
+        if (startArm)
+        {
+            const float dist = (targetP - p0).Length();
+            const Vector first = dist > 2.f ? p0 + (targetP - p0) * (2.f / dist) : targetP;
+            targetArm = ArmBlocked(chest, first + shape.palm, palmHalf)
+                || ArmBlocked(chest, targetP + shape.palm, palmHalf);
+        }
         if (startArm && targetArm && (!m_SolidPoseArmSince || nowMs - m_SolidPoseArmSince < kArmGiveUpMs))
         {
             if (!m_SolidPoseArmSince)
@@ -685,8 +703,9 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
         if (!startArm || !targetArm)
             m_SolidPoseArmSince = 0;
         // Arm clear at the start: steps that would cross something are hits.
-        // Given up (held too long): no arm check this frame, the hand follows.
-        armCheck = !startArm;
+        // Leaving a hold: the steps after the first one too. Given up (held
+        // too long): no arm check, the pose follows (still solid itself).
+        armCheck = !startArm || !targetArm;
     }
     outP = targetP;
     outD = targetD;
@@ -741,9 +760,12 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
             d = lerpDir(d0s, targetD, t);
         };
         float clear = 0.f, blocked = -1.f;
-        for (int i = 1; i <= kCoarseSteps; ++i)
+        // Steps of at most 1.5 units (user 2026-12-04: 8 steps over a long
+        // move jumped a thin railing), 8..24.
+        const int steps = std::clamp(static_cast<int>(ceilf((targetP - p0).Length() / 1.5f)), kCoarseSteps, 24);
+        for (int i = 1; i <= steps; ++i)
         {
-            const float t = static_cast<float>(i) / kCoarseSteps;
+            const float t = static_cast<float>(i) / steps;
             Vector p, d, n{};
             at(t, p, d);
             if (poseHit(p, d, &n) != 0)
