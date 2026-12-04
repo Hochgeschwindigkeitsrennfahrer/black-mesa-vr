@@ -12991,7 +12991,17 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             }
         }
         if (!isViewmodel && m_VR && m_VR->OnBlueShiftMap() && CachedModelIsSceneArms(pModel))
-            m_VR->NoteGameArmsDrawn();
+        {
+            float viewDist = -1.f;
+            if (g_ClientViewOrigin)
+            {
+                const float dx = info.origin.x - g_ClientViewOrigin[0];
+                const float dy = info.origin.y - g_ClientViewOrigin[1];
+                const float dz = info.origin.z - g_ClientViewOrigin[2];
+                viewDist = sqrtf(dx * dx + dy * dy + dz * dz);
+            }
+            m_VR->NoteGameArmsDrawn(viewDist);
+        }
         static int s_dmeEnter;
         if (s_dmeEnter < 6)
         {

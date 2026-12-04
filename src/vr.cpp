@@ -3955,6 +3955,7 @@ void VR::OnLevelInit(const char* newmap)
     m_BlueShiftMap.store(m_CurrentMapName.find("bs_") == 0, std::memory_order_relaxed);
     m_GameArmsDrawnMs.store(0, std::memory_order_relaxed);
     m_GameArmsShown.store(false, std::memory_order_relaxed);
+    m_GameArmsNoCamera = false;
     Game::logMsg("LevelInit map=%s eligible=%d", m_CurrentMapName.c_str(), m_GameplayEligible ? 1 : 0);
     ResetDevCheatRows();
     m_DmgMapLoaded = true;
@@ -19750,17 +19751,36 @@ void VR::ScanMapForGman()
         m_CurrentMapName.c_str(), rc, listed ? "lists a G-Man" : "has no G-Man");
 }
 
-// Once per frame. The arms count as shown while their model was drawn in the
-// last 300 ms; during a scene camera they stay so until the camera lets go,
-// so looking away from the arms (culled) does not bring the VR hands back.
+// Once per frame. The arms count as shown while a scene camera
+// (point_viewcontrol = player view entity) is active and their model was drawn
+// in the last 300 ms; they stay so until the camera lets go, so looking away
+// from the arms (culled) does not bring the VR hands back. Without a camera the
+// arms are a world prop outside its scene (bs_c1m0a sr_/equip_interact_vm,
+// bs_c0m0a, bs_c2m0a, bs_c3m1d, bs_c4m1b start enabled): drawn in view, they
+// hid both VR hands on and off (2026-12-04). The three camera-less blackout
+// scenes (bs_c2m0a crowbar, bs_c3m1c, bs_c4m1b part 2) keep the VR hands.
 void VR::UpdateGameArms()
 {
     const ULONGLONG drawn = m_GameArmsDrawnMs.load(std::memory_order_relaxed);
     const bool was = m_GameArmsShown.load(std::memory_order_relaxed);
-    bool shown = drawn != 0 && GetTickCount64() - drawn < 300;
+    const bool drawnRecently = drawn != 0 && GetTickCount64() - drawn < 300;
     bool viewEntitySet = false;
-    if (!shown && was && m_Game && m_Game->ReadLocalPlayerViewEntitySet(viewEntitySet))
-        shown = viewEntitySet;
+    const bool cameraRead = (drawnRecently || was) && m_Game && m_Game->ReadLocalPlayerViewEntitySet(viewEntitySet);
+    const bool camera = cameraRead && viewEntitySet;
+    const bool shown = camera && (drawnRecently || was);
+    const bool noCamera = drawnRecently && !camera;
+    if (noCamera != m_GameArmsNoCamera)
+    {
+        m_GameArmsNoCamera = noCamera;
+        static int s_noCamLog;
+        if (noCamera && s_noCamLog < 20)
+        {
+            ++s_noCamLog;
+            Game::logMsg("Blue Shift scene arms drawn without a scene camera (%s, %.0f u from the pass view): VR hands kept",
+                cameraRead ? "view entity unset" : "view entity unreadable",
+                m_GameArmsViewDist.load(std::memory_order_relaxed));
+        }
+    }
     if (shown == was)
         return;
     m_GameArmsShown.store(shown, std::memory_order_relaxed);
@@ -19768,7 +19788,9 @@ void VR::UpdateGameArms()
     if (s_log < 40)
     {
         ++s_log;
-        Game::logMsg("Blue Shift scene arms %s", shown ? "shown: VR hands and weapon hidden" : "gone: VR hands back");
+        Game::logMsg("Blue Shift scene arms %s (%.0f u from the pass view)",
+            shown ? "shown: VR hands and weapon hidden" : "gone: VR hands back",
+            m_GameArmsViewDist.load(std::memory_order_relaxed));
     }
 }
 

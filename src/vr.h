@@ -1918,9 +1918,15 @@ public:
     bool GmanGestureActive() const { return m_GmanGestureActive.load(std::memory_order_relaxed); }
     // Blue Shift first-person scenes (door knock, shooting range, keycard...)
     // draw the game's own arms. While they do, the VR hands, held weapon, wrist
-    // HUD and aim aid are not drawn, or there would be a third arm.
+    // HUD and aim aid are not drawn, or there would be a third arm. Only while
+    // a scene camera is active: the same arms props stand in the world outside
+    // their scene (bs_c1m0a shooting range / equipment, 2026-12-04 headset).
     bool OnBlueShiftMap() const { return m_BlueShiftMap.load(std::memory_order_relaxed); }
-    void NoteGameArmsDrawn() { m_GameArmsDrawnMs.store(GetTickCount64(), std::memory_order_relaxed); }
+    void NoteGameArmsDrawn(float viewDist)
+    {
+        m_GameArmsViewDist.store(viewDist, std::memory_order_relaxed);
+        m_GameArmsDrawnMs.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     bool GameArmsShown() const { return m_GameArmsShown.load(std::memory_order_relaxed); }
     void UpdateGameArms();
     bool TwoHandGripActive() const { return m_TwoHandActive; }
@@ -2476,6 +2482,8 @@ private:
     std::atomic<bool> m_BlueShiftMap{ false };
     std::atomic<bool> m_GameArmsShown{ false };
     std::atomic<ULONGLONG> m_GameArmsDrawnMs{ 0 };
+    std::atomic<float> m_GameArmsViewDist{ -1.f }; // arms origin to the drawing pass's view, -1 unknown
+    bool m_GameArmsNoCamera = false; // drawn without a scene camera (logged, VR hands kept)
     bool m_OnGun = false;
     int m_GunPropIndex = 0;
     // Right hand within reach of a gun's mount while not on it: R2 grabs
