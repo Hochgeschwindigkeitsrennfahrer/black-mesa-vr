@@ -28,6 +28,43 @@ ninja -C build-beta d3d9 && ninja -C build-beta-helper
 Before calling a change done: it builds, a headless run (`docs/DEVELOPING.md` §3) shows the expected result in both
 eyes and a clean `bmvr_log.txt`, and anything about feel or comfort is handed to someone with a headset.
 
+## Branches and releases
+
+Two people work on this repo, each with their own agents; the shared repo is the one both push to.
+
+| Branch | What lands there |
+|---|---|
+| `next-patch` | Features and everything for the release after the next one. Default branch for new work |
+| `release-<version>` | Cut from `next-patch` when a release scope is agreed. Only release work: fixes, default flips, tuning, notes, README |
+| `main` | Exactly what was released last. Only ever fast-forwarded |
+
+- **Fixes for a coming release go to the release branch first, then the release branch is merged into
+  `next-patch`** (after each fix, at least daily). Never merge `next-patch` into a release branch: a feature it
+  needs is a deliberate cherry-pick that both developers agree on.
+- **Release:** fast-forward `main` to the release branch tip, tag, build the zip from that commit, merge the
+  release branch into `next-patch`, delete the release branch everywhere. A release that skips the last two steps
+  leaves `next-patch` behind `main`.
+- **Shared branches:** fetch before you push, fast-forward only, never force-push.
+- **Release notes:** every player-visible change since the last published release, from every author's commits
+  (`git log <last tag>..<release tip>`), not only the ones you remember. Leave out bugs that only existed during the
+  cycle and developer-only rows. Describe problems as players hit them. Known issues must not list something the
+  release fixes.
+
+Rules for changes:
+
+- **A switch turned off "for now" is noted where both developers see it** (a `TODO` in the code naming what turns it
+  back on, and in the commit message), and checked before the release. One left off by accident ships as a
+  silent regression.
+- **New behaviour respects the existing settings for the same thing.** Example: a new way to throw out a round
+  follows "Ejected rounds are lost"; a part that can now be grabbed at any time does not take the squeeze from the
+  grip unless a setting says so. Unsure whether players want it on: add it behind a row, default to the old
+  behaviour, and ask testers.
+- **Change behaviour in one place.** Before fixing a code path, search for every other place that does the same
+  thing (e.g. every `SetServerActiveWeaponClip(clip, clip - 1)`); copies drift apart, and fixes then only reach one
+  of them. Merge them into a shared helper rather than fixing each copy.
+- **Commit messages say what was tested:** compiled only / runs headless / verified in the headset (rule 6 below).
+  "Untested" in a subject is fine; it still needs testing before it reaches a release.
+
 ## Rules
 
 1. **Install the DLL in all three places:** next to `bms.exe`, `bin\`, and `bin\thirdparty\dxvk-windows-x86\` (the
