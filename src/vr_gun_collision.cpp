@@ -26,6 +26,7 @@ namespace
     constexpr unsigned int kGunWallMask = CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_MOVEABLE;
     constexpr float kBarrelHalf = 1.25f;     // hull half size around the barrel (HU)
     constexpr float kMuzzleMargin = 1.f;     // keep the muzzle this far off the surface
+    constexpr float kCrowbarHookHalf = 1.f;  // crowbar claw part (0.7 thick, tip y -3.1 vs -2.2 + 1)
     constexpr float kClearMargin = 0.03f;    // lower this much (of the full pose) past the first clear one
     constexpr float kLowerPerSec = 6.f;      // full pose per second, going down
     constexpr float kRaisePerSec = 1.5f;     // and coming back up
@@ -1062,7 +1063,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         m_HandProxyValid = false;
         m_SolidPoseValid = false;
     };
-    Vector body{}, startLocal{}, tipLocal{};
+    Vector body{}, startLocal{}, tipLocal{}, hookBase{}, hookTip{};
     DWORD drawnMs = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -1072,6 +1073,8 @@ void VR::UpdateCrowbarWallBlock(float dt)
         // unchecked end and went straight through).
         startLocal = m_DrawnCrowbarButtLocal;
         tipLocal = m_DrawnCrowbarTipLocal;
+        hookBase = m_DrawnCrowbarHookBaseLocal;
+        hookTip = m_DrawnCrowbarHookTipLocal;
         drawnMs = m_DrawnCrowbarMs;
     }
     const bool eligible = bmvr::g_GunWallBlock && m_IsVREnabled && m_ControllerPoseValid && m_Game
@@ -1128,6 +1131,16 @@ void VR::UpdateCrowbarWallBlock(float dt)
         shape.a[0] = relS;
         shape.b[0] = relT + along * kMuzzleMargin;
         shape.half[0] = kBarrelHalf;
+        // The claw (user 2026-12-04: the hook went through walls).
+        const Vector hb = cf * hookBase.x + cr * hookBase.y + cu * hookBase.z;
+        const Vector ht = cf * hookTip.x + cr * hookTip.y + cu * hookTip.z;
+        if ((ht - hb).LengthSqr() > 1.f && (ht - hb).LengthSqr() < 100.f)
+        {
+            shape.a[1] = hb;
+            shape.b[1] = ht;
+            shape.half[1] = kCrowbarHookHalf;
+            shape.n = 2;
+        }
     }
     LARGE_INTEGER qpc0{}, qpcF{};
     QueryPerformanceCounter(&qpc0);
@@ -1164,12 +1177,15 @@ void VR::UpdateCrowbarWallBlock(float dt)
         }
         if (held)
         {
-            CollisionDebug::Sweep& ds = dbg.sweeps[dbg.count++];
             const bool t = turn != 0.f;
-            ds.s = drawnP + (t ? VectorRotate(relS, axis, turn) : relS);
-            ds.e = drawnP + (t ? VectorRotate(relT, axis, turn) : relT);
-            ds.half = kBarrelHalf;
-            ds.kind = CollisionDebug::Drawn;
+            for (int i = 0; i < shape.n && dbg.count < 16; ++i)
+            {
+                CollisionDebug::Sweep& ds = dbg.sweeps[dbg.count++];
+                ds.s = drawnP + (t ? VectorRotate(shape.a[i], axis, turn) : shape.a[i]);
+                ds.e = drawnP + (t ? VectorRotate(shape.b[i], axis, turn) : shape.b[i]);
+                ds.half = shape.half[i];
+                ds.kind = CollisionDebug::Drawn;
+            }
         }
         StoreCollisionDebug(dbg, body);
     }

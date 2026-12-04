@@ -5032,8 +5032,13 @@ namespace
         Vector f, r, u;
         QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &f, &r, &u);
         const Vector ds = start - ctrl, dt = farEnd - ctrl, db = nearEnd - ctrl;
+        // The claw (bone z +10.5..13.5 out to y -3.1; tools/gun_collision_shape.py
+        // style VVD slices): one part from the bar to the claw tip, which a
+        // half-1 box then covers.
+        const Vector hb = pt(0.f, 1.f, 11.5f) - ctrl, ht = pt(0.f, -2.2f, 11.f) - ctrl;
         vr->NoteDrawnCrowbarBar(Vector(ds.Dot(f), ds.Dot(r), ds.Dot(u)), Vector(dt.Dot(f), dt.Dot(r), dt.Dot(u)),
-            Vector(db.Dot(f), db.Dot(r), db.Dot(u)));
+            Vector(db.Dot(f), db.Dot(r), db.Dot(u)), Vector(hb.Dot(f), hb.Dot(r), hb.Dot(u)),
+            Vector(ht.Dot(f), ht.Dot(r), ht.Dot(u)));
         static int s_log = 0;
         if (s_log < 3 && ++s_log)
             Game::logMsg("Crowbar hit bar: start %.1f/%.1f/%.1f tip %.1f/%.1f/%.1f butt %.1f/%.1f/%.1f (controller fwd/right/up, units)",
