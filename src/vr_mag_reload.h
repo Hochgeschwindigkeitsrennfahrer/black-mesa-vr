@@ -332,10 +332,12 @@ namespace MagReload
     // place and turn (as the flat game's hand holds it).
     extern std::atomic<float> g_XenWrist[12];
     extern std::atomic<unsigned> g_XenWristMs;
-    // The Black Mesa crossbow's string is drawn by hand (boltBone String_C).
+    // The crossbow's string is drawn by hand: Black Mesa's cocking lever
+    // ("handle"), Blue Shift's slider knob ("slider_export_bone", after its
+    // one bolt is on the loose string).
     inline bool StringDrawn(const WeaponDef& d)
     {
-        return d.boltBone && !d.singleShot && d.name && d.name[0] == 'c' && d.name[1] == 'r'; // "crossbow"
+        return d.boltBone && d.name && d.name[0] == 'c' && d.name[1] == 'r'; // "crossbow"
     }
     // GetTickCount of the last satchel radio (detonator) draw: until it
     // exists (first charge out) the right glove shows instead.

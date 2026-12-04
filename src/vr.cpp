@@ -25564,18 +25564,24 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
           "weapons/shotgun/empty.wav", "weapons/shotgun/pump.wav",
           { 1.72f, -0.03f, 0.05f }, { 8.27f, 0.21f, -0.17f }, true, "bone_gun", { 7.20f, -1.57f, 1.18f }, nullptr,
           3.96f, 0.f, 0.f, nullptr, nullptr, nullptr, "slide" },
-        // Single-shot crossbow (clip_size 1, no magazine; its reload lays one
-        // bolt on the rail): the bolt (Bolt01_bone, bodygroup dart_live, long
-        // axis = bone y) is the "magazine": taken from the hip, laid on the
-        // rail, only its long axis has to line up. On the rail it sits at the
-        // same spot of body_export_bone in every loaded clip (idle, fidget,
-        // lowered, draw); idle_unloaded parks it far off the rail.
-        { "crossbow", "Bolt01_bone", nullptr, 1, 0.f, false,
-          "weapons/crossbow/empty.wav", nullptr,
-          { 0.01f, -1.52f, 0.01f }, { 0, 0, 0 }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
+        // Single-shot crossbow (clip_size 1, no magazine): the bolt
+        // (Bolt01_bone, bodygroup dart_live, long axis = bone y) is the
+        // "magazine": taken from the hip, laid on the rail on the loose string
+        // and pushed back onto it (3.3 along its length, as its reload clip
+        // pushes it), either way round. Then the off hand draws the string
+        // with the knob on the slider's right side (user 2026-12-04: bolt
+        // first, then the handle): slider_export_bone, 11.44 units from loose
+        // to drawn (idle_unloaded vs idle1, the string the same), knob = its
+        // vertices right of the carriage (body x 5.16..5.51), centre (1.39,
+        // -0.03, 0.00) in the slider's frame. seatRel is the bolt on the drawn
+        // string (the same spot of body_export_bone in every loaded clip); on
+        // the loose string it sits 11.44 further forward (hooks.cpp).
+        { "crossbow", "Bolt01_bone", "slider_export_bone", 1, 11.44f, false,
+          "weapons/crossbow/empty.wav", "weapons/crossbow/draw_string.wav",
+          { 0.01f, -1.52f, 0.01f }, { 1.39f, -0.03f, 0.00f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
           0.f, 0.f, 0.f, nullptr, nullptr, nullptr, nullptr, 1, true,
           "body_export_bone", { 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 1.073f, 0.f, 1.f, 0.f, -12.679f },
-          0.f, 11.44f, 3, 0.9f, 30.f },
+          0.f, 3.3f, 1, 0.6f, 30.f },
         // gun_reload_empty1 is Black Mesa's gun_reload1 with Blue Shift's arms:
         // cylinder out, empties out, loader in, cylinder shut at the same
         // cycles, so the timed scrub carries over. A round is a casing
@@ -25884,7 +25890,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // A locked-back slide can only be worked once the new magazine is in
     // (user 2026-11-24: arcade, no racking it before the swap). No grab, no
     // haptic buzz, no hand pose until then.
-    const auto slideReadyNow = [&]() { return !def.slideLocksBack || w.mag == kLoaded; };
+    // Blue Shift's crossbow: its handle only once the bolt is on the string.
+    const auto slideReadyNow = [&]() { return (!def.slideLocksBack && !def.singleShot) || w.mag == kLoaded; };
     // The reload button only ejects; the game's reload runs when a magazine
     // is seated (it keeps the ammo count and the reserve the game's own).
     buttons &= ~IN_RELOAD;
@@ -26076,6 +26083,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // magazine; the next round comes from the hip.
         w.mag = kEmpty;
         w.dryRefill = true;
+        // The string is loose until the hand draws it again.
+        w.chambered = false;
         Game::logMsg("Mag reload: %s fired, empty: next round from the hip", def.name);
     }
     else if (weapon != kWeaponRpg && w.mag == kLoaded && clip == 0 && w.lastClip > 0)
@@ -26873,6 +26882,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
             w.mag = kLoaded;
             w.dryRefill = false;
             w.outBase = -1;
+            // Blue Shift's bolt goes onto the loose string: drawn by hand next.
+            if (def.singleShot && StringDrawn(def))
+                w.chambered = false;
             // The same magazine back in (pulled out by hand): its rounds are
             // still the game's, nothing to reload.
             s_pulseReload = clip >= 0 && clip < def.maxClip && !w.magPulled;
@@ -27145,8 +27157,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 tinkLater(false);
             }
             // A loaded magazine chambers a round; without one it only
-            // cycles (the glock slide then stays back).
-            w.chambered = (w.mag == kLoaded) && clip > 0;
+            // cycles (the glock slide then stays back). Blue Shift's crossbow:
+            // the bolt is on the string (the game's own refill of its one
+            // round may still be on its way).
+            w.chambered = (w.mag == kLoaded) && (clip > 0 || def.singleShot);
             // Finishing a reload: home by itself, the hand stays on it.
             if (!wasChambered && w.chambered)
                 g_BoltRearm.store(true);

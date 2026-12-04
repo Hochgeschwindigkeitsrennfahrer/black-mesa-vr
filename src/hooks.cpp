@@ -3995,8 +3995,7 @@ namespace
             // cocking pose itself (ApplyXbowCock) over the game's own idle, so
             // its sequence never switches (switching blended the crossbow
             // back for a moment after every reload, user 2026-12-01).
-            const bool xbowDrawnByMod = crossbowHdr && MagReload::Def(MagReload::kWeaponCrossbow).singleShot
-                && MagReload::Def(MagReload::kWeaponCrossbow).slideAxis == 3 && bmvr::g_MagSlideIn;
+            const bool xbowDrawnByMod = crossbowHdr && MagReload::Def(MagReload::kWeaponCrossbow).singleShot;
             const bool crossbowUnloaded = crossbowHdr && !xbowDrawnByMod
                 && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kLoaded;
             const bool idleClip = std::strncmp(lb, "idle", 4) == 0 && std::strcmp(lb, "idle_unloaded") != 0;
@@ -6721,11 +6720,27 @@ namespace
     // the cocking lever turned 180 deg about the gun's up axis through the
     // stock's centre line (the body bone's vertical plane), so it sticks out
     // of the other side. A turn, not a mirror: it draws as it is.
+    // Not Blue Shift's: its knob is part of the slider carriage, which is
+    // neither front/back nor top/bottom symmetric (a half turn shows it the
+    // wrong way round) and a mirror draws it inside out; it stays right.
     bool XbowHandleFlipped()
     {
         return bmvr::g_CrossbowLeftHandle
             && MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
-            && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow));
+            && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow))
+            && !MagReload::Def(MagReload::kWeaponCrossbow).singleShot;
+    }
+    // Blue Shift's crossbow: how far its string is drawn, 0 loose .. 1 drawn.
+    // Loose with no bolt on it and after a shot; with the bolt on, as far as
+    // the hand has pulled the knob; drawn once it clicked (g_NeedRack off).
+    float BsXbowStringDraw()
+    {
+        if (MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kLoaded)
+            return 0.f;
+        if (!MagReload::g_NeedRack.load(std::memory_order_relaxed))
+            return 1.f;
+        return MagReload::g_BoltGrab.load(std::memory_order_relaxed)
+            ? std::clamp(MagReload::g_BoltPull.load(std::memory_order_relaxed), 0.f, 1.f) : 0.f;
     }
     void FlipXbowHandle(float* m, const float* body)
     {
@@ -6781,14 +6796,13 @@ namespace
         if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponCrossbow || !hdr || !bones)
             return;
         const MagReload::WeaponDef& def = MagReload::Def(MagReload::kWeaponCrossbow);
-        const int st = MagReload::g_State.load(std::memory_order_relaxed);
-        if (def.singleShot && def.slideAxis == 3 && bmvr::g_MagSlideIn)
+        if (def.singleShot && MagReload::StringDrawn(def) && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl"))
         {
-            if (st == MagReload::kLoaded)
-                return;
-            const float slide = MagReload::g_MagSlide.load(std::memory_order_relaxed);
-            const float t = (st == MagReload::kInHand && slide >= 0.f) ? std::clamp(slide, 0.f, 1.f) : 0.f;
-            ApplyXbowCockTable(hdr, bones, nBones, XbowCock::kBones, t);
+            // Blue Shift: the slider, string and bow as far as the knob has
+            // drawn them; drawn, the game's own loaded idle stands.
+            const float t = BsXbowStringDraw();
+            if (t < 1.f)
+                ApplyXbowCockTable(hdr, bones, nBones, XbowCock::kBones, t);
         }
         else if (MagReload::StringDrawn(def) && MagReload::g_NeedRack.load(std::memory_order_relaxed)
             && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl"))
@@ -6868,7 +6882,7 @@ namespace
             if (s_ghHdr != hdr)
             {
                 s_ghHdr = hdr;
-                s_gh = FindStudioBoneIndex(hdr, "handle");
+                s_gh = FindStudioBoneIndex(hdr, MagReload::Def(MagReload::kWeaponCrossbow).boltBone);
                 s_ghBody = FindStudioBoneIndex(hdr, "body_export_bone");
             }
             if (s_gh >= 0 && s_gh < nBones && s_ghBody >= 0 && s_ghBody < nBones && XbowHandleFlipped())
@@ -7078,7 +7092,10 @@ namespace
             // the lever until the grip opens, as on the pistol's slide): the
             // lever where the drawn pose has it.
             const bool xbowNeedDraw = MagReload::g_NeedRack.load(std::memory_order_relaxed);
-            if (MagReload::StringDrawn(def) && (xbowNeedDraw || MagReload::g_BoltGrab.load(std::memory_order_relaxed)))
+            // Blue Shift's slider: always as the mod draws it (loose with no
+            // bolt on, ApplyXbowCock).
+            const bool bsXbow = def.singleShot && MagReload::StringDrawn(def);
+            if (MagReload::StringDrawn(def) && (bsXbow || xbowNeedDraw || MagReload::g_BoltGrab.load(std::memory_order_relaxed)))
             {
                 static thread_local unsigned char* s_xhHdr = nullptr;
                 static thread_local int s_xhBody = -1, s_xhEntry = -1;
@@ -7087,16 +7104,28 @@ namespace
                     s_xhHdr = hdr;
                     s_xhBody = FindStudioBoneIndex(hdr, "body_export_bone");
                     s_xhEntry = -1;
-                    for (int i = 0; i < static_cast<int>(sizeof(XbowCockBm::kBones) / sizeof(XbowCockBm::kBones[0])); ++i)
-                        if (_stricmp(XbowCockBm::kBones[i].name, def.boltBone) == 0)
-                            s_xhEntry = i;
+                    if (bsXbow)
+                    {
+                        for (int i = 0; i < static_cast<int>(sizeof(XbowCock::kBones) / sizeof(XbowCock::kBones[0])); ++i)
+                            if (_stricmp(XbowCock::kBones[i].name, def.boltBone) == 0)
+                                s_xhEntry = i;
+                    }
+                    else
+                    {
+                        for (int i = 0; i < static_cast<int>(sizeof(XbowCockBm::kBones) / sizeof(XbowCockBm::kBones[0])); ++i)
+                            if (_stricmp(XbowCockBm::kBones[i].name, def.boltBone) == 0)
+                                s_xhEntry = i;
+                    }
                 }
                 if (s_xhBody >= 0 && s_xhBody < nBones && s_xhEntry >= 0)
                 {
-                    const float t = !xbowNeedDraw ? 1.f : MagReload::g_BoltGrab.load(std::memory_order_relaxed)
+                    const float t = bsXbow ? BsXbowStringDraw() : !xbowNeedDraw ? 1.f : MagReload::g_BoltGrab.load(std::memory_order_relaxed)
                         ? std::clamp(MagReload::g_BoltPull.load(std::memory_order_relaxed), 0.f, 1.f) : 0.f;
                     float rel[3][4];
-                    XbowPoseAt(XbowCockBm::kBones[s_xhEntry], t, &rel[0][0]);
+                    if (bsXbow)
+                        XbowPoseAt(XbowCock::kBones[s_xhEntry], t, &rel[0][0]);
+                    else
+                        XbowPoseAt(XbowCockBm::kBones[s_xhEntry], t, &rel[0][0]);
                     MulMatrix3x4(reinterpret_cast<const float (*)[4]>(bones + s_xhBody * 12), rel,
                         reinterpret_cast<float (*)[4]>(xbowHandle));
                     if (XbowHandleFlipped())
@@ -7528,7 +7557,13 @@ namespace
         if (s_seatBody >= 0 && s_seatBody < nBones)
         {
             const float* bb = bones + s_seatBody * 12;
-            const float* sr = def.seatRel;
+            // Blue Shift's bolt rides the string: seatRel is on the drawn
+            // string, loose it sits boltTravel further forward (body -z).
+            float srDrawn[12];
+            std::memcpy(srDrawn, def.seatRel, sizeof(srDrawn));
+            if (def.singleShot && MagReload::StringDrawn(def))
+                srDrawn[11] -= (1.f - BsXbowStringDraw()) * def.boltTravel;
+            const float* sr = srDrawn;
             for (int i = 0; i < 3; ++i)
             {
                 for (int j = 0; j < 4; ++j)
@@ -8700,7 +8735,9 @@ namespace
                 const Vector d = magAnchor - seatC;
                 const float along = d.Dot(A);              // < 0: below the seat
                 const float radial = (d - A * along).Length();
-                const float cosA = drawBack ? std::fabs(H.Dot(S)) : H.Dot(A);
+                // Blue Shift's bolt either way round (it is set on the rail
+                // the right way).
+                const float cosA = (drawBack || def.singleShot) ? std::fabs(H.Dot(S)) : H.Dot(A);
                 // Lock on: top at the mouth (centre 85..130 % of the travel
                 // below the seat: at most 15 % in), within 3 cm of the axis,
                 // within 25 deg. Was up to 45 % in, past the seat point, so
@@ -8755,7 +8792,10 @@ namespace
                     const Vector dz = d - (f * magTune.fwd + r * magTune.right + u * magTune.up) * cm;
                     const float alongZ = dz.Dot(A);
                     const float radialZ = (dz - A * alongZ).Length();
-                    engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= -0.85f * depth && radialZ < 3.f * cm * magTune.size
+                    // Blue Shift's bolt (a short push onto the string): from
+                    // half way out, so the window is not a 2 cm sliver.
+                    const float nearOut = def.singleShot ? -0.5f : -0.85f;
+                    engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= nearOut * depth && radialZ < 3.f * cm * magTune.size
                         && cosA > std::cos(cone);
                 }
                 // Rail on / off in the log (user 2026-12-03, Blue Shift
@@ -8813,7 +8853,7 @@ namespace
                     s_railLastMs = now ? now : 1;
                     // Blue Shift crossbow: the guide rides the bolt until it is
                     // loaded (user 2026-12-02).
-                    if (drawBack && GhostMatrixUsable(m))
+                    if ((drawBack || def.singleShot) && GhostMatrixUsable(m))
                     {
                         std::memcpy(t_Ghost.magM, m, sizeof(t_Ghost.magM));
                         t_Ghost.mag = true;

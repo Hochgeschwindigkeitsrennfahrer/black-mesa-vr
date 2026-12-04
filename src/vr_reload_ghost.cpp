@@ -50,7 +50,8 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part)
         { "crossbow_bolt", "models/weapons/v_crossbow.mdl", { "Bolt01_bone", nullptr, nullptr }, false },
         { "grenade_pin", "models/weapons/v_grenade.mdl", { "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" }, false },
         { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
-        { "none", nullptr, { nullptr, nullptr, nullptr }, false },
+        // The crossbow's handle: the slider its knob is part of.
+        { "crossbow_handle", "models/weapons/v_crossbow.mdl", { "slider_export_bone", nullptr, nullptr }, false },
         { "none", nullptr, { nullptr, nullptr, nullptr }, false },
     };
     static const PartDef kNoneDef{ "none", nullptr, { nullptr, nullptr, nullptr }, false };
@@ -125,8 +126,8 @@ int ReloadGhost::WantedGunPart()
         if (st == kEmpty || st == kInHand)
             return weapon == kWeaponGlock ? kGlockMag : weapon == kWeaponMp5 ? kMp5Mag : kXbowMag;
         // 2. Magazine in, chamber empty: the slide / charging handle, until
-        //    the hand has it (Black Mesa's crossbow: its cocking handle after a
-        //    shot; Blue Shift's has none).
+        //    the hand has it (crossbow: its cocking handle after a shot; Blue
+        //    Shift's slider knob once the bolt is on the string).
         if (st == kLoaded && needRack && !grabbed && weapon == kWeaponCrossbow)
             return MagReload::StringDrawn(MagReload::Def(kWeaponCrossbow)) ? kXbowHandle : kNone;
         if (st == kLoaded && needRack && !grabbed)
