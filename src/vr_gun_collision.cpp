@@ -41,6 +41,7 @@ namespace
     // 15 cm / 22 cm still clipped against a wall, logged lower=1.00).
     constexpr LowerPose kLongGunPose{ 0.10f, 0.30f, 0.10f, 1.f };
     constexpr float kHandHalf = 1.5f;        // hand proxy hull half size (HU)
+    constexpr float kArmHalf = 0.75f;        // the arm line's box half size (HU)
     // Proxy / solid pose this far off the controller: start over only when
     // the controller's pose is clear and reachable from the chest (the hand
     // came around), or at the teleport distance (user 2026-12-01: at 50 cm
@@ -287,6 +288,27 @@ namespace
     }
 }
 
+bool VR::ArmBlocked(const Vector& chest, const Vector& hand, float handHalf) const
+{
+    Vector d = hand - chest;
+    const float len = VectorNormalize(d);
+    // The hand box covers the arm's last bit (and its own contact).
+    const float stop = len - handHalf - 0.5f;
+    if (!(stop > 1.f) || !std::isfinite(stop))
+        return false;
+    C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
+    C_BaseEntity* vm = m_Game->GetViewModelEntity();
+    CTraceFilterSkipTwoEntities filter(player, vm, 0);
+    const float a = kArmHalf * CollisionScale();
+    Ray_t ray;
+    ray.Init(chest, chest + d * stop, Vector(-a, -a, -a), Vector(a, a, a));
+    CGameTrace tr{};
+    tr.fraction = 1.f;
+    m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+    ++m_WallTraceCount;
+    return !tr.startsolid && tr.fraction < 1.f;
+}
+
 bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal, Vector& proxy,
     bool& proxyValid, float half)
 {
@@ -320,6 +342,7 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
         proxyValid = true;
     }
     // Collide and slide: up to three planes.
+    const Vector start = proxy;
     Vector pos = proxy;
     Vector want = target;
     bool blocked = false;
@@ -345,6 +368,20 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
         Vector rest = want - pos;
         rest -= normal * rest.Dot(normal);
         want = pos + rest;
+    }
+    // The arm (user 2026-12-04: the hand went round a railing, which an arm
+    // through it cannot): a step that puts the chest-to-hand line through
+    // something is not taken, the hand stays. Only a newly blocked arm: one
+    // that already crosses something (the body turned, a door closed) does
+    // not freeze the hand.
+    if ((pos - start).LengthSqr() > 0.0001f && !ArmBlocked(chest, start, hh) && ArmBlocked(chest, pos, hh))
+    {
+        // Half the step, else none.
+        const Vector half1 = start + (pos - start) * 0.5f;
+        CGameTrace tr;
+        sweep(start, half1, tr);
+        pos = (!tr.startsolid && !(tr.fraction < 1.f) && !ArmBlocked(chest, half1, hh)) ? half1 : start;
+        blocked = true;
     }
     proxy = pos;
     return blocked || (pos - target).LengthSqr() > 0.25f;
@@ -516,11 +553,19 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
     CTraceFilterSkipTwoEntities filter(player, vm, 0);
     // 0 clear, 1 hit (normal), 2 in solid. The shape turned from rawDir to d.
+    // With armCheck: a pose whose arm (chest to palm) crosses something counts
+    // as hit too (the crowbar has no hand proxy; user 2026-12-04: arms go
+    // round railings).
+    bool armCheck = false;
+    const float palmHalf = kHandSolidHalf * CollisionScale();
     auto poseHit = [&](const Vector& hand, const Vector& d, Vector* n) -> int {
         Vector axis = CrossProduct(rawDir, d);
         const float deg = acosf(std::clamp(rawDir.Dot(d), -1.f, 1.f)) * 57.29578f;
         const bool turn = VectorNormalize(axis) > 0.001f && deg > 0.01f;
-        return WeaponShapeHit(shape, hand, axis, turn ? deg : 0.f, nullptr, n, nullptr);
+        const int r = WeaponShapeHit(shape, hand, axis, turn ? deg : 0.f, nullptr, n, nullptr);
+        if (r == 0 && armCheck && ArmBlocked(chest, hand + shape.palm, palmHalf))
+            return 1;
+        return r;
     };
     auto lerpDir = [&](const Vector& from, const Vector& to, float t) {
         Vector ax = CrossProduct(from, to);
@@ -552,6 +597,7 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
     }
     Vector p0 = m_SolidPoseP;
     const Vector d0 = m_SolidPoseD;
+    armCheck = !ArmBlocked(chest, p0 + shape.palm, palmHalf);
     outP = targetP;
     outD = targetD;
     bool held = false;

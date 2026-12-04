@@ -1724,6 +1724,10 @@ public:
     // (glove, game-drawn hand, wrist HUD) is moved by the difference
     // (ApplyFreeHandSolid, next to every TryGetLadderPinDrawPos).
     void UpdateFreeHandsSolid();
+    // The arm as a straight line (a thin box) from the chest to a hand box of
+    // half size handHalf: true when something is in the way (not when the
+    // chest itself starts inside something).
+    bool ArmBlocked(const Vector& chest, const Vector& hand, float handHalf) const;
     void ApplyFreeHandSolid(bool physicalLeft, Vector& trackingPos) const;
     struct FreeHandDebug
     {
