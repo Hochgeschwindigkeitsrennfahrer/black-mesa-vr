@@ -145,7 +145,9 @@ public:
     // Single player: set the active weapon's clip on the server (the game's
     // own count). Only when the server clip equals expectClip. Returns false
     // (nothing written) when the server weapon cannot be reached safely.
-    bool SetServerActiveWeaponClip(int expectClip, int newClip);
+    // allowRaise: one round more is allowed (a chambered round the mod took
+    // out of the count for the game's reload, given back on top).
+    bool SetServerActiveWeaponClip(int expectClip, int newClip, bool allowRaise = false);
     // The server's own clip of the active weapon (-1 = not available). A clip
     // the mod wrote there is not sent to the client copy until the game
     // changes it itself (no network state change is flagged).

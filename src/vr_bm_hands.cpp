@@ -1029,6 +1029,14 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
     }
     cache.tried = true;
     const ReloadGhost::PartDef& def = ReloadGhost::Def(part);
+    // No such part in the running game (Blue Shift: no crossbow handle, no
+    // stand-in glock round). Its null model crashed Blue Shift on the first
+    // glove load (strlen in std::string, 2026-12-02).
+    if (!def.model)
+    {
+        error = "not in this game";
+        return false;
+    }
     // The running game's own guns: Blue Shift ships its own viewmodels under
     // the same names (no fallback to Black Mesa's: other meshes, other bones).
     // Its folder is the running game's (the Workshop copy is not Black
@@ -1856,6 +1864,7 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
 
     out.jointNames = names;
     out.jointParents = parents;
+    out.sourceUnitScale = scale / kUnitsPerMeter;
     for (const M4& m : bind)
     {
         VrHandMatrix4 b, ib;

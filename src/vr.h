@@ -205,6 +205,9 @@ public:
     uint32_t m_McCopyQueueFailCount = 0;
     uint32_t m_McCopyMatDoneCount = 0;
     uint32_t m_McPresentFallbackCount = 0;
+    // Presents that found the flags already reset by the main thread's next
+    // pair while the material-thread copy is live: nothing new to publish.
+    uint32_t m_McPresentDupSkipCount = 0;
     // Publish every pending slot whose copy the GPU has completed (newest
     // wins; older completed ones are dropped as stale).
     void PollOpenXrDeferredPublish();
@@ -417,6 +420,9 @@ public:
     int MagReloadWeaponNow(bool holstered = false) const;
     // Left controller world pose for the viewmodel draw (render thread).
     bool OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const;
+    // The physical left (false) / right (true) controller's world pose, from
+    // the same sample as the gloves and the gun.
+    bool HandWorldPoseForDraw(bool rightPhysical, Vector& pos, QAngle& ang) const;
     bool ViewmodelIsShotgun() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagShotgun) != 0; }
     bool ViewmodelIsCrossbow() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagCrossbow) != 0; }
     bool ViewmodelIs357() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlag357) != 0; }
@@ -458,8 +464,22 @@ public:
     // Source slot 146 can return a non-null non-queue on BM. Remember it so
     // ProbeCallQueue does not latch 146 after QueueFunctorInternal SEH-fails.
     int m_McCallQueueFailedSlot = -1;
-    bool m_McEyeCopyQueued = false;
-    bool m_McEyeCopyDone = false;
+    // Queued: set on the main thread when this pair's eye copy is queued, Done:
+    // set on the material thread when it ran; both reset by the main thread at
+    // the start of each pair and read by Present on the material thread, hence
+    // atomic.
+    std::atomic<bool> m_McEyeCopyQueued{ false };
+    std::atomic<bool> m_McEyeCopyDone{ false };
+    // GetTickCount of the last material-thread eye copy (McCompositeEyesToRing),
+    // 0 = none since the pipeline reset. Written and read on the material
+    // thread (it also runs Present in MulticoreMode).
+    std::atomic<DWORD> m_McCompositeTick{ 0 };
+    // Eye copies that failed to queue (main thread counts up). Present compares
+    // it with the count it saw last (m_McQueueFailSeen, material thread only):
+    // a new failure means the eyes hold a pair nobody published, so the
+    // duplicate skip must not apply and the Present fallback sends it.
+    std::atomic<uint32_t> m_McQueueFailSeq{ 0 };
+    uint32_t m_McQueueFailSeen = 0;
     Vector m_SetupOrigin{};
     Vector m_SetupOriginToHMD{};
     float m_StereoZNear = 7.f;
@@ -967,6 +987,26 @@ public:
     };
     PublishEvenness m_PublishEven;
     void NotePublishEvenness();
+    // Half-rate pacing (bmvr::g_HalfRatePacing). Below the headset rate the
+    // game's pairs reached the headset unevenly (53 on 90 Hz = shown 2, 2, 1
+    // refreshes, each at a different age), and a saturated GPU made the
+    // helper miss refreshes (WaitFrame 19-33 ms) so the runtime filled in
+    // (user 2026-12-02: "not every frame in sync with my head"). When locked,
+    // AwaitOpenXrCompositorFrame waits for every second helper frame. Driven
+    // from the publish thread; read on the main thread.
+    struct HalfRatePacer
+    {
+        double windowStartMs = 0.0, sum = 0.0;
+        uint32_t n = 0;
+        int slowWindows = 0;
+        bool probing = false;
+        double probeSettleUntilMs = 0.0, nextProbeMs = 0.0, probeDelayMs = 5000.0;
+        uint32_t locks = 0, probesFailed = 0;
+    };
+    HalfRatePacer m_HalfRatePacer;
+    std::atomic<bool> m_HalfRateActive{ false };
+    std::atomic<int> m_HeadsetNominalHz{ 0 };
+    void UpdateHalfRatePacing(double nowMs, double dtMs);
     uint32_t m_OpenXrSkippedNoNewFrame = 0;
     uint32_t m_OpenXrSkippedHelperBusy = 0;
     uint32_t m_OpenXrPublishRateTick = 0;
@@ -1474,6 +1514,9 @@ public:
     // Body origin + turn offset for drawing world-latched menus: the drawing
     // frame's snapshot while one is drawn (MC), else the live values.
     void MenuDrawBody(Vector& body, float& rotationOffsetY) const;
+    // The head (centre eye) for head-locked overlays, from the same snapshot
+    // as the eyes they are drawn into (see MenuDrawBody).
+    Vector HeadDrawOrigin() const;
     // Right wrist of the gun's own hands for the cuff cap: the drawing
     // frame's snapshot while one is drawn (MC), else the latest published
     // (within 100 ms). False = no cap.
@@ -1769,6 +1812,7 @@ public:
         CarryThrow, MountedFire,                               // first two carries / mounted guns
         GrabMag, GrabShell, GrabRocket, GrabLoader,            // where the ammo pouch is
         EjectMag, InsertMag, GrenadeThrow,                     // first steps (pistol, grenade)
+        DrawString,                                            // crossbow (Black Mesa): handle back after a shot
         Count
     };
     // With `detail`: the larger toast with a second line, 4 s (e.g. the action
@@ -2097,6 +2141,8 @@ private:
     void ApplyViewmodelBasisOffsets();
     void ApplyTwoHandWeaponAim();
     float LeftSupportGripValue() const;
+    // The off hand's trigger, 0..1 (raw OpenXR, else its action).
+    float OffHandTriggerValue() const;
     bool UpdateShoulderGestures(bool paused);
     // Body frame for the grab zones (shoulders, hips, ammo pouch): a body yaw
     // that only follows the head on sustained or large turns, and a point

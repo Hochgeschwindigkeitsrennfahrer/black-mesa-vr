@@ -2017,8 +2017,11 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
         if (hitCircle && hover != prevHover && hover >= 0 && hover < m_WeaponMenuCount)
         {
             const WeaponMenuSlot& slot = m_WeaponMenuSlots[hover];
+            // An empty satchel is still the detonator for the charges out
+            // (user 2026-12-02: after the last throw it could not be taken
+            // back); the game itself switches away if there is nothing to set off.
             const bool skipDryNade = slot.throwable && slot.dry && slot.entityIndex > 0
-                && !slot.emptyHand;
+                && !slot.emptyHand && slot.kind != KindSatchel;
             if (!skipDryNade)
             {
                 if (slot.emptyHand && slot.entityIndex <= 0)

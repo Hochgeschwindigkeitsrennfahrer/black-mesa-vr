@@ -37,6 +37,11 @@ struct VrGloveRungXform
     }
 };
 extern VrGloveRungXform g_VrGloveRungXform[2];
+// The off hand as drawn against its controller pose this eye (the glove's
+// wrist moved onto a slide / handle / knob, eased back, or the gun's own left
+// hand on a bolt): the hand HUD rides it (user 2026-12-02: it stayed at the
+// controller while racking). Right-handed mode only; includes the rung turn.
+extern VrGloveRungXform g_VrOffHandHudXform;
 
 // BM hybrid gloves: L4D2VR GLB + summary-curl mechanism only.
 // No ValveBiped VM-pose, magazine interaction, or world-model pose relay.

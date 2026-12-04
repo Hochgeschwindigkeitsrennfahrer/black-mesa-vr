@@ -19,6 +19,7 @@ std::atomic<int> ReloadGhost::g_ArmedWeapon{ -1 };
 std::atomic<bool> ReloadGhost::g_PinArmed{ false };
 std::atomic<bool> ReloadGhost::g_ArmedReload{ false };
 std::atomic<bool> ReloadGhost::g_PumpQuiet{ false };
+std::atomic<unsigned> ReloadGhost::g_FadeOutMs{ 0 };
 
 const ReloadGhost::PartDef& ReloadGhost::Def(int part)
 {
@@ -33,6 +34,8 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part)
         { "crossbow_mag", "models/weapons/v_crossbow.mdl", { "clip_export_bone", nullptr, nullptr }, true },
         { "grenade_pin", "models/weapons/v_grenade.mdl", { "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" }, false },
         { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
+        { "crossbow_handle", "models/weapons/v_crossbow.mdl", { "handle", nullptr, nullptr }, false },
+        { "glock_round", "models/weapons/v_mp5.mdl", { "Shell_New", nullptr, nullptr }, false },
     };
     // Black Mesa: Blue Shift's own viewmodels (bshift_models_dir.vpk), same
     // bone names (each magazine carries its top round as a child) except the
@@ -47,6 +50,9 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part)
         { "crossbow_bolt", "models/weapons/v_crossbow.mdl", { "Bolt01_bone", nullptr, nullptr }, false },
         { "grenade_pin", "models/weapons/v_grenade.mdl", { "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" }, false },
         { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
+        // The crossbow's handle: the slider its knob is part of.
+        { "crossbow_handle", "models/weapons/v_crossbow.mdl", { "slider_export_bone", nullptr, nullptr }, false },
+        { "none", nullptr, { nullptr, nullptr, nullptr }, false },
     };
     static const PartDef kNoneDef{ "none", nullptr, { nullptr, nullptr, nullptr }, false };
     if (part < 0 || part >= kCount)
@@ -74,7 +80,24 @@ int ReloadGhost::WantedGunPart()
     // A magazine / shell in the hand always shows where it goes (user
     // 2026-11-30: also without a click on the empty gun first). The .357's
     // speed loader stays with its hints.
-    if (st == kInHand)
+    // Blue Shift's single-shot crossbow: only after a click on the empty
+    // crossbow (user 2026-12-02); the guide then rides the bolt on the string.
+    const bool xbowClickOnly = weapon == kWeaponCrossbow && MagReload::Def(kWeaponCrossbow).singleShot;
+    // A magazine / shell already going in (locked onto its rail, a shell at
+    // the port): the guide switches off (user 2026-12-02). Blue Shift's bolt
+    // keeps its guide riding it.
+    // The shotgun's port guide stays on through a reload (user 2026-12-02:
+    // it went off and on between shells).
+    if (st == kInHand && !xbowClickOnly && weapon != kWeaponShotgun && g_MagSlide.load(std::memory_order_relaxed) >= 0.f)
+        return kNone;
+    if (weapon == kWeaponShotgun && st != kInHand && !g_BoltGrab.load(std::memory_order_relaxed))
+    {
+        const unsigned inMs = g_ShellInMs.load(std::memory_order_relaxed);
+        const int shells = g_DisplayClip.load(std::memory_order_relaxed);
+        if (inMs && GetTickCount() - inMs < 4000 && shells >= 0 && shells < MagReload::Def(kWeaponShotgun).maxClip)
+            return kShotgunShell;
+    }
+    if (st == kInHand && !xbowClickOnly)
     {
         switch (weapon)
         {
@@ -95,12 +118,19 @@ int ReloadGhost::WantedGunPart()
     case kWeaponMp5:
     case kWeaponCrossbow:
     {
+        // 0. Fired dry, the trigger pulled again (user 2026-12-02): the
+        //    magazine glows, it has to come out.
+        if (st == kDry && weapon == kWeaponGlock && g_DryClicks.load(std::memory_order_relaxed) >= 2)
+            return kGlockMag;
         // 1. Magazine out (on the floor or in the hand): where it goes in.
         if (st == kEmpty || st == kInHand)
             return weapon == kWeaponGlock ? kGlockMag : weapon == kWeaponMp5 ? kMp5Mag : kXbowMag;
         // 2. Magazine in, chamber empty: the slide / charging handle, until
-        //    the hand has it (the crossbow has none).
-        if (st == kLoaded && needRack && !grabbed && weapon != kWeaponCrossbow)
+        //    the hand has it (crossbow: its cocking handle after a shot; Blue
+        //    Shift's slider knob once the bolt is on the string).
+        if (st == kLoaded && needRack && !grabbed && weapon == kWeaponCrossbow)
+            return MagReload::StringDrawn(MagReload::Def(kWeaponCrossbow)) ? kXbowHandle : kNone;
+        if (st == kLoaded && needRack && !grabbed)
             return weapon == kWeaponGlock ? kGlockSlide : kMp5Bolt;
         return kNone;
     }
@@ -166,6 +196,7 @@ float ReloadGhost::Nearness(int part)
     case kGlockSlide:
     case kMp5Bolt:
     case kShotgunPump:
+    case kXbowHandle:
         return g_NearBolt.load(std::memory_order_relaxed) ? 1.f : 0.f;
     case kPin:
         return g_PinNear.load(std::memory_order_relaxed) ? 1.f : 0.f;

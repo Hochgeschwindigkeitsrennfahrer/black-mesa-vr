@@ -131,10 +131,23 @@ namespace MagReload
     // Held back = this fraction of boltTravel: almost fully, so a short pull
     // still moves it (glock fired dry).
     constexpr float kSlideHeldBack = 0.9f;
+    // MP5: the hand's lift (cm) at full back that turns the charging handle
+    // all the way up into its notch (and down out of it).
+    constexpr float kMp5NotchLiftCm = 2.5f;
     extern std::atomic<bool> g_BoltGrab;    // left grip holds the bolt/slide
-    // MP5: the hand that seated the magazine still holds it (grip kept
+    // MP5 / crossbow: the hand that seated the magazine still holds it (grip kept
     // held, user 2026-12-01); the gun's own left hand is drawn on it.
     extern std::atomic<bool> g_MagHold;
+    // The hold came from seating it with the grip still held: no pull-out
+    // until the grip opens and takes it again (it flapped in and out).
+    extern std::atomic<bool> g_MagHoldFromSeat;
+    // +1 each time a hold on the seated magazine starts (the draw code starts
+    // its pull measurement on a change; it cannot see every hold end).
+    extern std::atomic<unsigned> g_MagHoldSerial;
+    // Draw -> game: the held seated magazine broke out of its latch / was
+    // pushed back into it (GetTickCount, for the click and the buzz).
+    extern std::atomic<unsigned> g_MagUnlatchMs;
+    extern std::atomic<unsigned> g_MagRelatchMs;
     // Game -> draw: the action just cycled; the slide / handle goes home
     // while the hand stays on it (the stroke restarts from the hand).
     extern std::atomic<bool> g_BoltRearm;
@@ -143,6 +156,30 @@ namespace MagReload
     // controller (user 2026-12-01); g_GloveShiftMs = when it was last set.
     extern std::atomic<float> g_GloveShift[3];
     extern std::atomic<unsigned> g_GloveShiftMs;
+    // The gun's axes as drawn (forward, right, up: 9 floats, world) and
+    // whether the off hand holds the Black Mesa crossbow's handle: the glove
+    // then keeps the turn it had on the gun when it took hold.
+    extern std::atomic<float> g_GunAxes[9];
+    extern std::atomic<bool> g_GloveLockTurn;
+    // Blue Shift crossbow bolt on its rail: the glove keeps the turn it had on
+    // the gun when the bolt locked on (g_GunAxes), turned about the bolt's grip
+    // point (controller frame, as g_LeftPalmLocal); g_GloveRailTurnMs = when
+    // last set (0 = off).
+    extern std::atomic<float> g_GloveRailPivot[3];
+    // Where that grip point goes on the gun (world, mirrored as drawn): the
+    // game-drawn hand's anchor (EngineOffHand::kGunMag).
+    extern std::atomic<float> g_GloveRailTarget[3];
+    extern std::atomic<unsigned> g_GloveRailTurnMs;
+    // The crossbow lever's grip point (world, as drawn) while the off hand
+    // holds it: the glove pass puts its pinch there after its turn lock.
+    extern std::atomic<float> g_HandleTarget[3];
+    extern std::atomic<unsigned> g_HandleTargetMs;
+    // The lever knob's axis (world, as drawn): the fist's grip tunnel is
+    // turned onto it.
+    extern std::atomic<float> g_HandleAxis[3];
+    // GetTickCount() of the last shell pushed into the shotgun (its guide
+    // stays on between shells while reloading).
+    extern std::atomic<unsigned> g_ShellInMs;
     // Draw -> game (MP5 charging handle, HK slap): how far (cm) the hand
     // holding the handle has moved up the gun since it took it (a flick up
     // at the back locks it in the notch), and a fast strike of the free hand
@@ -182,6 +219,26 @@ namespace MagReload
     // well inside its reach, and inside the grip zone only when much nearer
     // than the grip spot (user 2026-12-01: the MP5 handle took squeezes
     // meant for the handguard).
+    // Black Mesa crossbow not drawn yet (g_NeedRack): its handle takes a
+    // squeeze anywhere near it, before the grip spot (user 2026-12-02: the
+    // two fought over the hand).
+    inline bool XbowHandleFirst()
+    {
+        return g_Weapon.load(std::memory_order_relaxed) == kWeaponCrossbow
+            && g_NeedRack.load(std::memory_order_relaxed)
+            && g_BoltScore.load(std::memory_order_relaxed) < 1.8f;
+    }
+    // A bolt / handle that needs racking (MP5 right after a magazine): the
+    // nearer of it and the grip spot takes the squeeze. Was: anywhere in the
+    // (large) bolt zone the bolt took it and the grip could not be taken at
+    // all until the gun was racked (user 2026-12-03: no two-hand grip right
+    // after a reload).
+    inline bool RackWins()
+    {
+        const float b = g_BoltScore.load(std::memory_order_relaxed);
+        const float s = g_SupportScore.load(std::memory_order_relaxed);
+        return b < 1.f && (s >= 1.f || b < s);
+    }
     inline bool BoltWins()
     {
         const float b = g_BoltScore.load(std::memory_order_relaxed);
@@ -196,6 +253,10 @@ namespace MagReload
     {
         const float m = g_MagScore.load(std::memory_order_relaxed);
         const float s = g_SupportScore.load(std::memory_order_relaxed);
+        // In its zone (glock floor plate, inside the cupping grip spot under
+        // the grip, user 2026-12-02: the grip kept winning): the magazine.
+        if (m < 1.f)
+            return m < g_BoltScore.load(std::memory_order_relaxed);
         return m < 0.8f && (s >= 1.f || m < 0.5f * s)
             && m < g_BoltScore.load(std::memory_order_relaxed);
     }
@@ -238,6 +299,12 @@ namespace MagReload
     extern std::atomic<unsigned> g_LeftClipMs;
     extern std::atomic<float> g_LeftClipWrist[12];
     extern std::atomic<float> g_LeftClipUnit;
+    // How far the left glove is eased off its clip wrist this frame (world):
+    // the glove shift fading out and the ease back from the gun's own hand.
+    // A magazine pulled out by hand rides it (user 2026-12-02: it popped out
+    // of the hand and back in). A shift still held (a magazine on its rail)
+    // is not in it: that is placed from the rail, not from the hand.
+    extern std::atomic<float> g_LeftClipEase[3];
     // Which reload-clip hand pose the left glove should take now
     // (ClipHandPose::Id, -1 = none): magazine in the hand, MP5 bolt or
     // glock slide held.
@@ -247,6 +314,31 @@ namespace MagReload
     // GetTickCount of the last viewmodel draw that showed the gun's own
     // left hand as the support hand (VrSupportHandLock): the glove skips it.
     extern std::atomic<unsigned> g_SupportHandFromGunMs;
+    // World position of the gun's own (kept) left wrist while it is drawn as
+    // the support hand; the glove starts there when it comes back and eases
+    // onto the controller (user 2026-12-02: it teleported back).
+    extern std::atomic<float> g_KeptWrist[3];
+    extern std::atomic<unsigned> g_KeptWristMs;
+    // Tau / gluon held by the side handle: how far the drawn handle is from
+    // where the glove was put on it (their fire / charge clips shake the
+    // gun); the glove follows it.
+    extern std::atomic<float> g_SupportShift[3];
+    extern std::atomic<unsigned> g_SupportShiftMs;
+    // Black Mesa crossbow: its bolt on the string is shown (string drawn on a
+    // magazine with bolts); game -> viewmodel draw (dart_live bodygroup).
+    extern std::atomic<bool> g_XbowDart;
+    // Tau / gluon held by the side handle: Black Mesa's own left wrist on
+    // the drawn gun (3x4 rows, world, unreflected); the glove takes its
+    // place and turn (as the flat game's hand holds it).
+    extern std::atomic<float> g_XenWrist[12];
+    extern std::atomic<unsigned> g_XenWristMs;
+    // The crossbow's string is drawn by hand: Black Mesa's cocking lever
+    // ("handle"), Blue Shift's slider knob ("slider_export_bone", after its
+    // one bolt is on the loose string).
+    inline bool StringDrawn(const WeaponDef& d)
+    {
+        return d.boltBone && d.name && d.name[0] == 'c' && d.name[1] == 'r'; // "crossbow"
+    }
     // GetTickCount of the last satchel radio (detonator) draw: until it
     // exists (first charge out) the right glove shows instead.
     extern std::atomic<unsigned> g_SatchelRadioMs;
@@ -260,7 +352,10 @@ namespace MagReload
     extern std::atomic<unsigned> g_GunWristMs[2];
     // Arm bones as drawn (BmHands::kArmCapBones order, same publish as
     // g_GunWrist): the arm caps are skinned to them. Bit j = bone found.
-    extern std::atomic<float> g_GunArmBones[2][5][12];   // [side 0 left][bone][3x4]
+    extern std::atomic<float> g_GunArmBones[2][5][12];
+    // The drawn gun is Black Mesa's own model in Blue Shift (guard arms):
+    // no arm / cuff caps, they are cut from Blue Shift's own sleeves.
+    extern std::atomic<bool> g_GunArmsForeign;   // [side 0 left][bone][3x4]
     extern std::atomic<unsigned> g_GunArmMask[2];
     // GetTickCount of the last input frame with the detonate trigger held
     // (satchel hands): the radio's own thumb is drawn on the button at once,
@@ -269,6 +364,18 @@ namespace MagReload
     // Shotgun pump back stroke: a spent hull flies out of the ejection port
     // (GetTickCount, 0 = none).
     extern std::atomic<unsigned> g_EjectTick;
+    // Game -> draw: a live round racked out of a glock / MP5 (its magazine's
+    // top round bone flies out of the ejection port).
+    extern std::atomic<unsigned> g_RoundEjectTick;
+    // Trigger pulls on a gun fired dry since it ran dry (the magazine guide
+    // shows from the second).
+    extern std::atomic<int> g_DryClicks;
+    // GetTickCount() when the hand last let go of a slide / handle.
+    extern std::atomic<unsigned> g_BoltGrabEndMs;
+    // Black Mesa's glock (no round bone): the flying round's bone-to-world
+    // matrix (3x4 rows, as drawn), drawn by the glove pass while recent.
+    extern std::atomic<float> g_RoundWorld[12];
+    extern std::atomic<unsigned> g_RoundWorldMs;
 
     // Frag grenade pin (VrGrenadePin). Game thread -> draw: state; draw ->
     // game thread: left fist at the ring, how far the pin has been pulled.

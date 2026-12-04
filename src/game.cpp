@@ -309,7 +309,7 @@ int Game::ReadServerActiveWeaponClip()
     return serverClip;
 }
 
-bool Game::SetServerActiveWeaponClip(int expectClip, int newClip)
+bool Game::SetServerActiveWeaponClip(int expectClip, int newClip, bool allowRaise)
 {
     void* player = GetLocalPlayerEntity();
     // Black Mesa is single player: the server runs in this process.
@@ -343,7 +343,7 @@ bool Game::SetServerActiveWeaponClip(int expectClip, int newClip)
             {
                 int* clip = reinterpret_cast<int*>(static_cast<char*>(entity) + Offsets::kServerWeapon_Clip1);
                 serverClip = *clip;
-                if (serverClip == expectClip && newClip >= 0 && newClip <= serverClip)
+                if (serverClip == expectClip && newClip >= 0 && newClip <= serverClip + (allowRaise ? 1 : 0))
                 {
                     *clip = newClip;
                     ok = true;

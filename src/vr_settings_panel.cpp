@@ -12,6 +12,7 @@
 // overlay) both run on the render thread; the game thread only reads the flags.
 
 #include "vr.h"
+#include "vr_grab_zones.h"
 #include "game.h"
 #include "bmvr_flags.h"
 #include "d3d9_vr.h"
@@ -194,6 +195,8 @@ namespace
             // Gloves are always built from the installed game's own first-person arms.
             { "Hand size", RowKind::Number, "VrHandsBlackMesaScale", nullptr, &bmvr::g_VrHandsBlackMesaScale, 0.05f, 0.4f, 1.5f, "%.2f" },
             { "Gun's own right hand", RowKind::Toggle, "VrGunRightHand", &bmvr::g_VrGunRightHand, nullptr, 0, 0, 0, nullptr },
+            // User 2026-12-02: the glove overlay is shaded unlike the gun's own hands.
+            { "Off hand drawn by the game", RowKind::Toggle, "VrEngineOffHand", &bmvr::g_EngineOffHand, nullptr, 0, 0, 0, nullptr },
             { "Hand roll (thumb up)", RowKind::Number, "VrHandsRollDeg", nullptr, &bmvr::g_VrHandsRollDeg, 5.f, -135.f, 135.f, "%+.0f\xB0" },
             { "Up from the hand", RowKind::Number, "HandHudUp", nullptr, &bmvr::g_HandHudUp, 0.25f, -4.f, 8.f, "%+.2f" },
             { "Forward (- = to the wrist)", RowKind::Number, "HandHudForward", nullptr, &bmvr::g_HandHudForward, 0.25f, -8.f, 8.f, "%+.2f" },
@@ -257,6 +260,7 @@ namespace
             { "Ejected rounds are lost", RowKind::Toggle, "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr, 0, 0, 0, nullptr },
             { "Shotgun: two shells at once", RowKind::Toggle, "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr, 0, 0, 0, nullptr },
             { "Push magazines in", RowKind::Toggle, "MagSlideIn", &bmvr::g_MagSlideIn, nullptr, 0, 0, 0, nullptr },
+            { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
             // Orange hologram on the gun of the next reload step (vr_reload_ghost.h).
             { "Reload guides", RowKind::Toggle, "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr, 0, 0, 0, nullptr },
             // Developer row: A/B for the hand poses taken from Black Mesa's reload clips.
@@ -374,6 +378,9 @@ namespace
             { "GRAPHICS", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "PERFORMANCE", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Frame cap", RowKind::Choice, "FrameCap", nullptr, &bmvr::g_FrameCapMode, 1.f, 0.f, 2.f, "Off|Headset +10|2x headset" },
+            // Below the headset rate: every frame shown twice (45 on 90 Hz) instead
+            // of an uneven 2-2-1 mix; back to full rate when the game keeps up.
+            { "Half rate when slow", RowKind::Toggle, "HalfRatePacing", &bmvr::g_HalfRatePacing, nullptr, 0, 0, 0, nullptr },
             // Coarser shading away from the centre: fixed = around each lens centre,
             // eye-tracked = where you look (lens centre while there is no gaze). The GPU
             // feature turns on at game start when this is not off; "Foveation now" says when a restart is needed.
@@ -1600,7 +1607,8 @@ namespace
             return !g_DamageFlash;
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll" }))
             return !g_HandHud;
-        if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "MagSlideIn" }))
+        if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "MagSlideIn",
+                "CrossbowLeftHandle" }))
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))
             return !g_MotionSmoothing;
@@ -4342,6 +4350,7 @@ namespace
     const char* const kUsageHintNames[] = {
         "ChargingHandle", "RackSlide", "Pump", "FlickClose", "TiltDump", "CarryThrow", "MountedFire",
         "GrabMag", "GrabShell", "GrabRocket", "GrabLoader", "EjectMag", "InsertMag", "GrenadeThrow",
+        "DrawString",
     };
     struct HintMemory
     {
@@ -4505,8 +4514,7 @@ void VR::DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         return;
     const bool loading = std::strcmp(text, "LOADING") == 0;
     // Same spot as the old toast: 30 units ahead, 5 down, head-locked.
-    const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    const Vector po = GetViewOrigin(body) + fwd * 30.f - up * 5.f;
+    const Vector po = HeadDrawOrigin() + fwd * 30.f - up * 5.f;
     // Cell = one font pixel; advance 6 cells, line pitch 10. Every hint has
     // the same letter size (user 2026-11-30: long ones came out smaller);
     // a long one wraps at spaces onto more lines instead.
@@ -5330,9 +5338,7 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         return true;
     };
     // Both eyes share the head-centred placement, so it fuses at 30 HU.
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    const Vector head = GetViewOrigin(body);
-    Vector po = head + fwd * 30.f - up * 5.f;
+    Vector po = HeadDrawOrigin() + fwd * 30.f - up * 5.f;
     Vector qr = right, qu = up;
     // Small (reload hints): 4.2 (3.5 was hard to read, user 2026-11-18).
     // hw is per 512 texels, so a wider texture keeps the letter size.

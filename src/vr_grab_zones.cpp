@@ -1,0 +1,93 @@
+#include "vr_grab_zones.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "vr_mag_reload.h"
+
+namespace bmvr::grabzones
+{
+    namespace
+    {
+        // Built-in tuning (user, headset 2026-12-02). The crossbow's draw zone
+        // is on its cocking handle now (was the string + an offset to reach
+        // the handle), so only its size carried over. A pistol's second
+        // support spot takes its first one's tuning.
+        struct Builtin { const char* key; int zone; Tune t; };
+        const Builtin kBuiltin[] = {
+            { "357", kMagIn, { -4.5f, -2.0f, 0.0f, 0.45f } },
+            // Support grip 2 cm further back and 25 % bigger (user 2026-12-02).
+            // Its box reaches 10 cm further back, 3 cm right and 2 cm down
+            // over the gun hand (user 2026-12-03: cover the right hand; the
+            // drawn fist sits 12 cm behind and 4 cm under the controller,
+            // tester misses at 13-16 cm back). The spot (where the glove is
+            // drawn) stays.
+            { "357", kSupport, { -2.0f, 0.0f, 0.0f, 1.25f, { 10.0f, 0.0f, 0.0f, 3.0f, 2.0f, 0.0f } } },
+            { "crossbow", kBolt, { 0.0f, 0.0f, 0.0f, 0.50f } },
+            { "crossbow", kSupport, { -1.0f, 0.0f, 0.0f, 0.80f } },
+            { "glock", kBolt, { 0.0f, 0.0f, 0.0f, 0.45f } },
+            { "glock", kSupport, { -10.0f, 1.5f, -2.5f, 0.65f } },
+            { "glock", kSupport2, { -10.0f, 1.5f, -2.5f, 0.65f } },
+            // Charging handle at 60 % (user 2026-12-02: it took the squeeze
+            // meant for the handguard grip far too often).
+            { "mp5", kBolt, { 0.0f, 0.0f, 0.0f, 0.60f } },
+            { "shotgun", kBolt, { 0.0f, 0.0f, 0.0f, 0.70f } },
+            { "shotgun", kMagIn, { 0.0f, 0.0f, 0.0f, 0.80f } },
+            { "shotgun", kSupport, { -5.0f, 0.0f, 0.0f, 1.00f } },
+        };
+    }
+
+    Tune Get(const char* weaponKey, int zone)
+    {
+        if (!weaponKey || zone < 0 || zone >= kZoneCount)
+            return Tune{};
+        for (const Builtin& b : kBuiltin)
+            if (b.zone == zone && std::strcmp(b.key, weaponKey) == 0)
+                return b.t;
+        return Tune{};
+    }
+
+    void BoxHalves(float hf, float hr, float hu, const Tune& t, float cm, float out[6])
+    {
+        const float base[6] = { hf, hf, hr, hr, hu, hu };
+        for (int i = 0; i < 6; ++i)
+            out[i] = (std::max)(base[i] * t.size + t.ext[i] * cm, 0.2f * cm);
+    }
+
+    float BoxScore(float a, float b, float e, float hf, float hr, float hu, const Tune& t, float cm)
+    {
+        float h[6];
+        BoxHalves(hf, hr, hu, t, cm, h);
+        const float sa = std::fabs(a) / (a < 0.f ? h[0] : h[1]);
+        const float sb = std::fabs(b) / (b < 0.f ? h[2] : h[3]);
+        const float se = std::fabs(e) / (e < 0.f ? h[4] : h[5]);
+        return (std::max)(sa, (std::max)(sb, se));
+    }
+
+    float EditScore(const float hand[3], const float centre[3], const float half[6])
+    {
+        float s = 0.f;
+        for (int i = 0; i < 3; ++i)
+        {
+            const float d = hand[i] - centre[i];
+            const float h = d < 0.f ? half[i * 2] : half[i * 2 + 1];
+            s = (std::max)(s, std::fabs(d) / (h > 0.05f ? h : 0.05f));
+        }
+        return s;
+    }
+
+    const char* KeyOfMagWeapon(int weapon)
+    {
+        switch (weapon)
+        {
+        case MagReload::kWeaponGlock: return "glock";
+        case MagReload::kWeaponMp5: return "mp5";
+        case MagReload::kWeaponShotgun: return "shotgun";
+        case MagReload::kWeaponCrossbow: return "crossbow";
+        case MagReload::kWeapon357: return "357";
+        case MagReload::kWeaponRpg: return "rpg";
+        default: return nullptr;
+        }
+    }
+}

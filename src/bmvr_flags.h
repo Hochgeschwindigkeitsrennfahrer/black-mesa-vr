@@ -961,6 +961,7 @@ namespace bmvr
     // (no config key since 2026-11-18); the glove files are only the fallback
     // when building them fails. Cvar bmvr_hands_blackmesa stays for A/B tests.
     extern bool g_VrHandsBlackMesa;
+    extern bool g_EngineOffHand; // off hand drawn by the game as the gun's own left hand (vr_engine_offhand.h)
     extern float g_VrHandsBlackMesaScale;
     // The weapon's own right hand (viewmodel arms, left arm + forearms collapsed) on the gun.
     extern bool g_VrGunRightHand;
@@ -1036,10 +1037,19 @@ namespace bmvr
     // line with the magwell locks onto its axis and has to be pushed home
     // (click) instead of snapping in near it. On by default.
     extern bool g_MagSlideIn;
+    // Black Mesa crossbow: its cocking handle turned to the gun's other side,
+    // by the off hand (user 2026-12-02: hard to reach over to the right).
+    // Only the lever moves (turned 180 deg about the gun's up axis); the gun
+    // and the hands stay as they are.
+    extern bool g_CrossbowLeftHandle;
     // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).
     extern bool g_MotionSmoothing;
+    // Below the headset rate, draw on every second headset frame so each
+    // frame is shown exactly twice (VR::UpdateHalfRatePacing). Off = as fast
+    // as the game can.
+    extern bool g_HalfRatePacing;
     extern float g_MotionSmoothingStrength;
     // Eye near clip plane, game units (BM's own is 7, ~18 cm at the VR
     // scale). Lower = guns/hands held at the face clip later (sights), at
@@ -1133,7 +1143,7 @@ namespace bmvr
     extern bool g_TripmineFaceAim;
     extern bool g_PauseCaptureArm; // DEBUG: capture the next pause (not saved)
     extern bool g_DesktopMouseGuard; // VR: no desktop mouse fire, stuck desktop buttons released
-    extern bool g_PumpStrokeAtController; // bolt/pump stroke measured at the controller, back stroke at 0.75 (99c2b29); off = grab anchor, 0.85
+    extern bool g_PumpStrokeAtController; // bolt/pump stroke measured at the controller (99c2b29); off = at the grab anchor
     extern float g_GunHandStumpWidth;    // stump width vs the forearm's (1 = unchanged), cloth sleeves
     extern float g_GunHandStumpWidthHev; // same for HEV-suit arms
     extern bool g_GunHandStump; // gun's own hands: forearm squashed along its axis to a stump (off = folded to a point)

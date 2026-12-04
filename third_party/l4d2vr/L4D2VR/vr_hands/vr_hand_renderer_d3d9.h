@@ -118,8 +118,10 @@ private:
     IDirect3DPixelShader9* m_GhostPixelShader = nullptr; // BMVR reload guides
     IDirect3DVertexShader9* m_GhostVertexShader = nullptr;
     // 0-3 gloves (hev/bare x left/right), 4 the satchel detonator (BMVR).
-    // BMVR: 5/6 = gun-hand cuff caps, 8.. = reload guide parts (kGhostMeshBase).
-    std::array<MeshResources, 24> m_Meshes{};
+    // BMVR: 5/6 = gun-hand cuff caps, 17/18 + 22/23 + 20/21 + 4/7 gun arm
+    // caps, 24.. = reload guide parts (kGhostMeshBase; was 8, which ran into
+    // the arm caps' slots once there were ten parts).
+    std::array<MeshResources, 40> m_Meshes{};
 public:
-    static constexpr int kGhostMeshBase = 8;
+    static constexpr int kGhostMeshBase = 24;
 };
