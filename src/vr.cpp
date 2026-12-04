@@ -25581,7 +25581,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
           { 0.01f, -1.52f, 0.01f }, { 1.39f, -0.03f, 0.00f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
           0.f, 0.f, 0.f, nullptr, nullptr, nullptr, nullptr, 1, true,
           "body_export_bone", { 0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 1.073f, 0.f, 1.f, 0.f, -12.679f },
-          0.f, 3.3f, 1, 0.6f, 30.f },
+          0.f, 3.3f, 1, 0.4f, 30.f },
         // gun_reload_empty1 is Black Mesa's gun_reload1 with Blue Shift's arms:
         // cylinder out, empties out, loader in, cylinder shut at the same
         // cycles, so the timed scrub carries over. A round is a casing

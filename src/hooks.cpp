@@ -7158,8 +7158,20 @@ namespace
                 // bone's y from -3.91 to -0.06 at x 2.05..2.70, z -0.28..0.38;
                 // the arm is the thin rod along x at y 0. The fist goes round
                 // the knob's middle, its axis +y (up to the arm).
-                static const float kKnobCentre[3] = { 2.37f, -2.0f, 0.05f };
-                Vector knob(zb[1], zb[5], zb[9]);
+                // Blue Shift's slider: the knob on a stem out of its right side
+                // along the slider's x (the bone sits at the stem's root, the
+                // disc at x 1.16..1.51). Its reload clip holds it with the
+                // wrist behind and the knuckles along the stem from x 0 to 3.2,
+                // the fingers curled round it (cycle 0.25, slider frame): the
+                // fist round the stem at x 1.3, its axis (index side) +x, so the
+                // left hand takes it overhand (user 2026-12-04: the knuckles
+                // were on the knob, the hand turned the wrong way).
+                const bool bsKnob = def.singleShot;
+                static const float kKnobCentreBm[3] = { 2.37f, -2.0f, 0.05f };
+                static const float kKnobCentreBs[3] = { 1.3f, 0.0f, 0.0f };
+                const float* kKnobCentre = bsKnob ? kKnobCentreBs : kKnobCentreBm;
+                const int knobCol = bsKnob ? 0 : 1;
+                Vector knob(zb[knobCol], zb[4 + knobCol], zb[8 + knobCol]);
                 VectorNormalize(knob);
                 const Vector tgt = MirrorGunPoint(local(zb, kKnobCentre));
                 const Vector kw = MirrorGunDir(knob);
@@ -8792,11 +8804,17 @@ namespace
                     const Vector dz = d - (f * magTune.fwd + r * magTune.right + u * magTune.up) * cm;
                     const float alongZ = dz.Dot(A);
                     const float radialZ = (dz - A * alongZ).Length();
-                    // Blue Shift's bolt (a short push onto the string): from
-                    // half way out, so the window is not a 2 cm sliver.
-                    const float nearOut = def.singleShot ? -0.5f : -0.85f;
-                    engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= nearOut * depth && radialZ < 3.f * cm * magTune.size
-                        && cosA > std::cos(cone);
+                    // Blue Shift's bolt: its push onto the string is short (3.3
+                    // units, ~5 cm), so the window was a 4 cm sliver and the bolt
+                    // rarely caught (user 2026-12-04: not snappy). It catches
+                    // from 5 cm beyond the push down to the nock, within 4 cm of
+                    // the rail; laid on near the nock it clicks in at once.
+                    if (def.singleShot)
+                        engage = !s_railOn && alongZ >= -depth - 5.f * cm && alongZ <= 0.f
+                            && radialZ < 4.f * cm * magTune.size && cosA > std::cos(cone);
+                    else
+                        engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= -0.85f * depth && radialZ < 3.f * cm * magTune.size
+                            && cosA > std::cos(cone);
                 }
                 // Rail on / off in the log (user 2026-12-03, Blue Shift
                 // crossbow: the hand moved around during the bolt reload; on
@@ -8820,7 +8838,7 @@ namespace
                 // centre sits further off the axis, so 10 cm / 5 cm below.
                 else if (s_railOn && (def.tipSnapCm > 0.f
                         ? (radial > 10.f * cm || along < -depth - 5.f * cm)
-                        : (radial > 6.f * cm || along < -1.45f * depth
+                        : (radial > 6.f * cm || along < (def.singleShot ? -depth - 7.f * cm : -1.45f * depth)
                             || cosA < std::cos((std::min)(cone + 0.349f, 1.4f)))))
                 {
                     s_railOn = false;
