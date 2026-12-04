@@ -1694,11 +1694,63 @@ public:
     bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal);
     Vector m_HandProxy{};
     bool m_HandProxyValid = false;
+    // The held weapon for the wall check: capsules (a..b, radius = half),
+    // relative to the controller's aim point for the raw (unlowered) pose.
+    // Traced as world-axis cubes of that half size swept a -> b, which
+    // contain the capsule at any gun angle. Guns: Black Mesa's model outline
+    // (kGunShapes, tools/gun_collision_shape.py); crowbar / unknown guns: one
+    // bar.
+    // Debug tab "Show collision shapes" + debug capture: what the gun/crowbar
+    // wall check traced this frame (UpdateGunWallBlock / UpdateCrowbarWallBlock),
+    // drawn by DrawIndependentHandMarkers. Positions relative to the body origin.
+    // Engine hull traces are world-axis boxes, so a sweep = box half size `half`
+    // moved from s to e (it does not turn with the gun).
+    struct CollisionDebug
+    {
+        enum Kind : int { Clear, Hit, StartSolid, Drawn, HandTracked, HandProxy, Arm };   // Arm: chest -> hand line (half 0)
+        struct Sweep
+        {
+            Vector s{}, e{};          // sweep start / end (box centres)
+            Vector hitPos{}, hitNormal{};   // Hit: box centre where it stopped, surface normal
+            float half = 0.f;
+            int kind = Clear;
+        };
+        DWORD ms = 0;                 // GetTickCount of the update; 0 = none
+        bool crowbar = false;
+        bool block = false;           // GunWallBlock on
+        bool held = false;            // solid pose held at a surface
+        float lower = 0.f;            // gun: lowered amount 0..1
+        float turnDeg = 0.f;          // drawn pose turn vs the controller
+        int count = 0;
+        Sweep sweeps[16]{};
+        int traces = 0;               // engine traces in this update
+        float us = 0.f;               // time of this update, microseconds
+        char model[64]{};
+    };
+    mutable int m_WallTraceCount = 0;   // engine traces of the wall check, per update
+    struct WeaponSweepShape
+    {
+        static constexpr int kMax = 6;
+        int n = 0;
+        Vector a[kMax]{}, b[kMax]{};
+        float half[kMax]{};
+        bool fromModel = false;
+    };
+    // Gun parts on this frame's drawn gun (GunFrameNow, ViewmodelVisualScale),
+    // relative to the drawn controller point and turned back through the
+    // current lowering, like the muzzle. Unknown gun: one bar to muzzleRel.
+    void BuildGunSweepShape(const Vector& muzzleRel, const Vector& drawnCtrl, bool lowered, const Vector& lowerAxis,
+        float lowerDeg, WeaponSweepShape& out) const;
+    // 0 clear, 1 hit (depth along that part, surface normal), 2 the hand
+    // itself inside a surface. The shape turned by deg about axis, at hand.
+    // dbg: one sweep per part (full test, no early out).
+    int WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vector& axis, float deg,
+        float* depth, Vector* normal, CollisionDebug* dbg, int dbgKind = -1) const;
     // Solid weapon pose (world hand position + bar/barrel direction): moves
     // from last frame's drawn pose toward the wanted one and stops before the
-    // first contact of the bar (relS..relT, given for rawDir), then slides
-    // the rest of the hand motion along the surface. True = held.
-    bool SolidPoseStep(const Vector& rawDir, const Vector& relS, const Vector& relT, const Vector& targetP,
+    // first contact of the shape (given for rawDir), then slides the rest of
+    // the hand motion along the surface. True = held.
+    bool SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, const Vector& targetP,
         const Vector& targetD, const Vector& chest, float scale, Vector& outP, Vector& outD, Vector& normal);
     Vector m_SolidPoseP{}, m_SolidPoseD{};
     bool m_SolidPoseValid = false;
@@ -2190,31 +2242,6 @@ private:
     };
     GripZoneDebug m_GripZoneDbg;
     mutable std::mutex m_GripZoneDbgMutex;
-    // Debug tab "Show collision shapes" + debug capture: what the gun/crowbar
-    // wall check traced this frame (UpdateGunWallBlock / UpdateCrowbarWallBlock),
-    // drawn by DrawIndependentHandMarkers. Positions relative to the body origin.
-    // Engine hull traces are world-axis boxes, so a sweep = box half size `half`
-    // moved from s to e (it does not turn with the gun).
-    struct CollisionDebug
-    {
-        enum Kind : int { Clear, Hit, StartSolid, Drawn, HandTracked, HandProxy, Arm };   // Arm: chest -> hand line (half 0)
-        struct Sweep
-        {
-            Vector s{}, e{};          // sweep start / end (box centres)
-            Vector hitPos{}, hitNormal{};   // Hit: box centre where it stopped, surface normal
-            float half = 0.f;
-            int kind = Clear;
-        };
-        DWORD ms = 0;                 // GetTickCount of the update; 0 = none
-        bool crowbar = false;
-        bool block = false;           // GunWallBlock on
-        bool held = false;            // solid pose held at a surface
-        float lower = 0.f;            // gun: lowered amount 0..1
-        float turnDeg = 0.f;          // drawn pose turn vs the controller
-        int count = 0;
-        Sweep sweeps[6]{};
-        char model[64]{};
-    };
     CollisionDebug m_CollisionDbg;
     mutable std::mutex m_CollisionDbgMutex;
     void StoreCollisionDebug(const CollisionDebug& d, const Vector& body);

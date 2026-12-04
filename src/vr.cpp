@@ -15679,11 +15679,11 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
                     return true;
                 };
-                Vert lines[640];
+                Vert lines[2200];
                 int n = 0;
                 auto line = [&](const Vector& a, const Vector& b, D3DCOLOR c) {
                     float ax, ay, bx, by;
-                    if (n + 2 > 640 || !toEye(a, ax, ay) || !toEye(b, bx, by))
+                    if (n + 2 > 2200 || !toEye(a, ax, ay) || !toEye(b, bx, by))
                         return;
                     lines[n++] = { ax, ay, 0.f, 1.f, c };
                     lines[n++] = { bx, by, 0.f, 1.f, c };
@@ -15706,7 +15706,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     for (int i = 0; i < 8; ++i)
                         line(corner(s, h, i), corner(e, h, i), col);
                 };
-                for (int i = 0; i < cd.count && i < 6; ++i)
+                for (int i = 0; i < cd.count && i < 16; ++i)
                 {
                     const CollisionDebug::Sweep& sw = cd.sweeps[i];
                     D3DCOLOR col = D3DCOLOR_XRGB(40, 255, 40);
