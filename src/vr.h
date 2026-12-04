@@ -1718,7 +1718,7 @@ public:
     // never passes a railing or wall until the real hand goes around it.
     // True = held off the controller (normal = last surface). Input thread.
     bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal, Vector& proxy,
-        bool& proxyValid);
+        bool& proxyValid, float half = 0.f);   // half 0 = kHandHalf
     // A hand that holds no weapon (the off hand, both with empty hands): its
     // palm box collides and slides like the gun hand's proxy; the drawn hand
     // (glove, game-drawn hand, wrist HUD) is moved by the difference
@@ -1729,6 +1729,7 @@ public:
     {
         DWORD ms = 0;
         Vector target{}, proxy{}, chest{};   // body-relative
+        float half = 1.5f;                   // box half size (scaled)
     };
     FreeHandDebug m_FreeHandDbg[2];          // m_CollisionDbgMutex
     Vector m_FreeHandProxy[2]{};
