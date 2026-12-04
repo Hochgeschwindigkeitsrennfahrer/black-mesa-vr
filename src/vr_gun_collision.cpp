@@ -15,6 +15,7 @@
 #include "bmvr_flags.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
@@ -395,6 +396,77 @@ bool VR::SolidPoseStep(const Vector& rawDir, const Vector& relS, const Vector& r
     return held;
 }
 
+void VR::StoreCollisionDebug(const CollisionDebug& d, const Vector& body)
+{
+    CollisionDebug rel = d;
+    for (int i = 0; i < rel.count; ++i)
+    {
+        CollisionDebug::Sweep& sw = rel.sweeps[i];
+        sw.s -= body;
+        sw.e -= body;
+        sw.hitPos -= body;
+    }
+    rel.ms = GetTickCount();
+    if (!rel.ms)
+        rel.ms = 1;
+    std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
+    m_CollisionDbg = rel;
+}
+
+// Body-relative HU; s, e = box centres; hit / n only on a hit.
+std::string VR::CollisionDebugText() const
+{
+    CollisionDebug cd;
+    {
+        std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
+        cd = m_CollisionDbg;
+    }
+    if (!cd.ms)
+        return "collision none (no gun / crowbar wall check yet)\n";
+    static const char* kKind[] = { "clear", "hit", "startsolid", "drawn", "hand", "handproxy", "arm" };
+    std::string t;
+    char b[320];
+    std::snprintf(b, sizeof(b), "collision %s model %s age_ms %lu block %d held %d lower %.2f turn %.1f\n",
+        cd.crowbar ? "crowbar" : "gun", cd.model[0] ? cd.model : "-",
+        static_cast<unsigned long>(GetTickCount() - cd.ms), cd.block ? 1 : 0, cd.held ? 1 : 0, cd.lower, cd.turnDeg);
+    t += b;
+    for (int i = 0; i < cd.count && i < 6; ++i)
+    {
+        const CollisionDebug::Sweep& sw = cd.sweeps[i];
+        const char* kind = (sw.kind >= 0 && sw.kind <= 6) ? kKind[sw.kind] : "?";
+        int n = std::snprintf(b, sizeof(b), "collision_sweep %d %s half %.2f s %.2f %.2f %.2f e %.2f %.2f %.2f len %.1f",
+            i, kind, sw.half, sw.s.x, sw.s.y, sw.s.z, sw.e.x, sw.e.y, sw.e.z, (sw.e - sw.s).Length());
+        if (sw.kind == CollisionDebug::Hit && n > 0 && n < static_cast<int>(sizeof(b)))
+            std::snprintf(b + n, sizeof(b) - n, " hit %.2f %.2f %.2f n %.2f %.2f %.2f", sw.hitPos.x, sw.hitPos.y,
+                sw.hitPos.z, sw.hitNormal.x, sw.hitNormal.y, sw.hitNormal.z);
+        t += b;
+        t += '\n';
+    }
+    return t;
+}
+
+void VR::CollisionSnapshot()
+{
+    static int s_n = 0;
+    ++s_n;
+    Game::logMsg("Collision snapshot %d: map %s, gun lowered %.2f, touching %d", s_n,
+        m_CurrentMapName.empty() ? "-" : m_CurrentMapName.c_str(), m_GunLowerAmount, m_GunWallTouching ? 1 : 0);
+    LogCollisionLines("Collision snapshot " + std::to_string(s_n), CollisionDebugText());
+}
+
+void VR::LogCollisionLines(const std::string& prefix, const std::string& text)
+{
+    size_t a = 0;
+    while (a < text.size())
+    {
+        size_t e = text.find('\n', a);
+        if (e == std::string::npos)
+            e = text.size();
+        Game::logMsg("%s: %s", prefix.c_str(), text.substr(a, e - a).c_str());
+        a = e + 1;
+    }
+}
+
 void VR::UpdateGunWallBlock()
 {
     const DWORD now = GetTickCount();
@@ -478,7 +550,8 @@ void VR::UpdateGunWallBlock()
     const Vector maxs(kBarrelHalf, kBarrelHalf, kBarrelHalf);
     // Whole barrel, hand to muzzle (+margin), so a railing across the middle
     // counts as much as a wall at the tip. 0 clear, 1 hit, 2 hand in solid.
-    auto barrelHit = [&](const Vector& hand, const Vector& muzzleRel, float* depth, Vector* normal = nullptr) -> int {
+    auto barrelHit = [&](const Vector& hand, const Vector& muzzleRel, float* depth, Vector* normal = nullptr,
+                         CollisionDebug::Sweep* dbg = nullptr) -> int {
         Vector d = muzzleRel;
         const float len = VectorNormalize(d);
         const float traceLen = len + kMuzzleMargin;
@@ -487,6 +560,16 @@ void VR::UpdateGunWallBlock()
         CGameTrace tr{};
         tr.fraction = 1.f;
         m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+        if (dbg)
+        {
+            dbg->s = hand;
+            dbg->e = hand + d * traceLen;
+            dbg->half = kBarrelHalf;
+            dbg->kind = tr.startsolid ? CollisionDebug::StartSolid
+                : tr.fraction < 1.f ? CollisionDebug::Hit : CollisionDebug::Clear;
+            dbg->hitPos = tr.endpos;
+            dbg->hitNormal = tr.plane.normal;
+        }
         if (tr.startsolid)
             return 2;
         if (tr.fraction < 1.f)
@@ -523,7 +606,28 @@ void VR::UpdateGunWallBlock()
 
     float depth = 0.f;
     Vector hitNormal{};
-    const int hit0 = barrelHit(pivot, rel, &depth, &hitNormal);
+    CollisionDebug dbg;
+    std::snprintf(dbg.model, sizeof(dbg.model), "%s", model.c_str());
+    dbg.block = bmvr::g_GunWallBlock;
+    const int hit0 = barrelHit(pivot, rel, &depth, &hitNormal, &dbg.sweeps[dbg.count++]);
+    {
+        CollisionDebug::Sweep& hs = dbg.sweeps[dbg.count++];
+        hs.s = hs.e = pivot;
+        hs.half = kHandHalf;
+        hs.kind = CollisionDebug::HandTracked;
+        // The arm: chest to the hand the gun is drawn at (the proxy with GunWallBlock).
+        CollisionDebug::Sweep& as = dbg.sweeps[dbg.count++];
+        as.s = chest;
+        as.e = proxy;
+        as.kind = CollisionDebug::Arm;
+        if (bmvr::g_GunWallBlock && (proxy - pivot).LengthSqr() > 0.25f)
+        {
+            CollisionDebug::Sweep& ps = dbg.sweeps[dbg.count++];
+            ps.s = ps.e = proxy;
+            ps.half = kHandHalf;
+            ps.kind = CollisionDebug::HandProxy;
+        }
+    }
     Vector pull = proxy - pivot;
     // Pushed down onto a table / low wall (surface facing up): lowering would
     // drive the gun further in. Rest on it instead (lift, below).
@@ -735,6 +839,20 @@ void VR::UpdateGunWallBlock()
             outDeg = 0.f;
         }
     }
+    // The barrel as it will be drawn, when that is not where the controller has it.
+    if (shiftW.LengthSqr() > 0.01f || outDeg > 0.5f)
+    {
+        CollisionDebug::Sweep& ds = dbg.sweeps[dbg.count++];
+        ds.s = pivot + shiftW;
+        ds.e = ds.s + (outDeg != 0.f ? VectorRotate(rel, outAxis, outDeg) : rel);
+        ds.half = kBarrelHalf;
+        ds.kind = CollisionDebug::Drawn;
+    }
+    dbg.held = held;
+    dbg.lower = cur;
+    dbg.turnDeg = outDeg;
+    StoreCollisionDebug(dbg, body);
+
     Vector shift = shiftW;
     YawRotate(shift, -yaw);
 
@@ -810,23 +928,6 @@ void VR::UpdateCrowbarWallBlock(float dt)
     CTraceFilterSkipTwoEntities filter(player, vm, 0);
     const Vector mins(-kBarrelHalf, -kBarrelHalf, -kBarrelHalf);
     const Vector maxs(kBarrelHalf, kBarrelHalf, kBarrelHalf);
-    // The bar turned by deg about axis, at hand: 0 clear, 1 hit, 2 in solid.
-    auto barHit = [&](const Vector& hand, const Vector& axis, float deg) -> int {
-        const Vector s = hand + (deg != 0.f ? VectorRotate(relS, axis, deg) : relS);
-        const Vector t = hand + (deg != 0.f ? VectorRotate(relT, axis, deg) : relT);
-        Vector d = t - s;
-        const float len = VectorNormalize(d);
-        if (len < 1.f)
-            return 0;
-        Ray_t ray;
-        ray.Init(s, t + d * kMuzzleMargin, mins, maxs);
-        CGameTrace tr{};
-        tr.fraction = 1.f;
-        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
-        if (tr.startsolid)
-            return 2;
-        return tr.fraction < 1.f ? 1 : 0;
-    };
     // The crowbar (hand + bar) is one solid piece (user 2026-12-01: turning
     // the bar about a hand that kept moving forward only tilted the hand
     // while the rod slid through): SolidPoseStep.
@@ -840,12 +941,60 @@ void VR::UpdateCrowbarWallBlock(float dt)
         }
         return deg;
     };
-    (void)barHit;
     const Vector chest = GetViewOrigin(body) - Vector(0.f, 0.f, kChestBelowEyeM * scale);
     Vector drawnP{}, drawnD{}, normal{};
     const bool held = SolidPoseStep(tDir, relS, relT, pivot, tDir, chest, scale, drawnP, drawnD, normal);
     Vector axis{};
     const float turn = held ? turnTo(drawnD, axis) : 0.f;
+    // Debug view / snapshot / capture: the bar where the controller has it
+    // (one extra trace), the hand, the arm and the bar as drawn.
+    {
+        CollisionDebug dbg;
+        dbg.crowbar = true;
+        dbg.block = true;
+        dbg.held = held;
+        dbg.turnDeg = turn;
+        std::snprintf(dbg.model, sizeof(dbg.model), "crowbar");
+        {
+            CollisionDebug::Sweep& bs = dbg.sweeps[dbg.count++];
+            Vector d = relT - relS;
+            VectorNormalize(d);
+            bs.s = pivot + relS;
+            bs.e = pivot + relT + d * kMuzzleMargin;
+            bs.half = kBarrelHalf;
+            Ray_t ray;
+            ray.Init(bs.s, bs.e, mins, maxs);
+            CGameTrace tr{};
+            tr.fraction = 1.f;
+            m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+            bs.kind = tr.startsolid ? CollisionDebug::StartSolid
+                : tr.fraction < 1.f ? CollisionDebug::Hit : CollisionDebug::Clear;
+            bs.hitPos = tr.endpos;
+            bs.hitNormal = tr.plane.normal;
+        }
+        {
+            CollisionDebug::Sweep& hs = dbg.sweeps[dbg.count++];
+            hs.s = hs.e = pivot;
+            hs.half = kHandHalf;
+            hs.kind = CollisionDebug::HandTracked;
+        }
+        {
+            CollisionDebug::Sweep& as = dbg.sweeps[dbg.count++];
+            as.s = chest;
+            as.e = held ? drawnP : pivot;
+            as.kind = CollisionDebug::Arm;
+        }
+        if (held)
+        {
+            CollisionDebug::Sweep& ds = dbg.sweeps[dbg.count++];
+            const bool t = turn != 0.f;
+            ds.s = drawnP + (t ? VectorRotate(relS, axis, turn) : relS);
+            ds.e = drawnP + (t ? VectorRotate(relT, axis, turn) : relT);
+            ds.half = kBarrelHalf;
+            ds.kind = CollisionDebug::Drawn;
+        }
+        StoreCollisionDebug(dbg, body);
+    }
     const Vector pull = drawnP - pivot;
     const bool touching = held;
     if (touching && !m_GunWallTouching)

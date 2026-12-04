@@ -2190,6 +2190,37 @@ private:
     };
     GripZoneDebug m_GripZoneDbg;
     mutable std::mutex m_GripZoneDbgMutex;
+    // Debug tab "Show collision shapes" + debug capture: what the gun/crowbar
+    // wall check traced this frame (UpdateGunWallBlock / UpdateCrowbarWallBlock),
+    // drawn by DrawIndependentHandMarkers. Positions relative to the body origin.
+    // Engine hull traces are world-axis boxes, so a sweep = box half size `half`
+    // moved from s to e (it does not turn with the gun).
+    struct CollisionDebug
+    {
+        enum Kind : int { Clear, Hit, StartSolid, Drawn, HandTracked, HandProxy, Arm };   // Arm: chest -> hand line (half 0)
+        struct Sweep
+        {
+            Vector s{}, e{};          // sweep start / end (box centres)
+            Vector hitPos{}, hitNormal{};   // Hit: box centre where it stopped, surface normal
+            float half = 0.f;
+            int kind = Clear;
+        };
+        DWORD ms = 0;                 // GetTickCount of the update; 0 = none
+        bool crowbar = false;
+        bool block = false;           // GunWallBlock on
+        bool held = false;            // solid pose held at a surface
+        float lower = 0.f;            // gun: lowered amount 0..1
+        float turnDeg = 0.f;          // drawn pose turn vs the controller
+        int count = 0;
+        Sweep sweeps[6]{};
+        char model[64]{};
+    };
+    CollisionDebug m_CollisionDbg;
+    mutable std::mutex m_CollisionDbgMutex;
+    void StoreCollisionDebug(const CollisionDebug& d, const Vector& body);
+    std::string CollisionDebugText() const;   // "collision ..." + "collision_sweep ..." lines of the newest update
+    void CollisionSnapshot();                  // gesture: those lines into bmvr_log, numbered
+    static void LogCollisionLines(const std::string& prefix, const std::string& text);
     std::atomic<bool> m_SupportNearGun{ false };   // support hand at the gun (ApplyTwoHandWeaponAim)
     bool m_TwoHandGripWasDown = false;   // TwoHandGripToggle press edge
     bool m_OffhandGripBoneValid = false;

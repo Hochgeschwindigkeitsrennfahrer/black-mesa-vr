@@ -164,6 +164,7 @@ namespace bmvr
     unsigned long g_SteamScreenshotAt = 0;
     float g_DebugBlankEye = 0.f;
     bool g_DebugGripZones = false;
+    bool g_DebugCollisionShapes = false;
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
     bool g_FreezeHead = false;
@@ -234,7 +235,7 @@ namespace bmvr
         const char* const kGestureZoneNames[kGestureZoneCount] = { "left shoulder", "right shoulder", "left hip",
             "right hip", "forehead" };
         const char* const kGestureActionNames[kGestureActionMax + 1] = { "quick save", "flashlight", "ammo",
-            "quick load", "screenshot", "recenter" };
+            "quick load", "screenshot", "recenter", "collision snapshot" };
     }
     const char* GestureLeftKey(int zone) { return zone >= 0 && zone < kGestureZoneCount ? kGestureLeftKeys[zone] : ""; }
     const char* GestureRightKey(int zone) { return zone >= 0 && zone < kGestureWeaponZoneCount ? kGestureRightKeys[zone] : ""; }

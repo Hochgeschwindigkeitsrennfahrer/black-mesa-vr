@@ -6196,6 +6196,12 @@ void VR::WriteCaptureState(const std::string& name, const L4D2VROpenXrPoseDesc* 
             m_RenderWidth, m_RenderHeight, bmvr::g_HeightOffsetCm, m_EyeZ, m_VRScale, m_IpdScale);
         t += b;
     }
+    // The gun / crowbar wall check of the newest update (as a collision snapshot).
+    {
+        const std::string c = CollisionDebugText();
+        t += c;
+        LogCollisionLines("debug capture " + name, c);
+    }
     const std::string base = bmvr::VrFilePath(name.c_str());
     const bool ok = WriteTextFile(base + "-state.txt", t);
     // The session's mod files (gun placement + settings), so a later edit of
@@ -15518,6 +15524,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         || AimCrosshairVisible()
         || ToastVisible()
         || bmvr::g_DebugGripZones
+        || bmvr::g_DebugCollisionShapes
         || bmvr::g_DebugBlankEye >= 0.5f); // keep the blanked eye after the panel closes
     if ((wantOverlay || wantHandHud) && !bmvr::TryHandOverlay())
     {
@@ -15647,6 +15654,86 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     if (n)
                         device->DrawPrimitiveUP(D3DPT_LINELIST, n / 2, lines, sizeof(Vert));
                 }
+            }
+        }
+
+        // Debug tab "Show collision shapes": the wall check's sweeps (world-axis
+        // boxes, see CollisionDebug), on top of everything.
+        if (bmvr::g_DebugCollisionShapes && stereoEye > 0)
+        {
+            CollisionDebug cd;
+            {
+                std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
+                cd = m_CollisionDbg;
+            }
+            if (cd.ms != 0 && GetTickCount() - cd.ms < 250)
+            {
+                auto toEye = [&](const Vector& rel, float& sx, float& sy) -> bool {
+                    const Vector d = body + rel - eyeOrig;
+                    const float zz = d.Dot(fwd);
+                    if (zz < 1.f)
+                        return false;
+                    const float ndcX = (d.Dot(right) / zz) / tanHalf * ocSx + ocOx;
+                    const float ndcY = ((d.Dot(up) / zz) * aspect) / tanHalf * ocSy + ocOy;
+                    sx = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
+                    sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
+                    return true;
+                };
+                Vert lines[640];
+                int n = 0;
+                auto line = [&](const Vector& a, const Vector& b, D3DCOLOR c) {
+                    float ax, ay, bx, by;
+                    if (n + 2 > 640 || !toEye(a, ax, ay) || !toEye(b, bx, by))
+                        return;
+                    lines[n++] = { ax, ay, 0.f, 1.f, c };
+                    lines[n++] = { bx, by, 0.f, 1.f, c };
+                };
+                auto corner = [](const Vector& c, float h, int i) {
+                    return c + Vector((i & 1) ? h : -h, (i & 2) ? h : -h, (i & 4) ? h : -h);
+                };
+                static const int kEdges[12][2] = { { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 },
+                    { 4, 6 }, { 5, 7 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
+                auto box = [&](const Vector& c, float h, D3DCOLOR col) {
+                    for (const auto& e : kEdges)
+                        line(corner(c, h, e[0]), corner(c, h, e[1]), col);
+                };
+                // A swept box: both end boxes + the corner paths between them.
+                auto sweep = [&](const Vector& s, const Vector& e, float h, D3DCOLOR col) {
+                    box(s, h, col);
+                    if ((e - s).LengthSqr() < 0.01f)
+                        return;
+                    box(e, h, col);
+                    for (int i = 0; i < 8; ++i)
+                        line(corner(s, h, i), corner(e, h, i), col);
+                };
+                for (int i = 0; i < cd.count && i < 6; ++i)
+                {
+                    const CollisionDebug::Sweep& sw = cd.sweeps[i];
+                    D3DCOLOR col = D3DCOLOR_XRGB(40, 255, 40);
+                    switch (sw.kind)
+                    {
+                    case CollisionDebug::Hit: col = D3DCOLOR_XRGB(255, 40, 40); break;
+                    case CollisionDebug::StartSolid: col = D3DCOLOR_XRGB(255, 0, 255); break;
+                    case CollisionDebug::Drawn: col = D3DCOLOR_XRGB(0, 220, 255); break;
+                    case CollisionDebug::HandTracked: col = D3DCOLOR_XRGB(255, 255, 255); break;
+                    case CollisionDebug::HandProxy: col = D3DCOLOR_XRGB(255, 220, 0); break;
+                    case CollisionDebug::Arm: col = D3DCOLOR_XRGB(120, 160, 255); break;
+                    default: break;
+                    }
+                    if (sw.half <= 0.f)
+                    {
+                        line(sw.s, sw.e, col);
+                        continue;
+                    }
+                    sweep(sw.s, sw.e, sw.half, col);
+                    if (sw.kind == CollisionDebug::Hit)
+                    {
+                        box(sw.hitPos, sw.half, D3DCOLOR_XRGB(255, 150, 0));
+                        line(sw.hitPos, sw.hitPos + sw.hitNormal * 8.f, D3DCOLOR_XRGB(255, 150, 0));
+                    }
+                }
+                if (n)
+                    device->DrawPrimitiveUP(D3DPT_LINELIST, n / 2, lines, sizeof(Vert));
             }
         }
 
@@ -18519,6 +18606,9 @@ bool VR::UpdateShoulderGestures(bool paused)
         case bmvr::kGestureRecenter:
             Recenter("gesture");
             break;
+        case bmvr::kGestureCollisionSnap:
+            CollisionSnapshot();
+            break;
         }
         Game::logMsg("Gesture: left hand at the %s -> %s", bmvr::GestureZoneName(z), bmvr::GestureActionName(a));
     }
@@ -20804,7 +20894,7 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
         && (bmvr::g_VrHandsGlovesEnabled || bmvr::g_VrHandsDebugBoxes || bmvr::g_HandHud || bmvr::g_DamageFlash
             || WeaponMenuOpen() || SettingsPanelOpen() || AimCrosshairVisible()
             || (hands && hands->valid && (hands->aimBeamValid || hands->aimCrosshairValid))
-            || ToastVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones))
+            || ToastVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones || bmvr::g_DebugCollisionShapes))
     {
         t_HandSnap = (hands && hands->valid && bmvr::g_McHandSnapshot) ? hands : nullptr;
         DrawIndependentHandMarkers(left, 1, true, true);

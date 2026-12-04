@@ -408,6 +408,7 @@ namespace bmvr
     extern float g_DebugHideXog;         // VR panel debug row: skip Xen fog draws, 1 = global (__gbxog0), 2 = volumes, 3 = both (not saved)
     extern float g_DebugBlankEye;        // VR panel debug row: 1 = blank the left eye, 2 = the right (not saved)
     extern bool g_DebugGripZones;        // VR panel debug row: support-hand grab zones on guns as wire boxes (not saved)
+    extern bool g_DebugCollisionShapes;  // VR panel debug row: gun/crowbar wall-check sweeps as wire boxes (not saved)
     extern bool g_PauseMenuColourFromFrame; // pause-menu layer colour from the presented desktop frame (VR repaint stacks windows wrongly)
     extern float g_PauseMenuAlphaPasses; // pause-menu layer: N passes of a -> a + a(1-a), i.e. 1-(1-a)^(2^N); 0 = off
     // Flashlight from (FlashlightFrom): 0 = right (gun) hand (default), 1 = left hand (along the
@@ -537,7 +538,8 @@ namespace bmvr
         kGestureQuickLoad,
         kGestureScreenshot,
         kGestureRecenter,
-        kGestureActionMax = kGestureRecenter
+        kGestureCollisionSnap,   // dev period: log the gun/crowbar wall check (VR::CollisionSnapshot)
+        kGestureActionMax = kGestureCollisionSnap
     };
     extern float g_GestureLeft[kGestureZoneCount];
     // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves

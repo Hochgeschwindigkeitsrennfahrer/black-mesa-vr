@@ -405,6 +405,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_FlareLog, nullptr },
             { "bmvr_freeze_head", "VR debug: the game view keeps the current head pose (SteamVR still reprojects it to the real head); hands keep tracking",
               Kind::Bool, 0.f, 1.f, &g_FreezeHead, nullptr },
+            { "bmvr_collision_shapes", "VR debug: draw what the gun / crowbar wall check traces (panel Debug row Show collision shapes)",
+              Kind::Bool, 0.f, 1.f, &g_DebugCollisionShapes, nullptr },
             { "bmvr_glow_trace", "VR debug: record every light glow's brightness + frame timing for N seconds into VR/glowtrace-*.csv",
               Kind::Float, 0.f, 120.f, nullptr, &g_GlowTraceSeconds },
             { "bmvr_menu_smooth", "VR: menu pointer smoothing in seconds (lower = more direct)",
