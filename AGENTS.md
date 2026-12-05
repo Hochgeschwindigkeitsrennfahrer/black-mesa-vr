@@ -16,7 +16,7 @@ VR mod for the Steam version of Black Mesa (and Blue Shift). One 32-bit `d3d9.dl
 | `packaging/` | `BMVR_README.txt` for the release zip |
 | `tools/offsets/` | Port `src/offsets.h` to a new game build (`port_offsets.py`, then `gen_offset_checks.py`) |
 | `tools/headless/` | Headless test runner under Proton (`bm-scenario`, `bm-run`, `bm-restore`; fake VR runtime in `src/vr_fake_helper.cpp`) |
-| `tools/*.py` | Game-file helpers: VPK list/extract, map entities, model/particle dumps, RVA checks |
+| `tools/*.py` | Game-file helpers: VPK list/extract, map entities, model/particle dumps, RVA checks; `find_duplicates.py` (copied code in `src/`) |
 
 ## Build and test
 
@@ -61,7 +61,19 @@ Rules for changes:
   behaviour, and ask testers.
 - **Change behaviour in one place.** Before fixing a code path, search for every other place that does the same
   thing (e.g. every `SetServerActiveWeaponClip(clip, clip - 1)`); copies drift apart, and fixes then only reach one
-  of them. Merge them into a shared helper rather than fixing each copy.
+  of them. Merge them into a shared helper rather than fixing each copy. `python3 -I tools/find_duplicates.py`
+  lists copied blocks (`--mode ident` also finds renamed copies). The shared helpers for decisions that used to be
+  copied, use these instead of writing the rule again:
+
+  | Decision | Helper |
+  |---|---|
+  | Change the active weapon's clip count; rounds lost when a magazine leaves the gun | `writeClip`, `discardMagRounds`, `ejectChamberedRound` (`VR::UpdateMagReload`) |
+  | Which gun is in hand | `VR::ViewmodelIsGlock()` / `Is357()` / `IsMp5()` / ... (`VR::ClassifyViewmodel`), not a model-name `strstr` |
+  | Active weapon, client or server side | `Game::ActiveWeaponHandle`, `ServerActiveWeapon`, `ClientIndexFromHandle`; field offsets in `offsets.h` only |
+  | Body origin / the real head | `VR::BodyOrigin()`; the eye = `GetViewOrigin(...)`, never `m_SetupOrigin` (stays standing when crouched) |
+  | Gameplay map or menu map | `bmvr::MapNameIsGameplay` |
+  | Window-sized rect -> eye rect (multicore ring) | `VR::MapRectToEye` |
+  | One shot per press | `SemiAutoPress` (`hooks.cpp`) |
 - **Commit messages say what was tested:** compiled only / runs headless / verified in the headset (rule 6 below).
   "Untested" in a subject is fine; it still needs testing before it reaches a release.
 
