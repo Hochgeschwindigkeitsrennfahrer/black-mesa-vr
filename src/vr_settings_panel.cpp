@@ -262,7 +262,7 @@ namespace
             { "Physical weapons", RowKind::Toggle, "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr, 0, 0, 0, nullptr },
             { "Ejected rounds are lost", RowKind::Toggle, "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr, 0, 0, 0, nullptr },
             { "Shotgun: two shells at once", RowKind::Toggle, "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr, 0, 0, 0, nullptr },
-            { "Chambered round: +1 in the magazine", RowKind::Toggle, "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr, 0, 0, 0, nullptr },
+            { "+1 round when chambered", RowKind::Toggle, "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr, 0, 0, 0, nullptr },
             { "Push magazines in", RowKind::Toggle, "MagSlideIn", &bmvr::g_MagSlideIn, nullptr, 0, 0, 0, nullptr },
             { "Magazines catch easily", RowKind::Toggle, "MagCaptureEasy", &bmvr::g_MagCaptureEasy, nullptr, 0, 0, 0, nullptr },
             { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
