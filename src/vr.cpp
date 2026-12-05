@@ -26136,7 +26136,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // reserve then pays a whole magazine), back on top after it. Also
         // from a full count (user 2026-12-02: a full MP5 stayed at 30, a full
         // glock at 17); not from one already a round over (31 / 18).
-        if (chamberWithoutMag && w.chambered && !w.parked && clip > 0 && clip <= def.maxClip
+        // Only with "+1 in the magazine" (ChamberPlusOne, Simulation).
+        if (bmvr::g_ChamberPlusOne && chamberWithoutMag && w.chambered && !w.parked && clip > 0 && clip <= def.maxClip
             && writeClip(clip - 1))
         {
             if (w.outBase > 0)
@@ -27053,8 +27054,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
             }
             ReloadHaptic(ReloadFeel::Seat);
             // MP5 / crossbow: seated with the grip still held, the hand
-            // stays on the magazine until the grip opens.
-            if (magPullable && gripDown)
+            // stays on the magazine until the grip opens. Not with
+            // ActionGrabAnyTime off: no magazine pulled out by hand at all
+            // (Casual preset, user 2026-12-05; this hold pulled it back out).
+            if (magPullable && gripDown && bmvr::g_ActionGrabAnyTime)
             {
                 g_MagHoldSerial.fetch_add(1);
                 g_MagHold.store(true);

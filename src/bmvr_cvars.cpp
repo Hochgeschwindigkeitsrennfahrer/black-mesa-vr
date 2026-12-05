@@ -207,6 +207,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_VrMagDiscard, nullptr },
             { "bmvr_action_grab_any_time", "VR: MP5 handle / glock slide on a chambered gun and the seated MP5 magazine can be grabbed any time (0 = only when needed)",
               Kind::Bool, 0.f, 1.f, &g_ActionGrabAnyTime, nullptr },
+            { "bmvr_chamber_plus_one", "VR: MP5 / glock: a full magazine behind a chambered round holds one more (glock 18, MP5 31)",
+              Kind::Bool, 0.f, 1.f, &g_ChamberPlusOne, nullptr },
             { "bmvr_shotgun_two_shells", "VR: shotgun manual reload: one push loads two shells",
               Kind::Bool, 0.f, 1.f, &g_ShotgunTwoShells, nullptr },
             { "bmvr_mag_slide_in", "VR: manual reload: magazines lock onto the magwell and are pushed in (off = snap in near it)",

@@ -1046,6 +1046,10 @@ namespace bmvr
     // when the gun needs it (no round chambered), no squeeze on a seated
     // magazine; the grip wins there (as the shotgun pump). Developer row.
     extern bool g_ActionGrabAnyTime;
+    // MP5 / glock: a full magazine seated behind a chambered round holds one
+    // more (glock 18, MP5 31). Off (default, Casual preset, user 2026-12-05:
+    // not HL1): the chambered round counts as one of the magazine's.
+    extern bool g_ChamberPlusOne;
     // Magazines slide in (MagReload WeaponDef::slideDepth: glock, MP5,
     // crossbow magazine / Blue Shift's bolt): one in
     // line with the magwell locks onto its axis and has to be pushed home
