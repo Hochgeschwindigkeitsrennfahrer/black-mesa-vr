@@ -583,9 +583,11 @@ void VR::UpdateCrowbarMelee()
             hitPos = shaftStart + along * t;
         }
     }
-    Vector eye = m_SetupOrigin;
-    if (eye.LengthSqr() <= 1.f)
-        eye = body;
+    // From the real head, not m_SetupOrigin: physical crouching adds the
+    // engine's crouch drop back there (PhysicalCrouchViewOffset), so it
+    // stays at standing height. Aimed from up there, a hit in a vent went
+    // steeply down into the floor (report 2026-12-05).
+    Vector eye = m_SetupOrigin.LengthSqr() > 1.f ? GetViewOrigin(m_SetupOrigin) : body;
     Vector toHit = hitPos - eye;
     if (VectorNormalize(toHit) <= 0.01f)
         toHit = dir;
