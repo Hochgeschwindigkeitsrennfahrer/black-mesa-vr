@@ -1050,6 +1050,10 @@ namespace bmvr
     // more (glock 18, MP5 31). Off (default, Casual preset, user 2026-12-05:
     // not HL1): the chambered round counts as one of the magazine's.
     extern bool g_ChamberPlusOne;
+    // Push-in magazines (MagSlideIn) lock onto the rail from a relaxed hold:
+    // within 55 deg / 5 cm instead of the gun's own 25-40 deg / 3 cm (Casual
+    // preset on, Simulation off; user 2026-12-05).
+    extern bool g_MagCaptureEasy;
     // Gunplay style "Custom" copy of the rows the presets cover ("Key=v,...",
     // vr_settings_panel.cpp GunplayNext); kept when a preset replaces them.
     extern std::string g_WeaponPresetCustom;

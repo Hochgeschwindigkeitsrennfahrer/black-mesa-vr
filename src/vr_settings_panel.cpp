@@ -264,6 +264,7 @@ namespace
             { "Shotgun: two shells at once", RowKind::Toggle, "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr, 0, 0, 0, nullptr },
             { "Chambered round: +1 in the magazine", RowKind::Toggle, "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr, 0, 0, 0, nullptr },
             { "Push magazines in", RowKind::Toggle, "MagSlideIn", &bmvr::g_MagSlideIn, nullptr, 0, 0, 0, nullptr },
+            { "Magazines catch easily", RowKind::Toggle, "MagCaptureEasy", &bmvr::g_MagCaptureEasy, nullptr, 0, 0, 0, nullptr },
             { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
             // Orange hologram on the gun of the next reload step (vr_reload_ghost.h).
             { "Reload guides", RowKind::Toggle, "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr, 0, 0, 0, nullptr },
@@ -1376,6 +1377,7 @@ namespace
         { "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr },
         { "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr },
         { "MagSlideIn", &bmvr::g_MagSlideIn, nullptr },
+        { "MagCaptureEasy", &bmvr::g_MagCaptureEasy, nullptr },
         { "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr },
         { "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr },
         { "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr },
@@ -1385,11 +1387,11 @@ namespace
     constexpr int kGunplayFieldCount = static_cast<int>(sizeof(kGunplayFields) / sizeof(kGunplayFields[0]));
     constexpr float kGunplayAny = -1.f;
     struct GunplayPreset { const char* name; float v[kGunplayFieldCount]; };
-    //                      physical discard 2shells slidein guides grabany +1  recoil aim
+    //                      physical discard 2shells slidein easy guides grabany +1  recoil aim
     const GunplayPreset kGunplayPresets[] = {
-        { "Arcade",     { 0.f, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, 2.f } },
-        { "Casual",     { 1.f, 0.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 2.f } },
-        { "Simulation", { 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 0.f } },
+        { "Arcade",     { 0.f, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, 2.f } },
+        { "Casual",     { 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 2.f } },
+        { "Simulation", { 1.f, 1.f, 1.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 0.f } },
     };
     constexpr int kGunplayPresetCount = static_cast<int>(sizeof(kGunplayPresets) / sizeof(kGunplayPresets[0]));
     constexpr int kGunplayDefault = 1;   // Casual = the built-in defaults (bmvr_flags.cpp)
@@ -1812,7 +1814,7 @@ namespace
             return !g_DamageFlash;
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll" }))
             return !g_HandHud;
-        if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagSlideIn",
+        if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagSlideIn", "MagCaptureEasy",
                 "CrossbowLeftHandle", "ActionGrabAnyTime" }))
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))

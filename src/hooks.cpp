@@ -8814,7 +8814,17 @@ namespace
                 // smacking it onto the grip from the side seated it at once
                 // (user 2026-12-01).
                 // Tilt allowed per gun (WeaponDef::slideConeDeg; 25 deg).
-                const float cone = def.slideConeDeg * (3.14159265f / 180.f);
+                // Forgiving capture (MagCaptureEasy, Casual preset, user
+                // 2026-12-05): a relaxed hold held the glock ~27 deg off on
+                // average (25 deg cone) and near-misses sat at 45-70 deg. It
+                // catches within 55 deg and 5 cm and the rail turns it straight
+                // (as it always did once on); the "at most ~15 % in" window
+                // stays, so a sideways smack still does not seat it.
+                const bool easy = bmvr::g_MagCaptureEasy;
+                const float coneDeg = easy ? (std::max)(def.slideConeDeg, 55.f) : def.slideConeDeg;
+                const float cone = coneDeg * (3.14159265f / 180.f);
+                const float reachCm = easy ? 5.f : 3.f;     // generic lock-on: off the axis
+                const float tipReachCm = easy ? (std::max)(def.tipSnapCm, 5.f) : def.tipSnapCm;
                 const bmvr::grabzones::Tune magTune = bmvr::grabzones::Get(bmvr::grabzones::KeyOfMagWeapon(weapon), bmvr::grabzones::kMagIn);
                 bool engage = false;
                 if (def.tipSnapCm > 0.f)
@@ -8835,7 +8845,7 @@ namespace
                     const float tipCm = (local(m, tipLocal) - mouth).Length() / cm;
                     const Vector dTipM = local(m, tipLocal) - mouth;
                     const float tipBox = bmvr::grabzones::BoxScore(dTipM.Dot(f), dTipM.Dot(r), dTipM.Dot(u),
-                        def.tipSnapCm * cm, def.tipSnapCm * cm, def.tipSnapCm * cm, magTune, cm);
+                        tipReachCm * cm, tipReachCm * cm, tipReachCm * cm, magTune, cm);
                     float tr = 0.f;
                     for (int j = 0; j < 3; ++j)
                     {
@@ -8852,9 +8862,9 @@ namespace
                     // mouth, so it would not go back on until taken further
                     // away, user 2026-12-03; the loop that rule guarded against
                     // was stale state, fixed).
-                    if (tipCm > def.tipSnapCm + 1.5f)
+                    if (tipCm > tipReachCm + 1.5f)
                         s_tipArmed = true;
-                    engage = !s_railOn && s_tipArmed && tipBox <= 1.f && rotDeg <= def.slideConeDeg;
+                    engage = !s_railOn && s_tipArmed && tipBox <= 1.f && rotDeg <= coneDeg;
                 }
                 else
                 {
@@ -8871,7 +8881,7 @@ namespace
                         engage = !s_railOn && alongZ >= -depth - 5.f * cm && alongZ <= 0.f
                             && radialZ < 4.f * cm * magTune.size && cosA > std::cos(cone);
                     else
-                        engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= -0.85f * depth && radialZ < 3.f * cm * magTune.size
+                        engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= -0.85f * depth && radialZ < reachCm * cm * magTune.size
                             && cosA > std::cos(cone);
                 }
                 // Rail on / off in the log (user 2026-12-03, Blue Shift

@@ -497,6 +497,7 @@ namespace bmvr
     bool g_ActionGrabAnyTime = false; // Casual preset (user 2026-12-05; was on)
     std::string g_WeaponPresetCustom;
     bool g_ChamberPlusOne = false;   // user 2026-12-05: Simulation only
+    bool g_MagCaptureEasy = true;    // Casual preset (user 2026-12-05)
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
     float g_MotionSmoothingStrength = 0.5f;
@@ -1699,6 +1700,8 @@ namespace bmvr
                 g_ActionGrabAnyTime = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponPresetCustom") == 0)
                 g_WeaponPresetCustom = val;
+            else if (std::strcmp(n, "MagCaptureEasy") == 0)
+                g_MagCaptureEasy = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ChamberPlusOne") == 0)
                 g_ChamberPlusOne = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ShotgunTwoShells") == 0)
