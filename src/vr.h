@@ -1438,6 +1438,18 @@ public:
     UINT McRingHeight() const { return m_RenderHeight * 3u; }
     bool McOriginIsRingBand(int x, int y) const;
     bool McClipAmbiguousWindowVp(int inX, int inY, int inW, int inH, int& x, int& y, int& w, int& h) const;
+    // Where a window- or eye-sized rect lands in the current eye: the one rule
+    // for the D3D / IMat rect hooks (viewport, scissor, clear, StretchRect,
+    // PushRT, DSSR, CopyRT). onRing = the caller's test that the target is
+    // the multicore ring (it differs per API, so the caller decides).
+    //   Eye:  eye-sized rect at x/y (ring: the eye's ring origin; else 0,0).
+    //   Clip: 1x1 at 0,0 (an HWND-sized leftover pass, McClipAmbiguousWindowVp).
+    //   None: on the ring, no eye origin known; the caller keeps its fallback.
+    // Resolve-then-clip and clip-then-resolve give the same answer (the clip
+    // only takes a non-eye-sized rect at 0,0 off the record thread, which
+    // McResolveRingEyeOrigin refuses), so every hook can use this one order.
+    enum class EyeRect { None, Eye, Clip };
+    EyeRect MapRectToEye(bool onRing, int inX, int inY, int inW, int inH, int& x, int& y, int& w, int& h) const;
     // Ring dest origin for a window or eye rect. Recording (game thread) uses
     // m_StereoEye + write band. Playback (material thread) must not: queue 2
     // overlaps the next pair, so McWriteBand/m_StereoEye are the *next* frame

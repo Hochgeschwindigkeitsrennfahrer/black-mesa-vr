@@ -11660,24 +11660,15 @@ namespace
         // Multicore world dest is a 1x eye (same as queue 0), not the ring.
         // Baking ring origins here recorded Viewport(3184,bandY) which missed
         // the 1x RT and left fog/lighting on the last-known ring rect.
-        if (Hooks::m_VR->D3dRt0IsMcRing() && McViewportDestIsRing())
+        int ex = 0, ey = 0, ew = 0, eh = 0;
+        if (Hooks::m_VR->MapRectToEye(Hooks::m_VR->D3dRt0IsMcRing() && McViewportDestIsRing(),
+                inX, inY, inW, inH, ex, ey, ew, eh) != VR::EyeRect::None)
         {
-            int ox = 0, oy = 0;
-            if (Hooks::m_VR->McResolveRingEyeOrigin(inX, inY, inW, inH, ox, oy))
-            {
-                x = ox;
-                y = oy;
-                return;
-            }
-            int cx = 0, cy = 0, cw = 0, ch = 0;
-            if (Hooks::m_VR->McClipAmbiguousWindowVp(inX, inY, inW, inH, cx, cy, cw, ch))
-            {
-                x = cx;
-                y = cy;
-                width = cw;
-                height = ch;
-                return;
-            }
+            x = ex;
+            y = ey;
+            width = ew;
+            height = eh;
+            return;
         }
         x = 0;
         y = 0;
@@ -16184,30 +16175,14 @@ void __fastcall Hooks::dPushRenderTargetAndViewport(void* ecx, void* edx, ITextu
             const int inH = nViewH;
             nViewW = eyeW;
             nViewH = eyeH;
-            if (m_VR->D3dRt0IsMcRing() && backbuffer)
+            int ex = 0, ey = 0, ew = 0, eh = 0;
+            if (m_VR->MapRectToEye(m_VR->D3dRt0IsMcRing() && backbuffer, inX, inY, inW, inH, ex, ey, ew, eh)
+                != VR::EyeRect::None)
             {
-                int ox = 0, oy = 0;
-                if (m_VR->McResolveRingEyeOrigin(inX, inY, inW, inH, ox, oy))
-                {
-                    nViewX = ox;
-                    nViewY = oy;
-                }
-                else
-                {
-                    int cx = 0, cy = 0, cw = 0, ch = 0;
-                    if (m_VR->McClipAmbiguousWindowVp(inX, inY, inW, inH, cx, cy, cw, ch))
-                    {
-                        nViewX = cx;
-                        nViewY = cy;
-                        nViewW = cw;
-                        nViewH = ch;
-                    }
-                }
-            }
-            else
-            {
-                nViewX = 0;
-                nViewY = 0;
+                nViewX = ex;
+                nViewY = ey;
+                nViewW = ew;
+                nViewH = eh;
             }
         }
     }
@@ -16443,33 +16418,14 @@ void __fastcall Hooks::dDrawScreenSpaceRectangleBody(void* ecx, void* edx, IMate
         && width >= 256 && height >= 256
         && (width + 64 < eyeW || height + 64 < eyeH || windowDest))
     {
-        int ox = 0;
-        int oy = 0;
-        bool rewrite = true;
-        if (m_VR->D3dRt0IsMcRing())
+        int ex = 0, ey = 0, ew = 0, eh = 0;
+        if (m_VR->MapRectToEye(m_VR->D3dRt0IsMcRing(), origX, origY, origW, origH, ex, ey, ew, eh)
+            != VR::EyeRect::None)
         {
-            if (!m_VR->McResolveRingEyeOrigin(origX, origY, origW, origH, ox, oy))
-            {
-                int cx = 0, cy = 0, cw = 0, ch = 0;
-                if (m_VR->McClipAmbiguousWindowVp(origX, origY, origW, origH, cx, cy, cw, ch))
-                {
-                    destX = cx;
-                    destY = cy;
-                    width = cw;
-                    height = ch;
-                    rewrite = false;
-                    expanded = 1;
-                }
-                else
-                    rewrite = false;
-            }
-        }
-        if (rewrite)
-        {
-            destX = ox;
-            destY = oy;
-            width = eyeW;
-            height = eyeH;
+            destX = ex;
+            destY = ey;
+            width = ew;
+            height = eh;
             expanded = 1;
         }
         static int s_warp;
@@ -16484,32 +16440,17 @@ void __fastcall Hooks::dDrawScreenSpaceRectangleBody(void* ecx, void* edx, IMate
         && !HudScreenspaceMaterial(matName) && !potSrc && eyeW >= 640)
     {
         const bool ringDest = m_VR->D3dRt0IsMcRing() && McViewportDestIsRing();
-        int ox = 0;
-        int oy = 0;
-        bool rewrite = true;
-        if (ringDest)
+        int ex = 0, ey = 0, ew = 0, eh = 0;
+        const VR::EyeRect mapped = m_VR->MapRectToEye(ringDest, origX, origY, origW, origH, ex, ey, ew, eh);
+        if (mapped != VR::EyeRect::None)
         {
-            if (!m_VR->McResolveRingEyeOrigin(origX, origY, origW, origH, ox, oy))
-            {
-                int cx = 0, cy = 0, cw = 0, ch = 0;
-                if (m_VR->McClipAmbiguousWindowVp(origX, origY, origW, origH, cx, cy, cw, ch))
-                {
-                    destX = cx;
-                    destY = cy;
-                    width = cw;
-                    height = ch;
-                    rewrite = false;
-                }
-                else
-                    rewrite = false;
-            }
+            destX = ex;
+            destY = ey;
+            width = ew;
+            height = eh;
         }
-        if (rewrite)
+        if (mapped == VR::EyeRect::Eye)
         {
-            destX = ox;
-            destY = oy;
-            width = eyeW;
-            height = eyeH;
             expanded = 1;
             if (windowUv && origSrcW >= eyeW - 32 && origSrcH >= eyeH - 32)
             {
@@ -16733,75 +16674,37 @@ void __fastcall Hooks::dCopyRenderTargetToTextureEx(void* ecx, void* edx, ITextu
     if (srcRect && windowSrc && !destWindow && srcEye && OffscreenEyePassActive()
         && !refractDest)
     {
-        int ox = 0;
-        int oy = 0;
-        bool rewrite = true;
-        if (m_VR && m_VR->McPipelineEnabled() && m_VR->D3dRt0IsMcRing())
+        int ex = 0, ey = 0, ew = 0, eh = 0;
+        const VR::EyeRect mapped = m_VR->MapRectToEye(m_VR->McPipelineEnabled() && m_VR->D3dRt0IsMcRing(),
+            srcRect->x, srcRect->y, srcRect->width, srcRect->height, ex, ey, ew, eh);
+        if (mapped != VR::EyeRect::None)
         {
-            if (!m_VR->McResolveRingEyeOrigin(srcRect->x, srcRect->y,
-                srcRect->width, srcRect->height, ox, oy))
-            {
-                int cx = 0, cy = 0, cw = 0, ch = 0;
-                if (m_VR->McClipAmbiguousWindowVp(srcRect->x, srcRect->y,
-                    srcRect->width, srcRect->height, cx, cy, cw, ch))
-                {
-                    expanded.x = cx;
-                    expanded.y = cy;
-                    expanded.width = cw;
-                    expanded.height = ch;
-                    srcRect = &expanded;
-                    rewrite = false;
-                }
-                else
-                    rewrite = false;
-            }
-        }
-        if (rewrite)
-        {
-            expanded.x = ox;
-            expanded.y = oy;
-            expanded.width = eyeW;
-            expanded.height = eyeH;
+            expanded.x = ex;
+            expanded.y = ey;
+            expanded.width = ew;
+            expanded.height = eh;
             srcRect = &expanded;
-            grew = 1;
         }
+        if (mapped == VR::EyeRect::Eye)
+            grew = 1;
     }
     if (dstRect && destEye && OffscreenEyePassActive()
         && dstRect->x <= 16 && dstRect->y <= 16
         && MatchesWindowClientSize(dstRect->width, dstRect->height))
     {
-        int ox = 0;
-        int oy = 0;
-        bool rewrite = true;
-        if (m_VR && m_VR->D3dRt0IsMcRing() && McViewportDestIsRing())
+        int ex = 0, ey = 0, ew = 0, eh = 0;
+        const VR::EyeRect mapped = m_VR->MapRectToEye(m_VR->D3dRt0IsMcRing() && McViewportDestIsRing(),
+            dstRect->x, dstRect->y, dstRect->width, dstRect->height, ex, ey, ew, eh);
+        if (mapped != VR::EyeRect::None)
         {
-            if (!m_VR->McResolveRingEyeOrigin(dstRect->x, dstRect->y,
-                dstRect->width, dstRect->height, ox, oy))
-            {
-                int cx = 0, cy = 0, cw = 0, ch = 0;
-                if (m_VR->McClipAmbiguousWindowVp(dstRect->x, dstRect->y,
-                    dstRect->width, dstRect->height, cx, cy, cw, ch))
-                {
-                    expandedDst.x = cx;
-                    expandedDst.y = cy;
-                    expandedDst.width = cw;
-                    expandedDst.height = ch;
-                    dstRect = &expandedDst;
-                    rewrite = false;
-                }
-                else
-                    rewrite = false;
-            }
-        }
-        if (rewrite)
-        {
-            expandedDst.x = ox;
-            expandedDst.y = oy;
-            expandedDst.width = eyeW;
-            expandedDst.height = eyeH;
+            expandedDst.x = ex;
+            expandedDst.y = ey;
+            expandedDst.width = ew;
+            expandedDst.height = eh;
             dstRect = &expandedDst;
-            grew = 1;
         }
+        if (mapped == VR::EyeRect::Eye)
+            grew = 1;
     }
     static int s_copyLog;
     static int s_stereoCopyLog;

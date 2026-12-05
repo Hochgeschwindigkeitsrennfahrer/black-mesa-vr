@@ -2658,6 +2658,9 @@ namespace
                 }
             }
         }
+        // VR::MapRectToEye's rule in two steps here: the leftover clip takes
+        // any rect, the eye origin below only window- or eye-sized ones.
+        // A rule change goes into MapRectToEye and here alike.
         if (pViewport && vr && vr->D3dRt0IsMcRing())
         {
             int cx = 0, cy = 0, cw = 0, ch = 0;
@@ -2810,27 +2813,16 @@ namespace
                 && ((pRect->left <= 16 && pRect->top <= 16)
                     || vr->McOriginIsRingBand(pRect->left, pRect->top)))
             {
-                LONG ox = 0;
-                LONG oy = 0;
-                bool rewrite = true;
-                if (vr->D3dRt0IsMcRing())
+                // (A Clip result was taken by the branch above.)
+                int ex = 0, ey = 0, ew = 0, eh = 0;
+                if (vr->MapRectToEye(vr->D3dRt0IsMcRing(), pRect->left, pRect->top,
+                        static_cast<int>(w), static_cast<int>(h), ex, ey, ew, eh) != VR::EyeRect::None)
                 {
-                    int rx = 0, ry = 0;
-                    if (!vr->McResolveRingEyeOrigin(pRect->left, pRect->top,
-                        static_cast<int>(w), static_cast<int>(h), rx, ry))
-                        rewrite = false;
-                    else
-                    {
-                        ox = rx;
-                        oy = ry;
-                    }
-                }
-                if (rewrite)
-                {
+                    const LONG ox = ex, oy = ey;
                     expanded.left = ox;
                     expanded.top = oy;
-                    expanded.right = ox + static_cast<LONG>(vr->m_RenderWidth);
-                    expanded.bottom = oy + static_cast<LONG>(vr->m_RenderHeight);
+                    expanded.right = ox + ew;
+                    expanded.bottom = oy + eh;
                     use = &expanded;
                     static int s_scLog;
                     if (s_scLog < 16)
@@ -2890,42 +2882,14 @@ namespace
                 && ViewportMatchesWindow(vp.Width, vp.Height))
             {
                 D3DVIEWPORT9 eye = vp;
-                bool rewrite = true;
-                if (vr->D3dRt0IsMcRing())
-                {
-                    int cx = 0, cy = 0, cw = 0, ch = 0;
-                    if (vr->McClipAmbiguousWindowVp(
-                        static_cast<int>(vp.X), static_cast<int>(vp.Y),
-                        static_cast<int>(vp.Width), static_cast<int>(vp.Height),
-                        cx, cy, cw, ch))
-                    {
-                        eye.X = static_cast<DWORD>(cx);
-                        eye.Y = static_cast<DWORD>(cy);
-                        eye.Width = static_cast<DWORD>(cw);
-                        eye.Height = static_cast<DWORD>(ch);
-                    }
-                    else
-                    {
-                    int ox = 0, oy = 0;
-                    if (!vr->McResolveRingEyeOrigin(static_cast<int>(vp.X), static_cast<int>(vp.Y),
-                        static_cast<int>(vp.Width), static_cast<int>(vp.Height), ox, oy))
-                        rewrite = false;
-                    else
-                    {
-                        eye.X = static_cast<DWORD>(ox);
-                        eye.Y = static_cast<DWORD>(oy);
-                        eye.Width = vr->m_RenderWidth;
-                        eye.Height = vr->m_RenderHeight;
-                    }
-                    }
-                }
-                else
-                {
-                    eye.X = 0;
-                    eye.Y = 0;
-                    eye.Width = vr->m_RenderWidth;
-                    eye.Height = vr->m_RenderHeight;
-                }
+                int ex = 0, ey = 0, ew = 0, eh = 0;
+                const bool rewrite = vr->MapRectToEye(vr->D3dRt0IsMcRing(),
+                    static_cast<int>(vp.X), static_cast<int>(vp.Y),
+                    static_cast<int>(vp.Width), static_cast<int>(vp.Height), ex, ey, ew, eh) != VR::EyeRect::None;
+                eye.X = static_cast<DWORD>(ex);
+                eye.Y = static_cast<DWORD>(ey);
+                eye.Width = static_cast<DWORD>(ew);
+                eye.Height = static_cast<DWORD>(eh);
                 if (rewrite)
                 {
                     g_OrigSetViewport(device, &eye);
@@ -2949,46 +2913,21 @@ namespace
                     && ((rects[0].x1 <= 16 && rects[0].y1 <= 16)
                         || vr->McOriginIsRingBand(rects[0].x1, rects[0].y1)))
                 {
-                    LONG ox = 0;
-                    LONG oy = 0;
-                    bool rewrite = true;
-                    if (vr->D3dRt0IsMcRing())
+                    int ex = 0, ey = 0, ew = 0, eh = 0;
+                    const VR::EyeRect mapped = vr->MapRectToEye(vr->D3dRt0IsMcRing(), rects[0].x1, rects[0].y1,
+                        static_cast<int>(w), static_cast<int>(h), ex, ey, ew, eh);
+                    if (mapped != VR::EyeRect::None)
                     {
-                        int cx = 0, cy = 0, cw = 0, ch = 0;
-                        if (vr->McClipAmbiguousWindowVp(rects[0].x1, rects[0].y1,
-                            static_cast<int>(w), static_cast<int>(h), cx, cy, cw, ch))
-                        {
-                            ox = cx;
-                            oy = cy;
-                            full.x1 = cx;
-                            full.y1 = cy;
-                            full.x2 = cx + cw;
-                            full.y2 = cy + ch;
-                            useRects = &full;
-                            useCount = 1;
-                            rewrite = false;
-                        }
-                        else
-                        {
-                        int rx = 0, ry = 0;
-                        if (!vr->McResolveRingEyeOrigin(rects[0].x1, rects[0].y1,
-                            static_cast<int>(w), static_cast<int>(h), rx, ry))
-                            rewrite = false;
-                        else
-                        {
-                            ox = rx;
-                            oy = ry;
-                        }
-                        }
-                    }
-                    if (rewrite)
-                    {
-                        full.x1 = ox;
-                        full.y1 = oy;
-                        full.x2 = ox + static_cast<LONG>(vr->m_RenderWidth);
-                        full.y2 = oy + static_cast<LONG>(vr->m_RenderHeight);
+                        full.x1 = ex;
+                        full.y1 = ey;
+                        full.x2 = ex + ew;
+                        full.y2 = ey + eh;
                         useRects = &full;
                         useCount = 1;
+                    }
+                    if (mapped == VR::EyeRect::Eye)
+                    {
+                        const LONG ox = ex, oy = ey;
                         static int s_clrRect;
                         if (s_clrRect < 8)
                         {
@@ -3092,43 +3031,20 @@ namespace
                         && dstDesc.Height == vr->m_RenderHeight;
                     if ((srcEye || srcRing) && (!destWindow || destEye))
                     {
-                        LONG ox = 0;
-                        LONG oy = 0;
-                        bool rewrite = true;
-                        if (srcRing)
+                        int ex = 0, ey = 0, ew = 0, eh = 0;
+                        const VR::EyeRect mapped = vr->MapRectToEye(srcRing, pSourceRect->left, pSourceRect->top,
+                            static_cast<int>(rw), static_cast<int>(rh), ex, ey, ew, eh);
+                        if (mapped != VR::EyeRect::None)
                         {
-                            int cx = 0, cy = 0, cw = 0, ch = 0;
-                            if (vr->McClipAmbiguousWindowVp(pSourceRect->left, pSourceRect->top,
-                                static_cast<int>(rw), static_cast<int>(rh),
-                                cx, cy, cw, ch))
-                            {
-                                expanded.left = cx;
-                                expanded.top = cy;
-                                expanded.right = cx + cw;
-                                expanded.bottom = cy + ch;
-                                useSrc = &expanded;
-                                rewrite = false;
-                            }
-                            else
-                            {
-                            int rx = 0, ry = 0;
-                            if (!vr->McResolveRingEyeOrigin(pSourceRect->left, pSourceRect->top,
-                                static_cast<int>(rw), static_cast<int>(rh), rx, ry))
-                                rewrite = false;
-                            else
-                            {
-                                ox = rx;
-                                oy = ry;
-                            }
-                            }
-                        }
-                        if (rewrite)
-                        {
-                            expanded.left = ox;
-                            expanded.top = oy;
-                            expanded.right = ox + static_cast<LONG>(vr->m_RenderWidth);
-                            expanded.bottom = oy + static_cast<LONG>(vr->m_RenderHeight);
+                            expanded.left = ex;
+                            expanded.top = ey;
+                            expanded.right = ex + ew;
+                            expanded.bottom = ey + eh;
                             useSrc = &expanded;
+                        }
+                        if (mapped == VR::EyeRect::Eye)
+                        {
+                            const LONG ox = ex, oy = ey;
                             static int s_srLog;
                             if (s_srLog < 16)
                             {
@@ -21593,6 +21509,40 @@ bool VR::McClipAmbiguousWindowVp(int inX, int inY, int inW, int inH, int& x, int
     w = 1;
     h = 1;
     return true;
+}
+
+VR::EyeRect VR::MapRectToEye(bool onRing, int inX, int inY, int inW, int inH,
+    int& x, int& y, int& w, int& h) const
+{
+    const int eyeW = static_cast<int>(m_RenderWidth);
+    const int eyeH = static_cast<int>(m_RenderHeight);
+    if (!onRing)
+    {
+        x = 0;
+        y = 0;
+        w = eyeW;
+        h = eyeH;
+        return EyeRect::Eye;
+    }
+    int ox = 0, oy = 0;
+    if (McResolveRingEyeOrigin(inX, inY, inW, inH, ox, oy))
+    {
+        x = ox;
+        y = oy;
+        w = eyeW;
+        h = eyeH;
+        return EyeRect::Eye;
+    }
+    int cx = 0, cy = 0, cw = 0, ch = 0;
+    if (McClipAmbiguousWindowVp(inX, inY, inW, inH, cx, cy, cw, ch))
+    {
+        x = cx;
+        y = cy;
+        w = cw;
+        h = ch;
+        return EyeRect::Clip;
+    }
+    return EyeRect::None;
 }
 
 void VR::NoteMcRecordThread()
