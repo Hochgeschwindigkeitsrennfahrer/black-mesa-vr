@@ -143,6 +143,7 @@ namespace bmvr
     bool g_TwoHandGripToggle = false;
     bool g_GunWallHaptics = true;
     bool g_GunWallBlock = false;
+    bool g_OffhandGunCollision = false;
     bool g_TwoHandToggleAutoRelease = true;
     float g_TwoHandGripScale = 1.f;
     // On by default since the 2026-11-26 defaults review (user: immersive VR play).
@@ -1209,6 +1210,8 @@ namespace bmvr
                 g_GunWallHaptics = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWallBlock") == 0)
                 g_GunWallBlock = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "OffhandGunCollision") == 0)
+                g_OffhandGunCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "CrowbarWallBlock") == 0)
                 ;   // retired 2026-12-01: GunWallBlock covers the crowbar too
             else if (std::strcmp(n, "TwoHandToggleAutoRelease") == 0)

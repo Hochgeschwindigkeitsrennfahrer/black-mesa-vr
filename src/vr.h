@@ -1785,6 +1785,16 @@ public:
     bool m_FreeHandProxyValid[2]{};
     Vector m_FreeHandShift[2]{};             // tracking space, m_ControllerMutex
     bool m_FreeHandShiftValid[2]{};
+    // Off hand vs the held gun + the gun hand's fist (OffhandGunCollision):
+    // the hand's last clear point in the drawn gun hand's frame (controller
+    // axes, game units), and whether it started inside the gun (then it may
+    // move freely until it is out: no pop when a grab / reload lets go).
+    Vector m_OffGunLocal[2]{};
+    bool m_OffGunValid[2]{};
+    bool m_OffGunInside[2]{};
+    // Moves the free off hand's proxy (world) so it does not enter the gun;
+    // true = held at the gun this frame.
+    bool StepOffhandAgainstGun(int hnd, const Vector& body, Vector& proxy, bool ammoInHand);
     Vector m_HandProxy{};
     bool m_HandProxyValid = false;
     // The held weapon for the wall check: capsules (a..b, radius = half),

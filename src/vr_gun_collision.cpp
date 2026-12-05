@@ -14,6 +14,7 @@
 #include "trace.h"
 #include "bmvr_flags.h"
 #include "vr_engine_offhand.h"
+#include "vr_mag_reload.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -857,6 +858,7 @@ void VR::UpdateFreeHandsSolid()
         if (!isFree)
         {
             m_FreeHandProxyValid[hnd] = false;
+            m_OffGunValid[hnd] = false;
             std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
             m_FreeHandShiftValid[hnd] = false;
             continue;
@@ -900,7 +902,17 @@ void VR::UpdateFreeHandsSolid()
         const Vector palm = ctrl + f * centreLocal.x + r * centreLocal.y + u * centreLocal.z;
         Vector normal{};
         const int holdsBefore = m_ArmHolds;
-        const bool blocked = StepHandProxy(palm, chest, scale, normal, m_FreeHandProxy[hnd], m_FreeHandArmSince[hnd], m_FreeHandProxyValid[hnd], half);
+        bool blocked = StepHandProxy(palm, chest, scale, normal, m_FreeHandProxy[hnd], m_FreeHandArmSince[hnd], m_FreeHandProxyValid[hnd], half);
+        // The off hand next to a held gun: it stops at the gun and the gun
+        // hand too (not where it grabs or loads, StepOffhandAgainstGun).
+        if (!gunHand && gunHeld && bmvr::g_OffhandGunCollision)
+        {
+            const bool ammo = MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand;
+            if (StepOffhandAgainstGun(hnd, body, m_FreeHandProxy[hnd], ammo))
+                blocked = true;
+        }
+        else
+            m_OffGunValid[hnd] = false;
         const bool armHeldNow = m_ArmHolds != holdsBefore;
         Vector d = m_FreeHandProxy[hnd] - palm;
         {
@@ -974,6 +986,179 @@ void VR::UpdateFreeHandsSolid()
         m_FreeHandShift[hnd] = moved ? d : Vector{};
         m_FreeHandShiftValid[hnd] = moved;
     }
+}
+
+namespace
+{
+    // Off hand vs the held gun (OffhandGunCollision). The palm is a ball;
+    // the gun is its model capsules (kGunShapes) + the gun hand's fist.
+    constexpr float kOffGunHandR = 2.f;       // palm ball radius (HU, ~5 cm)
+    constexpr float kOffGunAmmoR = 3.f;       // with a magazine / shell / rocket in it
+    // Reaching for something on the gun: a grab zone score (1 = its edge)
+    // below this, or ammo this near its well -> no collision at all.
+    constexpr float kOffGunZoneScore = 1.25f;
+    constexpr float kOffGunWellCm = 15.f;
+    constexpr DWORD kOffGunRecentMs = 200;
+    // Controller this far past the held hand (pushed right through the gun):
+    // let go; the hand then passes freely until it is out of the gun.
+    constexpr float kOffGunGiveUpHu = 15.f;
+
+    float PointSegDist(const Vector& p, const Vector& a, const Vector& b, Vector& closest)
+    {
+        const Vector ab = b - a;
+        const float l2 = ab.LengthSqr();
+        float t = l2 > 1e-6f ? (p - a).Dot(ab) / l2 : 0.f;
+        t = std::clamp(t, 0.f, 1.f);
+        closest = a + ab * t;
+        return (p - closest).Length();
+    }
+}
+
+bool VR::StepOffhandAgainstGun(int hnd, const Vector& body, Vector& proxy, bool ammo)
+{
+    auto off = [&]() {
+        m_OffGunValid[hnd] = false;
+        return false;
+    };
+    using namespace MagReload;
+    const DWORD now = GetTickCount();
+    auto recent = [&](unsigned ms) { return ms != 0 && now - ms < kOffGunRecentMs; };
+    // Never in the way of grabbing or loading (the reload code reads the
+    // drawn hand, so a held-back hand would miss the well / the handle):
+    // a part held or riding its rail, the hand near a grab zone, the ammo
+    // near its well.
+    if (g_BoltGrab.load(std::memory_order_relaxed) || g_MagHold.load(std::memory_order_relaxed)
+        || g_MagSlide.load(std::memory_order_relaxed) >= 0.f || g_RpgInsert.load(std::memory_order_relaxed) >= 0.f
+        || g_ScrubActive.load(std::memory_order_relaxed)
+        || recent(g_GloveShiftMs.load(std::memory_order_relaxed))
+        || recent(g_HandleTargetMs.load(std::memory_order_relaxed))
+        || recent(g_SupportHandFromGunMs.load(std::memory_order_relaxed))
+        || g_SupportScore.load(std::memory_order_relaxed) < kOffGunZoneScore
+        || g_BoltScore.load(std::memory_order_relaxed) < kOffGunZoneScore
+        || g_MagScore.load(std::memory_order_relaxed) < kOffGunZoneScore
+        || (ammo && (g_NearWell.load(std::memory_order_relaxed)
+            || g_SeatDistCm.load(std::memory_order_relaxed) < kOffGunWellCm)))
+        return off();
+    Vector muzzle{};
+    if (!TryGetVrMuzzleWorld(muzzle))
+        return off();
+    // The gun as drawn (lowered / held at a wall included), in the drawn
+    // gun hand's frame: a hand resting on it moves with it.
+    const Vector ctrl = ControllerTrackingToWorld(body, GunTrackPos());
+    Vector cf, cr, cu;
+    QAngle::AngleVectors(GunTrackAng(), &cf, &cr, &cu);
+    WeaponSweepShape shape;
+    BuildGunSweepShape(muzzle - ctrl, ctrl, false, Vector{}, 0.f, shape);
+    if (!shape.fromModel)
+        return off();   // crowbar, grenades, unknown guns
+    AddHandPart(cf, cr, cu, shape);
+    auto loc = [&](const Vector& w) { return Vector(w.Dot(cf), w.Dot(cr), w.Dot(cu)); };
+    const float k = CollisionScale();
+    const float r = (ammo ? kOffGunAmmoR : kOffGunHandR) * k;
+    Vector la[WeaponSweepShape::kMax], lb[WeaponSweepShape::kMax];
+    float rad[WeaponSweepShape::kMax];
+    for (int i = 0; i < shape.n; ++i)
+    {
+        la[i] = loc(shape.a[i]);
+        lb[i] = loc(shape.b[i]);
+        rad[i] = shape.half[i] * k + r;
+    }
+    auto inside = [&](const Vector& p, Vector* n) {
+        float best = 0.f;
+        bool any = false;
+        for (int i = 0; i < shape.n; ++i)
+        {
+            Vector c;
+            const float d = PointSegDist(p, la[i], lb[i], c);
+            const float pen = rad[i] - d;
+            if (pen <= 0.f || (any && pen <= best))
+                continue;
+            any = true;
+            best = pen;
+            if (n)
+                *n = d > 1e-3f ? (p - c) * (1.f / d) : Vector(0.f, 0.f, 1.f);
+        }
+        return any;
+    };
+    const Vector target = loc(proxy - ctrl);
+    if (!m_OffGunValid[hnd] || (target - m_OffGunLocal[hnd]).Length() > 60.f)
+    {
+        m_OffGunValid[hnd] = true;
+        m_OffGunInside[hnd] = inside(target, nullptr);
+        m_OffGunLocal[hnd] = target;
+        return false;
+    }
+    // Started inside (a grab or reload let go there, the gun came onto the
+    // hand): free until it is out, no pop.
+    Vector p = m_OffGunLocal[hnd];
+    if (m_OffGunInside[hnd] || inside(p, nullptr))
+    {
+        m_OffGunInside[hnd] = inside(target, nullptr);
+        m_OffGunLocal[hnd] = target;
+        return false;
+    }
+    // Collide and slide, up to three surfaces.
+    Vector want = target;
+    Vector normal{};
+    bool blocked = false;
+    for (int it = 0; it < 3; ++it)
+    {
+        const Vector d = want - p;
+        const float len = d.Length();
+        if (len < 0.01f)
+            break;
+        const int steps = std::clamp(static_cast<int>(std::ceil(len / 0.5f)), 1, 64);
+        float s0 = 0.f, s1 = -1.f;
+        for (int j = 1; j <= steps; ++j)
+        {
+            const float s = static_cast<float>(j) / steps;
+            if (inside(p + d * s, nullptr))
+            {
+                s1 = s;
+                break;
+            }
+            s0 = s;
+        }
+        if (s1 < 0.f)
+        {
+            p = want;
+            break;
+        }
+        for (int b = 0; b < 6; ++b)
+        {
+            const float mid = 0.5f * (s0 + s1);
+            if (inside(p + d * mid, nullptr))
+                s1 = mid;
+            else
+                s0 = mid;
+        }
+        inside(p + d * s1, &normal);
+        p += d * s0;
+        blocked = true;
+        Vector rest = want - p;
+        const float into = rest.Dot(normal);
+        if (into < 0.f)
+            rest -= normal * into;
+        want = p + rest;
+    }
+    if ((target - p).Length() > kOffGunGiveUpHu * k)
+    {
+        m_OffGunInside[hnd] = inside(target, nullptr);
+        m_OffGunLocal[hnd] = target;
+        return false;
+    }
+    m_OffGunLocal[hnd] = p;
+    if (!blocked)
+        return false;
+    proxy = ctrl + cf * p.x + cr * p.y + cu * p.z;
+    static DWORD s_logMs;
+    if (now - s_logMs > 5000)
+    {
+        s_logMs = now;
+        Game::logMsg("Off hand held at the gun: %.1f units from the controller%s, normal %.2f,%.2f,%.2f (gun hand frame)",
+            (target - p).Length(), ammo ? " (ammo in hand)" : "", normal.x, normal.y, normal.z);
+    }
+    return true;
 }
 
 void VR::ApplyFreeHandSolid(bool physicalLeft, Vector& trackingPos) const

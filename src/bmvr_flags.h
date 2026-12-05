@@ -395,6 +395,10 @@ namespace bmvr
     // by default until tuned): guns (and hands) lower / stop at the surface,
     // the crowbar stops and pivots about the hand instead of swinging through.
     extern bool g_GunWallBlock;
+    // Off hand (and the ammo it holds) stops at the held gun and the gun
+    // hand instead of passing through; never near a grab spot, the magazine
+    // well, or while racking / holding a magazine (developer row, off).
+    extern bool g_OffhandGunCollision;
     extern bool g_TwoHandToggleAutoRelease; // latched grip also lets go when the support hand leaves the gun
     extern float g_TwoHandGripScale;     // support-hand grip zone scale (1 = default; rear end fixed, 0.5..2)
     // Pistols (glock, .357): one shot per trigger pull; holding fires no more (off = hold repeats, game default).
