@@ -13804,66 +13804,111 @@ namespace
     //  - VrGlockRapidAlt (glock): a pull within kRapidWindow s of the previous
     //    pull sends IN_ATTACK2 instead of IN_ATTACK.
     // Runs on the final usercmd buttons (after the original CreateMove).
+
+    // One shot per press (VrPistolSemiAuto), shared by the trigger and the
+    // glock's alt-fire button so both follow the same rule: the fire bit is
+    // sent from the press until the clip drops (the shot) or maxHold seconds
+    // pass without one, then held back until the button is let go.
+    struct SemiAutoPress
+    {
+        bool down = false, shot = false;
+        double pressT = 0.0;
+        int clipAtPress = -1;
+        // Alt-fire (either button): the glock's primary shot may still hold
+        // it back, so it waits longer than the primary's cycle.
+        static constexpr double kAltMaxHold = 0.30;
+        void Reset() { down = false; }
+        // True on the press edge (the button just went down).
+        bool Update(bool press, double now, int clip)
+        {
+            const bool edge = press && !down;
+            down = press;
+            if (edge)
+            {
+                pressT = now;
+                shot = false;
+                clipAtPress = clip;
+            }
+            return edge;
+        }
+        // While held: notes the shot (clip dropped) or the timeout. True when
+        // this call ended the press's shot; timedOut says which.
+        bool CheckShot(double now, int clip, double maxHold, bool& timedOut)
+        {
+            if (shot)
+                return false;
+            if (clip >= 0 && clipAtPress >= 0 && clip < clipAtPress)
+                timedOut = false;
+            else if (now - pressT > maxHold)
+                timedOut = true;
+            else
+                return false;
+            shot = true;
+            return true;
+        }
+    };
+
+    double PistolNowSeconds()
+    {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    int PistolReadClip(Game* game)
+    {
+        int hp, ar, clip, res, sec, air;
+        return game->ReadWristHudValues(hp, ar, clip, res, sec, air) ? clip : -1;
+    }
+
     void ApplyPistolTrigger(Game* game, VR* vr, CUserCmd* cmd)
     {
         constexpr double kRapidWindow = 0.40;   // s between pull starts
-        static bool s_prevPull = false;
-        static double s_pullT = 0.0, s_lastPullT = -10.0;
-        static bool s_alt = false, s_shot = false;
-        static int s_clipAtPull = -1;
+        static SemiAutoPress s_pull;
+        static double s_lastPullT = -10.0;
+        static bool s_alt = false;
         static int s_logs = 0;
         if (!game || !vr || !cmd)
             return;
         const bool semi = bmvr::g_VrPistolSemiAuto, rapid = bmvr::g_VrGlockRapidAlt;
-        const char* wm = (semi || rapid) ? game->GetActiveWeaponModelName() : nullptr;
-        const bool glock = wm && std::strstr(wm, "glock");
-        const bool magnum = wm && std::strstr(wm, "357");
+        // The mod's one weapon classification (VR::ClassifyViewmodel, fed
+        // with the active weapon's model every frame), as every other
+        // per-gun feature: mod pistols named "pistol" / "9mm" / "python"
+        // count too.
+        const bool glock = (semi || rapid) && vr->ViewmodelIsGlock();
+        const bool magnum = (semi || rapid) && vr->ViewmodelIs357();
         if (!glock && !magnum)
         {
-            s_prevPull = false;
+            s_pull.Reset();
             return;
         }
         const bool pull = (vr->HeldButtons() & IN_ATTACK) != 0;
-        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        auto readClip = [&]() {
-            int hp, ar, clip, res, sec, air;
-            return game->ReadWristHudValues(hp, ar, clip, res, sec, air) ? clip : -1;
-        };
-        if (pull && !s_prevPull)
+        const double now = PistolNowSeconds();
+        if (s_pull.Update(pull, now, pull && !s_pull.down ? PistolReadClip(game) : -1))
         {
             s_alt = rapid && glock && (now - s_lastPullT) < kRapidWindow;
-            s_lastPullT = s_pullT = now;
-            s_shot = false;
-            s_clipAtPull = readClip();
+            s_lastPullT = now;
             if (s_logs++ < 30)
                 Game::logMsg("Pistol trigger: %s pull -> %s (clip %d, semi=%d rapid=%d)",
-                    glock ? "glock" : ".357", s_alt ? "alt-fire" : "primary", s_clipAtPull, semi ? 1 : 0, rapid ? 1 : 0);
+                    glock ? "glock" : ".357", s_alt ? "alt-fire" : "primary", s_pull.clipAtPress, semi ? 1 : 0, rapid ? 1 : 0);
         }
-        s_prevPull = pull;
         if (!pull)
             return;
-        if (semi && !s_shot)
+        if (semi && !s_pull.shot)
         {
             // Timeouts: below each cycle (glock 0.32, .357 0.75), so a missed
-            // clip read cannot let a held pull fire twice. Alt-fire waits
-            // longer: the glock's primary shot may still hold it back.
-            const double maxHold = s_alt ? 0.30 : (glock ? 0.29 : 0.70);
-            const int clip = readClip();
-            if (clip >= 0 && s_clipAtPull >= 0 && clip < s_clipAtPull)
+            // clip read cannot let a held pull fire twice.
+            const double maxHold = s_alt ? SemiAutoPress::kAltMaxHold : (glock ? 0.29 : 0.70);
+            const int clip = PistolReadClip(game);
+            bool timedOut = false;
+            if (s_pull.CheckShot(now, clip, maxHold, timedOut) && s_logs < 30)
             {
-                s_shot = true;
-                if (s_logs < 30)
-                    Game::logMsg("Pistol trigger: shot after %.0f ms (clip %d -> %d)", (now - s_pullT) * 1000.0, s_clipAtPull, clip);
-            }
-            else if (now - s_pullT > maxHold)
-            {
-                s_shot = true;
-                if (s_logs < 30)
+                if (timedOut)
                     Game::logMsg("Pistol trigger: no shot seen in %.0f ms (clip %d), fire bit released", maxHold * 1000.0, clip);
+                else
+                    Game::logMsg("Pistol trigger: shot after %.0f ms (clip %d -> %d)", (now - s_pull.pressT) * 1000.0, s_pull.clipAtPress, clip);
             }
         }
         cmd->buttons &= ~IN_ATTACK;
-        if (!(semi && s_shot))
+        if (!(semi && s_pull.shot))
             cmd->buttons |= s_alt ? IN_ATTACK2 : IN_ATTACK;
     }
 
@@ -13872,47 +13917,20 @@ namespace
     // ApplyPistolTrigger (its rapid alt-fire bit is left alone).
     void ApplyPistolAltButton(Game* game, VR* vr, CUserCmd* cmd)
     {
-        static bool s_prev = false, s_shot = false;
-        static double s_pressT = 0.0;
-        static int s_clipAtPress = -1;
-        if (!game || !vr || !cmd || !bmvr::g_VrPistolSemiAuto)
+        static SemiAutoPress s_press;
+        if (!game || !vr || !cmd || !bmvr::g_VrPistolSemiAuto || !vr->ViewmodelIsGlock())
         {
-            s_prev = false;
-            return;
-        }
-        const char* wm = game->GetActiveWeaponModelName();
-        if (!wm || !std::strstr(wm, "glock"))
-        {
-            s_prev = false;
+            s_press.Reset();
             return;
         }
         const bool press = (vr->HeldButtons() & IN_ATTACK2) != 0;
-        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        auto readClip = [&]() {
-            int hp, ar, clip, res, sec, air;
-            return game->ReadWristHudValues(hp, ar, clip, res, sec, air) ? clip : -1;
-        };
-        if (press && !s_prev)
-        {
-            s_pressT = now;
-            s_shot = false;
-            s_clipAtPress = readClip();
-        }
-        s_prev = press;
-        if (!press || s_shot)
-        {
-            if (press)
-                cmd->buttons &= ~IN_ATTACK2;
+        const double now = PistolNowSeconds();
+        s_press.Update(press, now, press && !s_press.down ? PistolReadClip(game) : -1);
+        if (!press)
             return;
-        }
-        const int clip = readClip();
-        if ((clip >= 0 && s_clipAtPress >= 0 && clip < s_clipAtPress) || now - s_pressT > 0.30)
-        {
-            // Shot seen, or none in 0.30 s (as the trigger's alt-fire: the
-            // primary's cycle may still hold it back).
-            s_shot = true;
+        bool timedOut = false;
+        if (s_press.shot || s_press.CheckShot(now, PistolReadClip(game), SemiAutoPress::kAltMaxHold, timedOut))
             cmd->buttons &= ~IN_ATTACK2;
-        }
     }
 }
 
