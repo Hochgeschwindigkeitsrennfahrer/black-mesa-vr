@@ -3714,6 +3714,26 @@ void VR::SwitchSettingsTab(int t)
 
 void VR::UpdateSettingsPanel()
 {
+    // Test aids (bm-scenario "paneltab" / "panelclick"): a closed panel opens
+    // first (user 2026-12-05: they are only used for that). The files stay
+    // until the panel is open, then are read below.
+    if (!m_SettingsOpen && m_GameplayEligible && !PauseUiActive())
+    {
+        static DWORD s_testOpenCheckMs = 0;
+        const DWORD nowMs = GetTickCount();
+        if (nowMs - s_testOpenCheckMs > 250)
+        {
+            s_testOpenCheckMs = nowMs;
+            const std::string tabFile = bmvr::VrFilePath("paneltab.txt");
+            const std::string clickFile = bmvr::VrFilePath("panelclick.txt");
+            if (GetFileAttributesA(tabFile.c_str()) != INVALID_FILE_ATTRIBUTES
+                || GetFileAttributesA(clickFile.c_str()) != INVALID_FILE_ATTRIBUTES)
+            {
+                Game::logMsg("VR settings panel: opened for a test aid");
+                OpenSettingsPanel();
+            }
+        }
+    }
     if (!m_SettingsOpen)
         return;
     // Test aid: VR/paneltab.txt "<n>" switches the open panel to tab n
@@ -3807,6 +3827,59 @@ void VR::UpdateSettingsPanel()
             }
         }
     }
+    // Test aid: VR/panelclick.txt "<row label>[|minus|plus]" clicks that row
+    // as the trigger would (bm-scenario "panelclick"; aiming the fake laser
+    // took calibration runs, user 2026-12-05). The row's tab is shown first;
+    // label match ignores case, the first row on the shown tab wins.
+    bool testClick = false;
+    {
+        const std::string clickFile = bmvr::VrFilePath("panelclick.txt");
+        if (FILE* cf = std::fopen(clickFile.c_str(), "rb"))
+        {
+            char buf[256]{};
+            const size_t n = std::fread(buf, 1, sizeof(buf) - 1, cf);
+            std::fclose(cf);
+            std::remove(clickFile.c_str());
+            std::string want(buf, n);
+            while (!want.empty() && (want.back() == '\n' || want.back() == '\r' || want.back() == ' '))
+                want.pop_back();
+            int wantZone = 1;
+            if (const size_t bar = want.rfind('|'); bar != std::string::npos)
+            {
+                const std::string z = want.substr(bar + 1);
+                wantZone = z == "minus" ? 0 : z == "plus" ? 2 : 1;
+                want.resize(bar);
+            }
+            const auto& rows = Rows();
+            int found = -1, foundTab = -1;
+            for (int i = 0, t = -1; i < static_cast<int>(rows.size()); ++i)
+            {
+                if (rows[i].kind == RowKind::Tab)
+                    ++t;
+                const Row& rr = rows[i];
+                if (rr.kind == RowKind::Tab || IsHeading(rr.kind) || !rr.label || _stricmp(rr.label, want.c_str()) != 0)
+                    continue;
+                if (found < 0 || (t == g_Tab && foundTab != g_Tab))
+                {
+                    found = i;
+                    foundTab = t;
+                }
+            }
+            if (found < 0)
+                Game::logMsg("VR settings test click: no row \"%s\"", want.c_str());
+            else if (RowDisabled(rows[found]))
+                Game::logMsg("VR settings test click: row %d (%s) is greyed out, not clicked (as the trigger)", found, rows[found].label);
+            else
+            {
+                if (foundTab != g_Tab)
+                    SwitchSettingsTab(foundTab);
+                row = found;
+                zone = wantZone;
+                testClick = true;
+                Game::logMsg("VR settings test click: row %d (%s) zone %d tab %d", row, rows[row].label, zone, g_Tab);
+            }
+        }
+    }
     if (row != m_SettingsHover || zone != m_SettingsHoverZone)
     {
         if (row >= 0 && row != m_SettingsHover)
@@ -3819,9 +3892,9 @@ void VR::UpdateSettingsPanel()
     // Full trigger pull (a resting finger on the PS VR2 Sense trigger reads
     // 0.6-0.7, see the menu) or A / Cross (MenuSelect), as in the game menus.
     static bool s_panelTrigLatch;
-    const bool click = MenuTriggerClickHeld(s_panelTrigLatch) || MenuSelectHeld();
+    const bool click = (MenuTriggerClickHeld(s_panelTrigLatch) || MenuSelectHeld()) && !testClick;
     const bool back = MenuBackHeld();
-    const bool clickEdge = click && !m_SettingsClickHeld;
+    const bool clickEdge = testClick || (click && !m_SettingsClickHeld);
     const bool backEdge = back && !m_SettingsBackHeld;
     // Diagnostic (2026-11-11: clicks on some Debug rows seemed lost): every
     // trigger press/release with what is under the pointer.

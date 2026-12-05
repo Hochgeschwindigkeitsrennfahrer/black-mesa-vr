@@ -143,7 +143,9 @@ while IFS= read -r line || [[ -n $line ]]; do
 		unfake) grep -v "^$arg " "$out/VR/fake.txt" > "$out/VR/fake.tmp" || true; mv "$out/VR/fake.tmp" "$out/VR/fake.txt" ;;
 		shot) if window_shot "$out/$arg.png"; then echo "shot $arg"; else echo "shot $arg FAILED"; fi ;;
 		log) if [[ -n ${BMVR_FLAT:-} ]]; then cp "$CONSOLE" "$out/console-$(date +%H%M%S).txt"; else cp "$out/bmvr_log.txt" "$out/log-$(date +%H%M%S).txt"; fi ;;
-		paneltab) echo "$arg" > "$out/VR/paneltab.txt"   # open VR panel: switch to tab N (0 GENERAL .. 5 DEBUG)
+		paneltab) echo "$arg" > "$out/VR/paneltab.txt"   # VR panel (opens it if closed): switch to tab N (0 GENERAL .. 5 DEBUG)
+			sleep 0.5 ;;
+		panelclick) printf '%s\n' "$arg" > "$out/VR/panelclick.txt"   # VR panel (opens it if closed): click the row labelled <arg> ("Label|minus" / "Label|plus" for number rows)
 			sleep 0.5 ;;
 		click) echo "$arg" > "$out/VR/click.txt"   # left click at game-window x y (posted like the laser's menu click)
 			sleep 0.5 ;;
