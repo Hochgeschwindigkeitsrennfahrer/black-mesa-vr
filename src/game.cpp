@@ -236,71 +236,102 @@ C_BaseEntity* Game::LocalPlayerUseEntity()
     return ResolveEntityFromHandle(handle);
 }
 
-C_BaseEntity* Game::ResolveEntityFromHandle(uint32_t handle)
+int Game::ClientIndexFromHandle(uint32_t handle)
 {
     if (!m_ClientEntityList || handle == 0 || handle == 0xFFFFFFFFu)
-        return nullptr;
-    constexpr uint32_t kEntryMask = 0x1FFFu;
+        return 0;
     void* entity = m_ClientEntityList->GetClientEntityFromHandle(static_cast<int>(handle));
     if (!entity)
-        return nullptr;
-    int idx = static_cast<int>(handle & kEntryMask);
-    if (m_ClientEntityList->GetClientEntity(idx) != entity)
+        return 0;
+    const int idx = static_cast<int>(handle & Offsets::kEHandleEntryMask);
+    if (m_ClientEntityList->GetClientEntity(idx) == entity)
+        return idx;
+    const int hi = m_ClientEntityList->GetHighestEntityIndex();
+    for (int e = 1; e <= hi; ++e)
     {
-        idx = 0;
-        const int hi = m_ClientEntityList->GetHighestEntityIndex();
-        for (int e = 1; e <= hi; ++e)
-        {
-            if (m_ClientEntityList->GetClientEntity(e) == entity)
-            {
-                idx = e;
-                break;
-            }
-        }
+        if (m_ClientEntityList->GetClientEntity(e) == entity)
+            return e;
     }
-    return idx > 0 ? static_cast<C_BaseEntity*>(entity) : nullptr;
+    return 0;
+}
+
+C_BaseEntity* Game::ResolveEntityFromHandle(uint32_t handle)
+{
+    const int idx = ClientIndexFromHandle(handle);
+    return idx > 0 ? static_cast<C_BaseEntity*>(m_ClientEntityList->GetClientEntity(idx)) : nullptr;
+}
+
+namespace
+{
+    // VEngineServer021 (single player: the server runs in this process).
+    void* EngineServer()
+    {
+        static void* s_engineServer = nullptr;
+        static bool s_tried = false;
+        if (!s_tried)
+        {
+            s_tried = true;
+            s_engineServer = GetInterfaceAny("engine.dll", { "VEngineServer021" });
+            Game::logMsg("VEngineServer021 %s", s_engineServer ? "found" : "missing");
+        }
+        return s_engineServer;
+    }
 }
 
 void* Game::ServerEntityByIndex(int index)
 {
-    static void* s_engineServer = nullptr;
-    if (!s_engineServer)
-        s_engineServer = GetInterfaceAny("engine.dll", { "VEngineServer021" });
-    if (!s_engineServer || index <= 0 || index >= 0x1000)
+    void* server = EngineServer();
+    if (!server || index <= 0 || index > static_cast<int>(Offsets::kEHandleEntryMask))
         return nullptr;
-    using tPEntityOfEntIndex = void*(__thiscall*)(void*, int);
-    void** vt = *reinterpret_cast<void***>(s_engineServer);
-    void* edict = reinterpret_cast<tPEntityOfEntIndex>(vt[Offsets::kEngineServer_PEntityOfEntIndexVt])(s_engineServer, index);
-    return edict ? *reinterpret_cast<void**>(static_cast<char*>(edict) + Offsets::kEdict_Unknown) : nullptr;
+    void* entity = nullptr;
+    BMVR_TRY
+    {
+        // PEntityOfEntIndex bounds-checks the index itself.
+        using tPEntityOfEntIndex = void*(__thiscall*)(void*, int);
+        void** vt = *reinterpret_cast<void***>(server);
+        void* edict = reinterpret_cast<tPEntityOfEntIndex>(vt[Offsets::kEngineServer_PEntityOfEntIndexVt])(server, index);
+        entity = edict ? *reinterpret_cast<void**>(static_cast<char*>(edict) + Offsets::kEdict_Unknown) : nullptr;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        entity = nullptr;
+    }
+    return entity;
+}
+
+uint32_t Game::ActiveWeaponHandle()
+{
+    void* player = GetLocalPlayerEntity();
+    if (!player)
+        return 0;
+    uint32_t h = 0;
+    BMVR_TRY
+    {
+        h = *reinterpret_cast<const uint32_t*>(
+            reinterpret_cast<uintptr_t>(player) + Offsets::kCBaseCombatCharacter_hActiveWeapon);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        h = 0;
+    }
+    return h == 0xFFFFFFFFu ? 0 : h;
+}
+
+void* Game::ServerActiveWeapon()
+{
+    const uint32_t h = ActiveWeaponHandle();
+    return h ? ServerEntityByIndex(static_cast<int>(h & Offsets::kEHandleEntryMask)) : nullptr;
 }
 
 int Game::ReadServerActiveWeaponClip()
 {
-    void* player = GetLocalPlayerEntity();
-    if (!player)
+    char* weapon = static_cast<char*>(ServerActiveWeapon());
+    if (!weapon)
         return -1;
-    static void* s_engineServer = nullptr;
-    if (!s_engineServer)
-        s_engineServer = GetInterfaceAny("engine.dll", { "VEngineServer021" });
-    if (!s_engineServer)
-        return -1;
-    using tPEntityOfEntIndex = void*(__thiscall*)(void*, int);
     int serverClip = -1;
     BMVR_TRY
     {
-        // Same lookup as SetServerActiveWeaponClip below.
-        constexpr int kActiveWeapon = 0xFA4;
-        const uint32_t h = *reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(player) + kActiveWeapon);
-        const int index = static_cast<int>(h & 0xFFF);
-        if (index > 0 && index < 0xFFF)
-        {
-            void** vt = *reinterpret_cast<void***>(s_engineServer);
-            auto pEnt = reinterpret_cast<tPEntityOfEntIndex>(vt[Offsets::kEngineServer_PEntityOfEntIndexVt]);
-            void* edict = pEnt(s_engineServer, index);
-            void* entity = edict ? *reinterpret_cast<void**>(static_cast<char*>(edict) + Offsets::kEdict_Unknown) : nullptr;
-            if (entity)
-                serverClip = *reinterpret_cast<int*>(static_cast<char*>(entity) + Offsets::kServerWeapon_Clip1);
-        }
+        serverClip = *reinterpret_cast<int*>(weapon + Offsets::kServerWeapon_Clip1);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -311,49 +342,26 @@ int Game::ReadServerActiveWeaponClip()
 
 bool Game::SetServerActiveWeaponClip(int expectClip, int newClip, bool allowRaise)
 {
-    void* player = GetLocalPlayerEntity();
     // Black Mesa is single player: the server runs in this process.
-    if (!player)
-        return false;
-    static void* s_engineServer = nullptr;
-    static bool s_tried = false;
-    if (!s_tried)
-    {
-        s_tried = true;
-        s_engineServer = GetInterfaceAny("engine.dll", { "VEngineServer021" });
-        Game::logMsg("Mag discard: VEngineServer021 %s", s_engineServer ? "found" : "missing");
-    }
-    if (!s_engineServer)
-        return false;
-    using tPEntityOfEntIndex = void*(__thiscall*)(void*, int);
+    char* weapon = static_cast<char*>(ServerActiveWeapon());
     bool ok = false;
     int serverClip = -1;
-    BMVR_TRY
+    if (weapon)
     {
-        constexpr int kActiveWeapon = 0xFA4;
-        const uint32_t h = *reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(player) + kActiveWeapon);
-        const int index = static_cast<int>(h & 0xFFF);
-        if (index > 0 && index < 0xFFF)
+        BMVR_TRY
         {
-            void** vt = *reinterpret_cast<void***>(s_engineServer);
-            auto pEnt = reinterpret_cast<tPEntityOfEntIndex>(vt[Offsets::kEngineServer_PEntityOfEntIndexVt]);
-            void* edict = pEnt(s_engineServer, index);
-            void* entity = edict ? *reinterpret_cast<void**>(static_cast<char*>(edict) + Offsets::kEdict_Unknown) : nullptr;
-            if (entity)
+            int* clip = reinterpret_cast<int*>(weapon + Offsets::kServerWeapon_Clip1);
+            serverClip = *clip;
+            if (serverClip == expectClip && newClip >= 0 && newClip <= serverClip + (allowRaise ? 1 : 0))
             {
-                int* clip = reinterpret_cast<int*>(static_cast<char*>(entity) + Offsets::kServerWeapon_Clip1);
-                serverClip = *clip;
-                if (serverClip == expectClip && newClip >= 0 && newClip <= serverClip + (allowRaise ? 1 : 0))
-                {
-                    *clip = newClip;
-                    ok = true;
-                }
+                *clip = newClip;
+                ok = true;
             }
         }
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        ok = false;
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            ok = false;
+        }
     }
     Game::logMsg("Mag discard: server clip %d (expected %d) -> %s", serverClip, expectClip,
         ok ? std::to_string(newClip).c_str() : "not changed");
@@ -366,38 +374,27 @@ bool Game::ClampServerWeaponDeploy(float capSec)
     static int s_ticksLeft = 0;
     static float s_switchTime = -1.f;
     static int s_switchClip = 0;
-    void* player = GetLocalPlayerEntity();
-    if (!player || !m_BaseClient)
+    if (!GetLocalPlayerEntity() || !m_BaseClient)
         return false;
-    static void* s_engineServer = nullptr;
-    if (!s_engineServer)
-        s_engineServer = GetInterfaceAny("engine.dll", { "VEngineServer021" });
-    if (!s_engineServer)
-        return false;
+    const uint32_t h = ActiveWeaponHandle();
+    char* entity = h ? static_cast<char*>(ServerEntityByIndex(static_cast<int>(h & Offsets::kEHandleEntryMask))) : nullptr;
     bool changed = false;
     BMVR_TRY
     {
-        constexpr int kActiveWeapon = 0xFA4;
-        const uint32_t h = *reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(player) + kActiveWeapon);
         if (h != s_lastHandle)
         {
             s_lastHandle = h;
             s_ticksLeft = 4; // the deploy timer is set in the switch, a tick or two before/after the handle shows
             s_switchTime = -1.f;
         }
-        const int index = static_cast<int>(h & 0xFFF);
-        if (index > 0 && index < 0xFFF && s_ticksLeft == 0 && s_switchTime >= 0.f)
+        if (entity && s_ticksLeft == 0 && s_switchTime >= 0.f)
         {
             // Log how long after the switch the first shot left (clip dropped).
-            void** vt0 = *reinterpret_cast<void***>(s_engineServer);
-            using tPEnt0 = void*(__thiscall*)(void*, int);
-            void* ed0 = reinterpret_cast<tPEnt0>(vt0[Offsets::kEngineServer_PEntityOfEntIndexVt])(s_engineServer, index);
-            char* en0 = ed0 ? *reinterpret_cast<char**>(static_cast<char*>(ed0) + Offsets::kEdict_Unknown) : nullptr;
             const uintptr_t gp0 = *reinterpret_cast<uintptr_t*>(m_BaseClient + Offsets::kClientGpGlobalsPtr);
-            if (en0 && gp0)
+            if (gp0)
             {
                 const float t = *reinterpret_cast<float*>(gp0 + Offsets::kCGlobalVars_curtime);
-                if (*reinterpret_cast<int*>(en0 + Offsets::kServerWeapon_Clip1) < s_switchClip)
+                if (*reinterpret_cast<int*>(entity + Offsets::kServerWeapon_Clip1) < s_switchClip)
                 {
                     Game::logMsg("Quick draw: first shot %.3f s after the switch", t - s_switchTime);
                     s_switchTime = -1.f;
@@ -406,16 +403,11 @@ bool Game::ClampServerWeaponDeploy(float capSec)
                     s_switchTime = -1.f;
             }
         }
-        if (s_ticksLeft > 0 && index > 0 && index < 0xFFF)
+        if (s_ticksLeft > 0 && entity)
         {
             --s_ticksLeft;
             const uintptr_t gp = *reinterpret_cast<uintptr_t*>(m_BaseClient + Offsets::kClientGpGlobalsPtr);
-            void** vt = *reinterpret_cast<void***>(s_engineServer);
-            using tPEntityOfEntIndex = void*(__thiscall*)(void*, int);
-            auto pEnt = reinterpret_cast<tPEntityOfEntIndex>(vt[Offsets::kEngineServer_PEntityOfEntIndexVt]);
-            void* edict = pEnt(s_engineServer, index);
-            char* entity = edict ? *reinterpret_cast<char**>(static_cast<char*>(edict) + Offsets::kEdict_Unknown) : nullptr;
-            if (gp && entity)
+            if (gp)
             {
                 const float now = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_curtime);
                 const float limit = now + capSec;
@@ -439,8 +431,7 @@ bool Game::ClampServerWeaponDeploy(float capSec)
                 }
                 {
                     const int lp = m_EngineClient ? m_EngineClient->GetLocalPlayer() : 0;
-                    void* edp = lp > 0 ? pEnt(s_engineServer, lp) : nullptr;
-                    char* sp = edp ? *reinterpret_cast<char**>(static_cast<char*>(edp) + Offsets::kEdict_Unknown) : nullptr;
+                    char* sp = lp > 0 ? static_cast<char*>(ServerEntityByIndex(lp)) : nullptr;
                     if (sp)
                     {
                         float* pn = reinterpret_cast<float*>(sp + Offsets::kServerPlayer_NextAttack);
@@ -466,13 +457,7 @@ bool Game::ClampServerWeaponDeploy(float capSec)
 
 C_BaseEntity* Game::GetActiveWeaponEntity()
 {
-    void* player = GetLocalPlayerEntity();
-    if (!player)
-        return nullptr;
-    constexpr int kActiveWeapon = 0xFA4;
-    const uint32_t h = *reinterpret_cast<const uint32_t*>(
-        reinterpret_cast<uintptr_t>(player) + kActiveWeapon);
-    return ResolveEntityFromHandle(h);
+    return ResolveEntityFromHandle(ActiveWeaponHandle());
 }
 
 const char* Game::GetEntityModelName(C_BaseEntity* entity)
@@ -483,7 +468,7 @@ const char* Game::GetEntityModelName(C_BaseEntity* entity)
     BMVR_TRY
     {
         modelIndex = *reinterpret_cast<const short*>(
-            reinterpret_cast<uintptr_t>(entity) + 0x94);
+            reinterpret_cast<uintptr_t>(entity) + Offsets::kCBaseEntity_nModelIndex);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -1578,7 +1563,7 @@ namespace
     {
         BMVR_TRY
         {
-            return *reinterpret_cast<const short*>(reinterpret_cast<uintptr_t>(entity) + 0x94);
+            return *reinterpret_cast<const short*>(reinterpret_cast<uintptr_t>(entity) + Offsets::kCBaseEntity_nModelIndex);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -1630,7 +1615,7 @@ int Game::VisibleEntityModelIndex(int entityIndex, Vector& origin)
             return -1;
         origin = *reinterpret_cast<const Vector*>(
             reinterpret_cast<const char*>(ent) + Offsets::kCBaseEntity_AbsOrigin);
-        return *reinterpret_cast<const short*>(reinterpret_cast<const char*>(ent) + 0x94);
+        return *reinterpret_cast<const short*>(reinterpret_cast<const char*>(ent) + Offsets::kCBaseEntity_nModelIndex);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -2021,19 +2006,10 @@ int Game::CycleWeaponSelect(int direction)
     if (!player)
         return 0;
 
-    // client.dll FUN_100a3de0 RecvTable: m_hMyWeapons 0xEE4 count 0x30,
-    // m_hActiveWeapon 0xFA4. EHANDLE RecvProxy FUN_101d0220 uses 13-bit entry
-    // (mask 0x1FFF) with 12-bit networked index.
-    constexpr int kMyWeapons = 0xEE4;
-    constexpr int kActiveWeapon = 0xFA4;
-    constexpr int kMaxWeapons = 48;
-    constexpr uint32_t kInvalid = 0xFFFFFFFFu;
-    constexpr uint32_t kEntryMask = 0x1FFFu;
-
+    constexpr int kMaxWeapons = Offsets::kCBaseCombatCharacter_MaxWeapons;
     const auto* handles = reinterpret_cast<const uint32_t*>(
-        reinterpret_cast<uintptr_t>(player) + kMyWeapons);
-    const uint32_t active = *reinterpret_cast<const uint32_t*>(
-        reinterpret_cast<uintptr_t>(player) + kActiveWeapon);
+        reinterpret_cast<uintptr_t>(player) + Offsets::kCBaseCombatCharacter_hMyWeapons);
+    const uint32_t active = ActiveWeaponHandle();
 
     int indices[kMaxWeapons];
     int n = 0;
@@ -2041,25 +2017,7 @@ int Game::CycleWeaponSelect(int direction)
     for (int i = 0; i < kMaxWeapons; ++i)
     {
         const uint32_t h = handles[i];
-        if (h == 0 || h == kInvalid)
-            continue;
-        void* weapon = m_ClientEntityList->GetClientEntityFromHandle(static_cast<int>(h));
-        if (!weapon)
-            continue;
-        int idx = static_cast<int>(h & kEntryMask);
-        if (m_ClientEntityList->GetClientEntity(idx) != weapon)
-        {
-            idx = 0;
-            const int hi = m_ClientEntityList->GetHighestEntityIndex();
-            for (int e = 1; e <= hi; ++e)
-            {
-                if (m_ClientEntityList->GetClientEntity(e) == weapon)
-                {
-                    idx = e;
-                    break;
-                }
-            }
-        }
+        const int idx = ClientIndexFromHandle(h);
         if (idx <= 0)
             continue;
         if (h == active)
@@ -2087,13 +2045,9 @@ int Game::CollectInventoryWeapons(InventoryWeapon* out, int maxCount)
     if (!player)
         return 0;
 
-    constexpr int kMyWeapons = 0xEE4;
-    constexpr int kMaxWeapons = 48;
-    constexpr uint32_t kInvalid = 0xFFFFFFFFu;
-    constexpr uint32_t kEntryMask = 0x1FFFu;
-
+    constexpr int kMaxWeapons = Offsets::kCBaseCombatCharacter_MaxWeapons;
     const auto* handles = reinterpret_cast<const uint32_t*>(
-        reinterpret_cast<uintptr_t>(player) + kMyWeapons);
+        reinterpret_cast<uintptr_t>(player) + Offsets::kCBaseCombatCharacter_hMyWeapons);
     int n = 0;
     for (int i = 0; i < kMaxWeapons && n < maxCount; ++i)
     {
@@ -2106,29 +2060,11 @@ int Game::CollectInventoryWeapons(InventoryWeapon* out, int maxCount)
         {
             break;
         }
-        if (h == 0 || h == kInvalid)
-            continue;
-        void* weapon = m_ClientEntityList->GetClientEntityFromHandle(static_cast<int>(h));
-        if (!weapon)
-            continue;
-        int idx = static_cast<int>(h & kEntryMask);
-        if (m_ClientEntityList->GetClientEntity(idx) != weapon)
-        {
-            idx = 0;
-            const int hi = m_ClientEntityList->GetHighestEntityIndex();
-            for (int e = 1; e <= hi; ++e)
-            {
-                if (m_ClientEntityList->GetClientEntity(e) == weapon)
-                {
-                    idx = e;
-                    break;
-                }
-            }
-        }
+        const int idx = ClientIndexFromHandle(h);
         if (idx <= 0)
             continue;
         out[n].entityIndex = idx;
-        out[n].modelName = GetEntityModelName(static_cast<C_BaseEntity*>(weapon));
+        out[n].modelName = GetEntityModelName(static_cast<C_BaseEntity*>(m_ClientEntityList->GetClientEntity(idx)));
         out[n].networkName = GetEntityNetworkName(idx);
         ++n;
     }

@@ -203,6 +203,18 @@ public:
 
     // client.dll DT_BasePlayer RecvTable FUN_100b6a00: m_hUseEntity.
     static constexpr int kCBasePlayer_hUseEntity = 0x1344;
+    // client.dll DT_BaseCombatCharacter RecvTable FUN_100a3de0: m_hActiveWeapon
+    // (the weapon in hand, an EHANDLE) and m_hMyWeapons (48 EHANDLEs, the
+    // inventory). Moved here from game.cpp (2026-12-05), where they were
+    // hard-coded five times and missed by the startup offset checks.
+    static constexpr int kCBaseCombatCharacter_hActiveWeapon = 0xFA4;
+    static constexpr int kCBaseCombatCharacter_hMyWeapons = 0xEE4;
+    static constexpr int kCBaseCombatCharacter_MaxWeapons = 48;
+    // client.dll C_BaseEntity m_nModelIndex (short; RecvProp "m_nModelIndex").
+    static constexpr int kCBaseEntity_nModelIndex = 0x94;
+    // EHANDLE entry bits: client.dll's EHANDLE RecvProxy FUN_101d0220 masks
+    // the entry with 0x1FFF (13 bits; the serial number is above them).
+    static constexpr unsigned kEHandleEntryMask = 0x1FFFu;
 
     // server.dll CBlackMesaPlayer::GetShootAngles, vtable +0x240. Verified by
     // disassembling all 0x8C bytes at this RVA in the shipped server.dll: it

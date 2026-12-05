@@ -76,6 +76,11 @@ public:
     // not holding a pickup.
     C_BaseEntity* LocalPlayerUseEntity();
     C_BaseEntity* ResolveEntityFromHandle(uint32_t handle);
+    // Client entity index of an EHANDLE (0 = none). Every handle -> index
+    // lookup goes through here (entry mask, stale-handle fallback scan).
+    int ClientIndexFromHandle(uint32_t handle);
+    // m_hActiveWeapon of the local player (0 = none / unreadable).
+    uint32_t ActiveWeaponHandle();
     C_BaseEntity* GetActiveWeaponEntity();
     C_BaseEntity* GetViewModelEntity();
     bool GetEntityAttachment(C_BaseEntity* entity, const char* name, Vector& origin, QAngle& angles);
@@ -159,6 +164,9 @@ public:
     // Server CBaseEntity of an entity index (single player: the server is in
     // this process), via VEngineServer021 PEntityOfEntIndex; nullptr if none.
     void* ServerEntityByIndex(int index);
+    // Server CBaseEntity of the local player's active weapon (nullptr if none).
+    // The one lookup behind every server clip / attack-time access.
+    void* ServerActiveWeapon();
     // Quick draw: right after the active weapon changed, cuts the server weapon's
     // next primary / secondary attack time (the deploy wait) to curtime + capSec.
     // Call every usercmd; returns true on the tick it shortened a timer.
