@@ -1248,6 +1248,54 @@ namespace
         return true;
     }
 
+    // A glove turn held relative to the gun: rel = G^T W when the hold
+    // starts (G = gun axes, W = the glove's unit rotation), N = G rel each
+    // frame after. Shared by the fist-on-a-bar lock and the Blue Shift bolt
+    // rail.
+    // The gun's axes (columns: forward, right, up) the draw code published.
+    void LoadGunAxes(float G[3][3])
+    {
+        for (int c = 0; c < 3; ++c)
+            for (int r = 0; r < 3; ++r)
+                G[r][c] = MagReload::g_GunAxes[c * 3 + r].load(std::memory_order_relaxed);
+    }
+
+    void GunRelativeTurn(const float G[3][3], const float W[3][3], float rel[3][3])
+    {
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                rel[r][c] = G[0][r] * W[0][c] + G[1][r] * W[1][c] + G[2][r] * W[2][c];
+    }
+
+    void TurnFromGun(const float G[3][3], const float rel[3][3], float N[3][3])
+    {
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                N[r][c] = G[r][0] * rel[0][c] + G[r][1] * rel[1][c] + G[r][2] * rel[2][c];
+    }
+
+    // The glove's world matrix turned from W to N (scale s) about pivot P:
+    // t' = P + N W^T (t - P). localOut (optional): W^T (t - P), the glove
+    // origin in the old turn's frame about P.
+    void TurnGloveAbout(VrHandMatrix4& world, float s, const float N[3][3], const float W[3][3], const Vector& P,
+        float* localOut = nullptr)
+    {
+        const float t[3] = { VrHandMath::Get(world, 0, 3) - P.x, VrHandMath::Get(world, 1, 3) - P.y,
+            VrHandMath::Get(world, 2, 3) - P.z };
+        float lt[3];
+        for (int k = 0; k < 3; ++k)
+            lt[k] = W[0][k] * t[0] + W[1][k] * t[1] + W[2][k] * t[2];
+        if (localOut)
+            std::memcpy(localOut, lt, sizeof(lt));
+        const float Pv[3] = { P.x, P.y, P.z };
+        for (int r = 0; r < 3; ++r)
+        {
+            for (int c = 0; c < 3; ++c)
+                VrHandMath::Set(world, r, c, s * N[r][c]);
+            VrHandMath::Set(world, r, 3, Pv[r] + N[r][0] * lt[0] + N[r][1] * lt[1] + N[r][2] * lt[2]);
+        }
+    }
+
     // LadderHandWrap: turn and move the glove's world matrix so its fist closes
     // round the rung. The knuckle line (pinky -> index knuckle) is the axis of
     // the tunnel through a closed fist: the smallest rotation lays it along
@@ -1455,20 +1503,7 @@ namespace
                 s_joints[k] = FindNameIndex(asset.jointNames, names[k]);
         }
         auto jointWorld = [&](int j, Vector& out) {
-            if (j < 0 || static_cast<size_t>(j) >= palette.size() || static_cast<size_t>(j) >= asset.bindMatrices.size())
-                return false;
-            const VrHandMatrix4& bind = asset.bindMatrices[static_cast<size_t>(j)];
-            const float b[3] = { VrHandMath::Get(bind, 0, 3), VrHandMath::Get(bind, 1, 3), VrHandMath::Get(bind, 2, 3) };
-            const auto& r = palette[static_cast<size_t>(j)].v;
-            float m[3];
-            for (int row = 0; row < 3; ++row)
-                m[row] = r[row * 4 + 0] * b[0] + r[row * 4 + 1] * b[1] + r[row * 4 + 2] * b[2] + r[row * 4 + 3];
-            float w[3];
-            for (int row = 0; row < 3; ++row)
-                w[row] = VrHandMath::Get(world, row, 0) * m[0] + VrHandMath::Get(world, row, 1) * m[1]
-                    + VrHandMath::Get(world, row, 2) * m[2] + VrHandMath::Get(world, row, 3);
-            out = Vector(w[0], w[1], w[2]);
-            return true;
+            return GloveJointWorld(asset, palette, world, j, out);
         };
         Vector sum(0.f, 0.f, 0.f);
         for (int k = 0; k < 4; ++k)
@@ -2091,9 +2126,7 @@ bool BmVrGloves::DrawForEye(
             static float s_tunAx0[3]{};
             const bool lock = MagReload::g_GloveLockTurn.load(std::memory_order_relaxed);
             float G[3][3];
-            for (int c = 0; c < 3; ++c)
-                for (int r = 0; r < 3; ++r)
-                    G[r][c] = MagReload::g_GunAxes[c * 3 + r].load(std::memory_order_relaxed);
+            LoadGunAxes(G);
             float s = 0.f;
             for (int r = 0; r < 3; ++r)
                 s += VrHandMath::Get(world, r, 0) * VrHandMath::Get(world, r, 0);
@@ -2199,34 +2232,17 @@ bool BmVrGloves::DrawForEye(
                     }
                 }
                 if (!s_lockWas)
-                {
-                    // rel = G^T * W
-                    for (int r = 0; r < 3; ++r)
-                        for (int c = 0; c < 3; ++c)
-                            s_rel[r][c] = G[0][r] * W[0][c] + G[1][r] * W[1][c] + G[2][r] * W[2][c];
-                }
+                    GunRelativeTurn(G, W, s_rel);
                 float N[3][3];
-                for (int r = 0; r < 3; ++r)
-                    for (int c = 0; c < 3; ++c)
-                        N[r][c] = G[r][0] * s_rel[0][c] + G[r][1] * s_rel[1][c] + G[r][2] * s_rel[2][c];
+                TurnFromGun(G, s_rel, N);
                 // About the fist: t' = F + N W^T (t - F).
                 Vector cf, cr, cu;
                 QAngle::AngleVectors(*angles[0], &cf, &cr, &cu);
                 const Vector F = *origins[0] + cf * MagReload::g_LeftPalmLocal[0].load(std::memory_order_relaxed)
                     + cr * MagReload::g_LeftPalmLocal[1].load(std::memory_order_relaxed)
                     + cu * MagReload::g_LeftPalmLocal[2].load(std::memory_order_relaxed);
-                const float t[3] = { VrHandMath::Get(world, 0, 3) - F.x, VrHandMath::Get(world, 1, 3) - F.y,
-                    VrHandMath::Get(world, 2, 3) - F.z };
                 float lt[3];
-                for (int k = 0; k < 3; ++k)
-                    lt[k] = W[0][k] * t[0] + W[1][k] * t[1] + W[2][k] * t[2];
-                const float Fv[3] = { F.x, F.y, F.z };
-                for (int r = 0; r < 3; ++r)
-                {
-                    for (int c = 0; c < 3; ++c)
-                        VrHandMath::Set(world, r, c, s * N[r][c]);
-                    VrHandMath::Set(world, r, 3, Fv[r] + N[r][0] * lt[0] + N[r][1] * lt[1] + N[r][2] * lt[2]);
-                }
+                TurnGloveAbout(world, s, N, W, F, lt);
                 // The pinch onto the lever: the held pinch point, turned with
                 // the glove, moved onto the lever's grip point.
                 const unsigned hms = MagReload::g_HandleTargetMs.load(std::memory_order_relaxed);
@@ -2317,37 +2333,20 @@ bool BmVrGloves::DrawForEye(
             if ((on || offW > 0.f) && s > 1e-6f)
             {
                 float G[3][3], W[3][3];
-                for (int c = 0; c < 3; ++c)
-                    for (int r = 0; r < 3; ++r)
-                        G[r][c] = MagReload::g_GunAxes[c * 3 + r].load(std::memory_order_relaxed);
+                LoadGunAxes(G);
                 for (int r = 0; r < 3; ++r)
                     for (int c = 0; c < 3; ++c)
                         W[r][c] = VrHandMath::Get(world, r, c) / s;
                 if (on && !s_railTurnWas)
-                    for (int r = 0; r < 3; ++r)
-                        for (int c = 0; c < 3; ++c)
-                            s_railRel[r][c] = G[0][r] * W[0][c] + G[1][r] * W[1][c] + G[2][r] * W[2][c];
+                    GunRelativeTurn(G, W, s_railRel);
                 float N[3][3];
-                for (int r = 0; r < 3; ++r)
-                    for (int c = 0; c < 3; ++c)
-                        N[r][c] = G[r][0] * s_railRel[0][c] + G[r][1] * s_railRel[1][c] + G[r][2] * s_railRel[2][c];
+                TurnFromGun(G, s_railRel, N);
                 Vector cf, cr, cu;
                 QAngle::AngleVectors(*angles[0], &cf, &cr, &cu);
                 const Vector P = *origins[0] + cf * MagReload::g_GloveRailPivot[0].load(std::memory_order_relaxed)
                     + cr * MagReload::g_GloveRailPivot[1].load(std::memory_order_relaxed)
                     + cu * MagReload::g_GloveRailPivot[2].load(std::memory_order_relaxed);
-                const float t[3] = { VrHandMath::Get(world, 0, 3) - P.x, VrHandMath::Get(world, 1, 3) - P.y,
-                    VrHandMath::Get(world, 2, 3) - P.z };
-                float lt[3];
-                for (int k = 0; k < 3; ++k)
-                    lt[k] = W[0][k] * t[0] + W[1][k] * t[1] + W[2][k] * t[2];
-                const float Pv[3] = { P.x, P.y, P.z };
-                for (int r = 0; r < 3; ++r)
-                {
-                    for (int c = 0; c < 3; ++c)
-                        VrHandMath::Set(world, r, c, s * N[r][c]);
-                    VrHandMath::Set(world, r, 3, Pv[r] + N[r][0] * lt[0] + N[r][1] * lt[1] + N[r][2] * lt[2]);
-                }
+                TurnGloveAbout(world, s, N, W, P);
                 // Only while the magazine pass refreshed it just now: the lock
                 // counts as on for 100 ms, and the hand published against a
                 // magazine frame no longer drawn was not placed at all: the
