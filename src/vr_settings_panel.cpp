@@ -3827,12 +3827,70 @@ void VR::UpdateSettingsPanel()
             }
         }
     }
-    // Test aid: VR/panelclick.txt "<row label>[|minus|plus]" clicks that row
-    // as the trigger would (bm-scenario "panelclick"; aiming the fake laser
-    // took calibration runs, user 2026-12-05). The row's tab is shown first;
-    // label match ignores case, the first row on the shown tab wins.
+    // Test aid: VR/panelclick.txt (bm-scenario "panelclick"; aiming the fake
+    // laser took calibration runs, user 2026-12-05). One line:
+    //   "<row label>"           one click on the row (its button / value)
+    //   "<row label>|minus|plus" one step of a number row
+    //   "<row label>=<value>"   clicks (one per frame, picker cell included)
+    //                           until the row shows <value>: on/off, a number,
+    //                           a choice / preset name ("Custom" too), a
+    //                           button's action
+    // The row's tab is shown first; labels ignore case (Bind rows: their
+    // label or fmt, e.g. "L.face1"), the first match on the shown tab wins.
+    // Greyed-out rows are refused, as by the trigger.
     bool testClick = false;
     {
+        static int s_tcRow = -1, s_tcLeft = 0;
+        static std::string s_tcWant;
+        const auto& rows = Rows();
+        auto name = [](const Row& rr) { return (rr.label && *rr.label) ? rr.label : (rr.fmt ? rr.fmt : "?"); };
+        auto rowTab = [&](int idx) {
+            int t = -1;
+            for (int i = 0; i <= idx && i < static_cast<int>(rows.size()); ++i)
+                t += rows[i].kind == RowKind::Tab ? 1 : 0;
+            return t;
+        };
+        auto lower = [](std::string v) {
+            for (char& ch : v)
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            return v;
+        };
+        // Shown value without " (default)" / " (MP5)" decorations.
+        auto shown = [&](const Row& rr) -> std::string {
+            std::string v;
+            if (rr.kind == RowKind::Preset)
+                v = PresetText(rr);
+            else if (rr.kind == RowKind::BindPreset)
+                v = BindPresetText();
+            else if (rr.kind == RowKind::Choice)
+                v = ChoiceText(rr);
+            else if (rr.kind == RowKind::Bind)
+                v = bmvr::BindActionLabel(BindRowAction(rr));
+            constexpr const char* kDef = " (default)";
+            if (v.size() > std::strlen(kDef) && v.compare(v.size() - std::strlen(kDef), std::string::npos, kDef) == 0)
+                v.resize(v.size() - std::strlen(kDef));
+            return lower(v);
+        };
+        auto matches = [&](const Row& rr, const std::string& want) -> bool {
+            const std::string w = lower(want);
+            if (rr.kind == RowKind::Toggle && rr.b)
+            {
+                bool on = w == "on" || w == "true" || w == "1" || w == "yes";
+                // Named toggles (fmt "Right|Left").
+                if (rr.fmt)
+                {
+                    const std::vector<std::string> o = ChoiceOptions(rr);
+                    if (o.size() == 2 && lower(o[1]) == w)
+                        on = true;
+                }
+                return *rr.b == on;
+            }
+            if (rr.kind == RowKind::Number && rr.f)
+                return std::fabs(*rr.f - static_cast<float>(std::atof(want.c_str()))) <= rr.step * 0.5f;
+            // "Dynamic (MP5)" also matches "Dynamic".
+            const std::string v = shown(rr);
+            return v == w || v.rfind(w + " (", 0) == 0;
+        };
         const std::string clickFile = bmvr::VrFilePath("panelclick.txt");
         if (FILE* cf = std::fopen(clickFile.c_str(), "rb"))
         {
@@ -3844,20 +3902,32 @@ void VR::UpdateSettingsPanel()
             while (!want.empty() && (want.back() == '\n' || want.back() == '\r' || want.back() == ' '))
                 want.pop_back();
             int wantZone = 1;
-            if (const size_t bar = want.rfind('|'); bar != std::string::npos)
+            std::string wantValue;
+            bool setValue = false;
+            if (const size_t eq = want.find('='); eq != std::string::npos)
+            {
+                wantValue = want.substr(eq + 1);
+                want.resize(eq);
+                setValue = true;
+            }
+            else if (const size_t bar = want.rfind('|'); bar != std::string::npos)
             {
                 const std::string z = want.substr(bar + 1);
                 wantZone = z == "minus" ? 0 : z == "plus" ? 2 : 1;
                 want.resize(bar);
             }
-            const auto& rows = Rows();
             int found = -1, foundTab = -1;
             for (int i = 0, t = -1; i < static_cast<int>(rows.size()); ++i)
             {
                 if (rows[i].kind == RowKind::Tab)
                     ++t;
                 const Row& rr = rows[i];
-                if (rr.kind == RowKind::Tab || IsHeading(rr.kind) || !rr.label || _stricmp(rr.label, want.c_str()) != 0)
+                if (rr.kind == RowKind::Tab || IsHeading(rr.kind))
+                    continue;
+                const bool hit = (rr.label && _stricmp(rr.label, want.c_str()) == 0)
+                    || (rr.kind == RowKind::Bind && (_stricmp(BindRowLabel(rr).c_str(), want.c_str()) == 0
+                        || (rr.fmt && _stricmp(rr.fmt, want.c_str()) == 0)));
+                if (!hit)
                     continue;
                 if (found < 0 || (t == g_Tab && foundTab != g_Tab))
                 {
@@ -3865,10 +3935,18 @@ void VR::UpdateSettingsPanel()
                     foundTab = t;
                 }
             }
+            s_tcRow = -1;
             if (found < 0)
                 Game::logMsg("VR settings test click: no row \"%s\"", want.c_str());
             else if (RowDisabled(rows[found]))
-                Game::logMsg("VR settings test click: row %d (%s) is greyed out, not clicked (as the trigger)", found, rows[found].label);
+                Game::logMsg("VR settings test click: row %d (%s) is greyed out, not clicked (as the trigger)", found, name(rows[found]));
+            else if (setValue)
+            {
+                s_tcRow = found;
+                s_tcWant = wantValue;
+                s_tcLeft = rows[found].kind == RowKind::Number ? 400 : 24;
+                Game::logMsg("VR settings test click: row %d (%s) -> \"%s\"", found, name(rows[found]), wantValue.c_str());
+            }
             else
             {
                 if (foundTab != g_Tab)
@@ -3876,7 +3954,60 @@ void VR::UpdateSettingsPanel()
                 row = found;
                 zone = wantZone;
                 testClick = true;
-                Game::logMsg("VR settings test click: row %d (%s) zone %d tab %d", row, rows[row].label, zone, g_Tab);
+                Game::logMsg("VR settings test click: row %d (%s) zone %d tab %d", row, name(rows[row]), zone, g_Tab);
+            }
+        }
+        else if (s_tcRow >= 0)
+        {
+            const Row& rr = rows[s_tcRow];
+            const int t = rowTab(s_tcRow);
+            if (t != g_Tab)
+                SwitchSettingsTab(t);
+            else if (g_PickerRow == s_tcRow)
+            {
+                // Picker open on this row: click the wanted cell.
+                int cell = -1;
+                const std::string w = lower(s_tcWant);
+                if (PickerIsChoice())
+                {
+                    const std::vector<std::string> o = ChoiceOptions(rr);
+                    for (int k = 0; k < static_cast<int>(o.size()) && cell < 0; ++k)
+                        cell = lower(o[k]) == w ? k : -1;
+                }
+                else
+                    for (int a = 0; a < bmvr::kBindActionCount && cell < 0; ++a)
+                        cell = lower(bmvr::BindActionLabel(static_cast<bmvr::BindAction>(a))) == w ? a : -1;
+                if (cell < 0)
+                {
+                    Game::logMsg("VR settings test click: %s has no option \"%s\" (picker cancelled)", name(rr), s_tcWant.c_str());
+                    g_PickerRow = -1;
+                    m_SettingsDirty = true;
+                    s_tcRow = -1;
+                }
+                else
+                {
+                    row = 1000 + cell;
+                    zone = -1;
+                    testClick = true;
+                }
+            }
+            else if (matches(rr, s_tcWant))
+            {
+                Game::logMsg("VR settings test click: %s = %s (done)", name(rr), s_tcWant.c_str());
+                s_tcRow = -1;
+            }
+            else if (--s_tcLeft < 0)
+            {
+                Game::logMsg("VR settings test click: %s never showed \"%s\" (gave up)", name(rr), s_tcWant.c_str());
+                s_tcRow = -1;
+            }
+            else
+            {
+                row = s_tcRow;
+                zone = 1;
+                if (rr.kind == RowKind::Number && rr.f)
+                    zone = *rr.f < static_cast<float>(std::atof(s_tcWant.c_str())) ? 2 : 0;
+                testClick = true;
             }
         }
     }
