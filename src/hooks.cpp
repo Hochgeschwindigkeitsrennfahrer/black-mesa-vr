@@ -9583,13 +9583,6 @@ namespace
     constexpr int kClEventSound = 5004;       // old-style CL_EVENT_SOUND
     constexpr float kMutedEventCycle = 2.f;
 
-    // Headers already handled (gun + the always-idle hands viewmodel take
-    // turns here, so one slot would re-walk both every frame).
-    // muted: bit 0 fidget clips, bit 1 admire clips.
-    struct FidgetHdrState { unsigned char* hdr; int muted; };
-    FidgetHdrState g_FidgetHdrs[8]{};
-    unsigned g_FidgetHdrNext = 0;
-
     int FloatBits(float f)
     {
         int i;
@@ -9597,23 +9590,51 @@ namespace
         return i;
     }
 
-    void ApplyFidgetSoundMute(unsigned char* hdr)
+    // Studio headers a mute pass already handled, with the state it wrote
+    // (gun + the always-idle hands viewmodel take turns, so one slot would
+    // re-walk both every frame). Seen(): true when hdr already has `want`;
+    // else it records it and the caller patches.
+    template <int N>
+    struct HdrStateCache
     {
-        const bool muteFidget = bmvr::g_MuteFidgetSounds;
-        const bool muteAdmire = bmvr::g_MuteFidgetSounds && bmvr::g_SkipDrawAnim;
-        const int want = (muteFidget ? 1 : 0) | (muteAdmire ? 2 : 0);
-        if (!hdr)
-            return;
-        FidgetHdrState* slot = nullptr;
-        for (auto& st : g_FidgetHdrs)
-            if (st.hdr == hdr)
-                slot = &st;
-        if (slot && slot->muted == want)
-            return;
-        if (!slot)
-            slot = &g_FidgetHdrs[g_FidgetHdrNext++ & 7];
-        slot->hdr = hdr;
-        slot->muted = want;
+        struct Entry { unsigned char* hdr = nullptr; int state = 0; };
+        Entry e[N];
+        unsigned next = 0;
+        bool Seen(unsigned char* hdr, int want)
+        {
+            Entry* slot = nullptr;
+            for (auto& st : e)
+                if (st.hdr == hdr)
+                    slot = &st;
+            if (slot && slot->state == want)
+                return true;
+            if (!slot)
+                slot = &e[next++ % N];
+            slot->hdr = hdr;
+            slot->state = want;
+            return false;
+        }
+    };
+
+    // One animation event of a studio clip.
+    struct StudioEventInfo
+    {
+        float cycle;
+        int id;
+        int type;
+        const char* name;   // new-style events only (else nullptr)
+        bool Named(const char* n) const { return name && std::strncmp(name, n, std::strlen(n) + 1) == 0; }
+    };
+
+    // The one walker behind every event mute: for each clip of hdr,
+    // clipRule(lowercased label) says 1 = mute its matching events, 0 =
+    // restore them, -1 = leave the clip; match(event) picks the events.
+    // Muting moves an event past the clip end (cycle kMutedEventCycle, it
+    // never fires), remembered as an arm header patch; restoring writes the
+    // remembered original back. Returns the number of events changed.
+    template <class ClipRule, class EventMatch>
+    int ShiftStudioEvents(unsigned char* hdr, ClipRule clipRule, EventMatch match)
+    {
         int numSeq = 0, seqIndex = 0;
         BMVR_TRY
         {
@@ -9622,10 +9643,10 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
-            return;
+            return 0;
         }
         if (numSeq <= 0 || numSeq > 256 || seqIndex <= 0)
-            return;
+            return 0;
         int changed = 0;
         for (int s = 0; s < numSeq; ++s)
         {
@@ -9635,13 +9656,10 @@ namespace
             char low[96]{};
             for (int i = 0; i < 95 && label[i]; ++i)
                 low[i] = static_cast<char>(tolower(static_cast<unsigned char>(label[i])));
-            bool mute = false;
-            if (std::strstr(low, "fidget"))
-                mute = muteFidget;
-            else if (std::strstr(low, "admire"))
-                mute = muteAdmire;
-            else
+            const int rule = clipRule(static_cast<const char*>(low));
+            if (rule < 0)
                 continue;
+            const bool mute = rule > 0;
             unsigned char* desc = hdr + seqIndex + s * kStudioSeqDescSize;
             int numEv = 0, evIndex = 0;
             BMVR_TRY
@@ -9658,34 +9676,34 @@ namespace
             for (int e = 0; e < numEv; ++e)
             {
                 unsigned char* ev = desc + evIndex + e * kStudioEventSize;
-                float cycle = 0.f;
-                bool sound = false;
+                StudioEventInfo info{};
+                bool ok = true;
                 BMVR_TRY
                 {
-                    cycle = *reinterpret_cast<float*>(ev);
-                    const int id = *reinterpret_cast<int*>(ev + 4);
-                    const int type = *reinterpret_cast<int*>(ev + 8);
+                    info.cycle = *reinterpret_cast<float*>(ev);
+                    info.id = *reinterpret_cast<int*>(ev + 4);
+                    info.type = *reinterpret_cast<int*>(ev + 8);
                     const int nameOff = *reinterpret_cast<int*>(ev + kStudioEventNameIndex);
-                    if (type & kStudioEventNewStyle)
-                        sound = nameOff > 0
-                            && std::strncmp(reinterpret_cast<const char*>(ev + nameOff), "AE_CL_PLAYSOUND", 16) == 0;
-                    else
-                        sound = id == kClEventSound;
+                    info.name = ((info.type & kStudioEventNewStyle) && nameOff > 0)
+                        ? reinterpret_cast<const char*>(ev + nameOff) : nullptr;
+                    // Touch the name inside the guard (match() reads it).
+                    if (info.name)
+                        (void)*reinterpret_cast<const volatile char*>(info.name);
                 }
                 __except (EXCEPTION_EXECUTE_HANDLER)
                 {
-                    continue;
+                    ok = false;
                 }
-                if (!sound)
+                if (!ok || !match(info))
                     continue;
                 int* p = reinterpret_cast<int*>(ev);
-                if (mute && cycle <= 1.f)
+                if (mute && info.cycle <= 1.f)
                 {
-                    RememberHdrPatch(p, FloatBits(cycle), FloatBits(kMutedEventCycle), hdr);
+                    RememberHdrPatch(p, FloatBits(info.cycle), FloatBits(kMutedEventCycle), hdr);
                     if (PokeInt(p, FloatBits(kMutedEventCycle)))
                         ++changed;
                 }
-                else if (!mute && cycle == kMutedEventCycle)
+                else if (!mute && info.cycle == kMutedEventCycle)
                 {
                     for (int i = 0; i < g_ArmHdrPatchCount; ++i)
                     {
@@ -9700,11 +9718,41 @@ namespace
                 }
             }
         }
+        return changed;
+    }
+
+    void StudioHdrName(unsigned char* hdr, char (&name)[65])
+    {
+        BMVR_TRY { std::memcpy(name, hdr + 12, 64); }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+        name[64] = 0;
+    }
+
+    // muted: bit 0 fidget clips, bit 1 admire clips.
+    HdrStateCache<8> g_FidgetHdrs;
+
+    void ApplyFidgetSoundMute(unsigned char* hdr)
+    {
+        const bool muteFidget = bmvr::g_MuteFidgetSounds;
+        const bool muteAdmire = bmvr::g_MuteFidgetSounds && bmvr::g_SkipDrawAnim;
+        const int want = (muteFidget ? 1 : 0) | (muteAdmire ? 2 : 0);
+        if (!hdr || g_FidgetHdrs.Seen(hdr, want))
+            return;
+        const int changed = ShiftStudioEvents(hdr,
+            [&](const char* low) -> int {
+                if (std::strstr(low, "fidget"))
+                    return muteFidget ? 1 : 0;
+                if (std::strstr(low, "admire"))
+                    return muteAdmire ? 1 : 0;
+                return -1;
+            },
+            [](const StudioEventInfo& ev) {
+                return (ev.type & kStudioEventNewStyle) ? ev.Named("AE_CL_PLAYSOUND") : ev.id == kClEventSound;
+            });
         if (changed)
         {
             char name[65]{};
-            BMVR_TRY { std::memcpy(name, hdr + 12, 64); }
-            __except (EXCEPTION_EXECUTE_HANDLER) {}
+            StudioHdrName(hdr, name);
             Game::logMsg("Fidget/admire sounds (fidget %s, admire %s) on %s: %d event(s) changed",
                 muteFidget ? "muted" : "on", muteAdmire ? "muted" : "on", name, changed);
         }
@@ -9723,110 +9771,26 @@ namespace
     // cylinder spin; it refired (CHAN_ITEM, restarting) while the cylinder
     // waited open for the flick, and the last one played the spin after the
     // close. The hands' own open/insert/close sounds come from UpdateMagReload.
-    struct BrassHdrState { unsigned char* hdr; bool muted; };
-    BrassHdrState g_BrassHdrs[4]{};
-    unsigned g_BrassHdrNext = 0;
+    HdrStateCache<4> g_BrassHdrs;
 
     void Apply357BrassMute(unsigned char* hdr)
     {
         const bool mute = bmvr::PhysicalWeapon(bmvr::g_VrMagReload);
-        if (!hdr)
+        if (!hdr || g_BrassHdrs.Seen(hdr, mute ? 1 : 0))
             return;
-        BrassHdrState* slot = nullptr;
-        for (auto& st : g_BrassHdrs)
-            if (st.hdr == hdr)
-                slot = &st;
-        if (slot && slot->muted == mute)
-            return;
-        if (!slot)
-            slot = &g_BrassHdrs[g_BrassHdrNext++ & 3];
-        slot->hdr = hdr;
-        slot->muted = mute;
         // Only the .357 (checked once per header and switch, not per draw).
         if (!StudioHdrMatchesModel(hdr, "models/weapons/v_357.mdl"))
-            return;
-        int numSeq = 0, seqIndex = 0;
-        BMVR_TRY
-        {
-            numSeq = *reinterpret_cast<int*>(hdr + kStudioHdrNumLocalSeq);
-            seqIndex = *reinterpret_cast<int*>(hdr + kStudioHdrLocalSeqIndex);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            return;
-        }
-        if (numSeq <= 0 || numSeq > 256 || seqIndex <= 0)
             return;
         // Every reload clip: Black Mesa's one (gun_reload1) and Blue Shift's
         // four (the scrubbed gun_reload_empty1 and the variants the game's own
         // hidden reload may pick), whose casings and speed loader are
         // AE_CLIENT_EJECT_CUSTOM gibs. Black Mesa's clip has none of those.
-        int changed = 0;
-        for (int s = 0; s < numSeq; ++s)
-        {
-            const char* label = StudioSequenceLabel(hdr, s);
-            char lb[64]{};
-            for (int i = 0; label && i < 63 && label[i]; ++i)
-                lb[i] = static_cast<char>(tolower(static_cast<unsigned char>(label[i])));
-            if (!label || !std::strstr(lb, "reload"))
-                continue;
-            unsigned char* desc = hdr + seqIndex + s * kStudioSeqDescSize;
-            int numEv = 0, evIndex = 0;
-            BMVR_TRY
-            {
-                numEv = *reinterpret_cast<int*>(desc + kStudioSeqNumEvents);
-                evIndex = *reinterpret_cast<int*>(desc + kStudioSeqEventIndex);
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                continue;
-            }
-            if (numEv <= 0 || numEv > 64 || evIndex <= 0)
-                continue;
-            for (int e = 0; e < numEv; ++e)
-            {
-                unsigned char* ev = desc + evIndex + e * kStudioEventSize;
-                float cycle = 0.f;
-                bool brass = false;
-                BMVR_TRY
-                {
-                    cycle = *reinterpret_cast<float*>(ev);
-                    const int type = *reinterpret_cast<int*>(ev + 8);
-                    const int nameOff = *reinterpret_cast<int*>(ev + kStudioEventNameIndex);
-                    const char* evName = reinterpret_cast<const char*>(ev + nameOff);
-                    brass = (type & kStudioEventNewStyle) && nameOff > 0
-                        && (std::strncmp(evName, "AE_CLIENT_EJECT_BRASS", 22) == 0
-                            || std::strncmp(evName, "AE_CLIENT_EJECT_CUSTOM", 23) == 0
-                            || std::strncmp(evName, "AE_CL_PLAYSOUND", 16) == 0);
-                }
-                __except (EXCEPTION_EXECUTE_HANDLER)
-                {
-                    continue;
-                }
-                if (!brass)
-                    continue;
-                int* p = reinterpret_cast<int*>(ev);
-                if (mute && cycle <= 1.f)
-                {
-                    RememberHdrPatch(p, FloatBits(cycle), FloatBits(kMutedEventCycle), hdr);
-                    if (PokeInt(p, FloatBits(kMutedEventCycle)))
-                        ++changed;
-                }
-                else if (!mute && cycle == kMutedEventCycle)
-                {
-                    for (int i = 0; i < g_ArmHdrPatchCount; ++i)
-                    {
-                        if (g_ArmHdrPatches[i].p == p)
-                        {
-                            if (HdrPatchStillOurs(g_ArmHdrPatches[i]) && PokeInt(p, g_ArmHdrPatches[i].original))
-                                ++changed;
-                            g_ArmHdrPatches[i].p = nullptr;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+        const int changed = ShiftStudioEvents(hdr,
+            [&](const char* low) -> int { return std::strstr(low, "reload") ? (mute ? 1 : 0) : -1; },
+            [](const StudioEventInfo& ev) {
+                return ev.Named("AE_CLIENT_EJECT_BRASS") || ev.Named("AE_CLIENT_EJECT_CUSTOM")
+                    || ev.Named("AE_CL_PLAYSOUND");
+            });
         Game::logMsg("Mag reload: 357 reload clip brass + reload sound events %s (%d)", mute ? "off (bullets drawn from the cylinder)" : "restored", changed);
     }
 
@@ -9836,25 +9800,13 @@ namespace
     // crossbow sounded its reload when emptied, before any hand reload).
     // The hands' own clips come from UpdateMagReload. Same one-time header
     // patch as above; only the sound events move.
-    struct ReloadHdrState { unsigned char* hdr; bool muted; };
-    ReloadHdrState g_ReloadHdrs[6]{};
-    unsigned g_ReloadHdrNext = 0;
+    HdrStateCache<6> g_ReloadHdrs;
 
     void ApplyStockReloadSoundMute(unsigned char* hdr)
     {
         const bool mute = bmvr::PhysicalWeapon(bmvr::g_VrMagReload);
-        if (!hdr)
+        if (!hdr || g_ReloadHdrs.Seen(hdr, mute ? 1 : 0))
             return;
-        ReloadHdrState* slot = nullptr;
-        for (auto& st : g_ReloadHdrs)
-            if (st.hdr == hdr)
-                slot = &st;
-        if (slot && slot->muted == mute)
-            return;
-        if (!slot)
-            slot = &g_ReloadHdrs[g_ReloadHdrNext++ % 6];
-        slot->hdr = hdr;
-        slot->muted = mute;
         // Every clip with "reload" in its label (v_*.mdl events, checked
         // 2026-11-20: Black Mesa's are crossbow reload / reload_long, glock
         // gun_reload / gun_reload_empty, MP5 reload / reload_long; Blue Shift
@@ -9869,86 +9821,13 @@ namespace
             gun = gun || StudioHdrMatchesModel(hdr, g);
         if (!gun)
             return;
-        int numSeq = 0, seqIndex = 0;
-        BMVR_TRY
-        {
-            numSeq = *reinterpret_cast<int*>(hdr + kStudioHdrNumLocalSeq);
-            seqIndex = *reinterpret_cast<int*>(hdr + kStudioHdrLocalSeqIndex);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            return;
-        }
-        if (numSeq <= 0 || numSeq > 256 || seqIndex <= 0)
-            return;
-        int changed = 0;
-        for (int s = 0; s < numSeq; ++s)
-        {
-            const char* label = StudioSequenceLabel(hdr, s);
-            char lb[64]{};
-            for (int i = 0; label && i < 63 && label[i]; ++i)
-                lb[i] = static_cast<char>(tolower(static_cast<unsigned char>(label[i])));
-            if (!label || !std::strstr(lb, "reload"))
-                continue;
-            unsigned char* desc = hdr + seqIndex + s * kStudioSeqDescSize;
-            int numEv = 0, evIndex = 0;
-            BMVR_TRY
-            {
-                numEv = *reinterpret_cast<int*>(desc + kStudioSeqNumEvents);
-                evIndex = *reinterpret_cast<int*>(desc + kStudioSeqEventIndex);
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                continue;
-            }
-            if (numEv <= 0 || numEv > 64 || evIndex <= 0)
-                continue;
-            for (int e = 0; e < numEv; ++e)
-            {
-                unsigned char* ev = desc + evIndex + e * kStudioEventSize;
-                float cycle = 0.f;
-                bool sound = false;
-                BMVR_TRY
-                {
-                    cycle = *reinterpret_cast<float*>(ev);
-                    const int type = *reinterpret_cast<int*>(ev + 8);
-                    const int nameOff = *reinterpret_cast<int*>(ev + kStudioEventNameIndex);
-                    const char* evName = reinterpret_cast<const char*>(ev + nameOff);
-                    sound = (type & kStudioEventNewStyle) && nameOff > 0
-                        && (std::strncmp(evName, "AE_CL_PLAYSOUND", 16) == 0
-                            || std::strncmp(evName, "AE_CLIENT_EJECT_CUSTOM", 23) == 0);
-                }
-                __except (EXCEPTION_EXECUTE_HANDLER)
-                {
-                    continue;
-                }
-                if (!sound)
-                    continue;
-                int* p = reinterpret_cast<int*>(ev);
-                if (mute && cycle <= 1.f)
-                {
-                    RememberHdrPatch(p, FloatBits(cycle), FloatBits(kMutedEventCycle), hdr);
-                    if (PokeInt(p, FloatBits(kMutedEventCycle)))
-                        ++changed;
-                }
-                else if (!mute && cycle == kMutedEventCycle)
-                {
-                    for (int i = 0; i < g_ArmHdrPatchCount; ++i)
-                    {
-                        if (g_ArmHdrPatches[i].p == p)
-                        {
-                            if (HdrPatchStillOurs(g_ArmHdrPatches[i]) && PokeInt(p, g_ArmHdrPatches[i].original))
-                                ++changed;
-                            g_ArmHdrPatches[i].p = nullptr;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+        const int changed = ShiftStudioEvents(hdr,
+            [&](const char* low) -> int { return std::strstr(low, "reload") ? (mute ? 1 : 0) : -1; },
+            [](const StudioEventInfo& ev) {
+                return ev.Named("AE_CL_PLAYSOUND") || ev.Named("AE_CLIENT_EJECT_CUSTOM");
+            });
         char name[65]{};
-        BMVR_TRY { std::memcpy(name, hdr + 12, 64); }
-        __except (EXCEPTION_EXECUTE_HANDLER) {}
+        StudioHdrName(hdr, name);
         Game::logMsg("Mag reload: stock reload sound events %s on %s (%d)", mute ? "muted" : "restored", name, changed);
     }
 
@@ -10373,9 +10252,9 @@ namespace
         // The event moves above were undone too: walk those headers again,
         // and pre-patch the undrawn guns again (the first gun draw of a
         // session lands here through the GunRightHand toggle).
-        std::memset(g_FidgetHdrs, 0, sizeof(g_FidgetHdrs));
-        std::memset(g_BrassHdrs, 0, sizeof(g_BrassHdrs));
-        std::memset(g_ReloadHdrs, 0, sizeof(g_ReloadHdrs));
+        g_FidgetHdrs = {};
+        g_BrassHdrs = {};
+        g_ReloadHdrs = {};
         g_VmPrepatchGen.fetch_add(1, std::memory_order_release);
     }
 
