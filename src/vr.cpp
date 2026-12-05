@@ -3667,6 +3667,22 @@ private:
     std::atomic<int> m_refs{ 0 };
 };
 
+// One textured quad over the whole w x h target (pre-transformed XYZRHW,
+// the D3D9 half-pixel offset included), texture coordinates u0..u1 /
+// v0..v1. Every full-target copy / composite draw goes through here, so the
+// half-pixel rule lives in one place. State (texture, sampler, shaders) is
+// the caller's.
+static bool DrawFullTargetQuad(IDirect3DDevice9* device, UINT w, UINT h,
+    float u0 = 0.f, float v0 = 0.f, float u1 = 1.f, float v1 = 1.f)
+{
+    struct VT { float x, y, z, rhw; float u, v; };
+    const float fw = static_cast<float>(w) - 0.5f, fh = static_cast<float>(h) - 0.5f;
+    const VT tq[4] = { { -0.5f, -0.5f, 0.f, 1.f, u0, v0 }, { fw, -0.5f, 0.f, 1.f, u1, v0 },
+        { -0.5f, fh, 0.f, 1.f, u0, v1 }, { fw, fh, 0.f, 1.f, u1, v1 } };
+    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
+    return SUCCEEDED(device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, tq, sizeof(VT)));
+}
+
 IMatRenderContext* bmvr::SehGetRenderContext(void* mat)
 {
     IMatRenderContext* ctx = nullptr;
@@ -5592,16 +5608,7 @@ bool VR::DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst)
         device->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
         device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
         device->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-        struct V { float x, y, z, rhw, u, v; };
-        const float w = static_cast<float>(dd.Width) - 0.5f, h = static_cast<float>(dd.Height) - 0.5f;
-        const V quad[4] = {
-            { -0.5f, -0.5f, 0.f, 1.f, 0.f, vTop },
-            { w, -0.5f, 0.f, 1.f, u1, vTop },
-            { -0.5f, h, 0.f, 1.f, 0.f, vBottom },
-            { w, h, 0.f, 1.f, u1, vBottom },
-        };
-        device->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
-        ok = SUCCEEDED(device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(V)));
+        ok = DrawFullTargetQuad(device, dd.Width, dd.Height, 0.f, vTop, u1, vBottom);
         device->SetTexture(0, nullptr);
     }
     saved->Apply();
@@ -23325,12 +23332,7 @@ static void PauseLayerColourFromBackbuffer(IDirect3DDevice9* device, IDirect3DSu
         device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
         device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
         device->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-        struct VT { float x, y, z, rhw; float u, v; };
-        const float w = static_cast<float>(desc.Width) - 0.5f, h = static_cast<float>(desc.Height) - 0.5f;
-        const VT tq[4] = { { -0.5f, -0.5f, 0.f, 1.f, 0.f, 0.f }, { w, -0.5f, 0.f, 1.f, 1.f, 0.f },
-            { -0.5f, h, 0.f, 1.f, 0.f, 1.f }, { w, h, 0.f, 1.f, 1.f, 1.f } };
-        device->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
-        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, tq, sizeof(VT));
+        DrawFullTargetQuad(device, desc.Width, desc.Height);
     }
     saved->Apply();
     saved->Release();
@@ -23405,9 +23407,6 @@ static void FixPauseLayerAlpha(IDirect3DDevice9* device, IDirect3DSurface9* surf
             { -0.5f, h, 0.f, 1.f, white }, { w, h, 0.f, 1.f, white } };
         if (copySurf)
         {
-            struct VT { float x, y, z, rhw; float u, v; };
-            const VT tq[4] = { { -0.5f, -0.5f, 0.f, 1.f, 0.f, 0.f }, { w, -0.5f, 0.f, 1.f, 1.f, 0.f },
-                { -0.5f, h, 0.f, 1.f, 0.f, 1.f }, { w, h, 0.f, 1.f, 1.f, 1.f } };
             device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
             device->SetTexture(0, copy);
             device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
@@ -23417,8 +23416,7 @@ static void FixPauseLayerAlpha(IDirect3DDevice9* device, IDirect3DSurface9* surf
             device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
             device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
             device->SetPixelShader(fromColour);
-            device->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
-            device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, tq, sizeof(VT));
+            DrawFullTargetQuad(device, desc.Width, desc.Height);
             device->SetPixelShader(nullptr);
             device->SetTexture(0, nullptr);
             device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
@@ -23523,12 +23521,7 @@ static void TitleLayerQuad(IDirect3DDevice9* device, IDirect3DSurface9* target, 
         return;
     D3DVIEWPORT9 vp{ 0, 0, w, h, 0.f, 1.f };
     device->SetViewport(&vp);
-    struct VT { float x, y, z, rhw; float u, v; };
-    const float fw = static_cast<float>(w) - 0.5f, fh = static_cast<float>(h) - 0.5f;
-    const VT tq[4] = { { -0.5f, -0.5f, 0.f, 1.f, 0.f, 0.f }, { fw, -0.5f, 0.f, 1.f, 1.f, 0.f },
-        { -0.5f, fh, 0.f, 1.f, 0.f, 1.f }, { fw, fh, 0.f, 1.f, 1.f, 1.f } };
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, tq, sizeof(VT));
+    DrawFullTargetQuad(device, w, h);
 }
 
 static void TitleLayerSampler(IDirect3DDevice9* device, DWORD stage, IDirect3DBaseTexture9* tex, bool linear)
