@@ -26222,6 +26222,30 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // waits in the chamber it is held back (it blocks the trigger for its ~1 s,
     // user 2026-12-02) until that round is fired or the next magazine comes
     // off the hip.
+    // Every clip count the mod itself changes goes through here: the game's
+    // server count, our local copy, and s_ownClip (the client's copy lags a
+    // frame or two; it must not read as a shot or a refill meanwhile).
+    auto writeClip = [&](int newClip, bool allowRaise = false) -> bool {
+        if (!m_Game || clip < 0 || !m_Game->SetServerActiveWeaponClip(clip, newClip, allowRaise))
+            return false;
+        clip = newClip;
+        s_ownClip = clip;
+        s_ownClipMs = now;
+        return true;
+    };
+    // A magazine (or the .357's rounds) leaves the gun with live rounds in
+    // it: they are lost only with "Ejected rounds are lost" (VrMagDiscard)
+    // and while the reserve can refill it; `keep` rounds stay (a chambered
+    // round). Every magazine-out path calls this (hand pull, eject button,
+    // .357 cylinder), so the rule lives in one place.
+    auto discardMagRounds = [&](int keep, const char* what) {
+        if (!bmvr::g_VrMagDiscard || clip <= keep || reserve <= 0)
+            return;
+        const int before = clip;
+        if (writeClip(keep))
+            Game::logMsg("Mag reload: %s %s with %d rounds, lost (%d stays, reserve %d)",
+                def.name, what, before - keep, keep, reserve);
+    };
     auto startGameReload = [&](bool roundWaits) {
         if (roundWaits || clip < 0 || reserve == 0)
             return;
@@ -26229,12 +26253,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // reserve then pays a whole magazine), back on top after it. Also
         // from a full count (user 2026-12-02: a full MP5 stayed at 30, a full
         // glock at 17); not from one already a round over (31 / 18).
-        if (chamberWithoutMag && w.chambered && !w.parked && clip > 0 && clip <= def.maxClip && m_Game
-            && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
+        if (chamberWithoutMag && w.chambered && !w.parked && clip > 0 && clip <= def.maxClip
+            && writeClip(clip - 1))
         {
-            clip -= 1;
-            s_ownClip = clip;
-            s_ownClipMs = now;
             if (w.outBase > 0)
                 w.outBase -= 1;
             w.parked = true;
@@ -26250,11 +26271,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // up), or after 4 s without it (no reload came: the count as it was).
     if (w.parked && clip >= 0 && (clip > w.parkClip || now - w.parkMs > 4000))
     {
-        if (m_Game && m_Game->SetServerActiveWeaponClip(clip, clip + 1, true))
+        if (writeClip(clip + 1, true))
         {
-            clip += 1;
-            s_ownClip = clip;
-            s_ownClipMs = now;
             if (w.outBase >= 0)
                 w.outBase += 1;
         }
@@ -26268,12 +26286,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // reload, and the dropped rounds were never lost).
     auto dropPulledMag = [&](const char* how) {
         w.magPulled = false;
-        const int keep = (weapon != kWeaponCrossbow && w.chambered) ? 1 : 0;
-        if (bmvr::g_VrMagDiscard && m_Game && clip > keep && reserve > 0
-            && m_Game->SetServerActiveWeaponClip(clip, keep))
-        {
-            clip = keep;
-        }
+        // An MP5 / glock round in the chamber stays; the crossbow's bolt goes
+        // with its magazine.
+        discardMagRounds((weapon != kWeaponCrossbow && w.chambered) ? 1 : 0, "magazine pulled out");
         w.outBase = clip;
         startGameReload(chamberWithoutMag && w.chambered && clip > 0);
         if (reserve != 0)
@@ -26323,12 +26338,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     auto ejectChamberedRound = [&]() {
         if (clip <= 0)
             return;
-        if (bmvr::g_VrMagDiscard && m_Game && m_Game->SetServerActiveWeaponClip(clip, clip - 1))
-        {
-            clip -= 1;
-            s_ownClip = clip;
-            s_ownClipMs = now;
-        }
+        if (bmvr::g_VrMagDiscard)
+            writeClip(clip - 1);
         g_RoundEjectTick.store(now ? now : 1);
         tinkLater(false);
     };
@@ -26798,12 +26809,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         {
             // Opening the cylinder dumps every round (VrMagDiscard): the
             // loader then brings six from the reserve.
-            if (bmvr::g_VrMagDiscard && m_Game && clip > 0 && reserve > 0
-                && m_Game->SetServerActiveWeaponClip(clip, 0))
-            {
-                Game::logMsg("Mag reload: 357 cylinder dumped %d live rounds, lost", clip);
-                clip = 0;
-            }
+            discardMagRounds(0, "cylinder opened");
             w.mag = kEmpty;
             s_phase = 1;
             s_phaseMs = now;
@@ -27030,16 +27036,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // Not after a dry fire: the game's own reload has already filled its
         // count from the reserve; those rounds are the next magazine (user
         // 2026-11-19: every magazine cost double).
-        if (bmvr::g_VrMagDiscard && m_Game && clip > 0 && reserve > 0 && w.mag == kLoaded)
-        {
-            const int keep = (weapon != kWeaponCrossbow && w.mag == kLoaded && w.chambered) ? 1 : 0;
-            if (clip > keep && m_Game->SetServerActiveWeaponClip(clip, keep))
-            {
-                Game::logMsg("Mag reload: %s magazine ejected with %d rounds, lost (%d stays in the chamber, reserve %d)",
-                    def.name, clip - keep, keep, reserve);
-                clip = keep;
-            }
-        }
+        if (w.mag == kLoaded)
+            discardMagRounds((weapon != kWeaponCrossbow && w.chambered) ? 1 : 0, "magazine ejected");
         w.mag = kEmpty;
         w.outBase = clip;
         w.magPulled = false;
