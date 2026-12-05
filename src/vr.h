@@ -29,6 +29,15 @@ class ITexture;
 class IMaterial;
 class IMatRenderContext;
 class ICallQueue;
+
+namespace bmvr
+{
+    // IMaterialSystem::GetRenderContext / IMatRenderContext::Release through
+    // their checked vtable slots, fault-guarded. The only copies (vr.cpp);
+    // hooks.cpp calls these too.
+    IMatRenderContext* SehGetRenderContext(void* matsys);
+    void SehReleaseMatContext(IMatRenderContext* ctx);
+}
 class CFunctor;
 class CViewSetup;
 class CUserCmd;

@@ -2864,7 +2864,7 @@ namespace bmvr
     bool TryMatQueue() { return g_TryMatQueue; }
     bool TryOffscreenHmd() { return g_TryOffscreenHmd; }
     bool TryOffscreenWorldGrow() { return g_TryOffscreenWorldGrow; }
-    static bool MapNameIsGameplay(const char* map)
+    bool MapNameIsGameplay(const char* map)
     {
         if (!map || !map[0])
             return false;
@@ -2879,6 +2879,9 @@ namespace bmvr
             name = name.substr(0, dot);
         for (char& c : name)
             c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+        // Prefix (stock background01) or substring (Black Mesa Military
+        // militarybackground01). Treating that menu map as gameplay armed stereo
+        // and mat_queue before the first real level (bmvr_log 2026-09-13).
         if (name == "dedicated" || name.find("background") != std::string::npos)
             return false;
         return true;

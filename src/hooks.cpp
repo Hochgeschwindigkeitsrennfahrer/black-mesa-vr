@@ -10436,43 +10436,12 @@ namespace
     {
         if (!Hooks::m_Game || !Hooks::m_Game->m_MaterialSystem)
             return nullptr;
-        void* mat = Hooks::m_Game->m_MaterialSystem;
-        IMatRenderContext* ctx = nullptr;
-        BMVR_TRY
-        {
-            void** vt = *reinterpret_cast<void***>(mat);
-            if (vt)
-            {
-                using Fn = IMatRenderContext*(__thiscall*)(void*);
-                auto fn = reinterpret_cast<Fn>(vt[Offsets::kIMaterialSystem_GetRenderContext / 4]);
-                if (fn)
-                    ctx = fn(mat);
-            }
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            ctx = nullptr;
-        }
-        return ctx;
+        return bmvr::SehGetRenderContext(Hooks::m_Game->m_MaterialSystem);
     }
 
     void ContextRelease(IMatRenderContext* ctx)
     {
-        if (!ctx)
-            return;
-        BMVR_TRY
-        {
-            void** vt = *reinterpret_cast<void***>(ctx);
-            if (!vt)
-                return;
-            using Fn = int(__thiscall*)(void*);
-            auto fn = reinterpret_cast<Fn>(vt[Offsets::kIMatRenderContext_Release / 4]);
-            if (fn)
-                fn(ctx);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-        }
+        bmvr::SehReleaseMatContext(ctx);
     }
 
     // client.dll is loaded once by the engine and stays until shutdown.

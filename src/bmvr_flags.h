@@ -58,6 +58,9 @@ namespace bmvr
     // Peeked from GetLevelNameShort during CreateNamedRT / LevelInit.
     // background* still blocks OffscreenWorldMatchesEyes (menu 2D path).
     void NoteEngineMapName(const char* map);
+    // A level the player plays in (not "dedicated", not a menu background
+    // map). The one map classifier: VR::IsGameplayMapName uses it too.
+    bool MapNameIsGameplay(const char* map);
     // gbmatch keeps CViewSetup at HWND/G-buffer size unless FullFrame and
     // G-buffers actually allocated at offscreen eye size (native HMD pixels).
     bool UseGbMatchViewLock();

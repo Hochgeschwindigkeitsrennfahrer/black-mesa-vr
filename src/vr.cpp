@@ -3751,7 +3751,7 @@ private:
     std::atomic<int> m_refs{ 0 };
 };
 
-static IMatRenderContext* SehGetRenderContext(void* mat)
+IMatRenderContext* bmvr::SehGetRenderContext(void* mat)
 {
     IMatRenderContext* ctx = nullptr;
     if (!mat)
@@ -3774,7 +3774,7 @@ static IMatRenderContext* SehGetRenderContext(void* mat)
     return ctx;
 }
 
-static void SehReleaseMatContext(IMatRenderContext* ctx)
+void bmvr::SehReleaseMatContext(IMatRenderContext* ctx)
 {
     if (!ctx)
         return;
@@ -3872,25 +3872,7 @@ VR::VR(Game* game)
 
 bool VR::IsGameplayMapName(const char* map)
 {
-    if (!map || !map[0])
-        return false;
-    const char* slash = strrchr(map, '/');
-    const char* bslash = strrchr(map, '\\');
-    if (bslash && (!slash || bslash > slash))
-        slash = bslash;
-    const char* base = slash ? slash + 1 : map;
-    std::string name(base);
-    const auto dot = name.rfind('.');
-    if (dot != std::string::npos)
-        name = name.substr(0, dot);
-    for (char& c : name)
-        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    // Prefix (stock background01) or substring (Black Mesa Military
-    // militarybackground01). Treating that menu map as gameplay armed stereo
-    // and mat_queue before the first real level (bmvr_log 2026-09-13).
-    if (name == "dedicated" || name.find("background") != std::string::npos)
-        return false;
-    return true;
+    return bmvr::MapNameIsGameplay(map);
 }
 
 void VR::PollMapFromEngine()
@@ -21055,7 +21037,7 @@ ICallQueue* VR::ProbeCallQueue()
 {
     if (!m_Game || !m_Game->m_MaterialSystem)
         return nullptr;
-    IMatRenderContext* ctx = SehGetRenderContext(m_Game->m_MaterialSystem);
+    IMatRenderContext* ctx = bmvr::SehGetRenderContext(m_Game->m_MaterialSystem);
     if (!ctx)
         return nullptr;
 
@@ -21089,7 +21071,7 @@ ICallQueue* VR::ProbeCallQueue()
                 m_Hl2vrCallQueueSlot, (void*)q, Offsets::kIMatRenderContext_GetCallQueueSlotBmShift);
         }
     }
-    SehReleaseMatContext(ctx);
+    bmvr::SehReleaseMatContext(ctx);
     return q;
 }
 
@@ -23862,10 +23844,10 @@ void VR::McPauseHudBeginOnMatThread()
     }
     IMatRenderContext* ctx = nullptr;
     if (m_Game && m_Game->m_MaterialSystem)
-        ctx = SehGetRenderContext(m_Game->m_MaterialSystem);
+        ctx = bmvr::SehGetRenderContext(m_Game->m_MaterialSystem);
     PreparePauseHudForVgui(ctx);
     if (ctx)
-        SehReleaseMatContext(ctx);
+        bmvr::SehReleaseMatContext(ctx);
     g_McPauseHudBound.store(true, std::memory_order_release);
 }
 
@@ -23873,10 +23855,10 @@ void VR::McPauseHudEndOnMatThread()
 {
     IMatRenderContext* ctx = nullptr;
     if (m_Game && m_Game->m_MaterialSystem)
-        ctx = SehGetRenderContext(m_Game->m_MaterialSystem);
+        ctx = bmvr::SehGetRenderContext(m_Game->m_MaterialSystem);
     FinishPauseHudExtraPaint(ctx);
     if (ctx)
-        SehReleaseMatContext(ctx);
+        bmvr::SehReleaseMatContext(ctx);
     // Colour/alpha fix + pointer on the material thread, in order with the
     // paint. Done at Present instead (other thread) it raced the next
     // frame's clear and repaint: flicker (2026-10-27).
@@ -25897,33 +25879,8 @@ int MagReload::WantedClipHandPose()
 
 bool VR::OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const
 {
-    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     // The off hand (physical): the right one in the left-handed mode.
-    bool ok;
-    Vector tracking;
-    const bool right = bmvr::g_LeftHanded;
-    if (m_StereoFramePoseActive)
-    {
-        ok = right ? m_StereoFrameRightCtrlValid : m_StereoFrameLeftCtrlValid;
-        tracking = right ? m_StereoFrameRightCtrlPos : m_StereoFrameLeftCtrlPos;
-        ang = right ? m_StereoFrameRightCtrlAng : m_StereoFrameLeftCtrlAng;
-    }
-    else
-    {
-        ok = right ? m_PhysicalRightTrackingValid : m_LeftControllerTrackingValid;
-        tracking = right ? m_PhysicalRightPosAbs : m_LeftControllerPosAbs;
-        ang = right ? m_PhysicalRightAngAbs : m_LeftControllerAngAbs;
-    }
-    if (!ok)
-        return false;
-    const Vector body = BodyOrigin();
-    // A hand on a ladder rung is drawn there, as the glove pass places it
-    // (the game-drawn hands' pose is relative to that spot; from the bare
-    // controller they floated wherever it was, user 2026-12-02).
-    TryGetLadderPinDrawPos(!right, body, tracking);
-    ApplyFreeHandSolid(!right, tracking);
-    pos = ControllerTrackingToWorld(body, tracking);
-    return true;
+    return HandWorldPoseForDraw(bmvr::g_LeftHanded, pos, ang);
 }
 
 bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang) const
