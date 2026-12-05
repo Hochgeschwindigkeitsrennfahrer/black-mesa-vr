@@ -10596,11 +10596,7 @@ namespace
     {
         if (!Hooks::m_VR)
             return false;
-        Vector setup = Hooks::m_VR->m_HasStereoBodyOrigin
-            ? Hooks::m_VR->m_StereoBodyOrigin
-            : Hooks::m_VR->m_SetupOrigin;
-        if (setup.LengthSqr() < 1.f)
-            setup = Hooks::m_VR->m_SetupOrigin;
+        Vector setup = Hooks::m_VR->BodyOrigin();
         if (setup.LengthSqr() < 1.f)
             return false;
         eye = Hooks::m_VR->GetViewOrigin(setup);
@@ -11265,9 +11261,7 @@ namespace
         C_BaseEntity* vm = Hooks::m_Game->GetViewModelEntity();
         if (!vm)
             return;
-        Vector body = Hooks::m_VR->m_HasStereoBodyOrigin ? Hooks::m_VR->m_StereoBodyOrigin : Hooks::m_VR->m_SetupOrigin;
-        if (body.LengthSqr() <= 1.f)
-            body = Hooks::m_VR->m_SetupOrigin;
+        Vector body = Hooks::m_VR->BodyOrigin();
         const Vector targetOrigin = Hooks::m_VR->GetRecommendedViewmodelAbsPos(body);
         const QAngle targetAng = Hooks::m_VR->GetRecommendedViewmodelAbsAngle();
         const float origin3[3] = { targetOrigin.x, targetOrigin.y, targetOrigin.z };
@@ -11583,9 +11577,7 @@ namespace
     {
         if (!Hooks::m_VR)
             return false;
-        const Vector body = Hooks::m_VR->m_HasStereoBodyOrigin
-            ? Hooks::m_VR->m_StereoBodyOrigin
-            : Hooks::m_VR->m_SetupOrigin;
+        const Vector body = Hooks::m_VR->BodyOrigin();
         if (body.LengthSqr() > 1.f)
         {
             const float dx = setup.origin.x - body.x;
@@ -14555,7 +14547,10 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             C_BaseEntity* vm = m_Game->GetViewModelEntity();
             CTraceFilterSkipTwoEntities filter(player, vm, 0);
             Ray_t ray;
-            ray.Init(m_VR->m_SetupOrigin, m_VR->m_SetupOrigin + dir * 96.f);
+            // From the real head (as the crowbar, 033cbf3): physical crouch
+            // keeps m_SetupOrigin at standing height.
+            const Vector eye = m_VR->GetViewOrigin(m_VR->m_SetupOrigin);
+            ray.Init(eye, eye + dir * 96.f);
             CGameTrace tr{};
             tr.m_pEnt = nullptr;
             m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT, &filter, &tr);
@@ -15610,7 +15605,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         {
             const int slot = g_VmDrawSlot++ & (kVmDrawSlots - 1);
             Vector pivot = info.origin;
-            const Vector body = m_VR->m_HasStereoBodyOrigin ? m_VR->m_StereoBodyOrigin : m_VR->m_SetupOrigin;
+            const Vector body = m_VR->BodyOrigin();
             if (body.LengthSqr() > 1.f)
                 pivot = m_VR->GetRightControllerAbsPos(body);
             const float pivot3[3] = { pivot.x, pivot.y, pivot.z };
@@ -17296,7 +17291,7 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
         && (m_VR->m_RightControllerTrackingValid || m_VR->m_LeftControllerTrackingValid || s_haveOffset)
         && EngineInGame())
     {
-        const Vector body = m_VR->m_HasStereoBodyOrigin ? m_VR->m_StereoBodyOrigin : m_VR->m_SetupOrigin;
+        const Vector body = m_VR->BodyOrigin();
         if (body.LengthSqr() > 1.f)
         {
             // skill.cfg sets them (PosY -28) and runs again on every map
@@ -17406,7 +17401,7 @@ void __fastcall Hooks::dUpdateFlashlightState(void* ecx, void* edx, void* flashl
         BMVR_TRY
         {
             auto* f = reinterpret_cast<float*>(flashlightState);
-            const Vector body = m_VR->m_HasStereoBodyOrigin ? m_VR->m_StereoBodyOrigin : m_VR->m_SetupOrigin;
+            const Vector body = m_VR->BodyOrigin();
             const Vector origin = m_VR->GetViewOrigin(body.LengthSqr() > 1.f ? body : m_VR->m_SetupOrigin);
             Vector fwd, right, up;
             m_VR->GetViewBasis(&fwd, &right, &up);
@@ -17593,7 +17588,7 @@ namespace
         }
         if (current)
         {
-            Vector body = Hooks::m_VR->m_HasStereoBodyOrigin ? Hooks::m_VR->m_StereoBodyOrigin : Hooks::m_VR->m_SetupOrigin;
+            Vector body = Hooks::m_VR->BodyOrigin();
             if (body.LengthSqr() > 1.f)
             {
                 const Vector d = *current - body;

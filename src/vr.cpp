@@ -9124,9 +9124,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
     }
 
     // Hands: world position (touch test) and tracking height (climb).
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    if (body.LengthSqr() <= 1.f)
-        body = m_SetupOrigin;
+    Vector body = BodyOrigin();
     bool valid[2]{};
     Vector world[2]{};
     float trackZ[2]{};
@@ -10280,10 +10278,9 @@ Vector VR::GetRecommendedViewmodelAbsPos(const Vector& eyePosition) const
     Vector aimTracking{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-        if (m_HasStereoBodyOrigin)
-            base = m_StereoBodyOrigin;
-        else if (m_SetupOrigin.LengthSqr() > 1.f)
-            base = m_SetupOrigin;
+        const Vector body = BodyOrigin();
+        if (body.LengthSqr() > 1.f)
+            base = body;
         aimTracking = GunTrackPos();
     }
     Vector p0 = ControllerTrackingToWorld(base, aimTracking);
@@ -10338,9 +10335,7 @@ void VR::ApplyViewmodelVisualScale(Vector& world) const
     const float scale = ViewmodelVisualScale();
     if (fabsf(scale - 1.f) <= 0.001f)
         return;
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    if (body.LengthSqr() <= 1.f)
-        body = m_SetupOrigin;
+    Vector body = BodyOrigin();
     const Vector pivot = GetRightControllerAbsPos(body);
     world.x = pivot.x + (world.x - pivot.x) * scale;
     world.y = pivot.y + (world.y - pivot.y) * scale;
@@ -10394,7 +10389,7 @@ void VR::UpdateMuzzleLocal(const std::string& weaponKey)
         return;
     const Vector d = raw - vo;
     const Vector local(d.Dot(vf), d.Dot(vr), d.Dot(vu));
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    Vector body = BodyOrigin();
     Vector viewFwd, viewRight, viewUp;
     GetViewBasis(&viewFwd, &viewRight, &viewUp);
     Vector toMuzzle = raw - GetViewOrigin(body);
@@ -10487,9 +10482,7 @@ bool VR::TryGetRawMuzzleWorld(Vector& origin) const
 {
     if (!m_IsVREnabled || !m_ControllerPoseValid || !m_Game)
         return false;
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    if (body.LengthSqr() <= 1.f)
-        body = m_SetupOrigin;
+    Vector body = BodyOrigin();
     if (body.LengthSqr() <= 1.f)
         return false;
 
@@ -10557,9 +10550,7 @@ bool VR::TryGetVrShootOrigin(Vector& origin) const
     // muzzle furthest from the controller pivot. Slide the origin onto the aim
     // ray, keeping its distance along the barrel, so the shot goes where the
     // controller points regardless of how the model is posed.
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    if (body.LengthSqr() <= 1.f)
-        body = m_SetupOrigin;
+    Vector body = BodyOrigin();
     const Vector aimOrigin = GetRightControllerAbsPos(body);
     if (aimOrigin.LengthSqr() <= 1.f)
     {
@@ -10588,9 +10579,7 @@ bool VR::TryGetVrUseOrigin(Vector& origin) const
         return false;
     if (!left && !m_RightControllerTrackingValid)
         return false;
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    if (body.LengthSqr() <= 1.f)
-        body = m_SetupOrigin;
+    Vector body = BodyOrigin();
     origin = left ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
     return origin.LengthSqr() > 1.f;
 }
@@ -10610,7 +10599,7 @@ bool VR::TryGetVrGrabTarget(Vector& origin, float carryRadius) const
     // + hull corner 22.6) plus a little slack for the prop lagging behind a
     // running player. A fixed 40 let crates overlap the hull: walking into
     // the carried prop (user 2026-11-30). Flat holds at R + 24 from the eye.
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    Vector body = BodyOrigin();
     if (body.LengthSqr() > 1.f)
     {
         Vector d = origin - body;
@@ -10653,7 +10642,7 @@ void VR::UpdateMountedGun()
     Vector useOrigin{};
     const bool useIsBrush = useModel && useModel[0] == '*' && m_Game->LocalPlayerAbsOrigin(useOrigin);
     Vector hand{};
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    Vector body = BodyOrigin();
     const bool haveHand = m_RightControllerTrackingValid && body.LengthSqr() > 1.f
         && (hand = GetRightControllerAbsPos(body)).LengthSqr() > 1.f;
     // Mount to hand: the handles sit about 20 units behind it.
@@ -10702,7 +10691,7 @@ bool VR::MountedGunAim(QAngle& out)
     if (!haveAttach && !(prop && m_Game->GetEntityAbsOrigin(prop, pivot)))
         return false;
     // The hands on the handles: those holding a trigger, both = their midpoint.
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    Vector body = BodyOrigin();
     if (body.LengthSqr() <= 1.f)
         return false;
     const bool left = m_GunHeldLeft && m_LeftControllerTrackingValid;
@@ -10875,7 +10864,7 @@ void VR::UpdateFreeHandUseTarget()
     if (held && m_Game && m_Game->m_EngineTrace && m_Game->m_EngineClient && m_Game->m_ClientEntityList
         && (left ? m_LeftControllerTrackingValid : m_RightControllerTrackingValid))
     {
-        Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        Vector body = BodyOrigin();
         const Vector hand = left ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
         Vector fwd{};
         QAngle::AngleVectors(left ? GetLeftControllerAbsAngle() : GetRightControllerAbsAngle(), &fwd, nullptr, nullptr);
@@ -13106,7 +13095,7 @@ void VR::ApplyWorldVguiTriggerClick(CUserCmd* cmd)
     Vector hmdFwd{};
     if (m_HmdPoseValid)
     {
-        const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        const Vector body = BodyOrigin();
         hmdOrigin = GetViewOrigin(body.LengthSqr() > 1.f ? body : m_SetupOrigin);
         const Vector va = GetViewAngle();
         hmdAng.Init(va.x, va.y, 0.f);
@@ -14070,9 +14059,7 @@ void VR::LogAimHit(const std::string& weaponKey, const Vector& origin, const Vec
 
 bool VR::AimFrameNow(Vector& pivot, Vector& f, Vector& r, Vector& u) const
 {
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    if (body.LengthSqr() <= 1.f)
-        body = m_SetupOrigin;
+    Vector body = BodyOrigin();
     pivot = GetRightControllerAbsPos(body);
     if (pivot.LengthSqr() <= 1.f)
         return false;
@@ -14083,9 +14070,7 @@ bool VR::AimFrameNow(Vector& pivot, Vector& f, Vector& r, Vector& u) const
 bool VR::GunFrameNow(Vector& origin, Vector& f, Vector& r, Vector& u) const
 {
     // Where the viewmodel is placed this frame, roll included.
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    if (body.LengthSqr() <= 1.f)
-        body = m_SetupOrigin;
+    Vector body = BodyOrigin();
     if (body.LengthSqr() <= 1.f)
         return false;
     origin = GetRecommendedViewmodelAbsPos(body);
@@ -14202,7 +14187,7 @@ void VR::AimDebugShootAngles(bool server, void* player, bool rewrote, const QAng
     Vector retHit{};
     const bool retHitOk = haveRet && trace(retOrigin, retAng, retHit);
 
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    Vector body = BodyOrigin();
     const Vector eye = GetViewOrigin(body);
     const Vector hand = GetRightControllerAbsPos(body);
     Vector fwd, right, up;
@@ -14883,7 +14868,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             s.leftPos = m_LeftControllerPosAbs;
             s.rightPos = m_PhysicalRightPosAbs;
         }
-        s.body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        s.body = BodyOrigin();
         Vector snapPos{};
         QAngle snapAng{};
         if (TryGetTwoHandOffhandDrawPose(true, snapPos, snapAng))
@@ -15065,7 +15050,7 @@ void VR::MenuDrawBody(Vector& body, float& rotationOffsetY) const
         rotationOffsetY = snap->rotationOffsetY;
         return;
     }
-    body = (m_HasStereoBodyOrigin && m_StereoBodyOrigin.LengthSqr() > 1.f) ? m_StereoBodyOrigin : m_SetupOrigin;
+    body = BodyOrigin();
     rotationOffsetY = m_RotationOffsetY.load(std::memory_order_acquire);
 }
 
@@ -15236,7 +15221,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             leftPos = m_LeftControllerPosAbs;
             rightPos = m_PhysicalRightPosAbs;
         }
-        body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        body = BodyOrigin();
         Vector snapPos{};
         QAngle snapAng{};
         if (TryGetTwoHandOffhandDrawPose(true, snapPos, snapAng))
@@ -19026,9 +19011,7 @@ void VR::NoteViewmodelOffhandWorld(const Vector& worldOrigin, bool sideHandle)
 {
     if (!m_ControllerPoseValid || !m_VmClass.twoHand || !m_VmClass.offhandUseBone)
         return;
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    if (body.LengthSqr() <= 1.f)
-        body = m_SetupOrigin;
+    Vector body = BodyOrigin();
     const Vector gunW = GetRightControllerAbsPos(body);
     const Vector rel = worldOrigin - gunW;
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -20027,7 +20010,7 @@ void VR::TickMatQueueFromRenderView()
     // Glove lighting samples GetLightForPoint here, not in the draw path.
     if (m_GameplayEligible && m_HmdPoseValid)
     {
-        Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        Vector body = BodyOrigin();
         if (body.LengthSqr() > 1.f)
         {
             if (m_LeftControllerTrackingValid)
@@ -20207,7 +20190,7 @@ void VR::UpdateGmanGesture()
         m_GmanEntityCount = m_Game->CollectEntitiesWithModelIndex(m_GmanModelIndex, 2, m_GmanEntities, 4);
     }
 
-    const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    const Vector body = BodyOrigin();
     if (body.LengthSqr() <= 1.f)
     {
         setActive(false);
@@ -22920,7 +22903,7 @@ void VR::DrawToastOnEyeSurface(IDirect3DSurface9* eyeSurf, int stereoEye)
         device->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
         Vector fwd, right, up;
         GetViewBasis(&fwd, &right, &up);
-        const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        const Vector body = BodyOrigin();
         const Vector eyeOrig = (stereoEye == 1) ? GetViewOriginLeft(body)
             : (stereoEye == 2) ? GetViewOriginRight(body) : GetViewOrigin(body);
         DrawToast(device, stereoEye, desc.Width, desc.Height, eyeOrig, fwd, right, up);
@@ -25500,7 +25483,7 @@ void VR::UpdateSnarkThrow(uint32_t& buttons)
         m_SnarkHandThrowUntil.store(now + 1500, std::memory_order_relaxed);
         // The release the throw speed is measured around: now, not when the
         // pulse below ends.
-        Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        Vector body = BodyOrigin();
         if (m_ControllerPoseValid && body.LengthSqr() > 1.f)
         {
             // Satchel bag: the off hand (the right one in the left-handed mode).
@@ -25933,7 +25916,7 @@ bool VR::OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const
     }
     if (!ok)
         return false;
-    const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    const Vector body = BodyOrigin();
     // A hand on a ladder rung is drawn there, as the glove pass places it
     // (the game-drawn hands' pose is relative to that spot; from the bare
     // controller they floated wherever it was, user 2026-12-02).
@@ -25962,7 +25945,7 @@ bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang) const
     }
     if (!ok)
         return false;
-    const Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    const Vector body = BodyOrigin();
     // A hand on a ladder rung is drawn there, as the glove pass places it
     // (the game-drawn hands' pose is relative to that spot; from the bare
     // controller they floated wherever it was, user 2026-12-02).

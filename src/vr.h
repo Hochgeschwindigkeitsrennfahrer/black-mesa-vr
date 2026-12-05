@@ -808,6 +808,16 @@ public:
     int m_StereoEye = 0;
     bool m_HasStereoBodyOrigin = false;
     Vector m_StereoBodyOrigin{};
+    // The body (pre-HMD camera) origin hands, gun, HUD and traces are placed
+    // from: the stereo frame's copy while one is set, else this frame's setup
+    // origin. Use this, never the members directly (the choice was written
+    // out ~35 times, in three slightly different variants). The real head =
+    // GetViewOrigin(BodyOrigin()); physical crouch keeps m_SetupOrigin at
+    // standing height, so never trace "from the eye" with it.
+    Vector BodyOrigin() const
+    {
+        return (m_HasStereoBodyOrigin && m_StereoBodyOrigin.LengthSqr() > 1.f) ? m_StereoBodyOrigin : m_SetupOrigin;
+    }
     bool m_StereoCopyOffset = false;
     bool m_SeenGameplay = false;
     // Loading a save (or a level change) restores the player's angles in the

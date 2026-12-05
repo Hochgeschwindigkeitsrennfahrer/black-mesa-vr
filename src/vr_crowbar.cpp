@@ -187,7 +187,7 @@ bool VR::ComputePhysicalCrowbarPose(Vector& origin, QAngle& angles, Vector& topP
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         if (!m_ControllerPoseValid)
             return false;
-        body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        body = BodyOrigin();
         phys = m_PhysicalRightTrackingValid;
         handTracking = phys ? m_PhysicalRightPosAbs : m_RightControllerPosAbs;
         handAng = phys ? m_PhysicalRightAngAbs : m_RightControllerAngAbs;
@@ -434,9 +434,7 @@ void VR::UpdateCrowbarMelee()
         return;
     }
 
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    if (body.LengthSqr() <= 1.f)
-        body = m_SetupOrigin;
+    Vector body = BodyOrigin();
     const float yaw = GetViewAngle().y;
     const Vector tipLocal = WorldToYawLocal(top, body, yaw);
 
@@ -693,7 +691,7 @@ void VR::SampleThrowHand()
         m_ThrowHandValid = false;
         return;
     }
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    Vector body = BodyOrigin();
     if (body.LengthSqr() <= 1.f)
         return;
     // Satchel (VrSatchelHands): the left hand throws.

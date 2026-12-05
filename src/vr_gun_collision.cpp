@@ -830,7 +830,7 @@ void VR::UpdateFreeHandsSolid()
     bool ok[2]{}, gunHeld = false, twoHand = false, pinned[2]{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-        body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        body = BodyOrigin();
         ok[0] = m_LeftControllerTrackingValid;
         ok[1] = m_PhysicalRightTrackingValid;
         pos[0] = m_LeftControllerPosAbs;
@@ -1107,7 +1107,7 @@ void VR::UpdateGunWallBlock()
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         model = m_LastViewmodelModel;
-        body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        body = BodyOrigin();
     }
     const bool eligible = (bmvr::g_GunWallHaptics || bmvr::g_GunWallBlock)
         && m_IsVREnabled && m_ControllerPoseValid && m_Game && m_Game->m_EngineTrace
@@ -1491,7 +1491,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
     DWORD drawnMs = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-        body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+        body = BodyOrigin();
         // The whole bar, its own near end past the fist to the tip (user
         // 2026-12-01: from the hand only, pushing down led with the
         // unchecked end and went straight through).

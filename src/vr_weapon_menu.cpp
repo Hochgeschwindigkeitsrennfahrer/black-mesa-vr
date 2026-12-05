@@ -58,9 +58,7 @@ namespace
     {
         // Pre-HMD engine camera origin (same value stereo copies from). Not
         // GetViewOrigin — that includes HMD pitch and made the wheel nod.
-        if (vr->m_HasStereoBodyOrigin && vr->m_StereoBodyOrigin.LengthSqr() > 1.f)
-            return vr->m_StereoBodyOrigin;
-        return vr->m_SetupOrigin;
+        return vr->BodyOrigin();
     }
 
     int ReadMuzzleFlashParity(void* vm)
