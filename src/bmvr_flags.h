@@ -1050,6 +1050,9 @@ namespace bmvr
     // more (glock 18, MP5 31). Off (default, Casual preset, user 2026-12-05:
     // not HL1): the chambered round counts as one of the magazine's.
     extern bool g_ChamberPlusOne;
+    // Gunplay style "Custom" copy of the rows the presets cover ("Key=v,...",
+    // vr_settings_panel.cpp GunplayNext); kept when a preset replaces them.
+    extern std::string g_WeaponPresetCustom;
     // Magazines slide in (MagReload WeaponDef::slideDepth: glock, MP5,
     // crossbow magazine / Blue Shift's bolt): one in
     // line with the magwell locks onto its axis and has to be pushed home

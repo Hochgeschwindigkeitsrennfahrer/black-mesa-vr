@@ -121,7 +121,7 @@ namespace bmvr
     float g_HandHudSide = 0.3f;
     float g_HandHudTilt = -18.f;
     float g_HandHudRoll = 14.f;
-    float g_AimMarker = 1.f;   // guns without sights (user 2026-11-30; was red dot on every gun)
+    float g_AimMarker = 2.f;   // red dot, Casual preset (user 2026-12-05; 2026-11-30 guns without sights)
     float g_HudLeadingZeros = 0.f;
     float g_GunAutoPose = 1.f;
     float g_VrCrosshairScale = 0.5f;
@@ -494,7 +494,8 @@ namespace bmvr
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
-    bool g_ActionGrabAnyTime = true;
+    bool g_ActionGrabAnyTime = false; // Casual preset (user 2026-12-05; was on)
+    std::string g_WeaponPresetCustom;
     bool g_ChamberPlusOne = false;   // user 2026-12-05: Simulation only
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
@@ -1696,6 +1697,8 @@ namespace bmvr
                 ;   // retired 2026-12-01: A / Cross always clicks the menu item under the pointer
             else if (std::strcmp(n, "ActionGrabAnyTime") == 0)
                 g_ActionGrabAnyTime = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "WeaponPresetCustom") == 0)
+                g_WeaponPresetCustom = val;
             else if (std::strcmp(n, "ChamberPlusOne") == 0)
                 g_ChamberPlusOne = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ShotgunTwoShells") == 0)

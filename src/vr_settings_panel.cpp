@@ -257,6 +257,8 @@ namespace
             // mag/shell/RPG reloads always, snarks thrown from the hand too). The support hand's
             // finger pose + lock and the satchel hands are always on (user 2026-11-19).
             { "PHYSICAL WEAPONS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Arcade / Casual / Simulation (GunplayPresets below): sets the weapon rows it covers.
+            { "Gunplay style", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "gunplay" },
             { "Physical weapons", RowKind::Toggle, "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr, 0, 0, 0, nullptr },
             { "Ejected rounds are lost", RowKind::Toggle, "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr, 0, 0, 0, nullptr },
             { "Shotgun: two shells at once", RowKind::Toggle, "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr, 0, 0, 0, nullptr },
@@ -1345,8 +1347,11 @@ namespace
         }
         return -1;
     }
+    std::string GunplayText();
     std::string PresetText(const Row& r)
     {
+        if (r.fmt && std::strcmp(r.fmt, "gunplay") == 0)
+            return GunplayText();
         const PresetSet* p = FindPresetSet(r.fmt);
         if (!p)
             return {};
@@ -1354,6 +1359,143 @@ namespace
         if (i < 0)
             return "Custom";
         return std::string(p->items[i].name) + (i == p->def ? " (default)" : "");
+    }
+
+    // Gunplay style (docs plan bmvr-gunplay-presets, user 2026-12-05): Arcade =
+    // button reloads; Casual = manual reloads as in 26768221.5 plus the newer
+    // help (default); Simulation = every manual step. A preset sets the rows it
+    // covers; changing one of them shows Custom. Leaving Custom keeps a copy of
+    // those rows (config WeaponPresetCustom), picking Custom brings it back, so
+    // trying a preset never loses your own mix. kGunplayAny = not set by that
+    // preset (Arcade leaves the manual-reload rows as they are).
+    bool WriteConfigValues(const std::vector<std::pair<std::string, std::string>>& kv,
+        const std::vector<std::string>& drop);
+    struct GunplayField { const char* key; bool* b; float* f; };
+    const GunplayField kGunplayFields[] = {
+        { "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr },
+        { "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr },
+        { "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr },
+        { "MagSlideIn", &bmvr::g_MagSlideIn, nullptr },
+        { "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr },
+        { "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr },
+        { "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr },
+        { "VrRecoil", &bmvr::g_VrRecoil, nullptr },
+        { "AimMarker", nullptr, &bmvr::g_AimMarker },
+    };
+    constexpr int kGunplayFieldCount = static_cast<int>(sizeof(kGunplayFields) / sizeof(kGunplayFields[0]));
+    constexpr float kGunplayAny = -1.f;
+    struct GunplayPreset { const char* name; float v[kGunplayFieldCount]; };
+    //                      physical discard 2shells slidein guides grabany +1  recoil aim
+    const GunplayPreset kGunplayPresets[] = {
+        { "Arcade",     { 0.f, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, 2.f } },
+        { "Casual",     { 1.f, 0.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 2.f } },
+        { "Simulation", { 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 0.f } },
+    };
+    constexpr int kGunplayPresetCount = static_cast<int>(sizeof(kGunplayPresets) / sizeof(kGunplayPresets[0]));
+    constexpr int kGunplayDefault = 1;   // Casual = the built-in defaults (bmvr_flags.cpp)
+    float GunplayGet(const GunplayField& f) { return f.b ? (*f.b ? 1.f : 0.f) : *f.f; }
+    void GunplaySet(const GunplayField& f, float v)
+    {
+        if (v < 0.f)
+            return;
+        if (f.b)
+            *f.b = v > 0.5f;
+        else
+            *f.f = v;
+    }
+    // Index of the preset the rows match, or -1 (Custom).
+    int GunplayIndex()
+    {
+        for (int i = 0; i < kGunplayPresetCount; ++i)
+        {
+            bool match = true;
+            for (int k = 0; k < kGunplayFieldCount && match; ++k)
+                match = kGunplayPresets[i].v[k] < 0.f || std::fabs(GunplayGet(kGunplayFields[k]) - kGunplayPresets[i].v[k]) <= 1e-3f;
+            if (match)
+                return i;
+        }
+        return -1;
+    }
+    // "Key=value,Key=value" of the covered rows now.
+    std::string GunplayCustomNow()
+    {
+        std::string s;
+        for (const GunplayField& f : kGunplayFields)
+        {
+            char buf[64]{};
+            _snprintf(buf, sizeof(buf) - 1, "%s%s=%g", s.empty() ? "" : ",", f.key, GunplayGet(f));
+            s += buf;
+        }
+        return s;
+    }
+    // Rows back from a saved copy (unknown keys skipped, missing ones left as they are).
+    bool GunplayRestoreCustom(const std::string& s)
+    {
+        int n = 0;
+        size_t p = 0;
+        while (p < s.size())
+        {
+            size_t e = s.find(',', p);
+            if (e == std::string::npos)
+                e = s.size();
+            const std::string item = s.substr(p, e - p);
+            const size_t eq = item.find('=');
+            if (eq != std::string::npos)
+                for (const GunplayField& f : kGunplayFields)
+                    if (item.compare(0, eq, f.key) == 0 && std::strlen(f.key) == eq)
+                    {
+                        GunplaySet(f, static_cast<float>(std::atof(item.c_str() + eq + 1)));
+                        ++n;
+                    }
+            p = e + 1;
+        }
+        return n > 0;
+    }
+    // A saved Custom copy that is not just one of the presets.
+    bool GunplayHasCustom()
+    {
+        if (bmvr::g_WeaponPresetCustom.empty())
+            return false;
+        float saved[kGunplayFieldCount];
+        for (int k = 0; k < kGunplayFieldCount; ++k)
+            saved[k] = GunplayGet(kGunplayFields[k]);
+        GunplayRestoreCustom(bmvr::g_WeaponPresetCustom);
+        const bool custom = GunplayIndex() < 0;
+        for (int k = 0; k < kGunplayFieldCount; ++k)
+            GunplaySet(kGunplayFields[k], saved[k]);
+        return custom;
+    }
+    std::string GunplayText()
+    {
+        const int i = GunplayIndex();
+        if (i < 0)
+            return "Custom";
+        return std::string(kGunplayPresets[i].name) + (i == kGunplayDefault ? " (default)" : "");
+    }
+    // A click: Arcade -> Casual -> Simulation -> Custom (when a copy is kept) -> Arcade.
+    void GunplayNext()
+    {
+        const int cur = GunplayIndex();
+        if (cur < 0)
+        {
+            // Leaving Custom: keep it (the panel's close only writes rows).
+            bmvr::g_WeaponPresetCustom = GunplayCustomNow();
+            const bool ok = WriteConfigValues({ { "WeaponPresetCustom", bmvr::g_WeaponPresetCustom } }, {});
+            Game::logMsg("VR settings: gunplay Custom kept (%s)%s", bmvr::g_WeaponPresetCustom.c_str(), ok ? "" : ", NOT saved");
+        }
+        const int next = cur < 0 ? 0 : cur + 1;
+        if (next >= kGunplayPresetCount)
+        {
+            if (GunplayHasCustom() && GunplayRestoreCustom(bmvr::g_WeaponPresetCustom))
+            {
+                Game::logMsg("VR settings: gunplay preset = Custom (%s)", bmvr::g_WeaponPresetCustom.c_str());
+                return;
+            }
+        }
+        const GunplayPreset& p = kGunplayPresets[next % kGunplayPresetCount];
+        for (int k = 0; k < kGunplayFieldCount; ++k)
+            GunplaySet(kGunplayFields[k], p.v[k]);
+        Game::logMsg("VR settings: gunplay preset = %s", p.name);
     }
 
     // Name of a Choice row's current value ("" if out of range).
@@ -3819,6 +3961,11 @@ void VR::UpdateSettingsPanel()
     }
     case RowKind::Preset:
     {
+        if (r.fmt && std::strcmp(r.fmt, "gunplay") == 0)
+        {
+            GunplayNext();
+            break;
+        }
         const PresetSet* p = FindPresetSet(r.fmt);
         if (!p)
             return;
