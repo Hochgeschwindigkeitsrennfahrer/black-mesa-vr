@@ -1933,6 +1933,7 @@ public:
     bool WeaponMenuClickHeld() const { return m_WeaponMenuClickHeld; }
     bool WeaponMenuStickHeld() const;
     bool EmptyHands() const { return m_EmptyHands; }
+    bool OnTrainControls() const { return m_OnTrainControls; }
     void UpdateWeaponMenu(bool stickClickHeld, float deltaMs);
     // In-VR settings panel (vr_settings_panel.cpp), opened from the weapon
     // menu's gear slot. Render thread only.

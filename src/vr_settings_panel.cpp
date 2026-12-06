@@ -138,6 +138,8 @@ namespace
             { "Snap turning", RowKind::Toggle, "SnapTurning", &bmvr::g_SnapTurning, nullptr, 0, 0, 0, nullptr },
             { "Snap angle", RowKind::Number, "SnapTurnAngle", nullptr, &bmvr::g_SnapTurnAngle, 15.f, 15.f, 90.f, "%.0f\xB0" },
             { "Smooth turn speed", RowKind::Number, "TurnSpeed", nullptr, &bmvr::g_TurnSpeed, 0.05f, 0.05f, 1.f, "%.2f" },
+            // Off = the engine's coast after letting the stick go (hooks.cpp ApplyStopBrake).
+            { "Stop when the stick is released", RowKind::Toggle, "StopBrake", &bmvr::g_StopBrake, nullptr, 0, 0, 0, nullptr },
             // Off = stick ladders as in the stable release; the rows below only act while it is on.
             { "PHYSICAL LADDERS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Physical ladders", RowKind::Toggle, "PhysicalLadders", &bmvr::g_PhysicalLadders, nullptr, 0, 0, 0, nullptr },

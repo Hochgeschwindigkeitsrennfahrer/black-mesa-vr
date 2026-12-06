@@ -13775,6 +13775,120 @@ namespace
     }
 }
 
+// Stop on stick release (bmvr::g_StopBrake). The engine's WalkMove coasts after
+// the move goes to zero: Friction() takes max(speed, sv_stopspeed) * sv_friction
+// per second, ~0.5 s and ~1 m from run speed (longer with sv_always_run), which
+// is vection the player did not ask for. For up to 1 s after the stick (or
+// keyboard) move ends, on the ground and walking, send a move against the
+// velocity sized so Accelerate() takes off at most 90 % of what friction leaves:
+// it never reverses, the rest goes to friction in a tick or two. The engine caps
+// the wish at maxspeed, so from run speed this takes a few ticks. Velocity is
+// m_vecVelocity (own movement, no conveyor/platform base velocity). Every stop
+// from > 50 u/s is measured (time + distance, brake on or off) for the first 30.
+static void ApplyStopBrake(Game* game, VR* vr, CUserCmd* cmd)
+{
+    static ULONGLONG s_releasedMs = 0;
+    static bool s_wasMoving = false;
+    static ULONGLONG s_cvarMs = 0;
+    static float s_friction = 4.f, s_stopspeed = 100.f, s_accel = 10.f;
+    // Stop measurement
+    static bool s_measuring = false;
+    static ULONGLONG s_measureStartMs = 0;
+    static float s_measureFrom = 0.f, s_measureDist = 0.f;
+    static Vector s_measurePrev{};
+    static int s_measureTicks = 0, s_brakeTicks = 0, s_logged = 0;
+    if (!game || !vr)
+        return;
+    const ULONGLONG now = GetTickCount64();
+    const bool moveCmd = cmd->forwardmove != 0.f || cmd->sidemove != 0.f
+        || (cmd->buttons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT)) != 0;
+    if (moveCmd)
+    {
+        s_wasMoving = true;
+        s_measuring = false;
+        return;
+    }
+    if (s_wasMoving)
+    {
+        s_wasMoving = false;
+        s_releasedMs = now;
+        Vector v{}, org{};
+        if (game->LocalPlayerVelocity(v) && game->LocalPlayerAbsOrigin(org))
+        {
+            const float sp = sqrtf(v.x * v.x + v.y * v.y);
+            if (sp > 50.f && s_logged < 30)
+            {
+                s_measuring = true;
+                s_measureStartMs = now;
+                s_measureFrom = sp;
+                s_measureDist = 0.f;
+                s_measurePrev = org;
+                s_measureTicks = s_brakeTicks = 0;
+            }
+        }
+    }
+    const int flags = game->LocalPlayerFlags();
+    const bool onGround = flags >= 0 && (flags & 1) != 0;
+    const bool walking = game->LocalPlayerMoveType() == 2;
+    const int wl = game->LocalPlayerWaterLevel();
+    const bool eligible = onGround && walking && wl < 2 && !vr->OnTrainControls()
+        && (cmd->buttons & IN_JUMP) == 0 && now - s_releasedMs < 1000;
+    Vector v{};
+    const bool haveVel = game->LocalPlayerVelocity(v);
+    const float speed = haveVel ? sqrtf(v.x * v.x + v.y * v.y) : 0.f;
+    bool braked = false;
+    if (bmvr::g_StopBrake && eligible && haveVel && speed > 1.f)
+    {
+        if (now - s_cvarMs > 1000)
+        {
+            s_cvarMs = now;
+            float f;
+            if (game->GetConVarFloat("sv_friction", f) && f >= 0.f && f < 100.f) s_friction = f;
+            if (game->GetConVarFloat("sv_stopspeed", f) && f >= 0.f && f < 10000.f) s_stopspeed = f;
+            if (game->GetConVarFloat("sv_accelerate", f) && f > 0.f && f < 1000.f) s_accel = f;
+        }
+        const float dt = game->TickInterval();
+        if (dt > 0.f && dt < 0.1f)
+        {
+            const float control = (std::max)(speed, s_stopspeed);
+            const float left = speed - control * s_friction * dt;   // after the engine's Friction()
+            if (left > 0.5f)
+            {
+                const float wish = (std::min)(0.9f * left / (s_accel * dt), 1000.f);
+                Vector f, r, u;
+                QAngle::AngleVectors(QAngle(0.f, cmd->viewangles.y, 0.f), &f, &r, &u);
+                const float dx = -v.x / speed, dy = -v.y / speed;
+                cmd->forwardmove = wish * (dx * f.x + dy * f.y);
+                cmd->sidemove = wish * (dx * r.x + dy * r.y);
+                braked = true;
+            }
+        }
+    }
+    if (s_measuring)
+    {
+        Vector org{};
+        if (game->LocalPlayerAbsOrigin(org))
+        {
+            const float ddx = org.x - s_measurePrev.x, ddy = org.y - s_measurePrev.y;
+            s_measureDist += sqrtf(ddx * ddx + ddy * ddy);
+            s_measurePrev = org;
+        }
+        ++s_measureTicks;
+        if (braked)
+            ++s_brakeTicks;
+        const bool stopped = haveVel && speed < 5.f;
+        if (stopped || now - s_measureStartMs > 3000 || !onGround)
+        {
+            s_measuring = false;
+            ++s_logged;
+            Game::logMsg("Stop: from %.0f u/s, %s after %u ms / %d ticks, %.1f u travelled, brake %s (%d ticks)%s",
+                s_measureFrom, stopped ? "stopped" : "not stopped", static_cast<unsigned>(now - s_measureStartMs),
+                s_measureTicks, s_measureDist, bmvr::g_StopBrake ? "on" : "off", s_brakeTicks,
+                onGround ? "" : ", left the ground");
+        }
+    }
+}
+
 bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime, CUserCmd* cmd)
 {
     TraceThrownSnark();
@@ -14416,6 +14530,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         }
     }
     applyLadderButtons();
+    if (m_VR->m_ProcessInputEnabled)
+        ApplyStopBrake(m_Game, m_VR, cmd);
 
     EnsureServerFlashlightHook();
     EnsureWeaponShootOriginHooks();

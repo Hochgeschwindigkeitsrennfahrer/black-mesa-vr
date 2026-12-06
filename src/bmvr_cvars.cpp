@@ -253,6 +253,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_VrGmanGestureForce, nullptr },
             { "bmvr_snap_turn", "VR: snap turning (0 = smooth)",
               Kind::Bool, 0.f, 1.f, &g_SnapTurning, nullptr },
+            { "bmvr_stop_brake", "VR: releasing the move stick stops at once (0 = the engine's friction coast)",
+              Kind::Bool, 0.f, 1.f, &g_StopBrake, nullptr },
             { "bmvr_snap_angle", "VR: snap turn angle in degrees",
               Kind::Float, 15.f, 90.f, nullptr, &g_SnapTurnAngle },
             { "bmvr_turn_speed", "VR: smooth turn speed",
