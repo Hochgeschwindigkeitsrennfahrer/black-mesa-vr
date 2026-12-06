@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Build the Black Mesa VR release zip from the current commit (Windows and Linux).
+
+    python tools/make_release_zip.py <version> [--experimental] [--build DIR] [--helper-build DIR]
+                                     [--out DIR] [--compare OLD.zip]
+
+<version> is the Black Mesa buildid [.N], e.g. 26768221.6. The tag and zip are named
+stable-<version> (or experimental-<version>), e.g. Black-Mesa-VR-stable-26768221.6.zip.
+
+Build the DLL with BMVR_RELEASE=<tag> set first, so its log header names the release (docs/RELEASING.md).
+The script refuses a DLL that does not carry that tag and the HEAD commit, and refuses uncommitted changes.
+Repo files are taken from the HEAD commit (not the working tree), text files with CRLF line endings.
+Every file in the zip is listed in FILES below: a new file that should ship needs a line there.
+Standard library only.
+"""
+import argparse
+import hashlib
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TOP = "drop-into-Black-Mesa-folder"
+TEXT = (".txt", ".cfg", ".conf")
+
+# (path in the zip, source). Source "build:x" = file x in the DLL build dir, "helper:x" = in the helper
+# build dir, anything else = a path in the repo at HEAD. A path ending in "/" ships every file in that folder.
+FILES = [
+    ("d3d9.dll", "build:d3d9.dll"),
+    ("bin/d3d9.dll", "build:d3d9.dll"),
+    ("bin/thirdparty/dxvk-windows-x86/d3d9.dll", "build:d3d9.dll"),
+    ("bin/thirdparty/dxvk-windows-x86/dxvk.conf", "packaging/dxvk.conf"),
+    ("VR/openxr_helper64/OpenXRHelper64.exe", "helper:OpenXRHelper64.exe"),
+    ("VR/openxr_helper64/openxr_loader.dll", "packaging/openxr_helper64/openxr_loader.dll"),
+    ("VR/config.example.txt", "VR/config.example.txt"),
+    ("VR/hands/", "VR/hands/"),
+    ("VR/panel/", "VR/panel/"),
+    ("VR/weapon_wheel/", "VR/weapon_wheel/"),
+    ("bms/cfg/bmvr.cfg", "VR/bmvr.cfg"),
+    ("BMVR_README.txt", "packaging/BMVR_README.txt"),
+    ("THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.txt"),
+]
+
+
+def die(msg):
+    sys.exit(f"error: {msg}")
+
+
+def git(*args, binary=False):
+    r = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True)
+    if r.returncode:
+        die(f"git {' '.join(args)}: {r.stderr.decode().strip()} (not committed?)")
+    return r.stdout if binary else r.stdout.decode().strip()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("version")
+    ap.add_argument("--experimental", action="store_true", help="pre-release: experimental-<version>")
+    ap.add_argument("--build", default="build-beta", help="DLL build dir (default build-beta)")
+    ap.add_argument("--helper-build", default="build-beta-helper", help="helper build dir (default build-beta-helper)")
+    ap.add_argument("--out", default="dist", help="output dir (default dist/, gitignored)")
+    ap.add_argument("--compare", metavar="OLD_ZIP", help="list files that differ from a previous release zip")
+    a = ap.parse_args()
+
+    ver = a.version
+    if not all(p.isdigit() for p in ver.split(".")) or ver.count(".") > 1:
+        die(f"version must be a Black Mesa buildid [.N], got '{ver}'")
+    tag = ("experimental-" if a.experimental else "stable-") + ver
+    if git("status", "--porcelain", "--untracked-files=no"):
+        die("uncommitted changes: the zip must match a commit")
+    head = git("rev-parse", "--short=7", "HEAD")
+
+    def build_file(spec):
+        kind, name = spec.split(":", 1)
+        d = Path(a.build if kind == "build" else a.helper_build)
+        p = (d if d.is_absolute() else ROOT / d) / name
+        if not p.is_file():
+            die(f"{p} not found: build it first (docs/RELEASING.md)")
+        return p.read_bytes()
+
+    dll = build_file("build:d3d9.dll")
+    if tag.encode() not in dll:
+        die(f"d3d9.dll is not stamped '{tag}': rebuild with BMVR_RELEASE={tag} set")
+    if head.encode() not in dll or (head + "-dirty").encode() in dll:
+        die(f"d3d9.dll was not built from HEAD {head} (clean): rebuild")
+
+    entries = []  # (zip path, bytes)
+    for dst, src in FILES:
+        if src.startswith(("build:", "helper:")):
+            entries.append((dst, build_file(src)))
+            continue
+        paths = git("ls-tree", "--name-only", "HEAD", src).splitlines() if src.endswith("/") else [src]
+        if not paths:
+            die(f"{src} has no files at HEAD")
+        for path in paths:
+            data = git("show", f"HEAD:{path}", binary=True)
+            if path.endswith(TEXT):
+                data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            entries.append((dst + path.rsplit("/", 1)[-1] if dst.endswith("/") else dst, data))
+
+    out = Path(a.out) if Path(a.out).is_absolute() else ROOT / a.out
+    out.mkdir(parents=True, exist_ok=True)
+    zpath = out / f"Black-Mesa-VR-{tag}.zip"
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+        for dst, data in sorted(entries):
+            z.writestr(f"{TOP}/{dst}", data)
+
+    print(f"commit: {git('log', '--oneline', '-1')}")
+    print(f"zip:    {zpath} ({len(entries)} files)")
+    print(f"d3d9:   sha256 {hashlib.sha256(dll).hexdigest()[:16]}")
+    if a.compare:
+        new = {f"{TOP}/{d}": hashlib.sha256(b).digest() for d, b in entries}
+        with zipfile.ZipFile(a.compare) as z:
+            old = {i.filename: hashlib.sha256(z.read(i)).digest() for i in z.infolist() if not i.is_dir()}
+        print(f"vs {Path(a.compare).name}:")
+        for n in sorted(new.keys() | old.keys()):
+            state = "new" if n not in old else "removed" if n not in new else "changed" if old[n] != new[n] else None
+            if state:
+                print(f"  {state:8} {n[len(TOP) + 1:]}")
+
+
+if __name__ == "__main__":
+    main()

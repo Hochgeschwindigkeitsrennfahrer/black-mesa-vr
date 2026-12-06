@@ -32,8 +32,14 @@ A full DLL build compiles all of DXVK and takes a few minutes; after that ninja 
 fails on a bare `__try` (use `BMVR_TRY`, see `AGENTS.md`). If you move or rename a build directory, configure it
 again with `cmake --fresh`: CMake keeps absolute paths.
 
-**Windows (untested lately):** Visual Studio 2022 with CMake, `cmake -S . -B build -A Win32` and
-`cmake --build build --config Release`; the helper with `-A x64`.
+**Windows:** Visual Studio 2022 with CMake:
+
+```powershell
+cmake -S . -B build -A Win32
+cmake -S OpenXRHelper64 -B build-helper -A x64
+cmake --build build --config Release --target d3d9      # build\Release\d3d9.dll
+cmake --build build-helper --config Release            # build-helper\Release\OpenXRHelper64.exe
+```
 
 ## 2. Run your build in the game
 
