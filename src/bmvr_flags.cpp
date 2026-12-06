@@ -64,7 +64,7 @@ namespace bmvr
     float g_RenderScale = 1.f;
     float g_TurnSpeed = 0.25f;
     bool g_SnapTurning = false;
-    bool g_StopBrake = true;
+    bool g_StopBrake = false;
     float g_SnapTurnAngle = 45.f;
     float g_ViewmodelPosOffsetX = 0.f;
     float g_ViewmodelPosOffsetY = 0.f;

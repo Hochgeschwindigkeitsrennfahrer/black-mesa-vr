@@ -181,7 +181,7 @@ namespace bmvr
     extern float g_RenderScale;
     extern float g_TurnSpeed;
     extern bool g_SnapTurning;
-    // StopBrake=true (default): letting the move stick go stops the player within a few ticks instead of
+    // StopBrake=false (default; user 2026-12-06: feels bad, opt-in): letting the move stick go stops the player within a few ticks instead of
     // the engine's ground-friction coast (~0.5 s / ~1 m from run speed, worse with sv_always_run).
     // CreateMove sends a move against the velocity, sized so the engine's acceleration never reverses it.
     extern bool g_StopBrake;
