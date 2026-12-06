@@ -177,7 +177,8 @@ BMVR_RELEASE=stable-26768221.7 dotnet build launcher -c Release   # launcher/bin
 ```
 
 `BMVR_RELEASE` is the release name it reports (`dev build` without it).
-The theme (`src/UI/Theme.xaml`) and the icon (Black Mesa's own, taken from `bms.exe`) are embedded: the exe is the only file.
+The theme (`src/UI/Theme.xaml`) and the icon (the VR tag on orange, drawn by `tools/make_launcher_icon.py` from Noto Sans
+Bold, OFL) are embedded: the exe is the only file. It ships no Black Mesa artwork.
 
 **Look:** it copies the game's menu (`ui/themes/default/*.qml` in `bms_misc_dir.vpk`): main-menu entries, option
 rows, footer bar and dialogs in `src/UI/GameControls.cs`, with the QML's 1080p sizes times `G.Scale`. It ships no game
@@ -185,21 +186,39 @@ assets: Noto Sans, `logo.svg`, `logo-mark.svg`, the two menu sounds and the menu
 read from the player's game (`src/UI/GameUi.cs`, `src/Core/Vpk.cs`) into `%LOCALAPPDATA%\BlackMesaVR\gameui`, copied
 again when the game's packs change. The chapter comes from the newest map in the session archive through the
 game's `scripts/chapter_manifest.txt` and `chapterbackgrounds.txt` (`materials/console/backgroundNN_widescreen.vtf`;
-Blue Shift: `ui/bs_campaign/bg/bg0N.jpg`, `bg0N_1.jpg` in older copies); before any session it is the Xen still `background15`. After a Blue Shift session the accent is Blue Shift's own blue (`#1884e5`, from its `ui/themes/default.json`) and fades with the picture: WPF freezes resource brushes, so `Ui.Accent` swaps the styles' `Orange*` brushes (`DynamicResource`) for new frozen ones each frame of the fade, and animates the brushes code holds (`Ui.Orange`, the logo's accent, the gradients that follow `Ui.AccentChanged`). Picture and accent change only when the launcher comes back to the front (`Activated`): a launch picks that game's last chapter and waits for the player to return, and while the game runs the Play page reads the live map from `bmvr_log.txt` (only while the launcher is in front, and only once the log is newer than the game start). Without the game it
+Blue Shift: `ui/bs_campaign/bg/bg0N.jpg`, `bg0N_1.jpg` in older copies); before any session it is the Xen still `background15`. After a Blue Shift session the accent is Blue Shift's own blue (`#1884e5`, from its `ui/themes/default.json`) and fades with the picture: WPF freezes resource brushes, so `Ui.Accent` swaps the styles' `Orange*` brushes (`DynamicResource`) for new frozen ones each frame of the fade, and animates the brushes code holds (`Ui.Orange`, the logo's accent, the gradients that follow `Ui.AccentChanged`). Picture and accent change only when the launcher comes back to the front (`Activated`): a launch picks that game's last chapter and waits for the player to return, and while the game runs the Play page reads the live map from `bmvr_session.jsonl` (only while the launcher is in front, and only once the file is newer than the game start). Without the game it
 falls back to Segoe UI, a drawn logo, no sounds and a plain backdrop.
 
-**Releases:** the release script copies `BMVR-Launcher.exe` into the zip root, next to `d3d9.dll`
-(`drop-into-Black-Mesa-folder/BMVR-Launcher.exe`). An installed launcher updates itself from that copy: it compares
-the file with itself after unpacking a release, asks the player, and restarts with `--updated-from <pid>`.
+**Updates: it only tells.** The launcher reads the release list from the GitHub API and says when a newer release is
+out, with a button to the release page (built from the fixed repository name and the tag, never a link from the feed).
+It downloads, installs and runs nothing, and loads no pictures or links from the release notes: if a maintainer's GitHub
+account were ever compromised, the launcher must not become a way to put files on players' machines. Players install a
+release by hand (BMVR_README.txt). The release script puts `BMVR-Launcher.exe` in the zip root, next to `d3d9.dll`.
+
+**Settings:** only VR settings the in-VR panel does not have (they size the eye images, so the game reads them at start):
+`RenderScale`, `RenderScale.bshift`, `OpenXRHelperDownsample`, `ReflectionRtScale`, `DesktopEye`. They are written to
+`VR\config.txt` the way the panel writes it (`src/Core/UserConfig.cs` mirrors `WriteConfigValues`: a value back at its
+default loses its line, other lines are kept), and only while the game is closed. Never add a setting the panel has.
+
+**Session record (`bmvr_session.jsonl`):** the PERFORMANCE page and the live view read only this file, never the wording
+of `bmvr_log.txt`. The mod writes it next to the log, replaced at each start (`src/bmvr_session_log.h` lists the line
+types and fields): one JSON object per line, the first `{"type":"start","format":1,...}`. New fields and line types keep
+the format number, and the launcher skips what it does not know. Renaming or removing a field, or changing its meaning
+or unit, bumps `kFormat` in `src/bmvr_session_log.cpp` and `SessionSummary.Format` in `launcher/src/Core/Sessions.cs`
+in the same commit; a launcher shown a newer format says so instead of misreading it.
 
 **What it relies on**, so keep these in step when you change them:
 
 | Mod side | Launcher side |
 |---|---|
-| The `Frame times (10 s)` / `Frame budget (10 s)` / `LevelInit` / `Button map:` log lines | `launcher/src/Core/Sessions.cs` (regexes) |
+| `bmvr_session.jsonl` (`src/bmvr_session_log.h`, format number) | `launcher/src/Core/Sessions.cs` (`SessionSummary.Parse`) |
 | The release name compiled into `d3d9.dll` and the `Black Mesa VR %s` format string | `ModInstall.ReleaseOfDll` (how it knows what is installed) |
+| `VR\config.txt` format and the five keys above (`src/bmvr_flags.cpp`, `src/vr_settings_panel.cpp`) | `src/Core/UserConfig.cs`, `src/UI/Pages/SettingsPage.cs` |
 
 **Trying it out:** `BMVR_LAUNCHER_DATA=<dir>` moves its data (normally `%LOCALAPPDATA%\BlackMesaVR`: settings,
-release cache, session archive, downloads, its log). Point `game_dir` in that folder's `launcher.json` at a copy of
-the game folder (an empty `bms.exe` is enough) to test installs without touching the real game.
+release cache, session archive, its log). Point `game_dir` in that folder's `launcher.json` at a copy of the game
+folder (an empty `bms.exe` is enough) to try the Settings page without touching the real game's `config.txt`.
 `BMVR-Launcher.exe --snap <dir>` renders every page to PNGs and quits, for screenshots without a desktop.
+`--showcase <dir>` records the README animation's frames instead (the pages, a newer chapter's picture, the switch to
+Blue Shift and back), and `python -I tools/make_showcase.py <dir>` turns them into `docs/images/launcher.webp`
+(needs Pillow). Both ignore a running game and the real session record, and run beside an open launcher.

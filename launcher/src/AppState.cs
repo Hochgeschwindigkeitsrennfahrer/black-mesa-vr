@@ -31,10 +31,9 @@ namespace BMVR.Launcher
         public AppState()
         {
             SetGameDir(Steam.FindGame(Prefs.GameDir), save: false);
-            try { Updater.CleanupOld(Mod?.GameDir); } catch (Exception e) { Log.Warn("cleanup: " + e.Message); }
             try { SessionStore.Prune(Prefs.KeepSessions); } catch (Exception e) { Log.Warn("prune sessions: " + e.Message); }
             Sessions = SessionStore.LoadAll();
-            GameRunning = Mod != null && GameProcess.Running(Mod.GameDir).Count > 0;
+            GameRunning = GameIsRunning();
             if (!GameRunning) ArchiveLatest(null);
             poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             poll.Tick += (s, e) => Poll();
@@ -94,7 +93,7 @@ namespace BMVR.Launcher
 
         private void Poll()
         {
-            bool running = Mod != null && GameProcess.Running(Mod.GameDir).Count > 0;
+            bool running = GameIsRunning();
             if (running == GameRunning) return;
             GameRunning = running;
             if (running) { GameStartedAt = DateTime.Now; if (Launched != null) launchedRan = true; }
@@ -109,11 +108,14 @@ namespace BMVR.Launcher
             GameRunningChanged?.Invoke();
         }
 
+        /// <summary>Dev renders (--snap, --showcase) show the launcher as before a launch, whatever the real game does.</summary>
+        private bool GameIsRunning() => !App.Snapping && Mod != null && GameProcess.Running(Mod.GameDir).Count > 0;
+
         /// <summary>Copies the last game start's log into the session archive (in the background), once per log.</summary>
         public void ArchiveLatest(DateTime? started)
         {
             var mod = Mod;
-            if (mod == null) return;
+            if (mod == null || App.Snapping) return;   // dev renders show their data folder's sessions only
             var runtime = OpenXr.Active()?.Name;
             int keep = Prefs.KeepSessions;
             Task.Run(() =>

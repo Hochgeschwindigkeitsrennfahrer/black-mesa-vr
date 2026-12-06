@@ -14,15 +14,14 @@ using BMVR.Launcher.Core;
 namespace BMVR.Launcher.UI.Pages
 {
     /// <summary>
-    /// UPDATES: the GitHub releases of the chosen channel, what is new since the installed release, and the install
-    /// (download, check, replace with rollback, and the launcher itself when the release brings a new one).
+    /// UPDATES: the GitHub releases of the chosen channel and what is new since the installed release. It only tells:
+    /// the player downloads and installs a release from its GitHub page (ReleaseFeed: nothing is downloaded or run).
     /// </summary>
     public sealed class UpdatesPage : PageBase
     {
         private readonly StackPanel content = new StackPanel { MaxWidth = 920, HorizontalAlignment = HorizontalAlignment.Left };
         private readonly Segmented channel = new Segmented(new[] { "Stable", "Stable + betas" });
         private readonly Button checkNow;
-        private static bool installing;
 
         public UpdatesPage(AppState state) : base(state)
         {
@@ -33,7 +32,7 @@ namespace BMVR.Launcher.UI.Pages
             var tools = Ui.Row(channel, checkNow);
             channel.VerticalAlignment = VerticalAlignment.Center;
             var head = Ui.Stack(new PageHeader("Updates", tools),
-                Ui.T("From the project's GitHub releases. Installing keeps your VR settings.", 12.5, Ui.Dim).M(G.P(45), G.P(10), 0, 0));
+                Ui.T("From the project's GitHub releases. The launcher only tells you about them: you download and install a release yourself.", 12.5, Ui.Dim).M(G.P(45), G.P(10), 0, 0));
             channel.Changed += async i => { State.Prefs.IncludeBetas = i == 1; State.Prefs.Save(); await State.CheckUpdatesAsync(); };
             channel.ToolTip = "Betas are test builds (experimental-beta-…): newer features, more rough edges.";
             Children.Add(head.At(0));
@@ -44,9 +43,11 @@ namespace BMVR.Launcher.UI.Pages
             state.ModChanged += () => { if (IsVisible) Build(); };
         }
 
-        public override IEnumerable<FooterHint> Hints => installing
-            ? new[] { new FooterHint("Installing · keep the game closed") }
-            : new[] { new FooterHint("Your config.txt is never replaced"), new FooterHint("Check now", "F5", async () => await State.CheckUpdatesAsync()) };
+        public override IEnumerable<FooterHint> Hints => new[]
+        {
+            new FooterHint("Releases on GitHub", "F3", () => FileUtil.OpenUrl(ReleaseFeed.PageUrl)),
+            new FooterHint("Check now", "F5", async () => await State.CheckUpdatesAsync()),
+        };
 
         public override void OnShown()
         {
@@ -71,17 +72,18 @@ namespace BMVR.Launcher.UI.Pages
             {
                 if (u.Error != null) status.Children.Add(Ui.Para("Could not reach GitHub" + (u.All.Count > 0 ? " (showing the list from the last check)" : "") + ": " + u.Error, Ui.B("Warn")).M(0, 0, 0, 8));
                 else if (u.FromCache) { }
-                if (installed == ModInstall.DevBuild) status.Children.Add(Ui.Para("This is a developer build: it gets no update offers. Install a release below to go back to the releases.", Ui.Dim));
+                if (installed == ModInstall.DevBuild) status.Children.Add(Ui.Para("This is a developer build: it gets no update notices. Download a release from GitHub to go back to the releases.", Ui.Dim));
                 else if (u.UpdateAvailable)
                 {
                     var n = u.Newer[0];
                     status.Children.Add(Ui.T((installed == null ? "Latest: " : "New: ") + n.Tag, 15, Ui.Orange, true).M(0, 0, 0, 2));
                     status.Children.Add(Ui.Para(n.Title + "   ·   " + n.Published.ToLocalTime().ToString("d MMMM yyyy") + (n.Zip != null ? "   ·   " + FileUtil.HumanSize(n.Zip.Size) : ""), Ui.Dim));
-                    var row = Ui.Row(MainWindow.DialogButton(installed == null ? "Install " + n.Tag : "Update to " + n.Tag, null, true, () => _ = InstallAsync(State, n)));
+                    var row = Ui.Row(MainWindow.DialogButton("Open release page", null, true, () => FileUtil.OpenUrl(n.PageUrl)));
                     if (installed != null && n.Tag != State.Prefs.SkippedRelease)
-                        row.Children.Add(MainWindow.DialogButton("Skip this version", null, false, () => { State.Prefs.SkippedRelease = n.Tag; State.Prefs.Save(); Win.Toast("You won't be asked about " + n.Tag + " again"); }).M(12, 0, 0, 0));
+                        row.Children.Add(MainWindow.DialogButton("Don't remind me", null, false, () => { State.Prefs.SkippedRelease = n.Tag; State.Prefs.Save(); Win.Toast("You won't be reminded about " + n.Tag + " again"); }).M(12, 0, 0, 0));
                     row.Margin = new Thickness(0, 14, 0, 0);
                     status.Children.Add(row);
+                    status.Children.Add(Ui.Para(HowToInstall(n), Ui.Dim).M(0, 12, 0, 0));
                 }
                 else if (installed != null && u.All.Count > 0) status.Children.Add(Ui.T("✓  Up to date", 14, Ui.B("Good"), true));
             }
@@ -132,9 +134,7 @@ namespace BMVR.Launcher.UI.Pages
                 ((TextBlock)toggle.Content).Text = open ? "HIDE NOTES" : "NOTES";
             };
             acts.Children.Add(toggle);
-            acts.Children.Add(Ui.Flat(Ui.T("GITHUB", 12, null, true), () => FileUtil.OpenUrl(r.HtmlUrl)));
-            if (r.Zip != null && r.Tag != State.InstalledRelease)
-                acts.Children.Add(Ui.Flat(Ui.T("INSTALL", 12, Ui.Orange, true), () => _ = InstallAsync(State, r)).Tip("Install this release (also to go back to an older one)."));
+            acts.Children.Add(Ui.Flat(Ui.T("GITHUB", 12, null, true), () => FileUtil.OpenUrl(r.PageUrl)).Tip("The release page, with its zip."));
             head.Children.Add(acts.At(0, 1));
             p.Children.Add(head);
             if (expanded) notesHost.Children.Add(Markdown(r.Body).M(0, 12, 0, 0));
@@ -201,8 +201,7 @@ namespace BMVR.Launcher.UI.Pages
                 var line = raw.TrimEnd();
                 var t = line.Trim();
                 if (t.Length == 0) { Flush(); continue; }
-                var img = Regex.Match(t, @"!\[([^\]]*)\]\(([^)\s]+)\)");
-                if (img.Success) { Flush(); var im = Image(img.Groups[2].Value, 220); if (im != null) p.Children.Add(im.M(0, 4, 0, 12)); continue; }
+                if (Regex.IsMatch(t, @"^!\[[^\]]*\]\([^)\s]+\)$")) { Flush(); continue; }   // pictures: on GitHub only
                 if (t.StartsWith("#")) { Flush(); p.Children.Add(Ui.T(t.TrimStart('#').Trim(), t.StartsWith("###") ? 13 : 15, Ui.Orange, true).M(0, 10, 0, 6)); continue; }
                 if (t.StartsWith("- ") || t.StartsWith("* "))
                 {
@@ -231,134 +230,34 @@ namespace BMVR.Launcher.UI.Pages
                 if (m.Index > pos) tb.Inlines.Add(new Run(text.Substring(pos, m.Index - pos)));
                 if (m.Groups[1].Success) tb.Inlines.Add(new Run(m.Groups[1].Value) { FontWeight = FontWeights.SemiBold, Foreground = Ui.Text });
                 else if (m.Groups[2].Success) tb.Inlines.Add(new Run(m.Groups[2].Value) { FontFamily = new FontFamily("Consolas"), Foreground = Ui.Text });
-                else
-                {
-                    var url = m.Groups[4].Value;
-                    var link = new Hyperlink(new Run(m.Groups[3].Value)) { Foreground = Ui.Orange, TextDecorations = null, Cursor = System.Windows.Input.Cursors.Hand };
-                    link.ToolTip = url;
-                    if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) link.Click += (s, e) => FileUtil.OpenUrl(url);
-                    tb.Inlines.Add(link);
-                }
+                else tb.Inlines.Add(new Run(m.Groups[3].Value) { Foreground = Ui.Text });   // a link's text only: notes open nothing
                 pos = m.Index + m.Length;
             }
             if (pos < text.Length) tb.Inlines.Add(new Run(text.Substring(pos)));
             return tb;
         }
 
-        /// <summary>A release picture (https only), loaded in the background and faded in.</summary>
-        public static FrameworkElement Image(string url, double maxHeight)
-        {
-            if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return null;
-            try
-            {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.UriSource = new Uri(url);
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 1200;
-                bmp.EndInit();
-                var img = new Image { Source = bmp, Stretch = Stretch.UniformToFill, MaxHeight = maxHeight, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, Opacity = 0 };
-                bmp.DownloadCompleted += (s, e) => Ui.FadeIn(img, 300, 0);
-                bmp.DownloadFailed += (s, e) => img.Visibility = Visibility.Collapsed;
-                if (!bmp.IsDownloading) img.Opacity = 1;
-                return new Border { Child = img, ClipToBounds = true, MaxHeight = maxHeight, CornerRadius = new CornerRadius(2) };
-            }
-            catch (Exception) { return null; }
-        }
+        // ------------------------------------------------------------------ the notice
 
-        // ------------------------------------------------------------------ offer and install
+        /// <summary>What the player does with a release: the launcher installs nothing.</summary>
+        public static string HowToInstall(Release r) =>
+            "To install: on the release page, download " + (r.Zip?.Name ?? "the release zip") + ", close the game, and copy what is in its "
+            + "drop-into-Black-Mesa-folder folder into your Black Mesa folder (replace the files). Your VR settings are kept: the zip has no config.txt.";
 
-        /// <summary>The prompt at start when a newer release is out: Install now / Skip this version / Later.</summary>
-        public static async void OfferAsync(AppState state)
+        /// <summary>The notice at start when a newer release is out: Open release page / Don't remind me / Later.</summary>
+        public static async void NotifyAsync(AppState state)
         {
             var u = state.Updates;
-            if (u == null || !u.UpdateAvailable || installing) return;
+            if (u == null || !u.UpdateAvailable) return;
             var n = u.Newer[0];
             var body = new StackPanel();
-            var hero = n.Notes.Image != null ? Image(n.Notes.Image, 200) : null;
-            if (hero != null) body.Children.Add(hero.M(0, 0, 0, 14));
             body.Children.Add(Ui.T(n.Title, 15, Ui.Text, weight: FontWeights.SemiBold).M(0, 0, 0, 8));
             var hl = Highlights(u.Newer.Take(3).ToList(), 3);
             body.Children.Add(new ScrollViewer { Content = hl, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-            body.Children.Add(Ui.T("You have " + (state.InstalledRelease ?? "no release") + ". Your settings are kept. Close the game before installing.", 12, Ui.Faint, wrap: true).M(0, 12, 0, 0));
-            int r = await MainWindow.Instance.Dialog("Black Mesa VR " + n.Tag + " is out", body, "Install now", "Skip this version", "Later");
-            if (r == 0) await InstallAsync(state, n);
+            body.Children.Add(Ui.T("You have " + (state.InstalledRelease ?? "no release") + ". " + HowToInstall(n), 12, Ui.Faint, wrap: true).M(0, 12, 0, 0));
+            int r = await MainWindow.Instance.Dialog("Black Mesa VR " + n.Tag + " is out", body, "Open release page", "Don't remind me", "Later");
+            if (r == 0) FileUtil.OpenUrl(n.PageUrl);
             else if (r == 1) { state.Prefs.SkippedRelease = n.Tag; state.Prefs.Save(); }
-        }
-
-        public static async Task InstallAsync(AppState state, Release rel)
-        {
-            var win = MainWindow.Instance;
-            if (installing || rel?.Zip == null) return;
-            if (state.Mod == null) { await win.Dialog("Black Mesa not found", "Point the launcher at your Black Mesa folder first (PLAY → Locate bms.exe).", "OK"); return; }
-            while (GameProcess.Running(state.Mod.GameDir).Count > 0)
-            {
-                if (await win.Dialog("Close Black Mesa first", "The mod's files are in use while the game runs. Quit the game, then continue.", "Continue", "Cancel") != 0) return;
-            }
-            installing = true;
-            var cts = new CancellationTokenSource();
-            var status = Ui.T("Downloading " + rel.Zip.Name + " (" + FileUtil.HumanSize(rel.Zip.Size) + ")…", 13, Ui.Text);
-            var bar = new ProgressBar { Minimum = 0, Maximum = 1, Margin = new Thickness(0, 12, 0, 6) };
-            var pct = Ui.T("", 11.5, Ui.Dim);
-            var cancel = Ui.Ghost("Cancel", () => cts.Cancel());
-            cancel.HorizontalAlignment = HorizontalAlignment.Right;
-            cancel.Margin = new Thickness(0, 14, 0, 0);
-            win.Busy("Installing " + rel.Tag, Ui.Stack(status, bar, pct, cancel));
-            win.SetHint("Installing · keep the game closed");
-            try
-            {
-                var progress = new Progress<double>(v => { bar.Value = v; pct.Text = (v * 100).ToString("0") + " %   ·   " + FileUtil.HumanSize((long)(v * rel.Zip.Size)) + " of " + FileUtil.HumanSize(rel.Zip.Size); });
-                var zip = await Updater.DownloadAsync(rel.Zip, progress, cts.Token);
-                cancel.IsEnabled = false;
-                status.Text = "Checking and unpacking…";
-                bar.IsIndeterminate = true;
-                var staging = await Task.Run(() => Updater.Stage(zip, rel.Tag));
-                bool updateLauncher = true;
-                if (Updater.StagedLauncherDiffers(staging, AppPaths.ExePath))
-                {
-                    win.CloseOverlay();
-                    int a = await win.Dialog("New launcher included",
-                        "This release also brings a new version of this launcher. Update it too? The launcher restarts by itself afterwards.",
-                        "Update the launcher too", "Keep this launcher");
-                    updateLauncher = a == 0;
-                    win.Busy("Installing " + rel.Tag, Ui.Stack(status, bar));
-                }
-                status.Text = "Copying files…";
-                var gameDir = state.Mod.GameDir;
-                var res = await Task.Run(() => Updater.Install(staging, gameDir, AppPaths.ExePath, updateLauncher));
-                try { FileUtil.DeleteDirectory(staging); } catch (Exception) { }
-                win.CloseOverlay();
-                installing = false;
-                state.Prefs.SkippedRelease = null;
-                state.Prefs.Save();
-                state.RefreshMod();
-
-                var summary = $"{res.Added + res.Replaced} files updated, {res.Unchanged} unchanged" + (res.Removed > 0 ? $", {res.Removed} no longer needed set aside" : "") + ". Your VR settings were kept.";
-                if (res.LauncherReplaced)
-                {
-                    await win.Dialog(res.Release + " installed", summary + "\n\nThe launcher restarts now to finish its own update.", "Restart launcher");
-                    App.Restart(res.LauncherPath, "updates");
-                    return;
-                }
-                var next = await win.Dialog(res.Release + " installed", summary, "Play", "Close");
-                if (next == 0) win.Show("play");
-            }
-            catch (OperationCanceledException)
-            {
-                win.CloseOverlay();
-                win.Toast("Download cancelled", true);
-            }
-            catch (Exception e)
-            {
-                Log.Error("install " + rel.Tag, e);
-                win.CloseOverlay();
-                await win.Dialog("Install failed", "Nothing was changed: every file was put back.\n\n" + e.Message, "OK");
-            }
-            finally
-            {
-                installing = false;
-                win.SetHint("Your config.txt is never replaced");
-            }
         }
     }
 }

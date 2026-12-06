@@ -3,11 +3,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 
 namespace BMVR.Launcher.Core
 {
-    /// <summary>One 10 s window of the mod's always-on "Frame times" / "Frame budget" lines (src/bmvr_sampler.cpp BudgetTick).</summary>
+    /// <summary>One 10 s window: a "frames" line of bmvr_session.jsonl (src/bmvr_sampler.cpp BudgetTick).</summary>
     public sealed class PerfWindow
     {
         public int Index;          // 10 s windows since the first one
@@ -19,19 +18,31 @@ namespace BMVR.Launcher.Core
         public bool HasBudget;
     }
 
-    /// <summary>What a bmvr_log.txt says about a session: build, headset, eye size, and performance over time.</summary>
+    /// <summary>
+    /// What a game start was, from the mod's bmvr_session.jsonl (src/bmvr_session_log.h): build, headset, eye size, and
+    /// performance over time. One JSON object per line with a "type"; the first line is {"type":"start","format":N}.
+    /// Unknown types and fields are skipped (the mod adds them without a new format); a newer format than
+    /// <see cref="Format"/> is not read at all, because a field may mean something else there.
+    /// </summary>
     public sealed class SessionSummary
     {
+        /// <summary>The bmvr_session.jsonl format this launcher reads (kFormat in src/bmvr_session_log.cpp).</summary>
+        public const int Format = 1;
+
         public string Id;                // folder name yyyyMMdd-HHmmss
         public DateTime Start, End;
-        public string Release, Commit, Game = "Black Mesa", Controller, HeadsetSystem, EyeSize, RenderScale, Runtime;
-        public int Errors, OffsetOk, OffsetTotal, Faults;
-        public bool PerfLog, Crashed;
+        public string Release, Commit, Game = "Black Mesa", Controller, HeadsetSystem, RenderScale, Runtime;
+        public int EyeWidth, EyeHeight;
+        public int Errors, OffsetOk, OffsetTotal;
+        public bool Crashed;
+        /// <summary>Written by a newer mod in a format this launcher does not read: no numbers, only that note.</summary>
+        public bool NewerFormat;
         public List<string> Maps = new List<string>();
         public List<PerfWindow> Windows = new List<PerfWindow>();
         public long SourceSize;
         public DateTime SourceTime;
 
+        public string EyeSize => EyeWidth > 0 ? EyeWidth + " × " + EyeHeight : null;
         public TimeSpan Duration => End > Start ? End - Start : TimeSpan.Zero;
         public TimeSpan VrTime => TimeSpan.FromSeconds(Windows.Count * 10);
         public bool HasPerf => Windows.Count > 0;
@@ -65,80 +76,70 @@ namespace BMVR.Launcher.Core
                 .OrderBy(x => x.Item2).ToList();
         }
 
-        // ---------------------------------------------------------------- parsing
-        private static readonly Regex Header = new Regex(@"^Black Mesa VR (.+?) \(commit (\S+)");
-        private static readonly Regex FrameTimes = new Regex(
-            @"^Frame times \((\d+) s\): (\d+) frames, ([\d.]+) % <= ([\d.]+) ms \((\d+) Hz([^)]*)\), p50 ([\d.]+), p95 ([\d.]+), p99 ([\d.]+), max ([\d.]+) ms");
-        private static readonly Regex Budget = new Regex(
-            @"^Frame budget \((\d+) s\): (\d+) frames, ([\d.]+) ms/frame \(([\d.]+) fps\) \| render thread: work ([\d.\-]+) \(([\d.\-]+) %\), polling GPU ([\d.]+), idle ([\d.]+) \| main thread: CPU ([\d.]+), pose wait ([\d.]+)");
-        private static readonly Regex Level = new Regex(@"^LevelInit map=(\S+) eligible=(\d)");
-        private static readonly Regex Offsets = new Regex(@"^Offset checks \S+: (\d+)/(\d+) ok");
-        private static readonly Regex Eye = new Regex(@"finalRT=(\d+x\d+)");
-        private static readonly Regex ControllerRe = new Regex(@"^Button map: controller (\S+) \(system '([^']*)'\)");
-        private static readonly Regex Scale = new Regex(@"^VR config .*? RenderScale=([\d.]+)");
+        // ---------------------------------------------------------------- parsing (bmvr_session.jsonl)
 
-        public static SessionSummary Parse(string text)
+        private static readonly Dictionary<string, string> GameNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["bms"] = "Black Mesa", ["bshift"] = "Blue Shift", ["bmmilitary"] = "Black Mesa: Military",
+            ["asheep"] = "Azure Sheep", ["asheep_reborn"] = "Azure Sheep: Reborn",
+        };
+
+        public static SessionSummary Parse(string jsonl)
         {
             var s = new SessionSummary();
             string map = null;
-            PerfWindow pendingBudget = null;
             int index = 0;
-            foreach (var raw in text.Split('\n'))
+            foreach (var raw in jsonl.Split('\n'))
             {
-                var line = raw.TrimEnd('\r');
-                if (line.Length == 0) continue;
-                Match m;
-                if (s.Release == null && (m = Header.Match(line)).Success) { s.Release = m.Groups[1].Value; s.Commit = m.Groups[2].Value; continue; }
-                if (line.StartsWith("Frame budget", StringComparison.Ordinal) && (m = Budget.Match(line)).Success)
+                var line = raw.Trim();
+                if (line.Length < 2 || line[0] != '{') continue;
+                object o;
+                try { o = Json.Parse(line); }
+                catch (Exception) { continue; }   // the line the game is writing right now
+                switch (Json.Str(o, "type"))
                 {
-                    pendingBudget = new PerfWindow
-                    {
-                        HasBudget = true,
-                        Fps = D(m.Groups[4].Value),
-                        RenderWorkMs = D(m.Groups[5].Value),
-                        RenderPct = D(m.Groups[6].Value),
-                        MainCpuMs = D(m.Groups[9].Value),
-                        PoseWaitMs = D(m.Groups[10].Value),
-                    };
-                    continue;
+                    case "start":
+                        if ((int)Json.Num(o, "format") > Format) { s.NewerFormat = true; return s; }
+                        s.Release = Json.Str(o, "release");
+                        s.Commit = Json.Str(o, "commit");
+                        var leaf = Json.Str(o, "game", "bms");
+                        s.Game = GameNames.TryGetValue(leaf, out var name) ? name : leaf;
+                        if (DateTime.TryParse(Json.Str(o, "time", ""), CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var t)) s.Start = t;
+                        var rs = Json.Num(o, "render_scale");
+                        if (rs > 0) s.RenderScale = rs.ToString("0.00", CultureInfo.InvariantCulture);
+                        break;
+                    case "offsets":
+                        s.OffsetOk += (int)Json.Num(o, "ok");
+                        s.OffsetTotal += (int)Json.Num(o, "total");
+                        break;
+                    case "eye":
+                        if (s.EyeWidth == 0) { s.EyeWidth = (int)Json.Num(o, "width"); s.EyeHeight = (int)Json.Num(o, "height"); }
+                        break;
+                    case "controller":
+                        if (s.Controller == null) { s.Controller = Json.Str(o, "name"); s.HeadsetSystem = Json.Str(o, "system"); }
+                        break;
+                    case "level":
+                        map = Json.Bool(o, "gameplay") ? Json.Str(o, "map") : null;
+                        if (map != null && !s.Maps.Contains(map)) s.Maps.Add(map);
+                        break;
+                    case "frames":
+                        s.Windows.Add(new PerfWindow
+                        {
+                            Index = index++, Map = map,
+                            Frames = (int)Json.Num(o, "frames"), OnTimePct = Json.Num(o, "on_time_pct"), BudgetMs = Json.Num(o, "on_time_ms"),
+                            Hz = (int)Json.Num(o, "hz"), HzKnown = Json.Bool(o, "hz_known"),
+                            P50 = Json.Num(o, "p50"), P95 = Json.Num(o, "p95"), P99 = Json.Num(o, "p99"), Max = Json.Num(o, "max"),
+                            HasBudget = true, Fps = Json.Num(o, "fps"), RenderWorkMs = Json.Num(o, "render_work_ms"),
+                            RenderPct = Json.Num(o, "render_pct"), MainCpuMs = Json.Num(o, "main_cpu_ms"), PoseWaitMs = Json.Num(o, "pose_wait_ms"),
+                        });
+                        break;
+                    case "error":
+                        s.Errors++;
+                        break;
                 }
-                if (line.StartsWith("Frame times", StringComparison.Ordinal) && (m = FrameTimes.Match(line)).Success)
-                {
-                    var w = pendingBudget ?? new PerfWindow();
-                    pendingBudget = null;
-                    w.Index = index++;
-                    w.Map = map;
-                    w.Frames = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
-                    w.OnTimePct = D(m.Groups[3].Value);
-                    w.BudgetMs = D(m.Groups[4].Value);
-                    w.Hz = int.Parse(m.Groups[5].Value, CultureInfo.InvariantCulture);
-                    w.HzKnown = m.Groups[6].Value.Contains("headset") && !m.Groups[6].Value.Contains("not known");
-                    w.P50 = D(m.Groups[7].Value);
-                    w.P95 = D(m.Groups[8].Value);
-                    w.P99 = D(m.Groups[9].Value);
-                    w.Max = D(m.Groups[10].Value);
-                    s.Windows.Add(w);
-                    continue;
-                }
-                if ((m = Level.Match(line)).Success)
-                {
-                    map = m.Groups[2].Value == "1" ? m.Groups[1].Value : null;
-                    if (map != null && !s.Maps.Contains(map)) s.Maps.Add(map);
-                    continue;
-                }
-                if ((m = Offsets.Match(line)).Success) { s.OffsetOk += int.Parse(m.Groups[1].Value); s.OffsetTotal += int.Parse(m.Groups[2].Value); continue; }
-                if (s.EyeSize == null && line.Contains("helper scene backend ready") && (m = Eye.Match(line)).Success) { s.EyeSize = m.Groups[1].Value.Replace("x", " × "); continue; }
-                if (s.Controller == null && (m = ControllerRe.Match(line)).Success) { s.Controller = m.Groups[1].Value; s.HeadsetSystem = m.Groups[2].Value; continue; }
-                if (s.RenderScale == null && (m = Scale.Match(line)).Success) { s.RenderScale = m.Groups[1].Value; continue; }
-                if (line.StartsWith("Command line:", StringComparison.Ordinal) && line.IndexOf("bshift", StringComparison.OrdinalIgnoreCase) >= 0) s.Game = "Blue Shift";
-                if (line.Contains("[ERROR]")) s.Errors++;
-                if (line.StartsWith("Access violations since last report", StringComparison.Ordinal)) s.Faults++;
-                if (line.StartsWith("prof ", StringComparison.Ordinal)) s.PerfLog = true;
             }
             return s;
         }
-
-        private static double D(string v) => double.Parse(v, NumberStyles.Float, CultureInfo.InvariantCulture);
 
         // ---------------------------------------------------------------- storage
         public Dictionary<string, object> ToJson()
@@ -153,15 +154,15 @@ namespace BMVR.Launcher.Core
                 ["game"] = Game,
                 ["controller"] = Controller,
                 ["headset_system"] = HeadsetSystem,
-                ["eye_size"] = EyeSize,
+                ["eye_width"] = (double)EyeWidth,
+                ["eye_height"] = (double)EyeHeight,
                 ["render_scale"] = RenderScale,
                 ["runtime"] = Runtime,
                 ["errors"] = (double)Errors,
-                ["faults"] = (double)Faults,
                 ["offset_ok"] = (double)OffsetOk,
                 ["offset_total"] = (double)OffsetTotal,
-                ["perf_log"] = PerfLog,
                 ["crashed"] = Crashed,
+                ["newer_format"] = NewerFormat,
                 ["maps"] = Maps.Cast<object>().ToList(),
                 ["source_size"] = (double)SourceSize,
                 ["source_time"] = SourceTime.ToString("o"),
@@ -183,15 +184,15 @@ namespace BMVR.Launcher.Core
                 Game = Json.Str(o, "game", "Black Mesa"),
                 Controller = Json.Str(o, "controller"),
                 HeadsetSystem = Json.Str(o, "headset_system"),
-                EyeSize = Json.Str(o, "eye_size"),
+                EyeWidth = (int)Json.Num(o, "eye_width"),
+                EyeHeight = (int)Json.Num(o, "eye_height"),
                 RenderScale = Json.Str(o, "render_scale"),
                 Runtime = Json.Str(o, "runtime"),
                 Errors = (int)Json.Num(o, "errors"),
-                Faults = (int)Json.Num(o, "faults"),
                 OffsetOk = (int)Json.Num(o, "offset_ok"),
                 OffsetTotal = (int)Json.Num(o, "offset_total"),
-                PerfLog = Json.Bool(o, "perf_log"),
                 Crashed = Json.Bool(o, "crashed"),
+                NewerFormat = Json.Bool(o, "newer_format"),
                 SourceSize = (long)Json.Num(o, "source_size"),
             };
             DateTime.TryParse(Json.Str(o, "start", ""), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out s.Start);
@@ -216,8 +217,9 @@ namespace BMVR.Launcher.Core
 
     /// <summary>
     /// Past sessions: after each game session (the launcher's, or one started from Steam, found at the next launcher start)
-    /// bmvr_log.txt and its neighbours are copied to %LOCALAPPDATA%\BlackMesaVR\sessions\&lt;yyyyMMdd-HHmmss&gt; with a
-    /// summary.json. The mod replaces bmvr_log.txt at every game start, so this is the only history there is.
+    /// bmvr_session.jsonl, bmvr_log.txt and their neighbours are copied to %LOCALAPPDATA%\BlackMesaVR\sessions\&lt;yyyyMMdd-HHmmss&gt;
+    /// with a summary.json. The mod replaces those files at every game start, so this is the only history there is.
+    /// The numbers come from bmvr_session.jsonl only; bmvr_log.txt is kept for bug reports, never parsed.
     /// </summary>
     public static class SessionStore
     {
@@ -241,28 +243,30 @@ namespace BMVR.Launcher.Core
 
         public static string FolderOf(SessionSummary s) => Path.Combine(AppPaths.Sessions, s.Id ?? "none");
 
-        /// <summary>Archives the game's current bmvr_log.txt unless it was archived already; returns the new session or null.</summary>
+        /// <summary>Archives the game's current bmvr_session.jsonl unless it was archived already; returns the new session or null.</summary>
         public static SessionSummary ArchiveIfNew(ModInstall mod, string runtime, int keep, DateTime? knownStart = null)
         {
-            var log = mod.LogPath;
-            if (!File.Exists(log)) return null;
-            var fi = new FileInfo(log);
-            if (fi.Length < 200) return null;
+            var record = mod.SessionPath;
+            if (!File.Exists(record)) return null;   // a mod from before the session record, or the game never got that far
+            var fi = new FileInfo(record);
+            if (fi.Length < 20) return null;
             foreach (var s0 in LoadAll().Take(5))
                 if (s0.SourceSize == fi.Length && Math.Abs((s0.SourceTime - fi.LastWriteTimeUtc).TotalSeconds) < 2) return null;
 
             string text;
-            try { text = FileUtil.ReadShared(log); }
-            catch (Exception e) { Log.Warn("reading bmvr_log.txt: " + e.Message); return null; }
+            try { text = FileUtil.ReadShared(record); }
+            catch (Exception e) { Log.Warn("reading bmvr_session.jsonl: " + e.Message); return null; }
             var s = SessionSummary.Parse(text);
+            if (s.NewerFormat) Log.Warn("bmvr_session.jsonl is in a newer format than this launcher reads (" + SessionSummary.Format + "): archived without numbers");
             s.SourceSize = fi.Length;
             s.SourceTime = fi.LastWriteTimeUtc;
             s.End = fi.LastWriteTime;
-            // The mod truncates the same file at each start, so its creation time is old: the start is the launch time when the
-            // launcher started the game, else the end minus the perf windows (10 s each, from the first stereo frame).
-            s.Start = knownStart.HasValue && knownStart.Value < s.End && (s.End - knownStart.Value).TotalHours < 48
-                ? knownStart.Value
-                : s.End - TimeSpan.FromSeconds(Math.Max(s.Windows.Count * 10 + 30, 1));
+            // The start line has the game's start time; without it, the launch time when the launcher started the game,
+            // else the end minus the perf windows (10 s each, from the first stereo frame).
+            if (s.Start == default(DateTime) || s.Start > s.End)
+                s.Start = knownStart.HasValue && knownStart.Value < s.End && (s.End - knownStart.Value).TotalHours < 48
+                    ? knownStart.Value
+                    : s.End - TimeSpan.FromSeconds(Math.Max(s.Windows.Count * 10 + 30, 1));
             s.Runtime = runtime;
             var hb = Path.Combine(mod.GameDir, "bmvr_crash.txt");
             s.Crashed = File.Exists(hb) && File.GetLastWriteTime(hb) >= s.Start.AddMinutes(-1);
@@ -272,8 +276,8 @@ namespace BMVR.Launcher.Core
             for (int n = 2; Directory.Exists(dir); n++) dir = Path.Combine(AppPaths.Sessions, s.Id + "-" + n);
             s.Id = Path.GetFileName(dir);
             Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir, "bmvr_log.txt"), text);
-            foreach (var side in SideFiles)
+            File.WriteAllText(Path.Combine(dir, "bmvr_session.jsonl"), text);
+            foreach (var side in new[] { "bmvr_log.txt" }.Concat(SideFiles))
             {
                 var p = Path.Combine(mod.GameDir, side);
                 try
@@ -303,13 +307,13 @@ namespace BMVR.Launcher.Core
             }
         }
 
-        /// <summary>The newest "Frame times" window in a running game's log (live view), or null.</summary>
-        public static PerfWindow LiveWindow(string logPath, out string map)
+        /// <summary>The newest 10 s window of a running game's bmvr_session.jsonl (live view), or null.</summary>
+        public static PerfWindow LiveWindow(string recordPath, out string map)
         {
             map = null;
-            if (!File.Exists(logPath)) return null;
+            if (!File.Exists(recordPath)) return null;
             string text;
-            try { text = FileUtil.ReadShared(logPath, 256 * 1024); }
+            try { text = FileUtil.ReadShared(recordPath); }   // ~100 KB an hour: whole, for the start line's format
             catch (Exception) { return null; }
             var s = SessionSummary.Parse(text);
             map = s.Maps.LastOrDefault();

@@ -11,13 +11,11 @@ using System.Threading.Tasks;
 
 namespace BMVR.Launcher.Core
 {
+    /// <summary>The release zip: shown (name, size), never downloaded by the launcher.</summary>
     public sealed class ReleaseAsset
     {
         public string Name;
-        public string Url;
         public long Size;
-        /// <summary>GitHub's "sha256:&lt;hex&gt;" digest of the asset, hex only; null when GitHub has none.</summary>
-        public string Sha256;
     }
 
     /// <summary>One GitHub release of the mod.</summary>
@@ -28,8 +26,10 @@ namespace BMVR.Launcher.Core
         public string Body;
         public bool Prerelease;
         public DateTime Published;
-        public string HtmlUrl;
         public ReleaseAsset Zip;
+
+        /// <summary>The release's page, built from the fixed repository and the tag (never a link from the feed).</summary>
+        public string PageUrl => ReleaseFeed.PageUrl + "/tag/" + Uri.EscapeDataString(Tag);
 
         public bool IsStable => !Prerelease && Tag.StartsWith("stable-", StringComparison.OrdinalIgnoreCase);
         public bool IsBeta => Prerelease && Tag.IndexOf("beta", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -52,7 +52,6 @@ namespace BMVR.Launcher.Core
     public sealed class ReleaseNotes
     {
         public string Intro;   // the bold first paragraph, plain text
-        public string Image;   // first image URL
         public readonly List<KeyValuePair<string, List<string>>> Sections = new List<KeyValuePair<string, List<string>>>();
 
         private static readonly Regex Bold = new Regex(@"\*\*(.+?)\*\*");
@@ -77,7 +76,7 @@ namespace BMVR.Launcher.Core
                 var line = raw.Trim();
                 if (line.Length == 0) continue;
                 var img = Regex.Match(line, @"!\[[^\]]*\]\(([^)\s]+)\)");
-                if (img.Success) { if (n.Image == null) n.Image = img.Groups[1].Value; continue; }
+                if (img.Success) continue;   // pictures stay on GitHub: the launcher loads nothing the notes point at
                 if (line.StartsWith("#"))
                 {
                     cur = new List<string>();
@@ -123,7 +122,9 @@ namespace BMVR.Launcher.Core
     }
 
     /// <summary>
-    /// The mod's GitHub releases. Asks api.github.com with the last answer's ETag (a 304 does not count against
+    /// The mod's GitHub releases, to tell the player that a newer one is out. The launcher downloads and installs nothing:
+    /// a compromised GitHub account must not be able to put files on players' machines through it. The player gets the
+    /// release from its page (built from <see cref="Repo"/> and the tag). Asks api.github.com with the last answer's ETag (a 304 does not count against
     /// GitHub's 60 requests an hour for anonymous clients) and keeps the answer in releases.json for offline starts.
     /// </summary>
     public static class ReleaseFeed
@@ -141,7 +142,7 @@ namespace BMVR.Launcher.Core
                 if (client != null) return client;
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 var h = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate });
-                h.Timeout = TimeSpan.FromMinutes(30);
+                h.Timeout = TimeSpan.FromSeconds(20);
                 // Generic client name; nothing about the player.
                 h.DefaultRequestHeaders.UserAgent.ParseAdd("BMVR-Launcher/1.0");
                 client = h;
@@ -216,6 +217,8 @@ namespace BMVR.Launcher.Core
                 info.Newer = new List<Release>();   // dev build or a release the feed does not know: never pushed
         }
 
+        private static readonly Regex TagShape = new Regex(@"^[A-Za-z0-9][A-Za-z0-9._\-]{0,63}$", RegexOptions.CultureInvariant);
+
         public static List<Release> FromJson(List<object> arr)
         {
             var list = new List<Release>();
@@ -229,7 +232,6 @@ namespace BMVR.Launcher.Core
                     Name = Json.Str(o, "name", ""),
                     Body = Json.Str(o, "body", ""),
                     Prerelease = Json.Bool(o, "prerelease"),
-                    HtmlUrl = Json.Str(o, "html_url", PageUrl),
                 };
                 DateTime.TryParse(Json.Str(o, "published_at", Json.Str(o, "created_at", "")), CultureInfo.InvariantCulture,
                     DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out r.Published);
@@ -237,17 +239,10 @@ namespace BMVR.Launcher.Core
                 {
                     var name = Json.Str(a, "name", "");
                     if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || name.IndexOf("Black-Mesa-VR", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                    var digest = Json.Str(a, "digest");
-                    r.Zip = new ReleaseAsset
-                    {
-                        Name = name,
-                        Url = Json.Str(a, "browser_download_url"),
-                        Size = (long)Json.Num(a, "size"),
-                        Sha256 = digest != null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest.Substring(7).ToLowerInvariant() : null,
-                    };
+                    r.Zip = new ReleaseAsset { Name = name, Size = (long)Json.Num(a, "size") };
                     break;
                 }
-                if (r.Tag.Length > 0) list.Add(r);
+                if (TagShape.IsMatch(r.Tag)) list.Add(r);
             }
             return list;
         }

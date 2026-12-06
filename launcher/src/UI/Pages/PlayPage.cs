@@ -66,7 +66,7 @@ namespace BMVR.Launcher.UI.Pages
 
             // Live numbers while the game runs.
             var lv = new StackPanel();
-            var lh = Ui.Row(Ui.Dot(Ui.B("Good"), 8).M(0, 0, 8, 0), Ui.Label("Live from bmvr_log.txt"), liveMap.M(12, 0, 0, 0));
+            var lh = Ui.Row(Ui.Dot(Ui.B("Good"), 8).M(0, 0, 8, 0), Ui.Label("Live from the game"), liveMap.M(12, 0, 0, 0));
             foreach (FrameworkElement c in lh.Children) c.VerticalAlignment = VerticalAlignment.Center;
             lv.Children.Add(lh);
             lv.Children.Add(Ui.Row(liveFps, liveOnTime, liveP95, liveGpu).M(0, 10, 0, 0));
@@ -199,7 +199,7 @@ namespace BMVR.Launcher.UI.Pages
             switch (c.Action)
             {
                 case Preflight.ActLocate: return MainWindow.DialogButton("Locate bms.exe", null, false, Locate);
-                case Preflight.ActInstall: return MainWindow.DialogButton("Install", null, false, () => Win.Show("updates"));
+                case Preflight.ActInstall: return MainWindow.DialogButton("Get it", null, false, () => Win.Show("updates"));
                 case Preflight.ActRepair: return MainWindow.DialogButton("Repair", null, false, Repair);
                 case Preflight.ActCopyOptions: return MainWindow.DialogButton("Copy options", null, false, CopyOptions);
                 case Preflight.ActOpenXr: return MainWindow.DialogButton("How to", null, false, OpenXrHelp);
@@ -306,9 +306,9 @@ namespace BMVR.Launcher.UI.Pages
         private void RefreshLive()
         {
             if (State.Mod == null) return;
-            var w = SessionStore.LiveWindow(State.Mod.LogPath, out var map);
+            var w = SessionStore.LiveWindow(State.Mod.SessionPath, out var map);
             // Until the game rewrites its log (a few seconds in) the file is the last session's: not live.
-            try { if (State.GameStartedAt is DateTime started && File.GetLastWriteTime(State.Mod.LogPath) < started.AddSeconds(-5)) { w = null; map = null; } }
+            try { if (State.GameStartedAt is DateTime started && File.GetLastWriteTime(State.Mod.SessionPath) < started.AddSeconds(-5)) { w = null; map = null; } }
             catch (Exception) { }
             // The map (and its picture) as soon as the game logs it; the numbers start about 10 s after VR does.
             if (!string.IsNullOrEmpty(map) && map != liveMapSeen) { liveMapSeen = map; Win?.ShowWallpaperForMap(map, map.StartsWith("bs_", StringComparison.OrdinalIgnoreCase)); ArrangeLaunch(); }

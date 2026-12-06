@@ -1,4 +1,5 @@
 #include "game.h"
+#include "bmvr_session_log.h"
 #include "vr_mag_reload.h"
 #include "offset_checks.h"
 #include "sdk.h"
@@ -2675,4 +2676,5 @@ int Game::missingDebugOffsetCount()
 void Game::errorMsg(const char* msg)
 {
     logMsg("[ERROR] %s", msg);
+    bmvr::session::Line("error");
 }

@@ -85,6 +85,7 @@ namespace BMVR.Launcher.Core
             if (mod != null)
             {
                 AddFile("Mod log (latest game start)", mod.LogPath, "bmvr_log.txt");
+                AddFile("Session record (latest game start)", mod.SessionPath, "bmvr_session.jsonl");
                 AddFile("Mod log before the addon restart", Path.Combine(mod.GameDir, "bmvr_log-before-restart.txt"), "bmvr_log-before-restart.txt", sideFile: true);
                 AddFile("Crash notes", Path.Combine(mod.GameDir, "bmvr_crash.txt"), "bmvr_crash.txt", sideFile: true);
                 AddFile("Fault notes", Path.Combine(mod.GameDir, "bmvr_fault.txt"), "bmvr_fault.txt", sideFile: true);
@@ -169,7 +170,7 @@ namespace BMVR.Launcher.Core
             {
                 sb.AppendLine($"== {s.Start:yyyy-MM-dd HH:mm} – {s.End:HH:mm}  {s.Game}  {s.Release} ({s.Commit})");
                 sb.AppendLine($"   controller {s.Controller} / system '{s.HeadsetSystem}', runtime {s.Runtime}, eye {s.EyeSize}, RenderScale {s.RenderScale}");
-                sb.AppendLine($"   offsets {s.OffsetOk}/{s.OffsetTotal}, errors {s.Errors}, fault reports {s.Faults}, PerfLog {(s.PerfLog ? "on" : "off")}{(s.Crashed ? ", CRASH NOTE WRITTEN" : "")}");
+                sb.AppendLine($"   offsets {s.OffsetOk}/{s.OffsetTotal}, errors {s.Errors}{(s.Crashed ? ", CRASH NOTE WRITTEN" : "")}{(s.NewerFormat ? ", session record in a newer format" : "")}");
                 if (s.HasPerf)
                 {
                     sb.AppendLine($"   VR time {s.VrTime:h\\:mm\\:ss}, {s.Hz} Hz, on time {s.OnTimePct:0.0} %, p50 {s.P50:0.00} ms, p95 {s.P95:0.00} ms, p99 {s.P99:0.00} ms, worst p99 {s.WorstP99:0.0} ms, {s.StutterWindows} windows under 75 % on time");

@@ -10,7 +10,7 @@ using BMVR.Launcher.Core;
 namespace BMVR.Launcher.UI.Pages
 {
     /// <summary>
-    /// PERFORMANCE: past sessions, kept by the launcher from each game start's bmvr_log.txt (the mod writes a frame-time
+    /// PERFORMANCE: past sessions, kept by the launcher from each game start's bmvr_session.jsonl (the mod writes a frame-time
     /// summary every 10 s). A list on the left, the picked session's chart, numbers and maps on the right.
     /// </summary>
     public sealed class PerformancePage : PageBase
@@ -26,7 +26,7 @@ namespace BMVR.Launcher.UI.Pages
             RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             RowDefinitions.Add(new RowDefinition());
             Children.Add(Ui.Stack(new PageHeader("Performance"),
-                Ui.T("Every game start is kept here from bmvr_log.txt, also when the game was started without the launcher (the newest one each time).", 12.5, Ui.Dim, wrap: true).M(G.P(45), G.P(10), 0, 0)).At(0));
+                Ui.T("Every game start is kept here from the mod's session record (bmvr_session.jsonl), also when the game was started without the launcher.", 12.5, Ui.Dim, wrap: true).M(G.P(45), G.P(10), 0, 0)).At(0));
 
             var g = Ui.Columns("300", "20", "*");
             g.Margin = new Thickness(0, G.P(20), 0, 0);
@@ -95,7 +95,7 @@ namespace BMVR.Launcher.UI.Pages
             var g = Ui.Columns("*", "auto");
             var title = G.Bold(s.Start.ToString("HH:mm") + "  " + (s.Maps.Count > 0 ? s.Maps.Last() : s.Game), G.P(21), sel ? Ui.Orange : Ui.Text);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
-            var sub = Ui.T((s.HasPerf ? Math.Max(1, (int)s.VrTime.TotalMinutes) + " min in VR" : "no VR frames") + "  ·  " + s.Release + (s.Crashed ? "  ·  crash" : ""), 11.5, Ui.Dim);
+            var sub = Ui.T((s.NewerFormat ? "newer mod: update the launcher" : s.HasPerf ? Math.Max(1, (int)s.VrTime.TotalMinutes) + " min in VR" : "no VR frames") + "  ·  " + s.Release + (s.Crashed ? "  ·  crash" : ""), 11.5, Ui.Dim);
             g.Children.Add(Ui.Stack(title, sub).M(G.P(18), 6, 8, 6).At(0, 0));
             if (s.HasPerf)
             {
@@ -128,6 +128,9 @@ namespace BMVR.Launcher.UI.Pages
             head.Children.Add(acts.At(0, 1));
             detail.Children.Add(head);
 
+            if (s.NewerFormat)
+                detail.Children.Add(Ui.Para("This game start was recorded by a newer mod, in a format this launcher does not read. "
+                    + "The launcher comes in the mod's release zip: copy the new BMVR-Launcher.exe over this one.", Ui.B("Warn")).M(0, 16, 0, 0));
             if (s.HasPerf)
             {
                 var stats = new WrapPanel { Margin = new Thickness(0, 16, 0, 12) };

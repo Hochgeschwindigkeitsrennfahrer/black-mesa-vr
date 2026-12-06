@@ -1,5 +1,6 @@
 #include <Windows.h>
 #include "game.h"
+#include "bmvr_session_log.h"
 #include "bmvr_flags.h"
 #include "bmvr_version.h"
 #include <cstdint>
@@ -287,6 +288,7 @@ static DWORD WINAPI InitBMVR(LPVOID param)
     bmvr::Log("Black Mesa VR %s (commit %s %s, built %s %s)",
         BMVR_RELEASE, BMVR_COMMIT, BMVR_COMMIT_DATE, __DATE__, __TIME__);
     bmvr::InitFromDisk();
+    bmvr::session::Start(BMVR_RELEASE, BMVR_COMMIT);   // bmvr_session.jsonl, for the launcher
     char path[MAX_PATH]{};
     GetModuleFileNameA(static_cast<HMODULE>(param), path, MAX_PATH);
     bmvr::Log("BMVR d3d9.dll loaded (L4D2VR architecture, Black Mesa offsets) from %s",
