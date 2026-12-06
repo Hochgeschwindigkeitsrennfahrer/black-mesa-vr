@@ -52,6 +52,12 @@ Blue Shift: subscribe to Black Mesa: Blue Shift on the Steam Workshop,
 start Black Mesa as usual and pick Blue Shift in the game's addon list; the
 game restarts into it in VR. No extra install or launch options.
 
+Optional launcher (Windows): BMVR-Launcher.exe next to bms.exe checks the
+setup (DLL copies, launch options, OpenXR runtime), starts the game, tells
+you when a new release is out and installs it (your config.txt is kept),
+keeps the frame times of past sessions and exports a bug report zip. You
+never need it to play.
+
 Updating: copy the new files over the old install the same way. The zip
 has no VR\config.txt, so your settings are kept: that file holds only what
 you changed (the VR panel writes it). Installs from before 2026-11-26 get

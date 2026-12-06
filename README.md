@@ -178,6 +178,23 @@ Shift in the game's addon list; the game restarts into it in VR. No extra instal
 bare hands for the whole campaign, and the weapon wheel and wrist HUD turn security-guard blue. Other addons
 (Black Mesa: Military, Azure Sheep: Reborn) start the same way but have had very little testing.
 
+### Optional: the launcher (Windows)
+
+`BMVR-Launcher.exe` (next to `bms.exe` after you install a release) is optional; the game runs without it.
+
+- **PLAY:** checks the setup before you launch (the mod DLL in all three places, `-enabledxvk` in the launch options,
+  an OpenXR runtime) and starts Black Mesa or Blue Shift. Shows live frame times while you play. VR settings stay in
+  the in-VR panel.
+- **PERFORMANCE:** the frame times of past game starts, per map, kept from `bmvr_log.txt`.
+- **SUPPORT:** one zip with the logs, your settings and a system summary for a bug report, and the link to GitHub issues. Your Windows user name,
+  computer name and Steam IDs are replaced in every file; nothing is uploaded.
+- **UPDATES:** tells you when a new release is out and what it brings, then downloads and installs it (checked against
+  GitHub's checksum, every file put back if anything fails, your `config.txt` kept). When a release brings a new
+  launcher, it asks whether to update itself too and restarts.
+
+It looks like the game's own menu: fonts, logo, sounds and the background of the chapter you played last are read
+from your Black Mesa folder.
+
 ## Recommended setup
 
 ### In the VR settings panel (Graphics tab)

@@ -58,6 +58,7 @@ Linux (clang-cl + xwin, `docs/DEVELOPING.md` §1):
 
 ```sh
 BMVR_RELEASE=stable-<version> ninja -C build-beta d3d9 && ninja -C build-beta-helper
+BMVR_RELEASE=stable-<version> dotnet build launcher -c Release
 python3 -I tools/make_release_zip.py <version> --compare <previous release zip>
 ```
 
@@ -67,11 +68,12 @@ Windows (Visual Studio 2022, PowerShell):
 $env:BMVR_RELEASE = "stable-<version>"
 cmake --build build --config Release --target d3d9
 cmake --build build-helper --config Release
+dotnet build launcher -c Release
 Remove-Item Env:BMVR_RELEASE
 python tools\make_release_zip.py <version> --build build\Release --helper-build build-helper\Release --compare <previous release zip>
 ```
 
-The zip lands in `dist/`. `make_release_zip.py` refuses a DLL without the tag stamp or from another commit. It takes
+The zip lands in `dist/`. `make_release_zip.py` refuses a DLL without the tag stamp or from another commit, and a launcher without it. It takes
 the repo files from the commit, not the working tree. Every shipped file is listed in its `FILES` table: a new file
 that should ship needs a line there. Files not built from source: `packaging/openxr_helper64/openxr_loader.dll` (Khronos
 OpenXR loader 1.1.60, x64) and `packaging/dxvk.conf`. `--compare` lists the files that differ from the previous

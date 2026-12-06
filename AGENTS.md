@@ -16,6 +16,7 @@ approaches, read before reviving one), `README.md` (player docs).
 | `L4D2VR/` | Include shims only, no new code |
 | `VR/` | Shipped into the game's `VR\`: `config.example.txt` (documents file-only settings, never read), `bmvr.cfg`, panel/wheel textures, fallback glove GLBs |
 | `packaging/` | Zip-only files: `BMVR_README.txt`, `dxvk.conf`, `openxr_loader.dll`. Zip: `tools/make_release_zip.py` |
+| `launcher/` | Optional player launcher `BMVR-Launcher.exe` (.NET 4.8 WPF, code only): setup checks, session perf, bug report, updater. No VR settings. `docs/DEVELOPING.md` §6 |
 | `tools/offsets/` | Port `offsets.h` to a new game build; `vtable_slots.py` traces a vtable slot |
 | `tools/headless/` | Headless test runner (Linux/Proton, fake VR runtime) |
 
@@ -72,3 +73,5 @@ Docs (READMEs, config example, screenshots) need not follow every change; they g
 11. **A fix for one scene costs nothing elsewhere:** one-time state (a material flag at load) over a per-draw hook.
 12. **Rare fallback render paths** (old video settings, odd hardware) get a log warning asking for a report, not full
     support.
+13. **The launcher reads mod output** (`docs/DEVELOPING.md` §6): perf log lines are parsed by
+    `launcher/src/Core/Sessions.cs`, the release name in `d3d9.dll` by `ModInstall.ReleaseOfDll`.

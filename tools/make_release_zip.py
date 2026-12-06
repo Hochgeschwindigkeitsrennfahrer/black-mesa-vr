@@ -2,12 +2,12 @@
 """Build the Black Mesa VR release zip from the current commit (Windows and Linux).
 
     python tools/make_release_zip.py <version> [--experimental] [--build DIR] [--helper-build DIR]
-                                     [--out DIR] [--compare OLD.zip]
+                                     [--launcher-build DIR] [--out DIR] [--compare OLD.zip]
 
 <version> is the Black Mesa buildid [.N], e.g. 26768221.6. The tag and zip are named
 stable-<version> (or experimental-<version>), e.g. Black-Mesa-VR-stable-26768221.6.zip.
 
-Build the DLL with BMVR_RELEASE=<tag> set first, so its log header names the release (docs/RELEASING.md).
+Build the DLL and the launcher with BMVR_RELEASE=<tag> set first, so they name the release (docs/RELEASING.md).
 The script refuses a DLL that does not carry that tag and the HEAD commit, and refuses uncommitted changes.
 Repo files are taken from the HEAD commit (not the working tree), text files with CRLF line endings.
 Every file in the zip is listed in FILES below: a new file that should ship needs a line there.
@@ -25,7 +25,7 @@ TOP = "drop-into-Black-Mesa-folder"
 TEXT = (".txt", ".cfg", ".conf")
 
 # (path in the zip, source). Source "build:x" = file x in the DLL build dir, "helper:x" = in the helper
-# build dir, anything else = a path in the repo at HEAD. A path ending in "/" ships every file in that folder.
+# build dir, "launcher:x" = in the launcher build dir, anything else = a path in the repo at HEAD. A path ending in "/" ships every file in that folder.
 FILES = [
     ("d3d9.dll", "build:d3d9.dll"),
     ("bin/d3d9.dll", "build:d3d9.dll"),
@@ -38,6 +38,7 @@ FILES = [
     ("VR/panel/", "VR/panel/"),
     ("VR/weapon_wheel/", "VR/weapon_wheel/"),
     ("bms/cfg/bmvr.cfg", "VR/bmvr.cfg"),
+    ("BMVR-Launcher.exe", "launcher:BMVR-Launcher.exe"),
     ("BMVR_README.txt", "packaging/BMVR_README.txt"),
     ("THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.txt"),
 ]
@@ -60,6 +61,8 @@ def main():
     ap.add_argument("--experimental", action="store_true", help="pre-release: experimental-<version>")
     ap.add_argument("--build", default="build-beta", help="DLL build dir (default build-beta)")
     ap.add_argument("--helper-build", default="build-beta-helper", help="helper build dir (default build-beta-helper)")
+    ap.add_argument("--launcher-build", default="launcher/bin/Release",
+                    help="launcher build dir (default launcher/bin/Release)")
     ap.add_argument("--out", default="dist", help="output dir (default dist/, gitignored)")
     ap.add_argument("--compare", metavar="OLD_ZIP", help="list files that differ from a previous release zip")
     a = ap.parse_args()
@@ -74,7 +77,7 @@ def main():
 
     def build_file(spec):
         kind, name = spec.split(":", 1)
-        d = Path(a.build if kind == "build" else a.helper_build)
+        d = Path({"build": a.build, "helper": a.helper_build, "launcher": a.launcher_build}[kind])
         p = (d if d.is_absolute() else ROOT / d) / name
         if not p.is_file():
             die(f"{p} not found: build it first (docs/RELEASING.md)")
@@ -85,10 +88,12 @@ def main():
         die(f"d3d9.dll is not stamped '{tag}': rebuild with BMVR_RELEASE={tag} set")
     if head.encode() not in dll or (head + "-dirty").encode() in dll:
         die(f"d3d9.dll was not built from HEAD {head} (clean): rebuild")
+    if tag.encode() not in build_file("launcher:BMVR-Launcher.exe"):
+        die(f"BMVR-Launcher.exe is not stamped '{tag}': rebuild with BMVR_RELEASE={tag} set")
 
     entries = []  # (zip path, bytes)
     for dst, src in FILES:
-        if src.startswith(("build:", "helper:")):
+        if src.startswith(("build:", "helper:", "launcher:")):
             entries.append((dst, build_file(src)))
             continue
         paths = git("ls-tree", "--name-only", "HEAD", src).splitlines() if src.endswith("/") else [src]

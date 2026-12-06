@@ -166,3 +166,40 @@ Without the headless harness (Windows), the minimum check is a normal game start
 | `tools/headless/panel_aim.py` | controller angles to click a settings-panel row in a headless run |
 
 Run Python tools with `python3 -I`, and keep extracted game files in their own folder.
+
+## 6. The launcher
+
+`launcher/` builds `BMVR-Launcher.exe`, the optional player launcher (README → Optional: the launcher). It is
+.NET Framework 4.8 (built into Windows 10 and 11) and WPF written in code only, so any .NET SDK builds it, on Linux too:
+
+```sh
+BMVR_RELEASE=stable-26768221.7 dotnet build launcher -c Release   # launcher/bin/Release/BMVR-Launcher.exe
+```
+
+`BMVR_RELEASE` is the release name it reports (`dev build` without it).
+The theme (`src/UI/Theme.xaml`) and the icon (Black Mesa's own, taken from `bms.exe`) are embedded: the exe is the only file.
+
+**Look:** it copies the game's menu (`ui/themes/default/*.qml` in `bms_misc_dir.vpk`): main-menu entries, option
+rows, footer bar and dialogs in `src/UI/GameControls.cs`, with the QML's 1080p sizes times `G.Scale`. It ships no game
+assets: Noto Sans, `logo.svg`, `logo-mark.svg`, the two menu sounds and the menu still of the chapter played last are
+read from the player's game (`src/UI/GameUi.cs`, `src/Core/Vpk.cs`) into `%LOCALAPPDATA%\BlackMesaVR\gameui`, copied
+again when the game's packs change. The chapter comes from the newest map in the session archive through the
+game's `scripts/chapter_manifest.txt` and `chapterbackgrounds.txt` (`materials/console/backgroundNN_widescreen.vtf`;
+Blue Shift: `ui/bs_campaign/bg/bg0N.jpg`, `bg0N_1.jpg` in older copies); before any session it is the Xen still `background15`. After a Blue Shift session the accent is Blue Shift's own blue (`#1884e5`, from its `ui/themes/default.json`) and fades with the picture: WPF freezes resource brushes, so `Ui.Accent` swaps the styles' `Orange*` brushes (`DynamicResource`) for new frozen ones each frame of the fade, and animates the brushes code holds (`Ui.Orange`, the logo's accent, the gradients that follow `Ui.AccentChanged`). Picture and accent change only when the launcher comes back to the front (`Activated`): a launch picks that game's last chapter and waits for the player to return, and while the game runs the Play page reads the live map from `bmvr_log.txt` (only while the launcher is in front, and only once the log is newer than the game start). Without the game it
+falls back to Segoe UI, a drawn logo, no sounds and a plain backdrop.
+
+**Releases:** the release script copies `BMVR-Launcher.exe` into the zip root, next to `d3d9.dll`
+(`drop-into-Black-Mesa-folder/BMVR-Launcher.exe`). An installed launcher updates itself from that copy: it compares
+the file with itself after unpacking a release, asks the player, and restarts with `--updated-from <pid>`.
+
+**What it relies on**, so keep these in step when you change them:
+
+| Mod side | Launcher side |
+|---|---|
+| The `Frame times (10 s)` / `Frame budget (10 s)` / `LevelInit` / `Button map:` log lines | `launcher/src/Core/Sessions.cs` (regexes) |
+| The release name compiled into `d3d9.dll` and the `Black Mesa VR %s` format string | `ModInstall.ReleaseOfDll` (how it knows what is installed) |
+
+**Trying it out:** `BMVR_LAUNCHER_DATA=<dir>` moves its data (normally `%LOCALAPPDATA%\BlackMesaVR`: settings,
+release cache, session archive, downloads, its log). Point `game_dir` in that folder's `launcher.json` at a copy of
+the game folder (an empty `bms.exe` is enough) to test installs without touching the real game.
+`BMVR-Launcher.exe --snap <dir>` renders every page to PNGs and quits, for screenshots without a desktop.

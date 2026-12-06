@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Black Mesa VR launcher (optional): BMVR-Launcher.exe next to bms.exe.
+    .NET Framework 4.8 (part of Windows 10 and 11, nothing to install) and WPF written in code only, so
+    `dotnet build launcher -c Release` works with any .NET SDK on Windows or Linux: the reference assemblies come
+    from NuGet, no XAML compiler or targeting pack is needed. One exe, everything else is embedded.
+    The release name comes from BMVR_RELEASE (as for the DLL, cmake/bmvr_version.cmake); "dev build" without it.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <RootNamespace>BMVR.Launcher</RootNamespace>
+    <AssemblyName>BMVR-Launcher</AssemblyName>
+    <ApplicationIcon>assets\bmvr.ico</ApplicationIcon>
+    <ApplicationManifest>assets\app.manifest</ApplicationManifest>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildThisFileDirectory)=\launcher\</PathMap>
+    <DebugType>none</DebugType>
+    <Company>Black Mesa VR (unofficial fan project)</Company>
+    <Product>Black Mesa VR Launcher</Product>
+    <Version>1.0.0</Version>
+    <BmvrRelease>$(BMVR_RELEASE)</BmvrRelease>
+    <BmvrRelease Condition="'$(BmvrRelease)' == ''">dev build</BmvrRelease>
+    <InformationalVersion>$(BmvrRelease)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="PresentationFramework" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Management" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="src\UI\Theme.xaml" LogicalName="BMVR.Theme.xaml" />
+    <EmbeddedResource Include="assets\bmvr.ico" LogicalName="BMVR.icon.ico" />
+  </ItemGroup>
+</Project>
