@@ -27111,12 +27111,26 @@ void VR::UpdateMagReload(uint32_t& buttons)
         {
             static bool s_railWas = false;
             static DWORD s_tickMs = 0;
+            // MP5 (user 2026-12-06): bolt closed, the top round drags along
+            // the bolt and a full magazine takes a hard shove: firmer, closer
+            // ticks that grow towards the seat. Handle locked back in its
+            // notch (the HK way), the bolt is out of the way: it slides in
+            // almost freely, a few faint ticks.
+            const bool mp5 = weapon == kWeaponMp5;
+            const bool boltOpen = mp5 && w.handleLocked;
+            const DWORD tickEvery = !mp5 ? 120 : boltOpen ? 220 : 70;
             if (onRail && !s_railWas)
                 PulseHandHaptic(OffHandRole(), 1200, 0.4f);
-            else if (onRail && now - s_tickMs > 120)
+            else if (onRail && now - s_tickMs > tickEvery)
             {
                 s_tickMs = now;
-                PulseHandHaptic(OffHandRole(), 250 + static_cast<int>(slide * 700.f), 0.15f);
+                const float in = (std::clamp)(slide, 0.f, 1.f);
+                if (!mp5)
+                    PulseHandHaptic(OffHandRole(), 250 + static_cast<int>(slide * 700.f), 0.15f);
+                else if (boltOpen)
+                    PulseHandHaptic(OffHandRole(), 200, 0.08f);
+                else
+                    PulseHandHaptic(OffHandRole(), 600 + static_cast<int>(in * 1400.f), 0.25f + in * 0.35f);
             }
             s_railWas = onRail;
         }
