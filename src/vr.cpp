@@ -17579,7 +17579,10 @@ void VR::ApplyTwoHandWeaponAim()
     if (squeezing)
         m_TwoHandGripWasDown = true;
     else if (!holdingSqueeze)
+    {
         m_TwoHandGripWasDown = false;
+        MagReload::g_SqueezeSpent.store(false, std::memory_order_relaxed);
+    }
     // Re-set below once the support hand's distance to the gun is known
     // (PhysicalLadderStep: a support grip on the gun is not a ladder grab).
     m_SupportNearGun.store(false, std::memory_order_release);
@@ -17745,8 +17748,6 @@ void VR::ApplyTwoHandWeaponAim()
     }
 
     const bool was = m_TwoHandActive;
-    if (was)
-        MagReload::g_TwoHandOnMs.store(GetTickCount(), std::memory_order_relaxed);
     if (m_TwoHandActive && bmvr::g_TwoHandGripToggle)
     {
         // Latched: a new squeeze lets go, and so does a support hand taken
@@ -17763,8 +17764,10 @@ void VR::ApplyTwoHandWeaponAim()
             s_leaveSinceMs = 0;
             // The squeeze that let go is not a new grab: its 0.4 s grace
             // (squeezeRecent) took the gun again on the next frame while the
-            // hand was still in the zone (user 2026-12-03: finicky to let go).
+            // hand was still in the zone (user 2026-12-03: finicky to let go),
+            // nor a handle / magazine grab (g_SqueezeSpent).
             s_squeezeEdgeMs = 0;
+            MagReload::g_SqueezeSpent.store(true, std::memory_order_relaxed);
         }
         else if (bmvr::g_TwoHandToggleAutoRelease && distToGrip > leaveR)
         {
@@ -17799,6 +17802,7 @@ void VR::ApplyTwoHandWeaponAim()
     // squeeze made away from the gun) must not snap onto the gun when the
     // hand drifts into the zone (user 2026-11-22).
     else if (squeezeRecent
+        && !MagReload::g_SqueezeSpent.load(std::memory_order_relaxed)
         && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kInHand
         // Nor while the hand holds the seated magazine (the same squeeze
         // took both, user 2026-12-03).
@@ -17840,6 +17844,7 @@ void VR::ApplyTwoHandWeaponAim()
         if (onPoint)
         {
             s_squeezeEdgeMs = 0;
+            MagReload::g_SqueezeSpent.store(true, std::memory_order_relaxed);
             m_TwoHandActive = true;
             m_TwoHandGrabGx = gx;
             m_TwoHandGrabGy = gy;
@@ -25302,7 +25307,7 @@ std::atomic<float> MagReload::g_SeatAngleDeg{ 0.f };
 std::atomic<bool> MagReload::g_NearBolt{ false };
 std::atomic<float> MagReload::g_BoltScore{ 9.f };
 std::atomic<float> MagReload::g_SupportScore{ 9.f };
-std::atomic<unsigned long> MagReload::g_TwoHandOnMs{ 0 };
+std::atomic<bool> MagReload::g_SqueezeSpent{ false };
 std::atomic<float> MagReload::g_BoltPull{ 0.f };
 std::atomic<float> MagReload::g_RpgInsert{ -1.f };
 std::atomic<float> MagReload::g_MagSlide{ -1.f };
@@ -26372,7 +26377,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
         s_gripEdgeMs = now ? now : 1;
     else if (!gripDown)
         s_gripEdgeMs = 0;
-    const bool gripRecent = gripEdge || (gripDown && s_gripEdgeMs && now - s_gripEdgeMs < 400);
+    if (grip < 0.20f)
+        g_SqueezeSpent.store(false);
+    // A squeeze the two-hand grip used (took or let go of the gun) takes
+    // nothing here (g_SqueezeSpent).
+    const bool gripRecent = !g_SqueezeSpent.load()
+        && (gripEdge || (gripDown && s_gripEdgeMs && now - s_gripEdgeMs < 400));
     bool boltGrab = g_BoltGrab.load();
 
     // Left hip: mirror of the right-hand pistol holster zone.
@@ -27025,6 +27035,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         && !TwoHandGripActive())
     {
         s_gripEdgeMs = 0;
+        g_SqueezeSpent.store(true);
         g_MagHoldSerial.fetch_add(1);
         g_MagHold.store(true);
         g_MagHoldFromSeat.store(false);
@@ -27046,14 +27057,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
         && (slideReadyNow() || weapon == kWeaponGlock || (def.singleShot && StringDrawn(def))) && !TwoHandGripActive()
         && !(StringDrawn(def) && w.chambered)
         // Off (developer row): not on a chambered gun, the reload does not need it.
-        && (w.chambered ? (bmvr::g_ActionGrabAnyTime && BoltWins()
-                // Toggle grip: the squeeze that let go of the gun is not a grab.
-                && !(bmvr::g_TwoHandGripToggle && now - g_TwoHandOnMs.load() < 250))
+        && (w.chambered ? (bmvr::g_ActionGrabAnyTime && BoltWins())
             : (RackWins() || XbowHandleFirst())))
     {
         boltGrab = true;
         s_boltFull = false;
         s_gripEdgeMs = 0;
+        g_SqueezeSpent.store(true);
         PulseHandHaptic(OffHandRole(), 1500, 0.5f);
         Game::logMsg("Mag reload: %s bolt grabbed (chambered %d)", def.name, w.chambered ? 1 : 0);
     }

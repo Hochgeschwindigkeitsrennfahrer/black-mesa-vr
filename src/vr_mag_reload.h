@@ -262,9 +262,12 @@ namespace MagReload
     }
     // Draw -> game: the held seated magazine was pulled down out of the well.
     extern std::atomic<bool> g_MagPulled;
-    // GetTickCount() of the last frame the two-hand grip was on (game ->
-    // game: the grip may be let go by the same squeeze that grabs a bolt).
-    extern std::atomic<unsigned long> g_TwoHandOnMs;
+    // The off hand's current squeeze already did something (took or let go
+    // of the gun, took a handle / bolt / seated magazine): nothing else takes
+    // it; cleared once the grip is let go (below 0.20). One press = one action
+    // (user 2026-12-06: the toggle-grip press that let go of the crossbow
+    // briefly took its handle through the 0.4 s grab grace).
+    extern std::atomic<bool> g_SqueezeSpent;
     extern std::atomic<float> g_BoltPull;  // 0..1 of boltTravel while grabbed
     // RPG: the rocket in the hand is on the tube axis in front of the muzzle
     // (0 = just engaged at the muzzle .. 1 = seated), -1 = not in the tube.
