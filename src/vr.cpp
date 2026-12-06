@@ -17916,6 +17916,28 @@ void VR::ApplyTwoHandWeaponAim()
         m_TwoHandDrawPhysicalLeft = !leftHanded;
     };
 
+    // Ammo panel locked to the two-hand aim (TwoHandGunHudAngles): the turn
+    // from the one-hand basis (F0 R0 U0) to the gun's drawn one.
+    auto setGunHud = [&](const Vector& F, const Vector& R, const Vector& U) {
+        m_TwoHandHudFrom[0] = F0;
+        m_TwoHandHudFrom[1] = R0;
+        m_TwoHandHudFrom[2] = U0;
+        m_TwoHandHudTo[0] = F;
+        m_TwoHandHudTo[1] = R;
+        m_TwoHandHudTo[2] = U;
+        // The gun turns about its aim-pose point (gunTracking); the ammo
+        // panel is placed from the gun hand's grip pose. Carry that lever
+        // with the turn too, or the panel slid along the gun as the
+        // two-hand aim swung left/right (user 2026-11-25). World = tracking
+        // turned by the turn yaw, as `d` above.
+        const Vector gunGrip = leftHanded ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
+        Vector lever = gunTracking - gunGrip;
+        PivotYaw(lever, m_RotationOffsetY.load(std::memory_order_acquire));
+        const Vector turned = F * lever.Dot(F0) + R * lever.Dot(R0) + U * lever.Dot(U0);
+        m_TwoHandHudShift = lever - turned;
+        m_TwoHandHudValid = true;
+    };
+
     if (pistol)
     {
         // Pistols keep the gun-hand aim: the ammo panel follows that hand.
@@ -17955,7 +17977,10 @@ void VR::ApplyTwoHandWeaponAim()
                 m_ViewmodelForward = Fx;
                 m_ViewmodelRight = Rx;
                 m_ViewmodelUp = Ux;
-                m_TwoHandHudValid = false;
+                // The ammo panel turns with the gun (it stayed on the gun
+                // hand's controller while the support hand swung the gun:
+                // user 2026-12-06).
+                setGunHud(Fx, Rx, Ux);
                 finishDraw(Fx, Rx, Ux, gx);
                 return;
             }
@@ -18018,25 +18043,7 @@ void VR::ApplyTwoHandWeaponAim()
     m_ViewmodelForward = F;
     m_ViewmodelRight = R;
     m_ViewmodelUp = U;
-    m_TwoHandHudFrom[0] = F0;
-    m_TwoHandHudFrom[1] = R0;
-    m_TwoHandHudFrom[2] = U0;
-    m_TwoHandHudTo[0] = F;
-    m_TwoHandHudTo[1] = R;
-    m_TwoHandHudTo[2] = U;
-    {
-        // The gun turns about its aim-pose point (gunTracking); the ammo
-        // panel is placed from the gun hand's grip pose. Carry that lever
-        // with the turn too, or the panel slid along the gun as the
-        // two-hand aim swung left/right (user 2026-11-25). World = tracking
-        // turned by the turn yaw, as `d` above.
-        const Vector gunGrip = leftHanded ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
-        Vector lever = gunTracking - gunGrip;
-        PivotYaw(lever, m_RotationOffsetY.load(std::memory_order_acquire));
-        const Vector turned = F * lever.Dot(F0) + R * lever.Dot(R0) + U * lever.Dot(U0);
-        m_TwoHandHudShift = lever - turned;
-    }
-    m_TwoHandHudValid = true;
+    setGunHud(F, R, U);
 
     finishDraw(F, R, U, gxSlide);
 }
@@ -25977,6 +25984,14 @@ void VR::UpdateMagReload(uint32_t& buttons)
         bool parked = false;
         int parkClip = -1;
         DWORD parkMs = 0;
+        // Magazine seated before the game's hidden reload filled its count
+        // (it starts at the hip grab with a round in the chamber): the HUD
+        // shows the full magazine right away (seatShow), not the old one's
+        // rounds for a moment (user 2026-12-06), until the game's count
+        // moves off seatFrom or 3 s pass. -1 = off.
+        int seatShow = -1;
+        int seatFrom = -1;
+        DWORD seatMs = 0;
     };
     static WeaponState s_w[kWeaponCount];
     // Map change: the hands' state from the previous map, taken over per gun
@@ -27098,6 +27113,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // still the game's, nothing to reload.
             s_pulseReload = clip >= 0 && clip < def.maxClip && !w.magPulled;
             w.magPulled = false;
+            w.seatShow = -1;
+            if (s_pulseReload && reserve > 0)
+            {
+                w.seatShow = (std::min)(def.maxClip, clip + reserve);
+                w.seatFrom = clip;
+                w.seatMs = now ? now : 1;
+            }
             s_pulseUntil = now + 200;
             {
                 // The gun's own magazine-in (was HL2's AR2 push, user
@@ -27448,8 +27470,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // Open (locked back) slide: glock with an empty chamber.
     g_SlideLocked.store((def.slideLocksBack && !w.chambered) || w.handleLocked);
     g_NeedRack.store(!w.chambered && slideReadyNow());
+    // Seated ahead of the game's reload: its count is still the old
+    // magazine's; show the new one until the game's count moves.
+    if (w.seatShow >= 0 && (w.mag != kLoaded || clip != w.seatFrom || now - w.seatMs > 3000))
+        w.seatShow = -1;
+    const int seatAhead = w.seatShow >= 0 ? (std::max)(0, w.seatShow - clip) : 0;
     // Magazine out: the round in the chamber.
-    g_DisplayClip.store((w.mag == kLoaded) ? clip + (w.parked ? 1 : 0)
+    g_DisplayClip.store((w.mag == kLoaded) ? clip + seatAhead + (w.parked ? 1 : 0)
         : ((roundWithoutMag && w.chambered) || w.parked) ? 1 : 0);
     if (w.mag != kDry)
         g_DryClicks.store(0);
@@ -27459,7 +27486,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // the reserve into its count; until the new magazine is seated the HUD
     // shows those rounds in the reserve (user 2026-11-19: the reserve dropped
     // the moment the gun ran dry).
-    g_DisplayReserveExtra.store(w.mag == kLoaded || clip <= 0 ? 0
+    g_DisplayReserveExtra.store(w.mag == kLoaded ? -seatAhead
+        : clip <= 0 ? 0
         : w.dryRefill ? clip
         : w.outBase >= 0 ? (std::max)(0, clip - w.outBase) : 0);
     g_State.store(w.mag);
