@@ -26196,8 +26196,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
     const bool magPullable = def.tipSnapCm > 0.f && !def.singleShot;
     // The game's own (hidden) reload, run while the hands swap. While a round
     // waits in the chamber it is held back (it blocks the trigger for its ~1 s,
-    // user 2026-12-02) until that round is fired or the next magazine comes
-    // off the hip.
+    // user 2026-12-02) until that round is fired or the next magazine is
+    // seated (was: taken from the hip, user 2026-12-06: holding the new
+    // magazine left the chambered round dead for a second).
     // Every clip count the mod itself changes goes through here: the game's
     // server count, our local copy, and s_ownClip (the client's copy lags a
     // frame or two; it must not read as a shot or a refill meanwhile).
@@ -27033,7 +27034,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // The game's own (hidden) reload starts now and runs while the hands
         // swap (the trigger is blocked meanwhile). Started at the seat, a
         // shot right after cancelled it and the old count stayed (user).
-        // A round left in the chamber: from the hip / its shot instead.
+        // A round left in the chamber: from its shot or the seat instead.
         startGameReload(chamberWithoutMag && w.chambered && clip > 0);
         // The gun's own reload sound, only its magazine-out start (was
         // HL2's AR2 rotate: user 2026-11-20, an odd electric sound).
@@ -27094,8 +27095,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_MagSlide.store(-1.f);
         PulseHandHaptic(OffHandRole(), 2500, 0.7f);
         Game::logMsg("Mag reload: %s magazine taken from the hip", def.name);
-        // The reload held back for a chambered round (no-op once it ran).
-        startGameReload(false);
+        // A round still in the chamber: the reload waits for its shot or
+        // the seat (it would block that round's trigger while the hand holds
+        // the magazine, user 2026-12-06). Empty chamber: no-op (it ran at
+        // the eject).
+        startGameReload(chamberWithoutMag && w.chambered && clip > 0);
         ShowUsageHint(UsageHint::InsertMag, weapon == kWeaponGlock ? "PUSH IT UP INTO THE GRIP"
             : weapon == kWeaponMp5 ? "PUSH IT INTO THE MAG WELL" : "PUSH IT INTO THE CROSSBOW");
     }
@@ -27154,6 +27158,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 w.chambered = false;
             // The same magazine back in (pulled out by hand): its rounds are
             // still the game's, nothing to reload.
+            // A round left in the chamber: the reload held back for it starts
+            // here (through the helper: "+1 in the magazine" parks the round).
+            if (!w.magPulled && chamberWithoutMag && w.chambered)
+                startGameReload(false);
             s_pulseReload = clip >= 0 && clip < def.maxClip && !w.magPulled;
             w.magPulled = false;
             w.seatShow = -1;
@@ -27466,7 +27474,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
     const bool roundWithoutMag = chamberWithoutMag && (w.mag == kEmpty || w.mag == kInHand) && clip > 0;
     // Not while the chambered round is out of the count (the game's reload
     // runs then and blocks the trigger anyway).
+    // Nor while the reload pulse is sent (a seat with a round in the
+    // chamber): a shot before the game's reload took cancelled it and the
+    // old count stayed (user 2026-12-02); once running, it blocks the trigger.
     const bool canFire = (w.mag == kLoaded || roundWithoutMag) && w.chambered && !w.parked
+        && !(chamberWithoutMag && s_pulseReload)
         && (!boltGrab || g_BoltPull.load() < 0.1f);
     if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
         ReloadGhost::g_ArmedWeapon.store(-1);
