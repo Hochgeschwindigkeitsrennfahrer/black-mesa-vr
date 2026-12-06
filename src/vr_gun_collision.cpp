@@ -1464,9 +1464,13 @@ void VR::UpdateGunWallBlock()
         want = 0.f;                // resting on it: no lowering (lift below)
     else if (hitBase == 2)
         want = m_GunLowerAmount;   // hand inside the wall: lowering cannot help, hold
+    // No normal = the barrel starts inside a wall (pistols nearly always: the
+    // short barrel is past the surface before the first trace). That is the
+    // head-on case, so it lowers (user 2026-12-06: the glock only went down,
+    // never in, logged lower=0.00 depth=6.3 barrel=3.5 on every contact).
     else if (hitBase == 1 && bmvr::g_GunWallBlock
-        && !(hitNormal.LengthSqr() > 0.25f && hitNormal.Dot(dir) < -kFrontFacing))
-        want = 0.f;                // under / beside the gun (or no normal): just held (SolidPoseStep)
+        && hitNormal.LengthSqr() > 0.25f && hitNormal.Dot(dir) >= -kFrontFacing)
+        want = 0.f;                // under / beside the gun: just held (SolidPoseStep)
     else if (hitBase == 1)
     {
         want = 1.f;
