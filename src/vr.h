@@ -1226,6 +1226,10 @@ public:
         float followedUnits = 0.f;  // since the last summary line
         float clampedUnits = 0.f;
         ULONGLONG lastLogMs = 0;
+        float wishSpeed = 0.f;      // last wish speed sent (u/s), 0 = none
+        ULONGLONG lastWishMs = 0;   // when it was sent
+        ULONGLONG blockedSinceMs = 0;  // body slower than asked since (0 = moving freely)
+        float holdLen = 0.f;        // current view limit (units), shrinks toward the base limit
     } m_Roomscale;
     // ProcessInput: grip state per hand (0 left, 1 right) for PhysicalLadderStep.
     void UpdateLadderGrips();

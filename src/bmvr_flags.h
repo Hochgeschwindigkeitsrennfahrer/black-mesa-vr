@@ -1111,6 +1111,12 @@ namespace bmvr
     // Turns pivot around the head. On by default.
     extern bool g_Roomscale;
     extern float g_RoomscaleDeadzoneCm;
+    // Debug A/B (not saved, default on), report 2026-12-06 "sluggish/nauseating vs HL2VR": the body's
+    // walk speed grows with the distance to the head (was a flat ~60 u/s within reach), and the view
+    // only stops at deadzone + 10 cm when the body is blocked (wall), not while it is catching up
+    // (then up to 38 cm, inside the hull);
+    // the limit then shrinks with the head, never pulls the view back. Off = old behaviour.
+    extern bool g_RoomscaleKeepUp;
     extern int g_RoomscaleTrace;   // config RoomscaleTrace=N: log N follow steps (tests)
     // VR panel DEBUG "HELD WEAPON ANGLE": pitch/yaw/roll (degrees) of the held
     // weapon, on top of the built-in table; live, saved per weapon in

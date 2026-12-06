@@ -9633,6 +9633,7 @@ bool VR::RoomscaleWish(Vector& wish, bool onLadder)
     }
 
     float excess = 0.f;
+    float dead = 0.f;
     Vector dir(0.f, 0.f, 0.f);
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -9642,7 +9643,7 @@ bool VR::RoomscaleWish(Vector& wish, bool onLadder)
         h.z = 0.f;
         PivotYaw(h, m_RotationOffsetY.load(std::memory_order_acquire));
         const float len = h.Length();
-        const float dead = bmvr::g_RoomscaleDeadzoneCm * 0.01f * m_VRScale;
+        dead = bmvr::g_RoomscaleDeadzoneCm * 0.01f * m_VRScale;
         excess = len - dead;
         if (len > 0.01f)
             dir = h * (1.f / len);
@@ -9653,10 +9654,18 @@ bool VR::RoomscaleWish(Vector& wish, bool onLadder)
     // ~45 u/s and stops ~400 u/s^2. Ask for the speed that stops about at
     // the deadzone edge, at least 60 (stops within ~4.5 u = 11 cm, inside
     // the deadzone), at most walking speed.
-    float speed = sqrtf(2.f * 300.f * excess);
+    // Keep up (bmvr::g_RoomscaleKeepUp): the old speed only passed the 60
+    // floor ~15 cm past the deadzone, beyond the view hold (10 cm), so the
+    // body never went faster than ~1.4 m/s and brisk steps froze the view.
+    // Now it may stop as late as at the head itself (inside the deadzone is
+    // harmless): 62 u/s at the edge, ~80 at 10 cm past it, ~125 at 50 cm.
+    float speed = sqrtf(2.f * 300.f * (bmvr::g_RoomscaleKeepUp ? excess + dead : excess));
     speed = speed < 60.f ? 60.f : (speed > 190.f ? 190.f : speed);
     wish = dir * speed;
-    r.wishUntilMs = GetTickCount64() + 400;
+    const ULONGLONG now = GetTickCount64();
+    r.wishUntilMs = now + 400;
+    r.wishSpeed = speed;
+    r.lastWishMs = now;
     return true;
 }
 
@@ -9683,10 +9692,11 @@ void VR::RoomscaleFollow(const Vector& viewOrigin)
     LARGE_INTEGER qpc{}, freq{};
     QueryPerformanceCounter(&qpc);
     QueryPerformanceFrequency(&freq);
+    Vector vel(0.f, 0.f, 0.f);
+    bool haveVel = false;
     {
-        Vector vel(0.f, 0.f, 0.f);
         const double dt = (r.lastQpc && freq.QuadPart) ? double(qpc.QuadPart - r.lastQpc) / double(freq.QuadPart) : 0.0;
-        if (measured && dt > 0.0 && dt < 0.25 && m_Game->LocalPlayerVelocity(vel))
+        if (measured && dt > 0.0 && dt < 0.25 && (haveVel = m_Game->LocalPlayerVelocity(vel)))
         {
             Vector own(vel.x * float(dt), vel.y * float(dt), 0.f);
             const Vector carry = moved - own;
@@ -9760,15 +9770,50 @@ void VR::RoomscaleFollow(const Vector& viewOrigin)
     // at once.
     const float maxLen = (bmvr::g_RoomscaleDeadzoneCm + 10.f) * 0.01f * m_VRScale;
     const float hl = h.Length();
-    if (hl > maxLen)
+    float limit = maxLen;
+    if (bmvr::g_RoomscaleKeepUp)
     {
-        shiftZero(h * (1.f - maxLen / hl), "hold");
-        r.clampedUnits += hl - maxLen;
+        // Held only where the body cannot follow (wall, or not walking after
+        // the head: stick, air). While it walks toward the head at >= 75 %
+        // of the asked speed (250 ms grace to accelerate) the view stays the
+        // real head up to 38 cm from the body (inside the 16 u hull, so
+        // not into a wall; a larger deadzone keeps its own deadzone + 10 cm).
+        // A hold never pulls the view back: the limit starts at the current
+        // offset and shrinks with it.
+        bool free = false;
+        if (now < r.wishUntilMs && now - r.lastWishMs < 150 && r.wishSpeed > 0.f)
+        {
+            const float velAlong = (haveVel && hl > 0.01f) ? (vel.x * h.x + vel.y * h.y) / hl : 0.f;
+            if (velAlong >= 0.75f * r.wishSpeed)
+                r.blockedSinceMs = 0;
+            else if (!r.blockedSinceMs)
+                r.blockedSinceMs = now;
+            free = !r.blockedSinceMs || now - r.blockedSinceMs < 250;
+        }
+        else
+            r.blockedSinceMs = 0;
+        const float hullCap = 0.38f * m_VRScale;
+        const float lagCap = hullCap > maxLen ? hullCap : maxLen;
+        const float target = free ? lagCap : maxLen;
+        if (target >= r.holdLen)
+            r.holdLen = target;
+        else
+        {
+            const float cur = hl < r.holdLen ? hl : r.holdLen;
+            r.holdLen = cur > target ? cur : target;
+        }
+        limit = r.holdLen;
+    }
+    if (hl > limit)
+    {
+        shiftZero(h * (1.f - limit / hl), "hold");
+        r.clampedUnits += hl - limit;
     }
     if (r.followedUnits + r.clampedUnits > 0.5f && now - r.lastLogMs > 5000)
     {
-        Game::logMsg("Roomscale: body followed the head %.1f u, view held at the body %.1f u, carried %.1f u (deadzone %.0f cm)",
-            r.followedUnits, r.clampedUnits, r.carriedUnits, bmvr::g_RoomscaleDeadzoneCm);
+        Game::logMsg("Roomscale: body followed the head %.1f u, view held at the body %.1f u, carried %.1f u (deadzone %.0f cm, keep up %d, last wish %.0f u/s)",
+            r.followedUnits, r.clampedUnits, r.carriedUnits, bmvr::g_RoomscaleDeadzoneCm,
+            bmvr::g_RoomscaleKeepUp ? 1 : 0, r.wishSpeed);
         r.followedUnits = 0.f;
         r.clampedUnits = 0.f;
         r.carriedUnits = 0.f;

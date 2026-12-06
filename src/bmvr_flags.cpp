@@ -512,6 +512,7 @@ namespace bmvr
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
     float g_RoomscaleDeadzoneCm = 15.f;
+    bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
     int g_RoomscaleTrace = 0;
     float g_VmTunePitch = 0.f, g_VmTuneYaw = 0.f, g_VmTuneRoll = 0.f, g_VmTuneSupportCm = 0.f;
     float g_VmTuneSeatCm = 6.f, g_VmTuneSeatDeg = 45.f;
