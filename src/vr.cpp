@@ -17701,16 +17701,19 @@ void VR::ApplyTwoHandWeaponAim()
     const float supHand[3] = { along, d.Dot(R0), d.Dot(U0) };
     const float supScore = bmvr::grabzones::EditScore(supHand, supC, supH);
     const bool inSupport = supScore < 1.f;
+    // Pistols: the under-grip spot (cupping hand) counts as a grip zone for
+    // the buzz, the debug boxes and BoltWins too, not only for the grab.
+    const bool inUnder = distUnder < underR;
     // For a squeeze that reaches both the grip spot and a bolt/slide
     // (MagReload::BoltWins): how deep the hand is in the grip zone.
-    MagReload::g_SupportScore.store(supScore, std::memory_order_relaxed);
+    MagReload::g_SupportScore.store((std::min)(supScore, distUnder / underR), std::memory_order_relaxed);
 
     // One light buzz in the support hand when it reaches the spot where a
     // squeeze takes the gun (user 2026-11-22; like the MP5 bolt buzz).
     // Pistols include the under-grip spot (user 2026-11-23: no buzz there).
     {
         static bool s_wasInZone = false;
-        const bool inZone = !m_TwoHandActive && inSupport;
+        const bool inZone = !m_TwoHandActive && (inSupport || inUnder);
         if (inZone && !s_wasInZone)
             PulseHandHaptic(leftHanded ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand, 600, 0.3f);
         s_wasInZone = inZone;
@@ -17731,7 +17734,9 @@ void VR::ApplyTwoHandWeaponAim()
                 ++z.count;
             };
             addBox(supC[0] - supH[0], supC[0] + supH[1], supC[1] - supH[2], supC[1] + supH[3], supC[2] - supH[4], supC[2] + supH[5]);
-            z.inZone = m_TwoHandActive ? false : inSupport;
+            if (distUnder < 1e8f)
+                addBox(underX - underR, underX + underR, underY - underR, underY + underR, underZ - underR, underZ + underR);
+            z.inZone = m_TwoHandActive ? false : (inSupport || inUnder);
             z.held = m_TwoHandActive;
             z.valid = true;
             std::lock_guard<std::mutex> lk(m_GripZoneDbgMutex);
