@@ -171,7 +171,9 @@ namespace bmvr
     float g_GunLowerDropCm = 20.f;   // was 10 (user 2026-12-06: both hands down)
     float g_GunLowerDownDeg = 60.f;  // was aimed at the feet (~90)
     float g_GunLowerInDeg = 45.f;
-    bool g_XenHandleGunHandAims = true;
+    // Off by default until headset-tested by both devs (user 2026-12-06); saved.
+    // TODO: default on once the tau/gluon two-hand aim is confirmed in the headset.
+    bool g_XenHandleGunHandAims = false;
     float g_CollisionScale = 1.f;
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
@@ -1221,6 +1223,8 @@ namespace bmvr
                 g_GunWallBlock = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "OffhandGunCollision") == 0)
                 g_OffhandGunCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "XenHandleGunHandAims") == 0)
+                g_XenHandleGunHandAims = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "CrowbarWallBlock") == 0)
                 ;   // retired 2026-12-01: GunWallBlock covers the crowbar too
             else if (std::strcmp(n, "TwoHandToggleAutoRelease") == 0)

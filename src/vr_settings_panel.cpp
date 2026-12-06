@@ -604,8 +604,9 @@ namespace
             { "Long guns: hands down", RowKind::Number, nullptr, nullptr, &bmvr::g_GunLowerDropCm, 2.f, 0.f, 50.f, "%.0f cm" },
             { "Long guns: muzzle down", RowKind::Number, nullptr, nullptr, &bmvr::g_GunLowerDownDeg, 5.f, 10.f, 85.f, "%.0f\xB0" },
             { "Long guns: muzzle to off side", RowKind::Number, nullptr, nullptr, &bmvr::g_GunLowerInDeg, 5.f, 0.f, 80.f, "%.0f\xB0" },
-            // User 2026-12-06: tau/gluon two-handed felt smoothed. Off = support hand turns the gun (old).
-            { "Tau/gluon: gun hand aims", RowKind::Toggle, nullptr, &bmvr::g_XenHandleGunHandAims, nullptr, 0, 0, 0, nullptr },
+            // User 2026-12-06: tau/gluon two-handed felt smoothed. Off = support hand turns the gun (old,
+            // default until headset-tested); saved.
+            { "Tau/gluon: gun hand aims", RowKind::Toggle, "XenHandleGunHandAims", &bmvr::g_XenHandleGunHandAims, nullptr, 0, 0, 0, nullptr },
             { "GRAB ZONES: FOLLOW YOUR BODY", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Shoulder / hip / pouch zones turn with an estimated body direction
             // instead of the head (VR::UpdateBodyFrame).
@@ -633,7 +634,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "TwoHandToggleAutoRelease", "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision",
+            "TwoHandToggleAutoRelease", "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",

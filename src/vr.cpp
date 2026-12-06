@@ -17954,7 +17954,8 @@ void VR::ApplyTwoHandWeaponAim()
     // Side handle (tau / gluon): the turn from where the support hand was in
     // the gun's frame when it took hold to where it is now, on top of the
     // gun hand's own aim.
-    // Debug row "Tau/gluon: gun hand aims" (user 2026-12-06: two-handed they
+    // Debug row "Tau/gluon: gun hand aims" (XenHandleGunHandAims, default off;
+    // user 2026-12-06: two-handed they
     // felt smoothed / laggy). The turn below maps where the support hand
     // took hold onto where it is now, about the gun hand. With a handle
     // beside the gun hand (not ahead of it) that cancels the gun-hand
