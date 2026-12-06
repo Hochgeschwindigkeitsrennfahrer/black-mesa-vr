@@ -12,8 +12,7 @@ namespace bmvr::grabzones
     {
         // Built-in tuning (user, headset 2026-12-02). The crossbow's draw zone
         // is on its cocking handle now (was the string + an offset to reach
-        // the handle), so only its size carried over. A pistol's second
-        // support spot takes its first one's tuning.
+        // the handle), so only its size carried over.
         struct Builtin { const char* key; int zone; Tune t; };
         const Builtin kBuiltin[] = {
             { "357", kMagIn, { -4.5f, -2.0f, 0.0f, 0.45f } },
@@ -28,7 +27,12 @@ namespace bmvr::grabzones
             { "crossbow", kSupport, { -1.0f, 0.0f, 0.0f, 0.80f } },
             { "glock", kBolt, { 0.0f, 0.0f, 0.0f, 0.45f } },
             { "glock", kSupport, { -10.0f, 1.5f, -2.5f, 0.65f } },
-            { "glock", kSupport2, { -10.0f, 1.5f, -2.5f, 0.65f } },
+            // Under the grip (user 2026-12-06, screenshots: the box sat under
+            // the wrist, too far right, with a gap below the side box). Own
+            // offsets now, on the base spot (-7.1, -1.0, -12.7 cm fwd/right/up
+            // from the controller): centre (-10.1, -2.0, -11.5), so its top
+            // overlaps the side box's bottom (-7.05) instead of 3 cm below it.
+            { "glock", kSupport2, { -3.0f, -1.0f, 1.2f, 0.65f } },
             // Charging handle at 60 % (user 2026-12-02: it took the squeeze
             // meant for the handguard grip far too often).
             { "mp5", kBolt, { 0.0f, 0.0f, 0.0f, 0.60f } },
