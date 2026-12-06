@@ -8,7 +8,7 @@ using System.Text;
 
 namespace BMVR.Launcher.Core
 {
-    /// <summary>Where the launcher keeps its own files: %LOCALAPPDATA%\BlackMesaVR (prefs, release cache, sessions, downloads, log).</summary>
+    /// <summary>Where the launcher keeps its own files: %LOCALAPPDATA%\BlackMesaVR (prefs, release cache, sessions, log).</summary>
     public static class AppPaths
     {
         public static string DataRoot
@@ -23,7 +23,6 @@ namespace BMVR.Launcher.Core
             }
         }
         public static string Sessions => Dir("sessions");
-        public static string Downloads => Dir("downloads");
         public static string Reports => Dir("reports");
         public static string LogFile => Path.Combine(DataRoot, "launcher.log");
         public static string PrefsFile => Path.Combine(DataRoot, "launcher.json");

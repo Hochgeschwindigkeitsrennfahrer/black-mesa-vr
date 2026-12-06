@@ -31,6 +31,8 @@ namespace BMVR.Launcher.Core
         public string VrDir => Path.Combine(GameDir, "VR");
         public string ConfigPath => Path.Combine(VrDir, "config.txt");
         public string LogPath => Path.Combine(GameDir, "bmvr_log.txt");
+        /// <summary>The mod's session record for programs (src/bmvr_session_log.h), read by the PERFORMANCE page.</summary>
+        public string SessionPath => Path.Combine(GameDir, "bmvr_session.jsonl");
         public bool DllPresent => File.Exists(Path.Combine(GameDir, DllCopies[0]));
         public bool HasVrFolder => Directory.Exists(Path.Combine(VrDir, "openxr_helper64"));
         public bool Installed => DllPresent && HasVrFolder;

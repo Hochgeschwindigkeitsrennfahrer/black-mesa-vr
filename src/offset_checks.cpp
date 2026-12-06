@@ -1,4 +1,5 @@
 #include "offset_checks.h"
+#include "bmvr_session_log.h"
 #include "offsets.h"
 #include "game.h"
 #include "bmvr_seh.h"
@@ -183,5 +184,6 @@ void bmvr::VerifyGameOffsets()
         Game::logMsg("Offset checks %s: %d/%d ok (%u ms); module %s game build %s it was ported for (%s)",
             fp.module, total - failed, total, static_cast<unsigned>(GetTickCount() - t0),
             same ? "IS the" : "is NOT the", kOffsetChecksGameBuild, have.c_str());
+        bmvr::session::Line("offsets").Str("module", fp.module).Int("ok", total - failed).Int("total", total);
     }
 }

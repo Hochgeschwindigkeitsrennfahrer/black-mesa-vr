@@ -10,7 +10,7 @@ using BMVR.Launcher.Core;
 
 namespace BMVR.Launcher.UI.Pages
 {
-    /// <summary>SUPPORT: one zip with what the developers need for a bug report (personal names and IDs taken out), the GitHub link, three launcher options.</summary>
+    /// <summary>SUPPORT: one zip with what the developers need for a bug report (personal names and IDs taken out) and the GitHub link.</summary>
     public sealed class SupportPage : PageBase
     {
         private readonly OptionsList list = new OptionsList { MaxWidth = 780 };
@@ -43,15 +43,7 @@ namespace BMVR.Launcher.UI.Pages
                 + "It holds the logs and your settings; your Windows user name, computer name and Steam IDs are taken out.", Ui.Text, 13).M(2, 0, 0, G.P(16)));
             list.Add(Opt.Action("Export report", "Save zip to Desktop", Export, "Writes BMVR-report-<date>.zip to your Desktop."));
             list.Add(Opt.Action("Report an issue", "Open GitHub", () => FileUtil.OpenUrl(ReleaseFeed.IssuesUrl), ReleaseFeed.IssuesUrl));
-
-            list.Separator("Launcher");
-            list.Add(Opt.Toggle("Check for updates at start", State.Prefs.CheckOnStart, v => Save(() => State.Prefs.CheckOnStart = v), "Look for a new release on GitHub each time the launcher opens."));
-            list.Add(Opt.Toggle("Minimise when the game starts", State.Prefs.CloseOnLaunch, v => Save(() => State.Prefs.CloseOnLaunch = v)));
-            list.Add(Opt.Toggle("Menu sounds", State.Prefs.MenuSounds, v => Save(() => { State.Prefs.MenuSounds = v; Sfx.Enabled = v; Win?.RefreshSoundButton(); }),
-                "Black Mesa's own hover and click sounds."));
         }
-
-        private void Save(Action a) { a(); State.Prefs.Save(); }
 
         private async void Export()
         {

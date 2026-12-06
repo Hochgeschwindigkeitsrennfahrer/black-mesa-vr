@@ -1,4 +1,5 @@
 #include "vr.h"
+#include "bmvr_session_log.h"
 #include "vr_ladder_rungs.h"
 #include "vr_sound_cuts.h"
 #include "vr_mag_reload.h"
@@ -3872,6 +3873,7 @@ void VR::OnLevelInit(const char* newmap)
     m_GameArmsShown.store(false, std::memory_order_relaxed);
     m_GameArmsNoCamera = false;
     Game::logMsg("LevelInit map=%s eligible=%d", m_CurrentMapName.c_str(), m_GameplayEligible ? 1 : 0);
+    bmvr::session::Line("level").Str("map", m_CurrentMapName.c_str()).Bool("gameplay", m_GameplayEligible);
     ResetDevCheatRows();
     m_DmgMapLoaded = true;
     ScanMapForGman();
@@ -4387,6 +4389,8 @@ bool VR::InitOpenXR()
         m_RenderWidth, m_RenderHeight, m_Fov, m_Aspect,
         m_TextureBounds[0].uMin, m_TextureBounds[0].vMin, m_TextureBounds[0].uMax, m_TextureBounds[0].vMax,
         m_TextureBounds[1].uMin, m_TextureBounds[1].vMin, m_TextureBounds[1].uMax, m_TextureBounds[1].vMax);
+    bmvr::session::Line("eye").Int("width", m_RenderWidth).Int("height", m_RenderHeight)
+        .Int("recommended_width", bmvr::g_RecommendedEyeWidth).Int("recommended_height", bmvr::g_RecommendedEyeHeight);
     Game::logMsg("[VR][OpenXR] SteamVR overlay SS is sampled at helper start (not live). "
         "World pixels need WorldRenderAtEyeSize=true (log worldMatch=1 / grow LITERAL). "
         "worldMatch=0 means the HWND is being upscaled into these eyes.");

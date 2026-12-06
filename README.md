@@ -182,18 +182,24 @@ bare hands for the whole campaign, and the weapon wheel and wrist HUD turn secur
 
 `BMVR-Launcher.exe` (next to `bms.exe` after you install a release) is optional; the game runs without it.
 
+<p align="center">
+  <img src="docs/images/launcher.webp" alt="The launcher: Play, Performance, Settings, Support and Updates pages, the background following the chapter played last, and the switch to Blue Shift's blue theme" width="90%">
+</p>
+
 - **PLAY:** checks the setup before you launch (the mod DLL in all three places, `-enabledxvk` in the launch options,
-  an OpenXR runtime) and starts Black Mesa or Blue Shift. Shows live frame times while you play. VR settings stay in
-  the in-VR panel.
-- **PERFORMANCE:** the frame times of past game starts, per map, kept from `bmvr_log.txt`.
+  an OpenXR runtime) and starts Black Mesa or Blue Shift. Shows live frame times while you play.
+- **PERFORMANCE:** the frame times of past game starts, per map, from the mod's session record (`bmvr_session.jsonl`).
+- **SETTINGS:** the few VR settings the in-VR panel does not have, because the game reads them only at start: render
+  scale (also one for Blue Shift alone), how a large eye image is shrunk, reflection resolution and the eye on the
+  desktop window. Everything else stays in the in-VR panel.
 - **SUPPORT:** one zip with the logs, your settings and a system summary for a bug report, and the link to GitHub issues. Your Windows user name,
   computer name and Steam IDs are replaced in every file; nothing is uploaded.
-- **UPDATES:** tells you when a new release is out and what it brings, then downloads and installs it (checked against
-  GitHub's checksum, every file put back if anything fails, your `config.txt` kept). When a release brings a new
-  launcher, it asks whether to update itself too and restarts.
+- **UPDATES:** tells you when a new release is out and what it brings, with a button to its GitHub page. It never
+  downloads or installs anything: you get the zip from the release page and copy it in as usual (your `config.txt` is
+  kept).
 
 It looks like the game's own menu: fonts, logo, sounds and the background of the chapter you played last are read
-from your Black Mesa folder.
+from your Black Mesa folder; the launcher itself ships none of the game's artwork.
 
 ## Recommended setup
 
@@ -215,7 +221,8 @@ from your Black Mesa folder.
 ### In `VR\config.txt` (not in the panel)
 A few settings can only be changed in this file, because they set up the eye images when the game starts.
 **Quit the game fully before you edit it**; it is read once at launch. No `VR\config.txt` yet: create it (plain
-text, one `Key=value` per line).
+text, one `Key=value` per line). The launcher's **SETTINGS** page sets `RenderScale`, `RenderScale.bshift`,
+`OpenXRHelperDownsample`, `ReflectionRtScale` and `DesktopEye` for you, the same way.
 
 | Setting | Default | What it does |
 |---|---|---|

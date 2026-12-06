@@ -11,8 +11,7 @@ using BMVR.Launcher.UI;
 namespace BMVR.Launcher
 {
     /// <summary>
-    /// Entry point. One launcher per Windows user: a second start brings the first window forward. After a self-update
-    /// the new exe is started with "--updated-from &lt;pid&gt;" and waits for the old one to quit before it takes over.
+    /// Entry point. One launcher per Windows user: a second start brings the first window forward.
     /// </summary>
     public static class App
     {
@@ -26,24 +25,18 @@ namespace BMVR.Launcher
         [STAThread]
         public static int Main(string[] args)
         {
-            int updatedFrom = 0;
             string page = null, snap = null;
+            bool showcase = false;
             for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] == "--updated-from" && i + 1 < args.Length) int.TryParse(args[++i], out updatedFrom);
-                else if (args[i] == "--page" && i + 1 < args.Length) page = args[++i];
+                if (args[i] == "--page" && i + 1 < args.Length) page = args[++i];
+                else if (args[i] == "--showcase" && i + 1 < args.Length) { snap = args[++i]; showcase = true; }   // dev: record the README GIF's frames
                 else if (args[i] == "--snap" && i + 1 < args.Length) snap = args[++i];   // dev: render every page to PNGs, then quit
-            }
-
-            if (updatedFrom > 0)
-            {
-                try { using (var old = Process.GetProcessById(updatedFrom)) old.WaitForExit(15000); }
-                catch (Exception) { }   // already gone
             }
 
             single = new Mutex(false, MutexName);
             bool owned;
-            try { owned = single.WaitOne(updatedFrom > 0 ? 5000 : 0); }
+            try { owned = snap != null || single.WaitOne(0); }   // --snap/--showcase run beside a normal launcher
             catch (AbandonedMutexException) { owned = true; }
             if (!owned)
             {
@@ -51,7 +44,7 @@ namespace BMVR.Launcher
                 return 0;
             }
 
-            Log.Info("Launcher " + AppPaths.Release + " starting (" + AppPaths.ExePath + ")" + (updatedFrom > 0 ? ", updated from pid " + updatedFrom : ""));
+            Log.Info("Launcher " + AppPaths.Release + " starting (" + AppPaths.ExePath + ")");
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             app.DispatcherUnhandledException += (s, e) =>
             {
@@ -71,35 +64,27 @@ namespace BMVR.Launcher
             Sfx.Enabled = State.Prefs.MenuSounds;
             Sfx.Volume = (float)State.Prefs.MenuVolume;
             Ui.Load(app);
-            var win = new MainWindow(State, updatedFrom > 0 ? (page ?? "updates") : page);
+            var win = new MainWindow(State, page);
             app.MainWindow = win;
 
-            var activate = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateName);
-            var waiter = new Thread(() =>
+            if (snap == null)   // a second start brings this window to the front (not a dev render's)
             {
-                while (activate.WaitOne())
-                    win.Dispatcher.BeginInvoke(new Action(win.BringToFront));
-            }) { IsBackground = true, Name = "activate" };
-            waiter.Start();
+                var activate = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateName);
+                var waiter = new Thread(() =>
+                {
+                    while (activate.WaitOne())
+                        win.Dispatcher.BeginInvoke(new Action(win.BringToFront));
+                }) { IsBackground = true, Name = "activate" };
+                waiter.Start();
+            }
 
-            if (snap != null) win.Loaded += async (s, e) => await win.SnapAsync(snap);
+            if (snap != null) win.Loaded += async (s, e) => { if (showcase) await win.ShowcaseAsync(snap); else await win.SnapAsync(snap); };
             win.Show();
             int code = app.Run();
             State.Dispose();
             try { single.ReleaseMutex(); } catch (Exception) { }
             Log.Info("Launcher closed");
             return code;
-        }
-
-        /// <summary>Starts the (new) launcher exe and closes this one.</summary>
-        public static void Restart(string exe, string page)
-        {
-            Log.Info("Restarting into " + exe);
-            var psi = new ProcessStartInfo(exe, "--updated-from " + Process.GetCurrentProcess().Id + (page != null ? " --page " + page : ""))
-            { UseShellExecute = false, WorkingDirectory = System.IO.Path.GetDirectoryName(exe) };
-            try { single.ReleaseMutex(); } catch (Exception) { }
-            Process.Start(psi);
-            Application.Current.Shutdown();
         }
     }
 }

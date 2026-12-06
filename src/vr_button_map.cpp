@@ -2,6 +2,7 @@
 // See vr_button_map.h.
 
 #include "vr_button_map.h"
+#include "bmvr_session_log.h"
 
 #include "bmvr_flags.h"
 #include "game.h"
@@ -638,6 +639,7 @@ namespace bmvr
         Game::logMsg("Button map: controller %s (system '%s'), hold %d ms, move stick %s",
             L4D2VR_ControllerFamilyName(m_Family), in.systemName, static_cast<int>(g_ButtonHoldMs),
             MoveStickRight(m_Family) ? "right" : "left");
+        bmvr::session::Line("controller").Str("name", L4D2VR_ControllerFamilyName(m_Family)).Str("system", in.systemName);
         for (int hand = 0; hand < kBindHands; ++hand)
         {
             char line[512];
