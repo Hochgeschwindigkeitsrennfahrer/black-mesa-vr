@@ -597,6 +597,15 @@ namespace
             // Report 2026-12-06 (roomscale sluggish/nauseating vs HL2VR): off = old follow.
             { "ROOMSCALE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Body keeps up, view held only at walls", RowKind::Toggle, nullptr, &bmvr::g_RoomscaleKeepUp, nullptr, 0, 0, 0, nullptr },
+            // User 2026-12-06: low ready = both hands down, muzzle diagonally down past the
+            // off-side foot; raise quicker. Long guns only (pistols keep their pose). Not saved.
+            { "GUN LOWERING AT WALLS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Raise speed", RowKind::Number, nullptr, nullptr, &bmvr::g_GunRaisePerSec, 0.5f, 0.5f, 20.f, "%.1f /s" },
+            { "Long guns: hands down", RowKind::Number, nullptr, nullptr, &bmvr::g_GunLowerDropCm, 2.f, 0.f, 50.f, "%.0f cm" },
+            { "Long guns: muzzle down", RowKind::Number, nullptr, nullptr, &bmvr::g_GunLowerDownDeg, 5.f, 10.f, 85.f, "%.0f\xB0" },
+            { "Long guns: muzzle to off side", RowKind::Number, nullptr, nullptr, &bmvr::g_GunLowerInDeg, 5.f, 0.f, 80.f, "%.0f\xB0" },
+            // User 2026-12-06: tau/gluon two-handed felt smoothed. Off = support hand turns the gun (old).
+            { "Tau/gluon: gun hand aims", RowKind::Toggle, nullptr, &bmvr::g_XenHandleGunHandAims, nullptr, 0, 0, 0, nullptr },
             { "GRAB ZONES: FOLLOW YOUR BODY", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Shoulder / hip / pouch zones turn with an estimated body direction
             // instead of the head (VR::UpdateBodyFrame).

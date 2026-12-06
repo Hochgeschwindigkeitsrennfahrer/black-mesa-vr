@@ -31,7 +31,8 @@ namespace
     constexpr float kCrowbarHookHalf = 1.f;  // crowbar claw part (0.7 thick, tip y -3.1 vs -2.2 + 1)
     constexpr float kClearMargin = 0.03f;    // lower this much (of the full pose) past the first clear one
     constexpr float kLowerPerSec = 6.f;      // full pose per second, going down
-    constexpr float kRaisePerSec = 1.5f;     // and coming back up
+    // Coming back up: bmvr::g_GunRaisePerSec (Debug row, user 2026-12-06: was
+    // 1.5 full poses/s, too slow).
     constexpr float kChestBelowEyeM = 0.30f; // chest point for the arm check
     // Full lowered pose per gun class: hands down, pulled in toward the chest
     // (not closer than keep, horizontal), and how much of the turn toward
@@ -1415,7 +1416,13 @@ void VR::UpdateGunWallBlock()
     // drive the gun further in. Rest on it instead (lift, below).
     const bool fromBelow = (hit0 == 1 && hitNormal.z > kUpFacing) || (through && armNormal.z > kUpFacing);
     const Vector base = proxy;
-    const LowerPose& pose = pistol ? kPistolPose : kLongGunPose;
+    LowerPose pose = pistol ? kPistolPose : kLongGunPose;
+    // Long guns, low ready (user 2026-12-06): both hands down and in, the gun
+    // hand less than the support hand, muzzle diagonally down past the
+    // off-side foot (not straight down at the feet, which read as a turn
+    // about the gun-hand wrist). Debug rows GUN LOWERING.
+    if (!pistol)
+        pose.dropM = std::clamp(bmvr::g_GunLowerDropCm, 0.f, 50.f) * 0.01f;
     const bool touching = hit0 == 1 || through;
 
     // Full lowered pose: muzzle toward the off-side foot (right hand -> left
@@ -1433,7 +1440,13 @@ void VR::UpdateGunWallBlock()
     const Vector inward = bmvr::g_LeftHanded ? vr : vr * -1.f;
     Vector lowDir{};
     const float eyeAboveFeet = eye.z - body.z;
-    if (eyeAboveFeet > 20.f && eyeAboveFeet < 100.f)
+    if (!pistol)
+    {
+        const float down = std::clamp(bmvr::g_GunLowerDownDeg, 10.f, 85.f) * 0.0174533f;
+        const float in = std::clamp(bmvr::g_GunLowerInDeg, 0.f, 80.f) * 0.0174533f;
+        lowDir = (vf * cosf(in) + inward * sinf(in)) * cosf(down) - Vector(0.f, 0.f, sinf(down));
+    }
+    else if (eyeAboveFeet > 20.f && eyeAboveFeet < 100.f)
         lowDir = Vector(eye.x, eye.y, body.z) + vf * 4.f + inward * 5.f - base;
     else
         lowDir = Vector(0.f, 0.f, -1.f) + vf * 0.15f + inward * 0.3f;
@@ -1573,7 +1586,7 @@ void VR::UpdateGunWallBlock()
     if (want > cur)
         cur = std::min(want, cur + kLowerPerSec * dt);
     else
-        cur = std::max(want, cur - kRaisePerSec * dt);
+        cur = std::max(want, cur - std::clamp(bmvr::g_GunRaisePerSec, 0.5f, 20.f) * dt);
     if (cur < 0.001f)
         cur = 0.f;
     // Resistance from below: the pose as it will be drawn, lifted straight up

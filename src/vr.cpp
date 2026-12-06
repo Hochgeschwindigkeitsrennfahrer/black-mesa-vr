@@ -17954,9 +17954,23 @@ void VR::ApplyTwoHandWeaponAim()
     // Side handle (tau / gluon): the turn from where the support hand was in
     // the gun's frame when it took hold to where it is now, on top of the
     // gun hand's own aim.
+    // Debug row "Tau/gluon: gun hand aims" (user 2026-12-06: two-handed they
+    // felt smoothed / laggy). The turn below maps where the support hand
+    // took hold onto where it is now, about the gun hand. With a handle
+    // beside the gun hand (not ahead of it) that cancels the gun-hand
+    // wrist's own yaw and roll (the handle would have to move), so only
+    // fore/aft moves of the support hand over a ~15 cm lever turn the gun:
+    // it lags the wrist and amplifies hand jitter. On: the gun keeps the gun
+    // hand's aim, the glove stays on the handle, the HUD on the gun.
+    if (xenHandle && bmvr::g_XenHandleGunHandAims)
+    {
+        m_TwoHandHudValid = false;
+        finishDraw(F0, R0, U0, gx);
+        return;
+    }
     if (xenHandle)
     {
-        Vector v0 = F0 * s_latchRel.x + R0 * s_latchRel.y + U0 * s_latchRel.z;
+        Vector v0 =F0 * s_latchRel.x + R0 * s_latchRel.y + U0 * s_latchRel.z;
         Vector v1 = d;
         if (VectorNormalize(v0) > 0.01f && VectorNormalize(v1) > 0.01f)
         {
@@ -18010,7 +18024,12 @@ void VR::ApplyTwoHandWeaponAim()
         return;
 
     float gxSlide = d.Dot(F);
-    const float gxMin = gx - slop;
+    // A support spot tuned forward of the model's own (RPG front section,
+    // vr_grab_zones.cpp) keeps its grab box where it was, so the hand
+    // usually takes hold behind the spot: the glove then slid back to the
+    // hand's distance, i.e. the old spot (user 2026-12-06: "still holds the
+    // same spot"). The glove does not go behind a forward-tuned spot.
+    const float gxMin = zoneTune.fwd > 0.f ? gx : gx - slop;
     const float gxMax = gx + (std::max)(railHu, 0.04f * scale);
     if (gxSlide < gxMin)
         gxSlide = gxMin;

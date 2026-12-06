@@ -167,6 +167,11 @@ namespace bmvr
     float g_DebugBlankEye = 0.f;
     bool g_DebugGripZones = false;
     bool g_DebugCollisionShapes = false;
+    float g_GunRaisePerSec = 4.f;    // was 1.5 (user 2026-12-06: raise quicker)
+    float g_GunLowerDropCm = 20.f;   // was 10 (user 2026-12-06: both hands down)
+    float g_GunLowerDownDeg = 60.f;  // was aimed at the feet (~90)
+    float g_GunLowerInDeg = 45.f;
+    bool g_XenHandleGunHandAims = true;
     float g_CollisionScale = 1.f;
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
