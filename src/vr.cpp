@@ -27279,6 +27279,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         sound(fromNotch ? bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Slap, def.boltSound)
                         : bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
         ReloadHaptic(ReloadFeel::Chamber);
+        Game::logMsg("Mag reload: mp5 handle home: %s (chambered %d)", how, w.chambered ? 1 : 0);
     };
     if (weapon == kWeaponMp5 && w.handleLocked && !boltGrab && g_BoltSlap.exchange(false))
     {
@@ -27354,7 +27355,6 @@ void VR::UpdateMagReload(uint32_t& buttons)
             {
                 s_back = false;
                 mp5Home("let go at the back");
-                Game::logMsg("Mag reload: mp5 handle let go at the back, home (chambered %d)", w.chambered ? 1 : 0);
             }
             else if (s_back && pull <= 0.3f)
             {

@@ -7460,7 +7460,13 @@ namespace
                 else if (dt >= 0.005)
                 {
                     const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
-                    const float speed = static_cast<float>((rel - s_prevRel).Length() / upm / dt);
+                    const Vector dRel = rel - s_prevRel;
+                    const float speed = static_cast<float>(dRel.Length() / upm / dt);
+                    // Down onto the handle (gun's own up axis): a sweep along
+                    // the gun toward the handle slapped it home too (user
+                    // 2026-12-06). Mostly downward (within ~53 deg of straight
+                    // down), and faster than the old 1.8 m/s.
+                    const float down = static_cast<float>(-dRel.z / upm / dt);
                     // Closing in on the handle (m/s): the hand that just let
                     // go of it moving away was taken for a slap (user
                     // 2026-12-02: it jumped home after letting go).
@@ -7469,11 +7475,12 @@ namespace
                     s_prevT = t;
                     s_prevBoltDist = boltDist;
                     const DWORD grabMs = MagReload::g_BoltGrabEndMs.load(std::memory_order_relaxed);
-                    if (speed > 1.8f && closing > 1.0f && boltDist < bmvr::g_VrBoltGrabRadius * vmScale
+                    if (speed > 2.5f && down > 0.6f * speed && closing > 1.0f && boltDist < bmvr::g_VrBoltGrabRadius * vmScale
                         && now - s_slapMs > 500 && (grabMs == 0 || now - grabMs > 500))
                     {
                         s_slapMs = now;
                         MagReload::g_BoltSlap.store(true);
+                        Game::logMsg("Mag reload: mp5 slap %.1f m/s (down %.1f, closing %.1f)", speed, down, closing);
                     }
                 }
             }
