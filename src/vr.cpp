@@ -17962,8 +17962,12 @@ void VR::ApplyTwoHandWeaponAim()
     // wrist's own yaw and roll (the handle would have to move), so only
     // fore/aft moves of the support hand over a ~15 cm lever turn the gun:
     // it lags the wrist and amplifies hand jitter. On: the gun keeps the gun
-    // hand's aim, the glove stays on the handle, the HUD on the gun.
-    if (xenHandle && bmvr::g_XenHandleGunHandAims)
+    // hand's aim, the glove stays on the handle, the HUD on the gun, and the
+    // support hand's swing turns it by "support hand share" (user
+    // 2026-12-06: with none at all the left hand did not matter).
+    const float supportShare = bmvr::g_XenHandleGunHandAims
+        ? (std::max)(0.f, (std::min)(1.f, bmvr::g_XenHandleSupportShare)) : 1.f;
+    if (xenHandle && supportShare <= 0.f)
     {
         m_TwoHandHudValid = false;
         finishDraw(F0, R0, U0, gx);
@@ -17981,7 +17985,7 @@ void VR::ApplyTwoHandWeaponAim()
             if (sn > 1e-5f)
             {
                 const Vector k = ax * (1.f / sn);
-                const float ang = std::atan2(sn, cs) * latchW;
+                const float ang = std::atan2(sn, cs) * latchW * supportShare;
                 auto rot = [&](const Vector& p) {
                     const float c = std::cos(ang), s = std::sin(ang);
                     return p * c + CrossProduct(k, p) * s + k * (k.Dot(p) * (1.f - c));

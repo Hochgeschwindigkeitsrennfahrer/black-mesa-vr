@@ -174,6 +174,10 @@ namespace bmvr
     // Off by default until headset-tested by both devs (user 2026-12-06); saved.
     // TODO: default on once the tau/gluon two-hand aim is confirmed in the headset.
     bool g_XenHandleGunHandAims = false;
+    // With it on: how much of the support hand's swing turns the gun (0 = none, the gun hand
+    // alone aims; 1 = all of it, = off). User 2026-12-06: on felt better but the left hand
+    // did not matter at all.
+    float g_XenHandleSupportShare = 0.5f;
     float g_CollisionScale = 1.f;
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
@@ -1225,6 +1229,12 @@ namespace bmvr
                 g_OffhandGunCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "XenHandleGunHandAims") == 0)
                 g_XenHandleGunHandAims = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "XenHandleSupportShare") == 0)
+            {
+                const float s = static_cast<float>(atof(val));
+                if (s >= 0.f && s <= 1.f)
+                    g_XenHandleSupportShare = s;
+            }
             else if (std::strcmp(n, "CrowbarWallBlock") == 0)
                 ;   // retired 2026-12-01: GunWallBlock covers the crowbar too
             else if (std::strcmp(n, "TwoHandToggleAutoRelease") == 0)

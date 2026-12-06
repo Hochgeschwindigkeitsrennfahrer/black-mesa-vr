@@ -607,6 +607,8 @@ namespace
             // User 2026-12-06: tau/gluon two-handed felt smoothed. Off = support hand turns the gun (old,
             // default until headset-tested); saved.
             { "Tau/gluon: gun hand aims", RowKind::Toggle, "XenHandleGunHandAims", &bmvr::g_XenHandleGunHandAims, nullptr, 0, 0, 0, nullptr },
+            // With it on: 0 = the support hand does nothing, 1 = all its swing (= off).
+            { "Tau/gluon: support hand share", RowKind::Number, "XenHandleSupportShare", nullptr, &bmvr::g_XenHandleSupportShare, 0.1f, 0.f, 1.f, "%.1f" },
             { "GRAB ZONES: FOLLOW YOUR BODY", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Shoulder / hip / pouch zones turn with an estimated body direction
             // instead of the head (VR::UpdateBodyFrame).
@@ -634,7 +636,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "TwoHandToggleAutoRelease", "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims",
+            "TwoHandToggleAutoRelease", "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
