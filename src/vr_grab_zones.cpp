@@ -36,6 +36,15 @@ namespace bmvr::grabzones
             // Charging handle at 60 % (user 2026-12-02: it took the squeeze
             // meant for the handguard grip far too often).
             { "mp5", kBolt, { 0.0f, 0.0f, 0.0f, 0.60f } },
+            // RPG: the glove on the front section under the tube, not the
+            // box right ahead of the trigger hand (user 2026-12-06: hands too
+            // close together, the zone already sits on the front). v_rpg idle
+            // (model units, x fwd / z up): trigger fist x 12.5, the box the
+            // stock left hand holds x 14-22 (bottom z -12.3), the front
+            // section x 22-30 (bottom z -9). The spot moves 6 cm forward and
+            // 1.5 cm up; the box sides move back by as much, so the grab zone
+            // stays where it was.
+            { "rpg", kSupport, { 6.0f, 0.0f, 1.5f, 1.00f, { 6.0f, -6.0f, 0.0f, 0.0f, 1.5f, -1.5f } } },
             { "shotgun", kBolt, { 0.0f, 0.0f, 0.0f, 0.70f } },
             { "shotgun", kMagIn, { 0.0f, 0.0f, 0.0f, 0.80f } },
             { "shotgun", kSupport, { -5.0f, 0.0f, 0.0f, 1.00f } },
