@@ -65,6 +65,9 @@ namespace
     // railing and moved down got pulled in through it; the solid pose holds the
     // gun on anything else).
     constexpr float kFrontFacing = 0.5f;
+    // Head-on: the raw gun this far into the surface = the full lowered pose
+    // (less = that share of it, never below the least pose that clears).
+    constexpr float kLowerFullPushM = 0.15f;
     constexpr int kCoarseSteps = 8;
     constexpr int kBisectSteps = 4;
     constexpr DWORD kRearmMs = 100;          // clear this long before a new contact pulse
@@ -1459,17 +1462,20 @@ void VR::UpdateGunWallBlock()
         return barrelHit(hand, axis, fullDeg * a, nullptr) == 0;
     };
     float want = 0.f;
-    const int hitBase = through ? barrelHit(base, Vector{}, 0.f, nullptr) : hit0;
-    if (fromBelow)
-        want = 0.f;                // resting on it: no lowering (lift below)
-    else if (hitBase == 2)
-        want = m_GunLowerAmount;   // hand inside the wall: lowering cannot help, hold
+    float baseDepth = depth;
+    const int hitBase = through ? barrelHit(base, Vector{}, 0.f, &baseDepth) : hit0;
     // No normal = the barrel starts inside a wall (pistols nearly always: the
     // short barrel is past the surface before the first trace). That is the
     // head-on case, so it lowers (user 2026-12-06: the glock only went down,
     // never in, logged lower=0.00 depth=6.3 barrel=3.5 on every contact).
-    else if (hitBase == 1 && bmvr::g_GunWallBlock
-        && hitNormal.LengthSqr() > 0.25f && hitNormal.Dot(dir) >= -kFrontFacing)
+    const bool beside = bmvr::g_GunWallBlock && hitNormal.LengthSqr() > 0.25f && hitNormal.Dot(dir) >= -kFrontFacing;
+    if (fromBelow)
+        want = 0.f;                // resting on it: no lowering (lift below)
+    else if (hitBase == 2)
+        // Hand inside the wall: head-on, the full pose brings the hands in
+        // (the solid pose keeps it on this side); else (table, railing) hold.
+        want = beside ? m_GunLowerAmount : 1.f;
+    else if (hitBase == 1 && beside)
         want = 0.f;                // under / beside the gun: just held (SolidPoseStep)
     else if (hitBase == 1)
     {
@@ -1494,6 +1500,10 @@ void VR::UpdateGunWallBlock()
             }
             blocked = a;
         }
+        // Not just the least that clears: pushing further in brings the gun
+        // further into the relaxed pose (user 2026-12-06: walking into a wall
+        // the MP5 kept its aim and only slid back, logged lower 0.06..0.20).
+        want = std::max(want, std::clamp(baseDepth / (kLowerFullPushM * scale), 0.f, 1.f));
     }
     const float wantDeg = want * fullDeg;
 
@@ -1526,8 +1536,23 @@ void VR::UpdateGunWallBlock()
             m_GunWallLastPulseDepth = depth;
         }
     }
+    static float s_peakLower, s_peakDepth;
+    if (touching)
+    {
+        s_peakLower = std::max(s_peakLower, m_GunLowerAmount);
+        s_peakDepth = std::max(s_peakDepth, baseDepth);
+    }
     if (!touching && m_GunWallTouching)
+    {
         m_GunWallClearSinceMs = now;
+        static DWORD s_endLogMs;
+        if (now - s_endLogMs > 5000)
+        {
+            s_endLogMs = now;
+            Game::logMsg("Gun wall contact end: %s peak lower=%.2f peak depth=%.1fHU", model.c_str(), s_peakLower, s_peakDepth);
+        }
+        s_peakLower = s_peakDepth = 0.f;
+    }
     if (touching && !m_GunWallTouching)
     {
         static DWORD s_logMs;
