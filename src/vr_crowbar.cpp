@@ -16,6 +16,7 @@ namespace
 {
     constexpr float kSwingThresholdIps = 400.f; // hlvr_crowbar_swing_threshold
     constexpr float kMotionCheckRateSec = 0.01f;
+    constexpr float kSpeedProbePastTipHu = 1.25f;  // swing speed measured here past the hit bar's tip
     constexpr float kBludgeonHullDim = 10.f;
     constexpr float kShaftHullDim = 2.0f;
     constexpr float kPastTipHu = 3.f;
@@ -436,7 +437,10 @@ void VR::UpdateCrowbarMelee()
 
     Vector body = BodyOrigin();
     const float yaw = GetViewAngle().y;
-    const Vector tipLocal = WorldToYawLocal(top, body, yaw);
+    // Swing speed at the model's end: the hit bar's tip sits 1.25 u in
+    // (collision box half, c9243ff), which cut the measured speed ~7% and made
+    // a hit need a harder swing (user 2026-12-07).
+    const Vector tipLocal = WorldToYawLocal(top + topFwd * kSpeedProbePastTipHu, body, yaw);
 
     const DWORD nowMs = GetTickCount();
     if (m_CrowbarNextAttackMs != 0 && nowMs < m_CrowbarNextAttackMs)
