@@ -16096,6 +16096,77 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
+    // The engine's model blend and colour modulation (IVRenderView, offsets.h
+    // kIVRenderView_*), set as a viewmodel's own DrawModel sets them before
+    // its draw: white and opaque, then the values found put back. Without
+    // it the hands took whatever the last model drawn left there: the
+    // lighting changed as a carry began and the glove went all red where a
+    // red-tinted model had drawn last (user 2026-12-08). All four slots must
+    // hold the traced functions, else nothing is touched (logged once).
+    struct RenderViewModulation
+    {
+        void* rv = nullptr;
+        void* fn[4]{};
+        float color[3]{ 1.f, 1.f, 1.f };
+        float blend = 1.f;
+        bool ok = false;
+
+        explicit RenderViewModulation(void* renderView) : rv(renderView)
+        {
+            static const uintptr_t s_engine = reinterpret_cast<uintptr_t>(GetModuleHandleA("engine.dll"));
+            const int slots[4] = { Offsets::kIVRenderView_SetBlend, Offsets::kIVRenderView_GetBlend,
+                Offsets::kIVRenderView_SetColorModulation, Offsets::kIVRenderView_GetColorModulation };
+            const uint32_t rvas[4] = { Offsets::kRenderViewSetBlendRva, Offsets::kRenderViewGetBlendRva,
+                Offsets::kRenderViewSetColorModulationRva, Offsets::kRenderViewGetColorModulationRva };
+            ok = rv && s_engine;
+            for (int i = 0; i < 4 && ok; ++i)
+            {
+                fn[i] = SehContextVtableSlot(rv, slots[i]);
+                if (!fn[i] || reinterpret_cast<uintptr_t>(fn[i]) != s_engine + rvas[i])
+                {
+                    ok = false;
+                    static bool s_logged = false;
+                    if (!s_logged)
+                    {
+                        s_logged = true;
+                        Game::logMsg("WARNING: render view %p slot 0x%X is engine+0x%X, not engine+0x%X (game update?): "
+                            "the hands with no weapon keep the last model's tint. Please report this.", rv, slots[i],
+                            static_cast<unsigned>(fn[i] && s_engine ? reinterpret_cast<uintptr_t>(fn[i]) - s_engine : 0), rvas[i]);
+                    }
+                }
+            }
+            if (!ok)
+                return;
+            BMVR_TRY
+            {
+                blend = reinterpret_cast<float(__thiscall*)(void*)>(fn[1])(rv);
+                reinterpret_cast<void(__thiscall*)(void*, float*)>(fn[3])(rv, color);
+                const float white[3] = { 1.f, 1.f, 1.f };
+                reinterpret_cast<void(__thiscall*)(void*, float)>(fn[0])(rv, 1.f);
+                reinterpret_cast<void(__thiscall*)(void*, const float*)>(fn[2])(rv, white);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+            static int s_logs = 0;
+            if (ok && s_logs < 10 && (blend < 0.99f || color[0] < 0.99f || color[1] < 0.99f || color[2] < 0.99f))
+            {
+                ++s_logs;
+                Game::logMsg("Hands with no weapon: left tint %.2f %.2f %.2f blend %.2f, drawn white and opaque",
+                    color[0], color[1], color[2], blend);
+            }
+        }
+        ~RenderViewModulation()
+        {
+            if (!ok)
+                return;
+            BMVR_TRY
+            {
+                reinterpret_cast<void(__thiscall*)(void*, float)>(fn[0])(rv, blend);
+                reinterpret_cast<void(__thiscall*)(void*, const float*)>(fn[2])(rv, color);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+    };
+
     // No viewmodel drawn by this viewmodel pass (no weapon yet, weapons taken
     // away, the game's own hands viewmodel): the hands the gloves would draw
     // are drawn by the game instead, as with the gun put away (a gun model
@@ -16181,9 +16252,13 @@ namespace
         s->decals = 0;
         s->drawFlags = 0;
         s->lod = 0;
-        SetCurrentlyDrawingEntity(viewRender, ent);
-        const bool drew = DrawHandsOnlyViewmodel(game->m_ModelRender, st, info, d.bones, d.name);
-        SetCurrentlyDrawingEntity(viewRender, nullptr);
+        bool drew = false;
+        {
+            const RenderViewModulation modulation(game->m_RenderView);
+            SetCurrentlyDrawingEntity(viewRender, ent);
+            drew = DrawHandsOnlyViewmodel(game->m_ModelRender, st, info, d.bones, d.name);
+            SetCurrentlyDrawingEntity(viewRender, nullptr);
+        }
         static thread_local const void* s_loggedModel = nullptr;
         static thread_local int s_loggedBody = -1;
         static int s_logs = 0;

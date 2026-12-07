@@ -787,6 +787,22 @@ public:
     // around each DrawModel and 0 after. Called only while the slot holds it.
     static constexpr int kIViewRender_SetCurrentlyDrawingEntity = 0x7C;
     static constexpr uint32_t kClientViewRenderSetCurrentlyDrawingEntityRva = 0x205840; // beta 26768221
+    // IVRenderView (engine "VEngineRenderView014") blend and colour modulation, which the
+    // engine's DrawModelExecute (0x114300) hands to studiorender at 0x11470A / 0x11471A from
+    // the globals these write (Hooks::DrawGameHandsNoGun sets them as a viewmodel's own
+    // DrawModel does). Traced 2026-12-08 (build 26768221): CVRenderView vtable 0x347594, found
+    // by its slot 13 = DrawWorldLists 0x14F610; slot 4 0x14FA30 stores its float at 0x10926268
+    // (SetBlend), slot 5 0x14F7D0 loads it (GetBlend, ST0), slot 6 0x14FAA0 copies 3 floats to
+    // 0x103F9B40 (SetColorModulation), slot 7 0x14F7E0 copies them out (GetColorModulation).
+    // Called only while the slots hold these.
+    static constexpr int kIVRenderView_SetBlend = 0x10;
+    static constexpr int kIVRenderView_GetBlend = 0x14;
+    static constexpr int kIVRenderView_SetColorModulation = 0x18;
+    static constexpr int kIVRenderView_GetColorModulation = 0x1C;
+    static constexpr uint32_t kRenderViewSetBlendRva = 0x14FA30; // beta 26768221
+    static constexpr uint32_t kRenderViewGetBlendRva = 0x14F7D0; // beta 26768221
+    static constexpr uint32_t kRenderViewSetColorModulationRva = 0x14FAA0; // beta 26768221
+    static constexpr uint32_t kRenderViewGetColorModulationRva = 0x14F7E0; // beta 26768221
     // C_BaseAnimating::SetupBones (IClientRenderable this, 4 args, ret 0x10).
     static constexpr uint32_t kClientSetupBonesRva = 0x903C0; // beta 26627981 (26234270: 0x90350)
     // Bone cache fields read in that SetupBones (stable 26768221, 2026-12-07; this = renderable = entity+4):
