@@ -56,7 +56,7 @@ namespace
         int held[2] = { 0, 0 };
         int pendingIndex = 0;     // one valve turns per tick (both hands on it = averaged)
         float pendingDeg = 0.f;
-        int rejected = 0;         // locked / disabled: the client lets go of it
+        int buzz = 0;             // locked / disabled wheel turned: buzz the hands on it
     } g_Shared;
 
     // Field offsets of the CMomentaryRotButton datamap chain (by name).
@@ -337,6 +337,9 @@ void VR::PhysicalValveServerTick(void* player)
         int index = 0;
         bool held = false;
         bool returning = false;
+        bool stuck = false;        // locked / disabled while held: does not turn
+        float tryDeg = 0.f;        // turn tried on a stuck wheel since the last locked sound
+        ULONGLONG lastTryMs = 0;
         float target = 0.f;
     };
     static std::vector<int> s_valves;     // usable valve indices on this map
@@ -416,7 +419,7 @@ void VR::PhysicalValveServerTick(void* player)
     }
 
     std::vector<ValveInfo> infos;
-    int rejected = 0;
+    int buzz = 0;
     for (int index : s_valves)
     {
         void* ent = m_Game->ServerEntityByIndex(index);
@@ -430,54 +433,77 @@ void VR::PhysicalValveServerTick(void* player)
         for (Driven& x : s_driven)
             if (x.index == index)
                 d = &x;
-        static int s_rejectIndex = 0;
-        static ULONGLONG s_rejectMs = 0;
-        if (nowHeld && (!d || !d->held) && index == s_rejectIndex && now - s_rejectMs < 500)
-            rejected = index;   // the client has not let go yet: one locked sound per grab
-        else if (nowHeld && (!d || !d->held))
+        if (nowHeld && (!d || !d->held))
         {
-            // New grab: the game's Use once (OnPressed, the wheel's sound,
-            // the locked sound / jiggle), then hold it where it is.
-            SendUse(ent, player);
-            w = ReadWheel(ent);
-            if (w.locked || w.disabled)
+            // New grab. A locked / disabled wheel is held too (the glove on
+            // it), it just does not turn: trying gives the game's locked
+            // sound and a buzz (below). Otherwise the game's Use once
+            // (OnPressed, the wheel's sound), then hold it where it is.
+            if (!d)
             {
-                rejected = index;
-                s_rejectIndex = index;
-                s_rejectMs = now;
-                if (s_logs++ < 40)
-                    Game::logMsg("Valve grab: entity %d is %s", index, w.locked ? "locked" : "disabled");
+                s_driven.push_back(Driven{});
+                d = &s_driven.back();
+                d->index = index;
             }
-            else
+            d->held = true;
+            d->returning = false;
+            d->tryDeg = 0.f;
+            d->stuck = w.locked || w.disabled;
+            if (!d->stuck)
             {
-                if (!d)
-                {
-                    s_driven.push_back(Driven{});
-                    d = &s_driven.back();
-                    d->index = index;
-                }
-                d->held = true;
-                d->returning = false;
+                SendUse(ent, player);
+                w = ReadWheel(ent);
+                d->stuck = w.locked || w.disabled;
+            }
+            if (!d->stuck)
+            {
                 d->target = WheelPos(w);
                 SendSetPosition(ent, player, d->target);
-                if (s_logs++ < 40)
-                    Game::logMsg("Valve grab: entity %d pos %.3f axis %s travel %.0f deg return %.0f deg/s%s origin (%.0f,%.0f,%.0f) rim %.1f disc %+.1f +-%.1f",
-                        index, d->target, w.axis == 2 ? "roll" : w.axis == 0 ? "pitch" : "yaw", w.moveDist, w.returnSpeed,
-                        (w.spawnflags & kSfToggle) ? " toggle" : "", w.origin.x, w.origin.y, w.origin.z, w.radius, w.planeOff, w.depth);
             }
+            if (s_logs++ < 40)
+                Game::logMsg("Valve grab: entity %d pos %.3f axis %s travel %.0f deg return %.0f deg/s%s%s origin (%.0f,%.0f,%.0f) rim %.1f disc %+.1f +-%.1f",
+                    index, WheelPos(w), w.axis == 2 ? "roll" : w.axis == 0 ? "pitch" : "yaw", w.moveDist, w.returnSpeed,
+                    (w.spawnflags & kSfToggle) ? " toggle" : "", w.locked ? " LOCKED" : w.disabled ? " DISABLED" : "",
+                    w.origin.x, w.origin.y, w.origin.z, w.radius, w.planeOff, w.depth);
         }
         else if (nowHeld && d && d->held)
         {
             if (w.locked || w.disabled)
-                rejected = index;
-            else if (pendingIndex == index && pendingDeg != 0.f)
             {
-                float t = d->target + w.scale * pendingDeg / w.moveDist;
-                t = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
-                if (t != d->target)
+                // Held but stuck: every ~8 degrees tried (at most every
+                // 0.7 s) the game's Use = locked sound (+ jiggle on wheels
+                // that have it), and the hands buzz.
+                d->stuck = true;
+                if (pendingIndex == index)
+                    d->tryDeg += fabsf(pendingDeg);
+                if (d->tryDeg >= 8.f && now - d->lastTryMs > 700)
                 {
-                    d->target = t;
-                    SendSetPosition(ent, player, t);
+                    if (w.locked)
+                        SendUse(ent, player);
+                    buzz = index;
+                    d->tryDeg = 0.f;
+                    d->lastTryMs = now;
+                    if (s_logs++ < 40)
+                        Game::logMsg("Valve: entity %d is %s, turn refused", index, w.locked ? "locked" : "disabled");
+                }
+            }
+            else
+            {
+                if (d->stuck)
+                {
+                    // Unlocked while held (a script): turns from here.
+                    d->stuck = false;
+                    d->target = WheelPos(w);
+                }
+                if (pendingIndex == index && pendingDeg != 0.f)
+                {
+                    float t = d->target + w.scale * pendingDeg / w.moveDist;
+                    t = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
+                    if (t != d->target)
+                    {
+                        d->target = t;
+                        SendSetPosition(ent, player, t);
+                    }
                 }
             }
         }
@@ -486,8 +512,14 @@ void VR::PhysicalValveServerTick(void* player)
             // Let go: the wheel is the game's again. Wheels with a return
             // speed (not toggles) spin back to the start, as after Use.
             d->held = false;
-            ClearLastUsed(ent);
-            d->returning = w.returnSpeed > 0.f && !(w.spawnflags & kSfToggle) && d->target > 0.f;
+            if (d->stuck)
+                d->returning = false;   // never moved it
+            else
+            {
+                ClearLastUsed(ent);
+                d->returning = w.returnSpeed > 0.f && !(w.spawnflags & kSfToggle) && d->target > 0.f;
+            }
+            d->stuck = false;
             if (s_logs++ < 40)
                 Game::logMsg("Valve release: entity %d pos %.3f%s", index, d->target, d->returning ? " (spins back)" : "");
         }
@@ -530,8 +562,8 @@ void VR::PhysicalValveServerTick(void* player)
     }
     std::lock_guard<std::mutex> lock(g_Shared.lock);
     g_Shared.infos.swap(infos);
-    if (rejected)
-        g_Shared.rejected = rejected;
+    if (buzz)
+        g_Shared.buzz = buzz;
 }
 
 // ---------------------------------------------------------------------------
@@ -559,12 +591,12 @@ void VR::PhysicalValveStep()
         return;
     }
     std::vector<ValveInfo> infos;
-    int rejected = 0;
+    int buzz = 0;
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         infos = g_Shared.infos;
-        rejected = g_Shared.rejected;
-        g_Shared.rejected = 0;
+        buzz = g_Shared.buzz;
+        g_Shared.buzz = 0;
     }
 
     const Vector body = BodyOrigin();
@@ -627,7 +659,7 @@ void VR::PhysicalValveStep()
         if (pin.valid)
         {
             const ValveInfo* v = findInfo(pin.index);
-            const char* why = !grip ? "grip released" : !v ? "valve gone" : rejected == pin.index ? "locked" : nullptr;
+            const char* why = !grip ? "grip released" : !v ? "valve gone" : nullptr;
             if (!why)
             {
                 // Rim point turned with the wheel; the controller is drawn
@@ -643,14 +675,14 @@ void VR::PhysicalValveStep()
             if (why)
             {
                 pin.valid = false;
-                if (rejected == pin.index)
-                    PulseHandHaptic(role(h), 3000, 0.8f);
                 if (s_logs++ < 60)
                     Game::logMsg("Valve: %s hand lets go of entity %d (%s; hand at most %.1f units off the rim point)",
                         h == 0 ? "left" : "right", pin.index, why, pin.maxOff);
             }
             else
             {
+                if (buzz == pin.index)
+                    PulseHandHaptic(role(h), 3000, 0.8f);   // locked: it does not give
                 float radius = 0.f, along = 0.f;
                 const Vector cur = planeDir(*v, world[h], radius, along);
                 if (radius > 1.f)
