@@ -968,6 +968,14 @@ public:
     float m_EnvmapAppliedWorld = 1.f;
     float m_EnvmapAppliedModels = 1.f;
     float m_EnvmapAppliedHandMetal = 0.f;
+    // The game's HEV glove materials (UpdateEnvmapScale walk): v_hand gets
+    // v_hand_m's highlight settings while VR is on (ApplyHandPhong).
+    IMaterial* m_HandMatPlain = nullptr;
+    IMaterial* m_HandMatMetal = nullptr;
+    float m_HandPhongOrig[5]{};      // $phongboost, $phongexponent, $phongfresnelranges
+    float m_HandPhongWritten[5]{};
+    bool m_HandPhongSet = false;
+    void ApplyHandPhong(bool on);
     unsigned long long m_EnvmapNextWalkMs = 0;
     bool m_FrameCopyLatched = false;
     uint32_t m_FrameCopyWidth = 0;

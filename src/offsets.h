@@ -910,6 +910,14 @@ public:
     static constexpr int kIMaterialVar_SetVecValue3Vt = 11;
     static constexpr int kIMaterialVar_VecValOffset = 0xC;
     static constexpr int kIMaterialVar_TypeOffset = 0x1C;
+    // CMaterialVar::SetFloatValue(float) (VR::ApplyHandPhong). Traced 2026-12-07 (build 26768221):
+    // materialsystem.dll CMaterialVar (vtable 0xD3114) slot 4 = 0x58010: unless the value is unchanged,
+    // writes it to m_VecVal[0..3] (+0xC..+0x18), (int) of it to +0x8, clears the type nibble at +0x1C
+    // (0 = float) and reports the change to the owning material ([+0x20]->[0x168]); on the queued thread it
+    // queues itself (0x55950). Slot 5 = 0x58260 is SetIntValue (type 4, float copy at +0xC as well).
+    // Called only while the slot holds it.
+    static constexpr int kIMaterialVar_SetFloatValueVt = 4;
+    static constexpr uint32_t kCMaterialVarSetFloatValueRva = 0x58010; // beta 26768221
     static constexpr int kIMaterialSystem_GetRTFBDimensionsVt = 143; // +0x23C
 
     // CBlackMesaPlayer (server). Impulse int +0xe44; flashlight virtuals.
