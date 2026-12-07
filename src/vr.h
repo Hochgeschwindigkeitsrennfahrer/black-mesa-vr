@@ -1264,9 +1264,9 @@ public:
         Vector slack{};
     };
     LadderPin m_LadderPin[2];
-    // Physical valves (PhysicalValves, vr_valves.cpp): a grip on a
-    // momentary_rot_button wheel holds it; turning the hand round the
-    // wheel's axis turns it (HL2VR CMomentaryRotButton::HandMoveThink
+    // Physical valves and levers (PhysicalValves, vr_valves.cpp): a grip on
+    // a momentary_rot_button wheel or a lever handle holds it; turning the
+    // hand round its axis turns it (HL2VR CMomentaryRotButton::HandMoveThink
     // maths). CreateMove: grab / release / angle per hand. The server side
     // (also called from CreateMove) drives the wheel through its SetPosition input.
     void PhysicalValveStep();
@@ -1283,6 +1283,7 @@ public:
         Vector tangent{};     // along the rim at the pin (thumb side)
         float hapticDeg = 0.f;
         float maxOff = 0.f;   // largest hand -> pin distance this grab (log)
+        bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
     };
     ValvePin m_ValvePin[2];
     // Hand at / on a valve: its grip is a grab there, not the mapped action.

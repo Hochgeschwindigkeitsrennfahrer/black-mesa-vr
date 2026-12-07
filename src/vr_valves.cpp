@@ -34,7 +34,10 @@ namespace
     constexpr int kSfRotatePitch = 128;      // SF_DOOR_ROTATE_PITCH
     constexpr int kFieldFloat = 1, kFieldVector = 3, kFieldInteger = 5, kFieldBoolean = 6, kFieldEmbedded = 10, kFieldPositionVector = 15;
     constexpr float kNearHu = 192.f;         // valves published to the client within this of the player
-    constexpr float kReleaseHu = 24.f;       // controller this far off its pin lets go
+    constexpr float kReleaseHu = 24.f;       // controller this farthest off its pin lets go
+    constexpr float kLeverGrabHu = 7.f;      // hand this close to a lever's grip point grabs it
+    constexpr float kLeverFinish = 0.85f;    // let go past this share of the throw: it finishes
+    constexpr int kTsAtBottom = 1;           // m_toggle_state TS_AT_BOTTOM (closed)
 
     // Server -> client: valves near the player, this tick.
     struct ValveInfo
@@ -47,6 +50,8 @@ namespace
         float radius = 0.f;  // rim radius (collision bounds, in the wheel's plane)
         float depth = 0.f;   // half thickness along the axis
         bool locked = false;
+        bool lever = false;  // a lever (pivot + handle), not a wheel
+        Vector grip{};       // lever: the handle's grip point now (world)
     };
     // Client -> server: what each hand holds and the turn not yet applied.
     struct Shared
@@ -218,6 +223,7 @@ namespace
         bool locked = false, disabled = false;
         Vector origin{};
         float radius = 0.f, depth = 0.f, planeOff = 0.f;
+        float ang[3]{};
     };
 
     WheelState ReadWheel(void* ent)
@@ -234,7 +240,8 @@ namespace
             w.moveDist = *reinterpret_cast<const float*>(e + f.moveDist);
             w.returnSpeed = *reinterpret_cast<const float*>(e + f.returnSpeed);
             w.startDeg = reinterpret_cast<const float*>(e + f.start)[w.axis];
-            w.deg = reinterpret_cast<const float*>(e + f.angRotation)[w.axis];
+            std::memcpy(w.ang, e + f.angRotation, sizeof(w.ang));
+            w.deg = w.ang[w.axis];
             w.locked = *reinterpret_cast<const bool*>(e + f.locked);
             w.disabled = f.disabled > 0 && *reinterpret_cast<const bool*>(e + f.disabled);
             w.origin = *reinterpret_cast<const Vector*>(e + f.absOrigin);
@@ -306,11 +313,6 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
-    Vector AxisVector(int axis)
-    {
-        return axis == 2 ? Vector(1.f, 0.f, 0.f) : axis == 0 ? Vector(0.f, 1.f, 0.f) : Vector(0.f, 0.f, 1.f);
-    }
-
     // Rodrigues: v turned by deg about the unit axis k (right-handed, as
     // Source's angles turn about their world axes).
     Vector RotateAbout(const Vector& v, const Vector& k, float deg)
@@ -325,6 +327,281 @@ namespace
         while (d > 180.f) d -= 360.f;
         while (d < -180.f) d += 360.f;
         return d;
+    }
+
+    // World axis that a change of angle component c (0 pitch, 1 yaw,
+    // 2 roll) turns about, right-handed, for an entity at angles a.
+    // Source builds the rotation as yaw, then pitch, then roll: yaw turns
+    // about world Z, pitch about the yawed Y, roll about the forward axis.
+    Vector AxisFor(const float a[3], int c)
+    {
+        const float d2r = 3.14159265f / 180.f;
+        const float p = a[0] * d2r, y = a[1] * d2r;
+        if (c == 1)
+            return Vector(0.f, 0.f, 1.f);
+        if (c == 0)
+            return Vector(-sinf(y), cosf(y), 0.f);
+        return Vector(cosf(p) * cosf(y), cosf(p) * sinf(y), -sinf(p));
+    }
+
+    // Field offsets by name for any server class (cached per datamap).
+    int FieldOf(const void* map, const char* name, int type)
+    {
+        struct Entry { const void* map; const char* name; int off; };
+        static std::vector<Entry> s_cache;
+        for (const Entry& e : s_cache)
+            if (e.map == map && e.name == name)
+                return e.off;
+        const int off = FindField(map, name, type);
+        s_cache.push_back(Entry{ map, name, off });
+        return off;
+    }
+
+    // m_Collision m_vecMins / m_vecMaxs offsets (entity) for a datamap.
+    bool CollisionOf(const void* map, int& mins, int& maxs)
+    {
+        struct Entry { const void* map; int mins, maxs; };
+        static std::vector<Entry> s_cache;
+        for (const Entry& e : s_cache)
+            if (e.map == map)
+            {
+                mins = e.mins;
+                maxs = e.maxs;
+                return mins > 0;
+            }
+        Entry e{ map, -1, -1 };
+        const void* coll = nullptr;
+        const int base = FindEmbedded(map, "m_Collision", coll);
+        const char* cls = coll ? DataMapClass(coll) : nullptr;
+        bool isColl = false;
+        BMVR_TRY { isColl = cls && std::strcmp(cls, "CCollisionProperty") == 0; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { isColl = false; }
+        const int mn = isColl ? FindField(coll, "m_vecMins", kFieldVector) : -1;
+        const int mx = isColl ? FindField(coll, "m_vecMaxs", kFieldVector) : -1;
+        if (base > 0 && mn >= 0 && mx >= 0)
+        {
+            e.mins = base + mn;
+            e.maxs = base + mx;
+        }
+        s_cache.push_back(e);
+        mins = e.mins;
+        maxs = e.maxs;
+        return mins > 0;
+    }
+
+    bool ClassIs(const void* map, const char* cls)
+    {
+        bool is = false;
+        BMVR_TRY
+        {
+            const char* n = map ? DataMapClass(map) : nullptr;
+            is = n && std::strcmp(n, cls) == 0;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { is = false; }
+        return is;
+    }
+
+    bool ReadBytes(const void* ent, int off, void* out, size_t n)
+    {
+        if (!ent || off <= 0)
+            return false;
+        bool ok = true;
+        BMVR_TRY { std::memcpy(out, static_cast<const char*>(ent) + off, n); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
+    // CBaseEntity::SetLocalAngles (offsets.h), checked once.
+    using tSetLocalAngles = void(__thiscall*)(void*, const float*);
+    tSetLocalAngles SetLocalAnglesFn()
+    {
+        static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
+        static tSetLocalAngles s_fn = nullptr;
+        if (s_state == 0)
+        {
+            s_state = -1;
+            const unsigned char* base = reinterpret_cast<const unsigned char*>(GetModuleHandleA("server.dll"));
+            static const unsigned char kBytes[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C, 0x57, 0x68, 0xC0, 0x03, 0x00, 0x00,
+                0x68, 0x00, 0x03, 0x00, 0x00, 0xFF, 0x75, 0x08 };
+            bool match = false;
+            if (base)
+            {
+                BMVR_TRY { match = std::memcmp(base + Offsets::kCBaseEntity_SetLocalAngles_Server, kBytes, sizeof(kBytes)) == 0; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+            }
+            if (match)
+            {
+                s_fn = reinterpret_cast<tSetLocalAngles>(const_cast<unsigned char*>(base) + Offsets::kCBaseEntity_SetLocalAngles_Server);
+                s_state = 1;
+            }
+            Game::logMsg("Physical levers: server SetLocalAngles rva 0x%X %s", Offsets::kCBaseEntity_SetLocalAngles_Server,
+                match ? "ok" : "bytes differ: physical levers off");
+            if (!match)
+                Game::noteMissingOffset("server SetLocalAngles (physical levers)");
+        }
+        return s_fn;
+    }
+
+    void SetAngles(void* ent, const float a[3])
+    {
+        tSetLocalAngles fn = SetLocalAnglesFn();
+        if (!fn || !ent)
+            return;
+        BMVR_TRY { fn(ent, a); }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+
+    // A lever: a usable func_button and, next to it, a small
+    // func_door_rotating (the pivot) with the handle model parented to it.
+    // The button's Use runs the map's own logic (power on, Xen ramps);
+    // the hand moves only the pivot until then.
+    struct Lever
+    {
+        int door = 0, button = 0, child = 0;
+        // Driving state.
+        bool held = false;
+        bool stuck = false;       // button locked / pivot not closed: does not move
+        bool done = false;        // Use sent: the map's door finishes the throw
+        bool spring = false;      // let go short of kLeverFinish: back to closed
+        float f = 0.f;            // 0 closed .. 1 open
+        float tryDeg = 0.f;
+        ULONGLONG lastTryMs = 0, doneMs = 0;
+    };
+
+    // Handle grip per lever model, model space: the middle of the
+    // handle's end, 1 u in from its tip (measured 2026-12-07 from the .vvd
+    // vertices against the map pivots: the vertices farthest from the
+    // pivot axis; both bm_c4a1a jump-platform placements gave the same
+    // point). The model bounds reach well past the visible handles.
+    struct LeverModel { const char* name; float x, y, z; };
+    constexpr LeverModel kLeverModels[] = {
+        { "faf_lever_handle.mdl", -1.88f, -7.53f, 17.78f },       // lift / power levers (bm_c1a1d ...)
+        { "jumpplatform_lever.mdl", -0.24f, 3.75f, 42.34f },      // Xen jump platform / bridge levers
+        { "panel_leverhandle001a.mdl", 1.48f, -0.07f, 7.18f },    // substation breakers (bm_c2a1a)
+    };
+    constexpr int kFieldModelName = 18;
+
+    struct LeverRead
+    {
+        bool ok = false;
+        int comp = 1;
+        float a1[3]{}, a2[3]{}, ang[3]{};
+        float range = 0.f;        // a2 - a1 along comp (degrees, signed)
+        float speed = 0.f;
+        int toggle = -1;
+        Vector pivot{}, axis{}, grip{};
+        float radius = 0.f;
+        float boundsTip = 0.f;    // handle model bounds' reach (log only: the bounds overshoot)
+        bool known = false;       // handle model in kLeverModels
+        bool locked = false;
+    };
+
+    // Door (pivot), its child (handle) and the button, read now.
+    LeverRead ReadLever(Game* game, const Lever& l)
+    {
+        LeverRead r;
+        void* door = game->ServerEntityByIndex(l.door);
+        void* child = game->ServerEntityByIndex(l.child);
+        void* button = game->ServerEntityByIndex(l.button);
+        const void* dm = door ? DataMapOf(door) : nullptr;
+        const void* cm = child ? DataMapOf(child) : nullptr;
+        const void* bm = button ? DataMapOf(button) : nullptr;
+        if (!ClassIs(dm, "CRotDoor") || !cm || !ClassIs(bm, "CBaseButton"))
+            return r;
+        if (!ReadBytes(door, FieldOf(dm, "m_vecAngle1", kFieldVector), r.a1, 12)
+            || !ReadBytes(door, FieldOf(dm, "m_vecAngle2", kFieldVector), r.a2, 12)
+            || !ReadBytes(door, FieldOf(dm, "m_angRotation", kFieldVector), r.ang, 12)
+            || !ReadBytes(door, FieldOf(dm, "m_vecAbsOrigin", kFieldPositionVector), &r.pivot, 12)
+            || !ReadBytes(door, FieldOf(dm, "m_toggle_state", kFieldInteger), &r.toggle, 4)
+            || !ReadBytes(door, FieldOf(dm, "m_flSpeed", kFieldFloat), &r.speed, 4)
+            || !ReadBytes(button, FieldOf(bm, "m_bLocked", kFieldBoolean), &r.locked, 1))
+            return r;
+        float best = 0.f;
+        for (int k = 0; k < 3; ++k)
+        {
+            const float d = r.a2[k] - r.a1[k];
+            if (fabsf(d) > fabsf(best))
+            {
+                best = d;
+                r.comp = k;
+            }
+        }
+        r.range = best;
+        if (fabsf(r.range) < 3.f || fabsf(r.range) > 270.f)
+            return r;
+        r.axis = AxisFor(r.ang, r.comp);
+        // Grip: the handle's farthest end from the pivot axis, in the middle of
+        // the handle's bounds along the axis.
+        Vector cOrigin{};
+        float cAng[3]{};
+        int mnOff = -1, mxOff = -1;
+        float mn[3]{}, mx[3]{};
+        if (!ReadBytes(child, FieldOf(cm, "m_vecAbsOrigin", kFieldPositionVector), &cOrigin, 12)
+            || !ReadBytes(child, FieldOf(cm, "m_angAbsRotation", kFieldVector), cAng, 12)
+            || !CollisionOf(cm, mnOff, mxOff) || !ReadBytes(child, mnOff, mn, 12) || !ReadBytes(child, mxOff, mx, 12))
+            return r;
+        Vector fwd{}, right{}, up{};
+        QAngle::AngleVectors(QAngle(cAng[0], cAng[1], cAng[2]), &fwd, &right, &up);
+        Vector corners[8];
+        Vector centre{};
+        for (int i = 0; i < 8; ++i)
+        {
+            const float x = (i & 1) ? mx[0] : mn[0], y = (i & 2) ? mx[1] : mn[1], z = (i & 4) ? mx[2] : mn[2];
+            corners[i] = cOrigin + fwd * x - right * y + up * z;
+            centre += corners[i] * 0.125f;
+        }
+        {
+            Vector out = centre - r.pivot;
+            out -= r.axis * out.Dot(r.axis);
+            if (VectorNormalize(out) > 0.5f)
+                for (const Vector& c : corners)
+                    r.boundsTip = std::max(r.boundsTip, (c - r.pivot).Dot(out));
+        }
+        // Known handle model: its grip point, turned with the handle.
+        const char* model = nullptr;
+        ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4);
+        bool known = false;
+        for (const LeverModel& lm : kLeverModels)
+        {
+            bool hit = false;
+            BMVR_TRY { hit = model && std::strstr(model, lm.name) != nullptr; }
+            __except (EXCEPTION_EXECUTE_HANDLER) { hit = false; }
+            if (hit)
+            {
+                r.grip = cOrigin + fwd * lm.x - right * lm.y + up * lm.z;
+                known = true;
+                break;
+            }
+        }
+        // Only known handle models: a rotating part next to a button is
+        // otherwise anything (bm_c2a1a: a breaker cabinet's door, with the
+        // button itself on it).
+        if (!known)
+            return r;
+        {
+            Vector g = r.grip - r.pivot;
+            g -= r.axis * g.Dot(r.axis);
+            r.radius = g.Length();
+        }
+        r.known = known;
+        if (r.radius < 3.f || r.radius > 64.f)
+            return r;
+        r.ok = std::isfinite(r.grip.x) && std::isfinite(r.grip.y) && std::isfinite(r.grip.z);
+        return r;
+    }
+
+    float LeverFrac(const LeverRead& r)
+    {
+        const float f = (r.ang[r.comp] - r.a1[r.comp]) / r.range;
+        return f < 0.f ? 0.f : (f > 1.f ? 1.f : f);
+    }
+
+    void SetLeverFrac(Game* game, const Lever& l, const LeverRead& r, float f)
+    {
+        float a[3];
+        for (int k = 0; k < 3; ++k)
+            a[k] = r.a1[k] + (r.a2[k] - r.a1[k]) * f;
+        SetAngles(game->ServerEntityByIndex(l.door), a);
     }
 }
 
@@ -343,6 +620,7 @@ void VR::PhysicalValveServerTick(void* player)
         float target = 0.f;
     };
     static std::vector<int> s_valves;     // usable valve indices on this map
+    static std::vector<Lever> s_levers;   // levers on this map (driving state kept across scans)
     static ULONGLONG s_scanMs = 0;
     static size_t s_loggedCount = static_cast<size_t>(-1);
     static std::vector<Driven> s_driven;
@@ -361,8 +639,17 @@ void VR::PhysicalValveServerTick(void* player)
     }
     if (!bmvr::g_PhysicalValves || !m_Game || !player)
     {
-        if (!s_driven.empty() || !s_valves.empty())
+        if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty())
         {
+            // A lever held part way goes back to closed.
+            for (const Lever& l : s_levers)
+                if (m_Game && !l.done && !l.stuck && l.f > 0.f)
+                {
+                    const LeverRead r = ReadLever(m_Game, l);
+                    if (r.ok && r.toggle == kTsAtBottom)
+                        SetLeverFrac(m_Game, l, r, 0.f);
+                }
+            s_levers.clear();
             for (const Driven& d : s_driven)
                 if (void* ent = m_Game ? m_Game->ServerEntityByIndex(d.index) : nullptr)
                     if (d.held && g_Fields.ok && IsValveClass(DataMapOf(ent)))
@@ -381,20 +668,106 @@ void VR::PhysicalValveServerTick(void* player)
     {
         s_scanMs = now;
         s_valves.clear();
+        struct Found { int index; Vector at; };
+        std::vector<Found> buttons, doors;
+        bool valveFieldsBad = false;
         for (int i = 1; i < 2048; ++i)
         {
             void* ent = m_Game->ServerEntityByIndex(i);
             if (!ent)
                 continue;
             const void* map = DataMapOf(ent);
-            if (!map || !IsValveClass(map))
+            if (!map)
                 continue;
-            ResolveFields(map);
-            if (!g_Fields.ok)
-                break;
-            const WheelState w = ReadWheel(ent);
-            if (w.ok && (w.spawnflags & kSfUseActivates))
-                s_valves.push_back(i);
+            if (IsValveClass(map))
+            {
+                if (valveFieldsBad)
+                    continue;
+                ResolveFields(map);
+                if (!g_Fields.ok)
+                {
+                    valveFieldsBad = true;
+                    continue;
+                }
+                const WheelState w = ReadWheel(ent);
+                if (w.ok && (w.spawnflags & kSfUseActivates))
+                    s_valves.push_back(i);
+                continue;
+            }
+            const bool isButton = ClassIs(map, "CBaseButton");
+            const bool isDoor = !isButton && ClassIs(map, "CRotDoor");
+            if (!isButton && !isDoor)
+                continue;
+            Vector at{};
+            int mnOff = -1, mxOff = -1;
+            float mn[3]{}, mx[3]{};
+            if (!ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &at, 12)
+                || !CollisionOf(map, mnOff, mxOff) || !ReadBytes(ent, mnOff, mn, 12) || !ReadBytes(ent, mxOff, mx, 12))
+                continue;
+            if (isButton)
+            {
+                int flags = 0;
+                if (ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4) && (flags & kSfUseActivates))
+                    buttons.push_back(Found{ i, at + Vector(mn[0] + mx[0], mn[1] + mx[1], mn[2] + mx[2]) * 0.5f });
+            }
+            else
+            {
+                // Small pivot with a model on it (a whole door is bigger).
+                uint32_t childHandle = 0xFFFFFFFFu;
+                float ext = 0.f;
+                for (int k = 0; k < 3; ++k)
+                    ext = std::max(ext, std::max(fabsf(mn[k]), fabsf(mx[k])));
+                if (ext < 40.f && ReadBytes(ent, FieldOf(map, "m_hMoveChild", 13), &childHandle, 4) && childHandle != 0xFFFFFFFFu)
+                    doors.push_back(Found{ i, at });
+            }
+        }
+        // Each pivot takes the nearest usable button within reach.
+        std::vector<Lever> levers;
+        if (SetLocalAnglesFn())
+        {
+            for (const Found& d : doors)
+            {
+                int best = 0;
+                float bestD = 72.f;
+                for (const Found& b : buttons)
+                {
+                    const float dist = (b.at - d.at).Length();
+                    if (dist < bestD)
+                    {
+                        bestD = dist;
+                        best = b.index;
+                    }
+                }
+                if (!best)
+                    continue;
+                void* door = m_Game->ServerEntityByIndex(d.index);
+                uint32_t childHandle = 0xFFFFFFFFu;
+                ReadBytes(door, FieldOf(DataMapOf(door), "m_hMoveChild", 13), &childHandle, 4);
+                Lever l;
+                l.door = d.index;
+                l.button = best;
+                l.child = static_cast<int>(childHandle & Offsets::kEHandleEntryMask);
+                for (const Lever& old : s_levers)
+                    if (old.door == l.door && old.button == l.button && old.child == l.child)
+                        l = old;   // keep the driving state
+                if (ReadLever(m_Game, l).ok)
+                    levers.push_back(l);
+            }
+        }
+        s_levers.swap(levers);
+        static size_t s_leverLogged = static_cast<size_t>(-1);
+        if (s_levers.size() != s_leverLogged)
+        {
+            s_leverLogged = s_levers.size();
+            Game::logMsg("Physical levers: %d lever(s) on this map (%d usable buttons, %d small pivots with a model)",
+                static_cast<int>(s_levers.size()), static_cast<int>(buttons.size()), static_cast<int>(doors.size()));
+            for (const Lever& l : s_levers)
+            {
+                const LeverRead r = ReadLever(m_Game, l);
+                Game::logMsg("Physical lever: pivot %d button %d handle %d at (%.0f,%.0f,%.0f) throw %.0f deg about %s (axis %.2f %.2f %.2f), grip %.1f out at (%.1f,%.1f,%.1f) from %s (model bounds reach %.1f)",
+                    l.door, l.button, l.child, r.pivot.x, r.pivot.y, r.pivot.z, r.range,
+                    r.comp == 0 ? "pitch" : r.comp == 1 ? "yaw" : "roll", r.axis.x, r.axis.y, r.axis.z, r.radius, r.grip.x, r.grip.y, r.grip.z, "the model table", r.boundsTip);
+            }
         }
         if (s_valves.size() != s_loggedCount)
         {
@@ -539,8 +912,8 @@ void VR::PhysicalValveServerTick(void* player)
         {
             ValveInfo vi;
             vi.index = index;
-            vi.origin = w.origin + AxisVector(w.axis) * w.planeOff;
-            vi.axis = AxisVector(w.axis);
+            vi.axis = AxisFor(w.ang, w.axis);   // tilted wheels turn about their own axis
+            vi.origin = w.origin + vi.axis * w.planeOff;
             vi.axisDeg = w.deg;
             vi.pos = WheelPos(w);
             vi.locked = w.locked || w.disabled;
@@ -549,6 +922,127 @@ void VR::PhysicalValveServerTick(void* player)
             infos.push_back(vi);
         }
     }
+    // Levers: the hand moves the pivot; at the end (or let go past
+    // kLeverFinish) the button's Use runs the map's logic and the door
+    // finishes the throw itself; let go short of that, it springs back.
+    for (Lever& l : s_levers)
+    {
+        const LeverRead r = ReadLever(m_Game, l);
+        if (!r.ok)
+            continue;
+        void* button = m_Game->ServerEntityByIndex(l.button);
+        const int index = l.door;
+        const bool nowHeld = held[0] == index || held[1] == index;
+        const bool closedIdle = r.toggle == kTsAtBottom;
+        if (nowHeld && !l.held)
+        {
+            l.held = true;
+            l.spring = false;
+            l.tryDeg = 0.f;
+            l.stuck = !closedIdle || r.locked || l.done;
+            l.f = LeverFrac(r);
+            if (s_logs++ < 40)
+                Game::logMsg("Lever grab: pivot %d f %.2f%s%s", index, l.f, r.locked ? " LOCKED" : "",
+                    !closedIdle ? " (not closed: holds only)" : l.done ? " (already pulled)" : "");
+        }
+        else if (nowHeld && l.held)
+        {
+            if (!l.stuck && r.locked)
+                l.stuck = true;
+            if (l.stuck)
+            {
+                if (r.locked && closedIdle && !l.done)
+                {
+                    if (pendingIndex == index)
+                        l.tryDeg += fabsf(pendingDeg);
+                    if (l.tryDeg >= 6.f && now - l.lastTryMs > 700)
+                    {
+                        SendUse(button, player);   // the button's locked sound
+                        buzz = index;
+                        l.tryDeg = 0.f;
+                        l.lastTryMs = now;
+                        if (s_logs++ < 40)
+                            Game::logMsg("Lever: pivot %d button locked, pull refused", index);
+                    }
+                }
+            }
+            else if (!l.done && pendingIndex == index && pendingDeg != 0.f)
+            {
+                float f = l.f + pendingDeg / r.range;
+                f = f < 0.f ? 0.f : (f > 1.f ? 1.f : f);
+                if (f != l.f)
+                {
+                    l.f = f;
+                    SetLeverFrac(m_Game, l, r, f);
+                }
+                if (l.f >= 1.f)
+                {
+                    SendUse(button, player);
+                    l.done = true;
+                    l.doneMs = now;
+                    buzz = index;
+                    if (s_logs++ < 40)
+                        Game::logMsg("Lever: pivot %d pulled all the way: button %d used", index, l.button);
+                }
+            }
+        }
+        else if (!nowHeld && l.held)
+        {
+            l.held = false;
+            if (!l.stuck && !l.done)
+            {
+                if (l.f >= kLeverFinish)
+                {
+                    SendUse(button, player);
+                    l.done = true;
+                    l.doneMs = now;
+                    if (s_logs++ < 40)
+                        Game::logMsg("Lever: pivot %d let go at %.2f: finishes (button %d used)", index, l.f, l.button);
+                }
+                else
+                {
+                    l.spring = l.f > 0.f;
+                    if (s_logs++ < 40)
+                        Game::logMsg("Lever: pivot %d let go at %.2f: springs back", index, l.f);
+                }
+            }
+            l.stuck = false;
+        }
+        // Used, but the pivot never moved (nothing listening, a delay that
+        // never came): back to closed after 3 s.
+        if (l.done && !l.held && closedIdle && now - l.doneMs > 3000)
+        {
+            l.done = false;
+            l.spring = LeverFrac(r) > 0.f;
+            l.f = LeverFrac(r);
+        }
+        if (l.spring && !l.held)
+        {
+            const float speed = std::clamp(r.speed, 90.f, 400.f);
+            l.f -= speed * dt / fabsf(r.range);
+            if (l.f <= 0.f)
+            {
+                l.f = 0.f;
+                l.spring = false;
+            }
+            SetLeverFrac(m_Game, l, r, l.f);
+        }
+        if ((r.grip - playerPos).LengthSqr() < kNearHu * kNearHu)
+        {
+            ValveInfo vi;
+            vi.index = index;
+            vi.lever = true;
+            vi.origin = r.pivot;
+            vi.axis = r.axis;
+            vi.axisDeg = r.ang[r.comp];
+            vi.pos = LeverFrac(r);
+            vi.radius = r.radius;
+            vi.grip = r.grip;
+            vi.locked = r.locked;
+            infos.push_back(vi);
+        }
+    }
+
     // Driven wheels gone (map change, removed) or idle again.
     for (size_t i = 0; i < s_driven.size();)
     {
@@ -634,6 +1128,9 @@ void VR::PhysicalValveStep()
     // (a trace from the hand to the hub hit the world behind), so this goes
     // by the server's bounds.
     auto touching = [&](const ValveInfo& v, const Vector& hand) {
+        // Lever: a small zone round the handle's grip point only.
+        if (v.lever)
+            return (hand - v.grip).LengthSqr() < kLeverGrabHu * kLeverGrabHu;
         float radius = 0.f, along = 0.f;
         planeDir(v, hand, radius, along);
         // Not at the hub: no leverage there (and its direction is noisy).
@@ -665,8 +1162,9 @@ void VR::PhysicalValveStep()
                 // Rim point turned with the wheel; the controller is drawn
                 // LadderHandBack in front of it (the player's side), as on rungs.
                 pin.rim = v->origin + RotateAbout(pin.offset, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
+                // (Levers: none; their axis runs along the handle bar.)
                 const Vector front = (body - v->origin).Dot(v->axis) >= 0.f ? v->axis : v->axis * -1.f;
-                pin.world = pin.rim + front * bmvr::g_LadderHandBack;
+                pin.world = v->lever ? pin.rim : pin.rim + front * bmvr::g_LadderHandBack;
                 const float off = (world[h] - pin.world).Length();
                 pin.maxOff = std::max(pin.maxOff, off);
                 if (off > kReleaseHu)
@@ -693,11 +1191,12 @@ void VR::PhysicalValveStep()
                     turn[h] = atan2f(det, dot) * 180.f / 3.14159265f;
                     pin.prevDir = cur;
                 }
-                // Glove along the rim: thumb toward the body's middle.
+                // Glove along the rim (wheel) / the handle bar, which runs
+                // along the pivot axis (lever): thumb toward the body's middle.
                 Vector radial = pin.rim - v->origin;
                 radial -= v->axis * radial.Dot(v->axis);
                 VectorNormalize(radial);
-                Vector t = CrossProduct(v->axis, radial);
+                Vector t = v->lever ? v->axis : CrossProduct(v->axis, radial);
                 const Vector toBody = body - pin.rim;
                 const float side = t.Dot(toBody);
                 pin.tangent = (h == 0) == (side > 0.f) ? t : t * -1.f;
@@ -729,7 +1228,18 @@ void VR::PhysicalValveStep()
             {
                 float radius = 0.f, along = 0.f;
                 planeDir(v, world[h], radius, along);
-                if (radius < 96.f && fabsf(along) < 48.f)
+                if (v.lever)
+                {
+                    const float d = (world[h] - v.grip).Length();
+                    if (d < 48.f)
+                    {
+                        ++s_logs;
+                        Game::logMsg("Lever: %s grip not at entity %d (%.1f from the handle, grabs within %.0f%s%s)",
+                            h == 0 ? "left" : "right", v.index, d, kLeverGrabHu,
+                            ladder ? ", hand on a ladder" : "", blocked ? ", gun hand blocked" : "");
+                    }
+                }
+                else if (radius < 96.f && fabsf(along) < 48.f)
                 {
                     ++s_logs;
                     Game::logMsg("Valve: %s grip not at entity %d (radius %.1f of %.1f, %.1f off the plane of %.1f%s%s)",
@@ -746,10 +1256,12 @@ void VR::PhysicalValveStep()
             {
                 pin.valid = true;
                 pin.index = at->index;
-                // On the rim's centre line, in the wheel's plane (bounds
-                // radius less the rim's own half thickness).
+                // Wheel: on the rim's centre line, in the wheel's plane
+                // (bounds radius less the rim's own half thickness).
+                // Lever: on the handle's grip point.
                 const float rim = at->radius - 2.f > 3.f ? at->radius - 2.f : radius;
-                pin.offset = pin.prevDir * rim;
+                pin.offset = at->lever ? at->grip - at->origin : pin.prevDir * rim;
+                pin.lever = at->lever;
                 pin.grabDeg = at->axisDeg;
                 pin.hapticDeg = at->axisDeg;
                 pin.maxOff = 0.f;
@@ -764,8 +1276,9 @@ void VR::PhysicalValveStep()
                     Game::logMsg("Valve grab: weapon holstered%s", gunHandMode == 0 ? "" : " (stays holstered)");
                 }
                 if (s_logs++ < 60)
-                    Game::logMsg("Valve: %s hand grabs entity %d (radius %.1f of %.1f, %.1f off the plane, pos %.3f%s)",
-                        h == 0 ? "left" : "right", at->index, radius, at->radius, along, at->pos, at->locked ? ", locked" : "");
+                    Game::logMsg("%s: %s hand grabs entity %d (radius %.1f of %.1f, %.1f off the plane, pos %.3f%s)",
+                        at->lever ? "Lever" : "Valve", h == 0 ? "left" : "right", at->index, radius, at->radius, along, at->pos,
+                        at->locked ? ", locked" : "");
             }
         }
         m_ValveTouch[h].store(touch || pin.valid, std::memory_order_release);

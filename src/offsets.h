@@ -209,6 +209,13 @@ public:
     // Called only after the slot's bytes match B8 ?? ?? ?? ?? C3.
     static constexpr int kServerEntity_GetDataDescMapVtOff = 0x34;
     static constexpr int kServerTypeDescriptionSize = 0x34;
+    // server.dll CBaseEntity::SetLocalAngles(const QAngle&), thiscall, stable 26768221
+    // (disassembled 2026-12-07): called by CMomentaryRotButton::InputSetPositionImmediately
+    // (0x142CC0, inputFunc stored by the datamap initialiser at 0x1416FC); range check on
+    // the angles, compare with m_angRotation +0x314, InvalidatePhysicsRecursive(2),
+    // network state change, write. Physical levers turn a lever's pivot with it.
+    // Bytes: 55 8B EC 83 EC 0C 57 68 C0 03 00 00 68 00 03 00 00 FF 75 08.
+    static constexpr int kCBaseEntity_SetLocalAngles_Server = 0x11AAE0;
 
     // client.dll DT_BasePlayer RecvTable FUN_100b6a00: m_hUseEntity.
     static constexpr int kCBasePlayer_hUseEntity = 0x1344;

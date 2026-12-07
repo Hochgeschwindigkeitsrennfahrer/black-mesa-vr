@@ -68,7 +68,7 @@ MODULES = {
         kProjectileCreate_Server kCBasePlayer_ImpulseCommands kServerWeaponFireOriginReturnRvas
         kSnarkThrow_Server kSnarkPlace_Server kSetAbsVelocity_Server
         kSpRules_FShouldSwitchWeapon_Server kReloadOrSwitchNoAutoSwitchInsn_Server
-        kBmWeaponEquipSwitchJeInsn_Server''',
+        kBmWeaponEquipSwitchJeInsn_Server kCBaseEntity_SetLocalAngles_Server''',
     'engine': '''kEngineSetAudioStateRva kAreaPortalComputeViewReturnRva kEngineWorldBatchRva kEngineWorldStaticMeshesRva
         kMixPlayInsnRva''',
     'materialsystem': 'kCreateNamedRTExRva kCMatRenderContext_CullModeRva kCMatQueuedRenderContext_CullModeRva',
