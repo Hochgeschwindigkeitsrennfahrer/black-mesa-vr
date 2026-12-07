@@ -1133,7 +1133,7 @@ namespace bmvr
     // still follows the hand, never finishes on its own while held).
     extern float g_XenLeverGain;
     extern float g_CarryFlareLeft;
-    extern float g_CarryFlareFingerCurl, g_CarryFlareThumbCurl;   // glove holding a carried flare
+    extern float g_CarryFlareFingerCurl, g_CarryFlareThumbCurl, g_CarryFlareThumbSwing;   // glove holding a carried flare
     // Physical crouching: the head this many cm below the recenter height
     // crouches the player (back up 6 cm higher stands again). The view stays
     // at the real head: the engine's lower crouch eye is added back while
@@ -1195,7 +1195,8 @@ namespace bmvr
     // (out toward the player / up, cm; curl), saved in VR/ladder_grip.txt.
     extern float g_LadderTuneOutCm, g_LadderTuneUpCm, g_LadderTuneCurl;
     // DEBUG "LEVER GRIP TUNING" rows: the last held lever model's values (VR::SyncLeverGripRows, VR/lever_grip.txt).
-    extern float g_LeverTuneOutCm, g_LeverTuneAlongCm, g_LeverTuneRollDeg, g_LeverTuneTiltDeg, g_LeverTuneCurl;
+    extern float g_LeverTuneFwdCm, g_LeverTuneUpCm, g_LeverTuneRightCm, g_LeverTuneRollDeg, g_LeverTuneTiltDeg,
+        g_LeverTuneCurl, g_LeverTuneThumbCurl, g_LeverTuneThumbSwingDeg;
     // VR panel DEBUG "AMMO HUD (SAVED PER WEAPON)": the ammo panel beside the gun
     // hand, for the weapon in the hand. Forward / sideways (+ = away from the
     // gun) / up in game units, tilt / turn / roll in degrees, size in game units

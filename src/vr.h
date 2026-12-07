@@ -100,13 +100,19 @@ void PublishBootHudRects(const BootHudRects& r);
 // Lever grip tuning per handle model (vr_valves.cpp, DEBUG rows).
 namespace lever_tune
 {
+    // Position in the player's view frame at the handle (user 2026-12-07:
+    // handle-relative out/along was unclear): forward = away from the
+    // player (horizontal), up = world up, right = the player's right.
     struct Grip
     {
-        float out = 2.5f;     // cm, fist centre toward the player (was LeverHandOut 1 u)
-        float along = 0.f;    // cm along the handle (stick: toward the tip; bar: to the player's right)
-        float roll = 0.f;     // deg, fist turned about the handle (on top of the controller's roll)
-        float tilt = 0.f;     // deg, knuckle line tilted off the handle
-        float curl = -1.f;    // < 0 = g_LadderGripCurl
+        float fwd = -2.5f;    // cm, fist centre away from the player (- = toward; was LeverHandOut 1 u toward)
+        float up = 0.f;       // cm
+        float right = 0.f;    // cm
+        float roll = 0.f;     // deg, fist turned round the handle (on top of the controller's roll)
+        float tilt = 0.f;     // deg, knuckle line tilted off the handle's line
+        float curl = -1.f;    // fingers, < 0 = g_LadderGripCurl
+        float thumb = -1.f;   // thumb, < 0 = as the fingers
+        float thumbSwing = 0.f;   // deg, thumb in toward the palm (+) / out
     };
     Grip For(int model);
     void NoteHeld(int model);
@@ -1354,7 +1360,7 @@ public:
     // rollDeg / tiltDeg (levers, lever_tune): the fist turned about the
     // rung axis / its knuckle line tilted off it, after the wrap.
     bool LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl = nullptr, bool* eitherWay = nullptr,
-        float* rollDeg = nullptr, float* tiltDeg = nullptr) const;
+        float* rollDeg = nullptr, float* tiltDeg = nullptr, float* thumbCurl = nullptr, float* thumbSwingDeg = nullptr) const;
     // DEBUG "LADDER GRIP TUNING" rows <-> VR/ladder_grip.txt for the ladder
     // model last held (game thread).
     void SyncLadderGripRows();

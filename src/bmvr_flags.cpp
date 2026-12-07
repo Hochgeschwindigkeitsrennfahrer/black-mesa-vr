@@ -534,6 +534,7 @@ namespace bmvr
     float g_CarryFlareLeft = 0.00f;   // flare moved toward the hand's left (units; left hand, mirrored in the right)
     float g_CarryFlareFingerCurl = 0.80f;   // glove holding a carried flare: finger curl (0 open .. 1 closed)
     float g_CarryFlareThumbCurl = 0.60f;    // and its thumb curl
+    float g_CarryFlareThumbSwing = 0.f;     // and its thumb in toward the palm (+) / out, degrees
     bool g_PhysicalCrouch = false;
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
@@ -552,7 +553,8 @@ namespace bmvr
     bool g_LadderHandWrap = true;
     float g_LadderGripCurl = 0.7f;
     float g_LadderTuneOutCm = 0.f, g_LadderTuneUpCm = 0.f, g_LadderTuneCurl = 0.7f;
-    float g_LeverTuneOutCm = 2.5f, g_LeverTuneAlongCm = 0.f, g_LeverTuneRollDeg = 0.f, g_LeverTuneTiltDeg = 0.f, g_LeverTuneCurl = 0.7f;
+    float g_LeverTuneFwdCm = -2.5f, g_LeverTuneUpCm = 0.f, g_LeverTuneRightCm = 0.f, g_LeverTuneRollDeg = 0.f, g_LeverTuneTiltDeg = 0.f,
+        g_LeverTuneCurl = 0.7f, g_LeverTuneThumbCurl = 0.7f, g_LeverTuneThumbSwingDeg = 0.f;
     float g_AmmoHudForward = 0.f, g_AmmoHudSide = 0.f, g_AmmoHudUp = 0.f, g_AmmoHudTilt = 0.f, g_AmmoHudTurn = 0.f, g_AmmoHudRoll = 0.f, g_AmmoHudSize = 2.f;
     float g_AmmoHudHealthSide = 0.f;
     float g_AmmoHudHealthGap = 0.f;
@@ -1721,6 +1723,12 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= 0.f && v <= 1.f)
                     g_CarryFlareFingerCurl = v;
+            }
+            else if (std::strcmp(n, "CarryFlareThumbSwing") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -60.f && v <= 60.f)
+                    g_CarryFlareThumbSwing = v;
             }
             else if (std::strcmp(n, "CarryFlareThumbCurl") == 0)
             {

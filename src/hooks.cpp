@@ -11144,6 +11144,51 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
+    // The carried flare's fire, smoke and light follow its "fuse"
+    // attachment only in its ClientThink, which ran before the snap this
+    // frame: run it again at the hand (offsets.h kC_PropFlare_ClientThink).
+    void RethinkCarriedFlare(C_BaseEntity* ent)
+    {
+        static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
+        static uintptr_t s_fn = 0;
+        if (s_state == 0)
+        {
+            s_state = -1;
+            const unsigned char* base = reinterpret_cast<const unsigned char*>(GetModuleHandleA("client.dll"));
+            static const unsigned char kBytes[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x18, 0x56, 0x57, 0x8B, 0xF9,
+                0x8B, 0x97, 0x20, 0x0A, 0x00, 0x00 };
+            bool match = false;
+            if (base)
+            {
+                BMVR_TRY { match = std::memcmp(base + Offsets::kC_PropFlare_ClientThink, kBytes, sizeof(kBytes)) == 0; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+            }
+            if (match)
+            {
+                s_fn = reinterpret_cast<uintptr_t>(base) + Offsets::kC_PropFlare_ClientThink;
+                s_state = 1;
+            }
+            Game::logMsg("Physical carry: flare ClientThink rva 0x%X %s", Offsets::kC_PropFlare_ClientThink,
+                match ? "ok (fire + light follow the hand)" : "bytes differ: carried flare fire stays at the server pose");
+            if (!match)
+                Game::noteMissingOffset("client C_Prop_Flare::ClientThink (carried flare fire)");
+        }
+        if (s_state != 1)
+            return;
+        using tClientThink = void(__thiscall*)(void*);
+        BMVR_TRY
+        {
+            void* thinkable = reinterpret_cast<char*>(ent) + 0xC;
+            void** vt = *reinterpret_cast<void***>(thinkable);
+            if (reinterpret_cast<uintptr_t>(vt[1]) == s_fn)
+            {
+                InvalidateBoneCache(ent);   // the attachment from the snapped pose
+                reinterpret_cast<tClientThink>(s_fn)(thinkable);
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+
     void SnapCarriedProp(bool frameStart)
     {
         if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
@@ -11211,6 +11256,7 @@ namespace
         {
             s_startO = o;
             s_haveStart = true;
+            RethinkCarriedFlare(ent);
             return;
         }
         InvalidateBoneCache(ent);

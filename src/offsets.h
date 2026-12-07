@@ -737,6 +737,15 @@ public:
     static constexpr int kClientSetupBonesTimeCheck = 0x202;
     static constexpr int kC_BaseAnimating_MostRecentBoneCounter = 0x704;
     static constexpr int kC_BaseAnimating_LastBoneSetupTime = 0x9D4;
+    // client.dll C_Prop_Flare::ClientThink (IClientThinkable at entity+0xC, vtable slot 1;
+    // vtable client+0x475620), stable 26768221 (2026-12-07): reads the "fuse" attachment
+    // (fallback GetAbsOrigin/Angles), then sets the prop_flare_fire control points (0x21BC20,
+    // PATTACH_CUSTOMORIGIN), the smoke and the flare's dynamic light origin (0x21BB00). Runs in
+    // SimulateEntities (OnRenderStart +0xF360E, ClientThinkList first), before
+    // ParticleMgr::Simulate (+0xF36CE) where the carry snap happens: the carried flare's fire
+    // + light sat at the interpolated server pose. Called again after the snap.
+    // Bytes: 55 8B EC 83 EC 18 56 57 8B F9 8B 97 20 0A 00 00.
+    static constexpr uint32_t kC_PropFlare_ClientThink = 0x21B710;
     // C_BaseAnimating::BuildTransformations (6 args, ret 0x18): runs only when
     // bones are really recomputed.
     static constexpr uint32_t kClientBuildTransformationsRva = 0x853B0; // beta 26627981 (26234270: 0x85340)

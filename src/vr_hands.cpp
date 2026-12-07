@@ -199,6 +199,7 @@ namespace
         float lastGmanThumb[3]{};
         float lastStraight = 0.f;
         float lastTwist = 0.f;
+        float lastThumbSwing = 0.f;
     };
 
     void BuildHandRig(const VrHandMeshAsset& asset, HandRig& rig)
@@ -283,7 +284,8 @@ namespace
         std::vector<VrHandMatrixRows3x4>& outPalette,
         float gripCurlMin,
         float gmanThumb = 0.f,
-        float straightMiddle = 0.f)
+        float straightMiddle = 0.f,
+        float thumbSwingDeg = 0.f)
     {
         if (!rig.built)
             BuildHandRig(asset, rig);
@@ -320,7 +322,8 @@ namespace
             && std::memcmp(curls, rig.lastCurl, sizeof(curls)) == 0
             && std::memcmp(gmanThumbState, rig.lastGmanThumb, sizeof(gmanThumbState)) == 0
             && rig.lastStraight == straightMiddle
-            && rig.lastTwist == bmvr::g_VrGmanFingerTwistDeg)
+            && rig.lastTwist == bmvr::g_VrGmanFingerTwistDeg
+            && rig.lastThumbSwing == thumbSwingDeg)
             return true;
 
         static const float kMaxCurlRadians[vr::VRFinger_Count][3] =
@@ -344,6 +347,12 @@ namespace
             {
                 const size_t joint = static_cast<size_t>(rig.fingerJoint[finger][segment]);
                 float radians = sign * curls[finger] * kMaxCurlRadians[finger][segment];
+                // Thumb in/out (levers, carried flare; user 2026-12-07: round a
+                // thick handle the thumb swings in toward the palm, not down):
+                // the gesture's root swing hinge, + = in, mirrored per hand.
+                if (finger == 0 && segment == 0 && thumbSwingDeg != 0.f)
+                    localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint],
+                        MakeLocalYRotation((rig.rightHand ? -1.f : 1.f) * thumbSwingDeg * (3.14159265f / 180.f)));
                 if (finger == 0 && thumbWeight > 0.f)
                 {
                     radians = (1.f - thumbWeight) * radians + gmanThumbState[1] * kGmanThumbRadians[segment];
@@ -431,6 +440,7 @@ namespace
         std::memcpy(rig.lastGmanThumb, gmanThumbState, sizeof(gmanThumbState));
         rig.lastStraight = straightMiddle;
         rig.lastTwist = bmvr::g_VrGmanFingerTwistDeg;
+        rig.lastThumbSwing = thumbSwingDeg;
         rig.lastGripCurlMin = gripCurlMin;
         rig.paletteValid = true;
         return true;
@@ -1928,10 +1938,11 @@ bool BmVrGloves::DrawForEye(
         Vector rungPoint{}, rungAxis{};
         float rungCurl = bmvr::g_LadderGripCurl;
         bool rungEitherWay = false;
-        float rungRoll = 0.f, rungTilt = 0.f;
+        float rungRoll = 0.f, rungTilt = 0.f, rungThumb = -1.f, rungThumbSwing = 0.f;
+        float thumbSwing = 0.f;   // thumb in/out for this glove (lever / carried flare rows)
         // Ladders go by the physical hand.
         const bool physLeft = (!rightHand) != lefty;
-        const bool rungGrip = g_Game && g_Game->m_VR && g_Game->m_VR->LadderRungGrip(physLeft, rungPoint, rungAxis, &rungCurl, &rungEitherWay, &rungRoll, &rungTilt);
+        const bool rungGrip = g_Game && g_Game->m_VR && g_Game->m_VR->LadderRungGrip(physLeft, rungPoint, rungAxis, &rungCurl, &rungEitherWay, &rungRoll, &rungTilt, &rungThumb, &rungThumbSwing);
         const bool gripCurl = !rungGrip && g_Game && g_Game->m_VR && (
             (rightHand && g_Game->m_VR->WantsRightGloveWeaponGripCurl())
             || (!rightHand && g_Game->m_VR->WantsOffhandGloveWeaponGripCurl()));
@@ -1991,6 +2002,10 @@ bool BmVrGloves::DrawForEye(
                 for (int f = 0; f < 5; ++f)
                     summary.flFingerCurl[f] = rungGrip ? rungCurl
                         : (xbowLever ? 0.85f : (MagReload::RocketInFist() ? bmvr::g_RpgFistCurl : bmvr::g_SatchelGripCurl));
+                if (rungGrip && rungThumb >= 0.f)
+                    summary.flFingerCurl[0] = rungThumb;   // lever grip tuning
+                if (rungGrip)
+                    thumbSwing = rungThumbSwing;
                 gmanThumb = 0.f;
                 straightMiddle = 0.f;
             }
@@ -2001,6 +2016,7 @@ bool BmVrGloves::DrawForEye(
                 summary.flFingerCurl[0] = bmvr::g_CarryFlareThumbCurl;
                 for (int f = 1; f < 5; ++f)
                     summary.flFingerCurl[f] = bmvr::g_CarryFlareFingerCurl;
+                thumbSwing = bmvr::g_CarryFlareThumbSwing;
                 gmanThumb = 0.f;
                 straightMiddle = 0.f;
             }
@@ -2070,7 +2086,7 @@ bool BmVrGloves::DrawForEye(
             }
             if (!stockPose && !clipPose
                 && !BuildSummaryCurlPalette(hand.asset, hand.rig, summary, hand.palette,
-                    (gripCurl && !pinch && !xbowLever) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle))
+                    (gripCurl && !pinch && !xbowLever) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle, thumbSwing))
                 BuildBindPosePalette(hand.asset, hand.palette);
             // The off hand going into a held pose (clip pose, pinch, fist, the
             // gun's grip) or out of it: blended over 0.12 s, so the fingers

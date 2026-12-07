@@ -19298,7 +19298,7 @@ namespace ladder_tune
     }
 }
 
-bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, float* rollDeg, float* tiltDeg) const
+bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, float* rollDeg, float* tiltDeg, float* thumbCurl, float* thumbSwingDeg) const
 {
     if (eitherWay)
         *eitherWay = false;
@@ -19306,6 +19306,10 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         *rollDeg = 0.f;
     if (tiltDeg)
         *tiltDeg = 0.f;
+    if (thumbCurl)
+        *thumbCurl = -1.f;
+    if (thumbSwingDeg)
+        *thumbSwingDeg = 0.f;
     // A valve rim is held like a rung: fist round it, along the rim, the
     // thumb whichever way the hand is turned (wheels; a lever's handle bar
     // too: both have no player side; Xen stick levers: round the stick).
@@ -19320,31 +19324,29 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             *eitherWay = true;
         // Lever (user 2026-12-07: fine at the bottom, the fist went into the
         // big power switch handle halfway and at the top): the fist's centre
-        // moved toward the head, along the handle, turned / tilted, per
-        // handle model (lever_tune, DEBUG rows). Its roll about the handle
-        // otherwise stays the controller's (a forced knuckles-to-the-player
-        // roll felt wrong and put the Xen lever fist on as if from the other
-        // side; user 2026-12-07).
+        // moved in the player's view frame at the handle, turned / tilted,
+        // per handle model (lever_tune, DEBUG rows). Its roll about the
+        // handle otherwise stays the controller's (a forced knuckles-to-the-
+        // player roll felt wrong and put the Xen lever fist on as if from
+        // the other side; user 2026-12-07).
         if (valve.lever)
         {
             const lever_tune::Grip g = lever_tune::For(valve.model);
             const float u = (m_VRScale > 1.f ? m_VRScale : 39.37f) * 0.01f;   // units per cm
-            Vector out = GetViewOrigin(BodyOrigin()) - valve.rim;
-            out -= axis * out.Dot(axis);
-            if (VectorNormalize(out) > 0.5f)
+            Vector fwd = valve.rim - GetViewOrigin(BodyOrigin());
+            fwd.z = 0.f;
+            if (VectorNormalize(fwd) > 0.5f)
             {
-                point += out * (g.out * u);
-                // Along: stick toward its tip; bar to the player's right
-                // (facing the handle: forward = -out).
-                Vector along = axis;
-                const float sign = valve.stick ? along.Dot(valve.rim - valve.pivot)
-                    : along.Dot(CrossProduct(out * -1.f, Vector(0.f, 0.f, 1.f)));
-                if (sign < 0.f)
-                    along = along * -1.f;
-                point += along * (g.along * u);
+                const Vector up(0.f, 0.f, 1.f);
+                const Vector right = CrossProduct(fwd, up);
+                point += fwd * (g.fwd * u) + up * (g.up * u) + right * (g.right * u);
             }
             if (curl && g.curl >= 0.f)
                 *curl = g.curl;
+            if (thumbCurl)
+                *thumbCurl = g.thumb;
+            if (thumbSwingDeg)
+                *thumbSwingDeg = g.thumbSwing;
             if (rollDeg)
                 *rollDeg = g.roll;
             if (tiltDeg)

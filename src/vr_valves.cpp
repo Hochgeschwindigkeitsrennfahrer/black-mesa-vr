@@ -1427,6 +1427,14 @@ namespace lever_tune
         return model >= 0 && model < n ? kLeverModels[model].name : nullptr;
     }
 
+    bool IsStick(const std::string& name)
+    {
+        for (const LeverModel& lm : kLeverModels)
+            if (name == lm.name)
+                return lm.stick;
+        return false;
+    }
+
     void Load()
     {
         if (g_Loaded)
@@ -1440,13 +1448,23 @@ namespace lever_tune
             if (line.empty() || line[0] == '#')
                 continue;
             char key[128]{};
+            float v[8]{};
+            const int got = sscanf_s(line.c_str(), "%127s %f %f %f %f %f %f %f %f", key, static_cast<unsigned>(sizeof(key)),
+                &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
             Grip g;
-            if (sscanf_s(line.c_str(), "%127s %f %f %f %f %f", key, static_cast<unsigned>(sizeof(key)),
-                    &g.out, &g.along, &g.roll, &g.tilt, &g.curl) >= 3)
+            if (got >= 8)
+                g = Grip{ v[0], v[1], v[2], v[3], v[4], v[5], v[6], got >= 9 ? v[7] : 0.f };
+            else if (got == 6)
             {
-                g_Grip[key] = g;
-                ++n;
+                // Old file (2e5b14e): out along roll tilt curl. Out was toward
+                // the player; along ran up the Xen stick / right on bars.
+                const bool stick = IsStick(key);
+                g = Grip{ -v[0], stick ? v[1] : 0.f, stick ? 0.f : v[1], v[2], v[3], v[4], -1.f, 0.f };
             }
+            else
+                continue;
+            g_Grip[key] = g;
+            ++n;
         }
         Game::logMsg("Lever grip tuning: %d lever models from %s", n, Path().c_str());
     }
@@ -1457,10 +1475,10 @@ namespace lever_tune
         if (!out)
             return;
         out << "# Lever grip tuning (VR panel DEBUG rows), per lever handle model:\n";
-        out << "# model out_cm(toward the player) along_cm(stick: toward the tip; bar: to your right) roll_deg tilt_deg curl(0..1, -1 = default)\n";
+        out << "# model forward_cm(away from you) up_cm right_cm roll_deg tilt_deg fingers_curl thumb_curl (curls 0..1, -1 = default) thumb_in_deg\n";
         for (const auto& kv : g_Grip)
-            out << kv.first << " " << kv.second.out << " " << kv.second.along << " " << kv.second.roll << " "
-                << kv.second.tilt << " " << kv.second.curl << "\n";
+            out << kv.first << " " << kv.second.fwd << " " << kv.second.up << " " << kv.second.right << " " << kv.second.roll << " "
+                << kv.second.tilt << " " << kv.second.curl << " " << kv.second.thumb << " " << kv.second.thumbSwing << "\n";
     }
 
     void NoteHeld(int model)
@@ -1481,35 +1499,37 @@ namespace lever_tune
 
 void VR::SyncLeverGripRows()
 {
+    constexpr int kN = 8;
     const int model = lever_tune::g_HeldModel.load(std::memory_order_relaxed);
     const char* name = lever_tune::Name(model);
     static int s_model = -2;
-    static float s_v[5]{};
-    float* rows[5] = { &bmvr::g_LeverTuneOutCm, &bmvr::g_LeverTuneAlongCm, &bmvr::g_LeverTuneRollDeg,
-        &bmvr::g_LeverTuneTiltDeg, &bmvr::g_LeverTuneCurl };
+    static float s_v[kN]{};
+    float* rows[kN] = { &bmvr::g_LeverTuneFwdCm, &bmvr::g_LeverTuneUpCm, &bmvr::g_LeverTuneRightCm, &bmvr::g_LeverTuneRollDeg,
+        &bmvr::g_LeverTuneTiltDeg, &bmvr::g_LeverTuneCurl, &bmvr::g_LeverTuneThumbCurl, &bmvr::g_LeverTuneThumbSwingDeg };
     if (model != s_model)
     {
         // New lever model held: the rows show its values.
         s_model = model;
         const lever_tune::Grip g = lever_tune::For(model);
-        const float v[5] = { g.out, g.along, g.roll, g.tilt, g.curl >= 0.f ? g.curl : bmvr::g_LadderGripCurl };
-        for (int i = 0; i < 5; ++i)
+        const float fingers = g.curl >= 0.f ? g.curl : bmvr::g_LadderGripCurl;
+        const float v[kN] = { g.fwd, g.up, g.right, g.roll, g.tilt, fingers, g.thumb >= 0.f ? g.thumb : fingers, g.thumbSwing };
+        for (int i = 0; i < kN; ++i)
             s_v[i] = *rows[i] = v[i];
         return;
     }
     if (!name)
         return;
     bool changed = false;
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < kN; ++i)
         changed |= *rows[i] != s_v[i];
     if (!changed)
         return;
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < kN; ++i)
         s_v[i] = *rows[i];
     std::lock_guard<std::mutex> lock(lever_tune::g_Lock);
     lever_tune::Load();
-    lever_tune::g_Grip[name] = lever_tune::Grip{ s_v[0], s_v[1], s_v[2], s_v[3], s_v[4] };
+    lever_tune::g_Grip[name] = lever_tune::Grip{ s_v[0], s_v[1], s_v[2], s_v[3], s_v[4], s_v[5], s_v[6], s_v[7] };
     lever_tune::Save();
-    Game::logMsg("Lever grip tune %s: out %+.1f cm along %+.1f cm roll %+.0f deg tilt %+.0f deg curl %.2f",
-        name, s_v[0], s_v[1], s_v[2], s_v[3], s_v[4]);
+    Game::logMsg("Lever grip tune %s: forward %+.1f up %+.1f right %+.1f cm, roll %+.0f tilt %+.0f deg, fingers %.2f thumb %.2f in %+.0f deg",
+        name, s_v[0], s_v[1], s_v[2], s_v[3], s_v[4], s_v[5], s_v[6], s_v[7]);
 }
