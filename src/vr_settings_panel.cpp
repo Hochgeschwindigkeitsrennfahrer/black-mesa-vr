@@ -160,8 +160,6 @@ namespace
             // Grip a valve wheel and turn it by hand (vr_valves.cpp). Developer row, default off.
             { "Physical valves + levers", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
             { "Use button turns valves too", RowKind::Toggle, "ValveUseButton", &bmvr::g_ValveUseButton, nullptr, 0, 0, 0, nullptr },
-            // Lever fist: centre moved off the handle toward the player (units). Developer row.
-            { "Lever hand: out from handle", RowKind::Number, "LeverHandOut", nullptr, &bmvr::g_LeverHandOut, 0.50f, -2.00f, 6.00f, "%.1f" },
             // Xen jump-platform lever handles drawn longer (and as much thicker). Developer row.
             { "Xen lever: length", RowKind::Number, "XenLeverLength", nullptr, &bmvr::g_XenLeverLength, 0.05f, 1.00f, 1.80f, "%.2fx" },
             { "Xen lever: pull gain", RowKind::Number, "XenLeverGain", nullptr, &bmvr::g_XenLeverGain, 0.10f, 1.00f, 3.00f, "%.1fx" },
@@ -557,6 +555,13 @@ namespace
             { "Grip out (toward you)", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneOutCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
             { "Grip up", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneUpCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
             { "Grip curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
+            // Per lever handle model, for the last lever held (VR::SyncLeverGripRows).
+            { "LEVER GRIP TUNING (SAVED PER LEVER MODEL)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Lever grip out (toward you)", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneOutCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
+            { "Lever grip along handle", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneAlongCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
+            { "Lever grip roll", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneRollDeg, 5.f, -180.f, 180.f, "%+.0f\xB0" },
+            { "Lever grip tilt", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneTiltDeg, 5.f, -90.f, 90.f, "%+.0f\xB0" },
+            { "Lever grip curl (palm open)", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
             // Issue #30 A/B (not saved, on = fixed): off = the old behaviour for a repro.
             // Right column with developer rows on. bmvr_* fixes and tests (on/off for
             // A/B) by subject; rows without a key are not saved: a restart brings back
@@ -659,7 +664,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "LadderPullOver", "PhysicalValves", "ValveUseButton", "LeverHandOut", "XenLeverLength", "XenLeverGain", "PhysicalCarry",
+            "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "LadderPullOver", "PhysicalValves", "ValveUseButton", "XenLeverLength", "XenLeverGain", "PhysicalCarry",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
@@ -1851,7 +1856,7 @@ namespace
             return g_SnapTurning;
         if (is({ "LadderBodyFollowsArms", "LadderCentreHead", "LadderGunHand", "LadderHandBack", "LadderHandWrap", "LadderStickClimb", "LadderPullOver" }))
             return !g_PhysicalLadders;
-        if (is({ "ValveUseButton", "LeverHandOut", "XenLeverLength", "XenLeverGain" }))
+        if (is({ "ValveUseButton", "XenLeverLength", "XenLeverGain" }))
             return !g_PhysicalValves;
         if (is({ "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft" }))
             return !g_PhysicalCarry;

@@ -97,6 +97,21 @@ struct BootHudRects
 };
 void PublishBootHudRects(const BootHudRects& r);
 
+// Lever grip tuning per handle model (vr_valves.cpp, DEBUG rows).
+namespace lever_tune
+{
+    struct Grip
+    {
+        float out = 2.5f;     // cm, fist centre toward the player (was LeverHandOut 1 u)
+        float along = 0.f;    // cm along the handle (stick: toward the tip; bar: to the player's right)
+        float roll = 0.f;     // deg, fist turned about the handle (on top of the controller's roll)
+        float tilt = 0.f;     // deg, knuckle line tilted off the handle
+        float curl = -1.f;    // < 0 = g_LadderGripCurl
+    };
+    Grip For(int model);
+    void NoteHeld(int model);
+}
+
 class VR
 {
 public:
@@ -1323,6 +1338,9 @@ public:
         float hapticDeg = 0.f;
         float maxOff = 0.f;   // largest hand -> pin distance this grab (log)
         bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
+        bool stick = false;   // lever: a stick handle (the axis runs along it)
+        int model = -1;       // lever: handle model (lever_tune)
+        Vector pivot{};       // lever: pivot origin
     };
     ValvePin m_ValvePin[2];
     // Hand at / on a valve: its grip is a grab there, not the mapped action.
@@ -1331,10 +1349,14 @@ public:
     // LadderHandWrap: the glove holding a rung is turned so its fist closes
     // round the rung (vr_hands.cpp). Point on the rung + axis (thumb side).
     // curl: the finger curl for that ladder model (DEBUG ladder grip tuning).
-    bool LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl = nullptr, bool* eitherWay = nullptr) const;
+    // rollDeg / tiltDeg (levers, lever_tune): the fist turned about the
+    // rung axis / its knuckle line tilted off it, after the wrap.
+    bool LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl = nullptr, bool* eitherWay = nullptr,
+        float* rollDeg = nullptr, float* tiltDeg = nullptr) const;
     // DEBUG "LADDER GRIP TUNING" rows <-> VR/ladder_grip.txt for the ladder
     // model last held (game thread).
     void SyncLadderGripRows();
+    void SyncLeverGripRows();   // vr_valves.cpp
     void SyncAmmoHudRows();
     bool UseFollowsLeftHand() const { return m_GrabLatched && m_GrabHandLeft; }
     bool UseGrabActive() const { return m_GrabLatched; }

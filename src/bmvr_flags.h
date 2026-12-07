@@ -1124,7 +1124,6 @@ namespace bmvr
     extern float g_CarryFlareGrip;
     extern float g_CarryFlareForward;
     extern float g_CarryFlareUp;
-    extern float g_LeverHandOut;
     // Physical levers: Xen jump-platform lever handles (a stick, grabbed from
     // the side) drawn this much bigger, scaled about the pivot (client model
     // scale only: saves and the server keep 1). 1 = the game's size.
@@ -1194,6 +1193,8 @@ namespace bmvr
     // VR panel DEBUG "LADDER GRIP TUNING": the last held ladder model's grip
     // (out toward the player / up, cm; curl), saved in VR/ladder_grip.txt.
     extern float g_LadderTuneOutCm, g_LadderTuneUpCm, g_LadderTuneCurl;
+    // DEBUG "LEVER GRIP TUNING" rows: the last held lever model's values (VR::SyncLeverGripRows, VR/lever_grip.txt).
+    extern float g_LeverTuneOutCm, g_LeverTuneAlongCm, g_LeverTuneRollDeg, g_LeverTuneTiltDeg, g_LeverTuneCurl;
     // VR panel DEBUG "AMMO HUD (SAVED PER WEAPON)": the ammo panel beside the gun
     // hand, for the weapon in the hand. Forward / sideways (+ = away from the
     // gun) / up in game units, tilt / turn / roll in degrees, size in game units

@@ -25,7 +25,10 @@
 #include <cmath>
 #include <cstring>
 #include <atomic>
+#include <fstream>
+#include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace
@@ -55,6 +58,7 @@ namespace
         bool locked = false;
         bool lever = false;  // a lever (pivot + handle), not a wheel
         bool stick = false;  // lever: a stick handle, the fist round the stick (else round a bar along the axis)
+        int model = -1;      // lever: kLeverModels index (grip tuning)
         Vector grip{};       // lever: the handle's grip point now (world)
     };
     // Client -> server: what each hand holds and the turn not yet applied.
@@ -436,6 +440,7 @@ namespace
         float boundsTip = 0.f;    // handle model bounds' reach (log only: the bounds overshoot)
         bool known = false;       // handle model in kLeverModels
         bool stick = false;       // kLeverModels stick handle
+        int model = -1;           // kLeverModels index
         float originOff = 0.f;    // handle origin's distance from the pivot (log: the scale is about the origin)
         bool locked = false;
     };
@@ -507,6 +512,7 @@ namespace
         bool known = false;
         for (const LeverModel& lm : kLeverModels)
         {
+            ++r.model;
             bool hit = false;
             BMVR_TRY { hit = model && std::strstr(model, lm.name) != nullptr; }
             __except (EXCEPTION_EXECUTE_HANDLER) { hit = false; }
@@ -530,7 +536,10 @@ namespace
         // otherwise anything (bm_c2a1a: a breaker cabinet's door, with the
         // button itself on it).
         if (!known)
+        {
+            r.model = -1;
             return r;
+        }
         {
             Vector g = r.grip - r.pivot;
             g -= r.axis * g.Dot(r.axis);
@@ -1039,6 +1048,7 @@ void VR::PhysicalValveServerTick(void* player)
             vi.index = index;
             vi.lever = true;
             vi.stick = r.stick;
+            vi.model = r.model;
             vi.origin = r.pivot;
             vi.axis = r.axis;
             vi.axisDeg = r.ang[r.comp];
@@ -1270,6 +1280,11 @@ void VR::PhysicalValveStep()
                 const float rim = at->radius - 2.f > 3.f ? at->radius - 2.f : radius;
                 pin.offset = at->lever ? at->grip - at->origin : pin.prevDir * rim;
                 pin.lever = at->lever;
+                pin.stick = at->stick;
+                pin.model = at->model;
+                pin.pivot = at->origin;
+                if (at->lever)
+                    lever_tune::NoteHeld(at->model);
                 pin.grabDeg = at->axisDeg;
                 pin.hapticDeg = at->axisDeg;
                 pin.maxOff = 0.f;
@@ -1390,4 +1405,111 @@ bool VR::HandAtPhysicalValve(int hand, const Vector& world) const
             return true;
     }
     return false;
+}
+
+// ---------------------------------------------------------------------------
+// Lever grip tuning per handle model (DEBUG "LEVER GRIP TUNING" rows, like
+// the ladder grip rows): VR/lever_grip.txt ("model out_cm along_cm roll_deg
+// tilt_deg curl"), for the last lever held. User 2026-12-07: the fist did not
+// sit right round the power switch handle; wants palm/roll tunables.
+namespace lever_tune
+{
+    std::mutex g_Lock;
+    std::map<std::string, Grip> g_Grip;
+    bool g_Loaded = false;
+    std::atomic<int> g_HeldModel{ -1 };
+
+    std::string Path() { return bmvr::VrFilePath("lever_grip.txt"); }
+
+    const char* Name(int model)
+    {
+        constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
+        return model >= 0 && model < n ? kLeverModels[model].name : nullptr;
+    }
+
+    void Load()
+    {
+        if (g_Loaded)
+            return;
+        g_Loaded = true;
+        std::ifstream in(Path());
+        std::string line;
+        int n = 0;
+        while (in && std::getline(in, line))
+        {
+            if (line.empty() || line[0] == '#')
+                continue;
+            char key[128]{};
+            Grip g;
+            if (sscanf_s(line.c_str(), "%127s %f %f %f %f %f", key, static_cast<unsigned>(sizeof(key)),
+                    &g.out, &g.along, &g.roll, &g.tilt, &g.curl) >= 3)
+            {
+                g_Grip[key] = g;
+                ++n;
+            }
+        }
+        Game::logMsg("Lever grip tuning: %d lever models from %s", n, Path().c_str());
+    }
+
+    void Save()
+    {
+        std::ofstream out(Path(), std::ios::trunc);
+        if (!out)
+            return;
+        out << "# Lever grip tuning (VR panel DEBUG rows), per lever handle model:\n";
+        out << "# model out_cm(toward the player) along_cm(stick: toward the tip; bar: to your right) roll_deg tilt_deg curl(0..1, -1 = default)\n";
+        for (const auto& kv : g_Grip)
+            out << kv.first << " " << kv.second.out << " " << kv.second.along << " " << kv.second.roll << " "
+                << kv.second.tilt << " " << kv.second.curl << "\n";
+    }
+
+    void NoteHeld(int model)
+    {
+        if (model >= 0)
+            g_HeldModel.store(model, std::memory_order_relaxed);
+    }
+
+    Grip For(int model)
+    {
+        const char* name = Name(model);
+        std::lock_guard<std::mutex> lock(g_Lock);
+        Load();
+        auto it = name ? g_Grip.find(name) : g_Grip.end();
+        return it != g_Grip.end() ? it->second : Grip{};
+    }
+}
+
+void VR::SyncLeverGripRows()
+{
+    const int model = lever_tune::g_HeldModel.load(std::memory_order_relaxed);
+    const char* name = lever_tune::Name(model);
+    static int s_model = -2;
+    static float s_v[5]{};
+    float* rows[5] = { &bmvr::g_LeverTuneOutCm, &bmvr::g_LeverTuneAlongCm, &bmvr::g_LeverTuneRollDeg,
+        &bmvr::g_LeverTuneTiltDeg, &bmvr::g_LeverTuneCurl };
+    if (model != s_model)
+    {
+        // New lever model held: the rows show its values.
+        s_model = model;
+        const lever_tune::Grip g = lever_tune::For(model);
+        const float v[5] = { g.out, g.along, g.roll, g.tilt, g.curl >= 0.f ? g.curl : bmvr::g_LadderGripCurl };
+        for (int i = 0; i < 5; ++i)
+            s_v[i] = *rows[i] = v[i];
+        return;
+    }
+    if (!name)
+        return;
+    bool changed = false;
+    for (int i = 0; i < 5; ++i)
+        changed |= *rows[i] != s_v[i];
+    if (!changed)
+        return;
+    for (int i = 0; i < 5; ++i)
+        s_v[i] = *rows[i];
+    std::lock_guard<std::mutex> lock(lever_tune::g_Lock);
+    lever_tune::Load();
+    lever_tune::g_Grip[name] = lever_tune::Grip{ s_v[0], s_v[1], s_v[2], s_v[3], s_v[4] };
+    lever_tune::Save();
+    Game::logMsg("Lever grip tune %s: out %+.1f cm along %+.1f cm roll %+.0f deg tilt %+.0f deg curl %.2f",
+        name, s_v[0], s_v[1], s_v[2], s_v[3], s_v[4]);
 }
