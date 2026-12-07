@@ -1244,8 +1244,21 @@ namespace
     // pointer.
     std::vector<char> g_DevShownSticky;
     int g_DevShownGen = 0;   // bumped when the panel opens (sticky set cleared)
+    // Test only: BMVR_TEST_PANEL_NO_DEV=1 hides changed developer rows too,
+    // and the "+N dev rows changed" note (README screenshots from a
+    // developer's live settings show only what a player sees).
+    bool PanelNoDevTest()
+    {
+        static const bool s_noDev = [] {
+            char v[8] = {};
+            return GetEnvironmentVariableA("BMVR_TEST_PANEL_NO_DEV", v, sizeof(v)) && v[0] == '1';
+        }();
+        return s_noDev;
+    }
     bool DevRowShownChanged(size_t i)
     {
+        if (PanelNoDevTest())
+            return false;
         const auto& rows = Rows();
         if (g_DevShownSticky.size() != rows.size())
             g_DevShownSticky.assign(rows.size(), 0);
@@ -1995,7 +2008,7 @@ namespace
     // off): shown as a note beside "Reset tab", which leaves them alone.
     int TabHiddenDevChangedCount(int tab)
     {
-        if (bmvr::g_PanelDevRows)
+        if (bmvr::g_PanelDevRows || PanelNoDevTest())
             return 0;
         const auto& rows = Rows();
         int t = -1, n = 0;
