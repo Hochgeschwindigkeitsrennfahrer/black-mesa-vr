@@ -13972,6 +13972,17 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     const bool onLadderNow = m_Game && m_Game->LocalPlayerMoveType() == kMoveTypeLadderHook;
     const bool physLadderOn = ladderBase && (!jumpHeldNow || !onLadderNow)
         && m_VR->PhysicalLadderStep(physLadder);
+    // Physical valves (after the ladder: a hand on a rung is not on a valve).
+    // Its server half runs here too: the game calls PlayerUse only while
+    // Use is held, and single player runs CreateMove on the main thread
+    // between server ticks. Off = both release what they hold.
+    if (m_VR && m_VR->m_IsVREnabled && cmd->command_number && m_VR->IsGameplayEligible())
+    {
+        m_VR->PhysicalValveStep();
+        void* serverPlayer = m_Game && m_Game->m_EngineClient
+            ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
+        m_VR->PhysicalValveServerTick(serverPlayer);
+    }
     // Hand mount with jump held: ignore jump from now until it is let go,
     // or the tick after the mount (on the ladder, jump still held) would
     // jump straight off.

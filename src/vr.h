@@ -1264,6 +1264,29 @@ public:
         Vector slack{};
     };
     LadderPin m_LadderPin[2];
+    // Physical valves (PhysicalValves, vr_valves.cpp): a grip on a
+    // momentary_rot_button wheel holds it; turning the hand round the
+    // wheel's axis turns it (HL2VR CMomentaryRotButton::HandMoveThink
+    // maths). CreateMove: grab / release / angle per hand. The server side
+    // (also called from CreateMove) drives the wheel through its SetPosition input.
+    void PhysicalValveStep();
+    void PhysicalValveServerTick(void* player);
+    struct ValvePin
+    {
+        bool valid = false;
+        int index = 0;        // server = client entity index
+        Vector offset{};      // hand - wheel origin at the grab (world)
+        float grabDeg = 0.f;  // wheel angle about its axis at the grab
+        Vector prevDir{};     // last in-plane direction origin -> hand
+        Vector rim{};         // held point on the rim's centre line (turns with the wheel)
+        Vector world{};       // controller drawn here (rim + LadderHandBack toward the player)
+        Vector tangent{};     // along the rim at the pin (thumb side)
+        float hapticDeg = 0.f;
+        float maxOff = 0.f;   // largest hand -> pin distance this grab (log)
+    };
+    ValvePin m_ValvePin[2];
+    // Hand at / on a valve: its grip is a grab there, not the mapped action.
+    std::atomic<bool> m_ValveTouch[2]{};
     bool TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos) const;
     // LadderHandWrap: the glove holding a rung is turned so its fist closes
     // round the rung (vr_hands.cpp). Point on the rung + axis (thumb side).

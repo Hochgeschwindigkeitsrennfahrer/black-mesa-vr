@@ -42,6 +42,7 @@ set(BMVR_SOURCES
   src/vr_godrays.cpp
   src/vr_xen_fog_patch.cpp
   src/vr_ladder_rungs.cpp
+  src/vr_valves.cpp
   src/bmvr_lzma.cpp
   src/bmvr_vamap.cpp
   src/vr_sound_cuts.cpp

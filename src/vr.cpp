@@ -7340,7 +7340,7 @@ void VR::UpdateButtonMap()
     const int offPhys = bmvr::g_LeftHanded ? 1 : 0;
     for (int phys = 0; phys < 2; ++phys)
         ctx.gripInGestureZone[phys] = (phys == offPhys ? m_GestureZoneLeft : m_GestureZoneRight) || onLadderNow
-            || m_LadderTouch[phys].load(std::memory_order_acquire);
+            || m_LadderTouch[phys].load(std::memory_order_acquire) || m_ValveTouch[phys].load(std::memory_order_acquire);
     ctx.stickBlocked = m_WeaponMenuOpen;
     m_ButtonMapper.Update(in, ctx, GetTickCount());
 
@@ -7939,6 +7939,7 @@ void VR::ProcessInput()
     // flashlight (left Square still toggles it).
     const bool rightGripGrab = rightShoulder
         || (!squareFlash && (m_LadderTouch[1].load(std::memory_order_acquire)
+            || m_ValveTouch[1].load(std::memory_order_acquire)
             || m_LadderActive.load(std::memory_order_acquire)));
     vr::InputDigitalActionData_t flash{};
     static bool s_flashLatched = false;
@@ -19117,6 +19118,17 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
     // Hand on a rung: draw the glove there. The world shift from the
     // controller to the rung, turned back into tracking space (tracking
     // deltas map 1:1 onto the world, rotated by the turn yaw).
+    // Hand on a valve wheel (vr_valves.cpp): drawn on its rim.
+    const ValvePin& valve = m_ValvePin[physicalLeft ? 0 : 1];
+    if (valve.valid && bmvr::g_PhysicalValves)
+    {
+        Vector dv = valve.world - ControllerTrackingToWorld(body, trackingPos);
+        if (dv.LengthSqr() > 32.f * 32.f)
+            return false;
+        PivotYaw(dv, -PairYaw());
+        trackingPos += dv;
+        return true;
+    }
     const LadderPin& pin = m_LadderPin[physicalLeft ? 0 : 1];
     if (!pin.valid || !bmvr::g_PhysicalLadders)
         return false;
@@ -19200,6 +19212,16 @@ namespace ladder_tune
 
 bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl) const
 {
+    // A valve rim is held like a rung: fist round it, along the rim.
+    const ValvePin& valve = m_ValvePin[physicalLeft ? 0 : 1];
+    if (valve.valid && bmvr::g_PhysicalValves && bmvr::g_LadderHandWrap)
+    {
+        point = valve.rim;
+        axis = valve.tangent;
+        if (curl)
+            *curl = bmvr::g_LadderGripCurl;
+        return true;
+    }
     const LadderPin& pin = m_LadderPin[physicalLeft ? 0 : 1];
     if (!pin.valid || !pin.hasAxis || !bmvr::g_PhysicalLadders || !bmvr::g_LadderHandWrap)
         return false;

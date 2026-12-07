@@ -200,6 +200,15 @@ public:
     static constexpr int kCBasePlayer_PlayerUse_Server = 0x12D9C0;
     static constexpr int kServerEntity_ObjectCapsVtOff = 0x98;
     static constexpr int kServerEntity_AcceptInputVtOff = 0x9C;
+    // server.dll CBaseEntity::GetDataDescMap, vtable slot 13 (+0x34), stable 26768221
+    // (tools/offsets/vtable_slots.py 2026-12-07): `mov eax, <datamap_t>; ret` in every class,
+    // CBaseEntity 0x113930 -> 0x107B2F84, CBaseToggle 0x292C40 -> 0x107E877C,
+    // CMomentaryRotButton 0x142830 -> 0x107B6BE4 (dataClassName "CMomentaryRotButton").
+    // The datamaps are filled by static initialisers (zero in the file), so fields are read
+    // by name at run time (vr_valves.cpp); typedescription_t stride 0x34, name +4, offset +8.
+    // Called only after the slot's bytes match B8 ?? ?? ?? ?? C3.
+    static constexpr int kServerEntity_GetDataDescMapVtOff = 0x34;
+    static constexpr int kServerTypeDescriptionSize = 0x34;
 
     // client.dll DT_BasePlayer RecvTable FUN_100b6a00: m_hUseEntity.
     static constexpr int kCBasePlayer_hUseEntity = 0x1344;

@@ -521,6 +521,7 @@ namespace bmvr
     float g_CaptionScale = 1.f;
     bool g_VrRecoil = false;
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
+    bool g_PhysicalValves = false;   // developer row until tested in the headset (user 2026-12-07)
     bool g_PhysicalCrouch = false;
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
@@ -1653,6 +1654,8 @@ namespace bmvr
                 g_RpgRocketShown = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalLadders") == 0)
                 g_PhysicalLadders = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PhysicalValves") == 0)
+                g_PhysicalValves = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalCrouch") == 0)
                 g_PhysicalCrouch = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "Roomscale") == 0)

@@ -1108,6 +1108,10 @@ namespace bmvr
     // Physical ladders: grip a ladder with either hand and pull/push to
     // climb (the stick still climbs too). On by default.
     extern bool g_PhysicalLadders;
+    // Physical valves (developer row, default off): grip a valve wheel
+    // (momentary_rot_button) with either hand and turn it by hand; wheels
+    // that spin back need a hand on them (two hands to re-grip).
+    extern bool g_PhysicalValves;
     // Physical crouching: the head this many cm below the recenter height
     // crouches the player (back up 6 cm higher stands again). The view stays
     // at the real head: the engine's lower crouch eye is added back while
