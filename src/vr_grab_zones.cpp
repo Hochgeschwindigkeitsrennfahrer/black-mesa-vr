@@ -45,6 +45,12 @@ namespace bmvr::grabzones
             // 1.5 cm up; the box sides move back by as much, so the grab zone
             // stays where it was.
             { "rpg", kSupport, { 6.0f, 0.0f, 1.5f, 1.00f, { 6.0f, -6.0f, 0.0f, 0.0f, 1.5f, -1.5f } } },
+            // Tau / gluon side handle: twice as deep along the gun (user
+            // 2026-12-07: the left hand missed it). The base box is 4 cm each
+            // way from the handle (no rail); +4 cm back and front = 16 cm.
+            // Width and height stay. Held by TwoHandHoldWhileGrip.
+            { "gauss", kSupport, { 0.0f, 0.0f, 0.0f, 1.00f, { 4.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f } } },
+            { "gluon", kSupport, { 0.0f, 0.0f, 0.0f, 1.00f, { 4.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f } } },
             { "shotgun", kBolt, { 0.0f, 0.0f, 0.0f, 0.70f } },
             { "shotgun", kMagIn, { 0.0f, 0.0f, 0.0f, 0.80f } },
             { "shotgun", kSupport, { -5.0f, 0.0f, 0.0f, 1.00f } },
