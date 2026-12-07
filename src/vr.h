@@ -1271,6 +1271,17 @@ public:
     // (also called from CreateMove) drives the wheel through its SetPosition input.
     void PhysicalValveStep();
     void PhysicalValveServerTick(void* player);
+    // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
+    // in the hand. Target: from Hooks::dGrabSetTarget (server), true = use
+    // pos/ang. Server tick (CreateMove): release, collision group back,
+    // release-speed log. Draw pose: the held prop at the hand now (per eye).
+    bool PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang);
+    void PhysicalCarryServerTick(void* player);
+    bool PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles) const;
+    // The grip holding a physical carry opened (UpdateUseGrab): snapshots the
+    // hand velocity for the throw. True = a carried prop is in that hand (drop now).
+    bool PhysicalCarryNoteGripOpen();
+    bool CarryHandPose(bool left, Vector& origin, QAngle& angles) const;
     struct ValvePin
     {
         bool valid = false;

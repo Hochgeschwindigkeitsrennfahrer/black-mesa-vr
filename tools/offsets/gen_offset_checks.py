@@ -42,7 +42,8 @@ from pe import PE, relocs, masked, search  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_GAME = os.path.expanduser('~/.local/share/Steam/steamapps/common/Black Mesa')
 DLL = {'client': 'bms/bin/client.dll', 'server': 'bms/bin/server.dll', 'engine': 'bin/engine.dll',
-       'materialsystem': 'bin/materialsystem.dll', 'shaderapidx9': 'bin/shaderapidx9.dll'}
+       'materialsystem': 'bin/materialsystem.dll', 'shaderapidx9': 'bin/shaderapidx9.dll',
+       'vphysics': 'bin/vphysics.dll'}
 
 # Module of every RVA constant in offsets.h (value >= 0x10000).
 MODULES = {
@@ -72,6 +73,7 @@ MODULES = {
     'engine': '''kEngineSetAudioStateRva kAreaPortalComputeViewReturnRva kEngineWorldBatchRva kEngineWorldStaticMeshesRva
         kMixPlayInsnRva''',
     'materialsystem': 'kCreateNamedRTExRva kCMatRenderContext_CullModeRva kCMatQueuedRenderContext_CullModeRva',
+    'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_GetVelocity_VPhysics',
 }
 MODULE_OF = {n: m for m, names in MODULES.items() for n in names.split()}
 # Constants that only feed debug features (PerfLog stats and profiling, BMVR_*_STATS / flare

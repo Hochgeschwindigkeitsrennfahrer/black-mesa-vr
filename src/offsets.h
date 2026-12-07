@@ -216,6 +216,20 @@ public:
     // network state change, write. Physical levers turn a lever's pivot with it.
     // Bytes: 55 8B EC 83 EC 0C 57 68 C0 03 00 00 68 00 03 00 00 FF 75 08.
     static constexpr int kCBaseEntity_SetLocalAngles_Server = 0x11AAE0;
+    // vphysics.dll CPhysicsObject (IPhysicsObject) vtable 0x100B4BB0 (no RTTI; written by
+    // its ctor/dtor at 0x17838 / 0x1831B / 0x183AB). Traced 2026-12-07, stable 26768221:
+    // slot 49 (+0xC4) SetVelocity(const Vector*, const AngularImpulse*) FUN_1001ad20:
+    // returns unless IsMoveable (+0x28), Wake (+0x60), each pointer null-checked, x0.0254
+    // into the IVP core speed, speed_change cleared. server.dll PhysForceClearVelocity
+    // (0x21CD30) calls +0xC4 with two pointers. Slot 51 (+0xCC) GetVelocity FUN_100190c0:
+    // (speed + speed_change) x39.37, both pointers null-checked; server ClampPhysicsVelocity
+    // (0x471090, from CGrabController::DetachEntity 0x471530) calls +0xCC. The prop's
+    // IPhysicsObject*: server CBaseEntity m_pPhysicsObject (+0x1E4: CPlayerPickupController::Use
+    // 0x472CAF reads it, then calls IsMoveable +0x28). Call only when the slot holds these RVAs.
+    static constexpr int kIPhysicsObject_SetVelocityVt = 0xC4;
+    static constexpr int kIPhysicsObject_GetVelocityVt = 0xCC;
+    static constexpr int kCPhysicsObject_SetVelocity_VPhysics = 0x1AD20;
+    static constexpr int kCPhysicsObject_GetVelocity_VPhysics = 0x190C0;
 
     // client.dll DT_BasePlayer RecvTable FUN_100b6a00: m_hUseEntity.
     static constexpr int kCBasePlayer_hUseEntity = 0x1344;

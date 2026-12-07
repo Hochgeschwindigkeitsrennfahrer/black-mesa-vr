@@ -11014,7 +11014,9 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
         // second click whose press already dropped the prop must not pulse
         // (the pulse picked it up again), and a click released before the
         // controller started still has to drop it.
-        m_GrabHoldingPhysics = false;
+        // Physical carry: the server says a prop is in this hand, so the
+        // drop pulse starts on the next call (a throw lets go at once).
+        m_GrabHoldingPhysics = PhysicalCarryNoteGripOpen();
     }
     m_UseWasHeld = false;
 

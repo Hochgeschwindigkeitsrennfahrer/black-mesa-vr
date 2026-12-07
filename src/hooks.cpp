@@ -11041,6 +11041,34 @@ namespace
         CallSetAbsOriginAngles(dot, origin3, angles3);
     }
 
+    // Physical carry: the held prop drawn at the hand's latest pose
+    // (VR::PhysicalCarryDrawPose), not the last server tick's.
+    void SnapCarriedProp()
+    {
+        if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
+            return;
+        int index = 0;
+        Vector o{};
+        QAngle a{};
+        if (!Hooks::m_VR->PhysicalCarryDrawPose(index, o, a))
+            return;
+        C_BaseEntity* ent = Hooks::m_Game->GetClientEntity(index);
+        if (!ent)
+            return;
+        static int s_loggedIndex = 0;
+        if (s_loggedIndex != index)
+        {
+            s_loggedIndex = index;
+            Vector was{};
+            BMVR_TRY { was = *reinterpret_cast<const Vector*>(reinterpret_cast<const char*>(ent) + Offsets::kCBaseEntity_AbsOrigin); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { was = o; }
+            Game::logMsg("Physical carry: entity %d drawn at the hand (%.1f units from the interpolated pose)", index, (o - was).Length());
+        }
+        const float origin3[3] = { o.x, o.y, o.z };
+        const float angles3[3] = { a.x, a.y, a.z };
+        CallSetAbsOriginAngles(ent, origin3, angles3);
+    }
+
     bool BeamAlongLook(const Vector& start, const Vector& delta)
     {
         Vector eye{};
@@ -12911,6 +12939,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         }
         view.angles = m_VR->GetViewAngle();
         SnapRpgLaserDot();
+        SnapCarriedProp();
         if (stereo)
             view.origin = leftEye ? m_VR->GetViewOriginLeft(setup.origin)
                                   : m_VR->GetViewOriginRight(setup.origin);
@@ -13982,6 +14011,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         void* serverPlayer = m_Game && m_Game->m_EngineClient
             ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
         m_VR->PhysicalValveServerTick(serverPlayer);
+        m_VR->PhysicalCarryServerTick(serverPlayer);
     }
     // Hand mount with jump held: ignore jump from now until it is let go,
     // or the tick after the mount (on the ladder, jump still held) would
@@ -18151,7 +18181,15 @@ void __fastcall Hooks::dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle*
         p = *pos;
     if (ang)
         a = *ang;
-    if (m_VR && m_VR->UseGrabActive())
+    Vector carryPos{};
+    QAngle carryAng{};
+    if (m_VR && pos && ang && m_VR->PhysicalCarryTarget(ecx, carryPos, carryAng))
+    {
+        // Physical carry: the prop's grab pose on the hand (vr_carry.cpp).
+        p = carryPos;
+        a = carryAng;
+    }
+    else if (m_VR && m_VR->UseGrabActive())
     {
         // The game's carry radius (prop extent along the view + player hull),
         // read from UpdateObject's frame: the VR hold point keeps the same

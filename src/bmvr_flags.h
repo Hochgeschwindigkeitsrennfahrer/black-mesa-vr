@@ -1112,6 +1112,11 @@ namespace bmvr
     // (momentary_rot_button) with either hand and turn it by hand; wheels
     // that spin back need a hand on them (two hands to re-grip).
     extern bool g_PhysicalValves;
+    // Physical carry (developer row, default off, vr_carry.cpp): a carried
+    // prop keeps the pose it had in the hand when grabbed (turns with the
+    // hand), does not block the player, is drawn at the hand's latest pose
+    // and leaves the hand with its velocity.
+    extern bool g_PhysicalCarry;
     // Physical crouching: the head this many cm below the recenter height
     // crouches the player (back up 6 cm higher stands again). The view stays
     // at the real head: the engine's lower crouch eye is added back while
