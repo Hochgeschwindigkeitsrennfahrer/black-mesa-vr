@@ -1143,6 +1143,11 @@ public:
         bool stickTop = false;  // near the top with the stick moved: stick ladder mode this tick
         float yaw = 0.f;        // view yaw towards the ladder while mounting
         int dir = 0;
+        // LadderTrace (diagnostics): the climb step's numbers this tick.
+        int climbHand = -1;     // -1 none, 0 left, 1 right
+        bool climbed = false;   // reached the climb step (on the ladder with a climb hand)
+        float handZ = 0.f, anchorHandZ = 0.f, headZ = 0.f;   // tracking space
+        float want = 0.f, sent = 0.f, actual = 0.f, k = 0.f;
     };
     bool PhysicalLadderStep(PhysicalLadderCmd& out);
     // RenderView: height to add to the main view while climbing by hand

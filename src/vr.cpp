@@ -8975,6 +8975,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
     // ladders: velocity from the climb hand's delta), done in the usercmd
     // because the mod does not run the movement code.
     static int s_climbHand = -1;
+    static int s_climbLog = 0;   // "Ladder climb:" lines since the last grab
     static float s_anchorHandZ = 0.f;
     static float s_anchorOriginZ = 0.f;
     static float s_sent = 0.f;       // along the ladder, units
@@ -9203,6 +9204,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         {
             s_climbHand = h;
             s_anchored = false;
+            s_climbLog = 0;   // a fresh grab logs its climb steps again
             PulseHandHaptic(role(h), 1500, 0.4f);
             if (h == gunHand && gunOut)
             {
@@ -9576,7 +9578,15 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         out.dir = -1;
         s_sent -= step;
     }
-    static int s_climbLog;
+    out.climbed = true;
+    out.climbHand = s_climbHand;
+    out.handZ = hz;
+    out.anchorHandZ = s_anchorHandZ;
+    out.headZ = headPos.z;
+    out.want = want;
+    out.sent = s_sent;
+    out.actual = actual;
+    out.k = k;
     if (out.dir != 0 && s_climbLog < 40)
     {
         Game::logMsg("Ladder climb: %s hand, want %.1f sent %.1f actual %.1f step %.2f -> %s",

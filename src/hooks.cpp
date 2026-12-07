@@ -14470,7 +14470,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     applyControllerAim();
     if (m_VR)
         ZeroPlayerViewRecoil(localPlayer);
-    // Ladder trace, wet ladders only (user 2026-11-27: a grab under water
+    // Ladder trace, every ladder since 2026-12-07 (bm_c1a1e
+    // lower_canal_ladder_2: pulling down moved the player down, user asked
+    // for data from the next playtest); wet ladders before (user 2026-11-27: a grab under water
     // pushes the player sideways instead of climbing; headless swimming is
     // impractical, so the headset run logs it). A grab near a ladder or a
     // ladder movetype change with water at the feet or higher opens a 3 s
@@ -14493,9 +14495,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         const bool freshGrab = grab != s_lastGrab;
         s_lastGrab = grab;
         const bool mtChange = s_prevMt >= 0 && mt != s_prevMt && (mt == 9 || s_prevMt == 9);
-        if ((freshGrab || mtChange) && wl >= 1)
+        if (freshGrab || mtChange)
         {
-            if (tNow >= s_traceUntil && s_windows < 40)
+            if (tNow >= s_traceUntil && s_windows < 80)
             {
                 ++s_windows;
                 s_traceStart = tNow;
@@ -14520,7 +14522,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const float ti = m_Game->TickInterval();
             const int b = cmd->buttons;
             Game::logMsg("LadderTrace +%.3f wl %d mt %d org (%.1f,%.1f,%.1f) v (%.0f,%.0f,%.0f) "
-                "cmd f %.0f s %.0f u %.0f ang %.0f/%.0f btn%s%s%s%s%s | step %d%s%s%s%s%s%s dir %d | pins %d%d touch %d%d",
+                "cmd f %.0f s %.0f u %.0f ang %.0f/%.0f btn%s%s%s%s%s | step %d%s%s%s%s%s%s dir %d | pins %d%d touch %d%d"
+                " | climb %d%s hand z %.1f anchor %.1f head z %.1f want %.1f sent %.1f actual %.1f k %.2f crouch %d",
                 (tNow - s_traceStart) * 0.001f, wl, mt, org.x, org.y, org.z,
                 d.x / ti, d.y / ti, d.z / ti,
                 cmd->forwardmove, cmd->sidemove, cmd->upmove, cmd->viewangles.x, cmd->viewangles.y,
@@ -14532,7 +14535,11 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
                 physLadder.dir,
                 m_VR->m_LadderPin[0].valid ? 1 : 0, m_VR->m_LadderPin[1].valid ? 1 : 0,
                 m_VR->m_LadderTouch[0].load(std::memory_order_relaxed) ? 1 : 0,
-                m_VR->m_LadderTouch[1].load(std::memory_order_relaxed) ? 1 : 0);
+                m_VR->m_LadderTouch[1].load(std::memory_order_relaxed) ? 1 : 0,
+                physLadder.climbHand, physLadder.climbed ? "" : " (no step)",
+                physLadder.handZ, physLadder.anchorHandZ, physLadder.headZ,
+                physLadder.want, physLadder.sent, physLadder.actual, physLadder.k,
+                m_VR->m_CrouchView.active ? 1 : 0);
         }
         s_prevMt = mt;
         s_prevOrg = org;
