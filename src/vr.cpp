@@ -7520,13 +7520,12 @@ void VR::ProcessInput()
     const bool paused = SehIsPaused(m_Game->m_EngineClient);
 
     RefreshActiveWeaponModel();
-    if (!paused && !MenuGameplayBlocked() && !m_WeaponMenuOpen && !m_EmptyHands)
-        UpdateCrowbarMelee();
-    if (!paused)
-    {
-        UpdateGunWallBlock();
-        UpdateFreeHandsSolid();
-    }
+    // Off the game thread (MulticoreMode Present): the game thread's
+    // RenderView tick runs them instead (UpdateHandTraces).
+    const bool gameThread = OnGameThread();
+    m_HandTracesOnRenderView.store(!gameThread, std::memory_order_release);
+    if (gameThread)
+        UpdateHandTraces(paused);
     if (!paused)
         SampleThrowHand();
     m_WearingHevSuit = m_Game->LocalPlayerHasSuit();
@@ -20144,9 +20143,31 @@ void VR::UpdateHl2vrMsaa()
         bmvr::g_Msaa);
 }
 
+bool VR::OnGameThread() const
+{
+    // Unknown until the first in-game RenderView: no hand traces before then
+    // that this could misplace, so keep the old behaviour.
+    const DWORD id = m_GameThreadId.load(std::memory_order_acquire);
+    return id == 0 || id == GetCurrentThreadId();
+}
+
+void VR::UpdateHandTraces(bool paused)
+{
+    if (paused)
+        return;
+    if (!MenuGameplayBlocked() && !m_WeaponMenuOpen && !m_EmptyHands)
+        UpdateCrowbarMelee();
+    UpdateGunWallBlock();
+    UpdateFreeHandsSolid();
+}
+
 void VR::TickMatQueueFromRenderView()
 {
     BMVR_PROF("vr TickMatQueueFromRenderView");
+    if (m_GameThreadId.exchange(GetCurrentThreadId(), std::memory_order_acq_rel) == 0)
+        Game::logMsg("Hand traces: game thread %lu (RenderView)", GetCurrentThreadId());
+    if (m_HandTracesOnRenderView.load(std::memory_order_acquire))
+        UpdateHandTraces(m_Game && SehIsPaused(m_Game->m_EngineClient));
     UpdateHl2vrMsaa();
     bmvr::TickVrCvars(m_Game);
     // Entity attachments (muzzle) and traces belong on this thread.
