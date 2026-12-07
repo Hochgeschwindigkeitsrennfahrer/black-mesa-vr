@@ -516,6 +516,10 @@ namespace
             bool hit = false;
             BMVR_TRY { hit = model && std::strstr(model, lm.name) != nullptr; }
             __except (EXCEPTION_EXECUTE_HANDLER) { hit = false; }
+            // Xen stick levers stay on the Use button at the game's size
+            // unless PhysicalXenLevers (developer row) is on.
+            if (hit && lm.stick && !bmvr::g_PhysicalXenLevers)
+                break;
             if (hit)
             {
                 const Vector local = fwd * lm.x - right * lm.y + up * lm.z;
@@ -751,6 +755,16 @@ void VR::PhysicalValveServerTick(void* player)
                 if (lr.ok)
                     levers.push_back(l);
             }
+        }
+        // A stick lever no longer on the list (PhysicalXenLevers turned
+        // off) is drawn at the game's size again.
+        for (const Lever& old : s_levers)
+        {
+            bool kept = false;
+            for (const Lever& l : levers)
+                kept = kept || l.door == old.door;
+            if (!kept)
+                DrawLeverScale(m_Game, old, 1.f);
         }
         s_levers.swap(levers);
         static size_t s_leverLogged = static_cast<size_t>(-1);

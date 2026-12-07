@@ -520,8 +520,8 @@ namespace bmvr
     bool g_VrRecoil = false;
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
-    bool g_PhysicalValves = false;   // developer row until tested in the headset (user 2026-12-07)
-    bool g_PhysicalCarry = false;    // developer row until tested in the headset (user 2026-12-07)
+    bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
+    bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
     float g_CarryFlareScale = 0.80f;   // defaults = the user's headset tuning 2026-12-07; flare drawn at this size while carried (client model scale; stays after the throw)
     float g_CarryFlareTilt = 55.00f;   // flare axis, degrees up from the hand's forward
@@ -1671,8 +1671,10 @@ namespace bmvr
                 g_PhysicalValves = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ValveUseButton") == 0)
                 g_ValveUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PhysicalXenLevers") == 0)
+                g_PhysicalXenLevers = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalCarry") == 0)
-                g_PhysicalCarry = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                ;   // retired 2026-12-07: physical carry is always on
             else if (std::strcmp(n, "CarryFlareScale") == 0)
             {
                 const float v = static_cast<float>(atof(val));

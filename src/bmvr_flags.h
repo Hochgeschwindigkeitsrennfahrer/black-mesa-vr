@@ -1107,18 +1107,23 @@ namespace bmvr
     // Physical ladders: grip a ladder with either hand and pull/push to
     // climb (the stick still climbs too). On by default.
     extern bool g_PhysicalLadders;
-    // Physical valves (developer row, default off): grip a valve wheel
-    // (momentary_rot_button) with either hand and turn it by hand; wheels
-    // that spin back need a hand on them (two hands to re-grip).
+    // Physical valves + levers (player row, beta, default on): grip a valve
+    // wheel (momentary_rot_button) or a lever handle with either hand and
+    // turn / pull it by hand; wheels that spin back need a hand on them (two
+    // hands to re-grip).
     extern bool g_PhysicalValves;
+    // Xen stick levers (jumpplatform_lever) by hand too, drawn
+    // g_XenLeverLength bigger (developer row, default off: they stay on the
+    // Use button at the game's size). TODO: on by default once the Xen lever
+    // grab is the same every time (user 2026-12-07).
+    extern bool g_PhysicalXenLevers;
     // Physical valves: the Use button still turns valves / pulls levers
     // (developer row, default off = hands only, as LadderStickClimb).
     extern bool g_ValveUseButton;
-    // Physical carry (developer row, default off, vr_carry.cpp): a carried
+    // Physical carry (always on since 2026-12-07, vr_carry.cpp): a carried
     // prop keeps the pose it had in the hand when grabbed (turns with the
     // hand), does not block the player, is drawn at the hand's latest pose
-    // and leaves the hand with its velocity.
-    extern bool g_PhysicalCarry;
+    // and leaves the hand with its velocity. Flare rows below: developer.
     extern float g_CarryFlareScale;
     extern float g_CarryFlareTilt;
     extern float g_CarryFlareGrip;

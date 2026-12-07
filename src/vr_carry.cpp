@@ -1,4 +1,4 @@
-// Physical carry (bmvr::g_PhysicalCarry, developer row): a prop carried with
+// Physical carry (always on since 2026-12-07): a prop carried with
 // the game's Use pickup (CPlayerPickupController + CGrabController, server)
 // is held like in the hand instead of in front of the view:
 //  - at the grab, the prop's pose relative to the hand is stored (position
@@ -392,7 +392,7 @@ bool VR::CarryHandPose(bool left, Vector& origin, QAngle& angles) const
 
 bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
 {
-    if (!bmvr::g_PhysicalCarry || !m_Game || !m_Game->m_EngineClient || !UseGrabActive() || !grabController)
+    if (!m_Game || !m_Game->m_EngineClient || !UseGrabActive() || !grabController)
         return false;
     void* player = m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer());
     const void* pmap = player ? DataMapOf(player) : nullptr;
@@ -534,7 +534,7 @@ void VR::PhysicalCarryServerTick(void* player)
         uint32_t useH = 0;
         const bool held = pmap && ReadAt(player, g_PlayerF.useEntity, useH) && useH == g_C.pickupHandle;
         const bool gone = m_Game->ServerEntityByIndex(g_C.index) != g_C.ent;
-        if (!held || gone || !bmvr::g_PhysicalCarry)
+        if (!held || gone)
         {
             // Thrown like a hand grenade: the grenade estimator on this
             // hand, grip open = the release. Only when the grip opened: a
@@ -546,7 +546,7 @@ void VR::PhysicalCarryServerTick(void* player)
             g_C.active = false;
             g_C.handSpeedAtRelease = haveV ? hv.Length() : -1.f;
             const char* how = "drop";
-            if (!gone && !held && haveV && bmvr::g_PhysicalCarry && hv.Length() >= kThrowMinSpeed)
+            if (!gone && !held && haveV && hv.Length() >= kThrowMinSpeed)
             {
                 Vector v = hv;
                 const float s = v.Length();
@@ -625,7 +625,7 @@ void VR::PhysicalCarryServerTick(void* player)
 
 bool VR::PhysicalCarryNoteGripOpen()
 {
-    if (!bmvr::g_PhysicalCarry || !g_C.active)
+    if (!g_C.active)
         return false;
     CarryThrowRelease();
     g_C.throwPending = true;
@@ -636,8 +636,6 @@ bool VR::PhysicalCarryNoteGripOpen()
 bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float& scale) const
 {
     scale = 0.f;
-    if (!bmvr::g_PhysicalCarry)
-        return false;
     bool left = false;
     Vector localPos{};
     Mat3 localRot{};
@@ -664,7 +662,7 @@ bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float
 
 C_BaseEntity* VR::CarriedPropClientEntity() const
 {
-    if (!bmvr::g_PhysicalCarry || !m_Game)
+    if (!m_Game)
         return nullptr;
     int index = 0;
     {
@@ -678,8 +676,6 @@ C_BaseEntity* VR::CarriedPropClientEntity() const
 
 bool VR::CarryFlareInHand(bool physicalLeft) const
 {
-    if (!bmvr::g_PhysicalCarry)
-        return false;
     std::lock_guard<std::mutex> lock(g_Shared.lock);
     return g_Shared.active && g_Shared.flare && g_Shared.left == physicalLeft;
 }
