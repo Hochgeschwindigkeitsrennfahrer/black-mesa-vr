@@ -17764,18 +17764,12 @@ void VR::ApplyTwoHandWeaponAim()
     const bool was = m_TwoHandActive;
     if (m_TwoHandActive && bmvr::g_TwoHandGripToggle)
     {
-        // Latched: a new squeeze lets go, and so does a support hand taken
-        // well off the gun (else the aim would follow a hand that left it;
-        // TwoHandToggleAutoRelease off = squeeze only, developer row).
-        // Distance from the grip point held for 0.25 s: the old lateral test
-        // against the posed model axis drifted to its 0.30 m limit while the
-        // hand still held the shotgun's pump (2026-10-26 log: lat 11.8-12.9).
-        static DWORD s_leaveSinceMs;
-        const float leaveR = (pistol ? 0.20f : 0.45f) * scale;
+        // Latched: only a new squeeze lets go (or a weapon/menu change),
+        // however far the support hand moves (user 2026-12-07: that is what
+        // toggle grip means; the distance auto-release is retired).
         if (squeezeEdge)
         {
             m_TwoHandActive = false;
-            s_leaveSinceMs = 0;
             // The squeeze that let go is not a new grab: its 0.4 s grace
             // (squeezeRecent) took the gun again on the next frame while the
             // hand was still in the zone (user 2026-12-03: finicky to let go),
@@ -17783,19 +17777,6 @@ void VR::ApplyTwoHandWeaponAim()
             s_squeezeEdgeMs = 0;
             MagReload::g_SqueezeSpent.store(true, std::memory_order_relaxed);
         }
-        else if (bmvr::g_TwoHandToggleAutoRelease && distToGrip > leaveR)
-        {
-            const DWORD now = GetTickCount();
-            if (s_leaveSinceMs == 0)
-                s_leaveSinceMs = now;
-            else if (now - s_leaveSinceMs >= 250)
-            {
-                m_TwoHandActive = false;
-                s_leaveSinceMs = 0;
-            }
-        }
-        else
-            s_leaveSinceMs = 0;
     }
     else if (m_TwoHandActive)
     {

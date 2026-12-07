@@ -145,7 +145,6 @@ namespace bmvr
     bool g_GunWallHaptics = true;
     bool g_GunWallBlock = false;
     bool g_OffhandGunCollision = false;
-    bool g_TwoHandToggleAutoRelease = true;
     float g_TwoHandGripScale = 1.f;
     // On by default since the 2026-11-26 defaults review (user: immersive VR play).
     bool g_VrPistolSemiAuto = true;
@@ -1241,7 +1240,7 @@ namespace bmvr
             else if (std::strcmp(n, "CrowbarWallBlock") == 0)
                 ;   // retired 2026-12-01: GunWallBlock covers the crowbar too
             else if (std::strcmp(n, "TwoHandToggleAutoRelease") == 0)
-                g_TwoHandToggleAutoRelease = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                ;   // retired 2026-12-07: a latched grip lets go only on a second squeeze
             else if (std::strcmp(n, "TwoHandGripScale") == 0)
             {
                 const float v = static_cast<float>(atof(val));
