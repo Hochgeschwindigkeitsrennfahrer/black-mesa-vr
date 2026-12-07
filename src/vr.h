@@ -1853,6 +1853,17 @@ public:
     // (glove, game-drawn hand, wrist HUD) is moved by the difference
     // (ApplyFreeHandSolid, next to every TryGetLadderPinDrawPos).
     void UpdateFreeHandsSolid();
+    // Crowbar melee, gun wall block and solid free hands: every engine trace
+    // of the hand update. A client trace first moves every entity that moved
+    // since the last trace, and one attached to an NPC's attachment sets up
+    // that NPC's bones; on the render thread that raced the game thread's own
+    // bone setup (client.dll IK crash, 2026-12-07 dump). So they run on the
+    // game thread only: ProcessInput when Present is there, else
+    // TickMatQueueFromRenderView.
+    void UpdateHandTraces(bool paused);
+    bool OnGameThread() const;
+    std::atomic<DWORD> m_GameThreadId{ 0 };
+    std::atomic<bool> m_HandTracesOnRenderView{ false };
     // The arm as a straight line (a thin box) from the chest to a hand box of
     // half size handHalf: true when something is in the way (not when the
     // chest itself starts inside something).
