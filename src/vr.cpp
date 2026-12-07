@@ -19225,10 +19225,12 @@ namespace ladder_tune
     }
 }
 
-bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay) const
+bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, Vector* handSide) const
 {
     if (eitherWay)
         *eitherWay = false;
+    if (handSide)
+        *handSide = Vector{};
     // A valve rim is held like a rung: fist round it, along the rim, the
     // thumb whichever way the hand is turned (wheels; a lever's handle bar
     // too: both have no player side).
@@ -19241,6 +19243,21 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             *curl = bmvr::g_LadderGripCurl;
         if (eitherWay)
             *eitherWay = true;
+        // Lever (user 2026-12-07: fine at the bottom, the fist went into the
+        // big power switch handle halfway and at the top): the fist stays on
+        // the player's side of the handle whatever the lever's angle, its
+        // centre LeverHandOut toward the head, knuckles toward the player.
+        if (valve.lever)
+        {
+            Vector out = GetViewOrigin(BodyOrigin()) - valve.rim;
+            out -= axis * out.Dot(axis);
+            if (VectorNormalize(out) > 0.5f)
+            {
+                point += out * bmvr::g_LeverHandOut;
+                if (handSide)
+                    *handSide = out;
+            }
+        }
         return true;
     }
     const LadderPin& pin = m_LadderPin[physicalLeft ? 0 : 1];

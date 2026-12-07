@@ -314,7 +314,7 @@ bool VR::ArmBlocked(const Vector& chest, const Vector& hand, float handHalf) con
         return false;
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    CTraceFilterSkipTwoEntities filter(player, vm, 0);
+    CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
     const float a = kArmHalf * CollisionScale();
     Ray_t ray;
     ray.Init(chest, chest + d * stop, Vector(-a, -a, -a), Vector(a, a, a));
@@ -356,7 +356,7 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
 {
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    CTraceFilterSkipTwoEntities filter(player, vm, 0);
+    CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
     const float hh = (half > 0.f ? half : kHandHalf) * CollisionScale();
     const Vector mins(-hh, -hh, -hh);
     const Vector maxs(hh, hh, hh);
@@ -515,7 +515,7 @@ int VR::WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vect
 {
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    CTraceFilterSkipTwoEntities filter(player, vm, 0);
+    CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
     const bool turn = deg != 0.f && axis.LengthSqr() > 0.5f;
     auto at = [&](const Vector& r) { return hand + (turn ? VectorRotate(r, axis, deg) : r); };
     auto trace = [&](const Vector& from, const Vector& to, const Vector& mins, const Vector& maxs, CGameTrace& tr) {
@@ -626,7 +626,7 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
 {
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    CTraceFilterSkipTwoEntities filter(player, vm, 0);
+    CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
     // 0 clear, 1 hit (normal), 2 in solid. The shape turned from rawDir to d.
     // With armCheck: a pose whose arm (chest to palm) crosses something counts
     // as hit too (the crowbar has no hand proxy; user 2026-12-04: arms go
@@ -1358,7 +1358,7 @@ void VR::UpdateGunWallBlock()
 
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    CTraceFilterSkipTwoEntities filter(player, vm, 0);
+    CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
     // The gun (model outline, or hand to muzzle) at hand, turned by deg about
     // axis. 0 clear, 1 hit, 2 hand in solid.
     auto barrelHit = [&](const Vector& hand, const Vector& axis, float deg, float* depth, Vector* normal = nullptr,

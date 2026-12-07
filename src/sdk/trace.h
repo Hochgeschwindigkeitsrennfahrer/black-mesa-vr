@@ -232,9 +232,12 @@ public:
 class CTraceFilterSkipTwoEntities : public CTraceFilter
 {
 public:
-	CTraceFilterSkipTwoEntities(IHandleEntity* passentity, IHandleEntity* skipentity, int collisionGroup)
+	// skipentity2 (mod): a third entity to skip, e.g. the prop a hand carries.
+	CTraceFilterSkipTwoEntities(IHandleEntity* passentity, IHandleEntity* skipentity, int collisionGroup,
+		IHandleEntity* skipentity2 = nullptr)
 		: CTraceFilter(passentity, collisionGroup)
 		, m_pSkipEnt(skipentity)
+		, m_pSkipEnt2(skipentity2)
 	{
 	}
 
@@ -243,7 +246,8 @@ public:
 		if (!pServerEntity)
 			return true;
 
-		if (m_pPassEnt == pServerEntity || m_pSkipEnt == pServerEntity)
+		if (m_pPassEnt == pServerEntity || m_pSkipEnt == pServerEntity
+			|| (m_pSkipEnt2 && m_pSkipEnt2 == pServerEntity))
 			return false;
 
 		return true;
@@ -251,6 +255,7 @@ public:
 
 private:
 	IHandleEntity* m_pSkipEnt;
+	IHandleEntity* m_pSkipEnt2;
 };
 
 // Skip three specific entities (typically: local player + two additional entities).

@@ -659,3 +659,17 @@ bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float
     angles = ToAngles(Mul(handRot, localRot));
     return true;
 }
+
+C_BaseEntity* VR::CarriedPropClientEntity() const
+{
+    if (!bmvr::g_PhysicalCarry || !m_Game)
+        return nullptr;
+    int index = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_Shared.lock);
+        if (!g_Shared.active)
+            return nullptr;
+        index = g_Shared.index;
+    }
+    return index > 0 ? m_Game->GetClientEntity(index) : nullptr;
+}

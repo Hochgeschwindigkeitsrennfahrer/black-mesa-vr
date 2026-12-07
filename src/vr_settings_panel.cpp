@@ -158,6 +158,8 @@ namespace
             // Grip a valve wheel and turn it by hand (vr_valves.cpp). Developer row, default off.
             { "Physical valves + levers", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
             { "Use button turns valves too", RowKind::Toggle, "ValveUseButton", &bmvr::g_ValveUseButton, nullptr, 0, 0, 0, nullptr },
+            // Lever fist: centre moved off the handle toward the player (units). Developer row.
+            { "Lever hand: out from handle", RowKind::Number, "LeverHandOut", nullptr, &bmvr::g_LeverHandOut, 0.50f, -2.00f, 6.00f, "%.1f" },
             // Carried props held like in the hand (vr_carry.cpp). Developer row, default off.
             { "Physical carry", RowKind::Toggle, "PhysicalCarry", &bmvr::g_PhysicalCarry, nullptr, 0, 0, 0, nullptr },
             // Flare in the fist (size, axis tilt, grip point, offsets in units). Developer rows.
@@ -652,7 +654,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "PhysicalValves", "ValveUseButton", "PhysicalCarry",
+            "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "PhysicalValves", "ValveUseButton", "LeverHandOut", "PhysicalCarry",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
@@ -1844,7 +1846,7 @@ namespace
             return g_SnapTurning;
         if (is({ "LadderBodyFollowsArms", "LadderCentreHead", "LadderGunHand", "LadderHandBack", "LadderHandWrap", "LadderStickClimb" }))
             return !g_PhysicalLadders;
-        if (is({ "ValveUseButton" }))
+        if (is({ "ValveUseButton", "LeverHandOut" }))
             return !g_PhysicalValves;
         if (is({ "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft" }))
             return !g_PhysicalCarry;

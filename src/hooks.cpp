@@ -1224,14 +1224,45 @@ namespace
         g_OrigParticleCollectionSimulate(ecx, dt, flag);
     }
 
+    void SnapCarriedProp(bool frameStart);
+
+    // Frame start (OnRenderStart, client+0xF3530) calls ParticleMgr()->Simulate
+    // once, after the interpolation and before the threaded bone setup: a
+    // carried prop snapped to the hand here gets its bones (and the particles
+    // / sparks it emits) built at the hand. Snapping it only per eye view
+    // (RenderView) moved its origin after the bones were cached, so the model
+    // was drawn at the interpolated server pose, ~cl_interp behind the hand.
     using ParticleMgrSimulateFn = void(__thiscall*)(void* self, float dt);
     ParticleMgrSimulateFn g_OrigParticleMgrSimulate = nullptr;
-    void __fastcall ParticleMgrSimulateProf(void* ecx, void* edx, float dt)
+    void __fastcall ParticleMgrSimulateHook(void* ecx, void* edx, float dt)
     {
         (void)edx;
+        SnapCarriedProp(true);
         BMVR_PROF("client ParticleMgr()->Simulate");
         g_OrigParticleMgrSimulate(ecx, dt);
     }
+}
+
+// Always on (one call per frame): the carry snap above; PerfLog times it.
+static void InstallParticleMgrSimulateHook(uintptr_t client)
+{
+    if (g_OrigParticleMgrSimulate)
+        return;
+    static const unsigned char kPmSim[] = { 0x55, 0x8B, 0xEC, 0x83, 0x79, 0x64, 0x00 };
+    auto* fn = reinterpret_cast<unsigned char*>(client + Offsets::kClientParticleMgrSimulateRva);
+    if (std::memcmp(fn, kPmSim, sizeof(kPmSim)) != 0)
+    {
+        Game::logMsg("ParticleMgr::Simulate client+0x%X prologue MISMATCH (carried props drawn per eye only)",
+            Offsets::kClientParticleMgrSimulateRva);
+        Game::noteMissingOffset("ParticleMgr::Simulate (carried prop at the hand before bone setup)");
+        return;
+    }
+    const bool ok = MH_CreateHook(fn, reinterpret_cast<void*>(&ParticleMgrSimulateHook),
+                        reinterpret_cast<void**>(&g_OrigParticleMgrSimulate)) == MH_OK
+        && MH_EnableHook(fn) == MH_OK;
+    if (!ok)
+        g_OrigParticleMgrSimulate = nullptr;
+    Game::logMsg("ParticleMgr::Simulate hook %s (carried prop snapped before bone setup)", ok ? "on" : "FAILED");
 }
 
 static void InstallBoneParticleProf(uintptr_t client)
@@ -1243,13 +1274,11 @@ static void InstallBoneParticleProf(uintptr_t client)
     static const unsigned char kBones[] = { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x68, 0x0E, 0x00, 0x00 };
     static const unsigned char kBuild[] = { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x40, 0x01, 0x00, 0x00 };
     static const unsigned char kPcSim[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x30 };
-    static const unsigned char kPmSim[] = { 0x55, 0x8B, 0xEC, 0x83, 0x79, 0x64, 0x00 };
     const H hooks[] = {
         { Offsets::kClientFrameStartRva, kFrame, sizeof(kFrame), reinterpret_cast<void*>(&ClientFrameStartProf), reinterpret_cast<void**>(&g_OrigClientFrameStart), "frame start" },
         { Offsets::kClientSetupBonesRva, kBones, sizeof(kBones), reinterpret_cast<void*>(&SetupBonesProf), reinterpret_cast<void**>(&g_OrigSetupBones), "SetupBones" },
         { Offsets::kClientBuildTransformationsRva, kBuild, sizeof(kBuild), reinterpret_cast<void*>(&BuildTransformationsProf), reinterpret_cast<void**>(&g_OrigBuildTransformations), "BuildTransformations" },
         { Offsets::kClientParticleCollectionSimulateRva, kPcSim, sizeof(kPcSim), reinterpret_cast<void*>(&ParticleCollectionSimulateProf), reinterpret_cast<void**>(&g_OrigParticleCollectionSimulate), "CParticleCollection::Simulate" },
-        { Offsets::kClientParticleMgrSimulateRva, kPmSim, sizeof(kPmSim), reinterpret_cast<void*>(&ParticleMgrSimulateProf), reinterpret_cast<void**>(&g_OrigParticleMgrSimulate), "ParticleMgr::Simulate" },
     };
     for (const H& h : hooks)
     {
@@ -2093,6 +2122,7 @@ static void InstallPixelVisPerEye()
     InstallRenderLightShadowHook(client);
     InstallEngineWorldBatchStats();
     InstallBoneParticleProf(client);
+    InstallParticleMgrSimulateHook(client);
     InstallFlareHooks(client);
     // Headless A/B aid: BMVR_PIXELVIS_NOGRACE=1 keeps the stock 1-frame age.
     char noGrace[8] = {};
@@ -11041,9 +11071,17 @@ namespace
         CallSetAbsOriginAngles(dot, origin3, angles3);
     }
 
+    // Local player's abs origin when this frame's view origin was set: the
+    // frame-start carry snap runs before RenderView, so the body origin is
+    // still last frame's; the player's movement since is added.
+    Vector g_CarrySetupPlayerAbs{};
+    bool g_CarrySetupPlayerAbsValid = false;
+
     // Physical carry: the held prop drawn at the hand's latest pose
-    // (VR::PhysicalCarryDrawPose), not the last server tick's.
-    void SnapCarriedProp()
+    // (VR::PhysicalCarryDrawPose), not the last server tick's. frameStart:
+    // called before the frame's bone setup (ParticleMgrSimulateHook), which
+    // is what the model is drawn with; the per-eye calls move only its origin.
+    void SnapCarriedProp(bool frameStart)
     {
         if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
             return;
@@ -11056,6 +11094,16 @@ namespace
         C_BaseEntity* ent = Hooks::m_Game->GetClientEntity(index);
         if (!ent)
             return;
+        if (frameStart)
+        {
+            Vector now{};
+            if (g_CarrySetupPlayerAbsValid && Hooks::m_Game->LocalPlayerAbsOrigin(now))
+            {
+                const Vector moved = now - g_CarrySetupPlayerAbs;
+                if (moved.LengthSqr() < 64.f * 64.f)   // a teleport / level change: no shift
+                    o += moved;
+            }
+        }
         static int s_loggedIndex = 0;
         if (s_loggedIndex != index)
         {
@@ -12890,6 +12938,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
     if (m_VR && mainView)
     {
         m_VR->m_SetupOrigin = setup.origin;
+        g_CarrySetupPlayerAbsValid = m_Game && m_Game->LocalPlayerAbsOrigin(g_CarrySetupPlayerAbs);
         // Xen fog noise "Centre eye": one point both eyes' fog passes share.
         const Vector centre = m_VR->GetViewOrigin(setup.origin);
         bmvr::SetXenFogAnchor(centre.x, centre.y, centre.z);
@@ -12960,7 +13009,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         }
         view.angles = m_VR->GetViewAngle();
         SnapRpgLaserDot();
-        SnapCarriedProp();
+        SnapCarriedProp(false);
         if (stereo)
             view.origin = leftEye ? m_VR->GetViewOriginLeft(setup.origin)
                                   : m_VR->GetViewOriginRight(setup.origin);

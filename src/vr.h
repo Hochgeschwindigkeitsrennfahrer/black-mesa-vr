@@ -25,6 +25,7 @@
 struct D3D9_TEXTURE_VR_DESC;
 struct ModelRenderInfo_t;
 class Game;
+class C_BaseEntity;
 class ITexture;
 class IMaterial;
 class IMatRenderContext;
@@ -1288,6 +1289,10 @@ public:
     void PhysicalCarryServerTick(void* player);
     // scale: the drawn model scale to set (flare rows), 0 = leave it.
     bool PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float& scale) const;
+    // The prop the mod's physical carry holds (client entity, nullptr when
+    // none): hand and gun collision traces skip it (the carrying hand was
+    // pushed out of its own prop, the other hand bumped into it).
+    C_BaseEntity* CarriedPropClientEntity() const;
     // The grip holding a physical carry opened (UpdateUseGrab): snapshots the
     // hand velocity for the throw. True = a carried prop is in that hand (drop now).
     bool PhysicalCarryNoteGripOpen();
@@ -1320,7 +1325,10 @@ public:
     // LadderHandWrap: the glove holding a rung is turned so its fist closes
     // round the rung (vr_hands.cpp). Point on the rung + axis (thumb side).
     // curl: the finger curl for that ladder model (DEBUG ladder grip tuning).
-    bool LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl = nullptr, bool* eitherWay = nullptr) const;
+    // handSide (levers): unit direction, across the axis, the hand's knuckles
+    // must face (toward the player), else zero = the controller's roll.
+    bool LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl = nullptr, bool* eitherWay = nullptr,
+        Vector* handSide = nullptr) const;
     // DEBUG "LADDER GRIP TUNING" rows <-> VR/ladder_grip.txt for the ladder
     // model last held (game thread).
     void SyncLadderGripRows();

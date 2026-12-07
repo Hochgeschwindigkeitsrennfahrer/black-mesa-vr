@@ -1124,6 +1124,7 @@ namespace bmvr
     extern float g_CarryFlareGrip;
     extern float g_CarryFlareForward;
     extern float g_CarryFlareUp;
+    extern float g_LeverHandOut;
     extern float g_CarryFlareLeft;
     // Physical crouching: the head this many cm below the recenter height
     // crouches the player (back up 6 cm higher stands again). The view stays
