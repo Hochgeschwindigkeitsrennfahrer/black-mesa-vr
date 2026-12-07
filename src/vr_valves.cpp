@@ -1440,6 +1440,9 @@ namespace lever_tune
         if (g_Loaded)
             return;
         g_Loaded = true;
+        // Built-in tuning (the user's headset values 2026-12-07); the file overrides.
+        g_Grip["faf_lever_handle.mdl"] = Grip{ -3.5f, -2.5f, 0.f, 0.f, 0.f, 0.15f, 0.15f, 30.f };     // power / lift switches
+        g_Grip["jumpplatform_lever.mdl"] = Grip{ -5.f, 1.5f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };    // Xen jump-platform levers
         std::ifstream in(Path());
         std::string line;
         int n = 0;

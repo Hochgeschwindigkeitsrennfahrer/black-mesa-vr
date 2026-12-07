@@ -524,17 +524,17 @@ namespace bmvr
     bool g_PhysicalValves = false;   // developer row until tested in the headset (user 2026-12-07)
     bool g_PhysicalCarry = false;    // developer row until tested in the headset (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
-    float g_CarryFlareScale = 1.00f;   // flare drawn at this size while carried (client model scale; stays after the throw)
+    float g_CarryFlareScale = 0.80f;   // defaults = the user's headset tuning 2026-12-07; flare drawn at this size while carried (client model scale; stays after the throw)
     float g_CarryFlareTilt = 55.00f;   // flare axis, degrees up from the hand's forward
     float g_CarryFlareGrip = -3.00f;   // point of the flare in the fist, units along it from its centre (- = bottom)
-    float g_CarryFlareForward = 0.00f;   // flare moved along the hand's forward (units)
+    float g_CarryFlareForward = 1.50f;   // flare moved along the hand's forward (units)
     float g_CarryFlareUp = 0.00f;   // flare moved along the hand's up (units)
-    float g_XenLeverGain = 1.60f;   // Xen stick levers turn this much faster than the hand (user 2026-12-07: pushed too far before it fired)
-    float g_XenLeverLength = 1.30f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-07: had to bend over)
-    float g_CarryFlareLeft = 0.00f;   // flare moved toward the hand's left (units; left hand, mirrored in the right)
-    float g_CarryFlareFingerCurl = 0.80f;   // glove holding a carried flare: finger curl (0 open .. 1 closed)
-    float g_CarryFlareThumbCurl = 0.60f;    // and its thumb curl
-    float g_CarryFlareThumbSwing = 0.f;     // and its thumb in toward the palm (+) / out, degrees
+    float g_XenLeverGain = 1.80f;   // Xen stick levers turn this much faster than the hand (user 2026-12-07: pushed too far before it fired)
+    float g_XenLeverLength = 1.20f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-07: had to bend over)
+    float g_CarryFlareLeft = -1.00f;   // flare moved toward the hand's left (units; left hand, mirrored in the right)
+    float g_CarryFlareFingerCurl = 0.10f;   // glove holding a carried flare: finger curl (0 open .. 1 closed)
+    float g_CarryFlareThumbCurl = 0.00f;    // and its thumb curl
+    float g_CarryFlareThumbSwing = 5.f;     // and its thumb in toward the palm (+) / out, degrees
     bool g_PhysicalCrouch = false;
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
