@@ -703,12 +703,14 @@ void VR::SampleThrowHand()
     Vector body = BodyOrigin();
     if (body.LengthSqr() <= 1.f)
         return;
-    // Satchel (VrSatchelHands): the left hand throws.
-    const Vector hand = m_ThrowFromLeft.load(std::memory_order_relaxed)
-        ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
+    // Satchel (VrSatchelHands): the left hand throws. Physical carry: the
+    // carrying hand, released by its grip (CarryThrowRelease), not the trigger.
+    const int carryHand = m_CarryThrowHand.load(std::memory_order_acquire);
+    const bool leftHand = carryHand >= 0 ? carryHand == 1 : m_ThrowFromLeft.load(std::memory_order_relaxed);
+    const Vector hand = leftHand ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
     const double now = ThrowNowSec();
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    const bool attack = (m_HeldButtons.load(std::memory_order_acquire) & IN_ATTACK) != 0;
+    const bool attack = carryHand < 0 && (m_HeldButtons.load(std::memory_order_acquire) & IN_ATTACK) != 0;
     if (!m_ThrowAttackHeld && attack)
         m_ThrowPressT = now;   // pin pulled
     if (m_ThrowAttackHeld && !attack && now >= m_ThrowReleaseLockUntil)
@@ -720,6 +722,30 @@ void VR::SampleThrowHand()
     m_ThrowHandWorld = hand;
     m_ThrowBodyWorld = body;
     m_ThrowHandValid = true;
+}
+
+void VR::CarryThrowBegin(bool left)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    m_CarryThrowHand.store(left ? 1 : 0, std::memory_order_release);
+    m_ThrowAttackHeld = false;
+    m_ThrowPressT = ThrowNowSec();
+    m_ThrowReleaseT = 0.0;
+}
+
+void VR::CarryThrowRelease()
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (m_CarryThrowHand.load(std::memory_order_acquire) < 0)
+        return;
+    m_ThrowReleaseT = ThrowNowSec();
+    m_ThrowReleaseOffset = m_ThrowHandWorld - m_ThrowBodyWorld;
+}
+
+void VR::CarryThrowEnd()
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    m_CarryThrowHand.store(-1, std::memory_order_release);
 }
 
 bool VR::TryGetThrowOrigin(Vector& out)

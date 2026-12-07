@@ -12,12 +12,17 @@
 //  - it is drawn at the hand's latest pose while the server prop follows its
 //    target (VR::PhysicalCarryDrawPose, called per eye view), not where the
 //    last server tick + interpolation left it;
+//  - a flare (prop_flare, also a weapon) sits in the fist instead: lower
+//    end in the palm, burning end up and forward (kFlare*);
 //  - letting go drops it at once (no wait to tell a carry from train
-//    controls: the server says what is held) and it leaves with the hand's
-//    velocity at the moment the grip opened (IPhysicsObject::SetVelocity on
-//    the detached prop; the game's own detach keeps the shadow controller's
-//    velocity, which by then is the follow-through, clamped to 1.5 x
-//    sv_speed_run). A slow hand is a plain drop.
+//    controls: the server says what is held) and it is thrown like a hand
+//    grenade: the grenade throw estimator (VR::TryGetThrowVelocity, same
+//    samples, Throw strength and stroke mode) on the carrying hand, grip
+//    open = the release, plus the player's velocity, set with
+//    IPhysicsObject::SetVelocity on the detached prop (the game's own detach
+//    keeps the shadow controller's velocity, which by then is the
+//    follow-through, clamped to 1.5 x sv_speed_run). A flare also tumbles
+//    end over end. A slow hand is a plain drop.
 // Approach after HL2VR (CVRPlayerPickupController::Init /
 // GetObjectOffsetInHandSpace, CVRHandMotionController::DetachEntity,
 // CVRPlayerHand::ShouldClientOverrideControllerPosition). BM's classes are
@@ -45,7 +50,13 @@ namespace
     constexpr float kDrawMaxErr = 12.f;      // server prop this far off its target: drawn where the server has it
     constexpr float kHullHalf = 16.f, kHullHeight = 72.f, kHullMargin = 2.f;
     constexpr float kThrowMinSpeed = 60.f;   // hand slower than this at the release: a plain drop (u/s)
-    constexpr float kThrowMaxSpeed = 500.f;  // ~13 m/s
+    constexpr float kThrowMaxSpeed = 500.f;  // ~13 m/s; flares: the grenade estimator's cap
+    // Flare in the fist (hand frame forward/left/up, model +z = burning end,
+    // hull z -6.5..6.2): its axis tilted this far up from the hand's forward,
+    // gripped this far below the model centre, the grip at the hand point.
+    constexpr float kFlareTiltDeg = 55.f;
+    constexpr float kFlareGripZ = -3.f;
+    constexpr float kFlareSpinDeg = 540.f;   // thrown flare: end over end (local y, deg/s)
 
     // 3x3 rotation, columns forward / left / up (Source AngleMatrix).
     struct Mat3
@@ -107,7 +118,7 @@ namespace
     }
 
     // Server fields, resolved once per datamap.
-    struct PlayerFields { const void* map = nullptr; int useEntity = -1, absOrigin = -1; } g_PlayerF;
+    struct PlayerFields { const void* map = nullptr; int useEntity = -1, absOrigin = -1, absVelocity = -1; } g_PlayerF;
     struct PickupFields { const void* map = nullptr; int grab = -1, attached = -1; } g_PickupF;
     struct PropFields
     {
@@ -123,7 +134,9 @@ namespace
         g_PlayerF.map = map;
         g_PlayerF.useEntity = FindField(map, "m_hUseEntity", kFieldEHandle);
         g_PlayerF.absOrigin = FindField(map, "m_vecAbsOrigin", kFieldPositionVector);
-        Game::logMsg("Physical carry: player fields useEntity 0x%X absOrigin 0x%X", g_PlayerF.useEntity, g_PlayerF.absOrigin);
+        g_PlayerF.absVelocity = FindField(map, "m_vecAbsVelocity", kFieldVector);
+        Game::logMsg("Physical carry: player fields useEntity 0x%X absOrigin 0x%X absVelocity 0x%X",
+            g_PlayerF.useEntity, g_PlayerF.absOrigin, g_PlayerF.absVelocity);
     }
 
     void ResolvePickup(const void* map)
@@ -246,7 +259,7 @@ namespace
         return ok;
     }
 
-    bool PhysSetVelocity(void* prop, const Vector& v)
+    bool PhysSetVelocity(void* prop, const Vector& v, const Vector* angular = nullptr)
     {
         void* phys = PropPhys(prop);
         void* fn = PhysSlot(phys, Offsets::kIPhysicsObject_SetVelocityVt, Offsets::kCPhysicsObject_SetVelocity_VPhysics);
@@ -254,9 +267,14 @@ namespace
             return false;
         using Fn = void(__thiscall*)(void*, const Vector*, const void*);
         bool ok = false;
-        BMVR_TRY { reinterpret_cast<Fn>(fn)(phys, &v, nullptr); ok = true; }
+        BMVR_TRY { reinterpret_cast<Fn>(fn)(phys, &v, angular); ok = true; }
         __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
         return ok;
+    }
+
+    bool IsFlareClass(const char* cls)
+    {
+        return cls && strstr(cls, "Flare") != nullptr;
     }
 
     double NowSec()
@@ -288,8 +306,8 @@ namespace
         void* restoreEnt = nullptr;
         int restoreIndex = 0;
         double releaseT = 0.0;
-        bool throwPending = false;   // grip opened: hand velocity below, applied after the detach
-        Vector throwVel{};
+        bool flare = false;
+        bool throwPending = false;   // grip opened: thrown after the game's detach
         double throwT = 0.0;
         int measureTicks = 0;
         float handSpeedAtRelease = 0.f;
@@ -308,44 +326,6 @@ namespace
         float err = 0.f;
     } g_Shared;
 
-    // Hand positions (world) for the release velocity.
-    struct HandSample { double t = 0.0; Vector p{}; };
-    constexpr int kHandSamples = 32;
-    HandSample g_Hand[2][kHandSamples];
-    int g_HandNext[2] = { 0, 0 };
-
-    void PushHand(int h, const Vector& p)
-    {
-        HandSample& s = g_Hand[h][g_HandNext[h]];
-        s.t = NowSec();
-        s.p = p;
-        g_HandNext[h] = (g_HandNext[h] + 1) % kHandSamples;
-    }
-
-    // Average hand velocity over the last ~0.1 s (world units/s).
-    bool HandVelocity(int h, Vector& v)
-    {
-        const int newest = (g_HandNext[h] + kHandSamples - 1) % kHandSamples;
-        const HandSample& a = g_Hand[h][newest];
-        if (a.t <= 0.0)
-            return false;
-        for (int k = 1; k < kHandSamples; ++k)
-        {
-            const HandSample& b = g_Hand[h][(newest - k + kHandSamples) % kHandSamples];
-            if (b.t <= 0.0)
-                return false;
-            const double dt = a.t - b.t;
-            if (dt >= 0.08)
-            {
-                if (dt > 0.3)
-                    return false;
-                v = (a.p - b.p) * static_cast<float>(1.0 / dt);
-                return true;
-            }
-        }
-        return false;
-    }
-
     void PublishShared()
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);
@@ -360,13 +340,10 @@ namespace
 
 bool VR::CarryHandPose(bool left, Vector& origin, QAngle& angles) const
 {
-    if (left ? !m_LeftControllerTrackingValid : !m_RightControllerTrackingValid)
+    // Where that glove is drawn (the bare controller point sat a hand's width
+    // beside the drawn left glove, headless 2026-12-07).
+    if (!HandWorldPoseForDraw(!left, origin, angles))
         return false;
-    const Vector body = BodyOrigin();
-    if (body.LengthSqr() <= 1.f)
-        return false;
-    origin = left ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
-    angles = left ? GetLeftControllerAbsAngle() : GetRightControllerAbsAngle();
     return origin.LengthSqr() > 1.f;
 }
 
@@ -454,13 +431,26 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         g_C.left = left;
         g_C.localPos = ApplyT(handRot, origin - hand);
         g_C.localRot = MulT(handRot, propRot);
+        const char* cls = DataMapClass(omap);
+        g_C.flare = IsFlareClass(cls);
+        if (g_C.flare)
+        {
+            // In the fist: model z (burning end) up and forward, model y
+            // along the hand's left, gripped at kFlareGripZ.
+            float sn = 0.f, cs = 1.f;
+            SinCos(DEG2RAD(kFlareTiltDeg), &sn, &cs);
+            g_C.localRot.c[0] = Vector(sn, 0.f, -cs);
+            g_C.localRot.c[1] = Vector(0.f, 1.f, 0.f);
+            g_C.localRot.c[2] = Vector(cs, 0.f, sn);
+            g_C.localPos = g_C.localRot.c[2] * -kFlareGripZ;
+        }
+        CarryThrowBegin(left);
         int group = -1;
         if (ReadAt(prop, g_PropF.group, group) && group != kCollisionGroupInteractiveDebris
             && WriteAt(prop, g_PropF.group, kCollisionGroupInteractiveDebris))
             g_C.savedGroup = group;
-        const char* cls = DataMapClass(omap);
-        Game::logMsg("Physical carry: grab %s hand, entity %d '%s', offset (%.1f %.1f %.1f) |%.1f|, pulled in %.1f, size (%.0f %.0f %.0f), group %d -> %d",
-            left ? "left" : "right", index, cls ? cls : "?", g_C.localPos.x, g_C.localPos.y, g_C.localPos.z,
+        Game::logMsg("Physical carry: grab %s hand, entity %d '%s'%s, offset (%.1f %.1f %.1f) |%.1f|, pulled in %.1f, size (%.0f %.0f %.0f), group %d -> %d",
+            left ? "left" : "right", index, cls ? cls : "?", g_C.flare ? " (flare: in the fist)" : "", g_C.localPos.x, g_C.localPos.y, g_C.localPos.z,
             g_C.localPos.Length(), pulled, size.x, size.y, size.z, group,
             g_C.savedGroup >= 0 ? kCollisionGroupInteractiveDebris : group);
     }
@@ -478,14 +468,6 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
 
 void VR::PhysicalCarryServerTick(void* player)
 {
-    // Hand samples for the release velocity, both hands, every tick.
-    for (int h = 0; h < 2; ++h)
-    {
-        Vector o{};
-        QAngle a{};
-        if (CarryHandPose(h == 0, o, a))
-            PushHand(h, o);
-    }
     if (!m_Game)
         return;
     const void* pmap = player ? DataMapOf(player) : nullptr;
@@ -499,23 +481,29 @@ void VR::PhysicalCarryServerTick(void* player)
         const bool gone = m_Game->ServerEntityByIndex(g_C.index) != g_C.ent;
         if (!held || gone || !bmvr::g_PhysicalCarry)
         {
+            // Thrown like a hand grenade: the grenade estimator on this
+            // hand, grip open = the release. Only when the grip opened: a
+            // game drop (blocked prop, alt-fire) keeps the game's velocity.
             Vector hv{};
-            const bool haveV = g_C.throwPending || HandVelocity(g_C.left ? 0 : 1, hv);
-            if (g_C.throwPending)
-                hv = g_C.throwVel;
+            const bool haveV = g_C.throwPending && TryGetThrowVelocity(hv);
+            CarryThrowEnd();
             g_C.active = false;
             g_C.handSpeedAtRelease = haveV ? hv.Length() : -1.f;
-            // Thrown: the hand's velocity when the grip opened.
             const char* how = "drop";
-            // Only when the grip opened: a game drop (blocked prop, alt-fire)
-            // keeps the game's velocity.
-            if (!gone && !held && g_C.throwPending && bmvr::g_PhysicalCarry && hv.Length() >= kThrowMinSpeed)
+            if (!gone && !held && haveV && bmvr::g_PhysicalCarry && hv.Length() >= kThrowMinSpeed)
             {
                 Vector v = hv;
                 const float s = v.Length();
-                if (s > kThrowMaxSpeed)
+                if (!g_C.flare && s > kThrowMaxSpeed)
                     v = v * (kThrowMaxSpeed / s);
-                how = PhysSetVelocity(g_C.ent, v) ? "throw" : "throw failed";
+                Vector playerVel{};
+                if (pmap && g_PlayerF.absVelocity > 0)
+                    ReadAt(player, g_PlayerF.absVelocity, playerVel);
+                v += playerVel;
+                const Vector spin(0.f, kFlareSpinDeg, 0.f);
+                how = PhysSetVelocity(g_C.ent, v, g_C.flare ? &spin : nullptr) ? "throw" : "throw failed";
+                if (bmvr::g_PerfLog)
+                    LogLastThrow();
             }
             g_C.releaseT = NowSec();
             g_C.measureTicks = gone ? 0 : 8;
@@ -583,9 +571,8 @@ bool VR::PhysicalCarryNoteGripOpen()
 {
     if (!bmvr::g_PhysicalCarry || !g_C.active)
         return false;
-    Vector v{};
-    g_C.throwPending = HandVelocity(g_C.left ? 0 : 1, v);
-    g_C.throwVel = v;
+    CarryThrowRelease();
+    g_C.throwPending = true;
     g_C.throwT = NowSec();
     return true;
 }

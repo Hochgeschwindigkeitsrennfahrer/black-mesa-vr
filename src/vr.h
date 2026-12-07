@@ -1281,6 +1281,13 @@ public:
     // The grip holding a physical carry opened (UpdateUseGrab): snapshots the
     // hand velocity for the throw. True = a carried prop is in that hand (drop now).
     bool PhysicalCarryNoteGripOpen();
+    // Physical carry throws use the grenade estimator (TryGetThrowVelocity)
+    // on the carrying hand: Begin at the grab (samples that hand, pin pulled),
+    // Release at the grip open, End after the throw.
+    void CarryThrowBegin(bool left);
+    void CarryThrowRelease();
+    void CarryThrowEnd();
+    std::atomic<int> m_CarryThrowHand{ -1 };   // -1 none, 0 right, 1 left (physical)
     bool CarryHandPose(bool left, Vector& origin, QAngle& angles) const;
     struct ValvePin
     {
@@ -2523,6 +2530,7 @@ private:
     ThrowSample m_ThrowSamples[kThrowSamples]{};
     int m_ThrowSampleNext = 0;
     int64_t m_ThrowLastPoseNs = 0;
+    int m_ThrowSampleHand = -1;                  // physical hand of the samples (1 = left); a switch clears them
     Vector m_ThrowLastLocal{};
     Vector m_ThrowHandWorld{};
     Vector m_ThrowBodyWorld{};
