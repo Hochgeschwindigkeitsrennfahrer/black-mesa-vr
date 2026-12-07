@@ -972,7 +972,9 @@ void VR::PhysicalValveServerTick(void* player)
             }
             else if (!l.done && pendingIndex == index && pendingDeg != 0.f)
             {
-                float f = l.f + pendingDeg / r.range;
+                // Stick levers geared (XenLeverGain): less hand travel.
+                const float gain = l.stick ? bmvr::g_XenLeverGain : 1.f;
+                float f = l.f + gain * pendingDeg / r.range;
                 f = f < 0.f ? 0.f : (f > 1.f ? 1.f : f);
                 if (f != l.f)
                 {

@@ -530,6 +530,7 @@ namespace bmvr
     float g_CarryFlareForward = 0.00f;   // flare moved along the hand's forward (units)
     float g_CarryFlareUp = 0.00f;   // flare moved along the hand's up (units)
     float g_LeverHandOut = 1.00f;   // lever fist centre moved from the handle toward the player (units)
+    float g_XenLeverGain = 1.60f;   // Xen stick levers turn this much faster than the hand (user 2026-12-07: pushed too far before it fired)
     float g_XenLeverLength = 1.30f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-07: had to bend over)
     float g_CarryFlareLeft = 0.00f;   // flare moved toward the hand's left (units)
     bool g_PhysicalCrouch = false;
@@ -1700,6 +1701,12 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= -2.00f && v <= 6.00f)
                     g_LeverHandOut = v;
+            }
+            else if (std::strcmp(n, "XenLeverGain") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 1.00f && v <= 3.00f)
+                    g_XenLeverGain = v;
             }
             else if (std::strcmp(n, "XenLeverLength") == 0)
             {

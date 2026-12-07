@@ -1129,6 +1129,10 @@ namespace bmvr
     // the side) drawn this much bigger, scaled about the pivot (client model
     // scale only: saves and the server keep 1). 1 = the game's size.
     extern float g_XenLeverLength;
+    // Xen stick levers: the handle turns this many times the hand's angle
+    // about the pivot (shorter hand travel for the full throw; the handle
+    // still follows the hand, never finishes on its own while held).
+    extern float g_XenLeverGain;
     extern float g_CarryFlareLeft;
     // Physical crouching: the head this many cm below the recenter height
     // crouches the player (back up 6 cm higher stands again). The view stays
