@@ -581,11 +581,16 @@ void VR::UpdateCrowbarMelee()
             hitPos = shaftStart + along * t;
         }
     }
-    // From the real head, not m_SetupOrigin: physical crouching adds the
-    // engine's crouch drop back there (PhysicalCrouchViewOffset), so it
-    // stays at standing height. Aimed from up there, a hit in a vent went
-    // steeply down into the floor (report 2026-12-05).
-    Vector eye = m_SetupOrigin.LengthSqr() > 1.f ? GetViewOrigin(m_SetupOrigin) : body;
+    // Aim from the game's own eye (EyePosition: origin + view offset, ducked
+    // when crouched), where the server's melee ray starts. Not m_SetupOrigin
+    // (physical crouch keeps it at standing height: hits in a vent went into
+    // the floor, 2026-12-05) and not the real head either (physically
+    // crouched it stays ~10 u above the ducked eye, so the parallel server
+    // ray still passed under the target, 2026-12-07). Button crouch: the
+    // head is at the ducked eye anyway.
+    Vector eye{};
+    if (!m_Game->LocalPlayerEyePosition(eye))
+        eye = m_SetupOrigin.LengthSqr() > 1.f ? GetViewOrigin(m_SetupOrigin) : body;
     Vector toHit = hitPos - eye;
     if (VectorNormalize(toHit) <= 0.01f)
         toHit = dir;
@@ -602,12 +607,16 @@ void VR::UpdateCrowbarMelee()
     m_PerformingMelee = true;
     PulseAimHaptic(3999);
 
-    static int s_hitLog;
-    if (s_hitLog < 16)
+    // Own budget while physically crouched, so those swings still log late
+    // in a session.
+    static int s_hitLog, s_crouchHitLog;
+    int& hitLog = m_CrouchView.active ? s_crouchHitLog : s_hitLog;
+    if (hitLog < 16)
     {
-        Game::logMsg("Crowbar MotionSwing hit vel=%.0f in/s origin=(%.1f,%.1f,%.1f) frac=%.2f",
-            velocityIps, m_MeleeTraceOrigin.x, m_MeleeTraceOrigin.y, m_MeleeTraceOrigin.z, tr.fraction);
-        ++s_hitLog;
+        Game::logMsg("Crowbar MotionSwing hit vel=%.0f in/s origin=(%.1f,%.1f,%.1f) frac=%.2f eye z=%.1f%s pitch=%.0f",
+            velocityIps, m_MeleeTraceOrigin.x, m_MeleeTraceOrigin.y, m_MeleeTraceOrigin.z, tr.fraction,
+            eye.z, m_CrouchView.active ? " (physical crouch)" : "", m_MeleeBladeAngles.x);
+        ++hitLog;
     }
 }
 

@@ -1192,6 +1192,32 @@ bool Game::LocalPlayerAbsOrigin(Vector& out)
     return out.LengthSqr() > 0.f;
 }
 
+bool Game::LocalPlayerEyePosition(Vector& out)
+{
+    if (!m_EngineClient || !m_ClientEntityList)
+        return false;
+    const int local = m_EngineClient->GetLocalPlayer();
+    void* player = local > 0 ? m_ClientEntityList->GetClientEntity(local) : nullptr;
+    if (!player)
+        return false;
+    BMVR_TRY
+    {
+        using FnPos = Vector*(__thiscall*)(void*, Vector*);
+        void** vt = *reinterpret_cast<void***>(player);
+        FnPos pos = vt ? reinterpret_cast<FnPos>(vt[Offsets::kCBasePlayer_EyePositionVt / 4]) : nullptr;
+        if (!pos)
+            return false;
+        Vector* ret = pos(player, &out);
+        if (ret && ret != &out)
+            out = *ret;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+    return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z) && out.LengthSqr() > 1.f;
+}
+
 bool Game::LocalPlayerVelocity(Vector& out)
 {
     // DT_LocalPlayerExclusive m_vecVelocity[0] (Ghidra FUN_100b7240; datamap 0xF8 too).

@@ -112,6 +112,10 @@ public:
     const char* LocalPlayerGroundNetworkName();
     int LocalPlayerWaterLevel();
     bool LocalPlayerAbsOrigin(Vector& out);
+    // The game's own eye (C_BasePlayer::EyePosition = origin + view offset,
+    // ducked when crouched): where the server's melee/use traces start. Not
+    // the VR head (physical crouch keeps the view higher than this).
+    bool LocalPlayerEyePosition(Vector& out);
     // m_vecVelocity of the local player: its own movement, without what a
     // parent (intro tram) or pusher carries. False = unreadable.
     bool LocalPlayerVelocity(Vector& out);
