@@ -468,6 +468,11 @@ public:
     void NoteViewmodelBeamHidden(bool hide) { m_ViewmodelBeamHidden.store(hide, std::memory_order_relaxed); }
     // Muzzle in the gun frame, from the bones as drawn (viewmodel DME).
     void NoteDrawnMuzzleLocal(const Vector& local);
+    // Left-handed mode: normal of the plane the gun is reflected across, in
+    // the gun's own frame (forward, right, up) = the aim's right vector.
+    // Not the gun's right: the per-weapon pose angles turn the gun off the
+    // aim, and a reflection across the gun's own plane doubled that turn.
+    Vector GunMirrorNormalLocal() const;
     // Viewmodel clip state (game thread, weapon's own viewmodel header):
     // idle / lowered (idletolow, lowidle, lowtoidle) / other. The stock
     // off-hand finger sample waits for a settled idle.

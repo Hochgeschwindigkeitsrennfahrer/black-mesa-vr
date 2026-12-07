@@ -19095,6 +19095,30 @@ float VR::LeftSupportGripValue() const
 
 namespace vm_numpad { float SupportForwardCm(const std::string& key); }
 
+Vector VR::GunMirrorNormalLocal() const
+{
+    // The gun basis is the aim basis turned by the pose angles
+    // (ApplyViewmodelBasisOffsets; the two-hand turn and recoil turn both
+    // together, GetAimAngles undoes the same three). Built here in aim
+    // coordinates, so the aim's right (0,1,0) in gun coordinates is the
+    // y component of each gun axis. Pistols (no yaw/roll) get (0,1,0), the
+    // old plane; long guns pointed the barrel 2 x yaw off the aim (user
+    // 2026-12-07: laser far left of the gun on all but the pistols).
+    float ox = 0.f, oy = 0.f, oz = 0.f, ax = 0.f, ay = 0.f, az = 0.f;
+    ResolveWeaponViewmodelPose(ox, oy, oz, ax, ay, az);
+    Vector f(1.f, 0.f, 0.f), r(0.f, 1.f, 0.f), u(0.f, 0.f, 1.f);
+    f = VectorRotate(f, u, ay);
+    r = VectorRotate(r, u, ay);
+    f = VectorRotate(f, r, ax);
+    u = VectorRotate(u, r, ax);
+    r = VectorRotate(r, f, az);
+    u = VectorRotate(u, f, az);
+    Vector n(f.y, r.y, u.y);
+    if (VectorNormalize(n) < 0.5f)
+        return Vector(0.f, 1.f, 0.f);
+    return n;
+}
+
 bool VR::ResolveOffhandGripLocal(float& gx, float& gy, float& gz) const
 {
     // Per-weapon support-hand trim along the gun (VR panel DEBUG row,
@@ -19129,7 +19153,14 @@ bool VR::ResolveOffhandGripLocal(float& gx, float& gy, float& gz) const
     // the MP5 could not be taken). Bone-sampled spots (shotgun, crossbow,
     // RPG) come mirrored already (hooks.cpp SampleViewmodelOffhandGrip).
     if (bmvr::g_LeftHanded)
-        gy = -gy;
+    {
+        const Vector n = GunMirrorNormalLocal();
+        Vector g(gx, gy, gz);
+        g = g - n * (2.f * g.Dot(n));
+        gx = g.x;
+        gy = g.y;
+        gz = g.z;
+    }
     if (m_VmClass.offhandPistol)
         return std::fabs(gy) > 0.3f || gx > 0.3f;
     return gx > 0.5f;

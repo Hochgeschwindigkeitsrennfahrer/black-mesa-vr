@@ -15061,6 +15061,13 @@ static bool IsGlowCountDepthRange(float zNear, float zFar)
     return zNear == 0.f && zFar > 0.0099f && zFar < 0.0101f;
 }
 
+// Left-handed mode: CW culling set for the viewmodel range on this thread's
+// context (dDepthRange). Each viewmodel draw re-sets it (DME): the game's
+// C_BaseViewModel::DrawModel puts CullMode(CCW) back after every viewmodel,
+// so only the first one drew right; after a satchel throw the radio draws
+// first and the bag came out inside-out (user 2026-12-07).
+static thread_local bool t_VmCullFlipped = false;
+
 // Left-handed mode: the viewmodel is drawn reflected (GunMirror), which turns
 // its triangles' winding around; drawn with the usual culling it would show
 // its inside. DrawViewModels brackets the viewmodels with DepthRange(0, 0.1)
@@ -15107,7 +15114,7 @@ void __fastcall Hooks::dDepthRange(void* ecx, void* edx, float zNear, float zFar
     (void)edx;
     NoteMatContext(ecx);
     {
-        static thread_local bool t_cullFlipped = false;
+        bool& t_cullFlipped = t_VmCullFlipped;
         const bool viewmodelRange = IsCompressedViewmodelDepthRange(zNear, zFar)
             && !IsGlowCountDepthRange(zNear, zFar);
         if (viewmodelRange && bmvr::g_LeftHanded && m_VR && m_VR->m_IsVREnabled && !t_cullFlipped)
@@ -16408,9 +16415,17 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 // the gun hand's controller, not the viewmodel origin: that
                 // sits well to the side of the grip, so the gun came out
                 // floating beside the hand (user 2026-11-30).
+                // Normal = the aim's right, not gr (GunMirrorNormalLocal), so
+                // the barrel stays on the aim.
                 t_Mirror.on = bmvr::g_LeftHanded;
                 t_Mirror.o = pivot;
-                t_Mirror.n = gr;
+                if (t_Mirror.on)
+                {
+                    const Vector nl = m_VR->GunMirrorNormalLocal();
+                    t_Mirror.n = gf * nl.x + gr * nl.y + gu * nl.z;
+                }
+                else
+                    t_Mirror.n = gr;
                 SampleViewmodelOffhandGrip(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                 // Tau / gluon held by the side handle: the glove follows the
                 // drawn handle (the same body-bone points as the grip sample)
@@ -16828,6 +16843,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         {
             if (isViewmodel && m_VR && m_VR->StereoWorldPassActive())
                 ForceStereoViewmodelWorldDepth(g_MatCtx);
+            if (isViewmodel && t_VmCullFlipped && g_MatCtx)
+                SetViewmodelCullMode(g_MatCtx, 1);
             const long long t0 = g_Cost.active ? QpcNow() : 0;
             hkDrawModelExecute.fOriginal(ecx, state, *infoToDraw, bonesToDraw);
             if (g_Cost.active)
