@@ -159,6 +159,13 @@ namespace
             { "Physical valves + levers", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
             // Carried props held like in the hand (vr_carry.cpp). Developer row, default off.
             { "Physical carry", RowKind::Toggle, "PhysicalCarry", &bmvr::g_PhysicalCarry, nullptr, 0, 0, 0, nullptr },
+            // Flare in the fist (size, axis tilt, grip point, offsets in units). Developer rows.
+            { "Flare in hand: size", RowKind::Number, "CarryFlareScale", nullptr, &bmvr::g_CarryFlareScale, 0.05f, 0.30f, 1.50f, "%.2fx" },
+            { "Flare in hand: tilt", RowKind::Number, "CarryFlareTilt", nullptr, &bmvr::g_CarryFlareTilt, 5.00f, -30.00f, 90.00f, "%.0f\xB0" },
+            { "Flare in hand: grip point", RowKind::Number, "CarryFlareGrip", nullptr, &bmvr::g_CarryFlareGrip, 0.50f, -6.00f, 6.00f, "%.1f" },
+            { "Flare in hand: forward", RowKind::Number, "CarryFlareForward", nullptr, &bmvr::g_CarryFlareForward, 0.50f, -6.00f, 6.00f, "%.1f" },
+            { "Flare in hand: up", RowKind::Number, "CarryFlareUp", nullptr, &bmvr::g_CarryFlareUp, 0.50f, -6.00f, 6.00f, "%.1f" },
+            { "Flare in hand: left", RowKind::Number, "CarryFlareLeft", nullptr, &bmvr::g_CarryFlareLeft, 0.50f, -6.00f, 6.00f, "%.1f" },
             // Crouch in real life below the recenter height minus this; the view stays at the real head.
             { "PHYSICAL CROUCHING", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Physical crouching", RowKind::Toggle, "PhysicalCrouch", &bmvr::g_PhysicalCrouch, nullptr, 0, 0, 0, nullptr },
@@ -645,6 +652,7 @@ namespace
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "PhysicalValves", "PhysicalCarry",
+            "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
@@ -1835,6 +1843,8 @@ namespace
             return g_SnapTurning;
         if (is({ "LadderBodyFollowsArms", "LadderCentreHead", "LadderGunHand", "LadderHandBack", "LadderHandWrap", "LadderStickClimb" }))
             return !g_PhysicalLadders;
+        if (is({ "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft" }))
+            return !g_PhysicalCarry;
         if (is({ "PhysicalCrouchDropCm" }))
             return !g_PhysicalCrouch;
         if (is({ "RoomscaleDeadzoneCm" }))

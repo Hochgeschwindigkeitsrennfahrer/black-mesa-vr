@@ -1277,7 +1277,8 @@ public:
     // release-speed log. Draw pose: the held prop at the hand now (per eye).
     bool PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang);
     void PhysicalCarryServerTick(void* player);
-    bool PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles) const;
+    // scale: the drawn model scale to set (flare rows), 0 = leave it.
+    bool PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float& scale) const;
     // The grip holding a physical carry opened (UpdateUseGrab): snapshots the
     // hand velocity for the throw. True = a carried prop is in that hand (drop now).
     bool PhysicalCarryNoteGripOpen();

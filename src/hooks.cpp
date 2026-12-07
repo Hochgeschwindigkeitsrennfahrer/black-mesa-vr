@@ -11050,7 +11050,8 @@ namespace
         int index = 0;
         Vector o{};
         QAngle a{};
-        if (!Hooks::m_VR->PhysicalCarryDrawPose(index, o, a))
+        float scale = 0.f;
+        if (!Hooks::m_VR->PhysicalCarryDrawPose(index, o, a, scale))
             return;
         C_BaseEntity* ent = Hooks::m_Game->GetClientEntity(index);
         if (!ent)
@@ -11063,6 +11064,26 @@ namespace
             BMVR_TRY { was = *reinterpret_cast<const Vector*>(reinterpret_cast<const char*>(ent) + Offsets::kCBaseEntity_AbsOrigin); }
             __except (EXCEPTION_EXECUTE_HANDLER) { was = o; }
             Game::logMsg("Physical carry: entity %d drawn at the hand (%.1f units from the interpolated pose)", index, (o - was).Length());
+        }
+        // Flare size row: the client model scale (the server never changes
+        // it, so the flare keeps this size after the throw).
+        if (scale > 0.f)
+        {
+            float* ms = reinterpret_cast<float*>(reinterpret_cast<char*>(ent) + Offsets::kC_BaseAnimating_ModelScale);
+            float was = 0.f;
+            BMVR_TRY
+            {
+                was = *ms;
+                if (was != scale)
+                    *ms = scale;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { was = scale; }
+            static float s_loggedScale = 0.f;
+            if (was != scale && s_loggedScale != scale)
+            {
+                s_loggedScale = scale;
+                Game::logMsg("Physical carry: flare %d drawn at size %.2f (was %.2f)", index, scale, was);
+            }
         }
         const float origin3[3] = { o.x, o.y, o.z };
         const float angles3[3] = { a.x, a.y, a.z };

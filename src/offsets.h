@@ -226,6 +226,9 @@ public:
     // (0x471090, from CGrabController::DetachEntity 0x471530) calls +0xCC. The prop's
     // IPhysicsObject*: server CBaseEntity m_pPhysicsObject (+0x1E4: CPlayerPickupController::Use
     // 0x472CAF reads it, then calls IsMoveable +0x28). Call only when the slot holds these RVAs.
+    // C_BaseAnimating m_flModelScale (client prediction datamap push 0x7C0, 2026-12-07):
+    // the carried flare's drawn size (vr_carry.cpp / SnapCarriedProp).
+    static constexpr int kC_BaseAnimating_ModelScale = 0x7C0;
     static constexpr int kIPhysicsObject_SetVelocityVt = 0xC4;
     static constexpr int kIPhysicsObject_GetVelocityVt = 0xCC;
     static constexpr int kCPhysicsObject_SetVelocity_VPhysics = 0x1AD20;

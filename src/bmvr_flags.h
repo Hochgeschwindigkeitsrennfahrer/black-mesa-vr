@@ -1116,6 +1116,12 @@ namespace bmvr
     // hand), does not block the player, is drawn at the hand's latest pose
     // and leaves the hand with its velocity.
     extern bool g_PhysicalCarry;
+    extern float g_CarryFlareScale;
+    extern float g_CarryFlareTilt;
+    extern float g_CarryFlareGrip;
+    extern float g_CarryFlareForward;
+    extern float g_CarryFlareUp;
+    extern float g_CarryFlareLeft;
     // Physical crouching: the head this many cm below the recenter height
     // crouches the player (back up 6 cm higher stands again). The view stays
     // at the real head: the engine's lower crouch eye is added back while

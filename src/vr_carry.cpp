@@ -51,11 +51,7 @@ namespace
     constexpr float kHullHalf = 16.f, kHullHeight = 72.f, kHullMargin = 2.f;
     constexpr float kThrowMinSpeed = 60.f;   // hand slower than this at the release: a plain drop (u/s)
     constexpr float kThrowMaxSpeed = 500.f;  // ~13 m/s; flares: the grenade estimator's cap
-    // Flare in the fist (hand frame forward/left/up, model +z = burning end,
-    // hull z -6.5..6.2): its axis tilted this far up from the hand's forward,
-    // gripped this far below the model centre, the grip at the hand point.
-    constexpr float kFlareTiltDeg = 55.f;
-    constexpr float kFlareGripZ = -3.f;
+    // Flare in the fist: developer rows bmvr::g_CarryFlare* (FlareHandPose).
     constexpr float kFlareSpinDeg = 540.f;   // thrown flare: end over end (local y, deg/s)
 
     // 3x3 rotation, columns forward / left / up (Source AngleMatrix).
@@ -272,6 +268,22 @@ namespace
         return ok;
     }
 
+    // Flare in the fist (hand frame forward/left/up, model +z = burning end,
+    // hull z -6.5..6.2): axis g_CarryFlareTilt up from the hand's forward,
+    // model y along the hand's left, the model point g_CarryFlareGrip (x the
+    // drawn size) at the hand point plus the forward/up/left offsets. Read
+    // every tick, so the rows act at once.
+    void FlareHandPose(Vector& localPos, Mat3& localRot)
+    {
+        float sn = 0.f, cs = 1.f;
+        SinCos(DEG2RAD(bmvr::g_CarryFlareTilt), &sn, &cs);
+        localRot.c[0] = Vector(sn, 0.f, -cs);
+        localRot.c[1] = Vector(0.f, 1.f, 0.f);
+        localRot.c[2] = Vector(cs, 0.f, sn);
+        localPos = localRot.c[2] * (-bmvr::g_CarryFlareGrip * bmvr::g_CarryFlareScale)
+            + Vector(bmvr::g_CarryFlareForward, bmvr::g_CarryFlareLeft, bmvr::g_CarryFlareUp);
+    }
+
     bool IsFlareClass(const char* cls)
     {
         return cls && strstr(cls, "Flare") != nullptr;
@@ -321,6 +333,7 @@ namespace
         bool active = false;
         int index = 0;
         bool left = false;
+        bool flare = false;
         Vector localPos{};
         Mat3 localRot{};
         float err = 0.f;
@@ -332,6 +345,7 @@ namespace
         g_Shared.active = g_C.active;
         g_Shared.index = g_C.index;
         g_Shared.left = g_C.left;
+        g_Shared.flare = g_C.flare;
         g_Shared.localPos = g_C.localPos;
         g_Shared.localRot = g_C.localRot;
         g_Shared.err = g_C.err;
@@ -433,17 +447,6 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         g_C.localRot = MulT(handRot, propRot);
         const char* cls = DataMapClass(omap);
         g_C.flare = IsFlareClass(cls);
-        if (g_C.flare)
-        {
-            // In the fist: model z (burning end) up and forward, model y
-            // along the hand's left, gripped at kFlareGripZ.
-            float sn = 0.f, cs = 1.f;
-            SinCos(DEG2RAD(kFlareTiltDeg), &sn, &cs);
-            g_C.localRot.c[0] = Vector(sn, 0.f, -cs);
-            g_C.localRot.c[1] = Vector(0.f, 1.f, 0.f);
-            g_C.localRot.c[2] = Vector(cs, 0.f, sn);
-            g_C.localPos = g_C.localRot.c[2] * -kFlareGripZ;
-        }
         CarryThrowBegin(left);
         int group = -1;
         if (ReadAt(prop, g_PropF.group, group) && group != kCollisionGroupInteractiveDebris
@@ -455,6 +458,8 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
             g_C.savedGroup >= 0 ? kCollisionGroupInteractiveDebris : group);
     }
 
+    if (g_C.flare)
+        FlareHandPose(g_C.localPos, g_C.localRot);
     pos = hand + Apply(handRot, g_C.localPos);
     ang = ToAngles(Mul(handRot, g_C.localRot));
     // How far the server prop is from where it should be (its last
@@ -577,8 +582,9 @@ bool VR::PhysicalCarryNoteGripOpen()
     return true;
 }
 
-bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles) const
+bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float& scale) const
 {
+    scale = 0.f;
     if (!bmvr::g_PhysicalCarry)
         return false;
     bool left = false;
@@ -592,6 +598,8 @@ bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles) const
         left = g_Shared.left;
         localPos = g_Shared.localPos;
         localRot = g_Shared.localRot;
+        if (g_Shared.flare)
+            scale = bmvr::g_CarryFlareScale;
     }
     Vector hand{};
     QAngle handAng{};

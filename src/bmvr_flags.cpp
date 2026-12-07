@@ -522,6 +522,13 @@ namespace bmvr
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
     bool g_PhysicalValves = false;   // developer row until tested in the headset (user 2026-12-07)
     bool g_PhysicalCarry = false;    // developer row until tested in the headset (user 2026-12-07)
+    // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
+    float g_CarryFlareScale = 1.00f;   // flare drawn at this size while carried (client model scale; stays after the throw)
+    float g_CarryFlareTilt = 55.00f;   // flare axis, degrees up from the hand's forward
+    float g_CarryFlareGrip = -3.00f;   // point of the flare in the fist, units along it from its centre (- = bottom)
+    float g_CarryFlareForward = 0.00f;   // flare moved along the hand's forward (units)
+    float g_CarryFlareUp = 0.00f;   // flare moved along the hand's up (units)
+    float g_CarryFlareLeft = 0.00f;   // flare moved toward the hand's left (units)
     bool g_PhysicalCrouch = false;
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
@@ -1658,6 +1665,42 @@ namespace bmvr
                 g_PhysicalValves = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalCarry") == 0)
                 g_PhysicalCarry = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "CarryFlareScale") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.30f && v <= 1.50f)
+                    g_CarryFlareScale = v;
+            }
+            else if (std::strcmp(n, "CarryFlareTilt") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -30.00f && v <= 90.00f)
+                    g_CarryFlareTilt = v;
+            }
+            else if (std::strcmp(n, "CarryFlareGrip") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -6.00f && v <= 6.00f)
+                    g_CarryFlareGrip = v;
+            }
+            else if (std::strcmp(n, "CarryFlareForward") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -6.00f && v <= 6.00f)
+                    g_CarryFlareForward = v;
+            }
+            else if (std::strcmp(n, "CarryFlareUp") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -6.00f && v <= 6.00f)
+                    g_CarryFlareUp = v;
+            }
+            else if (std::strcmp(n, "CarryFlareLeft") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -6.00f && v <= 6.00f)
+                    g_CarryFlareLeft = v;
+            }
             else if (std::strcmp(n, "PhysicalCrouch") == 0)
                 g_PhysicalCrouch = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "Roomscale") == 0)
