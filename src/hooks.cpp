@@ -12,6 +12,7 @@
 #include "sdk.h"
 #include "bmvr_seh.h"
 #include "vr_xen_fog.h"
+#include "vr_shotgun_bolt_patch.h"
 #include "vr.h"
 #include "offsets.h"
 
@@ -2003,6 +2004,99 @@ static void InstallSoundListenerHmd()
     Game::logMsg("Sound listener: SetAudioState hook %s", ok ? "on" : "FAILED");
 }
 
+// Black Mesa shotgun handle + ejection-port slide onto the bolt bone as the
+// model's GPU meshes are built (src/vr_shotgun_bolt_patch.h): one-time, per
+// model load. The pump code slides bone_breach (WeaponDef boltRider).
+namespace
+{
+    using StudioLoadModelFn = bool(__thiscall*)(void* self, void* studioHdr, void* vtx, void* hwData);
+    StudioLoadModelFn g_OrigStudioLoadModel = nullptr;
+
+    // 0 = not the shotgun, 1 = patched, 2 = already patched, -1 = layout not
+    // the known one (*why), -2 = vtx not writable, -3 = fault.
+    int SehPatchShotgunBolt(void* studioHdr, void* vtx, const char** why)
+    {
+        BMVR_TRY
+        {
+            if (!bmvr::IsStockBmShotgun(static_cast<const uint8_t*>(studioHdr)))
+                return 0;
+            const bmvr::ShotgunBoltVtx loc = bmvr::LocateShotgunBoltVtx(static_cast<uint8_t*>(vtx));
+            if (!loc.verts)
+            {
+                *why = loc.why;
+                return -1;
+            }
+            if (loc.alreadyPatched)
+                return 2;
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (!VirtualQuery(loc.verts, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT
+                || !(mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+                || (mbi.Protect & PAGE_GUARD)
+                || loc.verts + loc.bytes > static_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize)
+                return -2;
+            return bmvr::ApplyShotgunBoltVtx(loc) == bmvr::kShotgunBoltVertCount ? 1 : -1;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return -3;
+        }
+    }
+
+    bool __fastcall StudioLoadModelHook(void* ecx, void* edx, void* studioHdr, void* vtx, void* hwData)
+    {
+        (void)edx;
+        if (studioHdr && vtx)
+        {
+            const char* why = nullptr;
+            const int r = SehPatchShotgunBolt(studioHdr, vtx, &why);
+            if (r == 1)
+                Game::logMsg("Shotgun bolt: handle and slide moved onto bone_breach (%d vertices)",
+                    bmvr::kShotgunBoltVertCount);
+            else if (r == 2)
+                Game::logMsg("Shotgun bolt: handle and slide already on bone_breach");
+            else if (r < 0)
+            {
+                Game::logMsg("Shotgun bolt: v_shotgun not patched (%s); handle and slide stay still - please report",
+                    r == -1 ? (why ? why : "layout") : r == -2 ? "vtx data not writable" : "fault reading it");
+            }
+        }
+        return g_OrigStudioLoadModel(ecx, studioHdr, vtx, hwData);
+    }
+}
+
+static void InstallShotgunBoltPatch()
+{
+    if (g_OrigStudioLoadModel)
+        return;
+    const auto sr = reinterpret_cast<uintptr_t>(GetModuleHandleA("studiorender.dll"));
+    if (!sr)
+    {
+        Game::logMsg("Shotgun bolt: studiorender.dll not loaded (not hooked)");
+        return;
+    }
+    // Prologue of LoadModel up to its three null checks (offsets.h), the same
+    // bytes the startup check reads.
+    static const unsigned char kProlog[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08, 0x53, 0x56, 0x8B, 0x75, 0x08,
+        0x89, 0x4D, 0xFC, 0x57, 0x85, 0xF6, 0x74 };
+    auto* fn = reinterpret_cast<unsigned char*>(sr + Offsets::kStudioRenderLoadModelRva);
+    bool match = false;
+    BMVR_TRY
+    {
+        match = std::memcmp(fn, kProlog, sizeof(kProlog)) == 0;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+    if (!match)
+    {
+        Game::logMsg("Shotgun bolt: studiorender LoadModel MISMATCH (not hooked; the shotgun handle stays still)");
+        Game::noteMissingOffset("studiorender LoadModel (shotgun handle moves with the pump)");
+        return;
+    }
+    const bool ok = MH_CreateHook(fn, reinterpret_cast<LPVOID>(&StudioLoadModelHook),
+                        reinterpret_cast<LPVOID*>(&g_OrigStudioLoadModel)) == MH_OK
+        && MH_EnableHook(fn) == MH_OK;
+    Game::logMsg("Shotgun bolt: studiorender LoadModel hook %s", ok ? "on" : "FAILED");
+}
+
 static void InstallParticleLevel(uintptr_t client)
 {
     {
@@ -2518,6 +2612,7 @@ int Hooks::initSourceHooks()
         hkOcclusionBeginView.createHook((LPVOID)o.OcclusionTrackerBeginView.address, &dOcclusionBeginView);
     else if (bmvr::g_OcclusionTrackerPerEye && !o.OcclusionTrackerBeginView.valid)
         Game::noteMissingOffset("Occlusion tracker BeginView (per-eye occlusion culling)");
+    InstallShotgunBoltPatch();
     InstallPixelVisPerEye();
     if (const uintptr_t client = reinterpret_cast<uintptr_t>(GetModuleHandleA("client.dll")); client && !g_OrigSaveShotWriter)
     {
@@ -7643,13 +7738,48 @@ namespace
                 }
             }
             // A part the clips move with it (Blue Shift shotgun: the action
-            // bar in the ejection port) rides it.
+            // bar in the ejection port; Black Mesa's: the bolt with its handle
+            // and slide) rides it.
             if (s_rider >= 0 && s_rider < nBones && back > 0.f)
             {
                 float* rb = bones + s_rider * 12;
-                rb[3] -= f.x * back;
-                rb[7] -= f.y * back;
-                rb[11] -= f.z * back;
+                // Along the receiver's own axis (bone_gun +x, the slot's line)
+                // when there is one: the aim direction is a few degrees off it,
+                // and the handle drifted out of its slot into the metal (user
+                // 2026-12-07).
+                Vector along = f;
+                if (s_wellBone >= 0 && s_wellBone < nBones)
+                {
+                    const float* G = bones + s_wellBone * 12;
+                    Vector gx(G[0], G[4], G[8]);
+                    if (VectorNormalize(gx) > 1e-5f && gx.Dot(f) > 0.9f)
+                        along = gx;
+                }
+                rb[3] -= along.x * back;
+                rb[7] -= along.y * back;
+                rb[11] -= along.z * back;
+                // Black Mesa shotgun: from ~3.4 units back the handle leaves the
+                // ejection port for the narrow slot behind it, and the flared
+                // cone under its knob is wider than the slot: it sank ~0.1 into
+                // the slot's rounded edges (user 2026-12-07, picture). Lifted
+                // 0.15 out of the gun's right side (bone_gun +z; cross-sections
+                // of v_shotgun at 4.5 back: 0.1 still grazes, 0.2 brings the
+                // slide's top into the slot edge), eased in from 3.0 to 3.5 while
+                // the handle is still in the open port.
+                if (weapon == MagReload::kWeaponShotgun && !bmvr::IsBlueShift() && s_wellBone >= 0
+                    && s_wellBone < nBones && vmScale > 0.f)
+                {
+                    const float* G = bones + s_wellBone * 12;
+                    Vector side(G[2], G[6], G[10]);
+                    const float k = std::clamp((back / vmScale - 3.0f) / 0.5f, 0.f, 1.f);
+                    if (k > 0.f && VectorNormalize(side) > 1e-5f)
+                    {
+                        const float lift = 0.15f * vmScale * k * k * (3.f - 2.f * k);
+                        rb[3] += side.x * lift;
+                        rb[7] += side.y * lift;
+                        rb[11] += side.z * lift;
+                    }
+                }
             }
             // The gun's own left hand on the pump rides it.
             if (def.tube && t_KeepLeftHand && back > 0.f)

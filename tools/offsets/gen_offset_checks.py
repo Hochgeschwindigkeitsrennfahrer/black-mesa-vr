@@ -43,7 +43,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DEFAULT_GAME = os.path.expanduser('~/.local/share/Steam/steamapps/common/Black Mesa')
 DLL = {'client': 'bms/bin/client.dll', 'server': 'bms/bin/server.dll', 'engine': 'bin/engine.dll',
        'materialsystem': 'bin/materialsystem.dll', 'shaderapidx9': 'bin/shaderapidx9.dll',
-       'vphysics': 'bin/vphysics.dll', 'datacache': 'bin/datacache.dll'}
+       'vphysics': 'bin/vphysics.dll', 'datacache': 'bin/datacache.dll',
+       'studiorender': 'bin/studiorender.dll'}
 
 # Module of every RVA constant in offsets.h (value >= 0x10000, or any value listed here).
 MODULES = {
@@ -76,6 +77,7 @@ MODULES = {
     'materialsystem': 'kCreateNamedRTExRva kCMatRenderContext_CullModeRva kCMatQueuedRenderContext_CullModeRva',
     'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_GetVelocity_VPhysics',
     'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva',
+    'studiorender': 'kStudioRenderLoadModelRva',
 }
 MODULE_OF = {n: m for m, names in MODULES.items() for n in names.split()}
 # Constants that only feed debug features (PerfLog stats and profiling, BMVR_*_STATS / flare

@@ -41,6 +41,7 @@ set(BMVR_SOURCES
   src/vr_xen_fog.cpp
   src/vr_godrays.cpp
   src/vr_xen_fog_patch.cpp
+  src/vr_shotgun_bolt_patch.cpp
   src/vr_ladder_rungs.cpp
   src/vr_valves.cpp
   src/vr_carry.cpp

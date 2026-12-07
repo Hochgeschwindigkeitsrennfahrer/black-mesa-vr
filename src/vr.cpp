@@ -25932,10 +25932,15 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 3.90f, -0.12f, 0.04f }, { 2.56f, -0.09f, 0.04f }, false, nullptr, { 0, 0, 0 }, nullptr,
           0.f, 3.93f, 6.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 6.5f },
+        // The bolt (bone_breach) rides the pump, as in HL2VR (user 2026-12-07).
+        // The model has it only as a plate under the receiver; the handle and
+        // ejection-port slide on the right are given to it at model load
+        // (vr_shotgun_bolt_patch.cpp). No stock clip moves bone_breach, so the
+        // flat game is unchanged.
         { "shotgun", "bone_shell", "bone_pump", 8, 4.5f, false,
           "weapons/shotgun/empty.wav", "weapons/shotgun/pump.wav",
           { 2.53f, -0.02f, 0.06f }, { 8.60f, 0.30f, -0.21f }, true, "bone_gun", { 7.20f, -1.22f, 0.68f }, nullptr,
-          4.27f },
+          4.27f, 0.f, 0.f, nullptr, nullptr, nullptr, "bone_breach" },
         // Crossbow: box magazine, and after every shot the off hand draws the
         // string back by hand (user 2026-12-02: the stock bolt_back clip took
         // the gun out of the hand) with the cocking handle on its right

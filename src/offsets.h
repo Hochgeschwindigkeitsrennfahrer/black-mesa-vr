@@ -592,6 +592,17 @@ public:
     static constexpr int kIMatRenderContext_CullMode = 0xA0;
     static constexpr int kCMatRenderContext_CullModeRva = 0x688F0;
     static constexpr int kCMatQueuedRenderContext_CullModeRva = 0x49DF0;
+    // studiorender.dll CStudioRenderContext::LoadModel(studiohdr_t*, void* pVtxData, studiohwdata_t*), thiscall,
+    // ret 0xC: builds a model's GPU meshes from its .vtx (Black Mesa shotgun handle/slide onto bone_breach,
+    // src/vr_shotgun_bolt_patch.cpp). Traced 2026-12-07 (build 26768221, tools/offsets/vtable_slots.py):
+    // CStudioRenderContext vtable (rva 0x8AFDC) slot 13 (0x34; Black Mesa has 3 slots more than the SDK's 10:
+    // slot 10 stores one pointer = Mat_Stub, 11/12 copy the 14-dword config in/out = UpdateConfig /
+    // GetCurrentConfig, 14 walks the hwdata = UnloadModel). Null-checks its three args, compares vtx+0x10 with
+    // studiohdr+8 (checksums) and logs "Error! Model %s .vtx file out of synch with .mdl" on a mismatch.
+    // Its one caller, datacache.dll+0x6B7A, calls [g_pStudioRender]+0x34 (studiohdr, vtx, &hwdata) after
+    // checking vtx version 7. The GPU bone of a vertex comes from the .vtx Vertex_t::boneID (studiorender
+    // +0x74000 copies byte +6..8 of each 9-byte vertex), so the patch needs only the .vtx.
+    static constexpr uint32_t kStudioRenderLoadModelRva = 0x71030;
     // SetHeightClipMode(MaterialHeightClipMode_t) / SetHeightClipZ(float): SDK slots 39/40 + IRefCounted = 41/42.
     // client.dll CBaseWorldView::PushView calls [ctx+0xA8](waterZ) then [ctx+0xA4](mode) (beta 26672462: 0x1FDD2F,
     // 0x1FDDF2, 0x2033D6, 0x2034E2).

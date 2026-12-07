@@ -77,8 +77,9 @@ namespace MagReload
         // that rides it (Blue Shift: casing Shell%d + bullet Bullet%d).
         const char* roundBone = nullptr;
         const char* roundTip = nullptr;
-        // Bone that moves with the bolt/pump (Blue Shift shotgun: the
-        // action bar in the ejection port), nullptr = none.
+        // Bone that moves with the bolt/pump (shotgun: Black Mesa's bolt with
+        // its handle and slide, Blue Shift's action bar in the ejection port),
+        // nullptr = none.
         const char* boltRider = nullptr;
         // Seat check: -1 = the magazine's whole turn against its seated
         // pose; 0..2 = only that bone axis (a round bolt can roll).
