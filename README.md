@@ -256,9 +256,6 @@ Huge thanks to:
   - SilentVortiguant ([check out his YouTube](https://www.youtube.com/@SilentVortigauntVR))
   - yakupagagaming
 
-Custom models:
-- [HEV gloves](https://steamcommunity.com/sharedfiles/filedetails/?id=2969302231)
-
 Third-party code (a modified DXVK, MinHook, OpenVR and OpenXR headers, the OpenXR loader and others) and its
 licenses: [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt), also included in the release zip.
 

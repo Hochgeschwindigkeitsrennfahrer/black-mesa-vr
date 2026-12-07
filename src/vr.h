@@ -962,6 +962,7 @@ public:
     int m_EnvmapMaterialCount = -1;
     float m_EnvmapAppliedWorld = 1.f;
     float m_EnvmapAppliedModels = 1.f;
+    float m_EnvmapAppliedHandMetal = 0.f;
     unsigned long long m_EnvmapNextWalkMs = 0;
     bool m_FrameCopyLatched = false;
     uint32_t m_FrameCopyWidth = 0;

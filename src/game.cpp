@@ -547,43 +547,70 @@ void* Game::FindOrLoadModel(const char* name)
     if (!vt)
         return nullptr;
 
-    // IVModelInfoClient006: RegisterDynamicModel ~slot 52, FindOrLoadModel ~slot 59
-    // (Source 2013 layout). Probe those two only; a wide slot sweep can call
-    // OnLevelChange / CleanupDynamicModels.
-    void* found = nullptr;
+    // FindOrLoadModel, else RegisterDynamicModel (client side), each only
+    // while its slot holds the traced function (offsets.h
+    // kModelInfoFindOrLoadModelRva).
+    const uintptr_t engine = reinterpret_cast<uintptr_t>(GetModuleHandleA("engine.dll"));
+    void* findFn = nullptr;
+    void* regFn = nullptr;
     BMVR_TRY
     {
-        using FindFn = void*(__thiscall*)(void*, const char*);
-        auto find = reinterpret_cast<FindFn>(vt[59]);
-        if (find)
+        findFn = vt[Offsets::kIVModelInfoClient_FindOrLoadModel / 4];
+        regFn = vt[Offsets::kIVModelInfoClient_RegisterDynamicModel / 4];
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return nullptr;
+    }
+    const bool findOk = engine && reinterpret_cast<uintptr_t>(findFn) == engine + Offsets::kModelInfoFindOrLoadModelRva;
+    const bool regOk = engine && reinterpret_cast<uintptr_t>(regFn) == engine + Offsets::kModelInfoRegisterDynamicModelRva;
+    if (!findOk || !regOk)
+    {
+        static bool s_logged = false;
+        if (!s_logged)
         {
-            void* model = find(m_ModelInfo, name);
-            if (modelLooksRight(model))
+            s_logged = true;
+            Game::logMsg("WARNING: VModelInfoClient slots 0x%X/0x%X are engine+0x%X/+0x%X, not FindOrLoadModel/"
+                "RegisterDynamicModel (game update?): models the map has not precached are not loaded. Please report this.",
+                Offsets::kIVModelInfoClient_FindOrLoadModel, Offsets::kIVModelInfoClient_RegisterDynamicModel,
+                static_cast<unsigned>(findFn ? reinterpret_cast<uintptr_t>(findFn) - engine : 0),
+                static_cast<unsigned>(regFn ? reinterpret_cast<uintptr_t>(regFn) - engine : 0));
+        }
+    }
+    void* found = nullptr;
+    if (findOk)
+    {
+        BMVR_TRY
+        {
+            using FindFn = void*(__thiscall*)(void*, const char*);
+            void* model = reinterpret_cast<FindFn>(findFn)(m_ModelInfo, name);
+            // A file that failed to load still comes back, as mod_bad: only
+            // a studio model (type 3) counts.
+            if (modelLooksRight(model)
+                && *reinterpret_cast<int*>(static_cast<unsigned char*>(model) + Offsets::kModelTType) == 3)
+                found = model;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            found = nullptr;
+        }
+    }
+    if (found || !regOk)
+        return found;
+    BMVR_TRY
+    {
+        using RegFn = int(__thiscall*)(void*, const char*, bool);
+        const int dyn = reinterpret_cast<RegFn>(regFn)(m_ModelInfo, name, true);
+        if (dyn != -1)
+        {
+            void* model = m_ModelInfo->GetModel(dyn);
+            if (model)
                 found = model;
         }
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
-    }
-    if (found)
-        return found;
-    BMVR_TRY
-    {
-        using RegFn = int(__thiscall*)(void*, const char*, bool);
-        auto reg = reinterpret_cast<RegFn>(vt[52]);
-        if (reg)
-        {
-            const int dyn = reg(m_ModelInfo, name, true);
-            if (dyn != -1)
-            {
-                void* model = m_ModelInfo->GetModel(dyn);
-                if (model)
-                    found = model;
-            }
-        }
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
+        found = nullptr;
     }
     return found;
 }

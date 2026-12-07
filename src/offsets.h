@@ -481,6 +481,17 @@ public:
     // (~54). That is why console fov does not change gun/near scale in VR.
     Offset GetViewModelFOV{ "client.dll", 0x20C930,
         "55 8B EC 51 8B 0D ? ? ? ? 81 F9 ? ? ? ? 75 16 F3 0F 10 0D" };
+    // Black Mesa's viewmodel list draw, thiscall (CViewRender* this, CUtlVector<IClientRenderable*>* list,
+    // int flags), ret 8: for each renderable that ShouldDraw, SetCurrentlyDrawingEntity-style write of
+    // [this+0x6CC], then DrawModel(flags | STUDIO_RENDER). Traced 2026-12-07 (build 26768221): called only
+    // from 0x203420 (the viewmodel pass every G-buffer / depth / forward view runs inside its
+    // DepthRange(0, 0.1) bracket: "GBuffer_FastPass" 0x2011F0, "GBuffer_Slow" 0x201920,
+    // "GBuffer_DepthPepass" 0x200C20, CDepthViewNew::Draw 0x1F9C30, 0x1FFE30), at 0x20366A with the opaque
+    // list and flags 0, inside the viewmodel stencil setup (SetStencilEnable(1), ref 0xFF ...), and at
+    // 0x203699 with the translucent list and 0x80000000. Hooked to draw the hands when no viewmodel was
+    // drawn (Hooks::dDrawViewModelList).
+    Offset DrawViewModelList{ "client.dll", 0x1FE5F0,
+        "55 8B EC 83 EC 08 8B 55 08 56 33 F6 89 4D FC 8B 42 0C 89 45 F8 85 C0 7E", 0, true };
 
     Offset AdjustEngineViewport{ "client.dll", 0x1025B0,
         "C2 10 00 CC CC CC CC CC CC CC CC CC CC CC CC CC B0 01 C2 08 00" };
@@ -724,6 +735,47 @@ public:
     // slot 61, thiscall, ret 4) -> Host_SetAudioState: rep movsd 7 dwords into the
     // sound listener. The client calls it from CViewRender::SetUpView.
     static constexpr uint32_t kEngineSetAudioStateRva = 0xA78B0; // beta 26768221
+    // A gun model's header and mesh data without a draw of it (hooks.cpp
+    // EnsureHandDonor: the crowbar's borrowed left hand right after a
+    // map load). Traced 2026-12-07 (build 26768221): engine.dll
+    // CModelRender::DrawModelSetup (IVModelRender slot 18, 0x1148F0) does
+    // state->m_pStudioHdr = g_pMDLCache->[0x34](model->studio) and
+    // state->m_pStudioHWData = g_pMDLCache->[0x38](model->studio), with
+    // model->studio = the word at model_t + 0x38 (model = info.pModel); model_t
+    // + 0x14 is the type, mod_studio = 3 (IVModelInfo::GetStudiomodel's first
+    // test). datacache.dll CMDLCache ("MDLCache004", primary vtable 0x2AADC):
+    // slot 13 (0x34) GetStudioHdr 0x80A0 (handle 0xFFFF -> NULL), slot 14
+    // (0x38) GetHardwareData 0x7F70 (two test convars -> NULL, studiodata =
+    // m_MDLDict[handle], flags & 9 clear -> LoadHardwareData 0x95F0, the loader
+    // of "MDLCache: Begin load VTX %s"; NO_STUDIOMESH -> NULL, else
+    // &studiodata->m_HardwareData). Called only while the slots hold these.
+    static constexpr int kIMDLCache_GetStudioHdr = 0x34;
+    static constexpr int kIMDLCache_GetHardwareData = 0x38;
+    static constexpr uint32_t kMdlCacheGetStudioHdrRva = 0x80A0; // beta 26768221
+    static constexpr uint32_t kMdlCacheGetHardwareDataRva = 0x7F70; // beta 26768221
+    static constexpr int kModelTType = 0x14;
+    static constexpr int kModelTStudioHandle = 0x38;
+    // IVModelInfoClient::FindOrLoadModel(name) -> model_t* (Game::FindOrLoadModel: a gun model with
+    // both hands before the map has precached one, for the hands drawn with no weapon). Traced
+    // 2026-12-07 (build 26768221): engine.dll CModelInfoClient (VModelInfoClient006, vtable
+    // 0x35FC1C) slot 39 (0x9C) = 0x1E1E00: GetModel(GetModelIndex(name)) through its own slots
+    // 1 and 2, else g_pModelLoader->[0x1C](name, 8 = FMODELLOADER_CLIENTDLL); slot 40 is
+    // InitDynamicModels ("IVModelInfo::InitDynamicModels is now obsolte."). Slot 52 (0xD0) =
+    // 0x1E32E0 RegisterDynamicModel(name, bool clientSide): -1 unless clientSide; slot 50 is
+    // OnLevelChange, 51 GetModelClientSideIndex (-3 - 2 * index), as in the Source 2013 order.
+    // (The slot 59 the mod used to probe is 0x1E3800, a model_t* test of
+    // "r_bakedvertexlit_streams", not a loader.) Called only while the slots hold these.
+    static constexpr int kIVModelInfoClient_FindOrLoadModel = 0x9C;
+    static constexpr int kIVModelInfoClient_RegisterDynamicModel = 0xD0;
+    static constexpr uint32_t kModelInfoFindOrLoadModelRva = 0x1E1E00; // beta 26768221
+    static constexpr uint32_t kModelInfoRegisterDynamicModelRva = 0x1E32E0; // beta 26768221
+    // CViewRender::SetCurrentlyDrawingEntity(C_BaseEntity*) (Hooks::DrawGameHandsNoGun). Traced
+    // 2026-12-07 (build 26768221): client.dll CViewRender slot 31 (0x7C) = 0x205840 writes
+    // [this + 0x6CC]; slot 30 = 0x202060 returns it (GetCurrentlyDrawingEntity). The viewmodel
+    // list draw (DrawViewModelList below) writes the drawn viewmodel's GetBaseEntity() there
+    // around each DrawModel and 0 after. Called only while the slot holds it.
+    static constexpr int kIViewRender_SetCurrentlyDrawingEntity = 0x7C;
+    static constexpr uint32_t kClientViewRenderSetCurrentlyDrawingEntityRva = 0x205840; // beta 26768221
     // C_BaseAnimating::SetupBones (IClientRenderable this, 4 args, ret 0x10).
     static constexpr uint32_t kClientSetupBonesRva = 0x903C0; // beta 26627981 (26234270: 0x90350)
     // Bone cache fields read in that SetupBones (stable 26768221, 2026-12-07; this = renderable = entity+4):

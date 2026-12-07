@@ -14,7 +14,7 @@ approaches, read before reviving one), `README.md` (player docs).
 | `OpenXRHelper64/` | x64 helper (OpenXR session). Protocol `src/openxr_bridge_protocol.h` is shared with the DLL: change both together |
 | `third_party/l4d2vr/dxvk_new` | DXVK fork; only files in `tools/dxvk_sources.txt` are built. Upgrades: `docs/DXVK-UPGRADE.md` |
 | `L4D2VR/` | Include shims only, no new code |
-| `VR/` | Shipped into the game's `VR\`: `config.example.txt` (documents file-only settings, never read), `bmvr.cfg`, panel/wheel textures, fallback glove GLBs |
+| `VR/` | Shipped into the game's `VR\`: `config.example.txt` (documents file-only settings, never read), `bmvr.cfg`, panel/wheel textures. No hand models: gloves are built from the game's own models at runtime (`src/vr_bm_hands.cpp`), hands drawn by the game where it can (`src/vr_engine_offhand.h`) |
 | `packaging/` | Zip-only files: `BMVR_README.txt`, `dxvk.conf`, `openxr_loader.dll`. Zip: `tools/make_release_zip.py` |
 | `launcher/` | Optional player launcher `BMVR-Launcher.exe` (.NET 4.8 WPF, code only): setup checks, session perf, bug report, update notices (never downloads or installs), the few VR settings the panel lacks. `docs/DEVELOPING.md` §6 |
 | `tools/offsets/` | Port `offsets.h` to a new game build; `vtable_slots.py` traces a vtable slot |

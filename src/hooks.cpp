@@ -2423,6 +2423,7 @@ Hooks::Hooks(Game* game)
     enableIfReady(hkLevelShutdown, "LevelShutdown");
     enableIfReady(hkCalcViewModelView, "CalcViewModelView");
     enableIfReady(hkGetViewModelFOV, "GetViewModelFOV");
+    enableIfReady(hkDrawViewModelList, "DrawViewModelList");
     enableIfReady(hkGetCursorPos, "GetCursorPos");
     enableIfReady(hkSetCursorPos, "SetCursorPos");
     enableIfReady(hkEndFrame, "EndFrame");
@@ -2452,6 +2453,11 @@ int Hooks::initSourceHooks()
         hkCalcViewModelView.createHook((LPVOID)o.CalcViewModelView.address, &dCalcViewModelView);
     if (o.GetViewModelFOV.valid)
         hkGetViewModelFOV.createHook((LPVOID)o.GetViewModelFOV.address, &dGetViewModelFOV);
+    if (o.DrawViewModelList.valid)
+        hkDrawViewModelList.createHook((LPVOID)o.DrawViewModelList.address, &dDrawViewModelList);
+    else
+        Game::logMsg("WARNING: viewmodel list draw (client.dll) not found (game update?): with no weapon the hands "
+            "are the mod's gloves. Please report this.");
     // VGUI reads the menu cursor back with GetCursorPos (vgui::Button fires on
     // release only if the cursor is still over it). Under Wine our
     // SetCursorPos only moves the pointer while the game window has focus,
@@ -3216,6 +3222,12 @@ namespace
     unsigned char* g_LastViewmodelStudioHdr = nullptr;
     // Bumped on every level change: a borrowed hand's donor model (DrawBorrowedLeftHand) is dropped.
     std::atomic<unsigned> g_HandDonorGen{ 1 };
+    // Viewmodel draws on this thread (the game's own hands viewmodel
+    // v_hands.mdl not counted: the mod hides its arms). The viewmodel pass
+    // draws the hands itself when its opaque list drew none
+    // (Hooks::dDrawViewModelList).
+    thread_local unsigned t_ViewmodelDraws = 0;
+    void PreloadHandDonorModel();
     int g_LastViewmodelIdleSeq = -1;
     const char* StudioSequenceLabel(unsigned char* hdr, int seq);
 
@@ -5844,7 +5856,7 @@ namespace
     // the Y fix act on every bone alike, so they cancel in wrist^-1 * bone.
     void SampleStockOffhandFingers(unsigned char* hdr, const float* bones12, int nBones)
     {
-        if (!bmvr::g_VrStockHandPose || !bmvr::g_VrHandsBlackMesa || !Hooks::m_VR
+        if (!bmvr::g_VrStockHandPose || !Hooks::m_VR
             || !Hooks::m_VR->m_VmClass.twoHand || !hdr || !bones12)
             return;
         if (MagReload::g_ScrubActive.load(std::memory_order_relaxed)
@@ -14165,7 +14177,10 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     if (m_VR && m_VR->m_IsVREnabled && cmd->command_number)
         m_VR->SyncTurnToRestoredYaw(cmd->viewangles.y);
     if (m_VR && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && cmd->command_number)
+    {
         PrepatchViewmodelHeaders();
+        PreloadHandDonorModel();
+    }
 
     // Yaw actually written to cmd->viewangles this tick. Movement is expressed
     // relative to viewangles, so the stick-to-usercmd conversion below has to
@@ -15551,13 +15566,247 @@ namespace
         }
     }
 
+    // The engine's model cache (datacache.dll "MDLCache004"): a model's header
+    // and mesh data the way DrawModelSetup gets them (offsets.h
+    // kMdlCacheGetStudioHdrRva). Called only while both slots hold the traced
+    // functions; otherwise logged once and never used.
+    struct MdlCacheApi
+    {
+        void* cache = nullptr;
+        void*(__thiscall* getStudioHdr)(void*, unsigned int) = nullptr;
+        void*(__thiscall* getHardwareData)(void*, unsigned int) = nullptr;
+        int state = 0; // 0 unchecked, 1 ok, -1 unusable
+    };
+    MdlCacheApi& MdlCache()
+    {
+        static MdlCacheApi s;
+        if (s.state != 0)
+            return s;
+        s.state = -1;
+        const HMODULE dc = GetModuleHandleA("datacache.dll");
+        using tCreateInterface = void*(__cdecl*)(const char*, int*);
+        const auto create = dc ? reinterpret_cast<tCreateInterface>(GetProcAddress(dc, "CreateInterface")) : nullptr;
+        void* cache = nullptr;
+        void* hdrFn = nullptr;
+        void* hwFn = nullptr;
+        BMVR_TRY
+        {
+            int rc = 0;
+            cache = create ? create("MDLCache004", &rc) : nullptr;
+            if (cache)
+            {
+                void** vt = *reinterpret_cast<void***>(cache);
+                hdrFn = vt[Offsets::kIMDLCache_GetStudioHdr / 4];
+                hwFn = vt[Offsets::kIMDLCache_GetHardwareData / 4];
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            cache = nullptr;
+        }
+        const uintptr_t base = reinterpret_cast<uintptr_t>(dc);
+        if (!cache || reinterpret_cast<uintptr_t>(hdrFn) != base + Offsets::kMdlCacheGetStudioHdrRva
+            || reinterpret_cast<uintptr_t>(hwFn) != base + Offsets::kMdlCacheGetHardwareDataRva)
+        {
+            Game::logMsg("WARNING: MDLCache004 %p slots 0x%X/0x%X are datacache+0x%X/+0x%X, not GetStudioHdr/GetHardwareData "
+                "(game update?): the crowbar's left hand is the mod's glove until another gun is drawn. Please report this.",
+                cache, Offsets::kIMDLCache_GetStudioHdr, Offsets::kIMDLCache_GetHardwareData,
+                static_cast<unsigned>(base && hdrFn ? reinterpret_cast<uintptr_t>(hdrFn) - base : 0),
+                static_cast<unsigned>(base && hwFn ? reinterpret_cast<uintptr_t>(hwFn) - base : 0));
+            return s;
+        }
+        s.cache = cache;
+        s.getStudioHdr = reinterpret_cast<void*(__thiscall*)(void*, unsigned int)>(hdrFn);
+        s.getHardwareData = reinterpret_cast<void*(__thiscall*)(void*, unsigned int)>(hwFn);
+        s.state = 1;
+        return s;
+    }
+
+    // No gun with both hands drawn yet this map (a map or save load with the
+    // crowbar out): the donor from a precached gun instead, its header and
+    // mesh data from the model cache, without drawing it (user 2026-12-07:
+    // the crowbar's left hand was the mod's glove, lit and shaded unlike the
+    // game-drawn right hand). Bones: the bind pose (only the fingertip nubs'
+    // place on their finger is read from them). Tried once per map, at the
+    // first viewmodel draw, so a mesh the cache still has to read loads at
+    // map start, not when the hand is first needed. Returns whether a donor
+    // is set for this map.
+    // A gun model with both hands loaded for this map because none was
+    // precached (the intro before the first weapon, weapons taken away):
+    // PreloadHandDonorModel, from CreateMove (main thread, outside a draw).
+    void* g_PreloadedDonor = nullptr;
+    unsigned g_PreloadedDonorGen = 0;
+    int g_PreloadedDonorTries = 0;
+    constexpr const char* kPreloadedDonorName = "models/weapons/v_glock.mdl";
+    const char* const kDonorModels[] = {
+        "models/weapons/v_glock.mdl", "models/weapons/v_mp5.mdl", "models/weapons/v_shotgun.mdl",
+        "models/weapons/v_357.mdl", "models/weapons/v_crossbow.mdl", "models/weapons/v_rpg.mdl",
+        "models/weapons/v_gauss.mdl", "models/weapons/v_egon.mdl", "models/weapons/v_tripmine.mdl",
+        "models/weapons/v_grenade.mdl", "models/weapons/v_squeak.mdl",
+    };
+
+    void* PrecachedModel(IModelInfo* mi, const char* name)
+    {
+        void* model = nullptr;
+        BMVR_TRY
+        {
+            const int idx = mi->GetModelIndex(name);
+            model = idx > 0 ? mi->GetModel(idx) : nullptr;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            model = nullptr;
+        }
+        return model;
+    }
+
+    void PreloadHandDonorModel()
+    {
+        const unsigned gen = g_HandDonorGen.load(std::memory_order_relaxed);
+        if (g_PreloadedDonorGen != gen)
+        {
+            g_PreloadedDonorGen = gen;
+            g_PreloadedDonor = nullptr;
+            g_PreloadedDonorTries = 0;
+        }
+        if (g_PreloadedDonor || g_PreloadedDonorTries >= 3 || !bmvr::g_EngineOffHand || bmvr::g_LeftHanded
+            || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
+            return;
+        ++g_PreloadedDonorTries;
+        for (const char* name : kDonorModels)
+            if (PrecachedModel(Hooks::m_Game->m_ModelInfo, name))
+            {
+                g_PreloadedDonorTries = 3;   // the map has one: EnsureHandDonor takes it
+                return;
+            }
+        void* model = Hooks::m_Game->FindOrLoadModel(kPreloadedDonorName);
+        int type = 0;
+        if (model)
+        {
+            BMVR_TRY { type = *reinterpret_cast<int*>(static_cast<unsigned char*>(model) + Offsets::kModelTType); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { type = 0; }
+        }
+        if (type == 3)
+        {
+            g_PreloadedDonor = model;
+            Game::logMsg("Hands with no weapon: loaded %s (no gun precached on this map)", kPreloadedDonorName);
+        }
+        else if (g_PreloadedDonorTries == 3)
+            Game::logMsg("Hands with no weapon: could not load %s (model %p type %d); the mod's gloves draw until a gun "
+                "is drawn", kPreloadedDonorName, model, type);
+    }
+
+    // No gun with both hands drawn yet this map (a map or save load with the
+    // crowbar out, or no weapon at all): the donor from a precached gun (or
+    // the one PreloadHandDonorModel loaded) instead, its header and mesh data
+    // from the model cache, without drawing it (user 2026-12-07: the crowbar's
+    // left hand was the mod's glove, lit and shaded unlike the game-drawn
+    // right hand). Bones: the bind pose (only the fingertip nubs' place on
+    // their finger is read from them). Tried once per map and preloaded
+    // model, at the first viewmodel draw, so a mesh the cache still has to
+    // read loads at map start, not when the hand is first needed. Returns
+    // whether a donor is set for this map.
+    bool EnsureHandDonor()
+    {
+        HandDonor& d = t_Donor;
+        const unsigned gen = g_HandDonorGen.load(std::memory_order_relaxed);
+        if (d.model && d.gen == gen)
+            return true;
+        void* const preloaded = g_PreloadedDonorGen == gen ? g_PreloadedDonor : nullptr;
+        static thread_local unsigned s_triedGen = 0;
+        static thread_local void* s_triedPreloaded = nullptr;
+        if ((s_triedGen == gen && s_triedPreloaded == preloaded) || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
+            return false;
+        s_triedGen = gen;
+        s_triedPreloaded = preloaded;
+        MdlCacheApi& mc = MdlCache();
+        if (mc.state != 1)
+            return false;
+        IModelInfo* mi = Hooks::m_Game->m_ModelInfo;
+        constexpr int kCandidates = static_cast<int>(sizeof(kDonorModels) / sizeof(kDonorModels[0])) + 1;
+        for (int ci = 0; ci < kCandidates; ++ci)
+        {
+            const bool pre = ci == kCandidates - 1;
+            const char* name = pre ? kPreloadedDonorName : kDonorModels[ci];
+            void* model = pre ? preloaded : PrecachedModel(mi, name);
+            unsigned int handle = 0xFFFF;
+            if (model)
+            {
+                BMVR_TRY
+                {
+                    if (*reinterpret_cast<int*>(static_cast<unsigned char*>(model) + Offsets::kModelTType) == 3)
+                        handle = *reinterpret_cast<unsigned short*>(static_cast<unsigned char*>(model) + Offsets::kModelTStudioHandle);
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER)
+                {
+                    model = nullptr;
+                }
+            }
+            if (!model || handle == 0xFFFF)
+                continue;
+            unsigned char* hdr = nullptr;
+            BMVR_TRY { hdr = AsStudioHdr(mc.getStudioHdr(mc.cache, handle)); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { hdr = nullptr; }
+            const int n = StudioHdrNumBones(hdr);
+            if (n <= 0 || FindStudioBoneIndex(hdr, "L_Wrist") < 0 || FindStudioBoneIndex(hdr, "R_Wrist") < 0)
+                continue;
+            void* hw = nullptr;
+            BMVR_TRY { hw = mc.getHardwareData(mc.cache, handle); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { hw = nullptr; }
+            if (!hw)
+                continue;
+            // Bind pose: bone-to-model = poseToBone inverted.
+            bool bonesOk = true;
+            BMVR_TRY
+            {
+                const int length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
+                const int boneindex = *reinterpret_cast<int*>(hdr + kStudioHdrBoneIndex);
+                if (boneindex < 0 || boneindex + n * kStudioBoneSize > length)
+                    bonesOk = false;
+                for (int i = 0; i < n && bonesOk; ++i)
+                {
+                    float p2b[3][4];
+                    std::memcpy(p2b, hdr + boneindex + i * kStudioBoneSize + kStudioBonePoseToBone, sizeof(p2b));
+                    if (!InvertMatrix3x4General(p2b, d.bones[i]))
+                        bonesOk = false;
+                }
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                bonesOk = false;
+            }
+            if (!bonesOk)
+            {
+                d.model = nullptr;
+                continue;
+            }
+            d.model = model;
+            d.hdrField = hdr;
+            d.hw = hw;
+            d.hdr = hdr;
+            d.body = 0;
+            d.skin = 0;
+            d.nBones = n;
+            d.gen = gen;
+            strncpy_s(d.name, name, _TRUNCATE);
+            Game::logMsg("Hand donor: %s from the model cache (%s, not drawn yet this map)", name,
+                pre ? "loaded for the hands with no weapon" : "precached");
+            return true;
+        }
+        static int s_none;
+        if (s_none++ < 8)
+            Game::logMsg("Hand donor: no gun with two hands on this map yet; the crowbar's left hand and the hands "
+                "with no weapon are the mod's gloves until one is drawn or loaded");
+        return false;
+    }
+
     // A gun model without a left hand (crowbar): the donor gun's model drawn
     // with only its left hand, at this draw's place and light, wearing this
     // model's arms (suit). Returns whether it drew.
     bool DrawBorrowedLeftHand(void* ecx, void* state, const ModelRenderInfo_t& info)
     {
         HandDonor& d = t_Donor;
-        if (!d.model || d.gen != g_HandDonorGen.load(std::memory_order_relaxed) || !state)
+        if (!state || !EnsureHandDonor())
             return false;
         unsigned char st[64];
         BMVR_TRY { std::memcpy(st, state, sizeof(st)); }
@@ -15581,6 +15830,172 @@ namespace
         }
         return DrawHandsOnlyViewmodel(ecx, st, di, d.bones, d.name, 1);
     }
+
+    // The donor's body with its "arms" bodygroup on the player's own arms:
+    // the HEV glove with the suit on, else the scientist's (Black Mesa:
+    // Military: its marine). Blue Shift's guard arms are put on by
+    // DrawHandsOnlyViewmodel (GuardArmsBody). A model without those arms
+    // keeps its body.
+    int PlayerArmsBody(unsigned char* hdr, int body)
+    {
+        const char* want = bmvr::IsBmMilitary() ? "_marine_"
+            : (Hooks::m_VR && Hooks::m_VR->WearingHevSuit()) ? "_hev_" : "_sci_";
+        BMVR_TRY
+        {
+            const int length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
+            const int numbody = *reinterpret_cast<int*>(hdr + kStudioHdrNumBodyparts);
+            const int bodyindex = *reinterpret_cast<int*>(hdr + kStudioHdrBodypartIndex);
+            if (numbody <= 0 || numbody > 16 || bodyindex < 0 || bodyindex + numbody * kStudioBodypartSize > length)
+                return body;
+            for (int bi = 0; bi < numbody; ++bi)
+            {
+                unsigned char* bp = hdr + bodyindex + bi * kStudioBodypartSize;
+                if (_stricmp(StudioRelString(bp, *reinterpret_cast<int*>(bp)), "arms") != 0)
+                    continue;
+                const int count = *reinterpret_cast<int*>(bp + 4);
+                const int base = *reinterpret_cast<int*>(bp + 8);
+                const int modelindex = *reinterpret_cast<int*>(bp + 12);
+                if (count <= 0 || count > 16 || base <= 0)
+                    return body;
+                for (int mi = 0; mi < count; ++mi)
+                {
+                    char name[65]{};
+                    std::memcpy(name, bp + modelindex + mi * kStudioModelSize, 64);
+                    for (char* ch = name; *ch; ++ch)
+                        *ch = static_cast<char>(std::tolower(static_cast<unsigned char>(*ch)));
+                    if (std::strstr(name, want))
+                        return body + (mi - (body / base) % count) * base;
+                }
+                return body;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+        }
+        return body;
+    }
+
+    // CViewRender::SetCurrentlyDrawingEntity, as the viewmodel list draw does
+    // around each viewmodel (offsets.h kClientViewRenderSetCurrentlyDrawingEntityRva).
+    // Skipped (logged once) when the slot holds something else.
+    void SetCurrentlyDrawingEntity(void* viewRender, void* entity)
+    {
+        static const uintptr_t s_client = reinterpret_cast<uintptr_t>(GetModuleHandleA("client.dll"));
+        void* fn = SehContextVtableSlot(viewRender, Offsets::kIViewRender_SetCurrentlyDrawingEntity);
+        if (!fn || !s_client || reinterpret_cast<uintptr_t>(fn) != s_client + Offsets::kClientViewRenderSetCurrentlyDrawingEntityRva)
+        {
+            static bool s_logged = false;
+            if (!s_logged)
+            {
+                s_logged = true;
+                Game::logMsg("WARNING: viewmodel list draw: view render %p slot 0x%X is client+0x%X, not "
+                    "SetCurrentlyDrawingEntity (game update?): the hands with no weapon are drawn without it. Please report this.",
+                    viewRender, Offsets::kIViewRender_SetCurrentlyDrawingEntity,
+                    static_cast<unsigned>(fn && s_client ? reinterpret_cast<uintptr_t>(fn) - s_client : 0));
+            }
+            return;
+        }
+        BMVR_TRY { reinterpret_cast<void(__thiscall*)(void*, void*)>(fn)(viewRender, entity); }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+
+    // No viewmodel drawn by this viewmodel pass (no weapon yet, weapons taken
+    // away, the game's own hands viewmodel): the hands the gloves would draw
+    // are drawn by the game instead, as with the gun put away (a gun model
+    // drawn with only its two hands, DrawHandsOnlyViewmodel), here in the
+    // viewmodel pass's own place: every G-buffer / depth / forward view, in
+    // its stencil setup, so they are lit like the game's hands (user
+    // 2026-12-07: the mod's gloves did not look like the game's hands). The
+    // model: the map's gun donor (EnsureHandDonor), drawn as the viewmodel
+    // entity (its renderable, for material proxies). Returns whether it drew.
+    bool DrawGameHandsNoGun(void* viewRender)
+    {
+        VR* vr = Hooks::m_VR;
+        Game* game = Hooks::m_Game;
+        if (!vr || !game || !game->m_ModelRender || !vr->m_IsVREnabled || !bmvr::g_EngineOffHand || bmvr::g_LeftHanded
+            || !Hooks::hkDrawModelExecute.fOriginal || vr->IsMenuUp() || !vr->PassThroughWarmupDone()
+            || !vr->StereoWorldPassActive() || vr->OnMountedGun() || vr->GameArmsShown() || !vr->IsGameplayEligible()
+            || !EngineInGame())
+            return false;
+        // A glove pose to draw (the glove pass publishes the hands it handles).
+        static thread_local float s_probe[EngineOffHand::kJoints][12];
+        if (!EngineOffHand::Read(0, s_probe, 100) && !EngineOffHand::Read(1, s_probe, 100))
+            return false;
+        if (!EnsureHandDonor())
+            return false;
+        HandDonor& d = t_Donor;
+        // Drawn as the viewmodel entity (the player's, when there is none).
+        C_BaseEntity* ent = game->GetViewModelEntity();
+        if (!ent)
+            ent = game->GetLocalPlayerEntity();
+        if (!ent)
+            return false;
+        void* const renderable = reinterpret_cast<unsigned char*>(ent) + 4;   // IClientRenderable (offsets.h kIClientRenderable_*)
+        Vector hp;
+        QAngle ha;
+        if (!vr->HandWorldPoseForDraw(true, hp, ha) && !vr->HandWorldPoseForDraw(false, hp, ha))
+            return false;
+        // Model to world: at the hand, so the model's lighting origin is there.
+        static thread_local float s_modelToWorld[3][4];
+        {
+            Vector f, r, u;
+            QAngle::AngleVectors(ha, &f, &r, &u);
+            const Vector col[4] = { f, Vector(-r.x, -r.y, -r.z), u, hp };
+            for (int c = 0; c < 4; ++c)
+            {
+                s_modelToWorld[0][c] = col[c].x;
+                s_modelToWorld[1][c] = col[c].y;
+                s_modelToWorld[2][c] = col[c].z;
+            }
+        }
+        ModelRenderInfo_t info;
+        info.origin = hp;
+        info.angles = ha;
+        info.pRenderable = renderable;
+        info.pModel = static_cast<model_t*>(d.model);
+        info.pModelToWorld = reinterpret_cast<const matrix3x4_t*>(s_modelToWorld);
+        info.flags = 1;   // STUDIO_RENDER, as the list draw passes (flags | 1)
+        info.entity_index = -1;
+        info.skin = d.skin;
+        info.body = PlayerArmsBody(d.hdr, d.body);
+        info.hitboxset = 0;
+        info.instance = 0xFFFF;   // no model instance (no lighting cache, no decals)
+        unsigned char st[64]{};
+        auto* s = reinterpret_cast<DrawModelStateLite*>(st);
+        s->studioHdr = static_cast<unsigned char*>(d.hdrField);
+        s->studioHWData = d.hw;
+        s->renderable = renderable;
+        s->modelToWorld = s_modelToWorld;
+        s->decals = 0;
+        s->drawFlags = 0;
+        s->lod = 0;
+        SetCurrentlyDrawingEntity(viewRender, ent);
+        const bool drew = DrawHandsOnlyViewmodel(game->m_ModelRender, st, info, d.bones, d.name);
+        SetCurrentlyDrawingEntity(viewRender, nullptr);
+        static thread_local const void* s_loggedModel = nullptr;
+        static thread_local int s_loggedBody = -1;
+        static int s_logs = 0;
+        if (drew && (s_loggedModel != d.model || s_loggedBody != info.body) && s_logs < 40)
+        {
+            ++s_logs;
+            s_loggedModel = d.model;
+            s_loggedBody = info.body;
+            Game::logMsg("Hands with no weapon: drawn by the game (%s, body %d, %s)", d.name, info.body,
+                game->GetViewModelEntity() ? "as the viewmodel entity" : "as the player");
+        }
+        return drew;
+    }
+}
+
+void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int flags)
+{
+    (void)edx;
+    BMVR_PROF("hook DrawViewModelList");
+    const unsigned before = t_ViewmodelDraws;
+    hkDrawViewModelList.fOriginal(ecx, list, flags);
+    // The opaque list (flags 0), drawn inside the viewmodel stencil setup.
+    if (flags == 0 && t_ViewmodelDraws == before)
+        DrawGameHandsNoGun(ecx);
 }
 
 void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, const ModelRenderInfo_t& info, void* pCustomBoneToWorld)
@@ -15677,6 +16092,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         isViewmodel = false;
         Game::logMsg("DME info SEH - passthrough original");
     }
+    if (isViewmodel && !(modelName && std::strstr(modelName, "weapons/v_hands.mdl")))
+        ++t_ViewmodelDraws;
     // Blue Shift scene arms on screen: the held weapon is not drawn either.
     if (isViewmodel && m_VR && m_VR->GameArmsShown())
         return;
@@ -15742,7 +16159,12 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         t_BorrowLeft = false;
         t_XenWristNowOk = false;
         if (bmvr::g_EngineOffHand && pCustomBoneToWorld)
+        {
             NoteHandDonor(state, info, pCustomBoneToWorld, modelName);
+            // Once per map: a precached gun's left hand ready for the crowbar.
+            if (!bmvr::g_LeftHanded)
+                EnsureHandDonor();
+        }
     }
 
     if (isViewmodel && m_VR && m_VR->EmptyHands() && m_VR->IsGameplayEligible() && EngineInGame())

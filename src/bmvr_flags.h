@@ -282,16 +282,16 @@ namespace bmvr
     // Hybrid VR hands: hide FP `arms` bodypart by zeroing studiohdr nummeshes
     // (not MATERIAL_VAR_NO_DRAW). Opposite of L4D2VR NativeViewmodelHandsOnly.
     extern bool g_HideViewmodelArms;
-    // SteamVR vr_glove_*.glb on each controller (plan §4.3.2). Default on for
-    // BM hybrid; L4D2VR sample ships gloves off / native IK on.
+    // The mod's gloves (Black Mesa's arms, built from the game files) on each
+    // controller where the game does not draw the hand. Default on.
     extern bool g_VrHandsGlovesEnabled;
     // Temporary: right HEV glove off while holding a gun. Left stays on.
     // Both hands still draw when inventory is empty (intro tram, after HEV
     // before the first weapon).
     extern bool g_VrHandsRightEnabled;
     extern float g_VrHandsModelScale;
-    // Debug boxes at each controller. Drawn if gloves are off, or if GLB draw
-    // fails. Leave off once gloves are verified.
+    // Debug boxes at each controller. Drawn if gloves are off, or if the glove
+    // draw fails. Leave off once gloves are verified.
     extern bool g_VrHandsDebugBoxes;
     // Wrist HUD: health+suit flat on the off-hand, ammo sideways beside the gun hand.
     extern bool g_HandHud;
@@ -445,6 +445,12 @@ namespace bmvr
     // models/weapons/* (view models, hands) are never scaled.
     extern float g_EnvmapScaleWorld;
     extern float g_EnvmapScaleModels;
+    // Cubemap reflection on the game-drawn HEV gloves' orange metal parts
+    // (materials models/weapons/v_hand/v_hand and v_hand_m, masked by their
+    // normal-map alpha, which is high on the orange plates only): $envmaptint
+    // = this x a warm tint, like the mod's own glove shader (user 2026-12-07:
+    // the shine should be on every hand). 0 = the game's own tint.
+    extern float g_HandMetalReflect;
     extern bool g_StereoEnginePost;      // run engine_post (tonemap / colour correction / FXAA) on eyes, bloom zeroed
     // MaxEyeSize (default 4096, 2048..8192): largest eye RT side. Both axes
     // shrink by one factor when RenderScale asks for more. MulticoreMode also
@@ -638,8 +644,8 @@ namespace bmvr
     extern bool g_VrWelcomeSeen;
     // Logs (and resets) the access-violation count since the last call.
     void LogFaultStats();
-    // Hide HEV gloves and wrist HUD until the HEV suit is picked up. Bare-hand
-    // GLBs still draw on the intro tram. Depends on a scanned m_bWearingSuit
+    // Hide HEV gloves and wrist HUD until the HEV suit is picked up. Bare
+    // hands still draw on the intro tram. Depends on a scanned m_bWearingSuit
     // offset; set false if the scan ever misfires.
     extern bool g_HideHandsWithoutSuit;
     // While scoped (crossbow), aim from the headset instead of the controller so
@@ -977,12 +983,6 @@ namespace bmvr
     extern float g_VrHandsRightGripRotX;
     extern float g_VrHandsRightGripRotY;
     extern float g_VrHandsRightGripRotZ;
-    // Prefer ripped HEV GLBs in VR/hands when present.
-    extern bool g_VrHandsUseHevGloves;
-    // Gloves built from Black Mesa's own viewmodel arms (installed VPKs). Always on
-    // (no config key since 2026-11-18); the glove files are only the fallback
-    // when building them fails. Cvar bmvr_hands_blackmesa stays for A/B tests.
-    extern bool g_VrHandsBlackMesa;
     extern bool g_EngineOffHand; // off hand drawn by the game as the gun's own left hand (vr_engine_offhand.h)
     extern float g_VrHandsBlackMesaScale;
     // The weapon's own right hand (viewmodel arms, left arm + forearms collapsed) on the gun.

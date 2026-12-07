@@ -43,9 +43,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DEFAULT_GAME = os.path.expanduser('~/.local/share/Steam/steamapps/common/Black Mesa')
 DLL = {'client': 'bms/bin/client.dll', 'server': 'bms/bin/server.dll', 'engine': 'bin/engine.dll',
        'materialsystem': 'bin/materialsystem.dll', 'shaderapidx9': 'bin/shaderapidx9.dll',
-       'vphysics': 'bin/vphysics.dll'}
+       'vphysics': 'bin/vphysics.dll', 'datacache': 'bin/datacache.dll'}
 
-# Module of every RVA constant in offsets.h (value >= 0x10000).
+# Module of every RVA constant in offsets.h (value >= 0x10000, or any value listed here).
 MODULES = {
     'client': '''kClientModeGlobalRva kCBaseEntity_SetAbsOrigin kCBaseEntity_SetAbsAngles kCBaseEntity_EmitSound
         kCBasePlayer_Weapon_ShootPosition kC_BlackMesaPlayer_GetShootAngles kCBaseAnimating_GetAttachmentVec
@@ -62,7 +62,7 @@ MODULES = {
         kLensflareWorldToScreenRva kClientFrameFrustumRva kGeneratePerspectiveFrustumRva
         kLensflareFractionRva kLensflareDrawQuadRva kLensflareElementRva kClientMaterialsPtrRva
         kUpdateFlashlightState kBmFlashlightUpdate kEyeVectors kFogColorEyeVectorsCall
-        kSkyFogColorEyeVectorsCall kPixelVisViewIdCallRvas''',
+        kSkyFogColorEyeVectorsCall kPixelVisViewIdCallRvas kClientViewRenderSetCurrentlyDrawingEntityRva''',
     'server': '''kCBasePlayer_Weapon_ShootPosition_Server kCBasePlayer_GrabHoldOrigin_Server
         kBlackMesaPlayer_ShootSource_Server kCGrabController_SetTargetPosition kGrabUpdateObjectSetTargetReturnRva kCBasePlayer_PlayerUse_Server
         kCBaseButton_ObjectCaps_Server kCMomentaryRotButton_ObjectCaps_Server
@@ -72,9 +72,10 @@ MODULES = {
         kSpRules_FShouldSwitchWeapon_Server kReloadOrSwitchNoAutoSwitchInsn_Server
         kBmWeaponEquipSwitchJeInsn_Server kCBaseEntity_SetLocalAngles_Server''',
     'engine': '''kEngineSetAudioStateRva kAreaPortalComputeViewReturnRva kEngineWorldBatchRva kEngineWorldStaticMeshesRva
-        kMixPlayInsnRva''',
+        kMixPlayInsnRva kModelInfoFindOrLoadModelRva kModelInfoRegisterDynamicModelRva''',
     'materialsystem': 'kCreateNamedRTExRva kCMatRenderContext_CullModeRva kCMatQueuedRenderContext_CullModeRva',
     'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_GetVelocity_VPhysics',
+    'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva',
 }
 MODULE_OF = {n: m for m, names in MODULES.items() for n in names.split()}
 # Constants that only feed debug features (PerfLog stats and profiling, BMVR_*_STATS / flare
@@ -212,7 +213,8 @@ def main():
         dbg = ', true' if name in DEBUG_ONLY else ''
         ref = f'Offsets::{name}' + (f'[{idx}]' if idx is not None else '')
         label = name + (f'[{idx}]' if idx is not None else '')
-        if val >= 0x10000:
+        # Small DLLs (datacache) have functions below 0x10000: listed in MODULES = an RVA.
+        if val >= 0x10000 or name in MODULE_OF:
             mod = MODULE_OF.get(name)
             if not mod:
                 errors.append(f'{name}: no module in MODULES')

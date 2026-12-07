@@ -34,7 +34,6 @@ FILES = [
     ("VR/openxr_helper64/OpenXRHelper64.exe", "helper:OpenXRHelper64.exe"),
     ("VR/openxr_helper64/openxr_loader.dll", "packaging/openxr_helper64/openxr_loader.dll"),
     ("VR/config.example.txt", "VR/config.example.txt"),
-    ("VR/hands/", "VR/hands/"),
     ("VR/panel/", "VR/panel/"),
     ("VR/weapon_wheel/", "VR/weapon_wheel/"),
     ("bms/cfg/bmvr.cfg", "VR/bmvr.cfg"),

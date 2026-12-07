@@ -191,6 +191,7 @@ namespace bmvr
     bool g_VrSkipScreenEffects = true;
     float g_EnvmapScaleWorld = 0.4f;
     float g_EnvmapScaleModels = 0.8f;
+    float g_HandMetalReflect = 0.6f;
     bool g_StereoEnginePost = true;
     uint32_t g_MaxEyeSize = 4096;
     float g_ReflectionRtScale = 0.5f;
@@ -475,8 +476,6 @@ namespace bmvr
     float g_VrHandsRightGripRotX = 0.f;
     float g_VrHandsRightGripRotY = 0.f;
     float g_VrHandsRightGripRotZ = -180.f;
-    bool g_VrHandsUseHevGloves = true;
-    bool g_VrHandsBlackMesa = true;
     // The off hand drawn by the game as the gun's own left hand (EngineOffHand).
     bool g_EngineOffHand = true;
     bool g_VrGunRightHand = true;
@@ -1664,8 +1663,6 @@ namespace bmvr
                     g_VrHandsRightPoseOffZ = z;
                 }
             }
-            else if (std::strcmp(n, "VrHandsUseHevGloves") == 0)
-                g_VrHandsUseHevGloves = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "RpgRocketShown") == 0)
                 g_RpgRocketShown = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalLadders") == 0)

@@ -94,6 +94,7 @@ typedef void(__thiscall* tDrawFilledRect)(void* thisptr, int x0, int y0, int x1,
 typedef void(__thiscall* tDrawTexturedRect)(void* thisptr, int x0, int y0, int x1, int y1);
 typedef void(__thiscall* tPanelSetSize)(void* thisptr, unsigned int vpanel, int wide, int tall);
 typedef float(__thiscall* tGetViewModelFOV)(void* thisptr);
+typedef void(__thiscall* tDrawViewModelList)(void* thisptr, void* list, int flags);
 typedef BOOL(WINAPI* tGetCursorPos)(LPPOINT point);
 typedef BOOL(WINAPI* tSetCursorPos)(int x, int y);
 typedef void(__thiscall* tEndFrame)(void* thisptr);
@@ -191,6 +192,7 @@ public:
     static inline Hook<tDrawTexturedRect> hkDrawTexturedRect;
     static inline Hook<tPanelSetSize> hkPanelSetSize;
     static inline Hook<tGetViewModelFOV> hkGetViewModelFOV;
+    static inline Hook<tDrawViewModelList> hkDrawViewModelList;
     static inline Hook<tGetCursorPos> hkGetCursorPos;
     static inline Hook<tSetCursorPos> hkSetCursorPos;
     static inline Hook<tEndFrame> hkEndFrame;
@@ -291,6 +293,7 @@ public:
     static void __fastcall dDrawTexturedRect(void* ecx, void* edx, int x0, int y0, int x1, int y1);
     static void __fastcall dPanelSetSize(void* ecx, void* edx, unsigned int vpanel, int wide, int tall);
     static float __fastcall dGetViewModelFOV(void* ecx, void* edx);
+    static void __fastcall dDrawViewModelList(void* ecx, void* edx, void* list, int flags);
     static BOOL WINAPI dGetCursorPos(LPPOINT point);
     static BOOL WINAPI dSetCursorPos(int x, int y);
     static void __fastcall dEndFrame(void* ecx, void* edx);

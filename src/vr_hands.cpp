@@ -4,7 +4,6 @@
 #include "game.h"
 #include "vr.h"
 #include "vr_bm_hands.h"
-#include "vr_hand_asset_loader.h"
 #include "vr_hand_math.h"
 #include "vr_hand_renderer_d3d9.h"
 #include "vr_mag_reload.h"
@@ -674,6 +673,24 @@ namespace
         return true;
     }
 
+    // Which hand the game draws (vr_engine_offhand.h) and which this glove
+    // (user 2026-12-07: the two looked different), logged on every change.
+    void NoteHandDrawSource(int side, bool byGame)
+    {
+        static int s_last[2] = { -1, -1 };
+        static int s_logs = 0;
+        const int v = byGame ? 1 : 0;
+        if (s_last[side] == v)
+            return;
+        s_last[side] = v;
+        if (s_logs >= 200)
+            return;
+        ++s_logs;
+        const bool empty = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible();
+        Game::logMsg("Hand draw: %s hand by %s (%s)", side ? "right" : "left",
+            byGame ? "the game" : "the mod's glove", empty ? "empty hands" : "gun out");
+    }
+
     Vector SamplePalmSceneLight(const Vector& palm, float& outEnvExposure)
     {
         // Diffuse uses a high floor so indoor gloves stay readable.
@@ -846,8 +863,7 @@ struct BmVrGloves::Impl
     bool unavailable = false;
     bool loggedReady = false;
     std::string failure;
-    // What the loaded assets were built from, so the panel can switch live.
-    bool builtBlackMesa = false;
+    // The hand size the loaded assets were built at, so the panel can switch live.
     float builtBlackMesaScale = 0.f;
 
     void Fail(const std::string& reason)
@@ -855,64 +871,6 @@ struct BmVrGloves::Impl
         unavailable = true;
         failure = reason;
         Game::logMsg("VR gloves fail: %s", reason.c_str());
-    }
-
-    bool ResolveSteamVrAssetPath(const char* fileName, std::string& outPath) const
-    {
-        outPath.clear();
-        auto tryRoot = [&](const std::filesystem::path& root) -> bool {
-            if (root.empty())
-                return false;
-            const std::filesystem::path path = root / "resources" / "rendermodels" / "vr_glove" / fileName;
-            if (!std::filesystem::exists(path))
-                return false;
-            outPath = path.string();
-            return true;
-        };
-
-        static const char* kFallbacks[] = {
-            "C:\\Program Files (x86)\\Steam\\steamapps\\common\\SteamVR",
-            "C:\\Program Files\\Steam\\steamapps\\common\\SteamVR",
-        };
-        for (const char* root : kFallbacks)
-        {
-            if (tryRoot(root))
-                return true;
-        }
-        return false;
-    }
-
-    bool ResolveLocalGlb(const char* fileName, std::string& outPath) const
-    {
-        outPath.clear();
-        auto tryPath = [&](const std::filesystem::path& path) -> bool {
-            if (path.empty() || !std::filesystem::exists(path))
-                return false;
-            outPath = path.string();
-            return true;
-        };
-
-        wchar_t exeBuf[MAX_PATH]{};
-        wchar_t dllBuf[MAX_PATH]{};
-        GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
-        HMODULE mod = bmvr::DllModule();
-        if (mod)
-            GetModuleFileNameW(mod, dllBuf, MAX_PATH);
-
-        const std::filesystem::path exeDir = std::filesystem::path(exeBuf).parent_path();
-        const std::filesystem::path dllDir = dllBuf[0] ? std::filesystem::path(dllBuf).parent_path() : std::filesystem::path();
-        const std::filesystem::path names[] = {
-            exeDir / "VR" / "hands" / fileName,
-            dllDir / "VR" / "hands" / fileName,
-            exeDir / "VR" / fileName,
-            dllDir / fileName,
-        };
-        for (const auto& path : names)
-        {
-            if (tryPath(path))
-                return true;
-        }
-        return false;
     }
 
     void ResetAssets()
@@ -931,30 +889,43 @@ struct BmVrGloves::Impl
     // Black Mesa's own hands, built from the installed game files.
     bool LoadBlackMesaHands(float scale)
     {
-        std::string error;
-        bool ok = true;
-        for (int i = 0; i < 2 && ok; ++i)
-            ok = BmHands::Build(BmHands::Variant::Hev, i, scale, hev[i].asset, error);
-        for (int i = 0; i < 2 && ok; ++i)
-            ok = BmHands::Build(BmHands::Variant::Bare, i, scale, bare[i].asset, error);
-        if (!ok)
+        // HEV and bare hands apart: with no glove files to fall back on, one
+        // variant the game files lack (a mod) must not cost the other.
+        std::string hevError, bareError;
+        bool hevOk = true, bareOk = true;
+        for (int i = 0; i < 2 && hevOk; ++i)
+            hevOk = BmHands::Build(BmHands::Variant::Hev, i, scale, hev[i].asset, hevError);
+        for (int i = 0; i < 2 && bareOk; ++i)
+            bareOk = BmHands::Build(BmHands::Variant::Bare, i, scale, bare[i].asset, bareError);
+        for (int v = 0; v < 2; ++v)
         {
-            Game::logMsg("VR Black Mesa hands failed (%s); using the glove files", error.c_str());
-            for (Hand* h : { &hev[0], &hev[1], &bare[0], &bare[1] })
+            if (v == 0 ? hevOk : bareOk)
+                continue;
+            Game::logMsg("VR Black Mesa %s hands failed (%s)", v == 0 ? "HEV" : "bare", (v == 0 ? hevError : bareError).c_str());
+            for (Hand* h : { v == 0 ? &hev[0] : &bare[0], v == 0 ? &hev[1] : &bare[1] })
                 h->asset = h->cuff = h->cuffCap = VrHandMeshAsset{};
-            return false;
         }
-        for (Hand* h : { &hev[0], &hev[1], &bare[0], &bare[1] })
-            BuildBindPosePalette(h->asset, h->palette);
+        if (!hevOk && !bareOk)
+            return false;
         for (int i = 0; i < 2; ++i)
         {
             hev[i].cuff = hev[i].cuffCap = bare[i].cuff = bare[i].cuffCap = VrHandMeshAsset{};
-            BmHands::GloveCuff(BmHands::Variant::Hev, i, hev[i].cuff, hev[i].cuffCap);
-            BmHands::GloveCuff(BmHands::Variant::Bare, i, bare[i].cuff, bare[i].cuffCap);
+            if (hevOk)
+            {
+                BuildBindPosePalette(hev[i].asset, hev[i].palette);
+                BmHands::GloveCuff(BmHands::Variant::Hev, i, hev[i].cuff, hev[i].cuffCap);
+            }
+            if (bareOk)
+            {
+                BuildBindPosePalette(bare[i].asset, bare[i].palette);
+                BmHands::GloveCuff(BmHands::Variant::Bare, i, bare[i].cuff, bare[i].cuffCap);
+            }
         }
         // Mesh size per glove (user 2026-11-19: right glove looked bigger).
         for (Hand* h : { &hev[0], &hev[1], &bare[0], &bare[1] })
         {
+            if (h->asset.vertices.empty())
+                continue;
             float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
             for (const auto& v : h->asset.vertices)
                 for (int k = 0; k < 3; ++k)
@@ -969,7 +940,8 @@ struct BmVrGloves::Impl
         hev[1].fileName = "bm:hev_right";
         bare[0].fileName = "bm:bare_left";
         bare[1].fileName = "bm:bare_right";
-        hevLoaded = bareLoaded = true;
+        hevLoaded = hevOk;
+        bareLoaded = bareOk;
         Game::logMsg("VR gloves loaded source=blackmesa scale=%.2f hev=%u/%u bare=%u/%u verts",
             scale,
             static_cast<unsigned>(hev[0].asset.vertices.size()), static_cast<unsigned>(hev[1].asset.vertices.size()),
@@ -982,11 +954,10 @@ struct BmVrGloves::Impl
 
     bool EnsureAssets()
     {
-        const bool wantBm = bmvr::g_VrHandsBlackMesa;
         const float wantScale = std::clamp(bmvr::g_VrHandsBlackMesaScale, 0.4f, 1.5f);
-        if (assetAttempted && (wantBm != builtBlackMesa || (wantBm && std::fabs(wantScale - builtBlackMesaScale) > 1e-4f)))
+        if (assetAttempted && std::fabs(wantScale - builtBlackMesaScale) > 1e-4f)
         {
-            Game::logMsg("VR gloves: source changed (Black Mesa hands %d, size %.2f), reloading", wantBm ? 1 : 0, wantScale);
+            Game::logMsg("VR gloves: hand size changed to %.2f, rebuilding", wantScale);
             ResetAssets();
         }
         if (unavailable)
@@ -996,89 +967,21 @@ struct BmVrGloves::Impl
         if (assetAttempted)
             return false;
         assetAttempted = true;
-        builtBlackMesa = wantBm;
         builtBlackMesaScale = wantScale;
-        if (wantBm && LoadBlackMesaHands(wantScale))
+        // The only source since 2026-12-07 (user: no hand models of our own or
+        // from third parties): the game's own arms, built from the installed
+        // VPKs. The ripped HEV / bare-hand GLBs (VR/hands) and SteamVR's
+        // vr_glove fallback are gone; a build failure (a game update that
+        // moved the arms) leaves the mod's glove out, and the game-drawn
+        // hands still show whenever a gun model is out.
+        if (LoadBlackMesaHands(wantScale))
         {
             assetsLoaded = true;
             return true;
         }
-
-        const bool wantHev = bmvr::g_VrHandsUseHevGloves;
-        const char* hevNames[2] = { "hev_glove_left_model.glb", "hev_glove_right_model.glb" };
-        const char* steamNames[2] = { "vr_glove_left_model.glb", "vr_glove_right_model.glb" };
-        const char* bareNames[2] = { "bare_hand_left_model.glb", "bare_hand_right_model.glb" };
-        bool usingHev = false;
-        if (wantHev)
-        {
-            std::string leftPath, rightPath;
-            usingHev = ResolveLocalGlb(hevNames[0], leftPath) && ResolveLocalGlb(hevNames[1], rightPath);
-        }
-
-        auto loadPair = [&](Hand* dest, const char* leftName, const char* rightName, bool local) -> bool {
-            dest[0].fileName = leftName;
-            dest[1].fileName = rightName;
-            for (int i = 0; i < 2; ++i)
-            {
-                Hand& hand = dest[i];
-                std::string path;
-                const bool found = local
-                    ? ResolveLocalGlb(hand.fileName, path)
-                    : ResolveSteamVrAssetPath(hand.fileName, path);
-                if (!found)
-                    return false;
-                std::string error;
-                if (!VrHandAssetLoader::LoadGlb(path, hand.asset, error))
-                {
-                    Game::logMsg("VR glove load failed %s: %s", path.c_str(), error.c_str());
-                    return false;
-                }
-                BuildBindPosePalette(hand.asset, hand.palette);
-            }
-            return true;
-        };
-
-        if (usingHev && loadPair(hev, hevNames[0], hevNames[1], true))
-        {
-            hevLoaded = true;
-            Game::logMsg(
-                "VR gloves loaded source=hev left=%u verts right=%u verts",
-                static_cast<unsigned>(hev[0].asset.vertices.size()),
-                static_cast<unsigned>(hev[1].asset.vertices.size()));
-        }
-        else
-        {
-            if (usingHev)
-                Game::logMsg("HEV gloves missing or invalid, falling back to SteamVR GLB");
-            if (loadPair(hev, steamNames[0], steamNames[1], false))
-            {
-                hevLoaded = true;
-                Game::logMsg(
-                    "VR gloves loaded source=steamvr left=%u verts right=%u verts",
-                    static_cast<unsigned>(hev[0].asset.vertices.size()),
-                    static_cast<unsigned>(hev[1].asset.vertices.size()));
-            }
-        }
-
-        if (loadPair(bare, bareNames[0], bareNames[1], true))
-        {
-            bareLoaded = true;
-            Game::logMsg(
-                "VR bare hands loaded left=%u verts right=%u verts",
-                static_cast<unsigned>(bare[0].asset.vertices.size()),
-                static_cast<unsigned>(bare[1].asset.vertices.size()));
-        }
-        else
-            Game::logMsg("VR bare hands missing; intro will hide hands until HEV suit");
-
-        if (!hevLoaded && !bareLoaded)
-        {
-            Fail("missing SteamVR glove assets");
-            return false;
-        }
-
-        assetsLoaded = true;
-        return true;
+        Game::noteMissingOffset("hands from the game files");
+        Fail("Black Mesa's hands could not be built from the game files (see the line above); please report this");
+        return false;
     }
 };
 
@@ -2813,8 +2716,12 @@ bool BmVrGloves::DrawForEye(
                     : gunWrist ? EngineOffHand::kGunWrist : magHeld ? EngineOffHand::kGunMag : EngineOffHand::kController);
             }
             if (EngineOffHand::DrawnRecently(rightHand ? 1 : 0))
+            {
+                NoteHandDrawSource(rightHand ? 1 : 0, true);
                 continue;
+            }
         }
+        NoteHandDrawSource(rightHand ? 1 : 0, false);
         const VrHandMatrix4 wvp = VrHandMath::Multiply(projection, VrHandMath::Multiply(camera, world));
 
         // GetLightForPoint + flashlight cone once per hand per frame; the

@@ -12223,6 +12223,18 @@ namespace
         return 1;
     }
 
+    // The HEV glove materials of the game's first-person arms (every gun model
+    // and models/weapons/v_hands use them): bmvr::g_HandMetalReflect.
+    bool IsHevGloveMaterial(const char* name)
+    {
+        char n[64];
+        size_t i = 0;
+        for (; name[i] && i + 1 < sizeof(n); ++i)
+            n[i] = name[i] == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(name[i])));
+        n[i] = 0;
+        return std::strcmp(n, "models/weapons/v_hand/v_hand") == 0 || std::strcmp(n, "models/weapons/v_hand/v_hand_m") == 0;
+    }
+
     // $envmaptint as a vector var, or null.
     void* SehFindEnvmapTint(IMaterial* m, float* rgb)
     {
@@ -12315,9 +12327,11 @@ void VR::UpdateEnvmapScale()
         return;
     const float wantWorld = m_IsVREnabled ? bmvr::g_EnvmapScaleWorld : 1.f;
     const float wantModels = m_IsVREnabled ? bmvr::g_EnvmapScaleModels : 1.f;
-    const bool scalesChanged = wantWorld != m_EnvmapAppliedWorld || wantModels != m_EnvmapAppliedModels;
+    const float wantHand = m_IsVREnabled ? (std::max)(0.f, bmvr::g_HandMetalReflect) : 0.f;
+    const bool scalesChanged = wantWorld != m_EnvmapAppliedWorld || wantModels != m_EnvmapAppliedModels
+        || wantHand != m_EnvmapAppliedHandMetal;
     const bool mapChanged = m_EnvmapMap != m_CurrentMapName;
-    const bool idle = wantWorld == 1.f && wantModels == 1.f && m_EnvmapTints.empty();
+    const bool idle = wantWorld == 1.f && wantModels == 1.f && wantHand == 0.f && m_EnvmapTints.empty();
     if (idle && !scalesChanged)
     {
         m_EnvmapMap = m_CurrentMapName;
@@ -12352,16 +12366,18 @@ void VR::UpdateEnvmapScale()
     m_EnvmapMap = m_CurrentMapName;
     m_EnvmapAppliedWorld = wantWorld;
     m_EnvmapAppliedModels = wantModels;
+    m_EnvmapAppliedHandMetal = wantHand;
 
     struct Ctx
     {
         VR* vr;
         float scale[3];
+        float hand;
         EnvmapWalkStats stats;
         std::unordered_map<IMaterial*, EnvmapTintEntry> seen;
         std::unordered_set<IMaterial*> known;
         bool newOnly;
-    } ctx{ this, { 1.f, wantWorld, wantModels }, {}, {}, {}, newOnly };
+    } ctx{ this, { 1.f, wantWorld, wantModels }, wantHand, {}, {}, {}, newOnly };
     if (newOnly)
         ctx.seen = m_EnvmapTints;
     else
@@ -12377,8 +12393,37 @@ void VR::UpdateEnvmapScale()
         c.known.insert(m);
         if (c.newOnly && c.vr->m_EnvmapKnown.count(m))
             return;
-        const int cls = EnvmapClass(name);
         auto it = c.vr->m_EnvmapTints.find(m);
+        if (IsHevGloveMaterial(name))
+        {
+            // Not scaled: set (warm, like the mod glove's metal), or back to
+            // the material's own tint.
+            if (c.hand <= 0.f && it == c.vr->m_EnvmapTints.end())
+                return;
+            float cur[3];
+            void* var = SehFindEnvmapTint(m, cur);
+            if (!var)
+                return;
+            EnvmapTintEntry e{};
+            if (it != c.vr->m_EnvmapTints.end() && std::memcmp(cur, it->second.written, sizeof(cur)) == 0)
+                std::memcpy(e.orig, it->second.orig, sizeof(e.orig));
+            else
+                std::memcpy(e.orig, cur, sizeof(e.orig));
+            static const float kWarm[3] = { 1.f, 0.82f, 0.6f };
+            for (int i = 0; i < 3; ++i)
+                e.written[i] = c.hand > 0.f ? (std::max)(e.orig[i], c.hand * kWarm[i]) : e.orig[i];
+            if (std::memcmp(cur, e.written, sizeof(cur)) != 0)
+            {
+                SehSetVec3(var, e.written);
+                ++c.stats.changed;
+                Game::logMsg("Hand metal: %s $envmaptint %.3f %.3f %.3f -> %.3f %.3f %.3f", name, cur[0], cur[1], cur[2],
+                    e.written[0], e.written[1], e.written[2]);
+            }
+            if (c.hand > 0.f)
+                c.seen[m] = e;
+            return;
+        }
+        const int cls = EnvmapClass(name);
         // Unscaled class and nothing to restore: do not touch (FindVar
         // precaches the material's vars).
         if (cls == 0 || (c.scale[cls] == 1.f && it == c.vr->m_EnvmapTints.end()))
