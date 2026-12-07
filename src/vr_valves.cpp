@@ -20,6 +20,7 @@
 
 #include "bmvr_flags.h"
 #include "bmvr_seh.h"
+#include "server_datamap.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -32,7 +33,8 @@ namespace
     constexpr int kSfUseActivates = 1024;    // SF_BUTTON_USE_ACTIVATES: the player can turn it
     constexpr int kSfRotateRoll = 64;        // SF_DOOR_ROTATE_ROLL
     constexpr int kSfRotatePitch = 128;      // SF_DOOR_ROTATE_PITCH
-    constexpr int kFieldFloat = 1, kFieldVector = 3, kFieldInteger = 5, kFieldBoolean = 6, kFieldEmbedded = 10, kFieldPositionVector = 15;
+    using ServerDataMap::kFieldFloat; using ServerDataMap::kFieldVector; using ServerDataMap::kFieldInteger;
+    using ServerDataMap::kFieldBoolean; using ServerDataMap::kFieldEmbedded; using ServerDataMap::kFieldPositionVector;
     constexpr float kNearHu = 192.f;         // valves published to the client within this of the player
     constexpr float kReleaseHu = 24.f;       // controller this farthest off its pin lets go
     constexpr float kLeverGrabHu = 7.f;      // hand this close to a lever's grip point grabs it
@@ -74,30 +76,11 @@ namespace
         int mins = -1, maxs = -1;   // CCollisionProperty m_vecMins / m_vecMaxs (entity offset)
     } g_Fields;
 
-    void* Vfn(void* ent, int off) { return *reinterpret_cast<void**>(*reinterpret_cast<char**>(ent) + off); }
-
-    // GetDataDescMap through vtable +0x34, only when that slot is the
-    // one-instruction getter (offsets.h).
-    const void* DataMapOf(void* ent)
-    {
-        const void* map = nullptr;
-        BMVR_TRY
-        {
-            const unsigned char* fn = static_cast<const unsigned char*>(Vfn(ent, Offsets::kServerEntity_GetDataDescMapVtOff));
-            if (fn[0] == 0xB8 && fn[5] == 0xC3)
-                map = *reinterpret_cast<const void* const*>(fn + 1);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { map = nullptr; }
-        return map;
-    }
-
-    const char* DataMapClass(const void* map)
-    {
-        const char* n = nullptr;
-        BMVR_TRY { n = *reinterpret_cast<const char* const*>(static_cast<const char*>(map) + 8); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { n = nullptr; }
-        return n;
-    }
+    using ServerDataMap::Vfn;
+    using ServerDataMap::DataMapOf;
+    using ServerDataMap::DataMapClass;
+    using ServerDataMap::FindField;
+    using ServerDataMap::FindEmbedded;
 
     bool IsValveClass(const void* map)
     {
@@ -109,63 +92,6 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { is = false; }
         return is;
-    }
-
-    // datamap_t { typedescription_t* desc; int num; const char* cls; datamap_t* base; ... }
-    int FindField(const void* map, const char* name, int type)
-    {
-        int found = -1;
-        BMVR_TRY
-        {
-            for (int depth = 0; map && depth < 16 && found < 0; ++depth)
-            {
-                const char* desc = *reinterpret_cast<const char* const*>(map);
-                const int num = *reinterpret_cast<const int*>(static_cast<const char*>(map) + 4);
-                for (int i = 0; desc && i < num && i < 512; ++i)
-                {
-                    const char* td = desc + i * Offsets::kServerTypeDescriptionSize;
-                    const char* fn = *reinterpret_cast<const char* const*>(td + 4);
-                    if (fn && std::strcmp(fn, name) == 0 && *reinterpret_cast<const int*>(td) == type)
-                    {
-                        found = *reinterpret_cast<const int*>(td + 8);
-                        break;
-                    }
-                }
-                map = *reinterpret_cast<const void* const*>(static_cast<const char*>(map) + 12);
-            }
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { found = -1; }
-        return found;
-    }
-
-    // An embedded field (FIELD_EMBEDDED): its offset and its own datamap
-    // (typedescription_t +0x20).
-    int FindEmbedded(const void* map, const char* name, const void*& inner)
-    {
-        int found = -1;
-        inner = nullptr;
-        BMVR_TRY
-        {
-            for (int depth = 0; map && depth < 16 && found < 0; ++depth)
-            {
-                const char* desc = *reinterpret_cast<const char* const*>(map);
-                const int num = *reinterpret_cast<const int*>(static_cast<const char*>(map) + 4);
-                for (int i = 0; desc && i < num && i < 512; ++i)
-                {
-                    const char* td = desc + i * Offsets::kServerTypeDescriptionSize;
-                    const char* fn = *reinterpret_cast<const char* const*>(td + 4);
-                    if (fn && std::strcmp(fn, name) == 0 && *reinterpret_cast<const int*>(td) == kFieldEmbedded)
-                    {
-                        found = *reinterpret_cast<const int*>(td + 8);
-                        inner = *reinterpret_cast<const void* const*>(td + 0x20);
-                        break;
-                    }
-                }
-                map = *reinterpret_cast<const void* const*>(static_cast<const char*>(map) + 12);
-            }
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { found = -1; inner = nullptr; }
-        return found;
     }
 
     void ResolveFields(const void* map)
