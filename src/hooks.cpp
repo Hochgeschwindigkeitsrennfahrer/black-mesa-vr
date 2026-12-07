@@ -16132,11 +16132,26 @@ namespace
         QAngle ha;
         if (!vr->HandWorldPoseForDraw(true, hp, ha) && !vr->HandWorldPoseForDraw(false, hp, ha))
             return false;
-        // Model to world: at the hand, so the model's lighting origin is there.
+        // Model to world: where the game puts the viewmodel (the eye, facing
+        // the view), so the model's lighting origin (modelToWorld *
+        // illumposition) and nearest cubemap are the ones the hands get with
+        // a gun put away. At the hand, the light was sampled there: it
+        // changed the moment a carry began and went all red near red lights
+        // or inside a wall (user 2026-12-08). The bones are the gloves' own,
+        // so this moves nothing on screen. No eye yet: the hand.
         static thread_local float s_modelToWorld[3][4];
         {
             Vector f, r, u;
-            QAngle::AngleVectors(ha, &f, &r, &u);
+            const Vector body = vr->BodyOrigin();
+            if (body.LengthSqr() > 1.f)
+            {
+                vr->GetViewBasis(&f, &r, &u);
+                hp = vr->GetViewOrigin(body);
+                const float fl = std::sqrt(f.x * f.x + f.y * f.y);
+                ha = QAngle(std::atan2(-f.z, fl) * 57.29578f, std::atan2(f.y, f.x) * 57.29578f, 0.f);
+            }
+            else
+                QAngle::AngleVectors(ha, &f, &r, &u);
             const Vector col[4] = { f, Vector(-r.x, -r.y, -r.z), u, hp };
             for (int c = 0; c < 4; ++c)
             {
@@ -16290,7 +16305,35 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         Game::logMsg("DME info SEH - passthrough original");
     }
     if (isViewmodel && !(modelName && std::strstr(modelName, "weapons/v_hands.mdl")))
+    {
         ++t_ViewmodelDraws;
+        // What the game's own viewmodel draw passes, next to what the hands
+        // with no weapon pass (DrawGameHandsNoGun): its place from the eye
+        // and its draw state. Once per model.
+        static const void* s_stateModel = nullptr;
+        static int s_stateLogs = 0;
+        if (pModel != s_stateModel && s_stateLogs < 12 && m_VR && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible())
+        {
+            s_stateModel = pModel;
+            ++s_stateLogs;
+            const Vector body = m_VR->BodyOrigin();
+            const Vector eye = body.LengthSqr() > 1.f ? m_VR->GetViewOrigin(body) : info.origin;
+            const Vector d = info.origin - eye;
+            int decals = -1, drawFlags = -1, lod = -1;
+            BMVR_TRY
+            {
+                const auto* lite = reinterpret_cast<const DrawModelStateLite*>(state);
+                decals = lite->decals;
+                drawFlags = lite->drawFlags;
+                lod = lite->lod;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
+            Game::logMsg("Viewmodel draw state: %s %.1f units from the eye, instance 0x%X, flags 0x%X, drawFlags 0x%X, "
+                "decals %d, lod %d, lighting origin %s", modelName ? modelName : "?", std::sqrt(d.LengthSqr()),
+                static_cast<unsigned>(info.instance) & 0xFFFFu, info.flags, drawFlags, decals, lod,
+                info.pLightingOrigin ? "given" : "from the model");
+        }
+    }
     // Blue Shift scene arms on screen: the held weapon is not drawn either.
     if (isViewmodel && m_VR && m_VR->GameArmsShown())
         return;
