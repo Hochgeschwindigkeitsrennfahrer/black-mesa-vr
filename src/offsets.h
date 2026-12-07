@@ -726,6 +726,17 @@ public:
     static constexpr uint32_t kEngineSetAudioStateRva = 0xA78B0; // beta 26768221
     // C_BaseAnimating::SetupBones (IClientRenderable this, 4 args, ret 0x10).
     static constexpr uint32_t kClientSetupBonesRva = 0x903C0; // beta 26627981 (26234270: 0x90350)
+    // Bone cache fields read in that SetupBones (stable 26768221, 2026-12-07; this = renderable = entity+4):
+    // +0x1E4 `8B 83 00 07 00 00 3B 05` mov eax,[ebx+0x700]; cmp eax,[g_iModelBoneCounter]
+    //   -> m_iMostRecentModelBoneCounter at entity+0x704;
+    // +0x202 `D9 83 D0 09 00 00` fld [ebx+0x9D0] (vs LastBoneChangedTime, then set to the current time)
+    //   -> m_flLastBoneSetupTime at entity+0x9D4. Both written = InvalidateBoneCache: the next
+    // SetupBones rebuilds (the carried prop, after its per-eye snap; hooks.cpp SnapCarriedProp).
+    // Checked at run time against those bytes.
+    static constexpr int kClientSetupBonesCounterCheck = 0x1E4;
+    static constexpr int kClientSetupBonesTimeCheck = 0x202;
+    static constexpr int kC_BaseAnimating_MostRecentBoneCounter = 0x704;
+    static constexpr int kC_BaseAnimating_LastBoneSetupTime = 0x9D4;
     // C_BaseAnimating::BuildTransformations (6 args, ret 0x18): runs only when
     // bones are really recomputed.
     static constexpr uint32_t kClientBuildTransformationsRva = 0x853B0; // beta 26627981 (26234270: 0x85340)

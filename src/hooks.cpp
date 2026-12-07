@@ -11081,6 +11081,54 @@ namespace
     // (VR::PhysicalCarryDrawPose), not the last server tick's. frameStart:
     // called before the frame's bone setup (ParticleMgrSimulateHook), which
     // is what the model is drawn with; the per-eye calls move only its origin.
+    // C_BaseAnimating bone cache fields (offsets.h), checked once against
+    // the SetupBones code that reads them.
+    bool BoneCacheFieldsOk()
+    {
+        static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
+        if (s_state == 0)
+        {
+            s_state = -1;
+            const unsigned char* base = reinterpret_cast<const unsigned char*>(GetModuleHandleA("client.dll"));
+            static const unsigned char kCounter[] = { 0x8B, 0x83, 0x00, 0x07, 0x00, 0x00, 0x3B, 0x05 };
+            static const unsigned char kTime[] = { 0xD9, 0x83, 0xD0, 0x09, 0x00, 0x00 };
+            bool match = false;
+            if (base)
+            {
+                const unsigned char* f = base + Offsets::kClientSetupBonesRva;
+                BMVR_TRY
+                {
+                    match = std::memcmp(f + Offsets::kClientSetupBonesCounterCheck, kCounter, sizeof(kCounter)) == 0
+                        && std::memcmp(f + Offsets::kClientSetupBonesTimeCheck, kTime, sizeof(kTime)) == 0;
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+            }
+            s_state = match ? 1 : -1;
+            Game::logMsg("Physical carry: bone cache fields %s", match ? "ok (carried prop rebuilt at the eye pose)"
+                : "bytes differ: carried prop drawn with the frame-start pose");
+            if (!match)
+                Game::noteMissingOffset("client SetupBones bone cache fields (physical carry)");
+        }
+        return s_state == 1;
+    }
+
+    // The carried prop's bones were set up at frame start (threaded bone
+    // setup) with the hand pose of the frame before: the pose wait and the
+    // latch happen later, at RenderView. Invalidating its bone cache after
+    // the per-eye snap rebuilds them at the pose the gloves use.
+    void InvalidateBoneCache(C_BaseEntity* ent)
+    {
+        if (!BoneCacheFieldsOk())
+            return;
+        BMVR_TRY
+        {
+            char* e = reinterpret_cast<char*>(ent);
+            *reinterpret_cast<int*>(e + Offsets::kC_BaseAnimating_MostRecentBoneCounter) = -1;
+            *reinterpret_cast<float*>(e + Offsets::kC_BaseAnimating_LastBoneSetupTime) = -FLT_MAX;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+
     void SnapCarriedProp(bool frameStart)
     {
         if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
@@ -11136,6 +11184,44 @@ namespace
         const float origin3[3] = { o.x, o.y, o.z };
         const float angles3[3] = { a.x, a.y, a.z };
         CallSetAbsOriginAngles(ent, origin3, angles3);
+        // Frame-start pose vs this frame's eye pose (log, per 2 s): how far
+        // the bones built at frame start were off the drawn gloves.
+        static Vector s_startO{};
+        static bool s_haveStart = false;
+        static int s_frames = 0;
+        static float s_sum = 0.f, s_max = 0.f;
+        static ULONGLONG s_logMs = 0;
+        static int s_lines = 0;
+        if (frameStart)
+        {
+            s_startO = o;
+            s_haveStart = true;
+            return;
+        }
+        InvalidateBoneCache(ent);
+        if (s_haveStart)
+        {
+            s_haveStart = false;
+            const float d = (o - s_startO).Length();
+            ++s_frames;
+            s_sum += d;
+            s_max = std::max(s_max, d);
+        }
+        const ULONGLONG nowMs = GetTickCount64();
+        if (!s_logMs)
+            s_logMs = nowMs;
+        if (nowMs - s_logMs >= 2000)
+        {
+            if (s_frames && s_lines < 60)
+            {
+                ++s_lines;
+                Game::logMsg("Physical carry: draw, entity %d: frame-start pose vs eye pose avg %.2f max %.2f u over %d frames (bones %s)",
+                    index, s_sum / s_frames, s_max, s_frames, BoneCacheFieldsOk() ? "rebuilt at the eye pose" : "frame-start pose");
+            }
+            s_logMs = nowMs;
+            s_frames = 0;
+            s_sum = s_max = 0.f;
+        }
     }
 
     bool BeamAlongLook(const Vector& start, const Vector& delta)
