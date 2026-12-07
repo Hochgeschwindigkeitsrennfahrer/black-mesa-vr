@@ -1325,6 +1325,8 @@ public:
     void CarryThrowEnd();
     std::atomic<int> m_CarryThrowHand{ -1 };   // -1 none, 0 right, 1 left (physical)
     bool CarryHandPose(bool left, Vector& origin, QAngle& angles) const;
+    // A carried flare in that physical hand (its glove: CarryFlareFinger/ThumbCurl).
+    bool CarryFlareInHand(bool physicalLeft) const;
     struct ValvePin
     {
         bool valid = false;

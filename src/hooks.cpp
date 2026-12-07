@@ -1237,6 +1237,21 @@ namespace
     void __fastcall ParticleMgrSimulateHook(void* ecx, void* edx, float dt)
     {
         (void)edx;
+        // Carrying: this frame's pose wait (normally at RenderView) here,
+        // so the snap, the particles it emits (flare fire) and the bones are
+        // all at the pose the gloves are drawn with (user 2026-12-07: the
+        // flare fire trailed the hand by a frame). Only while carrying.
+        if (Hooks::m_VR && Hooks::m_VR->m_IsVREnabled && Hooks::m_VR->IsGameplayEligible()
+            && Hooks::m_VR->CarriedPropClientEntity())
+        {
+            static bool s_logged = false;
+            if (!s_logged)
+            {
+                s_logged = true;
+                Game::logMsg("Physical carry: pose wait at frame start while carrying");
+            }
+            Hooks::m_VR->WaitPosesForStereoFrame();
+        }
         SnapCarriedProp(true);
         BMVR_PROF("client ParticleMgr()->Simulate");
         g_OrigParticleMgrSimulate(ecx, dt);

@@ -1994,6 +1994,16 @@ bool BmVrGloves::DrawForEye(
                 gmanThumb = 0.f;
                 straightMiddle = 0.f;
             }
+            // Carried flare in this glove: one fixed curl from the flare rows
+            // (user 2026-12-07: open hand / thumb tunables).
+            if (!rungGrip && g_Game && g_Game->m_VR && g_Game->m_VR->CarryFlareInHand(physLeft))
+            {
+                summary.flFingerCurl[0] = bmvr::g_CarryFlareThumbCurl;
+                for (int f = 1; f < 5; ++f)
+                    summary.flFingerCurl[f] = bmvr::g_CarryFlareFingerCurl;
+                gmanThumb = 0.f;
+                straightMiddle = 0.f;
+            }
             const int clipId = (rightHand || rungGrip) ? ClipHandPose::kNone : MagReload::WantedClipHandPose();
             if (clipId >= 0 && clipId < ClipHandPose::kCount)
             {

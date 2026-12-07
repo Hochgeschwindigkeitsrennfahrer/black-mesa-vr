@@ -1133,6 +1133,7 @@ namespace bmvr
     // still follows the hand, never finishes on its own while held).
     extern float g_XenLeverGain;
     extern float g_CarryFlareLeft;
+    extern float g_CarryFlareFingerCurl, g_CarryFlareThumbCurl;   // glove holding a carried flare
     // Physical crouching: the head this many cm below the recenter height
     // crouches the player (back up 6 cm higher stands again). The view stays
     // at the real head: the engine's lower crouch eye is added back while

@@ -531,7 +531,9 @@ namespace bmvr
     float g_CarryFlareUp = 0.00f;   // flare moved along the hand's up (units)
     float g_XenLeverGain = 1.60f;   // Xen stick levers turn this much faster than the hand (user 2026-12-07: pushed too far before it fired)
     float g_XenLeverLength = 1.30f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-07: had to bend over)
-    float g_CarryFlareLeft = 0.00f;   // flare moved toward the hand's left (units)
+    float g_CarryFlareLeft = 0.00f;   // flare moved toward the hand's left (units; left hand, mirrored in the right)
+    float g_CarryFlareFingerCurl = 0.80f;   // glove holding a carried flare: finger curl (0 open .. 1 closed)
+    float g_CarryFlareThumbCurl = 0.60f;    // and its thumb curl
     bool g_PhysicalCrouch = false;
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
@@ -1713,6 +1715,18 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= -6.00f && v <= 6.00f)
                     g_CarryFlareUp = v;
+            }
+            else if (std::strcmp(n, "CarryFlareFingerCurl") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 1.f)
+                    g_CarryFlareFingerCurl = v;
+            }
+            else if (std::strcmp(n, "CarryFlareThumbCurl") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 1.f)
+                    g_CarryFlareThumbCurl = v;
             }
             else if (std::strcmp(n, "CarryFlareLeft") == 0)
             {

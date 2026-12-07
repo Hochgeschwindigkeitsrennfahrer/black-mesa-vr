@@ -272,8 +272,10 @@ namespace
     // hull z -6.5..6.2): axis g_CarryFlareTilt up from the hand's forward,
     // model y along the hand's left, the model point g_CarryFlareGrip (x the
     // drawn size) at the hand point plus the forward/up/left offsets. Read
-    // every tick, so the rows act at once.
-    void FlareHandPose(Vector& localPos, Mat3& localRot)
+    // every tick, so the rows act at once. The side offset is as tuned in
+    // the left hand; the right hand mirrors it (user 2026-12-07: tuned in
+    // the left, wrong in the right).
+    void FlareHandPose(bool left, Vector& localPos, Mat3& localRot)
     {
         float sn = 0.f, cs = 1.f;
         SinCos(DEG2RAD(bmvr::g_CarryFlareTilt), &sn, &cs);
@@ -281,7 +283,7 @@ namespace
         localRot.c[1] = Vector(0.f, 1.f, 0.f);
         localRot.c[2] = Vector(cs, 0.f, sn);
         localPos = localRot.c[2] * (-bmvr::g_CarryFlareGrip * bmvr::g_CarryFlareScale)
-            + Vector(bmvr::g_CarryFlareForward, bmvr::g_CarryFlareLeft, bmvr::g_CarryFlareUp);
+            + Vector(bmvr::g_CarryFlareForward, left ? bmvr::g_CarryFlareLeft : -bmvr::g_CarryFlareLeft, bmvr::g_CarryFlareUp);
     }
 
     bool IsFlareClass(const char* cls)
@@ -486,7 +488,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
     }
 
     if (g_C.flare)
-        FlareHandPose(g_C.localPos, g_C.localRot);
+        FlareHandPose(g_C.left, g_C.localPos, g_C.localRot);
     pos = hand + Apply(handRot, g_C.localPos);
     ang = ToAngles(Mul(handRot, g_C.localRot));
     // How far the server prop is from where it should be (its last
@@ -672,4 +674,12 @@ C_BaseEntity* VR::CarriedPropClientEntity() const
         index = g_Shared.index;
     }
     return index > 0 ? m_Game->GetClientEntity(index) : nullptr;
+}
+
+bool VR::CarryFlareInHand(bool physicalLeft) const
+{
+    if (!bmvr::g_PhysicalCarry)
+        return false;
+    std::lock_guard<std::mutex> lock(g_Shared.lock);
+    return g_Shared.active && g_Shared.flare && g_Shared.left == physicalLeft;
 }
