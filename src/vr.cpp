@@ -19298,10 +19298,12 @@ namespace ladder_tune
     }
 }
 
-bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, float* rollDeg, float* tiltDeg, float* thumbCurl, float* thumbSwingDeg) const
+bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, float* rollDeg, float* tiltDeg, float* thumbCurl, float* thumbSwingDeg, Vector* wheelAxis) const
 {
     if (eitherWay)
         *eitherWay = false;
+    if (wheelAxis)
+        *wheelAxis = Vector(0.f, 0.f, 0.f);
     if (rollDeg)
         *rollDeg = 0.f;
     if (tiltDeg)
@@ -19322,6 +19324,8 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             *curl = bmvr::g_LadderGripCurl;
         if (eitherWay)
             *eitherWay = true;
+        if (wheelAxis)
+            *wheelAxis = valve.wheelAxis;
         // Lever (user 2026-12-07: fine at the bottom, the fist went into the
         // big power switch handle halfway and at the top): the fist's centre
         // moved in the player's view frame at the handle, turned / tilted,

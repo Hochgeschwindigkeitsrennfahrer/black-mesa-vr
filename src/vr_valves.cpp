@@ -1155,6 +1155,22 @@ void VR::PhysicalValveStep()
             && fabsf(along) < v.depth + 5.f;
     };
 
+    // Glove axis at the held point: along the rim (wheel), the handle bar =
+    // the pivot axis (lever), the stick pivot -> grip (stick lever). Its
+    // sign only follows the wheel's turn: WrapGloveOnRung picks the way
+    // round from the hand's knuckle line. (A "thumb toward the body" sign
+    // flipped twice per turn where the rim point passes nearest/farthest
+    // from the player, and the fist snapped upside down whenever the
+    // knuckles were near square to the rim; tester video 2026-12-07. Set at
+    // the grab too: a placeholder there made the glove pick its side
+    // against the wrong axis.)
+    auto rimDir = [](const ValveInfo& v, const Vector& rim) {
+        Vector radial = rim - v.origin;
+        radial -= v.axis * radial.Dot(v.axis);
+        VectorNormalize(radial);
+        return v.stick ? radial : v.lever ? v.axis : CrossProduct(v.axis, radial);
+    };
+
     // Gun hand: as on ladders (LadderGunHand): 0 = holstered for the turn
     // and drawn again after, 1 = only an empty hand grabs, 2 = holstered.
     const int gunHand = bmvr::g_LeftHanded ? 0 : 1;
@@ -1208,16 +1224,8 @@ void VR::PhysicalValveStep()
                     turn[h] = atan2f(det, dot) * 180.f / 3.14159265f;
                     pin.prevDir = cur;
                 }
-                // Glove along the rim (wheel) / the handle bar, which runs
-                // along the pivot axis (lever): thumb toward the body's middle.
-                Vector radial = pin.rim - v->origin;
-                radial -= v->axis * radial.Dot(v->axis);
-                VectorNormalize(radial);
-                // Stick lever: the fist round the stick (pivot -> grip).
-                Vector t = v->stick ? radial : v->lever ? v->axis : CrossProduct(v->axis, radial);
-                const Vector toBody = body - pin.rim;
-                const float side = t.Dot(toBody);
-                pin.tangent = (h == 0) == (side > 0.f) ? t : t * -1.f;
+                pin.tangent = rimDir(*v, pin.rim);
+                pin.wheelAxis = v->lever ? Vector(0.f, 0.f, 0.f) : v->axis;
                 // A light tick every 12 degrees of wheel turn.
                 if (fabsf(WrapDeg(v->axisDeg - pin.hapticDeg)) >= 12.f)
                 {
@@ -1290,7 +1298,8 @@ void VR::PhysicalValveStep()
                 pin.maxOff = 0.f;
                 pin.rim = at->origin + pin.offset;
                 pin.world = world[h];
-                pin.tangent = Vector(0.f, 0.f, 1.f);
+                pin.tangent = rimDir(*at, pin.rim);
+                pin.wheelAxis = at->lever ? Vector(0.f, 0.f, 0.f) : at->axis;
                 PulseHandHaptic(role(h), 1500, 0.4f);
                 if (h == gunHand && gunOut)
                 {

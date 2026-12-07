@@ -1342,7 +1342,8 @@ public:
         Vector prevDir{};     // last in-plane direction origin -> hand
         Vector rim{};         // held point on the rim's centre line (turns with the wheel)
         Vector world{};       // controller drawn here (rim + LadderHandBack toward the player)
-        Vector tangent{};     // along the rim at the pin (thumb side)
+        Vector tangent{};     // along the rim at the pin (sign: WrapGloveOnRung picks by the knuckles)
+        Vector wheelAxis{};   // wheel: its turning axis (the glove turns with the rim); lever: zero
         float hapticDeg = 0.f;
         float maxOff = 0.f;   // largest hand -> pin distance this grab (log)
         bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
@@ -1360,7 +1361,7 @@ public:
     // rollDeg / tiltDeg (levers, lever_tune): the fist turned about the
     // rung axis / its knuckle line tilted off it, after the wrap.
     bool LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl = nullptr, bool* eitherWay = nullptr,
-        float* rollDeg = nullptr, float* tiltDeg = nullptr, float* thumbCurl = nullptr, float* thumbSwingDeg = nullptr) const;
+        float* rollDeg = nullptr, float* tiltDeg = nullptr, float* thumbCurl = nullptr, float* thumbSwingDeg = nullptr, Vector* wheelAxis = nullptr) const;
     // DEBUG "LADDER GRIP TUNING" rows <-> VR/ladder_grip.txt for the ladder
     // model last held (game thread).
     void SyncLadderGripRows();
