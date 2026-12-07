@@ -54,6 +54,7 @@ namespace
         float depth = 0.f;   // half thickness along the axis
         bool locked = false;
         bool lever = false;  // a lever (pivot + handle), not a wheel
+        bool stick = false;  // lever: a stick handle, the fist round the stick (else round a bar along the axis)
         Vector grip{};       // lever: the handle's grip point now (world)
     };
     // Client -> server: what each hand holds and the turn not yet applied.
@@ -392,6 +393,7 @@ namespace
     struct Lever
     {
         int door = 0, button = 0, child = 0;
+        bool stick = false;       // stick handle (kLeverModels), drawn g_XenLeverLength bigger
         // Driving state.
         bool held = false;
         bool stuck = false;       // button locked / pivot not closed: does not move
@@ -407,12 +409,18 @@ namespace
     // vertices against the map pivots: the vertices farthest from the
     // pivot axis; both bm_c4a1a jump-platform placements gave the same
     // point). The model bounds reach well past the visible handles.
-    struct LeverModel { const char* name; float x, y, z; };
+    // stick: the handle is a stick out from the pivot, held from the side
+    // like the crowbar (user 2026-12-07: the palm sat on the Xen lever's
+    // top): the fist closes round the stick kStickGripIn below the table
+    // point, and the model is drawn g_XenLeverLength bigger about its
+    // origin (the pivot), the grip point with it.
+    struct LeverModel { const char* name; float x, y, z; bool stick; };
     constexpr LeverModel kLeverModels[] = {
-        { "faf_lever_handle.mdl", -1.88f, -7.53f, 17.78f },       // lift / power levers (bm_c1a1d ...)
-        { "jumpplatform_lever.mdl", -0.24f, 3.75f, 42.34f },      // Xen jump platform / bridge levers
-        { "panel_leverhandle001a.mdl", 1.48f, -0.07f, 7.18f },    // substation breakers (bm_c2a1a)
+        { "faf_lever_handle.mdl", -1.88f, -7.53f, 17.78f, false },       // lift / power levers (bm_c1a1d ...)
+        { "jumpplatform_lever.mdl", -0.24f, 3.75f, 42.34f, true },       // Xen jump platform / bridge levers
+        { "panel_leverhandle001a.mdl", 1.48f, -0.07f, 7.18f, false },    // substation breakers (bm_c2a1a)
     };
+    constexpr float kStickGripIn = 3.f;   // fist centre this far further in from the stick's grip point (units, drawn)
     constexpr int kFieldModelName = 18;
 
     struct LeverRead
@@ -427,6 +435,8 @@ namespace
         float radius = 0.f;
         float boundsTip = 0.f;    // handle model bounds' reach (log only: the bounds overshoot)
         bool known = false;       // handle model in kLeverModels
+        bool stick = false;       // kLeverModels stick handle
+        float originOff = 0.f;    // handle origin's distance from the pivot (log: the scale is about the origin)
         bool locked = false;
     };
 
@@ -502,7 +512,16 @@ namespace
             __except (EXCEPTION_EXECUTE_HANDLER) { hit = false; }
             if (hit)
             {
-                r.grip = cOrigin + fwd * lm.x - right * lm.y + up * lm.z;
+                const Vector local = fwd * lm.x - right * lm.y + up * lm.z;
+                r.grip = cOrigin + local;
+                if (lm.stick && FieldOf(cm, "m_flModelScale", kFieldFloat) > 0)
+                {
+                    const float s = bmvr::g_XenLeverLength;
+                    const Vector dir = local * (1.f / std::max(1.f, local.Length()));
+                    r.grip = cOrigin + local * s - dir * kStickGripIn;
+                    r.stick = true;
+                }
+                r.originOff = (cOrigin - r.pivot).Length();
                 known = true;
                 break;
             }
@@ -536,6 +555,36 @@ namespace
         for (int k = 0; k < 3; ++k)
             a[k] = r.a1[k] + (r.a2[k] - r.a1[k]) * f;
         SetAngles(game->ServerEntityByIndex(l.door), a);
+    }
+}
+
+namespace
+{
+    // Stick lever handle drawn at scale (client m_flModelScale; the server
+    // keeps 1, so it is never sent back and saves hold the game's size).
+    // Rewritten every tick: a handle that leaves the PVS comes back at 1.
+    void DrawLeverScale(Game* game, const Lever& l, float scale)
+    {
+        if (!l.stick || !l.child)
+            return;
+        C_BaseEntity* ce = game->GetClientEntity(l.child);
+        if (!ce)
+            return;
+        float* ms = reinterpret_cast<float*>(reinterpret_cast<char*>(ce) + Offsets::kC_BaseAnimating_ModelScale);
+        float was = scale;
+        BMVR_TRY
+        {
+            was = *ms;
+            if (was != scale)
+                *ms = scale;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { was = scale; }
+        static int s_logs = 0;
+        if (was != scale && s_logs < 20)
+        {
+            ++s_logs;
+            Game::logMsg("Physical lever: handle %d drawn at size %.2f (was %.2f)", l.child, scale, was);
+        }
     }
 }
 
@@ -576,6 +625,9 @@ void VR::PhysicalValveServerTick(void* player)
         if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty())
         {
             // A lever held part way goes back to closed.
+            for (const Lever& l : s_levers)
+                if (m_Game)
+                    DrawLeverScale(m_Game, l, 1.f);
             for (const Lever& l : s_levers)
                 if (m_Game && !l.done && !l.stuck && l.f > 0.f)
                 {
@@ -685,7 +737,9 @@ void VR::PhysicalValveServerTick(void* player)
                 for (const Lever& old : s_levers)
                     if (old.door == l.door && old.button == l.button && old.child == l.child)
                         l = old;   // keep the driving state
-                if (ReadLever(m_Game, l).ok)
+                const LeverRead lr = ReadLever(m_Game, l);
+                l.stick = lr.stick;
+                if (lr.ok)
                     levers.push_back(l);
             }
         }
@@ -699,9 +753,10 @@ void VR::PhysicalValveServerTick(void* player)
             for (const Lever& l : s_levers)
             {
                 const LeverRead r = ReadLever(m_Game, l);
-                Game::logMsg("Physical lever: pivot %d button %d handle %d at (%.0f,%.0f,%.0f) throw %.0f deg about %s (axis %.2f %.2f %.2f), grip %.1f out at (%.1f,%.1f,%.1f) from %s (model bounds reach %.1f)",
+                Game::logMsg("Physical lever: pivot %d button %d handle %d at (%.0f,%.0f,%.0f) throw %.0f deg about %s (axis %.2f %.2f %.2f), grip %.1f out at (%.1f,%.1f,%.1f) from %s (model bounds reach %.1f, handle origin %.1f from the pivot%s)",
                     l.door, l.button, l.child, r.pivot.x, r.pivot.y, r.pivot.z, r.range,
-                    r.comp == 0 ? "pitch" : r.comp == 1 ? "yaw" : "roll", r.axis.x, r.axis.y, r.axis.z, r.radius, r.grip.x, r.grip.y, r.grip.z, "the model table", r.boundsTip);
+                    r.comp == 0 ? "pitch" : r.comp == 1 ? "yaw" : "roll", r.axis.x, r.axis.y, r.axis.z, r.radius, r.grip.x, r.grip.y, r.grip.z, "the model table", r.boundsTip,
+                    r.originOff, l.stick ? ", stick, drawn bigger" : "");
             }
         }
         {
@@ -878,6 +933,7 @@ void VR::PhysicalValveServerTick(void* player)
         const LeverRead r = ReadLever(m_Game, l);
         if (!r.ok)
             continue;
+        DrawLeverScale(m_Game, l, bmvr::g_XenLeverLength);
         void* button = m_Game->ServerEntityByIndex(l.button);
         const int index = l.door;
         const bool nowHeld = held[0] == index || held[1] == index;
@@ -980,6 +1036,7 @@ void VR::PhysicalValveServerTick(void* player)
             ValveInfo vi;
             vi.index = index;
             vi.lever = true;
+            vi.stick = r.stick;
             vi.origin = r.pivot;
             vi.axis = r.axis;
             vi.axisDeg = r.ang[r.comp];
@@ -1144,7 +1201,8 @@ void VR::PhysicalValveStep()
                 Vector radial = pin.rim - v->origin;
                 radial -= v->axis * radial.Dot(v->axis);
                 VectorNormalize(radial);
-                Vector t = v->lever ? v->axis : CrossProduct(v->axis, radial);
+                // Stick lever: the fist round the stick (pivot -> grip).
+                Vector t = v->stick ? radial : v->lever ? v->axis : CrossProduct(v->axis, radial);
                 const Vector toBody = body - pin.rim;
                 const float side = t.Dot(toBody);
                 pin.tangent = (h == 0) == (side > 0.f) ? t : t * -1.f;

@@ -19306,7 +19306,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         *handSide = Vector{};
     // A valve rim is held like a rung: fist round it, along the rim, the
     // thumb whichever way the hand is turned (wheels; a lever's handle bar
-    // too: both have no player side).
+    // too: both have no player side; Xen stick levers: round the stick).
     const ValvePin& valve = m_ValvePin[physicalLeft ? 0 : 1];
     if (valve.valid && bmvr::g_PhysicalValves && bmvr::g_LadderHandWrap)
     {
