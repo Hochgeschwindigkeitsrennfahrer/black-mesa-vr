@@ -17782,7 +17782,7 @@ void VR::RefreshHeldWeaponState()
     if (weaponHolstered != EngineOffHand::g_GameHandsHolstered.load(std::memory_order_relaxed))
     {
         EngineOffHand::g_GameHandsHolstered.store(weaponHolstered, std::memory_order_relaxed);
-        Game::logMsg("Carry: game hands %s", weaponHolstered ? "holstered, gloves drawn at once" : "back");
+        Game::logMsg("Carry: game hands %s", weaponHolstered ? "holstered (drawn by the viewmodel pass, else the gloves at once)" : "back");
     }
     const bool carryHolster = held && weaponHolstered;
     if (carryHolster != m_GunHolsteredForCarry)

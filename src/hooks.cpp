@@ -16114,12 +16114,6 @@ namespace
             || !vr->StereoWorldPassActive() || vr->OnMountedGun() || vr->GameArmsShown() || !vr->IsGameplayEligible()
             || !EngineInGame())
             return false;
-        // Weapon holstered by the game for a carry: the gloves draw both hands
-        // then (EngineOffHand::g_GameHandsHolstered, DrawnRecently false).
-        // Drawn here too, two hand models sat on each other (user 2026-12-07:
-        // the right hand flickered with a gun out and a prop in the left).
-        if (EngineOffHand::g_GameHandsHolstered.load(std::memory_order_relaxed))
-            return false;
         // A glove pose to draw (the glove pass publishes the hands it handles).
         static thread_local float s_probe[EngineOffHand::kJoints][12];
         if (!EngineOffHand::Read(0, s_probe, 100) && !EngineOffHand::Read(1, s_probe, 100))

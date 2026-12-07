@@ -90,15 +90,18 @@ namespace EngineOffHand
     inline std::atomic<unsigned> g_DrawnMs[2]{};
     // The game holstered the active weapon for a Use pickup (EF_NODRAW while
     // the grab controller runs; VR::RefreshHeldWeaponState): its viewmodel
-    // draws no hands now, so the glove overlay takes them at once instead of
-    // waiting out g_DrawnMs (user 2026-12-07: both hands gone for a moment
-    // at every pickup with empty hands).
+    // draws no hands now. The viewmodel pass then draws them itself
+    // (Hooks::DrawGameHandsNoGun) from the same frame on, so a hand counts
+    // as game-drawn only if it was drawn within the last couple of frames:
+    // when that draw is off, the glove overlay takes over at once instead of
+    // waiting out the 150 ms (user 2026-12-07: both hands gone for a moment
+    // at every pickup with empty hands; then the gloves, unlike the game's
+    // hands, for the whole carry).
     inline std::atomic<bool> g_GameHandsHolstered{ false };
     inline bool DrawnRecently(int side)
     {
-        if (g_GameHandsHolstered.load(std::memory_order_relaxed))
-            return false;
         const unsigned em = g_DrawnMs[side].load(std::memory_order_relaxed);
-        return em && GetTickCount() - em < 150;
+        const unsigned window = g_GameHandsHolstered.load(std::memory_order_relaxed) ? 40u : 150u;
+        return em && GetTickCount() - em < window;
     }
 }
