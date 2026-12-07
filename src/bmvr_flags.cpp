@@ -170,14 +170,13 @@ namespace bmvr
     float g_GunLowerDropCm = 20.f;   // was 10 (user 2026-12-06: both hands down)
     float g_GunLowerDownDeg = 60.f;  // was aimed at the feet (~90)
     float g_GunLowerInDeg = 45.f;
-    // Off by default, saved. User 2026-12-06 in the headset: better than off but still not
-    // good, so not a default candidate as it is.
-    // TODO: rework the tau/gluon two-hand aim itself; only then consider a new default.
-    bool g_XenHandleGunHandAims = false;
+    // On by default since 2026-12-07 with the user's headset values (aims + share 0.4):
+    // "at least somewhat better" than the old two-hand aim, so it ships in the next release.
+    // TODO: rework the tau/gluon two-hand aim itself.
+    bool g_XenHandleGunHandAims = true;
     // With it on: how much of the support hand's swing turns the gun (0 = none, the gun hand
-    // alone aims; 1 = all of it, = off). User 2026-12-06: on felt better but the left hand
-    // did not matter at all.
-    float g_XenHandleSupportShare = 0.5f;
+    // alone aims; 1 = all of it, = off). User 2026-12-07: 0.4 (was 0.5).
+    float g_XenHandleSupportShare = 0.4f;
     float g_CollisionScale = 1.f;
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
