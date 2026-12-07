@@ -20039,7 +20039,10 @@ void VR::UpdateViewmodelNumpadAdjust(bool paused)
 
 bool VR::GetDefaultRightHandWeaponCurls(float curls[5]) const
 {
-    if (!curls || !IsCrowbarEquipped())
+    // Crowbar holstered by the game for a carry: the right glove is an empty
+    // hand then (user 2026-12-07: it stayed a clenched fist while the left
+    // hand carried a prop).
+    if (!curls || !IsCrowbarEquipped() || m_GunHolsteredForCarry)
         return false;
     // HL2VR closedPose fist, clenched tight on the crowbar handle.
     curls[0] = 0.88f;

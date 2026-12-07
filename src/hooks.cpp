@@ -15486,6 +15486,7 @@ namespace
         unsigned char* hdr = nullptr;
         int body = 0, skin = 0, nBones = 0;
         unsigned gen = 0;
+        unsigned short handle = 0xFFFF;   // the model cache's handle (RefreshHandDonor)
         char name[96]{};
         float bones[kMaxStudioBones][3][4];
     };
@@ -15555,6 +15556,10 @@ namespace
                 d.nBones = n;
                 d.hdrField = st->studioHdr;
                 d.model = info.pModel;
+                d.handle = 0xFFFF;
+                if (*reinterpret_cast<int*>(reinterpret_cast<unsigned char*>(info.pModel) + Offsets::kModelTType) == 3)
+                    d.handle = *reinterpret_cast<unsigned short*>(reinterpret_cast<unsigned char*>(info.pModel)
+                        + Offsets::kModelTStudioHandle);
                 d.hdr = hdr;
                 d.gen = gen;
                 strncpy_s(d.name, modelName, _TRUNCATE);
@@ -15788,6 +15793,7 @@ namespace
             d.skin = 0;
             d.nBones = n;
             d.gen = gen;
+            d.handle = static_cast<unsigned short>(handle);
             strncpy_s(d.name, name, _TRUNCATE);
             Game::logMsg("Hand donor: %s from the model cache (%s, not drawn yet this map)", name,
                 pre ? "loaded for the hands with no weapon" : "precached");
@@ -15800,13 +15806,67 @@ namespace
         return false;
     }
 
+    // The donor's header and mesh data as the model cache has them now. They
+    // were kept from the donor's last draw (or the first cache read), but the
+    // cache can drop and reload an undrawn model's mesh data while the
+    // crowbar is out (user 2026-12-07: back from SteamVR passthrough, the
+    // crowbar's left hand was gone until a gun was drawn again; the game
+    // thought it had drawn it, so the glove stayed off). Asked per draw, as
+    // the game's own DrawModelSetup does. False = no mesh data now.
+    bool RefreshHandDonor(HandDonor& d)
+    {
+        if (d.handle == 0xFFFF)
+            return true;   // no handle: the kept pointers, as before
+        MdlCacheApi& mc = MdlCache();
+        if (mc.state != 1)
+            return true;
+        unsigned char* hdr = nullptr;
+        void* hw = nullptr;
+        BMVR_TRY
+        {
+            hdr = AsStudioHdr(mc.getStudioHdr(mc.cache, d.handle));
+            hw = hdr ? mc.getHardwareData(mc.cache, d.handle) : nullptr;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            hdr = nullptr;
+            hw = nullptr;
+        }
+        if (!hdr || !hw || StudioHdrNumBones(hdr) != d.nBones)
+        {
+            static int s_logs;
+            if (s_logs < 8)
+            {
+                ++s_logs;
+                Game::logMsg("Hand donor: %s has no mesh data in the model cache now (header %p, mesh %p); hand not drawn",
+                    d.name, hdr, hw);
+            }
+            return false;
+        }
+        if (hdr != d.hdr || hw != d.hw)
+        {
+            static int s_logs;
+            if (s_logs < 20)
+            {
+                ++s_logs;
+                Game::logMsg("Hand donor: %s reloaded by the model cache (header %p -> %p, mesh %p -> %p)", d.name,
+                    d.hdr, hdr, d.hw, hw);
+            }
+            if (hdr != d.hdr)
+                d.hdrField = hdr;
+            d.hdr = hdr;
+            d.hw = hw;
+        }
+        return true;
+    }
+
     // A gun model without a left hand (crowbar): the donor gun's model drawn
     // with only its left hand, at this draw's place and light, wearing this
     // model's arms (suit). Returns whether it drew.
     bool DrawBorrowedLeftHand(void* ecx, void* state, const ModelRenderInfo_t& info)
     {
         HandDonor& d = t_Donor;
-        if (!state || !EnsureHandDonor())
+        if (!state || !EnsureHandDonor() || !RefreshHandDonor(d))
             return false;
         unsigned char st[64];
         BMVR_TRY { std::memcpy(st, state, sizeof(st)); }
@@ -15927,7 +15987,7 @@ namespace
         static thread_local float s_probe[EngineOffHand::kJoints][12];
         if (!EngineOffHand::Read(0, s_probe, 100) && !EngineOffHand::Read(1, s_probe, 100))
             return false;
-        if (!EnsureHandDonor())
+        if (!EnsureHandDonor() || !RefreshHandDonor(t_Donor))
             return false;
         HandDonor& d = t_Donor;
         // Drawn as the viewmodel entity (the player's, when there is none).
