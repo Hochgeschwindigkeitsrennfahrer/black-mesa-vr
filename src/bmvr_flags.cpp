@@ -547,7 +547,7 @@ namespace bmvr
     bool g_LadderCentreHead = true;
     float g_LadderGunHand = 1.f;
     bool g_LadderStickClimb = false;
-    bool g_LadderPullOver = false;   // developer row until tested in the headset (user 2026-12-07)
+    bool g_LadderPullOver = true;    // default on, still a developer row (user 2026-12-07)
     float g_LadderHandBack = 1.5f;   // user 2026-11-20 (was 3)
     bool g_LadderHandWrap = true;
     float g_LadderGripCurl = 0.7f;
