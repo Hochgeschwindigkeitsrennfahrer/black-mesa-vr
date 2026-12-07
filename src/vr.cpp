@@ -13839,7 +13839,7 @@ void VR::UpdateAimCrosshair()
     bool wantAimAid = aimMode > 0;
     // No weapon at all (new game, stripped on death): m_VmClass still names
     // the last gun, so without this the laser stayed on bare hands.
-    if (!(wantAimAid || bmvr::g_VrShootFromMuzzle) || !m_GameplayEligible || m_EmptyHands || m_WeaponMenuOpen
+    if (!(wantAimAid || bmvr::g_VrShootFromMuzzle) || !m_GameplayEligible || GunOutOfSight() || m_WeaponMenuOpen
         || m_SettingsOpen || !m_HasHeldWeapon || !(m_Game && m_Game->GetActiveWeaponEntity()))
         return;
     commit.stage = 1;
@@ -14168,7 +14168,7 @@ void VR::AimDebugShootAngles(bool server, void* player, bool rewrote, const QAng
 void VR::UpdateRpgLaserPoint()
 {
     m_RpgLockRing = m_RpgLockRing && ViewmodelIsRpg();
-    if (!m_GameplayEligible || m_EmptyHands || m_WeaponMenuOpen || !m_Game || PauseUiActive())
+    if (!m_GameplayEligible || GunOutOfSight() || m_WeaponMenuOpen || !m_Game || PauseUiActive())
     {
         m_RpgLaserPointValid = false;
         return;
@@ -16747,7 +16747,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             Vector handHudOrigin = rightDominant ? leftOrigin : rightOrigin;
             const bool supportOnGun = rightDominant ? WantsOffhandGloveWeaponGripCurl() : WantsRightGloveWeaponGripCurl();
             const bool gunHandOk = rightDominant ? rightOk : leftOk;
-            if (supportOnGun && bmvr::g_HudHealthOnGun && gunHandOk && !m_EmptyHands)
+            if (supportOnGun && bmvr::g_HudHealthOnGun && gunHandOk && !GunOutOfSight())
             {
                 // Holding the gun with both hands (user, 2026-11-18): the
                 // health panel sits on the ammo panel's plane, right above
@@ -16845,7 +16845,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         }
     }
 
-    const bool hasAmmoHud = !m_EmptyHands
+    const bool hasAmmoHud = !GunOutOfSight()
         && ((clip >= 0 && clip <= 999) || (reserve >= 0 && reserve <= 999)
             || (secondary >= 0 && secondary <= 999));
     const bool gunOk = rightDominant ? rightOk : leftOk;
@@ -19476,7 +19476,7 @@ void VR::GetRightGlovePalmOffsetMeters(Vector& meters) const
 bool VR::WantsRightGloveVisible() const
 {
     // Weapons (including crowbar): no gun-hand glove. Empty hands match the left.
-    if (m_EmptyHands || !m_HasHeldWeapon || m_GunHolsteredForCarry)
+    if (GunOutOfSight() || !m_HasHeldWeapon)
         return true;
     // Satchel before its first charge: no detonator viewmodel yet, so the
     // right hand would be missing (user 2026-11-18).

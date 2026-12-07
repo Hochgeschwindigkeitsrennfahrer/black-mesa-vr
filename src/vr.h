@@ -1957,6 +1957,10 @@ public:
     bool WeaponMenuClickHeld() const { return m_WeaponMenuClickHeld; }
     bool WeaponMenuStickHeld() const;
     bool EmptyHands() const { return m_EmptyHands; }
+    // No gun to show in the gun hand: empty hands, or the game holstered it
+    // for a carry. Gun visuals (laser, ammo panel, gun-hand glove) follow
+    // this; input follows m_EmptyHands.
+    bool GunOutOfSight() const { return m_EmptyHands || m_GunHolsteredForCarry; }
     bool OnTrainControls() const { return m_OnTrainControls; }
     void UpdateWeaponMenu(bool stickClickHeld, float deltaMs);
     // In-VR settings panel (vr_settings_panel.cpp), opened from the weapon
