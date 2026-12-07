@@ -324,7 +324,34 @@ namespace
         int measureTicks = 0;
         float handSpeedAtRelease = 0.f;
         float propSpeedMax = 0.f;
+        // Draw diagnostics (per 2 s window while held): the server prop's
+        // distance from its last target, ticks past kDrawMaxErr (drawn where
+        // the server has it), hand <-> server draw switches, player speed.
+        struct Stats
+        {
+            int ticks = 0, over = 0, switches = 0;
+            float errMax = 0.f, errSum = 0.f, speedMax = 0.f;
+            void Add(float err, bool wasOver, float speed)
+            {
+                ++ticks;
+                errMax = (std::max)(errMax, err);
+                errSum += err;
+                speedMax = (std::max)(speedMax, speed);
+                const bool isOver = err > kDrawMaxErr;
+                over += isOver ? 1 : 0;
+                switches += (ticks > 1 && isOver != wasOver) ? 1 : 0;
+            }
+        } win, total;
+        double winT = 0.0;
     } g_C;
+
+    void LogCarryStats(const char* what, const Carry::Stats& st)
+    {
+        if (st.ticks <= 0)
+            return;
+        Game::logMsg("Physical carry: %s entity %d: %d ticks, prop off its target avg %.1f max %.1f u, past %.0f u (server pose drawn) in %d ticks, %d hand/server draw switches, player speed max %.0f u/s",
+            what, g_C.index, st.ticks, st.errSum / st.ticks, st.errMax, kDrawMaxErr, st.over, st.switches, st.speedMax);
+    }
 
     // Shared with the render thread (draw pose).
     struct Shared
@@ -465,9 +492,30 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
     // How far the server prop is from where it should be (its last
     // target; the first tick: from where it is going). Large = pulled in
     // still, or blocked: drawn where the server has it.
+    const bool wasOver = g_C.err > kDrawMaxErr;
     g_C.err = (curOrigin - (g_C.target.LengthSqr() > 0.f ? g_C.target : pos)).Length();
     g_C.target = pos;
     PublishShared();
+    {
+        Vector pv{};
+        if (g_PlayerF.absVelocity > 0)
+            ReadAt(player, g_PlayerF.absVelocity, pv);
+        const float speed = sqrtf(pv.x * pv.x + pv.y * pv.y);
+        g_C.win.Add(g_C.err, wasOver, speed);
+        g_C.total.Add(g_C.err, wasOver, speed);
+        const double now = NowSec();
+        if (g_C.winT <= 0.0)
+            g_C.winT = now;
+        else if (now - g_C.winT >= 2.0)
+        {
+            // Only windows that drew the server pose or moved (log once a
+            // window, not per frame).
+            if (g_C.win.over > 0 || g_C.win.speedMax > 20.f)
+                LogCarryStats("2 s window,", g_C.win);
+            g_C.win = Carry::Stats{};
+            g_C.winT = now;
+        }
+    }
     return true;
 }
 
@@ -489,6 +537,7 @@ void VR::PhysicalCarryServerTick(void* player)
             // Thrown like a hand grenade: the grenade estimator on this
             // hand, grip open = the release. Only when the grip opened: a
             // game drop (blocked prop, alt-fire) keeps the game's velocity.
+            LogCarryStats("held", g_C.total);
             Vector hv{};
             const bool haveV = g_C.throwPending && TryGetThrowVelocity(hv);
             CarryThrowEnd();

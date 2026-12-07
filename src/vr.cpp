@@ -1,4 +1,5 @@
 #include "vr.h"
+#include "vr_engine_offhand.h"
 #include "bmvr_session_log.h"
 #include "vr_ladder_rungs.h"
 #include "vr_sound_cuts.h"
@@ -17539,8 +17540,16 @@ void VR::RefreshHeldWeaponState()
     // 0x81 -> 0xA1 for the carry, both viewmodels unchanged). Both checks:
     // the carry window outlasts the drop by 250 ms, the flag goes with the
     // deploy.
-    const bool carryHolster = held && GrabControllerRecentlyActive()
-        && m_Game->EntityNoDraw(m_Game->GetActiveWeaponEntity());
+    // Also with empty hands (held = false): the game's own hands are the
+    // put-away gun's viewmodel, which goes with the weapon.
+    C_BaseEntity* active = m_Game ? m_Game->GetActiveWeaponEntity() : nullptr;
+    const bool weaponHolstered = active && GrabControllerRecentlyActive() && m_Game->EntityNoDraw(active);
+    if (weaponHolstered != EngineOffHand::g_GameHandsHolstered.load(std::memory_order_relaxed))
+    {
+        EngineOffHand::g_GameHandsHolstered.store(weaponHolstered, std::memory_order_relaxed);
+        Game::logMsg("Carry: game hands %s", weaponHolstered ? "holstered, gloves drawn at once" : "back");
+    }
+    const bool carryHolster = held && weaponHolstered;
     if (carryHolster != m_GunHolsteredForCarry)
         Game::logMsg("Carry: weapon holstered by the game %s, right glove %s",
             carryHolster ? "yes" : "no", carryHolster ? "on" : "off");
@@ -19216,9 +19225,13 @@ namespace ladder_tune
     }
 }
 
-bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl) const
+bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay) const
 {
-    // A valve rim is held like a rung: fist round it, along the rim.
+    if (eitherWay)
+        *eitherWay = false;
+    // A valve rim is held like a rung: fist round it, along the rim, the
+    // thumb whichever way the hand is turned (wheels; a lever's handle bar
+    // too: both have no player side).
     const ValvePin& valve = m_ValvePin[physicalLeft ? 0 : 1];
     if (valve.valid && bmvr::g_PhysicalValves && bmvr::g_LadderHandWrap)
     {
@@ -19226,6 +19239,8 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         axis = valve.tangent;
         if (curl)
             *curl = bmvr::g_LadderGripCurl;
+        if (eitherWay)
+            *eitherWay = true;
         return true;
     }
     const LadderPin& pin = m_LadderPin[physicalLeft ? 0 : 1];

@@ -88,4 +88,17 @@ namespace EngineOffHand
     inline thread_local KnobFrame t_MagHold{};
     // GetTickCount() of the last viewmodel draw that drew that hand.
     inline std::atomic<unsigned> g_DrawnMs[2]{};
+    // The game holstered the active weapon for a Use pickup (EF_NODRAW while
+    // the grab controller runs; VR::RefreshHeldWeaponState): its viewmodel
+    // draws no hands now, so the glove overlay takes them at once instead of
+    // waiting out g_DrawnMs (user 2026-12-07: both hands gone for a moment
+    // at every pickup with empty hands).
+    inline std::atomic<bool> g_GameHandsHolstered{ false };
+    inline bool DrawnRecently(int side)
+    {
+        if (g_GameHandsHolstered.load(std::memory_order_relaxed))
+            return false;
+        const unsigned em = g_DrawnMs[side].load(std::memory_order_relaxed);
+        return em && GetTickCount() - em < 150;
+    }
 }

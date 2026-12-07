@@ -1302,8 +1302,14 @@ namespace
     // the rung (thumb side = axis), which keeps the controller's twist about
     // the rung (the wrist tipping up or down). The centre of the middle
     // finger's curl (circle through its three joints) lands on the rung.
+    // eitherWay (valve rims): the axis may be taken either way round; the
+    // one nearer the hand's own knuckle line wins (kept until the hand turns
+    // well past square to it), so the glove keeps the controller's
+    // orientation instead of a fixed thumb side (user 2026-12-07: with the
+    // thumb toward the body's middle the hand flipped upside down onto the
+    // far side of the rim when standing in line with the hub).
     void WrapGloveOnRung(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
-        VrHandMatrix4& world, bool rightHand, const Vector& rung, const Vector& axis, VrGloveRungXform& xf)
+        VrHandMatrix4& world, bool rightHand, const Vector& rung, const Vector& rungAxis, bool eitherWay, VrGloveRungXform& xf)
     {
         const char* suf = rightHand ? "r" : "l";
         auto idx = [&](const char* base) { return FindNameIndex(asset.jointNames, std::string(base) + suf); };
@@ -1326,6 +1332,25 @@ namespace
         Vector a = p[0] - p[1];
         if (VectorNormalize(a) < 1e-3f)
             return;
+        Vector axis = rungAxis;
+        {
+            static float s_sign[2] = { 1.f, 1.f };
+            static DWORD s_seenMs[2] = { 0, 0 };
+            const DWORD nowMs = GetTickCount();
+            const float d = a.Dot(rungAxis);
+            if (!eitherWay)
+                s_seenMs[h] = 0;
+            else
+            {
+                const bool fresh = !s_seenMs[h] || nowMs - s_seenMs[h] > 250;
+                if (fresh)
+                    s_sign[h] = d >= 0.f ? 1.f : -1.f;
+                else if (s_sign[h] * d < -0.25f)
+                    s_sign[h] = -s_sign[h];
+                s_seenMs[h] = nowMs ? nowMs : 1;
+                axis = rungAxis * s_sign[h];
+            }
+        }
         // Curl centre: circumcentre of the middle finger's joints.
         Vector c = (p[2] + p[3] + p[4]) * (1.f / 3.f);
         {
@@ -1873,9 +1898,10 @@ bool BmVrGloves::DrawForEye(
         int drawnClip = ClipHandPose::kNone; // reload-clip hand pose drawn on this glove
         Vector rungPoint{}, rungAxis{};
         float rungCurl = bmvr::g_LadderGripCurl;
+        bool rungEitherWay = false;
         // Ladders go by the physical hand.
         const bool physLeft = (!rightHand) != lefty;
-        const bool rungGrip = g_Game && g_Game->m_VR && g_Game->m_VR->LadderRungGrip(physLeft, rungPoint, rungAxis, &rungCurl);
+        const bool rungGrip = g_Game && g_Game->m_VR && g_Game->m_VR->LadderRungGrip(physLeft, rungPoint, rungAxis, &rungCurl, &rungEitherWay);
         const bool gripCurl = !rungGrip && g_Game && g_Game->m_VR && (
             (rightHand && g_Game->m_VR->WantsRightGloveWeaponGripCurl())
             || (!rightHand && g_Game->m_VR->WantsOffhandGloveWeaponGripCurl()));
@@ -2108,7 +2134,7 @@ bool BmVrGloves::DrawForEye(
             g_OffWristCtrlOk = true;
         }
         if (rungGrip)
-            WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, g_VrGloveRungXform[physLeft ? 0 : 1]);
+            WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, rungEitherWay, g_VrGloveRungXform[physLeft ? 0 : 1]);
         // The left-glove data is stored unreflected: it is read in the gun's
         // unreflected frame (hooks.cpp GunMirror) with the same controller.
         if (i == 0 && !gripCurl)
@@ -2658,8 +2684,7 @@ bool BmVrGloves::DrawForEye(
                 EngineOffHand::Publish(rightHand ? 1 : 0, rel, knob ? EngineOffHand::kXbowKnob
                     : gunWrist ? EngineOffHand::kGunWrist : magHeld ? EngineOffHand::kGunMag : EngineOffHand::kController);
             }
-            const unsigned em = EngineOffHand::g_DrawnMs[rightHand ? 1 : 0].load(std::memory_order_relaxed);
-            if (em && GetTickCount() - em < 150)
+            if (EngineOffHand::DrawnRecently(rightHand ? 1 : 0))
                 continue;
         }
         const VrHandMatrix4 wvp = VrHandMath::Multiply(projection, VrHandMath::Multiply(camera, world));
@@ -2748,8 +2773,7 @@ bool BmVrGloves::DrawForEye(
         // model and its drawn bones.
         // The empty right hand drawn by the game (vr_engine_offhand.h) is the
         // same open HEV cuff: capped too (user 2026-12-02: see-through).
-        const unsigned engineRightMs = EngineOffHand::g_DrawnMs[1].load(std::memory_order_relaxed);
-        const bool engineRight = engineRightMs && GetTickCount() - engineRightMs < 150;
+        const bool engineRight = EngineOffHand::DrawnRecently(1);
         const bool rightGlove = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible() && !engineRight;
         for (int h = 0; h < 2; ++h)
         {
