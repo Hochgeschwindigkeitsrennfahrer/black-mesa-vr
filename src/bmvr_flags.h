@@ -635,7 +635,7 @@ namespace bmvr
     // VR settings panel pauses the game while open (setpause / unpause).
     extern bool g_VrSettingsPause;
     // First-run welcome ("hold <button> to open the VR menu") done; written by
-    // the mod once the player opened the panel from it (VrWelcomeSeen=true).
+    // the mod the first time the VR panel opens, by any route (VrWelcomeSeen=true).
     extern bool g_VrWelcomeSeen;
     // Logs (and resets) the access-violation count since the last call.
     void LogFaultStats();

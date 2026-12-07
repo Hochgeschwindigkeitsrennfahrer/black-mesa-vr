@@ -3513,6 +3513,14 @@ IDirect3DTexture9* VR::PauseVrButtonTexture(IDirect3DDevice9* device, bool hover
     return tex;
 }
 
+// Headless runs (fake runtime) would stall on the welcome pause and write the
+// live config.txt: only with BMVR_TEST_WELCOME=1 there.
+static bool WelcomeWritesAllowed()
+{
+    static const bool s_allowed = !L4D2VR_FakeHelperActive() || GetEnvironmentVariableA("BMVR_TEST_WELCOME", nullptr, 0) > 0;
+    return s_allowed;
+}
+
 void VR::OpenSettingsPanel()
 {
     // Test only: BMVR_TEST_PANEL_TAB=<n> opens the panel on tab n (headless screenshots).
@@ -3561,6 +3569,15 @@ void VR::OpenSettingsPanel()
     if (m_SettingsPausedGame)
         m_PendingPauseCmd.store(1, std::memory_order_release);
     Game::logMsg("VR settings panel opened pause=%d", m_SettingsPausedGame ? 1 : 0);
+    // Any route (button, welcome, pause-menu VR button) counts as "found the
+    // panel": the welcome kept showing every load when it was only ever opened
+    // from the pause menu (user 2026-12-07).
+    if (!bmvr::g_VrWelcomeSeen && WelcomeWritesAllowed())
+    {
+        bmvr::g_VrWelcomeSeen = true;
+        const bool ok = WriteConfigValues({ { "VrWelcomeSeen", "true" } }, {});
+        Game::logMsg("Welcome: VR panel opened, VrWelcomeSeen saved (%s)", ok ? "ok" : "FAILED");
+    }
 }
 
 void VR::ResetDevCheatRows()
@@ -3621,17 +3638,14 @@ void VR::WelcomeStep(bool paused)
     {
         if (m_SettingsOpen)
         {
-            // Opened from the welcome: done for good. The panel takes over our
-            // pause (its close unpauses); with "Panel pauses the game" off it
-            // does not want one, so drop ours.
+            // Opened from the welcome (OpenSettingsPanel saved VrWelcomeSeen).
+            // The panel takes over our pause (its close unpauses); with "Panel
+            // pauses the game" off it does not want one, so drop ours.
             m_WelcomeActive = false;
-            bmvr::g_VrWelcomeSeen = true;
-            const bool ok = WriteConfigValues({ { "VrWelcomeSeen", "true" } }, {});
             if (m_WelcomePaused && !m_SettingsPausedGame)
                 m_PendingPauseCmd.store(2, std::memory_order_release);
             m_WelcomePaused = false;
             m_ToastUntilMs = 0;
-            Game::logMsg("Welcome: VR panel opened, VrWelcomeSeen saved (%s)", ok ? "ok" : "FAILED");
             return;
         }
         if (m_VrPhase != VrPhase::Gameplay || IsMenuUp() || !m_GameplayEligible)
@@ -3648,10 +3662,7 @@ void VR::WelcomeStep(bool paused)
         ShowToast("WELCOME TO BLACK MESA VR", 1000, m_WelcomeText);
         return;
     }
-    // Headless runs (fake runtime) would stall on the pause and write the live
-    // config.txt: only with BMVR_TEST_WELCOME=1 there.
-    static const bool s_allowed = !L4D2VR_FakeHelperActive() || GetEnvironmentVariableA("BMVR_TEST_WELCOME", nullptr, 0) > 0;
-    if (!s_allowed)
+    if (!WelcomeWritesAllowed())
         return;
     if (m_WelcomeTriedThisMap || !m_IsVREnabled || !m_GameplayEligible || m_VrPhase != VrPhase::Gameplay
         || IsMenuUp() || m_SettingsOpen || m_WeaponMenuOpen || paused)
