@@ -19298,12 +19298,10 @@ namespace ladder_tune
     }
 }
 
-bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, Vector* handSide) const
+bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay) const
 {
     if (eitherWay)
         *eitherWay = false;
-    if (handSide)
-        *handSide = Vector{};
     // A valve rim is held like a rung: fist round it, along the rim, the
     // thumb whichever way the hand is turned (wheels; a lever's handle bar
     // too: both have no player side; Xen stick levers: round the stick).
@@ -19317,9 +19315,10 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         if (eitherWay)
             *eitherWay = true;
         // Lever (user 2026-12-07: fine at the bottom, the fist went into the
-        // big power switch handle halfway and at the top): the fist stays on
-        // the player's side of the handle whatever the lever's angle, its
-        // centre LeverHandOut toward the head, knuckles toward the player.
+        // big power switch handle halfway and at the top): the fist's centre
+        // LeverHandOut toward the head. Its roll about the handle stays the
+        // controller's (a forced knuckles-to-the-player roll felt wrong and
+        // put the Xen lever fist on as if from the other side; user 2026-12-07).
         if (valve.lever)
         {
             Vector out = GetViewOrigin(BodyOrigin()) - valve.rim;
@@ -19327,8 +19326,6 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             if (VectorNormalize(out) > 0.5f)
             {
                 point += out * bmvr::g_LeverHandOut;
-                if (handSide)
-                    *handSide = out;
             }
         }
         return true;
