@@ -2758,15 +2758,19 @@ namespace bmvr
         // controller while LeftHanded was on. Retired 2026-12-01 for the
         // "Left-handed" bind preset: those players get their (mirrored) binds
         // written on the physical controllers + the right move stick, once.
-        if (g_ButtonMapping && g_LeftHanded && g_OldLeftHandedControls != 0)
+        // Only an explicit LeftHandedControls=true: the migration removes the
+        // key, so "absent" re-mirrored the binds and reset the move stick on
+        // every launch (tester report 2026-12-07). Old left-handed players
+        // without the key pick the Left-handed preset once.
+        if (g_ButtonMapping && g_LeftHanded && g_OldLeftHandedControls > 0)
         {
             std::vector<std::pair<std::string, std::string>> set;
             std::vector<std::string> drop = { "LeftHandedControls" };
             MigrateMirroredControls(set, drop);
             // Only the slots that differ from the defaults are written.
             const bool ok = WriteVrConfigValues(set, drop);
-            Log("Left-handed: mirrored controls (LeftHandedControls=%s) migrated to physical binds (%zu key%s), %s",
-                g_OldLeftHandedControls < 0 ? "absent" : "true", set.size(), set.size() == 1 ? "" : "s", ok ? "ok" : "FAILED");
+            Log("Left-handed: mirrored controls (LeftHandedControls=true) migrated to physical binds (%zu key%s), %s",
+                set.size(), set.size() == 1 ? "" : "s", ok ? "ok" : "FAILED");
         }
         else if (g_OldLeftHandedControls >= 0)
         {

@@ -128,6 +128,11 @@ namespace
     // "Reset this tab" needs a second click within 3 s (armed = that tab's index).
     int g_TabResetArmed = -1;
     DWORD g_TabResetArmedAt = 0;
+    // Bind preset row on Custom binds: the first click arms, a second one within
+    // 3 s applies the next preset (user 2026-12-07: one stray click wiped a
+    // tester's own layout). Armed = that tab's index.
+    int g_BindPresetArmed = -1;
+    DWORD g_BindPresetArmedAt = 0;
 
     std::vector<Row>& Rows()
     {
@@ -3066,6 +3071,11 @@ namespace
                 {
                     c.text(r.label, x + 40, y0, x + kMinusX0 - 10, y1, kText, 34, false, DT_LEFT);
                     name = BindPresetText();
+                    if (g_BindPresetArmed == g_Tab)
+                    {
+                        name = "Click again: replace your binds";
+                        ink = kAlert;
+                    }
                 }
                 const int bx0 = x + kMinusX0 - 120;
                 c.fill(bx0, y0 + 10, x + kPlusX1, y1 - 10, hover ? kBtnHover : kBtn);
@@ -3779,6 +3789,11 @@ void VR::UpdateSettingsPanel()
         g_TabResetArmed = -1;
         m_SettingsDirty = true;
     }
+    if (g_BindPresetArmed >= 0 && (g_BindPresetArmed != g_Tab || GetTickCount() - g_BindPresetArmedAt > 3000))
+    {
+        g_BindPresetArmed = -1;
+        m_SettingsDirty = true;
+    }
     if (!m_GameplayEligible || PauseUiActive())
     {
         CloseSettingsPanel("pause");
@@ -4170,8 +4185,19 @@ void VR::UpdateSettingsPanel()
         return;
     case RowKind::BindPreset:
     {
-        // Next usable preset; "Custom" goes back to the defaults (0).
+        // Next usable preset; "Custom" goes back to the defaults (0), after a
+        // second click (own binds are not kept anywhere else).
         const int cur = bmvr::MatchBindPreset(g_PanelFamily);
+        if (cur < 0 && g_BindPresetArmed != g_Tab)
+        {
+            g_BindPresetArmed = g_Tab;
+            g_BindPresetArmedAt = GetTickCount();
+            m_SettingsDirty = true;
+            PulseHandHaptic(GunHandRole(), 700, 0.3f);
+            Game::logMsg("VR settings: bind preset armed (Custom binds)");
+            return;
+        }
+        g_BindPresetArmed = -1;
         int next = 0;
         if (cur >= 0)
             for (int k = 1; k <= bmvr::BindPresetCount(); ++k)
