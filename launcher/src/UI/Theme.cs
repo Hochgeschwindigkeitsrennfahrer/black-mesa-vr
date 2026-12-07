@@ -229,22 +229,5 @@ namespace BMVR.Launcher.UI
             Focusable = false,
         };
 
-        /// <summary>The λ for the drawn fallback logo (when the game's logo.svg is not there).</summary>
-        public static Geometry Lambda => Geometry.Parse("F1 M 0.073,0 L 0.468,0 L 1,1 L 0.75,1 L 0.347,0.213 L 0.073,0.213 Z M 0.46,0.433 L 0.605,0.617 L 0.242,1 L 0,1 Z");
-    }
-
-    /// <summary>Lambda drawn as a path, scaled to a box.</summary>
-    public sealed class LambdaMark : Shape
-    {
-        protected override Geometry DefiningGeometry
-        {
-            get
-            {
-                var g = Ui.Lambda.Clone();
-                double w = double.IsNaN(Width) ? 20 : Width, h = double.IsNaN(Height) ? 20 : Height;
-                g.Transform = new ScaleTransform(w, h);
-                return g;
-            }
-        }
     }
 }

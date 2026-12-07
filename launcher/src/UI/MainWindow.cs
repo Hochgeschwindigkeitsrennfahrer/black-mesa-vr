@@ -97,11 +97,19 @@ namespace BMVR.Launcher.UI
             layout.Children.Add(host.At(1, 1));
 
             var bottom = new Grid { Height = G.P(61) + G.P(29) + 6 };
-            footer.Margin = new Thickness(30, 0, 0, G.P(29) + 12);
-            footer.VerticalAlignment = VerticalAlignment.Bottom;
-            bottom.Children.Add(footer);
+            // Versions and who made this, in the corner under the menu, clear of the hint bar.
+            var corner = new StackPanel { Margin = new Thickness(30, 0, 0, G.P(29) + 12), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Left };
+            corner.Children.Add(footer);
+            corner.Children.Add(new TextBlock
+            {
+                Text = "Unofficial fan mod · not affiliated with or endorsed by Valve or Crowbar Collective · Black Mesa and Half-Life are trademarks of their owners",
+                FontSize = 10.5, Foreground = Ui.Faint, Opacity = 0.75, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap, MaxWidth = 290, HorizontalAlignment = HorizontalAlignment.Left,
+                IsHitTestVisible = false,
+            });
             bottom.Children.Add(hintBar);
             layout.Children.Add(bottom.At(2, 0, 2));
+            layout.Children.Add(corner.At(1, 0));
+            Grid.SetRowSpan(corner, 2);
 
             root.Children.Add(toasts);
             root.Children.Add(overlay);
@@ -405,7 +413,7 @@ namespace BMVR.Launcher.UI
             return (LogoHeight / 2, LogoHeight * 0.6);
         }
 
-        /// <summary>The game's own logo (logo.svg); a drawn one when the game files are not there.</summary>
+        /// <summary>The game's own logo (logo.svg); plain text when the game files are not there.</summary>
         private void ShowLogo()
         {
             if (GameUi.Logo != null)
@@ -413,11 +421,8 @@ namespace BMVR.Launcher.UI
                 logoHost.Content = new Image { Source = GameUi.Logo, Width = LogoWidth, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
                 return;
             }
-            var logo = new TextBlock { FontFamily = Ui.Head, FontSize = 30, FontWeight = FontWeights.Bold, Foreground = Ui.Text };
-            logo.Inlines.Add(new Run("BL"));
-            logo.Inlines.Add(new InlineUIContainer(new LambdaMark { Width = 18, Height = 22, Fill = Ui.Orange, Margin = new Thickness(1, 0, 3, -1) }) { BaselineAlignment = BaselineAlignment.Baseline });
-            logo.Inlines.Add(new Run("CK MESA"));
-            logoHost.Content = logo;
+            // No game files: plain text, never a drawn copy of the game's logo.
+            logoHost.Content = new TextBlock { Text = "BLACK MESA", FontFamily = Ui.Head, FontSize = 30, FontWeight = FontWeights.Bold, Foreground = Ui.Text };
         }
 
         public void Show(string id)
