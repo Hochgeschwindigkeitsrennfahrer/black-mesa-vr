@@ -255,6 +255,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_SnapTurning, nullptr },
             { "bmvr_stop_brake", "VR: releasing the move stick stops at once (0 = the engine's friction coast)",
               Kind::Bool, 0.f, 1.f, &g_StopBrake, nullptr },
+            { "bmvr_ladder_pull_over", "VR: physical ladders, pulling up at the top steps off the ladder (0 = stick or let go)",
+              Kind::Bool, 0.f, 1.f, &g_LadderPullOver, nullptr },
             { "bmvr_physical_valves", "VR: grip a valve wheel or a lever handle and turn or pull it by hand (0 = hold Use)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalValves, nullptr },
             { "bmvr_valve_use_button", "VR: with physical valves, the Use button still turns valves and pulls levers (0 = hands only)",

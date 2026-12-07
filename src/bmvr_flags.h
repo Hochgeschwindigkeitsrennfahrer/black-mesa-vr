@@ -1172,6 +1172,10 @@ namespace bmvr
     // Physical ladders: the stick also mounts (walk-on, mount assist) and
     // climbs, as before hand climbing. Off = hands only (sv_ladder_useonly).
     extern bool g_LadderStickClimb;
+    // Physical ladders: near the top, a hand pull the engine no longer turns
+    // into height steps off like the stick does (no stick needed). Developer
+    // row, default off (A/B, user 2026-12-07).
+    extern bool g_LadderPullOver;
     // Physical ladders: glove this far (units) in front of the rung it holds.
     extern float g_LadderHandBack;
     // Physical ladders: the glove on a rung is turned so its fist closes round

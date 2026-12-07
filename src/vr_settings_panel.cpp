@@ -155,6 +155,8 @@ namespace
             { "Hand wraps the rung", RowKind::Toggle, "LadderHandWrap", &bmvr::g_LadderHandWrap, nullptr, 0, 0, 0, nullptr },
             { "Hand distance from rung", RowKind::Number, "LadderHandBack", nullptr, &bmvr::g_LadderHandBack, 0.5f, 0.f, 10.f, "%.1f" },
             { "Stick climbs ladders too", RowKind::Toggle, "LadderStickClimb", &bmvr::g_LadderStickClimb, nullptr, 0, 0, 0, nullptr },
+            // Pull up past the top end = step off (vr.cpp PhysicalLadderClimb). Developer row, default off.
+            { "Pull over the top", RowKind::Toggle, "LadderPullOver", &bmvr::g_LadderPullOver, nullptr, 0, 0, 0, nullptr },
             // Grip a valve wheel and turn it by hand (vr_valves.cpp). Developer row, default off.
             { "Physical valves + levers", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
             { "Use button turns valves too", RowKind::Toggle, "ValveUseButton", &bmvr::g_ValveUseButton, nullptr, 0, 0, 0, nullptr },
@@ -654,7 +656,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "PhysicalValves", "ValveUseButton", "LeverHandOut", "PhysicalCarry",
+            "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "LadderPullOver", "PhysicalValves", "ValveUseButton", "LeverHandOut", "PhysicalCarry",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
@@ -1844,7 +1846,7 @@ namespace
             return !g_SnapTurning;
         if (is({ "TurnSpeed" }))
             return g_SnapTurning;
-        if (is({ "LadderBodyFollowsArms", "LadderCentreHead", "LadderGunHand", "LadderHandBack", "LadderHandWrap", "LadderStickClimb" }))
+        if (is({ "LadderBodyFollowsArms", "LadderCentreHead", "LadderGunHand", "LadderHandBack", "LadderHandWrap", "LadderStickClimb", "LadderPullOver" }))
             return !g_PhysicalLadders;
         if (is({ "ValveUseButton", "LeverHandOut" }))
             return !g_PhysicalValves;

@@ -14105,6 +14105,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         ladderBits = physLadder.dir > 0 ? IN_FORWARD : (physLadder.dir < 0 ? IN_BACK : 0);
         if (physLadder.drop || physLadder.topExit)
             ladderBits = IN_USE;   // +use on a ladder = get off (HL2 LadderMove)
+        if (physLadder.pullOver)
+            ladderBits = IN_FORWARD;   // into the ladder at its top = HL2's auto-dismount (level view below)
         if (physLadder.stickTop)
         {
             // Near the top end: the stick works as in stick ladder mode.
@@ -14213,6 +14215,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
                 if (f * f + sd * sd > 0.2f * 0.2f)
                     yaw -= atan2f(sd, f) * 180.f / 3.14159265f;   // Source yaw grows to the left
             }
+            else if (physLadderOn && onLadder && physLadder.pullOver)
+                pitch = 0.f;     // LadderPullOver: level head view, forward over the top (as the stick there)
             else if (physLadderOn && onLadder && !physLadder.drop && !physLadder.topExit && !physLadder.stickTop)
             {
                 // Hand climbing: straight up (climb / hold) or straight
@@ -14508,13 +14512,13 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
                 s_traceUntil = tNow + 3000;
         }
         static ULONGLONG s_oursMs = 0;   // our drop / top exit (a mount's use press is not an exit)
-        if (physLadderOn && (physLadder.drop || physLadder.topExit))
+        if (physLadderOn && (physLadder.drop || physLadder.topExit || physLadder.pullOver))
             s_oursMs = tNow;
         if (mtChange && tNow < s_traceUntil)
         {
             const bool ours = s_oursMs && tNow - s_oursMs < 300;
             Game::logMsg("LadderTrace: movetype %d -> %d, water %d, %s", s_prevMt, mt, wl,
-                mt == 9 ? "mounted" : (ours ? "our exit (drop / top)" : "ENGINE EXIT (not asked for by us)"));
+                mt == 9 ? "mounted" : (ours ? "our exit (drop / top / pull over)" : "ENGINE EXIT (not asked for by us)"));
         }
         if (tNow < s_traceUntil && haveOrg)
         {
@@ -14522,7 +14526,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const float ti = m_Game->TickInterval();
             const int b = cmd->buttons;
             Game::logMsg("LadderTrace +%.3f wl %d mt %d org (%.1f,%.1f,%.1f) v (%.0f,%.0f,%.0f) "
-                "cmd f %.0f s %.0f u %.0f ang %.0f/%.0f btn%s%s%s%s%s | step %d%s%s%s%s%s%s dir %d | pins %d%d touch %d%d"
+                "cmd f %.0f s %.0f u %.0f ang %.0f/%.0f btn%s%s%s%s%s | step %d%s%s%s%s%s%s%s dir %d | pins %d%d touch %d%d"
                 " | climb %d%s hand z %.1f anchor %.1f head z %.1f want %.1f sent %.1f actual %.1f k %.2f crouch %d",
                 (tNow - s_traceStart) * 0.001f, wl, mt, org.x, org.y, org.z,
                 d.x / ti, d.y / ti, d.z / ti,
@@ -14531,7 +14535,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
                 (b & IN_JUMP) ? " JUMP" : "", (b & (IN_MOVELEFT | IN_MOVERIGHT)) ? " STRAFE" : "",
                 physLadderOn ? 1 : 0,
                 physLadder.onLadder ? " on" : "", physLadder.mountPush ? " push" : "", physLadder.mountRise ? " rise" : "",
-                physLadder.useEdge ? " use" : "", physLadder.drop ? " drop" : "", physLadder.topExit ? " top" : "",
+                physLadder.useEdge ? " use" : "", physLadder.drop ? " drop" : "", physLadder.topExit ? " top" : "", physLadder.pullOver ? " pullover" : "",
                 physLadder.dir,
                 m_VR->m_LadderPin[0].valid ? 1 : 0, m_VR->m_LadderPin[1].valid ? 1 : 0,
                 m_VR->m_LadderTouch[0].load(std::memory_order_relaxed) ? 1 : 0,

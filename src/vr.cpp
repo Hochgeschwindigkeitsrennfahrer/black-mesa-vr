@@ -8992,6 +8992,13 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
     static ULONGLONG s_dropAt = 0;   // both hands let go: fall off at this time
     static bool s_autoHolstered = false;
     static ULONGLONG s_offLadderSince = 0;
+    // LadderPullOver: near the top, a pull up the engine no longer turns
+    // into height (top end clamp) runs a short forward climb with a level
+    // view, as the stick at the top does; still on the ladder after it =
+    // the step-off of a let-go at the top.
+    static ULONGLONG s_pullOverUntil = 0;
+    static int s_pullStall = 0;        // up steps in a row with no height gained
+    static float s_pullLastActual = 0.f;
     constexpr float kRungSnapHu = 14.f;    // grab reach to a rung
     constexpr float kRungLeaveHu = 24.f;   // hand this far off its rung lets go of it
 
@@ -9439,7 +9446,10 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
     // level head view: dismount faced, else the nearest) instead of
     // dropping.
     constexpr float kTopHu = 40.f;
+    constexpr float kPullOverHu = 64.f;   // LadderPullOver: the last real rung's pull counts too
     bool nearTop = false;
+    bool pullOverZone = false;
+    float topBelow = 0.f;   // feet below the ladder's top end (log)
     if (onLadder)
     {
         float d = 0.f, yaw = 0.f;
@@ -9448,6 +9458,35 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         {
             const float topZ = tops[ti].z > bottoms[ti].z ? tops[ti].z : bottoms[ti].z;
             nearTop = topZ - origin.z < kTopHu;
+            topBelow = topZ - origin.z;
+            pullOverZone = topBelow < kPullOverHu;
+        }
+    }
+    if (s_pullOverUntil)
+    {
+        if (!onLadder)
+        {
+            Game::logMsg("Ladder: pull over the top -> off the ladder after %.2f s",
+                (now + 500 - s_pullOverUntil) * 0.001f);
+            s_pullOverUntil = 0;
+        }
+        else if (now < s_pullOverUntil)
+        {
+            s_dropAt = 0;
+            s_anchored = false;   // hands re-anchor if the player stays on
+            out.pullOver = true;
+            return true;
+        }
+        else
+        {
+            // No dismount taken (none faced, nothing to step onto): the
+            // let-go step-off as a last try, then back to hand climbing.
+            s_pullOverUntil = 0;
+            s_anchored = false;
+            m_LadderPin[0].valid = m_LadderPin[1].valid = false;
+            out.topExit = true;
+            Game::logMsg("Ladder: pull over the top still on the ladder after 0.5 s -> step off (use)");
+            return true;
         }
     }
     {
@@ -9552,6 +9591,8 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         s_anchorHandZ = hz;
         s_anchorOriginZ = origin.z;
         s_sent = 0.f;
+        s_pullStall = 0;
+        s_pullLastActual = 0.f;
         m_LadderView.hand = s_climbHand;
         m_LadderView.anchorHandZ = hz;
         m_LadderView.rebase = true;
@@ -9577,6 +9618,28 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
     {
         out.dir = -1;
         s_sent -= step;
+    }
+    // Pull over the top: three up steps in a row with no height gained near
+    // the top end (~45 ms; the origin shows a step a tick late) = the
+    // engine's top clamp, not a slow hand.
+    if (bmvr::g_LadderPullOver)
+    {
+        if (pullOverZone && out.dir > 0 && actual - s_pullLastActual < 0.1f * step)
+            ++s_pullStall;
+        else if (out.dir != 0 || !pullOverZone)
+            s_pullStall = 0;
+        s_pullLastActual = actual;
+        if (s_pullStall >= 3)
+        {
+            s_pullStall = 0;
+            s_pullOverUntil = now + 500;
+            s_anchored = false;
+            Game::logMsg("Ladder: pull over the top (want %.1f actual %.1f, feet %.0f u below the top end) -> forward climb, level view",
+                want, actual, topBelow);
+            out.dir = 0;
+            out.pullOver = true;
+            return true;
+        }
     }
     out.climbed = true;
     out.climbHand = s_climbHand;
