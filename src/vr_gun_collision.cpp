@@ -858,7 +858,11 @@ void VR::UpdateFreeHandsSolid()
         const bool gunHand = left == bmvr::g_LeftHanded;
         // The gun hand with a weapon: the gun / crowbar check owns it. The off
         // hand on the gun goes with the gun; a hand on a rung stays there.
-        const bool isFree = base && ok[hnd] && !(gunHand && gunHeld) && !(!gunHand && twoHand) && !pinned[hnd];
+        // A hand at a physical valve / lever handle: no collision (power
+        // switch handles sit in a recess the hand box could not enter,
+        // user 2026-12-07).
+        const bool atValve = base && ok[hnd] && HandAtPhysicalValve(hnd, ControllerTrackingToWorld(body, pos[hnd]));
+        const bool isFree = base && ok[hnd] && !(gunHand && gunHeld) && !(!gunHand && twoHand) && !pinned[hnd] && !atValve;
         if (!isFree)
         {
             m_FreeHandProxyValid[hnd] = false;

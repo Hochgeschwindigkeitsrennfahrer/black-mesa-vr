@@ -257,6 +257,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_StopBrake, nullptr },
             { "bmvr_physical_valves", "VR: grip a valve wheel or a lever handle and turn or pull it by hand (0 = hold Use)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalValves, nullptr },
+            { "bmvr_valve_use_button", "VR: with physical valves, the Use button still turns valves and pulls levers (0 = hands only)",
+              Kind::Bool, 0.f, 1.f, &g_ValveUseButton, nullptr },
             { "bmvr_physical_carry", "VR: a carried prop turns with the hand, keeps its grab point, does not block the player and is thrown by the hand",
               Kind::Bool, 0.f, 1.f, &g_PhysicalCarry, nullptr },
             { "bmvr_snap_angle", "VR: snap turn angle in degrees",

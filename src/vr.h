@@ -1271,6 +1271,15 @@ public:
     // (also called from CreateMove) drives the wheel through its SetPosition input.
     void PhysicalValveStep();
     void PhysicalValveServerTick(void* player);
+    // Server ObjectCaps hooks: a wheel / lever button the mod turns by hand
+    // loses its Use bits (impulse / continuous / on-off) unless
+    // ValveUseButton is on, so the Use button no longer works them (the
+    // mod's own Use goes through AcceptInput, which does not ask).
+    static int ValveObjectCaps(const void* ent, int caps);
+    // A free hand this close to a physical valve's rim / a lever's grip
+    // (or holding one): no wall collision for it (the handle sits in a
+    // recess the hand box could not enter).
+    bool HandAtPhysicalValve(int hand, const Vector& world) const;
     // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
     // in the hand. Target: from Hooks::dGrabSetTarget (server), true = use
     // pos/ang. Server tick (CreateMove): release, collision group back,

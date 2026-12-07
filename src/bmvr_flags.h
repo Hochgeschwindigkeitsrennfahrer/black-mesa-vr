@@ -1111,6 +1111,9 @@ namespace bmvr
     // (momentary_rot_button) with either hand and turn it by hand; wheels
     // that spin back need a hand on them (two hands to re-grip).
     extern bool g_PhysicalValves;
+    // Physical valves: the Use button still turns valves / pulls levers
+    // (developer row, default off = hands only, as LadderStickClimb).
+    extern bool g_ValveUseButton;
     // Physical carry (developer row, default off, vr_carry.cpp): a carried
     // prop keeps the pose it had in the hand when grabbed (turns with the
     // hand), does not block the player, is drawn at the hand's latest pose

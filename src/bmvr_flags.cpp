@@ -520,6 +520,7 @@ namespace bmvr
     float g_CaptionScale = 1.f;
     bool g_VrRecoil = false;
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
+    bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
     bool g_PhysicalValves = false;   // developer row until tested in the headset (user 2026-12-07)
     bool g_PhysicalCarry = false;    // developer row until tested in the headset (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
@@ -1663,6 +1664,8 @@ namespace bmvr
                 g_PhysicalLadders = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalValves") == 0)
                 g_PhysicalValves = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ValveUseButton") == 0)
+                g_ValveUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalCarry") == 0)
                 g_PhysicalCarry = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "CarryFlareScale") == 0)

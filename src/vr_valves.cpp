@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <atomic>
 #include <mutex>
 #include <vector>
 
@@ -65,6 +66,13 @@ namespace
         float pendingDeg = 0.f;
         int buzz = 0;             // locked / disabled wheel turned: buzz the hands on it
     } g_Shared;
+
+    // Server entities the hands turn (valve wheels, lever buttons), for the
+    // ObjectCaps hooks (VR::ValveObjectCaps): rebuilt with the once-a-second
+    // scan; a stale entry only costs that entity its Use for up to a second.
+    constexpr int kHandOnlyMax = 64;
+    std::atomic<const void*> g_HandOnly[kHandOnlyMax]{};
+    std::atomic<int> g_HandOnlyCount{ 0 };
 
     // Field offsets of the CMomentaryRotButton datamap chain (by name).
     struct Fields
@@ -582,6 +590,7 @@ void VR::PhysicalValveServerTick(void* player)
                         ClearLastUsed(ent);
             s_driven.clear();
             s_valves.clear();
+            g_HandOnlyCount.store(0, std::memory_order_release);
             s_loggedCount = static_cast<size_t>(-1);
             std::lock_guard<std::mutex> lock(g_Shared.lock);
             g_Shared.infos.clear();
@@ -694,6 +703,19 @@ void VR::PhysicalValveServerTick(void* player)
                     l.door, l.button, l.child, r.pivot.x, r.pivot.y, r.pivot.z, r.range,
                     r.comp == 0 ? "pitch" : r.comp == 1 ? "yaw" : "roll", r.axis.x, r.axis.y, r.axis.z, r.radius, r.grip.x, r.grip.y, r.grip.z, "the model table", r.boundsTip);
             }
+        }
+        {
+            int n = 0;
+            auto add = [&](int index) {
+                void* e = index ? m_Game->ServerEntityByIndex(index) : nullptr;
+                if (e && n < kHandOnlyMax)
+                    g_HandOnly[n++].store(e, std::memory_order_relaxed);
+            };
+            for (int index : s_valves)
+                add(index);
+            for (const Lever& l : s_levers)
+                add(l.button);
+            g_HandOnlyCount.store(n, std::memory_order_release);
         }
         if (s_valves.size() != s_loggedCount)
         {
@@ -1263,4 +1285,49 @@ void VR::PhysicalValveStep()
         else
             s_freeSince = 0;
     }
+}
+
+int VR::ValveObjectCaps(const void* ent, int caps)
+{
+    constexpr int kUseCaps = 0x10 | 0x20 | 0x40;   // FCAP_IMPULSE_USE | FCAP_CONTINUOUS_USE | FCAP_ONOFF_USE
+    if (!bmvr::g_PhysicalValves || bmvr::g_ValveUseButton || !ent || !(caps & kUseCaps))
+        return caps;
+    const int n = g_HandOnlyCount.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i)
+        if (g_HandOnly[i].load(std::memory_order_relaxed) == ent)
+        {
+            static const void* s_logged = nullptr;
+            if (s_logged != ent)
+            {
+                s_logged = ent;
+                Game::logMsg("Valve: Use button off for %p (caps 0x%X -> 0x%X; hands only, ValveUseButton off)",
+                    ent, caps, caps & ~kUseCaps);
+            }
+            return caps & ~kUseCaps;
+        }
+    return caps;
+}
+
+bool VR::HandAtPhysicalValve(int hand, const Vector& world) const
+{
+    if (!bmvr::g_PhysicalValves || hand < 0 || hand > 1)
+        return false;
+    if (m_ValvePin[hand].valid)
+        return true;
+    std::lock_guard<std::mutex> lock(g_Shared.lock);
+    for (const ValveInfo& v : g_Shared.infos)
+    {
+        if (v.lever)
+        {
+            if ((world - v.grip).LengthSqr() < 16.f * 16.f)
+                return true;
+            continue;
+        }
+        Vector d = world - v.origin;
+        const float along = d.Dot(v.axis);
+        d -= v.axis * along;
+        if (d.Length() < v.radius + 8.f && fabsf(along) < v.depth + 12.f)
+            return true;
+    }
+    return false;
 }

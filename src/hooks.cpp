@@ -17899,6 +17899,30 @@ void Hooks::EnsureWeaponShootOriginHooks()
         }
         hkPlayerUse.pTarget = p;
     }
+    // Physical valves / levers without the Use button (ValveUseButton off):
+    // their ObjectCaps lose the Use bits (VR::ValveObjectCaps).
+    if (server && !hkButtonObjectCaps.pTarget)
+    {
+        struct CapsHook { Hook<tObjectCaps>* hook; int rva; const char* bytes; const char* name; tObjectCaps fn; };
+        const CapsHook capsHooks[] = {
+            { &hkButtonObjectCaps, Offsets::kCBaseButton_ObjectCaps_Server, "538B9900010000C1EB0AE8", "CBaseButton::ObjectCaps",
+              reinterpret_cast<tObjectCaps>(&dButtonObjectCaps) },
+            { &hkMomentaryObjectCaps, Offsets::kCMomentaryRotButton_ObjectCaps_Server, "53568BF18B9E00010000C1EB0AE8",
+              "CMomentaryRotButton::ObjectCaps", reinterpret_cast<tObjectCaps>(&dMomentaryObjectCaps) },
+        };
+        for (const CapsHook& h : capsHooks)
+        {
+            auto* p = reinterpret_cast<unsigned char*>(server) + h.rva;
+            if (CodeBytesMatch(p, h.bytes) && h.hook->createHook(p, reinterpret_cast<void*>(h.fn)) == 0 && h.hook->enableHook() == 0)
+                Game::logMsg("Hook enabled: server %s rva=0x%X", h.name, h.rva);
+            else
+            {
+                Game::logMsg("server %s hook skipped (bytes/rva 0x%X): valves and levers keep the Use button", h.name, h.rva);
+                Game::noteMissingOffset(h.name);
+            }
+            h.hook->pTarget = p;
+        }
+    }
     if (server && !hkGetShootAngles.pTarget)
     {
         auto* p = reinterpret_cast<unsigned char*>(server) + Offsets::kBlackMesaPlayer_GetShootAngles_Server;
@@ -18132,6 +18156,20 @@ Vector* __fastcall Hooks::dServerBmShootSource(void* ecx, void* edx, Vector* out
 // game's PlayerUse sends, to the entity the free hand points at. Continuous
 // entities (chargers) every tick while held, impulse ones (doors, buttons)
 // once per press, on/off ones on at the press and off at the release.
+int __fastcall Hooks::dButtonObjectCaps(void* ecx, void* edx)
+{
+    (void)edx;
+    const int caps = hkButtonObjectCaps.fOriginal ? hkButtonObjectCaps.fOriginal(ecx) : 0;
+    return VR::ValveObjectCaps(ecx, caps);
+}
+
+int __fastcall Hooks::dMomentaryObjectCaps(void* ecx, void* edx)
+{
+    (void)edx;
+    const int caps = hkMomentaryObjectCaps.fOriginal ? hkMomentaryObjectCaps.fOriginal(ecx) : 0;
+    return VR::ValveObjectCaps(ecx, caps);
+}
+
 void __fastcall Hooks::dPlayerUse(void* ecx, void* edx)
 {
     (void)edx;

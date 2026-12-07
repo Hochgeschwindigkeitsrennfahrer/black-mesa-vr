@@ -199,6 +199,14 @@ public:
     // (+0x9C; useType ONOFF 1 / TOGGLE 3, release 0).
     static constexpr int kCBasePlayer_PlayerUse_Server = 0x12D9C0;
     static constexpr int kServerEntity_ObjectCapsVtOff = 0x98;
+    // server.dll ObjectCaps (vtable +0x98) of the Use-able buttons, stable 26768221
+    // (tools/offsets/vtable_slots.py server CBaseButton / CMomentaryRotButton 0x98, 2026-12-07):
+    // CBaseButton (also CRotButton) 0x142FB0 = CBaseEntity::ObjectCaps (0x116F50) & ~2 |
+    // (m_spawnflags [ecx+0x100] bit 10 SF_BUTTON_USE_ACTIVATES ? 0x210 IMPULSE_USE|USE_IN_RADIUS);
+    // CMomentaryRotButton 0x142FE0 = the same, | 0x220 CONTINUOUS_USE|USE_IN_RADIUS with that flag.
+    // Hooked so physical valves / levers can be hand-only (VR::ValveObjectCaps).
+    static constexpr int kCBaseButton_ObjectCaps_Server = 0x142FB0;
+    static constexpr int kCMomentaryRotButton_ObjectCaps_Server = 0x142FE0;
     static constexpr int kServerEntity_AcceptInputVtOff = 0x9C;
     // server.dll CBaseEntity::GetDataDescMap, vtable slot 13 (+0x34), stable 26768221
     // (tools/offsets/vtable_slots.py 2026-12-07): `mov eax, <datamap_t>; ret` in every class,
