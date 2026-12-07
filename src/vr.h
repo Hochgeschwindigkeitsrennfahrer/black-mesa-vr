@@ -2728,6 +2728,13 @@ private:
     // True while inventory has a weapon and empty-hands is not selected.
     // Sampled on the game thread for right-glove visibility.
     bool m_HasHeldWeapon = false;
+    // The game holstered the active weapon for a Use pickup
+    // (CPlayerPickupController::Init: the weapon entity is EF_NODRAW until
+    // the drop deploys it again; the viewmodel is not drawn meanwhile). The
+    // gun's own hand goes with it, so the right glove draws instead (user
+    // 2026-12-07: carrying with the left hand made the right hand vanish).
+    // Game thread, with m_HasHeldWeapon.
+    bool m_GunHolsteredForCarry = false;
     DWORD m_WeaponMenuClickStartMs = 0;
     int m_WeaponMenuHover = -1;
     uint32_t m_PrevHeldButtons = 0;

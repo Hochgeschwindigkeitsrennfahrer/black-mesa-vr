@@ -144,6 +144,8 @@ public:
     // EF_NODRAW; -1 otherwise. Fills its abs origin (may be stale while the
     // entity is dormant, so check line of sight).
     int VisibleEntityModelIndex(int entityIndex, Vector& origin);
+    // EF_NODRAW set on the entity (m_fEffects); false when null or unreadable.
+    bool EntityNoDraw(C_BaseEntity* ent);
     int RpgLaserOnOffset() const;
     // True when m_bLaserOn was found in DT_Weapon_RPG (not the fallback offset).
     bool RpgLaserOnResolved() const;

@@ -17520,6 +17520,17 @@ void VR::RefreshHeldWeaponState()
     if (held != m_HasHeldWeapon)
         Game::logMsg("VR held weapon %s%s", held ? "yes" : "no", why);
     m_HasHeldWeapon = held;
+    // Active weapon EF_NODRAW while the server grab controller runs =
+    // holstered for the carry (headless 2026-12-07: the weapon's m_fEffects
+    // 0x81 -> 0xA1 for the carry, both viewmodels unchanged). Both checks:
+    // the carry window outlasts the drop by 250 ms, the flag goes with the
+    // deploy.
+    const bool carryHolster = held && GrabControllerRecentlyActive()
+        && m_Game->EntityNoDraw(m_Game->GetActiveWeaponEntity());
+    if (carryHolster != m_GunHolsteredForCarry)
+        Game::logMsg("Carry: weapon holstered by the game %s, right glove %s",
+            carryHolster ? "yes" : "no", carryHolster ? "on" : "off");
+    m_GunHolsteredForCarry = carryHolster;
 }
 
 void VR::ApplyViewmodelBasisOffsets()
@@ -19465,7 +19476,7 @@ void VR::GetRightGlovePalmOffsetMeters(Vector& meters) const
 bool VR::WantsRightGloveVisible() const
 {
     // Weapons (including crowbar): no gun-hand glove. Empty hands match the left.
-    if (m_EmptyHands || !m_HasHeldWeapon)
+    if (m_EmptyHands || !m_HasHeldWeapon || m_GunHolsteredForCarry)
         return true;
     // Satchel before its first charge: no detonator viewmodel yet, so the
     // right hand would be missing (user 2026-11-18).

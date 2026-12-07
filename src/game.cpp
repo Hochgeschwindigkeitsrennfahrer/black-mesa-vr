@@ -1650,6 +1650,22 @@ int Game::VisibleEntityModelIndex(int entityIndex, Vector& origin)
     }
 }
 
+bool Game::EntityNoDraw(C_BaseEntity* ent)
+{
+    if (!ent)
+        return false;
+    BMVR_TRY
+    {
+        const int fx = *reinterpret_cast<const int*>(
+            reinterpret_cast<const char*>(ent) + Offsets::kCBaseEntity_fEffects);
+        return (fx & Offsets::kEF_NODRAW) != 0;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
 bool Game::LocalPlayerHasSuit()
 {
     ScanWristHudNetVars();
