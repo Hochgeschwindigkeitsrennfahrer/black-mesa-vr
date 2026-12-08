@@ -1510,13 +1510,11 @@ namespace lever_tune
     // unchanged and "Reset tab" puts back.
     Grip Builtin(const char* name)
     {
-        // Offsets converted 2026-12-08 from the view frame (forward -2.5 up 2.5
-        // on the bm_c1a2a switch, handle standing up, player in front): up =
-        // out along the handle, toward = -forward, along = right.
-        // Hand frame (2026-12-08): out = toward the knuckles, toward = toward
-        // the wrist; the handle-frame values did not carry over: 0 until retuned.
+        // Hand frame (2026-12-08): out = fist toward its knuckles, toward =
+        // toward the wrist; then along the bar, turn, tilt, curls, thumb in,
+        // bar line out / across (handle frame).
         if (name && !strcmp(name, "faf_lever_handle.mdl"))
-            return Grip{ 0.f, 0.f, 0.f, 10.f, 10.f, 0.35f, 0.15f, 30.f };    // power / lift switches
+            return Grip{ 0.5f, -1.f, 0.f, 10.f, 20.f, 0.45f, 0.25f, 30.f, 1.5f, 0.f };   // power / lift switches (user's headset tuning 2026-12-08, hand frame + bar line)
         if (name && !strcmp(name, "jumpplatform_lever.mdl"))
             return Grip{ 0.f, 0.f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };     // Xen jump-platform levers
         return Grip{};
