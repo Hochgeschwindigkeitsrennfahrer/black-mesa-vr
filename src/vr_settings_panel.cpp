@@ -478,8 +478,11 @@ namespace
             { "Dark when hidden after", RowKind::Number, "GlowHideMs", nullptr, &bmvr::g_GlowHideMs, 10.f, 0.f, 500.f, "%.0f ms" },
             { "Reset glow values", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "glow_default" },
             { "DEBUG", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // One section, so "Show developer rows" keeps its spot (left column) when the rows below appear.
+            // "Show developer rows" first (user 2026-12-08), so it keeps its spot (top left)
+            // when the rows below appear. Shows the DevSection groups (A/B switches, tests,
+            // engine cvars); saved.
             { "DIAGNOSTICS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Show developer rows", RowKind::Toggle, "VrPanelDevRows", &bmvr::g_PanelDevRows, nullptr, 0, 0, 0, nullptr },
             // Offsets that no longer match the game: gameplay ones also raise the "VR MOD OUT
             // OF DATE" toast, debug-only ones (PerfLog stats, profiling) only show here.
             { "Missing hooks", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "missing_hooks" },
@@ -505,7 +508,6 @@ namespace
             // Eye GPU ms every ~5 s (timestamp queries); with the always-on "Frame budget" CPU line it shows
             // whether a scene is CPU- or GPU-limited.
             { "GPU timing in log", RowKind::Toggle, "GpuPassTiming", &bmvr::g_GpuPassTiming, nullptr, 0, 0, 0, nullptr },
-            // Shows the DevSection groups below (A/B switches, tests, engine cvars); saved.
             { "Blank eye", RowKind::Choice, nullptr, nullptr, &bmvr::g_DebugBlankEye, 1.f, 0.f, 2.f, "Off|Left|Right" },
             // Support-hand grab zones on two-handed guns as wire boxes (yellow, green = hand in
             // the zone, cyan = held). Not saved.
@@ -519,7 +521,6 @@ namespace
             // Every wall-check box (gun / crowbar parts, the fist, the hand boxes) x this, thickness
             // only (the parts keep their length). User 2026-12-04: try sizes. Not saved.
             { "Collision box scale", RowKind::Number, nullptr, nullptr, &bmvr::g_CollisionScale, 0.1f, 0.1f, 2.f, "%.1fx" },
-            { "Show developer rows", RowKind::Toggle, "VrPanelDevRows", &bmvr::g_PanelDevRows, nullptr, 0, 0, 0, nullptr },
             // Every row of this tab back to its built-in default (logs, A/B fixes, tests, engine rows;
             // god/noclip/notarget off). "Show developer rows" stays as it is.
             // Engine cvars: "cvar:" keys go to the console on the game thread
@@ -582,11 +583,10 @@ namespace
             { "Lever grip fingers curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
             { "Lever grip thumb curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneThumbCurl, 0.05f, 0.f, 1.f, "%.2f" },
             { "Lever grip thumb in/out", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneThumbSwingDeg, 5.f, -60.f, 60.f, "%+.0f\xB0" },
-            // Issue #30 A/B (not saved, on = fixed): off = the old behaviour for a repro.
-            // Right column with developer rows on. bmvr_* fixes and tests (on/off for
-            // A/B) by subject; rows without a key are not saved: a restart brings back
-            // the defaults.
-            { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // bmvr_* fixes and tests (on/off for A/B) by subject; rows without a key are
+            // not saved: a restart brings back the defaults. No forced column break here
+            // (user 2026-12-08: the tuning sections had grown the left column and with it
+            // every tab): the tab splits at the heading that best halves it.
             { "GLOWS & FLARES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Glow queries per eye", RowKind::Toggle, nullptr, &bmvr::g_PixelVisPerEye, nullptr, 0, 0, 0, nullptr },
             { "Glow through objects fix", RowKind::Toggle, nullptr, &bmvr::g_GlowCountDepthFix, nullptr, 0, 0, 0, nullptr },
@@ -1711,6 +1711,7 @@ namespace
         }
         const int tabW = out.tabCount > 0 ? (kTexW - 80 - (out.tabCount - 1) * kTabGapPx) / out.tabCount : 0;
         int contentBottom = kContentTop;
+        std::string colLog;   // per tab: left/right column px (log on change)
         for (int t = 0; t < out.tabCount; ++t)
         {
             const int ti = tabRows[t];
@@ -1796,9 +1797,20 @@ namespace
             }
             const int tabBottom = (std::max)({ kContentTop, y[0], y[1] });
             out.tabContent.push_back(tabBottom);
+            colLog += std::string(colLog.empty() ? "" : ", ") + rows[ti].label + " " + std::to_string(y[0] - kContentTop)
+                + "/" + std::to_string(y[1] - kContentTop);
             contentBottom = (std::max)(contentBottom, tabBottom);
         }
         out.contentMax = contentBottom;
+        {
+            static std::string s_logged[2];
+            std::string& was = s_logged[devRows ? 1 : 0];
+            if (was != colLog)
+            {
+                was = colLog;
+                Game::logMsg("VR panel columns (px, developer rows %s): %s", devRows ? "on" : "off", colLog.c_str());
+            }
+        }
         out.closeTop = contentBottom + 16;
         out.bottom = out.closeTop + kRowPx;
         for (int i = 0; i < n; ++i)
