@@ -579,6 +579,9 @@ namespace
             // shapes" draws it (green) + the door's pivot axis (magenta) while a lever is held.
             { "Lever bar line toward the handle's end", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneBarOutCm, 0.25f, -15.f, 15.f, "%+.2f cm" },
             { "Lever bar line across the handle", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneBarAcrossCm, 0.25f, -15.f, 15.f, "%+.2f cm" },
+            // Its direction, for handles whose grip bar is not parallel to the pivot (breakers, user 2026-12-08).
+            { "Lever bar line tilt toward the handle's end", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneBarTiltDeg, 2.5f, -90.f, 90.f, "%+.1f\xB0" },
+            { "Lever bar line turn across the handle", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneBarTurnDeg, 2.5f, -90.f, 90.f, "%+.1f\xB0" },
             { "Lever fist toward its knuckles", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneOutCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
             { "Lever fist toward the wrist", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneTowardCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
             { "Lever grip sideways along the bar", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneAlongCm, 0.5f, -15.f, 15.f, "%+.1f cm" },

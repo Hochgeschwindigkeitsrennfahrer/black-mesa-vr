@@ -117,6 +117,8 @@ namespace lever_tune
         float thumbSwing = 0.f;   // deg, thumb in toward the palm (+) / out
         float barOut = 0.f;       // cm, bar line toward the handle's end (handle frame)
         float barAcross = 0.f;    // cm, bar line across the handle arm (handle frame)
+        float barTilt = 0.f;      // deg, bar line direction tipped toward the handle's end (handle frame)
+        float barTurn = 0.f;      // deg, bar line direction turned across the handle (handle frame)
     };
     Grip For(int model);
     void NoteHeld(int model);

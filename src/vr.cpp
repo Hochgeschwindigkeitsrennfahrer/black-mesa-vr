@@ -19679,6 +19679,19 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             Vector across = CrossProduct(valve.leverBar, valve.leverOut);
             VectorNormalize(across);
             point += valve.leverBar * (g.along * u) + valve.leverOut * (g.barOut * u) + across * (g.barAcross * u);
+            // Bar line direction (user 2026-12-08: the breaker handle's bar
+            // is not parallel to the pivot): turned across the handle, then
+            // tipped toward its end, in the handle's frame. Stick levers: the
+            // line runs along the stick, so it tips toward the pivot axis.
+            if (g.barTilt != 0.f || g.barTurn != 0.f)
+            {
+                const Vector tipTo = valve.stick ? valve.leverBar : valve.leverOut;
+                const float tu = g.barTurn * 0.0174533f, ti = g.barTilt * 0.0174533f;
+                Vector a = axis * cosf(tu) + across * sinf(tu);
+                a = a * cosf(ti) + tipTo * sinf(ti);
+                if (VectorNormalize(a) > 0.5f)
+                    axis = a;
+            }
             if (shiftKnuckles)
                 *shiftKnuckles = g.out * u;
             if (shiftWrist)
