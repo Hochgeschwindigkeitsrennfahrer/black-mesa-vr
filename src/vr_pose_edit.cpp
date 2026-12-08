@@ -137,6 +137,7 @@ namespace PoseEdit
         // VR/hand_poses.txt replaces a model's built-in entry wholesale for
         // every key it names. Same format as the file.
         const char* const kDefaultPoses = R"BMVR(
+v_357@c7c181f6 grip controller move -3.7 -0.7 -1.9
 v_crossbow@03574252 mag L_Pinky1 1.5 -11.5 0
 v_crossbow@03574252 mag L_Pinky2 5.5 -13 0
 v_crossbow@03574252 mag L_Pinky3 -35.5 -84.5 0
