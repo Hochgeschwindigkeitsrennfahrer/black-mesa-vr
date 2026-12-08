@@ -555,10 +555,10 @@ namespace bmvr
     float g_LeverTuneOutCm = 0.f, g_LeverTuneTowardCm = 2.5f, g_LeverTuneAlongCm = 0.f, g_LeverTuneRollDeg = 0.f, g_LeverTuneTiltDeg = 0.f,
         g_LeverTuneCurl = 0.7f, g_LeverTuneThumbCurl = 0.7f, g_LeverTuneThumbSwingDeg = 0.f,
         g_LeverTuneBarOutCm = 0.f, g_LeverTuneBarAcrossCm = 0.f, g_LeverTuneBarTiltDeg = 0.f, g_LeverTuneBarTurnDeg = 0.f;
-    // Rim out 2.5 cm (1 unit at scale 1): where the bounds-based rim had the
-    // bm_c1a1c wheel before a98906a (user: that one sat right).
-    float g_ValveTuneRimOutCm = 2.5f, g_ValveTuneTowardCm = 0.f, g_ValveTuneKnucklesCm = 0.f, g_ValveTuneWristCm = 0.f, g_ValveTuneRollDeg = 0.f,
-        g_ValveTuneTiltDeg = 0.f, g_ValveTuneCurl = 0.7f, g_ValveTuneThumbCurl = 0.7f, g_ValveTuneThumbSwingDeg = 0.f;
+    // User's headset tuning 2026-12-08 on bm_c1a1c (rim out 2.5 cm = 1 unit at
+    // scale 1, where the bounds-based rim had that wheel before a98906a).
+    float g_ValveTuneRimOutCm = 2.5f, g_ValveTuneTowardCm = 0.f, g_ValveTuneKnucklesCm = -3.f, g_ValveTuneWristCm = -1.5f, g_ValveTuneRollDeg = 0.f,
+        g_ValveTuneTiltDeg = 0.f, g_ValveTuneCurl = 0.2f, g_ValveTuneThumbCurl = 0.15f, g_ValveTuneThumbSwingDeg = 25.f;
     float g_AmmoHudForward = 0.f, g_AmmoHudSide = 0.f, g_AmmoHudUp = 0.f, g_AmmoHudTilt = 0.f, g_AmmoHudTurn = 0.f, g_AmmoHudRoll = 0.f, g_AmmoHudSize = 2.f;
     float g_AmmoHudHealthSide = 0.f;
     float g_AmmoHudHealthGap = 0.f;
