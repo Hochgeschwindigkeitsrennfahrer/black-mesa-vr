@@ -1,5 +1,6 @@
 #include "hooks.h"
 #include "vr_mag_reload.h"
+#include "vr_wet_blood.h"
 #include "vr_engine_offhand.h"
 #include "vr_grab_zones.h"
 #include "vr_xbow_cock_bshift.h"
@@ -14669,6 +14670,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     {
         PrepatchViewmodelHeaders();
         PreloadHandDonorModel();
+        WetBlood::Prepare(m_VR->m_HandMatPlain);
     }
 
     // Yaw actually written to cmd->viewangles this tick. Movement is expressed
@@ -16001,6 +16003,7 @@ namespace
             ModelRenderInfo_t di = info;
             di.body = GuardArmsBody(hdr, info.body);
             Hooks::hkDrawModelExecute.fOriginal(ecx, state, di, static_cast<void*>(B));
+            WetBlood::DrawAfter(Hooks::hkDrawModelExecute.fOriginal, ecx, state, di, static_cast<void*>(B));
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -17601,6 +17604,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 SetViewmodelCullMode(g_MatCtx, 1);
             const long long t0 = g_Cost.active ? QpcNow() : 0;
             hkDrawModelExecute.fOriginal(ecx, state, *infoToDraw, bonesToDraw);
+            if (isViewmodel)
+                WetBlood::DrawAfter(hkDrawModelExecute.fOriginal, ecx, state, *infoToDraw, bonesToDraw);
             if (g_Cost.active)
                 g_Cost.dmeOrigTicks += QpcNow() - t0;
             if (isViewmodel && t_BorrowLeft)

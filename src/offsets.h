@@ -903,11 +903,23 @@ public:
 
     // IMaterialSystem vtable (Ghidra materialsystem.dll, GetRenderContext slot 103).
     static constexpr int kIMaterialSystem_FindTextureVt = 84; // +0x150
-    // CMaterialSystem vtable via RTTI (26234270, 2026-11-02): 77 FindMaterial
-    // (4 args), 78 FirstMaterial, 79 NextMaterial(h), 80 InvalidMaterial
-    // (0xffff), 81 GetMaterial(h), 82 GetNumMaterials, 83 is a one-argument
-    // setter (calling it as GetNumMaterials crashed the map load).
-    static constexpr int kIMaterialSystem_FindMaterialVt = 77;
+    // FindTexture(name, textureGroup, complain, additionalCreationFlags): 26768221 vtable 0xCFE78
+    // slot 84 = 0x4B9B0 (2026-12-08); client.dll's ModelDetailFx proxy calls the material system's
+    // +0x150 with "decals/bms_modelfx_red.vtf", "Model textures", 1, 0 (0x24B058) and binds the
+    // result to $detail. WetBlood calls it only while the slot holds it.
+    static constexpr uint32_t kMaterialSystemFindTextureRva = 0x4B9B0; // beta 26768221
+    // CMaterialSystem vtable via RTTI (26234270, 2026-11-02): 78 FirstMaterial,
+    // 79 NextMaterial(h), 80 InvalidMaterial (0xffff), 81 GetMaterial(h),
+    // 82 GetNumMaterials, 83 is a one-argument setter (calling it as
+    // GetNumMaterials crashed the map load).
+    // FindMaterial(name, textureGroup, complain, complainPrefix) is slot 76, not 77 as this note
+    // said (WetBlood). Traced 2026-12-08 (build 26768221, tools/offsets/vtable_slots.py
+    // materialsystem CMaterialSystem 76): vtable 0xCFE78 slot 76 = 0x4B520, forwards its four
+    // arguments to this->vt[0x234/4] with a 0 context inserted, ret 0x10; slot 77 = 0x4E120 takes
+    // one string, looks it up and returns a bool (IsMaterialLoaded), ret 4. Called only while
+    // the slot holds it.
+    static constexpr int kIMaterialSystem_FindMaterialVt = 76;
+    static constexpr uint32_t kMaterialSystemFindMaterialRva = 0x4B520; // beta 26768221
     static constexpr int kIMaterialSystem_FirstMaterialVt = 78;
     static constexpr int kIMaterialSystem_NextMaterialVt = 79;
     static constexpr int kIMaterialSystem_InvalidMaterialVt = 80;
@@ -934,6 +946,42 @@ public:
     // Called only while the slot holds it.
     static constexpr int kIMaterialVar_SetFloatValueVt = 4;
     static constexpr uint32_t kCMaterialVarSetFloatValueRva = 0x58010; // beta 26768221
+    // More CMaterialVar slots (WetBlood, src/vr_wet_blood.cpp). Traced 2026-12-08 (build
+    // 26768221), vtable 0xD3114: slot 1 = 0x57320 GetTextureValue (follows the queued copy, type
+    // nibble 3 = texture: returns [+0x24], -1 = error texture); slot 21 = 0x56E40 GetMatrixValue
+    // (type 7: returns &[+0x24], else a static identity). Slot 20 = 0x58490 SetMatrixValue(const
+    // VMatrix&): client.dll's ModelDetailFx proxy (0x24B550) calls its $detailtexturetransform var's
+    // +0x50 with a translation VMatrix (when the type is 7).
+    static constexpr int kIMaterialVar_GetTextureValueVt = 1;
+    static constexpr int kIMaterialVar_SetMatrixValueVt = 20;
+    static constexpr int kIMaterialVar_GetMatrixValueVt = 21;
+    static constexpr uint32_t kCMaterialVarGetTextureValueRva = 0x57320; // beta 26768221
+    static constexpr uint32_t kCMaterialVarSetMatrixValueRva = 0x58490; // beta 26768221
+    static constexpr uint32_t kCMaterialVarGetMatrixValueRva = 0x56E40; // beta 26768221
+    // IVModelRender::ForcedMaterialOverride(IMaterial*, OverrideType_t) (WetBlood). Traced
+    // 2026-12-08 (build 26768221): engine CModelRender vtable 0x342D48 (slot 19 = DrawModelExecute
+    // 0x114300) slot 1 = 0x116FF0 jumps to g_pStudioRender->vt[0x90] with the same two arguments;
+    // studiorender CStudioRenderContext (vtable 0x8AFDC) slot 36 = 0x70010 stores them at
+    // +0x250 / +0x254, ret 8. Called only while the slot holds it.
+    // CMaterial (IMaterialInternal) precache, as CMatRenderContext::Bind (materialsystem 0x67780)
+    // does for a material bound before it was cached: GetRealTimeVersion (+0x17C), IsPrecached
+    // (+0xE8), ArtificialAddRef (+0x160), Precache (+0x100). WetBlood does it on the game thread
+    // for its materials found after the map load. Traced 2026-12-08 (build 26768221): CMaterial
+    // vtable 0xCE860 slot 95 = 0x3B640 (returns this), slot 58 = 0x3C170 (bit 1 of the flags word
+    // at +0x20), slot 88 = 0x39720 (sets flag 0x80 once, refcount +0x1C + 1), slot 64 = 0x3CEA0
+    // (returns at once when +0xE8 says precached); CMaterial_QueueFriendly (0xCE6C8) slot 95 =
+    // 0x3E4B0 returns the real material at +4. Called only while the slots hold these.
+    static constexpr int kIMaterialInternal_IsPrecached = 0xE8;
+    static constexpr int kIMaterialInternal_Precache = 0x100;
+    static constexpr int kIMaterialInternal_ArtificialAddRef = 0x160;
+    static constexpr int kIMaterialInternal_GetRealTimeVersion = 0x17C;
+    static constexpr uint32_t kCMaterialIsPrecachedRva = 0x3C170; // beta 26768221
+    static constexpr uint32_t kCMaterialPrecacheRva = 0x3CEA0; // beta 26768221
+    static constexpr uint32_t kCMaterialArtificialAddRefRva = 0x39720; // beta 26768221
+    static constexpr uint32_t kCMaterialGetRealTimeVersionRva = 0x3B640; // beta 26768221
+    static constexpr uint32_t kCMaterialQueueFriendlyGetRealTimeVersionRva = 0x3E4B0; // beta 26768221
+    static constexpr int kIVModelRender_ForcedMaterialOverride = 0x4;
+    static constexpr uint32_t kModelRenderForcedMaterialOverrideRva = 0x116FF0; // beta 26768221
     static constexpr int kIMaterialSystem_GetRTFBDimensionsVt = 143; // +0x23C
 
     // CBlackMesaPlayer (server). Impulse int +0xe44; flashlight virtuals.

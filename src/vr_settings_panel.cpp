@@ -630,6 +630,8 @@ namespace
             { "TRACKING, HANDS & HUD", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Hands + laser per-frame snapshot", RowKind::Toggle, nullptr, &bmvr::g_McHandSnapshot, nullptr, 0, 0, 0, nullptr },
             { "Pump stroke at the controller", RowKind::Toggle, nullptr, &bmvr::g_PumpStrokeAtController, nullptr, 0, 0, 0, nullptr },
+            // Test (user 2026-12-08): wet, shiny blood over the game's own on the gloves and guns.
+            { "Wet blood on hands and guns (test)", RowKind::Toggle, "WetBlood", &bmvr::g_WetBlood, nullptr, 0, 0, 0, nullptr },
             // User 2026-12-01 (Blue Shift gun hand ended in a long open "stick"): forearm
             // squashed to a short stump (off = folded to a point, before), and the wrist cap.
             { "Gun hand: short forearm stump", RowKind::Toggle, nullptr, &bmvr::g_GunHandStump, nullptr, 0, 0, 0, nullptr },

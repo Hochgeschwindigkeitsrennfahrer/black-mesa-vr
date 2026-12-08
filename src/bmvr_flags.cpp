@@ -385,6 +385,7 @@ namespace bmvr
     bool g_WaterLineClipFix = true;
     bool g_ScreenSpaceModelFix = true;
     bool g_GlassMirrorFix = true;
+    bool g_WetBlood = false;
     bool g_GlassRefractFromEye = true;
     bool g_DebugModelReset = false;
     bool g_WorldModelFix = true;
@@ -1526,6 +1527,8 @@ namespace bmvr
                 g_ScreenSpaceModelFix = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GlassMirrorFix") == 0)
                 g_GlassMirrorFix = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "WetBlood") == 0)
+                g_WetBlood = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GlassRefractFromEye") == 0)
                 g_GlassRefractFromEye = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "LightCullEyeView") == 0)

@@ -5,6 +5,7 @@
 #include "vr_bm_hands.h"
 
 #include "bmvr_flags.h"
+#include "bmvr_gamefiles.h"
 #include "game.h"
 #include "vr_reload_ghost.h"
 
@@ -26,17 +27,11 @@
 
 namespace
 {
-    using Bytes = std::vector<std::uint8_t>;
+    using bmvr::gamefiles::Bytes;
+    using bmvr::gamefiles::Rd;
+    using bmvr::gamefiles::Vpk;
+    using bmvr::gamefiles::VpkEntry;
     constexpr float kUnitsPerMeter = 39.3700787f;
-
-    template <typename T>
-    bool Rd(const Bytes& d, size_t off, T& out)
-    {
-        if (off > d.size() || d.size() - off < sizeof(T))
-            return false;
-        std::memcpy(&out, d.data() + off, sizeof(T));
-        return true;
-    }
 
     std::string CStr(const Bytes& d, size_t off)
     {
@@ -54,130 +49,6 @@ namespace
         out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
         return true;
     }
-
-    // ---- VPK (v1/v2 directory + numbered archives) ----
-    struct VpkEntry
-    {
-        std::uint16_t archive = 0;
-        std::uint32_t offset = 0;
-        std::uint32_t length = 0;
-        Bytes preload;
-    };
-
-    struct Vpk
-    {
-        std::filesystem::path dirPath;
-        Bytes dir;
-        size_t dataStart = 0;
-        std::unordered_map<std::string, VpkEntry> entries;
-
-        bool Open(const std::filesystem::path& path)
-        {
-            dirPath = path;
-            // Only the header + directory tree is read: a single-file VPK
-            // (no _dir/_NNN split, e.g. Black Mesa: Military's 208 MB
-            // bmmilitary01.vpk) keeps its data in the same file, read per
-            // entry in Get.
-            std::uint32_t sig = 0, ver = 0, tree = 0;
-            {
-                std::ifstream f(path, std::ios::binary);
-                if (!f)
-                    return false;
-                dir.assign(12, 0);
-                f.read(reinterpret_cast<char*>(dir.data()), 12);
-                if (f.gcount() != 12 || !Rd(dir, 0, sig) || !Rd(dir, 4, ver) || !Rd(dir, 8, tree) || sig != 0x55aa1234u)
-                    return false;
-                const size_t want = ((ver == 2) ? 28 : 12) + static_cast<size_t>(tree);
-                if (tree > (256u << 20))
-                    return false;
-                dir.resize(want);
-                f.read(reinterpret_cast<char*>(dir.data() + 12), static_cast<std::streamsize>(want - 12));
-                if (static_cast<size_t>(f.gcount()) != want - 12)
-                    return false;
-            }
-            const size_t hdr = (ver == 2) ? 28 : 12;
-            dataStart = hdr + tree;
-            size_t p = hdr;
-            auto cs = [&](std::string& s) -> bool {
-                s.clear();
-                while (p < dir.size() && dir[p])
-                    s.push_back(static_cast<char>(dir[p++]));
-                if (p >= dir.size())
-                    return false;
-                ++p;
-                return true;
-            };
-            std::string ext, path_, name;
-            for (;;)
-            {
-                if (!cs(ext))
-                    return false;
-                if (ext.empty())
-                    break;
-                for (;;)
-                {
-                    if (!cs(path_))
-                        return false;
-                    if (path_.empty())
-                        break;
-                    for (;;)
-                    {
-                        if (!cs(name))
-                            return false;
-                        if (name.empty())
-                            break;
-                        VpkEntry e;
-                        std::uint32_t crc = 0;
-                        std::uint16_t pre = 0, term = 0;
-                        if (!Rd(dir, p, crc) || !Rd(dir, p + 4, pre) || !Rd(dir, p + 6, e.archive)
-                            || !Rd(dir, p + 8, e.offset) || !Rd(dir, p + 12, e.length) || !Rd(dir, p + 16, term))
-                            return false;
-                        p += 18;
-                        if (p + pre > dir.size())
-                            return false;
-                        e.preload.assign(dir.begin() + p, dir.begin() + p + pre);
-                        p += pre;
-                        std::string full = (path_ == " " ? std::string() : path_ + "/") + name + "." + ext;
-                        std::transform(full.begin(), full.end(), full.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                        entries.emplace(std::move(full), std::move(e));
-                    }
-                }
-            }
-            return true;
-        }
-
-        bool Get(const std::string& name, Bytes& out) const
-        {
-            const auto it = entries.find(name);
-            if (it == entries.end())
-                return false;
-            const VpkEntry& e = it->second;
-            out = e.preload;
-            if (e.length == 0)
-                return true;
-            std::string base = dirPath.string();
-            size_t fileOffset = e.offset;
-            if (e.archive == 0x7fff)
-                fileOffset = dataStart + e.offset;   // data in this file, after the tree
-            else
-            {
-                const size_t at = base.rfind("_dir.vpk");
-                if (at == std::string::npos)
-                    return false;
-                char num[16];
-                std::snprintf(num, sizeof(num), "_%03u.vpk", e.archive);
-                base = base.substr(0, at) + num;
-            }
-            std::ifstream f(base, std::ios::binary);
-            if (!f)
-                return false;
-            f.seekg(static_cast<std::streamoff>(fileOffset));
-            const size_t start = out.size();
-            out.resize(start + e.length);
-            f.read(reinterpret_cast<char*>(out.data() + start), e.length);
-            return static_cast<size_t>(f.gcount()) == e.length;
-        }
-    };
 
     // ---- small column-major affine math (same layout as VrHandMatrix4) ----
     struct M4

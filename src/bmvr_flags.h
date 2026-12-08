@@ -746,6 +746,9 @@ namespace bmvr
     // Reflective glass views (any plane, e.g. vertical tram windows): mirror the eye's off-centre window
     // left-right, as for mirror floors (2026-11-30, bs_c0m0c double/sliding reflections).
     extern bool g_GlassMirrorFix;
+    // Wet blood layer over the game's blood on the gloves and guns (vr_wet_blood.cpp): developer row,
+    // off by default (test, user 2026-12-08). Its textures are made from the game's splats at start.
+    extern bool g_WetBlood;
     // Reflective glass see-through (CRefractiveGlassView = one more world render per eye into
     // _rt_WaterRefraction): skipped; the eye image is copied into that texture right before the glass
     // draws (2026-11-30, Blue Shift tram perf). Downside: things between eye and glass show in it.

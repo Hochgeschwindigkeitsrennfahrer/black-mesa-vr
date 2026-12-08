@@ -2,6 +2,7 @@
 #include "game.h"
 #include "in_buttons.h"
 #include "bmvr_flags.h"
+#include "bmvr_gamefiles.h"
 #include "vr_hud_icons.h"
 #include "vr_mag_reload.h"
 #include "openxr_helper_bridge.h"
@@ -463,67 +464,8 @@ namespace
         return ok && (need == 0 || got == need);
     }
 
-    void Unpack565(unsigned short c, unsigned char* rgb)
-    {
-        rgb[0] = static_cast<unsigned char>(((c >> 11) & 31) * 255 / 31);
-        rgb[1] = static_cast<unsigned char>(((c >> 5) & 63) * 255 / 63);
-        rgb[2] = static_cast<unsigned char>((c & 31) * 255 / 31);
-    }
-
-    void DecodeDxtColors(const unsigned char* block, unsigned char px[16][4], bool dxt1)
-    {
-        const unsigned short c0 = static_cast<unsigned short>(block[0] | (block[1] << 8));
-        const unsigned short c1 = static_cast<unsigned short>(block[2] | (block[3] << 8));
-        unsigned char rgb[4][3]{};
-        Unpack565(c0, rgb[0]);
-        Unpack565(c1, rgb[1]);
-        if (c0 > c1 || !dxt1)
-        {
-            for (int i = 0; i < 3; ++i)
-            {
-                rgb[2][i] = static_cast<unsigned char>((2 * rgb[0][i] + rgb[1][i]) / 3);
-                rgb[3][i] = static_cast<unsigned char>((rgb[0][i] + 2 * rgb[1][i]) / 3);
-            }
-        }
-        else
-        {
-            for (int i = 0; i < 3; ++i)
-                rgb[2][i] = static_cast<unsigned char>((rgb[0][i] + rgb[1][i]) / 2);
-            rgb[3][0] = rgb[3][1] = rgb[3][2] = 0;
-        }
-        const unsigned bits = block[4] | (block[5] << 8) | (block[6] << 16) | (block[7] << 24);
-        for (int i = 0; i < 16; ++i)
-        {
-            const int idx = static_cast<int>((bits >> (2 * i)) & 3u);
-            px[i][0] = rgb[idx][2];
-            px[i][1] = rgb[idx][1];
-            px[i][2] = rgb[idx][0];
-            px[i][3] = (dxt1 && c0 <= c1 && idx == 3) ? 0 : 255;
-        }
-    }
-
-    void DecodeDxt5Alpha(const unsigned char* block, unsigned char a[16])
-    {
-        const unsigned a0 = block[0];
-        const unsigned a1 = block[1];
-        unsigned tbl[8] = { a0, a1 };
-        if (a0 > a1)
-        {
-            for (int i = 1; i <= 6; ++i)
-                tbl[i + 1] = (a0 * (7 - i) + a1 * i) / 7;
-        }
-        else
-        {
-            for (int i = 1; i <= 4; ++i)
-                tbl[i + 1] = (a0 * (5 - i) + a1 * i) / 5;
-            tbl[6] = 0;
-            tbl[7] = 255;
-        }
-        unsigned long long bits = 0;
-        memcpy(&bits, block + 2, 6);
-        for (int i = 0; i < 16; ++i)
-            a[i] = static_cast<unsigned char>(tbl[(bits >> (3 * i)) & 7u]);
-    }
+    using bmvr::gamefiles::DecodeDxt5Alpha;
+    using bmvr::gamefiles::DecodeDxtColors;
 
     size_t MipByteSize(unsigned format, int w, int h)
     {
