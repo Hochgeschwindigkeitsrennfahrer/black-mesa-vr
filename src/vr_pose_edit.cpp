@@ -148,38 +148,7 @@ v_crowbar@467893a0 grip R_Pinky3 0 1.5 0
 v_crowbar@50e28091 grip controller move -1.4 -0.4 -2.7
 v_crowbar_classic@e3a6af35 grip controller move -1.4 -1.7 -10
 v_glock@a188fd7c grip controller move -2.7 0 1.7
-v_glock@a188fd7c mag controller move 2.7 -1.7 1.9
-v_glock@a188fd7c mag controller turn -9 0 -28.5
-v_glock@a188fd7c mag move 0.4 1.5 -3.3
-v_glock@a188fd7c mag turn -19.5 -52.5 0
-v_glock@a188fd7c mag L_Index1 3.5 -31.5 -13
-v_glock@a188fd7c mag L_Index2 0 21.5 4.5
-v_glock@a188fd7c mag L_Index3 0 -5.5 -3
-v_glock@a188fd7c mag L_Middle1 -1.5 0 -3
-v_glock@a188fd7c mag L_Middle2 -14.5 0 0
-v_glock@a188fd7c mag L_Middle3 0 24.5 0
-v_glock@a188fd7c mag L_Pinky1 14.5 27 -15.5
-v_glock@a188fd7c mag L_Pinky2 0 65.5 0
-v_glock@a188fd7c mag L_Ring1 3 0 -17
-v_glock@a188fd7c mag L_Ring2 0 67 0
-v_glock@a188fd7c mag L_Ring3 0 47 0
-v_glock@a188fd7c mag L_Thumb1 -65.5 -35.5 -10
-v_glock@a188fd7c mag L_Thumb2 0 -10 27
 v_glock_classic@92417971 grip controller move -1.6 2.3 2.7
-v_glock_classic@92417971 mag controller move 1.7 -1.7 0
-v_glock_classic@92417971 mag controller turn -20.5 0 0
-v_glock_classic@92417971 mag L_Index1 0 -15.5 0
-v_glock_classic@92417971 mag L_Index2 0 -24.5 0
-v_glock_classic@92417971 mag L_Index3 0 67 0
-v_glock_classic@92417971 mag L_Middle3 0 54.5 0
-v_glock_classic@92417971 mag L_Pinky1 21.5 53 0
-v_glock_classic@92417971 mag L_Pinky2 0 31.5 0
-v_glock_classic@92417971 mag L_Pinky3 0 -8.5 0
-v_glock_classic@92417971 mag L_Ring1 0 41.5 0
-v_glock_classic@92417971 mag L_Ring2 0 43 0
-v_glock_classic@92417971 mag L_Thumb1 0 0 -5.5
-v_glock_classic@92417971 mag L_Thumb2 0 0 23
-v_glock_classic@92417971 mag L_Thumb3 0 0 -10
 v_grenade@df30fbb1 scale 1.25
 v_grenade@df30fbb1 grip R_Index1 0 -11.5 0
 v_grenade@df30fbb1 grip R_Index3 0 -20 0

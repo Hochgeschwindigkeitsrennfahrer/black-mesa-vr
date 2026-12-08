@@ -2544,25 +2544,7 @@ bool BmVrGloves::DrawForEye(
                     for (int c = 0; c < 3; ++c)
                         W[r][c] = VrHandMath::Get(world, r, c) / s;
                 if (on && !s_railTurnWas)
-                {
-                    // Glock: the glove turned with the magazine as it goes
-                    // from the hand onto the rail, so it sits in the hand as
-                    // held (MagReload::g_GloveRailMagTurn).
-                    const unsigned dms = MagReload::g_GloveRailMagTurnMs.load(std::memory_order_relaxed);
-                    if (dms && nowT - dms < 100)
-                    {
-                        float D[3][3], DW[3][3];
-                        for (int r = 0; r < 3; ++r)
-                            for (int c = 0; c < 3; ++c)
-                                D[r][c] = MagReload::g_GloveRailMagTurn[r * 3 + c].load(std::memory_order_relaxed);
-                        for (int r = 0; r < 3; ++r)
-                            for (int c = 0; c < 3; ++c)
-                                DW[r][c] = D[r][0] * W[0][c] + D[r][1] * W[1][c] + D[r][2] * W[2][c];
-                        GunRelativeTurn(G, DW, s_railRel);
-                    }
-                    else
-                        GunRelativeTurn(G, W, s_railRel);
-                }
+                    GunRelativeTurn(G, W, s_railRel);
                 float N[3][3];
                 TurnFromGun(G, s_railRel, N);
                 Vector cf, cr, cu;

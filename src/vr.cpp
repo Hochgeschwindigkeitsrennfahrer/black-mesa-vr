@@ -25985,8 +25985,6 @@ std::atomic<bool> MagReload::g_GloveLockTurn{ false };
 std::atomic<float> MagReload::g_GloveRailPivot[3]{};
 std::atomic<float> MagReload::g_GloveRailTarget[3]{};
 std::atomic<unsigned> MagReload::g_GloveRailTurnMs{ 0 };
-std::atomic<float> MagReload::g_GloveRailMagTurn[9]{};
-std::atomic<unsigned> MagReload::g_GloveRailMagTurnMs{ 0 };
 std::atomic<float> MagReload::g_HandleTarget[3]{};
 std::atomic<unsigned> MagReload::g_HandleTargetMs{ 0 };
 std::atomic<float> MagReload::g_HandleAxis[3]{};

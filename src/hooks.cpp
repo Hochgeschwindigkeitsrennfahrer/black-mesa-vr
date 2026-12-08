@@ -9449,34 +9449,6 @@ namespace
                     const bool detent = weapon == MagReload::kWeaponCrossbow && !def.singleShot;
                     const float catchP = -0.3f * depth;
                     const float p = detent ? std::clamp(along, -depth, catchP) : std::clamp(along, -depth, 0.f);
-                    // Glock (user 2026-12-08: the magazine moved in the hand
-                    // and clipped into it as it went on the rail): the turn
-                    // from the held magazine to the one on the rail, for the
-                    // glove to take as it locks on (vr_hands.cpp).
-                    if (weapon == MagReload::kWeaponGlock && !bmvr::g_LeftHanded)
-                    {
-                        Vector hc[3], rc[3];
-                        bool ok = true;
-                        for (int j = 0; j < 3; ++j)
-                        {
-                            hc[j] = Vector(m[j], m[4 + j], m[8 + j]);
-                            rc[j] = Vector(seat[j], seat[4 + j], seat[8 + j]);
-                            ok = ok && VectorNormalize(hc[j]) > 1e-5f && VectorNormalize(rc[j]) > 1e-5f;
-                        }
-                        if (ok)
-                        {
-                            // D = R_rail * R_held^T (columns = the bone's axes)
-                            for (int a = 0; a < 3; ++a)
-                                for (int b = 0; b < 3; ++b)
-                                {
-                                    float v = 0.f;
-                                    for (int j = 0; j < 3; ++j)
-                                        v += rc[j][a] * hc[j][b];
-                                    MagReload::g_GloveRailMagTurn[a * 3 + b].store(v, std::memory_order_relaxed);
-                                }
-                            MagReload::g_GloveRailMagTurnMs.store(now ? now : 1, std::memory_order_relaxed);
-                        }
-                    }
                     std::memcpy(m, seat, sizeof(seat));
                     m[3] += A.x * p;
                     m[7] += A.y * p;
