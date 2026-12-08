@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -2276,9 +2277,30 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         // One VGUI pixel on the 1024px / 20 HU panel.
         constexpr int kCursorSegs = 16;
         constexpr float kCursorStrokeHu = kSelectSizeHu / static_cast<float>(kPanelPx);
+        // Drawn smoothed (time constant 20 ms, steady clock; 40 ms was too
+        // strong, user 2026-12-08): it followed
+        // every tracking jitter and jumped around (user 2026-12-08: "the
+        // selection circle spazzing out"). Only the drawn circle: the hover
+        // still reads the hand as it is. Fresh when the menu opens.
+        static float s_cx = 0.f, s_cy = 0.f;
+        static std::chrono::steady_clock::time_point s_cursorAt{};
+        const auto nowClock = std::chrono::steady_clock::now();
+        const float dtMs = std::chrono::duration<float, std::milli>(nowClock - s_cursorAt).count();
+        if (s_cursorAt == std::chrono::steady_clock::time_point{} || dtMs > 250.f || dtMs < 0.f)
+        {
+            s_cx = m_WeaponMenuHandX;
+            s_cy = m_WeaponMenuHandY;
+        }
+        else
+        {
+            const float a = 1.f - expf(-dtMs / 20.f);
+            s_cx += (m_WeaponMenuHandX - s_cx) * a;
+            s_cy += (m_WeaponMenuHandY - s_cy) * a;
+        }
+        s_cursorAt = nowClock;
         const Vector cursor = m_WeaponMenuOrigin
-            + m_WeaponMenuRight * m_WeaponMenuHandX
-            + m_WeaponMenuUp * m_WeaponMenuHandY;
+            + m_WeaponMenuRight * s_cx
+            + m_WeaponMenuUp * s_cy;
         const float rOut = kCursorRadiusHu + 0.5f * kCursorStrokeHu;
         const float rIn = kCursorRadiusHu - 0.5f * kCursorStrokeHu;
         MenuVert ring[(kCursorSegs + 1) * 2]{};

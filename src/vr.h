@@ -440,6 +440,7 @@ public:
         kVmFlag357 = 1u << 8,
         kVmFlagSnark = 1u << 9,
         kVmFlagSatchel = 1u << 10,
+        kVmFlagSideHandle = 1u << 11,   // tau / gluon: support hand on the side handle
     };
     // Manual MP5 magazine (VrMagReload): eject / hip grab / seat, game thread.
     void UpdateMagReload(uint32_t& buttons);
@@ -483,6 +484,7 @@ public:
     void NoteViewmodelLowerState(int state, const void* studioHdr);
     bool ViewmodelIsRpg() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagRpg) != 0; }
     bool ViewmodelIsGluon() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagGluon) != 0; }
+    bool ViewmodelHasSideHandle() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagSideHandle) != 0; }
     bool ViewmodelIsScoped() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagScoped) != 0; }
     bool ViewmodelIsCrowbar() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagCrowbar) != 0; }
     bool m_HasViewmodelBake = false;

@@ -9,6 +9,7 @@
 #include "vr_mag_reload.h"
 #include "vr_engine_offhand.h"
 #include "vr_reload_ghost.h"
+#include "vr_pose_edit.h"
 
 #include "openvr.h"
 
@@ -1084,10 +1085,10 @@ namespace
     // the wrist -> middle knuckle distance against Black Mesa's own (5.894
     // model units, rigid in every clip frame measured) gives game units per
     // model unit at the glove's size.
-    void StoreLeftClipWrist(const VrHandMeshAsset& asset, const VrHandMatrix4& world, const Vector& controller,
-        const QAngle& controllerAng, int clip)
+    void NoteGloveFrame(const VrHandMeshAsset& asset, const VrHandMatrix4& world, const Vector& controller,
+        const QAngle& controllerAng, float unitsPerMeter, int slot)
     {
-        if (clip < 0)
+        if (slot < 0)
             return;
         static const VrHandMeshAsset* s_asset = nullptr;
         static int s_wrist = -1, s_middle = -1;
@@ -1104,20 +1105,52 @@ namespace
         const VrHandMatrix4 mid = VrHandMath::Multiply(world, asset.sourceBoneBind[static_cast<size_t>(s_middle)]);
         const Vector wo(VrHandMath::Get(w, 0, 3), VrHandMath::Get(w, 1, 3), VrHandMath::Get(w, 2, 3));
         const Vector mo(VrHandMath::Get(mid, 0, 3), VrHandMath::Get(mid, 1, 3), VrHandMath::Get(mid, 2, 3));
+        constexpr float kBmWristToMiddle = 5.894f;   // as StoreLeftClipWrist
+        const float unit = (mo - wo).Length() / kBmWristToMiddle;
+        float axes[3][3];
+        for (int c = 0; c < 3; ++c)
+            for (int k = 0; k < 3; ++k)
+                axes[c][k] = VrHandMath::Get(w, k, c);
+        Vector f, r, u;
+        QAngle::AngleVectors(controllerAng, &f, &r, &u);
+        const float wo3[3] = { wo.x, wo.y, wo.z }, co[3] = { controller.x, controller.y, controller.z };
+        const float f3[3] = { f.x, f.y, f.z }, r3[3] = { r.x, r.y, r.z }, u3[3] = { u.x, u.y, u.z };
+        PoseEdit::NoteHandFrame(slot, false, axes, wo3, unit, co, f3, r3, u3, unitsPerMeter);
+    }
+
+    // The glove's Black Mesa wrist in the controller frame (3x4 rows, unit
+    // axes) and game units per model unit at the glove's size.
+    bool LeftClipWristRel(const VrHandMeshAsset& asset, const VrHandMatrix4& world, const Vector& controller,
+        const QAngle& controllerAng, float out[12], float& unitOut)
+    {
+        static const VrHandMeshAsset* s_asset = nullptr;
+        static int s_wrist = -1, s_middle = -1;
+        if (s_asset != &asset)
+        {
+            s_asset = &asset;
+            s_wrist = FindNameIndex(asset.jointNames, "wrist_l");
+            s_middle = FindNameIndex(asset.jointNames, "finger_middle_0_l");
+        }
+        const size_t n = asset.sourceBoneBind.size();
+        if (s_wrist < 0 || s_middle < 0 || static_cast<size_t>(s_wrist) >= n || static_cast<size_t>(s_middle) >= n)
+            return false;
+        const VrHandMatrix4 w = VrHandMath::Multiply(world, asset.sourceBoneBind[static_cast<size_t>(s_wrist)]);
+        const VrHandMatrix4 mid = VrHandMath::Multiply(world, asset.sourceBoneBind[static_cast<size_t>(s_middle)]);
+        const Vector wo(VrHandMath::Get(w, 0, 3), VrHandMath::Get(w, 1, 3), VrHandMath::Get(w, 2, 3));
+        const Vector mo(VrHandMath::Get(mid, 0, 3), VrHandMath::Get(mid, 1, 3), VrHandMath::Get(mid, 2, 3));
         constexpr float kBmWristToMiddle = 5.894f;
         const float unit = (mo - wo).Length() / kBmWristToMiddle;
         if (!(unit > 1e-4f))
-            return;
+            return false;
         Vector f, r, u;
         QAngle::AngleVectors(controllerAng, &f, &r, &u);
         const Vector d = wo - controller;
-        float out[12];
         for (int col = 0; col < 3; ++col)
         {
             Vector a(VrHandMath::Get(w, 0, col), VrHandMath::Get(w, 1, col), VrHandMath::Get(w, 2, col));
             const float len = a.Length();
             if (len < 1e-6f)
-                return;
+                return false;
             a = a * (1.f / len);
             out[0 * 4 + col] = a.Dot(f);
             out[1 * 4 + col] = a.Dot(r);
@@ -1126,6 +1159,18 @@ namespace
         out[3] = d.Dot(f);
         out[7] = d.Dot(r);
         out[11] = d.Dot(u);
+        unitOut = unit;
+        return true;
+    }
+
+    void StoreLeftClipWrist(const VrHandMeshAsset& asset, const VrHandMatrix4& world, const Vector& controller,
+        const QAngle& controllerAng, int clip)
+    {
+        if (clip < 0)
+            return;
+        float out[12], unit = 0.f;
+        if (!LeftClipWristRel(asset, world, controller, controllerAng, out, unit))
+            return;
         for (int k = 0; k < 12; ++k)
             MagReload::g_LeftClipWrist[k].store(out[k], std::memory_order_relaxed);
         MagReload::g_LeftClipUnit.store(unit, std::memory_order_relaxed);
@@ -1610,6 +1655,42 @@ namespace
     }
 }
 
+namespace
+{
+    // The hand HUD onto the left wrist the gun model drew this frame (the
+    // gun's own left hand, or the game-drawn off hand), from the glove's
+    // wrist at the bare controller pose (g_OffWristCtrl*), so it sits on the
+    // hand that is seen, not on the glove's pose a frame apart.
+    bool HudOntoDrawnLeftWrist(const Vector& ctrlOrigin, const QAngle& ctrlAng)
+    {
+        float W[12];
+        if (!g_OffWristCtrlOk || !g_Game || !g_Game->m_VR || !g_Game->m_VR->GunLeftWristForDraw(W))
+            return false;
+        Vector cf, cr, cu;
+        QAngle::AngleVectors(ctrlAng, &cf, &cr, &cu);
+        const Vector ax[3] = { cf, cr, cu };
+        float Rf[3][3], Rt[3][3];
+        Vector tf = ctrlOrigin;
+        for (int k = 0; k < 3; ++k)
+            tf = tf + ax[k] * g_OffWristCtrlT[k];
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                Rf[r][c] = (&ax[0].x)[r] * g_OffWristCtrlR[0][c] + (&ax[1].x)[r] * g_OffWristCtrlR[1][c]
+                    + (&ax[2].x)[r] * g_OffWristCtrlR[2][c];
+        for (int c = 0; c < 3; ++c)
+        {
+            Vector a(W[c], W[4 + c], W[8 + c]);
+            if (VectorNormalize(a) <= 1e-6f)
+                return false;
+            Rt[0][c] = a.x;
+            Rt[1][c] = a.y;
+            Rt[2][c] = a.z;
+        }
+        SetOffHandHudXform(Rf, tf, Rt, Vector(W[3], W[7], W[11]));
+        return true;
+    }
+}
+
 bool BmVrGloves::DrawForEye(
     IDirect3DDevice9* device,
     int stereoEye,
@@ -1876,33 +1957,10 @@ bool BmVrGloves::DrawForEye(
                 g_OffGloveHiddenMs = GetTickCount() ? GetTickCount() : 1;
                 // The hand HUD onto the gun's own left wrist (on a bolt /
                 // slide; not the two-hand grip, whose HUD sits at the grip).
-                float W[12];
-                if (!lefty && g_OffWristCtrlOk && valid[0] && g_Game && g_Game->m_VR
-                    && !g_Game->m_VR->WantsOffhandGloveWeaponGripCurl() && g_Game->m_VR->GunLeftWristForDraw(W))
-                {
-                    Vector cf, cr, cu;
-                    QAngle::AngleVectors(*angles[0], &cf, &cr, &cu);
-                    const Vector ax[3] = { cf, cr, cu };
-                    float Rf[3][3], Rt[3][3];
-                    Vector tf = *origins[0];
-                    for (int k = 0; k < 3; ++k)
-                        tf = tf + ax[k] * g_OffWristCtrlT[k];
-                    for (int r = 0; r < 3; ++r)
-                        for (int c = 0; c < 3; ++c)
-                            Rf[r][c] = (&ax[0].x)[r] * g_OffWristCtrlR[0][c] + (&ax[1].x)[r] * g_OffWristCtrlR[1][c]
-                                + (&ax[2].x)[r] * g_OffWristCtrlR[2][c];
-                    bool ok = true;
-                    for (int c = 0; c < 3 && ok; ++c)
-                    {
-                        Vector a(W[c], W[4 + c], W[8 + c]);
-                        ok = VectorNormalize(a) > 1e-6f;
-                        Rt[0][c] = a.x;
-                        Rt[1][c] = a.y;
-                        Rt[2][c] = a.z;
-                    }
-                    if (ok)
-                        SetOffHandHudXform(Rf, tf, Rt, Vector(W[3], W[7], W[11]));
-                }
+                // Tau / gluon side handle: also with two hands (the HUD stays on that hand).
+                if (!lefty && valid[0] && g_Game && g_Game->m_VR
+                    && (!g_Game->m_VR->WantsOffhandGloveWeaponGripCurl() || g_Game->m_VR->ViewmodelHasSideHandle()))
+                    HudOntoDrawnLeftWrist(*origins[0], *angles[0]);
                 continue;
             }
         }
@@ -1910,6 +1968,7 @@ bool BmVrGloves::DrawForEye(
         Impl::Hand& hand = pair[i];
         vr::VRSkeletalSummaryData_t summary{};
         int drawnClip = ClipHandPose::kNone; // reload-clip hand pose drawn on this glove
+        bool drawnStock = false;             // the gun's own support-hand fingers on this glove
         Vector rungPoint{}, rungAxis{}, rungWheelAxis{};
         float rungCurl = bmvr::g_LadderGripCurl;
         bool rungEitherWay = false;
@@ -2011,6 +2070,7 @@ bool BmVrGloves::DrawForEye(
                 static const ClipHandPose::Pose* s_clipPose = nullptr;
                 static int s_clipId = -1;
                 static float s_clipThumb = 0.f, s_clipThumbBase = 0.f;
+                static PoseEdit::Offsets s_clipEdit;
                 static std::vector<VrHandMatrixRows3x4> s_clipPalette;
                 // Glock magazine: thumb curl tuning (DEBUG "GLOCK MAGAZINE IN THE HAND").
                 // Black Mesa only: Blue Shift's pose is a still hold, baked as is.
@@ -2022,8 +2082,13 @@ bool BmVrGloves::DrawForEye(
                 std::memcpy(fingers, pose->fingers, sizeof(fingers));
                 if (thumb != 0.f || thumbBase != 0.f)
                     CurlThumb(fingers, thumbBase, thumb);
+                // Desktop editor edits (VR/hand_poses.txt) on top.
+                PoseEdit::Offsets edit;
+                PoseEdit::Current(PoseEdit::SlotForClipPose(clipId), edit);
+                PoseEdit::ApplyRel(edit, fingers);
+                const bool sameEdit = std::memcmp(&edit, &s_clipEdit, sizeof(edit)) == 0;
                 if (s_clipAsset == &hand.asset && s_clipPose == pose && s_clipId == clipId && s_clipThumb == thumb
-                    && s_clipThumbBase == thumbBase && !s_clipPalette.empty())
+                    && s_clipThumbBase == thumbBase && sameEdit && !s_clipPalette.empty())
                 {
                     hand.palette = s_clipPalette;
                     clipPose = true;
@@ -2035,6 +2100,7 @@ bool BmVrGloves::DrawForEye(
                     s_clipId = clipId;
                     s_clipThumb = thumb;
                     s_clipThumbBase = thumbBase;
+                    s_clipEdit = edit;
                     s_clipPalette = hand.palette;
                     clipPose = true;
                 }
@@ -2051,9 +2117,20 @@ bool BmVrGloves::DrawForEye(
                 gmanThumb = 0.f;
             }
             float stockRel[15][12];
+            // The support hand's fingers as the gun's own left hand holds it,
+            // with the desktop editor's support edits (VR/hand_poses.txt).
+            auto stockFingers = [&](float rel[15][12]) {
+                if (!g_Game->m_VR->GetStockOffhandFingers(rel))
+                    return false;
+                PoseEdit::Offsets edit;
+                if (PoseEdit::Current(PoseEdit::kSupport, edit))
+                    PoseEdit::ApplyRel(edit, rel);
+                return true;
+            };
             const bool stockPose = !clipPose && !pinch && !xbowLever && !rightHand && gripCurl && bmvr::g_VrStockHandPose
-                && g_Game->m_VR->GetStockOffhandFingers(stockRel)
+                && stockFingers(stockRel)
                 && BuildStockPosePalette(hand.asset, hand.rig, stockRel, hand.palette);
+            drawnStock = stockPose;
             {
                 static int s_lastMode = -1;
                 const int mode = clipPose ? 10 + clipId : pinch ? 2 : xbowLever ? 4 : (stockPose ? 1 : (gripCurl ? 3 : 0));
@@ -2173,6 +2250,29 @@ bool BmVrGloves::DrawForEye(
             }
             g_OffWristCtrlOk = true;
         }
+        // Desktop editor (VR/hand_poses.txt "<slot> controller move / turn"):
+        // the glove moved against the controller for this interaction. After
+        // the HUD's reference wrist above, so the hand HUD goes with the hand
+        // (user 2026-12-06: it sat inside the moved hand).
+        const int editSlot = drawnClip != ClipHandPose::kNone ? PoseEdit::SlotForClipPose(drawnClip)
+            : (drawnStock ? PoseEdit::kSupport : -1);
+        if (i == 0 && !lefty && editSlot >= 0)
+        {
+            Vector cf, cr, cu;
+            QAngle::AngleVectors(*angles[0], &cf, &cr, &cu);
+            const float o3[3] = { origins[0]->x, origins[0]->y, origins[0]->z };
+            const float f3[3] = { cf.x, cf.y, cf.z }, r3[3] = { cr.x, cr.y, cr.z }, u3[3] = { cu.x, cu.y, cu.z };
+            float D[12];
+            if (PoseEdit::HandDelta(editSlot, o3, f3, r3, u3,
+                    (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f, D))
+            {
+                VrHandMatrix4 Dm = VrHandMath::Identity();
+                for (int rr = 0; rr < 3; ++rr)
+                    for (int cc = 0; cc < 4; ++cc)
+                        VrHandMath::Set(Dm, rr, cc, D[rr * 4 + cc]);
+                world = VrHandMath::Multiply(Dm, world);
+            }
+        }
         if (rungGrip)
             WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, rungEitherWay, rungRoll, rungTilt, g_VrGloveRungXform[physLeft ? 0 : 1], rungWheelAxis);
         // The left-glove data is stored unreflected: it is read in the gun's
@@ -2181,6 +2281,10 @@ bool BmVrGloves::DrawForEye(
             StoreLeftFistCentre(hand.asset, hand.palette, world, *origins[0], *angles[0]);
         if (i == 0)
             StoreLeftClipWrist(hand.asset, world, *origins[0], *angles[0], drawnClip);
+        // The left controller in this glove's wrist frame, for the desktop
+        // editor's controller ghost (VR/hand_frames.txt).
+        if (i == 0 && !lefty)
+            NoteGloveFrame(hand.asset, world, *origins[0], *angles[0], sourceUnitsPerMeter, editSlot);
         // Holding the Black Mesa crossbow's handle: the glove keeps the turn it
         // had on the gun when it took hold (turned about the fist, so it stays
         // on the handle).
@@ -2404,7 +2508,25 @@ bool BmVrGloves::DrawForEye(
                     for (int c = 0; c < 3; ++c)
                         W[r][c] = VrHandMath::Get(world, r, c) / s;
                 if (on && !s_railTurnWas)
-                    GunRelativeTurn(G, W, s_railRel);
+                {
+                    // Glock: the glove turned with the magazine as it goes
+                    // from the hand onto the rail, so it sits in the hand as
+                    // held (MagReload::g_GloveRailMagTurn).
+                    const unsigned dms = MagReload::g_GloveRailMagTurnMs.load(std::memory_order_relaxed);
+                    if (dms && nowT - dms < 100)
+                    {
+                        float D[3][3], DW[3][3];
+                        for (int r = 0; r < 3; ++r)
+                            for (int c = 0; c < 3; ++c)
+                                D[r][c] = MagReload::g_GloveRailMagTurn[r * 3 + c].load(std::memory_order_relaxed);
+                        for (int r = 0; r < 3; ++r)
+                            for (int c = 0; c < 3; ++c)
+                                DW[r][c] = D[r][0] * W[0][c] + D[r][1] * W[1][c] + D[r][2] * W[2][c];
+                        GunRelativeTurn(G, DW, s_railRel);
+                    }
+                    else
+                        GunRelativeTurn(G, W, s_railRel);
+                }
                 float N[3][3];
                 TurnFromGun(G, s_railRel, N);
                 Vector cf, cr, cu;
@@ -2451,6 +2573,7 @@ bool BmVrGloves::DrawForEye(
         // after the fist measurements above, which must stay controller-based);
         // once it is in (or off the rail) the glove eases back over 0.2 s.
         Vector clipEase(0.f, 0.f, 0.f);
+        bool shiftHeld = false;
         if (i == 0)
         {
             const unsigned ms = MagReload::g_GloveShiftMs.load(std::memory_order_relaxed);
@@ -2470,6 +2593,8 @@ bool BmVrGloves::DrawForEye(
                 world.m[14] += w * sh.z;
                 if (age >= 60)
                     clipEase = sh * w;
+                else
+                    shiftHeld = true;
             }
         }
         // Tau / gluon side handle: the glove takes Black Mesa's own left
@@ -2561,9 +2686,12 @@ bool BmVrGloves::DrawForEye(
                         const float rt = s * (Q[r][0] * tb[0] + Q[r][1] * tb[1] + Q[r][2] * tb[2]);
                         VrHandMath::Set(world, r, 3, K[r * 4 + 3] - rt);
                     }
-                    // Taking hold: travels from the controller onto the handle.
-                    const float kOn = std::clamp((GetTickCount() - s_xOnMs) / 100.f, 0.f, 1.f);
-                    const float wOn = 1.f - (1.f - kOn) * (1.f - kOn) * (1.f - kOn);
+                    // Taking hold: on the handle at once (user 2026-12-06: the
+                    // 0.1 s travel, with the turn already snapped and the
+                    // anchor switching at its end, looked like a twitch and a
+                    // late grab).
+                    const float kOn = 1.f;
+                    const float wOn = 1.f;
                     const Vector tgt(VrHandMath::Get(world, 0, 3), VrHandMath::Get(world, 1, 3), VrHandMath::Get(world, 2, 3));
                     const Vector t = ctrlT + (tgt - ctrlT) * wOn;
                     VrHandMath::Set(world, 0, 3, t.x);
@@ -2628,6 +2756,14 @@ bool BmVrGloves::DrawForEye(
             }
             for (int k = 0; k < 3; ++k)
                 MagReload::g_LeftClipEase[k].store((&clipEase.x)[k], std::memory_order_relaxed);
+            float now12[12], nowUnit = 0.f;
+            if (drawnClip >= 0 && !shiftHeld && !g_MagAnchorOn
+                && LeftClipWristRel(hand.asset, world, *origins[0], *angles[0], now12, nowUnit))
+            {
+                for (int k = 0; k < 12; ++k)
+                    MagReload::g_LeftClipWristNow[k].store(now12[k], std::memory_order_relaxed);
+                MagReload::g_LeftClipWristNowMs.store(nowMs ? nowMs : 1, std::memory_order_relaxed);
+            }
         }
         if (hudWrist0)
         {
@@ -2727,6 +2863,12 @@ bool BmVrGloves::DrawForEye(
             if (EngineOffHand::DrawnRecently(rightHand ? 1 : 0))
             {
                 NoteHandDrawSource(rightHand ? 1 : 0, true);
+                // The HUD on the hand the game drew (user 2026-12-06: it
+                // wobbled against it when turning the controller). Not on the
+                // two-hand grip of a long gun: its HUD is on the gun.
+                if (!rightHand && (!g_Game || !g_Game->m_VR || !g_Game->m_VR->WantsOffhandGloveWeaponGripCurl()
+                        || g_Game->m_VR->ViewmodelHasSideHandle()))
+                    HudOntoDrawnLeftWrist(*origins[0], *angles[0]);
                 continue;
             }
         }

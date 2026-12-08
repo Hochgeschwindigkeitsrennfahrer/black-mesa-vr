@@ -171,6 +171,12 @@ namespace MagReload
     // game-drawn hand's anchor (EngineOffHand::kGunMag).
     extern std::atomic<float> g_GloveRailTarget[3];
     extern std::atomic<unsigned> g_GloveRailTurnMs;
+    // Glock magazine on its rail: the world turn from the magazine as the hand
+    // held it to the magazine on the rail (row-major 3x3). The glove takes it
+    // when the magazine locks on, so the magazine stays put in the hand.
+    // g_GloveRailMagTurnMs = when last set (0 = off).
+    extern std::atomic<float> g_GloveRailMagTurn[9];
+    extern std::atomic<unsigned> g_GloveRailMagTurnMs;
     // The crossbow lever's grip point (world, as drawn) while the off hand
     // holds it: the glove pass puts its pinch there after its turn lock.
     extern std::atomic<float> g_HandleTarget[3];
@@ -309,6 +315,13 @@ namespace MagReload
     // of the hand and back in). A shift still held (a magazine on its rail)
     // is not in it: that is placed from the rail, not from the hand.
     extern std::atomic<float> g_LeftClipEase[3];
+    // The same wrist as g_LeftClipWrist but as the glove is finally drawn,
+    // every ease in (the shift fading out and the turn back from the rail
+    // lock), not while a shift or turn lock is still held. The magazine
+    // pulled out by hand is placed from it (user 2026-12-06: off the rail it
+    // sat at the final turn while the hand was still turning back).
+    extern std::atomic<float> g_LeftClipWristNow[12];
+    extern std::atomic<unsigned> g_LeftClipWristNowMs;
     // Which reload-clip hand pose the left glove should take now
     // (ClipHandPose::Id, -1 = none): magazine in the hand, MP5 bolt or
     // glock slide held.

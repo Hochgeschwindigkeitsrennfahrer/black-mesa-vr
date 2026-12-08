@@ -58,6 +58,9 @@ namespace bmvr::ctlmodel
     // Loaded models (either hand may still be !ok), or null while loading or
     // when nothing was found.
     std::shared_ptr<const Models> Current();
+    // Folder of the render model the loader would pick for a hand (0 = left),
+    // without loading it (the desktop hand pose editor draws it).
+    bool FindModelDir(uint32_t family, const char* systemName, int hand, std::string& dir);
     // Changes whenever Current() changes.
     int Generation();
     // Any PNG (WIC) as straight-alpha 0xAARRGGBB pixels, top-down. Initialises

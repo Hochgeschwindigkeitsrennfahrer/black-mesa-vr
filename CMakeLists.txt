@@ -53,6 +53,7 @@ set(BMVR_SOURCES
   src/vr_weapon_menu.cpp
   src/vr_settings_panel.cpp
   src/vr_hands.cpp
+  src/vr_pose_edit.cpp
   src/vr_bm_hands.cpp
   src/vr_reload_ghost.cpp
   src/vm_autopose.cpp

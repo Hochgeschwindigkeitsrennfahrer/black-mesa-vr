@@ -1,6 +1,7 @@
 #include "vr.h"
 #include "vr_engine_offhand.h"
 #include "bmvr_session_log.h"
+#include "vr_pose_edit.h"
 #include "vr_ladder_rungs.h"
 #include "vr_sound_cuts.h"
 #include "vr_mag_reload.h"
@@ -10353,6 +10354,21 @@ Vector VR::GetRecommendedViewmodelAbsPos(const Vector& eyePosition) const
     p0 -= vf * ox;
     p0 -= vr * oy;
     p0 -= vu * oz;
+    // Desktop editor (VR/hand_poses.txt "grip controller move"): the gun moved
+    // against the controller; the turn is in ApplyViewmodelBasisOffsets. The
+    // draw scales the gun about the controller, so the move is divided by
+    // that scale to land at its size in the world.
+    {
+        Vector cf, cr, cu;
+        QAngle::AngleVectors(GetRightControllerAbsAngle(), &cf, &cr, &cu);
+        const float zero[3] = { 0.f, 0.f, 0.f };
+        const float f3[3] = { cf.x, cf.y, cf.z }, r3[3] = { cr.x, cr.y, cr.z }, u3[3] = { cu.x, cu.y, cu.z };
+        const float vis = ViewmodelVisualScale();
+        const float ucm = (m_VRScale > 1.f ? m_VRScale : 39.37f) * 0.01f / (vis > 0.2f ? vis : 1.f);
+        float D[12];
+        if (PoseEdit::HandDelta(PoseEdit::kGrip, zero, f3, r3, u3, ucm, D))
+            p0 += Vector(D[3], D[7], D[11]);
+    }
     return p0;
 }
 
@@ -17054,7 +17070,11 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             // onto the gun (user 2026-12-08).
             const bool supportOnGun = WantsOffhandGloveWeaponGripCurl();
             const bool gunHandOk = rightDominant ? rightOk : leftOk;
-            if (supportOnGun && bmvr::g_HudHealthOnGun && gunHandOk && !GunOutOfSight())
+            // Tau / gluon side handle: the hand on it reads well, so the panel
+            // stays on the hand (user 2026-12-06); the glove's own move onto
+            // the handle carries it (g_VrOffHandHudXform), no grip offset.
+            const bool sideHandle = supportOnGun && ViewmodelHasSideHandle();
+            if (supportOnGun && !sideHandle && bmvr::g_HudHealthOnGun && gunHandOk && !GunOutOfSight())
             {
                 // Holding the gun with both hands (user, 2026-11-18): the
                 // health panel sits on the ammo panel's plane, right above
@@ -17100,7 +17120,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             }
             else
             {
-                if (supportOnGun)
+                if (supportOnGun && !sideHandle)
                     handHudOrigin = handHudOrigin + GunGripHandOffset(!rightDominant, rightDominant ? rightAng : leftAng);
                 BuildHandHudPanel(
                     handHudOrigin,
@@ -17528,6 +17548,7 @@ void VR::NoteViewmodelModel(const char* modelName)
         if (m_VmClass.revolver) flags |= kVmFlag357;
         if (m_VmClass.numpadKey == "snark") flags |= kVmFlagSnark;
         if (m_VmClass.numpadKey == "satchel") flags |= kVmFlagSatchel;
+        if (m_VmClass.numpadKey == "gauss" || m_VmClass.numpadKey == "gluon") flags |= kVmFlagSideHandle;
         m_VmClassFlags.store(flags, std::memory_order_relaxed);
         Game::logMsg("Viewmodel model %s", modelName);
     }
@@ -17852,12 +17873,31 @@ void VR::ApplyViewmodelBasisOffsets()
 {
     float ox = 0.f, oy = 0.f, oz = 0.f, ax = 0.f, ay = 0.f, az = 0.f;
     ResolveWeaponViewmodelPose(ox, oy, oz, ax, ay, az);
+    const Vector ctlF = m_ViewmodelForward, ctlR = m_ViewmodelRight, ctlU = m_ViewmodelUp;
     m_ViewmodelForward = VectorRotate(m_ViewmodelForward, m_ViewmodelUp, ay);
     m_ViewmodelRight = VectorRotate(m_ViewmodelRight, m_ViewmodelUp, ay);
     m_ViewmodelForward = VectorRotate(m_ViewmodelForward, m_ViewmodelRight, ax);
     m_ViewmodelUp = VectorRotate(m_ViewmodelUp, m_ViewmodelRight, ax);
     m_ViewmodelRight = VectorRotate(m_ViewmodelRight, m_ViewmodelForward, az);
     m_ViewmodelUp = VectorRotate(m_ViewmodelUp, m_ViewmodelForward, az);
+    // Desktop editor (VR/hand_poses.txt "grip controller turn"): the gun and its
+    // hand (and so the aim) turned against the controller, round its origin;
+    // the move part is in GetRecommendedViewmodelAbsPos.
+    {
+        const float zero[3] = { 0.f, 0.f, 0.f };
+        const float f3[3] = { ctlF.x, ctlF.y, ctlF.z }, r3[3] = { ctlR.x, ctlR.y, ctlR.z }, u3[3] = { ctlU.x, ctlU.y, ctlU.z };
+        float D[12];
+        if (PoseEdit::HandDelta(PoseEdit::kGrip, zero, f3, r3, u3, 0.f, D))
+        {
+            auto turn = [&](const Vector& v) {
+                return Vector(D[0] * v.x + D[1] * v.y + D[2] * v.z, D[4] * v.x + D[5] * v.y + D[6] * v.z,
+                    D[8] * v.x + D[9] * v.y + D[10] * v.z);
+            };
+            m_ViewmodelForward = turn(m_ViewmodelForward);
+            m_ViewmodelRight = turn(m_ViewmodelRight);
+            m_ViewmodelUp = turn(m_ViewmodelUp);
+        }
+    }
     ApplyTwoHandWeaponAim();
     // VR recoil: muzzle up around the gun hand (after the two-hand aim, so it
     // shows with both hands too; GetAimAngles' two-hand path reads this basis).
@@ -18196,7 +18236,11 @@ void VR::ApplyTwoHandWeaponAim()
         s_latchRel = Vector(d.Dot(F0), d.Dot(R0), d.Dot(U0));
     }
     const float latchW = [&]() {
-        if (!s_latchMs)
+        // Side handle (tau / gluon): no blend (user 2026-12-06: the gun and
+        // the glove twitched for a moment before the hand was on the handle).
+        // The aim starts from where the hand took hold (s_latchRel), so it
+        // does not jump, and the glove takes the handle at once (vr_hands).
+        if (!s_latchMs || xenHandle)
             return 1.f;
         // Ease-out over 0.1 s (0.2 s smoothstep read as a slow slide on).
         const float k = std::clamp((GetTickCount() - s_latchMs) / 100.f, 0.f, 1.f);
@@ -25896,6 +25940,8 @@ std::atomic<bool> MagReload::g_GloveLockTurn{ false };
 std::atomic<float> MagReload::g_GloveRailPivot[3]{};
 std::atomic<float> MagReload::g_GloveRailTarget[3]{};
 std::atomic<unsigned> MagReload::g_GloveRailTurnMs{ 0 };
+std::atomic<float> MagReload::g_GloveRailMagTurn[9]{};
+std::atomic<unsigned> MagReload::g_GloveRailMagTurnMs{ 0 };
 std::atomic<float> MagReload::g_HandleTarget[3]{};
 std::atomic<unsigned> MagReload::g_HandleTargetMs{ 0 };
 std::atomic<float> MagReload::g_HandleAxis[3]{};
@@ -25931,6 +25977,8 @@ std::atomic<unsigned> MagReload::g_LeftClipMs{ 0 };
 std::atomic<float> MagReload::g_LeftClipWrist[12]{};
 std::atomic<float> MagReload::g_LeftClipUnit{ 0.f };
 std::atomic<float> MagReload::g_LeftClipEase[3]{};
+std::atomic<float> MagReload::g_LeftClipWristNow[12]{};
+std::atomic<unsigned> MagReload::g_LeftClipWristNowMs{ 0 };
 std::atomic<unsigned> MagReload::g_SupportHandFromGunMs{ 0 };
 std::atomic<float> MagReload::g_KeptWrist[3]{};
 std::atomic<unsigned> MagReload::g_KeptWristMs{ 0 };
@@ -26256,10 +26304,12 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         // Slide locks back when fired dry (user 2026-11-24: realistic, and
         // shows the gun is empty); a short rack with the new magazine seated
         // lets it forward.
+        // Seats from 60 % in, not a quarter (user 2026-12-06: it went home
+        // by itself too early).
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 3.90f, -0.12f, 0.04f }, { 2.56f, -0.09f, 0.04f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 3.93f, 6.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 6.5f },
+          0.f, 3.93f, 6.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 6.5f, -1, 0.6f },
         // The bolt (bone_breach) rides the pump, as in HL2VR (user 2026-12-07).
         // The model has it only as a plate under the receiver; the handle and
         // ejection-port slide on the right are given to it at model load
@@ -26315,7 +26365,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 2.79f, -0.08f, 0.04f }, { 2.31f, -0.05f, 0.05f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 3.f, 6.4f },
+          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 3.f, 6.4f, -1, 0.6f },
         // Port: Black Mesa's tuned point moved with the receiver, which sits
         // ~0.35 lower and ~0.5 further right on bone_gun (tube axis and
         // ejection port in both models); shell 3.96 long; the action bar

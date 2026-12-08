@@ -858,6 +858,58 @@ void bmvr::ctlmodel::Request(uint32_t family, const char* systemName, int picW, 
     }).detach();
 }
 
+bool bmvr::ctlmodel::FindModelDir(uint32_t family, const char* systemName, int hand, std::string& dir)
+{
+    // Windows Mixed Reality (Reverb G2 and the others): Windows keeps the
+    // headset's own controller models in %LOCALAPPDATA%/Microsoft/Windows/
+    // OpenVR/controller_<ids>_<n> (controller.json, SteamVR layout). Used when
+    // the WMR OpenXR runtime is active or the system name says so; the left
+    // one has the X / Y buttons, the right one A / B.
+    {
+        bool wmr = TextHas(systemName, "Mixed Reality") || TextHas(systemName, "Reverb") || TextHas(systemName, "WMR");
+        if (!wmr)
+        {
+            char rt[512]{};
+            DWORD len = sizeof(rt);
+            if (RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Khronos\\OpenXR\\1", "ActiveRuntime",
+                    RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, rt, &len) == ERROR_SUCCESS)
+                wmr = TextHas(rt, "MixedReality");
+        }
+        char local[MAX_PATH]{};
+        std::error_code ec;
+        if (wmr && GetEnvironmentVariableA("LOCALAPPDATA", local, MAX_PATH))
+        {
+            const fs::path base = fs::path(local) / "Microsoft" / "Windows" / "OpenVR";
+            for (const auto& e : fs::directory_iterator(base, ec))
+            {
+                const fs::path json = e.path() / "controller.json";
+                if (!e.is_directory(ec) || e.path().filename().string().rfind("controller_", 0) != 0 || !fs::exists(json, ec))
+                    continue;
+                std::string text;
+                if (!ReadFile(json, text))
+                    continue;
+                const bool left = text.find("\"X\"") != std::string::npos || text.find("\"Y\"") != std::string::npos;
+                const bool right = text.find("\"A\"") != std::string::npos || text.find("\"B\"") != std::string::npos;
+                if ((hand == 0 && left && !right) || (hand == 1 && right && !left))
+                {
+                    dir = e.path().string();
+                    return true;
+                }
+            }
+        }
+    }
+    const std::vector<fs::path> roots = ModelRoots();
+    std::error_code ec;
+    for (const std::string& name : Candidates(family, systemName ? systemName : "", hand))
+        for (const fs::path& root : roots)
+            if (fs::exists(root / name / (name + ".json"), ec))
+            {
+                dir = (root / name).string();
+                return true;
+            }
+    return false;
+}
+
 std::shared_ptr<const bmvr::ctlmodel::Models> bmvr::ctlmodel::Current()
 {
     std::lock_guard<std::mutex> lock(g_Lock);
