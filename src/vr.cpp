@@ -19665,6 +19665,34 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         // handle otherwise stays the controller's (a forced knuckles-to-the-
         // player roll felt wrong and put the Xen lever fist on as if from
         // the other side; user 2026-12-07).
+        // Wheel (user 2026-12-08: the hand sat inside the rim on both
+        // wheels, off by the same amount): one tuning for every wheel
+        // (DEBUG "VALVE GRIP TUNING" rows, saved): out from the hub, toward
+        // the player along the axis, the fist moved / turned / tilted in its
+        // own frame, curls.
+        if (!valve.lever)
+        {
+            const float u = (m_VRScale > 1.f ? m_VRScale : 39.37f) * 0.01f;   // units per cm
+            Vector out = valve.rim - valve.hub;
+            out -= valve.wheelAxis * out.Dot(valve.wheelAxis);
+            if (VectorNormalize(out) > 0.5f)
+                point += out * (bmvr::g_ValveTuneRimOutCm * u);
+            point += valve.front * (bmvr::g_ValveTuneTowardCm * u);
+            if (shiftKnuckles)
+                *shiftKnuckles = bmvr::g_ValveTuneKnucklesCm * u;
+            if (shiftWrist)
+                *shiftWrist = bmvr::g_ValveTuneWristCm * u;
+            if (curl)
+                *curl = bmvr::g_ValveTuneCurl;
+            if (thumbCurl)
+                *thumbCurl = bmvr::g_ValveTuneThumbCurl;
+            if (thumbSwingDeg)
+                *thumbSwingDeg = bmvr::g_ValveTuneThumbSwingDeg;
+            if (rollDeg)
+                *rollDeg = bmvr::g_ValveTuneRollDeg;
+            if (tiltDeg)
+                *tiltDeg = bmvr::g_ValveTuneTiltDeg;
+        }
         if (valve.lever)
         {
             const lever_tune::Grip g = lever_tune::For(valve.model);

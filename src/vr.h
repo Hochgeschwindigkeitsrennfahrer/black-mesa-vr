@@ -1371,6 +1371,8 @@ public:
         Vector world{};       // controller drawn here (rim + LadderHandBack toward the player)
         Vector tangent{};     // along the rim at the pin (sign: WrapGloveOnRung picks by the knuckles)
         Vector wheelAxis{};   // wheel: its turning axis (the glove turns with the rim); lever: zero
+        Vector hub{};         // wheel: disc centre (valve grip tuning: rim out)
+        Vector front{};       // wheel: its axis signed toward the player (valve grip tuning: toward you)
         float hapticDeg = 0.f;
         float maxOff = 0.f;   // largest hand -> pin distance this grab (log)
         bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel

@@ -1208,6 +1208,13 @@ namespace bmvr
     extern float g_LeverTuneOutCm, g_LeverTuneTowardCm, g_LeverTuneAlongCm, g_LeverTuneRollDeg, g_LeverTuneTiltDeg,
         g_LeverTuneCurl, g_LeverTuneThumbCurl, g_LeverTuneThumbSwingDeg,
         g_LeverTuneBarOutCm, g_LeverTuneBarAcrossCm, g_LeverTuneBarTiltDeg, g_LeverTuneBarTurnDeg;
+    // DEBUG "VALVE GRIP TUNING (ALL WHEELS)" rows, saved in config.txt: one set
+    // for every valve wheel (user 2026-12-08: both wheels off by the same amount).
+    // Rim out (from the hub, cm), toward you (along the wheel axis, cm), fist
+    // toward its knuckles / wrist (hand frame, cm), turn round the rim, tilt
+    // off it (deg), finger / thumb curl, thumb in (deg).
+    extern float g_ValveTuneRimOutCm, g_ValveTuneTowardCm, g_ValveTuneKnucklesCm, g_ValveTuneWristCm, g_ValveTuneRollDeg,
+        g_ValveTuneTiltDeg, g_ValveTuneCurl, g_ValveTuneThumbCurl, g_ValveTuneThumbSwingDeg;
     // Panel row `f` is a lever grip row: `def` = the held lever model's built-in
     // value (unchanged marker, "Reset tab"), not a fixed default.
     bool LeverGripRowDefault(const float* f, float& def);

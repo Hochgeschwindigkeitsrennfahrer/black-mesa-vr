@@ -555,6 +555,10 @@ namespace bmvr
     float g_LeverTuneOutCm = 0.f, g_LeverTuneTowardCm = 2.5f, g_LeverTuneAlongCm = 0.f, g_LeverTuneRollDeg = 0.f, g_LeverTuneTiltDeg = 0.f,
         g_LeverTuneCurl = 0.7f, g_LeverTuneThumbCurl = 0.7f, g_LeverTuneThumbSwingDeg = 0.f,
         g_LeverTuneBarOutCm = 0.f, g_LeverTuneBarAcrossCm = 0.f, g_LeverTuneBarTiltDeg = 0.f, g_LeverTuneBarTurnDeg = 0.f;
+    // Rim out 2.5 cm (1 unit at scale 1): where the bounds-based rim had the
+    // bm_c1a1c wheel before a98906a (user: that one sat right).
+    float g_ValveTuneRimOutCm = 2.5f, g_ValveTuneTowardCm = 0.f, g_ValveTuneKnucklesCm = 0.f, g_ValveTuneWristCm = 0.f, g_ValveTuneRollDeg = 0.f,
+        g_ValveTuneTiltDeg = 0.f, g_ValveTuneCurl = 0.7f, g_ValveTuneThumbCurl = 0.7f, g_ValveTuneThumbSwingDeg = 0.f;
     float g_AmmoHudForward = 0.f, g_AmmoHudSide = 0.f, g_AmmoHudUp = 0.f, g_AmmoHudTilt = 0.f, g_AmmoHudTurn = 0.f, g_AmmoHudRoll = 0.f, g_AmmoHudSize = 2.f;
     float g_AmmoHudHealthSide = 0.f;
     float g_AmmoHudHealthGap = 0.f;
@@ -1782,6 +1786,60 @@ namespace bmvr
                 g_LadderPullOver = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "LadderHandWrap") == 0)
                 g_LadderHandWrap = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ValveTuneRimOutCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -10.f && v <= 10.f)
+                    g_ValveTuneRimOutCm = v;
+            }
+            else if (std::strcmp(n, "ValveTuneTowardCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -10.f && v <= 10.f)
+                    g_ValveTuneTowardCm = v;
+            }
+            else if (std::strcmp(n, "ValveTuneKnucklesCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -15.f && v <= 15.f)
+                    g_ValveTuneKnucklesCm = v;
+            }
+            else if (std::strcmp(n, "ValveTuneWristCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -15.f && v <= 15.f)
+                    g_ValveTuneWristCm = v;
+            }
+            else if (std::strcmp(n, "ValveTuneRollDeg") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -180.f && v <= 180.f)
+                    g_ValveTuneRollDeg = v;
+            }
+            else if (std::strcmp(n, "ValveTuneTiltDeg") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -90.f && v <= 90.f)
+                    g_ValveTuneTiltDeg = v;
+            }
+            else if (std::strcmp(n, "ValveTuneCurl") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 1.f)
+                    g_ValveTuneCurl = v;
+            }
+            else if (std::strcmp(n, "ValveTuneThumbCurl") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 1.f)
+                    g_ValveTuneThumbCurl = v;
+            }
+            else if (std::strcmp(n, "ValveTuneThumbSwingDeg") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -60.f && v <= 60.f)
+                    g_ValveTuneThumbSwingDeg = v;
+            }
             else if (std::strcmp(n, "LadderHandBack") == 0)
             {
                 const float v = static_cast<float>(atof(val));

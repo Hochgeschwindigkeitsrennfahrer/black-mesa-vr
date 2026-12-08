@@ -56,6 +56,7 @@ namespace
         float pos = 0.f;     // 0..1 along its travel
         float radius = 0.f;  // rim radius (collision bounds, in the wheel's plane)
         float depth = 0.f;   // half thickness along the axis
+        float rimLine = 0.f; // wheel: radius of the rim tube's centre line (0 = radius - 2)
         bool locked = false;
         bool lever = false;  // a lever (pivot + handle), not a wheel
         bool stick = false;  // lever: a stick handle, the fist round the stick (else round a bar along the axis)
@@ -165,6 +166,7 @@ namespace
         bool locked = false, disabled = false;
         Vector origin{};
         float radius = 0.f, depth = 0.f, planeOff = 0.f;
+        float rimLine = 0.f;   // rim tube centre line radius (known wheel model), 0 = radius - 2
         float ang[3]{};
     };
 
@@ -619,12 +621,13 @@ namespace
     }
 
     // Wheel models a valve can carry, by name: disc axis = the model's local
-    // z, disc centre at z = along, rim radius, disc half-thickness (units,
-    // from the .vvd). bms_valvewheel: stem from the origin to z ~10, rim at
-    // z 11..13, radius 13.5.
-    struct WheelModel { const char* name; float along, radius, half; };
+    // z, disc centre at z = along, outer rim radius, rim tube centre line
+    // radius, disc half-thickness (units, from the .vvd). bms_valvewheel:
+    // stem from the origin to z ~10, rim tube r 11..13 at z 11..13 (centre
+    // line r 12), knurls out to 13.5.
+    struct WheelModel { const char* name; float along, radius, rimLine, half; };
     constexpr WheelModel kWheelModels[] = {
-        { "bms_valvewheel.mdl", 12.f, 13.5f, 1.f },   // bm_c1a2c inserted crank (pdo_crank_inserted)
+        { "bms_valvewheel.mdl", 12.f, 13.5f, 12.f, 1.f },   // bm_c1a1c, bm_c1a2c inserted crank (pdo_crank_inserted)
     };
 
     // The wheel the player sees, when it is a model parented to the valve
@@ -698,6 +701,7 @@ namespace
                 Game::logMsg("Valve: entity %d disc from its model %s: rim %.1f disc %+.1f +-%.1f, hub %.1f u off the axis (bounds said rim %.1f disc %+.1f +-%.1f)",
                     index, name, wm->radius + off.Length(), planeOff, wm->half, off.Length(), w.radius, w.planeOff, w.depth);
             w.radius = wm->radius + off.Length();
+            w.rimLine = wm->rimLine + off.Length();
             w.planeOff = planeOff;
             w.depth = wm->half;
             return;
@@ -1060,6 +1064,7 @@ void VR::PhysicalValveServerTick(void* player)
             vi.locked = w.locked || w.disabled;
             vi.radius = w.radius;
             vi.depth = w.depth;
+            vi.rimLine = w.rimLine;
             infos.push_back(vi);
         }
     }
@@ -1328,6 +1333,7 @@ void VR::PhysicalValveStep()
                 // Rim point turned with the wheel; the controller is drawn
                 // LadderHandBack in front of it (the player's side), as on rungs.
                 pin.rim = v->origin + RotateAbout(pin.offset, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
+                pin.hub = v->origin;
                 if (v->lever)
                 {
                     // Lever: the handle prop's own grip point this tick (ReadLever,
@@ -1364,6 +1370,7 @@ void VR::PhysicalValveStep()
                 // (Levers: none; their axis runs along the handle bar.)
                 const Vector front = (body - v->origin).Dot(v->axis) >= 0.f ? v->axis : v->axis * -1.f;
                 pin.world = v->lever ? pin.rim : pin.rim + front * bmvr::g_LadderHandBack;
+                pin.front = front;
                 const float off = (world[h] - pin.world).Length();
                 pin.maxOff = std::max(pin.maxOff, off);
                 if (off > kReleaseHu)
@@ -1448,10 +1455,10 @@ void VR::PhysicalValveStep()
             {
                 pin.valid = true;
                 pin.index = at->index;
-                // Wheel: on the rim's centre line, in the wheel's plane
-                // (bounds radius less the rim's own half thickness).
-                // Lever: on the handle's grip point.
-                const float rim = at->radius - 2.f > 3.f ? at->radius - 2.f : radius;
+                // Wheel: on the rim's centre line, in the wheel's plane (a
+                // known wheel model's; else the bounds radius less the rim's
+                // own half thickness). Lever: on the handle's grip point.
+                const float rim = at->rimLine > 3.f ? at->rimLine : at->radius - 2.f > 3.f ? at->radius - 2.f : radius;
                 pin.offset = at->lever ? at->grip - at->origin : pin.prevDir * rim;
                 pin.lever = at->lever;
                 pin.stick = at->stick;
@@ -1481,6 +1488,8 @@ void VR::PhysicalValveStep()
                 pin.maxOff = 0.f;
                 pin.rim = at->origin + pin.offset;
                 pin.world = world[h];
+                pin.hub = at->origin;
+                pin.front = (body - at->origin).Dot(at->axis) >= 0.f ? at->axis : at->axis * -1.f;
                 pin.tangent = rimDir(*at, pin.rim);
                 pin.wheelAxis = at->lever ? Vector(0.f, 0.f, 0.f) : at->axis;
                 PulseHandHaptic(role(h), 1500, 0.4f);

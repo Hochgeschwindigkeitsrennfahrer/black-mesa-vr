@@ -590,6 +590,18 @@ namespace
             { "Lever grip fingers curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
             { "Lever grip thumb curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneThumbCurl, 0.05f, 0.f, 1.f, "%.2f" },
             { "Lever grip thumb in/out", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneThumbSwingDeg, 5.f, -60.f, 60.f, "%+.0f\xB0" },
+            // One set for every valve wheel, saved (user 2026-12-08: the bm_c1a1c and
+            // bm_c1a2c wheels were off by the same amount).
+            { "VALVE GRIP TUNING (ALL WHEELS)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Valve grip out from the hub", RowKind::Number, "ValveTuneRimOutCm", nullptr, &bmvr::g_ValveTuneRimOutCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
+            { "Valve grip toward you", RowKind::Number, "ValveTuneTowardCm", nullptr, &bmvr::g_ValveTuneTowardCm, 0.5f, -10.f, 10.f, "%+.1f cm" },
+            { "Valve fist toward its knuckles", RowKind::Number, "ValveTuneKnucklesCm", nullptr, &bmvr::g_ValveTuneKnucklesCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
+            { "Valve fist toward the wrist", RowKind::Number, "ValveTuneWristCm", nullptr, &bmvr::g_ValveTuneWristCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
+            { "Valve grip turn round the rim", RowKind::Number, "ValveTuneRollDeg", nullptr, &bmvr::g_ValveTuneRollDeg, 5.f, -180.f, 180.f, "%+.0f\xB0" },
+            { "Valve grip tilt off the rim", RowKind::Number, "ValveTuneTiltDeg", nullptr, &bmvr::g_ValveTuneTiltDeg, 5.f, -90.f, 90.f, "%+.0f\xB0" },
+            { "Valve grip fingers curl", RowKind::Number, "ValveTuneCurl", nullptr, &bmvr::g_ValveTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
+            { "Valve grip thumb curl", RowKind::Number, "ValveTuneThumbCurl", nullptr, &bmvr::g_ValveTuneThumbCurl, 0.05f, 0.f, 1.f, "%.2f" },
+            { "Valve grip thumb in/out", RowKind::Number, "ValveTuneThumbSwingDeg", nullptr, &bmvr::g_ValveTuneThumbSwingDeg, 5.f, -60.f, 60.f, "%+.0f\xB0" },
             // bmvr_* fixes and tests (on/off for A/B) by subject; rows without a key are
             // not saved: a restart brings back the defaults. No forced column break here
             // (user 2026-12-08: the tuning sections had grown the left column and with it
@@ -694,6 +706,7 @@ namespace
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrLaserWidth", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
+            "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
