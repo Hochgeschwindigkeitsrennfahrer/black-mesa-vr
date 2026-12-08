@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <windows.h>
 #include <cmath>
+#include <cctype>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -523,14 +524,40 @@ namespace bmvr::ladders
             return;
         Cache& c = TheCache();
         StartMap(c, map);   // a reload of the same map: its entities are new
-        int fixedProps = 0;
+        int fixedProps = 0, orphans = 0;
         const size_t before = c.rungs.size();
+        // A parentname that names no entity (bm_c1a2b's lower hatch rungs:
+        // "ceiling_hatch" does not exist): the game leaves the prop where
+        // the lump puts it, with no move parent, so its rungs are fixed.
+        std::vector<std::string> names;
+        bmvr::entlump::ForEachEntity(lump.data(), lump.size(), [&](const bmvr::entlump::Key* keys, int count) {
+            for (int i = 0; i < count; ++i)
+                if (bmvr::entlump::KeyIs(keys[i], "targetname") && keys[i].valueLen > 0)
+                {
+                    std::string n = bmvr::entlump::Value(keys[i]);
+                    for (char& ch : n)
+                        ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+                    names.push_back(std::move(n));
+                }
+        });
+        std::sort(names.begin(), names.end());
+        auto parentExists = [&](const bmvr::entlump::Key& k) {
+            std::string n = bmvr::entlump::Value(k);
+            if (n.empty() || n[0] == '!' || n.find('*') != std::string::npos)
+                return true;   // !player / wildcards: resolved at run time
+            const size_t comma = n.find(',');   // "name,attachment"
+            if (comma != std::string::npos)
+                n.resize(comma);
+            for (char& ch : n)
+                ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+            return std::binary_search(names.begin(), names.end(), n);
+        };
         bmvr::entlump::ForEachEntity(lump.data(), lump.size(), [&](const bmvr::entlump::Key* keys, int count) {
             const bmvr::entlump::Key* cls = nullptr;
             const bmvr::entlump::Key* model = nullptr;
             const bmvr::entlump::Key* origin = nullptr;
             const bmvr::entlump::Key* angles = nullptr;
-            bool parented = false;
+            const bmvr::entlump::Key* parent = nullptr;
             for (int i = 0; i < count; ++i)
             {
                 const bmvr::entlump::Key& k = keys[i];
@@ -543,7 +570,7 @@ namespace bmvr::ladders
                 else if (bmvr::entlump::KeyIs(k, "angles"))
                     angles = &k;
                 else if (bmvr::entlump::KeyIs(k, "parentname"))
-                    parented = k.valueLen > 0;
+                    parent = &k;
             }
             // prop_dynamic, prop_dynamic_override, ... (static props come
             // from the static prop lump, physics props are no ladders).
@@ -552,6 +579,9 @@ namespace bmvr::ladders
             const int mi = LadderModelOf(model->value, model->valueLen);
             if (mi < 0)
                 return;
+            const bool parented = parent && parent->valueLen > 0 && parentExists(*parent);
+            if (parent && parent->valueLen > 0 && !parented)
+                ++orphans;
             if (parented)
             {
                 // Its lump pose is the parent's start (a closed hatch): the
@@ -574,8 +604,8 @@ namespace bmvr::ladders
         });
         c.fixedCount = c.rungs.size();
         if (fixedProps > 0 || c.movingListed > 0)
-            Game::logMsg("Ladder rungs: %s entity props: %d fixed (%d rungs), %d moving with a parent", map,
-                fixedProps, static_cast<int>(c.rungs.size() - before), c.movingListed);
+            Game::logMsg("Ladder rungs: %s entity props: %d fixed (%d rungs; %d with a parent name no entity has), %d moving with a parent", map,
+                fixedProps, static_cast<int>(c.rungs.size() - before), orphans, c.movingListed);
     }
 
     void RefreshMovingRungs(Game* game, const char* map)
