@@ -164,30 +164,7 @@ v_grenade@df30fbb1 grip R_Thumb2 -35.5 1.5 -5.5
 v_grenade@df30fbb1 grip R_Thumb3 0 0 -7
 v_grenade@fb71f7f3 grip R_Pinky3 0 -8.5 0
 v_grenade@fb71f7f3 grip R_Thumb2 0 10 0
-v_mp5@7eb0362b mag L_Middle1 0 -10 0
-v_mp5@7eb0362b mag L_Middle2 0 11.5 0
-v_mp5@7eb0362b mag L_Middle3 0 31.5 0
-v_mp5@7eb0362b mag L_Pinky1 0 -25.5 0
-v_mp5@7eb0362b mag L_Pinky2 0 7 0
-v_mp5@7eb0362b mag L_Pinky3 0 70 0
-v_mp5@7eb0362b mag L_Ring2 0 -23 0
-v_mp5@7eb0362b mag L_Ring3 0 7 0
 v_mp5@ca752aae grip controller move -2.3 0 0
-v_mp5@ca752aae mag L_Index1 0 -11 0
-v_mp5@ca752aae mag L_Index2 0 16 0
-v_mp5@ca752aae mag L_Index3 0 -10 0
-v_mp5@ca752aae mag L_Middle3 0 18.5 6.5
-v_mp5@ca752aae mag L_Pinky3 0 43 0
-v_mp5@ca752aae mag L_Ring3 0 -25.5 0
-v_mp5@ca752aae mag L_Thumb2 0 0 -3
-v_mp5@ca752aae mag L_Thumb3 0 0 -24
-v_mp5_classic@ca4eff2c mag L_Index3 0 -17 0
-v_mp5_classic@ca4eff2c mag L_Pinky2 0 -23 0
-v_mp5_classic@ca4eff2c mag L_Pinky3 0 31.5 0
-v_mp5_classic@ca4eff2c mag L_Ring2 0 -15.5 0
-v_mp5_classic@ca4eff2c mag L_Ring3 0 -18.5 0
-v_mp5_classic@ca4eff2c mag L_Thumb1 0 0 -3
-v_mp5_classic@ca4eff2c mag L_Thumb3 0 0 -25.5
 v_rpg_classic@fa8f0d37 grip controller move 9 -5 -13
 v_rpg_classic@fa8f0d37 grip controller turn 0 4.5 0
 v_satchel_radio@9394c401 grip R_Index1 0 -18.5 0
@@ -198,11 +175,6 @@ v_satchel_radio@9394c401 grip R_Pinky2 0 -60 0
 v_satchel_radio@9394c401 grip R_Pinky3 0 55.5 0
 v_satchel_radio@9394c401 grip R_Thumb1 0 0 5.5
 v_satchel_radio@9394c401 grip R_Thumb3 0 0 -14.5
-v_shotgun@65ddbf10 mag L_Index1 0 0 5.5
-v_shotgun@65ddbf10 mag L_Index2 0 -7 -4.5
-v_shotgun@65ddbf10 mag L_Index3 0 14.5 8.5
-v_shotgun@65ddbf10 mag L_Thumb2 0 0 -3
-v_shotgun@65ddbf10 mag L_Thumb3 0 0 -20
 v_shotgun_classic@032f7e3e grip controller move 16 1.6 -0.6
 v_shotgun_classic@032f7e3e grip controller turn 12 16.5 0
 v_squeak@03589e92 grip R_Middle3 0 -34.5 0
