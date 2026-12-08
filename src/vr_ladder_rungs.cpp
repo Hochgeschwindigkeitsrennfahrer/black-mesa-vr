@@ -55,8 +55,9 @@ namespace
         // Hatch ladder (bm_c1a2a): its .vvd has the rungs along x at y -9.9, but
         // its idle pose turns the one bone (func_door_rotating003) +90 deg about
         // z, so drawn they run along the entity's y at x +9.9 (user 2026-12-08:
-        // with the .vvd axes the grab spot was a staple leg).
-        { "props_office/ladder_hatch.mdl", false, 9.9f, 9.4f, 6.f, 16.f, 4 },
+        // with the .vvd axes the grab spot was a staple leg). Heights = the
+        // cross bars after the bend (3.5/19.9/35.6/51.6), as the sewer rungs.
+        { "props_office/ladder_hatch.mdl", false, 9.9f, 9.4f, 3.5f, 16.f, 4 },
         { "props_silo/c2a2b_ladder_01.mdl", true, 0.f, 16.f, -248.f, 16.f, 31 },
         { "props_silo/c2a2b_ladder_02.mdl", true, 0.f, 16.f, -200.f, 16.f, 25 },
         { "props_silo/c2a2b_ladder_03.mdl", true, 0.f, 16.f, -216.f, 16.f, 27 },
