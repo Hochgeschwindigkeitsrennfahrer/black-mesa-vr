@@ -35,6 +35,7 @@ namespace
 {
     constexpr int kSfToggle = 32;            // SF_BUTTON_TOGGLE: stays where left
     constexpr int kSfUseActivates = 1024;    // SF_BUTTON_USE_ACTIVATES: the player can turn it
+    constexpr int kSfDoorUseOpens = 256;     // SF_DOOR_USE_OPENS: a lever pivot that is itself the Use target
     constexpr int kSfRotateRoll = 64;        // SF_DOOR_ROTATE_ROLL
     constexpr int kSfRotatePitch = 128;      // SF_DOOR_ROTATE_PITCH
     using ServerDataMap::kFieldFloat; using ServerDataMap::kFieldVector; using ServerDataMap::kFieldInteger;
@@ -457,7 +458,9 @@ namespace
         const void* dm = door ? DataMapOf(door) : nullptr;
         const void* cm = child ? DataMapOf(child) : nullptr;
         const void* bm = button ? DataMapOf(button) : nullptr;
-        if (!ClassIs(dm, "CRotDoor") || !cm || !ClassIs(bm, "CBaseButton"))
+        // A Use-opens pivot is its own button (m_bLocked is CBaseDoor's then).
+        const bool selfUse = l.button == l.door;
+        if (!ClassIs(dm, "CRotDoor") || !cm || !bm || (!selfUse && !ClassIs(bm, "CBaseButton")))
             return r;
         if (!ReadBytes(door, FieldOf(dm, "m_vecAngle1", kFieldVector), r.a1, 12)
             || !ReadBytes(door, FieldOf(dm, "m_vecAngle2", kFieldVector), r.a2, 12)
@@ -671,7 +674,7 @@ void VR::PhysicalValveServerTick(void* player)
     {
         s_scanMs = now;
         s_valves.clear();
-        struct Found { int index; Vector at; };
+        struct Found { int index; Vector at; bool useOpens = false; };
         std::vector<Found> buttons, doors;
         bool valveFieldsBad = false;
         for (int i = 1; i < 2048; ++i)
@@ -721,7 +724,11 @@ void VR::PhysicalValveServerTick(void* player)
                 for (int k = 0; k < 3; ++k)
                     ext = std::max(ext, std::max(fabsf(mn[k]), fabsf(mx[k])));
                 if (ext < 40.f && ReadBytes(ent, FieldOf(map, "m_hMoveChild", 13), &childHandle, 4) && childHandle != 0xFFFFFFFFu)
-                    doors.push_back(Found{ i, at });
+                {
+                    int flags = 0;
+                    ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4);
+                    doors.push_back(Found{ i, at, (flags & kSfDoorUseOpens) != 0 });
+                }
             }
         }
         // Each pivot takes the nearest usable button within reach.
@@ -741,6 +748,11 @@ void VR::PhysicalValveServerTick(void* player)
                         best = b.index;
                     }
                 }
+                // No button: a pivot the player uses directly (bm_c1a2c's
+                // fan-room switch door_01-02_lever, user 2026-12-08) is its
+                // own button. ReadLever still wants a known handle model.
+                if (!best && d.useOpens)
+                    best = d.index;
                 if (!best)
                     continue;
                 void* door = m_Game->ServerEntityByIndex(d.index);
@@ -782,7 +794,7 @@ void VR::PhysicalValveServerTick(void* player)
                 Game::logMsg("Physical lever: pivot %d button %d handle %d at (%.0f,%.0f,%.0f) throw %.0f deg about %s (axis %.2f %.2f %.2f), grip %.1f out at (%.1f,%.1f,%.1f) from %s (model bounds reach %.1f, handle origin %.1f from the pivot%s)",
                     l.door, l.button, l.child, r.pivot.x, r.pivot.y, r.pivot.z, r.range,
                     r.comp == 0 ? "pitch" : r.comp == 1 ? "yaw" : "roll", r.axis.x, r.axis.y, r.axis.z, r.radius, r.grip.x, r.grip.y, r.grip.z, "the model table", r.boundsTip,
-                    r.originOff, l.stick ? ", stick, drawn bigger" : "");
+                    r.originOff, l.stick ? ", stick, drawn bigger" : l.button == l.door ? ", the pivot is its own button" : "");
             }
         }
         {

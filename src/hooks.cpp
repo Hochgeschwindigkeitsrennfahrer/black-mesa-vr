@@ -14966,7 +14966,35 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             tr.m_pEnt = nullptr;
             m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT, &filter, &tr);
             C_BaseEntity* world = m_Game->GetClientEntity(0);
-            const bool atEntity = tr.fraction < 1.f && tr.m_pEnt && tr.m_pEnt != world;
+            // A ladder's own model (metalladder props) is no reason to let Use through.
+            auto usableHit = [&](const CGameTrace& t) {
+                if (!(t.fraction < 1.f && t.m_pEnt && t.m_pEnt != world))
+                    return false;
+                const char* mdl = m_Game->GetEntityModelName(static_cast<C_BaseEntity*>(t.m_pEnt));
+                return !(mdl && std::strstr(mdl, "ladder"));
+            };
+            bool atEntity = usableHit(tr);
+            // Or a hand reaching for it: from the eye through each hand (user
+            // 2026-12-08, bm_c1a2c fan-room switch 2.3 m from the vent ladder:
+            // pushed about by the fans' wind, the head was off the switch and
+            // every press was dropped).
+            const Vector body = m_VR->BodyOrigin();
+            for (int h = 0; h < 2 && !atEntity && body.LengthSqr() > 1.f; ++h)
+            {
+                Vector toHand = (h ? m_VR->GetRightControllerAbsPos(body) : m_VR->GetLeftControllerAbsPos(body)) - eye;
+                if (VectorNormalize(toHand) < 8.f)
+                    continue;
+                Ray_t handRay;
+                handRay.Init(eye, eye + toHand * 96.f);
+                CGameTrace htr{};
+                htr.m_pEnt = nullptr;
+                m_Game->m_EngineTrace->TraceRay(handRay, MASK_SHOT, &filter, &htr);
+                if (usableHit(htr))
+                {
+                    atEntity = true;
+                    tr = htr;
+                }
+            }
             if (!atEntity)
             {
                 if (!s_ladderUseLogged)
