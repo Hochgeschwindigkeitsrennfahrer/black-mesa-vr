@@ -19605,8 +19605,12 @@ namespace ladder_tune
     }
 }
 
-bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, float* rollDeg, float* tiltDeg, float* thumbCurl, float* thumbSwingDeg, Vector* wheelAxis) const
+bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, float* rollDeg, float* tiltDeg, float* thumbCurl, float* thumbSwingDeg, Vector* wheelAxis, float* shiftKnuckles, float* shiftWrist) const
 {
+    if (shiftKnuckles)
+        *shiftKnuckles = 0.f;
+    if (shiftWrist)
+        *shiftWrist = 0.f;
     if (eitherWay)
         *eitherWay = false;
     if (wheelAxis)
@@ -19644,17 +19648,17 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         {
             const lever_tune::Grip g = lever_tune::For(valve.model);
             const float u = (m_VRScale > 1.f ? m_VRScale : 39.37f) * 0.01f;   // units per cm
-            // Handle frame (user 2026-12-08: tuned on one power switch, off
-            // on the others; the prop hangs down at bm_c1a1d, stands up at
-            // bm_c1a2a and turns over in the throw, so world up / view
-            // forward meant different spots on the handle).
-            // "Toward you" = the player's side at the grab, turned with the
-            // handle (a per-frame eye test flipped it mid-throw).
-            Vector across = CrossProduct(valve.leverBar, valve.leverOut) * valve.leverToward;
-            if (VectorNormalize(across) > 0.5f)
-            {
-                point += valve.leverOut * (g.out * u) + across * (g.toward * u) + valve.leverBar * (g.along * u);
-            }
+            // The fist slides round the handle bar like a rung (user
+            // 2026-12-08): centre on the handle's own grip point (+ along
+            // the bar), the hand's angle stays the controller's; the other
+            // two offsets go with the hand (WrapGloveOnRung). In the handle's
+            // turning frame they pushed the fist into the handle halfway
+            // through the throw and out of it at the end.
+            point += valve.leverBar * (g.along * u);
+            if (shiftKnuckles)
+                *shiftKnuckles = g.out * u;
+            if (shiftWrist)
+                *shiftWrist = g.toward * u;
             if (curl && g.curl >= 0.f)
                 *curl = g.curl;
             if (thumbCurl)
@@ -19663,12 +19667,6 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
                 *thumbSwingDeg = g.thumbSwing;
             if (rollDeg)
                 *rollDeg = g.roll;
-            // Held like a wheel: the glove keeps its grab pose in a frame
-            // that turns with the handle (bar = axis, arm out from the
-            // pivot; stick levers: stick + pivot axis), so the controller's
-            // roll / pitch during the throw no longer turns the fist.
-            if (wheelAxis)
-                *wheelAxis = valve.stick ? valve.leverBar : valve.leverOut;
             if (tiltDeg)
                 *tiltDeg = g.tilt;
         }

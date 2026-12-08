@@ -1268,7 +1268,8 @@ namespace
     // far side of the rim when standing in line with the hub).
     void WrapGloveOnRung(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         VrHandMatrix4& world, bool rightHand, const Vector& rung, const Vector& rungAxis, bool eitherWay,
-        float rollDeg, float tiltDeg, VrGloveRungXform& xf, const Vector& wheelAxis = Vector(0.f, 0.f, 0.f))
+        float rollDeg, float tiltDeg, VrGloveRungXform& xf, const Vector& wheelAxis = Vector(0.f, 0.f, 0.f),
+        float shiftKnuckles = 0.f, float shiftWrist = 0.f)
     {
         const char* suf = rightHand ? "r" : "l";
         auto idx = [&](const char* base) { return FindNameIndex(asset.jointNames, std::string(base) + suf); };
@@ -1306,7 +1307,7 @@ namespace
                 freshGrab = fresh;
                 if (fresh)
                     s_sign[h] = d >= 0.f ? 1.f : -1.f;
-                else if (wheelAxis.LengthSqr() < 0.25f && s_sign[h] * d < -0.25f)   // held wheel / lever: kept from the grab
+                else if (s_sign[h] * d < -0.25f)
                     s_sign[h] = -s_sign[h];
                 s_seenMs[h] = nowMs ? nowMs : 1;
                 axis = rungAxis * s_sign[h];
@@ -1363,6 +1364,18 @@ namespace
                     QR[i][j] = Q[i][0] * R[0][j] + Q[i][1] * R[1][j] + Q[i][2] * R[2][j];
             std::memcpy(R, QR, sizeof(QR));
         };
+        if (rollDeg != 0.f)
+            turnR(axis, rollDeg);
+        if (tiltDeg != 0.f)
+        {
+            const Vector k = (p[0] + p[1]) * 0.5f - c;
+            Vector hk(R[0][0] * k.x + R[0][1] * k.y + R[0][2] * k.z,
+                R[1][0] * k.x + R[1][1] * k.y + R[1][2] * k.z,
+                R[2][0] * k.x + R[2][1] * k.y + R[2][2] * k.z);
+            hk -= axis * hk.Dot(axis);
+            if (VectorNormalize(hk) > 1e-3f)
+                turnR(hk, tiltDeg);
+        }
         float M[3][4];
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 4; ++j)
@@ -1372,10 +1385,8 @@ namespace
         // rim and turns with it. The glove's pose found at the grab is kept
         // in the rim's frame (along the rim, wheel axis) for the whole hold,
         // so twisting the controller during a turn cannot flip it; a new
-        // grab (hand over hand) takes the controller's pose again. Levers
-        // the same (user 2026-12-08: the fist must sit on the handle as it
-        // was grabbed and turn with it, whatever the controller does; the
-        // frame is the handle's bar + arm, both turning with the throw).
+        // grab (hand over hand) takes the controller's pose again. Levers:
+        // no wheel axis, the glove follows the controller as before.
         {
             static float s_rel[2][3][3];
             static bool s_relOk[2] = { false, false };
@@ -1418,19 +1429,6 @@ namespace
                 }
             }
         }
-        // Lever grip tuning rows on top of the held pose (live while held).
-        if (rollDeg != 0.f)
-            turnR(axis, rollDeg);
-        if (tiltDeg != 0.f)
-        {
-            const Vector k = (p[0] + p[1]) * 0.5f - c;
-            Vector hk(R[0][0] * k.x + R[0][1] * k.y + R[0][2] * k.z,
-                R[1][0] * k.x + R[1][1] * k.y + R[1][2] * k.z,
-                R[2][0] * k.x + R[2][1] * k.y + R[2][2] * k.z);
-            hk -= axis * hk.Dot(axis);
-            if (VectorNormalize(hk) > 1e-3f)
-                turnR(hk, tiltDeg);
-        }
         // A held glove turning more than 90 deg in one frame = a visible snap.
         {
             static float s_prevG[2][3][3];
@@ -1453,10 +1451,35 @@ namespace
             std::memcpy(s_prevG[h], G, sizeof(G));
         }
         const float t[3] = { M[0][3] - c.x, M[1][3] - c.y, M[2][3] - c.z };
-        const float dst[3] = { rung.x, rung.y, rung.z };
+        // Lever grip tuning: the fist shifted in its own frame (user
+        // 2026-12-08: the hand slides round a lever bar like a rung, so the
+        // tuning must go with the hand, not with the turning handle):
+        // toward the knuckles (curl centre -> knuckle middle, square to the
+        // bar) and toward the wrist (square to both).
+        Vector target = rung;
+        if (shiftKnuckles != 0.f || shiftWrist != 0.f)
+        {
+            auto rot = [&R](const Vector& v) {
+                return Vector(R[0][0] * v.x + R[0][1] * v.y + R[0][2] * v.z,
+                    R[1][0] * v.x + R[1][1] * v.y + R[1][2] * v.z,
+                    R[2][0] * v.x + R[2][1] * v.y + R[2][2] * v.z);
+            };
+            Vector ek = rot((p[0] + p[1]) * 0.5f - c);
+            ek -= axis * ek.Dot(axis);
+            Vector ew = rot(Vector(t[0], t[1], t[2]));   // curl centre -> glove origin (wrist)
+            ew -= axis * ew.Dot(axis);
+            if (VectorNormalize(ek) > 1e-3f)
+            {
+                ew -= ek * ew.Dot(ek);
+                if (VectorNormalize(ew) < 1e-3f)
+                    ew = CrossProduct(axis, ek);
+                target += ek * shiftKnuckles + ew * shiftWrist;
+            }
+        }
+        const float dst[3] = { target.x, target.y, target.z };
         std::memcpy(xf.R, R, sizeof(R));
         xf.from = c;
-        xf.to = rung;
+        xf.to = target;
         xf.valid = true;
         for (int i = 0; i < 3; ++i)
         {
@@ -1973,6 +1996,7 @@ bool BmVrGloves::DrawForEye(
         int drawnClip = ClipHandPose::kNone; // reload-clip hand pose drawn on this glove
         bool drawnStock = false;             // the gun's own support-hand fingers on this glove
         Vector rungPoint{}, rungAxis{}, rungWheelAxis{};
+        float rungShiftK = 0.f, rungShiftW = 0.f;   // lever fist shift, units (hand frame)
         float rungCurl = bmvr::g_LadderGripCurl;
         bool rungEitherWay = false;
         float rungRoll = 0.f, rungTilt = 0.f, rungThumb = -1.f, rungThumbSwing = 0.f;
@@ -1986,7 +2010,7 @@ bool BmVrGloves::DrawForEye(
         // between the two poses, user 2026-12-08).
         EngineOffHand::GlovePin& gpin = EngineOffHand::t_GlovePin[rightHand ? 1 : 0];
         const bool rungGrip = gpin.pinned && g_Game && g_Game->m_VR
-            && g_Game->m_VR->LadderRungGrip(physLeft, rungPoint, rungAxis, &rungCurl, &rungEitherWay, &rungRoll, &rungTilt, &rungThumb, &rungThumbSwing, &rungWheelAxis);
+            && g_Game->m_VR->LadderRungGrip(physLeft, rungPoint, rungAxis, &rungCurl, &rungEitherWay, &rungRoll, &rungTilt, &rungThumb, &rungThumbSwing, &rungWheelAxis, &rungShiftK, &rungShiftW);
         // Published with this glove's pose: wrapped or not.
         gpin.pinned = rungGrip;
         const bool gripCurl = !rungGrip && g_Game && g_Game->m_VR && (
@@ -2277,7 +2301,7 @@ bool BmVrGloves::DrawForEye(
             }
         }
         if (rungGrip)
-            WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, rungEitherWay, rungRoll, rungTilt, g_VrGloveRungXform[physLeft ? 0 : 1], rungWheelAxis);
+            WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, rungEitherWay, rungRoll, rungTilt, g_VrGloveRungXform[physLeft ? 0 : 1], rungWheelAxis, rungShiftK, rungShiftW);
         // The left-glove data is stored unreflected: it is read in the gun's
         // unreflected frame (hooks.cpp GunMirror) with the same controller.
         if (i == 0 && !gripCurl)

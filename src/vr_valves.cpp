@@ -1352,13 +1352,6 @@ void VR::PhysicalValveStep()
                     const float side = at->bar.Dot(at->axis);
                     pin.leverOut0 = pin.leverOut = arm;
                     pin.leverBar0 = pin.leverBar = side < 0.f ? at->axis * -1.f : at->axis;
-                    // "Toward you" side: decided once here and turned with the
-                    // handle. (Re-decided per frame from the eye it flipped
-                    // where the turning frame passed edge-on to the head, a
-                    // ~5 cm jump part way through the throw at a point set by
-                    // the switch height; user 2026-12-08.)
-                    const Vector across = CrossProduct(pin.leverBar0, pin.leverOut0);
-                    pin.leverToward = across.Dot(GetViewOrigin(body) - (at->origin + pin.offset)) < 0.f ? -1.f : 1.f;
                 }
                 pin.grabDeg = at->axisDeg;
                 pin.hapticDeg = at->axisDeg;
@@ -1496,7 +1489,7 @@ namespace lever_tune
     std::atomic<int> g_HeldModel{ -1 };
 
     std::string Path() { return bmvr::VrFilePath("lever_grip.txt"); }
-    constexpr const char* kHandleFrameMarker = "handle frame";
+    constexpr const char* kHandFrameMarker = "hand frame";   // since 2026-12-08: out/toward = fist shift in the hand's frame
 
     const char* Name(int model)
     {
@@ -1520,10 +1513,12 @@ namespace lever_tune
         // Offsets converted 2026-12-08 from the view frame (forward -2.5 up 2.5
         // on the bm_c1a2a switch, handle standing up, player in front): up =
         // out along the handle, toward = -forward, along = right.
+        // Hand frame (2026-12-08): out = toward the knuckles, toward = toward
+        // the wrist; the handle-frame values did not carry over: 0 until retuned.
         if (name && !strcmp(name, "faf_lever_handle.mdl"))
-            return Grip{ 2.5f, 2.5f, 0.f, 10.f, 10.f, 0.35f, 0.15f, 30.f };    // power / lift switches
+            return Grip{ 0.f, 0.f, 0.f, 10.f, 10.f, 0.35f, 0.15f, 30.f };    // power / lift switches
         if (name && !strcmp(name, "jumpplatform_lever.mdl"))
-            return Grip{ 1.5f, 5.f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };      // Xen jump-platform levers
+            return Grip{ 0.f, 0.f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };     // Xen jump-platform levers
         return Grip{};
     }
 
@@ -1537,11 +1532,11 @@ namespace lever_tune
         std::ifstream in(Path());
         std::string line;
         int n = 0, converted = 0;
-        bool handleFrame = false;   // file written in the handle frame (header marker)
+        bool handFrame = false;     // file written in the hand frame (header marker)
         while (in && std::getline(in, line))
         {
-            if (!line.empty() && line[0] == '#' && line.find(kHandleFrameMarker) != std::string::npos)
-                handleFrame = true;
+            if (!line.empty() && line[0] == '#' && line.find(kHandFrameMarker) != std::string::npos)
+                handFrame = true;
             if (line.empty() || line[0] == '#')
                 continue;
             char key[128]{};
@@ -1560,22 +1555,19 @@ namespace lever_tune
             }
             else
                 continue;
-            if (!handleFrame)
+            if (!handFrame)
             {
-                // View-frame file (before 2026-12-08): forward up right ->
-                // toward = -forward, out = up, along = right (right for a
-                // handle standing up in front of the player, as tuned).
-                const float fwd = g.out, upv = g.toward, rightv = g.along;
-                g.out = upv;
-                g.toward = -fwd;
-                g.along = rightv;
+                // Handle- or view-frame offsets do not map onto the hand's
+                // frame: out / toward start at 0 (along, angles, curls kept).
+                g.out = 0.f;
+                g.toward = 0.f;
                 ++converted;
             }
             g_Grip[key] = g;
             ++n;
         }
         Game::logMsg("Lever grip tuning: %d lever models from %s%s", n, Path().c_str(),
-            converted ? " (view-frame offsets converted to the handle frame)" : "");
+            converted ? " (old out/toward offsets reset: they are in the hand's frame now)" : "");
     }
 
     void Save()
@@ -1584,7 +1576,7 @@ namespace lever_tune
         if (!out)
             return;
         out << "# Lever grip tuning (VR panel DEBUG rows), per lever handle model:\n";
-        out << "# " << kHandleFrameMarker << ": model out_cm(toward the handle's end) toward_cm(toward you) along_cm(along the bar) roll_deg tilt_deg fingers_curl thumb_curl (curls 0..1, -1 = default) thumb_in_deg\n";
+        out << "# " << kHandFrameMarker << ": model knuckles_cm(fist toward its knuckles) wrist_cm(fist toward the wrist) along_cm(along the bar) roll_deg tilt_deg fingers_curl thumb_curl (curls 0..1, -1 = default) thumb_in_deg\n";
         for (const auto& kv : g_Grip)
             out << kv.first << " " << kv.second.out << " " << kv.second.toward << " " << kv.second.along << " " << kv.second.roll << " "
                 << kv.second.tilt << " " << kv.second.curl << " " << kv.second.thumb << " " << kv.second.thumbSwing << "\n";

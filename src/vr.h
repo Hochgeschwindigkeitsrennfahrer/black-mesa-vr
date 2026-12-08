@@ -1376,7 +1376,6 @@ public:
         Vector pivot{};       // lever: pivot origin
         Vector leverOut0{}, leverBar0{};   // lever: handle arm (pivot -> grip, unit) and bar direction at the grab
         Vector leverOut{}, leverBar{};     // lever: the same now (turned with the throw; lever_tune frame)
-        float leverToward = 1.f;           // lever: sign of (bar x out) toward the player, fixed at the grab
     };
     ValvePin m_ValvePin[2];
     // Hand at / on a valve: its grip is a grab there, not the mapped action.
@@ -1390,8 +1389,10 @@ public:
     // curl: the finger curl for that ladder model (DEBUG ladder grip tuning).
     // rollDeg / tiltDeg (levers, lever_tune): the fist turned about the
     // rung axis / its knuckle line tilted off it, after the wrap.
+    // shiftKnuckles / shiftWrist (levers): the fist moved in its own frame (units).
     bool LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl = nullptr, bool* eitherWay = nullptr,
-        float* rollDeg = nullptr, float* tiltDeg = nullptr, float* thumbCurl = nullptr, float* thumbSwingDeg = nullptr, Vector* wheelAxis = nullptr) const;
+        float* rollDeg = nullptr, float* tiltDeg = nullptr, float* thumbCurl = nullptr, float* thumbSwingDeg = nullptr, Vector* wheelAxis = nullptr,
+        float* shiftKnuckles = nullptr, float* shiftWrist = nullptr) const;
     // DEBUG "LADDER GRIP TUNING" rows <-> VR/ladder_grip.txt for the ladder
     // model last held (game thread).
     void SyncLadderGripRows();
