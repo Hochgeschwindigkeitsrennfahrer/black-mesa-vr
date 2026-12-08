@@ -1,8 +1,12 @@
-// Ladder rungs from the map's static props, see vr_ladder_rungs.h.
+// Ladder rungs from the map's static and dynamic ladder props, see vr_ladder_rungs.h.
 #include "vr_ladder_rungs.h"
 #include "game.h"
 #include "bmvr_seh.h"
 #include "bmvr_lzma.h"
+#include "bmvr_entity_lump.h"
+#include "server_datamap.h"
+#include <algorithm>
+#include <cstdint>
 #include <windows.h>
 #include <cmath>
 #include <cstring>
@@ -76,6 +80,56 @@ namespace
         { "props_blueshift/bs_xen/bs_xen_survey_emergencyladder_frame.mdl", false, 0.f, 14.8f, -56.85f, 16.f, 8 },
         { "props_blueshift/bs_xen/bs_xen_survey_emergencyladder_frame2.mdl", false, 0.f, 14.8f, 7.15f, 16.f, 4 },
     };
+
+    constexpr int kModelCount = static_cast<int>(sizeof(kModels) / sizeof(kModels[0]));
+
+    // kModels index of a model path ("models/props_c17/metalladder001.mdl",
+    // any case, either slash), -1 if it is no known ladder model.
+    int LadderModelOf(const char* path, size_t len)
+    {
+        char name[160];
+        if (!path || len == 0 || len >= sizeof(name))
+            return -1;
+        for (size_t i = 0; i < len; ++i)
+        {
+            const char c = path[i];
+            name[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : (c == '\\' ? '/' : c);
+        }
+        name[len] = 0;
+        const char* rel = std::strncmp(name, "models/", 7) == 0 ? name + 7 : name;
+        for (int m = 0; m < kModelCount; ++m)
+            if (std::strcmp(rel, kModels[m].name) == 0)
+                return m;
+        return -1;
+    }
+
+    // The rungs of one ladder prop (kModels[mi]) placed at origin / ang.
+    void AppendRungs(int mi, const Vector& origin, const QAngle& ang, std::vector<bmvr::ladders::Rung>& rungs)
+    {
+        const RungModel& m = kModels[mi];
+        Vector f{}, r{}, u{};
+        QAngle::AngleVectors(ang, &f, &r, &u);
+        const Vector left = r * -1.f;
+        // Model x -> forward, y -> left, z -> up.
+        auto toWorld = [&](float x, float y, float z) { return origin + f * x + left * y + u * z; };
+        for (int k = 0; k < m.count; ++k)
+        {
+            const float z = m.zs ? m.zs[k] : m.z0 + m.step * k;
+            bmvr::ladders::Rung rung;
+            rung.model = mi;
+            if (m.lateralX)
+            {
+                rung.a = toWorld(-m.half, m.depth, z);
+                rung.b = toWorld(m.half, m.depth, z);
+            }
+            else
+            {
+                rung.a = toWorld(m.depth, -m.half, z);
+                rung.b = toWorld(m.depth, m.half, z);
+            }
+            rungs.push_back(rung);
+        }
+    }
 
     // IBaseFileSystem (VBaseFileSystem011), first six entries; none of them
     // is overloaded, so the vtable order is the declaration order.
@@ -216,6 +270,16 @@ namespace
     {
         std::string map;
         std::vector<bmvr::ladders::Rung> rungs;
+        // Rungs [0, fixedCount) never move (static props, unparented entity
+        // props); the rest are rebuilt by RefreshMovingRungs.
+        size_t fixedCount = 0;
+        // Ladder models of the map's props that move with a parent (a hatch
+        // ladder on its rotating hatch), and their server entities once found.
+        std::vector<int> movingModels;
+        int movingListed = 0;
+        bool movingScanned = false;
+        struct Moving { int index; int model; Vector origin; QAngle ang; };
+        std::vector<Moving> moving;
     };
     Cache& TheCache()
     {
@@ -244,15 +308,9 @@ namespace
         {
             if (p + 128 > d.size())
                 return;
-            char name[129]{};
-            std::memcpy(name, d.data() + p, 128);
+            const char* name = d.data() + p;
+            modelOf[i] = LadderModelOf(name, strnlen(name, 128));
             p += 128;
-            for (char* c = name; *c; ++c)
-                *c = (*c >= 'A' && *c <= 'Z') ? static_cast<char>(*c - 'A' + 'a') : (*c == '\\' ? '/' : *c);
-            const char* rel = std::strncmp(name, "models/", 7) == 0 ? name + 7 : name;
-            for (int m = 0; m < static_cast<int>(sizeof(kModels) / sizeof(kModels[0])); ++m)
-                if (std::strcmp(rel, kModels[m].name) == 0)
-                    modelOf[i] = m;
         }
         int nLeaf = 0;
         if (!Get(d, p, nLeaf) || nLeaf < 0)
@@ -280,33 +338,116 @@ namespace
                 break;
             if (type >= modelOf.size() || modelOf[type] < 0)
                 continue;
-            const RungModel& m = kModels[modelOf[type]];
-            Vector f{}, r{}, u{};
-            QAngle::AngleVectors(ang, &f, &r, &u);
-            const Vector left = r * -1.f;
-            // Model x -> forward, y -> left, z -> up.
-            auto toWorld = [&](float x, float y, float z) { return origin + f * x + left * y + u * z; };
-            for (int k = 0; k < m.count; ++k)
-            {
-                const float z = m.zs ? m.zs[k] : m.z0 + m.step * k;
-                bmvr::ladders::Rung rung;
-                rung.model = modelOf[type];
-                if (m.lateralX)
-                {
-                    rung.a = toWorld(-m.half, m.depth, z);
-                    rung.b = toWorld(m.half, m.depth, z);
-                }
-                else
-                {
-                    rung.a = toWorld(m.depth, -m.half, z);
-                    rung.b = toWorld(m.depth, m.half, z);
-                }
-                rungs.push_back(rung);
-            }
+            AppendRungs(modelOf[type], origin, ang, rungs);
             ++ladderProps;
         }
         Game::logMsg("Ladder rungs: %s: %d ladder props, %d rungs (lump v%d, %u-byte props)",
             map, ladderProps, static_cast<int>(rungs.size()), version, static_cast<unsigned>(rec));
+    }
+
+    void StartMap(Cache& c, const char* map)
+    {
+        c.map = map;
+        Load(map, c.rungs);
+        c.fixedCount = c.rungs.size();
+        c.movingModels.clear();
+        c.movingListed = 0;
+        c.movingScanned = false;
+        c.moving.clear();
+    }
+
+    // Server entity reads for the moving ladder props (single player: the
+    // server is in this process). Fields by name from the entity's datamap,
+    // as the valves do; a missing field = that prop keeps no rungs.
+    constexpr int kFieldModelName = 18;
+    using ServerDataMap::kFieldEHandle;
+    using ServerDataMap::kFieldInteger;
+    using ServerDataMap::kFieldPositionVector;
+    using ServerDataMap::kFieldVector;
+
+    struct PropFields
+    {
+        const void* map = nullptr;
+        int model = -1, parent = -1, origin = -1, angles = -1, eflags = -1;
+    };
+
+    // Field offsets of a datamap, cached for the last few classes.
+    const PropFields& FieldsOf(const void* map)
+    {
+        static PropFields s_cache[8];
+        static int s_next = 0;
+        for (const PropFields& f : s_cache)
+            if (f.map == map)
+                return f;
+        PropFields& f = s_cache[s_next];
+        s_next = (s_next + 1) % 8;
+        f.map = map;
+        f.model = ServerDataMap::FindField(map, "m_ModelName", kFieldModelName);
+        f.parent = ServerDataMap::FindField(map, "m_hMoveParent", kFieldEHandle);
+        f.origin = ServerDataMap::FindField(map, "m_vecAbsOrigin", kFieldPositionVector);
+        f.angles = ServerDataMap::FindField(map, "m_angAbsRotation", kFieldVector);
+        f.eflags = ServerDataMap::FindField(map, "m_iEFlags", kFieldInteger);
+        return f;
+    }
+
+    bool ReadRaw(const void* ent, int off, void* out, size_t n)
+    {
+        if (!ent || off <= 0)
+            return false;
+        bool ok = true;
+        BMVR_TRY { std::memcpy(out, static_cast<const char*>(ent) + off, n); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
+    // The entity's model path (string_t = pooled char*) into out.
+    bool ReadModelName(const void* ent, int off, char* out, size_t outSize)
+    {
+        const char* name = nullptr;
+        if (!ReadRaw(ent, off, &name, sizeof(name)) || !name)
+            return false;
+        bool ok = true;
+        BMVR_TRY { strncpy_s(out, outSize, name, _TRUNCATE); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
+    // kModels index of a server entity that is a ladder prop with a move
+    // parent and one of the wanted models; -1 otherwise.
+    int MovingLadderModel(void* ent, const std::vector<int>& wanted)
+    {
+        const void* map = ent ? ServerDataMap::DataMapOf(ent) : nullptr;
+        if (!map)
+            return -1;
+        const PropFields& f = FieldsOf(map);
+        uint32_t parent = 0xFFFFFFFFu;
+        char name[160];
+        if (f.model <= 0 || !ReadRaw(ent, f.parent, &parent, 4) || parent == 0xFFFFFFFFu
+            || !ReadModelName(ent, f.model, name, sizeof(name)))
+            return -1;
+        const int mi = LadderModelOf(name, std::strlen(name));
+        for (int w : wanted)
+            if (w == mi)
+                return mi;
+        return -1;
+    }
+
+    // Abs pose of a server entity; dirty = its abs transform is waiting to
+    // be recomputed (EFL_DIRTY_ABSTRANSFORM), so it may be a step old.
+    bool ReadAbsPose(void* ent, Vector& origin, QAngle& ang, bool& dirty)
+    {
+        const void* map = ent ? ServerDataMap::DataMapOf(ent) : nullptr;
+        if (!map)
+            return false;
+        const PropFields& f = FieldsOf(map);
+        float a[3]{};
+        int eflags = 0;
+        if (!ReadRaw(ent, f.origin, &origin, 12) || !ReadRaw(ent, f.angles, a, 12))
+            return false;
+        ang = QAngle(a[0], a[1], a[2]);
+        constexpr int kEflDirtyAbsTransform = 1 << 11;
+        dirty = ReadRaw(ent, f.eflags, &eflags, 4) && (eflags & kEflDirtyAbsTransform) != 0;
+        return true;
     }
 }
 
@@ -321,12 +462,113 @@ namespace bmvr::ladders
             return 0;
         }
         if (c.map != map)
-        {
-            c.map = map;
-            Load(map, c.rungs);
-        }
+            StartMap(c, map);
         *out = c.rungs.empty() ? nullptr : c.rungs.data();
         return static_cast<int>(c.rungs.size());
+    }
+
+    void AddMapEntities(const char* map, const std::string& lump)
+    {
+        if (!map || !map[0])
+            return;
+        Cache& c = TheCache();
+        StartMap(c, map);   // a reload of the same map: its entities are new
+        int fixedProps = 0;
+        const size_t before = c.rungs.size();
+        bmvr::entlump::ForEachEntity(lump.data(), lump.size(), [&](const bmvr::entlump::Key* keys, int count) {
+            const bmvr::entlump::Key* cls = nullptr;
+            const bmvr::entlump::Key* model = nullptr;
+            const bmvr::entlump::Key* origin = nullptr;
+            const bmvr::entlump::Key* angles = nullptr;
+            bool parented = false;
+            for (int i = 0; i < count; ++i)
+            {
+                const bmvr::entlump::Key& k = keys[i];
+                if (bmvr::entlump::KeyIs(k, "classname"))
+                    cls = &k;
+                else if (bmvr::entlump::KeyIs(k, "model"))
+                    model = &k;
+                else if (bmvr::entlump::KeyIs(k, "origin"))
+                    origin = &k;
+                else if (bmvr::entlump::KeyIs(k, "angles"))
+                    angles = &k;
+                else if (bmvr::entlump::KeyIs(k, "parentname"))
+                    parented = k.valueLen > 0;
+            }
+            // prop_dynamic, prop_dynamic_override, ... (static props come
+            // from the static prop lump, physics props are no ladders).
+            if (!cls || !model || cls->valueLen < 12 || _strnicmp(cls->value, "prop_dynamic", 12) != 0)
+                return;
+            const int mi = LadderModelOf(model->value, model->valueLen);
+            if (mi < 0)
+                return;
+            if (parented)
+            {
+                // Its lump pose is the parent's start (a closed hatch): the
+                // live pose is read when a hand reaches a ladder.
+                ++c.movingListed;
+                if (std::find(c.movingModels.begin(), c.movingModels.end(), mi) == c.movingModels.end())
+                    c.movingModels.push_back(mi);
+                return;
+            }
+            Vector o{};
+            float a[3]{};
+            const std::string os = origin ? bmvr::entlump::Value(*origin) : std::string();
+            const std::string as = angles ? bmvr::entlump::Value(*angles) : std::string();
+            if (sscanf_s(os.c_str(), "%f %f %f", &o.x, &o.y, &o.z) != 3)
+                return;
+            if (!as.empty() && sscanf_s(as.c_str(), "%f %f %f", &a[0], &a[1], &a[2]) != 3)
+                a[0] = a[1] = a[2] = 0.f;
+            AppendRungs(mi, o, QAngle(a[0], a[1], a[2]), c.rungs);
+            ++fixedProps;
+        });
+        c.fixedCount = c.rungs.size();
+        if (fixedProps > 0 || c.movingListed > 0)
+            Game::logMsg("Ladder rungs: %s entity props: %d fixed (%d rungs), %d moving with a parent", map,
+                fixedProps, static_cast<int>(c.rungs.size() - before), c.movingListed);
+    }
+
+    void RefreshMovingRungs(Game* game, const char* map)
+    {
+        Cache& c = TheCache();
+        if (!game || !map || c.map != map || c.movingModels.empty())
+            return;
+        // Entities found earlier still the same props? (indexes hold for a
+        // map session; LevelInit starts over.)
+        bool rescan = !c.movingScanned;
+        for (const Cache::Moving& m : c.moving)
+            if (MovingLadderModel(game->ServerEntityByIndex(m.index), c.movingModels) != m.model)
+                rescan = true;
+        if (rescan)
+        {
+            c.moving.clear();
+            for (int i = 1; i < 2048; ++i)
+            {
+                void* ent = game->ServerEntityByIndex(i);
+                const int mi = ent ? MovingLadderModel(ent, c.movingModels) : -1;
+                if (mi >= 0)
+                    c.moving.push_back(Cache::Moving{ i, mi, Vector{}, QAngle{} });
+            }
+            Game::logMsg("Ladder rungs: %s: %d of %d moving ladder props found on the server%s", map,
+                static_cast<int>(c.moving.size()), c.movingListed, c.movingScanned ? " (rescan)" : "");
+            c.movingScanned = true;
+        }
+        c.rungs.resize(c.fixedCount);
+        for (Cache::Moving& m : c.moving)
+        {
+            Vector o{};
+            QAngle a{};
+            bool dirty = false;
+            if (!ReadAbsPose(game->ServerEntityByIndex(m.index), o, a, dirty))
+                continue;
+            AppendRungs(m.model, o, a, c.rungs);
+            const Vector d = o - m.origin;
+            if (d.LengthSqr() > 1.f || fabsf(a.x - m.ang.x) + fabsf(a.y - m.ang.y) + fabsf(a.z - m.ang.z) > 1.f)
+                Game::logMsg("Ladder rungs: moving prop %d (%s) at (%.0f,%.0f,%.0f) ang (%.0f %.0f %.0f)%s", m.index,
+                    kModels[m.model].name, o.x, o.y, o.z, a.x, a.y, a.z, dirty ? " (abs transform dirty)" : "");
+            m.origin = o;
+            m.ang = a;
+        }
     }
 
     const char* ModelName(int model)

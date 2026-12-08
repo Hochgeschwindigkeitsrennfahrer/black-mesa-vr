@@ -3877,7 +3877,15 @@ void VR::OnLevelInit(const char* newmap)
     bmvr::session::Line("level").Str("map", m_CurrentMapName.c_str()).Bool("gameplay", m_GameplayEligible);
     ResetDevCheatRows();
     m_DmgMapLoaded = true;
-    ScanMapForGman();
+    {
+        // Entity lump, read once per map load: G-Man check + dynamic ladder props.
+        std::string lump;
+        const int rc = m_GameplayEligible && m_Game && !m_CurrentMapName.empty()
+            ? m_Game->ReadMapEntityLump(m_CurrentMapName.c_str(), lump) : -100;
+        if (rc >= 0)
+            bmvr::ladders::AddMapEntities(m_CurrentMapName.c_str(), lump);
+        ScanMapForGman(std::move(lump), rc);
+    }
     m_PhysicalCrowbarModel = nullptr;
     m_PhysicalCrowbarLoadTries = 0;
     m_CrowbarLastMotionCheckMs = 0;
@@ -9149,6 +9157,13 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
     {
         float d = 0.f, yaw = 0.f;
         lineTouch[h] = valid[h] && nearestLadder(world[h], d, yaw) >= 0 && d < kTouchHu;
+        // Ladder props on a moving parent (a hatch ladder): their rungs are
+        // read from the server when a hand arrives at a ladder and on a grab,
+        // not per frame. No-op on maps without them.
+        static bool s_prevLineTouch[2];
+        if (lineTouch[h] && (!s_prevLineTouch[h] || (grip[h] && !s_prevGrip[h])))
+            bmvr::ladders::RefreshMovingRungs(m_Game, m_CurrentMapName.c_str());
+        s_prevLineTouch[h] = lineTouch[h];
         if (lineTouch[h])
         {
             Vector onRung{};
@@ -20360,13 +20375,11 @@ namespace
 // a trigger, and his model is only precached then. Maps that list him keep
 // retrying the precache lookup once a second (the cost of a map that has him
 // from the start); maps that do not, stop at once.
-void VR::ScanMapForGman()
+void VR::ScanMapForGman(std::string lump, int rc)
 {
     m_GmanMapListed = -1;
     if (!bmvr::g_VrGmanGesture || !m_Game || !m_GameplayEligible || m_CurrentMapName.empty())
         return;
-    std::string lump;
-    const int rc = m_Game->ReadMapEntityLump(m_CurrentMapName.c_str(), lump);
     if (rc < 0)
     {
         Game::logMsg("G-Man gesture: entity lump of %s not read (code %d), precache check only",

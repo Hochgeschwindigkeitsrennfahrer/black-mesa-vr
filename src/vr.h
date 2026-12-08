@@ -2795,7 +2795,7 @@ private:
     // On his maps the entity list is rescanned at most once a second and
     // only the cached entities are checked per frame.
     void UpdateGmanGesture();
-    void ScanMapForGman();
+    void ScanMapForGman(std::string lump, int rc);   // rc: ReadMapEntityLump result
     int m_GmanModelIndex[2] = { -1, -1 };
     int m_GmanMapState = 0;            // 0 unknown, 1 has a G-Man, 2 none
     int m_GmanMapChecks = 0;

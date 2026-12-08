@@ -6,7 +6,13 @@
 // The map's BSP static prop lump is read once per map through the game's
 // file system, and each prop with a known ladder model (table in the .cpp,
 // rung heights measured from the model vertices) adds its rungs.
+// prop_dynamic ladders come from the entity lump (AddMapEntities, once per
+// map load); those that move with a parent (a ladder on a ceiling hatch) are
+// read from the server only when a hand reaches a ladder (RefreshMovingRungs).
 #include "sdk.h"
+#include <string>
+
+class Game;
 
 namespace bmvr::ladders
 {
@@ -20,6 +26,13 @@ namespace bmvr::ladders
     // Rungs of the given map ("bm_c1a1e"); loads on the first call for a map.
     // Empty when the map could not be read or has no known ladder props.
     int MapRungs(const char* map, const Rung** out);
+    // Adds the map's prop_dynamic ladder props from its entity lump (BSP
+    // lump 0, read once at LevelInit). Starts the map's table over.
+    void AddMapEntities(const char* map, const std::string& lump);
+    // Rebuilds the rungs of ladder props that move with a parent from their
+    // server entities' current pose. Event-driven (a hand reaching a ladder),
+    // not per frame; does nothing on maps without such props.
+    void RefreshMovingRungs(Game* game, const char* map);
     // Nearest rung point to p within maxDist (world units). The point keeps a
     // little distance from the rails. False when none is that close.
     bool NearestRung(const char* map, const Vector& p, float maxDist, Vector& onRung, float* dist = nullptr,
