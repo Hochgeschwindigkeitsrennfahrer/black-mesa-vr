@@ -519,7 +519,7 @@ namespace bmvr
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
-    bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-08: own toggle)
+    bool g_PhysicalLevers = false;   // player row (beta), off by default (user 2026-12-08: own toggle; off after a switch in wind could not be reached)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
     float g_CarryFlareScale = 0.80f;   // defaults = the user's headset tuning 2026-12-07; flare drawn at this size while carried (client model scale; stays after the throw)
@@ -546,7 +546,7 @@ namespace bmvr
     bool g_LadderCentreHead = true;
     float g_LadderGunHand = 1.f;
     bool g_LadderStickClimb = false;
-    bool g_LadderPullOver = true;    // default on, still a developer row (user 2026-12-07)
+    bool g_LadderPullOver = false;   // player row (beta), off by default (user 2026-12-08: issues at several ladders)
     float g_LadderHandBack = 1.5f;   // user 2026-11-20 (was 3)
     bool g_LadderHandWrap = true;
     float g_LadderGripCurl = 0.7f;

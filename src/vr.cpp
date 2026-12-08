@@ -7737,19 +7737,12 @@ void VR::ProcessInput()
         }
         // Held on after the throw: no alt-fire for the gun until released.
         s_carryAltWas = carryAlt || (s_carryAltWas && PressedDigitalAction(m_ActionSecondaryAttack));
-        // First carried prop / mounted gun of a game start: name the player's
-        // alt-fire button (user 2026-11-26: players miss throw and gun fire).
-        static bool s_carryHintWas = false, s_gunHintWas = false;
+        // First mounted gun of a game start: name the player's alt-fire button
+        // (user 2026-11-26: players miss gun fire). The carried-prop "ALT-FIRE =
+        // THROW" hint is gone (user 2026-12-08: props are thrown by hand now);
+        // UsageHint::CarryThrow stays for the hint memory file's order.
+        static bool s_gunHintWas = false;
         static constexpr const char* kAltFireUnbound = "Set alt-fire in the VR menu, CONTROLS tab.";
-        if (carrying && !s_carryHintWas)
-        {
-            char hint[32]{};
-            const bool bound = BoundButtonHint(bmvr::BindAction::AltFire, "ALT-FIRE", "THROW", hint, sizeof(hint));
-            if (!bound)
-                strncpy_s(hint, "THROW = UNBOUND", _TRUNCATE);
-            ShowUsageHint(UsageHint::CarryThrow, hint, 2, bound ? nullptr : kAltFireUnbound);
-        }
-        s_carryHintWas = carrying;
         if (m_OnGun && !s_gunHintWas)
         {
             char hint[32]{};

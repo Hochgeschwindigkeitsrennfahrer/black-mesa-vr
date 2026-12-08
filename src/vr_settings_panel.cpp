@@ -155,10 +155,11 @@ namespace
             { "Hand wraps the rung", RowKind::Toggle, "LadderHandWrap", &bmvr::g_LadderHandWrap, nullptr, 0, 0, 0, nullptr },
             { "Hand distance from rung", RowKind::Number, "LadderHandBack", nullptr, &bmvr::g_LadderHandBack, 0.5f, 0.f, 10.f, "%.1f" },
             { "Stick climbs ladders too", RowKind::Toggle, "LadderStickClimb", &bmvr::g_LadderStickClimb, nullptr, 0, 0, 0, nullptr },
-            // Pull up past the top end = step off (vr.cpp PhysicalLadderClimb). Developer row, default off.
-            { "Pull over the top", RowKind::Toggle, "LadderPullOver", &bmvr::g_LadderPullOver, nullptr, 0, 0, 0, nullptr },
+            // Pull up past the top end = step off (vr.cpp PhysicalLadderClimb). Player row, beta, default off
+            // (user 2026-12-08: trouble at several ladders).
+            { "Pull over the top (beta)", RowKind::Toggle, "LadderPullOver", &bmvr::g_LadderPullOver, nullptr, 0, 0, 0, nullptr },
             // Grip a valve wheel / lever handle and turn / pull it by hand (vr_valves.cpp).
-            // Player rows, beta, on by default (user 2026-12-07; split in two 2026-12-08).
+            // Player rows, beta (user 2026-12-07; split in two 2026-12-08: valves on, levers off by default).
             { "VALVES AND LEVERS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Physical valves (beta)", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
             { "Physical levers (beta)", RowKind::Toggle, "PhysicalLevers", &bmvr::g_PhysicalLevers, nullptr, 0, 0, 0, nullptr },
@@ -225,15 +226,20 @@ namespace
             { "GUNPLAY", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Arcade / Casual / Simulation (GunplayPresets below): sets the weapon rows it covers.
             { "Gunplay style", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "gunplay" },
+            // Rows in preset order (user 2026-12-08: options stack): Arcade = all off, Casual = up to
+            // Reload guides, Simulation = all on. "Magazines need a precise fit" shows
+            // MagCaptureEasy inverted (fmt "!").
             { "Physical weapons", RowKind::Toggle, "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr, 0, 0, 0, nullptr },
-            { "Ejected rounds are lost", RowKind::Toggle, "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr, 0, 0, 0, nullptr },
-            { "Shotgun: two shells at once", RowKind::Toggle, "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr, 0, 0, 0, nullptr },
-            { "+1 round when chambered", RowKind::Toggle, "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr, 0, 0, 0, nullptr },
             { "Push magazines in", RowKind::Toggle, "MagSlideIn", &bmvr::g_MagSlideIn, nullptr, 0, 0, 0, nullptr },
-            { "Magazines catch easily", RowKind::Toggle, "MagCaptureEasy", &bmvr::g_MagCaptureEasy, nullptr, 0, 0, 0, nullptr },
-            { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
+            { "Shotgun: two shells at once", RowKind::Toggle, "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr, 0, 0, 0, nullptr },
             // Orange hologram on the gun of the next reload step (vr_reload_ghost.h).
             { "Reload guides", RowKind::Toggle, "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr, 0, 0, 0, nullptr },
+            { "Magazines need a precise fit", RowKind::Toggle, "MagCaptureEasy", &bmvr::g_MagCaptureEasy, nullptr, 0, 0, 0, "!" },
+            { "Ejected rounds are lost", RowKind::Toggle, "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr, 0, 0, 0, nullptr },
+            // Off = bolt / slide / magazine only when the reload needs them (A/B user 2026-12-04;
+            // player row since 2026-12-08).
+            { "Grab bolt/magazine any time", RowKind::Toggle, "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr, 0, 0, 0, nullptr },
+            { "+1 round when chambered", RowKind::Toggle, "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr, 0, 0, 0, nullptr },
             // Developer row: A/B for the hand poses taken from Black Mesa's reload clips.
             { "Hand pose from reload clips", RowKind::Toggle, "VrClipHandPose", &bmvr::g_VrClipHandPose, nullptr, 0, 0, 0, nullptr },
             { "Hand locks onto bolt/slide", RowKind::Toggle, "VrClipHandSnap", &bmvr::g_VrClipHandSnap, nullptr, 0, 0, 0, nullptr },
@@ -241,9 +247,7 @@ namespace
             { "Recoil strength", RowKind::Number, "VrRecoilScale", nullptr, &bmvr::g_VrRecoilScale, 0.25f, 0.25f, 3.f, "%.2f" },
             // Kick with the second hand on the gun, as a share of one-handed (pistols x5/3, capped at 1).
             { "Recoil with two hands", RowKind::Number, "VrRecoilTwoHand", nullptr, &bmvr::g_VrRecoilTwoHand, 0.05f, 0.f, 1.f, "%.2f" },
-            // A/B (user 2026-12-04): off = bolt / slide / magazine only when the reload needs them.
-            { "WEAPON PARTS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Grab bolt/magazine any time", RowKind::Toggle, "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr, 0, 0, 0, nullptr },
+            { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
             // Hands, hand HUD and the weapon menu (user 2026-11-19: one group). The
             // developer rows (size, gun hand, roll, HUD offsets) only show with
             // "Show developer rows"; the tab reset covers them.
@@ -680,7 +684,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrLaserWidth", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "LadderPullOver", "ValveUseButton", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
+            "VrCrosshairScale", "VrLaserWidth", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
@@ -1456,8 +1460,7 @@ namespace
     // help (default); Simulation = every manual step. A preset sets the rows it
     // covers; changing one of them shows Custom. Leaving Custom keeps a copy of
     // those rows (config WeaponPresetCustom), picking Custom brings it back, so
-    // trying a preset never loses your own mix. kGunplayAny = not set by that
-    // preset (Arcade leaves the manual-reload rows as they are).
+    // trying a preset never loses your own mix.
     bool WriteConfigValues(const std::vector<std::pair<std::string, std::string>>& kv,
         const std::vector<std::string>& drop);
     struct GunplayField { const char* key; bool* b; float* f; };
@@ -1474,13 +1477,15 @@ namespace
         { "AimMarker", nullptr, &bmvr::g_AimMarker },
     };
     constexpr int kGunplayFieldCount = static_cast<int>(sizeof(kGunplayFields) / sizeof(kGunplayFields[0]));
-    constexpr float kGunplayAny = -1.f;
     struct GunplayPreset { const char* name; float v[kGunplayFieldCount]; };
+    // Stacked (user 2026-12-08): Arcade = every row off, Casual = physical .. reload guides,
+    // Simulation = all of them (easy catch off = "precise fit" on). Simulation's aim marker:
+    // guns without sights (was off).
     //                      physical discard 2shells slidein easy guides grabany +1  recoil aim
     const GunplayPreset kGunplayPresets[] = {
-        { "Arcade",     { 0.f, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, kGunplayAny, 2.f } },
+        { "Arcade",     { 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 2.f } },
         { "Casual",     { 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 2.f } },
-        { "Simulation", { 1.f, 1.f, 1.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 0.f } },
+        { "Simulation", { 1.f, 1.f, 1.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 1.f } },
     };
     constexpr int kGunplayPresetCount = static_cast<int>(sizeof(kGunplayPresets) / sizeof(kGunplayPresets[0]));
     constexpr int kGunplayDefault = 1;   // Casual = the built-in defaults (bmvr_flags.cpp)
@@ -3219,7 +3224,9 @@ namespace
             }
             else if (r.kind == RowKind::Toggle)
             {
-                const bool on = r.b && *r.b;
+                // fmt "!": the row reads as the flag's opposite ("precise fit" = not easy catch).
+                const bool inverted = r.fmt && r.fmt[0] == '!' && r.fmt[1] == 0;
+                const bool on = r.b && (*r.b != inverted);
                 // fmt "Off name|On name" (Gun hand: Right | Left): a named
                 // switch, both states in the button colour.
                 const char* bar = r.fmt ? std::strchr(r.fmt, '|') : nullptr;
@@ -4474,8 +4481,22 @@ void VR::UpdateSettingsPanel()
     case RowKind::Number:
         if (r.f && zone != 1)
         {
+            const float was = *r.f;
             float v = *r.f + (zone == 2 ? r.step : -r.step);
             v = std::round(v / r.step) * r.step;   // no drift from repeated float steps
+            // A step across the default stops on it (user 2026-12-08: crossbow raise at
+            // 0.26 never got back to its 0.25 default in 0.02 steps).
+            float def = 0.f;
+            bool hasDef = false;
+            if (bmvr::AmmoHudRowDefault(r.f, def) || bmvr::LeverGripRowDefault(r.f, def))
+                hasDef = true;
+            else if (r.f != &bmvr::g_VmTuneSeatCm && r.f != &bmvr::g_VmTuneSeatDeg && r.key && g_DefaultsCaptured)
+            {
+                def = r.defF;
+                hasDef = true;
+            }
+            if (hasDef && ((was < def - 1e-4f && v > def + 1e-4f) || (was > def + 1e-4f && v < def - 1e-4f)))
+                v = def;
             *r.f = std::clamp(v, r.lo, r.hi);
             // Foveation rings stay ordered: a half-rate radius inside the sharp
             // one does nothing (DXVK uses max(Mid, Inner)), so raising sharp
