@@ -1227,6 +1227,20 @@ void VR::PhysicalValveStep()
                 pin.rim = v->origin + RotateAbout(pin.offset, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
                 if (v->lever)
                 {
+                    // Lever: the handle prop's own grip point this tick (ReadLever,
+                    // from its origin + angles), not the grab point turned about
+                    // the door's pivot by us (user 2026-12-08: the hand seemed
+                    // to turn about the wrong point). Log how far that copy was off.
+                    static float s_driftMax = 0.f;
+                    static int s_driftLogs = 0;
+                    const float drift = (v->grip - pin.rim).Length();
+                    if (drift > s_driftMax + 0.5f && s_driftLogs < 20)
+                    {
+                        ++s_driftLogs;
+                        Game::logMsg("Lever: pivot %d turned grip point %.1f units off the handle's own (pos %.2f)", v->index, drift, v->pos);
+                    }
+                    s_driftMax = std::max(s_driftMax, drift);
+                    pin.rim = v->grip;
                     pin.leverOut = RotateAbout(pin.leverOut0, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
                     pin.leverBar = RotateAbout(pin.leverBar0, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
                 }
