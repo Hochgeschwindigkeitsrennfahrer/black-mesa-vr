@@ -65,7 +65,9 @@ namespace EngineOffHand
     enum Anchor { kController = 0, kXbowKnob = 1, kGunWrist = 2, kGunMag = 3 };
     // The glove pass's hand spot for the pose it publishes (set by VR before
     // DrawForEye, same thread): on a rung / valve or not, and the tracking
-    // shift to that spot from the controller (VR::PinnedHandDrawPos).
+    // shift to that spot from the controller (VR::PinnedHandDrawPos). The
+    // glove pass wraps a hand round its rung only while pinned is set, and
+    // then sets pinned to whether it did (what Publish sends).
     // By glove role, like Publish's side.
     struct GlovePin { bool pinned = false; float shift[3]{}; };
     inline thread_local GlovePin t_GlovePin[2]{};

@@ -1917,7 +1917,16 @@ bool BmVrGloves::DrawForEye(
         float thumbSwing = 0.f;   // thumb in/out for this glove (lever / carried flare rows)
         // Ladders go by the physical hand.
         const bool physLeft = (!rightHand) != lefty;
-        const bool rungGrip = g_Game && g_Game->m_VR && g_Game->m_VR->LadderRungGrip(physLeft, rungPoint, rungAxis, &rungCurl, &rungEitherWay, &rungRoll, &rungTilt, &rungThumb, &rungThumbSwing, &rungWheelAxis);
+        // Only while this pass's hand spot is on the rung too (the frame
+        // snapshot, EngineOffHand::t_GlovePin): the live pin can change
+        // between the snapshot and this pass. On a release the hand was
+        // drawn open at the rung for a frame, published as pinned (a ghost
+        // between the two poses, user 2026-12-08).
+        EngineOffHand::GlovePin& gpin = EngineOffHand::t_GlovePin[rightHand ? 1 : 0];
+        const bool rungGrip = gpin.pinned && g_Game && g_Game->m_VR
+            && g_Game->m_VR->LadderRungGrip(physLeft, rungPoint, rungAxis, &rungCurl, &rungEitherWay, &rungRoll, &rungTilt, &rungThumb, &rungThumbSwing, &rungWheelAxis);
+        // Published with this glove's pose: wrapped or not.
+        gpin.pinned = rungGrip;
         const bool gripCurl = !rungGrip && g_Game && g_Game->m_VR && (
             (rightHand && g_Game->m_VR->WantsRightGloveWeaponGripCurl())
             || (!rightHand && g_Game->m_VR->WantsOffhandGloveWeaponGripCurl()));
