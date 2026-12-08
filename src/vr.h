@@ -2532,7 +2532,6 @@ private:
     mutable std::mutex m_CollisionDbgMutex;
     void StoreCollisionDebug(const CollisionDebug& d, const Vector& body);
     std::string CollisionDebugText() const;   // "collision ..." + "collision_sweep ..." lines of the newest update
-    void CollisionSnapshot();                  // gesture: those lines into bmvr_log, numbered
     static void LogCollisionLines(const std::string& prefix, const std::string& text);
     std::atomic<bool> m_SupportNearGun{ false };   // support hand at the gun (ApplyTwoHandWeaponAim)
     bool m_TwoHandGripWasDown = false;   // TwoHandGripToggle press edge

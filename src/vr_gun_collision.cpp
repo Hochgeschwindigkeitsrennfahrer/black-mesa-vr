@@ -1246,16 +1246,6 @@ std::string VR::CollisionDebugText() const
     return t + fh;
 }
 
-void VR::CollisionSnapshot()
-{
-    static int s_n = 0;
-    ++s_n;
-    Game::logMsg("Collision snapshot %d: map %s, gun lowered %.2f, touching %d, arm holds so far %d", s_n,
-        m_CurrentMapName.empty() ? "-" : m_CurrentMapName.c_str(), m_GunLowerAmount, m_GunWallTouching ? 1 : 0,
-        m_ArmHolds);
-    LogCollisionLines("Collision snapshot " + std::to_string(s_n), CollisionDebugText());
-}
-
 void VR::LogCollisionLines(const std::string& prefix, const std::string& text)
 {
     size_t a = 0;

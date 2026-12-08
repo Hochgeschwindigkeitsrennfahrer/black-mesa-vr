@@ -6145,7 +6145,7 @@ void VR::WriteCaptureState(const std::string& name, const L4D2VROpenXrPoseDesc* 
             m_RenderWidth, m_RenderHeight, bmvr::g_HeightOffsetCm, m_EyeZ, m_VRScale, m_IpdScale);
         t += b;
     }
-    // The gun / crowbar wall check of the newest update (as a collision snapshot).
+    // The gun / crowbar wall check of the newest update.
     {
         const std::string c = CollisionDebugText();
         t += c;
@@ -19168,9 +19168,6 @@ bool VR::UpdateShoulderGestures(bool paused)
         }
         case bmvr::kGestureRecenter:
             Recenter("gesture");
-            break;
-        case bmvr::kGestureCollisionSnap:
-            CollisionSnapshot();
             break;
         }
         Game::logMsg("Gesture: left hand at the %s -> %s", bmvr::GestureZoneName(z), bmvr::GestureActionName(a));
