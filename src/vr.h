@@ -100,22 +100,23 @@ void PublishBootHudRects(const BootHudRects& r);
 // Lever grip tuning per handle model (vr_valves.cpp, DEBUG rows).
 namespace lever_tune
 {
-    // Position in the handle's frame (user 2026-12-08, saves switch1-3: one
-    // power switch tuned in the view frame looked wrong on the others; the
-    // same prop hangs down at bm_c1a1d and stands up at bm_c1a2a, and the
-    // throw turns it over): out = along the handle arm, away from the pivot
-    // (turns with the throw); toward = across the handle, to the player's
-    // side; along = along the bar (the handle model's own side).
+    // The hand slides round the handle bar like a rung (user 2026-12-08).
+    // The bar line (where the fist centre sits) is in the handle's frame and
+    // turns with the throw: barOut = along the handle arm, away from the
+    // pivot; barAcross = across the arm (bar x arm, the model's own sign);
+    // along = along the bar. out / toward shift the fist in its own frame.
     struct Grip
     {
-        float out = 0.f;      // cm, fist centre toward the handle's end (- = toward the pivot)
-        float toward = 2.5f;  // cm, toward the player across the handle (was LeverHandOut 1 u toward)
+        float out = 0.f;      // cm, fist toward its knuckles (hand frame)
+        float toward = 0.f;   // cm, fist toward the wrist (hand frame)
         float along = 0.f;    // cm, along the bar
         float roll = 0.f;     // deg, fist turned round the handle (on top of the controller's roll)
         float tilt = 0.f;     // deg, knuckle line tilted off the handle's line
         float curl = -1.f;    // fingers, < 0 = g_LadderGripCurl
         float thumb = -1.f;   // thumb, < 0 = as the fingers
         float thumbSwing = 0.f;   // deg, thumb in toward the palm (+) / out
+        float barOut = 0.f;       // cm, bar line toward the handle's end (handle frame)
+        float barAcross = 0.f;    // cm, bar line across the handle arm (handle frame)
     };
     Grip For(int model);
     void NoteHeld(int model);

@@ -1207,7 +1207,8 @@ namespace bmvr
     extern float g_LadderTuneOutCm, g_LadderTuneUpCm, g_LadderTuneCurl;
     // DEBUG "LEVER GRIP TUNING" rows: the last held lever model's values (VR::SyncLeverGripRows, VR/lever_grip.txt).
     extern float g_LeverTuneOutCm, g_LeverTuneTowardCm, g_LeverTuneAlongCm, g_LeverTuneRollDeg, g_LeverTuneTiltDeg,
-        g_LeverTuneCurl, g_LeverTuneThumbCurl, g_LeverTuneThumbSwingDeg;
+        g_LeverTuneCurl, g_LeverTuneThumbCurl, g_LeverTuneThumbSwingDeg,
+        g_LeverTuneBarOutCm, g_LeverTuneBarAcrossCm;
     // Panel row `f` is a lever grip row: `def` = the held lever model's built-in
     // value (unchanged marker, "Reset tab"), not a fixed default.
     bool LeverGripRowDefault(const float* f, float& def);

@@ -1540,12 +1540,12 @@ namespace lever_tune
             if (line.empty() || line[0] == '#')
                 continue;
             char key[128]{};
-            float v[8]{};
-            const int got = sscanf_s(line.c_str(), "%127s %f %f %f %f %f %f %f %f", key, static_cast<unsigned>(sizeof(key)),
-                &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+            float v[10]{};
+            const int got = sscanf_s(line.c_str(), "%127s %f %f %f %f %f %f %f %f %f %f", key, static_cast<unsigned>(sizeof(key)),
+                &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9]);
             Grip g;
             if (got >= 8)
-                g = Grip{ v[0], v[1], v[2], v[3], v[4], v[5], v[6], got >= 9 ? v[7] : 0.f };
+                g = Grip{ v[0], v[1], v[2], v[3], v[4], v[5], v[6], got >= 9 ? v[7] : 0.f, got >= 11 ? v[8] : 0.f, got >= 11 ? v[9] : 0.f };
             else if (got == 6)
             {
                 // Old file (2e5b14e): out along roll tilt curl. Out was toward
@@ -1576,10 +1576,11 @@ namespace lever_tune
         if (!out)
             return;
         out << "# Lever grip tuning (VR panel DEBUG rows), per lever handle model:\n";
-        out << "# " << kHandFrameMarker << ": model knuckles_cm(fist toward its knuckles) wrist_cm(fist toward the wrist) along_cm(along the bar) roll_deg tilt_deg fingers_curl thumb_curl (curls 0..1, -1 = default) thumb_in_deg\n";
+        out << "# " << kHandFrameMarker << ": model knuckles_cm(fist toward its knuckles) wrist_cm(fist toward the wrist) along_cm(along the bar) roll_deg tilt_deg fingers_curl thumb_curl (curls 0..1, -1 = default) thumb_in_deg bar_out_cm(bar line toward the handle's end) bar_across_cm\n";
         for (const auto& kv : g_Grip)
             out << kv.first << " " << kv.second.out << " " << kv.second.toward << " " << kv.second.along << " " << kv.second.roll << " "
-                << kv.second.tilt << " " << kv.second.curl << " " << kv.second.thumb << " " << kv.second.thumbSwing << "\n";
+                << kv.second.tilt << " " << kv.second.curl << " " << kv.second.thumb << " " << kv.second.thumbSwing << " "
+                << kv.second.barOut << " " << kv.second.barAcross << "\n";
     }
 
     void NoteHeld(int model)
@@ -1612,26 +1613,29 @@ bool bmvr::LeverGripRowDefault(const float* f, float& def)
     else if (f == &g_LeverTuneCurl) def = fingers;
     else if (f == &g_LeverTuneThumbCurl) def = g.thumb >= 0.f ? g.thumb : fingers;
     else if (f == &g_LeverTuneThumbSwingDeg) def = g.thumbSwing;
+    else if (f == &g_LeverTuneBarOutCm) def = g.barOut;
+    else if (f == &g_LeverTuneBarAcrossCm) def = g.barAcross;
     else return false;
     return true;
 }
 
 void VR::SyncLeverGripRows()
 {
-    constexpr int kN = 8;
+    constexpr int kN = 10;
     const int model = lever_tune::g_HeldModel.load(std::memory_order_relaxed);
     const char* name = lever_tune::Name(model);
     static int s_model = -2;
     static float s_v[kN]{};
     float* rows[kN] = { &bmvr::g_LeverTuneOutCm, &bmvr::g_LeverTuneTowardCm, &bmvr::g_LeverTuneAlongCm, &bmvr::g_LeverTuneRollDeg,
-        &bmvr::g_LeverTuneTiltDeg, &bmvr::g_LeverTuneCurl, &bmvr::g_LeverTuneThumbCurl, &bmvr::g_LeverTuneThumbSwingDeg };
+        &bmvr::g_LeverTuneTiltDeg, &bmvr::g_LeverTuneCurl, &bmvr::g_LeverTuneThumbCurl, &bmvr::g_LeverTuneThumbSwingDeg,
+        &bmvr::g_LeverTuneBarOutCm, &bmvr::g_LeverTuneBarAcrossCm };
     if (model != s_model)
     {
         // New lever model held: the rows show its values.
         s_model = model;
         const lever_tune::Grip g = lever_tune::For(model);
         const float fingers = g.curl >= 0.f ? g.curl : bmvr::g_LadderGripCurl;
-        const float v[kN] = { g.out, g.toward, g.along, g.roll, g.tilt, fingers, g.thumb >= 0.f ? g.thumb : fingers, g.thumbSwing };
+        const float v[kN] = { g.out, g.toward, g.along, g.roll, g.tilt, fingers, g.thumb >= 0.f ? g.thumb : fingers, g.thumbSwing, g.barOut, g.barAcross };
         for (int i = 0; i < kN; ++i)
             s_v[i] = *rows[i] = v[i];
         return;
@@ -1647,8 +1651,8 @@ void VR::SyncLeverGripRows()
         s_v[i] = *rows[i];
     std::lock_guard<std::mutex> lock(lever_tune::g_Lock);
     lever_tune::Load();
-    lever_tune::g_Grip[name] = lever_tune::Grip{ s_v[0], s_v[1], s_v[2], s_v[3], s_v[4], s_v[5], s_v[6], s_v[7] };
+    lever_tune::g_Grip[name] = lever_tune::Grip{ s_v[0], s_v[1], s_v[2], s_v[3], s_v[4], s_v[5], s_v[6], s_v[7], s_v[8], s_v[9] };
     lever_tune::Save();
-    Game::logMsg("Lever grip tune %s: out %+.1f toward you %+.1f along %+.1f cm, roll %+.0f tilt %+.0f deg, fingers %.2f thumb %.2f in %+.0f deg",
-        name, s_v[0], s_v[1], s_v[2], s_v[3], s_v[4], s_v[5], s_v[6], s_v[7]);
+    Game::logMsg("Lever grip tune %s: bar line out %+.2f across %+.2f, fist knuckles %+.1f wrist %+.1f, along %+.1f cm, roll %+.0f tilt %+.0f deg, fingers %.2f thumb %.2f in %+.0f deg",
+        name, s_v[8], s_v[9], s_v[0], s_v[1], s_v[2], s_v[3], s_v[4], s_v[5], s_v[6], s_v[7]);
 }

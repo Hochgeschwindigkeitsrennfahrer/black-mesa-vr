@@ -575,6 +575,10 @@ namespace
             { "LEVER GRIP TUNING (SAVED PER LEVER MODEL)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Position on the handle (moves with it through the throw, same on every lever of a model);
             // turn round the handle; knuckle line off the handle's line.
+            // The line the hand slides round (handle frame, turns with the throw); "Show collision
+            // shapes" draws it (green) + the door's pivot axis (magenta) while a lever is held.
+            { "Lever bar line toward the handle's end", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneBarOutCm, 0.25f, -15.f, 15.f, "%+.2f cm" },
+            { "Lever bar line across the handle", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneBarAcrossCm, 0.25f, -15.f, 15.f, "%+.2f cm" },
             { "Lever fist toward its knuckles", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneOutCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
             { "Lever fist toward the wrist", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneTowardCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
             { "Lever grip sideways along the bar", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneAlongCm, 0.5f, -15.f, 15.f, "%+.1f cm" },

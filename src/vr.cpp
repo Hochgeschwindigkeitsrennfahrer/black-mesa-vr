@@ -15957,7 +15957,21 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             const bool gunFresh = cd.ms != 0 && GetTickCount() - cd.ms < 250;
             const bool fhFresh[2] = { fhd[0].ms && GetTickCount() - fhd[0].ms < 250,
                 fhd[1].ms && GetTickCount() - fhd[1].ms < 250 };
-            if (gunFresh || fhFresh[0] || fhFresh[1])
+            // Lever held: its bar line (the fist centre's line, LadderRungGrip)
+            // green, the door's pivot axis magenta (lever bar line rows).
+            Vector leverPt[2], leverAx[2], leverPivot[2], leverPivotAx[2];
+            bool leverOn[2] = { false, false };
+            for (int hh = 0; hh < 2; ++hh)
+            {
+                const ValvePin& vp = m_ValvePin[hh];
+                if (vp.valid && vp.lever && LadderRungGrip(hh == 0, leverPt[hh], leverAx[hh]))
+                {
+                    leverOn[hh] = true;
+                    leverPivot[hh] = vp.pivot;
+                    leverPivotAx[hh] = vp.leverBar;
+                }
+            }
+            if (gunFresh || fhFresh[0] || fhFresh[1] || leverOn[0] || leverOn[1])
             {
                 if (!gunFresh)
                     cd.count = 0;
@@ -16038,6 +16052,16 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     if ((d.proxy - d.target).LengthSqr() > 0.25f)
                         box(d.proxy, hb, D3DCOLOR_XRGB(255, 220, 0));
                     line(d.chest, d.proxy, d.armBlocked ? D3DCOLOR_XRGB(255, 40, 40) : D3DCOLOR_XRGB(120, 160, 255));
+                }
+                for (int hh = 0; hh < 2; ++hh)
+                {
+                    if (!leverOn[hh])
+                        continue;
+                    const Vector p = leverPt[hh] - body, pv = leverPivot[hh] - body;
+                    line(p - leverAx[hh] * 6.f, p + leverAx[hh] * 6.f, D3DCOLOR_XRGB(40, 255, 40));
+                    box(p, 0.3f, D3DCOLOR_XRGB(40, 255, 40));
+                    line(pv - leverPivotAx[hh] * 12.f, pv + leverPivotAx[hh] * 12.f, D3DCOLOR_XRGB(255, 0, 255));
+                    line(pv, p, D3DCOLOR_XRGB(255, 0, 255));
                 }
                 if (n)
                     device->DrawPrimitiveUP(D3DPT_LINELIST, n / 2, lines, sizeof(Vert));
@@ -19654,7 +19678,10 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // two offsets go with the hand (WrapGloveOnRung). In the handle's
             // turning frame they pushed the fist into the handle halfway
             // through the throw and out of it at the end.
-            point += valve.leverBar * (g.along * u);
+            // Bar line in the handle's frame (turns with the throw).
+            Vector across = CrossProduct(valve.leverBar, valve.leverOut);
+            VectorNormalize(across);
+            point += valve.leverBar * (g.along * u) + valve.leverOut * (g.barOut * u) + across * (g.barAcross * u);
             if (shiftKnuckles)
                 *shiftKnuckles = g.out * u;
             if (shiftWrist)
