@@ -1458,14 +1458,25 @@ namespace lever_tune
         return false;
     }
 
+    // Built-in tuning (the user's headset values; power switch 2026-12-08 on
+    // Office Complex); the file overrides. Also what the DEBUG rows count as
+    // unchanged and "Reset tab" puts back.
+    Grip Builtin(const char* name)
+    {
+        if (name && !strcmp(name, "faf_lever_handle.mdl"))
+            return Grip{ -3.5f, 1.f, 0.f, 0.f, 0.f, 0.35f, 0.15f, 30.f };      // power / lift switches
+        if (name && !strcmp(name, "jumpplatform_lever.mdl"))
+            return Grip{ -5.f, 1.5f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };     // Xen jump-platform levers
+        return Grip{};
+    }
+
     void Load()
     {
         if (g_Loaded)
             return;
         g_Loaded = true;
-        // Built-in tuning (the user's headset values 2026-12-07); the file overrides.
-        g_Grip["faf_lever_handle.mdl"] = Grip{ -3.5f, -2.5f, 0.f, 0.f, 0.f, 0.15f, 0.15f, 30.f };     // power / lift switches
-        g_Grip["jumpplatform_lever.mdl"] = Grip{ -5.f, 1.5f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };    // Xen jump-platform levers
+        for (const LeverModel& lm : kLeverModels)
+            g_Grip[lm.name] = Builtin(lm.name);
         std::ifstream in(Path());
         std::string line;
         int n = 0;
@@ -1521,6 +1532,24 @@ namespace lever_tune
         auto it = name ? g_Grip.find(name) : g_Grip.end();
         return it != g_Grip.end() ? it->second : Grip{};
     }
+}
+
+bool bmvr::LeverGripRowDefault(const float* f, float& def)
+{
+    if (!f)
+        return false;
+    const lever_tune::Grip g = lever_tune::Builtin(lever_tune::Name(lever_tune::g_HeldModel.load(std::memory_order_relaxed)));
+    const float fingers = g.curl >= 0.f ? g.curl : g_LadderGripCurl;   // as SyncLeverGripRows shows them
+    if (f == &g_LeverTuneFwdCm) def = g.fwd;
+    else if (f == &g_LeverTuneUpCm) def = g.up;
+    else if (f == &g_LeverTuneRightCm) def = g.right;
+    else if (f == &g_LeverTuneRollDeg) def = g.roll;
+    else if (f == &g_LeverTuneTiltDeg) def = g.tilt;
+    else if (f == &g_LeverTuneCurl) def = fingers;
+    else if (f == &g_LeverTuneThumbCurl) def = g.thumb >= 0.f ? g.thumb : fingers;
+    else if (f == &g_LeverTuneThumbSwingDeg) def = g.thumbSwing;
+    else return false;
+    return true;
 }
 
 void VR::SyncLeverGripRows()

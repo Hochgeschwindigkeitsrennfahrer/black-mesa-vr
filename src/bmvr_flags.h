@@ -1202,6 +1202,9 @@ namespace bmvr
     // DEBUG "LEVER GRIP TUNING" rows: the last held lever model's values (VR::SyncLeverGripRows, VR/lever_grip.txt).
     extern float g_LeverTuneFwdCm, g_LeverTuneUpCm, g_LeverTuneRightCm, g_LeverTuneRollDeg, g_LeverTuneTiltDeg,
         g_LeverTuneCurl, g_LeverTuneThumbCurl, g_LeverTuneThumbSwingDeg;
+    // Panel row `f` is a lever grip row: `def` = the held lever model's built-in
+    // value (unchanged marker, "Reset tab"), not a fixed default.
+    bool LeverGripRowDefault(const float* f, float& def);
     // VR panel DEBUG "AMMO HUD (SAVED PER WEAPON)": the ammo panel beside the gun
     // hand, for the weapon in the hand. Forward / sideways (+ = away from the
     // gun) / up in game units, tilt / turn / roll in degrees, size in game units

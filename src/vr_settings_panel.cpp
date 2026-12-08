@@ -1328,6 +1328,16 @@ namespace
                     ++changed;
                 }
             }
+            else if (float leverDef = 0.f; r.kind == RowKind::Number && bmvr::LeverGripRowDefault(r.f, leverDef))
+            {
+                // Per-model lever grip rows: back to the held lever's built-in values.
+                if (std::fabs(*r.f - leverDef) > 1e-4f)
+                {
+                    *r.f = leverDef;
+                    Game::logMsg("VR settings reset: %s -> %g", r.label, leverDef);
+                    ++changed;
+                }
+            }
             else if ((r.kind == RowKind::Number || r.kind == RowKind::Choice) && r.f
                 && (r.f == &bmvr::g_VmTuneSeatCm || r.f == &bmvr::g_VmTuneSeatDeg))
             {
@@ -2000,6 +2010,8 @@ namespace
         // so they must be marked and counted (user 2026-11-22: render fixes were not).
         if (float ammoDef = 0.f; bmvr::AmmoHudRowDefault(r.f, ammoDef))
             return std::fabs(*r.f - ammoDef) > 1e-4f;
+        if (float leverDef = 0.f; bmvr::LeverGripRowDefault(r.f, leverDef))
+            return std::fabs(*r.f - leverDef) > 1e-4f;
         if (r.f && (r.f == &bmvr::g_VmTuneSeatCm || r.f == &bmvr::g_VmTuneSeatDeg))
         {
             float cm = 0.f, deg = 0.f;
