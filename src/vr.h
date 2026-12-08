@@ -1378,6 +1378,7 @@ public:
         int model = -1;       // lever: handle model (lever_tune)
         Vector pivot{};       // lever: pivot origin
         Vector leverOut0{}, leverBar0{};   // lever: handle arm (pivot -> grip, unit) and bar direction at the grab
+        float leverOutLocal[3]{}, leverBarLocal[3]{};   // lever: the same in the handle prop's own axes
         Vector leverOut{}, leverBar{};     // lever: the same now (turned with the throw; lever_tune frame)
     };
     ValvePin m_ValvePin[2];

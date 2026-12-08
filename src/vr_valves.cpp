@@ -62,6 +62,7 @@ namespace
         int model = -1;      // lever: kLeverModels index (grip tuning)
         Vector grip{};       // lever: the handle's grip point now (world)
         Vector bar{};        // lever: the handle model's side axis (model +y) now (world): signs the bar direction
+        Vector hF{}, hR{}, hU{};   // lever: the handle prop's own axes now (from its angles)
     };
     // Client -> server: what each hand holds and the turn not yet applied.
     struct Shared
@@ -439,6 +440,7 @@ namespace
         int toggle = -1;
         Vector pivot{}, axis{}, grip{};
         Vector bar{};             // handle model +y in the world
+        Vector hF{}, hR{}, hU{};  // handle prop's forward / right / up in the world
         float radius = 0.f;
         float boundsTip = 0.f;    // handle model bounds' reach (log only: the bounds overshoot)
         bool known = false;       // handle model in kLeverModels
@@ -496,6 +498,9 @@ namespace
             return r;
         Vector fwd{}, right{}, up{};
         QAngle::AngleVectors(QAngle(cAng[0], cAng[1], cAng[2]), &fwd, &right, &up);
+        r.hF = fwd;
+        r.hR = right;
+        r.hU = up;
         Vector corners[8];
         Vector centre{};
         for (int i = 0; i < 8; ++i)
@@ -1085,6 +1090,9 @@ void VR::PhysicalValveServerTick(void* player)
             vi.radius = r.radius;
             vi.grip = r.grip;
             vi.bar = r.bar;
+            vi.hF = r.hF;
+            vi.hR = r.hR;
+            vi.hU = r.hU;
             vi.locked = r.locked;
             infos.push_back(vi);
         }
@@ -1241,8 +1249,22 @@ void VR::PhysicalValveStep()
                     }
                     s_driftMax = std::max(s_driftMax, drift);
                     pin.rim = v->grip;
-                    pin.leverOut = RotateAbout(pin.leverOut0, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
-                    pin.leverBar = RotateAbout(pin.leverBar0, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
+                    // The handle frame from the handle prop's own axes (the grab-time
+                    // arm / bar kept in its local coordinates), not turned about
+                    // the door axis by us (user 2026-12-08: a breaker bar line
+                    // tuned at the bottom was far off halfway; that turn's sign
+                    // is not the prop's on every door axis). Log how far off.
+                    auto fromLocal = [v](const float* l) { return v->hF * l[0] + v->hR * l[1] + v->hU * l[2]; };
+                    const Vector turned = RotateAbout(pin.leverOut0, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
+                    pin.leverOut = fromLocal(pin.leverOutLocal);
+                    pin.leverBar = fromLocal(pin.leverBarLocal);
+                    static int s_frameLogs = 0;
+                    const float offDeg = acosf(std::clamp(turned.Dot(pin.leverOut), -1.f, 1.f)) * 57.2958f;
+                    if (offDeg > 5.f && s_frameLogs < 10)
+                    {
+                        ++s_frameLogs;
+                        Game::logMsg("Lever: pivot %d handle frame from its own angles, the turned one was %.0f deg off (pos %.2f)", v->index, offDeg, v->pos);
+                    }
                 }
                 // (Levers: none; their axis runs along the handle bar.)
                 const Vector front = (body - v->origin).Dot(v->axis) >= 0.f ? v->axis : v->axis * -1.f;
@@ -1352,6 +1374,12 @@ void VR::PhysicalValveStep()
                     const float side = at->bar.Dot(at->axis);
                     pin.leverOut0 = pin.leverOut = arm;
                     pin.leverBar0 = pin.leverBar = side < 0.f ? at->axis * -1.f : at->axis;
+                    const Vector* hb[3] = { &at->hF, &at->hR, &at->hU };
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        pin.leverOutLocal[k] = pin.leverOut0.Dot(*hb[k]);
+                        pin.leverBarLocal[k] = pin.leverBar0.Dot(*hb[k]);
+                    }
                 }
                 pin.grabDeg = at->axisDeg;
                 pin.hapticDeg = at->axisDeg;

@@ -19683,6 +19683,10 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // is not parallel to the pivot): turned across the handle, then
             // tipped toward its end, in the handle's frame. Stick levers: the
             // line runs along the stick, so it tips toward the pivot axis.
+            // Base line = the handle prop's bar (vr_valves: from its own axes),
+            // so the rows below turn it in the same frame as the offsets.
+            if (!valve.stick && valve.leverBar.LengthSqr() > 0.25f)
+                axis = valve.leverBar;
             if (g.barTilt != 0.f || g.barTurn != 0.f)
             {
                 const Vector tipTo = valve.stick ? valve.leverBar : valve.leverOut;
