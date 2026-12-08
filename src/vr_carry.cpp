@@ -35,6 +35,7 @@
 #include "bmvr_flags.h"
 #include "bmvr_seh.h"
 #include "server_datamap.h"
+#include "in_buttons.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -114,7 +115,7 @@ namespace
     }
 
     // Server fields, resolved once per datamap.
-    struct PlayerFields { const void* map = nullptr; int useEntity = -1, absOrigin = -1, absVelocity = -1; } g_PlayerF;
+    struct PlayerFields { const void* map = nullptr; int useEntity = -1, absOrigin = -1, absVelocity = -1, buttonPressed = -1; } g_PlayerF;
     struct PickupFields { const void* map = nullptr; int grab = -1, attached = -1; } g_PickupF;
     struct PropFields
     {
@@ -131,8 +132,10 @@ namespace
         g_PlayerF.useEntity = FindField(map, "m_hUseEntity", kFieldEHandle);
         g_PlayerF.absOrigin = FindField(map, "m_vecAbsOrigin", kFieldPositionVector);
         g_PlayerF.absVelocity = FindField(map, "m_vecAbsVelocity", kFieldVector);
-        Game::logMsg("Physical carry: player fields useEntity 0x%X absOrigin 0x%X absVelocity 0x%X",
-            g_PlayerF.useEntity, g_PlayerF.absOrigin, g_PlayerF.absVelocity);
+        // PlayerUse reads it at 0xADC (stable 26768221, offsets.h kCBasePlayer_PlayerUse_Server).
+        g_PlayerF.buttonPressed = FindField(map, "m_afButtonPressed", kFieldInteger);
+        Game::logMsg("Physical carry: player fields useEntity 0x%X absOrigin 0x%X absVelocity 0x%X buttonPressed 0x%X",
+            g_PlayerF.useEntity, g_PlayerF.absOrigin, g_PlayerF.absVelocity, g_PlayerF.buttonPressed);
     }
 
     void ResolvePickup(const void* map)
@@ -621,6 +624,39 @@ void VR::PhysicalCarryServerTick(void* player)
                 g_C.restoreIndex, g_C.savedGroup, NowSec() - g_C.releaseT);
         }
     }
+}
+
+bool VR::CarryServerUseDrop(void* player, void(__thiscall* playerUse)(void*))
+{
+    if (!player || !playerUse)
+        return false;
+    const void* pmap = DataMapOf(player);
+    if (!pmap)
+        return false;
+    ResolvePlayer(pmap);
+    uint32_t useH = 0;
+    int pressed = 0;
+    if (!ReadAt(player, g_PlayerF.useEntity, useH) || useH == 0 || useH == 0xFFFFFFFFu
+        || !ReadAt(player, g_PlayerF.buttonPressed, pressed))
+        return false;
+    // The game's own path for a Use press while something is held
+    // (PlayerUse: pressed IN_USE -> ClearUseEntity -> Use(USE_OFF)), with
+    // the press only in m_afButtonPressed for this call.
+    if (!WriteAt(player, g_PlayerF.buttonPressed, pressed | IN_USE))
+        return false;
+    bool ok = false;
+    BMVR_TRY
+    {
+        playerUse(player);
+        ok = true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    WriteAt(player, g_PlayerF.buttonPressed, pressed);
+    uint32_t after = 0;
+    const bool dropped = ok && ReadAt(player, g_PlayerF.useEntity, after) && after != useH;
+    Game::logMsg("Carry: Use near a ladder sent to the server's PlayerUse only (no ladder mount): %s",
+        !ok ? "PlayerUse faulted" : dropped ? "dropped" : "still held");
+    return ok;
 }
 
 bool VR::PhysicalCarryNoteGripOpen()

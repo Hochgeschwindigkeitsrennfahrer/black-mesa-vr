@@ -1337,6 +1337,11 @@ public:
     // The grip holding a physical carry opened (UpdateUseGrab): snapshots the
     // hand velocity for the throw. True = a carried prop is in that hand (drop now).
     bool PhysicalCarryNoteGripOpen();
+    // Something held (server m_hUseEntity): runs the server's PlayerUse
+    // once with IN_USE only in m_afButtonPressed, so the held prop drops
+    // without the usercmd carrying a fresh IN_USE (LadderMove would mount a
+    // ladder in reach and swallow the press). False = nothing held / failed.
+    bool CarryServerUseDrop(void* serverPlayer, void(__thiscall* playerUse)(void*));
     // Physical carry throws use the grenade estimator (TryGetThrowVelocity)
     // on the carrying hand: Begin at the grab (samples that hand, pin pulled),
     // Release at the grip open, End after the throw.
