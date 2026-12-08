@@ -1364,6 +1364,15 @@ namespace
                     QR[i][j] = Q[i][0] * R[0][j] + Q[i][1] * R[1][j] + Q[i][2] * R[2][j];
             std::memcpy(R, QR, sizeof(QR));
         };
+        // Mirrored for the left glove (user 2026-12-08: a tilt tuned on the
+        // right hand turned the left one the same way in the world): the
+        // axes (knuckle line toward the index, curl centre -> knuckles) are
+        // mirror images on the two hands, so the mirror turn is the opposite angle.
+        if (!rightHand)
+        {
+            rollDeg = -rollDeg;
+            tiltDeg = -tiltDeg;
+        }
         if (rollDeg != 0.f)
             turnR(axis, rollDeg);
         if (tiltDeg != 0.f)
