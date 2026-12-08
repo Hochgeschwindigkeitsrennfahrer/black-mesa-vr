@@ -39,7 +39,7 @@ namespace
     constexpr int kSfRotateRoll = 64;        // SF_DOOR_ROTATE_ROLL
     constexpr int kSfRotatePitch = 128;      // SF_DOOR_ROTATE_PITCH
     using ServerDataMap::kFieldFloat; using ServerDataMap::kFieldVector; using ServerDataMap::kFieldInteger;
-    using ServerDataMap::kFieldBoolean; using ServerDataMap::kFieldEmbedded; using ServerDataMap::kFieldPositionVector;
+    using ServerDataMap::kFieldBoolean; using ServerDataMap::kFieldEmbedded; using ServerDataMap::kFieldPositionVector; using ServerDataMap::kFieldEHandle;
     constexpr float kNearHu = 192.f;         // valves published to the client within this of the player
     constexpr float kReleaseHu = 24.f;       // controller this farthest off its pin lets go
     constexpr float kLeverGrabHu = 7.f;      // hand this close to a lever's grip point grabs it
@@ -617,6 +617,92 @@ namespace
             Game::logMsg("Physical lever: handle %d drawn at size %.2f (was %.2f)", l.child, scale, was);
         }
     }
+
+    // Wheel models a valve can carry, by name: disc axis = the model's local
+    // z, disc centre at z = along, rim radius, disc half-thickness (units,
+    // from the .vvd). bms_valvewheel: stem from the origin to z ~10, rim at
+    // z 11..13, radius 13.5.
+    struct WheelModel { const char* name; float along, radius, half; };
+    constexpr WheelModel kWheelModels[] = {
+        { "bms_valvewheel.mdl", 12.f, 13.5f, 1.f },   // bm_c1a2c inserted crank (pdo_crank_inserted)
+    };
+
+    // The wheel the player sees, when it is a model parented to the valve
+    // (bm_c1a2c's inserted crank: the valve is an invisible clip brush
+    // turned 45 deg, the bms_valvewheel prop sits 6 u from its origin along
+    // the axis). The brush's bounds then say nothing about the disc (on a
+    // turned brush its width counts as depth: +-11.3 u there, hands pinned
+    // to a plane up to ~8 u off the drawn wheel), and the model's own bounds
+    // hold its stem too, so a known wheel model (kWheelModels) gives the
+    // disc. No known child: the brush's bounds, as before (an unknown
+    // child model is logged once, to add it).
+    void WheelFromModel(Game* game, int index, void* ent, WheelState& w)
+    {
+        if (!w.ok)
+            return;
+        const void* map = DataMapOf(ent);
+        uint32_t h = 0xFFFFFFFFu;
+        if (!map || !ReadBytes(ent, FieldOf(map, "m_hMoveChild", kFieldEHandle), &h, 4))
+            return;
+        static std::vector<int> s_logged;
+        const bool log = std::find(s_logged.begin(), s_logged.end(), index) == s_logged.end() && s_logged.size() < 64;
+        if (log)
+            s_logged.push_back(index);
+        const Vector axis = AxisFor(w.ang, w.axis);
+        for (int n = 0; n < 8 && h != 0xFFFFFFFFu; ++n)
+        {
+            void* child = game->ServerEntityByIndex(static_cast<int>(h & Offsets::kEHandleEntryMask));
+            const void* cm = child ? DataMapOf(child) : nullptr;
+            h = 0xFFFFFFFFu;
+            if (!cm)
+                break;
+            ReadBytes(child, FieldOf(cm, "m_hMovePeer", kFieldEHandle), &h, 4);
+            const char* model = nullptr;
+            ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4);
+            const WheelModel* wm = nullptr;
+            char name[96] = "";
+            BMVR_TRY
+            {
+                if (model)
+                {
+                    strncpy_s(name, model, _TRUNCATE);
+                    for (const WheelModel& k : kWheelModels)
+                        if (std::strstr(model, k.name))
+                            wm = &k;
+                }
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { wm = nullptr; }
+            Vector o{};
+            float a[3]{};
+            if (!wm)
+            {
+                if (log && std::strstr(name, ".mdl"))
+                    Game::logMsg("Valve: entity %d carries model %s (not a known wheel): disc from its bounds", index, name);
+                continue;
+            }
+            if (!ReadBytes(child, FieldOf(cm, "m_vecAbsOrigin", kFieldPositionVector), &o, 12)
+                || !ReadBytes(child, FieldOf(cm, "m_angAbsRotation", kFieldVector), a, 12))
+                continue;
+            Vector fwd{}, right{}, up{};
+            QAngle::AngleVectors(QAngle(a[0], a[1], a[2]), &fwd, &right, &up);
+            if (fabsf(up.Dot(axis)) < 0.9f)
+            {
+                if (log)
+                    Game::logMsg("Valve: entity %d wheel model %s not turned about the valve's axis (%.2f): disc from its bounds", index, name, up.Dot(axis));
+                continue;
+            }
+            Vector off = o + up * wm->along - w.origin;
+            const float planeOff = off.Dot(axis);
+            off -= axis * planeOff;
+            if (log)
+                Game::logMsg("Valve: entity %d disc from its model %s: rim %.1f disc %+.1f +-%.1f, hub %.1f u off the axis (bounds said rim %.1f disc %+.1f +-%.1f)",
+                    index, name, wm->radius + off.Length(), planeOff, wm->half, off.Length(), w.radius, w.planeOff, w.depth);
+            w.radius = wm->radius + off.Length();
+            w.planeOff = planeOff;
+            w.depth = wm->half;
+            return;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -852,6 +938,7 @@ void VR::PhysicalValveServerTick(void* player)
         if (!ent || !IsValveClass(DataMapOf(ent)))
             continue;
         WheelState w = ReadWheel(ent);
+        WheelFromModel(m_Game, index, ent, w);
         if (!w.ok)
             continue;
         const bool nowHeld = held[0] == index || held[1] == index;
@@ -879,6 +966,7 @@ void VR::PhysicalValveServerTick(void* player)
             {
                 SendUse(ent, player);
                 w = ReadWheel(ent);
+                WheelFromModel(m_Game, index, ent, w);
                 d->stuck = w.locked || w.disabled;
             }
             if (!d->stuck)
