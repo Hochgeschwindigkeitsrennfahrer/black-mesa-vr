@@ -628,6 +628,11 @@ namespace
     struct WheelModel { const char* name; float along, radius, rimLine, half; };
     constexpr WheelModel kWheelModels[] = {
         { "bms_valvewheel.mdl", 12.f, 13.5f, 12.f, 1.f },   // bm_c1a1c, bm_c1a2c inserted crank (pdo_crank_inserted)
+        // Measured 2026-12-09 from the .vvd (vertex radius / height bands),
+        // found by tools/interactables_audit.py: rim tube r 16..18.6 at z 2.9..6.1.
+        { "bs_pipe_valvewheel_big.mdl", 4.5f, 18.6f, 17.3f, 1.6f },          // bs_c3m0c steamer boss tank valves
+        // Azure Sheep (as_c5map05 gas pipe valves): flat rim r 12..16.5 at z 28.1..30.1.
+        { "metal_pipe_001b_valve_handle.mdl", 29.1f, 16.5f, 14.5f, 1.f },
     };
 
     // The wheel the player sees, when it is a model parented to the valve

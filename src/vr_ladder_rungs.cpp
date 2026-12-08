@@ -42,6 +42,9 @@ namespace
     const float kGasworks512[] = { 22.42f, 42.76f, 62.19f, 83.88f, 104.81f, 125.11f, 147.88f, 168.81f, 189.11f,
         211.88f, 232.81f, 253.11f, 275.88f, 296.81f, 317.11f, 339.88f, 360.81f, 381.11f, 403.88f, 424.81f, 445.11f,
         466.78f, 487.12f };
+    // Gasworks ladder top piece: two rungs (bm_c1a4e silo ladder; .vvd
+    // 2026-12-09, same depth / width as the 128/256/512 pieces).
+    const float kGasworksTop64[] = { 18.75f, 39.15f };
     const RungModel kModels[] = {
         { "props_c17/metalladder001.mdl", false, 0.0f, 10.5f, 8.f, 16.f, 8 },
         { "props_c17/metalladder002.mdl", false, 8.0f, 10.8f, 8.f, 16.f, 8 },
@@ -70,6 +73,7 @@ namespace
         { "props_gasworks/gasworks_128_ladder.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 5, kGasworks128 },
         { "props_gasworks/gasworks_256_ladder.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 11, kGasworks256 },
         { "props_gasworks/gasworks_512_ladder.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 23, kGasworks512 },
+        { "props_gasworks/gasworks_64_ladder_top.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 2, kGasworksTop64 },
         // metalladder002 pieces (Blue Shift uses them a lot): same rungs,
         // origin in the middle for _64/_96/a, the _nospprt ones without the
         // wall brackets (closer to the origin), _broken only its top three.

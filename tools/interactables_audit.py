@@ -103,7 +103,11 @@ def entities(b):
         e = {}
         for k, v in re.findall(r'"([^"]*)"\s+"([^"]*)"', blk):
             e.setdefault(k.lower(), v)   # first key wins (outputs repeat)
-        e['_outputs'] = re.findall(r'"(On\w+)"\s+"([^"]*)"', blk)
+        # Outputs: (output, target, input); BM separates fields with ESC, old maps with commas.
+        e['_outputs'] = []
+        for o, v in re.findall(r'"(On\w+)"\s+"([^"]*)"', blk):
+            f = re.split(r'[\x1b,]', v)
+            e['_outputs'].append((o, f[0].lower(), f[1].lower() if len(f) > 1 else ''))
         yield e
 
 def brush_models(b):
@@ -191,6 +195,35 @@ def find_maps(game_root, workshop, only):
         seen.add((g, m)); out.append((g, m, f))
     return out
 
+# ---------------------------------------------------------------- test groups
+# A "check" reason either belongs to a test group (same code path: one
+# headset test of a representative covers the rest, moderately) or is about
+# that spot alone (geometry: gaps, distances, unknown shapes). Group keys
+# are stable strings; labels say what one test shows.
+GROUPS = {}
+def group(key, label):
+    GROUPS.setdefault(key, label)
+    return key
+
+# Table entries measured offline but not tried in a headset yet: their spots
+# stay "check" (one group per model). Drop a name here once it is tested.
+UNTESTED_MODELS = {'bs_pipe_valvewheel_big.mdl', 'metal_pipe_001b_valve_handle.mdl', 'gasworks_64_ladder_top.mdl'}
+
+# Preferred representatives (already being worked on / easy to reach).
+PREFERRED = {
+    'bm:bm_c3a2b:ladder:fireescape_ladder',
+    'bm:bm_c1a2a:ladder:ceiling_hatch_ladder',
+    'bm:bm_c1a2c:ladder:ladder_elevatorshaft',
+    'bm:bm_c1a2c:valve:mrb_crank',
+}
+
+PARENT_KIND = {'func_door': 'slide', 'func_movelinear': 'slide', 'func_door_rotating': 'swing', 'func_rotating': 'swing',
+               'func_physbox': 'physbox', 'func_physbox_multiplayer': 'physbox', 'func_tracktrain': 'train', 'func_train': 'train'}
+PARENT_LABEL = {'slide': 'a part that slides (func_door / func_movelinear: drop-down fire escapes, sliding ladders)',
+                'swing': 'a part that swings (hatches, trapdoors)', 'physbox': 'a physics brush (func_physbox)',
+                'train': 'a train / lift (func_tracktrain / func_train)'}
+FREE_INPUTS = {'enablemotion', 'wake', 'break', 'enabledamageforces'}
+
 # ---------------------------------------------------------------- one map
 class Map:
     def __init__(self, game, name, b, tables):
@@ -208,6 +241,10 @@ class Map:
             pn = e.get('parentname', '').split(',')[0].lower()
             if pn:
                 self.children.setdefault(pn, []).append(e)
+        self.inputs = {}   # target name -> inputs any output sends it
+        for e in self.ents:
+            for o, t, i in e['_outputs']:
+                self.inputs.setdefault(t, set()).add(i)
         self.items = []
 
     def brush(self, e):
@@ -223,16 +260,23 @@ class Map:
         bb = self.brush(e)
         return add(o, tuple((bb[0][i] + bb[1][i]) / 2 for i in range(3))) if bb else o
 
-    def item(self, kind, e, pos, tier, reasons, info, extra_id=''):
+    def parent_class(self, e):
+        pn = e.get('parentname', '').split(',')[0].lower()
+        ps = self.by_name.get(pn, [])
+        return ps[0].get('classname', '?') if ps else None
+
+    def item(self, kind, e, pos, tier, reasons, info):
+        """reasons: list of (text, group key or None)."""
         name = e.get('targetname', '') or ''
-        hid = e.get('hammerid', '')
         key = name or ('%s@%d,%d,%d' % (e.get('classname'), round(pos[0]), round(pos[1]), round(pos[2])))
+        groups = sorted({g for _, g in reasons if g}) if tier == 'check' else []
         self.items.append({
-            'id': '%s:%s:%s:%s%s' % (self.game, self.name, kind, key, extra_id),
+            'id': '%s:%s:%s:%s' % (self.game, self.name, kind, key),
             'game': self.game, 'map': self.name, 'kind': kind, 'name': name or '(unnamed)',
-            'hammerid': hid, 'pos': [round(v) for v in pos],
+            'hammerid': e.get('hammerid', ''), 'pos': [round(v) for v in pos],
             'setpos': 'setpos %d %d %d' % (round(pos[0]), round(pos[1]), round(pos[2])),
-            'tier': tier, 'reasons': reasons, 'info': info,
+            'tier': tier, 'reasons': [t for t, _ in reasons], 'info': info,
+            'groups': groups, 'solo': tier == 'check' and any(g is None for _, g in reasons),
         })
 
     # ---- ladders (vr_ladder_rungs.cpp AddMapEntities + the 12-01 coverage audit)
@@ -265,79 +309,91 @@ class Map:
             if not (cls.startswith('prop_dynamic') or cls.startswith('prop_physics')):
                 continue
             pn = e.get('parentname', '')
-            pbase = pn.split(',')[0].lower()
-            if pn and pbase in self.by_name:
-                src = 'parented-attachment' if ',' in pn else 'parented'
+            pcls = self.parent_class(e)
+            if pn and pcls:
+                src = 'attachment' if ',' in pn else 'parent:' + PARENT_KIND.get(pcls, pcls)
             elif pn:
                 src = 'dangling-parent'   # game leaves it unparented: fixed
             elif cls.startswith('prop_physics'):
-                src = 'physics'
+                sf = int(e.get('spawnflags', '0') or 0)
+                freed = self.inputs.get((e.get('targetname') or '#').lower(), set()) & FREE_INPUTS
+                src = 'physics-freed' if freed else ('physics-frozen' if sf & 8 else 'physics-loose')
             else:
                 src = 'entity'
             place(m, vec(e['origin']), ent_angles(e), src)
-        lads = [e for e in self.ents if e.get('classname') == 'func_useableladder']
-        lines = []
-        for e in lads:
-            o = vec(e.get('origin'))
-            p0 = vec(e.get('point0', e.get('origin')))
-            p1 = vec(e.get('point1'))
-            lines.append((e, p0, p1))
+        moving_src = lambda s: s.startswith('parent:') or s in ('attachment', 'physics-freed', 'physics-loose')
+        lines = [(e, vec(e.get('point0', e.get('origin'))), vec(e.get('point1')))
+                 for e in self.ents if e.get('classname') == 'func_useableladder']
         for e, p0, p1 in lines:
             ax = sub(p1, p0)
             lo, hi = sorted((p0[2], p1[2]))
             def dxy(c):
                 t = max(0, min(1, (c[2] - p0[2]) / ax[2])) if abs(ax[2]) > 1 else 0
                 return math.hypot(c[0] - p0[0] - ax[0] * t, c[1] - p0[1] - ax[1] * t), t
-            near = [(c, n, lat, s) for c, n, lat, s in rungs if dxy(c)[0] < 40 and lo - 20 < c[2] < hi + 60]
-            zs = sorted(c[2] for c, *_ in near)
-            inside = [z for z in zs if lo < z < hi]
-            # Between rungs, and at the ends (the line runs on past the last
-            # rung to the floor above; a standing player reaches ~70 u up).
-            gap = max([y - x for x, y in zip(inside, inside[1:])] or [0])
-            end_gap = max(inside[0] - lo, hi - inside[-1]) if inside else hi - lo
-            dists = [dxy(c)[0] for c, *_ in near]
+            # Moving rungs sit at the map's start pose (a fire escape drawn up,
+            # a hatch closed): match them by the line's xy over a wider height.
+            near = [(c, n, lat, s) for c, n, lat, s in rungs if dxy(c)[0] < 40 and
+                    ((lo - 300 < c[2] < hi + 300) if moving_src(s) else (lo - 20 < c[2] < hi + 60))]
             sources = sorted({s for *_, s in near})
             models = sorted({n for _, n, _, _ in near})
-            mis = 0
-            for c, n, lat, s in near:
-                d, t = dxy(c)
-                v = (c[0] - p0[0] - ax[0] * t, c[1] - p0[1] - ax[1] * t)
-                L = math.hypot(*v) or 1
-                if abs(v[0] * lat[0] + v[1] * lat[1]) / L > 0.35:
-                    mis += 1
+            moving = any(moving_src(s) for s in sources)
             reasons, info = [], []
-            tier = 'ok'
-            def chk(r):
-                nonlocal tier
-                tier = 'check'; reasons.append(r)
             if not near:
-                chk('no rungs: the hands fall back to grabbing the ladder line (no glove on a rung)')
-                um = [n.split('/')[-1] for n, o, c in near_models if dxy(o)[0] < 72 and lo - 250 < o[2] < hi + 100]
+                um = sorted({n.split('/')[-1] for n, o, c in near_models if dxy(o)[0] < 72 and lo - 250 < o[2] < hi + 100})
                 if um:
-                    reasons.append('ladder models here not in the rung table: ' + ', '.join(sorted(set(um))))
+                    reasons.append(('no rungs; ladder models here not in the rung table: ' + ', '.join(um), None))
+                else:
+                    reasons.append(('no rung props (rungs are brushes or part of another model): the hands grab the ladder line',
+                                    group('ladder:no-rungs', 'Ladders without rung props: the hands fall back to grabbing the ladder line')))
+            elif moving:
+                info.append('rung spacing not checked: the rungs move, the map has them at their start pose')
             else:
+                zs = sorted(c[2] for c, *_ in near)
+                inside = [z for z in zs if lo < z < hi]
+                # Between rungs, and at the ends (the line runs on past the last
+                # rung to the floor above; a standing player reaches ~70 u up).
+                gap = max([y - x for x, y in zip(inside, inside[1:])] or [0])
+                end_gap = max(inside[0] - lo, hi - inside[-1]) if inside else hi - lo
                 if gap > 40:
-                    chk('rung gap %.0f u between rungs (nothing to grab there)' % gap)
+                    reasons.append(('rung gap %.0f u between rungs (nothing to grab there)' % gap, None))
                 if end_gap > 80:
-                    chk('%.0f u of ladder line past the end rungs (cage / missing model?)' % end_gap)
-            if dists and (min(dists) < 8 or max(dists) > 36):
-                chk('rungs %.0f..%.0f u from the ladder line (seen working: 9..35)' % (min(dists), max(dists)))
-            if mis:
-                chk('%d rungs run along the ladder instead of across it' % mis)
-            moving = [s for s in sources if s in ('parented', 'parented-attachment', 'physics')]
-            if 'parented-attachment' in sources:
-                chk('rung prop parented to an attachment: its live pose is not read (no rungs)')
-            if 'parented' in sources:
-                chk('rungs move with a parent (pose read live from the server)')
-            if 'physics' in sources:
-                chk('rungs on a physics prop (can be knocked loose; pose read live)')
-            if 'dangling-parent' in sources:
-                info.append('some rung props name a parent that does not exist (kept fixed)')
+                    reasons.append(('%.0f u of ladder line past the end rungs (cage / missing model?)' % end_gap, None))
+                dists = [dxy(c)[0] for c, *_ in near]
+                if min(dists) < 8 or max(dists) > 36:
+                    reasons.append(('rungs %.0f..%.0f u from the ladder line (seen working: 9..35)' % (min(dists), max(dists)), None))
+                mis = 0
+                for c, n, lat, s in near:
+                    d, t = dxy(c)
+                    v = (c[0] - p0[0] - ax[0] * t, c[1] - p0[1] - ax[1] * t)
+                    L = math.hypot(*v) or 1
+                    if abs(v[0] * lat[0] + v[1] * lat[1]) / L > 0.35:
+                        mis += 1
+                if mis:
+                    reasons.append(('%d rungs run along the ladder instead of across it' % mis, None))
+            for s in sources:
+                if s.startswith('parent:'):
+                    k = s[7:]
+                    reasons.append(('rungs move with %s (pose read live from the server)' % PARENT_LABEL.get(k, 'a ' + k),
+                                    group('ladder:rungs-' + k, 'Ladder rungs on ' + PARENT_LABEL.get(k, 'a moving ' + k))))
+                elif s == 'attachment':
+                    reasons.append(('rung prop parented to an attachment: its live pose is not read (no rungs)', None))
+                elif s == 'physics-freed':
+                    reasons.append(('rungs on a physics prop a script sets loose (pose read live)',
+                                    group('ladder:physics-freed', 'Physics ladder props that a script sets loose (pose read live)')))
+                elif s == 'physics-loose':
+                    reasons.append(('rungs on a loose physics prop (pose read live)',
+                                    group('ladder:physics-loose', 'Physics ladder props that are loose from the start')))
+                elif s == 'physics-frozen':
+                    info.append('rungs on a physics prop that never moves (motion disabled, no script frees it)')
+                elif s == 'dangling-parent':
+                    info.append('some rung props name a parent that does not exist (kept fixed)')
             if e.get('parentname'):
-                chk('the ladder itself is parented to "%s": it moves (lift / door), rungs may not follow' % e['parentname'])
+                reasons.append(('the ladder line itself moves with "%s": rungs may not follow' % e['parentname'],
+                                group('ladder:line-parented', 'Ladder lines parented to a moving part')))
             if e.get('startdisabled', '0') not in ('0', ''):
                 info.append('starts disabled (a map script enables it)')
-            # stacked sections (pull over the top fires at the joint)
+            if 'disable' in self.inputs.get((e.get('targetname') or '#').lower(), set()):
+                info.append('a script disables it at some point')
             tops = []
             for o2, q0, q1 in lines:
                 if o2 is e:
@@ -354,12 +410,16 @@ class Map:
             dis = [d for d in dis if math.hypot(d[0] - p0[0], d[1] - p0[1]) < 96 and lo - 64 < d[2] < hi + 64]
             if not dis:
                 info.append('no dismount nodes near (the game picks its own exit)')
+            for n in models:
+                if n in UNTESTED_MODELS:
+                    reasons.append(('rungs from %s: new table entry, not tried in a headset yet' % n,
+                                    group('ladder:new-model:' + n, 'Ladders using %s (rung table entry measured offline, untested)' % n)))
             info.append('rungs %d from %s, %s, height %.0f..%.0f' % (len(near), '/'.join(models) or '-', '/'.join(sources) or '-', lo, hi))
             bottom = p0 if p0[2] <= p1[2] else p1
-            self.item('ladder', e, bottom, tier, reasons, info)
+            self.item('ladder', e, bottom, 'check' if reasons else 'ok', reasons, info)
         for e in self.ents:
             if e.get('classname') == 'func_ladder':
-                self.item('ladder', e, self.centre(e), 'check', ['func_ladder brush ladder (no func_useableladder): never tested'], [])
+                self.item('ladder', e, self.centre(e), 'check', [('func_ladder brush ladder (no func_useableladder): never tested', None)], [])
 
     # ---- valves (PhysicalValveServerTick + WheelFromModel)
     def valves(self):
@@ -370,51 +430,57 @@ class Map:
             if not sf & 1024:
                 continue   # not usable by the player: the mod never lists it
             reasons, info = [], []
-            tier = 'ok'
-            def chk(r):
-                nonlocal tier
-                tier = 'check'; reasons.append(r)
             pos = self.centre(e)
             kids = self.children.get((e.get('targetname') or '#').lower(), [])
             kid_models = [k.get('model', '').lower().split('/')[-1] for k in kids if k.get('model', '').lower().endswith('.mdl')]
             known = [m for m in kid_models if m in self.wheels]
-            unknown = [m for m in kid_models if m not in self.wheels]
+            unknown = sorted(set(m for m in kid_models if m not in self.wheels))
             a = ent_angles(e)
             bb = self.brush(e)
+            if RIG.search(' '.join([e.get('targetname', ''), e.get('parentname', '')] + unknown).lower()):
+                self.item('valve', e, pos, 'ignore', [('scripted rig carrying %s (Xen creature / mover), not a hand valve' % (', '.join(unknown) or 'nothing'), None)], [])
+                continue
             if known:
                 info.append('wheel model %s on it' % known[0])
+                if known[0] in UNTESTED_MODELS:
+                    reasons.append(('wheel %s: new table entry, not tried in a headset yet' % known[0],
+                                    group('valve:new-model:' + known[0], 'Valves carrying %s (wheel table entry measured offline, untested)' % known[0])))
                 for k in kids:
                     if k.get('model', '').lower().split('/')[-1] in known:
                         f, l, u = axes(ent_angles(k))
                         fe, le, ue = axes(a)
                         ax = {0: le, 2: fe}.get(0 if sf & 128 else 2 if sf & 64 else 1, ue)
                         if abs(dot(u, ax)) < 0.9:
-                            chk('wheel model not turned about the valve axis: disc from brush bounds')
-            elif RIG.search(' '.join([e.get('targetname', ''), e.get('parentname', '')] + unknown).lower()):
-                tier = 'ignore'
-                reasons.append('scripted rig carrying %s (Xen creature / mover), not a hand valve' % ', '.join(sorted(set(unknown))))
+                            reasons.append(('wheel model not turned about the valve axis: disc from brush bounds', None))
             elif unknown:
-                chk('carries model %s (not a known wheel): disc from the brush bounds' % ', '.join(sorted(set(unknown))))
-            elif bb and tier != 'ignore':
+                m = unknown[0]
+                reasons.append(('carries model %s (not a known wheel): disc from the brush bounds' % ', '.join(unknown),
+                                group('valve:model:' + m, 'Valves carrying %s (not in kWheelModels): disc from the brush bounds' % m)))
+            elif bb:
                 ext = sorted(bb[1][i] - bb[0][i] for i in range(3))
                 info.append('brush wheel %.0fx%.0fx%.0f' % tuple(ext))
                 if not axis_aligned(a):
-                    chk('turned brush (angles %s): bounds overstate depth, hand may sit off the wheel' % e.get('angles'))
+                    reasons.append(('turned brush (angles %s): bounds overstate depth, hand may sit off the wheel' % e.get('angles'),
+                                    group('valve:turned-brush', 'Brush valves turned off the world axes')))
                 if ext[2] > 64 or ext[1] < 8:
-                    chk('brush %.0fx%.0fx%.0f does not look like a wheel' % tuple(ext))
+                    size = '%.0fx%.0fx%.0f' % tuple(ext)
+                    reasons.append(('brush %s does not look like a wheel' % size,
+                                    group('valve:brush:' + size, 'Brush valves of %s u (not wheel-shaped; one puzzle type)' % size)))
             else:
-                chk('no brush or model to size the wheel from')
+                reasons.append(('no brush or model to size the wheel from', None))
             rs = float(e.get('returnspeed', '0') or 0)
             if rs > 0:
                 info.append('springs back (returnspeed %g): re-gripping needs the other hand on it' % rs)
             if sf & 2048:
                 info.append('starts locked (a script unlocks it)')
-            if e.get('parentname') and tier != 'ignore':
-                chk('valve parented to "%s": it moves' % e['parentname'])
+            if e.get('parentname'):
+                pc = self.parent_class(e) or 'missing parent'
+                reasons.append(('valve parented to "%s" (%s): it moves' % (e['parentname'], pc),
+                                group('valve:moving:' + pc, 'Valves on a moving part (%s)' % pc)))
             dist = float(e.get('distance', '0') or 0)
             if dist >= 1080:
                 info.append('long turn (%g deg)' % dist)
-            self.item('valve', e, pos, tier, reasons, info)
+            self.item('valve', e, pos, 'check' if reasons else 'ok', reasons, info)
 
     # ---- levers (PhysicalValveServerTick + ReadLever)
     def levers(self):
@@ -440,28 +506,20 @@ class Map:
                 best = d
             km = kids[0].get('model', '').lower().split('/')[-1]
             lever_like = km in self.lever_tab or re.search(r'lever|handle|switch|breaker|throw', km)
-            if not best:
-                if lever_like:
-                    self.item('lever', d, o, 'use', ['pivot with handle %s but no usable button within 72 u and not Use-opens: the hands leave it alone' % km], [])
-                continue
             if not lever_like:
                 continue
-            reasons, info = [], []
-            tier = 'ok'
-            def chk(r):
-                nonlocal tier
-                tier = 'check'; reasons.append(r)
+            if not best:
+                self.item('lever', d, o, 'use', [('pivot with handle %s but no usable button within 72 u and not Use-opens: the hands leave it alone' % km, None)], [])
+                continue
             if km not in self.lever_tab:
-                self.item('lever', d, o, 'use', ['handle model %s not in kLeverModels: Use only' % km], [])
+                self.item('lever', d, o, 'use', [('handle model %s not in kLeverModels: Use only' % km, None)], [])
                 continue
             x, y, z, stick = self.lever_tab[km]
-            if km in LEVER_OFF:
-                tier = 'use'; reasons.append(LEVER_OFF[km])
-            elif stick:
-                tier = 'use'; reasons.append(LEVER_DEV[True])
+            reasons, info = [], []
+            off = LEVER_OFF.get(km) or (LEVER_DEV[True] if stick else None)
             dist = float(d.get('distance', '90') or 90)
             if abs(dist) < 3 or abs(dist) > 270:
-                chk('throw of %g deg: outside 3..270, the hands skip it' % dist)
+                reasons.append(('throw of %g deg: outside 3..270, the hands skip it' % dist, None))
             kf, kl, ku = axes(ent_angles(kids[0]))
             grip = add(add(add(vec(kids[0].get('origin')), kf, x), kl, y), ku, z)
             fe, le, ue = axes(ent_angles(d))
@@ -471,7 +529,7 @@ class Map:
             r = length(g)
             info.append('handle %s, grip %.0f u from the pivot, throw %g deg' % (km, r, dist))
             if r < 3 or r > 64:
-                chk('grip %.0f u from the pivot axis (3..64 expected): wrong pivot / handle pairing?' % r)
+                reasons.append(('grip %.0f u from the pivot axis (3..64 expected): wrong pivot / handle pairing?' % r, None))
             if best is d:
                 info.append('pivot is its own Use target (Use-opens)')
             else:
@@ -480,14 +538,38 @@ class Map:
                     info.append('button starts locked (a script unlocks it)')
                 near = [b for b, c in buttons if b is not best and length(sub(c, o)) < 72]
                 if near:
-                    chk('%d more buttons within 72 u: the nearest one is taken, may be the wrong one' % len(near))
+                    reasons.append(('%d more buttons within 72 u: the nearest one is taken, may be the wrong one' % len(near), None))
             if d.get('parentname'):
-                chk('pivot parented to "%s": it moves' % d['parentname'])
-            if int(d.get('spawnflags', '0') or 0) & 2048:
+                pc = self.parent_class(d) or 'missing parent'
+                reasons.append(('pivot parented to "%s" (%s): it moves' % (d['parentname'], pc),
+                                group('lever:moving:' + pc, 'Lever pivots on a moving part (%s)' % pc)))
+            if sf & 2048:
                 info.append('pivot starts locked')
-            self.item('lever', d, grip, tier, reasons, info)
+            if off:
+                # On the game's Use anyway: the hand checks do not apply yet.
+                info += ['when turned on: ' + t for t, _ in reasons]
+                self.item('lever', d, grip, 'use', [(off, None)], info)
+            else:
+                self.item('lever', d, grip, 'check' if reasons else 'ok', reasons, info)
 
 # ---------------------------------------------------------------- main
+GAME_ORDER = ['bm', 'bs', 'hc']
+
+def pick_reps(items):
+    """One representative per group: a preferred spot, else one whose only
+    check reason is this group, campaign maps first."""
+    order = lambda it: (GAME_ORDER.index(it['game']) if it['game'] in GAME_ORDER else 9, it['map'], it['name'])
+    out = {}
+    for key, label in GROUPS.items():
+        members = sorted([it for it in items if key in it['groups']], key=order)
+        if not members:
+            continue
+        pure = [it for it in members if it['groups'] == [key] and not it['solo']]
+        pref = [it for it in members if it['id'] in PREFERRED]
+        rep = (pref or pure or members)[0]
+        out[key] = {'label': label, 'rep': rep['id'], 'members': [it['id'] for it in members]}
+    return out
+
 def main():
     ap = argparse.ArgumentParser()
     steam = os.path.expanduser('~/.local/share/Steam/steamapps')
@@ -513,13 +595,20 @@ def main():
         ids[it['id']] = n + 1
         if n:
             it['id'] += '#%d' % (n + 1)
+    groups = pick_reps(items)
     if a.json:
         with open(a.json, 'w') as f:
             json.dump({'maps': len(maps), 'tables': {'rung_models': len(tables[0]), 'wheels': tables[1],
-                       'levers': sorted(tables[2])}, 'errors': errors, 'items': items}, f, indent=1)
+                       'levers': sorted(tables[2])}, 'errors': errors, 'groups': groups, 'items': items}, f, indent=1)
     from collections import Counter
     c = Counter((it['kind'], it['tier']) for it in items)
     print('%d maps; ' % len(maps) + ', '.join('%s %s %d' % (k, t, n) for (k, t), n in sorted(c.items())))
+    chk = [it for it in items if it['tier'] == 'check']
+    solo = [it for it in chk if it['solo']]
+    print('check: %d spots = %d test groups + %d spots with own geometry reasons (%d of them also in a group)'
+          % (len(chk), len(groups), len(solo), sum(1 for it in solo if it['groups'])))
+    for key, g in sorted(groups.items()):
+        print('group %-34s %2d spots, test %s' % (key, len(g['members']), g['rep']))
     for it in items:
         if a.all or it['tier'] != 'ok':
             print('%-5s %-6s %-3s %-16s %-28s %s' % (it['tier'], it['kind'], it['game'], it['map'], it['name'][:28], it['setpos']))
