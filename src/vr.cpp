@@ -5122,6 +5122,7 @@ void VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
         L4D2VROpenXrMenuQuadDesc menu{};
         GetMenuOverlayMetrics(menu.distanceMeters, menu.widthMeters, menu.offsetYMeters);
         menu.contentScale = bmvr::g_MenuPanelScale;
+        menu.backgroundScale = m_MenuBgPublishedScale;
         L4D2VR_PublishOpenXrMenuQuad(menu);
     }
     L4D2VR_PublishOpenXrSharedTexturePair(publishLeft, publishRight);
@@ -5506,17 +5507,23 @@ void* bmvr::NewUiWindow()
 
 void bmvr::NoteSharedTextureBound(void* device, void* texture)
 {
-    std::lock_guard<std::mutex> lock(g_SharedResMutex);
-    for (SharedResEntry& e : g_SharedRes)
+    bool known = false;
     {
-        if (e.texture == texture)
+        std::lock_guard<std::mutex> lock(g_SharedResMutex);
+        for (SharedResEntry& e : g_SharedRes)
         {
-            e.lastBind = ++g_SharedBindSeq;
-            ++e.binds;
-            return;
+            if (e.texture == texture)
+            {
+                e.lastBind = ++g_SharedBindSeq;
+                ++e.binds;
+                known = true;
+                break;
+            }
         }
     }
-    (void)device;
+    // Outside the lock: the grab may draw.
+    if (known && g_Game && g_Game->m_VR)
+        g_Game->m_VR->NoteNewUiLayerBound(static_cast<IDirect3DDevice9*>(device));
 }
 
 // New game UI: the shared texture the game device bound last = the top layer
@@ -22388,8 +22395,20 @@ void VR::ResolveMsaaEyesToSubmit(IDirect3DDevice9* device)
 static IDirect3DTexture9* g_PauseLayerCopyTex;
 static IDirect3DTexture9* g_PauseFrameCopyTex;
 static IDirect3DTexture9* g_TitleBloomTex[2];   // title layer glow (TitleLayerPremultiplied)
+// Main menu background split (VR::NoteNewUiLayerBound).
+static IDirect3DTexture9* g_MenuBgGrabTex;
+static IDirect3DTexture9* g_MenuUiLayerTex;
+
 static void ReleasePauseLayerCopies()
 {
+    for (IDirect3DTexture9** t : { &g_MenuBgGrabTex, &g_MenuUiLayerTex })
+    {
+        if (*t)
+        {
+            (*t)->Release();
+            *t = nullptr;
+        }
+    }
     for (IDirect3DTexture9*& t : g_TitleBloomTex)
     {
         if (t)
@@ -22429,6 +22448,109 @@ static IDirect3DTexture9* CachedPauseCopy(IDirect3DTexture9*& slot, IDirect3DDev
     if (FAILED(device->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, &slot, nullptr)))
         slot = nullptr;
     return slot;
+}
+
+// Main menu background split (MenuBackgroundSize, user 2026-12-08 A/B).
+float VR::MenuBackgroundSplitScale() const
+{
+    // Main menu with the new game UI only: there the menu is its own layer
+    // with alpha (DrawNewUiLayerTo). Classic VGUI menus are drawn straight
+    // into the frame; loading keeps the one picture.
+    if (!m_IsVREnabled || m_GameplayEligible || m_VrPhase != VrPhase::Menu2D)
+        return 0.f;
+    if (!bmvr::NewUiWindow())
+        return 0.f;
+    return bmvr::MenuBackgroundScale();
+}
+
+// The game binds its UI layer to draw it over the frame: RT0 then holds the
+// background map alone. Grab it once per Present.
+void VR::NoteNewUiLayerBound(IDirect3DDevice9* bindingDevice)
+{
+    if (!bindingDevice || m_CaptureReentry || MenuBackgroundSplitScale() <= 0.f)
+        return;
+    const uint32_t seq = m_MenuBgPresentSeq.load(std::memory_order_relaxed);
+    if (m_MenuBgGrabPresent.load(std::memory_order_relaxed) == seq)
+        return;
+    // The binding device arrives as an untyped pointer; use the game device
+    // through its interface (same object, proper COM pointer).
+    IDirect3DDevice9* device = nullptr;
+    if (!g_D3DVR9 || FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
+        return;
+    IDirect3DSurface9* rt = nullptr;
+    if (FAILED(device->GetRenderTarget(0, &rt)) || !rt)
+    {
+        device->Release();
+        return;
+    }
+    D3DSURFACE_DESC d{};
+    rt->GetDesc(&d);
+    const UINT ww = KnownWindowWidth(), wh = KnownWindowHeight();
+    bool ok = false;
+    if (d.Width >= 640 && d.Height >= 360 && d.Width == ww && d.Height == wh)
+    {
+        IDirect3DTexture9* tex = CachedPauseCopy(g_MenuBgGrabTex, device, d.Width, d.Height, D3DFMT_A8R8G8B8);
+        IDirect3DSurface9* dst = nullptr;
+        if (tex && SUCCEEDED(tex->GetSurfaceLevel(0, &dst)) && dst)
+        {
+            m_CaptureReentry = true;
+            ok = SUCCEEDED(device->StretchRect(rt, nullptr, dst, nullptr, D3DTEXF_NONE));
+            m_CaptureReentry = false;
+            dst->Release();
+        }
+    }
+    rt->Release();
+    device->Release();
+    m_MenuBgGrabPresent.store(seq, std::memory_order_relaxed);
+    if (ok)
+        m_MenuBgHaveGrab = true;
+    static int s_log;
+    if (s_log < 4)
+    {
+        ++s_log;
+        Game::logMsg("Main menu background grab at UI layer bind: rt %ux%u fmt=%u window %ux%u ok=%d",
+            d.Width, d.Height, static_cast<unsigned>(d.Format), ww, wh, ok ? 1 : 0);
+    }
+}
+
+// Present, 2D menu: left eye = the UI layer (alpha kept), right eye = the
+// grabbed background, both letterboxed like the one-picture menu so the
+// helper's crop fits both. false = not active (caller copies the frame).
+bool VR::CopyMenuBackgroundSplit(IDirect3DDevice9* device, bool& leftOk, bool& rightOk)
+{
+    m_MenuBgPresentSeq.fetch_add(1, std::memory_order_relaxed);
+    const float scale = MenuBackgroundSplitScale();
+    IDirect3DSurface9* bg = nullptr;
+    IDirect3DSurface9* ui = nullptr;
+    bool done = false;
+    if (scale > 0.f && m_MenuBgHaveGrab && g_MenuBgGrabTex && m_D9RightEyeSurface && device
+        && SUCCEEDED(g_MenuBgGrabTex->GetSurfaceLevel(0, &bg)) && bg)
+    {
+        D3DSURFACE_DESC bd{};
+        bg->GetDesc(&bd);
+        IDirect3DTexture9* uiTex = CachedPauseCopy(g_MenuUiLayerTex, device, bd.Width, bd.Height, D3DFMT_A8R8G8B8);
+        if (uiTex && SUCCEEDED(uiTex->GetSurfaceLevel(0, &ui)) && ui && DrawNewUiLayerTo(device, ui))
+        {
+            DrawMenuCursorOnSurface(device, ui);
+            leftOk = CopySurfaceLetterboxed(device, ui, m_D9LeftEyeSurface, bmvr::g_MenuPanelScale);
+            rightOk = CopySurfaceLetterboxed(device, bg, m_D9RightEyeSurface, bmvr::g_MenuPanelScale);
+            done = true;
+        }
+    }
+    if (ui)
+        ui->Release();
+    if (bg)
+        bg->Release();
+    if (scale <= 0.f)
+        m_MenuBgHaveGrab = false;
+    const float published = done ? scale : 0.f;
+    if (published != m_MenuBgPublishedScale)
+    {
+        Game::logMsg("Main menu background split %s (scale %.1f, grab=%d)",
+            done ? "on" : "off", scale, m_MenuBgHaveGrab ? 1 : 0);
+        m_MenuBgPublishedScale = published;
+    }
+    return done;
 }
 
 void VR::ReleaseVRRenderTargetsForDeviceReset()
@@ -25159,13 +25281,17 @@ void VR::SubmitVRTextures()
             {
                 m_CaptureReentry = true;
                 MsaaEyesTo1x(copyDev);
-                DrawMenuCursorOnSurface(copyDev, m_D9FrameColorSurface);
-                const bool leftOk = CopySurfaceLetterboxed(copyDev, m_D9FrameColorSurface, m_D9LeftEyeSurface,
-                    bmvr::g_MenuPanelScale);
+                bool leftOk = false;
                 bool rightOk = true;
-                if (m_D9RightEyeSurface)
-                    rightOk = CopySurfaceLetterboxed(copyDev, m_D9FrameColorSurface, m_D9RightEyeSurface,
+                if (!CopyMenuBackgroundSplit(copyDev, leftOk, rightOk))
+                {
+                    DrawMenuCursorOnSurface(copyDev, m_D9FrameColorSurface);
+                    leftOk = CopySurfaceLetterboxed(copyDev, m_D9FrameColorSurface, m_D9LeftEyeSurface,
                         bmvr::g_MenuPanelScale);
+                    if (m_D9RightEyeSurface)
+                        rightOk = CopySurfaceLetterboxed(copyDev, m_D9FrameColorSurface, m_D9RightEyeSurface,
+                            bmvr::g_MenuPanelScale);
+                }
                 m_CaptureReentry = false;
                 copyDev->Release();
                 static int s_monoCopyLog;

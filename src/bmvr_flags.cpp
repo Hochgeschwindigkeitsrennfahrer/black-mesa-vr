@@ -621,6 +621,7 @@ namespace bmvr
     float g_HudDistance = 1.05f;
     float g_HudSize = 0.70f;
     float g_MenuPanelScale = 0.70f;
+    float g_MenuBackgroundSize = 0.f;
     float g_MenuForwardMeters = 1.4f;
     float g_MenuWidthMeters = 1.6f;
     float g_MenuHeightOffsetMeters = -0.02f;
@@ -1153,6 +1154,8 @@ namespace bmvr
                 g_HudLeadingZeros = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "GunAutoPose") == 0)
                 g_GunAutoPose = static_cast<float>(std::clamp(atoi(val), 0, 2));
+            else if (std::strcmp(n, "MenuBackgroundSize") == 0)
+                g_MenuBackgroundSize = static_cast<float>(std::clamp(atoi(val), 0, 3));
             else if (std::strcmp(n, "AimMarker") == 0)
             {
                 const int v = atoi(val);
@@ -3673,5 +3676,12 @@ namespace bmvr
         width = g_FramebufferWidth;
         height = g_FramebufferHeight;
         return true;
+    }
+
+    float MenuBackgroundScale()
+    {
+        static const float kScale[] = { 0.f, 1.5f, 2.f, 3.f };
+        const int i = static_cast<int>(g_MenuBackgroundSize + 0.5f);
+        return (i >= 1 && i <= 3) ? kScale[i] : 0.f;
     }
 }

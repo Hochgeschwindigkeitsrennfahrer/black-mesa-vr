@@ -1835,6 +1835,17 @@ public:
     std::atomic<bool> m_PauseHudSkipVgui{ false };
     IDirect3DTexture9* NewUiLayerTexture();
     bool DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst);
+    // Main menu background on its own quad (MenuBackgroundSize, new game UI):
+    // the scale the helper gets (0 = off), the backbuffer grabbed when the
+    // game binds its UI layer (= the background map before the UI goes over
+    // it), and the eye copies at publish (left = UI with alpha, right = map).
+    float MenuBackgroundSplitScale() const;
+    void NoteNewUiLayerBound(IDirect3DDevice9* device);
+    bool CopyMenuBackgroundSplit(IDirect3DDevice9* device, bool& leftOk, bool& rightOk);
+    std::atomic<uint32_t> m_MenuBgGrabPresent{ 0 };   // m_MenuBgPresentSeq of the last grab
+    std::atomic<uint32_t> m_MenuBgPresentSeq{ 1 };
+    bool m_MenuBgHaveGrab = false;
+    float m_MenuBgPublishedScale = 0.f;   // what the eyes hold now (sent with the menu quad)
     bool IntersectMenuPanelUv(float& u, float& v);
     // Paint complete: copy the HUD RT to the publish surface, then flag it.
     void NoteHudPainted();

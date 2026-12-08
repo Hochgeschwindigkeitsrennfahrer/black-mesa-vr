@@ -10639,6 +10639,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                             float menuWidthM = 1.6f;
                             float menuOffsetYM = -0.02f;
                             float menuContentScale = 0.70f;
+                            float menuBackgroundScale = 0.0f;
                             {
                                 L4D2VROpenXrMenuQuadDesc mq{};
                                 if (m_Bridge.ReadMenuQuad(mq))
@@ -10651,6 +10652,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                                         menuOffsetYM = mq.offsetYMeters;
                                     if (std::isfinite(mq.contentScale) && mq.contentScale >= 0.2f && mq.contentScale <= 1.0f)
                                         menuContentScale = mq.contentScale;
+                                    if (std::isfinite(mq.backgroundScale) && mq.backgroundScale > 1.0f && mq.backgroundScale <= 4.0f)
+                                        menuBackgroundScale = mq.backgroundScale;
                                 }
                             }
                             L4D2VROpenXrOverlayDesc menu{};
@@ -10683,10 +10686,55 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                                 crop.extent.width = cw;
                                 crop.extent.height = ch;
                             }
+                            // Main menu background split (bridge v20): the right
+                            // eye holds the background map alone, the left eye the
+                            // menu with alpha. The map goes on its own quad first
+                            // (behind), twice as far and backgroundScale times the
+                            // menu's angular size; the menu blends over it.
+                            const bool menuBackgroundSplit = menuBackgroundScale > 1.0f
+                                && m_Eyes.size() > 1 && m_Eyes[1].handle != XR_NULL_HANDLE
+                                && overlayLayerCount + 1 < overlayLayers.size();
+                            if (menuBackgroundSplit)
+                            {
+                                L4D2VROpenXrOverlayDesc bg = menu;
+                                bg.distanceMeters = menu.distanceMeters * 2.0f;
+                                bg.widthMeters = menu.widthMeters * 2.0f * menuBackgroundScale;
+                                bg.heightMeters = bg.widthMeters * 9.0f / 16.0f;
+                                bg.offsetMeters[1] = menu.offsetMeters[1] * 2.0f;
+                                XrCompositionLayerQuad& bgQuad = overlayLayers[overlayLayerCount++];
+                                bgQuad.type = XR_TYPE_COMPOSITION_LAYER_QUAD;
+                                bgQuad.next = nullptr;
+                                bgQuad.layerFlags = 0;
+                                bgQuad.space = m_AppSpace;
+                                bgQuad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                                bgQuad.subImage.swapchain = m_Eyes[1].handle;
+                                bgQuad.subImage.imageArrayIndex = 0;
+                                bgQuad.subImage.imageRect = crop;
+                                bgQuad.pose = BuildOverlayPose(
+                                    bg,
+                                    locatedViews,
+                                    locatedCount,
+                                    haveMenuCenter ? &menuCenter : nullptr);
+                                bgQuad.size.width = bg.widthMeters;
+                                bgQuad.size.height = bg.heightMeters;
+                            }
+                            static float s_loggedMenuBackground = -1.0f;
+                            const float menuBackgroundShown = menuBackgroundSplit ? menuBackgroundScale : 0.0f;
+                            if (s_loggedMenuBackground != menuBackgroundShown)
+                            {
+                                s_loggedMenuBackground = menuBackgroundShown;
+                                m_Log.Print("OpenXR 2D menu: background map quad %s (scale %.1f)",
+                                    menuBackgroundSplit ? "on, behind the menu" : "off", menuBackgroundShown);
+                            }
                             XrCompositionLayerQuad& quad = overlayLayers[overlayLayerCount++];
                             quad.type = XR_TYPE_COMPOSITION_LAYER_QUAD;
                             quad.next = nullptr;
-                            quad.layerFlags = 0;
+                            // The menu over the map: the UI layer's own alpha
+                            // (straight, like the pause menu's QML layer).
+                            quad.layerFlags = menuBackgroundSplit
+                                ? (XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT
+                                    | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT)
+                                : 0;
                             quad.space = m_AppSpace;
                             quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
                             quad.subImage.swapchain = m_Eyes[0].handle;

@@ -798,7 +798,8 @@ void L4D2VR_PublishOpenXrMenuQuad(const L4D2VROpenXrMenuQuadDesc& menu)
     const L4D2VROpenXrMenuQuadDesc& cur = state->menuQuad;
     if (state->menuQuadGeneration != 0
         && cur.distanceMeters == menu.distanceMeters && cur.widthMeters == menu.widthMeters
-        && cur.offsetYMeters == menu.offsetYMeters && cur.contentScale == menu.contentScale)
+        && cur.offsetYMeters == menu.offsetYMeters && cur.contentScale == menu.contentScale
+        && cur.backgroundScale == menu.backgroundScale)
         return;
     L4D2VR_SeqlockBegin(state->menuQuadGeneration);
     state->menuQuad = menu;

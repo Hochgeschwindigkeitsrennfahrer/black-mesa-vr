@@ -26,7 +26,7 @@ inline void L4D2VR_SeqlockAcquire()
 }
 
 constexpr uint32_t L4D2VR_OPENXR_BRIDGE_MAGIC = 0x5258344Cu; // L4XR
-constexpr uint32_t L4D2VR_OPENXR_BRIDGE_VERSION = 19;
+constexpr uint32_t L4D2VR_OPENXR_BRIDGE_VERSION = 20;
 // 13: XR_KHR_visibility_mask hidden triangle list (NDC xy per eye).
 // 14: helperConsumingFrameId / helperConsumedFrameId (helper -> game blit
 //     progress; the game reuses a publish slot only once the helper's blit
@@ -38,6 +38,8 @@ constexpr uint32_t L4D2VR_OPENXR_BRIDGE_VERSION = 19;
 // 19: stagePose (STAGE space origin located in the LOCAL app space; the
 //     room's floor + forward, for menus anchored to the room front) and
 //     L4D2VROpenXrOverlayDesc.anchorPosition (OVERLAY_FLAG_ANCHOR_POSE).
+// 20: L4D2VROpenXrMenuQuadDesc.backgroundScale (main menu: the background
+//     map alone in the right eye, shown as a bigger quad behind the menu).
 // L4D2VROpenXrRuntimeViewConfigDesc.reserved0: 0 = recommended size only
 // (CreateDevice), 1 = xrLocateViews FOV (InitOpenXR stereo fusion).
 constexpr uint32_t L4D2VR_OPENXR_RUNTIME_VIEW_SIZE_ONLY = 0;
@@ -350,6 +352,11 @@ struct L4D2VROpenXrMenuQuadDesc
     float widthMeters = 0.0f;
     float offsetYMeters = 0.0f;
     float contentScale = 0.0f;
+    // v20, main menu only. > 1: the left eye holds the menu with alpha and
+    // the right eye the background map alone (same letterbox); the helper
+    // shows the right eye as a second quad this many times the menu's angular
+    // size, behind it. 0 = one opaque menu picture (left eye) as before.
+    float backgroundScale = 0.0f;
 };
 
 struct L4D2VROpenXrControllerPoseDesc
