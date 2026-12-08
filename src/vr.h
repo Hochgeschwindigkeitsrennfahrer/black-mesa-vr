@@ -1834,7 +1834,8 @@ public:
     void SetPauseHudSkipVgui(bool skip) { m_PauseHudSkipVgui.store(skip, std::memory_order_release); }
     std::atomic<bool> m_PauseHudSkipVgui{ false };
     IDirect3DTexture9* NewUiLayerTexture();
-    // maxDarkAlpha < 1: dark pixels (the menu backdrop) at most that opaque.
+    // maxDarkAlpha < 1: the translucent menu backdrop (alpha ~0.74) shown at that
+    // opacity; opaque pixels unchanged.
     bool DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst, float maxDarkAlpha = 1.f);
     // Main menu background on its own quad (MenuBackgroundSize, new game UI):
     // the scale the helper gets (0 = off), the backbuffer grabbed when the

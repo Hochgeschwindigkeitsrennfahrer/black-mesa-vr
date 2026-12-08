@@ -23656,9 +23656,11 @@ static IDirect3DPixelShader9* CompileLayerShader(IDirect3DDevice9* device, Layer
     return s_ps;
 }
 
-// Main menu over the background map (MenuBackdropOpacity): dark pixels (the
-// game's ~0.74 black backdrop) capped at c0.x alpha; anything with colour
-// (text, highlights, edges) eases back to its own alpha by brightness 0.25.
+// Main menu over the background map (MenuBackdropOpacity): the game's
+// translucent backdrop (beige-grey, alpha ~0.74) is scaled so it shows at
+// c0.x opacity; opaque pixels (text, save thumbnails) keep theirs, easing in
+// between alpha 0.93 and 0.99. Keying on dark colour (f3e9ada) missed the
+// beige backdrop and made the black in save thumbnails see-through (user).
 static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
 {
     static LayerShaderCache s_cache;
@@ -23667,9 +23669,9 @@ static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
         "float4 k : register(c0);\n"
         "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
         "  float4 c = tex2D(s, uv);\n"
-        "  float m = max(c.r, max(c.g, c.b));\n"
-        "  float lim = lerp(k.x, 1.0, saturate(m * 4.0));\n"
-        "  return float4(c.rgb, min(c.a, lim));\n"
+        "  float scale = min(1.0, k.x / 0.74);\n"
+        "  float keep = smoothstep(0.93, 0.99, c.a);\n"
+        "  return float4(c.rgb, c.a * lerp(scale, 1.0, keep));\n"
         "}\n";
     return CompileLayerShader(device, s_cache, kSrc, sizeof(kSrc) - 1, "menu_backdrop.hlsl");
 }
