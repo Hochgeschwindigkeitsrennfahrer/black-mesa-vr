@@ -14903,6 +14903,16 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         s_ladderUseLogged = true;
         cmd->buttons &= ~IN_USE;
     }
+    // Carrying a prop (physical carry or the game's own): Use is the drop
+    // (UpdateUseGrab's drop pulse), not a ladder mount. It passes the
+    // near-ladder filter below (user 2026-12-08: near a ladder the prop
+    // would not let go), and on the press tick the sent aim turns away from
+    // the ladder: LadderMove mounts on a fresh IN_USE only while
+    // LookingAtLadder (flat view forward towards it), and PlayerUse drops a
+    // held prop without an aim trace. Without that the drop also put the
+    // player on the ladder, where the stick climbed (hands-only ladders).
+    static bool s_prevCmdUse = false;
+    const bool carryUse = m_VR && (m_VR->CarriedPropClientEntity() != nullptr || m_VR->GrabControllerRecentlyActive());
     if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::g_PhysicalLadders && !bmvr::g_LadderStickClimb
         && !onLadderNow && !m_VR->m_LadderMountActive.load(std::memory_order_relaxed)
         && m_Game->m_EngineTrace && m_VR->m_SetupOrigin.LengthSqr() > 1.f)
@@ -14911,7 +14921,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         Vector bottoms[32], tops[32];
         const int n = m_Game->LocalPlayerAbsOrigin(origin) ? m_Game->CollectLadders(bottoms, tops, 32) : 0;
         bool nearLadder = false;
-        for (int i = 0; i < n && !nearLadder; ++i)
+        Vector nearest{};
+        float nearestD2 = 1e18f;
+        for (int i = 0; i < n; ++i)
         {
             const Vector axis = tops[i] - bottoms[i];
             const float len2 = axis.LengthSqr();
@@ -14921,9 +14933,34 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const float dx = c.x - origin.x, dy = c.y - origin.y;
             const float zLo = (std::min)(bottoms[i].z, tops[i].z) - 72.f;
             const float zHi = (std::max)(bottoms[i].z, tops[i].z) + 72.f;
-            nearLadder = dx * dx + dy * dy < 120.f * 120.f && origin.z > zLo && origin.z < zHi;
+            const float d2 = dx * dx + dy * dy;
+            if (d2 < 120.f * 120.f && origin.z > zLo && origin.z < zHi)
+            {
+                nearLadder = true;
+                if (d2 < nearestD2)
+                {
+                    nearestD2 = d2;
+                    nearest = c;
+                }
+            }
         }
-        if (nearLadder)
+        if (nearLadder && carryUse)
+        {
+            if (!s_prevCmdUse)
+            {
+                const float ax = origin.x - nearest.x, ay = origin.y - nearest.y;
+                if (ax * ax + ay * ay > 0.25f)
+                {
+                    cmd->viewangles.y = atan2f(ay, ax) * 180.f / 3.14159265f;
+                    cmd->viewangles.x = 0.f;
+                }
+                else
+                    cmd->viewangles.y += 180.f;   // on the ladder line: anything but the current facing
+                Game::logMsg("Ladder: Use while carrying near a ladder = drop; aim turned away from the ladder for the press (no mount)");
+            }
+            s_ladderUseLogged = true;
+        }
+        else if (nearLadder)
         {
             Vector dir{};
             QAngle::AngleVectors(cmd->viewangles, &dir, nullptr, nullptr);
@@ -14951,6 +14988,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         }
     }
     applyLadderButtons();
+    s_prevCmdUse = (cmd->buttons & IN_USE) != 0;
     if (m_VR->m_ProcessInputEnabled)
         ApplyStopBrake(m_Game, m_VR, cmd);
 
