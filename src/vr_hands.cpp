@@ -2591,7 +2591,6 @@ bool BmVrGloves::DrawForEye(
         // after the fist measurements above, which must stay controller-based);
         // once it is in (or off the rail) the glove eases back over 0.2 s.
         Vector clipEase(0.f, 0.f, 0.f);
-        bool shiftHeld = false;
         if (i == 0)
         {
             const unsigned ms = MagReload::g_GloveShiftMs.load(std::memory_order_relaxed);
@@ -2611,8 +2610,6 @@ bool BmVrGloves::DrawForEye(
                 world.m[14] += w * sh.z;
                 if (age >= 60)
                     clipEase = sh * w;
-                else
-                    shiftHeld = true;
             }
         }
         // Tau / gluon side handle: the glove takes Black Mesa's own left
@@ -2774,14 +2771,6 @@ bool BmVrGloves::DrawForEye(
             }
             for (int k = 0; k < 3; ++k)
                 MagReload::g_LeftClipEase[k].store((&clipEase.x)[k], std::memory_order_relaxed);
-            float now12[12], nowUnit = 0.f;
-            if (drawnClip >= 0 && !shiftHeld && !g_MagAnchorOn
-                && LeftClipWristRel(hand.asset, world, *origins[0], *angles[0], now12, nowUnit))
-            {
-                for (int k = 0; k < 12; ++k)
-                    MagReload::g_LeftClipWristNow[k].store(now12[k], std::memory_order_relaxed);
-                MagReload::g_LeftClipWristNowMs.store(nowMs ? nowMs : 1, std::memory_order_relaxed);
-            }
         }
         if (hudWrist0)
         {

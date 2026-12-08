@@ -309,13 +309,6 @@ namespace MagReload
     // of the hand and back in). A shift still held (a magazine on its rail)
     // is not in it: that is placed from the rail, not from the hand.
     extern std::atomic<float> g_LeftClipEase[3];
-    // The same wrist as g_LeftClipWrist but as the glove is finally drawn,
-    // every ease in (the shift fading out and the turn back from the rail
-    // lock), not while a shift or turn lock is still held. The magazine
-    // pulled out by hand is placed from it (user 2026-12-06: off the rail it
-    // sat at the final turn while the hand was still turning back).
-    extern std::atomic<float> g_LeftClipWristNow[12];
-    extern std::atomic<unsigned> g_LeftClipWristNowMs;
     // Which reload-clip hand pose the left glove should take now
     // (ClipHandPose::Id, -1 = none): magazine in the hand, MP5 bolt or
     // glock slide held.

@@ -3981,7 +3981,7 @@ namespace
         // Classify once per sequence change instead of three lowercase passes
         // + ~30 strstr on every CalcViewModelView. The label is a copy, so the
         // header + sequence index identify it.
-        struct LabelClass { unsigned char* hdr; int seq; char text[16]; bool action; bool loco; bool equip; bool beamHide; bool lowered; bool delta; bool scope; bool fireKick; bool liveIdle; };
+        struct LabelClass { unsigned char* hdr; int seq; char text[16]; bool action; bool loco; bool equip; bool beamHide; bool lowered; bool delta; bool scope; bool fireKick; };
         static LabelClass s_lc{ nullptr, -1 };
         if (!label || hdr != s_lc.hdr || seq != s_lc.seq
             || std::strncmp(s_lc.text, label, sizeof(s_lc.text) - 1) != 0)
@@ -4004,7 +4004,6 @@ namespace
             s_lc.lowered = false;
             s_lc.scope = false;
             s_lc.fireKick = false;
-            s_lc.liveIdle = false;
             if (label)
             {
                 char lb[96]{};
@@ -4024,12 +4023,6 @@ namespace
                 // Crossbow idletoscope (and any to/from-scope clip): brings the
                 // gun up to the flat camera.
                 s_lc.scope = std::strstr(lb, "scope") != nullptr;
-                // Snark (user 2026-12-06): its idle / fidget clips are the
-                // snark squirming in the hand, so they play (the hand itself
-                // is held still, GrenadeHoldCorrection). Not idletolow /
-                // idletosprint.
-                s_lc.liveIdle = std::strncmp(lb, "idle", 4) == 0 && !std::strstr(lb, "to")
-                    && StudioHdrMatchesModel(hdr, "models/weapons/v_squeak.mdl");
             }
             if (bmvr::g_AimDebug)
                 Game::logMsg("AimDebug viewmodel seq %d '%s' action=%d loco=%d beamHide=%d tick=%lu",
@@ -4332,7 +4325,11 @@ namespace
         // Never rewrite m_nSequence. Freeze cycle/rate only for explicit
         // sprint/swim/walk/run/bob/idle/fidget. Never freeze draw/holster/
         // reload/fire/attack. If idle zeroed playbackRate, restore 1 on action.
-        if (isLoco && !isAction && !s_lc.liveIdle)
+        // Snark idle frozen too (user 2026-12-08: its squirming idle moved
+        // the hand, which feels wrong in VR). TODO: let the snark's idle play
+        // again once the hand is held still through it (GrenadeHoldCorrection
+        // in idle, anchor taken after the draw blend), after the release.
+        if (isLoco && !isAction)
             freeze();
         else
             restoreRate();
@@ -8891,13 +8888,6 @@ namespace
                 float W[12];
                 for (int k = 0; k < 12; ++k)
                     W[k] = MagReload::g_LeftClipWrist[k].load(std::memory_order_relaxed);
-                // In the hand: the glove's wrist as drawn, eases in (its turn
-                // back from the rail lock too), MagReload::g_LeftClipWristNow.
-                const unsigned nowWristMs = MagReload::g_LeftClipWristNowMs.load(std::memory_order_relaxed);
-                const bool wristNow = st == MagReload::kInHand && nowWristMs != 0 && now - nowWristMs < 100;
-                if (wristNow)
-                    for (int k = 0; k < 12; ++k)
-                        W[k] = MagReload::g_LeftClipWristNow[k].load(std::memory_order_relaxed);
                 Vector ax[3];
                 for (int c = 0; c < 3; ++c)
                     ax[c] = hf * W[0 * 4 + c] + hr * W[1 * 4 + c] + hu * W[2 * 4 + c];
@@ -8927,7 +8917,7 @@ namespace
                 v.z = grasp[2] * unit + (centre[2] - grasp[2]) * vmScale;
                 magAnchor = wo + ax[0] * v.x + ax[1] * v.y + ax[2] * v.z;
                 // With the glove as it eases (MagReload::g_LeftClipEase).
-                if (st == MagReload::kInHand && !wristNow)
+                if (st == MagReload::kInHand)
                     magAnchor = magAnchor + Vector(MagReload::g_LeftClipEase[0].load(std::memory_order_relaxed),
                         MagReload::g_LeftClipEase[1].load(std::memory_order_relaxed),
                         MagReload::g_LeftClipEase[2].load(std::memory_order_relaxed));
@@ -8939,30 +8929,6 @@ namespace
                 // palm (baked from it), so its pose goes in as baked.
                 if (weapon == MagReload::kWeaponGlock && !bmvr::IsBlueShift())
                 {
-                    // About the controller the hand is set on: with a desktop
-                    // editor controller offset (VR/hand_poses.txt "mag controller
-                    // move / turn") the glove is turned against the real
-                    // controller, and these turns about the real one's axes put
-                    // the magazine beside the hand (user 2026-12-06). D's
-                    // rotation carries the axes with the hand, as the editor
-                    // preview has them (fixed in the hand's frame).
-                    Vector gf = hf, gr = hr, gu = hu;
-                    if (!bmvr::g_LeftHanded)
-                    {
-                        const float z3[3] = { 0.f, 0.f, 0.f };
-                        const float f3[3] = { hf.x, hf.y, hf.z }, r3[3] = { hr.x, hr.y, hr.z }, u3[3] = { hu.x, hu.y, hu.z };
-                        float D[12];
-                        if (PoseEdit::HandDelta(PoseEdit::SlotForClipPose(want), z3, f3, r3, u3, 0.f, D))
-                        {
-                            auto rotD = [&](const Vector& v) {
-                                return Vector(D[0] * v.x + D[1] * v.y + D[2] * v.z, D[4] * v.x + D[5] * v.y + D[6] * v.z,
-                                    D[8] * v.x + D[9] * v.y + D[10] * v.z);
-                            };
-                            gf = rotD(hf);
-                            gr = rotD(hr);
-                            gu = rotD(hu);
-                        }
-                    }
                     const Vector grip = wo + ax[0] * (grasp[0] * unit) + ax[1] * (grasp[1] * unit) + ax[2] * (grasp[2] * unit);
                     auto rotateMag = [&](const Vector& axis, float deg) {
                         if (deg == 0.f)
@@ -8981,12 +8947,12 @@ namespace
                         }
                         magAnchor = grip + rv(magAnchor - grip);
                     };
-                    rotateMag(gr, bmvr::g_GlockMagTurn);
-                    rotateMag(gf, bmvr::g_GlockMagRoll);
-                    rotateMag(gu, bmvr::g_GlockMagSpin);
+                    rotateMag(hr, bmvr::g_GlockMagTurn);
+                    rotateMag(hf, bmvr::g_GlockMagRoll);
+                    rotateMag(hu, bmvr::g_GlockMagSpin);
                     const float ucm = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f;
-                    magAnchor = magAnchor + gf * (bmvr::g_GlockMagFwdCm * ucm) + gu * (bmvr::g_GlockMagUpCm * ucm)
-                        + gr * (bmvr::g_GlockMagSideCm * ucm);
+                    magAnchor = magAnchor + hf * (bmvr::g_GlockMagFwdCm * ucm) + hu * (bmvr::g_GlockMagUpCm * ucm)
+                        + hr * (bmvr::g_GlockMagSideCm * ucm);
                 }
                 // Desktop editor (VR/hand_poses.txt "mag move / turn"): turned round
                 // its centre about the baked hand's side / fwd / out axes, then

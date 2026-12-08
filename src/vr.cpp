@@ -26020,8 +26020,6 @@ std::atomic<unsigned> MagReload::g_LeftClipMs{ 0 };
 std::atomic<float> MagReload::g_LeftClipWrist[12]{};
 std::atomic<float> MagReload::g_LeftClipUnit{ 0.f };
 std::atomic<float> MagReload::g_LeftClipEase[3]{};
-std::atomic<float> MagReload::g_LeftClipWristNow[12]{};
-std::atomic<unsigned> MagReload::g_LeftClipWristNowMs{ 0 };
 std::atomic<unsigned> MagReload::g_SupportHandFromGunMs{ 0 };
 std::atomic<float> MagReload::g_KeptWrist[3]{};
 std::atomic<unsigned> MagReload::g_KeptWristMs{ 0 };
@@ -26347,12 +26345,10 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         // Slide locks back when fired dry (user 2026-11-24: realistic, and
         // shows the gun is empty); a short rack with the new magazine seated
         // lets it forward.
-        // Seats from 60 % in, not a quarter (user 2026-12-06: it went home
-        // by itself too early).
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 3.90f, -0.12f, 0.04f }, { 2.56f, -0.09f, 0.04f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 3.93f, 6.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 6.5f, -1, 0.6f },
+          0.f, 3.93f, 6.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 6.5f },
         // The bolt (bone_breach) rides the pump, as in HL2VR (user 2026-12-07).
         // The model has it only as a plate under the receiver; the handle and
         // ejection-port slide on the right are given to it at model load
@@ -26408,7 +26404,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 2.79f, -0.08f, 0.04f }, { 2.31f, -0.05f, 0.05f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 3.f, 6.4f, -1, 0.6f },
+          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 3.f, 6.4f },
         // Port: Black Mesa's tuned point moved with the receiver, which sits
         // ~0.35 lower and ~0.5 further right on bone_gun (tube axis and
         // ejection port in both models); shell 3.96 long; the action bar
