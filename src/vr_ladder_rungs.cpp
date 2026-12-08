@@ -103,15 +103,38 @@ namespace
         return -1;
     }
 
-    // The rungs of one ladder prop (kModels[mi]) placed at origin / ang.
-    void AppendRungs(int mi, const Vector& origin, const QAngle& ang, std::vector<bmvr::ladders::Rung>& rungs)
+    // A placement: model x -> f, y -> l (left), z -> u, at o.
+    struct Frame
+    {
+        Vector o, f, l, u;
+        static Frame FromAngles(const Vector& origin, const QAngle& ang)
+        {
+            Frame fr;
+            Vector r{};
+            QAngle::AngleVectors(ang, &fr.f, &r, &fr.u);
+            fr.l = r * -1.f;
+            fr.o = origin;
+            return fr;
+        }
+        Vector Point(const Vector& p) const { return o + f * p.x + l * p.y + u * p.z; }
+        Vector Dir(const Vector& d) const { return f * d.x + l * d.y + u * d.z; }
+        // This frame's child placed at local (its frame relative to this one).
+        Frame Child(const Frame& local) const
+        {
+            Frame c;
+            c.o = Point(local.o);
+            c.f = Dir(local.f);
+            c.l = Dir(local.l);
+            c.u = Dir(local.u);
+            return c;
+        }
+    };
+
+    // The rungs of one ladder prop (kModels[mi]) placed at fr.
+    void AppendRungs(int mi, const Frame& fr, std::vector<bmvr::ladders::Rung>& rungs)
     {
         const RungModel& m = kModels[mi];
-        Vector f{}, r{}, u{};
-        QAngle::AngleVectors(ang, &f, &r, &u);
-        const Vector left = r * -1.f;
-        // Model x -> forward, y -> left, z -> up.
-        auto toWorld = [&](float x, float y, float z) { return origin + f * x + left * y + u * z; };
+        auto toWorld = [&](float x, float y, float z) { return fr.Point(Vector(x, y, z)); };
         for (int k = 0; k < m.count; ++k)
         {
             const float z = m.zs ? m.zs[k] : m.z0 + m.step * k;
@@ -278,7 +301,7 @@ namespace
         std::vector<int> movingModels;
         int movingListed = 0;
         bool movingScanned = false;
-        struct Moving { int index; int model; Vector origin; QAngle ang; };
+        struct Moving { int index; int model; Vector origin; Vector forward; };
         std::vector<Moving> moving;
     };
     Cache& TheCache()
@@ -338,7 +361,7 @@ namespace
                 break;
             if (type >= modelOf.size() || modelOf[type] < 0)
                 continue;
-            AppendRungs(modelOf[type], origin, ang, rungs);
+            AppendRungs(modelOf[type], Frame::FromAngles(origin, ang), rungs);
             ++ladderProps;
         }
         Game::logMsg("Ladder rungs: %s: %d ladder props, %d rungs (lump v%d, %u-byte props)",
@@ -361,14 +384,13 @@ namespace
     // as the valves do; a missing field = that prop keeps no rungs.
     constexpr int kFieldModelName = 18;
     using ServerDataMap::kFieldEHandle;
-    using ServerDataMap::kFieldInteger;
-    using ServerDataMap::kFieldPositionVector;
+    constexpr int kFieldCharacter = 8;
     using ServerDataMap::kFieldVector;
 
     struct PropFields
     {
         const void* map = nullptr;
-        int model = -1, parent = -1, origin = -1, angles = -1, eflags = -1;
+        int model = -1, parent = -1, localOrigin = -1, localAngles = -1, attachment = -1;
     };
 
     // Field offsets of a datamap, cached for the last few classes.
@@ -384,9 +406,13 @@ namespace
         f.map = map;
         f.model = ServerDataMap::FindField(map, "m_ModelName", kFieldModelName);
         f.parent = ServerDataMap::FindField(map, "m_hMoveParent", kFieldEHandle);
-        f.origin = ServerDataMap::FindField(map, "m_vecAbsOrigin", kFieldPositionVector);
-        f.angles = ServerDataMap::FindField(map, "m_angAbsRotation", kFieldVector);
-        f.eflags = ServerDataMap::FindField(map, "m_iEFlags", kFieldInteger);
+        // Local to the move parent. Not m_vecAbsOrigin / m_angAbsRotation:
+        // a child's abs pose is only recomputed when something asks for it,
+        // and the bm_c1a2a hatch ladder still read its map pose with the
+        // hatch open (2026-12-08, rungs 90 deg off).
+        f.localOrigin = ServerDataMap::FindField(map, "m_vecOrigin", kFieldVector);
+        f.localAngles = ServerDataMap::FindField(map, "m_angRotation", kFieldVector);
+        f.attachment = ServerDataMap::FindField(map, "m_iParentAttachment", kFieldCharacter);
         return f;
     }
 
@@ -432,21 +458,40 @@ namespace
         return -1;
     }
 
-    // Abs pose of a server entity; dirty = its abs transform is waiting to
-    // be recomputed (EFL_DIRTY_ABSTRANSFORM), so it may be a step old.
-    bool ReadAbsPose(void* ent, Vector& origin, QAngle& ang, bool& dirty)
+    // World placement of a server entity from its local pose and its move
+    // parents' local poses (up to the root, whose local pose is its world
+    // pose). False when a link is unreadable or a parent holds it by an
+    // attachment (bone pose not known here).
+    bool ComposePose(Game* game, void* ent, Frame& out, int& depth)
     {
-        const void* map = ent ? ServerDataMap::DataMapOf(ent) : nullptr;
-        if (!map)
+        Frame chain[8];
+        depth = 0;
+        while (ent && depth < 8)
+        {
+            const void* map = ServerDataMap::DataMapOf(ent);
+            if (!map)
+                return false;
+            const PropFields& f = FieldsOf(map);
+            Vector o{};
+            float a[3]{};
+            if (!ReadRaw(ent, f.localOrigin, &o, 12) || !ReadRaw(ent, f.localAngles, a, 12))
+                return false;
+            char attachment = 0;
+            if (ReadRaw(ent, f.attachment, &attachment, 1) && attachment > 0)
+                return false;
+            chain[depth++] = Frame::FromAngles(o, QAngle(a[0], a[1], a[2]));
+            uint32_t parent = 0xFFFFFFFFu;
+            if (!ReadRaw(ent, f.parent, &parent, 4) || parent == 0xFFFFFFFFu || parent == 0)
+                break;
+            ent = game->ServerEntityByIndex(static_cast<int>(parent & Offsets::kEHandleEntryMask));
+            if (!ent)
+                return false;
+        }
+        if (depth == 0 || depth == 8)
             return false;
-        const PropFields& f = FieldsOf(map);
-        float a[3]{};
-        int eflags = 0;
-        if (!ReadRaw(ent, f.origin, &origin, 12) || !ReadRaw(ent, f.angles, a, 12))
-            return false;
-        ang = QAngle(a[0], a[1], a[2]);
-        constexpr int kEflDirtyAbsTransform = 1 << 11;
-        dirty = ReadRaw(ent, f.eflags, &eflags, 4) && (eflags & kEflDirtyAbsTransform) != 0;
+        out = chain[depth - 1];
+        for (int k = depth - 2; k >= 0; --k)
+            out = out.Child(chain[k]);
         return true;
     }
 }
@@ -519,7 +564,7 @@ namespace bmvr::ladders
                 return;
             if (!as.empty() && sscanf_s(as.c_str(), "%f %f %f", &a[0], &a[1], &a[2]) != 3)
                 a[0] = a[1] = a[2] = 0.f;
-            AppendRungs(mi, o, QAngle(a[0], a[1], a[2]), c.rungs);
+            AppendRungs(mi, Frame::FromAngles(o, QAngle(a[0], a[1], a[2])), c.rungs);
             ++fixedProps;
         });
         c.fixedCount = c.rungs.size();
@@ -547,7 +592,7 @@ namespace bmvr::ladders
                 void* ent = game->ServerEntityByIndex(i);
                 const int mi = ent ? MovingLadderModel(ent, c.movingModels) : -1;
                 if (mi >= 0)
-                    c.moving.push_back(Cache::Moving{ i, mi, Vector{}, QAngle{} });
+                    c.moving.push_back(Cache::Moving{ i, mi, Vector{}, Vector{} });
             }
             Game::logMsg("Ladder rungs: %s: %d of %d moving ladder props found on the server%s", map,
                 static_cast<int>(c.moving.size()), c.movingListed, c.movingScanned ? " (rescan)" : "");
@@ -556,18 +601,23 @@ namespace bmvr::ladders
         c.rungs.resize(c.fixedCount);
         for (Cache::Moving& m : c.moving)
         {
-            Vector o{};
-            QAngle a{};
-            bool dirty = false;
-            if (!ReadAbsPose(game->ServerEntityByIndex(m.index), o, a, dirty))
+            Frame fr;
+            int depth = 0;
+            if (!ComposePose(game, game->ServerEntityByIndex(m.index), fr, depth))
+            {
+                static int s_failLog;
+                if (s_failLog++ < 5)
+                    Game::logMsg("Ladder rungs: moving prop %d (%s): pose not readable (no rungs)", m.index,
+                        kModels[m.model].name);
                 continue;
-            AppendRungs(m.model, o, a, c.rungs);
-            const Vector d = o - m.origin;
-            if (d.LengthSqr() > 1.f || fabsf(a.x - m.ang.x) + fabsf(a.y - m.ang.y) + fabsf(a.z - m.ang.z) > 1.f)
-                Game::logMsg("Ladder rungs: moving prop %d (%s) at (%.0f,%.0f,%.0f) ang (%.0f %.0f %.0f)%s", m.index,
-                    kModels[m.model].name, o.x, o.y, o.z, a.x, a.y, a.z, dirty ? " (abs transform dirty)" : "");
-            m.origin = o;
-            m.ang = a;
+            }
+            AppendRungs(m.model, fr, c.rungs);
+            if ((fr.o - m.origin).LengthSqr() > 1.f || (fr.f - m.forward).LengthSqr() > 0.0003f)
+                Game::logMsg("Ladder rungs: moving prop %d (%s) at (%.0f,%.0f,%.0f) forward (%.2f,%.2f,%.2f) up (%.2f,%.2f,%.2f), %d parent link%s",
+                    m.index, kModels[m.model].name, fr.o.x, fr.o.y, fr.o.z, fr.f.x, fr.f.y, fr.f.z, fr.u.x, fr.u.y,
+                    fr.u.z, depth - 1, depth == 2 ? "" : "s");
+            m.origin = fr.o;
+            m.forward = fr.f;
         }
     }
 
