@@ -19605,10 +19605,8 @@ namespace ladder_tune
     }
 }
 
-bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, float* rollDeg, float* tiltDeg, float* thumbCurl, float* thumbSwingDeg, Vector* wheelAxis, Vector* leverFace) const
+bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, float* rollDeg, float* tiltDeg, float* thumbCurl, float* thumbSwingDeg, Vector* wheelAxis) const
 {
-    if (leverFace)
-        *leverFace = Vector(0.f, 0.f, 0.f);
     if (eitherWay)
         *eitherWay = false;
     if (wheelAxis)
@@ -19655,8 +19653,6 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             Vector across = CrossProduct(valve.leverBar, valve.leverOut) * valve.leverToward;
             if (VectorNormalize(across) > 0.5f)
             {
-                if (leverFace)
-                    *leverFace = across;
                 point += valve.leverOut * (g.out * u) + across * (g.toward * u) + valve.leverBar * (g.along * u);
             }
             if (curl && g.curl >= 0.f)
@@ -19667,6 +19663,12 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
                 *thumbSwingDeg = g.thumbSwing;
             if (rollDeg)
                 *rollDeg = g.roll;
+            // Held like a wheel: the glove keeps its grab pose in a frame
+            // that turns with the handle (bar = axis, arm out from the
+            // pivot; stick levers: stick + pivot axis), so the controller's
+            // roll / pitch during the throw no longer turns the fist.
+            if (wheelAxis)
+                *wheelAxis = valve.stick ? valve.leverBar : valve.leverOut;
             if (tiltDeg)
                 *tiltDeg = g.tilt;
         }

@@ -1390,11 +1390,8 @@ public:
     // curl: the finger curl for that ladder model (DEBUG ladder grip tuning).
     // rollDeg / tiltDeg (levers, lever_tune): the fist turned about the
     // rung axis / its knuckle line tilted off it, after the wrap.
-    // leverFace (levers): unit "toward you" across the handle, turning with
-    // it; the fist's knuckles face it (then rollDeg), zero otherwise.
     bool LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl = nullptr, bool* eitherWay = nullptr,
-        float* rollDeg = nullptr, float* tiltDeg = nullptr, float* thumbCurl = nullptr, float* thumbSwingDeg = nullptr, Vector* wheelAxis = nullptr,
-        Vector* leverFace = nullptr) const;
+        float* rollDeg = nullptr, float* tiltDeg = nullptr, float* thumbCurl = nullptr, float* thumbSwingDeg = nullptr, Vector* wheelAxis = nullptr) const;
     // DEBUG "LADDER GRIP TUNING" rows <-> VR/ladder_grip.txt for the ladder
     // model last held (game thread).
     void SyncLadderGripRows();
