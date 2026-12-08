@@ -5561,7 +5561,9 @@ IDirect3DTexture9* VR::NewUiLayerTexture()
 // Copy the QML layer (flipped, cropped to the window size, alpha kept) onto
 // the pause overlay. Its own state block: callers come from the VGUI paint
 // path with the game's state bound.
-bool VR::DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst)
+static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device);
+
+bool VR::DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst, float maxDarkAlpha)
 {
     IDirect3DTexture9* tex = NewUiLayerTexture();
     if (!device || !dst || !tex)
@@ -5620,6 +5622,15 @@ bool VR::DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst)
         device->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
         device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
         device->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+        if (maxDarkAlpha < 0.999f)
+        {
+            if (IDirect3DPixelShader9* ps = MenuBackdropShader(device))
+            {
+                const float k[4] = { maxDarkAlpha < 0.f ? 0.f : maxDarkAlpha, 0.f, 0.f, 0.f };
+                device->SetPixelShader(ps);
+                device->SetPixelShaderConstantF(0, k, 1);
+            }
+        }
         ok = DrawFullTargetQuad(device, dd.Width, dd.Height, 0.f, vTop, u1, vBottom);
         device->SetTexture(0, nullptr);
     }
@@ -12947,6 +12958,7 @@ void VR::LatchMenuPanelIfNeeded()
         }
         m_MenuPointerLastValid = false;
         m_MenuPanelMovedSinceMs = 0;
+        m_MenuPanelHeightSinceMs = 0;
         m_MenuPanelTurnedSinceMs = 0;
         return;
     }
@@ -12977,6 +12989,12 @@ void VR::LatchMenuPanelIfNeeded()
         const float dz = hp[2] - pp[2];
         const float dy = hp[1] - pp[1];
         const bool moved = (dx * dx + dz * dz) > 0.25f || fabsf(dy) > 0.3f;
+        // Eye height: the panel latches the head's height at that moment,
+        // which at game start is often the headset in a hand or on the desk
+        // (user 2026-12-08: menu height depended on how the game was
+        // started). Follow a lasting change of > 12 cm after 1 s; a short
+        // lean or a look at the bottom row keeps it still.
+        const bool heightOff = fabsf(dy) > 0.12f;
         const float off = fabsf(WrapRad(OpenXrQuatYaw(m_OpenXrLastHmdPose.orientation)
             - OpenXrQuatYaw(m_MenuPanelPose.orientation)));
         const bool turned = off > 1.5707964f;
@@ -12984,12 +13002,18 @@ void VR::LatchMenuPanelIfNeeded()
             m_MenuPanelMovedSinceMs = 0;
         else if (m_MenuPanelMovedSinceMs == 0)
             m_MenuPanelMovedSinceMs = nowMs ? nowMs : 1;
+        if (!heightOff)
+            m_MenuPanelHeightSinceMs = 0;
+        else if (m_MenuPanelHeightSinceMs == 0)
+            m_MenuPanelHeightSinceMs = nowMs ? nowMs : 1;
         if (!turned)
             m_MenuPanelTurnedSinceMs = 0;
         else if (m_MenuPanelTurnedSinceMs == 0)
             m_MenuPanelTurnedSinceMs = nowMs ? nowMs : 1;
         if (m_MenuPanelMovedSinceMs != 0 && nowMs - m_MenuPanelMovedSinceMs >= 500)
             relatchWhy = "head moved";
+        else if (m_MenuPanelHeightSinceMs != 0 && nowMs - m_MenuPanelHeightSinceMs >= 1000)
+            relatchWhy = "eye height changed";
         else if (m_MenuPanelTurnedSinceMs != 0 && nowMs - m_MenuPanelTurnedSinceMs >= 1000)
             relatchWhy = "turned > 90 deg";
         if (!relatchWhy)
@@ -13000,6 +13024,7 @@ void VR::LatchMenuPanelIfNeeded()
     if (!m_OpenXrLastHmdPose.valid || !m_HmdPoseValid)
         return;
     m_MenuPanelMovedSinceMs = 0;
+    m_MenuPanelHeightSinceMs = 0;
     m_MenuPanelTurnedSinceMs = 0;
     ++m_MenuOverlayEpoch;
     if (m_MenuOverlayEpoch == 0)
@@ -22529,7 +22554,7 @@ bool VR::CopyMenuBackgroundSplit(IDirect3DDevice9* device, bool& leftOk, bool& r
         D3DSURFACE_DESC bd{};
         bg->GetDesc(&bd);
         IDirect3DTexture9* uiTex = CachedPauseCopy(g_MenuUiLayerTex, device, bd.Width, bd.Height, D3DFMT_A8R8G8B8);
-        if (uiTex && SUCCEEDED(uiTex->GetSurfaceLevel(0, &ui)) && ui && DrawNewUiLayerTo(device, ui))
+        if (uiTex && SUCCEEDED(uiTex->GetSurfaceLevel(0, &ui)) && ui && DrawNewUiLayerTo(device, ui, bmvr::g_MenuBackdropOpacity))
         {
             DrawMenuCursorOnSurface(device, ui);
             leftOk = CopySurfaceLetterboxed(device, ui, m_D9LeftEyeSurface, bmvr::g_MenuPanelScale);
@@ -23629,6 +23654,24 @@ static IDirect3DPixelShader9* CompileLayerShader(IDirect3DDevice9* device, Layer
     if (err) err->Release();
     Game::logMsg("%s: shader %s", name, s_ps ? "ready" : "unavailable");
     return s_ps;
+}
+
+// Main menu over the background map (MenuBackdropOpacity): dark pixels (the
+// game's ~0.74 black backdrop) capped at c0.x alpha; anything with colour
+// (text, highlights, edges) eases back to its own alpha by brightness 0.25.
+static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
+{
+    static LayerShaderCache s_cache;
+    static const char kSrc[] =
+        "sampler2D s : register(s0);\n"
+        "float4 k : register(c0);\n"
+        "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
+        "  float4 c = tex2D(s, uv);\n"
+        "  float m = max(c.r, max(c.g, c.b));\n"
+        "  float lim = lerp(k.x, 1.0, saturate(m * 4.0));\n"
+        "  return float4(c.rgb, min(c.a, lim));\n"
+        "}\n";
+    return CompileLayerShader(device, s_cache, kSrc, sizeof(kSrc) - 1, "menu_backdrop.hlsl");
 }
 
 static IDirect3DPixelShader9* PauseAlphaFromColourShader(IDirect3DDevice9* device)

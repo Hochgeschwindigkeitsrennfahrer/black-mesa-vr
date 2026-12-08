@@ -1313,6 +1313,10 @@ namespace bmvr
     // 2026-12-08 A/B): 0 = off (one menu picture), 1/2/3 = the background map
     // alone on a quad 1.5x/2x/3x the menu's size behind it. New game UI only.
     extern float g_MenuBackgroundSize;
+    // With it on: the menu's dark backdrop at most this opaque over the map
+    // (MenuBackdropOpacity, Debug row, saved; the game draws it ~0.74; text
+    // and bright parts keep their alpha). 1 = as the game draws it.
+    extern float g_MenuBackdropOpacity;
     float MenuBackgroundScale();
     // HL2VR hlvr_menu_forward / overlay width, in metres (main menu quad and
     // pause overlay; the game publishes them to the OpenXR helper, bridge v16).

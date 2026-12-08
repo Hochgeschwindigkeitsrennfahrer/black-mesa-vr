@@ -1834,7 +1834,8 @@ public:
     void SetPauseHudSkipVgui(bool skip) { m_PauseHudSkipVgui.store(skip, std::memory_order_release); }
     std::atomic<bool> m_PauseHudSkipVgui{ false };
     IDirect3DTexture9* NewUiLayerTexture();
-    bool DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst);
+    // maxDarkAlpha < 1: dark pixels (the menu backdrop) at most that opaque.
+    bool DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst, float maxDarkAlpha = 1.f);
     // Main menu background on its own quad (MenuBackgroundSize, new game UI):
     // the scale the helper gets (0 = off), the backbuffer grabbed when the
     // game binds its UI layer (= the background map before the UI goes over
@@ -2738,6 +2739,7 @@ private:
     // Menu re-anchor while open: head moved away from the latch point / turned
     // > 90 deg off the panel since this tick (0 = not pending).
     DWORD m_MenuPanelMovedSinceMs = 0;
+    DWORD m_MenuPanelHeightSinceMs = 0;   // eye height off the panel's by > 12 cm since
     DWORD m_MenuPanelTurnedSinceMs = 0;
     bool m_MenuPanelRoomFront = false;
     Vector m_MenuPanelRight{};
