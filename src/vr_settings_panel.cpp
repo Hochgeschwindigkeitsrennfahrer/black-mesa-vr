@@ -290,10 +290,10 @@ namespace
             // was two: haptics only did nothing for the crowbar). Contact buzzes the hand,
             // guns lower/stop at walls, the crowbar stops and pivots about the hand
             // (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
-            { "WALL COLLISION (BETA)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Weapons collide with walls", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
+            { "WEAPON COLLISION (BETA)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Weapons collide with world", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
             // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
-            // (VR::StepOffhandAgainstGun; needs "Weapons collide with walls").
+            // (VR::StepOffhandAgainstGun; needs "Weapons collide with world").
             { "Off hand stops at gun", RowKind::Toggle, "OffhandGunCollision", &bmvr::g_OffhandGunCollision, nullptr, 0, 0, 0, nullptr },
             { "GRENADES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Throw at hand speed", RowKind::Toggle, "VrHandThrow", &bmvr::g_VrHandThrow, nullptr, 0, 0, 0, nullptr },

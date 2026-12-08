@@ -43,7 +43,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   "Dynamic" zones keep what you put away there), the left hand does an action (quick save, flashlight, ammo, quick
   load, screenshot into the Steam library, recenter; default: left shoulder quick save, left hip ammo, forehead flashlight).
 - **Crowbar swinging** that hits where you swing (HL2VR style).
-- **Weapons collide with walls (beta):** guns lower or stop at walls and props, the crowbar stops instead of swinging through, and the hand buzzes on contact. One toggle, on by default.
+- **Weapons collide with world (beta):** guns lower or stop at walls, railings, pipes, floors and props, the crowbar stops instead of swinging through, and the hand buzzes on contact. One toggle, on by default.
 - **HL2VR-style weapon wheel** (the VR settings gear below the crowbar is optional, General > This panel).
 - **Grenades thrown at the speed of your hand.**
 - **Crossbow scope built for VR:** bring the crossbow to your face with both hands to zoom; the zoomed view follows the

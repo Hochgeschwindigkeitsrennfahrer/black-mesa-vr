@@ -394,7 +394,7 @@ namespace bmvr
     // Fixes, default on (a config key can turn each off):
     extern bool g_TwoHandHoldWhileGrip;  // long guns stay two-handed while the grip is held
     extern bool g_TwoHandGripToggle;     // support grip latches: squeeze on the gun = on, squeeze again = off
-    // Weapons collide with walls (one setting, user 2026-12-08: was "Feel walls
+    // Weapons collide with world (one setting, user 2026-12-08: was "Feel walls
     // with the gun" + "Weapons stop at walls"; player row, beta, on by default):
     // contact pulses the hand, guns (and hands) lower / stop at the surface,
     // the crowbar stops and pivots about the hand instead of swinging through.
