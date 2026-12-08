@@ -180,8 +180,9 @@ bare hands for the whole campaign, and the weapon wheel and wrist HUD turn secur
 
 ### Optional: the launcher (Windows)
 
-`BMVR-Launcher.exe` (next to `bms.exe`) is optional; the game runs without it. It is mostly useful for telling you
-when a new release is out (you download and install it yourself from GitHub).
+`BMVR-Launcher.exe` is optional and a separate download: `BMVR-Launcher-<version>.zip` on the release page, not part
+of the mod zip. Put it next to `bms.exe`; the game runs without it. It is mostly useful for telling you when a new
+release is out (you download and install it yourself from GitHub).
 
 <p align="center">
   <img src="docs/images/launcher.webp" alt="The Black Mesa VR launcher" width="90%">

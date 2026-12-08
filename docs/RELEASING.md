@@ -73,7 +73,8 @@ Remove-Item Env:BMVR_RELEASE
 python tools\make_release_zip.py <version> --build build\Release --helper-build build-helper\Release --compare <previous release zip>
 ```
 
-The zip lands in `dist/`. `make_release_zip.py` refuses a DLL without the tag stamp or from another commit, and a launcher without it. It takes
+The zip lands in `dist/`, with the optional launcher in its own zip next to it (`BMVR-Launcher-<tag>.zip`, a second
+release asset; not in the mod zip; `--no-launcher` skips it). `make_release_zip.py` refuses a DLL without the tag stamp or from another commit, and a launcher without it. It takes
 the repo files from the commit, not the working tree. Every shipped file is listed in its `FILES` table: a new file
 that should ship needs a line there. Files not built from source: `packaging/openxr_helper64/openxr_loader.dll` (Khronos
 OpenXR loader 1.1.60, x64) and `packaging/dxvk.conf`. `--compare` lists the files that differ from the previous
@@ -88,8 +89,8 @@ VR starts.
    `Hochgeschwindigkeitsrennfahrer/black-mesa-vr`). If `main` has commits the release branch lacks (README edits made on
    GitHub), merge `main` into the release branch first and rebuild the zip.
 2. Tag that commit (`git tag -a stable-<version> -m "Black Mesa VR stable-<version>"`) and push the tag.
-3. Draft the GitHub release on that tag with the zip and the notes
-   (`gh release create stable-<version> <zip> --draft --target <sha> --title "<title>" --notes-file <notes>`). Both
+3. Draft the GitHub release on that tag with both zips and the notes
+   (`gh release create stable-<version> <zip> <launcher zip> --draft --target <sha> --title "<title>" --notes-file <notes>`). Both
    developers read the draft; publish with "Set as the latest release".
 4. Merge the release branch into `next-patch`, push, and delete the release branch on every remote. Skipping this
    leaves `next-patch` behind `main`.
