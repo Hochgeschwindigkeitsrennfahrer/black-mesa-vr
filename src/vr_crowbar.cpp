@@ -400,6 +400,23 @@ bool VR::DrawPhysicalCrowbar(void* modelRender, const ModelRenderInfo_t& vmInfo)
     return true;
 }
 
+// A crowbar hit holds IN_ATTACK for kAttackPulseMs. A grab at the hip right
+// after (or during) a swing switched weapons inside that pulse, and quick draw
+// let the new gun fire 0.12 s after the switch: crouched in a vent the hand on
+// its way to the pistol hip struck the floor, and the pistol fired at once
+// (user 2026-12-08, log: MotionSwing hit, then "first shot 0.13 s after the
+// switch" with no trigger press). The viewmodel still shows the crowbar for a
+// few frames after the switch goes out, so new hits wait out the refire time.
+void VR::CancelMeleeForWeaponSwitch()
+{
+    const DWORD nowMs = GetTickCount();
+    const DWORD until = m_MeleeAttackUntilMs;
+    if (nowMs < until)
+        Game::logMsg("Weapon switch: crowbar hit pulse dropped (%u ms left)", static_cast<unsigned>(until - nowMs));
+    m_MeleeAttackUntilMs = 0;
+    m_CrowbarNextAttackMs = nowMs + static_cast<DWORD>(kCrowbarRefireSec * 1000.f);
+}
+
 void VR::UpdateCrowbarMelee()
 {
     const bool attackWindow = GetTickCount() < m_MeleeAttackUntilMs;

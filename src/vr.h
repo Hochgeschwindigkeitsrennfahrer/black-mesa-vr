@@ -1871,6 +1871,10 @@ public:
     bool TakeHudPaintFor(int kind);
     bool HudPaintedThisFrame() const { return m_HudPaintedThisFrame.load(std::memory_order_acquire); }
     void UpdateCrowbarMelee();
+    // A weapon switch goes out in this CUserCmd: drop a running crowbar hit
+    // pulse (IN_ATTACK for 180 ms) and hold off new hits until the viewmodel
+    // has changed, so the pulse cannot fire the weapon just drawn.
+    void CancelMeleeForWeaponSwitch();
     // Gun vs walls (vr_gun_collision.cpp, input thread): barrel trace from the
     // controller's grip to the muzzle; contact pulses the gun hand
     // and lowers the gun until it clears (WeaponCollision)

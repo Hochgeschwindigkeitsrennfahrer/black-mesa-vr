@@ -14721,6 +14721,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             if (weap > 0)
             {
                 cmd->weaponselect = weap;
+                m_VR->CancelMeleeForWeaponSwitch();
                 Game::logMsg("Weapon cycle via CUserCmd weaponselect=%d dir=%d", weap, inv);
             }
             else
@@ -14730,6 +14731,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         if (menuWeap > 0)
         {
             cmd->weaponselect = menuWeap;
+            m_VR->CancelMeleeForWeaponSwitch();
             Game::logMsg("Weapon menu via CUserCmd weaponselect=%d", menuWeap);
         }
     };
