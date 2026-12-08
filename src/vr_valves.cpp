@@ -530,6 +530,13 @@ namespace
             // unless PhysicalXenLevers (developer row) is on.
             if (hit && lm.stick && !bmvr::g_PhysicalXenLevers)
                 break;
+            // Substation breakers stay on the Use button for now (user
+            // 2026-12-08): the hand's bar line, tuned on one cabinet in
+            // bm_c2a1a, looked mirrored on the other wall although both
+            // handles are placed alike. TODO: turn back on once headless
+            // shots of a pull on each wall show the cause (STATE.md).
+            if (hit && !std::strcmp(lm.name, "panel_leverhandle001a.mdl"))
+                break;
             if (hit)
             {
                 r.bar = right * -1.f;
