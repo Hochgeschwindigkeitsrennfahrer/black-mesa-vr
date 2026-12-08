@@ -157,10 +157,11 @@ namespace
             { "Stick climbs ladders too", RowKind::Toggle, "LadderStickClimb", &bmvr::g_LadderStickClimb, nullptr, 0, 0, 0, nullptr },
             // Pull up past the top end = step off (vr.cpp PhysicalLadderClimb). Developer row, default off.
             { "Pull over the top", RowKind::Toggle, "LadderPullOver", &bmvr::g_LadderPullOver, nullptr, 0, 0, 0, nullptr },
-            // Grip a valve wheel or lever handle and turn / pull it by hand (vr_valves.cpp).
-            // Player row, beta, on by default (user 2026-12-07).
+            // Grip a valve wheel / lever handle and turn / pull it by hand (vr_valves.cpp).
+            // Player rows, beta, on by default (user 2026-12-07; split in two 2026-12-08).
             { "VALVES AND LEVERS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Physical valves + levers (beta)", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
+            { "Physical valves (beta)", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
+            { "Physical levers (beta)", RowKind::Toggle, "PhysicalLevers", &bmvr::g_PhysicalLevers, nullptr, 0, 0, 0, nullptr },
             { "Use button turns valves too", RowKind::Toggle, "ValveUseButton", &bmvr::g_ValveUseButton, nullptr, 0, 0, 0, nullptr },
             // Xen jump-platform levers by hand, handles drawn longer (and as much thicker). Developer rows.
             { "Xen levers by hand", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },
@@ -205,6 +206,11 @@ namespace
             { "Size", RowKind::Number, "MenuWidthMeters", nullptr, &bmvr::g_MenuWidthMeters, 0.1f, 0.6f, 3.f, "%.1f m" },
             { "Height", RowKind::Number, "MenuHeightOffsetMeters", nullptr, &bmvr::g_MenuHeightOffsetMeters, 0.05f, -0.4f, 0.4f, "%+.2f m" },
             { "Pointer smoothing", RowKind::Number, "MenuCursorSmoothSec", nullptr, &bmvr::g_MenuCursorSmoothSec, 0.01f, 0.02f, 0.3f, "%.2f s" },
+            // User 2026-12-08: main menu background map on its own bigger quad behind the
+            // menu (new game UI). Saved: the panel is not up in the main menu.
+            { "Main menu: background map size", RowKind::Choice, "MenuBackgroundSize", nullptr, &bmvr::g_MenuBackgroundSize, 1.f, 0.f, 3.f, "Off|1.5x|2x|3x" },
+            // User 2026-12-08: the game's ~0.74 menu backdrop hid too much of the map.
+            { "Main menu: backdrop opacity", RowKind::Number, "MenuBackdropOpacity", nullptr, &bmvr::g_MenuBackdropOpacity, 0.05f, 0.f, 1.f, "%.2f" },
             { "THIS PANEL", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // The gear only hides while some button opens this panel (VR settings mapped).
             { "VR gear in weapon menu", RowKind::Toggle, "WeaponMenuSettingsGear", &bmvr::g_WeaponMenuSettingsGear, nullptr, 0, 0, 0, nullptr },
@@ -280,11 +286,12 @@ namespace
             { "Motion smoothing", RowKind::Toggle, "MotionSmoothing", &bmvr::g_MotionSmoothing, nullptr, 0, 0, 0, nullptr },
             { "Smoothing strength", RowKind::Number, "MotionSmoothingStrength", nullptr, &bmvr::g_MotionSmoothingStrength, 0.1f, 0.f, 1.f, "%.1f" },
             { "Gun angle", RowKind::Number, "GunPitchOffset", nullptr, &bmvr::g_GunPitchOffset, 1.f, -45.f, 45.f, "%+.0f\xB0" },
-            // Barrel vs walls/props (VR::UpdateGunWallBlock): buzz on contact. Developer row, on by
-            // default (user 2026-12-02: ships as its own small improvement, setting hidden).
+            // Weapons vs walls (user 2026-12-08: player rows, beta, both on by default).
+            { "WALL COLLISION (BETA)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Barrel vs walls/props (VR::UpdateGunWallBlock): buzz on contact.
             { "Feel walls with the gun", RowKind::Toggle, "GunWallHaptics", &bmvr::g_GunWallHaptics, nullptr, 0, 0, 0, nullptr },
-            // Developer row (off by default): guns lower/stop at walls, the crowbar stops and
-            // pivots about the hand (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
+            // Guns lower/stop at walls, the crowbar stops and pivots about the hand
+            // (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
             { "Weapons stop at walls", RowKind::Toggle, "GunWallBlock", &bmvr::g_GunWallBlock, nullptr, 0, 0, 0, nullptr },
             // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
             // (VR::StepOffhandAgainstGun; needs "Weapons stop at walls").
@@ -631,12 +638,6 @@ namespace
             { "Freeze head pose", RowKind::Toggle, nullptr, &bmvr::g_FreezeHead, nullptr, 0, 0, 0, nullptr },
             // User 2026-11-27: "006" rockets; A/B the HUD without the dim leading zeros.
             { "HUD leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
-            // User 2026-12-08: main menu background map on its own bigger quad behind the
-            // menu (new game UI). Saved: the panel is not up in the main menu.
-            { "MAIN MENU", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Background map size", RowKind::Choice, "MenuBackgroundSize", nullptr, &bmvr::g_MenuBackgroundSize, 1.f, 0.f, 3.f, "Off|1.5x|2x|3x" },
-            // User 2026-12-08: the game's ~0.74 menu backdrop hid too much of the map.
-            { "Menu backdrop opacity", RowKind::Number, "MenuBackdropOpacity", nullptr, &bmvr::g_MenuBackdropOpacity, 0.05f, 0.f, 1.f, "%.2f" },
             // Report 2026-12-06 (roomscale sluggish/nauseating vs HL2VR): off = old follow.
             { "ROOMSCALE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Body keeps up, view held only at walls", RowKind::Toggle, nullptr, &bmvr::g_RoomscaleKeepUp, nullptr, 0, 0, 0, nullptr },
@@ -679,7 +680,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrLaserWidth", "GunWallBlock", "GunWallHaptics", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "LadderPullOver", "ValveUseButton", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
+            "VrCrosshairScale", "VrLaserWidth", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "LadderPullOver", "ValveUseButton", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
@@ -1894,10 +1895,14 @@ namespace
             return g_SnapTurning;
         if (is({ "LadderBodyFollowsArms", "LadderCentreHead", "LadderGunHand", "LadderHandBack", "LadderHandWrap", "LadderStickClimb", "LadderPullOver" }))
             return !g_PhysicalLadders;
-        if (is({ "ValveUseButton", "PhysicalXenLevers" }))
-            return !g_PhysicalValves;
+        if (is({ "ValveUseButton" }))
+            return !g_PhysicalValves && !g_PhysicalLevers;
+        if (is({ "PhysicalXenLevers" }))
+            return !g_PhysicalLevers;
         if (is({ "XenLeverLength", "XenLeverGain" }))
-            return !g_PhysicalValves || !g_PhysicalXenLevers;
+            return !g_PhysicalLevers || !g_PhysicalXenLevers;
+        if (is({ "OffhandGunCollision" }))
+            return !g_GunWallBlock;
         if (is({ "PhysicalCrouchDropCm" }))
             return !g_PhysicalCrouch;
         if (is({ "RoomscaleDeadzoneCm" }))

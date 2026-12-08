@@ -395,8 +395,8 @@ namespace bmvr
     extern bool g_TwoHandHoldWhileGrip;  // long guns stay two-handed while the grip is held
     extern bool g_TwoHandGripToggle;     // support grip latches: squeeze on the gun = on, squeeze again = off
     extern bool g_GunWallHaptics;        // gun barrel touching a wall/prop pulses the gun hand
-    // Weapons stop at walls (one setting, user 2026-12-01; developer row, off
-    // by default until tuned): guns (and hands) lower / stop at the surface,
+    // Weapons stop at walls (one setting, user 2026-12-01; player row, beta,
+    // on by default since 2026-12-08): guns (and hands) lower / stop at the surface,
     // the crowbar stops and pivots about the hand instead of swinging through.
     extern bool g_GunWallBlock;
     // Off hand (and the ammo it holds) stops at the held gun and the gun
@@ -1107,11 +1107,14 @@ namespace bmvr
     // Physical ladders: grip a ladder with either hand and pull/push to
     // climb (the stick still climbs too). On by default.
     extern bool g_PhysicalLadders;
-    // Physical valves + levers (player row, beta, default on): grip a valve
-    // wheel (momentary_rot_button) or a lever handle with either hand and
-    // turn / pull it by hand; wheels that spin back need a hand on them (two
-    // hands to re-grip).
+    // Physical valves (player row, beta, default on): grip a valve wheel
+    // (momentary_rot_button) with either hand and turn it by hand; wheels
+    // that spin back need a hand on them (two hands to re-grip).
     extern bool g_PhysicalValves;
+    // Physical levers (player row, beta, default on; own toggle since
+    // 2026-12-08): lever handles pulled by hand.
+    extern bool g_PhysicalLevers;
+    inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers; }
     // Xen stick levers (jumpplatform_lever) by hand too, drawn
     // g_XenLeverLength bigger (developer row, default off: they stay on the
     // Use button at the game's size). TODO: on by default once the Xen lever
@@ -1309,12 +1312,12 @@ namespace bmvr
     // 2D GameUI in the HMD: fraction of the full-width letterbox (1 = glued to
     // the view). ~0.70 is a closer monitor; lower = farther / smaller.
     extern float g_MenuPanelScale;
-    // Main menu background size (MenuBackgroundSize, Debug row, saved; user
+    // Main menu background size (MenuBackgroundSize, GAME MENUS row, saved; user
     // 2026-12-08 A/B): 0 = off (one menu picture), 1/2/3 = the background map
     // alone on a quad 1.5x/2x/3x the menu's size behind it. New game UI only.
     extern float g_MenuBackgroundSize;
     // With it on: the menu's translucent backdrop shown this opaque over the
-    // map (MenuBackdropOpacity, Debug row, saved; the game draws it ~0.74;
+    // map (MenuBackdropOpacity, GAME MENUS row, saved; the game draws it ~0.74;
     // opaque text and thumbnails unchanged). >= 0.74 = as the game draws it.
     extern float g_MenuBackdropOpacity;
     float MenuBackgroundScale();

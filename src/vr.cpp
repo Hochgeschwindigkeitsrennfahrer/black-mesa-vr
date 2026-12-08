@@ -19350,7 +19350,7 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
     // deltas map 1:1 onto the world, rotated by the turn yaw).
     // Hand on a valve wheel (vr_valves.cpp): drawn on its rim.
     const ValvePin& valve = m_ValvePin[physicalLeft ? 0 : 1];
-    if (valve.valid && bmvr::g_PhysicalValves)
+    if (valve.valid && bmvr::PhysicalValvesOrLevers())
     {
         Vector dv = valve.world - ControllerTrackingToWorld(body, trackingPos);
         if (dv.LengthSqr() > 32.f * 32.f)
@@ -19468,7 +19468,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
     // thumb whichever way the hand is turned (wheels; a lever's handle bar
     // too: both have no player side; Xen stick levers: round the stick).
     const ValvePin& valve = m_ValvePin[physicalLeft ? 0 : 1];
-    if (valve.valid && bmvr::g_PhysicalValves && bmvr::g_LadderHandWrap)
+    if (valve.valid && bmvr::PhysicalValvesOrLevers() && bmvr::g_LadderHandWrap)
     {
         point = valve.rim;
         axis = valve.tangent;

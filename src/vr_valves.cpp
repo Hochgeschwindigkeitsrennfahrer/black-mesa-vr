@@ -1,4 +1,4 @@
-// Physical valves (bmvr::g_PhysicalValves): grip a valve wheel
+// Physical valves (bmvr::g_PhysicalValves; levers: g_PhysicalLevers): grip a valve wheel
 // (momentary_rot_button) with either hand and turn it by hand instead of
 // holding Use. The glove stays on the rim and turns with the wheel (as on
 // ladder rungs). Wheels that spin back on their own (returnspeed) keep their
@@ -628,12 +628,12 @@ void VR::PhysicalValveServerTick(void* player)
     s_lastTickMs = now;
 
     static bool s_ranLog = false;
-    if (bmvr::g_PhysicalValves && !s_ranLog)
+    if (bmvr::PhysicalValvesOrLevers() && !s_ranLog)
     {
         s_ranLog = true;
         Game::logMsg("Physical valves: on (server tick)");
     }
-    if (!bmvr::g_PhysicalValves || !m_Game || !player)
+    if (!bmvr::PhysicalValvesOrLevers() || !m_Game || !player)
     {
         if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty())
         {
@@ -681,7 +681,7 @@ void VR::PhysicalValveServerTick(void* player)
                 continue;
             if (IsValveClass(map))
             {
-                if (valveFieldsBad)
+                if (valveFieldsBad || !bmvr::g_PhysicalValves)
                     continue;
                 ResolveFields(map);
                 if (!g_Fields.ok)
@@ -723,7 +723,7 @@ void VR::PhysicalValveServerTick(void* player)
         }
         // Each pivot takes the nearest usable button within reach.
         std::vector<Lever> levers;
-        if (SetLocalAnglesFn())
+        if (bmvr::g_PhysicalLevers && SetLocalAnglesFn())
         {
             for (const Found& d : doors)
             {
@@ -1108,7 +1108,7 @@ void VR::PhysicalValveStep()
         g_Shared.pendingIndex = 0;
         g_Shared.pendingDeg = 0.f;
     };
-    if (!bmvr::g_PhysicalValves || !m_Game)
+    if (!bmvr::PhysicalValvesOrLevers() || !m_Game)
     {
         if (m_ValvePin[0].valid || m_ValvePin[1].valid || m_ValveTouch[0].load() || m_ValveTouch[1].load())
             releaseAll();
@@ -1388,7 +1388,7 @@ void VR::PhysicalValveStep()
 int VR::ValveObjectCaps(const void* ent, int caps)
 {
     constexpr int kUseCaps = 0x10 | 0x20 | 0x40;   // FCAP_IMPULSE_USE | FCAP_CONTINUOUS_USE | FCAP_ONOFF_USE
-    if (!bmvr::g_PhysicalValves || bmvr::g_ValveUseButton || !ent || !(caps & kUseCaps))
+    if (!bmvr::PhysicalValvesOrLevers() || bmvr::g_ValveUseButton || !ent || !(caps & kUseCaps))
         return caps;
     const int n = g_HandOnlyCount.load(std::memory_order_acquire);
     for (int i = 0; i < n; ++i)
@@ -1408,7 +1408,7 @@ int VR::ValveObjectCaps(const void* ent, int caps)
 
 bool VR::HandAtPhysicalValve(int hand, const Vector& world) const
 {
-    if (!bmvr::g_PhysicalValves || hand < 0 || hand > 1)
+    if (!bmvr::PhysicalValvesOrLevers() || hand < 0 || hand > 1)
         return false;
     if (m_ValvePin[hand].valid)
         return true;
@@ -1459,12 +1459,12 @@ namespace lever_tune
     }
 
     // Built-in tuning (the user's headset values; power switch 2026-12-08 on
-    // Office Complex); the file overrides. Also what the DEBUG rows count as
+    // Office Complex, retuned the same day); the file overrides. Also what the DEBUG rows count as
     // unchanged and "Reset tab" puts back.
     Grip Builtin(const char* name)
     {
         if (name && !strcmp(name, "faf_lever_handle.mdl"))
-            return Grip{ -3.5f, 1.f, 0.f, 0.f, 0.f, 0.35f, 0.15f, 30.f };      // power / lift switches
+            return Grip{ -2.5f, 2.5f, 0.f, 10.f, 10.f, 0.35f, 0.15f, 30.f };   // power / lift switches
         if (name && !strcmp(name, "jumpplatform_lever.mdl"))
             return Grip{ -5.f, 1.5f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };     // Xen jump-platform levers
         return Grip{};

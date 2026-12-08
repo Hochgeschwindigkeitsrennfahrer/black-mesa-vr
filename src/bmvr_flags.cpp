@@ -143,7 +143,7 @@ namespace bmvr
     bool g_TwoHandHoldWhileGrip = true;
     bool g_TwoHandGripToggle = false;
     bool g_GunWallHaptics = true;
-    bool g_GunWallBlock = false;
+    bool g_GunWallBlock = true;    // player row (beta), on by default (user 2026-12-08)
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;
     // On by default since the 2026-11-26 defaults review (user: immersive VR play).
@@ -520,6 +520,7 @@ namespace bmvr
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
+    bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-08: own toggle)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
     float g_CarryFlareScale = 0.80f;   // defaults = the user's headset tuning 2026-12-07; flare drawn at this size while carried (client model scale; stays after the throw)
@@ -621,9 +622,9 @@ namespace bmvr
     float g_HudDistance = 1.05f;
     float g_HudSize = 0.70f;
     float g_MenuPanelScale = 0.70f;
-    float g_MenuBackgroundSize = 0.f;
-    float g_MenuBackdropOpacity = 0.5f;
-    float g_MenuForwardMeters = 1.4f;
+    float g_MenuBackgroundSize = 2.f;   // 2x (user 2026-12-08)
+    float g_MenuBackdropOpacity = 0.3f; // user 2026-12-08
+    float g_MenuForwardMeters = 1.7f;   // user 2026-12-08 (was 1.4)
     float g_MenuWidthMeters = 1.6f;
     float g_MenuHeightOffsetMeters = -0.02f;
     float g_MenuCursorSmoothSec = 0.05f;
@@ -1674,6 +1675,8 @@ namespace bmvr
                 g_PhysicalLadders = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalValves") == 0)
                 g_PhysicalValves = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PhysicalLevers") == 0)
+                g_PhysicalLevers = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ValveUseButton") == 0)
                 g_ValveUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalXenLevers") == 0)
