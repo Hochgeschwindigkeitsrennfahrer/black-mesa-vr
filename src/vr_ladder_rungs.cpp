@@ -396,7 +396,7 @@ namespace
     struct PropFields
     {
         const void* map = nullptr;
-        int model = -1, parent = -1, localOrigin = -1, localAngles = -1, attachment = -1;
+        int model = -1, parent = -1, localOrigin = -1, localAngles = -1, attachment = -1, moveType = -1;
     };
 
     // Field offsets of a datamap, cached for the last few classes.
@@ -419,6 +419,7 @@ namespace
         f.localOrigin = ServerDataMap::FindField(map, "m_vecOrigin", kFieldVector);
         f.localAngles = ServerDataMap::FindField(map, "m_angRotation", kFieldVector);
         f.attachment = ServerDataMap::FindField(map, "m_iParentAttachment", kFieldCharacter);
+        f.moveType = ServerDataMap::FindField(map, "m_MoveType", kFieldCharacter);
         return f;
     }
 
@@ -445,7 +446,8 @@ namespace
     }
 
     // kModels index of a server entity that is a ladder prop with a move
-    // parent and one of the wanted models; -1 otherwise.
+    // parent or physics (prop_physics*, can be knocked loose) and one of the
+    // wanted models; -1 otherwise.
     int MovingLadderModel(void* ent, const std::vector<int>& wanted)
     {
         const void* map = ent ? ServerDataMap::DataMapOf(ent) : nullptr;
@@ -454,7 +456,10 @@ namespace
         const PropFields& f = FieldsOf(map);
         uint32_t parent = 0xFFFFFFFFu;
         char name[160];
-        if (f.model <= 0 || !ReadRaw(ent, f.parent, &parent, 4) || parent == 0xFFFFFFFFu
+        constexpr char kMoveTypeVPhysics = 6;
+        char moveType = 0;
+        const bool physics = ReadRaw(ent, f.moveType, &moveType, 1) && moveType == kMoveTypeVPhysics;
+        if (f.model <= 0 || !ReadRaw(ent, f.parent, &parent, 4) || (parent == 0xFFFFFFFFu && !physics)
             || !ReadModelName(ent, f.model, name, sizeof(name)))
             return -1;
         const int mi = LadderModelOf(name, std::strlen(name));
@@ -573,8 +578,12 @@ namespace bmvr::ladders
                     parent = &k;
             }
             // prop_dynamic, prop_dynamic_override, ... (static props come
-            // from the static prop lump, physics props are no ladders).
-            if (!cls || !model || cls->valueLen < 12 || _strnicmp(cls->value, "prop_dynamic", 12) != 0)
+            // from the static prop lump). prop_physics(_override) ladders
+            // (bm_c1a2c elevator shaft: the scene knocks them loose) are
+            // read live like parented ones.
+            const bool dynamicProp = cls && cls->valueLen >= 12 && _strnicmp(cls->value, "prop_dynamic", 12) == 0;
+            const bool physicsProp = cls && cls->valueLen >= 12 && _strnicmp(cls->value, "prop_physics", 12) == 0;
+            if (!model || (!dynamicProp && !physicsProp))
                 return;
             const int mi = LadderModelOf(model->value, model->valueLen);
             if (mi < 0)
@@ -582,10 +591,11 @@ namespace bmvr::ladders
             const bool parented = parent && parent->valueLen > 0 && parentExists(*parent);
             if (parent && parent->valueLen > 0 && !parented)
                 ++orphans;
-            if (parented)
+            if (parented || physicsProp)
             {
-                // Its lump pose is the parent's start (a closed hatch): the
-                // live pose is read when a hand reaches a ladder.
+                // Its lump pose is the parent's start (a closed hatch) or a
+                // physics prop that may have fallen: the live pose is read
+                // when a hand reaches a ladder.
                 ++c.movingListed;
                 if (std::find(c.movingModels.begin(), c.movingModels.end(), mi) == c.movingModels.end())
                     c.movingModels.push_back(mi);
@@ -604,7 +614,7 @@ namespace bmvr::ladders
         });
         c.fixedCount = c.rungs.size();
         if (fixedProps > 0 || c.movingListed > 0)
-            Game::logMsg("Ladder rungs: %s entity props: %d fixed (%d rungs; %d with a parent name no entity has), %d moving with a parent", map,
+            Game::logMsg("Ladder rungs: %s entity props: %d fixed (%d rungs; %d with a parent name no entity has), %d moving (parent or physics prop)", map,
                 fixedProps, static_cast<int>(c.rungs.size() - before), orphans, c.movingListed);
     }
 
