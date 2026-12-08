@@ -19607,13 +19607,16 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         {
             const lever_tune::Grip g = lever_tune::For(valve.model);
             const float u = (m_VRScale > 1.f ? m_VRScale : 39.37f) * 0.01f;   // units per cm
-            Vector fwd = valve.rim - GetViewOrigin(BodyOrigin());
-            fwd.z = 0.f;
-            if (VectorNormalize(fwd) > 0.5f)
+            // Handle frame (user 2026-12-08: tuned on one power switch, off
+            // on the others; the prop hangs down at bm_c1a1d, stands up at
+            // bm_c1a2a and turns over in the throw, so world up / view
+            // forward meant different spots on the handle).
+            Vector across = CrossProduct(valve.leverBar, valve.leverOut);
+            if (VectorNormalize(across) > 0.5f)
             {
-                const Vector up(0.f, 0.f, 1.f);
-                const Vector right = CrossProduct(fwd, up);
-                point += fwd * (g.fwd * u) + up * (g.up * u) + right * (g.right * u);
+                if (across.Dot(GetViewOrigin(BodyOrigin()) - valve.rim) < 0.f)
+                    across = across * -1.f;
+                point += valve.leverOut * (g.out * u) + across * (g.toward * u) + valve.leverBar * (g.along * u);
             }
             if (curl && g.curl >= 0.f)
                 *curl = g.curl;

@@ -568,10 +568,11 @@ namespace
             { "Grip curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LadderTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
             // Per lever handle model, for the last lever held (VR::SyncLeverGripRows).
             { "LEVER GRIP TUNING (SAVED PER LEVER MODEL)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // Position in your view at the handle; turn round the handle; knuckle line off the handle's line.
-            { "Lever grip forward (away from you)", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneFwdCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
-            { "Lever grip up", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneUpCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
-            { "Lever grip right", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneRightCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
+            // Position on the handle (moves with it through the throw, same on every lever of a model);
+            // turn round the handle; knuckle line off the handle's line.
+            { "Lever grip toward the handle's end", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneOutCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
+            { "Lever grip toward you", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneTowardCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
+            { "Lever grip sideways along the bar", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneAlongCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
             { "Lever grip turn round handle", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneRollDeg, 5.f, -180.f, 180.f, "%+.0f\xB0" },
             { "Lever grip tilt off handle line", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneTiltDeg, 5.f, -90.f, 90.f, "%+.0f\xB0" },
             { "Lever grip fingers curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },

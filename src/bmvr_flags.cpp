@@ -551,7 +551,7 @@ namespace bmvr
     bool g_LadderHandWrap = true;
     float g_LadderGripCurl = 0.7f;
     float g_LadderTuneOutCm = 0.f, g_LadderTuneUpCm = 0.f, g_LadderTuneCurl = 0.7f;
-    float g_LeverTuneFwdCm = -2.5f, g_LeverTuneUpCm = 0.f, g_LeverTuneRightCm = 0.f, g_LeverTuneRollDeg = 0.f, g_LeverTuneTiltDeg = 0.f,
+    float g_LeverTuneOutCm = 0.f, g_LeverTuneTowardCm = 2.5f, g_LeverTuneAlongCm = 0.f, g_LeverTuneRollDeg = 0.f, g_LeverTuneTiltDeg = 0.f,
         g_LeverTuneCurl = 0.7f, g_LeverTuneThumbCurl = 0.7f, g_LeverTuneThumbSwingDeg = 0.f;
     float g_AmmoHudForward = 0.f, g_AmmoHudSide = 0.f, g_AmmoHudUp = 0.f, g_AmmoHudTilt = 0.f, g_AmmoHudTurn = 0.f, g_AmmoHudRoll = 0.f, g_AmmoHudSize = 2.f;
     float g_AmmoHudHealthSide = 0.f;

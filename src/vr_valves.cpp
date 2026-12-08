@@ -60,6 +60,7 @@ namespace
         bool stick = false;  // lever: a stick handle, the fist round the stick (else round a bar along the axis)
         int model = -1;      // lever: kLeverModels index (grip tuning)
         Vector grip{};       // lever: the handle's grip point now (world)
+        Vector bar{};        // lever: the handle model's side axis (model +y) now (world): signs the bar direction
     };
     // Client -> server: what each hand holds and the turn not yet applied.
     struct Shared
@@ -436,6 +437,7 @@ namespace
         float speed = 0.f;
         int toggle = -1;
         Vector pivot{}, axis{}, grip{};
+        Vector bar{};             // handle model +y in the world
         float radius = 0.f;
         float boundsTip = 0.f;    // handle model bounds' reach (log only: the bounds overshoot)
         bool known = false;       // handle model in kLeverModels
@@ -522,6 +524,7 @@ namespace
                 break;
             if (hit)
             {
+                r.bar = right * -1.f;
                 const Vector local = fwd * lm.x - right * lm.y + up * lm.z;
                 r.grip = cOrigin + local;
                 if (lm.stick && FieldOf(cm, "m_flModelScale", kFieldFloat) > 0)
@@ -1069,6 +1072,7 @@ void VR::PhysicalValveServerTick(void* player)
             vi.pos = LeverFrac(r);
             vi.radius = r.radius;
             vi.grip = r.grip;
+            vi.bar = r.bar;
             vi.locked = r.locked;
             infos.push_back(vi);
         }
@@ -1209,6 +1213,11 @@ void VR::PhysicalValveStep()
                 // Rim point turned with the wheel; the controller is drawn
                 // LadderHandBack in front of it (the player's side), as on rungs.
                 pin.rim = v->origin + RotateAbout(pin.offset, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
+                if (v->lever)
+                {
+                    pin.leverOut = RotateAbout(pin.leverOut0, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
+                    pin.leverBar = RotateAbout(pin.leverBar0, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
+                }
                 // (Levers: none; their axis runs along the handle bar.)
                 const Vector front = (body - v->origin).Dot(v->axis) >= 0.f ? v->axis : v->axis * -1.f;
                 pin.world = v->lever ? pin.rim : pin.rim + front * bmvr::g_LadderHandBack;
@@ -1306,7 +1315,18 @@ void VR::PhysicalValveStep()
                 pin.model = at->model;
                 pin.pivot = at->origin;
                 if (at->lever)
+                {
                     lever_tune::NoteHeld(at->model);
+                    // lever_tune frame: the arm from the pivot axis out to the
+                    // grip, and the bar = the pivot axis signed by the handle
+                    // model's side (the map's door angles give either sign).
+                    Vector arm = pin.offset - at->axis * pin.offset.Dot(at->axis);
+                    if (VectorNormalize(arm) < 0.5f)
+                        arm = Vector(0.f, 0.f, 1.f);
+                    const float side = at->bar.Dot(at->axis);
+                    pin.leverOut0 = pin.leverOut = arm;
+                    pin.leverBar0 = pin.leverBar = side < 0.f ? at->axis * -1.f : at->axis;
+                }
                 pin.grabDeg = at->axisDeg;
                 pin.hapticDeg = at->axisDeg;
                 pin.maxOff = 0.f;
@@ -1443,6 +1463,7 @@ namespace lever_tune
     std::atomic<int> g_HeldModel{ -1 };
 
     std::string Path() { return bmvr::VrFilePath("lever_grip.txt"); }
+    constexpr const char* kHandleFrameMarker = "handle frame";
 
     const char* Name(int model)
     {
@@ -1463,10 +1484,13 @@ namespace lever_tune
     // unchanged and "Reset tab" puts back.
     Grip Builtin(const char* name)
     {
+        // Offsets converted 2026-12-08 from the view frame (forward -2.5 up 2.5
+        // on the bm_c1a2a switch, handle standing up, player in front): up =
+        // out along the handle, toward = -forward, along = right.
         if (name && !strcmp(name, "faf_lever_handle.mdl"))
-            return Grip{ -2.5f, 2.5f, 0.f, 10.f, 10.f, 0.35f, 0.15f, 30.f };   // power / lift switches
+            return Grip{ 2.5f, 2.5f, 0.f, 10.f, 10.f, 0.35f, 0.15f, 30.f };    // power / lift switches
         if (name && !strcmp(name, "jumpplatform_lever.mdl"))
-            return Grip{ -5.f, 1.5f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };     // Xen jump-platform levers
+            return Grip{ 1.5f, 5.f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };      // Xen jump-platform levers
         return Grip{};
     }
 
@@ -1479,9 +1503,12 @@ namespace lever_tune
             g_Grip[lm.name] = Builtin(lm.name);
         std::ifstream in(Path());
         std::string line;
-        int n = 0;
+        int n = 0, converted = 0;
+        bool handleFrame = false;   // file written in the handle frame (header marker)
         while (in && std::getline(in, line))
         {
+            if (!line.empty() && line[0] == '#' && line.find(kHandleFrameMarker) != std::string::npos)
+                handleFrame = true;
             if (line.empty() || line[0] == '#')
                 continue;
             char key[128]{};
@@ -1500,10 +1527,22 @@ namespace lever_tune
             }
             else
                 continue;
+            if (!handleFrame)
+            {
+                // View-frame file (before 2026-12-08): forward up right ->
+                // toward = -forward, out = up, along = right (right for a
+                // handle standing up in front of the player, as tuned).
+                const float fwd = g.out, upv = g.toward, rightv = g.along;
+                g.out = upv;
+                g.toward = -fwd;
+                g.along = rightv;
+                ++converted;
+            }
             g_Grip[key] = g;
             ++n;
         }
-        Game::logMsg("Lever grip tuning: %d lever models from %s", n, Path().c_str());
+        Game::logMsg("Lever grip tuning: %d lever models from %s%s", n, Path().c_str(),
+            converted ? " (view-frame offsets converted to the handle frame)" : "");
     }
 
     void Save()
@@ -1512,9 +1551,9 @@ namespace lever_tune
         if (!out)
             return;
         out << "# Lever grip tuning (VR panel DEBUG rows), per lever handle model:\n";
-        out << "# model forward_cm(away from you) up_cm right_cm roll_deg tilt_deg fingers_curl thumb_curl (curls 0..1, -1 = default) thumb_in_deg\n";
+        out << "# " << kHandleFrameMarker << ": model out_cm(toward the handle's end) toward_cm(toward you) along_cm(along the bar) roll_deg tilt_deg fingers_curl thumb_curl (curls 0..1, -1 = default) thumb_in_deg\n";
         for (const auto& kv : g_Grip)
-            out << kv.first << " " << kv.second.fwd << " " << kv.second.up << " " << kv.second.right << " " << kv.second.roll << " "
+            out << kv.first << " " << kv.second.out << " " << kv.second.toward << " " << kv.second.along << " " << kv.second.roll << " "
                 << kv.second.tilt << " " << kv.second.curl << " " << kv.second.thumb << " " << kv.second.thumbSwing << "\n";
     }
 
@@ -1540,9 +1579,9 @@ bool bmvr::LeverGripRowDefault(const float* f, float& def)
         return false;
     const lever_tune::Grip g = lever_tune::Builtin(lever_tune::Name(lever_tune::g_HeldModel.load(std::memory_order_relaxed)));
     const float fingers = g.curl >= 0.f ? g.curl : g_LadderGripCurl;   // as SyncLeverGripRows shows them
-    if (f == &g_LeverTuneFwdCm) def = g.fwd;
-    else if (f == &g_LeverTuneUpCm) def = g.up;
-    else if (f == &g_LeverTuneRightCm) def = g.right;
+    if (f == &g_LeverTuneOutCm) def = g.out;
+    else if (f == &g_LeverTuneTowardCm) def = g.toward;
+    else if (f == &g_LeverTuneAlongCm) def = g.along;
     else if (f == &g_LeverTuneRollDeg) def = g.roll;
     else if (f == &g_LeverTuneTiltDeg) def = g.tilt;
     else if (f == &g_LeverTuneCurl) def = fingers;
@@ -1559,7 +1598,7 @@ void VR::SyncLeverGripRows()
     const char* name = lever_tune::Name(model);
     static int s_model = -2;
     static float s_v[kN]{};
-    float* rows[kN] = { &bmvr::g_LeverTuneFwdCm, &bmvr::g_LeverTuneUpCm, &bmvr::g_LeverTuneRightCm, &bmvr::g_LeverTuneRollDeg,
+    float* rows[kN] = { &bmvr::g_LeverTuneOutCm, &bmvr::g_LeverTuneTowardCm, &bmvr::g_LeverTuneAlongCm, &bmvr::g_LeverTuneRollDeg,
         &bmvr::g_LeverTuneTiltDeg, &bmvr::g_LeverTuneCurl, &bmvr::g_LeverTuneThumbCurl, &bmvr::g_LeverTuneThumbSwingDeg };
     if (model != s_model)
     {
@@ -1567,7 +1606,7 @@ void VR::SyncLeverGripRows()
         s_model = model;
         const lever_tune::Grip g = lever_tune::For(model);
         const float fingers = g.curl >= 0.f ? g.curl : bmvr::g_LadderGripCurl;
-        const float v[kN] = { g.fwd, g.up, g.right, g.roll, g.tilt, fingers, g.thumb >= 0.f ? g.thumb : fingers, g.thumbSwing };
+        const float v[kN] = { g.out, g.toward, g.along, g.roll, g.tilt, fingers, g.thumb >= 0.f ? g.thumb : fingers, g.thumbSwing };
         for (int i = 0; i < kN; ++i)
             s_v[i] = *rows[i] = v[i];
         return;
@@ -1585,6 +1624,6 @@ void VR::SyncLeverGripRows()
     lever_tune::Load();
     lever_tune::g_Grip[name] = lever_tune::Grip{ s_v[0], s_v[1], s_v[2], s_v[3], s_v[4], s_v[5], s_v[6], s_v[7] };
     lever_tune::Save();
-    Game::logMsg("Lever grip tune %s: forward %+.1f up %+.1f right %+.1f cm, roll %+.0f tilt %+.0f deg, fingers %.2f thumb %.2f in %+.0f deg",
+    Game::logMsg("Lever grip tune %s: out %+.1f toward you %+.1f along %+.1f cm, roll %+.0f tilt %+.0f deg, fingers %.2f thumb %.2f in %+.0f deg",
         name, s_v[0], s_v[1], s_v[2], s_v[3], s_v[4], s_v[5], s_v[6], s_v[7]);
 }

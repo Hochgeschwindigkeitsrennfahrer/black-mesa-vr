@@ -100,14 +100,17 @@ void PublishBootHudRects(const BootHudRects& r);
 // Lever grip tuning per handle model (vr_valves.cpp, DEBUG rows).
 namespace lever_tune
 {
-    // Position in the player's view frame at the handle (user 2026-12-07:
-    // handle-relative out/along was unclear): forward = away from the
-    // player (horizontal), up = world up, right = the player's right.
+    // Position in the handle's frame (user 2026-12-08, saves switch1-3: one
+    // power switch tuned in the view frame looked wrong on the others; the
+    // same prop hangs down at bm_c1a1d and stands up at bm_c1a2a, and the
+    // throw turns it over): out = along the handle arm, away from the pivot
+    // (turns with the throw); toward = across the handle, to the player's
+    // side; along = along the bar (the handle model's own side).
     struct Grip
     {
-        float fwd = -2.5f;    // cm, fist centre away from the player (- = toward; was LeverHandOut 1 u toward)
-        float up = 0.f;       // cm
-        float right = 0.f;    // cm
+        float out = 0.f;      // cm, fist centre toward the handle's end (- = toward the pivot)
+        float toward = 2.5f;  // cm, toward the player across the handle (was LeverHandOut 1 u toward)
+        float along = 0.f;    // cm, along the bar
         float roll = 0.f;     // deg, fist turned round the handle (on top of the controller's roll)
         float tilt = 0.f;     // deg, knuckle line tilted off the handle's line
         float curl = -1.f;    // fingers, < 0 = g_LadderGripCurl
@@ -1369,6 +1372,8 @@ public:
         bool stick = false;   // lever: a stick handle (the axis runs along it)
         int model = -1;       // lever: handle model (lever_tune)
         Vector pivot{};       // lever: pivot origin
+        Vector leverOut0{}, leverBar0{};   // lever: handle arm (pivot -> grip, unit) and bar direction at the grab
+        Vector leverOut{}, leverBar{};     // lever: the same now (turned with the throw; lever_tune frame)
     };
     ValvePin m_ValvePin[2];
     // Hand at / on a valve: its grip is a grab there, not the mapped action.
