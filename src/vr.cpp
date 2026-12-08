@@ -16922,7 +16922,11 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             HudPanel handPanel{};
             // On the gun the glove sits at its tuned spot: the panel goes with it.
             Vector handHudOrigin = rightDominant ? leftOrigin : rightOrigin;
-            const bool supportOnGun = rightDominant ? WantsOffhandGloveWeaponGripCurl() : WantsRightGloveWeaponGripCurl();
+            // The support hand on the gun (either handedness: the two-hand
+            // grip). WantsRightGloveWeaponGripCurl is the gun hand's glove
+            // (always false), so the left-handed health HUD never moved
+            // onto the gun (user 2026-12-08).
+            const bool supportOnGun = WantsOffhandGloveWeaponGripCurl();
             const bool gunHandOk = rightDominant ? rightOk : leftOk;
             if (supportOnGun && bmvr::g_HudHealthOnGun && gunHandOk && !GunOutOfSight())
             {
