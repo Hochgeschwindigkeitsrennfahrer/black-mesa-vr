@@ -1063,7 +1063,7 @@ namespace bmvr
     // magazine; the grip wins there (as the shotgun pump). Developer row.
     extern bool g_ActionGrabAnyTime;
     // MP5 / glock: a full magazine seated behind a chambered round holds one
-    // more (glock 18, MP5 31). Off (default, Casual preset, user 2026-12-05:
+    // more (glock 18, MP5 31). Off (Casual preset, user 2026-12-05:
     // not HL1): the chambered round counts as one of the magazine's.
     extern bool g_ChamberPlusOne;
     // Push-in magazines (MagSlideIn) lock onto the rail from a relaxed hold:

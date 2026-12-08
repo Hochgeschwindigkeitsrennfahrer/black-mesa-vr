@@ -1459,7 +1459,7 @@ namespace
 
     // Gunplay style (docs plan bmvr-gunplay-presets, user 2026-12-05): Arcade =
     // button reloads; Casual = manual reloads as in 26768221.5 plus the newer
-    // help (default); Simulation = every manual step. A preset sets the rows it
+    // help; Simulation = every manual step (default, user 2026-12-08). A preset sets the rows it
     // covers; changing one of them shows Custom. Leaving Custom keeps a copy of
     // those rows (config WeaponPresetCustom), picking Custom brings it back, so
     // trying a preset never loses your own mix.
@@ -1490,7 +1490,7 @@ namespace
         { "Simulation", { 1.f, 1.f, 1.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 1.f } },
     };
     constexpr int kGunplayPresetCount = static_cast<int>(sizeof(kGunplayPresets) / sizeof(kGunplayPresets[0]));
-    constexpr int kGunplayDefault = 1;   // Casual = the built-in defaults (bmvr_flags.cpp)
+    constexpr int kGunplayDefault = 2;   // Simulation = the built-in defaults (bmvr_flags.cpp; user 2026-12-08)
     float GunplayGet(const GunplayField& f) { return f.b ? (*f.b ? 1.f : 0.f) : *f.f; }
     void GunplaySet(const GunplayField& f, float v)
     {

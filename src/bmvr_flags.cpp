@@ -122,7 +122,7 @@ namespace bmvr
     float g_HandHudSide = 0.3f;
     float g_HandHudTilt = -18.f;
     float g_HandHudRoll = 14.f;
-    float g_AimMarker = 2.f;   // red dot, Casual preset (user 2026-12-05; 2026-11-30 guns without sights)
+    float g_AimMarker = 1.f;   // guns without sights, Simulation preset (user 2026-12-08; Casual 2026-12-05 was red dot)
     float g_HudLeadingZeros = 0.f;
     float g_GunAutoPose = 1.f;
     float g_VrCrosshairScale = 0.5f;
@@ -500,15 +500,15 @@ namespace bmvr
     bool g_VrClipHandSnap = true;
     bool g_VrClipHandRpg = true;
     bool g_VrClipHandRpgFlip = true;
-    bool g_VrMagDiscard = false;     // user 2026-11-26 (was true)
+    bool g_VrMagDiscard = true;      // Simulation preset (user 2026-12-08; 2026-11-26 off)
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
-    bool g_ActionGrabAnyTime = false; // Casual preset (user 2026-12-05; was on)
+    bool g_ActionGrabAnyTime = true;  // Simulation preset (user 2026-12-08; Casual 2026-12-05 off)
     std::string g_WeaponPresetCustom;
-    bool g_ChamberPlusOne = false;   // user 2026-12-05: Simulation only
-    bool g_MagCaptureEasy = true;    // Casual preset (user 2026-12-05)
+    bool g_ChamberPlusOne = true;    // Simulation preset (user 2026-12-08)
+    bool g_MagCaptureEasy = false;   // Simulation preset: precise fit (user 2026-12-08)
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
     float g_MotionSmoothingStrength = 0.5f;
@@ -516,7 +516,7 @@ namespace bmvr
     float g_VrNearZ = 4.f;
     float g_CaptionHeightDeg = 0.f;
     float g_CaptionScale = 1.f;
-    bool g_VrRecoil = false;
+    bool g_VrRecoil = true;          // Simulation preset (user 2026-12-08)
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
