@@ -19605,8 +19605,10 @@ namespace ladder_tune
     }
 }
 
-bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, float* rollDeg, float* tiltDeg, float* thumbCurl, float* thumbSwingDeg, Vector* wheelAxis) const
+bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl, bool* eitherWay, float* rollDeg, float* tiltDeg, float* thumbCurl, float* thumbSwingDeg, Vector* wheelAxis, Vector* leverFace) const
 {
+    if (leverFace)
+        *leverFace = Vector(0.f, 0.f, 0.f);
     if (eitherWay)
         *eitherWay = false;
     if (wheelAxis)
@@ -19653,6 +19655,8 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             Vector across = CrossProduct(valve.leverBar, valve.leverOut) * valve.leverToward;
             if (VectorNormalize(across) > 0.5f)
             {
+                if (leverFace)
+                    *leverFace = across;
                 point += valve.leverOut * (g.out * u) + across * (g.toward * u) + valve.leverBar * (g.along * u);
             }
             if (curl && g.curl >= 0.f)
