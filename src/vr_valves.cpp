@@ -43,7 +43,7 @@ namespace
     constexpr float kNearHu = 192.f;         // valves published to the client within this of the player
     constexpr float kReleaseHu = 24.f;       // controller this farthest off its pin lets go
     constexpr float kLeverGrabHu = 7.f;      // hand this close to a lever's grip point grabs it
-    constexpr float kLeverFinish = 0.85f;    // let go past this share of the throw: it finishes
+    constexpr float kLeverFinish = 0.75f;    // let go past this share of the throw: it finishes (was 0.85: let-gos at 0.79 / 0.83 sprang back, user 2026-12-08)
     constexpr int kTsAtBottom = 1;           // m_toggle_state TS_AT_BOTTOM (closed)
 
     // Server -> client: valves near the player, this tick.
