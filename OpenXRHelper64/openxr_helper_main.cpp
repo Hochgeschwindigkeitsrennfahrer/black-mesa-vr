@@ -7087,22 +7087,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             sessionInfo.next = &graphicsBinding;
             sessionInfo.systemId = m_SystemId;
 
-            // After an addon switch the new game process starts its helper while
-            // SteamVR is still tearing down the old helper's session; it then
-            // refuses a new session with XR_ERROR_RUNTIME_FAILURE / LIMIT_REACHED
-            // for about a second. Retry for up to ~15 s (the game waits 45 s).
-            XrResult result = XR_ERROR_RUNTIME_FAILURE;
-            for (int attempt = 1;; ++attempt)
-            {
-                m_Session = XR_NULL_HANDLE;
-                result = m_Xr.xrCreateSession(m_Instance, &sessionInfo, &m_Session);
-                const bool transient = result == XR_ERROR_RUNTIME_FAILURE || result == XR_ERROR_LIMIT_REACHED;
-                if (XR_SUCCEEDED(result) || !transient || attempt >= 30)
-                    break;
-                if (attempt == 1 || attempt % 5 == 0)
-                    m_Log.Print("xrCreateSession(Vulkan) attempt %d: %d (previous session still closing?), retrying", attempt, static_cast<int>(result));
-                Sleep(500);
-            }
+            XrResult result = m_Xr.xrCreateSession(m_Instance, &sessionInfo, &m_Session);
             if (!Succeeded(m_Log, "xrCreateSession(Vulkan)", result) || m_Session == XR_NULL_HANDLE)
                 return false;
 

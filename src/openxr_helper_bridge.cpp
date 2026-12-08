@@ -452,6 +452,29 @@ bool L4D2VR_StartOpenXrHelper(const OpenXrHelperLaunchConfig& config)
 
     std::wstring commandLineText = commandLine.str();
 
+    // Addon switch: the previous game process starts us, then quits; its helper
+    // ends its OpenXR session only after that. SteamVR knows both helpers as the
+    // same app, and the old one disconnecting clears the new one's registration
+    // (xrCreateSession then fails for good: "No app info", 2026-12-08). Start
+    // ours only once the old helper is gone. BMVR_HELPER_PID is set below and
+    // inherited by the process the addon switch starts.
+    {
+        char oldPid[16] = {};
+        const DWORD n = GetEnvironmentVariableA("BMVR_HELPER_PID", oldPid, sizeof(oldPid));
+        const DWORD pid = n > 0 && n < sizeof(oldPid) ? strtoul(oldPid, nullptr, 10) : 0;
+        if (pid != 0)
+        {
+            if (HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, pid))
+            {
+                const ULONGLONG t0 = GetTickCount64();
+                const DWORD wait = WaitForSingleObject(old, 10000);
+                CloseHandle(old);
+                Game::logMsg("[VR][OpenXRHelper] previous helper pid=%lu %s after %llu ms", static_cast<unsigned long>(pid),
+                    wait == WAIT_OBJECT_0 ? "exited" : "still running (starting anyway)", GetTickCount64() - t0);
+            }
+        }
+    }
+
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -483,6 +506,11 @@ bool L4D2VR_StartOpenXrHelper(const OpenXrHelperLaunchConfig& config)
     }
 
     state->helperPid = pi.dwProcessId;
+    {
+        char pidText[16];
+        std::snprintf(pidText, sizeof(pidText), "%lu", static_cast<unsigned long>(pi.dwProcessId));
+        SetEnvironmentVariableA("BMVR_HELPER_PID", pidText);
+    }
     Game::logMsg(
         "[VR][OpenXRHelper] launched pid=%lu frames=%u waitReadySeconds=%u swapProjectionEyes=%s(%d) swapProjectionViewOrder=%d mirrorProjectionHorizontal=%d disableProjectionLayer=%d useSymmetricProjectionFov=%d useGameRenderPoseForProjection=%d forceMonoProjectionEye=%s(%d) forceMonoProjectionView=%s(%d) flipSubmitY=%s(%d) disableQuadOverlays=%d exe=%ls",
         static_cast<unsigned long>(pi.dwProcessId),
