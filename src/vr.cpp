@@ -19648,11 +19648,11 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // on the others; the prop hangs down at bm_c1a1d, stands up at
             // bm_c1a2a and turns over in the throw, so world up / view
             // forward meant different spots on the handle).
-            Vector across = CrossProduct(valve.leverBar, valve.leverOut);
+            // "Toward you" = the player's side at the grab, turned with the
+            // handle (a per-frame eye test flipped it mid-throw).
+            Vector across = CrossProduct(valve.leverBar, valve.leverOut) * valve.leverToward;
             if (VectorNormalize(across) > 0.5f)
             {
-                if (across.Dot(GetViewOrigin(BodyOrigin()) - valve.rim) < 0.f)
-                    across = across * -1.f;
                 point += valve.leverOut * (g.out * u) + across * (g.toward * u) + valve.leverBar * (g.along * u);
             }
             if (curl && g.curl >= 0.f)

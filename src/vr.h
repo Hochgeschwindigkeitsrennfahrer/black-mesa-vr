@@ -1376,6 +1376,7 @@ public:
         Vector pivot{};       // lever: pivot origin
         Vector leverOut0{}, leverBar0{};   // lever: handle arm (pivot -> grip, unit) and bar direction at the grab
         Vector leverOut{}, leverBar{};     // lever: the same now (turned with the throw; lever_tune frame)
+        float leverToward = 1.f;           // lever: sign of (bar x out) toward the player, fixed at the grab
     };
     ValvePin m_ValvePin[2];
     // Hand at / on a valve: its grip is a grab there, not the mapped action.

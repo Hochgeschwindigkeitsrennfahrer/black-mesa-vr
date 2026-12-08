@@ -1338,6 +1338,13 @@ void VR::PhysicalValveStep()
                     const float side = at->bar.Dot(at->axis);
                     pin.leverOut0 = pin.leverOut = arm;
                     pin.leverBar0 = pin.leverBar = side < 0.f ? at->axis * -1.f : at->axis;
+                    // "Toward you" side: decided once here and turned with the
+                    // handle. (Re-decided per frame from the eye it flipped
+                    // where the turning frame passed edge-on to the head, a
+                    // ~5 cm jump part way through the throw at a point set by
+                    // the switch height; user 2026-12-08.)
+                    const Vector across = CrossProduct(pin.leverBar0, pin.leverOut0);
+                    pin.leverToward = across.Dot(GetViewOrigin(body) - (at->origin + pin.offset)) < 0.f ? -1.f : 1.f;
                 }
                 pin.grabDeg = at->axisDeg;
                 pin.hapticDeg = at->axisDeg;
