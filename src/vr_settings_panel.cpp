@@ -286,15 +286,14 @@ namespace
             { "Motion smoothing", RowKind::Toggle, "MotionSmoothing", &bmvr::g_MotionSmoothing, nullptr, 0, 0, 0, nullptr },
             { "Smoothing strength", RowKind::Number, "MotionSmoothingStrength", nullptr, &bmvr::g_MotionSmoothingStrength, 0.1f, 0.f, 1.f, "%.1f" },
             { "Gun angle", RowKind::Number, "GunPitchOffset", nullptr, &bmvr::g_GunPitchOffset, 1.f, -45.f, 45.f, "%+.0f\xB0" },
-            // Weapons vs walls (user 2026-12-08: player rows, beta, both on by default).
-            { "WALL COLLISION (BETA)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // Barrel vs walls/props (VR::UpdateGunWallBlock): buzz on contact.
-            { "Feel walls with the gun", RowKind::Toggle, "GunWallHaptics", &bmvr::g_GunWallHaptics, nullptr, 0, 0, 0, nullptr },
-            // Guns lower/stop at walls, the crowbar stops and pivots about the hand
+            // Weapons vs walls (user 2026-12-08: one player row, beta, on by default;
+            // was two: haptics only did nothing for the crowbar). Contact buzzes the hand,
+            // guns lower/stop at walls, the crowbar stops and pivots about the hand
             // (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
-            { "Weapons stop at walls", RowKind::Toggle, "GunWallBlock", &bmvr::g_GunWallBlock, nullptr, 0, 0, 0, nullptr },
+            { "WALL COLLISION (BETA)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Weapons collide with walls", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
             // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
-            // (VR::StepOffhandAgainstGun; needs "Weapons stop at walls").
+            // (VR::StepOffhandAgainstGun; needs "Weapons collide with walls").
             { "Off hand stops at gun", RowKind::Toggle, "OffhandGunCollision", &bmvr::g_OffhandGunCollision, nullptr, 0, 0, 0, nullptr },
             { "GRENADES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Throw at hand speed", RowKind::Toggle, "VrHandThrow", &bmvr::g_VrHandThrow, nullptr, 0, 0, 0, nullptr },
@@ -1902,7 +1901,7 @@ namespace
         if (is({ "XenLeverLength", "XenLeverGain" }))
             return !g_PhysicalLevers || !g_PhysicalXenLevers;
         if (is({ "OffhandGunCollision" }))
-            return !g_GunWallBlock;
+            return !g_WeaponCollision;
         if (is({ "PhysicalCrouchDropCm" }))
             return !g_PhysicalCrouch;
         if (is({ "RoomscaleDeadzoneCm" }))

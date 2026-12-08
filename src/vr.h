@@ -1105,7 +1105,7 @@ public:
     // pair is drawn (live otherwise): the gun's draw-time bone re-target, the
     // laser start and the shot direction use the same tracking sample as the
     // HUD and gloves, also when the render thread updates tracking mid-pair.
-    // GunWallBlock: the gun is lowered (UpdateGunWallBlock) just far enough
+    // WeaponCollision: the gun is lowered (UpdateGunWallBlock) just far enough
     // to keep it out of walls: turned muzzle-down about the controller's aim
     // point (GunTrackPosRaw), then shifted (both hands down, pulled in toward
     // the chest, held on this side of a railing the hand reached through).
@@ -1860,7 +1860,7 @@ public:
     void UpdateCrowbarMelee();
     // Gun vs walls (vr_gun_collision.cpp, input thread): barrel trace from the
     // controller's grip to the muzzle; contact pulses the gun hand
-    // (GunWallHaptics), GunWallBlock lowers the gun until it clears
+    // and lowers the gun until it clears (WeaponCollision)
     // (m_GunLowerAxis / m_GunLowerDeg / m_GunLowerShift).
     void UpdateGunWallBlock();
     // Crowbar vs walls (same rigid transform as the gun lowering): the bar
@@ -1955,7 +1955,7 @@ public:
         };
         DWORD ms = 0;                 // GetTickCount of the update; 0 = none
         bool crowbar = false;
-        bool block = false;           // GunWallBlock on
+        bool block = false;           // WeaponCollision on
         bool held = false;            // solid pose held at a surface
         float lower = 0.f;            // gun: lowered amount 0..1
         float turnDeg = 0.f;          // drawn pose turn vs the controller

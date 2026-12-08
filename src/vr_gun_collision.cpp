@@ -1,5 +1,5 @@
 // Gun vs walls: the held gun is traced against the world every input frame.
-// Contact pulses the gun hand (GunWallHaptics). GunWallBlock lowers the gun
+// Contact pulses the gun hand; WeaponCollision also lowers the gun
 // just far enough that it clears: muzzle turned down toward the off-side foot,
 // both hands dropped a little and pulled in toward the chest (arms hanging
 // relaxed). The hand itself is a proxy that sweeps and slides along surfaces
@@ -847,7 +847,7 @@ void VR::UpdateFreeHandsSolid()
         pinned[0] = m_LadderPin[0].valid && bmvr::g_PhysicalLadders;
         pinned[1] = m_LadderPin[1].valid && bmvr::g_PhysicalLadders;
     }
-    const bool base = bmvr::g_GunWallBlock && m_IsVREnabled && m_ControllerPoseValid && m_Game
+    const bool base = bmvr::g_WeaponCollision && m_IsVREnabled && m_ControllerPoseValid && m_Game
         && m_Game->m_EngineTrace && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked() && body.LengthSqr() > 1.f;
     const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
     const float yaw = PairYaw();
@@ -965,7 +965,7 @@ void VR::UpdateFreeHandsSolid()
             }
             // Haptics as the guns (user 2026-12-04: empty hands gave no buzz):
             // a knock on contact by hand speed, ticks while pushed in / sliding.
-            if (bmvr::g_GunWallHaptics)
+            if (bmvr::g_WeaponCollision)
             {
                 const vr::ETrackedControllerRole role = left ? vr::TrackedControllerRole_LeftHand
                                                              : vr::TrackedControllerRole_RightHand;
@@ -1302,7 +1302,7 @@ void VR::UpdateGunWallBlock()
         model = m_LastViewmodelModel;
         body = BodyOrigin();
     }
-    const bool eligible = (bmvr::g_GunWallHaptics || bmvr::g_GunWallBlock)
+    const bool eligible = bmvr::g_WeaponCollision
         && m_IsVREnabled && m_ControllerPoseValid && m_Game && m_Game->m_EngineTrace
         && m_HasHeldWeapon && !m_EmptyHands && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
         && !m_ScopeZoomActive && !IsCrowbarEquipped() && !ViewmodelIsSnark() && !ViewmodelIsSatchel()
@@ -1371,8 +1371,8 @@ void VR::UpdateGunWallBlock()
     Vector armNormal{};
     // The proxy follows the palm; proxy = the controller point it carries.
     const Vector palmRel = shape.palm;
-    const bool through = bmvr::g_GunWallBlock && StepHandProxy(pivot + palmRel, chest, scale, armNormal, m_HandProxy, m_HandProxyArmSince, m_HandProxyValid);
-    const Vector proxy = bmvr::g_GunWallBlock ? m_HandProxy - palmRel : pivot;
+    const bool through = bmvr::g_WeaponCollision && StepHandProxy(pivot + palmRel, chest, scale, armNormal, m_HandProxy, m_HandProxyArmSince, m_HandProxyValid);
+    const Vector proxy = bmvr::g_WeaponCollision ? m_HandProxy - palmRel : pivot;
     // A pose's hand must be reachable from the proxy without passing a surface.
     auto armBlocked = [&](const Vector& hand, Vector* hitPos, Vector* normal = nullptr) -> bool {
         Ray_t ray;
@@ -1394,7 +1394,7 @@ void VR::UpdateGunWallBlock()
     Vector hitNormal{};
     CollisionDebug dbg;
     std::snprintf(dbg.model, sizeof(dbg.model), "%s", model.c_str());
-    dbg.block = bmvr::g_GunWallBlock;
+    dbg.block = bmvr::g_WeaponCollision;
     const int hit0 = barrelHit(pivot, Vector{}, 0.f, &depth, &hitNormal, &dbg);
     if (dbg.count <= 13)
     {
@@ -1402,12 +1402,12 @@ void VR::UpdateGunWallBlock()
         hs.s = hs.e = pivot + palmRel;
         hs.half = kHandHalf * CollisionScale();
         hs.kind = CollisionDebug::HandTracked;
-        // The arm: chest to the hand the gun is drawn at (the proxy with GunWallBlock).
+        // The arm: chest to the hand the gun is drawn at (the proxy).
         CollisionDebug::Sweep& as = dbg.sweeps[dbg.count++];
         as.s = chest;
         as.e = proxy + palmRel;
         as.kind = ArmBlocked(as.s, as.e, kHandSolidHalf) ? CollisionDebug::Hit : CollisionDebug::Arm;
-        if (bmvr::g_GunWallBlock && (proxy - pivot).LengthSqr() > 0.25f)
+        if (bmvr::g_WeaponCollision && (proxy - pivot).LengthSqr() > 0.25f)
         {
             CollisionDebug::Sweep& ps = dbg.sweeps[dbg.count++];
             ps.s = ps.e = proxy + palmRel;
@@ -1485,7 +1485,7 @@ void VR::UpdateGunWallBlock()
     // short barrel is past the surface before the first trace). That is the
     // head-on case, so it lowers (user 2026-12-06: the glock only went down,
     // never in, logged lower=0.00 depth=6.3 barrel=3.5 on every contact).
-    const bool beside = bmvr::g_GunWallBlock && hitNormal.LengthSqr() > 0.25f && hitNormal.Dot(dir) >= -kFrontFacing;
+    const bool beside = bmvr::g_WeaponCollision && hitNormal.LengthSqr() > 0.25f && hitNormal.Dot(dir) >= -kFrontFacing;
     if (fromBelow)
         want = 0.f;                // resting on it: no lowering (lift below)
     else if (hitBase == 2)
@@ -1530,7 +1530,7 @@ void VR::UpdateGunWallBlock()
     if (m_GunWallPrevGrip.LengthSqr() > 1.f && dt > 0.f)
         speed = (pivot - m_GunWallPrevGrip).Length() / dt;
     m_GunWallPrevGrip = pivot;
-    if (bmvr::g_GunWallHaptics)
+    if (bmvr::g_WeaponCollision)
     {
         if (touching && !m_GunWallTouching && now - m_GunWallClearSinceMs >= kRearmMs)
         {
@@ -1577,11 +1577,11 @@ void VR::UpdateGunWallBlock()
         {
             s_logMs = now;
             Game::logMsg("Gun wall contact: %s depth=%.1fHU through=%d below=%d pistol=%d twohand=%d barrel=%.1fHU speed=%.0fHU/s lower=%.2f (%.0f/%.0fdeg) block=%d", model.c_str(),
-                depth, through ? 1 : 0, fromBelow ? 1 : 0, pistol ? 1 : 0, m_TwoHandActive ? 1 : 0, barrelLen, speed, want, wantDeg, fullDeg, bmvr::g_GunWallBlock ? 1 : 0);
+                depth, through ? 1 : 0, fromBelow ? 1 : 0, pistol ? 1 : 0, m_TwoHandActive ? 1 : 0, barrelLen, speed, want, wantDeg, fullDeg, bmvr::g_WeaponCollision ? 1 : 0);
         }
     }
 
-    if (!bmvr::g_GunWallBlock)
+    if (!bmvr::g_WeaponCollision)
     {
         want = 0.f;
         pull = Vector{};
@@ -1597,7 +1597,7 @@ void VR::UpdateGunWallBlock()
     // just enough that gun and arm stay on top of the surface. Follows the
     // surface each frame (no easing), so it feels solid.
     float lift = 0.f;
-    if (bmvr::g_GunWallBlock)
+    if (bmvr::g_WeaponCollision)
     {
         const Vector up(0.f, 0.f, 1.f);
         const Vector hand0 = base + fullShift * cur;
@@ -1648,7 +1648,7 @@ void VR::UpdateGunWallBlock()
     Vector outAxis = axis;
     float outDeg = cur * fullDeg;
     bool held = false;
-    if (bmvr::g_GunWallBlock)
+    if (bmvr::g_WeaponCollision)
     {
         // Solid gun: the wanted (lowered / lifted) pose is reached from last
         // frame's drawn pose without passing a surface; when lowering cannot
@@ -1732,7 +1732,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         hookTip = m_DrawnCrowbarHookTipLocal;
         drawnMs = m_DrawnCrowbarMs;
     }
-    const bool eligible = bmvr::g_GunWallBlock && m_IsVREnabled && m_ControllerPoseValid && m_Game
+    const bool eligible = bmvr::g_WeaponCollision && m_IsVREnabled && m_ControllerPoseValid && m_Game
         && m_Game->m_EngineTrace && !m_EmptyHands && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
         && body.LengthSqr() > 1.f && drawnMs != 0 && GetTickCount() - drawnMs < 1000;
     if (!eligible)
@@ -1860,7 +1860,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         if (m_GunWallPrevGrip.LengthSqr() > 1.f && dt > 0.f)
             speed = (pivot - m_GunWallPrevGrip).Length() / dt;
         m_GunWallPrevGrip = pivot;
-        if (bmvr::g_GunWallHaptics)
+        if (bmvr::g_WeaponCollision)
         {
             if (touching && !m_GunWallTouching && now - m_GunWallClearSinceMs >= kRearmMs)
             {

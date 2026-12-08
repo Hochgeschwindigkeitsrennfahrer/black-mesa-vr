@@ -142,8 +142,7 @@ namespace bmvr
     bool g_VrShootFromMuzzle = true;
     bool g_TwoHandHoldWhileGrip = true;
     bool g_TwoHandGripToggle = false;
-    bool g_GunWallHaptics = true;
-    bool g_GunWallBlock = true;    // player row (beta), on by default (user 2026-12-08)
+    bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;
     // On by default since the 2026-11-26 defaults review (user: immersive VR play).
@@ -1244,10 +1243,10 @@ namespace bmvr
                 g_WeaponMenuTilt = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "TwoHandGripToggle") == 0)
                 g_TwoHandGripToggle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "GunWallHaptics") == 0)
-                g_GunWallHaptics = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "GunWallBlock") == 0)
-                g_GunWallBlock = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "WeaponCollision") == 0)
+                g_WeaponCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "GunWallHaptics") == 0 || std::strcmp(n, "GunWallBlock") == 0)
+                ;   // retired 2026-12-08: one WeaponCollision toggle (contact buzz + stop)
             else if (std::strcmp(n, "OffhandGunCollision") == 0)
                 g_OffhandGunCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "XenHandleGunHandAims") == 0)
@@ -1259,7 +1258,7 @@ namespace bmvr
                     g_XenHandleSupportShare = s;
             }
             else if (std::strcmp(n, "CrowbarWallBlock") == 0)
-                ;   // retired 2026-12-01: GunWallBlock covers the crowbar too
+                ;   // retired 2026-12-01: the wall check covers the crowbar too
             else if (std::strcmp(n, "TwoHandToggleAutoRelease") == 0)
                 ;   // retired 2026-12-07: a latched grip lets go only on a second squeeze
             else if (std::strcmp(n, "TwoHandGripScale") == 0)

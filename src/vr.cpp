@@ -19318,7 +19318,7 @@ bool VR::TwoHandGunHudAngles(const QAngle& gunCtrlAng, QAngle& out, Vector& shif
             + m_TwoHandHudTo[1] * v.Dot(m_TwoHandHudFrom[1])
             + m_TwoHandHudTo[2] * v.Dot(m_TwoHandHudFrom[2]);
     };
-    // A lowered gun (GunWallBlock): the hand angles come in turned with it;
+    // A lowered gun (WeaponCollision): the hand angles come in turned with it;
     // the remap is between raw aims, so turn back, remap, turn again.
     Vector lowerAxis{};
     float lowerDeg = 0.f;
