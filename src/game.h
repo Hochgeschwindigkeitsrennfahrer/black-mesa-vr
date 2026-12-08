@@ -38,6 +38,7 @@ public:
     IMaterialSystem* m_MaterialSystem = nullptr;
     IModelInfo* m_ModelInfo = nullptr;
     IModelRender* m_ModelRender = nullptr;
+    void* m_RenderView = nullptr;   // IVRenderView ("VEngineRenderView014"), slots in offsets.h
     IInput* m_VguiInput = nullptr;
     ISurface* m_VguiSurface = nullptr;
     void* m_EngineSound = nullptr;

@@ -114,6 +114,7 @@ Game::Game()
     m_MaterialSystem = static_cast<IMaterialSystem*>(GetInterfaceAny("MaterialSystem.dll", { "VMaterialSystem081", "VMaterialSystem080" }));
     m_ModelInfo = static_cast<IModelInfo*>(GetInterfaceAny("engine.dll", { "VModelInfoClient006", "VModelInfoClient004" }));
     m_ModelRender = static_cast<IModelRender*>(GetInterfaceAny("engine.dll", { "VEngineModel016" }));
+    m_RenderView = GetInterfaceAny("engine.dll", { "VEngineRenderView014" });
     m_VguiInput = static_cast<IInput*>(GetInterfaceAny("vgui2.dll", { "VGUI_InputInternal001", "VGUI_Input005" }));
     // Do not bind ISurface until IsCursorVisible's vtable slot is verified on BM.
     // DXVK Present helpers call it when m_VguiSurface is non-null.

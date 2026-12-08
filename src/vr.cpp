@@ -12257,15 +12257,77 @@ namespace
     }
 
     // The HEV glove materials of the game's first-person arms (every gun model
-    // and models/weapons/v_hands use them): bmvr::g_HandMetalReflect.
-    bool IsHevGloveMaterial(const char* name)
+    // and models/weapons/v_hands use them): bmvr::g_HandMetalReflect. 1 = the
+    // glove (v_hand), 2 = its metal parts (v_hand_m), 0 = neither.
+    int HevGloveMaterial(const char* name)
     {
         char n[64];
         size_t i = 0;
         for (; name[i] && i + 1 < sizeof(n); ++i)
             n[i] = name[i] == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(name[i])));
         n[i] = 0;
-        return std::strcmp(n, "models/weapons/v_hand/v_hand") == 0 || std::strcmp(n, "models/weapons/v_hand/v_hand_m") == 0;
+        return std::strcmp(n, "models/weapons/v_hand/v_hand") == 0 ? 1
+            : std::strcmp(n, "models/weapons/v_hand/v_hand_m") == 0 ? 2 : 0;
+    }
+
+    // A var's float (type float or int; both keep it at m_VecVal[0]) or
+    // vector, or null.
+    void* SehFindVarFloats(IMaterial* m, const char* name, bool vector, float* out)
+    {
+        BMVR_TRY
+        {
+            using tFindVar = void*(__thiscall*)(IMaterial*, const char*, bool*, bool);
+            bool found = false;
+            void* var = reinterpret_cast<tFindVar>((*reinterpret_cast<void***>(m))[Offsets::kIMaterial_FindVarVt])(
+                m, name, &found, false);
+            if (!found || !var)
+                return nullptr;
+            const auto* bytes = reinterpret_cast<const unsigned char*>(var);
+            const int type = bytes[Offsets::kIMaterialVar_TypeOffset] & 0xf;
+            if (vector ? type != 2 : (type != 0 && type != 4))
+                return nullptr;
+            std::memcpy(out, bytes + Offsets::kIMaterialVar_VecValOffset, (vector ? 3 : 1) * sizeof(float));
+            return var;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return nullptr;
+        }
+    }
+
+    // The glove's highlight vars: $phongboost, $phongexponent, $phongfresnelranges.
+    bool SehFindHandPhong(IMaterial* m, void* vars[3], float vals[5])
+    {
+        vars[0] = SehFindVarFloats(m, "$phongboost", false, &vals[0]);
+        vars[1] = SehFindVarFloats(m, "$phongexponent", false, &vals[1]);
+        vars[2] = SehFindVarFloats(m, "$phongfresnelranges", true, &vals[2]);
+        return vars[0] && vars[1] && vars[2];
+    }
+
+    // CMaterialVar::SetFloatValue, only while the slot holds the traced
+    // function (offsets.h kCMaterialVarSetFloatValueRva).
+    bool SehSetFloat(void* var, float v)
+    {
+        static const uintptr_t s_matsys = reinterpret_cast<uintptr_t>(GetModuleHandleA("materialsystem.dll"));
+        void* fn = nullptr;
+        BMVR_TRY { fn = (*reinterpret_cast<void***>(var))[Offsets::kIMaterialVar_SetFloatValueVt]; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        if (!s_matsys || reinterpret_cast<uintptr_t>(fn) != s_matsys + Offsets::kCMaterialVarSetFloatValueRva)
+        {
+            static bool s_logged = false;
+            if (!s_logged)
+            {
+                s_logged = true;
+                Game::logMsg("WARNING: material var slot %d is materialsystem+0x%X, not SetFloatValue (game update?): "
+                    "the right glove keeps the game's duller highlights. Please report this.",
+                    Offsets::kIMaterialVar_SetFloatValueVt,
+                    static_cast<unsigned>(fn && s_matsys ? reinterpret_cast<uintptr_t>(fn) - s_matsys : 0));
+            }
+            return false;
+        }
+        BMVR_TRY { reinterpret_cast<void(__thiscall*)(void*, float)>(fn)(var, v); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        return true;
     }
 
     // $envmaptint as a vector var, or null.
@@ -12417,6 +12479,11 @@ void VR::UpdateEnvmapScale()
         ctx.seen.reserve(m_EnvmapTints.size() + 256);
     ctx.known.reserve(m_EnvmapKnown.size() + 256);
 
+    if (!newOnly)
+    {
+        m_HandMatPlain = nullptr;
+        m_HandMatMetal = nullptr;
+    }
     LARGE_INTEGER f{}, t0{}, t1{};
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&t0);
@@ -12427,8 +12494,9 @@ void VR::UpdateEnvmapScale()
         if (c.newOnly && c.vr->m_EnvmapKnown.count(m))
             return;
         auto it = c.vr->m_EnvmapTints.find(m);
-        if (IsHevGloveMaterial(name))
+        if (const int glove = HevGloveMaterial(name))
         {
+            (glove == 1 ? c.vr->m_HandMatPlain : c.vr->m_HandMatMetal) = m;
             // Not scaled: set (warm, like the mod glove's metal), or back to
             // the material's own tint.
             if (c.hand <= 0.f && it == c.vr->m_EnvmapTints.end())
@@ -12485,6 +12553,7 @@ void VR::UpdateEnvmapScale()
     m_EnvmapTints.swap(ctx.seen);
     m_EnvmapKnown.swap(ctx.known);
     m_EnvmapMaterialCount = ok ? SehNumMaterials(matsys) : -1;
+    ApplyHandPhong(wantHand > 0.f);
     const double ms = f.QuadPart ? 1000.0 * (t1.QuadPart - t0.QuadPart) / f.QuadPart : 0.0;
     static int s_newOnlyLog;
     if ((ctx.stats.changed || scalesChanged || mapChanged || ms > 20.0) && (!newOnly || s_newOnlyLog < 20))
@@ -12495,6 +12564,55 @@ void VR::UpdateEnvmapScale()
             wantWorld, wantModels, count, newOnly ? " (new only)" : "", ctx.stats.tinted[1], ctx.stats.tinted[2],
             ctx.stats.changed, ms, ok ? "" : " WALK FAULTED");
     }
+}
+
+// Black Mesa's HEV arms give the orange plates and fingertip pads of the
+// left glove only the metal material (v_glock HEV arms: 830 left-hand
+// vertices on v_hand_m, none on the right hand, whose plates are v_hand:
+// $phongboost 0.7 vs 2, $phongexponent 15 vs 25, $phongfresnelranges
+// [0.04 0.4 1.5] vs [0.4 0.9 2.8]), so the right hand looked duller (user
+// 2026-12-07). While VR is on, v_hand gets v_hand_m's highlight settings;
+// the highlight mask (the normal map's alpha) is high on the plates, low
+// on the cloth. Off: the material's own values back.
+void VR::ApplyHandPhong(bool on)
+{
+    if (!m_HandMatPlain || (!on && !m_HandPhongSet))
+        return;
+    void* vars[3];
+    float cur[5];
+    if (!SehFindHandPhong(m_HandMatPlain, vars, cur))
+    {
+        static bool s_logged = false;
+        if (!s_logged)
+        {
+            s_logged = true;
+            Game::logMsg("Hand metal: v_hand has no $phongboost / $phongexponent / $phongfresnelranges; highlights left as they are");
+        }
+        return;
+    }
+    // A reload rebuilt the vars: what is there now is the material's own.
+    if (!m_HandPhongSet || std::memcmp(cur, m_HandPhongWritten, sizeof(cur)) != 0)
+        std::memcpy(m_HandPhongOrig, cur, sizeof(cur));
+    float want[5];
+    if (on)
+    {
+        void* metalVars[3];
+        if (!m_HandMatMetal || !SehFindHandPhong(m_HandMatMetal, metalVars, want))
+            return;
+    }
+    else
+        std::memcpy(want, m_HandPhongOrig, sizeof(want));
+    if (std::memcmp(cur, want, sizeof(cur)) != 0)
+    {
+        if (!SehSetFloat(vars[0], want[0]) || !SehSetFloat(vars[1], want[1]))
+            return;
+        SehSetVec3(vars[2], &want[2]);
+        Game::logMsg("Hand metal: v_hand highlights %.2f exp %.1f fresnel %.2f %.2f %.2f -> %.2f exp %.1f fresnel %.2f %.2f %.2f%s",
+            cur[0], cur[1], cur[2], cur[3], cur[4], want[0], want[1], want[2], want[3], want[4],
+            on ? " (as v_hand_m)" : " (the game's own)");
+    }
+    std::memcpy(m_HandPhongWritten, want, sizeof(want));
+    m_HandPhongSet = on;
 }
 
 void VR::UpdateTitleHud()
@@ -17728,7 +17846,7 @@ void VR::RefreshHeldWeaponState()
     if (weaponHolstered != EngineOffHand::g_GameHandsHolstered.load(std::memory_order_relaxed))
     {
         EngineOffHand::g_GameHandsHolstered.store(weaponHolstered, std::memory_order_relaxed);
-        Game::logMsg("Carry: game hands %s", weaponHolstered ? "holstered, gloves drawn at once" : "back");
+        Game::logMsg("Carry: game hands %s", weaponHolstered ? "holstered (drawn by the viewmodel pass, else the gloves at once)" : "back");
     }
     const bool carryHolster = held && weaponHolstered;
     if (carryHolster != m_GunHolsteredForCarry)

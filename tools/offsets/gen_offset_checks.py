@@ -73,8 +73,9 @@ MODULES = {
         kSpRules_FShouldSwitchWeapon_Server kReloadOrSwitchNoAutoSwitchInsn_Server
         kBmWeaponEquipSwitchJeInsn_Server kCBaseEntity_SetLocalAngles_Server''',
     'engine': '''kEngineSetAudioStateRva kAreaPortalComputeViewReturnRva kEngineWorldBatchRva kEngineWorldStaticMeshesRva
-        kMixPlayInsnRva kModelInfoFindOrLoadModelRva kModelInfoRegisterDynamicModelRva''',
-    'materialsystem': 'kCreateNamedRTExRva kCMatRenderContext_CullModeRva kCMatQueuedRenderContext_CullModeRva',
+        kMixPlayInsnRva kModelInfoFindOrLoadModelRva kModelInfoRegisterDynamicModelRva
+        kRenderViewSetBlendRva kRenderViewGetBlendRva kRenderViewSetColorModulationRva kRenderViewGetColorModulationRva''',
+    'materialsystem': 'kCreateNamedRTExRva kCMatRenderContext_CullModeRva kCMatQueuedRenderContext_CullModeRva kCMaterialVarSetFloatValueRva',
     'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_GetVelocity_VPhysics',
     'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva',
     'studiorender': 'kStudioRenderLoadModelRva',

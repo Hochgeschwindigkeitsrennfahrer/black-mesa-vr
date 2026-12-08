@@ -19,7 +19,7 @@ namespace BMVR.Launcher.UI
     /// The game menu's own look, read from the player's Black Mesa (bms_misc_dir.vpk, bms_sounds_misc_dir.vpk): Noto Sans,
     /// the logo, the corner mark and the focus/click sounds. Copied once into %LOCALAPPDATA%\BlackMesaVR\gameui and
     /// copied again when the game's packs change. The launcher ships none of these; without the game it falls back
-    /// to Windows fonts, a drawn logo and no sounds.
+    /// to Windows fonts, plain-text title and no sounds.
     /// </summary>
     public static class GameUi
     {

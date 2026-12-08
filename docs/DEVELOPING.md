@@ -187,7 +187,7 @@ read from the player's game (`src/UI/GameUi.cs`, `src/Core/Vpk.cs`) into `%LOCAL
 again when the game's packs change. The chapter comes from the newest map in the session archive through the
 game's `scripts/chapter_manifest.txt` and `chapterbackgrounds.txt` (`materials/console/backgroundNN_widescreen.vtf`;
 Blue Shift: `ui/bs_campaign/bg/bg0N.jpg`, `bg0N_1.jpg` in older copies); before any session it is the Xen still `background15`. After a Blue Shift session the accent is Blue Shift's own blue (`#1884e5`, from its `ui/themes/default.json`) and fades with the picture: WPF freezes resource brushes, so `Ui.Accent` swaps the styles' `Orange*` brushes (`DynamicResource`) for new frozen ones each frame of the fade, and animates the brushes code holds (`Ui.Orange`, the logo's accent, the gradients that follow `Ui.AccentChanged`). Picture and accent change only when the launcher comes back to the front (`Activated`): a launch picks that game's last chapter and waits for the player to return, and while the game runs the Play page reads the live map from `bmvr_session.jsonl` (only while the launcher is in front, and only once the file is newer than the game start). Without the game it
-falls back to Segoe UI, a drawn logo, no sounds and a plain backdrop.
+falls back to Segoe UI, a plain-text title (never a drawn copy of the logo), no sounds and a plain backdrop.
 
 **Updates: it only tells.** The launcher reads the release list from the GitHub API and says when a newer release is
 out, with a button to the release page (built from the fixed repository name and the tag, never a link from the feed).
