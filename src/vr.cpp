@@ -14973,10 +14973,8 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         ApplyGunLowerToHandPoses(s.leftPos, s.leftAng, s.rightPos, s.rightAng);
         CheckGunLowerLock(gunHandPosRaw, gunHandAngRaw,
             bmvr::g_LeftHanded ? s.leftPos : s.rightPos, bmvr::g_LeftHanded ? s.leftAng : s.rightAng);
-        TryGetLadderPinDrawPos(true, s.body, s.leftPos);
-        TryGetLadderPinDrawPos(false, s.body, s.rightPos);
-        ApplyFreeHandSolid(true, s.leftPos);
-        ApplyFreeHandSolid(false, s.rightPos);
+        s.pinned[0] = PinnedHandDrawPos(true, s.body, s.leftPos, &s.pinShift[0]);
+        s.pinned[1] = PinnedHandDrawPos(false, s.body, s.rightPos, &s.pinShift[1]);
         s.gunHudTwoHand = TwoHandGunHudAngles(
             bmvr::g_LeftHanded ? s.leftAng : s.rightAng, s.gunHudAng, s.gunHudShift);
     }
@@ -15288,6 +15286,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     Vector leftPos{};
     Vector rightPos{};
     Vector body{};
+    bool pinned[2] = { false, false };
+    Vector pinShift[2]{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         if (m_StereoFramePoseActive)
@@ -15322,10 +15322,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             rightAng = snapAng;
         }
         ApplyGunLowerToHandPoses(leftPos, leftAng, rightPos, rightAng);
-        TryGetLadderPinDrawPos(true, body, leftPos);
-        TryGetLadderPinDrawPos(false, body, rightPos);
-        ApplyFreeHandSolid(true, leftPos);
-        ApplyFreeHandSolid(false, rightPos);
+        pinned[0] = PinnedHandDrawPos(true, body, leftPos, &pinShift[0]);
+        pinned[1] = PinnedHandDrawPos(false, body, rightPos, &pinShift[1]);
     }
     const HandDrawSnap* snap = t_HandSnap;
     // Set again by this eye's glove draw (no gloves drawn = no rung turn).
@@ -15340,6 +15338,11 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         leftPos = snap->leftPos;
         rightPos = snap->rightPos;
         body = snap->body;
+        for (int i = 0; i < 2; ++i)
+        {
+            pinned[i] = snap->pinned[i];
+            pinShift[i] = snap->pinShift[i];
+        }
     }
     if (!leftOk && !rightOk)
         return false;
@@ -16136,6 +16139,16 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             bmvr::BeginRisky(L"vr_gloves");
         }
         const Vector viewAngles = snap ? snap->viewAngles : GetViewAngle();
+        // Published with the game-drawn hands' pose (vr_engine_offhand.h),
+        // by glove role (left-handed mode: swapped).
+        for (int side = 0; side < 2; ++side)
+        {
+            const int phys = (side == 1) != bmvr::g_LeftHanded ? 1 : 0;
+            EngineOffHand::t_GlovePin[side].pinned = pinned[phys];
+            EngineOffHand::t_GlovePin[side].shift[0] = pinShift[phys].x;
+            EngineOffHand::t_GlovePin[side].shift[1] = pinShift[phys].y;
+            EngineOffHand::t_GlovePin[side].shift[2] = pinShift[phys].z;
+        }
         drewGloves = g_VrGloves.DrawForEye(
             device,
             stereoEye,
@@ -19303,6 +19316,16 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
     PivotYaw(d, -PairYaw());
     trackingPos += d;
     return true;
+}
+
+bool VR::PinnedHandDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos, Vector* shift) const
+{
+    const Vector before = trackingPos;
+    const bool pinned = TryGetLadderPinDrawPos(physicalLeft, body, trackingPos);
+    ApplyFreeHandSolid(physicalLeft, trackingPos);
+    if (shift)
+        *shift = trackingPos - before;
+    return pinned;
 }
 
 namespace ladder_tune
@@ -26203,8 +26226,20 @@ bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang) const
     // A hand on a ladder rung is drawn there, as the glove pass places it
     // (the game-drawn hands' pose is relative to that spot; from the bare
     // controller they floated wherever it was, user 2026-12-02).
-    TryGetLadderPinDrawPos(!right, body, tracking);
-    ApplyFreeHandSolid(!right, tracking);
+    const Vector raw = tracking;
+    const bool pinned = PinnedHandDrawPos(!right, body, tracking, nullptr);
+    // The game-drawn hand's pose comes from the last glove pass (it runs
+    // after this draw). On the frame a hand takes or lets go of a rung /
+    // valve, that pose is still the one from before (no rung wrap yet, or
+    // still wrapped) while the spot here already moved: drawn one frame at
+    // the rung unwrapped, the hand overshot the rung and snapped back
+    // (user 2026-12-08). Until the glove pass catches up, keep the spot
+    // that pose was made for (its shift from this controller).
+    bool pubPinned = false;
+    float pubShift[3]{};
+    const int side = right != bmvr::g_LeftHanded ? 1 : 0;   // glove role
+    if (EngineOffHand::ReadPin(side, pubPinned, pubShift, 100) && pubPinned != pinned)
+        tracking = raw + Vector(pubShift[0], pubShift[1], pubShift[2]);
     pos = ControllerTrackingToWorld(body, tracking);
     return true;
 }

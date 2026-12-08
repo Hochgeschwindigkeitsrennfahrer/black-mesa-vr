@@ -41,6 +41,8 @@ namespace EngineOffHand
         float rel[2][kJoints][12]{}; // 3x4 rows, in the anchor's frame, world units
         unsigned ms[2]{};
         int anchor[2]{};
+        bool pinned[2]{};
+        float pinShift[2][3]{};
     };
     inline Shared& State()
     {
@@ -61,12 +63,20 @@ namespace EngineOffHand
     // gun a frame: the hand wiggled on the held crossbow magazine, user
     // 2026-12-04).
     enum Anchor { kController = 0, kXbowKnob = 1, kGunWrist = 2, kGunMag = 3 };
+    // The glove pass's hand spot for the pose it publishes (set by VR before
+    // DrawForEye, same thread): on a rung / valve or not, and the tracking
+    // shift to that spot from the controller (VR::PinnedHandDrawPos).
+    // By glove role, like Publish's side.
+    struct GlovePin { bool pinned = false; float shift[3]{}; };
+    inline thread_local GlovePin t_GlovePin[2]{};
     inline void Publish(int side, const float rel[kJoints][12], int anchor = kController)
     {
         Shared& s = State();
         std::lock_guard<std::mutex> lock(s.mu);
         std::memcpy(s.rel[side], rel, sizeof(s.rel[side]));
         s.anchor[side] = anchor;
+        s.pinned[side] = t_GlovePin[side].pinned;
+        std::memcpy(s.pinShift[side], t_GlovePin[side].shift, sizeof(s.pinShift[side]));
         const DWORD now = GetTickCount();
         s.ms[side] = now ? now : 1;
     }
@@ -79,6 +89,17 @@ namespace EngineOffHand
         std::memcpy(rel, s.rel[side], sizeof(s.rel[side]));
         if (anchor)
             *anchor = s.anchor[side];
+        return true;
+    }
+    // The pin state of the last published pose (see t_GlovePin).
+    inline bool ReadPin(int side, bool& pinned, float shift[3], unsigned maxAgeMs)
+    {
+        Shared& s = State();
+        std::lock_guard<std::mutex> lock(s.mu);
+        if (!s.ms[side] || GetTickCount() - s.ms[side] > maxAgeMs)
+            return false;
+        pinned = s.pinned[side];
+        std::memcpy(shift, s.pinShift[side], sizeof(s.pinShift[side]));
         return true;
     }
     // The crossbow knob frame as the viewmodel pass has it this draw (hooks).

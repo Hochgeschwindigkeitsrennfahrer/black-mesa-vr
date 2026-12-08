@@ -1361,6 +1361,9 @@ public:
     // Hand at / on a valve: its grip is a grab there, not the mapped action.
     std::atomic<bool> m_ValveTouch[2]{};
     bool TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos) const;
+    // The drawn hand's spot: rung / valve pin, then the solid free hand
+    // shift. Returns whether it is pinned; shift = what both moved it.
+    bool PinnedHandDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos, Vector* shift) const;
     // LadderHandWrap: the glove holding a rung is turned so its fist closes
     // round the rung (vr_hands.cpp). Point on the rung + axis (thumb side).
     // curl: the finger curl for that ladder model (DEBUG ladder grip tuning).
@@ -1577,6 +1580,10 @@ public:
         bool leftOk = false, rightOk = false;
         QAngle leftAng{}, rightAng{};
         Vector leftPos{}, rightPos{}, body{};
+        // Per physical hand (0 left): on a rung / valve, and the tracking
+        // shift PinnedHandDrawPos gave it.
+        bool pinned[2] = { false, false };
+        Vector pinShift[2]{};
         Vector fwd{}, right{}, up{};
         Vector eyeOrig[3]{};
         Vector viewAngles{};
