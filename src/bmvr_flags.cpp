@@ -98,7 +98,7 @@ namespace bmvr
     float g_MsaaF = 0.f;
     bool g_AlphaToCoverage = true;   // no-op while Msaa is 0
     float g_LodBias = 0.f;
-    float g_RefractCopiesPerEye = 6.0f;
+    float g_RefractCopiesPerEye = 18.0f;
     bool g_RefractOncePerEye = true;   // also on at 0x: no visible cost there, big saving with MSAA
     bool g_MsaaAllowed = true;
     bool g_Haptics = true;

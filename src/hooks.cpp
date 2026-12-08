@@ -17726,7 +17726,7 @@ void __fastcall Hooks::dCopyRenderTargetToTextureEx(void* ecx, void* edx, ITextu
             IDirect3DSurface9* eyeNow = m_VR->ThreadEyeSurface();
             if (eyeNow && srcEye)
             {
-                // RefractCopiesPerEye (dev row, 1..20, default 6): this many copies per eye run.
+                // RefractCopiesPerEye (dev row, 1..20, default 18): this many copies per eye run.
                 const int maxCopies = (std::max)(1, static_cast<int>(bmvr::g_RefractCopiesPerEye + 0.5f));
                 if (m_VR->m_RefractEyeDone == eyeNow)
                 {
