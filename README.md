@@ -112,8 +112,8 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   <img src="docs/images/panel-gestures.jpg" alt="VR settings: Gestures tab" width="90%">
 
 - **Controls:** gun hand (left-handed mode), and every button of both controllers, shown on pictures of your own
-  controllers (PS VR2 Sense, Quest Touch, Index, WMR / Reverb G2, Steam Frame). Pick a preset or set each press and
-  hold yourself.
+  controllers (PS VR2 Sense, Quest Touch, Index, WMR / Reverb G2, Steam Frame; pictures only with SteamVR,
+  other runtimes show the button list). Pick a preset or set each press and hold yourself.
 
   <img src="docs/images/panel-controls.png" alt="VR settings: Controls tab with PS VR2 Sense controller pictures" width="90%">
 
