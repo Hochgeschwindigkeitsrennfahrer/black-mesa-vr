@@ -95,33 +95,11 @@ std::vector<std::string> SplitCommandLine(const char* s)
     return out;
 }
 
-// Black Mesa itself (-game bms, or a path ending in \bms), not an addon.
-bool IsBaseGame(const std::string& dir)
-{
-    std::string d = dir;
-    if (!d.empty() && d.front() == '"')
-        d = d.substr(1, d.size() >= 2 ? d.size() - 2 : 0);
-    const size_t cut = d.find_last_of("\\/");
-    const std::string leaf = cut == std::string::npos ? d : d.substr(cut + 1);
-    return _stricmp(leaf.c_str(), "bms") == 0;
-}
-
-// Addons start with the classic game UI (-oldgameui). Blue Shift with the new (Qt/QML) UI ran out of
-// 32-bit address space at level transitions (2026-12-04): the new UI took ~400 MB of the largest
-// free block headless (644 vs ~1050 MB) and the game never gives memory back between maps. The flag
-// is ours only when we added it (BMVR_ADDED_OLDGAMEUI, inherited by the child), so switching back to
-// Black Mesa restores the player's own choice.
-constexpr const char* kAddedOldUiEnv = "BMVR_ADDED_OLDGAMEUI";
-
 // Same command line with the new -game. Dropped: the old -game, -multirun, -pendingchangegame, and
 // commands that would load a map or save (the player picked an addon: land in its menu).
 std::string RelaunchCommandLine(const std::string& dir)
 {
     const std::vector<std::string> toks = SplitCommandLine(GetCommandLineA());
-    const bool addon = !IsBaseGame(dir);
-    char added[4] = {};
-    const bool weAddedOldUi = GetEnvironmentVariableA(kAddedOldUiEnv, added, sizeof(added)) > 0 && added[0] == '1';
-    bool hasOldUi = false;
     std::string cmd;
     for (size_t i = 0; i < toks.size(); ++i)
     {
@@ -130,12 +108,6 @@ std::string RelaunchCommandLine(const std::string& dir)
         {
             if (_stricmp(t.c_str(), "-multirun") == 0)
                 continue;
-            if (_stricmp(t.c_str(), "-oldgameui") == 0)
-            {
-                if (!addon && weAddedOldUi)
-                    continue;   // back to Black Mesa: drop the flag we added for the addon
-                hasOldUi = true;
-            }
             if (_stricmp(t.c_str(), "-game") == 0 || _stricmp(t.c_str(), "-pendingchangegame") == 0
                 || _stricmp(t.c_str(), "+map") == 0 || _stricmp(t.c_str(), "+load") == 0
                 || _stricmp(t.c_str(), "+map_background") == 0 || _stricmp(t.c_str(), "+playdemo") == 0
@@ -150,14 +122,6 @@ std::string RelaunchCommandLine(const std::string& dir)
             cmd += ' ';
         cmd += t;
     }
-    if (addon && !hasOldUi)
-    {
-        cmd += " -oldgameui";
-        SetEnvironmentVariableA(kAddedOldUiEnv, "1");
-        bmvr::Log("Engine restart: addon gets the classic game UI (-oldgameui): the new UI ran Blue Shift out of address space at level loads");
-    }
-    else if (!addon && weAddedOldUi)
-        SetEnvironmentVariableA(kAddedOldUiEnv, nullptr);
     cmd += " -game " + dir + " -multirun";
     return cmd;
 }
