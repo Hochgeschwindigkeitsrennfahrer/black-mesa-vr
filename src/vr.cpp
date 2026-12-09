@@ -9476,11 +9476,12 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             // the new hand grabs a moment late keep the ladder (200 ms felt
             // slow to fall, user 2026-11-19).
             // With the other hand already at a rung (a quick hand-over: it
-            // grips a moment after this one lets go) 200 ms: bm_c1a2c second
+            // grips a moment after this one lets go) 150 ms (200 felt slow to
+            // fall, 2026-11-19): bm_c1a2c second
             // ladder, the left grip came 110 ms after the right let go and
             // the player fell mid-ladder (user 2026-12-09, climbing fast).
             if (onLadder)
-                s_dropAt = now + (touch[other] ? 200 : 100);
+                s_dropAt = now + (touch[other] ? 150 : 100);
         }
     }
     if (s_climbHand >= 0 || !onLadder)
