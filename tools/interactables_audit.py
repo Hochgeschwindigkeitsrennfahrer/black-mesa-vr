@@ -46,8 +46,9 @@ def load_tables():
         sys.exit('could not read the model tables from src/ (format changed?)')
     return rungs, wheels, levers
 
-# Valve-class entities that only drive scripted props (flying Xen creatures).
-RIG = re.compile(r'harrier|manta|boid')
+# Valve-class entities that only drive scripted props (flying Xen creatures,
+# the bm_c4a1c1 teleporter crystals the console buttons turn by script).
+RIG = re.compile(r'harrier|manta|boid|teleporter_focus')
 
 # Lever kinds the mod keeps on the game's Use for now (ReadLever).
 LEVER_OFF = {'panel_leverhandle001a.mdl': 'substation breaker: on Use until the mirrored bar line is fixed'}
@@ -242,10 +243,54 @@ class Map:
             if pn:
                 self.children.setdefault(pn, []).append(e)
         self.inputs = {}   # target name -> inputs any output sends it
+        self.spawn_open = set()   # names a logic_auto opens at map start
         for e in self.ents:
             for o, t, i in e['_outputs']:
                 self.inputs.setdefault(t, set()).add(i)
+                if e.get('classname') == 'logic_auto' and o.lower() in ('onmapspawn', 'onnewgame') and i == 'open':
+                    self.spawn_open.add(t)
         self.items = []
+
+    def descendant_models(self, e, depth=3):
+        """Model file names parented to e, down to depth levels."""
+        out, level = [], [e]
+        for _ in range(depth):
+            nxt = []
+            for x in level:
+                nxt += self.children.get((x.get('targetname') or '#').lower(), [])
+            out += [k.get('model', '').lower().split('/')[-1] for k in nxt if k.get('model', '').lower().endswith('.mdl')]
+            level = nxt
+        return out
+
+    def spawn_pose(self, e, p):
+        """p as the game has it once map start is done: a func_door_rotating
+        parent that a logic_auto opens at spawn turns what hangs on it
+        (bm_c1a4c turbine lever: 30 deg, ~50 u off the compiled spot).
+        Yaw doors only; returns (point, note or None)."""
+        notes, seen = [], set()
+        x = e
+        while x.get('parentname'):
+            pn = x['parentname'].split(',')[0].lower()
+            if pn in seen:
+                break
+            seen.add(pn)
+            ps = self.by_name.get(pn, [])
+            if not ps:
+                break
+            x = ps[0]
+            if x.get('classname') != 'func_door_rotating' or pn not in self.spawn_open:
+                continue
+            sf = int(x.get('spawnflags', '0') or 0)
+            dist = float(x.get('distance', '90') or 90) * (-1 if sf & 2 else 1)
+            if sf & (64 | 128) or not axis_aligned(ent_angles(x)):
+                notes.append('parent "%s" opens %g deg at map start about a tilted axis: position not corrected' % (pn, dist))
+                continue
+            o = vec(x.get('origin'))
+            a = math.radians(dist)
+            dx, dy = p[0] - o[0], p[1] - o[1]
+            p = (o[0] + dx * math.cos(a) - dy * math.sin(a), o[1] + dx * math.sin(a) + dy * math.cos(a), p[2])
+            notes.append('position after parent "%s" opens %g deg at map start' % (pn, dist))
+        return p, '; '.join(notes) or None
 
     def brush(self, e):
         m = e.get('model', '')
@@ -268,7 +313,11 @@ class Map:
     def item(self, kind, e, pos, tier, reasons, info):
         """reasons: list of (text, group key or None)."""
         name = e.get('targetname', '') or ''
+        # Ids keep the compiled position: tracker marks are keyed by id.
         key = name or ('%s@%d,%d,%d' % (e.get('classname'), round(pos[0]), round(pos[1]), round(pos[2])))
+        pos, note = self.spawn_pose(e, pos)
+        if note:
+            info = info + [note]
         groups = sorted({g for _, g in reasons if g}) if tier == 'check' else []
         self.items.append({
             'id': '%s:%s:%s:%s' % (self.game, self.name, kind, key),
@@ -437,8 +486,9 @@ class Map:
             unknown = sorted(set(m for m in kid_models if m not in self.wheels))
             a = ent_angles(e)
             bb = self.brush(e)
-            if RIG.search(' '.join([e.get('targetname', ''), e.get('parentname', '')] + unknown).lower()):
-                self.item('valve', e, pos, 'ignore', [('scripted rig carrying %s (Xen creature / mover), not a hand valve' % (', '.join(unknown) or 'nothing'), None)], [])
+            if RIG.search(' '.join([e.get('targetname', ''), e.get('parentname', '')] + unknown + self.descendant_models(e)).lower()):
+                rig = sorted(set(unknown + self.descendant_models(e)))
+                self.item('valve', e, pos, 'ignore', [('scripted rig carrying %s (moved by script: Xen creature, mover, teleporter crystal), not a hand valve' % (', '.join(rig) or 'nothing'), None)], [])
                 continue
             if known:
                 info.append('wheel model %s on it' % known[0])
