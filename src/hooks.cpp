@@ -14830,6 +14830,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
                 pitch = 45.f;
                 yaw += 180.f;
             }
+            else if (physLadderOn && onLadder && physLadder.stickTop && pitch > 0.f)
+                pitch = 0.f;     // stick at the top: forward climbs on / off, never down (looking down did, user 2026-12-09)
             else if (ladderPhysUp)
                 pitch = -30.f;   // looking down at the feet would climb down
             else if (physLadderOn && physLadder.drop)
@@ -15017,9 +15019,15 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             cmd->forwardmove = 0.f;
         if (ladderStickBlocked && !ladderJump)
         {
-            // On a ladder the hands climb; the stick moves nothing.
+            // On a ladder the hands climb; the stick moves nothing. Its
+            // move buttons too: the game's LadderMove climbs on IN_FORWARD /
+            // IN_MOVELEFT etc. (HeldButtons adds them from the stick), so a
+            // hand-less player on a ladder still went up/down with the stick
+            // (user 2026-12-09). The hand climb's own bits stay.
             cmd->forwardmove = 0.f;
             cmd->sidemove = 0.f;
+            const int stickBits = IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT;
+            cmd->buttons &= ~(stickBits & ~(ladderMode ? ladderBits : 0));
         }
         const int inv = m_VR->m_PendingInvDelta.exchange(0, std::memory_order_acq_rel);
         if (inv != 0 && m_Game)

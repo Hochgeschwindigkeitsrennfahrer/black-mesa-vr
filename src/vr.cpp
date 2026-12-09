@@ -9624,7 +9624,11 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         const float f = m_WalkForward.load(std::memory_order_acquire);
         const float sd = m_WalkSide.load(std::memory_order_acquire);
         static bool s_stickTopLogged = false;
-        if (nearTop && f > -0.2f && f * f + sd * sd > 0.2f * 0.2f)
+        // Only while a hand holds on. Both hands let go with the stick
+        // touched (user 2026-12-09, bm_c1a2c shaft top): this used to cancel
+        // the let-go (s_dropAt), leaving the player hanging hand-less on the
+        // ladder, moved by the stick, instead of stepping off / falling.
+        if (nearTop && s_climbHand >= 0 && f > -0.2f && f * f + sd * sd > 0.2f * 0.2f)
         {
             s_dropAt = 0;
             s_anchored = false;   // hands re-anchor when the stick is let go
@@ -9700,6 +9704,34 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             }
             return true;
         }
+    }
+    // On the ladder with no hand holding and nothing pending (a step-off
+    // or Use exit the engine did not take, a mount some other way): hands
+    // only, nothing holds the player there, so fall off once after 300 ms.
+    // Stick ladder mode (LadderStickClimb) keeps
+    // hand-less climbing with the stick.
+    {
+        static ULONGLONG s_handlessSince = 0;
+        static bool s_handlessTried = false;
+        if (onLadder && s_climbHand < 0 && !bmvr::g_LadderStickClimb)
+        {
+            if (!s_handlessSince)
+            {
+                s_handlessSince = now;
+                s_handlessTried = false;
+            }
+            else if (!s_handlessTried && now - s_handlessSince >= 300)
+            {
+                s_handlessTried = true;
+                m_LadderPin[0].valid = m_LadderPin[1].valid = false;
+                out.drop = true;   // near the top the let-go step-off already had its try
+                Game::logMsg("Ladder: on the ladder with no hand holding for 0.3 s -> off the ladder (feet %.0f u below its top)",
+                    topBelow);
+                return true;
+            }
+        }
+        else
+            s_handlessSince = 0;
     }
     if (!onLadder || s_climbHand < 0)
         return false;
