@@ -1993,6 +1993,23 @@ bool Game::ReadWristHudValues(int& health, int& armor, int& clip, int& reserve, 
     armor = rdInt(player, g_nvArmor);
     void* weapon = GetActiveWeaponEntity();
     clip = rdInt(weapon, g_nvClip1);
+    // A freshly picked-up weapon can read -1 here until its first shot (the
+    // game only networks the clip once it changes; MP5 2026-12-09). The
+    // server copy is the same weapon entity (same handle), so use it then.
+    if (clip < 0 && weapon)
+    {
+        const int sv = ReadServerActiveWeaponClip();
+        if (sv >= 0 && sv <= 999)
+        {
+            static void* s_loggedWeapon = nullptr;
+            if (s_loggedWeapon != weapon)
+            {
+                s_loggedWeapon = weapon;
+                logMsg("Ammo HUD: client clip -1, server clip %d used", sv);
+            }
+            clip = sv;
+        }
+    }
     const int clip2 = rdInt(weapon, g_nvClip2);
     if (clip < 0 && clip2 >= 0)
         clip = clip2;
