@@ -19898,7 +19898,7 @@ namespace ammo_hud
     // (ammo_hud.bshift.txt) must not move Black Mesa's panels.
     std::string Path() { return bmvr::VrFilePath(bmvr::IsBlueShift() ? "ammo_hud.bshift.txt" : "ammo_hud.txt"); }
 
-    // Built-in per-weapon values = the user's headset tuning (2026-11-27,
+    // Built-in per-weapon values = the user's headset tuning (2026-11-27, mp5/rpg 2026-12-09;
     // VR/ammo_hud.txt then, incl. health side + gap); the file still overrides per weapon.
     Place Builtin(const std::string& key)
     {
@@ -19911,8 +19911,8 @@ namespace ammo_hud
             { "gluon", { 2.5f, -4.5f, -4.5f, 55.f, 90.f, 0.f, 2.f, 0.f, 0.f } },
             { "grenade", { -1.25f, -0.5f, 0.f, -5.f, 5.f, 0.f, 1.5f, 0.f, 0.f } },
             { "hgun", { 0.25f, 2.25f, 3.f, 10.f, 35.f, 20.f, 2.f, 0.f, 0.f } },
-            { "mp5", { 0.f, 0.f, 1.5f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },   // up 3 -> 1.5 (user 2026-11-30: sat over the gun)
-            { "rpg", { 5.f, 1.75f, 0.25f, 20.f, 90.f, 0.f, 2.f, 0.f, 0.f } },
+            { "mp5", { 0.f, 0.f, 3.f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },   // up 3 again (user 2026-12-09, since the HUD follows the grip offset)
+            { "rpg", { 5.f, 0.5f, 0.25f, 20.f, 90.f, 0.f, 2.f, 0.f, 0.f } },   // side 1.75 -> 0.5 (user 2026-12-09)
             { "satchel", { -2.f, -0.25f, -0.25f, 0.f, 30.f, 0.f, 1.75f, 0.f, 0.f } },
             { "shotgun", { 3.25f, 0.25f, 2.25f, -5.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
             { "snark", { 1.25f, -0.75f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
