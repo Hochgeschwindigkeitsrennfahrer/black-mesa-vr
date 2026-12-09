@@ -18238,23 +18238,31 @@ void VR::ApplyTwoHandWeaponAim()
     const float lat = std::sqrt(latR * latR + latU * latU);
     const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
     const bool pistol = m_VmClass.offhandPistol;
-    // TwoHandGripScale (panel "Grip area scale"): wider and longer toward the
-    // muzzle; the rear end (alongMin, toward the gun hand) stays where it is,
-    // so a bigger zone does not reach back over the magwell / gun hand.
-    const float gripScale = std::clamp(bmvr::g_TwoHandGripScale, 0.5f, 2.f);
-    const float enterR = (pistol ? 0.07f : m_VmClass.offhandEnterMeters) * gripScale * scale * zoneTune.size;
+    // TwoHandGripScale (panel "Grip area scale", 0.5..3): long guns grow
+    // sideways, down and toward the muzzle; the rear end (alongMin, toward
+    // the gun hand) and the top stay at 1x, so a bigger zone does not reach
+    // the magwell or the bolt / cocking handle / sights on top. Pistols (a
+    // zone around the grip spot, no fixed rear end) stop at 2x. 1x and below
+    // behave exactly as before the 3x range (user 2026-12-09).
+    const float gripScale = std::clamp(bmvr::g_TwoHandGripScale, 0.5f, 3.f);
+    const float zoneScale = pistol ? (std::min)(gripScale, 2.f) : gripScale;
+    // "1x" below = the panel scale when it is under 1 (unchanged behaviour).
+    const float refScale = (std::min)(zoneScale, 1.f);
+    const float enterBase = (pistol ? 0.07f : m_VmClass.offhandEnterMeters) * scale * zoneTune.size;
+    const float enterR = enterBase * zoneScale;
+    const float enterR1 = enterBase * refScale;
     // Hold zone stays a bit larger than the grab zone, or a big grab zone
     // would let go right after the squeeze.
     const float stayR = (std::max)((pistol ? 0.14f : 0.12f) * scale, enterR + 0.03f * scale);
     const float slop = 0.04f * scale;
     const float railHu = m_VmClass.offhandRailMeters * scale;
     const float alongMin = gx - slop;
-    const float alongMax = gx + (std::max)(railHu, 0.04f * scale) * gripScale;
-    // Support hand at the gun (a little wider than the grab zone): its grip
-    // takes the gun, not a ladder rung behind it.
-    m_SupportNearGun.store(m_TwoHandActive || distToGrip < stayR + slop
-        || (!pistol && lat < stayR && along >= alongMin - slop && along <= alongMax + slop),
-        std::memory_order_release);
+    const float alongMax = gx + (std::max)(railHu, 0.04f * scale) * zoneScale;
+    const float alongMax1 = gx + (std::max)(railHu, 0.04f * scale) * refScale;
+    // The same at 1x: ladder/valve blocking and the score against the bolt /
+    // magazine (BoltWins etc.) use it, so the extra area never takes a
+    // squeeze from them.
+    const float stayR1 = (std::max)((pistol ? 0.14f : 0.12f) * scale, enterR1 + 0.03f * scale);
 
     // Pistol: second grab spot under the grip (cupping hand). From the live
     // miss log (user 2026-11-18, "a tad too far forward"): the left
@@ -18273,19 +18281,30 @@ void VR::ApplyTwoHandWeaponAim()
     // under the grip is sorely missed).
     const float distUnder = (pistol && !xenHandle)
         ? (d - (F0 * underX + R0 * underY + U0 * underZ)).Length() : 1e9f;
-    const float underR = 0.08f * gripScale * scale * zoneTune2.size;
+    const float underR = 0.08f * scale * zoneTune2.size * zoneScale;
+    const float underR1 = 0.08f * scale * zoneTune2.size * refScale;
     // The grip zone as a box in the gun's frame, each side tuned
     // (vr_grab_zones.cpp): pistols around the grip spot, long guns along
     // their rail.
     const float cmS = 0.01f * scale;
     const float supC[3] = { pistol ? gx : (alongMin + alongMax) * 0.5f, gy, gz };
-    float supH[6];
+    // supH = the zone at the panel scale (grab, buzz, debug boxes), supH1 =
+    // at 1x (score against the bolt / magazine). Box sides: back front left
+    // right down up; long guns keep their top (index 5) at 1x.
+    float supH[6], supH1[6];
     {
         const float baseF = pistol ? enterR : (alongMax - alongMin) * 0.5f;
-        const float base[6] = { baseF, baseF, enterR, enterR, enterR, enterR };
+        const float baseUp = pistol ? enterR : enterR1;
+        const float base[6] = { baseF, baseF, enterR, enterR, enterR, baseUp };
+        const float baseF1 = pistol ? enterR1 : (alongMax1 - alongMin) * 0.5f;
+        const float base1[6] = { baseF1, baseF1, enterR1, enterR1, enterR1, enterR1 };
         for (int i = 0; i < 6; ++i)
+        {
             supH[i] = (std::max)(base[i] + zoneTune.ext[i] * cmS, 0.2f * cmS);
+            supH1[i] = (std::max)(base1[i] + zoneTune.ext[i] * cmS, 0.2f * cmS);
+        }
     }
+    const float supC1[3] = { pistol ? gx : (alongMin + alongMax1) * 0.5f, gy, gz };
     const float supHand[3] = { along, d.Dot(R0), d.Dot(U0) };
     const float supScore = bmvr::grabzones::EditScore(supHand, supC, supH);
     const bool inSupport = supScore < 1.f;
@@ -18293,8 +18312,17 @@ void VR::ApplyTwoHandWeaponAim()
     // the buzz, the debug boxes and BoltWins too, not only for the grab.
     const bool inUnder = distUnder < underR;
     // For a squeeze that reaches both the grip spot and a bolt/slide
-    // (MagReload::BoltWins): how deep the hand is in the grip zone.
-    MagReload::g_SupportScore.store((std::min)(supScore, distUnder / underR), std::memory_order_relaxed);
+    // (MagReload::BoltWins): how deep the hand is in the grip zone, at 1x
+    // (a bigger panel zone does not win more of those squeezes).
+    const float supScore1 = bmvr::grabzones::EditScore(supHand, supC1, supH1);
+    MagReload::g_SupportScore.store((std::min)(supScore1, distUnder / underR1), std::memory_order_relaxed);
+    // Support hand at the gun (a little wider than the 1x grab zone): its
+    // grip takes the gun, not a ladder rung behind it. Above 1x also inside
+    // the bigger zone itself (a squeeze there takes the gun).
+    m_SupportNearGun.store(m_TwoHandActive || distToGrip < stayR1 + slop
+        || (!pistol && lat < stayR1 && along >= alongMin - slop && along <= alongMax1 + slop)
+        || (gripScale > 1.f && (inSupport || inUnder)),
+        std::memory_order_release);
 
     // One light buzz in the support hand when it reaches the spot where a
     // squeeze takes the gun (user 2026-11-22; like the MP5 bolt buzz).

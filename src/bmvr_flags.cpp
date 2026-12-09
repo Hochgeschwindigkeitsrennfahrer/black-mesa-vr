@@ -1270,7 +1270,7 @@ namespace bmvr
             else if (std::strcmp(n, "TwoHandGripScale") == 0)
             {
                 const float v = static_cast<float>(atof(val));
-                if (v >= 0.5f && v <= 2.f)
+                if (v >= 0.5f && v <= 3.f)
                     g_TwoHandGripScale = v;
             }
             else if (std::strcmp(n, "VrHolsterBack") == 0)

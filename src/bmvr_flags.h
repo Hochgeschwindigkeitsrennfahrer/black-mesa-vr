@@ -403,7 +403,7 @@ namespace bmvr
     // hand instead of passing through; never near a grab spot, the magazine
     // well, or while racking / holding a magazine (developer row, off).
     extern bool g_OffhandGunCollision;
-    extern float g_TwoHandGripScale;     // support-hand grip zone scale (1 = default; rear end fixed, 0.5..2)
+    extern float g_TwoHandGripScale;     // support-hand grip zone scale (1 = default; long guns grow sideways/down/forward, rear + top fixed; pistols max 2; 0.5..3)
     // Pistols (glock, .357): one shot per trigger pull; holding fires no more (off = hold repeats, game default).
     extern bool g_VrPistolSemiAuto;
     // Glock: a pull within VrGlockRapidWindow s of the last one fires Black Mesa's alt-fire (fast, wide spread).
