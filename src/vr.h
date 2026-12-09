@@ -2285,6 +2285,12 @@ public:
     // shift: move the gun-hand controller position by it (the gun pivots on
     // the aim pose, the panel hangs off the grip pose).
     bool TwoHandGunHudAngles(const QAngle& gunCtrlAng, QAngle& out, Vector& shift) const;
+    // The gun-hand controller pose (ctrlPos / ctrlAng, as the ammo panel is
+    // placed from) moved the way the held gun's grip controller offset
+    // (VR/hand_poses.txt "grip controller move / turn") moves the gun, so the
+    // per-weapon ammo panel stays where it was tuned on the gun. False (out =
+    // in) without an offset.
+    bool GunGripHudPose(const Vector& ctrlPos, const QAngle& ctrlAng, Vector& pos, QAngle& ang) const;
     bool HudOverlayReady() const { return m_HudOverlayReady; }
     void EnsureHudOverlay();
     void ClearHudSurface(bool opaque);

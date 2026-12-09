@@ -17036,25 +17036,59 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     constexpr int kLowHealth = 25;
     const bool rightDominant = !bmvr::g_LeftHanded;
     // Ammo panel orientation: the gun hand, or the two-hand aim (long guns).
-    QAngle gunHudAng = rightDominant ? rightAng : leftAng;
-    Vector gunHudPos = rightDominant ? rightOrigin : leftOrigin;
+    const QAngle gunCtrlAng = rightDominant ? rightAng : leftAng;
+    const Vector gunCtrlPos = rightDominant ? rightOrigin : leftOrigin;
+    QAngle gunHudAng = gunCtrlAng;
+    Vector gunHudPos = gunCtrlPos;
+    bool twoHand = false;
+    QAngle twoHandAng{};
+    Vector twoHandShift{};
     if (t_HandSnap)
     {
         if (t_HandSnap->gunHudTwoHand)
         {
-            gunHudAng = t_HandSnap->gunHudAng;
-            gunHudPos += t_HandSnap->gunHudShift;
+            twoHand = true;
+            twoHandAng = t_HandSnap->gunHudAng;
+            twoHandShift = t_HandSnap->gunHudShift;
         }
     }
     else
+        twoHand = TwoHandGunHudAngles(gunCtrlAng, twoHandAng, twoHandShift);
+    // The gun's grip controller offset (hand_poses.txt) moves the gun against
+    // the controller; the panel moves with it, so the per-weapon placement
+    // stays where it was tuned on the gun.
+    Vector gripPos{};
+    QAngle gripAng{};
+    const bool grip = GunGripHudPose(gunCtrlPos, gunCtrlAng, gripPos, gripAng);
+    if (twoHand && grip)
     {
-        QAngle twoHandAng{};
-        Vector shift{};
-        if (TwoHandGunHudAngles(gunHudAng, twoHandAng, shift))
+        // Two-hand turn T (controller basis -> two-hand basis) about the aim
+        // pivot; TwoHandGunHudAngles gives T and the controller point's shift.
+        Vector f0, r0, u0, f1, r1, u1, gf, gr, gu;
+        QAngle::AngleVectors(gunCtrlAng, &f0, &r0, &u0);
+        QAngle::AngleVectors(twoHandAng, &f1, &r1, &u1);
+        QAngle::AngleVectors(gripAng, &gf, &gr, &gu);
+        auto turn = [&](const Vector& v) { return f1 * v.Dot(f0) + r1 * v.Dot(r0) + u1 * v.Dot(u0); };
+        gunHudPos = gunCtrlPos + twoHandShift + turn(gripPos - gunCtrlPos);
+        Vector nf = turn(gf), nu = turn(gu);
+        gunHudAng = twoHandAng;
+        if (VectorNormalize(nf) > 0.01f && VectorNormalize(nu) > 0.01f)
         {
-            gunHudAng = twoHandAng;
-            gunHudPos += shift;
+            QAngle a;
+            QAngle::VectorAngles(nf, nu, a);
+            a.y = WrapYaw(a.y);
+            gunHudAng = a;
         }
+    }
+    else if (twoHand)
+    {
+        gunHudAng = twoHandAng;
+        gunHudPos += twoHandShift;
+    }
+    else if (grip)
+    {
+        gunHudAng = gripAng;
+        gunHudPos = gripPos;
     }
 
     auto drawValueIcon = [&](const HudPanel& p, float x0, float yTop, float valueCell,
@@ -19517,6 +19551,67 @@ bool VR::TwoHandGunHudAngles(const QAngle& gunCtrlAng, QAngle& out, Vector& shif
     QAngle::VectorAngles(nf, nu, out);
     out.y = WrapYaw(out.y);
     return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
+}
+
+bool VR::GunGripHudPose(const Vector& ctrlPos, const QAngle& ctrlAng, Vector& pos, QAngle& ang) const
+{
+    pos = ctrlPos;
+    ang = ctrlAng;
+    // The gun's grip offset as drawn (GetRecommendedViewmodelAbsPos: move;
+    // ApplyViewmodelBasisOffsets: turn about the gun's origin, both in the aim
+    // pose's frame; ApplyViewmodelVisualScale: the move lands at its cm in
+    // the world). As one world motion x -> Rw (x - pivot) + pivot + t, taken
+    // into the panel's controller frame from the live poses, then applied to
+    // the pose given (the frame's snapshot, maybe lowered with the gun).
+    Vector af, ar, au, hudPosLive;
+    QAngle hudAngLive;
+    Vector pivot;
+    float D[12];
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        if (!m_ControllerPoseValid)
+            return false;
+        QAngle::AngleVectors(GetRightControllerAbsAngle(), &af, &ar, &au);
+        const float zero[3] = { 0.f, 0.f, 0.f };
+        const float f3[3] = { af.x, af.y, af.z }, r3[3] = { ar.x, ar.y, ar.z }, u3[3] = { au.x, au.y, au.z };
+        const float ucm = (m_VRScale > 1.f ? m_VRScale : 39.37f) * 0.01f;
+        if (!PoseEdit::HandDelta(PoseEdit::kGrip, zero, f3, r3, u3, ucm, D))
+            return false;
+        // The gun's drawn origin before the move = the turn's pivot.
+        pivot = GetRecommendedViewmodelAbsPos(BodyOrigin());
+        ApplyViewmodelVisualScale(pivot);
+        pivot -= Vector(D[3], D[7], D[11]);
+        hudPosLive = bmvr::g_LeftHanded ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
+        hudAngLive = bmvr::g_LeftHanded ? m_LeftControllerAngAbs : m_PhysicalRightAngAbs;
+    }
+    auto rot = [&](const Vector& v) {
+        return Vector(D[0] * v.x + D[1] * v.y + D[2] * v.z, D[4] * v.x + D[5] * v.y + D[6] * v.z,
+            D[8] * v.x + D[9] * v.y + D[10] * v.z);
+    };
+    const Vector t(D[3], D[7], D[11]);
+    // Live panel pose moved, in the live panel frame.
+    Vector hf, hr, hu;
+    QAngle::AngleVectors(hudAngLive, &hf, &hr, &hu);
+    const Vector movedPos = rot(hudPosLive - pivot) + pivot + t;
+    const Vector mf = rot(hf), mu = rot(hu);
+    const Vector d = movedPos - hudPosLive;
+    const Vector dl(d.Dot(hf), d.Dot(hr), d.Dot(hu));
+    const Vector fl(mf.Dot(hf), mf.Dot(hr), mf.Dot(hu)), ul(mu.Dot(hf), mu.Dot(hr), mu.Dot(hu));
+    // Same local motion on the pose given.
+    Vector cf, cr, cu;
+    QAngle::AngleVectors(ctrlAng, &cf, &cr, &cu);
+    Vector nf = cf * fl.x + cr * fl.y + cu * fl.z;
+    Vector nu = cf * ul.x + cr * ul.y + cu * ul.z;
+    if (VectorNormalize(nf) <= 0.01f || VectorNormalize(nu) <= 0.01f)
+        return false;
+    QAngle out;
+    QAngle::VectorAngles(nf, nu, out);
+    if (!std::isfinite(out.x) || !std::isfinite(out.y) || !std::isfinite(out.z))
+        return false;
+    out.y = WrapYaw(out.y);
+    pos = ctrlPos + cf * dl.x + cr * dl.y + cu * dl.z;
+    ang = out;
+    return true;
 }
 
 bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos) const
