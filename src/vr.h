@@ -1185,7 +1185,8 @@ public:
         bool topExit = false;   // step off at the top end (IN_USE on it, level head view)
         bool stickTop = false;  // near the top with the stick moved: stick ladder mode this tick
         bool pullOver = false;  // LadderPullOver: pulled past the top end: climb forward, level view (auto-dismount)
-        float yaw = 0.f;        // view yaw towards the ladder while mounting
+        bool jumpOff = false;   // top exit fallback: no dismount taken at the top end, jump off towards yaw
+        float yaw = 0.f;        // view yaw towards the ladder while mounting; jumpOff: the jump's yaw
         int dir = 0;
         // LadderTrace (diagnostics): the climb step's numbers this tick.
         int climbHand = -1;     // -1 none, 0 left, 1 right

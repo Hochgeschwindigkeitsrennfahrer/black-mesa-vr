@@ -9138,7 +9138,11 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
     // reach to the mount line. lineTouch (old 36 u reach) is only for a hand
     // that already holds on taking over the climb.
     constexpr float kRungTouchHu = 12.f;
-    constexpr float kNoRungTouchHu = 20.f;
+    // 20 u missed the bm_c2a5g lift ladder "gl" (rungs part of the lift
+    // model, 21-27 u in front of the mount line; standing against them the
+    // grab failed, a step back worked; user 2026-12-09). Only ladders (or
+    // ladder parts, below) without rung props use it.
+    constexpr float kNoRungTouchHu = 30.f;
     constexpr float kRungPropNearHu = 48.f;
     // Hand this close to a rung: grip is no flashlight. 24 u still let
     // catches after a fall toggle it (the hand closes in several units per
@@ -9150,7 +9154,8 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
     for (int h = 0; h < 2; ++h)
     {
         float d = 0.f, yaw = 0.f;
-        lineTouch[h] = valid[h] && nearestLadder(world[h], d, yaw) >= 0 && d < kTouchHu;
+        const int li = valid[h] ? nearestLadder(world[h], d, yaw) : -1;
+        lineTouch[h] = li >= 0 && d < kTouchHu;
         // Ladder props on a moving parent (a hatch ladder): their rungs are
         // read from the server when a hand arrives at a ladder and on a grab,
         // not per frame. No-op on maps without them.
@@ -9163,7 +9168,21 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             Vector onRung{};
             float rungDist = 1e9f;
             if (bmvr::ladders::NearestRung(m_CurrentMapName.c_str(), world[h], kRungPropNearHu, onRung, &rungDist))
+            {
                 touch[h] = rungDist < kRungTouchHu;
+                // Rung props only on the ladder's top part (bm_c1a4e silo:
+                // gasworks_64_ladder_top, the rest under water has none;
+                // user 2026-12-09): below every rung there the hand holds
+                // the line as on a ladder without rungs. nearestLadder
+                // already limits it to the ladder's own span.
+                // Normal ladders always have a rung between the feet line
+                // and a hand 24 u up, so they never get here.
+                const float feetZ = bottoms[li].z < tops[li].z ? bottoms[li].z : tops[li].z;
+                if (!touch[h] && onRung.z > world[h].z + 8.f && world[h].z > feetZ + 24.f
+                    && !bmvr::ladders::RungAtOrBelow(m_CurrentMapName.c_str(), world[h], kRungPropNearHu,
+                        world[h].z - feetZ + 8.f))
+                    touch[h] = d < kNoRungTouchHu;
+            }
             else
                 touch[h] = d < kNoRungTouchHu;
             static int s_missLog;
@@ -9488,6 +9507,91 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             pullOverZone = topBelow < kPullOverHu;
         }
     }
+    // Top exit fallback (bm_c1a4e silo ladder, user 2026-12-09: no way off
+    // at the top but jump + crouch). Where the engine takes no dismount
+    // (its dismount nodes blocked), the stick held forward at the top or a
+    // pull over that ended in the step-off left the body on the ladder,
+    // not moving. Then: jump off towards the ladder's face, as the player's
+    // own jump did. Only when the head faces that way (within 75 deg), so
+    // looking away at the top keeps the old behaviour; ladders where the
+    // engine's dismount works are off the ladder long before (an exit
+    // there moves the body at once).
+    static ULONGLONG s_topStuckSince = 0, s_topStuckLast = 0, s_topExitCheckAt = 0;
+    static Vector s_topStuckOrg{};
+    if (!onLadder || !pullOverZone)
+        s_topStuckSince = s_topStuckLast = s_topExitCheckAt = 0;
+    else if (s_topStuckLast && now - s_topStuckLast > 200)
+        s_topStuckSince = s_topStuckLast = 0;
+    auto noteTopTry = [&]() {
+        if (!s_topStuckSince || (origin - s_topStuckOrg).Length() > 2.f)
+        {
+            s_topStuckSince = now;
+            s_topStuckOrg = origin;
+        }
+        s_topStuckLast = now;
+    };
+    auto ladderFaceYaw = [&](float& faceYaw) {
+        // Towards the rungs (the wall) from the body, else the way a
+        // slanted ladder leans; a vertical ladder without rungs: unknown.
+        Vector r{};
+        if (bmvr::ladders::NearestRung(m_CurrentMapName.c_str(), origin + Vector(0.f, 0.f, 48.f), 64.f, r))
+        {
+            const float dx = r.x - origin.x, dy = r.y - origin.y;
+            if (dx * dx + dy * dy > 4.f)
+            {
+                faceYaw = atan2f(dy, dx) * 180.f / 3.14159265f;
+                return true;
+            }
+        }
+        float d = 0.f, y = 0.f;
+        const int li = nearestLadder(origin, d, y);
+        if (li >= 0)
+        {
+            const Vector lo = bottoms[li].z < tops[li].z ? bottoms[li] : tops[li];
+            const Vector hi = bottoms[li].z < tops[li].z ? tops[li] : bottoms[li];
+            const float dx = hi.x - lo.x, dy = hi.y - lo.y;
+            if (dx * dx + dy * dy > 16.f)
+            {
+                faceYaw = atan2f(dy, dx) * 180.f / 3.14159265f;
+                return true;
+            }
+        }
+        return false;
+    };
+    const bool stuckStick = s_topStuckSince && now - s_topStuckSince >= 500
+        && (origin - s_topStuckOrg).Length() <= 2.f;
+    const bool stuckPull = s_topExitCheckAt && now >= s_topExitCheckAt;
+    if (stuckPull)
+        s_topExitCheckAt = 0;
+    if (onLadder && pullOverZone && (stuckStick || stuckPull))
+    {
+        s_topStuckSince = s_topStuckLast = 0;
+        float faceYaw = 0.f;
+        const float bodyYaw = PairYaw() + headYaw;
+        float off = 999.f;
+        if (ladderFaceYaw(faceYaw))
+        {
+            off = std::fmod(bodyYaw - faceYaw, 360.f);
+            if (off > 180.f) off -= 360.f;
+            if (off < -180.f) off += 360.f;
+        }
+        if (fabsf(off) <= 75.f)
+        {
+            s_pullOverUntil = 0;
+            s_dropAt = 0;
+            s_anchored = false;
+            m_LadderPin[0].valid = m_LadderPin[1].valid = false;
+            out.jumpOff = true;
+            out.yaw = faceYaw;
+            Game::logMsg("Ladder: still on the ladder at the top (%s, feet %.0f u below its top end) -> jump off towards yaw %.0f (head %.0f)",
+                stuckPull ? "pull over + step-off" : "stick forward 0.5 s", topBelow, faceYaw, bodyYaw);
+            return true;
+        }
+        static int s_noJumpLog;
+        if (s_noJumpLog++ < 8)
+            Game::logMsg("Ladder: still on the ladder at the top, no jump off (head yaw %.0f, %s)", bodyYaw,
+                off > 900.f ? "ladder face unknown" : "head not facing the ladder");
+    }
     if (s_pullOverUntil)
     {
         if (!onLadder)
@@ -9511,6 +9615,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             s_anchored = false;
             m_LadderPin[0].valid = m_LadderPin[1].valid = false;
             out.topExit = true;
+            s_topExitCheckAt = now + 300;   // still on after it: top exit fallback (above)
             Game::logMsg("Ladder: pull over the top still on the ladder after 0.5 s -> step off (use)");
             return true;
         }
@@ -9524,6 +9629,8 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             s_dropAt = 0;
             s_anchored = false;   // hands re-anchor when the stick is let go
             out.stickTop = true;
+            if (f > 0.5f)
+                noteTopTry();   // top exit fallback (above)
             if (!s_stickTopLogged)
                 Game::logMsg("Ladder: stick at the top -> stick ladder mode (auto-dismount)");
             s_stickTopLogged = true;

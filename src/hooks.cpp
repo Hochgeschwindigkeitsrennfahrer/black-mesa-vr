@@ -14729,7 +14729,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     const bool ladderStickBlocked = ladderHandsOnly
         && (physLadderOn ? (physLadder.onLadder && !physLadder.stickTop) : onLadderNow);
     const bool ladderMountAssist = ladderMode && !onLadder && std::isfinite(ladderMountYaw);
-    const bool ladderJump = ladderMode && onLadder && (m_VR->HeldButtons() & IN_JUMP) != 0;
+    const bool ladderAutoJump = ladderMode && onLadder && physLadderOn && physLadder.jumpOff;   // top exit fallback
+    const bool ladderJump = ladderMode && onLadder && ((m_VR->HeldButtons() & IN_JUMP) != 0 || ladderAutoJump);
     const bool ladderBack = ladderMode && onLadder && !ladderJump && (ladderBits & IN_BACK) != 0;
     const bool ladderPhysUp = physLadderOn && onLadder && physLadder.dir > 0;
     if (ladderJump)
@@ -14795,7 +14796,12 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             if (pitch > 180.f)
                 pitch -= 360.f;
             float yaw = hmdVa.y;
-            if (ladderJump)
+            if (ladderAutoJump)
+            {
+                pitch = -10.f;
+                yaw = physLadder.yaw;   // the ladder's face: over the top
+            }
+            else if (ladderJump)
             {
                 // Along the stick (head frame), or the view with the stick
                 // centred. The turned-round view jumped backwards for a
@@ -14990,6 +14996,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         {
             cmd->forwardmove = 0.f;
             cmd->sidemove = 0.f;
+            if (ladderAutoJump)
+                cmd->buttons |= IN_JUMP;
         }
         else if (ladderMountAssist)
         {
@@ -15105,13 +15113,13 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
                 s_traceUntil = tNow + 3000;
         }
         static ULONGLONG s_oursMs = 0;   // our drop / top exit (a mount's use press is not an exit)
-        if (physLadderOn && (physLadder.drop || physLadder.topExit || physLadder.pullOver))
+        if (physLadderOn && (physLadder.drop || physLadder.topExit || physLadder.pullOver || physLadder.jumpOff))
             s_oursMs = tNow;
         if (mtChange && tNow < s_traceUntil)
         {
             const bool ours = s_oursMs && tNow - s_oursMs < 300;
             Game::logMsg("LadderTrace: movetype %d -> %d, water %d, %s", s_prevMt, mt, wl,
-                mt == 9 ? "mounted" : (ours ? "our exit (drop / top / pull over)" : "ENGINE EXIT (not asked for by us)"));
+                mt == 9 ? "mounted" : (ours ? "our exit (drop / top / pull over / jump off)" : "ENGINE EXIT (not asked for by us)"));
         }
         if (tNow < s_traceUntil && haveOrg)
         {
@@ -15128,7 +15136,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
                 (b & IN_JUMP) ? " JUMP" : "", (b & (IN_MOVELEFT | IN_MOVERIGHT)) ? " STRAFE" : "",
                 physLadderOn ? 1 : 0,
                 physLadder.onLadder ? " on" : "", physLadder.mountPush ? " push" : "", physLadder.mountRise ? " rise" : "",
-                physLadder.useEdge ? " use" : "", physLadder.drop ? " drop" : "", physLadder.topExit ? " top" : "", physLadder.pullOver ? " pullover" : "",
+                physLadder.useEdge ? " use" : "", physLadder.drop ? " drop" : "", physLadder.topExit ? " top" : "", physLadder.pullOver ? (physLadder.jumpOff ? " pullover jumpoff" : " pullover") : (physLadder.jumpOff ? " jumpoff" : ""),
                 physLadder.dir,
                 m_VR->m_LadderPin[0].valid ? 1 : 0, m_VR->m_LadderPin[1].valid ? 1 : 0,
                 m_VR->m_LadderTouch[0].load(std::memory_order_relaxed) ? 1 : 0,

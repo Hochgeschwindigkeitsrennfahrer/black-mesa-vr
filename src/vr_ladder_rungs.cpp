@@ -712,4 +712,18 @@ namespace bmvr::ladders
             *dist = sqrtf(best);
         return found;
     }
+
+    bool RungAtOrBelow(const char* map, const Vector& p, float flatDist, float depth)
+    {
+        const Rung* rungs = nullptr;
+        const int n = MapRungs(map, &rungs);
+        for (int i = 0; i < n; ++i)
+        {
+            const Vector m = (rungs[i].a + rungs[i].b) * 0.5f;
+            const float dx = m.x - p.x, dy = m.y - p.y;
+            if (dx * dx + dy * dy <= flatDist * flatDist && m.z <= p.z + 4.f && m.z >= p.z - depth)
+                return true;
+        }
+        return false;
+    }
 }

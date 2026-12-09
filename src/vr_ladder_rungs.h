@@ -38,4 +38,8 @@ namespace bmvr::ladders
     bool NearestRung(const char* map, const Vector& p, float maxDist, Vector& onRung, float* dist = nullptr,
         Vector* axis = nullptr,    // axis: unit vector along that rung (a -> b)
         int* model = nullptr);     // that rung's ladder model
+    // True when a rung's middle lies within flatDist of p sideways and from
+    // depth below p up to a little above it. False = the hand is below all
+    // the rung props there (rungs that only cover a ladder's top part).
+    bool RungAtOrBelow(const char* map, const Vector& p, float flatDist, float depth);
 }
