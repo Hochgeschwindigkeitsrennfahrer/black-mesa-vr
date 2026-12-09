@@ -9028,6 +9028,16 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         bool climbing = false;
         ~ViewOff() { if (!climbing) v.active = false; }
     } viewOff{ m_LadderView };
+    // Did the last step send IN_USE (drop / step-off / mount press)? The
+    // engine mounts on a fresh press only: a re-grab in the tick right
+    // after the drop's use sent its press with no release between, and the
+    // mount never happened (user 2026-12-09, bm_c1a2c).
+    static bool s_prevStepUse = false;
+    struct UseNote
+    {
+        PhysicalLadderCmd& o;
+        ~UseNote() { s_prevStepUse = o.drop || o.topExit || o.useEdge; }
+    } useNote{ out };
     auto clearTouch = [&]() {
         m_LadderActive.store(false, std::memory_order_release);
         m_LadderTouch[0].store(false, std::memory_order_release);
@@ -9317,7 +9327,11 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             if (m_LadderPin[h].valid)
                 Game::logMsg("Ladder grab: %s hand on a rung %.1f units away (%.0f,%.0f,%.0f)",
                     h == 0 ? "left" : "right", rungDist, onRung.x, onRung.y, onRung.z);
-            if (!onLadder && s_mountUntil == 0)
+            // A grab during a running mount (falling past the ladder after
+            // a drop, grabbing lower) starts it again with a fresh press:
+            // one press per grab (user 2026-12-09: the second grab while
+            // falling sent none and the player fell to the bottom).
+            if (!onLadder)
             {
                 // Mount like a +use at the ladder: HL2's LadderMove mounts
                 // on a fresh IN_USE when the view faces a ladder within 64.
@@ -9698,8 +9712,10 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             // stick mounts. Below the ladder's bottom end (rungs of the prop
             // reach lower than the game's ladder, e.g. the bm_c2a5a pool
             // ladder) swim up into its range first.
-            out.useEdge = !s_mountUseSent;
-            s_mountUseSent = true;
+            // Not right after a tick with IN_USE (no fresh press there).
+            out.useEdge = !s_mountUseSent && !s_prevStepUse;
+            if (out.useEdge)
+                s_mountUseSent = true;
             out.mountPush = true;
             m_LadderMountActive.store(true, std::memory_order_relaxed);
             if (s_mountLadder >= 0 && s_mountLadder < n)
