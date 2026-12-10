@@ -16066,13 +16066,31 @@ namespace
         // on the last gun's arm pose, off the hands.
         if (have[1] && stumpHands)
             PublishGunWrists(hdr, &B[0][0][0], nBones, have[0]);
-        // The right wrist as drawn, for its cuff cap (the glove pass).
-        else if (have[1])
+        else
         {
-            const float* m = &B[c.joint[1][0]][0][0];
-            for (int k = 0; k < 12; ++k)
-                MagReload::g_GunWrist[1][k].store(m[k], std::memory_order_relaxed);
-            MagReload::g_GunWristMs[1].store(now ? now : 1, std::memory_order_release);
+            // The right wrist as drawn, for its cuff cap (the glove pass).
+            if (have[1])
+            {
+                const float* m = &B[c.joint[1][0]][0][0];
+                for (int k = 0; k < 12; ++k)
+                    MagReload::g_GunWrist[1][k].store(m[k], std::memory_order_relaxed);
+                MagReload::g_GunWristMs[1].store(now ? now : 1, std::memory_order_release);
+            }
+            // The left wrist as drawn, for the hand HUD (HudOntoDrawnLeftWrist).
+            // Without it the HUD rode the last gun's left wrist, up to 100 ms
+            // old: it trailed the hand when switching to empty hands or
+            // picking something up while running (user 2026-12-10). No arm
+            // bones from this draw: mask 0, so no left arm caps on them.
+            if (have[0])
+            {
+                MagReload::g_GunArmMask[0].store(0, std::memory_order_relaxed);
+                const float* m = &B[c.joint[0][0]][0][0];
+                for (int k = 0; k < 12; ++k)
+                    MagReload::g_GunWrist[0][k].store(m[k], std::memory_order_relaxed);
+                MagReload::g_GunWristMs[0].store(now ? now : 1, std::memory_order_release);
+            }
+            else
+                MagReload::g_GunWristMs[0].store(0, std::memory_order_release);
         }
         return true;
     }
