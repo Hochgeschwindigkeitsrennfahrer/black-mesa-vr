@@ -2438,6 +2438,9 @@ private:
     // pulse of a double is queued and sent by PumpHapticFollowUp (ProcessInput thread).
     void StartLastShotHaptic();
     void StartDryFireHaptic();
+    // Weapon wheel: the hovered weapon has no ammo at all (the game would
+    // refuse the switch). Two short pulses on the wheel hand.
+    void StartDenyHaptic();
     void PumpHapticFollowUp();
     // Reload feel (user, 2026-11-18: "doable by touch"): distinct patterns,
     // felt in both hands where the gun takes something in. The second tick
@@ -2941,6 +2944,7 @@ private:
     unsigned long m_HapticFollowUpMs = 0;   // 0 = none queued
     float m_HapticFollowUpSec = 0.f;
     float m_HapticFollowUpAmp = 0.f;
+    vr::ETrackedControllerRole m_HapticFollowUpRole = vr::TrackedControllerRole_Invalid; // Invalid = gun hand
     void* m_LastFireWeapon = nullptr;
     bool m_StereoEyeBlitOk = false;
     int m_StereoEyeBlitRank = 0;

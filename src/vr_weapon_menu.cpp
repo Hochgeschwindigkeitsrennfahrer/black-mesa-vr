@@ -1958,12 +1958,23 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
         if (hitCircle && hover != prevHover && hover >= 0 && hover < m_WeaponMenuCount)
         {
             const WeaponMenuSlot& slot = m_WeaponMenuSlots[hover];
+            // A weapon with no ammo at all (red): the game refuses the switch
+            // and keeps the old weapon, which then came back out of the
+            // holster as if the wheel picked a random gun (user 2026-12-10,
+            // empty Glock). Don't select it; a "nope" pulse instead. With any
+            // ammo picked up it is no longer dry and selects as normal.
             // An empty satchel is still the detonator for the charges out
             // (user 2026-12-02: after the last throw it could not be taken
             // back); the game itself switches away if there is nothing to set off.
-            const bool skipDryNade = slot.throwable && slot.dry && slot.entityIndex > 0
+            const bool skipDry = slot.dry && slot.entityIndex > 0
                 && !slot.emptyHand && slot.kind != KindSatchel;
-            if (!skipDryNade)
+            if (skipDry)
+            {
+                StartDenyHaptic();
+                Game::logMsg("Weapon menu hover on empty entity=%d %s: not selected",
+                    slot.entityIndex, slot.label);
+            }
+            else
             {
                 if (slot.emptyHand && slot.entityIndex <= 0)
                 {
@@ -2364,6 +2375,7 @@ void VR::StartLastShotHaptic()
     m_HapticFollowUpMs = GetTickCount() + 120;
     m_HapticFollowUpSec = 0.06f;
     m_HapticFollowUpAmp = amp;
+    m_HapticFollowUpRole = vr::TrackedControllerRole_Invalid;
 }
 
 void VR::StartDryFireHaptic()
@@ -2389,6 +2401,7 @@ void VR::StartDryFireHaptic()
         m_HapticFollowUpMs = GetTickCount() + 85;
         m_HapticFollowUpSec = 0.035f;
         m_HapticFollowUpAmp = amp;
+        m_HapticFollowUpRole = vr::TrackedControllerRole_Invalid;
     }
 }
 
@@ -2399,7 +2412,22 @@ void VR::PumpHapticFollowUp()
     if (static_cast<long>(GetTickCount() - m_HapticFollowUpMs) < 0)
         return;
     m_HapticFollowUpMs = 0;
-    PulseHandHapticSeconds(GunHandRole(), m_HapticFollowUpSec, m_HapticFollowUpAmp);
+    const auto role = m_HapticFollowUpRole != vr::TrackedControllerRole_Invalid
+        ? m_HapticFollowUpRole : GunHandRole();
+    m_HapticFollowUpRole = vr::TrackedControllerRole_Invalid;
+    PulseHandHapticSeconds(role, m_HapticFollowUpSec, m_HapticFollowUpAmp);
+}
+
+void VR::StartDenyHaptic()
+{
+    // Same "nope" as dry-fire mode 2, but always on and on the wheel hand.
+    const auto hand = WeaponMenuHandRole();
+    const float amp = 0.5f;
+    PulseHandHapticSeconds(hand, 0.035f, amp);
+    m_HapticFollowUpMs = GetTickCount() + 85;
+    m_HapticFollowUpSec = 0.035f;
+    m_HapticFollowUpAmp = amp;
+    m_HapticFollowUpRole = hand;
 }
 
 void VR::AfterCreateMoveFireHaptics()
