@@ -1254,7 +1254,8 @@ namespace bmvr
     extern float g_VrRecoilTwoHand;
     // Bullet spread of the player's own primary fire (all bullet guns except the shotgun), as a
     // share of the weapon script's cone: one hand on the gun / second hand on it too. 1 = game
-    // (glock 1 deg, MP5 1.75 deg, .357), 0 = none. Debug tab A/B rows (user 2026-12-10, issue #31).
+    // (glock 1 deg, MP5 1.75 deg, .357), 0 = none. Hands & Weapons tab rows next to recoil,
+    // independent of it (user 2026-12-10, issue #31).
     extern float g_VrSpreadOneHand;
     extern float g_VrSpreadTwoHand;
     // Show the RPG rocket whenever the RPG is loaded (stock loses it on a save load / a cut-off clip).

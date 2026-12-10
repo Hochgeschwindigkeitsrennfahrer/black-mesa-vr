@@ -247,6 +247,11 @@ namespace
             { "Recoil strength", RowKind::Number, "VrRecoilScale", nullptr, &bmvr::g_VrRecoilScale, 0.25f, 0.25f, 3.f, "%.2f" },
             // Kick with the second hand on the gun, as a share of one-handed (pistols x5/3, capped at 1).
             { "Recoil with two hands", RowKind::Number, "VrRecoilTwoHand", nullptr, &bmvr::g_VrRecoilTwoHand, 0.05f, 0.f, 1.f, "%.2f" },
+            // Bullet spread (user 2026-12-10, issue #31): the player's primary fire (not the shotgun,
+            // not the glock alt-fire) as a share of the game's cone, by hands on the gun. 1 = game.
+            // Next to recoil but independent of it (works with Recoil off and without physical weapons).
+            { "Bullet spread, one hand", RowKind::Number, "VrSpreadOneHand", nullptr, &bmvr::g_VrSpreadOneHand, 0.1f, 0.f, 2.f, "%.1fx" },
+            { "Bullet spread, two hands", RowKind::Number, "VrSpreadTwoHand", nullptr, &bmvr::g_VrSpreadTwoHand, 0.1f, 0.f, 2.f, "%.1fx" },
             { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
             // Hands, hand HUD and the weapon menu (user 2026-11-19: one group). The
             // developer rows (size, gun hand, roll, HUD offsets) only show with
@@ -521,10 +526,6 @@ namespace
             // Every wall-check box (gun / crowbar parts, the fist, the hand boxes) x this, thickness
             // only (the parts keep their length). User 2026-12-04: try sizes. Not saved.
             { "Collision box scale", RowKind::Number, nullptr, nullptr, &bmvr::g_CollisionScale, 0.1f, 0.1f, 2.f, "%.1fx" },
-            // Bullet spread A/B (user 2026-12-10, issue #31): the player's primary fire (not the
-            // shotgun) as a share of the game's cone, by hands on the gun. 1 = game. Saved.
-            { "Spread, one hand", RowKind::Number, "VrSpreadOneHand", nullptr, &bmvr::g_VrSpreadOneHand, 0.1f, 0.f, 2.f, "%.1fx" },
-            { "Spread, two hands", RowKind::Number, "VrSpreadTwoHand", nullptr, &bmvr::g_VrSpreadTwoHand, 0.1f, 0.f, 2.f, "%.1fx" },
             // Every row of this tab back to its built-in default (logs, A/B fixes, tests, engine rows;
             // god/noclip/notarget off). "Show developer rows" stays as it is.
             // Engine cvars: "cvar:" keys go to the console on the game thread
