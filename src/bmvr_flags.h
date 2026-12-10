@@ -1082,6 +1082,18 @@ namespace bmvr
     // Only the lever moves (turned 180 deg about the gun's up axis); the gun
     // and the hands stay as they are.
     extern bool g_CrossbowLeftHandle;
+    // Fast fire after a manual reload (user 2026-12-10): once the hands have
+    // finished a reload (magazine seated + chambered, pump forward, cylinder
+    // closed, rocket seated, string drawn) the game's own wait (its reload /
+    // pump / cycle animation) is cut until the first shot (hooks.cpp
+    // ApplyFastFire). Only with physical reloads on (else the game's
+    // animation still plays). Developer row, off by default (A/B).
+    extern bool g_FastFireAfterReload;
+    // Crowbar: quicker second hit (user 2026-12-10): refire 0.25 s instead of
+    // 0.4 s, a new hit only after the swing slowed once (one swing, one
+    // hit), and the game's own crowbar wait cut at each hit. Developer row,
+    // off by default (A/B).
+    extern bool g_CrowbarFastRefire;
     // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).

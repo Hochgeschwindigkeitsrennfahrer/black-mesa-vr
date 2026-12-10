@@ -22,6 +22,10 @@ namespace
     constexpr float kPastTipHu = 3.f;
     constexpr float kCrowbarModelScale = 1.60f;
     constexpr float kCrowbarRefireSec = 0.4f;
+    // CrowbarFastRefire (A/B, user 2026-12-10): shorter, but one hit per
+    // swing (the swing must slow below the threshold once between hits).
+    constexpr float kCrowbarFastRefireSec = 0.25f;
+    float CrowbarRefireSec() { return bmvr::g_CrowbarFastRefire ? kCrowbarFastRefireSec : kCrowbarRefireSec; }
     constexpr DWORD kAttackPulseMs = 180;
     constexpr float kSwingSoundIps = 160.f;
     const Vector kGripLocal(-3.f, 0.f, 0.f);
@@ -414,7 +418,7 @@ void VR::CancelMeleeForWeaponSwitch()
     if (nowMs < until)
         Game::logMsg("Weapon switch: crowbar hit pulse dropped (%u ms left)", static_cast<unsigned>(until - nowMs));
     m_MeleeAttackUntilMs = 0;
-    m_CrowbarNextAttackMs = nowMs + static_cast<DWORD>(kCrowbarRefireSec * 1000.f);
+    m_CrowbarNextAttackMs = nowMs + static_cast<DWORD>(CrowbarRefireSec() * 1000.f);
 }
 
 void VR::UpdateCrowbarMelee()
@@ -497,6 +501,7 @@ void VR::UpdateCrowbarMelee()
 
     if (!isSwinging)
     {
+        m_MeleeNewSwing = true;
         m_PerformingMelee = attackWindow;
         if (!m_PerformingMelee)
             m_MeleeBladeAnglesValid = false;
@@ -573,9 +578,21 @@ void VR::UpdateCrowbarMelee()
     if (velocityIps > kSwingSoundIps && nowMs >= m_CrowbarNextSwingSoundMs)
     {
         m_Game->EmitPlayerSound("Weapon_Crowbar.Single");
-        m_CrowbarNextSwingSoundMs = nowMs + static_cast<DWORD>(kCrowbarRefireSec * 1000.f);
+        m_CrowbarNextSwingSoundMs = nowMs + static_cast<DWORD>(CrowbarRefireSec() * 1000.f);
     }
 
+    // Fast refire: still the swing that hit last time (never slowed below
+    // the threshold since), no second hit from it.
+    if (hit && bmvr::g_CrowbarFastRefire && !m_MeleeNewSwing)
+    {
+        static DWORD s_sameSwingLogMs = 0;
+        if (nowMs - s_sameSwingLogMs > 2000)
+        {
+            s_sameSwingLogMs = nowMs;
+            Game::logMsg("Crowbar: contact in the same swing as the last hit, no second hit (%.0f in/s)", velocityIps);
+        }
+        hit = false;
+    }
     if (!hit)
     {
         m_PerformingMelee = attackWindow;
@@ -584,6 +601,7 @@ void VR::UpdateCrowbarMelee()
         return;
     }
 
+    m_MeleeNewSwing = false;
     m_MeleeHitEntity = tr.m_pEnt;
     // Client Weapon_ShootPosition can start at the bar. Server melee still
     // comes from the player's eyes along cmd viewangles, so aim from the
@@ -624,7 +642,8 @@ void VR::UpdateCrowbarMelee()
     m_MeleeBladeAngles.z = 0.f;
     m_MeleeBladeAnglesValid = true;
     m_MeleeAttackUntilMs = nowMs + kAttackPulseMs;
-    m_CrowbarNextAttackMs = nowMs + static_cast<DWORD>(kCrowbarRefireSec * 1000.f);
+    m_CrowbarNextAttackMs = nowMs + static_cast<DWORD>(CrowbarRefireSec() * 1000.f);
+    m_MeleeHitSeq.fetch_add(1, std::memory_order_acq_rel);
     m_PerformingMelee = true;
     PulseAimHaptic(3999);
 

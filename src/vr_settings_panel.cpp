@@ -240,6 +240,10 @@ namespace
             // player row since 2026-12-08).
             { "Grab bolt/magazine any time", RowKind::Toggle, "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr, 0, 0, 0, nullptr },
             { "+1 round when chambered", RowKind::Toggle, "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr, 0, 0, 0, nullptr },
+            // A/B developer rows (user 2026-12-10): no game wait after a reload done by hand; a
+            // quicker crowbar second hit.
+            { "Fire right after a manual reload", RowKind::Toggle, "FastFireAfterReload", &bmvr::g_FastFireAfterReload, nullptr, 0, 0, 0, nullptr },
+            { "Crowbar: quicker second hit", RowKind::Toggle, "CrowbarFastRefire", &bmvr::g_CrowbarFastRefire, nullptr, 0, 0, 0, nullptr },
             // Developer row: A/B for the hand poses taken from Black Mesa's reload clips.
             { "Hand pose from reload clips", RowKind::Toggle, "VrClipHandPose", &bmvr::g_VrClipHandPose, nullptr, 0, 0, 0, nullptr },
             { "Hand locks onto bolt/slide", RowKind::Toggle, "VrClipHandSnap", &bmvr::g_VrClipHandSnap, nullptr, 0, 0, 0, nullptr },
@@ -719,6 +723,7 @@ namespace
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
             "GlowSmooth", "GlowHideMs", "glow_default",
             "VrSpreadOneHand", "VrSpreadTwoHand",
+            "FastFireAfterReload", "CrowbarFastRefire",
         };
         for (const char* d : kDev)
             if (std::strcmp(k, d) == 0)
@@ -1958,7 +1963,7 @@ namespace
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll" }))
             return !g_HandHud;
         if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagSlideIn", "MagCaptureEasy",
-                "CrossbowLeftHandle", "ActionGrabAnyTime" }))
+                "CrossbowLeftHandle", "ActionGrabAnyTime", "FastFireAfterReload" }))
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))
             return !g_MotionSmoothing;

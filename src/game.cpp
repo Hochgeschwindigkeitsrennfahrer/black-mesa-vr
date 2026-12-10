@@ -370,6 +370,72 @@ bool Game::SetServerActiveWeaponClip(int expectClip, int newClip, bool allowRais
     return ok;
 }
 
+// The one place that shortens the game's wait before the next attack: the
+// server weapon's next primary / secondary attack and the player's next
+// attack, cut to now + capSec where they are further ahead (and less than
+// 5 s ahead: not a weapon parked for good). oldPri / oldSec: the weapon's
+// waits before, in s from now. Call inside BMVR_TRY.
+bool Game::CutWeaponWait(char* entity, float now, float capSec, float& oldPri, float& oldSec)
+{
+    bool changed = false;
+    const float limit = now + capSec;
+    float* nextPri = reinterpret_cast<float*>(entity + Offsets::kServerWeapon_NextPrimaryAttack);
+    float* nextSec = reinterpret_cast<float*>(entity + Offsets::kServerWeapon_NextSecondaryAttack);
+    oldPri = *nextPri - now;
+    oldSec = *nextSec - now;
+    if (*nextPri > limit && *nextPri < now + 5.f)
+    {
+        *nextPri = limit;
+        changed = true;
+    }
+    if (*nextSec > limit && *nextSec < now + 5.f)
+    {
+        *nextSec = limit;
+        changed = true;
+    }
+    const int lp = m_EngineClient ? m_EngineClient->GetLocalPlayer() : 0;
+    char* sp = lp > 0 ? static_cast<char*>(ServerEntityByIndex(lp)) : nullptr;
+    if (sp)
+    {
+        float* pn = reinterpret_cast<float*>(sp + Offsets::kServerPlayer_NextAttack);
+        if (*pn > limit && *pn < now + 5.f)
+        {
+            *pn = limit;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+bool Game::CutActiveWeaponWait(float capSec, float* oldPriOut, float* oldSecOut)
+{
+    if (!GetLocalPlayerEntity() || !m_BaseClient)
+        return false;
+    char* entity = static_cast<char*>(ServerActiveWeapon());
+    if (!entity)
+        return false;
+    bool changed = false;
+    BMVR_TRY
+    {
+        const uintptr_t gp = *reinterpret_cast<uintptr_t*>(m_BaseClient + Offsets::kClientGpGlobalsPtr);
+        if (gp)
+        {
+            const float now = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_curtime);
+            float oldPri = 0.f, oldSec = 0.f;
+            changed = CutWeaponWait(entity, now, capSec, oldPri, oldSec);
+            if (oldPriOut)
+                *oldPriOut = oldPri;
+            if (oldSecOut)
+                *oldSecOut = oldSec;
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        changed = false;
+    }
+    return changed;
+}
+
 bool Game::ClampServerWeaponDeploy(float capSec)
 {
     static uint32_t s_lastHandle = 0;
@@ -412,41 +478,15 @@ bool Game::ClampServerWeaponDeploy(float capSec)
             if (gp)
             {
                 const float now = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_curtime);
-                const float limit = now + capSec;
-                float* nextPri = reinterpret_cast<float*>(entity + Offsets::kServerWeapon_NextPrimaryAttack);
-                float* nextSec = reinterpret_cast<float*>(entity + Offsets::kServerWeapon_NextSecondaryAttack);
-                const float oldPri = *nextPri, oldSec = *nextSec;
                 if (s_switchTime < 0.f)
                 {
                     s_switchTime = now;
                     s_switchClip = *reinterpret_cast<int*>(entity + Offsets::kServerWeapon_Clip1);
                 }
-                if (oldPri > limit && oldPri < now + 5.f)
-                {
-                    *nextPri = limit;
-                    changed = true;
-                }
-                if (oldSec > limit && oldSec < now + 5.f)
-                {
-                    *nextSec = limit;
-                    changed = true;
-                }
-                {
-                    const int lp = m_EngineClient ? m_EngineClient->GetLocalPlayer() : 0;
-                    char* sp = lp > 0 ? static_cast<char*>(ServerEntityByIndex(lp)) : nullptr;
-                    if (sp)
-                    {
-                        float* pn = reinterpret_cast<float*>(sp + Offsets::kServerPlayer_NextAttack);
-                        if (*pn > limit && *pn < now + 5.f)
-                        {
-                            *pn = limit;
-                            changed = true;
-                        }
-                    }
-                }
+                float oldPri = 0.f, oldSec = 0.f;
+                changed = CutWeaponWait(entity, now, capSec, oldPri, oldSec);
                 if (changed)
-                    Game::logMsg("Quick draw: next attack %.2f/%.2f s -> %.2f s after the switch", oldPri - now,
-                        oldSec - now, capSec);
+                    Game::logMsg("Quick draw: next attack %.2f/%.2f s -> %.2f s after the switch", oldPri, oldSec, capSec);
             }
         }
     }

@@ -14470,6 +14470,91 @@ namespace
         if (s_press.shot || s_press.CheckShot(now, PistolReadClip(game), SemiAutoPress::kAltMaxHold, timedOut))
             cmd->buttons &= ~IN_ATTACK2;
     }
+
+    // Fast fire after a manual reload (bmvr::g_FastFireAfterReload, user
+    // 2026-12-10). From the moment the hands finish a reload
+    // (VR::ManualReadySeq: magazine seated + chambered, pump forward, cylinder
+    // closed, rocket seated) until the first shot, the game's own wait (its
+    // reload / pump / cycle animation, which the hands already did) is cut to
+    // now each usercmd. Ends at the shot (server clip drops), a weapon switch
+    // or after 2 s, so an automatic gun is not freed to fire every frame and
+    // one reload frees one early shot. The first-shot delay is logged with the
+    // row off too, for the A/B. Only with physical reloads (the sequence only
+    // moves then). Runs before the original CreateMove (the shot is in there).
+    void ApplyFastFire(Game* game, VR* vr)
+    {
+        static unsigned s_seenSeq = 0;
+        static bool s_open = false;
+        static uint32_t s_handle = 0;
+        static int s_clip = -1;
+        static DWORD s_startMs = 0;
+        static float s_cutMax = 0.f;
+        static int s_logs = 0;
+        if (!game || !vr)
+            return;
+        const DWORD now = GetTickCount();
+        const unsigned seq = vr->ManualReadySeq();
+        if (seq != s_seenSeq)
+        {
+            s_seenSeq = seq;
+            s_open = true;
+            s_handle = game->ActiveWeaponHandle();
+            s_clip = game->ReadServerActiveWeaponClip();
+            s_startMs = now;
+            s_cutMax = 0.f;
+        }
+        if (!s_open)
+            return;
+        const auto close = [&](const char* why)
+        {
+            s_open = false;
+            if (s_logs < 60)
+            {
+                ++s_logs;
+                Game::logMsg("Fast fire: %s %u ms after the hands finished (row %s, game wait cut %.2f s)", why,
+                    static_cast<unsigned>(now - s_startMs), bmvr::g_FastFireAfterReload ? "on" : "off", s_cutMax);
+            }
+        };
+        if (game->ActiveWeaponHandle() != s_handle)
+            return close("weapon switched, no shot");
+        const int clip = game->ReadServerActiveWeaponClip();
+        if (clip >= 0 && s_clip >= 0 && clip < s_clip)
+            return close("first shot");
+        if (clip > s_clip)
+            s_clip = clip; // the game's reload filled its count
+        if (now - s_startMs > 2000)
+            return close("no shot in 2 s, window closed");
+        if (!bmvr::g_FastFireAfterReload)
+            return;
+        float oldPri = 0.f, oldSec = 0.f;
+        if (game->CutActiveWeaponWait(0.f, &oldPri, &oldSec))
+            s_cutMax = (std::max)(s_cutMax, (std::max)(oldPri, oldSec));
+    }
+
+    // Crowbar quicker second hit (bmvr::g_CrowbarFastRefire): at each motion
+    // hit the game's own crowbar wait is cut once, so the mod's shorter refire
+    // (vr_crowbar.cpp) is not swallowed by it. Once per hit: the hit's
+    // IN_ATTACK pulse (180 ms) then meets the game's wait from that hit.
+    void ApplyCrowbarRefire(Game* game, VR* vr)
+    {
+        static unsigned s_seenSeq = 0;
+        static int s_logs = 0;
+        if (!game || !vr)
+            return;
+        const unsigned seq = vr->MeleeHitSeq();
+        if (seq == s_seenSeq)
+            return;
+        s_seenSeq = seq;
+        if (!bmvr::g_CrowbarFastRefire || !vr->ViewmodelIsCrowbar())
+            return;
+        float oldPri = 0.f, oldSec = 0.f;
+        const bool cut = game->CutActiveWeaponWait(0.f, &oldPri, &oldSec);
+        if (s_logs < 40)
+        {
+            ++s_logs;
+            Game::logMsg("Crowbar: hit, game wait %.2f s %s", oldPri, cut ? "cut to 0" : "already over");
+        }
+    }
 }
 
 // Stop on stick release (bmvr::g_StopBrake). The engine's WalkMove coasts after
@@ -14916,6 +15001,11 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     // Quick draw: the deploy wait after a weapon switch (about 0.5 s) cut short.
     if (m_Game && bmvr::g_QuickDrawSec >= 0.f)
         m_Game->ClampServerWeaponDeploy(bmvr::g_QuickDrawSec);
+    if (m_VR)
+    {
+        ApplyFastFire(m_Game, m_VR);
+        ApplyCrowbarRefire(m_Game, m_VR);
+    }
     ApplyAutoSwitchPatches();
     // Predicted FireBullets add m_vecPunchAngle on the client. That punch
     // resets on map load and then walks the visible hit off the crosshair.

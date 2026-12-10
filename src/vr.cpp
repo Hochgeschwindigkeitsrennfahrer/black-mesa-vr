@@ -27045,6 +27045,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
     static bool s_pulseReload = false;
     static int s_lastWeapon = kWeaponNone;
     static int s_lastWeaponForRpg = kWeaponNone;
+    // Fast fire after a manual reload: whether the hands had the gun ready
+    // last frame (per gun), and for which gun that was noted (a switch or a
+    // load is no reload: no edge then).
+    static bool s_handsDoneWas[kWeaponCount] = {};
+    static int s_handsDoneWeapon = kWeaponNone;
     static std::string s_level;
     const DWORD now = GetTickCount();
     const bool reload = (buttons & IN_RELOAD) != 0;
@@ -27087,6 +27092,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             w = WeaponState{};
         s_boltFull = false;
         s_pulseReload = false;
+        s_handsDoneWeapon = kWeaponNone;
         g_BoltGrab.store(false);
     }
     const int weapon = MagReloadWeaponNow();
@@ -27119,10 +27125,25 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_ScrubSeq.store(nullptr);
         s_reloadWas = reload;
         s_pulseReload = false;
+        s_handsDoneWeapon = kWeaponNone;
         return;
     }
     const WeaponDef& def = Def(weapon);
     WeaponState& w = s_w[weapon];
+    // The hands just finished a reload: the mod no longer blocks the trigger
+    // (the game may still be in its own reload / pump / cycle wait).
+    // ApplyFastFire (hooks.cpp) logs the first shot after it and, with
+    // FastFireAfterReload, cuts the game's wait until then.
+    const auto noteHandsDone = [&](bool done)
+    {
+        if (done && !s_handsDoneWas[weapon] && s_handsDoneWeapon == weapon)
+        {
+            m_ManualReadySeq.fetch_add(1, std::memory_order_acq_rel);
+            Game::logMsg("Mag reload: %s ready to fire, hands done", def.name);
+        }
+        s_handsDoneWas[weapon] = done;
+        s_handsDoneWeapon = weapon;
+    };
     // A locked-back slide can only be worked once the new magazine is in
     // (user 2026-11-24: arcade, no racking it before the swap). No grab, no
     // haptic buzz, no hand pose until then.
@@ -27544,6 +27565,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             s_wasEngaged = false;
         s_lastWeaponForRpg = weapon;
         const bool canFire = w.mag == kLoaded;
+        noteHandsDone(canFire);
         if (!canFire)
         {
             if (attack && !s_attackWas)
@@ -27724,6 +27746,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
         g_BoltGrab.store(boltGrab);
         const bool canFire = w.shells > 0 && !w.needPump && pull < 0.15f;
+        noteHandsDone(canFire);
         const bool attack2 = (buttons & IN_ATTACK2) != 0;
         if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
             ReloadGhost::g_ArmedWeapon.store(-1);
@@ -27987,6 +28010,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // While the loader goes in, it is the clip's own loader, not the hand's.
         g_State.store(s_phase >= 3 ? kEmpty : w.mag);
         const bool canFire = w.mag == kLoaded && s_phase == 0;
+        noteHandsDone(canFire);
         if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
             ReloadGhost::g_ArmedWeapon.store(-1);
         if (!canFire)
@@ -28475,8 +28499,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
     const bool roundWithoutMag = chamberWithoutMag && (w.mag == kEmpty || w.mag == kInHand) && clip > 0;
     // Not while the chambered round is out of the count (the game's reload
     // runs then and blocks the trigger anyway).
-    const bool canFire = (w.mag == kLoaded || roundWithoutMag) && w.chambered && !w.parked
-        && (!boltGrab || g_BoltPull.load() < 0.1f);
+    const bool handOff = !boltGrab || g_BoltPull.load() < 0.1f;
+    const bool canFire = (w.mag == kLoaded || roundWithoutMag) && w.chambered && !w.parked && handOff;
+    // Done by hand = magazine seated and a round chambered, not waiting for
+    // the game's reload to put the parked round back (that wait is what fast
+    // fire cuts), not a round fired with the magazine out.
+    noteHandsDone(w.mag == kLoaded && w.chambered && handOff);
     if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
         ReloadGhost::g_ArmedWeapon.store(-1);
     if (!canFire)

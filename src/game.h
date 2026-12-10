@@ -178,6 +178,13 @@ public:
     // next primary / secondary attack time (the deploy wait) to curtime + capSec.
     // Call every usercmd; returns true on the tick it shortened a timer.
     bool ClampServerWeaponDeploy(float capSec);
+    // The active server weapon's wait before its next attack (primary,
+    // secondary, the player's next attack) cut to curtime + capSec where it is
+    // further ahead. oldPri / oldSec out: the waits before (s from now). True
+    // when it shortened one. Fast fire after a manual reload, crowbar refire.
+    bool CutActiveWeaponWait(float capSec, float* oldPriOut = nullptr, float* oldSecOut = nullptr);
+    // Inner part of the two above (server weapon entity, curtime known).
+    bool CutWeaponWait(char* entity, float now, float capSec, float& oldPri, float& oldSec);
     bool WeaponHasNoAmmo(C_BaseEntity* weapon);
     // m_nBody (bodygroups) of a client entity; -1 if unknown.
     int ReadEntityBody(void* entity);

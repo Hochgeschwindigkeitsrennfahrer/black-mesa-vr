@@ -456,6 +456,11 @@ public:
     std::atomic<unsigned> m_SnarkHandThrowUntil{ 0 };
     std::atomic<bool> m_ThrowFromLeft{ false }; // satchel: throw samples from the left hand
     int MagReloadWeaponNow(bool holstered = false) const;
+    // Counts up each time the hands finish a manual reload (the mod stops
+    // blocking the trigger); hooks.cpp ApplyFastFire. Crowbar: counts up at
+    // each motion hit (its game wait cut with CrowbarFastRefire).
+    unsigned ManualReadySeq() const { return m_ManualReadySeq.load(std::memory_order_acquire); }
+    unsigned MeleeHitSeq() const { return m_MeleeHitSeq.load(std::memory_order_acquire); }
     // Left controller world pose for the viewmodel draw (render thread).
     bool OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const;
     // The physical left (false) / right (true) controller's world pose, from
@@ -2665,6 +2670,8 @@ private:
     bool m_ThrowHandValid = false;
     DWORD m_CrowbarLastMotionCheckMs = 0;
     DWORD m_CrowbarNextAttackMs = 0;
+    std::atomic<unsigned> m_ManualReadySeq{ 0 };
+    std::atomic<unsigned> m_MeleeHitSeq{ 0 };
     DWORD m_CrowbarNextSwingSoundMs = 0;
     void* m_PhysicalCrowbarModel = nullptr;
     int m_PhysicalCrowbarLoadTries = 0;
