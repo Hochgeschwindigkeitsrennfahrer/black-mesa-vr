@@ -336,6 +336,32 @@ public:
     static constexpr int kSetAbsVelocity_Server = 0x11DC90;
     static constexpr int kProjectileCreate_Server = 0x37A4B0; // beta 26627981 (26234270: 0x379D20)
     static constexpr int kBlackMesaPlayer_RecoilPunchAngles_Server = 0x14BC;
+    // Bullet spread (user 2026-12-10, issue #31; disassembled in stable 26768221 with capstone).
+    // server.dll: the BM weapons' shared bullet routine, the function that holds the bullet
+    // shoot-source call kServerWeaponFireOriginReturnRvas[0] (0x34EFB9). thiscall (this = shooter;
+    // Vector* [ebp+8], QAngle* [ebp+0xC] (AngleVectors at 0x34F08F), int weaponId, int attack,
+    // int), `ret 0x14` at 0x34F3DE. It calls kWeaponDataLookup_Server(weaponId) for the weapon's
+    // script data, takes the attack block data + kWeaponData_PlayerAttack + attack *
+    // kWeaponData_AttackStride when the shooter IsPlayer (vtable +0x15C, else data + 0x84C, the
+    // npc_attack block), and per bullet scales the random offset by the block's cone
+    // (+kWeaponAttack_Spread: 0x34F28C `mulss xmm0,[eax+28h]`, 0x34F291 `mulss xmm6,[eax+24h]`).
+    // That cone is the dmx "spread" (degrees, at +0x10/+0x14) as sin(half angle): glock 1 deg ->
+    // 0.0087265 (logged 2026-12-10). Attack 0 = primary_attack, 1 = secondary_attack (the glock's
+    // wide alt-fire), as in weapon_*.dmx.
+    static constexpr int kBmBulletFire_Server = 0x34EE40;
+    // server.dll weapon script data by id (cdecl int -> data*; ids 0..15 go through a table built on
+    // the first call, 0x470381 `cmp esi, 0Fh; ja`). Called by kBmBulletFire_Server at 0x34EE63.
+    static constexpr int kWeaponDataLookup_Server = 0x470340;
+    // client.dll copies of the two (prediction: the predicted shot's impact effects). Same body:
+    // lookup call at 0x2281F9, player block `add eax, 768h` at 0x2282BD, `lea eax,[edi+84Ch]` at
+    // 0x2282C6, cone multiplies at 0x2285DC; IsPlayer is vtable +0x23C there.
+    static constexpr int kBmBulletFire_Client = 0x2281B0;
+    static constexpr int kWeaponDataLookup_Client = 0x25C5C0;
+    // Weapon script data: first player attack block, block size, the cone vector (x, y, z) in a
+    // block (the instructions above, same in server and client).
+    static constexpr int kWeaponData_PlayerAttack = 0x768;
+    static constexpr int kWeaponData_AttackStride = 0x98;
+    static constexpr int kWeaponAttack_Spread = 0x24;
 
     // C_BaseAnimating IClientRenderable GetAttachment. `this` is entity+4.
     // Vec: FUN_10097a80 (index, Vector*, QAngle*). Matrix: FUN_100979b0.

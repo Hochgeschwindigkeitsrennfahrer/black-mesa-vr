@@ -1252,6 +1252,11 @@ namespace bmvr
     // Kick with the second hand on the gun, as a share of the one-handed kick (default 0.3;
     // pistols use x5/3 of it, capped at 1).
     extern float g_VrRecoilTwoHand;
+    // Bullet spread of the player's own primary fire (all bullet guns except the shotgun), as a
+    // share of the weapon script's cone: one hand on the gun / second hand on it too. 1 = game
+    // (glock 1 deg, MP5 1.75 deg, .357), 0 = none. Debug tab A/B rows (user 2026-12-10, issue #31).
+    extern float g_VrSpreadOneHand;
+    extern float g_VrSpreadTwoHand;
     // Show the RPG rocket whenever the RPG is loaded (stock loses it on a save load / a cut-off clip).
     extern bool g_RpgRocketShown;
     extern float g_DebugVmSeq, g_DebugVmCycle; // debug: hold the viewmodel on a sequence/cycle (-1 = off)

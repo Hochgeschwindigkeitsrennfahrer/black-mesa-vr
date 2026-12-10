@@ -11265,6 +11265,10 @@ namespace
     }
 
     bool CodeBytesMatch(const unsigned char* p, const char* hex);   // defined with the weapon hooks below
+    // The game's weapon script data lookups (offsets.h kWeaponDataLookup_*), set when the bullet
+    // spread hooks are installed after their byte checks.
+    const void* g_WeaponDataLookupServer = nullptr;
+    const void* g_WeaponDataLookupClient = nullptr;
 
     void PatchGluonImpactParticleDefs()
     {
@@ -19396,6 +19400,28 @@ void Hooks::EnsureWeaponShootOriginHooks()
         &dGrenadeThrowPosition, "server grenade throw position");
     hookServerFn(hkProjectileCreate, Offsets::kProjectileCreate_Server, "558BEC83EC3C538B5D0883FB15",
         &dProjectileCreate, "server projectile create");
+    // Bullet spread rows: besides the function start, the player attack block (+0xE7 = 0x34EF27
+    // `add eax, 768h`) and the cone multiplies (+0x44C = 0x34F28C) the scaling relies on, and the
+    // weapon data lookup it calls (offsets.h kBmBulletFire_Server).
+    if (server && !hkBmBulletFireServer.pTarget)
+    {
+        auto* f = reinterpret_cast<unsigned char*>(server) + Offsets::kBmBulletFire_Server;
+        auto* look = reinterpret_cast<unsigned char*>(server) + Offsets::kWeaponDataLookup_Server;
+        if (CodeBytesMatch(f + 0xE7, "0568070000") && CodeBytesMatch(f + 0x44C, "F30F594028F30F597024")
+            && CodeBytesMatch(look, "558BEC803D????????005675??C605????????0133F65756"))
+        {
+            g_WeaponDataLookupServer = look;
+            hookServerFn(hkBmBulletFireServer, Offsets::kBmBulletFire_Server,
+                "538BDC83EC0883E4F083C404558B6B04896C24048BEC81ECE80000005657FF73",
+                &dBmBulletFireServer, "server bullet spread");
+        }
+        else
+        {
+            Game::logMsg("server bullet spread skipped (layout bytes, rva 0x%X)", Offsets::kBmBulletFire_Server);
+            Game::noteMissingOffset("server bullet spread");
+            hkBmBulletFireServer.pTarget = f;
+        }
+    }
     hookServerFn(hkSnarkThrow, Offsets::kSnarkThrow_Server, "558BEC83EC3C53578B7D088BD9",
         &dSnarkThrow, "server snark throw");
     hookServerFn(hkSnarkPlace, Offsets::kSnarkPlace_Server, "558BEC83EC18538B5D1485DB",
@@ -19844,6 +19870,30 @@ bool Hooks::EnsureWeaponVfxHooks()
             hkTauBeamFireTrace.pTarget = p;
         }
     }
+    if (!hkBmBulletFireClient.pTarget)
+    {
+        // Predicted copy of the bullet routine (impact effects); same checks as the server one:
+        // +0x10D = 0x2282BD `add eax, 768h`, +0x42C = 0x2285DC cone multiplies.
+        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kBmBulletFire_Client;
+        auto* look = reinterpret_cast<unsigned char*>(client) + Offsets::kWeaponDataLookup_Client;
+        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+            && CodeBytesMatch(p, "538BDC83EC0883E4F083C404558B6B04896C24048BEC81ECE8000000568BF18B")
+            && CodeBytesMatch(p + 0x10D, "0568070000") && CodeBytesMatch(p + 0x42C, "F30F594028F30F597024")
+            && CodeBytesMatch(look, "558BEC803D????????005675??C605????????0133F65756"))
+        {
+            g_WeaponDataLookupClient = look;
+            if (hkBmBulletFireClient.createHook(p, &dBmBulletFireClient) == 0 && hkBmBulletFireClient.enableHook() == 0)
+                Game::logMsg("Hook enabled: client bullet spread rva=0x%X", Offsets::kBmBulletFire_Client);
+            else
+                Game::logMsg("client bullet spread hook failed");
+        }
+        else
+        {
+            Game::logMsg("client bullet spread skipped (bytes/rva 0x%X)", Offsets::kBmBulletFire_Client);
+            Game::noteMissingOffset("client bullet spread");
+            hkBmBulletFireClient.pTarget = p;
+        }
+    }
     if (!hkGluonImpactTrace.pTarget)
     {
         auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kCWeaponGluon_ImpactTrace;
@@ -20148,6 +20198,7 @@ bool Hooks::EnsureWeaponVfxHooks()
     }
     s_done = hkTauBeamView.pTarget && hkTauBeamWorld.pTarget && hkTauBeamFireTrace.pTarget
         && hkGluonImpactTrace.pTarget && hkGluonBeamUpdate.pTarget && hkGluonBeamFxSet.pTarget
+        && hkBmBulletFireClient.pTarget
         && hkGluonBeamFxDraw.pTarget && hkParticleSetControlPoint.pTarget
         && hkParticleMgrAddEffect.pTarget && hkRpgUpdateLaser.pTarget
         && hkHudCrosshairPaint.pTarget && hkSpriteRendererDraw.pTarget
@@ -22056,6 +22107,95 @@ void* __cdecl Hooks::dProjectileCreate(int type, Vector* target, float speed, vo
         return proj;
     }
     return hkProjectileCreate.fOriginal(type, target, speed, owner, thrower);
+}
+
+namespace
+{
+    // Bullet spread rows (VrSpreadOneHand / VrSpreadTwoHand, user 2026-12-10, issue #31): this
+    // shot's share of the weapon script's cone, 1 = as the game. The player's primary fire only;
+    // not the shotgun (its pellet pattern) and not the glock's alt-fire (wide by design).
+    float VrSpreadScaleForShot(int attack, bool* twoHands)
+    {
+        VR* vr = Hooks::m_VR;
+        if (!vr || !vr->m_IsVREnabled || attack != 0 || vr->ViewmodelIsShotgun())
+            return 1.f;
+        *twoHands = vr->TwoHandGripActive();
+        return std::clamp(*twoHands ? bmvr::g_VrSpreadTwoHand : bmvr::g_VrSpreadOneHand, 0.f, 2.f);
+    }
+
+    // Scales the player attack block's spread for one call of the bullet routine, which reads it
+    // from the weapon's script data (offsets.h kBmBulletFire_Server), and puts it back afterwards.
+    struct ScopedSpreadScale
+    {
+        float* v = nullptr;
+        float saved[3]{};
+        ScopedSpreadScale(const void* lookup, int weaponId, int attack, const char* side)
+        {
+            bool twoHands = false;
+            const float scale = VrSpreadScaleForShot(attack, &twoHands);
+            if (!lookup || scale == 1.f || weaponId < 0 || weaponId > 15)
+                return;
+            float* p = nullptr;
+            BMVR_TRY
+            {
+                auto* data = static_cast<unsigned char*>(reinterpret_cast<void*(__cdecl*)(int)>(const_cast<void*>(lookup))(weaponId));
+                if (data)
+                {
+                    p = reinterpret_cast<float*>(data + Offsets::kWeaponData_PlayerAttack
+                        + attack * Offsets::kWeaponData_AttackStride + Offsets::kWeaponAttack_Spread);
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        saved[i] = p[i];
+                        p[i] = saved[i] * scale;
+                    }
+                }
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { p = nullptr; }
+            v = p;
+            static int s_logs;
+            if (v && s_logs < 24)
+            {
+                ++s_logs;
+                Game::logMsg("Bullet spread: %s weapon %d, %s, cone %.2f deg x%.2f",
+                    side, weaponId, twoHands ? "two hands" : "one hand", 2.f * asinf(saved[0]) * 57.29578f, scale);
+            }
+        }
+        ~ScopedSpreadScale()
+        {
+            if (!v)
+                return;
+            BMVR_TRY { for (int i = 0; i < 3; ++i) v[i] = saved[i]; }
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+    };
+}
+
+void* __fastcall Hooks::dBmBulletFireServer(void* ecx, void* edx, void* a1, void* angles, int weaponId, int attack, int a5)
+{
+    (void)edx;
+    if (!hkBmBulletFireServer.fOriginal)
+        return nullptr;
+    const void* lookup = (bmvr::g_VrSpreadOneHand != 1.f || bmvr::g_VrSpreadTwoHand != 1.f)
+        && ShouldRewriteShootAngles(ecx) ? g_WeaponDataLookupServer : nullptr;
+    ScopedSpreadScale scale(lookup, weaponId, attack, "server");
+    return hkBmBulletFireServer.fOriginal(ecx, a1, angles, weaponId, attack, a5);
+}
+
+void* __fastcall Hooks::dBmBulletFireClient(void* ecx, void* edx, void* a1, void* angles, int weaponId, int attack, int a5)
+{
+    (void)edx;
+    if (!hkBmBulletFireClient.fOriginal)
+        return nullptr;
+    const void* lookup = nullptr;
+    if ((bmvr::g_VrSpreadOneHand != 1.f || bmvr::g_VrSpreadTwoHand != 1.f) && m_Game && m_Game->m_EngineClient
+        && m_Game->m_ClientEntityList)
+    {
+        const int local = m_Game->m_EngineClient->GetLocalPlayer();
+        if (local > 0 && ecx == m_Game->m_ClientEntityList->GetClientEntity(local))
+            lookup = g_WeaponDataLookupClient;
+    }
+    ScopedSpreadScale scale(lookup, weaponId, attack, "client");
+    return hkBmBulletFireClient.fOriginal(ecx, a1, angles, weaponId, attack, a5);
 }
 
 void __fastcall Hooks::dSnarkThrow(void* weapon, void* edx, void* owner, float fspeed, float uspeed)

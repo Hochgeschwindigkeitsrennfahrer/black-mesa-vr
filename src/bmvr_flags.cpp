@@ -584,6 +584,8 @@ namespace bmvr
     float g_PauseSkipPaints = 0.f;
     float g_VrRecoilScale = 1.f;
     float g_VrRecoilTwoHand = 0.3f;
+    float g_VrSpreadOneHand = 1.f;
+    float g_VrSpreadTwoHand = 1.f;
     bool g_RpgRocketShown = true;
     float g_DebugVmSeq = -1.f;
     float g_DebugVmCycle = 0.f;
@@ -1865,6 +1867,12 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= 0.f && v <= 1.f)
                     g_VrRecoilTwoHand = v;
+            }
+            else if (std::strcmp(n, "VrSpreadOneHand") == 0 || std::strcmp(n, "VrSpreadTwoHand") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 2.f)
+                    (std::strcmp(n, "VrSpreadOneHand") == 0 ? g_VrSpreadOneHand : g_VrSpreadTwoHand) = v;
             }
             else if (std::strcmp(n, "PhysicalWeapons") == 0)
                 g_PhysicalWeapons = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
