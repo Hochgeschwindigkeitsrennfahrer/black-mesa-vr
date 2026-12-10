@@ -250,6 +250,7 @@ namespace
             // Bullet spread (user 2026-12-10, issue #31): the player's primary fire (not the shotgun,
             // not the glock alt-fire) as a share of the game's cone, by hands on the gun. 1 = game.
             // Next to recoil but independent of it (works with Recoil off and without physical weapons).
+            // Developer rows (kDev) while testers try them (user 2026-12-10); default 1 = stock game.
             { "Bullet spread, one hand", RowKind::Number, "VrSpreadOneHand", nullptr, &bmvr::g_VrSpreadOneHand, 0.1f, 0.f, 2.f, "%.1fx" },
             { "Bullet spread, two hands", RowKind::Number, "VrSpreadTwoHand", nullptr, &bmvr::g_VrSpreadTwoHand, 0.1f, 0.f, 2.f, "%.1fx" },
             { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
@@ -717,6 +718,7 @@ namespace
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
             "GlowSmooth", "GlowHideMs", "glow_default",
+            "VrSpreadOneHand", "VrSpreadTwoHand",
         };
         for (const char* d : kDev)
             if (std::strcmp(k, d) == 0)
