@@ -513,6 +513,7 @@ namespace bmvr
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
     bool g_FastFireAfterReload = false; // A/B (user 2026-12-10)
     bool g_CrowbarFastRefire = false;   // A/B (user 2026-12-10)
+    bool g_ShotgunSlamFire = false;     // user 2026-12-10: new pull after the pump
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
@@ -1910,6 +1911,8 @@ namespace bmvr
                 g_FastFireAfterReload = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "CrowbarFastRefire") == 0)
                 g_CrowbarFastRefire = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ShotgunSlamFire") == 0)
+                g_ShotgunSlamFire = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothing") == 0)
                 g_MotionSmoothing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HalfRatePacing") == 0)

@@ -240,10 +240,6 @@ namespace
             // player row since 2026-12-08).
             { "Grab bolt/magazine any time", RowKind::Toggle, "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr, 0, 0, 0, nullptr },
             { "+1 round when chambered", RowKind::Toggle, "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr, 0, 0, 0, nullptr },
-            // A/B developer rows (user 2026-12-10): no game wait after a reload done by hand; a
-            // quicker crowbar second hit.
-            { "Fire right after a manual reload", RowKind::Toggle, "FastFireAfterReload", &bmvr::g_FastFireAfterReload, nullptr, 0, 0, 0, nullptr },
-            { "Crowbar: quicker second hit", RowKind::Toggle, "CrowbarFastRefire", &bmvr::g_CrowbarFastRefire, nullptr, 0, 0, 0, nullptr },
             // Developer row: A/B for the hand poses taken from Black Mesa's reload clips.
             { "Hand pose from reload clips", RowKind::Toggle, "VrClipHandPose", &bmvr::g_VrClipHandPose, nullptr, 0, 0, 0, nullptr },
             { "Hand locks onto bolt/slide", RowKind::Toggle, "VrClipHandSnap", &bmvr::g_VrClipHandSnap, nullptr, 0, 0, 0, nullptr },
@@ -251,13 +247,21 @@ namespace
             { "Recoil strength", RowKind::Number, "VrRecoilScale", nullptr, &bmvr::g_VrRecoilScale, 0.25f, 0.25f, 3.f, "%.2f" },
             // Kick with the second hand on the gun, as a share of one-handed (pistols x5/3, capped at 1).
             { "Recoil with two hands", RowKind::Number, "VrRecoilTwoHand", nullptr, &bmvr::g_VrRecoilTwoHand, 0.05f, 0.f, 1.f, "%.2f" },
-            // Bullet spread (user 2026-12-10, issue #31): the player's primary fire (not the shotgun,
-            // not the glock alt-fire) as a share of the game's cone, by hands on the gun. 1 = game.
-            // Next to recoil but independent of it (works with Recoil off and without physical weapons).
-            // Developer rows (kDev) while testers try them (user 2026-12-10); default 1 = stock game.
+            { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
+            // Gun tweaks under test (user 2026-12-10: one place to find them while testing; whole
+            // section shows only with "Show developer rows"). Defaults = the stock behaviour.
+            { "GUN TWEAKS (TESTING)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Bullet spread (issue #31): the player's primary fire (not the shotgun, not the glock
+            // alt-fire) as a share of the game's cone, by hands on the gun. 1 = game. Independent of
+            // Recoil and Physical weapons.
             { "Bullet spread, one hand", RowKind::Number, "VrSpreadOneHand", nullptr, &bmvr::g_VrSpreadOneHand, 0.1f, 0.f, 2.f, "%.1fx" },
             { "Bullet spread, two hands", RowKind::Number, "VrSpreadTwoHand", nullptr, &bmvr::g_VrSpreadTwoHand, 0.1f, 0.f, 2.f, "%.1fx" },
-            { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
+            // No game wait once the hands finished a reload (until the first shot; Physical weapons only).
+            { "Fire right after a manual reload", RowKind::Toggle, "FastFireAfterReload", &bmvr::g_FastFireAfterReload, nullptr, 0, 0, 0, nullptr },
+            // Off (default) = new pull after the pump (disconnector); on = held trigger fires as it closes.
+            { "Shotgun: slam fire", RowKind::Toggle, "ShotgunSlamFire", &bmvr::g_ShotgunSlamFire, nullptr, 0, 0, 0, nullptr },
+            // 0.25 s refire, one hit per swing, the game's crowbar wait cut.
+            { "Crowbar: quicker second hit", RowKind::Toggle, "CrowbarFastRefire", &bmvr::g_CrowbarFastRefire, nullptr, 0, 0, 0, nullptr },
             // Hands, hand HUD and the weapon menu (user 2026-11-19: one group). The
             // developer rows (size, gun hand, roll, HUD offsets) only show with
             // "Show developer rows"; the tab reset covers them.
@@ -723,7 +727,7 @@ namespace
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
             "GlowSmooth", "GlowHideMs", "glow_default",
             "VrSpreadOneHand", "VrSpreadTwoHand",
-            "FastFireAfterReload", "CrowbarFastRefire",
+            "FastFireAfterReload", "CrowbarFastRefire", "ShotgunSlamFire",
         };
         for (const char* d : kDev)
             if (std::strcmp(k, d) == 0)
@@ -1963,7 +1967,7 @@ namespace
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll" }))
             return !g_HandHud;
         if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagSlideIn", "MagCaptureEasy",
-                "CrossbowLeftHandle", "ActionGrabAnyTime", "FastFireAfterReload" }))
+                "CrossbowLeftHandle", "ActionGrabAnyTime", "FastFireAfterReload", "ShotgunSlamFire" }))
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))
             return !g_MotionSmoothing;

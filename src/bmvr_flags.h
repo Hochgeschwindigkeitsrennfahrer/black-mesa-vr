@@ -1094,6 +1094,10 @@ namespace bmvr
     // hit), and the game's own crowbar wait cut at each hit. Developer row,
     // off by default (A/B).
     extern bool g_CrowbarFastRefire;
+    // Shotgun slam fire (developer row, off by default, user 2026-12-10):
+    // a trigger held through the pump fires as the action closes. Off = a
+    // modern pump gun's disconnector: let go and pull again after the pump.
+    extern bool g_ShotgunSlamFire;
     // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).

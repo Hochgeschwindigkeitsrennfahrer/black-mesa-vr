@@ -219,6 +219,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_FastFireAfterReload, nullptr },
             { "bmvr_crowbar_fast_refire", "VR: A/B: crowbar hits every 0.25 s (was 0.4 s), one hit per swing, the game's crowbar wait cut",
               Kind::Bool, 0.f, 1.f, &g_CrowbarFastRefire, nullptr },
+            { "bmvr_shotgun_slam_fire", "VR: A/B: shotgun fires as the pump closes while the trigger is held (off = let go and pull again)",
+              Kind::Bool, 0.f, 1.f, &g_ShotgunSlamFire, nullptr },
             { "bmvr_left_handed", "VR: gun hand left: weapon model, grab zones and manual reloads mirrored (buttons: the Left-handed bind preset)",
               Kind::Bool, 0.f, 1.f, &g_LeftHanded, nullptr },
             { "bmvr_motion_smoothing", "VR: smooth both controllers' motion (steadies a shaky hand), fast moves keep little lag",

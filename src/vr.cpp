@@ -26990,6 +26990,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
         int shells = -1;      // shotgun: shells the hands put in the tube
         bool needPump = false;
         bool spentHull = false; // shotgun: a fired hull waits for the back stroke
+        // Shotgun: trigger let go since the last shot with the action closed
+        // (the disconnector; ShotgunSlamFire off). A trigger held through
+        // the pump does not fire as it closes.
+        bool triggerReset = true;
         bool dryRefill = false; // fired dry: the game's own reload filled its count from the reserve
         // Shotgun: live shells pumped out. They stay in the game's count
         // (its own reload put a removed one straight back from the reserve,
@@ -27612,6 +27616,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             w.shells = (std::max)(0, w.shells - (w.lastClip - clip));
             w.needPump = true;
             w.spentHull = true;
+            w.triggerReset = false;
             // A shot ends the reload: the port guide's "between shells"
             // window must not light it (user 2026-12-04: filled, pumped and
             // fired within 4 s, the shell guide came on at 7 of 8).
@@ -27748,6 +27753,22 @@ void VR::UpdateMagReload(uint32_t& buttons)
         const bool canFire = w.shells > 0 && !w.needPump && pull < 0.15f;
         noteHandsDone(canFire);
         const bool attack2 = (buttons & IN_ATTACK2) != 0;
+        // Disconnector (user 2026-12-10: a modern pump gun needs a new pull
+        // after the pump): the trigger resets only when let go with the
+        // action closed. ShotgunSlamFire (developer row) = the old way, a
+        // held trigger fires as the pump closes.
+        if (!attack && !attack2 && !w.needPump)
+            w.triggerReset = true;
+        if (canFire && !w.triggerReset && !bmvr::g_ShotgunSlamFire)
+        {
+            static DWORD s_heldLogMs = 0;
+            if (now - s_heldLogMs > 3000)
+            {
+                s_heldLogMs = now;
+                Game::logMsg("Mag reload: shotgun trigger held through the pump, no shot until it is let go");
+            }
+            buttons &= ~(IN_ATTACK | IN_ATTACK2);
+        }
         if (canFire && ReloadGhost::g_ArmedWeapon.load() == weapon)
             ReloadGhost::g_ArmedWeapon.store(-1);
         if (!canFire)
