@@ -14765,6 +14765,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
         m_VR->PhysicalValveServerTick(serverPlayer);
         m_VR->PhysicalCarryServerTick(serverPlayer);
+        m_VR->PhysicalButtonStep();
+        m_VR->PhysicalButtonServerTick(serverPlayer);
     }
     // Hand mount with jump held: ignore jump from now until it is let go,
     // or the tick after the mount (on the ladder, jump still held) would

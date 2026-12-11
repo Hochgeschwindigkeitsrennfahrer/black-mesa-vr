@@ -277,6 +277,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_PhysicalValves, nullptr },
             { "bmvr_physical_levers", "VR: grip a lever handle and pull it by hand (0 = Use button)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalLevers, nullptr },
+            { "bmvr_physical_buttons", "VR: an empty hand near a push button points a finger; touching the button presses it (0 = Use button only)",
+              Kind::Bool, 0.f, 1.f, &g_PhysicalButtons, nullptr },
             { "bmvr_physical_xen_levers", "VR: with physical levers, Xen jump-platform levers are pulled by hand too (0 = Use button, game size)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalXenLevers, nullptr },
             { "bmvr_valve_use_button", "VR: with physical valves, the Use button still turns valves and pulls levers (0 = hands only)",

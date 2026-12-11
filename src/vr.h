@@ -1375,6 +1375,15 @@ public:
     // (or holding one): no wall collision for it (the handle sits in a
     // recess the hand box could not enter).
     bool HandAtPhysicalValve(int hand, const Vector& world) const;
+    // Push buttons by finger (PhysicalButtons, vr_valves.cpp): CreateMove,
+    // client half (which free hand points, fingertip in a button's box =
+    // press + buzz) and server half (usable func_buttons near the player,
+    // the press sent as the button's Use input).
+    void PhysicalButtonStep();
+    void PhysicalButtonServerTick(void* player);
+    // Glove index-finger point for that physical hand, 0 (off) .. 1 (pointing).
+    float ButtonPointAmount(bool physicalLeft) const { return m_ButtonPoint[physicalLeft ? 0 : 1].load(std::memory_order_relaxed); }
+    std::atomic<float> m_ButtonPoint[2]{};
     // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
     // in the hand. Target: from Hooks::dGrabSetTarget (server), true = use
     // pos/ang. Server tick (CreateMove): release, collision group back,

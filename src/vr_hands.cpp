@@ -2099,6 +2099,21 @@ bool BmVrGloves::DrawForEye(
                 gmanThumb = 0.f;
                 straightMiddle = 0.f;
             }
+            // Push button in reach (PhysicalButtons, vr_valves.cpp): the index
+            // finger out, the other fingers folded, thumb over them; blended
+            // in and out with the reach.
+            if (!rungGrip && !bagGrip && g_Game && g_Game->m_VR)
+            {
+                const float point = g_Game->m_VR->ButtonPointAmount(physLeft);
+                if (point > 0.f)
+                {
+                    static const float kPoint[5] = { 0.75f, 0.f, 1.f, 1.f, 1.f };
+                    for (int f = 0; f < 5; ++f)
+                        summary.flFingerCurl[f] += (kPoint[f] - summary.flFingerCurl[f]) * point;
+                    gmanThumb *= 1.f - point;
+                    straightMiddle *= 1.f - point;
+                }
+            }
             const int clipId = (rightHand || rungGrip) ? ClipHandPose::kNone : MagReload::WantedClipHandPose();
             if (clipId >= 0 && clipId < ClipHandPose::kCount)
             {

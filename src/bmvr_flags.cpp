@@ -533,6 +533,7 @@ namespace bmvr
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
+    bool g_PhysicalButtons = false;  // player row (beta), off by default (new 2026-12-11, user idea: press elevator/door buttons with a finger)
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
@@ -1703,6 +1704,8 @@ namespace bmvr
                 g_PhysicalValves = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalLevers") == 0)
                 g_PhysicalLevers = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PhysicalButtons") == 0)
+                g_PhysicalButtons = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ValveUseButton") == 0)
                 g_ValveUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalXenLevers") == 0)

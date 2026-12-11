@@ -1167,6 +1167,10 @@ namespace bmvr
     // 2026-12-08): lever handles pulled by hand.
     extern bool g_PhysicalLevers;
     inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers; }
+    // Push buttons by finger (player row, beta, default off; vr_valves.cpp
+    // PhysicalButton*): an empty hand near a usable func_button points its
+    // index finger; the fingertip in the button's box uses it (+ a buzz).
+    extern bool g_PhysicalButtons;
     // Xen stick levers (jumpplatform_lever) by hand too, drawn
     // g_XenLeverLength bigger (developer row, default off: they stay on the
     // Use button at the game's size). TODO: on by default once the Xen lever

@@ -207,9 +207,11 @@ namespace
             { "Pull over the top (beta)", RowKind::Toggle, "LadderPullOver", &bmvr::g_LadderPullOver, nullptr, 0, 0, 0, nullptr },
             // Grip a valve wheel / lever handle and turn / pull it by hand (vr_valves.cpp).
             // Player rows, beta (user 2026-12-07; split in two 2026-12-08: valves on, levers off by default).
-            { "VALVES AND LEVERS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "VALVES, LEVERS AND BUTTONS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Physical valves (beta)", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
             { "Physical levers (beta)", RowKind::Toggle, "PhysicalLevers", &bmvr::g_PhysicalLevers, nullptr, 0, 0, 0, nullptr },
+            // Push buttons with the index finger (vr_valves.cpp PhysicalButton*). Player row, beta, default off (2026-12-11).
+            { "Push buttons with a finger (beta)", RowKind::Toggle, "PhysicalButtons", &bmvr::g_PhysicalButtons, nullptr, 0, 0, 0, nullptr },
             { "Use button turns valves too", RowKind::Toggle, "ValveUseButton", &bmvr::g_ValveUseButton, nullptr, 0, 0, 0, nullptr },
             // Xen jump-platform levers by hand, handles drawn longer (and as much thicker). Developer rows.
             { "Xen levers by hand", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },

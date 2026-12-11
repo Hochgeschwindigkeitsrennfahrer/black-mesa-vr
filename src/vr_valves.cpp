@@ -21,6 +21,8 @@
 #include "bmvr_flags.h"
 #include "bmvr_seh.h"
 #include "server_datamap.h"
+#include "vr_engine_offhand.h"
+#include "vr_mag_reload.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -1793,4 +1795,260 @@ void VR::SyncLeverGripRows()
     lever_tune::Save();
     Game::logMsg("Lever grip tune %s: bar line tilt %+.1f turn %+.1f deg, out %+.2f across %+.2f, fist knuckles %+.1f wrist %+.1f, along %+.1f cm, roll %+.0f tilt %+.0f deg, fingers %.2f thumb %.2f in %+.0f deg",
         name, s_v[10], s_v[11], s_v[8], s_v[9], s_v[0], s_v[1], s_v[2], s_v[3], s_v[4], s_v[5], s_v[6], s_v[7]);
+}
+
+// ---------------------------------------------------------------------------
+// Push buttons by finger (bmvr::g_PhysicalButtons, beta): an empty hand near a
+// usable func_button points its index finger (glove pose: vr_hands.cpp,
+// ButtonPointAmount); the fingertip inside the button's box presses it once
+// (the button's own Use input, as a Use press would) with a short buzz, and
+// again only after the tip has left the box. Many elevator / door buttons
+// are an invisible 16 u Use box in front of the panel, so the press lands
+// just before the panel's face. The Use button still works them.
+namespace
+{
+    constexpr int kSfButtonUseActivates = 1024;   // SF_BUTTON_USE_ACTIVATES
+    constexpr float kButtonMaxHu = 32.f;          // larger Use boxes (lever reach boxes, doors) are not push buttons
+    constexpr float kButtonNearHu = 160.f;        // buttons published to the client within this of the player
+    constexpr float kPointHu = 10.f;              // hand this close to a button's box: the finger points
+    constexpr float kPressMarginHu = 1.f;         // fingertip this far outside the box already presses
+    constexpr float kRearmHu = 3.f;               // tip this far outside the box again: the next touch presses again
+    constexpr float kTipFallbackHu = 6.f;         // fingertip along the controller's forward when no glove pose is published
+
+    struct ButtonInfo
+    {
+        int index = 0;
+        Vector origin{}, f{}, r{}, u{};   // world = origin + f*x - r*y + u*z (Source entity axes)
+        float mn[3]{}, mx[3]{};
+        bool locked = false;
+    };
+    struct ButtonShared
+    {
+        std::mutex lock;
+        std::vector<ButtonInfo> infos;
+        std::vector<int> presses;         // client -> server: Use these this tick
+    } g_Buttons;
+
+    // Distance from p to the button's box (0 inside).
+    float ButtonDistance(const ButtonInfo& b, const Vector& p)
+    {
+        const Vector d = p - b.origin;
+        const float l[3] = { d.Dot(b.f), -d.Dot(b.r), d.Dot(b.u) };
+        float sq = 0.f;
+        for (int k = 0; k < 3; ++k)
+        {
+            const float o = l[k] < b.mn[k] ? b.mn[k] - l[k] : (l[k] > b.mx[k] ? l[k] - b.mx[k] : 0.f);
+            sq += o * o;
+        }
+        return sqrtf(sq);
+    }
+
+    bool ReadButton(Game* game, int index, ButtonInfo& out)
+    {
+        void* ent = game->ServerEntityByIndex(index);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        if (!ClassIs(map, "CBaseButton"))
+            return false;
+        int mnOff = -1, mxOff = -1, flags = 0;
+        float ang[3]{};
+        ButtonInfo b;
+        b.index = index;
+        if (!ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4) || !(flags & kSfButtonUseActivates)
+            || !ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &b.origin, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_angAbsRotation", kFieldVector), ang, 12)
+            || !CollisionOf(map, mnOff, mxOff) || !ReadBytes(ent, mnOff, b.mn, 12) || !ReadBytes(ent, mxOff, b.mx, 12))
+            return false;
+        ReadBytes(ent, FieldOf(map, "m_bLocked", kFieldBoolean), &b.locked, 1);
+        for (int k = 0; k < 3; ++k)
+            if (!std::isfinite(b.mn[k]) || !std::isfinite(b.mx[k]) || b.mx[k] - b.mn[k] < 0.f || b.mx[k] - b.mn[k] > kButtonMaxHu)
+                return false;
+        QAngle::AngleVectors(QAngle(ang[0], ang[1], ang[2]), &b.f, &b.r, &b.u);
+        out = b;
+        return std::isfinite(b.origin.x) && std::isfinite(b.origin.y) && std::isfinite(b.origin.z);
+    }
+
+    bool HandOnly(const void* ent)
+    {
+        const int n = g_HandOnlyCount.load(std::memory_order_acquire);
+        for (int i = 0; i < n; ++i)
+            if (g_HandOnly[i].load(std::memory_order_relaxed) == ent)
+                return true;
+        return false;
+    }
+}
+
+void VR::PhysicalButtonServerTick(void* player)
+{
+    static std::vector<int> s_buttons;   // push buttons on this map
+    static ULONGLONG s_scanMs = 0;
+    static size_t s_logged = static_cast<size_t>(-1);
+    if (!bmvr::g_PhysicalButtons || !m_Game || !player)
+    {
+        if (!s_buttons.empty())
+        {
+            s_buttons.clear();
+            s_logged = static_cast<size_t>(-1);
+            std::lock_guard<std::mutex> lock(g_Buttons.lock);
+            g_Buttons.infos.clear();
+            g_Buttons.presses.clear();
+        }
+        return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (now - s_scanMs > 1000 || now < s_scanMs)
+    {
+        s_scanMs = now;
+        s_buttons.clear();
+        for (int i = 1; i < 2048; ++i)
+        {
+            ButtonInfo b;
+            void* ent = m_Game->ServerEntityByIndex(i);
+            if (ent && ReadButton(m_Game, i, b) && !HandOnly(ent))
+                s_buttons.push_back(i);
+        }
+        if (s_buttons.size() != s_logged)
+        {
+            s_logged = s_buttons.size();
+            Game::logMsg("Physical buttons: %d push button(s) on this map", static_cast<int>(s_buttons.size()));
+        }
+    }
+    Vector playerPos{};
+    m_Game->LocalPlayerAbsOrigin(playerPos);
+    std::vector<ButtonInfo> infos;
+    for (int index : s_buttons)
+    {
+        ButtonInfo b;
+        if (ReadButton(m_Game, index, b) && ButtonDistance(b, playerPos) < kButtonNearHu)
+            infos.push_back(b);
+    }
+    std::vector<int> presses;
+    {
+        std::lock_guard<std::mutex> lock(g_Buttons.lock);
+        g_Buttons.infos.swap(infos);
+        presses.swap(g_Buttons.presses);
+    }
+    for (int index : presses)
+        if (void* ent = m_Game->ServerEntityByIndex(index))
+            SendUse(ent, player);
+}
+
+void VR::PhysicalButtonStep()
+{
+    static int s_armed[2] = { 0, 0 };   // button this hand pressed; 0 = ready (tip left the box)
+    static ULONGLONG s_lastMs = 0;
+    static bool s_tipLogged = false;
+    const ULONGLONG now = GetTickCount64();
+    const float dt = s_lastMs && now > s_lastMs ? std::min(0.1f, (now - s_lastMs) / 1000.f) : 0.015f;
+    s_lastMs = now;
+    std::vector<ButtonInfo> infos;
+    if (bmvr::g_PhysicalButtons && m_Game)
+    {
+        std::lock_guard<std::mutex> lock(g_Buttons.lock);
+        infos = g_Buttons.infos;
+    }
+    const Vector body = BodyOrigin();
+    bool valid[2]{};
+    Vector pos[2]{};
+    QAngle ang[2]{};
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        valid[0] = m_LeftControllerTrackingValid;
+        valid[1] = m_PhysicalRightTrackingValid;
+        pos[0] = m_LeftControllerPosAbs;
+        pos[1] = m_PhysicalRightPosAbs;
+        ang[0] = m_LeftControllerAngAbs;
+        ang[1] = m_PhysicalRightAngAbs;
+    }
+    const bool blockedAll = infos.empty() || IsMenuUp() || m_WeaponMenuOpen;
+    const int gunHand = bmvr::g_LeftHanded ? 0 : 1;
+    const bool gunOut = m_HasHeldWeapon && !m_EmptyHands;
+    // Nearest button per hand (distance from the hand), the hand's fingertip.
+    float nearD[2] = { 1e9f, 1e9f };
+    const ButtonInfo* nearB[2] = { nullptr, nullptr };
+    Vector tip[2]{};
+    for (int h = 0; h < 2; ++h)
+    {
+        const bool left = h == 0;
+        const bool busy = blockedAll || !valid[h]
+            || (h == gunHand ? gunOut : (m_TwoHandActive || m_SupportNearGun.load(std::memory_order_acquire)
+                || MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand))
+            || (m_LadderPin[h].valid && bmvr::g_PhysicalLadders) || m_ValvePin[h].valid
+            || m_ValveTouch[h].load(std::memory_order_acquire)
+            || (m_GrabLatched && m_GrabHandLeft == left) || CarryFlareInHand(left);
+        if (busy)
+            continue;
+        Vector f, r, u;
+        QAngle::AngleVectors(ang[h], &f, &r, &u);
+        const Vector ctrl = ControllerTrackingToWorld(body, pos[h]);
+        // Fingertip: the drawn glove's index finger (last joint + its
+        // segment again, ~ the nail) when the glove pass published it for
+        // this controller; else a fixed point ahead of the controller.
+        Vector local(kTipFallbackHu, 0.f, 0.f);
+        {
+            float rel[EngineOffHand::kJoints][12];
+            int anchor = -1;
+            const int side = (left != bmvr::g_LeftHanded) ? 0 : 1;
+            if (m_ButtonPoint[h].load(std::memory_order_relaxed) > 0.9f
+                && EngineOffHand::Read(side, rel, 250, &anchor) && anchor == EngineOffHand::kController)
+            {
+                const Vector j2(rel[5][3], rel[5][7], rel[5][11]), j3(rel[6][3], rel[6][7], rel[6][11]);
+                const Vector t = j3 + (j3 - j2) * 0.9f;
+                if (std::isfinite(t.x) && std::isfinite(t.y) && std::isfinite(t.z) && t.Length() < 15.f)
+                {
+                    local = t;
+                    if (!s_tipLogged)
+                    {
+                        s_tipLogged = true;
+                        Game::logMsg("Physical buttons: pointing fingertip at (%.1f, %.1f, %.1f) in the controller frame (fallback %.1f ahead)",
+                            t.x, t.y, t.z, kTipFallbackHu);
+                    }
+                }
+            }
+        }
+        tip[h] = ctrl + f * local.x + r * local.y + u * local.z;
+        for (const ButtonInfo& b : infos)
+        {
+            const float d = std::min(ButtonDistance(b, tip[h]), ButtonDistance(b, ctrl));
+            if (d < nearD[h])
+            {
+                nearD[h] = d;
+                nearB[h] = &b;
+            }
+        }
+    }
+    // Both hands at the same button: only the nearer one points.
+    if (nearB[0] && nearB[1] && nearB[0]->index == nearB[1]->index && nearD[0] < kPointHu && nearD[1] < kPointHu)
+        nearB[nearD[0] <= nearD[1] ? 1 : 0] = nullptr;
+    std::vector<int> presses;
+    for (int h = 0; h < 2; ++h)
+    {
+        const ButtonInfo* b = nearB[h];
+        const bool point = b && nearD[h] < kPointHu;
+        // Into the pose in ~0.1 s, out in ~0.2 s.
+        float amt = m_ButtonPoint[h].load(std::memory_order_relaxed);
+        amt = point ? std::min(1.f, amt + dt * 10.f) : std::max(0.f, amt - dt * 5.f);
+        m_ButtonPoint[h].store(amt, std::memory_order_relaxed);
+        if (s_armed[h])
+        {
+            const ButtonInfo* was = nullptr;
+            for (const ButtonInfo& i : infos)
+                if (i.index == s_armed[h])
+                    was = &i;
+            if (!was || !point || ButtonDistance(*was, tip[h]) > kRearmHu)
+                s_armed[h] = 0;
+            continue;
+        }
+        if (!point || amt < 0.6f || ButtonDistance(*b, tip[h]) > kPressMarginHu)
+            continue;
+        s_armed[h] = b->index;
+        presses.push_back(b->index);
+        PulseHandHaptic(h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand, 2000, 0.7f);
+        Game::logMsg("Physical button: %s finger pressed button %d at (%.0f,%.0f,%.0f)%s", h == 0 ? "left" : "right",
+            b->index, b->origin.x, b->origin.y, b->origin.z, b->locked ? " (locked: the game refuses)" : "");
+    }
+    if (!presses.empty())
+    {
+        std::lock_guard<std::mutex> lock(g_Buttons.lock);
+        g_Buttons.presses.insert(g_Buttons.presses.end(), presses.begin(), presses.end());
+    }
 }
