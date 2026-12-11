@@ -399,6 +399,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_FollowScriptedCamera, nullptr },
             { "bmvr_follow_ride_yaw", "VR: trains/trams that turn the player's view turn the VR view with them (0 = the view keeps its world heading)",
               Kind::Bool, 0.f, 1.f, &g_FollowRideYaw, nullptr },
+            { "bmvr_ride_yaw_smooth", "VR: seconds over which a train's turn reaches the view (0 = at once, stepped)",
+              Kind::Float, 0.f, 1.f, nullptr, &g_RideYawSmoothSec },
             { "bmvr_glow_hold", "VR: seconds a dimming light glow keeps its brightness before it fades (0 = off; stops flicker behind dirty glass / at the view edge)",
               Kind::Float, 0.f, 2.f, nullptr, &g_GlowHold },
             { "bmvr_glow_smooth", "VR: light glow brightness averaged over both eyes and smoothed over this many seconds (0 = off, per-eye raw)",

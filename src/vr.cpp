@@ -7160,7 +7160,7 @@ bool VR::CameraHeadView(const QAngle& camAngles, float hmdYaw0, Vector& angles, 
     return std::isfinite(angles.x) && std::isfinite(angles.y) && std::isfinite(angles.z);
 }
 
-void VR::SyncTurnToRestoredYaw(float engineYaw)
+bool VR::SyncTurnToRestoredYaw(float engineYaw)
 {
     const ULONGLONG now = GetTickCount64();
     // Diagnostics (new game UI loads did not sync, 2026-11-23): arming,
@@ -7184,7 +7184,7 @@ void VR::SyncTurnToRestoredYaw(float engineYaw)
     }
     m_LastCmdMs = now;
     if (m_YawSyncTicks <= 0)
-        return;
+        return false;
     if (!s_firstEligibleLogged && m_GameplayEligible && m_HmdPoseValid && s_diag < 40)
     {
         s_firstEligibleLogged = true;
@@ -7214,10 +7214,11 @@ void VR::SyncTurnToRestoredYaw(float engineYaw)
         m_RotationOffsetY.store(offset, std::memory_order_release);
         Game::logMsg("Turn synced to the start view (no earlier command): engine yaw %.1f, view %.1f, turn offset %.1f -> %.1f",
             m_FirstCmdYaw, viewYaw, before, offset);
-        return;
+        m_RideYawPending.store(0.f, std::memory_order_release);
+        return true;
     }
     if (!m_HmdPoseValid || !m_GameplayEligible || !std::isfinite(engineYaw))
-        return;
+        return false;
     --m_YawSyncTicks;
     // Reference: the last yaw sent in gameplay (commands outside gameplay
     // pass the restored angles through; comparing with those, the new game
@@ -7227,7 +7228,7 @@ void VR::SyncTurnToRestoredYaw(float engineYaw)
     {
         const float changed = WrapYaw(engineYaw - m_LastGameplayCmdYaw);
         if (fabsf(changed) < 1.f)
-            return;
+            return false;
     }
     m_YawSyncTicks = 0;
     const float viewYaw = GetViewAngle().y;
@@ -7237,25 +7238,48 @@ void VR::SyncTurnToRestoredYaw(float engineYaw)
     m_RotationOffsetY.store(offset, std::memory_order_release);
     Game::logMsg("Turn synced to the restored view: engine yaw %.1f (last sent in gameplay %.1f valid=%d), view %.1f, turn offset %.1f -> %.1f",
         engineYaw, m_LastGameplayCmdYaw, m_LastGameplayCmdYawValid ? 1 : 0, viewYaw, before, offset);
+    m_RideYawPending.store(0.f, std::memory_order_release);
+    return true;
 }
 
 // FollowRideYaw (developer row "Trains turn the view", default off): the engine's
 // yaw at the start of a usercmd differs from the last one sent when the game
 // turned the view itself (a turning tram/train adds its turn; flat play keeps it,
 // VR overwrote it with the head-driven yaw). That difference goes into the turn
-// offset. Not during the load sync window (a restored view) or a cutscene camera;
-// a jump over 10 degrees in one tick is a teleport/setang, not a ride.
+// offset, through RideYawSmoothSec (DrainRideYaw, per frame). Not on a command the
+// load yaw sync took (it already turned to the engine yaw), not during a cutscene
+// camera; a jump over 10 degrees in one tick is a teleport/setang, not a ride. The
+// load sync window (600 commands after a level change) only takes turns >= 1 deg,
+// so smaller ones are followed in it too (the ride went on across a transition).
 void VR::FollowRideYaw(float engineYaw)
 {
-    if (!bmvr::g_FollowRideYaw || !m_HmdPoseValid || !m_GameplayEligible || !m_LastGameplayCmdYawValid
-        || m_YawSyncTicks > 0 || m_FirstCmdYawPending || m_ScriptedCamActive || !std::isfinite(engineYaw))
+    if (!bmvr::g_FollowRideYaw)
+    {
+        m_RideYawPending.store(0.f, std::memory_order_release);
+        return;
+    }
+    if (!m_HmdPoseValid || !m_GameplayEligible || !m_LastGameplayCmdYawValid
+        || m_FirstCmdYawPending || m_ScriptedCamActive || !std::isfinite(engineYaw))
         return;
     const float delta = WrapYaw(engineYaw - m_LastGameplayCmdYaw);
-    if (fabsf(delta) < 0.01f || fabsf(delta) > 10.f)
+    if (fabsf(delta) < 0.01f || fabsf(delta) > 10.f || (m_YawSyncTicks > 0 && fabsf(delta) >= 1.f))
         return;
-    float offset = m_RotationOffsetY.load(std::memory_order_acquire) + delta;
-    offset -= 360.f * floorf(offset / 360.f);
-    m_RotationOffsetY.store(offset, std::memory_order_release);
+    // Smoothed: the next commands send the view yaw without the part still
+    // pending, so the engine yaw after them is that yaw again and only the
+    // train's new turn shows up as the next delta (nothing is counted twice).
+    if (bmvr::g_RideYawSmoothSec > 0.f)
+    {
+        float p = m_RideYawPending.load(std::memory_order_acquire);
+        while (!m_RideYawPending.compare_exchange_weak(p, p + delta, std::memory_order_acq_rel))
+        {
+        }
+    }
+    else
+    {
+        float offset = m_RotationOffsetY.load(std::memory_order_acquire) + delta;
+        offset -= 360.f * floorf(offset / 360.f);
+        m_RotationOffsetY.store(offset, std::memory_order_release);
+    }
     // Log once per ride: the first turn after 2 s without one.
     static ULONGLONG s_lastMs;
     static int s_logs;
@@ -7263,10 +7287,30 @@ void VR::FollowRideYaw(float engineYaw)
     if (now - s_lastMs > 2000 && s_logs < 40)
     {
         ++s_logs;
-        Game::logMsg("Ride yaw: the game turned the view %.2f deg (engine %.1f, last sent %.1f), turn offset now %.1f",
-            delta, engineYaw, m_LastGameplayCmdYaw, offset);
+        Game::logMsg("Ride yaw: the game turned the view %.2f deg (engine %.1f, last sent %.1f), smoothing %.2f s, sync window %d",
+            delta, engineYaw, m_LastGameplayCmdYaw, bmvr::g_RideYawSmoothSec, m_YawSyncTicks);
     }
     s_lastMs = now;
+}
+
+// Per frame: move the pending ride turn into the turn offset, exponentially
+// with time constant RideYawSmoothSec (0 = FollowRideYaw applied it at once).
+void VR::DrainRideYaw(float deltaMs)
+{
+    float p = m_RideYawPending.load(std::memory_order_acquire);
+    if (p == 0.f)
+        return;
+    const float tau = bmvr::g_RideYawSmoothSec;
+    float take = p;
+    if (tau > 0.f && deltaMs > 0.f && fabsf(p) > 0.001f)
+        take = p * (1.f - expf(-(deltaMs * 0.001f) / tau));
+    else if (tau > 0.f && deltaMs <= 0.f)
+        return;
+    while (!m_RideYawPending.compare_exchange_weak(p, p - take, std::memory_order_acq_rel))
+        take = (tau > 0.f && fabsf(p) > 0.001f) ? p * (1.f - expf(-(deltaMs * 0.001f) / tau)) : p;
+    float offset = m_RotationOffsetY.load(std::memory_order_acquire) + take;
+    offset -= 360.f * floorf(offset / 360.f);
+    m_RotationOffsetY.store(offset, std::memory_order_release);
 }
 
 void VR::ApplyTurnStick(float stickX, float deltaMs)
@@ -7613,6 +7657,7 @@ void VR::ProcessInput()
     }
     if (menuUi)
         ApplyTurnStick(0.f, deltaMs);
+    DrainRideYaw(deltaMs);
 
     const bool paused = SehIsPaused(m_Game->m_EngineClient);
 

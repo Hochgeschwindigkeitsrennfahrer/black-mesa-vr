@@ -930,8 +930,13 @@ public:
     bool m_FirstCmdYawPending = false;
     float m_FirstCmdYaw = 0.f;
     float m_LastCmdYaw = 0.f;
-    void SyncTurnToRestoredYaw(float engineYaw);
+    // True when it set the turn offset on this command (a restored view).
+    bool SyncTurnToRestoredYaw(float engineYaw);
     void FollowRideYaw(float engineYaw);
+    // Ride turn not yet in the turn offset (RideYawSmoothSec); added on the game
+    // thread (CreateMove), drained per frame (DrainRideYaw).
+    std::atomic<float> m_RideYawPending{ 0.f };
+    void DrainRideYaw(float deltaMs);
     float m_LastCmdPitch = 0.f;
     void NoteCmdAngles(float pitch, float yaw)
     {
