@@ -18840,6 +18840,24 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
                 dir.z = 0.f;
             }
             QAngle::AngleVectors(dir, &f, &r, &u);
+            // FlashlightGunAngle off (developer row): take the AIMING "Gun angle"
+            // (GunPitchOffset) back out. The controller tilt turned forward about
+            // the controller's own right axis (VR::UpdateTracking), so undo it about
+            // that axis; 'dir' has its roll zeroed. Two-handed, the hands set the gun.
+            if (!bmvr::g_FlashlightGunAngle && bmvr::g_GunPitchOffset != 0.f && !m_VR->TwoHandGripActive())
+            {
+                const QAngle ctrl = leftHand ? m_VR->GetLeftControllerAbsAngle() : m_VR->GetRightControllerAbsAngle();
+                Vector cf{}, cr{}, cu{};
+                QAngle::AngleVectors(ctrl, &cf, &cr, &cu);
+                Vector nf = VectorRotate(f, cr, -bmvr::g_GunPitchOffset);
+                Vector nu = VectorRotate(u, cr, -bmvr::g_GunPitchOffset);
+                if (VectorNormalize(nf) > 0.001f && VectorNormalize(nu) > 0.001f)
+                {
+                    QAngle::VectorAngles(nf, nu, dir);
+                    dir.z = 0.f;
+                    QAngle::AngleVectors(dir, &f, &r, &u);
+                }
+            }
             // This runs every game frame (~180/s). Between pose updates the
             // controller is not flagged valid and ControllerTrackingToWorld
             // falls back to the head, so the light jumped to the face a few

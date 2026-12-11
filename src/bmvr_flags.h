@@ -432,6 +432,10 @@ namespace bmvr
     // gun while two-handed), 2 = head (the light follows the view, as in the flat game).
     // The old FlashlightLeftHand=true maps to 1.
     extern float g_FlashlightFrom;
+    // Hand flashlight follows the AIMING "Gun angle" row (GunPitchOffset), as the gun does
+    // (developer row, on = old behaviour). Off: the light points along the controller with only
+    // its per-controller tilt. Two-handed the light follows the gun either way.
+    extern bool g_FlashlightGunAngle;
     extern bool g_FlashlightOnSquare;    // left Square toggles the flashlight (replaces previous weapon)
     extern float g_FrameCapMode;         // fps_max: 0 = game's own, 1 = headset rate + 10, 2 = 2x headset rate
     extern bool g_VrHandThrow;           // frag leaves the hand at the hand's speed (Lambda1VR-style throw)
