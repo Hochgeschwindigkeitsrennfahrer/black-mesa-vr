@@ -151,7 +151,8 @@ namespace bmvr
     bool g_VrPistolSemiAuto = true;
     bool g_VrGlockRapidAlt = true;
     float g_FlashlightFrom = 0.f;
-    bool g_FlashlightGunAngle = true;
+    float g_FlashlightPitchOffset = 0.f;
+    float g_FlashlightYawOffset = 0.f;
     float g_LastShotHaptic = 1.f;
     float g_DryFireHaptic = 2.f;
     float g_LastShotHapticStrength = 1.f;
@@ -1283,8 +1284,10 @@ namespace bmvr
                 g_WeaponCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWallHaptics") == 0 || std::strcmp(n, "GunWallBlock") == 0)
                 ;   // retired 2026-12-08: one WeaponCollision toggle (contact buzz + stop)
-            else if (std::strcmp(n, "FlashlightGunAngle") == 0)
-                g_FlashlightGunAngle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "FlashlightPitchOffset") == 0)
+                g_FlashlightPitchOffset = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "FlashlightYawOffset") == 0)
+                g_FlashlightYawOffset = static_cast<float>(atof(val));
             else if (std::strcmp(n, "OffhandGunCollision") == 0)
                 g_OffhandGunCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "XenHandleGunHandAims") == 0)

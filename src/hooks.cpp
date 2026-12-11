@@ -18840,23 +18840,13 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
                 dir.z = 0.f;
             }
             QAngle::AngleVectors(dir, &f, &r, &u);
-            // FlashlightGunAngle off (developer row): take the AIMING "Gun angle"
-            // (GunPitchOffset) back out. The controller tilt turned forward about
-            // the controller's own right axis (VR::UpdateTracking), so undo it about
-            // that axis; 'dir' has its roll zeroed. Two-handed, the hands set the gun.
-            if (!bmvr::g_FlashlightGunAngle && bmvr::g_GunPitchOffset != 0.f && !m_VR->TwoHandGripActive())
+            // Developer rows: trim the hand light's aim (pitch + = up, yaw + = right).
+            const QAngle aimDir = dir;
+            if (bmvr::g_FlashlightPitchOffset != 0.f || bmvr::g_FlashlightYawOffset != 0.f)
             {
-                const QAngle ctrl = leftHand ? m_VR->GetLeftControllerAbsAngle() : m_VR->GetRightControllerAbsAngle();
-                Vector cf{}, cr{}, cu{};
-                QAngle::AngleVectors(ctrl, &cf, &cr, &cu);
-                Vector nf = VectorRotate(f, cr, -bmvr::g_GunPitchOffset);
-                Vector nu = VectorRotate(u, cr, -bmvr::g_GunPitchOffset);
-                if (VectorNormalize(nf) > 0.001f && VectorNormalize(nu) > 0.001f)
-                {
-                    QAngle::VectorAngles(nf, nu, dir);
-                    dir.z = 0.f;
-                    QAngle::AngleVectors(dir, &f, &r, &u);
-                }
+                dir.x = std::clamp(dir.x - bmvr::g_FlashlightPitchOffset, -89.f, 89.f);
+                dir.y = dir.y - bmvr::g_FlashlightYawOffset;
+                QAngle::AngleVectors(dir, &f, &r, &u);
             }
             // This runs every game frame (~180/s). Between pose updates the
             // controller is not flagged valid and ControllerTrackingToWorld
@@ -18887,11 +18877,26 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
             {
                 p = hand;
                 vr = true;
+                // Light vs aim vs the game's own direction: logged 4x, 1 s apart,
+                // each time the light comes on (no call for 0.5 s = it was off).
                 static int s_log;
-                if (s_log < 4)
+                static uint64_t s_lastCall, s_lastLog;
+                const uint64_t now = GetTickCount64();
+                if (now - s_lastCall > 500)
+                    s_log = 0;
+                s_lastCall = now;
+                if (s_log < 4 && now - s_lastLog >= 1000)
                 {
-                    Game::logMsg("BM flashlight from hand (%.1f,%.1f,%.1f), game eye (%.1f,%.1f,%.1f)",
-                        hand.x, hand.y, hand.z, pos->x, pos->y, pos->z);
+                    s_lastLog = now;
+                    QAngle gameAng{}, gunAim = m_VR->GetAimAngles();
+                    if (fwd && up)
+                        QAngle::VectorAngles(*fwd, *up, gameAng);
+                    const Vector va = m_VR->GetViewAngle();
+                    Game::logMsg("BM flashlight from %s hand (%.1f,%.1f,%.1f) light p/y %.1f/%.1f (before trim %.1f/%.1f, trim %+.0f/%+.0f)"
+                        " gun aim %.1f/%.1f game dir %.1f/%.1f head %.1f/%.1f twoHand=%d",
+                        leftHand ? "left" : "right", hand.x, hand.y, hand.z, dir.x, dir.y, aimDir.x, aimDir.y,
+                        bmvr::g_FlashlightPitchOffset, bmvr::g_FlashlightYawOffset, gunAim.x, gunAim.y,
+                        gameAng.x, gameAng.y, va.x, va.y, m_VR->TwoHandGripActive() ? 1 : 0);
                     ++s_log;
                 }
             }
