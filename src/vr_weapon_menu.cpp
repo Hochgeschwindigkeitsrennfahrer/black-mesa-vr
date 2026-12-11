@@ -1631,6 +1631,7 @@ void VR::MarkLog(const char* why)
     ++s_mark;
     Game::logMsg("========== LOG MARK #%d (%s) ==========", s_mark, why);
     bmvr::pubtrace::Dump(10.0, "log mark");   // TEMP pubtrace
+    L4D2VR_RequestOpenXrHelperDebugMark(static_cast<uint32_t>(s_mark));   // helper log gets the same mark
     char text[32];
     std::snprintf(text, sizeof(text), "LOG MARK %d", s_mark);
     ShowToast(text, 1500);

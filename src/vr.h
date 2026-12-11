@@ -190,6 +190,8 @@ public:
         uint32_t ptSeq = 0;
         double ptMs = 0.0;
         bool ptTimedOut = false;
+        float ptOrigin[3] = {};
+        bool ptHaveOrigin = false;
     };
     static constexpr uint32_t kOpenXrNoSlot = 0xffffffffu;
     static constexpr uint32_t kOpenXrMaxPending = kOpenXrPublishSlots - 1;
@@ -534,6 +536,8 @@ public:
     // eyes still hold the pair from before the load, never published again.
     std::atomic<bool> m_McPairSinceLoad{ true };
     DWORD m_McLastLoadingTick = 0;   // last Present seen in the loading phase
+    float m_PtLastPairOrigin[3] = {};   // TEMP pubtrace: body origin of the last composited pair
+    bool m_PtLastPairOriginValid = false;
     // Eye copies that failed to queue (main thread counts up). Present compares
     // it with the count it saw last (m_McQueueFailSeen, material thread only):
     // a new failure means the eyes hold a pair nobody published, so the

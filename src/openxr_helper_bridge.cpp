@@ -599,6 +599,16 @@ bool L4D2VR_ReadOpenXrHelperSubmittedFrames(uint32_t& submittedFrames)
     return true;
 }
 
+void L4D2VR_RequestOpenXrHelperDebugMark(uint32_t seq)
+{
+    std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
+    L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
+    if (!state)
+        return;
+    state->debugMarkSeq = seq;
+    std::atomic_thread_fence(std::memory_order_release);
+}
+
 bool L4D2VR_ReadOpenXrHelperConsumedFrame(uint32_t& consuming, uint32_t& consumed, uint32_t& consumedCount)
 {
     std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);

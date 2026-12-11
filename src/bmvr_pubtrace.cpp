@@ -5,6 +5,7 @@
 #include <Windows.h>
 #include <atomic>
 #include <cstdarg>
+#include <cmath>
 #include <cstdio>
 #include <mutex>
 
@@ -46,12 +47,19 @@ namespace bmvr::pubtrace
         {
             const double age = (e.contentSeq && e.contentMs > 0.0) ? e.ms - e.contentMs : -1.0;
             const double subAge = e.submitMs > 0.0 ? e.ms - e.submitMs : -1.0;
+            char where[96] = "";
+            if (e.haveOrigin)
+            {
+                const float dx = e.nowAt[0] - e.drawnAt[0], dy = e.nowAt[1] - e.drawnAt[1], dz = e.nowAt[2] - e.drawnAt[2];
+                _snprintf(where, sizeof(where) - 1, " at=(%.0f %.0f %.0f) behind=%.1fu",
+                    e.drawnAt[0], e.drawnAt[1], e.drawnAt[2], std::sqrt(dx * dx + dy * dy + dz * dz));
+            }
             _snprintf(buf, n - 1,
                 "pubtrace %+8.1fms path=%c hand=%c%s%s slot=%d id=%u img=#%u age=%.0fms latest=#%u "
-                "submit=#%u (%.0fms old) pend=%u vis=%d consumed=%u",
+                "submit=#%u (%.0fms old) pend=%u vis=%d consumed=%u%s",
                 e.ms - nowMs, e.path, e.hand, e.panel2d ? " 2d" : "", e.timedOut ? " TIMEOUT" : "",
                 e.slot, e.frameId, e.contentSeq, age, e.latestSeq, e.submitSeq, subAge,
-                e.pending, e.visibleSlot, e.consumed);
+                e.pending, e.visibleSlot, e.consumed, where);
             buf[n - 1] = 0;
         }
 
@@ -177,6 +185,20 @@ namespace bmvr::pubtrace
                     e.contentSeq, age, e.frameId, e.path, e.latestSeq);
                 text[sizeof(text) - 1] = 0;
                 AnomalyLocked(true, text);
+            }
+            if (e.haveOrigin)
+            {
+                const float dx = e.nowAt[0] - e.drawnAt[0], dy = e.nowAt[1] - e.drawnAt[1], dz = e.nowAt[2] - e.drawnAt[2];
+                const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                // ~190 u/s walking: one frame is ~2 u. 24 u = a ~1/8 s lag
+                // (teleports / loads excluded: those jump far, > 512 u).
+                if (d > 24.f && d < 512.f)
+                {
+                    _snprintf(text, sizeof(text) - 1, "image drawn %.0f u from where the body is now: pair #%u, %.0f ms old (frame %u, path %c)",
+                        d, e.contentSeq, age, e.frameId, e.path);
+                    text[sizeof(text) - 1] = 0;
+                    AnomalyLocked(true, text);
+                }
             }
             if (e.contentSeq > g_LastPubSeq)
                 g_LastPubSeq = e.contentSeq;

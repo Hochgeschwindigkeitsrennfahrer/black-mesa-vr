@@ -50,6 +50,9 @@ namespace bmvr::pubtrace
         uint32_t pending = 0;
         int visibleSlot = -1;
         uint32_t consumed = 0;    // helper's consumed frame id
+        float drawnAt[3] = {};    // body origin when the image's pair was drawn
+        float nowAt[3] = {};      // body origin at the handoff
+        bool haveOrigin = false;
     };
 
     // Eye pair bookkeeping (any thread).

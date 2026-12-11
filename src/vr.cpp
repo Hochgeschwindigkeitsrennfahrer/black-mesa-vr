@@ -6337,6 +6337,13 @@ void VR::PublishOpenXrPair(uint32_t slot, const OpenXrPendingPublish& pend)
         ev.pending = m_OpenXrPendingCount;
         ev.visibleSlot = m_OpenXrVisibleSlot == kOpenXrNoSlot ? -1 : static_cast<int>(m_OpenXrVisibleSlot);
         ev.consumed = m_OpenXrHelperConsumedFrameId;
+        if (pend.ptHaveOrigin && !pend.panel2d)
+        {
+            const Vector o = BodyOrigin();
+            std::memcpy(ev.drawnAt, pend.ptOrigin, sizeof(ev.drawnAt));
+            ev.nowAt[0] = o.x; ev.nowAt[1] = o.y; ev.nowAt[2] = o.z;
+            ev.haveOrigin = true;
+        }
         bmvr::pubtrace::Record(ev);
     }
     ++m_OpenXrPublishes;
@@ -22379,6 +22386,13 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     pend.ptPath = bmvr::pubtrace::kPathMcRing;          // TEMP pubtrace
     pend.ptSeq = bmvr::pubtrace::NoteEyePairDrawn();
     pend.ptMs = bmvr::pubtrace::LatestEyeMs();
+    {
+        const Vector o = BodyOrigin();   // material thread: ~one frame late, fine for a trace
+        pend.ptOrigin[0] = o.x; pend.ptOrigin[1] = o.y; pend.ptOrigin[2] = o.z;
+        pend.ptHaveOrigin = true;
+        std::memcpy(m_PtLastPairOrigin, pend.ptOrigin, sizeof(m_PtLastPairOrigin));
+        m_PtLastPairOriginValid = true;
+    }
     if (pose && pose->valid)
     {
         pend.pose = *pose;
@@ -26288,12 +26302,17 @@ void VR::SubmitVRTextures()
             pend.ptPath = bmvr::pubtrace::kPathMcFallback;
             pend.ptSeq = bmvr::pubtrace::LatestEyeSeq();   // the eyes as the last pair left them
             pend.ptMs = bmvr::pubtrace::LatestEyeMs();
+            std::memcpy(pend.ptOrigin, m_PtLastPairOrigin, sizeof(pend.ptOrigin));
+            pend.ptHaveOrigin = m_PtLastPairOriginValid;
         }
         else
         {
             pend.ptPath = bmvr::pubtrace::kPathPresent;
             pend.ptSeq = bmvr::pubtrace::NoteEyePairDrawn();
             pend.ptMs = bmvr::pubtrace::LatestEyeMs();
+            const Vector o = BodyOrigin();
+            pend.ptOrigin[0] = o.x; pend.ptOrigin[1] = o.y; pend.ptOrigin[2] = o.z;
+            pend.ptHaveOrigin = true;
         }
         if (stereoLayer && m_OpenXrStereoRenderPoseValid)
         {

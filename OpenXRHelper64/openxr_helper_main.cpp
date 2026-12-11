@@ -204,6 +204,146 @@ namespace
         FILE* m_File = nullptr;
     };
 
+    // TEMP submit trace (stale-frame hunt, 2026-12-11; remove before the next
+    // release with the DLL's pubtrace, grep "SubmitTrace"). Every compositor
+    // frame: which game frame went out, newly blitted or held, and how old the
+    // pose the image was drawn with is at its display time. A held image is
+    // reprojected for rotation only: walking, it shows where the body was.
+    class SubmitTrace
+    {
+    public:
+        struct Row
+        {
+            double ms = 0.0;
+            uint32_t frameId = 0;     // shared frame id read this frame
+            uint32_t shownId = 0;     // game frame whose image is in the swapchain
+            bool blit = false;        // new image blitted this frame
+            bool submitted = false;   // projection layer submitted
+            char why = ' ';           // no blit: 'n' no new frame, 'f' fences busy, 'i' import miss, 'r' not ready
+            double poseAgeMs = 0.0;   // display time - the image's render pose time
+            double heldMs = 0.0;      // since the shown image was blitted
+        };
+
+        void Record(Logger& log, const Row& in)
+        {
+            Row r = in;
+            if (r.blit)
+            {
+                if (m_LastShownId && r.shownId && r.shownId < m_LastShownId)
+                    Anomaly(log, r.ms, "game frame %u blitted after the newer frame %u", r.shownId, m_LastShownId);
+                m_LastBlitMs = r.ms;
+                m_LastShownId = r.shownId;
+                if (m_HoldLogged)
+                {
+                    log.Print("[SubmitTrace] hold ended: frame %u was shown %.0f ms", m_HoldFrame, m_HoldPeakMs);
+                    m_HoldLogged = false;
+                }
+                m_HoldPeakMs = 0.0;
+            }
+            r.heldMs = m_LastBlitMs > 0.0 ? r.ms - m_LastBlitMs : 0.0;
+            m_Ring[m_Head] = r;
+            m_Head = (m_Head + 1) % kRing;
+            if (m_Count < kRing)
+                ++m_Count;
+            ++m_NFrames;
+            if (r.blit)
+                ++m_NBlits;
+            if (r.submitted && r.heldMs > m_MaxHeldMs)
+                m_MaxHeldMs = r.heldMs;
+            if (r.submitted && r.poseAgeMs > m_MaxPoseAgeMs)
+                m_MaxPoseAgeMs = r.poseAgeMs;
+            if (r.submitted && !r.blit && r.heldMs > 100.0)
+            {
+                m_HoldPeakMs = r.heldMs;
+                m_HoldFrame = m_LastShownId;
+                if (!m_HoldLogged)
+                {
+                    m_HoldLogged = true;
+                    Anomaly(log, r.ms, "holding game frame %u for %.0f ms (no new image, reason %c, pose age %.0f ms)",
+                        m_LastShownId, r.heldMs, r.why, r.poseAgeMs);
+                }
+            }
+            if (r.submitted && r.blit && r.poseAgeMs > 150.0)
+                Anomaly(log, r.ms, "new image from game frame %u has a %.0f ms old pose", r.shownId, r.poseAgeMs);
+            if (m_SummaryMs == 0.0)
+                m_SummaryMs = r.ms;
+            if (r.ms - m_SummaryMs >= 10000.0)
+            {
+                log.Print("[SubmitTrace] 10 s: %u compositor frames, %u new images, longest hold %.0f ms, max pose age %.0f ms",
+                    m_NFrames, m_NBlits, m_MaxHeldMs, m_MaxPoseAgeMs);
+                m_SummaryMs = r.ms;
+                m_NFrames = m_NBlits = 0;
+                m_MaxHeldMs = m_MaxPoseAgeMs = 0.0;
+            }
+        }
+
+        void CheckMark(Logger& log, uint32_t markSeq)
+        {
+            if (markSeq == m_MarkSeen)
+                return;
+            m_MarkSeen = markSeq;
+            if (markSeq == 0)
+                return;
+            log.Print("========== LOG MARK #%u (from the game) ==========", markSeq);
+            Dump(log, QpcNowMs(), 10.0, "log mark");
+        }
+
+    private:
+        static constexpr int kRing = 1200;   // ~10 s at 120 Hz
+        Row m_Ring[kRing]{};
+        int m_Head = 0, m_Count = 0;
+        double m_LastBlitMs = 0.0;
+        uint32_t m_LastShownId = 0;
+        bool m_HoldLogged = false;
+        double m_HoldPeakMs = 0.0;
+        uint32_t m_HoldFrame = 0;
+        uint32_t m_MarkSeen = 0;
+        double m_SummaryMs = 0.0;
+        uint32_t m_NFrames = 0, m_NBlits = 0;
+        double m_MaxHeldMs = 0.0, m_MaxPoseAgeMs = 0.0;
+        int m_AnomalyLines = 0, m_Dumps = 0;
+        double m_LastDumpMs = 0.0;
+
+        void Anomaly(Logger& log, double nowMs, const char* fmt, ...)
+        {
+            if (m_AnomalyLines >= 400)
+                return;
+            ++m_AnomalyLines;
+            char text[256];
+            va_list ap;
+            va_start(ap, fmt);
+            std::vsnprintf(text, sizeof(text), fmt, ap);
+            va_end(ap);
+            log.Print("[SubmitTrace] ANOMALY: %s", text);
+            if (m_Dumps < 40 && nowMs - m_LastDumpMs > 1000.0)
+            {
+                ++m_Dumps;
+                m_LastDumpMs = nowMs;
+                Dump(log, nowMs, 0.5, "context");
+            }
+        }
+
+        void Dump(Logger& log, double nowMs, double seconds, const char* title)
+        {
+            int n = 0;
+            for (int i = 0; i < m_Count; ++i)
+            {
+                if (nowMs - m_Ring[(m_Head - 1 - i + kRing) % kRing].ms > seconds * 1000.0)
+                    break;
+                ++n;
+            }
+            log.Print("[SubmitTrace] dump: %s (%d compositor frames, oldest first)", title, n);
+            for (int i = n - 1; i >= 0; --i)
+            {
+                const Row& r = m_Ring[(m_Head - 1 - i + kRing) % kRing];
+                log.Print("[SubmitTrace] %+8.1fms read=%u shown=%u %s%c submitted=%d held=%.0fms poseAge=%.0fms",
+                    r.ms - nowMs, r.frameId, r.shownId, r.blit ? "NEW" : "old ", r.blit ? ' ' : r.why,
+                    r.submitted ? 1 : 0, r.heldMs, r.poseAgeMs);
+            }
+            log.Print("[SubmitTrace] dump end");
+        }
+    };
+
     std::wstring ExeDirectory()
     {
         wchar_t path[MAX_PATH] = {};
@@ -1795,6 +1935,15 @@ namespace
         // overwrite a slot until the blit out of it has finished on the GPU;
         // a timer on its side cannot know that when our queue is stuck behind
         // the game's own work (tearing in GPU-bound areas, 2026-09-06).
+        uint32_t ReadDebugMarkSeq() const
+        {
+            if (!m_State)
+                return 0;
+            const uint32_t v = m_State->debugMarkSeq;
+            std::atomic_thread_fence(std::memory_order_acquire);
+            return v;
+        }
+
         void NoteConsumingFrame(uint32_t frameId)
         {
             if (!m_State)
@@ -9980,6 +10129,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 m_InputBridge.UpdateFrame(frameState.predictedDisplayTime, m_Bridge, m_Log);
                 RefreshFlipSubmitY();
                 blittedSharedTextureFrameId = 0;
+                // TEMP SubmitTrace inputs for this compositor frame.
+                char stWhy = 'r';
+                double stPoseAgeMs = 0.0;
                 bool blittedGpuWork = false;
                 bool blitSetReady = false;
                 PollBlitFences(0);
@@ -10094,6 +10246,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                             if (!blitSetReady)
                             {
                                 ++m_BlitSkips;
+                                stWhy = 'f';
                             }
                             else
                             {
@@ -10108,6 +10261,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                                 || ImportSharedGameTexturesIfNeeded();
                             if (requireSharedTextures && !importedPair)
                             {
+                                stWhy = 'i';
                                 if (submittedFrames == 0 && compositorFrames == 0)
                                     return 28;
                                 // Keep the last left/right swapchain pair. Do not
@@ -10141,6 +10295,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                         const bool haveGameRenderPose = lastGameRenderPose.valid != 0;
                         const L4D2VROpenXrPoseDesc& projectionRenderPose =
                             haveGameRenderPose ? lastGameRenderPose : gameRenderPose;
+                        if (sharedTexturesReady && !haveNewResolvedSharedFrame)
+                            stWhy = 'n';
+                        if (projectionRenderPose.valid && projectionRenderPose.displayTime != 0)
+                            stPoseAgeMs = static_cast<double>(frameState.predictedDisplayTime - projectionRenderPose.displayTime) / 1.0e6;
                         const uint32_t projectionRenderPoseGeneration =
                             haveGameRenderPose ? lastGameRenderPoseGeneration : 0;
                         // Always pair the submitted layer with the pose the game
@@ -10863,6 +11021,23 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 if (!Succeeded(m_Log, "xrEndFrame", result))
                     return 26;
                 ++compositorFrames;
+                {
+                    // TEMP SubmitTrace
+                    static SubmitTrace s_submitTrace;
+                    static uint32_t s_shownId = 0;
+                    if (blittedSharedTextureFrameId != 0)
+                        s_shownId = blittedSharedTextureFrameId;
+                    SubmitTrace::Row row{};
+                    row.ms = QpcNowMs();
+                    row.frameId = sharedTextureFrameId;
+                    row.shownId = s_shownId;
+                    row.blit = blittedSharedTextureFrameId != 0;
+                    row.submitted = submitProjectionLayer && layerCount != 0;
+                    row.why = row.blit ? ' ' : stWhy;
+                    row.poseAgeMs = stPoseAgeMs;
+                    s_submitTrace.Record(m_Log, row);
+                    s_submitTrace.CheckMark(m_Log, m_Bridge.ReadDebugMarkSeq());
+                }
                 if (layerCount != 0)
                 {
                     ++submittedFrames;
