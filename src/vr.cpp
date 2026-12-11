@@ -27614,12 +27614,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
         bool parked = false;
         int parkClip = -1;
         DWORD parkMs = 0;
-        // The count right after that round went back on top, kept until
-        // guardUntil: the game's reload animation can still be running (fast
-        // fire after a reload ended the reload early) and its fill event caps
-        // the count to a full magazine, taking the round. -1 = off.
-        int guardClip = -1;
-        DWORD guardUntil = 0;
+        // The game's count once its reload filled the magazine (-1 = not
+        // yet). Filled with the magazine seated, the round stays parked until
+        // the first shot: the game never sees a full magazine + 1 while its
+        // reload may still run (fast fire after a reload ends it early; the
+        // reload animation's fill event and a second reload then capped
+        // 18 -> 17, user 2026-12-11).
+        int parkFill = -1;
         // Magazine seated before the game's hidden reload filled its count
         // (it starts at the hip grab with a round in the chamber): the HUD
         // shows the full magazine right away (seatShow), not the old one's
@@ -27661,11 +27662,6 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // dry, alt-fire still fired off the game's background refill).
     const bool attack2 = (buttons & IN_ATTACK2) != 0;
     static bool s_attack2Was = false;
-    // Last trigger pull (either fire button): a count drop without one is not
-    // a shot.
-    static DWORD s_triggerMs = 0;
-    if (attack || attack2)
-        s_triggerMs = now ? now : 1;
     // The one rule for "this gun is out of rounds" (fired empty, or found
     // empty: drawn at 0 after a load, refilled while put away, a launcher's
     // empty flag), per kind of load, never per gun:
@@ -27896,7 +27892,22 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // and while the reserve can refill it; `keep` rounds stay (a chambered
     // round). Every magazine-out path calls this (hand pull, eject button,
     // .357 cylinder), so the rule lives in one place.
+    // The parked chambered round back on top of the game's count.
+    auto unpark = [&](const char* why) {
+        if (!w.parked)
+            return;
+        w.parked = false;
+        w.parkFill = -1;
+        if (clip >= 0 && writeClip(clip + 1, true))
+        {
+            if (w.outBase >= 0)
+                w.outBase += 1;
+            Game::logMsg("Mag reload: %s chambered round back on top (%s), clip %d", def.name, why, clip);
+        }
+    };
     auto discardMagRounds = [&](int keep, const char* what) {
+        // A parked round is the chambered one `keep` holds: back first.
+        unpark("magazine out");
         if (!bmvr::g_VrMagDiscard || clip <= keep || reserve <= 0)
             return;
         const int before = clip;
@@ -27919,6 +27930,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 w.outBase -= 1;
             w.parked = true;
             w.parkClip = clip;
+            w.parkFill = -1;
             w.parkMs = now ? now : 1;
         }
         if (clip >= def.maxClip)
@@ -27926,40 +27938,27 @@ void VR::UpdateMagReload(uint32_t& buttons)
         s_pulseReload = true;
         s_pulseUntil = now + 200;
     };
-    // Back on top once the reload has filled the magazine (the count went
-    // up), or after 4 s without it (no reload came: the count as it was).
-    if (w.parked && clip >= 0 && (clip > w.parkClip || now - w.parkMs > 4000))
+    // Back on top: after the first shot once the game's reload filled the
+    // seated magazine (the shot ends the reload animation, so nothing caps
+    // the count after it; the HUD shows the parked round meanwhile), at once
+    // when the fill came with the magazine still out (the game's reload ran
+    // its full course), or after 4 s without a fill (no reload came: the
+    // count as it was).
+    if (w.parked && clip >= 0)
     {
-        if (writeClip(clip + 1, true))
+        if (w.parkFill < 0 && clip > w.parkClip)
+            w.parkFill = clip;
+        if (w.parkFill >= 0)
         {
-            if (w.outBase >= 0)
-                w.outBase += 1;
-            w.guardClip = clip;
-            w.guardUntil = now + 2500;
+            if (w.mag != kLoaded)
+                unpark("filled with the magazine out");
+            else if (clip < w.parkFill)
+                unpark("first shot");
+            else if (clip > w.parkFill)
+                w.parkFill = clip;
         }
-        w.parked = false;
-    }
-    // The game's reload animation fills the clip at an event (glock
-    // gun_reload at 71 % of 2.2 s, v_glock.mdl event 3110), capped to a full
-    // magazine. Fast fire after a reload ends the reload before that event,
-    // the round goes back on top, then the still-running animation takes it
-    // (user 2026-12-11: 18, then 17 about 1 s later with no shot; a shot first
-    // replaces the animation and nothing is lost). One round down with no
-    // trigger pulled = that fill: put it back. Any other change ends the watch.
-    if (w.guardClip >= 0)
-    {
-        const bool noTrigger = now - s_triggerMs > 300;
-        if (w.mag != kLoaded || now > w.guardUntil || clip < 0)
-            w.guardClip = -1;
-        else if (clip == w.guardClip - 1 && noTrigger)
-        {
-            if (writeClip(clip + 1, true))
-                Game::logMsg("Mag reload: %s reload animation took the chambered round back (%d), put back (%d)",
-                    def.name, clip, clip + 1);
-            w.guardClip = -1;
-        }
-        else if (clip != w.guardClip)
-            w.guardClip = -1;
+        else if (now - w.parkMs > 4000)
+            unpark("no reload came");
     }
     // Magazine pulled out by hand and dropped: its rounds go with it (as an
     // eject; an MP5's chambered round stays, the crossbow's bolt goes with
@@ -29184,10 +29183,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
 
     // A hand resting on a closed slide / handle does not block the trigger.
     const bool roundWithoutMag = chamberWithoutMag && (w.mag == kEmpty || w.mag == kInHand) && clip > 0;
-    // Not while the chambered round is out of the count (the game's reload
-    // runs then and blocks the trigger anyway).
+    // Not while the chambered round is out of the count before the game's
+    // reload filled it (that reload blocks the trigger anyway); once filled,
+    // the first shot fires and puts the round back.
     const bool handOff = !boltGrab || g_BoltPull.load() < 0.1f;
-    const bool canFire = (w.mag == kLoaded || roundWithoutMag) && w.chambered && !w.parked && handOff;
+    const bool canFire = (w.mag == kLoaded || roundWithoutMag) && w.chambered && !(w.parked && w.parkFill < 0) && handOff;
     // Done by hand = magazine seated and a round chambered, not waiting for
     // the game's reload to put the parked round back (that wait is what fast
     // fire cuts), not a round fired with the magazine out.
