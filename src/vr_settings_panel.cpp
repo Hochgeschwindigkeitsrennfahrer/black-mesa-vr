@@ -315,6 +315,7 @@ namespace
             { "Gun weight: two hands steadier", RowKind::Number, "GunWeightTwoHand", nullptr, &bmvr::g_GunWeightTwoHand, 0.25f, 1.f, 4.f, "%.2fx" },
             { "Gun weight: fine aim stays crisp", RowKind::Toggle, "GunWeightCrisp", &bmvr::g_GunWeightCrisp, nullptr, 0, 0, 0, nullptr },
             { "Gun weight: one-hand droop", RowKind::Number, "GunWeightDroop", nullptr, &bmvr::g_GunWeightDroop, 0.5f, 0.f, 6.f, "%.1f\xB0" },
+            { "Gun weight: heavy lift, dip on letting go", RowKind::Toggle, "GunWeightLift", &bmvr::g_GunWeightLift, nullptr, 0, 0, 0, nullptr },
             { "Recoil through gun weight", RowKind::Toggle, "GunWeightRecoil", &bmvr::g_GunWeightRecoil, nullptr, 0, 0, 0, nullptr },
             // Hands, hand HUD and the weapon menu (user 2026-11-19: one group). The
             // developer rows (size, gun hand, roll, HUD offsets) only show with
@@ -785,7 +786,7 @@ namespace
             "GlowSmooth", "GlowHideMs", "glow_default",
             "VrSpreadOneHand", "VrSpreadTwoHand",
             "FastFireAfterReload", "CrowbarFastRefire", "ShotgunSlamFire",
-            "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightRecoil",
+            "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "GunWeightRecoil",
         };
         for (const char* d : kDev)
             if (std::strcmp(k, d) == 0)
@@ -2056,7 +2057,7 @@ namespace
             return !g_MotionSmoothing;
         if (is({ "VrRecoilScale", "VrRecoilTwoHand" }))
             return !PhysicalWeapon(g_VrRecoil);
-        if (is({ "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop" }))
+        if (is({ "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift" }))
             return g_GunWeight <= 0.f;
         if (is({ "GunWeightRecoil" }))
             return g_GunWeight <= 0.f || !PhysicalWeapon(g_VrRecoil);

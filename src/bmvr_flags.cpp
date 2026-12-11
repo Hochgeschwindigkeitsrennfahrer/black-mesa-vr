@@ -521,6 +521,7 @@ namespace bmvr
     bool g_GunWeightCrisp = true;
     float g_GunWeightDroop = 0.f;
     bool g_GunWeightRecoil = false;
+    bool g_GunWeightLift = true;
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
@@ -1937,6 +1938,8 @@ namespace bmvr
                 g_GunWeightCrisp = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWeightRecoil") == 0)
                 g_GunWeightRecoil = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "GunWeightLift") == 0)
+                g_GunWeightLift = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothing") == 0)
                 g_MotionSmoothing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HalfRatePacing") == 0)

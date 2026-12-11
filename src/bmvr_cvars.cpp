@@ -231,6 +231,8 @@ namespace bmvr
               Kind::Float, 0.f, 6.f, nullptr, &g_GunWeightDroop },
             { "bmvr_gun_weight_recoil", "VR: A/B: recoil kicks the gun weight spring (builds up in a burst) instead of the fixed kick",
               Kind::Bool, 0.f, 1.f, &g_GunWeightRecoil, nullptr },
+            { "bmvr_gun_weight_lift", "VR: A/B: gun weight: one hand lifts the muzzle slower than it falls, a long gun dips when the support hand lets go",
+              Kind::Bool, 0.f, 1.f, &g_GunWeightLift, nullptr },
             { "bmvr_left_handed", "VR: gun hand left: weapon model, grab zones and manual reloads mirrored (buttons: the Left-handed bind preset)",
               Kind::Bool, 0.f, 1.f, &g_LeftHanded, nullptr },
             { "bmvr_motion_smoothing", "VR: smooth both controllers' motion (steadies a shaky hand), fast moves keep little lag",

@@ -1115,6 +1115,10 @@ namespace bmvr
     extern bool g_GunWeightCrisp;
     extern float g_GunWeightDroop;
     extern bool g_GunWeightRecoil;
+    // GunWeightLift (user 2026-12-11: letting go of the support hand snapped the gun up,
+    // weightless): one hand, the spring lifts the muzzle slower than it lets it fall
+    // (stronger with weight and droop), and a long gun dips as the support hand lets go.
+    extern bool g_GunWeightLift;
     // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).

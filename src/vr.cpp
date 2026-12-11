@@ -18266,10 +18266,46 @@ void VR::ApplyGunWeight()
         m_GunWeightSim = true;
         m_GunWeightKey = key;
         m_GunWeightKickDeg.store(0.f, std::memory_order_relaxed);
+        m_GunWeightWasTwoHand = twoHand;
+        m_GunWeightReleaseUs = 0;
     }
     else
     {
         float w = (std::clamp)(w0 / amount, 4.f, 80.f);
+        // Heavy lift (g_GunWeightLift, user 2026-12-11: letting go of the
+        // support hand snapped the gun up, weightless): in one hand the wrist
+        // lifts the muzzle slower than gravity lets it fall, more with weight
+        // and droop; for 0.6 s after the support hand lets go the lift is
+        // slower still and a long gun first dips (the weight lands on the wrist).
+        const bool longGun = m_VmClass.twoHand && !m_VmClass.offhandPistol;
+        const bool lift = bmvr::g_GunWeightLift && !twoHand;
+        const float droopDeg = longGun ? std::clamp(bmvr::g_GunWeightDroop, 0.f, 6.f) : 0.f;
+        float liftScale = 1.f;
+        if (lift)
+            liftScale = 1.f / (1.f + (longGun ? 0.3f : 0.15f) * amount + 0.06f * droopDeg);
+        if (m_GunWeightWasTwoHand && !twoHand)
+        {
+            m_GunWeightReleaseUs = nowUs;
+            if (lift && longGun)
+            {
+                // Muzzle-down kick about up x forward (positive = down), peak
+                // about dipDeg (zeta 0.75 spring peaks at 0.44 v0 / w).
+                const float dipDeg = std::clamp(1.5f * amount + 0.5f * droopDeg, 0.f, 6.f);
+                Vector ax = CrossProduct(Vector(0.f, 0.f, 1.f), S[0]);
+                const float level = VectorNormalize(ax);
+                if (level > 0.01f && dipDeg > 0.f)
+                    m_GunWeightAngVel += ax * (dipDeg * level * (3.14159265f / 180.f) * w / 0.44f);
+                Game::logMsg("Gun weight: support hand let go, dip %.1f deg, lift x%.2f (%s)",
+                    dipDeg * level, liftScale, key.c_str());
+            }
+        }
+        m_GunWeightWasTwoHand = twoHand;
+        if (lift && m_GunWeightReleaseUs && nowUs - m_GunWeightReleaseUs < 600000)
+        {
+            // Slower still right after the release, fading back over 0.6 s.
+            const float t = static_cast<float>(nowUs - m_GunWeightReleaseUs) / 600000.f;
+            liftScale *= 0.6f + 0.4f * t;
+        }
         if (twoHand)
             w *= std::sqrt(std::clamp(bmvr::g_GunWeightTwoHand, 1.f, 4.f));
         constexpr float kZeta = 0.75f;   // ~0.75 of critical: a small overshoot and settle
@@ -18316,7 +18352,25 @@ void VR::ApplyGunWeight()
             float we = w;
             if (bmvr::g_GunWeightCrisp && nowUs - s_kickUs > 300000)
                 we *= 1.f + 1.5f * std::clamp(1.f - a / (3.f * kDeg), 0.f, 1.f);
-            const Vector acc = err * (we * we) - m_GunWeightAngVel * (2.f * kZeta * we);
+            Vector acc = err * (we * we) - m_GunWeightAngVel * (2.f * kZeta * we);
+            if (liftScale < 0.999f)
+            {
+                // Split off the muzzle-up part of the error (about forward x
+                // up, positive = up); while the hands ask for the muzzle
+                // higher, that part gets a softer spring (same damping ratio:
+                // slower, not mushy). Falling keeps the full spring.
+                Vector up = CrossProduct(S[0], Vector(0.f, 0.f, 1.f));
+                if (VectorNormalize(up) > 0.01f)
+                {
+                    const float ep = err.Dot(up);
+                    if (ep > 0.f)
+                    {
+                        const float vp = m_GunWeightAngVel.Dot(up);
+                        const float wl = we * liftScale;
+                        acc += up * (ep * (wl * wl - we * we) - vp * (2.f * kZeta * (wl - we)));
+                    }
+                }
+            }
             m_GunWeightAngVel += acc * h;
             const float speed = m_GunWeightAngVel.Length();
             if (speed > 40.f)

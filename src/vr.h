@@ -818,6 +818,9 @@ public:
     // Recoil through the spring (g_GunWeightRecoil): muzzle-up kick in
     // degrees queued by UpdateVrRecoil, taken by the next ApplyGunWeight.
     std::atomic<float> m_GunWeightKickDeg{ 0.f };
+    // Heavy lift (g_GunWeightLift): two-hand -> one-hand edge, time of the last release.
+    bool m_GunWeightWasTwoHand = false;
+    long long m_GunWeightReleaseUs = 0;
     void ApplyGunWeight();
     // Gun HUD turn (TwoHandGunHudAngles): from the one-hand basis to the drawn one.
     void SetGunHudTurn(const Vector from[3], const Vector to[3], const Vector& gunTracking);
