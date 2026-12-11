@@ -10168,11 +10168,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                         m_LocatedFov[L4D2VR_OPENXR_EYE_RIGHT] = locatedViews[L4D2VR_OPENXR_EYE_RIGHT].fov;
                         m_HaveLocatedFov = true;
                     }
-                    m_Bridge.PublishHmdPose(BuildHmdPoseFromLocatedViews(
+                    const L4D2VROpenXrPoseDesc hmdPose = BuildHmdPoseFromLocatedViews(
                         locatedViews,
                         locatedCount,
                         viewState.viewStateFlags,
-                        frameState.predictedDisplayTime));
+                        frameState.predictedDisplayTime);
+                    m_Bridge.PublishHmdPose(hmdPose);
+                    WatchHeadTracking(static_cast<uint32_t>(viewState.viewStateFlags), hmdPose);
                     // Room front: the STAGE origin moves only on a room
                     // re-setup / recenter, so ~4 Hz is plenty.
                     if (m_StageSpace != XR_NULL_HANDLE && (m_StageLocateFrame++ % 30u) == 0u)
@@ -11175,6 +11177,71 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         XrSpace m_StageSpace = XR_NULL_HANDLE;
         uint32_t m_StageLocateFrame = 0;
         int m_StageLoggedValid = -1;
+        // Head tracking watch (2026-12-11): stale-frame marks fell inside
+        // PSVR2 tracking loss (driver "force 3DoF"), seen only in SteamVR's
+        // vrserver.txt. Log it here so a mark shows it in our logs.
+        uint32_t m_HeadFlagsLogged = 0xFFFFFFFFu;
+        double m_HeadFlagsSinceMs = 0.0;
+        bool m_HeadHavePrevPos = false;
+        float m_HeadPrevPos[3] = {};
+        double m_HeadPrevMs = 0.0;
+        double m_HeadJumpWindowMs = 0.0;
+        int m_HeadJumpsInWindow = 0;
+
+        void WatchHeadTracking(uint32_t flags, const L4D2VROpenXrPoseDesc& pose)
+        {
+            const double now = QpcNowMs();
+            const uint32_t bits = flags & 0xFu;
+            if (bits != m_HeadFlagsLogged)
+            {
+                const bool first = m_HeadFlagsLogged == 0xFFFFFFFFu;
+                const double held = first ? 0.0 : now - m_HeadFlagsSinceMs;
+                m_Log.Print("[HeadTracking] view state orientation %s/%s, position %s/%s (flags 0x%X, previous 0x%X held %.0f ms)%s",
+                    (bits & XR_VIEW_STATE_ORIENTATION_VALID_BIT) ? "valid" : "INVALID",
+                    (bits & XR_VIEW_STATE_ORIENTATION_TRACKED_BIT) ? "tracked" : "UNTRACKED",
+                    (bits & XR_VIEW_STATE_POSITION_VALID_BIT) ? "valid" : "INVALID",
+                    (bits & XR_VIEW_STATE_POSITION_TRACKED_BIT) ? "tracked" : "UNTRACKED",
+                    bits, first ? 0u : m_HeadFlagsLogged, held,
+                    (bits == 0xFu) ? "" : " <- head tracking degraded");
+                m_HeadFlagsLogged = bits;
+                m_HeadFlagsSinceMs = now;
+            }
+
+            if (!pose.valid || !(bits & XR_VIEW_STATE_POSITION_VALID_BIT))
+            {
+                m_HeadHavePrevPos = false;
+                return;
+            }
+            if (m_HeadHavePrevPos)
+            {
+                const float dx = pose.position[0] - m_HeadPrevPos[0];
+                const float dy = pose.position[1] - m_HeadPrevPos[1];
+                const float dz = pose.position[2] - m_HeadPrevPos[2];
+                const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+                const double dt = std::max(1.0, now - m_HeadPrevMs);
+                // A real head does not move 10 cm in one frame (> 5 m/s):
+                // a relocalisation / filter reset jump.
+                const double speed = dist / (dt * 0.001);
+                if (dist > 0.10f && speed > 5.0)
+                {
+                    if (now - m_HeadJumpWindowMs > 10000.0)
+                    {
+                        m_HeadJumpWindowMs = now;
+                        m_HeadJumpsInWindow = 0;
+                    }
+                    if (++m_HeadJumpsInWindow <= 10)
+                        m_Log.Print("[HeadTracking] head position JUMP %.1f cm in %.0f ms (%.2f, %.2f, %.2f) -> (%.2f, %.2f, %.2f), flags 0x%X",
+                            dist * 100.0f, dt,
+                            m_HeadPrevPos[0], m_HeadPrevPos[1], m_HeadPrevPos[2],
+                            pose.position[0], pose.position[1], pose.position[2], bits);
+                }
+            }
+            m_HeadPrevPos[0] = pose.position[0];
+            m_HeadPrevPos[1] = pose.position[1];
+            m_HeadPrevPos[2] = pose.position[2];
+            m_HeadPrevMs = now;
+            m_HeadHavePrevPos = true;
+        }
         XrSessionState m_SessionState = XR_SESSION_STATE_UNKNOWN;
         XrEnvironmentBlendMode m_BlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         OpenXrInputBridge m_InputBridge;
