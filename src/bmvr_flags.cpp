@@ -124,6 +124,8 @@ namespace bmvr
     float g_HandHudRoll = 14.f;
     float g_AimMarker = 1.f;   // guns without sights, Simulation preset (user 2026-12-08; Casual 2026-12-05 was red dot)
     float g_HudLeadingZeros = 0.f;
+    float g_AmmoHudLayout = 0.f;
+    float g_AmmoHudScale = 1.f;
     float g_GunAutoPose = 1.f;
     float g_VrCrosshairScale = 0.5f;
     bool g_VrCrosshairDot = true;
@@ -513,6 +515,7 @@ namespace bmvr
     bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
     bool g_ActionGrabAnyTime = true;  // Simulation preset (user 2026-12-08; Casual 2026-12-05 off)
     std::string g_WeaponPresetCustom;
+    std::string g_HudPresetCustom;
     bool g_ChamberPlusOne = true;    // Simulation preset (user 2026-12-08)
     bool g_MagCaptureEasy = false;   // Simulation preset: precise fit (user 2026-12-08)
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
@@ -1182,6 +1185,10 @@ namespace bmvr
                 g_HandHudRoll = std::clamp(static_cast<float>(atof(val)), -180.f, 180.f);
             else if (std::strcmp(n, "HudLeadingZeros") == 0)
                 g_HudLeadingZeros = static_cast<float>(std::clamp(atoi(val), 0, 2));
+            else if (std::strcmp(n, "AmmoHudLayout") == 0)
+                g_AmmoHudLayout = static_cast<float>(std::clamp(atoi(val), 0, 1));
+            else if (std::strcmp(n, "AmmoHudScale") == 0)
+                g_AmmoHudScale = std::clamp(static_cast<float>(atof(val)), 0.5f, 2.f);
             else if (std::strcmp(n, "GunAutoPose") == 0)
                 g_GunAutoPose = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "MenuBackgroundSize") == 0)
@@ -1962,6 +1969,8 @@ namespace bmvr
                 g_ActionGrabAnyTime = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponPresetCustom") == 0)
                 g_WeaponPresetCustom = val;
+            else if (std::strcmp(n, "HudPresetCustom") == 0)
+                g_HudPresetCustom = val;
             else if (std::strcmp(n, "MagCaptureEasy") == 0)
                 g_MagCaptureEasy = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ChamberPlusOne") == 0)

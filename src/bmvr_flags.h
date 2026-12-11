@@ -313,9 +313,19 @@ namespace bmvr
     // Replaces the VrCrosshair / VrLaserBeam switches (still read once as a
     // migration when AimMarker is missing).
     extern float g_AimMarker;
-    // Dim "0" backing digits on the wrist HUD (HudLeadingZeros, DEBUG row, user 2026-11-27:
+    // Dim "0" backing digits on the wrist HUD (HudLeadingZeros, user 2026-11-27:
     // "006" rockets looks lame): 0 = shown everywhere, 1 = off on ammo, 2 = off on ammo + health.
+    // Player row in HUD since 2026-12-11 (HUD style covers it).
     extern float g_HudLeadingZeros;
+    // Ammo HUD layout (AmmoHudLayout, user 2026-12-11): which built-in per-weapon
+    // table places the ammo panel: 0 = Standard, 1 = Compact (smaller, the user's
+    // headset tuning). Each layout has its own tuning file (ammo_hud::Path).
+    extern float g_AmmoHudLayout;
+    // Ammo HUD size (AmmoHudScale): multiplier on the per-weapon panel size.
+    extern float g_AmmoHudScale;
+    // HUD style "Custom" copy of the rows the style covers ("Key=v,...",
+    // vr_settings_panel.cpp StyleNext), as g_WeaponPresetCustom for Gunplay style.
+    extern std::string g_HudPresetCustom;
     // Gun auto pose (GunAutoPose, DEBUG row, vm_autopose): mod guns whose model
     // differs from Black Mesa's are moved so barrel + fist match Black Mesa's.
     // 0 = off, 1 = guns without hand tuning for that game (default), 2 = every

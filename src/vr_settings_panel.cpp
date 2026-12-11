@@ -337,16 +337,32 @@ namespace
             { "Gun weight: one-hand droop", RowKind::Number, "GunWeightDroop", nullptr, &bmvr::g_GunWeightDroop, 0.5f, 0.f, 6.f, "%.1f\xB0" },
             { "Gun weight: heavy lift, dip on letting go", RowKind::Toggle, "GunWeightLift", &bmvr::g_GunWeightLift, nullptr, 0, 0, 0, nullptr },
             { "Recoil through gun weight", RowKind::Toggle, "GunWeightRecoil", &bmvr::g_GunWeightRecoil, nullptr, 0, 0, 0, nullptr },
-            // Hands, hand HUD and the weapon menu (user 2026-11-19: one group). The
-            // developer rows (size, gun hand, roll, HUD offsets) only show with
-            // "Show developer rows"; the tab reset covers them.
-            { "HANDS & HUD", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Wrist HUD (user 2026-12-11: own section, one style on top like Gunplay style).
+            // HUD style (StyleSets "hudstyle"): Standard / Compact set health size, ammo
+            // layout + size and leading zeros; a change shows Custom. Config keys kept
+            // (HandHudSize = Health HUD size). Placement rows Up..Roll are developer rows.
+            { "HUD", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Health/ammo on the hands", RowKind::Toggle, "VrHandHud", &bmvr::g_HandHud, nullptr, 0, 0, 0, nullptr },
+            { "HUD style", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudstyle" },
+            // Health HUD placement presets (rows Up..Roll below): On top / Back of hand / Palm.
+            { "Health HUD placement", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudspot" },
+            { "Health HUD size", RowKind::Number, "HandHudSize", nullptr, &bmvr::g_HandHudSize, 0.25f, 1.f, 6.f, "%.2f" },
+            // Built-in per-weapon table (ammo_hud::Builtin); the DEBUG "AMMO HUD" rows tune the one in use.
+            { "Ammo HUD layout", RowKind::Choice, "AmmoHudLayout", nullptr, &bmvr::g_AmmoHudLayout, 1.f, 0.f, 1.f, "Standard|Compact" },
+            { "Ammo HUD size", RowKind::Number, "AmmoHudScale", nullptr, &bmvr::g_AmmoHudScale, 0.05f, 0.5f, 2.f, "%.2fx" },
+            // Dim "0" digits in front of the numbers (user 2026-11-27: "006" rockets).
+            { "Leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
+            { "Up from the hand", RowKind::Number, "HandHudUp", nullptr, &bmvr::g_HandHudUp, 0.25f, -4.f, 8.f, "%+.2f" },
+            { "Forward (- = to the wrist)", RowKind::Number, "HandHudForward", nullptr, &bmvr::g_HandHudForward, 0.25f, -8.f, 8.f, "%+.2f" },
+            { "Sideways (+ = left)", RowKind::Number, "HandHudSide", nullptr, &bmvr::g_HandHudSide, 0.25f, -6.f, 6.f, "%+.2f" },
+            { "Tilt", RowKind::Number, "HandHudTilt", nullptr, &bmvr::g_HandHudTilt, 2.f, -90.f, 90.f, "%+.0f\xB0" },
+            { "Roll toward you", RowKind::Number, "HandHudRoll", nullptr, &bmvr::g_HandHudRoll, 2.f, -180.f, 180.f, "%+.0f\xB0" },
             { "Red edges when hit", RowKind::Toggle, "DamageFlash", &bmvr::g_DamageFlash, nullptr, 0, 0, 0, nullptr },
             { "Hit flash strength", RowKind::Number, "DamageFlashStrength", nullptr, &bmvr::g_DamageFlashStrength, 0.1f, 0.1f, 1.f, "%.1f" },
-            // HUD placement presets (rows Up..Roll below): On top / Back of hand / Palm.
-            { "HUD placement", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudspot" },
-            { "HUD size", RowKind::Number, "HandHudSize", nullptr, &bmvr::g_HandHudSize, 0.25f, 1.f, 6.f, "%.2f" },
+            // Hands and the weapon menu (user 2026-11-19 one group with the HUD; split 2026-12-11).
+            // The developer rows (size, gun hand, roll) only show with "Show developer rows";
+            // the tab reset covers them.
+            { "HANDS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Weapon menu tilt", RowKind::Toggle, "WeaponMenuTilt", &bmvr::g_WeaponMenuTilt, nullptr, 0, 0, 0, nullptr },
             // Gloves are always built from the installed game's own first-person arms.
             { "Hand size", RowKind::Number, "VrHandsBlackMesaScale", nullptr, &bmvr::g_VrHandsBlackMesaScale, 0.05f, 0.4f, 1.5f, "%.2f" },
@@ -354,12 +370,7 @@ namespace
             // User 2026-12-02: the glove overlay is shaded unlike the gun's own hands.
             { "Off hand drawn by the game", RowKind::Toggle, "VrEngineOffHand", &bmvr::g_EngineOffHand, nullptr, 0, 0, 0, nullptr },
             { "Hand roll (thumb up)", RowKind::Number, "VrHandsRollDeg", nullptr, &bmvr::g_VrHandsRollDeg, 5.f, -135.f, 135.f, "%+.0f\xB0" },
-            { "Up from the hand", RowKind::Number, "HandHudUp", nullptr, &bmvr::g_HandHudUp, 0.25f, -4.f, 8.f, "%+.2f" },
-            { "Forward (- = to the wrist)", RowKind::Number, "HandHudForward", nullptr, &bmvr::g_HandHudForward, 0.25f, -8.f, 8.f, "%+.2f" },
-            { "Sideways (+ = left)", RowKind::Number, "HandHudSide", nullptr, &bmvr::g_HandHudSide, 0.25f, -6.f, 6.f, "%+.2f" },
-            { "Tilt", RowKind::Number, "HandHudTilt", nullptr, &bmvr::g_HandHudTilt, 2.f, -90.f, 90.f, "%+.0f\xB0" },
-            { "Roll toward you", RowKind::Number, "HandHudRoll", nullptr, &bmvr::g_HandHudRoll, 2.f, -180.f, 180.f, "%+.0f\xB0" },
-            // Left column: gunplay + hands & HUD; right: flashlight, grip, aiming, grenades, ammo feedback ...
+            // Left column: gunplay + HUD + hands; right: flashlight, grip, aiming, grenades, ammo feedback ...
             // (user 2026-11-23/24 order; 2026-12-05: gunplay on top of the tab, break moved for balance).
             { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "FLASHLIGHT", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -761,8 +772,6 @@ namespace
             { "Head hold: angle", RowKind::Number, "PoseHoldDeg", nullptr, &bmvr::g_PoseHoldDeg, 0.02f, 0.f, 1.f, "%.2f\xB0" },
             { "Head hold: distance", RowKind::Number, "PoseHoldMm", nullptr, &bmvr::g_PoseHoldMm, 0.5f, 0.f, 20.f, "%.1f mm" },
             { "Freeze head pose", RowKind::Toggle, nullptr, &bmvr::g_FreezeHead, nullptr, 0, 0, 0, nullptr },
-            // User 2026-11-27: "006" rockets; A/B the HUD without the dim leading zeros.
-            { "HUD leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
             // Report 2026-12-06 (roomscale sluggish/nauseating vs HL2VR): off = old follow.
             { "ROOMSCALE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Body keeps up, view held only at walls", RowKind::Toggle, nullptr, &bmvr::g_RoomscaleKeepUp, nullptr, 0, 0, 0, nullptr },
@@ -1583,11 +1592,13 @@ namespace
         }
         return -1;
     }
-    std::string GunplayText();
+    struct StyleSet;
+    const StyleSet* FindStyleSet(const char* id);
+    std::string StyleText(const StyleSet& s);
     std::string PresetText(const Row& r)
     {
-        if (r.fmt && std::strcmp(r.fmt, "gunplay") == 0)
-            return GunplayText();
+        if (const StyleSet* s = FindStyleSet(r.fmt))
+            return StyleText(*s);
         const PresetSet* p = FindPresetSet(r.fmt);
         if (!p)
             return {};
@@ -1597,42 +1608,73 @@ namespace
         return std::string(p->items[i].name) + (i == p->def ? " (default)" : "");
     }
 
+    // Style presets with a kept Custom (Gunplay style, HUD style). A preset sets
+    // the rows it covers; changing one of them shows Custom. Leaving Custom keeps
+    // a copy of those rows (config key customKey), picking Custom brings it back,
+    // so trying a preset never loses your own mix.
     // Gunplay style (docs plan bmvr-gunplay-presets, user 2026-12-05): Arcade =
     // button reloads; Casual = manual reloads as in 26768221.5 plus the newer
-    // help; Simulation = every manual step (default, user 2026-12-08). A preset sets the rows it
-    // covers; changing one of them shows Custom. Leaving Custom keeps a copy of
-    // those rows (config WeaponPresetCustom), picking Custom brings it back, so
-    // trying a preset never loses your own mix.
+    // help; Simulation = every manual step (default, user 2026-12-08).
+    // HUD style (user 2026-12-11): Standard = the built-in HUD, Compact = the
+    // user's headset tuning (smaller ammo panels close to the gun, health 1.25,
+    // no leading zeros). Health placement stays its own preset row.
     bool WriteConfigValues(const std::vector<std::pair<std::string, std::string>>& kv,
         const std::vector<std::string>& drop);
-    struct GunplayField { const char* key; bool* b; float* f; };
-    const GunplayField kGunplayFields[] = {
-        { "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr },
-        { "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr },
-        { "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr },
-        { "MagSlideIn", &bmvr::g_MagSlideIn, nullptr },
-        { "MagCaptureEasy", &bmvr::g_MagCaptureEasy, nullptr },
-        { "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr },
-        { "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr },
-        { "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr },
-        { "VrRecoil", &bmvr::g_VrRecoil, nullptr },
-        { "AimMarker", nullptr, &bmvr::g_AimMarker },
+    struct StyleField { const char* key; bool* b; float* f; };
+    struct StylePreset { const char* name; std::vector<float> v; };   // v < 0 = row not covered
+    struct StyleSet
+    {
+        const char* id;
+        const char* logName;
+        std::vector<StyleField> fields;
+        std::vector<StylePreset> presets;
+        int def;                     // preset = the built-in defaults (bmvr_flags.cpp)
+        std::string* custom;         // kept Custom copy
+        const char* customKey;
     };
-    constexpr int kGunplayFieldCount = static_cast<int>(sizeof(kGunplayFields) / sizeof(kGunplayFields[0]));
-    struct GunplayPreset { const char* name; float v[kGunplayFieldCount]; };
-    // Stacked (user 2026-12-08): Arcade = every row off, Casual = physical .. reload guides,
-    // Simulation = all of them (easy catch off = "precise fit" on). Simulation's aim marker:
-    // guns without sights (was off).
-    //                      physical discard 2shells slidein easy guides grabany +1  recoil aim
-    const GunplayPreset kGunplayPresets[] = {
-        { "Arcade",     { 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 2.f } },
-        { "Casual",     { 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 2.f } },
-        { "Simulation", { 1.f, 1.f, 1.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 1.f } },
-    };
-    constexpr int kGunplayPresetCount = static_cast<int>(sizeof(kGunplayPresets) / sizeof(kGunplayPresets[0]));
-    constexpr int kGunplayDefault = 2;   // Simulation = the built-in defaults (bmvr_flags.cpp; user 2026-12-08)
-    float GunplayGet(const GunplayField& f) { return f.b ? (*f.b ? 1.f : 0.f) : *f.f; }
-    void GunplaySet(const GunplayField& f, float v)
+    const std::vector<StyleSet>& StyleSets()
+    {
+        static const std::vector<StyleSet> sets = {
+            { "gunplay", "gunplay",
+              { { "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr },
+                { "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr },
+                { "ShotgunTwoShells", &bmvr::g_ShotgunTwoShells, nullptr },
+                { "MagSlideIn", &bmvr::g_MagSlideIn, nullptr },
+                { "MagCaptureEasy", &bmvr::g_MagCaptureEasy, nullptr },
+                { "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr },
+                { "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr },
+                { "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr },
+                { "VrRecoil", &bmvr::g_VrRecoil, nullptr },
+                { "AimMarker", nullptr, &bmvr::g_AimMarker } },
+              // Stacked (user 2026-12-08): Arcade = every row off, Casual = physical .. reload guides,
+              // Simulation = all of them (easy catch off = "precise fit" on). Simulation's aim marker:
+              // guns without sights (was off).
+              //                physical discard 2shells slidein easy guides grabany +1  recoil aim
+              { { "Arcade",     { 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 2.f } },
+                { "Casual",     { 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 2.f } },
+                { "Simulation", { 1.f, 1.f, 1.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 1.f } } },
+              2, &bmvr::g_WeaponPresetCustom, "WeaponPresetCustom" },
+            { "hudstyle", "HUD style",
+              { { "HandHudSize", nullptr, &bmvr::g_HandHudSize },
+                { "AmmoHudLayout", nullptr, &bmvr::g_AmmoHudLayout },
+                { "AmmoHudScale", nullptr, &bmvr::g_AmmoHudScale },
+                { "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros } },
+              //              health  ammo layout  ammo size  leading zeros
+              { { "Standard", { 2.5f, 0.f, 1.f, 0.f } },
+                { "Compact",  { 1.25f, 1.f, 1.f, 2.f } } },
+              0, &bmvr::g_HudPresetCustom, "HudPresetCustom" },
+        };
+        return sets;
+    }
+    const StyleSet* FindStyleSet(const char* id)
+    {
+        for (const StyleSet& s : StyleSets())
+            if (id && std::strcmp(s.id, id) == 0)
+                return &s;
+        return nullptr;
+    }
+    float StyleGet(const StyleField& f) { return f.b ? (*f.b ? 1.f : 0.f) : *f.f; }
+    void StyleSetValue(const StyleField& f, float v)
     {
         if (v < 0.f)
             return;
@@ -1642,47 +1684,48 @@ namespace
             *f.f = v;
     }
     // Index of the preset the rows match, or -1 (Custom).
-    int GunplayIndex()
+    int StyleIndex(const StyleSet& s)
     {
-        for (int i = 0; i < kGunplayPresetCount; ++i)
+        for (size_t i = 0; i < s.presets.size(); ++i)
         {
+            const std::vector<float>& v = s.presets[i].v;
             bool match = true;
-            for (int k = 0; k < kGunplayFieldCount && match; ++k)
-                match = kGunplayPresets[i].v[k] < 0.f || std::fabs(GunplayGet(kGunplayFields[k]) - kGunplayPresets[i].v[k]) <= 1e-3f;
+            for (size_t k = 0; k < s.fields.size() && match; ++k)
+                match = v[k] < 0.f || std::fabs(StyleGet(s.fields[k]) - v[k]) <= 1e-3f;
             if (match)
-                return i;
+                return static_cast<int>(i);
         }
         return -1;
     }
     // "Key=value,Key=value" of the covered rows now.
-    std::string GunplayCustomNow()
+    std::string StyleCustomNow(const StyleSet& s)
     {
-        std::string s;
-        for (const GunplayField& f : kGunplayFields)
+        std::string out;
+        for (const StyleField& f : s.fields)
         {
             char buf[64]{};
-            _snprintf(buf, sizeof(buf) - 1, "%s%s=%g", s.empty() ? "" : ",", f.key, GunplayGet(f));
-            s += buf;
+            _snprintf(buf, sizeof(buf) - 1, "%s%s=%g", out.empty() ? "" : ",", f.key, StyleGet(f));
+            out += buf;
         }
-        return s;
+        return out;
     }
     // Rows back from a saved copy (unknown keys skipped, missing ones left as they are).
-    bool GunplayRestoreCustom(const std::string& s)
+    bool StyleRestoreCustom(const StyleSet& s, const std::string& saved)
     {
         int n = 0;
         size_t p = 0;
-        while (p < s.size())
+        while (p < saved.size())
         {
-            size_t e = s.find(',', p);
+            size_t e = saved.find(',', p);
             if (e == std::string::npos)
-                e = s.size();
-            const std::string item = s.substr(p, e - p);
+                e = saved.size();
+            const std::string item = saved.substr(p, e - p);
             const size_t eq = item.find('=');
             if (eq != std::string::npos)
-                for (const GunplayField& f : kGunplayFields)
+                for (const StyleField& f : s.fields)
                     if (item.compare(0, eq, f.key) == 0 && std::strlen(f.key) == eq)
                     {
-                        GunplaySet(f, static_cast<float>(std::atof(item.c_str() + eq + 1)));
+                        StyleSetValue(f, static_cast<float>(std::atof(item.c_str() + eq + 1)));
                         ++n;
                     }
             p = e + 1;
@@ -1690,50 +1733,51 @@ namespace
         return n > 0;
     }
     // A saved Custom copy that is not just one of the presets.
-    bool GunplayHasCustom()
+    bool StyleHasCustom(const StyleSet& s)
     {
-        if (bmvr::g_WeaponPresetCustom.empty())
+        if (s.custom->empty())
             return false;
-        float saved[kGunplayFieldCount];
-        for (int k = 0; k < kGunplayFieldCount; ++k)
-            saved[k] = GunplayGet(kGunplayFields[k]);
-        GunplayRestoreCustom(bmvr::g_WeaponPresetCustom);
-        const bool custom = GunplayIndex() < 0;
-        for (int k = 0; k < kGunplayFieldCount; ++k)
-            GunplaySet(kGunplayFields[k], saved[k]);
+        std::vector<float> saved;
+        for (const StyleField& f : s.fields)
+            saved.push_back(StyleGet(f));
+        StyleRestoreCustom(s, *s.custom);
+        const bool custom = StyleIndex(s) < 0;
+        for (size_t k = 0; k < s.fields.size(); ++k)
+            StyleSetValue(s.fields[k], saved[k]);
         return custom;
     }
-    std::string GunplayText()
+    std::string StyleText(const StyleSet& s)
     {
-        const int i = GunplayIndex();
+        const int i = StyleIndex(s);
         if (i < 0)
             return "Custom";
-        return std::string(kGunplayPresets[i].name) + (i == kGunplayDefault ? " (default)" : "");
+        return std::string(s.presets[i].name) + (i == s.def ? " (default)" : "");
     }
-    // A click: Arcade -> Casual -> Simulation -> Custom (when a copy is kept) -> Arcade.
-    void GunplayNext()
+    // A click: presets in order -> Custom (when a copy is kept) -> the first preset.
+    void StyleNext(const StyleSet& s)
     {
-        const int cur = GunplayIndex();
+        const int cur = StyleIndex(s);
         if (cur < 0)
         {
             // Leaving Custom: keep it (the panel's close only writes rows).
-            bmvr::g_WeaponPresetCustom = GunplayCustomNow();
-            const bool ok = WriteConfigValues({ { "WeaponPresetCustom", bmvr::g_WeaponPresetCustom } }, {});
-            Game::logMsg("VR settings: gunplay Custom kept (%s)%s", bmvr::g_WeaponPresetCustom.c_str(), ok ? "" : ", NOT saved");
+            *s.custom = StyleCustomNow(s);
+            const bool ok = WriteConfigValues({ { s.customKey, *s.custom } }, {});
+            Game::logMsg("VR settings: %s Custom kept (%s)%s", s.logName, s.custom->c_str(), ok ? "" : ", NOT saved");
         }
+        const int count = static_cast<int>(s.presets.size());
         const int next = cur < 0 ? 0 : cur + 1;
-        if (next >= kGunplayPresetCount)
+        if (next >= count)
         {
-            if (GunplayHasCustom() && GunplayRestoreCustom(bmvr::g_WeaponPresetCustom))
+            if (StyleHasCustom(s) && StyleRestoreCustom(s, *s.custom))
             {
-                Game::logMsg("VR settings: gunplay preset = Custom (%s)", bmvr::g_WeaponPresetCustom.c_str());
+                Game::logMsg("VR settings: %s preset = Custom (%s)", s.logName, s.custom->c_str());
                 return;
             }
         }
-        const GunplayPreset& p = kGunplayPresets[next % kGunplayPresetCount];
-        for (int k = 0; k < kGunplayFieldCount; ++k)
-            GunplaySet(kGunplayFields[k], p.v[k]);
-        Game::logMsg("VR settings: gunplay preset = %s", p.name);
+        const StylePreset& p = s.presets[next % count];
+        for (size_t k = 0; k < s.fields.size(); ++k)
+            StyleSetValue(s.fields[k], p.v[k]);
+        Game::logMsg("VR settings: %s preset = %s", s.logName, p.name);
     }
 
     // Name of a Choice row's current value ("" if out of range).
@@ -2099,7 +2143,7 @@ namespace
             return !g_Roomscale;
         if (is({ "DamageFlashStrength" }))
             return !g_DamageFlash;
-        if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll" }))
+        if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "AmmoHudLayout", "AmmoHudScale", "HudLeadingZeros" }))
             return !g_HandHud;
         if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagSlideIn", "MagCaptureEasy",
                 "CrossbowLeftHandle", "ActionGrabAnyTime", "FastFireAfterReload", "ShotgunSlamFire" }))
@@ -4539,9 +4583,9 @@ void VR::UpdateSettingsPanel()
     }
     case RowKind::Preset:
     {
-        if (r.fmt && std::strcmp(r.fmt, "gunplay") == 0)
+        if (const StyleSet* st = FindStyleSet(r.fmt))
         {
-            GunplayNext();
+            StyleNext(*st);
             break;
         }
         const PresetSet* p = FindPresetSet(r.fmt);

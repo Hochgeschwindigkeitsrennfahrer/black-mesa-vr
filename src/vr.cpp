@@ -16922,7 +16922,8 @@ namespace
         // Per-weapon placement on top (VR panel DEBUG "AMMO HUD", VR/ammo_hud.txt;
         // VR::SyncAmmoHudRows keeps the globals on the held weapon's values).
         // Sideways + = away from the gun.
-        const float size = (std::max)(0.25f, bmvr::g_AmmoHudSize);
+        // Per-weapon size times the player's "Ammo HUD size" (AmmoHudScale).
+        const float size = (std::max)(0.25f, bmvr::g_AmmoHudSize) * std::clamp(bmvr::g_AmmoHudScale, 0.5f, 2.f);
         const Vector center = ctrlPos + right * (inward * (kBeside + bmvr::g_AmmoHudSide))
             + fwd * (bmvr::g_AmmoHudForward - kBack) + up * (kUp + bmvr::g_AmmoHudUp);
         Vector face = right * inward;
@@ -20540,9 +20541,18 @@ namespace ammo_hud
     std::string g_HeldKey;   // weapon the panel rows show (render thread)
     bool g_Loaded = false;
 
+    // Ammo HUD layout (AmmoHudLayout, HUD style): 0 Standard, 1 Compact.
+    bool Compact() { return bmvr::g_AmmoHudLayout >= 0.5f; }
+
     // Per game: Blue Shift's guns sit differently in the hand, so its tuning
-    // (ammo_hud.bshift.txt) must not move Black Mesa's panels.
-    std::string Path() { return bmvr::VrFilePath(bmvr::IsBlueShift() ? "ammo_hud.bshift.txt" : "ammo_hud.txt"); }
+    // (ammo_hud.bshift.txt) must not move Black Mesa's panels. Per layout too:
+    // the DEBUG rows tune the layout in use (user 2026-12-11).
+    std::string Path()
+    {
+        if (bmvr::IsBlueShift())
+            return bmvr::VrFilePath(Compact() ? "ammo_hud.bshift.compact.txt" : "ammo_hud.bshift.txt");
+        return bmvr::VrFilePath(Compact() ? "ammo_hud.compact.txt" : "ammo_hud.txt");
+    }
 
     // Built-in per-weapon values = the user's headset tuning (2026-11-27, mp5/rpg 2026-12-09;
     // VR/ammo_hud.txt then, incl. health side + gap); the file still overrides per weapon.
@@ -20564,6 +20574,23 @@ namespace ammo_hud
             { "snark", { 1.25f, -0.75f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
             { "tripmine", { 1.f, -0.75f, 2.25f, 0.f, 65.f, -10.f, 2.f, 0.f, 0.f } },
         };
+        // Compact layout (HUD style Compact, user 2026-12-11): the user's headset
+        // tuning, smaller panels close to the gun (size 1 = half the Standard 2).
+        static const Row kRowsCompact[] = {
+            { "357", { 0.5f, -0.75f, 1.5f, 0.f, 0.f, 0.f, 1.f, 3.f, -0.15f } },
+            { "crossbow", { 3.25f, 0.75f, 2.25f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f } },
+            { "gauss", { 6.f, 1.75f, 6.5f, 0.f, 90.f, 60.f, 1.25f, 0.f, 0.f } },
+            { "glock", { 0.f, -0.25f, 2.75f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
+            { "gluon", { 1.5f, 0.75f, -3.75f, 70.f, 90.f, 0.f, 1.f, 0.f, 0.f } },
+            { "grenade", { -1.25f, -0.5f, 0.f, -5.f, 5.f, 0.f, 1.f, 1.f, 0.f } },
+            { "hgun", { 2.5f, 3.25f, 4.f, -5.f, 75.f, 20.f, 1.25f, 0.f, 0.f } },
+            { "mp5", { -0.5f, -0.25f, 3.f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.1f } },
+            { "rpg", { 5.f, 1.25f, 0.25f, 20.f, 90.f, 0.f, 1.25f, 0.f, 0.f } },
+            { "satchel", { -2.5f, 0.25f, -0.25f, 0.f, 25.f, 0.f, 1.f, 0.f, 0.f } },
+            { "shotgun", { 3.25f, 0.25f, 2.25f, -5.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
+            { "snark", { 1.25f, -0.75f, 1.5f, 0.f, 60.f, 0.f, 1.f, 0.f, 0.f } },
+            { "tripmine", { 1.f, -0.75f, 2.25f, 20.f, 65.f, -10.f, 1.f, 0.f, 0.f } },
+        };
         // Blue Shift: the user's headset tuning there (2026-12-01, the 357
         // after its 7 cm move; the crossbow retuned once it sat on the hand).
         static const Row kRowsBlueShift[] = {
@@ -20577,8 +20604,15 @@ namespace ammo_hud
             { "shotgun", { 3.25f, 1.f, 1.25f, -5.f, -5.f, 0.f, 2.f, 1.f, 0.f } },
             { "snark", { 0.f, -1.25f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
         };
+        // Blue Shift has no Compact table yet: both layouts use its Standard one
+        // (the Compact tuning file still applies).
+        // TODO: tune Compact in Blue Shift, then add kRowsBlueShiftCompact.
         if (bmvr::IsBlueShift())
             for (const Row& r : kRowsBlueShift)
+                if (key == r.key)
+                    return r.p;
+        if (Compact())
+            for (const Row& r : kRowsCompact)
                 if (key == r.key)
                     return r.p;
         for (const Row& r : kRows)
@@ -20620,7 +20654,8 @@ namespace ammo_hud
             Game::logMsg("Ammo HUD tuning: save failed %s", Path().c_str());
             return;
         }
-        out << "# Ammo HUD placement per weapon (VR panel DEBUG rows \"AMMO HUD\"), on top of the built-in spot.\n";
+        out << "# Ammo HUD placement per weapon (VR panel DEBUG rows \"AMMO HUD\"), on top of the built-in spot,\n";
+        out << "# for the " << (Compact() ? "Compact" : "Standard") << " ammo HUD layout.\n";
         out << "# key forward side(+ = away from the gun) up tilt turn roll size health gap   (units; degrees; size 2 = default;\n";
         out << "# health = health panel beside the ammo panel with both hands on the gun: 0 above, 1 left, 2 right, 3 below;\n";
         out << "# gap = extra space between those two panels, in panel widths)\n";
@@ -20696,6 +20731,15 @@ void VR::SyncAmmoHudRows()
     }
     static ammo_hud::Place s_last;
     static bool s_init = false;
+    static bool s_compact = false;
+    if (s_init && ammo_hud::Compact() != s_compact)
+    {
+        // Layout switched (HUD style / "Ammo HUD layout"): its own table and file.
+        ammo_hud::g_Place.clear();
+        ammo_hud::g_Loaded = false;
+        s_init = false;
+    }
+    s_compact = ammo_hud::Compact();
     if (!s_init || key != ammo_hud::g_HeldKey)
     {
         s_init = true;
