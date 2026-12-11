@@ -27917,7 +27917,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
     };
     // Back on top once the reload has filled the magazine (the count went
     // up), or after 4 s without it (no reload came: the count as it was).
-    if (w.parked && clip >= 0 && (clip > w.parkClip || now - w.parkMs > 4000))
+    // Not while the mod still holds the game's reload button: the game then
+    // reloads again from the full count + 1 and its refill caps it back,
+    // losing the round (fast fire after a reload finished the first reload
+    // inside the 200 ms hold, user 2026-12-11).
+    const bool reloadHeld = s_pulseReload && now < s_pulseUntil;
+    if (w.parked && clip >= 0 && !reloadHeld && (clip > w.parkClip || now - w.parkMs > 4000))
     {
         if (writeClip(clip + 1, true))
         {
