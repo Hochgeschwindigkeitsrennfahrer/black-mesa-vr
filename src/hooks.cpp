@@ -19559,9 +19559,10 @@ void Hooks::EnsureWeaponShootOriginHooks()
             // call eax (slot 0x558); test al, al; je +0D (74 / jmp = EB); ...; call [eax+0x470] (Weapon_Switch)
             { Offsets::kBmWeaponEquipSwitchJeInsn_Server, "FFD084C0??0D8B078BCF6A0056FF9070040000", 4,
               "server pickup auto-switch (weapon Equip)", &s_AutoSwitchEquipInsn },
-            // cmp dword [edi+0x4E0], 0; jne +18 (75 / jmp = EB); push 0; push 0; push "!HEV_AMO0"; mov ecx, ebx
-            { Offsets::kShotgunEmptySwitchJneInsn_Server, "83BFE004000000??186A006A0068????????8BCB", 7,
-              "server shotgun empty auto-switch", &s_AutoSwitchShotgunInsn },
+            // cmp dword [edi+0x4E0], 0; jne +18; push 0 (6A 00 / jmp +0E = EB 0E); push 0; push "!HEV_AMO0";
+            // mov ecx, ebx; call SetSuitUpdate; push edi; mov ecx, ebx; call SwitchToNextBestWeapon
+            { Offsets::kShotgunEmptyHevPushInsn_Server, "83BFE0040000007518????6A0068????????8BCBE8????????578BCBE8", 9,
+              "server shotgun empty HEV line", &s_ShotgunHevPushInsn },
         };
         for (const Site& st : sites)
         {
@@ -22424,29 +22425,175 @@ bool __fastcall Hooks::dShouldSwitchWeapon(void* rules, void* edx, void* player,
     return game;
 }
 
-// The RPG and the throwables run dry in one shared ItemPostFrame (offsets.h
-// kExhaustibleEmptySwitchReturn_Server) that switches without the no-autoswitch flag. With
-// AutoSwitchEmpty off that switch is refused (no HEV line either: it plays only after a switch);
-// the RPG stays in the hand like the other guns, and VR::UpdateEmptyAutoSwitch empties the hands
-// for the throwables instead of drawing another weapon (user 2026-12-11).
+// Empty weapons that switch on their own, without the no-autoswitch flag (user 2026-12-11):
+// - the RPG and the throwables, from one shared ItemPostFrame (kExhaustibleEmptySwitchReturn_Server),
+//   whose HEV "ammo depleted" plays only after a switch;
+// - the shotgun's reload start (kShotgunEmptySwitchReturn_Server), whose HEV call the mod skips.
+// With AutoSwitchEmpty off the switch is refused: the RPG and the shotgun stay in the hand like the
+// other guns, VR::UpdateEmptyAutoSwitch empties the hands for the throwables. The game asks every
+// frame while the weapon stays empty, so "ammo depleted" is played here once per empty spell (a
+// new weapon, or no ask for 0.5 s of game time, so a pause does not repeat it); for the RPG only
+// once its last rocket is fired (VR sets s_RpgLastRocketFiredTick), like the guns' last shot.
+namespace
+{
+    bool ServerCurTime(float& out)
+    {
+        static uintptr_t s_base = 0;
+        if (!s_base)
+            s_base = reinterpret_cast<uintptr_t>(GetModuleHandleA("server.dll"));
+        if (!s_base)
+            return false;
+        bool ok = false;
+        BMVR_TRY
+        {
+            const uintptr_t gp = *reinterpret_cast<uintptr_t*>(s_base + Offsets::kServerGpGlobalsPtr_Server);
+            if (gp)
+            {
+                out = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_curtime);
+                ok = true;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            ok = false;
+        }
+        return ok;
+    }
+
+    // The RPG's vtable, once its ItemPostFrame slot was checked; 0 = unknown (then the RPG gets its
+    // line when it is refused first, as the throwables).
+    uintptr_t RpgVtable()
+    {
+        static int s_state = 0;   // 0 untried, 1 ok, -1 no
+        static uintptr_t s_vt = 0;
+        if (s_state == 0)
+        {
+            const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA("server.dll"));
+            s_state = -1;
+            if (base)
+            {
+                BMVR_TRY
+                {
+                    const uintptr_t vt = base + Offsets::kCWeapon_RPG_Vtable_Server;
+                    if (*reinterpret_cast<uintptr_t*>(vt + 0x45C) == base + Offsets::kCWeapon_RPG_ItemPostFrame_Server)
+                    {
+                        s_vt = vt;
+                        s_state = 1;
+                    }
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER)
+                {
+                }
+            }
+            Game::logMsg("Empty auto-switch: RPG vtable %s", s_state > 0 ? "ok" : "not found (its HEV line at the refusal)");
+        }
+        return s_state > 0 ? s_vt : 0;
+    }
+
+    void PlayAmmoDepleted(void* player)
+    {
+        typedef void(__thiscall* tSetSuitUpdate)(void* player, const char* name, int fgroup, int noRepeat);
+        static tSetSuitUpdate s_fn = nullptr;
+        static int s_state = 0;
+        if (s_state == 0)
+        {
+            s_state = -1;
+            auto* p = reinterpret_cast<unsigned char*>(GetModuleHandleA("server.dll"));
+            // push ebp; mov ebp, esp; push esi; mov esi, ecx; push edi; or edi, -1; cmp byte [esi+0x94D], 0
+            if (p && CodeBytesMatch(p + Offsets::kCBasePlayer_SetSuitUpdate_Server, "558BEC568BF15783CFFF80BE4D09000000"))
+            {
+                s_fn = reinterpret_cast<tSetSuitUpdate>(p + Offsets::kCBasePlayer_SetSuitUpdate_Server);
+                s_state = 1;
+            }
+            else
+            {
+                Game::logMsg("SetSuitUpdate skipped (bytes/rva 0x%X): no HEV ammo line for refused switches",
+                    Offsets::kCBasePlayer_SetSuitUpdate_Server);
+                Game::noteMissingOffset("server SetSuitUpdate");
+            }
+        }
+        if (s_fn && player)
+        {
+            s_fn(player, "!HEV_AMO0", 0, 0);
+            Game::logMsg("HEV ammo depleted (played by the mod)");
+        }
+    }
+}
+
 bool __fastcall Hooks::dSwitchToNextBestWeapon(void* player, void* edx, void* current)
 {
     if (!hkSwitchToNextBestWeapon.fOriginal)
         return false;
-    if (!bmvr::g_AutoSwitchEmpty
-        && ServerRva(reinterpret_cast<uintptr_t>(_ReturnAddress())) == static_cast<uint32_t>(Offsets::kExhaustibleEmptySwitchReturn_Server))
+    const uint32_t ret = ServerRva(reinterpret_cast<uintptr_t>(_ReturnAddress()));
+    const bool shotgun = ret == static_cast<uint32_t>(Offsets::kShotgunEmptySwitchReturn_Server);
+    const bool exhaustible = ret == static_cast<uint32_t>(Offsets::kExhaustibleEmptySwitchReturn_Server);
+    if (!shotgun && !exhaustible)
+        return hkSwitchToNextBestWeapon.fOriginal(player, edx, current);
+    if (bmvr::g_AutoSwitchEmpty)
+    {
+        const bool switched = hkSwitchToNextBestWeapon.fOriginal(player, edx, current);
+        // The exhaustible path plays its own line after a switch; the shotgun's is skipped.
+        if (switched && shotgun && s_ShotgunHevSkipped)
+            PlayAmmoDepleted(player);
+        return switched;
+    }
+    static void* s_spellWeapon = nullptr;
+    static float s_lastAsk = -1.f;
+    static bool s_spellPlayed = false;
+    float now = 0.f;
+    const bool haveTime = ServerCurTime(now);
+    const bool newSpell = current != s_spellWeapon || !haveTime || now < s_lastAsk || now - s_lastAsk > 0.5f;
+    if (newSpell)
+    {
+        s_spellWeapon = current;
+        s_spellPlayed = false;
+    }
+    s_lastAsk = now;
+    bool isRpg = false;
+    if (exhaustible && current)
+    {
+        const uintptr_t vt = RpgVtable();
+        BMVR_TRY
+        {
+            isRpg = vt && *reinterpret_cast<uintptr_t*>(current) == vt;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            isRpg = false;
+        }
+    }
+    if (!s_spellPlayed)
+    {
+        // Shotgun: only when its own call is skipped (else the game played it already).
+        bool play = shotgun ? s_ShotgunHevSkipped : true;
+        if (isRpg)
+        {
+            // Only within a few seconds of the last rocket leaving the tube (the ask comes again
+            // every frame, also while that rocket is still in flight).
+            const unsigned long fired = s_RpgLastRocketFiredTick.load(std::memory_order_acquire);
+            play = fired != 0 && GetTickCount() - fired < 5000;
+            if (play)
+                s_RpgLastRocketFiredTick.store(0, std::memory_order_relaxed);
+        }
+        if (play)
+        {
+            s_spellPlayed = true;
+            PlayAmmoDepleted(player);
+        }
+    }
+    // Throwables only: VR empties the hands for them.
+    if (exhaustible && !isRpg)
     {
         s_EmptySwitchRefusedWeapon.store(current, std::memory_order_relaxed);
         s_EmptySwitchRefusedTick.store(GetTickCount() | 1u, std::memory_order_release);
-        return false;
     }
-    return hkSwitchToNextBestWeapon.fOriginal(player, edx, current);
+    return false;
 }
 
 // The game's auto-switches as one-byte code toggles (single atomic writes, so they can flip live):
 // - AutoSwitchEmpty off: ReloadOrSwitchWeapons `test al, 4` -> `or al, 4` = every weapon has
 //   ITEM_FLAG_NOAUTOSWITCHEMPTY, so an emptied weapon idles instead of SwitchToNextBestWeapon.
-//   The shotgun's reload start switches on its own without that flag: its `jne` -> `jmp` too.
+//   The shotgun's reload start switches on its own without that flag: dSwitchToNextBestWeapon.
 // - AutoSwitchPickup off: CBlackMesaBaseWeapon::Equip (0x490AE0) switches the new owner to the weapon
 //   on its own (slot 0x558 decides, the game rules are not asked); `je` over that Weapon_Switch ->
 //   `jmp`. Weapon_Equip's game-rules switch is blocked in dShouldSwitchWeapon.
@@ -22456,8 +22603,23 @@ void Hooks::ApplyAutoSwitchPatches()
     const Toggle toggles[] = {
         { s_AutoSwitchEmptyInsn, 0xA8, 0x0C, bmvr::g_AutoSwitchEmpty, "Empty-weapon" },
         { s_AutoSwitchEquipInsn, 0x74, 0xEB, bmvr::g_AutoSwitchPickup, "Pickup (weapon Equip)" },
-        { s_AutoSwitchShotgunInsn, 0x75, 0xEB, bmvr::g_AutoSwitchEmpty, "Shotgun empty-weapon" },
     };
+    // Shotgun: the game's HEV call before its empty switch is skipped once (2 bytes, never undone),
+    // only with the hook in place that plays the line instead.
+    if (s_ShotgunHevPushInsn && !s_ShotgunHevSkipped && hkSwitchToNextBestWeapon.pTarget)
+    {
+        s_ShotgunHevSkipped = true;
+        unsigned char* p = s_ShotgunHevPushInsn;
+        DWORD old = 0;
+        if (p[0] == 0x6A && p[1] == 0x00 && VirtualProtect(p, 2, PAGE_EXECUTE_READWRITE, &old))
+        {
+            p[1] = 0x0E;   // jmp +0E is EB 0E: write the offset first, then the opcode
+            p[0] = 0xEB;
+            VirtualProtect(p, 2, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), p, 2);
+            Game::logMsg("Shotgun empty HEV line: played by the mod");
+        }
+    }
     for (const Toggle& t : toggles)
     {
         if (!t.p)

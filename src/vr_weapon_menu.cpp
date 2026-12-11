@@ -1686,16 +1686,48 @@ void VR::EnterEmptyHands(const char* why)
 
 void VR::UpdateEmptyAutoSwitch()
 {
+    if (!m_GameplayEligible || !m_Game)
+        return;
+    // RPG: the game counts it empty (and refuses-to-switch from then on) as soon as the last
+    // rocket left the reserve, with that rocket still to fire. "Ammo depleted" waits for the shot
+    // that empties the tube with nothing left behind it, like the guns' last round.
+    {
+        static C_BaseEntity* s_rpg = nullptr;
+        static int s_lastNeed = -1, s_lastRounds = -1;
+        C_BaseEntity* active = ViewmodelIsRpg() ? m_Game->GetActiveWeaponEntity() : nullptr;
+        if (active != s_rpg)
+        {
+            s_rpg = active;
+            s_lastNeed = -1;
+            s_lastRounds = -1;
+        }
+        if (active && !bmvr::g_AutoSwitchEmpty)
+        {
+            int need = -1, inRel = -1;
+            m_Game->ReadWeaponReloadFlags(active, need, inRel);
+            const int clip = m_Game->ReadWeaponClip(active);
+            const int reserve = m_Game->ReadWeaponReserve(active);
+            const int rounds = reserve < 0 ? -1 : reserve + (clip > 0 ? clip : 0);
+            const bool fired = (need == 1 && s_lastNeed == 0)
+                || (rounds >= 0 && s_lastRounds >= 0 && rounds < s_lastRounds);
+            if (fired && s_lastRounds == 0)
+            {
+                Hooks::s_RpgLastRocketFiredTick.store(GetTickCount() | 1u, std::memory_order_release);
+                Game::logMsg("Empty auto-switch: RPG last rocket fired");
+            }
+            s_lastNeed = need;
+            s_lastRounds = rounds;
+        }
+    }
     const unsigned long t = Hooks::s_EmptySwitchRefusedTick.load(std::memory_order_acquire);
     // The game asks every frame while the weapon stays empty; a recent refusal = still empty.
-    if (t == 0 || GetTickCount() - t > 250 || m_EmptyHands || !m_GameplayEligible || !m_Game)
+    // Throwables only (the hook leaves the RPG and the shotgun out).
+    if (t == 0 || GetTickCount() - t > 250 || m_EmptyHands)
         return;
-    // Only for the weapon in the hand now: the refusals for an RPG kept in the hand go on until
-    // the next weapon is out, and must not empty the hands for that one (harness 2026-12-11).
+    // Only for the weapon in the hand now: a refusal for the weapon before must not empty the
+    // hands for the next one (harness 2026-12-11).
     void* refused = Hooks::s_EmptySwitchRefusedWeapon.load(std::memory_order_relaxed);
     if (!refused || refused != m_Game->ServerActiveWeapon())
-        return;
-    if (ViewmodelIsRpg())
         return;
     EnterEmptyHands("Empty throwable (Switch away when empty off)");
 }

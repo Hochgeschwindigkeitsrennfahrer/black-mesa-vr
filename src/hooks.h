@@ -328,12 +328,16 @@ public:
     // VR::UpdateEmptyAutoSwitch puts the hands empty for the throwables.
     static inline std::atomic<unsigned long> s_EmptySwitchRefusedTick{ 0 };
     static inline std::atomic<void*> s_EmptySwitchRefusedWeapon{ nullptr };   // server weapon refused
+    // VR -> server: the RPG's last rocket left the tube (GetTickCount); the next refused RPG switch
+    // plays "ammo depleted" then, like the guns' last shot, not when the last rocket left the reserve.
+    static inline std::atomic<unsigned long> s_RpgLastRocketFiredTick{ 0 };
     // One-byte auto-switch toggles (AutoSwitchEmpty / AutoSwitchPickup); called per CreateMove.
     static void ApplyAutoSwitchPatches();
     static inline bool s_AutoSwitchSitesTried = false;
     static inline unsigned char* s_AutoSwitchEmptyInsn = nullptr;
     static inline unsigned char* s_AutoSwitchEquipInsn = nullptr;
-    static inline unsigned char* s_AutoSwitchShotgunInsn = nullptr;
+    static inline unsigned char* s_ShotgunHevPushInsn = nullptr;   // permanent `jmp` over the game's HEV call
+    static inline bool s_ShotgunHevSkipped = false;
     static bool __cdecl dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* ang, void* owner);
     static void* __cdecl dProjectileCreate(int type, Vector* target, float speed, void* owner, void* thrower);
     static int __fastcall dGetAttachmentVec(void* ecx, void* edx, int number, Vector* origin, QAngle* angles);
