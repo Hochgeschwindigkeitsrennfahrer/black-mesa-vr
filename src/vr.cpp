@@ -28789,10 +28789,17 @@ void VR::UpdateMagReload(uint32_t& buttons)
     //   lets go;
     // - locked: a slap of the free hand on it, or a squeeze and a tug, sends
     //   it home and chambers from a seated magazine.
+    // A seated magazine feeds a round, also before the game's own refill of
+    // its count has landed (~1 s after the seat): racked in that gap, the
+    // handle went home empty with the full chamber click (user 2026-12-11:
+    // 4 of 6 MP5 reloads needed a second pull).
+    auto magFeeds = [&]() {
+        return w.mag == kLoaded && (clip > 0 || (w.seatShow > 0 && clip == w.seatFrom));
+    };
     auto mp5Home = [&](const char* how) {
         const bool fromNotch = w.handleLocked;
         w.handleLocked = false;
-        w.chambered = (w.mag == kLoaded) && clip > 0;
+        w.chambered = magFeeds();
         // Out of the notch: the gun's own handle slap; else the handle sound.
         sound(fromNotch ? bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Slap, def.boltSound)
                         : bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
@@ -28919,7 +28926,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 sound(def.boltSound);
         };
         if (def.slideLocksBack && !w.chambered && s_slideArmed && !s_boltFull
-            && w.mag == kLoaded && clip > 0 && pull < 0.85f)
+            && magFeeds() && pull < 0.85f)
         {
             s_slideArmed = false;
             s_boltFull = true;
@@ -28950,7 +28957,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // cycles (the glock slide then stays back). Blue Shift's crossbow:
             // the bolt is on the string (the game's own refill of its one
             // round may still be on its way).
-            w.chambered = (w.mag == kLoaded) && (clip > 0 || def.singleShot);
+            w.chambered = magFeeds() || (w.mag == kLoaded && def.singleShot);
             // Finishing a reload: home by itself, the hand stays on it.
             if (!wasChambered && w.chambered)
                 g_BoltRearm.store(true);
@@ -28963,7 +28970,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         {
             if (def.slideLocksBack && !w.chambered && s_slideArmed)
             {
-                w.chambered = (w.mag == kLoaded) && clip > 0;
+                w.chambered = magFeeds();
                 if (w.chambered)
                 {
                     chamberSound();
