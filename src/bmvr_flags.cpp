@@ -248,7 +248,8 @@ namespace bmvr
         const char* const kGestureZoneNames[kGestureZoneCount] = { "left shoulder", "right shoulder", "left hip",
             "right hip", "forehead" };
         const char* const kGestureActionNames[kGestureActionMax + 1] = { "quick save", "flashlight", "ammo",
-            "quick load", "screenshot", "recenter" };
+            "quick load", "screenshot", "recenter",
+            "mark log" };
     }
     const char* GestureLeftKey(int zone) { return zone >= 0 && zone < kGestureZoneCount ? kGestureLeftKeys[zone] : ""; }
     const char* GestureRightKey(int zone) { return zone >= 0 && zone < kGestureWeaponZoneCount ? kGestureRightKeys[zone] : ""; }

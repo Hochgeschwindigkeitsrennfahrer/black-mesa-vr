@@ -399,15 +399,15 @@ namespace
             // 2026-11-23). Left hand: an action (quick load = 1 s hold). Right hand:
             // a weapon, buzzes and takes the grip only while you carry it; Dynamic =
             // the weapon you last put away there (ChoiceText shows which).
-            { "Left shoulder, left hand", RowKind::Choice, "GestureLeftShoulder", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderLeft], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            { "Left shoulder, left hand", RowKind::Choice, "GestureLeftShoulder", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderLeft], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)" },
             { "Left shoulder, right hand", RowKind::Choice, "GestureWeaponShoulderLeft", nullptr, &bmvr::g_GestureRight[bmvr::kGestureShoulderLeft], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Right shoulder, left hand", RowKind::Choice, "GestureLeftHandShoulderRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderRight], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            { "Right shoulder, left hand", RowKind::Choice, "GestureLeftHandShoulderRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderRight], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)" },
             { "Right shoulder, right hand", RowKind::Choice, "GestureWeaponShoulder", nullptr, &bmvr::g_GestureRight[bmvr::kGestureShoulderRight], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Left hip, left hand", RowKind::Choice, "GestureLeftHandHipLeft", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipLeft], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            { "Left hip, left hand", RowKind::Choice, "GestureLeftHandHipLeft", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipLeft], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)" },
             { "Left hip, right hand", RowKind::Choice, "GestureWeaponHipLeft", nullptr, &bmvr::g_GestureRight[bmvr::kGestureHipLeft], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Right hip, left hand", RowKind::Choice, "GestureLeftHandHipRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipRight], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            { "Right hip, left hand", RowKind::Choice, "GestureLeftHandHipRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipRight], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)" },
             { "Right hip, right hand", RowKind::Choice, "GestureWeaponHipRight", nullptr, &bmvr::g_GestureRight[bmvr::kGestureHipRight], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Forehead, left hand", RowKind::Choice, "GestureLeftHandHead", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHead], 1.f, -1.f, 5.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter" },
+            { "Forehead, left hand", RowKind::Choice, "GestureLeftHandHead", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHead], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)" },
             // Hip zone heights (user 2026-11-30: hips start too high): hidden
             // rows, set by dragging a hip hologram (the panel arrows are gone).
             { "Left hip height", RowKind::Number, "GestureHipLeftUpCm", nullptr, &bmvr::g_GestureHipUpCm[0], 2.f, -30.f, 20.f, "%+.0f cm" },
@@ -1272,16 +1272,26 @@ namespace
     int PickerGridY() { return PickerTitleY() + 80; }
     // The picker also serves Choice rows with many options (the shoulder/hip
     // weapon rows: 11 weapons, cycling forward only was slow; user 2026-11-18).
+    // Options are '|'-separated. A trailing option starting with '~' is a
+    // developer option: offered only with "Show developer rows" on (or while
+    // it is the current value); trailing only, so the indices stay put.
     std::vector<std::string> ChoiceOptions(const Row& r)
     {
         std::vector<std::string> out;
         if (!r.fmt)
             return out;
         std::string cur;
+        size_t firstDev = SIZE_MAX;
         for (const char* q = r.fmt; ; ++q)
         {
             if (*q == '|' || *q == 0)
             {
+                if (!cur.empty() && cur[0] == '~')
+                {
+                    cur.erase(0, 1);
+                    if (firstDev == SIZE_MAX)
+                        firstDev = out.size();
+                }
                 out.push_back(cur);
                 cur.clear();
                 if (*q == 0)
@@ -1289,6 +1299,12 @@ namespace
             }
             else
                 cur += *q;
+        }
+        if (firstDev != SIZE_MAX && !bmvr::g_PanelDevRows)
+        {
+            const long curIdx = (r.f && r.step > 0.f) ? std::lround((*r.f - r.lo) / r.step) : -1;
+            if (curIdx < static_cast<long>(firstDev))
+                out.resize(firstDev);
         }
         return out;
     }
@@ -1709,6 +1725,8 @@ namespace
             _snprintf(buf, sizeof(buf) - 1, "%g", *r.f);
             return buf;
         }
+        if (*p == '~')   // developer option marker (ChoiceOptions)
+            ++p;
         const char* e = std::strchr(p, '|');
         std::string name = e ? std::string(p, e) : std::string(p);
         // A Dynamic grab zone: which weapon it holds now.
@@ -4519,7 +4537,8 @@ void VR::UpdateSettingsPanel()
         }
         {
             float v = std::round((*r.f - r.lo) / r.step) * r.step + r.lo + r.step;
-            *r.f = v > r.hi + r.step * 0.5f ? r.lo : std::clamp(v, r.lo, r.hi);
+            const float hi = std::min(r.hi, r.lo + r.step * static_cast<float>(ChoiceOptions(r).size() - 1));
+            *r.f = v > hi + r.step * 0.5f ? r.lo : std::clamp(v, r.lo, hi);
         }
         break;
     case RowKind::Tab:

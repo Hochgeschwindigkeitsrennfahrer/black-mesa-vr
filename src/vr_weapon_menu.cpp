@@ -1,4 +1,5 @@
 #include "vr.h"
+#include "bmvr_pubtrace.h"   // TEMP pubtrace
 #include "game.h"
 #include "in_buttons.h"
 #include "bmvr_flags.h"
@@ -1622,6 +1623,17 @@ void VR::Recenter(const char* why)
     m_MenuPanelPoseValid = false;
     ++m_MenuOverlayEpoch;
     Game::logMsg("Recenter (%s)", why);
+}
+
+void VR::MarkLog(const char* why)
+{
+    static int s_mark;
+    ++s_mark;
+    Game::logMsg("========== LOG MARK #%d (%s) ==========", s_mark, why);
+    bmvr::pubtrace::Dump(10.0, "log mark");   // TEMP pubtrace
+    char text[32];
+    std::snprintf(text, sizeof(text), "LOG MARK %d", s_mark);
+    ShowToast(text, 1500);
 }
 
 void VR::RecenterPosition(const char* why)

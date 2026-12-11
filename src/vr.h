@@ -185,6 +185,11 @@ public:
         bool panel2d = false;
         L4D2VROpenXrPoseDesc pose{};
         double issuedMs = 0.0;
+        // TEMP pubtrace: where the image came from (remove before the next release).
+        char ptPath = '?';
+        uint32_t ptSeq = 0;
+        double ptMs = 0.0;
+        bool ptTimedOut = false;
     };
     static constexpr uint32_t kOpenXrNoSlot = 0xffffffffu;
     static constexpr uint32_t kOpenXrMaxPending = kOpenXrPublishSlots - 1;
@@ -1773,7 +1778,7 @@ public:
     void InstallDeviceHooks(IDirect3DDevice9* device);
     bool ShouldExportOpenXrEyeTexture(TextureID texID, uint32_t sampleCount) const;
     void PublishOpenXrEyeTexture(TextureID texID, const D3D9_TEXTURE_VR_DESC& desc);
-    void PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d);
+    char PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d);   // returns a pubtrace Handoff code
     bool EnsureNamedEyeTextures();
     void PrepareNamedStereoFromPresent();
     bool NamedStereoReady() const;
@@ -2495,6 +2500,8 @@ private:
     void RefreshActiveWeaponModel();
     void ToggleEmptyHands();
     void Recenter(const char* why);
+    // Numbered mark in bmvr_log.txt (developer gesture "Mark log"), plus debug history dumps.
+    void MarkLog(const char* why);
     // Head position only (turn direction kept): AutoRecenterOnResume.
     void RecenterPosition(const char* why);
     void RefreshHeldWeaponState();

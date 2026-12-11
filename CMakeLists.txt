@@ -69,6 +69,7 @@ set(BMVR_SOURCES
   src/bmvr_sampler.cpp
   src/bmvr_session_log.cpp
   src/bmvr_glowtrace.cpp
+  src/bmvr_pubtrace.cpp
   src/bmvr_cvars.cpp
   src/bmvr_seh.cpp
   src/bmvr_restart_guard.cpp

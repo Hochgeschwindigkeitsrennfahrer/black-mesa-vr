@@ -561,7 +561,11 @@ namespace bmvr
         kGestureQuickLoad,
         kGestureScreenshot,
         kGestureRecenter,
-        kGestureActionMax = kGestureRecenter
+        // Developer: writes a numbered mark into bmvr_log.txt (plus any
+        // debug history that is armed, e.g. the publish trace). Offered only
+        // while "Show developer rows" is on.
+        kGestureMarkLog,
+        kGestureActionMax = kGestureMarkLog
     };
     extern float g_GestureLeft[kGestureZoneCount];
     // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves

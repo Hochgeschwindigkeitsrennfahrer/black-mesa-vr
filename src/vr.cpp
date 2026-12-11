@@ -17,6 +17,7 @@
 #include "MinHook.h"
 #include "d3d9_vr.h"
 #include "bmvr_glowtrace.h"
+#include "bmvr_pubtrace.h"   // TEMP pubtrace
 #include "bmvr_flags.h"
 #include "bmvr_cvars.h"
 #include "hooks.h"
@@ -5021,19 +5022,20 @@ void VR::PublishOpenXrEyeTexture(TextureID texID, const D3D9_TEXTURE_VR_DESC& de
         shared.uMin, shared.vMin, shared.uMax, shared.vMax);
 }
 
-void VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
+char VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
 {
     if (!m_OpenXrHelperBridgeActive || !L4D2VR_OpenXrHelperBridgeIsStarted() || frameId == 0)
-        return;
+        return bmvr::pubtrace::kHandNotReady;
     if (m_OpenXrLastPublishedSharedTextureFrameId.load(std::memory_order_acquire) == frameId)
-        return;
+        return bmvr::pubtrace::kHandSameId;
     const uint32_t readyMask = m_OpenXrSharedEyeTextureReadyMask.load(std::memory_order_acquire);
     if ((readyMask & L4D2VR_OPENXR_EYES_READY_MASK) != L4D2VR_OPENXR_EYES_READY_MASK)
-        return;
+        return bmvr::pubtrace::kHandNotReady;
     const L4D2VROpenXrSharedTextureDesc left = m_OpenXrSharedEyeTextures[L4D2VR_OPENXR_EYE_LEFT];
     const L4D2VROpenXrSharedTextureDesc right = m_OpenXrSharedEyeTextures[L4D2VR_OPENXR_EYE_RIGHT];
     if (!left.valid || !right.valid)
-        return;
+        return bmvr::pubtrace::kHandInvalid;
+    char handoff = bmvr::pubtrace::kHandDirect;   // TEMP pubtrace
     L4D2VROpenXrSharedTextureDesc publishLeft = left;
     L4D2VROpenXrSharedTextureDesc publishRight = right;
     // Hand the helper the rotating publish copy, not the live engine eye RT.
@@ -5053,6 +5055,7 @@ void VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
             const float rightAspect = publishRight.renderAspect;
             publishLeft = slotLeft;
             publishRight = slotRight;
+            handoff = bmvr::pubtrace::kHandSlot;
             publishLeft.renderFovXDeg = leftFovX;
             publishLeft.renderAspect = leftAspect;
             publishRight.renderFovXDeg = rightFovX;
@@ -5137,6 +5140,7 @@ void VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
     L4D2VR_PublishOpenXrSharedTexturePair(publishLeft, publishRight);
     L4D2VR_PublishOpenXrSharedTextureFrame(frameId);
     m_OpenXrLastPublishedSharedTextureFrameId.store(frameId, std::memory_order_release);
+    return handoff;
 }
 
 void VR::ReleaseOpenXrPublishTextures()
@@ -5267,7 +5271,8 @@ void VR::WaitOldestOpenXrPending()
     {
         // After a timed poll everything may still be in flight. Publish the
         // newest anyway so a stuck EVENT query cannot pin the helper on one frame.
-        const OpenXrPendingPublish newest = m_OpenXrPending[m_OpenXrPendingCount - 1];
+        OpenXrPendingPublish newest = m_OpenXrPending[m_OpenXrPendingCount - 1];
+        newest.ptTimedOut = true;   // TEMP pubtrace
         m_OpenXrDeferredDropped += m_OpenXrPendingCount - 1;
         m_OpenXrPendingCount = 0;
         PublishOpenXrPair(newest.slot, newest);
@@ -6317,7 +6322,23 @@ void VR::PublishOpenXrPair(uint32_t slot, const OpenXrPendingPublish& pend)
     m_OpenXrPublishActive = (slot != kOpenXrNoSlot) && m_OpenXrPublishReady;
     if (m_OpenXrPublishActive)
         m_OpenXrPublishSlot = slot;
-    PublishOpenXrResolvedEyeTextures(frameId, pend.panel2d);
+    const char handoff = PublishOpenXrResolvedEyeTextures(frameId, pend.panel2d);
+    {
+        // TEMP pubtrace: every handoff to the helper (remove before the next release).
+        bmvr::pubtrace::Event ev{};
+        ev.path = pend.ptPath;
+        ev.hand = handoff;
+        ev.panel2d = pend.panel2d;
+        ev.timedOut = pend.ptTimedOut;
+        ev.slot = slot == kOpenXrNoSlot ? -1 : static_cast<int>(slot);
+        ev.frameId = frameId;
+        ev.contentSeq = pend.ptSeq;
+        ev.contentMs = pend.ptMs;
+        ev.pending = m_OpenXrPendingCount;
+        ev.visibleSlot = m_OpenXrVisibleSlot == kOpenXrNoSlot ? -1 : static_cast<int>(m_OpenXrVisibleSlot);
+        ev.consumed = m_OpenXrHelperConsumedFrameId;
+        bmvr::pubtrace::Record(ev);
+    }
     ++m_OpenXrPublishes;
     NotePublishEvenness();
     if (bmvr::glowtrace::Active())
@@ -6368,7 +6389,10 @@ void VR::PollOpenXrDeferredPublish()
             newestDone = static_cast<int>(i);
         else if (m_OpenXrPending[i].issuedMs > 0.0
             && (QpcNowMs() - m_OpenXrPending[i].issuedMs) > 250.0)
+        {
             newestDone = static_cast<int>(i);
+            m_OpenXrPending[i].ptTimedOut = true;   // TEMP pubtrace
+        }
         else
             break;
     }
@@ -19699,6 +19723,9 @@ bool VR::UpdateShoulderGestures(bool paused)
         case bmvr::kGestureRecenter:
             Recenter("gesture");
             break;
+        case bmvr::kGestureMarkLog:
+            MarkLog("gesture");
+            break;
         }
         Game::logMsg("Gesture: left hand at the %s -> %s", bmvr::GestureZoneName(z), bmvr::GestureActionName(a));
     }
@@ -22117,6 +22144,7 @@ void VR::LogOpenXrPublishRate()
         m_McCopyQueuedCount * scale, m_McCopyQueueFailCount * scale,
         m_McCopyMatDoneCount * scale, m_McPresentFallbackCount * scale, m_McPresentDupSkipCount * scale,
         bmvr::g_HalfRatePacing ? 1 : 0, m_HalfRateActive.load(std::memory_order_relaxed) ? 1 : 0);
+    bmvr::pubtrace::LogSummary();   // TEMP pubtrace
     m_McCopyQueuedCount = 0;
     m_McCopyQueueFailCount = 0;
     m_McCopyMatDoneCount = 0;
@@ -22347,6 +22375,9 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     }
 
     OpenXrPendingPublish pend{};
+    pend.ptPath = bmvr::pubtrace::kPathMcRing;          // TEMP pubtrace
+    pend.ptSeq = bmvr::pubtrace::NoteEyePairDrawn();
+    pend.ptMs = bmvr::pubtrace::LatestEyeMs();
     if (pose && pose->valid)
     {
         pend.pose = *pose;
@@ -23233,6 +23264,7 @@ void VR::ResolveMsaaEyesToSubmit(IDirect3DDevice9* device)
 {
     if (!device)
         return;
+    bmvr::pubtrace::NoteSubmitResolved();   // TEMP pubtrace
     m_CaptureReentry = true;
     // Eye MSAA: always refresh the 1x submit copies. Multicore gameplay never
     // sets the HasScene flags (it publishes from the ring), so menus, loading
@@ -26074,6 +26106,19 @@ void VR::SubmitVRTextures()
         if (McPipelineEnabled())
         {
             ++m_McPresentFallbackCount;
+            {
+                // TEMP pubtrace: why "Multicore: no re-sent frames" did not skip this one.
+                const DWORD tick = m_McCompositeTick.load(std::memory_order_acquire);
+                static int s_ptFb;
+                if (s_ptFb < 300 && ++s_ptFb)
+                Game::logMsg(
+                    "pubtrace MC Present fallback: dupSkipRow=%d queueFail=%d queued=%d done=%d directEye=%d panel2d=%d loading=%d "
+                    "lastCopy=%s%lums ago rendered=%d",
+                    bmvr::g_McDupSkip ? 1 : 0, mcNewQueueFail ? 1 : 0, m_McEyeCopyQueued ? 1 : 0, m_McEyeCopyDone ? 1 : 0,
+                    m_DirectEyeSubmit ? 1 : 0, Want2dMenuPanel() ? 1 : 0, m_VrPhase == VrPhase::Loading ? 1 : 0,
+                    tick ? "" : "never ", tick ? static_cast<unsigned long>(GetTickCount() - tick) : 0ul,
+                    m_RenderedNewFrame.load(std::memory_order_acquire) ? 1 : 0);
+            }
             static int s_mcPresentFb;
             if (s_mcPresentFb < 8)
             {
@@ -26207,6 +26252,23 @@ void VR::SubmitVRTextures()
         // live pose already belongs to a newer frame.
         OpenXrPendingPublish pend{};
         pend.panel2d = panel2d;
+        // TEMP pubtrace: which path and which drawn pair this copy carries.
+        if (loadingCard)
+            pend.ptPath = bmvr::pubtrace::kPathLoading;
+        else if (!stereoLayer)
+            pend.ptPath = bmvr::pubtrace::kPathMono;
+        else if (McPipelineEnabled())
+        {
+            pend.ptPath = bmvr::pubtrace::kPathMcFallback;
+            pend.ptSeq = bmvr::pubtrace::LatestEyeSeq();   // the eyes as the last pair left them
+            pend.ptMs = bmvr::pubtrace::LatestEyeMs();
+        }
+        else
+        {
+            pend.ptPath = bmvr::pubtrace::kPathPresent;
+            pend.ptSeq = bmvr::pubtrace::NoteEyePairDrawn();
+            pend.ptMs = bmvr::pubtrace::LatestEyeMs();
+        }
         if (stereoLayer && m_OpenXrStereoRenderPoseValid)
         {
             pend.pose = m_OpenXrStereoRenderPose;
