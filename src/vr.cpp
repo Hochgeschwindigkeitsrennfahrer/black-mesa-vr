@@ -27371,6 +27371,28 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // dry, alt-fire still fired off the game's background refill).
     const bool attack2 = (buttons & IN_ATTACK2) != 0;
     static bool s_attack2Was = false;
+    // The one rule for "this gun is out of rounds" (fired empty, or found
+    // empty: drawn at 0 after a load, refilled while put away, a launcher's
+    // empty flag), per kind of load, never per gun:
+    //  - one round loaded by hand (one-round crossbow, RPG): the next round
+    //    comes from the hip (kEmpty), a string/action is loose;
+    //  - magazine or cylinder: it stays in, empty, the trigger blocked until a
+    //    swap (kDry); with a bolt/slide nothing is chambered (the locking
+    //    slide is held back), without one (.357) there is nothing to rack.
+    // Only from "loaded". The game's own refill after it is bookkeeping.
+    auto markEmpty = [&](int wi, const char* why) {
+        WeaponState& e = s_w[wi];
+        const WeaponDef& d = Def(wi);
+        if (e.mag != kLoaded)
+            return;
+        const bool oneRound = d.singleShot || wi == kWeaponRpg;
+        e.mag = oneRound ? kEmpty : kDry;
+        e.chambered = !oneRound && d.boltBone == nullptr;
+        e.dryRefill = true;
+        Game::logMsg("Mag reload: %s empty (%s): %s%s", d.name, why,
+            oneRound ? "next round from the hip" : "swap the magazine",
+            (!oneRound && d.slideLocksBack) ? ", slide held back" : "");
+    };
     // Also on every load of the same map (save load, reload after death):
     // the hands' counts follow the restored game, else a shotgun that died
     // with 2 shells kept 2 after a load of a full gun, and one that died
@@ -27442,10 +27464,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             if (C_BaseEntity* rpg = CarriedRpgEntity())
                 m_Game->ReadWeaponReloadFlags(rpg, need, inRel);
             if (need == 1)
-            {
-                s_w[kWeaponRpg].mag = kEmpty;
-                Game::logMsg("Mag reload: rpg tube empty (not in the hand, game needReload 1)");
-            }
+                markEmpty(kWeaponRpg, "not in the hand, game needReload 1");
         }
     }
     if (!Def(weapon).tube)
@@ -27514,33 +27533,20 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // last round or none: the game switched away from the gun that ran dry
     // and refilled it on the way back out (user 2026-12-02: the first reload
     // after picking up ammo needed no rack). Treated as fired dry.
+    // Drawn at 0 while the hands still call it loaded (state reset by a
+    // save load, or a gun first drawn on this map): empty, quietly. Else it
+    // came out chambered with the slide forward, a trigger pull ran the
+    // game's own reload and it fired, and an eject left a phantom round in
+    // the chamber (user 2026-12-11, log: "weapon glock (mag 0, chambered 1)"
+    // at clip 0, then "clip 0 -> 17").
+    bool drawnAtZero = false;
     if (s_switchCheck == weapon && clip >= 0)
     {
         s_switchCheck = kWeaponNone;
-        if (def.boltBone && !def.tube && !def.singleShot && w.mag == kLoaded && w.lastClip >= 0 && w.lastClip <= 1
+        if (def.boltBone && !def.tube && !def.singleShot && w.lastClip >= 0 && w.lastClip <= 1
             && clip > w.lastClip && !w.parked)
-        {
-            w.mag = kDry;
-            w.chambered = false;
-            w.dryRefill = true;
-        }
-        // Drawn empty while the hands still call it loaded (state reset by a
-        // save load, or a gun first drawn on this map): dry, as if fired
-        // empty, quietly. Else it came out chambered with the slide forward,
-        // a trigger pull ran the game's own reload and it fired, and an eject
-        // left a phantom round in the chamber (user 2026-12-11, log: "weapon
-        // glock (mag 0, chambered 1)" at clip 0, then "clip 0 -> 17").
-        // Blue Shift crossbow (one round, no magazine): as after its shot, the
-        // next round from the hip and the string loose.
-        else if (weapon != kWeaponRpg && w.mag == kLoaded && clip == 0)
-        {
-            w.mag = def.singleShot ? kEmpty : kDry;
-            w.chambered = !def.singleShot && def.boltBone == nullptr; // no bolt/slide to work: nothing to rack
-            w.dryRefill = true;
-            Game::logMsg("Mag reload: %s drawn empty, %s%s", def.name,
-                def.singleShot ? "next round from the hip" : "swap the magazine",
-                def.slideLocksBack ? " (slide held back)" : "");
-        }
+            markEmpty(weapon, "refilled while put away");
+        drawnAtZero = clip == 0;
     }
     if (s_ownClip >= 0)
     {
@@ -27713,29 +27719,17 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // (checked headless 2026-11-17). The magazine stays in, the chamber is
     // empty and the trigger blocked until a swap; the game's refill is only
     // bookkeeping.
-    if (def.singleShot && w.mag == kLoaded && clip == 0 && w.lastClip > 0)
+    // The RPG has no clip (its own code below reads the game's flag).
+    const bool firedEmpty = w.lastClip > 0;
+    if (weapon != kWeaponRpg && w.mag == kLoaded && clip == 0 && (firedEmpty || drawnAtZero))
     {
-        // One round, no magazine (Blue Shift crossbow): the shot took it.
-        // The game's own refill after it is bookkeeping, as for a dry
-        // magazine; the next round comes from the hip.
-        w.mag = kEmpty;
-        w.dryRefill = true;
-        // The string is loose until the hand draws it again.
-        w.chambered = false;
-        Game::logMsg("Mag reload: %s fired, empty: next round from the hip", def.name);
-    }
-    else if (weapon != kWeaponRpg && w.mag == kLoaded && clip == 0 && w.lastClip > 0)
-    {
-        w.mag = kDry;
-        w.chambered = def.boltBone == nullptr; // no bolt/slide to work: nothing to rack
-        w.dryRefill = true;
-        // Locking slide (glock): goes back on its own with the slide's
-        // pull-back sound and stays (almost fully) back; a short rack then
-        // lets it go forward (user 2026-11-24: racking a closed slide on an
-        // empty gun was not realistic).
-        if (def.slideLocksBack)
+        markEmpty(weapon, firedEmpty ? "fired" : "drawn at 0");
+        // Locking slide (glock): on the shot it goes back on its own with the
+        // slide's pull-back sound and stays (almost fully) back; a short rack
+        // then lets it go forward (user 2026-11-24: racking a closed slide on
+        // an empty gun was not realistic). Drawn empty, it is back already.
+        if (firedEmpty && def.slideLocksBack)
             sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideBack, nullptr));
-        Game::logMsg("Mag reload: %s fired dry, swap the magazine%s", def.name, def.slideLocksBack ? " (slide held back)" : "");
     }
     // MP5 / glock: a round left in the chamber when the magazine comes out
     // (eject or pulled by hand) stays there and fires once, as on a real gun
@@ -27840,8 +27834,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             || (rounds >= 0 && s_lastRounds >= 0 && rounds < s_lastRounds);
         if (w.mag == kLoaded && (fired || (s_lastNeed < 0 && need == 1)))
         {
-            w.mag = kEmpty;
-            Game::logMsg("Mag reload: rpg tube empty (%s)", fired ? "fired" : "empty at draw");
+            markEmpty(weapon, fired ? "fired" : "empty at draw");
             if (rounds != 0)
                 ShowAmmoZoneHint(UsageHint::GrabRocket, "ROCKETS");
         }
