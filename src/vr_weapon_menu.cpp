@@ -1637,6 +1637,18 @@ void VR::RecenterPosition(const char* why)
 // Right-stick tap (HL2VR style): bare hands <-> the weapon held before.
 // Holstering never changes the game's active weapon, so going back only
 // re-selects when that weapon changed meanwhile (e.g. a pickup).
+C_BaseEntity* VR::CarriedRpgEntity()
+{
+    if (!m_Game)
+        return nullptr;
+    Game::InventoryWeapon inv[kMaxMenuSlots]{};
+    const int n = m_Game->CollectInventoryWeapons(inv, kMaxMenuSlots);
+    for (int i = 0; i < n; ++i)
+        if (KindFromNames(inv[i].modelName, inv[i].networkName) == KindRpg)
+            return m_Game->GetClientEntity(inv[i].entityIndex);
+    return nullptr;
+}
+
 void VR::ToggleEmptyHands()
 {
     if (!m_EmptyHands)

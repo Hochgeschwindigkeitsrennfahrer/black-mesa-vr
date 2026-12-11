@@ -456,6 +456,8 @@ public:
     std::atomic<unsigned> m_SnarkHandThrowUntil{ 0 };
     std::atomic<bool> m_ThrowFromLeft{ false }; // satchel: throw samples from the left hand
     int MagReloadWeaponNow(bool holstered = false) const;
+    // The carried RPG's client entity (in hand or not), null if none.
+    C_BaseEntity* CarriedRpgEntity();
     // Counts up each time the hands finish a manual reload (the mod stops
     // blocking the trigger); hooks.cpp ApplyFastFire. Crowbar: counts up at
     // each motion hit (its game wait cut with CrowbarFastRefire).

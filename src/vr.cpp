@@ -27427,6 +27427,27 @@ void VR::UpdateMagReload(uint32_t& buttons)
             weapon ? s_w[weapon].mag : 0, weapon ? (s_w[weapon].chambered ? 1 : 0) : 1);
     }
     g_Weapon.store(weapon);
+    // RPG not in the hand, hands' state "loaded" (reset by a load): the
+    // game's own flag on the carried launcher says whether its tube is empty.
+    // Read before the draw, as the game's reload on the draw clears the flag
+    // before the RPG code below sees it (user 2026-12-11: an empty gun drawn
+    // after a load must need a manual reload). Twice a second, not per frame.
+    if (weapon != kWeaponRpg && s_w[kWeaponRpg].mag == kLoaded && m_Game)
+    {
+        static DWORD s_rpgCheckMs = 0;
+        if (now - s_rpgCheckMs >= 500)
+        {
+            s_rpgCheckMs = now;
+            int need = -1, inRel = -1;
+            if (C_BaseEntity* rpg = CarriedRpgEntity())
+                m_Game->ReadWeaponReloadFlags(rpg, need, inRel);
+            if (need == 1)
+            {
+                s_w[kWeaponRpg].mag = kEmpty;
+                Game::logMsg("Mag reload: rpg tube empty (not in the hand, game needReload 1)");
+            }
+        }
+    }
     if (!Def(weapon).tube)
         g_DisplayReserveExtra.store(0);
     if (weapon == kWeaponNone)
@@ -27509,12 +27530,15 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // a trigger pull ran the game's own reload and it fired, and an eject
         // left a phantom round in the chamber (user 2026-12-11, log: "weapon
         // glock (mag 0, chambered 1)" at clip 0, then "clip 0 -> 17").
-        else if (!def.singleShot && weapon != kWeaponRpg && w.mag == kLoaded && clip == 0)
+        // Blue Shift crossbow (one round, no magazine): as after its shot, the
+        // next round from the hip and the string loose.
+        else if (weapon != kWeaponRpg && w.mag == kLoaded && clip == 0)
         {
-            w.mag = kDry;
-            w.chambered = def.boltBone == nullptr; // no bolt/slide to work: nothing to rack
+            w.mag = def.singleShot ? kEmpty : kDry;
+            w.chambered = !def.singleShot && def.boltBone == nullptr; // no bolt/slide to work: nothing to rack
             w.dryRefill = true;
-            Game::logMsg("Mag reload: %s drawn empty, swap the magazine%s", def.name,
+            Game::logMsg("Mag reload: %s drawn empty, %s%s", def.name,
+                def.singleShot ? "next round from the hip" : "swap the magazine",
                 def.slideLocksBack ? " (slide held back)" : "");
         }
     }
