@@ -801,6 +801,26 @@ public:
     DWORD m_RecoilLastMs = 0;
     DWORD m_RecoilAttackMs = 0;
     void UpdateVrRecoil();
+    // Gun weight (g_GunWeight, A/B 2026-12-11): the drawn gun's turn follows
+    // the basis the hands ask for through an angular spring-damper about the
+    // gun hand (ApplyGunWeight), simulated in tracking space (stick turns do
+    // not swing it). m_GunWeightFrom -> m_GunWeightTo = the basis asked for ->
+    // the drawn one (world), for GetAimAngles' one-hand path.
+    Vector m_GunWeightBasis[3]{};
+    Vector m_GunWeightAngVel{};       // rad/s, tracking space
+    long long m_GunWeightLastUs = 0;
+    std::string m_GunWeightKey;
+    bool m_GunWeightSim = false;
+    Vector m_GunWeightFrom[3]{};
+    Vector m_GunWeightTo[3]{};
+    bool m_GunWeightAimValid = false;
+    std::atomic<bool> m_GunWeightLive{ false };
+    // Recoil through the spring (g_GunWeightRecoil): muzzle-up kick in
+    // degrees queued by UpdateVrRecoil, taken by the next ApplyGunWeight.
+    std::atomic<float> m_GunWeightKickDeg{ 0.f };
+    void ApplyGunWeight();
+    // Gun HUD turn (TwoHandGunHudAngles): from the one-hand basis to the drawn one.
+    void SetGunHudTurn(const Vector from[3], const Vector to[3], const Vector& gunTracking);
     bool m_AmmoGrabReady = false;     // UpdateMagReload: a grip at the ammo zone would take ammo now
     bool m_GestureZoneLeft = false;   // last frame: left hand in one of its gesture zones
     bool m_GestureZoneRight = false;  // last frame: right hand in a shoulder/hip zone (or just left one)
@@ -2566,6 +2586,10 @@ private:
     QAngle m_TwoHandDrawAng{};
     bool m_TwoHandDrawValid = false;
     bool m_TwoHandDrawPhysicalLeft = true;
+    // The glove's grip spot in the gun's frame (finishDraw), so ApplyGunWeight
+    // can put it back on the drawn gun; false while it still travels onto it.
+    Vector m_TwoHandDrawLocal{};
+    bool m_TwoHandDrawLatched = false;
     Vector m_TwoHandSmoothF{};
     Vector m_TwoHandSmoothU{};
     bool m_TwoHandSmoothValid = false;

@@ -514,6 +514,11 @@ namespace bmvr
     bool g_FastFireAfterReload = false; // A/B (user 2026-12-10)
     bool g_CrowbarFastRefire = false;   // A/B (user 2026-12-10)
     bool g_ShotgunSlamFire = false;     // user 2026-12-10: new pull after the pump
+    float g_GunWeight = 0.f;            // A/B (user 2026-12-11), 0 = off
+    float g_GunWeightTwoHand = 2.5f;
+    bool g_GunWeightCrisp = true;
+    float g_GunWeightDroop = 0.f;
+    bool g_GunWeightRecoil = false;
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
@@ -1913,6 +1918,21 @@ namespace bmvr
                 g_CrowbarFastRefire = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ShotgunSlamFire") == 0)
                 g_ShotgunSlamFire = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "GunWeight") == 0 || std::strcmp(n, "GunWeightTwoHand") == 0
+                || std::strcmp(n, "GunWeightDroop") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (std::strcmp(n, "GunWeight") == 0 && v >= 0.f && v <= 2.f)
+                    g_GunWeight = v;
+                else if (std::strcmp(n, "GunWeightTwoHand") == 0 && v >= 1.f && v <= 4.f)
+                    g_GunWeightTwoHand = v;
+                else if (std::strcmp(n, "GunWeightDroop") == 0 && v >= 0.f && v <= 6.f)
+                    g_GunWeightDroop = v;
+            }
+            else if (std::strcmp(n, "GunWeightCrisp") == 0)
+                g_GunWeightCrisp = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "GunWeightRecoil") == 0)
+                g_GunWeightRecoil = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothing") == 0)
                 g_MotionSmoothing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HalfRatePacing") == 0)

@@ -1098,6 +1098,20 @@ namespace bmvr
     // a trigger held through the pump fires as the action closes. Off = a
     // modern pump gun's disconnector: let go and pull again after the pump.
     extern bool g_ShotgunSlamFire;
+    // Gun weight (A/B, user 2026-12-11: guns felt "loose" / floaty, hard-locked to the
+    // controllers): the drawn gun's turn follows the hands through an angular spring-damper
+    // about the gun hand (VR::ApplyGunWeight); the shot follows the drawn gun. GunWeight
+    // 0 = off (stock), 1 = medium, 2 = heavy; per gun from pistol (light) to tau / RPG.
+    // GunWeightTwoHand: spring stiffness with the second hand on the gun (x, 1..4).
+    // GunWeightCrisp: small aim errors pulled in faster (fine aim stays crisp, flicks swing).
+    // GunWeightDroop: long gun held in one hand, the muzzle sags this many degrees (level).
+    // GunWeightRecoil: recoil as a kick into the same spring (builds up in a burst) instead
+    // of the fixed decaying kick. Developer rows, GUN TWEAKS section.
+    extern float g_GunWeight;
+    extern float g_GunWeightTwoHand;
+    extern bool g_GunWeightCrisp;
+    extern float g_GunWeightDroop;
+    extern bool g_GunWeightRecoil;
     // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).

@@ -7298,15 +7298,23 @@ void VR::UpdateVrRecoil()
         const float hands = twoHand ? (pistolGrip ? (std::min)(1.f, two * 5.f / 3.f) : two) : 1.f;
         const int shots = (std::min)(m_RecoilClip - clip, 3);
         const float add = perShot * static_cast<float>(shots) * hands * bmvr::g_VrRecoilScale;
-        kick = (std::min)(kick + add, 15.f);
+        // Recoil through gun weight: the kick goes into the gun's spring
+        // (ApplyGunWeight), the fixed kick stays at rest.
+        const bool viaSpring = bmvr::g_GunWeightRecoil && m_GunWeightLive.load(std::memory_order_relaxed);
+        if (viaSpring)
+            m_GunWeightKickDeg.store((std::min)(m_GunWeightKickDeg.load(std::memory_order_relaxed) + add, 15.f),
+                std::memory_order_relaxed);
+        else
+            kick = (std::min)(kick + add, 15.f);
         static int s_recoilLog;
         if (add > 0.f && s_recoilLog < 60)
         {
             ++s_recoilLog;
             // aim = the firing pitch before this shot's kick is stored
             // (Source: negative = up), for checking the kick direction.
-            Game::logMsg("VR recoil: %d shot(s) +%.1f deg (%s, x%.2f) -> kick %.1f deg, aim pitch %.1f",
-                shots, add, twoHand ? "two hands" : "one hand", hands, kick, GetAimAngles().x);
+            Game::logMsg("VR recoil: %d shot(s) +%.1f deg (%s, x%.2f) -> %s %.1f deg, aim pitch %.1f",
+                shots, add, twoHand ? "two hands" : "one hand", hands, viaSpring ? "gun weight spring" : "kick",
+                viaSpring ? add : kick, GetAimAngles().x);
         }
     }
     m_RecoilWeapon = weapon;
@@ -8830,6 +8838,23 @@ QAngle VR::GetAimAngles() const
         if (aim.x < -89.f) aim.x = -89.f;
         aim.z = 0.f;
         return aim;
+    }
+    // Gun weight (ApplyGunWeight): the shot goes where the drawn gun points,
+    // the hands' aim turned by the spring's lag (two hands read the basis above).
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        if (m_GunWeightAimValid)
+        {
+            Vector cf, cr, cu;
+            QAngle::AngleVectors(aim, &cf, &cr, &cu);
+            auto remap = [&](const Vector& v) {
+                return m_GunWeightTo[0] * v.Dot(m_GunWeightFrom[0]) + m_GunWeightTo[1] * v.Dot(m_GunWeightFrom[1])
+                    + m_GunWeightTo[2] * v.Dot(m_GunWeightFrom[2]);
+            };
+            Vector nf = remap(cf), nu = remap(cu);
+            if (VectorNormalize(nf) > 0.01f && VectorNormalize(nu) > 0.01f)
+                QAngle::VectorAngles(nf, nu, aim);
+        }
     }
     // Trim the shot direction only. The viewmodel keeps its tuned pose, so a
     // grip that consistently lands low is corrected without rotating models.
@@ -18117,6 +18142,7 @@ void VR::ApplyViewmodelBasisOffsets()
         }
     }
     ApplyTwoHandWeaponAim();
+    ApplyGunWeight();
     // VR recoil: muzzle up around the gun hand (after the two-hand aim, so it
     // shows with both hands too; GetAimAngles' two-hand path reads this basis).
     if (const float kick = m_RecoilKickDeg.load(std::memory_order_relaxed); kick > 0.f)
@@ -18126,6 +18152,246 @@ void VR::ApplyViewmodelBasisOffsets()
         m_ViewmodelForward = VectorRotate(m_ViewmodelForward, m_ViewmodelRight, kick);
         m_ViewmodelUp = VectorRotate(m_ViewmodelUp, m_ViewmodelRight, kick);
     }
+}
+
+void VR::SetGunHudTurn(const Vector from[3], const Vector to[3], const Vector& gunTracking)
+{
+    // Caller holds m_ControllerMutex. from / to may be the members themselves.
+    const Vector f[3] = { from[0], from[1], from[2] };
+    const Vector t[3] = { to[0], to[1], to[2] };
+    for (int i = 0; i < 3; ++i)
+    {
+        m_TwoHandHudFrom[i] = f[i];
+        m_TwoHandHudTo[i] = t[i];
+    }
+    // The gun turns about its aim-pose point (gunTracking); the ammo panel is
+    // placed from the gun hand's grip pose. Carry that lever with the turn
+    // too, or the panel slid along the gun as the two-hand aim swung
+    // left/right (user 2026-11-25). World = tracking turned by the turn yaw.
+    const Vector gunGrip = bmvr::g_LeftHanded ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
+    Vector lever = gunTracking - gunGrip;
+    PivotYaw(lever, m_RotationOffsetY.load(std::memory_order_acquire));
+    const Vector turned = t[0] * lever.Dot(f[0]) + t[1] * lever.Dot(f[1]) + t[2] * lever.Dot(f[2]);
+    m_TwoHandHudShift = lever - turned;
+    m_TwoHandHudValid = true;
+}
+
+void VR::ApplyGunWeight()
+{
+    // Caller holds m_ControllerMutex; runs once per controller pose update,
+    // after the two-hand aim. Gun weight (A/B, user 2026-12-11: guns felt
+    // "loose", hard-locked to the controllers): the gun's turn is driven
+    // toward the basis the hands ask for by an angular spring-damper (a
+    // little overshoot and settle reads as mass), about the gun hand (the
+    // basis turns about the aim-pose point, GetRecommendedViewmodelAbsPos).
+    // Position stays on the hand. Simulated in tracking space so stick / snap
+    // turns move it rigidly.
+    using Clock = std::chrono::steady_clock;
+    const long long nowUs = std::chrono::duration_cast<std::chrono::microseconds>(
+        Clock::now().time_since_epoch()).count();
+    const float dt = m_GunWeightLastUs ? static_cast<float>(nowUs - m_GunWeightLastUs) * 1e-6f : 0.f;
+    m_GunWeightLastUs = nowUs;
+    m_GunWeightAimValid = false;
+
+    // One-hand natural frequency (rad/s) at "Gun weight" 1, by gun: light
+    // pistols snap back fast, the tau / RPG swing. Melee, grenades and the
+    // like are left alone (their swings / throws read the hand).
+    const std::string& key = m_VmClass.numpadKey;
+    float w0 = 0.f;
+    if (key == "glock") w0 = 30.f;
+    else if (key == "357") w0 = 26.f;
+    else if (key == "hgun") w0 = 22.f;
+    else if (key == "mp5") w0 = 20.f;
+    else if (key == "shotgun") w0 = 17.f;
+    else if (key == "crossbow") w0 = 15.f;
+    else if (key == "rpg" || key == "gauss" || key == "gluon") w0 = 13.f;
+    const float amount = std::clamp(bmvr::g_GunWeight, 0.f, 2.f);
+    const bool on = amount > 0.01f && w0 > 0.f && !m_EmptyHands && m_HasHeldWeapon
+        && m_RightControllerTrackingValid && !IsMenuUp() && !WeaponMenuOpen();
+    static bool s_logOn = false;
+    static std::string s_logKey;
+    if (on != s_logOn || (on && key != s_logKey))
+    {
+        if (on)
+            Game::logMsg("Gun weight: on (%s, weight %.1f, %.1f rad/s one hand, two hands x%.2f stiffer, crisp %s, droop %.1f deg, recoil %s)",
+                key.c_str(), amount, w0 / amount, std::clamp(bmvr::g_GunWeightTwoHand, 1.f, 4.f),
+                bmvr::g_GunWeightCrisp ? "on" : "off", bmvr::g_GunWeightDroop,
+                bmvr::g_GunWeightRecoil ? "through the spring" : "fixed kick");
+        else
+            Game::logMsg("Gun weight: off");
+        s_logOn = on;
+        s_logKey = key;
+    }
+    if (!on)
+    {
+        m_GunWeightSim = false;
+        m_GunWeightLive.store(false, std::memory_order_relaxed);
+        m_GunWeightKickDeg.store(0.f, std::memory_order_relaxed);
+        return;
+    }
+
+    const float rotYaw = m_RotationOffsetY.load(std::memory_order_acquire);
+    const Vector T[3] = { m_ViewmodelForward, m_ViewmodelRight, m_ViewmodelUp };
+    Vector Tt[3] = { T[0], T[1], T[2] };
+    for (Vector& v : Tt)
+        PivotYaw(v, -rotYaw);
+
+    // Right-handed turn of v by ang (rad) about the unit axis k.
+    auto rot = [](const Vector& v, const Vector& k, float ang) {
+        const float c = std::cos(ang), sn = std::sin(ang);
+        return v * c + CrossProduct(k, v) * sn + k * (k.Dot(v) * (1.f - c));
+    };
+    const bool twoHand = m_TwoHandActive;
+    // Droop: a long gun in one hand sags, most when level (gravity's lever).
+    // About up x forward a positive turn takes the muzzle down.
+    if (!twoHand && m_VmClass.twoHand && !m_VmClass.offhandPistol && bmvr::g_GunWeightDroop > 0.f)
+    {
+        Vector ax = CrossProduct(Vector(0.f, 0.f, 1.f), Tt[0]);
+        const float level = VectorNormalize(ax);
+        if (level > 0.01f)
+        {
+            const float ang = std::clamp(bmvr::g_GunWeightDroop, 0.f, 6.f) * level * (3.14159265f / 180.f);
+            for (Vector& v : Tt)
+                v = rot(v, ax, ang);
+        }
+    }
+
+    Vector* S = m_GunWeightBasis;
+    if (!m_GunWeightSim || key != m_GunWeightKey || dt <= 0.f || dt > 0.1f)
+    {
+        // New gun, a pause, or the first frame: start on the hands.
+        for (int i = 0; i < 3; ++i)
+            S[i] = Tt[i];
+        m_GunWeightAngVel = Vector(0.f, 0.f, 0.f);
+        m_GunWeightSim = true;
+        m_GunWeightKey = key;
+        m_GunWeightKickDeg.store(0.f, std::memory_order_relaxed);
+    }
+    else
+    {
+        float w = (std::clamp)(w0 / amount, 4.f, 80.f);
+        if (twoHand)
+            w *= std::sqrt(std::clamp(bmvr::g_GunWeightTwoHand, 1.f, 4.f));
+        constexpr float kZeta = 0.75f;   // ~0.75 of critical: a small overshoot and settle
+        constexpr float kDeg = 3.14159265f / 180.f;
+        // Recoil through the spring: an angular kick, sized so the peak
+        // swing is about the queued degrees (a damped spring at zeta 0.75
+        // peaks at 0.44 v0 / w), with a random sideways share. A burst the
+        // spring has not recovered from climbs further.
+        const float kick = m_GunWeightKickDeg.exchange(0.f, std::memory_order_relaxed);
+        // Last kick: the crisp boost below waits 0.3 s after it, or it pulled
+        // recoil back before the next round (no climb in a burst, headless).
+        static long long s_kickUs = 0;
+        if (kick > 0.f)
+        {
+            s_kickUs = nowUs;
+            static unsigned s_rng = 0x9e3779b9u;
+            s_rng = s_rng * 1664525u + 1013904223u;
+            const float side = (static_cast<float>(s_rng >> 8) / 16777216.f) * 2.f - 1.f;
+            const float v0 = kick * kDeg * w / 0.44f;
+            // About right (= forward x up) a positive turn lifts the muzzle.
+            m_GunWeightAngVel += S[1] * v0 + S[2] * (v0 * 0.3f * side);
+        }
+        const int steps = (std::min)(25, (std::max)(1, static_cast<int>(std::ceil(dt / 0.004f))));
+        const float h = dt / static_cast<float>(steps);
+        for (int n = 0; n < steps; ++n)
+        {
+            // Turn taking S onto T: sum(S_i x T_i) = 2 sin(a) k, sum(S_i . T_i) = 1 + 2 cos(a).
+            const Vector sx = CrossProduct(S[0], Tt[0]) + CrossProduct(S[1], Tt[1]) + CrossProduct(S[2], Tt[2]);
+            const float cs = (S[0].Dot(Tt[0]) + S[1].Dot(Tt[1]) + S[2].Dot(Tt[2]) - 1.f) * 0.5f;
+            const float sl = sx.Length();
+            const float a = std::atan2(sl * 0.5f, cs);
+            if (a > 60.f * kDeg)
+            {
+                // A tracking jump or a re-grip: no swing across the room.
+                for (int i = 0; i < 3; ++i)
+                    S[i] = Tt[i];
+                m_GunWeightAngVel = Vector(0.f, 0.f, 0.f);
+                break;
+            }
+            const Vector err = sl > 1e-6f ? sx * (a / sl) : Vector(0.f, 0.f, 0.f);
+            // Fine aim stays crisp: errors under 3 deg pulled in up to 2.5x
+            // faster, so slow aiming barely lags and only flicks swing (not
+            // while recoil plays out).
+            float we = w;
+            if (bmvr::g_GunWeightCrisp && nowUs - s_kickUs > 300000)
+                we *= 1.f + 1.5f * std::clamp(1.f - a / (3.f * kDeg), 0.f, 1.f);
+            const Vector acc = err * (we * we) - m_GunWeightAngVel * (2.f * kZeta * we);
+            m_GunWeightAngVel += acc * h;
+            const float speed = m_GunWeightAngVel.Length();
+            if (speed > 40.f)
+                m_GunWeightAngVel *= 40.f / speed;
+            if (speed > 1e-6f)
+            {
+                const Vector k = m_GunWeightAngVel * (1.f / (std::max)(speed, 1e-6f));
+                const float ang = (std::min)(speed, 40.f) * h;
+                for (int i = 0; i < 3; ++i)
+                    S[i] = rot(S[i], k, ang);
+            }
+        }
+        // Log each swing once: peak lag and the time back under 0.3 deg
+        // (headless check + headset logs; capped).
+        {
+            static float s_peak = 0.f;
+            static long long s_startUs = 0;
+            static int s_lines = 0;
+            const float lag = std::acos(std::clamp(S[0].Dot(Tt[0]), -1.f, 1.f)) / kDeg;
+            if (lag > 2.f && !s_startUs)
+                s_startUs = nowUs;
+            if (s_startUs)
+            {
+                s_peak = (std::max)(s_peak, lag);
+                if (lag < 0.3f)
+                {
+                    if (s_lines < 40)
+                    {
+                        ++s_lines;
+                        Game::logMsg("Gun weight: swing peak %.1f deg, back on the hands in %lld ms (%s, %s)",
+                            s_peak, (nowUs - s_startUs) / 1000, key.c_str(), twoHand ? "two hands" : "one hand");
+                    }
+                    s_startUs = 0;
+                    s_peak = 0.f;
+                }
+            }
+        }
+        // Keep the basis orthonormal (right = forward x up, as rebuild()).
+        VectorNormalize(S[0]);
+        S[1] = CrossProduct(S[0], S[2]);
+        if (VectorNormalize(S[1]) <= 0.01f)
+        {
+            for (int i = 0; i < 3; ++i)
+                S[i] = Tt[i];
+            m_GunWeightAngVel = Vector(0.f, 0.f, 0.f);
+        }
+        S[2] = CrossProduct(S[1], S[0]);
+        VectorNormalize(S[2]);
+    }
+    m_GunWeightLive.store(true, std::memory_order_relaxed);
+
+    Vector Sw[3] = { S[0], S[1], S[2] };
+    for (Vector& v : Sw)
+        PivotYaw(v, rotYaw);
+    for (int i = 0; i < 3; ++i)
+    {
+        m_GunWeightFrom[i] = T[i];
+        m_GunWeightTo[i] = Sw[i];
+    }
+    m_GunWeightAimValid = true;
+    m_ViewmodelForward = Sw[0];
+    m_ViewmodelRight = Sw[1];
+    m_ViewmodelUp = Sw[2];
+
+    const Vector gunTracking = m_RightControllerPosAbs;
+    // The support glove stays on the drawn gun's grip (tracking space, as finishDraw).
+    if (m_TwoHandDrawValid && m_TwoHandDrawLatched)
+        m_TwoHandDrawPos = gunTracking + S[0] * m_TwoHandDrawLocal.x + S[1] * m_TwoHandDrawLocal.y
+            + S[2] * m_TwoHandDrawLocal.z;
+    // The ammo panel turns with the drawn gun: two hands from the one-hand
+    // basis the two-hand aim started from, one hand from the hands' basis.
+    if (m_TwoHandHudValid)
+        SetGunHudTurn(m_TwoHandHudFrom, Sw, gunTracking);
+    else
+        SetGunHudTurn(T, Sw, gunTracking);
 }
 
 void VR::ApplyTwoHandWeaponAim()
@@ -18511,6 +18777,8 @@ void VR::ApplyTwoHandWeaponAim()
         Vector gripYawed = f * local.x + r * local.y + u * local.z;
         PivotYaw(gripYawed, -rotYaw);
         m_TwoHandDrawPos = gunTracking + gripYawed;
+        m_TwoHandDrawLocal = local;
+        m_TwoHandDrawLatched = latchW >= 1.f;
         // The glove travels from the controller onto the grip.
         if (latchW < 1.f)
             m_TwoHandDrawPos = offTracking + (m_TwoHandDrawPos - offTracking) * latchW;
@@ -18522,23 +18790,9 @@ void VR::ApplyTwoHandWeaponAim()
     // Ammo panel locked to the two-hand aim (TwoHandGunHudAngles): the turn
     // from the one-hand basis (F0 R0 U0) to the gun's drawn one.
     auto setGunHud = [&](const Vector& F, const Vector& R, const Vector& U) {
-        m_TwoHandHudFrom[0] = F0;
-        m_TwoHandHudFrom[1] = R0;
-        m_TwoHandHudFrom[2] = U0;
-        m_TwoHandHudTo[0] = F;
-        m_TwoHandHudTo[1] = R;
-        m_TwoHandHudTo[2] = U;
-        // The gun turns about its aim-pose point (gunTracking); the ammo
-        // panel is placed from the gun hand's grip pose. Carry that lever
-        // with the turn too, or the panel slid along the gun as the
-        // two-hand aim swung left/right (user 2026-11-25). World = tracking
-        // turned by the turn yaw, as `d` above.
-        const Vector gunGrip = leftHanded ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
-        Vector lever = gunTracking - gunGrip;
-        PivotYaw(lever, m_RotationOffsetY.load(std::memory_order_acquire));
-        const Vector turned = F * lever.Dot(F0) + R * lever.Dot(R0) + U * lever.Dot(U0);
-        m_TwoHandHudShift = lever - turned;
-        m_TwoHandHudValid = true;
+        const Vector from[3] = { F0, R0, U0 };
+        const Vector to[3] = { F, R, U };
+        SetGunHudTurn(from, to, gunTracking);
     };
 
     if (pistol)
@@ -19707,7 +19961,8 @@ bool VR::TwoHandGunHudAngles(const QAngle& gunCtrlAng, QAngle& out, Vector& shif
     // two-hand one, so the per-weapon placement (VR/ammo_hud.txt) keeps its
     // meaning and nothing moves at the moment the support hand grabs.
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    if (!m_TwoHandActive || !m_TwoHandHudValid)
+    // Valid with both hands on a long gun, or with gun weight on (ApplyGunWeight).
+    if (!m_TwoHandHudValid)
         return false;
     Vector f, r, u;
     QAngle::AngleVectors(gunCtrlAng, &f, &r, &u);
