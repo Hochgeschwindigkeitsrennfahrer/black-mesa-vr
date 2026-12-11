@@ -296,7 +296,10 @@ namespace
             { "Recoil with two hands", RowKind::Number, "VrRecoilTwoHand", nullptr, &bmvr::g_VrRecoilTwoHand, 0.05f, 0.f, 1.f, "%.2f" },
             { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
             // Gun tweaks under test (user 2026-12-10: one place to find them while testing; whole
-            // section shows only with "Show developer rows"). Defaults = the stock behaviour.
+            // section shows only with "Show developer rows"). Defaults = the user's tuned values
+            // (2026-12-11, so the other dev tests the same; was stock): spread 0/0, fast fire
+            // after reload, quick crowbar, gun weight 0.5, droop 6, recoil through the weight.
+            // TODO: decide release defaults (stock or these) before the next release branch.
             { "GUN TWEAKS (TESTING)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Bullet spread (issue #31): the player's primary fire (not the shotgun, not the glock
             // alt-fire) as a share of the game's cone, by hands on the gun. 1 = game. Independent of

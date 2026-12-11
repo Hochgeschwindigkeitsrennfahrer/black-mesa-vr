@@ -514,14 +514,14 @@ namespace bmvr
     bool g_MagCaptureEasy = false;   // Simulation preset: precise fit (user 2026-12-08)
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
-    bool g_FastFireAfterReload = false; // A/B (user 2026-12-10)
-    bool g_CrowbarFastRefire = false;   // A/B (user 2026-12-10)
+    bool g_FastFireAfterReload = true;  // A/B (user 2026-12-10); user's tuned value 2026-12-11
+    bool g_CrowbarFastRefire = true;    // A/B (user 2026-12-10); user's tuned value 2026-12-11
     bool g_ShotgunSlamFire = false;     // user 2026-12-10: new pull after the pump
-    float g_GunWeight = 0.f;            // A/B (user 2026-12-11), 0 = off
+    float g_GunWeight = 0.5f;           // A/B (user 2026-12-11), 0 = off; user's tuned value
     float g_GunWeightTwoHand = 2.5f;
     bool g_GunWeightCrisp = true;
-    float g_GunWeightDroop = 0.f;
-    bool g_GunWeightRecoil = false;
+    float g_GunWeightDroop = 6.f;        // user's tuned value 2026-12-11
+    bool g_GunWeightRecoil = true;       // user's tuned value 2026-12-11
     bool g_GunWeightLift = true;
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
@@ -596,8 +596,8 @@ namespace bmvr
     float g_PauseSkipPaints = 0.f;
     float g_VrRecoilScale = 1.f;
     float g_VrRecoilTwoHand = 0.3f;
-    float g_VrSpreadOneHand = 1.f;
-    float g_VrSpreadTwoHand = 1.f;
+    float g_VrSpreadOneHand = 0.f;   // user's tuned value 2026-12-11 (1 = game cone)
+    float g_VrSpreadTwoHand = 0.f;   // user's tuned value 2026-12-11 (1 = game cone)
     bool g_RpgRocketShown = true;
     float g_DebugVmSeq = -1.f;
     float g_DebugVmCycle = 0.f;
