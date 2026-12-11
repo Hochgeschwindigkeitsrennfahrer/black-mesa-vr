@@ -1171,6 +1171,11 @@ namespace bmvr
     // PhysicalButton*): an empty hand near a usable func_button points its
     // index finger; the fingertip in the button's box uses it (+ a buzz).
     extern bool g_PhysicalButtons;
+    // Pointing finger (developer rows): how far the index finger is
+    // straightened (0 = the glove's bent rest pose .. 1 = along the knuckle
+    // line), then its curl on top (negative = bent back).
+    extern float g_ButtonFingerStraight;
+    extern float g_ButtonFingerCurl;
     // Xen stick levers (jumpplatform_lever) by hand too, drawn
     // g_XenLeverLength bigger (developer row, default off: they stay on the
     // Use button at the game's size). TODO: on by default once the Xen lever

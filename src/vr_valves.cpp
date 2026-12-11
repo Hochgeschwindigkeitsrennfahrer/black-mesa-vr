@@ -1811,6 +1811,8 @@ namespace
     constexpr float kButtonMaxHu = 32.f;          // larger Use boxes (lever reach boxes, doors) are not push buttons
     constexpr float kButtonNearHu = 160.f;        // buttons published to the client within this of the player
     constexpr float kPointHu = 10.f;              // hand this close to a button's box: the finger points
+    constexpr float kPointOutHu = 16.f;           // ... and keeps pointing until this far (hysteresis)
+    constexpr ULONGLONG kPointHoldMs = 300;        // ... and for at least this long
     constexpr float kPressMarginHu = 1.f;         // fingertip this far outside the box already presses
     constexpr float kRearmHu = 3.f;               // tip this far outside the box again: the next touch presses again
     constexpr float kTipFallbackHu = 6.f;         // fingertip along the controller's forward when no glove pose is published
@@ -1935,6 +1937,8 @@ void VR::PhysicalButtonServerTick(void* player)
 void VR::PhysicalButtonStep()
 {
     static int s_armed[2] = { 0, 0 };   // button this hand pressed; 0 = ready (tip left the box)
+    static int s_pointAt[2] = { 0, 0 }; // button this hand points at (hysteresis); 0 = none
+    static ULONGLONG s_pointMs[2] = { 0, 0 };
     static ULONGLONG s_lastMs = 0;
     static bool s_tipLogged = false;
     const ULONGLONG now = GetTickCount64();
@@ -2006,9 +2010,16 @@ void VR::PhysicalButtonStep()
             }
         }
         tip[h] = ctrl + f * local.x + r * local.y + u * local.z;
+        // Reach goes by a fixed point ahead of the controller, not the
+        // posed fingertip: that moves with the pose, and at the edge the
+        // pose then switched itself on and off (user 2026-12-11).
+        const Vector reach = ctrl + f * kTipFallbackHu;
         for (const ButtonInfo& b : infos)
         {
-            const float d = std::min(ButtonDistance(b, tip[h]), ButtonDistance(b, ctrl));
+            float d = std::min(ButtonDistance(b, reach), ButtonDistance(b, ctrl));
+            // The button already pointed at wins within its wider zone.
+            if (b.index == s_pointAt[h] && (d < kPointOutHu || now - s_pointMs[h] < kPointHoldMs))
+                d = -1.f;
             if (d < nearD[h])
             {
                 nearD[h] = d;
@@ -2024,6 +2035,13 @@ void VR::PhysicalButtonStep()
     {
         const ButtonInfo* b = nearB[h];
         const bool point = b && nearD[h] < kPointHu;
+        if (point && s_pointAt[h] != b->index)
+        {
+            s_pointAt[h] = b->index;
+            s_pointMs[h] = now;
+        }
+        else if (!point)
+            s_pointAt[h] = 0;
         // Into the pose in ~0.1 s, out in ~0.2 s.
         float amt = m_ButtonPoint[h].load(std::memory_order_relaxed);
         amt = point ? std::min(1.f, amt + dt * 10.f) : std::max(0.f, amt - dt * 5.f);

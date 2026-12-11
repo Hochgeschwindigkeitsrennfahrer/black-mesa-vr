@@ -212,6 +212,8 @@ namespace
             { "Physical levers (beta)", RowKind::Toggle, "PhysicalLevers", &bmvr::g_PhysicalLevers, nullptr, 0, 0, 0, nullptr },
             // Push buttons with the index finger (vr_valves.cpp PhysicalButton*). Player row, beta, default off (2026-12-11).
             { "Push buttons with a finger (beta)", RowKind::Toggle, "PhysicalButtons", &bmvr::g_PhysicalButtons, nullptr, 0, 0, 0, nullptr },
+            { "Button finger: straighten", RowKind::Number, "ButtonFingerStraight", nullptr, &bmvr::g_ButtonFingerStraight, 0.05f, 0.f, 1.f, "%.2f" },
+            { "Button finger: curl", RowKind::Number, "ButtonFingerCurl", nullptr, &bmvr::g_ButtonFingerCurl, 0.05f, -0.5f, 1.f, "%.2f" },
             { "Use button turns valves too", RowKind::Toggle, "ValveUseButton", &bmvr::g_ValveUseButton, nullptr, 0, 0, 0, nullptr },
             // Xen jump-platform levers by hand, handles drawn longer (and as much thicker). Developer rows.
             { "Xen levers by hand", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },
@@ -784,7 +786,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrLaserWidth", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
+            "VrCrosshairScale", "VrLaserWidth", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ButtonFingerStraight", "ButtonFingerCurl", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "McDupSkip", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
@@ -2064,6 +2066,8 @@ namespace
             return !g_PhysicalValves && !g_PhysicalLevers;
         if (is({ "PhysicalXenLevers" }))
             return !g_PhysicalLevers;
+        if (is({ "ButtonFingerStraight", "ButtonFingerCurl" }))
+            return !g_PhysicalButtons;
         if (is({ "XenLeverLength", "XenLeverGain" }))
             return !g_PhysicalLevers || !g_PhysicalXenLevers;
         if (is({ "OffhandGunCollision" }))

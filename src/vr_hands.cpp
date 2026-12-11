@@ -198,6 +198,7 @@ namespace
         float lastGripCurlMin = -1.f;
         float lastGmanThumb[3]{};
         float lastStraight = 0.f;
+        float lastStraightIndex = 0.f;
         float lastTwist = 0.f;
         float lastThumbSwing = 0.f;
     };
@@ -285,7 +286,8 @@ namespace
         float gripCurlMin,
         float gmanThumb = 0.f,
         float straightMiddle = 0.f,
-        float thumbSwingDeg = 0.f)
+        float thumbSwingDeg = 0.f,
+        float straightIndex = 0.f)
     {
         if (!rig.built)
             BuildHandRig(asset, rig);
@@ -322,6 +324,7 @@ namespace
             && std::memcmp(curls, rig.lastCurl, sizeof(curls)) == 0
             && std::memcmp(gmanThumbState, rig.lastGmanThumb, sizeof(gmanThumbState)) == 0
             && rig.lastStraight == straightMiddle
+            && rig.lastStraightIndex == straightIndex
             && rig.lastTwist == bmvr::g_VrGmanFingerTwistDeg
             && rig.lastThumbSwing == thumbSwingDeg)
             return true;
@@ -374,7 +377,9 @@ namespace
         // along the wrist -> knuckle line). Bending back about the curl axis
         // made it zig-zag sideways on these rigs, whose joint axes are not
         // square to the finger (user 2026-11-19: "crooked").
-        if (straightMiddle > 0.f)
+        // Same for the pointing index finger (push buttons, straightIndex),
+        // then its own curl on top (ButtonFingerCurl through curls[1]).
+        auto straighten = [&](int finger, float amount, bool curlAfter)
         {
             auto trans = [&](size_t j, float out[3]) {
                 for (int r = 0; r < 3; ++r)
@@ -387,7 +392,8 @@ namespace
                 v[0] /= l; v[1] /= l; v[2] /= l;
                 return true;
             };
-            const int* fj = rig.fingerJoint[2];
+            const int* fj = rig.fingerJoint[finger];
+            const float sign = rig.valveBiped ? -1.f : 1.f;
             for (int segment = 0; segment < 3; ++segment)
             {
                 const size_t joint = static_cast<size_t>(fj[segment]);
@@ -408,17 +414,24 @@ namespace
                     a[r] = VrHandMath::Get(rig.bindLocal[joint], 0, r) * want[0]
                         + VrHandMath::Get(rig.bindLocal[joint], 1, r) * want[1]
                         + VrHandMath::Get(rig.bindLocal[joint], 2, r) * want[2];
-                localMatrices[joint] = VrHandMath::Multiply(rig.bindLocal[joint], MakeTurnTowards(bone, a, straightMiddle));
+                localMatrices[joint] = VrHandMath::Multiply(rig.bindLocal[joint], MakeTurnTowards(bone, a, amount));
+                if (curlAfter)
+                    localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint],
+                        MakeLocalZRotation(sign * curls[finger] * kMaxCurlRadians[finger][segment]));
                 // Twist (user 2026-11-27: finger looked turned about its
                 // length): the root segment about its own bone, which turns
                 // the whole finger. Mirrored rigs: sign per hand.
-                if (segment == 0 && bmvr::g_VrGmanFingerTwistDeg != 0.f)
+                if (finger == 2 && segment == 0 && bmvr::g_VrGmanFingerTwistDeg != 0.f)
                 {
-                    const float twist = (rig.rightHand ? -1.f : 1.f) * DEG2RAD(bmvr::g_VrGmanFingerTwistDeg) * straightMiddle;
+                    const float twist = (rig.rightHand ? -1.f : 1.f) * DEG2RAD(bmvr::g_VrGmanFingerTwistDeg) * amount;
                     localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint], MakeAxisRotation(bone, twist));
                 }
             }
-        }
+        };
+        if (straightMiddle > 0.f)
+            straighten(2, straightMiddle, false);
+        if (straightIndex > 0.f)
+            straighten(1, straightIndex, true);
 
         for (const int j : rig.order)
         {
@@ -439,6 +452,7 @@ namespace
         std::memcpy(rig.lastCurl, curls, sizeof(curls));
         std::memcpy(rig.lastGmanThumb, gmanThumbState, sizeof(gmanThumbState));
         rig.lastStraight = straightMiddle;
+        rig.lastStraightIndex = straightIndex;
         rig.lastTwist = bmvr::g_VrGmanFingerTwistDeg;
         rig.lastThumbSwing = thumbSwingDeg;
         rig.lastGripCurlMin = gripCurlMin;
@@ -2102,12 +2116,17 @@ bool BmVrGloves::DrawForEye(
             // Push button in reach (PhysicalButtons, vr_valves.cpp): the index
             // finger out, the other fingers folded, thumb over them; blended
             // in and out with the reach.
+            float straightIndex = 0.f;
             if (!rungGrip && !bagGrip && g_Game && g_Game->m_VR)
             {
                 const float point = g_Game->m_VR->ButtonPointAmount(physLeft);
                 if (point > 0.f)
                 {
-                    static const float kPoint[5] = { 0.75f, 0.f, 1.f, 1.f, 1.f };
+                    // Black Mesa gloves: curl 0 is the bind pose, already bent,
+                    // so the finger is straightened along the knuckle line
+                    // (ButtonFingerStraight), then curled by ButtonFingerCurl.
+                    const float kPoint[5] = { 0.75f, bmvr::g_ButtonFingerCurl, 1.f, 1.f, 1.f };
+                    straightIndex = point * bmvr::g_ButtonFingerStraight;
                     for (int f = 0; f < 5; ++f)
                         summary.flFingerCurl[f] += (kPoint[f] - summary.flFingerCurl[f]) * point;
                     gmanThumb *= 1.f - point;
@@ -2198,7 +2217,8 @@ bool BmVrGloves::DrawForEye(
             }
             if (!stockPose && !clipPose
                 && !BuildSummaryCurlPalette(hand.asset, hand.rig, summary, hand.palette,
-                    (gripCurl && !pinch && !xbowLever) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle, thumbSwing))
+                    (gripCurl && !pinch && !xbowLever) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle, thumbSwing,
+                    pinch ? 0.f : straightIndex))
                 BuildBindPosePalette(hand.asset, hand.palette);
             // The off hand going into a held pose (clip pose, pinch, fist, the
             // gun's grip) or out of it: blended over 0.12 s, so the fingers
