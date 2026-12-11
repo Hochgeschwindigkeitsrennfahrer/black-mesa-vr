@@ -26141,15 +26141,21 @@ void VR::SubmitVRTextures()
         // the new pose (user 2026-12-11: a spurious old frame after every
         // loading section; pubtrace: path F, image 2937-3005 ms old). Keep
         // the helper on the loading card until a new pair is drawn.
-        // At most 1 s: if no pair is ever drawn (copies dead), the fallback
-        // publishes again rather than freezing on the card.
+        // At most 1 s after the load: if no pair is ever drawn (copies dead),
+        // the fallback publishes again rather than freezing on the card. The
+        // second counts from the first Present back in gameplay: the game
+        // sends no Presents while it loads (2.7 s), so a window from the last
+        // loading Present had run out and the pre-load pair (the pause menu
+        // the load was started from) still went out once (user 2026-12-11).
         if (McPipelineEnabled() && m_VrPhase == VrPhase::Loading)
         {
             m_McPairSinceLoad.store(false, std::memory_order_release);
-            m_McLastLoadingTick = GetTickCount();
+            m_McAfterLoadTick = 0;
         }
         else if (McPipelineEnabled() && !m_McPairSinceLoad.load(std::memory_order_acquire) && m_DirectEyeSubmit
-            && !Want2dMenuPanel() && GetTickCount() - m_McLastLoadingTick < 1000u)
+            && !Want2dMenuPanel()
+            && (m_McAfterLoadTick == 0 ? (m_McAfterLoadTick = GetTickCount() | 1u, true)
+                                       : GetTickCount() - m_McAfterLoadTick < 1000u))
         {
             static int s_heldAfterLoad;
             if (s_heldAfterLoad < 8)
