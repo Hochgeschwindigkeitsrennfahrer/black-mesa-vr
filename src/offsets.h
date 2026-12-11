@@ -340,6 +340,16 @@ public:
     // the ReloadOrSwitchWeapons patch above misses it (user 2026-12-11). The `jne` here; `jmp` (EB) =
     // no switch (and no HEV line).
     static constexpr int kShotgunEmptySwitchJneInsn_Server = 0x48D193;
+    // server.dll CBasePlayer::SwitchToNextBestWeapon (0x100FF0; thiscall (current weapon) -> bool,
+    // ret 4): g_pGameRules vfunc +0x70 (GetNextBestWeapon), then Weapon_Switch (player +0x470).
+    // Called by the exhaustible weapons' ItemPostFrame 0x493340 (`call` at 0x493385, return
+    // 0x49338A): past its timer (+0x5A0), not reloading (vfunc +0x488), no ammo (vfunc +0x3D4) ->
+    // switch, and "!HEV_AMO0" only if the switch happened. That ItemPostFrame is the snark's slot
+    // +0x45C and the tail of the RPG's (0x48A950), frag's (0x4878A0), tripmine's (0x48F600) and
+    // satchel's (0x48BED0); none checks ITEM_FLAG_NOAUTOSWITCHEMPTY (user 2026-12-11: RPG and
+    // grenades still switched to another weapon when empty). Refused from that caller only.
+    static constexpr int kCBasePlayer_SwitchToNextBestWeapon_Server = 0x100FF0;
+    static constexpr int kExhaustibleEmptySwitchReturn_Server = 0x49338A;
     static constexpr int kSetAbsVelocity_Server = 0x11DC90;
     static constexpr int kProjectileCreate_Server = 0x37A4B0; // beta 26627981 (26234270: 0x379D20)
     static constexpr int kBlackMesaPlayer_RecoilPunchAngles_Server = 0x14BC;

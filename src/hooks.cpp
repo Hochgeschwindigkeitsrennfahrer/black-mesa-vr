@@ -19544,6 +19544,9 @@ void Hooks::EnsureWeaponShootOriginHooks()
         &dSnarkPlace, "server snark placement");
     hookServerFn(hkShouldSwitchWeapon, Offsets::kSpRules_FShouldSwitchWeapon_Server, "558BEC56578B7D0C8BCF8B078B8018040000",
         &dShouldSwitchWeapon, "server pickup auto-switch (FShouldSwitchWeapon)");
+    // push ebp; mov ebp, esp; push esi; push [ebp+8]; mov esi, ecx; mov ecx, [g_pGameRules]
+    hookServerFn(hkSwitchToNextBestWeapon, Offsets::kCBasePlayer_SwitchToNextBestWeapon_Server, "558BEC56FF75088BF18B0D",
+        &dSwitchToNextBestWeapon, "server empty auto-switch (SwitchToNextBestWeapon)");
     if (server && !s_AutoSwitchSitesTried)
     {
         s_AutoSwitchSitesTried = true;
@@ -22419,6 +22422,25 @@ bool __fastcall Hooks::dShouldSwitchWeapon(void* rules, void* edx, void* player,
         return false;
     }
     return game;
+}
+
+// The RPG and the throwables run dry in one shared ItemPostFrame (offsets.h
+// kExhaustibleEmptySwitchReturn_Server) that switches without the no-autoswitch flag. With
+// AutoSwitchEmpty off that switch is refused (no HEV line either: it plays only after a switch);
+// the RPG stays in the hand like the other guns, and VR::UpdateEmptyAutoSwitch empties the hands
+// for the throwables instead of drawing another weapon (user 2026-12-11).
+bool __fastcall Hooks::dSwitchToNextBestWeapon(void* player, void* edx, void* current)
+{
+    if (!hkSwitchToNextBestWeapon.fOriginal)
+        return false;
+    if (!bmvr::g_AutoSwitchEmpty
+        && ServerRva(reinterpret_cast<uintptr_t>(_ReturnAddress())) == static_cast<uint32_t>(Offsets::kExhaustibleEmptySwitchReturn_Server))
+    {
+        s_EmptySwitchRefusedWeapon.store(current, std::memory_order_relaxed);
+        s_EmptySwitchRefusedTick.store(GetTickCount() | 1u, std::memory_order_release);
+        return false;
+    }
+    return hkSwitchToNextBestWeapon.fOriginal(player, edx, current);
 }
 
 // The game's auto-switches as one-byte code toggles (single atomic writes, so they can flip live):

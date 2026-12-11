@@ -7547,6 +7547,7 @@ void VR::ProcessInput()
     UpdateVrRecoil();
     const bool menuStick = WeaponMenuStickHeld();
     UpdateWeaponMenu(menuStick, deltaMs);
+    UpdateEmptyAutoSwitch();
     WelcomeStep(m_Game && SehIsPaused(m_Game->m_EngineClient));
     OpenPanelFromPauseButtonStep();
     UpdateSettingsPanel();

@@ -2507,6 +2507,12 @@ private:
     double m_DmgSettleUntilMs = 0.0;   // drops before this only move the baseline (just back in gameplay)
     void RefreshActiveWeaponModel();
     void ToggleEmptyHands();
+    // Hands empty with the active weapon kept (the right-stick tap / wheel holster state); the
+    // active weapon is remembered for going back.
+    void EnterEmptyHands(const char* why);
+    // AutoSwitchEmpty off: a throwable the game wanted to switch away from (out of ammo,
+    // Hooks::s_EmptySwitchRefusedTick) goes to empty hands; the RPG stays in the hand.
+    void UpdateEmptyAutoSwitch();
     void Recenter(const char* why);
     // Numbered mark in bmvr_log.txt (developer gesture "Mark log"), plus debug history dumps.
     void MarkLog(const char* why);

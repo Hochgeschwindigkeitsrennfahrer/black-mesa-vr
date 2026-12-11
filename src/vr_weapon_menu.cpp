@@ -6,6 +6,7 @@
 #include "bmvr_gamefiles.h"
 #include "vr_hud_icons.h"
 #include "vr_mag_reload.h"
+#include "hooks.h"
 #include "openxr_helper_bridge.h"
 
 #include <algorithm>
@@ -1662,25 +1663,50 @@ C_BaseEntity* VR::CarriedRpgEntity()
     return nullptr;
 }
 
+void VR::EnterEmptyHands(const char* why)
+{
+    if (m_EmptyHands || !m_Game)
+        return;
+    Game::InventoryWeapon inv[kMaxMenuSlots]{};
+    const int n = m_Game->CollectInventoryWeapons(inv, kMaxMenuSlots);
+    if (n <= 0)
+        return;
+    C_BaseEntity* active = m_Game->GetActiveWeaponEntity();
+    for (int i = 0; i < n; ++i)
+    {
+        if (m_Game->GetClientEntity(inv[i].entityIndex) != active)
+            continue;
+        m_WeaponMenuPrevEntity = inv[i].entityIndex;
+        m_WeaponMenuPrevKind = KindFromNames(inv[i].modelName, inv[i].networkName);
+        break;
+    }
+    m_EmptyHands = true;
+    Game::logMsg("%s: hands", why);
+}
+
+void VR::UpdateEmptyAutoSwitch()
+{
+    const unsigned long t = Hooks::s_EmptySwitchRefusedTick.load(std::memory_order_acquire);
+    // The game asks every frame while the weapon stays empty; a recent refusal = still empty.
+    if (t == 0 || GetTickCount() - t > 250 || m_EmptyHands || !m_GameplayEligible || !m_Game)
+        return;
+    // Only for the weapon in the hand now: the refusals for an RPG kept in the hand go on until
+    // the next weapon is out, and must not empty the hands for that one (harness 2026-12-11).
+    void* refused = Hooks::s_EmptySwitchRefusedWeapon.load(std::memory_order_relaxed);
+    if (!refused || refused != m_Game->ServerActiveWeapon())
+        return;
+    if (ViewmodelIsRpg())
+        return;
+    EnterEmptyHands("Empty throwable (Switch away when empty off)");
+}
+
 void VR::ToggleEmptyHands()
 {
     if (!m_EmptyHands)
     {
-        Game::InventoryWeapon inv[kMaxMenuSlots]{};
-        const int n = m_Game->CollectInventoryWeapons(inv, kMaxMenuSlots);
-        if (n <= 0)
+        EnterEmptyHands("Right-stick tap");
+        if (!m_EmptyHands)
             return;
-        C_BaseEntity* active = m_Game->GetActiveWeaponEntity();
-        for (int i = 0; i < n; ++i)
-        {
-            if (m_Game->GetClientEntity(inv[i].entityIndex) != active)
-                continue;
-            m_WeaponMenuPrevEntity = inv[i].entityIndex;
-            m_WeaponMenuPrevKind = KindFromNames(inv[i].modelName, inv[i].networkName);
-            break;
-        }
-        m_EmptyHands = true;
-        Game::logMsg("Right-stick tap: hands");
     }
     else
     {

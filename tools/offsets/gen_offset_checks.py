@@ -71,7 +71,8 @@ MODULES = {
         kProjectileCreate_Server kBmBulletFire_Server kWeaponDataLookup_Server kCBasePlayer_ImpulseCommands kServerWeaponFireOriginReturnRvas
         kSnarkThrow_Server kSnarkPlace_Server kSetAbsVelocity_Server
         kSpRules_FShouldSwitchWeapon_Server kReloadOrSwitchNoAutoSwitchInsn_Server
-        kBmWeaponEquipSwitchJeInsn_Server kShotgunEmptySwitchJneInsn_Server kCBaseEntity_SetLocalAngles_Server''',
+        kBmWeaponEquipSwitchJeInsn_Server kShotgunEmptySwitchJneInsn_Server kCBaseEntity_SetLocalAngles_Server
+        kCBasePlayer_SwitchToNextBestWeapon_Server kExhaustibleEmptySwitchReturn_Server''',
     'engine': '''kEngineSetAudioStateRva kAreaPortalComputeViewReturnRva kEngineWorldBatchRva kEngineWorldStaticMeshesRva
         kMixPlayInsnRva kModelInfoFindOrLoadModelRva kModelInfoRegisterDynamicModelRva
         kRenderViewSetBlendRva kRenderViewGetBlendRva kRenderViewSetColorModulationRva kRenderViewGetColorModulationRva
