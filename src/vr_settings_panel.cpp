@@ -635,11 +635,17 @@ namespace
             { "r_dopixelvisibility", RowKind::Toggle, "cvar:r_dopixelvisibility", &g_EngPixelVis, nullptr, 0, 0, 0, nullptr },
             { "r_3dsky", RowKind::Toggle, "cvar:r_3dsky", &g_Eng3dSky, nullptr, 0, 0, 0, nullptr },
             { "rope_smooth_minwidth", RowKind::Number, "cvar:rope_smooth_minwidth", nullptr, &g_EngRopeMinWidth, 0.1f, 0.f, 3.f, "%.1f" },
-            // Live per-weapon support hand + mag seat trim for the weapon in the hand (saved in
-            // VR/viewmodel_offsets.txt by VR::SyncHeldWeaponAngleRows). The angle trims
-            // (pitch/yaw/roll) have no rows since the hand-pose hold (user 2026-11-24);
-            // values in the file still apply.
+            // Live per-weapon pose, support hand + mag seat trim for the weapon in the hand (saved in
+            // VR/viewmodel_offsets.txt by VR::SyncHeldWeaponAngleRows), on top of the built-in table.
+            // Pose rows back since collapsible sections (user 2026-12-11), finer steps than the
+            // old 2.5 deg rows; position rows = the numpad ox oy oz.
             { "HELD WEAPON TUNING (SAVED PER WEAPON)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Pitch", RowKind::Number, nullptr, nullptr, &bmvr::g_VmTunePitch, 0.25f, -90.f, 90.f, "%+.2f\xB0" },
+            { "Yaw", RowKind::Number, nullptr, nullptr, &bmvr::g_VmTuneYaw, 0.25f, -90.f, 90.f, "%+.2f\xB0" },
+            { "Roll", RowKind::Number, nullptr, nullptr, &bmvr::g_VmTuneRoll, 0.25f, -90.f, 90.f, "%+.2f\xB0" },
+            { "Position back (+) / forward", RowKind::Number, nullptr, nullptr, &bmvr::g_VmTuneOx, 0.1f, -20.f, 20.f, "%+.1f u" },
+            { "Position left (+) / right", RowKind::Number, nullptr, nullptr, &bmvr::g_VmTuneOy, 0.1f, -20.f, 20.f, "%+.1f u" },
+            { "Position down (+) / up", RowKind::Number, nullptr, nullptr, &bmvr::g_VmTuneOz, 0.1f, -20.f, 20.f, "%+.1f u" },
             { "Support hand (+ forward)", RowKind::Number, nullptr, nullptr, &bmvr::g_VmTuneSupportCm, 1.f, -20.f, 20.f, "%+.0f cm" },
             { "Mag seat distance", RowKind::Number, nullptr, nullptr, &bmvr::g_VmTuneSeatCm, 0.5f, 1.f, 30.f, "%.1f cm" },
             { "Mag seat angle (180 = any)", RowKind::Number, nullptr, nullptr, &bmvr::g_VmTuneSeatDeg, 5.f, 5.f, 180.f, "%.0f deg" },

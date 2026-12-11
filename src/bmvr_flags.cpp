@@ -560,6 +560,7 @@ namespace bmvr
     bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
     int g_RoomscaleTrace = 0;
     float g_VmTunePitch = 0.f, g_VmTuneYaw = 0.f, g_VmTuneRoll = 0.f, g_VmTuneSupportCm = 0.f;
+    float g_VmTuneOx = 0.f, g_VmTuneOy = 0.f, g_VmTuneOz = 0.f;
     float g_VmTuneSeatCm = 6.f, g_VmTuneSeatDeg = 45.f;
     bool g_PhysicalLadderSmooth = true;
     bool g_LadderBodyFollowsArms = true;

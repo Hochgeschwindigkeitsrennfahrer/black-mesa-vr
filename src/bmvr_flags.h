@@ -1235,6 +1235,8 @@ namespace bmvr
     // weapon, on top of the built-in table; live, saved per weapon in
     // VR/viewmodel_offsets.txt (ax ay az), not in config.txt.
     extern float g_VmTunePitch, g_VmTuneYaw, g_VmTuneRoll;
+    // Same rows: position extras (Source units, ox oy oz in the file; + = back / left / down).
+    extern float g_VmTuneOx, g_VmTuneOy, g_VmTuneOz;
     // Same rows: support (left) hand point along the held gun, cm (+ = forward).
     extern float g_VmTuneSupportCm;
     // Same rows: how close (cm, magazine centre to the well) and how

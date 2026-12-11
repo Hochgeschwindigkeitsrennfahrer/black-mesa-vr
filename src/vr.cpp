@@ -10658,8 +10658,12 @@ Vector VR::GetRecommendedViewmodelAbsPos(const Vector& eyePosition) const
         const float vis = ViewmodelVisualScale();
         const float ucm = (m_VRScale > 1.f ? m_VRScale : 39.37f) * 0.01f / (vis > 0.2f ? vis : 1.f);
         float D[12];
+        // Turned with the two-hand aim / gun weight like the gun's basis: in
+        // the controller frame alone the MP5's grip move stayed put while
+        // the gun swung, and its ammo panel (turned with the gun) slid
+        // against it (user 2026-12-11).
         if (PoseEdit::HandDelta(PoseEdit::kGrip, zero, f3, r3, u3, ucm, D))
-            p0 += Vector(D[3], D[7], D[11]);
+            p0 += GunGripMoveDrawn(Vector(D[3], D[7], D[11]));
     }
     return p0;
 }
@@ -20177,6 +20181,24 @@ bool VR::TwoHandGunHudAngles(const QAngle& gunCtrlAng, QAngle& out, Vector& shif
     return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
 }
 
+Vector VR::GunGripMoveDrawn(const Vector& move) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (!m_TwoHandHudValid)
+        return move;
+    // The turn is between raw aims (TwoHandGunHudAngles): undo the lowering
+    // (WeaponCollision), turn, lower again.
+    Vector lowerAxis{};
+    float lowerDeg = 0.f;
+    const bool lowered = GunLowerNow(lowerAxis, lowerDeg);
+    Vector v = lowered ? VectorRotate(move, lowerAxis, -lowerDeg) : move;
+    v = m_TwoHandHudTo[0] * v.Dot(m_TwoHandHudFrom[0]) + m_TwoHandHudTo[1] * v.Dot(m_TwoHandHudFrom[1])
+        + m_TwoHandHudTo[2] * v.Dot(m_TwoHandHudFrom[2]);
+    if (lowered)
+        v = VectorRotate(v, lowerAxis, lowerDeg);
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) ? v : move;
+}
+
 bool VR::GunGripHudPose(const Vector& ctrlPos, const QAngle& ctrlAng, Vector& pos, QAngle& ang) const
 {
     pos = ctrlPos;
@@ -20204,7 +20226,7 @@ bool VR::GunGripHudPose(const Vector& ctrlPos, const QAngle& ctrlAng, Vector& po
         // The gun's drawn origin before the move = the turn's pivot.
         pivot = GetRecommendedViewmodelAbsPos(BodyOrigin());
         ApplyViewmodelVisualScale(pivot);
-        pivot -= Vector(D[3], D[7], D[11]);
+        pivot -= GunGripMoveDrawn(Vector(D[3], D[7], D[11]));
         hudPosLive = bmvr::g_LeftHanded ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
         hudAngLive = bmvr::g_LeftHanded ? m_LeftControllerAngAbs : m_PhysicalRightAngAbs;
     }
@@ -20926,12 +20948,16 @@ void VR::SyncHeldWeaponAngleRows()
     }
     static std::string& s_key = vm_numpad::g_HeldKey;
     static float s_p = 0.f, s_y = 0.f, s_r = 0.f, s_s = 0.f, s_sc = 0.f, s_sd = 0.f;
+    static float s_ox = 0.f, s_oy = 0.f, s_oz = 0.f;
     auto it = key.empty() ? vm_numpad::g_Off.end() : vm_numpad::g_Off.find(key);
     const bool have = it != vm_numpad::g_Off.end();
     const float fp = have ? it->second.ax : 0.f;
     const float fy = have ? it->second.ay : 0.f;
     const float fr = have ? it->second.az : 0.f;
     const float fs = have ? it->second.sf : 0.f;
+    const float fox = have ? it->second.ox : 0.f;
+    const float foy = have ? it->second.oy : 0.f;
+    const float foz = have ? it->second.oz : 0.f;
     // Seat rows show the effective value: the file's, else the built-in one.
     float fsc = 0.f, fsd = 0.f;
     vm_numpad::SeatDefaults(key, fsc, fsd);
@@ -20939,7 +20965,8 @@ void VR::SyncHeldWeaponAngleRows()
         fsc = it->second.seatCm;
     if (have && it->second.seatDeg > 0.f)
         fsd = it->second.seatDeg;
-    if (key != s_key || fp != s_p || fy != s_y || fr != s_r || fs != s_s || fsc != s_sc || fsd != s_sd)
+    if (key != s_key || fp != s_p || fy != s_y || fr != s_r || fs != s_s || fsc != s_sc || fsd != s_sd
+        || fox != s_ox || foy != s_oy || foz != s_oz)
     {
         // New weapon, or the numpad changed it: the rows show the file.
         s_key = key;
@@ -20949,18 +20976,25 @@ void VR::SyncHeldWeaponAngleRows()
         s_s = bmvr::g_VmTuneSupportCm = fs;
         s_sc = bmvr::g_VmTuneSeatCm = fsc;
         s_sd = bmvr::g_VmTuneSeatDeg = fsd;
+        s_ox = bmvr::g_VmTuneOx = fox;
+        s_oy = bmvr::g_VmTuneOy = foy;
+        s_oz = bmvr::g_VmTuneOz = foz;
         return;
     }
     if (key.empty())
         return;
     if (bmvr::g_VmTunePitch != s_p || bmvr::g_VmTuneYaw != s_y || bmvr::g_VmTuneRoll != s_r
-        || bmvr::g_VmTuneSupportCm != s_s || bmvr::g_VmTuneSeatCm != s_sc || bmvr::g_VmTuneSeatDeg != s_sd)
+        || bmvr::g_VmTuneSupportCm != s_s || bmvr::g_VmTuneSeatCm != s_sc || bmvr::g_VmTuneSeatDeg != s_sd
+        || bmvr::g_VmTuneOx != s_ox || bmvr::g_VmTuneOy != s_oy || bmvr::g_VmTuneOz != s_oz)
     {
         auto& o = vm_numpad::g_Off[key];
         o.ax = s_p = bmvr::g_VmTunePitch;
         o.ay = s_y = bmvr::g_VmTuneYaw;
         o.az = s_r = bmvr::g_VmTuneRoll;
         o.sf = s_s = bmvr::g_VmTuneSupportCm;
+        o.ox = s_ox = bmvr::g_VmTuneOx;
+        o.oy = s_oy = bmvr::g_VmTuneOy;
+        o.oz = s_oz = bmvr::g_VmTuneOz;
         // Seat values are only written once they differ from the built-in one.
         float dc = 0.f, dd = 0.f;
         vm_numpad::SeatDefaults(key, dc, dd);
@@ -20969,8 +21003,8 @@ void VR::SyncHeldWeaponAngleRows()
         o.seatCm = s_sc != dc ? s_sc : -1.f;
         o.seatDeg = s_sd != dd ? s_sd : -1.f;
         vm_numpad::Save();
-        Game::logMsg("Held weapon tune %s: pitch %.1f yaw %.1f roll %.1f support %+.1f cm, mag seat %.1f cm %.0f deg (extras on top of the table)",
-            key.c_str(), o.ax, o.ay, o.az, o.sf, s_sc, s_sd);
+        Game::logMsg("Held weapon tune %s: pos %+.2f %+.2f %+.2f u, pitch %.2f yaw %.2f roll %.2f support %+.1f cm, mag seat %.1f cm %.0f deg (extras on top of the table)",
+            key.c_str(), o.ox, o.oy, o.oz, o.ax, o.ay, o.az, o.sf, s_sc, s_sd);
     }
 }
 
