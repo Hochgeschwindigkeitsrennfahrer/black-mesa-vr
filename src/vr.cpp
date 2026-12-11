@@ -22360,6 +22360,7 @@ void VR::McBindPlaybackEye(int stereoEye, bool flushGpu)
 
 void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, const HandDrawSnap* hands)
 {
+    m_McPairSinceLoad.store(true, std::memory_order_release);
     IDirect3DSurface9* left = m_D9LeftEyeSurface;
     IDirect3DSurface9* right = m_D9RightEyeSurface;
     if (!IsMenuUp()
@@ -26101,6 +26102,31 @@ void VR::SubmitVRTextures()
             }
             else if (m_OpenXrHudOverlayPublished)
                 HideOpenXrHudOverlay();
+            return;
+        }
+        // After an in-game load the first Presents found no queued copy (the
+        // copy failed to queue during the load) and the fallback re-sent the
+        // eyes as they were: the pair drawn before the load, ~3 s old, under
+        // the new pose (user 2026-12-11: a spurious old frame after every
+        // loading section; pubtrace: path F, image 2937-3005 ms old). Keep
+        // the helper on the loading card until a new pair is drawn.
+        // At most 1 s: if no pair is ever drawn (copies dead), the fallback
+        // publishes again rather than freezing on the card.
+        if (McPipelineEnabled() && m_VrPhase == VrPhase::Loading)
+        {
+            m_McPairSinceLoad.store(false, std::memory_order_release);
+            m_McLastLoadingTick = GetTickCount();
+        }
+        else if (McPipelineEnabled() && !m_McPairSinceLoad.load(std::memory_order_acquire) && m_DirectEyeSubmit
+            && !Want2dMenuPanel() && GetTickCount() - m_McLastLoadingTick < 1000u)
+        {
+            static int s_heldAfterLoad;
+            if (s_heldAfterLoad < 8)
+            {
+                Game::logMsg("MC Present after a load: no new pair yet, the pre-load pair is not re-sent");
+                ++s_heldAfterLoad;
+            }
+            LogOpenXrPublishRate();
             return;
         }
         if (McPipelineEnabled())

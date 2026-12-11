@@ -530,6 +530,10 @@ public:
     // 0 = none since the pipeline reset. Written and read on the material
     // thread (it also runs Present in MulticoreMode).
     std::atomic<DWORD> m_McCompositeTick{ 0 };
+    // False from a loading phase until the next multicore pair is drawn: the
+    // eyes still hold the pair from before the load, never published again.
+    std::atomic<bool> m_McPairSinceLoad{ true };
+    DWORD m_McLastLoadingTick = 0;   // last Present seen in the loading phase
     // Eye copies that failed to queue (main thread counts up). Present compares
     // it with the count it saw last (m_McQueueFailSeen, material thread only):
     // a new failure means the eyes hold a pair nobody published, so the
