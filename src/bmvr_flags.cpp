@@ -535,8 +535,9 @@ namespace bmvr
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
     bool g_PhysicalButtons = false;  // player row (beta), off by default (new 2026-12-11, user idea: press elevator/door buttons with a finger)
-    float g_ButtonFingerStraight = 1.0f;
-    float g_ButtonFingerRot[3][3] = {};
+    // Pointing finger: the user's headset tuning (2026-12-11).
+    float g_ButtonFingerStraight = 0.5f;
+    float g_ButtonFingerRot[3][3] = { { 6.f, -10.f, 14.f }, { -4.f, -8.f, 14.f }, { -36.f, -14.f, 14.f } };   // base, middle, tip: bend, side, twist
     float g_ButtonThumbCurl = 0.75f;
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
