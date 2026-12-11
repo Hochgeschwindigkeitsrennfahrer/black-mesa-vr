@@ -105,6 +105,53 @@ namespace
     enum class RowKind { Tab, Section, Toggle, Number, Button, Close, Info, Choice, DevSection, Preset,
         Bind, ColumnBreak, BindPreset, BindPicture, GestureFigure };
     bool IsHeading(RowKind k) { return k == RowKind::Section || k == RowKind::DevSection; }
+    // Folded headings (user 2026-12-11: the panel with developer rows had grown
+    // too long): with "Show developer rows" on, a click on a heading folds its
+    // rows away or opens them again. Saved at once (VrPanelCollapsed, labels
+    // joined by '|'). With developer rows off every section is open, so players
+    // never meet a folded one.
+    bool SectionFolded(const char* label)
+    {
+        const std::string& s = bmvr::g_PanelCollapsed;
+        const size_t n = std::strlen(label);
+        for (size_t pos = 0; pos <= s.size();)
+        {
+            size_t end = s.find('|', pos);
+            if (end == std::string::npos)
+                end = s.size();
+            if (end - pos == n && s.compare(pos, n, label) == 0)
+                return true;
+            pos = end + 1;
+        }
+        return false;
+    }
+    int g_FoldGen = 0;   // bumped on every fold/unfold (layout rebuilt)
+    void ToggleSectionFold(const char* label)
+    {
+        std::string out;
+        bool was = false;
+        const std::string& s = bmvr::g_PanelCollapsed;
+        for (size_t pos = 0; pos < s.size();)
+        {
+            size_t end = s.find('|', pos);
+            if (end == std::string::npos)
+                end = s.size();
+            const std::string item = s.substr(pos, end - pos);
+            pos = end + 1;
+            if (item.empty())
+                continue;
+            if (item == label)
+            {
+                was = true;
+                continue;
+            }
+            out += (out.empty() ? "" : "|") + item;
+        }
+        if (!was)
+            out += (out.empty() ? "" : "|") + std::string(label);
+        bmvr::g_PanelCollapsed = out;
+        ++g_FoldGen;
+    }
     struct Row;
     bool r_IsTabReset(const Row& r);
 
@@ -1692,6 +1739,7 @@ namespace
     struct Layout
     {
         std::vector<int> tab, col, top, x0, x1;   // tab -1 = shown on every tab, -2 = hidden
+        std::vector<int> folded;                  // per heading: rows folded away (0 = open)
         int tabCount = 0;
         int closeTop = 0;   // of the tab shown (GetLayout sets it per tab)
         int bottom = 0;
@@ -1708,6 +1756,7 @@ namespace
         out.top.assign(n, 0);
         out.x0.assign(n, 0);
         out.x1.assign(n, 0);
+        out.folded.assign(n, 0);
         std::vector<int> tabRows;
         for (int i = 0; i < n; ++i)
             if (rows[i].kind == RowKind::Tab)
@@ -1753,6 +1802,23 @@ namespace
             if (!any)
                 hidden[i] = true;
         }
+        // Folded headings (developer rows on only): their shown rows go, the heading stays.
+        if (devRows)
+            for (int i = 0; i < n; ++i)
+            {
+                if (!IsHeading(rows[i].kind) || hidden[i] || !SectionFolded(rows[i].label))
+                    continue;
+                for (int j = i + 1; j < n; ++j)
+                {
+                    const RowKind k = rows[j].kind;
+                    if (IsHeading(k) || k == RowKind::Tab || k == RowKind::Close)
+                        break;
+                    if (k == RowKind::ColumnBreak || hidden[j])
+                        continue;
+                    hidden[j] = true;
+                    ++out.folded[i];
+                }
+            }
         const int tabW = out.tabCount > 0 ? (kTexW - 80 - (out.tabCount - 1) * kTabGapPx) / out.tabCount : 0;
         int contentBottom = kContentTop;
         std::string colLog;   // per tab: left/right column px (log on change)
@@ -1908,6 +1974,12 @@ namespace
             s_devSigFor = s_devSig;
             s_builtFor = -1;
         }
+        static int s_foldFor = -1;
+        if (s_foldFor != g_FoldGen)
+        {
+            s_foldFor = g_FoldGen;
+            s_builtFor = -1;
+        }
         if (s_builtFor != want)
         {
             // Bit 0 only: the other bits are the controller (was want != 0, so
@@ -2038,7 +2110,9 @@ namespace
                     return PictureHit(RowHand(rows[i]), px - c * kColW, py - l.top[i]);
                 if (k == RowKind::GestureFigure)
                     return GestureFigureHit(rows[i].fmt && rows[i].fmt[0] == 'R', px, py - l.top[i]);
-                return (IsHeading(k) || k == RowKind::Info || RowDisabled(rows[i])) ? -1 : i;
+                if (IsHeading(k))
+                    return bmvr::g_PanelDevRows ? i : -1;   // folds (developer rows on)
+                return (k == RowKind::Info || RowDisabled(rows[i])) ? -1 : i;
             }
         }
         return -1;
@@ -3168,7 +3242,27 @@ namespace
             const int cw = r.kind == RowKind::Close ? c.w : kColW, mid = x + cw / 2;
             if (IsHeading(r.kind))
             {
-                c.text(SectionText(r).c_str(), x + 40, y0 + 8, x + cw - 40, y1, kAmber, 26, true, DT_LEFT);
+                int tx = x + 40;
+                std::string head = SectionText(r);
+                if (bmvr::g_PanelDevRows)
+                {
+                    // Fold arrow: right (folded) or down (open), from 2 px strips.
+                    if (hover)
+                        c.fill(x + 16, y0 + 2, x + cw - 16, y1 - 2, kRowHover);
+                    const int folded = l.folded[i];
+                    const int ax = x + 40, ay = (y0 + 8 + y1) / 2;
+                    for (int k = 0; k < 8; ++k)
+                    {
+                        if (folded)   // right-pointing: columns narrowing to the tip
+                            c.fill(ax + 2 * k, ay - 8 + k, ax + 2 * k + 2, ay + 8 - k, kAmber);
+                        else          // down-pointing: rows narrowing to the tip
+                            c.fill(ax + k, ay - 6 + k, ax + 16 - k, ay - 5 + k, kAmber);
+                    }
+                    tx = x + 68;
+                    if (folded)
+                        head += "  (" + std::to_string(folded) + ")";
+                }
+                c.text(head.c_str(), tx, y0 + 8, x + cw - 40, y1, kAmber, 26, true, DT_LEFT);
                 if (r.kind == RowKind::DevSection)
                     c.text("developer", x + 40, y0 + 8, x + cw - 40, y1, kDevMark, 22, false, DT_RIGHT);
                 // 4 px: the panel is drawn minified without mipmaps, so 2 px lines dropped out.
@@ -4106,12 +4200,14 @@ void VR::UpdateSettingsPanel()
                 want.resize(bar);
             }
             int found = -1, foundTab = -1;
+            // Headings (fold, developer rows on) only when no other row has that label.
+            for (int pass = 0; pass < 2 && found < 0; ++pass)
             for (int i = 0, t = -1; i < static_cast<int>(rows.size()); ++i)
             {
                 if (rows[i].kind == RowKind::Tab)
                     ++t;
                 const Row& rr = rows[i];
-                if (rr.kind == RowKind::Tab || IsHeading(rr.kind))
+                if (rr.kind == RowKind::Tab || IsHeading(rr.kind) != (pass == 1))
                     continue;
                 const bool hit = (rr.label && _stricmp(rr.label, want.c_str()) == 0)
                     || (rr.kind == RowKind::Bind && (_stricmp(BindRowLabel(rr).c_str(), want.c_str()) == 0
@@ -4323,6 +4419,27 @@ void VR::UpdateSettingsPanel()
     {
     case RowKind::Section:
     case RowKind::DevSection:
+    {
+        if (!bmvr::g_PanelDevRows)
+            return;
+        ToggleSectionFold(r.label);
+        const bool ok = WriteConfigValues(bmvr::g_PanelCollapsed.empty()
+                ? std::vector<std::pair<std::string, std::string>>{}
+                : std::vector<std::pair<std::string, std::string>>{ { "VrPanelCollapsed", bmvr::g_PanelCollapsed } },
+            bmvr::g_PanelCollapsed.empty() ? std::vector<std::string>{ "VrPanelCollapsed" } : std::vector<std::string>{});
+        // The panel may change height: back to the distance that fits it (as for developer rows).
+        const float d = PanelDistanceHu();
+        m_SettingsLatchDelta = m_SettingsLatchDelta + m_SettingsLatchFwd * (d - g_LatchDistHu);
+        Game::logMsg("VR settings: section %s %s, %d px tall, distance %.1f -> %.1f%s", r.label,
+            SectionFolded(r.label) ? "folded" : "opened", TexH(), g_LatchDistHu, d, ok ? "" : ", NOT saved");
+        g_LatchDistHu = d;
+        m_SettingsHover = -1;
+        m_SettingsHoverZone = -1;
+        s_repeatRow = -1;
+        m_SettingsDirty = true;
+        PulseHandHaptic(GunHandRole(), 500, 0.25f);
+        return;
+    }
     case RowKind::Info:
     case RowKind::ColumnBreak:
     case RowKind::BindPicture:

@@ -441,6 +441,7 @@ namespace bmvr
     float g_VrHandsIndexRollDeg = 90.f;
     float g_VrHandsRollDeg = 90.f;
     bool g_PanelDevRows = false;
+    std::string g_PanelCollapsed;
     float g_VrHandsGunGripRight = 1.2f;
     float g_VrHandsGunGripUp = 0.f;
     float g_VrHandsGunGripForward = 0.f;
@@ -991,7 +992,7 @@ namespace bmvr
             size_t eol = text.find('\n', cursor);
             if (eol == std::string::npos)
                 eol = text.size();
-            char line[256];
+            char line[1024];   // VrPanelCollapsed lists heading names
             const size_t len = (eol - cursor) < (sizeof(line) - 1) ? (eol - cursor) : (sizeof(line) - 1);
             memcpy(line, text.data() + cursor, len);
             line[len] = 0;
@@ -1614,6 +1615,8 @@ namespace bmvr
                 g_VrHandsGunGripForward = std::clamp(static_cast<float>(atof(val)), -12.f, 12.f);
             else if (std::strcmp(n, "VrPanelDevRows") == 0)
                 g_PanelDevRows = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrPanelCollapsed") == 0)
+                g_PanelCollapsed = val;
             else if (std::strcmp(n, "VrHandsRollDeg") == 0)
             {
                 const float s = static_cast<float>(atof(val));

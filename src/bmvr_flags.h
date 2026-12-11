@@ -943,6 +943,9 @@ namespace bmvr
     // VR panel DEBUG "Show developer rows" (VrPanelDevRows, default off): shows the
     // developer groups (A/B switches, tests, engine cvars) on the DEBUG tab.
     extern bool g_PanelDevRows;
+    // VR panel headings folded shut with "Show developer rows" on (VrPanelCollapsed,
+    // heading labels joined by '|'; vr_settings_panel.cpp SectionCollapsed).
+    extern std::string g_PanelCollapsed;
     extern float g_VrHandsGunGripRight;
     extern float g_VrHandsGunGripUp;
     extern float g_VrHandsGunGripForward;
