@@ -18581,11 +18581,28 @@ void VR::ApplyTwoHandWeaponAim()
     const Vector F0 = m_ViewmodelForward;
     const Vector R0 = m_ViewmodelRight;
     const Vector U0 = m_ViewmodelUp;
-    const Vector grip = F0 * gx + R0 * gy + U0 * gz;
+    // Grip zone frame = the gun as drawn: with gun weight on, one hand, the
+    // drawn gun lags / droops away from the hands' basis (ApplyGunWeight runs
+    // after this; its basis from last frame), and the zone stayed where the
+    // undrooped gun would be (user 2026-12-11: left-hand grabs felt off with
+    // droop). The two-hand aim below keeps the hands' basis (F0 R0 U0).
+    Vector ZF = F0, ZR = R0, ZU = U0;
+    if (!m_TwoHandActive && m_GunWeightSim && m_GunWeightKey == m_VmClass.numpadKey
+        && m_GunWeightLive.load(std::memory_order_relaxed))
+    {
+        Vector Z[3] = { m_GunWeightBasis[0], m_GunWeightBasis[1], m_GunWeightBasis[2] };
+        const float rotYawZ = m_RotationOffsetY.load(std::memory_order_acquire);
+        for (Vector& v : Z)
+            PivotYaw(v, rotYawZ);
+        ZF = Z[0];
+        ZR = Z[1];
+        ZU = Z[2];
+    }
+    const Vector grip = ZF * gx + ZR * gy + ZU * gz;
     const float distToGrip = (d - grip).Length();
-    const float along = d.Dot(F0);
-    const float latR = d.Dot(R0) - gy;
-    const float latU = d.Dot(U0) - gz;
+    const float along = d.Dot(ZF);
+    const float latR = d.Dot(ZR) - gy;
+    const float latU = d.Dot(ZU) - gz;
     const float lat = std::sqrt(latR * latR + latU * latU);
     const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
     const bool pistol = m_VmClass.offhandPistol;
@@ -18631,7 +18648,7 @@ void VR::ApplyTwoHandWeaponAim()
     // issue and not switched on again before the release; the cupping hand
     // under the grip is sorely missed).
     const float distUnder = (pistol && !xenHandle)
-        ? (d - (F0 * underX + R0 * underY + U0 * underZ)).Length() : 1e9f;
+        ? (d - (ZF * underX + ZR * underY + ZU * underZ)).Length() : 1e9f;
     const float underR = 0.08f * scale * zoneTune2.size * zoneScale;
     const float underR1 = 0.08f * scale * zoneTune2.size * refScale;
     // The grip zone as a box in the gun's frame, each side tuned
@@ -18656,7 +18673,7 @@ void VR::ApplyTwoHandWeaponAim()
         }
     }
     const float supC1[3] = { pistol ? gx : (alongMin + alongMax1) * 0.5f, gy, gz };
-    const float supHand[3] = { along, d.Dot(R0), d.Dot(U0) };
+    const float supHand[3] = { along, d.Dot(ZR), d.Dot(ZU) };
     const float supScore = bmvr::grabzones::EditScore(supHand, supC, supH);
     const bool inSupport = supScore < 1.f;
     // Pistols: the under-grip spot (cupping hand) counts as a grip zone for
@@ -18694,7 +18711,7 @@ void VR::ApplyTwoHandWeaponAim()
             auto addBox = [&](float f0, float f1, float r0, float r1, float u0, float u1) {
                 for (int i = 0; i < 8; ++i)
                 {
-                    Vector v = F0 * ((i & 1) ? f1 : f0) + R0 * ((i & 2) ? r1 : r0) + U0 * ((i & 4) ? u1 : u0);
+                    Vector v = ZF * ((i & 1) ? f1 : f0) + ZR * ((i & 2) ? r1 : r0) + ZU * ((i & 4) ? u1 : u0);
                     PivotYaw(v, -rotYaw);
                     z.corners[z.count][i] = gunTracking + v;
                 }
@@ -18805,7 +18822,7 @@ void VR::ApplyTwoHandWeaponAim()
             if (s_missLog < 200)
             {
                 Game::logMsg("Two-hand miss (%s) local=%.1f,%.1f,%.1f dist=%.1f lat=%.1f (enter %.1f) along=%.1f (%.1f..%.1f) d=%.1f,%.1f,%.1f grip=%.1f,%.1f,%.1f",
-                    m_VmClass.numpadKey.c_str(), d.Dot(F0), d.Dot(R0), d.Dot(U0),
+                    m_VmClass.numpadKey.c_str(), d.Dot(ZF), d.Dot(ZR), d.Dot(ZU),
                     distToGrip, lat, enterR, along, alongMin, alongMax, d.x, d.y, d.z, grip.x, grip.y, grip.z);
                 ++s_missLog;
             }
