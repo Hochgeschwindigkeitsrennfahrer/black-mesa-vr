@@ -921,6 +921,9 @@ namespace bmvr
     // goes into the VR turn offset too. Off = the view keeps its world heading (old
     // behaviour: each usercmd sends the head-driven yaw and overwrote that turn).
     extern bool g_FollowRideYaw;
+    // RideYawSmoothSec (default 0.15, developer row, cvar bmvr_ride_yaw_smooth): time
+    // constant (s) for FollowRideYaw's turn; 0 = each tick's turn at once (stepped).
+    extern float g_RideYawSmoothSec;
     // OccluderViewPerEye (default true): the engine's occluder system
     // (r_occlusion, map func_occluder) takes its view in Push3DView, but the
     // client tests renderables against it before pushing the view. Flat, that
@@ -1173,7 +1176,7 @@ namespace bmvr
     extern bool g_PhysicalButtons;
     // Pointing finger (developer rows): how far the index finger is
     // straightened (0 = the glove's bent rest pose .. 1 = along the knuckle
-    // line), then its curl on top (negative = bent back).
+    // line; above 1 = past it, bent back), then its curl on top (negative = bent back).
     extern float g_ButtonFingerStraight;
     extern float g_ButtonFingerCurl;
     // Xen stick levers (jumpplatform_lever) by hand too, drawn

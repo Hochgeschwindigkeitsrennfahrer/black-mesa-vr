@@ -435,6 +435,7 @@ namespace bmvr
     float g_GlowTraceSeconds = 0.f;
     bool g_FollowScriptedCamera = true;
     bool g_FollowRideYaw = false;
+    float g_RideYawSmoothSec = 0.15f;
     bool g_OccluderViewPerEye = true;
     float g_ScopeZoomSmoothSec = 0.16f;
     float g_VrHandsPoseRotX = 0.f;
@@ -1472,6 +1473,12 @@ namespace bmvr
                 g_FollowScriptedCamera = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "FollowRideYaw") == 0)
                 g_FollowRideYaw = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "RideYawSmoothSec") == 0)
+            {
+                const float s = static_cast<float>(atof(val));
+                if (s >= 0.f && s <= 1.f)
+                    g_RideYawSmoothSec = s;
+            }
             else if (std::strcmp(n, "GlowHold") == 0)
             {
                 const float v = static_cast<float>(atof(val));
@@ -1711,7 +1718,7 @@ namespace bmvr
             else if (std::strcmp(n, "ButtonFingerStraight") == 0)
             {
                 const float v = static_cast<float>(atof(val));
-                if (v >= 0.f && v <= 1.f)
+                if (v >= 0.f && v <= 1.5f)
                     g_ButtonFingerStraight = v;
             }
             else if (std::strcmp(n, "ButtonFingerCurl") == 0)
