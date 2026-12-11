@@ -2350,6 +2350,11 @@ public:
     // per-weapon ammo panel stays where it was tuned on the gun. False (out =
     // in) without an offset.
     bool GunGripHudPose(const Vector& ctrlPos, const QAngle& ctrlAng, Vector& pos, QAngle& ang) const;
+    // The grip controller move (world, in the gun hand's controller frame)
+    // turned the way the drawn gun turned away from that frame (two-hand aim,
+    // gun weight: m_TwoHandHudFrom -> To), so gun, ammo panel and support
+    // glove move as one. Unchanged when the gun keeps the controller's turn.
+    Vector GunGripMoveDrawn(const Vector& move) const;
     bool HudOverlayReady() const { return m_HudOverlayReady; }
     void EnsureHudOverlay();
     void ClearHudSurface(bool opaque);
