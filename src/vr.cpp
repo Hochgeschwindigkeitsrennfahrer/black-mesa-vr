@@ -27503,6 +27503,20 @@ void VR::UpdateMagReload(uint32_t& buttons)
             w.chambered = false;
             w.dryRefill = true;
         }
+        // Drawn empty while the hands still call it loaded (state reset by a
+        // save load, or a gun first drawn on this map): dry, as if fired
+        // empty, quietly. Else it came out chambered with the slide forward,
+        // a trigger pull ran the game's own reload and it fired, and an eject
+        // left a phantom round in the chamber (user 2026-12-11, log: "weapon
+        // glock (mag 0, chambered 1)" at clip 0, then "clip 0 -> 17").
+        else if (!def.singleShot && weapon != kWeaponRpg && w.mag == kLoaded && clip == 0)
+        {
+            w.mag = kDry;
+            w.chambered = def.boltBone == nullptr; // no bolt/slide to work: nothing to rack
+            w.dryRefill = true;
+            Game::logMsg("Mag reload: %s drawn empty, swap the magazine%s", def.name,
+                def.slideLocksBack ? " (slide held back)" : "");
+        }
     }
     if (s_ownClip >= 0)
     {
