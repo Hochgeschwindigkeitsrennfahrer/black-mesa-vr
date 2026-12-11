@@ -921,7 +921,7 @@ namespace bmvr
     // goes into the VR turn offset too. Off = the view keeps its world heading (old
     // behaviour: each usercmd sends the head-driven yaw and overwrote that turn).
     extern bool g_FollowRideYaw;
-    // RideYawSmoothSec (default 0.15, developer row, cvar bmvr_ride_yaw_smooth): time
+    // RideYawSmoothSec (default 0.10, developer row, cvar bmvr_ride_yaw_smooth): time
     // constant (s) for FollowRideYaw's turn; 0 = each tick's turn at once (stepped).
     extern float g_RideYawSmoothSec;
     // OccluderViewPerEye (default true): the engine's occluder system
