@@ -324,6 +324,7 @@ public:
     static inline bool s_AutoSwitchSitesTried = false;
     static inline unsigned char* s_AutoSwitchEmptyInsn = nullptr;
     static inline unsigned char* s_AutoSwitchEquipInsn = nullptr;
+    static inline unsigned char* s_AutoSwitchShotgunInsn = nullptr;
     static bool __cdecl dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* ang, void* owner);
     static void* __cdecl dProjectileCreate(int type, Vector* target, float speed, void* owner, void* thrower);
     static int __fastcall dGetAttachmentVec(void* ecx, void* edx, int number, Vector* origin, QAngle* angles);

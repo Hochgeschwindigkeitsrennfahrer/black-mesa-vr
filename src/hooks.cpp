@@ -19556,6 +19556,9 @@ void Hooks::EnsureWeaponShootOriginHooks()
             // call eax (slot 0x558); test al, al; je +0D (74 / jmp = EB); ...; call [eax+0x470] (Weapon_Switch)
             { Offsets::kBmWeaponEquipSwitchJeInsn_Server, "FFD084C0??0D8B078BCF6A0056FF9070040000", 4,
               "server pickup auto-switch (weapon Equip)", &s_AutoSwitchEquipInsn },
+            // cmp dword [edi+0x4E0], 0; jne +18 (75 / jmp = EB); push 0; push 0; push "!HEV_AMO0"; mov ecx, ebx
+            { Offsets::kShotgunEmptySwitchJneInsn_Server, "83BFE004000000??186A006A0068????????8BCB", 7,
+              "server shotgun empty auto-switch", &s_AutoSwitchShotgunInsn },
         };
         for (const Site& st : sites)
         {
@@ -22421,6 +22424,7 @@ bool __fastcall Hooks::dShouldSwitchWeapon(void* rules, void* edx, void* player,
 // The game's auto-switches as one-byte code toggles (single atomic writes, so they can flip live):
 // - AutoSwitchEmpty off: ReloadOrSwitchWeapons `test al, 4` -> `or al, 4` = every weapon has
 //   ITEM_FLAG_NOAUTOSWITCHEMPTY, so an emptied weapon idles instead of SwitchToNextBestWeapon.
+//   The shotgun's reload start switches on its own without that flag: its `jne` -> `jmp` too.
 // - AutoSwitchPickup off: CBlackMesaBaseWeapon::Equip (0x490AE0) switches the new owner to the weapon
 //   on its own (slot 0x558 decides, the game rules are not asked); `je` over that Weapon_Switch ->
 //   `jmp`. Weapon_Equip's game-rules switch is blocked in dShouldSwitchWeapon.
@@ -22430,6 +22434,7 @@ void Hooks::ApplyAutoSwitchPatches()
     const Toggle toggles[] = {
         { s_AutoSwitchEmptyInsn, 0xA8, 0x0C, bmvr::g_AutoSwitchEmpty, "Empty-weapon" },
         { s_AutoSwitchEquipInsn, 0x74, 0xEB, bmvr::g_AutoSwitchPickup, "Pickup (weapon Equip)" },
+        { s_AutoSwitchShotgunInsn, 0x75, 0xEB, bmvr::g_AutoSwitchEmpty, "Shotgun empty-weapon" },
     };
     for (const Toggle& t : toggles)
     {

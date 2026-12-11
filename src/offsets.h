@@ -333,6 +333,13 @@ public:
     // game rules (all pickups and `give` switch through here, harness 2026-11-23). The `je` (74 0D)
     // over that switch; `jmp` (EB) = no switch.
     static constexpr int kBmWeaponEquipSwitchJeInsn_Server = 0x490AFE;
+    // server.dll CWeapon_Shotgun reload start (0x48D0E0, called from its ItemPostFrame 0x48CC20 slot
+    // +0x45C when the tube is empty): tube not full and reserve > 0 -> load a shell; else
+    // `cmp [edi+0x4E0], 0` (clip1); `jne` (75 18) -> skip; SetSuitUpdate("!HEV_AMO0") +
+    // CBasePlayer::SwitchToNextBestWeapon (0x100FF0) with no ITEM_FLAG_NOAUTOSWITCHEMPTY check, so
+    // the ReloadOrSwitchWeapons patch above misses it (user 2026-12-11). The `jne` here; `jmp` (EB) =
+    // no switch (and no HEV line).
+    static constexpr int kShotgunEmptySwitchJneInsn_Server = 0x48D193;
     static constexpr int kSetAbsVelocity_Server = 0x11DC90;
     static constexpr int kProjectileCreate_Server = 0x37A4B0; // beta 26627981 (26234270: 0x379D20)
     static constexpr int kBlackMesaPlayer_RecoilPunchAngles_Server = 0x14BC;

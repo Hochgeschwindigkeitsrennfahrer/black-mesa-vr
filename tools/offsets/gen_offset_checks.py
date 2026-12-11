@@ -71,7 +71,7 @@ MODULES = {
         kProjectileCreate_Server kBmBulletFire_Server kWeaponDataLookup_Server kCBasePlayer_ImpulseCommands kServerWeaponFireOriginReturnRvas
         kSnarkThrow_Server kSnarkPlace_Server kSetAbsVelocity_Server
         kSpRules_FShouldSwitchWeapon_Server kReloadOrSwitchNoAutoSwitchInsn_Server
-        kBmWeaponEquipSwitchJeInsn_Server kCBaseEntity_SetLocalAngles_Server''',
+        kBmWeaponEquipSwitchJeInsn_Server kShotgunEmptySwitchJneInsn_Server kCBaseEntity_SetLocalAngles_Server''',
     'engine': '''kEngineSetAudioStateRva kAreaPortalComputeViewReturnRva kEngineWorldBatchRva kEngineWorldStaticMeshesRva
         kMixPlayInsnRva kModelInfoFindOrLoadModelRva kModelInfoRegisterDynamicModelRva
         kRenderViewSetBlendRva kRenderViewGetBlendRva kRenderViewSetColorModulationRva kRenderViewGetColorModulationRva
@@ -93,7 +93,8 @@ DEBUG_ONLY = set('''kEngineWorldBatchRva kEngineWorldStaticMeshesRva kPixelVisGe
     kClientParticleCollectionSimulateRva kClientParticleMgrSimulateRva kLensflareFractionRva'''.split())
 # Bytes the mod itself rewrites at run time (offset from the constant): wildcarded, so the check
 # passes before and after the patch (test al,4 <-> or al,4; je <-> jmp).
-MOD_PATCHED = {'kReloadOrSwitchNoAutoSwitchInsn_Server': (0,), 'kBmWeaponEquipSwitchJeInsn_Server': (0,)}
+MOD_PATCHED = {'kReloadOrSwitchNoAutoSwitchInsn_Server': (0,), 'kBmWeaponEquipSwitchJeInsn_Server': (0,),
+               'kShotgunEmptySwitchJneInsn_Server': (0,)}
 # Mid-function addresses (an instruction or a return address, not a function start).
 MID = re.compile(r'(Return|Insn|Cmp|Call)')
 
