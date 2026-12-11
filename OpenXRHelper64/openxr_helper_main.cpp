@@ -11184,6 +11184,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         double m_HeadFlagsSinceMs = 0.0;
         bool m_HeadHavePrevPos = false;
         float m_HeadPrevPos[3] = {};
+        float m_HeadPrevRot[4] = {};
         double m_HeadPrevMs = 0.0;
         double m_HeadJumpWindowMs = 0.0;
         int m_HeadJumpsInWindow = 0;
@@ -11219,10 +11220,17 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 const float dz = pose.position[2] - m_HeadPrevPos[2];
                 const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
                 const double dt = std::max(1.0, now - m_HeadPrevMs);
-                // A real head does not move 10 cm in one frame (> 5 m/s):
-                // a relocalisation / filter reset jump.
+                // A real head does not move 4 cm in one frame (> 3 m/s) or
+                // turn 15 deg in one frame (> 1000 deg/s): a tracker spike
+                // (relocalisation / filter reset). A spike that returns
+                // shows as a jump out and a jump back a frame later.
                 const double speed = dist / (dt * 0.001);
-                if (dist > 0.10f && speed > 5.0)
+                const float dot = std::fabs(
+                    pose.orientation[0] * m_HeadPrevRot[0] + pose.orientation[1] * m_HeadPrevRot[1] +
+                    pose.orientation[2] * m_HeadPrevRot[2] + pose.orientation[3] * m_HeadPrevRot[3]);
+                const float turnDeg = 2.0f * std::acos(std::min(1.0f, dot)) * 180.0f / kPi;
+                const double turnRate = turnDeg / (dt * 0.001);
+                if ((dist > 0.04f && speed > 3.0) || (turnDeg > 15.0f && turnRate > 1000.0))
                 {
                     if (now - m_HeadJumpWindowMs > 10000.0)
                     {
@@ -11230,8 +11238,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                         m_HeadJumpsInWindow = 0;
                     }
                     if (++m_HeadJumpsInWindow <= 10)
-                        m_Log.Print("[HeadTracking] head position JUMP %.1f cm in %.0f ms (%.2f, %.2f, %.2f) -> (%.2f, %.2f, %.2f), flags 0x%X",
-                            dist * 100.0f, dt,
+                        m_Log.Print("[HeadTracking] head pose JUMP %.1f cm, %.1f deg in %.0f ms (%.2f, %.2f, %.2f) -> (%.2f, %.2f, %.2f), flags 0x%X",
+                            dist * 100.0f, turnDeg, dt,
                             m_HeadPrevPos[0], m_HeadPrevPos[1], m_HeadPrevPos[2],
                             pose.position[0], pose.position[1], pose.position[2], bits);
                 }
@@ -11239,6 +11247,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             m_HeadPrevPos[0] = pose.position[0];
             m_HeadPrevPos[1] = pose.position[1];
             m_HeadPrevPos[2] = pose.position[2];
+            for (int i = 0; i < 4; ++i)
+                m_HeadPrevRot[i] = pose.orientation[i];
             m_HeadPrevMs = now;
             m_HeadHavePrevPos = true;
         }
