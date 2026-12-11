@@ -536,7 +536,8 @@ namespace bmvr
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
     bool g_PhysicalButtons = false;  // player row (beta), off by default (new 2026-12-11, user idea: press elevator/door buttons with a finger)
     float g_ButtonFingerStraight = 1.0f;
-    float g_ButtonFingerCurl = 0.0f;
+    float g_ButtonFingerRot[3][3] = {};
+    float g_ButtonThumbCurl = 0.75f;
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
@@ -1721,12 +1722,33 @@ namespace bmvr
                 if (v >= 0.f && v <= 1.5f)
                     g_ButtonFingerStraight = v;
             }
-            else if (std::strcmp(n, "ButtonFingerCurl") == 0)
+            else if (std::strcmp(n, "ButtonThumbCurl") == 0)
             {
                 const float v = static_cast<float>(atof(val));
-                if (v >= -0.5f && v <= 1.f)
-                    g_ButtonFingerCurl = v;
+                if (v >= 0.f && v <= 1.f)
+                    g_ButtonThumbCurl = v;
             }
+            else if (std::strncmp(n, "ButtonFinger", 12) == 0 && std::strlen(n) > 12
+                && [&]() {
+                    // ButtonFinger{Base,Mid,Tip}{Bend,Side,Twist}
+                    static const char* kJ[3] = { "Base", "Mid", "Tip" };
+                    static const char* kA[3] = { "Bend", "Side", "Twist" };
+                    for (int j = 0; j < 3; ++j)
+                        for (int a = 0; a < 3; ++a)
+                        {
+                            char key[48];
+                            snprintf(key, sizeof(key), "ButtonFinger%s%s", kJ[j], kA[a]);
+                            if (std::strcmp(n, key) == 0)
+                            {
+                                const float v = static_cast<float>(atof(val));
+                                if (v >= -90.f && v <= 90.f)
+                                    g_ButtonFingerRot[j][a] = v;
+                                return true;
+                            }
+                        }
+                    return false;
+                }())
+                ;
             else if (std::strcmp(n, "ValveUseButton") == 0)
                 g_ValveUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalXenLevers") == 0)

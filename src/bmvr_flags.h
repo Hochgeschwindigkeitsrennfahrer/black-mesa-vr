@@ -1178,7 +1178,12 @@ namespace bmvr
     // straightened (0 = the glove's bent rest pose .. 1 = along the knuckle
     // line; above 1 = past it, bent back), then its curl on top (negative = bent back).
     extern float g_ButtonFingerStraight;
-    extern float g_ButtonFingerCurl;
+    // Per joint of the pointing index finger (base, middle, tip), degrees,
+    // in the finger's own frame after the straightening: bend (toward the
+    // palm +), side (+ toward the thumb), twist (about the finger). Mirrored
+    // per hand. Thumb: curl 0..1 over the folded fingers.
+    extern float g_ButtonFingerRot[3][3];   // [joint][bend, side, twist]
+    extern float g_ButtonThumbCurl;
     // Xen stick levers (jumpplatform_lever) by hand too, drawn
     // g_XenLeverLength bigger (developer row, default off: they stay on the
     // Use button at the game's size). TODO: on by default once the Xen lever

@@ -199,6 +199,7 @@ namespace
         float lastGmanThumb[3]{};
         float lastStraight = 0.f;
         float lastStraightIndex = 0.f;
+        float lastIndexRot[3][3]{};
         float lastTwist = 0.f;
         float lastThumbSwing = 0.f;
     };
@@ -325,6 +326,7 @@ namespace
             && std::memcmp(gmanThumbState, rig.lastGmanThumb, sizeof(gmanThumbState)) == 0
             && rig.lastStraight == straightMiddle
             && rig.lastStraightIndex == straightIndex
+            && std::memcmp(rig.lastIndexRot, bmvr::g_ButtonFingerRot, sizeof(rig.lastIndexRot)) == 0
             && rig.lastTwist == bmvr::g_VrGmanFingerTwistDeg
             && rig.lastThumbSwing == thumbSwingDeg)
             return true;
@@ -378,7 +380,7 @@ namespace
         // made it zig-zag sideways on these rigs, whose joint axes are not
         // square to the finger (user 2026-11-19: "crooked").
         // Same for the pointing index finger (push buttons, straightIndex),
-        // then its own curl on top (ButtonFingerCurl through curls[1]).
+        // then the ButtonFinger* bend / side / twist rows on top.
         auto straighten = [&](int finger, float amount, bool curlAfter)
         {
             auto trans = [&](size_t j, float out[3]) {
@@ -415,9 +417,31 @@ namespace
                         + VrHandMath::Get(rig.bindLocal[joint], 1, r) * want[1]
                         + VrHandMath::Get(rig.bindLocal[joint], 2, r) * want[2];
                 localMatrices[joint] = VrHandMath::Multiply(rig.bindLocal[joint], MakeTurnTowards(bone, a, amount));
+                // Pointing finger tuning (ButtonFinger* rows), scaled with the
+                // straightening's blend: bend / side / twist in the finger's own
+                // frame (the bone, the joint's curl axis squared to it, their
+                // cross). The joint axes themselves are not square to the
+                // finger on these rigs: a plain curl about them bent it sideways.
                 if (curlAfter)
-                    localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint],
-                        MakeLocalZRotation(sign * curls[finger] * kMaxCurlRadians[finger][segment]));
+                {
+                    float bend[3] = { 0.f, 0.f, 1.f };
+                    const float d = bend[0] * bone[0] + bend[1] * bone[1] + bend[2] * bone[2];
+                    for (int k = 0; k < 3; ++k)
+                        bend[k] -= bone[k] * d;
+                    if (norm(bend))
+                    {
+                        const float side[3] = { bone[1] * bend[2] - bone[2] * bend[1], bone[2] * bend[0] - bone[0] * bend[2], bone[0] * bend[1] - bone[1] * bend[0] };
+                        const float mirror = rig.rightHand ? -1.f : 1.f;
+                        const float w = std::min(1.f, amount) * (3.14159265f / 180.f);
+                        const float* rot = bmvr::g_ButtonFingerRot[segment];
+                        if (rot[0] != 0.f)
+                            localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint], MakeAxisRotation(bend, sign * rot[0] * w));
+                        if (rot[1] != 0.f)
+                            localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint], MakeAxisRotation(side, mirror * rot[1] * w));
+                        if (rot[2] != 0.f)
+                            localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint], MakeAxisRotation(bone, mirror * rot[2] * w));
+                    }
+                }
                 // Twist (user 2026-11-27: finger looked turned about its
                 // length): the root segment about its own bone, which turns
                 // the whole finger. Mirrored rigs: sign per hand.
@@ -453,6 +477,7 @@ namespace
         std::memcpy(rig.lastGmanThumb, gmanThumbState, sizeof(gmanThumbState));
         rig.lastStraight = straightMiddle;
         rig.lastStraightIndex = straightIndex;
+        std::memcpy(rig.lastIndexRot, bmvr::g_ButtonFingerRot, sizeof(rig.lastIndexRot));
         rig.lastTwist = bmvr::g_VrGmanFingerTwistDeg;
         rig.lastThumbSwing = thumbSwingDeg;
         rig.lastGripCurlMin = gripCurlMin;
@@ -2124,8 +2149,8 @@ bool BmVrGloves::DrawForEye(
                 {
                     // Black Mesa gloves: curl 0 is the bind pose, already bent,
                     // so the finger is straightened along the knuckle line
-                    // (ButtonFingerStraight), then curled by ButtonFingerCurl.
-                    const float kPoint[5] = { 0.75f, bmvr::g_ButtonFingerCurl, 1.f, 1.f, 1.f };
+                    // (ButtonFingerStraight), then turned per joint (ButtonFinger* rows).
+                    const float kPoint[5] = { bmvr::g_ButtonThumbCurl, 0.f, 1.f, 1.f, 1.f };
                     straightIndex = point * bmvr::g_ButtonFingerStraight;
                     for (int f = 0; f < 5; ++f)
                         summary.flFingerCurl[f] += (kPoint[f] - summary.flFingerCurl[f]) * point;
