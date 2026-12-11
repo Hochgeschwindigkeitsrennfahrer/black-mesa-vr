@@ -1123,6 +1123,10 @@ namespace bmvr
     // frame is shown exactly twice (VR::UpdateHalfRatePacing). Off = as fast
     // as the game can.
     extern bool g_HalfRatePacing;
+    // MulticoreMode: a Present that finds the material thread's eye copy
+    // already done publishes nothing (21b1748, no old pair re-sent with the
+    // next frame's pose). Off = the old Present fallback, for A/B (developer row).
+    extern bool g_McDupSkip;
     extern float g_MotionSmoothingStrength;
     // Eye near clip plane, game units (BM's own is 7, ~18 cm at the VR
     // scale). Lower = guns/hands held at the face clip later (sights), at

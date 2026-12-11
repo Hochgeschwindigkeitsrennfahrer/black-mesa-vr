@@ -25984,7 +25984,7 @@ void VR::SubmitVRTextures()
         const uint32_t mcFails = m_McQueueFailSeq.load(std::memory_order_acquire);
         const bool mcNewQueueFail = mcFails != m_McQueueFailSeen;
         m_McQueueFailSeen = mcFails;
-        if (McPipelineEnabled() && !mcNewQueueFail && !m_McEyeCopyQueued && !m_McEyeCopyDone && m_DirectEyeSubmit
+        if (bmvr::g_McDupSkip && McPipelineEnabled() && !mcNewQueueFail && !m_McEyeCopyQueued && !m_McEyeCopyDone && m_DirectEyeSubmit
             && !Want2dMenuPanel() && m_VrPhase != VrPhase::Loading)
         {
             const DWORD tick = m_McCompositeTick.load(std::memory_order_acquire);

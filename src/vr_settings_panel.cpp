@@ -499,6 +499,9 @@ namespace
             // Below the headset rate: every frame shown twice (45 on 90 Hz) instead
             // of an uneven 2-2-1 mix; back to full rate when the game keeps up.
             { "Half rate when slow", RowKind::Toggle, "HalfRatePacing", &bmvr::g_HalfRatePacing, nullptr, 0, 0, 0, nullptr },
+            // Developer row (A/B for 21b1748): multicore, a frame already sent is not
+            // sent again with the next frame's pose. Off = the old Present fallback.
+            { "Multicore: no re-sent frames", RowKind::Toggle, "McDupSkip", &bmvr::g_McDupSkip, nullptr, 0, 0, 0, nullptr },
             // Coarser shading away from the centre: fixed = around each lens centre,
             // eye-tracked = where you look (lens centre while there is no gaze). The GPU
             // feature turns on at game start when this is not off; "Foveation now" says when a restart is needed.
@@ -776,7 +779,7 @@ namespace
             "VrCrosshairScale", "VrLaserWidth", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
-            "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
+            "McDupSkip", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
             "GlowSmooth", "GlowHideMs", "glow_default",
