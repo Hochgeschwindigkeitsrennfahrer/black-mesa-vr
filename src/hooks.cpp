@@ -16459,8 +16459,8 @@ namespace
             if (s_logs < 8)
             {
                 ++s_logs;
-                Game::logMsg("Hand donor: %s has no mesh data in the model cache now (header %p, mesh %p); hand not drawn",
-                    d.name, hdr, hw);
+                Game::logMsg("Hand donor: %s not usable in the model cache now (header %p, mesh %p, bones %d, expected %d); "
+                    "hand not drawn", d.name, hdr, hw, hdr ? StudioHdrNumBones(hdr) : -1, d.nBones);
             }
             return false;
         }
@@ -17712,6 +17712,14 @@ void Hooks::ForgetViewmodelStudioHdr()
 {
     g_LastViewmodelStudioHdr = nullptr;
     g_VmPrepatchGen.fetch_add(1, std::memory_order_release);
+    // The hand donor (and the gun preloaded for it) belongs to the previous
+    // map: drop it. dLevelInit / dLevelShutdown bump this too, but they are
+    // never hooked (see the note at the hook setup), so without this a donor
+    // from the first map was kept for the whole game session: after a map
+    // change with no gun drawn yet its model-cache handle named another model
+    // and the hands with no weapon fell back to the mod's gloves (user
+    // 2026-12-11, bm_c1a1c -> bm_c1a1b).
+    g_HandDonorGen.fetch_add(1, std::memory_order_relaxed);
 }
 
 void __fastcall Hooks::dEndFrame(void* ecx, void* edx)
