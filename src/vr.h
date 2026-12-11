@@ -931,6 +931,7 @@ public:
     float m_FirstCmdYaw = 0.f;
     float m_LastCmdYaw = 0.f;
     void SyncTurnToRestoredYaw(float engineYaw);
+    void FollowRideYaw(float engineYaw);
     float m_LastCmdPitch = 0.f;
     void NoteCmdAngles(float pitch, float yaw)
     {

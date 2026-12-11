@@ -236,6 +236,8 @@ namespace
             { "Body follows head past", RowKind::Number, "RoomscaleDeadzoneCm", nullptr, &bmvr::g_RoomscaleDeadzoneCm, 1.f, 5.f, 40.f, "%.0f cm" },
             { "Recenter after pause menu", RowKind::Toggle, "AutoRecenterOnResume", &bmvr::g_AutoRecenterOnResume, nullptr, 0, 0, 0, nullptr },
             { "Cutscene cameras move the view", RowKind::Toggle, "FollowScriptedCamera", &bmvr::g_FollowScriptedCamera, nullptr, 0, 0, 0, nullptr },
+            // Developer row (A/B, default off): VR::FollowRideYaw.
+            { "Trains turn the view", RowKind::Toggle, "FollowRideYaw", &bmvr::g_FollowRideYaw, nullptr, 0, 0, 0, nullptr },
             // Main + pause menu at the room's front (STAGE forward) instead of the head (user 2026-11-24: off by default).
             { "Room-anchored menus", RowKind::Toggle, "MenuRoomFront", &bmvr::g_MenuRoomFront, nullptr, 0, 0, 0, nullptr },
             // HeightOffset in cm; applies live to the view and hands.
@@ -789,6 +791,7 @@ namespace
             "GlowSmooth", "GlowHideMs", "glow_default",
             "VrSpreadOneHand", "VrSpreadTwoHand",
             "FastFireAfterReload", "CrowbarFastRefire", "ShotgunSlamFire",
+            "FollowRideYaw",
             "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "GunWeightRecoil",
         };
         for (const char* d : kDev)

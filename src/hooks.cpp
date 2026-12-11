@@ -14692,7 +14692,10 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         }
     } cmdYawNote{ cmd };
     if (m_VR && m_VR->m_IsVREnabled && cmd->command_number)
+    {
         m_VR->SyncTurnToRestoredYaw(cmd->viewangles.y);
+        m_VR->FollowRideYaw(cmd->viewangles.y);
+    }
     if (m_VR && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && cmd->command_number)
     {
         PrepatchViewmodelHeaders();

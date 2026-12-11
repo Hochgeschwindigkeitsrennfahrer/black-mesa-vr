@@ -7239,6 +7239,36 @@ void VR::SyncTurnToRestoredYaw(float engineYaw)
         engineYaw, m_LastGameplayCmdYaw, m_LastGameplayCmdYawValid ? 1 : 0, viewYaw, before, offset);
 }
 
+// FollowRideYaw (developer row "Trains turn the view", default off): the engine's
+// yaw at the start of a usercmd differs from the last one sent when the game
+// turned the view itself (a turning tram/train adds its turn; flat play keeps it,
+// VR overwrote it with the head-driven yaw). That difference goes into the turn
+// offset. Not during the load sync window (a restored view) or a cutscene camera;
+// a jump over 10 degrees in one tick is a teleport/setang, not a ride.
+void VR::FollowRideYaw(float engineYaw)
+{
+    if (!bmvr::g_FollowRideYaw || !m_HmdPoseValid || !m_GameplayEligible || !m_LastGameplayCmdYawValid
+        || m_YawSyncTicks > 0 || m_FirstCmdYawPending || m_ScriptedCamActive || !std::isfinite(engineYaw))
+        return;
+    const float delta = WrapYaw(engineYaw - m_LastGameplayCmdYaw);
+    if (fabsf(delta) < 0.01f || fabsf(delta) > 10.f)
+        return;
+    float offset = m_RotationOffsetY.load(std::memory_order_acquire) + delta;
+    offset -= 360.f * floorf(offset / 360.f);
+    m_RotationOffsetY.store(offset, std::memory_order_release);
+    // Log once per ride: the first turn after 2 s without one.
+    static ULONGLONG s_lastMs;
+    static int s_logs;
+    const ULONGLONG now = GetTickCount64();
+    if (now - s_lastMs > 2000 && s_logs < 40)
+    {
+        ++s_logs;
+        Game::logMsg("Ride yaw: the game turned the view %.2f deg (engine %.1f, last sent %.1f), turn offset now %.1f",
+            delta, engineYaw, m_LastGameplayCmdYaw, offset);
+    }
+    s_lastMs = now;
+}
+
 void VR::ApplyTurnStick(float stickX, float deltaMs)
 {
     float offset = m_RotationOffsetY.load(std::memory_order_relaxed);
