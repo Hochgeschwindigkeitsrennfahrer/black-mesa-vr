@@ -18011,7 +18011,7 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
     else if (has("357") || has("python") || has("revolver"))
     { out.ox = 10.f; out.oy = 3.5f; out.oz = -5.5f; out.ax = 0.5f; out.numpadKey = "357"; out.revolver = true; }
     else if (has("mp5") || has("smg") || has("mp5k"))
-    { out.ox = 9.f; out.oy = 4.5f; out.oz = -9.f; out.ax = 2.f; out.ay = -1.5f; out.numpadKey = "mp5"; }
+    { out.ox = 9.f; out.oy = 4.5f; out.oz = -9.f; out.ax = 2.f; out.ay = -1.25f; out.numpadKey = "mp5"; }  // yaw -1.5 -> -1.25 (user headset tune 2026-12-11)
     else if (has("shotgun") || has("spas") || has("pump"))
     { out.ox = 9.f; out.oy = 8.f; out.oz = -9.5f; out.ax = -1.5f; out.ay = -4.5f; out.numpadKey = "shotgun"; }
     else if (has("crossbow"))
