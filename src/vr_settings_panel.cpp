@@ -5069,10 +5069,31 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
     device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
 
-    // Pointer dot where the controller ray meets the panel.
-    if (m_SettingsHitValid)
+    // Pointer dot where the controller ray meets the panel, from the ray of
+    // the frame being drawn (PanelPointerRayForDraw), not the last
+    // UpdateSettingsPanel hit: that came from another frame and could change
+    // between the two eyes (doubled, lagging dot, user 2026-12-11). Clicks
+    // and hover still use UpdateSettingsPanel's hit.
+    bool dotOk = false;
+    float dotX = 0.f, dotY = 0.f;
     {
-        const Vector p = po + pr * m_SettingsHitX + pu * m_SettingsHitY - pf * 0.05f;
+        Vector rs, rd;
+        const float denom = PanelPointerRayForDraw(rs, rd) ? rd.Dot(pf) : 0.f;
+        if (fabsf(denom) > 1e-4f)
+        {
+            const float t = (po - rs).Dot(pf) / denom;
+            if (t > 0.f && t < 200.f)
+            {
+                const Vector rel = rs + rd * t - po;
+                dotX = rel.Dot(pr);
+                dotY = rel.Dot(pu);
+                dotOk = fabsf(dotX) <= kPanelWidthHu * 0.5f && fabsf(dotY) <= PanelHeightHu() * 0.5f;
+            }
+        }
+    }
+    if (dotOk)
+    {
+        const Vector p = po + pr * dotX + pu * dotY - pf * 0.05f;
         constexpr int kSegs = 16;
         constexpr float kR = 0.18f;
         MenuVert fan[kSegs + 2]{};

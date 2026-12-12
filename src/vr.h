@@ -1678,6 +1678,11 @@ public:
         uint32_t pairId = 0, seq = 0;
         // Pair frame toWorld uses on the render thread (CurrentTrackFrame at capture).
         TrackFrame track{};
+        // VR panel pointer: the gun-hand controller ray (UpdateSettingsPanel's)
+        // from this frame's body, so both eyes draw the dot where this frame's
+        // panel and hand are.
+        bool panelRayOk = false;
+        Vector panelRayStart{}, panelRayDir{};
     };
     void CaptureHandDrawSnap(HandDrawSnap& s);
     // HandSyncLog (bmvr::g_HandSyncLog). CalcViewModelView: the gun-hand
@@ -1710,6 +1715,9 @@ public:
     // Body origin + turn offset for drawing world-latched menus: the drawing
     // frame's snapshot while one is drawn (MC), else the live values.
     void MenuDrawBody(Vector& body, float& rotationOffsetY) const;
+    // The VR panel pointer ray to draw the dot with: the frame snapshot's
+    // (MC: both eyes the same) or the live controller from MenuDrawBody's body.
+    bool PanelPointerRayForDraw(Vector& start, Vector& dir) const;
     // The head (centre eye) for head-locked overlays, from the same snapshot
     // as the eyes they are drawn into (see MenuDrawBody).
     Vector HeadDrawOrigin() const;

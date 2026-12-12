@@ -15351,6 +15351,13 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
     s.aimCrosshairValid = m_AimCrosshairValid;
     s.aimCrosshairWorld = m_AimCrosshairWorld;
     s.rotationOffsetY = PairYaw();
+    if (SettingsPanelOpen())
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        s.panelRayStart = ControllerTrackingToWorld(s.body, GunTrackPos());
+        QAngle::AngleVectors(GunTrackAng(), &s.panelRayDir, nullptr, nullptr);
+        s.panelRayOk = true;
+    }
     s.track = CurrentTrackFrame();
     s.pairId = m_OpenXrStereoPairs;
     s.seq = m_StereoFramePoseActive ? m_StereoFrameSeq : m_TrackingUpdateSeq.load(std::memory_order_relaxed);
@@ -15496,6 +15503,26 @@ void VR::MenuDrawBody(Vector& body, float& rotationOffsetY) const
     }
     body = BodyOrigin();
     rotationOffsetY = m_RotationOffsetY.load(std::memory_order_acquire);
+}
+
+bool VR::PanelPointerRayForDraw(Vector& start, Vector& dir) const
+{
+    // The dot was drawn at the hit UpdateSettingsPanel last stored: the live
+    // controller from another body origin, rewritten between the two eyes' MC
+    // draws. The eyes showed different dots, one lagging the hand in steps
+    // (user 2026-12-11). Now from the same frame as the panel and the hand.
+    if (const HandDrawSnap* snap = t_HandSnap)
+    {
+        start = snap->panelRayStart;
+        dir = snap->panelRayDir;
+        return snap->panelRayOk;
+    }
+    Vector body;
+    float rotY = 0.f;
+    MenuDrawBody(body, rotY);
+    start = GetRightControllerAbsPos(body);
+    QAngle::AngleVectors(GetRightControllerAbsAngle(), &dir, nullptr, nullptr);
+    return true;
 }
 
 Vector VR::HeadDrawOrigin() const
