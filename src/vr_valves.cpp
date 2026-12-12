@@ -1869,28 +1869,82 @@ namespace
         return sqrtf(sq);
     }
 
-    bool ReadButton(Game* game, int index, ButtonInfo& out)
+    // Any entity's box (origin, axes, collision mins/maxs) into b; false
+    // when unreadable or larger than maxHu on a side.
+    bool ReadBox(void* ent, const void* map, ButtonInfo& b, float maxHu)
+    {
+        int mnOff = -1, mxOff = -1;
+        float ang[3]{};
+        if (!ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &b.origin, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_angAbsRotation", kFieldVector), ang, 12)
+            || !CollisionOf(map, mnOff, mxOff) || !ReadBytes(ent, mnOff, b.mn, 12) || !ReadBytes(ent, mxOff, b.mx, 12))
+            return false;
+        for (int k = 0; k < 3; ++k)
+            if (!std::isfinite(b.mn[k]) || !std::isfinite(b.mx[k]) || b.mx[k] - b.mn[k] < 0.f || b.mx[k] - b.mn[k] > maxHu)
+                return false;
+        QAngle::AngleVectors(QAngle(ang[0], ang[1], ang[2]), &b.f, &b.r, &b.u);
+        return std::isfinite(b.origin.x) && std::isfinite(b.origin.y) && std::isfinite(b.origin.z);
+    }
+
+    // A usable func_button's own box (any size: callers check it).
+    bool ReadButtonAnySize(Game* game, int index, ButtonInfo& out)
     {
         void* ent = game->ServerEntityByIndex(index);
         const void* map = ent ? DataMapOf(ent) : nullptr;
         if (!ClassIs(map, "CBaseButton"))
             return false;
-        int mnOff = -1, mxOff = -1, flags = 0;
-        float ang[3]{};
+        int flags = 0;
         ButtonInfo b;
         b.index = index;
         if (!ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4) || !(flags & kSfButtonUseActivates)
-            || !ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &b.origin, 12)
-            || !ReadBytes(ent, FieldOf(map, "m_angAbsRotation", kFieldVector), ang, 12)
-            || !CollisionOf(map, mnOff, mxOff) || !ReadBytes(ent, mnOff, b.mn, 12) || !ReadBytes(ent, mxOff, b.mx, 12))
+            || !ReadBox(ent, map, b, 1e6f))
             return false;
         ReadBytes(ent, FieldOf(map, "m_bLocked", kFieldBoolean), &b.locked, 1);
-        for (int k = 0; k < 3; ++k)
-            if (!std::isfinite(b.mn[k]) || !std::isfinite(b.mx[k]) || b.mx[k] - b.mn[k] < 0.f || b.mx[k] - b.mn[k] > kButtonMaxHu)
-                return false;
-        QAngle::AngleVectors(QAngle(ang[0], ang[1], ang[2]), &b.f, &b.r, &b.u);
         out = b;
-        return std::isfinite(b.origin.x) && std::isfinite(b.origin.y) && std::isfinite(b.origin.z);
+        return true;
+    }
+
+    bool FitsButton(const ButtonInfo& b)
+    {
+        for (int k = 0; k < 3; ++k)
+            if (b.mx[k] - b.mn[k] > kButtonMaxHu)
+                return false;
+        return true;
+    }
+
+    bool ReadButton(Game* game, int index, ButtonInfo& out)
+    {
+        ButtonInfo b;
+        if (!ReadButtonAnySize(game, index, b) || !FitsButton(b))
+            return false;
+        out = b;
+        return true;
+    }
+
+    // Press zones of a button whose Use box is too big to push: the small
+    // glass panes (func_breakable, <= kZoneMaxHu a side) inside it. The
+    // bm_c1a3a/c1a3b fire-door buttons (fd_b_*) are one 208x168x24 slab
+    // across the doorway at waist height covering both fire boxes; each
+    // fire box has a 2x24x24 pane over its button (user 2026-12-12: fire
+    // boxes feel like push buttons).
+    constexpr float kZoneMaxHu = 32.f;
+    constexpr float kZoneInHu = 4.f;   // pane origin at most this far outside the button's box
+    std::vector<int> ButtonZones(Game* game, const ButtonInfo& big)
+    {
+        std::vector<int> out;
+        for (int i = 1; i < 2048; ++i)
+        {
+            void* ent = game->ServerEntityByIndex(i);
+            const void* map = ent ? DataMapOf(ent) : nullptr;
+            ButtonInfo z;
+            if (!map || !ClassIs(map, "CBreakable") || !ReadBox(ent, map, z, kZoneMaxHu))
+                continue;
+            const Vector c = z.origin + z.f * ((z.mn[0] + z.mx[0]) * 0.5f) - z.r * ((z.mn[1] + z.mx[1]) * 0.5f)
+                + z.u * ((z.mn[2] + z.mx[2]) * 0.5f);
+            if (ButtonDistance(big, c) <= kZoneInHu)
+                out.push_back(i);
+        }
+        return out;
     }
 
     // Buttons that work a lever (the nearest Use button within 72 u of a
@@ -1962,13 +2016,16 @@ namespace
 void VR::PhysicalButtonServerTick(void* player)
 {
     static std::vector<int> s_buttons;   // push buttons on this map
+    struct Zone { int button, pane; };
+    static std::vector<Zone> s_zones;    // oversized buttons pressed at a pane (ButtonZones)
     static ULONGLONG s_scanMs = 0;
     static size_t s_logged = static_cast<size_t>(-1);
     if (!bmvr::g_PhysicalButtons || !m_Game || !player)
     {
-        if (!s_buttons.empty())
+        if (!s_buttons.empty() || !s_zones.empty())
         {
             s_buttons.clear();
+            s_zones.clear();
             s_logged = static_cast<size_t>(-1);
             std::lock_guard<std::mutex> lock(g_Buttons.lock);
             g_Buttons.infos.clear();
@@ -1981,19 +2038,29 @@ void VR::PhysicalButtonServerTick(void* player)
     {
         s_scanMs = now;
         s_buttons.clear();
+        s_zones.clear();
         const std::vector<int> leverButtons = LeverButtons(m_Game);
         for (int i = 1; i < 2048; ++i)
         {
             ButtonInfo b;
             void* ent = m_Game->ServerEntityByIndex(i);
-            if (ent && ReadButton(m_Game, i, b) && !HandOnly(ent)
-                && std::find(leverButtons.begin(), leverButtons.end(), i) == leverButtons.end())
+            if (!ent || !ReadButtonAnySize(m_Game, i, b) || HandOnly(ent)
+                || std::find(leverButtons.begin(), leverButtons.end(), i) != leverButtons.end())
+                continue;
+            if (FitsButton(b))
                 s_buttons.push_back(i);
+            else
+                for (int pane : ButtonZones(m_Game, b))
+                    s_zones.push_back(Zone{ i, pane });
         }
-        if (s_buttons.size() != s_logged)
+        const size_t total = s_buttons.size() * 4096 + s_zones.size();
+        if (total != s_logged)
         {
-            s_logged = s_buttons.size();
-            Game::logMsg("Physical buttons: %d push button(s) on this map", static_cast<int>(s_buttons.size()));
+            s_logged = total;
+            Game::logMsg("Physical buttons: %d push button(s) on this map, %d press zone(s) on big Use boxes",
+                static_cast<int>(s_buttons.size()), static_cast<int>(s_zones.size()));
+            for (const Zone& z : s_zones)
+                Game::logMsg("Physical buttons: button %d pressed at pane %d", z.button, z.pane);
         }
     }
     Vector playerPos{};
@@ -2004,6 +2071,18 @@ void VR::PhysicalButtonServerTick(void* player)
         ButtonInfo b;
         if (ReadButton(m_Game, index, b) && ButtonDistance(b, playerPos) < kButtonNearHu)
             infos.push_back(b);
+    }
+    for (const Zone& z : s_zones)
+    {
+        ButtonInfo btn, pane;
+        void* ent = m_Game->ServerEntityByIndex(z.pane);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        if (!map || !ReadButtonAnySize(m_Game, z.button, btn) || !ReadBox(ent, map, pane, kZoneMaxHu)
+            || ButtonDistance(pane, playerPos) >= kButtonNearHu)
+            continue;
+        pane.index = z.button;
+        pane.locked = btn.locked;
+        infos.push_back(pane);
     }
     std::vector<int> presses;
     {
@@ -2130,11 +2209,12 @@ void VR::PhysicalButtonStep()
         m_ButtonPoint[h].store(amt, std::memory_order_relaxed);
         if (s_armed[h])
         {
-            const ButtonInfo* was = nullptr;
+            // A button can have several zones (fire boxes): the nearest one counts.
+            float wasD = 1e9f;
             for (const ButtonInfo& i : infos)
                 if (i.index == s_armed[h])
-                    was = &i;
-            if (!was || !point || ButtonDistance(*was, tip[h]) > kRearmHu)
+                    wasD = std::min(wasD, ButtonDistance(i, tip[h]));
+            if (!point || wasD > kRearmHu)
                 s_armed[h] = 0;
             continue;
         }
