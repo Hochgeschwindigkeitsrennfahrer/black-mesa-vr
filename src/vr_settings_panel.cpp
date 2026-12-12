@@ -1648,12 +1648,13 @@ namespace
                 { "VrRecoil", &bmvr::g_VrRecoil, nullptr },
                 { "AimMarker", nullptr, &bmvr::g_AimMarker } },
               // Stacked (user 2026-12-08): Arcade = every row off, Casual = physical .. reload guides,
-              // Simulation = all of them (easy catch off = "precise fit" on). Simulation's aim marker:
+              // Simulation = all of them (easy catch off = "precise fit" on) except two shells at once
+              // (user 2026-12-12: one shell per push; a full tube + pump holds 9). Simulation's aim marker:
               // guns without sights (was off).
               //                physical discard 2shells slidein easy guides grabany +1  recoil aim
               { { "Arcade",     { 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 2.f } },
                 { "Casual",     { 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 2.f } },
-                { "Simulation", { 1.f, 1.f, 1.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 1.f } } },
+                { "Simulation", { 1.f, 1.f, 0.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 1.f } } },
               2, &bmvr::g_WeaponPresetCustom, "WeaponPresetCustom" },
             { "hudstyle", "HUD style",
               { { "HandHudSize", nullptr, &bmvr::g_HandHudSize },

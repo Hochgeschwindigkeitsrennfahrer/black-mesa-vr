@@ -2001,38 +2001,49 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
             const Vector trackingBody = MenuPlayerBody(this);
             hand = ControllerTrackingToWorld(trackingBody, WeaponMenuHandPosAbs());
         }
-        // Hover = the hand's sideways and vertical travel since the menu
-        // opened, mapped 1:1 onto the menu's own right/up. Projecting along
-        // the tilted normal mixed in forward/back travel: an arm raised from
-        // straight ahead also comes back towards the body, which the tilted
-        // plane read as down, so up took noticeably longer than down.
-        {
-            const float yawDelta = m_RotationOffsetY.load(std::memory_order_acquire)
-                - m_WeaponMenuLatchYaw;
-            Vector handDelta = m_WeaponMenuLatchHandDelta;
-            YawAroundZ(handDelta, yawDelta);
-            const Vector d = hand - (MenuPlayerBody(this) + handDelta);
-            m_WeaponMenuHandX = d.Dot(m_WeaponMenuRight);
-            m_WeaponMenuHandY = d.z;
-        }
+        WeaponMenuPlaneXY(hand, MenuPlayerBody(this), m_RotationOffsetY.load(std::memory_order_acquire),
+            m_WeaponMenuHandX, m_WeaponMenuHandY);
 
+        // Hover = the hex the cursor is in: the nearest slot centre, up to
+        // the hex's corner radius (the hexes tile the plane). Before: only
+        // inside each hex's inner circle, so in the gaps between circles the
+        // hover stayed on the last slot while the cursor was elsewhere (user
+        // 2026-12-12: not accurate to the hand). A new slot takes over only
+        // once it is clearly nearer (kHoverHysteresisHu): a hover selects the
+        // weapon, so a cursor resting on a border must not flip between two.
+        constexpr float kHoverHysteresisHu = 0.4f;   // ~1 cm
+        const float reach2 = (kHexSize * 1.05f) * (kHexSize * 1.05f);
         const int prevHover = m_WeaponMenuHover;
         int hover = prevHover;
         const float hx = m_WeaponMenuHandX;
         const float hy = m_WeaponMenuHandY;
-        const float r2 = kRadiusHu * kRadiusHu;
-        float best = r2;
-        bool hitCircle = false;
-        for (int i = 0; i < m_WeaponMenuCount; ++i)
-        {
+        auto dist2 = [&](int i) {
             const float dx = hx - m_WeaponMenuSlots[i].planeX;
             const float dy = hy - m_WeaponMenuSlots[i].planeY;
-            const float d2 = dx * dx + dy * dy;
-            if (d2 > best)
-                continue;
-            best = d2;
-            hover = i;
-            hitCircle = true;
+            return dx * dx + dy * dy;
+        };
+        int nearest = -1;
+        float best = reach2;
+        for (int i = 0; i < m_WeaponMenuCount; ++i)
+        {
+            const float d2 = dist2(i);
+            if (d2 <= best)
+            {
+                best = d2;
+                nearest = i;
+            }
+        }
+        bool hitCircle = false;
+        if (nearest >= 0)
+        {
+            const bool prevValid = prevHover >= 0 && prevHover < m_WeaponMenuCount;
+            const float prevD2 = prevValid ? dist2(prevHover) : 0.f;
+            if (!prevValid || nearest == prevHover || prevD2 > reach2
+                || sqrtf(prevD2) - sqrtf(best) > kHoverHysteresisHu)
+            {
+                hover = nearest;
+                hitCircle = true;
+            }
         }
         if (!hitCircle && (hover < 0 || hover >= m_WeaponMenuCount))
             hover = 0;
@@ -2096,6 +2107,22 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
         m_WeaponMenuLatched = false;
         m_WeaponMenuHover = -1;
     }
+}
+
+// Hand travel since the menu opened, mapped 1:1 onto the menu's own right
+// and world up. Projecting along the tilted normal mixed in forward/back
+// travel: an arm raised from straight ahead also comes back towards the body,
+// which the tilted plane read as down, so up took longer than down.
+void VR::WeaponMenuPlaneXY(const Vector& hand, const Vector& body, float rotationOffsetY, float& x, float& y) const
+{
+    const float yawDelta = rotationOffsetY - m_WeaponMenuLatchYaw;
+    Vector handDelta = m_WeaponMenuLatchHandDelta;
+    YawAroundZ(handDelta, yawDelta);
+    Vector right = m_WeaponMenuLatchRight;
+    YawAroundZ(right, yawDelta);
+    const Vector d = hand - (body + handDelta);
+    x = d.Dot(right);
+    y = d.z;
 }
 
 void VR::ApplyWeaponMenuWorldPose()
@@ -2313,30 +2340,15 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         // One VGUI pixel on the 1024px / 20 HU panel.
         constexpr int kCursorSegs = 16;
         constexpr float kCursorStrokeHu = kSelectSizeHu / static_cast<float>(kPanelPx);
-        // Drawn smoothed (time constant 20 ms, steady clock; 40 ms was too
-        // strong, user 2026-12-08): it followed
-        // every tracking jitter and jumped around (user 2026-12-08: "the
-        // selection circle spazzing out"). Only the drawn circle: the hover
-        // still reads the hand as it is. Fresh when the menu opens.
-        static float s_cx = 0.f, s_cy = 0.f;
-        static std::chrono::steady_clock::time_point s_cursorAt{};
-        const auto nowClock = std::chrono::steady_clock::now();
-        const float dtMs = std::chrono::duration<float, std::milli>(nowClock - s_cursorAt).count();
-        if (s_cursorAt == std::chrono::steady_clock::time_point{} || dtMs > 250.f || dtMs < 0.f)
-        {
-            s_cx = m_WeaponMenuHandX;
-            s_cy = m_WeaponMenuHandY;
-        }
-        else
-        {
-            const float a = 1.f - expf(-dtMs / 20.f);
-            s_cx += (m_WeaponMenuHandX - s_cx) * a;
-            s_cy += (m_WeaponMenuHandY - s_cy) * a;
-        }
-        s_cursorAt = nowClock;
+        // From the hand of the frame being drawn (WeaponMenuCursorForDraw),
+        // like the wheel and the hand around it: no smoothing needed. The
+        // 20 ms filter here (user 2026-12-08: "spazzing out") hid the jumps of
+        // a cursor read from another frame and added lag (user 2026-12-12).
+        float cx = m_WeaponMenuHandX, cy = m_WeaponMenuHandY;
+        WeaponMenuCursorForDraw(cx, cy);
         const Vector cursor = m_WeaponMenuOrigin
-            + m_WeaponMenuRight * s_cx
-            + m_WeaponMenuUp * s_cy;
+            + m_WeaponMenuRight * cx
+            + m_WeaponMenuUp * cy;
         const float rOut = kCursorRadiusHu + 0.5f * kCursorStrokeHu;
         const float rIn = kCursorRadiusHu - 0.5f * kCursorStrokeHu;
         MenuVert ring[(kCursorSegs + 1) * 2]{};

@@ -1716,6 +1716,10 @@ public:
         // panel and hand are.
         bool panelRayOk = false;
         Vector panelRayStart{}, panelRayDir{};
+        // Weapon menu: the menu hand (WeaponMenuHandPosAbs) from this frame's
+        // body, for the cursor drawn with this frame's wheel.
+        bool menuHandOk = false;
+        Vector menuHand{};
     };
     void CaptureHandDrawSnap(HandDrawSnap& s);
     // HandSyncLog (bmvr::g_HandSyncLog). CalcViewModelView: the gun-hand
@@ -1751,6 +1755,12 @@ public:
     // The VR panel pointer ray to draw the dot with: the frame snapshot's
     // (MC: both eyes the same) or the live controller from MenuDrawBody's body.
     bool PanelPointerRayForDraw(Vector& start, Vector& dir) const;
+    // Weapon menu cursor on the wheel's plane (right, up from its centre) for
+    // the hand at `hand` with the body and turn the wheel is placed from.
+    // One mapping for the hover (game thread, live) and the drawn cursor
+    // (WeaponMenuCursorForDraw: the frame snapshot under MC).
+    void WeaponMenuPlaneXY(const Vector& hand, const Vector& body, float rotationOffsetY, float& x, float& y) const;
+    bool WeaponMenuCursorForDraw(float& x, float& y) const;
     // The head (centre eye) for head-locked overlays, from the same snapshot
     // as the eyes they are drawn into (see MenuDrawBody).
     Vector HeadDrawOrigin() const;
@@ -2109,6 +2119,7 @@ public:
     bool IsCrowbarEquipped() const;
     bool PhysicalCrowbarModelReady() const { return m_PhysicalCrowbarModel != nullptr; }
     bool ComputePhysicalCrowbarPose(Vector& origin, QAngle& angles, Vector& topPos, Vector& topFwd, Vector& shaftStart) const;
+    bool CrowbarClawWorld(Vector& base, Vector& tip) const;
     bool DrawPhysicalCrowbar(void* modelRender, const ModelRenderInfo_t& vmInfo);
     void EnsurePhysicalCrowbarModel();
     void GetRightHandAttach(Vector& posMeters, Vector& rotDeg) const;
@@ -2725,6 +2736,10 @@ private:
     QAngle m_MeleeBladeAngles{};
     bool m_MeleeBladeAnglesValid = false;
     Vector m_CrowbarPrevTipLocal{};
+    // Strike points at the last motion sample (UpdateCrowbarMelee), body/yaw
+    // local like m_CrowbarPrevTipLocal: bar tip, bar middle, claw end.
+    Vector m_CrowbarPrevStrikeLocal[3]{};
+    bool m_CrowbarPrevStrikeValid = false;
     // Hand throw (vr_crowbar.cpp): one sample per new controller pose of the
     // weapon hand's grip, in tracking space (Source units, before the
     // stick-turn yaw), so walking and turning add nothing. poseT is the
