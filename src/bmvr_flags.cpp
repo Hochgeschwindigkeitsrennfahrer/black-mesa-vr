@@ -438,7 +438,7 @@ namespace bmvr
     float g_PoseHoldMm = 0.f;
     float g_GlowTraceSeconds = 0.f;
     bool g_FollowScriptedCamera = true;
-    bool g_FollowRideYaw = false;
+    bool g_FollowRideYaw = true;
     float g_RideYawSmoothSec = 0.10f;
     bool g_OccluderViewPerEye = true;
     float g_ScopeZoomSmoothSec = 0.16f;

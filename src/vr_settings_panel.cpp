@@ -250,7 +250,7 @@ namespace
             { "Body follows head past", RowKind::Number, "RoomscaleDeadzoneCm", nullptr, &bmvr::g_RoomscaleDeadzoneCm, 1.f, 5.f, 40.f, "%.0f cm" },
             { "Recenter after pause menu", RowKind::Toggle, "AutoRecenterOnResume", &bmvr::g_AutoRecenterOnResume, nullptr, 0, 0, 0, nullptr },
             { "Cutscene cameras move the view", RowKind::Toggle, "FollowScriptedCamera", &bmvr::g_FollowScriptedCamera, nullptr, 0, 0, 0, nullptr },
-            // Developer row (A/B, default off): VR::FollowRideYaw.
+            // VR::FollowRideYaw: player row, default on (user 2026-12-12); smoothing stays a developer row.
             { "Trains turn the view", RowKind::Toggle, "FollowRideYaw", &bmvr::g_FollowRideYaw, nullptr, 0, 0, 0, nullptr },
             { "Train turn smoothing", RowKind::Number, "RideYawSmoothSec", nullptr, &bmvr::g_RideYawSmoothSec, 0.05f, 0.f, 1.f, "%.2f s" },
             // Main + pause menu at the room's front (STAGE forward) instead of the head (user 2026-11-24: off by default).
@@ -824,7 +824,7 @@ namespace
             "GlowSmooth", "GlowHideMs", "glow_default",
             "VrSpreadOneHand", "VrSpreadTwoHand",
             "FastFireAfterReload", "CrowbarFastRefire", "ShotgunSlamFire",
-            "FollowRideYaw", "RideYawSmoothSec",
+            "RideYawSmoothSec",
             "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "GunWeightRecoil",
         };
         for (const char* d : kDev)

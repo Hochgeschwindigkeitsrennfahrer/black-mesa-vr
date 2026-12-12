@@ -930,7 +930,7 @@ namespace bmvr
     // while a cutscene camera drives the view (fall + drag scene, tram), the
     // view takes its orientation with the head turning relative to it.
     extern bool g_FollowScriptedCamera;
-    // FollowRideYaw (default false, developer row, cvar bmvr_follow_ride_yaw): a turn the
+    // FollowRideYaw (default true, player row, cvar bmvr_follow_ride_yaw): a turn the
     // game gives the player's view angles (a turning tram/train carries the flat view round)
     // goes into the VR turn offset too. Off = the view keeps its world heading (old
     // behaviour: each usercmd sends the head-driven yaw and overwrote that turn).

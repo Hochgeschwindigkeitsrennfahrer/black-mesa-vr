@@ -7242,7 +7242,7 @@ bool VR::SyncTurnToRestoredYaw(float engineYaw)
     return true;
 }
 
-// FollowRideYaw (developer row "Trains turn the view", default off): the engine's
+// FollowRideYaw (player row "Trains turn the view", default on): the engine's
 // yaw at the start of a usercmd differs from the last one sent when the game
 // turned the view itself (a turning tram/train adds its turn; flat play keeps it,
 // VR overwrote it with the head-driven yaw). That difference goes into the turn
