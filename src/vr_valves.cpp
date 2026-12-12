@@ -46,6 +46,7 @@ namespace
     constexpr float kReleaseHu = 24.f;       // controller this farthest off its pin lets go
     constexpr float kLeverGrabHu = 7.f;      // hand this close to a lever's grip point grabs it
     constexpr float kLeverFinish = 0.75f;    // let go past this share of the throw: it finishes (was 0.85: let-gos at 0.79 / 0.83 sprang back, user 2026-12-08)
+    constexpr int kTsAtTop = 0;              // m_toggle_state TS_AT_TOP (thrown)
     constexpr int kTsAtBottom = 1;           // m_toggle_state TS_AT_BOTTOM (closed)
 
     // Server -> client: valves near the player, this tick.
@@ -409,7 +410,8 @@ namespace
         bool held = false;
         bool stuck = false;       // button locked / pivot not closed: does not move
         bool done = false;        // Use sent: the map's door finishes the throw
-        bool spring = false;      // let go short of kLeverFinish: back to closed
+        bool spring = false;      // let go short of kLeverFinish: back to where the pull started
+        bool back = false;        // this pull starts thrown (f 1) and goes to closed (bm_c2a2a power switch, user 2026-12-12)
         float f = 0.f;            // 0 closed .. 1 open
         float tryDeg = 0.f;
         ULONGLONG lastTryMs = 0, doneMs = 0;
@@ -591,6 +593,11 @@ namespace
             a[k] = r.a1[k] + (r.a2[k] - r.a1[k]) * f;
         SetAngles(game->ServerEntityByIndex(l.door), a);
     }
+
+    // Share of this pull done: 0 where it started .. 1 at the other end.
+    float LeverProgress(const Lever& l) { return l.back ? 1.f - l.f : l.f; }
+    // Pivot resting where this pull started (closed, or thrown for a pull back).
+    bool LeverAtStart(const Lever& l, const LeverRead& r) { return r.toggle == (l.back ? kTsAtTop : kTsAtBottom); }
 }
 
 namespace
@@ -752,16 +759,16 @@ void VR::PhysicalValveServerTick(void* player)
     {
         if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty())
         {
-            // A lever held part way goes back to closed.
+            // A lever held part way goes back to where the pull started.
             for (const Lever& l : s_levers)
                 if (m_Game)
                     DrawLeverScale(m_Game, l, 1.f);
             for (const Lever& l : s_levers)
-                if (m_Game && !l.done && !l.stuck && l.f > 0.f)
+                if (m_Game && !l.done && !l.stuck && LeverProgress(l) > 0.f)
                 {
                     const LeverRead r = ReadLever(m_Game, l);
-                    if (r.ok && r.toggle == kTsAtBottom)
-                        SetLeverFrac(m_Game, l, r, 0.f);
+                    if (r.ok && LeverAtStart(l, r))
+                        SetLeverFrac(m_Game, l, r, l.back ? 1.f : 0.f);
                 }
             s_levers.clear();
             for (const Driven& d : s_driven)
@@ -1078,6 +1085,9 @@ void VR::PhysicalValveServerTick(void* player)
     // Levers: the hand moves the pivot; at the end (or let go past
     // kLeverFinish) the button's Use runs the map's logic and the door
     // finishes the throw itself; let go short of that, it springs back.
+    // A thrown lever (pivot resting open) is pulled back the same way, the
+    // other direction: the map's Use toggles it closed (bm_c2a2a power
+    // switch; before 2026-12-12 a thrown lever could only be held).
     for (Lever& l : s_levers)
     {
         const LeverRead r = ReadLever(m_Game, l);
@@ -1087,17 +1097,19 @@ void VR::PhysicalValveServerTick(void* player)
         void* button = m_Game->ServerEntityByIndex(l.button);
         const int index = l.door;
         const bool nowHeld = held[0] == index || held[1] == index;
-        const bool closedIdle = r.toggle == kTsAtBottom;
+        const bool idle = r.toggle == kTsAtBottom || r.toggle == kTsAtTop;
         if (nowHeld && !l.held)
         {
             l.held = true;
             l.spring = false;
             l.tryDeg = 0.f;
-            l.stuck = !closedIdle || r.locked || l.done;
+            if (!l.done)
+                l.back = r.toggle == kTsAtTop;
+            l.stuck = !idle || r.locked || l.done;
             l.f = LeverFrac(r);
             if (s_logs++ < 40)
                 Game::logMsg("Lever grab: pivot %d f %.2f%s%s", index, l.f, r.locked ? " LOCKED" : "",
-                    !closedIdle ? " (not closed: holds only)" : l.done ? " (already pulled)" : "");
+                    !idle ? " (moving: holds only)" : l.done ? " (already pulled)" : l.back ? " (thrown: pulls back)" : "");
         }
         else if (nowHeld && l.held)
         {
@@ -1105,7 +1117,7 @@ void VR::PhysicalValveServerTick(void* player)
                 l.stuck = true;
             if (l.stuck)
             {
-                if (r.locked && closedIdle && !l.done)
+                if (r.locked && idle && !l.done)
                 {
                     if (pendingIndex == index)
                         l.tryDeg += fabsf(pendingDeg);
@@ -1131,14 +1143,14 @@ void VR::PhysicalValveServerTick(void* player)
                     l.f = f;
                     SetLeverFrac(m_Game, l, r, f);
                 }
-                if (l.f >= 1.f)
+                if (LeverProgress(l) >= 1.f)
                 {
                     SendUse(button, player);
                     l.done = true;
                     l.doneMs = now;
                     buzz = index;
                     if (s_logs++ < 40)
-                        Game::logMsg("Lever: pivot %d pulled all the way: button %d used", index, l.button);
+                        Game::logMsg("Lever: pivot %d pulled all the way%s: button %d used", index, l.back ? " back" : "", l.button);
                 }
             }
         }
@@ -1147,7 +1159,7 @@ void VR::PhysicalValveServerTick(void* player)
             l.held = false;
             if (!l.stuck && !l.done)
             {
-                if (l.f >= kLeverFinish)
+                if (LeverProgress(l) >= kLeverFinish)
                 {
                     SendUse(button, player);
                     l.done = true;
@@ -1157,28 +1169,37 @@ void VR::PhysicalValveServerTick(void* player)
                 }
                 else
                 {
-                    l.spring = l.f > 0.f;
+                    l.spring = LeverProgress(l) > 0.f;
                     if (s_logs++ < 40)
                         Game::logMsg("Lever: pivot %d let go at %.2f: springs back", index, l.f);
                 }
             }
             l.stuck = false;
         }
-        // Used, but the pivot never moved (nothing listening, a delay that
-        // never came): back to closed after 3 s.
-        if (l.done && !l.held && closedIdle && now - l.doneMs > 3000)
+        // Used and the door finished the throw (resting at the other end):
+        // the next grab pulls it the other way.
+        if (l.done && !l.held && idle && !LeverAtStart(l, r))
         {
             l.done = false;
-            l.spring = LeverFrac(r) > 0.f;
+            l.spring = false;
             l.f = LeverFrac(r);
+        }
+        // Used, but the pivot never moved (nothing listening, a one-way
+        // button, a delay that never came): back to the start after 3 s.
+        if (l.done && !l.held && LeverAtStart(l, r) && now - l.doneMs > 3000)
+        {
+            l.done = false;
+            l.f = LeverFrac(r);
+            l.spring = LeverProgress(l) > 0.f;
         }
         if (l.spring && !l.held)
         {
             const float speed = std::clamp(r.speed, 90.f, 400.f);
-            l.f -= speed * dt / fabsf(r.range);
-            if (l.f <= 0.f)
+            const float step = speed * dt / fabsf(r.range);
+            l.f += l.back ? step : -step;
+            if (LeverProgress(l) <= 0.f)
             {
-                l.f = 0.f;
+                l.f = l.back ? 1.f : 0.f;
                 l.spring = false;
             }
             SetLeverFrac(m_Game, l, r, l.f);
