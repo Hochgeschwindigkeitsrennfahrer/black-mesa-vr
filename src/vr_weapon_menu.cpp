@@ -1,10 +1,12 @@
 #include "vr.h"
+#include "bmvr_pubtrace.h"   // TEMP pubtrace
 #include "game.h"
 #include "in_buttons.h"
 #include "bmvr_flags.h"
 #include "bmvr_gamefiles.h"
 #include "vr_hud_icons.h"
 #include "vr_mag_reload.h"
+#include "hooks.h"
 #include "openxr_helper_bridge.h"
 
 #include <algorithm>
@@ -1624,6 +1626,18 @@ void VR::Recenter(const char* why)
     Game::logMsg("Recenter (%s)", why);
 }
 
+void VR::MarkLog(const char* why)
+{
+    static int s_mark;
+    ++s_mark;
+    Game::logMsg("========== LOG MARK #%d (%s) ==========", s_mark, why);
+    bmvr::pubtrace::Dump(10.0, "log mark");   // TEMP pubtrace
+    L4D2VR_RequestOpenXrHelperDebugMark(static_cast<uint32_t>(s_mark));   // helper log gets the same mark
+    char text[32];
+    std::snprintf(text, sizeof(text), "LOG MARK %d", s_mark);
+    ShowToast(text, 1500);
+}
+
 void VR::RecenterPosition(const char* why)
 {
     // The next tracking update re-latches the HMD origin (position only;
@@ -1637,25 +1651,94 @@ void VR::RecenterPosition(const char* why)
 // Right-stick tap (HL2VR style): bare hands <-> the weapon held before.
 // Holstering never changes the game's active weapon, so going back only
 // re-selects when that weapon changed meanwhile (e.g. a pickup).
+C_BaseEntity* VR::CarriedRpgEntity()
+{
+    if (!m_Game)
+        return nullptr;
+    Game::InventoryWeapon inv[kMaxMenuSlots]{};
+    const int n = m_Game->CollectInventoryWeapons(inv, kMaxMenuSlots);
+    for (int i = 0; i < n; ++i)
+        if (KindFromNames(inv[i].modelName, inv[i].networkName) == KindRpg)
+            return m_Game->GetClientEntity(inv[i].entityIndex);
+    return nullptr;
+}
+
+void VR::EnterEmptyHands(const char* why)
+{
+    if (m_EmptyHands || !m_Game)
+        return;
+    Game::InventoryWeapon inv[kMaxMenuSlots]{};
+    const int n = m_Game->CollectInventoryWeapons(inv, kMaxMenuSlots);
+    if (n <= 0)
+        return;
+    C_BaseEntity* active = m_Game->GetActiveWeaponEntity();
+    for (int i = 0; i < n; ++i)
+    {
+        if (m_Game->GetClientEntity(inv[i].entityIndex) != active)
+            continue;
+        m_WeaponMenuPrevEntity = inv[i].entityIndex;
+        m_WeaponMenuPrevKind = KindFromNames(inv[i].modelName, inv[i].networkName);
+        break;
+    }
+    m_EmptyHands = true;
+    Game::logMsg("%s: hands", why);
+}
+
+void VR::UpdateEmptyAutoSwitch()
+{
+    if (!m_GameplayEligible || !m_Game)
+        return;
+    // RPG: the game counts it empty (and refuses-to-switch from then on) as soon as the last
+    // rocket left the reserve, with that rocket still to fire. "Ammo depleted" waits for the shot
+    // that empties the tube with nothing left behind it, like the guns' last round.
+    {
+        static C_BaseEntity* s_rpg = nullptr;
+        static int s_lastNeed = -1, s_lastRounds = -1;
+        C_BaseEntity* active = ViewmodelIsRpg() ? m_Game->GetActiveWeaponEntity() : nullptr;
+        if (active != s_rpg)
+        {
+            s_rpg = active;
+            s_lastNeed = -1;
+            s_lastRounds = -1;
+        }
+        if (active && !bmvr::g_AutoSwitchEmpty)
+        {
+            int need = -1, inRel = -1;
+            m_Game->ReadWeaponReloadFlags(active, need, inRel);
+            const int clip = m_Game->ReadWeaponClip(active);
+            const int reserve = m_Game->ReadWeaponReserve(active);
+            const int rounds = reserve < 0 ? -1 : reserve + (clip > 0 ? clip : 0);
+            const bool fired = (need == 1 && s_lastNeed == 0)
+                || (rounds >= 0 && s_lastRounds >= 0 && rounds < s_lastRounds);
+            if (fired && s_lastRounds == 0)
+            {
+                Hooks::s_RpgLastRocketFiredTick.store(GetTickCount() | 1u, std::memory_order_release);
+                Game::logMsg("Empty auto-switch: RPG last rocket fired");
+            }
+            s_lastNeed = need;
+            s_lastRounds = rounds;
+        }
+    }
+    const unsigned long t = Hooks::s_EmptySwitchRefusedTick.load(std::memory_order_acquire);
+    // The game asks every frame while the weapon stays empty; a recent refusal = still empty.
+    // Throwables only (the hook leaves the RPG and the shotgun out).
+    if (t == 0 || GetTickCount() - t > 250 || m_EmptyHands)
+        return;
+    // Only for the weapon in the hand now: a refusal for the weapon before must not empty the
+    // hands for the next one (harness 2026-12-11).
+    void* refused = Hooks::s_EmptySwitchRefusedWeapon.load(std::memory_order_relaxed);
+    if (!refused || refused != m_Game->ServerActiveWeapon())
+        return;
+    EnterEmptyHands("Empty throwable (Switch away when empty off)");
+}
+
 void VR::ToggleEmptyHands()
 {
     if (!m_EmptyHands)
     {
-        Game::InventoryWeapon inv[kMaxMenuSlots]{};
-        const int n = m_Game->CollectInventoryWeapons(inv, kMaxMenuSlots);
-        if (n <= 0)
+        EnterEmptyHands("Right-stick tap");
+        if (!m_EmptyHands)
             return;
-        C_BaseEntity* active = m_Game->GetActiveWeaponEntity();
-        for (int i = 0; i < n; ++i)
-        {
-            if (m_Game->GetClientEntity(inv[i].entityIndex) != active)
-                continue;
-            m_WeaponMenuPrevEntity = inv[i].entityIndex;
-            m_WeaponMenuPrevKind = KindFromNames(inv[i].modelName, inv[i].networkName);
-            break;
-        }
-        m_EmptyHands = true;
-        Game::logMsg("Right-stick tap: hands");
     }
     else
     {

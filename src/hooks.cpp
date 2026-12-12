@@ -14692,7 +14692,10 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         }
     } cmdYawNote{ cmd };
     if (m_VR && m_VR->m_IsVREnabled && cmd->command_number)
-        m_VR->SyncTurnToRestoredYaw(cmd->viewangles.y);
+    {
+        if (!m_VR->SyncTurnToRestoredYaw(cmd->viewangles.y))
+            m_VR->FollowRideYaw(cmd->viewangles.y);
+    }
     if (m_VR && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && cmd->command_number)
     {
         PrepatchViewmodelHeaders();
@@ -14762,6 +14765,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
         m_VR->PhysicalValveServerTick(serverPlayer);
         m_VR->PhysicalCarryServerTick(serverPlayer);
+        m_VR->PhysicalButtonStep();
+        m_VR->PhysicalButtonServerTick(serverPlayer);
     }
     // Hand mount with jump held: ignore jump from now until it is let go,
     // or the tick after the mount (on the ladder, jump still held) would
@@ -18835,6 +18840,14 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
                 dir.z = 0.f;
             }
             QAngle::AngleVectors(dir, &f, &r, &u);
+            // Developer rows: trim the hand light's aim (pitch + = up, yaw + = right).
+            const QAngle aimDir = dir;
+            if (bmvr::g_FlashlightPitchOffset != 0.f || bmvr::g_FlashlightYawOffset != 0.f)
+            {
+                dir.x = std::clamp(dir.x - bmvr::g_FlashlightPitchOffset, -89.f, 89.f);
+                dir.y = dir.y - bmvr::g_FlashlightYawOffset;
+                QAngle::AngleVectors(dir, &f, &r, &u);
+            }
             // This runs every game frame (~180/s). Between pose updates the
             // controller is not flagged valid and ControllerTrackingToWorld
             // falls back to the head, so the light jumped to the face a few
@@ -18864,11 +18877,26 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
             {
                 p = hand;
                 vr = true;
+                // Light vs aim vs the game's own direction: logged 4x, 1 s apart,
+                // each time the light comes on (no call for 0.5 s = it was off).
                 static int s_log;
-                if (s_log < 4)
+                static uint64_t s_lastCall, s_lastLog;
+                const uint64_t now = GetTickCount64();
+                if (now - s_lastCall > 500)
+                    s_log = 0;
+                s_lastCall = now;
+                if (s_log < 4 && now - s_lastLog >= 1000)
                 {
-                    Game::logMsg("BM flashlight from hand (%.1f,%.1f,%.1f), game eye (%.1f,%.1f,%.1f)",
-                        hand.x, hand.y, hand.z, pos->x, pos->y, pos->z);
+                    s_lastLog = now;
+                    QAngle gameAng{}, gunAim = m_VR->GetAimAngles();
+                    if (fwd && up)
+                        QAngle::VectorAngles(*fwd, *up, gameAng);
+                    const Vector va = m_VR->GetViewAngle();
+                    Game::logMsg("BM flashlight from %s hand (%.1f,%.1f,%.1f) light p/y %.1f/%.1f (before trim %.1f/%.1f, trim %+.0f/%+.0f)"
+                        " gun aim %.1f/%.1f game dir %.1f/%.1f head %.1f/%.1f twoHand=%d",
+                        leftHand ? "left" : "right", hand.x, hand.y, hand.z, dir.x, dir.y, aimDir.x, aimDir.y,
+                        bmvr::g_FlashlightPitchOffset, bmvr::g_FlashlightYawOffset, gunAim.x, gunAim.y,
+                        gameAng.x, gameAng.y, va.x, va.y, m_VR->TwoHandGripActive() ? 1 : 0);
                     ++s_log;
                 }
             }
@@ -19544,6 +19572,9 @@ void Hooks::EnsureWeaponShootOriginHooks()
         &dSnarkPlace, "server snark placement");
     hookServerFn(hkShouldSwitchWeapon, Offsets::kSpRules_FShouldSwitchWeapon_Server, "558BEC56578B7D0C8BCF8B078B8018040000",
         &dShouldSwitchWeapon, "server pickup auto-switch (FShouldSwitchWeapon)");
+    // push ebp; mov ebp, esp; push esi; push [ebp+8]; mov esi, ecx; mov ecx, [g_pGameRules]
+    hookServerFn(hkSwitchToNextBestWeapon, Offsets::kCBasePlayer_SwitchToNextBestWeapon_Server, "558BEC56FF75088BF18B0D",
+        &dSwitchToNextBestWeapon, "server empty auto-switch (SwitchToNextBestWeapon)");
     if (server && !s_AutoSwitchSitesTried)
     {
         s_AutoSwitchSitesTried = true;
@@ -19556,6 +19587,10 @@ void Hooks::EnsureWeaponShootOriginHooks()
             // call eax (slot 0x558); test al, al; je +0D (74 / jmp = EB); ...; call [eax+0x470] (Weapon_Switch)
             { Offsets::kBmWeaponEquipSwitchJeInsn_Server, "FFD084C0??0D8B078BCF6A0056FF9070040000", 4,
               "server pickup auto-switch (weapon Equip)", &s_AutoSwitchEquipInsn },
+            // cmp dword [edi+0x4E0], 0; jne +18; push 0 (6A 00 / jmp +0E = EB 0E); push 0; push "!HEV_AMO0";
+            // mov ecx, ebx; call SetSuitUpdate; push edi; mov ecx, ebx; call SwitchToNextBestWeapon
+            { Offsets::kShotgunEmptyHevPushInsn_Server, "83BFE0040000007518????6A0068????????8BCBE8????????578BCBE8", 9,
+              "server shotgun empty HEV line", &s_ShotgunHevPushInsn },
         };
         for (const Site& st : sites)
         {
@@ -22418,9 +22453,175 @@ bool __fastcall Hooks::dShouldSwitchWeapon(void* rules, void* edx, void* player,
     return game;
 }
 
+// Empty weapons that switch on their own, without the no-autoswitch flag (user 2026-12-11):
+// - the RPG and the throwables, from one shared ItemPostFrame (kExhaustibleEmptySwitchReturn_Server),
+//   whose HEV "ammo depleted" plays only after a switch;
+// - the shotgun's reload start (kShotgunEmptySwitchReturn_Server), whose HEV call the mod skips.
+// With AutoSwitchEmpty off the switch is refused: the RPG and the shotgun stay in the hand like the
+// other guns, VR::UpdateEmptyAutoSwitch empties the hands for the throwables. The game asks every
+// frame while the weapon stays empty, so "ammo depleted" is played here once per empty spell (a
+// new weapon, or no ask for 0.5 s of game time, so a pause does not repeat it); for the RPG only
+// once its last rocket is fired (VR sets s_RpgLastRocketFiredTick), like the guns' last shot.
+namespace
+{
+    bool ServerCurTime(float& out)
+    {
+        static uintptr_t s_base = 0;
+        if (!s_base)
+            s_base = reinterpret_cast<uintptr_t>(GetModuleHandleA("server.dll"));
+        if (!s_base)
+            return false;
+        bool ok = false;
+        BMVR_TRY
+        {
+            const uintptr_t gp = *reinterpret_cast<uintptr_t*>(s_base + Offsets::kServerGpGlobalsPtr_Server);
+            if (gp)
+            {
+                out = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_curtime);
+                ok = true;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            ok = false;
+        }
+        return ok;
+    }
+
+    // The RPG's vtable, once its ItemPostFrame slot was checked; 0 = unknown (then the RPG gets its
+    // line when it is refused first, as the throwables).
+    uintptr_t RpgVtable()
+    {
+        static int s_state = 0;   // 0 untried, 1 ok, -1 no
+        static uintptr_t s_vt = 0;
+        if (s_state == 0)
+        {
+            const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA("server.dll"));
+            s_state = -1;
+            if (base)
+            {
+                BMVR_TRY
+                {
+                    const uintptr_t vt = base + Offsets::kCWeapon_RPG_Vtable_Server;
+                    if (*reinterpret_cast<uintptr_t*>(vt + 0x45C) == base + Offsets::kCWeapon_RPG_ItemPostFrame_Server)
+                    {
+                        s_vt = vt;
+                        s_state = 1;
+                    }
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER)
+                {
+                }
+            }
+            Game::logMsg("Empty auto-switch: RPG vtable %s", s_state > 0 ? "ok" : "not found (its HEV line at the refusal)");
+        }
+        return s_state > 0 ? s_vt : 0;
+    }
+
+    void PlayAmmoDepleted(void* player)
+    {
+        typedef void(__thiscall* tSetSuitUpdate)(void* player, const char* name, int fgroup, int noRepeat);
+        static tSetSuitUpdate s_fn = nullptr;
+        static int s_state = 0;
+        if (s_state == 0)
+        {
+            s_state = -1;
+            auto* p = reinterpret_cast<unsigned char*>(GetModuleHandleA("server.dll"));
+            // push ebp; mov ebp, esp; push esi; mov esi, ecx; push edi; or edi, -1; cmp byte [esi+0x94D], 0
+            if (p && CodeBytesMatch(p + Offsets::kCBasePlayer_SetSuitUpdate_Server, "558BEC568BF15783CFFF80BE4D09000000"))
+            {
+                s_fn = reinterpret_cast<tSetSuitUpdate>(p + Offsets::kCBasePlayer_SetSuitUpdate_Server);
+                s_state = 1;
+            }
+            else
+            {
+                Game::logMsg("SetSuitUpdate skipped (bytes/rva 0x%X): no HEV ammo line for refused switches",
+                    Offsets::kCBasePlayer_SetSuitUpdate_Server);
+                Game::noteMissingOffset("server SetSuitUpdate");
+            }
+        }
+        if (s_fn && player)
+        {
+            s_fn(player, "!HEV_AMO0", 0, 0);
+            Game::logMsg("HEV ammo depleted (played by the mod)");
+        }
+    }
+}
+
+bool __fastcall Hooks::dSwitchToNextBestWeapon(void* player, void* edx, void* current)
+{
+    if (!hkSwitchToNextBestWeapon.fOriginal)
+        return false;
+    const uint32_t ret = ServerRva(reinterpret_cast<uintptr_t>(_ReturnAddress()));
+    const bool shotgun = ret == static_cast<uint32_t>(Offsets::kShotgunEmptySwitchReturn_Server);
+    const bool exhaustible = ret == static_cast<uint32_t>(Offsets::kExhaustibleEmptySwitchReturn_Server);
+    if (!shotgun && !exhaustible)
+        return hkSwitchToNextBestWeapon.fOriginal(player, edx, current);
+    if (bmvr::g_AutoSwitchEmpty)
+    {
+        const bool switched = hkSwitchToNextBestWeapon.fOriginal(player, edx, current);
+        // The exhaustible path plays its own line after a switch; the shotgun's is skipped.
+        if (switched && shotgun && s_ShotgunHevSkipped)
+            PlayAmmoDepleted(player);
+        return switched;
+    }
+    static void* s_spellWeapon = nullptr;
+    static float s_lastAsk = -1.f;
+    static bool s_spellPlayed = false;
+    float now = 0.f;
+    const bool haveTime = ServerCurTime(now);
+    const bool newSpell = current != s_spellWeapon || !haveTime || now < s_lastAsk || now - s_lastAsk > 0.5f;
+    if (newSpell)
+    {
+        s_spellWeapon = current;
+        s_spellPlayed = false;
+    }
+    s_lastAsk = now;
+    bool isRpg = false;
+    if (exhaustible && current)
+    {
+        const uintptr_t vt = RpgVtable();
+        BMVR_TRY
+        {
+            isRpg = vt && *reinterpret_cast<uintptr_t*>(current) == vt;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            isRpg = false;
+        }
+    }
+    if (!s_spellPlayed)
+    {
+        // Shotgun: only when its own call is skipped (else the game played it already).
+        bool play = shotgun ? s_ShotgunHevSkipped : true;
+        if (isRpg)
+        {
+            // Only within a few seconds of the last rocket leaving the tube (the ask comes again
+            // every frame, also while that rocket is still in flight).
+            const unsigned long fired = s_RpgLastRocketFiredTick.load(std::memory_order_acquire);
+            play = fired != 0 && GetTickCount() - fired < 5000;
+            if (play)
+                s_RpgLastRocketFiredTick.store(0, std::memory_order_relaxed);
+        }
+        if (play)
+        {
+            s_spellPlayed = true;
+            PlayAmmoDepleted(player);
+        }
+    }
+    // Throwables only: VR empties the hands for them.
+    if (exhaustible && !isRpg)
+    {
+        s_EmptySwitchRefusedWeapon.store(current, std::memory_order_relaxed);
+        s_EmptySwitchRefusedTick.store(GetTickCount() | 1u, std::memory_order_release);
+    }
+    return false;
+}
+
 // The game's auto-switches as one-byte code toggles (single atomic writes, so they can flip live):
 // - AutoSwitchEmpty off: ReloadOrSwitchWeapons `test al, 4` -> `or al, 4` = every weapon has
 //   ITEM_FLAG_NOAUTOSWITCHEMPTY, so an emptied weapon idles instead of SwitchToNextBestWeapon.
+//   The shotgun's reload start switches on its own without that flag: dSwitchToNextBestWeapon.
 // - AutoSwitchPickup off: CBlackMesaBaseWeapon::Equip (0x490AE0) switches the new owner to the weapon
 //   on its own (slot 0x558 decides, the game rules are not asked); `je` over that Weapon_Switch ->
 //   `jmp`. Weapon_Equip's game-rules switch is blocked in dShouldSwitchWeapon.
@@ -22431,6 +22632,22 @@ void Hooks::ApplyAutoSwitchPatches()
         { s_AutoSwitchEmptyInsn, 0xA8, 0x0C, bmvr::g_AutoSwitchEmpty, "Empty-weapon" },
         { s_AutoSwitchEquipInsn, 0x74, 0xEB, bmvr::g_AutoSwitchPickup, "Pickup (weapon Equip)" },
     };
+    // Shotgun: the game's HEV call before its empty switch is skipped once (2 bytes, never undone),
+    // only with the hook in place that plays the line instead.
+    if (s_ShotgunHevPushInsn && !s_ShotgunHevSkipped && hkSwitchToNextBestWeapon.pTarget)
+    {
+        s_ShotgunHevSkipped = true;
+        unsigned char* p = s_ShotgunHevPushInsn;
+        DWORD old = 0;
+        if (p[0] == 0x6A && p[1] == 0x00 && VirtualProtect(p, 2, PAGE_EXECUTE_READWRITE, &old))
+        {
+            p[1] = 0x0E;   // jmp +0E is EB 0E: write the offset first, then the opcode
+            p[0] = 0xEB;
+            VirtualProtect(p, 2, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), p, 2);
+            Game::logMsg("Shotgun empty HEV line: played by the mod");
+        }
+    }
     for (const Toggle& t : toggles)
     {
         if (!t.p)

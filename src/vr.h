@@ -185,6 +185,13 @@ public:
         bool panel2d = false;
         L4D2VROpenXrPoseDesc pose{};
         double issuedMs = 0.0;
+        // TEMP pubtrace: where the image came from (remove before the next release).
+        char ptPath = '?';
+        uint32_t ptSeq = 0;
+        double ptMs = 0.0;
+        bool ptTimedOut = false;
+        float ptOrigin[3] = {};
+        bool ptHaveOrigin = false;
     };
     static constexpr uint32_t kOpenXrNoSlot = 0xffffffffu;
     static constexpr uint32_t kOpenXrMaxPending = kOpenXrPublishSlots - 1;
@@ -456,6 +463,8 @@ public:
     std::atomic<unsigned> m_SnarkHandThrowUntil{ 0 };
     std::atomic<bool> m_ThrowFromLeft{ false }; // satchel: throw samples from the left hand
     int MagReloadWeaponNow(bool holstered = false) const;
+    // The carried RPG's client entity (in hand or not), null if none.
+    C_BaseEntity* CarriedRpgEntity();
     // Counts up each time the hands finish a manual reload (the mod stops
     // blocking the trigger); hooks.cpp ApplyFastFire. Crowbar: counts up at
     // each motion hit (its game wait cut with CrowbarFastRefire).
@@ -523,6 +532,12 @@ public:
     // 0 = none since the pipeline reset. Written and read on the material
     // thread (it also runs Present in MulticoreMode).
     std::atomic<DWORD> m_McCompositeTick{ 0 };
+    // False from a loading phase until the next multicore pair is drawn: the
+    // eyes still hold the pair from before the load, never published again.
+    std::atomic<bool> m_McPairSinceLoad{ true };
+    DWORD m_McAfterLoadTick = 0;     // first Present back in gameplay after a load (0 = not yet)
+    float m_PtLastPairOrigin[3] = {};   // TEMP pubtrace: body origin of the last composited pair
+    bool m_PtLastPairOriginValid = false;
     // Eye copies that failed to queue (main thread counts up). Present compares
     // it with the count it saw last (m_McQueueFailSeen, material thread only):
     // a new failure means the eyes hold a pair nobody published, so the
@@ -818,6 +833,9 @@ public:
     // Recoil through the spring (g_GunWeightRecoil): muzzle-up kick in
     // degrees queued by UpdateVrRecoil, taken by the next ApplyGunWeight.
     std::atomic<float> m_GunWeightKickDeg{ 0.f };
+    // Heavy lift (g_GunWeightLift): two-hand -> one-hand edge, time of the last release.
+    bool m_GunWeightWasTwoHand = false;
+    long long m_GunWeightReleaseUs = 0;
     void ApplyGunWeight();
     // Gun HUD turn (TwoHandGunHudAngles): from the one-hand basis to the drawn one.
     void SetGunHudTurn(const Vector from[3], const Vector to[3], const Vector& gunTracking);
@@ -912,7 +930,13 @@ public:
     bool m_FirstCmdYawPending = false;
     float m_FirstCmdYaw = 0.f;
     float m_LastCmdYaw = 0.f;
-    void SyncTurnToRestoredYaw(float engineYaw);
+    // True when it set the turn offset on this command (a restored view).
+    bool SyncTurnToRestoredYaw(float engineYaw);
+    void FollowRideYaw(float engineYaw);
+    // Ride turn not yet in the turn offset (RideYawSmoothSec); added on the game
+    // thread (CreateMove), drained per frame (DrainRideYaw).
+    std::atomic<float> m_RideYawPending{ 0.f };
+    void DrainRideYaw(float deltaMs);
     float m_LastCmdPitch = 0.f;
     void NoteCmdAngles(float pitch, float yaw)
     {
@@ -1356,6 +1380,15 @@ public:
     // (or holding one): no wall collision for it (the handle sits in a
     // recess the hand box could not enter).
     bool HandAtPhysicalValve(int hand, const Vector& world) const;
+    // Push buttons by finger (PhysicalButtons, vr_valves.cpp): CreateMove,
+    // client half (which free hand points, fingertip in a button's box =
+    // press + buzz) and server half (usable func_buttons near the player,
+    // the press sent as the button's Use input).
+    void PhysicalButtonStep();
+    void PhysicalButtonServerTick(void* player);
+    // Glove index-finger point for that physical hand, 0 (off) .. 1 (pointing).
+    float ButtonPointAmount(bool physicalLeft) const { return m_ButtonPoint[physicalLeft ? 0 : 1].load(std::memory_order_relaxed); }
+    std::atomic<float> m_ButtonPoint[2]{};
     // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
     // in the hand. Target: from Hooks::dGrabSetTarget (server), true = use
     // pos/ang. Server tick (CreateMove): release, collision group back,
@@ -1776,7 +1809,7 @@ public:
     void InstallDeviceHooks(IDirect3DDevice9* device);
     bool ShouldExportOpenXrEyeTexture(TextureID texID, uint32_t sampleCount) const;
     void PublishOpenXrEyeTexture(TextureID texID, const D3D9_TEXTURE_VR_DESC& desc);
-    void PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d);
+    char PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d);   // returns a pubtrace Handoff code
     bool EnsureNamedEyeTextures();
     void PrepareNamedStereoFromPresent();
     bool NamedStereoReady() const;
@@ -2325,6 +2358,11 @@ public:
     // per-weapon ammo panel stays where it was tuned on the gun. False (out =
     // in) without an offset.
     bool GunGripHudPose(const Vector& ctrlPos, const QAngle& ctrlAng, Vector& pos, QAngle& ang) const;
+    // The grip controller move (world, in the gun hand's controller frame)
+    // turned the way the drawn gun turned away from that frame (two-hand aim,
+    // gun weight: m_TwoHandHudFrom -> To), so gun, ammo panel and support
+    // glove move as one. Unchanged when the gun keeps the controller's turn.
+    Vector GunGripMoveDrawn(const Vector& move) const;
     bool HudOverlayReady() const { return m_HudOverlayReady; }
     void EnsureHudOverlay();
     void ClearHudSurface(bool opaque);
@@ -2497,7 +2535,15 @@ private:
     double m_DmgSettleUntilMs = 0.0;   // drops before this only move the baseline (just back in gameplay)
     void RefreshActiveWeaponModel();
     void ToggleEmptyHands();
+    // Hands empty with the active weapon kept (the right-stick tap / wheel holster state); the
+    // active weapon is remembered for going back.
+    void EnterEmptyHands(const char* why);
+    // AutoSwitchEmpty off: a throwable the game wanted to switch away from (out of ammo,
+    // Hooks::s_EmptySwitchRefusedTick) goes to empty hands; the RPG stays in the hand.
+    void UpdateEmptyAutoSwitch();
     void Recenter(const char* why);
+    // Numbered mark in bmvr_log.txt (developer gesture "Mark log"), plus debug history dumps.
+    void MarkLog(const char* why);
     // Head position only (turn direction kept): AutoRecenterOnResume.
     void RecenterPosition(const char* why);
     void RefreshHeldWeaponState();

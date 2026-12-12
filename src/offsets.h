@@ -333,6 +333,40 @@ public:
     // game rules (all pickups and `give` switch through here, harness 2026-11-23). The `je` (74 0D)
     // over that switch; `jmp` (EB) = no switch.
     static constexpr int kBmWeaponEquipSwitchJeInsn_Server = 0x490AFE;
+    // server.dll CWeapon_Shotgun reload start (0x48D0E0, called from its ItemPostFrame 0x48CC20 slot
+    // +0x45C when the tube is empty): tube not full and reserve > 0 -> load a shell; else
+    // `cmp [edi+0x4E0], 0` (clip1); `jne` (75 18) -> skip; SetSuitUpdate("!HEV_AMO0") +
+    // CBasePlayer::SwitchToNextBestWeapon (0x100FF0) with no ITEM_FLAG_NOAUTOSWITCHEMPTY check, so
+    // the ReloadOrSwitchWeapons patch above misses it (user 2026-12-11).
+    // The mod skips that HEV call for good (its `push 0` -> `jmp +0E` to the switch call, which then
+    // returns to kShotgunEmptySwitchReturn_Server) and plays the line once per empty spell itself
+    // from Hooks::dSwitchToNextBestWeapon: the switch is refused there while AutoSwitchEmpty is off,
+    // and the game's call would queue the line every frame the empty shotgun is held.
+    static constexpr int kShotgunEmptyHevPushInsn_Server = 0x48D195;
+    static constexpr int kShotgunEmptySwitchReturn_Server = 0x48D1AD;
+    // server.dll CBasePlayer::SwitchToNextBestWeapon (0x100FF0; thiscall (current weapon) -> bool,
+    // ret 4): g_pGameRules vfunc +0x70 (GetNextBestWeapon), then Weapon_Switch (player +0x470).
+    // Called by the exhaustible weapons' ItemPostFrame 0x493340 (`call` at 0x493385, return
+    // 0x49338A): past its timer (+0x5A0), not reloading (vfunc +0x488), no ammo (vfunc +0x3D4) ->
+    // switch, and "!HEV_AMO0" only if the switch happened. That ItemPostFrame is the snark's slot
+    // +0x45C and the tail of the RPG's (0x48A950), frag's (0x4878A0), tripmine's (0x48F600) and
+    // satchel's (0x48BED0); none checks ITEM_FLAG_NOAUTOSWITCHEMPTY (user 2026-12-11: RPG and
+    // grenades still switched to another weapon when empty). Refused from that caller only.
+    static constexpr int kCBasePlayer_SwitchToNextBestWeapon_Server = 0x100FF0;
+    static constexpr int kExhaustibleEmptySwitchReturn_Server = 0x49338A;
+    // server.dll CBasePlayer::SetSuitUpdate (0x234CB0; thiscall (const char* name, int fgroup,
+    // int iNoRepeatTime), ret 0xC): queues an HEV sentence; the weapons call it as
+    // ("!HEV_AMO0", 0, 0) (0x1076A9, 0x49061E, 0x48D1A0, 0x493399). Called by the mod for the
+    // empty lines the refused switches no longer play.
+    static constexpr int kCBasePlayer_SetSuitUpdate_Server = 0x234CB0;
+    // server.dll gpGlobals (CGlobalVars*; curtime at kCGlobalVars_curtime): ReloadOrSwitchWeapons
+    // 0x10785F `mov eax, [0x1086C548]; movss xmm0, [eax+0xC]` against m_flNextPrimaryAttack.
+    static constexpr int kServerGpGlobalsPtr_Server = 0x86C548;
+    // server.dll CWeapon_RPG vtable (RTTI .?AVCWeapon_RPG@@, 419 slots, tools/offsets/vtable_slots.py)
+    // and its ItemPostFrame (slot +0x45C, 0x48A950, ends in `jmp 0x493340`), checked before the
+    // vtable is used to tell the RPG apart in dSwitchToNextBestWeapon.
+    static constexpr int kCWeapon_RPG_Vtable_Server = 0x72D1E0;
+    static constexpr int kCWeapon_RPG_ItemPostFrame_Server = 0x48A950;
     static constexpr int kSetAbsVelocity_Server = 0x11DC90;
     static constexpr int kProjectileCreate_Server = 0x37A4B0; // beta 26627981 (26234270: 0x379D20)
     static constexpr int kBlackMesaPlayer_RecoilPunchAngles_Server = 0x14BC;

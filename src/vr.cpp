@@ -17,6 +17,7 @@
 #include "MinHook.h"
 #include "d3d9_vr.h"
 #include "bmvr_glowtrace.h"
+#include "bmvr_pubtrace.h"   // TEMP pubtrace
 #include "bmvr_flags.h"
 #include "bmvr_cvars.h"
 #include "hooks.h"
@@ -5021,19 +5022,20 @@ void VR::PublishOpenXrEyeTexture(TextureID texID, const D3D9_TEXTURE_VR_DESC& de
         shared.uMin, shared.vMin, shared.uMax, shared.vMax);
 }
 
-void VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
+char VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
 {
     if (!m_OpenXrHelperBridgeActive || !L4D2VR_OpenXrHelperBridgeIsStarted() || frameId == 0)
-        return;
+        return bmvr::pubtrace::kHandNotReady;
     if (m_OpenXrLastPublishedSharedTextureFrameId.load(std::memory_order_acquire) == frameId)
-        return;
+        return bmvr::pubtrace::kHandSameId;
     const uint32_t readyMask = m_OpenXrSharedEyeTextureReadyMask.load(std::memory_order_acquire);
     if ((readyMask & L4D2VR_OPENXR_EYES_READY_MASK) != L4D2VR_OPENXR_EYES_READY_MASK)
-        return;
+        return bmvr::pubtrace::kHandNotReady;
     const L4D2VROpenXrSharedTextureDesc left = m_OpenXrSharedEyeTextures[L4D2VR_OPENXR_EYE_LEFT];
     const L4D2VROpenXrSharedTextureDesc right = m_OpenXrSharedEyeTextures[L4D2VR_OPENXR_EYE_RIGHT];
     if (!left.valid || !right.valid)
-        return;
+        return bmvr::pubtrace::kHandInvalid;
+    char handoff = bmvr::pubtrace::kHandDirect;   // TEMP pubtrace
     L4D2VROpenXrSharedTextureDesc publishLeft = left;
     L4D2VROpenXrSharedTextureDesc publishRight = right;
     // Hand the helper the rotating publish copy, not the live engine eye RT.
@@ -5053,6 +5055,7 @@ void VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
             const float rightAspect = publishRight.renderAspect;
             publishLeft = slotLeft;
             publishRight = slotRight;
+            handoff = bmvr::pubtrace::kHandSlot;
             publishLeft.renderFovXDeg = leftFovX;
             publishLeft.renderAspect = leftAspect;
             publishRight.renderFovXDeg = rightFovX;
@@ -5137,6 +5140,7 @@ void VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
     L4D2VR_PublishOpenXrSharedTexturePair(publishLeft, publishRight);
     L4D2VR_PublishOpenXrSharedTextureFrame(frameId);
     m_OpenXrLastPublishedSharedTextureFrameId.store(frameId, std::memory_order_release);
+    return handoff;
 }
 
 void VR::ReleaseOpenXrPublishTextures()
@@ -5267,7 +5271,8 @@ void VR::WaitOldestOpenXrPending()
     {
         // After a timed poll everything may still be in flight. Publish the
         // newest anyway so a stuck EVENT query cannot pin the helper on one frame.
-        const OpenXrPendingPublish newest = m_OpenXrPending[m_OpenXrPendingCount - 1];
+        OpenXrPendingPublish newest = m_OpenXrPending[m_OpenXrPendingCount - 1];
+        newest.ptTimedOut = true;   // TEMP pubtrace
         m_OpenXrDeferredDropped += m_OpenXrPendingCount - 1;
         m_OpenXrPendingCount = 0;
         PublishOpenXrPair(newest.slot, newest);
@@ -6317,7 +6322,30 @@ void VR::PublishOpenXrPair(uint32_t slot, const OpenXrPendingPublish& pend)
     m_OpenXrPublishActive = (slot != kOpenXrNoSlot) && m_OpenXrPublishReady;
     if (m_OpenXrPublishActive)
         m_OpenXrPublishSlot = slot;
-    PublishOpenXrResolvedEyeTextures(frameId, pend.panel2d);
+    const char handoff = PublishOpenXrResolvedEyeTextures(frameId, pend.panel2d);
+    {
+        // TEMP pubtrace: every handoff to the helper (remove before the next release).
+        bmvr::pubtrace::Event ev{};
+        ev.path = pend.ptPath;
+        ev.hand = handoff;
+        ev.panel2d = pend.panel2d;
+        ev.timedOut = pend.ptTimedOut;
+        ev.slot = slot == kOpenXrNoSlot ? -1 : static_cast<int>(slot);
+        ev.frameId = frameId;
+        ev.contentSeq = pend.ptSeq;
+        ev.contentMs = pend.ptMs;
+        ev.pending = m_OpenXrPendingCount;
+        ev.visibleSlot = m_OpenXrVisibleSlot == kOpenXrNoSlot ? -1 : static_cast<int>(m_OpenXrVisibleSlot);
+        ev.consumed = m_OpenXrHelperConsumedFrameId;
+        if (pend.ptHaveOrigin && !pend.panel2d)
+        {
+            const Vector o = BodyOrigin();
+            std::memcpy(ev.drawnAt, pend.ptOrigin, sizeof(ev.drawnAt));
+            ev.nowAt[0] = o.x; ev.nowAt[1] = o.y; ev.nowAt[2] = o.z;
+            ev.haveOrigin = true;
+        }
+        bmvr::pubtrace::Record(ev);
+    }
     ++m_OpenXrPublishes;
     NotePublishEvenness();
     if (bmvr::glowtrace::Active())
@@ -6368,7 +6396,10 @@ void VR::PollOpenXrDeferredPublish()
             newestDone = static_cast<int>(i);
         else if (m_OpenXrPending[i].issuedMs > 0.0
             && (QpcNowMs() - m_OpenXrPending[i].issuedMs) > 250.0)
+        {
             newestDone = static_cast<int>(i);
+            m_OpenXrPending[i].ptTimedOut = true;   // TEMP pubtrace
+        }
         else
             break;
     }
@@ -7129,7 +7160,7 @@ bool VR::CameraHeadView(const QAngle& camAngles, float hmdYaw0, Vector& angles, 
     return std::isfinite(angles.x) && std::isfinite(angles.y) && std::isfinite(angles.z);
 }
 
-void VR::SyncTurnToRestoredYaw(float engineYaw)
+bool VR::SyncTurnToRestoredYaw(float engineYaw)
 {
     const ULONGLONG now = GetTickCount64();
     // Diagnostics (new game UI loads did not sync, 2026-11-23): arming,
@@ -7153,7 +7184,7 @@ void VR::SyncTurnToRestoredYaw(float engineYaw)
     }
     m_LastCmdMs = now;
     if (m_YawSyncTicks <= 0)
-        return;
+        return false;
     if (!s_firstEligibleLogged && m_GameplayEligible && m_HmdPoseValid && s_diag < 40)
     {
         s_firstEligibleLogged = true;
@@ -7183,10 +7214,11 @@ void VR::SyncTurnToRestoredYaw(float engineYaw)
         m_RotationOffsetY.store(offset, std::memory_order_release);
         Game::logMsg("Turn synced to the start view (no earlier command): engine yaw %.1f, view %.1f, turn offset %.1f -> %.1f",
             m_FirstCmdYaw, viewYaw, before, offset);
-        return;
+        m_RideYawPending.store(0.f, std::memory_order_release);
+        return true;
     }
     if (!m_HmdPoseValid || !m_GameplayEligible || !std::isfinite(engineYaw))
-        return;
+        return false;
     --m_YawSyncTicks;
     // Reference: the last yaw sent in gameplay (commands outside gameplay
     // pass the restored angles through; comparing with those, the new game
@@ -7196,7 +7228,7 @@ void VR::SyncTurnToRestoredYaw(float engineYaw)
     {
         const float changed = WrapYaw(engineYaw - m_LastGameplayCmdYaw);
         if (fabsf(changed) < 1.f)
-            return;
+            return false;
     }
     m_YawSyncTicks = 0;
     const float viewYaw = GetViewAngle().y;
@@ -7206,6 +7238,79 @@ void VR::SyncTurnToRestoredYaw(float engineYaw)
     m_RotationOffsetY.store(offset, std::memory_order_release);
     Game::logMsg("Turn synced to the restored view: engine yaw %.1f (last sent in gameplay %.1f valid=%d), view %.1f, turn offset %.1f -> %.1f",
         engineYaw, m_LastGameplayCmdYaw, m_LastGameplayCmdYawValid ? 1 : 0, viewYaw, before, offset);
+    m_RideYawPending.store(0.f, std::memory_order_release);
+    return true;
+}
+
+// FollowRideYaw (player row "Trains turn the view", default on): the engine's
+// yaw at the start of a usercmd differs from the last one sent when the game
+// turned the view itself (a turning tram/train adds its turn; flat play keeps it,
+// VR overwrote it with the head-driven yaw). That difference goes into the turn
+// offset, through RideYawSmoothSec (DrainRideYaw, per frame). Not on a command the
+// load yaw sync took (it already turned to the engine yaw), not during a cutscene
+// camera; a jump over 10 degrees in one tick is a teleport/setang, not a ride. The
+// load sync window (600 commands after a level change) only takes turns >= 1 deg,
+// so smaller ones are followed in it too (the ride went on across a transition).
+void VR::FollowRideYaw(float engineYaw)
+{
+    if (!bmvr::g_FollowRideYaw)
+    {
+        m_RideYawPending.store(0.f, std::memory_order_release);
+        return;
+    }
+    if (!m_HmdPoseValid || !m_GameplayEligible || !m_LastGameplayCmdYawValid
+        || m_FirstCmdYawPending || m_ScriptedCamActive || !std::isfinite(engineYaw))
+        return;
+    const float delta = WrapYaw(engineYaw - m_LastGameplayCmdYaw);
+    if (fabsf(delta) < 0.01f || fabsf(delta) > 10.f || (m_YawSyncTicks > 0 && fabsf(delta) >= 1.f))
+        return;
+    // Smoothed: the next commands send the view yaw without the part still
+    // pending, so the engine yaw after them is that yaw again and only the
+    // train's new turn shows up as the next delta (nothing is counted twice).
+    if (bmvr::g_RideYawSmoothSec > 0.f)
+    {
+        float p = m_RideYawPending.load(std::memory_order_acquire);
+        while (!m_RideYawPending.compare_exchange_weak(p, p + delta, std::memory_order_acq_rel))
+        {
+        }
+    }
+    else
+    {
+        float offset = m_RotationOffsetY.load(std::memory_order_acquire) + delta;
+        offset -= 360.f * floorf(offset / 360.f);
+        m_RotationOffsetY.store(offset, std::memory_order_release);
+    }
+    // Log once per ride: the first turn after 2 s without one.
+    static ULONGLONG s_lastMs;
+    static int s_logs;
+    const ULONGLONG now = GetTickCount64();
+    if (now - s_lastMs > 2000 && s_logs < 40)
+    {
+        ++s_logs;
+        Game::logMsg("Ride yaw: the game turned the view %.2f deg (engine %.1f, last sent %.1f), smoothing %.2f s, sync window %d",
+            delta, engineYaw, m_LastGameplayCmdYaw, bmvr::g_RideYawSmoothSec, m_YawSyncTicks);
+    }
+    s_lastMs = now;
+}
+
+// Per frame: move the pending ride turn into the turn offset, exponentially
+// with time constant RideYawSmoothSec (0 = FollowRideYaw applied it at once).
+void VR::DrainRideYaw(float deltaMs)
+{
+    float p = m_RideYawPending.load(std::memory_order_acquire);
+    if (p == 0.f)
+        return;
+    const float tau = bmvr::g_RideYawSmoothSec;
+    float take = p;
+    if (tau > 0.f && deltaMs > 0.f && fabsf(p) > 0.001f)
+        take = p * (1.f - expf(-(deltaMs * 0.001f) / tau));
+    else if (tau > 0.f && deltaMs <= 0.f)
+        return;
+    while (!m_RideYawPending.compare_exchange_weak(p, p - take, std::memory_order_acq_rel))
+        take = (tau > 0.f && fabsf(p) > 0.001f) ? p * (1.f - expf(-(deltaMs * 0.001f) / tau)) : p;
+    float offset = m_RotationOffsetY.load(std::memory_order_acquire) + take;
+    offset -= 360.f * floorf(offset / 360.f);
+    m_RotationOffsetY.store(offset, std::memory_order_release);
 }
 
 void VR::ApplyTurnStick(float stickX, float deltaMs)
@@ -7516,6 +7621,7 @@ void VR::ProcessInput()
     UpdateVrRecoil();
     const bool menuStick = WeaponMenuStickHeld();
     UpdateWeaponMenu(menuStick, deltaMs);
+    UpdateEmptyAutoSwitch();
     WelcomeStep(m_Game && SehIsPaused(m_Game->m_EngineClient));
     OpenPanelFromPauseButtonStep();
     UpdateSettingsPanel();
@@ -7551,6 +7657,7 @@ void VR::ProcessInput()
     }
     if (menuUi)
         ApplyTurnStick(0.f, deltaMs);
+    DrainRideYaw(deltaMs);
 
     const bool paused = SehIsPaused(m_Game->m_EngineClient);
 
@@ -10551,8 +10658,12 @@ Vector VR::GetRecommendedViewmodelAbsPos(const Vector& eyePosition) const
         const float vis = ViewmodelVisualScale();
         const float ucm = (m_VRScale > 1.f ? m_VRScale : 39.37f) * 0.01f / (vis > 0.2f ? vis : 1.f);
         float D[12];
+        // Turned with the two-hand aim / gun weight like the gun's basis: in
+        // the controller frame alone the MP5's grip move stayed put while
+        // the gun swung, and its ammo panel (turned with the gun) slid
+        // against it (user 2026-12-11).
         if (PoseEdit::HandDelta(PoseEdit::kGrip, zero, f3, r3, u3, ucm, D))
-            p0 += Vector(D[3], D[7], D[11]);
+            p0 += GunGripMoveDrawn(Vector(D[3], D[7], D[11]));
     }
     return p0;
 }
@@ -16838,7 +16949,8 @@ namespace
         // Per-weapon placement on top (VR panel DEBUG "AMMO HUD", VR/ammo_hud.txt;
         // VR::SyncAmmoHudRows keeps the globals on the held weapon's values).
         // Sideways + = away from the gun.
-        const float size = (std::max)(0.25f, bmvr::g_AmmoHudSize);
+        // Per-weapon size times the player's "Ammo HUD size" (AmmoHudScale).
+        const float size = (std::max)(0.25f, bmvr::g_AmmoHudSize) * std::clamp(bmvr::g_AmmoHudScale, 0.5f, 2.f);
         const Vector center = ctrlPos + right * (inward * (kBeside + bmvr::g_AmmoHudSide))
             + fwd * (bmvr::g_AmmoHudForward - kBack) + up * (kUp + bmvr::g_AmmoHudUp);
         Vector face = right * inward;
@@ -17927,7 +18039,7 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
     else if (has("357") || has("python") || has("revolver"))
     { out.ox = 10.f; out.oy = 3.5f; out.oz = -5.5f; out.ax = 0.5f; out.numpadKey = "357"; out.revolver = true; }
     else if (has("mp5") || has("smg") || has("mp5k"))
-    { out.ox = 9.f; out.oy = 4.5f; out.oz = -9.f; out.ax = 2.f; out.ay = -1.5f; out.numpadKey = "mp5"; }
+    { out.ox = 9.f; out.oy = 4.5f; out.oz = -9.f; out.ax = 2.f; out.ay = -1.25f; out.numpadKey = "mp5"; }  // yaw -1.5 -> -1.25 (user headset tune 2026-12-11)
     else if (has("shotgun") || has("spas") || has("pump"))
     { out.ox = 9.f; out.oy = 8.f; out.oz = -9.5f; out.ax = -1.5f; out.ay = -4.5f; out.numpadKey = "shotgun"; }
     else if (has("crossbow"))
@@ -18293,10 +18405,46 @@ void VR::ApplyGunWeight()
         m_GunWeightSim = true;
         m_GunWeightKey = key;
         m_GunWeightKickDeg.store(0.f, std::memory_order_relaxed);
+        m_GunWeightWasTwoHand = twoHand;
+        m_GunWeightReleaseUs = 0;
     }
     else
     {
         float w = (std::clamp)(w0 / amount, 4.f, 80.f);
+        // Heavy lift (g_GunWeightLift, user 2026-12-11: letting go of the
+        // support hand snapped the gun up, weightless): in one hand the wrist
+        // lifts the muzzle slower than gravity lets it fall, more with weight
+        // and droop; for 0.6 s after the support hand lets go the lift is
+        // slower still and a long gun first dips (the weight lands on the wrist).
+        const bool longGun = m_VmClass.twoHand && !m_VmClass.offhandPistol;
+        const bool lift = bmvr::g_GunWeightLift && !twoHand;
+        const float droopDeg = longGun ? std::clamp(bmvr::g_GunWeightDroop, 0.f, 6.f) : 0.f;
+        float liftScale = 1.f;
+        if (lift)
+            liftScale = 1.f / (1.f + (longGun ? 0.3f : 0.15f) * amount + 0.06f * droopDeg);
+        if (m_GunWeightWasTwoHand && !twoHand)
+        {
+            m_GunWeightReleaseUs = nowUs;
+            if (lift && longGun)
+            {
+                // Muzzle-down kick about up x forward (positive = down), peak
+                // about dipDeg (zeta 0.75 spring peaks at 0.44 v0 / w).
+                const float dipDeg = std::clamp(1.5f * amount + 0.5f * droopDeg, 0.f, 6.f);
+                Vector ax = CrossProduct(Vector(0.f, 0.f, 1.f), S[0]);
+                const float level = VectorNormalize(ax);
+                if (level > 0.01f && dipDeg > 0.f)
+                    m_GunWeightAngVel += ax * (dipDeg * level * (3.14159265f / 180.f) * w / 0.44f);
+                Game::logMsg("Gun weight: support hand let go, dip %.1f deg, lift x%.2f (%s)",
+                    dipDeg * level, liftScale, key.c_str());
+            }
+        }
+        m_GunWeightWasTwoHand = twoHand;
+        if (lift && m_GunWeightReleaseUs && nowUs - m_GunWeightReleaseUs < 600000)
+        {
+            // Slower still right after the release, fading back over 0.6 s.
+            const float t = static_cast<float>(nowUs - m_GunWeightReleaseUs) / 600000.f;
+            liftScale *= 0.6f + 0.4f * t;
+        }
         if (twoHand)
             w *= std::sqrt(std::clamp(bmvr::g_GunWeightTwoHand, 1.f, 4.f));
         constexpr float kZeta = 0.75f;   // ~0.75 of critical: a small overshoot and settle
@@ -18343,7 +18491,25 @@ void VR::ApplyGunWeight()
             float we = w;
             if (bmvr::g_GunWeightCrisp && nowUs - s_kickUs > 300000)
                 we *= 1.f + 1.5f * std::clamp(1.f - a / (3.f * kDeg), 0.f, 1.f);
-            const Vector acc = err * (we * we) - m_GunWeightAngVel * (2.f * kZeta * we);
+            Vector acc = err * (we * we) - m_GunWeightAngVel * (2.f * kZeta * we);
+            if (liftScale < 0.999f)
+            {
+                // Split off the muzzle-up part of the error (about forward x
+                // up, positive = up); while the hands ask for the muzzle
+                // higher, that part gets a softer spring (same damping ratio:
+                // slower, not mushy). Falling keeps the full spring.
+                Vector up = CrossProduct(S[0], Vector(0.f, 0.f, 1.f));
+                if (VectorNormalize(up) > 0.01f)
+                {
+                    const float ep = err.Dot(up);
+                    if (ep > 0.f)
+                    {
+                        const float vp = m_GunWeightAngVel.Dot(up);
+                        const float wl = we * liftScale;
+                        acc += up * (ep * (wl * wl - we * we) - vp * (2.f * kZeta * (wl - we)));
+                    }
+                }
+            }
             m_GunWeightAngVel += acc * h;
             const float speed = m_GunWeightAngVel.Length();
             if (speed > 40.f)
@@ -18523,11 +18689,28 @@ void VR::ApplyTwoHandWeaponAim()
     const Vector F0 = m_ViewmodelForward;
     const Vector R0 = m_ViewmodelRight;
     const Vector U0 = m_ViewmodelUp;
-    const Vector grip = F0 * gx + R0 * gy + U0 * gz;
+    // Grip zone frame = the gun as drawn: with gun weight on, one hand, the
+    // drawn gun lags / droops away from the hands' basis (ApplyGunWeight runs
+    // after this; its basis from last frame), and the zone stayed where the
+    // undrooped gun would be (user 2026-12-11: left-hand grabs felt off with
+    // droop). The two-hand aim below keeps the hands' basis (F0 R0 U0).
+    Vector ZF = F0, ZR = R0, ZU = U0;
+    if (!m_TwoHandActive && m_GunWeightSim && m_GunWeightKey == m_VmClass.numpadKey
+        && m_GunWeightLive.load(std::memory_order_relaxed))
+    {
+        Vector Z[3] = { m_GunWeightBasis[0], m_GunWeightBasis[1], m_GunWeightBasis[2] };
+        const float rotYawZ = m_RotationOffsetY.load(std::memory_order_acquire);
+        for (Vector& v : Z)
+            PivotYaw(v, rotYawZ);
+        ZF = Z[0];
+        ZR = Z[1];
+        ZU = Z[2];
+    }
+    const Vector grip = ZF * gx + ZR * gy + ZU * gz;
     const float distToGrip = (d - grip).Length();
-    const float along = d.Dot(F0);
-    const float latR = d.Dot(R0) - gy;
-    const float latU = d.Dot(U0) - gz;
+    const float along = d.Dot(ZF);
+    const float latR = d.Dot(ZR) - gy;
+    const float latU = d.Dot(ZU) - gz;
     const float lat = std::sqrt(latR * latR + latU * latU);
     const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
     const bool pistol = m_VmClass.offhandPistol;
@@ -18573,7 +18756,7 @@ void VR::ApplyTwoHandWeaponAim()
     // issue and not switched on again before the release; the cupping hand
     // under the grip is sorely missed).
     const float distUnder = (pistol && !xenHandle)
-        ? (d - (F0 * underX + R0 * underY + U0 * underZ)).Length() : 1e9f;
+        ? (d - (ZF * underX + ZR * underY + ZU * underZ)).Length() : 1e9f;
     const float underR = 0.08f * scale * zoneTune2.size * zoneScale;
     const float underR1 = 0.08f * scale * zoneTune2.size * refScale;
     // The grip zone as a box in the gun's frame, each side tuned
@@ -18598,7 +18781,7 @@ void VR::ApplyTwoHandWeaponAim()
         }
     }
     const float supC1[3] = { pistol ? gx : (alongMin + alongMax1) * 0.5f, gy, gz };
-    const float supHand[3] = { along, d.Dot(R0), d.Dot(U0) };
+    const float supHand[3] = { along, d.Dot(ZR), d.Dot(ZU) };
     const float supScore = bmvr::grabzones::EditScore(supHand, supC, supH);
     const bool inSupport = supScore < 1.f;
     // Pistols: the under-grip spot (cupping hand) counts as a grip zone for
@@ -18636,7 +18819,7 @@ void VR::ApplyTwoHandWeaponAim()
             auto addBox = [&](float f0, float f1, float r0, float r1, float u0, float u1) {
                 for (int i = 0; i < 8; ++i)
                 {
-                    Vector v = F0 * ((i & 1) ? f1 : f0) + R0 * ((i & 2) ? r1 : r0) + U0 * ((i & 4) ? u1 : u0);
+                    Vector v = ZF * ((i & 1) ? f1 : f0) + ZR * ((i & 2) ? r1 : r0) + ZU * ((i & 4) ? u1 : u0);
                     PivotYaw(v, -rotYaw);
                     z.corners[z.count][i] = gunTracking + v;
                 }
@@ -18747,7 +18930,7 @@ void VR::ApplyTwoHandWeaponAim()
             if (s_missLog < 200)
             {
                 Game::logMsg("Two-hand miss (%s) local=%.1f,%.1f,%.1f dist=%.1f lat=%.1f (enter %.1f) along=%.1f (%.1f..%.1f) d=%.1f,%.1f,%.1f grip=%.1f,%.1f,%.1f",
-                    m_VmClass.numpadKey.c_str(), d.Dot(F0), d.Dot(R0), d.Dot(U0),
+                    m_VmClass.numpadKey.c_str(), d.Dot(ZF), d.Dot(ZR), d.Dot(ZU),
                     distToGrip, lat, enterR, along, alongMin, alongMax, d.x, d.y, d.z, grip.x, grip.y, grip.z);
                 ++s_missLog;
             }
@@ -19672,6 +19855,9 @@ bool VR::UpdateShoulderGestures(bool paused)
         case bmvr::kGestureRecenter:
             Recenter("gesture");
             break;
+        case bmvr::kGestureMarkLog:
+            MarkLog("gesture");
+            break;
         }
         Game::logMsg("Gesture: left hand at the %s -> %s", bmvr::GestureZoneName(z), bmvr::GestureActionName(a));
     }
@@ -20023,6 +20209,24 @@ bool VR::TwoHandGunHudAngles(const QAngle& gunCtrlAng, QAngle& out, Vector& shif
     return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
 }
 
+Vector VR::GunGripMoveDrawn(const Vector& move) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (!m_TwoHandHudValid)
+        return move;
+    // The turn is between raw aims (TwoHandGunHudAngles): undo the lowering
+    // (WeaponCollision), turn, lower again.
+    Vector lowerAxis{};
+    float lowerDeg = 0.f;
+    const bool lowered = GunLowerNow(lowerAxis, lowerDeg);
+    Vector v = lowered ? VectorRotate(move, lowerAxis, -lowerDeg) : move;
+    v = m_TwoHandHudTo[0] * v.Dot(m_TwoHandHudFrom[0]) + m_TwoHandHudTo[1] * v.Dot(m_TwoHandHudFrom[1])
+        + m_TwoHandHudTo[2] * v.Dot(m_TwoHandHudFrom[2]);
+    if (lowered)
+        v = VectorRotate(v, lowerAxis, lowerDeg);
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) ? v : move;
+}
+
 bool VR::GunGripHudPose(const Vector& ctrlPos, const QAngle& ctrlAng, Vector& pos, QAngle& ang) const
 {
     pos = ctrlPos;
@@ -20050,7 +20254,7 @@ bool VR::GunGripHudPose(const Vector& ctrlPos, const QAngle& ctrlAng, Vector& po
         // The gun's drawn origin before the move = the turn's pivot.
         pivot = GetRecommendedViewmodelAbsPos(BodyOrigin());
         ApplyViewmodelVisualScale(pivot);
-        pivot -= Vector(D[3], D[7], D[11]);
+        pivot -= GunGripMoveDrawn(Vector(D[3], D[7], D[11]));
         hudPosLive = bmvr::g_LeftHanded ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
         hudAngLive = bmvr::g_LeftHanded ? m_LeftControllerAngAbs : m_PhysicalRightAngAbs;
     }
@@ -20364,9 +20568,18 @@ namespace ammo_hud
     std::string g_HeldKey;   // weapon the panel rows show (render thread)
     bool g_Loaded = false;
 
+    // Ammo HUD layout (AmmoHudLayout, HUD style): 0 Standard, 1 Compact.
+    bool Compact() { return bmvr::g_AmmoHudLayout >= 0.5f; }
+
     // Per game: Blue Shift's guns sit differently in the hand, so its tuning
-    // (ammo_hud.bshift.txt) must not move Black Mesa's panels.
-    std::string Path() { return bmvr::VrFilePath(bmvr::IsBlueShift() ? "ammo_hud.bshift.txt" : "ammo_hud.txt"); }
+    // (ammo_hud.bshift.txt) must not move Black Mesa's panels. Per layout too:
+    // the DEBUG rows tune the layout in use (user 2026-12-11).
+    std::string Path()
+    {
+        if (bmvr::IsBlueShift())
+            return bmvr::VrFilePath(Compact() ? "ammo_hud.bshift.compact.txt" : "ammo_hud.bshift.txt");
+        return bmvr::VrFilePath(Compact() ? "ammo_hud.compact.txt" : "ammo_hud.txt");
+    }
 
     // Built-in per-weapon values = the user's headset tuning (2026-11-27, mp5/rpg 2026-12-09;
     // VR/ammo_hud.txt then, incl. health side + gap); the file still overrides per weapon.
@@ -20388,6 +20601,23 @@ namespace ammo_hud
             { "snark", { 1.25f, -0.75f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
             { "tripmine", { 1.f, -0.75f, 2.25f, 0.f, 65.f, -10.f, 2.f, 0.f, 0.f } },
         };
+        // Compact layout (HUD style Compact, user 2026-12-11): the user's headset
+        // tuning, smaller panels close to the gun (size 1 = half the Standard 2).
+        static const Row kRowsCompact[] = {
+            { "357", { 0.5f, -0.75f, 1.5f, 0.f, 0.f, 0.f, 1.f, 3.f, -0.15f } },
+            { "crossbow", { 3.25f, 0.75f, 2.25f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f } },
+            { "gauss", { 6.f, 1.75f, 6.5f, 0.f, 90.f, 60.f, 1.25f, 0.f, 0.f } },
+            { "glock", { 0.f, -0.25f, 2.75f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
+            { "gluon", { 1.5f, 0.75f, -3.75f, 70.f, 90.f, 0.f, 1.f, 0.f, 0.f } },
+            { "grenade", { -1.25f, -0.5f, 0.f, -5.f, 5.f, 0.f, 1.f, 1.f, 0.f } },
+            { "hgun", { 2.5f, 3.25f, 4.f, -5.f, 75.f, 20.f, 1.25f, 0.f, 0.f } },
+            { "mp5", { -0.5f, -0.25f, 3.f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.1f } },
+            { "rpg", { 5.f, 1.25f, 0.25f, 20.f, 90.f, 0.f, 1.25f, 0.f, 0.f } },
+            { "satchel", { -2.5f, 0.25f, -0.25f, 0.f, 25.f, 0.f, 1.f, 0.f, 0.f } },
+            { "shotgun", { 3.25f, 0.25f, 2.25f, -5.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
+            { "snark", { 1.25f, -0.75f, 1.5f, 0.f, 60.f, 0.f, 1.f, 0.f, 0.f } },
+            { "tripmine", { 1.f, -0.75f, 2.25f, 20.f, 65.f, -10.f, 1.f, 0.f, 0.f } },
+        };
         // Blue Shift: the user's headset tuning there (2026-12-01, the 357
         // after its 7 cm move; the crossbow retuned once it sat on the hand).
         static const Row kRowsBlueShift[] = {
@@ -20401,8 +20631,15 @@ namespace ammo_hud
             { "shotgun", { 3.25f, 1.f, 1.25f, -5.f, -5.f, 0.f, 2.f, 1.f, 0.f } },
             { "snark", { 0.f, -1.25f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
         };
+        // Blue Shift has no Compact table yet: both layouts use its Standard one
+        // (the Compact tuning file still applies).
+        // TODO: tune Compact in Blue Shift, then add kRowsBlueShiftCompact.
         if (bmvr::IsBlueShift())
             for (const Row& r : kRowsBlueShift)
+                if (key == r.key)
+                    return r.p;
+        if (Compact())
+            for (const Row& r : kRowsCompact)
                 if (key == r.key)
                     return r.p;
         for (const Row& r : kRows)
@@ -20444,7 +20681,8 @@ namespace ammo_hud
             Game::logMsg("Ammo HUD tuning: save failed %s", Path().c_str());
             return;
         }
-        out << "# Ammo HUD placement per weapon (VR panel DEBUG rows \"AMMO HUD\"), on top of the built-in spot.\n";
+        out << "# Ammo HUD placement per weapon (VR panel DEBUG rows \"AMMO HUD\"), on top of the built-in spot,\n";
+        out << "# for the " << (Compact() ? "Compact" : "Standard") << " ammo HUD layout.\n";
         out << "# key forward side(+ = away from the gun) up tilt turn roll size health gap   (units; degrees; size 2 = default;\n";
         out << "# health = health panel beside the ammo panel with both hands on the gun: 0 above, 1 left, 2 right, 3 below;\n";
         out << "# gap = extra space between those two panels, in panel widths)\n";
@@ -20520,6 +20758,15 @@ void VR::SyncAmmoHudRows()
     }
     static ammo_hud::Place s_last;
     static bool s_init = false;
+    static bool s_compact = false;
+    if (s_init && ammo_hud::Compact() != s_compact)
+    {
+        // Layout switched (HUD style / "Ammo HUD layout"): its own table and file.
+        ammo_hud::g_Place.clear();
+        ammo_hud::g_Loaded = false;
+        s_init = false;
+    }
+    s_compact = ammo_hud::Compact();
     if (!s_init || key != ammo_hud::g_HeldKey)
     {
         s_init = true;
@@ -20772,12 +21019,16 @@ void VR::SyncHeldWeaponAngleRows()
     }
     static std::string& s_key = vm_numpad::g_HeldKey;
     static float s_p = 0.f, s_y = 0.f, s_r = 0.f, s_s = 0.f, s_sc = 0.f, s_sd = 0.f;
+    static float s_ox = 0.f, s_oy = 0.f, s_oz = 0.f;
     auto it = key.empty() ? vm_numpad::g_Off.end() : vm_numpad::g_Off.find(key);
     const bool have = it != vm_numpad::g_Off.end();
     const float fp = have ? it->second.ax : 0.f;
     const float fy = have ? it->second.ay : 0.f;
     const float fr = have ? it->second.az : 0.f;
     const float fs = have ? it->second.sf : 0.f;
+    const float fox = have ? it->second.ox : 0.f;
+    const float foy = have ? it->second.oy : 0.f;
+    const float foz = have ? it->second.oz : 0.f;
     // Seat rows show the effective value: the file's, else the built-in one.
     float fsc = 0.f, fsd = 0.f;
     vm_numpad::SeatDefaults(key, fsc, fsd);
@@ -20785,7 +21036,8 @@ void VR::SyncHeldWeaponAngleRows()
         fsc = it->second.seatCm;
     if (have && it->second.seatDeg > 0.f)
         fsd = it->second.seatDeg;
-    if (key != s_key || fp != s_p || fy != s_y || fr != s_r || fs != s_s || fsc != s_sc || fsd != s_sd)
+    if (key != s_key || fp != s_p || fy != s_y || fr != s_r || fs != s_s || fsc != s_sc || fsd != s_sd
+        || fox != s_ox || foy != s_oy || foz != s_oz)
     {
         // New weapon, or the numpad changed it: the rows show the file.
         s_key = key;
@@ -20795,18 +21047,25 @@ void VR::SyncHeldWeaponAngleRows()
         s_s = bmvr::g_VmTuneSupportCm = fs;
         s_sc = bmvr::g_VmTuneSeatCm = fsc;
         s_sd = bmvr::g_VmTuneSeatDeg = fsd;
+        s_ox = bmvr::g_VmTuneOx = fox;
+        s_oy = bmvr::g_VmTuneOy = foy;
+        s_oz = bmvr::g_VmTuneOz = foz;
         return;
     }
     if (key.empty())
         return;
     if (bmvr::g_VmTunePitch != s_p || bmvr::g_VmTuneYaw != s_y || bmvr::g_VmTuneRoll != s_r
-        || bmvr::g_VmTuneSupportCm != s_s || bmvr::g_VmTuneSeatCm != s_sc || bmvr::g_VmTuneSeatDeg != s_sd)
+        || bmvr::g_VmTuneSupportCm != s_s || bmvr::g_VmTuneSeatCm != s_sc || bmvr::g_VmTuneSeatDeg != s_sd
+        || bmvr::g_VmTuneOx != s_ox || bmvr::g_VmTuneOy != s_oy || bmvr::g_VmTuneOz != s_oz)
     {
         auto& o = vm_numpad::g_Off[key];
         o.ax = s_p = bmvr::g_VmTunePitch;
         o.ay = s_y = bmvr::g_VmTuneYaw;
         o.az = s_r = bmvr::g_VmTuneRoll;
         o.sf = s_s = bmvr::g_VmTuneSupportCm;
+        o.ox = s_ox = bmvr::g_VmTuneOx;
+        o.oy = s_oy = bmvr::g_VmTuneOy;
+        o.oz = s_oz = bmvr::g_VmTuneOz;
         // Seat values are only written once they differ from the built-in one.
         float dc = 0.f, dd = 0.f;
         vm_numpad::SeatDefaults(key, dc, dd);
@@ -20815,8 +21074,8 @@ void VR::SyncHeldWeaponAngleRows()
         o.seatCm = s_sc != dc ? s_sc : -1.f;
         o.seatDeg = s_sd != dd ? s_sd : -1.f;
         vm_numpad::Save();
-        Game::logMsg("Held weapon tune %s: pitch %.1f yaw %.1f roll %.1f support %+.1f cm, mag seat %.1f cm %.0f deg (extras on top of the table)",
-            key.c_str(), o.ax, o.ay, o.az, o.sf, s_sc, s_sd);
+        Game::logMsg("Held weapon tune %s: pos %+.2f %+.2f %+.2f u, pitch %.2f yaw %.2f roll %.2f support %+.1f cm, mag seat %.1f cm %.0f deg (extras on top of the table)",
+            key.c_str(), o.ox, o.oy, o.oz, o.ax, o.ay, o.az, o.sf, s_sc, s_sd);
     }
 }
 
@@ -22090,6 +22349,7 @@ void VR::LogOpenXrPublishRate()
         m_McCopyQueuedCount * scale, m_McCopyQueueFailCount * scale,
         m_McCopyMatDoneCount * scale, m_McPresentFallbackCount * scale, m_McPresentDupSkipCount * scale,
         bmvr::g_HalfRatePacing ? 1 : 0, m_HalfRateActive.load(std::memory_order_relaxed) ? 1 : 0);
+    bmvr::pubtrace::LogSummary();   // TEMP pubtrace
     m_McCopyQueuedCount = 0;
     m_McCopyQueueFailCount = 0;
     m_McCopyMatDoneCount = 0;
@@ -22305,6 +22565,7 @@ void VR::McBindPlaybackEye(int stereoEye, bool flushGpu)
 
 void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, const HandDrawSnap* hands)
 {
+    m_McPairSinceLoad.store(true, std::memory_order_release);
     IDirect3DSurface9* left = m_D9LeftEyeSurface;
     IDirect3DSurface9* right = m_D9RightEyeSurface;
     if (!IsMenuUp()
@@ -22320,6 +22581,16 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     }
 
     OpenXrPendingPublish pend{};
+    pend.ptPath = bmvr::pubtrace::kPathMcRing;          // TEMP pubtrace
+    pend.ptSeq = bmvr::pubtrace::NoteEyePairDrawn();
+    pend.ptMs = bmvr::pubtrace::LatestEyeMs();
+    {
+        const Vector o = BodyOrigin();   // material thread: ~one frame late, fine for a trace
+        pend.ptOrigin[0] = o.x; pend.ptOrigin[1] = o.y; pend.ptOrigin[2] = o.z;
+        pend.ptHaveOrigin = true;
+        std::memcpy(m_PtLastPairOrigin, pend.ptOrigin, sizeof(m_PtLastPairOrigin));
+        m_PtLastPairOriginValid = true;
+    }
     if (pose && pose->valid)
     {
         pend.pose = *pose;
@@ -23206,6 +23477,7 @@ void VR::ResolveMsaaEyesToSubmit(IDirect3DDevice9* device)
 {
     if (!device)
         return;
+    bmvr::pubtrace::NoteSubmitResolved();   // TEMP pubtrace
     m_CaptureReentry = true;
     // Eye MSAA: always refresh the 1x submit copies. Multicore gameplay never
     // sets the HasScene flags (it publishes from the ring), so menus, loading
@@ -26011,7 +26283,7 @@ void VR::SubmitVRTextures()
         const uint32_t mcFails = m_McQueueFailSeq.load(std::memory_order_acquire);
         const bool mcNewQueueFail = mcFails != m_McQueueFailSeen;
         m_McQueueFailSeen = mcFails;
-        if (McPipelineEnabled() && !mcNewQueueFail && !m_McEyeCopyQueued && !m_McEyeCopyDone && m_DirectEyeSubmit
+        if (bmvr::g_McDupSkip && McPipelineEnabled() && !mcNewQueueFail && !m_McEyeCopyQueued && !m_McEyeCopyDone && m_DirectEyeSubmit
             && !Want2dMenuPanel() && m_VrPhase != VrPhase::Loading)
         {
             const DWORD tick = m_McCompositeTick.load(std::memory_order_acquire);
@@ -26044,9 +26316,53 @@ void VR::SubmitVRTextures()
                 HideOpenXrHudOverlay();
             return;
         }
+        // After an in-game load the first Presents found no queued copy (the
+        // copy failed to queue during the load) and the fallback re-sent the
+        // eyes as they were: the pair drawn before the load, ~3 s old, under
+        // the new pose (user 2026-12-11: a spurious old frame after every
+        // loading section; pubtrace: path F, image 2937-3005 ms old). Keep
+        // the helper on the loading card until a new pair is drawn.
+        // At most 1 s after the load: if no pair is ever drawn (copies dead),
+        // the fallback publishes again rather than freezing on the card. The
+        // second counts from the first Present back in gameplay: the game
+        // sends no Presents while it loads (2.7 s), so a window from the last
+        // loading Present had run out and the pre-load pair (the pause menu
+        // the load was started from) still went out once (user 2026-12-11).
+        if (McPipelineEnabled() && m_VrPhase == VrPhase::Loading)
+        {
+            m_McPairSinceLoad.store(false, std::memory_order_release);
+            m_McAfterLoadTick = 0;
+        }
+        else if (McPipelineEnabled() && !m_McPairSinceLoad.load(std::memory_order_acquire) && m_DirectEyeSubmit
+            && !Want2dMenuPanel()
+            && (m_McAfterLoadTick == 0 ? (m_McAfterLoadTick = GetTickCount() | 1u, true)
+                                       : GetTickCount() - m_McAfterLoadTick < 1000u))
+        {
+            static int s_heldAfterLoad;
+            if (s_heldAfterLoad < 8)
+            {
+                Game::logMsg("MC Present after a load: no new pair yet, the pre-load pair is not re-sent");
+                ++s_heldAfterLoad;
+            }
+            LogOpenXrPublishRate();
+            return;
+        }
         if (McPipelineEnabled())
         {
             ++m_McPresentFallbackCount;
+            {
+                // TEMP pubtrace: why "Multicore: no re-sent frames" did not skip this one.
+                const DWORD tick = m_McCompositeTick.load(std::memory_order_acquire);
+                static int s_ptFb;
+                if (s_ptFb < 300 && ++s_ptFb)
+                Game::logMsg(
+                    "pubtrace MC Present fallback: dupSkipRow=%d queueFail=%d queued=%d done=%d directEye=%d panel2d=%d loading=%d "
+                    "lastCopy=%s%lums ago rendered=%d",
+                    bmvr::g_McDupSkip ? 1 : 0, mcNewQueueFail ? 1 : 0, m_McEyeCopyQueued ? 1 : 0, m_McEyeCopyDone ? 1 : 0,
+                    m_DirectEyeSubmit ? 1 : 0, Want2dMenuPanel() ? 1 : 0, m_VrPhase == VrPhase::Loading ? 1 : 0,
+                    tick ? "" : "never ", tick ? static_cast<unsigned long>(GetTickCount() - tick) : 0ul,
+                    m_RenderedNewFrame.load(std::memory_order_acquire) ? 1 : 0);
+            }
             static int s_mcPresentFb;
             if (s_mcPresentFb < 8)
             {
@@ -26180,6 +26496,28 @@ void VR::SubmitVRTextures()
         // live pose already belongs to a newer frame.
         OpenXrPendingPublish pend{};
         pend.panel2d = panel2d;
+        // TEMP pubtrace: which path and which drawn pair this copy carries.
+        if (loadingCard)
+            pend.ptPath = bmvr::pubtrace::kPathLoading;
+        else if (!stereoLayer)
+            pend.ptPath = bmvr::pubtrace::kPathMono;
+        else if (McPipelineEnabled())
+        {
+            pend.ptPath = bmvr::pubtrace::kPathMcFallback;
+            pend.ptSeq = bmvr::pubtrace::LatestEyeSeq();   // the eyes as the last pair left them
+            pend.ptMs = bmvr::pubtrace::LatestEyeMs();
+            std::memcpy(pend.ptOrigin, m_PtLastPairOrigin, sizeof(pend.ptOrigin));
+            pend.ptHaveOrigin = m_PtLastPairOriginValid;
+        }
+        else
+        {
+            pend.ptPath = bmvr::pubtrace::kPathPresent;
+            pend.ptSeq = bmvr::pubtrace::NoteEyePairDrawn();
+            pend.ptMs = bmvr::pubtrace::LatestEyeMs();
+            const Vector o = BodyOrigin();
+            pend.ptOrigin[0] = o.x; pend.ptOrigin[1] = o.y; pend.ptOrigin[2] = o.z;
+            pend.ptHaveOrigin = true;
+        }
         if (stereoLayer && m_OpenXrStereoRenderPoseValid)
         {
             pend.pose = m_OpenXrStereoRenderPose;
@@ -27303,6 +27641,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
         bool parked = false;
         int parkClip = -1;
         DWORD parkMs = 0;
+        // The game's count once its reload filled the magazine (-1 = not
+        // yet). Filled with the magazine seated, the round stays parked until
+        // the first shot: the game never sees a full magazine + 1 while its
+        // reload may still run (fast fire after a reload ends it early; the
+        // reload animation's fill event and a second reload then capped
+        // 18 -> 17, user 2026-12-11).
+        int parkFill = -1;
         // Magazine seated before the game's hidden reload filled its count
         // (it starts at the hip grab with a round in the chamber): the HUD
         // shows the full magazine right away (seatShow), not the old one's
@@ -27344,6 +27689,28 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // dry, alt-fire still fired off the game's background refill).
     const bool attack2 = (buttons & IN_ATTACK2) != 0;
     static bool s_attack2Was = false;
+    // The one rule for "this gun is out of rounds" (fired empty, or found
+    // empty: drawn at 0 after a load, refilled while put away, a launcher's
+    // empty flag), per kind of load, never per gun:
+    //  - one round loaded by hand (one-round crossbow, RPG): the next round
+    //    comes from the hip (kEmpty), a string/action is loose;
+    //  - magazine or cylinder: it stays in, empty, the trigger blocked until a
+    //    swap (kDry); with a bolt/slide nothing is chambered (the locking
+    //    slide is held back), without one (.357) there is nothing to rack.
+    // Only from "loaded". The game's own refill after it is bookkeeping.
+    auto markEmpty = [&](int wi, const char* why) {
+        WeaponState& e = s_w[wi];
+        const WeaponDef& d = Def(wi);
+        if (e.mag != kLoaded)
+            return;
+        const bool oneRound = d.singleShot || wi == kWeaponRpg;
+        e.mag = oneRound ? kEmpty : kDry;
+        e.chambered = !oneRound && d.boltBone == nullptr;
+        e.dryRefill = true;
+        Game::logMsg("Mag reload: %s empty (%s): %s%s", d.name, why,
+            oneRound ? "next round from the hip" : "swap the magazine",
+            (!oneRound && d.slideLocksBack) ? ", slide held back" : "");
+    };
     // Also on every load of the same map (save load, reload after death):
     // the hands' counts follow the restored game, else a shotgun that died
     // with 2 shells kept 2 after a load of a full gun, and one that died
@@ -27400,6 +27767,24 @@ void VR::UpdateMagReload(uint32_t& buttons)
             weapon ? s_w[weapon].mag : 0, weapon ? (s_w[weapon].chambered ? 1 : 0) : 1);
     }
     g_Weapon.store(weapon);
+    // RPG not in the hand, hands' state "loaded" (reset by a load): the
+    // game's own flag on the carried launcher says whether its tube is empty.
+    // Read before the draw, as the game's reload on the draw clears the flag
+    // before the RPG code below sees it (user 2026-12-11: an empty gun drawn
+    // after a load must need a manual reload). Twice a second, not per frame.
+    if (weapon != kWeaponRpg && s_w[kWeaponRpg].mag == kLoaded && m_Game)
+    {
+        static DWORD s_rpgCheckMs = 0;
+        if (now - s_rpgCheckMs >= 500)
+        {
+            s_rpgCheckMs = now;
+            int need = -1, inRel = -1;
+            if (C_BaseEntity* rpg = CarriedRpgEntity())
+                m_Game->ReadWeaponReloadFlags(rpg, need, inRel);
+            if (need == 1)
+                markEmpty(kWeaponRpg, "not in the hand, game needReload 1");
+        }
+    }
     if (!Def(weapon).tube)
         g_DisplayReserveExtra.store(0);
     if (weapon == kWeaponNone)
@@ -27466,16 +27851,20 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // last round or none: the game switched away from the gun that ran dry
     // and refilled it on the way back out (user 2026-12-02: the first reload
     // after picking up ammo needed no rack). Treated as fired dry.
+    // Drawn at 0 while the hands still call it loaded (state reset by a
+    // save load, or a gun first drawn on this map): empty, quietly. Else it
+    // came out chambered with the slide forward, a trigger pull ran the
+    // game's own reload and it fired, and an eject left a phantom round in
+    // the chamber (user 2026-12-11, log: "weapon glock (mag 0, chambered 1)"
+    // at clip 0, then "clip 0 -> 17").
+    bool drawnAtZero = false;
     if (s_switchCheck == weapon && clip >= 0)
     {
         s_switchCheck = kWeaponNone;
-        if (def.boltBone && !def.tube && !def.singleShot && w.mag == kLoaded && w.lastClip >= 0 && w.lastClip <= 1
+        if (def.boltBone && !def.tube && !def.singleShot && w.lastClip >= 0 && w.lastClip <= 1
             && clip > w.lastClip && !w.parked)
-        {
-            w.mag = kDry;
-            w.chambered = false;
-            w.dryRefill = true;
-        }
+            markEmpty(weapon, "refilled while put away");
+        drawnAtZero = clip == 0;
     }
     if (s_ownClip >= 0)
     {
@@ -27530,7 +27919,22 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // and while the reserve can refill it; `keep` rounds stay (a chambered
     // round). Every magazine-out path calls this (hand pull, eject button,
     // .357 cylinder), so the rule lives in one place.
+    // The parked chambered round back on top of the game's count.
+    auto unpark = [&](const char* why) {
+        if (!w.parked)
+            return;
+        w.parked = false;
+        w.parkFill = -1;
+        if (clip >= 0 && writeClip(clip + 1, true))
+        {
+            if (w.outBase >= 0)
+                w.outBase += 1;
+            Game::logMsg("Mag reload: %s chambered round back on top (%s), clip %d", def.name, why, clip);
+        }
+    };
     auto discardMagRounds = [&](int keep, const char* what) {
+        // A parked round is the chambered one `keep` holds: back first.
+        unpark("magazine out");
         if (!bmvr::g_VrMagDiscard || clip <= keep || reserve <= 0)
             return;
         const int before = clip;
@@ -27553,6 +27957,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 w.outBase -= 1;
             w.parked = true;
             w.parkClip = clip;
+            w.parkFill = -1;
             w.parkMs = now ? now : 1;
         }
         if (clip >= def.maxClip)
@@ -27560,16 +27965,27 @@ void VR::UpdateMagReload(uint32_t& buttons)
         s_pulseReload = true;
         s_pulseUntil = now + 200;
     };
-    // Back on top once the reload has filled the magazine (the count went
-    // up), or after 4 s without it (no reload came: the count as it was).
-    if (w.parked && clip >= 0 && (clip > w.parkClip || now - w.parkMs > 4000))
+    // Back on top: after the first shot once the game's reload filled the
+    // seated magazine (the shot ends the reload animation, so nothing caps
+    // the count after it; the HUD shows the parked round meanwhile), at once
+    // when the fill came with the magazine still out (the game's reload ran
+    // its full course), or after 4 s without a fill (no reload came: the
+    // count as it was).
+    if (w.parked && clip >= 0)
     {
-        if (writeClip(clip + 1, true))
+        if (w.parkFill < 0 && clip > w.parkClip)
+            w.parkFill = clip;
+        if (w.parkFill >= 0)
         {
-            if (w.outBase >= 0)
-                w.outBase += 1;
+            if (w.mag != kLoaded)
+                unpark("filled with the magazine out");
+            else if (clip < w.parkFill)
+                unpark("first shot");
+            else if (clip > w.parkFill)
+                w.parkFill = clip;
         }
-        w.parked = false;
+        else if (now - w.parkMs > 4000)
+            unpark("no reload came");
     }
     // Magazine pulled out by hand and dropped: its rounds go with it (as an
     // eject; an MP5's chambered round stays, the crossbow's bolt goes with
@@ -27648,29 +28064,17 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // (checked headless 2026-11-17). The magazine stays in, the chamber is
     // empty and the trigger blocked until a swap; the game's refill is only
     // bookkeeping.
-    if (def.singleShot && w.mag == kLoaded && clip == 0 && w.lastClip > 0)
+    // The RPG has no clip (its own code below reads the game's flag).
+    const bool firedEmpty = w.lastClip > 0;
+    if (weapon != kWeaponRpg && w.mag == kLoaded && clip == 0 && (firedEmpty || drawnAtZero))
     {
-        // One round, no magazine (Blue Shift crossbow): the shot took it.
-        // The game's own refill after it is bookkeeping, as for a dry
-        // magazine; the next round comes from the hip.
-        w.mag = kEmpty;
-        w.dryRefill = true;
-        // The string is loose until the hand draws it again.
-        w.chambered = false;
-        Game::logMsg("Mag reload: %s fired, empty: next round from the hip", def.name);
-    }
-    else if (weapon != kWeaponRpg && w.mag == kLoaded && clip == 0 && w.lastClip > 0)
-    {
-        w.mag = kDry;
-        w.chambered = def.boltBone == nullptr; // no bolt/slide to work: nothing to rack
-        w.dryRefill = true;
-        // Locking slide (glock): goes back on its own with the slide's
-        // pull-back sound and stays (almost fully) back; a short rack then
-        // lets it go forward (user 2026-11-24: racking a closed slide on an
-        // empty gun was not realistic).
-        if (def.slideLocksBack)
+        markEmpty(weapon, firedEmpty ? "fired" : "drawn at 0");
+        // Locking slide (glock): on the shot it goes back on its own with the
+        // slide's pull-back sound and stays (almost fully) back; a short rack
+        // then lets it go forward (user 2026-11-24: racking a closed slide on
+        // an empty gun was not realistic). Drawn empty, it is back already.
+        if (firedEmpty && def.slideLocksBack)
             sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideBack, nullptr));
-        Game::logMsg("Mag reload: %s fired dry, swap the magazine%s", def.name, def.slideLocksBack ? " (slide held back)" : "");
     }
     // MP5 / glock: a round left in the chamber when the magazine comes out
     // (eject or pulled by hand) stays there and fires once, as on a real gun
@@ -27775,8 +28179,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             || (rounds >= 0 && s_lastRounds >= 0 && rounds < s_lastRounds);
         if (w.mag == kLoaded && (fired || (s_lastNeed < 0 && need == 1)))
         {
-            w.mag = kEmpty;
-            Game::logMsg("Mag reload: rpg tube empty (%s)", fired ? "fired" : "empty at draw");
+            markEmpty(weapon, fired ? "fired" : "empty at draw");
             if (rounds != 0)
                 ShowAmmoZoneHint(UsageHint::GrabRocket, "ROCKETS");
         }
@@ -28607,10 +29010,17 @@ void VR::UpdateMagReload(uint32_t& buttons)
     //   lets go;
     // - locked: a slap of the free hand on it, or a squeeze and a tug, sends
     //   it home and chambers from a seated magazine.
+    // A seated magazine feeds a round, also before the game's own refill of
+    // its count has landed (~1 s after the seat): racked in that gap, the
+    // handle went home empty with the full chamber click (user 2026-12-11:
+    // 4 of 6 MP5 reloads needed a second pull).
+    auto magFeeds = [&]() {
+        return w.mag == kLoaded && (clip > 0 || (w.seatShow > 0 && clip == w.seatFrom));
+    };
     auto mp5Home = [&](const char* how) {
         const bool fromNotch = w.handleLocked;
         w.handleLocked = false;
-        w.chambered = (w.mag == kLoaded) && clip > 0;
+        w.chambered = magFeeds();
         // Out of the notch: the gun's own handle slap; else the handle sound.
         sound(fromNotch ? bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Slap, def.boltSound)
                         : bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
@@ -28737,7 +29147,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 sound(def.boltSound);
         };
         if (def.slideLocksBack && !w.chambered && s_slideArmed && !s_boltFull
-            && w.mag == kLoaded && clip > 0 && pull < 0.85f)
+            && magFeeds() && pull < 0.85f)
         {
             s_slideArmed = false;
             s_boltFull = true;
@@ -28768,7 +29178,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // cycles (the glock slide then stays back). Blue Shift's crossbow:
             // the bolt is on the string (the game's own refill of its one
             // round may still be on its way).
-            w.chambered = (w.mag == kLoaded) && (clip > 0 || def.singleShot);
+            w.chambered = magFeeds() || (w.mag == kLoaded && def.singleShot);
             // Finishing a reload: home by itself, the hand stays on it.
             if (!wasChambered && w.chambered)
                 g_BoltRearm.store(true);
@@ -28781,7 +29191,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         {
             if (def.slideLocksBack && !w.chambered && s_slideArmed)
             {
-                w.chambered = (w.mag == kLoaded) && clip > 0;
+                w.chambered = magFeeds();
                 if (w.chambered)
                 {
                     chamberSound();
@@ -28800,10 +29210,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
 
     // A hand resting on a closed slide / handle does not block the trigger.
     const bool roundWithoutMag = chamberWithoutMag && (w.mag == kEmpty || w.mag == kInHand) && clip > 0;
-    // Not while the chambered round is out of the count (the game's reload
-    // runs then and blocks the trigger anyway).
+    // Not while the chambered round is out of the count before the game's
+    // reload filled it (that reload blocks the trigger anyway); once filled,
+    // the first shot fires and puts the round back.
     const bool handOff = !boltGrab || g_BoltPull.load() < 0.1f;
-    const bool canFire = (w.mag == kLoaded || roundWithoutMag) && w.chambered && !w.parked && handOff;
+    const bool canFire = (w.mag == kLoaded || roundWithoutMag) && w.chambered && !(w.parked && w.parkFill < 0) && handOff;
     // Done by hand = magazine seated and a round chambered, not waiting for
     // the game's reload to put the parked round back (that wait is what fast
     // fire cuts), not a round fired with the magazine out.
