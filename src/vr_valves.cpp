@@ -1829,7 +1829,10 @@ void VR::SyncLeverGripRows()
 namespace
 {
     constexpr int kSfButtonUseActivates = 1024;   // SF_BUTTON_USE_ACTIVATES
-    constexpr float kButtonMaxHu = 32.f;          // larger Use boxes (lever reach boxes, doors) are not push buttons
+    constexpr float kButtonMaxHu = 64.f;          // larger Use boxes (fire doors, whole machines) are not push buttons;
+                                                  // was 32, which left out the big red buttons (bm_c2a2a bridge_button
+                                                  // 15x46x46, plungers, call boxes; user 2026-12-12). Lever reach boxes
+                                                  // (4..6 x 26..28 x 33..34) are left out by LeverButtons instead.
     constexpr float kButtonNearHu = 160.f;        // buttons published to the client within this of the player
     constexpr float kPointHu = 10.f;              // hand this close to a button's box: the finger points
     constexpr float kPointOutHu = 16.f;           // ... and keeps pointing until this far (hysteresis)
@@ -1890,6 +1893,62 @@ namespace
         return std::isfinite(b.origin.x) && std::isfinite(b.origin.y) && std::isfinite(b.origin.z);
     }
 
+    // Buttons that work a lever (the nearest Use button within 72 u of a
+    // small pivot with a model on it, as the physical lever scan pairs
+    // them): never push buttons, whether physical levers are on or not.
+    std::vector<int> LeverButtons(Game* game)
+    {
+        struct Found { int index; Vector at; };
+        std::vector<Found> buttons, pivots;
+        for (int i = 1; i < 2048; ++i)
+        {
+            void* ent = game->ServerEntityByIndex(i);
+            const void* map = ent ? DataMapOf(ent) : nullptr;
+            if (!map)
+                continue;
+            const bool isButton = ClassIs(map, "CBaseButton");
+            if (!isButton && !ClassIs(map, "CRotDoor"))
+                continue;
+            Vector at{};
+            int mnOff = -1, mxOff = -1;
+            float mn[3]{}, mx[3]{};
+            if (!ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &at, 12)
+                || !CollisionOf(map, mnOff, mxOff) || !ReadBytes(ent, mnOff, mn, 12) || !ReadBytes(ent, mxOff, mx, 12))
+                continue;
+            if (isButton)
+            {
+                int flags = 0;
+                if (ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4) && (flags & kSfButtonUseActivates))
+                    buttons.push_back(Found{ i, at + Vector(mn[0] + mx[0], mn[1] + mx[1], mn[2] + mx[2]) * 0.5f });
+                continue;
+            }
+            uint32_t childHandle = 0xFFFFFFFFu;
+            float ext = 0.f;
+            for (int k = 0; k < 3; ++k)
+                ext = std::max(ext, std::max(fabsf(mn[k]), fabsf(mx[k])));
+            if (ext < 40.f && ReadBytes(ent, FieldOf(map, "m_hMoveChild", 13), &childHandle, 4) && childHandle != 0xFFFFFFFFu)
+                pivots.push_back(Found{ i, at });
+        }
+        std::vector<int> out;
+        for (const Found& d : pivots)
+        {
+            int best = 0;
+            float bestD = 72.f;
+            for (const Found& b : buttons)
+            {
+                const float dist = (b.at - d.at).Length();
+                if (dist < bestD)
+                {
+                    bestD = dist;
+                    best = b.index;
+                }
+            }
+            if (best)
+                out.push_back(best);
+        }
+        return out;
+    }
+
     bool HandOnly(const void* ent)
     {
         const int n = g_HandOnlyCount.load(std::memory_order_acquire);
@@ -1922,11 +1981,13 @@ void VR::PhysicalButtonServerTick(void* player)
     {
         s_scanMs = now;
         s_buttons.clear();
+        const std::vector<int> leverButtons = LeverButtons(m_Game);
         for (int i = 1; i < 2048; ++i)
         {
             ButtonInfo b;
             void* ent = m_Game->ServerEntityByIndex(i);
-            if (ent && ReadButton(m_Game, i, b) && !HandOnly(ent))
+            if (ent && ReadButton(m_Game, i, b) && !HandOnly(ent)
+                && std::find(leverButtons.begin(), leverButtons.end(), i) == leverButtons.end())
                 s_buttons.push_back(i);
         }
         if (s_buttons.size() != s_logged)
