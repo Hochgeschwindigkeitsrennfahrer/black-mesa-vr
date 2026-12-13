@@ -1851,13 +1851,16 @@ namespace
         float mn[3]{}, mx[3]{};
         bool locked = false;
         bool big = false;   // flat hand + palm, quick move (kBigButtonHu)
+        bool hold = false;  // health/HEV charger: flat hand, palm resting on it = Use held (no speed)
     };
     struct ButtonShared
     {
         std::mutex lock;
         std::vector<ButtonInfo> infos;
         std::vector<int> presses;         // client -> server: Use these this tick
+        std::vector<int> holds;           // client -> server: chargers a palm rests on (Use every tick)
     } g_Buttons;
+    constexpr float kChargerMaxHu = 96.f;   // a charger's model box side at most this
 
     // Distance from p to the button's box (0 inside).
     float ButtonDistance(const ButtonInfo& b, const Vector& p)
@@ -2022,18 +2025,21 @@ void VR::PhysicalButtonServerTick(void* player)
     static std::vector<int> s_buttons;   // push buttons on this map
     struct Zone { int button, pane; };
     static std::vector<Zone> s_zones;    // oversized buttons pressed at a pane (ButtonZones)
+    static std::vector<int> s_chargers;  // item_healthcharger / item_suitcharger (palm held)
     static ULONGLONG s_scanMs = 0;
     static size_t s_logged = static_cast<size_t>(-1);
     if (!bmvr::g_PhysicalButtons || !m_Game || !player)
     {
-        if (!s_buttons.empty() || !s_zones.empty())
+        if (!s_buttons.empty() || !s_zones.empty() || !s_chargers.empty())
         {
             s_buttons.clear();
             s_zones.clear();
+            s_chargers.clear();
             s_logged = static_cast<size_t>(-1);
             std::lock_guard<std::mutex> lock(g_Buttons.lock);
             g_Buttons.infos.clear();
             g_Buttons.presses.clear();
+            g_Buttons.holds.clear();
         }
         return;
     }
@@ -2043,11 +2049,19 @@ void VR::PhysicalButtonServerTick(void* player)
         s_scanMs = now;
         s_buttons.clear();
         s_zones.clear();
+        s_chargers.clear();
         const std::vector<int> leverButtons = LeverButtons(m_Game);
         for (int i = 1; i < 2048; ++i)
         {
             ButtonInfo b;
             void* ent = m_Game->ServerEntityByIndex(i);
+            if (const void* map = ent ? DataMapOf(ent) : nullptr;
+                map && (ClassIs(map, "CItem_HealthCharger") || ClassIs(map, "CItem_SuitCharger")))
+            {
+                if (ReadBox(ent, map, b, kChargerMaxHu))
+                    s_chargers.push_back(i);
+                continue;
+            }
             if (!ent || !ReadButtonAnySize(m_Game, i, b) || HandOnly(ent)
                 || std::find(leverButtons.begin(), leverButtons.end(), i) != leverButtons.end())
                 continue;
@@ -2057,12 +2071,22 @@ void VR::PhysicalButtonServerTick(void* player)
                 for (int pane : ButtonZones(m_Game, b))
                     s_zones.push_back(Zone{ i, pane });
         }
-        const size_t total = s_buttons.size() * 4096 + s_zones.size();
+        const size_t total = (s_buttons.size() * 4096 + s_zones.size()) * 64 + s_chargers.size();
         if (total != s_logged)
         {
             s_logged = total;
-            Game::logMsg("Physical buttons: %d push button(s) on this map, %d press zone(s) on big Use boxes",
-                static_cast<int>(s_buttons.size()), static_cast<int>(s_zones.size()));
+            Game::logMsg("Physical buttons: %d push button(s) on this map, %d press zone(s) on big Use boxes, %d charger(s) (palm held)",
+                static_cast<int>(s_buttons.size()), static_cast<int>(s_zones.size()), static_cast<int>(s_chargers.size()));
+            for (int index : s_chargers)
+            {
+                ButtonInfo b;
+                void* ent = m_Game->ServerEntityByIndex(index);
+                const void* map = ent ? DataMapOf(ent) : nullptr;
+                if (map && ReadBox(ent, map, b, kChargerMaxHu))
+                    Game::logMsg("Physical buttons: charger %d (%s): %.0f x %.0f x %.0f u at (%.0f,%.0f,%.0f)", index,
+                        ClassIs(map, "CItem_SuitCharger") ? "HEV" : "health", b.mx[0] - b.mn[0], b.mx[1] - b.mn[1], b.mx[2] - b.mn[2],
+                        b.origin.x, b.origin.y, b.origin.z);
+            }
             for (const Zone& z : s_zones)
                 Game::logMsg("Physical buttons: button %d pressed at pane %d (big: flat hand)", z.button, z.pane);
             for (int index : s_buttons)
@@ -2104,13 +2128,30 @@ void VR::PhysicalButtonServerTick(void* player)
         pane.big = true;   // fire box: slammed like a big button
         infos.push_back(pane);
     }
-    std::vector<int> presses;
+    for (int index : s_chargers)
+    {
+        ButtonInfo b;
+        void* ent = m_Game->ServerEntityByIndex(index);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        if (!map || !ReadBox(ent, map, b, kChargerMaxHu) || ButtonDistance(b, playerPos) >= kButtonNearHu)
+            continue;
+        b.index = index;
+        b.big = b.hold = true;
+        infos.push_back(b);
+    }
+    std::vector<int> presses, holds;
     {
         std::lock_guard<std::mutex> lock(g_Buttons.lock);
         g_Buttons.infos.swap(infos);
         presses.swap(g_Buttons.presses);
+        holds = g_Buttons.holds;
     }
     for (int index : presses)
+        if (void* ent = m_Game->ServerEntityByIndex(index))
+            SendUse(ent, player);
+    // A palm on a charger: its Use every tick, as holding the Use button
+    // does (the charger switches itself off ~0.25 s after the last one).
+    for (int index : holds)
         if (void* ent = m_Game->ServerEntityByIndex(index))
             SendUse(ent, player);
 }
@@ -2284,6 +2325,8 @@ void VR::PhysicalButtonStep()
     if (nearB[0] && nearB[1] && nearB[0]->index == nearB[1]->index && nearD[0] < kPointHu && nearD[1] < kPointHu)
         nearB[nearD[0] <= nearD[1] ? 1 : 0] = nullptr;
     std::vector<int> presses;
+    static int s_held[2] = { 0, 0 };   // charger this palm rested on last step
+    int holding[2] = { 0, 0 };          // ... and this step
     for (int h = 0; h < 2; ++h)
     {
         const ButtonInfo* b = nearB[h];
@@ -2303,6 +2346,26 @@ void VR::PhysicalButtonStep()
         float amt = m_ButtonPoint[h].load(std::memory_order_relaxed);
         amt = point ? std::min(1.f, amt + dt * 10.f) : std::max(0.f, amt - dt * 5.f);
         m_ButtonPoint[h].store(amt, std::memory_order_relaxed);
+        if (point && b->hold)
+        {
+            // Charger (user 2026-12-13): flat hand, the palm resting on it
+            // holds Use; a little slack before it lets go, so the hand may
+            // drift. No speed needed.
+            static int s_holdLogs = 0;
+            const float d = ButtonDistance(*b, palm[h]);
+            const bool on = amt >= 0.6f && d <= palmR + (s_held[h] == b->index ? kRearmHu : 0.f);
+            if (on != (s_held[h] == b->index) && s_holdLogs < 30)
+            {
+                ++s_holdLogs;
+                Game::logMsg("Physical button: %s palm %s charger %d (%.1f u from the box)", h == 0 ? "left" : "right",
+                    on ? "on" : "off", b->index, d);
+            }
+            if (on && s_held[h] != b->index)
+                PulseHandHaptic(h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand, 1500, 0.4f);
+            holding[h] = on ? b->index : 0;
+            s_armed[h] = 0;
+            continue;
+        }
         if (s_armed[h])
         {
             // A button can have several zones (fire boxes): the nearest one counts.
@@ -2348,9 +2411,17 @@ void VR::PhysicalButtonStep()
             Game::logMsg("Physical button: %s finger pressed button %d at (%.0f,%.0f,%.0f)%s", h == 0 ? "left" : "right",
                 b->index, b->origin.x, b->origin.y, b->origin.z, b->locked ? " (locked: the game refuses)" : "");
     }
-    if (!presses.empty())
+    for (int h = 0; h < 2; ++h)
+    {
+        s_held[h] = holding[h];
+        m_ChargerPalm[h].store(holding[h], std::memory_order_release);
+    }
     {
         std::lock_guard<std::mutex> lock(g_Buttons.lock);
         g_Buttons.presses.insert(g_Buttons.presses.end(), presses.begin(), presses.end());
+        g_Buttons.holds.clear();
+        for (int h = 0; h < 2; ++h)
+            if (holding[h] && (h == 0 || holding[h] != holding[0]))
+                g_Buttons.holds.push_back(holding[h]);
     }
 }

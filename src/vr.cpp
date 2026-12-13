@@ -11350,6 +11350,8 @@ void VR::UpdateChargerHaptics()
         check(m_GrabHandLeft, chargerKind(HandAimEntityIndex(m_GrabHandLeft, nullptr)));
     if (m_FreeUseHeld.load(std::memory_order_acquire))
         check(m_FreeUseLeft.load(std::memory_order_relaxed), chargerKind(m_FreeUseEntIndex.load(std::memory_order_acquire)));
+    for (int h = 0; h < 2; ++h)   // a palm resting on a charger (physical buttons)
+        check(h == 0, chargerKind(m_ChargerPalm[h].load(std::memory_order_acquire)));
     static int s_log;
     for (int h = 0; h < 2; ++h)
     {
