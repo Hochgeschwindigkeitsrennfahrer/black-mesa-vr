@@ -4894,7 +4894,7 @@ namespace
                 Q[i][j] = want[i][0] * world[j][0] + want[i][1] * world[j][1] + want[i][2] * world[j][2];
         static int s_log;
         if (s_log++ < 3)
-            Game::logMsg("Grenade/snark wrist aligned to the gun hands (Q diag %.2f %.2f %.2f)", Q[0][0], Q[1][1], Q[2][2]);
+            Game::logMsg("Grenade/snark/detonator wrist aligned to the gun hands (Q diag %.2f %.2f %.2f)", Q[0][0], Q[1][1], Q[2][2]);
         BMVR_TRY
         {
             for (int b = 0; b < nBones; ++b)
@@ -17550,6 +17550,11 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     if (std::strstr(modelName, "v_satchel_radio") && m_VR->SatchelHandsActive())
                     {
                         PressDetonatorThumb(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
+                        // The wrist turned like the gun hands' (user 2026-12-13:
+                        // the detonate clip turns the hand up to 32 deg, idle
+                        // sways it 14, so the hand moved on the trigger), then
+                        // the fist pinned.
+                        AlignWristToReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                         SatchelRadioToRightHand(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                     }
                     LogGunFistVsController(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot,
