@@ -2127,6 +2127,8 @@ public:
     bool TryGetThrowVelocity(Vector& out);
     bool TryGetThrowOrigin(Vector& out);
     void LogLastThrow() const;
+    // Mark yes / Mark no gestures: one line tying the verdict to the last hand throw.
+    void LogThrowVerdict(const char* verdict) const;
     // HL2VR physical crowbar (vr_crowbar.mdl on the hand, tip-velocity hits).
     static bool IsCrowbarWeaponModel(const char* model);
     bool IsCrowbarEquipped() const;
@@ -2567,7 +2569,8 @@ private:
     void UpdateEmptyAutoSwitch();
     void Recenter(const char* why);
     // Numbered mark in bmvr_log.txt (developer gesture "Mark log"), plus debug history dumps.
-    void MarkLog(const char* why);
+    // verdict (Mark yes / Mark no gestures): "YES" / "NO", tagged on the mark line and toast.
+    void MarkLog(const char* why, const char* verdict = nullptr);
     // Head position only (turn direction kept): AutoRecenterOnResume.
     void RecenterPosition(const char* why);
     void RefreshHeldWeaponState();

@@ -253,7 +253,7 @@ namespace bmvr
             "right hip", "forehead" };
         const char* const kGestureActionNames[kGestureActionMax + 1] = { "quick save", "flashlight", "ammo",
             "quick load", "screenshot", "recenter",
-            "mark log" };
+            "mark log", "mark yes", "mark no" };
     }
     const char* GestureLeftKey(int zone) { return zone >= 0 && zone < kGestureZoneCount ? kGestureLeftKeys[zone] : ""; }
     const char* GestureRightKey(int zone) { return zone >= 0 && zone < kGestureWeaponZoneCount ? kGestureRightKeys[zone] : ""; }

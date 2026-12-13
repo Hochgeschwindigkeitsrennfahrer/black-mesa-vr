@@ -22363,8 +22363,9 @@ void* __cdecl Hooks::dGrenadeCreate(int type, Vector* velocity, void* angImpulse
     *velocity = hand + playerVel;
     Game::logMsg("VR frag throw: hand %.0f u/s -> (%.0f,%.0f,%.0f) (game %.0f u/s)",
         hand.Length(), velocity->x, velocity->y, velocity->z, before.Length());
-    if (bmvr::g_PerfLog)
-        m_VR->LogLastThrow();   // estimator details, playtest logging only
+    // Estimator details on every throw (was Performance log only; 2026-12-13:
+    // soft throws need them with Mark yes / Mark no). Once per throw.
+    m_VR->LogLastThrow();
     g_VrSpawnWhat = "VR frag throw";
     g_VrGrenadeSpawn = m_VR->TryGetThrowOrigin(g_VrSpawnPoint);
     void* grenade = hkGrenadeCreate.fOriginal(type, velocity, angImpulse, owner, thrower, kSpawnAtThrowPosition);

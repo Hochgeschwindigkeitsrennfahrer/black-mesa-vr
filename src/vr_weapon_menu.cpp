@@ -1468,15 +1468,24 @@ void VR::Recenter(const char* why)
     Game::logMsg("Recenter (%s)", why);
 }
 
-void VR::MarkLog(const char* why)
+void VR::MarkLog(const char* why, const char* verdict)
 {
     static int s_mark;
     ++s_mark;
-    Game::logMsg("========== LOG MARK #%d (%s) ==========", s_mark, why);
+    if (verdict)
+    {
+        Game::logMsg("========== LOG MARK #%d %s (%s) ==========", s_mark, verdict, why);
+        LogThrowVerdict(verdict);
+    }
+    else
+        Game::logMsg("========== LOG MARK #%d (%s) ==========", s_mark, why);
     bmvr::pubtrace::Dump(10.0, "log mark");   // TEMP pubtrace
     L4D2VR_RequestOpenXrHelperDebugMark(static_cast<uint32_t>(s_mark));   // helper log gets the same mark
     char text[32];
-    std::snprintf(text, sizeof(text), "LOG MARK %d", s_mark);
+    if (verdict)
+        std::snprintf(text, sizeof(text), "MARK %d: %s", s_mark, verdict);
+    else
+        std::snprintf(text, sizeof(text), "LOG MARK %d", s_mark);
     ShowToast(text, 1500);
 }
 

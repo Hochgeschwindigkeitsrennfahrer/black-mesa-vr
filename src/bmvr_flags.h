@@ -579,7 +579,12 @@ namespace bmvr
         // debug history that is armed, e.g. the publish trace). Offered only
         // while "Show developer rows" is on.
         kGestureMarkLog,
-        kGestureActionMax = kGestureMarkLog
+        // Developer: a log mark tagged as a verdict on what just happened
+        // (user 2026-12-13: rate grenade throws good / badly tracked), same
+        // mark + dumps as Mark log plus a "VERDICT yes/no" line.
+        kGestureMarkYes,
+        kGestureMarkNo,
+        kGestureActionMax = kGestureMarkNo
     };
     extern float g_GestureLeft[kGestureZoneCount];
     // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves

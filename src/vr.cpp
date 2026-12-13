@@ -19905,6 +19905,12 @@ bool VR::UpdateShoulderGestures(bool paused)
         case bmvr::kGestureMarkLog:
             MarkLog("gesture");
             break;
+        case bmvr::kGestureMarkYes:
+            MarkLog("gesture", "YES");
+            break;
+        case bmvr::kGestureMarkNo:
+            MarkLog("gesture", "NO");
+            break;
         }
         Game::logMsg("Gesture: left hand at the %s -> %s", bmvr::GestureZoneName(z), bmvr::GestureActionName(a));
     }
