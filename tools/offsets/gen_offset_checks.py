@@ -63,7 +63,7 @@ MODULES = {
         kLensflareWorldToScreenRva kClientFrameFrustumRva kGeneratePerspectiveFrustumRva
         kLensflareFractionRva kLensflareDrawQuadRva kLensflareElementRva kClientMaterialsPtrRva
         kUpdateFlashlightState kBmFlashlightUpdate kEyeVectors kFogColorEyeVectorsCall
-        kSkyFogColorEyeVectorsCall kPixelVisViewIdCallRvas kClientViewRenderSetCurrentlyDrawingEntityRva''',
+        kSkyFogColorEyeVectorsCall kParticleQueryEyeVectors kPixelVisViewIdCallRvas kClientViewRenderSetCurrentlyDrawingEntityRva''',
     'server': '''kCBasePlayer_Weapon_ShootPosition_Server kCBasePlayer_GrabHoldOrigin_Server
         kBlackMesaPlayer_ShootSource_Server kCGrabController_SetTargetPosition kGrabUpdateObjectSetTargetReturnRva kCBasePlayer_PlayerUse_Server
         kCBaseButton_ObjectCaps_Server kCMomentaryRotButton_ObjectCaps_Server

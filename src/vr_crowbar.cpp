@@ -828,9 +828,13 @@ void VR::SampleThrowHand()
     // carrying hand, released by its grip (CarryThrowRelease), not the trigger.
     const int carryHand = m_CarryThrowHand.load(std::memory_order_acquire);
     const bool leftHand = carryHand >= 0 ? carryHand == 1 : m_ThrowFromLeft.load(std::memory_order_relaxed);
-    const Vector hand = leftHand ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
+    Vector hand = leftHand ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
     const double now = ThrowNowSec();
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    // The gun hand held at a wall (UpdateThrowableHandBlock): the throw
+    // leaves from the hand as drawn, not from the controller past the wall.
+    if (carryHand < 0 && leftHand == bmvr::g_LeftHanded)
+        hand += ControllerTrackingToWorld(body, GunTrackPos()) - ControllerTrackingToWorld(body, GunTrackPosRaw());
     const bool attack = carryHand < 0 && (m_HeldButtons.load(std::memory_order_acquire) & IN_ATTACK) != 0;
     if (!m_ThrowAttackHeld && attack)
         m_ThrowPressT = now;   // pin pulled

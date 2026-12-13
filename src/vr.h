@@ -1976,6 +1976,16 @@ public:
     // turns about the hand so it stays on this side of walls, also on swings
     // that would pass a wall between two frames. Called by UpdateGunWallBlock.
     void UpdateCrowbarWallBlock(float dt);
+    // Grenade / tripmine / satchel / snark in the gun hand: the hand box
+    // only, out as the gun shift. Called by UpdateGunWallBlock.
+    void UpdateThrowableHandBlock(const Vector& body, float dt);
+    // Tripmine (bmvr_tripmine_face_aim): the wall point in front of the hand
+    // (out of the mine's back), and the aim from the game's own eye onto it,
+    // which GetAimAngles hands the game: it traces from its eye, so the mine
+    // goes where the hand is (user 2026-12-13: it went on the wall above the
+    // hand). Per frame; invalid without a wall in reach.
+    void UpdateTripmineAim(const Vector& body);
+    void GunHandContactHaptics(bool touching, float depth, const Vector& grip, float dt);
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but
     // sweeps from where it was and slides along surfaces, so the drawn hand
@@ -2779,6 +2789,8 @@ private:
     Vector m_GunLowerShift{};      // tracking space, after the turn
     float m_GunLowerAmount = 0.f;  // 0 = raw .. 1 = fully lowered (eased, input thread)
     bool m_GunWallTouching = false;
+    bool m_TripmineAimValid = false; // UpdateTripmineAim, under m_ControllerMutex
+    QAngle m_TripmineAim{};
     float m_GunWallLastPulseDepth = 0.f;
     DWORD m_GunWallLastPulseMs = 0;
     DWORD m_GunWallClearSinceMs = 0;

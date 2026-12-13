@@ -17,8 +17,10 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include <d3d9.h>
+#include <d3dcompiler.h>
 #include "bmvr_seh.h"
 
 namespace
@@ -45,7 +47,6 @@ namespace
     // Same-column centers 2R apart. The flat-top hex in the 2R quad is only
     // ~1.64R tall, which leaves a gutter like the sketch (close, not touching).
     constexpr float kHexSize = (2.f * kRadiusHu) / kSqrt3;
-    constexpr float kHexDrawHu = kRadiusHu * 0.90f;
 
     void YawAroundZ(Vector& v, float yawDeg)
     {
@@ -57,6 +58,8 @@ namespace
         v.x = nx;
         v.y = ny;
     }
+
+    void KickWheelShaderCompile();
 
     Vector MenuPlayerBody(const VR* vr)
     {
@@ -840,120 +843,9 @@ namespace
     IDirect3DDevice9* g_WeaponIconDevice = nullptr;
     bool g_WeaponIconTried = false;
     bool g_WeaponIconBlueShift = false;
-    IDirect3DTexture9* g_RadialDefaultTex = nullptr;
-    IDirect3DTexture9* g_RadialHighlightTex = nullptr;
-    bool g_RadialTried = false;
 
     void RemapHevAmberToCalhoun(std::vector<unsigned char>& bgra);
 
-    bool DecodeVtfFileBgra(const wchar_t* path, bool remapAmber, bool stretchAlpha,
-        int& w, int& h, std::vector<unsigned char>& bgra)
-    {
-        std::vector<unsigned char> vtf;
-        if (!ReadFileBytes(path, vtf))
-            return false;
-        unsigned format = 0;
-        if (!DecodeVtfToBgra(vtf, w, h, bgra, &format))
-        {
-            Game::logMsg("Weapon menu radial vtf decode fail %ls fmt=%u size=%u",
-                path, format, static_cast<unsigned>(vtf.size()));
-            return false;
-        }
-        if (remapAmber)
-            RemapHevAmberToCalhoun(bgra);
-        if (stretchAlpha)
-        {
-            for (size_t i = 3; i < bgra.size(); i += 4)
-            {
-                const unsigned a = bgra[i];
-                bgra[i] = static_cast<unsigned char>((std::min)(255u, a * 2u));
-            }
-        }
-        return true;
-    }
-
-    bool LoadVtfTexture(IDirect3DDevice9* device, const wchar_t* path, IDirect3DTexture9** out,
-        bool remapAmber, bool stretchAlpha)
-    {
-        *out = nullptr;
-        int w = 0, h = 0;
-        std::vector<unsigned char> bgra;
-        if (!DecodeVtfFileBgra(path, remapAmber, stretchAlpha, w, h, bgra))
-            return false;
-        if (!UploadBgraTexture(device, w, h, bgra, out) || !*out)
-        {
-            Game::logMsg("Weapon menu radial upload fail %ls %dx%d", path, w, h);
-            return false;
-        }
-        Game::logMsg("Weapon menu radial loaded %ls %dx%d remap=%d stretchA=%d",
-            path, w, h, remapAmber ? 1 : 0, stretchAlpha ? 1 : 0);
-        return true;
-    }
-
-    void CollectRadialSearchDirs(std::vector<std::wstring>& dirs)
-    {
-        auto add = [&](std::wstring p) {
-            if (p.empty())
-                return;
-            while (!p.empty() && (p.back() == L'\\' || p.back() == L'/'))
-                p.pop_back();
-            if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES)
-                dirs.push_back(std::move(p));
-        };
-        wchar_t exe[MAX_PATH]{};
-        GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        std::wstring exeDir(exe);
-        const size_t slash = exeDir.find_last_of(L"\\/");
-        if (slash != std::wstring::npos)
-            exeDir.resize(slash);
-        add(exeDir + L"\\VR\\weapon_wheel");
-        add(exeDir + L"\\bin\\VR\\weapon_wheel");
-
-        HMODULE self = nullptr;
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
-            | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            reinterpret_cast<LPCWSTR>(&LoadVtfTexture), &self);
-        if (self)
-        {
-            wchar_t dll[MAX_PATH]{};
-            GetModuleFileNameW(self, dll, MAX_PATH);
-            std::wstring dllDir(dll);
-            const size_t ds = dllDir.find_last_of(L"\\/");
-            if (ds != std::wstring::npos)
-                dllDir.resize(ds);
-            add(dllDir + L"\\VR\\weapon_wheel");
-            add(dllDir);
-        }
-
-        add(L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life 2 VR\\hlvr\\materials\\HUD");
-        add(L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Black Mesa\\VR\\weapon_wheel");
-    }
-
-    void KickIconPreload();
-
-    void EnsureRadialTextures(IDirect3DDevice9* device)
-    {
-        if (!device)
-            return;
-        if (g_WeaponIconDevice && g_WeaponIconDevice != device)
-        {
-            g_RadialTried = false;
-            if (g_RadialDefaultTex)
-            {
-                g_RadialDefaultTex->Release();
-                g_RadialDefaultTex = nullptr;
-            }
-            if (g_RadialHighlightTex)
-            {
-                g_RadialHighlightTex->Release();
-                g_RadialHighlightTex = nullptr;
-            }
-        }
-        if (g_RadialTried)
-            return;
-        g_RadialTried = true;
-        KickIconPreload();
-    }
 
     // HEV HUD silhouettes are orange. Blue Shift / Azure Sheep use Calhoun
     // blue (same RGB as the pause-menu cursor). R↔B swap maps (255,176,0) to
@@ -1063,17 +955,6 @@ namespace
         g_WeaponIconDevice = nullptr;
         g_WeaponIconTried = false;
         g_WeaponIconBlueShift = false;
-        if (g_RadialDefaultTex)
-        {
-            g_RadialDefaultTex->Release();
-            g_RadialDefaultTex = nullptr;
-        }
-        if (g_RadialHighlightTex)
-        {
-            g_RadialHighlightTex->Release();
-            g_RadialHighlightTex = nullptr;
-        }
-        g_RadialTried = false;
         ReleaseHudIconCache();
     }
 
@@ -1166,7 +1047,7 @@ namespace
         return ExtractHudVtfByName(vpks, HudVtfNameForKind(kind), vtf);
     }
 
-    enum class PrepKind { Weapon, Hud, RadialDefault, RadialSelected };
+    enum class PrepKind { Weapon, Hud };
 
     struct PrepBlob
     {
@@ -1289,33 +1170,6 @@ namespace
                 continue;
             EnqueuePrep(std::move(blob));
             ++hud;
-        }
-        if (PrepStillCurrent(gen))
-        {
-            std::vector<std::wstring> dirs;
-            CollectRadialSearchDirs(dirs);
-            const wchar_t* names[2] = {
-                L"RadialMenu_Background_Default.vtf",
-                L"RadialMenu_Background_Selected.vtf"
-            };
-            for (int i = 0; i < 2 && PrepStillCurrent(gen); ++i)
-            {
-                bool got = false;
-                for (const auto& dir : dirs)
-                {
-                    PrepBlob blob;
-                    blob.kind = (i == 0) ? PrepKind::RadialDefault : PrepKind::RadialSelected;
-                    blob.generation = gen;
-                    const std::wstring path = dir + L"\\" + names[i];
-                    if (!DecodeVtfFileBgra(path.c_str(), wantBlue, i == 0, blob.w, blob.h, blob.bgra))
-                        continue;
-                    EnqueuePrep(std::move(blob));
-                    got = true;
-                    break;
-                }
-                if (!got)
-                    Game::logMsg("Weapon menu radial missing %ls", names[i]);
-            }
         }
         if (PrepStillCurrent(gen))
             Game::logMsg("HUD icon preload ready weapons=%d hud=%d", weapons, hud);
@@ -1447,18 +1301,6 @@ namespace
         case PrepKind::Hud:
             StoreHudTexture(blob.name, tex, wantBlue);
             Game::logMsg("Wrist HUD icon uploaded %s %dx%d", blob.name, blob.w, blob.h);
-            break;
-        case PrepKind::RadialDefault:
-            if (g_RadialDefaultTex)
-                g_RadialDefaultTex->Release();
-            g_RadialDefaultTex = tex;
-            Game::logMsg("Weapon menu radial uploaded default %dx%d", blob.w, blob.h);
-            break;
-        case PrepKind::RadialSelected:
-            if (g_RadialHighlightTex)
-                g_RadialHighlightTex->Release();
-            g_RadialHighlightTex = tex;
-            Game::logMsg("Weapon menu radial uploaded selected %dx%d", blob.w, blob.h);
             break;
         }
     }
@@ -1765,6 +1607,9 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
         m_WeaponMenuHover = -1;
         return;
     }
+    // The wheel's hologram shaders: built once on a worker thread, so the
+    // first open does not wait for them.
+    KickWheelShaderCompile();
 
     if (stickClickHeld && !m_WeaponMenuClickHeld)
     {
@@ -2150,6 +1995,266 @@ void VR::ApplyWeaponMenuWorldPose()
     }
 }
 
+namespace
+{
+    // Weapon wheel hologram (user 2026-12-12: no HL2VR files; the weapon
+    // holograms' animated VHS look, alive on the slot pointed at; no cost to
+    // the game). Everything but the game's own HUD icons is drawn from
+    // numbers by one small shader pair: the same flat-top hexes in the same
+    // places as before, the icons, the cursor ring. Eye-space vertices (as
+    // the gesture-zone holograms), so fwidth keeps every edge sharp and the
+    // scanlines fade to their average where finer than ~2 pixels (no
+    // shimmer). One time per frame, so both eyes match. The shaders compile
+    // on a worker thread at the first gameplay frame (no hitch at the first
+    // open); until then, or without d3dcompiler, the wheel is drawn flat.
+    // Hex apothem in slot radii: HL2VR's hex as the old wheel drew it (user
+    // 2026-12-12: keep its sizes). RadialMenu_Background_Default.vtf: the hex
+    // fills 450 x 376 of its 512 px, drawn in a 0.9 R half-size quad, so its
+    // outer edge sat 0.9 * 188 / 256 = 0.66 R from the centre; too small
+    // in the headset, 0.92 too big (user 2026-12-13): between. Spacing as
+    // before (OffsetToPlane, centres 2 R apart in a column).
+    constexpr float kHexApothemR = 0.8f;
+    const char kWheelVs[] = R"HLSL(
+float4 gProj : register(c0);   // x, y = scale (right, up); z, w = off-center offset (x, y)
+struct VS_IN { float3 pos : POSITION0; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
+struct VS_OUT { float4 pos : POSITION0; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
+VS_OUT main(VS_IN i)
+{
+    VS_OUT o;
+    float z = i.pos.z;
+    o.pos = float4(i.pos.x * gProj.x + gProj.z * z, i.pos.y * gProj.y + gProj.w * z, z - 1.0, z);
+    o.a = i.a;
+    o.b = i.b;
+    o.c = i.c;
+    return o;
+}
+)HLSL";
+
+    const char kWheelPs[] = R"HLSL(
+sampler2D gTex : register(s0);
+float4 gTime : register(c0);   // x = time (s), y = tape flicker, z = open 0..1, w = glitch 0..1
+float4 gBase : register(c1);   // rgb = glow colour (amber / Calhoun blue)
+float4 gHot : register(c2);    // rgb = hot core
+float4 gDry : register(c3);    // rgb = empty-weapon red
+float4 gShape : register(c4);  // x = hex apothem, y = cursor radius (slot radii)
+float4 gNoise : register(c5);  // x = glitch seed, y = tracking band row (wheel R), z = frame noise seed
+// a.xy = shape coords (slot radii) or icon uv, a.z = icon uv per slot radius;
+// b = hover 0..1, equipped, dry, seconds since hovered; c.xy = place on the
+// wheel (slot radii), c.z = mode.
+struct PS_IN { float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
+
+float Hash(float n) { return frac(sin(n) * 43758.5453); }
+// Thin dark lines, faded to their average where finer than ~2 pixels.
+float Lines(float x, float width)
+{
+    float w = max(fwidth(x), 1e-4);
+    float d = abs(frac(x) - 0.5) * 2.0;
+    float l = smoothstep(1.0 - width - w, 1.0 - width + w, d);
+    return lerp(width, l, saturate(1.0 - w * 1.5));
+}
+// Flat-top hexagon, r = apothem; < 0 inside.
+float HexSd(float2 p, float r)
+{
+    const float3 k = float3(-0.866025404, 0.5, 0.577350269);
+    p = abs(p);
+    p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
+    p -= float2(clamp(p.x, -k.z * r, k.z * r), r);
+    return length(p) * sign(p.y);
+}
+float Band(float d, float halfW, float px)
+{
+    return 1.0 - smoothstep(halfW - px, halfW + px, abs(d));
+}
+// Sideways shift of a tape row at wheel height y (slot radii): a faint
+// line wobble always (time-base error), the rows in the tracking band
+// more, and in a glitch the whole wheel tears in blocks of rows.
+float RowShift(float y, float g, float inBand)
+{
+    float row = floor(y * 24.0);
+    float wobble = (Hash(row * 1.31 + gNoise.z) - 0.5) * 0.008;
+    float track = (Hash(row * 2.17 + gNoise.z * 1.7) - 0.5) * 0.035 * inBand;
+    float block = floor(y * 2.2 + Hash(gNoise.x) * 4.0);
+    float tear = (Hash(block * 7.31 + gNoise.x) - 0.5) * 0.28 * g;
+    float fine = (Hash(row * 0.73 + gNoise.x * 3.1) - 0.5) * 0.04 * g;
+    return wobble + track + tear + fine;
+}
+
+float4 main(PS_IN i) : COLOR0
+{
+    float t = gTime.x;
+    float flicker = gTime.y;
+    float g = gTime.w;
+    float mode = i.c.z;
+    float hover = saturate(i.b.x);
+    float equipped = i.b.y;
+    float dry = i.b.z;
+    float age = i.b.w;
+    float pulse = 0.5 + 0.5 * sin(t * 4.4);
+    float3 base = lerp(gBase.rgb, gDry.rgb, dry);
+    float3 hot = lerp(gHot.rgb, float3(1.0, 0.74, 0.68), dry);
+    // Opening: rows light from the middle out over 0.15 s.
+    float reveal = saturate(gTime.z * 2.4 - length(i.c.xy) * 0.2);
+    // Tape: the tracking band drifting up the wheel, this row's shift.
+    float inBand = exp(-abs(i.c.y - gNoise.y) * 5.0);
+    float shift = RowShift(i.c.y, g, inBand);
+    float2 w = float2(i.c.x + shift, i.c.y);
+    // Fine static interlace lines (dark); a small jump in level in a glitch.
+    float scanDark = Lines(w.y * 30.0, 0.4);
+    float level = (1.0 - 0.22 * scanDark) * flicker * (1.0 + 0.2 * g * Hash(floor(w.y * 2.2) + gNoise.x));
+    // Colour bleed: faint on the slot pointed at, a little more in a glitch (user 2026-12-12: toned down).
+    float bleed = 0.006 * hover + 0.025 * g;
+
+    if (mode > 1.5)
+    {
+        // Cursor: a crisp ring with a soft halo, near white; tears with the wheel.
+        float2 q = i.a.xy + float2(shift, 0.0);
+        float d = length(q) - gShape.y;
+        float px = max(fwidth(d), 1e-4);
+        float ring = Band(d, 0.022, px);
+        float halo = exp(-abs(d) * 26.0) * 0.45;
+        float3 c = lerp(hot, float3(1.0, 1.0, 1.0), 0.65) * (ring * 1.15 + halo) * (0.92 + 0.08 * flicker);
+        float dr = length(q + float2(bleed * 1.5, 0.0)) - gShape.y;
+        c += float3(1.0, 0.18, 0.06) * Band(dr, 0.022, px) * 0.3 * g;
+        return float4(c * reveal, 0.0);
+    }
+    if (mode > 0.5)
+    {
+        // Icon: the game's HUD art, bright, on the tape.
+        float2 uv = i.a.xy + float2(shift * i.a.z, 0.0);
+        float4 tex = tex2D(gTex, uv);
+        float ca = bleed * abs(i.a.z);
+        float aR = tex2D(gTex, uv + float2(ca, 0.0)).a;
+        float aB = tex2D(gTex, uv - float2(ca, 0.0)).a;
+        float lum = dot(tex.rgb, float3(0.3, 0.59, 0.11));
+        float3 col = lerp(tex.rgb, gDry.rgb * (0.6 + lum), dry);
+        col = lerp(col, lerp(col, float3(1.0, 1.0, 1.0), 0.4), hover);
+        float k = (1.15 + 0.45 * hover + 0.15 * hover * pulse) * level;
+        float3 c = col * tex.a * k;
+        c += float3(1.0, 0.18, 0.06) * max(aR - tex.a, 0.0) * 0.4;
+        c += float3(0.12, 0.55, 1.0) * max(aB - tex.a, 0.0) * 0.4;
+        c += base * tex.a * 0.25;   // a little of the wheel's glow on the art
+        return float4(c * reveal, tex.a * 0.55 * reveal);
+    }
+
+    // Hex.
+    float2 p = i.a.xy + float2(shift, 0.0);
+    float apo = gShape.x;
+    float d = HexSd(p, apo);
+    float px = max(fwidth(d), 1e-4);
+    float inside = 1.0 - smoothstep(-px, px, d);
+    // Outline just inside the edge: thin idle, thicker and hot pointed at,
+    // with the tape's red / blue fringe either side.
+    float ow = 0.018 + 0.022 * hover;
+    float edge = Band(d + ow, ow, px);
+    float edgeR = Band(HexSd(p + float2(bleed, 0.0), apo) + ow, ow, px);
+    float edgeB = Band(HexSd(p - float2(bleed, 0.0), apo) + ow, ow, px);
+    // Glow up the inside walls, a halo outside.
+    float inner = inside * exp(d * (9.0 - 3.0 * hover));
+    float outer = (1.0 - inside) * exp(-max(d, 0.0) * (16.0 - 8.0 * hover));
+    // The body.
+    float body = inside * (0.06 + 0.07 * hover) + inner * (0.22 + 0.30 * hover + 0.10 * hover * pulse);
+    // Pointed at: a flash as it lights, then a bright band sweeping up
+    // through it about once a second.
+    float boot = hover * exp(-age * 9.0);
+    float sweepY = frac(age * 0.85) * 2.4 - 1.2;
+    float sweep = inside * exp(-abs(p.y - sweepY) * 9.0) * hover;
+    // Equipped: an inner frame.
+    float eq = Band(d + 0.13, 0.009, px) * equipped;
+    float3 edgeCol = lerp(base, hot, 0.25 + 0.75 * hover);
+    float3 c = base * body;
+    c += edgeCol * edge * (0.85 + 0.45 * hover + 0.25 * hover * pulse);
+    c += float3(1.0, 0.18, 0.06) * max(edgeR - edge, 0.0) * 0.35;
+    c += float3(0.12, 0.55, 1.0) * max(edgeB - edge, 0.0) * 0.35;
+    c += lerp(base, hot, 0.4 * hover) * outer * (0.16 + 0.55 * hover + 0.25 * hover * pulse);
+    c += hot * (sweep * 0.32 + boot * inside * 0.55);
+    c += edgeCol * eq * (0.7 - 0.3 * hover);
+    c *= level;
+    float a = inside * (0.6 + 0.12 * hover);
+    return float4(c * reveal, a * reveal);
+}
+)HLSL";
+
+    struct WheelVert
+    {
+        float x, y, z;   // eye space (right, up, forward)
+        float a[4];
+        float b[4];
+        float c[4];
+    };
+    constexpr DWORD kWheelFvf = D3DFVF_XYZ | D3DFVF_TEX3 | D3DFVF_TEXCOORDSIZE4(0)
+        | D3DFVF_TEXCOORDSIZE4(1) | D3DFVF_TEXCOORDSIZE4(2);
+
+    struct WheelShaderCode
+    {
+        std::atomic<int> state{ 0 };   // 0 not started, 1 compiling, 2 ready, 3 failed
+        std::vector<DWORD> vs, ps;
+    };
+    WheelShaderCode g_WheelCode;
+
+    struct WheelShaders
+    {
+        IDirect3DDevice9* device = nullptr;
+        IDirect3DVertexShader9* vs = nullptr;
+        IDirect3DPixelShader9* ps = nullptr;
+    };
+    WheelShaders g_WheelShaders;
+
+    void KickWheelShaderCompile()
+    {
+        int expect = 0;
+        if (!g_WheelCode.state.compare_exchange_strong(expect, 1, std::memory_order_acq_rel))
+            return;
+        std::thread([] {
+            HMODULE dll = LoadLibraryA("d3dcompiler_47.dll");
+            if (!dll)
+                dll = LoadLibraryA("d3dcompiler_43.dll");
+            using Compile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const void*, void*, LPCSTR, LPCSTR, UINT, UINT,
+                ID3DBlob**, ID3DBlob**);
+            auto compile = dll ? reinterpret_cast<Compile>(GetProcAddress(dll, "D3DCompile")) : nullptr;
+            auto build = [&](const char* src, size_t len, const char* target, std::vector<DWORD>& out) -> bool {
+                ID3DBlob* code = nullptr;
+                ID3DBlob* err = nullptr;
+                const HRESULT hr = compile(src, len, "weapon_wheel.hlsl", nullptr, nullptr, "main", target, 0, 0, &code, &err);
+                const bool ok = SUCCEEDED(hr) && code && code->GetBufferSize() >= 4;
+                if (ok)
+                {
+                    out.resize((code->GetBufferSize() + 3) / 4);
+                    std::memcpy(out.data(), code->GetBufferPointer(), code->GetBufferSize());
+                }
+                else
+                    Game::logMsg("Weapon wheel hologram: %s compile failed: %s", target,
+                        err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
+                if (code)
+                    code->Release();
+                if (err)
+                    err->Release();
+                return ok;
+            };
+            if (!compile)
+                Game::logMsg("Weapon wheel hologram: D3DCompile missing, the wheel is drawn flat");
+            const bool ok = compile && build(kWheelVs, sizeof(kWheelVs) - 1, "vs_3_0", g_WheelCode.vs)
+                && build(kWheelPs, sizeof(kWheelPs) - 1, "ps_3_0", g_WheelCode.ps);
+            g_WheelCode.state.store(ok ? 2 : 3, std::memory_order_release);
+        }).detach();
+    }
+
+    // Render thread. False = draw the flat wheel.
+    bool WheelShadersFor(IDirect3DDevice9* device)
+    {
+        if (g_WheelCode.state.load(std::memory_order_acquire) != 2)
+            return false;
+        if (g_WheelShaders.device == device)
+            return g_WheelShaders.vs && g_WheelShaders.ps;
+        // A new device: the old shaders went with the old one.
+        g_WheelShaders = WheelShaders{};
+        g_WheelShaders.device = device;
+        const bool ok = SUCCEEDED(device->CreateVertexShader(g_WheelCode.vs.data(), &g_WheelShaders.vs)) && g_WheelShaders.vs
+            && SUCCEEDED(device->CreatePixelShader(g_WheelCode.ps.data(), &g_WheelShaders.ps)) && g_WheelShaders.ps;
+        Game::logMsg("Weapon wheel hologram: shaders %s", ok ? "ready" : "unavailable, the wheel is drawn flat");
+        return ok;
+    }
+}
+
 void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
 {
@@ -2157,7 +2262,6 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         return;
     ApplyWeaponMenuWorldPose();
     EnsureWeaponIcons(device);
-    EnsureRadialTextures(device);
     const float pixelAspect = (h > 0) ? (static_cast<float>(w) / static_cast<float>(h)) : m_Aspect;
     const float aspect = m_OffCenterActive ? m_OffCenterAspect
         : (bmvr::UseGbMatchViewLock() && m_Aspect > 0.1f) ? m_Aspect : pixelAspect;
@@ -2180,17 +2284,6 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const float ndcY = ((y * rhw) * aspect) / tanHalf * ocSy + ocOy;
         sx = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
         sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
-        return true;
-    };
-
-    auto projectCircle = [&](const Vector& center, float rHu, float* xs, float* ys, float* rhws) -> bool {
-        for (int k = 0; k <= kCircleSegs; ++k)
-        {
-            const float ang = static_cast<float>(k) * (360.f / kCircleSegs);
-            if (!project(CirclePlanePoint(center, m_WeaponMenuRight, m_WeaponMenuUp, rHu, ang),
-                xs[k], ys[k], rhws[k]))
-                return false;
-        }
         return true;
     };
 
@@ -2232,6 +2325,282 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
     };
 
+    // The icon quad of a slot: the game's HUD art at its own aspect.
+    auto iconHalf = [&](IDirect3DTexture9* icon, float& halfW, float& halfH) {
+        halfW = kRadiusHu * 0.62f;
+        halfH = kRadiusHu * 0.38f;
+        D3DSURFACE_DESC desc{};
+        if (icon && SUCCEEDED(icon->GetLevelDesc(0, &desc)) && desc.Width > 0 && desc.Height > 0)
+        {
+            const float srcAspect = static_cast<float>(desc.Width) / static_cast<float>(desc.Height);
+            halfW = kRadiusHu * 0.58f;
+            halfH = halfW / srcAspect;
+            if (halfH > kRadiusHu * 0.42f)
+            {
+                halfH = kRadiusHu * 0.42f;
+                halfW = halfH * srcAspect;
+            }
+        }
+    };
+
+    // The cursor: from the hand of the frame being drawn
+    // (WeaponMenuCursorForDraw), like the wheel and the hand around it.
+    float cx = m_WeaponMenuHandX, cy = m_WeaponMenuHandY;
+    WeaponMenuCursorForDraw(cx, cy);
+
+    // One time per frame (the present tick), so both eyes match: the clock,
+    // the tape flicker, the glitch, the noise seeds, each slot's hover level.
+    static uint32_t s_tick = ~0u;
+    static float s_t = 0.f, s_openT = 0.f, s_flicker = 1.f, s_glitch = 0.f;
+    static float s_glitchAt = -10.f, s_glitchLen = 0.f, s_glitchAmp = 0.f, s_nextGlitch = 0.f;
+    static float s_noise[4]{};
+    static float s_hoverLvl[kMaxMenuSlots]{}, s_hoverAt[kMaxMenuSlots]{};
+    static int s_prevHover = -1;
+    if (m_PresentTick != s_tick)
+    {
+        const bool fresh = s_tick == ~0u || m_PresentTick - s_tick > 3;   // not drawn last frames: just opened
+        s_tick = m_PresentTick;
+        LARGE_INTEGER f{}, c{};
+        QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&c);
+        const float t = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
+        float dt = t - s_t;
+        if (dt < 0.f || dt > 0.1f)
+            dt = 0.011f;
+        s_t = t;
+        auto hash = [](float n) { const float x = std::sin(n) * 43758.5453f; return x - std::floor(x); };
+        // Milder than the reload guides: the wheel is read at a glance.
+        s_flicker = 0.88f + 0.12f * hash(std::floor(t * 14.f));
+        if (fresh)
+        {
+            s_openT = t;
+            s_prevHover = -1;
+            for (int i = 0; i < kMaxMenuSlots; ++i)
+                s_hoverLvl[i] = 0.f;
+            // The tape catching as the wheel comes up.
+            s_glitchAt = t;
+            s_glitchLen = 0.12f;
+            s_glitchAmp = 0.5f;
+            s_nextGlitch = t + 1.5f + 1.5f * hash(t * 3.1f);
+        }
+        // Glitch bursts tearing the whole wheel (user 2026-12-12: all of
+        // it; then: a middle ground between a rare single row and bursts
+        // every 0.5-1.8 s): every 1.5-3.5 s, 60-140 ms long, stuttering on
+        // and off inside the burst; rarely a second hit right after.
+        if (t >= s_nextGlitch)
+        {
+            s_glitchAt = t;
+            s_glitchLen = 0.06f + 0.08f * hash(t * 1.7f);
+            s_glitchAmp = 0.35f + 0.4f * hash(t * 2.3f);
+            s_nextGlitch = t + (hash(t * 5.9f) < 0.1f ? 0.3f : 1.5f + 2.f * hash(t * 4.1f));
+        }
+        const float since = t - s_glitchAt;
+        s_glitch = (since >= 0.f && since < s_glitchLen)
+            ? s_glitchAmp * (hash(std::floor(t * 30.f) * 0.71f) > 0.3f ? 1.f : 0.35f) : 0.f;
+        // Shader seeds kept small (GPU sin loses precision on big numbers):
+        // glitch rows change 24 times a second, the row wobble 30, the
+        // tracking band drifts up through the wheel every ~14 s.
+        s_noise[0] = std::fmod(std::floor(t * 24.f), 89.f) * 2.11f + 0.5f;
+        s_noise[1] = (t * 0.07f - std::floor(t * 0.07f)) * 12.f - 6.f;
+        s_noise[2] = std::fmod(std::floor(t * 30.f), 97.f) * 1.37f;
+        s_noise[3] = 0.f;
+        if (m_WeaponMenuHover != s_prevHover && m_WeaponMenuHover >= 0 && m_WeaponMenuHover < kMaxMenuSlots)
+            s_hoverAt[m_WeaponMenuHover] = t;
+        s_prevHover = m_WeaponMenuHover;
+        // In fast (45 ms), out a little slower (90 ms): the pointed slot
+        // lights at once, the one left fades rather than blinks.
+        for (int i = 0; i < kMaxMenuSlots; ++i)
+        {
+            const float target = i == m_WeaponMenuHover ? 1.f : 0.f;
+            const float tau = target > s_hoverLvl[i] ? 0.045f : 0.09f;
+            s_hoverLvl[i] += (target - s_hoverLvl[i]) * (1.f - expf(-dt / tau));
+        }
+    }
+
+    const bool blue = bmvr::UseBlueHud();
+    if (WheelShadersFor(device))
+    {
+        // Eye-space quads; the shader draws each shape from its own
+        // coordinates in slot radii (R), so edges stay sharp at any size.
+        auto eyeSpace = [&](const Vector& world, float* out) {
+            const Vector d = world - eyeOrig;
+            out[0] = d.Dot(right);
+            out[1] = d.Dot(up);
+            out[2] = d.Dot(fwd);
+        };
+        auto quad = [&](std::vector<WheelVert>& v, const Vector& center, float halfW, float halfH,
+                        float mode, const float* b, float wheelX, float wheelY, bool texUv, bool mirrorU) {
+            const float sx[4] = { -1.f, 1.f, -1.f, 1.f };
+            const float sy[4] = { 1.f, 1.f, -1.f, -1.f };
+            WheelVert c[4];
+            for (int k = 0; k < 4; ++k)
+            {
+                eyeSpace(center + m_WeaponMenuRight * (sx[k] * halfW) + m_WeaponMenuUp * (sy[k] * halfH), &c[k].x);
+                const float lx = sx[k] * halfW / kRadiusHu, ly = sy[k] * halfH / kRadiusHu;
+                if (texUv)
+                {
+                    const bool left = sx[k] < 0.f;
+                    c[k].a[0] = (left != mirrorU) ? 0.f : 1.f;
+                    c[k].a[1] = sy[k] > 0.f ? 0.f : 1.f;
+                }
+                else
+                {
+                    c[k].a[0] = lx;
+                    c[k].a[1] = ly;
+                }
+                // Icons: texture u per slot radius along +right (the tape shifts rows in slot radii).
+                c[k].a[2] = texUv ? (mirrorU ? -1.f : 1.f) * kRadiusHu / (2.f * halfW) : 0.f;
+                c[k].a[3] = 0.f;
+                for (int j = 0; j < 4; ++j)
+                    c[k].b[j] = b[j];
+                c[k].c[0] = wheelX + lx;
+                c[k].c[1] = wheelY + ly;
+                c[k].c[2] = mode;
+                c[k].c[3] = 0.f;
+            }
+            v.push_back(c[0]); v.push_back(c[1]); v.push_back(c[2]);
+            v.push_back(c[2]); v.push_back(c[1]); v.push_back(c[3]);
+        };
+
+        std::vector<WheelVert> hexes;
+        hexes.reserve(static_cast<size_t>(m_WeaponMenuCount) * 6);
+        const float hexQuad = kRadiusHu * kHexApothemR / (kSqrt3 * 0.5f) + kRadiusHu * 0.45f;  // circumradius + halo
+        for (int i = 0; i < m_WeaponMenuCount; ++i)
+        {
+            const WeaponMenuSlot& slot = m_WeaponMenuSlots[i];
+            const float b[4] = { s_hoverLvl[i], slot.equipped ? 1.f : 0.f,
+                (slot.dry && !slot.emptyHand) ? 1.f : 0.f, s_t - s_hoverAt[i] };
+            quad(hexes, slot.center, hexQuad, hexQuad, 0.f, b,
+                slot.planeX / kRadiusHu, slot.planeY / kRadiusHu, false, false);
+        }
+
+        const float open = std::clamp((s_t - s_openT) / 0.15f, 0.f, 1.f);
+        const float time[4] = { s_t, s_flicker, open, s_glitch };
+        const float base[4] = { blue ? 0.18f : 1.f, blue ? 0.60f : 0.58f, blue ? 1.f : 0.07f, 1.f };
+        const float hot[4] = { blue ? 0.72f : 1.f, blue ? 0.92f : 0.88f, blue ? 1.f : 0.50f, 1.f };
+        const float dryCol[4] = { 1.f, 0.20f, 0.14f, 1.f };
+        const float shape[4] = { kHexApothemR, kCursorRadiusHu / kRadiusHu, 0.f, 0.f };
+        const float proj[4] = { ocSx / tanHalf, ocSy * aspect / tanHalf, ocOx, ocOy };
+
+        IDirect3DVertexShader9* oldVs = nullptr;
+        IDirect3DPixelShader9* oldPs = nullptr;
+        device->GetVertexShader(&oldVs);
+        device->GetPixelShader(&oldPs);
+        DWORD oldZ = 0, oldCull = 0;
+        device->GetRenderState(D3DRS_ZENABLE, &oldZ);
+        device->GetRenderState(D3DRS_CULLMODE, &oldCull);
+        device->SetVertexShader(g_WheelShaders.vs);
+        device->SetPixelShader(g_WheelShaders.ps);
+        device->SetVertexShaderConstantF(0, proj, 1);
+        device->SetPixelShaderConstantF(0, time, 1);
+        device->SetPixelShaderConstantF(1, base, 1);
+        device->SetPixelShaderConstantF(2, hot, 1);
+        device->SetPixelShaderConstantF(3, dryCol, 1);
+        device->SetPixelShaderConstantF(4, shape, 1);
+        device->SetPixelShaderConstantF(5, s_noise, 1);
+        device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+        device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+        device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        // Premultiplied: rgb adds light, alpha darkens what is behind a hex.
+        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+        device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+        device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+        device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+        device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+        device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        device->SetTexture(0, nullptr);
+        device->SetFVF(kWheelFvf);
+        if (!hexes.empty())
+            device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(hexes.size() / 3), hexes.data(), sizeof(WheelVert));
+
+        // Icons (the game's HUD art, the VR gear), one texture each.
+        int glyphSlots[kMaxMenuSlots];
+        int glyphCount = 0;
+        for (int i = 0; i < m_WeaponMenuCount; ++i)
+        {
+            const WeaponMenuSlot& slot = m_WeaponMenuSlots[i];
+            IDirect3DTexture9* tex = nullptr;
+            float halfW = 0.f, halfH = 0.f;
+            bool mirror = false;
+            if (slot.settingsGear)
+            {
+                tex = SettingsGearTexture(device);
+                halfW = kRadiusHu * 0.62f;
+                halfH = kRadiusHu * 0.31f;
+                // m_WeaponMenuRight = up x fwd points left in Source; text
+                // must not come out mirrored.
+                mirror = true;
+            }
+            else
+            {
+                const bool showIcon = slot.entityIndex > 0 || (!slot.emptyHand && slot.kind > 0);
+                if (!showIcon)
+                    continue;
+                tex = (slot.kind > 0 && slot.kind < KindCount) ? g_WeaponIconTex[slot.kind] : nullptr;
+                if (!tex)
+                {
+                    glyphSlots[glyphCount++] = i;   // not loaded yet: the flat glyph, below
+                    continue;
+                }
+                iconHalf(tex, halfW, halfH);
+            }
+            if (!tex)
+                continue;
+            std::vector<WheelVert> iv;
+            iv.reserve(6);
+            const float b[4] = { s_hoverLvl[i], slot.equipped ? 1.f : 0.f,
+                (slot.dry && !slot.emptyHand) ? 1.f : 0.f, s_t - s_hoverAt[i] };
+            quad(iv, slot.center, halfW, halfH, 1.f, b, slot.planeX / kRadiusHu, slot.planeY / kRadiusHu, true, mirror);
+            device->SetTexture(0, tex);
+            device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, iv.data(), sizeof(WheelVert));
+        }
+        device->SetTexture(0, nullptr);
+
+        {
+            std::vector<WheelVert> cv;
+            cv.reserve(6);
+            const float b[4] = { 1.f, 0.f, 0.f, 10.f };
+            const Vector cursor = m_WeaponMenuOrigin + m_WeaponMenuRight * cx + m_WeaponMenuUp * cy;
+            const float half = kCursorRadiusHu + kRadiusHu * 0.25f;
+            quad(cv, cursor, half, half, 2.f, b, cx / kRadiusHu, cy / kRadiusHu, false, false);
+            device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, cv.data(), sizeof(WheelVert));
+        }
+
+        device->SetVertexShader(oldVs);
+        device->SetPixelShader(oldPs);
+        if (oldVs)
+            oldVs->Release();
+        if (oldPs)
+            oldPs->Release();
+        device->SetRenderState(D3DRS_ZENABLE, oldZ);
+        device->SetRenderState(D3DRS_CULLMODE, oldCull);
+        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+        device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+        // Icons still loading: their flat glyphs.
+        const WheelPalette pal = MakeWheelPalette();
+        for (int g = 0; g < glyphCount; ++g)
+        {
+            const WeaponMenuSlot& slot = m_WeaponMenuSlots[glyphSlots[g]];
+            const bool hover = glyphSlots[g] == m_WeaponMenuHover;
+            const bool dry = slot.dry && !slot.emptyHand;
+            const D3DCOLOR tint = dry ? D3DCOLOR_ARGB(180, 255, 0, 0) : (hover ? pal.glyphHover : pal.glyphIdle);
+            float gsx = 0.f, gsy = 0.f, rhw0 = 1.f, rx = 0.f, ry = 0.f, rhw1 = 1.f;
+            if (project(slot.center, gsx, gsy, rhw0) && project(slot.center + m_WeaponMenuRight * kRadiusHu, rx, ry, rhw1))
+            {
+                const float glyph = sqrtf((rx - gsx) * (rx - gsx) + (ry - gsy) * (ry - gsy)) * 0.28f;
+                DrawKindIcon(device, gsx, gsy, glyph, static_cast<WeaponKind>(slot.kind), tint);
+            }
+        }
+        device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        return;
+    }
+
+    // Flat wheel: before the hologram shaders are ready (they compile on a
+    // worker thread at the first gameplay frame) or without d3dcompiler.
+    // Same shapes, plain fills and outlines.
     device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
     device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
     device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
@@ -2243,136 +2612,92 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-
     const WheelPalette pal = MakeWheelPalette();
-    const float radiusHu = kRadiusHu;
-
-    // HL2VR DrawCircle is VGUI DrawTexturedRect (alpha blend), not a world
-    // UnlitGeneric pass. $additive on the VMT is unused by that path.
+    const float circum = kRadiusHu * kHexApothemR / (kSqrt3 * 0.5f);
     for (int i = 0; i < m_WeaponMenuCount; ++i)
     {
         const WeaponMenuSlot& slot = m_WeaponMenuSlots[i];
-        const bool hover = (i == m_WeaponMenuHover);
-        IDirect3DTexture9* radial = hover ? g_RadialHighlightTex : g_RadialDefaultTex;
-        if (!radial)
-            radial = g_RadialDefaultTex;
-        if (!radial)
-            continue;
-        const D3DCOLOR hexTint = hover ? pal.frameHover : pal.frameEquipped;
-        drawTexturedQuad(radial, slot.center, kHexDrawHu, kHexDrawHu, hexTint);
-    }
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-    for (int i = 0; i < m_WeaponMenuCount; ++i)
-    {
-        IDirect3DTexture9* outline = g_RadialDefaultTex;
-        if (!outline)
-            continue;
-        drawTexturedQuad(outline, m_WeaponMenuSlots[i].center,
-            kHexDrawHu, kHexDrawHu, (pal.frameEquipped & 0x00FFFFFF) | 0x64000000);
-    }
-    if (m_WeaponMenuHover >= 0 && m_WeaponMenuHover < m_WeaponMenuCount)
-    {
-        IDirect3DTexture9* glow = g_RadialHighlightTex ? g_RadialHighlightTex : g_RadialDefaultTex;
-        if (glow)
+        const bool hover = i == m_WeaponMenuHover;
+        const bool dry = slot.dry && !slot.emptyHand;
+        const D3DCOLOR fill = dry ? (hover ? pal.fillDryHover : pal.fillDryIdle) : (hover ? pal.fillHover : pal.fillIdle);
+        const D3DCOLOR frame = dry ? (hover ? pal.frameDryHover : pal.frameDryIdle)
+                                   : (hover ? pal.frameHover : (slot.equipped ? pal.frameEquipped : pal.frameIdle));
+        MenuVert fan[8]{};
+        MenuVert edge[14]{};
+        bool ok = project(slot.center, fan[0].x, fan[0].y, fan[0].rhw);
+        fan[0].color = fill;
+        const float inner = circum - kRadiusHu * (hover ? 0.07f : 0.04f);
+        for (int k = 0; k <= 6 && ok; ++k)
         {
-            drawTexturedQuad(glow, m_WeaponMenuSlots[m_WeaponMenuHover].center,
-                kHexDrawHu, kHexDrawHu, pal.glow);
+            const float ang = static_cast<float>(k % 6) * 60.f;
+            MenuVert& v = fan[k + 1];
+            ok = project(CirclePlanePoint(slot.center, m_WeaponMenuRight, m_WeaponMenuUp, circum, ang), v.x, v.y, v.rhw);
+            v.color = fill;
+            edge[k * 2] = v;
+            edge[k * 2].color = frame;
+            MenuVert& vi = edge[k * 2 + 1];
+            ok = ok && project(CirclePlanePoint(slot.center, m_WeaponMenuRight, m_WeaponMenuUp, inner, ang), vi.x, vi.y, vi.rhw);
+            vi.color = frame;
         }
+        if (!ok)
+            continue;
+        device->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, 6, fan, sizeof(MenuVert));
+        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 12, edge, sizeof(MenuVert));
     }
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-
     for (int i = 0; i < m_WeaponMenuCount; ++i)
     {
         const WeaponMenuSlot& slot = m_WeaponMenuSlots[i];
-        const bool hover = (i == m_WeaponMenuHover);
+        const bool hover = i == m_WeaponMenuHover;
         const bool dry = slot.dry && !slot.emptyHand;
         if (slot.settingsGear)
         {
             if (IDirect3DTexture9* gear = SettingsGearTexture(device))
-                // m_WeaponMenuRight = up x fwd points left in Source;
-                // text must not come out mirrored.
-                drawTexturedQuad(gear, slot.center, radiusHu * 0.62f, radiusHu * 0.31f,
+                drawTexturedQuad(gear, slot.center, kRadiusHu * 0.62f, kRadiusHu * 0.31f,
                     hover ? D3DCOLOR_XRGB(255, 255, 255) : pal.tintIdle, true);
             continue;
         }
         const bool showIcon = slot.entityIndex > 0 || (!slot.emptyHand && slot.kind > 0);
         if (!showIcon)
             continue;
-
-        const int kind = slot.kind;
-        IDirect3DTexture9* icon = (kind > 0 && kind < KindCount) ? g_WeaponIconTex[kind] : nullptr;
-        const D3DCOLOR tint = dry
-            ? D3DCOLOR_ARGB(180, 255, 0, 0)
-            : (hover ? D3DCOLOR_XRGB(255, 255, 255) : pal.tintIdle);
+        IDirect3DTexture9* icon = (slot.kind > 0 && slot.kind < KindCount) ? g_WeaponIconTex[slot.kind] : nullptr;
+        const D3DCOLOR tint = dry ? D3DCOLOR_ARGB(180, 255, 0, 0) : (hover ? D3DCOLOR_XRGB(255, 255, 255) : pal.tintIdle);
         if (icon)
         {
-            float halfW = radiusHu * 0.62f;
-            float halfH = radiusHu * 0.38f;
-            D3DSURFACE_DESC desc{};
-            if (SUCCEEDED(icon->GetLevelDesc(0, &desc)) && desc.Width > 0 && desc.Height > 0)
-            {
-                const float srcAspect = static_cast<float>(desc.Width) / static_cast<float>(desc.Height);
-                halfW = radiusHu * 0.58f;
-                halfH = halfW / srcAspect;
-                if (halfH > radiusHu * 0.42f)
-                {
-                    halfH = radiusHu * 0.42f;
-                    halfW = halfH * srcAspect;
-                }
-            }
+            float halfW = 0.f, halfH = 0.f;
+            iconHalf(icon, halfW, halfH);
             drawTexturedQuad(icon, slot.center, halfW, halfH, tint);
         }
         else
         {
             float gsx = 0.f, gsy = 0.f, rhw0 = 1.f, rx = 0.f, ry = 0.f, rhw1 = 1.f;
-            if (project(slot.center, gsx, gsy, rhw0)
-                && project(slot.center + m_WeaponMenuRight * radiusHu, rx, ry, rhw1))
+            if (project(slot.center, gsx, gsy, rhw0) && project(slot.center + m_WeaponMenuRight * kRadiusHu, rx, ry, rhw1))
             {
                 const float glyph = sqrtf((rx - gsx) * (rx - gsx) + (ry - gsy) * (ry - gsy)) * 0.28f;
-                DrawKindIcon(device, gsx, gsy, glyph,
-                    static_cast<WeaponKind>(slot.kind), tint);
+                DrawKindIcon(device, gsx, gsy, glyph, static_cast<WeaponKind>(slot.kind), tint);
             }
         }
     }
-
     {
-        // HL2VR: DrawSetColor(255,255,255,255); DrawOutlinedCircle(x, y, 10, 16).
-        // One VGUI pixel on the 1024px / 20 HU panel.
+        // HL2VR-sized ring: one VGUI pixel on the 1024 px / 20 HU panel.
         constexpr int kCursorSegs = 16;
         constexpr float kCursorStrokeHu = kSelectSizeHu / static_cast<float>(kPanelPx);
-        // From the hand of the frame being drawn (WeaponMenuCursorForDraw),
-        // like the wheel and the hand around it: no smoothing needed. The
-        // 20 ms filter here (user 2026-12-08: "spazzing out") hid the jumps of
-        // a cursor read from another frame and added lag (user 2026-12-12).
-        float cx = m_WeaponMenuHandX, cy = m_WeaponMenuHandY;
-        WeaponMenuCursorForDraw(cx, cy);
-        const Vector cursor = m_WeaponMenuOrigin
-            + m_WeaponMenuRight * cx
-            + m_WeaponMenuUp * cy;
+        const Vector cursor = m_WeaponMenuOrigin + m_WeaponMenuRight * cx + m_WeaponMenuUp * cy;
         const float rOut = kCursorRadiusHu + 0.5f * kCursorStrokeHu;
         const float rIn = kCursorRadiusHu - 0.5f * kCursorStrokeHu;
         MenuVert ring[(kCursorSegs + 1) * 2]{};
         bool ok = true;
-        for (int k = 0; k <= kCursorSegs; ++k)
+        for (int k = 0; k <= kCursorSegs && ok; ++k)
         {
             const float ang = static_cast<float>(k) * (360.f / kCursorSegs);
-            float xo = 0.f, yo = 0.f, ro = 1.f;
-            float xi = 0.f, yi = 0.f, ri = 1.f;
-            if (!project(CirclePlanePoint(cursor, m_WeaponMenuRight, m_WeaponMenuUp, rOut, ang),
-                    xo, yo, ro)
-                || !project(CirclePlanePoint(cursor, m_WeaponMenuRight, m_WeaponMenuUp, rIn, ang),
-                    xi, yi, ri))
-            {
-                ok = false;
-                break;
-            }
+            float xo = 0.f, yo = 0.f, ro = 1.f, xi = 0.f, yi = 0.f, ri = 1.f;
+            ok = project(CirclePlanePoint(cursor, m_WeaponMenuRight, m_WeaponMenuUp, rOut, ang), xo, yo, ro)
+                && project(CirclePlanePoint(cursor, m_WeaponMenuRight, m_WeaponMenuUp, rIn, ang), xi, yi, ri);
             ring[k * 2] = { xo, yo, 0.f, ro, D3DCOLOR_XRGB(255, 255, 255) };
             ring[k * 2 + 1] = { xi, yi, 0.f, ri, D3DCOLOR_XRGB(255, 255, 255) };
         }
         if (ok)
             device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, kCursorSegs * 2, ring, sizeof(MenuVert));
     }
-
     device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
 }
 

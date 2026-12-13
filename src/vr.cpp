@@ -8938,6 +8938,13 @@ QAngle VR::GetAimAngles() const
     // sensor up, placed it).
     if (bmvr::g_TripmineFaceAim && m_VmClass.numpadKey == "tripmine")
     {
+        // A wall in front of the hand: the aim from the game's own eye onto
+        // it (UpdateTripmineAim), the mine goes where the hand is.
+        {
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            if (m_TripmineAimValid)
+                return m_TripmineAim;
+        }
         Vector cf, cr, cu;
         QAngle::AngleVectors(aim, &cf, &cr, &cu);
         QAngle::VectorAngles(cu * -1.f, cf, aim);
@@ -10896,6 +10903,12 @@ bool VR::TryGetScopeShootOrigin(Vector& origin) const
 
 bool VR::TryGetVrShootOrigin(Vector& origin) const
 {
+    // Tripmine: the game's own eye stays the origin. The aim is set from it
+    // onto the wall point in front of the hand (UpdateTripmineAim), so the
+    // mine lands there whether the game traces from here or from its eye
+    // (user 2026-12-13: from the hand only, it still went above the hand).
+    if (bmvr::g_TripmineFaceAim && m_VmClass.numpadKey == "tripmine")
+        return false;
     Vector muzzle{};
     if (!TryGetVrMuzzleWorld(muzzle))
         return false;
@@ -28134,8 +28147,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
             w.magPulled = false;
             w.outBase = 0;
         }
-        // Held back while it waited (at 0 the game reloads by itself).
-        if (clip > 0)
+        // Held back while it waited (at 0 the game reloads by itself). Not
+        // with the magazine pulled out by hand still in the hand: its rounds
+        // are the rest of the game's count, and the reload filled them to a
+        // full magazine, so the same half-empty magazine went back in at 30
+        // (user 2026-12-12, MP5). Dropped, it reloads then (dropPulledMag).
+        if (clip > 0 && !w.magPulled)
             startGameReload(false);
     }
     // Black Mesa crossbow: every shot leaves the string loose until the off
