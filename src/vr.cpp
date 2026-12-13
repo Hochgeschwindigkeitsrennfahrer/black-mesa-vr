@@ -11236,57 +11236,132 @@ static bool UseEntityIsHeldProp(Game* game)
 // Free-hand Use target (CreateMove, client): a short thin sweep along the
 // free hand's aim from just behind the hand. Physics props are left out (their
 // Use is a pickup). Hooks::dPlayerUse reads the index on the server tick.
+// What a hand points at within Use reach: a short thin sweep along its aim
+// from just behind the hand. Client index (= server index), 0 = nothing.
+int VR::HandAimEntityIndex(bool left, C_BaseEntity** outEnt)
+{
+    if (outEnt)
+        *outEnt = nullptr;
+    if (!m_Game || !m_Game->m_EngineTrace || !m_Game->m_EngineClient || !m_Game->m_ClientEntityList
+        || !(left ? m_LeftControllerTrackingValid : m_RightControllerTrackingValid))
+        return 0;
+    Vector body = BodyOrigin();
+    const Vector hand = left ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
+    Vector fwd{};
+    QAngle::AngleVectors(left ? GetLeftControllerAbsAngle() : GetRightControllerAbsAngle(), &fwd, nullptr, nullptr);
+    if (hand.LengthSqr() <= 1.f || VectorNormalize(fwd) <= 0.01f)
+        return 0;
+    constexpr float kBehind = 8.f, kReach = 64.f, kHull = 3.f;
+    C_BaseEntity* player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
+    CTraceFilterSkipSelf filter(player, 0);
+    CGameTrace tr{};
+    tr.fraction = 1.f;
+    tr.m_pEnt = nullptr;
+    Ray_t ray;
+    ray.Init(hand - fwd * kBehind, hand + fwd * kReach, Vector(-kHull, -kHull, -kHull), Vector(kHull, kHull, kHull));
+    m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &filter, &tr);
+    C_BaseEntity* hit = (tr.fraction < 1.f && tr.m_pEnt && tr.m_pEnt != player) ? static_cast<C_BaseEntity*>(tr.m_pEnt) : nullptr;
+    if (!hit)
+        return 0;
+    const int top = m_Game->m_ClientEntityList->GetHighestEntityIndex();
+    for (int i = 1; i <= top; ++i)
+    {
+        if (m_Game->GetClientEntity(i) == hit)
+        {
+            if (outEnt)
+                *outEnt = hit;
+            return i;
+        }
+    }
+    return 0;
+}
+
 void VR::UpdateFreeHandUseTarget()
 {
     int index = 0;
     const bool held = m_FreeUseHeld.load(std::memory_order_acquire);
     const bool left = m_FreeUseLeft.load(std::memory_order_relaxed);
-    if (held && m_Game && m_Game->m_EngineTrace && m_Game->m_EngineClient && m_Game->m_ClientEntityList
-        && (left ? m_LeftControllerTrackingValid : m_RightControllerTrackingValid))
+    C_BaseEntity* hit = nullptr;
+    if (held && (index = HandAimEntityIndex(left, &hit)) != 0)
     {
-        Vector body = BodyOrigin();
-        const Vector hand = left ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
-        Vector fwd{};
-        QAngle::AngleVectors(left ? GetLeftControllerAbsAngle() : GetRightControllerAbsAngle(), &fwd, nullptr, nullptr);
-        if (hand.LengthSqr() > 1.f && VectorNormalize(fwd) > 0.01f)
+        const char* cls = m_Game->GetEntityClientClassName(hit);
+        char lower[96]{};
+        for (size_t k = 0; cls && cls[k] && k + 1 < sizeof(lower); ++k)
+            lower[k] = static_cast<char>(tolower(static_cast<unsigned char>(cls[k])));
+        if (std::strstr(lower, "phys"))
+            index = 0;
+        static int s_lastIndex = -1;
+        static int s_log;
+        if (index != s_lastIndex && s_log < 40)
         {
-            constexpr float kBehind = 8.f, kReach = 64.f, kHull = 3.f;
-            C_BaseEntity* player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
-            CTraceFilterSkipSelf filter(player, 0);
-            CGameTrace tr{};
-            tr.fraction = 1.f;
-            tr.m_pEnt = nullptr;
-            Ray_t ray;
-            ray.Init(hand - fwd * kBehind, hand + fwd * kReach, Vector(-kHull, -kHull, -kHull), Vector(kHull, kHull, kHull));
-            m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &filter, &tr);
-            C_BaseEntity* hit = (tr.fraction < 1.f && tr.m_pEnt && tr.m_pEnt != player) ? static_cast<C_BaseEntity*>(tr.m_pEnt) : nullptr;
-            if (hit)
-            {
-                const int top = m_Game->m_ClientEntityList->GetHighestEntityIndex();
-                for (int i = 1; i <= top && !index; ++i)
-                {
-                    if (m_Game->GetClientEntity(i) == hit)
-                        index = i;
-                }
-                const char* cls = index ? m_Game->GetEntityClientClassName(hit) : nullptr;
-                char lower[96]{};
-                for (size_t k = 0; cls && cls[k] && k + 1 < sizeof(lower); ++k)
-                    lower[k] = static_cast<char>(tolower(static_cast<unsigned char>(cls[k])));
-                if (std::strstr(lower, "phys"))
-                    index = 0;
-                static int s_lastIndex = -1;
-                static int s_log;
-                if (index != s_lastIndex && s_log < 40)
-                {
-                    ++s_log;
-                    const char* mdl = m_Game->GetEntityModelName(hit);
-                    Game::logMsg("Free-hand Use target: %d %s model %s", index, cls ? cls : "?", mdl ? mdl : "-");
-                }
-                s_lastIndex = index;
-            }
+            ++s_log;
+            const char* mdl = m_Game->GetEntityModelName(hit);
+            Game::logMsg("Free-hand Use target: %d %s model %s", index, cls ? cls : "?", mdl ? mdl : "-");
         }
+        s_lastIndex = index;
     }
     m_FreeUseEntIndex.store(index, std::memory_order_release);
+}
+
+// Charger haptics (user 2026-12-13): a short tick on the hand that holds Use
+// on a health or HEV charger, one per point the charger adds, so it stops by
+// itself when the charger is empty or health/armor is full. The game's Use
+// hand is found by pointing (chargers re-find the Use entity every tick, the
+// player's m_hUseEntity never names them); the free hand by its own target.
+void VR::UpdateChargerHaptics()
+{
+    static int s_lastHealth = -1, s_lastArmor = -1;
+    int health = -1, armor = -1, clip, reserve, secondary, air;
+    if (!bmvr::g_Haptics || m_VrPhase != VrPhase::Gameplay || PauseUiActive() || !m_Game
+        || !m_Game->ReadWristHudValues(health, armor, clip, reserve, secondary, air)
+        || health < 0 || health > 1000 || armor < 0 || armor > 1000)
+    {
+        s_lastHealth = s_lastArmor = -1;
+        return;
+    }
+    const int gainH = s_lastHealth >= 0 ? health - s_lastHealth : 0;
+    const int gainA = s_lastArmor >= 0 ? armor - s_lastArmor : 0;
+    s_lastHealth = health;
+    s_lastArmor = armor;
+    // A charger adds a point or two per step; a medkit or battery (or a load) jumps more.
+    constexpr int kMaxStep = 5;
+    const bool healthStep = gainH > 0 && gainH <= kMaxStep;
+    const bool armorStep = gainA > 0 && gainA <= kMaxStep;
+    if (!healthStep && !armorStep)
+        return;
+    enum { kNone, kHealth, kSuit };
+    auto chargerKind = [&](int index) {
+        C_BaseEntity* ent = index > 0 ? m_Game->GetClientEntity(index) : nullptr;
+        const char* cls = ent ? m_Game->GetEntityClientClassName(ent) : nullptr;
+        if (!cls)
+            return int(kNone);
+        if (std::strstr(cls, "HealthCharger"))
+            return int(kHealth);
+        if (std::strstr(cls, "SuitCharger"))
+            return int(kSuit);
+        return int(kNone);
+    };
+    bool tick[2]{};   // [0] left, [1] right
+    auto check = [&](bool left, int kind) {
+        if ((kind == kHealth && healthStep) || (kind == kSuit && armorStep))
+            tick[left ? 0 : 1] = true;
+    };
+    if (m_GrabLatched && m_UseWasHeld && !GrabControllerRecentlyActive())
+        check(m_GrabHandLeft, chargerKind(HandAimEntityIndex(m_GrabHandLeft, nullptr)));
+    if (m_FreeUseHeld.load(std::memory_order_acquire))
+        check(m_FreeUseLeft.load(std::memory_order_relaxed), chargerKind(m_FreeUseEntIndex.load(std::memory_order_acquire)));
+    static int s_log;
+    for (int h = 0; h < 2; ++h)
+    {
+        if (!tick[h])
+            continue;
+        PulseHandHapticSeconds(h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand, 0.03f, 0.35f);
+        if (s_log < 6)
+        {
+            ++s_log;
+            Game::logMsg("Charger haptic: %s hand, health %+d armor %+d", h == 0 ? "left" : "right", gainH, gainA);
+        }
+    }
 }
 
 void VR::ClearUseGrab()

@@ -15447,7 +15447,10 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     if (m_VR)
         m_VR->ApplyWorldVguiTriggerClick(cmd);
     if (m_VR)
+    {
         m_VR->UpdateFreeHandUseTarget();
+        m_VR->UpdateChargerHaptics();
+    }
     const bool vguiAteAttack = (buttonsBeforeOriginal & (IN_ATTACK | IN_ATTACK2)) != 0
         && (cmd->buttons & (IN_ATTACK | IN_ATTACK2)) == 0;
     if (m_VR && m_VR->EmptyHands() && !m_VR->OnMountedGun())

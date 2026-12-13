@@ -1484,6 +1484,9 @@ public:
     std::atomic<uint32_t> m_FreeUsePressSeq{0};
     std::atomic<int> m_FreeUseEntIndex{0};
     void UpdateFreeHandUseTarget();
+    int HandAimEntityIndex(bool left, C_BaseEntity** outEnt);
+    // Ticks the hand on a health/HEV charger while it actually charges (CreateMove).
+    void UpdateChargerHaptics();
     // Alt-fire while carrying a prop: the game's throw (fire press) is due.
     bool CarryThrowActive() const { return GetTickCount64() < m_CarryThrowUntilMs.load(std::memory_order_acquire); }
     static constexpr uint64_t kCarryThrowPulseMs = 60;
