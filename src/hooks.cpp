@@ -19068,6 +19068,19 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
             }
             else
                 hand = body + s_lastOffset;
+            // A light that shines along the gun aim (right hand, or the left
+            // hand on the gun) starts at the muzzle, where the shots and laser
+            // start: from the controller it sat off the aim line, a few cm
+            // beside the laser dot up close (user 2026-12-11, left hand on the
+            // gun: beam 5-10 cm left of it at a wall). The left hand alone
+            // keeps its own pose. No muzzle (melee, grenade) = the hand.
+            const bool alongGun = !leftHand || m_VR->TwoHandGripActive();
+            Vector muzzle{};
+            const bool fromMuzzle = alongGun && m_VR->TryGetVrMuzzleWorld(muzzle)
+                && std::isfinite(muzzle.x) && std::isfinite(muzzle.y) && std::isfinite(muzzle.z)
+                && (muzzle - hand).LengthSqr() < 48.f * 48.f;
+            if (fromMuzzle)
+                hand = muzzle;
             if (VectorNormalize(f) > 0.001f && hand.LengthSqr() > 1.f)
             {
                 p = hand;
@@ -19087,9 +19100,9 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
                     if (fwd && up)
                         QAngle::VectorAngles(*fwd, *up, gameAng);
                     const Vector va = m_VR->GetViewAngle();
-                    Game::logMsg("BM flashlight from %s hand (%.1f,%.1f,%.1f) light p/y %.1f/%.1f (before trim %.1f/%.1f, trim %+.0f/%+.0f)"
+                    Game::logMsg("BM flashlight from %s %s (%.1f,%.1f,%.1f) light p/y %.1f/%.1f (before trim %.1f/%.1f, trim %+.0f/%+.0f)"
                         " gun aim %.1f/%.1f game dir %.1f/%.1f head %.1f/%.1f twoHand=%d",
-                        leftHand ? "left" : "right", hand.x, hand.y, hand.z, dir.x, dir.y, aimDir.x, aimDir.y,
+                        leftHand ? "left" : "right", fromMuzzle ? "hand, muzzle" : "hand", hand.x, hand.y, hand.z, dir.x, dir.y, aimDir.x, aimDir.y,
                         bmvr::g_FlashlightPitchOffset, bmvr::g_FlashlightYawOffset, gunAim.x, gunAim.y,
                         gameAng.x, gameAng.y, va.x, va.y, m_VR->TwoHandGripActive() ? 1 : 0);
                     ++s_log;
