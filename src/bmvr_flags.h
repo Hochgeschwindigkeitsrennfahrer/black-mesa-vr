@@ -582,7 +582,12 @@ namespace bmvr
         // debug history that is armed, e.g. the publish trace). Offered only
         // while "Show developer rows" is on.
         kGestureMarkLog,
-        kGestureActionMax = kGestureMarkLog
+        // Developer: a log mark tagged as a verdict on what just happened
+        // (user 2026-12-13: rate grenade throws good / badly tracked), same
+        // mark + dumps as Mark log plus a "VERDICT yes/no" line.
+        kGestureMarkYes,
+        kGestureMarkNo,
+        kGestureActionMax = kGestureMarkNo
     };
     extern float g_GestureLeft[kGestureZoneCount];
     // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves
@@ -1201,6 +1206,17 @@ namespace bmvr
     // per hand. Thumb: curl 0..1 over the folded fingers.
     extern float g_ButtonFingerRot[3][3];   // [joint][bend, side, twist]
     extern float g_ButtonThumbCurl;
+    // Big push buttons (developer rows; Use box over 32 u on a side, or a
+    // fire box pane): a flat open hand instead of the pointing finger,
+    // pressed with the palm, and only on a quick move (any direction).
+    extern float g_ButtonFlatStraight;     // fingers straightened, 0 .. 1.5 (as ButtonFingerStraight)
+    extern float g_ButtonFlatBendDeg;      // all finger joints toward the palm (+), degrees
+    extern float g_ButtonFlatSpreadDeg;    // fingers fanned apart, degrees per finger
+    extern float g_ButtonFlatThumbCurl;    // 0 .. 1
+    extern float g_ButtonFlatThumbSwingDeg;   // thumb in (+, toward the palm) / out
+    extern float g_ButtonPalmFwdCm, g_ButtonPalmSideCm, g_ButtonPalmUpCm;   // press point from the palm centre, controller frame (side + = right)
+    extern float g_ButtonPalmRadiusCm;     // press sphere round that point
+    extern float g_ButtonSlamSpeedCmS;     // hand speed needed for a big button press, cm/s (0 = any)
     // Xen stick levers (jumpplatform_lever) by hand too, drawn
     // g_XenLeverLength bigger (developer row, default off: they stay on the
     // Use button at the game's size). TODO: on by default once the Xen lever

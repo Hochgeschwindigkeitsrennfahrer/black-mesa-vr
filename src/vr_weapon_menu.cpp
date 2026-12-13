@@ -1468,15 +1468,24 @@ void VR::Recenter(const char* why)
     Game::logMsg("Recenter (%s)", why);
 }
 
-void VR::MarkLog(const char* why)
+void VR::MarkLog(const char* why, const char* verdict)
 {
     static int s_mark;
     ++s_mark;
-    Game::logMsg("========== LOG MARK #%d (%s) ==========", s_mark, why);
+    if (verdict)
+    {
+        Game::logMsg("========== LOG MARK #%d %s (%s) ==========", s_mark, verdict, why);
+        LogThrowVerdict(verdict);
+    }
+    else
+        Game::logMsg("========== LOG MARK #%d (%s) ==========", s_mark, why);
     bmvr::pubtrace::Dump(10.0, "log mark");   // TEMP pubtrace
     L4D2VR_RequestOpenXrHelperDebugMark(static_cast<uint32_t>(s_mark));   // helper log gets the same mark
     char text[32];
-    std::snprintf(text, sizeof(text), "LOG MARK %d", s_mark);
+    if (verdict)
+        std::snprintf(text, sizeof(text), "MARK %d: %s", s_mark, verdict);
+    else
+        std::snprintf(text, sizeof(text), "LOG MARK %d", s_mark);
     ShowToast(text, 1500);
 }
 
@@ -2769,6 +2778,9 @@ bool VR::UpdateWeaponFireHaptics()
     if (m_LastShotHapticMs != 0 && now - m_LastShotHapticMs < 300 && m_LastFireClip == 0)
         return true;
     PulseHandHaptic(GunHandRole(), 2500, 0.85f);
+    // Support hand on the gun (user 2026-12-13): the shot through it too, a little weaker.
+    if (const auto support = SupportHandRole(); support != vr::TrackedControllerRole_Invalid)
+        PulseHandHaptic(support, 2500, 0.6f);
     return true;
 }
 
@@ -2790,6 +2802,10 @@ void VR::StartLastShotHaptic()
         PulseHandHapticSeconds(hand, 0.22f, amp);
         return;
     }
+    // The support hand on the gun feels the shot itself (as UpdateWeaponFireHaptics); the
+    // empty-gun pattern stays on the trigger hand.
+    if (const auto support = SupportHandRole(); support != vr::TrackedControllerRole_Invalid)
+        PulseHandHapticSeconds(support, 0.06f, amp * 0.7f);
     // Double: the shot buzz, then a second one right after it.
     PulseHandHapticSeconds(hand, 0.06f, amp);
     m_HapticFollowUpMs = GetTickCount() + 120;

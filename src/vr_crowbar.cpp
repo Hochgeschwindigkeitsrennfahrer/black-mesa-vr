@@ -785,8 +785,18 @@ namespace
         double strokeStartVsRelease = 0.0;
         float peakFitSpeed = -1.f, peakFitElev = 0.f;
         float span33Speed = -1.f, span33Elev = 0.f;
+        // Whole-swing view (soft-throw analysis, 2026-12-13): the window
+        // above may miss the arm's real peak when the trigger is let go
+        // early or late. Hand speed in 33 ms bins around the release (or the
+        // throw when no release was seen), plus the hold length.
+        double holdSec = -1.0;       // pin pulled -> release, -1 = unknown
+        float swingPeak = -1.f;      // fastest bin (u/s, before scaling)
+        double swingPeakVsRelease = 0.0;
+        char profileText[512] = {};
     };
     ThrowDiag g_LastThrowDiag;
+    int g_ThrowSeq;                  // throws estimated this session
+    double g_LastThrowT;             // ThrowNowSec() of the last estimate
 }
 
 // Called with m_ControllerMutex held, once per controller update.
@@ -1187,6 +1197,50 @@ bool VR::TryGetThrowVelocity(Vector& out)
                 len ? " " : "", sp, dt * 1000.0);
         }
     }
+    {
+        // Whole swing: 33 ms bins from 600 ms before the anchor to 150 ms
+        // after, each the chord between the last pose before the bin and the
+        // last pose in it over their pose-time gap ("-" = no new pose).
+        constexpr double kBinSec = 0.033;
+        constexpr int kBinsBefore = 18, kBinsAfter = 5;
+        const double anchor = diag.releaseAge >= 0.0 ? m_ThrowReleaseT : now;
+        if (diag.releaseAge >= 0.0 && m_ThrowPressT > 0.0 && m_ThrowPressT < m_ThrowReleaseT)
+            diag.holdSec = m_ThrowReleaseT - m_ThrowPressT;
+        const int newest = (m_ThrowSampleNext + kThrowSamples - 1) % kThrowSamples;
+        auto lastAtOrBefore = [&](double t) -> const ThrowSample* {
+            for (int k = 0; k < kThrowSamples; ++k)
+            {
+                const ThrowSample& smp = m_ThrowSamples[(newest - k + kThrowSamples) % kThrowSamples];
+                if (smp.t <= 0.0)
+                    return nullptr;
+                if (smp.t <= t)
+                    return &smp;
+            }
+            return nullptr;
+        };
+        int len = 0;
+        for (int b = -kBinsBefore; b < kBinsAfter && len < static_cast<int>(sizeof(diag.profileText)) - 12; ++b)
+        {
+            const double b0 = anchor + b * kBinSec, b1 = b0 + kBinSec;
+            const ThrowSample* a = lastAtOrBefore(b0);
+            const ThrowSample* e = lastAtOrBefore(b1);
+            const char* sep = len ? " " : "";
+            if (b == 0)
+                sep = len ? " | " : "| ";   // anchor
+            if (!a || !e || e == a || e->poseT - a->poseT < kMinStepSec)
+            {
+                len += snprintf(diag.profileText + len, sizeof(diag.profileText) - len, "%s-", sep);
+                continue;
+            }
+            const float sp = (e->local - a->local).Length() / static_cast<float>(e->poseT - a->poseT);
+            len += snprintf(diag.profileText + len, sizeof(diag.profileText) - len, "%s%.0f", sep, sp);
+            if (sp > diag.swingPeak)
+            {
+                diag.swingPeak = sp;
+                diag.swingPeakVsRelease = (b0 + b1) * 0.5 - anchor;
+            }
+        }
+    }
     diag.peakStep = peakSpeed;
     diag.avg = best.Length();
     diag.peakVsRelease = m_ThrowReleaseT > 0.0 && diag.releaseAge >= 0.0 ? win[peak].t - m_ThrowReleaseT : 0.0;
@@ -1205,6 +1259,8 @@ bool VR::TryGetThrowVelocity(Vector& out)
         diag.capped = true;
     }
     g_LastThrowDiag = diag;
+    ++g_ThrowSeq;
+    g_LastThrowT = now;
     out = world;
     return true;
 }
@@ -1223,4 +1279,21 @@ void VR::LogLastThrow() const
         d.fitMode, d.strokeSpeed, d.strokeElev, d.strokeLen, d.strokeMs, d.strokeStartVsRelease * 1000.0,
         d.peakFitSpeed, d.peakFitElev, d.releaseFit, d.span33Speed, d.span33Elev);
     Game::logMsg("VR frag throw steps: window u/s/dt: %s", d.stepsText);
+    Game::logMsg("VR frag throw swing #%d: hold %.0f ms, fastest 33 ms bin %.0f u/s at %+.0f ms vs %s "
+        "(estimate window -150..+30 ms) | bins -600..+165 ms u/s: %s",
+        g_ThrowSeq, d.holdSec >= 0.0 ? d.holdSec * 1000.0 : -1.0, d.swingPeak, d.swingPeakVsRelease * 1000.0,
+        d.releaseAge >= 0.0 ? "release" : "throw (no release seen)", d.profileText);
+}
+
+void VR::LogThrowVerdict(const char* verdict) const
+{
+    if (g_ThrowSeq <= 0)
+    {
+        Game::logMsg("VERDICT %s: no hand throw yet this session", verdict);
+        return;
+    }
+    const ThrowDiag& d = g_LastThrowDiag;
+    Game::logMsg("VERDICT %s: hand throw #%d, %.1f s ago: %.0f u/s (%s), up %.0f deg, swing peak %.0f u/s at %+.0f ms",
+        verdict, g_ThrowSeq, ThrowNowSec() - g_LastThrowT, d.uncapped, d.fitMode, d.elevDeg,
+        d.swingPeak, d.swingPeakVsRelease * 1000.0);
 }

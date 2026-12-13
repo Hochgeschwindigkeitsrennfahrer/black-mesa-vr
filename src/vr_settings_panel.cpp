@@ -224,6 +224,17 @@ namespace
             { "Button finger tip: side", RowKind::Number, "ButtonFingerTipSide", nullptr, &bmvr::g_ButtonFingerRot[2][1], 2.f, -90.f, 90.f, "%.0f\xB0" },
             { "Button finger tip: twist", RowKind::Number, "ButtonFingerTipTwist", nullptr, &bmvr::g_ButtonFingerRot[2][2], 2.f, -90.f, 90.f, "%.0f\xB0" },
             { "Button finger: thumb curl", RowKind::Number, "ButtonThumbCurl", nullptr, &bmvr::g_ButtonThumbCurl, 0.05f, 0.f, 1.f, "%.2f" },
+            // Big push buttons: flat hand, palm press, quick move only (developer rows, 2026-12-13).
+            { "Big button: slam speed", RowKind::Number, "ButtonSlamSpeed", nullptr, &bmvr::g_ButtonSlamSpeedCmS, 10.f, 0.f, 400.f, "%.0f cm/s" },
+            { "Big button hand: straighten", RowKind::Number, "ButtonFlatStraight", nullptr, &bmvr::g_ButtonFlatStraight, 0.05f, 0.f, 1.5f, "%.2f" },
+            { "Big button hand: finger bend", RowKind::Number, "ButtonFlatBend", nullptr, &bmvr::g_ButtonFlatBendDeg, 2.f, -45.f, 90.f, "%.0f\xB0" },
+            { "Big button hand: finger spread", RowKind::Number, "ButtonFlatSpread", nullptr, &bmvr::g_ButtonFlatSpreadDeg, 1.f, -20.f, 20.f, "%.0f\xB0" },
+            { "Big button hand: thumb curl", RowKind::Number, "ButtonFlatThumbCurl", nullptr, &bmvr::g_ButtonFlatThumbCurl, 0.05f, 0.f, 1.f, "%.2f" },
+            { "Big button hand: thumb in", RowKind::Number, "ButtonFlatThumbSwing", nullptr, &bmvr::g_ButtonFlatThumbSwingDeg, 2.f, -60.f, 60.f, "%.0f\xB0" },
+            { "Big button palm: forward", RowKind::Number, "ButtonPalmFwd", nullptr, &bmvr::g_ButtonPalmFwdCm, 0.5f, -15.f, 15.f, "%.1f cm" },
+            { "Big button palm: right", RowKind::Number, "ButtonPalmSide", nullptr, &bmvr::g_ButtonPalmSideCm, 0.5f, -15.f, 15.f, "%.1f cm" },
+            { "Big button palm: up", RowKind::Number, "ButtonPalmUp", nullptr, &bmvr::g_ButtonPalmUpCm, 0.5f, -15.f, 15.f, "%.1f cm" },
+            { "Big button palm: size", RowKind::Number, "ButtonPalmRadius", nullptr, &bmvr::g_ButtonPalmRadiusCm, 0.5f, 0.5f, 15.f, "%.1f cm" },
             { "Use button turns valves too", RowKind::Toggle, "ValveUseButton", &bmvr::g_ValveUseButton, nullptr, 0, 0, 0, nullptr },
             // Xen jump-platform levers by hand, handles drawn longer (and as much thicker). Developer rows.
             { "Xen levers by hand", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },
@@ -435,15 +446,15 @@ namespace
             // 2026-11-23). Left hand: an action (quick load = 1 s hold). Right hand:
             // a weapon, buzzes and takes the grip only while you carry it; Dynamic =
             // the weapon you last put away there (ChoiceText shows which).
-            { "Left shoulder, left hand", RowKind::Choice, "GestureLeftShoulder", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderLeft], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)" },
+            { "Left shoulder, left hand", RowKind::Choice, "GestureLeftShoulder", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderLeft], 1.f, -1.f, 8.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)|~Mark yes (dev)|~Mark no (dev)" },
             { "Left shoulder, right hand", RowKind::Choice, "GestureWeaponShoulderLeft", nullptr, &bmvr::g_GestureRight[bmvr::kGestureShoulderLeft], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Right shoulder, left hand", RowKind::Choice, "GestureLeftHandShoulderRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderRight], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)" },
+            { "Right shoulder, left hand", RowKind::Choice, "GestureLeftHandShoulderRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureShoulderRight], 1.f, -1.f, 8.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)|~Mark yes (dev)|~Mark no (dev)" },
             { "Right shoulder, right hand", RowKind::Choice, "GestureWeaponShoulder", nullptr, &bmvr::g_GestureRight[bmvr::kGestureShoulderRight], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Left hip, left hand", RowKind::Choice, "GestureLeftHandHipLeft", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipLeft], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)" },
+            { "Left hip, left hand", RowKind::Choice, "GestureLeftHandHipLeft", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipLeft], 1.f, -1.f, 8.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)|~Mark yes (dev)|~Mark no (dev)" },
             { "Left hip, right hand", RowKind::Choice, "GestureWeaponHipLeft", nullptr, &bmvr::g_GestureRight[bmvr::kGestureHipLeft], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Right hip, left hand", RowKind::Choice, "GestureLeftHandHipRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipRight], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)" },
+            { "Right hip, left hand", RowKind::Choice, "GestureLeftHandHipRight", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHipRight], 1.f, -1.f, 8.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)|~Mark yes (dev)|~Mark no (dev)" },
             { "Right hip, right hand", RowKind::Choice, "GestureWeaponHipRight", nullptr, &bmvr::g_GestureRight[bmvr::kGestureHipRight], 1.f, -1.f, 11.f, "Off|Crowbar|Pistol|.357|MP5|Shotgun|Crossbow|RPG|Tau|Gluon|Hivehand|Grenade|Dynamic" },
-            { "Forehead, left hand", RowKind::Choice, "GestureLeftHandHead", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHead], 1.f, -1.f, 6.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)" },
+            { "Forehead, left hand", RowKind::Choice, "GestureLeftHandHead", nullptr, &bmvr::g_GestureLeft[bmvr::kGestureHead], 1.f, -1.f, 8.f, "Off|Quick save|Flashlight|Ammo|Quick load (hold)|Screenshot|Recenter|~Mark log (dev)|~Mark yes (dev)|~Mark no (dev)" },
             // Hip zone heights (user 2026-11-30: hips start too high): hidden
             // rows, set by dragging a hip hologram (the panel arrows are gone).
             { "Left hip height", RowKind::Number, "GestureHipLeftUpCm", nullptr, &bmvr::g_GestureHipUpCm[0], 2.f, -30.f, 20.f, "%+.0f cm" },
@@ -817,7 +828,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
+            "VrCrosshairScale", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "McDupSkip", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
@@ -2133,7 +2144,7 @@ namespace
             return !g_PhysicalValves && !g_PhysicalLevers;
         if (is({ "PhysicalXenLevers" }))
             return !g_PhysicalLevers;
-        if (is({ "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist" }))
+        if (is({ "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed" }))
             return !g_PhysicalButtons;
         if (is({ "XenLeverLength", "XenLeverGain" }))
             return !g_PhysicalLevers || !g_PhysicalXenLevers;

@@ -254,7 +254,7 @@ namespace bmvr
             "right hip", "forehead" };
         const char* const kGestureActionNames[kGestureActionMax + 1] = { "quick save", "flashlight", "ammo",
             "quick load", "screenshot", "recenter",
-            "mark log" };
+            "mark log", "mark yes", "mark no" };
     }
     const char* GestureLeftKey(int zone) { return zone >= 0 && zone < kGestureZoneCount ? kGestureLeftKeys[zone] : ""; }
     const char* GestureRightKey(int zone) { return zone >= 0 && zone < kGestureWeaponZoneCount ? kGestureRightKeys[zone] : ""; }
@@ -545,6 +545,15 @@ namespace bmvr
     float g_ButtonFingerStraight = 0.5f;
     float g_ButtonFingerRot[3][3] = { { 6.f, -10.f, 14.f }, { -4.f, -8.f, 14.f }, { -36.f, -14.f, 14.f } };   // base, middle, tip: bend, side, twist
     float g_ButtonThumbCurl = 0.75f;
+    // Flat hand for big push buttons (new 2026-12-13, starting values; headset tuning pending).
+    float g_ButtonFlatStraight = 1.0f;
+    float g_ButtonFlatBendDeg = 6.f;
+    float g_ButtonFlatSpreadDeg = 3.f;
+    float g_ButtonFlatThumbCurl = 0.15f;
+    float g_ButtonFlatThumbSwingDeg = 0.f;
+    float g_ButtonPalmFwdCm = 0.f, g_ButtonPalmSideCm = 0.f, g_ButtonPalmUpCm = 0.f;
+    float g_ButtonPalmRadiusCm = 4.f;
+    float g_ButtonSlamSpeedCmS = 60.f;
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
@@ -1746,6 +1755,31 @@ namespace bmvr
                 if (v >= 0.f && v <= 1.f)
                     g_ButtonThumbCurl = v;
             }
+            else if ([&]() {
+                    struct R { const char* key; float* v; float lo, hi; };
+                    static const R kRows[] = {
+                        { "ButtonFlatStraight", &g_ButtonFlatStraight, 0.f, 1.5f },
+                        { "ButtonFlatBend", &g_ButtonFlatBendDeg, -45.f, 90.f },
+                        { "ButtonFlatSpread", &g_ButtonFlatSpreadDeg, -20.f, 20.f },
+                        { "ButtonFlatThumbCurl", &g_ButtonFlatThumbCurl, 0.f, 1.f },
+                        { "ButtonFlatThumbSwing", &g_ButtonFlatThumbSwingDeg, -60.f, 60.f },
+                        { "ButtonPalmFwd", &g_ButtonPalmFwdCm, -15.f, 15.f },
+                        { "ButtonPalmSide", &g_ButtonPalmSideCm, -15.f, 15.f },
+                        { "ButtonPalmUp", &g_ButtonPalmUpCm, -15.f, 15.f },
+                        { "ButtonPalmRadius", &g_ButtonPalmRadiusCm, 0.5f, 15.f },
+                        { "ButtonSlamSpeed", &g_ButtonSlamSpeedCmS, 0.f, 400.f },
+                    };
+                    for (const R& r : kRows)
+                        if (std::strcmp(n, r.key) == 0)
+                        {
+                            const float v = static_cast<float>(atof(val));
+                            if (v >= r.lo && v <= r.hi)
+                                *r.v = v;
+                            return true;
+                        }
+                    return false;
+                }())
+                ;
             else if (std::strncmp(n, "ButtonFinger", 12) == 0 && std::strlen(n) > 12
                 && [&]() {
                     // ButtonFinger{Base,Mid,Tip}{Bend,Side,Twist}

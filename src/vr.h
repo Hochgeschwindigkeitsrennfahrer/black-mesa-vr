@@ -1389,6 +1389,11 @@ public:
     // Glove index-finger point for that physical hand, 0 (off) .. 1 (pointing).
     float ButtonPointAmount(bool physicalLeft) const { return m_ButtonPoint[physicalLeft ? 0 : 1].load(std::memory_order_relaxed); }
     std::atomic<float> m_ButtonPoint[2]{};
+    // The button in reach is a big one (flat hand + palm press instead of the finger).
+    bool ButtonFlatHand(bool physicalLeft) const { return m_ButtonFlat[physicalLeft ? 0 : 1].load(std::memory_order_relaxed); }
+    std::atomic<bool> m_ButtonFlat[2]{};
+    // Charger (server = client entity index) this physical hand's palm rests on, 0 = none (charger haptics).
+    std::atomic<int> m_ChargerPalm[2]{};
     // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
     // in the hand. Target: from Hooks::dGrabSetTarget (server), true = use
     // pos/ang. Server tick (CreateMove): release, collision group back,
@@ -1481,6 +1486,9 @@ public:
     std::atomic<uint32_t> m_FreeUsePressSeq{0};
     std::atomic<int> m_FreeUseEntIndex{0};
     void UpdateFreeHandUseTarget();
+    int HandAimEntityIndex(bool left, C_BaseEntity** outEnt);
+    // Ticks the hand on a health/HEV charger while it actually charges (CreateMove).
+    void UpdateChargerHaptics();
     // Alt-fire while carrying a prop: the game's throw (fire press) is due.
     bool CarryThrowActive() const { return GetTickCount64() < m_CarryThrowUntilMs.load(std::memory_order_acquire); }
     static constexpr uint64_t kCarryThrowPulseMs = 60;
@@ -2261,6 +2269,8 @@ public:
     bool TryGetThrowVelocity(Vector& out);
     bool TryGetThrowOrigin(Vector& out);
     void LogLastThrow() const;
+    // Mark yes / Mark no gestures: one line tying the verdict to the last hand throw.
+    void LogThrowVerdict(const char* verdict) const;
     // HL2VR physical crowbar (vr_crowbar.mdl on the hand, tip-velocity hits).
     static bool IsCrowbarWeaponModel(const char* model);
     bool IsCrowbarEquipped() const;
@@ -2496,6 +2506,15 @@ public:
     bool GameArmsShown() const { return m_GameArmsShown.load(std::memory_order_relaxed); }
     void UpdateGameArms();
     bool TwoHandGripActive() const { return m_TwoHandActive; }
+    // The support hand while it holds the gun (two-hand grip), else Invalid:
+    // shots and wall contact are felt through both hands.
+    vr::ETrackedControllerRole SupportHandRole() const
+    {
+        if (!m_TwoHandActive)
+            return vr::TrackedControllerRole_Invalid;
+        return GunHandRole() == vr::TrackedControllerRole_LeftHand
+            ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand;
+    }
     // VrStockHandPose: the drawn gun's stock left-hand finger joints in idle,
     // relative to L_Wrist (thumb..pinky x 3 segments, 3x4 rows, game units).
     // Viewmodel draw -> glove draw. Get is false for another gun's pose.
@@ -2701,7 +2720,8 @@ private:
     void UpdateEmptyAutoSwitch();
     void Recenter(const char* why);
     // Numbered mark in bmvr_log.txt (developer gesture "Mark log"), plus debug history dumps.
-    void MarkLog(const char* why);
+    // verdict (Mark yes / Mark no gestures): "YES" / "NO", tagged on the mark line and toast.
+    void MarkLog(const char* why, const char* verdict = nullptr);
     // Head position only (turn direction kept): AutoRecenterOnResume.
     void RecenterPosition(const char* why);
     void RefreshHeldWeaponState();

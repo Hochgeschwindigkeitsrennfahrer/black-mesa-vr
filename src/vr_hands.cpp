@@ -200,6 +200,7 @@ namespace
         float lastStraight = 0.f;
         float lastStraightIndex = 0.f;
         float lastIndexRot[3][3]{};
+        float lastFlat[3]{};   // flat hand (big push buttons): straighten, bend, spread
         float lastTwist = 0.f;
         float lastThumbSwing = 0.f;
     };
@@ -288,7 +289,8 @@ namespace
         float gmanThumb = 0.f,
         float straightMiddle = 0.f,
         float thumbSwingDeg = 0.f,
-        float straightIndex = 0.f)
+        float straightIndex = 0.f,
+        float straightFlat = 0.f)
     {
         if (!rig.built)
             BuildHandRig(asset, rig);
@@ -327,6 +329,8 @@ namespace
             && rig.lastStraight == straightMiddle
             && rig.lastStraightIndex == straightIndex
             && std::memcmp(rig.lastIndexRot, bmvr::g_ButtonFingerRot, sizeof(rig.lastIndexRot)) == 0
+            && rig.lastFlat[0] == straightFlat && rig.lastFlat[1] == bmvr::g_ButtonFlatBendDeg
+            && rig.lastFlat[2] == bmvr::g_ButtonFlatSpreadDeg
             && rig.lastTwist == bmvr::g_VrGmanFingerTwistDeg
             && rig.lastThumbSwing == thumbSwingDeg)
             return true;
@@ -380,9 +384,11 @@ namespace
         // made it zig-zag sideways on these rigs, whose joint axes are not
         // square to the finger (user 2026-11-19: "crooked").
         // Same for the pointing index finger (push buttons, straightIndex),
-        // then the ButtonFinger* bend / side / twist rows on top.
-        auto straighten = [&](int finger, float amount, bool curlAfter)
+        // then the ButtonFinger* bend / side / twist rows on top (rot), and
+        // for all four fingers of the flat hand (big push buttons, straightFlat).
+        auto straighten = [&](int finger, float amount, const float (*rot3)[3])
         {
+            const bool curlAfter = rot3 != nullptr;
             auto trans = [&](size_t j, float out[3]) {
                 for (int r = 0; r < 3; ++r)
                     out[r] = VrHandMath::Get(rig.bindLocal[j], r, 3);
@@ -433,7 +439,7 @@ namespace
                         const float side[3] = { bone[1] * bend[2] - bone[2] * bend[1], bone[2] * bend[0] - bone[0] * bend[2], bone[0] * bend[1] - bone[1] * bend[0] };
                         const float mirror = rig.rightHand ? -1.f : 1.f;
                         const float w = std::min(1.f, amount) * (3.14159265f / 180.f);
-                        const float* rot = bmvr::g_ButtonFingerRot[segment];
+                        const float* rot = rot3[segment];
                         if (rot[0] != 0.f)
                             localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint], MakeAxisRotation(bend, sign * rot[0] * w));
                         if (rot[1] != 0.f)
@@ -455,7 +461,25 @@ namespace
         if (straightMiddle > 0.f)
             straighten(2, straightMiddle, false);
         if (straightIndex > 0.f)
-            straighten(1, straightIndex, true);
+            straighten(1, straightIndex, bmvr::g_ButtonFingerRot);
+        if (straightFlat > 0.f)
+        {
+            // Flat hand: every finger along its knuckle line, then one bend
+            // on all joints and a fan (index toward the thumb, ring and
+            // pinky away; middle stays). Blended in with straightFlat.
+            const float w = std::min(1.f, straightFlat / std::max(0.01f, bmvr::g_ButtonFlatStraight));
+            const float bend = bmvr::g_ButtonFlatBendDeg * w;
+            const float spread = bmvr::g_ButtonFlatSpreadDeg * w;
+            static const float kFan[5] = { 0.f, 1.f, 0.f, -1.f, -2.f };
+            for (int f = 1; f < 5; ++f)
+            {
+                // The rows are scaled by min(1, amount) inside; undo that so
+                // the blend comes from w alone.
+                const float k = 1.f / std::max(0.01f, std::min(1.f, straightFlat));
+                const float rot[3][3] = { { bend * k, spread * kFan[f] * k, 0.f }, { bend * k, 0.f, 0.f }, { bend * k, 0.f, 0.f } };
+                straighten(f, straightFlat, rot);
+            }
+        }
 
         for (const int j : rig.order)
         {
@@ -478,6 +502,9 @@ namespace
         rig.lastStraight = straightMiddle;
         rig.lastStraightIndex = straightIndex;
         std::memcpy(rig.lastIndexRot, bmvr::g_ButtonFingerRot, sizeof(rig.lastIndexRot));
+        rig.lastFlat[0] = straightFlat;
+        rig.lastFlat[1] = bmvr::g_ButtonFlatBendDeg;
+        rig.lastFlat[2] = bmvr::g_ButtonFlatSpreadDeg;
         rig.lastTwist = bmvr::g_VrGmanFingerTwistDeg;
         rig.lastThumbSwing = thumbSwingDeg;
         rig.lastGripCurlMin = gripCurlMin;
@@ -2258,10 +2285,24 @@ bool BmVrGloves::DrawForEye(
             // finger out, the other fingers folded, thumb over them; blended
             // in and out with the reach.
             float straightIndex = 0.f;
+            float straightFlat = 0.f;
             if (!rungGrip && !bagGrip && g_Game && g_Game->m_VR)
             {
                 const float point = g_Game->m_VR->ButtonPointAmount(physLeft);
-                if (point > 0.f)
+                if (point > 0.f && g_Game->m_VR->ButtonFlatHand(physLeft))
+                {
+                    // Big push button (bridge_button, plungers, fire boxes): a
+                    // flat open hand to slam it, thumb beside the fingers
+                    // (ButtonFlat* rows).
+                    const float kFlat[5] = { bmvr::g_ButtonFlatThumbCurl, 0.f, 0.f, 0.f, 0.f };
+                    straightFlat = point * bmvr::g_ButtonFlatStraight;
+                    for (int f = 0; f < 5; ++f)
+                        summary.flFingerCurl[f] += (kFlat[f] - summary.flFingerCurl[f]) * point;
+                    thumbSwing += (bmvr::g_ButtonFlatThumbSwingDeg - thumbSwing) * point;
+                    gmanThumb *= 1.f - point;
+                    straightMiddle *= 1.f - point;
+                }
+                else if (point > 0.f)
                 {
                     // Black Mesa gloves: curl 0 is the bind pose, already bent,
                     // so the finger is straightened along the knuckle line
@@ -2359,7 +2400,7 @@ bool BmVrGloves::DrawForEye(
             if (!stockPose && !clipPose
                 && !BuildSummaryCurlPalette(hand.asset, hand.rig, summary, hand.palette,
                     (gripCurl && !pinch && !xbowLever) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle, thumbSwing,
-                    pinch ? 0.f : straightIndex))
+                    pinch ? 0.f : straightIndex, pinch ? 0.f : straightFlat))
                 BuildBindPosePalette(hand.asset, hand.palette);
             // The off hand going into a held pose (clip pose, pinch, fist, the
             // gun's grip) or out of it: blended over 0.12 s, so the fingers
