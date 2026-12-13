@@ -66,6 +66,7 @@ MODULES = {
         kSkyFogColorEyeVectorsCall kParticleQueryEyeVectors kPixelVisViewIdCallRvas kClientViewRenderSetCurrentlyDrawingEntityRva''',
     'server': '''kCBasePlayer_Weapon_ShootPosition_Server kCBasePlayer_GrabHoldOrigin_Server
         kBlackMesaPlayer_ShootSource_Server kCGrabController_SetTargetPosition kGrabUpdateObjectSetTargetReturnRva kCBasePlayer_PlayerUse_Server
+        kCBasePickup_PickupTouch_Server kCItem_HealthKitRagdoll_Touch_Server
         kCBaseButton_ObjectCaps_Server kCMomentaryRotButton_ObjectCaps_Server
         kBlackMesaPlayer_GetShootAngles_Server kGrenadeCreate_Server kGrenadeThrowPosition_Server
         kProjectileCreate_Server kBmBulletFire_Server kWeaponDataLookup_Server kCBasePlayer_ImpulseCommands kServerWeaponFireOriginReturnRvas
@@ -82,7 +83,8 @@ MODULES = {
         kMaterialSystemFindMaterialRva kMaterialSystemFindTextureRva kCMaterialVarGetTextureValueRva
         kCMaterialVarSetMatrixValueRva kCMaterialVarGetMatrixValueRva kCMaterialIsPrecachedRva kCMaterialPrecacheRva
         kCMaterialArtificialAddRefRva kCMaterialGetRealTimeVersionRva kCMaterialQueueFriendlyGetRealTimeVersionRva''',
-    'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_GetVelocity_VPhysics',
+    'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_GetVelocity_VPhysics'
+        ' kCPhysicsObject_IsMoveable_VPhysics kCPhysicsObject_GetMass_VPhysics kCPhysicsObject_ApplyForceOffset_VPhysics',
     'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva',
     'studiorender': 'kStudioRenderLoadModelRva',
 }
@@ -91,7 +93,7 @@ MODULE_OF = {n: m for m, names in MODULES.items() for n in names.split()}
 # logs): a failed check goes to the VR panel's Debug tab instead of the "VR MOD OUT OF DATE"
 # toast, since players lose nothing. Anything a player sees or feels stays out of this list.
 DEBUG_ONLY = set('''kEngineWorldBatchRva kEngineWorldStaticMeshesRva kPixelVisGetFractionRva
-    kPixelVisQueryForViewRva kClientFrameStartRva kClientSetupBonesRva kClientBuildTransformationsRva
+    kPixelVisQueryForViewRva kClientFrameStartRva kClientBuildTransformationsRva
     kClientParticleCollectionSimulateRva kClientParticleMgrSimulateRva kLensflareFractionRva'''.split())
 # Bytes the mod itself rewrites at run time (offset from the constant): wildcarded, so the check
 # passes before and after the patch (test al,4 <-> or al,4; je <-> jmp).

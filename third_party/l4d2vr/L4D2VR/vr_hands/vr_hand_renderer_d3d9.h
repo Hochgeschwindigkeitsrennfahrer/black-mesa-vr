@@ -44,6 +44,9 @@ struct VrGhostParams
     // depth-tests the guide against the scene; 1 = no depth test (parts
     // drawn exactly over the gun's own, which would flicker).
     float occludedDim = 1.f;
+    // The fill's rolling scanlines (and the tracking band in them): 0 = a
+    // plain faint fill (the item highlight).
+    float scanlines = 1.f;
 };
 
 class VrHandRendererD3D9
@@ -120,8 +123,10 @@ private:
     // 0-3 gloves (hev/bare x left/right), 4 the satchel detonator (BMVR).
     // BMVR: 5/6 = gun-hand cuff caps, 17/18 + 22/23 + 20/21 + 4/7 gun arm
     // caps, 24.. = reload guide parts (kGhostMeshBase; was 8, which ran into
-    // the arm caps' slots once there were ten parts).
+    // the arm caps' slots once there were ten parts), 36/37 = the pickup
+    // highlight (kPickupMeshBase, one per hand; vr_pickup.cpp).
     std::array<MeshResources, 40> m_Meshes{};
 public:
     static constexpr int kGhostMeshBase = 24;
+    static constexpr int kPickupMeshBase = 36;
 };

@@ -1205,15 +1205,15 @@ int Game::LocalPlayerFlags()
     return value;
 }
 
-const char* Game::LocalPlayerGroundNetworkName()
+int Game::LocalPlayerGroundIndex()
 {
     ScanWristHudNetVars();
     if (g_nvGroundEntity < 0 || !m_EngineClient || !m_ClientEntityList)
-        return nullptr;
+        return -1;
     const int local = m_EngineClient->GetLocalPlayer();
     void* player = local > 0 ? m_ClientEntityList->GetClientEntity(local) : nullptr;
     if (!player)
-        return nullptr;
+        return -1;
     uint32_t handle = 0xFFFFFFFFu;
     BMVR_TRY
     {
@@ -1222,21 +1222,25 @@ const char* Game::LocalPlayerGroundNetworkName()
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
         g_nvGroundEntity = -1;
-        return nullptr;
+        return -1;
     }
     if (handle == 0xFFFFFFFFu)
-        return "";
-    // A valid EHANDLE: serial in the high bits, entity index < 4096 in the low 12. Anything
-    // else means the offset is wrong: retire it (back to the flag-only check).
-    const int index = static_cast<int>(handle & 0xFFFu);
-    if ((handle >> 12) > 0xFFFFFu || index >= 4096)
-    {
-        Game::logMsg("VR m_hGroundEntity at +0x%X read 0x%X, not a handle: offset retired", g_nvGroundEntity, handle);
-        g_nvGroundEntity = -1;
+        return 0;   // in the air
+    // An EHANDLE: the entity index in the low kEHandleEntryMask bits (13,
+    // offsets.h; this read masked 12 before), the serial number above. An
+    // index past the client's entity list: unknown this time.
+    const int index = static_cast<int>(handle & Offsets::kEHandleEntryMask);
+    const int highest = m_ClientEntityList->GetHighestEntityIndex();
+    return (highest > 0 && index > highest) ? -1 : index;
+}
+
+const char* Game::LocalPlayerGroundNetworkName()
+{
+    const int index = LocalPlayerGroundIndex();
+    if (index < 0)
         return nullptr;
-    }
     if (index == 0)
-        return "";   // the world
+        return "";   // the world, or the air
     const char* name = GetEntityNetworkName(index);
     return name ? name : "";
 }
@@ -1324,6 +1328,50 @@ float Game::TickInterval()
         }
     }
     return (t >= 0.005f && t <= 0.05f) ? t : 0.015f;
+}
+
+float Game::ClientCurTime()
+{
+    float t = -1.f;
+    if (m_BaseClient)
+    {
+        BMVR_TRY
+        {
+            const uintptr_t gp = *reinterpret_cast<uintptr_t*>(m_BaseClient + Offsets::kClientGpGlobalsPtr);
+            if (gp)
+                t = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_curtime);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            t = -1.f;
+        }
+    }
+    return std::isfinite(t) && t >= 0.f ? t : -1.f;
+}
+
+bool Game::ClientSetupBones(const void* clientEnt, float (*out)[12])
+{
+    if (!clientEnt || !out || !m_BaseClient)
+        return false;
+    const float now = ClientCurTime();
+    if (now < 0.f)
+        return false;
+    using SetupBonesFn = bool(__thiscall*)(void* self, void* out, int maxBones, int mask, float time);
+    const uintptr_t want = m_BaseClient + Offsets::kClientSetupBonesRva;
+    void* renderable = const_cast<char*>(static_cast<const char*>(clientEnt)) + 4;
+    bool ok = false;
+    BMVR_TRY
+    {
+        const uintptr_t* vt = *reinterpret_cast<uintptr_t* const*>(renderable);
+        if (vt && vt[Offsets::kIClientRenderable_SetupBones / 4] == want)
+            ok = reinterpret_cast<SetupBonesFn>(want)(renderable, out, Offsets::kMaxStudioBones,
+                Offsets::kBoneUsedByAnything, now);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        ok = false;
+    }
+    return ok;
 }
 
 int Game::CollectLadders(Vector* bottoms, Vector* tops, int maxLadders)
@@ -2077,21 +2125,7 @@ bool Game::ReadWristHudValues(int& health, int& armor, int& clip, int& reserve, 
     const int water = rdByte(player, g_nvWaterLevel);
     if (water == 3)
     {
-        float curtime = -1.f;
-        if (m_BaseClient)
-        {
-            BMVR_TRY
-            {
-                const uintptr_t gp = *reinterpret_cast<uintptr_t*>(
-                    m_BaseClient + Offsets::kClientGpGlobalsPtr);
-                if (gp)
-                    curtime = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_curtime);
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                curtime = -1.f;
-            }
-        }
+        const float curtime = ClientCurTime();
         const float finished = rdFloat(player, g_nvAirFinished);
         float maxAir = 12.f;
         if (!GetConVarFloat("player_airtimer", maxAir) || !(maxAir > 0.5f) || maxAir > 120.f)

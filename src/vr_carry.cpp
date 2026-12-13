@@ -35,6 +35,7 @@
 #include "bmvr_flags.h"
 #include "bmvr_seh.h"
 #include "server_datamap.h"
+#include "vr_phys.h"
 #include "in_buttons.h"
 #include <algorithm>
 #include <cmath>
@@ -182,21 +183,6 @@ namespace
     }
 
     template <typename T>
-    bool ReadAt(const void* base, int off, T& out)
-    {
-        if (!base || off <= 0)
-            return false;
-        bool ok = false;
-        BMVR_TRY
-        {
-            std::memcpy(&out, static_cast<const char*>(base) + off, sizeof(T));
-            ok = true;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
-        return ok;
-    }
-
-    template <typename T>
     bool WriteAt(void* base, int off, const T& v)
     {
         if (!base || off <= 0)
@@ -211,32 +197,6 @@ namespace
         return ok;
     }
 
-    // The prop's IPhysicsObject slot fn (SetVelocity / GetVelocity), only when
-    // it is the vphysics.dll function traced in offsets.h.
-    void* PhysSlot(void* phys, int vt, int rva)
-    {
-        static uintptr_t s_vphysics = 0;
-        if (!s_vphysics)
-            s_vphysics = reinterpret_cast<uintptr_t>(GetModuleHandleA("vphysics.dll"));
-        if (!phys || !s_vphysics)
-            return nullptr;
-        void* fn = nullptr;
-        BMVR_TRY { fn = Vfn(phys, vt); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { fn = nullptr; }
-        if (reinterpret_cast<uintptr_t>(fn) != s_vphysics + static_cast<uintptr_t>(rva))
-        {
-            static bool s_logged;
-            if (!s_logged)
-            {
-                s_logged = true;
-                Game::logMsg("Physical carry: IPhysicsObject slot 0x%X is %p, not vphysics+0x%X: hand throw off", vt, fn, rva);
-                Game::noteMissingOffset("IPhysicsObject velocity slots");
-            }
-            return nullptr;
-        }
-        return fn;
-    }
-
     void* PropPhys(void* prop)
     {
         void* phys = nullptr;
@@ -245,30 +205,11 @@ namespace
         return nullptr;
     }
 
-    bool PhysGetVelocity(void* prop, Vector& v)
-    {
-        void* phys = PropPhys(prop);
-        void* fn = PhysSlot(phys, Offsets::kIPhysicsObject_GetVelocityVt, Offsets::kCPhysicsObject_GetVelocity_VPhysics);
-        if (!fn)
-            return false;
-        using Fn = void(__thiscall*)(void*, Vector*, void*);
-        bool ok = false;
-        BMVR_TRY { reinterpret_cast<Fn>(fn)(phys, &v, nullptr); ok = true; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
-        return ok;
-    }
-
+    // Through the checked slots (vr_phys.h).
+    bool PhysGetVelocity(void* prop, Vector& v) { return VrPhys::GetVelocity(PropPhys(prop), v); }
     bool PhysSetVelocity(void* prop, const Vector& v, const Vector* angular = nullptr)
     {
-        void* phys = PropPhys(prop);
-        void* fn = PhysSlot(phys, Offsets::kIPhysicsObject_SetVelocityVt, Offsets::kCPhysicsObject_SetVelocity_VPhysics);
-        if (!fn)
-            return false;
-        using Fn = void(__thiscall*)(void*, const Vector*, const void*);
-        bool ok = false;
-        BMVR_TRY { reinterpret_cast<Fn>(fn)(phys, &v, angular); ok = true; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
-        return ok;
+        return VrPhys::SetVelocity(PropPhys(prop), v, angular);
     }
 
     // Flare in the fist (hand frame forward/left/up, model +z = burning end,

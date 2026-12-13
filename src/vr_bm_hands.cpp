@@ -870,6 +870,31 @@ namespace
         return true;
     }
 
+    // Outline direction: the normal averaged over every vertex at the same
+    // spot (the game splits vertices at hard edges, and pushing those apart
+    // along their own normals opens cracks in the outline). Stored in
+    // weights[1..3]: the guide's vertex shader is rigid (joint 0 only).
+    void WeldOutlineNormals(VrHandMeshAsset& a)
+    {
+        std::unordered_map<long long, V3> sum;
+        auto key = [](const VrHandVertex& v, int joint) {
+            auto q = [](float x) { return static_cast<long long>(std::llround(x * 200.f)) & 0xFFFFF; };
+            return (static_cast<long long>(joint) << 60) | (q(v.position[0]) << 40) | (q(v.position[1]) << 20) | q(v.position[2]);
+        };
+        for (const auto& v : a.vertices)
+        {
+            V3& s = sum[key(v, v.joints[0])];
+            s = s + V3{ v.normal[0], v.normal[1], v.normal[2] };
+        }
+        for (auto& v : a.vertices)
+        {
+            const V3 n = Norm(sum[key(v, v.joints[0])]);
+            v.weights[1] = n.x;
+            v.weights[2] = n.y;
+            v.weights[3] = n.z;
+        }
+    }
+
     struct GhostCache
     {
         bool tried = false;
@@ -1001,29 +1026,7 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
             break;
         a.indices.insert(a.indices.end(), { idx[0], idx[1], idx[2] });
     }
-    // Outline direction: the normal averaged over every vertex at the same
-    // spot (the game splits vertices at hard edges, and pushing those apart
-    // along their own normals opens cracks in the outline). Stored in
-    // weights[1..3]: the guide's vertex shader is rigid (joint 0 only).
-    {
-        std::unordered_map<long long, V3> sum;
-        auto key = [](const VrHandVertex& v, int joint) {
-            auto q = [](float x) { return static_cast<long long>(std::llround(x * 200.f)) & 0xFFFFF; };
-            return (static_cast<long long>(joint) << 60) | (q(v.position[0]) << 40) | (q(v.position[1]) << 20) | q(v.position[2]);
-        };
-        for (const auto& v : a.vertices)
-        {
-            V3& s = sum[key(v, v.joints[0])];
-            s = s + V3{ v.normal[0], v.normal[1], v.normal[2] };
-        }
-        for (auto& v : a.vertices)
-        {
-            const V3 n = Norm(sum[key(v, v.joints[0])]);
-            v.weights[1] = n.x;
-            v.weights[2] = n.y;
-            v.weights[3] = n.z;
-        }
-    }
+    WeldOutlineNormals(a);
     for (const char* w : wanted)
     {
         a.jointNames.push_back(w);
@@ -1046,6 +1049,224 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
         return false;
     }
     out = cache.asset;
+    return true;
+}
+
+namespace
+{
+    struct PickupCache
+    {
+        bool ok = false;
+        VrHandMeshAsset asset;
+        float lo[3]{}, hi[3]{};
+        std::string error;
+    };
+    std::unordered_map<std::string, PickupCache> g_Pickup;
+    Vpk g_BmsVpk;   // Blue Shift: Black Mesa's own models, the fallback
+    bool g_BmsVpkTried = false, g_BmsVpkOk = false;
+
+    bool ReadLooseFile(const std::filesystem::path& p, Bytes& out)
+    {
+        std::ifstream f(p, std::ios::binary);
+        if (!f)
+            return false;
+        f.seekg(0, std::ios::end);
+        const std::streamoff n = f.tellg();
+        if (n <= 0 || n > (64 << 20))
+            return false;
+        f.seekg(0, std::ios::beg);
+        out.resize(static_cast<size_t>(n));
+        f.read(reinterpret_cast<char*>(out.data()), n);
+        return f.gcount() == n;
+    }
+}
+
+bool BmHands::PickupMesh(const std::string& modelPath, VrHandMeshAsset& out, float lo[3], float hi[3], std::string& error)
+{
+    std::lock_guard<std::mutex> lock(g_Mutex);
+    std::string key = modelPath;
+    for (char& c : key)
+        c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    auto found = g_Pickup.find(key);
+    if (found != g_Pickup.end())
+    {
+        const PickupCache& c = found->second;
+        if (!c.ok)
+        {
+            error = c.error;
+            return false;
+        }
+        out = c.asset;
+        for (int k = 0; k < 3; ++k)
+        {
+            lo[k] = c.lo[k];
+            hi[k] = c.hi[k];
+        }
+        return true;
+    }
+    PickupCache& cache = g_Pickup[key];
+    auto fail = [&](const std::string& why) {
+        cache.error = error = why;
+        Game::logMsg("Pickup highlight %s: %s", key.c_str(), why.c_str());
+        return false;
+    };
+    std::string base = key;
+    const size_t dot = base.rfind(".mdl");
+    if (dot == std::string::npos || base.empty())
+        return fail("not a model");
+    base.resize(dot);
+    // The running game's models (as the reload guides), then Black Mesa's
+    // (Blue Shift), then a loose file in the game folder (custom maps).
+    const bool blueShift = bmvr::IsBlueShift();
+    if (!g_GhostVpkTried)
+    {
+        g_GhostVpkTried = true;
+        g_GhostVpkOk = g_GhostVpk.Open(blueShift ? std::filesystem::path(bmvr::GameDirPath()) / "bshift_models_dir.vpk"
+                                                 : GameDir() / "bms_models_dir.vpk");
+    }
+    if (blueShift && !g_BmsVpkTried)
+    {
+        g_BmsVpkTried = true;
+        g_BmsVpkOk = g_BmsVpk.Open(GameDir() / "bms_models_dir.vpk");
+    }
+    Bytes mdl, vvd, vtx;
+    auto fromVpk = [&](const Vpk& v) {
+        return v.Get(base + ".mdl", mdl) && v.Get(base + ".vvd", vvd) && v.Get(base + ".dx90.vtx", vtx);
+    };
+    bool have = (g_GhostVpkOk && fromVpk(g_GhostVpk)) || (g_BmsVpkOk && fromVpk(g_BmsVpk));
+    if (!have)
+    {
+        const std::filesystem::path dir = std::filesystem::path(bmvr::GameDirPath());
+        have = ReadLooseFile(dir / (base + ".mdl"), mdl) && ReadLooseFile(dir / (base + ".vvd"), vvd)
+            && ReadLooseFile(dir / (base + ".dx90.vtx"), vtx);
+    }
+    if (!have)
+        return fail("model files not found");
+    // Every bone is its own palette entry for the parse. The vertices stay in
+    // model space, each on its dominant bone with that bone's poseToBone as
+    // the inverse bind: the draw places them with the bones the game draws the
+    // item with (SetupBones: a ragdoll, a model whose idle pose is not its
+    // bind pose; user 2026-12-13: the grenade's outline was off). More bones
+    // than the shader takes: one joint, the entity's model-to-world.
+    std::vector<std::string> names;
+    std::vector<int> parents;
+    std::vector<VrHandMatrix4> poseToBone;
+    {
+        std::int32_t nb = 0, bi = 0;
+        Rd(mdl, 156, nb);
+        Rd(mdl, 160, bi);
+        if (nb <= 0 || nb > 256)
+            return fail("bad bone count");
+        for (int i = 0; i < nb; ++i)
+        {
+            // mstudiobone_t (216 bytes): name +0, parent +4, poseToBone
+            // (matrix3x4_t rows) +96.
+            const size_t o = bi + static_cast<size_t>(i) * 216;
+            std::int32_t rel = 0, parent = -1;
+            Rd(mdl, o, rel);
+            Rd(mdl, o + 4, parent);
+            names.push_back(CStr(mdl, o + rel));
+            parents.push_back(parent >= 0 && parent < i ? parent : -1);
+            float rows[12]{};
+            VrHandMatrix4 m;
+            m.m[15] = 1.f;
+            if (Rd(mdl, o + 96, rows))
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 4; ++c)
+                        m.m[c * 4 + r] = rows[r * 4 + c];
+            poseToBone.push_back(m);
+        }
+    }
+    const bool perBone = static_cast<int>(names.size()) <= kPickupMaxBones;
+    std::vector<const char*> wanted;
+    for (const std::string& n : names)
+        wanted.push_back(n.c_str());
+    Model model;
+    std::vector<int> owner;
+    std::string perr;
+    if (!ParseBoneTriangles(mdl, vvd, vtx, wanted, false, model, owner, perr))
+        return fail(perr);
+    VrHandMeshAsset& a = cache.asset;
+    a = VrHandMeshAsset{};
+    std::unordered_map<int, std::uint16_t> remap;
+    V3 mn{ 1e9f, 1e9f, 1e9f }, mx{ -1e9f, -1e9f, -1e9f };
+    for (const auto& t : model.tris)
+    {
+        std::uint16_t idx[3];
+        bool ok = true;
+        for (int k = 0; k < 3 && ok; ++k)
+        {
+            const int src = t[k];
+            auto it = remap.find(src);
+            if (it != remap.end())
+            {
+                idx[k] = it->second;
+                continue;
+            }
+            if (a.vertices.size() >= 65535)
+            {
+                ok = false;
+                break;
+            }
+            const SrcVert& sv = model.verts[src];
+            VrHandVertex v{};
+            const V3 n = Norm(sv.nrm);
+            v.position[0] = sv.pos.x; v.position[1] = sv.pos.y; v.position[2] = sv.pos.z;
+            v.normal[0] = n.x; v.normal[1] = n.y; v.normal[2] = n.z;
+            v.uv[0] = sv.u; v.uv[1] = sv.v;
+            v.weights[0] = 1.f;
+            v.joints[0] = 0;
+            if (perBone)
+            {
+                const int b = DominantBone(sv);
+                v.joints[0] = static_cast<std::uint8_t>(b >= 0 && b < static_cast<int>(names.size()) ? b : 0);
+            }
+            mn = { (std::min)(mn.x, sv.pos.x), (std::min)(mn.y, sv.pos.y), (std::min)(mn.z, sv.pos.z) };
+            mx = { (std::max)(mx.x, sv.pos.x), (std::max)(mx.y, sv.pos.y), (std::max)(mx.z, sv.pos.z) };
+            idx[k] = static_cast<std::uint16_t>(a.vertices.size());
+            remap.emplace(src, idx[k]);
+            a.vertices.push_back(v);
+        }
+        if (!ok)
+            break;
+        a.indices.insert(a.indices.end(), { idx[0], idx[1], idx[2] });
+    }
+    WeldOutlineNormals(a);
+    VrHandMatrix4 id;
+    for (int k = 0; k < 4; ++k)
+        id.m[k * 5] = 1.f;
+    if (perBone)
+    {
+        for (size_t b = 0; b < names.size(); ++b)
+        {
+            a.jointNames.push_back(names[b]);
+            a.jointParents.push_back(parents[b]);
+            a.bindMatrices.push_back(id);
+            a.inverseBindMatrices.push_back(poseToBone[b]);
+        }
+    }
+    else
+    {
+        a.jointNames.push_back(kPickupModelJoint);
+        a.jointParents.push_back(-1);
+        a.bindMatrices.push_back(id);
+        a.inverseBindMatrices.push_back(id);
+    }
+    a.fallbackColorArgb = 0xFFFFFFFFu;
+    a.sourcePath = "bmpickup:" + key;
+    cache.lo[0] = mn.x; cache.lo[1] = mn.y; cache.lo[2] = mn.z;
+    cache.hi[0] = mx.x; cache.hi[1] = mx.y; cache.hi[2] = mx.z;
+    cache.ok = a.IsValid();
+    if (!cache.ok)
+        return fail("built asset invalid");
+    Game::logMsg("Pickup highlight %s: %zu triangles, %zu vertices (size %.1f x %.1f x %.1f)", key.c_str(),
+        a.indices.size() / 3, a.vertices.size(), mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
+    out = a;
+    for (int k = 0; k < 3; ++k)
+    {
+        lo[k] = cache.lo[k];
+        hi[k] = cache.hi[k];
+    }
     return true;
 }
 

@@ -409,6 +409,9 @@ namespace bmvr
     // contact pulses the hand, guns (and hands) lower / stop at the surface,
     // the crowbar stops and pivots about the hand instead of swinging through.
     extern bool g_WeaponCollision;
+    // Items by pointing (vr_pickup.cpp): the item a Use hand points at in reach
+    // glows (reload-guide hologram) and Use takes it. Player row, on.
+    extern bool g_PickupPointing;
     // Off hand (and the ammo it holds) stops at the held gun and the gun
     // hand instead of passing through; never near a grab spot, the magazine
     // well, or while racking / holding a magazine (developer row, off).

@@ -45,6 +45,8 @@ set(BMVR_SOURCES
   src/vr_ladder_rungs.cpp
   src/vr_valves.cpp
   src/vr_carry.cpp
+  src/vr_prop_push.cpp
+  src/vr_pickup.cpp
   src/bmvr_lzma.cpp
   src/bmvr_vamap.cpp
   src/vr_sound_cuts.cpp
