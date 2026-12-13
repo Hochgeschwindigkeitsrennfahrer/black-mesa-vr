@@ -551,9 +551,10 @@ namespace
             // Developer row (A/B for 21b1748): multicore, a frame already sent is not
             // sent again with the next frame's pose. Off = the old Present fallback.
             { "Multicore: no re-sent frames", RowKind::Toggle, "McDupSkip", &bmvr::g_McDupSkip, nullptr, 0, 0, 0, nullptr },
-            // Developer row (A/B, user 2026-12-13): hand a finished frame to the
-            // headset right after its GPU copy (bounded 2 ms wait), not a frame later.
-            { "Quick frame handoff (A/B)", RowKind::Toggle, "QuickHandoff", &bmvr::g_QuickHandoff, nullptr, 0, 0, 0, nullptr },
+            // Developer row (A/B, user 2026-12-13): a thread hands each finished
+            // frame to the headset as soon as the GPU is done, at the same point
+            // every frame (off = the frame loop's polls: late, sometimes early).
+            { "Frame handoff thread (A/B)", RowKind::Toggle, "HandoffThread", &bmvr::g_HandoffThread, nullptr, 0, 0, 0, nullptr },
             // Coarser shading away from the centre: fixed = around each lens centre,
             // eye-tracked = where you look (lens centre while there is no gaze). The GPU
             // feature turns on at game start when this is not off; "Foveation now" says when a restart is needed.
@@ -835,7 +836,7 @@ namespace
             "VrCrosshairScale", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
-            "McDupSkip", "QuickHandoff", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
+            "McDupSkip", "HandoffThread", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
             "GlowSmooth", "GlowHideMs", "glow_default",

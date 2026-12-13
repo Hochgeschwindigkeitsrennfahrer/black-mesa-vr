@@ -514,7 +514,7 @@ namespace bmvr
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
-    bool g_QuickHandoff = true;       // developer A/B row (user 2026-12-13, gun/HUD judder); off = poll-only handoff
+    bool g_HandoffThread = true;      // developer A/B row (user 2026-12-13, gun/HUD judder); off = poll-only handoff
     bool g_McDupSkip = true;          // 21b1748 behaviour; off = A/B against the old fallback
     bool g_ShotgunTwoShells = false;  // Simulation preset: one shell per push (user 2026-12-12; was on since 2026-11-30)
     bool g_ActionGrabAnyTime = true;  // Simulation preset (user 2026-12-08; Casual 2026-12-05 off)
@@ -2052,8 +2052,8 @@ namespace bmvr
                 g_MotionSmoothing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HalfRatePacing") == 0)
                 g_HalfRatePacing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "QuickHandoff") == 0)
-                g_QuickHandoff = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HandoffThread") == 0)
+                g_HandoffThread = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "McDupSkip") == 0)
                 g_McDupSkip = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothingStrength") == 0)

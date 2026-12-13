@@ -259,8 +259,14 @@ public:
     // Publish every pending slot whose copy the GPU has completed (newest
     // wins; older completed ones are dropped as stale).
     // site: which poll point ('W' pace wait, 'C' before the next copy,
-    // 'P' Present start, 'E' Present end, 'Q' quick handoff) for the TEMP handoff stats.
+    // 'P' Present start, 'E' Present end, 'T' handoff thread) for the TEMP handoff stats.
     void PollOpenXrDeferredPublish(char site = '?');
+    // Frame handoff thread (bmvr::g_HandoffThread): publishes each pending
+    // pair as soon as its GPU copy is done. Kicked when a copy is queued.
+    std::condition_variable m_HandoffCv;
+    std::atomic<bool> m_HandoffThreadStarted{ false };
+    void KickHandoffThread();
+    void HandoffThreadMain();
     // Wait for the helper's next xrWaitFrame pose (HL2VR WaitGetPoses).
     // Does not wait for slot consume. Returns true if displayTime/gen changed.
     bool AwaitOpenXrCompositorFrame();
