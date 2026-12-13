@@ -2264,6 +2264,70 @@ float4 main(PS_IN i) : COLOR0
     }
 }
 
+namespace
+{
+    // Old look (developer A/B row WeaponMenuOldLook, user 2026-12-13): the
+    // textured hexes from before the hologram wheel (02917b9). The files are
+    // no longer shipped; loaded once from the game's VR\weapon_wheel if an
+    // older install left them there.
+    struct OldWheelTextures
+    {
+        IDirect3DDevice9* device = nullptr;
+        bool tried = false;
+        bool blue = false;
+        IDirect3DTexture9* normal = nullptr;
+        IDirect3DTexture9* selected = nullptr;
+    };
+    OldWheelTextures g_OldWheel;
+
+    bool OldWheelTexturesFor(IDirect3DDevice9* device)
+    {
+        const bool blue = g_WeaponIconBlueShift;
+        if (g_OldWheel.device != device || g_OldWheel.blue != blue)
+        {
+            if (g_OldWheel.device == device)
+            {
+                if (g_OldWheel.normal)
+                    g_OldWheel.normal->Release();
+                if (g_OldWheel.selected)
+                    g_OldWheel.selected->Release();
+            }
+            g_OldWheel = OldWheelTextures{};
+            g_OldWheel.device = device;
+            g_OldWheel.blue = blue;
+        }
+        if (!g_OldWheel.tried)
+        {
+            g_OldWheel.tried = true;
+            wchar_t exe[MAX_PATH]{};
+            GetModuleFileNameW(nullptr, exe, MAX_PATH);
+            std::wstring dir(exe);
+            const size_t slash = dir.find_last_of(L"\\/");
+            if (slash != std::wstring::npos)
+                dir.resize(slash);
+            dir += L"\\VR\\weapon_wheel\\";
+            auto load = [&](const wchar_t* name, bool stretchAlpha, IDirect3DTexture9** out) {
+                const std::wstring path = dir + name;
+                std::vector<unsigned char> vtf, bgra;
+                int w = 0, h = 0;
+                if (!ReadFileBytes(path.c_str(), vtf) || !DecodeVtfToBgra(vtf, w, h, bgra, nullptr))
+                    return false;
+                if (blue)
+                    RemapHevAmberToCalhoun(bgra);
+                if (stretchAlpha)
+                    for (size_t i = 3; i < bgra.size(); i += 4)
+                        bgra[i] = static_cast<unsigned char>((std::min)(255u, bgra[i] * 2u));
+                return UploadBgraTexture(device, w, h, bgra, out) && *out;
+            };
+            const bool ok = load(L"RadialMenu_Background_Default.vtf", true, &g_OldWheel.normal)
+                && load(L"RadialMenu_Background_Selected.vtf", false, &g_OldWheel.selected);
+            Game::logMsg("Weapon menu old look: %s", ok ? "textures loaded"
+                : "VR\\weapon_wheel\\RadialMenu_Background_*.vtf missing or unreadable, flat wheel");
+        }
+        return g_OldWheel.normal && g_OldWheel.selected;
+    }
+}
+
 void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
 {
@@ -2427,7 +2491,8 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     }
 
     const bool blue = bmvr::UseBlueHud();
-    if (WheelShadersFor(device))
+    const bool oldLook = bmvr::g_WeaponMenuOldLook && OldWheelTexturesFor(device);
+    if (!oldLook && WheelShadersFor(device))
     {
         // Eye-space quads; the shader draws each shape from its own
         // coordinates in slot radii (R), so edges stay sharp at any size.
@@ -2623,7 +2688,26 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
     const WheelPalette pal = MakeWheelPalette();
     const float circum = kRadiusHu * kHexApothemR / (kSqrt3 * 0.5f);
-    for (int i = 0; i < m_WeaponMenuCount; ++i)
+    if (oldLook)
+    {
+        // The pre-02917b9 wheel: textured hexes (0.9 R), an additive outline
+        // pass and the hovered slot's glow.
+        constexpr float kOldHexHu = kRadiusHu * 0.90f;
+        for (int i = 0; i < m_WeaponMenuCount; ++i)
+        {
+            const bool hover = i == m_WeaponMenuHover;
+            drawTexturedQuad(hover ? g_OldWheel.selected : g_OldWheel.normal, m_WeaponMenuSlots[i].center,
+                kOldHexHu, kOldHexHu, hover ? pal.frameHover : pal.frameEquipped);
+        }
+        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+        for (int i = 0; i < m_WeaponMenuCount; ++i)
+            drawTexturedQuad(g_OldWheel.normal, m_WeaponMenuSlots[i].center, kOldHexHu, kOldHexHu,
+                (pal.frameEquipped & 0x00FFFFFF) | 0x64000000);
+        if (m_WeaponMenuHover >= 0 && m_WeaponMenuHover < m_WeaponMenuCount)
+            drawTexturedQuad(g_OldWheel.selected, m_WeaponMenuSlots[m_WeaponMenuHover].center, kOldHexHu, kOldHexHu, pal.glow);
+        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    }
+    for (int i = 0; i < m_WeaponMenuCount && !oldLook; ++i)
     {
         const WeaponMenuSlot& slot = m_WeaponMenuSlots[i];
         const bool hover = i == m_WeaponMenuHover;

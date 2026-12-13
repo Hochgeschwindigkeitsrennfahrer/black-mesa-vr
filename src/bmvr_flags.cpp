@@ -347,6 +347,7 @@ namespace bmvr
         return kGestureWeapons[(index >= 0 && index < kGestureWeaponCount) ? index : 0].parts;
     }
     bool g_SettingsTriangleHold = true;
+    bool g_WeaponMenuOldLook = false;     // developer A/B row (user 2026-12-13): the pre-02917b9 textured hexes
     bool g_WeaponMenuSettingsGear = false; // off by default (user 2026-11-27); shown anyway when no button opens the panel
     bool g_WeaponMenuTilt = true;
     bool g_CrouchStickHold = true;
@@ -1282,6 +1283,8 @@ namespace bmvr
                 g_SettingsTriangleHold = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
                 g_LegacyBindKeysSeen = true;
             }
+            else if (std::strcmp(n, "WeaponMenuOldLook") == 0)
+                g_WeaponMenuOldLook = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponMenuSettingsGear") == 0)
                 g_WeaponMenuSettingsGear = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuRoomFront") == 0)

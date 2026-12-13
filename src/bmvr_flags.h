@@ -632,6 +632,11 @@ namespace bmvr
     // Name parts matched against the inventory's network / model names (nullptr-terminated).
     const char* const* GestureWeaponParts(int index);
     extern bool g_SettingsTriangleHold;  // Triangle/Y hold opens the VR settings panel, tap pauses on release
+    // Weapon menu old look (developer A/B row, off by default, user 2026-12-13):
+    // the textured hexes from before the hologram wheel (02917b9), loaded from
+    // VR\weapon_wheel\RadialMenu_Background_*.vtf if the install still has
+    // them (no longer shipped); without them the flat wheel.
+    extern bool g_WeaponMenuOldLook;
     extern bool g_WeaponMenuSettingsGear; // VR gear slot in the weapon menu (always shown without SettingsTriangleHold)
     extern bool g_WeaponMenuTilt;        // weapon menu opened low tilts back to face the eye
     // CrouchStickHold=true: right stick down crouches only while held

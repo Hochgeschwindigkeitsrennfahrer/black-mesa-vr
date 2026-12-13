@@ -289,6 +289,7 @@ namespace
             { "Main menu: backdrop opacity", RowKind::Number, "MenuBackdropOpacity", nullptr, &bmvr::g_MenuBackdropOpacity, 0.05f, 0.f, 1.f, "%.2f" },
             { "THIS PANEL", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // The gear only hides while some button opens this panel (VR settings mapped).
+            { "Weapon menu: old look (A/B)", RowKind::Toggle, "WeaponMenuOldLook", &bmvr::g_WeaponMenuOldLook, nullptr, 0, 0, 0, nullptr },
             { "VR gear in weapon menu", RowKind::Toggle, "WeaponMenuSettingsGear", &bmvr::g_WeaponMenuSettingsGear, nullptr, 0, 0, 0, nullptr },
             // Glow fades and other effects run on game time: with the game
             // paused a change only shows after the panel closes.
@@ -837,7 +838,7 @@ namespace
             "GlowSmooth", "GlowHideMs", "glow_default",
             "VrSpreadOneHand", "VrSpreadTwoHand",
             "FastFireAfterReload", "CrowbarFastRefire", "ShotgunSlamFire",
-            "RideYawSmoothSec",
+            "RideYawSmoothSec", "WeaponMenuOldLook",
             "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "GunWeightRecoil",
         };
         for (const char* d : kDev)
