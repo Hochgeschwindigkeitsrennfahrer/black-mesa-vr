@@ -1389,6 +1389,9 @@ public:
     // Glove index-finger point for that physical hand, 0 (off) .. 1 (pointing).
     float ButtonPointAmount(bool physicalLeft) const { return m_ButtonPoint[physicalLeft ? 0 : 1].load(std::memory_order_relaxed); }
     std::atomic<float> m_ButtonPoint[2]{};
+    // The button in reach is a big one (flat hand + palm press instead of the finger).
+    bool ButtonFlatHand(bool physicalLeft) const { return m_ButtonFlat[physicalLeft ? 0 : 1].load(std::memory_order_relaxed); }
+    std::atomic<bool> m_ButtonFlat[2]{};
     // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
     // in the hand. Target: from Hooks::dGrabSetTarget (server), true = use
     // pos/ang. Server tick (CreateMove): release, collision group back,

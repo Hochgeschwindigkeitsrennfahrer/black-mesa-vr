@@ -224,6 +224,17 @@ namespace
             { "Button finger tip: side", RowKind::Number, "ButtonFingerTipSide", nullptr, &bmvr::g_ButtonFingerRot[2][1], 2.f, -90.f, 90.f, "%.0f\xB0" },
             { "Button finger tip: twist", RowKind::Number, "ButtonFingerTipTwist", nullptr, &bmvr::g_ButtonFingerRot[2][2], 2.f, -90.f, 90.f, "%.0f\xB0" },
             { "Button finger: thumb curl", RowKind::Number, "ButtonThumbCurl", nullptr, &bmvr::g_ButtonThumbCurl, 0.05f, 0.f, 1.f, "%.2f" },
+            // Big push buttons: flat hand, palm press, quick move only (developer rows, 2026-12-13).
+            { "Big button: slam speed", RowKind::Number, "ButtonSlamSpeed", nullptr, &bmvr::g_ButtonSlamSpeedCmS, 10.f, 0.f, 400.f, "%.0f cm/s" },
+            { "Big button hand: straighten", RowKind::Number, "ButtonFlatStraight", nullptr, &bmvr::g_ButtonFlatStraight, 0.05f, 0.f, 1.5f, "%.2f" },
+            { "Big button hand: finger bend", RowKind::Number, "ButtonFlatBend", nullptr, &bmvr::g_ButtonFlatBendDeg, 2.f, -45.f, 90.f, "%.0f\xB0" },
+            { "Big button hand: finger spread", RowKind::Number, "ButtonFlatSpread", nullptr, &bmvr::g_ButtonFlatSpreadDeg, 1.f, -20.f, 20.f, "%.0f\xB0" },
+            { "Big button hand: thumb curl", RowKind::Number, "ButtonFlatThumbCurl", nullptr, &bmvr::g_ButtonFlatThumbCurl, 0.05f, 0.f, 1.f, "%.2f" },
+            { "Big button hand: thumb in", RowKind::Number, "ButtonFlatThumbSwing", nullptr, &bmvr::g_ButtonFlatThumbSwingDeg, 2.f, -60.f, 60.f, "%.0f\xB0" },
+            { "Big button palm: forward", RowKind::Number, "ButtonPalmFwd", nullptr, &bmvr::g_ButtonPalmFwdCm, 0.5f, -15.f, 15.f, "%.1f cm" },
+            { "Big button palm: right", RowKind::Number, "ButtonPalmSide", nullptr, &bmvr::g_ButtonPalmSideCm, 0.5f, -15.f, 15.f, "%.1f cm" },
+            { "Big button palm: up", RowKind::Number, "ButtonPalmUp", nullptr, &bmvr::g_ButtonPalmUpCm, 0.5f, -15.f, 15.f, "%.1f cm" },
+            { "Big button palm: size", RowKind::Number, "ButtonPalmRadius", nullptr, &bmvr::g_ButtonPalmRadiusCm, 0.5f, 0.5f, 15.f, "%.1f cm" },
             { "Use button turns valves too", RowKind::Toggle, "ValveUseButton", &bmvr::g_ValveUseButton, nullptr, 0, 0, 0, nullptr },
             // Xen jump-platform levers by hand, handles drawn longer (and as much thicker). Developer rows.
             { "Xen levers by hand", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },
@@ -815,7 +826,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
+            "VrCrosshairScale", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "McDupSkip", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
@@ -2130,7 +2141,7 @@ namespace
             return !g_PhysicalValves && !g_PhysicalLevers;
         if (is({ "PhysicalXenLevers" }))
             return !g_PhysicalLevers;
-        if (is({ "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist" }))
+        if (is({ "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed" }))
             return !g_PhysicalButtons;
         if (is({ "XenLeverLength", "XenLeverGain" }))
             return !g_PhysicalLevers || !g_PhysicalXenLevers;
