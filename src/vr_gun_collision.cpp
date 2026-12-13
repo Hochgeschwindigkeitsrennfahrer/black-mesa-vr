@@ -1259,6 +1259,62 @@ void VR::LogCollisionLines(const std::string& prefix, const std::string& text)
     }
 }
 
+
+void VR::UpdateTripmineAim(const Vector& body)
+{
+    std::string key;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        key = m_VmClass.numpadKey;
+    }
+    bool valid = false;
+    QAngle aim{};
+    if (bmvr::g_TripmineFaceAim && key == "tripmine" && m_IsVREnabled && m_ControllerPoseValid && m_Game
+        && m_Game->m_EngineTrace && body.LengthSqr() > 1.f)
+    {
+        // Out of the mine's back, as GetAimAngles: the gun hand's -up.
+        Vector cf, cr, cu;
+        QAngle::AngleVectors(GetRightControllerAbsAngle(), &cf, &cr, &cu);
+        Vector dir = cu * -1.f;
+        const Vector hand = ControllerTrackingToWorld(body, GunTrackPos());
+        Vector eye{};
+        if (VectorNormalize(dir) > 0.01f && hand.LengthSqr() > 1.f && m_Game->LocalPlayerEyePosition(eye))
+        {
+            // From a little behind the hand (held at the wall by the hand
+            // box, it can sit right on it) to 48 units in front.
+            C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
+            C_BaseEntity* vm = m_Game->GetViewModelEntity();
+            CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
+            Ray_t ray;
+            ray.Init(hand - dir * 4.f, hand + dir * 48.f);
+            CGameTrace tr{};
+            tr.fraction = 1.f;
+            m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+            if (!tr.startsolid && tr.fraction < 1.f)
+            {
+                // Just short of the wall: the game's ray from its eye ends on it.
+                Vector toWall = (tr.endpos + tr.plane.normal * 0.5f) - eye;
+                if (VectorNormalize(toWall) > 0.01f)
+                {
+                    QAngle::VectorAngles(toWall, aim);
+                    if (aim.x > 180.f) aim.x -= 360.f;
+                    aim.x = std::clamp(aim.x, -89.f, 89.f);
+                    aim.z = 0.f;
+                    valid = true;
+                }
+            }
+        }
+    }
+    static bool s_logged = false;
+    if (valid && !s_logged)
+    {
+        s_logged = true;
+        Game::logMsg("Tripmine: aimed from the game's eye onto the wall in front of the hand (%.1f, %.1f)", aim.x, aim.y);
+    }
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    m_TripmineAimValid = valid;
+    m_TripmineAim = aim;
+}
 void VR::UpdateGunWallBlock()
 {
     const DWORD now = GetTickCount();
@@ -1291,6 +1347,20 @@ void VR::UpdateGunWallBlock()
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         model = m_LastViewmodelModel;
         body = BodyOrigin();
+    }
+    UpdateTripmineAim(body);
+    if (ViewmodelIsSnark() || ViewmodelIsSatchel() || ThrownOrPlaced(model))
+    {
+        const bool handEligible = bmvr::g_WeaponCollision && m_IsVREnabled && m_ControllerPoseValid && m_Game
+            && m_Game->m_EngineTrace && m_HasHeldWeapon && !m_EmptyHands && !m_WeaponMenuOpen && !IsMenuUp()
+            && !MenuGameplayBlocked() && body.LengthSqr() > 1.f;
+        if (!handEligible)
+        {
+            reset();
+            return;
+        }
+        UpdateThrowableHandBlock(body, dt);
+        return;
     }
     const bool eligible = bmvr::g_WeaponCollision
         && m_IsVREnabled && m_ControllerPoseValid && m_Game && m_Game->m_EngineTrace
@@ -1694,6 +1764,109 @@ void VR::UpdateGunWallBlock()
     m_GunWallTouching = touching || held;
 }
 
+// The gun hand at a surface (crowbar, throwables): a knock on contact scaled
+// by hand speed, light ticks while it is pushed further in / slides. Reads
+// m_GunWallTouching as last frame's contact: call before it is updated.
+void VR::GunHandContactHaptics(bool touching, float depth, const Vector& grip, float dt)
+{
+    const DWORD now = GetTickCount();
+    float speed = 0.f;
+    if (m_GunWallPrevGrip.LengthSqr() > 1.f && dt > 0.f)
+        speed = (grip - m_GunWallPrevGrip).Length() / dt;
+    m_GunWallPrevGrip = grip;
+    if (bmvr::g_WeaponCollision)
+    {
+        if (touching && !m_GunWallTouching && now - m_GunWallClearSinceMs >= kRearmMs)
+        {
+            const float amp = std::clamp(0.3f + speed / 150.f, 0.3f, 1.f);
+            PulseHandHapticSeconds(GunHandRole(), 0.025f + 0.025f * amp, amp);
+            m_GunWallLastPulseMs = now;
+            m_GunWallLastPulseDepth = depth;
+        }
+        else if (touching && m_GunWallTouching && now - m_GunWallLastPulseMs >= kScrapeMinMs
+            && (fabsf(depth - m_GunWallLastPulseDepth) >= kScrapeStepHu || speed > 60.f))
+        {
+            PulseHandHapticSeconds(GunHandRole(), 0.02f, 0.18f);
+            m_GunWallLastPulseMs = now;
+            m_GunWallLastPulseDepth = depth;
+        }
+    }
+    if (!touching && m_GunWallTouching)
+        m_GunWallClearSinceMs = now;
+}
+
+// Grenade, tripmine, satchel, snark in the gun hand (user 2026-12-12: those
+// hands went through walls; the gun check skipped them, having no barrel,
+// and the free-hand check skips the hand holding a weapon). The hand box
+// the free hands use, with the thing held in it, kept on this side of
+// surfaces and of what the arm would cross (StepHandProxy). The result goes
+// out as the gun shift (no turn), so the game-drawn hand and what it holds
+// move together, and a throw leaves from where the hand is drawn.
+void VR::UpdateThrowableHandBlock(const Vector& body, float dt)
+{
+    Vector pivot{}, f{}, r{}, u{};
+    float yaw = 0.f;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        pivot = ControllerTrackingToWorld(body, GunTrackPosRaw());
+        QAngle::AngleVectors(GunTrackAngRaw(), &f, &r, &u);
+        yaw = PairYaw();
+    }
+    const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
+    const Vector chest = ShoulderPoint(body, bmvr::g_LeftHanded, scale);
+    // The free hand's fallback box (no glove joints for a game-drawn hand):
+    // a little in front of the controller, 3 units half size, which also
+    // holds a grenade in the palm.
+    constexpr float kHalf = 3.f;
+    const Vector palmRel = f * 1.5f - u * 0.5f;
+    const Vector palm = pivot + palmRel;
+    Vector normal{};
+    const bool blocked = StepHandProxy(palm, chest, scale, normal, m_HandProxy, m_HandProxyArmSince,
+        m_HandProxyValid, kHalf);
+    Vector pull = m_HandProxy - palm;
+    if (pull.LengthSqr() < 0.0025f || pull.LengthSqr() > 60.f * 60.f)
+        pull = Vector{};
+    const bool touching = blocked || pull.LengthSqr() > 0.25f;
+    {
+        CollisionDebug dbg;
+        std::snprintf(dbg.model, sizeof(dbg.model), "%s", "throwable hand");
+        dbg.block = true;
+        CollisionDebug::Sweep& hs = dbg.sweeps[dbg.count++];
+        hs.s = hs.e = palm;
+        hs.half = kHalf * CollisionScale();
+        hs.kind = CollisionDebug::HandTracked;
+        if (pull.LengthSqr() > 0.f)
+        {
+            CollisionDebug::Sweep& ps = dbg.sweeps[dbg.count++];
+            ps.s = ps.e = m_HandProxy;
+            ps.half = kHalf * CollisionScale();
+            ps.kind = CollisionDebug::HandProxy;
+        }
+        dbg.held = touching;
+        StoreCollisionDebug(dbg, body);
+    }
+    GunHandContactHaptics(touching, pull.Length(), pivot, dt);
+    if (touching && !m_GunWallTouching)
+    {
+        static DWORD s_logMs;
+        const DWORD now = GetTickCount();
+        if (now - s_logMs > 5000)
+        {
+            s_logMs = now;
+            Game::logMsg("Throwable hand held at a surface: %.1f units from the controller, normal %.2f,%.2f,%.2f",
+                pull.Length(), normal.x, normal.y, normal.z);
+        }
+    }
+    YawRotate(pull, -yaw);
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    m_GunLowerAxis = Vector{};
+    m_GunLowerDeg = 0.f;
+    m_GunLowerAmount = 0.f;
+    m_GunLowerShift = pull;
+    m_GunWallTouching = touching;
+    m_SolidPoseValid = false;
+}
+
 void VR::UpdateCrowbarWallBlock(float dt)
 {
     (void)dt;
@@ -1841,35 +2014,8 @@ void VR::UpdateCrowbarWallBlock(float dt)
     const Vector pull = drawnP - pivot;
     const bool touching = held;
     // Haptics as the guns (user 2026-12-04: the crowbar on a railing gave no
-    // buzz): a knock on contact scaled by hand speed, light ticks while it is
-    // pushed further in / slides.
-    {
-        const DWORD now = GetTickCount();
-        const float depth = pull.Length();
-        float speed = 0.f;
-        if (m_GunWallPrevGrip.LengthSqr() > 1.f && dt > 0.f)
-            speed = (pivot - m_GunWallPrevGrip).Length() / dt;
-        m_GunWallPrevGrip = pivot;
-        if (bmvr::g_WeaponCollision)
-        {
-            if (touching && !m_GunWallTouching && now - m_GunWallClearSinceMs >= kRearmMs)
-            {
-                const float amp = std::clamp(0.3f + speed / 150.f, 0.3f, 1.f);
-                PulseHandHapticSeconds(GunHandRole(), 0.025f + 0.025f * amp, amp);
-                m_GunWallLastPulseMs = now;
-                m_GunWallLastPulseDepth = depth;
-            }
-            else if (touching && m_GunWallTouching && now - m_GunWallLastPulseMs >= kScrapeMinMs
-                && (fabsf(depth - m_GunWallLastPulseDepth) >= kScrapeStepHu || speed > 60.f))
-            {
-                PulseHandHapticSeconds(GunHandRole(), 0.02f, 0.18f);
-                m_GunWallLastPulseMs = now;
-                m_GunWallLastPulseDepth = depth;
-            }
-        }
-        if (!touching && m_GunWallTouching)
-            m_GunWallClearSinceMs = now;
-    }
+    // buzz).
+    GunHandContactHaptics(touching, pull.Length(), pivot, dt);
     if (touching && !m_GunWallTouching)
     {
         static DWORD s_logMs;

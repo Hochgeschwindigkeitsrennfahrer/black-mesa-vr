@@ -2099,8 +2099,58 @@ static void InstallShotgunBoltPatch()
     Game::logMsg("Shotgun bolt: studiorender LoadModel hook %s", ok ? "on" : "FAILED");
 }
 
+// Particle systems' "Set Control Point To Player" places effects along the
+// local player's eye vectors (the particle query, Offsets::
+// kParticleQueryEyeVectors), which are the usercmd angles: in VR the gun hand's
+// aim. Blue Shift's screen water drops (particle/water/screendroplet01_refract_noz)
+// moved with the gun hand (user 2026-12-13). In VR: the headset's.
+namespace
+{
+    using ParticleEyeVectorsFn = void(__thiscall*)(void* self, Vector* fwd, Vector* right, Vector* up);
+    ParticleEyeVectorsFn g_OrigParticleEyeVectors = nullptr;
+
+    void __fastcall ParticleEyeVectorsHead(void* self, void* edx, Vector* fwd, Vector* right, Vector* up)
+    {
+        (void)edx;
+        if (Hooks::m_VR && Hooks::m_VR->m_IsVREnabled && Hooks::m_VR->m_HmdPoseValid)
+        {
+            const Vector a = Hooks::m_VR->GetViewAngle();
+            const QAngle ang(a.x, a.y, a.z);
+            Vector f, r, u;
+            QAngle::AngleVectors(ang, &f, &r, &u);
+            if (std::isfinite(f.x) && std::isfinite(f.y) && std::isfinite(f.z))
+            {
+                if (fwd)
+                    *fwd = f;
+                if (right)
+                    *right = r;
+                if (up)
+                    *up = u;
+                return;
+            }
+        }
+        g_OrigParticleEyeVectors(self, fwd, right, up);
+    }
+}
+
 static void InstallParticleLevel(uintptr_t client)
 {
+    {
+        static const unsigned char kEyeVec[] = { 0x55, 0x8B, 0xEC, 0xE8 };
+        auto* efn = reinterpret_cast<unsigned char*>(client + Offsets::kParticleQueryEyeVectors);
+        if (std::memcmp(efn, kEyeVec, sizeof(kEyeVec)) != 0 || efn[8] != 0x85 || efn[9] != 0xC0)
+        {
+            Game::logMsg("particle eye vectors: MISMATCH (not hooked; screen drops follow the gun hand)");
+            Game::noteMissingOffset("particle query eye vectors");
+        }
+        else
+        {
+            const bool eok = MH_CreateHook(efn, reinterpret_cast<LPVOID>(&ParticleEyeVectorsHead),
+                                 reinterpret_cast<LPVOID*>(&g_OrigParticleEyeVectors)) == MH_OK
+                && MH_EnableHook(efn) == MH_OK;
+            Game::logMsg("particle eye vectors follow the headset: hook %s", eok ? "on" : "FAILED");
+        }
+    }
     {
         static const unsigned char kPcf[] = { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0xC8, 0x02, 0x00, 0x00, 0xA1 };
         auto* cfn = reinterpret_cast<unsigned char*>(client + Offsets::kClientPcfCameraFacingRva);
@@ -7433,6 +7483,68 @@ namespace
             std::memcpy(c, out, sizeof(out));
         }
     }
+    // Shotgun loading port: 2 cm to the gun's left of the measured point
+    // (user 2026-11-20); an inserted shell latches in a box centred 3.5 cm
+    // under it (the reload guide's shell lies there).
+    constexpr float kShellPortLeftCm = 2.f;
+    constexpr float kShellBoxBelowCm = 3.5f;
+    // Shotgun: the gun body's forward / left / up for the shell laid under
+    // its port (guide and the latched shell's slide-in). From the model's own
+    // body bone (bone_gun, the port's bone), not the aim angles: the idle pose
+    // holds the gun tilted against them and the shell lay crooked (user
+    // 2026-12-12). Of the bone's axes, the one closest to the aim's forward /
+    // up (sign included); the aim angles if they are not a clean pair within
+    // ~35 degrees. Logged once per model.
+    void ShotgunBodyAxes(const unsigned char* hdr, const float* gb, const Vector& f, const Vector& u,
+        Vector& gf, Vector& gl, Vector& gu)
+    {
+        gf = f;
+        gu = u;
+        Vector ax[3];
+        for (int c = 0; c < 3; ++c)
+        {
+            ax[c] = Vector(gb[c], gb[4 + c], gb[8 + c]);
+            const float len = ax[c].Length();
+            ax[c] = len > 1e-4f ? ax[c] * (1.f / len) : Vector(0.f, 0.f, 0.f);
+        }
+        auto closest = [&](const Vector& want, int skip, int& which) {
+            which = -1;
+            float best = 0.f;
+            Vector out = want;
+            for (int c = 0; c < 3; ++c)
+            {
+                const float d = ax[c].Dot(want);
+                if (c != skip && std::fabs(d) > best)
+                {
+                    best = std::fabs(d);
+                    which = c;
+                    out = d < 0.f ? ax[c] * -1.f : ax[c];
+                }
+            }
+            return out;
+        };
+        int fi = -1, ui = -1;
+        const Vector bf = closest(f, -1, fi);
+        const Vector bu = closest(u, fi, ui);
+        const bool ok = fi >= 0 && ui >= 0 && bf.Dot(f) > 0.82f && bu.Dot(u) > 0.82f && std::fabs(bf.Dot(bu)) < 0.05f;
+        if (ok)
+        {
+            gf = bf;
+            gu = bu;
+        }
+        gl = CrossProduct(gu, gf);
+        static thread_local const unsigned char* s_logHdr = nullptr;
+        if (s_logHdr != hdr)
+        {
+            s_logHdr = hdr;
+            const float df = (std::min)(1.f, (std::max)(-1.f, bf.Dot(f)));
+            const float du = (std::min)(1.f, (std::max)(-1.f, bu.Dot(u)));
+            Game::logMsg("Reload guide: shotgun shell along bone_gun axis %d (forward, %.1f deg off the aim) and %d "
+                "(up, %.1f deg)%s", fi, std::acos(df) * 57.2958f, ui, std::acos(du) * 57.2958f,
+                ok ? "" : ": NOT USED, aim angles instead");
+        }
+    }
+
 
     void ApplyMagReloadBonesInner(VR* vr, unsigned char* hdr, float* bones, int nBones,
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
@@ -8197,11 +8309,27 @@ namespace
             // seat check measures (the measured point, 2 cm to the gun's
             // left; user 2026-11-30: flat underneath, not pointing up into
             // it). Columns: x = forward, y = left, z = up.
-            const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
-            const Vector port = well - r * (2.f * 0.01f * upm);
-            const Vector col[3] = { f * vmScale, r * -vmScale, u * vmScale };
-            constexpr float kShellRadius = 0.45f; // model units at scale 1 (12 gauge ~2.3 cm across)
-            const Vector centre = port - u * (kShellRadius * vmScale);
+            Vector gf, gl, gu;
+            ShotgunBodyAxes(hdr, bones + s_wellBone * 12, f, u, gf, gl, gu);
+            // Centred under the loading port, along the gun body, low enough
+            // to stay clear of the receiver and still in the latch box
+            // (kShellBoxBelowCm +- 6.5 cm). Set by eye from the user's
+            // screenshots (2026-12-12; measuring the receiver from the model
+            // put it inside the gun). Moved with the player's shell zone
+            // tuning (edited by touch), as the latch zone.
+            const bool bsShell = bmvr::IsBlueShift();
+            const float kShellGuideLeftCm = bsShell ? 2.2f : 1.4f;
+            // Blue Shift's shotgun (its own model and port point): sat too far
+            // forward and too far under the gun (user 2026-12-13): back 2 cm, up
+            // 1.75, 0.8 cm further left.
+            const float kShellGuideFwdCm = bsShell ? 0.f : 2.0f;
+            const float kShellGuideBelowCm = bsShell ? 2.75f : 4.5f;
+            const float cmU = 0.01f * (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f);
+            const bmvr::grabzones::Tune shellTune = bmvr::grabzones::Get(bmvr::grabzones::KeyOfMagWeapon(weapon), bmvr::grabzones::kMagIn);
+            const Vector port = well + (gl * kShellGuideLeftCm + gf * kShellGuideFwdCm) * cmU
+                + (f * shellTune.fwd + r * shellTune.right + u * shellTune.up) * cmU;
+            const Vector centre = port - gu * (kShellGuideBelowCm * cmU);
+            const Vector col[3] = { gf * vmScale, gl * vmScale, gu * vmScale };
             float* g = t_Ghost.portM;
             for (int c = 0; c < 3; ++c)
             {
@@ -9507,7 +9635,7 @@ namespace
         // magazine's frame in the hand and in the gun (shotgun / .357: 180 =
         // not checked).
         const float unitsPerM = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
-        constexpr float kShellPortLeftCm = 2.f;
+
         // Shotgun: the shell's leading tip at the port (user 2026-11-19: held
         // upright under the port it did not load; its centre was measured).
         // Port centre 2 cm to the gun's left of the measured point (user
@@ -9537,7 +9665,7 @@ namespace
             if (now - s_tubeSeenMs > 250)
                 s_latchQ = 0.0;
             s_tubeSeenMs = now;
-            const Vector boxC = well - u * (3.5f * cm);
+            const Vector boxC = well - u * (kShellBoxBelowCm * cm);
             auto portScore = [&](const Vector& p) {
                 const Vector dd = p - boxC;
                 return bmvr::grabzones::BoxScore(dd.Dot(f), dd.Dot(r), dd.Dot(u), 7.f * cm, 6.f * cm, 6.5f * cm, wellTune, cm);
@@ -9561,13 +9689,15 @@ namespace
                 // Under the port, lying along the gun (the guide's pose).
                 const float shellLen = (def.objLength > 0.f ? def.objLength : 4.27f) * vmScale;
                 constexpr float kShellRadius = 0.45f;
-                const Vector col[3] = { f * vmScale, r * -vmScale, u * vmScale };
+                Vector gf, gl, gu;
+                ShotgunBodyAxes(hdr, bones + s_wellBone * 12, f, u, gf, gl, gu);
+                const Vector col[3] = { gf * vmScale, gl * vmScale, gu * vmScale };
                 const float k1 = std::clamp(k / 0.5f, 0.f, 1.f);
                 const float e1 = 1.f - (1.f - k1) * (1.f - k1);
                 const float k2 = std::clamp((k - 0.5f) / 0.5f, 0.f, 1.f);
                 const float e2 = k2 * k2;
-                const Vector centre = well - u * (kShellRadius * vmScale)
-                    + f * (0.35f * shellLen * e2) + u * (kShellRadius * vmScale * e2);
+                const Vector centre = well - gu * (kShellRadius * vmScale)
+                    + gf * (0.35f * shellLen * e2) + gu * (kShellRadius * vmScale * e2);
                 const float* mc = def.magCenter;
                 const Vector rc = col[0] * mc[0] + col[1] * mc[1] + col[2] * mc[2];
                 float tgt[12];

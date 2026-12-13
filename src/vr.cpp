@@ -3893,6 +3893,7 @@ void VR::OnLevelInit(const char* newmap)
     m_CrowbarLastMotionCheckMs = 0;
     m_CrowbarNextAttackMs = 0;
     VectorClear(m_CrowbarPrevTipLocal);
+    m_CrowbarPrevStrikeValid = false;
     if (m_GameplayEligible)
     {
         bmvr::EndRisky(L"menu_vr");
@@ -8937,6 +8938,13 @@ QAngle VR::GetAimAngles() const
     // sensor up, placed it).
     if (bmvr::g_TripmineFaceAim && m_VmClass.numpadKey == "tripmine")
     {
+        // A wall in front of the hand: the aim from the game's own eye onto
+        // it (UpdateTripmineAim), the mine goes where the hand is.
+        {
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            if (m_TripmineAimValid)
+                return m_TripmineAim;
+        }
         Vector cf, cr, cu;
         QAngle::AngleVectors(aim, &cf, &cr, &cu);
         QAngle::VectorAngles(cu * -1.f, cf, aim);
@@ -10895,6 +10903,12 @@ bool VR::TryGetScopeShootOrigin(Vector& origin) const
 
 bool VR::TryGetVrShootOrigin(Vector& origin) const
 {
+    // Tripmine: the game's own eye stays the origin. The aim is set from it
+    // onto the wall point in front of the hand (UpdateTripmineAim), so the
+    // mine lands there whether the game traces from here or from its eye
+    // (user 2026-12-13: from the hand only, it still went above the hand).
+    if (bmvr::g_TripmineFaceAim && m_VmClass.numpadKey == "tripmine")
+        return false;
     Vector muzzle{};
     if (!TryGetVrMuzzleWorld(muzzle))
         return false;
@@ -15462,6 +15476,19 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
     s.aimCrosshairValid = m_AimCrosshairValid;
     s.aimCrosshairWorld = m_AimCrosshairWorld;
     s.rotationOffsetY = PairYaw();
+    if (SettingsPanelOpen())
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        s.panelRayStart = ControllerTrackingToWorld(s.body, GunTrackPos());
+        QAngle::AngleVectors(GunTrackAng(), &s.panelRayDir, nullptr, nullptr);
+        s.panelRayOk = true;
+    }
+    if (WeaponMenuOpen())
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        s.menuHand = ControllerTrackingToWorld(s.body, WeaponMenuHandPosAbs());
+        s.menuHandOk = true;
+    }
     s.track = CurrentTrackFrame();
     s.pairId = m_OpenXrStereoPairs;
     s.seq = m_StereoFramePoseActive ? m_StereoFrameSeq : m_TrackingUpdateSeq.load(std::memory_order_relaxed);
@@ -15607,6 +15634,53 @@ void VR::MenuDrawBody(Vector& body, float& rotationOffsetY) const
     }
     body = BodyOrigin();
     rotationOffsetY = m_RotationOffsetY.load(std::memory_order_acquire);
+}
+
+bool VR::PanelPointerRayForDraw(Vector& start, Vector& dir) const
+{
+    // The dot was drawn at the hit UpdateSettingsPanel last stored: the live
+    // controller from another body origin, rewritten between the two eyes' MC
+    // draws. The eyes showed different dots, one lagging the hand in steps
+    // (user 2026-12-11). Now from the same frame as the panel and the hand.
+    if (const HandDrawSnap* snap = t_HandSnap)
+    {
+        start = snap->panelRayStart;
+        dir = snap->panelRayDir;
+        return snap->panelRayOk;
+    }
+    Vector body;
+    float rotY = 0.f;
+    MenuDrawBody(body, rotY);
+    start = GetRightControllerAbsPos(body);
+    QAngle::AngleVectors(GetRightControllerAbsAngle(), &dir, nullptr, nullptr);
+    return true;
+}
+
+bool VR::WeaponMenuCursorForDraw(float& x, float& y) const
+{
+    // Drawn from the hand of the frame being drawn, with that frame's body and
+    // turn (the wheel itself is placed from them, ApplyWeaponMenuWorldPose).
+    // The cursor came from the game thread's live hand: another frame than the
+    // wheel and the hand around it, so it stuttered and trailed the hand
+    // (user 2026-12-12), and a smoothing filter on top added lag.
+    Vector body, hand;
+    float rotY = 0.f;
+    if (const HandDrawSnap* snap = t_HandSnap)
+    {
+        if (!snap->menuHandOk)
+            return false;
+        body = snap->body;
+        rotY = snap->rotationOffsetY;
+        hand = snap->menuHand;
+    }
+    else
+    {
+        MenuDrawBody(body, rotY);
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        hand = ControllerTrackingToWorld(body, WeaponMenuHandPosAbs());
+    }
+    WeaponMenuPlaneXY(hand, body, rotY, x, y);
+    return true;
 }
 
 Vector VR::HeadDrawOrigin() const
@@ -27950,7 +28024,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
             w.parkFill = clip;
         if (w.parkFill >= 0)
         {
-            if (w.mag != kLoaded)
+            // Shotgun (9th shell, below): back at once. Its shot is read from
+            // a drop in the game's count in the tube branch; an unpark in the
+            // shot's frame would hide that drop. Its reload stops at a full tube.
+            if (def.tube)
+                unpark("tube refilled");
+            else if (w.mag != kLoaded)
                 unpark("filled with the magazine out");
             else if (clip < w.parkFill)
                 unpark("first shot");
@@ -28068,8 +28147,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
             w.magPulled = false;
             w.outBase = 0;
         }
-        // Held back while it waited (at 0 the game reloads by itself).
-        if (clip > 0)
+        // Held back while it waited (at 0 the game reloads by itself). Not
+        // with the magazine pulled out by hand still in the hand: its rounds
+        // are the rest of the game's count, and the reload filled them to a
+        // full magazine, so the same half-empty magazine went back in at 30
+        // (user 2026-12-12, MP5). Dropped, it reloads then (dropPulledMag).
+        if (clip > 0 && !w.magPulled)
             startGameReload(false);
     }
     // Black Mesa crossbow: every shot leaves the string loose until the off
@@ -28285,7 +28368,14 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // held); it moves only when a shot needs a pump (HL2VR, hooks.cpp
         // stroke code), so a hand resting on it does not block the trigger.
         const bool handOnPump = PumpFollowsSupportHand() && TwoHandGripActive();
-        m_AmmoGrabReady = !boltGrab && w.mag != kInHand && w.shells < def.maxClip
+        // Shells the gun can hold: the tube (the game's max), plus one in the
+        // chamber with "+1 round when chambered" (ChamberPlusOne, Simulation;
+        // user 2026-12-12: a full tube and a pump hold 9). w.shells counts the
+        // chambered round too, so with one chambered the tube has room for
+        // def.maxClip more.
+        const bool shotgunChambered = !w.needPump && w.shells > 0;
+        const int tubeCap = def.maxClip + (bmvr::g_ChamberPlusOne && shotgunChambered ? 1 : 0);
+        m_AmmoGrabReady = !boltGrab && w.mag != kInHand && w.shells < tubeCap
             && !(tubeRounds >= 0 && w.shells >= tubeRounds);
         if (!boltGrab && handOnPump && w.mag != kInHand)
         {
@@ -28293,10 +28383,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
             s_boltFull = false;
             Game::logMsg("Mag reload: shotgun pump grabbed (support hand, %s)", bmvr::g_TwoHandGripToggle ? "toggle" : "hold");
         }
-        else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < def.maxClip && atLeftHip()
+        else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < tubeCap && atLeftHip()
             && tubeRounds >= 0 && w.shells >= tubeRounds)
             outOfAmmo("shell");
-        else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < def.maxClip && atLeftHip())
+        else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < tubeCap && atLeftHip())
         {
             w.mag = kInHand;
             PulseHandHaptic(OffHandRole(), 2500, 0.7f);
@@ -28312,7 +28402,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 int add = 1;
                 if (bmvr::g_ShotgunTwoShells)
                 {
-                    add = (std::min)(2, def.maxClip - w.shells);
+                    add = (std::min)(2, tubeCap - w.shells);
                     if (tubeRounds >= 0)
                         add = (std::min)(add, tubeRounds - w.shells);
                     add = (std::max)(add, 1);
@@ -28328,6 +28418,20 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 // The game tops the tube up when it is behind the hands.
                 if (clip >= 0 && clip < w.shells)
                 {
+                    // Past the game's max (the 9th shell): its reload stops at a
+                    // full tube, so one round is parked (out of its count), the
+                    // reload refills it from the reserve, and the parked round
+                    // goes back on top (unpark above, "tube refilled"): clip 9,
+                    // paid from the reserve like any other shell.
+                    if (clip >= def.maxClip && reserve > 0 && !w.parked && writeClip(clip - 1))
+                    {
+                        w.parked = true;
+                        w.parkClip = clip;
+                        w.parkFill = -1;
+                        w.parkMs = now ? now : 1;
+                        Game::logMsg("Mag reload: shotgun shell %d past the game's tube of %d: one round parked for its "
+                            "reload, clip %d", w.shells, def.maxClip, clip);
+                    }
                     s_pulseReload = true;
                     s_pulseUntil = now + 200;
                 }

@@ -1714,6 +1714,15 @@ public:
         uint32_t pairId = 0, seq = 0;
         // Pair frame toWorld uses on the render thread (CurrentTrackFrame at capture).
         TrackFrame track{};
+        // VR panel pointer: the gun-hand controller ray (UpdateSettingsPanel's)
+        // from this frame's body, so both eyes draw the dot where this frame's
+        // panel and hand are.
+        bool panelRayOk = false;
+        Vector panelRayStart{}, panelRayDir{};
+        // Weapon menu: the menu hand (WeaponMenuHandPosAbs) from this frame's
+        // body, for the cursor drawn with this frame's wheel.
+        bool menuHandOk = false;
+        Vector menuHand{};
     };
     void CaptureHandDrawSnap(HandDrawSnap& s);
     // HandSyncLog (bmvr::g_HandSyncLog). CalcViewModelView: the gun-hand
@@ -1746,6 +1755,15 @@ public:
     // Body origin + turn offset for drawing world-latched menus: the drawing
     // frame's snapshot while one is drawn (MC), else the live values.
     void MenuDrawBody(Vector& body, float& rotationOffsetY) const;
+    // The VR panel pointer ray to draw the dot with: the frame snapshot's
+    // (MC: both eyes the same) or the live controller from MenuDrawBody's body.
+    bool PanelPointerRayForDraw(Vector& start, Vector& dir) const;
+    // Weapon menu cursor on the wheel's plane (right, up from its centre) for
+    // the hand at `hand` with the body and turn the wheel is placed from.
+    // One mapping for the hover (game thread, live) and the drawn cursor
+    // (WeaponMenuCursorForDraw: the frame snapshot under MC).
+    void WeaponMenuPlaneXY(const Vector& hand, const Vector& body, float rotationOffsetY, float& x, float& y) const;
+    bool WeaponMenuCursorForDraw(float& x, float& y) const;
     // The head (centre eye) for head-locked overlays, from the same snapshot
     // as the eyes they are drawn into (see MenuDrawBody).
     Vector HeadDrawOrigin() const;
@@ -1961,6 +1979,16 @@ public:
     // turns about the hand so it stays on this side of walls, also on swings
     // that would pass a wall between two frames. Called by UpdateGunWallBlock.
     void UpdateCrowbarWallBlock(float dt);
+    // Grenade / tripmine / satchel / snark in the gun hand: the hand box
+    // only, out as the gun shift. Called by UpdateGunWallBlock.
+    void UpdateThrowableHandBlock(const Vector& body, float dt);
+    // Tripmine (bmvr_tripmine_face_aim): the wall point in front of the hand
+    // (out of the mine's back), and the aim from the game's own eye onto it,
+    // which GetAimAngles hands the game: it traces from its eye, so the mine
+    // goes where the hand is (user 2026-12-13: it went on the wall above the
+    // hand). Per frame; invalid without a wall in reach.
+    void UpdateTripmineAim(const Vector& body);
+    void GunHandContactHaptics(bool touching, float depth, const Vector& grip, float dt);
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but
     // sweeps from where it was and slides along surfaces, so the drawn hand
@@ -2104,6 +2132,7 @@ public:
     bool IsCrowbarEquipped() const;
     bool PhysicalCrowbarModelReady() const { return m_PhysicalCrowbarModel != nullptr; }
     bool ComputePhysicalCrowbarPose(Vector& origin, QAngle& angles, Vector& topPos, Vector& topFwd, Vector& shaftStart) const;
+    bool CrowbarClawWorld(Vector& base, Vector& tip) const;
     bool DrawPhysicalCrowbar(void* modelRender, const ModelRenderInfo_t& vmInfo);
     void EnsurePhysicalCrowbarModel();
     void GetRightHandAttach(Vector& posMeters, Vector& rotDeg) const;
@@ -2720,6 +2749,10 @@ private:
     QAngle m_MeleeBladeAngles{};
     bool m_MeleeBladeAnglesValid = false;
     Vector m_CrowbarPrevTipLocal{};
+    // Strike points at the last motion sample (UpdateCrowbarMelee), body/yaw
+    // local like m_CrowbarPrevTipLocal: bar tip, bar middle, claw end.
+    Vector m_CrowbarPrevStrikeLocal[3]{};
+    bool m_CrowbarPrevStrikeValid = false;
     // Hand throw (vr_crowbar.cpp): one sample per new controller pose of the
     // weapon hand's grip, in tracking space (Source units, before the
     // stick-turn yaw), so walking and turning add nothing. poseT is the
@@ -2759,6 +2792,8 @@ private:
     Vector m_GunLowerShift{};      // tracking space, after the turn
     float m_GunLowerAmount = 0.f;  // 0 = raw .. 1 = fully lowered (eased, input thread)
     bool m_GunWallTouching = false;
+    bool m_TripmineAimValid = false; // UpdateTripmineAim, under m_ControllerMutex
+    QAngle m_TripmineAim{};
     float m_GunWallLastPulseDepth = 0.f;
     DWORD m_GunWallLastPulseMs = 0;
     DWORD m_GunWallClearSinceMs = 0;

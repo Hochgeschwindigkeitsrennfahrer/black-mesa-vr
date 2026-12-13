@@ -1071,6 +1071,14 @@ public:
     static constexpr int kEyeVectors = 0x6C5B0; // beta 26627981 (26234270: 0x6C540)
     static constexpr int kFogColorEyeVectorsCall = 0x2021A0; // beta 26627981 (26234270: 0x1FF9B0)
     static constexpr int kSkyFogColorEyeVectorsCall = 0x202A56; // beta 26627981 (26234270: 0x200266)
+    // Particle system query: GetLocalPlayerEyeVectors(fwd, right, up), thiscall,
+    // ret 0xC (client 0x19B990, build 26768221). Traced 2026-12-13: calls the
+    // local-player getter, no player -> fills the three vectors from constants
+    // and returns; else `mov ecx, eax; pop ebp; jmp EyeVectors` (kEyeVectors,
+    // the only tail jump to it in client.dll). In the vtable at .rdata 0x458ECC
+    // with its neighbours 0x19B5F0..0x19CC00. Used by "Set Control Point To
+    // Player" (Blue Shift's screen water drops followed the gun hand).
+    static constexpr int kParticleQueryEyeVectors = 0x19B990;
 
     // L4D2 leftover referenced by copied sdk.h melee helpers. Unused on Black Mesa.
     struct { int address = 0; } GetMeleeWeaponInfoClient;

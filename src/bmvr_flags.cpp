@@ -513,7 +513,7 @@ namespace bmvr
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
     bool g_McDupSkip = true;          // 21b1748 behaviour; off = A/B against the old fallback
-    bool g_ShotgunTwoShells = true;   // user 2026-11-30: default on
+    bool g_ShotgunTwoShells = false;  // Simulation preset: one shell per push (user 2026-12-12; was on since 2026-11-30)
     bool g_ActionGrabAnyTime = true;  // Simulation preset (user 2026-12-08; Casual 2026-12-05 off)
     std::string g_WeaponPresetCustom;
     std::string g_HudPresetCustom;

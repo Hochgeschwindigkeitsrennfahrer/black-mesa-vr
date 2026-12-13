@@ -19,7 +19,9 @@ namespace
     constexpr float kSpeedProbePastTipHu = 1.25f;  // swing speed measured here past the hit bar's tip
     constexpr float kBludgeonHullDim = 10.f;
     constexpr float kShaftHullDim = 2.0f;
-    constexpr float kPastTipHu = 3.f;
+    // Claw box half for the hit test (the wall check's kCrowbarHookHalf is 1;
+    // a little wider here so a claw strike that grazes still lands).
+    constexpr float kClawHitHalf = 1.5f;
     constexpr float kCrowbarModelScale = 1.60f;
     constexpr float kCrowbarRefireSec = 0.4f;
     // CrowbarFastRefire (A/B, user 2026-12-10): shorter, but one hit per
@@ -78,6 +80,13 @@ namespace
         float s = 0.f, c = 1.f;
         SinCos(DEG2RAD(-yawDeg), &s, &c);
         return Vector(d.x * c - d.y * s, d.x * s + d.y * c, d.z);
+    }
+
+    Vector YawLocalToWorld(const Vector& local, const Vector& body, float yawDeg)
+    {
+        float s = 0.f, c = 1.f;
+        SinCos(DEG2RAD(yawDeg), &s, &c);
+        return body + Vector(local.x * c - local.y * s, local.x * s + local.y * c, local.z);
     }
 
     bool NameHas(const char* hay, const char* needle)
@@ -277,6 +286,33 @@ bool VR::ComputePhysicalCrowbarPose(Vector& origin, QAngle& angles, Vector& topP
     return origin.LengthSqr() > 1.f;
 }
 
+// The drawn claw (NoteDrawnCrowbarBar's hook locals, the part the wall check
+// collides too) where the real controller puts it now, like the bar in
+// ComputePhysicalCrowbarPose. False without a fresh drawn sample.
+bool VR::CrowbarClawWorld(Vector& base, Vector& tip) const
+{
+    Vector hb{}, ht{}, body{}, ctrl{};
+    QAngle ctrlAng{};
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        if (m_DrawnCrowbarMs == 0 || GetTickCount() - m_DrawnCrowbarMs >= 1000)
+            return false;
+        hb = m_DrawnCrowbarHookBaseLocal;
+        ht = m_DrawnCrowbarHookTipLocal;
+        body = BodyOrigin();
+        ctrl = ControllerTrackingToWorld(body, GunTrackPosRaw());
+        ctrlAng = GunTrackAngRaw();
+    }
+    const float len2 = (ht - hb).LengthSqr();
+    if (!(len2 > 1.f && len2 < 100.f) || body.LengthSqr() <= 1.f)
+        return false;
+    Vector cf, cr, cu;
+    QAngle::AngleVectors(ctrlAng, &cf, &cr, &cu);
+    base = ctrl + cf * hb.x + cr * hb.y + cu * hb.z;
+    tip = ctrl + cf * ht.x + cr * ht.y + cu * ht.z;
+    return true;
+}
+
 void VR::NoteDrawnPalm(const Vector& local, const Vector& wristLocal, const Vector& knuckleLocal)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -445,6 +481,7 @@ void VR::UpdateCrowbarMelee()
         m_MeleeBladeAnglesValid = false;
         m_CrowbarLastMotionCheckMs = 0;
         VectorClear(m_CrowbarPrevTipLocal);
+        m_CrowbarPrevStrikeValid = false;
         return;
     }
 
@@ -463,11 +500,27 @@ void VR::UpdateCrowbarMelee()
     // a hit need a harder swing (user 2026-12-07).
     const Vector tipLocal = WorldToYawLocal(top + topFwd * kSpeedProbePastTipHu, body, yaw);
 
+    // The parts that strike, as drawn (the same bar and claw the wall check
+    // collides): the bar's tip, its middle, the claw's end. Kept per motion
+    // sample relative to the body and view yaw, so the swept test below
+    // covers the swing itself, not walking or a snap turn.
+    Vector clawBase{}, clawTip{};
+    const bool haveClaw = CrowbarClawWorld(clawBase, clawTip);
+    enum { kStrikeTip, kStrikeMid, kStrikeClaw, kStrikeCount };
+    const Vector strike[kStrikeCount] = { top, (shaftStart + top) * 0.5f, haveClaw ? clawTip : top };
+    const int nStrike = haveClaw ? 3 : 2;
+    auto noteSample = [&](DWORD at) {
+        m_CrowbarPrevTipLocal = tipLocal;
+        m_CrowbarLastMotionCheckMs = at;
+        for (int i = 0; i < kStrikeCount; ++i)
+            m_CrowbarPrevStrikeLocal[i] = WorldToYawLocal(strike[i], body, yaw);
+        m_CrowbarPrevStrikeValid = haveClaw;   // a claw that comes and goes: no sweep from a stand-in
+    };
+
     const DWORD nowMs = GetTickCount();
     if (m_CrowbarNextAttackMs != 0 && nowMs < m_CrowbarNextAttackMs)
     {
-        m_CrowbarPrevTipLocal = tipLocal;
-        m_CrowbarLastMotionCheckMs = nowMs;
+        noteSample(nowMs);
         m_PerformingMelee = attackWindow;
         if (!m_PerformingMelee)
             m_MeleeBladeAnglesValid = false;
@@ -476,8 +529,7 @@ void VR::UpdateCrowbarMelee()
 
     if (m_CrowbarPrevTipLocal.LengthSqr() <= 0.01f || m_CrowbarLastMotionCheckMs == 0)
     {
-        m_CrowbarPrevTipLocal = tipLocal;
-        m_CrowbarLastMotionCheckMs = nowMs;
+        noteSample(nowMs);
         m_PerformingMelee = attackWindow;
         return;
     }
@@ -488,6 +540,8 @@ void VR::UpdateCrowbarMelee()
         m_PerformingMelee = attackWindow;
         return;
     }
+    // After a gap (a hitch, a load) the last sample is too old to sweep from.
+    const bool sweepOk = m_CrowbarPrevStrikeValid && dt <= 0.08f;
     if (dt > 0.08f)
         dt = 0.08f;
 
@@ -496,8 +550,10 @@ void VR::UpdateCrowbarMelee()
     const float velocityIps = distHu / dt;
     const bool isSwinging = velocityIps > kSwingThresholdIps && distHu > 0.05f;
 
-    m_CrowbarPrevTipLocal = tipLocal;
-    m_CrowbarLastMotionCheckMs = nowMs;
+    Vector prevStrike[kStrikeCount];
+    for (int i = 0; i < kStrikeCount; ++i)
+        prevStrike[i] = YawLocalToWorld(m_CrowbarPrevStrikeLocal[i], body, yaw);
+    noteSample(nowMs);
 
     if (!isSwinging)
     {
@@ -519,9 +575,16 @@ void VR::UpdateCrowbarMelee()
     if (VectorNormalize(dir) <= 0.01f)
         dir = topFwd;
 
-    // Whole-bar contact: HL2VR uses the mdl's vphysics hull. We don't own a
-    // server physics object, so sweep a tight hull along the visible shaft.
-    Vector shaftEnd = top + topFwd * kPastTipHu;
+    // Contact, from the crowbar as drawn (user 2026-12-12: hit with the tip
+    // the model collides with). Before, one snapshot per sample: a box round
+    // the bar to 3 u past its tip, a line along the swing at the tip and a
+    // big box for small enemies. A fast swing (4-8 u between samples) could
+    // pass a thin target, and the claw never hit. Now, in order:
+    //  1. swept: the bar's tip, its middle and the claw's end, each from
+    //     where the last sample had it to now (first contact on the path);
+    //  2. the bar and the claw where they are now (already touching);
+    //  3. the small-enemy assist (headcrabs, snarks ...), as before.
+    const Vector shaftEnd = top;
     C_BaseEntity* player = nullptr;
     if (m_Game->m_EngineClient)
         player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
@@ -530,47 +593,63 @@ void VR::UpdateCrowbarMelee()
     tr.fraction = 1.f;
     tr.m_pEnt = nullptr;
     bool hit = false;
+    bool onShaft = false;   // contact on the bar's box skin: aim at its centre line
+    const char* part = "";
+    auto traceBox = [&](const Vector& a, const Vector& b, float half, CGameTrace& out) -> bool {
+        Ray_t ray;
+        if (half > 0.f)
+            ray.Init(a, b, Vector(-half, -half, -half), Vector(half, half, half));
+        else
+            ray.Init(a, b);
+        out.fraction = 1.f;
+        out.m_pEnt = nullptr;
+        m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &filter, &out);
+        return out.fraction < 1.f && out.m_pEnt && out.m_pEnt != player;
+    };
     if (m_Game->m_EngineTrace)
     {
-        const Vector shaftMins(-kShaftHullDim, -kShaftHullDim, -kShaftHullDim);
-        const Vector shaftMaxs(kShaftHullDim, kShaftHullDim, kShaftHullDim);
-        Ray_t shaft;
-        shaft.Init(shaftStart, shaftEnd, shaftMins, shaftMaxs);
-        m_Game->m_EngineTrace->TraceRay(shaft, MASK_SHOT_HULL, &filter, &tr);
-        hit = tr.fraction < 1.f && tr.m_pEnt && tr.m_pEnt != player;
-        if (!hit)
+        static const char* const kPartName[kStrikeCount] = { "tip", "bar", "claw" };
+        if (sweepOk)
         {
-            const Vector tipStart = top - dir * 2.f;
-            const Vector tipEnd = top + dir * (2.f + kPastTipHu);
-            Ray_t tip;
-            tip.Init(tipStart, tipEnd);
-            CGameTrace tipTr{};
-            tipTr.fraction = 1.f;
-            tipTr.m_pEnt = nullptr;
-            m_Game->m_EngineTrace->TraceRay(tip, MASK_SHOT_HULL, &filter, &tipTr);
-            if (tipTr.fraction < 1.f && tipTr.m_pEnt && tipTr.m_pEnt != player)
+            float best = 2.f;
+            for (int i = 0; i < nStrike; ++i)
             {
-                std::memcpy(&tr, &tipTr, sizeof(tr));
-                hit = true;
+                // A point that barely moved adds nothing to the static test below.
+                if ((strike[i] - prevStrike[i]).LengthSqr() < 0.25f)
+                    continue;
+                CGameTrace st{};
+                const float half = i == kStrikeClaw ? kClawHitHalf : kShaftHullDim;
+                if (traceBox(prevStrike[i], strike[i], half, st) && !st.startsolid && st.fraction < best)
+                {
+                    best = st.fraction;
+                    std::memcpy(&tr, &st, sizeof(tr));
+                    hit = true;
+                    part = kPartName[i];
+                }
             }
+        }
+        if (!hit && traceBox(shaftStart, shaftEnd, kShaftHullDim, tr))
+        {
+            hit = true;
+            onShaft = true;
+            part = "bar (touching)";
+        }
+        if (!hit && haveClaw && traceBox(clawBase, clawTip, kClawHitHalf, tr))
+        {
+            hit = true;
+            part = "claw (touching)";
         }
         if (!hit)
         {
             const float hullR = 1.732f * kBludgeonHullDim;
-            const Vector hullMins(-kBludgeonHullDim, -kBludgeonHullDim, -kBludgeonHullDim);
-            const Vector hullMaxs(kBludgeonHullDim, kBludgeonHullDim, kBludgeonHullDim);
-            const Vector hullStart = top + dir * hullR;
-            Ray_t hull;
-            hull.Init(hullStart, shaftEnd, hullMins, hullMaxs);
             CGameTrace hullTr{};
-            hullTr.fraction = 1.f;
-            hullTr.m_pEnt = nullptr;
-            m_Game->m_EngineTrace->TraceRay(hull, MASK_SHOT_HULL, &filter, &hullTr);
-            if (hullTr.fraction < 1.f && hullTr.m_pEnt && hullTr.m_pEnt != player
+            if (traceBox(top + dir * hullR, shaftEnd, kBludgeonHullDim, hullTr)
                 && LooksLikeSmallMeleeTarget(m_Game, hullTr.m_pEnt))
             {
                 std::memcpy(&tr, &hullTr, sizeof(tr));
                 hit = true;
+                onShaft = true;
+                part = "small-enemy assist";
             }
         }
     }
@@ -611,6 +690,8 @@ void VR::UpdateCrowbarMelee()
         hitPos = top;
     // Hull contact is on the box skin. Aim the server melee ray at the
     // shaft centreline so hits don't register high / wide / past the tip.
+    // A swept hit's endpos is already the strike point where it touched.
+    if (onShaft)
     {
         Vector along = shaftEnd - shaftStart;
         const float len = VectorNormalize(along);
@@ -653,8 +734,8 @@ void VR::UpdateCrowbarMelee()
     int& hitLog = m_CrouchView.active ? s_crouchHitLog : s_hitLog;
     if (hitLog < 16)
     {
-        Game::logMsg("Crowbar MotionSwing hit vel=%.0f in/s origin=(%.1f,%.1f,%.1f) frac=%.2f eye z=%.1f%s pitch=%.0f",
-            velocityIps, m_MeleeTraceOrigin.x, m_MeleeTraceOrigin.y, m_MeleeTraceOrigin.z, tr.fraction,
+        Game::logMsg("Crowbar MotionSwing hit (%s) vel=%.0f in/s origin=(%.1f,%.1f,%.1f) frac=%.2f eye z=%.1f%s pitch=%.0f",
+            part, velocityIps, m_MeleeTraceOrigin.x, m_MeleeTraceOrigin.y, m_MeleeTraceOrigin.z, tr.fraction,
             eye.z, m_CrouchView.active ? " (physical crouch)" : "", m_MeleeBladeAngles.x);
         ++hitLog;
     }
@@ -747,9 +828,13 @@ void VR::SampleThrowHand()
     // carrying hand, released by its grip (CarryThrowRelease), not the trigger.
     const int carryHand = m_CarryThrowHand.load(std::memory_order_acquire);
     const bool leftHand = carryHand >= 0 ? carryHand == 1 : m_ThrowFromLeft.load(std::memory_order_relaxed);
-    const Vector hand = leftHand ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
+    Vector hand = leftHand ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
     const double now = ThrowNowSec();
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    // The gun hand held at a wall (UpdateThrowableHandBlock): the throw
+    // leaves from the hand as drawn, not from the controller past the wall.
+    if (carryHand < 0 && leftHand == bmvr::g_LeftHanded)
+        hand += ControllerTrackingToWorld(body, GunTrackPos()) - ControllerTrackingToWorld(body, GunTrackPosRaw());
     const bool attack = carryHand < 0 && (m_HeldButtons.load(std::memory_order_acquire) & IN_ATTACK) != 0;
     if (!m_ThrowAttackHeld && attack)
         m_ThrowPressT = now;   // pin pulled
