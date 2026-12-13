@@ -1596,12 +1596,8 @@ void VR::UpdateGunWallBlock()
         {
             const float amp = std::clamp(0.3f + speed / 150.f, 0.3f, 1.f);
             PulseHandHapticSeconds(GunHandRole(), 0.025f + 0.025f * amp, amp);
-            if (m_TwoHandActive)
-            {
-                const vr::ETrackedControllerRole off = GunHandRole() == vr::TrackedControllerRole_LeftHand
-                    ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand;
+            if (const auto off = SupportHandRole(); off != vr::TrackedControllerRole_Invalid)
                 PulseHandHapticSeconds(off, 0.025f + 0.02f * amp, amp * 0.6f);
-            }
             m_GunWallLastPulseMs = now;
             m_GunWallLastPulseDepth = depth;
         }
@@ -1609,6 +1605,9 @@ void VR::UpdateGunWallBlock()
             && (fabsf(depth - m_GunWallLastPulseDepth) >= kScrapeStepHu || speed > 60.f))
         {
             PulseHandHapticSeconds(GunHandRole(), 0.02f, 0.18f);
+            // Support hand on the gun: the slide ticks too (the first knock above already was).
+            if (const auto off = SupportHandRole(); off != vr::TrackedControllerRole_Invalid)
+                PulseHandHapticSeconds(off, 0.02f, 0.12f);
             m_GunWallLastPulseMs = now;
             m_GunWallLastPulseDepth = depth;
         }

@@ -2367,6 +2367,15 @@ public:
     bool GameArmsShown() const { return m_GameArmsShown.load(std::memory_order_relaxed); }
     void UpdateGameArms();
     bool TwoHandGripActive() const { return m_TwoHandActive; }
+    // The support hand while it holds the gun (two-hand grip), else Invalid:
+    // shots and wall contact are felt through both hands.
+    vr::ETrackedControllerRole SupportHandRole() const
+    {
+        if (!m_TwoHandActive)
+            return vr::TrackedControllerRole_Invalid;
+        return GunHandRole() == vr::TrackedControllerRole_LeftHand
+            ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand;
+    }
     // VrStockHandPose: the drawn gun's stock left-hand finger joints in idle,
     // relative to L_Wrist (thumb..pinky x 3 segments, 3x4 rows, game units).
     // Viewmodel draw -> glove draw. Get is false for another gun's pose.

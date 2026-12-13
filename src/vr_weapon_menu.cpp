@@ -2778,6 +2778,9 @@ bool VR::UpdateWeaponFireHaptics()
     if (m_LastShotHapticMs != 0 && now - m_LastShotHapticMs < 300 && m_LastFireClip == 0)
         return true;
     PulseHandHaptic(GunHandRole(), 2500, 0.85f);
+    // Support hand on the gun (user 2026-12-13): the shot through it too, a little weaker.
+    if (const auto support = SupportHandRole(); support != vr::TrackedControllerRole_Invalid)
+        PulseHandHaptic(support, 2500, 0.6f);
     return true;
 }
 
@@ -2799,6 +2802,10 @@ void VR::StartLastShotHaptic()
         PulseHandHapticSeconds(hand, 0.22f, amp);
         return;
     }
+    // The support hand on the gun feels the shot itself (as UpdateWeaponFireHaptics); the
+    // empty-gun pattern stays on the trigger hand.
+    if (const auto support = SupportHandRole(); support != vr::TrackedControllerRole_Invalid)
+        PulseHandHapticSeconds(support, 0.06f, amp * 0.7f);
     // Double: the shot buzz, then a second one right after it.
     PulseHandHapticSeconds(hand, 0.06f, amp);
     m_HapticFollowUpMs = GetTickCount() + 120;
