@@ -4989,8 +4989,65 @@ namespace
         Vector cf, cr, cu;
         QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &cf, &cr, &cu);
         const float u = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f; // units per cm
-        const Vector target = rightCtrl + cf * (bmvr::g_VrSatchelFist[0] * u) + cr * (bmvr::g_VrSatchelFist[1] * u)
-            + cu * (bmvr::g_VrSatchelFist[2] * u);
+        // Where the fist goes (user 2026-12-13: the right hand jumped ~12 cm
+        // back when the detonator came out, so a controller-anchored HUD sat
+        // well on one of the two hands only). The right hand before the
+        // first charge is the glove's pose (game-drawn or overlay), with its
+        // fist (these same four bones) at the controller; the detonator's
+        // fist goes there too. The right glove stops publishing while the
+        // detonator is out, so its last controller-anchored pose is kept;
+        // without one, the left glove's fist round the bag, mirrored; then
+        // the bmvr_satchel_fist_* constant.
+        static Vector s_gloveFist;
+        static bool s_gloveFistOk = false;
+        {
+            float rel[EngineOffHand::kJoints][12];
+            int anchor = -1;
+            bool pinned = false;
+            float shift[3];
+            if (EngineOffHand::Read(1, rel, 600000u, &anchor) && anchor == EngineOffHand::kController
+                && EngineOffHand::ReadPin(1, pinned, shift, 600000u) && !pinned)
+            {
+                const int kJ[4] = { 0, 7, 8, 9 }; // R_Wrist, R_Middle1-3 (kBoneNames)
+                Vector c(0.f, 0.f, 0.f);
+                for (int j : kJ)
+                    c += Vector(rel[j][3], rel[j][7], rel[j][11]) * 0.25f;
+                if (c.Length() < 12.f)
+                {
+                    s_gloveFist = c;
+                    s_gloveFistOk = true;
+                }
+            }
+        }
+        Vector local;
+        int source;
+        const unsigned palmMs = MagReload::g_LeftPalmMs.load(std::memory_order_relaxed);
+        if (s_gloveFistOk)
+        {
+            local = s_gloveFist;
+            source = 0;
+        }
+        else if (palmMs != 0 && GetTickCount() - palmMs < 500)
+        {
+            local = Vector(MagReload::g_LeftPalmLocal[0].load(std::memory_order_relaxed),
+                -MagReload::g_LeftPalmLocal[1].load(std::memory_order_relaxed),
+                MagReload::g_LeftPalmLocal[2].load(std::memory_order_relaxed));
+            source = 1;
+        }
+        else
+        {
+            local = Vector(bmvr::g_VrSatchelFist[0], bmvr::g_VrSatchelFist[1], bmvr::g_VrSatchelFist[2]) * u;
+            source = 2;
+        }
+        static int s_lastSource = -1;
+        if (source != s_lastSource)
+        {
+            s_lastSource = source;
+            Game::logMsg("Satchel radio fist from %s: fwd %.1f right %.1f up %.1f cm of the controller",
+                source == 0 ? "right glove" : source == 1 ? "left glove (mirrored)" : "bmvr_satchel_fist_*",
+                local.x / u, local.y / u, local.z / u);
+        }
+        const Vector target = rightCtrl + cf * local.x + cr * local.y + cu * local.z;
         BMVR_TRY
         {
             Vector c(0.f, 0.f, 0.f);
