@@ -185,6 +185,10 @@ public:
         bool panel2d = false;
         L4D2VROpenXrPoseDesc pose{};
         double issuedMs = 0.0;
+        // TEMP handoff stats: polls that found this copy not done yet, the
+        // last of them (ms since QPC origin).
+        uint32_t polledNotDone = 0;
+        double lastNotDoneMs = 0.0;
         // TEMP pubtrace: where the image came from (remove before the next release).
         char ptPath = '?';
         uint32_t ptSeq = 0;
@@ -254,7 +258,9 @@ public:
     uint32_t m_McPresentDupSkipCount = 0;
     // Publish every pending slot whose copy the GPU has completed (newest
     // wins; older completed ones are dropped as stale).
-    void PollOpenXrDeferredPublish();
+    // site: which poll point ('W' pace wait, 'C' before the next copy,
+    // 'P' Present start, 'E' Present end) for the TEMP handoff stats.
+    void PollOpenXrDeferredPublish(char site = '?');
     // Wait for the helper's next xrWaitFrame pose (HL2VR WaitGetPoses).
     // Does not wait for slot consume. Returns true if displayTime/gen changed.
     bool AwaitOpenXrCompositorFrame();
@@ -1099,6 +1105,20 @@ public:
     };
     PublishEvenness m_PublishEven;
     void NotePublishEvenness();
+    // TEMP handoff stats (gun/HUD back-and-forth judder, user 2026-12-13):
+    // how long a finished pair waits for its GPU copy before it is handed to
+    // the helper, which poll point catches it, and the delay of on-time vs
+    // late vs early handoffs. Logged with "publish evenness".
+    struct HandoffStats
+    {
+        uint32_t n = 0, hist[5] = {}, sites[5] = {}, missed = 0;
+        double sumDelay = 0, maxDelay = 0, sumMissedBound = 0, sumMissedGap = 0;
+        uint32_t nOn = 0, nLate = 0, nEarly = 0;
+        double sumOn = 0, sumLate = 0, sumEarly = 0;
+    };
+    HandoffStats m_Handoff;
+    double m_LastHandoffDelayMs = -1.0;   // -1 = not a deferred handoff
+    int m_PacingWindowsBad = -1;          // last window's state: -1 unknown, 0 good, 1 bad
     // Half-rate pacing (bmvr::g_HalfRatePacing). Below the headset rate the
     // game's pairs reached the headset unevenly (53 on 90 Hz = shown 2, 2, 1
     // refreshes, each at a different age), and a saturated GPU made the
