@@ -2308,7 +2308,9 @@ public:
     bool UpdateWeaponFireHaptics();
     void AfterCreateMoveFireHaptics();
     bool TryGetVrMuzzleWorld(Vector& origin) const;
-    bool TryGetRawMuzzleWorld(Vector& origin) const;
+    bool TryGetRawMuzzleWorld(Vector& origin, bool attachmentOnly = false) const;
+    // The drawn viewmodel has a muzzle attachment (a gun, not fists/melee/grenade).
+    bool ViewmodelHasMuzzle() const { Vector o{}; return TryGetRawMuzzleWorld(o, true); }
     void UpdateMuzzleLocal(const std::string& weaponKey);
     bool TryGetVrShootOrigin(Vector& origin) const;
     bool TryGetScopeShootOrigin(Vector& origin) const;

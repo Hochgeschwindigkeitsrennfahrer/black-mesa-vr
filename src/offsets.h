@@ -1060,8 +1060,10 @@ public:
     // Black Mesa's own deferred flashlight never goes through the one above.
     // The player's flashlight think (client 0xAE9F0) calls this with
     // (pos = EyePosition, player, fwd/right/up = EyeVectors) on the global
-    // light at 0x105E24A0 (ret 0x14); it adds fwd*gb_flashlight_PosX +
-    // right*PosY + up*PosZ (5, -10, 0) and traces back from the eye.
+    // light at 0x105E24A0 (ret 0x14); it adds the gb_flashlight_Pos* offsets
+    // (PosX -5 lands along right: headless 2026-12-13), traces back from the
+    // eye, and aims at 8*fwd + 0.5*right + 2*up plus a walk bob (0x1017EE4E;
+    // light pos +0x1070, dir +0x10A0, angles +0x10EC in the light object).
     static constexpr int kBmFlashlightUpdate = 0x17E2E0; // beta 26627981 (26234270: 0x17BAF0)
     // Fog colour blending (env_fog_controller fogblend 1) lerps between the
     // two fog colours by C_BasePlayer::EyeVectors (client 0x6C540, thiscall,

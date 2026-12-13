@@ -18964,6 +18964,30 @@ void Hooks::EnsureBmFlashlightHook()
         Game::logMsg("BM flashlight update hook failed rva=0x%X", Offsets::kBmFlashlightUpdate);
 }
 
+namespace
+{
+    // Black Mesa's flashlight update shines along 8*f + 0.5*r + 2*u of the
+    // basis it gets (see dBmFlashlightUpdate). Turn the basis so that vector
+    // comes out as the original f: rows of Q are b (the biased direction in
+    // local f/r/u terms), the r axis made perpendicular to it, and their cross.
+    void UndoGameLightBias(Vector& f, Vector& r, Vector& u)
+    {
+        constexpr float kF = 8.f, kR = 0.5f, kU = 2.f;
+        const float len = sqrtf(kF * kF + kR * kR + kU * kU);
+        const float b[3] = { kF / len, kR / len, kU / len };
+        float q2[3] = { -b[1] * b[0], 1.f - b[1] * b[1], -b[1] * b[2] };
+        const float l2 = sqrtf(q2[0] * q2[0] + q2[1] * q2[1] + q2[2] * q2[2]);
+        for (float& v : q2)
+            v /= l2;
+        const float q3[3] = { b[1] * q2[2] - b[2] * q2[1], b[2] * q2[0] - b[0] * q2[2], b[0] * q2[1] - b[1] * q2[0] };
+        const Vector e0 = f, e1 = r, e2 = u;
+        // [f' r' u'] = [f r u] * Q: column k of Q gives the new k-th vector.
+        f = e0 * b[0] + e1 * q2[0] + e2 * q3[0];
+        r = e0 * b[1] + e1 * q2[1] + e2 * q3[1];
+        u = e0 * b[2] + e1 * q2[2] + e2 * q3[2];
+    }
+}
+
 void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, void* player, Vector* fwd, Vector* right, Vector* up)
 {
     (void)edx;
@@ -18973,7 +18997,14 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
     // right hand instead. The game adds its shoulder offset (PosY, -28 from
     // skill.cfg) along its own time-smoothed basis, so subtracting it here
     // along the current basis left a wobble whenever the hand turned: zero
-    // those cvars instead (not archived). PosX (skill.cfg -5) stays.
+    // those cvars instead (not archived). PosX (skill.cfg -5) goes too: it is
+    // along right, not forward (headless 2026-12-13: the light sat 5 units
+    // left of the muzzle, the beam beside the laser up close).
+    // The game also aims the light at 8*fwd + 0.5*right + 2*up (the flat
+    // shoulder light's idle pose, client 0x1017EE4E): 14 deg above and 3.6
+    // right of the direction it is given (headless: dir 35.3/27.7 for 49.4/32.0,
+    // 11.5/28.5 for 25.7/31.9). Pass a basis turned back by that bias so the
+    // beam centre lands on the aim point (UndoGameLightBias).
     Vector p{}, f{}, r{}, u{};
     bool vr = false;
     static Vector s_lastOffset;
@@ -18992,8 +19023,8 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
             if (m_Game && tick - s_offsetTick > 1000)
             {
                 s_offsetTick = tick;
-                const char* kOffsets[] = { "gb_flashlight_PosY", "gb_flashlight_PosZ",
-                    "gb_flashlight_PosY_Crouch", "gb_flashlight_PosZ_Crouch" };
+                const char* kOffsets[] = { "gb_flashlight_PosX", "gb_flashlight_PosY", "gb_flashlight_PosZ",
+                    "gb_flashlight_PosX_Crouch", "gb_flashlight_PosY_Crouch", "gb_flashlight_PosZ_Crouch" };
                 for (const char* name : kOffsets)
                 {
                     float v = 0.f;
@@ -19020,6 +19051,8 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
                     if (s_headLog++ < 2)
                         Game::logMsg("BM flashlight from the head (%.1f,%.1f,%.1f)", eye.x, eye.y, eye.z);
                 }
+                if (vr)
+                    UndoGameLightBias(f, r, u);
                 hkBmFlashlightUpdate.fOriginal(ecx, vr ? &p : pos, player, vr ? &f : fwd, vr ? &r : right, vr ? &u : up);
                 return;
             }
@@ -19073,10 +19106,12 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
             // start: from the controller it sat off the aim line, a few cm
             // beside the laser dot up close (user 2026-12-11, left hand on the
             // gun: beam 5-10 cm left of it at a wall). The left hand alone
-            // keeps its own pose. No muzzle (melee, grenade) = the hand.
+            // keeps its own pose. No muzzle attachment (empty hands, melee,
+            // grenade) = the hand: TryGetVrMuzzleWorld would invent a point
+            // in front of the hand there.
             const bool alongGun = !leftHand || m_VR->TwoHandGripActive();
             Vector muzzle{};
-            const bool fromMuzzle = alongGun && m_VR->TryGetVrMuzzleWorld(muzzle)
+            const bool fromMuzzle = alongGun && m_VR->ViewmodelHasMuzzle() && m_VR->TryGetVrMuzzleWorld(muzzle)
                 && std::isfinite(muzzle.x) && std::isfinite(muzzle.y) && std::isfinite(muzzle.z)
                 && (muzzle - hand).LengthSqr() < 48.f * 48.f;
             if (fromMuzzle)
@@ -19111,7 +19146,10 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
         }
     }
     if (vr)
+    {
+        UndoGameLightBias(f, r, u);
         hkBmFlashlightUpdate.fOriginal(ecx, &p, player, &f, &r, &u);
+    }
     else
         hkBmFlashlightUpdate.fOriginal(ecx, pos, player, fwd, right, up);
 }

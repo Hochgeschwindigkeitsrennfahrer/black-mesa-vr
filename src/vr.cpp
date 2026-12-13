@@ -10852,7 +10852,7 @@ bool VR::GetStockOffhandFingers(float rel[15][12]) const
     return true;
 }
 
-bool VR::TryGetRawMuzzleWorld(Vector& origin) const
+bool VR::TryGetRawMuzzleWorld(Vector& origin, bool attachmentOnly) const
 {
     if (!m_IsVREnabled || !m_ControllerPoseValid || !m_Game)
         return false;
@@ -10872,6 +10872,8 @@ bool VR::TryGetRawMuzzleWorld(Vector& origin) const
                 return true;
         }
     }
+    if (attachmentOnly)
+        return false;
 
     origin = GetRecommendedViewmodelAbsPos(body);
     ApplyViewmodelVisualScale(origin);
