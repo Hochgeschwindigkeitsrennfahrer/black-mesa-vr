@@ -111,6 +111,9 @@ public:
     // (m_hGroundEntity not found). Tells train controls (standing on an entity) from a game_ui
     // (standing on the world): both set FL_ONTRAIN.
     const char* LocalPlayerGroundNetworkName();
+    // Entity index of what the local player stands on: 0 = the world or
+    // nothing (in the air), -1 = unknown (m_hGroundEntity not found).
+    int LocalPlayerGroundIndex();
     int LocalPlayerWaterLevel();
     bool LocalPlayerAbsOrigin(Vector& out);
     // The game's own eye (C_BasePlayer::EyePosition = origin + view offset,
@@ -125,6 +128,13 @@ public:
     int CollectLadders(Vector* bottoms, Vector* tops, int maxLadders);
     // gpGlobals->interval_per_tick (seconds), 0.015 when unreadable.
     float TickInterval();
+    // Client gpGlobals->curtime (seconds), -1 when unreadable.
+    float ClientCurTime();
+    // The client entity's bone-to-world matrices (3x4 rows, kMaxStudioBones of
+    // them) as the game draws it: its renderable's SetupBones (offsets.h), only
+    // while that slot holds C_BaseAnimating's. False: not an animating model,
+    // or it failed.
+    bool ClientSetupBones(const void* clientEnt, float (*out)[12]);
     // Entity indexes of the props mounted guns turn (50cal / TOW model; the
     // func_50cal / func_tow itself is a brush with no model of its own).
     // Rescanned at most once a second.

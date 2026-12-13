@@ -364,6 +364,8 @@ namespace
             // the tab reset covers them.
             { "HANDS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Weapon menu tilt", RowKind::Toggle, "WeaponMenuTilt", &bmvr::g_WeaponMenuTilt, nullptr, 0, 0, 0, nullptr },
+            // Point at an item in reach: it glows, Use takes it (vr_pickup.cpp, user 2026-12-13).
+            { "Point to pick up items", RowKind::Toggle, "PickupPointing", &bmvr::g_PickupPointing, nullptr, 0, 0, 0, nullptr },
             // Gloves are always built from the installed game's own first-person arms.
             { "Hand size", RowKind::Number, "VrHandsBlackMesaScale", nullptr, &bmvr::g_VrHandsBlackMesaScale, 0.05f, 0.4f, 1.5f, "%.2f" },
             { "Gun's own right hand", RowKind::Toggle, "VrGunRightHand", &bmvr::g_VrGunRightHand, nullptr, 0, 0, 0, nullptr },

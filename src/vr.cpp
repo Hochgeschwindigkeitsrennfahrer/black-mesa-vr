@@ -11308,6 +11308,24 @@ void VR::ClearUseGrab()
 
 void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
 {
+    // An item lit for pickup (vr_pickup.cpp): that hand's Use press takes it,
+    // and the hand stays out of the game's Use until it lets go.
+    {
+        static bool s_pickLock[2], s_was[2];
+        const bool pressed[2] = { leftUse, rightUse };
+        for (int s = 0; s < 2; ++s)
+        {
+            if (!pressed[s])
+                s_pickLock[s] = false;
+            else if (!s_was[s] && PickupOnUsePress(s == 0))
+                s_pickLock[s] = true;
+            s_was[s] = pressed[s];
+        }
+        if (s_pickLock[0])
+            leftUse = false;
+        if (s_pickLock[1])
+            rightUse = false;
+    }
     // Free hand (user 2026-11-24): with Use latched on one hand, the other
     // hand's Use no longer joins the game's (one) Use. It goes to what that
     // hand points at through the server (Hooks::dPlayerUse): a door or button
@@ -21417,6 +21435,15 @@ void VR::UpdateHandTraces(bool paused)
 {
     if (paused)
         return;
+    // Nearby props (pushed, not walls) and items in reach (vr_prop_push.cpp,
+    // vr_pickup.cpp), before the traces that skip or push them.
+    Vector body{};
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        body = BodyOrigin();
+    }
+    RefreshNearbyEntities(body);
+    UpdatePickupTargets(body);
     if (!MenuGameplayBlocked() && !m_WeaponMenuOpen && !m_EmptyHands)
         UpdateCrowbarMelee();
     UpdateGunWallBlock();

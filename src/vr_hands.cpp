@@ -834,6 +834,33 @@ struct BmVrGloves::Impl
     float ghostAxis[ReloadGhost::kCount][3]{};
     float ghostAxis2[ReloadGhost::kCount][3]{};
 
+    // Pickup highlight (vr_pickup.cpp): one mesh per hand slot, the item's
+    // whole world model (BmHands::PickupMesh), reloaded when the model changes.
+    VrHandMeshAsset pickup[2];
+    std::string pickupPath[2];
+    bool pickupOk[2] = {};
+    float pickupAxis[2][3]{};
+    float pickupAxis2[2][3]{};
+
+    bool LoadPickup(int s, const char* model)
+    {
+        if (pickupPath[s] == model)
+            return pickupOk[s];
+        pickupPath[s] = model;
+        float lo[3]{}, hi[3]{};
+        std::string error;
+        pickupOk[s] = BmHands::PickupMesh(model, pickup[s], lo, hi, error);
+        if (pickupOk[s])
+        {
+            int order[3] = { 0, 1, 2 };
+            std::sort(order, order + 3, [&](int x, int y) { return hi[x] - lo[x] > hi[y] - lo[y]; });
+            for (int k = 0; k < 3; ++k)
+                pickupAxis[s][k] = pickupAxis2[s][k] = 0.f;
+            pickupAxis[s][order[0]] = 1.f;
+            pickupAxis2[s][order[1]] = 1.f;
+        }
+        return pickupOk[s];
+    }
     void LoadReloadGhosts()
     {
         if (ghostTried)
@@ -1972,6 +1999,95 @@ bool BmVrGloves::DrawForEye(
                 static int s_ghostFail;
                 if (s_ghostFail++ < 4)
                     Game::logMsg("Reload guide %s draw: %s", ReloadGhost::Def(drawPart).name, error.c_str());
+            }
+        }
+    }
+
+    // Pickup highlight (vr_pickup.cpp): the item a Use hand points at, as a
+    // reload-guide hologram over the item; what covers it shows dimmer. Fades
+    // in quickly and out where it was (taken, or the hand moved off).
+    static_assert(VrHandRendererD3D9::kGhostMeshBase + ReloadGhost::kCount <= VrHandRendererD3D9::kPickupMeshBase,
+        "reload guide mesh slots run into the pickup highlight's");
+    if (g_Game && g_Game->m_VR && bmvr::g_PickupPointing)
+    {
+        VR::PickupGlow glows[2];
+        if (g_Game->m_VR->PickupGlowForDraw(glows))
+        {
+            const DWORD now = GetTickCount();
+            static uint32_t s_tick = ~0u;
+            static float s_time = 0.f;
+            const uint32_t tick = g_Game->m_VR->m_PresentTick;
+            if (tick != s_tick)
+            {
+                s_tick = tick;
+                LARGE_INTEGER f{}, c{};
+                QueryPerformanceFrequency(&f);
+                QueryPerformanceCounter(&c);
+                s_time = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
+            }
+            const VrHandMatrix4 viewProj = VrHandMath::Multiply(projection, camera);
+            for (int s = 0; s < 2; ++s)
+            {
+                const VR::PickupGlow& g = glows[s];
+                float fade = 0.f;
+                if (g.active)
+                    fade = std::clamp((now - g.sinceMs) / 120.f, 0.f, 1.f);
+                else if (g.offMs && now - g.offMs < 180)
+                {
+                    const float k = (now - g.offMs) / 180.f;
+                    fade = (1.f - k) * (1.f - k);
+                }
+                if (fade <= 0.f || !g.model[0] || !m_Impl->LoadPickup(s, g.model))
+                    continue;
+                // Per bone: bone to world (as the game draws the item) x its
+                // poseToBone; without bones (or a one-joint mesh) the entity's
+                // model-to-world for every joint.
+                static_assert(VR::PickupGlow::kBones == BmHands::kPickupMaxBones, "pickup glow bones");
+                const VrHandMeshAsset& mesh = m_Impl->pickup[s];
+                const size_t joints = mesh.jointNames.size();
+                const bool posed = g.bones > 0 && joints <= static_cast<size_t>(VR::PickupGlow::kBones)
+                    && mesh.inverseBindMatrices.size() == joints
+                    && !(joints == 1 && mesh.jointNames[0] == BmHands::kPickupModelJoint);
+                std::vector<VrHandMatrixRows3x4> palette(joints);
+                for (size_t j = 0; j < joints; ++j)
+                {
+                    if (!posed)
+                    {
+                        std::copy(std::begin(g.world), std::end(g.world), palette[j].v.begin());
+                        continue;
+                    }
+                    const float* a = g.bone[j];
+                    const VrHandMatrix4& b = mesh.inverseBindMatrices[j];
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 4; ++c)
+                        {
+                            float v = 0.f;
+                            for (int k = 0; k < 4; ++k)
+                                v += a[r * 4 + k] * b.m[c * 4 + k];
+                            palette[j].v[r * 4 + c] = v;
+                        }
+                }
+                VrGhostParams gp;
+                gp.time = s_time;
+                gp.brightness = fade * std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f);
+                gp.nearness = g.nearness;
+                gp.worldUnitsPerCm = (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f;
+                gp.partUnitsPerCm = 39.37f * 0.01f;
+                for (int k = 0; k < 3; ++k)
+                {
+                    gp.axis[k] = m_Impl->pickupAxis[s][k];
+                    gp.axis2[k] = m_Impl->pickupAxis2[s][k];
+                }
+                gp.occludedDim = 0.35f;
+                gp.scanlines = 0.f;   // outline and glow only (user 2026-12-13: lines over the item looked wrong)
+                std::string error;
+                if (!m_Impl->renderer.DrawGhost(device, VrHandRendererD3D9::kPickupMeshBase + s, m_Impl->pickup[s], palette,
+                        viewProj, eyeOrigin, gp, error))
+                {
+                    static int s_fail;
+                    if (s_fail++ < 4)
+                        Game::logMsg("Pickup highlight %s draw: %s", g.model, error.c_str());
+                }
             }
         }
     }

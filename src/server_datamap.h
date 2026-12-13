@@ -10,7 +10,7 @@ namespace ServerDataMap
 {
     // typedescription_t fieldType values used by the mod.
     constexpr int kFieldFloat = 1, kFieldVector = 3, kFieldInteger = 5, kFieldBoolean = 6, kFieldEmbedded = 10,
-        kFieldCustom = 11, kFieldEHandle = 13, kFieldPositionVector = 15;
+        kFieldCustom = 11, kFieldEHandle = 13, kFieldPositionVector = 15, kFieldString = 2, kFieldFunction = 21;
 
     inline void* Vfn(void* ent, int off) { return *reinterpret_cast<void**>(*reinterpret_cast<char**>(ent) + off); }
 
@@ -29,12 +29,46 @@ namespace ServerDataMap
         return map;
     }
 
+    // A field of an entity, guarded; off <= 0 (a field not found) reads nothing.
+    template <typename T>
+    bool ReadAt(const void* base, int off, T& out)
+    {
+        if (!base || off <= 0)
+            return false;
+        bool ok = false;
+        BMVR_TRY
+        {
+            std::memcpy(static_cast<void*>(&out), static_cast<const char*>(base) + off, sizeof(T));
+            ok = true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
     inline const char* DataMapClass(const void* map)
     {
         const char* n = nullptr;
         BMVR_TRY { n = *reinterpret_cast<const char* const*>(static_cast<const char*>(map) + 8); }
         __except (EXCEPTION_EXECUTE_HANDLER) { n = nullptr; }
         return n;
+    }
+
+    // The datamap's class or one of its bases (datamap_t base at +12) is named cls.
+    inline bool DataMapChainHas(const void* map, const char* cls)
+    {
+        bool found = false;
+        BMVR_TRY
+        {
+            const char* m = static_cast<const char*>(map);
+            for (int depth = 0; m && depth < 32 && !found; ++depth)
+            {
+                const char* n = *reinterpret_cast<const char* const*>(m + 8);
+                found = n && std::strcmp(n, cls) == 0;
+                m = *reinterpret_cast<const char* const*>(m + 12);
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { found = false; }
+        return found;
     }
 
     // datamap_t { typedescription_t* desc; int num; const char* cls; datamap_t* base; ... }

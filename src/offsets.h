@@ -145,6 +145,10 @@ public:
     static constexpr int kCBaseEntity_SetAbsAngles = 0xA1830; // beta 26627981 (26234270: 0xA17C0)
     // C_BaseEntity abs origin written by SetAbsOrigin (Ghidra client FUN_100af720).
     static constexpr int kCBaseEntity_AbsOrigin = 0x294;
+    // C_BaseEntity abs angles (m_angAbsRotation): SetAbsAngles (kCBaseEntity_SetAbsAngles,
+    // client 0xA1830) compares [esi+0x2D0..0x2D8] (ucomiss) and writes them (fstp
+    // [esi+0x2D0]), traced 2026-12-13. The pickup glow draws items at it.
+    static constexpr int kCBaseEntity_AbsAngles = 0x2D0;
 
     // CBaseEntity::EmitSound(name, soundtime=0, duration=NULL). Ghidra
     // FUN_101d80d0 (thiscall). Vanilla HUD uses this for Player.WeaponSelected
@@ -241,6 +245,55 @@ public:
     static constexpr int kIPhysicsObject_GetVelocityVt = 0xCC;
     static constexpr int kCPhysicsObject_SetVelocity_VPhysics = 0x1AD20;
     static constexpr int kCPhysicsObject_GetVelocity_VPhysics = 0x190C0;
+    // Same vtable, traced 2026-12-13 (vphysics.dll build of 2026-11-21, game 26768221) for
+    // hands pushing props (vr_prop_push.cpp):
+    // slot 10 (+0x28) IsMoveable FUN_10019b30: calls +0x4 (IsStatic) and +0x24
+    // (IsMotionEnabled), true only when not static and motion enabled; the slot SetVelocity
+    // and ApplyForceCenter / ApplyForceOffset call first.
+    // slot 29 (+0x74) GetMass FUN_10018e50: m_pObject(+8)->physical_core(+0x90), fld [+0x1C]
+    // (IVP_Core rot_inertia.hesse_val = mass); its neighbour slot 30 (+0x78, FUN_10018e40)
+    // reads +0x3C (inv_rot_inertia.hesse_val = 1/mass), the slot ApplyForceCenter scales by.
+    // slot 60 (+0xF0) ApplyForceOffset(const Vector& impulse, const Vector& worldPos)
+    // FUN_10017b10, ret 8: IsMoveable check, impulse x0.0254 (kg in/s -> kg m/s) and the
+    // position x0.0254 into IVP axes (x, -z, y), core->async_push_core (0x66590), Wake
+    // (+0x60). Slot 59 (+0xEC, FUN_10017a70, ret 4) is ApplyForceCenter (one argument,
+    // scaled by 1/mass). Call only when the slot holds these RVAs.
+    static constexpr int kIPhysicsObject_IsMoveableVt = 0x28;
+    static constexpr int kIPhysicsObject_GetMassVt = 0x74;
+    static constexpr int kIPhysicsObject_ApplyForceOffsetVt = 0xF0;
+    static constexpr int kCPhysicsObject_IsMoveable_VPhysics = 0x19B30;
+    static constexpr int kCPhysicsObject_GetMass_VPhysics = 0x18E50;
+    static constexpr int kCPhysicsObject_ApplyForceOffset_VPhysics = 0x17B10;
+    // server.dll CBasePickup::PickupTouch(CBaseEntity* other), thiscall, ret 4 (traced
+    // 2026-12-13, stable 26768221): Black Mesa's item base CBasePickup (RTTI
+    // .?AVCBasePickup@@, datamap 0x107F5B00 "CBasePickup" -> CBaseAnimating; every
+    // CItem_ammo_* / CItem_HealthKit / CItem_Battery / CItem_weapon_* / CItem_grenade_*
+    // derives from it) lists it in its datamap as the function "PickupTouch"
+    // (FTYPEDESC_FUNCTIONTABLE, initializer 0x32DA09 .. 0x32DA97). Body: returns unless
+    // m_bEnabled (+0x4E0, InputDisable clears it), then vfunc +0x3B0(other) (the class's
+    // give: health kit 0x32A940, mp5 ammo 0x327770, each checks other->IsPlayer() first)
+    // and on true vfunc +0x3B4(other), then UTIL_Remove (0x2B6360) in single player. It is
+    // what SetTouch stores in m_pfnTouch (CBaseEntity datamap FIELD_FUNCTION "m_pfnTouch",
+    // +0xC8, initializer 0x10943A), so calling it with the player = the engine's own touch.
+    // Picking items up by pointing (vr_pickup.cpp) calls it only when the item's
+    // m_pfnTouch holds this RVA.
+    static constexpr int kCBasePickup_PickupTouch_Server = 0x32DF90;
+    // server.dll CItem_HealthKitRagdoll::Touch(CBaseEntity* other), thiscall, ret 4 (traced
+    // 2026-12-13, stable 26768221): the health kit an NPC drops when the player is low
+    // (entity "item_healthkit_ragdoll_clone", created by an NPC Event_Killed override at
+    // 0x3B88D0) is a ragdoll (RTTI CItem_HealthKitRagdoll : CRagdollProp,
+    // CDefaultPlayerPickupVPhysics; vtable 0x10696564, datamap class string 0x10696504) linked
+    // to a hidden CItem_HealthKit. Its vtable slot 108 (+0x1B0, CRagdollProp's 0x11C910
+    // overridden) is this function: if other->IsPlayer() (vfunc +0x15C), the EHANDLE at
+    // this+0x1D8 (`8B 97 D8 01 00 00` at +0x1E; g_EntList 0x107BDD48, & 0x1FFF, serial >> 13)
+    // is __RTDynamicCast from CBaseEntity (0x1081A5F0) to CBasePickup (0x10828CC4,
+    // `.?AVCBasePickup@@`) and given to PickupTouch (`E8 24 31 00 00` at +0x67 ->
+    // kCBasePickup_PickupTouch_Server). Picking it up by pointing (vr_pickup.cpp) calls it
+    // only on an entity whose slot +0x1B0 holds this RVA, after checking the +0x1E bytes.
+    static constexpr int kCItem_HealthKitRagdoll_Touch_Server = 0x32AE00;
+    static constexpr int kCItem_HealthKitRagdoll_TouchSlot = 0x1B0;
+    static constexpr int kCItem_HealthKitRagdoll_hItem = 0x1D8;
+    static constexpr int kCItem_HealthKitRagdoll_hItemSite = 0x1E;
 
     // client.dll DT_BasePlayer RecvTable FUN_100b6a00: m_hUseEntity.
     static constexpr int kCBasePlayer_hUseEntity = 0x1344;
@@ -872,6 +925,16 @@ public:
     //   -> m_flLastBoneSetupTime at entity+0x9D4. Both written = InvalidateBoneCache: the next
     // SetupBones rebuilds (the carried prop, after its per-eye snap; hooks.cpp SnapCarriedProp).
     // Checked at run time against those bytes.
+    // Its IClientRenderable slot (renderable = entity+4), traced 2026-12-13 (stable 26768221):
+    // C_BaseAnimating's renderable vtable (RTTI COL 0x1052BDE8, offset 4) 0x1041F828 +0x44 =
+    // 0x100903C0; C_BaseEntity's (COL 0x1052C6A8) 0x104231D4 +0x44 = 0x100A20B0 (its own);
+    // 106 client vtables hold 0x100903C0. Game calls: 0x10082B73 `mov eax,[eax+0x44]`, push
+    // 0x7FF00 (BONE_USED_BY_ANYTHING), push 0x80 (max bones), call eax; 0x100872BD
+    // `fld [eax+0xC]` (gpGlobals->curtime), push 0x7FF00, call [edx+0x44]. The pickup
+    // highlight (Game::ClientSetupBones) calls it only while the slot holds kClientSetupBonesRva.
+    static constexpr int kIClientRenderable_SetupBones = 0x44;
+    static constexpr int kBoneUsedByAnything = 0x7FF00;
+    static constexpr int kMaxStudioBones = 128;
     static constexpr int kClientSetupBonesCounterCheck = 0x1E4;
     static constexpr int kClientSetupBonesTimeCheck = 0x202;
     static constexpr int kC_BaseAnimating_MostRecentBoneCounter = 0x704;

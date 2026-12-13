@@ -1,0 +1,606 @@
+// Hands and weapons vs physics props, after HL2VR's physical hands
+// (CVRPlayerHand: a 25 kg vphysics box a shadow controller drives to the
+// controller at up to 1000 u/s, slowed to a quarter in contact with something
+// heavy, so props are shoved by real collisions). Black Mesa's classes are not
+// changed, so here the contact is found with the hand / weapon traces the wall
+// collision already makes, and the prop gets the impulse such a hand would
+// give it (IPhysicsObject::ApplyForceOffset), the larger of:
+//  - a strike, on a new contact: an arm of kHandMassKg hitting it with
+//    restitution kBounce. A can flies off faster than the hand, a crate
+//    barely moves;
+//  - a push, while the hand stays at it: the arm brings the prop up to the
+//    hand's speed into it (plus closing how far the controller is past its
+//    surface) with at most kArmForceN, so light things move with the hand
+//    and heavy ones creep (user 2026-12-13: a slight push knocked a barrel
+//    over, "like superman"). Ground friction holds what is not pushed.
+// Both act at the contact turned in toward the prop's centre height
+// (kPushLever / kStrikeLever): a push high up on a barrel slides it more
+// than it tips it; off-centre to the side it still turns.
+// Hands (free, or holding a grenade), guns and the crowbar stop at props as
+// at walls (the drawn hand / weapon stays on the surface and slides; user
+// 2026-12-13: guns that passed props got them stuck on the barrel and
+// spinning) and push with the controller behind them. Guns do not lower at
+// props up to kGunPassMassKg (they pointed down at every crate). Nothing
+// heavier than kMaxPushMassKg (or frozen) is pushed.
+// Items lying around (vr_pickup.cpp) are props too. Also the nearby-entity
+// scan the pickup highlight uses.
+#include "vr.h"
+#include "game.h"
+#include "sdk.h"
+#include "trace.h"
+#include "offsets.h"
+#include "bmvr_flags.h"
+#include "bmvr_seh.h"
+#include "server_datamap.h"
+#include "vr_phys.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace
+{
+    using namespace ServerDataMap;
+
+    constexpr float kScanRadius = 200.f;     // props this near the player (u)
+    constexpr float kPickupScanRadius = 160.f;
+    constexpr float kMaxPushMassKg = 300.f;  // heavier: not pushed (a wall for everything)
+    constexpr float kGunPassMassKg = 120.f;  // up to this the gun is not lowered at it (held at it instead)
+    constexpr float kArmForceN = 400.f;      // the most an arm pushes with (newtons)
+    constexpr float kUnitsPerMetre = 39.37f; // vphysics: 1 u = 1 inch
+    constexpr float kHandMassKg = 8.f;       // the arm behind a hand / weapon, for strikes
+    constexpr float kBounce = 0.2f;
+    constexpr float kTangential = 0.1f;      // share of the sideways speed passed on (brushing drags a little)
+    constexpr float kFriction = 0.5f;        // sideways drag at most this share of the push into it
+    constexpr float kInsideLeaveSpeed = 60.f; // u/s: a prop moving faster through a part is not pushed out
+    constexpr float kMinApproach = 8.f;      // u/s into the prop below this: none (resting, tracking jitter)
+    constexpr float kDepthTau = 0.1f;        // s to close the controller's depth past the surface
+    constexpr float kDepthDeadzone = 0.5f;   // u of depth that pushes nothing (resting on it)
+    constexpr float kPushOutSpeed = 30.f;    // u/s a prop is moved off a part inside it
+    constexpr float kMaxApproach = 600.f;    // u/s, ~15 m/s: tracking glitches do not launch props
+    constexpr float kMinDeltaV = 0.05f;      // u/s: smaller changes are not applied
+    constexpr float kPushLever = 0.25f;      // share of the contact's height off the centre a push keeps
+    constexpr float kStrikeLever = 0.6f;     // the same for a strike (a knock at the top tips a can)
+    constexpr float kMaxStep = 20.f;         // a part moved further in one frame: teleport, no push
+    constexpr float kMaxPartSpeed = 1500.f;  // u/s, faster: a tracking jump, no push
+    constexpr float kMaxTurnStepDeg = 6.f;   // view turned more in one frame: a snap turn
+    constexpr float kMaxBodyStep = 16.f;     // body moved more in one frame: a teleport
+    constexpr float kFeetMargin = 1.5f;      // ground unknown: contacts below the feet + this are the prop stood on
+    constexpr DWORD kNewContactMs = 200;     // no push by this hand for this long: the next contact is a strike
+    constexpr float kHeldGap = 1.f;          // a held hand this near a prop's surface is held by it (u)
+    constexpr float kHeldProbe = 1.5f;       // a held weapon's parts this far into the surface find the prop (u)
+    constexpr unsigned int kPushMask = CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_MOVEABLE | CONTENTS_DEBRIS;
+    constexpr unsigned char kMoveTypeVPhysics = 6;
+    // Per server datamap: where the fields are.
+    struct EntFields
+    {
+        const void* map = nullptr;
+        int phys = -1, touch = -1, classname = -1, absOrigin = -1, absAngles = -1, mins = -1, maxs = -1;
+        bool grenade = false;   // a thrown grenade / satchel (CBaseGrenade): flies as thrown, never pushed
+    };
+    EntFields g_Fields[16];
+    int g_FieldsNext = 0;
+
+    const EntFields& FieldsOf(const void* map)
+    {
+        for (const EntFields& f : g_Fields)
+            if (f.map == map)
+                return f;
+        EntFields& f = g_Fields[g_FieldsNext];
+        g_FieldsNext = (g_FieldsNext + 1) % 16;
+        f = EntFields{};
+        f.map = map;
+        f.phys = FindField(map, "m_pPhysicsObject", kFieldCustom);
+        f.touch = FindField(map, "m_pfnTouch", kFieldFunction);
+        f.classname = FindField(map, "m_iClassname", kFieldString);
+        f.absOrigin = FindField(map, "m_vecAbsOrigin", kFieldPositionVector);
+        f.absAngles = FindField(map, "m_angAbsRotation", kFieldVector);
+        const void* coll = nullptr;
+        const int base = FindEmbedded(map, "m_Collision", coll);
+        const int mn = coll ? FindField(coll, "m_vecMins", kFieldVector) : -1;
+        const int mx = coll ? FindField(coll, "m_vecMaxs", kFieldVector) : -1;
+        if (base > 0 && mn >= 0 && mx >= 0)
+        {
+            f.mins = base + mn;
+            f.maxs = base + mx;
+        }
+        f.grenade = DataMapChainHas(map, "CBaseGrenade") || DataMapChainHas(map, "CBlackMesaBaseGrenade");
+        static int s_logs;
+        if (s_logs++ < 24)
+        {
+            const char* cls = DataMapClass(map);
+            Game::logMsg("Nearby entities: datamap '%s' phys 0x%X touch 0x%X classname 0x%X origin 0x%X angles 0x%X mins 0x%X maxs 0x%X grenade %d",
+                cls ? cls : "?", f.phys, f.touch, f.classname, f.absOrigin, f.absAngles, f.mins, f.maxs, f.grenade ? 1 : 0);
+        }
+        return f;
+    }
+
+    // Client entity: abs origin, move type, effects (one guarded read).
+    bool ReadClientBasics(const void* ent, Vector& origin, unsigned char& moveType, int& effects)
+    {
+        bool ok = false;
+        BMVR_TRY
+        {
+            const char* c = static_cast<const char*>(ent);
+            origin = *reinterpret_cast<const Vector*>(c + Offsets::kCBaseEntity_AbsOrigin);
+            moveType = *reinterpret_cast<const unsigned char*>(c + Offsets::kCBaseEntity_MoveType);
+            effects = *reinterpret_cast<const int*>(c + Offsets::kCBaseEntity_fEffects);
+            ok = true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
+    // The centre of a server entity's collision box (world) and half its
+    // diagonal. False: a field missing.
+    bool BoxCentre(const void* server, const EntFields& f, Vector& centre, float& radius)
+    {
+        Vector so{}, mins{}, maxs{};
+        QAngle sa{};
+        if (!ReadAt(server, f.absOrigin, so) || !ReadAt(server, f.absAngles, sa) || !ReadAt(server, f.mins, mins)
+            || !ReadAt(server, f.maxs, maxs) || !std::isfinite(so.x) || !std::isfinite(mins.x) || !std::isfinite(maxs.x))
+            return false;
+        Vector fw, rt, up;
+        QAngle::AngleVectors(sa, &fw, &rt, &up);
+        const Vector lc = (mins + maxs) * 0.5f;
+        centre = so + fw * lc.x - rt * lc.y + up * lc.z;
+        radius = (maxs - mins).Length() * 0.5f;
+        return true;
+    }
+
+    // Props only (the push traces).
+    class PushPropsFilter : public CTraceFilter
+    {
+    public:
+        explicit PushPropsFilter(const VR* vr) : CTraceFilter(nullptr, 0), m_VR(vr) {}
+        bool ShouldHitEntity(IHandleEntity* ent, int) override { return ent && m_VR->IsPushableProp(ent); }
+        TraceType GetTraceType() const override { return TraceType::TRACE_ENTITIES_ONLY; }
+
+    private:
+        const VR* m_VR;
+    };
+}
+
+void VrPhys::LogSlotMismatch(int vt, void* fn, int rva)
+{
+    static int s_logged[64];
+    const int i = (vt / 4) & 63;
+    if (s_logged[i])
+        return;
+    s_logged[i] = 1;
+    Game::logMsg("IPhysicsObject slot 0x%X is %p, not vphysics+0x%X: hand throws / prop pushes that need it are off",
+        vt, fn, rva);
+    Game::noteMissingOffset("IPhysicsObject slots");
+}
+
+bool VR::IsPushableProp(const void* clientEnt) const
+{
+    if (!clientEnt)
+        return false;
+    std::lock_guard<std::mutex> lock(m_PushPropsMutex);
+    for (const PushProp& p : m_PushProps)
+        if (p.client == clientEnt)
+            return true;
+    return false;
+}
+
+bool VR::IsGunPassProp(const void* clientEnt) const
+{
+    if (!clientEnt)
+        return false;
+    std::lock_guard<std::mutex> lock(m_PushPropsMutex);
+    for (const PushProp& p : m_PushProps)
+        if (p.client == clientEnt)
+            return p.gunPass;
+    return false;
+}
+
+void VR::RefreshNearbyEntities(const Vector& body)
+{
+    LARGE_INTEGER now{}, freq{};
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    m_PushDt = (m_PushPrevQpc.QuadPart && freq.QuadPart)
+        ? static_cast<float>(static_cast<double>(now.QuadPart - m_PushPrevQpc.QuadPart) / freq.QuadPart) : 0.f;
+    if (m_PushDt > 0.1f)
+        m_PushDt = 0.f;   // a hitch or a pause: no speed from it
+    m_PushPrevQpc = now;
+    // A snap turn or a teleport moves every part in one frame: no speed from
+    // it (it would throw what is next to the gun). Smooth turns stay (the arm
+    // sweeps the prop as it would).
+    {
+        const float yaw = PairYaw();
+        float dy = std::fabs(yaw - m_PushPrevYaw);
+        dy = std::fmod(dy, 360.f);
+        if (dy > 180.f)
+            dy = 360.f - dy;
+        if (dy > kMaxTurnStepDeg || (body - m_PushBody).Length() > kMaxBodyStep)
+            m_PushDt = 0.f;
+        m_PushPrevYaw = yaw;
+    }
+    m_PushBody = body;
+    m_PushedThisFrame.clear();
+
+    std::vector<PushProp> props;
+    m_PickupCands.clear();
+    const bool wantProps = bmvr::g_WeaponCollision;
+    const bool wantPickups = bmvr::g_PickupPointing;
+    m_PushGroundIndex = -1;
+    m_PushFeetValid = false;
+    if ((wantProps || wantPickups) && m_IsVREnabled && m_Game && m_Game->m_ClientEntityList && m_Game->m_EngineClient
+        && body.LengthSqr() > 1.f)
+    {
+        // What the player stands on is not pushed (a hand or the gun at the
+        // crate underfoot must not slide it away). body is at the eyes.
+        m_PushGroundIndex = m_Game->LocalPlayerGroundIndex();
+        Vector feet{};
+        if (m_Game->LocalPlayerAbsOrigin(feet) && std::isfinite(feet.z))
+        {
+            m_PushFeetZ = feet.z;
+            m_PushFeetValid = true;
+        }
+        const float pickupScan = std::max(kPickupScanRadius, PickupReach() * 1.5f + 32.f);
+        const int self = m_Game->m_EngineClient->GetLocalPlayer();
+        const int hi = std::min(m_Game->m_ClientEntityList->GetHighestEntityIndex(), 8191);
+        const C_BaseEntity* carried = CarriedPropClientEntity();
+        for (int e = 1; e <= hi; ++e)
+        {
+            if (e == self)
+                continue;
+            const void* ent = m_Game->m_ClientEntityList->GetClientEntity(e);
+            if (!ent || ent == carried)
+                continue;
+            Vector origin{};
+            unsigned char moveType = 0;
+            int effects = 0;
+            if (!ReadClientBasics(ent, origin, moveType, effects) || !std::isfinite(origin.x))
+                continue;
+            const float d2 = (origin - body).LengthSqr();
+            const bool propNear = wantProps && moveType == kMoveTypeVPhysics && d2 < kScanRadius * kScanRadius;
+            const bool pickupNear = wantPickups && !(effects & Offsets::kEF_NODRAW) && d2 < pickupScan * pickupScan;
+            if (!propNear && !pickupNear)
+                continue;
+            void* server = m_Game->ServerEntityByIndex(e);
+            const void* map = server ? DataMapOf(server) : nullptr;
+            if (!map)
+                continue;
+            const EntFields& f = FieldsOf(map);
+            if (pickupNear && f.touch > 0)
+            {
+                PickupTaker taker;
+                const char* cls = nullptr;
+                if (FindPickupTaker(server, f.touch, taker)
+                    && !(ReadAt(server, f.classname, cls) && cls && std::strcmp(cls, "item_suit") == 0))
+                {
+                    PickupCand c;
+                    c.client = ent;
+                    c.index = e;
+                    c.server = server;
+                    float radius = 0.f;
+                    // A ragdoll's box can be empty or the whole limp body: the
+                    // client origin then.
+                    if (BoxCentre(server, f, c.centre, radius) && radius >= 0.5f && radius <= 48.f)
+                        c.radius = std::clamp(radius, 1.f, 32.f);
+                    else
+                    {
+                        c.centre = origin;
+                        c.radius = 6.f;
+                    }
+                    m_PickupCands.push_back(c);
+                }
+            }
+            if (propNear && f.phys > 0 && !f.grenade)
+            {
+                void* phys = nullptr;
+                if (!ReadAt(server, f.phys, phys) || !phys || !VrPhys::IsMoveable(phys))
+                    continue;
+                const float mass = VrPhys::GetMass(phys);
+                if (!(mass > 0.f) || mass > kMaxPushMassKg)
+                    continue;
+                PushProp p;
+                p.client = ent;
+                p.index = e;
+                p.server = server;
+                p.phys = phys;
+                p.mass = mass;
+                p.gunPass = mass <= kGunPassMassKg;
+                p.origin = origin;
+                float radius = 0.f;
+                if (!BoxCentre(server, f, p.centre, radius))
+                    p.centre = origin;
+                props.push_back(p);
+            }
+        }
+    }
+    std::lock_guard<std::mutex> lock(m_PushPropsMutex);
+    m_PushProps.swap(props);
+}
+
+void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, const Vector& v, float depth,
+    bool inside, vr::ETrackedControllerRole role)
+{
+    if (m_PushDt <= 0.f)
+        return;
+    PushProp p;
+    {
+        std::lock_guard<std::mutex> lock(m_PushPropsMutex);
+        const auto it = std::find_if(m_PushProps.begin(), m_PushProps.end(),
+            [&](const PushProp& q) { return q.client == ent; });
+        if (it == m_PushProps.end())
+            return;
+        p = *it;
+    }
+    if (std::find(m_PushedThisFrame.begin(), m_PushedThisFrame.end(), p.index) != m_PushedThisFrame.end())
+        return;
+    if (m_PushGroundIndex > 0 && p.index == m_PushGroundIndex)
+        return;   // standing on it
+    if (m_PushGroundIndex < 0 && m_PushFeetValid && contact.z < m_PushFeetZ + kFeetMargin)
+        return;   // ground unknown: what is under the feet
+    Vector vp{};
+    if (!VrPhys::GetVelocity(p.phys, vp))
+        return;
+    const Vector rel = v - vp;
+    // Inside it and it is moving on its own (just thrown or let go from this
+    // hand, falling through it): leave it be (user 2026-12-13: a dropped
+    // grenade floated in the hand, held up every frame).
+    if (inside && vp.Length() > kInsideLeaveSpeed)
+        return;
+    if (inside)
+    {
+        // No surface: along the part's motion into it, or (resting in it)
+        // away from the part, level (not up into the air, not into the floor).
+        into = rel;
+        if (VectorNormalize(into) < kMinApproach)
+        {
+            into = p.centre - contact;
+            into.z = 0.f;
+            if (VectorNormalize(into) < 0.01f)
+                return;
+        }
+    }
+    else if (VectorNormalize(into) < 0.5f)
+        return;
+    const int hand = role == vr::TrackedControllerRole_LeftHand ? 0 : 1;
+    const DWORD now = GetTickCount();
+    const bool newContact = now - m_PushLastMs[hand] > kNewContactMs;
+    float approach = v.Dot(into);           // the part's own speed into it
+    if (!(approach > kMinApproach))
+        approach = 0.f;
+    approach = std::min(approach, kMaxApproach);
+    const float vpn = vp.Dot(into);          // the prop's, already
+    Vector side = rel - into * rel.Dot(into);
+    const float sideLen = side.Length();
+    if (sideLen > kMaxApproach)
+        side = side * (kMaxApproach / sideLen);
+    // Push: toward the hand's speed into it (and closing the depth), with at
+    // most the arm's force over this frame.
+    const float target = inside ? kPushOutSpeed
+        : std::min(approach + std::max(0.f, depth - kDepthDeadzone) / kDepthTau, kMaxApproach);
+    // Sideways drag only as friction: at most kFriction of the push into it
+    // (no push into it: none; it held a falling grenade up before).
+    const float pushIn = p.mass * std::max(0.f, target - vpn);
+    Vector drag = side * (kTangential * p.mass);
+    const float dragLen = drag.Length();
+    if (dragLen > kFriction * pushIn)
+        drag = dragLen > 0.f ? drag * (kFriction * pushIn / dragLen) : Vector{};
+    Vector push = into * pushIn + drag;
+    const float cap = kArmForceN * kUnitsPerMetre * m_PushDt;
+    const float pushLen = push.Length();
+    if (pushLen > cap)
+        push = push * (cap / pushLen);
+    // Strike: a new contact, the arm hitting it.
+    const float mu = p.mass * kHandMassKg / (p.mass + kHandMassKg);
+    Vector strike{};
+    if (newContact && !inside)
+    {
+        const float hitIn = (1.f + kBounce) * mu * std::max(0.f, approach - vpn);
+        Vector hitDrag = side * (kTangential * mu);
+        const float hdLen = hitDrag.Length();
+        if (hdLen > kFriction * hitIn)
+            hitDrag = hdLen > 0.f ? hitDrag * (kFriction * hitIn / hdLen) : Vector{};
+        strike = into * hitIn + hitDrag;
+    }
+    const bool struck = strike.LengthSqr() > push.LengthSqr();
+    const Vector impulse = struck ? strike : push;
+    const float j = impulse.Length();
+    if (!(j > p.mass * kMinDeltaV))
+        return;
+    // Turned in toward the centre's height, so it slides more than it tips;
+    // a part inside it moves it without turning it.
+    Vector at = contact;
+    if (inside)
+        at = p.centre;
+    else
+        at.z = p.centre.z + (contact.z - p.centre.z) * (struck ? kStrikeLever : kPushLever);
+    if (!VrPhys::ApplyForceOffset(p.phys, impulse, at))
+        return;
+    m_PushedThisFrame.push_back(p.index);
+    // A buzz on a new contact, by how hard it hit (the hands' own contact
+    // haptics tick while they are held at it).
+    if (newContact)
+    {
+        const float amp = std::clamp(0.12f + approach / 250.f, 0.12f, 0.7f);
+        PulseHandHapticSeconds(role, 0.02f + 0.02f * amp, amp);
+    }
+    m_PushLastMs[hand] = now;
+    static DWORD s_logMs;
+    static int s_logs;
+    if (s_logs < 200 && now - s_logMs > 1500)
+    {
+        ++s_logs;
+        s_logMs = now;
+        Game::logMsg("Prop push: entity %d %.1f kg, part %.0f u/s into it, depth %.1f%s, prop %.0f u/s: %s, +%.1f u/s",
+            p.index, p.mass, approach, depth, inside ? " (part inside it)" : "", vpn, struck ? "strike" : "push",
+            j / p.mass);
+    }
+}
+
+void VR::PushPropsWithPart(const Vector& a, const Vector& b, const Vector& a0, const Vector& b0, float half,
+    vr::ETrackedControllerRole role)
+{
+    if (!bmvr::g_WeaponCollision || m_PushDt <= 0.f || !m_Game || !m_Game->m_EngineTrace)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(m_PushPropsMutex);
+        if (m_PushProps.empty())
+            return;
+    }
+    if ((a - a0).Length() > kMaxStep || (b - b0).Length() > kMaxStep)
+        return;
+    const float inv = 1.f / m_PushDt;
+    const Vector va = (a - a0) * inv, vb = (b - b0) * inv;
+    if (va.Length() > kMaxPartSpeed || vb.Length() > kMaxPartSpeed)
+        return;
+    PushPropsFilter filter(this);
+    const Vector h(half, half, half);
+    auto trace = [&](const Vector& from, const Vector& to, CGameTrace& tr) {
+        Ray_t ray;
+        ray.Init(from, to, h * -1.f, h);
+        tr = CGameTrace{};
+        tr.fraction = 1.f;
+        m_Game->m_EngineTrace->TraceRay(ray, kPushMask, &filter, &tr);
+        return tr.m_pEnt && (tr.startsolid || tr.fraction < 1.f);
+    };
+    // The contact on the prop's surface: the box centre where it stopped, out
+    // by its half size against the normal (inside it: where it started).
+    auto hit = [&](const CGameTrace& t, const Vector& from, const Vector& v) {
+        const Vector at = t.startsolid ? from : t.endpos - t.plane.normal * half;
+        PushPropContact(t.m_pEnt, at, t.plane.normal * -1.f, v, 0.f, t.startsolid, role);
+    };
+    CGameTrace tr;
+    const bool point = (b - a).LengthSqr() < 0.01f;
+    if (!point && trace(a, b, tr))
+    {
+        const float len = (b - a).Length();
+        const float t = tr.startsolid ? 0.f : std::clamp((tr.endpos - a).Length() / len, 0.f, 1.f);
+        hit(tr, a, va + (vb - va) * t);
+    }
+    // The far end (or the whole part) swept from where it was: a fast swing
+    // passes a small prop between two frames.
+    if ((b - b0).LengthSqr() > 0.01f && trace(b0, b, tr))
+        hit(tr, b0, vb);
+    else if (point && trace(b, b, tr))
+        hit(tr, b, vb);
+}
+
+void VR::PushPropsWithShape(const WeaponSweepShape& shape, const Vector& pivot, int kind, vr::ETrackedControllerRole role,
+    const HeldWeaponPose* held)
+{
+    const int n = std::min(shape.n, WeaponSweepShape::kMax);
+    Vector a[WeaponSweepShape::kMax], b[WeaponSweepShape::kMax];
+    for (int i = 0; i < n; ++i)
+    {
+        a[i] = pivot + shape.a[i];
+        b[i] = pivot + shape.b[i];
+    }
+    const bool prev = m_PushGunPrevValid && m_PushGunPrevN == n && m_PushGunPrevKind == kind;
+    if (prev && !held)
+        for (int i = 0; i < n; ++i)
+            PushPropsWithPart(a[i], b[i], m_PushGunPrevA[i], m_PushGunPrevB[i], shape.half[i] * CollisionBoxScale(), role);
+    // Held at a surface: the props the drawn weapon rests on (its parts a
+    // little into the surface), pushed by the controller's part speeds and
+    // how far the controller is past the surface.
+    if (prev && held && held->n.LengthSqr() > 0.25f && bmvr::g_WeaponCollision && m_PushDt > 0.f && m_Game
+        && m_Game->m_EngineTrace)
+    {
+        bool props = false;
+        {
+            std::lock_guard<std::mutex> lock(m_PushPropsMutex);
+            props = !m_PushProps.empty();
+        }
+        const float inv = 1.f / m_PushDt;
+        Vector va[WeaponSweepShape::kMax], vb[WeaponSweepShape::kMax];
+        bool sane = props;
+        for (int i = 0; i < n && sane; ++i)
+        {
+            sane = (a[i] - m_PushGunPrevA[i]).Length() <= kMaxStep && (b[i] - m_PushGunPrevB[i]).Length() <= kMaxStep;
+            va[i] = (a[i] - m_PushGunPrevA[i]) * inv;
+            vb[i] = (b[i] - m_PushGunPrevB[i]) * inv;
+            sane = sane && va[i].Length() <= kMaxPartSpeed && vb[i].Length() <= kMaxPartSpeed;
+        }
+        if (sane)
+        {
+            const bool turn = held->deg != 0.f && held->axis.LengthSqr() > 0.5f;
+            const Vector into = held->n * -1.f;
+            const Vector probe = into * kHeldProbe;
+            auto at = [&](const Vector& r) { return held->p + (turn ? VectorRotate(r, held->axis, held->deg) : r) + probe; };
+            const float depth = std::max(0.f, (held->target - held->p).Dot(into));
+            PushPropsFilter filter(this);
+            for (int i = 0; i < n; ++i)
+            {
+                const Vector da = at(shape.a[i]), db = at(shape.b[i]);
+                const float half = shape.half[i] * CollisionBoxScale();
+                const Vector h(half, half, half);
+                const bool point = (db - da).LengthSqr() < 0.01f;
+                Ray_t ray;
+                ray.Init(da, point ? da : db, h * -1.f, h);
+                CGameTrace tr{};
+                tr.fraction = 1.f;
+                m_Game->m_EngineTrace->TraceRay(ray, kPushMask, &filter, &tr);
+                if (!tr.m_pEnt || !(tr.startsolid || tr.fraction < 1.f))
+                    continue;
+                const float len = (db - da).Length();
+                const float t = (tr.startsolid || point || len < 0.01f) ? 0.f
+                    : std::clamp((tr.endpos - da).Length() / len, 0.f, 1.f);
+                const Vector contact = (tr.startsolid ? da : tr.endpos) - probe;
+                PushPropContact(tr.m_pEnt, contact, into, va[i] + (vb[i] - va[i]) * t, depth, false, role);
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i)
+    {
+        m_PushGunPrevA[i] = a[i];
+        m_PushGunPrevB[i] = b[i];
+    }
+    m_PushGunPrevN = n;
+    m_PushGunPrevKind = kind;
+    m_PushGunPrevValid = true;
+}
+
+void VR::PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& target, float half,
+    vr::ETrackedControllerRole role)
+{
+    if (key < 0 || key > 2)
+        return;
+    const bool prevValid = m_PushHandPrevValid[key];
+    const Vector prev = m_PushHandPrev[key];
+    m_PushHandPrev[key] = target;
+    m_PushHandPrevValid[key] = true;
+    if (!prevValid || !bmvr::g_WeaponCollision || m_PushDt <= 0.f || !m_Game || !m_Game->m_EngineTrace)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(m_PushPropsMutex);
+        if (m_PushProps.empty())
+            return;
+    }
+    if ((target - prev).Length() > kMaxStep)
+        return;
+    const Vector v = (target - prev) * (1.f / m_PushDt);
+    if (v.Length() > kMaxPartSpeed)
+        return;
+    // The hand box from where it is drawn (held on this side of the prop) to
+    // where the controller has it: the prop it stopped at, the contact, and
+    // how far the controller is past that surface.
+    PushPropsFilter filter(this);
+    const Vector h(half, half, half);
+    Ray_t ray;
+    ray.Init(proxy, target, h * -1.f, h);
+    CGameTrace tr{};
+    tr.fraction = 1.f;
+    m_Game->m_EngineTrace->TraceRay(ray, kPushMask, &filter, &tr);
+    if (!tr.m_pEnt)
+        return;
+    if (tr.startsolid)
+    {
+        // The prop came into the hand (rolled, fell, was knocked): move it
+        // off along the hand's motion, or away from the hand.
+        PushPropContact(tr.m_pEnt, proxy, Vector{}, v, 0.f, true, role);
+        return;
+    }
+    // Only the prop the hand is held at (the trace sees no walls: a hand held
+    // by a wall does not push what is behind it).
+    if (!(tr.fraction < 1.f) || tr.fraction * (target - proxy).Length() > kHeldGap)
+        return;
+    const Vector into = tr.plane.normal * -1.f;
+    const float depth = std::max(0.f, (target - tr.endpos).Dot(into));
+    PushPropContact(tr.m_pEnt, tr.endpos - tr.plane.normal * half, into, v, depth, false, role);
+}

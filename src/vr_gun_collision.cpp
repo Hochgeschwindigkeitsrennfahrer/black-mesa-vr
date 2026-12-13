@@ -26,6 +26,40 @@ namespace
     // World + props + glass + grates. No NPCs (bumping a scientist should
     // not shove the gun), no debris (cans), no player clip (invisible).
     constexpr unsigned int kGunWallMask = CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_MOVEABLE;
+    // The wall traces of the hand / gun collision: as CTraceFilterSkipTwoEntities,
+    // and props up to a mass are no walls for the gun's lowering
+    // (vr_prop_push.cpp; user 2026-12-13: guns pointed down at props). The
+    // solid pose and the hands (m_HandTracePropsSolid) stop at every prop and
+    // push it from there.
+    class HandWallFilter : public CTraceFilterSkipTwoEntities
+    {
+    public:
+        HandWallFilter(const VR* vr, IHandleEntity* player, IHandleEntity* vm, IHandleEntity* carried)
+            : CTraceFilterSkipTwoEntities(player, vm, 0, carried), m_VR(vr) {}
+        bool ShouldHitEntity(IHandleEntity* ent, int mask) override
+        {
+            if (!CTraceFilterSkipTwoEntities::ShouldHitEntity(ent, mask))
+                return false;
+            return m_VR->m_HandTracePropsSolid || !(ent && m_VR->IsGunPassProp(ent));
+        }
+
+    private:
+        const VR* m_VR;
+    };
+    // Hand / weapon traces with every prop solid for the scope (the solid
+    // weapon pose, free hands, the grenade hand).
+    class PropsSolidScope
+    {
+    public:
+        explicit PropsSolidScope(VR* vr) : m_VR(vr), m_Prev(vr->m_HandTracePropsSolid) { vr->m_HandTracePropsSolid = true; }
+        ~PropsSolidScope() { m_VR->m_HandTracePropsSolid = m_Prev; }
+        PropsSolidScope(const PropsSolidScope&) = delete;
+        PropsSolidScope& operator=(const PropsSolidScope&) = delete;
+
+    private:
+        VR* m_VR;
+        bool m_Prev;
+    };
     constexpr float kBarrelHalf = 1.25f;     // hull half size around the barrel (HU)
     constexpr float kMuzzleMargin = 1.f;     // keep the muzzle this far off the surface
     constexpr float kCrowbarHookHalf = 1.f;  // crowbar claw part (0.7 thick, tip y -3.1 vs -2.2 + 1)
@@ -290,14 +324,17 @@ void VR::CheckGunLowerLock(const Vector& rawPos, const QAngle& rawAng, const Vec
     }
 }
 
+// Panel "Collision box scale" (thickness of every wall-check box; the prop
+// pushes use it too, vr_prop_push.cpp).
+float VR::CollisionBoxScale()
+{
+    const float k = bmvr::g_CollisionScale;
+    return std::isfinite(k) ? std::clamp(k, 0.1f, 2.f) : 1.f;
+}
+
 namespace
 {
-    // Panel "Collision box scale" (thickness of every wall-check box).
-    float CollisionScale()
-    {
-        const float k = bmvr::g_CollisionScale;
-        return std::isfinite(k) ? std::clamp(k, 0.1f, 2.f) : 1.f;
-    }
+    float CollisionScale() { return VR::CollisionBoxScale(); }
 }
 
 bool VR::ArmBlocked(const Vector& chest, const Vector& hand, float handHalf) const
@@ -314,7 +351,7 @@ bool VR::ArmBlocked(const Vector& chest, const Vector& hand, float handHalf) con
         return false;
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
+    HandWallFilter filter(this, player, vm, CarriedPropClientEntity());
     const float a = kArmHalf * CollisionScale();
     Ray_t ray;
     ray.Init(chest, chest + d * stop, Vector(-a, -a, -a), Vector(a, a, a));
@@ -356,7 +393,7 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
 {
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
+    HandWallFilter filter(this, player, vm, CarriedPropClientEntity());
     const float hh = (half > 0.f ? half : kHandHalf) * CollisionScale();
     const Vector mins(-hh, -hh, -hh);
     const Vector maxs(hh, hh, hh);
@@ -515,7 +552,7 @@ int VR::WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vect
 {
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
+    HandWallFilter filter(this, player, vm, CarriedPropClientEntity());
     const bool turn = deg != 0.f && axis.LengthSqr() > 0.5f;
     auto at = [&](const Vector& r) { return hand + (turn ? VectorRotate(r, axis, deg) : r); };
     auto trace = [&](const Vector& from, const Vector& to, const Vector& mins, const Vector& maxs, CGameTrace& tr) {
@@ -626,7 +663,7 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
 {
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
+    HandWallFilter filter(this, player, vm, CarriedPropClientEntity());
     // 0 clear, 1 hit (normal), 2 in solid. The shape turned from rawDir to d.
     // With armCheck: a pose whose arm (chest to palm) crosses something counts
     // as hit too (the crowbar has no hand proxy; user 2026-12-04: arms go
@@ -851,6 +888,8 @@ void VR::UpdateFreeHandsSolid()
         && m_Game->m_EngineTrace && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked() && body.LengthSqr() > 1.f;
     const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
     const float yaw = PairYaw();
+    // Hands stop at props and push them (vr_prop_push.cpp).
+    PropsSolidScope solidProps(this);
     for (int hnd = 0; hnd < 2; ++hnd)
     {
         const bool left = hnd == 0;
@@ -866,6 +905,7 @@ void VR::UpdateFreeHandsSolid()
         if (!isFree)
         {
             m_FreeHandProxyValid[hnd] = false;
+            m_PushHandPrevValid[hnd] = false;
             m_OffGunValid[hnd] = false;
             std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
             m_FreeHandShiftValid[hnd] = false;
@@ -922,6 +962,10 @@ void VR::UpdateFreeHandsSolid()
         else
             m_OffGunValid[hnd] = false;
         const bool armHeldNow = m_ArmHolds != holdsBefore;
+        // A prop the hand stopped at is pushed by the controller behind it
+        // (vr_prop_push.cpp).
+        PushPropsWithHandProxy(hnd, m_FreeHandProxy[hnd], palm, half * CollisionScale(),
+            left ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         Vector d = m_FreeHandProxy[hnd] - palm;
         {
             std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);
@@ -1331,11 +1375,14 @@ void VR::UpdateGunWallBlock()
         m_GunWallTouching = false;
         m_GunWallPrevGrip = Vector{};
         m_HandProxyValid = false;
+        m_PushGunPrevValid = false;
+        m_PushHandPrevValid[2] = false;
         m_SolidPoseValid = false;
     };
 
     if (ViewmodelIsCrowbar())
     {
+        m_PushHandPrevValid[2] = false;
         UpdateCrowbarWallBlock(dt);
         return;
     }
@@ -1362,6 +1409,7 @@ void VR::UpdateGunWallBlock()
         UpdateThrowableHandBlock(body, dt);
         return;
     }
+    m_PushHandPrevValid[2] = false;   // the grenade hand's (UpdateThrowableHandBlock)
     const bool eligible = bmvr::g_WeaponCollision
         && m_IsVREnabled && m_ControllerPoseValid && m_Game && m_Game->m_EngineTrace
         && m_HasHeldWeapon && !m_EmptyHands && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
@@ -1418,7 +1466,7 @@ void VR::UpdateGunWallBlock()
 
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    CTraceFilterSkipTwoEntities filter(player, vm, 0, CarriedPropClientEntity());
+    HandWallFilter filter(this, player, vm, CarriedPropClientEntity());
     // The gun (model outline, or hand to muzzle) at hand, turned by deg about
     // axis. 0 clear, 1 hit, 2 hand in solid.
     auto barrelHit = [&](const Vector& hand, const Vector& axis, float deg, float* depth, Vector* normal = nullptr,
@@ -1713,10 +1761,17 @@ void VR::UpdateGunWallBlock()
         // Solid gun: the wanted (lowered / lifted) pose is reached from last
         // frame's drawn pose without passing a surface; when lowering cannot
         // clear, the gun stops at the contact instead of clipping.
+        // Props are solid here (not for the lowering above): the gun stops at
+        // them and slides, and pushes them from there (user 2026-12-13: a gun
+        // that passed props got them stuck on it and spinning).
         Vector targetD = VectorRotate(dir, axis, outDeg);
         VectorNormalize(targetD);
         Vector drawnP{}, drawnD{}, n{};
-        held = SolidPoseStep(dir, shape, pivot + shiftW, targetD, chest, scale, drawnP, drawnD, n);
+        const Vector wanted = pivot + shiftW;
+        {
+            PropsSolidScope solidProps(this);
+            held = SolidPoseStep(dir, shape, wanted, targetD, chest, scale, drawnP, drawnD, n);
+        }
         shiftW = drawnP - pivot;
         outAxis = CrossProduct(dir, drawnD);
         outDeg = acosf(std::clamp(dir.Dot(drawnD), -1.f, 1.f)) * 57.29578f;
@@ -1725,7 +1780,25 @@ void VR::UpdateGunWallBlock()
             outAxis = axis;
             outDeg = 0.f;
         }
+        // Props: those the held gun rests on, or (drawn where the controller
+        // has it) one that came into it.
+        if (held)
+        {
+            HeldWeaponPose hp;
+            hp.p = drawnP;
+            hp.axis = outAxis;
+            hp.deg = outDeg;
+            hp.n = n;
+            hp.target = wanted;
+            PushPropsWithShape(shape, pivot, 1, GunHandRole(), &hp);
+        }
+        else if (hit0 == 0 && !through && shiftW.LengthSqr() < 0.01f && outDeg < 0.5f)
+            PushPropsWithShape(shape, pivot, 1, GunHandRole(), nullptr);
+        else
+            m_PushGunPrevValid = false;
     }
+    else
+        m_PushGunPrevValid = false;
     // The barrel as it will be drawn, when that is not where the controller has it.
     if (shiftW.LengthSqr() > 0.01f || outDeg > 0.5f)
     {
@@ -1821,8 +1894,12 @@ void VR::UpdateThrowableHandBlock(const Vector& body, float dt)
     const Vector palmRel = f * 1.5f - u * 0.5f;
     const Vector palm = pivot + palmRel;
     Vector normal{};
+    // A hand: it stops at props and pushes them (vr_prop_push.cpp).
+    PropsSolidScope solidProps(this);
     const bool blocked = StepHandProxy(palm, chest, scale, normal, m_HandProxy, m_HandProxyArmSince,
         m_HandProxyValid, kHalf);
+    PushPropsWithHandProxy(2, m_HandProxy, palm, kHalf * CollisionScale(), GunHandRole());
+    m_PushGunPrevValid = false;
     Vector pull = m_HandProxy - palm;
     if (pull.LengthSqr() < 0.0025f || pull.LengthSqr() > 60.f * 60.f)
         pull = Vector{};
@@ -1878,6 +1955,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         m_GunLowerAmount = 0.f;
         m_GunWallTouching = false;
         m_CrowbarWallPrevValid = false;
+        m_PushGunPrevValid = false;
         m_HandProxyValid = false;
         m_SolidPoseValid = false;
     };
@@ -1967,9 +2045,29 @@ void VR::UpdateCrowbarWallBlock(float dt)
     LARGE_INTEGER qpc0{}, qpcF{};
     QueryPerformanceCounter(&qpc0);
     m_WallTraceCount = 0;
-    const bool held = SolidPoseStep(tDir, shape, pivot, tDir, chest, scale, drawnP, drawnD, normal);
+    bool held = false;
+    {
+        // Props are solid for the bar as walls are (user 2026-12-13: props
+        // the bar passed got stuck on it and spun).
+        PropsSolidScope solidProps(this);
+        held = SolidPoseStep(tDir, shape, pivot, tDir, chest, scale, drawnP, drawnD, normal);
+    }
     Vector axis{};
     const float turn = held ? turnTo(drawnD, axis) : 0.f;
+    // Props the bar rests on get the controller's push past them
+    // (vr_prop_push.cpp; a swing also hits them through the melee).
+    if (held)
+    {
+        HeldWeaponPose hp;
+        hp.p = drawnP;
+        hp.axis = axis;
+        hp.deg = turn;
+        hp.n = normal;
+        hp.target = pivot;
+        PushPropsWithShape(shape, pivot, 2, GunHandRole(), &hp);
+    }
+    else
+        PushPropsWithShape(shape, pivot, 2, GunHandRole(), nullptr);
     // Debug view / snapshot / capture: the bar where the controller has it
     // (one extra trace), the hand, the arm and the bar as drawn.
     {

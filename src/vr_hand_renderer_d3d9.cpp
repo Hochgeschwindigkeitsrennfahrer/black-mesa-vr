@@ -372,7 +372,7 @@ float4 gEye : register(c1);    // w = time (s)
 float4 gParams : register(c2); // x = nearness 0..1, y = part units per cm, z = glow ring place 0..1, w = mode
 float4 gAxis : register(c3);   // xyz = the part's long axis (its own frame)
 float4 gAxis2 : register(c4);  // xyz = its second axis
-float4 gHot : register(c5);    // rgb = the hot core colour
+float4 gHot : register(c5);    // rgb = the hot core colour, w = scanline strength (0 = plain fill)
 
 // The weapon wheel's hologram (vr_weapon_menu.cpp kWheelPs) on a gun part,
 // (user 2026-12-12: the same treatment, kept to the guide's own outline
@@ -468,7 +468,7 @@ float4 main(PS_INPUT i) : COLOR0
     float noiseSeed = fmod(floor(t * 30.0), 97.0) * 1.37;
     float wobble = (Hash(floor(row) * 2.17 + noiseSeed) - 0.5) * 0.3 * inBand;
     float scan = Lines(row - t * 3.6 + wobble, 0.25);
-    float a = 0.07 + 0.04 * pulse + 0.12 * nearness + scan * 0.24;
+    float a = 0.07 + 0.04 * pulse + 0.12 * nearness + scan * 0.24 * gHot.w;
     float3 col = lerp(base, hot, nearness * 0.2) + fringe * 0.3;
     a *= k * (0.8 + 0.6 * nearness) * level;
     return float4(col * a, 0.0);
@@ -1384,7 +1384,8 @@ bool VrHandRendererD3D9::DrawGhost(
         const bool blue = bmvr::UseBlueHud();
         const float a = std::clamp(params.brightness, 0.f, 3.f) * strength;
         const float color[4] = { blue ? 0.18f : 1.0f, blue ? 0.60f : 0.58f, blue ? 1.0f : 0.07f, a };
-        const float hot[4] = { blue ? 0.72f : 1.0f, blue ? 0.92f : 0.88f, blue ? 1.0f : 0.50f, 0.f };
+        const float hot[4] = { blue ? 0.72f : 1.0f, blue ? 0.92f : 0.88f, blue ? 1.0f : 0.50f, 
+            std::clamp(params.scanlines, 0.f, 1.f) };
         const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params.time };
         const float p2[4] = { std::clamp(params.nearness, 0.f, 1.f),
             params.partUnitsPerCm > 1e-3f ? params.partUnitsPerCm : 0.3937f, ringPlace, mode };

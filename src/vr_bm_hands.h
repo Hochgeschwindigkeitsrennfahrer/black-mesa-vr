@@ -47,4 +47,14 @@ namespace BmHands
     // viewmodel, vertices in their palette bone's own frame (model units),
     // joint j = ReloadGhost::Def(part).bones[j]. Built once, then cached.
     bool GhostPart(int part, VrHandMeshAsset& out, std::string& error);
+    // Pickup highlight mesh (vr_pickup.cpp): every LOD 0 triangle of a world
+    // model (per body part its first bodygroup), vertices in model space;
+    // lo/hi its bounds. Joint j = the model's bone j (inverse bind = its
+    // poseToBone: draw with palette[j] = bone j to world x invBind[j]), or,
+    // with more than kPickupMaxBones bones, one joint kPickupModelJoint (the
+    // entity's model-to-world). From the running game's models VPK, then
+    // Black Mesa's, then a loose file. Cached per path, failures too.
+    constexpr int kPickupMaxBones = 64;   // the ghost shader's palette (vr_hand_renderer_d3d9.cpp)
+    constexpr const char* kPickupModelJoint = "model";
+    bool PickupMesh(const std::string& modelPath, VrHandMeshAsset& out, float lo[3], float hi[3], std::string& error);
 }

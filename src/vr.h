@@ -1986,6 +1986,125 @@ public:
     // hand). Per frame; invalid without a wall in reach.
     void UpdateTripmineAim(const Vector& body);
     void GunHandContactHaptics(bool touching, float depth, const Vector& grip, float dt);
+    // Hands and weapons vs physics props (vr_prop_push.cpp, after HL2VR's
+    // physical hands: a hand driven to the controller that shoves what it
+    // meets, slowed by heavy things). Hands, guns and the crowbar stop at
+    // props as at walls (the drawn hand / weapon stays on the surface and
+    // slides; user 2026-12-13: guns that passed props got them stuck and
+    // spinning), and the controller's motion past the surface pushes the
+    // prop with at most an arm's force, so light things move with the hand
+    // and heavy ones creep. Guns do not lower at props up to a mass (user
+    // 2026-12-13: they pointed down at every crate). Needs "Weapons collide
+    // with world". Game thread (UpdateHandTraces); the list is read by the
+    // trace filters.
+    void RefreshNearbyEntities(const Vector& body);
+    // A moveable prop near the player that hands and guns push.
+    bool IsPushableProp(const void* clientEnt) const;
+    // One the gun's lowering ignores (the solid pose holds the gun at its
+    // surface instead). Traces in m_HandTracePropsSolid mode: none.
+    bool IsGunPassProp(const void* clientEnt) const;
+    // The hand / weapon traces treat every prop as solid while set (the solid
+    // weapon pose, the free hands, the grenade hand): PropsSolidScope.
+    bool m_HandTracePropsSolid = false;
+    // One part of a weapon, a box of half size along a..b now and a0..b0 the
+    // frame before (world), not held by anything: only a part inside a prop
+    // (it came into the weapon) or a swing past a small one pushes it.
+    // role: the hand to buzz.
+    void PushPropsWithPart(const Vector& a, const Vector& b, const Vector& a0, const Vector& b0, float half,
+        vr::ETrackedControllerRole role);
+    // A hand held at surfaces: drawn at proxy, the controller has it at
+    // target (inside the prop it stopped at). key 0 / 1 free hands, 2 the
+    // grenade hand.
+    void PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& target, float half,
+        vr::ETrackedControllerRole role);
+    // The push at one contact: a part moving at v (world) meets prop ent at
+    // contact; into = into the prop (inside: none, the part started in it);
+    // depth = how far the controller is past the surface.
+    void PushPropContact(const void* ent, const Vector& contact, Vector into, const Vector& v, float depth,
+        bool inside, vr::ETrackedControllerRole role);
+    struct PushProp
+    {
+        const void* client = nullptr;
+        int index = 0;
+        void* server = nullptr;
+        void* phys = nullptr;
+        float mass = 0.f;
+        bool gunPass = false;
+        Vector origin{};
+        Vector centre{};    // of its collision box (world): where pushes act, so they do not tip it over
+    };
+    mutable std::mutex m_PushPropsMutex;
+    std::vector<PushProp> m_PushProps;      // under m_PushPropsMutex
+    std::vector<int> m_PushedThisFrame;     // entity indexes pushed this frame (game thread)
+    float m_PushDt = 0.f;                   // s since the last hand update (0 = no previous)
+    float m_PushPrevYaw = 0.f;
+    LARGE_INTEGER m_PushPrevQpc{};
+    Vector m_PushBody{};
+    int m_PushGroundIndex = -1;             // what the player stands on (0 world / air, -1 unknown)
+    float m_PushFeetZ = 0.f;
+    bool m_PushFeetValid = false;
+    // Gun parts and hands as they were last frame (world), for their speed.
+    Vector m_PushGunPrevA[6]{}, m_PushGunPrevB[6]{};
+    int m_PushGunPrevN = 0;
+    bool m_PushGunPrevValid = false;
+    Vector m_PushHandPrev[3]{};
+    bool m_PushHandPrevValid[3]{};
+    DWORD m_PushLastMs[2]{};                // last push by each hand (haptic on a new contact)
+    // Items in reach (vr_pickup.cpp): a hand that can pick up points at an
+    // ammo box / health kit / battery / weapon lying around; it glows as the
+    // reload guides do and Use takes it (the item's own touch, as walking over
+    // it). PickupPointing row. Game thread; the glow is read by the draw.
+    struct PickupCand
+    {
+        const void* client = nullptr;
+        int index = 0;
+        void* server = nullptr;
+        Vector centre{};
+        float radius = 0.f;
+    };
+    std::vector<PickupCand> m_PickupCands;  // game thread
+    // The touch that takes an item (offsets.h), as walking over it: the
+    // item's own PickupTouch, or for the health kit an NPC drops (a ragdoll
+    // linked to a hidden kit) the ragdoll's touch. fn(self, player); item =
+    // the CBasePickup whose state says it was taken. touchOff: m_pfnTouch in
+    // the entity's datamap.
+    struct PickupTaker
+    {
+        uintptr_t fn = 0;
+        void* self = nullptr;
+        void* item = nullptr;
+    };
+    bool FindPickupTaker(void* server, int touchOff, PickupTaker& out) const;
+    // Pickup reach from the hand (u): 2 m (user 2026-12-13).
+    float PickupReach() const;
+    void UpdatePickupTargets(const Vector& body);
+    // Use pressed on that hand (UpdateUseGrab): true = it took the press for
+    // the item it points at (the hand's Use stays off until released).
+    bool PickupOnUsePress(bool left);
+    void PickupServerTick(void* player);
+    struct PickupGlow
+    {
+        bool active = false;
+        int index = 0;
+        char model[128]{};
+        float world[12]{};          // entity to world, 3x4 rows
+        // Bone to world (3x4 rows) as the game draws it (Game::ClientSetupBones);
+        // bones = 0: unknown, the mesh is placed with world.
+        static constexpr int kBones = 64;   // BmHands::kPickupMaxBones
+        int bones = 0;
+        float bone[kBones][12]{};
+        float nearness = 0.f;
+        DWORD sinceMs = 0;          // lit since (fade in)
+        DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
+    };
+    bool PickupGlowForDraw(PickupGlow out[2]) const;
+    mutable std::mutex m_PickupMutex;
+    PickupGlow m_PickupGlow[2];             // [0] off hand, [1] gun hand; under m_PickupMutex
+    std::atomic<int> m_PickupTarget[2]{};   // entity index per hand ([0] off, [1] gun hand)
+    std::atomic<int> m_PickupRequestIndex{ 0 };
+    std::atomic<bool> m_PickupRequestLeft{ false };
+    std::atomic<uint32_t> m_PickupRequestSeq{ 0 };
+    uint32_t m_PickupDoneSeq = 0;
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but
     // sweeps from where it was and slides along surfaces, so the drawn hand
@@ -2098,6 +2217,24 @@ public:
         // here, not on the controller's tracking point.
         Vector palm{};
     };
+    // The weapon as the solid pose drew it held at a surface (SolidPoseStep):
+    // at p, turned by deg about axis from the controller's pose, at the
+    // surface with normal n; target = where the controller wanted it.
+    struct HeldWeaponPose
+    {
+        Vector p{}, axis{}, n{}, target{};
+        float deg = 0.f;
+    };
+    // Prop pushes (vr_prop_push.cpp) by the gun / crowbar parts (relative to
+    // pivot, the controller's pose, as the wall check has them). held: the
+    // props the drawn weapon rests on get the controller's push past them;
+    // none: PushPropsWithPart. kind: which shape (a change drops last frame's
+    // parts: no speed).
+    void PushPropsWithShape(const WeaponSweepShape& shape, const Vector& pivot, int kind, vr::ETrackedControllerRole role,
+        const HeldWeaponPose* held);
+    int m_PushGunPrevKind = 0;
+    // Panel "Collision box scale" for every wall-check box (0.1..2).
+    static float CollisionBoxScale();
     // Gun parts on this frame's drawn gun (GunFrameNow, ViewmodelVisualScale),
     // relative to the drawn controller point and turned back through the
     // current lowering, like the muzzle. Unknown gun: one bar to muzzleRel.
