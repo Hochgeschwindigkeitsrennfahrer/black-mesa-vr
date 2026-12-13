@@ -235,6 +235,18 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
+    // The entity's ObjectCaps (FCAP_* use flags); 0 on a fault.
+    int ObjectCaps(void* ent)
+    {
+        int caps = 0;
+        BMVR_TRY
+        {
+            caps = reinterpret_cast<int(__thiscall*)(void*)>(Vfn(ent, Offsets::kServerEntity_ObjectCapsVtOff))(ent);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { caps = 0; }
+        return caps;
+    }
+
     // SetPosition moves at the wheel's own speed (m_flSpeed) and lands
     // within a tick when that is fast enough. The hand sets the pace, so the
     // speed is raised for the call only (InputSetPosition reads it there; the
@@ -2149,11 +2161,22 @@ void VR::PhysicalButtonServerTick(void* player)
     for (int index : presses)
         if (void* ent = m_Game->ServerEntityByIndex(index))
             SendUse(ent, player);
-    // A palm on a charger: its Use every tick, as holding the Use button
-    // does (the charger switches itself off ~0.25 s after the last one).
+    // A palm on a charger: as the game's PlayerUse does for a held Use
+    // button: every tick while the charger takes continuous Use (it switches
+    // itself off ~0.25 s after the last one), once per contact otherwise (an
+    // empty charger turns to impulse Use: one deny click, not one every
+    // 0.62 s while the palm rests on it).
+    static std::vector<int> s_prevHolds;
     for (int index : holds)
         if (void* ent = m_Game->ServerEntityByIndex(index))
-            SendUse(ent, player);
+        {
+            constexpr int kCapImpulse = 0x10, kCapContinuous = 0x20, kCapOnOff = 0x40;
+            const int caps = ObjectCaps(ent);
+            const bool fresh = std::find(s_prevHolds.begin(), s_prevHolds.end(), index) == s_prevHolds.end();
+            if ((caps & kCapContinuous) || (fresh && (caps & (kCapImpulse | kCapOnOff))))
+                SendUse(ent, player);
+        }
+    s_prevHolds = holds;
 }
 
 void VR::PhysicalButtonStep()
