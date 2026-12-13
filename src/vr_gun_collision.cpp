@@ -43,8 +43,21 @@ namespace
             return m_VR->m_HandTracePropsSolid || !(ent && m_VR->IsGunPassProp(ent));
         }
 
-    private:
+    protected:
         const VR* m_VR;
+    };
+    // The arm line (chest to hand): walls and railings only, never a prop the
+    // hand can push (user 2026-12-13: pulling a crate in with the crowbar's
+    // claw, the arm crossed the crate as it came close and held the bar
+    // frozen; the hand / weapon itself still stops at props).
+    class ArmWallFilter : public HandWallFilter
+    {
+    public:
+        using HandWallFilter::HandWallFilter;
+        bool ShouldHitEntity(IHandleEntity* ent, int mask) override
+        {
+            return HandWallFilter::ShouldHitEntity(ent, mask) && !(ent && m_VR->IsPushableProp(ent));
+        }
     };
     // Hand / weapon traces with every prop solid for the scope (the solid
     // weapon pose, free hands, the grenade hand).
@@ -91,6 +104,14 @@ namespace
     // it was easy to push through).
     constexpr float kProxyResetM = 0.5f;
     constexpr float kProxyTeleportM = 1.2f;
+    // Letting go of a prop the pose rested on (within kPropGlideMs of the
+    // last contact): this part of the way to the controller per frame
+    // (~0.1 s at 90 Hz), done within kGlideEnd units.
+    constexpr DWORD kPropGlideMs = 250;
+    constexpr float kGlideFrac = 0.3f;
+    constexpr float kGlideEnd = 1.5f;
+    constexpr float kGlideStart = 6.f;      // a jump of more than this starts the swept glide
+    constexpr DWORD kGlideMaxMs = 200;      // then the rest at once (a fast hand: no lag)
     constexpr LowerPose kPistolPose{ 0.25f, 0.20f, 0.18f, 0.45f };
     constexpr float kMaxLiftM = 0.5f;        // resting on a table / low wall: lift at most this
     constexpr float kLiftMarginHu = 0.5f;
@@ -351,7 +372,7 @@ bool VR::ArmBlocked(const Vector& chest, const Vector& hand, float handHalf) con
         return false;
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
-    HandWallFilter filter(this, player, vm, CarriedPropClientEntity());
+    ArmWallFilter filter(this, player, vm, CarriedPropClientEntity());
     const float a = kArmHalf * CollisionScale();
     Ray_t ray;
     ray.Init(chest, chest + d * stop, Vector(-a, -a, -a), Vector(a, a, a));
@@ -707,13 +728,42 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
         m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
         restart = !tr.startsolid && !(tr.fraction < 1.f);
     }
+    // Resting on a prop the hand can push (a claw pull the prop did not
+    // follow, the hand gone on): no jump to the controller, the pose glides
+    // there through the prop over a few frames.
+    const bool onProp = m_SolidPosePropMs && GetTickCount() - m_SolidPosePropMs < kPropGlideMs;
+    if (restart && m_SolidPoseValid && (onProp || m_SolidPoseGlide)
+        && (m_SolidPoseP - targetP).Length() < 2.f * kProxyTeleportM * scale)
+    {
+        restart = false;
+        if (m_SolidPoseGlide != 2)
+            m_SolidPoseGlideMs = GetTickCount();
+        m_SolidPoseGlide = 2;
+    }
     if (restart)
     {
         m_SolidPoseP = targetP;
         m_SolidPoseD = targetD;
         m_SolidPoseN = Vector{};
         m_SolidPoseValid = true;
+        m_SolidPoseGlide = 0;
     }
+    if (m_SolidPoseGlide == 2)
+    {
+        const float len = (targetP - m_SolidPoseP).Length();
+        const bool done = len < kGlideEnd || GetTickCount() - m_SolidPoseGlideMs > kGlideMaxMs;
+        outP = done ? targetP : m_SolidPoseP + (targetP - m_SolidPoseP) * kGlideFrac;
+        outD = done ? targetD : lerpDir(m_SolidPoseD, targetD, kGlideFrac);
+        if (done)
+            m_SolidPoseGlide = 0;
+        normal = Vector{};
+        m_SolidPoseN = Vector{};
+        m_SolidPoseArmSince = 0;
+        m_SolidPoseP = outP;
+        m_SolidPoseD = outD;
+        return false;
+    }
+    const Vector prevP = m_SolidPoseP, prevD = m_SolidPoseD;
     Vector p0 = m_SolidPoseP;
     const Vector d0 = m_SolidPoseD;
     // The arm: always checked. Already crossing something (it got past: a fast
@@ -860,6 +910,26 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
         }
     }
     // else: last frame's pose is blocked now (a mover, a door): follow.
+    // Just slipped off a prop it rested on (the claw past the crate's edge):
+    // the free path to the controller over a few frames, not in one.
+    if (held)
+        m_SolidPoseGlide = 0;
+    else if (start && (onProp || m_SolidPoseGlide == 1))
+    {
+        const float len = (outP - prevP).Length();
+        if (m_SolidPoseGlide == 0 && len > kGlideStart)
+        {
+            m_SolidPoseGlide = 1;
+            m_SolidPoseGlideMs = GetTickCount();
+        }
+        if (len < kGlideEnd || GetTickCount() - m_SolidPoseGlideMs > kGlideMaxMs)
+            m_SolidPoseGlide = 0;
+        else if (m_SolidPoseGlide == 1)
+        {
+            outP = prevP + (outP - prevP) * kGlideFrac;
+            outD = lerpDir(prevD, outD, kGlideFrac);
+        }
+    }
     m_SolidPoseP = outP;
     m_SolidPoseD = outD;
     return held;
@@ -1769,6 +1839,7 @@ void VR::UpdateGunWallBlock()
         const Vector wanted = pivot + shiftW;
         {
             PropsSolidScope solidProps(this);
+            CarrySolidPoseWithProp();
             held = SolidPoseStep(dir, shape, wanted, targetD, chest, scale, drawnP, drawnD, n);
         }
         shiftW = drawnP - pivot;
@@ -2049,6 +2120,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         // Props are solid for the bar as walls are (user 2026-12-13: props
         // the bar passed got stuck on it and spun).
         PropsSolidScope solidProps(this);
+        CarrySolidPoseWithProp();
         held = SolidPoseStep(tDir, shape, pivot, tDir, chest, scale, drawnP, drawnD, normal);
     }
     Vector axis{};

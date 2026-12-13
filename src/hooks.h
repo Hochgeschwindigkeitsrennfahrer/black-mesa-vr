@@ -210,6 +210,7 @@ public:
     static inline Hook<tWeaponShootPosition> hkServerBmShootSource;
     static inline Hook<tGrabSetTarget> hkGrabSetTarget;
     static inline Hook<tPlayerUse> hkPlayerUse;
+    static inline Hook<tPlayerUse> hkBmPlayerUse;   // CBlackMesaPlayer::PlayerUse (the one the game runs)
     static inline Hook<tObjectCaps> hkButtonObjectCaps;
     static inline Hook<tObjectCaps> hkMomentaryObjectCaps;
     static inline Hook<tGetShootAngles> hkGetShootAngles;
@@ -313,6 +314,8 @@ public:
     static Vector* __fastcall dServerBmShootSource(void* ecx, void* edx, Vector* out);
     static void __fastcall dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle* ang);
     static void __fastcall dPlayerUse(void* ecx, void* edx);
+    static void __fastcall dBmPlayerUse(void* ecx, void* edx);
+    static void PlayerUseAround(void* ecx, tPlayerUse original);
     static int __fastcall dButtonObjectCaps(void* ecx, void* edx);
     static int __fastcall dMomentaryObjectCaps(void* ecx, void* edx);
     static void __fastcall dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, void* player, Vector* fwd, Vector* right, Vector* up);

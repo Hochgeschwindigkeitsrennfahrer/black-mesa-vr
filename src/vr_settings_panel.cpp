@@ -350,8 +350,8 @@ namespace
             { "Gun weight: heavy lift, dip on letting go", RowKind::Toggle, "GunWeightLift", &bmvr::g_GunWeightLift, nullptr, 0, 0, 0, nullptr },
             { "Recoil through gun weight", RowKind::Toggle, "GunWeightRecoil", &bmvr::g_GunWeightRecoil, nullptr, 0, 0, 0, nullptr },
             // Wrist HUD (user 2026-12-11: own section, one style on top like Gunplay style).
-            // HUD style (StyleSets "hudstyle"): Standard / Compact set health size, ammo
-            // layout + size and leading zeros; a change shows Custom. Config keys kept
+            // HUD style (StyleSets "hudstyle"): Standard / Compact / Retro set health size, ammo
+            // layout + size, leading zeros and the weapon menu tape effects; a change shows Custom. Config keys kept
             // (HandHudSize = Health HUD size). Placement rows Up..Roll are developer rows.
             { "HUD", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Health/ammo on the hands", RowKind::Toggle, "VrHandHud", &bmvr::g_HandHud, nullptr, 0, 0, 0, nullptr },
@@ -364,6 +364,8 @@ namespace
             { "Ammo HUD size", RowKind::Number, "AmmoHudScale", nullptr, &bmvr::g_AmmoHudScale, 0.05f, 0.5f, 2.f, "%.2fx" },
             // Dim "0" digits in front of the numbers (user 2026-11-27: "006" rockets).
             { "Leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
+            // The weapon menu's tape look (flicker, wobble, sweeping band, glitches); off = only as it opens.
+            { "Weapon menu tape effects", RowKind::Toggle, "WeaponMenuTapeFx", &bmvr::g_WeaponMenuTapeFx, nullptr, 0, 0, 0, nullptr },
             { "Up from the hand", RowKind::Number, "HandHudUp", nullptr, &bmvr::g_HandHudUp, 0.25f, -4.f, 8.f, "%+.2f" },
             { "Forward (- = to the wrist)", RowKind::Number, "HandHudForward", nullptr, &bmvr::g_HandHudForward, 0.25f, -8.f, 8.f, "%+.2f" },
             { "Sideways (+ = left)", RowKind::Number, "HandHudSide", nullptr, &bmvr::g_HandHudSide, 0.25f, -6.f, 6.f, "%+.2f" },
@@ -378,6 +380,8 @@ namespace
             { "Weapon menu tilt", RowKind::Toggle, "WeaponMenuTilt", &bmvr::g_WeaponMenuTilt, nullptr, 0, 0, 0, nullptr },
             // Point at an item in reach: it glows, Use takes it (vr_pickup.cpp, user 2026-12-13).
             { "Point to pick up items", RowKind::Toggle, "PickupPointing", &bmvr::g_PickupPointing, nullptr, 0, 0, 0, nullptr },
+            // Props you can carry glow too when pointed at (off; user 2026-12-13).
+            { "Highlight props you can carry", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
             // Gloves are always built from the installed game's own first-person arms.
             { "Hand size", RowKind::Number, "VrHandsBlackMesaScale", nullptr, &bmvr::g_VrHandsBlackMesaScale, 0.05f, 0.4f, 1.5f, "%.2f" },
             { "Gun's own right hand", RowKind::Toggle, "VrGunRightHand", &bmvr::g_VrGunRightHand, nullptr, 0, 0, 0, nullptr },
@@ -1678,10 +1682,13 @@ namespace
               { { "HandHudSize", nullptr, &bmvr::g_HandHudSize },
                 { "AmmoHudLayout", nullptr, &bmvr::g_AmmoHudLayout },
                 { "AmmoHudScale", nullptr, &bmvr::g_AmmoHudScale },
-                { "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros } },
-              //              health  ammo layout  ammo size  leading zeros
-              { { "Standard", { 2.5f, 0.f, 1.f, 0.f } },
-                { "Compact",  { 1.25f, 1.f, 1.f, 2.f } } },
+                { "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros },
+                { "WeaponMenuTapeFx", &bmvr::g_WeaponMenuTapeFx, nullptr } },
+              // Retro = Standard with the weapon menu's tape effects (user 2026-12-13).
+              //              health  ammo layout  ammo size  leading zeros  menu tape
+              { { "Standard", { 2.5f, 0.f, 1.f, 0.f, 0.f } },
+                { "Compact",  { 1.25f, 1.f, 1.f, 2.f, 0.f } },
+                { "Retro",    { 2.5f, 0.f, 1.f, 0.f, 1.f } } },
               0, &bmvr::g_HudPresetCustom, "HudPresetCustom" },
         };
         return sets;

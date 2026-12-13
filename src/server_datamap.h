@@ -45,6 +45,22 @@ namespace ServerDataMap
         return ok;
     }
 
+    // Write one, guarded; off <= 0 writes nothing.
+    template <typename T>
+    bool WriteAt(void* base, int off, const T& v)
+    {
+        if (!base || off <= 0)
+            return false;
+        bool ok = false;
+        BMVR_TRY
+        {
+            std::memcpy(static_cast<char*>(base) + off, &v, sizeof(T));
+            ok = true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
     inline const char* DataMapClass(const void* map)
     {
         const char* n = nullptr;

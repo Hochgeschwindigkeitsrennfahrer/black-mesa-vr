@@ -27,8 +27,16 @@ namespace
 
     constexpr float kReachMetres = 2.f;     // from the hand to the item's bounds (user 2026-12-13)
     constexpr float kTouchReach = 5.f;      // the hand this near the bounds: that item, whatever the aim
+    // Carriable props: from the hand to the prop's bounds, inside the reach
+    // the hand's Use already carries from (the game lets go of a carry that
+    // starts far off its hold point; the physical carry pulls it to the palm).
+    constexpr float kCarryReach = 48.f;
+    constexpr int kInUse = 0x20;            // IN_USE
     constexpr float kRayRadius = 2.f;       // aim slack at the hand
     constexpr float kConeTan = 0.16f;       // + this per unit along the aim (~9 degrees)
+    constexpr float kKeepLit = 1.25f;       // the lit item: this much more reach and cone before it goes off
+    constexpr DWORD kRelightMs = 180;       // back within this of going off: no fade-in again
+    constexpr DWORD kSuppressMs = 600;      // taken with Use: not lit again for this long
     constexpr int kEFL_KILLME = 1;          // m_iEFlags: removed at the end of the frame
 
     // Line of sight: world only (props and other items do not hide it).
@@ -141,10 +149,13 @@ void VR::UpdatePickupTargets(const Vector& body)
 {
     const float reach = PickupReach();
     const DWORD now = GetTickCount() ? GetTickCount() : 1;
+    const int suppressIndex = m_PickupSuppressIndex.load(std::memory_order_relaxed);
+    const DWORD suppressMs = m_PickupSuppressMs.load(std::memory_order_relaxed);
     Vector pos[2]{};
     QAngle ang[2]{};
     bool valid[2]{};
     bool eligible[2]{};
+    bool carryOk = !CarriedPropClientEntity();   // nothing carried: a prop may be lit
     const bool base = bmvr::g_PickupPointing && m_IsVREnabled && m_ControllerPoseValid && m_Game
         && m_Game->m_EngineTrace && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
         && !m_LadderActive.load(std::memory_order_relaxed) && body.LengthSqr() > 1.f && !m_PickupCands.empty();
@@ -164,10 +175,12 @@ void VR::UpdatePickupTargets(const Vector& body)
             }
         }
         const bool holding = m_GrabLatched;
+        carryOk = carryOk && !holding && !m_GrabUseEntityHeld;
         eligible[0] = base && valid[0] && !m_TwoHandActive && !satchel && !(holding && m_GrabHandLeft);
         eligible[1] = base && valid[1] && (m_EmptyHands || !m_HasHeldWeapon) && !(holding && !m_GrabHandLeft);
     }
     int target[2]{};
+    bool carry[2]{};
     float nearness[2]{};
     WorldOnlyFilter world;
     for (int s = 0; s < 2; ++s)
@@ -188,14 +201,22 @@ void VR::UpdatePickupTargets(const Vector& body)
         int nb = 0;
         for (const PickupCand& c : m_PickupCands)
         {
+            if (c.carry && !carryOk)
+                continue;
+            if (c.index == suppressIndex && now - suppressMs < kSuppressMs)
+                continue;   // just taken with Use
+            // The one already lit stays lit a little past the edge of the reach
+            // and the cone (user 2026-12-13: at the edge it went off and on,
+            // fading in each time: it pulsed).
+            const bool lit = c.index == prev;
             const Vector d = c.centre - pos[s];
             const float dist = d.Length();
-            if (dist > reach + c.radius)
+            if (dist > ((c.carry ? kCarryReach : reach) + c.radius) * (lit ? kKeepLit : 1.f))
                 continue;
             const float along = d.Dot(f);
             const float perp = (d - f * along).Length();
             const bool touch = dist < c.radius + kTouchReach;
-            const float allowed = c.radius + kRayRadius + std::max(along, 0.f) * kConeTan;
+            const float allowed = (c.radius + kRayRadius + std::max(along, 0.f) * kConeTan) * (lit ? kKeepLit : 1.f);
             if (!touch && (along < 0.f || perp > allowed))
                 continue;
             float score = touch ? dist * 0.01f : perp / allowed + dist / reach * 0.5f;
@@ -224,7 +245,8 @@ void VR::UpdatePickupTargets(const Vector& body)
             if (!tr.startsolid && tr.fraction < 1.f && (1.f - tr.fraction) * best[i].dist > c.radius + 1.f)
                 continue;
             target[s] = c.index;
-            nearness[s] = std::clamp(1.f - std::max(best[i].dist - c.radius, 0.f) / reach, 0.f, 1.f);
+            carry[s] = c.carry;
+            nearness[s] = std::clamp(1.f - std::max(best[i].dist - c.radius, 0.f) / (c.carry ? kCarryReach : reach), 0.f, 1.f);
             break;
         }
     }
@@ -235,6 +257,7 @@ void VR::UpdatePickupTargets(const Vector& body)
     PickupGlow glow[2];
     for (int s = 0; s < 2; ++s)
     {
+        m_PickupTargetCarry[s].store(target[s] && carry[s], std::memory_order_relaxed);
         m_PickupTarget[s].store(target[s], std::memory_order_release);
         if (!target[s])
             continue;
@@ -274,6 +297,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         g.active = true;
         g.index = target[s];
         g.nearness = nearness[s];
+        g.carry = carry[s];
     }
     std::lock_guard<std::mutex> lock(m_PickupMutex);
     for (int s = 0; s < 2; ++s)
@@ -281,7 +305,9 @@ void VR::UpdatePickupTargets(const Vector& body)
         PickupGlow& cur = m_PickupGlow[s];
         if (glow[s].active)
         {
-            glow[s].sinceMs = (cur.active && cur.index == glow[s].index) ? cur.sinceMs : now;
+            // The same item back within its fade-out: still at full (no new fade-in).
+            const bool same = cur.index == glow[s].index && (cur.active || (cur.offMs && now - cur.offMs < kRelightMs));
+            glow[s].sinceMs = same ? (cur.active ? cur.sinceMs : now - kRelightMs) : now;
             glow[s].offMs = 0;
             cur = glow[s];
         }
@@ -301,8 +327,8 @@ void VR::UpdatePickupTargets(const Vector& body)
             if (target[s] && s_logs < 60)
             {
                 ++s_logs;
-                Game::logMsg("Pickup target (%s hand): entity %d %s, nearness %.2f", s == 0 ? "off" : "gun", target[s],
-                    glow[s].model, nearness[s]);
+                Game::logMsg("Pickup target (%s hand): entity %d %s%s, nearness %.2f", s == 0 ? "off" : "gun", target[s],
+                    glow[s].model, carry[s] ? " (carry)" : "", nearness[s]);
             }
         }
 }
@@ -315,6 +341,15 @@ bool VR::PickupGlowForDraw(PickupGlow out[2]) const
     return out[0].active || out[1].active || out[0].offMs || out[1].offMs;
 }
 
+void VR::EndPickupGlowNow(int hand)
+{
+    if (hand < 0 || hand > 1)
+        return;
+    std::lock_guard<std::mutex> lock(m_PickupMutex);
+    m_PickupGlow[hand].active = false;
+    m_PickupGlow[hand].offMs = 0;
+}
+
 bool VR::PickupOnUsePress(bool left)
 {
     if (!bmvr::g_PickupPointing)
@@ -323,6 +358,21 @@ bool VR::PickupOnUsePress(bool left)
     const int index = m_PickupTarget[s].load(std::memory_order_acquire);
     if (!index)
         return false;
+    m_PickupSuppressIndex.store(index, std::memory_order_relaxed);
+    m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
+    EndPickupGlowNow(s);
+    if (m_PickupTargetCarry[s].load(std::memory_order_relaxed))
+    {
+        // A prop: the press stays the game's Use (its carry, its latch and
+        // release); the server Uses this prop on it (PointedCarryBegin).
+        m_CarryRequestIndex.store(index, std::memory_order_relaxed);
+        m_CarryRequestMs.store(GetTickCount(), std::memory_order_relaxed);
+        m_CarryRequestSeq.fetch_add(1, std::memory_order_acq_rel);
+        static int s_logs;
+        if (s_logs++ < 40)
+            Game::logMsg("Pickup by pointing: Use pressed on the lit prop (entity %d, %s hand)", index, left ? "off" : "gun");
+        return false;
+    }
     m_PickupRequestIndex.store(index, std::memory_order_relaxed);
     m_PickupRequestLeft.store(left, std::memory_order_relaxed);
     m_PickupRequestSeq.fetch_add(1, std::memory_order_acq_rel);
@@ -392,4 +442,81 @@ void VR::PickupServerTick(void* player)
             !called ? "touch faulted" : taken ? "taken" : "left lying (not needed)",
             eflagsOff <= 0 ? " [no m_iEFlags field]" : "");
     }
+}
+
+bool VR::ServerUseCaps(void* serverEnt, int& caps)
+{
+    caps = 0;
+    if (!serverEnt)
+        return false;
+    using Fn = int(__thiscall*)(void*);
+    bool ok = false;
+    BMVR_TRY
+    {
+        const uintptr_t* vt = *static_cast<uintptr_t* const*>(serverEnt);
+        caps = reinterpret_cast<Fn>(vt[Offsets::kServerEntity_ObjectCapsVtOff / 4])(serverEnt);
+        ok = true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { caps = 0; ok = false; }
+    return ok;
+}
+
+void* VR::PointedCarryBegin(void* player, int& pressedOff, int& pressed)
+{
+    pressedOff = -1;
+    pressed = 0;
+    const uint32_t seq = m_CarryRequestSeq.load(std::memory_order_acquire);
+    if (!player || !m_Game || seq == m_CarryDoneSeq)
+        return nullptr;
+    // The request waits for the press to reach the server (a tick or two),
+    // not longer.
+    static int s_logs;
+    auto skip = [&](const char* why) -> void* {
+        m_CarryDoneSeq = seq;
+        if (s_logs++ < 40)
+            Game::logMsg("Pickup by pointing: Use on the lit prop (entity %d) skipped: %s",
+                m_CarryRequestIndex.load(std::memory_order_relaxed), why);
+        return nullptr;
+    };
+    if (GetTickCount() - m_CarryRequestMs.load(std::memory_order_relaxed) > 300)
+        return skip("no Use press reached PlayerUse within 300 ms");
+    const void* map = DataMapOf(player);
+    static const void* s_map = nullptr;
+    static int s_pressedOff = -1, s_useOff = -1;
+    if (map && map != s_map)
+    {
+        s_map = map;
+        s_pressedOff = FindField(map, "m_afButtonPressed", kFieldInteger);
+        s_useOff = FindField(map, "m_hUseEntity", kFieldEHandle);
+    }
+    int now = 0;
+    if (!map || s_pressedOff <= 0 || !ReadAt(player, s_pressedOff, now) || !(now & kInUse))
+        return nullptr;   // not the press tick yet
+    // Something held already: the press is the game's (it lets go).
+    uint32_t useH = 0xFFFFFFFFu;
+    if (s_useOff > 0 && ReadAt(player, s_useOff, useH) && useH != 0 && useH != 0xFFFFFFFFu)
+        return skip("something held");
+    const int index = m_CarryRequestIndex.load(std::memory_order_relaxed);
+    void* prop = index > 0 ? m_Game->ServerEntityByIndex(index) : nullptr;
+    int caps = 0;
+    if (!prop || prop == player || !ServerUseCaps(prop, caps) || !(caps & kUseCapsCarry) || (caps & 0x40))
+        return skip("prop gone or no longer usable");
+    if (!WriteAt(player, s_pressedOff, now & ~kInUse))
+        return skip("press not writable");
+    m_CarryDoneSeq = seq;
+    pressedOff = s_pressedOff;
+    pressed = now;
+    return prop;
+}
+
+void VR::PointedCarryEnd(void* player, int pressedOff, int pressed, void* prop, bool used)
+{
+    // Used: the press stays spent, as the game's PlayerUse leaves it after a Use
+    // (`and [edi+0xADC], ~0x20` at server+0x47939B), so nothing else this tick
+    // takes it as a new press (a carry's own Use would drop the prop again).
+    if (player && pressedOff > 0)
+        WriteAt(player, pressedOff, used ? (pressed & ~kInUse) : pressed);
+    static int s_logs;
+    if (prop && s_logs++ < 40)
+        Game::logMsg("Pickup by pointing: Use on the lit prop (entity %p) %s", prop, used ? "sent" : "faulted");
 }

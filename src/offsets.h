@@ -202,6 +202,16 @@ public:
     // AcceptInput("Use", this, this, variant_t{0,0,0, eh -1, FIELD_VOID}, useType)
     // (+0x9C; useType ONOFF 1 / TOGGLE 3, release 0).
     static constexpr int kCBasePlayer_PlayerUse_Server = 0x12D9C0;
+    // server.dll CBlackMesaPlayer::PlayerUse, the override the game runs (stable
+    // 26768221, traced 2026-12-13): CBlackMesaPlayer vtable rva 0x727D48 (RTTI)
+    // slot +0x6B4 = 0x479110, where CBasePlayer's vtable (0x64D67C) +0x6B4 holds
+    // kCBasePlayer_PlayerUse_Server (ptr at 0x64DD30); it never calls that base.
+    // Same press logic: IN_USE test on 0xAD8|0xADC|0xAE0 at +0x0B, FindUseEntity
+    // +0x6BC (+0x1C9), ObjectCaps `test al,0x50` on a press (+0x23B), then
+    // AcceptInput +0x9C with useType 3 (+0x27E) and the press cleared from 0xADC.
+    // Before this the free-hand Use / pointed carry ran only in the base hook
+    // (never called; user 2026-12-13: a lit prop, Use took another one).
+    static constexpr int kCBlackMesaPlayer_PlayerUse_Server = 0x479110;
     static constexpr int kServerEntity_ObjectCapsVtOff = 0x98;
     // server.dll ObjectCaps (vtable +0x98) of the Use-able buttons, stable 26768221
     // (tools/offsets/vtable_slots.py server CBaseButton / CMomentaryRotButton 0x98, 2026-12-07):
