@@ -1170,6 +1170,13 @@ namespace bmvr
     // already done publishes nothing (21b1748, no old pair re-sent with the
     // next frame's pose). Off = the old Present fallback, for A/B (developer row).
     extern bool g_McDupSkip;
+    // Quick frame handoff (developer A/B row, on): after the GPU copy of a
+    // finished pair, wait up to 2 ms for it and hand it to the helper at once.
+    // Off = only the later polls hand it over: ~0.15 ms too early at Present,
+    // so a whole frame later at the next copy, with an occasional early catch
+    // in between = late/early pairs (held gun/HUD stepping back and forth,
+    // user 2026-12-13).
+    extern bool g_QuickHandoff;
     extern float g_MotionSmoothingStrength;
     // Eye near clip plane, game units (BM's own is 7, ~18 cm at the VR
     // scale). Lower = guns/hands held at the face clip later (sights), at

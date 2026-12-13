@@ -259,7 +259,7 @@ public:
     // Publish every pending slot whose copy the GPU has completed (newest
     // wins; older completed ones are dropped as stale).
     // site: which poll point ('W' pace wait, 'C' before the next copy,
-    // 'P' Present start, 'E' Present end) for the TEMP handoff stats.
+    // 'P' Present start, 'E' Present end, 'Q' quick handoff) for the TEMP handoff stats.
     void PollOpenXrDeferredPublish(char site = '?');
     // Wait for the helper's next xrWaitFrame pose (HL2VR WaitGetPoses).
     // Does not wait for slot consume. Returns true if displayTime/gen changed.
@@ -1111,7 +1111,7 @@ public:
     // late vs early handoffs. Logged with "publish evenness".
     struct HandoffStats
     {
-        uint32_t n = 0, hist[5] = {}, sites[5] = {}, missed = 0;
+        uint32_t n = 0, hist[5] = {}, sites[6] = {}, missed = 0;
         double sumDelay = 0, maxDelay = 0, sumMissedBound = 0, sumMissedGap = 0;
         uint32_t nOn = 0, nLate = 0, nEarly = 0;
         double sumOn = 0, sumLate = 0, sumEarly = 0;

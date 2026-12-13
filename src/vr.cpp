@@ -6449,9 +6449,9 @@ void VR::PollOpenXrDeferredPublish(char site)
             h.sumDelay += delay;
             if (delay > h.maxDelay) h.maxDelay = delay;
             ++h.hist[delay < 3.0 ? 0 : delay < 6.0 ? 1 : delay < 9.0 ? 2 : delay < 12.0 ? 3 : 4];
-            const char* kSites = "WCPE";
+            const char* kSites = "WCPEQ";
             const char* f = std::strchr(kSites, site);
-            ++h.sites[(f && site) ? (f - kSites) : 4];
+            ++h.sites[(f && site) ? (f - kSites) : 5];
             if (d.polledNotDone > 0)
             {
                 ++h.missed;
@@ -6607,7 +6607,7 @@ bool VR::CopyEyesToOpenXrPublishSlot(IDirect3DSurface9* left, IDirect3DSurface9*
             WaitOldestOpenXrPending();
     }
 
-    std::lock_guard<std::mutex> lock(m_OpenXrPublishMutex);
+    std::unique_lock<std::mutex> lock(m_OpenXrPublishMutex);
     // Always use the consumed-id gate. OpenXrDeferredPublish=false used to
     // round-robin 4 slots at the Present rate (~200/s in-game) while the
     // helper's blit still held an older slot — that is the occasional
@@ -6695,6 +6695,20 @@ bool VR::CopyEyesToOpenXrPublishSlot(IDirect3DSurface9* left, IDirect3DSurface9*
             entry.issuedMs = QpcNowMs();
             if (m_OpenXrPendingCount > m_OpenXrDeferredMaxPending)
                 m_OpenXrDeferredMaxPending = m_OpenXrPendingCount;
+            if (bmvr::g_QuickHandoff)
+            {
+                // The copy is normally done ~0.1-0.7 ms after this (headset
+                // 2026-12-13). The polls after it came 0.15 ms too early at
+                // Present, so the pair went out a frame later at the next
+                // copy, and now and then early in between: late/early pairs
+                // the head reprojection hides but the held gun shows. Wait a
+                // bounded 2 ms and hand it over now; a busier GPU falls back
+                // to the polls.
+                IDirect3DQuery9* ev = q;
+                lock.unlock();
+                pollEvent(ev, 2.0);
+                PollOpenXrDeferredPublish('Q');
+            }
             return true;
         }
         // WaitDeviceIdle used to drain the whole device. Cap this copy's
@@ -22607,11 +22621,11 @@ void VR::LogOpenXrPublishRate()
             HandoffStats& h = m_Handoff;
             if (h.n > 0)
                 Game::logMsg("handoff (TEMP): %u deferred, copy->handoff avg %.2f max %.2f ms, <3/3-6/6-9/9-12/12+ ms = %u/%u/%u/%u/%u; "
-                    "caught at pace-wait/copy/present/present-end/other = %u/%u/%u/%u/%u; "
+                    "caught at pace-wait/copy/present/present-end/quick/other = %u/%u/%u/%u/%u/%u; "
                     "missed a poll %u (GPU still busy %.2f ms after the copy, next poll %.2f ms later); "
                     "delay on-time %.2f (%u) late %.2f (%u) early %.2f (%u)",
                     h.n, h.sumDelay / h.n, h.maxDelay, h.hist[0], h.hist[1], h.hist[2], h.hist[3], h.hist[4],
-                    h.sites[0], h.sites[1], h.sites[2], h.sites[3], h.sites[4],
+                    h.sites[0], h.sites[1], h.sites[2], h.sites[3], h.sites[4], h.sites[5],
                     h.missed, h.missed ? h.sumMissedBound / h.missed : 0.0, h.missed ? h.sumMissedGap / h.missed : 0.0,
                     h.nOn ? h.sumOn / h.nOn : 0.0, h.nOn, h.nLate ? h.sumLate / h.nLate : 0.0, h.nLate,
                     h.nEarly ? h.sumEarly / h.nEarly : 0.0, h.nEarly);
