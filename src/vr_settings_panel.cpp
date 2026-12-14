@@ -301,9 +301,11 @@ namespace
             // Physical weapons off = the stable release's reloads; the rows below only act while it is on (manual
             // mag/shell/RPG reloads always, snarks thrown from the hand too). The support hand's
             // finger pose + lock and the satchel hands are always on (user 2026-11-19).
-            { "GUNPLAY", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // Arcade / Casual / Simulation (GunplayPresets below): sets the weapon rows it covers.
-            { "Gunplay style", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "gunplay" },
+            // Renamed from GUNPLAY / "Gunplay style" (plan bmvr-gun-feel, 2026-12-14): how you handle
+            // reloads + the aim marker; how the gun behaves when fired is GUN FEEL below. Config keys kept.
+            { "GUN INTERACTION", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Arcade / Casual / Simulation (StyleSets "gunplay"): sets the weapon rows it covers.
+            { "Gun interaction", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "gunplay" },
             // Rows in preset order (user 2026-12-08: options stack): Arcade = all off, Casual = up to
             // Reload guides, Simulation = all on. "Magazines need a precise fit" shows
             // MagCaptureEasy inverted (fmt "!").
@@ -321,36 +323,52 @@ namespace
             // Developer row: A/B for the hand poses taken from Black Mesa's reload clips.
             { "Hand pose from reload clips", RowKind::Toggle, "VrClipHandPose", &bmvr::g_VrClipHandPose, nullptr, 0, 0, 0, nullptr },
             { "Hand locks onto bolt/slide", RowKind::Toggle, "VrClipHandSnap", &bmvr::g_VrClipHandSnap, nullptr, 0, 0, 0, nullptr },
-            { "Recoil", RowKind::Toggle, "VrRecoil", &bmvr::g_VrRecoil, nullptr, 0, 0, 0, nullptr },
-            { "Recoil strength", RowKind::Number, "VrRecoilScale", nullptr, &bmvr::g_VrRecoilScale, 0.25f, 0.25f, 3.f, "%.2f" },
-            // Kick with the second hand on the gun, as a share of one-handed (pistols x5/3, capped at 1).
-            { "Recoil with two hands", RowKind::Number, "VrRecoilTwoHand", nullptr, &bmvr::g_VrRecoilTwoHand, 0.05f, 0.f, 1.f, "%.2f" },
             { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
             // Gun tweaks under test (user 2026-12-10: one place to find them while testing; whole
             // section shows only with "Show developer rows"). Defaults = the user's tuned values
             // (2026-12-11, so the other dev tests the same; was stock): spread 0/0, fast fire
             // after reload, quick crowbar, gun weight 0.5, droop 6, recoil through the weight.
             // TODO: decide release defaults (stock or these) before the next release branch.
-            { "GUN TWEAKS (TESTING)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Gun feel (plan bmvr-gun-feel, 2026-12-14): Light / Standard / Heavy set weight, recoil,
+            // rapid-fire climb and spread (StyleSets "gunfeel"). Recoil works without Physical weapons.
+            // All rows but the preset and Recoil are developer rows (IsDevRow).
+            { "GUN FEEL", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Gun feel", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "gunfeel" },
+            { "Recoil", RowKind::Toggle, "VrRecoil", &bmvr::g_VrRecoil, nullptr, 0, 0, 0, nullptr },
+            { "Recoil strength", RowKind::Number, "VrRecoilScale", nullptr, &bmvr::g_VrRecoilScale, 0.05f, 0.25f, 3.f, "%.2f" },
+            // Kick with the second hand on the gun, as a share of one-handed (pistols x5/3, capped at 1).
+            { "Recoil with two hands", RowKind::Number, "VrRecoilTwoHand", nullptr, &bmvr::g_VrRecoilTwoHand, 0.05f, 0.f, 1.f, "%.2f" },
+            // Rapid-fire climb (VR::UpdateVrRecoil): grows with heat (shots, cooling ~4/s).
+            { "Rapid-fire climb, one hand", RowKind::Number, "RecoilClimb", nullptr, &bmvr::g_RecoilClimb, 0.05f, 0.f, 3.f, "%.2f\xB0" },
+            { "Rapid-fire climb, two hands", RowKind::Number, "RecoilClimbTwoHand", nullptr, &bmvr::g_RecoilClimbTwoHand, 0.05f, 0.f, 3.f, "%.2f\xB0" },
+            { "Rapid-fire climb: shots to full", RowKind::Number, "RecoilClimbShots", nullptr, &bmvr::g_RecoilClimbShots, 1.f, 2.f, 20.f, "%.0f" },
+            { "Rapid-fire sideways wander", RowKind::Number, "RecoilClimbWander", nullptr, &bmvr::g_RecoilClimbWander, 0.05f, 0.f, 3.f, "%.2f\xB0" },
             // Bullet spread (issue #31): the player's primary fire (not the shotgun, not the glock
-            // alt-fire) as a share of the game's cone, by hands on the gun. 1 = game. Independent of
-            // Recoil and Physical weapons.
-            { "Bullet spread, one hand", RowKind::Number, "VrSpreadOneHand", nullptr, &bmvr::g_VrSpreadOneHand, 0.1f, 0.f, 2.f, "%.1fx" },
-            { "Bullet spread, two hands", RowKind::Number, "VrSpreadTwoHand", nullptr, &bmvr::g_VrSpreadTwoHand, 0.1f, 0.f, 2.f, "%.1fx" },
+            // alt-fire) as a share of the game's cone, by gun class and hands on the gun. 1 = game.
+            { "Spread: long gun, one hand", RowKind::Number, "VrSpreadOneHand", nullptr, &bmvr::g_VrSpreadOneHand, 0.1f, 0.f, 2.f, "%.1fx" },
+            { "Spread: long gun, two hands", RowKind::Number, "VrSpreadTwoHand", nullptr, &bmvr::g_VrSpreadTwoHand, 0.1f, 0.f, 2.f, "%.1fx" },
+            { "Spread: pistol, one hand", RowKind::Number, "VrSpreadPistolOneHand", nullptr, &bmvr::g_VrSpreadPistolOneHand, 0.1f, 0.f, 2.f, "%.1fx" },
+            { "Spread: pistol, two hands", RowKind::Number, "VrSpreadPistolTwoHand", nullptr, &bmvr::g_VrSpreadPistolTwoHand, 0.1f, 0.f, 2.f, "%.1fx" },
+            // Gun weight (user 2026-12-11, "loose" guns): the gun's turn follows the hands through
+            // a spring (VR::ApplyGunWeight). 0 = off; the rows under it need it on. Recoil goes
+            // through the spring while it is on (fixed kick only with weight off).
+            { "Gun weight", RowKind::Number, "GunWeight", nullptr, &bmvr::g_GunWeight, 0.1f, 0.f, 2.f, "%.1f" },
+            { "Gun weight: two hands steadier", RowKind::Number, "GunWeightTwoHand", nullptr, &bmvr::g_GunWeightTwoHand, 0.25f, 1.f, 4.f, "%.2fx" },
+            { "Gun weight: fine aim stays crisp", RowKind::Toggle, "GunWeightCrisp", &bmvr::g_GunWeightCrisp, nullptr, 0, 0, 0, nullptr },
+            { "Gun weight: one-hand droop", RowKind::Number, "GunWeightDroop", nullptr, &bmvr::g_GunWeightDroop, 0.5f, 0.f, 12.f, "%.1f\xB0" },
+            { "Gun weight: heavy lift, dip on letting go", RowKind::Toggle, "GunWeightLift", &bmvr::g_GunWeightLift, nullptr, 0, 0, 0, nullptr },
+            // Developer: the rows above become that preset (config GunFeelLight/Standard/Heavy,
+            // replaces the built-in values until removed; baked into code after tuning).
+            { "Save values as Light", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "gunfeel_save0" },
+            { "Save values as Standard", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "gunfeel_save1" },
+            { "Save values as Heavy", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "gunfeel_save2" },
+            { "GUN TWEAKS (TESTING)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // No game wait once the hands finished a reload (until the first shot; Physical weapons only).
             { "Fire right after a manual reload", RowKind::Toggle, "FastFireAfterReload", &bmvr::g_FastFireAfterReload, nullptr, 0, 0, 0, nullptr },
             // Off (default) = new pull after the pump (disconnector); on = held trigger fires as it closes.
             { "Shotgun: slam fire", RowKind::Toggle, "ShotgunSlamFire", &bmvr::g_ShotgunSlamFire, nullptr, 0, 0, 0, nullptr },
             // 0.25 s refire, one hit per swing, the game's crowbar wait cut.
             { "Crowbar: quicker second hit", RowKind::Toggle, "CrowbarFastRefire", &bmvr::g_CrowbarFastRefire, nullptr, 0, 0, 0, nullptr },
-            // Gun weight (user 2026-12-11, "loose" guns): the gun's turn follows the hands through
-            // a spring (VR::ApplyGunWeight). 0 = off; the rows under it need it on.
-            { "Gun weight", RowKind::Number, "GunWeight", nullptr, &bmvr::g_GunWeight, 0.1f, 0.f, 2.f, "%.1f" },
-            { "Gun weight: two hands steadier", RowKind::Number, "GunWeightTwoHand", nullptr, &bmvr::g_GunWeightTwoHand, 0.25f, 1.f, 4.f, "%.2fx" },
-            { "Gun weight: fine aim stays crisp", RowKind::Toggle, "GunWeightCrisp", &bmvr::g_GunWeightCrisp, nullptr, 0, 0, 0, nullptr },
-            { "Gun weight: one-hand droop", RowKind::Number, "GunWeightDroop", nullptr, &bmvr::g_GunWeightDroop, 0.5f, 0.f, 6.f, "%.1f\xB0" },
-            { "Gun weight: heavy lift, dip on letting go", RowKind::Toggle, "GunWeightLift", &bmvr::g_GunWeightLift, nullptr, 0, 0, 0, nullptr },
-            { "Recoil through gun weight", RowKind::Toggle, "GunWeightRecoil", &bmvr::g_GunWeightRecoil, nullptr, 0, 0, 0, nullptr },
             // Wrist HUD (user 2026-12-11: own section, one style on top like Gunplay style).
             // HUD style (StyleSets "hudstyle"): Standard / Compact set health size, ammo
             // layout + size and leading zeros; a change shows Custom. Config keys kept
@@ -433,7 +451,9 @@ namespace
             { "Switch away when empty", RowKind::Toggle, "AutoSwitchEmpty", &bmvr::g_AutoSwitchEmpty, nullptr, 0, 0, 0, nullptr },
             { "PISTOLS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "One shot per trigger pull", RowKind::Toggle, "VrPistolSemiAuto", &bmvr::g_VrPistolSemiAuto, nullptr, 0, 0, 0, nullptr },
-            { "Glock: fast pulls = alt-fire", RowKind::Toggle, "VrGlockRapidAlt", &bmvr::g_VrGlockRapidAlt, nullptr, 0, 0, 0, nullptr },
+            // Quick shot (default, plan bmvr-gun-feel): a fresh pull skips the glock's wait down to
+            // 0.18 s, primary fire; Alt-fire: fast pulls fire the wide alt-fire (old behaviour).
+            { "Glock: fast pulls", RowKind::Choice, "VrGlockFastPulls", nullptr, &bmvr::g_VrGlockFastPulls, 1.f, 0.f, 1.f, "Quick shot|Alt-fire (wide)" },
             { "CROSSBOW SCOPE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Raise distance", RowKind::Number, "ScopeRaiseMeters", nullptr, &bmvr::g_ScopeRaiseMeters, 0.02f, 0.1f, 0.6f, "%.2f m" },
             { "Zoom smoothing", RowKind::Number, "ScopeGunSmoothSec", nullptr, &bmvr::g_ScopeGunSmoothSec, 0.02f, 0.f, 0.5f, "%.2f s" },
@@ -842,10 +862,12 @@ namespace
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
             "GlowSmooth", "GlowHideMs", "glow_default",
-            "VrSpreadOneHand", "VrSpreadTwoHand",
+            "VrSpreadOneHand", "VrSpreadTwoHand", "VrSpreadPistolOneHand", "VrSpreadPistolTwoHand",
+            "VrRecoilScale", "VrRecoilTwoHand", "RecoilClimb", "RecoilClimbTwoHand", "RecoilClimbShots", "RecoilClimbWander",
+            "gunfeel_save0", "gunfeel_save1", "gunfeel_save2",
             "FastFireAfterReload", "CrowbarFastRefire", "ShotgunSlamFire",
             "RideYawSmoothSec", "WeaponMenuOldLook",
-            "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "GunWeightRecoil",
+            "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift",
         };
         for (const char* d : kDev)
             if (std::strcmp(k, d) == 0)
@@ -1653,9 +1675,59 @@ namespace
         std::string* custom;         // kept Custom copy
         const char* customKey;
     };
+    std::vector<StyleSet>& StyleSetsBuiltIn();
+    // Gun feel presets replaced by the developer "Save values as ..." rows
+    // (bmvr::g_GunFeelSaved, config GunFeelLight/Standard/Heavy); applied again
+    // when the config changes them (g_GunFeelSavedGen).
+    void ApplyGunFeelSaved(std::vector<StyleSet>& sets)
+    {
+        static unsigned s_gen = 0;
+        if (s_gen == bmvr::g_GunFeelSavedGen)
+            return;
+        s_gen = bmvr::g_GunFeelSavedGen;
+        static std::vector<std::vector<float>> s_builtIn;
+        for (StyleSet& s : sets)
+        {
+            if (std::strcmp(s.id, "gunfeel") != 0)
+                continue;
+            if (s_builtIn.empty())
+                for (const StylePreset& p : s.presets)
+                    s_builtIn.push_back(p.v);
+            for (size_t i = 0; i < s.presets.size() && i < 3; ++i)
+            {
+                s.presets[i].v = s_builtIn[i];
+                const std::string& saved = bmvr::g_GunFeelSaved[i];
+                size_t p = 0;
+                int n = 0;
+                while (p < saved.size())
+                {
+                    size_t e = saved.find(',', p);
+                    if (e == std::string::npos)
+                        e = saved.size();
+                    const std::string item = saved.substr(p, e - p);
+                    const size_t eq = item.find('=');
+                    for (size_t k = 0; eq != std::string::npos && k < s.fields.size(); ++k)
+                        if (item.compare(0, eq, s.fields[k].key) == 0 && std::strlen(s.fields[k].key) == eq)
+                        {
+                            s.presets[i].v[k] = static_cast<float>(std::atof(item.c_str() + eq + 1));
+                            ++n;
+                        }
+                    p = e + 1;
+                }
+                if (n > 0)
+                    Game::logMsg("VR settings: gun feel %s uses saved values (%d rows: %s)", s.presets[i].name, n, saved.c_str());
+            }
+        }
+    }
     const std::vector<StyleSet>& StyleSets()
     {
-        static const std::vector<StyleSet> sets = {
+        std::vector<StyleSet>& sets = StyleSetsBuiltIn();
+        ApplyGunFeelSaved(sets);
+        return sets;
+    }
+    std::vector<StyleSet>& StyleSetsBuiltIn()
+    {
+        static std::vector<StyleSet> sets = {
             { "gunplay", "gunplay",
               { { "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr },
                 { "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr },
@@ -1665,17 +1737,39 @@ namespace
                 { "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr },
                 { "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr },
                 { "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr },
-                { "VrRecoil", &bmvr::g_VrRecoil, nullptr },
                 { "AimMarker", nullptr, &bmvr::g_AimMarker } },
               // Stacked (user 2026-12-08): Arcade = every row off, Casual = physical .. reload guides,
               // Simulation = all of them (easy catch off = "precise fit" on) except two shells at once
               // (user 2026-12-12: one shell per push; a full tube + pump holds 9). Simulation's aim marker:
-              // guns without sights (was off).
-              //                physical discard 2shells slidein easy guides grabany +1  recoil aim
-              { { "Arcade",     { 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 2.f } },
-                { "Casual",     { 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 2.f } },
-                { "Simulation", { 1.f, 1.f, 0.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 1.f } } },
+              // guns without sights (was off). Recoil moved to Gun feel (plan bmvr-gun-feel,
+              // 2026-12-14); a kept Custom copy's VrRecoil is skipped (unknown key).
+              //                physical discard 2shells slidein easy guides grabany +1  aim
+              { { "Arcade",     { 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 2.f } },
+                { "Casual",     { 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 2.f } },
+                { "Simulation", { 1.f, 1.f, 0.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f } } },
               2, &bmvr::g_WeaponPresetCustom, "WeaponPresetCustom" },
+            // Gun feel (plan docs bmvr-gun-feel, 2026-12-14): Light = easy (no weight, soft recoil,
+            // no climb, spread 0), Standard = default (the user's tuning + climb), Heavy = more of
+            // everything (droop past 6, some spread one-handed). Starting values, tuned in the
+            // headset; developer "Save values as ..." rows replace them from config (GunFeelSaved).
+            { "gunfeel", "gun feel",
+              { { "GunWeight", nullptr, &bmvr::g_GunWeight },
+                { "GunWeightDroop", nullptr, &bmvr::g_GunWeightDroop },
+                { "VrRecoil", &bmvr::g_VrRecoil, nullptr },
+                { "VrRecoilScale", nullptr, &bmvr::g_VrRecoilScale },
+                { "VrRecoilTwoHand", nullptr, &bmvr::g_VrRecoilTwoHand },
+                { "RecoilClimb", nullptr, &bmvr::g_RecoilClimb },
+                { "RecoilClimbTwoHand", nullptr, &bmvr::g_RecoilClimbTwoHand },
+                { "RecoilClimbWander", nullptr, &bmvr::g_RecoilClimbWander },
+                { "VrSpreadOneHand", nullptr, &bmvr::g_VrSpreadOneHand },
+                { "VrSpreadTwoHand", nullptr, &bmvr::g_VrSpreadTwoHand },
+                { "VrSpreadPistolOneHand", nullptr, &bmvr::g_VrSpreadPistolOneHand },
+                { "VrSpreadPistolTwoHand", nullptr, &bmvr::g_VrSpreadPistolTwoHand } },
+              //              weight droop recoil strength 2hands climb climb2 wander spr1 spr2 pis1 pis2
+              { { "Light",    { 0.f,   0.f,  1.f,   0.5f,    0.3f,  0.f,  0.f,   0.f,   0.f,  0.f, 0.f,  0.f } },
+                { "Standard", { 0.5f,  6.f,  1.f,   1.f,     0.3f,  0.8f, 0.45f, 0.3f,  0.2f, 0.f, 0.f,  0.f } },
+                { "Heavy",    { 1.f,   9.f,  1.f,   1.4f,    0.35f, 1.3f, 0.7f,  0.5f,  0.5f, 0.1f, 0.3f, 0.1f } } },
+              1, &bmvr::g_GunFeelPresetCustom, "GunFeelPresetCustom" },
             { "hudstyle", "HUD style",
               { { "HandHudSize", nullptr, &bmvr::g_HandHudSize },
                 { "AmmoHudLayout", nullptr, &bmvr::g_AmmoHudLayout },
@@ -1799,7 +1893,7 @@ namespace
         const StylePreset& p = s.presets[next % count];
         for (size_t k = 0; k < s.fields.size(); ++k)
             StyleSetValue(s.fields[k], p.v[k]);
-        Game::logMsg("VR settings: %s preset = %s", s.logName, p.name);
+        Game::logMsg("VR settings: %s preset = %s (%s)", s.logName, p.name, StyleCustomNow(s).c_str());
     }
     // Changed marks with presets (user 2026-12-14): a preset row is amber when it is
     // not on its default preset; the rows it covers are amber only under Custom (then
@@ -2193,17 +2287,15 @@ namespace
             return !g_DamageFlash;
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "AmmoHudLayout", "AmmoHudScale", "HudLeadingZeros" }))
             return !g_HandHud;
-        if (is({ "VrRecoil", "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagSlideIn", "MagCaptureEasy",
+        if (is({ "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagSlideIn", "MagCaptureEasy",
                 "CrossbowLeftHandle", "ActionGrabAnyTime", "FastFireAfterReload", "ShotgunSlamFire" }))
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))
             return !g_MotionSmoothing;
-        if (is({ "VrRecoilScale", "VrRecoilTwoHand" }))
-            return !PhysicalWeapon(g_VrRecoil);
+        if (is({ "VrRecoilScale", "VrRecoilTwoHand", "RecoilClimb", "RecoilClimbTwoHand", "RecoilClimbShots", "RecoilClimbWander" }))
+            return !g_VrRecoil;
         if (is({ "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift" }))
             return g_GunWeight <= 0.f;
-        if (is({ "GunWeightRecoil" }))
-            return g_GunWeight <= 0.f || !PhysicalWeapon(g_VrRecoil);
         if (is({ "VrCrosshairScale" }))
             return AimMarkerMode() == 0;
         if (is({ "VrLaserWidth" }))
@@ -3999,6 +4091,8 @@ void VR::CloseSettingsPanel(const char* why)
             else
                 kv.emplace_back(r.key, FormatValue(r));
         }
+        // Retired keys (their rows were replaced; migrated on load).
+        drop.emplace_back("VrGlockRapidAlt");   // -> VrGlockFastPulls (2026-12-14)
         if (g_BindsChanged)
             bmvr::CollectBindConfig(g_PanelFamily, kv, drop);
         const bool ok = WriteConfigValues(kv, drop);
@@ -4724,6 +4818,24 @@ void VR::UpdateSettingsPanel()
             std::lock_guard<std::mutex> lock(g_EngCmdLock);
             g_EngCmds.emplace_back("sv_cheats 1");
             g_EngCmds.emplace_back("impulse 101");
+            break;
+        }
+        // Gun feel tuning (plan bmvr-gun-feel): the rows the preset covers become that preset,
+        // saved to config.txt (GunFeelLight / GunFeelStandard / GunFeelHeavy) so they survive a
+        // restart without a new build; read back and baked into the code after tuning.
+        if (r.fmt && std::strncmp(r.fmt, "gunfeel_save", 12) == 0)
+        {
+            const int i = std::clamp(r.fmt[12] - '0', 0, 2);
+            static const char* kKeys[3] = { "GunFeelLight", "GunFeelStandard", "GunFeelHeavy" };
+            if (const StyleSet* gs = FindStyleSet("gunfeel"))
+            {
+                bmvr::g_GunFeelSaved[i] = StyleCustomNow(*gs);
+                ++bmvr::g_GunFeelSavedGen;
+                const bool ok = WriteConfigValues({ { kKeys[i], bmvr::g_GunFeelSaved[i] } }, {});
+                Game::logMsg("VR settings: gun feel values saved as %s (%s)%s", kKeys[i] + 7,
+                    bmvr::g_GunFeelSaved[i].c_str(), ok ? "" : ", NOT saved");
+                PulseHandHaptic(GunHandRole(), 500, 0.25f);
+            }
             break;
         }
         // The glow values back at their defaults.

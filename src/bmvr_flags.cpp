@@ -150,7 +150,8 @@ namespace bmvr
     float g_TwoHandGripScale = 1.f;
     // On by default since the 2026-11-26 defaults review (user: immersive VR play).
     bool g_VrPistolSemiAuto = true;
-    bool g_VrGlockRapidAlt = true;
+    float g_VrGlockFastPulls = 0.f;  // 0 = Quick shot, 1 = alt-fire (plan bmvr-gun-feel, 2026-12-14)
+    static bool g_GlockFastPullsSeen = false;
     float g_FlashlightFrom = 0.f;
     float g_FlashlightPitchOffset = 0.f;
     float g_FlashlightYawOffset = 0.f;
@@ -520,6 +521,9 @@ namespace bmvr
     bool g_ActionGrabAnyTime = true;  // Simulation preset (user 2026-12-08; Casual 2026-12-05 off)
     std::string g_WeaponPresetCustom;
     std::string g_HudPresetCustom;
+    std::string g_GunFeelPresetCustom;
+    std::string g_GunFeelSaved[3];
+    unsigned g_GunFeelSavedGen = 1;
     bool g_ChamberPlusOne = true;    // Simulation preset (user 2026-12-08)
     bool g_MagCaptureEasy = false;   // Simulation preset: precise fit (user 2026-12-08)
     bool g_MagSlideIn = true;         // user 2026-12-01: push the magazine in
@@ -531,8 +535,11 @@ namespace bmvr
     float g_GunWeightTwoHand = 2.5f;
     bool g_GunWeightCrisp = true;
     float g_GunWeightDroop = 6.f;        // user's tuned value 2026-12-11
-    bool g_GunWeightRecoil = true;       // user's tuned value 2026-12-11
     bool g_GunWeightLift = true;
+    float g_RecoilClimb = 0.8f;          // Gun feel Standard (plan bmvr-gun-feel, 2026-12-14)
+    float g_RecoilClimbTwoHand = 0.45f;
+    float g_RecoilClimbShots = 8.f;
+    float g_RecoilClimbWander = 0.3f;
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
@@ -622,8 +629,10 @@ namespace bmvr
     float g_PauseSkipPaints = 0.f;
     float g_VrRecoilScale = 1.f;
     float g_VrRecoilTwoHand = 0.3f;
-    float g_VrSpreadOneHand = 0.f;   // user's tuned value 2026-12-11 (1 = game cone)
-    float g_VrSpreadTwoHand = 0.f;   // user's tuned value 2026-12-11 (1 = game cone)
+    float g_VrSpreadOneHand = 0.2f;  // long guns; Gun feel Standard (user's tuned value; 1 = game cone)
+    float g_VrSpreadTwoHand = 0.f;
+    float g_VrSpreadPistolOneHand = 0.f;  // glock / .357 (plan bmvr-gun-feel, 2026-12-14)
+    float g_VrSpreadPistolTwoHand = 0.f;
     bool g_RpgRocketShown = true;
     float g_DebugVmSeq = -1.f;
     float g_DebugVmCycle = 0.f;
@@ -1335,7 +1344,21 @@ namespace bmvr
             else if (std::strcmp(n, "VrPistolSemiAuto") == 0)
                 g_VrPistolSemiAuto = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrGlockRapidAlt") == 0)
-                g_VrGlockRapidAlt = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            {
+                // Old switch (until 2026-12-14): true = fast pulls fire the alt-fire; false =
+                // the game's wait, now Quick shot. Ignored once VrGlockFastPulls is set.
+                if (!g_GlockFastPullsSeen)
+                    g_VrGlockFastPulls = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0) ? 1.f : 0.f;
+            }
+            else if (std::strcmp(n, "VrGlockFastPulls") == 0)
+            {
+                const int v = atoi(val);
+                if (v >= 0 && v <= 1)
+                {
+                    g_VrGlockFastPulls = static_cast<float>(v);
+                    g_GlockFastPullsSeen = true;
+                }
+            }
             else if (std::strcmp(n, "PauseMenuColourFromFrame") == 0)
                 g_PauseMenuColourFromFrame = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PauseMenuAlphaPasses") == 0)
@@ -1994,11 +2017,38 @@ namespace bmvr
                 if (v >= 0.f && v <= 1.f)
                     g_VrRecoilTwoHand = v;
             }
-            else if (std::strcmp(n, "VrSpreadOneHand") == 0 || std::strcmp(n, "VrSpreadTwoHand") == 0)
+            else if (std::strcmp(n, "VrSpreadOneHand") == 0 || std::strcmp(n, "VrSpreadTwoHand") == 0
+                || std::strcmp(n, "VrSpreadPistolOneHand") == 0 || std::strcmp(n, "VrSpreadPistolTwoHand") == 0)
             {
                 const float v = static_cast<float>(atof(val));
                 if (v >= 0.f && v <= 2.f)
-                    (std::strcmp(n, "VrSpreadOneHand") == 0 ? g_VrSpreadOneHand : g_VrSpreadTwoHand) = v;
+                    (std::strcmp(n, "VrSpreadOneHand") == 0 ? g_VrSpreadOneHand
+                        : std::strcmp(n, "VrSpreadTwoHand") == 0 ? g_VrSpreadTwoHand
+                        : std::strcmp(n, "VrSpreadPistolOneHand") == 0 ? g_VrSpreadPistolOneHand
+                        : g_VrSpreadPistolTwoHand) = v;
+            }
+            else if (std::strcmp(n, "RecoilClimb") == 0 || std::strcmp(n, "RecoilClimbTwoHand") == 0
+                || std::strcmp(n, "RecoilClimbWander") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 3.f)
+                    (std::strcmp(n, "RecoilClimb") == 0 ? g_RecoilClimb
+                        : std::strcmp(n, "RecoilClimbTwoHand") == 0 ? g_RecoilClimbTwoHand : g_RecoilClimbWander) = v;
+            }
+            else if (std::strcmp(n, "RecoilClimbShots") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 2.f && v <= 20.f)
+                    g_RecoilClimbShots = v;
+            }
+            else if (std::strcmp(n, "GunFeelPresetCustom") == 0)
+                g_GunFeelPresetCustom = val;
+            else if (std::strcmp(n, "GunFeelLight") == 0 || std::strcmp(n, "GunFeelStandard") == 0
+                || std::strcmp(n, "GunFeelHeavy") == 0)
+            {
+                // Developer "Save as preset" values (plan bmvr-gun-feel): replace the built-in ones.
+                g_GunFeelSaved[std::strcmp(n, "GunFeelLight") == 0 ? 0 : std::strcmp(n, "GunFeelStandard") == 0 ? 1 : 2] = val;
+                ++g_GunFeelSavedGen;
             }
             else if (std::strcmp(n, "PhysicalWeapons") == 0)
                 g_PhysicalWeapons = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
@@ -2046,13 +2096,13 @@ namespace bmvr
                     g_GunWeight = v;
                 else if (std::strcmp(n, "GunWeightTwoHand") == 0 && v >= 1.f && v <= 4.f)
                     g_GunWeightTwoHand = v;
-                else if (std::strcmp(n, "GunWeightDroop") == 0 && v >= 0.f && v <= 6.f)
+                else if (std::strcmp(n, "GunWeightDroop") == 0 && v >= 0.f && v <= 12.f)
                     g_GunWeightDroop = v;
             }
             else if (std::strcmp(n, "GunWeightCrisp") == 0)
                 g_GunWeightCrisp = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWeightRecoil") == 0)
-                g_GunWeightRecoil = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                ;   // retired 2026-12-14: recoil always goes through the gun weight spring while weight is on
             else if (std::strcmp(n, "GunWeightLift") == 0)
                 g_GunWeightLift = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothing") == 0)

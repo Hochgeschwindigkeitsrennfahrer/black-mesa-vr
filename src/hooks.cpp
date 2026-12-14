@@ -14551,8 +14551,10 @@ namespace
     //  - VrPistolSemiAuto (glock, .357): a pull sends its fire bit until the
     //    clip drops (the shot) or a timeout below the gun's cycle; holding on
     //    fires no more until the trigger is let go.
-    //  - VrGlockRapidAlt (glock): a pull within kRapidWindow s of the previous
-    //    pull sends IN_ATTACK2 instead of IN_ATTACK.
+    //  - VrGlockFastPulls 1 = alt-fire (glock): a pull within kRapidWindow s of
+    //    the previous pull sends IN_ATTACK2 instead of IN_ATTACK.
+    //  - VrGlockFastPulls 0 = Quick shot (glock): ApplyGlockQuickShot, before
+    //    the original CreateMove, cuts the game's wait at each fresh pull.
     // Runs on the final usercmd buttons (after the original CreateMove).
 
     // One shot per press (VrPistolSemiAuto), shared by the trigger and the
@@ -14618,7 +14620,7 @@ namespace
         static int s_logs = 0;
         if (!game || !vr || !cmd)
             return;
-        const bool semi = bmvr::g_VrPistolSemiAuto, rapid = bmvr::g_VrGlockRapidAlt;
+        const bool semi = bmvr::g_VrPistolSemiAuto, rapid = bmvr::g_VrGlockFastPulls > 0.5f;
         // The mod's one weapon classification (VR::ClassifyViewmodel, fed
         // with the active weapon's model every frame), as every other
         // per-gun feature: mod pistols named "pistol" / "9mm" / "python"
@@ -14681,6 +14683,40 @@ namespace
         bool timedOut = false;
         if (s_press.shot || s_press.CheckShot(now, PistolReadClip(game), SemiAutoPress::kAltMaxHold, timedOut))
             cmd->buttons &= ~IN_ATTACK2;
+    }
+
+    // Glock Quick shot (VrGlockFastPulls 0, plan bmvr-gun-feel 2026-12-14). Black Mesa's glock
+    // has a 0.32 s primary cycle and puts fast fire on its wide alt-fire (0.18 s, spread 6;
+    // weapon_glock.dmx). A fresh trigger pull instead cuts the game's wait so it fires now, but
+    // never sooner than kFloor after the previous pull (= the alt-fire's rate, so the stock
+    // rate of fire): primary fire with its own spread, held in check by recoil + climb. A pull
+    // inside the floor is cut to the floor's end; the semi-auto hold (0.29 s) waits for it, so
+    // no pull is lost. Runs before the original CreateMove (the shot is in there).
+    void ApplyGlockQuickShot(Game* game, VR* vr)
+    {
+        constexpr double kFloor = 0.18;
+        static bool s_down = false;
+        static double s_lastPullT = -10.0;
+        static int s_logs = 0;
+        if (!game || !vr)
+            return;
+        const bool pull = (vr->HeldButtons() & IN_ATTACK) != 0;
+        const bool edge = pull && !s_down;
+        s_down = pull;
+        if (!edge || bmvr::g_VrGlockFastPulls > 0.5f || !vr->ViewmodelIsGlock())
+            return;
+        const double now = PistolNowSeconds();
+        const double since = now - s_lastPullT;
+        s_lastPullT = now;
+        const float cap = static_cast<float>((std::max)(0.0, kFloor - since));
+        float oldPri = 0.f, oldSec = 0.f;
+        const bool cut = game->CutActiveWeaponWait(cap, &oldPri, &oldSec);
+        if (s_logs < 40)
+        {
+            ++s_logs;
+            Game::logMsg("Glock quick shot: pull %.0f ms after the last, game wait %.2f s %s",
+                since < 9.0 ? since * 1000.0 : -1.0, oldPri, cut ? (cap > 0.f ? "cut to the floor" : "cut to 0") : "already over");
+        }
     }
 
     // Fast fire after a manual reload (bmvr::g_FastFireAfterReload, user
@@ -15223,6 +15259,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     if (m_VR)
     {
         ApplyFastFire(m_Game, m_VR);
+        ApplyGlockQuickShot(m_Game, m_VR);
         ApplyCrowbarRefire(m_Game, m_VR);
     }
     ApplyAutoSwitchPatches();
@@ -22536,16 +22573,20 @@ void* __cdecl Hooks::dProjectileCreate(int type, Vector* target, float speed, vo
 
 namespace
 {
-    // Bullet spread rows (VrSpreadOneHand / VrSpreadTwoHand, user 2026-12-10, issue #31): this
-    // shot's share of the weapon script's cone, 1 = as the game. The player's primary fire only;
-    // not the shotgun (its pellet pattern) and not the glock's alt-fire (wide by design).
-    float VrSpreadScaleForShot(int attack, bool* twoHands)
+    // Bullet spread rows (user 2026-12-10, issue #31; pistol rows 2026-12-14, plan bmvr-gun-feel):
+    // this shot's share of the weapon script's cone, 1 = as the game, by gun class (pistol =
+    // glock / .357, else long gun) and hands on the gun. The player's primary fire only; not the
+    // shotgun (its pellet pattern) and not the glock's alt-fire (wide by design).
+    float VrSpreadScaleForShot(int attack, bool* twoHands, bool* pistol)
     {
         VR* vr = Hooks::m_VR;
         if (!vr || !vr->m_IsVREnabled || attack != 0 || vr->ViewmodelIsShotgun())
             return 1.f;
         *twoHands = vr->TwoHandGripActive();
-        return std::clamp(*twoHands ? bmvr::g_VrSpreadTwoHand : bmvr::g_VrSpreadOneHand, 0.f, 2.f);
+        *pistol = vr->ViewmodelIsGlock() || vr->ViewmodelIs357();
+        const float v = *pistol ? (*twoHands ? bmvr::g_VrSpreadPistolTwoHand : bmvr::g_VrSpreadPistolOneHand)
+                                : (*twoHands ? bmvr::g_VrSpreadTwoHand : bmvr::g_VrSpreadOneHand);
+        return std::clamp(v, 0.f, 2.f);
     }
 
     // Scales the player attack block's spread for one call of the bullet routine, which reads it
@@ -22556,8 +22597,8 @@ namespace
         float saved[3]{};
         ScopedSpreadScale(const void* lookup, int weaponId, int attack, const char* side)
         {
-            bool twoHands = false;
-            const float scale = VrSpreadScaleForShot(attack, &twoHands);
+            bool twoHands = false, pistol = false;
+            const float scale = VrSpreadScaleForShot(attack, &twoHands, &pistol);
             if (!lookup || scale == 1.f || weaponId < 0 || weaponId > 15)
                 return;
             float* p = nullptr;
@@ -22581,8 +22622,9 @@ namespace
             if (v && s_logs < 24)
             {
                 ++s_logs;
-                Game::logMsg("Bullet spread: %s weapon %d, %s, cone %.2f deg x%.2f",
-                    side, weaponId, twoHands ? "two hands" : "one hand", 2.f * asinf(saved[0]) * 57.29578f, scale);
+                Game::logMsg("Bullet spread: %s weapon %d (%s), %s, cone %.2f deg x%.2f",
+                    side, weaponId, pistol ? "pistol" : "long gun", twoHands ? "two hands" : "one hand",
+                    2.f * asinf(saved[0]) * 57.29578f, scale);
             }
         }
         ~ScopedSpreadScale()
@@ -22600,7 +22642,7 @@ void* __fastcall Hooks::dBmBulletFireServer(void* ecx, void* edx, void* a1, void
     (void)edx;
     if (!hkBmBulletFireServer.fOriginal)
         return nullptr;
-    const void* lookup = (bmvr::g_VrSpreadOneHand != 1.f || bmvr::g_VrSpreadTwoHand != 1.f)
+    const void* lookup = bmvr::SpreadRowsChanged()
         && ShouldRewriteShootAngles(ecx) ? g_WeaponDataLookupServer : nullptr;
     ScopedSpreadScale scale(lookup, weaponId, attack, "server");
     return hkBmBulletFireServer.fOriginal(ecx, a1, angles, weaponId, attack, a5);
@@ -22612,7 +22654,7 @@ void* __fastcall Hooks::dBmBulletFireClient(void* ecx, void* edx, void* a1, void
     if (!hkBmBulletFireClient.fOriginal)
         return nullptr;
     const void* lookup = nullptr;
-    if ((bmvr::g_VrSpreadOneHand != 1.f || bmvr::g_VrSpreadTwoHand != 1.f) && m_Game && m_Game->m_EngineClient
+    if (bmvr::SpreadRowsChanged() && m_Game && m_Game->m_EngineClient
         && m_Game->m_ClientEntityList)
     {
         const int local = m_Game->m_EngineClient->GetLocalPlayer();

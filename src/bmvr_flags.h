@@ -326,6 +326,12 @@ namespace bmvr
     // HUD style "Custom" copy of the rows the style covers ("Key=v,...",
     // vr_settings_panel.cpp StyleNext), as g_WeaponPresetCustom for Gunplay style.
     extern std::string g_HudPresetCustom;
+    // Gun feel (plan bmvr-gun-feel): "Custom" copy as g_HudPresetCustom; g_GunFeelSaved =
+    // developer "Save as Light/Standard/Heavy" values ("Key=v,...", config GunFeelLight/
+    // Standard/Heavy) that replace the built-in preset; g_GunFeelSavedGen bumps on a change.
+    extern std::string g_GunFeelPresetCustom;
+    extern std::string g_GunFeelSaved[3];
+    extern unsigned g_GunFeelSavedGen;
     // Gun auto pose (GunAutoPose, DEBUG row, vm_autopose): mod guns whose model
     // differs from Black Mesa's are moved so barrel + fist match Black Mesa's.
     // 0 = off, 1 = guns without hand tuning for that game (default), 2 = every
@@ -419,8 +425,11 @@ namespace bmvr
     extern float g_TwoHandGripScale;     // support-hand grip zone scale (1 = default; long guns grow sideways/down/forward, rear + top fixed; pistols max 2; 0.5..3)
     // Pistols (glock, .357): one shot per trigger pull; holding fires no more (off = hold repeats, game default).
     extern bool g_VrPistolSemiAuto;
-    // Glock: a pull within VrGlockRapidWindow s of the last one fires Black Mesa's alt-fire (fast, wide spread).
-    extern bool g_VrGlockRapidAlt;
+    // Glock fast pulls (VrGlockFastPulls, choice; plan bmvr-gun-feel 2026-12-14):
+    // 0 = Quick shot: a fresh pull cuts the glock's 0.32 s wait (floor 0.18 s, the
+    // alt-fire's rate), primary fire + spread; 1 = a pull within 0.4 s of the last one
+    // fires Black Mesa's alt-fire (fast, wide spread). Old key VrGlockRapidAlt migrates.
+    extern float g_VrGlockFastPulls;
     extern unsigned long g_ScreenshotAt;     // VR panel "Screenshot": GetTickCount when to dump the eyes (0 = none)
     extern unsigned long g_SteamScreenshotAt; // gesture screenshot: GetTickCount when to send the right eye to Steam (0 = none)
     extern unsigned long g_DebugCaptureAt;   // VR panel "Capture debug frame": GetTickCount when to capture (0 = none)
@@ -1147,17 +1156,25 @@ namespace bmvr
     // GunWeightTwoHand: spring stiffness with the second hand on the gun (x, 1..4).
     // GunWeightCrisp: small aim errors pulled in faster (fine aim stays crisp, flicks swing).
     // GunWeightDroop: long gun held in one hand, the muzzle sags this many degrees (level).
-    // GunWeightRecoil: recoil as a kick into the same spring (builds up in a burst) instead
-    // of the fixed decaying kick. Developer rows, GUN TWEAKS section.
+    // Recoil goes into the same spring while gun weight is on (GunWeightRecoil retired
+    // 2026-12-14). Developer rows, GUN FEEL section.
     extern float g_GunWeight;
     extern float g_GunWeightTwoHand;
     extern bool g_GunWeightCrisp;
     extern float g_GunWeightDroop;
-    extern bool g_GunWeightRecoil;
     // GunWeightLift (user 2026-12-11: letting go of the support hand snapped the gun up,
     // weightless): one hand, the spring lifts the muzzle slower than it lets it fall
     // (stronger with weight and droop), and a long gun dips as the support hand lets go.
     extern bool g_GunWeightLift;
+    // Rapid-fire climb (plan bmvr-gun-feel, 2026-12-14; VR::UpdateVrRecoil): each shot adds
+    // heat (cools ~4 shots/s); the climb added per shot grows with heat squared up to
+    // RecoilClimb (one hand) / RecoilClimbTwoHand degrees at RecoilClimbShots of heat, plus a
+    // random sideways wander (RecoilClimbWander deg at full heat, scaled like the climb by
+    // hands). Climb returns with a 0.35 s time constant. Needs Recoil on.
+    extern float g_RecoilClimb;
+    extern float g_RecoilClimbTwoHand;
+    extern float g_RecoilClimbShots;
+    extern float g_RecoilClimbWander;
     // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).
@@ -1375,8 +1392,17 @@ namespace bmvr
     // share of the weapon script's cone: one hand on the gun / second hand on it too. 1 = game
     // (glock 1 deg, MP5 1.75 deg, .357), 0 = none. Hands & Weapons tab rows next to recoil,
     // independent of it (user 2026-12-10, issue #31).
+    // Long guns: VrSpreadOneHand / VrSpreadTwoHand; pistols (glock, .357): VrSpreadPistol*.
     extern float g_VrSpreadOneHand;
     extern float g_VrSpreadTwoHand;
+    extern float g_VrSpreadPistolOneHand;
+    extern float g_VrSpreadPistolTwoHand;
+    // Any spread row off the game's cone (the bullet hooks only act then).
+    inline bool SpreadRowsChanged()
+    {
+        return g_VrSpreadOneHand != 1.f || g_VrSpreadTwoHand != 1.f
+            || g_VrSpreadPistolOneHand != 1.f || g_VrSpreadPistolTwoHand != 1.f;
+    }
     // Show the RPG rocket whenever the RPG is loaded (stock loses it on a save load / a cut-off clip).
     extern bool g_RpgRocketShown;
     extern float g_DebugVmSeq, g_DebugVmCycle; // debug: hold the viewmodel on a sequence/cycle (-1 = off)

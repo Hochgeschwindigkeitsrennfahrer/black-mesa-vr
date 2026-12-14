@@ -827,6 +827,12 @@ public:
     int m_RecoilClip = -1;
     DWORD m_RecoilLastMs = 0;
     DWORD m_RecoilAttackMs = 0;
+    // Rapid-fire climb (g_RecoilClimb*): heat in shots (cools ~4/s), climb up (deg) and
+    // sideways (deg, + = left), added to the aim and the viewmodel basis like the kick.
+    float m_RecoilHeat = 0.f;
+    std::atomic<float> m_RecoilClimbDeg{ 0.f };
+    std::atomic<float> m_RecoilClimbYawDeg{ 0.f };
+    uint32_t m_RecoilRng = 0x9E3779B9u;
     void UpdateVrRecoil();
     // Gun weight (g_GunWeight, A/B 2026-12-11): the drawn gun's turn follows
     // the basis the hands ask for through an angular spring-damper about the
@@ -842,7 +848,7 @@ public:
     Vector m_GunWeightTo[3]{};
     bool m_GunWeightAimValid = false;
     std::atomic<bool> m_GunWeightLive{ false };
-    // Recoil through the spring (g_GunWeightRecoil): muzzle-up kick in
+    // Recoil through the spring (always while gun weight is on): muzzle-up kick in
     // degrees queued by UpdateVrRecoil, taken by the next ApplyGunWeight.
     std::atomic<float> m_GunWeightKickDeg{ 0.f };
     // Heavy lift (g_GunWeightLift): two-hand -> one-hand edge, time of the last release.

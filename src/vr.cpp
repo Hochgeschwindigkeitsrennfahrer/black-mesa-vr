@@ -7470,9 +7470,24 @@ void VR::UpdateVrRecoil()
     float kick = m_RecoilKickDeg.load(std::memory_order_relaxed) * expf(-dt / 0.12f);
     if (kick < 0.01f)
         kick = 0.f;
-    if (!bmvr::PhysicalWeapon(bmvr::g_VrRecoil) || !m_Game || m_EmptyHands)
+    // Rapid-fire climb (g_RecoilClimb*): heat cools ~4 shots/s; the climb (pitch + sideways)
+    // returns with a 0.35 s time constant, slower than the kick, so a burst walks up.
+    constexpr float kHeatCoolPerSec = 4.f, kClimbReturnSec = 0.35f;
+    m_RecoilHeat = (std::max)(0.f, m_RecoilHeat - kHeatCoolPerSec * dt);
+    const float climbKeep = expf(-dt / kClimbReturnSec);
+    float climb = m_RecoilClimbDeg.load(std::memory_order_relaxed) * climbKeep;
+    float climbYaw = m_RecoilClimbYawDeg.load(std::memory_order_relaxed) * climbKeep;
+    if (climb < 0.01f)
+        climb = 0.f;
+    if (std::fabs(climbYaw) < 0.01f)
+        climbYaw = 0.f;
+    // Recoil is part of Gun feel (plan bmvr-gun-feel, 2026-12-14): no longer needs Physical weapons.
+    if (!bmvr::g_VrRecoil || !m_Game || m_EmptyHands)
     {
         m_RecoilKickDeg.store(0.f, std::memory_order_relaxed);
+        m_RecoilClimbDeg.store(0.f, std::memory_order_relaxed);
+        m_RecoilClimbYawDeg.store(0.f, std::memory_order_relaxed);
+        m_RecoilHeat = 0.f;
         m_RecoilWeapon = nullptr;
         m_RecoilClip = -1;
         return;
@@ -7503,9 +7518,30 @@ void VR::UpdateVrRecoil()
         const float hands = twoHand ? (pistolGrip ? (std::min)(1.f, two * 5.f / 3.f) : two) : 1.f;
         const int shots = (std::min)(m_RecoilClip - clip, 3);
         const float add = perShot * static_cast<float>(shots) * hands * bmvr::g_VrRecoilScale;
-        // Recoil through gun weight: the kick goes into the gun's spring
-        // (ApplyGunWeight), the fixed kick stays at rest.
-        const bool viaSpring = bmvr::g_GunWeightRecoil && m_GunWeightLive.load(std::memory_order_relaxed);
+        // Rapid-fire climb: per shot, heat + 1, then climb by the full-heat amount times
+        // (heat / shots-to-full)^2, so it starts near nothing and grows smoothly. Slow guns
+        // (.357, shotgun) cool between shots and never heat up.
+        float climbAdd = 0.f, yawAdd = 0.f;
+        {
+            const float full = twoHand ? bmvr::g_RecoilClimbTwoHand : bmvr::g_RecoilClimb;
+            const float toFull = (std::max)(2.f, bmvr::g_RecoilClimbShots);
+            const float handShare = bmvr::g_RecoilClimb > 0.f ? full / bmvr::g_RecoilClimb : 0.f;
+            for (int i = 0; i < shots; ++i)
+            {
+                m_RecoilHeat = (std::min)(m_RecoilHeat + 1.f, toFull * 1.5f);
+                const float h = (std::min)(1.f, m_RecoilHeat / toFull);
+                climbAdd += full * h * h;
+                // Sideways: random direction, same heat curve, scaled by hands like the climb.
+                m_RecoilRng = m_RecoilRng * 1664525u + 1013904223u;
+                const float r = static_cast<float>((m_RecoilRng >> 8) & 0xFFFF) / 65535.f * 2.f - 1.f;
+                yawAdd += bmvr::g_RecoilClimbWander * handShare * h * h * r;
+            }
+            climb = (std::min)(climb + climbAdd, 10.f);
+            climbYaw = std::clamp(climbYaw + yawAdd, -4.f, 4.f);
+        }
+        // Recoil through gun weight: while gun weight is on the kick always goes into the gun's
+        // spring (ApplyGunWeight), the fixed kick stays at rest; weight off = the fixed kick.
+        const bool viaSpring = m_GunWeightLive.load(std::memory_order_relaxed);
         if (viaSpring)
             m_GunWeightKickDeg.store((std::min)(m_GunWeightKickDeg.load(std::memory_order_relaxed) + add, 15.f),
                 std::memory_order_relaxed);
@@ -7517,14 +7553,16 @@ void VR::UpdateVrRecoil()
             ++s_recoilLog;
             // aim = the firing pitch before this shot's kick is stored
             // (Source: negative = up), for checking the kick direction.
-            Game::logMsg("VR recoil: %d shot(s) +%.1f deg (%s, x%.2f) -> %s %.1f deg, aim pitch %.1f",
+            Game::logMsg("VR recoil: %d shot(s) +%.1f deg (%s, x%.2f) -> %s %.1f deg, heat %.1f, climb +%.2f = %.2f deg, sideways %.2f deg, aim pitch %.1f",
                 shots, add, twoHand ? "two hands" : "one hand", hands, viaSpring ? "gun weight spring" : "kick",
-                viaSpring ? add : kick, GetAimAngles().x);
+                viaSpring ? add : kick, m_RecoilHeat, climbAdd, climb, climbYaw, GetAimAngles().x);
         }
     }
     m_RecoilWeapon = weapon;
     m_RecoilClip = clip;
     m_RecoilKickDeg.store(kick, std::memory_order_relaxed);
+    m_RecoilClimbDeg.store(climb, std::memory_order_relaxed);
+    m_RecoilClimbYawDeg.store(climbYaw, std::memory_order_relaxed);
 }
 
 void VR::UpdateButtonMap()
@@ -9073,8 +9111,17 @@ QAngle VR::GetAimAngles() const
     // Trim the shot direction only. The viewmodel keeps its tuned pose, so a
     // grip that consistently lands low is corrected without rotating models.
     aim.x -= bmvr::g_AimPitchOffset;
-    // VR recoil: up = negative pitch (the viewmodel basis gets the same kick).
-    aim.x -= m_RecoilKickDeg.load(std::memory_order_relaxed);
+    // VR recoil: up = negative pitch (the viewmodel basis gets the same kick), plus the
+    // rapid-fire climb; sideways climb = yaw (positive = left, as the viewmodel turn below).
+    aim.x -= m_RecoilKickDeg.load(std::memory_order_relaxed) + m_RecoilClimbDeg.load(std::memory_order_relaxed);
+    if (const float yaw = m_RecoilClimbYawDeg.load(std::memory_order_relaxed); yaw != 0.f)
+    {
+        // About the aim's own up, after the pitch, in the same order as the viewmodel basis.
+        Vector f, r, u;
+        QAngle::AngleVectors(aim, &f, &r, &u);
+        f = VectorRotate(f, u, yaw);
+        QAngle::VectorAngles(f, u, aim);
+    }
     if (aim.x > 180.f) aim.x -= 360.f;
     if (aim.x < -180.f) aim.x += 360.f;
     if (aim.x > 89.f) aim.x = 89.f;
@@ -18527,12 +18574,20 @@ void VR::ApplyViewmodelBasisOffsets()
     ApplyGunWeight();
     // VR recoil: muzzle up around the gun hand (after the two-hand aim, so it
     // shows with both hands too; GetAimAngles' two-hand path reads this basis).
-    if (const float kick = m_RecoilKickDeg.load(std::memory_order_relaxed); kick > 0.f)
+    if (const float kick = m_RecoilKickDeg.load(std::memory_order_relaxed) + m_RecoilClimbDeg.load(std::memory_order_relaxed);
+        kick > 0.f)
     {
         // VectorRotate about Right with a positive angle = muzzle up
         // (headless: -kick pitched the two-hand aim down).
         m_ViewmodelForward = VectorRotate(m_ViewmodelForward, m_ViewmodelRight, kick);
         m_ViewmodelUp = VectorRotate(m_ViewmodelUp, m_ViewmodelRight, kick);
+    }
+    // Rapid-fire sideways climb: about the gun's up (Rodrigues, positive = muzzle left = yaw +,
+    // as GetAimAngles' one-hand path adds it).
+    if (const float yaw = m_RecoilClimbYawDeg.load(std::memory_order_relaxed); yaw != 0.f)
+    {
+        m_ViewmodelForward = VectorRotate(m_ViewmodelForward, m_ViewmodelUp, yaw);
+        m_ViewmodelRight = VectorRotate(m_ViewmodelRight, m_ViewmodelUp, yaw);
     }
 }
 
@@ -18595,10 +18650,9 @@ void VR::ApplyGunWeight()
     if (on != s_logOn || (on && key != s_logKey))
     {
         if (on)
-            Game::logMsg("Gun weight: on (%s, weight %.1f, %.1f rad/s one hand, two hands x%.2f stiffer, crisp %s, droop %.1f deg, recoil %s)",
+            Game::logMsg("Gun weight: on (%s, weight %.1f, %.1f rad/s one hand, two hands x%.2f stiffer, crisp %s, droop %.1f deg, recoil through the spring)",
                 key.c_str(), amount, w0 / amount, std::clamp(bmvr::g_GunWeightTwoHand, 1.f, 4.f),
-                bmvr::g_GunWeightCrisp ? "on" : "off", bmvr::g_GunWeightDroop,
-                bmvr::g_GunWeightRecoil ? "through the spring" : "fixed kick");
+                bmvr::g_GunWeightCrisp ? "on" : "off", bmvr::g_GunWeightDroop);
         else
             Game::logMsg("Gun weight: off");
         s_logOn = on;
@@ -18632,7 +18686,7 @@ void VR::ApplyGunWeight()
         const float level = VectorNormalize(ax);
         if (level > 0.01f)
         {
-            const float ang = std::clamp(bmvr::g_GunWeightDroop, 0.f, 6.f) * level * (3.14159265f / 180.f);
+            const float ang = std::clamp(bmvr::g_GunWeightDroop, 0.f, 12.f) * level * (3.14159265f / 180.f);
             for (Vector& v : Tt)
                 v = rot(v, ax, ang);
         }
@@ -18661,7 +18715,7 @@ void VR::ApplyGunWeight()
         // slower still and a long gun first dips (the weight lands on the wrist).
         const bool longGun = m_VmClass.twoHand && !m_VmClass.offhandPistol;
         const bool lift = bmvr::g_GunWeightLift && !twoHand;
-        const float droopDeg = longGun ? std::clamp(bmvr::g_GunWeightDroop, 0.f, 6.f) : 0.f;
+        const float droopDeg = longGun ? std::clamp(bmvr::g_GunWeightDroop, 0.f, 12.f) : 0.f;
         float liftScale = 1.f;
         if (lift)
             liftScale = 1.f / (1.f + (longGun ? 0.3f : 0.15f) * amount + 0.06f * droopDeg);
