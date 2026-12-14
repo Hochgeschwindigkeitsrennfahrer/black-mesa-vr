@@ -4079,11 +4079,11 @@ void VR::CheckTerrainBlendCvars()
     if (!m_TerrainToastShown && m_VrPhase == VrPhase::Gameplay && !ToastVisible())
     {
         m_TerrainToastShown = true;
-        // Plain words for players (the cvar is in the log line above); the
-        // video menu's lights quality 3+ is what turns it on.
+        // Plain words for players. Set by the video menu (lights quality 3+)
+        // or by addons, so name the cvar rather than a menu option.
         ShowToast("PERFORMANCE TIP: TERRAIN BLEND", 12000,
-            "Full terrain blending is on: ~2.5 ms per frame in VR.\n"
-            "More FPS: lower lights quality in Video, then reload.");
+            "Full terrain blending is very inefficient in VR.\n"
+            "For better performance, type r_4way_minimal_mode 2 in the console.");
         Game::logMsg("Terrain blend: full 4-way blend toast shown");
     }
 }
