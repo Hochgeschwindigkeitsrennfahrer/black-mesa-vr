@@ -1463,6 +1463,7 @@ void VR::Recenter(const char* why)
 {
     m_HmdOriginLatched = false;
     m_CrouchView.carryZero = false;   // explicit: the head here is the new standing height
+    m_WalkTurnRefPending = true;      // Walk direction "Turn only": forward = where the head faces now
     m_MenuPanelPoseValid = false;
     ++m_MenuOverlayEpoch;
     Game::logMsg("Recenter (%s)", why);
@@ -1600,7 +1601,7 @@ void VR::ToggleEmptyHands()
         Game::logMsg("Right-stick tap: weapon entity=%d", prev);
     }
     // No menu sound: the quick swap never opens the weapon menu.
-    PulseHandHaptic(WeaponMenuHandRole(), 900, 0.35f);
+    Buzz(bmvr::haptics::Ev::QuickSwap, WeaponMenuHandRole());
 }
 
 void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
@@ -1642,7 +1643,7 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
             m_WeaponMenuOpenedThisHold = true;
             m_WeaponMenuLatched = false;
             m_WeaponMenuHover = -1;
-            PulseHandHaptic(WeaponMenuHandRole(), 900, 0.35f);
+            Buzz(bmvr::haptics::Ev::WheelOpen, WeaponMenuHandRole());
             Game::logMsg("Weapon menu opened (right stick hold)");
         }
     }
@@ -2802,12 +2803,9 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
 
 bool VR::UpdateWeaponFireHaptics()
 {
+    PumpHaptics();
     if (!m_Game || !m_GameplayEligible || PauseUiActive())
-    {
-        m_HapticFollowUpMs = 0;
         return false;
-    }
-    PumpHapticFollowUp();
     C_BaseEntity* vm = m_Game->GetViewModelEntity();
     C_BaseEntity* weapon = m_Game->GetActiveWeaponEntity();
     if (weapon != m_LastFireWeapon)
@@ -2867,93 +2865,8 @@ bool VR::UpdateWeaponFireHaptics()
     // drop: it must not cut the pattern short.
     if (m_LastShotHapticMs != 0 && now - m_LastShotHapticMs < 300 && m_LastFireClip == 0)
         return true;
-    PulseHandHaptic(GunHandRole(), 2500, 0.85f);
-    // Support hand on the gun (user 2026-12-13): the shot through it too, a little weaker.
-    if (const auto support = SupportHandRole(); support != vr::TrackedControllerRole_Invalid)
-        PulseHandHaptic(support, 2500, 0.6f);
+    BuzzShot();
     return true;
-}
-
-void VR::StartLastShotHaptic()
-{
-    const auto hand = GunHandRole();
-    const float amp = std::clamp(bmvr::g_LastShotHapticStrength, 0.05f, 1.f);
-    const int mode = static_cast<int>(bmvr::g_LastShotHaptic + 0.5f);
-    static int s_log;
-    if (s_log < 20)
-    {
-        Game::logMsg("Last shot haptic mode=%d amp=%.2f bridge=%d", mode, amp, m_OpenXrHelperBridgeActive ? 1 : 0);
-        ++s_log;
-    }
-    if (mode == 2)
-    {
-        // One longer buzz.
-        m_HapticFollowUpMs = 0;
-        PulseHandHapticSeconds(hand, 0.22f, amp);
-        return;
-    }
-    // The support hand on the gun feels the shot itself (as UpdateWeaponFireHaptics); the
-    // empty-gun pattern stays on the trigger hand.
-    if (const auto support = SupportHandRole(); support != vr::TrackedControllerRole_Invalid)
-        PulseHandHapticSeconds(support, 0.06f, amp * 0.7f);
-    // Double: the shot buzz, then a second one right after it.
-    PulseHandHapticSeconds(hand, 0.06f, amp);
-    m_HapticFollowUpMs = GetTickCount() + 120;
-    m_HapticFollowUpSec = 0.06f;
-    m_HapticFollowUpAmp = amp;
-    m_HapticFollowUpRole = vr::TrackedControllerRole_Invalid;
-}
-
-void VR::StartDryFireHaptic()
-{
-    const auto hand = GunHandRole();
-    const float amp = std::clamp(bmvr::g_DryFireHapticStrength, 0.05f, 1.f);
-    const int mode = static_cast<int>(bmvr::g_DryFireHaptic + 0.5f);
-    static int s_log;
-    if (s_log < 20 && mode != 0)
-    {
-        Game::logMsg("Dry fire haptic mode=%d amp=%.2f bridge=%d", mode, amp, m_OpenXrHelperBridgeActive ? 1 : 0);
-        ++s_log;
-    }
-    if (mode == 1)
-    {
-        m_HapticFollowUpMs = 0;
-        PulseHandHapticSeconds(hand, 0.045f, amp);
-    }
-    else if (mode == 2)
-    {
-        // "Nope": the use-deny click (0.045 s), shorter and twice in quick succession.
-        PulseHandHapticSeconds(hand, 0.035f, amp);
-        m_HapticFollowUpMs = GetTickCount() + 85;
-        m_HapticFollowUpSec = 0.035f;
-        m_HapticFollowUpAmp = amp;
-        m_HapticFollowUpRole = vr::TrackedControllerRole_Invalid;
-    }
-}
-
-void VR::PumpHapticFollowUp()
-{
-    if (m_HapticFollowUpMs == 0)
-        return;
-    if (static_cast<long>(GetTickCount() - m_HapticFollowUpMs) < 0)
-        return;
-    m_HapticFollowUpMs = 0;
-    const auto role = m_HapticFollowUpRole != vr::TrackedControllerRole_Invalid
-        ? m_HapticFollowUpRole : GunHandRole();
-    m_HapticFollowUpRole = vr::TrackedControllerRole_Invalid;
-    PulseHandHapticSeconds(role, m_HapticFollowUpSec, m_HapticFollowUpAmp);
-}
-
-void VR::StartDenyHaptic()
-{
-    // Same "nope" as dry-fire mode 2, but always on and on the wheel hand.
-    const auto hand = WeaponMenuHandRole();
-    const float amp = 0.5f;
-    PulseHandHapticSeconds(hand, 0.035f, amp);
-    m_HapticFollowUpMs = GetTickCount() + 85;
-    m_HapticFollowUpSec = 0.035f;
-    m_HapticFollowUpAmp = amp;
-    m_HapticFollowUpRole = hand;
 }
 
 void VR::AfterCreateMoveFireHaptics()
@@ -2993,155 +2906,6 @@ void VR::AfterCreateMoveFireHaptics()
     }
     if (attackEdge)
         m_PendingFireHaptic.store(1, std::memory_order_release);
-}
-
-void VR::PulseHandHapticSeconds(vr::ETrackedControllerRole hand, float seconds, float amplitude)
-{
-    if (!bmvr::g_Haptics || IsMenuUp())
-        return;
-    if (m_OpenXrHelperBridgeActive)
-    {
-        const uint32_t openXrHand = (hand == vr::TrackedControllerRole_LeftHand)
-            ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT;
-        // 45 ms floor: was the helper's, which now passes shorter pulses for the haptic test.
-        L4D2VR_PublishOpenXrHapticRequest(openXrHand, std::clamp(seconds, 0.045f, 0.5f), 160.0f, amplitude);
-        return;
-    }
-}
-
-namespace
-{
-    struct HapticTestStep { float amp, hz, ms; };
-    struct HapticTestRun
-    {
-        const char* name = nullptr;
-        std::vector<HapticTestStep> steps;
-        size_t next = 0;
-        DWORD nextMs = 0;
-        DWORD gapMs = 900;
-        bool done = true;
-        char status[96] = "idle";
-    };
-    HapticTestRun g_HapticTest;
-}
-
-const char* bmvr::HapticTestStatusText()
-{
-    return g_HapticTest.status;
-}
-
-void VR::StartHapticTest(int kind)
-{
-    const float amp = std::clamp(bmvr::g_HapticTestAmp, 0.05f, 1.f);
-    const float hz = std::clamp(bmvr::g_HapticTestFreq, 0.f, 1000.f);
-    const float ms = std::clamp(bmvr::g_HapticTestMs, 1.f, 500.f);
-    HapticTestRun& t = g_HapticTest;
-    t.steps.clear();
-    t.next = 0;
-    t.gapMs = 900;
-    switch (kind)
-    {
-    case 0:
-        t.name = "buzz";
-        t.steps.push_back({ amp, hz, ms });
-        break;
-    case 1:
-        // Yours, then what a shot sends today (PulseHandHaptic 2500 us @0.85).
-        t.name = "yours, then a shot";
-        t.steps.push_back({ amp, hz, ms });
-        t.steps.push_back({ 0.85f, 160.f, 45.f });
-        break;
-    case 2:
-        t.name = "strength steps";
-        for (int i = 1; i <= 10; ++i)
-            t.steps.push_back({ i * 0.1f, hz, ms });
-        break;
-    case 3:
-        t.name = "length steps";
-        for (float l : { 5.f, 10.f, 15.f, 20.f, 30.f, 45.f, 70.f, 100.f, 150.f, 200.f })
-            t.steps.push_back({ amp, hz, l });
-        break;
-    case 4:
-        t.name = "frequency steps";
-        for (float f : { 0.f, 40.f, 80.f, 120.f, 160.f, 200.f, 250.f, 320.f, 500.f, 1000.f })
-            t.steps.push_back({ amp, f, ms });
-        break;
-    default:
-        return;
-    }
-    // After the panel's own click tick (UpdateSettingsPanel) has played out.
-    t.nextMs = GetTickCount() + 500;
-    t.done = false;
-    strcpy_s(t.status, "starting...");
-    Game::logMsg("Haptic test: %s, %d step(s), hand %s, bridge=%d", t.name, static_cast<int>(t.steps.size()),
-        bmvr::g_HapticTestHand >= 1.5f ? "both" : bmvr::g_HapticTestHand >= 0.5f ? "left" : "right",
-        m_OpenXrHelperBridgeActive ? 1 : 0);
-    m_SettingsDirty = true;
-}
-
-void VR::PumpHapticTest()
-{
-    HapticTestRun& t = g_HapticTest;
-    if (t.done || static_cast<long>(GetTickCount() - t.nextMs) < 0)
-        return;
-    // One gap after the last step: the end is shown, so a step that is not felt
-    // never looks like the end of the test.
-    if (t.next >= t.steps.size())
-    {
-        t.done = true;
-        _snprintf(t.status, sizeof(t.status) - 1, "DONE (%d of %d)",
-            static_cast<int>(t.steps.size()), static_cast<int>(t.steps.size()));
-        Game::logMsg("Haptic test: %s done", t.name);
-        m_SettingsDirty = true;
-        return;
-    }
-    const HapticTestStep s = t.steps[t.next++];
-    t.nextMs = GetTickCount() + t.gapMs;
-    const int hand = static_cast<int>(bmvr::g_HapticTestHand + 0.5f);
-    if (m_OpenXrHelperBridgeActive)
-    {
-        if (hand != 1)
-            L4D2VR_PublishOpenXrHapticRequest(L4D2VR_OPENXR_HAND_RIGHT, s.ms / 1000.f, s.hz, s.amp);
-        if (hand != 0)
-            L4D2VR_PublishOpenXrHapticRequest(L4D2VR_OPENXR_HAND_LEFT, s.ms / 1000.f, s.hz, s.amp);
-    }
-    char hz[16];
-    if (s.hz > 0.f)
-        _snprintf(hz, sizeof(hz) - 1, "%.0f Hz", s.hz);
-    else
-        strcpy_s(hz, "default");
-    // The row fits ~28 characters: no test name (the button says which one).
-    _snprintf(t.status, sizeof(t.status) - 1, "%d/%d: %.2f, %s, %.0f ms%s", static_cast<int>(t.next),
-        static_cast<int>(t.steps.size()), s.amp, hz, s.ms, m_OpenXrHelperBridgeActive ? "" : " (no helper)");
-    Game::logMsg("Haptic test: %s step %d/%d amp=%.2f freq=%s len=%.0f ms", t.name, static_cast<int>(t.next),
-        static_cast<int>(t.steps.size()), s.amp, hz, s.ms);
-    m_SettingsDirty = true;
-}
-
-void VR::PulseHandHaptic(vr::ETrackedControllerRole hand, unsigned short durationUs, float amplitude)
-{
-    if (!bmvr::g_Haptics)
-        return;
-    if (IsMenuUp())
-        return;
-    const uint32_t openXrHand = (hand == vr::TrackedControllerRole_LeftHand)
-        ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT;
-    if (m_OpenXrHelperBridgeActive)
-    {
-        // durationUs <= 3999: a click length (the old OpenVR TriggerHapticPulse scale, 1-3999).
-        // OpenXR duration is real vibration time; 2ms is below SteamVR's floor.
-        float seconds = durationUs / 1000000.0f;
-        if (durationUs <= 3999)
-            seconds = std::clamp(durationUs / 3999.0f * 0.07f, 0.045f, 0.09f);
-        L4D2VR_PublishOpenXrHapticRequest(openXrHand, seconds, 160.0f, amplitude);
-        static int s_hapticLog;
-        if (s_hapticLog < 8)
-        {
-            Game::logMsg("OpenXR haptic hand=%u dur=%.3fs amp=%.2f", openXrHand, seconds, amplitude);
-            ++s_hapticLog;
-        }
-        return;
-    }
 }
 
 const char* VR::WeaponMenuDrawSoundName(int kind) const

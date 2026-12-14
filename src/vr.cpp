@@ -7426,13 +7426,11 @@ void VR::ApplyTurnStick(float stickX, float deltaMs)
         {
             offset -= bmvr::g_SnapTurnAngle;
             m_PressedTurn = true;
-            PulseAimHaptic(1800);
         }
         else if (!m_PressedTurn && stickX < -0.5f)
         {
             offset += bmvr::g_SnapTurnAngle;
             m_PressedTurn = true;
-            PulseAimHaptic(1800);
         }
         else if (stickX < 0.3f && stickX > -0.3f)
             m_PressedTurn = false;
@@ -7877,7 +7875,7 @@ void VR::ProcessInput()
         if (pendingFire == 2)
             StartDryFireHaptic();
         else if (pendingFire)
-            PulseHandHaptic(GunHandRole(), 2500, 0.85f);
+            BuzzShot();
     }
 
     {
@@ -7967,7 +7965,7 @@ void VR::ProcessInput()
                 MagReload::g_DetonateHeldMs.store(nowMs ? nowMs : 1, std::memory_order_relaxed);
                 // Detonator click (user 2026-11-22): a buzz on the press.
                 if (!s_detWas)
-                    PulseHandHaptic(GunHandRole(), 1500, 0.7f);
+                    Buzz(bmvr::haptics::Ev::Detonator, GunHandRole());
                 s_detWas = true;
             }
             else
@@ -8419,12 +8417,12 @@ void VR::ProcessInput()
     if (atk2 && !s_atk2)
     {
         if (!melee)
-            PulseAimHaptic(1600);
+            Buzz(bmvr::haptics::Ev::ButtonTick, AimControllerRole());
         m_WeaponActionAnimUntilMs = GetTickCount() + 450;
     }
     if (reload && !s_reload)
     {
-        PulseAimHaptic(1200);
+        Buzz(bmvr::haptics::Ev::ButtonTick, AimControllerRole());
         m_WeaponActionAnimUntilMs = GetTickCount() + 2800;
     }
     if (use && !s_use)
@@ -8435,12 +8433,12 @@ void VR::ProcessInput()
         const auto aimRole = AimControllerRole();
         const auto offRole = aimRole == vr::TrackedControllerRole_LeftHand
             ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand;
-        PulseHandHaptic(offHandUse ? offRole : aimRole, 900, 0.6f);
+        Buzz(bmvr::haptics::Ev::UsePress, offHandUse ? offRole : aimRole);
     }
     if (nextHeld && !s_next)
-        PulseAimHaptic(800);
+        Buzz(bmvr::haptics::Ev::ButtonTick, AimControllerRole());
     if (prevHeld && !s_prevItem)
-        PulseAimHaptic(800);
+        Buzz(bmvr::haptics::Ev::ButtonTick, AimControllerRole());
     s_atk = atk;
     s_atk2 = atk2;
     s_reload = reload;
@@ -9571,7 +9569,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             s_climbHand = h;
             s_anchored = false;
             s_climbLog = 0;   // a fresh grab logs its climb steps again
-            PulseHandHaptic(role(h), 1500, 0.4f);
+            Buzz(bmvr::haptics::Ev::LadderGrab, role(h));
             if (h == gunHand && gunOut)
             {
                 m_EmptyHands = true;
@@ -11523,7 +11521,7 @@ void VR::UpdateChargerHaptics()
     {
         if (!tick[h])
             continue;
-        PulseHandHapticSeconds(h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand, 0.03f, 0.35f);
+        Buzz(bmvr::haptics::Ev::ChargerTick, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         if (s_log < 6)
         {
             ++s_log;
@@ -18238,6 +18236,8 @@ void VR::NoteViewmodelModel(const char* modelName)
         if (m_VmClass.revolver) flags |= kVmFlag357;
         if (m_VmClass.numpadKey == "snark") flags |= kVmFlagSnark;
         if (m_VmClass.numpadKey == "satchel") flags |= kVmFlagSatchel;
+        if (m_VmClass.numpadKey == "gauss") flags |= kVmFlagTau;
+        if (m_VmClass.numpadKey == "hgun") flags |= kVmFlagHivehand;
         if (m_VmClass.numpadKey == "gauss" || m_VmClass.numpadKey == "gluon") flags |= kVmFlagSideHandle;
         m_VmClassFlags.store(flags, std::memory_order_relaxed);
         Game::logMsg("Viewmodel model %s", modelName);
@@ -19122,7 +19122,7 @@ void VR::ApplyTwoHandWeaponAim()
         static bool s_wasInZone = false;
         const bool inZone = !m_TwoHandActive && (inSupport || inUnder);
         if (inZone && !s_wasInZone)
-            PulseHandHaptic(leftHanded ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand, 600, 0.3f);
+            Buzz(bmvr::haptics::Ev::Hover, leftHanded ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand);
         s_wasInZone = inZone;
 
         // Debug tab "Show grip zones": the zones above as boxes in tracking
@@ -19235,9 +19235,9 @@ void VR::ApplyTwoHandWeaponAim()
             m_TwoHandGrabGy = gy;
             m_TwoHandGrabGz = gz;
             m_TwoHandSmoothValid = false;
-            PulseHandHaptic(leftHanded
+            Buzz(bmvr::haptics::Ev::TwoHandGrab, leftHanded
                 ? vr::TrackedControllerRole_RightHand
-                : vr::TrackedControllerRole_LeftHand, 2200, 0.55f);
+                : vr::TrackedControllerRole_LeftHand);
         }
         else if (squeezeEdge)
         {
@@ -19455,11 +19455,11 @@ void VR::ApplyTwoHandWeaponAim()
 }
 
 // Walk direction "Body": where stick forward goes for a roomscale player. Like
-// the holster body yaw (same dead zone, hard limit, delay, speed), but it never
-// catches up while the stick is pushed: looking around while walking keeps the
-// direction, a real turn in the room is followed once the player stands or
-// looks past the hard limit. No holster lock: reaching for a slot does not
-// matter for walking.
+// the holster body yaw (same dead zone, hard limit, delay, speed), but the
+// delay also holds while walking (the holster one catches up at once then):
+// a glance shorter than the delay does not steer, a held turn does, a look
+// past the hard limit drags it along at once. No holster lock: reaching for a
+// slot does not matter for walking.
 void VR::UpdateWalkBodyYaw()
 {
     using Clock = std::chrono::steady_clock;
@@ -19498,14 +19498,8 @@ void VR::UpdateWalkBodyYaw()
         body += (delta > 0.f ? 1.f : -1.f) * (std::fabs(delta) - hardLimit);
         delta = deltaAngle(body, headYaw);
     }
-    const bool walking = std::fabs(m_WalkForward.load(std::memory_order_acquire)) > 0.f
-        || std::fabs(m_WalkSide.load(std::memory_order_acquire)) > 0.f;
-    if (walking)
-    {
-        s_offsetSec = 0.f;
-        s_catchingUp = false;
-    }
-    else
+    // Walking or not: a turn held past the dead zone for the delay is a body
+    // turn (user 2026-12-14: never catching up while walking felt wrong).
     {
         const float absDelta = std::fabs(delta);
         s_offsetSec = absDelta > bmvr::g_BodyYawDeadzoneDeg ? s_offsetSec + dt : 0.f;
@@ -19526,7 +19520,11 @@ float VR::WalkYaw(float headYaw) const
 {
     const int mode = static_cast<int>(bmvr::g_WalkDirection + 0.5f);
     if (mode == 2)
-        return PairYaw();
+    {
+        // Forward = where the head faced at the last recenter, turned by the stick.
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        return PairYaw() + m_WalkTurnRefYawDeg;
+    }
     if (mode == 1)
         return PairYaw() + m_WalkBodyYawDeg.load(std::memory_order_relaxed);
     return headYaw;
@@ -19979,7 +19977,7 @@ void VR::UpdateGestureZoneDrag(bool tabShown)
                 m_ZoneDrag.hand = -1;
                 m_SettingsChanged = true;
                 m_SettingsDirty = true;
-                PulseHandHaptic(role, 900, 0.3f);
+                Buzz(bmvr::haptics::Ev::GestureDragEnd, role);
                 continue;
             }
             const int z = m_ZoneDrag.zone;
@@ -20065,7 +20063,7 @@ void VR::UpdateGestureZoneDrag(bool tabShown)
                 m_ZoneDrag.startCm[2] = bmvr::g_GestureHipUpCm[leftBox != bmvr::g_LeftHanded ? 0 : 1];
             }
             m_SettingsChanged = true;
-            PulseHandHaptic(role, 2000, 0.6f);
+            Buzz(bmvr::haptics::Ev::GestureDragStart, role);
             Game::logMsg("Gesture zone %d taken with the %s grip", z, h == 0 ? "left" : "right");
         }
     }
@@ -20157,7 +20155,7 @@ bool VR::UpdateShoulderGestures(bool paused)
         if (!z.armed && now - z.enteredMs >= dwellMs && !z.gripDown)
         {
             z.armed = true;
-            PulseHandHaptic(role, 1200, 0.3f);
+            Buzz(bmvr::haptics::Ev::ZoneArmed, role);
         }
         if (grip >= 0.6f && !z.gripDown)
         {
@@ -20188,7 +20186,7 @@ bool VR::UpdateShoulderGestures(bool paused)
             {
                 z.pulseMs = now;
                 const float t = static_cast<float>(held) / static_cast<float>(holdMs);
-                PulseHandHaptic(role, static_cast<unsigned short>(500 + 2500 * t), 0.15f + 0.5f * t);
+                Buzz(bmvr::haptics::Ev::ZoneHold, role, 0.25f + 0.75f * t);
             }
         }
         return false;
@@ -20226,7 +20224,7 @@ bool VR::UpdateShoulderGestures(bool paused)
         }
         if (!step(s_left[z], in, leftGrip, OffHandRole(), 250, a == bmvr::kGestureQuickLoad ? 1000 : 0))
             continue;
-        PulseHandHaptic(OffHandRole(), 3000, 0.8f);
+        Buzz(bmvr::haptics::Ev::ZoneAction, OffHandRole());
         switch (a)
         {
         case bmvr::kGestureQuickSave:
@@ -20329,7 +20327,7 @@ bool VR::UpdateShoulderGestures(bool paused)
         kv.emplace_back(bmvr::GestureDynKey(z), std::to_string(heldW));
         const bool ok = bmvr::WriteVrConfigValues(kv, {});
         ToggleEmptyHands();
-        PulseHandHaptic(GunHandRole(), 3000, 0.8f);
+        Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
         Game::logMsg("Dynamic holster: %s put away at the %s (was %s%s%s), config %s",
             bmvr::GestureWeaponName(heldW), bmvr::GestureZoneName(z), oldW >= 0 ? bmvr::GestureWeaponName(oldW) : "empty",
             swapped >= 0 ? ", that weapon moves to the " : "", swapped >= 0 ? bmvr::GestureZoneName(swapped) : "",
@@ -20348,7 +20346,7 @@ bool VR::UpdateShoulderGestures(bool paused)
             if (m_EmptyHands)
             {
                 m_EmptyHands = false;
-                PulseHandHaptic(GunHandRole(), 3000, 0.8f);
+                Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
                 Game::logMsg("Grab gesture: %s already active, hands -> weapon", label);
                 return;
             }
@@ -20358,7 +20356,7 @@ bool VR::UpdateShoulderGestures(bool paused)
             // toggle, off by default; user: the toggle bought nothing and
             // made Dynamic zones awkward).
             ToggleEmptyHands();
-            PulseHandHaptic(GunHandRole(), 3000, 0.8f);
+            Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
             Game::logMsg("Holster gesture: %s put back, empty hands", label);
             return;
         }
@@ -20368,7 +20366,7 @@ bool VR::UpdateShoulderGestures(bool paused)
                 continue;
             m_EmptyHands = false;
             m_PendingWeaponSelect.store(inv[i].entityIndex, std::memory_order_release);
-            PulseHandHaptic(GunHandRole(), 3000, 0.8f);
+            Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
             float along, lateral, height;
             ZoneCoords(GunHandPhysPosAbs(), along, lateral, height);
             Game::logMsg("Grab gesture: %s entity=%d (hand %.2f m ahead, %.2f m up, %.2f m right of the %s; head %+.0f deg off the body)",
@@ -21682,10 +21680,6 @@ void VR::ResolveWeaponViewmodelPose(float& ox, float& oy, float& oz, float& ax, 
     vm_numpad::ApplyKey(key, ox, oy, oz, ax, ay, az);
 }
 
-void VR::PulseAimHaptic(unsigned short durationUs)
-{
-    PulseHandHaptic(AimControllerRole(), durationUs, 0.6f);
-}
 
 void VR::ApplyVrQualityOfLifeCvars()
 {
@@ -27109,6 +27103,11 @@ void VR::UpdateTracking()
             }
             cv.carryZero = false;
             m_HmdAngAbsZero = m_HmdAngAbs;
+            if (m_WalkTurnRefPending)
+            {
+                m_WalkTurnRefYawDeg = m_HmdAngAbs.y;
+                m_WalkTurnRefPending = false;
+            }
             m_HmdOriginLatched = true;
             m_PrevAppliedHmdYaw = m_HmdAngAbs.y;
             m_PrevAppliedHmdPitch = m_HmdAngAbs.x;
@@ -27437,79 +27436,6 @@ std::atomic<bool> MagReload::g_PinThrown{ false };
 // arm winds up; press and let go of the trigger to throw (hand velocity as
 // before). Alt-fire (roll) is left to the game. A thrown grenade's successor
 // comes with its pin (dGrenadeCreate sets g_PinThrown).
-namespace
-{
-    struct QueuedHaptic { DWORD at; vr::ETrackedControllerRole hand; unsigned short us; float amp; };
-    QueuedHaptic g_HapticQueue[8]{};
-}
-
-void VR::PumpHapticQueue()
-{
-    const DWORD now = GetTickCount();
-    for (auto& q : g_HapticQueue)
-    {
-        if (q.at != 0 && static_cast<int>(now - q.at) >= 0)
-        {
-            PulseHandHaptic(q.hand, q.us, q.amp);
-            q.at = 0;
-            static int s_qLog;
-            if (s_qLog++ < 20)
-                Game::logMsg("Reload haptic: second tick (%s hand)", q.hand == vr::TrackedControllerRole_LeftHand ? "left" : "right");
-        }
-    }
-}
-
-void VR::ReloadHaptic(ReloadFeel feel)
-{
-    const auto L = OffHandRole();
-    const auto R = GunHandRole();
-    auto later = [&](DWORD ms, vr::ETrackedControllerRole hand, unsigned short us, float amp) {
-        for (auto& q : g_HapticQueue)
-        {
-            if (q.at == 0)
-            {
-                const DWORD at = GetTickCount() + ms;
-                q = { at ? at : 1, hand, us, amp };
-                return;
-            }
-        }
-    };
-    static const char* kFeel[] = { "seat", "shell in", "chamber", "pin taken", "pin pulled", "grab" };
-    Game::logMsg("Reload haptic: %s", kFeel[static_cast<int>(feel)]);
-    switch (feel)
-    {
-    case ReloadFeel::Seat:
-        // Click-clack: the hand pushing it home, the gun taking it, then the
-        // catch.
-        PulseHandHaptic(L, 3999, 1.f);
-        PulseHandHaptic(R, 2500, 0.65f);
-        later(70, L, 1200, 0.55f);
-        later(70, R, 800, 0.35f);
-        break;
-    case ReloadFeel::ShellIn:
-        PulseHandHaptic(L, 2800, 0.85f);
-        PulseHandHaptic(R, 1000, 0.35f);
-        later(55, L, 600, 0.3f);
-        break;
-    case ReloadFeel::Chamber:
-        PulseHandHaptic(L, 2500, 0.8f);
-        PulseHandHaptic(R, 2500, 0.75f);
-        later(60, R, 900, 0.4f);
-        break;
-    case ReloadFeel::PinTaken:
-        PulseHandHaptic(L, 1800, 0.6f);
-        break;
-    case ReloadFeel::PinPulled:
-        PulseHandHaptic(L, 3999, 1.f);
-        PulseHandHaptic(R, 900, 0.3f);
-        later(80, L, 900, 0.45f);
-        break;
-    case ReloadFeel::Grab:
-        PulseHandHaptic(L, 2500, 0.7f);
-        break;
-    }
-}
-
 bool VR::SatchelHandsActive() const
 {
     // Not with empty hands: the viewmodel class stays "satchel" after
@@ -27637,7 +27563,7 @@ void VR::UpdateGrenadePin(uint32_t& buttons)
                 if (!s_buzzed && !gripDown)
                 {
                     s_buzzed = true;
-                    PulseHandHaptic(OffHandRole(), 400, 0.25f);
+                    Buzz(bmvr::haptics::Ev::Hover, OffHandRole());
                 }
             }
             else if (s_buzzed)
@@ -28042,7 +27968,7 @@ int VR::MagReloadWeaponNow(bool holstered) const
 
 void VR::UpdateMagReload(uint32_t& buttons)
 {
-    PumpHapticQueue();
+    PumpHaptics();
     // Whether a grip at the hip would take ammo now; the gesture zone buzzes
     // only then (user 2026-11-24). Every early return leaves it false.
     m_AmmoGrabReady = false;
@@ -28469,7 +28395,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         if (now - s_buzzMs > 400)
         {
             s_buzzMs = now;
-            PulseHandHaptic(OffHandRole(), 800, 0.4f);
+            Buzz(bmvr::haptics::Ev::OutOfAmmo, OffHandRole());
+            BuzzLater(85, bmvr::haptics::Ev::OutOfAmmo, OffHandRole());
             Game::logMsg("Mag reload: no %s at the hip (clip %d, reserve %d)", what, clip, reserve);
         }
     };
@@ -28650,7 +28577,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             g_RpgInsert.store(-1.f);
             g_NearWell.store(false);
             s_wasEngaged = false;
-            PulseHandHaptic(OffHandRole(), 2500, 0.7f);
+            Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
             Game::logMsg("Mag reload: rpg rocket taken from the hip (%d rockets)", rounds);
         }
         else if (w.mag == kInHand)
@@ -28660,7 +28587,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             if (engaged && !s_wasEngaged)
             {
                 sound("weapons/ar2/ar2_reload_rotate.wav");
-                PulseHandHaptic(OffHandRole(), 1500, 0.5f);
+                Buzz(bmvr::haptics::Ev::RocketEngage, OffHandRole());
                 Game::logMsg("Mag reload: rpg rocket at the muzzle");
             }
             else if (engaged)
@@ -28669,7 +28596,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 if (now - s_slideMs > 120)
                 {
                     s_slideMs = now;
-                    PulseHandHaptic(OffHandRole(), 300 + static_cast<int>(in * 900.f), 0.2f);
+                    Buzz(bmvr::haptics::Ev::RocketTick, OffHandRole(), 1.f, 1.f + in);
                 }
             }
             s_wasEngaged = engaged;
@@ -28789,7 +28716,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < tubeCap && atLeftHip())
         {
             w.mag = kInHand;
-            PulseHandHaptic(OffHandRole(), 2500, 0.7f);
+            Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
             Game::logMsg("Mag reload: shotgun shell taken from the hip (%d in the tube)", w.shells);
         }
         if (w.mag == kInHand)
@@ -28865,7 +28792,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 // is not available).
                 const char* back = m_Game ? m_Game->PumpHalfSound(false) : nullptr;
                 sound(back ? back : def.boltSound);
-                PulseHandHaptic(OffHandRole(), 2000, 0.7f);
+                Buzz(bmvr::haptics::Ev::PumpBack, OffHandRole());
                 // Back stroke: the spent hull flies out of the port, once
                 // per shot (pumping an empty gun ejected a hull each time,
                 // user 2026-11-18).
@@ -28889,7 +28816,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 // knows the pump landed (user, 2026-11-18).
                 if (const char* fwd = m_Game ? m_Game->PumpHalfSound(true) : nullptr)
                     sound(fwd);
-                ReloadHaptic(ReloadFeel::Chamber);
+                ReloadHaptic(ReloadFeel::Pump);
                 // A pump ends the reload too (the port guide's window).
                 g_ShellInMs.store(0);
                 // An empty tube chambers nothing: still needs a pump once
@@ -29065,7 +28992,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             if (m_RightControllerTrackingValid && pitch >= bmvr::g_Vr357TiltPitch)
             {
                 g_357EjectTick.store(now ? now : 1);
-                PulseHandHaptic(GunHandRole(), 1500, 0.5f);
+                Buzz(bmvr::haptics::Ev::RevolverOpen, GunHandRole());
                 Game::logMsg("Mag reload: 357 tilted %.0f deg, empties out", pitch);
                 if (gameRounds != 0)
                     arm357(ShowAmmoZoneHint(UsageHint::GrabLoader, "SPEED LOADERS"));
@@ -29083,7 +29010,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         else if (w.mag == kEmpty && s_phase == 2 && gripEdge && atLeftHip())
         {
             w.mag = kInHand;
-            PulseHandHaptic(OffHandRole(), 2500, 0.7f);
+            Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
             Game::logMsg("Mag reload: 357 speed loader taken from the hip");
         }
         else if (w.mag == kInHand && s_phase == 2)
@@ -29176,7 +29103,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 s_phaseMs = now;
                 s_fastUpdates = 0;
                 sound("weapons/357/357_reload4.wav");
-                PulseHandHaptic(GunHandRole(), 2500, 0.8f);
+                Buzz(bmvr::haptics::Ev::RevolverClose, GunHandRole());
                 Game::logMsg("Mag reload: 357 cylinder flicked shut (%s, %.0f deg/s)",
                     byButton ? "reload button" : "wrist", flickRate);
             }
@@ -29260,7 +29187,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             const Clip c = weapon == kWeaponGlock ? kGlockMagOut : (weapon == kWeaponCrossbow ? kCrossbowMagOut : kMp5MagOut);
             sound(Sample(c, "weapons/ar2/ar2_reload_rotate.wav"));
         }
-        PulseHandHaptic(GunHandRole(), 1500, 0.5f);
+        Buzz(bmvr::haptics::Ev::MagEject, GunHandRole());
         Game::logMsg("Mag reload: %s ejected (clip %d, chambered %d)", def.name, clip, w.chambered ? 1 : 0);
     }
     // MP5 / crossbow: a squeeze on the seated magazine holds it (pulled down,
@@ -29275,7 +29202,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_MagHold.store(true);
         g_MagHoldFromSeat.store(false);
         g_MagPulled.store(false);
-        PulseHandHaptic(OffHandRole(), 1200, 0.4f);
+        Buzz(bmvr::haptics::Ev::MagHoldGrab, OffHandRole());
     }
     // Bolt / slide: left grip held at it, pull back; letting go of the grip
     // lets go of the handle (also with the two-hand grip toggle: user
@@ -29299,7 +29226,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         s_boltFull = false;
         s_gripEdgeMs = 0;
         g_SqueezeSpent.store(true);
-        PulseHandHaptic(OffHandRole(), 1500, 0.5f);
+        Buzz(bmvr::haptics::Ev::BoltGrab, OffHandRole());
         Game::logMsg("Mag reload: %s bolt grabbed (chambered %d)", def.name, w.chambered ? 1 : 0);
     }
     else if (w.mag == kEmpty && gripEdge && atLeftHip() && gameRounds == 0)
@@ -29308,7 +29235,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     {
         w.mag = kInHand;
         g_MagSlide.store(-1.f);
-        PulseHandHaptic(OffHandRole(), 2500, 0.7f);
+        Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
         Game::logMsg("Mag reload: %s magazine taken from the hip", def.name);
         // The reload held back for a chambered round (no-op once it ran).
         startGameReload(false);
@@ -29336,17 +29263,17 @@ void VR::UpdateMagReload(uint32_t& buttons)
             const bool boltOpen = mp5 && w.handleLocked;
             const DWORD tickEvery = !mp5 ? 120 : boltOpen ? 220 : 70;
             if (onRail && !s_railWas)
-                PulseHandHaptic(OffHandRole(), 1200, 0.4f);
+                Buzz(bmvr::haptics::Ev::MagAtWell, OffHandRole());
             else if (onRail && now - s_tickMs > tickEvery)
             {
                 s_tickMs = now;
                 const float in = (std::clamp)(slide, 0.f, 1.f);
                 if (!mp5)
-                    PulseHandHaptic(OffHandRole(), 250 + static_cast<int>(slide * 700.f), 0.15f);
+                    Buzz(bmvr::haptics::Ev::RailTick, OffHandRole(), 0.15f, 1.f + slide);
                 else if (boltOpen)
-                    PulseHandHaptic(OffHandRole(), 200, 0.08f);
+                    Buzz(bmvr::haptics::Ev::RailTick, OffHandRole(), 0.08f);
                 else
-                    PulseHandHaptic(OffHandRole(), 600 + static_cast<int>(in * 1400.f), 0.25f + in * 0.35f);
+                    Buzz(bmvr::haptics::Ev::RailTick, OffHandRole(), 0.25f + in * 0.35f, 1.f + in);
             }
             s_railWas = onRail;
         }
@@ -29428,7 +29355,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         static bool s_wasNear = false;
         const bool atBolt = !boltGrab && !w.chambered && w.mag != kInHand && slideReadyNow() && g_NearBolt.load();
         if (atBolt && !s_wasNear)
-            PulseHandHaptic(OffHandRole(), 600, 0.3f);
+            Buzz(bmvr::haptics::Ev::Hover, OffHandRole());
         s_wasNear = atBolt;
     }
     // The held magazine out of its latch: the gun's magazine-out click and a
@@ -29444,7 +29371,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             {
                 using namespace bmvr::soundcuts;
                 sound(Sample(weapon == kWeaponCrossbow ? kCrossbowMagOut : kMp5MagOut, "weapons/ar2/ar2_reload_rotate.wav"));
-                PulseHandHaptic(OffHandRole(), 2000, 0.7f);
+                Buzz(bmvr::haptics::Ev::MagUnlatch, OffHandRole());
                 Game::logMsg("Mag reload: %s magazine unlatched", def.name);
             }
         }
@@ -29452,7 +29379,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         {
             s_relatchSeen = rl;
             if (magPullable && g_MagHold.load())
-                PulseHandHaptic(OffHandRole(), 1500, 0.6f);
+                Buzz(bmvr::haptics::Ev::MagRelatch, OffHandRole());
         }
     }
     if (g_MagPulled.exchange(false) && g_MagHold.load() && (w.mag == kLoaded || w.mag == kDry)
@@ -29472,7 +29399,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_NearWell.store(false);
         g_MagSlide.store(-1.f);
         // (Its click was at the unlatch.) Free of the well: a light buzz.
-        PulseHandHaptic(OffHandRole(), 800, 0.35f);
+        Buzz(bmvr::haptics::Ev::MagFree, OffHandRole());
     }
     if (g_MagHold.load() && (released || (w.mag != kLoaded && w.mag != kDry)
         || !magPullable || boltGrab))
@@ -29507,7 +29434,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     if (weapon == kWeaponMp5 && w.handleLocked && !boltGrab && g_BoltSlap.exchange(false))
     {
         mp5Home("slapped");
-        PulseHandHaptic(OffHandRole(), 3000, 0.9f);
+        ReloadHaptic(ReloadFeel::Slap);
     }
     if (weapon != kWeaponMp5)
         g_BoltSlap.store(false);
@@ -29554,7 +29481,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 if (w.chambered)
                     ejectChamberedRound();
                 w.chambered = false;
-                PulseHandHaptic(OffHandRole(), 1500, 0.5f);
+                Buzz(bmvr::haptics::Ev::Mp5HandleBack, OffHandRole());
             }
             // The notch is at the rear of the slot: the lift counts from
             // where the hand was while it was last short of fully back (as the
@@ -29568,7 +29495,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 w.chambered = false;
                 s_notchLift = lift;
                 sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kMp5Bolt, def.boltSound));
-                PulseHandHaptic(OffHandRole(), 2000, 0.6f);
+                Buzz(bmvr::haptics::Ev::Mp5Notch, OffHandRole());
                 Game::logMsg("Mag reload: mp5 handle in the notch");
             }
             // Let go fully back without the notch: it springs home and

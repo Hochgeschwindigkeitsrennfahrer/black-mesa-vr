@@ -9,6 +9,7 @@
 #include "vr_runtime_backend.h"
 #include "vr_button_map.h"
 #include "vr_reload_ghost.h"
+#include "vr_haptics.h"
 #include <cstdint>
 #include <array>
 #include <atomic>
@@ -463,6 +464,8 @@ public:
         kVmFlagSnark = 1u << 9,
         kVmFlagSatchel = 1u << 10,
         kVmFlagSideHandle = 1u << 11,   // tau / gluon: support hand on the side handle
+        kVmFlagTau = 1u << 12,          // haptics: the shot per gun
+        kVmFlagHivehand = 1u << 13,
     };
     // Manual MP5 magazine (VrMagReload): eject / hip grab / seat, game thread.
     void UpdateMagReload(uint32_t& buttons);
@@ -2763,30 +2766,31 @@ private:
     void UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose);
     void UpdateAutoMatQueueMode();
     void ApplyVrQualityOfLifeCvars();
-    void PulseAimHaptic(unsigned short durationUs = 2500);
-    void PulseHandHaptic(vr::ETrackedControllerRole hand, unsigned short durationUs, float amplitude = 0.6f);
-    // Real vibration time (OpenXR); OpenVR maps it to its 1-3999 us click.
-    void PulseHandHapticSeconds(vr::ETrackedControllerRole hand, float seconds, float amplitude);
-    // Last-shot / empty-trigger buzz patterns (LastShotHaptic, DryFireHaptic); the second
-    // pulse of a double is queued and sent by PumpHapticFollowUp (ProcessInput thread).
+    // Controller buzzes (src/vr_haptics.{h,cpp}): every call site names an event of the
+    // one table; Buzz scales it (speed-scaled contacts, ramps), BuzzLater queues a second
+    // tick, PumpHaptics sends due ones (game + ProcessInput threads both call it).
+    void Buzz(bmvr::haptics::Ev ev, vr::ETrackedControllerRole hand, float ampScale = 1.f, float msScale = 1.f);
+    void BuzzLater(DWORD delayMs, bmvr::haptics::Ev ev, vr::ETrackedControllerRole hand, float ampScale = 1.f, float msScale = 1.f);
+    void PumpHaptics();
+    // The gun in the hand's shot, on the gun hand + the support hand on the gun.
+    void BuzzShot(float ampScale = 1.f);
+    bmvr::haptics::Ev ShotEvent() const;
+    // Last-shot / empty-trigger buzz patterns (LastShotHaptic, DryFireHaptic).
     void StartLastShotHaptic();
     void StartDryFireHaptic();
     // Weapon wheel: the hovered weapon has no ammo at all (the game would
     // refuse the switch). Two short pulses on the wheel hand.
     void StartDenyHaptic();
-    void PumpHapticFollowUp();
+    // Reload feel (user, 2026-11-18: "doable by touch"): distinct patterns,
+    // felt in both hands where the gun takes something in.
+    enum class ReloadFeel { Seat, ShellIn, Chamber, PinTaken, PinPulled, Pump, Slap };
+    void ReloadHaptic(ReloadFeel feel);
     // Debug tab HAPTIC TEST (user 2026-12-14): what does the PSVR2 through SteamVR do with
-    // frequency, short lengths and amplitude? kind: 0 buzz once, 1 your buzz then a shot
-    // (0.85, 160 Hz, 45 ms), 2 strength steps, 3 length steps, 4 frequency steps.
-    // Sends straight to the helper (no 45 ms floor, no menu check); steps logged.
+    // frequency, short lengths and amplitude? kind: 0 buzz once, 1 your buzz then a
+    // shotgun shot (from the table), 2 strength steps, 3 length steps, 4 frequency steps.
+    // Sends straight to the helper (outside the gameplay limits, no menu check); steps logged.
     void StartHapticTest(int kind);
     void PumpHapticTest();
-    // Reload feel (user, 2026-11-18: "doable by touch"): distinct patterns,
-    // felt in both hands where the gun takes something in. The second tick
-    // of a pattern is queued and sent by PumpHapticQueue (game thread).
-    enum class ReloadFeel { Seat, ShellIn, Chamber, PinTaken, PinPulled, Grab };
-    void ReloadHaptic(ReloadFeel feel);
-    void PumpHapticQueue();
     void UpdateViewmodelNumpadAdjust(bool paused);
     void SyncHeldWeaponAngleRows();
     void ResolveWeaponViewmodelPose(float& ox, float& oy, float& oz, float& ax, float& ay, float& az) const;
@@ -2842,6 +2846,10 @@ public:
     float WalkYaw(float headYaw) const;
 private:
     std::atomic<float> m_WalkBodyYawDeg{ 0.f };
+    // Walk direction "Turn only": head yaw (tracking space) at the first latch
+    // and at each explicit Recenter; pause-close / level re-latches keep it.
+    float m_WalkTurnRefYawDeg = 0.f;
+    bool m_WalkTurnRefPending = true;
     bool HandInGestureZone(const Vector& hand, GestureZone zone, float growM = 0.f) const;
     // A grab box in metres: side (-1 left, +1 right), along (back..front),
     // height (lo..hi) and lateral toward its side (latLo..latHi), with the
@@ -3306,10 +3314,10 @@ private:
     int m_LastMuzzleFlashParity = -1;
     int m_LastFireClip = -1;
     unsigned long m_LastShotHapticMs = 0;   // GetTickCount of the last-shot pattern
-    unsigned long m_HapticFollowUpMs = 0;   // 0 = none queued
-    float m_HapticFollowUpSec = 0.f;
-    float m_HapticFollowUpAmp = 0.f;
-    vr::ETrackedControllerRole m_HapticFollowUpRole = vr::TrackedControllerRole_Invalid; // Invalid = gun hand
+    DWORD m_CrowbarHitHapticMs = 0;         // last crowbar hit buzz (the wall knock skips it)
+    // One pulse to the helper with the safety limits (vr_haptics.h); a weaker pulse in the
+    // same frame as a stronger one on that hand is dropped (one request slot per hand).
+    void SendHaptic(vr::ETrackedControllerRole hand, float amp, float hz, float ms, const char* what);
     void* m_LastFireWeapon = nullptr;
     bool m_StereoEyeBlitOk = false;
     int m_StereoEyeBlitRank = 0;
