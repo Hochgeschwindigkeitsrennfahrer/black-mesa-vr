@@ -464,11 +464,12 @@ namespace bmvr
     float g_VrHandsGunGripUp = 0.f;
     float g_VrHandsGunGripForward = 0.f;
     bool g_VrGmanGesture = true;
-    float g_VrGmanFingerStraight = 1.f;
-    float g_VrGmanFingerRot[3][3] = { { 0.f, 0.f, 8.f }, { 0.f, 0.f, 0.f }, { 0.f, 0.f, 0.f } };   // base twist 8: user headset 2026-11-27
-    float g_VrGmanFoldCurl = 1.f;
-    float g_VrGmanThumbCurl = 1.f;
-    float g_VrGmanThumbSwingDeg = 34.f;   // was 0.6 rad
+    // User's headset tuning 2026-12-14 (G-Man gesture rows).
+    float g_VrGmanFingerStraight = 0.95f;
+    float g_VrGmanFingerRot[3][3] = { { 0.f, -8.f, 4.f }, { 6.f, 6.f, 0.f }, { -4.f, -2.f, 4.f } };   // base / middle / tip: bend, side, twist
+    float g_VrGmanFoldCurl = 0.8f;
+    float g_VrGmanThumbCurl = 0.65f;
+    float g_VrGmanThumbSwingDeg = -6.f;
     bool g_VrGmanGestureForce = false;
     // ~one hand-length back along aim after yaw 180 (user: gloves sat ahead
     // of the controller). Flip the Z sign in VR/config.txt if this goes the
