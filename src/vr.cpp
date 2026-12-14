@@ -80,7 +80,7 @@ namespace
     // Actual D3D RT0 as last set through the hooked SetRenderTarget (g_Rt0W/H
     // above is the material-system view, which NoteCachedRt0Size may override
     // with the eye size). D3dRt0IsEyeSized used to GetRenderTarget+GetDesc
-    // per call — three DXVK-locked COM calls from every GetScreenSize /
+    // per call â three DXVK-locked COM calls from every GetScreenSize /
     // SetViewport / Clear hook. RT0 only changes via the hooked entry point
     // (DXVK's own ResetSwapChain rebind goes through it too) or Reset, which
     // invalidates this cache.
@@ -2128,7 +2128,7 @@ namespace
         }
         // Redirecting the 2560x1440 backbuffer onto a taller eye keeps the
         // window viewport (1440). DXVK only forces full-eye size on the next
-        // SetViewport while RT0 is already the eye — so do that here.
+        // SetViewport while RT0 is already the eye â so do that here.
         if (SUCCEEDED(hr) && index == 0)
         {
             if (rt)
@@ -2509,7 +2509,7 @@ namespace
             }
             const int invHits = hits - dimHits;
             // Integers like 2560 can be world positions. Inverses must appear
-            // twice in the same vec4 — a lone ~0.999 rotation at VS c58 was
+            // twice in the same vec4 â a lone ~0.999 rotation at VS c58 was
             // rewritten as 1-1/1440 and warped fire/beam bones (bmvr_log).
             if (invHits < 2 && dimHits < 2)
                 continue;
@@ -2572,7 +2572,7 @@ namespace
         VR* vr = (g_Game && g_Game->m_VR) ? g_Game->m_VR : nullptr;
         const float* use = data;
         // D3D9 caps constants at 256 vec4 = 1024 floats; larger counts are
-        // invalid and pass straight through. Stack only — this is the hottest
+        // invalid and pass straight through. Stack only â this is the hottest
         // hook in the DLL (every constant upload of every draw), and the old
         // path heap-allocated for every bone palette upload (>16 vec4).
         float local[1024];
@@ -2779,7 +2779,7 @@ namespace
         const HRESULT hr = g_OrigSetViewport(device, use);
         // Engine SetScissorRect often runs at HWND 2560x1440 *before* stereo
         // (ShouldExpandWindowVpOnWorldRt is false then). Expanding only the
-        // viewport left a 1440-tall scissor on the 2560² eye.
+        // viewport left a 1440-tall scissor on the 2560Â² eye.
         if (SUCCEEDED(hr) && use != pViewport && use && g_OrigSetScissorRect)
         {
             RECT sc{
@@ -2869,7 +2869,7 @@ namespace
     // Engine ClearBuffers uses the 16:9 CViewSetup viewport/rect even after we
     // grow the RT to the square eye. NULL-rect Clear then only wipes that band,
     // so leftover pixels trail with the HMD. Expand the viewport/rect; do not
-    // add TARGET — that would black-clear between sky and world.
+    // add TARGET â that would black-clear between sky and world.
     HRESULT __stdcall HookedClear(IDirect3DDevice9* device, DWORD count, const D3DRECT* rects,
         DWORD flags, D3DCOLOR color, float z, DWORD stencil)
     {
@@ -3581,7 +3581,7 @@ namespace
         const HRESULT hr = device->StretchRect(src, nullptr, dst, &dest, D3DTEXF_LINEAR);
         if (SUCCEEDED(hr))
             return true;
-        Game::logMsg("Letterbox StretchRect failed hr=0x%08X src=%ux%u dst=%ux%u dest=%d,%d %dx%d — squash fallback",
+        Game::logMsg("Letterbox StretchRect failed hr=0x%08X src=%ux%u dst=%ux%u dest=%d,%d %dx%d â squash fallback",
             (unsigned)hr, sd.Width, sd.Height, dd.Width, dd.Height,
             (int)dx, (int)dy, (int)dw, (int)dh);
         return SUCCEEDED(device->StretchRect(src, nullptr, dst, nullptr, D3DTEXF_LINEAR));
@@ -5104,8 +5104,8 @@ char VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
     useImageAspect(publishRight);
     // Stereo CViewSetup uses WorldRenderFov() (narrow while scoped). Submit
     // must keep the real HMD FOV so that narrower render fills the lenses.
-    // Publishing WorldRenderFov here made the helper build a ~27° projection
-    // on a ~90° HMD: a small square of world on black, frozen until unscope.
+    // Publishing WorldRenderFov here made the helper build a ~27Â° projection
+    // on a ~90Â° HMD: a small square of world on black, frozen until unscope.
     if (!panel2d)
     {
         const float hmdFov = m_Fov;
@@ -5133,7 +5133,7 @@ char VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
         setExplicitFov(publishLeft, 1);
         setExplicitFov(publishRight, 2);
     }
-    // 2D GameUI is a letterboxed blit, not a 90° world frustum. A non-zero
+    // 2D GameUI is a letterboxed blit, not a 90Â° world frustum. A non-zero
     // renderFovXDeg made the helper use "game-when-full-bounds" FOV on WMR.
     // panel2d is the state at copy time: a deferred slot may be published
     // after the menu opened or closed.
@@ -6654,7 +6654,7 @@ bool VR::CopyEyesToOpenXrPublishSlot(IDirect3DSurface9* left, IDirect3DSurface9*
     std::unique_lock<std::mutex> lock(m_OpenXrPublishMutex);
     // Always use the consumed-id gate. OpenXrDeferredPublish=false used to
     // round-robin 4 slots at the Present rate (~200/s in-game) while the
-    // helper's blit still held an older slot — that is the occasional
+    // helper's blit still held an older slot â that is the occasional
     // broken/old frame. HL2VR never rewrites a submitted image until
     // PostPresentHandoff. Same-displayTime skip starved the menu
     // (latched panel pose, published=0/s) and is not needed: no free slot
@@ -8210,6 +8210,7 @@ void VR::ProcessInput()
     // Grab gestures (HL2VR style): shoulder, hip and forehead zones with a
     // slot per hand (left = action, right = weapon); UpdateShoulderGestures.
     UpdateBodyFrame();
+    UpdateWalkBodyYaw();
     const bool rightShoulder = UpdateShoulderGestures(paused);
     m_GestureZoneRight = rightShoulder;
     UpdateLadderGrips();
@@ -14045,7 +14046,7 @@ void VR::ApplyMenuCursor()
 
     // HL2VR HandleMenuInput: ray vs the room-fixed menu quad (same plane the
     // OpenXR helper uses for the both-eyes 2D layer). HWND messages stay on
-    // the game thread — do not call VGUI IInput from Present.
+    // the game thread â do not call VGUI IInput from Present.
     {
         float u = 0.f, v = 0.f;
         if (IntersectMenuPanelUv(u, v))
@@ -15224,7 +15225,7 @@ void VR::DrawRpgLockRing(IDirect3DDevice9* device, float sx, float sy, UINT h) c
 bool VR::WantsWeaponActionAnim() const
 {
     // Manual VR crowbar swings must not play ACT_VM_HITCENTER on top of the
-    // controller motion (implementation-plan §9).
+    // controller motion (implementation-plan Â§9).
     if (m_PerformingMelee)
         return false;
     if (GetTickCount() < m_WeaponActionAnimUntilMs)
@@ -15393,7 +15394,7 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
             // Touch / Index grip -Z follows the handle. Point with the aim
             // pose; keep the palm at the grip origin. Weapons use the full
             // aim pose (Index user-verified). Index aim +Y is the controller
-            // face, ~90° from the palm — roll only the hands inward.
+            // face, ~90Â° from the palm â roll only the hands inward.
             if (aimLeft.valid)
             {
                 weaponLeft = aimLeft;
@@ -16300,7 +16301,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     // for XYZRHW HUD; glove Draw() then CreateStateBlock/Apply around that, so
     // the next eye RenderView inherits ZENABLE=FALSE and world geometry fails
     // the depth test (see-through walls / shimmer once hands track). Do not
-    // CreateStateBlock here after WorldDepth — that AVed on eye 2 (2026-09-04).
+    // CreateStateBlock here after WorldDepth â that AVed on eye 2 (2026-09-04).
     DWORD capZEnable = TRUE, capZWrite = TRUE, capZFunc = D3DCMP_LESSEQUAL;
     DWORD capFog = FALSE, capLighting = FALSE, capBlend = FALSE, capATest = FALSE;
     DWORD capCull = D3DCULL_CCW, capColorWrite = 0xFu, capSrgb = FALSE, capStencil = FALSE;
@@ -18322,9 +18323,9 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
     m[n] = 0;
     auto has = [&](const char* s) { return std::strstr(m, s) != nullptr; };
 
-    // Plan §7: L4D2 empirical position tables (HMD-tuned starting point).
+    // Plan Â§7: L4D2 empirical position tables (HMD-tuned starting point).
     // DME bake rest is logged via NoteViewmodelWeaponBake for pivot diagnosis
-    // only — not 1:1 with L4D2 offsets (implementation-plan §7 evidence).
+    // only â not 1:1 with L4D2 offsets (implementation-plan Â§7 evidence).
     // 2026-11-03: glock/357/MP5/shotgun/crossbow angles re-tuned in the HMD
     // so the sights line up with the aim dot (laser beam on, right eye).
     // 2026-11-08: tau ax -1.5 -> -5.5 (tuned in the HMD).
@@ -18470,7 +18471,7 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
         setTwoHand(0.20f, 0.03f, 0.02f, true, false, 0.f, 0.07f);
     else if (has("glock") || has("pistol") || has("9mm") || has("beretta")
         || has("357") || has("python") || has("revolver"))
-        // Beside the gun hand, on the grip — not the monitor two-hand pose.
+        // Beside the gun hand, on the grip â not the monitor two-hand pose.
         setTwoHand(0.02f, -0.065f, 0.0f, false, true);
 }
 
@@ -18479,7 +18480,7 @@ void VR::NoteViewmodelWeaponBake(const char* modelName, const char* boneName, fl
     (void)modelName;
     // studiohdr model space: +X forward, +Y left, +Z up (Source viewmodel).
     // Entity origin + rest places the weapon root; p0 - ox*f - oy*r - oz*u
-    // compensates so the root sits on the aim controller (l4d2vr-weapons §2.3).
+    // compensates so the root sits on the aim controller (l4d2vr-weapons Â§2.3).
     const float ox = -restX;
     const float oy = -restY;
     const float oz = restZ;
@@ -18904,7 +18905,7 @@ void VR::ApplyGunWeight()
 void VR::ApplyTwoHandWeaponAim()
 {
     // Caller holds m_ControllerMutex. Grab is left-grip only while the support
-    // hand is on the model point — no proximity auto-latch. Long guns rotate
+    // hand is on the model point â no proximity auto-latch. Long guns rotate
     // so that point stays under the support hand. Pistols snap the glove to
     // the left of the gun hand and keep right-controller aim.
     auto clearTwoHand = [&](const char* reason) {
@@ -19451,6 +19452,84 @@ void VR::ApplyTwoHandWeaponAim()
     setGunHud(F, R, U);
 
     finishDraw(F, R, U, gxSlide);
+}
+
+// Walk direction "Body": where stick forward goes for a roomscale player. Like
+// the holster body yaw (same dead zone, hard limit, delay, speed), but it never
+// catches up while the stick is pushed: looking around while walking keeps the
+// direction, a real turn in the room is followed once the player stands or
+// looks past the hard limit. No holster lock: reaching for a slot does not
+// matter for walking.
+void VR::UpdateWalkBodyYaw()
+{
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point s_last{};
+    static float s_offsetSec = 0.f;
+    static bool s_catchingUp = false;
+    static bool s_valid = false;
+    const Clock::time_point now = Clock::now();
+    float dt = s_last == Clock::time_point{} ? 0.f : std::chrono::duration<float>(now - s_last).count();
+    s_last = now;
+    dt = std::clamp(dt, 0.f, 0.1f);
+    if (!m_HmdPoseValid || bmvr::g_WalkDirection != 1.f)
+    {
+        s_valid = false;
+        return;
+    }
+    // Head yaw that still works looking down/up (as UpdateBodyFrame).
+    Vector d = m_HmdForward - m_HmdUp * m_HmdForward.z;
+    d.z = 0.f;
+    if (d.Length2D() <= 1e-3f)
+        return;
+    const float headYaw = RAD2DEG(std::atan2(d.y, d.x));
+    float body = m_WalkBodyYawDeg.load(std::memory_order_relaxed);
+    if (!s_valid)
+    {
+        body = headYaw;
+        s_offsetSec = 0.f;
+        s_catchingUp = false;
+        s_valid = true;
+    }
+    auto deltaAngle = [](float from, float to) { return std::remainder(to - from, 360.f); };
+    float delta = deltaAngle(body, headYaw);
+    const float hardLimit = bmvr::g_BodyYawHardLimitDeg;
+    if (std::fabs(delta) > hardLimit)
+    {
+        body += (delta > 0.f ? 1.f : -1.f) * (std::fabs(delta) - hardLimit);
+        delta = deltaAngle(body, headYaw);
+    }
+    const bool walking = std::fabs(m_WalkForward.load(std::memory_order_acquire)) > 0.f
+        || std::fabs(m_WalkSide.load(std::memory_order_acquire)) > 0.f;
+    if (walking)
+    {
+        s_offsetSec = 0.f;
+        s_catchingUp = false;
+    }
+    else
+    {
+        const float absDelta = std::fabs(delta);
+        s_offsetSec = absDelta > bmvr::g_BodyYawDeadzoneDeg ? s_offsetSec + dt : 0.f;
+        if (!s_catchingUp && absDelta > bmvr::g_BodyYawDeadzoneDeg && s_offsetSec >= bmvr::g_BodyYawCatchUpSec)
+            s_catchingUp = true;
+        if (s_catchingUp)
+        {
+            const float step = bmvr::g_BodyYawCatchUpDegPerSec * dt;
+            body += std::clamp(delta, -step, step);
+            if (std::fabs(deltaAngle(body, headYaw)) < 5.f)
+                s_catchingUp = false;
+        }
+    }
+    m_WalkBodyYawDeg.store(std::remainder(body, 360.f), std::memory_order_relaxed);
+}
+
+float VR::WalkYaw(float headYaw) const
+{
+    const int mode = static_cast<int>(bmvr::g_WalkDirection + 0.5f);
+    if (mode == 2)
+        return PairYaw();
+    if (mode == 1)
+        return PairYaw() + m_WalkBodyYawDeg.load(std::memory_order_relaxed);
+    return headYaw;
 }
 
 // Grab zones (shoulders, hips, ammo pouch) in a body frame instead of the
@@ -21628,7 +21707,7 @@ void VR::ApplyVrQualityOfLifeCvars()
     // ARCHIVE cvars (cl_csm_qualitymode, nr_shadow_*, nr_lights_quality,
     // r_shadowrendertotexture, water, lod, particles). That set saved the
     // video preset to Low while the menu still said Ultra.
-    // Do not touch r_flashlightdepthtexture — that broke deferred flashlight.
+    // Do not touch r_flashlightdepthtexture â that broke deferred flashlight.
     // Do not set cl_csm_enabled 0, nr_shadow_active 0, nr_dev_gb_debug_type 1,
     // or r_lod 2 (unplayable on bm_c2a5a, 2026-08-28).
     if (bmvr::g_HideCrosshair)
@@ -22068,7 +22147,7 @@ void VR::NoteEngineScopeFov(float engineFov)
     }
     // Black Mesa writes the 2D zoom FOV into CViewSetup (7.4 when fully
     // zoomed on beta 26234270). Once we have seen that, trust it to turn VR
-    // magnification on and off — a stuck m_bZooming / latch cannot keep the
+    // magnification on and off â a stuck m_bZooming / latch cannot keep the
     // HMD zoomed after unscope.
     // The game draws its scope overlay (lens + reticle) for as long as its
     // FOV falls (zoom-in ramp, ~100 ms from rest) or sits zoomed, and drops
@@ -22093,7 +22172,7 @@ void VR::NoteEngineScopeFov(float engineFov)
         // Before the first engine zoom the netvar/latch path decides.
         if (m_SawEngineZoomFov && (rising || atRest))
         {
-            Game::logMsg("Engine unscoped FOV %.1f (%s) — dropping VR zoom", engineFov,
+            Game::logMsg("Engine unscoped FOV %.1f (%s) â dropping VR zoom", engineFov,
                 rising ? "zoom-out ramp" : "at rest");
             m_ScopeZoomActive = false;
             m_CrossbowZoomLatched = false;
@@ -22108,7 +22187,7 @@ void VR::NoteEngineScopeFov(float engineFov)
     if (engineFov < 45.f || (restKnown && falling && engineFov < m_EngineRestFov - 0.1f))
     {
         if (!m_SawEngineZoomFov)
-            Game::logMsg("Engine scope FOV %.1f — VR zoom will follow CViewSetup", engineFov);
+            Game::logMsg("Engine scope FOV %.1f â VR zoom will follow CViewSetup", engineFov);
         m_SawEngineZoomFov = true;
         m_ScopeZoomActive = true;
         m_CrossbowZoomLatched = true;
@@ -22194,7 +22273,7 @@ bool VR::EyeRenderRect(int stereoEye, float rect[4], float rtAspect) const
         rect[1] += LeftEyeCullPadTan();
     // Scoped: Black Mesa draws the crossbow eyepiece, lens and reticle at the
     // image centre. With off-centre eyes that centre is a different direction
-    // in each eye (±0.317 NDC on the PS VR2), so each eye showed its own scope
+    // in each eye (Â±0.317 NDC on the PS VR2), so each eye showed its own scope
     // aimed elsewhere. Same size, centred on straight ahead: both copies land
     // on the head-forward ray the scoped bolt follows. Render and submit both
     // use this rectangle (OpenXR helper only: the OpenVR backend sets its
@@ -22781,7 +22860,7 @@ void VR::WaitPosesForStereoFrame(bool allowQueued)
     {
         // In-game pause / HWND deactivated with GameUI: do not block 22ms
         // for a WaitFrame pose. Do not skip the wait on focus-loss without
-        // GameUI (SteamVR overlay). Do not set drawn here — leftover HWND
+        // GameUI (SteamVR overlay). Do not set drawn here â leftover HWND
         // under GameUI must still paint the desktop pause screen.
         if (WantPauseWorldOverlay() || (!AppActivated() && IsMenuUp()))
         {
@@ -22854,7 +22933,7 @@ bool VR::QueueMcMatFunctor(CFunctor* functor, const char* failTag)
         return true;
 
     // A non-null GetCallQueue at Source slot 146 is often not ICallQueue on BM.
-    // Do not probe the other slot in the same call — vt[0] on that object can
+    // Do not probe the other slot in the same call â vt[0] on that object can
     // corrupt the material context and kill bms.exe at first stereo (2026-09-09).
     if (q && m_Hl2vrCallQueueSlot >= 0)
     {
@@ -23000,7 +23079,7 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     }
 
     // Spectator after HMD publish so the EVENT wait does not include this
-    // blit. Offscreen dest — not the swapchain (that clobbered the eye
+    // blit. Offscreen dest â not the swapchain (that clobbered the eye
     // viewport / stalled Present).
     if (!Want2dMenuPanel() && !WantPauseWorldOverlay())
     {
@@ -23579,7 +23658,7 @@ bool VR::EnsureMcRing(IDirect3DDevice9* device)
     {
         if (ringW > caps.MaxTextureWidth || ringH > caps.MaxTextureHeight)
         {
-            Game::logMsg("MC ring %ux%u exceeds D3D caps %ux%u — stay mat_queue_mode 0",
+            Game::logMsg("MC ring %ux%u exceeds D3D caps %ux%u â stay mat_queue_mode 0",
                 ringW, ringH, caps.MaxTextureWidth, caps.MaxTextureHeight);
             return false;
         }
@@ -24539,7 +24618,7 @@ void VR::ClearUnusedDesktopBackbuffer()
     if (!bmvr::HaveHmdFramebufferSize(fbW, fbH))
         return;
     // ColorFill the unused 16:9 window region. Do not use SteamVR eye size
-    // here — 3168x3100 would black the whole desktop backbuffer.
+    // here â 3168x3100 would black the whole desktop backbuffer.
 
     IDirect3DDevice9* device = nullptr;
     if (FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
@@ -26207,8 +26286,8 @@ void VR::CaptureGameColorOnUnbind(IDirect3DSurface9* oldRt, uint32_t vpX, uint32
     (void)vpH;
     // Menu/Present unbind StretchRect raced (2026-08-16). Only copy during an
     // eye RenderView, while FullFrameFB still holds the HMD-aspect scene.
-    // client.dll RenderView (Ghidra 1020f5e4) restores the prologue RT — the
-    // 16:9 D3D backbuffer — before our post-RenderView blit, so RT0 after
+    // client.dll RenderView (Ghidra 1020f5e4) restores the prologue RT â the
+    // 16:9 D3D backbuffer â before our post-RenderView blit, so RT0 after
     // callOriginal is the wrong aspect (near fusion only at distance).
     if (!m_StereoEyeBlitActive || !m_StereoEyeBlitDest || !oldRt || m_CaptureReentry)
         return;
@@ -26408,7 +26487,7 @@ void VR::CaptureFrameBeforePresent()
     device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb);
 
     // GameUI lives on the HWND backbuffer. RT0 after CreateVRTextures can be
-    // an empty HMD-sized eye — copying that published black even with Submit.
+    // an empty HMD-sized eye â copying that published black even with Submit.
     const bool preferBb = panel2d || rtIsEye;
     IDirect3DSurface9* srcSurf = (preferBb && bb) ? bb : (rtUsable ? rt0 : bb);
 
@@ -26554,7 +26633,7 @@ void VR::SubmitVRTextures()
         // StretchRect 1x eyes and TransferSurface the pause HUD. That closed
         // bms.exe with exitCode=1 and no bmvr_crash.txt (2026-09-13 and
         // 2026-09-20). Keep last compositor eyes for in-game pause only
-        // (`WantPauseWorldOverlay`). Do not use IsMenuUp() here — that is
+        // (`WantPauseWorldOverlay`). Do not use IsMenuUp() here â that is
         // also true on the 2D main-menu panel. ICallQueue is already dead
         // (`MC Present fallback`) and the StretchRect is the crash.
         if (WantPauseWorldOverlay())
@@ -26981,7 +27060,7 @@ void VR::UpdateTracking()
             ++s_focusLog;
         }
         // Still apply the pose OpenVR returned. Skipping here freezes the
-        // game camera at 10Hz while the compositor reprojects — rubberband
+        // game camera at 10Hz while the compositor reprojects â rubberband
         // after one alt-tab.
     }
     else if (err != vr::VRCompositorError_None)
@@ -27066,7 +27145,7 @@ void VR::Update()
     TickPhaseDump();
     TickPoseDiag();
     // LevelInit names the map before IsInGame. Do not run AutoMatQueueMode,
-    // pose, or input during that window — Present is about to stop for
+    // pose, or input during that window â Present is about to stop for
     // material precache, and overnight Update work is not what unblocks it.
     if (m_GameplayEligible && !inGame)
         return;

@@ -2835,6 +2835,13 @@ private:
     // left hand at the left hip, HipCrossRight = left hand above the right hip.
     enum class GestureZone { ShoulderLeft, ShoulderRight, HipRight, HipCrossLeft, HipAmmo, HipCrossRight, AmmoWideLeft, AmmoWideRight };
     void UpdateBodyFrame();
+    // Walk direction "Body" (bmvr::g_WalkDirection 1): estimated body yaw, tracking space.
+    void UpdateWalkBodyYaw();
+public:
+    // Yaw stick forward walks along (bmvr::g_WalkDirection), world degrees; headYaw = GetViewAngle().y.
+    float WalkYaw(float headYaw) const;
+private:
+    std::atomic<float> m_WalkBodyYawDeg{ 0.f };
     bool HandInGestureZone(const Vector& hand, GestureZone zone, float growM = 0.f) const;
     // A grab box in metres: side (-1 left, +1 right), along (back..front),
     // height (lo..hi) and lateral toward its side (latLo..latHi), with the
