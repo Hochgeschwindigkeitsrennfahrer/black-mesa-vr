@@ -146,6 +146,7 @@ namespace bmvr
     bool g_TwoHandGripToggle = false;
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
     bool g_PickupPointing = true;     // player row (user 2026-12-13)
+    bool g_PickupCarryGlow = false;   // player row, off (user 2026-12-13)
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;
     // On by default since the 2026-11-26 defaults review (user: immersive VR play).
@@ -351,6 +352,7 @@ namespace bmvr
     bool g_WeaponMenuOldLook = false;     // developer A/B row (user 2026-12-13): the pre-02917b9 textured hexes
     bool g_WeaponMenuSettingsGear = false; // off by default (user 2026-11-27); shown anyway when no button opens the panel
     bool g_WeaponMenuTilt = true;
+    bool g_WeaponMenuTapeFx = false;   // player row, off (user 2026-12-13)
     bool g_CrouchStickHold = true;
     float g_StickJumpCrouchThreshold = 0.8f;
     float g_StickJumpCrouchAngle = 30.f;
@@ -1305,12 +1307,16 @@ namespace bmvr
                 g_MenuRoomFront = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponMenuTilt") == 0)
                 g_WeaponMenuTilt = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "WeaponMenuTapeFx") == 0)
+                g_WeaponMenuTapeFx = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "TwoHandGripToggle") == 0)
                 g_TwoHandGripToggle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponCollision") == 0)
                 g_WeaponCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PickupPointing") == 0)
                 g_PickupPointing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PickupCarryGlow") == 0)
+                g_PickupCarryGlow = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWallHaptics") == 0 || std::strcmp(n, "GunWallBlock") == 0)
                 ;   // retired 2026-12-08: one WeaponCollision toggle (contact buzz + stop)
             else if (std::strcmp(n, "FlashlightPitchOffset") == 0)

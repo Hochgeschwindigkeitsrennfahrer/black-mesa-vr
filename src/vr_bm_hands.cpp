@@ -1064,6 +1064,11 @@ namespace
     std::unordered_map<std::string, PickupCache> g_Pickup;
     Vpk g_BmsVpk;   // Blue Shift: Black Mesa's own models, the fallback
     bool g_BmsVpkTried = false, g_BmsVpkOk = false;
+    // HL2's props (props_junk, props_c17: pallets, buckets, chairs), which the game
+    // mounts after its own (gameinfo.txt hl2/hl2_models.vpk; user 2026-12-13: a
+    // pallet and a bucket never lit).
+    Vpk g_Hl2Vpk;
+    bool g_Hl2VpkTried = false, g_Hl2VpkOk = false;
 
     bool ReadLooseFile(const std::filesystem::path& p, Bytes& out)
     {
@@ -1129,11 +1134,18 @@ bool BmHands::PickupMesh(const std::string& modelPath, VrHandMeshAsset& out, flo
         g_BmsVpkTried = true;
         g_BmsVpkOk = g_BmsVpk.Open(GameDir() / "bms_models_dir.vpk");
     }
+    if (!g_Hl2VpkTried)
+    {
+        g_Hl2VpkTried = true;
+        g_Hl2VpkOk = g_Hl2Vpk.Open(GameDir().parent_path() / "hl2" / "hl2_models_dir.vpk");
+        Game::logMsg("Pickup highlight: HL2 models %s", g_Hl2VpkOk ? "mounted" : "not found");
+    }
     Bytes mdl, vvd, vtx;
     auto fromVpk = [&](const Vpk& v) {
         return v.Get(base + ".mdl", mdl) && v.Get(base + ".vvd", vvd) && v.Get(base + ".dx90.vtx", vtx);
     };
-    bool have = (g_GhostVpkOk && fromVpk(g_GhostVpk)) || (g_BmsVpkOk && fromVpk(g_BmsVpk));
+    bool have = (g_GhostVpkOk && fromVpk(g_GhostVpk)) || (g_BmsVpkOk && fromVpk(g_BmsVpk))
+        || (g_Hl2VpkOk && fromVpk(g_Hl2Vpk));
     if (!have)
     {
         const std::filesystem::path dir = std::filesystem::path(bmvr::GameDirPath());

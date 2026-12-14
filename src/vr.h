@@ -2104,6 +2104,10 @@ public:
         void* server = nullptr;
         Vector centre{};
         float radius = 0.f;
+        // A physics prop the game carries on Use (row "Highlight props you
+        // can carry"): lit within the carry reach, and the Use press goes to
+        // the game with this prop as its target (PointedCarryBegin).
+        bool carry = false;
     };
     std::vector<PickupCand> m_PickupCands;  // game thread
     // The touch that takes an item (offsets.h), as walking over it: the
@@ -2137,6 +2141,7 @@ public:
         int bones = 0;
         float bone[kBones][12]{};
         float nearness = 0.f;
+        bool carry = false;         // a carriable prop (drawn still), not an item (pulses)
         DWORD sinceMs = 0;          // lit since (fade in)
         DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
     };
@@ -2144,10 +2149,36 @@ public:
     mutable std::mutex m_PickupMutex;
     PickupGlow m_PickupGlow[2];             // [0] off hand, [1] gun hand; under m_PickupMutex
     std::atomic<int> m_PickupTarget[2]{};   // entity index per hand ([0] off, [1] gun hand)
+    std::atomic<bool> m_PickupTargetCarry[2]{};   // that target is a carriable prop
+    // Taken with Use: that one is not lit again for a moment and its glow ends
+    // at once, not fading where it was (user 2026-12-13: the glow stayed in
+    // the old place for a split second).
+    std::atomic<int> m_PickupSuppressIndex{ 0 };
+    std::atomic<DWORD> m_PickupSuppressMs{ 0 };
+    void EndPickupGlowNow(int hand);
     std::atomic<int> m_PickupRequestIndex{ 0 };
     std::atomic<bool> m_PickupRequestLeft{ false };
     std::atomic<uint32_t> m_PickupRequestSeq{ 0 };
     uint32_t m_PickupDoneSeq = 0;
+    // A Use press on a lit carriable prop: the server's PlayerUse on that
+    // press Uses this prop instead of what it finds itself (Hooks::dPlayerUse).
+    std::atomic<int> m_CarryRequestIndex{ 0 };
+    std::atomic<uint32_t> m_CarryRequestSeq{ 0 };
+    std::atomic<DWORD> m_CarryRequestMs{ 0 };
+    uint32_t m_CarryDoneSeq = 0;
+    // Server tick, before PlayerUse: the lit prop to Use on this press (or
+    // nullptr), with the press taken out of m_afButtonPressed for the
+    // game's own pass (put back by PointedCarryEnd).
+    void* PointedCarryBegin(void* player, int& pressedOff, int& pressed);
+    void PointedCarryEnd(void* player, int pressedOff, int pressed, void* prop, bool used);
+    // A server entity's ObjectCaps (vtable kServerEntity_ObjectCapsVtOff, as
+    // PlayerUse calls it); false if it faults. PlayerUse Uses what it found on
+    // a press only with FCAP_IMPULSE_USE 0x10 or FCAP_ONOFF_USE 0x40 (`test
+    // al, 0x50` at server+0x12DE51, stable 26768221), with useType toggle (3)
+    // unless ONOFF (`test al, 0x40` at +0x12DE6E). A carriable prop: impulse
+    // only (kUseCapsCarry), so the pointed Use sends toggle as the game does.
+    static bool ServerUseCaps(void* serverEnt, int& caps);
+    static constexpr int kUseCapsCarry = 0x10;
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but
     // sweeps from where it was and slides along surfaces, so the drawn hand
@@ -2297,6 +2328,21 @@ public:
     Vector m_SolidPoseP{}, m_SolidPoseD{};
     Vector m_SolidPoseN{};  // last contact normal (recovery direction)
     bool m_SolidPoseValid = false;
+    // The prop the solid pose rests on (PushPropsWithShape): the contact in
+    // the prop's frame, so the next frame's pose moves with the prop before
+    // SolidPoseStep (CarrySolidPoseWithProp; user 2026-12-13: pulling a prop
+    // in with the crowbar's claw, the prop moved into the bar's old pose and
+    // the bar stuck, jumped or snapped back). Set each frame, used once.
+    const void* m_SolidPoseProp = nullptr;
+    Vector m_SolidPosePropLocal{}, m_SolidPosePropContact{};
+    void CarrySolidPoseWithProp();
+    // Last time the pose rested on a pushable prop, and the glide back to the
+    // controller after it lets go of one (SolidPoseStep; user 2026-12-13:
+    // pulling a crate in with the claw, a failed pull teleported the bar
+    // back to the hand): 0 none, 1 swept (still solid), 2 through the prop.
+    DWORD m_SolidPosePropMs = 0;
+    int m_SolidPoseGlide = 0;
+    DWORD m_SolidPoseGlideMs = 0;   // when the glide started
     bool m_CrowbarWallPrevValid = false;
     // Hand throw: sampled every input frame; read by the server grenade hooks.
     void SampleThrowHand();

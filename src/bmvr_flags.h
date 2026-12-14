@@ -418,6 +418,10 @@ namespace bmvr
     // Items by pointing (vr_pickup.cpp): the item a Use hand points at in reach
     // glows (reload-guide hologram) and Use takes it. Player row, on.
     extern bool g_PickupPointing;
+    // With it: physics props the game lets you carry glow the same way when
+    // pointed at, and Use carries the lit one (the game's own carry). Player
+    // row, off (user 2026-12-13).
+    extern bool g_PickupCarryGlow;
     // Off hand (and the ammo it holds) stops at the held gun and the gun
     // hand instead of passing through; never near a grab spot, the magazine
     // well, or while racking / holding a magazine (developer row, off).
@@ -648,6 +652,9 @@ namespace bmvr
     extern bool g_WeaponMenuOldLook;
     extern bool g_WeaponMenuSettingsGear; // VR gear slot in the weapon menu (always shown without SettingsTriangleHold)
     extern bool g_WeaponMenuTilt;        // weapon menu opened low tilts back to face the eye
+    // Weapon menu tape look: flicker, row wobble, the band sweeping the pointed slot and glitch bursts
+    // (off: only the glitch as it opens; user 2026-12-13). HUD style "Retro".
+    extern bool g_WeaponMenuTapeFx;
     // CrouchStickHold=true: right stick down crouches only while held
     // (default false = each push toggles crouch).
     extern bool g_CrouchStickHold;

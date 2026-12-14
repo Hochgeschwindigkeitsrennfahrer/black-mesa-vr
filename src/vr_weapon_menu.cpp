@@ -2046,7 +2046,7 @@ float4 gBase : register(c1);   // rgb = glow colour (amber / Calhoun blue)
 float4 gHot : register(c2);    // rgb = hot core
 float4 gDry : register(c3);    // rgb = empty-weapon red
 float4 gShape : register(c4);  // x = hex apothem, y = cursor radius (slot radii)
-float4 gNoise : register(c5);  // x = glitch seed, y = tracking band row (wheel R), z = frame noise seed
+float4 gNoise : register(c5);  // x = glitch seed, y = tracking band row (wheel R), z = frame noise seed, w = tape effects 0 / 1
 // a.xy = shape coords (slot radii) or icon uv, a.z = icon uv per slot radius;
 // b = hover 0..1, equipped, dry, seconds since hovered; c.xy = place on the
 // wheel (slot radii), c.z = mode.
@@ -2080,8 +2080,8 @@ float Band(float d, float halfW, float px)
 float RowShift(float y, float g, float inBand)
 {
     float row = floor(y * 24.0);
-    float wobble = (Hash(row * 1.31 + gNoise.z) - 0.5) * 0.008;
-    float track = (Hash(row * 2.17 + gNoise.z * 1.7) - 0.5) * 0.035 * inBand;
+    float wobble = (Hash(row * 1.31 + gNoise.z) - 0.5) * 0.008 * gNoise.w;
+    float track = (Hash(row * 2.17 + gNoise.z * 1.7) - 0.5) * 0.035 * inBand * gNoise.w;
     float block = floor(y * 2.2 + Hash(gNoise.x) * 4.0);
     float tear = (Hash(block * 7.31 + gNoise.x) - 0.5) * 0.28 * g;
     float fine = (Hash(row * 0.73 + gNoise.x * 3.1) - 0.5) * 0.04 * g;
@@ -2166,7 +2166,7 @@ float4 main(PS_IN i) : COLOR0
     // through it about once a second.
     float boot = hover * exp(-age * 9.0);
     float sweepY = frac(age * 0.85) * 2.4 - 1.2;
-    float sweep = inside * exp(-abs(p.y - sweepY) * 9.0) * hover;
+    float sweep = inside * exp(-abs(p.y - sweepY) * 9.0) * hover * gNoise.w;   // tape effects only (user 2026-12-13)
     // Equipped: an inner frame.
     float eq = Band(d + 0.13, 0.009, px) * equipped;
     float3 edgeCol = lerp(base, hot, 0.25 + 0.75 * hover);
@@ -2444,6 +2444,12 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         auto hash = [](float n) { const float x = std::sin(n) * 43758.5453f; return x - std::floor(x); };
         // Milder than the reload guides: the wheel is read at a glance.
         s_flicker = 0.88f + 0.12f * hash(std::floor(t * 14.f));
+        // Tape effects off (row "Weapon menu tape effects", default; user 2026-12-13,
+        // a tester: too cluttered and animated): no flicker, wobble, sweeping band or
+        // glitches, only the tape catching as the wheel opens. The still scanlines stay.
+        const bool tape = bmvr::g_WeaponMenuTapeFx;
+        if (!tape)
+            s_flicker = 1.f;
         if (fresh)
         {
             s_openT = t;
@@ -2460,7 +2466,7 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         // it; then: a middle ground between a rare single row and bursts
         // every 0.5-1.8 s): every 1.5-3.5 s, 60-140 ms long, stuttering on
         // and off inside the burst; rarely a second hit right after.
-        if (t >= s_nextGlitch)
+        if (t >= s_nextGlitch && tape)
         {
             s_glitchAt = t;
             s_glitchLen = 0.06f + 0.08f * hash(t * 1.7f);
@@ -2476,7 +2482,7 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         s_noise[0] = std::fmod(std::floor(t * 24.f), 89.f) * 2.11f + 0.5f;
         s_noise[1] = (t * 0.07f - std::floor(t * 0.07f)) * 12.f - 6.f;
         s_noise[2] = std::fmod(std::floor(t * 30.f), 97.f) * 1.37f;
-        s_noise[3] = 0.f;
+        s_noise[3] = tape ? 1.f : 0.f;
         if (m_WeaponMenuHover != s_prevHover && m_WeaponMenuHover >= 0 && m_WeaponMenuHover < kMaxMenuSlots)
             s_hoverAt[m_WeaponMenuHover] = t;
         s_prevHover = m_WeaponMenuHover;

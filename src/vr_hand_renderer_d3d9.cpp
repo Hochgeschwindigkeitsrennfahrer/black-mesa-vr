@@ -284,7 +284,7 @@ float4 main(PS_INPUT input) : COLOR0
     const char* kGhostVertexShaderSource = R"HLSL(
 float4 gViewProjRows[4] : register(c0);
 float4 gInflate : register(c4);      // x = push along the welded normal (world units)
-float4 gTape : register(c5);         // x = time (s), y = nearness, z = colour bleed side (0 none)
+float4 gTape : register(c5);         // x = time (s), y = nearness, z = colour bleed side (0 none), w = glitch strength
 float4 gPart : register(c6);         // xyz = the part's long axis (its own frame), w = part units per cm
 float4 gBoneRows[192] : register(c8);
 
@@ -293,12 +293,12 @@ float Hash(float n) { return frac(sin(n) * 43758.5453); }
 // so both eyes and every pass agree: in 1 of 10 quarter-second slots (about
 // every 2.5 s; up to 3 in 20 as the hand / magazine nears, user 2026-12-12)
 // a 60-140 ms burst, stuttering on and off.
-float TapeGlitch(float t, float nearness)
+float TapeGlitch(float t, float nearness, float s)
 {
     float slot = floor(t * 4.0);
-    float hit = step(0.9 - 0.05 * saturate(nearness), Hash(slot * 0.731 + 3.1));
+    float hit = step(1.0 - (0.1 + 0.05 * saturate(nearness)) * s, Hash(slot * 0.731 + 3.1)) * step(0.001, s);
     float len = 0.06 + 0.08 * Hash(slot * 1.37 + 7.0);
-    float amp = 0.35 + 0.4 * Hash(slot * 2.11 + 1.0);
+    float amp = (0.35 + 0.4 * Hash(slot * 2.11 + 1.0)) * lerp(0.35, 1.0, saturate(s));
     float stutter = Hash(floor(t * 30.0) * 0.71) > 0.3 ? 1.0 : 0.35;
     return hit * step(frac(t * 4.0) * 0.25, len) * amp * stutter;
 }
@@ -347,7 +347,7 @@ VS_OUTPUT main(VS_INPUT input)
     o.lineDir = float2(sd.x, -sd.y);
     // Glitch: the hologram tears sideways in ~2.3 cm blocks along the part,
     // by the same angle in both eyes (a shift in NDC), so its depth stays.
-    float g = TapeGlitch(gTape.x, gTape.y);
+    float g = TapeGlitch(gTape.x, gTape.y, gTape.w);
     if (g > 0.0)
     {
         float seed = fmod(floor(gTape.x * 24.0), 89.0) * 2.11 + 0.5;
@@ -370,7 +370,7 @@ VS_OUTPUT main(VS_INPUT input)
 float4 gColor : register(c0);  // rgb = glow colour (the weapon wheel's), a = brightness of this pass
 float4 gEye : register(c1);    // w = time (s)
 float4 gParams : register(c2); // x = nearness 0..1, y = part units per cm, z = glow ring place 0..1, w = mode
-float4 gAxis : register(c3);   // xyz = the part's long axis (its own frame)
+float4 gAxis : register(c3);   // xyz = the part's long axis (its own frame), w = glitch strength
 float4 gAxis2 : register(c4);  // xyz = its second axis
 float4 gHot : register(c5);    // rgb = the hot core colour, w = scanline strength (0 = plain fill)
 
@@ -402,12 +402,12 @@ float Lines(float x, float width)
     return lerp(width, l, saturate(1.0 - w * 1.5));
 }
 // Same as the vertex shader's: one glitch for all.
-float TapeGlitch(float t, float nearness)
+float TapeGlitch(float t, float nearness, float s)
 {
     float slot = floor(t * 4.0);
-    float hit = step(0.9 - 0.05 * saturate(nearness), Hash(slot * 0.731 + 3.1));
+    float hit = step(1.0 - (0.1 + 0.05 * saturate(nearness)) * s, Hash(slot * 0.731 + 3.1)) * step(0.001, s);
     float len = 0.06 + 0.08 * Hash(slot * 1.37 + 7.0);
-    float amp = 0.35 + 0.4 * Hash(slot * 2.11 + 1.0);
+    float amp = (0.35 + 0.4 * Hash(slot * 2.11 + 1.0)) * lerp(0.35, 1.0, saturate(s));
     float stutter = Hash(floor(t * 30.0) * 0.71) > 0.3 ? 1.0 : 0.35;
     return hit * step(frac(t * 4.0) * 0.25, len) * amp * stutter;
 }
@@ -415,7 +415,7 @@ float TapeGlitch(float t, float nearness)
 float4 main(PS_INPUT i) : COLOR0
 {
     float t = gEye.w;
-    float g = TapeGlitch(t, saturate(gParams.x));
+    float g = TapeGlitch(t, saturate(gParams.x), gAxis.w);
     float seed = fmod(floor(t * 24.0), 89.0) * 2.11 + 0.5;
     float cm = max(gParams.y, 1e-3);
     float nearness = saturate(gParams.x);
@@ -423,9 +423,9 @@ float4 main(PS_INPUT i) : COLOR0
     float pulse = 0.5 + 0.5 * sin(t * 4.4);
     float3 base = gColor.rgb;
     float3 hot = gHot.rgb;
-    // The wheel's tape flicker; in a glitch a jump in level and the colour
-    // error per ~2.3 cm block.
-    float flicker = 0.88 + 0.12 * Hash(floor(t * 14.0));
+    // The wheel's tape flicker (none with the glitch off: the item highlight);
+    // in a glitch a jump in level and the colour error per ~2.3 cm block.
+    float flicker = gAxis.w > 0.0 ? 0.88 + 0.12 * Hash(floor(t * 14.0)) : 1.0;
     float block = floor(dot(i.localPos, gAxis.xyz) / cm / 2.3 + Hash(seed) * 4.0);
     float level = flicker * (1.0 + 0.2 * g * Hash(block + seed));
     float chroma = (Hash(block * 3.17 + seed) - 0.5) * 2.0 * g;
@@ -1377,7 +1377,7 @@ bool VrHandRendererD3D9::DrawGhost(
         // Tape glitch in the vertex shader: the time; blocks along the part;
         // nearness and the side for the colour bleed passes (modes 3 / 4).
         const float tape[4] = { params.time, std::clamp(params.nearness, 0.f, 1.f),
-            mode > 3.5f ? -1.f : (mode > 2.5f ? 1.f : 0.f), 0.f };
+            mode > 3.5f ? -1.f : (mode > 2.5f ? 1.f : 0.f), std::clamp(params.glitch, 0.f, 1.f) };
         device->SetVertexShaderConstantF(5, tape, 1);
         // The weapon wheel's colours (vr_weapon_menu.cpp: amber; Blue Shift /
         // Azure Sheep: Calhoun blue, as their HUD); brightness = fade-in * setting.
@@ -1389,7 +1389,7 @@ bool VrHandRendererD3D9::DrawGhost(
         const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params.time };
         const float p2[4] = { std::clamp(params.nearness, 0.f, 1.f),
             params.partUnitsPerCm > 1e-3f ? params.partUnitsPerCm : 0.3937f, ringPlace, mode };
-        const float axis[4] = { params.axis[0], params.axis[1], params.axis[2], 0.f };
+        const float axis[4] = { params.axis[0], params.axis[1], params.axis[2], std::clamp(params.glitch, 0.f, 1.f) };
         const float axis2[4] = { params.axis2[0], params.axis2[1], params.axis2[2], 0.f };
         device->SetPixelShaderConstantF(0, color, 1);
         device->SetPixelShaderConstantF(1, eye, 1);
@@ -1468,8 +1468,12 @@ bool VrHandRendererD3D9::DrawGhost(
         }
         // 5. Fill: inside the silhouette, each pixel once (its bit cleared as
         //    it is drawn), so the insides never add up.
-        stencilState(D3DCMP_EQUAL, kGhostInsideBit, kGhostInsideBit, kGhostInsideBit, D3DSTENCILOP_INVERT);
-        layer(0.f, 0.f, 1.f);
+        //    Off (params.fill): the bits are cleared below all the same.
+        if (params.fill)
+        {
+            stencilState(D3DCMP_EQUAL, kGhostInsideBit, kGhostInsideBit, kGhostInsideBit, D3DSTENCILOP_INVERT);
+            layer(0.f, 0.f, 1.f);
+        }
         // 6. Leave the stencil as it was found (bits zero).
         depth(false);
         const HRESULT z = ZeroStencilBits(device, vp, kGhostBits);

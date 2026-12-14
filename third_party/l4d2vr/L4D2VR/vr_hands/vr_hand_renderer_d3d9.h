@@ -47,6 +47,13 @@ struct VrGhostParams
     // The fill's rolling scanlines (and the tracking band in them): 0 = a
     // plain faint fill (the item highlight).
     float scanlines = 1.f;
+    // The tape glitch: 1 = the reload guides (TapeGlitch), less = rarer and weaker
+    // (the item highlight, user 2026-12-13).
+    float glitch = 1.f;
+    // The faint body inside the outline: off = outline and glow only (the item
+    // and prop highlight, user 2026-12-13). Without a stencil the fill is all
+    // there is, so it stays.
+    bool fill = true;
 };
 
 class VrHandRendererD3D9

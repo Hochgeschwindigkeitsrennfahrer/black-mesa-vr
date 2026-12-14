@@ -19802,6 +19802,27 @@ void Hooks::EnsureWeaponShootOriginHooks()
         }
         hkPlayerUse.pTarget = p;
     }
+    // The override the game actually runs (offsets.h kCBlackMesaPlayer_PlayerUse_Server).
+    if (server && !hkBmPlayerUse.pTarget)
+    {
+        auto* p = reinterpret_cast<unsigned char*>(server) + Offsets::kCBlackMesaPlayer_PlayerUse_Server;
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+            && CodeBytesMatch(p, "558BEC83EC185356578BF98B87D80A00000B87DC0A00000B87E00A0000A820"))
+        {
+            if (hkBmPlayerUse.createHook(p, &dBmPlayerUse) == 0 && hkBmPlayerUse.enableHook() == 0)
+                Game::logMsg("Hook enabled: server BM PlayerUse rva=0x%X", Offsets::kCBlackMesaPlayer_PlayerUse_Server);
+            else
+                Game::logMsg("server BM PlayerUse hook failed");
+        }
+        else
+        {
+            Game::logMsg("server BM PlayerUse skipped (bytes/rva 0x%X): pointed carry and free-hand Use off",
+                Offsets::kCBlackMesaPlayer_PlayerUse_Server);
+            Game::noteMissingOffset("server BM PlayerUse");
+        }
+        hkBmPlayerUse.pTarget = p;
+    }
     // Physical valves / levers without the Use button (ValveUseButton off):
     // their ObjectCaps lose the Use bits (VR::ValveObjectCaps).
     if (server && !hkButtonObjectCaps.pTarget)
@@ -20102,13 +20123,31 @@ int __fastcall Hooks::dMomentaryObjectCaps(void* ecx, void* edx)
     return VR::ValveObjectCaps(ecx, caps);
 }
 
+// Base CBasePlayer::PlayerUse (what CarryServerUseDrop calls directly) and
+// the CBlackMesaPlayer override the game runs (offsets.h): the same wrapper.
 void __fastcall Hooks::dPlayerUse(void* ecx, void* edx)
 {
     (void)edx;
-    if (hkPlayerUse.fOriginal)
-        hkPlayerUse.fOriginal(ecx);
-    if (!m_VR || !m_Game || !ecx)
+    PlayerUseAround(ecx, hkPlayerUse.fOriginal);
+}
+
+void __fastcall Hooks::dBmPlayerUse(void* ecx, void* edx)
+{
+    (void)edx;
+    PlayerUseAround(ecx, hkBmPlayerUse.fOriginal);
+}
+
+void Hooks::PlayerUseAround(void* ecx, tPlayerUse original)
+{
+    // Once per call chain (an override calling its base would run it twice).
+    static int s_depth = 0;   // server thread only
+    if (s_depth > 0)
+    {
+        if (original)
+            original(ecx);
         return;
+    }
+    ++s_depth;   // (no RAII here: BMVR_TRY below)
     struct Variant { uint32_t v[3]; uint32_t ehandle; int fieldType; };
     using tObjectCaps = int(__thiscall*)(void*);
     using tAcceptInput = bool(__thiscall*)(void*, const char*, void*, void*, Variant, int);
@@ -20118,6 +20157,29 @@ void __fastcall Hooks::dPlayerUse(void* ecx, void* edx)
         const Variant empty{ { 0, 0, 0 }, 0xFFFFFFFFu, 0 };
         reinterpret_cast<tAcceptInput>(vfn(ent, Offsets::kServerEntity_AcceptInputVtOff))(ent, "Use", ecx, ecx, empty, useType);
     };
+    // A Use press on a lit carriable prop (vr_pickup.cpp): the game's pass
+    // without the press, then the press's Use (toggle, as PlayerUse sends it
+    // for an impulse-use entity) on that prop.
+    int pressedOff = -1, pressed = 0;
+    void* carryProp = (m_VR && m_Game && ecx) ? m_VR->PointedCarryBegin(ecx, pressedOff, pressed) : nullptr;
+    if (original)
+        original(ecx);
+    if (carryProp)
+    {
+        bool used = false;
+        BMVR_TRY
+        {
+            use(carryProp, 3);
+            used = true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { used = false; }
+        m_VR->PointedCarryEnd(ecx, pressedOff, pressed, carryProp, used);
+    }
+    if (!m_VR || !m_Game || !ecx)
+    {
+        --s_depth;
+        return;
+    }
     constexpr int kCapImpulse = 0x10, kCapContinuous = 0x20, kCapOnOff = 0x40;
     static uint32_t s_doneSeq = 0;
     static int s_onOffIndex = 0;
@@ -20159,6 +20221,7 @@ void __fastcall Hooks::dPlayerUse(void* ecx, void* edx)
         if (s_logs++ < 30)
             Game::logMsg("Free-hand Use: exception (entity %d)", index);
     }
+    --s_depth;
 }
 
 void __fastcall Hooks::dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle* ang)
