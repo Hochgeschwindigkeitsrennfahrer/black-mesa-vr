@@ -213,7 +213,7 @@ namespace
             { "Physical valves (beta)", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
             { "Physical levers (beta)", RowKind::Toggle, "PhysicalLevers", &bmvr::g_PhysicalLevers, nullptr, 0, 0, 0, nullptr },
             // Push buttons with the index finger, palm on chargers (vr_valves.cpp PhysicalButton*). Player row, beta, default on (2026-12-14).
-            { "Push buttons with a finger (beta)", RowKind::Toggle, "PhysicalButtons", &bmvr::g_PhysicalButtons, nullptr, 0, 0, 0, nullptr },
+            { "Physical buttons (beta)", RowKind::Toggle, "PhysicalButtons", &bmvr::g_PhysicalButtons, nullptr, 0, 0, 0, nullptr },
             // Pointing finger pose (developer rows, user 2026-12-11: tune it in the headset).
             { "Button finger: straighten", RowKind::Number, "ButtonFingerStraight", nullptr, &bmvr::g_ButtonFingerStraight, 0.05f, 0.f, 1.5f, "%.2f" },
             { "Button finger base: bend", RowKind::Number, "ButtonFingerBaseBend", nullptr, &bmvr::g_ButtonFingerRot[0][0], 2.f, -90.f, 90.f, "%.0f\xB0" },
