@@ -1875,13 +1875,16 @@ void VR::SyncLeverGripRows()
 }
 
 // ---------------------------------------------------------------------------
-// Push buttons by finger (bmvr::g_PhysicalButtons, beta): an empty hand near a
+// Push buttons by finger (bmvr::g_PhysicalButtons, beta; small buttons only,
+// big ones stay on Use: kBigButtonsPhysical): an empty hand near a
 // usable func_button points its index finger (glove pose: vr_hands.cpp,
 // ButtonPointAmount); the fingertip inside the button's box presses it once
 // (the button's own Use input, as a Use press would) with a short buzz, and
 // again only after the tip has left the box. Many elevator / door buttons
 // are an invisible 16 u Use box in front of the panel, so the press lands
 // just before the panel's face. The Use button still works them.
+// Health / HEV chargers (palm resting on them = Use held) are always on, not
+// part of the button toggle (user 2026-12-15: a charger is no button).
 namespace
 {
     constexpr int kSfButtonUseActivates = 1024;   // SF_BUTTON_USE_ACTIVATES
@@ -2093,7 +2096,7 @@ void VR::PhysicalButtonServerTick(void* player)
     static int s_bigSkipped = 0;         // big buttons / fire boxes left to Use (kBigButtonsPhysical off)
     static ULONGLONG s_scanMs = 0;
     static size_t s_logged = static_cast<size_t>(-1);
-    if (!bmvr::g_PhysicalButtons || !m_Game || !player)
+    if (!m_Game || !player)
     {
         if (!s_buttons.empty() || !s_zones.empty() || !s_chargers.empty())
         {
@@ -2128,6 +2131,8 @@ void VR::PhysicalButtonServerTick(void* player)
                     s_chargers.push_back(i);
                 continue;
             }
+            if (!bmvr::g_PhysicalButtons)   // chargers stay on without it
+                continue;
             if (!ent || !ReadButtonAnySize(m_Game, i, b) || HandOnly(ent)
                 || std::find(leverButtons.begin(), leverButtons.end(), i) != leverButtons.end())
                 continue;
@@ -2268,7 +2273,7 @@ void VR::PhysicalButtonStep()
     const float dt = s_lastMs && now > s_lastMs ? std::min(0.1f, (now - s_lastMs) / 1000.f) : 0.015f;
     s_lastMs = now;
     std::vector<ButtonInfo> infos;
-    if (bmvr::g_PhysicalButtons && m_Game)
+    if (m_Game)   // buttons only with g_PhysicalButtons (server tick); chargers always
     {
         std::lock_guard<std::mutex> lock(g_Buttons.lock);
         infos = g_Buttons.infos;

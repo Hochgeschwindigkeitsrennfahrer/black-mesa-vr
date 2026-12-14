@@ -1423,7 +1423,8 @@ public:
     // (or holding one): no wall collision for it (the handle sits in a
     // recess the hand box could not enter).
     bool HandAtPhysicalValve(int hand, const Vector& world) const;
-    // Push buttons by finger (PhysicalButtons, vr_valves.cpp): CreateMove,
+    // Push buttons by finger (PhysicalButtons) and palm on chargers (always),
+    // vr_valves.cpp: CreateMove,
     // client half (which free hand points, fingertip in a button's box =
     // press + buzz) and server half (usable func_buttons near the player,
     // the press sent as the button's Use input).

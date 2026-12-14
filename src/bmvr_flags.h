@@ -1251,9 +1251,11 @@ namespace bmvr
     // 2026-12-08): lever handles pulled by hand.
     extern bool g_PhysicalLevers;
     inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers; }
-    // Push buttons by finger (player row, beta, default off; vr_valves.cpp
-    // PhysicalButton*): an empty hand near a usable func_button points its
-    // index finger; the fingertip in the button's box uses it (+ a buzz).
+    // Push small buttons by finger (player row "Physical small buttons", beta,
+    // default on; vr_valves.cpp PhysicalButton*): an empty hand near a usable
+    // func_button points its index finger; the fingertip in the button's box
+    // uses it (+ a buzz). Big buttons stay on Use. Health/HEV chargers (palm
+    // held) do not depend on it: always on.
     extern bool g_PhysicalButtons;
     // Pointing finger (developer rows): how far the index finger is
     // straightened (0 = the glove's bent rest pose .. 1 = along the knuckle
