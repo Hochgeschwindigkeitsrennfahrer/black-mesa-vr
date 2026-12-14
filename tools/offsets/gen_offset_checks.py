@@ -100,6 +100,8 @@ DEBUG_ONLY = set('''kEngineWorldBatchRva kEngineWorldStaticMeshesRva kPixelVisGe
 # passes before and after the patch (test al,4 <-> or al,4; je <-> jmp).
 MOD_PATCHED = {'kReloadOrSwitchNoAutoSwitchInsn_Server': (0,), 'kBmWeaponEquipSwitchJeInsn_Server': (0,),
                'kShotgunEmptyHevPushInsn_Server': (0, 1)}
+# Constants in offsets.h that are game values, not offsets (flags, limits >= 0x10000): skipped.
+NOT_OFFSETS = {'kBoneUsedByAnything'}
 # Mid-function addresses (an instruction or a return address, not a function start).
 MID = re.compile(r'(Return|Insn|Cmp|Call)')
 
@@ -223,6 +225,8 @@ def main():
     consts = constants(text)
     errors += [f'{n}: in DEBUG_ONLY but not in offsets.h' for n in sorted(DEBUG_ONLY - {c[0] for c in consts})]
     for name, idx, val, comment in consts:
+        if name in NOT_OFFSETS:
+            continue
         dbg = ', true' if name in DEBUG_ONLY else ''
         ref = f'Offsets::{name}' + (f'[{idx}]' if idx is not None else '')
         label = name + (f'[{idx}]' if idx is not None else '')
