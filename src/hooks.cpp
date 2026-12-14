@@ -15321,12 +15321,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const QAngle aim = haveAppliedAim
                 ? appliedAim : m_VR->GetRightControllerAbsAngle();
             Vector hmdF, hmdR, hmdU, cF, cR, cU;
-            // Stick basis: the head's yaw, or the stick hand's (MoveFollowsHand;
-            // head while that controller is untracked).
-            float moveYaw = hmdVa.y;
-            float handYaw = 0.f;
-            if (bmvr::g_MoveFollowsHand && m_VR->MoveStickHandYaw(handYaw))
-                moveYaw = handYaw;
+            // Stick basis: the head's yaw, or only the turn direction
+            // (WalkIgnoresHead: turn stick / snap turns, not head or hands).
+            const float moveYaw = bmvr::g_WalkIgnoresHead ? m_VR->PairYaw() : hmdVa.y;
             QAngle::AngleVectors(QAngle(0.f, moveYaw, 0.f), &hmdF, &hmdR, &hmdU);
             QAngle::AngleVectors(QAngle(0.f, aim.y, 0.f), &cF, &cR, &cU);
             const Vector wish = hmdF * analogF + hmdR * analogS;

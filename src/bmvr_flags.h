@@ -185,10 +185,10 @@ namespace bmvr
     // the engine's ground-friction coast (~0.5 s / ~1 m from run speed, worse with sv_always_run).
     // CreateMove sends a move against the velocity, sized so the engine's acceleration never reverses it.
     extern bool g_StopBrake;
-    // MoveFollowsHand=false (default, old behaviour): stick forward = where the head looks.
-    // true: stick forward = where the move-stick hand points (yaw only), so looking around while
-    // walking keeps the walk direction (hooks.cpp CreateMove, VR::MoveStickHandYaw).
-    extern bool g_MoveFollowsHand;
+    // WalkIgnoresHead=false (default, old behaviour): stick forward = where the head looks.
+    // true: stick forward = the turn direction only (turn stick / snap turns, VR::PairYaw), so
+    // neither the head nor the hands change the walk direction (hooks.cpp CreateMove).
+    extern bool g_WalkIgnoresHead;
     extern float g_SnapTurnAngle;
     // sd805 / Portal 2 uncoupled viewmodel (Source units along controller axes).
     extern float g_ViewmodelPosOffsetX;

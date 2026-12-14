@@ -2671,9 +2671,6 @@ public:
     const Vector& WeaponMenuHandPosAbs() const;
     vr::ETrackedControllerRole WeaponMenuHandRole() const;
     bool OffHandTrackingValid() const;
-    // Yaw of the physical hand holding the move stick (bind layout MoveStick); false when
-    // that controller is not tracked.
-    bool MoveStickHandYaw(float& yaw) const;
     const Vector& OffHandPosAbs() const;
     bool GunHandPhysTrackingValid() const;
     const Vector& GunHandPhysPosAbs() const;

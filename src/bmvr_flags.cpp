@@ -65,7 +65,7 @@ namespace bmvr
     float g_TurnSpeed = 0.25f;
     bool g_SnapTurning = false;
     bool g_StopBrake = false;
-    bool g_MoveFollowsHand = false;
+    bool g_WalkIgnoresHead = false;
     float g_SnapTurnAngle = 45.f;
     float g_ViewmodelPosOffsetX = 0.f;
     float g_ViewmodelPosOffsetY = 0.f;
@@ -1110,8 +1110,8 @@ namespace bmvr
                 g_SnapTurning = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "StopBrake") == 0)
                 g_StopBrake = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "MoveFollowsHand") == 0)
-                g_MoveFollowsHand = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "WalkIgnoresHead") == 0)
+                g_WalkIgnoresHead = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "SnapTurnAngle") == 0)
             {
                 const float s = static_cast<float>(atof(val));
