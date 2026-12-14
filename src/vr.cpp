@@ -19525,6 +19525,24 @@ float VR::WalkYaw(float headYaw) const
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         return PairYaw() + m_WalkTurnRefYawDeg;
     }
+    if (mode == 3)
+    {
+        // Forward = where the move-stick hand points (Pavlov's default "hand"
+        // walk direction): the physical controller the Walk stick is bound
+        // on, its yaw read as the head's (works pointed down). Untracked or
+        // pointing straight up/down: the head.
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        const bool right = bmvr::MoveStickRight(m_OpenXrLastInputState.reserved0);
+        if (!(right ? m_PhysicalRightTrackingValid : m_LeftControllerTrackingValid))
+            return headYaw;
+        Vector f, r, u;
+        QAngle::AngleVectors(right ? m_PhysicalRightAngAbs : m_LeftControllerAngAbs, &f, &r, &u);
+        Vector d = f - u * f.z;
+        d.z = 0.f;
+        if (d.Length2D() <= 1e-3f)
+            return headYaw;
+        return RAD2DEG(std::atan2(d.y, d.x));
+    }
     if (mode == 1)
         return PairYaw() + m_WalkBodyYawDeg.load(std::memory_order_relaxed);
     return headYaw;

@@ -190,8 +190,8 @@ namespace
             { "Snap turning", RowKind::Toggle, "SnapTurning", &bmvr::g_SnapTurning, nullptr, 0, 0, 0, nullptr },
             { "Snap angle", RowKind::Number, "SnapTurnAngle", nullptr, &bmvr::g_SnapTurnAngle, 15.f, 15.f, 90.f, "%.0f\xB0" },
             { "Smooth turn speed", RowKind::Number, "TurnSpeed", nullptr, &bmvr::g_TurnSpeed, 0.05f, 0.05f, 1.f, "%.2f" },
-            // What stick forward means: head (default), estimated body (roomscale), turn only (seated).
-            { "Walk direction", RowKind::Choice, "WalkDirection", nullptr, &bmvr::g_WalkDirection, 1.f, 0.f, 2.f, "Head|Body|Turn only" },
+            // What stick forward means: head (default), estimated body (roomscale), turn only (seated), move-stick hand (Pavlov).
+            { "Walk direction", RowKind::Choice, "WalkDirection", nullptr, &bmvr::g_WalkDirection, 1.f, 0.f, 3.f, "Head|Body|Turn only|Move hand" },
             // Off = the engine's coast after letting the stick go (hooks.cpp ApplyStopBrake). Developer
             // row (IsDevRow), default off (user 2026-12-06: feels bad on; the other dev tests it too).
             { "Stop when the stick is released", RowKind::Toggle, "StopBrake", &bmvr::g_StopBrake, nullptr, 0, 0, 0, nullptr },

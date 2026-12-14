@@ -189,7 +189,8 @@ namespace bmvr
     // 0 = where the head looks (default, old behaviour); 1 = body: an estimate of where the body
     // faces (VR::UpdateWalkBodyYaw: glances inside the BodyYaw dead zone and anything while
     // walking stay out, past the hard limit it is dragged along), for roomscale players;
-    // 2 = turn only: the turn stick / snap turns (VR::PairYaw), head and hands ignored (seated).
+    // 2 = turn only: the turn stick / snap turns (VR::PairYaw), head and hands ignored (seated);
+    // 3 = move hand: where the controller holding the move stick points (Pavlov's default).
     extern float g_WalkDirection;
     extern float g_SnapTurnAngle;
     // sd805 / Portal 2 uncoupled viewmodel (Source units along controller axes).

@@ -1115,7 +1115,7 @@ namespace bmvr
             else if (std::strcmp(n, "WalkDirection") == 0)
             {
                 const int v = atoi(val);
-                if (v >= 0 && v <= 2)
+                if (v >= 0 && v <= 3)
                     g_WalkDirection = static_cast<float>(v);
             }
             else if (std::strcmp(n, "SnapTurnAngle") == 0)
