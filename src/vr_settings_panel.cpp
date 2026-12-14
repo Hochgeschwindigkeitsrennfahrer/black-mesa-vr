@@ -1801,6 +1801,30 @@ namespace
             StyleSetValue(s.fields[k], p.v[k]);
         Game::logMsg("VR settings: %s preset = %s", s.logName, p.name);
     }
+    // Changed marks with presets (user 2026-12-14): a preset row is amber when it is
+    // not on its default preset; the rows it covers are amber only under Custom (then
+    // against their defaults = the default preset), not because another preset set them.
+    // -1 = row covered by no preset; else 1 when its preset row shows a named preset.
+    int PresetCoverMatched(const Row& r)
+    {
+        for (const StyleSet& s : StyleSets())
+            for (const StyleField& f : s.fields)
+                if ((f.b && f.b == r.b) || (f.f && f.f == r.f))
+                    return StyleIndex(s) >= 0 ? 1 : 0;
+        for (const PresetSet& p : Presets())
+            for (int k = 0; k < p.count; ++k)
+                if (p.targets[k] && p.targets[k] == r.f)
+                    return PresetIndex(p) >= 0 ? 1 : 0;
+        return -1;
+    }
+    bool PresetRowChanged(const Row& r)
+    {
+        if (const StyleSet* s = FindStyleSet(r.fmt))
+            return StyleIndex(*s) != s->def;
+        if (const PresetSet* p = FindPresetSet(r.fmt))
+            return PresetIndex(*p) != p->def;
+        return false;
+    }
 
     // Name of a Choice row's current value ("" if out of range).
     std::string ChoiceText(const Row& r)
@@ -2275,8 +2299,12 @@ namespace
     {
         if (r.kind == RowKind::Bind)
             return BindRowAction(r) != BindRowAction(r, true);
+        if (r.kind == RowKind::Preset)
+            return PresetRowChanged(r);
         if (r.kind != RowKind::Toggle && r.kind != RowKind::Number && r.kind != RowKind::Choice)
             return false;
+        if (PresetCoverMatched(r) == 1)
+            return false;   // set by a named preset: the preset row carries the mark
         // Key-less rows (bmvr_* fixes, tests, tuning) count too: "Reset tab" puts them back,
         // so they must be marked and counted (user 2026-11-22: render fixes were not).
         if (float ammoDef = 0.f; bmvr::AmmoHudRowDefault(r.f, ammoDef))
