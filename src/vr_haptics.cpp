@@ -35,7 +35,7 @@ namespace bmvr::haptics
             { "shot snark", Cat::Weapons, 0.20f, 160.f, 20.f },
             { "shot other", Cat::Weapons, 0.50f, 80.f, 45.f },
             { "dry fire", Cat::Weapons, 0.40f, 200.f, 20.f },
-            { "crowbar hit", Cat::Weapons, 0.85f, 50.f, 80.f },
+            { "crowbar hit", Cat::Weapons, 1.00f, 45.f, 100.f },   // x 0.75-1 by swing speed
             { "detonator", Cat::Weapons, 0.40f, 100.f, 40.f },
             // Reload
             { "seat push", Cat::Reload, 0.45f, 120.f, 35.f },

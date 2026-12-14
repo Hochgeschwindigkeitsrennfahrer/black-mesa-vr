@@ -727,10 +727,11 @@ void VR::UpdateCrowbarMelee()
     m_MeleeHitSeq.fetch_add(1, std::memory_order_acq_rel);
     m_PerformingMelee = true;
     // The hit in the hand, by swing speed (user 2026-12-14: a tap and a full swing
-    // felt the same): 400 in/s (the swing threshold) = 0.53x, 1200+ = full.
+    // felt the same; then hits felt softer than bumping a railing). Real hits run
+    // ~420-910 in/s (log, 15 hits): 400 in/s (the swing threshold) = 0.75, 800+ = 1.0.
     {
-        const float t = std::clamp((velocityIps - kSwingThresholdIps) / 800.f, 0.f, 1.f);
-        Buzz(bmvr::haptics::Ev::CrowbarHit, GunHandRole(), 0.53f + 0.47f * t, 0.75f + 0.25f * t);
+        const float t = std::clamp((velocityIps - kSwingThresholdIps) / 400.f, 0.f, 1.f);
+        Buzz(bmvr::haptics::Ev::CrowbarHit, GunHandRole(), 0.75f + 0.25f * t, 0.7f + 0.3f * t);
         m_CrowbarHitHapticMs = nowMs ? nowMs : 1;
     }
 
