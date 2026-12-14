@@ -617,21 +617,16 @@ namespace bmvr
     float g_AmmoHudForward = 0.f, g_AmmoHudSide = 0.f, g_AmmoHudUp = 0.f, g_AmmoHudTilt = 0.f, g_AmmoHudTurn = 0.f, g_AmmoHudRoll = 0.f, g_AmmoHudSize = 2.f;
     float g_AmmoHudHealthSide = 0.f;
     float g_AmmoHudHealthGap = 0.f;
-    float g_SatchelGripCurl = 0.75f;
-    float g_RpgThumbCurl = 0.f, g_RpgThumbSwing = 0.f, g_SatchelThumbCurl = 0.f, g_SatchelThumbSwing = 0.f;
-    float g_SatchelBagDepth = 1.5f;
-    // User's headset tuning 2026-11-20 (was curl 0.45, out 2, rest 0).
-    float g_RpgFistCurl = 0.f, g_RpgFistOutCm = 0.f;
+    // User's headset tuning 2026-12-14 (centre-pivot rows, 5d2b2b3): RPG rocket and satchel bag in the hand.
+    float g_SatchelGripCurl = 0.f;
+    float g_RpgThumbCurl = 0.f, g_RpgThumbSwing = 30.f, g_SatchelThumbCurl = 0.f, g_SatchelThumbSwing = 10.f;
+    float g_SatchelBagDepth = 1.f;
+    float g_RpgFistCurl = 0.f, g_RpgFistOutCm = 6.5f;
     // User 2026-11-20 (headset): glock magazine in the hand.
     float g_GlockMagTurn = 30.f, g_GlockMagRoll = -55.f, g_GlockMagSpin = -90.f, g_GlockMagFwdCm = -2.f, g_GlockMagUpCm = 0.f, g_GlockMagSideCm = 0.f, g_GlockThumbCurl = 20.f, g_GlockThumbBase = 25.f;
-    // 2026-12-14: turns now round the rocket centre; fwd/up/side converted so it sits where the
-    // fist pivot had it (was fwd 6, up 15, side -12.5; headless "same place as the old fist pivot").
-    float g_RpgHandTurn = -15.f, g_RpgHandRoll = 0.f, g_RpgHandSpin = 15.f, g_RpgHandFwdCm = 3.4f, g_RpgHandUpCm = 15.6f, g_RpgHandSideCm = -11.6f;
-    // User's tuning in the headset 2026-11-19: turn 0, roll 0, spin 90, in -3.5, up 13.5, side 14.5.
-    // 2026-12-14: turns now round the bag centre; in/side converted so it hangs where the top-edge
-    // pivot had it (was in -3.5, side 14.5; headless "same place as the old top-edge pivot").
-    float g_SatchelBagTurn = 0.f, g_SatchelBagInCm = 10.1f, g_SatchelBagUpCm = 13.5f;
-    float g_SatchelBagRoll = 0.f, g_SatchelBagSpin = 90.f, g_SatchelBagSideCm = 11.4f;
+    float g_RpgHandTurn = -15.f, g_RpgHandRoll = 0.f, g_RpgHandSpin = 15.f, g_RpgHandFwdCm = 2.5f, g_RpgHandUpCm = 9.5f, g_RpgHandSideCm = -11.5f;
+    float g_SatchelBagTurn = -20.f, g_SatchelBagInCm = -3.5f, g_SatchelBagUpCm = 15.f;
+    float g_SatchelBagRoll = 25.f, g_SatchelBagSpin = 95.f, g_SatchelBagSideCm = -5.5f;
     // Detonator hand trim on top of the palm match (SatchelRadioToRightHand),
     // controller frame, cm (user 2026-12-14: still ahead of the empty hand).
     float g_SatchelRadioFwdCm = 0.f, g_SatchelRadioSideCm = 0.f, g_SatchelRadioUpCm = 0.f;
