@@ -27,6 +27,7 @@ struct D3D9_TEXTURE_VR_DESC;
 struct ModelRenderInfo_t;
 class Game;
 class C_BaseEntity;
+class IHandleEntity;
 class ITexture;
 class IMaterial;
 class IMatRenderContext;
@@ -1448,6 +1449,10 @@ public:
     // none): hand and gun collision traces skip it (the carrying hand was
     // pushed out of its own prop, the other hand bumped into it).
     C_BaseEntity* CarriedPropClientEntity() const;
+    // The carried prop or one of its solid children (a plug's model, a
+    // crystal's fan): hand / arm traces skip them all (user 2026-12-14:
+    // the hand inside a carried prop's model was held at it).
+    bool IsCarriedPart(IHandleEntity* ent) const;
     // The grip holding a physical carry opened (UpdateUseGrab): snapshots the
     // hand velocity for the throw. True = a carried prop is in that hand (drop now).
     bool PhysicalCarryNoteGripOpen();

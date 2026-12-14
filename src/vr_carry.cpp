@@ -287,6 +287,10 @@ namespace
         static constexpr int kMaxChildren = 8;
         Child children[kMaxChildren];
         int childCount = 0;
+        // Every solid child (changed or already passable), client = server
+        // index: the hand / arm traces skip them like the prop itself.
+        int parts[kMaxChildren] = {};
+        int partCount = 0;
         // After the release.
         bool restorePending = false;
         void* restoreEnt = nullptr;
@@ -477,9 +481,9 @@ namespace
                     g_W.jumpLines == kJumpLinesMax ? " (last jump line this carry)" : "");
             }
         }
-        // Pushed with real velocity (past running speed) while carrying.
+        // Pushed with real velocity (past sprint speed, 320) while carrying.
         const float hspeed = sqrtf(v.x * v.x + v.y * v.y);
-        if (g_C.active && hspeed > 250.f && g_W.jumpLines < kJumpLinesMax)
+        if (g_C.active && hspeed > 340.f && g_W.jumpLines < kJumpLinesMax)
         {
             ++g_W.jumpLines;
             uint32_t gh = 0;
@@ -555,6 +559,8 @@ namespace
             const bool readG = ReadAt(c, gOff, group);
             const bool change = readG && solid != 0 && group != kCollisionGroupInteractiveDebris
                 && g_C.childCount < Carry::kMaxChildren;
+            if (solid != 0 && g_C.partCount < Carry::kMaxChildren)
+                g_C.parts[g_C.partCount++] = idx;
             if (change && WriteAt(c, gOff, kCollisionGroupInteractiveDebris))
                 g_C.children[g_C.childCount++] = Carry::Child{c, idx, group, gOff};
             char name[64];
@@ -591,6 +597,8 @@ namespace
         Vector localPos{};
         Mat3 localRot{};
         float err = 0.f;
+        int parts[Carry::kMaxChildren] = {};
+        int partCount = 0;
     } g_Shared;
 
     void PublishShared()
@@ -603,6 +611,9 @@ namespace
         g_Shared.localPos = g_C.localPos;
         g_Shared.localRot = g_C.localRot;
         g_Shared.err = g_C.err;
+        g_Shared.partCount = g_C.partCount;
+        for (int i = 0; i < g_C.partCount; ++i)
+            g_Shared.parts[i] = g_C.parts[i];
     }
 }
 
@@ -1062,6 +1073,29 @@ bool VR::CarryOwnsServerEntity(void* ent) const
         if (!ReadAt(e, g_PropF.parent, h) || h == 0 || h == 0xFFFFFFFFu)
             return false;
         e = m_Game->ServerEntityByIndex(static_cast<int>(h & Offsets::kEHandleEntryMask));
+    }
+    return false;
+}
+
+bool VR::IsCarriedPart(IHandleEntity* ent) const
+{
+    if (!ent || !m_Game)
+        return false;
+    int idx[Carry::kMaxChildren + 1];
+    int n = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_Shared.lock);
+        if (!g_Shared.active)
+            return false;
+        idx[n++] = g_Shared.index;
+        for (int i = 0; i < g_Shared.partCount; ++i)
+            idx[n++] = g_Shared.parts[i];
+    }
+    for (int i = 0; i < n; ++i)
+    {
+        C_BaseEntity* e = idx[i] > 0 ? m_Game->GetClientEntity(idx[i]) : nullptr;
+        if (e && static_cast<IHandleEntity*>(e) == ent)
+            return true;
     }
     return false;
 }
