@@ -1427,7 +1427,7 @@ void VR::PhysicalValveStep()
             else
             {
                 if (buzz == pin.index)
-                    PulseHandHaptic(role(h), 3000, 0.8f);   // locked: it does not give
+                    Buzz(bmvr::haptics::Ev::ValveLocked, role(h));   // locked: it does not give
                 float radius = 0.f, along = 0.f;
                 const Vector cur = planeDir(*v, world[h], radius, along);
                 if (radius > 1.f)
@@ -1453,7 +1453,7 @@ void VR::PhysicalValveStep()
                         const bool atLimit = fabsf(pin.handDeg) >= lim;
                         if (atLimit && !pin.atLimit)
                         {
-                            PulseHandHaptic(role(h), 2500, 0.5f);
+                            Buzz(bmvr::haptics::Ev::ValveLimit, role(h));
                             if (s_logs++ < 60)
                                 Game::logMsg("Valve: %s hand at its turn limit on entity %d (%.0f deg this grip)",
                                     h == 0 ? "left" : "right", pin.index, pin.handDeg > 0.f ? lim : -lim);
@@ -1467,7 +1467,7 @@ void VR::PhysicalValveStep()
                 if (fabsf(WrapDeg(v->axisDeg - pin.hapticDeg)) >= 12.f)
                 {
                     pin.hapticDeg = v->axisDeg;
-                    PulseHandHaptic(role(h), 600, 0.25f);
+                    Buzz(bmvr::haptics::Ev::ValveTick, role(h));
                 }
             }
         }
@@ -1558,7 +1558,7 @@ void VR::PhysicalValveStep()
                 pin.front = (body - at->origin).Dot(at->axis) >= 0.f ? at->axis : at->axis * -1.f;
                 pin.tangent = rimDir(*at, pin.rim);
                 pin.wheelAxis = at->lever ? Vector(0.f, 0.f, 0.f) : at->axis;
-                PulseHandHaptic(role(h), 1500, 0.4f);
+                Buzz(bmvr::haptics::Ev::ValveGrab, role(h));
                 if (h == gunHand && gunOut)
                 {
                     m_EmptyHands = true;
@@ -2448,7 +2448,7 @@ void VR::PhysicalButtonStep()
                     on ? "on" : "off", b->index, d);
             }
             if (on && s_held[h] != b->index)
-                PulseHandHaptic(h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand, 1500, 0.4f);
+                Buzz(bmvr::haptics::Ev::ChargerPalm, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
             holding[h] = on ? b->index : 0;
             s_armed[h] = 0;
             continue;
@@ -2490,7 +2490,7 @@ void VR::PhysicalButtonStep()
             continue;
         s_armed[h] = b->index;
         presses.push_back(b->index);
-        PulseHandHaptic(h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand, 2000, 0.7f);
+        Buzz(bmvr::haptics::Ev::ButtonPress, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         if (b->big)
             Game::logMsg("Physical button: %s palm pressed big button %d at (%.0f,%.0f,%.0f), %.0f cm/s%s", h == 0 ? "left" : "right",
                 b->index, b->origin.x, b->origin.y, b->origin.z, speedCm[h], b->locked ? " (locked: the game refuses)" : "");

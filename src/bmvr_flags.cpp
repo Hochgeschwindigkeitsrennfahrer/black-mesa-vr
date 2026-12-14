@@ -189,6 +189,7 @@ namespace bmvr
     float g_HapticTestFreq = 160.f;
     float g_HapticTestAmp = 0.5f;
     float g_HapticTestMs = 45.f;
+    float g_HapticScale[4] = { 1.f, 1.f, 1.f, 1.f };
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
     bool g_FreezeHead = false;
@@ -1415,6 +1416,14 @@ namespace bmvr
                 g_LastShotHapticStrength = std::clamp(static_cast<float>(atof(val)), 0.05f, 1.f);
             else if (std::strcmp(n, "DryFireHapticStrength") == 0)
                 g_DryFireHapticStrength = std::clamp(static_cast<float>(atof(val)), 0.05f, 1.f);
+            else if (std::strcmp(n, "HapticScaleWeapons") == 0)
+                g_HapticScale[0] = std::clamp(static_cast<float>(atof(val)), 0.f, 2.f);
+            else if (std::strcmp(n, "HapticScaleReload") == 0)
+                g_HapticScale[1] = std::clamp(static_cast<float>(atof(val)), 0.f, 2.f);
+            else if (std::strcmp(n, "HapticScaleWorld") == 0)
+                g_HapticScale[2] = std::clamp(static_cast<float>(atof(val)), 0.f, 2.f);
+            else if (std::strcmp(n, "HapticScaleUi") == 0)
+                g_HapticScale[3] = std::clamp(static_cast<float>(atof(val)), 0.f, 2.f);
             else if (std::strcmp(n, "FlashlightOnSquare") == 0)
             {
                 g_FlashlightOnSquare = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);

@@ -448,7 +448,7 @@ void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, co
     if (newContact)
     {
         const float amp = std::clamp(0.12f + approach / 250.f, 0.12f, 0.7f);
-        PulseHandHapticSeconds(role, 0.02f + 0.02f * amp, amp);
+        Buzz(bmvr::haptics::Ev::PropPush, role, amp / 0.7f);
     }
     m_PushLastMs[hand] = now;
     static DWORD s_logMs;

@@ -462,6 +462,9 @@ namespace bmvr
     extern float g_HapticTestFreq;
     extern float g_HapticTestAmp;
     extern float g_HapticTestMs;
+    // Haptic strength per category (weapons, reload, world, ui; Debug tab rows, saved as
+    // HapticScaleWeapons/Reload/World/Ui, 0..2, default 1).
+    extern float g_HapticScale[4];
     const char* HapticTestStatusText();   // the Playing row (vr_weapon_menu.cpp)
     extern float g_CollisionScale;  // VR panel debug row: wall-check box sizes x this (0.1..2, not saved)
     extern bool g_DebugCollisionShapes;  // VR panel debug row: gun/crowbar wall-check sweeps as wire boxes (not saved)

@@ -701,6 +701,13 @@ namespace
             // workspace: haptics inventory). Buttons send straight to the helper (no 45 ms floor);
             // steps play every 0.9 s, each step in the status row and bmvr_log "Haptic test".
             // Not saved.
+            // Every buzz comes from one table (src/vr_haptics.cpp); these scale a whole category
+            // (user 2026-12-14: tune the balance in the headset). Saved.
+            { "HAPTIC STRENGTH", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Weapons (shots, crowbar, detonator)", RowKind::Number, "HapticScaleWeapons", nullptr, &bmvr::g_HapticScale[0], 0.1f, 0.f, 2.f, "%.1fx" },
+            { "Reloading", RowKind::Number, "HapticScaleReload", nullptr, &bmvr::g_HapticScale[1], 0.1f, 0.f, 2.f, "%.1fx" },
+            { "World (walls, valves, ladders)", RowKind::Number, "HapticScaleWorld", nullptr, &bmvr::g_HapticScale[2], 0.1f, 0.f, 2.f, "%.1fx" },
+            { "Menus, buttons, body zones", RowKind::Number, "HapticScaleUi", nullptr, &bmvr::g_HapticScale[3], 0.1f, 0.f, 2.f, "%.1fx" },
             { "HAPTIC TEST", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Test hand", RowKind::Choice, nullptr, nullptr, &bmvr::g_HapticTestHand, 1.f, 0.f, 2.f, "Right|Left|Both" },
             { "Test frequency (0: default)", RowKind::Number, nullptr, nullptr, &bmvr::g_HapticTestFreq, 10.f, 0.f, 1000.f, "%.0f Hz" },
@@ -709,7 +716,7 @@ namespace
             // Right above the buttons: "3/10: 0.30, 160 Hz, 45 ms" per step, then "DONE (10 of 10)".
             { "Playing", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test" },
             { "Buzz once", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test0" },
-            { "Buzz, then a shot (0.85, 160 Hz, 45 ms)", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test1" },
+            { "Buzz, then a shotgun shot", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test1" },
             { "Strength steps 0.1 to 1.0", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test2" },
             { "Length steps 5 to 200 ms", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test3" },
             { "Frequency steps default, 40 to 1000 Hz", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test4" },
@@ -4136,7 +4143,7 @@ void VR::OpenSettingsPanel()
     m_SettingsChanged = false;
     m_SettingsClickHeld = true;   // ignore the trigger until it is released once
     m_SettingsBackHeld = true;
-    PulseHandHaptic(vr::TrackedControllerRole_RightHand, 900, 0.35f);
+    Buzz(bmvr::haptics::Ev::PanelOpen, vr::TrackedControllerRole_RightHand);
     // Pause without Black Mesa's menu (that would close the panel).
     m_SettingsPausedGame = bmvr::g_VrSettingsPause;
     if (m_SettingsPausedGame)
@@ -4639,7 +4646,7 @@ void VR::UpdateSettingsPanel()
     if (row != m_SettingsHover || zone != m_SettingsHoverZone)
     {
         if (row >= 0 && row != m_SettingsHover)
-            PulseHandHaptic(GunHandRole(), 300, 0.15f);
+            Buzz(bmvr::haptics::Ev::PanelHover, GunHandRole());
         m_SettingsHover = row;
         m_SettingsHoverZone = zone;
         m_SettingsHoverDirty = true;
@@ -4692,7 +4699,7 @@ void VR::UpdateSettingsPanel()
             return;
         // Set the value, then the usual Choice-row path below saves it.
         *pr.f = std::clamp(pr.lo + pr.step * static_cast<float>(cell), pr.lo, pr.hi);
-        PulseHandHaptic(GunHandRole(), 700, 0.3f);
+        Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
         row = pickedRow;
         choicePicked = true;
     }
@@ -4709,7 +4716,7 @@ void VR::UpdateSettingsPanel()
             g_BindsChanged = true;
             m_SettingsChanged = true;
             Game::logMsg("VR settings: %s = %s", key.c_str(), value.empty() ? "(default)" : value.c_str());
-            PulseHandHaptic(GunHandRole(), 700, 0.3f);
+            Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
         }
         // An action, Cancel or a click beside the grid closes the picker.
         g_PickerRow = -1;
@@ -4777,7 +4784,7 @@ void VR::UpdateSettingsPanel()
         m_SettingsHoverZone = -1;
         s_repeatRow = -1;
         m_SettingsDirty = true;
-        PulseHandHaptic(GunHandRole(), 500, 0.25f);
+        Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
         return;
     }
     case RowKind::Info:
@@ -4789,7 +4796,7 @@ void VR::UpdateSettingsPanel()
         g_PickerRow = row;
         m_SettingsHover = -1;
         m_SettingsDirty = true;
-        PulseHandHaptic(GunHandRole(), 500, 0.25f);
+        Buzz(bmvr::haptics::Ev::PanelPick, GunHandRole());
         Game::logMsg("VR settings: picker for %s", r.fmt);
         return;
     case RowKind::BindPreset:
@@ -4802,7 +4809,7 @@ void VR::UpdateSettingsPanel()
             g_BindPresetArmed = g_Tab;
             g_BindPresetArmedAt = GetTickCount();
             m_SettingsDirty = true;
-            PulseHandHaptic(GunHandRole(), 700, 0.3f);
+            Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
             Game::logMsg("VR settings: bind preset armed (Custom binds)");
             return;
         }
@@ -4850,7 +4857,7 @@ void VR::UpdateSettingsPanel()
             g_PickerRow = row;
             m_SettingsHover = -1;
             m_SettingsDirty = true;
-            PulseHandHaptic(GunHandRole(), 500, 0.25f);
+            Buzz(bmvr::haptics::Ev::PanelPick, GunHandRole());
             Game::logMsg("VR settings: picker for %s", r.label);
             return;
         }
@@ -4871,7 +4878,7 @@ void VR::UpdateSettingsPanel()
         if (t != g_Tab)
         {
             SwitchSettingsTab(t);
-            PulseHandHaptic(GunHandRole(), 500, 0.25f);
+            Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
         }
         return;
     }
@@ -4887,7 +4894,7 @@ void VR::UpdateSettingsPanel()
                 g_TabResetArmed = g_Tab;
                 g_TabResetArmedAt = GetTickCount();
                 m_SettingsDirty = true;
-                PulseHandHaptic(GunHandRole(), 700, 0.3f);
+                Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
                 Game::logMsg("VR settings: Reset this tab armed (tab %d)", g_Tab);
                 return;
             }
@@ -4933,7 +4940,7 @@ void VR::UpdateSettingsPanel()
                 const bool ok = WriteConfigValues({ { kKeys[i], bmvr::g_GunFeelSaved[i] } }, {});
                 Game::logMsg("VR settings: gun feel values saved as %s (%s)%s", kKeys[i] + 7,
                     bmvr::g_GunFeelSaved[i].c_str(), ok ? "" : ", NOT saved");
-                PulseHandHaptic(GunHandRole(), 500, 0.25f);
+                Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
             }
             break;
         }
@@ -5102,10 +5109,10 @@ void VR::UpdateSettingsPanel()
     m_SettingsDirty = true;
     if (repeat)
     {
-        PulseHandHaptic(GunHandRole(), 200, 0.1f);
+        Buzz(bmvr::haptics::Ev::PanelRepeat, GunHandRole());
         return;
     }
-    PulseHandHaptic(GunHandRole(), 700, 0.3f);
+    Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
     if (r.kind == RowKind::Button)
         Game::logMsg("VR settings: %s pressed", r.label);
     else if (r.kind == RowKind::Preset || r.kind == RowKind::BindPreset)

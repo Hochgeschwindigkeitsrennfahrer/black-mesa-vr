@@ -426,9 +426,9 @@ void VR::PickupServerTick(void* player)
     const bool physLeft = left != bmvr::g_LeftHanded;
     const vr::ETrackedControllerRole role = physLeft ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
     if (taken)
-        PulseHandHapticSeconds(role, 0.05f, 0.55f);
+        Buzz(bmvr::haptics::Ev::Pickup, role);
     else
-        PulseHandHapticSeconds(role, 0.015f, 0.2f);
+        Buzz(bmvr::haptics::Ev::PickupMiss, role);
     static int s_logs;
     if (s_logs++ < 80)
     {

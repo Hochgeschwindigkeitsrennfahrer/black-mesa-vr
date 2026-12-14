@@ -1085,15 +1085,15 @@ void VR::UpdateFreeHandsSolid()
                                                              : vr::TrackedControllerRole_RightHand;
                 if (touch && !s_was[hnd] && now - s_clearSince[hnd] >= kRearmMs)
                 {
-                    const float amp = std::clamp(0.3f + speed / 150.f, 0.3f, 1.f);
-                    PulseHandHapticSeconds(role, 0.025f + 0.025f * amp, amp);
+                    const float knock = std::clamp(0.33f + speed / 300.f, 0.33f, 1.f);   // x the event's strength
+                    Buzz(bmvr::haptics::Ev::HandKnock, role, knock, 0.75f + 0.25f * knock);
                     s_pulseMs[hnd] = now;
                     s_pulseDepth[hnd] = depth;
                 }
                 else if (touch && s_was[hnd] && now - s_pulseMs[hnd] >= kScrapeMinMs
                     && (fabsf(depth - s_pulseDepth[hnd]) >= kScrapeStepHu || speed > 60.f))
                 {
-                    PulseHandHapticSeconds(role, 0.02f, 0.18f);
+                    Buzz(bmvr::haptics::Ev::HandScrape, role);
                     s_pulseMs[hnd] = now;
                     s_pulseDepth[hnd] = depth;
                 }
@@ -1712,20 +1712,20 @@ void VR::UpdateGunWallBlock()
     {
         if (touching && !m_GunWallTouching && now - m_GunWallClearSinceMs >= kRearmMs)
         {
-            const float amp = std::clamp(0.3f + speed / 150.f, 0.3f, 1.f);
-            PulseHandHapticSeconds(GunHandRole(), 0.025f + 0.025f * amp, amp);
+            const float knock = std::clamp(0.33f + speed / 300.f, 0.33f, 1.f);   // x the event's strength
+            Buzz(bmvr::haptics::Ev::GunKnock, GunHandRole(), knock, 0.75f + 0.25f * knock);
             if (const auto off = SupportHandRole(); off != vr::TrackedControllerRole_Invalid)
-                PulseHandHapticSeconds(off, 0.025f + 0.02f * amp, amp * 0.6f);
+                Buzz(bmvr::haptics::Ev::GunKnock, off, knock * 0.6f, 0.75f + 0.25f * knock);
             m_GunWallLastPulseMs = now;
             m_GunWallLastPulseDepth = depth;
         }
         else if (touching && m_GunWallTouching && now - m_GunWallLastPulseMs >= kScrapeMinMs
             && (fabsf(depth - m_GunWallLastPulseDepth) >= kScrapeStepHu || speed > 60.f))
         {
-            PulseHandHapticSeconds(GunHandRole(), 0.02f, 0.18f);
+            Buzz(bmvr::haptics::Ev::GunScrape, GunHandRole());
             // Support hand on the gun: the slide ticks too (the first knock above already was).
             if (const auto off = SupportHandRole(); off != vr::TrackedControllerRole_Invalid)
-                PulseHandHapticSeconds(off, 0.02f, 0.12f);
+                Buzz(bmvr::haptics::Ev::GunScrape, off, 0.67f);
             m_GunWallLastPulseMs = now;
             m_GunWallLastPulseDepth = depth;
         }
@@ -1921,15 +1921,17 @@ void VR::GunHandContactHaptics(bool touching, float depth, const Vector& grip, f
     {
         if (touching && !m_GunWallTouching && now - m_GunWallClearSinceMs >= kRearmMs)
         {
-            const float amp = std::clamp(0.3f + speed / 150.f, 0.3f, 1.f);
-            PulseHandHapticSeconds(GunHandRole(), 0.025f + 0.025f * amp, amp);
+            const float knock = std::clamp(0.33f + speed / 300.f, 0.33f, 1.f);   // x the event's strength
+            // A crowbar swing into the wall already buzzed as a hit: no second knock.
+            if (m_CrowbarHitHapticMs == 0 || now - m_CrowbarHitHapticMs > 150)
+                Buzz(bmvr::haptics::Ev::GunKnock, GunHandRole(), knock, 0.75f + 0.25f * knock);
             m_GunWallLastPulseMs = now;
             m_GunWallLastPulseDepth = depth;
         }
         else if (touching && m_GunWallTouching && now - m_GunWallLastPulseMs >= kScrapeMinMs
             && (fabsf(depth - m_GunWallLastPulseDepth) >= kScrapeStepHu || speed > 60.f))
         {
-            PulseHandHapticSeconds(GunHandRole(), 0.02f, 0.18f);
+            Buzz(bmvr::haptics::Ev::GunScrape, GunHandRole());
             m_GunWallLastPulseMs = now;
             m_GunWallLastPulseDepth = depth;
         }
