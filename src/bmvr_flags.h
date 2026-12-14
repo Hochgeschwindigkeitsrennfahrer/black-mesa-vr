@@ -1023,20 +1023,24 @@ namespace bmvr
     // Gesture easter egg: while the G-Man is in front of you, grip shows only
     // the middle finger extended.
     extern bool g_VrGmanGesture;
-    // How far past the glove's rest pose the gesture finger bends back
-    // (curl units, 0 = rest pose with its natural bend, default 0.3 ~ 20 degrees
-    // per joint, tuned in the headset 2026-11-04). Config VrGmanFingerStraight, cvar bmvr_gman_finger_straight.
+    // Gesture middle finger, same model as the push-button index finger
+    // (g_ButtonFingerStraight / g_ButtonFingerRot): straightened along the
+    // knuckle line (0 = the glove's bent rest pose .. 1 = straight, above =
+    // bent back), then per joint (base, middle, tip) bend (+ toward the palm),
+    // side (+ toward the thumb), twist (about the finger), degrees, mirrored
+    // per hand. Config VrGmanFingerStraighten, VrGmanFinger{Base,Mid,Tip}{Bend,Side,Twist}
+    // (old VrGmanFingerTwist = base twist); dev rows G-MAN GESTURE TUNING.
     extern float g_VrGmanFingerStraight;
+    extern float g_VrGmanFingerRot[3][3];   // [joint][bend, side, twist]
+    // Index, ring and pinky curl at full grip (0 = open .. 1 = fist). Config VrGmanFoldCurl.
+    extern float g_VrGmanFoldCurl;
     // Gesture thumb: g_VrGmanThumbCurl scales its joint angles (1 = rests on the
-    // folded fingers, more presses into them), g_VrGmanThumbSwing is the sideways
-    // swing at its root in radians (0 = plain curl, which goes through the fingers).
-    // Config VrGmanThumbCurl / VrGmanThumbSwing, cvars bmvr_gman_thumb_curl / _swing.
+    // folded fingers, more presses into them), g_VrGmanThumbSwingDeg is the swing
+    // across the fingers at its root (0 = plain curl, which goes through them).
+    // Config VrGmanThumbCurl / VrGmanThumbSwingDeg (old VrGmanThumbSwing in radians),
+    // cvars bmvr_gman_thumb_curl / _swing.
     extern float g_VrGmanThumbCurl;
-    extern float g_VrGmanThumbSwing;
-    // Gesture middle finger turned about its own length, degrees (same visual
-    // direction on both hands; Black Mesa gloves). Config VrGmanFingerTwist,
-    // cvar bmvr_gman_finger_twist, dev row G-MAN GESTURE TUNING.
-    extern float g_VrGmanFingerTwistDeg;
+    extern float g_VrGmanThumbSwingDeg;
     // Test aid (cvar bmvr_gman_gesture_force, not saved): gesture on without a G-Man in view.
     extern bool g_VrGmanGestureForce;
     // L4D2VR BuildControllerWorld local translation (meters, before model

@@ -804,12 +804,22 @@ namespace
             { "Valve grip thumb curl", RowKind::Number, "ValveTuneThumbCurl", nullptr, &bmvr::g_ValveTuneThumbCurl, 0.05f, 0.f, 1.f, "%.2f" },
             { "Valve grip thumb in/out", RowKind::Number, "ValveTuneThumbSwingDeg", nullptr, &bmvr::g_ValveTuneThumbSwingDeg, 5.f, -60.f, 60.f, "%+.0f\xB0" },
             // G-Man gesture (grip while he is in view); "Force gesture" shows it anywhere.
+            // Middle finger rows = the push-button finger model (straighten, then per joint).
             { "G-MAN GESTURE TUNING", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Force gesture (tuning)", RowKind::Toggle, nullptr, &bmvr::g_VrGmanGestureForce, nullptr, 0, 0, 0, nullptr },
-            { "Finger straight", RowKind::Number, nullptr, nullptr, &bmvr::g_VrGmanFingerStraight, 0.05f, 0.f, 0.5f, "%.2f" },
-            { "Thumb curl", RowKind::Number, nullptr, nullptr, &bmvr::g_VrGmanThumbCurl, 0.1f, 0.f, 2.f, "%.1f" },
-            { "Thumb swing", RowKind::Number, nullptr, nullptr, &bmvr::g_VrGmanThumbSwing, 0.1f, 0.f, 1.5f, "%.1f" },
-            { "Finger twist", RowKind::Number, "VrGmanFingerTwist", nullptr, &bmvr::g_VrGmanFingerTwistDeg, 1.f, -30.f, 30.f, "%+.0f deg" },
+            { "Gesture finger: straighten", RowKind::Number, "VrGmanFingerStraighten", nullptr, &bmvr::g_VrGmanFingerStraight, 0.05f, 0.f, 1.5f, "%.2f" },
+            { "Gesture finger base: bend", RowKind::Number, "VrGmanFingerBaseBend", nullptr, &bmvr::g_VrGmanFingerRot[0][0], 2.f, -90.f, 90.f, "%.0f\xB0" },
+            { "Gesture finger base: side", RowKind::Number, "VrGmanFingerBaseSide", nullptr, &bmvr::g_VrGmanFingerRot[0][1], 2.f, -90.f, 90.f, "%.0f\xB0" },
+            { "Gesture finger base: twist", RowKind::Number, "VrGmanFingerBaseTwist", nullptr, &bmvr::g_VrGmanFingerRot[0][2], 2.f, -90.f, 90.f, "%.0f\xB0" },
+            { "Gesture finger middle: bend", RowKind::Number, "VrGmanFingerMidBend", nullptr, &bmvr::g_VrGmanFingerRot[1][0], 2.f, -90.f, 90.f, "%.0f\xB0" },
+            { "Gesture finger middle: side", RowKind::Number, "VrGmanFingerMidSide", nullptr, &bmvr::g_VrGmanFingerRot[1][1], 2.f, -90.f, 90.f, "%.0f\xB0" },
+            { "Gesture finger middle: twist", RowKind::Number, "VrGmanFingerMidTwist", nullptr, &bmvr::g_VrGmanFingerRot[1][2], 2.f, -90.f, 90.f, "%.0f\xB0" },
+            { "Gesture finger tip: bend", RowKind::Number, "VrGmanFingerTipBend", nullptr, &bmvr::g_VrGmanFingerRot[2][0], 2.f, -90.f, 90.f, "%.0f\xB0" },
+            { "Gesture finger tip: side", RowKind::Number, "VrGmanFingerTipSide", nullptr, &bmvr::g_VrGmanFingerRot[2][1], 2.f, -90.f, 90.f, "%.0f\xB0" },
+            { "Gesture finger tip: twist", RowKind::Number, "VrGmanFingerTipTwist", nullptr, &bmvr::g_VrGmanFingerRot[2][2], 2.f, -90.f, 90.f, "%.0f\xB0" },
+            { "Gesture fingers: fold", RowKind::Number, "VrGmanFoldCurl", nullptr, &bmvr::g_VrGmanFoldCurl, 0.05f, 0.f, 1.f, "%.2f" },
+            { "Gesture thumb: curl", RowKind::Number, "VrGmanThumbCurl", nullptr, &bmvr::g_VrGmanThumbCurl, 0.05f, 0.f, 2.f, "%.2f" },
+            { "Gesture thumb: across", RowKind::Number, "VrGmanThumbSwingDeg", nullptr, &bmvr::g_VrGmanThumbSwingDeg, 2.f, -45.f, 90.f, "%.0f\xB0" },
             // bmvr_* fixes and tests (on/off for A/B) by subject; rows without a key are
             // not saved: a restart brings back the defaults. No forced column break here
             // (user 2026-12-08: the tuning sections had grown the left column and with it

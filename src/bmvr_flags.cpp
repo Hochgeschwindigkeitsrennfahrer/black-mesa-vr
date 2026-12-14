@@ -464,10 +464,11 @@ namespace bmvr
     float g_VrHandsGunGripUp = 0.f;
     float g_VrHandsGunGripForward = 0.f;
     bool g_VrGmanGesture = true;
-    float g_VrGmanFingerStraight = 0.3f;
+    float g_VrGmanFingerStraight = 1.f;
+    float g_VrGmanFingerRot[3][3] = { { 0.f, 0.f, 8.f }, { 0.f, 0.f, 0.f }, { 0.f, 0.f, 0.f } };   // base twist 8: user headset 2026-11-27
+    float g_VrGmanFoldCurl = 1.f;
     float g_VrGmanThumbCurl = 1.f;
-    float g_VrGmanThumbSwing = 0.6f;
-    float g_VrGmanFingerTwistDeg = 8.f;   // user headset 2026-11-27
+    float g_VrGmanThumbSwingDeg = 34.f;   // was 0.6 rad
     bool g_VrGmanGestureForce = false;
     // ~one hand-length back along aim after yaw 180 (user: gloves sat ahead
     // of the controller). Flip the Z sign in VR/config.txt if this goes the
@@ -1727,11 +1728,18 @@ namespace bmvr
             }
             else if (std::strcmp(n, "VrGmanGesture") == 0)
                 g_VrGmanGesture = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "VrGmanFingerStraight") == 0)
+            // Old VrGmanFingerStraight (curl bent back, only non-Black-Mesa gloves) is ignored.
+            else if (std::strcmp(n, "VrGmanFingerStraighten") == 0)
             {
                 const float v = static_cast<float>(atof(val));
-                if (v >= 0.f && v <= 0.5f)
+                if (v >= 0.f && v <= 1.5f)
                     g_VrGmanFingerStraight = v;
+            }
+            else if (std::strcmp(n, "VrGmanFoldCurl") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 1.f)
+                    g_VrGmanFoldCurl = v;
             }
             else if (std::strcmp(n, "VrGmanThumbCurl") == 0)
             {
@@ -1739,18 +1747,45 @@ namespace bmvr
                 if (v >= 0.f && v <= 2.f)
                     g_VrGmanThumbCurl = v;
             }
-            else if (std::strcmp(n, "VrGmanThumbSwing") == 0)
+            else if (std::strcmp(n, "VrGmanThumbSwing") == 0)   // old key, radians
             {
                 const float v = static_cast<float>(atof(val));
                 if (v >= 0.f && v <= 1.5f)
-                    g_VrGmanThumbSwing = v;
+                    g_VrGmanThumbSwingDeg = v * (180.f / 3.14159265f);
             }
-            else if (std::strcmp(n, "VrGmanFingerTwist") == 0)
+            else if (std::strcmp(n, "VrGmanThumbSwingDeg") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -45.f && v <= 90.f)
+                    g_VrGmanThumbSwingDeg = v;
+            }
+            else if (std::strcmp(n, "VrGmanFingerTwist") == 0)   // old key = base twist
             {
                 const float v = static_cast<float>(atof(val));
                 if (v >= -30.f && v <= 30.f)
-                    g_VrGmanFingerTwistDeg = v;
+                    g_VrGmanFingerRot[0][2] = v;
             }
+            else if (std::strncmp(n, "VrGmanFinger", 12) == 0 && std::strlen(n) > 12
+                && [&]() {
+                    // VrGmanFinger{Base,Mid,Tip}{Bend,Side,Twist}
+                    static const char* kJ[3] = { "Base", "Mid", "Tip" };
+                    static const char* kA[3] = { "Bend", "Side", "Twist" };
+                    for (int j = 0; j < 3; ++j)
+                        for (int a = 0; a < 3; ++a)
+                        {
+                            char key[48];
+                            snprintf(key, sizeof(key), "VrGmanFinger%s%s", kJ[j], kA[a]);
+                            if (std::strcmp(n, key) == 0)
+                            {
+                                const float v = static_cast<float>(atof(val));
+                                if (v >= -90.f && v <= 90.f)
+                                    g_VrGmanFingerRot[j][a] = v;
+                                return true;
+                            }
+                        }
+                    return false;
+                }())
+                ;
             else if (std::strcmp(n, "VrHandsPoseOffsetMeters") == 0)
             {
                 float x = 0.f, y = 0.f, z = -0.20f;
