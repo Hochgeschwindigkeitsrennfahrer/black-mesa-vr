@@ -561,7 +561,7 @@ namespace bmvr
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
     float g_ValveHandTurnDeg = 180.f; // user 2026-12-14: no single-hand spinning, hand over hand (generous)
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
-    bool g_PhysicalButtons = true;   // player row (beta), on by default (user 2026-12-14, like PhysicalLevers; new 2026-12-11: press elevator/door buttons with a finger)
+    bool g_PhysicalSmallButtons = true;   // player row (beta), on by default (user 2026-12-14, like PhysicalLevers; new 2026-12-11: press elevator/door buttons with a finger)
     // Pointing finger: the user's headset tuning (2026-12-11).
     float g_ButtonFingerStraight = 0.5f;
     float g_ButtonFingerRot[3][3] = { { 6.f, -10.f, 14.f }, { -4.f, -8.f, 14.f }, { -36.f, -14.f, 14.f } };   // base, middle, tip: bend, side, twist
@@ -1835,8 +1835,8 @@ namespace bmvr
                 g_PhysicalValves = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalLevers") == 0)
                 g_PhysicalLevers = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "PhysicalButtons") == 0)
-                g_PhysicalButtons = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PhysicalSmallButtons") == 0)
+                g_PhysicalSmallButtons = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ButtonFingerStraight") == 0)
             {
                 const float v = static_cast<float>(atof(val));

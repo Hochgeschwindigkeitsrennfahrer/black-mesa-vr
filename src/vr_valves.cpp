@@ -1875,7 +1875,7 @@ void VR::SyncLeverGripRows()
 }
 
 // ---------------------------------------------------------------------------
-// Push buttons by finger (bmvr::g_PhysicalButtons, beta; small buttons only,
+// Push buttons by finger (bmvr::g_PhysicalSmallButtons, beta; small buttons only,
 // big ones stay on Use: kBigButtonsPhysical): an empty hand near a
 // usable func_button points its index finger (glove pose: vr_hands.cpp,
 // ButtonPointAmount); the fingertip inside the button's box presses it once
@@ -2131,7 +2131,7 @@ void VR::PhysicalButtonServerTick(void* player)
                     s_chargers.push_back(i);
                 continue;
             }
-            if (!bmvr::g_PhysicalButtons)   // chargers stay on without it
+            if (!bmvr::g_PhysicalSmallButtons)   // chargers stay on without it
                 continue;
             if (!ent || !ReadButtonAnySize(m_Game, i, b) || HandOnly(ent)
                 || std::find(leverButtons.begin(), leverButtons.end(), i) != leverButtons.end())
@@ -2273,7 +2273,7 @@ void VR::PhysicalButtonStep()
     const float dt = s_lastMs && now > s_lastMs ? std::min(0.1f, (now - s_lastMs) / 1000.f) : 0.015f;
     s_lastMs = now;
     std::vector<ButtonInfo> infos;
-    if (m_Game)   // buttons only with g_PhysicalButtons (server tick); chargers always
+    if (m_Game)   // buttons only with g_PhysicalSmallButtons (server tick); chargers always
     {
         std::lock_guard<std::mutex> lock(g_Buttons.lock);
         infos = g_Buttons.infos;

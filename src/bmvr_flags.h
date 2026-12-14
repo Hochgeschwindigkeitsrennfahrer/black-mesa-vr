@@ -1256,7 +1256,7 @@ namespace bmvr
     // func_button points its index finger; the fingertip in the button's box
     // uses it (+ a buzz). Big buttons stay on Use. Health/HEV chargers (palm
     // held) do not depend on it: always on.
-    extern bool g_PhysicalButtons;
+    extern bool g_PhysicalSmallButtons;
     // Pointing finger (developer rows): how far the index finger is
     // straightened (0 = the glove's bent rest pose .. 1 = along the knuckle
     // line; above 1 = past it, bent back), then its curl on top (negative = bent back).

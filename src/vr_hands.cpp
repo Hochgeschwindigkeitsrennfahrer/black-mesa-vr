@@ -2288,7 +2288,7 @@ bool BmVrGloves::DrawForEye(
                 gmanThumb = 0.f;
                 straightMiddle = 0.f;
             }
-            // Push button in reach (PhysicalButtons, vr_valves.cpp): the index
+            // Push button in reach (PhysicalSmallButtons, vr_valves.cpp): the index
             // finger out, the other fingers folded, thumb over them; blended
             // in and out with the reach.
             float straightIndex = 0.f;
