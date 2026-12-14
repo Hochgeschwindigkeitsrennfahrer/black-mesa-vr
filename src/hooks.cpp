@@ -3220,6 +3220,93 @@ namespace
         ++g_Cost.uniqEnt;
     }
 
+    // TEMP gun trace (2026-12-14): per stereo pair and eye, what happened to
+    // the held weapon's viewmodel on the game thread. A pair where an eye did
+    // not draw it in VR while a weapon is held is logged with why, so a gun
+    // flicker the user marks (LOG MARK gesture) shows whether the game thread
+    // skipped it or a later stage lost it. Indices 1 = left eye, 2 = right.
+    struct TrGunPair
+    {
+        int lists[3];     // DrawViewModelList (opaque) calls
+        int entered[3];   // weapon viewmodel DrawModelExecute calls
+        int vr[3];        // drawn with the VR hand transform
+        int flat[3];      // drawn without it (at the game's own place)
+        unsigned why;     // early returns: 1 Blue Shift scene arms, 2 satchel throw clip, 4 empty hands, 8 menu
+        char model[64];   // first weapon viewmodel of the pair
+    };
+    TrGunPair g_TrGun{};
+    inline int TrGunEye()
+    {
+        const int e = Hooks::m_VR ? Hooks::m_VR->m_StereoEye : 0;
+        return e == 1 || e == 2 ? e : 0;
+    }
+    void TrGunPairBegin()
+    {
+        g_TrGun = TrGunPair{};
+        EngineOffHand::g_TraceVmLiveEyes.store(0, std::memory_order_relaxed);
+    }
+    void TrGunPairEnd()
+    {
+        VR* vr = Hooks::m_VR;
+        if (!vr)
+            return;
+        static uint32_t s_pair;
+        static int s_missRun, s_lines, s_gunPairs, s_missPairs;
+        static bool s_prevBoth;
+        static char s_model[64];
+        static DWORD s_next;
+        ++s_pair;
+        const TrGunPair& g = g_TrGun;
+        if (g.model[0] && std::strcmp(g.model, s_model) != 0)
+        {
+            std::memcpy(s_model, g.model, sizeof(s_model));
+            Game::logMsg("TRACE vm pair %u: %s", s_pair, s_model);
+        }
+        const bool held = !vr->EmptyHands() && vr->IsGameplayEligible() && EngineInGame() && !vr->IsMenuUp();
+        const bool excused = (g.why & 3u) != 0 || EngineOffHand::g_GameHandsHolstered.load(std::memory_order_relaxed);
+        const bool both = g.vr[1] > 0 && g.vr[2] > 0;
+        const double pairMs = QpcMs(g_Cost.leftTicks + g_Cost.rightTicks);
+        if (held && !excused)
+        {
+            ++s_gunPairs;
+            if (!both)
+                ++s_missPairs;
+        }
+        if (held && !excused && !both)
+        {
+            ++s_missRun;
+            if (s_lines < 400)
+            {
+                ++s_lines;
+                Game::logMsg("TRACE gun missing pair %u (%s): left list %d entered %d vr %d flat %d | right list %d entered %d vr %d flat %d"
+                    " | why 0x%x | eyes %.1f ms | %s",
+                    s_pair, s_prevBoth ? "was drawn last pair" : "still", g.lists[1], g.entered[1], g.vr[1], g.flat[1],
+                    g.lists[2], g.entered[2], g.vr[2], g.flat[2], g.why, pairMs, g.model[0] ? g.model : s_model);
+            }
+        }
+        else if (s_missRun > 0)
+        {
+            if (s_lines < 400)
+            {
+                ++s_lines;
+                Game::logMsg("TRACE gun back pair %u after %d pair(s) (held %d, excused %d, both eyes %d)",
+                    s_pair, s_missRun, held ? 1 : 0, excused ? 1 : 0, both ? 1 : 0);
+            }
+            s_missRun = 0;
+        }
+        s_prevBoth = both;
+        const DWORD now = GetTickCount();
+        if (s_next == 0)
+            s_next = now + 10000;
+        if (static_cast<int>(now - s_next) >= 0)
+        {
+            if (s_gunPairs > 0)
+                Game::logMsg("TRACE gun pairs (10 s): %d with a weapon held, %d missing it in an eye", s_gunPairs, s_missPairs);
+            s_gunPairs = s_missPairs = 0;
+            s_next = now + 10000;
+        }
+    }
+
     void StereoCostBegin()
     {
         g_Cost = StereoCost{};
@@ -14258,6 +14345,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         m_VR->m_StereoBodyOrigin = setup.origin;
         m_VR->m_HasStereoBodyOrigin = true;
         StereoCostBegin();
+        TrGunPairBegin();   // TEMP gun trace
         // RightEyeFirst (test aid, MulticoreMode only): same two passes, right
         // eye recorded first, to see whether culling follows the first view.
         const bool rightFirst = mc && bmvr::g_RightEyeFirst;
@@ -14420,6 +14508,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         } // !mc right post-RV
         } // !rightFirst
         m_VR->m_StereoEye = 0;
+        TrGunPairEnd();   // TEMP gun trace (before the MC snapshot takes g_TraceVmLiveEyes)
         if (mc)
         {
             m_VR->QueueMcCompositeToRing(mcBand);
@@ -17113,6 +17202,8 @@ void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int 
     (void)edx;
     BMVR_PROF("hook DrawViewModelList");
     const unsigned before = t_ViewmodelDraws;
+    if (flags == 0)
+        ++g_TrGun.lists[TrGunEye()];   // TEMP gun trace
     hkDrawViewModelList.fOriginal(ecx, list, flags);
     // The opaque list (flags 0), drawn inside the viewmodel stencil setup.
     if (flags == 0 && t_ViewmodelDraws == before)
@@ -17213,9 +17304,14 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         isViewmodel = false;
         Game::logMsg("DME info SEH - passthrough original");
     }
+    bool trGunModel = false;   // TEMP gun trace
     if (isViewmodel && !(modelName && std::strstr(modelName, "weapons/v_hands.mdl")))
     {
         ++t_ViewmodelDraws;
+        trGunModel = true;   // TEMP gun trace
+        ++g_TrGun.entered[TrGunEye()];
+        if (!g_TrGun.model[0] && modelName)
+            std::snprintf(g_TrGun.model, sizeof(g_TrGun.model), "%s", modelName);
         // What the game's own viewmodel draw passes, next to what the hands
         // with no weapon pass (DrawGameHandsNoGun): its place from the eye
         // and its draw state. Once per model.
@@ -17245,7 +17341,10 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
     }
     // Blue Shift scene arms on screen: the held weapon is not drawn either.
     if (isViewmodel && m_VR && m_VR->GameArmsShown())
+    {
+        g_TrGun.why |= 1u;   // TEMP gun trace
         return;
+    }
     // Satchel (VrSatchelHands): the bag is thrown by the left hand, so the
     // stock throw clip (and the bag in it) is not drawn.
     if (isViewmodel && modelName && m_VR && m_VR->SatchelHandsActive() && std::strstr(modelName, "v_satchel")
@@ -17259,6 +17358,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             BMVR_TRY { DrawBorrowedLeftHand(ecx, state, info, sides); }
             __except (EXCEPTION_EXECUTE_HANDLER) {}
         }
+        g_TrGun.why |= 2u;   // TEMP gun trace
         return;
     }
 
@@ -17340,13 +17440,17 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             if (FindStudioBoneIndex(ResolveStudioHdr(state), "L_Wrist") < 0)
                 DrawBorrowedLeftHand(ecx, state, info);
         }
+        g_TrGun.why |= 4u;   // TEMP gun trace
         return;
     }
 
     // Pause / GameUI: keep controller poses updating, skip the gun mesh so it
     // does not track in front of the overlay. Next unpaused DME draws it again.
     if (isViewmodel && m_VR && m_VR->IsMenuUp() && m_VR->IsGameplayEligible() && EngineInGame())
+    {
+        g_TrGun.why |= 8u;   // TEMP gun trace
         return;
+    }
 
     const bool vrViewmodelPass = m_VR && m_VR->PassThroughWarmupDone()
         && m_VR->StereoWorldPassActive();
@@ -17364,7 +17468,6 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             RestoreArmBodypartMeshes();
     }
     const bool gunRightHand = isViewmodel && GunRightHandForModel(modelName);
-    if (isViewmodel && vrViewmodelPass) { const DWORD tn = GetTickCount(); if (gunRightHand) EngineOffHand::g_TraceVmRightMs.store(tn ? tn : 1); static std::string s_vm; if (modelName && s_vm != modelName) { s_vm = modelName; Game::logMsg("TRACE vm t=%lu %s", (unsigned long)tn, modelName); } } // TEMP trace
     if (isViewmodel && vrViewmodelPass && m_VR->IsGameplayEligible() && EngineInGame())
         ApplyViewmodelStudioWork(state, modelName, body, skin, hideArms, pCustomBoneToWorld);
 
@@ -18006,6 +18109,18 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             if (isViewmodel && t_VmCullFlipped && g_MatCtx)
                 SetViewmodelCullMode(g_MatCtx, 1);
             const long long t0 = g_Cost.active ? QpcNow() : 0;
+            if (trGunModel)   // TEMP gun trace
+            {
+                const int e = TrGunEye();
+                if (infoToDraw != &info)
+                {
+                    ++g_TrGun.vr[e];
+                    if (e)
+                        EngineOffHand::g_TraceVmLiveEyes.fetch_or(1u << e, std::memory_order_relaxed);
+                }
+                else
+                    ++g_TrGun.flat[e];
+            }
             hkDrawModelExecute.fOriginal(ecx, state, *infoToDraw, bonesToDraw);
             if (isViewmodel)
                 WetBlood::DrawAfter(hkDrawModelExecute.fOriginal, ecx, state, *infoToDraw, bonesToDraw);

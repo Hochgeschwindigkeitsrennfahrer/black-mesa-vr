@@ -3180,19 +3180,26 @@ bool BmVrGloves::DrawForEye(
     // 2026-12-01: the arm caps showed yellow beside the MP5's left hand).
     if (stereoEye == 2) // TEMP trace
     {
+        // Frame-keyed: the eyes whose viewmodel pass drew the weapon in the
+        // pair drawn here (MulticoreMode: the composited pair's snapshot; else
+        // this pair, same thread). Was a 25 ms window: slow frames read 0.
         const DWORD tn = GetTickCount();
-        const unsigned vm = EngineOffHand::g_TraceVmRightMs.load(), gm = EngineOffHand::g_DrawnMs[1].load();
-        const bool vmNow = vm && tn - vm < 25, gameNow = EngineOffHand::DrawnRecently(1);
+        const int pairEyes = EngineOffHand::t_TraceVmPairEyes;
+        const unsigned eyes = pairEyes >= 0 ? static_cast<unsigned>(pairEyes)
+            : EngineOffHand::g_TraceVmLiveEyes.load(std::memory_order_relaxed);
+        const unsigned gm = EngineOffHand::g_DrawnMs[1].load();
+        const bool vmNow = (eyes & 4u) != 0, gameNow = EngineOffHand::DrawnRecently(1);
         const bool radio = EngineOffHand::SatchelRadioOut(0);
         const bool want = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible();
         static int s_key = -1;
-        const int key = (vmNow ? 1 : 0) | (gameNow ? 2 : 0) | (trRightOverlay ? 4 : 0) | (radio ? 8 : 0) | (want ? 16 : 0);
+        const int key = (vmNow ? 1 : 0) | (gameNow ? 2 : 0) | (trRightOverlay ? 4 : 0) | (radio ? 8 : 0) | (want ? 16 : 0)
+            | ((eyes & 2u) ? 32 : 0);
         if (key != s_key)
         {
             s_key = key;
-            Game::logMsg("TRACE right hand t=%lu: gunVm=%d gameGlove=%d modGlove=%d radio=%d wantGlove=%d (vm age %ld, game age %ld)",
-                (unsigned long)tn, vmNow, gameNow, trRightOverlay, radio, want,
-                vm ? (long)(tn - vm) : -1L, gm ? (long)(tn - gm) : -1L);
+            Game::logMsg("TRACE right hand t=%lu: gunVm=%d gameGlove=%d modGlove=%d radio=%d wantGlove=%d (weapon drawn L%d R%d %s, game age %ld)",
+                (unsigned long)tn, vmNow, gameNow, trRightOverlay, radio, want, (eyes & 2u) ? 1 : 0, vmNow ? 1 : 0,
+                pairEyes >= 0 ? "snapshot" : "live", gm ? (long)(tn - gm) : -1L);
         }
     }
     const bool modArms = bmvr::ModArmRig();

@@ -1762,6 +1762,7 @@ public:
         Vector gunHudShift{};
         // Sync probe: pair counter + tracking seq at capture.
         uint32_t pairId = 0, seq = 0;
+        unsigned traceVmEyes = 0;   // TEMP gun trace (EngineOffHand::g_TraceVmLiveEyes at capture)
         // Pair frame toWorld uses on the render thread (CurrentTrackFrame at capture).
         TrackFrame track{};
         // VR panel pointer: the gun-hand controller ray (UpdateSettingsPanel's)

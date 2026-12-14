@@ -10270,6 +10270,17 @@ void VR::RoomscaleFollow(const Vector& viewOrigin)
             if (carry.Length() > 0.4f + 0.3f * own.Length())
             {
                 r.carriedUnits += carry.Length();
+                // A big one-frame move the player's own velocity does not
+                // explain (user 2026-12-14: a power cord pickup moved the
+                // player). Trams/lifts move a few units a frame: under this.
+                static int s_bigCarryLines = 0;
+                if (carry.Length() > 6.f && s_bigCarryLines < 200)
+                {
+                    ++s_bigCarryLines;
+                    Game::logMsg("Roomscale: body moved %.1f u in one frame past its own velocity (moved %.1f %.1f, own %.1f %.1f) at (%.0f %.0f %.0f)%s",
+                        carry.Length(), moved.x, moved.y, own.x, own.y, body.x, body.y, body.z,
+                        s_bigCarryLines == 200 ? " (last such line this session)" : "");
+                }
                 if (bmvr::g_RoomscaleTrace > 0)
                     Game::logMsg("Roomscale trace: carried (%.2f %.2f), own (%.2f %.2f)", carry.x, carry.y, own.x, own.y);
                 moved = own;
@@ -15750,6 +15761,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
     }
     s.track = CurrentTrackFrame();
     s.pairId = m_OpenXrStereoPairs;
+    s.traceVmEyes = EngineOffHand::g_TraceVmLiveEyes.load(std::memory_order_relaxed);   // TEMP gun trace
     s.seq = m_StereoFramePoseActive ? m_StereoFrameSeq : m_TrackingUpdateSeq.load(std::memory_order_relaxed);
     {
         const unsigned ms = MagReload::g_GunWristMs[1].load(std::memory_order_acquire);
@@ -23033,8 +23045,10 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
             || ToastVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones || bmvr::g_DebugCollisionShapes))
     {
         t_HandSnap = (hands && hands->valid && bmvr::g_McHandSnapshot) ? hands : nullptr;
+        EngineOffHand::t_TraceVmPairEyes = hands ? static_cast<int>(hands->traceVmEyes) : -1;   // TEMP gun trace
         DrawIndependentHandMarkers(left, 1, true, true);
         DrawIndependentHandMarkers(right, 2, true, true);
+        EngineOffHand::t_TraceVmPairEyes = -1;   // TEMP gun trace
         t_HandSnap = nullptr;
     }
 
