@@ -522,7 +522,7 @@ namespace bmvr
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
-    float g_HelperReadWaitMs = 1.5f;  // developer A/B row (2026-12-14, phase drift): helper waits <= this for a pair landing just after its read; 0 = off
+    float g_HelperReadWaitMs = 2.5f;  // developer A/B row (2026-12-14, phase drift; 1.5 too short in the headset, user): helper waits <= this for a pair landing just after its read; 0 = off
     bool g_HandoffThread = true;      // developer A/B row (user 2026-12-13, gun/HUD judder); off = poll-only handoff
     bool g_McDupSkip = true;          // 21b1748 behaviour; off = A/B against the old fallback
     bool g_ShotgunTwoShells = false;  // Simulation preset: one shell per push (user 2026-12-12; was on since 2026-11-30)
