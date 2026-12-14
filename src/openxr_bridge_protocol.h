@@ -567,7 +567,13 @@ struct L4D2VROpenXrBridgeState
     uint32_t helperConsumingFrameId = 0;
     uint32_t helperConsumedFrameId = 0;
     uint32_t helperConsumedCount = 0;
-    uint32_t reservedTail0 = 0;
+    // Game -> helper, TEMP phase trace (2026-12-14, was reservedTail0; no
+    // version bump: an old helper ignores it, 0 = old DLL). Low 32 bits of
+    // QueryPerformanceCounter when sharedTextureFrameId was published,
+    // written inside the sharedTextureFrameGeneration seqlock. QPC is one
+    // clock for both processes (Wine: CLOCK_MONOTONIC), so the helper can
+    // see where in its frame each pair lands.
+    uint32_t sharedTextureFrameQpcLo = 0;
     uint32_t menuQuadGeneration = 0;
     L4D2VROpenXrMenuQuadDesc menuQuad = {};
     // Helper -> game (v19). valid = 0 when the runtime has no STAGE space

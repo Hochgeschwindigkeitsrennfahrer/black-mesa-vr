@@ -22704,16 +22704,20 @@ void VR::LogOpenXrPublishRate()
         }
         {
             HandoffStats& h = m_Handoff;
+            // Wall time lines this window up with the helper's [Phase] lines.
+            SYSTEMTIME wallNow{};
+            GetLocalTime(&wallNow);
             if (h.n > 0)
                 Game::logMsg("handoff (TEMP): %u deferred, copy->handoff avg %.2f max %.2f ms, <3/3-6/6-9/9-12/12+ ms = %u/%u/%u/%u/%u; "
                     "caught at pace-wait/copy/present/present-end/thread/other = %u/%u/%u/%u/%u/%u; "
                     "missed a poll %u (GPU still busy %.2f ms after the copy, next poll %.2f ms later); "
-                    "delay on-time %.2f (%u) late %.2f (%u) early %.2f (%u)",
+                    "delay on-time %.2f (%u) late %.2f (%u) early %.2f (%u); at %02u:%02u:%02u",
                     h.n, h.sumDelay / h.n, h.maxDelay, h.hist[0], h.hist[1], h.hist[2], h.hist[3], h.hist[4],
                     h.sites[0], h.sites[1], h.sites[2], h.sites[3], h.sites[4], h.sites[5],
                     h.missed, h.missed ? h.sumMissedBound / h.missed : 0.0, h.missed ? h.sumMissedGap / h.missed : 0.0,
                     h.nOn ? h.sumOn / h.nOn : 0.0, h.nOn, h.nLate ? h.sumLate / h.nLate : 0.0, h.nLate,
-                    h.nEarly ? h.sumEarly / h.nEarly : 0.0, h.nEarly);
+                    h.nEarly ? h.sumEarly / h.nEarly : 0.0, h.nEarly,
+                    wallNow.wHour, wallNow.wMinute, wallNow.wSecond);
             h = HandoffStats{};
         }
         const double last = e.lastMs;

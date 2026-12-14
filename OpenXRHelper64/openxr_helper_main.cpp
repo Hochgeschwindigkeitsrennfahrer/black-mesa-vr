@@ -344,6 +344,86 @@ namespace
         }
     };
 
+    // TEMP phase trace (gun/HUD judder that stays after the handoff thread
+    // row is toggled, 2026-12-14; remove with SubmitTrace). The helper takes
+    // the newest pair once per compositor frame (the read after xrWaitFrame).
+    // A pair handed over just before or after that read is shown this frame
+    // or the next one: jitter around the read = skip + repeat, while the
+    // game's handoff intervals stay even. Per new pair: when it was handed
+    // over, counted from the previous read (game QPC stamp in the bridge).
+    class PhaseTrace
+    {
+    public:
+        void Note(Logger& log, uint32_t readQpcLo, uint32_t frameId, uint32_t generation, uint32_t handoffQpcLo)
+        {
+            if (m_ToMs == 0.0)
+            {
+                LARGE_INTEGER freq{};
+                QueryPerformanceFrequency(&freq);
+                m_ToMs = freq.QuadPart ? 1000.0 / static_cast<double>(freq.QuadPart) : 0.0;
+            }
+            const double nowMs = QpcNowMs();
+            if (m_SummaryMs == 0.0)
+                m_SummaryMs = nowMs;
+            ++m_Reads;
+            if (generation == m_LastGen)
+                ++m_Repeats;
+            else
+            {
+                ++m_New;
+                if (m_LastId && frameId > m_LastId + 1 && frameId - m_LastId < 1000)
+                    m_Overtaken += frameId - m_LastId - 1;
+                if (handoffQpcLo && m_HavePrevRead)
+                {
+                    // 32-bit QPC differences wrap safely (10 MHz: 429 s).
+                    const double afterPrev = static_cast<int32_t>(handoffQpcLo - m_PrevReadQpcLo) * m_ToMs;
+                    const double margin = static_cast<int32_t>(readQpcLo - handoffQpcLo) * m_ToMs;
+                    int bin = afterPrev < 0.0 ? kBins - 1 : static_cast<int>(afterPrev);
+                    if (bin > kBins - 2)
+                        bin = kBins - 2;
+                    ++m_Hist[bin];
+                    ++m_Stamped;
+                    m_SumMargin += margin;
+                    if (margin < m_MinMargin)
+                        m_MinMargin = margin;
+                    if (margin < 1.0 || (afterPrev >= 0.0 && afterPrev < 1.0))
+                        ++m_NearRead;
+                }
+                m_LastGen = generation;
+                m_LastId = frameId;
+            }
+            m_PrevReadQpcLo = readQpcLo;
+            m_HavePrevRead = true;
+            if (nowMs - m_SummaryMs >= 10000.0)
+            {
+                char hist[160] = {};
+                int len = 0;
+                for (int i = 0; i < kBins && len < static_cast<int>(sizeof(hist)) - 8; ++i)
+                    len += std::snprintf(hist + len, sizeof(hist) - len, i ? "/%u" : "%u", m_Hist[i]);
+                log.Print("[Phase] 10 s: %u reads, %u new pairs, %u repeats, %u pairs overtaken; "
+                    "handed over after the previous read +0-1/1-2/../10-11/11+/before ms = %s; "
+                    "margin before the read avg %.2f min %.2f ms; within 1 ms of a read %u of %u%s",
+                    m_Reads, m_New, m_Repeats, m_Overtaken, hist,
+                    m_Stamped ? m_SumMargin / m_Stamped : 0.0, m_Stamped ? m_MinMargin : 0.0,
+                    m_NearRead, m_Stamped, m_Stamped ? "" : " (no handoff stamps: old DLL)");
+                m_SummaryMs = nowMs;
+                m_Reads = m_New = m_Repeats = m_Overtaken = m_Stamped = m_NearRead = 0;
+                for (uint32_t& h : m_Hist)
+                    h = 0;
+                m_SumMargin = 0.0;
+                m_MinMargin = 1e9;
+            }
+        }
+
+    private:
+        static constexpr int kBins = 13;   // 0..10 per ms, 11+, before the previous read
+        double m_ToMs = 0.0, m_SummaryMs = 0.0, m_SumMargin = 0.0, m_MinMargin = 1e9;
+        uint32_t m_Hist[kBins] = {};
+        uint32_t m_Reads = 0, m_New = 0, m_Repeats = 0, m_Overtaken = 0, m_Stamped = 0, m_NearRead = 0;
+        uint32_t m_LastGen = 0, m_LastId = 0, m_PrevReadQpcLo = 0;
+        bool m_HavePrevRead = false;
+    };
+
     std::wstring ExeDirectory()
     {
         wchar_t path[MAX_PATH] = {};
@@ -1802,7 +1882,8 @@ namespace
             return false;
         }
 
-        bool ReadSharedTextureFrame(uint32_t& frameId, uint32_t* generation = nullptr) const
+        bool ReadSharedTextureFrame(uint32_t& frameId, uint32_t* generation = nullptr,
+            uint32_t* handoffQpcLo = nullptr) const
         {
             if (!m_State)
                 return false;
@@ -1815,6 +1896,7 @@ namespace
 
                 L4D2VR_SeqlockAcquire();
                 const uint32_t snapshotFrameId = m_State->sharedTextureFrameId;
+                const uint32_t snapshotQpcLo = m_State->sharedTextureFrameQpcLo;
                 L4D2VR_SeqlockAcquire();
                 const uint32_t gen1 = m_State->sharedTextureFrameGeneration;
                 if (gen0 == gen1 && !(gen1 & 1u) && snapshotFrameId != 0)
@@ -1822,6 +1904,8 @@ namespace
                     frameId = snapshotFrameId;
                     if (generation)
                         *generation = gen1;
+                    if (handoffQpcLo)
+                        *handoffQpcLo = snapshotQpcLo;
                     return true;
                 }
             }
@@ -10215,8 +10299,16 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                     // not a CPU wait.
                     if (requireSharedTextures)
                     {
+                        uint32_t handoffQpcLo = 0;
+                        LARGE_INTEGER readQpc{};
+                        QueryPerformanceCounter(&readQpc);
                         sharedTextureFrameReady = m_Bridge.ReadSharedTextureFrame(
-                            sharedTextureFrameId, &sharedTextureFrameGeneration);
+                            sharedTextureFrameId, &sharedTextureFrameGeneration, &handoffQpcLo);
+                        // TEMP phase trace
+                        static PhaseTrace s_phaseTrace;
+                        if (sharedTextureFrameReady)
+                            s_phaseTrace.Note(m_Log, static_cast<uint32_t>(readQpc.QuadPart),
+                                sharedTextureFrameId, sharedTextureFrameGeneration, handoffQpcLo);
                     }
                     static bool s_loggedRuntimeViewConfig = false;
                     if (locatedCount >= 2 && RuntimeViewConfigIsReady(m_SessionState))
