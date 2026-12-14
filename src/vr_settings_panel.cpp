@@ -696,11 +696,12 @@ namespace
             // ladders step every 0.9 s, each step in the status row and bmvr_log "Haptic test".
             // Not saved.
             { "HAPTIC TEST", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Playing", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test" },
             { "Test hand", RowKind::Choice, nullptr, nullptr, &bmvr::g_HapticTestHand, 1.f, 0.f, 2.f, "Right|Left|Both" },
             { "Test frequency (0: default)", RowKind::Number, nullptr, nullptr, &bmvr::g_HapticTestFreq, 10.f, 0.f, 1000.f, "%.0f Hz" },
             { "Test strength", RowKind::Number, nullptr, nullptr, &bmvr::g_HapticTestAmp, 0.05f, 0.05f, 1.f, "%.2f" },
             { "Test length", RowKind::Number, nullptr, nullptr, &bmvr::g_HapticTestMs, 5.f, 5.f, 500.f, "%.0f ms" },
+            // Right above the buttons: "3/10: 0.30, 160 Hz, 45 ms" per step, then "DONE (10 of 10)".
+            { "Playing", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test" },
             { "Buzz once", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test0" },
             { "Buzz, then a shot (0.85, 160 Hz, 45 ms)", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test1" },
             { "Strength ladder 0.1 to 1.0", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test2" },

@@ -3019,6 +3019,7 @@ namespace
         size_t next = 0;
         DWORD nextMs = 0;
         DWORD gapMs = 900;
+        bool done = true;
         char status[96] = "idle";
     };
     HapticTestRun g_HapticTest;
@@ -3070,7 +3071,8 @@ void VR::StartHapticTest(int kind)
     }
     // After the panel's own click tick (UpdateSettingsPanel) has played out.
     t.nextMs = GetTickCount() + 500;
-    _snprintf(t.status, sizeof(t.status) - 1, "%s: starting", t.name);
+    t.done = false;
+    strcpy_s(t.status, "starting...");
     Game::logMsg("Haptic test: %s, %d step(s), hand %s, bridge=%d", t.name, static_cast<int>(t.steps.size()),
         bmvr::g_HapticTestHand >= 1.5f ? "both" : bmvr::g_HapticTestHand >= 0.5f ? "left" : "right",
         m_OpenXrHelperBridgeActive ? 1 : 0);
@@ -3080,8 +3082,19 @@ void VR::StartHapticTest(int kind)
 void VR::PumpHapticTest()
 {
     HapticTestRun& t = g_HapticTest;
-    if (t.next >= t.steps.size() || static_cast<long>(GetTickCount() - t.nextMs) < 0)
+    if (t.done || static_cast<long>(GetTickCount() - t.nextMs) < 0)
         return;
+    // One gap after the last step: the end is shown, so a step that is not felt
+    // never looks like the end of the test.
+    if (t.next >= t.steps.size())
+    {
+        t.done = true;
+        _snprintf(t.status, sizeof(t.status) - 1, "DONE (%d of %d)",
+            static_cast<int>(t.steps.size()), static_cast<int>(t.steps.size()));
+        Game::logMsg("Haptic test: %s done", t.name);
+        m_SettingsDirty = true;
+        return;
+    }
     const HapticTestStep s = t.steps[t.next++];
     t.nextMs = GetTickCount() + t.gapMs;
     const int hand = static_cast<int>(bmvr::g_HapticTestHand + 0.5f);
@@ -3096,8 +3109,9 @@ void VR::PumpHapticTest()
     if (s.hz > 0.f)
         _snprintf(hz, sizeof(hz) - 1, "%.0f Hz", s.hz);
     else
-        strcpy_s(hz, "default Hz");
-    _snprintf(t.status, sizeof(t.status) - 1, "%s %d/%d: %.2f, %s, %.0f ms%s", t.name, static_cast<int>(t.next),
+        strcpy_s(hz, "default");
+    // The row fits ~28 characters: no test name (the button says which one).
+    _snprintf(t.status, sizeof(t.status) - 1, "%d/%d: %.2f, %s, %.0f ms%s", static_cast<int>(t.next),
         static_cast<int>(t.steps.size()), s.amp, hz, s.ms, m_OpenXrHelperBridgeActive ? "" : " (no helper)");
     Game::logMsg("Haptic test: %s step %d/%d amp=%.2f freq=%s len=%.0f ms", t.name, static_cast<int>(t.next),
         static_cast<int>(t.steps.size()), s.amp, hz, s.ms);
