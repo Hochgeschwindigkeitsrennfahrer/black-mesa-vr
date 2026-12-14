@@ -690,6 +690,22 @@ namespace
             // god/noclip/notarget off). "Show developer rows" stays as it is.
             // Engine cvars: "cvar:" keys go to the console on the game thread
             // (never saved); the shown value is read back while the panel is open.
+            // User 2026-12-14: what the PSVR2 through SteamVR does with haptic frequency, short
+            // lengths and strength, before the haptics are rebalanced (docs/plans in the dev
+            // workspace: haptics inventory). Buttons send straight to the helper (no 45 ms floor);
+            // ladders step every 0.9 s, each step in the status row and bmvr_log "Haptic test".
+            // Not saved.
+            { "HAPTIC TEST", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Playing", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test" },
+            { "Test hand", RowKind::Choice, nullptr, nullptr, &bmvr::g_HapticTestHand, 1.f, 0.f, 2.f, "Right|Left|Both" },
+            { "Test frequency (0: default)", RowKind::Number, nullptr, nullptr, &bmvr::g_HapticTestFreq, 10.f, 0.f, 1000.f, "%.0f Hz" },
+            { "Test strength", RowKind::Number, nullptr, nullptr, &bmvr::g_HapticTestAmp, 0.05f, 0.05f, 1.f, "%.2f" },
+            { "Test length", RowKind::Number, nullptr, nullptr, &bmvr::g_HapticTestMs, 5.f, 5.f, 500.f, "%.0f ms" },
+            { "Buzz once", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test0" },
+            { "Buzz, then a shot (0.85, 160 Hz, 45 ms)", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test1" },
+            { "Strength ladder 0.1 to 1.0", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test2" },
+            { "Length ladder 5 to 200 ms", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test3" },
+            { "Frequency sweep default, 40 to 1000 Hz", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test4" },
             { "CHEATS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "sv_cheats", RowKind::Toggle, "cvar:sv_cheats", &g_EngSvCheats, nullptr, 0, 0, 0, nullptr },
             // Turning one on also sets sv_cheats 1.
@@ -2919,6 +2935,8 @@ namespace
                                       : "Buttons are still left-handed; pick a preset to change them";
         if (r.fmt && std::strcmp(r.fmt, "foveation") == 0)
             return bmvr::FoveationStatusText();
+        if (r.fmt && std::strcmp(r.fmt, "haptic_test") == 0)
+            return bmvr::HapticTestStatusText();
         if (!r.fmt || std::strcmp(r.fmt, "missing_hooks") != 0)
             return {};
         const int game = Game::missingOffsetCount(), debug = Game::missingDebugOffsetCount();
@@ -4931,6 +4949,12 @@ void VR::UpdateSettingsPanel()
         }
         // Closes the panel; 2 s later one frame is captured (eyes, audit,
         // water/fog inputs) into VR/, so a rare render bug can be looked at.
+        // Haptic test (Debug tab): the panel stays open.
+        if (r.fmt && std::strncmp(r.fmt, "haptic_test", 11) == 0 && r.fmt[11] >= '0' && r.fmt[11] <= '9')
+        {
+            StartHapticTest(r.fmt[11] - '0');
+            return;
+        }
         if (r.fmt && std::strcmp(r.fmt, "debug_capture") == 0)
         {
             bmvr::g_DebugCaptureAt = GetTickCount() + 2000;

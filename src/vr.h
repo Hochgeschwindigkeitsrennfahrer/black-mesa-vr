@@ -2775,6 +2775,12 @@ private:
     // refuse the switch). Two short pulses on the wheel hand.
     void StartDenyHaptic();
     void PumpHapticFollowUp();
+    // Debug tab HAPTIC TEST (user 2026-12-14): what does the PSVR2 through SteamVR do with
+    // frequency, short lengths and amplitude? kind: 0 buzz once, 1 your buzz then a shot
+    // (0.85, 160 Hz, 45 ms), 2 strength ladder, 3 length ladder, 4 frequency sweep.
+    // Sends straight to the helper (no 45 ms floor, no menu check); steps logged.
+    void StartHapticTest(int kind);
+    void PumpHapticTest();
     // Reload feel (user, 2026-11-18: "doable by touch"): distinct patterns,
     // felt in both hands where the gun takes something in. The second tick
     // of a pattern is queued and sent by PumpHapticQueue (game thread).

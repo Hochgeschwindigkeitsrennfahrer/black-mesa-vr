@@ -184,6 +184,10 @@ namespace bmvr
     // alone aims; 1 = all of it, = off). User 2026-12-07: 0.4 (was 0.5).
     float g_XenHandleSupportShare = 0.4f;
     float g_CollisionScale = 1.f;
+    float g_HapticTestHand = 0.f;
+    float g_HapticTestFreq = 160.f;
+    float g_HapticTestAmp = 0.5f;
+    float g_HapticTestMs = 45.f;
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
     bool g_FreezeHead = false;

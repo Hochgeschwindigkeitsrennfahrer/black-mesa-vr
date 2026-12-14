@@ -450,6 +450,13 @@ namespace bmvr
     extern float g_GunLowerInDeg;    // long guns: and this far toward the off side
     extern bool g_XenHandleGunHandAims; // tau/gluon two-hand: gun hand aims, support hand only rolls it (XenHandleGunHandAims, default off, saved)
     extern float g_XenHandleSupportShare; // with it on: share of the support hand's swing that turns the gun (0..1, XenHandleSupportShare, saved)
+    // VR panel Debug tab, HAPTIC TEST (not saved): what the Buzz / ladder buttons send.
+    // Hand 0 = right, 1 = left, 2 = both; frequency 0 = the runtime's default.
+    extern float g_HapticTestHand;
+    extern float g_HapticTestFreq;
+    extern float g_HapticTestAmp;
+    extern float g_HapticTestMs;
+    const char* HapticTestStatusText();   // the Playing row (vr_weapon_menu.cpp)
     extern float g_CollisionScale;  // VR panel debug row: wall-check box sizes x this (0.1..2, not saved)
     extern bool g_DebugCollisionShapes;  // VR panel debug row: gun/crowbar wall-check sweeps as wire boxes (not saved)
     extern bool g_PauseMenuColourFromFrame; // pause-menu layer colour from the presented desktop frame (VR repaint stacks windows wrongly)

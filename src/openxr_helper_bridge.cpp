@@ -850,7 +850,7 @@ void L4D2VR_PublishOpenXrHapticRequest(uint32_t handIndex, float durationSeconds
         return;
 
     durationSeconds = std::clamp(durationSeconds, 0.0f, 0.5f);
-    frequency = std::clamp(frequency, 0.0f, 320.0f);
+    frequency = std::clamp(frequency, 0.0f, 1000.0f);   // 0 = the runtime's default
     amplitude = std::clamp(amplitude, 0.0f, 1.0f);
     if (durationSeconds <= 0.0f || amplitude <= 0.0f)
         return;

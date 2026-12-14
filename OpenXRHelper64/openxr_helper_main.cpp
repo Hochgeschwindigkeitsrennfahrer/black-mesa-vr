@@ -6361,9 +6361,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
             m_LastHapticSequences[hand] = request.sequence;
             XrHapticVibration vibration{ XR_TYPE_HAPTIC_VIBRATION };
-            const float seconds = std::max(0.045f, request.durationSeconds);
+            // No floor here (was 45 ms): the DLL keeps it for gameplay pulses, the haptic
+            // test sends shorter ones. Frequency 0 = XR_FREQUENCY_UNSPECIFIED (runtime default).
+            const float seconds = std::max(0.001f, request.durationSeconds);
             vibration.duration = static_cast<XrDuration>(seconds * 1000000000.0);
-            vibration.frequency = (request.frequency > 1.0f) ? request.frequency : 160.0f;
+            vibration.frequency = (request.frequency > 0.0f) ? request.frequency : XR_FREQUENCY_UNSPECIFIED;
             vibration.amplitude = std::clamp(request.amplitude, 0.0f, 1.0f);
 
             XrHapticActionInfo info{ XR_TYPE_HAPTIC_ACTION_INFO };

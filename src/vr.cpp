@@ -7766,6 +7766,7 @@ void VR::ProcessInput()
     WelcomeStep(m_Game && SehIsPaused(m_Game->m_EngineClient));
     OpenPanelFromPauseButtonStep();
     UpdateSettingsPanel();
+    PumpHapticTest();
 
     bool usedAnalogTurn = false;
     float turnX = 0.f, turnY = 0.f;

@@ -3003,9 +3003,105 @@ void VR::PulseHandHapticSeconds(vr::ETrackedControllerRole hand, float seconds, 
     {
         const uint32_t openXrHand = (hand == vr::TrackedControllerRole_LeftHand)
             ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT;
-        L4D2VR_PublishOpenXrHapticRequest(openXrHand, std::clamp(seconds, 0.02f, 0.5f), 160.0f, amplitude);
+        // 45 ms floor: was the helper's, which now passes shorter pulses for the haptic test.
+        L4D2VR_PublishOpenXrHapticRequest(openXrHand, std::clamp(seconds, 0.045f, 0.5f), 160.0f, amplitude);
         return;
     }
+}
+
+namespace
+{
+    struct HapticTestStep { float amp, hz, ms; };
+    struct HapticTestRun
+    {
+        const char* name = nullptr;
+        std::vector<HapticTestStep> steps;
+        size_t next = 0;
+        DWORD nextMs = 0;
+        DWORD gapMs = 900;
+        char status[96] = "idle";
+    };
+    HapticTestRun g_HapticTest;
+}
+
+const char* bmvr::HapticTestStatusText()
+{
+    return g_HapticTest.status;
+}
+
+void VR::StartHapticTest(int kind)
+{
+    const float amp = std::clamp(bmvr::g_HapticTestAmp, 0.05f, 1.f);
+    const float hz = std::clamp(bmvr::g_HapticTestFreq, 0.f, 1000.f);
+    const float ms = std::clamp(bmvr::g_HapticTestMs, 1.f, 500.f);
+    HapticTestRun& t = g_HapticTest;
+    t.steps.clear();
+    t.next = 0;
+    t.gapMs = 900;
+    switch (kind)
+    {
+    case 0:
+        t.name = "buzz";
+        t.steps.push_back({ amp, hz, ms });
+        break;
+    case 1:
+        // Yours, then what a shot sends today (PulseHandHaptic 2500 us @0.85).
+        t.name = "yours, then a shot";
+        t.steps.push_back({ amp, hz, ms });
+        t.steps.push_back({ 0.85f, 160.f, 45.f });
+        break;
+    case 2:
+        t.name = "strength ladder";
+        for (int i = 1; i <= 10; ++i)
+            t.steps.push_back({ i * 0.1f, hz, ms });
+        break;
+    case 3:
+        t.name = "length ladder";
+        for (float l : { 5.f, 10.f, 15.f, 20.f, 30.f, 45.f, 70.f, 100.f, 150.f, 200.f })
+            t.steps.push_back({ amp, hz, l });
+        break;
+    case 4:
+        t.name = "frequency sweep";
+        for (float f : { 0.f, 40.f, 80.f, 120.f, 160.f, 200.f, 250.f, 320.f, 500.f, 1000.f })
+            t.steps.push_back({ amp, f, ms });
+        break;
+    default:
+        return;
+    }
+    // After the panel's own click tick (UpdateSettingsPanel) has played out.
+    t.nextMs = GetTickCount() + 500;
+    _snprintf(t.status, sizeof(t.status) - 1, "%s: starting", t.name);
+    Game::logMsg("Haptic test: %s, %d step(s), hand %s, bridge=%d", t.name, static_cast<int>(t.steps.size()),
+        bmvr::g_HapticTestHand >= 1.5f ? "both" : bmvr::g_HapticTestHand >= 0.5f ? "left" : "right",
+        m_OpenXrHelperBridgeActive ? 1 : 0);
+    m_SettingsDirty = true;
+}
+
+void VR::PumpHapticTest()
+{
+    HapticTestRun& t = g_HapticTest;
+    if (t.next >= t.steps.size() || static_cast<long>(GetTickCount() - t.nextMs) < 0)
+        return;
+    const HapticTestStep s = t.steps[t.next++];
+    t.nextMs = GetTickCount() + t.gapMs;
+    const int hand = static_cast<int>(bmvr::g_HapticTestHand + 0.5f);
+    if (m_OpenXrHelperBridgeActive)
+    {
+        if (hand != 1)
+            L4D2VR_PublishOpenXrHapticRequest(L4D2VR_OPENXR_HAND_RIGHT, s.ms / 1000.f, s.hz, s.amp);
+        if (hand != 0)
+            L4D2VR_PublishOpenXrHapticRequest(L4D2VR_OPENXR_HAND_LEFT, s.ms / 1000.f, s.hz, s.amp);
+    }
+    char hz[16];
+    if (s.hz > 0.f)
+        _snprintf(hz, sizeof(hz) - 1, "%.0f Hz", s.hz);
+    else
+        strcpy_s(hz, "default Hz");
+    _snprintf(t.status, sizeof(t.status) - 1, "%s %d/%d: %.2f, %s, %.0f ms%s", t.name, static_cast<int>(t.next),
+        static_cast<int>(t.steps.size()), s.amp, hz, s.ms, m_OpenXrHelperBridgeActive ? "" : " (no helper)");
+    Game::logMsg("Haptic test: %s step %d/%d amp=%.2f freq=%s len=%.0f ms", t.name, static_cast<int>(t.next),
+        static_cast<int>(t.steps.size()), s.amp, hz, s.ms);
+    m_SettingsDirty = true;
 }
 
 void VR::PulseHandHaptic(vr::ETrackedControllerRole hand, unsigned short durationUs, float amplitude)
