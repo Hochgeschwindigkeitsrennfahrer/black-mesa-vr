@@ -4988,6 +4988,7 @@ namespace
                 return;
         Vector cf, cr, cu;
         QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &cf, &cr, &cu);
+        Vector base = rightCtrl;
         const float u = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f; // units per cm
         // Where the fist goes (user 2026-12-13: the right hand jumped ~12 cm
         // back when the detonator came out, so a controller-anchored HUD sat
@@ -5051,6 +5052,23 @@ namespace
             local = Vector(bmvr::g_VrSatchelFist[0], bmvr::g_VrSatchelFist[1], bmvr::g_VrSatchelFist[2]) * u;
             source = 2;
         }
+        // The glove poses are relative to the grip pose, the gun hand's
+        // pivot is the aim pose: on aim-pose controllers (Touch family, also
+        // PSVR2 as SteamVR reports it) the aim origin sits cm ahead of the
+        // grip, so the detonator hand matched to the glove sat ~10 cm ahead
+        // of the empty hand and the HUD (user 2026-12-14; the fake runtime's
+        // aim = grip hid it headless). Glove sources: placed from the pose the
+        // game-drawn glove uses (VR::HandWorldPoseForDraw).
+        if (source != 2)
+        {
+            Vector gp;
+            QAngle ga;
+            if (vr->HandWorldPoseForDraw(!bmvr::g_LeftHanded, gp, ga))
+            {
+                base = gp;
+                QAngle::AngleVectors(ga, &cf, &cr, &cu);
+            }
+        }
         static int s_lastSource = -1;
         const bool logNow = source != s_lastSource;
         if (logNow)
@@ -5062,7 +5080,7 @@ namespace
         }
         // Trim rows (SATCHEL HANDS: Detonator hand forward/right/up, cm).
         local += Vector(bmvr::g_SatchelRadioFwdCm, bmvr::g_SatchelRadioSideCm, bmvr::g_SatchelRadioUpCm) * u;
-        const Vector target = rightCtrl + cf * local.x + cr * local.y + cu * local.z;
+        const Vector target = base + cf * local.x + cr * local.y + cu * local.z;
         BMVR_TRY
         {
             Vector c(0.f, 0.f, 0.f);
