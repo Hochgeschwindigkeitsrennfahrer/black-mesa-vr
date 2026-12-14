@@ -1923,10 +1923,10 @@ void VR::GunHandContactHaptics(bool touching, float depth, const Vector& grip, f
         {
             const float knock = std::clamp(0.33f + speed / 300.f, 0.33f, 1.f);   // x the event's strength
             // A crowbar swing into the wall already buzzed as a hit: no second knock.
-            // Otherwise a bump stays well under the weakest hit (0.75; user 2026-12-14:
-            // bumping a railing felt harder than hitting the wall): at most 0.4.
+            // A bump is a bump, gun or crowbar (user 2026-12-14): the same as a gun's
+            // (at most 0.6, under the weakest crowbar hit, 0.75).
             if (m_CrowbarHitHapticMs == 0 || now - m_CrowbarHitHapticMs > 150)
-                Buzz(bmvr::haptics::Ev::GunKnock, GunHandRole(), knock * 0.67f, 0.75f + 0.25f * knock);
+                Buzz(bmvr::haptics::Ev::GunKnock, GunHandRole(), knock, 0.75f + 0.25f * knock);
             m_GunWallLastPulseMs = now;
             m_GunWallLastPulseDepth = depth;
         }
