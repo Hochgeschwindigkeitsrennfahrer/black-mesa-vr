@@ -4998,7 +4998,16 @@ namespace
         // detonator is out, so its last controller-anchored pose is kept;
         // without one, the left glove's fist round the bag, mirrored; then
         // the bmvr_satchel_fist_* constant.
+        // User 2026-12-14 (on 13782e5): the detonator hand still sat well
+        // ahead of the empty glove hand. The detonator's fingers curl tight
+        // round the box (v_satchel_radio idle1: R_Middle3 7.0 u ahead of
+        // R_Wrist but 2.6 u back down, four-bone centre 4.9 u from the
+        // wrist), the glove's less so: matching the four-bone centres put
+        // the tighter hand forward. With the right glove as the source the
+        // palm (R_Wrist + R_Middle1 midpoint, finger curl does not move it)
+        // is matched instead; the fallbacks are fist centres, as tuned.
         static Vector s_gloveFist;
+        static Vector s_gloveFistCentre;
         static bool s_gloveFistOk = false;
         {
             float rel[EngineOffHand::kJoints][12];
@@ -5012,9 +5021,12 @@ namespace
                 Vector c(0.f, 0.f, 0.f);
                 for (int j : kJ)
                     c += Vector(rel[j][3], rel[j][7], rel[j][11]) * 0.25f;
-                if (c.Length() < 12.f)
+                const Vector palm = (Vector(rel[0][3], rel[0][7], rel[0][11])
+                    + Vector(rel[7][3], rel[7][7], rel[7][11])) * 0.5f;
+                if (c.Length() < 12.f && palm.Length() < 12.f)
                 {
-                    s_gloveFist = c;
+                    s_gloveFist = palm;
+                    s_gloveFistCentre = c;
                     s_gloveFistOk = true;
                 }
             }
@@ -5040,11 +5052,12 @@ namespace
             source = 2;
         }
         static int s_lastSource = -1;
-        if (source != s_lastSource)
+        const bool logNow = source != s_lastSource;
+        if (logNow)
         {
             s_lastSource = source;
-            Game::logMsg("Satchel radio fist from %s: fwd %.1f right %.1f up %.1f cm of the controller",
-                source == 0 ? "right glove" : source == 1 ? "left glove (mirrored)" : "bmvr_satchel_fist_*",
+            Game::logMsg("Satchel radio %s from %s: fwd %.1f right %.1f up %.1f cm of the controller",
+                source == 0 ? "palm" : "fist", source == 0 ? "right glove" : source == 1 ? "left glove (mirrored)" : "bmvr_satchel_fist_*",
                 local.x / u, local.y / u, local.z / u);
         }
         const Vector target = rightCtrl + cf * local.x + cr * local.y + cu * local.z;
@@ -5056,7 +5069,19 @@ namespace
                 const float* m = bones + s_centre[i] * 12;
                 c += Vector(m[3], m[7], m[11]) * 0.25f;
             }
-            const Vector d = target - c;
+            const float* w = bones + s_centre[0] * 12;
+            const float* k = bones + s_centre[1] * 12;
+            const Vector palm = (Vector(w[3], w[7], w[11]) + Vector(k[3], k[7], k[11])) * 0.5f;
+            if (logNow)
+            {
+                // Fist centre relative to the palm, controller frame (cm):
+                // the gap that used to differ between the two hands.
+                const Vector rd = c - palm;
+                const Vector gd = s_gloveFistCentre - s_gloveFist;
+                Game::logMsg("Satchel radio fist-palm gap: detonator fwd %.1f right %.1f up %.1f, glove fwd %.1f right %.1f up %.1f cm",
+                    rd.Dot(cf) / u, rd.Dot(cr) / u, rd.Dot(cu) / u, gd.x / u, gd.y / u, gd.z / u);
+            }
+            const Vector d = target - (source == 0 ? palm : c);
             for (int b = 0; b < nBones; ++b)
             {
                 float* m = bones + b * 12;
