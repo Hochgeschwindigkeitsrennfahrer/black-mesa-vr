@@ -1403,6 +1403,9 @@ namespace bmvr
     extern float g_SatchelBagTurn, g_SatchelBagInCm, g_SatchelBagUpCm; // satchel bag hand tuning
     extern float g_SatchelBagRoll, g_SatchelBagSpin, g_SatchelBagSideCm; // satchel bag top this far into the fist (units at scale 1)
     extern float g_SatchelGripCurl; // left glove fist round the satchel bag top
+    // Thumb on top of the finger curl while the left fist holds the RPG rocket / satchel bag:
+    // curl added to the fingers' (clamped 0-1), swing in/out (degrees, as the lever rows).
+    extern float g_RpgThumbCurl, g_RpgThumbSwing, g_SatchelThumbCurl, g_SatchelThumbSwing;
     extern float g_SatchelRadioFwdCm, g_SatchelRadioSideCm, g_SatchelRadioUpCm; // detonator hand trim (cm, controller frame)
     extern float g_PauseSkipPaints; // pause-menu paints dropped at the start of each pause
     extern bool g_TripmineFaceAim;

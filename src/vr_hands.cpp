@@ -2265,6 +2265,15 @@ bool BmVrGloves::DrawForEye(
                     summary.flFingerCurl[0] = rungThumb;   // lever grip tuning
                 if (rungGrip)
                     thumbSwing = rungThumbSwing;
+                // Rocket / bag: the thumb's own rows (user 2026-12-14: no pose
+                // worked with the thumb tied to the fingers).
+                if (!rungGrip && !xbowLever)
+                {
+                    const bool rocket = MagReload::RocketInFist();
+                    summary.flFingerCurl[0] = std::clamp(summary.flFingerCurl[0]
+                        + (rocket ? bmvr::g_RpgThumbCurl : bmvr::g_SatchelThumbCurl), 0.f, 1.f);
+                    thumbSwing = rocket ? bmvr::g_RpgThumbSwing : bmvr::g_SatchelThumbSwing;
+                }
                 gmanThumb = 0.f;
                 straightMiddle = 0.f;
             }

@@ -5471,21 +5471,55 @@ namespace
                         nr[i][j] = Rm[i][0] * rot[0][j] + Rm[i][1] * rot[1][j] + Rm[i][2] * rot[2][j];
                 std::memcpy(rot, nr, sizeof(rot));
             };
+            // The turns go round the bag's own centre (user 2026-12-14: round
+            // the top edge it hangs from, every turn swung the whole bag away
+            // and each row needed every other one re-tuned). With no turn the
+            // bag sits as before: top edge at the hold point + in/up/right.
+            float rot0[3][3];
+            std::memcpy(rot0, rot, sizeof(rot0));
             rotateBag(lr, bmvr::g_SatchelBagTurn);
             rotateBag(lf, bmvr::g_SatchelBagRoll);
             rotateBag(lu, bmvr::g_SatchelBagSpin);
+            const float ucm = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f;
+            hold = hold - lf * (bmvr::g_SatchelBagInCm * ucm) + lu * (bmvr::g_SatchelBagUpCm * ucm)
+                + lr * (bmvr::g_SatchelBagSideCm * ucm);
+            float ctr[3], ct[3];
+            for (int k = 0; k < 3; ++k)
             {
-                const float ucm = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f;
-                hold = hold - lf * (bmvr::g_SatchelBagInCm * ucm) + lu * (bmvr::g_SatchelBagUpCm * ucm)
-                    + lr * (bmvr::g_SatchelBagSideCm * ucm);
+                ctr[k] = 0.5f * (kLo[k] + kHi[k]);
+                ct[k] = ctr[k] - top[k];
             }
-            // Bone origin so that rot * top + origin = the hold point.
-            const float t[3] = { hold.x, hold.y, hold.z };
+            // Bag centre: where the unturned bag has it.
+            Vector centre = hold;
+            Vector oldPivotShift(0.f, 0.f, 0.f);   // what the old pivot (top edge) added
+            for (int r = 0; r < 3; ++r)
+            {
+                const float c0 = rot0[r][0] * ct[0] + rot0[r][1] * ct[1] + rot0[r][2] * ct[2];
+                const float c1 = rot[r][0] * ct[0] + rot[r][1] * ct[1] + rot[r][2] * ct[2];
+                (&centre.x)[r] += c0;
+                (&oldPivotShift.x)[r] = c1 - c0;
+            }
+            // Bone origin so that rot * centre + origin = the bag centre.
             for (int r = 0; r < 3; ++r)
             {
                 for (int col = 0; col < 3; ++col)
                     m[r * 4 + col] = rot[r][col];
-                m[r * 4 + 3] = t[r] - (rot[r][0] * top[0] + rot[r][1] * top[1] + rot[r][2] * top[2]);
+                m[r * 4 + 3] = (&centre.x)[r] - (rot[r][0] * ctr[0] + rot[r][1] * ctr[1] + rot[r][2] * ctr[2]);
+            }
+            {
+                // The in/up/right values that put the bag where the old pivot
+                // had it with these turns (carrying a tuning over), on change.
+                static float s_key[6] = { 1e9f };
+                const float key[6] = { bmvr::g_SatchelBagTurn, bmvr::g_SatchelBagRoll, bmvr::g_SatchelBagSpin,
+                    bmvr::g_SatchelBagInCm, bmvr::g_SatchelBagUpCm, bmvr::g_SatchelBagSideCm };
+                if (std::memcmp(key, s_key, sizeof(key)) != 0)
+                {
+                    std::memcpy(s_key, key, sizeof(key));
+                    Game::logMsg("Satchel bag: turn %.0f roll %.0f spin %.0f in %.1f up %.1f right %.1f; same place as the old top-edge pivot: in %.1f up %.1f right %.1f",
+                        key[0], key[1], key[2], key[3], key[4], key[5],
+                        key[3] - oldPivotShift.Dot(lf) / ucm, key[4] + oldPivotShift.Dot(lu) / ucm,
+                        key[5] + oldPivotShift.Dot(lr) / ucm);
+                }
             }
             // The bones under it keep their place on the bag.
             float inv[3][4], D[3][4];
@@ -9294,8 +9328,11 @@ namespace
                 if (VectorNormalize(outOfPalm) > 1e-3f)
                     magAnchor = magAnchor + outOfPalm * (bmvr::g_RpgFistOutCm * ucm);
                 // Hand tuning (DEBUG "RPG ROCKET IN THE HAND"): turned about the
-                // left controller's right / forward / up axes round the grip
-                // (curl centre), then moved forward / up / side (cm).
+                // left controller's right / forward / up axes round the
+                // rocket's own centre, then moved forward / up / side (cm).
+                // Was round the fist (curl centre): every turn also swung the
+                // rocket away (user 2026-12-14, as the satchel bag).
+                Vector oldPivot = magAnchor;   // where turning round the fist put the centre
                 auto rotateRocket = [&](const Vector& axis, float deg) {
                     if (deg == 0.f)
                         return;
@@ -9311,11 +9348,26 @@ namespace
                         m[1 * 4 + j] = col.y;
                         m[2 * 4 + j] = col.z;
                     }
-                    magAnchor = tunnel + rv(magAnchor - tunnel);
+                    oldPivot = tunnel + rv(oldPivot - tunnel);
                 };
                 rotateRocket(hr, bmvr::g_RpgHandTurn);
                 rotateRocket(hf, bmvr::g_RpgHandRoll);
                 rotateRocket(hu, bmvr::g_RpgHandSpin);
+                {
+                    // The forward/up/right values that put the rocket where the
+                    // old pivot had it with these turns (carrying a tuning over), on change.
+                    static float s_key[6] = { 1e9f };
+                    const float key[6] = { bmvr::g_RpgHandTurn, bmvr::g_RpgHandRoll, bmvr::g_RpgHandSpin,
+                        bmvr::g_RpgHandFwdCm, bmvr::g_RpgHandUpCm, bmvr::g_RpgHandSideCm };
+                    if (std::memcmp(key, s_key, sizeof(key)) != 0)
+                    {
+                        std::memcpy(s_key, key, sizeof(key));
+                        const Vector sh = oldPivot - magAnchor;
+                        Game::logMsg("Mag reload: rpg rocket turn %.0f roll %.0f spin %.0f fwd %.1f up %.1f right %.1f; same place as the old fist pivot: fwd %.1f up %.1f right %.1f",
+                            key[0], key[1], key[2], key[3], key[4], key[5],
+                            key[3] + sh.Dot(hf) / ucm, key[4] + sh.Dot(hu) / ucm, key[5] + sh.Dot(hr) / ucm);
+                    }
+                }
                 magAnchor = magAnchor + hf * (bmvr::g_RpgHandFwdCm * ucm) + hu * (bmvr::g_RpgHandUpCm * ucm)
                     + hr * (bmvr::g_RpgHandSideCm * ucm);
                 static thread_local DWORD s_fistLogMs = 0;
