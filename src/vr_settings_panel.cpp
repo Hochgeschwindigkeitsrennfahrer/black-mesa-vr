@@ -598,6 +598,10 @@ namespace
             // frame to the headset as soon as the GPU is done, at the same point
             // every frame (off = the frame loop's polls: late, sometimes early).
             { "Frame handoff thread (A/B)", RowKind::Toggle, "HandoffThread", &bmvr::g_HandoffThread, nullptr, 0, 0, 0, nullptr },
+            // Developer row (A/B, 2026-12-14): the headset side waits up to this long
+            // for a frame that lands just after it picked one up (else that frame
+            // shows a frame late: one repeat + one skip). 0 = off.
+            { "Wait for a late frame", RowKind::Number, "HelperReadWaitMs", nullptr, &bmvr::g_HelperReadWaitMs, 0.25f, 0.f, 4.f, "%.2f ms" },
             // Coarser shading away from the centre: fixed = around each lens centre,
             // eye-tracked = where you look (lens centre while there is no gaze). The GPU
             // feature turns on at game start when this is not off; "Foveation now" says when a restart is needed.
@@ -903,7 +907,7 @@ namespace
             "VrCrosshairScale", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
-            "McDupSkip", "HandoffThread", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
+            "McDupSkip", "HandoffThread", "HelperReadWaitMs", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
             "GlowSmooth", "GlowHideMs", "glow_default",

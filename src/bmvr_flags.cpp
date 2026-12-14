@@ -522,6 +522,7 @@ namespace bmvr
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
+    float g_HelperReadWaitMs = 1.5f;  // developer A/B row (2026-12-14, phase drift): helper waits <= this for a pair landing just after its read; 0 = off
     bool g_HandoffThread = true;      // developer A/B row (user 2026-12-13, gun/HUD judder); off = poll-only handoff
     bool g_McDupSkip = true;          // 21b1748 behaviour; off = A/B against the old fallback
     bool g_ShotgunTwoShells = false;  // Simulation preset: one shell per push (user 2026-12-12; was on since 2026-11-30)
@@ -2136,6 +2137,12 @@ namespace bmvr
                 g_MotionSmoothing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HalfRatePacing") == 0)
                 g_HalfRatePacing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HelperReadWaitMs") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 4.f)
+                    g_HelperReadWaitMs = v;
+            }
             else if (std::strcmp(n, "HandoffThread") == 0)
                 g_HandoffThread = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "McDupSkip") == 0)

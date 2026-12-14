@@ -599,6 +599,20 @@ bool L4D2VR_ReadOpenXrHelperSubmittedFrames(uint32_t& submittedFrames)
     return true;
 }
 
+void L4D2VR_PublishOpenXrHelperReadWait(uint32_t capUs)
+{
+    std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
+    L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
+    if (!state)
+        return;
+    const uint32_t v = 0x80000000u | (capUs > 0xFFFFu ? 0xFFFFu : capUs);
+    if (state->helperReadWaitUs != v)
+    {
+        state->helperReadWaitUs = v;
+        std::atomic_thread_fence(std::memory_order_release);
+    }
+}
+
 void L4D2VR_RequestOpenXrHelperDebugMark(uint32_t seq)
 {
     std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);

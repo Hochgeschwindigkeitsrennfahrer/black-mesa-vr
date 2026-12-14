@@ -5163,6 +5163,7 @@ char VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
         L4D2VR_PublishOpenXrMenuQuad(menu);
     }
     L4D2VR_PublishOpenXrSharedTexturePair(publishLeft, publishRight);
+    L4D2VR_PublishOpenXrHelperReadWait(static_cast<uint32_t>(bmvr::g_HelperReadWaitMs * 1000.f + 0.5f));
     L4D2VR_PublishOpenXrSharedTextureFrame(frameId);
     m_OpenXrLastPublishedSharedTextureFrameId.store(frameId, std::memory_order_release);
     return handoff;
@@ -23699,6 +23700,7 @@ bool VR::PublishMcRingBand(const OpenXrPendingPublish& pend)
     const L4D2VROpenXrSharedTextureDesc right = eyeDesc(L4D2VR_OPENXR_EYE_RIGHT);
     L4D2VR_PublishOpenXrSharedTexturePair(left, right);
     const uint32_t frameId = m_OpenXrSubmitFrameId.fetch_add(1, std::memory_order_acq_rel);
+    L4D2VR_PublishOpenXrHelperReadWait(static_cast<uint32_t>(bmvr::g_HelperReadWaitMs * 1000.f + 0.5f));
     L4D2VR_PublishOpenXrSharedTextureFrame(frameId);
     m_OpenXrLastPublishedSharedTextureFrameId.store(frameId, std::memory_order_release);
     ++m_OpenXrPublishes;

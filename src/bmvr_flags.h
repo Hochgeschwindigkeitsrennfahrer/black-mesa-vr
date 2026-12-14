@@ -1213,6 +1213,7 @@ namespace bmvr
     // overtakes its predecessor at the helper (skip + repeat), which made the
     // held gun / HUD step back and forth (user 2026-12-13).
     extern bool g_HandoffThread;
+    extern float g_HelperReadWaitMs;
     extern float g_MotionSmoothingStrength;
     // Eye near clip plane, game units (BM's own is 7, ~18 cm at the VR
     // scale). Lower = guns/hands held at the face clip later (sights), at

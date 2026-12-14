@@ -582,5 +582,10 @@ struct L4D2VROpenXrBridgeState
     L4D2VROpenXrPoseDesc stagePose = {};
     // Game -> helper (v21). Bumped by the developer "Mark log" gesture.
     uint32_t debugMarkSeq = 0;
-    uint32_t reservedTail1 = 0;
+    // Game -> helper (2026-12-14, was reservedTail1; no version bump: an
+    // old helper ignores it, 0 = old DLL = helper default). Read wait: at its
+    // once-per-frame read the helper may wait this long for a pair that is
+    // about to land (handoff just after the read = repeat + skip). Bit 31 =
+    // set by the game; low 16 bits = cap in microseconds, 0 = off.
+    uint32_t helperReadWaitUs = 0;
 };

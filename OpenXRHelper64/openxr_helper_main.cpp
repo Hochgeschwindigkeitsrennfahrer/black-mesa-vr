@@ -424,6 +424,91 @@ namespace
         bool m_HavePrevRead = false;
     };
 
+    // Read wait (2026-12-14, phase drift; game Debug row "Wait for a late
+    // frame", HelperReadWaitMs). The phase trace showed the game's handoffs
+    // drifting onto this read in heavy scenes (render + copy ~ one frame):
+    // a pair landing just after the read shows a frame late = one repeat +
+    // one skip. When no new pair has come since the previous read, wait up
+    // to the game's cap for one. Not while the game is idle (no pair for
+    // 25 ms: menus, loads) and not when it keeps timing out (game below the
+    // headset rate, e.g. half rate): 6 of the last 8 waits timed out = pause
+    // 2 s. 10 s summary as [ReadWait].
+    class ReadWait
+    {
+    public:
+        // Returns the wait cap in ms for this read, 0 = do not wait.
+        double Begin(double nowMs, uint32_t capWord, bool newPair)
+        {
+            m_CapUs = (capWord & 0x80000000u) ? (capWord & 0xFFFFu) : 0u;
+            if (m_SummaryMs == 0.0)
+                m_SummaryMs = nowMs;
+            if (newPair)
+            {
+                m_LastNewMs = nowMs;
+                ++m_OnTime;
+                return 0.0;
+            }
+            if (m_CapUs == 0)
+                return 0.0;
+            if (nowMs - m_LastNewMs > 25.0)
+            {
+                ++m_Idle;
+                return 0.0;
+            }
+            if (nowMs < m_PauseUntilMs)
+            {
+                ++m_Paused;
+                return 0.0;
+            }
+            return m_CapUs / 1000.0;
+        }
+
+        void End(Logger& log, double nowMs, double waitedMs, bool caught)
+        {
+            ++m_Waits;
+            m_History = (m_History << 1) | (caught ? 0u : 1u);
+            if (caught)
+            {
+                m_LastNewMs = nowMs;
+                ++m_Caught;
+                m_SumCaughtMs += waitedMs;
+                if (waitedMs > m_MaxCaughtMs)
+                    m_MaxCaughtMs = waitedMs;
+            }
+            else
+            {
+                ++m_TimedOut;
+                int fails = 0;
+                for (uint32_t b = m_History & 0xFFu; b; b &= b - 1)
+                    ++fails;
+                if (fails >= 6)
+                {
+                    m_PauseUntilMs = nowMs + 2000.0;
+                    m_History = 0;
+                    ++m_Pauses;
+                }
+            }
+        }
+
+        void Summary(Logger& log, double nowMs)
+        {
+            if (m_SummaryMs == 0.0 || nowMs - m_SummaryMs < 10000.0)
+                return;
+            log.Print("[ReadWait] 10 s: cap %.2f ms; new pair at the read %u; waited %u: caught %u (avg %.2f max %.2f ms), "
+                "timed out %u; no wait: game idle %u, paused %u (pauses %u)",
+                m_CapUs / 1000.0, m_OnTime, m_Waits, m_Caught,
+                m_Caught ? m_SumCaughtMs / m_Caught : 0.0, m_MaxCaughtMs, m_TimedOut, m_Idle, m_Paused, m_Pauses);
+            m_SummaryMs = nowMs;
+            m_OnTime = m_Waits = m_Caught = m_TimedOut = m_Idle = m_Paused = m_Pauses = 0;
+            m_SumCaughtMs = m_MaxCaughtMs = 0.0;
+        }
+
+    private:
+        uint32_t m_CapUs = 0, m_History = 0;
+        double m_SummaryMs = 0.0, m_LastNewMs = 0.0, m_PauseUntilMs = 0.0, m_SumCaughtMs = 0.0, m_MaxCaughtMs = 0.0;
+        uint32_t m_OnTime = 0, m_Waits = 0, m_Caught = 0, m_TimedOut = 0, m_Idle = 0, m_Paused = 0, m_Pauses = 0;
+    };
+
     std::wstring ExeDirectory()
     {
         wchar_t path[MAX_PATH] = {};
@@ -2019,6 +2104,15 @@ namespace
         // overwrite a slot until the blit out of it has finished on the GPU;
         // a timer on its side cannot know that when our queue is stuck behind
         // the game's own work (tearing in GPU-bound areas, 2026-09-06).
+        uint32_t ReadHelperReadWaitWord() const
+        {
+            if (!m_State)
+                return 0;
+            const uint32_t v = m_State->helperReadWaitUs;
+            std::atomic_thread_fence(std::memory_order_acquire);
+            return v;
+        }
+
         uint32_t ReadDebugMarkSeq() const
         {
             if (!m_State)
@@ -10306,6 +10400,41 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                         QueryPerformanceCounter(&readQpc);
                         sharedTextureFrameReady = m_Bridge.ReadSharedTextureFrame(
                             sharedTextureFrameId, &sharedTextureFrameGeneration, &handoffQpcLo);
+                        // Read wait: no new pair since the previous read ->
+                        // wait (capped) for one landing just after this read.
+                        static ReadWait s_readWait;
+                        static uint32_t s_prevReadGeneration = 0;
+                        const double readMs = QpcNowMs();
+                        const double capMs = s_readWait.Begin(readMs, m_Bridge.ReadHelperReadWaitWord(),
+                            sharedTextureFrameReady && sharedTextureFrameGeneration != s_prevReadGeneration);
+                        if (capMs > 0.0 && s_prevReadGeneration != 0)
+                        {
+                            bool caught = false;
+                            double nowMs = readMs;
+                            while (nowMs - readMs < capMs)
+                            {
+                                SwitchToThread();
+                                uint32_t id = 0, gen = 0, qpcLo = 0;
+                                if (m_Bridge.ReadSharedTextureFrame(id, &gen, &qpcLo) && gen != s_prevReadGeneration)
+                                {
+                                    sharedTextureFrameReady = true;
+                                    sharedTextureFrameId = id;
+                                    sharedTextureFrameGeneration = gen;
+                                    handoffQpcLo = qpcLo;
+                                    caught = true;
+                                    nowMs = QpcNowMs();
+                                    break;
+                                }
+                                nowMs = QpcNowMs();
+                            }
+                            s_readWait.End(m_Log, nowMs, nowMs - readMs, caught);
+                            // Phase trace: the read happened at the catch.
+                            if (caught)
+                                QueryPerformanceCounter(&readQpc);
+                        }
+                        s_readWait.Summary(m_Log, QpcNowMs());
+                        if (sharedTextureFrameReady)
+                            s_prevReadGeneration = sharedTextureFrameGeneration;
                         // TEMP phase trace
                         static PhaseTrace s_phaseTrace;
                         if (sharedTextureFrameReady)
