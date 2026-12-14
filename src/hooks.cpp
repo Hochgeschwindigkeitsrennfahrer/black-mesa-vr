@@ -17309,6 +17309,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             RestoreArmBodypartMeshes();
     }
     const bool gunRightHand = isViewmodel && GunRightHandForModel(modelName);
+    if (isViewmodel && vrViewmodelPass) { const DWORD tn = GetTickCount(); if (gunRightHand) EngineOffHand::g_TraceVmRightMs.store(tn ? tn : 1); static std::string s_vm; if (modelName && s_vm != modelName) { s_vm = modelName; Game::logMsg("TRACE vm t=%lu %s", (unsigned long)tn, modelName); } } // TEMP trace
     if (isViewmodel && vrViewmodelPass && m_VR->IsGameplayEligible() && EngineInGame())
         ApplyViewmodelStudioWork(state, modelName, body, skin, hideArms, pCustomBoneToWorld);
 

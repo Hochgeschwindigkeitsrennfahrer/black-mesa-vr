@@ -135,6 +135,7 @@ namespace EngineOffHand
     // draws no hands now, the viewmodel pass draws them itself
     // (Hooks::DrawGameHandsNoGun).
     inline std::atomic<bool> g_GameHandsHolstered{ false };
+    inline std::atomic<unsigned> g_TraceVmRightMs{ 0 }; // TEMP trace
     inline bool DrawnRecently(int side)
     {
         return g_DrawnMs[side].load(std::memory_order_relaxed) != 0

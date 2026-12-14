@@ -2157,6 +2157,7 @@ bool BmVrGloves::DrawForEye(
         }
     }
 
+    bool trRightOverlay = false; // TEMP trace
     for (int i = 0; i < 2; ++i)
     {
         const bool rightHand = (i == 1);
@@ -3101,6 +3102,7 @@ bool BmVrGloves::DrawForEye(
             }
         }
         NoteHandDrawSource(rightHand ? 1 : 0, false);
+        if (rightHand) trRightOverlay = true; // TEMP trace
         const VrHandMatrix4 wvp = VrHandMath::Multiply(projection, VrHandMath::Multiply(camera, world));
 
         // GetLightForPoint + flashlight cone once per hand per frame; the
@@ -3174,6 +3176,23 @@ bool BmVrGloves::DrawForEye(
     // Arm caps and bare / left caps: mods with their own arm models only
     // (bmvr::ModArmRig). Black Mesa keeps the HEV right wrist cap (user
     // 2026-12-01: the arm caps showed yellow beside the MP5's left hand).
+    if (stereoEye == 2) // TEMP trace
+    {
+        const DWORD tn = GetTickCount();
+        const unsigned vm = EngineOffHand::g_TraceVmRightMs.load(), gm = EngineOffHand::g_DrawnMs[1].load();
+        const bool vmNow = vm && tn - vm < 25, gameNow = EngineOffHand::DrawnRecently(1);
+        const bool radio = EngineOffHand::SatchelRadioOut(0);
+        const bool want = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible();
+        static int s_key = -1;
+        const int key = (vmNow ? 1 : 0) | (gameNow ? 2 : 0) | (trRightOverlay ? 4 : 0) | (radio ? 8 : 0) | (want ? 16 : 0);
+        if (key != s_key)
+        {
+            s_key = key;
+            Game::logMsg("TRACE right hand t=%lu: gunVm=%d gameGlove=%d modGlove=%d radio=%d wantGlove=%d (vm age %ld, game age %ld)",
+                (unsigned long)tn, vmNow, gameNow, trRightOverlay, radio, want,
+                vm ? (long)(tn - vm) : -1L, gm ? (long)(tn - gm) : -1L);
+        }
+    }
     const bool modArms = bmvr::ModArmRig();
     if (bmvr::g_GunHandCuffCap && (pair == m_Impl->hev || (modArms && pair == m_Impl->bare))
         && !MagReload::g_GunArmsForeign.load(std::memory_order_relaxed))
