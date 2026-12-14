@@ -11586,14 +11586,37 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
     // Use until it is let go, so it cannot latch a new Use mid-press.
     {
         static bool s_freeLock[2];   // [0] left, [1] right
+        // A hand that handed its carried prop to the other one: out of Use
+        // until it lets go (its release must not drop the prop).
+        static bool s_gaveLock[2];
         if (!leftUse)
-            s_freeLock[0] = false;
+            s_freeLock[0] = s_gaveLock[0] = false;
         if (!rightUse)
-            s_freeLock[1] = false;
+            s_freeLock[1] = s_gaveLock[1] = false;
+        if (s_gaveLock[0])
+            leftUse = false;
+        if (s_gaveLock[1])
+            rightUse = false;
         if (m_GrabLatched && m_UseWasHeld && (m_GrabHandLeft ? rightUse : leftUse))
             s_freeLock[m_GrabHandLeft ? 1 : 0] = true;
-        const bool freeLeft = s_freeLock[0] && leftUse, freeRight = s_freeLock[1] && rightUse;
+        bool freeLeft = s_freeLock[0] && leftUse, freeRight = s_freeLock[1] && rightUse;
         const bool wasFree = m_FreeUseHeld.load(std::memory_order_relaxed);
+        // Hand-over (user 2026-12-14): the free hand's press at the carried
+        // prop takes it; the giving hand is out of Use until let go.
+        if ((freeLeft || freeRight) && !wasFree && m_GrabLatched && PhysicalCarryHandNear(freeLeft))
+        {
+            const bool newLeft = freeLeft;
+            PhysicalCarryHandOver(newLeft);
+            s_gaveLock[newLeft ? 1 : 0] = true;
+            s_freeLock[newLeft ? 0 : 1] = false;
+            if (newLeft)
+                rightUse = false;
+            else
+                leftUse = false;
+            m_GrabHandLeft = newLeft;
+            m_LastGrabHandLeft = newLeft;
+            freeLeft = freeRight = false;
+        }
         if ((freeLeft || freeRight) && !wasFree)
         {
             m_FreeUseLeft.store(freeLeft, std::memory_order_relaxed);

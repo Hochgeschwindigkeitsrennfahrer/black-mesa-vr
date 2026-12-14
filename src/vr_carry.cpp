@@ -55,6 +55,7 @@ namespace
     constexpr float kPalmGap = 1.f;          // pulled-in prop: its surface this far from the hand
     constexpr float kDrawMaxErr = 12.f;      // server prop this far off its target: drawn where the server has it
     constexpr float kHullHalf = 16.f, kHullHeight = 72.f, kHullMargin = 2.f;
+    constexpr float kHandOverReach = 10.f;   // free hand this close to the carried prop's box: Use takes it over
     constexpr float kThrowMinSpeed = 60.f;   // hand slower than this at the release: a plain drop (u/s)
     constexpr float kThrowMaxSpeed = 500.f;  // ~13 m/s; flares: the grenade estimator's cap
     // Flare in the fist: developer rows bmvr::g_CarryFlare* (FlareHandPose).
@@ -277,6 +278,7 @@ namespace
         Vector target{};
         float err = 0.f;
         int savedGroup = -1;     // group to put back (-1 = not changed)
+        bool reanchor = false;   // handed to the other hand: pose in that hand at the next target
         // Solid children parented to the prop (a power plug's solid
         // tpplug.mdl prop_dynamic on its func_physbox, user 2026-12-14: the
         // player stood on it and was launched / dragged): passed through
@@ -475,6 +477,22 @@ namespace
                     g_W.jumpLines == kJumpLinesMax ? " (last jump line this carry)" : "");
             }
         }
+        // Pushed with real velocity (past running speed) while carrying.
+        const float hspeed = sqrtf(v.x * v.x + v.y * v.y);
+        if (g_C.active && hspeed > 250.f && g_W.jumpLines < kJumpLinesMax)
+        {
+            ++g_W.jumpLines;
+            uint32_t gh = 0;
+            ReadAt(player, g_PlayerF.groundEnt, gh);
+            int gi = -1;
+            const char* gcls = EntClass(game, gh, gi);
+            Vector po{};
+            float propDist = -1.f;
+            if (g_C.ent && game->ServerEntityByIndex(g_C.index) == g_C.ent && ReadAt(g_C.ent, g_PropF.absOrigin, po))
+                propDist = (po - o).Length();
+            Game::logMsg("Player fast: %.0f u/s (velocity %.0f %.0f %.0f) while carrying, at (%.0f %.0f %.0f), ground %s %d, prop %.0f u away",
+                hspeed, v.x, v.y, v.z, o.x, o.y, o.z, gcls, gi, propDist);
+        }
         g_W.have = true;
         g_W.lastTick = tick;
         g_W.lastOrigin = o;
@@ -643,36 +661,66 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         return false;
     const Mat3 handRot = FromAngles(handAng);
 
-    if (!g_C.active || g_C.handle != propH || g_C.pickupHandle != pickupH || g_C.ent != prop)
-    {
-        // New carry: store the prop's pose in hand space. A prop further
-        // than touching (pointed at, the game's Use reach) comes to the palm
-        // along the line hand -> its centre, keeping its rotation.
-        const Mat3 propRot = FromAngles(angles);
-        const Vector centreLocal = (mins + maxs) * 0.5f;
-        const Vector size = maxs - mins;
-        const Vector centre = origin + Apply(propRot, centreLocal);
+    const Mat3 propRot = FromAngles(angles);
+    const Vector centreLocal = (mins + maxs) * 0.5f;
+    const Vector size = maxs - mins;
+    const Vector centre = origin + Apply(propRot, centreLocal);
+    // A prop further than touching (pointed at, the game's Use reach, or
+    // handed over) comes to the palm along the line hand -> its centre,
+    // keeping its rotation. Returns how far.
+    auto pullIn = [&](Vector& o) {
         Vector d = centre - hand;
         const float dist = d.Length();
-        float pulled = 0.f;
-        if (dist > 0.01f)
+        if (dist <= 0.01f)
+            return 0.f;
+        const Vector dir = d * (1.f / dist);
+        const Vector u = ApplyT(propRot, dir);
+        const float halfAlong = 0.5f * (fabsf(size.x * u.x) + fabsf(size.y * u.y) + fabsf(size.z * u.z));
+        const float want = halfAlong + kPalmGap;
+        if (dist <= want)
+            return 0.f;
+        o = o - dir * (dist - want);
+        return dist - want;
+    };
+
+    if (g_C.active && g_C.reanchor && g_C.handle == propH && g_C.pickupHandle == pickupH && g_C.ent == prop)
+    {
+        // Handed to the other hand (VR::PhysicalCarryHandOver): the prop's
+        // pose in the new hand, from where it is now; groups stay changed.
+        Vector o = origin;
+        const float pulled = pullIn(o);
+        g_C.reanchor = false;
+        g_C.left = left;
+        g_C.localPos = ApplyT(handRot, o - hand);
+        g_C.localRot = MulT(handRot, propRot);
+        g_C.target = Vector(0.f, 0.f, 0.f);
+        CarryThrowBegin(left);
+        Game::logMsg("Physical carry: entity %d now in the %s hand, offset (%.1f %.1f %.1f) |%.1f|, pulled in %.1f",
+            index, left ? "left" : "right", g_C.localPos.x, g_C.localPos.y, g_C.localPos.z, g_C.localPos.Length(), pulled);
+    }
+
+    if (!g_C.active || g_C.handle != propH || g_C.pickupHandle != pickupH || g_C.ent != prop)
+    {
+        // New carry: store the prop's pose in hand space.
+        const float pulled = pullIn(origin);
+        // A carry the game replaced without a release (user 2026-12-14: a
+        // second pickup of the same plug left the first holding it): its
+        // groups back first.
+        if (g_C.active)
         {
-            const Vector dir = d * (1.f / dist);
-            const Vector u = ApplyT(propRot, dir);
-            const float halfAlong = 0.5f * (fabsf(size.x * u.x) + fabsf(size.y * u.y) + fabsf(size.z * u.z));
-            const float want = halfAlong + kPalmGap;
-            if (dist > want)
-            {
-                pulled = dist - want;
-                origin = origin - dir * pulled;
-            }
+            Game::logMsg("Physical carry: carry of entity %d replaced without a release (pickup %08X -> %08X): its groups back",
+                g_C.index, g_C.pickupHandle, pickupH);
+            if (g_C.savedGroup >= 0 && g_C.ent && m_Game->ServerEntityByIndex(g_C.index) == g_C.ent)
+                WriteAt(g_C.ent, g_PropF.group, g_C.savedGroup);
+            RestoreChildren(m_Game);
+            CarryThrowEnd();
         }
         // Earlier carry still waiting to give its prop the old group back:
         // done now (a new prop is in the hand).
-        if (g_C.restorePending && g_C.restoreEnt && g_C.savedGroup >= 0
+        else if (g_C.restorePending && g_C.restoreEnt && g_C.savedGroup >= 0
             && m_Game->ServerEntityByIndex(g_C.restoreIndex) == g_C.restoreEnt)
             WriteAt(g_C.restoreEnt, g_PropF.group, g_C.savedGroup);
-        if (g_C.restorePending)
+        if (!g_C.active && g_C.restorePending)
             RestoreChildren(m_Game);
         g_C = Carry{};
         g_C.active = true;
@@ -962,4 +1010,58 @@ bool VR::CarryFlareInHand(bool physicalLeft) const
 {
     std::lock_guard<std::mutex> lock(g_Shared.lock);
     return g_Shared.active && g_Shared.flare && g_Shared.left == physicalLeft;
+}
+
+bool VR::PhysicalCarryHandNear(bool left) const
+{
+    if (!g_C.active || !g_C.ent || !m_Game || g_C.left == left || m_Game->ServerEntityByIndex(g_C.index) != g_C.ent)
+        return false;
+    Vector hand{};
+    QAngle ha{};
+    if (!CarryHandPose(left, hand, ha))
+        return false;
+    Vector o{}, mins{}, maxs{};
+    QAngle a{};
+    if (!ReadAt(g_C.ent, g_PropF.absOrigin, o) || !ReadAt(g_C.ent, g_PropF.absAngles, a)
+        || !ReadAt(g_C.ent, g_PropF.mins, mins) || !ReadAt(g_C.ent, g_PropF.maxs, maxs))
+        return false;
+    const Vector l = ApplyT(FromAngles(a), hand - o);
+    auto out = [](float v, float lo, float hi) { return v < lo ? lo - v : (v > hi ? v - hi : 0.f); };
+    const float dx = out(l.x, mins.x, maxs.x), dy = out(l.y, mins.y, maxs.y), dz = out(l.z, mins.z, maxs.z);
+    const float gap = sqrtf(dx * dx + dy * dy + dz * dz);
+    static int s_log;
+    if (s_log < 20)
+    {
+        ++s_log;
+        Game::logMsg("Physical carry: %s hand %.1f u from carried entity %d (hand-over within %.0f)", left ? "left" : "right",
+            gap, g_C.index, kHandOverReach);
+    }
+    return gap <= kHandOverReach;
+}
+
+void VR::PhysicalCarryHandOver(bool left)
+{
+    if (!g_C.active)
+        return;
+    g_C.reanchor = true;
+    CarryThrowEnd();
+    Game::logMsg("Physical carry: entity %d handed from the %s hand to the %s hand", g_C.index,
+        g_C.left ? "left" : "right", left ? "left" : "right");
+}
+
+bool VR::CarryOwnsServerEntity(void* ent) const
+{
+    if (!ent || !g_C.active || !g_C.ent)
+        return false;
+    void* e = ent;
+    for (int depth = 0; e && depth < 5; ++depth)
+    {
+        if (e == g_C.ent)
+            return true;
+        uint32_t h = 0;
+        if (!ReadAt(e, g_PropF.parent, h) || h == 0 || h == 0xFFFFFFFFu)
+            return false;
+        e = m_Game->ServerEntityByIndex(static_cast<int>(h & Offsets::kEHandleEntryMask));
+    }
+    return false;
 }

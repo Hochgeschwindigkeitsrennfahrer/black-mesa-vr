@@ -20364,6 +20364,15 @@ void Hooks::PlayerUseAround(void* ecx, tPlayerUse original)
             s_onOffIndex = 0;
         }
         void* ent = serverEntity(index);
+        // Not the carried prop or a part of it (the plug's model: its Use
+        // started a second pickup that left the first holding the plug).
+        if (ent && ent != ecx && m_VR->CarryOwnsServerEntity(ent))
+        {
+            if (seq != s_doneSeq && s_logs++ < 30)
+                Game::logMsg("Free-hand Use: entity %d is (part of) the carried prop: skipped", index);
+            s_doneSeq = seq;
+            ent = nullptr;
+        }
         if (ent && ent != ecx)
         {
             const int caps = reinterpret_cast<tObjectCaps>(vfn(ent, Offsets::kServerEntity_ObjectCapsVtOff))(ent);

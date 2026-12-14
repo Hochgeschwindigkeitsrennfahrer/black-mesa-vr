@@ -1451,6 +1451,13 @@ public:
     // The grip holding a physical carry opened (UpdateUseGrab): snapshots the
     // hand velocity for the throw. True = a carried prop is in that hand (drop now).
     bool PhysicalCarryNoteGripOpen();
+    // Hand-over (user 2026-12-14): the free hand's Use press within
+    // kHandOverReach of the carried prop takes it over (UpdateUseGrab).
+    bool PhysicalCarryHandNear(bool left) const;
+    void PhysicalCarryHandOver(bool left);
+    // ent is the carried prop or parented to it (free-hand Use skips it: a
+    // Use on the plug's model started a second pickup of the plug).
+    bool CarryOwnsServerEntity(void* ent) const;
     // Something held (server m_hUseEntity): runs the server's PlayerUse
     // once with IN_USE only in m_afButtonPressed, so the held prop drops
     // without the usercmd carrying a fresh IN_USE (LadderMove would mount a
