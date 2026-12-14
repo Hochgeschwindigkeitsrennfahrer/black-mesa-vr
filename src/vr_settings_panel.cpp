@@ -1393,6 +1393,9 @@ namespace
     {
         return r.kind == RowKind::Choice && r.f && r.step > 0.f && ChoiceOptions(r).size() > 4;
     }
+    // Rows that step through a list with "<" / ">" ends (user 2026-12-14: a click only went
+    // forward): preset rows and choice rows without a picker. Left end = back.
+    bool RowSteps(const Row& r);
     bool PickerIsChoice()
     {
         return g_PickerRow >= 0 && g_PickerRow < static_cast<int>(Rows().size()) && Rows()[g_PickerRow].kind == RowKind::Choice;
@@ -1402,6 +1405,10 @@ namespace
         return PickerIsChoice() ? static_cast<int>(ChoiceOptions(Rows()[g_PickerRow]).size()) : bmvr::kBindActionCount;
     }
     int PickerCountFor(const Row& r) { return static_cast<int>(ChoiceOptions(r).size()); }
+    bool RowSteps(const Row& r)
+    {
+        return r.kind == RowKind::Preset || (r.kind == RowKind::Choice && !ChoiceUsesPicker(r));
+    }
     int PickerRows() { return (PickerCount() + kPickerCols - 1) / kPickerCols; }
     int PickerCancelY() { return PickerGridY() + PickerRows() * (kPickerCellH + kPickerGap) + 16; }
     int PickerCellAt(int px, int py)
@@ -1693,10 +1700,17 @@ namespace
             if (s_builtIn.empty())
                 for (const StylePreset& p : s.presets)
                     s_builtIn.push_back(p.v);
-            for (size_t i = 0; i < s.presets.size() && i < 3; ++i)
+            static const char* kSavedNames[3] = { "Light", "Standard", "Heavy" };   // g_GunFeelSaved order
+            for (size_t i = 0; i < s.presets.size(); ++i)
             {
                 s.presets[i].v = s_builtIn[i];
-                const std::string& saved = bmvr::g_GunFeelSaved[i];
+                int si = -1;
+                for (int k = 0; k < 3; ++k)
+                    if (std::strcmp(s.presets[i].name, kSavedNames[k]) == 0)
+                        si = k;
+                if (si < 0)
+                    continue;
+                const std::string& saved = bmvr::g_GunFeelSaved[si];
                 size_t p = 0;
                 int n = 0;
                 while (p < saved.size())
@@ -1765,11 +1779,14 @@ namespace
                 { "VrSpreadTwoHand", nullptr, &bmvr::g_VrSpreadTwoHand },
                 { "VrSpreadPistolOneHand", nullptr, &bmvr::g_VrSpreadPistolOneHand },
                 { "VrSpreadPistolTwoHand", nullptr, &bmvr::g_VrSpreadPistolTwoHand } },
+              // Legacy = what 26768221.7 shipped (no weight, fixed kick 1.0 / two hands 0.3, no
+              // climb, the game's spread), first so it compares at a click (user 2026-12-14).
               //              weight droop recoil strength 2hands climb climb2 wander spr1 spr2 pis1 pis2
-              { { "Light",    { 0.f,   0.f,  1.f,   0.5f,    0.3f,  0.f,  0.f,   0.f,   0.f,  0.f, 0.f,  0.f } },
+              { { "Legacy",   { 0.f,   0.f,  1.f,   1.f,     0.3f,  0.f,  0.f,   0.f,   1.f,  1.f, 1.f,  1.f } },
+                { "Light",    { 0.f,   0.f,  1.f,   0.5f,    0.3f,  0.f,  0.f,   0.f,   0.f,  0.f, 0.f,  0.f } },
                 { "Standard", { 0.5f,  6.f,  1.f,   1.f,     0.3f,  0.8f, 0.45f, 0.3f,  0.2f, 0.f, 0.f,  0.f } },
                 { "Heavy",    { 1.f,   9.f,  1.f,   1.4f,    0.35f, 1.3f, 0.7f,  0.5f,  0.5f, 0.1f, 0.3f, 0.1f } } },
-              1, &bmvr::g_GunFeelPresetCustom, "GunFeelPresetCustom" },
+              2, &bmvr::g_GunFeelPresetCustom, "GunFeelPresetCustom" },
             { "hudstyle", "HUD style",
               { { "HandHudSize", nullptr, &bmvr::g_HandHudSize },
                 { "AmmoHudLayout", nullptr, &bmvr::g_AmmoHudLayout },
@@ -1869,10 +1886,28 @@ namespace
             return "Custom";
         return std::string(s.presets[i].name) + (i == s.def ? " (default)" : "");
     }
-    // A click: presets in order -> Custom (when a copy is kept) -> the first preset.
-    void StyleNext(const StyleSet& s)
+    // A click: presets in order -> Custom (when a copy is kept) -> the first preset;
+    // back (the row's "<", user 2026-12-14) walks the same ring the other way.
+    void StyleNext(const StyleSet& s, bool back = false)
     {
         const int cur = StyleIndex(s);
+        const int count = static_cast<int>(s.presets.size());
+        if (back)
+        {
+            if (cur < 0)
+                *s.custom = StyleCustomNow(s), WriteConfigValues({ { s.customKey, *s.custom } }, {}),
+                    Game::logMsg("VR settings: %s Custom kept (%s)", s.logName, s.custom->c_str());
+            if (cur == 0 && StyleHasCustom(s) && StyleRestoreCustom(s, *s.custom))
+            {
+                Game::logMsg("VR settings: %s preset = Custom (%s)", s.logName, s.custom->c_str());
+                return;
+            }
+            const StylePreset& p = s.presets[cur <= 0 ? count - 1 : cur - 1];
+            for (size_t k = 0; k < s.fields.size(); ++k)
+                StyleSetValue(s.fields[k], p.v[k]);
+            Game::logMsg("VR settings: %s preset = %s (%s)", s.logName, p.name, StyleCustomNow(s).c_str());
+            return;
+        }
         if (cur < 0)
         {
             // Leaving Custom: keep it (the panel's close only writes rows).
@@ -1880,7 +1915,6 @@ namespace
             const bool ok = WriteConfigValues({ { s.customKey, *s.custom } }, {});
             Game::logMsg("VR settings: %s Custom kept (%s)%s", s.logName, s.custom->c_str(), ok ? "" : ", NOT saved");
         }
-        const int count = static_cast<int>(s.presets.size());
         const int next = cur < 0 ? 0 : cur + 1;
         if (next >= count)
         {
@@ -3617,9 +3651,16 @@ namespace
                 int fontPx = 30;
                 while (fontPx > 20 && c.textWidth(name.c_str(), fontPx, true) > (kPlusX1 - 36 - kMinusX0) - 16)
                     fontPx -= 2;
-                c.text(name.c_str(), x + kMinusX0, y0, x + kPlusX1 - 36, y1, hover ? RGB(0, 0, 0) : ink,
+                const bool steps = RowSteps(r);
+                c.text(name.c_str(), x + kMinusX0 + (steps ? 36 : 0), y0, x + kPlusX1 - 36, y1, hover ? RGB(0, 0, 0) : ink,
                     fontPx, true, DT_CENTER);
-                c.text(">", x + kPlusX1 - 40, y0, x + kPlusX1 - 8, y1 - 2, hover ? RGB(0, 0, 0) : kDim, 30, true, DT_CENTER);
+                // Arrow under the pointer drawn bold black, the other one dim.
+                const COLORREF arrowIdle = hover ? RGB(60, 60, 60) : kDim;
+                if (steps)
+                    c.text("<", x + kMinusX0 + 8, y0, x + kMinusX0 + 40, y1 - 2,
+                        hover && hoverZone == 0 ? RGB(0, 0, 0) : arrowIdle, hover && hoverZone == 0 ? 36 : 30, true, DT_CENTER);
+                c.text(">", x + kPlusX1 - 40, y0, x + kPlusX1 - 8, y1 - 2,
+                    hover && (!steps || hoverZone != 0) ? RGB(0, 0, 0) : arrowIdle, hover && steps && hoverZone == 2 ? 36 : 30, true, DT_CENTER);
             }
             else if (r.kind == RowKind::Toggle)
             {
@@ -4347,7 +4388,7 @@ void VR::UpdateSettingsPanel()
                     // -/+ zones only on number rows; elsewhere the zone
                     // flickered across the pill and repainted every frame.
                     const int cx = px - RowX(r);
-                    if (Rows()[r].kind == RowKind::Number && !IsGestureSlotRow(Rows()[r]))
+                    if ((Rows()[r].kind == RowKind::Number || RowSteps(Rows()[r])) && !IsGestureSlotRow(Rows()[r]))
                         zone = (cx >= kMinusX0 && cx < kMinusX1) ? 0 : (cx >= kPlusX0 && cx < kPlusX1) ? 2 : 1;
                     else
                         zone = 1;
@@ -4729,16 +4770,17 @@ void VR::UpdateSettingsPanel()
     }
     case RowKind::Preset:
     {
+        const bool back = zone == 0;
         if (const StyleSet* st = FindStyleSet(r.fmt))
         {
-            StyleNext(*st);
+            StyleNext(*st, back);
             break;
         }
         const PresetSet* p = FindPresetSet(r.fmt);
         if (!p)
             return;
         const int cur = PresetIndex(*p);
-        const int next = cur < 0 ? p->def : (cur + 1) % p->n;   // custom -> the default
+        const int next = cur < 0 ? p->def : (cur + (back ? p->n - 1 : 1)) % p->n;   // custom -> the default
         for (int k = 0; k < p->count; ++k)
             *p->targets[k] = p->items[next].v[k];
         Game::logMsg("VR settings: %s preset = %s", r.fmt, p->items[next].name);
@@ -4759,9 +4801,12 @@ void VR::UpdateSettingsPanel()
             return;
         }
         {
-            float v = std::round((*r.f - r.lo) / r.step) * r.step + r.lo + r.step;
             const float hi = std::min(r.hi, r.lo + r.step * static_cast<float>(ChoiceOptions(r).size() - 1));
-            *r.f = v > hi + r.step * 0.5f ? r.lo : std::clamp(v, r.lo, hi);
+            const float cur = std::round((*r.f - r.lo) / r.step) * r.step + r.lo;
+            if (zone == 0)   // "<": back, wrapping to the last option
+                *r.f = cur - r.step < r.lo - r.step * 0.5f ? hi : std::clamp(cur - r.step, r.lo, hi);
+            else
+                *r.f = cur + r.step > hi + r.step * 0.5f ? r.lo : std::clamp(cur + r.step, r.lo, hi);
         }
         break;
     case RowKind::Tab:
