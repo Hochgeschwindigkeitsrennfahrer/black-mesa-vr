@@ -1437,6 +1437,29 @@ void VR::PhysicalValveStep()
                     const float dot = pin.prevDir.Dot(cur);
                     turn[h] = atan2f(det, dot) * 180.f / 3.14159265f;
                     pin.prevDir = cur;
+                    // Wheels: one grip turns only as far as a wrist and arm
+                    // reach (ValveHandTurnDeg either way from the grab); past
+                    // it the wheel stays and the glove with it, so more turns
+                    // go hand over hand (user 2026-12-14: swinging one
+                    // controller round spun multi-turn wheels). The hand's own
+                    // angle runs on up to 45 deg past, so swinging back first
+                    // comes back to the limit before the wheel follows.
+                    const float lim = bmvr::g_ValveHandTurnDeg;
+                    if (!v->lever && lim > 0.f)
+                    {
+                        const float before = std::clamp(pin.handDeg, -lim, lim);
+                        pin.handDeg = std::clamp(pin.handDeg + turn[h], -lim - 45.f, lim + 45.f);
+                        turn[h] = std::clamp(pin.handDeg, -lim, lim) - before;
+                        const bool atLimit = fabsf(pin.handDeg) >= lim;
+                        if (atLimit && !pin.atLimit)
+                        {
+                            PulseHandHaptic(role(h), 2500, 0.5f);
+                            if (s_logs++ < 60)
+                                Game::logMsg("Valve: %s hand at its turn limit on entity %d (%.0f deg this grip)",
+                                    h == 0 ? "left" : "right", pin.index, pin.handDeg > 0.f ? lim : -lim);
+                        }
+                        pin.atLimit = atLimit;
+                    }
                 }
                 pin.tangent = rimDir(*v, pin.rim);
                 pin.wheelAxis = v->lever ? Vector(0.f, 0.f, 0.f) : v->axis;
@@ -1526,6 +1549,8 @@ void VR::PhysicalValveStep()
                 }
                 pin.grabDeg = at->axisDeg;
                 pin.hapticDeg = at->axisDeg;
+                pin.handDeg = pin.wheelDeg = 0.f;
+                pin.atLimit = false;
                 pin.maxOff = 0.f;
                 pin.rim = at->origin + pin.offset;
                 pin.world = world[h];
@@ -1566,6 +1591,24 @@ void VR::PhysicalValveStep()
                 index = m_ValvePin[h].index;
                 deg = turn[h];
             }
+    }
+    // Both hands hold the wheel rigidly: it turns no further than the hand
+    // nearest its limit allows (one hand at its limit stops the wheel).
+    if (index && bmvr::g_ValveHandTurnDeg > 0.f)
+    {
+        const float lim = bmvr::g_ValveHandTurnDeg;
+        for (int h = 0; h < 2; ++h)
+        {
+            ValvePin& pin = m_ValvePin[h];
+            if (pin.valid && pin.index == index && !pin.lever)
+                deg = std::clamp(pin.wheelDeg + deg, -lim, lim) - pin.wheelDeg;
+        }
+        for (int h = 0; h < 2; ++h)
+        {
+            ValvePin& pin = m_ValvePin[h];
+            if (pin.valid && pin.index == index && !pin.lever)
+                pin.wheelDeg += deg;
+        }
     }
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);

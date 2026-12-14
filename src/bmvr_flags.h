@@ -1238,6 +1238,10 @@ namespace bmvr
     // Physical valves: the Use button still turns valves / pulls levers
     // (developer row, default off = hands only, as LadderStickClimb).
     extern bool g_ValveUseButton;
+    // Physical valves: one grip turns a wheel at most this far either way
+    // (degrees, a wrist and arm's reach), then the hand stops: more turns go
+    // hand over hand. 0 = no limit. Developer row.
+    extern float g_ValveHandTurnDeg;
     // Physical carry (always on since 2026-12-07, vr_carry.cpp): a carried
     // prop keeps the pose it had in the hand when grabbed (turns with the
     // hand), does not block the player, is drawn at the hand's latest pose

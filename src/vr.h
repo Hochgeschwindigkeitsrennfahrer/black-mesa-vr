@@ -1464,6 +1464,9 @@ public:
         Vector hub{};         // wheel: disc centre (valve grip tuning: rim out)
         Vector front{};       // wheel: its axis signed toward the player (valve grip tuning: toward you)
         float hapticDeg = 0.f;
+        float handDeg = 0.f;  // wheel: hand's own turn round the axis since the grab (past the limit too)
+        float wheelDeg = 0.f; // wheel: turn applied to the wheel while this hand held it
+        bool atLimit = false; // wheel: hand at its turn limit (ValveHandTurnDeg), buzzed once
         float maxOff = 0.f;   // largest hand -> pin distance this grab (log)
         bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
         bool stick = false;   // lever: a stick handle (the axis runs along it)

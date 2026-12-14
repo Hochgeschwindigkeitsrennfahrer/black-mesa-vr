@@ -541,6 +541,7 @@ namespace bmvr
     bool g_VrRecoil = true;          // Simulation preset (user 2026-12-08)
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
+    float g_ValveHandTurnDeg = 180.f; // user 2026-12-14: no single-hand spinning, hand over hand (generous)
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
     bool g_PhysicalButtons = false;  // player row (beta), off by default (new 2026-12-11, user idea: press elevator/door buttons with a finger)
     // Pointing finger: the user's headset tuning (2026-12-11).
@@ -1960,6 +1961,12 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= -60.f && v <= 60.f)
                     g_ValveTuneThumbSwingDeg = v;
+            }
+            else if (std::strcmp(n, "ValveHandTurnDeg") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 720.f)
+                    g_ValveHandTurnDeg = v;
             }
             else if (std::strcmp(n, "LadderHandBack") == 0)
             {
