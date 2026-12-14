@@ -39,6 +39,7 @@
 #include "in_buttons.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <windows.h>
@@ -116,13 +117,22 @@ namespace
     }
 
     // Server fields, resolved once per datamap.
-    struct PlayerFields { const void* map = nullptr; int useEntity = -1, absOrigin = -1, absVelocity = -1, buttonPressed = -1; } g_PlayerF;
-    struct PickupFields { const void* map = nullptr; int grab = -1, attached = -1; } g_PickupF;
+    struct PlayerFields
+    {
+        const void* map = nullptr;
+        int useEntity = -1, absOrigin = -1, absVelocity = -1, buttonPressed = -1;
+        // Diagnostics: point_playermoveconstraint state (the power cord
+        // plugs of bm_c4a1a1 switch one on at the pickup), ground, tick base.
+        int constraintEnt = -1, constraintCenter = -1, constraintRadius = -1, constraintWidth = -1,
+            constraintSpeed = -1, groundEnt = -1, tickBase = -1;
+    } g_PlayerF;
+    struct PickupFields { const void* map = nullptr; int grab = -1, attached = -1, error = -1, errorTime = -1; } g_PickupF;
     struct PropFields
     {
         const void* map = nullptr;
         bool ok = false;
         int absOrigin = -1, absAngles = -1, absVelocity = -1, group = -1, mins = -1, maxs = -1, phys = -1;
+        int name = -1, parent = -1;   // diagnostics: m_iName, m_hMoveParent
     } g_PropF;
 
     void ResolvePlayer(const void* map)
@@ -135,8 +145,19 @@ namespace
         g_PlayerF.absVelocity = FindField(map, "m_vecAbsVelocity", kFieldVector);
         // PlayerUse reads it at 0xADC (stable 26768221, offsets.h kCBasePlayer_PlayerUse_Server).
         g_PlayerF.buttonPressed = FindField(map, "m_afButtonPressed", kFieldInteger);
-        Game::logMsg("Physical carry: player fields useEntity 0x%X absOrigin 0x%X absVelocity 0x%X buttonPressed 0x%X",
-            g_PlayerF.useEntity, g_PlayerF.absOrigin, g_PlayerF.absVelocity, g_PlayerF.buttonPressed);
+        g_PlayerF.constraintEnt = FindField(map, "m_hConstraintEntity", kFieldEHandle);
+        g_PlayerF.constraintCenter = FindField(map, "m_vecConstraintCenter", kFieldVector);
+        if (g_PlayerF.constraintCenter < 0)
+            g_PlayerF.constraintCenter = FindField(map, "m_vecConstraintCenter", kFieldPositionVector);
+        g_PlayerF.constraintRadius = FindField(map, "m_flConstraintRadius", kFieldFloat);
+        g_PlayerF.constraintWidth = FindField(map, "m_flConstraintWidth", kFieldFloat);
+        g_PlayerF.constraintSpeed = FindField(map, "m_flConstraintSpeedFactor", kFieldFloat);
+        g_PlayerF.groundEnt = FindField(map, "m_hGroundEntity", kFieldEHandle);
+        g_PlayerF.tickBase = FindField(map, "m_nTickBase", kFieldInteger);
+        Game::logMsg("Physical carry: player fields useEntity 0x%X absOrigin 0x%X absVelocity 0x%X buttonPressed 0x%X | move constraint ent 0x%X centre 0x%X radius 0x%X width 0x%X speed 0x%X, ground 0x%X, tick base 0x%X",
+            g_PlayerF.useEntity, g_PlayerF.absOrigin, g_PlayerF.absVelocity, g_PlayerF.buttonPressed,
+            g_PlayerF.constraintEnt, g_PlayerF.constraintCenter, g_PlayerF.constraintRadius, g_PlayerF.constraintWidth,
+            g_PlayerF.constraintSpeed, g_PlayerF.groundEnt, g_PlayerF.tickBase);
     }
 
     void ResolvePickup(const void* map)
@@ -148,10 +169,14 @@ namespace
         const void* grabMap = nullptr;
         g_PickupF.grab = FindEmbedded(map, "m_grabController", grabMap);
         g_PickupF.attached = grabMap ? FindField(grabMap, "m_attachedEntity", kFieldEHandle) : -1;
+        // The game's own carry error (CGrabController::ComputeError: a prop
+        // that stays far from its target is dropped by the game).
+        g_PickupF.error = grabMap ? FindField(grabMap, "m_error", kFieldFloat) : -1;
+        g_PickupF.errorTime = grabMap ? FindField(grabMap, "m_errorTime", kFieldFloat) : -1;
         const char* cls = DataMapClass(map);
         const char* gcls = grabMap ? DataMapClass(grabMap) : nullptr;
-        Game::logMsg("Physical carry: pickup '%s' grab controller 0x%X ('%s') attached 0x%X",
-            cls ? cls : "?", g_PickupF.grab, gcls ? gcls : "?", g_PickupF.attached);
+        Game::logMsg("Physical carry: pickup '%s' grab controller 0x%X ('%s') attached 0x%X error 0x%X errorTime 0x%X",
+            cls ? cls : "?", g_PickupF.grab, gcls ? gcls : "?", g_PickupF.attached, g_PickupF.error, g_PickupF.errorTime);
     }
 
     void ResolveProp(const void* map)
@@ -165,6 +190,8 @@ namespace
         f.absVelocity = FindField(map, "m_vecAbsVelocity", kFieldVector);
         f.group = FindField(map, "m_CollisionGroup", kFieldInteger);
         f.phys = FindField(map, "m_pPhysicsObject", kFieldCustom);   // 0x1E4 in stable 26768221
+        f.name = FindField(map, "m_iName", kFieldString);
+        f.parent = FindField(map, "m_hMoveParent", kFieldEHandle);
         const void* coll = nullptr;
         const int base = FindEmbedded(map, "m_Collision", coll);
         const int mn = coll ? FindField(coll, "m_vecMins", kFieldVector) : -1;
@@ -255,6 +282,7 @@ namespace
         int measureTicks = 0;
         float handSpeedAtRelease = 0.f;
         float propSpeedMax = 0.f;
+        float gameErr = -1.f, gameErrTime = -1.f;   // CGrabController m_error / m_errorTime, last target
         // Draw diagnostics (per 2 s window while held): the server prop's
         // distance from its last target, ticks past kDrawMaxErr (drawn where
         // the server has it), hand <-> server draw switches, player speed.
@@ -282,6 +310,186 @@ namespace
             return;
         Game::logMsg("Physical carry: %s entity %d: %d ticks, prop off its target avg %.1f max %.1f u, past %.0f u (server pose drawn) in %d ticks, %d hand/server draw switches, player speed max %.0f u/s",
             what, g_C.index, st.ticks, st.errSum / st.ticks, st.errMax, kDrawMaxErr, st.over, st.switches, st.speedMax);
+    }
+
+    // m_iName and other string_t fields: a guarded copy ("" when unreadable).
+    void ReadName(const void* ent, int off, char* out, size_t n)
+    {
+        out[0] = 0;
+        const char* p = nullptr;
+        if (!ReadAt(ent, off, p) || !p)
+            return;
+        BMVR_TRY
+        {
+            size_t k = 0;
+            for (; k + 1 < n && p[k]; ++k)
+                out[k] = p[k];
+            out[k] = 0;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { out[0] = 0; }
+    }
+
+    const char* EntClass(Game* game, uint32_t h, int& index)
+    {
+        index = -1;
+        if (h == 0 || h == 0xFFFFFFFFu)
+            return "none";
+        index = static_cast<int>(h & Offsets::kEHandleEntryMask);
+        if (index == 0)
+            return "world";
+        void* e = game->ServerEntityByIndex(index);
+        const void* m = e ? DataMapOf(e) : nullptr;
+        const char* c = m ? DataMapClass(m) : nullptr;
+        return c ? c : "?";
+    }
+
+    // Player diagnostics around a carry (user 2026-12-14: picking up a
+    // power cord plug moved the player around; the bm_c4a1a1 plugs switch
+    // a point_playermoveconstraint on at the pickup: radius around the
+    // socket, movement slowed in its outer band, outside = the map drops
+    // the plug). Per server tick while carrying, 3 s after a release and
+    // while a move constraint is on: moves the player's own velocity does
+    // not explain, the constraint switching, a 2 s window of the player's
+    // distance to its centre.
+    struct PlayerWatch
+    {
+        bool have = false;
+        int lastTick = 0;
+        Vector lastOrigin{};
+        double untilT = 0.0;
+        int jumpLines = 0;          // per carry, capped
+        float lastRadius = 0.f, lastDist = -1.f;
+        double constraintOnT = 0.0;
+        double winT = 0.0;
+        int winTicks = 0, winBand = 0, winOutside = 0;
+        float winDistMin = 1e9f, winDistMax = 0.f, winSpeedMax = 0.f, winUnexplained = 0.f;
+    } g_W;
+    constexpr float kJumpLogMin = 4.f;   // u in one step past the player's own velocity
+    constexpr int kJumpLinesMax = 40;
+
+    struct MoveConstraint
+    {
+        float radius = 0.f, width = 0.f, speed = 0.f;
+        Vector centre{};
+        uint32_t ent = 0;
+    };
+
+    MoveConstraint ReadMoveConstraint(const void* player)
+    {
+        MoveConstraint c;
+        ReadAt(player, g_PlayerF.constraintRadius, c.radius);
+        ReadAt(player, g_PlayerF.constraintWidth, c.width);
+        ReadAt(player, g_PlayerF.constraintSpeed, c.speed);
+        ReadAt(player, g_PlayerF.constraintCenter, c.centre);
+        ReadAt(player, g_PlayerF.constraintEnt, c.ent);
+        return c;
+    }
+
+    void FormatConstraint(const MoveConstraint& c, const Vector& player, char* out, size_t n)
+    {
+        if (c.radius <= 0.f)
+            snprintf(out, n, "no move constraint");
+        else
+            snprintf(out, n, "move constraint: player %.0f u from its centre (radius %.0f, slowed past %.0f to x%.2f)",
+                (player - c.centre).Length(), c.radius, c.radius - c.width, c.speed);
+    }
+
+    void WatchPlayer(Game* game, void* player)
+    {
+        Vector o{}, v{};
+        if (!ReadAt(player, g_PlayerF.absOrigin, o))
+            return;
+        ReadAt(player, g_PlayerF.absVelocity, v);
+        const MoveConstraint c = ReadMoveConstraint(player);
+        const double now = NowSec();
+        const float dist = c.radius > 0.f ? (o - c.centre).Length() : -1.f;
+        if ((c.radius > 0.f) != (g_W.lastRadius > 0.f))
+        {
+            if (c.radius > 0.f)
+            {
+                int idx = -1;
+                const char* cls = EntClass(game, c.ent, idx);
+                g_W.constraintOnT = now;
+                Game::logMsg("Player move constraint on (%s %d): centre (%.0f %.0f %.0f) radius %.0f, width %.0f (slowed to x%.2f past %.0f u from the centre, moving out), player %.0f u from the centre%s",
+                    cls, idx, c.centre.x, c.centre.y, c.centre.z, c.radius, c.width, c.speed, c.radius - c.width, dist,
+                    dist > c.radius ? ": ALREADY OUTSIDE (the map breaks it = drops the plug)" : "");
+            }
+            else
+                Game::logMsg("Player move constraint off after %.2f s (player %.0f u from its centre at the last tick)",
+                    now - g_W.constraintOnT, g_W.lastDist);
+            g_W.lastRadius = c.radius;
+        }
+        g_W.lastDist = dist;
+        const bool watch = g_C.active || now < g_W.untilT || c.radius > 0.f;
+        if (!watch)
+        {
+            g_W.have = false;
+            return;
+        }
+
+        int tick = 0;
+        const bool haveTick = ReadAt(player, g_PlayerF.tickBase, tick);
+        const int n = (g_W.have && haveTick) ? tick - g_W.lastTick : 1;
+        if (g_W.have && n == 0)
+            return;   // no server tick since the last usercmd
+        if (g_W.have && n > 0 && n < 8)
+        {
+            const float dt = static_cast<float>(n) * game->TickInterval();
+            const Vector moved = o - g_W.lastOrigin;
+            const Vector own = v * dt;
+            const float extra = (moved - own).Length();
+            if (extra > 1.f)
+                g_W.winUnexplained += extra;
+            if (extra > kJumpLogMin && g_W.jumpLines < kJumpLinesMax)
+            {
+                ++g_W.jumpLines;
+                uint32_t gh = 0;
+                ReadAt(player, g_PlayerF.groundEnt, gh);
+                int gi = -1;
+                const char* gcls = EntClass(game, gh, gi);
+                float propDist = -1.f;
+                void* prop = g_C.active ? g_C.ent : g_C.restoreEnt;
+                const int pidx = g_C.active ? g_C.index : g_C.restoreIndex;
+                Vector po{};
+                if (prop && game->ServerEntityByIndex(pidx) == prop && ReadAt(prop, g_PropF.absOrigin, po))
+                    propDist = (po - o).Length();
+                char cs[160];
+                FormatConstraint(c, o, cs, sizeof cs);
+                Game::logMsg("Player jump: moved %.1f u past its own velocity in %d tick(s): moved (%.1f %.1f %.1f), own (%.1f %.1f %.1f), now at (%.0f %.0f %.0f); %s; ground %s %d; prop %.0f u away; %s%s",
+                    extra, n, moved.x, moved.y, moved.z, own.x, own.y, own.z, o.x, o.y, o.z,
+                    g_C.active ? "carrying" : "after the release", gcls, gi, propDist, cs,
+                    g_W.jumpLines == kJumpLinesMax ? " (last jump line this carry)" : "");
+            }
+        }
+        g_W.have = true;
+        g_W.lastTick = tick;
+        g_W.lastOrigin = o;
+
+        if (c.radius > 0.f)
+        {
+            ++g_W.winTicks;
+            g_W.winDistMin = (std::min)(g_W.winDistMin, dist);
+            g_W.winDistMax = (std::max)(g_W.winDistMax, dist);
+            g_W.winBand += (dist > c.radius - c.width && dist <= c.radius) ? 1 : 0;
+            g_W.winOutside += dist > c.radius ? 1 : 0;
+            g_W.winSpeedMax = (std::max)(g_W.winSpeedMax, sqrtf(v.x * v.x + v.y * v.y));
+        }
+        if (g_W.winT <= 0.0)
+            g_W.winT = now;
+        else if (now - g_W.winT >= 2.0)
+        {
+            if (g_W.winTicks > 0)
+                Game::logMsg("Player move constraint, 2 s: %d ticks, player %.0f..%.0f u from the centre (radius %.0f, slowed past %.0f), %d ticks slowed, %d outside, speed max %.0f u/s, moved %.1f u past its own velocity",
+                    g_W.winTicks, g_W.winDistMin, g_W.winDistMax, c.radius, c.radius - c.width, g_W.winBand, g_W.winOutside,
+                    g_W.winSpeedMax, g_W.winUnexplained);
+            else if (g_W.winUnexplained > 4.f)
+                Game::logMsg("Player watch, 2 s: moved %.1f u past its own velocity (%s)", g_W.winUnexplained,
+                    g_C.active ? "carrying" : "after the release");
+            g_W.winT = now;
+            g_W.winTicks = g_W.winBand = g_W.winOutside = 0;
+            g_W.winDistMin = 1e9f;
+            g_W.winDistMax = g_W.winSpeedMax = g_W.winUnexplained = 0.f;
+        }
     }
 
     // Shared with the render thread (draw pose).
@@ -414,6 +622,23 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
             left ? "left" : "right", index, cls ? cls : "?", g_C.flare ? " (flare: in the fist)" : "", g_C.localPos.x, g_C.localPos.y, g_C.localPos.z,
             g_C.localPos.Length(), pulled, size.x, size.y, size.z, group,
             g_C.savedGroup >= 0 ? kCollisionGroupInteractiveDebris : group);
+        {
+            char name[64];
+            ReadName(prop, g_PropF.name, name, sizeof name);
+            uint32_t parentH = 0;
+            ReadAt(prop, g_PropF.parent, parentH);
+            int parentIdx = -1;
+            const char* parentCls = EntClass(m_Game, parentH, parentIdx);
+            void* phys = PropPhys(prop);
+            Vector po{};
+            ReadAt(player, g_PlayerF.absOrigin, po);
+            char cs[160];
+            FormatConstraint(ReadMoveConstraint(player), po, cs, sizeof cs);
+            Game::logMsg("Physical carry: entity %d name '%s', mass %.1f kg, moveable %d, parent %s %d; prop centre (%.0f %.0f %.0f) %.0f u from the player at (%.0f %.0f %.0f), hand %.0f u from the player; %s",
+                index, name, VrPhys::GetMass(phys), VrPhys::IsMoveable(phys) ? 1 : 0, parentCls, parentIdx,
+                centre.x, centre.y, centre.z, (centre - po).Length(), po.x, po.y, po.z, (hand - po).Length(), cs);
+        }
+        g_W.jumpLines = 0;
     }
 
     if (g_C.flare)
@@ -423,6 +648,8 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
     // How far the server prop is from where it should be (its last
     // target; the first tick: from where it is going). Large = pulled in
     // still, or blocked: drawn where the server has it.
+    ReadAt(grabController, g_PickupF.error, g_C.gameErr);
+    ReadAt(grabController, g_PickupF.errorTime, g_C.gameErrTime);
     const bool wasOver = g_C.err > kDrawMaxErr;
     g_C.err = (curOrigin - (g_C.target.LengthSqr() > 0.f ? g_C.target : pos)).Length();
     g_C.target = pos;
@@ -498,11 +725,26 @@ void VR::PhysicalCarryServerTick(void* player)
             g_C.restoreIndex = g_C.index;
             PublishShared();
             Game::logMsg("Physical carry: released entity %d (%s), hand speed %.0f u/s (%s), %.0f ms after the grip opened",
-                g_C.index, gone ? "prop gone" : !held ? "let go" : "switched off", g_C.handSpeedAtRelease, how,
-                g_C.throwPending ? (NowSec() - g_C.throwT) * 1000.0 : -1.0);
+                g_C.index, gone ? "prop gone" : !held ? (g_C.throwPending ? "let go" : "GAME DROPPED IT, grip still closed") : "switched off",
+                g_C.handSpeedAtRelease, how, g_C.throwPending ? (NowSec() - g_C.throwT) * 1000.0 : -1.0);
+            {
+                Vector po{};
+                if (pmap)
+                    ReadAt(player, g_PlayerF.absOrigin, po);
+                char cs[160];
+                FormatConstraint(pmap ? ReadMoveConstraint(player) : MoveConstraint{}, po, cs, sizeof cs);
+                if (g_W.lastRadius > 0.f && pmap && ReadMoveConstraint(player).radius <= 0.f)
+                    snprintf(cs, sizeof cs, "move constraint switched off this tick (player %.0f u from its centre the tick before)", g_W.lastDist);
+                Game::logMsg("Physical carry: at the release: prop %.1f u off our target, game carry error %.1f u (for %.2f s); %s",
+                    g_C.err, g_C.gameErr, g_C.gameErrTime, cs);
+            }
+            g_W.untilT = NowSec() + 3.0;
             g_C.throwPending = false;
         }
     }
+
+    if (pmap)
+        WatchPlayer(m_Game, player);
 
     // After the release: the prop's speed (does the throw keep the hand's?).
     if (g_C.measureTicks > 0)
