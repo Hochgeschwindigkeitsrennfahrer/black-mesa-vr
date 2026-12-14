@@ -15565,6 +15565,15 @@ vr::ETrackedControllerRole VR::OffHandRole() const
 {
     return bmvr::g_LeftHanded ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand;
 }
+bool VR::MoveStickHandYaw(float& yaw) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    const bool right = bmvr::MoveStickRight(m_OpenXrLastInputState.reserved0);
+    if (!(right ? m_PhysicalRightTrackingValid : m_LeftControllerTrackingValid))
+        return false;
+    yaw = (right ? m_PhysicalRightAngAbs : m_LeftControllerAngAbs).y;
+    return true;
+}
 bool VR::OffHandTrackingValid() const { return bmvr::g_LeftHanded ? m_PhysicalRightTrackingValid : m_LeftControllerTrackingValid; }
 const Vector& VR::OffHandPosAbs() const { return bmvr::g_LeftHanded ? m_PhysicalRightPosAbs : m_LeftControllerPosAbs; }
 bool VR::GunHandPhysTrackingValid() const { return bmvr::g_LeftHanded ? m_LeftControllerTrackingValid : m_PhysicalRightTrackingValid; }

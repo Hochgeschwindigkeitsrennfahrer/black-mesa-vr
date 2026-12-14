@@ -15321,7 +15321,13 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const QAngle aim = haveAppliedAim
                 ? appliedAim : m_VR->GetRightControllerAbsAngle();
             Vector hmdF, hmdR, hmdU, cF, cR, cU;
-            QAngle::AngleVectors(QAngle(0.f, hmdVa.y, 0.f), &hmdF, &hmdR, &hmdU);
+            // Stick basis: the head's yaw, or the stick hand's (MoveFollowsHand;
+            // head while that controller is untracked).
+            float moveYaw = hmdVa.y;
+            float handYaw = 0.f;
+            if (bmvr::g_MoveFollowsHand && m_VR->MoveStickHandYaw(handYaw))
+                moveYaw = handYaw;
+            QAngle::AngleVectors(QAngle(0.f, moveYaw, 0.f), &hmdF, &hmdR, &hmdU);
             QAngle::AngleVectors(QAngle(0.f, aim.y, 0.f), &cF, &cR, &cU);
             const Vector wish = hmdF * analogF + hmdR * analogS;
             cmd->forwardmove += DotProduct2D(wish, cF);
@@ -15345,7 +15351,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             if (!ladderMode && m_Game && m_Game->LocalPlayerWaterLevel() >= 2)
             {
                 Vector hF, hR, hU, aF, aR, aU;
-                QAngle::AngleVectors(QAngle(hmdVa.x, hmdVa.y, 0.f), &hF, &hR, &hU);
+                // Up/down from the head's pitch, heading from the stick basis above.
+                QAngle::AngleVectors(QAngle(hmdVa.x, moveYaw, 0.f), &hF, &hR, &hU);
                 QAngle::AngleVectors(QAngle(aim.x, aim.y, 0.f), &aF, &aR, &aU);
                 const Vector w = hF * analogF + hR * analogS;
                 const float f = DotProduct(w, aF);
