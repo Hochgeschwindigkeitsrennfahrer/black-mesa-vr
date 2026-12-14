@@ -617,6 +617,9 @@ namespace bmvr
     // User's tuning in the headset 2026-11-19: turn 0, roll 0, spin 90, in -3.5, up 13.5, side 14.5.
     float g_SatchelBagTurn = 0.f, g_SatchelBagInCm = -3.5f, g_SatchelBagUpCm = 13.5f;
     float g_SatchelBagRoll = 0.f, g_SatchelBagSpin = 90.f, g_SatchelBagSideCm = 14.5f;
+    // Detonator hand trim on top of the palm match (SatchelRadioToRightHand),
+    // controller frame, cm (user 2026-12-14: still ahead of the empty hand).
+    float g_SatchelRadioFwdCm = 0.f, g_SatchelRadioSideCm = 0.f, g_SatchelRadioUpCm = 0.f;
     float g_GunHandCuff = 1.5f;
     bool g_TripmineFaceAim = true;
     bool g_PauseCaptureArm = false;
@@ -1796,6 +1799,17 @@ namespace bmvr
                         { "ButtonPalmUp", &g_ButtonPalmUpCm, -15.f, 15.f },
                         { "ButtonPalmRadius", &g_ButtonPalmRadiusCm, 0.5f, 15.f },
                         { "ButtonSlamSpeed", &g_ButtonSlamSpeedCmS, 0.f, 400.f },
+                        { "SatchelGripCurl", &g_SatchelGripCurl, 0.f, 1.f },
+                        { "SatchelBagDepth", &g_SatchelBagDepth, -5.f, 8.f },
+                        { "SatchelBagTurn", &g_SatchelBagTurn, -180.f, 180.f },
+                        { "SatchelBagRoll", &g_SatchelBagRoll, -180.f, 180.f },
+                        { "SatchelBagSpin", &g_SatchelBagSpin, -180.f, 180.f },
+                        { "SatchelBagIn", &g_SatchelBagInCm, -30.f, 30.f },
+                        { "SatchelBagUp", &g_SatchelBagUpCm, -30.f, 30.f },
+                        { "SatchelBagSide", &g_SatchelBagSideCm, -30.f, 30.f },
+                        { "SatchelRadioFwd", &g_SatchelRadioFwdCm, -15.f, 15.f },
+                        { "SatchelRadioSide", &g_SatchelRadioSideCm, -15.f, 15.f },
+                        { "SatchelRadioUp", &g_SatchelRadioUpCm, -15.f, 15.f },
                     };
                     for (const R& r : kRows)
                         if (std::strcmp(n, r.key) == 0)

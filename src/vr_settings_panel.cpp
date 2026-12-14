@@ -454,6 +454,21 @@ namespace
             // Quick shot (default, plan bmvr-gun-feel): a fresh pull skips the glock's wait down to
             // 0.18 s, primary fire; Alt-fire: fast pulls fire the wide alt-fire (old behaviour).
             { "Glock: fast pulls", RowKind::Choice, "VrGlockFastPulls", nullptr, &bmvr::g_VrGlockFastPulls, 1.f, 0.f, 1.f, "Quick shot|Alt-fire (wide)" },
+            // Satchel hands (user 2026-12-14: tune the bag hold and the detonator hand in the headset).
+            // Bag: fist curl, top depth in the fist, then turn/roll/spin about the left controller and
+            // in/up/side (hooks.cpp SatchelBagToLeftHand). Detonator: trim on top of the palm match.
+            { "SATCHEL HANDS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Bag hand: finger curl", RowKind::Number, "SatchelGripCurl", nullptr, &bmvr::g_SatchelGripCurl, 0.05f, 0.f, 1.f, "%.2f" },
+            { "Bag: top into the fist", RowKind::Number, "SatchelBagDepth", nullptr, &bmvr::g_SatchelBagDepth, 0.5f, -5.f, 8.f, "%+.1f" },
+            { "Bag: tip toward / away", RowKind::Number, "SatchelBagTurn", nullptr, &bmvr::g_SatchelBagTurn, 5.f, -180.f, 180.f, "%+.0f\xB0" },
+            { "Bag: roll", RowKind::Number, "SatchelBagRoll", nullptr, &bmvr::g_SatchelBagRoll, 5.f, -180.f, 180.f, "%+.0f\xB0" },
+            { "Bag: spin", RowKind::Number, "SatchelBagSpin", nullptr, &bmvr::g_SatchelBagSpin, 5.f, -180.f, 180.f, "%+.0f\xB0" },
+            { "Bag: in (toward the fist)", RowKind::Number, "SatchelBagIn", nullptr, &bmvr::g_SatchelBagInCm, 0.5f, -30.f, 30.f, "%+.1f cm" },
+            { "Bag: up", RowKind::Number, "SatchelBagUp", nullptr, &bmvr::g_SatchelBagUpCm, 0.5f, -30.f, 30.f, "%+.1f cm" },
+            { "Bag: right", RowKind::Number, "SatchelBagSide", nullptr, &bmvr::g_SatchelBagSideCm, 0.5f, -30.f, 30.f, "%+.1f cm" },
+            { "Detonator hand: forward", RowKind::Number, "SatchelRadioFwd", nullptr, &bmvr::g_SatchelRadioFwdCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
+            { "Detonator hand: right", RowKind::Number, "SatchelRadioSide", nullptr, &bmvr::g_SatchelRadioSideCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
+            { "Detonator hand: up", RowKind::Number, "SatchelRadioUp", nullptr, &bmvr::g_SatchelRadioUpCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
             { "CROSSBOW SCOPE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Raise distance", RowKind::Number, "ScopeRaiseMeters", nullptr, &bmvr::g_ScopeRaiseMeters, 0.02f, 0.1f, 0.6f, "%.2f m" },
             { "Zoom smoothing", RowKind::Number, "ScopeGunSmoothSec", nullptr, &bmvr::g_ScopeGunSmoothSec, 0.02f, 0.f, 0.5f, "%.2f s" },

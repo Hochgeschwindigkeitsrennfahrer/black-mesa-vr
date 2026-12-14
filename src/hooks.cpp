@@ -5060,6 +5060,8 @@ namespace
                 source == 0 ? "palm" : "fist", source == 0 ? "right glove" : source == 1 ? "left glove (mirrored)" : "bmvr_satchel_fist_*",
                 local.x / u, local.y / u, local.z / u);
         }
+        // Trim rows (SATCHEL HANDS: Detonator hand forward/right/up, cm).
+        local += Vector(bmvr::g_SatchelRadioFwdCm, bmvr::g_SatchelRadioSideCm, bmvr::g_SatchelRadioUpCm) * u;
         const Vector target = rightCtrl + cf * local.x + cr * local.y + cu * local.z;
         BMVR_TRY
         {
