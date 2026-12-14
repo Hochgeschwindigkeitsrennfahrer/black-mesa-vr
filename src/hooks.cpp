@@ -3328,7 +3328,7 @@ namespace
                     const Vector bm = g.body[e] - s_body, em = g.eyeOrg[e] - s_eye;
                     const Vector be = bm - em;
                     const float split = std::sqrt(be.LengthSqr());
-                    if ((jump > 6.f || split > 6.f || local.x < 0.f) && s_jumpLines < 300)
+                    if ((jump > 6.f || split > 6.f) && s_jumpLines < 300)
                     {
                         ++s_jumpLines;
                         const Vector pl = g.pivot[e] - g.eyeOrg[e];
