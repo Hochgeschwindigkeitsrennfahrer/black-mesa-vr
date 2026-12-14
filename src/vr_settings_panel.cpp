@@ -754,6 +754,13 @@ namespace
             { "Valve grip fingers curl", RowKind::Number, "ValveTuneCurl", nullptr, &bmvr::g_ValveTuneCurl, 0.05f, 0.f, 1.f, "%.2f" },
             { "Valve grip thumb curl", RowKind::Number, "ValveTuneThumbCurl", nullptr, &bmvr::g_ValveTuneThumbCurl, 0.05f, 0.f, 1.f, "%.2f" },
             { "Valve grip thumb in/out", RowKind::Number, "ValveTuneThumbSwingDeg", nullptr, &bmvr::g_ValveTuneThumbSwingDeg, 5.f, -60.f, 60.f, "%+.0f\xB0" },
+            // G-Man gesture (grip while he is in view); "Force gesture" shows it anywhere.
+            { "G-MAN GESTURE TUNING", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Force gesture (tuning)", RowKind::Toggle, nullptr, &bmvr::g_VrGmanGestureForce, nullptr, 0, 0, 0, nullptr },
+            { "Finger straight", RowKind::Number, nullptr, nullptr, &bmvr::g_VrGmanFingerStraight, 0.05f, 0.f, 0.5f, "%.2f" },
+            { "Thumb curl", RowKind::Number, nullptr, nullptr, &bmvr::g_VrGmanThumbCurl, 0.1f, 0.f, 2.f, "%.1f" },
+            { "Thumb swing", RowKind::Number, nullptr, nullptr, &bmvr::g_VrGmanThumbSwing, 0.1f, 0.f, 1.5f, "%.1f" },
+            { "Finger twist", RowKind::Number, "VrGmanFingerTwist", nullptr, &bmvr::g_VrGmanFingerTwistDeg, 1.f, -30.f, 30.f, "%+.0f deg" },
             // bmvr_* fixes and tests (on/off for A/B) by subject; rows without a key are
             // not saved: a restart brings back the defaults. No forced column break here
             // (user 2026-12-08: the tuning sections had grown the left column and with it

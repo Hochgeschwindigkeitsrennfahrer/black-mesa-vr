@@ -1012,7 +1012,7 @@ namespace bmvr
     extern float g_VrGmanThumbSwing;
     // Gesture middle finger turned about its own length, degrees (same visual
     // direction on both hands; Black Mesa gloves). Config VrGmanFingerTwist,
-    // cvar bmvr_gman_finger_twist, no panel row.
+    // cvar bmvr_gman_finger_twist, dev row G-MAN GESTURE TUNING.
     extern float g_VrGmanFingerTwistDeg;
     // Test aid (cvar bmvr_gman_gesture_force, not saved): gesture on without a G-Man in view.
     extern bool g_VrGmanGestureForce;
