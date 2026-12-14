@@ -433,6 +433,103 @@ namespace
     // 25 ms: menus, loads) and not when it keeps timing out (game below the
     // headset rate, e.g. half rate): 6 of the last 8 waits timed out = pause
     // 2 s. 10 s summary as [ReadWait].
+    // Read wait of the current compositor frame, for DeadlineTrace.
+    struct FrameReadWait
+    {
+        double waitedMs = 0.0;
+        bool waited = false;
+        bool caught = false;
+        double capMs = 0.0;
+    };
+    FrameReadWait g_FrameReadWait;
+
+    // TEMP deadline trace (2026-12-14, plan bmvr-pipelined-helper step 0):
+    // how late may xrEndFrame come before SteamVR drops a display slot?
+    // Per frame: xrWaitFrame return -> xrEndFrame return, and whether the
+    // runtime skipped display slots (predictedDisplayTime step > 1.5
+    // periods) or the helper's own loop ran long (xrWaitFrame interval >
+    // 1.5 periods). Skips are split by the read wait of the frame before.
+    // 10 s summary [Deadline], per read-wait cap.
+    class DeadlineTrace
+    {
+    public:
+        void Note(Logger& log, double waitReturnMs, double endDoneMs, int64_t displayTime,
+            int64_t displayPeriod, const FrameReadWait& rw)
+        {
+            const double nowMs = endDoneMs;
+            if (m_SummaryMs == 0.0)
+                m_SummaryMs = nowMs;
+            const double periodMs = displayPeriod > 0 ? displayPeriod / 1.0e6 : 11.11;
+            ++m_Frames;
+            const double toEnd = endDoneMs - waitReturnMs;
+            m_SumToEnd += toEnd;
+            if (toEnd > m_MaxToEnd)
+                m_MaxToEnd = toEnd;
+            int bin = static_cast<int>(toEnd);
+            if (bin < 0)
+                bin = 0;
+            if (bin > kBins - 1)
+                bin = kBins - 1;
+            ++m_Hist[bin];
+            if (rw.waited)
+            {
+                ++m_Waited;
+                m_SumToEndWaited += toEnd;
+                if (rw.waitedMs >= rw.capMs - 0.05)
+                    ++m_FullWaits;
+            }
+            if (m_PrevDisplayTime != 0 && displayTime > m_PrevDisplayTime && displayPeriod > 0)
+            {
+                const double steps = static_cast<double>(displayTime - m_PrevDisplayTime) / static_cast<double>(displayPeriod);
+                if (steps > 1.5)
+                {
+                    const uint32_t lost = static_cast<uint32_t>(steps - 0.5);
+                    m_SlotsSkipped += lost;
+                    ++m_SkipEvents;
+                    if (m_PrevWaited)
+                        ++m_SkipsAfterWait;
+                    if (m_PrevWaitedMs > m_MaxWaitBeforeSkip)
+                        m_MaxWaitBeforeSkip = m_PrevWaitedMs;
+                }
+            }
+            if (m_PrevWaitReturnMs > 0.0 && waitReturnMs - m_PrevWaitReturnMs > 1.5 * periodMs)
+                ++m_LongLoops;
+            m_PrevDisplayTime = displayTime;
+            m_PrevWaitReturnMs = waitReturnMs;
+            m_PrevWaited = rw.waited;
+            m_PrevWaitedMs = rw.waited ? rw.waitedMs : 0.0;
+            m_CapMs = rw.capMs;
+            m_PeriodMs = periodMs;
+            if (nowMs - m_SummaryMs >= 10000.0)
+            {
+                char hist[128] = {};
+                int len = 0;
+                for (int i = 0; i < kBins && len < static_cast<int>(sizeof(hist)) - 8; ++i)
+                    len += std::snprintf(hist + len, sizeof(hist) - len, i ? "/%u" : "%u", m_Hist[i]);
+                log.Print("[Deadline] 10 s: cap %.2f ms, period %.2f ms; %u frames; display slots skipped %u (%u events, %u after a read wait, "
+                    "longest wait before a skip %.2f ms); loop > 1.5 periods %u; waitFrame->endFrame avg %.2f max %.2f ms, "
+                    "with a read wait avg %.2f ms (%u frames, %u ran the full cap); 0-1/1-2/../11-12/12+ ms = %s",
+                    m_CapMs, m_PeriodMs, m_Frames, m_SlotsSkipped, m_SkipEvents, m_SkipsAfterWait, m_MaxWaitBeforeSkip,
+                    m_LongLoops, m_Frames ? m_SumToEnd / m_Frames : 0.0, m_MaxToEnd,
+                    m_Waited ? m_SumToEndWaited / m_Waited : 0.0, m_Waited, m_FullWaits, hist);
+                m_SummaryMs = nowMs;
+                m_Frames = m_Waited = m_FullWaits = m_SlotsSkipped = m_SkipEvents = m_SkipsAfterWait = m_LongLoops = 0;
+                m_SumToEnd = m_SumToEndWaited = m_MaxToEnd = m_MaxWaitBeforeSkip = 0.0;
+                for (uint32_t& h : m_Hist)
+                    h = 0;
+            }
+        }
+
+    private:
+        static constexpr int kBins = 13;   // 0..11 per ms, 12+
+        double m_SummaryMs = 0.0, m_SumToEnd = 0.0, m_SumToEndWaited = 0.0, m_MaxToEnd = 0.0;
+        double m_PrevWaitReturnMs = 0.0, m_PrevWaitedMs = 0.0, m_MaxWaitBeforeSkip = 0.0, m_CapMs = 0.0, m_PeriodMs = 0.0;
+        int64_t m_PrevDisplayTime = 0;
+        bool m_PrevWaited = false;
+        uint32_t m_Hist[kBins] = {};
+        uint32_t m_Frames = 0, m_Waited = 0, m_FullWaits = 0, m_SlotsSkipped = 0, m_SkipEvents = 0, m_SkipsAfterWait = 0, m_LongLoops = 0;
+    };
+
     class ReadWait
     {
     public:
@@ -10301,6 +10398,12 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                     }
                     lastWaitFrameMs = waitFrameMs;
                 }
+                const double deadlineWaitReturnMs = lastWaitFrameMs;
+                g_FrameReadWait = FrameReadWait{};
+                {
+                    const uint32_t w = m_Bridge.ReadHelperReadWaitWord();
+                    g_FrameReadWait.capMs = (w & 0x80000000u) ? (w & 0xFFFFu) / 1000.0 : 0.0;
+                }
                 XrFrameBeginInfo beginInfo{ XR_TYPE_FRAME_BEGIN_INFO };
                 result = m_Xr.xrBeginFrame(m_Session, &beginInfo);
                 if (!Succeeded(m_Log, "xrBeginFrame", result))
@@ -10428,6 +10531,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                                 nowMs = QpcNowMs();
                             }
                             s_readWait.End(m_Log, nowMs, nowMs - readMs, caught);
+                            g_FrameReadWait.waited = true;
+                            g_FrameReadWait.caught = caught;
+                            g_FrameReadWait.waitedMs = nowMs - readMs;
                             // Phase trace: the read happened at the catch.
                             if (caught)
                                 QueryPerformanceCounter(&readQpc);
@@ -11246,6 +11352,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 if (!Succeeded(m_Log, "xrEndFrame", result))
                     return 26;
                 ++compositorFrames;
+                {
+                    // TEMP deadline trace (step 0)
+                    static DeadlineTrace s_deadlineTrace;
+                    s_deadlineTrace.Note(m_Log, deadlineWaitReturnMs, QpcNowMs(),
+                        static_cast<int64_t>(frameState.predictedDisplayTime),
+                        static_cast<int64_t>(frameState.predictedDisplayPeriod), g_FrameReadWait);
+                }
                 {
                     // TEMP SubmitTrace
                     static SubmitTrace s_submitTrace;

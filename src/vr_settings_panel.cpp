@@ -601,7 +601,7 @@ namespace
             // Developer row (A/B, 2026-12-14): the headset side waits up to this long
             // for a frame that lands just after it picked one up (else that frame
             // shows a frame late: one repeat + one skip). 0 = off.
-            { "Wait for a late frame", RowKind::Number, "HelperReadWaitMs", nullptr, &bmvr::g_HelperReadWaitMs, 0.25f, 0.f, 4.f, "%.2f ms" },
+            { "Wait for a late frame", RowKind::Number, "HelperReadWaitMs", nullptr, &bmvr::g_HelperReadWaitMs, 0.25f, 0.f, 8.f, "%.2f ms" },
             // Coarser shading away from the centre: fixed = around each lens centre,
             // eye-tracked = where you look (lens centre while there is no gaze). The GPU
             // feature turns on at game start when this is not off; "Foveation now" says when a restart is needed.

@@ -2153,7 +2153,7 @@ namespace bmvr
             else if (std::strcmp(n, "HelperReadWaitMs") == 0)
             {
                 const float v = static_cast<float>(atof(val));
-                if (v >= 0.f && v <= 4.f)
+                if (v >= 0.f && v <= 8.f)
                     g_HelperReadWaitMs = v;
             }
             else if (std::strcmp(n, "HandoffThread") == 0)
