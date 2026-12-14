@@ -693,7 +693,7 @@ namespace
             // User 2026-12-14: what the PSVR2 through SteamVR does with haptic frequency, short
             // lengths and strength, before the haptics are rebalanced (docs/plans in the dev
             // workspace: haptics inventory). Buttons send straight to the helper (no 45 ms floor);
-            // ladders step every 0.9 s, each step in the status row and bmvr_log "Haptic test".
+            // steps play every 0.9 s, each step in the status row and bmvr_log "Haptic test".
             // Not saved.
             { "HAPTIC TEST", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Test hand", RowKind::Choice, nullptr, nullptr, &bmvr::g_HapticTestHand, 1.f, 0.f, 2.f, "Right|Left|Both" },
@@ -704,9 +704,9 @@ namespace
             { "Playing", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test" },
             { "Buzz once", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test0" },
             { "Buzz, then a shot (0.85, 160 Hz, 45 ms)", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test1" },
-            { "Strength ladder 0.1 to 1.0", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test2" },
-            { "Length ladder 5 to 200 ms", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test3" },
-            { "Frequency sweep default, 40 to 1000 Hz", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test4" },
+            { "Strength steps 0.1 to 1.0", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test2" },
+            { "Length steps 5 to 200 ms", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test3" },
+            { "Frequency steps default, 40 to 1000 Hz", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "haptic_test4" },
             { "CHEATS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "sv_cheats", RowKind::Toggle, "cvar:sv_cheats", &g_EngSvCheats, nullptr, 0, 0, 0, nullptr },
             // Turning one on also sets sv_cheats 1.

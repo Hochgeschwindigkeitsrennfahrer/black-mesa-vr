@@ -3052,17 +3052,17 @@ void VR::StartHapticTest(int kind)
         t.steps.push_back({ 0.85f, 160.f, 45.f });
         break;
     case 2:
-        t.name = "strength ladder";
+        t.name = "strength steps";
         for (int i = 1; i <= 10; ++i)
             t.steps.push_back({ i * 0.1f, hz, ms });
         break;
     case 3:
-        t.name = "length ladder";
+        t.name = "length steps";
         for (float l : { 5.f, 10.f, 15.f, 20.f, 30.f, 45.f, 70.f, 100.f, 150.f, 200.f })
             t.steps.push_back({ amp, hz, l });
         break;
     case 4:
-        t.name = "frequency sweep";
+        t.name = "frequency steps";
         for (float f : { 0.f, 40.f, 80.f, 120.f, 160.f, 200.f, 250.f, 320.f, 500.f, 1000.f })
             t.steps.push_back({ amp, f, ms });
         break;
