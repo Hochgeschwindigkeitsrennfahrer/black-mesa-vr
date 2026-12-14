@@ -9799,6 +9799,208 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 eyeIndex, width, height, recW, recH, restored ? 1u : 0u);
         }
 
+        bool EnsureFrameCapture()
+        {
+            if (m_CapImage != VK_NULL_HANDLE)
+                return true;
+            if (m_CapFailed || m_VkDevice == VK_NULL_HANDLE || m_CommandPool == VK_NULL_HANDLE)
+                return false;
+            m_CapFailed = true;   // until everything below worked
+            VkImageCreateInfo info{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+            info.imageType = VK_IMAGE_TYPE_2D;
+            info.format = VK_FORMAT_B8G8R8A8_UNORM;
+            info.extent = { kCapW, kCapH, 1 };
+            info.mipLevels = 1;
+            info.arrayLayers = kCapLayers;
+            info.samples = VK_SAMPLE_COUNT_1_BIT;
+            info.tiling = VK_IMAGE_TILING_OPTIMAL;
+            info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            if (m_Vk.vkCreateImage(m_VkDevice, &info, nullptr, &m_CapImage) != VK_SUCCESS)
+            {
+                m_CapImage = VK_NULL_HANDLE;
+                m_Log.Print("[FrameCapture] vkCreateImage failed; capture off");
+                return false;
+            }
+            VkMemoryRequirements req{};
+            m_Vk.vkGetImageMemoryRequirements(m_VkDevice, m_CapImage, &req);
+            uint32_t type = 0;
+            FindMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, type);
+            VkMemoryAllocateInfo alloc{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+            alloc.allocationSize = req.size;
+            alloc.memoryTypeIndex = type;
+            VkCommandBufferAllocateInfo cbInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+            cbInfo.commandPool = m_CommandPool;
+            cbInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            cbInfo.commandBufferCount = 1;
+            if (m_Vk.vkAllocateMemory(m_VkDevice, &alloc, nullptr, &m_CapMemory) != VK_SUCCESS
+                || m_Vk.vkBindImageMemory(m_VkDevice, m_CapImage, m_CapMemory, 0) != VK_SUCCESS
+                || m_Vk.vkAllocateCommandBuffers(m_VkDevice, &cbInfo, &m_CapCommandBuffer) != VK_SUCCESS)
+            {
+                m_Log.Print("[FrameCapture] memory/command buffer failed; capture off");
+                DestroyFrameCapture();
+                return false;
+            }
+            m_CapFailed = false;
+            m_Log.Print("[FrameCapture] on: %u frames of %ux%u (both eyes), %.0f MB; LOG MARK writes the last 4 s",
+                kCapLayers, kCapW, kCapH, static_cast<double>(req.size) / (1024.0 * 1024.0));
+            return true;
+        }
+
+        void DestroyFrameCapture()
+        {
+            m_CapCommandBuffer = VK_NULL_HANDLE;   // freed with the pool
+            if (m_CapImage != VK_NULL_HANDLE)
+                m_Vk.vkDestroyImage(m_VkDevice, m_CapImage, nullptr);
+            if (m_CapMemory != VK_NULL_HANDLE)
+                m_Vk.vkFreeMemory(m_VkDevice, m_CapMemory, nullptr);
+            m_CapImage = VK_NULL_HANDLE;
+            m_CapMemory = VK_NULL_HANDLE;
+            m_CapLayoutReady = false;
+        }
+
+        // Into m_CommandBuffer, after this eye's blit: the same game image,
+        // scaled into this eye's half of the ring's head layer.
+        void CmdCaptureEye(uint32_t eyeIndex, const VulkanGameEyeTexture& src)
+        {
+            if (eyeIndex > 1 || src.image == VK_NULL_HANDLE || !EnsureFrameCapture())
+                return;
+            if (!m_CapLayoutReady)
+            {
+                VkImageMemoryBarrier b{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+                b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.image = m_CapImage;
+                b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, kCapLayers };
+                b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                m_Vk.vkCmdPipelineBarrier(m_CommandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    0, 0, nullptr, 0, nullptr, 1, &b);
+                m_CapLayoutReady = true;
+            }
+            VkImageBlit blit{};
+            blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+            blit.srcOffsets[0] = { 0, 0, 0 };
+            blit.srcOffsets[1] = { static_cast<int32_t>(src.width), static_cast<int32_t>(src.height), 1 };
+            blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, m_CapHead, 1 };
+            const int32_t x0 = eyeIndex == 0 ? 0 : static_cast<int32_t>(kCapW / 2);
+            blit.dstOffsets[0] = { x0, 0, 0 };
+            blit.dstOffsets[1] = { x0 + static_cast<int32_t>(kCapW / 2), static_cast<int32_t>(kCapH), 1 };
+            m_Vk.vkCmdBlitImage(m_CommandBuffer, src.image, src.layout, m_CapImage, VK_IMAGE_LAYOUT_GENERAL,
+                1, &blit, VK_FILTER_LINEAR);
+        }
+
+        void CaptureFrameDone(uint32_t frameId)
+        {
+            if (m_CapImage == VK_NULL_HANDLE)
+                return;
+            m_CapFrameId[m_CapHead] = frameId;
+            m_CapMs[m_CapHead] = QpcNowMs();
+            m_CapHead = (m_CapHead + 1) % kCapLayers;
+            if (m_CapCount < kCapLayers)
+                ++m_CapCount;
+        }
+
+        void CheckFrameCaptureMark(uint32_t markSeq)
+        {
+            if (markSeq == m_CapMarkSeen)
+                return;
+            m_CapMarkSeen = markSeq;
+            if (markSeq == 0 || m_CapImage == VK_NULL_HANDLE || m_CapCount == 0 || m_CapCommandBuffer == VK_NULL_HANDLE)
+                return;
+            const double now = QpcNowMs();
+            uint32_t n = 0;   // newest first, within 4 s
+            while (n < m_CapCount && now - m_CapMs[(m_CapHead + kCapLayers - 1 - n) % kCapLayers] <= 4000.0)
+                ++n;
+            if (n == 0)
+                return;
+            const VkDeviceSize layerBytes = static_cast<VkDeviceSize>(kCapW) * kCapH * 4u;
+            VulkanImageDumpTarget buf{};
+            VkBufferCreateInfo bi{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+            bi.size = layerBytes * n;
+            bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            if (m_Vk.vkCreateBuffer(m_VkDevice, &bi, nullptr, &buf.buffer) != VK_SUCCESS)
+            {
+                m_Log.Print("[FrameCapture] mark #%u: vkCreateBuffer failed", markSeq);
+                return;
+            }
+            VkMemoryRequirements req{};
+            m_Vk.vkGetBufferMemoryRequirements(m_VkDevice, buf.buffer, &req);
+            uint32_t type = 0;
+            VkMemoryAllocateInfo alloc{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+            alloc.allocationSize = req.size;
+            if (!FindExactMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, type)
+                || (alloc.memoryTypeIndex = type, m_Vk.vkAllocateMemory(m_VkDevice, &alloc, nullptr, &buf.memory)) != VK_SUCCESS
+                || m_Vk.vkBindBufferMemory(m_VkDevice, buf.buffer, buf.memory, 0) != VK_SUCCESS)
+            {
+                m_Log.Print("[FrameCapture] mark #%u: staging memory failed", markSeq);
+                DestroyImageDumpTarget(buf);
+                return;
+            }
+            WaitGraphicsQueueIdle();
+            m_Vk.vkResetCommandBuffer(m_CapCommandBuffer, 0);
+            VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            m_Vk.vkBeginCommandBuffer(m_CapCommandBuffer, &begin);
+            VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+            mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            m_Vk.vkCmdPipelineBarrier(m_CapCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0, 1, &mb, 0, nullptr, 0, nullptr);
+            std::vector<uint32_t> order(n);   // oldest first
+            for (uint32_t i = 0; i < n; ++i)
+            {
+                const uint32_t layer = (m_CapHead + kCapLayers - n + i) % kCapLayers;
+                order[i] = layer;
+                VkBufferImageCopy c{};
+                c.bufferOffset = layerBytes * i;
+                c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1 };
+                c.imageExtent = { kCapW, kCapH, 1 };
+                m_Vk.vkCmdCopyImageToBuffer(m_CapCommandBuffer, m_CapImage, VK_IMAGE_LAYOUT_GENERAL, buf.buffer, 1, &c);
+            }
+            m_Vk.vkEndCommandBuffer(m_CapCommandBuffer);
+            VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+            submit.commandBufferCount = 1;
+            submit.pCommandBuffers = &m_CapCommandBuffer;
+            const double t0 = QpcNowMs();
+            if (m_Vk.vkQueueSubmit(m_GraphicsQueue, 1, &submit, VK_NULL_HANDLE) != VK_SUCCESS)
+            {
+                m_Log.Print("[FrameCapture] mark #%u: submit failed", markSeq);
+                DestroyImageDumpTarget(buf);
+                return;
+            }
+            WaitGraphicsQueueIdle();
+            auto pixels = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(layerBytes * n));
+            void* mapped = nullptr;
+            if (m_Vk.vkMapMemory(m_VkDevice, buf.memory, 0, layerBytes * n, 0, &mapped) == VK_SUCCESS && mapped)
+            {
+                std::memcpy(pixels->data(), mapped, pixels->size());
+                m_Vk.vkUnmapMemory(m_VkDevice, buf.memory);
+            }
+            DestroyImageDumpTarget(buf);
+            char dir[64];
+            std::snprintf(dir, sizeof(dir), "frame_capture_mark%u", markSeq);
+            ::CreateDirectoryA(dir, nullptr);
+            char full[MAX_PATH] = {};
+            ::GetFullPathNameA(dir, MAX_PATH, full, nullptr);
+            m_Log.Print("[FrameCapture] mark #%u: %u frames (%.0f ms back) -> %s (copy %.0f ms; files f<game frame>_<ms before the mark>.bmp)",
+                markSeq, n, now - m_CapMs[order[0]], full, QpcNowMs() - t0);
+            auto names = std::make_shared<std::vector<std::string>>();
+            for (uint32_t i = 0; i < n; ++i)
+            {
+                char path[160];
+                std::snprintf(path, sizeof(path), "%s\\%03u_f%u_%04.0fms.bmp", dir, i, m_CapFrameId[order[i]], now - m_CapMs[order[i]]);
+                names->push_back(path);
+            }
+            std::thread([pixels, names, layerBytes]() {
+                for (size_t i = 0; i < names->size(); ++i)
+                    WriteImageDumpBmp((*names)[i], kCapW, kCapH, VK_FORMAT_B8G8R8A8_UNORM, pixels->data() + layerBytes * i);
+            }).detach();
+        }
+
         bool RenderEye(uint32_t eyeIndex, uint32_t frameIndex, uint32_t sharedFrameId,
             bool waitForQueueIdle = true, bool releaseSwapchain = true)
         {
@@ -10038,6 +10240,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
                     eye.layouts[imageIndex] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                 }
+                CmdCaptureEye(eyeIndex, blitSource);   // TEMP frame capture
 
                 if (ShouldDumpOpenXrDebugImages(eyeIndex, frameIndex, sharedFrameId))
                 {
@@ -10607,6 +10810,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                                     return 25;
                             }
                             blittedSharedTextureFrameId = sharedTextureFrameId;
+                            CaptureFrameDone(sharedTextureFrameId);   // TEMP frame capture
                             blittedGpuWork = true;
 
                             eyeSwapchainsHaveContent = true;
@@ -11375,6 +11579,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                     row.poseAgeMs = stPoseAgeMs;
                     s_submitTrace.Record(m_Log, row);
                     s_submitTrace.CheckMark(m_Log, m_Bridge.ReadDebugMarkSeq());
+                    CheckFrameCaptureMark(m_Bridge.ReadDebugMarkSeq());   // TEMP frame capture
                 }
                 if (layerCount != 0)
                 {
@@ -11475,6 +11680,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 if (m_BlitFence[i] != VK_NULL_HANDLE && m_Vk.vkDestroyFence)
                     m_Vk.vkDestroyFence(m_VkDevice, m_BlitFence[i], nullptr);
             }
+            DestroyFrameCapture();   // TEMP frame capture
             if (m_CommandPool != VK_NULL_HANDLE && m_Vk.vkDestroyCommandPool)
                 m_Vk.vkDestroyCommandPool(m_VkDevice, m_CommandPool, nullptr);
             if (m_StageSpace != XR_NULL_HANDLE && m_Xr.xrDestroySpace)
@@ -11613,6 +11819,17 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         VkFence m_BlitFence[kHelperBlitSets]{};
         bool m_BlitFenceOutstanding[kHelperBlitSets]{};
         uint32_t m_BlitFenceFrameId[kHelperBlitSets]{};
+        // TEMP frame capture (gun flicker hunt, 2026-12-14): every new game
+        // image, both eyes side by side at kCapW x kCapH, in a ring of
+        // kCapLayers; a LOG MARK from the game writes the last few seconds.
+        static constexpr uint32_t kCapW = 512, kCapH = 256, kCapLayers = 360;
+        VkImage m_CapImage = VK_NULL_HANDLE;
+        VkDeviceMemory m_CapMemory = VK_NULL_HANDLE;
+        VkCommandBuffer m_CapCommandBuffer = VK_NULL_HANDLE;
+        bool m_CapFailed = false, m_CapLayoutReady = false;
+        uint32_t m_CapHead = 0, m_CapCount = 0, m_CapMarkSeen = 0;
+        uint32_t m_CapFrameId[kCapLayers]{};
+        double m_CapMs[kCapLayers]{};
         uint32_t m_BlitSet = 0;
         uint32_t m_BlitSkips = 0;
         bool m_UseShaderBlit = false;

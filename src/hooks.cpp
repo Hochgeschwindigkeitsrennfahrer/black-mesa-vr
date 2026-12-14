@@ -3269,6 +3269,24 @@ namespace
             Game::logMsg("TRACE vm pair %u: %s", s_pair, s_model);
         }
         const bool held = !vr->EmptyHands() && vr->IsGameplayEligible() && EngineInGame() && !vr->IsMenuUp();
+        {
+            // A menu up for a moment hides the weapon and the hand overlay
+            // without counting as missing above: log short runs.
+            static int s_menuRun;
+            static uint32_t s_menuStart;
+            const bool menuNow = vr->IsGameplayEligible() && EngineInGame() && vr->IsMenuUp();
+            if (menuNow)
+            {
+                if (s_menuRun++ == 0)
+                    s_menuStart = s_pair;
+            }
+            else if (s_menuRun > 0)
+            {
+                if (s_menuRun <= 10)
+                    Game::logMsg("TRACE menu-up blip: %d pair(s) from pair %u (why 0x%x this pair)", s_menuRun, s_menuStart, g.why);
+                s_menuRun = 0;
+            }
+        }
         const bool excused = (g.why & 3u) != 0 || EngineOffHand::g_GameHandsHolstered.load(std::memory_order_relaxed);
         const bool both = g.vr[1] > 0 && g.vr[2] > 0;
         const double pairMs = QpcMs(g_Cost.leftTicks + g_Cost.rightTicks);
