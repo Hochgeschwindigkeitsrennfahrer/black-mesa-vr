@@ -543,15 +543,15 @@ namespace bmvr
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
     float g_ValveHandTurnDeg = 180.f; // user 2026-12-14: no single-hand spinning, hand over hand (generous)
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
-    bool g_PhysicalButtons = false;  // player row (beta), off by default (new 2026-12-11, user idea: press elevator/door buttons with a finger)
+    bool g_PhysicalButtons = true;   // player row (beta), on by default (user 2026-12-14, like PhysicalLevers; new 2026-12-11: press elevator/door buttons with a finger)
     // Pointing finger: the user's headset tuning (2026-12-11).
     float g_ButtonFingerStraight = 0.5f;
     float g_ButtonFingerRot[3][3] = { { 6.f, -10.f, 14.f }, { -4.f, -8.f, 14.f }, { -36.f, -14.f, 14.f } };   // base, middle, tip: bend, side, twist
     float g_ButtonThumbCurl = 0.75f;
     // Flat hand for big push buttons (new 2026-12-13, starting values; headset tuning pending).
-    float g_ButtonFlatStraight = 1.0f;
+    float g_ButtonFlatStraight = 0.7f;   // user tuning 2026-12-14
     float g_ButtonFlatBendDeg = 6.f;
-    float g_ButtonFlatSpreadDeg = 3.f;
+    float g_ButtonFlatSpreadDeg = -5.f;  // user tuning 2026-12-14
     float g_ButtonFlatThumbCurl = 0.15f;
     float g_ButtonFlatThumbSwingDeg = 0.f;
     float g_ButtonPalmFwdCm = 0.f, g_ButtonPalmSideCm = 0.f, g_ButtonPalmUpCm = 0.f;

@@ -1916,6 +1916,15 @@ namespace
         std::vector<int> holds;           // client -> server: chargers a palm rests on (Use every tick)
     } g_Buttons;
     constexpr float kChargerMaxHu = 96.f;   // a charger's model box side at most this
+    constexpr bool kBigButtonsPhysical = false;   // big buttons + fire boxes pressed by palm slam (off: Use button)
+
+    bool IsBigButton(const ButtonInfo& b)
+    {
+        for (int k = 0; k < 3; ++k)
+            if (b.mx[k] - b.mn[k] > kBigButtonHu)
+                return true;
+        return false;
+    }
 
     // Distance from p to the button's box (0 inside).
     float ButtonDistance(const ButtonInfo& b, const Vector& p)
@@ -2081,6 +2090,7 @@ void VR::PhysicalButtonServerTick(void* player)
     struct Zone { int button, pane; };
     static std::vector<Zone> s_zones;    // oversized buttons pressed at a pane (ButtonZones)
     static std::vector<int> s_chargers;  // item_healthcharger / item_suitcharger (palm held)
+    static int s_bigSkipped = 0;         // big buttons / fire boxes left to Use (kBigButtonsPhysical off)
     static ULONGLONG s_scanMs = 0;
     static size_t s_logged = static_cast<size_t>(-1);
     if (!bmvr::g_PhysicalButtons || !m_Game || !player)
@@ -2105,6 +2115,7 @@ void VR::PhysicalButtonServerTick(void* player)
         s_buttons.clear();
         s_zones.clear();
         s_chargers.clear();
+        s_bigSkipped = 0;
         const std::vector<int> leverButtons = LeverButtons(m_Game);
         for (int i = 1; i < 2048; ++i)
         {
@@ -2120,18 +2131,29 @@ void VR::PhysicalButtonServerTick(void* player)
             if (!ent || !ReadButtonAnySize(m_Game, i, b) || HandOnly(ent)
                 || std::find(leverButtons.begin(), leverButtons.end(), i) != leverButtons.end())
                 continue;
+            // Big buttons (a side over kBigButtonHu) and fire boxes stay on the
+            // Use button: the palm slam was uncomfortable in practice (user
+            // 2026-12-14). TODO: kBigButtonsPhysical back on only with a press
+            // that feels right in the headset.
             if (FitsButton(b))
-                s_buttons.push_back(i);
-            else
+            {
+                if (kBigButtonsPhysical || !IsBigButton(b))
+                    s_buttons.push_back(i);
+                else
+                    ++s_bigSkipped;
+            }
+            else if (kBigButtonsPhysical)
                 for (int pane : ButtonZones(m_Game, b))
                     s_zones.push_back(Zone{ i, pane });
+            else
+                ++s_bigSkipped;
         }
-        const size_t total = (s_buttons.size() * 4096 + s_zones.size()) * 64 + s_chargers.size();
+        const size_t total = ((s_buttons.size() * 4096 + s_zones.size()) * 64 + s_chargers.size()) * 64 + s_bigSkipped;
         if (total != s_logged)
         {
             s_logged = total;
-            Game::logMsg("Physical buttons: %d push button(s) on this map, %d press zone(s) on big Use boxes, %d charger(s) (palm held)",
-                static_cast<int>(s_buttons.size()), static_cast<int>(s_zones.size()), static_cast<int>(s_chargers.size()));
+            Game::logMsg("Physical buttons: %d push button(s) on this map, %d press zone(s) on big Use boxes, %d charger(s) (palm held), %d big button(s) left to Use",
+                static_cast<int>(s_buttons.size()), static_cast<int>(s_zones.size()), static_cast<int>(s_chargers.size()), s_bigSkipped);
             for (int index : s_chargers)
             {
                 ButtonInfo b;
@@ -2151,7 +2173,7 @@ void VR::PhysicalButtonServerTick(void* player)
                     continue;
                 const Vector c = b.origin + b.f * ((b.mn[0] + b.mx[0]) * 0.5f) - b.r * ((b.mn[1] + b.mx[1]) * 0.5f)
                     + b.u * ((b.mn[2] + b.mx[2]) * 0.5f);
-                if (b.mx[0] - b.mn[0] > kBigButtonHu || b.mx[1] - b.mn[1] > kBigButtonHu || b.mx[2] - b.mn[2] > kBigButtonHu)
+                if (IsBigButton(b))
                     Game::logMsg("Physical buttons: button %d is big (flat hand): %.0f x %.0f x %.0f u, centre (%.0f,%.0f,%.0f)",
                         index, b.mx[0] - b.mn[0], b.mx[1] - b.mn[1], b.mx[2] - b.mn[2], c.x, c.y, c.z);
             }
@@ -2165,8 +2187,7 @@ void VR::PhysicalButtonServerTick(void* player)
         ButtonInfo b;
         if (ReadButton(m_Game, index, b) && ButtonDistance(b, playerPos) < kButtonNearHu)
         {
-            for (int k = 0; k < 3; ++k)
-                b.big |= b.mx[k] - b.mn[k] > kBigButtonHu;
+            b.big = IsBigButton(b);
             infos.push_back(b);
         }
     }
