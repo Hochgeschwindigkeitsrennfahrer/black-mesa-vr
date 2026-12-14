@@ -10,7 +10,8 @@ namespace ServerDataMap
 {
     // typedescription_t fieldType values used by the mod.
     constexpr int kFieldFloat = 1, kFieldVector = 3, kFieldInteger = 5, kFieldBoolean = 6, kFieldEmbedded = 10,
-        kFieldCustom = 11, kFieldEHandle = 13, kFieldPositionVector = 15, kFieldString = 2, kFieldFunction = 21;
+        kFieldCustom = 11, kFieldEHandle = 13, kFieldPositionVector = 15, kFieldString = 2, kFieldFunction = 21,
+        kFieldCharacter = 8;
 
     inline void* Vfn(void* ent, int off) { return *reinterpret_cast<void**>(*reinterpret_cast<char**>(ent) + off); }
 

@@ -9,6 +9,9 @@
 //  - while held it does not block the player (collision group interactive
 //    debris, which player movement ignores) instead of being kept outside
 //    the hull; the group goes back once the dropped prop is clear of the player;
+//    its solid children (a power plug's tpplug.mdl prop_dynamic parented to
+//    the func_physbox) get the same group, else the player stands on the
+//    prop in the hand and is launched / dragged;
 //  - it is drawn at the hand's latest pose while the server prop follows its
 //    target (VR::PhysicalCarryDrawPose, called per eye view), not where the
 //    last server tick + interpolation left it;
@@ -133,6 +136,7 @@ namespace
         bool ok = false;
         int absOrigin = -1, absAngles = -1, absVelocity = -1, group = -1, mins = -1, maxs = -1, phys = -1;
         int name = -1, parent = -1;   // diagnostics: m_iName, m_hMoveParent
+        int moveChild = -1, movePeer = -1;   // CBaseEntity hierarchy (same offset in every entity)
     } g_PropF;
 
     void ResolvePlayer(const void* map)
@@ -192,6 +196,8 @@ namespace
         f.phys = FindField(map, "m_pPhysicsObject", kFieldCustom);   // 0x1E4 in stable 26768221
         f.name = FindField(map, "m_iName", kFieldString);
         f.parent = FindField(map, "m_hMoveParent", kFieldEHandle);
+        f.moveChild = FindField(map, "m_hMoveChild", kFieldEHandle);
+        f.movePeer = FindField(map, "m_hMovePeer", kFieldEHandle);
         const void* coll = nullptr;
         const int base = FindEmbedded(map, "m_Collision", coll);
         const int mn = coll ? FindField(coll, "m_vecMins", kFieldVector) : -1;
@@ -271,6 +277,14 @@ namespace
         Vector target{};
         float err = 0.f;
         int savedGroup = -1;     // group to put back (-1 = not changed)
+        // Solid children parented to the prop (a power plug's solid
+        // tpplug.mdl prop_dynamic on its func_physbox, user 2026-12-14: the
+        // player stood on it and was launched / dragged): passed through
+        // like the prop, their groups go back with it.
+        struct Child { void* ent = nullptr; int index = 0; int group = -1; int groupOff = -1; };
+        static constexpr int kMaxChildren = 8;
+        Child children[kMaxChildren];
+        int childCount = 0;
         // After the release.
         bool restorePending = false;
         void* restoreEnt = nullptr;
@@ -492,6 +506,62 @@ namespace
         }
     }
 
+    // The carried prop's children (m_hMoveChild, then each one's
+    // m_hMovePeer; their own children too), solid ones moved to interactive
+    // debris. Server-only children (no edict) are not reachable and skipped.
+    void PassChildren(Game* game, void* ent, int depth, int& visited)
+    {
+        uint32_t h = 0;
+        if (depth > 3 || !ReadAt(ent, g_PropF.moveChild, h))
+            return;
+        while (h != 0 && h != 0xFFFFFFFFu && visited < 32)
+        {
+            ++visited;
+            const int idx = static_cast<int>(h & Offsets::kEHandleEntryMask);
+            void* c = game->ServerEntityByIndex(idx);
+            const void* cmap = c ? DataMapOf(c) : nullptr;
+            if (!cmap)
+            {
+                Game::logMsg("Physical carry: child handle %08X not reachable (server-only entity?)", h);
+                break;   // its peer handle is on the entity itself
+            }
+            const char* ccls = DataMapClass(cmap);
+            const int gOff = FindField(cmap, "m_CollisionGroup", kFieldInteger);
+            const void* coll = nullptr;
+            const int cbase = FindEmbedded(cmap, "m_Collision", coll);
+            const int sOff = coll ? FindField(coll, "m_nSolidType", kFieldCharacter) : -1;
+            unsigned char solid = 255;   // unknown = treated as solid
+            if (cbase > 0 && sOff >= 0)
+                ReadAt(c, cbase + sOff, solid);
+            int group = -1;
+            const bool readG = ReadAt(c, gOff, group);
+            const bool change = readG && solid != 0 && group != kCollisionGroupInteractiveDebris
+                && g_C.childCount < Carry::kMaxChildren;
+            if (change && WriteAt(c, gOff, kCollisionGroupInteractiveDebris))
+                g_C.children[g_C.childCount++] = Carry::Child{c, idx, group, gOff};
+            char name[64];
+            ReadName(c, g_PropF.name, name, sizeof name);
+            Game::logMsg("Physical carry: child entity %d '%s' name '%s', solid %d, group %d%s",
+                idx, ccls ? ccls : "?", name, solid == 255 ? -1 : static_cast<int>(solid), group,
+                change ? " -> 3 (passable while carried)" : "");
+            PassChildren(game, c, depth + 1, visited);
+            if (!ReadAt(c, g_PropF.movePeer, h))
+                break;
+        }
+    }
+
+    // Groups back (children still the same entities only).
+    void RestoreChildren(Game* game)
+    {
+        for (int i = 0; i < g_C.childCount; ++i)
+        {
+            const Carry::Child& ch = g_C.children[i];
+            if (ch.ent && game->ServerEntityByIndex(ch.index) == ch.ent)
+                WriteAt(ch.ent, ch.groupOff, ch.group);
+        }
+        g_C.childCount = 0;
+    }
+
     // Shared with the render thread (draw pose).
     struct Shared
     {
@@ -602,6 +672,8 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         if (g_C.restorePending && g_C.restoreEnt && g_C.savedGroup >= 0
             && m_Game->ServerEntityByIndex(g_C.restoreIndex) == g_C.restoreEnt)
             WriteAt(g_C.restoreEnt, g_PropF.group, g_C.savedGroup);
+        if (g_C.restorePending)
+            RestoreChildren(m_Game);
         g_C = Carry{};
         g_C.active = true;
         g_C.pickupHandle = pickupH;
@@ -622,6 +694,8 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
             left ? "left" : "right", index, cls ? cls : "?", g_C.flare ? " (flare: in the fist)" : "", g_C.localPos.x, g_C.localPos.y, g_C.localPos.z,
             g_C.localPos.Length(), pulled, size.x, size.y, size.z, group,
             g_C.savedGroup >= 0 ? kCollisionGroupInteractiveDebris : group);
+        int visited = 0;
+        PassChildren(m_Game, prop, 0, visited);
         {
             char name[64];
             ReadName(prop, g_PropF.name, name, sizeof name);
@@ -720,7 +794,9 @@ void VR::PhysicalCarryServerTick(void* player)
             g_C.releaseT = NowSec();
             g_C.measureTicks = gone ? 0 : 8;
             g_C.propSpeedMax = 0.f;
-            g_C.restorePending = !gone && g_C.savedGroup >= 0;
+            g_C.restorePending = !gone && (g_C.savedGroup >= 0 || g_C.childCount > 0);
+            if (gone)
+                RestoreChildren(m_Game);
             g_C.restoreEnt = g_C.ent;
             g_C.restoreIndex = g_C.index;
             PublishShared();
@@ -764,6 +840,7 @@ void VR::PhysicalCarryServerTick(void* player)
         void* ent = g_C.restoreEnt;
         if (m_Game->ServerEntityByIndex(g_C.restoreIndex) != ent)
         {
+            RestoreChildren(m_Game);
             g_C.restorePending = false;
             return;
         }
@@ -786,10 +863,13 @@ void VR::PhysicalCarryServerTick(void* player)
             && hi.z > po.z - kHullMargin && lo.z < po.z + kHullHeight + kHullMargin;
         if (!overlap)
         {
-            WriteAt(ent, g_PropF.group, g_C.savedGroup);
+            if (g_C.savedGroup >= 0)
+                WriteAt(ent, g_PropF.group, g_C.savedGroup);
+            const int nChildren = g_C.childCount;
+            RestoreChildren(m_Game);
             g_C.restorePending = false;
-            Game::logMsg("Physical carry: entity %d collision group %d back after %.2f s",
-                g_C.restoreIndex, g_C.savedGroup, NowSec() - g_C.releaseT);
+            Game::logMsg("Physical carry: entity %d collision group %d back after %.2f s (%d child(ren) too)",
+                g_C.restoreIndex, g_C.savedGroup, NowSec() - g_C.releaseT, nChildren);
         }
     }
 }
