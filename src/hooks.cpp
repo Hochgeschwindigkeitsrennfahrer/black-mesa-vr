@@ -3233,6 +3233,12 @@ namespace
         int flat[3];      // drawn without it (at the game's own place)
         unsigned why;     // early returns: 1 Blue Shift scene arms, 2 satchel throw clip, 4 empty hands, 8 menu
         char model[64];   // first weapon viewmodel of the pair
+        // Where the weapon was placed vs the eye that drew it (user 2026-12-14:
+        // gun + right hand + HUD gone for a frame while walking; all draws there).
+        bool havePos[3];
+        Vector gunOrg[3], body[3], pivot[3];
+        bool haveEye;
+        Vector eyeOrg[3], eyeAng[3];
     };
     TrGunPair g_TrGun{};
     inline int TrGunEye()
@@ -3295,6 +3301,62 @@ namespace
             s_missRun = 0;
         }
         s_prevBoth = both;
+        // Weapon in each eye's camera space; a real hand moves ~1 u per pair.
+        // Jumps between pairs, and body vs camera moving apart, are logged.
+        {
+            static bool s_have[3];
+            static Vector s_local[3], s_body, s_eye;
+            static int s_jumpLines;
+            static float s_maxJump;
+            for (int e = 1; e <= 2; ++e)
+            {
+                if (!(held && !excused && g.havePos[e] && g.haveEye))
+                {
+                    s_have[e] = false;
+                    continue;
+                }
+                Vector f, r, u;
+                QAngle::AngleVectors(QAngle(g.eyeAng[e].x, g.eyeAng[e].y, g.eyeAng[e].z), &f, &r, &u);
+                const Vector d = g.gunOrg[e] - g.eyeOrg[e];
+                const Vector local(DotProduct(d, f), DotProduct(d, r), DotProduct(d, u));
+                if (s_have[e])
+                {
+                    const Vector j = local - s_local[e];
+                    const float jump = std::sqrt(j.LengthSqr());
+                    if (jump > s_maxJump)
+                        s_maxJump = jump;
+                    const Vector bm = g.body[e] - s_body, em = g.eyeOrg[e] - s_eye;
+                    const Vector be = bm - em;
+                    const float split = std::sqrt(be.LengthSqr());
+                    if ((jump > 6.f || split > 6.f || local.x < 0.f) && s_jumpLines < 300)
+                    {
+                        ++s_jumpLines;
+                        const Vector pl = g.pivot[e] - g.eyeOrg[e];
+                        Game::logMsg("TRACE gun place pair %u eye %d: jump %.1f u, gun in eye fwd %.1f right %.1f up %.1f (was %.1f %.1f %.1f); "
+                            "body moved %.1f u, eye moved %.1f u, apart %.1f u; hand pivot from eye %.1f u",
+                            s_pair, e, jump, local.x, local.y, local.z, s_local[e].x, s_local[e].y, s_local[e].z,
+                            std::sqrt(bm.LengthSqr()), std::sqrt(em.LengthSqr()), split, std::sqrt(pl.LengthSqr()));
+                    }
+                }
+                s_local[e] = local;
+                s_have[e] = true;
+                if (e == 2)
+                {
+                    s_body = g.body[2];
+                    s_eye = g.eyeOrg[2];
+                }
+            }
+            static DWORD s_nextPlace;
+            const DWORD nowP = GetTickCount();
+            if (s_nextPlace == 0)
+                s_nextPlace = nowP + 10000;
+            if (static_cast<int>(nowP - s_nextPlace) >= 0)
+            {
+                Game::logMsg("TRACE gun place (10 s): largest jump %.1f u in eye space", s_maxJump);
+                s_maxJump = 0.f;
+                s_nextPlace = nowP + 10000;
+            }
+        }
         const DWORD now = GetTickCount();
         if (s_next == 0)
             s_next = now + 10000;
@@ -5722,7 +5784,7 @@ namespace
         Vector f, r, u;
         QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &f, &r, &u);
         const Vector d = c - ctrl;
-        const Vector local(d.Dot(f), d.Dot(r), d.Dot(u));
+        const Vector local(DotProduct(d, f), DotProduct(d, r), DotProduct(d, u));
         auto loc = [&](int b) {
             const float* m = bones + b * 12;
             const Vector p = Vector(m[3], m[7], m[11]) - ctrl;
@@ -14346,6 +14408,11 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         m_VR->m_HasStereoBodyOrigin = true;
         StereoCostBegin();
         TrGunPairBegin();   // TEMP gun trace
+        g_TrGun.haveEye = true;
+        g_TrGun.eyeOrg[1] = leftEyeView.origin;
+        g_TrGun.eyeAng[1] = leftEyeView.angles;
+        g_TrGun.eyeOrg[2] = rightEyeView.origin;
+        g_TrGun.eyeAng[2] = rightEyeView.angles;
         // RightEyeFirst (test aid, MulticoreMode only): same two passes, right
         // eye recorded first, to see whether culling follows the first view.
         const bool rightFirst = mc && bmvr::g_RightEyeFirst;
@@ -18080,6 +18147,17 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             scaledInfo->origin.x = origin3[0];
             scaledInfo->origin.y = origin3[1];
             scaledInfo->origin.z = origin3[2];
+            if (trGunModel)   // TEMP gun trace: the first weapon model's place per eye
+            {
+                const int e = TrGunEye();
+                if (!g_TrGun.havePos[e])
+                {
+                    g_TrGun.havePos[e] = true;
+                    g_TrGun.gunOrg[e] = scaledInfo->origin;
+                    g_TrGun.body[e] = body;
+                    g_TrGun.pivot[e] = pivot;
+                }
+            }
             if (info.pModelToWorld
                 && SehCopyAndFixViewmodelMatrices(&g_ScaledViewmodelModelToWorld[slot][0][0], info.pModelToWorld,
                     1, pivot3, needScale ? scale : 1.f, pivot3, right3, up3, fwd3,
