@@ -111,20 +111,49 @@ namespace EngineOffHand
     inline thread_local KnobFrame t_MagHold{};
     // GetTickCount() of the last viewmodel draw that drew that hand.
     inline std::atomic<unsigned> g_DrawnMs[2]{};
+    // Frames (VR::m_PresentTick, advanced at Present on the render thread,
+    // after that frame's viewmodel and glove passes).
+    inline std::atomic<uint32_t> g_FrameTick{ 0 };
+    inline std::atomic<uint32_t> g_DrawnTick[2]{};
+    inline void NoteDrawn(int side)
+    {
+        const unsigned now = GetTickCount();
+        g_DrawnMs[side].store(now ? now : 1, std::memory_order_relaxed);
+        g_DrawnTick[side].store(g_FrameTick.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    }
+    // The game drew that hand in this frame or the one before: the glove
+    // overlay draws it otherwise, at most one frame after the game's hand is
+    // gone. (This frame alone is not enough: with MulticoreMode the game's
+    // draw is now and then stamped before the render thread's Present of the
+    // frame before, which drew the glove over the game's hand for a frame,
+    // headless trace 2026-12-14.) Was a 150 ms wait (40 ms while the
+    // weapon was holstered for a pickup): a hand handed over from the game
+    // to the glove was missing that long (user 2026-12-07: pickups; user
+    // 2026-12-14: switching weapons, the satchel's detonator going away).
     // The game holstered the active weapon for a Use pickup (EF_NODRAW while
     // the grab controller runs; VR::RefreshHeldWeaponState): its viewmodel
-    // draws no hands now. The viewmodel pass then draws them itself
-    // (Hooks::DrawGameHandsNoGun) from the same frame on, so a hand counts
-    // as game-drawn only if it was drawn within the last couple of frames:
-    // when that draw is off, the glove overlay takes over at once instead of
-    // waiting out the 150 ms (user 2026-12-07: both hands gone for a moment
-    // at every pickup with empty hands; then the gloves, unlike the game's
-    // hands, for the whole carry).
+    // draws no hands now, the viewmodel pass draws them itself
+    // (Hooks::DrawGameHandsNoGun).
     inline std::atomic<bool> g_GameHandsHolstered{ false };
     inline bool DrawnRecently(int side)
     {
-        const unsigned em = g_DrawnMs[side].load(std::memory_order_relaxed);
-        const unsigned window = g_GameHandsHolstered.load(std::memory_order_relaxed) ? 40u : 150u;
-        return em && GetTickCount() - em < window;
+        return g_DrawnMs[side].load(std::memory_order_relaxed) != 0
+            && g_FrameTick.load(std::memory_order_relaxed) - g_DrawnTick[side].load(std::memory_order_relaxed) <= 1;
+    }
+    // The satchel's detonator viewmodel (it draws its own right hand,
+    // SatchelRadioToRightHand) drawn within the last `frames` frames
+    // (0 = this frame; 1 allows the MulticoreMode stamp race above). Was 300 ms: the right hand was missing that long
+    // after a detonation (user 2026-12-14).
+    inline std::atomic<uint32_t> g_SatchelRadioTick{ 0 };
+    inline std::atomic<bool> g_SatchelRadioSeen{ false };
+    inline void NoteSatchelRadioDrawn()
+    {
+        g_SatchelRadioTick.store(g_FrameTick.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        g_SatchelRadioSeen.store(true, std::memory_order_relaxed);
+    }
+    inline bool SatchelRadioOut(uint32_t frames)
+    {
+        return g_SatchelRadioSeen.load(std::memory_order_relaxed)
+            && g_FrameTick.load(std::memory_order_relaxed) - g_SatchelRadioTick.load(std::memory_order_relaxed) <= frames;
     }
 }

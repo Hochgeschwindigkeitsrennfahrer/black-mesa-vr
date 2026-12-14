@@ -5114,8 +5114,7 @@ namespace
         {
             return;
         }
-        const DWORD nowMs = GetTickCount();
-        MagReload::g_SatchelRadioMs.store(nowMs ? nowMs : 1, std::memory_order_relaxed);
+        EngineOffHand::NoteSatchelRadioDrawn();
     }
 
     // Detonator thumb (user 2026-11-19: the charge blew, then the finger
@@ -15669,7 +15668,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const Vector body = m_VR->BodyOrigin();
             for (int h = 0; h < 2 && !atEntity && body.LengthSqr() > 1.f; ++h)
             {
-                Vector toHand = (h ? m_VR->GetRightControllerAbsPos(body) : m_VR->GetLeftControllerAbsPos(body)) - eye;
+                Vector toHand = (h ? m_VR->GunHandPointAbs(body) : m_VR->GetLeftControllerAbsPos(body)) - eye;
                 if (VectorNormalize(toHand) < 8.f)
                     continue;
                 Ray_t handRay;
@@ -16339,7 +16338,7 @@ namespace
         const DWORD now = GetTickCount();
         for (int s = 0; s < 2; ++s)
             if (have[s])
-                EngineOffHand::g_DrawnMs[s].store(now ? now : 1, std::memory_order_relaxed);
+                EngineOffHand::NoteDrawn(s);
         // With the stub: both wrists and the arm bones as drawn, for the arm
         // caps (the glove pass). Only the wrist was new here, so the caps sat
         // on the last gun's arm pose, off the hands.
@@ -16771,9 +16770,8 @@ namespace
     {
         if (!vr || !bmvr::g_EngineOffHand || bmvr::g_LeftHanded || !vr->SatchelHandsActive() || vr->IsMenuUp())
             return 0;
-        const unsigned radio = MagReload::g_SatchelRadioMs.load(std::memory_order_relaxed);
-        const bool radioOut = radio != 0 && GetTickCount() - radio <= 300;
-        return radioOut ? 1 : 3;
+        // As VR::WantsRightGloveVisible: one owner of the right hand.
+        return EngineOffHand::SatchelRadioOut(1) ? 1 : 3;
     }
 
     // A gun model without a left hand (crowbar): the donor gun's model drawn
@@ -17823,8 +17821,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                             }
                         if (done > 0)
                         {
-                            const DWORD em = GetTickCount();
-                            EngineOffHand::g_DrawnMs[0].store(em ? em : 1, std::memory_order_relaxed);
+                            EngineOffHand::NoteDrawn(0);
                         }
                     }
                 }
@@ -19175,7 +19172,7 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
             }
             Vector hand{};
             if (poseFresh)
-                hand = leftHand ? m_VR->GetLeftControllerAbsPos(body) : m_VR->GetRightControllerAbsPos(body);
+                hand = leftHand ? m_VR->GetLeftControllerAbsPos(body) : m_VR->GunHandPointAbs(body);
             // The flag can still flip between this check and the conversion:
             // a 'hand' on the head view point is that fallback, not a hand.
             if (poseFresh && (hand - m_VR->GetViewOrigin(body)).LengthSqr() > 1.5f * 1.5f)

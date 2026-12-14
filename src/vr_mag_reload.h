@@ -343,9 +343,7 @@ namespace MagReload
     {
         return d.boltBone && d.name && d.name[0] == 'c' && d.name[1] == 'r'; // "crossbow"
     }
-    // GetTickCount of the last satchel radio (detonator) draw: until it
-    // exists (first charge out) the right glove shows instead.
-    extern std::atomic<unsigned> g_SatchelRadioMs;
+    // The satchel radio (detonator) draws: EngineOffHand::SatchelRadioOut.
     // GetTickCount of the last satchel bag draw (hung from the left glove):
     // the left glove closes into a fist round its top while it is drawn.
     extern std::atomic<unsigned> g_SatchelBagMs;

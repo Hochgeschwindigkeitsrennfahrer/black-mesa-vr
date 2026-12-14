@@ -8969,6 +8969,18 @@ Vector VR::GetRightControllerAbsPos(const Vector& eyePosition) const
     return ControllerTrackingToWorld(eyePosition, GunTrackPos());
 }
 
+Vector VR::GunHandPointAbs(const Vector& body) const
+{
+    if (WantsRightGloveVisible() || SatchelHandsActive())
+    {
+        Vector pos;
+        QAngle ang;
+        if (HandWorldPoseForDraw(!bmvr::g_LeftHanded, pos, ang))
+            return pos;
+    }
+    return GetRightControllerAbsPos(body);
+}
+
 Vector VR::GetLeftControllerAbsPos(const Vector& eyePosition) const
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -11172,7 +11184,7 @@ void VR::UpdateMountedGun()
     Vector hand{};
     Vector body = BodyOrigin();
     const bool haveHand = m_RightControllerTrackingValid && body.LengthSqr() > 1.f
-        && (hand = GetRightControllerAbsPos(body)).LengthSqr() > 1.f;
+        && (hand = GunHandPointAbs(body)).LengthSqr() > 1.f;
     // Mount to hand: the handles sit about 20 units behind it.
     constexpr float kUseNearProp = 128.f;
     constexpr float kHandReach = 30.f;
@@ -11236,7 +11248,7 @@ bool VR::MountedGunAim(QAngle& out)
     if (left)
         hands = GetLeftControllerAbsPos(body);
     if (right)
-        hands = left ? (hands + GetRightControllerAbsPos(body)) * 0.5f : GetRightControllerAbsPos(body);
+        hands = left ? (hands + GunHandPointAbs(body)) * 0.5f : GunHandPointAbs(body);
     Vector push = pivot - hands;
     if (VectorNormalize(push) <= 0.01f)
         return false;
@@ -11394,7 +11406,7 @@ int VR::HandAimEntityIndex(bool left, C_BaseEntity** outEnt)
         || !(left ? m_LeftControllerTrackingValid : m_RightControllerTrackingValid))
         return 0;
     Vector body = BodyOrigin();
-    const Vector hand = left ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
+    const Vector hand = left ? GetLeftControllerAbsPos(body) : GunHandPointAbs(body);
     Vector fwd{};
     QAngle::AngleVectors(left ? GetLeftControllerAbsAngle() : GetRightControllerAbsAngle(), &fwd, nullptr, nullptr);
     if (hand.LengthSqr() <= 1.f || VectorNormalize(fwd) <= 0.01f)
@@ -21105,8 +21117,8 @@ bool VR::WantsRightGloveVisible() const
     // right hand would be missing (user 2026-11-18).
     if (SatchelHandsActive())
     {
-        const unsigned radio = MagReload::g_SatchelRadioMs.load(std::memory_order_relaxed);
-        return radio == 0 || GetTickCount() - radio > 300;
+        // The glove at most a frame after the detonator is gone.
+        return !EngineOffHand::SatchelRadioOut(1);
     }
     return false;
 }
@@ -21714,7 +21726,7 @@ void VR::TickMatQueueFromRenderView()
             if (m_LeftControllerTrackingValid)
                 VrHands_UpdatePalmLight(0, GetLeftControllerAbsPos(body));
             if (m_RightControllerTrackingValid)
-                VrHands_UpdatePalmLight(1, GetRightControllerAbsPos(body));
+                VrHands_UpdatePalmLight(1, GunHandPointAbs(body));
         }
     }
     if (m_Game)
@@ -27063,6 +27075,7 @@ void VR::Update()
     // materialsystem after the first stereo frame (x32dbg 2026-08-18).
 
     ++m_PresentTick;
+    EngineOffHand::g_FrameTick.store(m_PresentTick, std::memory_order_relaxed);
     // MulticoreMode: Present runs on the render thread at the end of ITS
     // frame, which lags the main thread by a frame. Resetting here let the
     // main thread's next frame see "eyes drawn" + "poses waited" still set and
@@ -27309,7 +27322,6 @@ std::atomic<unsigned> MagReload::g_SupportShiftMs{ 0 };
 std::atomic<bool> MagReload::g_XbowDart{ true };
 std::atomic<float> MagReload::g_XenWrist[12]{};
 std::atomic<unsigned> MagReload::g_XenWristMs{ 0 };
-std::atomic<unsigned> MagReload::g_SatchelRadioMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelBagMs{ 0 };
 std::atomic<float> MagReload::g_GunWrist[2][12]{};
 std::atomic<float> MagReload::g_GunArmBones[2][5][12]{};

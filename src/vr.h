@@ -1231,6 +1231,13 @@ public:
     // pose relative to the gun (basis + aim angles) as unlowered. Logs drift.
     void CheckGunLowerLock(const Vector& rawPos, const QAngle& rawAng, const Vector& lowPos, const QAngle& lowAng) const;
     Vector GetRightControllerAbsPos(const Vector& eyePosition) const;
+    // The gun hand's own point for what the hand itself does (Use reach,
+    // the flashlight from the hand, the glove's light, mounted-gun handles):
+    // the grip pose its glove is drawn at while the hand is empty or holds
+    // the satchel detonator, the aim pose (the gun's pivot) while it holds a
+    // gun. On aim-pose controllers (Touch family, PSVR2 as SteamVR reports
+    // it) the aim origin is cm ahead of the grip (user 2026-12-14).
+    Vector GunHandPointAbs(const Vector& body) const;
     QAngle GetRightControllerAbsAngle() const;
     Vector GetLeftControllerAbsPos(const Vector& eyePosition) const;
     QAngle GetLeftControllerAbsAngle() const;
