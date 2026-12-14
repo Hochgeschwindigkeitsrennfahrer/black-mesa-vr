@@ -2447,7 +2447,9 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         s_flicker = 0.88f + 0.12f * hash(std::floor(t * 14.f));
         // Tape effects off (row "Weapon menu tape effects", default; user 2026-12-13,
         // a tester: too cluttered and animated): no flicker, wobble, sweeping band or
-        // glitches, only the tape catching as the wheel opens. The still scanlines stay.
+        // glitches and no opening animation (user 2026-12-14: the reveal and the tape
+        // catching felt jarring without the rest): the wheel is there at once. The
+        // still scanlines stay.
         const bool tape = bmvr::g_WeaponMenuTapeFx;
         if (!tape)
             s_flicker = 1.f;
@@ -2457,8 +2459,8 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             s_prevHover = -1;
             for (int i = 0; i < kMaxMenuSlots; ++i)
                 s_hoverLvl[i] = 0.f;
-            // The tape catching as the wheel comes up.
-            s_glitchAt = t;
+            // The tape catching as the wheel comes up (tape effects only).
+            s_glitchAt = tape ? t : -10.f;
             s_glitchLen = 0.12f;
             s_glitchAmp = 0.5f;
             s_nextGlitch = t + 1.5f + 1.5f * hash(t * 3.1f);
@@ -2555,7 +2557,7 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                 slot.planeX / kRadiusHu, slot.planeY / kRadiusHu, false, false);
         }
 
-        const float open = std::clamp((s_t - s_openT) / 0.15f, 0.f, 1.f);
+        const float open = bmvr::g_WeaponMenuTapeFx ? std::clamp((s_t - s_openT) / 0.15f, 0.f, 1.f) : 1.f;
         const float time[4] = { s_t, s_flicker, open, s_glitch };
         const float base[4] = { blue ? 0.18f : 1.f, blue ? 0.60f : 0.58f, blue ? 1.f : 0.07f, 1.f };
         const float hot[4] = { blue ? 0.72f : 1.f, blue ? 0.92f : 0.88f, blue ? 1.f : 0.50f, 1.f };
