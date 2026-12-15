@@ -204,226 +204,6 @@ namespace
         FILE* m_File = nullptr;
     };
 
-    // TEMP submit trace (stale-frame hunt, 2026-12-11; remove before the next
-    // release with the DLL's pubtrace, grep "SubmitTrace"). Every compositor
-    // frame: which game frame went out, newly blitted or held, and how old the
-    // pose the image was drawn with is at its display time. A held image is
-    // reprojected for rotation only: walking, it shows where the body was.
-    class SubmitTrace
-    {
-    public:
-        struct Row
-        {
-            double ms = 0.0;
-            uint32_t frameId = 0;     // shared frame id read this frame
-            uint32_t shownId = 0;     // game frame whose image is in the swapchain
-            bool blit = false;        // new image blitted this frame
-            bool submitted = false;   // projection layer submitted
-            char why = ' ';           // no blit: 'n' no new frame, 'f' fences busy, 'i' import miss, 'r' not ready
-            double poseAgeMs = 0.0;   // display time - the image's render pose time
-            double heldMs = 0.0;      // since the shown image was blitted
-        };
-
-        void Record(Logger& log, const Row& in)
-        {
-            Row r = in;
-            if (r.blit)
-            {
-                if (m_LastShownId && r.shownId && r.shownId < m_LastShownId)
-                    Anomaly(log, r.ms, "game frame %u blitted after the newer frame %u", r.shownId, m_LastShownId);
-                m_LastBlitMs = r.ms;
-                m_LastShownId = r.shownId;
-                if (m_HoldLogged)
-                {
-                    log.Print("[SubmitTrace] hold ended: frame %u was shown %.0f ms", m_HoldFrame, m_HoldPeakMs);
-                    m_HoldLogged = false;
-                }
-                m_HoldPeakMs = 0.0;
-            }
-            r.heldMs = m_LastBlitMs > 0.0 ? r.ms - m_LastBlitMs : 0.0;
-            m_Ring[m_Head] = r;
-            m_Head = (m_Head + 1) % kRing;
-            if (m_Count < kRing)
-                ++m_Count;
-            ++m_NFrames;
-            if (r.blit)
-                ++m_NBlits;
-            if (r.submitted && r.heldMs > m_MaxHeldMs)
-                m_MaxHeldMs = r.heldMs;
-            if (r.submitted && r.poseAgeMs > m_MaxPoseAgeMs)
-                m_MaxPoseAgeMs = r.poseAgeMs;
-            if (r.submitted && !r.blit && r.heldMs > 100.0)
-            {
-                m_HoldPeakMs = r.heldMs;
-                m_HoldFrame = m_LastShownId;
-                if (!m_HoldLogged)
-                {
-                    m_HoldLogged = true;
-                    Anomaly(log, r.ms, "holding game frame %u for %.0f ms (no new image, reason %c, pose age %.0f ms)",
-                        m_LastShownId, r.heldMs, r.why, r.poseAgeMs);
-                }
-            }
-            if (r.submitted && r.blit && r.poseAgeMs > 150.0)
-                Anomaly(log, r.ms, "new image from game frame %u has a %.0f ms old pose", r.shownId, r.poseAgeMs);
-            if (m_SummaryMs == 0.0)
-                m_SummaryMs = r.ms;
-            if (r.ms - m_SummaryMs >= 10000.0)
-            {
-                log.Print("[SubmitTrace] 10 s: %u compositor frames, %u new images, longest hold %.0f ms, max pose age %.0f ms",
-                    m_NFrames, m_NBlits, m_MaxHeldMs, m_MaxPoseAgeMs);
-                m_SummaryMs = r.ms;
-                m_NFrames = m_NBlits = 0;
-                m_MaxHeldMs = m_MaxPoseAgeMs = 0.0;
-            }
-        }
-
-        void CheckMark(Logger& log, uint32_t markSeq)
-        {
-            if (markSeq == m_MarkSeen)
-                return;
-            m_MarkSeen = markSeq;
-            if (markSeq == 0)
-                return;
-            log.Print("========== LOG MARK #%u (from the game) ==========", markSeq);
-            Dump(log, QpcNowMs(), 10.0, "log mark");
-        }
-
-    private:
-        static constexpr int kRing = 1200;   // ~10 s at 120 Hz
-        Row m_Ring[kRing]{};
-        int m_Head = 0, m_Count = 0;
-        double m_LastBlitMs = 0.0;
-        uint32_t m_LastShownId = 0;
-        bool m_HoldLogged = false;
-        double m_HoldPeakMs = 0.0;
-        uint32_t m_HoldFrame = 0;
-        uint32_t m_MarkSeen = 0;
-        double m_SummaryMs = 0.0;
-        uint32_t m_NFrames = 0, m_NBlits = 0;
-        double m_MaxHeldMs = 0.0, m_MaxPoseAgeMs = 0.0;
-        int m_AnomalyLines = 0, m_Dumps = 0;
-        double m_LastDumpMs = 0.0;
-
-        void Anomaly(Logger& log, double nowMs, const char* fmt, ...)
-        {
-            if (m_AnomalyLines >= 400)
-                return;
-            ++m_AnomalyLines;
-            char text[256];
-            va_list ap;
-            va_start(ap, fmt);
-            std::vsnprintf(text, sizeof(text), fmt, ap);
-            va_end(ap);
-            log.Print("[SubmitTrace] ANOMALY: %s", text);
-            if (m_Dumps < 40 && nowMs - m_LastDumpMs > 1000.0)
-            {
-                ++m_Dumps;
-                m_LastDumpMs = nowMs;
-                Dump(log, nowMs, 0.5, "context");
-            }
-        }
-
-        void Dump(Logger& log, double nowMs, double seconds, const char* title)
-        {
-            int n = 0;
-            for (int i = 0; i < m_Count; ++i)
-            {
-                if (nowMs - m_Ring[(m_Head - 1 - i + kRing) % kRing].ms > seconds * 1000.0)
-                    break;
-                ++n;
-            }
-            log.Print("[SubmitTrace] dump: %s (%d compositor frames, oldest first)", title, n);
-            for (int i = n - 1; i >= 0; --i)
-            {
-                const Row& r = m_Ring[(m_Head - 1 - i + kRing) % kRing];
-                log.Print("[SubmitTrace] %+8.1fms read=%u shown=%u %s%c submitted=%d held=%.0fms poseAge=%.0fms",
-                    r.ms - nowMs, r.frameId, r.shownId, r.blit ? "NEW" : "old ", r.blit ? ' ' : r.why,
-                    r.submitted ? 1 : 0, r.heldMs, r.poseAgeMs);
-            }
-            log.Print("[SubmitTrace] dump end");
-        }
-    };
-
-    // TEMP phase trace (gun/HUD judder that stays after the handoff thread
-    // row is toggled, 2026-12-14; remove with SubmitTrace). The helper takes
-    // the newest pair once per compositor frame (the read after xrWaitFrame).
-    // A pair handed over just before or after that read is shown this frame
-    // or the next one: jitter around the read = skip + repeat, while the
-    // game's handoff intervals stay even. Per new pair: when it was handed
-    // over, counted from the previous read (game QPC stamp in the bridge).
-    class PhaseTrace
-    {
-    public:
-        void Note(Logger& log, uint32_t readQpcLo, uint32_t frameId, uint32_t generation, uint32_t handoffQpcLo)
-        {
-            if (m_ToMs == 0.0)
-            {
-                LARGE_INTEGER freq{};
-                QueryPerformanceFrequency(&freq);
-                m_ToMs = freq.QuadPart ? 1000.0 / static_cast<double>(freq.QuadPart) : 0.0;
-            }
-            const double nowMs = QpcNowMs();
-            if (m_SummaryMs == 0.0)
-                m_SummaryMs = nowMs;
-            ++m_Reads;
-            if (generation == m_LastGen)
-                ++m_Repeats;
-            else
-            {
-                ++m_New;
-                if (m_LastId && frameId > m_LastId + 1 && frameId - m_LastId < 1000)
-                    m_Overtaken += frameId - m_LastId - 1;
-                if (handoffQpcLo && m_HavePrevRead)
-                {
-                    // 32-bit QPC differences wrap safely (10 MHz: 429 s).
-                    const double afterPrev = static_cast<int32_t>(handoffQpcLo - m_PrevReadQpcLo) * m_ToMs;
-                    const double margin = static_cast<int32_t>(readQpcLo - handoffQpcLo) * m_ToMs;
-                    int bin = afterPrev < 0.0 ? kBins - 1 : static_cast<int>(afterPrev);
-                    if (bin > kBins - 2)
-                        bin = kBins - 2;
-                    ++m_Hist[bin];
-                    ++m_Stamped;
-                    m_SumMargin += margin;
-                    if (margin < m_MinMargin)
-                        m_MinMargin = margin;
-                    if (margin < 1.0 || (afterPrev >= 0.0 && afterPrev < 1.0))
-                        ++m_NearRead;
-                }
-                m_LastGen = generation;
-                m_LastId = frameId;
-            }
-            m_PrevReadQpcLo = readQpcLo;
-            m_HavePrevRead = true;
-            if (nowMs - m_SummaryMs >= 10000.0)
-            {
-                char hist[160] = {};
-                int len = 0;
-                for (int i = 0; i < kBins && len < static_cast<int>(sizeof(hist)) - 8; ++i)
-                    len += std::snprintf(hist + len, sizeof(hist) - len, i ? "/%u" : "%u", m_Hist[i]);
-                log.Print("[Phase] 10 s: %u reads, %u new pairs, %u repeats, %u pairs overtaken; "
-                    "handed over after the previous read +0-1/1-2/../10-11/11+/before ms = %s; "
-                    "margin before the read avg %.2f min %.2f ms; within 1 ms of a read %u of %u%s",
-                    m_Reads, m_New, m_Repeats, m_Overtaken, hist,
-                    m_Stamped ? m_SumMargin / m_Stamped : 0.0, m_Stamped ? m_MinMargin : 0.0,
-                    m_NearRead, m_Stamped, m_Stamped ? "" : " (no handoff stamps: old DLL)");
-                m_SummaryMs = nowMs;
-                m_Reads = m_New = m_Repeats = m_Overtaken = m_Stamped = m_NearRead = 0;
-                for (uint32_t& h : m_Hist)
-                    h = 0;
-                m_SumMargin = 0.0;
-                m_MinMargin = 1e9;
-            }
-        }
-
-    private:
-        static constexpr int kBins = 13;   // 0..10 per ms, 11+, before the previous read
-        double m_ToMs = 0.0, m_SummaryMs = 0.0, m_SumMargin = 0.0, m_MinMargin = 1e9;
-        uint32_t m_Hist[kBins] = {};
-        uint32_t m_Reads = 0, m_New = 0, m_Repeats = 0, m_Overtaken = 0, m_Stamped = 0, m_NearRead = 0;
-        uint32_t m_LastGen = 0, m_LastId = 0, m_PrevReadQpcLo = 0;
-        bool m_HavePrevRead = false;
-    };
-
     // Read wait (2026-12-14, phase drift; game Debug row "Wait for a late
     // frame", HelperReadWaitMs). The phase trace showed the game's handoffs
     // drifting onto this read in heavy scenes (render + copy ~ one frame):
@@ -433,103 +213,6 @@ namespace
     // 25 ms: menus, loads) and not when it keeps timing out (game below the
     // headset rate, e.g. half rate): 6 of the last 8 waits timed out = pause
     // 2 s. 10 s summary as [ReadWait].
-    // Read wait of the current compositor frame, for DeadlineTrace.
-    struct FrameReadWait
-    {
-        double waitedMs = 0.0;
-        bool waited = false;
-        bool caught = false;
-        double capMs = 0.0;
-    };
-    FrameReadWait g_FrameReadWait;
-
-    // TEMP deadline trace (2026-12-14, plan bmvr-pipelined-helper step 0):
-    // how late may xrEndFrame come before SteamVR drops a display slot?
-    // Per frame: xrWaitFrame return -> xrEndFrame return, and whether the
-    // runtime skipped display slots (predictedDisplayTime step > 1.5
-    // periods) or the helper's own loop ran long (xrWaitFrame interval >
-    // 1.5 periods). Skips are split by the read wait of the frame before.
-    // 10 s summary [Deadline], per read-wait cap.
-    class DeadlineTrace
-    {
-    public:
-        void Note(Logger& log, double waitReturnMs, double endDoneMs, int64_t displayTime,
-            int64_t displayPeriod, const FrameReadWait& rw)
-        {
-            const double nowMs = endDoneMs;
-            if (m_SummaryMs == 0.0)
-                m_SummaryMs = nowMs;
-            const double periodMs = displayPeriod > 0 ? displayPeriod / 1.0e6 : 11.11;
-            ++m_Frames;
-            const double toEnd = endDoneMs - waitReturnMs;
-            m_SumToEnd += toEnd;
-            if (toEnd > m_MaxToEnd)
-                m_MaxToEnd = toEnd;
-            int bin = static_cast<int>(toEnd);
-            if (bin < 0)
-                bin = 0;
-            if (bin > kBins - 1)
-                bin = kBins - 1;
-            ++m_Hist[bin];
-            if (rw.waited)
-            {
-                ++m_Waited;
-                m_SumToEndWaited += toEnd;
-                if (rw.waitedMs >= rw.capMs - 0.05)
-                    ++m_FullWaits;
-            }
-            if (m_PrevDisplayTime != 0 && displayTime > m_PrevDisplayTime && displayPeriod > 0)
-            {
-                const double steps = static_cast<double>(displayTime - m_PrevDisplayTime) / static_cast<double>(displayPeriod);
-                if (steps > 1.5)
-                {
-                    const uint32_t lost = static_cast<uint32_t>(steps - 0.5);
-                    m_SlotsSkipped += lost;
-                    ++m_SkipEvents;
-                    if (m_PrevWaited)
-                        ++m_SkipsAfterWait;
-                    if (m_PrevWaitedMs > m_MaxWaitBeforeSkip)
-                        m_MaxWaitBeforeSkip = m_PrevWaitedMs;
-                }
-            }
-            if (m_PrevWaitReturnMs > 0.0 && waitReturnMs - m_PrevWaitReturnMs > 1.5 * periodMs)
-                ++m_LongLoops;
-            m_PrevDisplayTime = displayTime;
-            m_PrevWaitReturnMs = waitReturnMs;
-            m_PrevWaited = rw.waited;
-            m_PrevWaitedMs = rw.waited ? rw.waitedMs : 0.0;
-            m_CapMs = rw.capMs;
-            m_PeriodMs = periodMs;
-            if (nowMs - m_SummaryMs >= 10000.0)
-            {
-                char hist[128] = {};
-                int len = 0;
-                for (int i = 0; i < kBins && len < static_cast<int>(sizeof(hist)) - 8; ++i)
-                    len += std::snprintf(hist + len, sizeof(hist) - len, i ? "/%u" : "%u", m_Hist[i]);
-                log.Print("[Deadline] 10 s: cap %.2f ms, period %.2f ms; %u frames; display slots skipped %u (%u events, %u after a read wait, "
-                    "longest wait before a skip %.2f ms); loop > 1.5 periods %u; waitFrame->endFrame avg %.2f max %.2f ms, "
-                    "with a read wait avg %.2f ms (%u frames, %u ran the full cap); 0-1/1-2/../11-12/12+ ms = %s",
-                    m_CapMs, m_PeriodMs, m_Frames, m_SlotsSkipped, m_SkipEvents, m_SkipsAfterWait, m_MaxWaitBeforeSkip,
-                    m_LongLoops, m_Frames ? m_SumToEnd / m_Frames : 0.0, m_MaxToEnd,
-                    m_Waited ? m_SumToEndWaited / m_Waited : 0.0, m_Waited, m_FullWaits, hist);
-                m_SummaryMs = nowMs;
-                m_Frames = m_Waited = m_FullWaits = m_SlotsSkipped = m_SkipEvents = m_SkipsAfterWait = m_LongLoops = 0;
-                m_SumToEnd = m_SumToEndWaited = m_MaxToEnd = m_MaxWaitBeforeSkip = 0.0;
-                for (uint32_t& h : m_Hist)
-                    h = 0;
-            }
-        }
-
-    private:
-        static constexpr int kBins = 13;   // 0..11 per ms, 12+
-        double m_SummaryMs = 0.0, m_SumToEnd = 0.0, m_SumToEndWaited = 0.0, m_MaxToEnd = 0.0;
-        double m_PrevWaitReturnMs = 0.0, m_PrevWaitedMs = 0.0, m_MaxWaitBeforeSkip = 0.0, m_CapMs = 0.0, m_PeriodMs = 0.0;
-        int64_t m_PrevDisplayTime = 0;
-        bool m_PrevWaited = false;
-        uint32_t m_Hist[kBins] = {};
-        uint32_t m_Frames = 0, m_Waited = 0, m_FullWaits = 0, m_SlotsSkipped = 0, m_SkipEvents = 0, m_SkipsAfterWait = 0, m_LongLoops = 0;
-    };
-
     class ReadWait
     {
     public:
@@ -2064,8 +1747,7 @@ namespace
             return false;
         }
 
-        bool ReadSharedTextureFrame(uint32_t& frameId, uint32_t* generation = nullptr,
-            uint32_t* handoffQpcLo = nullptr) const
+        bool ReadSharedTextureFrame(uint32_t& frameId, uint32_t* generation = nullptr) const
         {
             if (!m_State)
                 return false;
@@ -2078,7 +1760,6 @@ namespace
 
                 L4D2VR_SeqlockAcquire();
                 const uint32_t snapshotFrameId = m_State->sharedTextureFrameId;
-                const uint32_t snapshotQpcLo = m_State->sharedTextureFrameQpcLo;
                 L4D2VR_SeqlockAcquire();
                 const uint32_t gen1 = m_State->sharedTextureFrameGeneration;
                 if (gen0 == gen1 && !(gen1 & 1u) && snapshotFrameId != 0)
@@ -2086,8 +1767,6 @@ namespace
                     frameId = snapshotFrameId;
                     if (generation)
                         *generation = gen1;
-                    if (handoffQpcLo)
-                        *handoffQpcLo = snapshotQpcLo;
                     return true;
                 }
             }
@@ -10398,12 +10077,6 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                     }
                     lastWaitFrameMs = waitFrameMs;
                 }
-                const double deadlineWaitReturnMs = lastWaitFrameMs;
-                g_FrameReadWait = FrameReadWait{};
-                {
-                    const uint32_t w = m_Bridge.ReadHelperReadWaitWord();
-                    g_FrameReadWait.capMs = (w & 0x80000000u) ? (w & 0xFFFFu) / 1000.0 : 0.0;
-                }
                 XrFrameBeginInfo beginInfo{ XR_TYPE_FRAME_BEGIN_INFO };
                 result = m_Xr.xrBeginFrame(m_Session, &beginInfo);
                 if (!Succeeded(m_Log, "xrBeginFrame", result))
@@ -10412,9 +10085,6 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 m_InputBridge.UpdateFrame(frameState.predictedDisplayTime, m_Bridge, m_Log);
                 RefreshFlipSubmitY();
                 blittedSharedTextureFrameId = 0;
-                // TEMP SubmitTrace inputs for this compositor frame.
-                char stWhy = 'r';
-                double stPoseAgeMs = 0.0;
                 bool blittedGpuWork = false;
                 bool blitSetReady = false;
                 PollBlitFences(0);
@@ -10498,11 +10168,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                     // not a CPU wait.
                     if (requireSharedTextures)
                     {
-                        uint32_t handoffQpcLo = 0;
-                        LARGE_INTEGER readQpc{};
-                        QueryPerformanceCounter(&readQpc);
                         sharedTextureFrameReady = m_Bridge.ReadSharedTextureFrame(
-                            sharedTextureFrameId, &sharedTextureFrameGeneration, &handoffQpcLo);
+                            sharedTextureFrameId, &sharedTextureFrameGeneration);
                         // Read wait: no new pair since the previous read ->
                         // wait (capped) for one landing just after this read.
                         static ReadWait s_readWait;
@@ -10517,13 +10184,12 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                             while (nowMs - readMs < capMs)
                             {
                                 SwitchToThread();
-                                uint32_t id = 0, gen = 0, qpcLo = 0;
-                                if (m_Bridge.ReadSharedTextureFrame(id, &gen, &qpcLo) && gen != s_prevReadGeneration)
+                                uint32_t id = 0, gen = 0;
+                                if (m_Bridge.ReadSharedTextureFrame(id, &gen) && gen != s_prevReadGeneration)
                                 {
                                     sharedTextureFrameReady = true;
                                     sharedTextureFrameId = id;
                                     sharedTextureFrameGeneration = gen;
-                                    handoffQpcLo = qpcLo;
                                     caught = true;
                                     nowMs = QpcNowMs();
                                     break;
@@ -10531,21 +10197,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                                 nowMs = QpcNowMs();
                             }
                             s_readWait.End(m_Log, nowMs, nowMs - readMs, caught);
-                            g_FrameReadWait.waited = true;
-                            g_FrameReadWait.caught = caught;
-                            g_FrameReadWait.waitedMs = nowMs - readMs;
-                            // Phase trace: the read happened at the catch.
-                            if (caught)
-                                QueryPerformanceCounter(&readQpc);
                         }
                         s_readWait.Summary(m_Log, QpcNowMs());
                         if (sharedTextureFrameReady)
                             s_prevReadGeneration = sharedTextureFrameGeneration;
-                        // TEMP phase trace
-                        static PhaseTrace s_phaseTrace;
-                        if (sharedTextureFrameReady)
-                            s_phaseTrace.Note(m_Log, static_cast<uint32_t>(readQpc.QuadPart),
-                                sharedTextureFrameId, sharedTextureFrameGeneration, handoffQpcLo);
                     }
                     static bool s_loggedRuntimeViewConfig = false;
                     if (locatedCount >= 2 && RuntimeViewConfigIsReady(m_SessionState))
@@ -10575,10 +10230,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                             if (!blitSetReady)
                                 blitSetReady = SelectBlitSet();
                             if (!blitSetReady)
-                            {
                                 ++m_BlitSkips;
-                                stWhy = 'f';
-                            }
                             else
                             {
                             // Re-read the eye descriptors here, not only before
@@ -10592,7 +10244,6 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                                 || ImportSharedGameTexturesIfNeeded();
                             if (requireSharedTextures && !importedPair)
                             {
-                                stWhy = 'i';
                                 if (submittedFrames == 0 && compositorFrames == 0)
                                     return 28;
                                 // Keep the last left/right swapchain pair. Do not
@@ -10626,10 +10277,6 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                         const bool haveGameRenderPose = lastGameRenderPose.valid != 0;
                         const L4D2VROpenXrPoseDesc& projectionRenderPose =
                             haveGameRenderPose ? lastGameRenderPose : gameRenderPose;
-                        if (sharedTexturesReady && !haveNewResolvedSharedFrame)
-                            stWhy = 'n';
-                        if (projectionRenderPose.valid && projectionRenderPose.displayTime != 0)
-                            stPoseAgeMs = static_cast<double>(frameState.predictedDisplayTime - projectionRenderPose.displayTime) / 1.0e6;
                         const uint32_t projectionRenderPoseGeneration =
                             haveGameRenderPose ? lastGameRenderPoseGeneration : 0;
                         // Always pair the submitted layer with the pose the game
@@ -11353,28 +11000,15 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                     return 26;
                 ++compositorFrames;
                 {
-                    // TEMP deadline trace (step 0)
-                    static DeadlineTrace s_deadlineTrace;
-                    s_deadlineTrace.Note(m_Log, deadlineWaitReturnMs, QpcNowMs(),
-                        static_cast<int64_t>(frameState.predictedDisplayTime),
-                        static_cast<int64_t>(frameState.predictedDisplayPeriod), g_FrameReadWait);
-                }
-                {
-                    // TEMP SubmitTrace
-                    static SubmitTrace s_submitTrace;
-                    static uint32_t s_shownId = 0;
-                    if (blittedSharedTextureFrameId != 0)
-                        s_shownId = blittedSharedTextureFrameId;
-                    SubmitTrace::Row row{};
-                    row.ms = QpcNowMs();
-                    row.frameId = sharedTextureFrameId;
-                    row.shownId = s_shownId;
-                    row.blit = blittedSharedTextureFrameId != 0;
-                    row.submitted = submitProjectionLayer && layerCount != 0;
-                    row.why = row.blit ? ' ' : stWhy;
-                    row.poseAgeMs = stPoseAgeMs;
-                    s_submitTrace.Record(m_Log, row);
-                    s_submitTrace.CheckMark(m_Log, m_Bridge.ReadDebugMarkSeq());
+                    // "Mark log" gesture: the same mark in this log.
+                    static uint32_t s_markSeen = 0;
+                    const uint32_t mark = m_Bridge.ReadDebugMarkSeq();
+                    if (mark != s_markSeen)
+                    {
+                        s_markSeen = mark;
+                        if (mark != 0)
+                            m_Log.Print("========== LOG MARK #%u (from the game) ==========", mark);
+                    }
                 }
                 if (layerCount != 0)
                 {

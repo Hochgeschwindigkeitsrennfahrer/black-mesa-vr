@@ -1,5 +1,4 @@
 #include "vr.h"
-#include "bmvr_pubtrace.h"   // TEMP pubtrace
 #include "game.h"
 #include "in_buttons.h"
 #include "bmvr_flags.h"
@@ -1480,7 +1479,6 @@ void VR::MarkLog(const char* why, const char* verdict)
     }
     else
         Game::logMsg("========== LOG MARK #%d (%s) ==========", s_mark, why);
-    bmvr::pubtrace::Dump(10.0, "log mark");   // TEMP pubtrace
     L4D2VR_RequestOpenXrHelperDebugMark(static_cast<uint32_t>(s_mark));   // helper log gets the same mark
     char text[32];
     if (verdict)

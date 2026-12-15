@@ -212,7 +212,7 @@ namespace bmvr
     int g_ReflectionRtW = 0;
     int g_RefractCopyRtW = 0;
     int g_RefractCopyRtH = 0;
-    bool g_GpuPassTiming = true;    // TEMP on (gun/HUD judder hunt 2026-12-13): back to false before the next release
+    bool g_GpuPassTiming = false;
     bool g_GpuPassDetail = false;
     float g_Foveated = 2.f;   // eye-tracked; lens centre (= fixed) without eye tracking
     bool g_FoveatedAtStart = false;

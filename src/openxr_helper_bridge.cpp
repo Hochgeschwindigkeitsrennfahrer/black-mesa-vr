@@ -996,12 +996,8 @@ void L4D2VR_PublishOpenXrSharedTextureFrame(uint32_t frameId)
     if ((state->sharedTexturesReadyMask & L4D2VR_OPENXR_EYES_READY_MASK) != L4D2VR_OPENXR_EYES_READY_MASK)
         return;
 
-    LARGE_INTEGER handoffQpc{};
-    QueryPerformanceCounter(&handoffQpc);
     L4D2VR_SeqlockBegin(state->sharedTextureFrameGeneration);
     state->sharedTextureFrameId = frameId;
-    // TEMP phase trace: handoff time for the helper (0 means "no stamp").
-    state->sharedTextureFrameQpcLo = static_cast<uint32_t>(handoffQpc.QuadPart) | 1u;
     L4D2VR_SeqlockEnd(state->sharedTextureFrameGeneration);
     state->heartbeatTickMs = GetTickCount64();
 

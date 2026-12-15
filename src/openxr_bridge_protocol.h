@@ -40,8 +40,8 @@ constexpr uint32_t L4D2VR_OPENXR_BRIDGE_VERSION = 21;
 //     L4D2VROpenXrOverlayDesc.anchorPosition (OVERLAY_FLAG_ANCHOR_POSE).
 // 20: L4D2VROpenXrMenuQuadDesc.backgroundScale (main menu: the background
 //     map alone in the right eye, shown as a bigger quad behind the menu).
-// 21: debugMarkSeq (game -> helper: "Mark log" gesture; the helper dumps its
-//     submit history into its log when it changes).
+// 21: debugMarkSeq (game -> helper: "Mark log" gesture; the helper writes the
+//     same mark into its log when it changes).
 // L4D2VROpenXrRuntimeViewConfigDesc.reserved0: 0 = recommended size only
 // (CreateDevice), 1 = xrLocateViews FOV (InitOpenXR stereo fusion).
 constexpr uint32_t L4D2VR_OPENXR_RUNTIME_VIEW_SIZE_ONLY = 0;
@@ -567,13 +567,7 @@ struct L4D2VROpenXrBridgeState
     uint32_t helperConsumingFrameId = 0;
     uint32_t helperConsumedFrameId = 0;
     uint32_t helperConsumedCount = 0;
-    // Game -> helper, TEMP phase trace (2026-12-14, was reservedTail0; no
-    // version bump: an old helper ignores it, 0 = old DLL). Low 32 bits of
-    // QueryPerformanceCounter when sharedTextureFrameId was published,
-    // written inside the sharedTextureFrameGeneration seqlock. QPC is one
-    // clock for both processes (Wine: CLOCK_MONOTONIC), so the helper can
-    // see where in its frame each pair lands.
-    uint32_t sharedTextureFrameQpcLo = 0;
+    uint32_t reservedTail0 = 0;
     uint32_t menuQuadGeneration = 0;
     L4D2VROpenXrMenuQuadDesc menuQuad = {};
     // Helper -> game (v19). valid = 0 when the runtime has no STAGE space

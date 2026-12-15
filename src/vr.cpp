@@ -17,7 +17,6 @@
 #include "MinHook.h"
 #include "d3d9_vr.h"
 #include "bmvr_glowtrace.h"
-#include "bmvr_pubtrace.h"   // TEMP pubtrace
 #include "bmvr_flags.h"
 #include "bmvr_cvars.h"
 #include "hooks.h"
@@ -423,8 +422,6 @@ namespace
         UINT64 lastFrameEndTs = 0;
         double sumMs[kSpanKinds][3] = {};
         double frameMs = 0.0;
-        double maxBusyMs = 0.0;   // TEMP judder hunt
-        int busyOver9 = 0;        // TEMP judder hunt
         int frameIntervals = 0;
         int resolved = 0;
         int dropped = 0;
@@ -1798,15 +1795,6 @@ namespace
             for (int k = 0; k < kSpanKinds; ++k)
                 for (int e = 0; e < 3; ++e)
                     t.sumMs[k][e] += frameSpan[k][e];
-            {
-                // TEMP: timed GPU work of this frame (eye + reflection + copies).
-                double busy = 0.0;
-                for (int k = 0; k < kSpanKinds; ++k)
-                    for (int e = 0; e < 3; ++e)
-                        busy += frameSpan[k][e];
-                if (busy > t.maxBusyMs) t.maxBusyMs = busy;
-                if (busy > 9.0) ++t.busyOver9;
-            }
             if (t.dumpNextFrame && !t.detailScratch.empty())
             {
                 t.dumpNextFrame = false;
@@ -1852,16 +1840,6 @@ namespace
                 t.resolved, t.dropped, bmvr::g_ReflectionRtScale,
                 bmvr::g_ReflectionRtW, bmvr::g_ReflectionRtH, bmvr::RefractCopyRtScale(),
                 bmvr::g_RefractCopyRtW, bmvr::g_RefractCopyRtH);
-            {
-                double busy = 0.0;
-                for (int k = 0; k < kSpanKinds; ++k)
-                    for (int e = 0; e < 3; ++e)
-                        busy += t.sumMs[k][e];
-                Game::logMsg("GPU timed work (TEMP): avg %.2f ms/frame, max %.2f, frames over 9 ms %d of %d",
-                    busy / n, t.maxBusyMs, t.busyOver9, t.resolved);
-                t.maxBusyMs = 0.0;
-                t.busyOver9 = 0;
-            }
             for (int k = 0; k < kSpanKinds; ++k)
                 for (int e = 0; e < 3; ++e)
                     t.sumMs[k][e] = 0.0;
@@ -5098,20 +5076,19 @@ void VR::PublishOpenXrEyeTexture(TextureID texID, const D3D9_TEXTURE_VR_DESC& de
         shared.uMin, shared.vMin, shared.uMax, shared.vMax);
 }
 
-char VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
+void VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
 {
     if (!m_OpenXrHelperBridgeActive || !L4D2VR_OpenXrHelperBridgeIsStarted() || frameId == 0)
-        return bmvr::pubtrace::kHandNotReady;
+        return;
     if (m_OpenXrLastPublishedSharedTextureFrameId.load(std::memory_order_acquire) == frameId)
-        return bmvr::pubtrace::kHandSameId;
+        return;
     const uint32_t readyMask = m_OpenXrSharedEyeTextureReadyMask.load(std::memory_order_acquire);
     if ((readyMask & L4D2VR_OPENXR_EYES_READY_MASK) != L4D2VR_OPENXR_EYES_READY_MASK)
-        return bmvr::pubtrace::kHandNotReady;
+        return;
     const L4D2VROpenXrSharedTextureDesc left = m_OpenXrSharedEyeTextures[L4D2VR_OPENXR_EYE_LEFT];
     const L4D2VROpenXrSharedTextureDesc right = m_OpenXrSharedEyeTextures[L4D2VR_OPENXR_EYE_RIGHT];
     if (!left.valid || !right.valid)
-        return bmvr::pubtrace::kHandInvalid;
-    char handoff = bmvr::pubtrace::kHandDirect;   // TEMP pubtrace
+        return;
     L4D2VROpenXrSharedTextureDesc publishLeft = left;
     L4D2VROpenXrSharedTextureDesc publishRight = right;
     // Hand the helper the rotating publish copy, not the live engine eye RT.
@@ -5131,7 +5108,6 @@ char VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
             const float rightAspect = publishRight.renderAspect;
             publishLeft = slotLeft;
             publishRight = slotRight;
-            handoff = bmvr::pubtrace::kHandSlot;
             publishLeft.renderFovXDeg = leftFovX;
             publishLeft.renderAspect = leftAspect;
             publishRight.renderFovXDeg = rightFovX;
@@ -5217,7 +5193,6 @@ char VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
     L4D2VR_PublishOpenXrHelperReadWait(static_cast<uint32_t>(bmvr::g_HelperReadWaitMs * 1000.f + 0.5f));
     L4D2VR_PublishOpenXrSharedTextureFrame(frameId);
     m_OpenXrLastPublishedSharedTextureFrameId.store(frameId, std::memory_order_release);
-    return handoff;
 }
 
 void VR::ReleaseOpenXrPublishTextures()
@@ -5343,13 +5318,12 @@ void VR::WaitOldestOpenXrPending()
     if (waited > m_OpenXrPaceWaitMaxMs)
         m_OpenXrPaceWaitMaxMs = waited;
     // Publish what completed (the oldest at least; newer completed ones win).
-    PollOpenXrDeferredPublish('W');
+    PollOpenXrDeferredPublish();
     if (!done && m_OpenXrPendingCount != 0)
     {
         // After a timed poll everything may still be in flight. Publish the
         // newest anyway so a stuck EVENT query cannot pin the helper on one frame.
-        OpenXrPendingPublish newest = m_OpenXrPending[m_OpenXrPendingCount - 1];
-        newest.ptTimedOut = true;   // TEMP pubtrace
+        const OpenXrPendingPublish newest = m_OpenXrPending[m_OpenXrPendingCount - 1];
         m_OpenXrDeferredDropped += m_OpenXrPendingCount - 1;
         m_OpenXrPendingCount = 0;
         PublishOpenXrPair(newest.slot, newest);
@@ -6399,30 +6373,7 @@ void VR::PublishOpenXrPair(uint32_t slot, const OpenXrPendingPublish& pend)
     m_OpenXrPublishActive = (slot != kOpenXrNoSlot) && m_OpenXrPublishReady;
     if (m_OpenXrPublishActive)
         m_OpenXrPublishSlot = slot;
-    const char handoff = PublishOpenXrResolvedEyeTextures(frameId, pend.panel2d);
-    {
-        // TEMP pubtrace: every handoff to the helper (remove before the next release).
-        bmvr::pubtrace::Event ev{};
-        ev.path = pend.ptPath;
-        ev.hand = handoff;
-        ev.panel2d = pend.panel2d;
-        ev.timedOut = pend.ptTimedOut;
-        ev.slot = slot == kOpenXrNoSlot ? -1 : static_cast<int>(slot);
-        ev.frameId = frameId;
-        ev.contentSeq = pend.ptSeq;
-        ev.contentMs = pend.ptMs;
-        ev.pending = m_OpenXrPendingCount;
-        ev.visibleSlot = m_OpenXrVisibleSlot == kOpenXrNoSlot ? -1 : static_cast<int>(m_OpenXrVisibleSlot);
-        ev.consumed = m_OpenXrHelperConsumedFrameId;
-        if (pend.ptHaveOrigin && !pend.panel2d)
-        {
-            const Vector o = BodyOrigin();
-            std::memcpy(ev.drawnAt, pend.ptOrigin, sizeof(ev.drawnAt));
-            ev.nowAt[0] = o.x; ev.nowAt[1] = o.y; ev.nowAt[2] = o.z;
-            ev.haveOrigin = true;
-        }
-        bmvr::pubtrace::Record(ev);
-    }
+    PublishOpenXrResolvedEyeTextures(frameId, pend.panel2d);
     ++m_OpenXrPublishes;
     NotePublishEvenness();
     if (bmvr::glowtrace::Active())
@@ -6478,7 +6429,7 @@ void VR::HandoffThreadMain()
         }
         for (;;)
         {
-            PollOpenXrDeferredPublish('T');
+            PollOpenXrDeferredPublish();
             {
                 std::lock_guard<std::mutex> lk(m_OpenXrPublishMutex);
                 if (m_OpenXrPendingCount == 0 || !bmvr::g_HandoffThread)
@@ -6489,7 +6440,7 @@ void VR::HandoffThreadMain()
     }
 }
 
-void VR::PollOpenXrDeferredPublish(char site)
+void VR::PollOpenXrDeferredPublish()
 {
     std::lock_guard<std::mutex> lock(m_OpenXrPublishMutex);
     if (m_OpenXrPendingCount == 0)
@@ -6513,48 +6464,12 @@ void VR::PollOpenXrDeferredPublish(char site)
             newestDone = static_cast<int>(i);
         else if (m_OpenXrPending[i].issuedMs > 0.0
             && (QpcNowMs() - m_OpenXrPending[i].issuedMs) > 250.0)
-        {
             newestDone = static_cast<int>(i);
-            m_OpenXrPending[i].ptTimedOut = true;   // TEMP pubtrace
-        }
         else
-        {
-            // TEMP handoff stats: this one (and the newer ones) not done yet.
-            const double t = QpcNowMs();
-            for (uint32_t j = i; j < m_OpenXrPendingCount; ++j)
-            {
-                ++m_OpenXrPending[j].polledNotDone;
-                m_OpenXrPending[j].lastNotDoneMs = t;
-            }
             break;
-        }
     }
     if (newestDone < 0)
         return;
-    {
-        // TEMP handoff stats (see HandoffStats in vr.h).
-        const OpenXrPendingPublish& d = m_OpenXrPending[newestDone];
-        const double now = QpcNowMs();
-        const double delay = d.issuedMs > 0.0 ? now - d.issuedMs : -1.0;
-        m_LastHandoffDelayMs = delay;
-        if (delay >= 0.0)
-        {
-            HandoffStats& h = m_Handoff;
-            ++h.n;
-            h.sumDelay += delay;
-            if (delay > h.maxDelay) h.maxDelay = delay;
-            ++h.hist[delay < 3.0 ? 0 : delay < 6.0 ? 1 : delay < 9.0 ? 2 : delay < 12.0 ? 3 : 4];
-            const char* kSites = "WCPET";
-            const char* f = std::strchr(kSites, site);
-            ++h.sites[(f && site) ? (f - kSites) : 5];
-            if (d.polledNotDone > 0)
-            {
-                ++h.missed;
-                h.sumMissedBound += d.lastNotDoneMs - d.issuedMs;
-                h.sumMissedGap += now - d.lastNotDoneMs;
-            }
-        }
-    }
     const OpenXrPendingPublish done = m_OpenXrPending[newestDone];
     m_OpenXrDeferredDropped += static_cast<uint32_t>(newestDone);
     const uint32_t remaining = m_OpenXrPendingCount - static_cast<uint32_t>(newestDone) - 1;
@@ -6697,7 +6612,7 @@ bool VR::CopyEyesToOpenXrPublishSlot(IDirect3DSurface9* left, IDirect3DSurface9*
     {
         const uint32_t maxPending = std::min<uint32_t>(
             std::max<uint32_t>(bmvr::g_OpenXrMaxPending, 1u), kOpenXrMaxPending);
-        PollOpenXrDeferredPublish('C');
+        PollOpenXrDeferredPublish();
         if (m_OpenXrPendingCount >= maxPending)
             WaitOldestOpenXrPending();
     }
@@ -22786,14 +22701,6 @@ void VR::NotePublishEvenness()
             if (b < 0) b = 0;
             if (b > 4) b = 4;
             ++e.ticks[b];
-            if (const double hd = m_LastHandoffDelayMs; hd >= 0.0)
-            {
-                // TEMP handoff stats: delay of this handoff by its interval.
-                HandoffStats& h = m_Handoff;
-                if (b >= 1) { ++h.nLate; h.sumLate += hd; }
-                else if (dt < tick * 0.6) { ++h.nEarly; h.sumEarly += hd; }
-                else { ++h.nOn; h.sumOn += hd; }
-            }
             if (e.lastBucket >= 0 && b != e.lastBucket)
                 ++e.changes;
             e.lastBucket = b;
@@ -22807,7 +22714,6 @@ void VR::NotePublishEvenness()
             e.lastBucket = -1;
     }
     e.lastMs = now;
-    m_LastHandoffDelayMs = -1.0;
 }
 
 void VR::LogOpenXrPublishRate()
@@ -22882,7 +22788,6 @@ void VR::LogOpenXrPublishRate()
         m_McCopyQueuedCount * scale, m_McCopyQueueFailCount * scale,
         m_McCopyMatDoneCount * scale, m_McPresentFallbackCount * scale, m_McPresentDupSkipCount * scale,
         bmvr::g_HalfRatePacing ? 1 : 0, m_HalfRateActive.load(std::memory_order_relaxed) ? 1 : 0);
-    bmvr::pubtrace::LogSummary();   // TEMP pubtrace
     m_McCopyQueuedCount = 0;
     m_McCopyQueueFailCount = 0;
     m_McCopyMatDoneCount = 0;
@@ -22902,35 +22807,6 @@ void VR::LogOpenXrPublishRate()
                 "ticks 1/2/3/4/5+ = %u/%u/%u/%u/%u, tick changes %.0f%% of frames",
                 e.n, avg, var > 0 ? std::sqrt(var) : 0.0, e.minMs, e.maxMs,
                 e.ticks[0], e.ticks[1], e.ticks[2], e.ticks[3], e.ticks[4], 100.0 * e.changes / e.n);
-            // TEMP pacing state: good <= 4 late handoffs per 450, bad >= 8
-            // (Dec 8 ran 0-3; the judder sessions 10-40). Log each flip.
-            if (e.n >= 200)
-            {
-                const double late450 = 450.0 * (e.n - e.ticks[0]) / e.n;
-                const int bad = late450 >= 8.0 ? 1 : late450 <= 4.0 ? 0 : m_PacingWindowsBad;
-                if (bad >= 0 && bad != m_PacingWindowsBad)
-                    Game::logMsg("Pacing state: %s (%.1f late handoffs per 450, was %s)", bad ? "BAD" : "good",
-                        late450, m_PacingWindowsBad < 0 ? "unknown" : m_PacingWindowsBad ? "bad" : "good");
-                m_PacingWindowsBad = bad;
-            }
-        }
-        {
-            HandoffStats& h = m_Handoff;
-            // Wall time lines this window up with the helper's [Phase] lines.
-            SYSTEMTIME wallNow{};
-            GetLocalTime(&wallNow);
-            if (h.n > 0)
-                Game::logMsg("handoff (TEMP): %u deferred, copy->handoff avg %.2f max %.2f ms, <3/3-6/6-9/9-12/12+ ms = %u/%u/%u/%u/%u; "
-                    "caught at pace-wait/copy/present/present-end/thread/other = %u/%u/%u/%u/%u/%u; "
-                    "missed a poll %u (GPU still busy %.2f ms after the copy, next poll %.2f ms later); "
-                    "delay on-time %.2f (%u) late %.2f (%u) early %.2f (%u); at %02u:%02u:%02u",
-                    h.n, h.sumDelay / h.n, h.maxDelay, h.hist[0], h.hist[1], h.hist[2], h.hist[3], h.hist[4],
-                    h.sites[0], h.sites[1], h.sites[2], h.sites[3], h.sites[4], h.sites[5],
-                    h.missed, h.missed ? h.sumMissedBound / h.missed : 0.0, h.missed ? h.sumMissedGap / h.missed : 0.0,
-                    h.nOn ? h.sumOn / h.nOn : 0.0, h.nOn, h.nLate ? h.sumLate / h.nLate : 0.0, h.nLate,
-                    h.nEarly ? h.sumEarly / h.nEarly : 0.0, h.nEarly,
-                    wallNow.wHour, wallNow.wMinute, wallNow.wSecond);
-            h = HandoffStats{};
         }
         const double last = e.lastMs;
         const int lastBucket = e.lastBucket;
@@ -23143,16 +23019,6 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     }
 
     OpenXrPendingPublish pend{};
-    pend.ptPath = bmvr::pubtrace::kPathMcRing;          // TEMP pubtrace
-    pend.ptSeq = bmvr::pubtrace::NoteEyePairDrawn();
-    pend.ptMs = bmvr::pubtrace::LatestEyeMs();
-    {
-        const Vector o = BodyOrigin();   // material thread: ~one frame late, fine for a trace
-        pend.ptOrigin[0] = o.x; pend.ptOrigin[1] = o.y; pend.ptOrigin[2] = o.z;
-        pend.ptHaveOrigin = true;
-        std::memcpy(m_PtLastPairOrigin, pend.ptOrigin, sizeof(m_PtLastPairOrigin));
-        m_PtLastPairOriginValid = true;
-    }
     if (pose && pose->valid)
     {
         pend.pose = *pose;
@@ -24040,7 +23906,6 @@ void VR::ResolveMsaaEyesToSubmit(IDirect3DDevice9* device)
 {
     if (!device)
         return;
-    bmvr::pubtrace::NoteSubmitResolved();   // TEMP pubtrace
     m_CaptureReentry = true;
     // Eye MSAA: always refresh the 1x submit copies. Multicore gameplay never
     // sets the HasScene flags (it publishes from the ring), so menus, loading
@@ -26744,7 +26609,7 @@ void VR::SubmitVRTextures()
         }
         // Deferred publish: hand over any slot whose GPU copy has completed
         // since the last Present, before deciding whether to copy new eyes.
-        PollOpenXrDeferredPublish('P');
+        PollOpenXrDeferredPublish();
         // Pause + alt-tab: Steam/NVIDIA overlay GL tears down while we still
         // StretchRect 1x eyes and TransferSurface the pause HUD. That closed
         // bms.exe with exitCode=1 and no bmvr_crash.txt (2026-09-13 and
@@ -26883,7 +26748,7 @@ void VR::SubmitVRTextures()
         // copy failed to queue during the load) and the fallback re-sent the
         // eyes as they were: the pair drawn before the load, ~3 s old, under
         // the new pose (user 2026-12-11: a spurious old frame after every
-        // loading section; pubtrace: path F, image 2937-3005 ms old). Keep
+        // loading section; image 2937-3005 ms old). Keep
         // the helper on the loading card until a new pair is drawn.
         // At most 1 s after the load: if no pair is ever drawn (copies dead),
         // the fallback publishes again rather than freezing on the card. The
@@ -26913,19 +26778,6 @@ void VR::SubmitVRTextures()
         if (McPipelineEnabled())
         {
             ++m_McPresentFallbackCount;
-            {
-                // TEMP pubtrace: why "Multicore: no re-sent frames" did not skip this one.
-                const DWORD tick = m_McCompositeTick.load(std::memory_order_acquire);
-                static int s_ptFb;
-                if (s_ptFb < 300 && ++s_ptFb)
-                Game::logMsg(
-                    "pubtrace MC Present fallback: dupSkipRow=%d queueFail=%d queued=%d done=%d directEye=%d panel2d=%d loading=%d "
-                    "lastCopy=%s%lums ago rendered=%d",
-                    bmvr::g_McDupSkip ? 1 : 0, mcNewQueueFail ? 1 : 0, m_McEyeCopyQueued ? 1 : 0, m_McEyeCopyDone ? 1 : 0,
-                    m_DirectEyeSubmit ? 1 : 0, Want2dMenuPanel() ? 1 : 0, m_VrPhase == VrPhase::Loading ? 1 : 0,
-                    tick ? "" : "never ", tick ? static_cast<unsigned long>(GetTickCount() - tick) : 0ul,
-                    m_RenderedNewFrame.load(std::memory_order_acquire) ? 1 : 0);
-            }
             static int s_mcPresentFb;
             if (s_mcPresentFb < 8)
             {
@@ -27059,28 +26911,6 @@ void VR::SubmitVRTextures()
         // live pose already belongs to a newer frame.
         OpenXrPendingPublish pend{};
         pend.panel2d = panel2d;
-        // TEMP pubtrace: which path and which drawn pair this copy carries.
-        if (loadingCard)
-            pend.ptPath = bmvr::pubtrace::kPathLoading;
-        else if (!stereoLayer)
-            pend.ptPath = bmvr::pubtrace::kPathMono;
-        else if (McPipelineEnabled())
-        {
-            pend.ptPath = bmvr::pubtrace::kPathMcFallback;
-            pend.ptSeq = bmvr::pubtrace::LatestEyeSeq();   // the eyes as the last pair left them
-            pend.ptMs = bmvr::pubtrace::LatestEyeMs();
-            std::memcpy(pend.ptOrigin, m_PtLastPairOrigin, sizeof(pend.ptOrigin));
-            pend.ptHaveOrigin = m_PtLastPairOriginValid;
-        }
-        else
-        {
-            pend.ptPath = bmvr::pubtrace::kPathPresent;
-            pend.ptSeq = bmvr::pubtrace::NoteEyePairDrawn();
-            pend.ptMs = bmvr::pubtrace::LatestEyeMs();
-            const Vector o = BodyOrigin();
-            pend.ptOrigin[0] = o.x; pend.ptOrigin[1] = o.y; pend.ptOrigin[2] = o.z;
-            pend.ptHaveOrigin = true;
-        }
         if (stereoLayer && m_OpenXrStereoRenderPoseValid)
         {
             pend.pose = m_OpenXrStereoRenderPose;
@@ -27133,7 +26963,7 @@ void VR::SubmitVRTextures()
         else if (m_OpenXrHudOverlayPublished)
             HideOpenXrHudOverlay();
         // CPU-bound frames: the GPU may already have finished the copy by now.
-        PollOpenXrDeferredPublish('E');
+        PollOpenXrDeferredPublish();
         return;
     }
 

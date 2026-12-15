@@ -189,17 +189,6 @@ public:
         bool panel2d = false;
         L4D2VROpenXrPoseDesc pose{};
         double issuedMs = 0.0;
-        // TEMP handoff stats: polls that found this copy not done yet, the
-        // last of them (ms since QPC origin).
-        uint32_t polledNotDone = 0;
-        double lastNotDoneMs = 0.0;
-        // TEMP pubtrace: where the image came from (remove before the next release).
-        char ptPath = '?';
-        uint32_t ptSeq = 0;
-        double ptMs = 0.0;
-        bool ptTimedOut = false;
-        float ptOrigin[3] = {};
-        bool ptHaveOrigin = false;
     };
     static constexpr uint32_t kOpenXrNoSlot = 0xffffffffu;
     static constexpr uint32_t kOpenXrMaxPending = kOpenXrPublishSlots - 1;
@@ -262,9 +251,7 @@ public:
     uint32_t m_McPresentDupSkipCount = 0;
     // Publish every pending slot whose copy the GPU has completed (newest
     // wins; older completed ones are dropped as stale).
-    // site: which poll point ('W' pace wait, 'C' before the next copy,
-    // 'P' Present start, 'E' Present end, 'T' handoff thread) for the TEMP handoff stats.
-    void PollOpenXrDeferredPublish(char site = '?');
+    void PollOpenXrDeferredPublish();
     // Frame handoff thread (bmvr::g_HandoffThread): publishes each pending
     // pair as soon as its GPU copy is done. Kicked when a copy is queued.
     std::condition_variable m_HandoffCv;
@@ -554,8 +541,6 @@ public:
     // eyes still hold the pair from before the load, never published again.
     std::atomic<bool> m_McPairSinceLoad{ true };
     DWORD m_McAfterLoadTick = 0;     // first Present back in gameplay after a load (0 = not yet)
-    float m_PtLastPairOrigin[3] = {};   // TEMP pubtrace: body origin of the last composited pair
-    bool m_PtLastPairOriginValid = false;
     // Eye copies that failed to queue (main thread counts up). Present compares
     // it with the count it saw last (m_McQueueFailSeen, material thread only):
     // a new failure means the eyes hold a pair nobody published, so the
@@ -1123,20 +1108,6 @@ public:
     };
     PublishEvenness m_PublishEven;
     void NotePublishEvenness();
-    // TEMP handoff stats (gun/HUD back-and-forth judder, user 2026-12-13):
-    // how long a finished pair waits for its GPU copy before it is handed to
-    // the helper, which poll point catches it, and the delay of on-time vs
-    // late vs early handoffs. Logged with "publish evenness".
-    struct HandoffStats
-    {
-        uint32_t n = 0, hist[5] = {}, sites[6] = {}, missed = 0;
-        double sumDelay = 0, maxDelay = 0, sumMissedBound = 0, sumMissedGap = 0;
-        uint32_t nOn = 0, nLate = 0, nEarly = 0;
-        double sumOn = 0, sumLate = 0, sumEarly = 0;
-    };
-    HandoffStats m_Handoff;
-    double m_LastHandoffDelayMs = -1.0;   // -1 = not a deferred handoff
-    int m_PacingWindowsBad = -1;          // last window's state: -1 unknown, 0 good, 1 bad
     // Half-rate pacing (bmvr::g_HalfRatePacing). Below the headset rate the
     // game's pairs reached the headset unevenly (53 on 90 Hz = shown 2, 2, 1
     // refreshes, each at a different age), and a saturated GPU made the
@@ -1890,7 +1861,7 @@ public:
     void InstallDeviceHooks(IDirect3DDevice9* device);
     bool ShouldExportOpenXrEyeTexture(TextureID texID, uint32_t sampleCount) const;
     void PublishOpenXrEyeTexture(TextureID texID, const D3D9_TEXTURE_VR_DESC& desc);
-    char PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d);   // returns a pubtrace Handoff code
+    void PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d);
     bool EnsureNamedEyeTextures();
     void PrepareNamedStereoFromPresent();
     bool NamedStereoReady() const;
