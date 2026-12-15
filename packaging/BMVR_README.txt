@@ -100,6 +100,17 @@ Hold Triangle (Y) for about half a second, or click VR SETTINGS on the
 pause menu. Tabs: General, Hands & Weapons, Gestures, Controls, Graphics, Debug.
 Most changes apply right away and are saved into VR\config.txt.
 
+Good to know:
+- Trains and trams turn your view with them in corners. If you are
+  sensitive to motion sickness, turn that off: General -> View ->
+  Trains turn the view. Cutscene cameras move the view is next to it.
+- Gun feel (Hands & Weapons) sets gun weight, recoil and bullet spread:
+  Light, Standard (default), Heavy or Legacy. Gun interaction sets how
+  much of a reload you do by hand.
+- Small buttons, valves and power switches work by hand (beta). If you
+  can't reach one, turn it off under General -> Valves, levers and
+  buttons and use the Use button.
+
 Graphics tips:
 - Foveated rendering: Eye-tracked (default). It falls back to the lens
   centre on headsets without eye tracking.

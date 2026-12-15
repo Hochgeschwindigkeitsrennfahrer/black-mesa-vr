@@ -344,7 +344,6 @@ namespace
             // section shows only with "Show developer rows"). Defaults = the user's tuned values
             // (2026-12-11, so the other dev tests the same; was stock): spread 0/0, fast fire
             // after reload, quick crowbar, gun weight 0.5, droop 6, recoil through the weight.
-            // TODO: decide release defaults (stock or these) before the next release branch.
             // Gun feel (plan bmvr-gun-feel, 2026-12-14): Light / Standard / Heavy set weight, recoil,
             // rapid-fire climb and spread (StyleSets "gunfeel"). Recoil works without Physical weapons.
             // All rows but the preset and Recoil are developer rows (IsDevRow).

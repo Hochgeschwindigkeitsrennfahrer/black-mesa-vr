@@ -23,15 +23,20 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 ## Features
 
 ### Playing
-- **6DOF motion controls**, the gun follows your hand, and you aim with the controller while you walk where you look.
+- **6DOF motion controls**, the gun follows your hand, and you aim with the controller while you walk where you
+  look, or where your move-stick hand points (General > Turning > Walk direction).
 - **Two-handed weapons:** put your off-hand on the forend of a rifle, shotgun, MP5, crossbow and so on and hold grip;
   the glove sits on the gun and steadies it. Hands & Weapons tab, Weapon grip: **Toggle grip** (squeeze once to hold,
   again to let go) and **Grip area scale** (up to 3x if the gun is hard to take; on long guns it grows sideways, down
   and forward only, so it keeps clear of the bolt, pump and magazine).
-- **Gunplay style** (Hands & Weapons > Gunplay): **Arcade** (button reloads, no recoil), **Casual** (forgiving
-  physical reloads), **Simulation** (default: every manual step, recoil on) or **Custom** (any row changed).
+- **Gun interaction** (Hands & Weapons > Gun interaction): **Arcade** (button reloads), **Casual** (forgiving
+  physical reloads), **Simulation** (default: every manual step) or **Custom** (any row changed).
+- **Gun feel** (Hands & Weapons > Gun feel): every gun has its own weight, recoil pushes against that weight, and a
+  second hand steadies it. Shots go where the gun points instead of being scattered at random. **Light**, **Standard**
+  (default), **Heavy**, or **Legacy** (no weight, a fixed kick and the flat game's random spread). Recoil can be off.
+- **Haptics tuned per action:** each gun, reload step, crowbar hit and menu tick has its own strength, length and pitch.
 - **Manual reloads:** pull the magazine, take a new one from your hip and seat it, rack the slide or bolt, load
-  shotgun shells one by one. On by default; Hands & Weapons > Physical weapons off = reload with a button.
+  shotgun shells one by one. On by default; Hands & Weapons > Gun interaction > Physical weapons off = reload with a button.
 - **Left-handed mode** (Controls > Layout > **Gun hand: Left**): the gun in the left hand, with the weapon model,
   gloves, grab zones (ammo at the right hip, pistol at the left hip) and manual reloads mirrored. With the buttons
   still at their defaults it also switches to the **Left-handed** button preset: the controllers swapped, so fire is
@@ -40,14 +45,16 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 - **Reload guides:** an orange, VHS-style hologram on the gun shows the next reload step: where the ejected magazine
   goes back in, then the slide or charging handle to pull, the shotgun's loading port and pump, and the grenade's pin.
   It shows once a magazine comes out or the trigger clicks on an empty gun, and brightens as your hand gets there.
-  Hands & Weapons > Physical weapons > Reload guides. Shotgun shells go in two at a time (same section, can be off).
+  Hands & Weapons > Gun interaction > Reload guides. Shotgun shells go in one at a time; **Shotgun: two shells at
+  once** (same section) loads pairs.
 - **Grab gestures:** a hand behind a shoulder, at a hip or (left hand) at the forehead + grip. Each zone has a setting
   per hand: the right hand draws a weapon (default: right shoulder crowbar, right hip pistol, above the left hip MP5;
   "Dynamic" zones keep what you put away there), the left hand does an action (quick save, flashlight, ammo, quick
   load, screenshot into the Steam library, recenter; default: left shoulder quick save, left hip ammo, forehead flashlight).
-- **Crowbar swinging** that hits where you swing (HL2VR style).
+- **Crowbar swinging** that hits where you swing (HL2VR style); the claw can pull props.
 - **Weapons collide with world (beta):** guns lower or stop at walls, railings, pipes, floors and props, the crowbar stops instead of swinging through, and the hand buzzes on contact. One toggle, on by default.
-- **HL2VR-style weapon wheel** (the VR settings gear below the crowbar is optional, General > This panel).
+- **HL2VR-style weapon wheel** with a hologram look; it skips guns that have no ammo at all. Tilt, animations and an
+  optional VR settings gear: General > Weapon menu.
 - **Grenades thrown at the speed of your hand.**
 - **Crossbow scope built for VR:** bring the crossbow to your face with both hands to zoom; the zoomed view follows the
   crossbow, with smoothing for hand tremor.
@@ -58,21 +65,29 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   can break.
 - **Per-hand item holding and use.**
 - **Valves and power switches by hand (beta, on by default):** grip a valve wheel and turn it with one or both hands,
-  pull a power switch handle to throw it (General > Valves and levers). Other levers (breakers, freezer doors, Xen's
+  pull a power switch handle to throw it, or back again (General > Valves, levers and buttons). Long valves turn hand
+  over hand. Other levers (breakers, freezer doors, Xen's
   stick levers) still work with the Use button for now.
+- **Small buttons by finger (beta, on by default):** point at a keypad, door or elevator button and push it; your index
+  finger points by itself when you get close (same section, **Physical small buttons**). Big buttons use the Use button.
+- **Health and HEV chargers by hand:** rest your palm on one to charge.
 - **Physical carrying:** a prop stays in your hand the way you grabbed it and turns with your hand; swing and open your
-  grip to throw it with your hand's speed. Flares sit in your hand like a real one.
+  grip to throw it with your hand's speed; heavy props leave slower. Grab it with your free hand to pass it over.
+  Flares sit in your hand like a real one.
+- **Props react to you:** hands, guns and the crowbar push loose props, and a thrown supply crate breaks open.
 - **Gun, hands, HUD and laser locked together:** all drawn from one tracking sample for both eyes, so nothing jitters
   or lags behind in heavy scenes or fast moves.
 - **Health, suit and ammo on your hands**, an ammo counter on the weapon (with health next to it while both hands hold
   the gun), and a **short red flash over the view when
-  you get hit**.
+  you get hit**. HUD style **Standard** or **Compact**, sizes and placement: Hands & Weapons > HUD.
 - **Usage hints:** short messages the first times you carry a prop or take a mounted gun, naming your own alt-fire
   button, and when a reload step is missing ("PUMP IT"). General tab > Usage hints.
 - **Aim marker and laser:** one preset: off, a red dot only on guns without sights (tau, gluon, crossbow; default), a red dot on every gun, or a red dot with a laser beam.
 - **Flashlight** on the right grip, optionally in the left hand or on the left Square/X button.
 - Snap or smooth turning, crouch while held or toggle, sprint toggle, recenter. Cutscene cameras can take your view
   with them as the scene was made; turn that off if it is too much for your VR legs.
+- **Trains and trams turn your view with them** in corners, so you keep facing the same way inside (on by default).
+  **If you are sensitive to motion sickness, turn it off:** General > View > **Trains turn the view**.
 - **Physical crouching** (optional, General tab): crouch in real life to crouch in the game.
 - **Roomscale (on by default):** walk around your play space and your body follows your head, also on trains
   and trams. Stepping off your spot without thinking (a drink in passthrough, a step aside) no longer lets your view drift away
@@ -106,13 +121,13 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 
 ### The VR settings panel
 **Hold Triangle/Y** (about half a second) or click **VR SETTINGS** on the pause menu. Six tabs:
-- **General:** turning, physical ladders, valves and levers, physical crouching, view (roomscale, recenter,
-  subtitles, usage hints), this panel.
+- **General:** turning and walk direction, physical ladders, valves, levers and buttons, physical crouching, view
+  (roomscale, recenter, cutscene cameras, trains, subtitles, usage hints), weapon menu, this panel.
 
   <img src="docs/images/panel-general.jpg" alt="VR settings: General tab" width="90%">
 
-- **Hands & Weapons:** gunplay style and physical weapons, hands and HUD, flashlight, weapon grip, aim marker and
-  laser, weapon collision, ammo feedback, weapon auto-switch, pistols.
+- **Hands & Weapons:** gun interaction (manual reloads), gun feel (weight, recoil, spread), HUD, hands, flashlight,
+  weapon grip, aim marker and laser, weapon collision, ammo feedback, weapon auto-switch, pistols.
 
   <img src="docs/images/panel-hands.jpg" alt="VR settings: Hands & Weapons tab" width="90%">
 
@@ -248,6 +263,10 @@ text, one `Key=value` per line).
 - **Odd reflections in door glass and windows** look like Black Mesa's own bugs, not the mod's.
 - **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws every eye separately,
   and its render thread is the limit there.
+- **Small buttons and power switches are betas:** if you can't reach one, turn off Physical small buttons or Physical
+  levers (General > Valves, levers and buttons) and use the Use button. The small turn-style door buttons on Xen are
+  pushed with a finger, not turned.
+- **Some valve wheels in Blast Pit** can't be turned by hand; press Use on them.
 - **Your hands disappear below the water surface** when you reach into water.
 - **Switching to an addon from the game's new menu (Blue Shift, Military, ...) restarts the game:** the game would
   restart its engine in place, which the mod cannot follow, so the mod closes the game and starts it again with the
