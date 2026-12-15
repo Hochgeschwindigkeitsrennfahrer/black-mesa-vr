@@ -730,11 +730,20 @@ void VR::UpdateCrowbarMelee()
     // felt the same; then hits felt softer than bumping a railing). Real hits run
     // ~420-910 in/s (log, 15 hits): 400 in/s (the swing threshold) = 0.75, 800+ = 1.0.
     // User 2026-12-15: wall hits still too soft (log: most hits 450-650 in/s = amp ~0.8);
-    // a crowbar levers even a soft hit into the hand: every hit at full strength, one
-    // impact (length still by swing speed).
+    // a crowbar levers even a soft hit into the hand: every hit at full strength (length
+    // by swing speed), at CrowbarHitHz, then with CrowbarRing the bar rings: three
+    // decaying ticks once the hit has played (developer rows, A/B).
     {
         const float t = std::clamp((velocityIps - kSwingThresholdIps) / 400.f, 0.f, 1.f);
-        Buzz(bmvr::haptics::Ev::CrowbarHit, GunHandRole(), 1.f, 0.7f + 0.3f * t);
+        const float msScale = 0.7f + 0.3f * t;
+        Buzz(bmvr::haptics::Ev::CrowbarHit, GunHandRole(), 1.f, msScale, bmvr::g_CrowbarHitHz);
+        if (bmvr::g_CrowbarRing)
+        {
+            const DWORD hitMs = static_cast<DWORD>(bmvr::haptics::Get(bmvr::haptics::Ev::CrowbarHit).ms * msScale);
+            BuzzLater(hitMs + 5, bmvr::haptics::Ev::CrowbarRing, GunHandRole(), 1.f);
+            BuzzLater(hitMs + 40, bmvr::haptics::Ev::CrowbarRing, GunHandRole(), 0.6f);
+            BuzzLater(hitMs + 75, bmvr::haptics::Ev::CrowbarRing, GunHandRole(), 0.35f);
+        }
         m_CrowbarHitHapticMs = nowMs ? nowMs : 1;
     }
 
@@ -906,7 +915,7 @@ bool VR::TryGetThrowOrigin(Vector& out)
     return true;
 }
 
-bool VR::TryGetThrowVelocity(Vector& out)
+bool VR::TryGetThrowVelocity(Vector& out, bool atRelease)
 {
     constexpr double kBeforeReleaseSec = 0.15;
     constexpr double kAfterReleaseSec = 0.03;
@@ -1041,6 +1050,8 @@ bool VR::TryGetThrowVelocity(Vector& out)
         }
     }
     diag.fitMode = "peak";
+    Vector relVel(0, 0, 0);
+    bool relOk = false;
     if (diag.releaseAge >= 0.0)
     {
         const double r1 = m_ThrowReleaseT + kFitAfterReleaseSec;
@@ -1050,6 +1061,8 @@ bool VR::TryGetThrowVelocity(Vector& out)
         if (!ok)   // poses too sparse (half rate): a wider stretch
             ok = fitLine(r1 - 1.5 * kFitSec, r1, v, a, b);
         diag.releaseFit = ok ? v.Length() : -1.f;
+        relOk = ok;
+        relVel = v;
     }
     auto elevOf = [](const Vector& v) {
         const float l = v.Length();
@@ -1165,7 +1178,15 @@ bool VR::TryGetThrowVelocity(Vector& out)
             }
         }
     }
-    if (lo == -2)
+    if (atRelease && relOk)
+    {
+        // Physical carry: the prop leaves with the hand's motion at the grip
+        // opening, not the fastest moment before it.
+        best = relVel;
+        lo = hi = -3;
+        diag.fitMode = "release";
+    }
+    else if (lo == -2)
     {
         // stroke: no fit span
     }

@@ -2371,7 +2371,10 @@ public:
     // Hand throw: sampled every input frame; read by the server grenade hooks.
     void SampleThrowHand();
     void RecordThrowPose(const Vector& trackingPos, int64_t poseTimeNs);
-    bool TryGetThrowVelocity(Vector& out);
+    // atRelease (physical carry): the hand's velocity at the grip opening (fit
+    // ending just after it) instead of the strongest stretch before it, so a
+    // gentle let-go after a small lift does not fling the prop (user 2026-12-15).
+    bool TryGetThrowVelocity(Vector& out, bool atRelease = false);
     bool TryGetThrowOrigin(Vector& out);
     void LogLastThrow() const;
     // Mark yes / Mark no gestures: one line tying the verdict to the last hand throw.
@@ -2783,7 +2786,7 @@ private:
     // Controller buzzes (src/vr_haptics.{h,cpp}): every call site names an event of the
     // one table; Buzz scales it (speed-scaled contacts, ramps), BuzzLater queues a second
     // tick, PumpHaptics sends due ones (game + ProcessInput threads both call it).
-    void Buzz(bmvr::haptics::Ev ev, vr::ETrackedControllerRole hand, float ampScale = 1.f, float msScale = 1.f);
+    void Buzz(bmvr::haptics::Ev ev, vr::ETrackedControllerRole hand, float ampScale = 1.f, float msScale = 1.f, float hzOverride = 0.f);
     void BuzzLater(DWORD delayMs, bmvr::haptics::Ev ev, vr::ETrackedControllerRole hand, float ampScale = 1.f, float msScale = 1.f);
     void PumpHaptics();
     // The gun in the hand's shot, on the gun hand + the support hand on the gun.

@@ -468,6 +468,10 @@ namespace bmvr
     // Haptic strength per category (weapons, reload, world, ui; Debug tab rows, saved as
     // HapticScaleWeapons/Reload/World/Ui, 0..2, default 1).
     extern float g_HapticScale[4];
+    // Crowbar hit feel (developer A/B rows, user 2026-12-15): CrowbarRing = three decaying
+    // 150 Hz ticks after the hit; CrowbarHitHz = the hit's frequency (40-160, table 45).
+    extern bool g_CrowbarRing;
+    extern float g_CrowbarHitHz;
     const char* HapticTestStatusText();   // the Playing row (vr_weapon_menu.cpp)
     extern float g_CollisionScale;  // VR panel debug row: wall-check box sizes x this (0.1..2, not saved)
     extern bool g_DebugCollisionShapes;  // VR panel debug row: gun/crowbar wall-check sweeps as wire boxes (not saved)
@@ -1307,6 +1311,9 @@ namespace bmvr
     // item crates), so it breaks open. Developer A/B rows (user 2026-12-15).
     extern bool g_ThrowByWeight;
     extern bool g_ThrowBreaksCrates;
+    // ThrowCrateEnergyScale: a thrown supply crate's m_impactEnergyScale (map physdamagescale,
+    // 0.1 on BM's supply crates) is raised to this until its first impact; 0 = keep the map's.
+    extern float g_ThrowCrateEnergyScale;
     extern float g_CarryFlareScale;
     extern float g_CarryFlareTilt;
     extern float g_CarryFlareGrip;

@@ -130,6 +130,19 @@ namespace
         int constraintEnt = -1, constraintCenter = -1, constraintRadius = -1, constraintWidth = -1,
             constraintSpeed = -1, groundEnt = -1, tickBase = -1;
     } g_PlayerF;
+    // Thrown supply crate, watched for a few seconds (ThrowBreaksCrates diagnostics,
+    // user 2026-12-15: thrown crates did not break although the flags were set).
+    struct CrateWatch
+    {
+        void* ent = nullptr;
+        int index = 0;
+        double t0 = 0.0;
+        int first = -1, byPlayer = -1, health = -1, energy = -1;
+        bool lastFirst = true;
+        int lastHp = 0;
+        float lastSpeed = 0.f, peakSpeed = 0.f, mapEnergy = -1.f;
+        bool energyRestored = true;
+    } g_CW;
     struct PickupFields { const void* map = nullptr; int grab = -1, attached = -1, error = -1, errorTime = -1; } g_PickupF;
     struct PropFields
     {
@@ -832,7 +845,7 @@ void VR::PhysicalCarryServerTick(void* player)
             // game drop (blocked prop, alt-fire) keeps the game's velocity.
             LogCarryStats("held", g_C.total);
             Vector hv{};
-            const bool haveV = g_C.throwPending && TryGetThrowVelocity(hv);
+            const bool haveV = g_C.throwPending && TryGetThrowVelocity(hv, true);
             CarryThrowEnd();
             g_C.active = false;
             g_C.handSpeedAtRelease = haveV ? hv.Length() : -1.f;
@@ -871,10 +884,28 @@ void VR::PhysicalCarryServerTick(void* player)
                     const bool ok = first > 0 && WriteAt(g_C.ent, first, true);
                     if (ok && byPlayer > 0)
                         WriteAt(g_C.ent, byPlayer, false);
-                    static int s_crateLogs;
-                    if (s_crateLogs++ < 20)
-                        Game::logMsg("Physical carry: thrown supply crate set to break on impact: %s (fields %d/%d)",
-                            ok ? "ok" : "FIELD NOT FOUND, off", first, byPlayer);
+                    // Watch it (and, with ThrowCrateEnergyScale > 0, lift the map's physics
+                    // damage scale (physdamagescale, 0.1 on the supply crates) until the
+                    // first impact).
+                    g_CW = CrateWatch{};
+                    g_CW.ent = g_C.ent;
+                    g_CW.index = g_C.index;
+                    g_CW.t0 = NowSec();
+                    g_CW.first = first;
+                    g_CW.byPlayer = byPlayer;
+                    g_CW.health = cmap ? FindField(cmap, "m_iHealth", kFieldInteger) : -1;
+                    g_CW.energy = cmap ? FindField(cmap, "m_impactEnergyScale", kFieldFloat) : -1;
+                    ReadAt(g_C.ent, g_CW.health, g_CW.lastHp);
+                    ReadAt(g_C.ent, g_CW.energy, g_CW.mapEnergy);
+                    if (bmvr::g_ThrowCrateEnergyScale > 0.f && g_CW.mapEnergy >= 0.f
+                        && bmvr::g_ThrowCrateEnergyScale > g_CW.mapEnergy
+                        && WriteAt(g_C.ent, g_CW.energy, bmvr::g_ThrowCrateEnergyScale))
+                        g_CW.energyRestored = false;
+                    g_CW.lastSpeed = v.Length();
+                    Game::logMsg("Crate throw: entity %d thrown at %.0f u/s: first-impact flag %s (fields %d/%d), health %d (field %d), "
+                        "impact energy scale %.2f -> %.2f (field %d)",
+                        g_C.index, v.Length(), ok ? "set" : "FIELD NOT FOUND", first, byPlayer, g_CW.lastHp, g_CW.health,
+                        g_CW.mapEnergy, g_CW.energyRestored ? g_CW.mapEnergy : bmvr::g_ThrowCrateEnergyScale, g_CW.energy);
                 }
                 if (bmvr::g_PerfLog)
                     LogLastThrow();
@@ -919,6 +950,54 @@ void VR::PhysicalCarryServerTick(void* player)
         if (--g_C.measureTicks == 0)
             Game::logMsg("Physical carry: after the release the prop reached %.0f u/s (hand %.0f u/s)",
                 g_C.propSpeedMax, g_C.handSpeedAtRelease);
+    }
+
+    // Thrown supply crate: log the first impact, health changes and whether it broke (3 s).
+    if (g_CW.ent)
+    {
+        const double age = NowSec() - g_CW.t0;
+        auto restoreEnergy = [&](void* e) {
+            if (!g_CW.energyRestored && e)
+                WriteAt(e, g_CW.energy, g_CW.mapEnergy);
+            g_CW.energyRestored = true;
+        };
+        if (m_Game->ServerEntityByIndex(g_CW.index) != g_CW.ent)
+        {
+            Game::logMsg("Crate throw: entity %d gone after %.2f s (broke), peak %.0f u/s", g_CW.index, age, g_CW.peakSpeed);
+            g_CW = CrateWatch{};
+        }
+        else
+        {
+            Vector v{};
+            const float sp = PhysGetVelocity(g_CW.ent, v) ? v.Length() : -1.f;
+            bool firstNow = true;
+            ReadAt(g_CW.ent, g_CW.first, firstNow);
+            int hp = g_CW.lastHp;
+            ReadAt(g_CW.ent, g_CW.health, hp);
+            if (g_CW.lastFirst && !firstNow)
+            {
+                Game::logMsg("Crate throw: entity %d first impact after %.2f s at %.0f u/s (now %.0f), health %d -> %d",
+                    g_CW.index, age, g_CW.lastSpeed, sp, g_CW.lastHp, hp);
+                restoreEnergy(g_CW.ent);
+            }
+            else if (hp != g_CW.lastHp)
+                Game::logMsg("Crate throw: entity %d health %d -> %d after %.2f s (speed %.0f -> %.0f)",
+                    g_CW.index, g_CW.lastHp, hp, age, g_CW.lastSpeed, sp);
+            g_CW.lastFirst = firstNow;
+            g_CW.lastHp = hp;
+            if (sp >= 0.f)
+            {
+                g_CW.lastSpeed = sp;
+                g_CW.peakSpeed = (std::max)(g_CW.peakSpeed, sp);
+            }
+            if (age > 3.0)
+            {
+                Game::logMsg("Crate throw: entity %d still whole after 3 s, health %d, first-impact flag %s",
+                    g_CW.index, hp, firstNow ? "never cleared (no impact seen)" : "cleared");
+                restoreEnergy(g_CW.ent);
+                g_CW = CrateWatch{};
+            }
+        }
     }
 
     // Give the dropped prop its collision group back once it is clear of

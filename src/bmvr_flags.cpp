@@ -190,6 +190,8 @@ namespace bmvr
     float g_HapticTestAmp = 0.5f;
     float g_HapticTestMs = 45.f;
     float g_HapticScale[4] = { 1.f, 1.f, 1.f, 1.f };
+    bool g_CrowbarRing = true;      // A/B (user 2026-12-15): ringing ticks after a crowbar hit
+    float g_CrowbarHitHz = 45.f;    // A/B (user 2026-12-15): crowbar hit frequency
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
     bool g_FreezeHead = false;
@@ -583,7 +585,8 @@ namespace bmvr
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
     float g_CarryFlareScale = 0.80f;   // defaults = the user's headset tuning 2026-12-07; flare drawn at this size while carried (client model scale; stays after the throw)
     bool g_ThrowByWeight = true;       // A/B (user 2026-12-15: heavy props flew like cans)
-    bool g_ThrowBreaksCrates = true;   // A/B (user 2026-12-15: supply crates break when thrown, as in HL2VR)
+    bool g_ThrowBreaksCrates = true;
+    float g_ThrowCrateEnergyScale = 1.f;   // A/B: thrown crate physics damage scale until the first impact (map 0.1), 0 = map value   // A/B (user 2026-12-15: supply crates break when thrown, as in HL2VR)
     float g_CarryFlareTilt = 55.00f;   // flare axis, degrees up from the hand's forward
     float g_CarryFlareGrip = -3.00f;   // point of the flare in the fist, units along it from its centre (- = bottom)
     float g_CarryFlareForward = 1.50f;   // flare moved along the hand's forward (units)
@@ -1436,6 +1439,10 @@ namespace bmvr
                 g_LastShotHapticStrength = std::clamp(static_cast<float>(atof(val)), 0.05f, 1.f);
             else if (std::strcmp(n, "DryFireHapticStrength") == 0)
                 g_DryFireHapticStrength = std::clamp(static_cast<float>(atof(val)), 0.05f, 1.f);
+            else if (std::strcmp(n, "CrowbarRing") == 0)
+                g_CrowbarRing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "CrowbarHitHz") == 0)
+                g_CrowbarHitHz = std::clamp(static_cast<float>(atof(val)), 40.f, 160.f);
             else if (std::strcmp(n, "HapticScaleWeapons") == 0)
                 g_HapticScale[0] = std::clamp(static_cast<float>(atof(val)), 0.f, 2.f);
             else if (std::strcmp(n, "HapticScaleReload") == 0)
@@ -1944,6 +1951,12 @@ namespace bmvr
                 g_ThrowByWeight = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowBreaksCrates") == 0)
                 g_ThrowBreaksCrates = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ThrowCrateEnergyScale") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 5.f)
+                    g_ThrowCrateEnergyScale = v;
+            }
             else if (std::strcmp(n, "PhysicalCarry") == 0)
                 ;   // retired 2026-12-07: physical carry is always on
             else if (std::strcmp(n, "CarryFlareScale") == 0)

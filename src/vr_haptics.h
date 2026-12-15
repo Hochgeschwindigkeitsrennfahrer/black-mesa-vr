@@ -22,6 +22,7 @@ namespace bmvr::haptics
         ShotCrossbow, ShotSnark, ShotOther,
         DryFire,            // trigger on an empty gun (x DryFireHapticStrength)
         CrowbarHit,         // scaled by swing speed
+        CrowbarRing,        // the bar ringing after a hit (CrowbarRing row), decaying ticks
         Detonator,          // satchel detonator press (doubles as the blast's feedback)
         // Reload (manual): patterns in VR::ReloadHaptic use these.
         SeatPush, SeatGun, SeatCatch,       // magazine / rocket / speed loader home

@@ -35,7 +35,8 @@ namespace bmvr::haptics
             { "shot snark", Cat::Weapons, 0.20f, 160.f, 20.f },
             { "shot other", Cat::Weapons, 0.50f, 80.f, 45.f },
             { "dry fire", Cat::Weapons, 0.40f, 200.f, 20.f },
-            { "crowbar hit", Cat::Weapons, 1.00f, 45.f, 100.f },   // full strength, length by swing speed
+            { "crowbar hit", Cat::Weapons, 1.00f, 45.f, 100.f },
+            { "crowbar ring", Cat::Weapons, 0.60f, 150.f, 20.f },     // callers decay it   // full strength, length by swing speed
             { "detonator", Cat::Weapons, 0.40f, 100.f, 40.f },
             // Reload
             { "seat push", Cat::Reload, 0.45f, 120.f, 35.f },
@@ -135,7 +136,7 @@ namespace
     std::mutex g_HapticMutex;
     // Per hand: the last pulse (one request slot per hand in the bridge, so a second
     // pulse before the helper's next read replaces the first; keep the stronger).
-    struct LastPulse { DWORD ms = 0; float amp = 0.f; };
+    struct LastPulse { DWORD ms = 0; float amp = 0.f; DWORD until = 0; };
     LastPulse g_Last[2];
     constexpr DWORD kSameFrameMs = 12;
 
@@ -164,16 +165,23 @@ void VR::SendHaptic(vr::ETrackedControllerRole hand, float amp, float hz, float 
         const DWORD now = GetTickCount();
         if (g_Last[h].ms != 0 && now - g_Last[h].ms < kSameFrameMs && amp < g_Last[h].amp)
             return;
-        g_Last[h] = { now ? now : 1, amp };
+        // A new pulse replaces the one playing on the controller: a weaker one
+        // (a wall scrape or knock right after a crowbar hit or shot) must not
+        // cut a stronger one short (user 2026-12-15: crowbar hits felt weaker
+        // than scraping; the log showed knock + scrape right after each hit).
+        if (g_Last[h].ms != 0 && static_cast<int>(g_Last[h].until - now) > 0 && amp < 0.8f * g_Last[h].amp)
+            return;
+        g_Last[h] = { now ? now : 1, amp, (now ? now : 1) + static_cast<DWORD>(ms) };
     }
     L4D2VR_PublishOpenXrHapticRequest(h == 0 ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT,
         ms / 1000.f, hz, amp);
     (void)what;
 }
 
-void VR::Buzz(Ev ev, vr::ETrackedControllerRole hand, float ampScale, float msScale)
+void VR::Buzz(Ev ev, vr::ETrackedControllerRole hand, float ampScale, float msScale, float hzOverride)
 {
     const Spec& s = Get(ev);
+    const float hz = hzOverride > 0.f ? hzOverride : s.hz;
     const float amp = s.amp * std::max(ampScale, 0.f) * CatScale(s.cat);
     const float ms = s.ms * std::max(msScale, 0.1f);
     {
@@ -184,10 +192,10 @@ void VR::Buzz(Ev ev, vr::ETrackedControllerRole hand, float ampScale, float msSc
             g_EvLogged[i] = true;
             ++g_Logs;
             Game::logMsg("Haptic: %s, %s hand, amp %.2f, %.0f Hz, %.0f ms", s.name,
-                hand == vr::TrackedControllerRole_LeftHand ? "left" : "right", amp, s.hz, ms);
+                hand == vr::TrackedControllerRole_LeftHand ? "left" : "right", amp, hz, ms);
         }
     }
-    SendHaptic(hand, amp, s.hz, ms, s.name);
+    SendHaptic(hand, amp, hz, ms, s.name);
 }
 
 void VR::BuzzLater(DWORD delayMs, Ev ev, vr::ETrackedControllerRole hand, float ampScale, float msScale)
