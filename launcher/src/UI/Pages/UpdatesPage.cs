@@ -38,6 +38,7 @@ namespace BMVR.Launcher.UI.Pages
             Children.Add(head.At(0));
             var sv = Ui.Scroll(content);
             sv.Margin = new Thickness(0, 16, 0, 0);
+            Ui.FastWheel(sv, 160);   // long release notes: WPF's 48 px a notch is a crawl
             Children.Add(sv.At(1));
             state.UpdatesChanged += () => { if (IsVisible) Build(); };
             state.ModChanged += () => { if (IsVisible) Build(); };
@@ -201,7 +202,7 @@ namespace BMVR.Launcher.UI.Pages
                 var line = raw.TrimEnd();
                 var t = line.Trim();
                 if (t.Length == 0) { Flush(); continue; }
-                if (Regex.IsMatch(t, @"^!\[[^\]]*\]\([^)\s]+\)$")) { Flush(); continue; }   // pictures: on GitHub only
+                if (NoteImages.IsPictureLine(t, out var picUrl)) { Flush(); if (picUrl != null) p.Children.Add(Picture(picUrl)); continue; }
                 if (t.StartsWith("#")) { Flush(); p.Children.Add(Ui.T(t.TrimStart('#').Trim(), t.StartsWith("###") ? 13 : 15, Ui.Orange, true).M(0, 10, 0, 6)); continue; }
                 if (t.StartsWith("- ") || t.StartsWith("* "))
                 {
@@ -219,6 +220,24 @@ namespace BMVR.Launcher.UI.Pages
             }
             Flush();
             return p;
+        }
+
+        /// <summary>A notes picture from GitHub (NoteImages): nothing until it has loaded, nothing if it cannot.</summary>
+        private static FrameworkElement Picture(string url)
+        {
+            var img = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 12), Visibility = Visibility.Collapsed };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            Show();
+            async void Show()
+            {
+                var src = await NoteImages.LoadAsync(url);
+                if (src == null) return;
+                img.Source = src;
+                img.MaxWidth = ((BitmapSource)src).PixelWidth / VisualTreeHelper.GetDpi(img).PixelsPerDip;
+                img.Visibility = Visibility.Visible;
+                Ui.FadeIn(img, 180, 0);
+            }
+            return img;
         }
 
         private static TextBlock Rich(string text, double size, Brush fg)

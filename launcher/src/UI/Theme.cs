@@ -220,6 +220,28 @@ namespace BMVR.Launcher.UI
             tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, TimeSpan.FromMilliseconds(ms * 1.3)) { EasingFunction = ease });
         }
 
+        /// <summary>Mouse wheel: <paramref name="pxPerNotch"/> px a notch instead of WPF's 48, eased over a few frames.</summary>
+        public static void FastWheel(ScrollViewer sv, double pxPerNotch)
+        {
+            double target = 0;
+            bool running = false;
+            void Step(object s, EventArgs e)
+            {
+                double cur = sv.VerticalOffset, d = target - cur;
+                if (Math.Abs(d) < 0.5) { sv.ScrollToVerticalOffset(target); CompositionTarget.Rendering -= Step; running = false; return; }
+                sv.ScrollToVerticalOffset(cur + d * 0.3);
+            }
+            sv.PreviewMouseWheel += (s, e) =>
+            {
+                if (sv.ScrollableHeight <= 0) return;
+                if (!running) target = sv.VerticalOffset;
+                target = Math.Max(0, Math.Min(sv.ScrollableHeight, target - e.Delta / 120.0 * pxPerNotch));
+                e.Handled = true;
+                if (!running) { running = true; CompositionTarget.Rendering += Step; }
+            };
+            sv.ScrollChanged += (s, e) => { if (!running) target = sv.VerticalOffset; };   // scroll bar, keys, ScrollToTop
+        }
+
         public static ScrollViewer Scroll(UIElement content) => new ScrollViewer
         {
             Content = content,

@@ -14,6 +14,8 @@ namespace BMVR.Launcher
         public readonly Prefs Prefs = Prefs.Load();
         public ModInstall Mod { get; private set; }
         public string InstalledRelease { get; private set; }
+        /// <summary>For display: the release, or a dev build's commit and date (ModInstall.InstalledLabel).</summary>
+        public string InstalledLabel { get; private set; }
         public UpdateInfo Updates { get; private set; }
         public bool Checking { get; private set; }
         public bool GameRunning { get; private set; }
@@ -52,6 +54,7 @@ namespace BMVR.Launcher
         public void RefreshMod()
         {
             InstalledRelease = Mod?.InstalledRelease();
+            InstalledLabel = InstalledRelease == null ? null : Mod.InstalledLabel() ?? InstalledRelease;
             ModChanged?.Invoke();
             if (Updates != null && Updates.All.Count > 0)
             {

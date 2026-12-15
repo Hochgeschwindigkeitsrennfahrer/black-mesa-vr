@@ -120,7 +120,7 @@ namespace BMVR.Launcher.UI.Pages
             {
                 title.Title = "READY TO LAUNCH";
                 var rt = OpenXr.Active();
-                subtitle.Text = "Black Mesa VR " + State.InstalledRelease + (rt != null ? "   ·   " + rt.Name : "");
+                subtitle.Text = "Black Mesa VR " + State.InstalledLabel + (rt != null ? "   ·   " + rt.Name : "");
             }
 
             launch.IsEnabled = mod != null && !State.GameRunning && State.InstalledRelease != null;

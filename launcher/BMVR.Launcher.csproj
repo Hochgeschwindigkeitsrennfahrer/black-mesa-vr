@@ -31,6 +31,18 @@
     <InformationalVersion>$(BmvrRelease)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
+  <!-- A dev build names its commit, commit date and build time (shown as "dev 5577039 · built 8 Dec 2026, 13:52"), as the DLL does. -->
+  <Target Name="BmvrGitInfo" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo" Condition="'$(BmvrRelease)' == 'dev build'">
+    <Exec Command="git log -1 --format=%25%25h^|%25%25cs" WorkingDirectory="$(MSBuildThisFileDirectory)" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" Condition="'$(OS)' == 'Windows_NT'">
+      <Output TaskParameter="ConsoleOutput" PropertyName="BmvrGit" />
+    </Exec>
+    <Exec Command="git log -1 --format='%25h|%25cs'" WorkingDirectory="$(MSBuildThisFileDirectory)" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" Condition="'$(OS)' != 'Windows_NT'">
+      <Output TaskParameter="ConsoleOutput" PropertyName="BmvrGit" />
+    </Exec>
+    <PropertyGroup Condition="$(BmvrGit.Contains('|'))">
+      <InformationalVersion>dev build|$(BmvrGit)|$([System.DateTime]::Now.ToString('yyyy-MM-dd HH:mm'))</InformationalVersion>
+    </PropertyGroup>
+  </Target>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

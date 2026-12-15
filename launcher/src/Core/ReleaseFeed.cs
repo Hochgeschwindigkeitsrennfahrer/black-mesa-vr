@@ -75,8 +75,9 @@ namespace BMVR.Launcher.Core
             {
                 var line = raw.Trim();
                 if (line.Length == 0) continue;
-                var img = Regex.Match(line, @"!\[[^\]]*\]\(([^)\s]+)\)");
-                if (img.Success) continue;   // pictures stay on GitHub: the launcher loads nothing the notes point at
+                // Pictures are not part of the summary (the open notes show them: NoteImages). Markdown ![..](..) or
+                // the <img ...> tag GitHub's web editor inserts for an upload.
+                if (Regex.IsMatch(line, @"!\[[^\]]*\]\(([^)\s]+)\)|<img\b", RegexOptions.IgnoreCase)) continue;
                 if (line.StartsWith("#"))
                 {
                     cur = new List<string>();

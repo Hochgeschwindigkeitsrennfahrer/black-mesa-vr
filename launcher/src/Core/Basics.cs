@@ -37,7 +37,13 @@ namespace BMVR.Launcher.Core
             get
             {
                 var a = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>();
-                return a?.InformationalVersion ?? "dev build";
+                var v = a?.InformationalVersion ?? "dev build";
+                // A dev build carries "dev build|commit|commit date|build time" (BMVR.Launcher.csproj, BmvrGitInfo).
+                var p = v.Split('|');
+                if (p.Length < 3) return v;
+                var built = p.Length >= 4 && DateTime.TryParseExact(p[3], "yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var t) ? t : File.GetLastWriteTime(ExePath);
+                return ModInstall.BuildLabel(p[1], built);
             }
         }
 

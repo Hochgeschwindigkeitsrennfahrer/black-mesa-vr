@@ -191,8 +191,12 @@ falls back to Segoe UI, a plain-text title (never a drawn copy of the logo), no 
 
 **Updates: it only tells.** The launcher reads the release list from the GitHub API and says when a newer release is
 out, with a button to the release page (built from the fixed repository name and the tag, never a link from the feed).
-It downloads, installs and runs nothing, and loads no pictures or links from the release notes: if a maintainer's GitHub
-account were ever compromised, the launcher must not become a way to put files on players' machines. Players install a
+It downloads, installs and runs nothing, and opens no links from the release notes: if a maintainer's GitHub account
+were ever compromised, the launcher must not become a way to put files on players' machines. One exception, for
+pictures in release notes, shown only when the player opens a release's notes (`launcher/src/Core/NoteImages.cs`): only
+from GitHub uploads (`github.com/user-attachments/assets/`) or this repo on `raw.githubusercontent.com`, each redirect
+checked against GitHub's file hosts, at most 8 MB, PNG or JPEG by their first bytes, at most 8000 px a side, kept in
+memory only. Anything else (WebP, GIF, other hosts) stays on GitHub. Upload release pictures as PNG or JPEG. Players install a
 release by hand (BMVR_README.txt). The release script puts `BMVR-Launcher.exe` in the zip root, next to `d3d9.dll`.
 
 **Settings:** only VR settings the in-VR panel does not have (they size the eye images, so the game reads them at start):
