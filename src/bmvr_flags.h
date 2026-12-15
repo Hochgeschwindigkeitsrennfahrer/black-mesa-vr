@@ -864,8 +864,8 @@ namespace bmvr
     // spaced copies of the mask blend instead of reading as stacked cards
     // that swing with the head. false = the game's blur.
     extern bool g_GodRayJitter;
-    // God rays (Debug row "God rays sun fixed to the world", not saved, cvar
-    // bmvr_godray_sun_world, default on): the final pass measures distance and
+    // God rays (GodRaySunWorld, Debug row "God rays sun fixed to the world",
+    // cvar bmvr_godray_sun_world, default off): the final pass measures distance and
     // angle around the light on a level plane facing it, not in eye UV
     // (src/vr_godrays.h GodRaySunPatchPs), so the sun disc stays round off
     // the view axis and its rays do not turn with head roll. false = stock.

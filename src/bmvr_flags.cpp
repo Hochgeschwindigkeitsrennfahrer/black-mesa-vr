@@ -417,7 +417,7 @@ namespace bmvr
     float g_GodRayLog = 0.f;
     float g_GodRaySamples = 0.f;
     bool g_GodRayJitter = true;   // user 2026-11-28: layers tilt with head yaw
-    bool g_GodRaySunWorld = true;   // user 2026-12-15: sun disc + rays turn with the head
+    bool g_GodRaySunWorld = false;   // user 2026-12-15 headset: disc steady, but rays at the edge of the view feel weird
     float g_XenFogNoiseSize = 256.f;
     float g_XenFogWorldNear = 300.f;
     float g_XenFogWorldFar = 1200.f;
@@ -1695,6 +1695,8 @@ namespace bmvr
                 if (v >= 0.f && v <= 2.f)
                     g_GodRayBlurScale = v;
             }
+            else if (std::strcmp(n, "GodRaySunWorld") == 0)
+                g_GodRaySunWorld = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GodRayRadialMask") == 0)
                 g_GodRayRadialMask = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GlowCountDepthFix") == 0)
