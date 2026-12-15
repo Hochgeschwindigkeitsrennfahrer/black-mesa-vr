@@ -75,5 +75,6 @@ Docs (READMEs, config example, screenshots) need not follow every change; they g
     support.
 13. **The launcher reads mod output** (`docs/DEVELOPING.md` §6) from `bmvr_session.jsonl` only, never the log's wording:
     a field renamed, removed or changed in meaning bumps the format in `src/bmvr_session_log.cpp` and
-    `launcher/src/Core/Sessions.cs` together. The launcher never downloads, installs or runs anything from GitHub, and
+    `launcher/src/Core/Sessions.cs` together. The launcher never downloads, installs or runs anything from GitHub (only release-note pictures, in memory, under
+    the checks in `launcher/src/Core/NoteImages.cs`), and
     its Settings page never gets a setting the in-VR panel has.

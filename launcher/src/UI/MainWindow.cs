@@ -469,8 +469,8 @@ namespace BMVR.Launcher.UI
 
         private void UpdateFooter()
         {
-            var mod = state.InstalledRelease == null ? "Mod not installed" : "Mod " + state.InstalledRelease;
-            footer.Text = mod + "   ·   Launcher " + AppPaths.Release;
+            var mod = state.InstalledRelease == null ? "Mod not installed" : "Mod " + state.InstalledLabel;
+            footer.Text = mod + "\nLauncher " + AppPaths.Release;
         }
 
         private void OnUpdates()

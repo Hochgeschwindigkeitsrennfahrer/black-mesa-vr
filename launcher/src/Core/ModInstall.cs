@@ -48,7 +48,29 @@ namespace BMVR.Launcher.Core
 
         public static string ReleaseOfDll(string path) => DllInfo(path).Release;
 
-        private sealed class DllFacts { public long Length; public DateTime Written; public string Release, Sha256; }
+        /// <summary>What to show for the installed mod: the release name; for a dev build its commit and compile time
+        /// ("dev 5577039 · built 8 Dec 2026, 13:52"), the DLL's file time when it is older than the build id.</summary>
+        public string InstalledLabel()
+        {
+            var path = Path.Combine(GameDir, DllCopies[0]);
+            try
+            {
+                if (!File.Exists(path)) return null;
+                var f = DllInfo(path);
+                if (f.Release != DevBuild) return f.Release;
+                return BuildLabel(f.Commit, f.Built ?? File.GetLastWriteTime(path));
+            }
+            catch (Exception e) { Log.Warn("reading " + path + ": " + e.Message); return null; }
+        }
+
+        /// <summary>"dev 5577039 · built 8 Dec 2026, 13:52" (local build time); "dev build · built ..." without a commit.</summary>
+        public static string BuildLabel(string commit, DateTime built)
+        {
+            var when = " · built " + built.ToString("d MMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            return (!string.IsNullOrEmpty(commit) && commit != "unknown" ? "dev " + commit : "dev build") + when;
+        }
+
+        private sealed class DllFacts { public long Length; public DateTime Written; public string Release, Sha256, Commit, Date; public DateTime? Built; }
         private static readonly Dictionary<string, DllFacts> dllFacts = new Dictionary<string, DllFacts>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Release name and SHA-256 of a DLL, read once per version of the file (same size and write time): the
@@ -62,6 +84,16 @@ namespace BMVR.Launcher.Core
             string sha;
             using (var h = System.Security.Cryptography.SHA256.Create()) sha = FileUtil.Hex(h.ComputeHash(bytes));
             var facts = new DllFacts { Length = bytes.Length, Written = fi.LastWriteTimeUtc, Release = ReleaseOf(bytes), Sha256 = sha };
+            int id = Find(bytes, "BMVR-BUILD|", 0);   // release|commit|date|compile time, if a DLL ever carries it (none does yet)
+            if (id >= 0)
+            {
+                int end = Array.IndexOf(bytes, (byte)0, id);
+                var parts = Encoding.ASCII.GetString(bytes, id, (end < 0 ? Math.Min(bytes.Length, id + 200) : end) - id).Split('|');
+                if (parts.Length >= 4) { facts.Commit = parts[2]; facts.Date = parts[3]; }
+                // __DATE__ " " __TIME__: "Dec  8 2026 13:52:10"
+                if (parts.Length >= 5 && DateTime.TryParseExact(System.Text.RegularExpressions.Regex.Replace(parts[4], " +", " "), "MMM d yyyy HH:mm:ss",
+                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var built)) facts.Built = built;
+            }
             lock (dllFacts) dllFacts[fi.FullName] = facts;
             return facts;
         }
