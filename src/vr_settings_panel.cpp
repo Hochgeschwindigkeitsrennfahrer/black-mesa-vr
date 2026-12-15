@@ -888,8 +888,9 @@ namespace
             { "God rays steady with head pitch", RowKind::Toggle, "GodRayRadialMask", &bmvr::g_GodRayRadialMask, nullptr, 0, 0, 0, nullptr },
             // User 2026-11-28: the blur's 64 taps read as stacked layers that tilt with head yaw.
             { "God rays smooth layers", RowKind::Toggle, nullptr, &bmvr::g_GodRayJitter, nullptr, 0, 0, 0, nullptr },
-            // User 2026-12-15: the sun disc gets oval off-centre, disc + rays turn with the head.
-            { "God rays sun fixed to the world", RowKind::Toggle, "GodRaySunWorld", &bmvr::g_GodRaySunWorld, nullptr, 0, 0, 0, nullptr },
+            // User 2026-12-15: the sun disc gets oval off-centre. Disc and glow/ray fade apart for A/B.
+            { "God rays: round sun disc", RowKind::Toggle, "GodRayDiscWorld", &bmvr::g_GodRayDiscWorld, nullptr, 0, 0, 0, nullptr },
+            { "God rays: level glow + ray fade", RowKind::Toggle, "GodRayFadeWorld", &bmvr::g_GodRayFadeWorld, nullptr, 0, 0, 0, nullptr },
             { "God rays samples (test)", RowKind::Choice, nullptr, nullptr, &bmvr::g_GodRaySamples, 1.f, 0.f, 3.f, "Game|32|16|128" },
             { "God rays blur size", RowKind::Choice, "GodRayBlurScale", nullptr, &bmvr::g_GodRayBlurScale, 1.f, 0.f, 2.f, "Full|Half|Quarter" },
             { "LIGHTS & FRAME", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },

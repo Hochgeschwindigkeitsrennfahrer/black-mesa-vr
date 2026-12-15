@@ -4568,9 +4568,9 @@ namespace dxvk {
     if (ps && (ps->bmvrGrBlur || ps->bmvrGrFinal)) {
       if (ps->bmvrGrBlur)
         bmvr::GodRayNoteBlur(eye, m_state.psConsts->fConsts[10].data);
-      // GodRaySunWorld: the final pass measures the sun disc + rays on a
+      // GodRayDiscWorld / GodRayFadeWorld: the final pass measures the sun disc / glow fade on a
       // level plane facing the light (vr_godrays.h GodRaySunPatchPs).
-      if (ps->bmvrGrFinal && bmvr::g_GodRaySunWorld && !ps->bmvrGrSunFailed && !ps->bmvrGrSunCode.empty()) {
+      if (ps->bmvrGrFinal && (bmvr::g_GodRayDiscWorld || bmvr::g_GodRayFadeWorld) && !ps->bmvrGrSunFailed && !ps->bmvrGrSunCode.empty()) {
         const auto& pc = m_state.psConsts->fConsts;
         if (bmvr::g_GodRayLog >= 1.f)
           bmvr::Log("God rays trace: final eye %d c10 %.3f %.3f %.4f %.3f c11.w %.3f c14 %.3f %.3f %.3f %.3f c15 %.3f %.3f %.3f %.3f gTime %.2f",
@@ -4580,7 +4580,7 @@ namespace dxvk {
         float m[16];
         for (uint32_t r = 0; r < 4; r++)
           std::memcpy(m + r * 4, pc[52 + r].data, sizeof(float) * 4);
-        float c[12];
+        float c[16];
         if (bmvr::GodRaySunConstants(eye, pc[10].data, pc[51].data, m, c)) {
           if (ps->bmvrGrSunPs == nullptr) {
             IDirect3DPixelShader9* created = nullptr;
@@ -4598,7 +4598,7 @@ namespace dxvk {
             saved.psSwapped = true;
             SetPixelShader(ps->bmvrGrSunPs.ptr());
             SetShaderConstants<DxsoProgramTypes::PixelShader, D3D9ConstantType::Float>(
-              bmvr::kGodRaySunConstReg, c, 3);
+              bmvr::kGodRaySunConstReg, c, 4);
             any = true;
           }
         }

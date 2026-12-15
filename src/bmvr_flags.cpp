@@ -417,7 +417,10 @@ namespace bmvr
     float g_GodRayLog = 0.f;
     float g_GodRaySamples = 0.f;
     bool g_GodRayJitter = true;   // user 2026-11-28: layers tilt with head yaw
-    bool g_GodRaySunWorld = false;   // user 2026-12-15 headset: disc steady, but rays at the edge of the view feel weird
+    // Both on (user 2026-12-15 headset): disc steady, but the rays at the edge
+    // of the view feel weird. Split to judge them apart.
+    bool g_GodRayDiscWorld = false;
+    bool g_GodRayFadeWorld = false;
     float g_XenFogNoiseSize = 256.f;
     float g_XenFogWorldNear = 300.f;
     float g_XenFogWorldFar = 1200.f;
@@ -1695,8 +1698,10 @@ namespace bmvr
                 if (v >= 0.f && v <= 2.f)
                     g_GodRayBlurScale = v;
             }
-            else if (std::strcmp(n, "GodRaySunWorld") == 0)
-                g_GodRaySunWorld = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "GodRayDiscWorld") == 0)
+                g_GodRayDiscWorld = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "GodRayFadeWorld") == 0)
+                g_GodRayFadeWorld = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GodRayRadialMask") == 0)
                 g_GodRayRadialMask = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GlowCountDepthFix") == 0)

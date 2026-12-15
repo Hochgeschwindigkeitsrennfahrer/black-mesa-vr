@@ -313,12 +313,12 @@ namespace bmvr
         if (!GodRayIsFinalPs(t))
             return false;
         const ShaderLayout s = ScanShader(t);
-        if (s.end == 0 || s.firstCode == 0 || s.maxTemp >= 30 || s.maxConst >= kGodRaySunConstReg)
+        if (s.end == 0 || s.firstCode == 0 || s.maxTemp >= 29 || s.maxConst >= kGodRaySunConstReg)
             return false;
-        const uint32_t Q = s.maxTemp + 1, V = s.maxTemp + 2;
+        const uint32_t Q = s.maxTemp + 1, V = s.maxTemp + 2, D = s.maxTemp + 3;
         // M = the texcoord input (register type 1) read next to c10.
         int M = -1;
-        int replaced = 0;
+        int replaced = 0, fades = 0;
         out.assign(t, t + s.end + 1);
         for (size_t i = s.firstCode; i < s.end; )
         {
@@ -349,13 +349,22 @@ namespace bmvr
                     ++replaced;
                 }
             }
+            // The falloff: pow rN, distance, c11.w -> our own distance rD.x
+            else if (op == 0x20 && len == 3 && RegType(out[i + 3]) == 2 && RegNum(out[i + 3]) == 11)
+            {
+                if (RegType(out[i + 2]) != 0 || replaced == 0)
+                    return out.clear(), false;
+                out[i + 2] = 0x80000000u | D;
+                ++fades;
+            }
             i += 1 + len;
         }
-        if (M < 0 || replaced == 0)
+        if (M < 0 || replaced == 0 || fades != 1)
             return out.clear(), false;
         const uint32_t vM = 0x90E40000u | static_cast<uint32_t>(M);
         const uint32_t cA = 0xA0000000u | kGodRaySunConstReg;
-        const uint32_t rQ = 0x80000000u | Q, rV = 0x80000000u | V;
+        const uint32_t rQ = 0x80000000u | Q, rV = 0x80000000u | V, rD = 0x80000000u | D;
+        const uint32_t cS = cA + 3;   // x = disc, y = fade (1 = level plane, 0 = stock), z = 0, w = 1e-12
         const uint32_t prologue[] = {
             0x0400005Au, rQ | 0x00010000u, vM, cA | 0x00E40000u, cA | 0x00AA0000u,               // dp2add rQ.x, vM, c107, c107.z
             0x0400005Au, rQ | 0x00020000u, vM, (cA + 1) | 0x00E40000u, (cA + 1) | 0x00AA0000u,   // dp2add rQ.y, vM, c108, c108.z
@@ -363,14 +372,23 @@ namespace bmvr
             0x0300000Bu, rQ | 0x00010000u, rQ | 0x00000000u, cA | 0x00FF0000u,                    // max rQ.x, rQ.x, c107.w
             0x02000006u, rQ | 0x00080000u, rQ | 0x00000000u,                                       // rcp rQ.w, rQ.x
             0x04000004u, rV | 0x00030000u, rQ | 0x00A90000u, rQ | 0x00FF0000u, 0xA0E4000Au,       // mad rV.xy, rQ.yzzz, rQ.w, c10
+            0x04000012u, rD | 0x00030000u, cS | 0x00550000u, rV | 0x00E40000u, vM,                // lrp rD.xy, c110.y, rV, vM
+            0x04000012u, rV | 0x00030000u, cS | 0x00000000u, rV | 0x00E40000u, vM,                // lrp rV.xy, c110.x, rV, vM
+            // rD.x = the game's distance: |(rD - c10) * (c10.w, 1)|, at least 1e-6
+            0x03000002u, rD | 0x00030000u, rD | 0x00E40000u, 0xA1E4000Au,                         // add rD.xy, rD, -c10
+            0x03000005u, rD | 0x00010000u, rD | 0x00000000u, 0xA0FF000Au,                         // mul rD.x, rD.x, c10.w
+            0x0400005Au, rD | 0x00010000u, rD | 0x00E40000u, rD | 0x00E40000u, cS | 0x00AA0000u,  // dp2add rD.x, rD, rD, c110.z
+            0x0300000Bu, rD | 0x00010000u, rD | 0x00000000u, cS | 0x00FF0000u,                    // max rD.x, rD.x, c110.w
+            0x02000007u, rD | 0x00010000u, rD | 0x00000000u,                                       // rsq rD.x, rD.x
+            0x02000006u, rD | 0x00010000u, rD | 0x00000000u,                                       // rcp rD.x, rD.x
         };
         out.insert(out.begin() + static_cast<std::ptrdiff_t>(s.firstCode), std::begin(prologue), std::end(prologue));
         return true;
     }
 
-    bool GodRaySunConstants(int eye, const float c10[4], const float c51[4], const float m[16], float out[12])
+    bool GodRaySunConstants(int eye, const float c10[4], const float c51[4], const float m[16], float out[16])
     {
-        if (!g_GodRaySunWorld || (eye != 1 && eye != 2) || !std::isfinite(c10[0]) || !std::isfinite(c10[1]))
+        if ((!g_GodRayDiscWorld && !g_GodRayFadeWorld) || (eye != 1 && eye != 2) || !std::isfinite(c10[0]) || !std::isfinite(c10[1]))
             return false;
         // Same check as the mask: c55 must be a projection's w row (w the
         // same over the screen), else these are not this view's constants.
@@ -444,9 +462,14 @@ namespace bmvr
         out[3] = 0.02f;   // ~89 deg from the light: pushed far off instead of mirrored
         row(right, 1.f / spanU, out + 4);
         row(up, -1.f / spanV, out + 8);
+        out[12] = g_GodRayDiscWorld ? 1.f : 0.f;
+        out[13] = g_GodRayFadeWorld ? 1.f : 0.f;
+        out[14] = 0.f;
+        out[15] = 1e-12f;
         if (TraceTake())
-            Game::logMsg("God rays trace %u: sun plane eye %d uv %.3f,%.3f dir (%.3f %.3f %.3f) eye (%.0f %.0f %.0f) span %.3f x %.3f",
-                g_TraceSeq, eye, c10[0], c10[1], n[0], n[1], n[2], c51[0], c51[1], c51[2], spanU, spanV);
+            Game::logMsg("God rays trace %u: sun plane eye %d uv %.3f,%.3f dir (%.3f %.3f %.3f) eye (%.0f %.0f %.0f) span %.3f x %.3f disc %d fade %d",
+                g_TraceSeq, eye, c10[0], c10[1], n[0], n[1], n[2], c51[0], c51[1], c51[2], spanU, spanV,
+                int(g_GodRayDiscWorld), int(g_GodRayFadeWorld));
         return true;
     }
 
