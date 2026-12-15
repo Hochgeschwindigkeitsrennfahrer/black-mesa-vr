@@ -417,6 +417,7 @@ namespace bmvr
     float g_GodRayLog = 0.f;
     float g_GodRaySamples = 0.f;
     bool g_GodRayJitter = true;   // user 2026-11-28: layers tilt with head yaw
+    bool g_GodRaySunWorld = true;   // user 2026-12-15: sun disc + rays turn with the head
     float g_XenFogNoiseSize = 256.f;
     float g_XenFogWorldNear = 300.f;
     float g_XenFogWorldFar = 1200.f;

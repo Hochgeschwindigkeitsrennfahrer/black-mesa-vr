@@ -211,6 +211,11 @@ namespace dxvk {
     bool bmvrGrJitterFailed = false;
     // BMVR: god ray final PS (reads the blur result; vr_godrays.h).
     bool bmvrGrFinal = false;
+    // BMVR: sun-plane copy of this final PS (bmvr::GodRaySunPatchPs), made on
+    // first use like the jittered blur.
+    std::vector<uint32_t> bmvrGrSunCode;
+    Com<D3D9PixelShader, false> bmvrGrSunPs;
+    bool bmvrGrSunFailed = false;
 
   };
 

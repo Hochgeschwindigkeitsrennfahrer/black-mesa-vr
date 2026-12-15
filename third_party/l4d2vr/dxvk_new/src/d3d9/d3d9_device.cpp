@@ -4568,6 +4568,41 @@ namespace dxvk {
     if (ps && (ps->bmvrGrBlur || ps->bmvrGrFinal)) {
       if (ps->bmvrGrBlur)
         bmvr::GodRayNoteBlur(eye, m_state.psConsts->fConsts[10].data);
+      // GodRaySunWorld: the final pass measures the sun disc + rays on a
+      // level plane facing the light (vr_godrays.h GodRaySunPatchPs).
+      if (ps->bmvrGrFinal && bmvr::g_GodRaySunWorld && !ps->bmvrGrSunFailed && !ps->bmvrGrSunCode.empty()) {
+        const auto& pc = m_state.psConsts->fConsts;
+        if (bmvr::g_GodRayLog >= 1.f)
+          bmvr::Log("God rays trace: final eye %d c10 %.3f %.3f %.4f %.3f c11.w %.3f c14 %.3f %.3f %.3f %.3f c15 %.3f %.3f %.3f %.3f gTime %.2f",
+            eye, pc[10].data[0], pc[10].data[1], pc[10].data[2], pc[10].data[3], pc[11].data[3],
+            pc[14].data[0], pc[14].data[1], pc[14].data[2], pc[14].data[3],
+            pc[15].data[0], pc[15].data[1], pc[15].data[2], pc[15].data[3], pc[17].data[0]);
+        float m[16];
+        for (uint32_t r = 0; r < 4; r++)
+          std::memcpy(m + r * 4, pc[52 + r].data, sizeof(float) * 4);
+        float c[12];
+        if (bmvr::GodRaySunConstants(eye, pc[10].data, pc[51].data, m, c)) {
+          if (ps->bmvrGrSunPs == nullptr) {
+            IDirect3DPixelShader9* created = nullptr;
+            if (FAILED(CreatePixelShader(reinterpret_cast<const DWORD*>(ps->bmvrGrSunCode.data()), &created)) || !created) {
+              ps->bmvrGrSunFailed = true;
+              bmvr::Log("God rays: sun-plane final shader rejected, game's final pass kept");
+            } else {
+              ps->bmvrGrSunPs = static_cast<D3D9PixelShader*>(created);
+              created->Release();
+              bmvr::Log("God rays: sun-plane final pass on (%u tokens)", unsigned(ps->bmvrGrSunCode.size()));
+            }
+          }
+          if (ps->bmvrGrSunPs != nullptr) {
+            saved.ps = ps;
+            saved.psSwapped = true;
+            SetPixelShader(ps->bmvrGrSunPs.ptr());
+            SetShaderConstants<DxsoProgramTypes::PixelShader, D3D9ConstantType::Float>(
+              bmvr::kGodRaySunConstReg, c, 3);
+            any = true;
+          }
+        }
+      }
       // GodRayJitter: the blur's taps start at a per-pixel offset.
       if (ps->bmvrGrBlur && bmvr::g_GodRayJitter && !ps->bmvrGrJitterFailed && !ps->bmvrGrJitterCode.empty()) {
         if (ps->bmvrGrJitterPs == nullptr) {
@@ -5701,9 +5736,13 @@ namespace dxvk {
     }
     shader->bmvrGrFinal = bmvr::GodRayIsFinalPs(reinterpret_cast<const uint32_t*>(pFunction));
     if (shader->bmvrGrFinal) {
+      // A sun-plane copy is itself recognised as a final PS; it reads no vM
+      // next to c10 any more, so its own patch fails and it gets no copy.
+      const bool sun = bmvr::GodRaySunPatchPs(reinterpret_cast<const uint32_t*>(pFunction), shader->bmvrGrSunCode);
       static std::atomic<int> s_finalLogs{0};
       if (s_finalLogs.fetch_add(1) < 8)
-        bmvr::Log("God rays: final PS %p recognised (%u bytes)", (void*)shader, unsigned(bytecodeLength));
+        bmvr::Log("God rays: final PS %p recognised (%u bytes)%s", (void*)shader, unsigned(bytecodeLength),
+          sun ? ", sun-plane copy ready" : "");
     }
     *ppShader = ref(shader);
 

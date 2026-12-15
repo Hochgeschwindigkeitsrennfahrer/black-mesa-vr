@@ -373,6 +373,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_GodRayRadialMask, nullptr },
             { "bmvr_godray_jitter", "VR: god ray blur starts each pixel's taps at a per-pixel offset (0 = stock: the taps show as stacked layers that swing with the head)",
               Kind::Bool, 0.f, 1.f, &g_GodRayJitter, nullptr },
+            { "bmvr_godray_sun_world", "VR: sun disc + rays measured around the light on a level plane facing it (0 = stock eye UV: the disc gets oval off-centre, the rays turn with head roll)",
+              Kind::Bool, 0.f, 1.f, &g_GodRaySunWorld, nullptr },
             { "bmvr_godray_samples", "VR test: god ray taps 0 = game's (64), 1 = 32, 2 = 16, 3 = 128; only while in a level, the game's value is put back on level shutdown",
               Kind::Float, 0.f, 3.f, nullptr, &g_GodRaySamples },
             { "bmvr_godray_blur_scale", "VR: god ray blur size: 0 full (stock), 1 half, 2 quarter (default)",
