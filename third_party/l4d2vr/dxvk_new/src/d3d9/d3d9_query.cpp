@@ -1,3 +1,4 @@
+#include "bmvr_guntrace.h"   // TEMP guntrace
 #include "d3d9_query.h"
 
 #include "d3d9_device.h"
@@ -97,6 +98,8 @@ namespace dxvk {
 
   HRESULT STDMETHODCALLTYPE D3D9Query::Issue(DWORD dwIssueFlags) {
     // Note: No need to submit to CS if we don't do anything!
+    if (m_queryType == D3DQUERYTYPE_OCCLUSION && (dwIssueFlags == D3DISSUE_BEGIN || dwIssueFlags == D3DISSUE_END))
+      bmvr::guntrace::NoteGameQuery(dwIssueFlags == D3DISSUE_BEGIN);   // TEMP guntrace
 
     if (dwIssueFlags == D3DISSUE_BEGIN) {
       if (QueryBeginnable(m_queryType)) {

@@ -359,11 +359,27 @@ static const void* ScaledPixelVisParams(const void* params, PixelVisParamsCopy& 
     return &copy;
 }
 
+static const float* GunTraceViewOrigin();   // TEMP guntrace
 static float __fastcall PixelVisFractionStats(void* ecx, void* edx, const void* params, void* handle)
 {
     (void)edx;
     PixelVisParamsCopy scaled;
     params = ScaledPixelVisParams(params, scaled);
+    if (params && Hooks::m_VR && GunTraceViewOrigin())   // TEMP guntrace
+    {
+        PixelVisParamsCopy p{};
+        float o[3] = {};
+        bool ok = false;
+        BMVR_TRY
+        {
+            std::memcpy(&p, params, sizeof(p));
+            std::memcpy(o, GunTraceViewOrigin(), sizeof(o));
+            ok = true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        if (ok)
+            bmvr::guntrace::NoteGlow(Hooks::m_VR->m_StereoEye, p.position, p.proxySize, p.proxyAspect, p.bSizeInScreenspace, o);
+    }
     const bool smooth = bmvr::g_GlowSmooth > 0.f;
     if (!smooth && !g_PixelVisStatsOn && !bmvr::glowtrace::Active())
         return g_OrigPixelVisFraction(ecx, params, handle);
@@ -687,6 +703,7 @@ static float g_FlareAngleFade = 1.f;
 static float g_FlareRoll = 0.f;
 // client CurrentViewOrigin() global: the view of the pass being drawn.
 static const float* g_ClientViewOrigin = nullptr;
+static const float* GunTraceViewOrigin() { return g_ClientViewOrigin; }   // TEMP guntrace
 
 // Diagnostic, BMVR_FLARE_LOG=1: what a lens flare's position is computed from.
 // One line per flare and eye when the projection or on-screen state changes,
@@ -16127,8 +16144,16 @@ namespace
     }
 }
 
+static std::atomic<bool> g_MatBindAudit{ false };   // TEMP guntrace: audits want the names
+const char* bmvr::guntrace::MaterialName(const void* material)   // TEMP guntrace
+{
+    return SehMaterialName(static_cast<IMaterial*>(const_cast<void*>(material)));
+}
+
 void Hooks::SetMatBindHooks(bool on)
 {
+    g_MatBindAudit.store(on, std::memory_order_relaxed);   // TEMP guntrace
+    on = true;   // TEMP guntrace: every draw's material
     for (Hook<tMatBind>* hk : { &hkMatBind, &hkMatBindQueued })
     {
         if (!hk->pTarget || hk->isEnabled == on)
@@ -16143,7 +16168,9 @@ void __fastcall Hooks::dMatBind(void* ecx, void* edx, IMaterial* material, void*
     BMVR_PROF("hook MatBind");
     (void)edx;
     // Enabled only while an audit runs: names the material of each draw.
-    BmvrAuditNoteMaterial(SehMaterialName(material));
+    bmvr::guntrace::NoteMaterial(material);   // TEMP guntrace
+    if (g_MatBindAudit.load(std::memory_order_relaxed))
+        BmvrAuditNoteMaterial(SehMaterialName(material));
     void* slot = SehContextVtableSlot(ecx, Offsets::kIMatRenderContext_Bind);
     if (hkMatBindQueued.fOriginal && slot == hkMatBindQueued.pTarget)
         hkMatBindQueued.fOriginal(ecx, material, proxyData);
@@ -17305,12 +17332,16 @@ void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int 
         t_GunTraceRefCount = 0;
         m_VR->QueueGunTracePass(true, nullptr, 0);
     }
+    if (m_VR)
+        m_VR->QueueViewmodelDraws(true);
     hkDrawViewModelList.fOriginal(ecx, list, flags);
     if (gunTrace)
         m_VR->QueueGunTracePass(false, t_GunTraceRefs, t_GunTraceRefCount);
     // The opaque list (flags 0), drawn inside the viewmodel stencil setup.
     if (flags == 0 && t_ViewmodelDraws == before)
         DrawGameHandsNoGun(ecx);
+    if (m_VR)
+        m_VR->QueueViewmodelDraws(false);
 }
 
 void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, const ModelRenderInfo_t& info, void* pCustomBoneToWorld)

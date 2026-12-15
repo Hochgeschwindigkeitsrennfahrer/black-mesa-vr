@@ -1126,7 +1126,18 @@ namespace dxvk {
     void BmvrSetMsaaEyeRetired(IDirect3DSurface9* color, IDirect3DSurface9* depth, bool retire);
     void BmvrResolveMsaaForSample(D3D9CommonTexture* tex, bool force = false);
     void BmvrResolvePendingDepth();
+    // Held weapon: its draws wait for a missing pipeline instead of being skipped.
+    void BmvrWaitPipelines(bool wait);
+    bool m_bmvrWaitPipelines = false;
     void BmvrGunTraceDraw(uint32_t prims);   // TEMP guntrace
+    void BmvrGunTraceCheckpoint(bool force = false);   // TEMP guntrace
+    // The depth texture the next draw really uses (BindFramebuffer's eye MSAA
+    // rules): route 0 = the bound one, 1 = its 1x stand-in image, 2 = the eye's
+    // own depth although another one is bound, 3 = none (dropped).
+    D3D9CommonTexture* BmvrGunTraceDepth(uint32_t& route, uint32_t& samples);
+    void BmvrGunTraceQuad(float v, bool write);
+    void BmvrGunTraceDepthRange(float v);
+    bool BmvrGunTraceBegin(uint32_t prims);
 
     // BMVR PostCopySwap: a full eye -> _rt_FullFrameFB copy armed by the mod
     // (bmvr::g_PostSwapArmThread) swaps the two images' storage instead. The

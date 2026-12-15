@@ -1630,6 +1630,9 @@ public:
     IDirect3DSurface9* ColorTargetForStereoEye(int stereoEye) const;
     // Eye MSAA: post chain of the eye this thread is drawing runs on its 1x resolve.
     void RetireMsaaEyeForPost();
+    // Brackets the held weapon's draws: they wait for a pipeline that is not
+    // compiled yet (new light count, 1x/2x eye) instead of being skipped.
+    void QueueViewmodelDraws(bool begin);
     // TEMP guntrace: marks a viewmodel pass in the queued draw stream (multicore only).
     void QueueGunTracePass(bool begin, const void* memRefs, int memRefCount);
     // "MSAA skips particles": the main view's translucent pass is done and held-back particles

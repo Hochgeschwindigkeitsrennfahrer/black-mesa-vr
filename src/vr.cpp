@@ -1230,6 +1230,12 @@ namespace
     // "Hide Xen fog" is on: the skip needs each draw's material name.
     void DebugSkipHooksUpdate()
     {
+        static DWORD s_bindAsk;   // TEMP guntrace: the Bind hooks are created lazily, keep them on
+        if (GetTickCount() - s_bindAsk > 1000)
+        {
+            s_bindAsk = GetTickCount();
+            Hooks::SetMatBindHooks(bmvr::g_DebugHideXog >= 0.5f);
+        }
         static int s_on = -1;
         const bool want = bmvr::g_DebugHideXog >= 0.5f;
         if (static_cast<int>(want) == s_on)
@@ -3652,6 +3658,57 @@ private:
     VR::HandDrawSnap m_hands{};
     std::atomic<int> m_refs{ 0 };
 };
+
+void BmvrSetWaitPipelines(IDirect3DDevice9* device, bool wait);   // d3d9_device.cpp
+
+static void ViewmodelDrawsNow(bool begin)
+{
+    IDirect3DDevice9* device = nullptr;
+    if (!g_D3DVR9 || FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
+        return;
+    BmvrSetWaitPipelines(device, begin);
+    device->Release();
+}
+
+// Start / end of the held weapon's draws in the queued stream.
+class ViewmodelDrawsFunctor : public CFunctor
+{
+public:
+    explicit ViewmodelDrawsFunctor(bool begin) : m_begin(begin) {}
+    int AddRef() override { return m_refs.fetch_add(1, std::memory_order_relaxed) + 1; }
+    int Release() override
+    {
+        const int n = m_refs.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        if (n == 0)
+            delete this;
+        return n;
+    }
+    void operator()() override { ViewmodelDrawsNow(m_begin); }
+
+private:
+    bool m_begin;
+    std::atomic<int> m_refs{ 0 };
+};
+
+// DXVK drops a draw whose pipeline is still being compiled (enableAsync). For
+// the gun that was a one-frame gap in one eye each time its light count or the
+// eye's sample count was new. Only the gun waits; the world keeps compiling in
+// the background.
+void VR::QueueViewmodelDraws(bool begin)
+{
+    if (!m_IsVREnabled)
+        return;
+    if (!McPipelineEnabled())
+    {
+        ViewmodelDrawsNow(begin);
+        return;
+    }
+    auto* functor = new (std::nothrow) ViewmodelDrawsFunctor(begin);
+    if (!functor)
+        return;
+    functor->AddRef();
+    QueueMcMatFunctor(functor, "QueueViewmodelDraws");
+}
 
 // TEMP guntrace: start / end of one viewmodel pass, played back in draw order.
 class GunTraceFunctor : public CFunctor
@@ -17061,6 +17118,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             EngineOffHand::t_GlovePin[side].shift[1] = pinShift[phys].y;
             EngineOffHand::t_GlovePin[side].shift[2] = pinShift[phys].z;
         }
+        BmvrSetWaitPipelines(device, true);   // as the gun: never skipped for a missing pipeline
         drewGloves = g_VrGloves.DrawForEye(
             device,
             stereoEye,
@@ -17081,6 +17139,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             m_StereoZNear,
             m_StereoZFar,
             stereoEye == 0);
+        BmvrSetWaitPipelines(device, false);
         static int s_gloveDepthLog;
         if (s_gloveDepthLog < 4)
         {

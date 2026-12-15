@@ -7,6 +7,8 @@
 #include "dxvk_pipemanager.h"
 #include "dxvk_state_cache.h"
 
+namespace bmvr { void Log(const char* fmt, ...); }
+
 extern "C" volatile long g_BmvrPipelineInstances;
 extern "C" volatile long g_BmvrPipelineCompiles;
 
@@ -1093,10 +1095,36 @@ namespace dxvk {
   }
 
 
+  // BMVR: a held weapon / glove draw met a pipeline that was not compiled yet.
+  // ms < 0: the draw was skipped. cached: see DxvkStateCache::bmvrLookup.
+  static void bmvrNoteHeldPipeline(double ms, int cached, const DxvkGraphicsPipelineStateInfo& state, const void* pipe) {
+    static std::atomic<uint32_t> s_count = { 0u };
+    const uint32_t n = ++s_count;
+    if (n > 400)
+      return;
+    static const char* const kCached[] = { "shader pair not in the cache file", "new state for a cached shader pair", "IN the cache file, not compiled yet", "cache off" };
+    char sc[200];
+    size_t len = 0;
+    sc[0] = 0;
+    for (uint32_t i = 0; i < MaxNumSpecConstants && len < sizeof(sc) - 16; i++)
+      if (state.sc.specConstants[i])
+        len += std::snprintf(sc + len, sizeof(sc) - len, " %u:%x", i, state.sc.specConstants[i]);
+    bmvr::Log("Held pipeline #%u: %s %.1f ms | %s | pipe=%p samples=%u spec%s", n, ms < 0.0 ? "SKIPPED" : "waited", ms < 0.0 ? 0.0 : ms,
+      kCached[cached & 3], pipe, uint32_t(state.ms.sampleCount()), sc);
+  }
+
+  // Headless A/B: BMVR_GUN_ASYNC=1 = old behaviour (the draws may be skipped).
+  static bool bmvrHeldWaits() {
+    static const bool s_wait = env::getEnvVar("BMVR_GUN_ASYNC") != "1";
+    return s_wait;
+  }
+
+
   DxvkGraphicsPipelineHandle DxvkGraphicsPipeline::getPipelineHandle(
         const DxvkGraphicsPipelineStateInfo& state,
         const bool                           async,
-        const DxvkDepthStencilState&         dynDs) {
+        const DxvkDepthStencilState&         dynDs,
+              bool                           bmvrHeld) {
     DxvkGraphicsPipelineInstance* instance = this->findInstance(state);
 
     if (unlikely(!instance)) {
@@ -1104,7 +1132,7 @@ namespace dxvk {
       if (!this->validatePipelineState(state, true))
         return DxvkGraphicsPipelineHandle();
 
-      const bool useAsync = async && m_device->config().enableAsync && env::getEnvVar("DXVK_ASYNC") != "0";
+      const bool useAsync = async && !(bmvrHeld && bmvrHeldWaits()) && m_device->config().enableAsync && env::getEnvVar("DXVK_ASYNC") != "0";
 
     // Prevent other threads from adding new instances and check again
       std::unique_lock<dxvk::mutex> lock(useAsync ? m_asyncMutex : m_mutex);
@@ -1117,6 +1145,9 @@ namespace dxvk {
 
           m_workers->compileGraphicsPipeline(this, state, DxvkPipelinePriority::High);
 
+          if (bmvrHeld)
+            bmvrNoteHeldPipeline(-1.0, this->bmvrCacheLookup(state), state, this);
+
           return DxvkGraphicsPipelineHandle();
         }
 
@@ -1124,7 +1155,11 @@ namespace dxvk {
         // Keep pipeline object locked, at worst we're going to stall
         // a state cache worker and the current thread needs priority.
         bool canCreateBasePipeline = this->canCreateBasePipeline(state);
+        const auto bmvrT0 = dxvk::high_resolution_clock::now();
         instance = this->createInstance(state, canCreateBasePipeline);
+        if (bmvrHeld)
+          bmvrNoteHeldPipeline(std::chrono::duration<double, std::milli>(dxvk::high_resolution_clock::now() - bmvrT0).count(),
+            this->bmvrCacheLookup(state), state, this);
 
         // Unlock here since we may dispatch the pipeline to a worker,
         // which will then acquire it to increment the use counter.
@@ -1698,6 +1733,15 @@ namespace dxvk {
     if (m_shaders.fs)  builder.addLayout(m_shaders.fs->getLayout());
 
     return builder;
+  }
+
+
+  int DxvkGraphicsPipeline::bmvrCacheLookup(const DxvkGraphicsPipelineStateInfo& state) const {
+    DxvkStateCacheKey key;
+    if (m_shaders.vs != nullptr) key.vs = m_shaders.vs->getShaderKey();
+    if (m_shaders.gs != nullptr) key.gs = m_shaders.gs->getShaderKey();
+    if (m_shaders.fs != nullptr) key.fs = m_shaders.fs->getShaderKey();
+    return m_stateCache->bmvrLookup(key, state);
   }
 
 

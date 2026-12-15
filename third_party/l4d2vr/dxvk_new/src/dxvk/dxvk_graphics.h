@@ -570,7 +570,8 @@ namespace dxvk {
     DxvkGraphicsPipelineHandle getPipelineHandle(
       const DxvkGraphicsPipelineStateInfo&    state,
             bool                              async,
-      const DxvkDepthStencilState&            dynDs = { });
+      const DxvkDepthStencilState&            dynDs = { },
+            bool                              bmvrHeld = false);
 
     
     /**
@@ -702,6 +703,8 @@ namespace dxvk {
             bool                           trusted) const;
 
     DxvkPipelineLayoutBuilder buildPipelineLayout() const;
+
+    int bmvrCacheLookup(const DxvkGraphicsPipelineStateInfo& state) const;
 
     void writePipelineStateToCache(
       const DxvkGraphicsPipelineStateInfo& state,
