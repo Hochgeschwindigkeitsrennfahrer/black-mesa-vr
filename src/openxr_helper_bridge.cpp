@@ -599,13 +599,14 @@ bool L4D2VR_ReadOpenXrHelperSubmittedFrames(uint32_t& submittedFrames)
     return true;
 }
 
-void L4D2VR_PublishOpenXrHelperReadWait(uint32_t capUs)
+void L4D2VR_PublishOpenXrHelperReadWait(uint32_t capUs, bool stopBeforePickup, uint32_t phaseMode)
 {
     std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
     L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
     if (!state)
         return;
-    const uint32_t v = 0x80000000u | (capUs > 0xFFFFu ? 0xFFFFu : capUs);
+    const uint32_t v = 0x80000000u | (capUs > 0xFFFFu ? 0xFFFFu : capUs)
+        | (stopBeforePickup ? 0x10000u : 0u) | ((phaseMode & 3u) << 17);
     if (state->helperReadWaitUs != v)
     {
         state->helperReadWaitUs = v;

@@ -534,6 +534,8 @@ namespace bmvr
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
     float g_HelperReadWaitMs = 4.0f;  // developer A/B row (2026-12-14, phase drift; 1.5 too short in the headset, user; 4 default by the user 2026-12-15): helper waits <= this for a pair landing just after its read; 0 = off
+    bool g_HelperWaitStopsEarly = true;   // TEMP A/B (2026-12-15): that wait ends before SteamVR's pick-up point
+    float g_HelperPhaseMode = 0.f;        // TEMP A/B (2026-12-15): 0 off, 1 keep fast, 2 force blocked (never loaded)
     bool g_HandoffThread = true;      // developer A/B row (user 2026-12-13, gun/HUD judder); off = poll-only handoff
     bool g_McDupSkip = true;          // 21b1748 behaviour; off = A/B against the old fallback
     bool g_ShotgunTwoShells = false;  // Simulation preset: one shell per push (user 2026-12-12; was on since 2026-11-30)
@@ -2253,6 +2255,10 @@ namespace bmvr
                 if (v >= 0.f && v <= 8.f)
                     g_HelperReadWaitMs = v;
             }
+            else if (std::strcmp(n, "HelperWaitStopsEarly") == 0)
+                g_HelperWaitStopsEarly = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HelperPhaseMode") == 0)
+                g_HelperPhaseMode = atof(val) == 1.0 ? 1.f : 0.f;   // force blocked is for one session only
             else if (std::strcmp(n, "HandoffThread") == 0)
                 g_HandoffThread = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "McDupSkip") == 0)

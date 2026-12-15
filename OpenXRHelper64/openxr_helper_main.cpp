@@ -243,10 +243,13 @@ namespace
             return m_CapUs / 1000.0;
         }
 
-        void End(Logger& log, double nowMs, double waitedMs, bool caught)
+        // shortened = the pick-up point cut this wait: a timeout then says
+        // nothing about the game's rate, so it does not count for a pause.
+        void End(Logger& log, double nowMs, double waitedMs, bool caught, bool shortened)
         {
             ++m_Waits;
-            m_History = (m_History << 1) | (caught ? 0u : 1u);
+            if (caught || !shortened)
+                m_History = (m_History << 1) | (caught ? 0u : 1u);
             if (caught)
             {
                 m_LastNewMs = nowMs;
@@ -413,6 +416,162 @@ namespace
         uint32_t m_Run = 0, m_Count = 0, m_Switches = 0, m_Dumps = 0;
     };
     StepTiming g_StepTiming;
+
+    // TEMP A/B (2026-12-15). SteamVR picks frames up at one point per display
+    // period (xrEndFrame returns there). Submitting just past it makes
+    // xrEndFrame wait for the next one, after which every frame is late: a
+    // stable late state. Two game Debug rows: end the read wait before that
+    // point; leave the late state (or enter it on purpose, for comparison).
+    // XrTime and QPC share a clock here (SteamVR/Proton); checked per frame,
+    // everything is off when they do not.
+    class PickupPhase
+    {
+    public:
+        enum Mode { kOff = 0, kKeepFast = 1, kForceLate = 2 };
+
+        void SetWord(Logger& log, uint32_t word)
+        {
+            const bool game = (word & 0x80000000u) != 0;
+            const bool shorten = game && (word & 0x10000u) != 0;
+            const int mode = game ? static_cast<int>((word >> 17) & 3u) : kOff;
+            if (shorten == m_Shorten && mode == m_Mode)
+                return;
+            m_Shorten = shorten;
+            m_Mode = mode;
+            m_LateRun = m_FastRun = 0;
+            m_Tries = 0;
+            m_NextTryMs = 0.0;
+            m_CheckMs = 0.0;
+            log.Print("[Phase] rows: stop waiting before the pick-up %s, mode %s; now %s", shorten ? "on" : "off",
+                mode == kKeepFast ? "keep fast" : mode == kForceLate ? "force blocked" : "off", m_Late ? "BLOCKED" : "fast");
+        }
+
+        // Before xrWaitFrame: late for half a second -> start this one frame
+        // later, so the runtime schedules the next one afresh. The submit
+        // still makes the next pick-up.
+        void BeforeWaitFrame(Logger& log)
+        {
+            const double now = QpcNowMs();
+            if (m_CheckMs != 0.0 && now >= m_CheckMs)
+            {
+                m_CheckMs = 0.0;
+                const bool ok = m_Late == (m_Mode == kForceLate);
+                log.Print("[Phase] try %u: %s (now %s, xrWaitFrame %.2f ms, xrEndFrame returns %.2f ms before display)",
+                    m_Tries, ok ? "worked" : "no effect", m_Late ? "BLOCKED" : "fast", m_WaitFrameMs, m_ReturnBefore);
+                if (ok)
+                    m_Tries = 0;
+            }
+            if (m_Mode != kKeepFast || !m_ClockOk || m_LateRun < 45 || now < m_NextTryMs)
+                return;
+            const double delayMs = 4.0 + 2.0 * (m_Tries % 3u);
+            StartTry(now);
+            log.Print("[Phase] try %u: blocked, starting one frame %.1f ms later", m_Tries, delayMs);
+            SleepUntil(now + delayMs);
+        }
+
+        void WaitFrameDone(double waitFrameMs, int64_t displayTime, int64_t periodNs)
+        {
+            m_WaitFrameMs = waitFrameMs;
+            m_DoneMs = QpcNowMs();
+            m_DisplayMs = displayTime / 1.0e6;
+            m_PeriodMs = periodNs > 0 ? periodNs / 1.0e6 : 11.11;
+            const double horizon = m_DisplayMs - m_DoneMs;
+            m_ClockOk = horizon > 0.0 && horizon < 6.0 * m_PeriodMs;
+        }
+
+        // Read wait cap that still leaves time to submit before the pick-up.
+        double LimitWait(double capMs, double nowMs, bool& shortened)
+        {
+            shortened = false;
+            if (!m_Shorten || !m_ClockOk || !m_HavePoint || capMs <= 0.0)
+                return capMs;
+            double point = m_DisplayMs - m_PointBefore;
+            if (m_WaitFrameMs < 0.2 && point - m_DoneMs < 2.0)
+                point += m_PeriodMs;   // late state: that one is gone, the next counts
+            // Read -> xrEndFrame call takes ~0.2-0.5 ms; a new image submitted
+            // 0.3 ms before the point was already too late.
+            const double left = point - 1.2 - nowMs;
+            if (left >= capMs)
+                return capMs;
+            shortened = true;
+            ++m_Shortened;
+            return left > 0.0 ? left : 0.0;
+        }
+
+        // Force blocked: hand this frame over just past the pick-up.
+        void BeforeEndFrame(Logger& log)
+        {
+            const double now = QpcNowMs();
+            if (m_Mode != kForceLate || !m_ClockOk || !m_HavePoint || m_FastRun < 45 || now < m_NextTryMs)
+                return;
+            const double until = m_DisplayMs - m_PointBefore + 0.7;
+            if (until - now > m_PeriodMs)
+                return;
+            StartTry(now);
+            log.Print("[Phase] try %u: fast, handing one frame over past the pick-up (%.2f ms later)", m_Tries, until > now ? until - now : 0.0);
+            SleepUntil(until);
+        }
+
+        void EndFrameDone(Logger& log)
+        {
+            const double now = QpcNowMs();
+            const double toEnd = now - m_DoneMs;
+            m_ReturnBefore = m_DisplayMs - now;
+            if (m_ClockOk)
+            {
+                const bool waited = m_WaitFrameMs > 0.3;
+                if (waited && toEnd < m_PeriodMs * 0.9)
+                {
+                    m_PointBefore = m_HavePoint ? m_PointBefore + (m_ReturnBefore - m_PointBefore) * 0.05 : m_ReturnBefore;
+                    m_HavePoint = true;
+                    m_Late = false;
+                    ++m_FastRun;
+                    m_LateRun = 0;
+                }
+                else if (!waited && toEnd > m_PeriodMs * 0.8
+                    && m_ReturnBefore < (m_HavePoint ? m_PointBefore : 17.0) - m_PeriodMs * 0.5)
+                {
+                    m_Late = true;
+                    ++m_LateRun;
+                    m_FastRun = 0;
+                }
+                else
+                    m_LateRun = m_FastRun = 0;
+            }
+            if (m_SummaryMs == 0.0)
+                m_SummaryMs = now;
+            if (now - m_SummaryMs >= 10000.0)
+            {
+                m_SummaryMs = now;
+                log.Print("[Phase] 10 s: now %s, clock %s, pick-up %.2f ms before display (%s), read waits shortened %u, tries %u",
+                    m_Late ? "BLOCKED" : "fast", m_ClockOk ? "ok" : "NOT COMPARABLE", m_PointBefore, m_HavePoint ? "measured" : "unknown", m_Shortened, m_SumTries);
+                m_Shortened = m_SumTries = 0;
+            }
+        }
+
+    private:
+        void StartTry(double now)
+        {
+            ++m_Tries;
+            ++m_SumTries;
+            m_CheckMs = now + 400.0;
+            // Three quick tries (4, 6, 8 ms), then one a minute.
+            m_NextTryMs = now + (m_Tries < 3u ? 2000.0 : 60000.0);
+            m_LateRun = m_FastRun = 0;
+        }
+        static void SleepUntil(double untilMs)
+        {
+            while (QpcNowMs() < untilMs)
+                SwitchToThread();
+        }
+
+        bool m_Shorten = false, m_ClockOk = false, m_HavePoint = false, m_Late = false;
+        int m_Mode = kOff;
+        uint32_t m_LateRun = 0, m_FastRun = 0, m_Tries = 0, m_SumTries = 0, m_Shortened = 0;
+        double m_WaitFrameMs = 0.0, m_DoneMs = 0.0, m_DisplayMs = 0.0, m_PeriodMs = 11.11, m_PointBefore = 0.0,
+            m_ReturnBefore = 0.0, m_NextTryMs = 0.0, m_CheckMs = 0.0, m_SummaryMs = 0.0;
+    };
+    PickupPhase g_PickupPhase;
 
     template <typename Call>
     auto TimedStep(FrameStep step, Call&& call)
@@ -10192,10 +10351,15 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
                 XrFrameWaitInfo waitInfo{ XR_TYPE_FRAME_WAIT_INFO };
                 XrFrameState frameState{ XR_TYPE_FRAME_STATE };
+                g_PickupPhase.SetWord(m_Log, m_Bridge.ReadHelperReadWaitWord());
+                g_PickupPhase.BeforeWaitFrame(m_Log);
                 g_StepTiming.StartFrame();
+                const double waitFrameStartMs = QpcNowMs();
                 XrResult result = TimedStep(kStepWaitFrame, [&] { return m_Xr.xrWaitFrame(m_Session, &waitInfo, &frameState); });
                 if (!Succeeded(m_Log, "xrWaitFrame", result))
                     return 22;
+                g_PickupPhase.WaitFrameDone(QpcNowMs() - waitFrameStartMs, static_cast<int64_t>(frameState.predictedDisplayTime),
+                    static_cast<int64_t>(frameState.predictedDisplayPeriod));
                 {
                     const double waitFrameMs = QpcNowMs();
                     if (lastWaitFrameMs > 0.0)
@@ -10311,8 +10475,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                         static ReadWait s_readWait;
                         static uint32_t s_prevReadGeneration = 0;
                         const double readMs = QpcNowMs();
-                        const double capMs = s_readWait.Begin(readMs, m_Bridge.ReadHelperReadWaitWord(),
-                            sharedTextureFrameReady && sharedTextureFrameGeneration != s_prevReadGeneration);
+                        bool waitShortened = false;
+                        const double capMs = g_PickupPhase.LimitWait(s_readWait.Begin(readMs, m_Bridge.ReadHelperReadWaitWord(),
+                            sharedTextureFrameReady && sharedTextureFrameGeneration != s_prevReadGeneration), readMs, waitShortened);
                         if (capMs > 0.0 && s_prevReadGeneration != 0)
                         {
                             bool caught = false;
@@ -10332,7 +10497,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                                 }
                                 nowMs = QpcNowMs();
                             }
-                            s_readWait.End(m_Log, nowMs, nowMs - readMs, caught);
+                            s_readWait.End(m_Log, nowMs, nowMs - readMs, caught, waitShortened);
                             g_StepTiming.Add(kStepReadWait, nowMs - readMs);
                         }
                         s_readWait.Summary(m_Log, QpcNowMs());
@@ -11132,9 +11297,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                             rightRect.extent.height);
                     }
                 }
+                g_PickupPhase.BeforeEndFrame(m_Log);
                 result = TimedStep(kStepEnd, [&] { return m_Xr.xrEndFrame(m_Session, &endInfo); });
                 if (!Succeeded(m_Log, "xrEndFrame", result))
                     return 26;
+                g_PickupPhase.EndFrameDone(m_Log);
                 ++compositorFrames;
                 g_StepTiming.EndFrame(m_Log, blittedSharedTextureFrameId != 0,
                     static_cast<int64_t>(frameState.predictedDisplayPeriod));
