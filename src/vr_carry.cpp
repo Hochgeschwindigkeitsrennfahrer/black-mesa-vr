@@ -297,6 +297,7 @@ namespace
         int restoreIndex = 0;
         double releaseT = 0.0;
         bool flare = false;
+        bool crate = false;          // CItem_Crate (supply crate): ThrowBreaksCrates
         bool throwPending = false;   // grip opened: thrown after the game's detach
         double throwT = 0.0;
         int measureTicks = 0;
@@ -744,6 +745,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         g_C.localRot = MulT(handRot, propRot);
         const char* cls = DataMapClass(omap);
         g_C.flare = IsFlareClass(cls);
+        g_C.crate = cls && (std::strcmp(cls, "CItem_Crate") == 0 || std::strcmp(cls, "CItem_ItemCrate") == 0);
         CarryThrowBegin(left);
         int group = -1;
         if (ReadAt(prop, g_PropF.group, group) && group != kCollisionGroupInteractiveDebris
@@ -841,12 +843,39 @@ void VR::PhysicalCarryServerTick(void* player)
                 const float s = v.Length();
                 if (!g_C.flare && s > kThrowMaxSpeed)
                     v = v * (kThrowMaxSpeed / s);
+                // Heavier props leave slower (an arm's push, not a fixed speed).
+                float mass = -1.f, weightScale = 1.f;
+                if (bmvr::g_ThrowByWeight && !g_C.flare)
+                {
+                    mass = VrPhys::GetMass(PropPhys(g_C.ent));
+                    if (mass > 0.f && std::isfinite(mass))
+                        weightScale = std::clamp(std::sqrt(10.f / mass), 0.35f, 1.f);
+                    v = v * weightScale;
+                }
                 Vector playerVel{};
                 if (pmap && g_PlayerF.absVelocity > 0)
                     ReadAt(player, g_PlayerF.absVelocity, playerVel);
                 v += playerVel;
                 const Vector spin(0.f, kFlareSpinDeg, 0.f);
                 how = PhysSetVelocity(g_C.ent, v, g_C.flare ? &spin : nullptr) ? "throw" : "throw failed";
+                if (mass > 0.f)
+                    Game::logMsg("Physical carry: throw of a %.1f kg prop at x%.2f speed", mass, weightScale);
+                // A thrown supply crate breaks like a launched prop: CPhysicsProp's first
+                // collision after a launch takes x10 damage unless the player threw it
+                // (adapted from HL2VR's CItem_ItemCrate::OnPhysGunDrop, item_itemcrate.cpp).
+                if (bmvr::g_ThrowBreaksCrates && g_C.crate && std::strcmp(how, "throw") == 0)
+                {
+                    const void* cmap = DataMapOf(g_C.ent);
+                    const int first = cmap ? FindField(cmap, "m_bFirstCollisionAfterLaunch", kFieldBoolean) : -1;
+                    const int byPlayer = cmap ? FindField(cmap, "m_bThrownByPlayer", kFieldBoolean) : -1;
+                    const bool ok = first > 0 && WriteAt(g_C.ent, first, true);
+                    if (ok && byPlayer > 0)
+                        WriteAt(g_C.ent, byPlayer, false);
+                    static int s_crateLogs;
+                    if (s_crateLogs++ < 20)
+                        Game::logMsg("Physical carry: thrown supply crate set to break on impact: %s (fields %d/%d)",
+                            ok ? "ok" : "FIELD NOT FOUND, off", first, byPlayer);
+                }
                 if (bmvr::g_PerfLog)
                     LogLastThrow();
             }

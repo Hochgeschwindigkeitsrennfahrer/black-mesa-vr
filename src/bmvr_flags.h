@@ -185,12 +185,14 @@ namespace bmvr
     // the engine's ground-friction coast (~0.5 s / ~1 m from run speed, worse with sv_always_run).
     // CreateMove sends a move against the velocity, sized so the engine's acceleration never reverses it.
     extern bool g_StopBrake;
-    // Walk direction (WalkDirection), what stick forward means (hooks.cpp CreateMove):
-    // 0 = where the head looks (default, old behaviour); 1 = body: an estimate of where the body
-    // faces (VR::UpdateWalkBodyYaw: glances inside the BodyYaw dead zone and anything while
-    // walking stay out, past the hard limit it is dragged along), for roomscale players;
-    // 2 = turn only: the turn stick / snap turns (VR::PairYaw), head and hands ignored (seated);
-    // 3 = move hand: where the controller holding the move stick points (Pavlov's default).
+    // Walk direction (config WalkDir), what stick forward means (hooks.cpp CreateMove):
+    // kWalkHead = where the head looks (default, old behaviour); kWalkHand = where the controller
+    // holding the move stick points (Pavlov's default); developer options (user 2026-12-15: games
+    // offer head and hand): kWalkBody = an estimate of where the body faces (VR::UpdateWalkBodyYaw:
+    // glances inside the BodyYaw dead zone and anything while walking stay out, past the hard
+    // limit it is dragged along), kWalkTurnOnly = the turn stick / snap turns (VR::PairYaw), head
+    // and hands ignored. Old key WalkDirection (0 head, 1 body, 2 turn only, 3 hand) is read once.
+    enum : int { kWalkHead = 0, kWalkHand = 1, kWalkBody = 2, kWalkTurnOnly = 3 };
     extern float g_WalkDirection;
     extern float g_SnapTurnAngle;
     // sd805 / Portal 2 uncoupled viewmodel (Source units along controller axes).
@@ -1194,6 +1196,11 @@ namespace bmvr
     // weightless): one hand, the spring lifts the muzzle slower than it lets it fall
     // (stronger with weight and droop), and a long gun dips as the support hand lets go.
     extern bool g_GunWeightLift;
+    // RecoilReturn (user 2026-12-15: in an MP5 burst the muzzle pulled back down between shots
+    // faster than expected): while a burst plays (0.12 s after a kick) the spring brings the
+    // gun back at this share of its speed (same damping ratio), easing to full over 0.35 s.
+    // The kick itself (the way up) is unchanged. 1 = old. Developer row, GUN FEEL.
+    extern float g_RecoilReturn;
     // Rapid-fire climb (plan bmvr-gun-feel, 2026-12-14; VR::UpdateVrRecoil): each shot adds
     // heat (cools ~4 shots/s); the climb added per shot grows with heat squared up to
     // RecoilClimb (one hand) / RecoilClimbTwoHand degrees at RecoilClimbShots of heat, plus a
@@ -1294,6 +1301,12 @@ namespace bmvr
     // prop keeps the pose it had in the hand when grabbed (turns with the
     // hand), does not block the player, is drawn at the hand's latest pose
     // and leaves the hand with its velocity. Flare rows below: developer.
+    // ThrowByWeight: a thrown prop leaves at the hand's speed x sqrt(10 kg / mass), 0.35..1
+    // (10 kg and lighter = full speed). ThrowBreaksCrates: a thrown supply crate (CItem_Crate)
+    // takes the game's first-impact x10 damage as when launched (HL2VR does the same for
+    // item crates), so it breaks open. Developer A/B rows (user 2026-12-15).
+    extern bool g_ThrowByWeight;
+    extern bool g_ThrowBreaksCrates;
     extern float g_CarryFlareScale;
     extern float g_CarryFlareTilt;
     extern float g_CarryFlareGrip;

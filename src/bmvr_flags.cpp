@@ -146,7 +146,7 @@ namespace bmvr
     bool g_TwoHandHoldWhileGrip = true;
     bool g_TwoHandGripToggle = false;
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
-    bool g_PickupPointing = false;    // player row (beta), off (user 2026-12-15: only some items, look not finished)
+    bool g_PickupPointing = false;    // developer row, off (user 2026-12-15: only some items, look not finished, walking over items takes them anyway)
     bool g_PickupCarryGlow = false;   // player row, off (user 2026-12-13)
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;
@@ -241,6 +241,8 @@ namespace bmvr
     static bool g_VrHolsterDynamic = false;    // old switch, read only for the migration
     static bool g_OldHolsterDynamicSeen = false;
     static bool g_OldReloadHintsSeen = false;  // VrReloadHints, renamed VrUsageHints 2026-11-26
+    static bool s_walkDirSeen = false;        // WalkDir in config.txt
+    static bool s_oldWalkDirection = false;   // WalkDirection (old numbering, 2026-12-15) in config.txt
     static int g_OldLeftHandedControls = -1;   // LeftHandedControls (retired 2026-12-01): -1 absent, 0 / 1
     // Defaults: left shoulder quick save, left hip ammo, forehead flashlight;
     // right shoulder crowbar, above the left hip MP5, right hip pistol.
@@ -547,6 +549,7 @@ namespace bmvr
     bool g_GunWeightCrisp = true;
     float g_GunWeightDroop = 6.f;        // user's tuned value 2026-12-11
     bool g_GunWeightLift = true;
+    float g_RecoilReturn = 0.4f;        // A/B (user 2026-12-15: MP5 bursts pulled back down too quickly), 1 = old
     float g_RecoilClimb = 0.8f;          // Gun feel Standard (plan bmvr-gun-feel, 2026-12-14)
     float g_RecoilClimbTwoHand = 0.45f;
     float g_RecoilClimbShots = 8.f;
@@ -579,6 +582,8 @@ namespace bmvr
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
     float g_CarryFlareScale = 0.80f;   // defaults = the user's headset tuning 2026-12-07; flare drawn at this size while carried (client model scale; stays after the throw)
+    bool g_ThrowByWeight = true;       // A/B (user 2026-12-15: heavy props flew like cans)
+    bool g_ThrowBreaksCrates = true;   // A/B (user 2026-12-15: supply crates break when thrown, as in HL2VR)
     float g_CarryFlareTilt = 55.00f;   // flare axis, degrees up from the hand's forward
     float g_CarryFlareGrip = -3.00f;   // point of the flare in the fist, units along it from its centre (- = bottom)
     float g_CarryFlareForward = 1.50f;   // flare moved along the hand's forward (units)
@@ -1113,11 +1118,24 @@ namespace bmvr
                 g_SnapTurning = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "StopBrake") == 0)
                 g_StopBrake = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "WalkDirection") == 0)
+            else if (std::strcmp(n, "WalkDir") == 0)
             {
                 const int v = atoi(val);
                 if (v >= 0 && v <= 3)
+                {
                     g_WalkDirection = static_cast<float>(v);
+                    s_walkDirSeen = true;
+                }
+            }
+            else if (std::strcmp(n, "WalkDirection") == 0)
+            {
+                // Old numbering (next-patch 2026-12-14, never released): 0 head, 1 body,
+                // 2 turn only, 3 hand. WalkDir wins when both are there.
+                static const int kOld[4] = { kWalkHead, kWalkBody, kWalkTurnOnly, kWalkHand };
+                const int v = atoi(val);
+                if (v >= 0 && v <= 3 && !s_walkDirSeen)
+                    g_WalkDirection = static_cast<float>(kOld[v]);
+                s_oldWalkDirection = true;
             }
             else if (std::strcmp(n, "SnapTurnAngle") == 0)
             {
@@ -1922,6 +1940,10 @@ namespace bmvr
                 g_ValveUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalXenLevers") == 0)
                 g_PhysicalXenLevers = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ThrowByWeight") == 0)
+                g_ThrowByWeight = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ThrowBreaksCrates") == 0)
+                g_ThrowBreaksCrates = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalCarry") == 0)
                 ;   // retired 2026-12-07: physical carry is always on
             else if (std::strcmp(n, "CarryFlareScale") == 0)
@@ -2192,6 +2214,12 @@ namespace bmvr
                 g_GunWeightCrisp = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWeightRecoil") == 0)
                 ;   // retired 2026-12-14: recoil always goes through the gun weight spring while weight is on
+            else if (std::strcmp(n, "RecoilReturn") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.1f && v <= 1.f)
+                    g_RecoilReturn = v;
+            }
             else if (std::strcmp(n, "GunWeightLift") == 0)
                 g_GunWeightLift = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MotionSmoothing") == 0)
@@ -3244,6 +3272,16 @@ namespace bmvr
             const bool ok = WriteVrConfigValues({}, { "LeftHandedControls" });
             Log("Left-handed: retired LeftHandedControls=%d removed from config.txt, binds unchanged, %s",
                 g_OldLeftHandedControls, ok ? "ok" : "FAILED");
+        }
+        // Walk direction renumbered (user 2026-12-15: Head / Move hand for players, Body / Turn only
+        // developer options): WalkDirection -> WalkDir, once.
+        if (s_oldWalkDirection)
+        {
+            std::vector<std::pair<std::string, std::string>> set;
+            if (g_WalkDirection != 0.f)
+                set.emplace_back("WalkDir", std::to_string(static_cast<int>(g_WalkDirection + 0.5f)));
+            const bool ok = WriteVrConfigValues(set, { "WalkDirection" });
+            Log("Walk direction: old WalkDirection migrated to WalkDir=%d, %s", static_cast<int>(g_WalkDirection + 0.5f), ok ? "ok" : "FAILED");
         }
         MigrateShippedUserConfig(ExeDir() + L"\\VR\\config.txt");   // after the key migrations above
         g_FoveatedAtStart = g_Foveated > 0.f;

@@ -1,4 +1,4 @@
-// Picking items up by pointing (row "Point to pick up items (beta)", off by default; user
+// Picking items up by pointing (developer row "Point to pick up items", off by default; user
 // 2026-12-13, after HL2VR's hand item pickup, items only): a hand that can
 // press Use (the off hand; the gun hand with empty hands) points at an ammo
 // box, health kit, battery, grenade or weapon lying in reach; that item glows

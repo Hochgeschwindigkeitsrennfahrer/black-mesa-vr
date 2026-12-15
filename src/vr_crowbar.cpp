@@ -729,13 +729,12 @@ void VR::UpdateCrowbarMelee()
     // The hit in the hand, by swing speed (user 2026-12-14: a tap and a full swing
     // felt the same; then hits felt softer than bumping a railing). Real hits run
     // ~420-910 in/s (log, 15 hits): 400 in/s (the swing threshold) = 0.75, 800+ = 1.0.
-    // User 2026-12-15: wall hits still too soft (log: most hits 450-650 in/s = amp ~0.8,
-    // ~75 ms); a crowbar levers even a soft hit into the hand. Now full strength from
-    // 0.9, longer, and a second jolt like a shot's follow-up (the bar ringing in the hand).
+    // User 2026-12-15: wall hits still too soft (log: most hits 450-650 in/s = amp ~0.8);
+    // a crowbar levers even a soft hit into the hand: every hit at full strength, one
+    // impact (length still by swing speed).
     {
         const float t = std::clamp((velocityIps - kSwingThresholdIps) / 400.f, 0.f, 1.f);
-        Buzz(bmvr::haptics::Ev::CrowbarHit, GunHandRole(), 0.9f + 0.1f * t, 1.f + 0.3f * t);
-        BuzzLater(90, bmvr::haptics::Ev::CrowbarHit, GunHandRole(), 0.55f + 0.2f * t, 0.5f);
+        Buzz(bmvr::haptics::Ev::CrowbarHit, GunHandRole(), 1.f, 0.7f + 0.3f * t);
         m_CrowbarHitHapticMs = nowMs ? nowMs : 1;
     }
 

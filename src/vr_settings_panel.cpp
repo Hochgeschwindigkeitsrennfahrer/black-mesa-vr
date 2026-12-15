@@ -190,8 +190,9 @@ namespace
             { "Snap turning", RowKind::Toggle, "SnapTurning", &bmvr::g_SnapTurning, nullptr, 0, 0, 0, nullptr },
             { "Snap angle", RowKind::Number, "SnapTurnAngle", nullptr, &bmvr::g_SnapTurnAngle, 15.f, 15.f, 90.f, "%.0f\xB0" },
             { "Smooth turn speed", RowKind::Number, "TurnSpeed", nullptr, &bmvr::g_TurnSpeed, 0.05f, 0.05f, 1.f, "%.2f" },
-            // What stick forward means: head (default), estimated body (roomscale), turn only (seated), move-stick hand (Pavlov).
-            { "Walk direction", RowKind::Choice, "WalkDirection", nullptr, &bmvr::g_WalkDirection, 1.f, 0.f, 3.f, "Head|Body|Turn only|Move hand" },
+            // What stick forward means: head (default) or the move-stick hand (Pavlov); estimated body
+            // (roomscale) and turn only (seated) are developer options (user 2026-12-15).
+            { "Walk direction", RowKind::Choice, "WalkDir", nullptr, &bmvr::g_WalkDirection, 1.f, 0.f, 3.f, "Head|Move hand|~Body|~Turn only" },
             // Off = the engine's coast after letting the stick go (hooks.cpp ApplyStopBrake). Developer
             // row (IsDevRow), default off (user 2026-12-06: feels bad on; the other dev tests it too).
             { "Stop when the stick is released", RowKind::Toggle, "StopBrake", &bmvr::g_StopBrake, nullptr, 0, 0, 0, nullptr },
@@ -245,6 +246,9 @@ namespace
             { "Xen levers by hand", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },
             { "Xen lever: length", RowKind::Number, "XenLeverLength", nullptr, &bmvr::g_XenLeverLength, 0.05f, 1.00f, 1.80f, "%.2fx" },
             { "Xen lever: pull gain", RowKind::Number, "XenLeverGain", nullptr, &bmvr::g_XenLeverGain, 0.10f, 1.00f, 3.00f, "%.1fx" },
+            // Carried prop throws (developer A/B rows, user 2026-12-15).
+            { "Throw speed by prop weight", RowKind::Toggle, "ThrowByWeight", &bmvr::g_ThrowByWeight, nullptr, 0, 0, 0, nullptr },
+            { "Thrown supply crates break", RowKind::Toggle, "ThrowBreaksCrates", &bmvr::g_ThrowBreaksCrates, nullptr, 0, 0, 0, nullptr },
             // Flare in the fist while carried (vr_carry.cpp; size, axis tilt, grip point, offsets in units).
             { "FLARE IN HAND", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Flare in hand: size", RowKind::Number, "CarryFlareScale", nullptr, &bmvr::g_CarryFlareScale, 0.05f, 0.30f, 1.50f, "%.2fx" },
@@ -361,6 +365,8 @@ namespace
             { "Gun weight: fine aim stays crisp", RowKind::Toggle, "GunWeightCrisp", &bmvr::g_GunWeightCrisp, nullptr, 0, 0, 0, nullptr },
             { "Gun weight: one-hand droop", RowKind::Number, "GunWeightDroop", nullptr, &bmvr::g_GunWeightDroop, 0.5f, 0.f, 12.f, "%.1f\xB0" },
             { "Gun weight: heavy lift, dip on letting go", RowKind::Toggle, "GunWeightLift", &bmvr::g_GunWeightLift, nullptr, 0, 0, 0, nullptr },
+            // Slower way back down during a burst (user 2026-12-15), 1.00 = old.
+            { "Recoil return speed in a burst", RowKind::Number, "RecoilReturn", nullptr, &bmvr::g_RecoilReturn, 0.05f, 0.1f, 1.f, "%.2fx" },
             // Developer: the rows above become that preset (config GunFeelLight/Standard/Heavy,
             // replaces the built-in values until removed; baked into code after tuning).
             { "Save values as Light", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "gunfeel_save0" },
@@ -404,7 +410,7 @@ namespace
             { "HANDS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Weapon menu tilt", RowKind::Toggle, "WeaponMenuTilt", &bmvr::g_WeaponMenuTilt, nullptr, 0, 0, 0, nullptr },
             // Point at an item in reach: it glows, Use takes it (vr_pickup.cpp, user 2026-12-13).
-            { "Point to pick up items (beta)", RowKind::Toggle, "PickupPointing", &bmvr::g_PickupPointing, nullptr, 0, 0, 0, nullptr },
+            { "Point to pick up items", RowKind::Toggle, "PickupPointing", &bmvr::g_PickupPointing, nullptr, 0, 0, 0, nullptr },
             // Props you can carry glow too when pointed at (off; user 2026-12-13).
             { "Highlight props you can carry", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
             // Gloves are always built from the installed game's own first-person arms.
@@ -937,12 +943,13 @@ namespace
             return false;
         static const char* kDev[] = {
             "LadderBodyFollowsArms", "LadderCentreHead", "LadderHandBack", "LadderHandWrap", "VrNearZ", "MenuHeightOffsetMeters", "MenuCursorSmoothSec",
+            "PickupPointing", "PickupCarryGlow",   // user 2026-12-15: not for players (walking over items still takes them)
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
-            "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
+            "ThrowByWeight", "ThrowBreaksCrates", "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "McDupSkip", "HandoffThread", "HelperReadWaitMs", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
@@ -952,7 +959,7 @@ namespace
             "gunfeel_save0", "gunfeel_save1", "gunfeel_save2",
             "FastFireAfterReload", "CrowbarFastRefire", "ShotgunSlamFire",
             "RideYawSmoothSec", "WeaponMenuOldLook",
-            "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift",
+            "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "RecoilReturn",
         };
         for (const char* d : kDev)
             if (std::strcmp(k, d) == 0)
@@ -2417,7 +2424,7 @@ namespace
             return !g_MotionSmoothing;
         if (is({ "VrRecoilScale", "VrRecoilTwoHand", "RecoilClimb", "RecoilClimbTwoHand", "RecoilClimbShots", "RecoilClimbWander" }))
             return !g_VrRecoil;
-        if (is({ "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift" }))
+        if (is({ "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "RecoilReturn" }))
             return g_GunWeight <= 0.f;
         if (is({ "VrCrosshairScale" }))
             return AimMarkerMode() == 0;
@@ -4225,6 +4232,7 @@ void VR::CloseSettingsPanel(const char* why)
         }
         // Retired keys (their rows were replaced; migrated on load).
         drop.emplace_back("VrGlockRapidAlt");   // -> VrGlockFastPulls (2026-12-14)
+        drop.emplace_back("WalkDirection");     // -> WalkDir, renumbered (2026-12-15)
         if (g_BindsChanged)
             bmvr::CollectBindConfig(g_PanelFamily, kv, drop);
         const bool ok = WriteConfigValues(kv, drop);

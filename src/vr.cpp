@@ -18817,6 +18817,19 @@ void VR::ApplyGunWeight()
             // About right (= forward x up) a positive turn lifts the muzzle.
             m_GunWeightAngVel += S[1] * v0 + S[2] * (v0 * 0.3f * side);
         }
+        // Recoil return (bmvr::g_RecoilReturn): during a burst and just after it the way back
+        // to the hands is slower, so the muzzle stays up between rounds and eases down after
+        // the last one instead of snapping back (user 2026-12-15, MP5 full auto).
+        float returnScale = 1.f;
+        if (s_kickUs && bmvr::g_RecoilReturn < 0.999f)
+        {
+            const float since = static_cast<float>(nowUs - s_kickUs) * 1e-6f;
+            const float r = std::clamp(bmvr::g_RecoilReturn, 0.1f, 1.f);
+            if (since < 0.12f)
+                returnScale = r;
+            else if (since < 0.47f)
+                returnScale = r + (1.f - r) * (since - 0.12f) / 0.35f;
+        }
         const int steps = (std::min)(25, (std::max)(1, static_cast<int>(std::ceil(dt / 0.004f))));
         const float h = dt / static_cast<float>(steps);
         for (int n = 0; n < steps; ++n)
@@ -18841,6 +18854,10 @@ void VR::ApplyGunWeight()
             float we = w;
             if (bmvr::g_GunWeightCrisp && nowUs - s_kickUs > 300000)
                 we *= 1.f + 1.5f * std::clamp(1.f - a / (3.f * kDeg), 0.f, 1.f);
+            // On the way back (moving towards the hands) a softer spring with the same
+            // damping ratio: slower, not wobblier. The kick's way up keeps the full spring.
+            if (returnScale < 0.999f && m_GunWeightAngVel.Dot(err) > 0.f)
+                we *= returnScale;
             Vector acc = err * (we * we) - m_GunWeightAngVel * (2.f * kZeta * we);
             if (liftScale < 0.999f)
             {
@@ -19506,7 +19523,7 @@ void VR::UpdateWalkBodyYaw()
     float dt = s_last == Clock::time_point{} ? 0.f : std::chrono::duration<float>(now - s_last).count();
     s_last = now;
     dt = std::clamp(dt, 0.f, 0.1f);
-    if (!m_HmdPoseValid || bmvr::g_WalkDirection != 1.f)
+    if (!m_HmdPoseValid || static_cast<int>(bmvr::g_WalkDirection + 0.5f) != bmvr::kWalkBody)
     {
         s_valid = false;
         return;
@@ -19554,13 +19571,13 @@ void VR::UpdateWalkBodyYaw()
 float VR::WalkYaw(float headYaw) const
 {
     const int mode = static_cast<int>(bmvr::g_WalkDirection + 0.5f);
-    if (mode == 2)
+    if (mode == bmvr::kWalkTurnOnly)
     {
         // Forward = where the head faced at the last recenter, turned by the stick.
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         return PairYaw() + m_WalkTurnRefYawDeg;
     }
-    if (mode == 3)
+    if (mode == bmvr::kWalkHand)
     {
         // Forward = where the move-stick hand points (Pavlov's default "hand"
         // walk direction): the physical controller the Walk stick is bound
@@ -19578,7 +19595,7 @@ float VR::WalkYaw(float headYaw) const
             return headYaw;
         return RAD2DEG(std::atan2(d.y, d.x));
     }
-    if (mode == 1)
+    if (mode == bmvr::kWalkBody)
         return PairYaw() + m_WalkBodyYawDeg.load(std::memory_order_relaxed);
     return headYaw;
 }
