@@ -31,7 +31,6 @@
 #include "d3d9_vr.h"
 #include <intrin.h>
 #include "bmvr_flags.h"
-#include "bmvr_guntrace.h"   // TEMP guntrace
 #include "vr_xen_fog.h"
 #include "vr_godrays.h"
 #include "bmvr_prof.h"
@@ -2275,10 +2274,6 @@ namespace dxvk {
     if (unlikely(src == nullptr || dst == nullptr))
       return D3DERR_INVALIDCALL;
 
-    if (bmvr::guntrace::InFrame())   // TEMP guntrace
-      bmvr::guntrace::Event("stretchrect src dst (src retired, dst retired)", src->GetCommonTexture(), dst->GetCommonTexture(),
-        src->GetCommonTexture()->BmvrRetired(), dst->GetCommonTexture()->BmvrRetired());
-
     if (unlikely(src == dst))
       return D3DERR_INVALIDCALL;
 
@@ -3002,11 +2997,6 @@ namespace dxvk {
 
     if (unlikely(m_bmvrDebtEye != nullptr))
       BmvrCopyDebtCheckClear(Flags);
-    if (bmvr::guntrace::InFrame())   // TEMP guntrace
-      bmvr::guntrace::Event("clear rt ds (flags, stencil)", GetCommonTexture(m_state.renderTargets[0].ptr()),
-        GetCommonTexture(m_state.depthStencil.ptr()), Flags, Stencil);
-    if (bmvr::guntrace::InFrame() && (Flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)))   // TEMP guntrace
-      bmvr::guntrace::NoteClear(GetCommonTexture(m_state.depthStencil.ptr()), Flags, Z, m_state.viewport.Width, m_state.viewport.Height);
 
     // D3DCLEAR_ZBUFFER and D3DCLEAR_STENCIL are invalid flags
     // if there is no currently bound DS (which can be the autoDS)
@@ -4714,12 +4704,6 @@ namespace dxvk {
         if (on) dev->BmvrViewProjNormalsEnd(saved);
       }
     };
-
-    struct BmvrGunTraceScope {   // TEMP guntrace: pixel count of a gun / suspect draw
-      bool on;
-      explicit BmvrGunTraceScope(bool o) : on(o) { }
-      ~BmvrGunTraceScope() { if (on) bmvr::guntrace::QueryEnd(); }
-    };
   }
 
 
@@ -4735,9 +4719,6 @@ namespace dxvk {
 
     if (unlikely(!PrimitiveCount))
       return D3D_OK;
-
-    if (unlikely(bmvr::guntrace::InFrame()))
-      BmvrGunTraceCheckpoint();   // TEMP guntrace
 
     BmvrViewProjNormalScope bmvrVpn(this);
 
@@ -4775,7 +4756,6 @@ namespace dxvk {
     );
 
     PrepareDraw(PrimitiveType, !dynamicSysmemVBOs, false);
-    BmvrGunTraceScope bmvrGts(unlikely(bmvr::guntrace::InFrame()) && BmvrGunTraceBegin(PrimitiveCount));   // TEMP guntrace
 
     EmitCs([this,
       cPrimType    = PrimitiveType,
@@ -4818,9 +4798,6 @@ namespace dxvk {
 
     BmvrFixFlashlightShadowMatrix();
 
-    if (unlikely(bmvr::guntrace::InFrame()))
-      BmvrGunTraceCheckpoint();   // TEMP guntrace
-
     BmvrViewProjNormalScope bmvrVpn(this);
 
     if (unlikely(g_BmvrD3dDrawTrace)) {
@@ -4856,7 +4833,6 @@ namespace dxvk {
     );
 
     PrepareDraw(PrimitiveType, !dynamicSysmemVBOs, !dynamicSysmemIBO);
-    BmvrGunTraceScope bmvrGts(unlikely(bmvr::guntrace::InFrame()) && BmvrGunTraceBegin(PrimitiveCount));   // TEMP guntrace
 
     EmitCs([this,
       cPrimType        = PrimitiveType,
@@ -4879,51 +4855,6 @@ namespace dxvk {
     });
 
     BmvrNoteMsaaAttachmentsWritten();
-    if (unlikely(bmvr::guntrace::InPass()) && !bmvr::guntrace::Probing() && PrimitiveCount > 1000
-        && bmvr::guntrace::EyePassPending(GetCommonTexture(m_state.depthStencil.ptr()))) {   // TEMP guntrace
-      // The final gun pass: after its first big draw, ask the GPU why it was (not) accepted.
-      namespace gt = bmvr::guntrace;
-      if (bmvrGts.on) { gt::QueryEnd(); bmvrGts.on = false; }
-      gt::GunDrawn();
-      gt::SetProbing(true);
-      const bool waited = m_bmvrWaitPipelines;
-      BmvrWaitPipelines(false);   // the probes must not add waits
-      D3D9CommonTexture* ds = GetCommonTexture(m_state.depthStencil.ptr());
-      const uint32_t samples = ds && ds->BmvrActiveImage() != nullptr ? uint32_t(ds->BmvrActiveImage()->info().sampleCount) : 0;
-      static const D3DRENDERSTATETYPE kRs[] = { D3DRS_COLORWRITEENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_STENCILENABLE };
-      DWORD saved[4];
-      for (int i = 0; i < 4; i++)
-        saved[i] = m_state.renderStates[kRs[i]];
-      const D3DVIEWPORT9 vp = m_state.viewport;
-      Com<D3D9PixelShader, false> ps;
-      ps = m_state.pixelShader.ptr();
-      SetRenderState(D3DRS_COLORWRITEENABLE, 0);
-      SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-      auto probe = [&](gt::Kind kind, float v, DWORD zfunc, DWORD stencil) {
-        SetRenderState(D3DRS_ZFUNC, zfunc);
-        SetRenderState(D3DRS_STENCILENABLE, stencil);
-        gt::QueryBegin(this, kind, v, samples);
-        DrawIndexedPrimitive(PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, StartIndex, PrimitiveCount);
-        gt::QueryEnd();
-      };
-      probe(gt::kAgain, 0.f, saved[2], saved[3]);
-      probe(gt::kNoStencil, 0.f, saved[2], FALSE);
-      probe(gt::kZAlways, 0.f, D3DCMP_ALWAYS, saved[3]);
-      probe(gt::kZAlwaysNoSt, 0.f, D3DCMP_ALWAYS, FALSE);
-      for (float v : { 0.0f, 0.005f, 0.02f, 0.1f, 0.25f, 0.5f, 0.9f }) {
-        BmvrGunTraceDepthRange(v);
-        probe(gt::kAtDepth, v, saved[2], FALSE);
-      }
-      m_state.viewport = vp;
-      BmvrGunTraceDepthRange(-1.f);
-      SetPixelShader(nullptr);
-      probe(gt::kNoPs, 0.f, D3DCMP_ALWAYS, FALSE);
-      SetPixelShader(ps.ptr());
-      for (int i = 0; i < 4; i++)
-        SetRenderState(kRs[i], saved[i]);
-      BmvrWaitPipelines(waited);
-      gt::SetProbing(false);
-    }
     return D3D_OK;
   }
 
@@ -4948,7 +4879,6 @@ namespace dxvk {
     BmvrViewProjNormalScope bmvrVpn(this);
 
     PrepareDraw(PrimitiveType, false, false);
-    BmvrGunTraceScope bmvrGts(unlikely(bmvr::guntrace::InFrame()) && BmvrGunTraceBegin(PrimitiveCount));   // TEMP guntrace
 
     uint32_t vertexCount = GetVertexCount(PrimitiveType, PrimitiveCount);
 
@@ -5009,7 +4939,6 @@ namespace dxvk {
     BmvrViewProjNormalScope bmvrVpn(this);
 
     PrepareDraw(PrimitiveType, false, false);
-    BmvrGunTraceScope bmvrGts(unlikely(bmvr::guntrace::InFrame()) && BmvrGunTraceBegin(PrimitiveCount));   // TEMP guntrace
 
     uint32_t vertexCount = GetVertexCount(PrimitiveType, PrimitiveCount);
 
@@ -10371,233 +10300,6 @@ namespace dxvk {
   }
 
 
-  void D3D9DeviceEx::BmvrWaitPipelines(bool wait) {
-    D3D9DeviceLock lock = LockDevice();
-    m_bmvrWaitPipelines = wait;
-    EmitCs([cWait = wait] (DxvkContext* ctx) {
-      ctx->bmvrWaitPipelines(cWait);
-    });
-  }
-
-
-  // TEMP guntrace: every draw flattened to depth v (v < 0: viewport was restored by the caller).
-  void D3D9DeviceEx::BmvrGunTraceDepthRange(float v) {
-    if (v >= 0.0f) {
-      m_state.viewport.MinZ = v;
-      m_state.viewport.MaxZ = v + 1e-5f;
-    }
-    m_dirty.set(D3D9DeviceDirtyFlag::ViewportScissor);
-    m_dirty.set(D3D9DeviceDirtyFlag::FFViewport);
-  }
-
-
-  // TEMP guntrace: full-viewport quad at depth v. Passes where the stored depth
-  // is nearer than v (nothing written), or writes v (the injected test fault).
-  void D3D9DeviceEx::BmvrGunTraceQuad(float v, bool write) {
-    static const D3DRENDERSTATETYPE kRs[] = { D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_STENCILENABLE,
-      D3DRS_COLORWRITEENABLE, D3DRS_CULLMODE, D3DRS_ALPHABLENDENABLE, D3DRS_ALPHATESTENABLE, D3DRS_SCISSORTESTENABLE,
-      D3DRS_CLIPPLANEENABLE, D3DRS_FILLMODE, D3DRS_FOGENABLE };
-    const DWORD want[] = { D3DZB_TRUE, DWORD(write), DWORD(write ? D3DCMP_ALWAYS : D3DCMP_GREATER), FALSE, 0, D3DCULL_NONE,
-      FALSE, FALSE, FALSE, 0, D3DFILL_SOLID, FALSE };
-    constexpr int n = sizeof(kRs) / sizeof(kRs[0]);
-    DWORD saved[n];
-    for (int i = 0; i < n; i++) {
-      saved[i] = m_state.renderStates[kRs[i]];
-      SetRenderState(kRs[i], want[i]);
-    }
-    const D3DVIEWPORT9 vp = m_state.viewport;
-    Com<D3D9VertexShader, false> vs; vs = m_state.vertexShader.ptr();
-    Com<D3D9PixelShader, false> ps; ps = m_state.pixelShader.ptr();
-    Com<D3D9VertexDecl, false> decl; decl = m_state.vertexDecl.ptr();
-    Com<D3D9VertexBuffer, false> vb; vb = m_state.vertexBuffers[0].vertexBuffer.ptr();
-    const UINT offset = m_state.vertexBuffers[0].offset, stride = m_state.vertexBuffers[0].stride;
-    const UINT freq = m_state.streamFreq[0];
-    SetVertexShader(nullptr);
-    SetPixelShader(nullptr);
-    SetFVF(D3DFVF_XYZRHW);
-    SetStreamSourceFreq(0, 1);
-    BmvrGunTraceDepthRange(v);
-    const float x0 = float(vp.X) - 0.5f, y0 = float(vp.Y) - 0.5f, x1 = x0 + float(vp.Width), y1 = y0 + float(vp.Height);
-    const float quad[4][4] = { { x0, y0, 0, 1 }, { x1, y0, 0, 1 }, { x0, y1, 0, 1 }, { x1, y1, 0, 1 } };
-    DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(quad[0]));
-    m_state.viewport = vp;
-    BmvrGunTraceDepthRange(-1.f);
-    SetStreamSourceFreq(0, freq);
-    SetVertexDeclaration(decl.ptr());
-    SetVertexShader(vs.ptr());
-    SetPixelShader(ps.ptr());
-    if (vb != nullptr)
-      SetStreamSource(0, vb.ptr(), offset, stride);
-    for (int i = 0; i < n; i++)
-      SetRenderState(kRs[i], saved[i]);
-  }
-
-
-  // TEMP guntrace: before a draw into the eye depth, count what is nearer than anything normal.
-  D3D9CommonTexture* D3D9DeviceEx::BmvrGunTraceDepth(uint32_t& route, uint32_t& samples) {
-    route = 0;
-    samples = 0;
-    D3D9CommonTexture* ds = GetCommonTexture(m_state.depthStencil.ptr());
-    if (!ds || ds->BmvrActiveImage() == nullptr)
-      return nullptr;
-    samples = uint32_t(ds->BmvrActiveImage()->info().sampleCount);
-    D3D9CommonTexture* rt0 = GetCommonTexture(m_state.renderTargets[0].ptr());
-    if (!rt0 || rt0->IsNull() || rt0->BmvrActiveImage() == nullptr)
-      return ds;
-    const uint32_t rtSamples = uint32_t(rt0->BmvrActiveImage()->info().sampleCount);
-    if (rtSamples == samples)
-      return ds;
-    if (rtSamples == 1) {
-      route = ds->Desc()->MultiSample != D3DMULTISAMPLE_NONE && !ds->BmvrRetired() ? 1 : 3;
-      samples = 1;
-      return ds;
-    }
-    if (samples == 1 && rt0->BmvrEyeDepth() != nullptr) {
-      D3D9CommonTexture* eye = static_cast<D3D9Surface*>(rt0->BmvrEyeDepth())->GetCommonTexture();
-      if (eye->BmvrActiveImage() != nullptr && uint32_t(eye->BmvrActiveImage()->info().sampleCount) == rtSamples) {
-        route = 2;
-        samples = rtSamples;
-        return eye;
-      }
-    }
-    route = 3;
-    return ds;
-  }
-
-
-  void D3D9DeviceEx::BmvrGunTraceCheckpoint(bool force) {
-    namespace gt = bmvr::guntrace;
-    uint32_t route, samples;
-    D3D9CommonTexture* ds = BmvrGunTraceDepth(route, samples);
-    if (!gt::EyePassPending(ds) || route == 1 || route == 3)   // stand-in / dropped: not the eye's own depth
-      return;
-    if (unlikely(gt::WantInject()))
-      BmvrGunTraceQuad(0.004f, true);   // BMVR_GUNTRACE_TEST: recorded like a draw of the game
-    const auto& rs = m_state.renderStates;
-    const bool plain = rs[D3DRS_COLORWRITEENABLE] != 0 && m_state.viewport.MaxZ > 0.99f;
-    if (force)
-      gt::RequestCheckpoint();
-    if (!gt::CheckpointDue(plain || force))
-      return;
-    gt::SetProbing(true);
-    for (float v : { 0.02f, 0.3f }) {
-      gt::QueryBegin(this, gt::kNear, v, samples);
-      BmvrGunTraceQuad(v, false);
-      gt::QueryEnd();
-    }
-    gt::SetProbing(false);
-  }
-
-
-  // TEMP guntrace: records the draw that is about to run; true = a pixel count was started.
-  bool D3D9DeviceEx::BmvrGunTraceBegin(uint32_t prims) {
-    namespace gt = bmvr::guntrace;
-    if (gt::Probing())
-      return false;
-    if (gt::InPass()) {
-      BmvrGunTraceDraw(prims);
-      const int i = gt::LastDraw();
-      gt::DrawQueryBegin(this, false, i);
-      return i >= 0;
-    }
-    uint32_t route, samples;
-    D3D9CommonTexture* ds = BmvrGunTraceDepth(route, samples);
-    const auto& rs = m_state.renderStates;
-    if (!gt::EyePassPending(ds) || !rs[D3DRS_ZENABLE] || !rs[D3DRS_ZWRITEENABLE])
-      return false;
-    gt::World w = { };
-    w.vs = m_state.vertexShader.ptr();
-    w.ps = m_state.pixelShader.ptr();
-    w.rt = GetCommonTexture(m_state.renderTargets[0].ptr());
-    w.prims = prims;
-    w.minZ = m_state.viewport.MinZ;
-    w.maxZ = m_state.viewport.MaxZ;
-    w.zFunc = uint8_t(rs[D3DRS_ZFUNC]);
-    w.colorWrite = uint8_t(rs[D3DRS_COLORWRITEENABLE]);
-    w.blend = uint8_t(rs[D3DRS_ALPHABLENDENABLE]);
-    w.stencil = uint8_t(rs[D3DRS_STENCILENABLE]);
-    w.alphaTest = uint8_t(rs[D3DRS_ALPHATESTENABLE]);
-    w.samples = uint8_t(samples);
-    w.route = uint8_t(route);
-    // Writes depth without showing in the picture, or in front of it.
-    w.suspect = route == 2 || w.colorWrite == 0 || w.blend || w.maxZ < 0.99f || w.zFunc == D3DCMP_ALWAYS || w.zFunc >= D3DCMP_GREATER;
-    const int i = gt::AddWorld(w);
-    if (i < 0)
-      return false;
-    gt::DrawQueryBegin(this, true, i);
-    return true;
-  }
-
-
-  // TEMP guntrace: the state a viewmodel draw really runs with.
-  void D3D9DeviceEx::BmvrGunTraceDraw(uint32_t prims) {
-    bmvr::guntrace::Draw d = { };
-    const auto& rs = m_state.renderStates;
-    d.prims = prims;
-    d.vs = m_state.vertexShader.ptr();
-    d.ps = m_state.pixelShader.ptr();
-    d.tex0 = m_state.textures[0];
-    if (D3D9CommonTexture* rt = GetCommonTexture(m_state.renderTargets[0].ptr())) {
-      d.rt = rt;
-      d.rtRetired = rt->BmvrRetired();
-      if (!rt->IsNull() && rt->BmvrActiveImage() != nullptr) {
-        const auto& i = rt->BmvrActiveImage()->info();
-        d.rtW = i.extent.width; d.rtH = i.extent.height; d.rtSamples = uint32_t(i.sampleCount);
-      }
-    }
-    if (D3D9CommonTexture* ds = GetCommonTexture(m_state.depthStencil.ptr())) {
-      d.ds = ds;
-      d.dsRetired = ds->BmvrRetired();
-      d.dsPending = ds->BmvrDepthPending();
-      if (ds->BmvrActiveImage() != nullptr) {
-        const auto& i = ds->BmvrActiveImage()->info();
-        d.dsW = i.extent.width; d.dsH = i.extent.height; d.dsSamples = uint32_t(i.sampleCount);
-      }
-    }
-    const D3DVIEWPORT9& vp = m_state.viewport;
-    d.vpX = vp.X; d.vpY = vp.Y; d.vpW = vp.Width; d.vpH = vp.Height; d.minZ = vp.MinZ; d.maxZ = vp.MaxZ;
-    d.scissor = rs[D3DRS_SCISSORTESTENABLE];
-    d.sc[0] = m_state.scissorRect.left; d.sc[1] = m_state.scissorRect.top;
-    d.sc[2] = m_state.scissorRect.right; d.sc[3] = m_state.scissorRect.bottom;
-    d.z = rs[D3DRS_ZENABLE]; d.zFunc = rs[D3DRS_ZFUNC]; d.zWrite = rs[D3DRS_ZWRITEENABLE];
-    d.st = rs[D3DRS_STENCILENABLE]; d.stFunc = rs[D3DRS_STENCILFUNC]; d.stRef = rs[D3DRS_STENCILREF];
-    d.stMask = rs[D3DRS_STENCILMASK]; d.stWriteMask = rs[D3DRS_STENCILWRITEMASK]; d.stPass = rs[D3DRS_STENCILPASS];
-    d.colorWrite = rs[D3DRS_COLORWRITEENABLE]; d.cull = rs[D3DRS_CULLMODE]; d.blend = rs[D3DRS_ALPHABLENDENABLE];
-    d.alphaTest = rs[D3DRS_ALPHATESTENABLE]; d.clip = rs[D3DRS_CLIPPLANEENABLE];
-    const auto& c = m_state.vsConsts->fConsts;
-    std::memcpy(d.viewProj, &c[8], sizeof(d.viewProj));
-    std::memcpy(d.bone0, &c[58], sizeof(d.bone0));
-    d.boneHash = bmvr::guntrace::Hash(&c[58], 159 * 16);
-    for (uint32_t r = 58; r < 217; r++)
-      for (uint32_t k = 0; k < 4; k++)
-        d.badFloats += !std::isfinite(c[r].data[k]);
-    uint32_t h = bmvr::guntrace::Hash(&c[0], 58 * 16) ^ bmvr::guntrace::Hash(&m_state.vsConsts->iConsts[0], 16 * 16);
-    d.vsHash = h ^ m_state.vsConsts->bConsts[0];
-    d.psHash = bmvr::guntrace::Hash(&m_state.psConsts->fConsts[0], 224 * 16) ^ m_state.psConsts->bConsts[0];
-    d.vb0 = m_state.vertexBuffers[0].vertexBuffer.ptr();
-    d.vb0Offset = m_state.vertexBuffers[0].offset;
-    d.ib = m_state.indices.ptr();
-    if (D3D9CommonTexture* dst = GetCommonTexture(m_state.depthStencil.ptr()))
-      d.dsImage = dst->BmvrActiveImage().ptr();
-    if (auto* k = bmvr::guntrace::AddConsts()) {
-      D3D9VertexShader* vs = m_state.vertexShader.ptr();
-      k->vs = vs;
-      std::memcpy(k->c, &c[0], sizeof(k->c));
-      std::memcpy(k->i, &m_state.vsConsts->iConsts[0], sizeof(k->i));
-      k->b = m_state.vsConsts->bConsts[0];
-      if (vs && !bmvr::guntrace::ShaderKnown(vs)) {
-        UINT size = 0;
-        if (SUCCEEDED(vs->GetFunction(nullptr, &size)) && size) {
-          std::vector<uint8_t> code(size);
-          if (SUCCEEDED(vs->GetFunction(code.data(), &size)))
-            bmvr::guntrace::NoteShader(vs, code.data(), size);
-        }
-      }
-    }
-    bmvr::guntrace::AddDraw(d);
-  }
-
-
   void D3D9DeviceEx::BmvrResolvePendingDepth() {
     D3D9Surface* dsSurf = m_state.depthStencil.ptr();
     D3D9CommonTexture* ds = dsSurf ? dsSurf->GetCommonTexture() : nullptr;
@@ -10651,8 +10353,6 @@ namespace dxvk {
       ctx->resolveImage(cDst, cSrc, cRegion, cFormat, cMode, VK_RESOLVE_MODE_SAMPLE_ZERO_BIT);
     });
     tex->MarkMsaaResolved();
-    if (bmvr::guntrace::InFrame())   // TEMP guntrace
-      bmvr::guntrace::Event("msaa resolve tex (depth, forced)", tex, nullptr, depth, force);
     ++g_bmvrMsaaStats.sampleResolves;
     g_bmvrMsaaStats.pixels += uint64_t(region.extent.width) * region.extent.height;
     BmvrMsaaStatsTick();
@@ -12672,10 +12372,16 @@ namespace bmvr {
 }
 
 namespace dxvk {
+  void D3D9DeviceEx::BmvrWaitPipelines(bool wait) {
+    D3D9DeviceLock lock = LockDevice();
+    EmitCs([cWait = wait] (DxvkContext* ctx) {
+      ctx->bmvrWaitPipelines(cWait);
+    });
+  }
+
+
   void D3D9DeviceEx::BmvrSetMsaaEyeRetired(IDirect3DSurface9* color, IDirect3DSurface9* depth, bool retire) {
     D3D9DeviceLock lock = LockDevice();
-    if (retire && unlikely(bmvr::guntrace::InFrame()))   // TEMP guntrace: the 2x depth, before its resolve
-      BmvrGunTraceCheckpoint(true);
     bool changed = false;
     if (color && depth) {
       D3D9CommonTexture* ctex = static_cast<D3D9Surface*>(color)->GetCommonTexture();
@@ -12690,9 +12396,6 @@ namespace dxvk {
       D3D9CommonTexture* tex = static_cast<D3D9Surface*>(s)->GetCommonTexture();
       if (!tex || tex->Desc()->MultiSample == D3DMULTISAMPLE_NONE)
         continue;
-      if (bmvr::guntrace::InFrame())   // TEMP guntrace
-        bmvr::guntrace::Event(retire ? "msaa retire tex (was retired, depth)" : "msaa begin tex (was retired, depth)", tex, nullptr,
-          tex->BmvrRetired(), tex->IsDepthStencil());
       if (tex->BmvrRetired() == retire && (retire || !tex->IsDepthStencil()))
         continue;
       if (BmvrCopyDebtTouches(tex))
@@ -12871,8 +12574,6 @@ namespace dxvk {
     s->SetNeedsReadback(0, true);
     d->SetNeedsReadback(0, true);
     ++g_bmvrSwapStats.swaps;
-    if (bmvr::guntrace::InFrame())   // TEMP guntrace
-      bmvr::guntrace::Event("post swap eye fb", s, d, 0, 0);
     if (g_bmvrSwapLog < 24) {
       bmvr::Log("PostCopySwap: swapped %ux%u fmt %d (eye %s)", e.width, e.height, int(si->info().format),
         s->BmvrRetired() ? "1x resolve" : "1x");
@@ -12907,8 +12608,6 @@ namespace dxvk {
     m_bmvrDebtEyeImage = nullptr;
     m_bmvrDebtFbImage = nullptr;
     ++g_bmvrSwapStats.paid;
-    if (bmvr::guntrace::InFrame())   // TEMP guntrace
-      bmvr::guntrace::Event("post swap paid back eye", eye, nullptr, 0, 0);
     g_bmvrSwapStats.lastPay = reason;
     if (g_bmvrSwapLog < 24) {
       bmvr::Log("PostCopySwap: paid back with a copy (%s)", reason);

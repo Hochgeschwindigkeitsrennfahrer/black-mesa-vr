@@ -61,10 +61,6 @@ namespace dxvk {
       const DxvkDsStencilOp&                dsFront,
       const DxvkDsStencilOp&                dsBack);
 
-    // BMVR diagnosis: 0 = shader pair not in the file read at startup, 1 = pair
-    // known but not this state, 2 = this state was in the file, 3 = cache off.
-    int bmvrLookup(const DxvkStateCacheKey& shaders, const DxvkGraphicsPipelineStateInfo& state) const;
-
     /**
      * \brief Registers a newly compiled shader
      * 

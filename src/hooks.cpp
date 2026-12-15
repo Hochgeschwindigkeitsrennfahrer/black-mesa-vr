@@ -24,7 +24,6 @@ extern "C" volatile int g_BmvrD3dDrawTrace = 0;
 extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "bmvr_flags.h"
 #include "bmvr_glowtrace.h"
-#include "bmvr_guntrace.h"   // TEMP guntrace
 #include "bmvr_prof.h"
 #include "bmvr_sampler.h"
 #include <intrin.h>
@@ -359,27 +358,11 @@ static const void* ScaledPixelVisParams(const void* params, PixelVisParamsCopy& 
     return &copy;
 }
 
-static const float* GunTraceViewOrigin();   // TEMP guntrace
 static float __fastcall PixelVisFractionStats(void* ecx, void* edx, const void* params, void* handle)
 {
     (void)edx;
     PixelVisParamsCopy scaled;
     params = ScaledPixelVisParams(params, scaled);
-    if (params && Hooks::m_VR && GunTraceViewOrigin())   // TEMP guntrace
-    {
-        PixelVisParamsCopy p{};
-        float o[3] = {};
-        bool ok = false;
-        BMVR_TRY
-        {
-            std::memcpy(&p, params, sizeof(p));
-            std::memcpy(o, GunTraceViewOrigin(), sizeof(o));
-            ok = true;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
-        if (ok)
-            bmvr::guntrace::NoteGlow(Hooks::m_VR->m_StereoEye, p.position, p.proxySize, p.proxyAspect, p.bSizeInScreenspace, o);
-    }
     const bool smooth = bmvr::g_GlowSmooth > 0.f;
     if (!smooth && !g_PixelVisStatsOn && !bmvr::glowtrace::Active())
         return g_OrigPixelVisFraction(ecx, params, handle);
@@ -703,7 +686,6 @@ static float g_FlareAngleFade = 1.f;
 static float g_FlareRoll = 0.f;
 // client CurrentViewOrigin() global: the view of the pass being drawn.
 static const float* g_ClientViewOrigin = nullptr;
-static const float* GunTraceViewOrigin() { return g_ClientViewOrigin; }   // TEMP guntrace
 
 // Diagnostic, BMVR_FLARE_LOG=1: what a lens flare's position is computed from.
 // One line per flare and eye when the projection or on-screen state changes,
@@ -3238,173 +3220,6 @@ namespace
         ++g_Cost.uniqEnt;
     }
 
-    // TEMP gun trace (2026-12-14): per stereo pair and eye, what happened to
-    // the held weapon's viewmodel on the game thread. A pair where an eye did
-    // not draw it in VR while a weapon is held is logged with why, so a gun
-    // flicker the user marks (LOG MARK gesture) shows whether the game thread
-    // skipped it or a later stage lost it. Indices 1 = left eye, 2 = right.
-    struct TrGunPair
-    {
-        int lists[3];     // DrawViewModelList (opaque) calls
-        int entered[3];   // weapon viewmodel DrawModelExecute calls
-        int vr[3];        // drawn with the VR hand transform
-        int flat[3];      // drawn without it (at the game's own place)
-        unsigned why;     // early returns: 1 Blue Shift scene arms, 2 satchel throw clip, 4 empty hands, 8 menu
-        char model[64];   // first weapon viewmodel of the pair
-        // Where the weapon was placed vs the eye that drew it (user 2026-12-14:
-        // gun + right hand + HUD gone for a frame while walking; all draws there).
-        bool havePos[3];
-        Vector gunOrg[3], body[3], pivot[3];
-        bool haveEye;
-        Vector eyeOrg[3], eyeAng[3];
-    };
-    TrGunPair g_TrGun{};
-    inline int TrGunEye()
-    {
-        const int e = Hooks::m_VR ? Hooks::m_VR->m_StereoEye : 0;
-        return e == 1 || e == 2 ? e : 0;
-    }
-    void TrGunPairBegin()
-    {
-        g_TrGun = TrGunPair{};
-        EngineOffHand::g_TraceVmLiveEyes.store(0, std::memory_order_relaxed);
-    }
-    void TrGunPairEnd()
-    {
-        VR* vr = Hooks::m_VR;
-        if (!vr)
-            return;
-        static uint32_t s_pair;
-        static int s_missRun, s_lines, s_gunPairs, s_missPairs;
-        static bool s_prevBoth;
-        static char s_model[64];
-        static DWORD s_next;
-        ++s_pair;
-        const TrGunPair& g = g_TrGun;
-        if (g.model[0] && std::strcmp(g.model, s_model) != 0)
-        {
-            std::memcpy(s_model, g.model, sizeof(s_model));
-            Game::logMsg("TRACE vm pair %u: %s", s_pair, s_model);
-        }
-        const bool held = !vr->EmptyHands() && vr->IsGameplayEligible() && EngineInGame() && !vr->IsMenuUp();
-        {
-            // A menu up for a moment hides the weapon and the hand overlay
-            // without counting as missing above: log short runs.
-            static int s_menuRun;
-            static uint32_t s_menuStart;
-            const bool menuNow = vr->IsGameplayEligible() && EngineInGame() && vr->IsMenuUp();
-            if (menuNow)
-            {
-                if (s_menuRun++ == 0)
-                    s_menuStart = s_pair;
-            }
-            else if (s_menuRun > 0)
-            {
-                if (s_menuRun <= 10)
-                    Game::logMsg("TRACE menu-up blip: %d pair(s) from pair %u (why 0x%x this pair)", s_menuRun, s_menuStart, g.why);
-                s_menuRun = 0;
-            }
-        }
-        const bool excused = (g.why & 3u) != 0 || EngineOffHand::g_GameHandsHolstered.load(std::memory_order_relaxed);
-        const bool both = g.vr[1] > 0 && g.vr[2] > 0;
-        const double pairMs = QpcMs(g_Cost.leftTicks + g_Cost.rightTicks);
-        if (held && !excused)
-        {
-            ++s_gunPairs;
-            if (!both)
-                ++s_missPairs;
-        }
-        if (held && !excused && !both)
-        {
-            ++s_missRun;
-            if (s_lines < 400)
-            {
-                ++s_lines;
-                Game::logMsg("TRACE gun missing pair %u (%s): left list %d entered %d vr %d flat %d | right list %d entered %d vr %d flat %d"
-                    " | why 0x%x | eyes %.1f ms | %s",
-                    s_pair, s_prevBoth ? "was drawn last pair" : "still", g.lists[1], g.entered[1], g.vr[1], g.flat[1],
-                    g.lists[2], g.entered[2], g.vr[2], g.flat[2], g.why, pairMs, g.model[0] ? g.model : s_model);
-            }
-        }
-        else if (s_missRun > 0)
-        {
-            if (s_lines < 400)
-            {
-                ++s_lines;
-                Game::logMsg("TRACE gun back pair %u after %d pair(s) (held %d, excused %d, both eyes %d)",
-                    s_pair, s_missRun, held ? 1 : 0, excused ? 1 : 0, both ? 1 : 0);
-            }
-            s_missRun = 0;
-        }
-        s_prevBoth = both;
-        // Weapon in each eye's camera space; a real hand moves ~1 u per pair.
-        // Jumps between pairs, and body vs camera moving apart, are logged.
-        {
-            static bool s_have[3];
-            static Vector s_local[3], s_body, s_eye;
-            static int s_jumpLines;
-            static float s_maxJump;
-            for (int e = 1; e <= 2; ++e)
-            {
-                if (!(held && !excused && g.havePos[e] && g.haveEye))
-                {
-                    s_have[e] = false;
-                    continue;
-                }
-                Vector f, r, u;
-                QAngle::AngleVectors(QAngle(g.eyeAng[e].x, g.eyeAng[e].y, g.eyeAng[e].z), &f, &r, &u);
-                const Vector d = g.gunOrg[e] - g.eyeOrg[e];
-                const Vector local(DotProduct(d, f), DotProduct(d, r), DotProduct(d, u));
-                if (s_have[e])
-                {
-                    const Vector j = local - s_local[e];
-                    const float jump = std::sqrt(j.LengthSqr());
-                    if (jump > s_maxJump)
-                        s_maxJump = jump;
-                    const Vector bm = g.body[e] - s_body, em = g.eyeOrg[e] - s_eye;
-                    const Vector be = bm - em;
-                    const float split = std::sqrt(be.LengthSqr());
-                    if ((jump > 6.f || split > 6.f) && s_jumpLines < 300)
-                    {
-                        ++s_jumpLines;
-                        const Vector pl = g.pivot[e] - g.eyeOrg[e];
-                        Game::logMsg("TRACE gun place pair %u eye %d: jump %.1f u, gun in eye fwd %.1f right %.1f up %.1f (was %.1f %.1f %.1f); "
-                            "body moved %.1f u, eye moved %.1f u, apart %.1f u; hand pivot from eye %.1f u",
-                            s_pair, e, jump, local.x, local.y, local.z, s_local[e].x, s_local[e].y, s_local[e].z,
-                            std::sqrt(bm.LengthSqr()), std::sqrt(em.LengthSqr()), split, std::sqrt(pl.LengthSqr()));
-                    }
-                }
-                s_local[e] = local;
-                s_have[e] = true;
-                if (e == 2)
-                {
-                    s_body = g.body[2];
-                    s_eye = g.eyeOrg[2];
-                }
-            }
-            static DWORD s_nextPlace;
-            const DWORD nowP = GetTickCount();
-            if (s_nextPlace == 0)
-                s_nextPlace = nowP + 10000;
-            if (static_cast<int>(nowP - s_nextPlace) >= 0)
-            {
-                Game::logMsg("TRACE gun place (10 s): largest jump %.1f u in eye space", s_maxJump);
-                s_maxJump = 0.f;
-                s_nextPlace = nowP + 10000;
-            }
-        }
-        const DWORD now = GetTickCount();
-        if (s_next == 0)
-            s_next = now + 10000;
-        if (static_cast<int>(now - s_next) >= 0)
-        {
-            if (s_gunPairs > 0)
-                Game::logMsg("TRACE gun pairs (10 s): %d with a weapon held, %d missing it in an eye", s_gunPairs, s_missPairs);
-            s_gunPairs = s_missPairs = 0;
-            s_next = now + 10000;
-        }
-    }
-
     void StereoCostBegin()
     {
         g_Cost = StereoCost{};
@@ -5820,7 +5635,7 @@ namespace
         Vector f, r, u;
         QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &f, &r, &u);
         const Vector d = c - ctrl;
-        const Vector local(DotProduct(d, f), DotProduct(d, r), DotProduct(d, u));
+        const Vector local(d.Dot(f), d.Dot(r), d.Dot(u));
         auto loc = [&](int b) {
             const float* m = bones + b * 12;
             const Vector p = Vector(m[3], m[7], m[11]) - ctrl;
@@ -14443,12 +14258,6 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         m_VR->m_StereoBodyOrigin = setup.origin;
         m_VR->m_HasStereoBodyOrigin = true;
         StereoCostBegin();
-        TrGunPairBegin();   // TEMP gun trace
-        g_TrGun.haveEye = true;
-        g_TrGun.eyeOrg[1] = leftEyeView.origin;
-        g_TrGun.eyeAng[1] = leftEyeView.angles;
-        g_TrGun.eyeOrg[2] = rightEyeView.origin;
-        g_TrGun.eyeAng[2] = rightEyeView.angles;
         // RightEyeFirst (test aid, MulticoreMode only): same two passes, right
         // eye recorded first, to see whether culling follows the first view.
         const bool rightFirst = mc && bmvr::g_RightEyeFirst;
@@ -14611,7 +14420,6 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         } // !mc right post-RV
         } // !rightFirst
         m_VR->m_StereoEye = 0;
-        TrGunPairEnd();   // TEMP gun trace (before the MC snapshot takes g_TraceVmLiveEyes)
         if (mc)
         {
             m_VR->QueueMcCompositeToRing(mcBand);
@@ -16144,16 +15952,8 @@ namespace
     }
 }
 
-static std::atomic<bool> g_MatBindAudit{ false };   // TEMP guntrace: audits want the names
-const char* bmvr::guntrace::MaterialName(const void* material)   // TEMP guntrace
-{
-    return SehMaterialName(static_cast<IMaterial*>(const_cast<void*>(material)));
-}
-
 void Hooks::SetMatBindHooks(bool on)
 {
-    g_MatBindAudit.store(on, std::memory_order_relaxed);   // TEMP guntrace
-    on = true;   // TEMP guntrace: every draw's material
     for (Hook<tMatBind>* hk : { &hkMatBind, &hkMatBindQueued })
     {
         if (!hk->pTarget || hk->isEnabled == on)
@@ -16168,9 +15968,7 @@ void __fastcall Hooks::dMatBind(void* ecx, void* edx, IMaterial* material, void*
     BMVR_PROF("hook MatBind");
     (void)edx;
     // Enabled only while an audit runs: names the material of each draw.
-    bmvr::guntrace::NoteMaterial(material);   // TEMP guntrace
-    if (g_MatBindAudit.load(std::memory_order_relaxed))
-        BmvrAuditNoteMaterial(SehMaterialName(material));
+    BmvrAuditNoteMaterial(SehMaterialName(material));
     void* slot = SehContextVtableSlot(ecx, Offsets::kIMatRenderContext_Bind);
     if (hkMatBindQueued.fOriginal && slot == hkMatBindQueued.pTarget)
         hkMatBindQueued.fOriginal(ecx, material, proxyData);
@@ -17310,33 +17108,14 @@ namespace
     }
 }
 
-// TEMP guntrace: what this pass's queued weapon draws point at.
-static thread_local bmvr::guntrace::MemRef t_GunTraceRefs[bmvr::guntrace::kMaxMem];
-static thread_local int t_GunTraceRefCount = 0;
-static void GunTraceNoteMem(char tag, const void* p, uint32_t bytes)
-{
-    if (p && bytes && t_GunTraceRefCount < bmvr::guntrace::kMaxMem)
-        t_GunTraceRefs[t_GunTraceRefCount++] = { p, bytes, bmvr::guntrace::Hash(p, bytes), tag };
-}
-
 void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int flags)
 {
     (void)edx;
     BMVR_PROF("hook DrawViewModelList");
     const unsigned before = t_ViewmodelDraws;
-    if (flags == 0)
-        ++g_TrGun.lists[TrGunEye()];   // TEMP gun trace
-    const bool gunTrace = flags == 0 && m_VR;   // TEMP guntrace
-    if (gunTrace)
-    {
-        t_GunTraceRefCount = 0;
-        m_VR->QueueGunTracePass(true, nullptr, 0);
-    }
     if (m_VR)
         m_VR->QueueViewmodelDraws(true);
     hkDrawViewModelList.fOriginal(ecx, list, flags);
-    if (gunTrace)
-        m_VR->QueueGunTracePass(false, t_GunTraceRefs, t_GunTraceRefCount);
     // The opaque list (flags 0), drawn inside the viewmodel stencil setup.
     if (flags == 0 && t_ViewmodelDraws == before)
         DrawGameHandsNoGun(ecx);
@@ -17438,14 +17217,9 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         isViewmodel = false;
         Game::logMsg("DME info SEH - passthrough original");
     }
-    bool trGunModel = false;   // TEMP gun trace
     if (isViewmodel && !(modelName && std::strstr(modelName, "weapons/v_hands.mdl")))
     {
         ++t_ViewmodelDraws;
-        trGunModel = true;   // TEMP gun trace
-        ++g_TrGun.entered[TrGunEye()];
-        if (!g_TrGun.model[0] && modelName)
-            std::snprintf(g_TrGun.model, sizeof(g_TrGun.model), "%s", modelName);
         // What the game's own viewmodel draw passes, next to what the hands
         // with no weapon pass (DrawGameHandsNoGun): its place from the eye
         // and its draw state. Once per model.
@@ -17475,10 +17249,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
     }
     // Blue Shift scene arms on screen: the held weapon is not drawn either.
     if (isViewmodel && m_VR && m_VR->GameArmsShown())
-    {
-        g_TrGun.why |= 1u;   // TEMP gun trace
         return;
-    }
     // Satchel (VrSatchelHands): the bag is thrown by the left hand, so the
     // stock throw clip (and the bag in it) is not drawn.
     if (isViewmodel && modelName && m_VR && m_VR->SatchelHandsActive() && std::strstr(modelName, "v_satchel")
@@ -17492,7 +17263,6 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             BMVR_TRY { DrawBorrowedLeftHand(ecx, state, info, sides); }
             __except (EXCEPTION_EXECUTE_HANDLER) {}
         }
-        g_TrGun.why |= 2u;   // TEMP gun trace
         return;
     }
 
@@ -17574,17 +17344,13 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             if (FindStudioBoneIndex(ResolveStudioHdr(state), "L_Wrist") < 0)
                 DrawBorrowedLeftHand(ecx, state, info);
         }
-        g_TrGun.why |= 4u;   // TEMP gun trace
         return;
     }
 
     // Pause / GameUI: keep controller poses updating, skip the gun mesh so it
     // does not track in front of the overlay. Next unpaused DME draws it again.
     if (isViewmodel && m_VR && m_VR->IsMenuUp() && m_VR->IsGameplayEligible() && EngineInGame())
-    {
-        g_TrGun.why |= 8u;   // TEMP gun trace
         return;
-    }
 
     const bool vrViewmodelPass = m_VR && m_VR->PassThroughWarmupDone()
         && m_VR->StereoWorldPassActive();
@@ -18214,17 +17980,6 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             scaledInfo->origin.x = origin3[0];
             scaledInfo->origin.y = origin3[1];
             scaledInfo->origin.z = origin3[2];
-            if (trGunModel)   // TEMP gun trace: the first weapon model's place per eye
-            {
-                const int e = TrGunEye();
-                if (!g_TrGun.havePos[e])
-                {
-                    g_TrGun.havePos[e] = true;
-                    g_TrGun.gunOrg[e] = scaledInfo->origin;
-                    g_TrGun.body[e] = body;
-                    g_TrGun.pivot[e] = pivot;
-                }
-            }
             if (info.pModelToWorld
                 && SehCopyAndFixViewmodelMatrices(&g_ScaledViewmodelModelToWorld[slot][0][0], info.pModelToWorld,
                     1, pivot3, needScale ? scale : 1.f, pivot3, right3, up3, fwd3,
@@ -18254,27 +18009,6 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             if (isViewmodel && t_VmCullFlipped && g_MatCtx)
                 SetViewmodelCullMode(g_MatCtx, 1);
             const long long t0 = g_Cost.active ? QpcNow() : 0;
-            if (trGunModel)   // TEMP gun trace
-            {
-                const int e = TrGunEye();
-                if (infoToDraw != &info)
-                {
-                    ++g_TrGun.vr[e];
-                    if (e)
-                        EngineOffHand::g_TraceVmLiveEyes.fetch_or(1u << e, std::memory_order_relaxed);
-                }
-                else
-                    ++g_TrGun.flat[e];
-                if (infoToDraw != &info)   // TEMP guntrace: the mod's own buffers only
-                {
-                    const int bones = StudioHdrNumBones(ResolveStudioHdr(state));
-                    if (bonesToDraw != pCustomBoneToWorld && bones > 0 && bones <= kMaxStudioBones)
-                        GunTraceNoteMem('b', bonesToDraw, static_cast<uint32_t>(bones) * 48u);
-                    GunTraceNoteMem('i', infoToDraw, sizeof(ModelRenderInfo_t));
-                    if (infoToDraw->pModelToWorld != info.pModelToWorld)
-                        GunTraceNoteMem('m', infoToDraw->pModelToWorld, 48u);
-                }
-            }
             hkDrawModelExecute.fOriginal(ecx, state, *infoToDraw, bonesToDraw);
             if (isViewmodel)
                 WetBlood::DrawAfter(hkDrawModelExecute.fOriginal, ecx, state, *infoToDraw, bonesToDraw);

@@ -135,12 +135,6 @@ namespace EngineOffHand
     // draws no hands now, the viewmodel pass draws them itself
     // (Hooks::DrawGameHandsNoGun).
     inline std::atomic<bool> g_GameHandsHolstered{ false };
-    // TEMP gun trace: eyes (bit 1 left, bit 2 right) whose viewmodel pass drew
-    // the held weapon in VR in this stereo pair. Live on the game thread
-    // (Hooks::dDrawModelExecute); MulticoreMode's render thread reads the
-    // pair it composites from its HandDrawSnap (t_TraceVmPairEyes, -1 = none).
-    inline std::atomic<unsigned> g_TraceVmLiveEyes{ 0 };
-    inline thread_local int t_TraceVmPairEyes = -1;
     inline bool DrawnRecently(int side)
     {
         return g_DrawnMs[side].load(std::memory_order_relaxed) != 0

@@ -2154,7 +2154,6 @@ bool BmVrGloves::DrawForEye(
         }
     }
 
-    bool trRightOverlay = false; // TEMP trace
     for (int i = 0; i < 2; ++i)
     {
         const bool rightHand = (i == 1);
@@ -3104,7 +3103,6 @@ bool BmVrGloves::DrawForEye(
             }
         }
         NoteHandDrawSource(rightHand ? 1 : 0, false);
-        if (rightHand) trRightOverlay = true; // TEMP trace
         const VrHandMatrix4 wvp = VrHandMath::Multiply(projection, VrHandMath::Multiply(camera, world));
 
         // GetLightForPoint + flashlight cone once per hand per frame; the
@@ -3178,30 +3176,6 @@ bool BmVrGloves::DrawForEye(
     // Arm caps and bare / left caps: mods with their own arm models only
     // (bmvr::ModArmRig). Black Mesa keeps the HEV right wrist cap (user
     // 2026-12-01: the arm caps showed yellow beside the MP5's left hand).
-    if (stereoEye == 2) // TEMP trace
-    {
-        // Frame-keyed: the eyes whose viewmodel pass drew the weapon in the
-        // pair drawn here (MulticoreMode: the composited pair's snapshot; else
-        // this pair, same thread). Was a 25 ms window: slow frames read 0.
-        const DWORD tn = GetTickCount();
-        const int pairEyes = EngineOffHand::t_TraceVmPairEyes;
-        const unsigned eyes = pairEyes >= 0 ? static_cast<unsigned>(pairEyes)
-            : EngineOffHand::g_TraceVmLiveEyes.load(std::memory_order_relaxed);
-        const unsigned gm = EngineOffHand::g_DrawnMs[1].load();
-        const bool vmNow = (eyes & 4u) != 0, gameNow = EngineOffHand::DrawnRecently(1);
-        const bool radio = EngineOffHand::SatchelRadioOut(0);
-        const bool want = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible();
-        static int s_key = -1;
-        const int key = (vmNow ? 1 : 0) | (gameNow ? 2 : 0) | (trRightOverlay ? 4 : 0) | (radio ? 8 : 0) | (want ? 16 : 0)
-            | ((eyes & 2u) ? 32 : 0);
-        if (key != s_key)
-        {
-            s_key = key;
-            Game::logMsg("TRACE right hand t=%lu: gunVm=%d gameGlove=%d modGlove=%d radio=%d wantGlove=%d (weapon drawn L%d R%d %s, game age %ld)",
-                (unsigned long)tn, vmNow, gameNow, trRightOverlay, radio, want, (eyes & 2u) ? 1 : 0, vmNow ? 1 : 0,
-                pairEyes >= 0 ? "snapshot" : "live", gm ? (long)(tn - gm) : -1L);
-        }
-    }
     const bool modArms = bmvr::ModArmRig();
     if (bmvr::g_GunHandCuffCap && (pair == m_Impl->hev || (modArms && pair == m_Impl->bare))
         && !MagReload::g_GunArmsForeign.load(std::memory_order_relaxed))

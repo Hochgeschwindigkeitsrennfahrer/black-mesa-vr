@@ -354,19 +354,6 @@ namespace dxvk {
   }
 
 
-  int DxvkStateCache::bmvrLookup(const DxvkStateCacheKey& shaders, const DxvkGraphicsPipelineStateInfo& state) const {
-    if (!m_enable)
-      return 3;
-    auto entries = m_entryMap.equal_range(shaders);   // only written while the file is read
-    if (entries.first == entries.second)
-      return 0;
-    for (auto e = entries.first; e != entries.second; e++)
-      if (m_entries[e->second].gpState.eq(state))
-        return 2;
-    return 1;
-  }
-
-
   void DxvkStateCache::registerShader(const Rc<DxvkShader>& shader) {
     if (!m_enable)
       return;

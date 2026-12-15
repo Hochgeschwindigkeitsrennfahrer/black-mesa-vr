@@ -18,7 +18,6 @@
 #include "d3d9_vr.h"
 #include "bmvr_glowtrace.h"
 #include "bmvr_pubtrace.h"   // TEMP pubtrace
-#include "bmvr_guntrace.h"   // TEMP guntrace
 #include "bmvr_flags.h"
 #include "bmvr_cvars.h"
 #include "hooks.h"
@@ -1230,12 +1229,6 @@ namespace
     // "Hide Xen fog" is on: the skip needs each draw's material name.
     void DebugSkipHooksUpdate()
     {
-        static DWORD s_bindAsk;   // TEMP guntrace: the Bind hooks are created lazily, keep them on
-        if (GetTickCount() - s_bindAsk > 1000)
-        {
-            s_bindAsk = GetTickCount();
-            Hooks::SetMatBindHooks(bmvr::g_DebugHideXog >= 0.5f);
-        }
         static int s_on = -1;
         const bool want = bmvr::g_DebugHideXog >= 0.5f;
         if (static_cast<int>(want) == s_on)
@@ -3595,6 +3588,57 @@ namespace
     }
 }
 
+void BmvrSetWaitPipelines(IDirect3DDevice9* device, bool wait);   // d3d9_device.cpp
+
+static void ViewmodelDrawsNow(bool begin)
+{
+    IDirect3DDevice9* device = nullptr;
+    if (!g_D3DVR9 || FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
+        return;
+    BmvrSetWaitPipelines(device, begin);
+    device->Release();
+}
+
+// Start / end of the held weapon's draws in the queued stream.
+class ViewmodelDrawsFunctor : public CFunctor
+{
+public:
+    explicit ViewmodelDrawsFunctor(bool begin) : m_begin(begin) {}
+    int AddRef() override { return m_refs.fetch_add(1, std::memory_order_relaxed) + 1; }
+    int Release() override
+    {
+        const int n = m_refs.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        if (n == 0)
+            delete this;
+        return n;
+    }
+    void operator()() override { ViewmodelDrawsNow(m_begin); }
+
+private:
+    bool m_begin;
+    std::atomic<int> m_refs{ 0 };
+};
+
+// DXVK drops a draw whose pipeline is still being compiled (enableAsync). For
+// the gun that was a one-frame gap in one eye each time its light count or the
+// eye's sample count was new. Only the gun waits; the world keeps compiling in
+// the background.
+void VR::QueueViewmodelDraws(bool begin)
+{
+    if (!m_IsVREnabled)
+        return;
+    if (!McPipelineEnabled())
+    {
+        ViewmodelDrawsNow(begin);
+        return;
+    }
+    auto* functor = new (std::nothrow) ViewmodelDrawsFunctor(begin);
+    if (!functor)
+        return;
+    functor->AddRef();
+    QueueMcMatFunctor(functor, "QueueViewmodelDraws");
+}
+
 class McMatFunctor : public CFunctor
 {
 public:
@@ -3658,106 +3702,6 @@ private:
     VR::HandDrawSnap m_hands{};
     std::atomic<int> m_refs{ 0 };
 };
-
-void BmvrSetWaitPipelines(IDirect3DDevice9* device, bool wait);   // d3d9_device.cpp
-
-static void ViewmodelDrawsNow(bool begin)
-{
-    IDirect3DDevice9* device = nullptr;
-    if (!g_D3DVR9 || FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
-        return;
-    BmvrSetWaitPipelines(device, begin);
-    device->Release();
-}
-
-// Start / end of the held weapon's draws in the queued stream.
-class ViewmodelDrawsFunctor : public CFunctor
-{
-public:
-    explicit ViewmodelDrawsFunctor(bool begin) : m_begin(begin) {}
-    int AddRef() override { return m_refs.fetch_add(1, std::memory_order_relaxed) + 1; }
-    int Release() override
-    {
-        const int n = m_refs.fetch_sub(1, std::memory_order_acq_rel) - 1;
-        if (n == 0)
-            delete this;
-        return n;
-    }
-    void operator()() override { ViewmodelDrawsNow(m_begin); }
-
-private:
-    bool m_begin;
-    std::atomic<int> m_refs{ 0 };
-};
-
-// DXVK drops a draw whose pipeline is still being compiled (enableAsync). For
-// the gun that was a one-frame gap in one eye each time its light count or the
-// eye's sample count was new. Only the gun waits; the world keeps compiling in
-// the background.
-void VR::QueueViewmodelDraws(bool begin)
-{
-    if (!m_IsVREnabled)
-        return;
-    if (!McPipelineEnabled())
-    {
-        ViewmodelDrawsNow(begin);
-        return;
-    }
-    auto* functor = new (std::nothrow) ViewmodelDrawsFunctor(begin);
-    if (!functor)
-        return;
-    functor->AddRef();
-    QueueMcMatFunctor(functor, "QueueViewmodelDraws");
-}
-
-// TEMP guntrace: start / end of one viewmodel pass, played back in draw order.
-class GunTraceFunctor : public CFunctor
-{
-public:
-    GunTraceFunctor(bool begin, int eye, const bmvr::guntrace::MemRef* refs, int count)
-        : m_begin(begin), m_eye(eye), m_count((std::min)(count, bmvr::guntrace::kMaxMem))
-    {
-        for (int i = 0; i < m_count; ++i)
-            m_refs[i] = refs[i];
-    }
-    int AddRef() override { return m_rc.fetch_add(1, std::memory_order_relaxed) + 1; }
-    int Release() override
-    {
-        const int n = m_rc.fetch_sub(1, std::memory_order_acq_rel) - 1;
-        if (n == 0)
-            delete this;
-        return n;
-    }
-    void operator()() override
-    {
-        IDirect3DDevice9* device = nullptr;
-        if (!g_D3DVR9 || FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
-            return;
-        if (m_begin)
-            bmvr::guntrace::PassBegin(device, m_eye);
-        else
-            bmvr::guntrace::PassEnd(device, m_refs, m_count);
-        device->Release();
-    }
-
-private:
-    bool m_begin;
-    int m_eye, m_count;
-    bmvr::guntrace::MemRef m_refs[bmvr::guntrace::kMaxMem];
-    std::atomic<int> m_rc{ 0 };
-};
-
-void VR::QueueGunTracePass(bool begin, const void* memRefs, int memRefCount)
-{
-    if (!McPipelineEnabled() || (m_StereoEye != 1 && m_StereoEye != 2))
-        return;
-    auto* functor = new (std::nothrow) GunTraceFunctor(begin, m_StereoEye,
-        static_cast<const bmvr::guntrace::MemRef*>(memRefs), memRefCount);
-    if (!functor)
-        return;
-    functor->AddRef();
-    QueueMcMatFunctor(functor, "QueueGunTracePass");
-}
 
 class McPauseHudFunctor : public CFunctor
 {
@@ -15891,7 +15835,6 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
     }
     s.track = CurrentTrackFrame();
     s.pairId = m_OpenXrStereoPairs;
-    s.traceVmEyes = EngineOffHand::g_TraceVmLiveEyes.load(std::memory_order_relaxed);   // TEMP gun trace
     s.seq = m_StereoFramePoseActive ? m_StereoFrameSeq : m_TrackingUpdateSeq.load(std::memory_order_relaxed);
     {
         const unsigned ms = MagReload::g_GunWristMs[1].load(std::memory_order_acquire);
@@ -23164,7 +23107,6 @@ IDirect3DSurface9* VR::McPlaybackEyeDepth() const
 void VR::McBindPlaybackEye(int stereoEye, bool flushGpu)
 {
     g_McPlayEye = (stereoEye == 2) ? 2 : 1;
-    bmvr::guntrace::EyeBegin(g_McPlayEye);   // TEMP guntrace
     IDirect3DSurface9* dest = McPlaybackEyeSurface();
     BeginStereoEyeBlit(dest);
     ClearStereoEyeSurfaces();
@@ -23195,17 +23137,14 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
             || ToastVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones || bmvr::g_DebugCollisionShapes))
     {
         t_HandSnap = (hands && hands->valid && bmvr::g_McHandSnapshot) ? hands : nullptr;
-        EngineOffHand::t_TraceVmPairEyes = hands ? static_cast<int>(hands->traceVmEyes) : -1;   // TEMP gun trace
         DrawIndependentHandMarkers(left, 1, true, true);
         DrawIndependentHandMarkers(right, 2, true, true);
-        EngineOffHand::t_TraceVmPairEyes = -1;   // TEMP gun trace
         t_HandSnap = nullptr;
     }
 
     OpenXrPendingPublish pend{};
     pend.ptPath = bmvr::pubtrace::kPathMcRing;          // TEMP pubtrace
     pend.ptSeq = bmvr::pubtrace::NoteEyePairDrawn();
-    bmvr::guntrace::FrameEnd(pend.ptSeq);   // TEMP guntrace
     pend.ptMs = bmvr::pubtrace::LatestEyeMs();
     {
         const Vector o = BodyOrigin();   // material thread: ~one frame late, fine for a trace

@@ -1630,11 +1630,6 @@ public:
     IDirect3DSurface9* ColorTargetForStereoEye(int stereoEye) const;
     // Eye MSAA: post chain of the eye this thread is drawing runs on its 1x resolve.
     void RetireMsaaEyeForPost();
-    // Brackets the held weapon's draws: they wait for a pipeline that is not
-    // compiled yet (new light count, 1x/2x eye) instead of being skipped.
-    void QueueViewmodelDraws(bool begin);
-    // TEMP guntrace: marks a viewmodel pass in the queued draw stream (multicore only).
-    void QueueGunTracePass(bool begin, const void* memRefs, int memRefCount);
     // "MSAA skips particles": the main view's translucent pass is done and held-back particles
     // follow (game thread); the eye being drawn switches to its 1x resolve at that point of the draw stream.
     void NoteTranslucentPassStart();
@@ -1676,6 +1671,9 @@ public:
     bool StereoEyeBlitActive() const { return m_StereoEyeBlitActive; }
     // GMod: queued material system writes band M of a 2W x 3H ring; helper
     // copies band (M-2). False keeps the verified single-core 1x-eye path.
+    // Brackets the held weapon's draws: they wait for a pipeline that is not
+    // compiled yet (new light count, 1x/2x eye) instead of being skipped.
+    void QueueViewmodelDraws(bool begin);
     bool McPipelineEnabled() const;
     // One log line when the gameplay render path changes (best / fallback + why).
     void LogRenderPathIfChanged();
@@ -1782,7 +1780,6 @@ public:
         Vector gunHudShift{};
         // Sync probe: pair counter + tracking seq at capture.
         uint32_t pairId = 0, seq = 0;
-        unsigned traceVmEyes = 0;   // TEMP gun trace (EngineOffHand::g_TraceVmLiveEyes at capture)
         // Pair frame toWorld uses on the render thread (CurrentTrackFrame at capture).
         TrackFrame track{};
         // VR panel pointer: the gun-hand controller ray (UpdateSettingsPanel's)
