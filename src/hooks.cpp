@@ -24,6 +24,7 @@ extern "C" volatile int g_BmvrD3dDrawTrace = 0;
 extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "bmvr_flags.h"
 #include "bmvr_glowtrace.h"
+#include "bmvr_guntrace.h"   // TEMP guntrace
 #include "bmvr_prof.h"
 #include "bmvr_sampler.h"
 #include <intrin.h>
@@ -17282,6 +17283,15 @@ namespace
     }
 }
 
+// TEMP guntrace: what this pass's queued weapon draws point at.
+static thread_local bmvr::guntrace::MemRef t_GunTraceRefs[bmvr::guntrace::kMaxMem];
+static thread_local int t_GunTraceRefCount = 0;
+static void GunTraceNoteMem(char tag, const void* p, uint32_t bytes)
+{
+    if (p && bytes && t_GunTraceRefCount < bmvr::guntrace::kMaxMem)
+        t_GunTraceRefs[t_GunTraceRefCount++] = { p, bytes, bmvr::guntrace::Hash(p, bytes), tag };
+}
+
 void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int flags)
 {
     (void)edx;
@@ -17289,7 +17299,15 @@ void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int 
     const unsigned before = t_ViewmodelDraws;
     if (flags == 0)
         ++g_TrGun.lists[TrGunEye()];   // TEMP gun trace
+    const bool gunTrace = flags == 0 && m_VR;   // TEMP guntrace
+    if (gunTrace)
+    {
+        t_GunTraceRefCount = 0;
+        m_VR->QueueGunTracePass(true, nullptr, 0);
+    }
     hkDrawViewModelList.fOriginal(ecx, list, flags);
+    if (gunTrace)
+        m_VR->QueueGunTracePass(false, t_GunTraceRefs, t_GunTraceRefCount);
     // The opaque list (flags 0), drawn inside the viewmodel stencil setup.
     if (flags == 0 && t_ViewmodelDraws == before)
         DrawGameHandsNoGun(ecx);
@@ -18216,6 +18234,15 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 }
                 else
                     ++g_TrGun.flat[e];
+                if (infoToDraw != &info)   // TEMP guntrace: the mod's own buffers only
+                {
+                    const int bones = StudioHdrNumBones(ResolveStudioHdr(state));
+                    if (bonesToDraw != pCustomBoneToWorld && bones > 0 && bones <= kMaxStudioBones)
+                        GunTraceNoteMem('b', bonesToDraw, static_cast<uint32_t>(bones) * 48u);
+                    GunTraceNoteMem('i', infoToDraw, sizeof(ModelRenderInfo_t));
+                    if (infoToDraw->pModelToWorld != info.pModelToWorld)
+                        GunTraceNoteMem('m', infoToDraw->pModelToWorld, 48u);
+                }
             }
             hkDrawModelExecute.fOriginal(ecx, state, *infoToDraw, bonesToDraw);
             if (isViewmodel)

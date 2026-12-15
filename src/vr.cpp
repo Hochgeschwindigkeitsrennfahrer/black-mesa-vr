@@ -18,6 +18,7 @@
 #include "d3d9_vr.h"
 #include "bmvr_glowtrace.h"
 #include "bmvr_pubtrace.h"   // TEMP pubtrace
+#include "bmvr_guntrace.h"   // TEMP guntrace
 #include "bmvr_flags.h"
 #include "bmvr_cvars.h"
 #include "hooks.h"
@@ -3651,6 +3652,55 @@ private:
     VR::HandDrawSnap m_hands{};
     std::atomic<int> m_refs{ 0 };
 };
+
+// TEMP guntrace: start / end of one viewmodel pass, played back in draw order.
+class GunTraceFunctor : public CFunctor
+{
+public:
+    GunTraceFunctor(bool begin, int eye, const bmvr::guntrace::MemRef* refs, int count)
+        : m_begin(begin), m_eye(eye), m_count((std::min)(count, bmvr::guntrace::kMaxMem))
+    {
+        for (int i = 0; i < m_count; ++i)
+            m_refs[i] = refs[i];
+    }
+    int AddRef() override { return m_rc.fetch_add(1, std::memory_order_relaxed) + 1; }
+    int Release() override
+    {
+        const int n = m_rc.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        if (n == 0)
+            delete this;
+        return n;
+    }
+    void operator()() override
+    {
+        IDirect3DDevice9* device = nullptr;
+        if (!g_D3DVR9 || FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
+            return;
+        if (m_begin)
+            bmvr::guntrace::PassBegin(device, m_eye);
+        else
+            bmvr::guntrace::PassEnd(device, m_refs, m_count);
+        device->Release();
+    }
+
+private:
+    bool m_begin;
+    int m_eye, m_count;
+    bmvr::guntrace::MemRef m_refs[bmvr::guntrace::kMaxMem];
+    std::atomic<int> m_rc{ 0 };
+};
+
+void VR::QueueGunTracePass(bool begin, const void* memRefs, int memRefCount)
+{
+    if (!McPipelineEnabled() || (m_StereoEye != 1 && m_StereoEye != 2))
+        return;
+    auto* functor = new (std::nothrow) GunTraceFunctor(begin, m_StereoEye,
+        static_cast<const bmvr::guntrace::MemRef*>(memRefs), memRefCount);
+    if (!functor)
+        return;
+    functor->AddRef();
+    QueueMcMatFunctor(functor, "QueueGunTracePass");
+}
 
 class McPauseHudFunctor : public CFunctor
 {
@@ -23055,6 +23105,7 @@ IDirect3DSurface9* VR::McPlaybackEyeDepth() const
 void VR::McBindPlaybackEye(int stereoEye, bool flushGpu)
 {
     g_McPlayEye = (stereoEye == 2) ? 2 : 1;
+    bmvr::guntrace::EyeBegin(g_McPlayEye);   // TEMP guntrace
     IDirect3DSurface9* dest = McPlaybackEyeSurface();
     BeginStereoEyeBlit(dest);
     ClearStereoEyeSurfaces();
@@ -23095,6 +23146,7 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     OpenXrPendingPublish pend{};
     pend.ptPath = bmvr::pubtrace::kPathMcRing;          // TEMP pubtrace
     pend.ptSeq = bmvr::pubtrace::NoteEyePairDrawn();
+    bmvr::guntrace::FrameEnd(pend.ptSeq);   // TEMP guntrace
     pend.ptMs = bmvr::pubtrace::LatestEyeMs();
     {
         const Vector o = BodyOrigin();   // material thread: ~one frame late, fine for a trace

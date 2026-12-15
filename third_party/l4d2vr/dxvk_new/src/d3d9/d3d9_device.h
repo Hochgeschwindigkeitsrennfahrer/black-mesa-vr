@@ -1126,6 +1126,7 @@ namespace dxvk {
     void BmvrSetMsaaEyeRetired(IDirect3DSurface9* color, IDirect3DSurface9* depth, bool retire);
     void BmvrResolveMsaaForSample(D3D9CommonTexture* tex, bool force = false);
     void BmvrResolvePendingDepth();
+    void BmvrGunTraceDraw(uint32_t prims);   // TEMP guntrace
 
     // BMVR PostCopySwap: a full eye -> _rt_FullFrameFB copy armed by the mod
     // (bmvr::g_PostSwapArmThread) swaps the two images' storage instead. The
