@@ -666,7 +666,10 @@ namespace
     // hold its stem too, so a known wheel model (kWheelModels) gives the
     // disc. No known child: the brush's bounds, as before (an unknown
     // child model is logged once, to add it).
-    void WheelFromModel(Game* game, int index, void* ent, WheelState& w)
+    // A valve can carry a wheel on each side of a door (bm_c2a3a's flooded
+    // ichy_door, user 2026-12-15: every grip on the near wheel measured
+    // against the far one, ~28 u off): the one nearest the player counts.
+    void WheelFromModel(Game* game, int index, void* ent, const Vector& playerPos, WheelState& w)
     {
         if (!w.ok)
             return;
@@ -679,6 +682,9 @@ namespace
         if (log)
             s_logged.push_back(index);
         const Vector axis = AxisFor(w.ang, w.axis);
+        const WheelState bounds = w;
+        float bestD = 0.f;
+        bool found = false;
         for (int n = 0; n < 8 && h != 0xFFFFFFFFu; ++n)
         {
             void* child = game->ServerEntityByIndex(static_cast<int>(h & Offsets::kEHandleEntryMask));
@@ -721,17 +727,22 @@ namespace
                     Game::logMsg("Valve: entity %d wheel model %s not turned about the valve's axis (%.2f): disc from its bounds", index, name, up.Dot(axis));
                 continue;
             }
-            Vector off = o + up * wm->along - w.origin;
+            const Vector disc = o + up * wm->along;
+            Vector off = disc - bounds.origin;
             const float planeOff = off.Dot(axis);
             off -= axis * planeOff;
             if (log)
                 Game::logMsg("Valve: entity %d disc from its model %s: rim %.1f disc %+.1f +-%.1f, hub %.1f u off the axis (bounds said rim %.1f disc %+.1f +-%.1f)",
-                    index, name, wm->radius + off.Length(), planeOff, wm->half, off.Length(), w.radius, w.planeOff, w.depth);
+                    index, name, wm->radius + off.Length(), planeOff, wm->half, off.Length(), bounds.radius, bounds.planeOff, bounds.depth);
+            const float d = (disc - playerPos).LengthSqr();
+            if (found && d >= bestD)
+                continue;
+            found = true;
+            bestD = d;
             w.radius = wm->radius + off.Length();
             w.rimLine = wm->rimLine + off.Length();
             w.planeOff = planeOff;
             w.depth = wm->half;
-            return;
         }
     }
 }
@@ -969,7 +980,7 @@ void VR::PhysicalValveServerTick(void* player)
         if (!ent || !IsValveClass(DataMapOf(ent)))
             continue;
         WheelState w = ReadWheel(ent);
-        WheelFromModel(m_Game, index, ent, w);
+        WheelFromModel(m_Game, index, ent, playerPos, w);
         if (!w.ok)
             continue;
         const bool nowHeld = held[0] == index || held[1] == index;
@@ -997,7 +1008,7 @@ void VR::PhysicalValveServerTick(void* player)
             {
                 SendUse(ent, player);
                 w = ReadWheel(ent);
-                WheelFromModel(m_Game, index, ent, w);
+                WheelFromModel(m_Game, index, ent, playerPos, w);
                 d->stuck = w.locked || w.disabled;
             }
             if (!d->stuck)
