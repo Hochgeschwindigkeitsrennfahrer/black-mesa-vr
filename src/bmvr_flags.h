@@ -672,7 +672,7 @@ namespace bmvr
     extern bool g_WeaponMenuSettingsGear; // VR gear slot in the weapon menu (always shown without SettingsTriangleHold)
     extern bool g_WeaponMenuTilt;        // weapon menu opened low tilts back to face the eye
     // Weapon menu tape look: flicker, row wobble, the band sweeping the pointed slot and glitch bursts
-    // (off: only the glitch as it opens; user 2026-12-13). HUD style "Retro".
+    // (off: a still menu; user 2026-12-13). Row "Weapon menu animations" (GENERAL > WEAPON MENU).
     extern bool g_WeaponMenuTapeFx;
     // CrouchStickHold=true: right stick down crouches only while held
     // (default false = each push toggles crouch).

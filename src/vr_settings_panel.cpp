@@ -296,10 +296,17 @@ namespace
             { "Main menu: background map size", RowKind::Choice, "MenuBackgroundSize", nullptr, &bmvr::g_MenuBackgroundSize, 1.f, 0.f, 3.f, "Off|1.5x|2x|3x" },
             // User 2026-12-08: the game's ~0.74 menu backdrop hid too much of the map.
             { "Main menu: backdrop opacity", RowKind::Number, "MenuBackdropOpacity", nullptr, &bmvr::g_MenuBackdropOpacity, 0.05f, 0.f, 1.f, "%.2f" },
-            { "THIS PANEL", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Weapon menu look and feel in one place (user 2026-12-15: its retro look is not part of a HUD
+            // placement preset). Tilt moved here from HANDS.
+            { "WEAPON MENU", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Weapon menu tilt", RowKind::Toggle, "WeaponMenuTilt", &bmvr::g_WeaponMenuTilt, nullptr, 0, 0, 0, nullptr },
+            // The weapon menu's opening animation and tape look (flicker, wobble, sweeping band, glitches); off =
+            // a still menu. Renamed from "Weapon menu tape effects" (user 2026-12-15), config key kept.
+            { "Weapon menu animations", RowKind::Toggle, "WeaponMenuTapeFx", &bmvr::g_WeaponMenuTapeFx, nullptr, 0, 0, 0, nullptr },
             // The gear only hides while some button opens this panel (VR settings mapped).
-            { "Weapon menu: old look (A/B)", RowKind::Toggle, "WeaponMenuOldLook", &bmvr::g_WeaponMenuOldLook, nullptr, 0, 0, 0, nullptr },
             { "VR gear in weapon menu", RowKind::Toggle, "WeaponMenuSettingsGear", &bmvr::g_WeaponMenuSettingsGear, nullptr, 0, 0, 0, nullptr },
+            { "Weapon menu: old look (A/B)", RowKind::Toggle, "WeaponMenuOldLook", &bmvr::g_WeaponMenuOldLook, nullptr, 0, 0, 0, nullptr },
+            { "THIS PANEL", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Glow fades and other effects run on game time: with the game
             // paused a change only shows after the panel closes.
             { "Panel pauses the game", RowKind::Toggle, "VrSettingsPause", &bmvr::g_VrSettingsPause, nullptr, 0, 0, 0, nullptr },
@@ -380,8 +387,8 @@ namespace
             // 0.25 s refire, one hit per swing, the game's crowbar wait cut.
             { "Crowbar: quicker second hit", RowKind::Toggle, "CrowbarFastRefire", &bmvr::g_CrowbarFastRefire, nullptr, 0, 0, 0, nullptr },
             // Wrist HUD (user 2026-12-11: own section, one style on top like Gunplay style).
-            // HUD style (StyleSets "hudstyle"): Standard / Compact / Retro set health size, ammo
-            // layout + size, leading zeros and the weapon menu tape effects; a change shows Custom. Config keys kept
+            // HUD style (StyleSets "hudstyle"): Standard / Compact set health size, ammo
+            // layout + size and leading zeros; a change shows Custom. Config keys kept
             // (HandHudSize = Health HUD size). Placement rows Up..Roll are developer rows.
             { "HUD", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Health/ammo on the hands", RowKind::Toggle, "VrHandHud", &bmvr::g_HandHud, nullptr, 0, 0, 0, nullptr },
@@ -394,9 +401,6 @@ namespace
             { "Ammo HUD size", RowKind::Number, "AmmoHudScale", nullptr, &bmvr::g_AmmoHudScale, 0.05f, 0.5f, 2.f, "%.2fx" },
             // Dim "0" digits in front of the numbers (user 2026-11-27: "006" rockets).
             { "Leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
-            // The weapon menu's opening animation and tape look (flicker, wobble, sweeping band, glitches); off =
-            // a still menu. Renamed from "Weapon menu tape effects" (user 2026-12-15), config key kept.
-            { "Weapon menu animations", RowKind::Toggle, "WeaponMenuTapeFx", &bmvr::g_WeaponMenuTapeFx, nullptr, 0, 0, 0, nullptr },
             { "Up from the hand", RowKind::Number, "HandHudUp", nullptr, &bmvr::g_HandHudUp, 0.25f, -4.f, 8.f, "%+.2f" },
             { "Forward (- = to the wrist)", RowKind::Number, "HandHudForward", nullptr, &bmvr::g_HandHudForward, 0.25f, -8.f, 8.f, "%+.2f" },
             { "Sideways (+ = left)", RowKind::Number, "HandHudSide", nullptr, &bmvr::g_HandHudSide, 0.25f, -6.f, 6.f, "%+.2f" },
@@ -408,7 +412,6 @@ namespace
             // The developer rows (size, gun hand, roll) only show with "Show developer rows";
             // the tab reset covers them.
             { "HANDS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Weapon menu tilt", RowKind::Toggle, "WeaponMenuTilt", &bmvr::g_WeaponMenuTilt, nullptr, 0, 0, 0, nullptr },
             // Point at an item in reach: it glows, Use takes it (vr_pickup.cpp, user 2026-12-13).
             { "Point to pick up items", RowKind::Toggle, "PickupPointing", &bmvr::g_PickupPointing, nullptr, 0, 0, 0, nullptr },
             // Props you can carry glow too when pointed at (off; user 2026-12-13).
@@ -1884,13 +1887,13 @@ namespace
               { { "HandHudSize", nullptr, &bmvr::g_HandHudSize },
                 { "AmmoHudLayout", nullptr, &bmvr::g_AmmoHudLayout },
                 { "AmmoHudScale", nullptr, &bmvr::g_AmmoHudScale },
-                { "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros },
-                { "WeaponMenuTapeFx", &bmvr::g_WeaponMenuTapeFx, nullptr } },
-              // Retro = Standard with the weapon menu's tape effects (user 2026-12-13).
-              //              health  ammo layout  ammo size  leading zeros  menu tape
-              { { "Standard", { 2.5f, 0.f, 1.f, 0.f, 0.f } },
-                { "Compact",  { 1.25f, 1.f, 1.f, 2.f, 0.f } },
-                { "Retro",    { 2.5f, 0.f, 1.f, 0.f, 1.f } } },
+                { "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros } },
+              // Retro (= Standard + weapon menu tape) removed 2026-12-15 (user: a look is not a HUD
+              // placement); the tape look is the WEAPON MENU row "Weapon menu animations". A kept
+              // Custom copy's WeaponMenuTapeFx is skipped (unknown key).
+              //              health  ammo layout  ammo size  leading zeros
+              { { "Standard", { 2.5f, 0.f, 1.f, 0.f } },
+                { "Compact",  { 1.25f, 1.f, 1.f, 2.f } } },
               0, &bmvr::g_HudPresetCustom, "HudPresetCustom" },
         };
         return sets;
