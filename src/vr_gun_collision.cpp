@@ -423,7 +423,7 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
         ray.Init(from, to, mins, maxs);
         tr = CGameTrace{};
         tr.fraction = 1.f;
-        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+        TraceRayProps(ray, kGunWallMask, &filter, &tr);
     };
     // Start (or start over after a teleport / level change / stuck proxy):
     // the hand as seen from the chest, in front of any surface between.
@@ -581,7 +581,7 @@ int VR::WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vect
         ray.Init(from, to, mins, maxs);
         tr = CGameTrace{};
         tr.fraction = 1.f;
-        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+        TraceRayProps(ray, kGunWallMask, &filter, &tr);
         ++m_WallTraceCount;
     };
     bool handSolid = false;
@@ -725,7 +725,7 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
         ray.Init(chest, targetP, Vector(-kHandHalf, -kHandHalf, -kHandHalf), Vector(kHandHalf, kHandHalf, kHandHalf));
         CGameTrace tr{};
         tr.fraction = 1.f;
-        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+        TraceRayProps(ray, kGunWallMask, &filter, &tr);
         restart = !tr.startsolid && !(tr.fraction < 1.f);
     }
     // Resting on a prop the hand can push (a claw pull the prop did not
@@ -1558,7 +1558,7 @@ void VR::UpdateGunWallBlock()
             Vector(kHandHalf, kHandHalf, kHandHalf));
         CGameTrace tr{};
         tr.fraction = 1.f;
-        m_Game->m_EngineTrace->TraceRay(ray, kGunWallMask, &filter, &tr);
+        TraceRayProps(ray, kGunWallMask, &filter, &tr);
         if (tr.startsolid || !(tr.fraction < 1.f))
             return false;
         if (hitPos)

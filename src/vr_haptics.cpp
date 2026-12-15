@@ -35,7 +35,7 @@ namespace bmvr::haptics
             { "shot snark", Cat::Weapons, 0.20f, 160.f, 20.f },
             { "shot other", Cat::Weapons, 0.50f, 80.f, 45.f },
             { "dry fire", Cat::Weapons, 0.40f, 200.f, 20.f },
-            { "crowbar hit", Cat::Weapons, 1.00f, 45.f, 100.f },
+            { "crowbar hit", Cat::Weapons, 1.00f, 55.f, 100.f },
             { "crowbar ring", Cat::Weapons, 0.60f, 150.f, 20.f },     // callers decay it   // full strength, length by swing speed
             { "detonator", Cat::Weapons, 0.40f, 100.f, 40.f },
             // Reload

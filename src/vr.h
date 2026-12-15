@@ -126,6 +126,8 @@ namespace lever_tune
     void NoteHeld(int model);
 }
 
+struct Ray_t;
+class CTraceFilter;
 class VR
 {
 public:
@@ -2099,9 +2101,17 @@ public:
         void* phys = nullptr;
         float mass = 0.f;
         bool gunPass = false;
+        bool ragdoll = false;   // CRagdollProp (dropped health kits): client traces miss it, TraceRayProps
         Vector origin{};
         Vector centre{};    // of its collision box (world): where pushes act, so they do not tip it over
     };
+    // The engine's client trace, plus the ragdoll props near the player (health
+    // kits: CItem_HealthKitRagdoll), whose shape only the server's trace tests.
+    // Same filter (asked with the client entity) and result (client entity).
+    // Game thread.
+    void TraceRayProps(const Ray_t& ray, unsigned int mask, CTraceFilter* filter, CGameTrace* tr) const;
+    std::atomic<int> m_RagdollPropCount{ 0 };
+    DWORD m_PushThreadId = 0;
     mutable std::mutex m_PushPropsMutex;
     std::vector<PushProp> m_PushProps;      // under m_PushPropsMutex
     std::vector<int> m_PushedThisFrame;     // entity indexes pushed this frame (game thread)

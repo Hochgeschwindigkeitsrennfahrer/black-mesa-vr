@@ -33,6 +33,7 @@ class Game
 public:
     IClientEntityList* m_ClientEntityList = nullptr;
     IEngineTrace* m_EngineTrace = nullptr;
+    IEngineTrace* m_EngineTraceServer = nullptr;   // server entities (VR::TraceRayProps: ragdoll props); may be null
     IEngineClient* m_EngineClient = nullptr;
     IEngineVGui* m_EngineVGui = nullptr;
     IMaterialSystem* m_MaterialSystem = nullptr;

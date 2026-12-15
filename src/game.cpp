@@ -109,6 +109,7 @@ Game::Game()
 
     m_ClientEntityList = static_cast<IClientEntityList*>(GetInterfaceAny("client.dll", { "VClientEntityList003" }));
     m_EngineTrace = static_cast<IEngineTrace*>(GetInterfaceAny("engine.dll", { "EngineTraceClient004", "EngineTraceClient003" }));
+    m_EngineTraceServer = static_cast<IEngineTrace*>(GetInterfaceAny("engine.dll", { "EngineTraceServer004", "EngineTraceServer003" }));
     m_EngineClient = static_cast<IEngineClient*>(GetInterfaceAny("engine.dll", { "VEngineClient015", "VEngineClient014", "VEngineClient013" }));
     m_EngineVGui = static_cast<IEngineVGui*>(GetInterfaceAny("engine.dll", { "VEngineVGui001" }));
     m_MaterialSystem = static_cast<IMaterialSystem*>(GetInterfaceAny("MaterialSystem.dll", { "VMaterialSystem081", "VMaterialSystem080" }));

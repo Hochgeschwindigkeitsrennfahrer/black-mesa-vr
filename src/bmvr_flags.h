@@ -469,7 +469,7 @@ namespace bmvr
     // HapticScaleWeapons/Reload/World/Ui, 0..2, default 1).
     extern float g_HapticScale[4];
     // Crowbar hit feel (developer A/B rows, user 2026-12-15): CrowbarRing = three decaying
-    // 150 Hz ticks after the hit; CrowbarHitHz = the hit's frequency (40-160, table 45).
+    // 150 Hz ticks after the hit; CrowbarHitHz = the hit's frequency (40-160).
     extern bool g_CrowbarRing;
     extern float g_CrowbarHitHz;
     const char* HapticTestStatusText();   // the Playing row (vr_weapon_menu.cpp)

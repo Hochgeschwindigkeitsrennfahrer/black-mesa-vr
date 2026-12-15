@@ -191,7 +191,7 @@ namespace bmvr
     float g_HapticTestMs = 45.f;
     float g_HapticScale[4] = { 1.f, 1.f, 1.f, 1.f };
     bool g_CrowbarRing = true;      // A/B (user 2026-12-15): ringing ticks after a crowbar hit
-    float g_CrowbarHitHz = 45.f;    // A/B (user 2026-12-15): crowbar hit frequency
+    float g_CrowbarHitHz = 55.f;    // crowbar hit frequency (user's headset tuning 2026-12-15; was 45)
     float g_DebugHideXog = 0.f;
     bool g_FlareLog = false;
     bool g_FreezeHead = false;

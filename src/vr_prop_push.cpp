@@ -71,12 +71,14 @@ namespace
     constexpr float kMaxCarryStep = 12.f;    // a held prop moved further in one frame: not carried (a hit, a teleport)
     constexpr float kHeldSpringMin = 0.5f;   // controller this far past the held pose: push along that
     constexpr unsigned int kPushMask = CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_MOVEABLE | CONTENTS_DEBRIS;
+    constexpr float kRagdollNear = 32.f;     // TraceRayProps: a ray this near a ragdoll prop's centre asks the server trace (u)
     constexpr unsigned char kMoveTypeVPhysics = 6;
     // Per server datamap: where the fields are.
     struct EntFields
     {
         const void* map = nullptr;
         int phys = -1, touch = -1, classname = -1, absOrigin = -1, absAngles = -1, mins = -1, maxs = -1;
+        bool ragdoll = false;   // CRagdollProp (VR::TraceRayProps)
         bool grenade = false;   // a thrown grenade / satchel (CBaseGrenade): flies as thrown, never pushed
     };
     EntFields g_Fields[16];
@@ -105,6 +107,7 @@ namespace
             f.mins = base + mn;
             f.maxs = base + mx;
         }
+        f.ragdoll = DataMapChainHas(map, "CRagdollProp");
         f.grenade = DataMapChainHas(map, "CBaseGrenade") || DataMapChainHas(map, "CBlackMesaBaseGrenade");
         static int s_logs;
         if (s_logs++ < 24)
@@ -159,6 +162,18 @@ namespace
 
     private:
         const VR* m_VR;
+    };
+
+    // One server entity only (TraceRayProps).
+    class OneServerEntityFilter : public CTraceFilter
+    {
+    public:
+        explicit OneServerEntityFilter(const void* ent) : CTraceFilter(nullptr, 0), m_Ent(ent) {}
+        bool ShouldHitEntity(IHandleEntity* ent, int) override { return ent && static_cast<const void*>(ent) == m_Ent; }
+        TraceType GetTraceType() const override { return TraceType::TRACE_ENTITIES_ONLY; }
+
+    private:
+        const void* m_Ent;
     };
 }
 
@@ -332,6 +347,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
                 p.phys = phys;
                 p.mass = mass;
                 p.gunPass = mass <= kGunPassMassKg;
+                p.ragdoll = f.ragdoll;
                 p.origin = origin;
                 float radius = 0.f;
                 if (!BoxCentre(server, f, p.centre, radius))
@@ -340,8 +356,73 @@ void VR::RefreshNearbyEntities(const Vector& body)
             }
         }
     }
+    m_PushThreadId = GetCurrentThreadId();
+    m_RagdollPropCount.store(static_cast<int>(std::count_if(props.begin(), props.end(),
+        [](const PushProp& p) { return p.ragdoll; })), std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(m_PushPropsMutex);
     m_PushProps.swap(props);
+}
+
+void VR::TraceRayProps(const Ray_t& ray, unsigned int mask, CTraceFilter* filter, CGameTrace* tr) const
+{
+    m_Game->m_EngineTrace->TraceRay(ray, mask, filter, tr);
+    if (m_RagdollPropCount.load(std::memory_order_relaxed) <= 0 || !m_Game->m_EngineTraceServer
+        || GetCurrentThreadId() != m_PushThreadId)
+        return;
+    // A copy: the filter takes the props mutex itself.
+    constexpr int kMaxRagdolls = 8;
+    PushProp near_[kMaxRagdolls];
+    float dist[kMaxRagdolls];
+    int n = 0;
+    const Vector from = ray.m_Start, delta = ray.m_Delta, ext = ray.m_Extents;
+    {
+        std::lock_guard<std::mutex> lock(m_PushPropsMutex);
+        const float len2 = delta.LengthSqr();
+        for (const PushProp& p : m_PushProps)
+        {
+            if (!p.ragdoll || n >= kMaxRagdolls)
+                continue;
+            const float t = len2 > 0.f ? std::clamp((p.centre - from).Dot(delta) / len2, 0.f, 1.f) : 0.f;
+            const float d = (from + delta * t - p.centre).Length();
+            if (d > kRagdollNear + ext.Length())
+                continue;
+            dist[n] = d;
+            near_[n++] = p;
+        }
+    }
+    for (int i = 0; i < n; ++i)
+    {
+        const PushProp& p = near_[i];
+        IHandleEntity* client = reinterpret_cast<IHandleEntity*>(const_cast<void*>(p.client));
+        if (m_Game->ServerEntityByIndex(p.index) != p.server || (filter && !filter->ShouldHitEntity(client, mask)))
+            continue;
+        const bool clientHit = tr->m_pEnt == p.client && (tr->startsolid || tr->fraction < 1.f);
+        OneServerEntityFilter one(p.server);
+        CGameTrace st{};
+        st.fraction = 1.f;
+        m_Game->m_EngineTraceServer->TraceRay(ray, 0xFFFFFFFFu, &one, &st);
+        const bool hit = st.m_pEnt == p.server && (st.startsolid || st.fraction < 1.f);
+        // Evidence for the headset log: does the client trace miss it, does
+        // the server's find it (a miss only counts right through the middle).
+        if (hit || dist[i] < 3.f)
+        {
+            static DWORD s_lastMs[2];
+            static int s_logs[2];
+            const int k = hit ? 0 : 1;
+            const DWORD now = GetTickCount();
+            if (s_logs[k] < 20 && now - s_lastMs[k] > 1000)
+            {
+                ++s_logs[k];
+                s_lastMs[k] = now;
+                Game::logMsg("Ragdoll prop: entity %d %.1f kg, server trace %s (fraction %.2f, start in it %d), client trace %s, %.1f u from its centre",
+                    p.index, p.mass, hit ? "hit" : "MISSED", st.fraction, st.startsolid ? 1 : 0, clientHit ? "hit" : "missed", dist[i]);
+            }
+        }
+        if (!hit || (tr->startsolid && !st.startsolid) || (!st.startsolid && st.fraction >= tr->fraction))
+            continue;
+        std::memcpy(static_cast<void*>(tr), &st, sizeof(*tr));
+        tr->m_pEnt = static_cast<C_BaseEntity*>(const_cast<void*>(p.client));
+    }
 }
 
 void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, const Vector& v, float depth,
@@ -486,7 +567,7 @@ void VR::PushPropsWithPart(const Vector& a, const Vector& b, const Vector& a0, c
         ray.Init(from, to, h * -1.f, h);
         tr = CGameTrace{};
         tr.fraction = 1.f;
-        m_Game->m_EngineTrace->TraceRay(ray, kPushMask, &filter, &tr);
+        TraceRayProps(ray, kPushMask, &filter, &tr);
         return tr.m_pEnt && (tr.startsolid || tr.fraction < 1.f);
     };
     // The contact on the prop's surface: the box centre where it stopped, out
@@ -568,7 +649,7 @@ void VR::PushPropsWithShape(const WeaponSweepShape& shape, const Vector& pivot, 
             ray.Init(da, point ? da : db, h * -1.f, h);
             CGameTrace tr{};
             tr.fraction = 1.f;
-            m_Game->m_EngineTrace->TraceRay(ray, kPushMask, &filter, &tr);
+            TraceRayProps(ray, kPushMask, &filter, &tr);
             if (!tr.m_pEnt || !(tr.startsolid || tr.fraction < 1.f))
                 continue;
             const float len = (db - da).Length();
@@ -659,7 +740,7 @@ void VR::PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& targ
     ray.Init(proxy, target, h * -1.f, h);
     CGameTrace tr{};
     tr.fraction = 1.f;
-    m_Game->m_EngineTrace->TraceRay(ray, kPushMask, &filter, &tr);
+    TraceRayProps(ray, kPushMask, &filter, &tr);
     if (!tr.m_pEnt)
         return;
     if (tr.startsolid)

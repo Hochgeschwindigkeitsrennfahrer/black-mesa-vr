@@ -603,7 +603,7 @@ void VR::UpdateCrowbarMelee()
             ray.Init(a, b);
         out.fraction = 1.f;
         out.m_pEnt = nullptr;
-        m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &filter, &out);
+        TraceRayProps(ray, MASK_SHOT_HULL, &filter, &out);
         return out.fraction < 1.f && out.m_pEnt && out.m_pEnt != player;
     };
     if (m_Game->m_EngineTrace)
