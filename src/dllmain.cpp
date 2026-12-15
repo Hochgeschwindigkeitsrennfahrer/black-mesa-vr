@@ -43,6 +43,7 @@ static LONG CALLBACK FaultVeh(PEXCEPTION_POINTERS info)
     char body[1600];
     int used = snprintf(body, sizeof(body), "fault eip=%08X code=%08X tid=%lu tick=%lu\n", eip, code,
         GetCurrentThreadId(), GetTickCount());
+    bool inPhysics = false;
     HMODULE mod = nullptr;
     if (GetModuleHandleExA(
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -54,6 +55,7 @@ static LONG CALLBACK FaultVeh(PEXCEPTION_POINTERS info)
         base = base ? base + 1 : modPath;
         used += snprintf(body + used, sizeof(body) - static_cast<size_t>(used),
             "  at %s+%08X\n", base, eip - reinterpret_cast<DWORD>(mod));
+        inPhysics = _stricmp(base, "vphysics.dll") == 0;
     }
     DWORD ebp = info->ContextRecord->Ebp;
     for (int frame = 0; frame < 12 && used < static_cast<int>(sizeof(body)) - 80; ++frame)
@@ -94,6 +96,11 @@ static LONG CALLBACK FaultVeh(PEXCEPTION_POINTERS info)
         WriteFile(h, body, static_cast<DWORD>(used), &wrote, nullptr);
         CloseHandle(h);
     }
+    // The game died in vphysics (a freed object in a new contact, user
+    // 2026-12-15, prop in the hand) without reaching the unhandled filter:
+    // the dump says which objects.
+    if (inPhysics)
+        bmvr::crashinfo::DumpNow(info, "fault in vphysics");
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
