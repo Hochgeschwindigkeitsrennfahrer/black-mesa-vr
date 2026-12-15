@@ -238,6 +238,15 @@ public:
     // network state change, write. Physical levers turn a lever's pivot with it.
     // Bytes: 55 8B EC 83 EC 0C 57 68 C0 03 00 00 68 00 03 00 00 FF 75 08.
     static constexpr int kCBaseEntity_SetLocalAngles_Server = 0x11AAE0;
+    // server.dll CBaseEntity::SetCollisionGroup(int), thiscall, ret 4, stable 26768221
+    // (disassembled 2026-12-15, 128 direct callers): compares with m_CollisionGroup +0x1E0
+    // (datamap name), network state change, writes it, then CollisionRulesChanged 0x11E140
+    // (the only user of "Changing collision rules within a callback is likely to cause
+    // crashes!"): VPhysicsGetObjectList (vfunc +0x2BC) and RecheckCollisionFilter (vphysics
+    // CPhysicsObject slot +0x68, 0x1A120) on each. IVP keeps state from the filter's last
+    // answers, so the group is never written without it (physical carry).
+    // Bytes: 55 8B EC 53 8B D9 56 57 8B 7D 08 39 BB E0 01 00 00.
+    static constexpr int kCBaseEntity_SetCollisionGroup_Server = 0x120E00;
     // vphysics.dll CPhysicsObject (IPhysicsObject) vtable 0x100B4BB0 (no RTTI; written by
     // its ctor/dtor at 0x17838 / 0x1831B / 0x183AB). Traced 2026-12-07, stable 26768221:
     // slot 49 (+0xC4) SetVelocity(const Vector*, const AngularImpulse*) FUN_1001ad20:

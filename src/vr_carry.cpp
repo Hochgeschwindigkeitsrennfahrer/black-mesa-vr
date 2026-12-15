@@ -296,7 +296,7 @@ namespace
         // tpplug.mdl prop_dynamic on its func_physbox, user 2026-12-14: the
         // player stood on it and was launched / dragged): passed through
         // like the prop, their groups go back with it.
-        struct Child { void* ent = nullptr; int index = 0; int group = -1; int groupOff = -1; };
+        struct Child { void* ent = nullptr; int index = 0; int group = -1; };
         static constexpr int kMaxChildren = 8;
         Child children[kMaxChildren];
         int childCount = 0;
@@ -542,6 +542,53 @@ namespace
         }
     }
 
+    // The game's own CBaseEntity::SetCollisionGroup (offsets.h), checked
+    // once: it has the physics objects recheck their contacts. A bare write
+    // of m_CollisionGroup does not (until 2026-12-15; suspect in a vphysics
+    // crash with a chair in the hand). Not the traced function: the groups
+    // stay as they are.
+    bool SetCollisionGroup(void* ent, int group)
+    {
+        using Fn = void(__thiscall*)(void*, int);
+        static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
+        static Fn s_fn = nullptr;
+        if (s_state == 0)
+        {
+            s_state = -1;
+            unsigned char* base = reinterpret_cast<unsigned char*>(GetModuleHandleA("server.dll"));
+            static const unsigned char kBytes[] = { 0x55, 0x8B, 0xEC, 0x53, 0x8B, 0xD9, 0x56, 0x57, 0x8B, 0x7D, 0x08,
+                0x39, 0xBB, 0xE0, 0x01, 0x00, 0x00 };
+            bool match = false;
+            if (base)
+            {
+                BMVR_TRY { match = std::memcmp(base + Offsets::kCBaseEntity_SetCollisionGroup_Server, kBytes, sizeof(kBytes)) == 0; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+            }
+            if (match)
+            {
+                s_fn = reinterpret_cast<Fn>(base + Offsets::kCBaseEntity_SetCollisionGroup_Server);
+                s_state = 1;
+            }
+            Game::logMsg("Physical carry: server SetCollisionGroup rva 0x%X %s", Offsets::kCBaseEntity_SetCollisionGroup_Server,
+                match ? "ok" : "bytes differ: a carried prop can block the player");
+            if (!match)
+                Game::noteMissingOffset("server SetCollisionGroup (physical carry)");
+        }
+        if (!s_fn || !ent)
+            return false;
+        bool ok = false;
+        BMVR_TRY { s_fn(ent, group); ok = true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        if (!ok)
+        {
+            static bool s_logged = false;
+            if (!s_logged)
+                Game::logMsg("Physical carry: SetCollisionGroup(%d) faulted", group);
+            s_logged = true;
+        }
+        return ok;
+    }
+
     // The carried prop's children (m_hMoveChild, then each one's
     // m_hMovePeer; their own children too), solid ones moved to interactive
     // debris. Server-only children (no edict) are not reachable and skipped.
@@ -575,8 +622,8 @@ namespace
                 && g_C.childCount < Carry::kMaxChildren;
             if (solid != 0 && g_C.partCount < Carry::kMaxChildren)
                 g_C.parts[g_C.partCount++] = idx;
-            if (change && WriteAt(c, gOff, kCollisionGroupInteractiveDebris))
-                g_C.children[g_C.childCount++] = Carry::Child{c, idx, group, gOff};
+            if (change && SetCollisionGroup(c, kCollisionGroupInteractiveDebris))
+                g_C.children[g_C.childCount++] = Carry::Child{c, idx, group};
             char name[64];
             ReadName(c, g_PropF.name, name, sizeof name);
             Game::logMsg("Physical carry: child entity %d '%s' name '%s', solid %d, group %d%s",
@@ -595,7 +642,7 @@ namespace
         {
             const Carry::Child& ch = g_C.children[i];
             if (ch.ent && game->ServerEntityByIndex(ch.index) == ch.ent)
-                WriteAt(ch.ent, ch.groupOff, ch.group);
+                SetCollisionGroup(ch.ent, ch.group);
         }
         g_C.childCount = 0;
     }
@@ -736,7 +783,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
             Game::logMsg("Physical carry: carry of entity %d replaced without a release (pickup %08X -> %08X): its groups back",
                 g_C.index, g_C.pickupHandle, pickupH);
             if (g_C.savedGroup >= 0 && g_C.ent && m_Game->ServerEntityByIndex(g_C.index) == g_C.ent)
-                WriteAt(g_C.ent, g_PropF.group, g_C.savedGroup);
+                SetCollisionGroup(g_C.ent, g_C.savedGroup);
             RestoreChildren(m_Game);
             CarryThrowEnd();
         }
@@ -744,7 +791,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         // done now (a new prop is in the hand).
         else if (g_C.restorePending && g_C.restoreEnt && g_C.savedGroup >= 0
             && m_Game->ServerEntityByIndex(g_C.restoreIndex) == g_C.restoreEnt)
-            WriteAt(g_C.restoreEnt, g_PropF.group, g_C.savedGroup);
+            SetCollisionGroup(g_C.restoreEnt, g_C.savedGroup);
         if (!g_C.active && g_C.restorePending)
             RestoreChildren(m_Game);
         g_C = Carry{};
@@ -762,7 +809,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         CarryThrowBegin(left);
         int group = -1;
         if (ReadAt(prop, g_PropF.group, group) && group != kCollisionGroupInteractiveDebris
-            && WriteAt(prop, g_PropF.group, kCollisionGroupInteractiveDebris))
+            && SetCollisionGroup(prop, kCollisionGroupInteractiveDebris))
             g_C.savedGroup = group;
         Game::logMsg("Physical carry: grab %s hand, entity %d '%s'%s, offset (%.1f %.1f %.1f) |%.1f|, pulled in %.1f, size (%.0f %.0f %.0f), group %d -> %d",
             left ? "left" : "right", index, cls ? cls : "?", g_C.flare ? " (flare: in the fist)" : "", g_C.localPos.x, g_C.localPos.y, g_C.localPos.z,
@@ -1033,7 +1080,7 @@ void VR::PhysicalCarryServerTick(void* player)
         if (!overlap)
         {
             if (g_C.savedGroup >= 0)
-                WriteAt(ent, g_PropF.group, g_C.savedGroup);
+                SetCollisionGroup(ent, g_C.savedGroup);
             const int nChildren = g_C.childCount;
             RestoreChildren(m_Game);
             g_C.restorePending = false;
