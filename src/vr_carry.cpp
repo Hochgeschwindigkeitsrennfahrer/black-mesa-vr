@@ -845,7 +845,9 @@ void VR::PhysicalCarryServerTick(void* player)
             // game drop (blocked prop, alt-fire) keeps the game's velocity.
             LogCarryStats("held", g_C.total);
             Vector hv{};
-            const bool haveV = g_C.throwPending && TryGetThrowVelocity(hv, true);
+            // Props leave at the hand's speed at the let-go; flares keep the
+            // grenade estimate (strongest stretch; user 2026-12-15).
+            const bool haveV = g_C.throwPending && TryGetThrowVelocity(hv, !g_C.flare);
             CarryThrowEnd();
             g_C.active = false;
             g_C.handSpeedAtRelease = haveV ? hv.Length() : -1.f;
