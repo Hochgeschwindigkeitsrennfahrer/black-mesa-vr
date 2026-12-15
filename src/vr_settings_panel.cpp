@@ -268,7 +268,7 @@ namespace
             { "Cutscene cameras move the view", RowKind::Toggle, "FollowScriptedCamera", &bmvr::g_FollowScriptedCamera, nullptr, 0, 0, 0, nullptr },
             // VR::FollowRideYaw: player row, default on (user 2026-12-12); smoothing stays a developer row.
             { "Trains turn the view", RowKind::Toggle, "FollowRideYaw", &bmvr::g_FollowRideYaw, nullptr, 0, 0, 0, nullptr },
-            { "Train turn smoothing", RowKind::Number, "RideYawSmoothSec", nullptr, &bmvr::g_RideYawSmoothSec, 0.05f, 0.f, 1.f, "%.2f s" },
+            { "Train turn smoothing", RowKind::Number, "RideYawSmoothSec", nullptr, &bmvr::g_RideYawSmoothSec, 0.01f, 0.f, 1.f, "%.2f s" },
             // Main + pause menu at the room's front (STAGE forward) instead of the head (user 2026-11-24: off by default).
             { "Room-anchored menus", RowKind::Toggle, "MenuRoomFront", &bmvr::g_MenuRoomFront, nullptr, 0, 0, 0, nullptr },
             // HeightOffset in cm; applies live to the view and hands.
@@ -310,7 +310,8 @@ namespace
             // Arcade / Casual / Simulation (StyleSets "gunplay"): sets the weapon rows it covers.
             { "Gun interaction", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "gunplay" },
             // Rows in preset order (user 2026-12-08: options stack): Arcade = all off, Casual = up to
-            // Reload guides, Simulation = all on. "Magazines need a precise fit" shows
+            // Reload guides, Simulation = all on but "Ejected rounds are lost" (opt-in in every preset,
+            // user 2026-12-15) and two shells at once. "Magazines need a precise fit" shows
             // MagCaptureEasy inverted (fmt "!").
             { "Physical weapons", RowKind::Toggle, "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr, 0, 0, 0, nullptr },
             { "Push magazines in", RowKind::Toggle, "MagSlideIn", &bmvr::g_MagSlideIn, nullptr, 0, 0, 0, nullptr },
@@ -387,8 +388,9 @@ namespace
             { "Ammo HUD size", RowKind::Number, "AmmoHudScale", nullptr, &bmvr::g_AmmoHudScale, 0.05f, 0.5f, 2.f, "%.2fx" },
             // Dim "0" digits in front of the numbers (user 2026-11-27: "006" rockets).
             { "Leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
-            // The weapon menu's tape look (flicker, wobble, sweeping band, glitches); off = only as it opens.
-            { "Weapon menu tape effects", RowKind::Toggle, "WeaponMenuTapeFx", &bmvr::g_WeaponMenuTapeFx, nullptr, 0, 0, 0, nullptr },
+            // The weapon menu's opening animation and tape look (flicker, wobble, sweeping band, glitches); off =
+            // a still menu. Renamed from "Weapon menu tape effects" (user 2026-12-15), config key kept.
+            { "Weapon menu animations", RowKind::Toggle, "WeaponMenuTapeFx", &bmvr::g_WeaponMenuTapeFx, nullptr, 0, 0, 0, nullptr },
             { "Up from the hand", RowKind::Number, "HandHudUp", nullptr, &bmvr::g_HandHudUp, 0.25f, -4.f, 8.f, "%+.2f" },
             { "Forward (- = to the wrist)", RowKind::Number, "HandHudForward", nullptr, &bmvr::g_HandHudForward, 0.25f, -8.f, 8.f, "%+.2f" },
             { "Sideways (+ = left)", RowKind::Number, "HandHudSide", nullptr, &bmvr::g_HandHudSide, 0.25f, -6.f, 6.f, "%+.2f" },
@@ -402,7 +404,7 @@ namespace
             { "HANDS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Weapon menu tilt", RowKind::Toggle, "WeaponMenuTilt", &bmvr::g_WeaponMenuTilt, nullptr, 0, 0, 0, nullptr },
             // Point at an item in reach: it glows, Use takes it (vr_pickup.cpp, user 2026-12-13).
-            { "Point to pick up items", RowKind::Toggle, "PickupPointing", &bmvr::g_PickupPointing, nullptr, 0, 0, 0, nullptr },
+            { "Point to pick up items (beta)", RowKind::Toggle, "PickupPointing", &bmvr::g_PickupPointing, nullptr, 0, 0, 0, nullptr },
             // Props you can carry glow too when pointed at (off; user 2026-12-13).
             { "Highlight props you can carry", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
             // Gloves are always built from the installed game's own first-person arms.
@@ -1837,13 +1839,14 @@ namespace
                 { "AimMarker", nullptr, &bmvr::g_AimMarker } },
               // Stacked (user 2026-12-08): Arcade = every row off, Casual = physical .. reload guides,
               // Simulation = all of them (easy catch off = "precise fit" on) except two shells at once
-              // (user 2026-12-12: one shell per push; a full tube + pump holds 9). Simulation's aim marker:
+              // (user 2026-12-12: one shell per push; a full tube + pump holds 9) and lost rounds
+              // (user 2026-12-15: "Ejected rounds are lost" is off in every preset, players turn it on). Simulation's aim marker:
               // guns without sights (was off). Recoil moved to Gun feel (plan bmvr-gun-feel,
               // 2026-12-14); a kept Custom copy's VrRecoil is skipped (unknown key).
               //                physical discard 2shells slidein easy guides grabany +1  aim
               { { "Arcade",     { 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 2.f } },
                 { "Casual",     { 1.f, 0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 2.f } },
-                { "Simulation", { 1.f, 1.f, 0.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f } } },
+                { "Simulation", { 1.f, 0.f, 0.f, 1.f, 0.f, 1.f, 1.f, 1.f, 1.f } } },
               2, &bmvr::g_WeaponPresetCustom, "WeaponPresetCustom" },
             // Gun feel (plan docs bmvr-gun-feel, 2026-12-14): Light = easy (no weight, soft recoil,
             // no climb, spread 0), Standard = default (the user's tuning + climb), Heavy = more of

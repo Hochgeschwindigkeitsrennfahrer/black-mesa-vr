@@ -2445,7 +2445,7 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         auto hash = [](float n) { const float x = std::sin(n) * 43758.5453f; return x - std::floor(x); };
         // Milder than the reload guides: the wheel is read at a glance.
         s_flicker = 0.88f + 0.12f * hash(std::floor(t * 14.f));
-        // Tape effects off (row "Weapon menu tape effects", default; user 2026-12-13,
+        // Tape effects off (row "Weapon menu animations", default; user 2026-12-13,
         // a tester: too cluttered and animated): no flicker, wobble, sweeping band or
         // glitches and no opening animation (user 2026-12-14: the reveal and the tape
         // catching felt jarring without the rest): the wheel is there at once. The

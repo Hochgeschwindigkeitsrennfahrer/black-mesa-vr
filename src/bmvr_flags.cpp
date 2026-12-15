@@ -146,7 +146,7 @@ namespace bmvr
     bool g_TwoHandHoldWhileGrip = true;
     bool g_TwoHandGripToggle = false;
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
-    bool g_PickupPointing = true;     // player row (user 2026-12-13)
+    bool g_PickupPointing = false;    // player row (beta), off (user 2026-12-15: only some items, look not finished)
     bool g_PickupCarryGlow = false;   // player row, off (user 2026-12-13)
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;
@@ -521,7 +521,7 @@ namespace bmvr
     bool g_VrClipHandSnap = true;
     bool g_VrClipHandRpg = true;
     bool g_VrClipHandRpgFlip = true;
-    bool g_VrMagDiscard = true;      // Simulation preset (user 2026-12-08; 2026-11-26 off)
+    bool g_VrMagDiscard = false;     // off in every preset, player opt-in (user 2026-12-15; Simulation had it 2026-12-08)
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
@@ -559,7 +559,7 @@ namespace bmvr
     bool g_VrRecoil = true;          // Simulation preset (user 2026-12-08)
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
-    float g_ValveHandTurnDeg = 180.f; // user 2026-12-14: no single-hand spinning, hand over hand (generous)
+    float g_ValveHandTurnDeg = 240.f; // no single-hand spinning in the air, never blocks a natural turn (user 2026-12-15; 180 on 2026-12-14)
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
     bool g_PhysicalSmallButtons = true;   // player row (beta), on by default (user 2026-12-14, like PhysicalLevers; new 2026-12-11: press elevator/door buttons with a finger)
     // Pointing finger: the user's headset tuning (2026-12-11).
