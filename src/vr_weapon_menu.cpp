@@ -1534,6 +1534,20 @@ void VR::EnterEmptyHands(const char* why)
     Game::logMsg("%s: hands", why);
 }
 
+void VR::QueueWeaponSelect(int entityIndex)
+{
+    m_SwitchTarget = entityIndex;
+    m_SwitchQueuedTick = GetTickCount();
+    m_PendingWeaponSelect.store(entityIndex, std::memory_order_release);
+}
+
+void VR::QueueWeaponCycle(int dir)
+{
+    m_SwitchTarget = -1;
+    m_SwitchQueuedTick = GetTickCount();
+    m_PendingInvDelta.store(dir, std::memory_order_release);
+}
+
 void VR::UpdateEmptyAutoSwitch()
 {
     if (!m_GameplayEligible || !m_Game)
@@ -1579,6 +1593,13 @@ void VR::UpdateEmptyAutoSwitch()
     void* refused = Hooks::s_EmptySwitchRefusedWeapon.load(std::memory_order_relaxed);
     if (!refused || refused != m_Game->ServerActiveWeapon())
         return;
+    // A switch to another weapon is on its way: the server still holds the empty throwable until
+    // that command ran. Emptying the hands here hid the new weapon, so the first pick on the wheel
+    // after the last grenade / satchel did nothing (user 2026-12-15). After 1 s the game did not
+    // take the switch: empty hands after all.
+    if (m_SwitchTarget != 0 && GetTickCount() - m_SwitchQueuedTick < 1000
+        && (m_SwitchTarget < 0 || m_Game->ServerEntityByIndex(m_SwitchTarget) != refused))
+        return;
     EnterEmptyHands("Empty throwable (Switch away when empty off)");
 }
 
@@ -1595,7 +1616,7 @@ void VR::ToggleEmptyHands()
         m_EmptyHands = false;
         const int prev = m_WeaponMenuPrevEntity;
         if (prev > 0 && m_Game->GetClientEntity(prev) != m_Game->GetActiveWeaponEntity())
-            m_PendingWeaponSelect.store(prev, std::memory_order_release);
+            QueueWeaponSelect(prev);
         Game::logMsg("Right-stick tap: weapon entity=%d", prev);
     }
     // No menu sound: the quick swap never opens the weapon menu.
@@ -1931,7 +1952,7 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
                 else if (slot.entityIndex > 0)
                 {
                     m_EmptyHands = false;
-                    m_PendingWeaponSelect.store(slot.entityIndex, std::memory_order_release);
+                    QueueWeaponSelect(slot.entityIndex);
                     m_WeaponMenuPrevEntity = slot.entityIndex;
                     m_WeaponMenuPrevKind = slot.kind;
                     Game::logMsg("Weapon menu hover-select entity=%d %s",

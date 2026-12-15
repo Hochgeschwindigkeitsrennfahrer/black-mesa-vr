@@ -2818,6 +2818,10 @@ private:
     // AutoSwitchEmpty off: a throwable the game wanted to switch away from (out of ammo,
     // Hooks::s_EmptySwitchRefusedTick) goes to empty hands; the RPG stays in the hand.
     void UpdateEmptyAutoSwitch();
+    // Every weapon switch the mod queues for CreateMove goes through these two: the server holds
+    // the old weapon until that command ran, and UpdateEmptyAutoSwitch waits for it meanwhile.
+    void QueueWeaponSelect(int entityIndex);
+    void QueueWeaponCycle(int dir);
     void Recenter(const char* why);
     // Numbered mark in bmvr_log.txt (developer gesture "Mark log"), plus debug history dumps.
     // verdict (Mark yes / Mark no gestures): "YES" / "NO", tagged on the mark line and toast.
@@ -3199,6 +3203,8 @@ private:
     bool m_WeaponMenuOpenedThisHold = false;
     bool m_WeaponMenuLatched = false;
     bool m_EmptyHands = false;
+    int m_SwitchTarget = 0;               // last queued switch: entity index, -1 = next / previous
+    unsigned long m_SwitchQueuedTick = 0; // GetTickCount of it
     // Pickup stays on the hand that pressed Use until drop. Vanilla is a
     // Use-toggle, so release has to pulse a second press to drop.
     // Local player has FL_ONTRAIN (driving a func_tracktrain from its controls).

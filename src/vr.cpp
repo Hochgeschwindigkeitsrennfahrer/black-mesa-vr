@@ -8272,13 +8272,13 @@ void VR::ProcessInput()
     }
     if (!paused && !MenuGameplayBlocked() && !menuStick && nextHeld && !s_next)
     {
-        m_PendingInvDelta.store(1, std::memory_order_release);
+        QueueWeaponCycle(1);
         m_EmptyHands = false;
         Game::logMsg("NextItem queued on CreateMove (weaponselect, not invnext)");
     }
     if (!paused && !MenuGameplayBlocked() && !menuStick && prevHeld && !s_prevItem)
     {
-        m_PendingInvDelta.store(-1, std::memory_order_release);
+        QueueWeaponCycle(-1);
         m_EmptyHands = false;
         Game::logMsg("PrevItem queued on CreateMove (weaponselect, not invprev)");
     }
@@ -20402,7 +20402,7 @@ bool VR::UpdateShoulderGestures(bool paused)
             if (inv[i].entityIndex <= 0 || !(matchesParts(inv[i].networkName, parts) || matchesParts(inv[i].modelName, parts)))
                 continue;
             m_EmptyHands = false;
-            m_PendingWeaponSelect.store(inv[i].entityIndex, std::memory_order_release);
+            QueueWeaponSelect(inv[i].entityIndex);
             Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
             float along, lateral, height;
             ZoneCoords(GunHandPhysPosAbs(), along, lateral, height);
