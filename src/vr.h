@@ -2856,10 +2856,12 @@ public:
     float WalkYaw(float headYaw) const;
 private:
     std::atomic<float> m_WalkBodyYawDeg{ 0.f };
-    // Walk direction "Turn only": head yaw (tracking space) at the first latch
-    // and at each explicit Recenter; pause-close / level re-latches keep it.
+    // Walk direction "Turn only": head yaw (tracking space) at the first latch,
+    // at each explicit Recenter and when a load re-aims the view (ResetWalkTurnRef);
+    // pause-close / level re-latches keep it.
     float m_WalkTurnRefYawDeg = 0.f;
     bool m_WalkTurnRefPending = true;
+    void ResetWalkTurnRef(float headYaw);
     bool HandInGestureZone(const Vector& hand, GestureZone zone, float growM = 0.f) const;
     // A grab box in metres: side (-1 left, +1 right), along (back..front),
     // height (lo..hi) and lateral toward its side (latLo..latHi), with the

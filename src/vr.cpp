@@ -7231,6 +7231,21 @@ bool VR::CameraHeadView(const QAngle& camAngles, float hmdYaw0, Vector& angles, 
     return std::isfinite(angles.x) && std::isfinite(angles.y) && std::isfinite(angles.z);
 }
 
+// Walk direction "Turn only" after a load: the sync puts the restored view where
+// the head points now, so stick forward starts there too. With the head yaw of
+// the last recenter it was off by however far the player had turned in the room
+// since (user 2026-12-16). Transitions without a sync keep the heading, and so
+// does this reference: a glance while walking through must not steer.
+void VR::ResetWalkTurnRef(float headYaw)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    const float before = m_WalkTurnRefYawDeg;
+    m_WalkTurnRefYawDeg = WrapYaw(headYaw);
+    m_WalkTurnRefPending = false;
+    Game::logMsg("Walk direction reference (Turn only): head yaw %.1f -> %.1f (view restored by a load)",
+        before, m_WalkTurnRefYawDeg);
+}
+
 bool VR::SyncTurnToRestoredYaw(float engineYaw)
 {
     const ULONGLONG now = GetTickCount64();
@@ -7285,6 +7300,7 @@ bool VR::SyncTurnToRestoredYaw(float engineYaw)
         m_RotationOffsetY.store(offset, std::memory_order_release);
         Game::logMsg("Turn synced to the start view (no earlier command): engine yaw %.1f, view %.1f, turn offset %.1f -> %.1f",
             m_FirstCmdYaw, viewYaw, before, offset);
+        ResetWalkTurnRef(m_FirstCmdYaw - offset);
         m_RideYawPending.store(0.f, std::memory_order_release);
         return true;
     }
@@ -7309,6 +7325,7 @@ bool VR::SyncTurnToRestoredYaw(float engineYaw)
     m_RotationOffsetY.store(offset, std::memory_order_release);
     Game::logMsg("Turn synced to the restored view: engine yaw %.1f (last sent in gameplay %.1f valid=%d), view %.1f, turn offset %.1f -> %.1f",
         engineYaw, m_LastGameplayCmdYaw, m_LastGameplayCmdYawValid ? 1 : 0, viewYaw, before, offset);
+    ResetWalkTurnRef(engineYaw - offset);
     m_RideYawPending.store(0.f, std::memory_order_release);
     return true;
 }
@@ -27062,6 +27079,7 @@ void VR::UpdateTracking()
                 m_WalkTurnRefYawDeg = m_HmdAngAbs.y;
                 m_WalkTurnRefPending = false;
             }
+            Game::logMsg("Walk direction reference (Turn only): head yaw %.1f, head now %.1f", m_WalkTurnRefYawDeg, m_HmdAngAbs.y);
             m_HmdOriginLatched = true;
             m_PrevAppliedHmdYaw = m_HmdAngAbs.y;
             m_PrevAppliedHmdPitch = m_HmdAngAbs.x;
