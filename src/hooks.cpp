@@ -15460,6 +15460,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             if (weap > 0)
             {
                 cmd->weaponselect = weap;
+                RequestWeapon(weap);
                 m_VR->CancelMeleeForWeaponSwitch();
                 Game::logMsg("Weapon cycle via CUserCmd weaponselect=%d dir=%d", weap, inv);
             }
@@ -15470,6 +15471,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         if (menuWeap > 0)
         {
             cmd->weaponselect = menuWeap;
+            RequestWeapon(menuWeap);
             m_VR->CancelMeleeForWeaponSwitch();
             Game::logMsg("Weapon menu via CUserCmd weaponselect=%d", menuWeap);
         }
@@ -19979,6 +19981,8 @@ void Hooks::EnsureWeaponShootOriginHooks()
         &dSnarkPlace, "server snark placement");
     hookServerFn(hkShouldSwitchWeapon, Offsets::kSpRules_FShouldSwitchWeapon_Server, "558BEC56578B7D0C8BCF8B078B8018040000",
         &dShouldSwitchWeapon, "server pickup auto-switch (FShouldSwitchWeapon)");
+    hookServerFn(hkWeaponCanSwitchTo, Offsets::kCBlackMesaPlayer_Weapon_CanSwitchTo_Server, "558BEC568BF18B06FF900405000085C07410",
+        &dWeaponCanSwitchTo, "server empty gun draw (Weapon_CanSwitchTo)");
     // push ebp; mov ebp, esp; push esi; push [ebp+8]; mov esi, ecx; mov ecx, [g_pGameRules]
     hookServerFn(hkSwitchToNextBestWeapon, Offsets::kCBasePlayer_SwitchToNextBestWeapon_Server, "558BEC56FF75088BF18B0D",
         &dSwitchToNextBestWeapon, "server empty auto-switch (SwitchToNextBestWeapon)");
@@ -19994,6 +19998,13 @@ void Hooks::EnsureWeaponShootOriginHooks()
             // call eax (slot 0x558); test al, al; je +0D (74 / jmp = EB); ...; call [eax+0x470] (Weapon_Switch)
             { Offsets::kBmWeaponEquipSwitchJeInsn_Server, "FFD084C0??0D8B078BCF6A0056FF9070040000", 4,
               "server pickup auto-switch (weapon Equip)", &s_AutoSwitchEquipInsn },
+            // mov ecx, edi; mov eax, [edi]; call [+0x418] (HasAnyAmmo); test al, al; jne +14 (75 / jmp = EB);
+            // ...; push [edi+0x4D8]; call [eax+0x44C] (GetAmmoCount)
+            { Offsets::kCanSwitchToAmmoJneInsn_Server, "8BCF8B078B8018040000FFD084C0??148B068BCEFFB7D8040000FF904C040000", 14,
+              "server empty gun draw (switch)", &s_CanSwitchAmmoInsn },
+            // call [+0x418] (HasAnyAmmo); test al, al; jne +17 (75 / jmp = EB); ...; call [+0x554] (AllowsAutoSwitchFrom)
+            { Offsets::kDefaultDeployAmmoJneInsn_Server, "8B068B8018040000FFD084C0??178B068BCE8B8054050000", 12,
+              "server empty gun draw (deploy)", &s_DeployAmmoInsn },
             // cmp dword [edi+0x4E0], 0; jne +18; push 0 (6A 00 / jmp +0E = EB 0E); push 0; push "!HEV_AMO0";
             // mov ecx, ebx; call SetSuitUpdate; push edi; mov ecx, ebx; call SwitchToNextBestWeapon
             { Offsets::kShotgunEmptyHevPushInsn_Server, "83BFE0040000007518????6A0068????????8BCBE8????????578BCBE8", 9,
@@ -22917,6 +22928,53 @@ bool __fastcall Hooks::dShouldSwitchWeapon(void* rules, void* edx, void* player,
     return game;
 }
 
+// Guns with no ammo at all can be drawn (user 2026-12-16). The ammo check inside Weapon_CanSwitchTo
+// is patched out; this hook asks it instead for every switch the player did not ask for (the game's
+// next best weapon has no other ammo check).
+bool Hooks::CanDrawEmptyGuns()
+{
+    return !bmvr::g_AutoSwitchEmpty && hkWeaponCanSwitchTo.pTarget && hkWeaponCanSwitchTo.fOriginal
+        && s_CanSwitchAmmoInsn && s_DeployAmmoInsn;
+}
+
+void Hooks::RequestWeapon(int entityIndex)
+{
+    // Empty throwables have nothing to hold: the game keeps refusing those.
+    const bool throwable = m_VR && m_VR->IsThrowableEntity(entityIndex);
+    s_RequestedWeapon.store(throwable ? 0 : entityIndex, std::memory_order_relaxed);
+    s_RequestedWeaponTick.store(GetTickCount(), std::memory_order_release);
+}
+
+bool __fastcall Hooks::dWeaponCanSwitchTo(void* player, void* edx, void* weapon)
+{
+    if (!hkWeaponCanSwitchTo.fOriginal)
+        return false;
+    if (player && weapon)
+    {
+        typedef bool(__thiscall* tHasAnyAmmo)(void* weapon);
+        typedef int(__thiscall* tGetAmmoCount)(void* player, int type);
+        auto vfunc = [](void* obj, int off) {
+            return *reinterpret_cast<void**>(*reinterpret_cast<char**>(obj) + off);
+        };
+        const bool ammo = reinterpret_cast<tHasAnyAmmo>(vfunc(weapon, Offsets::kServerWeapon_HasAnyAmmoVt))(weapon)
+            || reinterpret_cast<tGetAmmoCount>(vfunc(player, Offsets::kServerPlayer_GetAmmoCountVt))(player,
+                *reinterpret_cast<int*>(static_cast<char*>(weapon) + Offsets::kServerWeapon_PrimaryAmmoType)) != 0;
+        if (!ammo)
+        {
+            const int want = s_RequestedWeapon.load(std::memory_order_relaxed);
+            const bool asked = want > 0 && CanDrawEmptyGuns()
+                && GetTickCount() - s_RequestedWeaponTick.load(std::memory_order_acquire) < 1000
+                && m_Game && m_Game->ServerEntityByIndex(want) == weapon;
+            if (!asked)
+                return false;
+            const bool ok = hkWeaponCanSwitchTo.fOriginal(player, edx, weapon);
+            Game::logMsg("Empty gun entity=%d: drawn on request, game says %d", want, ok ? 1 : 0);
+            return ok;
+        }
+    }
+    return hkWeaponCanSwitchTo.fOriginal(player, edx, weapon);
+}
+
 // Empty weapons that switch on their own, without the no-autoswitch flag (user 2026-12-11):
 // - the RPG and the throwables, from one shared ItemPostFrame (kExhaustibleEmptySwitchReturn_Server),
 //   whose HEV "ammo depleted" plays only after a switch;
@@ -23095,6 +23153,11 @@ void Hooks::ApplyAutoSwitchPatches()
     const Toggle toggles[] = {
         { s_AutoSwitchEmptyInsn, 0xA8, 0x0C, bmvr::g_AutoSwitchEmpty, "Empty-weapon" },
         { s_AutoSwitchEquipInsn, 0x74, 0xEB, bmvr::g_AutoSwitchPickup, "Pickup (weapon Equip)" },
+        // Ammo checks before drawing a gun, only lifted with dWeaponCanSwitchTo in place.
+        { CanDrawEmptyGuns() || bmvr::g_AutoSwitchEmpty ? s_CanSwitchAmmoInsn : nullptr,
+            0x75, 0xEB, bmvr::g_AutoSwitchEmpty, "Empty guns drawable (switch), empty-weapon" },
+        { CanDrawEmptyGuns() || bmvr::g_AutoSwitchEmpty ? s_DeployAmmoInsn : nullptr,
+            0x75, 0xEB, bmvr::g_AutoSwitchEmpty, "Empty guns drawable (deploy), empty-weapon" },
     };
     // Shotgun: the game's HEV call before its empty switch is skipped once (2 bytes, never undone),
     // only with the hook in place that plays the line instead.

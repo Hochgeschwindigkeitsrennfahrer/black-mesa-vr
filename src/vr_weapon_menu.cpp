@@ -1534,6 +1534,18 @@ void VR::EnterEmptyHands(const char* why)
     Game::logMsg("%s: hands", why);
 }
 
+bool VR::IsThrowableEntity(int entityIndex)
+{
+    if (!m_Game || entityIndex <= 0)
+        return false;
+    Game::InventoryWeapon inv[kMaxMenuSlots]{};
+    const int n = m_Game->CollectInventoryWeapons(inv, kMaxMenuSlots);
+    for (int i = 0; i < n; ++i)
+        if (inv[i].entityIndex == entityIndex)
+            return KindIsThrowable(KindFromNames(inv[i].modelName, inv[i].networkName));
+    return false;
+}
+
 void VR::QueueWeaponSelect(int entityIndex)
 {
     m_SwitchTarget = entityIndex;
@@ -1926,16 +1938,17 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
         if (hitCircle && hover != prevHover && hover >= 0 && hover < m_WeaponMenuCount)
         {
             const WeaponMenuSlot& slot = m_WeaponMenuSlots[hover];
-            // A weapon with no ammo at all (red): the game refuses the switch
-            // and keeps the old weapon, which then came back out of the
-            // holster as if the wheel picked a random gun (user 2026-12-10,
-            // empty Glock). Don't select it; a "nope" pulse instead. With any
-            // ammo picked up it is no longer dry and selects as normal.
+            // A gun with no ammo at all stays red but can be drawn (user
+            // 2026-12-16). Empty throwables are skipped with a "nope" pulse, and
+            // so are empty guns where the game refuses the switch
+            // (CanDrawEmptyGuns): the old weapon would come back out of the
+            // holster as if the wheel picked a random gun (2026-12-10).
             // An empty satchel is still the detonator for the charges out
             // (user 2026-12-02: after the last throw it could not be taken
             // back); the game itself switches away if there is nothing to set off.
             const bool skipDry = slot.dry && slot.entityIndex > 0
-                && !slot.emptyHand && slot.kind != KindSatchel;
+                && !slot.emptyHand && slot.kind != KindSatchel
+                && (slot.throwable || !Hooks::CanDrawEmptyGuns());
             if (skipDry)
             {
                 StartDenyHaptic();

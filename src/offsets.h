@@ -405,6 +405,21 @@ public:
     // game rules (all pickups and `give` switch through here, harness 2026-11-23). The `je` (74 0D)
     // over that switch; `jmp` (EB) = no switch.
     static constexpr int kBmWeaponEquipSwitchJeInsn_Server = 0x490AFE;
+    // Drawing a gun with no ammo at all: the game refuses it twice (build 26768221, 2026-12-16).
+    // server.dll CBlackMesaPlayer::Weapon_CanSwitchTo (player vtable slot 286, +0x478; thiscall
+    // (weapon) -> bool, ret 4): vehicle check, `weapon->HasAnyAmmo()` (weapon +0x418) or
+    // `GetAmmoCount(weapon->m_iPrimaryAmmoType)` (player +0x44C, weapon +0x4D8) else false, CanDeploy
+    // (+0x42C), active weapon CanHolster (+0x424). Also the only ammo check of the single player
+    // GetNextBestWeapon (0x280930), so it is lifted for the weapon the player asked for only.
+    static constexpr int kCBlackMesaPlayer_Weapon_CanSwitchTo_Server = 0x47DD60;
+    // Its `jne` (75 14) past the reserve check after HasAnyAmmo; `jmp` (EB) = no ammo check.
+    static constexpr int kCanSwitchToAmmoJneInsn_Server = 0x47DD94;
+    // server.dll CBaseCombatWeapon::DefaultDeploy (0x104000): `!HasAnyAmmo() && AllowsAutoSwitchFrom()`
+    // (+0x554) -> false, nothing drawn. The `jne` (75 17) over that; `jmp` (EB) = always deploys.
+    static constexpr int kDefaultDeployAmmoJneInsn_Server = 0x104012;
+    static constexpr int kServerWeapon_HasAnyAmmoVt = 0x418;
+    static constexpr int kServerWeapon_PrimaryAmmoType = 0x4D8;
+    static constexpr int kServerPlayer_GetAmmoCountVt = 0x44C;
     // server.dll CWeapon_Shotgun reload start (0x48D0E0, called from its ItemPostFrame 0x48CC20 slot
     // +0x45C when the tube is empty): tube not full and reserve > 0 -> load a shell; else
     // `cmp [edi+0x4E0], 0` (clip1); `jne` (75 18) -> skip; SetSuitUpdate("!HEV_AMO0") +

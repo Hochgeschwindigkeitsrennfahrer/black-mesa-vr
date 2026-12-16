@@ -2823,6 +2823,10 @@ private:
     // Every weapon switch the mod queues for CreateMove goes through these two: the server holds
     // the old weapon until that command ran, and UpdateEmptyAutoSwitch waits for it meanwhile.
     void QueueWeaponSelect(int entityIndex);
+public:
+    // Frag, satchel, tripmine or snark in the player's inventory (entity index).
+    bool IsThrowableEntity(int entityIndex);
+private:
     void QueueWeaponCycle(int dir);
     void Recenter(const char* why);
     // Numbered mark in bmvr_log.txt (developer gesture "Mark log"), plus debug history dumps.

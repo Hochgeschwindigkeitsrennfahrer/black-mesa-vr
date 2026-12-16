@@ -112,6 +112,7 @@ typedef void*(__cdecl* tGrenadeCreate)(int type, Vector* velocity, void* angImpu
 typedef bool(__cdecl* tGrenadeThrowPosition)(void* grenade, Vector* pos, QAngle* ang, void* owner);
 typedef void(__fastcall* tSnarkThrow)(void* weapon, void* edx, void* owner, float fspeed, float uspeed);
 typedef bool(__fastcall* tShouldSwitchWeapon)(void* rules, void* edx, void* player, void* weapon);
+typedef bool(__fastcall* tWeaponCanSwitchTo)(void* player, void* edx, void* weapon);
 typedef bool(__fastcall* tSwitchToNextBestWeapon)(void* player, void* edx, void* current);
 typedef void(__thiscall* tSetAbsVelocity)(void* entity, const Vector* velocity);
 typedef void*(__cdecl* tProjectileCreate)(int type, Vector* target, float speed, void* owner, void* thrower);
@@ -219,6 +220,7 @@ public:
     static inline Hook<tGrenadeThrowPosition> hkGrenadeThrowPosition;
     static inline Hook<tSnarkThrow> hkSnarkThrow;
     static inline Hook<tShouldSwitchWeapon> hkShouldSwitchWeapon;
+    static inline Hook<tWeaponCanSwitchTo> hkWeaponCanSwitchTo;
     static inline Hook<tSwitchToNextBestWeapon> hkSwitchToNextBestWeapon;
     static inline Hook<tGrenadeThrowPosition> hkSnarkPlace;
     static inline Hook<tProjectileCreate> hkProjectileCreate;
@@ -339,6 +341,15 @@ public:
     static inline bool s_AutoSwitchSitesTried = false;
     static inline unsigned char* s_AutoSwitchEmptyInsn = nullptr;
     static inline unsigned char* s_AutoSwitchEquipInsn = nullptr;
+    // Guns with no ammo at all can be drawn when the player picks them (AutoSwitchEmpty off only:
+    // with it on the game would switch straight away again).
+    static bool __fastcall dWeaponCanSwitchTo(void* player, void* edx, void* weapon);
+    static bool CanDrawEmptyGuns();
+    static void RequestWeapon(int entityIndex);   // the weapon the player asked for (CreateMove)
+    static inline std::atomic<int> s_RequestedWeapon{ 0 };
+    static inline std::atomic<unsigned long> s_RequestedWeaponTick{ 0 };
+    static inline unsigned char* s_CanSwitchAmmoInsn = nullptr;
+    static inline unsigned char* s_DeployAmmoInsn = nullptr;
     static inline unsigned char* s_ShotgunHevPushInsn = nullptr;   // permanent `jmp` over the game's HEV call
     static inline bool s_ShotgunHevSkipped = false;
     static bool __cdecl dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* ang, void* owner);
