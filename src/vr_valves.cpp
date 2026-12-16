@@ -657,6 +657,20 @@ namespace
         { "metal_pipe_001b_valve_handle.mdl", 29.1f, 16.5f, 14.5f, 1.f },
     };
 
+    const WheelModel* WheelModelOf(const char* model)
+    {
+        const WheelModel* wm = nullptr;
+        BMVR_TRY
+        {
+            if (model)
+                for (const WheelModel& k : kWheelModels)
+                    if (std::strstr(model, k.name))
+                        wm = &k;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { wm = nullptr; }
+        return wm;
+    }
+
     // The wheel the player sees, when it is a model parented to the valve
     // (bm_c1a2c's inserted crank: the valve is an invisible clip brush
     // turned 45 deg, the bms_valvewheel prop sits 6 u from its origin along
@@ -695,17 +709,12 @@ namespace
             ReadBytes(child, FieldOf(cm, "m_hMovePeer", kFieldEHandle), &h, 4);
             const char* model = nullptr;
             ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4);
-            const WheelModel* wm = nullptr;
+            const WheelModel* wm = WheelModelOf(model);
             char name[96] = "";
             BMVR_TRY
             {
                 if (model)
-                {
                     strncpy_s(name, model, _TRUNCATE);
-                    for (const WheelModel& k : kWheelModels)
-                        if (std::strstr(model, k.name))
-                            wm = &k;
-                }
             }
             __except (EXCEPTION_EXECUTE_HANDLER) { wm = nullptr; }
             Vector o{};
@@ -2088,6 +2097,30 @@ namespace
         return out;
     }
 
+    // Where the map's valve wheel props are (kWheelModels). Some "valves" are
+    // buttons to the game: a func_rot_button that spins the wheel itself once
+    // used (bm_c2a4a gas / water / hatch, bm_c1a4c oxygen / fuel; its datamap
+    // is CBaseButton's), or an invisible func_button in front of a wheel
+    // (bm_c3a1a). Their boxes are button-sized, but nobody pokes a wheel with
+    // a finger: they stay on Use (user 2026-12-16).
+    constexpr float kWheelButtonHu = 16.f;   // wheel prop origin this close to a button's box (measured 1..12)
+    std::vector<Vector> WheelProps(Game* game)
+    {
+        std::vector<Vector> out;
+        for (int i = 1; i < 2048; ++i)
+        {
+            void* ent = game->ServerEntityByIndex(i);
+            const void* map = ent ? DataMapOf(ent) : nullptr;
+            const char* model = nullptr;
+            Vector at{};
+            if (!ClassIs(map, "CDynamicProp") || !ReadBytes(ent, FieldOf(map, "m_ModelName", kFieldModelName), &model, 4)
+                || !WheelModelOf(model) || !ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &at, 12))
+                continue;
+            out.push_back(at);
+        }
+        return out;
+    }
+
     bool HandOnly(const void* ent)
     {
         const int n = g_HandOnlyCount.load(std::memory_order_acquire);
@@ -2104,9 +2137,10 @@ void VR::PhysicalButtonServerTick(void* player)
     struct Zone { int button, pane; };
     static std::vector<Zone> s_zones;    // oversized buttons pressed at a pane (ButtonZones)
     static std::vector<int> s_chargers;  // item_healthcharger / item_suitcharger (palm held)
+    static int s_wheelSkipped = 0;       // buttons that are a valve wheel to the player, left to Use / the hands (WheelProps)
     static int s_bigSkipped = 0;         // big buttons / fire boxes left to Use (kBigButtonsPhysical off)
     static ULONGLONG s_scanMs = 0;
-    static size_t s_logged = static_cast<size_t>(-1);
+    static ULONGLONG s_logged = ~0ull;
     if (!m_Game || !player)
     {
         if (!s_buttons.empty() || !s_zones.empty() || !s_chargers.empty())
@@ -2114,7 +2148,7 @@ void VR::PhysicalButtonServerTick(void* player)
             s_buttons.clear();
             s_zones.clear();
             s_chargers.clear();
-            s_logged = static_cast<size_t>(-1);
+            s_logged = ~0ull;
             std::lock_guard<std::mutex> lock(g_Buttons.lock);
             g_Buttons.infos.clear();
             g_Buttons.presses.clear();
@@ -2130,7 +2164,9 @@ void VR::PhysicalButtonServerTick(void* player)
         s_zones.clear();
         s_chargers.clear();
         s_bigSkipped = 0;
+        s_wheelSkipped = 0;
         const std::vector<int> leverButtons = LeverButtons(m_Game);
+        const std::vector<Vector> wheels = WheelProps(m_Game);
         for (int i = 1; i < 2048; ++i)
         {
             ButtonInfo b;
@@ -2147,6 +2183,12 @@ void VR::PhysicalButtonServerTick(void* player)
             if (!ent || !ReadButtonAnySize(m_Game, i, b) || HandOnly(ent)
                 || std::find(leverButtons.begin(), leverButtons.end(), i) != leverButtons.end())
                 continue;
+            if (std::any_of(wheels.begin(), wheels.end(),
+                    [&](const Vector& w) { return ButtonDistance(b, w) < kWheelButtonHu; }))
+            {
+                ++s_wheelSkipped;
+                continue;
+            }
             // Big buttons (a side over kBigButtonHu) and fire boxes stay on the
             // Use button: the palm slam was uncomfortable in practice (user
             // 2026-12-14). TODO: kBigButtonsPhysical back on only with a press
@@ -2164,12 +2206,12 @@ void VR::PhysicalButtonServerTick(void* player)
             else
                 ++s_bigSkipped;
         }
-        const size_t total = ((s_buttons.size() * 4096 + s_zones.size()) * 64 + s_chargers.size()) * 64 + s_bigSkipped;
+        const ULONGLONG total = (((static_cast<ULONGLONG>(s_buttons.size()) * 4096 + s_zones.size()) * 64 + s_chargers.size()) * 64 + s_bigSkipped) * 64 + s_wheelSkipped;
         if (total != s_logged)
         {
             s_logged = total;
-            Game::logMsg("Physical buttons: %d push button(s) on this map, %d press zone(s) on big Use boxes, %d charger(s) (palm held), %d big button(s) left to Use",
-                static_cast<int>(s_buttons.size()), static_cast<int>(s_zones.size()), static_cast<int>(s_chargers.size()), s_bigSkipped);
+            Game::logMsg("Physical buttons: %d push button(s) on this map, %d press zone(s) on big Use boxes, %d charger(s) (palm held), %d big button(s) left to Use, %d at a valve wheel (no finger press)",
+                static_cast<int>(s_buttons.size()), static_cast<int>(s_zones.size()), static_cast<int>(s_chargers.size()), s_bigSkipped, s_wheelSkipped);
             for (int index : s_chargers)
             {
                 ButtonInfo b;
