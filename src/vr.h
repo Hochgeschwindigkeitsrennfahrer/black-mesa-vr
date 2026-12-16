@@ -189,6 +189,7 @@ public:
         bool panel2d = false;
         L4D2VROpenXrPoseDesc pose{};
         double issuedMs = 0.0;
+        uint32_t wtFrame = 0;   // TEMP worldtrace
     };
     static constexpr uint32_t kOpenXrNoSlot = 0xffffffffu;
     static constexpr uint32_t kOpenXrMaxPending = kOpenXrPublishSlots - 1;

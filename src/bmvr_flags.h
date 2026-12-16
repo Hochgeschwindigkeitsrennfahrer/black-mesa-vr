@@ -623,9 +623,17 @@ namespace bmvr
         // mark + dumps as Mark log plus a "VERDICT yes/no" line.
         kGestureMarkYes,
         kGestureMarkNo,
-        kGestureActionMax = kGestureMarkNo
+        // Developer: the helper writes the last ~4 s of headset images to
+        // VR-side BMP files (both eyes), plus a log mark. The helper keeps that
+        // ring (~425 MB video memory) only while a zone has this action.
+        kGestureSaveFrames,
+        kGestureActionMax = kGestureSaveFrames
     };
     extern float g_GestureLeft[kGestureZoneCount];
+    bool GestureHasAction(int action);   // any left-hand zone
+    // "World waits for pipelines" (developer A/B, not saved): every draw waits for a
+    // pipeline that is not compiled yet instead of being skipped (read by DXVK).
+    extern bool g_WorldWaitPipelines;
     // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves
     // every box at that hip (holster, cross draw, ammo). GESTURES tab arrows.
     extern float g_GestureHipUpCm[2];

@@ -266,12 +266,20 @@ namespace bmvr
             "right hip", "forehead" };
         const char* const kGestureActionNames[kGestureActionMax + 1] = { "quick save", "flashlight", "ammo",
             "quick load", "screenshot", "recenter",
-            "mark log", "mark yes", "mark no" };
+            "mark log", "mark yes", "mark no", "save last frames" };
     }
     const char* GestureLeftKey(int zone) { return zone >= 0 && zone < kGestureZoneCount ? kGestureLeftKeys[zone] : ""; }
     const char* GestureRightKey(int zone) { return zone >= 0 && zone < kGestureWeaponZoneCount ? kGestureRightKeys[zone] : ""; }
     const char* GestureDynKey(int zone) { return zone >= 0 && zone < kGestureWeaponZoneCount ? kGestureDynKeys[zone] : ""; }
     const char* GestureZoneName(int zone) { return zone >= 0 && zone < kGestureZoneCount ? kGestureZoneNames[zone] : ""; }
+    bool g_WorldWaitPipelines = false;
+    bool GestureHasAction(int action)
+    {
+        for (float a : g_GestureLeft)
+            if (static_cast<int>(std::lround(a)) == action)
+                return true;
+        return false;
+    }
     const char* GestureActionName(int action)
     {
         return action >= 0 && action <= kGestureActionMax ? kGestureActionNames[action] : "off";

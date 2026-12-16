@@ -31,6 +31,7 @@
 #include "d3d9_vr.h"
 #include <intrin.h>
 #include "bmvr_flags.h"
+#include "bmvr_worldtrace.h"   // TEMP worldtrace
 #include "vr_xen_fog.h"
 #include "vr_godrays.h"
 #include "bmvr_prof.h"
@@ -2282,6 +2283,9 @@ namespace dxvk {
     D3D9CommonTexture* dstTextureInfo = dst->GetCommonTexture();
     D3D9CommonTexture* srcTextureInfo = src->GetCommonTexture();
 
+    if (unlikely(bmvr::worldtrace::InFrame()))   // TEMP worldtrace
+      bmvr::worldtrace::Event("#copy", dstTextureInfo->Desc()->Width, dstTextureInfo->Desc()->Height, srcTextureInfo->Desc()->Width);
+
     if (unlikely(dstTextureInfo->Desc()->Pool != D3DPOOL_DEFAULT ||
                  srcTextureInfo->Desc()->Pool != D3DPOOL_DEFAULT))
       return D3DERR_INVALIDCALL;
@@ -2994,6 +2998,9 @@ namespace dxvk {
       return D3D_OK;
 
     D3D9DeviceLock lock = LockDevice();
+
+    if (unlikely(bmvr::worldtrace::InFrame()))   // TEMP worldtrace
+      bmvr::worldtrace::Event("#clear", m_state.viewport.Width, m_state.viewport.Height, Flags);
 
     if (unlikely(m_bmvrDebtEye != nullptr))
       BmvrCopyDebtCheckClear(Flags);
@@ -4790,9 +4797,11 @@ namespace dxvk {
       nullptr
     );
 
+    const uint32_t bmvrTag = unlikely(bmvr::worldtrace::InFrame())
+      ? BmvrWorldtraceDraw(StartVertex, PrimitiveCount, 0, false, false) : 0u;   // TEMP worldtrace
     PrepareDraw(PrimitiveType, !dynamicSysmemVBOs, false);
 
-    EmitCs([this,
+    EmitCs([this, bmvrTag,
       cPrimType    = PrimitiveType,
       cPrimCount   = PrimitiveCount,
       cStartVertex = StartVertex
@@ -4808,7 +4817,9 @@ namespace dxvk {
       draw.instanceCount = 1u;
       draw.firstVertex   = cStartVertex;
 
+      ctx->bmvrDrawTag(bmvrTag);   // TEMP worldtrace
       ctx->draw(1u, &draw);
+      ctx->bmvrDrawTag(0u);
     });
 
     BmvrNoteMsaaAttachmentsWritten();
@@ -4867,9 +4878,11 @@ namespace dxvk {
       &dynamicSysmemIBO
     );
 
+    const uint32_t bmvrTag = unlikely(bmvr::worldtrace::InFrame())
+      ? BmvrWorldtraceDraw(StartIndex, PrimitiveCount, BaseVertexIndex, true, false) : 0u;   // TEMP worldtrace
     PrepareDraw(PrimitiveType, !dynamicSysmemVBOs, !dynamicSysmemIBO);
 
-    EmitCs([this,
+    EmitCs([this, bmvrTag,
       cPrimType        = PrimitiveType,
       cPrimCount       = PrimitiveCount,
       cStartIndex      = StartIndex,
@@ -4886,7 +4899,9 @@ namespace dxvk {
       draw.firstIndex    = cStartIndex;
       draw.vertexOffset  = cBaseVertexIndex;
 
+      ctx->bmvrDrawTag(bmvrTag);   // TEMP worldtrace
       ctx->drawIndexed(1u, &draw);
+      ctx->bmvrDrawTag(0u);
     });
 
     BmvrNoteMsaaAttachmentsWritten();
@@ -12411,6 +12426,31 @@ namespace bmvr {
 }
 
 namespace dxvk {
+  // TEMP worldtrace: records the draw that is about to run.
+  uint32_t D3D9DeviceEx::BmvrWorldtraceDraw(uint32_t start, uint32_t prims, int32_t base, bool indexed, bool user) {
+    bmvr::worldtrace::DrawIn d = { };
+    if (m_state.renderTargets[0] != nullptr) {
+      const auto* desc = m_state.renderTargets[0]->GetCommonTexture()->Desc();
+      d.rtW = desc->Width;
+      d.rtH = desc->Height;
+      d.rtFormat = uint32_t(desc->Format);
+    }
+    d.vs = m_state.vertexShader.ptr();
+    d.ps = m_state.pixelShader.ptr();
+    auto* vb = m_state.vertexBuffers[0].vertexBuffer.ptr();
+    if (!user && vb && !(vb->GetCommonBuffer()->Desc()->Usage & D3DUSAGE_DYNAMIC))
+      d.vb = vb;
+    auto* ib = m_state.indices.ptr();
+    if (indexed && !user && ib && !(ib->GetCommonBuffer()->Desc()->Usage & D3DUSAGE_DYNAMIC))
+      d.ib = ib;
+    d.start = start;
+    d.prims = prims;
+    d.base = base;
+    d.c = &m_state.vsConsts->fConsts[0].data[0];
+    return bmvr::worldtrace::Draw(d);
+  }
+
+
   void D3D9DeviceEx::BmvrWaitPipelines(bool wait) {
     D3D9DeviceLock lock = LockDevice();
     EmitCs([cWait = wait] (DxvkContext* ctx) {

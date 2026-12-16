@@ -1125,6 +1125,7 @@ namespace dxvk {
     float m_bmvrLodBias = 0.0f;   // bmvr::g_LodBias as applied to the bound samplers (0 off the 3D views)
     // Held weapon: its draws wait for a missing pipeline instead of being skipped.
     void BmvrWaitPipelines(bool wait);
+    uint32_t BmvrWorldtraceDraw(uint32_t start, uint32_t prims, int32_t base, bool indexed, bool user);   // TEMP worldtrace
     void BmvrSetMsaaEyeRetired(IDirect3DSurface9* color, IDirect3DSurface9* depth, bool retire);
     void BmvrResolveMsaaForSample(D3D9CommonTexture* tex, bool force = false);
     void BmvrResolvePendingDepth();

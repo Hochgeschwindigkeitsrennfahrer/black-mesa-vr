@@ -25,6 +25,7 @@
 namespace
 {
     std::atomic<bool> g_OpenXrHelperStarted{ false };
+    std::atomic<uint32_t> g_SaveFramesSeq{ 0 };
     std::mutex g_OpenXrBridgeStateMutex;
     L4D2VROpenXrBridgeState* g_OpenXrBridgeState = nullptr;
     std::mutex g_OpenXrHelperLogMutex;
@@ -606,12 +607,19 @@ void L4D2VR_PublishOpenXrHelperReadWait(uint32_t capUs, bool stopBeforePickup, u
     if (!state)
         return;
     const uint32_t v = 0x80000000u | (capUs > 0xFFFFu ? 0xFFFFu : capUs)
-        | (stopBeforePickup ? 0x10000u : 0u) | ((phaseMode & 3u) << 17);
+        | (stopBeforePickup ? 0x10000u : 0u) | ((phaseMode & 3u) << 17)
+        | (bmvr::GestureHasAction(bmvr::kGestureSaveFrames) ? 0x80000u : 0u)
+        | ((g_SaveFramesSeq.load(std::memory_order_relaxed) & 0xFFu) << 20);
     if (state->helperReadWaitUs != v)
     {
         state->helperReadWaitUs = v;
         std::atomic_thread_fence(std::memory_order_release);
     }
+}
+
+void L4D2VR_RequestOpenXrHelperSaveFrames()
+{
+    ++g_SaveFramesSeq;   // goes out with the next published frame
 }
 
 void L4D2VR_RequestOpenXrHelperDebugMark(uint32_t seq)
