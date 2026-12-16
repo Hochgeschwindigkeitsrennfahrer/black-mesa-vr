@@ -70,6 +70,14 @@ namespace
     bool g_EngPixelVis = true;
     bool g_Eng3dSky = true;
     float g_EngRopeMinWidth = 0.3f;
+    // r_4way_* (terrain blend): the game's own values. The mod has no default for
+    // them: unread until the first read-back, never marked changed, left alone by "Reset tab".
+    constexpr float kEngUnread = -99.f;
+    float g_Eng4WayMinimal = kEngUnread;
+    float g_Eng4WayFastNormals = kEngUnread;
+    float g_Eng4WaySingleBump = kEngUnread;
+    float g_Eng4WayMinimalOverride = kEngUnread;
+    float g_Eng4WayFastNormalsOverride = kEngUnread;
     std::mutex g_EngCmdLock;
     std::vector<std::string> g_EngCmds;   // run by FlushPanelEngineCommands (game thread)
 
@@ -82,6 +90,7 @@ namespace
     bool g_DevGod = false;
     bool g_DevNoclip = false;
     bool g_DevNotarget = false;
+    bool IsGameValueKey(const char* key) { return key && std::strncmp(key, "cvar:r_4way_", 12) == 0; }
     bool IsEngineCmdKey(const char* key) { return key && std::strncmp(key, "cmd:", 4) == 0; }
     bool IsEngineKey(const char* key) { return IsEngineCvarKey(key) || IsEngineCmdKey(key); }
 
@@ -680,6 +689,16 @@ namespace
             { "Glow smoothing", RowKind::Number, "GlowSmooth", nullptr, &bmvr::g_GlowSmooth, 0.05f, 0.f, 0.5f, "%.2f s" },
             { "Dark when hidden after", RowKind::Number, "GlowHideMs", nullptr, &bmvr::g_GlowHideMs, 10.f, 0.f, 500.f, "%.0f ms" },
             { "Reset glow values", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "glow_default" },
+            // The game's terrain blend cvars, read live (user 2026-12-16). minimal_mode and
+            // fast_normals are archived by the game and also set by its video menu; single_bump
+            // reloads materials, the overrides (-1 = follow the video options) force a mat_reload
+            // (minimal_mode_override mid-map broke the ground, 2026-11-30).
+            { "TERRAIN BLEND (GAME CVARS)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "r_4way_minimal_mode", RowKind::Choice, "cvar:r_4way_minimal_mode", nullptr, &g_Eng4WayMinimal, 1.f, 0.f, 2.f, "0: full|1: cheap G-buffer|2: cheap both" },
+            { "r_4way_force_single_bump", RowKind::Choice, "cvar:r_4way_force_single_bump", nullptr, &g_Eng4WaySingleBump, 1.f, 0.f, 1.f, "0: off|1: on" },
+            { "r_4way_use_fast_normals", RowKind::Choice, "cvar:r_4way_use_fast_normals", nullptr, &g_Eng4WayFastNormals, 1.f, 0.f, 1.f, "0: off|1: on" },
+            { "r_4way_minimal_mode_override", RowKind::Choice, "cvar:r_4way_minimal_mode_override", nullptr, &g_Eng4WayMinimalOverride, 1.f, -1.f, 2.f, "-1: auto|0: full|1: cheap G-buffer|2: cheap both" },
+            { "r_4way_use_fast_normals_override", RowKind::Choice, "cvar:r_4way_use_fast_normals_override", nullptr, &g_Eng4WayFastNormalsOverride, 1.f, -1.f, 1.f, "-1: auto|0: off|1: on" },
             { "DEBUG", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // "Show developer rows" first (user 2026-12-08), so it keeps its spot (top left)
             // when the rows below appear. Shows the DevSection groups (A/B switches, tests,
@@ -1614,6 +1633,8 @@ namespace
             Row& r = rows[i];
             if (DevRowHidden(i))
                 continue;   // hidden developer row: left as it is
+            if (IsGameValueKey(r.key))
+                continue;   // the game's own value: no default here
             if (r.kind == RowKind::Bind)
                 binds = true;
             char cmd[96]{};
@@ -2067,6 +2088,8 @@ namespace
     {
         if (!r.f || !r.fmt || r.step <= 0.f)
             return {};
+        if (*r.f == kEngUnread && IsGameValueKey(r.key))
+            return "not read";
         int idx = static_cast<int>(std::lround((*r.f - r.lo) / r.step));
         const char* p = r.fmt;
         while (idx > 0 && *p)
@@ -2401,6 +2424,8 @@ namespace
             return false;
         };
         using namespace bmvr;
+        if (IsGameValueKey(r.key))
+            return r.f && *r.f == kEngUnread;   // not read (or the game no longer has it)
         if (is({ "SnapTurnAngle" }))
             return !g_SnapTurning;
         if (is({ "TurnSpeed" }))
@@ -2521,6 +2546,8 @@ namespace
     {
         if (!g_DefaultsCaptured)
             return false;
+        if (IsGameValueKey(r.key))
+            return true;
         if (r.kind == RowKind::Toggle)
             return r.b && *r.b == r.defB;
         return r.f && std::fabs(*r.f - r.defF) <= 1e-4f * (std::max)(1.f, std::fabs(r.defF));
@@ -4033,7 +4060,7 @@ void VR::FlushPanelEngineCommands()
             *r.b = v != 0.f;
             changed = true;
         }
-        else if (r.kind == RowKind::Number && r.f && std::fabs(*r.f - v) > 1e-4f)
+        else if ((r.kind == RowKind::Number || r.kind == RowKind::Choice) && r.f && std::fabs(*r.f - v) > 1e-4f)
         {
             *r.f = v;
             changed = true;
