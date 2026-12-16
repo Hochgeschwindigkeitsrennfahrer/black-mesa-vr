@@ -683,19 +683,21 @@ namespace
     // A valve can carry a wheel on each side of a door (bm_c2a3a's flooded
     // ichy_door, user 2026-12-15: every grip on the near wheel measured
     // against the far one, ~28 u off): the one nearest the player counts.
-    void WheelFromModel(Game* game, int index, void* ent, const Vector& playerPos, WheelState& w)
+    // axisWorld: the valve's axis when the caller knows it better than the
+    // entity's local angles (RotWheel). True when a known wheel gave the disc.
+    bool WheelFromModel(Game* game, int index, void* ent, const Vector& playerPos, WheelState& w, const Vector* axisWorld = nullptr)
     {
         if (!w.ok)
-            return;
+            return false;
         const void* map = DataMapOf(ent);
         uint32_t h = 0xFFFFFFFFu;
         if (!map || !ReadBytes(ent, FieldOf(map, "m_hMoveChild", kFieldEHandle), &h, 4))
-            return;
+            return false;
         static std::vector<int> s_logged;
         const bool log = std::find(s_logged.begin(), s_logged.end(), index) == s_logged.end() && s_logged.size() < 64;
         if (log)
             s_logged.push_back(index);
-        const Vector axis = AxisFor(w.ang, w.axis);
+        const Vector axis = axisWorld ? *axisWorld : AxisFor(w.ang, w.axis);
         const WheelState bounds = w;
         float bestD = 0.f;
         bool found = false;
@@ -753,6 +755,101 @@ namespace
             w.planeOff = planeOff;
             w.depth = wm->half;
         }
+        return found;
+    }
+
+    // A valve that is a button to the game (func_rot_button carrying a wheel
+    // prop: bm_c2a4a gas / water / hatch, bm_c1a4c oxygen / fuel, 180..720
+    // deg): Use fires its outputs at once and the game then spins the wheel
+    // from m_vecAngle1 to m_vecAngle2. By hand it works as a lever does: the
+    // hand turns the entity between those angles, its Use goes out at the end
+    // of the travel (or let go past kLeverFinish), and the game's own move
+    // does what is left. Let go before that, it stays where it is.
+    struct RotWheel
+    {
+        int index = 0;
+        bool held = false;
+        bool stuck = false;   // locked, used or moving: does not turn
+        bool done = false;    // Use sent by this hand
+        float f = 0.f;        // 0 start .. 1 end
+        float tryDeg = 0.f;
+        ULONGLONG lastTryMs = 0, doneMs = 0;
+    };
+
+    struct RotWheelRead
+    {
+        bool ok = false;
+        WheelState w;
+        float a1[3]{}, a2[3]{};
+        float range = 0.f;    // a2 - a1 along w.axis (degrees, signed)
+        Vector axis{};        // world
+        bool atStart = false; // never used (TS_AT_BOTTOM)
+    };
+
+    bool CarriesWheel(Game* game, void* ent, const void* map)
+    {
+        uint32_t h = 0xFFFFFFFFu;
+        ReadBytes(ent, FieldOf(map, "m_hMoveChild", kFieldEHandle), &h, 4);
+        for (int n = 0; n < 8 && h != 0xFFFFFFFFu; ++n)
+        {
+            void* child = game->ServerEntityByIndex(static_cast<int>(h & Offsets::kEHandleEntryMask));
+            const void* cm = child ? DataMapOf(child) : nullptr;
+            if (!cm)
+                return false;
+            const char* model = nullptr;
+            if (ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4) && WheelModelOf(model))
+                return true;
+            h = 0xFFFFFFFFu;
+            ReadBytes(child, FieldOf(cm, "m_hMovePeer", kFieldEHandle), &h, 4);
+        }
+        return false;
+    }
+
+    RotWheelRead ReadRotWheel(Game* game, int index, const Vector& playerPos)
+    {
+        RotWheelRead r;
+        void* ent = game->ServerEntityByIndex(index);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        float abs[3]{};
+        int toggle = -1;
+        if (!ClassIs(map, "CBaseButton")
+            || !ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &r.w.spawnflags, 4) || !(r.w.spawnflags & kSfUseActivates)
+            || !ReadBytes(ent, FieldOf(map, "m_vecAngle1", kFieldVector), r.a1, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_vecAngle2", kFieldVector), r.a2, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_angRotation", kFieldVector), r.w.ang, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_angAbsRotation", kFieldVector), abs, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &r.w.origin, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_toggle_state", kFieldInteger), &toggle, 4)
+            || !ReadBytes(ent, FieldOf(map, "m_bLocked", kFieldBoolean), &r.w.locked, 1))
+            return r;
+        for (int k = 0; k < 3; ++k)
+            if (const float d = r.a2[k] - r.a1[k]; fabsf(d) > fabsf(r.range))
+            {
+                r.range = d;
+                r.w.axis = k;
+            }
+        if (!std::isfinite(r.range) || fabsf(r.range) < 30.f || !CarriesWheel(game, ent, map))
+            return r;   // a plain button does not turn
+        r.w.deg = r.w.ang[r.w.axis];
+        r.atStart = toggle == kTsAtBottom;
+        // The angles are the parent's (bm_c2a4a's hatch valve hangs on a
+        // hatch turned 270 deg): the local axis through the entity's own
+        // frame, which is the same vector in local and world terms.
+        Vector lf{}, lr{}, lu{}, wf{}, wr{}, wu{};
+        QAngle::AngleVectors(QAngle(r.w.ang[0], r.w.ang[1], r.w.ang[2]), &lf, &lr, &lu);
+        QAngle::AngleVectors(QAngle(abs[0], abs[1], abs[2]), &wf, &wr, &wu);
+        const Vector local = AxisFor(r.w.ang, r.w.axis);
+        r.axis = wf * local.Dot(lf) + wr * local.Dot(lr) + wu * local.Dot(lu);
+        r.w.moveDist = fabsf(r.range);
+        r.w.ok = std::isfinite(r.w.deg) && std::isfinite(r.axis.x + r.axis.y + r.axis.z)
+            && std::isfinite(r.w.origin.x + r.w.origin.y + r.w.origin.z);
+        r.ok = WheelFromModel(game, index, ent, playerPos, r.w, &r.axis);
+        return r;
+    }
+
+    float RotWheelFrac(const RotWheelRead& r)
+    {
+        return std::clamp((r.w.deg - r.a1[r.w.axis]) / r.range, 0.f, 1.f);
     }
 }
 
@@ -771,6 +868,7 @@ void VR::PhysicalValveServerTick(void* player)
         float target = 0.f;
     };
     static std::vector<int> s_valves;     // usable valve indices on this map
+    static std::vector<RotWheel> s_rotWheels;   // valves that are buttons to the game (state kept across scans)
     static std::vector<Lever> s_levers;   // levers on this map (driving state kept across scans)
     static ULONGLONG s_scanMs = 0;
     static size_t s_loggedCount = static_cast<size_t>(-1);
@@ -790,7 +888,7 @@ void VR::PhysicalValveServerTick(void* player)
     }
     if (!bmvr::PhysicalValvesOrLevers() || !m_Game || !player)
     {
-        if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty())
+        if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty() || !s_rotWheels.empty())
         {
             // A lever held part way goes back to where the pull started.
             for (const Lever& l : s_levers)
@@ -810,6 +908,7 @@ void VR::PhysicalValveServerTick(void* player)
                         ClearLastUsed(ent);
             s_driven.clear();
             s_valves.clear();
+            s_rotWheels.clear();
             g_HandOnlyCount.store(0, std::memory_order_release);
             s_loggedCount = static_cast<size_t>(-1);
             std::lock_guard<std::mutex> lock(g_Shared.lock);
@@ -825,6 +924,7 @@ void VR::PhysicalValveServerTick(void* player)
         s_valves.clear();
         struct Found { int index; Vector at; bool useOpens = false; };
         std::vector<Found> buttons, doors;
+        std::vector<RotWheel> rotWheels;
         bool valveFieldsBad = false;
         for (int i = 1; i < 2048; ++i)
         {
@@ -853,6 +953,16 @@ void VR::PhysicalValveServerTick(void* player)
             const bool isDoor = !isButton && ClassIs(map, "CRotDoor");
             if (!isButton && !isDoor)
                 continue;
+            if (isButton && bmvr::g_PhysicalValves && ReadRotWheel(m_Game, i, Vector{}).ok && SetLocalAnglesFn())
+            {
+                RotWheel rw;
+                rw.index = i;
+                for (const RotWheel& old : s_rotWheels)
+                    if (old.index == i)
+                        rw = old;   // keep the driving state
+                rotWheels.push_back(rw);
+                continue;
+            }
             Vector at{};
             int mnOff = -1, mxOff = -1;
             float mn[3]{}, mx[3]{};
@@ -880,6 +990,7 @@ void VR::PhysicalValveServerTick(void* player)
                 }
             }
         }
+        s_rotWheels.swap(rotWheels);
         // Each pivot takes the nearest usable button within reach.
         std::vector<Lever> levers;
         if (bmvr::g_PhysicalLevers && SetLocalAnglesFn())
@@ -955,14 +1066,17 @@ void VR::PhysicalValveServerTick(void* player)
             };
             for (int index : s_valves)
                 add(index);
+            for (const RotWheel& rw : s_rotWheels)
+                add(rw.index);
             for (const Lever& l : s_levers)
                 add(l.button);
             g_HandOnlyCount.store(n, std::memory_order_release);
         }
-        if (s_valves.size() != s_loggedCount)
+        if (s_valves.size() * 256 + s_rotWheels.size() != s_loggedCount)
         {
-            s_loggedCount = s_valves.size();
-            Game::logMsg("Physical valves: %d usable valve wheel(s) on this map", static_cast<int>(s_valves.size()));
+            s_loggedCount = s_valves.size() * 256 + s_rotWheels.size();
+            Game::logMsg("Physical valves: %d usable valve wheel(s) on this map, %d more that are buttons to the game",
+                static_cast<int>(s_valves.size()), static_cast<int>(s_rotWheels.size()));
         }
     }
 
@@ -1112,6 +1226,90 @@ void VR::PhysicalValveServerTick(void* player)
             vi.radius = w.radius;
             vi.depth = w.depth;
             vi.rimLine = w.rimLine;
+            infos.push_back(vi);
+        }
+    }
+    // Valves that are buttons to the game (RotWheel).
+    for (RotWheel& rw : s_rotWheels)
+    {
+        const RotWheelRead r = ReadRotWheel(m_Game, rw.index, playerPos);
+        if (!r.ok)
+            continue;
+        void* ent = m_Game->ServerEntityByIndex(rw.index);
+        const bool nowHeld = held[0] == rw.index || held[1] == rw.index;
+        auto use = [&](const char* how) {
+            SendUse(ent, player);
+            rw.done = true;
+            rw.doneMs = now;
+            buzz = rw.index;
+            if (s_logs++ < 40)
+                Game::logMsg("Valve: entity %d %s at %.2f of %.0f deg: used", rw.index, how, rw.f, r.range);
+        };
+        // Used but it never moved (a script refused it): may be tried again.
+        if (rw.done && r.atStart && now - rw.doneMs > 3000)
+            rw.done = false;
+        const bool stuck = r.w.locked || !r.atStart || rw.done;
+        if (nowHeld && (!rw.held || (rw.stuck && !stuck)))
+        {
+            // New grab, or unlocked while held: turns from where it is.
+            if (!rw.held && s_logs++ < 40)
+                Game::logMsg("Valve grab: entity %d (button) pos %.3f axis %.2f %.2f %.2f travel %.0f deg%s origin (%.0f,%.0f,%.0f) rim %.1f disc %+.1f +-%.1f",
+                    rw.index, RotWheelFrac(r), r.axis.x, r.axis.y, r.axis.z, r.range,
+                    !r.atStart ? " USED" : r.w.locked ? " LOCKED" : "", r.w.origin.x, r.w.origin.y, r.w.origin.z, r.w.radius, r.w.planeOff, r.w.depth);
+            rw.held = true;
+            rw.tryDeg = 0.f;
+            rw.f = RotWheelFrac(r);
+        }
+        else if (nowHeld && stuck)
+        {
+            // The button's own locked sound, as on the other valves.
+            if (pendingIndex == rw.index)
+                rw.tryDeg += fabsf(pendingDeg);
+            if (r.w.locked && r.atStart && !rw.done && rw.tryDeg >= 8.f && now - rw.lastTryMs > 700)
+            {
+                SendUse(ent, player);
+                buzz = rw.index;
+                rw.tryDeg = 0.f;
+                rw.lastTryMs = now;
+                if (s_logs++ < 40)
+                    Game::logMsg("Valve: entity %d is locked, turn refused", rw.index);
+            }
+        }
+        else if (nowHeld && pendingIndex == rw.index && pendingDeg != 0.f)
+        {
+            const float f = std::clamp(rw.f + pendingDeg / r.range, 0.f, 1.f);
+            if (f != rw.f)
+            {
+                rw.f = f;
+                float a[3];
+                for (int k = 0; k < 3; ++k)
+                    a[k] = r.a1[k] + (r.a2[k] - r.a1[k]) * f;
+                SetAngles(ent, a);
+                if (f >= 1.f)
+                    use("turned all the way");
+            }
+        }
+        else if (!nowHeld && rw.held)
+        {
+            rw.held = false;
+            if (!stuck && rw.f >= kLeverFinish)
+                use("let go");
+            else if (s_logs++ < 40)
+                Game::logMsg("Valve release: entity %d (button) pos %.3f", rw.index, RotWheelFrac(r));
+        }
+        rw.stuck = stuck;
+        if ((r.w.origin - playerPos).LengthSqr() < kNearHu * kNearHu)
+        {
+            ValveInfo vi;
+            vi.index = rw.index;
+            vi.axis = r.axis;
+            vi.origin = r.w.origin + r.axis * r.w.planeOff;
+            vi.axisDeg = r.w.deg;
+            vi.pos = RotWheelFrac(r);
+            vi.locked = stuck;
+            vi.radius = r.w.radius;
+            vi.depth = r.w.depth;
+            vi.rimLine = r.w.rimLine;
             infos.push_back(vi);
         }
     }
