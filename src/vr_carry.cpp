@@ -1256,3 +1256,5 @@ bool VR::IsCarriedPart(IHandleEntity* ent) const
     }
     return false;
 }
+
+bool ServerDataMap::SetServerCollisionGroup(void* ent, int group) { return SetCollisionGroup(ent, group); }

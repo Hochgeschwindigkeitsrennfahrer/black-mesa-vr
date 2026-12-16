@@ -87,6 +87,12 @@ namespace
     std::atomic<const void*> g_HandOnly[kHandOnlyMax]{};
     std::atomic<int> g_HandOnlyCount{ 0 };
 
+    // Client entities of owned levers' invisible boxes (pivot, Use button),
+    // for the hand / gun wall traces (VR::IsLeverBox): rebuilt every tick.
+    constexpr int kLeverBoxMax = 32;
+    std::atomic<const void*> g_LeverBox[kLeverBoxMax]{};
+    std::atomic<int> g_LeverBoxCount{ 0 };
+
     // Field offsets of the CMomentaryRotButton datamap chain (by name).
     struct Fields
     {
@@ -786,7 +792,9 @@ namespace
         bool atStart = false; // never used (TS_AT_BOTTOM)
     };
 
-    bool CarriesWheel(Game* game, void* ent, const void* map)
+    // A prop parented straight to ent whose model the test accepts.
+    template <typename Test>
+    bool CarriesModel(Game* game, void* ent, const void* map, Test test)
     {
         uint32_t h = 0xFFFFFFFFu;
         ReadBytes(ent, FieldOf(map, "m_hMoveChild", kFieldEHandle), &h, 4);
@@ -797,12 +805,64 @@ namespace
             if (!cm)
                 return false;
             const char* model = nullptr;
-            if (ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4) && WheelModelOf(model))
+            if (ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4) && test(model))
                 return true;
             h = 0xFFFFFFFFu;
             ReadBytes(child, FieldOf(cm, "m_hMovePeer", kFieldEHandle), &h, 4);
         }
         return false;
+    }
+
+    bool CarriesWheel(Game* game, void* ent, const void* map)
+    {
+        return CarriesModel(game, ent, map, [](const char* m) { return WheelModelOf(m) != nullptr; });
+    }
+
+    // A button that is a lever to the player (func_rot_button with a lever
+    // prop: bm_c2a4a lever_button, bm_c2a5b cave_button).
+    bool CarriesLever(Game* game, void* ent, const void* map)
+    {
+        return CarriesModel(game, ent, map, [](const char* m) {
+            bool is = false;
+            BMVR_TRY { is = m && std::strstr(m, "lever") != nullptr; }
+            __except (EXCEPTION_EXECUTE_HANDLER) { is = false; }
+            return is;
+        });
+    }
+
+    // The body passes through a lever the hands own: its Use box (bm_c1a4c
+    // turbine 40x37x24 over the handle, bm_c2a5a 19x27x34) and the handle,
+    // which swings out at the player during a throw. Same group as carried
+    // props (player movement passes, Use and bullets hit). The maps leave
+    // these at group 0, so that is what they get back, also when a save was
+    // made with the lever taken over. Self-Use pivots are passable doors
+    // (group 15) already and stay so; for the hands see VR::IsLeverBox.
+    void LeverBlocksBody(Game* game, const Lever& l, bool blocks)
+    {
+        constexpr int kNone = 0, kInteractiveDebris = 3;   // COLLISION_GROUP_*
+        const int from = blocks ? kInteractiveDebris : kNone, to = blocks ? kNone : kInteractiveDebris;
+        const int parts[3] = { l.door, l.button, l.child };
+        for (int k = 0; k < 3; ++k)
+        {
+            void* ent = parts[k] && (k != 1 || l.button != l.door) ? game->ServerEntityByIndex(parts[k]) : nullptr;
+            const void* map = ent ? DataMapOf(ent) : nullptr;
+            int group = -1;
+            if (!map || !ReadBytes(ent, FieldOf(map, "m_CollisionGroup", kFieldInteger), &group, 4))
+                continue;
+            static std::vector<int> s_seen;
+            if (std::find(s_seen.begin(), s_seen.end(), parts[k]) == s_seen.end() && s_seen.size() < 40)
+            {
+                s_seen.push_back(parts[k]);
+                Game::logMsg("Physical lever: pivot %d, entity %d collision group %d", l.door, parts[k], group);
+            }
+            if (group != from)
+                continue;
+            const bool ok = ServerDataMap::SetServerCollisionGroup(ent, to);
+            static int s_logs = 0;
+            if (s_logs++ < 40)
+                Game::logMsg("Physical lever: pivot %d, entity %d %s the player's body%s", l.door, parts[k],
+                    blocks ? "blocks" : "no longer blocks", ok ? "" : " (FAILED)");
+        }
     }
 
     RotWheelRead ReadRotWheel(Game* game, int index, const Vector& playerPos)
@@ -893,7 +953,10 @@ void VR::PhysicalValveServerTick(void* player)
             // A lever held part way goes back to where the pull started.
             for (const Lever& l : s_levers)
                 if (m_Game)
+                {
                     DrawLeverScale(m_Game, l, 1.f);
+                    LeverBlocksBody(m_Game, l, true);
+                }
             for (const Lever& l : s_levers)
                 if (m_Game && !l.done && !l.stuck && LeverProgress(l) > 0.f)
                 {
@@ -910,6 +973,7 @@ void VR::PhysicalValveServerTick(void* player)
             s_valves.clear();
             s_rotWheels.clear();
             g_HandOnlyCount.store(0, std::memory_order_release);
+            g_LeverBoxCount.store(0, std::memory_order_release);
             s_loggedCount = static_cast<size_t>(-1);
             std::lock_guard<std::mutex> lock(g_Shared.lock);
             g_Shared.infos.clear();
@@ -1039,9 +1103,14 @@ void VR::PhysicalValveServerTick(void* player)
             for (const Lever& l : levers)
                 kept = kept || l.door == old.door;
             if (!kept)
+            {
                 DrawLeverScale(m_Game, old, 1.f);
+                LeverBlocksBody(m_Game, old, true);
+            }
         }
         s_levers.swap(levers);
+        for (const Lever& l : s_levers)
+            LeverBlocksBody(m_Game, l, false);
         static size_t s_leverLogged = static_cast<size_t>(-1);
         if (s_levers.size() != s_leverLogged)
         {
@@ -1078,6 +1147,15 @@ void VR::PhysicalValveServerTick(void* player)
             Game::logMsg("Physical valves: %d usable valve wheel(s) on this map, %d more that are buttons to the game",
                 static_cast<int>(s_valves.size()), static_cast<int>(s_rotWheels.size()));
         }
+    }
+
+    {
+        int n = 0;
+        for (const Lever& l : s_levers)
+            for (int index : { l.door, l.button })
+                if (const void* ce = n < kLeverBoxMax ? m_Game->GetClientEntity(index) : nullptr)
+                    g_LeverBox[n++].store(ce, std::memory_order_relaxed);
+        g_LeverBoxCount.store(n, std::memory_order_release);
     }
 
     Vector playerPos{};
@@ -1886,6 +1964,26 @@ int VR::ValveObjectCaps(const void* ent, int caps)
     return caps;
 }
 
+// The pivot that is its own Use target is a 16x16x28 block reaching 12-14 u
+// past the handle. The game marks it passable for the player, but the hand
+// and gun traces hit it: the glove stopped in mid-air and the gun swung down
+// as at a wall (bm_c2a3c, bm_c2a4b, bm_c2a5a; user 2026-12-16).
+bool VR::IsLeverBox(const void* clientEnt) const
+{
+    if (!clientEnt)
+        return false;
+    const int n = g_LeverBoxCount.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i)
+        if (g_LeverBox[i].load(std::memory_order_relaxed) == clientEnt)
+        {
+            static std::atomic<const void*> s_logged{ nullptr };
+            if (s_logged.exchange(clientEnt) != clientEnt)
+                Game::logMsg("Physical lever: hand / gun passes the invisible lever box %p", clientEnt);
+            return true;
+        }
+    return false;
+}
+
 bool VR::HandAtPhysicalValve(int hand, const Vector& world) const
 {
     if (!bmvr::PhysicalValvesOrLevers() || hand < 0 || hand > 1)
@@ -2335,7 +2433,7 @@ void VR::PhysicalButtonServerTick(void* player)
     struct Zone { int button, pane; };
     static std::vector<Zone> s_zones;    // oversized buttons pressed at a pane (ButtonZones)
     static std::vector<int> s_chargers;  // item_healthcharger / item_suitcharger (palm held)
-    static int s_wheelSkipped = 0;       // buttons that are a valve wheel to the player, left to Use / the hands (WheelProps)
+    static int s_wheelSkipped = 0;       // buttons that are a valve wheel or lever to the player, left to Use / the hands (WheelProps)
     static int s_bigSkipped = 0;         // big buttons / fire boxes left to Use (kBigButtonsPhysical off)
     static ULONGLONG s_scanMs = 0;
     static ULONGLONG s_logged = ~0ull;
@@ -2382,7 +2480,8 @@ void VR::PhysicalButtonServerTick(void* player)
                 || std::find(leverButtons.begin(), leverButtons.end(), i) != leverButtons.end())
                 continue;
             if (std::any_of(wheels.begin(), wheels.end(),
-                    [&](const Vector& w) { return ButtonDistance(b, w) < kWheelButtonHu; }))
+                    [&](const Vector& w) { return ButtonDistance(b, w) < kWheelButtonHu; })
+                || CarriesLever(m_Game, ent, DataMapOf(ent)))
             {
                 ++s_wheelSkipped;
                 continue;
@@ -2408,7 +2507,7 @@ void VR::PhysicalButtonServerTick(void* player)
         if (total != s_logged)
         {
             s_logged = total;
-            Game::logMsg("Physical buttons: %d push button(s) on this map, %d press zone(s) on big Use boxes, %d charger(s) (palm held), %d big button(s) left to Use, %d at a valve wheel (no finger press)",
+            Game::logMsg("Physical buttons: %d push button(s) on this map, %d press zone(s) on big Use boxes, %d charger(s) (palm held), %d big button(s) left to Use, %d at a valve wheel or lever (no finger press)",
                 static_cast<int>(s_buttons.size()), static_cast<int>(s_zones.size()), static_cast<int>(s_chargers.size()), s_bigSkipped, s_wheelSkipped);
             for (int index : s_chargers)
             {

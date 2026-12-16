@@ -8,6 +8,10 @@
 
 namespace ServerDataMap
 {
+    // The game's own CBaseEntity::SetCollisionGroup (vr_carry.cpp); false when
+    // this game build's function was not recognised.
+    bool SetServerCollisionGroup(void* ent, int group);
+
     // typedescription_t fieldType values used by the mod.
     constexpr int kFieldFloat = 1, kFieldVector = 3, kFieldInteger = 5, kFieldBoolean = 6, kFieldEmbedded = 10,
         kFieldCustom = 11, kFieldEHandle = 13, kFieldPositionVector = 15, kFieldString = 2, kFieldFunction = 21,
