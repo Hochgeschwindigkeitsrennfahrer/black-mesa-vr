@@ -12242,6 +12242,34 @@ namespace
         EyeRtPush& operator=(const EyeRtPush&) = delete;
     };
 
+    // dComputeViewMatrices recognises a reflection by comparing it with the view it mirrors, so it needs
+    // the view of the pass that is running. `eye` = what the pass was started with, `last` = the last view
+    // that was not a mirror (also the 3D skybox's). Both start over with every pass: against the previous
+    // frame's view the eye itself looks like a mirror when the head's pitch crosses level between two
+    // frames (pitch and roll negated), and the whole picture jumped 6.5% of its height (PSVR2, 2026-12-17).
+    struct MirrorRefView
+    {
+        bool valid = false;
+        float x = 0.f, y = 0.f, z = 0.f, pitch = 0.f, yaw = 0.f, roll = 0.f;
+    };
+    struct MirrorRef { MirrorRefView eye, last; };
+    MirrorRef g_MirrorRef;
+
+    float NormAngle180(float a)
+    {
+        a = std::fmod(a, 360.f);
+        if (a > 180.f) a -= 360.f;
+        if (a < -180.f) a += 360.f;
+        return a;
+    }
+
+    void MirrorRefBeginPass(const CViewSetup& view)
+    {
+        g_MirrorRef.eye = { true, view.origin.x, view.origin.y, view.origin.z,
+            NormAngle180(view.angles.x), NormAngle180(view.angles.y), NormAngle180(view.angles.z) };
+        g_MirrorRef.last = g_MirrorRef.eye;
+    }
+
     void NormalizeViewSetupForVREye(CViewSetup& view, const VR* vr, int stereoEye)
     {
         // L4D2VR hooks_render.inl: eye copies are HMD size + HMD FOV + HMD
@@ -13711,6 +13739,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
 
     auto callOriginal = [&](CViewSetup& view, int clearFlags, int drawFlags) {
         BMVR_PROF("RenderView eye pass (game)");
+        MirrorRefBeginPass(view);
         const IntroEye* introEye = nullptr;
         for (int i = 0; i < introEyeCount; ++i)
             if (introEyes[i].view == &view)
@@ -21771,22 +21800,20 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
         const int eye = m_VR ? m_VR->m_StereoEye : 0;
         if (view->m_bOffCenter && eye >= 0 && eye <= 2)
         {
-            struct EyeView { bool valid; float x, y, z, pitch, yaw, roll; };
-            static EyeView s_eyeView[3];
-            const auto norm180 = [](float a) {
-                a = std::fmod(a, 360.f);
-                if (a > 180.f) a -= 360.f;
-                if (a < -180.f) a += 360.f;
-                return a;
-            };
-            const float pitch = norm180(view->angles.x);
-            const float yaw = norm180(view->angles.y);
-            EyeView& last = s_eyeView[eye];
+            const float pitch = NormAngle180(view->angles.x);
+            const float yaw = NormAngle180(view->angles.y);
+            MirrorRefView& last = g_MirrorRef.last;
             constexpr float kAngleEps = 0.01f;
+            // The eye's own view is never a mirror, whatever was computed before it.
+            const MirrorRefView& own = g_MirrorRef.eye;
+            const bool isEye = own.valid
+                && std::fabs(view->origin.x - own.x) < 0.01f && std::fabs(view->origin.y - own.y) < 0.01f
+                && std::fabs(view->origin.z - own.z) < 0.01f && std::fabs(NormAngle180(pitch - own.pitch)) < kAngleEps
+                && std::fabs(NormAngle180(yaw - own.yaw)) < kAngleEps && std::fabs(NormAngle180(roll - own.roll)) < kAngleEps;
             const bool sameXY = std::fabs(view->origin.x - last.x) < 0.01f && std::fabs(view->origin.y - last.y) < 0.01f;
-            const bool mirrored = last.valid
+            const bool mirrored = last.valid && !isEye
                 && std::fabs(pitch + last.pitch) < kAngleEps
-                && std::fabs(norm180(yaw - last.yaw)) < kAngleEps
+                && std::fabs(NormAngle180(yaw - last.yaw)) < kAngleEps
                 && std::fabs(roll + last.roll) < kAngleEps
                 && (std::fabs(pitch) > kAngleEps || (sameXY && std::fabs(view->origin.z - last.z) > 1.f));
             // Reflective glass (any plane, e.g. Blue Shift's tram windows reflectives/reflect_window):
@@ -21796,7 +21823,7 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
             // case with a horizontal plane). Vertical glass has roll ~0, so the floor test missed it
             // and each eye read its reflection from the wrong part of the window (double, sliding
             // reflections in the bs_c0m0c tram, 2026-11-30). Plane normal = eye origin - view origin.
-            if (!mirrored && last.valid)
+            if (!mirrored && !isEye && last.valid)
             {
                 const auto dirs = [](float p, float y, float r, float* f, float* u) {
                     constexpr float d2r = 3.14159265f / 180.f;
