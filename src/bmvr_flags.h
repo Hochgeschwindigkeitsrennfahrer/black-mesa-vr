@@ -1435,7 +1435,9 @@ namespace bmvr
     // for every valve wheel (user 2026-12-08: both wheels off by the same amount).
     // Rim out (from the hub, cm), toward you (along the wheel axis, cm), fist
     // toward its knuckles / wrist (hand frame, cm), turn round the rim, tilt
-    // off it (deg), finger / thumb curl, thumb in (deg).
+    // off it (deg), finger / thumb curl, thumb in (deg). Tune with the hand
+    // frame ones: rim out / toward you go with the wheel, so they fit only
+    // wheels lying the same way as the one tuned on.
     extern float g_ValveTuneRimOutCm, g_ValveTuneTowardCm, g_ValveTuneKnucklesCm, g_ValveTuneWristCm, g_ValveTuneRollDeg,
         g_ValveTuneTiltDeg, g_ValveTuneCurl, g_ValveTuneThumbCurl, g_ValveTuneThumbSwingDeg;
     // Panel row `f` is a lever grip row: `def` = the held lever model's built-in

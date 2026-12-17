@@ -446,6 +446,7 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
         proxyValid = true;
     }
     // Collide and slide: up to three planes.
+    m_HandProxyHit = nullptr;
     const Vector start = proxy;
     Vector pos = proxy;
     Vector want = target;
@@ -467,6 +468,8 @@ bool VR::StepHandProxy(const Vector& target, const Vector& chest, float scale, V
         if (!(tr.fraction < 1.f))
             break;
         blocked = true;
+        m_HandProxyHit = tr.m_pEnt;
+        m_HandProxyHitBox = tr.hitbox;
         normal = tr.plane.normal;
         pos += normal * 0.05f;
         Vector rest = want - pos;
@@ -1074,8 +1077,11 @@ void VR::UpdateFreeHandsSolid()
             if (touch && !s_was[hnd] && now - s_logMs[hnd] > 5000)
             {
                 s_logMs[hnd] = now;
-                Game::logMsg("Free hand %s held at a surface: %.1f units from the controller, normal %.2f,%.2f,%.2f",
-                    left ? "left" : "right", depth, normal.x, normal.y, normal.z);
+                const char* hit = m_HandProxyHit
+                    ? m_Game->GetEntityModelName(static_cast<C_BaseEntity*>(const_cast<void*>(m_HandProxyHit))) : "nothing / the arm line";
+                Game::logMsg("Free hand %s held at a surface: %.1f units from the controller, normal %.2f,%.2f,%.2f, at (%.0f,%.0f,%.0f), hit %s (hitbox %d)",
+                    left ? "left" : "right", depth, normal.x, normal.y, normal.z,
+                    m_FreeHandProxy[hnd].x, m_FreeHandProxy[hnd].y, m_FreeHandProxy[hnd].z, hit ? hit : "?", m_HandProxyHitBox);
             }
             // Haptics as the guns (user 2026-12-04: empty hands gave no buzz):
             // a knock on contact by hand speed, ticks while pushed in / sliding.

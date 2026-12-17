@@ -87,9 +87,10 @@ namespace
     std::atomic<const void*> g_HandOnly[kHandOnlyMax]{};
     std::atomic<int> g_HandOnlyCount{ 0 };
 
-    // Client entities of owned levers' invisible boxes (pivot, Use button),
-    // for the hand / gun wall traces (VR::IsLeverBox): rebuilt every tick.
-    constexpr int kLeverBoxMax = 32;
+    // Client entities of owned levers that are no wall for the hand / gun
+    // traces (VR::IsLeverBox): pivot, Use button, handle, cover door; rebuilt
+    // every tick.
+    constexpr int kLeverBoxMax = 64;
     std::atomic<const void*> g_LeverBox[kLeverBoxMax]{};
     std::atomic<int> g_LeverBoxCount{ 0 };
 
@@ -424,6 +425,7 @@ namespace
     struct Lever
     {
         int door = 0, button = 0, child = 0;
+        int cover = 0;            // the cabinet's cover door prop next to it (kLeverCover), 0 = none
         bool stick = false;       // stick handle (kLeverModels), drawn g_XenLeverLength bigger
         // Driving state.
         bool held = false;
@@ -452,6 +454,12 @@ namespace
         { "jumpplatform_lever.mdl", -0.24f, 3.75f, 42.34f, true },       // Xen jump platform / bridge levers
         { "panel_leverhandle001a.mdl", 1.48f, -0.07f, 7.18f, false },    // substation breakers (bm_c2a1a)
     };
+    // The cabinet door prop the maps put next to a faf_lever_handle. Its
+    // collision block (.phy) is turned 90 deg against the drawn door, as the
+    // handle's is: an invisible 28x6x34 slab from 16 to 44 units out in front
+    // of the open cabinet (handle: 12x2x14, to 15 units out). Measured 2026-12-17.
+    constexpr const char* kLeverCover = "faf_lever_cover.mdl";
+    constexpr float kLeverCoverHu = 48.f;   // cover's origin this close to the pivot (30..31 in the maps)
     constexpr float kStickGripIn = 3.f;   // fist centre this far further in from the stick's grip point (units, drawn)
     constexpr int kFieldModelName = 18;
 
@@ -830,9 +838,21 @@ namespace
         });
     }
 
+    bool IsLeverCover(const void* ent, const void* map)
+    {
+        const char* model = nullptr;
+        if (!ReadBytes(ent, FieldOf(map, "m_ModelName", kFieldModelName), &model, 4))
+            return false;
+        bool is = false;
+        BMVR_TRY { is = model && std::strstr(model, kLeverCover) != nullptr; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { is = false; }
+        return is;
+    }
+
     // The body passes through a lever the hands own: its Use box (bm_c1a4c
-    // turbine 40x37x24 over the handle, bm_c2a5a 19x27x34) and the handle,
-    // which swings out at the player during a throw. Same group as carried
+    // turbine 40x37x24 over the handle, bm_c2a5a 19x27x34), the handle,
+    // which swings out at the player during a throw, and the cover door's
+    // misplaced block (kLeverCover). Same group as carried
     // props (player movement passes, Use and bullets hit). The maps leave
     // these at group 0, so that is what they get back, also when a save was
     // made with the lever taken over. Self-Use pivots are passable doors
@@ -841,8 +861,8 @@ namespace
     {
         constexpr int kNone = 0, kInteractiveDebris = 3;   // COLLISION_GROUP_*
         const int from = blocks ? kInteractiveDebris : kNone, to = blocks ? kNone : kInteractiveDebris;
-        const int parts[3] = { l.door, l.button, l.child };
-        for (int k = 0; k < 3; ++k)
+        const int parts[4] = { l.door, l.button, l.child, l.cover };
+        for (int k = 0; k < 4; ++k)
         {
             void* ent = parts[k] && (k != 1 || l.button != l.door) ? game->ServerEntityByIndex(parts[k]) : nullptr;
             const void* map = ent ? DataMapOf(ent) : nullptr;
@@ -987,7 +1007,7 @@ void VR::PhysicalValveServerTick(void* player)
         s_scanMs = now;
         s_valves.clear();
         struct Found { int index; Vector at; bool useOpens = false; };
-        std::vector<Found> buttons, doors;
+        std::vector<Found> buttons, doors, covers;
         std::vector<RotWheel> rotWheels;
         bool valveFieldsBad = false;
         for (int i = 1; i < 2048; ++i)
@@ -1016,7 +1036,12 @@ void VR::PhysicalValveServerTick(void* player)
             const bool isButton = ClassIs(map, "CBaseButton");
             const bool isDoor = !isButton && ClassIs(map, "CRotDoor");
             if (!isButton && !isDoor)
+            {
+                Vector o{};
+                if (bmvr::g_PhysicalLevers && IsLeverCover(ent, map) && ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &o, 12))
+                    covers.push_back(Found{ i, o });
                 continue;
+            }
             if (isButton && bmvr::g_PhysicalValves && ReadRotWheel(m_Game, i, Vector{}).ok && SetLocalAnglesFn())
             {
                 RotWheel rw;
@@ -1089,6 +1114,14 @@ void VR::PhysicalValveServerTick(void* player)
                 for (const Lever& old : s_levers)
                     if (old.door == l.door && old.button == l.button && old.child == l.child)
                         l = old;   // keep the driving state
+                l.cover = 0;
+                float coverD = kLeverCoverHu;
+                for (const Found& c : covers)
+                    if (const float dist = (c.at - d.at).Length(); dist < coverD)
+                    {
+                        coverD = dist;
+                        l.cover = c.index;
+                    }
                 const LeverRead lr = ReadLever(m_Game, l);
                 l.stick = lr.stick;
                 if (lr.ok)
@@ -1120,10 +1153,10 @@ void VR::PhysicalValveServerTick(void* player)
             for (const Lever& l : s_levers)
             {
                 const LeverRead r = ReadLever(m_Game, l);
-                Game::logMsg("Physical lever: pivot %d button %d handle %d at (%.0f,%.0f,%.0f) throw %.0f deg about %s (axis %.2f %.2f %.2f), grip %.1f out at (%.1f,%.1f,%.1f) from %s (model bounds reach %.1f, handle origin %.1f from the pivot%s)",
+                Game::logMsg("Physical lever: pivot %d button %d handle %d at (%.0f,%.0f,%.0f) throw %.0f deg about %s (axis %.2f %.2f %.2f), grip %.1f out at (%.1f,%.1f,%.1f) from %s (model bounds reach %.1f, handle origin %.1f from the pivot%s), cover door %d",
                     l.door, l.button, l.child, r.pivot.x, r.pivot.y, r.pivot.z, r.range,
                     r.comp == 0 ? "pitch" : r.comp == 1 ? "yaw" : "roll", r.axis.x, r.axis.y, r.axis.z, r.radius, r.grip.x, r.grip.y, r.grip.z, "the model table", r.boundsTip,
-                    r.originOff, l.stick ? ", stick, drawn bigger" : l.button == l.door ? ", the pivot is its own button" : "");
+                    r.originOff, l.stick ? ", stick, drawn bigger" : l.button == l.door ? ", the pivot is its own button" : "", l.cover);
             }
         }
         {
@@ -1152,8 +1185,8 @@ void VR::PhysicalValveServerTick(void* player)
     {
         int n = 0;
         for (const Lever& l : s_levers)
-            for (int index : { l.door, l.button })
-                if (const void* ce = n < kLeverBoxMax ? m_Game->GetClientEntity(index) : nullptr)
+            for (int index : { l.door, l.button, l.child, l.cover })
+                if (const void* ce = index && n < kLeverBoxMax ? m_Game->GetClientEntity(index) : nullptr)
                     g_LeverBox[n++].store(ce, std::memory_order_relaxed);
         g_LeverBoxCount.store(n, std::memory_order_release);
     }
@@ -1586,6 +1619,10 @@ void VR::PhysicalValveStep()
     }
 
     const Vector body = BodyOrigin();
+    // Which side of a wheel the player is on goes by the eyes: the body
+    // origin is at the feet, below the disc of a wheel lying flat at waist
+    // height (bm_c1a4c oxygen / fuel).
+    const Vector eye = GetViewOrigin(body);
     bool valid[2]{};
     Vector world[2]{};
     {
@@ -1705,7 +1742,7 @@ void VR::PhysicalValveStep()
                     }
                 }
                 // (Levers: none; their axis runs along the handle bar.)
-                const Vector front = (body - v->origin).Dot(v->axis) >= 0.f ? v->axis : v->axis * -1.f;
+                const Vector front = (eye - v->origin).Dot(v->axis) >= 0.f ? v->axis : v->axis * -1.f;
                 pin.world = v->lever ? pin.rim : pin.rim + front * bmvr::g_LadderHandBack;
                 pin.front = front;
                 const float off = (world[h] - pin.world).Length();
@@ -1851,7 +1888,7 @@ void VR::PhysicalValveStep()
                 pin.rim = at->origin + pin.offset;
                 pin.world = world[h];
                 pin.hub = at->origin;
-                pin.front = (body - at->origin).Dot(at->axis) >= 0.f ? at->axis : at->axis * -1.f;
+                pin.front = (eye - at->origin).Dot(at->axis) >= 0.f ? at->axis : at->axis * -1.f;
                 pin.tangent = rimDir(*at, pin.rim);
                 pin.wheelAxis = at->lever ? Vector(0.f, 0.f, 0.f) : at->axis;
                 Buzz(bmvr::haptics::Ev::ValveGrab, role(h));
@@ -1967,7 +2004,10 @@ int VR::ValveObjectCaps(const void* ent, int caps)
 // The pivot that is its own Use target is a 16x16x28 block reaching 12-14 u
 // past the handle. The game marks it passable for the player, but the hand
 // and gun traces hit it: the glove stopped in mid-air and the gun swung down
-// as at a wall (bm_c2a3c, bm_c2a4b, bm_c2a5a; user 2026-12-16).
+// as at a wall (bm_c2a3c, bm_c2a4b, bm_c2a5a; user 2026-12-16). The handle
+// and the cover door have collision blocks out in front of the cabinet,
+// nowhere near what is drawn (kLeverCover; user 2026-12-17: the hand still
+// stopped on the way to those switches).
 bool VR::IsLeverBox(const void* clientEnt) const
 {
     if (!clientEnt)
@@ -1978,7 +2018,7 @@ bool VR::IsLeverBox(const void* clientEnt) const
         {
             static std::atomic<const void*> s_logged{ nullptr };
             if (s_logged.exchange(clientEnt) != clientEnt)
-                Game::logMsg("Physical lever: hand / gun passes the invisible lever box %p", clientEnt);
+                Game::logMsg("Physical lever: hand / gun passes a lever's invisible box %p", clientEnt);
             return true;
         }
     return false;

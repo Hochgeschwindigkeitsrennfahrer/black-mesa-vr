@@ -2238,6 +2238,9 @@ public:
     // the arm check "doesn't do anything").
     Vector ShoulderPoint(const Vector& body, bool physicalLeft, float scale) const;
     mutable int m_ArmHolds = 0;   // steps the arm refused (snapshot / log)
+    // What the last StepHandProxy ran into, for the log only (null = nothing / the arm line).
+    const void* m_HandProxyHit = nullptr;
+    int m_HandProxyHitBox = 0;    // static props: the world entity, hitbox = prop number + 1
     // Since when a hand has been kept back because its arm crosses something
     // (0 = not); after kArmGiveUpMs the hand follows again.
     DWORD m_HandProxyArmSince = 0;

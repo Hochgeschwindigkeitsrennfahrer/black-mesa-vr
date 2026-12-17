@@ -643,8 +643,12 @@ namespace bmvr
         g_LeverTuneCurl = 0.7f, g_LeverTuneThumbCurl = 0.7f, g_LeverTuneThumbSwingDeg = 0.f,
         g_LeverTuneBarOutCm = 0.f, g_LeverTuneBarAcrossCm = 0.f, g_LeverTuneBarTiltDeg = 0.f, g_LeverTuneBarTurnDeg = 0.f;
     // User's headset tuning 2026-12-08 on bm_c1a1c (rim out 2.5 cm = 1 unit at
-    // scale 1, where the bounds-based rim had that wheel before a98906a).
-    float g_ValveTuneRimOutCm = 2.5f, g_ValveTuneTowardCm = 0.f, g_ValveTuneKnucklesCm = -3.f, g_ValveTuneWristCm = -1.5f, g_ValveTuneRollDeg = 0.f,
+    // scale 1, where the bounds-based rim had that wheel before a98906a), all
+    // of it in the hand's frame since 2026-12-17: it was +2.5 out from the hub
+    // and -3 toward the knuckles, which only cancel to -0.5 with the back of
+    // the hand away from the hub (upright wheels). On a wheel lying flat
+    // (bm_c1a4c oxygen / fuel) "out" runs along the fingers: hand ~3.5 cm off.
+    float g_ValveTuneRimOutCm = 0.f, g_ValveTuneTowardCm = 0.f, g_ValveTuneKnucklesCm = -0.5f, g_ValveTuneWristCm = -1.5f, g_ValveTuneRollDeg = 0.f,
         g_ValveTuneTiltDeg = 0.f, g_ValveTuneCurl = 0.2f, g_ValveTuneThumbCurl = 0.15f, g_ValveTuneThumbSwingDeg = 25.f;
     float g_AmmoHudForward = 0.f, g_AmmoHudSide = 0.f, g_AmmoHudUp = 0.f, g_AmmoHudTilt = 0.f, g_AmmoHudTurn = 0.f, g_AmmoHudRoll = 0.f, g_AmmoHudSize = 2.f;
     float g_AmmoHudHealthSide = 0.f;
