@@ -16,6 +16,7 @@
 #include "vr.h"
 #include "game.h"
 #include "sdk.h"
+#include "trace.h"
 #include "offsets.h"
 
 #include "bmvr_flags.h"
@@ -855,12 +856,17 @@ namespace
     // misplaced block (kLeverCover). Same group as carried
     // props (player movement passes, Use and bullets hit). The maps leave
     // these at group 0, so that is what they get back, also when a save was
-    // made with the lever taken over. Self-Use pivots are passable doors
-    // (group 15) already and stay so; for the hands see VR::IsLeverBox.
+    // made with the lever taken over. The pivot of a self-Use lever is a
+    // "passable door" (group 15, door spawnflag 4), but the game's collision
+    // rule lets only the player's physics object (5) through that, not
+    // player movement (8): its 16x16x28 block stopped the body 14 u in front
+    // of the cabinet until the pull turned it into the wall (bm_c2a4b, user
+    // 2026-12-17; rule read in server + client.dll). For the hands see
+    // VR::IsLeverBox.
     void LeverBlocksBody(Game* game, const Lever& l, bool blocks)
     {
-        constexpr int kNone = 0, kInteractiveDebris = 3;   // COLLISION_GROUP_*
-        const int from = blocks ? kInteractiveDebris : kNone, to = blocks ? kNone : kInteractiveDebris;
+        constexpr int kNone = 0, kInteractiveDebris = 3, kPassableDoor = 15;   // COLLISION_GROUP_*
+        constexpr int kSfDoorNonsolidToPlayer = 4;
         const int parts[4] = { l.door, l.button, l.child, l.cover };
         for (int k = 0; k < 4; ++k)
         {
@@ -875,6 +881,15 @@ namespace
                 s_seen.push_back(parts[k]);
                 Game::logMsg("Physical lever: pivot %d, entity %d collision group %d", l.door, parts[k], group);
             }
+            int own = kNone;
+            if (k == 0)
+            {
+                int flags = 0;
+                ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4);
+                if (flags & kSfDoorNonsolidToPlayer)
+                    own = kPassableDoor;
+            }
+            const int from = blocks ? kInteractiveDebris : own, to = blocks ? own : kInteractiveDebris;
             if (group != from)
                 continue;
             const bool ok = ServerDataMap::SetServerCollisionGroup(ent, to);
@@ -882,6 +897,95 @@ namespace
             if (s_logs++ < 40)
                 Game::logMsg("Physical lever: pivot %d, entity %d %s the player's body%s", l.door, parts[k],
                     blocks ? "blocks" : "no longer blocks", ok ? "" : " (FAILED)");
+        }
+    }
+
+    // What stops the player's body: server entities, with the groups the
+    // game's rule lets player movement (8) through left out (read from
+    // server.dll 2026-12-17). World and static props always count.
+    class BodyBlockFilter : public CTraceFilter
+    {
+    public:
+        explicit BodyBlockFilter(const void* player) : CTraceFilter(nullptr, 0), m_Player(player) {}
+        bool ShouldHitEntity(IHandleEntity* ent, int) override
+        {
+            if (!ent || static_cast<const void*>(ent) == m_Player)
+                return false;
+            const void* map = DataMapOf(ent);
+            int group = 0;
+            if (!map || !ReadBytes(ent, FieldOf(map, "m_CollisionGroup", kFieldInteger), &group, 4))
+                return false;
+            for (int pass : { 1, 2, 3, 4, 10, 11, 12, 14, 16, 17, 18, 25, 26, 27 })
+                if (group == pass)
+                    return false;
+            return true;
+        }
+
+    private:
+        const void* m_Player;
+    };
+
+    // Log what is in the body's way next to a lever (an invisible box there
+    // keeps the hand out of reach; user 2026-12-17). Log only.
+    void LogBodyBlock(Game* game, void* player, const Vector& playerPos, const std::vector<Lever>& levers)
+    {
+        static ULONGLONG s_ms = 0;
+        static int s_logs = 0, s_lastDoor = 0, s_lastBox = 0;
+        static const void* s_lastEnt = nullptr;
+        const ULONGLONG now = GetTickCount64();
+        if (s_logs >= 60 || now - s_ms < 250 || !game->m_EngineTraceServer)
+            return;
+        s_ms = now;
+        const void* pm = DataMapOf(player);
+        int mnOff = 0, mxOff = 0;
+        float mn[3]{}, mx[3]{};
+        if (!pm || !CollisionOf(pm, mnOff, mxOff) || !ReadBytes(player, mnOff, mn, 12) || !ReadBytes(player, mxOff, mx, 12))
+            return;
+        for (const Lever& l : levers)
+        {
+            void* door = game->ServerEntityByIndex(l.door);
+            const void* dm = door ? DataMapOf(door) : nullptr;
+            Vector at{};
+            if (!dm || !ReadBytes(door, FieldOf(dm, "m_vecAbsOrigin", kFieldPositionVector), &at, 12)
+                || fabsf(at.z - playerPos.z) > 96.f)
+                continue;
+            Vector to = at - playerPos;
+            to.z = 0.f;
+            const float dist = to.Length();
+            if (dist > 64.f || dist < 1.f)
+                continue;
+            // 1 u up: the floor is not in the way.
+            const Vector from = playerPos + Vector(0.f, 0.f, 1.f);
+            Ray_t ray;
+            ray.Init(from, from + to * (std::min(dist, 8.f) / dist), Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]));
+            BodyBlockFilter filter(player);
+            CGameTrace tr{};
+            tr.fraction = 1.f;
+            constexpr unsigned int kMaskPlayerSolid = 0x0201400B;
+            game->m_EngineTraceServer->TraceRay(ray, kMaskPlayerSolid, &filter, &tr);
+            if (!tr.startsolid && tr.fraction >= 1.f)
+                return;
+            if (tr.m_pEnt == s_lastEnt && tr.hitbox == s_lastBox && l.door == s_lastDoor)
+                return;
+            s_lastEnt = tr.m_pEnt;
+            s_lastBox = tr.hitbox;
+            s_lastDoor = l.door;
+            ++s_logs;
+            const void* em = tr.m_pEnt ? DataMapOf(tr.m_pEnt) : nullptr;
+            int group = -1;
+            const char* model = nullptr;
+            char name[96] = "?";
+            if (em)
+            {
+                ReadBytes(tr.m_pEnt, FieldOf(em, "m_CollisionGroup", kFieldInteger), &group, 4);
+                if (ReadBytes(tr.m_pEnt, FieldOf(em, "m_ModelName", kFieldModelName), &model, 4) && model)
+                    BMVR_TRY { std::strncpy(name, model, sizeof(name) - 1); name[sizeof(name) - 1] = 0; }
+                    __except (EXCEPTION_EXECUTE_HANDLER) { name[0] = '?'; name[1] = 0; }
+            }
+            Game::logMsg("Lever %d: body at (%.0f,%.0f,%.0f) height %.0f, %.0f u from the pivot, stopped by %s group %d, static prop %d (contents 0x%X, normal %.2f,%.2f,%.2f%s)",
+                l.door, playerPos.x, playerPos.y, playerPos.z, mx[2] - mn[2], dist, name, group, tr.hitbox - 1, tr.contents,
+                tr.plane.normal.x, tr.plane.normal.y, tr.plane.normal.z, tr.startsolid ? ", inside it" : "");
+            return;
         }
     }
 
@@ -1205,6 +1309,7 @@ void VR::PhysicalValveServerTick(void* player)
 
     Vector playerPos{};
     m_Game->LocalPlayerAbsOrigin(playerPos);
+    LogBodyBlock(m_Game, player, playerPos, s_levers);
     int held[2];
     int pendingIndex;
     float pendingDeg;
@@ -2014,7 +2119,7 @@ int VR::ValveObjectCaps(const void* ent, int caps)
 }
 
 // The pivot that is its own Use target is a 16x16x28 block reaching 12-14 u
-// past the handle. The game marks it passable for the player, but the hand
+// past the handle (for the body see LeverBlocksBody). The hand
 // and gun traces hit it: the glove stopped in mid-air and the gun swung down
 // as at a wall (bm_c2a3c, bm_c2a4b, bm_c2a5a; user 2026-12-16). The handle
 // and the cover door have collision blocks out in front of the cabinet,
