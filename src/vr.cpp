@@ -15806,6 +15806,9 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         const DWORD now = GetTickCount();
         const unsigned msScope = MagReload::g_ScopeBoneMs.load(std::memory_order_acquire);
         s.scopeBoneOk = msScope != 0 && now - msScope <= 100;
+        s.scopePicOn = m_ScopePipOn;
+        s.zNear = m_StereoZNear;
+        s.zFar = m_StereoZFar;
         if (s.scopeBoneOk)
             for (int k = 0; k < 12; ++k)
                 s.scopeBone[k] = MagReload::g_ScopeBone[k].load(std::memory_order_relaxed);
@@ -16458,6 +16461,9 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             device->SetDepthStencilSurface(nullptr);
     };
 
+    // Clip planes of the frame being drawn (the live members can be the next one's).
+    const float eyeZNear = snap ? snap->zNear : m_StereoZNear;
+    const float eyeZFar = snap ? snap->zFar : m_StereoZFar;
     auto applyHandOverlayState = [&]() {
         device->SetVertexShader(nullptr);
         device->SetPixelShader(nullptr);
@@ -16828,8 +16834,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             // Beam and dot are depth-tested against the eye's scene depth
             // (world + gun, as for the gloves), so the gun hides them. Depth
             // as the eye projection writes it: f/(f-n) - n*f/((f-n)*z).
-            const float zn = (m_StereoZNear > 0.01f) ? m_StereoZNear : 7.f;
-            const float zf = (m_StereoZFar > zn + 1.f) ? m_StereoZFar : 28377.f;
+            const float zn = (eyeZNear > 0.01f) ? eyeZNear : 7.f;
+            const float zf = (eyeZFar > zn + 1.f) ? eyeZFar : 28377.f;
             auto depthAt = [&](float z) { return zf / (zf - zn) - (zn * zf) / ((zf - zn) * z); };
             const bool sceneDepth = gloveDepth
                 && (gloveDepth == oldDepth
@@ -16988,12 +16994,12 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         bmvr::EndRisky(L"hand_overlay");
 
     if (snap && snap->scopeBoneOk && lensPass && gloveDepth && (stereoEye == 1 || stereoEye == 2)
-        && m_ScopePipFrame && m_D9ScopeTexture && bmvr::g_ScopePipLens)
+        && snap->scopePicOn && m_D9ScopeTexture && bmvr::g_ScopePipLens)
     {
         device->SetDepthStencilSurface(gloveDepth);
         applyHandOverlayState();
         const float ndc[6] = { ocSx / tanHalf, ocOx, aspect / tanHalf * ocSy, ocOy, 0.f, 0.f };
-        DrawScopeLens(device, stereoEye, snap->scopeBone, snap->eyeOrig, fwd, right, up, ndc, w, h);
+        DrawScopeLens(device, stereoEye, snap->scopeBone, snap->eyeOrig, fwd, right, up, ndc, eyeZNear, eyeZFar, w, h);
         device->SetFVF(0);
         restoreEngineDrawState();
     }
@@ -17061,8 +17067,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             rightOk,
             toWorld(rightPos),
             rightAng,
-            m_StereoZNear,
-            m_StereoZFar,
+            eyeZNear,
+            eyeZFar,
             stereoEye == 0);
         BmvrSetWaitPipelines(device, false);
         static int s_gloveDepthLog;
@@ -17073,7 +17079,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                 (gloveDepth && (gloveDepth == oldDepth
                     || (stereoEye == 1 && gloveDepth == m_D9LeftEyeDepthSurface)
                     || (stereoEye == 2 && gloveDepth == m_D9RightEyeDepthSurface))) ? 1 : 0,
-                m_StereoZNear, m_StereoZFar);
+                eyeZNear, eyeZFar);
             ++s_gloveDepthLog;
         }
     }
@@ -23149,20 +23155,61 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
 // Scope picture spike (ScopePip): a third RenderView from the gun, recorded
 // before the left eye with the left eye's targets bound, then scaled into its
 // own texture. The left eye's bind clears those targets again.
+// Once per stereo pair, before the eye views are set up: is the crossbow's lens
+// where an eye can see it (m_ScopePipOn), and is it close enough that the eyes
+// need a nearer near plane (m_ScopeNearClip).
+void VR::UpdateScopePip(const Vector& setupOrigin)
+{
+    const Vector moved = setupOrigin - m_ScopePipBody;
+    m_ScopePipBody = setupOrigin;
+    const bool was = m_ScopePipOn, wasNear = m_ScopeNearClip;
+    float dist = 1e9f;
+    bool seen = false;
+    const unsigned ms = MagReload::g_ScopeBoneMs.load(std::memory_order_acquire);
+    if (bmvr::g_ScopePip >= 0.5f && McPipelineEnabled() && !m_ScopeZoomActive && ViewmodelIsCrossbow()
+        && ms != 0 && GetTickCount() - ms <= 250)
+    {
+        // The lens as drawn in the previous frame, carried along with the player.
+        const auto& b = MagReload::g_ScopeBone;
+        Vector lens(b[3].load(std::memory_order_relaxed), b[7].load(std::memory_order_relaxed), b[11].load(std::memory_order_relaxed));
+        if (moved.LengthSqr() < 64.f * 64.f)
+            lens = lens + moved;
+        Vector lensFwd(b[0].load(std::memory_order_relaxed), b[4].load(std::memory_order_relaxed), b[8].load(std::memory_order_relaxed));
+        Vector fwd, right, up;
+        GetViewBasis(&fwd, &right, &up);
+        if (VectorNormalize(lensFwd) > 0.01f)
+        {
+            const Vector eyes[2] = { GetViewOriginLeft(setupOrigin), GetViewOriginRight(setupOrigin) };
+            for (const Vector& eye : eyes)
+            {
+                const Vector d = lens - eye;
+                const float len = d.Length();
+                dist = (std::min)(dist, len);
+                // Behind the lens and not far outside the view; loose, the
+                // lens position is a frame old.
+                seen = seen || (d.Dot(lensFwd) > -3.f && (len < 10.f || d.Dot(fwd) > 0.25f * len));
+            }
+        }
+    }
+    m_ScopeNearClip = dist < (wasNear ? 20.f : 16.f);
+    // Mode 1: ~30 cm from the nearest eye, off again at ~38.
+    m_ScopePipOn = seen && (bmvr::g_ScopePip >= 1.5f || dist < (was ? 15.f : 12.f));
+    if (m_ScopePipOn && !was)
+        m_ScopePipFrame = 0;   // first frame always gets a new picture
+    static int s_log;
+    if ((m_ScopePipOn != was || m_ScopeNearClip != wasNear) && s_log < 200)
+    {
+        ++s_log;
+        Game::logMsg("Scope picture %s, near clip %s (mode %.0f, lens %.1f units from the eye)", m_ScopePipOn ? "on" : "off",
+            m_ScopeNearClip ? "1" : "normal", bmvr::g_ScopePip, dist < 1e8f ? dist : -1.f);
+    }
+}
+
 bool VR::ScopePipWanted()
 {
-    if (bmvr::g_ScopePip < 0.5f || m_ScopeZoomActive || IsMenuUp() || WantPauseWorldOverlay())
+    // In a menu the lens keeps its last picture.
+    if (!m_ScopePipOn || IsMenuUp() || WantPauseWorldOverlay())
         return false;
-    if (bmvr::g_ScopePip < 1.5f)
-    {
-        if (!ViewmodelIsCrossbow())
-            return false;
-        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-        const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
-        if (!m_RightControllerTrackingValid
-            || (m_RightControllerPosAbs - m_HmdPosAbs).Length() / scale > bmvr::g_ScopeRaiseMeters + 0.10f)
-            return false;
-    }
     const uint32_t every = static_cast<uint32_t>((std::max)(1.f, bmvr::g_ScopePipEvery + 0.5f));
     return (m_ScopePipFrame++ % every) == 0;
 }
@@ -23172,13 +23219,29 @@ bool VR::ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles)
     angles = GetAimAngles();
     Vector f, r, u;
     QAngle::AngleVectors(angles, &f, &r, &u);
-    // Roughly the scope's front lens; the exact place comes with the lens itself.
-    origin = GetRightControllerAbsPos(setupOrigin) + f * 12.f + u * 4.f;
+    // On the shot's own line: the middle of the picture is where the aim ray
+    // goes, near or far.
+    if (!TryGetVrShootOrigin(origin))
+        origin = GetRightControllerAbsPos(setupOrigin) + f * 12.f;
+    // Rolled with the gun like the lens it is drawn on (two-handed aim has no
+    // roll of its own), so the picture stays level when the gun is tilted.
+    Vector go{}, gf{}, gr{}, gu{};
+    if (GunFrameNow(go, gf, gr, gu))
+    {
+        gu = gu - f * gu.Dot(f);
+        if (VectorNormalize(gu) > 0.01f)
+        {
+            QAngle rolled{};
+            QAngle::VectorAngles(f, gu, rolled);
+            if (std::isfinite(rolled.x) && std::isfinite(rolled.y) && std::isfinite(rolled.z))
+                angles = rolled;
+        }
+    }
     return std::isfinite(origin.x) && std::isfinite(origin.y) && std::isfinite(origin.z);
 }
 
 void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector eyes[3], const Vector& fwd,
-    const Vector& right, const Vector& up, const float ndc[6], UINT w, UINT h)
+    const Vector& right, const Vector& up, const float ndc[6], float zNear, float zFar, UINT w, UINT h)
 {
     // v_crossbow's own lens (mesh "xbow_scope"): a disc on bone_scope, x 0.15
     // (rim) to 0.31, middle (0, 0.01), radius 0.86. Just behind it, so it
@@ -23223,8 +23286,8 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
         Game::logMsg("Scope lens eye=%d off=%.2f,%.2f radii, distance %.1f radius %.2f", stereoEye,
             toEye.Dot(r) / radius, toEye.Dot(u) / radius, -toEye.Dot(f), radius);
     }
-    const float n = m_StereoZNear > 0.01f ? m_StereoZNear : 4.f;
-    const float zf = m_StereoZFar > n + 1.f ? m_StereoZFar : 30000.f;
+    const float n = zNear > 0.01f ? zNear : 4.f;
+    const float zf = zFar > n + 1.f ? zFar : 30000.f;
 
     struct V { float x, y, z, rhw; D3DCOLOR c; float tu, tv; };
     constexpr int kRings = 12, kSegs = 48;
@@ -23239,9 +23302,10 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
             const float px = rad * std::cos(a), py = rad * std::sin(a);
             const Vector d = centre + r * (px * radius) + u * (py * radius) - eyeOrig;
             const float z = d.Dot(fwd);
-            if (z <= n)
-                return;
             V& v = grid[i][j];
+            v.rhw = 0.f;
+            if (z <= n)
+                continue;   // its triangles are left out below
             v.x = ((d.Dot(right) / z * ndc[0] + ndc[1]) * 0.5f + 0.5f) * static_cast<float>(w) - 0.5f;
             v.y = (0.5f - (d.Dot(up) / z * ndc[2] + ndc[3]) * 0.5f) * static_cast<float>(h) - 0.5f;
             v.z = zf / (zf - n) * (1.f - n / z);
@@ -23255,16 +23319,21 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
         }
     }
     int k = 0;
+    auto tri = [&](const V& a, const V& b, const V& c) {
+        if (a.rhw <= 0.f || b.rhw <= 0.f || c.rhw <= 0.f)
+            return;
+        tris[k++] = a;
+        tris[k++] = b;
+        tris[k++] = c;
+    };
     for (int i = 0; i < kRings; ++i)
         for (int j = 0; j < kSegs; ++j)
         {
-            tris[k++] = grid[i][j];
-            tris[k++] = grid[i + 1][j];
-            tris[k++] = grid[i + 1][j + 1];
-            tris[k++] = grid[i][j];
-            tris[k++] = grid[i + 1][j + 1];
-            tris[k++] = grid[i][j + 1];
+            tri(grid[i][j], grid[i + 1][j], grid[i + 1][j + 1]);
+            tri(grid[i][j], grid[i + 1][j + 1], grid[i][j + 1]);
         }
+    if (k == 0)
+        return;
     device->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
     device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
     device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
@@ -23284,6 +23353,73 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
     device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, k / 3, tris, sizeof(V));
     device->SetTexture(0, nullptr);
+    if (!bmvr::g_ScopePipReticle)
+        return;
+
+    // Crosshair in the middle of the picture, on the lens itself so both eyes
+    // agree on it: dark arms, red round the open centre, each with a thin
+    // outline of the other tone to read on dark and bright backgrounds.
+    struct C { float x, y, z, rhw; D3DCOLOR c; };
+    const float centreZ = (centre - eyeOrig).Dot(fwd);
+    if (!(centreZ > n))
+        return;
+    const float lensPx = radius / centreZ * ndc[0] * 0.5f * static_cast<float>(w);
+    if (!(lensPx > 4.f))
+        return;
+    const Vector plane = centre - f * (0.02f * scale);   // just in front of the picture
+    auto quad = [&](float x0, float y0, float x1, float y1, int red, int green, int blue) {
+        const float mx = (x0 + x1) * 0.5f, my = (y0 + y1) * 0.5f;
+        const float lx = mx + offX, ly = my + offY;
+        // Inside the glass, and as dark as the picture there.
+        const float fade = std::clamp((1.f - std::sqrt(mx * mx + my * my)) / 0.15f, 0.f, 1.f);
+        if (lx * lx + ly * ly > 0.94f || fade <= 0.f)
+            return;
+        const D3DCOLOR col = D3DCOLOR_XRGB(static_cast<int>(red * fade), static_cast<int>(green * fade), static_cast<int>(blue * fade));
+        const float xs[4] = { x0, x1, x0, x1 }, ys[4] = { y0, y0, y1, y1 };
+        C v[4];
+        for (int i = 0; i < 4; ++i)
+        {
+            const Vector d = plane + r * ((xs[i] + offX) * radius) + u * ((ys[i] + offY) * radius) - eyeOrig;
+            const float z = d.Dot(fwd);
+            if (z <= n)
+                return;
+            v[i].x = ((d.Dot(right) / z * ndc[0] + ndc[1]) * 0.5f + 0.5f) * static_cast<float>(w) - 0.5f;
+            v[i].y = (0.5f - (d.Dot(up) / z * ndc[2] + ndc[3]) * 0.5f) * static_cast<float>(h) - 0.5f;
+            v[i].z = zf / (zf - n) * (1.f - n / z);
+            v[i].rhw = 1.f / z;
+            v[i].c = col;
+        }
+        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(C));
+    };
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    const float px = 1.f / lensPx;                       // one eye pixel in lens radii
+    const float half = (std::max)(0.010f, 0.75f * px);   // half an arm's width
+    const float rim = (std::max)(0.006f, 0.75f * px);    // outline
+    const float gap = (std::max)(0.06f, 4.f * px);
+    constexpr int kParts = 10;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const float g = pass == 0 ? rim : 0.f;
+        for (int i = 0; i < kParts; ++i)
+        {
+            // The outline first; the inner two parts are the red ones.
+            const float a0 = gap + (0.97f - gap) * static_cast<float>(i) / kParts - (i == 0 ? g : 0.f);
+            const float a1 = gap + (0.97f - gap) * static_cast<float>(i + 1) / kParts;
+            const bool redPart = i < 2;
+            const int cr = pass == 0 ? (redPart ? 0 : 150) : (redPart ? 255 : 0);
+            const int cg = pass == 0 ? (redPart ? 0 : 150) : (redPart ? 30 : 0);
+            const int cb = pass == 0 ? (redPart ? 0 : 150) : (redPart ? 20 : 0);
+            const float t = half + g;
+            quad(a0, -t, a1, t, cr, cg, cb);
+            quad(-a1, -t, -a0, t, cr, cg, cb);
+            quad(-t, a0, t, a1, cr, cg, cb);
+            quad(-t, -a1, t, -a0, cr, cg, cb);
+        }
+        const float dot = half + g;
+        quad(-dot, -dot, dot, dot, pass == 0 ? 0 : 255, pass == 0 ? 0 : 30, pass == 0 ? 0 : 20);
+    }
 }
 
 bool VR::QueueScopePipBind()

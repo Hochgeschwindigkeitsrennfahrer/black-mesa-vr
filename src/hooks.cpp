@@ -12302,6 +12302,10 @@ namespace
         // sights (user). Only lowers it; the gun shares this projection.
         if (bmvr::g_VrNearZ >= 1.f && bmvr::g_VrNearZ < view.zNear)
             view.zNear = bmvr::g_VrNearZ;
+        // Crossbow with the scope picture at the eye: the lens and the tube
+        // round it were cut away closer than 4 units.
+        if (vr->m_ScopeNearClip && view.zNear > 1.f)
+            view.zNear = 1.f;
         if (view.zNear > 0.01f)
             view.zNearViewmodel = view.zNear;
         if (view.zFar > view.zNear)
@@ -14177,6 +14181,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
             ++s_enterLog;
         }
         m_VR->NoteEngineScopeFov(setup.fov);
+        m_VR->UpdateScopePip(setup.origin);
         CViewSetup leftEyeView = setup;
         CViewSetup rightEyeView = setup;
         NormalizeViewSetupForVREye(leftEyeView, m_VR, 1);

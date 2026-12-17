@@ -760,7 +760,8 @@ namespace bmvr
     // Scope picture spike (developer rows, default off): a third world view
     // from the gun into its own texture (m_D9ScopeSurface), MulticoreMode
     // only. Drawn through the left eye's targets before the left eye.
-    // ScopePip: 0 off, 1 crossbow held near the face, 2 always (cost test).
+    // ScopePip: 0 off (the model's own glass), 1 while the lens is near an eye,
+    // 2 whenever an eye can see the lens. Both only with the crossbow in hand.
     // ScopePipFov: its horizontal FOV. ScopePipEvery: new picture every Nth
     // frame. ScopePipCoarse: 0 full shading rate, 1 = 2x2, 2 = 4x4 (driver
     // clamps to its largest). ScopePipMsaa: eye MSAA in this view too.
@@ -774,6 +775,9 @@ namespace bmvr
     // 0 = never).
     extern bool g_ScopePipLens;
     extern float g_ScopePipEyebox;
+    // ScopePipReticle: crosshair in the picture. The view runs along the
+    // shot's own line, so its centre is the aim point at any distance.
+    extern bool g_ScopePipReticle;
     // LeftEyeCullPad (default 0 = off since 2026-10-30, max 0.25): the left eye's right
     // edge is pushed out by this fraction of the half-FOV tangent (off-centre
     // CViewSetup) and submitted at that FOV (OpenXR explicit tangents, OpenVR

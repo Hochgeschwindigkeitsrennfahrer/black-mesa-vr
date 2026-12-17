@@ -1704,6 +1704,10 @@ public:
     bool m_ScopePipPass = false;
     const void* m_ScopePipLightView = nullptr;   // CViewSetup the scope pass tests the lights against (the left eye's)
     uint32_t m_ScopePipFrame = 0;
+    bool m_ScopePipOn = false;      // this frame's lens shows the picture (else the model's own glass)
+    bool m_ScopeNearClip = false;   // crossbow at the face: eye near plane down to 1 unit
+    Vector m_ScopePipBody{};        // setup origin of the previous UpdateScopePip
+    void UpdateScopePip(const Vector& setupOrigin);
     bool ScopePipWanted();
     bool ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles) const;
     bool QueueScopePipBind();
@@ -1712,7 +1716,7 @@ public:
     void McCopyScopePip();
     // The picture on the crossbow's lens, depth-tested against this eye's scene.
     void DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector eyes[3], const Vector& fwd,
-        const Vector& right, const Vector& up, const float ndc[6], UINT w, UINT h);
+        const Vector& right, const Vector& up, const float ndc[6], float zNear, float zFar, UINT w, UINT h);
     bool QueueMcCompositeToRing(uint32_t band);
     bool QueueMcPauseHudBegin();
     bool QueueMcPauseHudEnd();
@@ -1743,6 +1747,10 @@ public:
         // MagReload::g_GunWrist when the snapshot was taken.
         bool scopeBoneOk = false;   // MagReload::g_ScopeBone, as gunWrist
         float scopeBone[12]{};
+        bool scopePicOn = false;    // m_ScopePipOn
+        // This frame's eye clip planes: the near one moves with the crossbow
+        // at the face (m_ScopeNearClip).
+        float zNear = 7.f, zFar = 30000.f;
         bool gunWristOk = false;
         float gunWrist[12]{};
         unsigned gunArmMask = 0;   // + the right arm bones (arm caps)

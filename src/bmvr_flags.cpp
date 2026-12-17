@@ -398,7 +398,8 @@ namespace bmvr
     float g_ScopePipCoarse = 1.f;
     bool g_ScopePipMsaa = false;
     bool g_ScopePipLens = true;
-    float g_ScopePipEyebox = 1.f;
+    float g_ScopePipEyebox = 0.f;
+    bool g_ScopePipReticle = true;
     float g_LeftEyeCullPad = 0.f;
     bool g_MenuCursorHook = true;
     bool g_DebugDumps = false;
@@ -1619,6 +1620,8 @@ namespace bmvr
                 g_ScopePipLens = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ScopePipEyebox") == 0)
                 g_ScopePipEyebox = std::clamp(static_cast<float>(std::atof(val)), 0.f, 1.f);
+            else if (std::strcmp(n, "ScopePipReticle") == 0)
+                g_ScopePipReticle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuCursorHook") == 0)
                 g_MenuCursorHook = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "OcclusionTrackerPerEye") == 0)

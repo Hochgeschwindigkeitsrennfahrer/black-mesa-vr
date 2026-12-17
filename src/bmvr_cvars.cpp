@@ -78,7 +78,7 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_SprintToggle, nullptr },
             { "bmvr_scope_mono_zoom", "VR: A/B: zoomed crossbow renders both eyes from the head centre (same picture in both eyes)",
               Kind::Bool, 0.f, 1.f, &g_ScopeMonoZoom, nullptr },
-            { "bmvr_scope_pip", "VR: scope picture test: third world view from the gun (0 off, 1 crossbow at the face, 2 always)",
+            { "bmvr_scope_pip", "VR: scope picture test: third world view from the gun (0 off, 1 lens near an eye, 2 whenever the lens is in view)",
               Kind::Float, 0.f, 2.f, nullptr, &g_ScopePip },
             { "bmvr_scope_pip_fov", "VR: scope picture test: horizontal FOV in degrees",
               Kind::Float, 2.f, 60.f, nullptr, &g_ScopePipFov },
@@ -92,6 +92,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_ScopePipLens, nullptr },
             { "bmvr_scope_pip_eyebox", "VR: scope picture test: darken for an eye off the scope's axis (1 real scope, 0 never)",
               Kind::Float, 0.f, 1.f, nullptr, &g_ScopePipEyebox },
+            { "bmvr_scope_pip_reticle", "VR: scope picture test: crosshair in the picture",
+              Kind::Bool, 0.f, 1.f, &g_ScopePipReticle, nullptr },
             { "bmvr_scope_follows_gun", "VR: zoomed crossbow view follows the gun's aim instead of the head",
               Kind::Bool, 0.f, 1.f, &g_ScopeFollowsGun, nullptr },
             { "bmvr_scope_gun_smooth", "VR: smoothing time in seconds for the gun-driven scope view (0 = raw aim)",
@@ -518,7 +520,7 @@ namespace bmvr
         // Same representation tier1's InternalSetValue leaves behind.
         void WriteValue(VrCvar& c, float v)
         {
-            if (v < c.minVal)
+            if (!(v >= c.minVal))   // NaN too
                 v = c.minVal;
             if (v > c.maxVal)
                 v = c.maxVal;
@@ -703,7 +705,9 @@ namespace bmvr
             float v = ReadValue(c);
             if (v == c.lastSeen)
             {
-                const float flag = CurrentDefault(c);
+                float flag = CurrentDefault(c);
+                if (flag != flag && c.floatTarget)
+                    flag = *c.floatTarget = c.minVal;   // NaN never compares equal: it was mirrored and logged every frame
                 if (flag != v)
                 {
                     WriteValue(c, flag);
@@ -712,11 +716,14 @@ namespace bmvr
                 continue;
             }
             Game::logMsg("VR cvar %s: console value %g copied into the flag (was %g)", c.name, v, CurrentDefault(c));
-            c.lastSeen = v;
-            if (!(v >= c.minVal))
-                v = c.minVal;
-            if (!(v <= c.maxVal))
-                v = c.maxVal;
+            if (!(v >= c.minVal) || !(v <= c.maxVal))
+            {
+                // Out of range or NaN: the cvar gets the value in use, or it
+                // would differ from lastSeen again next frame (NaN).
+                v = v > c.maxVal ? c.maxVal : c.minVal;
+                WriteValue(c, v);
+            }
+            c.lastSeen = ReadValue(c);
             if (c.kind == Kind::Bool && c.boolTarget)
                 *c.boolTarget = v != 0.f;
             else if (c.floatTarget)
