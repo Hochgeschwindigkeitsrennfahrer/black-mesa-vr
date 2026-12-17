@@ -386,19 +386,20 @@ namespace bmvr
     float g_ScopeZoomFovScale = 0.28f;
     bool g_ScopeKeepsAimOffset = true;
     bool g_ScopeFollowsGun = true;
-    float g_ScopeGunSmoothSec = 0.10f;
+    // User's tuned crossbow scope values, 2026-12-17.
+    float g_ScopeGunSmoothSec = 0.02f;
     bool g_ScopeRaiseToZoom = true;
-    // 25 cm (user 2026-12-02: 30 cm zoomed on just holding the crossbow).
-    float g_ScopeRaiseMeters = 0.25f;
+    // 24 cm (user 2026-12-02: 30 cm zoomed on just holding the crossbow).
+    float g_ScopeRaiseMeters = 0.24f;
     int g_ScopeEye = 2;
     bool g_ScopeMonoZoom = true;
-    float g_ScopePip = 0.f;
+    float g_ScopePip = 1.f;
     float g_ScopePipFov = 4.f;
     float g_ScopePipEvery = 1.f;
-    float g_ScopePipCoarse = 1.f;
+    float g_ScopePipCoarse = 2.f;
     bool g_ScopePipMsaa = false;
-    float g_ScopePipStartCm = 44.f;
-    float g_ScopePipFadeCm = 16.f;
+    float g_ScopePipStartCm = 36.f;
+    float g_ScopePipFadeCm = 24.f;
     bool g_ScopePipLens = true;
     float g_ScopePipEyebox = 0.f;
     bool g_ScopePipReticle = true;

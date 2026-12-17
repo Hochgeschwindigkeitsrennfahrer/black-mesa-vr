@@ -757,7 +757,7 @@ namespace bmvr
     // and only ScopeEye's copy matched the bolt (users closed the left eye).
     // ScopeEye then does nothing. Debug-tab A/B row, off = the old stereo zoom.
     extern bool g_ScopeMonoZoom;
-    // Scope picture spike (developer rows, default off): a third world view
+    // Scope picture (developer rows, default 1 since 2026-12-17): a third world view
     // from the gun into its own texture (m_D9ScopeSurface), MulticoreMode
     // only. Drawn through the left eye's targets before the left eye.
     // ScopePip: 0 off (the model's own glass), 1 fades from the glass
