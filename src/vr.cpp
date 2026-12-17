@@ -18739,8 +18739,11 @@ void VR::ApplyGunWeight()
     else if (key == "crossbow") w0 = 15.f;
     else if (key == "rpg" || key == "gauss" || key == "gluon") w0 = 13.f;
     const float amount = std::clamp(bmvr::g_GunWeight, 0.f, 2.f);
+    // Stays on while the weapon wheel is open (user 2026-12-17: a long gun drawn from the
+    // wheel showed weightless, without droop, and sagged when the wheel closed). The wheel
+    // reads the hand's position only (WeaponMenuHandPosAbs), not this basis.
     const bool on = amount > 0.01f && w0 > 0.f && !m_EmptyHands && m_HasHeldWeapon
-        && m_RightControllerTrackingValid && !IsMenuUp() && !WeaponMenuOpen();
+        && m_RightControllerTrackingValid && !IsMenuUp();
     static bool s_logOn = false;
     static std::string s_logKey;
     if (on != s_logOn || (on && key != s_logKey))
