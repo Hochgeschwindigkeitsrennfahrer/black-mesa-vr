@@ -8749,7 +8749,12 @@ bool VR::UpdateScopeRaise(bool allowed)
 {
     // Black Mesa's crossbow zooms while alt-fire is held, so this holds it
     // for as long as the crossbow is at the face. Returns true while held.
-    if (!bmvr::g_ScopeRaiseToZoom || !allowed || !ViewmodelIsScoped())
+    // The picture on the crossbow's own lens (ScopePip) takes its place: the
+    // zoom would hide it. Alt-fire still zooms. Any lens draw so far counts:
+    // the gun is not drawn while zoomed, and the raise would take over there.
+    const bool lensPicture = bmvr::g_ScopePip >= 0.5f && bmvr::g_ScopePipLens && bmvr::g_MulticoreMode
+        && ViewmodelIsCrossbow() && MagReload::g_ScopeBoneMs.load(std::memory_order_relaxed) != 0;
+    if (!bmvr::g_ScopeRaiseToZoom || !allowed || !ViewmodelIsScoped() || lensPicture)
     {
         m_ScopeRaised = false;
         return false;
@@ -23146,7 +23151,7 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
 // own texture. The left eye's bind clears those targets again.
 bool VR::ScopePipWanted()
 {
-    if (bmvr::g_ScopePip < 0.5f || IsMenuUp() || WantPauseWorldOverlay())
+    if (bmvr::g_ScopePip < 0.5f || m_ScopeZoomActive || IsMenuUp() || WantPauseWorldOverlay())
         return false;
     if (bmvr::g_ScopePip < 1.5f)
     {
