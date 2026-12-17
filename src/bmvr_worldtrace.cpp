@@ -18,7 +18,7 @@
 
 namespace bmvr::worldtrace
 {
-    bool g_On = true;
+    bool g_On = false;   // costs CPU per draw; switch on (Debug tab) to hunt a flicker
 
     namespace
     {
