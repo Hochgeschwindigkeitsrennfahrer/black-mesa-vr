@@ -15807,6 +15807,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         const unsigned msScope = MagReload::g_ScopeBoneMs.load(std::memory_order_acquire);
         s.scopeBoneOk = msScope != 0 && now - msScope <= 100;
         s.scopePicOn = m_ScopePipOn;
+        s.scopePicBlend = m_ScopePipBlend;
         s.zNear = m_StereoZNear;
         s.zFar = m_StereoZFar;
         if (s.scopeBoneOk)
@@ -16999,7 +17000,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         device->SetDepthStencilSurface(gloveDepth);
         applyHandOverlayState();
         const float ndc[6] = { ocSx / tanHalf, ocOx, aspect / tanHalf * ocSy, ocOy, 0.f, 0.f };
-        DrawScopeLens(device, stereoEye, snap->scopeBone, snap->eyeOrig, fwd, right, up, ndc, eyeZNear, eyeZFar, w, h);
+        DrawScopeLens(device, stereoEye, snap->scopeBone, snap->eyeOrig, fwd, right, up, ndc, eyeZNear, eyeZFar, snap->scopePicBlend, w, h);
         device->SetFVF(0);
         restoreEngineDrawState();
     }
@@ -23192,8 +23193,11 @@ void VR::UpdateScopePip(const Vector& setupOrigin)
         }
     }
     m_ScopeNearClip = dist < (wasNear ? 20.f : 16.f);
-    // Mode 1: ~30 cm from the nearest eye, off again at ~38.
-    m_ScopePipOn = seen && (bmvr::g_ScopePip >= 1.5f || dist < (was ? 15.f : 12.f));
+    // Mode 1: from the glass at ~43 cm from the nearest eye to the full
+    // picture at ~28 cm.
+    const float t = std::clamp((17.f - dist) / 6.f, 0.f, 1.f);
+    m_ScopePipBlend = bmvr::g_ScopePip >= 1.5f ? 1.f : t * t * (3.f - 2.f * t);
+    m_ScopePipOn = seen && m_ScopePipBlend > 0.004f;
     if (m_ScopePipOn && !was)
         m_ScopePipFrame = 0;   // first frame always gets a new picture
     static int s_log;
@@ -23241,7 +23245,7 @@ bool VR::ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles)
 }
 
 void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector eyes[3], const Vector& fwd,
-    const Vector& right, const Vector& up, const float ndc[6], float zNear, float zFar, UINT w, UINT h)
+    const Vector& right, const Vector& up, const float ndc[6], float zNear, float zFar, float blend, UINT w, UINT h)
 {
     // v_crossbow's own lens (mesh "xbow_scope"): a disc on bone_scope, x 0.15
     // (rim) to 0.31, middle (0, 0.01), radius 0.86. Just behind it, so it
@@ -23289,6 +23293,7 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
     const float n = zNear > 0.01f ? zNear : 4.f;
     const float zf = zFar > n + 1.f ? zFar : 30000.f;
 
+    const int alpha = static_cast<int>(std::clamp(blend, 0.f, 1.f) * 255.f + 0.5f);
     struct V { float x, y, z, rhw; D3DCOLOR c; float tu, tv; };
     constexpr int kRings = 12, kSegs = 48;
     static thread_local V grid[kRings + 1][kSegs + 1];
@@ -23313,7 +23318,7 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
             const float ex = px - offX, ey = py - offY;
             const float edge = std::clamp((1.f - std::sqrt(ex * ex + ey * ey)) / 0.15f, 0.f, 1.f);
             const int g = static_cast<int>(edge * edge * (3.f - 2.f * edge) * 255.f);
-            v.c = D3DCOLOR_XRGB(g, g, g);
+            v.c = D3DCOLOR_ARGB(alpha, g, g, g);
             v.tu = std::clamp(0.5f + 0.5f * ex, 0.f, 1.f);
             v.tv = std::clamp(0.5f - 0.5f * ey, 0.f, 1.f);
         }
@@ -23338,6 +23343,10 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
     device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
     device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
     device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    // Mode 1 fades over the model's own glass.
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, alpha < 255 ? TRUE : FALSE);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
     device->SetTexture(0, m_D9ScopeTexture);
     device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
     device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
@@ -23374,7 +23383,7 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
         const float fade = std::clamp((1.f - std::sqrt(mx * mx + my * my)) / 0.15f, 0.f, 1.f);
         if (lx * lx + ly * ly > 0.94f || fade <= 0.f)
             return;
-        const D3DCOLOR col = D3DCOLOR_XRGB(static_cast<int>(red * fade), static_cast<int>(green * fade), static_cast<int>(blue * fade));
+        const D3DCOLOR col = D3DCOLOR_ARGB(alpha, static_cast<int>(red * fade), static_cast<int>(green * fade), static_cast<int>(blue * fade));
         const float xs[4] = { x0, x1, x0, x1 }, ys[4] = { y0, y0, y1, y1 };
         C v[4];
         for (int i = 0; i < 4; ++i)

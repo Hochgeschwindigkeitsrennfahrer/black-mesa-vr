@@ -760,7 +760,8 @@ namespace bmvr
     // Scope picture spike (developer rows, default off): a third world view
     // from the gun into its own texture (m_D9ScopeSurface), MulticoreMode
     // only. Drawn through the left eye's targets before the left eye.
-    // ScopePip: 0 off (the model's own glass), 1 while the lens is near an eye,
+    // ScopePip: 0 off (the model's own glass), 1 fades from the glass
+    // to the picture as the lens comes to an eye,
     // 2 whenever an eye can see the lens. Both only with the crossbow in hand.
     // ScopePipFov: its horizontal FOV. ScopePipEvery: new picture every Nth
     // frame. ScopePipCoarse: 0 full shading rate, 1 = 2x2, 2 = 4x4 (driver
