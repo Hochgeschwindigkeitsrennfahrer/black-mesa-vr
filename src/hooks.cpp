@@ -21773,10 +21773,22 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
     if (ecx)
     {
         const auto* view = static_cast<const CViewSetup*>(ecx);
-        float roll = std::fmod(view->angles.z, 360.f);
-        if (roll > 180.f) roll -= 360.f;
-        if (roll < -180.f) roll += 360.f;
-        if (view->m_bOffCenter && std::fabs(roll) > 90.f)
+        const float roll = NormAngle180(view->angles.z);
+        // The head itself passes 90 degrees of roll when it tilts back past straight up (lying down, the
+        // drag scene in Apprehension: pitch -95 = pitch -85, yaw + 180, roll 180). Each eye then got the
+        // other eye's window (2026-12-17). So with the pass's eye upside down, a mirror is a view with the
+        // pitch negated and the roll half a turn away from the view it mirrors.
+        bool rollMirror = std::fabs(roll) > 90.f;
+        if (g_MirrorRef.eye.valid && std::fabs(g_MirrorRef.eye.roll) > 90.f)
+        {
+            const MirrorRefView& ref = g_MirrorRef.last;
+            const float pitch = NormAngle180(view->angles.x);
+            rollMirror = std::fabs(pitch + ref.pitch) < 0.01f
+                && std::fabs(NormAngle180(view->angles.y - ref.yaw)) < 0.01f
+                && (std::fabs(NormAngle180(roll - ref.roll)) > 179.95f || std::fabs(NormAngle180(roll + ref.roll)) > 179.95f)
+                && std::fabs(view->origin.z - ref.z) > 0.01f;
+        }
+        if (view->m_bOffCenter && rollMirror)
         {
             CViewSetup mirrored = *view;
             mirrored.m_flOffCenterLeft = 1.f - view->m_flOffCenterRight;
