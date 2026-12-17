@@ -23371,8 +23371,9 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
         return;
 
     // Crosshair in the middle of the picture, on the lens itself so both eyes
-    // agree on it: dark arms, red round the open centre, each with a thin
-    // outline of the other tone to read on dark and bright backgrounds.
+    // agree on it: black arms, red with a thin black outline round the open
+    // centre. No light outline on the arms: it looked like a blending fault
+    // (user 2026-12-17).
     struct C { float x, y, z, rhw; D3DCOLOR c; };
     const float centreZ = (centre - eyeOrig).Dot(fwd);
     if (!(centreZ > n))
@@ -23423,9 +23424,10 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
             const float a0 = gap + (0.97f - gap) * static_cast<float>(i) / kParts - (i == 0 ? g : 0.f);
             const float a1 = gap + (0.97f - gap) * static_cast<float>(i + 1) / kParts;
             const bool redPart = i < 2;
-            const int cr = pass == 0 ? (redPart ? 0 : 150) : (redPart ? 255 : 0);
-            const int cg = pass == 0 ? (redPart ? 0 : 150) : (redPart ? 30 : 0);
-            const int cb = pass == 0 ? (redPart ? 0 : 150) : (redPart ? 20 : 0);
+            if (pass == 0 && !redPart)
+                break;
+            const bool red = pass == 1 && redPart;
+            const int cr = red ? 255 : 0, cg = red ? 30 : 0, cb = red ? 20 : 0;
             const float t = half + g;
             quad(a0, -t, a1, t, cr, cg, cb);
             quad(-a1, -t, -a0, t, cr, cg, cb);
