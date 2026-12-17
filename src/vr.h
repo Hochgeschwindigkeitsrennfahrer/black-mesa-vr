@@ -1711,7 +1711,7 @@ public:
     void McBindScopePip();
     void McCopyScopePip();
     // The picture on the crossbow's lens, depth-tested against this eye's scene.
-    void DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector& eyeOrig, const Vector& fwd,
+    void DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector eyes[3], const Vector& fwd,
         const Vector& right, const Vector& up, const float ndc[6], UINT w, UINT h);
     bool QueueMcCompositeToRing(uint32_t band);
     bool QueueMcPauseHudBegin();

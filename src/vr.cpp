@@ -16988,7 +16988,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         device->SetDepthStencilSurface(gloveDepth);
         applyHandOverlayState();
         const float ndc[6] = { ocSx / tanHalf, ocOx, aspect / tanHalf * ocSy, ocOy, 0.f, 0.f };
-        DrawScopeLens(device, stereoEye, snap->scopeBone, eyeOrig, fwd, right, up, ndc, w, h);
+        DrawScopeLens(device, stereoEye, snap->scopeBone, snap->eyeOrig, fwd, right, up, ndc, w, h);
         device->SetFVF(0);
         restoreEngineDrawState();
     }
@@ -23172,7 +23172,7 @@ bool VR::ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles)
     return std::isfinite(origin.x) && std::isfinite(origin.y) && std::isfinite(origin.z);
 }
 
-void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector& eyeOrig, const Vector& fwd,
+void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector eyes[3], const Vector& fwd,
     const Vector& right, const Vector& up, const float ndc[6], UINT w, UINT h)
 {
     // v_crossbow's own lens (mesh "xbow_scope"): a disc on bone_scope, x 0.15
@@ -23190,12 +23190,26 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
     u = u * (1.f / u.Length());
     const Vector r(f.y * u.z - f.z * u.y, f.z * u.x - f.x * u.z, f.x * u.y - f.y * u.x);
     const float radius = kLensR * scale;
+    const Vector& eyeOrig = eyes[stereoEye];
     const Vector toEye = eyeOrig - centre;
     if (toEye.Dot(f) >= 0.f)
         return;   // seen from the front: the model's own glass
     // Eye off the axis, in lens radii: the bright disc is seen moved by as much.
-    const float offX = toEye.Dot(r) / radius * bmvr::g_ScopePipEyebox;
-    const float offY = toEye.Dot(u) / radius * bmvr::g_ScopePipEyebox;
+    // Both eyes use the eye nearest the axis: a picture in one eye and a black
+    // lens in the other would fight each other (user 2026-12-17). The eyes are
+    // ~4 radii apart, so the lens is dark where the nearest one changes.
+    float offX = 0.f, offY = 0.f, best = -1.f;
+    for (int e = 1; e <= 2; ++e)
+    {
+        const Vector d = eyes[e] - centre;
+        const float x = d.Dot(r) / radius, y = d.Dot(u) / radius;
+        if (best < 0.f || x * x + y * y < best)
+        {
+            best = x * x + y * y;
+            offX = x * bmvr::g_ScopePipEyebox;
+            offY = y * bmvr::g_ScopePipEyebox;
+        }
+    }
     static DWORD s_nextLog[2];
     const DWORD nowMs = GetTickCount();
     if (static_cast<int>(nowMs - s_nextLog[stereoEye - 1]) >= 0)
