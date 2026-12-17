@@ -1706,7 +1706,7 @@ public:
     uint32_t m_ScopePipFrame = 0;
     bool m_ScopePipOn = false;      // this frame's lens shows the picture (else the model's own glass)
     float m_ScopePipBlend = 0.f;    // its strength over that glass (mode 1 fades with the distance)
-    bool m_ScopeNearClip = false;   // crossbow at the face: eye near plane down to 1 unit
+    bool m_ScopeNearClip = false;   // scope fade almost done: eye near plane down to 1 unit
     Vector m_ScopePipBody{};        // setup origin of the previous UpdateScopePip
     void UpdateScopePip(const Vector& setupOrigin);
     bool ScopePipWanted();

@@ -23192,13 +23192,19 @@ void VR::UpdateScopePip(const Vector& setupOrigin)
             }
         }
     }
-    m_ScopeNearClip = dist < (wasNear ? 20.f : 16.f);
     // Mode 1: from the glass at the start distance from the nearest eye to the
     // full picture one fade length closer, at the latest 5 cm from the eye.
     const float distCm = dist / m_VRScale * 100.f;
     const float fadeCm = std::clamp(bmvr::g_ScopePipFadeCm, 1.f, (std::max)(1.f, bmvr::g_ScopePipStartCm - 5.f));
     const float t = std::clamp((bmvr::g_ScopePipStartCm - distCm) / fadeCm, 0.f, 1.f);
     m_ScopePipBlend = bmvr::g_ScopePip >= 1.5f ? 1.f : t * t * (3.f - 2.f * t);
+    // Near plane down to 1 unit only when the fade is almost done (80 %
+    // through it, off again below 70 %), in every mode: switched at a fixed
+    // ~40 cm, before the fade even started, the far world shimmered (depth
+    // precision) with the gun still held out (user 2026-12-17). The back of
+    // the gun may be cut a little before that. Also when the lens itself
+    // comes within 3 units of the normal near plane.
+    m_ScopeNearClip = dist < 1e8f && (t >= (wasNear ? 0.7f : 0.8f) || dist < bmvr::g_VrNearZ + 3.f);
     m_ScopePipOn = seen && m_ScopePipBlend > 0.004f;
     if (m_ScopePipOn && !was)
         m_ScopePipFrame = 0;   // first frame always gets a new picture
@@ -23206,8 +23212,9 @@ void VR::UpdateScopePip(const Vector& setupOrigin)
     if ((m_ScopePipOn != was || m_ScopeNearClip != wasNear) && s_log < 200)
     {
         ++s_log;
-        Game::logMsg("Scope picture %s, near clip %s (mode %.0f, lens %.1f units from the eye)", m_ScopePipOn ? "on" : "off",
-            m_ScopeNearClip ? "1" : "normal", bmvr::g_ScopePip, dist < 1e8f ? dist : -1.f);
+        Game::logMsg("Scope picture %s, near clip %s (mode %.0f, lens %.1f units = %.0f cm from the eye, fade %.2f)",
+            m_ScopePipOn ? "on" : "off", m_ScopeNearClip ? "1" : "normal", bmvr::g_ScopePip, dist < 1e8f ? dist : -1.f,
+            dist < 1e8f ? distCm : -1.f, t);
     }
 }
 
