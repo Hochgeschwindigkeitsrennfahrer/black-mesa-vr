@@ -757,6 +757,23 @@ namespace bmvr
     // and only ScopeEye's copy matched the bolt (users closed the left eye).
     // ScopeEye then does nothing. Debug-tab A/B row, off = the old stereo zoom.
     extern bool g_ScopeMonoZoom;
+    // Scope picture spike (developer rows, default off): a third world view
+    // from the gun into its own texture (m_D9ScopeSurface), MulticoreMode
+    // only. Drawn through the left eye's targets before the left eye.
+    // ScopePip: 0 off, 1 crossbow held near the face, 2 always (cost test).
+    // ScopePipFov: its horizontal FOV. ScopePipEvery: new picture every Nth
+    // frame. ScopePipCoarse: 0 full shading rate, 1 = 2x2, 2 = 4x4 (driver
+    // clamps to its largest). ScopePipMsaa: eye MSAA in this view too.
+    extern float g_ScopePip;
+    extern float g_ScopePipFov;
+    extern float g_ScopePipEvery;
+    extern float g_ScopePipCoarse;
+    extern bool g_ScopePipMsaa;
+    // ScopePipLens: the picture on the crossbow's own lens. ScopePipEyebox:
+    // how much an eye off the scope's axis darkens it (1 = like a real scope,
+    // 0 = never).
+    extern bool g_ScopePipLens;
+    extern float g_ScopePipEyebox;
     // LeftEyeCullPad (default 0 = off since 2026-10-30, max 0.25): the left eye's right
     // edge is pushed out by this fraction of the half-FOV tangent (off-centre
     // CViewSetup) and submitted at that FOV (OpenXR explicit tangents, OpenVR

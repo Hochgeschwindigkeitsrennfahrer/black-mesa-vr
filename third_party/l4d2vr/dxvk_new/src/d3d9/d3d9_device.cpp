@@ -12331,7 +12331,7 @@ namespace dxvk {
     const uint32_t level = bmvr::g_Foveated > 0 ? uint32_t(bmvr::g_Foveated) : 0u;
 
     if (fsrFeatures.attachmentFragmentShadingRate && level
-     && (stereoEye == 1 || stereoEye == 2) && eyeW >= 64u && eyeH >= 64u) {
+     && stereoEye >= 1 && stereoEye <= 3 && eyeW >= 64u && eyeH >= 64u) {
       if (!m_bmvrFovTexel.width) {
         // Texel size: 16 px (HL2VR's choice), clamped to the device range
         const auto& props = m_dxvkDevice->properties().khrFragmentShadingRate;
@@ -12347,15 +12347,18 @@ namespace dxvk {
 
       // Radii are tuned on the PS VR2; the scale keeps them the same angle on other headsets.
       const float ringScale = std::clamp(bmvr::g_FoveatedRingScale, 0.25f, 4.0f);
+      // Map 3 = scope picture: all 2x2 (ScopePipCoarse 1) or all 4x4.
+      const bool scope = stereoEye == 3;
+      const float scopeHalf = bmvr::g_ScopePipCoarse < 1.5f ? 100.f : 0.f;
       const float r[3] = {
-        std::clamp(bmvr::g_FoveatedInner, 0.05f, 2.0f) * ringScale,
-        std::clamp(std::max(bmvr::g_FoveatedMid, bmvr::g_FoveatedInner), 0.05f, 3.0f) * ringScale,
-        std::clamp(std::max(bmvr::g_FoveatedOuter, bmvr::g_FoveatedMid), 0.05f, 4.0f) * ringScale };
+        scope ? 0.f : std::clamp(bmvr::g_FoveatedInner, 0.05f, 2.0f) * ringScale,
+        scope ? 0.f : std::clamp(std::max(bmvr::g_FoveatedMid, bmvr::g_FoveatedInner), 0.05f, 3.0f) * ringScale,
+        scope ? scopeHalf : std::clamp(std::max(bmvr::g_FoveatedOuter, bmvr::g_FoveatedMid), 0.05f, 4.0f) * ringScale };
 
       const int32_t cx = int32_t(std::floor(std::clamp(centreU, 0.f, 1.f) * float(eyeW) / float(m_bmvrFovTexel.width)));
       const int32_t cy = int32_t(std::floor(std::clamp(centreV, 0.f, 1.f) * float(eyeH) / float(m_bmvrFovTexel.height)));
 
-      const float soft = std::clamp(bmvr::g_FoveatedSoftEdge, 0.0f, 0.3f) * ringScale;
+      const float soft = scope ? 0.f : std::clamp(bmvr::g_FoveatedSoftEdge, 0.0f, 0.3f) * ringScale;
 
       BmvrFovMap& map = m_bmvrFovMap[stereoEye - 1];
       if (map.view == nullptr || map.w != eyeW || map.h != eyeH || map.cx != cx || map.cy != cy

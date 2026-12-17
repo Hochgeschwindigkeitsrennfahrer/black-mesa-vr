@@ -68,6 +68,8 @@ static ClientCurrentViewIdFn g_ClientCurrentViewId = nullptr;
 static int __cdecl PixelVisCurrentViewId()
 {
     const int id = g_ClientCurrentViewId();
+    if (Hooks::m_VR && Hooks::m_VR->m_ScopePipPass && id >= 0 && id < 0x100)
+        return id + 0x200;
     if (bmvr::g_PixelVisPerEye && Hooks::m_VR && Hooks::m_VR->m_StereoEye == 2 && id >= 0 && id < 0x100)
         return id + 0x100;
     return id;
@@ -369,7 +371,10 @@ static float __fastcall PixelVisFractionStats(void* ecx, void* edx, const void* 
     t_GlowTraceHaveRaw = false;
     float f = g_OrigPixelVisFraction(ecx, params, handle);
     const int eye = Hooks::m_VR ? Hooks::m_VR->m_StereoEye : 0;
-    if (smooth && (eye == 1 || eye == 2) && std::isfinite(f) && g_ClientCurrentViewId)
+    // Not for the scope picture: it runs as eye 1 and would blend its own
+    // visibility into the eyes' glows.
+    const bool scopePass = Hooks::m_VR && Hooks::m_VR->m_ScopePipPass;
+    if (smooth && !scopePass && (eye == 1 || eye == 2) && std::isfinite(f) && g_ClientCurrentViewId)
         f = GlowStereoSmooth(handle, g_ClientCurrentViewId(), eye, f);
     if (!g_PixelVisStatsOn && !bmvr::glowtrace::Active())
         return f;
@@ -792,7 +797,7 @@ static void __cdecl FlareWorldToScreenHook(const float* world, const float* size
         // the axis decides how the rays turn, and near the axis it differs a
         // lot per eye. Each eye then gets that layout at its own view of the light.
         const int eye = Hooks::m_VR ? Hooks::m_VR->m_StereoEye : 0;
-        if (bmvr::g_FlareSharedLayout && (eye == 1 || eye == 2))
+        if (bmvr::g_FlareSharedLayout && (eye == 1 || eye == 2) && !Hooks::m_VR->m_ScopePipPass)
         {
             const float depth = -(view[8] * world[0] + view[9] * world[1] + view[10] * world[2] + view[11]);
             if (depth > 1.f)
@@ -1826,8 +1831,9 @@ static void __fastcall RenderLightShadowHook(void* ecx, void* edx, void* light, 
     int copyStatic, int arg5, int arg6)
 {
     VR* vr = Hooks::m_VR;
-    const int eye = vr ? vr->m_StereoEye : 0;
-    if (!light || (eye != 1 && eye != 2) || !vr->m_IsVREnabled)
+    // The scope picture (3) runs first: the eyes reuse its shadow maps.
+    const int eye = !vr ? 0 : vr->m_ScopePipPass ? 3 : vr->m_StereoEye;
+    if (!light || eye < 1 || eye > 3 || !vr->m_IsVREnabled)
     {
         g_OrigRenderLightShadow(ecx, edx, light, isStatic, arg3, copyStatic, arg5, arg6);
         return;
@@ -3186,6 +3192,7 @@ namespace
     {
         long long leftTicks = 0;
         long long rightTicks = 0;
+        long long scopeTicks = 0;
         long long blitTicks = 0;
         long long handsTicks = 0;
         long long dmeOrigTicks = 0;
@@ -3263,8 +3270,8 @@ namespace
                 charName = n;
         }
         Game::logMsg(
-            "Stereo cost pair=%.1fms L=%.1f R=%.1f blit=%.1f hands=%.1f dme=%d (L=%d R=%d) orig=%.1fms hook=%.1fms ents=%d uniq=%d bones32+=%d shadowDme=%d shadowPush=%d vm=%d gbDepth=%d gbLight=%d lsMask=%d char=%s",
-            pairMs, leftMs, rightMs, blitMs, handsMs,
+            "Stereo cost pair=%.1fms L=%.2f R=%.2f scope=%.2f blit=%.1f hands=%.1f dme=%d (L=%d R=%d) orig=%.1fms hook=%.1fms ents=%d uniq=%d bones32+=%d shadowDme=%d shadowPush=%d vm=%d gbDepth=%d gbLight=%d lsMask=%d char=%s",
+            pairMs, leftMs, rightMs, QpcMs(g_Cost.scopeTicks), blitMs, handsMs,
             g_Cost.dme, g_Cost.dmeL, g_Cost.dmeR, origMs, hookMs,
             g_Cost.dmeEnt, g_Cost.uniqEnt, g_Cost.dmeBones32,
             g_Cost.dmeShadow, g_ShadowPush, g_Cost.dmeVm,
@@ -14258,6 +14265,45 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         m_VR->m_StereoBodyOrigin = setup.origin;
         m_VR->m_HasStereoBodyOrigin = true;
         StereoCostBegin();
+        // Scope picture (ScopePip): third view, before the eyes, through the
+        // left eye's targets; the left eye's bind clears them again.
+        bool scopePip = mc && m_VR->ScopePipWanted();
+        if (scopePip)
+        {
+            CViewSetup scopeView = setup;
+            NormalizeViewSetupForVREye(scopeView, m_VR, 1);
+            scopeView.m_bOffCenter = false;
+            scopeView.m_flAspectRatio = static_cast<float>(eyeW) / static_cast<float>(eyeH);
+            scopeView.fov = bmvr::g_ScopePipFov;
+            scopeView.fovViewmodel = bmvr::g_ScopePipFov;
+            QAngle ang{};
+            scopePip = m_VR->ScopePipView(setup.origin, scopeView.origin, ang);
+            scopeView.angles = Vector(ang.x, ang.y, ang.z);
+            if (scopePip && (scopePip = m_VR->QueueScopePipBind()))
+            {
+                constexpr int kRenderViewDrawViewmodel = 0x1;
+                g_Cost.eye = 1;
+                m_VR->m_StereoEye = 1;
+                m_VR->m_ScopePipPass = true;
+                ++bmvr::g_StereoPairSeq;
+                m_VR->m_ScopePipLightView = &leftEyeView;
+                // Auto-exposure is measured on every view: keep this one out
+                // of it. With 0 the client's exposure update returns early
+                // and the current exposure stays (client 0x1F3B00).
+                int dynTonemap = 0;
+                const bool holdExposure = m_Game->GetConVarInt("mat_dynamic_tonemapping", dynTonemap) && dynTonemap != 0
+                    && m_Game->SetConVarInt("mat_dynamic_tonemapping", 0);
+                const long long t0 = QpcNow();
+                callOriginal(scopeView, nClearFlags, whatToDraw & ~(kRenderViewDrawHud | kRenderViewDrawViewmodel));
+                g_Cost.scopeTicks += QpcNow() - t0;
+                if (holdExposure)
+                    m_Game->SetConVarInt("mat_dynamic_tonemapping", dynTonemap);
+                m_VR->m_ScopePipLightView = nullptr;
+                m_VR->m_ScopePipPass = false;
+                m_VR->m_StereoEye = 0;
+                m_VR->QueueScopePipCopy();
+            }
+        }
         // RightEyeFirst (test aid, MulticoreMode only): same two passes, right
         // eye recorded first, to see whether culling follows the first view.
         const bool rightFirst = mc && bmvr::g_RightEyeFirst;
@@ -14286,7 +14332,8 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         }
         else
         {
-        ++bmvr::g_StereoPairSeq;
+        if (!scopePip)
+            ++bmvr::g_StereoPairSeq;
         g_Cost.eye = 1;
         m_VR->m_StereoEye = 1;
         if (!mc)
@@ -14296,7 +14343,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         }
         else
         {
-            m_VR->QueueMcEyeBind(1, false);
+            m_VR->QueueMcEyeBind(1, scopePip);   // flush: the scope view shared the same targets
         }
         {
             const int eyeDraw = whatToDraw & ~kRenderViewDrawHud;
@@ -17938,6 +17985,24 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     NoteDrawnCrowbarBar(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                 if (gunRightHand || m_VR->m_VmClass.crowbar)
                     NoteDrawnPalm(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
+                if (bmvr::g_ScopePip >= 0.5f && modelName && std::strstr(modelName, "v_crossbow"))
+                {
+                    static thread_local unsigned char* s_scopeHdr = nullptr;
+                    static thread_local int s_scopeBone = -1;
+                    if (s_scopeHdr != hdr)
+                    {
+                        s_scopeHdr = hdr;
+                        s_scopeBone = FindStudioBoneIndex(hdr, "bone_scope");
+                    }
+                    if (s_scopeBone >= 0 && s_scopeBone < nBones)
+                    {
+                        const float* m = &g_ScaledViewmodelBones[slot][s_scopeBone][0][0];
+                        for (int k = 0; k < 12; ++k)
+                            MagReload::g_ScopeBone[k].store(m[k], std::memory_order_relaxed);
+                        const DWORD sms = GetTickCount();
+                        MagReload::g_ScopeBoneMs.store(sms ? sms : 1, std::memory_order_release);
+                    }
+                }
                 if (gunRightHand)
                 {
                     PublishGunWrists(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
@@ -21849,7 +21914,9 @@ void __fastcall Hooks::dOcclusionBeginView(void* ecx, void* edx, int viewId, int
     (void)edx;
     constexpr int kRightEyeViewIdOffset = 0x100;
     const int id = viewId & 0xFFFF;
-    if (m_VR && m_VR->m_StereoEye == 2 && id != 0xFFFF && id != 3 && id != 4 && id < kRightEyeViewIdOffset)
+    if (m_VR && m_VR->m_ScopePipPass && id != 0xFFFF && id != 3 && id != 4 && id < kRightEyeViewIdOffset)
+        viewId = (viewId & ~0xFFFF) | (id + 2 * kRightEyeViewIdOffset);
+    else if (m_VR && m_VR->m_StereoEye == 2 && id != 0xFFFF && id != 3 && id != 4 && id < kRightEyeViewIdOffset)
     {
         static int s_log;
         if (s_log < 4)
@@ -21911,7 +21978,7 @@ namespace
         float viewToProjection[16];
         float nearPlane[4];
     };
-    OccluderView g_OccluderViews[3];
+    OccluderView g_OccluderViews[4];   // 3 = scope picture
     void* g_OccluderSystem = nullptr;
 }
 
@@ -21968,7 +22035,7 @@ void __fastcall Hooks::dOccluderSetView(void* ecx, void* edx, const float* origi
     }
     if (bmvr::g_OccluderViewPerEye && (eye == 1 || eye == 2) && origin && worldToView && viewToProjection && nearPlane)
     {
-        OccluderView& v = g_OccluderViews[eye];
+        OccluderView& v = g_OccluderViews[m_VR->m_ScopePipPass ? 3 : eye];
         std::memcpy(v.origin, origin, sizeof(v.origin));
         v.fov = fov;
         std::memcpy(v.worldToView, worldToView, sizeof(v.worldToView));
@@ -21986,7 +22053,7 @@ void Hooks::ReplayOccluderView(int eye)
 {
     if ((eye != 1 && eye != 2) || !hkOccluderSetView.fOriginal || !g_OccluderSystem)
         return;
-    const OccluderView& v = g_OccluderViews[eye];
+    const OccluderView& v = g_OccluderViews[m_VR && m_VR->m_ScopePipPass ? 3 : eye];
     if (!v.valid)
         return;
     static int s_log;
@@ -22064,7 +22131,10 @@ void __fastcall Hooks::dNewRendererUpdatePerCamera(void* ecx, void* edx, void* a
         }
         if (s_generate)
         {
-            const auto* v = static_cast<const CViewSetup*>(view);
+            // Scope picture: lights tested against its few degrees would fade
+            // out for the eyes too (the fade is shared between views).
+            const auto* v = static_cast<const CViewSetup*>(m_VR->m_ScopePipPass && m_VR->m_ScopePipLightView
+                ? m_VR->m_ScopePipLightView : view);
             s_generate(&v->origin, &v->angles, v->zNear, v->zFar, v->fov, v->m_flAspectRatio, s_frustum);
         }
     }

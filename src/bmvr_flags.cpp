@@ -392,6 +392,13 @@ namespace bmvr
     float g_ScopeRaiseMeters = 0.25f;
     int g_ScopeEye = 2;
     bool g_ScopeMonoZoom = true;
+    float g_ScopePip = 0.f;
+    float g_ScopePipFov = 8.f;
+    float g_ScopePipEvery = 1.f;
+    float g_ScopePipCoarse = 1.f;
+    bool g_ScopePipMsaa = false;
+    bool g_ScopePipLens = true;
+    float g_ScopePipEyebox = 1.f;
     float g_LeftEyeCullPad = 0.f;
     bool g_MenuCursorHook = true;
     bool g_DebugDumps = false;
@@ -1594,6 +1601,20 @@ namespace bmvr
                 g_ScopeEye = std::strcmp(val, "left") == 0 ? 1 : (std::strcmp(val, "center") == 0 ? 0 : 2);
             else if (std::strcmp(n, "ScopeMonoZoom") == 0)
                 g_ScopeMonoZoom = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ScopePip") == 0)
+                g_ScopePip = std::clamp(std::round(static_cast<float>(atof(val))), 0.f, 2.f);
+            else if (std::strcmp(n, "ScopePipFov") == 0)
+                g_ScopePipFov = std::clamp(static_cast<float>(atof(val)), 2.f, 60.f);
+            else if (std::strcmp(n, "ScopePipEvery") == 0)
+                g_ScopePipEvery = std::clamp(std::round(static_cast<float>(atof(val))), 1.f, 4.f);
+            else if (std::strcmp(n, "ScopePipCoarse") == 0)
+                g_ScopePipCoarse = std::clamp(std::round(static_cast<float>(atof(val))), 0.f, 2.f);
+            else if (std::strcmp(n, "ScopePipMsaa") == 0)
+                g_ScopePipMsaa = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ScopePipLens") == 0)
+                g_ScopePipLens = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ScopePipEyebox") == 0)
+                g_ScopePipEyebox = std::clamp(static_cast<float>(std::atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "MenuCursorHook") == 0)
                 g_MenuCursorHook = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "OcclusionTrackerPerEye") == 0)

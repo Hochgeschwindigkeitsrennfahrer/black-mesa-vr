@@ -98,6 +98,7 @@ namespace
     // HWND must not be the 2x3 ring: BM deferred lighting/flashlight/fog
     // assume a 1x HMD-sized dest at 0,0 (WorldRenderAtEyeSize).
     thread_local int g_McPlayEye = 0;
+    thread_local bool g_McPlayScope = false;   // the "left eye" being played back is the scope picture
     thread_local bool g_HudPaintActive = false;
     std::atomic<bool> g_McPauseHudBound{ false };
     // Swapchain backbuffer surface (pointer identity only, no reference held).
@@ -577,6 +578,8 @@ namespace
 
     int GpuTimerEye(VR* vr)
     {
+        if (g_McPlayScope)
+            return 0;
         int eye = g_McPlayEye != 0 ? g_McPlayEye : (vr ? vr->m_StereoEye : 0);
         return (eye == 1 || eye == 2) ? eye : 0;
     }
@@ -1494,6 +1497,13 @@ namespace
         if (g_FovGpu.load(std::memory_order_relaxed) < 0)
             g_FovGpu.store(bmvr::FoveationAvailable(device) ? 1 : 0, std::memory_order_relaxed);
         FoveationGazeState& g = g_FovGaze;
+        if (g_McPlayScope && vr)
+        {
+            // Scope picture: one coarse rate all over (map 3), or none.
+            g.lastEye = 0;
+            bmvr::FoveationSelect(device, bmvr::g_ScopePipCoarse >= 0.5f ? 3 : 0, vr->m_RenderWidth, vr->m_RenderHeight, 0.5f, 0.5f);
+            return;
+        }
         int eye = 0;
         // Full rate while the game's menus are up. The VR settings panel and the VR weapon
         // menu (their text / icons sat in the coarse rings, 2026-11-16 / 11-18 headset) are
@@ -1842,10 +1852,10 @@ namespace
         if (now - t.lastLogMs >= 5000 && t.resolved > 0)
         {
             const double n = static_cast<double>(t.resolved);
-            Game::logMsg("GPU ms/frame: reflection-set L=%.2f R=%.2f | refract copy %.2f | eye-size RTs L=%.2f R=%.2f | frame interval %.2f | frames=%d dropped=%d ReflectionRtScale %.2f (%dx%d) RefractCopyRtScale %.2f (%dx%d)",
+            Game::logMsg("GPU ms/frame: reflection-set L=%.2f R=%.2f | refract copy %.2f | eye-size RTs L=%.2f R=%.2f scope/other=%.2f | frame interval %.2f | frames=%d dropped=%d ReflectionRtScale %.2f (%dx%d) RefractCopyRtScale %.2f (%dx%d)",
                 t.sumMs[kSpanRefl][1] / n, t.sumMs[kSpanRefl][2] / n,
                 (t.sumMs[kSpanCopy][0] + t.sumMs[kSpanCopy][1] + t.sumMs[kSpanCopy][2]) / n,
-                t.sumMs[kSpanEye][1] / n, t.sumMs[kSpanEye][2] / n,
+                t.sumMs[kSpanEye][1] / n, t.sumMs[kSpanEye][2] / n, t.sumMs[kSpanEye][0] / n,
                 t.frameIntervals > 0 ? t.frameMs / t.frameIntervals : 0.0,
                 t.resolved, t.dropped, bmvr::g_ReflectionRtScale,
                 bmvr::g_ReflectionRtW, bmvr::g_ReflectionRtH, bmvr::RefractCopyRtScale(),
@@ -3630,7 +3640,7 @@ void VR::QueueViewmodelDraws(bool begin)
 class McMatFunctor : public CFunctor
 {
 public:
-    enum class Kind { Bind, Composite, RetireMsaa, RefractReset };
+    enum class Kind { Bind, Composite, RetireMsaa, RefractReset, ScopeBind, ScopeCopy };
 
     McMatFunctor(VR* vr, Kind kind, int stereoEye, uint32_t band, bool flushGpu)
         : McMatFunctor(vr, kind, stereoEye, band, flushGpu, nullptr)
@@ -3675,6 +3685,10 @@ public:
             m_vr->RetireMsaaEyeIfBound();
         else if (m_kind == Kind::RefractReset)
             m_vr->m_RefractEyeDone = nullptr;
+        else if (m_kind == Kind::ScopeBind)
+            m_vr->McBindScopePip();
+        else if (m_kind == Kind::ScopeCopy)
+            m_vr->McCopyScopePip();
         else
             m_vr->McBindPlaybackEye(m_stereoEye, m_flushGpu);
     }
@@ -6095,6 +6109,8 @@ void VR::MaybeDebugDumpPublished(uint32_t slot, const L4D2VROpenXrPoseDesc* pose
     }
     else
         Game::logMsg("debug dump: no publish slot (%u)", slot);
+    if (m_D9ScopeSurface && bmvr::g_ScopePip >= 0.5f)
+        DumpSurfaceBmp(dev, m_D9ScopeSurface, base + "-scope.bmp", 1);
     // HUD layer at the dump step capped at 2; step 1 keeps every row (the
     // title layer's scanlines are on odd rows, a step-2 dump drops them all).
     const int hudStep = step < 2 ? step : 2;
@@ -15783,6 +15799,11 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
     {
         const unsigned ms = MagReload::g_GunWristMs[1].load(std::memory_order_acquire);
         const DWORD now = GetTickCount();
+        const unsigned msScope = MagReload::g_ScopeBoneMs.load(std::memory_order_acquire);
+        s.scopeBoneOk = msScope != 0 && now - msScope <= 100;
+        if (s.scopeBoneOk)
+            for (int k = 0; k < 12; ++k)
+                s.scopeBone[k] = MagReload::g_ScopeBone[k].load(std::memory_order_relaxed);
         s.gunWristOk = ms != 0 && now - ms <= 100;
         if (s.gunWristOk)
         {
@@ -16091,6 +16112,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     // over the lower half of the lens).
     // The game's own arms are acting out a scene: no second pair next to them.
     const bool gameArms = GameArmsShown();
+    const bool lensPass = drawGloves && !m_ScopeZoomActive;
     if (m_ScopeZoomActive || gameArms)
         drawGloves = false;
 
@@ -16959,6 +16981,17 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     }
     else if (stereoEye == 2)
         bmvr::EndRisky(L"hand_overlay");
+
+    if (snap && snap->scopeBoneOk && lensPass && gloveDepth && (stereoEye == 1 || stereoEye == 2)
+        && m_ScopePipFrame && m_D9ScopeTexture && bmvr::g_ScopePipLens)
+    {
+        device->SetDepthStencilSurface(gloveDepth);
+        applyHandOverlayState();
+        const float ndc[6] = { ocSx / tanHalf, ocOx, aspect / tanHalf * ocSy, ocOy, 0.f, 0.f };
+        DrawScopeLens(device, stereoEye, snap->scopeBone, eyeOrig, fwd, right, up, ndc, w, h);
+        device->SetFVF(0);
+        restoreEngineDrawState();
+    }
 
     bool drewGloves = false;
     if (drawGloves && bmvr::TryVrGloves() && bmvr::g_VrHandsGlovesEnabled && (m_HasHevSuit || g_VrGloves.HasBareHands()))
@@ -23108,6 +23141,195 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     }
 }
 
+// Scope picture spike (ScopePip): a third RenderView from the gun, recorded
+// before the left eye with the left eye's targets bound, then scaled into its
+// own texture. The left eye's bind clears those targets again.
+bool VR::ScopePipWanted()
+{
+    if (bmvr::g_ScopePip < 0.5f || IsMenuUp() || WantPauseWorldOverlay())
+        return false;
+    if (bmvr::g_ScopePip < 1.5f)
+    {
+        if (!ViewmodelIsCrossbow())
+            return false;
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
+        if (!m_RightControllerTrackingValid
+            || (m_RightControllerPosAbs - m_HmdPosAbs).Length() / scale > bmvr::g_ScopeRaiseMeters + 0.10f)
+            return false;
+    }
+    const uint32_t every = static_cast<uint32_t>((std::max)(1.f, bmvr::g_ScopePipEvery + 0.5f));
+    return (m_ScopePipFrame++ % every) == 0;
+}
+
+bool VR::ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles) const
+{
+    angles = GetAimAngles();
+    Vector f, r, u;
+    QAngle::AngleVectors(angles, &f, &r, &u);
+    // Roughly the scope's front lens; the exact place comes with the lens itself.
+    origin = GetRightControllerAbsPos(setupOrigin) + f * 12.f + u * 4.f;
+    return std::isfinite(origin.x) && std::isfinite(origin.y) && std::isfinite(origin.z);
+}
+
+void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector& eyeOrig, const Vector& fwd,
+    const Vector& right, const Vector& up, const float ndc[6], UINT w, UINT h)
+{
+    // v_crossbow's own lens (mesh "xbow_scope"): a disc on bone_scope, x 0.15
+    // (rim) to 0.31, middle (0, 0.01), radius 0.86. Just behind it, so it
+    // covers the glass and the tube round it still covers the picture.
+    constexpr float kLensX = 0.13f, kLensZ = 0.01f, kLensR = 0.87f;
+    Vector f(bone[0], bone[4], bone[8]);
+    Vector u(bone[1], bone[5], bone[9]);
+    const Vector bz(bone[2], bone[6], bone[10]);
+    const float scale = f.Length();
+    if (!(scale > 0.01f) || !(u.Length() > 0.01f))
+        return;
+    const Vector centre = Vector(bone[3], bone[7], bone[11]) + f * kLensX + bz * kLensZ;
+    f = f * (1.f / scale);
+    u = u * (1.f / u.Length());
+    const Vector r(f.y * u.z - f.z * u.y, f.z * u.x - f.x * u.z, f.x * u.y - f.y * u.x);
+    const float radius = kLensR * scale;
+    const Vector toEye = eyeOrig - centre;
+    if (toEye.Dot(f) >= 0.f)
+        return;   // seen from the front: the model's own glass
+    // Eye off the axis, in lens radii: the bright disc is seen moved by as much.
+    const float offX = toEye.Dot(r) / radius * bmvr::g_ScopePipEyebox;
+    const float offY = toEye.Dot(u) / radius * bmvr::g_ScopePipEyebox;
+    static DWORD s_nextLog[2];
+    const DWORD nowMs = GetTickCount();
+    if (static_cast<int>(nowMs - s_nextLog[stereoEye - 1]) >= 0)
+    {
+        s_nextLog[stereoEye - 1] = nowMs + 2000;
+        Game::logMsg("Scope lens eye=%d off=%.2f,%.2f radii, distance %.1f radius %.2f", stereoEye,
+            toEye.Dot(r) / radius, toEye.Dot(u) / radius, -toEye.Dot(f), radius);
+    }
+    const float n = m_StereoZNear > 0.01f ? m_StereoZNear : 4.f;
+    const float zf = m_StereoZFar > n + 1.f ? m_StereoZFar : 30000.f;
+
+    struct V { float x, y, z, rhw; D3DCOLOR c; float tu, tv; };
+    constexpr int kRings = 12, kSegs = 48;
+    static thread_local V grid[kRings + 1][kSegs + 1];
+    static thread_local V tris[kRings * kSegs * 6];
+    for (int i = 0; i <= kRings; ++i)
+    {
+        for (int j = 0; j <= kSegs; ++j)
+        {
+            const float rad = static_cast<float>(i) / kRings;
+            const float a = static_cast<float>(j % kSegs) / kSegs * 6.2831853f;
+            const float px = rad * std::cos(a), py = rad * std::sin(a);
+            const Vector d = centre + r * (px * radius) + u * (py * radius) - eyeOrig;
+            const float z = d.Dot(fwd);
+            if (z <= n)
+                return;
+            V& v = grid[i][j];
+            v.x = ((d.Dot(right) / z * ndc[0] + ndc[1]) * 0.5f + 0.5f) * static_cast<float>(w) - 0.5f;
+            v.y = (0.5f - (d.Dot(up) / z * ndc[2] + ndc[3]) * 0.5f) * static_cast<float>(h) - 0.5f;
+            v.z = zf / (zf - n) * (1.f - n / z);
+            v.rhw = 1.f / z;
+            const float ex = px - offX, ey = py - offY;
+            const float edge = std::clamp((1.f - std::sqrt(ex * ex + ey * ey)) / 0.15f, 0.f, 1.f);
+            const int g = static_cast<int>(edge * edge * (3.f - 2.f * edge) * 255.f);
+            v.c = D3DCOLOR_XRGB(g, g, g);
+            v.tu = std::clamp(0.5f + 0.5f * ex, 0.f, 1.f);
+            v.tv = std::clamp(0.5f - 0.5f * ey, 0.f, 1.f);
+        }
+    }
+    int k = 0;
+    for (int i = 0; i < kRings; ++i)
+        for (int j = 0; j < kSegs; ++j)
+        {
+            tris[k++] = grid[i][j];
+            tris[k++] = grid[i + 1][j];
+            tris[k++] = grid[i + 1][j + 1];
+            tris[k++] = grid[i][j];
+            tris[k++] = grid[i + 1][j + 1];
+            tris[k++] = grid[i][j + 1];
+        }
+    device->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+    device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetTexture(0, m_D9ScopeTexture);
+    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    device->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+    device->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, k / 3, tris, sizeof(V));
+    device->SetTexture(0, nullptr);
+}
+
+bool VR::QueueScopePipBind()
+{
+    auto* functor = new (std::nothrow) McMatFunctor(this, McMatFunctor::Kind::ScopeBind, 1, 0, false);
+    if (!functor)
+        return false;
+    functor->AddRef();
+    return QueueMcMatFunctor(functor, "QueueScopePipBind");
+}
+
+bool VR::QueueScopePipCopy()
+{
+    auto* functor = new (std::nothrow) McMatFunctor(this, McMatFunctor::Kind::ScopeCopy, 1, 0, false);
+    if (!functor)
+        return false;
+    functor->AddRef();
+    return QueueMcMatFunctor(functor, "QueueScopePipCopy");
+}
+
+void VR::McBindScopePip()
+{
+    g_McPlayScope = true;
+    g_McPlayEye = 1;
+    bmvr::worldtrace::EyeBegin(0);   // TEMP worldtrace: not an eye
+    BeginStereoEyeBlit(m_D9LeftEyeSurface);
+    ClearStereoEyeSurfaces();
+}
+
+void VR::McCopyScopePip()
+{
+    EndStereoEyeBlit();
+    IDirect3DDevice9* device = nullptr;
+    if (g_D3DVR9 && m_D9LeftEyeSurface && SUCCEEDED(g_D3DVR9->GetD3DDevice(&device)) && device)
+    {
+        constexpr UINT kSize = 1024;
+        if (!m_D9ScopeSurface)
+        {
+            HRESULT hr = m_D9ScopeTexture ? D3D_OK : device->CreateTexture(kSize, kSize, 1, D3DUSAGE_RENDERTARGET,
+                D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &m_D9ScopeTexture, nullptr);
+            if (SUCCEEDED(hr) && m_D9ScopeTexture)
+                hr = m_D9ScopeTexture->GetSurfaceLevel(0, &m_D9ScopeSurface);
+            Game::logMsg("Scope picture: %ux%u target hr=0x%08X", kSize, kSize, static_cast<unsigned>(hr));
+        }
+        if (m_D9ScopeSurface)
+        {
+            if (UseVrMsaa())
+                bmvr::MsaaEyeRetire(device, m_D9LeftEyeSurface, m_D9LeftEyeDepthSurface);
+            const bool prevReentry = m_CaptureReentry;
+            m_CaptureReentry = true;
+            const HRESULT hr = device->StretchRect(m_D9LeftEyeSurface, nullptr, m_D9ScopeSurface, nullptr, D3DTEXF_LINEAR);
+            m_CaptureReentry = prevReentry;
+            static int s_log;
+            if (s_log < 3)
+            {
+                Game::logMsg("Scope picture: copy hr=0x%08X", static_cast<unsigned>(hr));
+                ++s_log;
+            }
+        }
+        device->Release();
+    }
+    g_McPlayScope = false;
+    g_McPlayEye = 0;
+}
+
 bool VR::QueueMcEyeBind(int stereoEye, bool flushGpu)
 {
     BMVR_PROF("vr QueueMcEyeBind");
@@ -24147,6 +24369,8 @@ void VR::ReleaseVRRenderTargetsForDeviceReset()
     g_CachedBackBuffer = nullptr;
     g_CachedBackBufferValid = false;
     ReleaseT(m_HandEngineStateBlock);
+    ReleaseT(m_D9ScopeSurface);
+    ReleaseT(m_D9ScopeTexture);
     ReleaseT(m_D9LeftEyeSurface);
     ReleaseT(m_D9RightEyeSurface);
     ReleaseT(m_D9LeftEyeSubmitSurface);
@@ -26190,7 +26414,7 @@ void VR::ClearStereoEyeSurfaces()
 
     m_RefractEyeDone = nullptr;   // RefractOncePerEye: new eye frame
     // Eye MSAA: back to the multisampled surfaces for this eye's scene.
-    if (UseVrMsaa())
+    if (UseVrMsaa() && !(g_McPlayScope && !bmvr::g_ScopePipMsaa))
     {
         GpuTimerScope scope(device, "msaa begin");
         bmvr::MsaaEyeBegin(device, color, depth);
@@ -27401,6 +27625,8 @@ std::atomic<float> MagReload::g_XenWrist[12]{};
 std::atomic<unsigned> MagReload::g_XenWristMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelBagMs{ 0 };
 std::atomic<float> MagReload::g_GunWrist[2][12]{};
+std::atomic<float> MagReload::g_ScopeBone[12]{};
+std::atomic<unsigned> MagReload::g_ScopeBoneMs{ 0 };
 std::atomic<float> MagReload::g_GunArmBones[2][5][12]{};
 std::atomic<bool> MagReload::g_GunArmsForeign{ false };
 std::atomic<unsigned> MagReload::g_GunArmMask[2]{};

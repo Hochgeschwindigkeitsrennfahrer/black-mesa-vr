@@ -616,6 +616,7 @@ public:
     IDirect3DTexture9* m_D9HUDPublishTexture = nullptr;
     IDirect3DSurface9* m_D9HUDPublishSurface = nullptr;
     IDirect3DSurface9* m_D9ScopeSurface = nullptr;
+    IDirect3DTexture9* m_D9ScopeTexture = nullptr;   // m_D9ScopeSurface is its level 0
     IDirect3DTexture9* m_D9ScopeLensScratchTexture = nullptr;
     IDirect3DSurface9* m_D9ScopeLensScratchSurface = nullptr;
     IDirect3DTexture9* m_D9ScopeLensTexture = nullptr;
@@ -1698,6 +1699,20 @@ public:
     void McNoteRingEyeViewport(int x, int y, int w, int h);
     bool McLastRingEyeOrigin(int& x, int& y) const;
     bool QueueMcEyeBind(int stereoEye, bool flushGpu);
+    // Scope picture (ScopePip): true on the game thread while its view is
+    // recorded; the eye index stays 1 (left eye's targets).
+    bool m_ScopePipPass = false;
+    const void* m_ScopePipLightView = nullptr;   // CViewSetup the scope pass tests the lights against (the left eye's)
+    uint32_t m_ScopePipFrame = 0;
+    bool ScopePipWanted();
+    bool ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles) const;
+    bool QueueScopePipBind();
+    bool QueueScopePipCopy();
+    void McBindScopePip();
+    void McCopyScopePip();
+    // The picture on the crossbow's lens, depth-tested against this eye's scene.
+    void DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector& eyeOrig, const Vector& fwd,
+        const Vector& right, const Vector& up, const float ndc[6], UINT w, UINT h);
     bool QueueMcCompositeToRing(uint32_t band);
     bool QueueMcPauseHudBegin();
     bool QueueMcPauseHudEnd();
@@ -1726,6 +1741,8 @@ public:
         Vector aimCrosshairWorld{};
         // Gun's own right wrist as drawn in this frame (cuff cap), from
         // MagReload::g_GunWrist when the snapshot was taken.
+        bool scopeBoneOk = false;   // MagReload::g_ScopeBone, as gunWrist
+        float scopeBone[12]{};
         bool gunWristOk = false;
         float gunWrist[12]{};
         unsigned gunArmMask = 0;   // + the right arm bones (arm caps)

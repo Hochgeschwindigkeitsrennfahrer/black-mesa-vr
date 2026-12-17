@@ -1164,7 +1164,7 @@ namespace dxvk {
       uint32_t uploads = 0;               // re-uploads into the same image
     };
     void BmvrFoveationSelect(int stereoEye, uint32_t eyeW, uint32_t eyeH, float centreU, float centreV);
-    BmvrFovMap        m_bmvrFovMap[2];
+    BmvrFovMap        m_bmvrFovMap[3];   // L, R, scope picture
     Rc<DxvkImageView> m_bmvrFovBound;     // last view emitted to the context
     bool              m_bmvrFovBoundValid = false;
     VkExtent2D        m_bmvrFovTexel = { };

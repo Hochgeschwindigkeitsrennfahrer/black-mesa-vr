@@ -352,6 +352,10 @@ namespace MagReload
     // the glove renderer caps their open HEV cuffs there.
     extern std::atomic<float> g_GunWrist[2][12];
     extern std::atomic<unsigned> g_GunWristMs[2];
+    // The crossbow's "bone_scope" as drawn (x forward, y up), for the picture
+    // on its lens; when = GetTickCount, 0 = never.
+    extern std::atomic<float> g_ScopeBone[12];
+    extern std::atomic<unsigned> g_ScopeBoneMs;
     // Arm bones as drawn (BmHands::kArmCapBones order, same publish as
     // g_GunWrist): the arm caps are skinned to them. Bit j = bone found.
     extern std::atomic<float> g_GunArmBones[2][5][12];
