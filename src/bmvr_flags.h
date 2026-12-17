@@ -779,6 +779,9 @@ namespace bmvr
     // ScopePipReticle: crosshair in the picture. The view runs along the
     // shot's own line, so its centre is the aim point at any distance.
     extern bool g_ScopePipReticle;
+    // ScopePipBulge: how much the picture is squeezed toward the rim, like
+    // seen through a curved lens (0 = none). Its middle stays in place.
+    extern float g_ScopePipBulge;
     // LeftEyeCullPad (default 0 = off since 2026-10-30, max 0.25): the left eye's right
     // edge is pushed out by this fraction of the half-FOV tangent (off-centre
     // CViewSetup) and submitted at that FOV (OpenXR explicit tangents, OpenVR

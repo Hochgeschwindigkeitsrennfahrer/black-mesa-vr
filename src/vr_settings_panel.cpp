@@ -523,6 +523,7 @@ namespace
             { "Scope picture: MSAA", RowKind::Toggle, "ScopePipMsaa", &bmvr::g_ScopePipMsaa, nullptr, 0, 0, 0, nullptr },
             { "Scope picture: on the lens", RowKind::Toggle, "ScopePipLens", &bmvr::g_ScopePipLens, nullptr, 0, 0, 0, nullptr },
             { "Scope picture: dark off-axis", RowKind::Number, "ScopePipEyebox", nullptr, &bmvr::g_ScopePipEyebox, 0.25f, 0.f, 1.f, "%.2f" },
+            { "Scope picture: edge distortion", RowKind::Number, "ScopePipBulge", nullptr, &bmvr::g_ScopePipBulge, 0.1f, 0.f, 0.6f, "%.1f" },
             { "Scope picture: crosshair", RowKind::Toggle, "ScopePipReticle", &bmvr::g_ScopePipReticle, nullptr, 0, 0, 0, nullptr },
             { "MOUNTED GUNS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Turn per hand move", RowKind::Number, "MountedGunGain", nullptr, &bmvr::g_MountedGunGain, 0.25f, 0.5f, 4.f, "%.2fx" },

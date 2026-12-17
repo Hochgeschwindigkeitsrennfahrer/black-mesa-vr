@@ -92,6 +92,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_ScopePipLens, nullptr },
             { "bmvr_scope_pip_eyebox", "VR: scope picture test: darken for an eye off the scope's axis (1 real scope, 0 never)",
               Kind::Float, 0.f, 1.f, nullptr, &g_ScopePipEyebox },
+            { "bmvr_scope_pip_bulge", "VR: scope picture test: picture squeezed toward the rim like through a curved lens (0 = none)",
+              Kind::Float, 0.f, 0.6f, nullptr, &g_ScopePipBulge },
             { "bmvr_scope_pip_reticle", "VR: scope picture test: crosshair in the picture",
               Kind::Bool, 0.f, 1.f, &g_ScopePipReticle, nullptr },
             { "bmvr_scope_follows_gun", "VR: zoomed crossbow view follows the gun's aim instead of the head",

@@ -23247,10 +23247,11 @@ bool VR::ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles)
 void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector eyes[3], const Vector& fwd,
     const Vector& right, const Vector& up, const float ndc[6], float zNear, float zFar, float blend, UINT w, UINT h)
 {
-    // v_crossbow's own lens (mesh "xbow_scope"): a disc on bone_scope, x 0.15
-    // (rim) to 0.31, middle (0, 0.01), radius 0.86. Just behind it, so it
-    // covers the glass and the tube round it still covers the picture.
-    constexpr float kLensX = 0.13f, kLensZ = 0.01f, kLensR = 0.87f;
+    // v_crossbow's own lens (mesh "xbow_scope") on bone_scope: a dome toward
+    // the eye, x 0.154 in the middle to 0.31 at the rim (0.154 + 0.213 r^2),
+    // axis (0, 0.01), radius 0.86. The same dome just on the eye's side of it,
+    // so it covers the glass and the tube round it still covers the picture.
+    constexpr float kLensX = 0.13f, kLensZ = 0.01f, kLensR = 0.87f, kLensDome = 0.213f * kLensR * kLensR;
     Vector f(bone[0], bone[4], bone[8]);
     Vector u(bone[1], bone[5], bone[9]);
     const Vector bz(bone[2], bone[6], bone[10]);
@@ -23305,7 +23306,7 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
             const float rad = static_cast<float>(i) / kRings;
             const float a = static_cast<float>(j % kSegs) / kSegs * 6.2831853f;
             const float px = rad * std::cos(a), py = rad * std::sin(a);
-            const Vector d = centre + r * (px * radius) + u * (py * radius) - eyeOrig;
+            const Vector d = centre + f * (kLensDome * scale * rad * rad) + r * (px * radius) + u * (py * radius) - eyeOrig;
             const float z = d.Dot(fwd);
             V& v = grid[i][j];
             v.rhw = 0.f;
@@ -23319,8 +23320,10 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
             const float edge = std::clamp((1.f - std::sqrt(ex * ex + ey * ey)) / 0.15f, 0.f, 1.f);
             const int g = static_cast<int>(edge * edge * (3.f - 2.f * edge) * 255.f);
             v.c = D3DCOLOR_ARGB(alpha, g, g, g);
-            v.tu = std::clamp(0.5f + 0.5f * ex, 0.f, 1.f);
-            v.tv = std::clamp(0.5f - 0.5f * ey, 0.f, 1.f);
+            const float e2 = (std::min)(ex * ex + ey * ey, 1.f);
+            const float bend = 0.5f * (1.f + bmvr::g_ScopePipBulge * e2 * e2) / (1.f + bmvr::g_ScopePipBulge);
+            v.tu = std::clamp(0.5f + bend * ex, 0.f, 1.f);
+            v.tv = std::clamp(0.5f - bend * ey, 0.f, 1.f);
         }
     }
     int k = 0;
@@ -23388,7 +23391,8 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
         C v[4];
         for (int i = 0; i < 4; ++i)
         {
-            const Vector d = plane + r * ((xs[i] + offX) * radius) + u * ((ys[i] + offY) * radius) - eyeOrig;
+            const float qx = xs[i] + offX, qy = ys[i] + offY;
+            const Vector d = plane + f * (kLensDome * scale * (qx * qx + qy * qy)) + r * (qx * radius) + u * (qy * radius) - eyeOrig;
             const float z = d.Dot(fwd);
             if (z <= n)
                 return;
