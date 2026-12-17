@@ -1,3 +1,5 @@
+#include <cstdlib>
+
 #include "dxvk_image.h"
 
 #include "dxvk_device.h"
@@ -412,6 +414,16 @@ namespace dxvk {
       Logger::err("Failed to create shared resource: Sharing sparse resources not supported");
       return false;
     }
+
+    // BMVR, test only: act like a driver that refuses KMT handles (Intel Arc on Windows, issue #44).
+    // 1 = KMT refused, 2 = every handle type refused.
+    static const int s_bmvrTestRefuse = []() {
+      const char* env = std::getenv("BMVR_TEST_REFUSE_KMT");
+      return env ? std::atoi(env) : 0;
+    }();
+
+    if (unlikely(s_bmvrTestRefuse && (s_bmvrTestRefuse > 1 || sharingInfo.type == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT_BIT)))
+      return false;
 
     DxvkFormatQuery formatQuery = { };
     formatQuery.format = createInfo.format;

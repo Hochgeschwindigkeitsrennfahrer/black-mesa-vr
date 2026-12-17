@@ -6554,6 +6554,48 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         }
     }
 
+    // The game's texture handle, ready to import. KMT handles are valid in every process. NT handles
+    // (OPAQUE_WIN32, only sent when the driver refuses KMT: Intel Arc, issue #44) belong to the game:
+    // copy it here and close the copy after the import. Their upper 32 bits are a serial, see
+    // D3D9CommonTexture::CreateNtSharedImage.
+    struct GameTextureHandle
+    {
+        HANDLE value = nullptr;
+        bool copied = false;
+
+        GameTextureHandle(const L4D2VROpenXrSharedTextureDesc& desc, VkExternalMemoryHandleTypeFlagBits type,
+            DWORD gamePid, Logger& log)
+        {
+            if (type != VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT)
+            {
+                value = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(desc.kmtHandle));
+                return;
+            }
+            const HANDLE source = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(static_cast<uint32_t>(desc.kmtHandle)));
+            const HANDLE game = OpenProcess(PROCESS_DUP_HANDLE, FALSE, gamePid);
+            copied = game && DuplicateHandle(game, source, GetCurrentProcess(), &value, 0, FALSE, DUPLICATE_SAME_ACCESS);
+            const DWORD error = copied ? 0 : GetLastError();
+            if (game)
+                CloseHandle(game);
+            if (!copied)
+            {
+                value = nullptr;
+                log.Print("Copying the game's texture handle 0x%llX failed (pid=%lu open=%d err=%lu)",
+                    static_cast<unsigned long long>(desc.kmtHandle), static_cast<unsigned long>(gamePid),
+                    game ? 1 : 0, static_cast<unsigned long>(error));
+            }
+        }
+
+        ~GameTextureHandle()
+        {
+            if (copied)
+                CloseHandle(value);
+        }
+
+        GameTextureHandle(const GameTextureHandle&) = delete;
+        GameTextureHandle& operator=(const GameTextureHandle&) = delete;
+    };
+
     class OpenXrVulkanSubmitProbe
     {
     public:
@@ -6568,6 +6610,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             m_SwapProjectionEyesOption = options.swapProjectionEyes;
             m_WantHandTracking = options.enableHandTracking;
             m_Bridge.Open(options.mappingName, m_Log);
+            m_ParentPid = options.parentPid;
             m_ParentProcess = OpenParentProcess(options.parentPid);
 
             if (!LoadOpenXrLoader())
@@ -8674,7 +8717,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 ? static_cast<VkExternalMemoryHandleTypeFlagBits>(desc.handleType)
                 : VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT_BIT;
             const VkFormat format = static_cast<VkFormat>(desc.format);
-            const HANDLE handle = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(desc.kmtHandle));
+            const GameTextureHandle gameHandle(desc, handleType, m_ParentPid, m_Log);
+            const HANDLE handle = gameHandle.value;
+            if (!handle)
+                return false;
 
             std::array<VkFormat, 2> viewFormats = {};
             const uint32_t viewFormatCount = BuildMutableViewFormats(format, viewFormats);
@@ -8723,7 +8769,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
             uint32_t memoryTypeIndex = 0;
             uint32_t typeBits = memoryRequirements.memoryTypeBits;
-            if (handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT_BIT)
+            // The properties query is not allowed for opaque handles (KMT or NT).
+            if (handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT_BIT &&
+                handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT)
             {
                 VkMemoryWin32HandlePropertiesKHR handleProperties{ VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR };
                 vkResult = m_Vk.vkGetMemoryWin32HandlePropertiesKHR(m_VkDevice, handleType, handle, &handleProperties);
@@ -8739,7 +8787,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             }
             else
             {
-                m_Log.Print("Skipping memory handle properties query for KMT eye=%u; using image memoryTypeBits=0x%X",
+                m_Log.Print("Skipping memory handle properties query for opaque handle eye=%u; using image memoryTypeBits=0x%X",
                     eyeIndex, memoryRequirements.memoryTypeBits);
             }
             if (!FindMemoryType(typeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, memoryTypeIndex))
@@ -8969,7 +9017,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 ? static_cast<VkExternalMemoryHandleTypeFlagBits>(desc.handleType)
                 : VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT_BIT;
             const VkFormat format = static_cast<VkFormat>(desc.format);
-            const HANDLE handle = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(desc.kmtHandle));
+            const GameTextureHandle gameHandle(desc, handleType, m_ParentPid, m_Log);
+            const HANDLE handle = gameHandle.value;
+            if (!handle)
+                return false;
 
             std::array<VkFormat, 2> viewFormats = {};
             const uint32_t viewFormatCount = BuildMutableViewFormats(format, viewFormats);
@@ -9018,7 +9069,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
             uint32_t memoryTypeIndex = 0;
             uint32_t typeBits = memoryRequirements.memoryTypeBits;
-            if (handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT_BIT)
+            // The properties query is not allowed for opaque handles (KMT or NT).
+            if (handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT_BIT &&
+                handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT)
             {
                 VkMemoryWin32HandlePropertiesKHR handleProperties{ VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR };
                 vkResult = m_Vk.vkGetMemoryWin32HandlePropertiesKHR(m_VkDevice, handleType, handle, &handleProperties);
@@ -11820,6 +11873,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         bool m_DownsampleBox = false;
         std::array<VkDescriptorSet, kBlitDescriptorSetCount> m_BlitDescriptorSets{};
         HANDLE m_ParentProcess = nullptr;
+        DWORD m_ParentPid = 0;
         std::vector<XrViewConfigurationView> m_ViewConfigs;
         std::vector<VulkanEyeSwapchain> m_Eyes;
         std::array<VulkanGameEyeTexture, L4D2VR_OPENXR_EYE_COUNT> m_GameEyes;

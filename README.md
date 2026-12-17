@@ -158,6 +158,8 @@ defaults reach you with each update.
 - **Black Mesa on Steam**, up to date on the default branch (no beta). On **Linux** use the **Proton** version
   of the game (Properties → Compatibility), not a native build.
 - A PC VR headset with an **OpenXR runtime**: SteamVR, Meta Link, Virtual Desktop (VDXR), WMR and others.
+- An AMD, NVIDIA or **Intel Arc** graphics card. Arc support is new: confirmed by a player on an Arc B580 (Windows,
+  Virtual Desktop).
 
 ### Steps
 1. **Quit Black Mesa.** A running game does not pick up the new files.

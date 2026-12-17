@@ -81,6 +81,12 @@ namespace dxvk {
     // device reports binds of such textures (SetTexture) to the mod.
     bool m_bmvrShared = false;
 
+    // BMVR: NT handle of a shared texture, only when the driver refuses the normal KMT one
+    // (Intel Arc on Windows, issue #44). Value for the OpenXR helper = handle | serial << 32: Windows
+    // reuses handle numbers, the serial keeps the helper from taking a new texture for one it already opened.
+    mutable HANDLE   m_bmvrNtHandle = nullptr;
+    mutable uint64_t m_bmvrNtValue  = 0;
+
     D3D9CommonTexture(
             D3D9DeviceEx*             pDevice,
             IUnknown*                 pInterface,
@@ -587,6 +593,12 @@ namespace dxvk {
             VkImageUsageFlags         Usage) const;
 
     void ExportImageInfo();
+
+    /**
+     * \brief BMVR: same image, shared through an NT handle
+     * \returns nullptr if the driver refuses that too
+     */
+    Rc<DxvkImage> CreateNtSharedImage(DxvkImageCreateInfo imageInfo) const;
 
   };
 
