@@ -847,6 +847,14 @@ public:
     // Heavy lift (g_GunWeightLift): two-hand -> one-hand edge, time of the last release.
     bool m_GunWeightWasTwoHand = false;
     long long m_GunWeightReleaseUs = 0;
+    // Release hold (g_GunWeightReleaseHold): turn (axis * rad, tracking space) from the
+    // gun hand's aim to where the gun is held after letting go; its size at release,
+    // fade progress 0..1, and the gun hand's aim last frame (wrist turns take it up).
+    Vector m_GunWeightHold{};
+    float m_GunWeightHoldStart = 0.f;
+    float m_GunWeightHoldT = 0.f;
+    Vector m_GunWeightPrevAim[3]{};
+    bool m_GunWeightPrevAimValid = false;
     void ApplyGunWeight();
     // Gun HUD turn (TwoHandGunHudAngles): from the one-hand basis to the drawn one.
     void SetGunHudTurn(const Vector from[3], const Vector to[3], const Vector& gunTracking);

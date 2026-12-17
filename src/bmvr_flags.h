@@ -1246,6 +1246,13 @@ namespace bmvr
     // weightless): one hand, the spring lifts the muzzle slower than it lets it fall
     // (stronger with weight and droop), and a long gun dips as the support hand lets go.
     extern bool g_GunWeightLift;
+    // GunWeightReleaseHold (user 2026-12-17: letting go of the support hand still lifted a
+    // heavy gun, despite the droop; the right wrist drifts while two hands aim): the gun
+    // stays where the two-hand aim left it, the gap to the wrist's aim fades out over
+    // GunWeightReleaseSec (smoothstep); turning the wrist toward the gun takes up the gap
+    // with a share that grows as it closes (30 % -> 100 % of the wrist's turn).
+    extern bool g_GunWeightReleaseHold;
+    extern float g_GunWeightReleaseSec;
     // RecoilReturn (user 2026-12-15: in an MP5 burst the muzzle pulled back down between shots
     // faster than expected): while a burst plays (0.12 s after a kick) the spring brings the
     // gun back at this share of its speed (same damping ratio), easing to full over 0.35 s.

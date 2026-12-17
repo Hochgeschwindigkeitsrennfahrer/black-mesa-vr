@@ -382,6 +382,10 @@ namespace
             { "Gun weight: fine aim stays crisp", RowKind::Toggle, "GunWeightCrisp", &bmvr::g_GunWeightCrisp, nullptr, 0, 0, 0, nullptr },
             { "Gun weight: one-hand droop", RowKind::Number, "GunWeightDroop", nullptr, &bmvr::g_GunWeightDroop, 0.5f, 0.f, 12.f, "%.1f\xB0" },
             { "Gun weight: heavy lift, dip on letting go", RowKind::Toggle, "GunWeightLift", &bmvr::g_GunWeightLift, nullptr, 0, 0, 0, nullptr },
+            // Letting go of the support hand: the gun stays where two hands held it and
+            // eases onto the gun hand's aim over the seconds below (user 2026-12-17).
+            { "Gun weight: hold aim on letting go", RowKind::Toggle, "GunWeightReleaseHold", &bmvr::g_GunWeightReleaseHold, nullptr, 0, 0, 0, nullptr },
+            { "Gun weight: ease onto gun hand", RowKind::Number, "GunWeightReleaseSec", nullptr, &bmvr::g_GunWeightReleaseSec, 0.25f, 0.25f, 8.f, "%.2f s" },
             // Slower way back down during a burst (user 2026-12-15), 1.00 = old.
             { "Recoil return speed in a burst", RowKind::Number, "RecoilReturn", nullptr, &bmvr::g_RecoilReturn, 0.05f, 0.1f, 1.f, "%.2fx" },
             // Developer: the rows above become that preset (config GunFeelLight/Standard/Heavy,
@@ -1006,6 +1010,7 @@ namespace
             "FastFireAfterReload", "CrowbarFastRefire", "ShotgunSlamFire",
             "RideYawSmoothSec", "WeaponMenuOldLook",
             "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "RecoilReturn",
+            "GunWeightReleaseHold", "GunWeightReleaseSec",
         };
         for (const char* d : kDev)
             if (std::strcmp(k, d) == 0)
@@ -2476,8 +2481,10 @@ namespace
             return !g_MotionSmoothing;
         if (is({ "VrRecoilScale", "VrRecoilTwoHand", "RecoilClimb", "RecoilClimbTwoHand", "RecoilClimbShots", "RecoilClimbWander" }))
             return !g_VrRecoil;
-        if (is({ "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "RecoilReturn" }))
+        if (is({ "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "RecoilReturn", "GunWeightReleaseHold" }))
             return g_GunWeight <= 0.f;
+        if (is({ "GunWeightReleaseSec" }))
+            return g_GunWeight <= 0.f || !g_GunWeightReleaseHold;
         if (is({ "VrCrosshairScale" }))
             return AimMarkerMode() == 0;
         if (is({ "VrLaserWidth" }))

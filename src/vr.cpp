@@ -18762,6 +18762,8 @@ void VR::ApplyGunWeight()
         m_GunWeightSim = false;
         m_GunWeightLive.store(false, std::memory_order_relaxed);
         m_GunWeightKickDeg.store(0.f, std::memory_order_relaxed);
+        m_GunWeightHold = Vector(0.f, 0.f, 0.f);
+        m_GunWeightPrevAimValid = false;
         return;
     }
 
@@ -18791,6 +18793,9 @@ void VR::ApplyGunWeight()
         }
     }
 
+    // The gun hand's aim (with droop) before the release hold turns it.
+    const Vector aimRaw[3] = { Tt[0], Tt[1], Tt[2] };
+
     Vector* S = m_GunWeightBasis;
     if (!m_GunWeightSim || key != m_GunWeightKey || dt <= 0.f || dt > 0.1f)
     {
@@ -18803,6 +18808,7 @@ void VR::ApplyGunWeight()
         m_GunWeightKickDeg.store(0.f, std::memory_order_relaxed);
         m_GunWeightWasTwoHand = twoHand;
         m_GunWeightReleaseUs = 0;
+        m_GunWeightHold = Vector(0.f, 0.f, 0.f);
     }
     else
     {
@@ -18832,6 +18838,75 @@ void VR::ApplyGunWeight()
                     m_GunWeightAngVel += ax * (dipDeg * level * (3.14159265f / 180.f) * w / 0.44f);
                 Game::logMsg("Gun weight: support hand let go, dip %.1f deg, lift x%.2f (%s)",
                     dipDeg * level, liftScale, key.c_str());
+            }
+        }
+        // Release hold (g_GunWeightReleaseHold, user 2026-12-17): with two hands the gun
+        // aims along the hands' line and the gun hand's wrist is free to drift (mostly up),
+        // so letting go turned the gun onto that drifted aim: a heavy gun went up despite
+        // the droop. Now the gun stays where two hands held it: the target is the wrist's
+        // aim turned by the gap at release; the gap fades out over GunWeightReleaseSec
+        // (smoothstep: a tired wrist lifting it back), and a wrist turn toward the gun takes
+        // up the gap with a share that grows as it closes (30 % -> 100 % of the turn: the
+        // gun answers at once, no dead spot, and is fully on the hand when the gap is gone).
+        if (twoHand)
+            m_GunWeightHold = Vector(0.f, 0.f, 0.f);
+        if (m_GunWeightWasTwoHand && !twoHand)
+        {
+            // Turn taking the wrist's aim onto the gun: sum(T_i x S_i) = 2 sin(a) k.
+            const Vector sx = CrossProduct(Tt[0], S[0]) + CrossProduct(Tt[1], S[1]) + CrossProduct(Tt[2], S[2]);
+            const float cs = (Tt[0].Dot(S[0]) + Tt[1].Dot(S[1]) + Tt[2].Dot(S[2]) - 1.f) * 0.5f;
+            const float sl = sx.Length();
+            const float a = std::atan2(sl * 0.5f, cs);
+            // Muzzle height of the gun vs the wrist's aim (+ = the wrist aims higher,
+            // i.e. the gun went up on letting go before this).
+            const float rise = (std::asin(std::clamp(Tt[0].z, -1.f, 1.f)) - std::asin(std::clamp(S[0].z, -1.f, 1.f))) * 57.2957795f;
+            const bool hold = bmvr::g_GunWeightReleaseHold && sl > 1e-6f && a > 0.2f * 3.14159265f / 180.f
+                && a < 30.f * 3.14159265f / 180.f;
+            m_GunWeightHold = hold ? sx * (a / sl) : Vector(0.f, 0.f, 0.f);
+            m_GunWeightHoldStart = hold ? a : 0.f;
+            m_GunWeightHoldT = 0.f;
+            static int s_holdLines = 0;
+            if (s_holdLines < 60)
+            {
+                ++s_holdLines;
+                Game::logMsg("Gun weight: letting go, gun hand aims %.1f deg from the gun (muzzle %+.1f deg %s), %s (%s)",
+                    a * 57.2957795f, rise, rise >= 0.f ? "higher" : "lower",
+                    hold ? "held, eases over the set time" : (bmvr::g_GunWeightReleaseHold ? "not held (out of range)" : "hold off"),
+                    key.c_str());
+            }
+        }
+        if (!twoHand && m_GunWeightHoldStart > 0.f && m_GunWeightHold.LengthSqr() > 0.f)
+        {
+            float mag = m_GunWeightHold.Length();
+            Vector k = m_GunWeightHold * (1.f / mag);
+            // Wrist turn since last frame toward the gun (sum(P_i x T_i) / 2 = sin(a) k).
+            if (m_GunWeightPrevAimValid)
+            {
+                const Vector dW = (CrossProduct(m_GunWeightPrevAim[0], aimRaw[0]) + CrossProduct(m_GunWeightPrevAim[1], aimRaw[1])
+                    + CrossProduct(m_GunWeightPrevAim[2], aimRaw[2])) * 0.5f;
+                const float along = dW.Dot(k);
+                if (along > 0.f)
+                {
+                    const float follow = std::clamp(1.f - 0.7f * mag / m_GunWeightHoldStart, 0.3f, 1.f);
+                    mag = (std::max)(0.f, mag - along * (1.f - follow));
+                }
+            }
+            // Fade over time: smoothstep from 1 to 0 over GunWeightReleaseSec.
+            auto remain = [](float t) { t = std::clamp(t, 0.f, 1.f); return 1.f - t * t * (3.f - 2.f * t); };
+            const float r0 = remain(m_GunWeightHoldT);
+            m_GunWeightHoldT += dt / std::clamp(bmvr::g_GunWeightReleaseSec, 0.25f, 8.f);
+            const float r1 = remain(m_GunWeightHoldT);
+            mag = r0 > 1e-4f ? mag * (r1 / r0) : 0.f;
+            if (mag < 0.02f * 3.14159265f / 180.f || m_GunWeightHoldT >= 1.f)
+            {
+                m_GunWeightHold = Vector(0.f, 0.f, 0.f);
+                m_GunWeightHoldStart = 0.f;
+            }
+            else
+            {
+                m_GunWeightHold = k * mag;
+                for (Vector& v : Tt)
+                    v = rot(v, k, mag);
             }
         }
         m_GunWeightWasTwoHand = twoHand;
@@ -18891,6 +18966,8 @@ void VR::ApplyGunWeight()
                 for (int i = 0; i < 3; ++i)
                     S[i] = Tt[i];
                 m_GunWeightAngVel = Vector(0.f, 0.f, 0.f);
+                m_GunWeightHold = Vector(0.f, 0.f, 0.f);
+                m_GunWeightHoldStart = 0.f;
                 break;
             }
             const Vector err = sl > 1e-6f ? sx * (a / sl) : Vector(0.f, 0.f, 0.f);
@@ -18972,6 +19049,9 @@ void VR::ApplyGunWeight()
         S[2] = CrossProduct(S[1], S[0]);
         VectorNormalize(S[2]);
     }
+    for (int i = 0; i < 3; ++i)
+        m_GunWeightPrevAim[i] = aimRaw[i];
+    m_GunWeightPrevAimValid = true;
     m_GunWeightLive.store(true, std::memory_order_relaxed);
 
     Vector Sw[3] = { S[0], S[1], S[2] };
