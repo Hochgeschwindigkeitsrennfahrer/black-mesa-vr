@@ -14,6 +14,18 @@
 
 class Game;
 
+namespace bmvr::staticprops
+{
+    // Static props whose collision is turned 90 degrees against what is drawn
+    // (the lever cabinet's cover door and handle): an invisible slab in empty
+    // air, no wall for the hands and the gun. Found with the ladder props,
+    // in the same read of the map's static prop lump.
+    bool HasMisplaced();
+    // True for such a prop's handle entity, as the engine gives it to a trace
+    // filter of type TRACE_EVERYTHING_FILTER_PROPS. Any other entity: false.
+    bool IsMisplaced(const void* handleEntity);
+}
+
 namespace bmvr::ladders
 {
     struct Rung

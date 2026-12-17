@@ -14,6 +14,7 @@
 #include "trace.h"
 #include "bmvr_flags.h"
 #include "vr_engine_offhand.h"
+#include "vr_ladder_rungs.h"
 #include "vr_mag_reload.h"
 #include <algorithm>
 #include <cmath>
@@ -38,9 +39,15 @@ namespace
             : CTraceFilterSkipTwoEntities(player, vm, 0, carried), m_VR(vr) {}
         bool ShouldHitEntity(IHandleEntity* ent, int mask) override
         {
-            if (!CTraceFilterSkipTwoEntities::ShouldHitEntity(ent, mask) || m_VR->IsCarriedPart(ent) || m_VR->IsLeverBox(ent))
+            if (!CTraceFilterSkipTwoEntities::ShouldHitEntity(ent, mask) || bmvr::staticprops::IsMisplaced(ent) || m_VR->IsCarriedPart(ent) || m_VR->IsLeverBox(ent))
                 return false;
             return m_VR->m_HandTracePropsSolid || !(ent && m_VR->IsGunPassProp(ent));
+        }
+        // The engine asks a filter about static props only with this type, so
+        // only on maps that have one to skip.
+        TraceType GetTraceType() const override
+        {
+            return bmvr::staticprops::HasMisplaced() ? TraceType::TRACE_EVERYTHING_FILTER_PROPS : TraceType::TRACE_EVERYTHING;
         }
 
     protected:

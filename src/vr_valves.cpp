@@ -949,6 +949,7 @@ void VR::PhysicalValveServerTick(void* player)
     };
     static std::vector<int> s_valves;     // usable valve indices on this map
     static std::vector<RotWheel> s_rotWheels;   // valves that are buttons to the game (state kept across scans)
+    static std::vector<int> s_covers;           // cover door props of lever cabinets (kLeverCover)
     static std::vector<Lever> s_levers;   // levers on this map (driving state kept across scans)
     static ULONGLONG s_scanMs = 0;
     static size_t s_loggedCount = static_cast<size_t>(-1);
@@ -992,6 +993,7 @@ void VR::PhysicalValveServerTick(void* player)
             s_driven.clear();
             s_valves.clear();
             s_rotWheels.clear();
+            s_covers.clear();
             g_HandOnlyCount.store(0, std::memory_order_release);
             g_LeverBoxCount.store(0, std::memory_order_release);
             s_loggedCount = static_cast<size_t>(-1);
@@ -1080,6 +1082,9 @@ void VR::PhysicalValveServerTick(void* player)
             }
         }
         s_rotWheels.swap(rotWheels);
+        s_covers.clear();
+        for (const Found& c : covers)
+            s_covers.push_back(c.index);
         // Each pivot takes the nearest usable button within reach.
         std::vector<Lever> levers;
         if (bmvr::g_PhysicalLevers && SetLocalAnglesFn())
@@ -1184,10 +1189,17 @@ void VR::PhysicalValveServerTick(void* player)
 
     {
         int n = 0;
+        auto add = [&](int index) {
+            if (const void* ce = index && n < kLeverBoxMax ? m_Game->GetClientEntity(index) : nullptr)
+                g_LeverBox[n++].store(ce, std::memory_order_relaxed);
+        };
         for (const Lever& l : s_levers)
-            for (int index : { l.door, l.button, l.child, l.cover })
-                if (const void* ce = index && n < kLeverBoxMax ? m_Game->GetClientEntity(index) : nullptr)
-                    g_LeverBox[n++].store(ce, std::memory_order_relaxed);
+            for (int index : { l.door, l.button, l.child })
+                add(index);
+        // Every cover door, also on a cabinet without a lever the hands own:
+        // its collision is never where it is drawn.
+        for (int index : s_covers)
+            add(index);
         g_LeverBoxCount.store(n, std::memory_order_release);
     }
 
