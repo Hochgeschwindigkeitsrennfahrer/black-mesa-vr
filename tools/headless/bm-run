@@ -15,7 +15,7 @@
 #      Every mode unlocks a locked desktop first (see below).
 #      BMVR_LAVAPIPE (dir with a 32-bit lavapipe ICD; crashes on map load since 2026-10-12)
 #      BMVR_DISPLAY (:78)  BMVR_SCREEN  BMVR_W/BMVR_H (window, default 1920x1080 = the player's own setup)
-#      BMVR_NEWUI=1 (no -oldgameui)
+#      BMVR_OLDUI=1 (-oldgameui; default = the game's new UI, what players use. The new UI has its own D3D9 device + thread)
 #      BMVR_DLLOVERRIDES (WINEDLLOVERRIDES for the game; default d3d9=n,b, empty = unset)
 #      BMVR_REAL_ARGS=1 (exactly the player's launch arguments: no -w/-h/-noborder/-nosound; the size comes from videoconfig)
 #      BMVR_PUT="src:game/relative/dst ..." (extra files for the run, e.g. a test cfg to +exec; never in the real folder)
@@ -218,9 +218,10 @@ export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
 if [[ -n ${BMVR_DLLOVERRIDES-d3d9=n,b} ]]; then export WINEDLLOVERRIDES="${BMVR_DLLOVERRIDES-d3d9=n,b}"; else unset WINEDLLOVERRIDES; fi
 export BMVR_TESTDIR="Z:${out//\//\\}"
 
-# BMVR_NEWUI=1: Black Mesa's new (QML) game UI instead of -oldgameui
-ui_arg=-oldgameui
-[[ -n ${BMVR_NEWUI:-} ]] && ui_arg=
+# Default: Black Mesa's new (QML) game UI, as the players run it. BMVR_OLDUI=1: -oldgameui. Until 2026-12-17 the
+# old UI was the default, which hid a hang that needed the new UI's own D3D9 device.
+ui_arg=
+[[ -n ${BMVR_OLDUI:-} ]] && ui_arg=-oldgameui
 
 if [[ -n ${BMVR_REAL_ARGS:-} ]]; then
 	launch_args=(-steam -heapsize 524288 -processheap -high -novid -windowed $ui_arg -enabledxvk)

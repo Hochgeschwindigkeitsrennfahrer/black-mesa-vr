@@ -5,6 +5,7 @@
 
 #include <Windows.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -62,7 +63,15 @@ namespace bmvr::worldtrace
         std::mutex g_Mutex;                 // ring contents, names, lines
         Frame g_Ring[kFrames];
         uint32_t g_Index = 1;               // frame being recorded
-        int g_Eye = 0;                      // playback thread
+        // The ring, g_Mat and the name maps are filled without a lock, so only by the
+        // thread that began the eye. The game's new menu draws with its own D3D9
+        // device on another thread: two threads growing recs freed the same buffer
+        // twice and hung the game in the heap at the end of a load (2026-12-17).
+        std::atomic<int> g_Eye{ 0 };
+        std::atomic<DWORD> g_Owner{ 0 };
+        std::atomic<uint32_t> g_Foreign{ 0 };        // draws from other threads, ignored
+        std::atomic<uint32_t> g_ForeignBinds{ 0 };   // material binds from other threads, ignored
+        bool OwnThread() { return g_Owner.load(std::memory_order_relaxed) == GetCurrentThreadId(); }
         uint16_t g_Mat = 0;
         std::vector<std::string> g_Names{ "(none)" };
         std::unordered_map<std::string, uint16_t> g_NameIds;
@@ -361,18 +370,30 @@ namespace bmvr::worldtrace
 
     bool InFrame()
     {
-        return g_On && g_Eye != 0;
+        if (!g_On || g_Eye.load(std::memory_order_acquire) == 0)
+            return false;
+        if (OwnThread())
+            return true;
+        if (g_Foreign.fetch_add(1, std::memory_order_relaxed) == 0)
+            Game::logMsg("worldtrace: ignoring draws from another thread (tid=%lu) during an eye", GetCurrentThreadId());
+        return false;
     }
 
     void EyeBegin(int eye)
     {
-        g_Eye = g_On ? eye : 0;
+        g_Owner.store(GetCurrentThreadId(), std::memory_order_relaxed);
+        g_Eye.store(g_On ? eye : 0, std::memory_order_release);
     }
 
     void NoteMaterial(const char* name)
     {
-        if (!g_On)
+        if (!g_On || g_Eye.load(std::memory_order_acquire) == 0)
             return;
+        if (!OwnThread())
+        {
+            g_ForeignBinds.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
         if (!name || !*name)
         {
             g_Mat = 0;
@@ -514,8 +535,8 @@ namespace bmvr::worldtrace
         {
             if (g_File)
                 std::fflush(g_File);
-            Game::logMsg("worldtrace (10 s): %u frames, %u with one-frame draw changes, %u with view changes, pipelines skipped %u, waited %u (%.1f ms), draws now %zu",
-                g_SumFrames, g_SumBlips, g_SumViews, g_SumSkips, g_SumWaits, g_SumWaitMs, f.recs.size());
+            Game::logMsg("worldtrace (10 s): %u frames, %u with one-frame draw changes, %u with view changes, pipelines skipped %u, waited %u (%.1f ms), draws now %zu, ignored from other threads: %u draws, %u binds",
+                g_SumFrames, g_SumBlips, g_SumViews, g_SumSkips, g_SumWaits, g_SumWaitMs, f.recs.size(), g_Foreign.load(std::memory_order_relaxed), g_ForeignBinds.load(std::memory_order_relaxed));
             uint32_t quiet = 0;
             for (auto it = g_Noise.begin(); it != g_Noise.end();)
             {
