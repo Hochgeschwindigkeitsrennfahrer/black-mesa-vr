@@ -23193,9 +23193,11 @@ void VR::UpdateScopePip(const Vector& setupOrigin)
         }
     }
     m_ScopeNearClip = dist < (wasNear ? 20.f : 16.f);
-    // Mode 1: from the glass at ~43 cm from the nearest eye to the full
-    // picture at ~28 cm.
-    const float t = std::clamp((17.f - dist) / 6.f, 0.f, 1.f);
+    // Mode 1: from the glass at the start distance from the nearest eye to the
+    // full picture one fade length closer, at the latest 5 cm from the eye.
+    const float distCm = dist / m_VRScale * 100.f;
+    const float fadeCm = std::clamp(bmvr::g_ScopePipFadeCm, 1.f, (std::max)(1.f, bmvr::g_ScopePipStartCm - 5.f));
+    const float t = std::clamp((bmvr::g_ScopePipStartCm - distCm) / fadeCm, 0.f, 1.f);
     m_ScopePipBlend = bmvr::g_ScopePip >= 1.5f ? 1.f : t * t * (3.f - 2.f * t);
     m_ScopePipOn = seen && m_ScopePipBlend > 0.004f;
     if (m_ScopePipOn && !was)

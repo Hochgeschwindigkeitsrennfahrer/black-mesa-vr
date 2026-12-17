@@ -397,6 +397,8 @@ namespace bmvr
     float g_ScopePipEvery = 1.f;
     float g_ScopePipCoarse = 1.f;
     bool g_ScopePipMsaa = false;
+    float g_ScopePipStartCm = 44.f;
+    float g_ScopePipFadeCm = 16.f;
     bool g_ScopePipLens = true;
     float g_ScopePipEyebox = 0.f;
     bool g_ScopePipReticle = true;
@@ -1617,6 +1619,10 @@ namespace bmvr
                 g_ScopePipCoarse = std::clamp(std::round(static_cast<float>(atof(val))), 0.f, 2.f);
             else if (std::strcmp(n, "ScopePipMsaa") == 0)
                 g_ScopePipMsaa = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "ScopePipStartCm") == 0)
+                g_ScopePipStartCm = std::clamp(static_cast<float>(std::atof(val)), 10.f, 100.f);
+            else if (std::strcmp(n, "ScopePipFadeCm") == 0)
+                g_ScopePipFadeCm = std::clamp(static_cast<float>(std::atof(val)), 2.f, 80.f);
             else if (std::strcmp(n, "ScopePipLens") == 0)
                 g_ScopePipLens = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ScopePipEyebox") == 0)

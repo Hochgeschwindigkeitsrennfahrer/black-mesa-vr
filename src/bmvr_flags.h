@@ -771,6 +771,10 @@ namespace bmvr
     extern float g_ScopePipEvery;
     extern float g_ScopePipCoarse;
     extern bool g_ScopePipMsaa;
+    // Mode 1's fade, in cm between the lens and the nearest eye: starts at
+    // ScopePipStartCm, full picture ScopePipFadeCm closer.
+    extern float g_ScopePipStartCm;
+    extern float g_ScopePipFadeCm;
     // ScopePipLens: the picture on the crossbow's own lens. ScopePipEyebox:
     // how much an eye off the scope's axis darkens it (1 = like a real scope,
     // 0 = never).

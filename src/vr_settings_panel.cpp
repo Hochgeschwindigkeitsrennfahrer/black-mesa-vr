@@ -517,6 +517,8 @@ namespace
             { "Raise distance", RowKind::Number, "ScopeRaiseMeters", nullptr, &bmvr::g_ScopeRaiseMeters, 0.02f, 0.1f, 0.6f, "%.2f m" },
             { "Zoom smoothing", RowKind::Number, "ScopeGunSmoothSec", nullptr, &bmvr::g_ScopeGunSmoothSec, 0.02f, 0.f, 0.5f, "%.2f s" },
             { "Scope picture (0 off, 1 near eye, 2 always)", RowKind::Number, "ScopePip", nullptr, &bmvr::g_ScopePip, 1.f, 0.f, 2.f, "%.0f" },
+            { "Scope picture: fade starts at", RowKind::Number, "ScopePipStartCm", nullptr, &bmvr::g_ScopePipStartCm, 2.f, 10.f, 100.f, "%.0f cm" },
+            { "Scope picture: fade length", RowKind::Number, "ScopePipFadeCm", nullptr, &bmvr::g_ScopePipFadeCm, 2.f, 2.f, 80.f, "%.0f cm" },
             { "Scope picture: field of view", RowKind::Number, "ScopePipFov", nullptr, &bmvr::g_ScopePipFov, 1.f, 2.f, 60.f, "%.0f\xB0" },
             { "Scope picture: every Nth frame", RowKind::Number, "ScopePipEvery", nullptr, &bmvr::g_ScopePipEvery, 1.f, 1.f, 4.f, "%.0f" },
             { "Scope picture: coarse shading", RowKind::Number, "ScopePipCoarse", nullptr, &bmvr::g_ScopePipCoarse, 1.f, 0.f, 2.f, "%.0f" },
