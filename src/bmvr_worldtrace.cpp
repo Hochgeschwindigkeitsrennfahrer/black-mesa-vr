@@ -103,6 +103,135 @@ namespace bmvr::worldtrace
         uint32_t g_SumFrames = 0, g_SumBlips = 0, g_SumSkips = 0, g_SumWaits = 0, g_SumViews = 0;
         double g_SumWaitMs = 0.0, g_SumSince = 0.0;
 
+        // ---- full recorder (see the header) ----
+        // Draws repeat nearly unchanged from frame to frame: each distinct draw is
+        // stored once and a frame is a list of 4-byte ids (32-bit game: no room for more).
+        #pragma pack(push, 4)
+        struct Desc                         // file format, 112 bytes
+        {
+            uint16_t mat, rtW, rtH, dsW, dsH;
+            uint8_t eye, flags;             // flags: 1 dynamic ib, 2 event, 4 model matrix = identity
+            uint32_t fmt, vs, ps, vb, ib, start, prims;
+            int32_t base;
+            uint32_t ds, state, stencil, tex[8], texRest;
+            uint32_t pad[5];
+        };
+        struct RecView                      // file format, 100 bytes: from draw `first` on
+        {
+            uint32_t first;
+            float pos[3], viewProj[16], clip[4];
+            uint32_t eye;
+        };
+        #pragma pack(pop)
+        static_assert(sizeof(Desc) == 112 && sizeof(RecView) == 100);
+        struct RecFrame
+        {
+            uint32_t index = 0, publishId = 0;
+            double ms = 0.0;
+            std::vector<uint32_t> ids;
+            std::vector<RecView> views;
+        };
+        constexpr size_t kMaxDescs = 200000;    // ~22 MB + index; then start over
+        constexpr size_t kMaxRecViews = 96;
+        RecFrame g_Rec[kHistory];
+        std::vector<Desc> g_Descs;
+        std::unordered_map<uint64_t, uint32_t> g_DescIds;
+        uint32_t g_RecResets = 0;
+        int g_MarkNo = 0;
+
+        uint64_t Mix(uint64_t h, uint64_t v);
+
+        void RecAdd(const Desc& d)          // owner thread
+        {
+            RecFrame& f = g_Rec[g_Index % kHistory];
+            if (f.ids.size() >= kMaxDraws)
+                return;
+            uint64_t w[sizeof(Desc) / 8];
+            std::memcpy(w, &d, sizeof(w));
+            uint64_t h = 0x51ull;
+            for (const uint64_t v : w)
+                h = Mix(h, v);
+            const auto it = g_DescIds.find(h);
+            uint32_t id;
+            if (it != g_DescIds.end())
+                id = it->second;
+            else
+            {
+                if (g_Descs.size() >= kMaxDescs)
+                {
+                    g_Descs.clear();
+                    g_DescIds.clear();
+                    for (RecFrame& r : g_Rec)
+                    {
+                        r.index = 0;
+                        r.ids.clear();
+                        r.views.clear();
+                    }
+                    ++g_RecResets;
+                }
+                id = static_cast<uint32_t>(g_Descs.size());
+                g_Descs.push_back(d);
+                g_DescIds.emplace(h, id);
+            }
+            f.ids.push_back(id);
+        }
+
+        void RecDump()                      // owner thread, caller holds g_Mutex
+        {
+            SYSTEMTIME t;
+            GetLocalTime(&t);
+            wchar_t name[96];
+            _snwprintf_s(name, _TRUNCATE, L"\\VR\\worldrec-%04d%02d%02d-%02d%02d%02d-m%d.bin", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, g_MarkNo);
+            wchar_t exe[MAX_PATH] = {};
+            GetModuleFileNameW(nullptr, exe, MAX_PATH);
+            std::wstring path(exe);
+            path.erase(path.find_last_of(L"\\/"));
+            path += name;
+            std::FILE* o = _wfopen(path.c_str(), L"wb");
+            if (!o)
+            {
+                Game::logMsg("worldrec: CANNOT write VR%ls", name + 3);
+                return;
+            }
+            const double t0 = []{ LARGE_INTEGER c, q; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&q); return double(c.QuadPart) * 1000.0 / double(q.QuadPart); }();
+            auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, o); };
+            std::vector<const RecFrame*> fr;
+            for (const RecFrame& r : g_Rec)
+                if (r.index && r.index <= g_Index)
+                    fr.push_back(&r);
+            std::sort(fr.begin(), fr.end(), [](const RecFrame* a, const RecFrame* b) { return a->index < b->index; });
+            std::fwrite("BMWREC1\0", 8, 1, o);
+            u32(static_cast<uint32_t>(g_Names.size()));
+            u32(static_cast<uint32_t>(g_Descs.size()));
+            u32(static_cast<uint32_t>(fr.size()));
+            u32(static_cast<uint32_t>(g_MarkNo));
+            for (const std::string& n : g_Names)
+            {
+                u32(static_cast<uint32_t>(n.size()));
+                std::fwrite(n.data(), 1, n.size(), o);
+            }
+            std::fwrite(g_Descs.data(), sizeof(Desc), g_Descs.size(), o);
+            for (const RecFrame* r : fr)
+            {
+                u32(r->index);
+                u32(r->publishId);
+                std::fwrite(&r->ms, 8, 1, o);
+                u32(static_cast<uint32_t>(r->ids.size()));
+                u32(static_cast<uint32_t>(r->views.size()));
+                std::fwrite(r->ids.data(), 4, r->ids.size(), o);
+                std::fwrite(r->views.data(), sizeof(RecView), r->views.size(), o);
+            }
+            const bool bad = std::ferror(o) != 0;
+            const long size = std::ftell(o);
+            const bool closed = std::fclose(o) == 0;
+            LARGE_INTEGER c, q;
+            QueryPerformanceCounter(&c);
+            QueryPerformanceFrequency(&q);
+            Game::logMsg("worldrec: %s VR%ls, %zu frames, %zu distinct draws, %.1f MB, %.0f ms, table resets %u",
+                bad || !closed ? "WRITE ERROR" : "wrote", name + 3, fr.size(), g_Descs.size(), double(size) / 1048576.0,
+                double(c.QuadPart) * 1000.0 / double(q.QuadPart) - t0, g_RecResets);
+        }
+
         double NowMs()
         {
             static const double s_freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return double(f.QuadPart); }();
@@ -358,6 +487,7 @@ namespace bmvr::worldtrace
             if (g_MarkDue)
             {
                 g_MarkDue = false;
+                RecDump();
                 out += "---- the last frames before the mark ----\n";
                 for (const Line& l : g_History)
                     out += l.text;
@@ -442,6 +572,51 @@ namespace bmvr::worldtrace
         r.key = h;
         f.recs.push_back(r);
 
+        {   // full recorder
+            static const float kIdentity[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+            Desc q{};
+            q.mat = r.mat;
+            q.rtW = r.rtW;
+            q.rtH = r.rtH;
+            q.dsW = static_cast<uint16_t>(d.dsW);
+            q.dsH = static_cast<uint16_t>(d.dsH);
+            q.eye = r.eye;
+            q.flags = static_cast<uint8_t>((d.ib ? 0 : 1)
+                | (d.c && std::memcmp(d.c + 58 * 4, kIdentity, sizeof(kIdentity)) == 0 ? 4 : 0));   // c58..c60 = cModel[0]
+            q.fmt = d.rtFormat;
+            q.vs = r.vs;
+            q.ps = r.ps;
+            q.vb = r.vb;
+            q.ib = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(d.ib));
+            q.prims = d.prims;
+            if (d.ib)   // a rotating buffer's offsets are new every frame
+            {
+                q.start = d.start;
+                q.base = d.base;
+            }
+            q.ds = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(d.ds));
+            q.state = d.state;
+            q.stencil = d.stencil;
+            std::memcpy(q.tex, d.tex, sizeof(q.tex));
+            q.texRest = d.texRest;
+            RecAdd(q);
+            RecFrame& rf = g_Rec[g_Index % kHistory];
+            if (d.c && g_Mat != 0 && rf.views.size() < kMaxRecViews)
+            {
+                RecView v{};
+                std::memcpy(v.pos, d.c + 2 * 4, sizeof(v.pos));
+                std::memcpy(v.viewProj, d.c + 8 * 4, sizeof(v.viewProj));
+                if (d.clip)
+                    std::memcpy(v.clip, d.clip, sizeof(v.clip));
+                v.eye = r.eye;
+                if (rf.views.empty() || std::memcmp(&rf.views.back().pos, &v.pos, sizeof(RecView) - 4) != 0)
+                {
+                    v.first = static_cast<uint32_t>(rf.ids.size() - 1);
+                    rf.views.push_back(v);
+                }
+            }
+        }
+
         if (d.c && g_Mat != 0)
         {
             const float* p = d.c + 2 * 4;   // c2 = eye position
@@ -496,6 +671,14 @@ namespace bmvr::worldtrace
         r.start = c;
         r.key = Mix(Mix(Mix(0x7777ull, it->second), (uint64_t(a) << 32) | b), c);
         f.recs.push_back(r);
+        Desc q{};
+        q.mat = r.mat;
+        q.eye = r.eye;
+        q.flags = 2;
+        q.vs = a;
+        q.ps = b;
+        q.start = c;
+        RecAdd(q);
     }
 
     static void ResolvePipe(uint32_t tag, double waitedMs);
@@ -512,6 +695,8 @@ namespace bmvr::worldtrace
         f.index = n;
         f.ms = NowMs();
         Summarise(f);
+        g_Rec[n % kHistory].index = n;
+        g_Rec[n % kHistory].ms = f.ms;
         ++g_SumFrames;
         if (n > kBefore + kAfter)
         {
@@ -564,6 +749,11 @@ namespace bmvr::worldtrace
         next.publishId = 0;
         next.recs.clear();
         next.views.clear();
+        RecFrame& nextRec = g_Rec[g_Index % kHistory];
+        nextRec.index = 0;
+        nextRec.publishId = 0;
+        nextRec.ids.clear();
+        nextRec.views.clear();
         return n;
     }
 
@@ -575,6 +765,9 @@ namespace bmvr::worldtrace
         Frame& f = g_Ring[frame % kFrames];
         if (f.index == frame)
             f.publishId = publishId;
+        RecFrame& r = g_Rec[frame % kHistory];
+        if (r.index == frame)
+            r.publishId = publishId;
     }
 
     void Pipeline(uint32_t tag, double waitedMs)
@@ -612,6 +805,7 @@ namespace bmvr::worldtrace
     void Mark(int mark)
     {
         std::lock_guard<std::mutex> lock(g_Mutex);
+        g_MarkNo = mark;
         Add(g_Index, "========== LOG MARK #%d ==========", mark);
     }
 }

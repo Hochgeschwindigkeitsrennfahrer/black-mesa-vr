@@ -9683,6 +9683,8 @@ namespace dxvk {
       if (msDepthFor1x) {
         if (ds->BmvrStandInClear()) {
           ds->BmvrSetStandInClear(false);
+          if (unlikely(bmvr::worldtrace::InFrame()))   // TEMP worldtrace
+            bmvr::worldtrace::Event("#stand-in depth cleared", renderArea.width, renderArea.height, 0);
           VkClearValue cv = { };
           cv.depthStencil = { 1.0f, 0u };
           const Rc<DxvkImageView>& dsv = m_state.depthStencil->GetResolveDepthStencilView(true);
@@ -10360,6 +10362,8 @@ namespace dxvk {
     if (!ds || !ds->BmvrDepthPending())
       return;
     ds->BmvrSetDepthPending(false);
+    if (unlikely(bmvr::worldtrace::InFrame()))   // TEMP worldtrace
+      bmvr::worldtrace::Event("#pending depth resolved", ds->Desc()->Width, ds->Desc()->Height, 0);
     BmvrResolveMsaaForSample(ds, true);
     ++g_bmvrMsaaStats.depthResolves;
   }
@@ -12450,6 +12454,40 @@ namespace dxvk {
     d.prims = prims;
     d.base = base;
     d.c = &m_state.vsConsts->fConsts[0].data[0];
+    const auto& rs = m_state.renderStates;
+    // State before this draw's own resolves (PrepareDraw runs after this).
+    uint32_t st = (rs[D3DRS_ZENABLE] ? 1u : 0u) | (rs[D3DRS_ZWRITEENABLE] ? 2u : 0u) | ((rs[D3DRS_ZFUNC] & 15u) << 2)
+      | ((rs[D3DRS_COLORWRITEENABLE] & 15u) << 6) | ((rs[D3DRS_CLIPPLANEENABLE] & 63u) << 10) | ((rs[D3DRS_CULLMODE] & 3u) << 16)
+      | (rs[D3DRS_ALPHATESTENABLE] ? 1u << 18 : 0u) | (rs[D3DRS_ALPHABLENDENABLE] ? 1u << 19 : 0u)
+      | (rs[D3DRS_STENCILENABLE] ? 1u << 20 : 0u) | (rs[D3DRS_SCISSORTESTENABLE] ? 1u << 21 : 0u);
+    if (m_state.depthStencil != nullptr) {
+      auto* ds = m_state.depthStencil->GetCommonTexture();
+      d.ds = ds;
+      d.dsW = ds->Desc()->Width;
+      d.dsH = ds->Desc()->Height;
+      st |= (ds->Desc()->MultiSample != D3DMULTISAMPLE_NONE ? 1u << 22 : 0u) | (ds->BmvrRetired() ? 1u << 23 : 0u)
+        | (ds->BmvrDepthPending() ? 1u << 24 : 0u) | (ds->BmvrStandInClear() ? 1u << 25 : 0u);
+    }
+    if (m_state.renderTargets[0] != nullptr) {
+      auto* rt = m_state.renderTargets[0]->GetCommonTexture();
+      st |= (rt->Desc()->MultiSample != D3DMULTISAMPLE_NONE ? 1u << 26 : 0u) | (rt->BmvrRetired() ? 1u << 27 : 0u);
+    }
+    // Viewport smaller than the target / not the full depth range.
+    if (m_state.viewport.X || m_state.viewport.Y || m_state.viewport.Width != d.rtW || m_state.viewport.Height != d.rtH)
+      st |= 1u << 28;
+    if (m_state.viewport.MinZ != 0.0f || m_state.viewport.MaxZ != 1.0f)
+      st |= 1u << 29;
+    d.state = st;
+    if (rs[D3DRS_STENCILENABLE])
+      d.stencil = (rs[D3DRS_STENCILFUNC] & 0xFFu) | ((rs[D3DRS_STENCILREF] & 0xFFu) << 8) | ((rs[D3DRS_STENCILMASK] & 0xFFu) << 16);
+    for (uint32_t i = 0; i < 16; i++) {
+      const uint32_t t = uint32_t(reinterpret_cast<uintptr_t>(m_state.textures[i]));
+      if (i < 8)
+        d.tex[i] = t;
+      else
+        d.texRest = (d.texRest ^ t) * 16777619u;
+    }
+    d.clip = rs[D3DRS_CLIPPLANEENABLE] ? &m_state.clipPlanes[0].coeff[0] : nullptr;
     return bmvr::worldtrace::Draw(d);
   }
 
@@ -12464,6 +12502,8 @@ namespace dxvk {
 
   void D3D9DeviceEx::BmvrSetMsaaEyeRetired(IDirect3DSurface9* color, IDirect3DSurface9* depth, bool retire) {
     D3D9DeviceLock lock = LockDevice();
+    if (unlikely(bmvr::worldtrace::InFrame()))   // TEMP worldtrace
+      bmvr::worldtrace::Event(retire ? "#eye to 1x" : "#eye to MSAA", 0, 0, 0);
     bool changed = false;
     if (color && depth) {
       D3D9CommonTexture* ctex = static_cast<D3D9Surface*>(color)->GetCommonTexture();
