@@ -393,7 +393,7 @@ namespace bmvr
     int g_ScopeEye = 2;
     bool g_ScopeMonoZoom = true;
     float g_ScopePip = 0.f;
-    float g_ScopePipFov = 8.f;
+    float g_ScopePipFov = 4.f;
     float g_ScopePipEvery = 1.f;
     float g_ScopePipCoarse = 1.f;
     bool g_ScopePipMsaa = false;
