@@ -7368,10 +7368,14 @@ namespace
     // Not Blue Shift's: its knob is part of the slider carriage, which is
     // neither front/back nor top/bottom symmetric (a half turn shows it the
     // wrong way round) and a mirror draws it inside out; it stays right.
-    bool XbowHandleFlipped()
+    // hdr given: by the model being posed, not by MagReload::g_Weapon, which
+    // follows the viewmodel model a frame late (user 2026-12-18: the handle
+    // showed on the model's own side for one frame as the crossbow came out).
+    bool XbowHandleFlipped(unsigned char* hdr = nullptr)
     {
         return bmvr::g_CrossbowLeftHandle
-            && MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
+            && (hdr ? bmvr::PhysicalWeapon(bmvr::g_VrMagReload) && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl")
+                    : MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow)
             && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow))
             && !MagReload::Def(MagReload::kWeaponCrossbow).singleShot;
     }
@@ -7522,8 +7526,11 @@ namespace
         t_Ghost = GhostCapture{};
         ApplyMagReloadBonesTracked(vr, hdr, bones, nBones, gunOrigin, gunAng, vmScale);
         ApplyXbowCock(hdr, bones, nBones);
-        if (MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
-            && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow)))
+        // The handle's side by the model itself (XbowHandleFlipped(hdr)): also
+        // the first frame of a draw, before g_Weapon says crossbow.
+        const bool xbowFlip = XbowHandleFlipped(hdr);
+        if (xbowFlip || (MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
+            && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow))))
         {
             static thread_local unsigned char* s_ghHdr = nullptr;
             static thread_local int s_gh = -1;
@@ -7534,9 +7541,10 @@ namespace
                 s_gh = FindStudioBoneIndex(hdr, MagReload::Def(MagReload::kWeaponCrossbow).boltBone);
                 s_ghBody = FindStudioBoneIndex(hdr, "body_export_bone");
             }
-            if (s_gh >= 0 && s_gh < nBones && s_ghBody >= 0 && s_ghBody < nBones && XbowHandleFlipped())
+            if (s_gh >= 0 && s_gh < nBones && s_ghBody >= 0 && s_ghBody < nBones && xbowFlip)
                 FlipXbowHandle(bones + s_gh * 12, bones + s_ghBody * 12);
-            if (s_gh >= 0 && s_gh < nBones && GhostMatrixUsable(bones + s_gh * 12))
+            if (MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
+                && s_gh >= 0 && s_gh < nBones && GhostMatrixUsable(bones + s_gh * 12))
             {
                 std::memcpy(t_Ghost.boltM, bones + s_gh * 12, sizeof(t_Ghost.boltM));
                 t_Ghost.bolt = true;
