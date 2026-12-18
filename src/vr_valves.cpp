@@ -511,7 +511,11 @@ namespace
     constexpr float kDoorLatchDeg = 2.f;       // door this close to shut with the handle up: latches
     constexpr float kDoorBodyInHu = 15.f;      // door slab inside the player's box (hull half 16; touching = 16 = not in): body passes
     constexpr float kDoorBodyOutHu = 18.f;     // ... and clear of it again: solid to the body again
-    constexpr float kDoorPushHu = 3.f;         // an open hand keeps the door's face this far off (push)
+    constexpr float kDoorPushHu = 3.f;         // an open hand / the gun keeps the door's face this far off (push)
+    constexpr float kDoorBodyPushHu = 19.f;    // a free door off shut is kept this far off the player's origin (the body pushes it)
+    constexpr float kDoorFriction = 1.8f;      // swing speed lost per second (fraction, exponential) ...
+    constexpr float kDoorDrag = 15.f;          // ... and deg/s per second on top: a shove swings on, then settles
+    constexpr float kDoorMaxVel = 360.f;       // deg/s
     constexpr int kDoorStateClosed = 0, kDoorStateAjar = 4;   // DoorState_t (CBasePropDoor m_eDoorState)
     constexpr int kSfDoorIgnoreUse = 32768;    // prop_door_rotating "Ignore player +USE"
 
@@ -1187,6 +1191,7 @@ namespace
         bool ajar = false;           // moved off shut by hand: AJAR, portals open
         bool anim = false;           // handle on the "open" sequence, held still
         float handleDeg = 0.f;       // handle turn now
+        float vel = 0.f;             // swing speed (deg/s): a push or a throw carries on, slowing down
         bool passable = false;       // in the player's box: the body passes (DoorLetsBodyThrough)
         int ownGroup = 0;            // its collision group before that
     };
@@ -2145,7 +2150,8 @@ void VR::PhysicalValveServerTick(void* player)
                     Game::logMsg("Door %d: handle %s (%.0f deg)", index, wasFree ? "up: latched" : "down: unlatched", d.handleDeg);
             }
         }
-        // Swing: the hand on the handle, or an open hand pushing it off shut.
+        // Swing: the hand on the handle, or an open hand / the gun pushing it
+        // off shut. What it was moved with carries on (momentum), slowing down.
         float rel = r.rel;
         float input = 0.f;
         bool canSwing = false;
@@ -2159,12 +2165,47 @@ void VR::PhysicalValveServerTick(void* player)
             input = pushDeg;
             canSwing = fabsf(r.rel) >= 0.5f;
         }
-        const bool pushed = canSwing && !d.held;
+        const bool driven = canSwing;
+        bool pushed = canSwing && !d.held;
         static int s_pushLogs = 0;
         if (pushed && s_pushLogs < 12 && fabsf(input) > 0.5f)
         {
             ++s_pushLogs;
-            Game::logMsg("Door %d: pushed by a hand %.1f deg (at %.1f from shut)", index, input, r.rel);
+            Game::logMsg("Door %d: pushed by a hand / the gun %.1f deg (at %.1f from shut)", index, input, r.rel);
+        }
+        // Free (off shut, nothing holds it, not in the body): coasts on.
+        const bool free = !d.held && idleState && fabsf(r.rel) >= 0.5f && !d.passable;
+        if (!driven && free && d.vel != 0.f)
+        {
+            input = d.vel * dt;
+            canSwing = true;
+            pushed = true;
+        }
+        // The body pushes a free door away (walking into it), instead of being stopped by it.
+        if (free && !d.held)
+        {
+            const float yawNow = r.closed[1] + r.rel + input + 90.f;
+            if (DoorHitsBody(r.origin, yawNow, dm.width, playerPos, kDoorBodyPushHu))
+            {
+                // Away from the player: the side of the face the player is on.
+                const Vector toP = playerPos - r.origin;
+                const float y = yawNow * 3.14159265f / 180.f;
+                const float side = cosf(y) * toP.y - sinf(y) * toP.x;   // > 0: player CCW of the door
+                const float dir = side > 0.f ? -1.f : 1.f;
+                float extra = 0.f;
+                while (extra < 30.f && DoorHitsBody(r.origin, yawNow + dir * extra, dm.width, playerPos, kDoorBodyPushHu))
+                    extra += 1.f;
+                if (extra < 30.f)
+                {
+                    input += dir * extra;
+                    canSwing = pushed = true;
+                    if (d.vel * dir < 0.f)
+                        d.vel = 0.f;   // swinging at the player: stops there
+                    static int s_bodyLogs = 0;
+                    if (s_bodyLogs++ < 8)
+                        Game::logMsg("Door %d: pushed by the body %.0f deg (at %.1f from shut)", index, dir * extra, r.rel);
+                }
+            }
         }
         if (canSwing)
         {
@@ -2173,6 +2214,21 @@ void VR::PhysicalValveServerTick(void* player)
             if (d.handleDeg < kDoorUnlatchDeg && (fabsf(next) < kDoorLatchDeg || (next > 0.f) != (r.rel > 0.f)))
                 next = 0.f;
             rel = next;
+        }
+        // Momentum: from what moved it this tick; coasting slows down; stops at the ends / latched.
+        if (dt > 0.f)
+        {
+            if (driven || (pushed && !free))
+                d.vel = std::clamp(0.5f * d.vel + 0.5f * (rel - r.rel) / dt, -kDoorMaxVel, kDoorMaxVel);
+            else if (d.held)
+                d.vel *= 0.6f;   // held still: settles (a throw keeps the last moves' speed)
+            else
+            {
+                const float v = d.vel * expf(-kDoorFriction * dt);
+                d.vel = fabsf(v) <= kDoorDrag * dt ? 0.f : v - (v > 0.f ? 1.f : -1.f) * kDoorDrag * dt;
+            }
+            if (rel == 0.f || rel <= r.lo || rel >= r.hi)
+                d.vel = 0.f;
         }
         // Let go near shut with the handle up: it latches.
         if (!d.held && d.ajar && fabsf(rel) < kDoorLatchDeg && d.handleDeg < kDoorUnlatchDeg)
@@ -2659,29 +2715,47 @@ void VR::PhysicalValveStep()
                 pin.wheelDeg += deg;
         }
     }
-    // Doors off shut: a hand not holding anything pushes the door's face
-    // round its hinge, kept kDoorPushHu off the hand (the side it came
-    // from; a hand starting inside the slab pushes nothing). One door per tick.
-    static int s_pushDoor[2] = {}, s_pushSide[2] = {};
+    // Doors off shut: a hand not holding anything, and the gun (grip,
+    // middle, muzzle), push the door's face round its hinge, kept
+    // kDoorPushHu off the point (on the side it came from; a point starting
+    // inside the slab pushes nothing). One door per tick.
+    constexpr int kPushPoints = 5;
+    static int s_pushDoor[kPushPoints] = {}, s_pushSide[kPushPoints] = {};
+    Vector pts[kPushPoints]{};
+    bool ptValid[kPushPoints]{};
+    for (int h = 0; h < 2; ++h)
+    {
+        pts[h] = world[h];
+        ptValid[h] = valid[h] && !m_ValvePin[h].valid;
+    }
+    {
+        Vector go{}, gf{}, gr{}, gu{}, muzzle{};
+        if (GunFrameNow(go, gf, gr, gu) && TryGetVrMuzzleWorld(muzzle) && (muzzle - go).LengthSqr() < 60.f * 60.f)
+            for (int k = 0; k < 3; ++k)
+            {
+                pts[2 + k] = go + (muzzle - go) * (0.5f * k);
+                ptValid[2 + k] = true;
+            }
+    }
     int pushIndex = 0;
     float pushDeg = 0.f;
-    for (int h = 0; h < 2; ++h)
+    for (int h = 0; h < kPushPoints; ++h)
     {
         const ValveInfo* hit = nullptr;
         float beta = 0.f, along = 0.f;
-        if (valid[h] && !m_ValvePin[h].valid)
+        if (ptValid[h])
             for (const ValveInfo& v : infos)
             {
                 if (!v.door || fabsf(v.doorRel) < 0.5f)
                     continue;
                 const int m = std::clamp(v.model - kDoorTuneBase, 0, kDoorModelCount - 1);
-                const Vector d = world[h] - v.origin;
+                const Vector d = pts[h] - v.origin;
                 const float a = d.Dot(v.hR * -1.f), across = d.Dot(v.hF), up = d.Dot(v.hU);
                 if (a < 4.f || a > kDoorModels[m].width + 2.f || fabsf(up) > 56.f || fabsf(across) > 12.f)
                     continue;
                 hit = &v;
                 along = a;
-                beta = atan2f(-across, a) * 57.2958f;   // the hand's angle about the hinge off the face, CCW +
+                beta = atan2f(-across, a) * 57.2958f;   // the point's angle about the hinge off the face, CCW +
                 break;
             }
         if (!hit)
