@@ -255,7 +255,7 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_GunWeightLift, nullptr },
             { "bmvr_gun_weight_release_hold", "VR: A/B: gun weight: letting go of the support hand, the gun stays where two hands held it and eases onto the gun hand's aim",
               Kind::Bool, 0.f, 1.f, &g_GunWeightReleaseHold, nullptr },
-            { "bmvr_dynamic_holster_long_swap", "VR: A/B: a grip in a Dynamic grab zone draws its weapon; held there longer it swaps in the weapon you held",
+            { "bmvr_dynamic_holster_long_swap", "VR: A/B: a grip in a Dynamic grab zone draws its weapon; held there longer it puts the weapon you held there (empty hands)",
               Kind::Bool, 0.f, 1.f, &g_DynamicHolsterLongSwap, nullptr },
             { "bmvr_dynamic_holster_swap_sec", "VR: A/B: seconds the grip stays down in a Dynamic grab zone to swap the weapon into it",
               Kind::Float, 0.3f, 3.f, nullptr, &g_DynamicHolsterSwapSec },

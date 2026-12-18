@@ -20524,9 +20524,9 @@ bool VR::UpdateShoulderGestures(bool paused)
     // Dynamic zone that held it before gets this zone's old one (swap), so
     // every weapon keeps one place. Then empty hands, as the holster in its
     // own zone.
-    // keepInHand (long-grip swap): the zone's old weapon was just drawn, so
-    // the hands stay on it instead of going empty.
-    auto storeHeld = [&](int z, int putW, bool keepInHand) {
+    // longGrip: the long-grip swap (the zone's old weapon was drawn on the
+    // press; it is put away too, user 2026-12-18: empty hands after it).
+    auto storeHeld = [&](int z, int putW, bool longGrip) {
         const int oldW = bmvr::GestureWeaponAt(z);
         std::vector<std::pair<std::string, std::string>> kv;
         int swapped = -1;
@@ -20541,11 +20541,10 @@ bool VR::UpdateShoulderGestures(bool paused)
         bmvr::g_GestureDyn[z] = static_cast<float>(putW);
         kv.emplace_back(bmvr::GestureDynKey(z), std::to_string(putW));
         const bool ok = bmvr::WriteVrConfigValues(kv, {});
-        if (!keepInHand)
-            ToggleEmptyHands();
+        ToggleEmptyHands();
         Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
         Game::logMsg("Dynamic holster: %s %s at the %s (was %s%s%s), config %s",
-            bmvr::GestureWeaponName(putW), keepInHand ? "swapped in (long grip)" : "put away",
+            bmvr::GestureWeaponName(putW), longGrip ? "put away (long grip), empty hands" : "put away",
             bmvr::GestureZoneName(z), oldW >= 0 ? bmvr::GestureWeaponName(oldW) : "empty",
             swapped >= 0 ? ", that weapon moves to the " : "", swapped >= 0 ? bmvr::GestureZoneName(swapped) : "",
             ok ? "saved" : "SAVE FAILED");
@@ -20602,7 +20601,7 @@ bool VR::UpdateShoulderGestures(bool paused)
     // in a Dynamic zone that holds a carried weapon draws it at once, like a
     // fixed zone. Grip kept down in the zone for the swap time (rising buzz
     // after a short pause, so a plain draw stays quiet): the weapon held
-    // before the draw goes into the zone, the drawn one stays in the hand.
+    // before the draw goes into the zone, then empty hands, as a holster.
     // Hand out of the zone or grip let go first = just the draw.
     for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
     {
