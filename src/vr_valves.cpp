@@ -3182,6 +3182,8 @@ namespace lever_tune
             return Grip{ 0.5f, -1.f, 0.f, 10.f, 20.f, 0.45f, 0.25f, 30.f, 1.5f, 0.f };   // power / lift switches (user's headset tuning 2026-12-08, hand frame + bar line)
         if (name && !strcmp(name, "jumpplatform_lever.mdl"))
             return Grip{ 0.f, 0.f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };     // Xen jump-platform levers
+        if (name && !strcmp(name, "door01_left.mdl"))
+            return Grip{ -1.f, -1.f, -1.5f, 0.f, 0.f, 0.35f, 0.65f, 25.f, -0.5f, 0.f, 0.f, 0.f };   // door lever handle (user's headset tuning 2026-12-18, both faces)
         return Grip{};
     }
 
@@ -3192,6 +3194,8 @@ namespace lever_tune
         g_Loaded = true;
         for (const LeverModel& lm : kLeverModels)
             g_Grip[lm.name] = Builtin(lm.name);
+        for (const DoorModel& dm : kDoorModels)
+            g_Grip[dm.name] = Builtin(dm.name);
         std::ifstream in(Path());
         std::string line;
         int n = 0, converted = 0;
