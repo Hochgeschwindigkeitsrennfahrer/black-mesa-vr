@@ -11,6 +11,8 @@
 //   <model key> mag turn <tilt> <roll> <spin>    held magazine turned (degrees)
 //   <model key> <slot> controller move <fwd> <left> <up>      (cm)
 //   <model key> <slot> controller turn <pitch> <yaw> <roll>   (degrees)
+//   flare <scale|tilt|side_tilt|grip|forward|up|left|finger_curl|index_curl|thumb_curl|thumb_swing> <value>
+//       the carried flare in the fist (the FLARE IN HAND rows, same units)
 //
 // model key: the viewmodel's file name without folder or .mdl ("v_mp5"),
 // optionally "@<checksum hex>" (studiohdr_t checksum) for one exact model
@@ -67,6 +69,9 @@ namespace PoseEdit
         bool any = false;
     };
 
+    // Re-reads VR/hand_poses.txt if it changed (cheap; the flare lines apply
+    // with no viewmodel drawn).
+    void Poll();
     // Called with every viewmodel draw: the model whose edits apply now.
     void NoteViewmodel(const char* modelPath, int checksum);
     // The edits for a slot of the current viewmodel; false (out cleared) if none.

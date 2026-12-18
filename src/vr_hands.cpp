@@ -1175,6 +1175,97 @@ namespace
     // the wrist -> middle knuckle distance against Black Mesa's own (5.894
     // model units, rigid in every clip frame measured) gives game units per
     // model unit at the glove's size.
+    // The left glove holding a carried flare, for the desktop editor's flare
+    // page (user 2026-12-18): VR/hand_glove.txt (rig, mesh, and where the
+    // glove sits against the controller the flare follows, VR::CarryHandPose)
+    // and VR/hand_glove.bmp (its texture). The editor bends the fingers with
+    // the same curl math as BuildSummaryCurlPalette and places the flare as
+    // FlareHandPose does. Written when the glove or its place changed, at most
+    // every 2 s.
+    void DumpFlareGlove(const VrHandMeshAsset& asset, const HandRig& rig, const VrHandMatrix4& world,
+        const Vector& controller, const QAngle& controllerAng, float unitsPerMeter)
+    {
+        static const VrHandMeshAsset* s_asset = nullptr;
+        static float s_rel[12]{};
+        static DWORD s_lastMs = 0;
+        if (!rig.valid || !asset.IsValid())
+            return;
+        Vector f, r, u;
+        QAngle::AngleVectors(controllerAng, &f, &r, &u);
+        const Vector ax[3] = { f, r * -1.f, u };   // hand frame: forward, left, up
+        float rel[12];
+        for (int k = 0; k < 3; ++k)
+        {
+            for (int c = 0; c < 3; ++c)
+                rel[k * 4 + c] = ax[k].x * VrHandMath::Get(world, 0, c) + ax[k].y * VrHandMath::Get(world, 1, c)
+                    + ax[k].z * VrHandMath::Get(world, 2, c);
+            const Vector d(VrHandMath::Get(world, 0, 3) - controller.x, VrHandMath::Get(world, 1, 3) - controller.y,
+                VrHandMath::Get(world, 2, 3) - controller.z);
+            rel[k * 4 + 3] = d.Dot(ax[k]);
+        }
+        float diff = 0.f;
+        for (int k = 0; k < 12; ++k)
+            diff = std::max(diff, std::fabs(rel[k] - s_rel[k]) * ((k % 4) == 3 ? 1.f : 40.f));
+        const DWORD now = GetTickCount();
+        if (s_asset == &asset && diff < 0.05f)
+            return;
+        if (s_lastMs && now - s_lastMs < 2000)
+            return;
+        s_asset = &asset;
+        std::memcpy(s_rel, rel, sizeof(rel));
+        s_lastMs = now;
+
+        const std::string path = bmvr::VrFilePath("hand_glove.txt");
+        const std::string tmp = path + ".tmp";
+        FILE* fp = std::fopen(tmp.c_str(), "wb");
+        if (!fp)
+            return;
+        std::fprintf(fp, "# Written by the VR mod for tools/hand_pose_editor (src/vr_hands.cpp DumpFlareGlove): the left\n"
+            "# glove as drawn holding a carried flare. Not a setting: deleting it only hides the editor's flare page glove.\n"
+            "# Matrices are 16 numbers, rows of 4x4. world: glove model (metres) -> controller frame (x forward, y left,\n"
+            "# z up; game units). finger <f> <segment> <joint>; joint <i> <parent> <name> <bindLocal 16> <inverseBind 16>.\n");
+        std::fprintf(fp, "glove valve %d right %d unitsPerMeter %.4f\n", rig.valveBiped ? 1 : 0, rig.rightHand ? 1 : 0,
+            unitsPerMeter);
+        std::fprintf(fp, "world");
+        for (int k = 0; k < 12; ++k)
+            std::fprintf(fp, " %.6f", rel[k]);
+        std::fprintf(fp, " 0 0 0 1\n");
+        for (int fi = 0; fi < vr::VRFinger_Count; ++fi)
+            for (int sg = 0; sg < 3; ++sg)
+                std::fprintf(fp, "finger %d %d %d\n", fi, sg, rig.fingerJoint[fi][sg]);
+        auto rows = [&](const VrHandMatrix4& m) {
+            for (int rr = 0; rr < 4; ++rr)
+                for (int cc = 0; cc < 4; ++cc)
+                    std::fprintf(fp, " %.6f", VrHandMath::Get(m, rr, cc));
+        };
+        for (size_t j = 0; j < asset.jointNames.size(); ++j)
+        {
+            std::fprintf(fp, "joint %d %d %s", static_cast<int>(j), asset.jointParents[j], asset.jointNames[j].c_str());
+            rows(j < rig.bindLocal.size() ? rig.bindLocal[j] : asset.bindMatrices[j]);
+            rows(asset.inverseBindMatrices[j]);
+            std::fprintf(fp, "\n");
+        }
+        for (const VrHandVertex& v : asset.vertices)
+            std::fprintf(fp, "v %.5f %.5f %.5f %.4f %.4f %d %d %d %d %.3f %.3f %.3f %.3f\n", v.position[0], v.position[1],
+                v.position[2], v.uv[0], v.uv[1], v.joints[0], v.joints[1], v.joints[2], v.joints[3], v.weights[0],
+                v.weights[1], v.weights[2], v.weights[3]);
+        for (size_t t = 0; t + 2 < asset.indices.size(); t += 3)
+            std::fprintf(fp, "t %d %d %d\n", asset.indices[t], asset.indices[t + 1], asset.indices[t + 2]);
+        std::fclose(fp);
+        MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+        if (!asset.baseColorTextureBytes.empty())
+        {
+            const std::string bmp = bmvr::VrFilePath("hand_glove.bmp");
+            if (FILE* fb = std::fopen(bmp.c_str(), "wb"))
+            {
+                std::fwrite(asset.baseColorTextureBytes.data(), 1, asset.baseColorTextureBytes.size(), fb);
+                std::fclose(fb);
+            }
+        }
+        Game::logMsg("Hand pose editor: flare glove written to %s (%d joints, %d vertices)", path.c_str(),
+            static_cast<int>(asset.jointNames.size()), static_cast<int>(asset.vertices.size()));
+    }
+
     void NoteGloveFrame(const VrHandMeshAsset& asset, const VrHandMatrix4& world, const Vector& controller,
         const QAngle& controllerAng, float unitsPerMeter, int slot)
     {
@@ -2054,7 +2145,11 @@ bool BmVrGloves::DrawForEye(
             {
                 const VR::PickupGlow& g = glows[s];
                 float fade = 0.f;
-                if (g.active)
+                // Props: on or off, no fade (user 2026-12-18: a prop taken
+                // left its highlight fading where it had been).
+                if (g.carry)
+                    fade = g.active ? 1.f : 0.f;
+                else if (g.active)
                     fade = std::clamp((now - g.sinceMs) / 120.f, 0.f, 1.f);
                 else if (g.offMs && now - g.offMs < 180)
                 {
@@ -2281,7 +2376,8 @@ bool BmVrGloves::DrawForEye(
             if (!rungGrip && g_Game && g_Game->m_VR && g_Game->m_VR->CarryFlareInHand(physLeft))
             {
                 summary.flFingerCurl[0] = bmvr::g_CarryFlareThumbCurl;
-                for (int f = 1; f < 5; ++f)
+                summary.flFingerCurl[1] = bmvr::g_CarryFlareIndexCurl;
+                for (int f = 2; f < 5; ++f)
                     summary.flFingerCurl[f] = bmvr::g_CarryFlareFingerCurl;
                 thumbSwing = bmvr::g_CarryFlareThumbSwing;
                 gmanThumb = 0.f;
@@ -2544,6 +2640,13 @@ bool BmVrGloves::DrawForEye(
         // editor's controller ghost (VR/hand_frames.txt).
         if (i == 0 && !lefty)
             NoteGloveFrame(hand.asset, world, *origins[0], *angles[0], sourceUnitsPerMeter, editSlot);
+        // Flare in the left fist: the glove for the editor's flare page, and
+        // the editor's saves applied with no viewmodel drawn.
+        if (i == 0 && !lefty && !rungGrip && g_Game && g_Game->m_VR && g_Game->m_VR->CarryFlareInHand(true))
+        {
+            PoseEdit::Poll();
+            DumpFlareGlove(hand.asset, hand.rig, world, *origins[0], *angles[0], sourceUnitsPerMeter);
+        }
         // Holding the Black Mesa crossbow's handle: the glove keeps the turn it
         // had on the gun when it took hold (turned about the fist, so it stays
         // on the handle).

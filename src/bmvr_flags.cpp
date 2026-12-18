@@ -620,20 +620,22 @@ namespace bmvr
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
-    float g_CarryFlareScale = 0.80f;   // defaults = the user's headset tuning 2026-12-07; flare drawn at this size while carried (client model scale; stays after the throw)
+    float g_CarryFlareScale = 0.75f;   // defaults = the user's headset tuning 2026-12-18 (flare editor; was 2026-12-07's); flare drawn at this size while carried (client model scale; stays after the throw)
     bool g_ThrowByWeight = true;       // A/B (user 2026-12-15: heavy props flew like cans)
     bool g_ThrowBreaksCrates = true;
     float g_ThrowCrateEnergyScale = 1.f;   // A/B: thrown crate physics damage scale until the first impact (map 0.1), 0 = map value   // A/B (user 2026-12-15: supply crates break when thrown, as in HL2VR)
-    float g_CarryFlareTilt = 55.00f;   // flare axis, degrees up from the hand's forward
+    float g_CarryFlareTilt = 68.50f;   // flare axis, degrees up from the hand's forward
+    float g_CarryFlareSideTilt = 26.50f;   // and leaned sideways, degrees (+ = top toward the hand's left; mirrored in the right)
     float g_CarryFlareGrip = -3.00f;   // point of the flare in the fist, units along it from its centre (- = bottom)
-    float g_CarryFlareForward = 1.50f;   // flare moved along the hand's forward (units)
+    float g_CarryFlareForward = 0.85f;   // flare moved along the hand's forward (units)
     float g_CarryFlareUp = 0.00f;   // flare moved along the hand's up (units)
     float g_XenLeverGain = 1.80f;   // Xen stick levers turn this much faster than the hand (user 2026-12-07: pushed too far before it fired)
     float g_XenLeverLength = 1.20f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-07: had to bend over)
-    float g_CarryFlareLeft = -1.00f;   // flare moved toward the hand's left (units; left hand, mirrored in the right)
-    float g_CarryFlareFingerCurl = 0.10f;   // glove holding a carried flare: finger curl (0 open .. 1 closed)
-    float g_CarryFlareThumbCurl = 0.00f;    // and its thumb curl
-    float g_CarryFlareThumbSwing = 5.f;     // and its thumb in toward the palm (+) / out, degrees
+    float g_CarryFlareLeft = -1.45f;   // flare moved toward the hand's left (units; left hand, mirrored in the right)
+    float g_CarryFlareFingerCurl = 0.22f;   // glove holding a carried flare: finger curl (0 open .. 1 closed)
+    float g_CarryFlareIndexCurl = 0.31f;    // and its index finger's (user 2026-12-18: apart from the other three)
+    float g_CarryFlareThumbCurl = 0.03f;    // and its thumb curl
+    float g_CarryFlareThumbSwing = 20.f;    // and its thumb in toward the palm (+) / out, degrees
     bool g_PhysicalCrouch = false;
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
@@ -2035,6 +2037,12 @@ namespace bmvr
                 if (v >= 0.30f && v <= 1.50f)
                     g_CarryFlareScale = v;
             }
+            else if (std::strcmp(n, "CarryFlareSideTilt") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -90.00f && v <= 90.00f)
+                    g_CarryFlareSideTilt = v;
+            }
             else if (std::strcmp(n, "CarryFlareTilt") == 0)
             {
                 const float v = static_cast<float>(atof(val));
@@ -2074,7 +2082,7 @@ namespace bmvr
             else if (std::strcmp(n, "CarryFlareFingerCurl") == 0)
             {
                 const float v = static_cast<float>(atof(val));
-                if (v >= 0.f && v <= 1.f)
+                if (v >= -0.5f && v <= 1.f)   // - bends back (user 2026-12-18)
                     g_CarryFlareFingerCurl = v;
             }
             else if (std::strcmp(n, "CarryFlareThumbSwing") == 0)
@@ -2083,10 +2091,16 @@ namespace bmvr
                 if (v >= -60.f && v <= 60.f)
                     g_CarryFlareThumbSwing = v;
             }
+            else if (std::strcmp(n, "CarryFlareIndexCurl") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= -0.5f && v <= 1.f)
+                    g_CarryFlareIndexCurl = v;
+            }
             else if (std::strcmp(n, "CarryFlareThumbCurl") == 0)
             {
                 const float v = static_cast<float>(atof(val));
-                if (v >= 0.f && v <= 1.f)
+                if (v >= -0.5f && v <= 1.f)   // - bends back (user 2026-12-18)
                     g_CarryFlareThumbCurl = v;
             }
             else if (std::strcmp(n, "CarryFlareLeft") == 0)

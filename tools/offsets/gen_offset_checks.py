@@ -51,7 +51,7 @@ MODULES = {
     'client': '''kClientModeGlobalRva kCBaseEntity_SetAbsOrigin kCBaseEntity_SetAbsAngles kCBaseEntity_EmitSound
         kCBasePlayer_Weapon_ShootPosition kC_BlackMesaPlayer_GetShootAngles kCBaseAnimating_GetAttachmentVec
         kCBaseAnimating_GetAttachmentMatrix kFormatViewModelAttachment kCTauBeam_ViewMuzzle kCTauBeam_WorldBeam
-        kCTauBeam_FireTrace kBmBulletFire_Client kWeaponDataLookup_Client kCWeaponGluon_ImpactTrace kCWeaponGluon_BeamUpdate kCGluonBeamFx_SetBeam
+        kCTauBeam_FireTrace kBmBulletFire_Client kWeaponDataLookup_Client kBmWeaponSound_Client kCWeaponGluon_ImpactTrace kCWeaponGluon_BeamUpdate kCGluonBeamFx_SetBeam
         kCGluonBeamFx_Draw kParticleSetControlPoint kParticleMgr_AddEffect kParticleSystemMgr
         kParticleSystemMgr_Find kClientGpGlobalsPtr kCWeaponRpg_UpdateLaser kCHudCrosshair_Paint
         kCSpriteRenderer_DrawSprite kCSpriteRenderable_Draw kCEnvLaserDot_Draw kSpriteQuad kGetSpriteAxes
@@ -72,7 +72,7 @@ MODULES = {
         kBlackMesaPlayer_GetShootAngles_Server kGrenadeCreate_Server kGrenadeThrowPosition_Server
         kProjectileCreate_Server kBmBulletFire_Server kWeaponDataLookup_Server kCBasePlayer_ImpulseCommands kServerWeaponFireOriginReturnRvas
         kSnarkThrow_Server kSnarkPlace_Server kSetAbsVelocity_Server
-        kSpRules_FShouldSwitchWeapon_Server kReloadOrSwitchNoAutoSwitchInsn_Server
+        kBmWeaponSound_Server kSpRules_FShouldSwitchWeapon_Server kReloadOrSwitchNoAutoSwitchInsn_Server
         kBmWeaponEquipSwitchJeInsn_Server kCBlackMesaPlayer_Weapon_CanSwitchTo_Server
         kCanSwitchToAmmoJneInsn_Server kDefaultDeployAmmoJneInsn_Server kShotgunEmptyHevPushInsn_Server kShotgunEmptySwitchReturn_Server kCBaseEntity_SetLocalAngles_Server
         kCBaseEntity_SetCollisionGroup_Server

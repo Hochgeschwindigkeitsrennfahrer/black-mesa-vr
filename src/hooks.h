@@ -125,6 +125,8 @@ typedef void(__thiscall* tTauBeamFireTrace)(void* thisptr);
 typedef void(__thiscall* tGluonImpactTrace)(void* thisptr, void* player, CGameTrace* trace);
 // BM weapons' shared bullet routine (Offsets::kBmBulletFire_Server / _Client): this = shooter.
 typedef void*(__thiscall* tBmBulletFire)(void* thisptr, void* a1, void* angles, int weaponId, int attack, int a5);
+// BM weapons' WeaponSound(type, soundtime, extra) (Offsets::kBmWeaponSound_Client / _Server): this = weapon.
+typedef void(__thiscall* tBmWeaponSound)(void* thisptr, int type, float soundtime, int extra);
 typedef void(__thiscall* tGluonBeamUpdate)(void* thisptr);
 typedef void(__thiscall* tGluonBeamFxSet)(void* thisptr, void* viewmodel, Vector* start, Vector* mid, Vector* end);
 typedef int(__thiscall* tGluonBeamFxDraw)(void* thisptr, unsigned flags);
@@ -233,6 +235,8 @@ public:
     static inline Hook<tGluonImpactTrace> hkGluonImpactTrace;
     static inline Hook<tBmBulletFire> hkBmBulletFireServer;
     static inline Hook<tBmBulletFire> hkBmBulletFireClient;
+    static inline Hook<tBmWeaponSound> hkBmWeaponSoundClient;
+    static inline Hook<tBmWeaponSound> hkBmWeaponSoundServer;
     static inline Hook<tGluonBeamUpdate> hkGluonBeamUpdate;
     static inline Hook<tGluonBeamFxSet> hkGluonBeamFxSet;
     static inline Hook<tGluonBeamFxDraw> hkGluonBeamFxDraw;
@@ -363,6 +367,8 @@ public:
     static void __fastcall dGluonImpactTrace(void* ecx, void* edx, void* player, CGameTrace* trace);
     static void* __fastcall dBmBulletFireServer(void* ecx, void* edx, void* a1, void* angles, int weaponId, int attack, int a5);
     static void* __fastcall dBmBulletFireClient(void* ecx, void* edx, void* a1, void* angles, int weaponId, int attack, int a5);
+    static void __fastcall dBmWeaponSoundClient(void* ecx, void* edx, int type, float soundtime, int extra);
+    static void __fastcall dBmWeaponSoundServer(void* ecx, void* edx, int type, float soundtime, int extra);
     static void __fastcall dGluonBeamUpdate(void* ecx, void* edx);
     static void __fastcall dGluonBeamFxSet(void* ecx, void* edx, void* viewmodel, Vector* start, Vector* mid, Vector* end);
     static int __fastcall dGluonBeamFxDraw(void* ecx, void* edx, unsigned flags);

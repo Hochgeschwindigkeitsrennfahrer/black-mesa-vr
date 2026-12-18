@@ -496,6 +496,22 @@ public:
     static constexpr int kWeaponData_PlayerAttack = 0x768;
     static constexpr int kWeaponData_AttackStride = 0x98;
     static constexpr int kWeaponAttack_Spread = 0x24;
+    // Black Mesa weapons' WeaponSound(int type, float soundtime, int), thiscall, `ret 0xC`: a
+    // thunk onto the engine's CBaseCombatWeapon::WeaponSound, shared by every BM gun (stable
+    // 26768221, traced 2026-12-18 with llvm-objdump and the RTTI vtables).
+    // client.dll: C_Weapon_Crossbow vtable 0x49E208 slot +0x4C8 = 0x29AAD0 (also
+    // C_BlackMesaBaseWeapon 0x4A57F8 and C_BlackMesaBaseWeaponIronSights 0x4A62EC);
+    // C_BaseCombatWeapon 0x41B8AC +0x4C8 = 0x66CA0, the thunk's call target. The BM base Reload
+    // (+0x46C, 0x29A350; the crossbow's 0x291710 reaches it through the iron-sights 0x29B120)
+    // calls +0x4C8 with type 6 at 0x29A38F once DefaultReload (0x65F90) returns true.
+    // server.dll: CWeapon_Crossbow vtable 0x729820 slot +0x4E4 = 0x4918E0 (also
+    // CBlackMesaBaseWeapon 0x72FF40); CBaseCombatWeapon 0x5F7EBC +0x4E4 = 0x108EA0, its call
+    // target. The server BM Reload (+0x488, 0x490FA0) calls it with 6 at 0x490FDF.
+    // Type 6 = "reload": the server's sound type names at 0x7B24B0 (empty, single_shot, ...,
+    // reload at [6]), weapon_crossbow.dmx "reload" = weapon_crossbow.Reload (reload_short.wav).
+    static constexpr int kBmWeaponSound_Client = 0x29AAD0;
+    static constexpr int kBmWeaponSound_Server = 0x4918E0;
+    static constexpr int kWeaponSoundReload = 6;
 
     // C_BaseAnimating IClientRenderable GetAttachment. `this` is entity+4.
     // Vec: FUN_10097a80 (index, Vector*, QAngle*). Matrix: FUN_100979b0.
