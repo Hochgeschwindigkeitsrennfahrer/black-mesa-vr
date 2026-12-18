@@ -2398,6 +2398,7 @@ namespace
     constexpr ULONGLONG kPointHoldMs = 300;        // ... and for at least this long
     constexpr float kPressMarginHu = 1.f;         // fingertip this far outside the box already presses
     constexpr float kRearmHu = 3.f;               // tip this far outside the box again: the next touch presses again
+    constexpr float kRearmGapHu = 2.f;            // fingertip this far back from its press depth: the next push presses again
     constexpr float kTipFallbackHu = 6.f;         // fingertip along the controller's forward when no glove pose is published
     constexpr float kBigButtonHu = 32.f;          // a side over this (up to kButtonMaxHu), or a fire box pane: big button,
                                                   // pressed with a flat hand's palm on a quick move (user 2026-12-13)
@@ -2819,7 +2820,8 @@ void VR::PhysicalButtonServerTick(void* player)
 
 void VR::PhysicalButtonStep()
 {
-    static int s_armed[2] = { 0, 0 };   // button this hand pressed; 0 = ready (tip left the box)
+    static int s_armed[2] = { 0, 0 };   // button this hand pressed; 0 = ready (tip back from the press depth)
+    static int s_armedLogs = 0;
     static int s_pointAt[2] = { 0, 0 }; // button this hand points at (hysteresis); 0 = none
     static ULONGLONG s_pointMs[2] = { 0, 0 };
     static ULONGLONG s_lastMs = 0;
@@ -3029,13 +3031,26 @@ void VR::PhysicalButtonStep()
         }
         if (s_armed[h])
         {
-            // A button can have several zones (fire boxes): the nearest one counts.
+            // A button can have several zones (fire boxes): the nearest one
+            // counts. A fingertip re-arms kRearmGapHu back from its press
+            // depth, not only once out of the box: the drawn hand rests on
+            // the button's model while the real tip is inside the box, so a
+            // short poke never left it (bm_c3a2h lift call button pressed
+            // while locked, then never again by finger; user 2026-12-18).
             float wasD = 1e9f;
             for (const ButtonInfo& i : infos)
                 if (i.index == s_armed[h])
-                    wasD = std::min(wasD, i.big ? ButtonDistance(i, palm[h]) - palmR : ButtonDistance(i, tip[h]));
-            if (!point || wasD > kRearmHu)
+                    wasD = std::min(wasD, i.big ? ButtonDistance(i, palm[h]) - palmR
+                                                : std::max(-kPressMarginHu, ButtonPressDepth(i, ucm)) - ButtonDepth(i, tip[h]));
+            if (!point || wasD > (nearB[h] && nearB[h]->big ? kRearmHu : kRearmGapHu))
+            {
+                if (s_armedLogs < 40 && point)
+                {
+                    ++s_armedLogs;
+                    Game::logMsg("Physical button: %s finger ready for button %d again", h == 0 ? "left" : "right", s_armed[h]);
+                }
                 s_armed[h] = 0;
+            }
             continue;
         }
         if (!point || amt < 0.6f)
