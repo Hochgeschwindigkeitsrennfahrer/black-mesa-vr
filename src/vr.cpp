@@ -29137,6 +29137,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             g_RpgInsert.store(-1.f);
             g_NearWell.store(false);
             s_wasEngaged = false;
+            g_SqueezeSpent.store(true); // not a two-hand grab too (magazine above)
             Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
             Game::logMsg("Mag reload: rpg rocket taken from the hip (%d rockets)", rounds);
         }
@@ -29276,6 +29277,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < tubeCap && atLeftHip())
         {
             w.mag = kInHand;
+            g_SqueezeSpent.store(true); // not a two-hand grab too (magazine above)
             Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
             Game::logMsg("Mag reload: shotgun shell taken from the hip (%d in the tube)", w.shells);
         }
@@ -29570,6 +29572,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         else if (w.mag == kEmpty && s_phase == 2 && gripEdge && atLeftHip())
         {
             w.mag = kInHand;
+            g_SqueezeSpent.store(true); // not a two-hand grab too (magazine above)
             Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
             Game::logMsg("Mag reload: 357 speed loader taken from the hip");
         }
@@ -29795,6 +29798,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
     {
         w.mag = kInHand;
         g_MagSlide.store(-1.f);
+        // The squeeze that took it is spent: a fast reload seats the
+        // magazine inside the two-hand grip's 0.4 s grace and the same
+        // held squeeze took the gun (user 2026-12-18, Glock).
+        g_SqueezeSpent.store(true);
         Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
         Game::logMsg("Mag reload: %s magazine taken from the hip", def.name);
         // The reload held back for a chambered round (no-op once it ran).
