@@ -20315,7 +20315,7 @@ bool VR::UpdateShoulderGestures(bool paused)
     struct Zone { DWORD enteredMs = 0; DWORD holdStartMs = 0; DWORD pulseMs = 0; bool armed = false; bool gripDown = true; };
     static Zone s_left[bmvr::kGestureZoneCount], s_right[bmvr::kGestureWeaponZoneCount];
     static DWORD s_rightLeftMs;
-    struct Swap { int zone = -1; int prevW = -1; DWORD startMs = 0; DWORD pulseMs = 0; };
+    struct Swap { int zone = -1; int prevW = -1; int drawW = -1; DWORD startMs = 0; DWORD pulseMs = 0; };
     static Swap s_swap;
     auto leftAction = [](int z) { return static_cast<int>(std::lround(bmvr::g_GestureLeft[z])); };
     auto rightSetting = [](int z) { return static_cast<int>(std::lround(bmvr::g_GestureRight[z])); };
@@ -20524,8 +20524,7 @@ bool VR::UpdateShoulderGestures(bool paused)
     // Dynamic zone that held it before gets this zone's old one (swap), so
     // every weapon keeps one place. Then empty hands, as the holster in its
     // own zone.
-    // longGrip: the long-grip swap (the zone's old weapon was drawn on the
-    // press; it is put away too, user 2026-12-18: empty hands after it).
+    // longGrip: only for the log (the long grip in a Dynamic zone).
     auto storeHeld = [&](int z, int putW, bool longGrip) {
         const int oldW = bmvr::GestureWeaponAt(z);
         std::vector<std::pair<std::string, std::string>> kv;
@@ -20544,7 +20543,7 @@ bool VR::UpdateShoulderGestures(bool paused)
         ToggleEmptyHands();
         Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
         Game::logMsg("Dynamic holster: %s %s at the %s (was %s%s%s), config %s",
-            bmvr::GestureWeaponName(putW), longGrip ? "put away (long grip), empty hands" : "put away",
+            bmvr::GestureWeaponName(putW), longGrip ? "put away (long grip)" : "put away",
             bmvr::GestureZoneName(z), oldW >= 0 ? bmvr::GestureWeaponName(oldW) : "empty",
             swapped >= 0 ? ", that weapon moves to the " : "", swapped >= 0 ? bmvr::GestureZoneName(swapped) : "",
             ok ? "saved" : "SAVE FAILED");
@@ -20597,12 +20596,13 @@ bool VR::UpdateShoulderGestures(bool paused)
     const bool rightOk = GunHandPhysTrackingValid() && !m_TwoHandActive;
     const float rightGrip = PhysicalGripValue(GunHandIsLeft() ? 0 : 1);
     bool anyRightIn = false;
-    // Long-grip swap (g_DynamicHolsterLongSwap, user 2026-12-18): the grip
-    // in a Dynamic zone that holds a carried weapon draws it at once, like a
-    // fixed zone. Grip kept down in the zone for the swap time (rising buzz
-    // after a short pause, so a plain draw stays quiet): the weapon held
-    // before the draw goes into the zone, then empty hands, as a holster.
-    // Hand out of the zone or grip let go first = just the draw.
+    // Long grip (g_DynamicHolsterLongSwap, user 2026-12-18): in a Dynamic
+    // zone that holds a carried weapon, the grip only decides on the way:
+    // let go (or pull the hand out of the zone) within tapMs = draw that
+    // weapon, like a fixed zone (a grip press is shorter than that, so the
+    // draw feels immediate). Kept down: a rising buzz, and at the swap time
+    // the held weapon goes into the zone, then empty hands. Let go during the
+    // buzz = nothing (a way out). Nothing is drawn before the choice is made.
     for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
     {
         const bool in = rightOk && rightSetting(z) >= 0 && RightHandInSlotZone(z) && zoneLive(z);
@@ -20612,21 +20612,36 @@ bool VR::UpdateShoulderGestures(bool paused)
         {
             const DWORD now = GetTickCount();
             const DWORD swapMs = static_cast<DWORD>(std::clamp(bmvr::g_DynamicHolsterSwapSec, 0.3f, 3.f) * 1000.f);
-            const DWORD quietMs = 200;
-            if (!in || rightGrip <= 0.3f || !bmvr::g_DynamicHolsterLongSwap || !isDynamic(z) || !carries(s_swap.prevW))
+            const DWORD tapMs = std::min<DWORD>(300, swapMs - 100);
+            const DWORD held = now - s_swap.startMs;
+            if (!bmvr::g_DynamicHolsterLongSwap || !isDynamic(z) || !carries(s_swap.prevW) || !carries(s_swap.drawW))
             {
                 s_swap = Swap{};
             }
-            else if (now - s_swap.startMs >= swapMs)
+            else if (!in || rightGrip <= 0.3f)
+            {
+                const Swap sw = s_swap;
+                s_swap = Swap{};
+                if (held < tapMs)
+                {
+                    Game::logMsg("Dynamic holster: grip %u ms at the %s -> draw %s", static_cast<unsigned>(held),
+                        bmvr::GestureZoneName(z), bmvr::GestureWeaponName(sw.drawW));
+                    grabWeapon(bmvr::GestureWeaponName(sw.drawW), bmvr::GestureWeaponParts(sw.drawW));
+                }
+                else
+                    Game::logMsg("Dynamic holster: long grip at the %s let go after %u ms (%s), nothing done",
+                        bmvr::GestureZoneName(z), static_cast<unsigned>(held), in ? "grip released" : "hand left the zone");
+            }
+            else if (held >= swapMs)
             {
                 const int prevW = s_swap.prevW;
                 s_swap = Swap{};
                 storeHeld(z, prevW, true);
             }
-            else if (now - s_swap.startMs >= quietMs && now - s_swap.pulseMs >= 100)
+            else if (held >= tapMs && now - s_swap.pulseMs >= 100)
             {
                 s_swap.pulseMs = now;
-                const float t = static_cast<float>(now - s_swap.startMs - quietMs) / static_cast<float>(swapMs - quietMs);
+                const float t = static_cast<float>(held - tapMs) / static_cast<float>(swapMs - tapMs);
                 Buzz(bmvr::haptics::Ev::ZoneHold, GunHandRole(), 0.25f + 0.75f * std::clamp(t, 0.f, 1.f));
             }
         }
@@ -20637,11 +20652,9 @@ bool VR::UpdateShoulderGestures(bool paused)
         {
             s_swap.zone = z;
             s_swap.prevW = heldW;
+            s_swap.drawW = w;
             s_swap.startMs = GetTickCount();
             s_swap.pulseMs = s_swap.startMs;
-            Game::logMsg("Dynamic holster: draw %s from the %s (keep the grip down %.1f s to put the %s there)",
-                bmvr::GestureWeaponName(w), bmvr::GestureZoneName(z), bmvr::g_DynamicHolsterSwapSec, bmvr::GestureWeaponName(heldW));
-            grabWeapon(bmvr::GestureWeaponName(w), bmvr::GestureWeaponParts(w));
         }
         else if (storesHere(z))
             storeHeld(z, heldW, false);

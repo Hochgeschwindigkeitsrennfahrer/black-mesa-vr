@@ -664,10 +664,10 @@ namespace bmvr
     // Debug tab GRAB ZONES rows.
     extern bool g_GestureBodyFrame;
     // DynamicHolsterLongSwap (A/B row, user 2026-12-18 from Discord: replace vs draw was hard
-    // to keep track of): a grip in a Dynamic zone that holds a weapon draws it, like a fixed
-    // zone; keeping the grip down there DynamicHolsterSwapSec longer (rising buzz) swaps: the
-    // weapon you held before goes into the zone, then empty hands. An empty zone stores at once. Off = old: the
-    // grip there puts the held weapon away (empty hands) and never draws until then.
+    // to keep track of): in a Dynamic zone that holds a weapon, a short grip (let go within
+    // 0.3 s) draws it, like a fixed zone; the grip kept down DynamicHolsterSwapSec (rising
+    // buzz) puts the held weapon there, then empty hands; let go during the buzz = nothing.
+    // An empty zone stores at once. Off = old: the grip there always puts the held weapon away.
     extern bool g_DynamicHolsterLongSwap;
     extern float g_DynamicHolsterSwapSec;
     // MenuRoomFront (panel GENERAL > MENUS, saved; default off): main menu +
