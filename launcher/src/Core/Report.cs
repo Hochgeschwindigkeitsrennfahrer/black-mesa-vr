@@ -121,6 +121,8 @@ namespace BMVR.Launcher.Core
             var red = new Redactor(steamIds);
             Directory.CreateDirectory(Path.GetDirectoryName(zipPath));
             var tmp = zipPath + ".tmp";
+            // Everything in one folder named like the zip, so extracting it never spills files next to others.
+            var root = Path.GetFileNameWithoutExtension(zipPath) + "/";
             using (var fs = new FileStream(tmp, FileMode.Create))
             using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
             {
@@ -132,7 +134,7 @@ namespace BMVR.Launcher.Core
                 {
                     try
                     {
-                        var entry = zip.CreateEntry(it.ZipName, CompressionLevel.Optimal);
+                        var entry = zip.CreateEntry(root + it.ZipName, CompressionLevel.Optimal);
                         using (var es = entry.Open())
                         {
                             if (it.Binary)
@@ -154,7 +156,7 @@ namespace BMVR.Launcher.Core
                         Log.Warn("report: " + it.ZipName + ": " + e.Message);
                     }
                 }
-                var r = zip.CreateEntry("README.txt");
+                var r = zip.CreateEntry(root + "README.txt");
                 using (var w = new StreamWriter(r.Open(), new UTF8Encoding(false))) w.Write(red.Apply(readme.ToString()));
             }
             if (File.Exists(zipPath)) File.Delete(zipPath);
