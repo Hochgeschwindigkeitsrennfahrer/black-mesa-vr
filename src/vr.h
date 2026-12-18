@@ -1496,7 +1496,29 @@ public:
         int doorSide = 0;     // door: which face's handle (0 = model +y, 1 = -y)
         float doorHandOff = 0.f;   // door: hand's angle about the handle's rose at the grab, less the handle's turn then
         float doorHandle = 0.f;    // door: handle turn the hand asks for (deg down, 0..kDoorHandleMaxDeg)
+        // Door, client-side: the yaw off shut the hand holds it at (the server
+        // is sent this; the door and glove are drawn from it + the hand's turn
+        // since this tick, HeldDoorNow), the door's frame and range.
+        float doorRel = 0.f;
+        float doorHandYaw = 0.f;   // the hand's yaw about the hinge at this tick
+        float doorClosedYaw = 0.f, doorLo = 0.f, doorHi = 0.f, doorPitch = 0.f, doorRoll = 0.f;
+        bool doorStuck = false;    // moving by itself / locked at the grab: the hand holds only
     };
+    // A held door drawn at the hand's pose now (client prediction, vr_valves.cpp).
+    struct HeldDoorPose
+    {
+        int index = 0;
+        Vector hinge{};
+        QAngle ang{};
+        float handleDeg = 0.f;
+        float cycle = 0.f;             // the door model's handle sequence cycle for that press
+        Vector grip{}, out{}, bar{};   // the held handle's grip point, face normal, bar
+    };
+    // h = 0 left, 1 right; hand = that hand's world point now.
+    bool HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const;
+    // Any hand on a door: its index and the drawn pose (from the stored
+    // controller poses; hooks.cpp snaps the client entity to it).
+    bool HeldDoorDrawPose(HeldDoorPose& p) const;
     ValvePin m_ValvePin[2];
     // Hand at / on a valve: its grip is a grab there, not the mapped action.
     std::atomic<bool> m_ValveTouch[2]{};

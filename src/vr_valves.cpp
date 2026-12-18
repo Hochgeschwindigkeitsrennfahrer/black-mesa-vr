@@ -72,6 +72,9 @@ namespace
         bool door = false;   // a door (PhysicalDoors): origin = hinge, axis = up, model = kDoorTuneBase + kDoorModels index
         float handleDeg = 0.f;   // door: its handle's turn now (deg down)
         float doorRel = 0.f;     // door: its yaw off shut now (deg)
+        float doorLo = 0.f, doorHi = 0.f;      // door: its open range (yaw off shut)
+        float doorPitch = 0.f, doorRoll = 0.f; // door: its other two angles
+        bool doorStuck = false;  // door: held, but moving by itself / locked at the grab (the hand only holds)
     };
     // Client -> server: what each hand holds and the turn not yet applied.
     struct Shared
@@ -84,6 +87,7 @@ namespace
         int buzz = 0;             // locked / disabled wheel turned: buzz the hands on it
         int doorIndex = 0;        // door whose handle a hand holds (the hands' largest press)
         float doorHandleDeg = 0.f;
+        float doorRel = 0.f;      // ... and the yaw off shut the hands hold it at (client prediction, sent absolute)
         int pushIndex = 0;        // door an open hand pushes (off shut only), and the turn not yet applied
         float pushDeg = 0.f;
     } g_Shared;
@@ -574,6 +578,32 @@ namespace
     {
         const Vector d = hand - rose;
         return atan2f(-d.Dot(u), d.Dot(r)) * 57.2958f;
+    }
+
+    // A point's yaw about a door's hinge (deg, CCW +: the way the door's yaw grows).
+    float DoorHandYaw(const Vector& hand, const Vector& hinge)
+    {
+        return atan2f(hand.y - hinge.y, hand.x - hinge.x) * 57.2958f;
+    }
+
+    // A door swung from rel toward next (yaw off shut): within its range;
+    // shut with the handle up it latches (no swinging through). Server
+    // and client (prediction) both go by this.
+    float DoorSwingTo(float rel, float next, float handleDeg, float lo, float hi)
+    {
+        next = std::clamp(next, lo, hi);
+        if (handleDeg < kDoorUnlatchDeg && (fabsf(next) < kDoorLatchDeg || (next > 0.f) != (rel > 0.f)))
+            next = 0.f;
+        return next;
+    }
+
+    // A held door: the hand's turn about the hinge `delta` swings it when
+    // it is off shut or the handle is down far enough (else the latch holds it).
+    float DoorHeldStep(float rel, float delta, float handleDeg, float lo, float hi)
+    {
+        if (fabsf(rel) < 0.5f && handleDeg < kDoorUnlatchDeg)
+            return rel;
+        return DoorSwingTo(rel, rel + delta, handleDeg, lo, hi);
     }
 
     // Door slab (hinge + width along yawDeg = the entity's yaw + 90, flat) through the player's box
@@ -1720,6 +1750,7 @@ void VR::PhysicalValveServerTick(void* player)
     float pendingDeg;
     int doorIndex;
     float doorHandleDeg;
+    float doorRelWant;
     int pushIndex;
     float pushDeg;
     {
@@ -1732,6 +1763,7 @@ void VR::PhysicalValveServerTick(void* player)
         g_Shared.pendingDeg = 0.f;
         doorIndex = g_Shared.doorIndex;
         doorHandleDeg = g_Shared.doorHandleDeg;
+        doorRelWant = g_Shared.doorRel;
         pushIndex = g_Shared.pushIndex;
         pushDeg = g_Shared.pushDeg;
         g_Shared.pushIndex = 0;
@@ -2155,9 +2187,11 @@ void VR::PhysicalValveServerTick(void* player)
         float rel = r.rel;
         float input = 0.f;
         bool canSwing = false;
-        if (d.held && !d.stuck && pendingIndex == index && pendingDeg != 0.f)
+        // Held: the client sends the yaw off shut it draws the door at
+        // (prediction, the same rule: DoorHeldStep), not a turn to add.
+        if (d.held && !d.stuck && doorIndex == index && doorRelWant != r.rel)
         {
-            input = pendingDeg;
+            input = doorRelWant - r.rel;
             canSwing = fabsf(r.rel) >= 0.5f || d.handleDeg >= kDoorUnlatchDeg;
         }
         else if (!d.held && idleState && pushIndex == index && pushDeg != 0.f)
@@ -2209,11 +2243,8 @@ void VR::PhysicalValveServerTick(void* player)
         }
         if (canSwing)
         {
-            float next = std::clamp(r.rel + input, r.lo, r.hi);
             // Shut with the handle up: latches there (no swinging through).
-            if (d.handleDeg < kDoorUnlatchDeg && (fabsf(next) < kDoorLatchDeg || (next > 0.f) != (r.rel > 0.f)))
-                next = 0.f;
-            rel = next;
+            rel = DoorSwingTo(r.rel, r.rel + input, d.handleDeg, r.lo, r.hi);
         }
         // Momentum: from what moved it this tick; coasting slows down; stops at the ends / latched.
         if (dt > 0.f)
@@ -2278,6 +2309,11 @@ void VR::PhysicalValveServerTick(void* player)
             QAngle::AngleVectors(QAngle(r.ang[0], r.closed[1] + rel, r.ang[2]), &vi.hF, &vi.hR, &vi.hU);
             vi.handleDeg = d.handleDeg;
             vi.doorRel = rel;
+            vi.doorLo = r.lo;
+            vi.doorHi = r.hi;
+            vi.doorPitch = r.ang[0];
+            vi.doorRoll = r.ang[2];
+            vi.doorStuck = d.held && d.stuck;
             infos.push_back(vi);
         }
     }
@@ -2445,14 +2481,54 @@ void VR::PhysicalValveStep()
                 pin.hub = v->origin;
                 if (v->door)
                 {
-                    // Door: the glove on the handle's grip point as the server
-                    // has it now (turned down by the press, swung with the door);
-                    // the press asked for = the hand's turn about the rose since the grab.
-                    const DoorHandle dh = doorHandle(*v, pin.doorSide);
+                    // Door (client prediction): the hand swings the door here,
+                    // by the server's rule (DoorHeldStep), and the server is
+                    // sent the result. The glove and the drawn door follow it
+                    // (and the hand's turn since, per frame: HeldDoorNow), not
+                    // the server's door a tick or two late (user 2026-12-18:
+                    // jittery, as levers were). The press = the hand's turn
+                    // about the handle's rose since the grab.
+                    const float handYaw = DoorHandYaw(world[h], v->origin);
+                    const ValvePin& other = m_ValvePin[1 - h];
+                    pin.doorLo = v->doorLo;
+                    pin.doorHi = v->doorHi;
+                    pin.doorStuck = v->doorStuck;
+                    if (pin.doorStuck)
+                    {
+                        pin.doorRel = v->doorRel;
+                        pin.doorHandle = v->handleDeg;
+                    }
+                    else
+                    {
+                        Vector f{}, r{}, u{};
+                        QAngle::AngleVectors(QAngle(pin.doorPitch, pin.doorClosedYaw + pin.doorRel, pin.doorRoll), &f, &r, &u);
+                        const int m = std::clamp(v->model - kDoorTuneBase, 0, kDoorModelCount - 1);
+                        const DoorHandle dh = DoorHandleAt(v->origin, f, r, u, kDoorModels[m], pin.doorSide, pin.doorHandle);
+                        pin.doorHandle = std::clamp(DoorHandAngle(world[h], dh.rose, r, u) - pin.doorHandOff, 0.f, kDoorHandleMaxDeg);
+                        // Both hands on it: the first hand swings it, the other follows.
+                        if (h == 1 && other.valid && other.door && other.index == pin.index)
+                            pin.doorRel = other.doorRel;
+                        else
+                            pin.doorRel = DoorHeldStep(pin.doorRel, WrapDeg(handYaw - pin.doorHandYaw),
+                                std::max(pin.doorHandle, other.valid && other.index == pin.index ? other.doorHandle : 0.f),
+                                pin.doorLo, pin.doorHi);
+                        // The server's door far off ours (something else moved it): take its.
+                        static int s_syncLogs = 0;
+                        if (fabsf(pin.doorRel - v->doorRel) > 45.f)
+                        {
+                            if (s_syncLogs++ < 10)
+                                Game::logMsg("Door %d: hand's swing %.1f deg, server's door %.1f: back to the server's", pin.index, pin.doorRel, v->doorRel);
+                            pin.doorRel = v->doorRel;
+                        }
+                    }
+                    pin.doorHandYaw = handYaw;
+                    Vector f{}, r{}, u{};
+                    QAngle::AngleVectors(QAngle(pin.doorPitch, pin.doorClosedYaw + pin.doorRel, pin.doorRoll), &f, &r, &u);
+                    const int m = std::clamp(v->model - kDoorTuneBase, 0, kDoorModelCount - 1);
+                    const DoorHandle dh = DoorHandleAt(v->origin, f, r, u, kDoorModels[m], pin.doorSide, pin.doorHandle);
                     pin.rim = dh.grip;
                     pin.leverOut = dh.out;
                     pin.leverBar = dh.bar;
-                    pin.doorHandle = std::clamp(DoorHandAngle(world[h], dh.rose, v->hR, v->hU) - pin.doorHandOff, 0.f, kDoorHandleMaxDeg);
                 }
                 else if (v->lever)
                 {
@@ -2509,7 +2585,7 @@ void VR::PhysicalValveStep()
                     Buzz(bmvr::haptics::Ev::ValveLocked, role(h));   // locked: it does not give
                 float radius = 0.f, along = 0.f;
                 const Vector cur = planeDir(*v, world[h], radius, along);
-                if (radius > 1.f)
+                if (radius > 1.f && !v->door)   // doors: their own swing above (sent absolute)
                 {
                     // Adapted from HL2VR (server/buttons.cpp, CMomentaryRotButton::HandMoveThink)
                     const float det = v->axis.Dot(CrossProduct(pin.prevDir, cur));
@@ -2631,6 +2707,14 @@ void VR::PhysicalValveStep()
                     pin.leverBar0 = pin.leverBar = dh.bar;
                     pin.doorHandOff = DoorHandAngle(world[h], dh.rose, at->hR, at->hU) - at->handleDeg;
                     pin.doorHandle = at->handleDeg;
+                    pin.doorRel = at->doorRel;
+                    pin.doorHandYaw = DoorHandYaw(world[h], at->origin);
+                    pin.doorClosedYaw = at->axisDeg - at->doorRel;
+                    pin.doorLo = at->doorLo;
+                    pin.doorHi = at->doorHi;
+                    pin.doorPitch = at->doorPitch;
+                    pin.doorRoll = at->doorRoll;
+                    pin.doorStuck = at->doorStuck;
                     lever_tune::NoteHeld(at->model);
                 }
                 else if (at->lever)
@@ -2801,6 +2885,8 @@ void VR::PhysicalValveStep()
             const ValvePin& pin = m_ValvePin[h];
             if (pin.valid && pin.door && (!g_Shared.doorIndex || pin.index == g_Shared.doorIndex))
             {
+                if (g_Shared.doorIndex != pin.index)
+                    g_Shared.doorRel = pin.doorRel;   // the first hand on it swings it
                 g_Shared.doorIndex = pin.index;
                 g_Shared.doorHandleDeg = std::max(g_Shared.doorHandleDeg, pin.doorHandle);
             }
@@ -2836,6 +2922,97 @@ void VR::PhysicalValveStep()
         else
             s_freeSince = 0;
     }
+}
+
+// A held door at the hand's pose now: the tick's swing (pin.doorRel) plus the
+// hand's turn about the hinge since, by the same rule the tick and the
+// server use. The glove (LadderRungGrip / TryGetLadderPinDrawPos) and the
+// drawn door (hooks.cpp SnapHeldDoor) go by this every frame, so neither
+// steps at the tick rate nor trails the hand by the server's interpolation.
+bool VR::HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const
+{
+    const ValvePin& pin = m_ValvePin[h];
+    if (!pin.valid || !pin.door || !bmvr::g_PhysicalDoors)
+        return false;
+    const ValvePin& other = m_ValvePin[1 - h];
+    const bool shared = other.valid && other.door && other.index == pin.index;
+    const DoorModel& dm = kDoorModels[std::clamp(pin.model - kDoorTuneBase, 0, kDoorModelCount - 1)];
+    auto frameAt = [&](float rel, Vector& f, Vector& r, Vector& u) {
+        QAngle::AngleVectors(QAngle(pin.doorPitch, pin.doorClosedYaw + rel, pin.doorRoll), &f, &r, &u);
+    };
+    auto pressAt = [&](const ValvePin& q, const Vector& at, float rel) {
+        Vector f{}, r{}, u{};
+        frameAt(rel, f, r, u);
+        const DoorHandle dh = DoorHandleAt(q.pivot, f, r, u, dm, q.doorSide, q.doorHandle);
+        return std::clamp(DoorHandAngle(at, dh.rose, r, u) - q.doorHandOff, 0.f, kDoorHandleMaxDeg);
+    };
+    float rel = pin.doorRel;
+    float handle = pin.doorHandle;
+    if (!pin.doorStuck)
+    {
+        handle = pressAt(pin, hand, pin.doorRel);
+        // Both hands on it: the left (first) swings it; the right follows.
+        const ValvePin& lead = shared && h == 1 ? other : pin;
+        Vector leadHand = hand;
+        if (&lead != &pin)
+        {
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            if (!m_LeftControllerTrackingValid)
+                return false;
+            leadHand = ControllerTrackingToWorld(BodyOrigin(), m_LeftControllerPosAbs);
+        }
+        const float press = std::max(handle, shared ? (&lead != &pin ? pressAt(lead, leadHand, lead.doorRel) : other.doorHandle) : 0.f);
+        rel = DoorHeldStep(lead.doorRel, WrapDeg(DoorHandYaw(leadHand, lead.pivot) - lead.doorHandYaw), press, lead.doorLo, lead.doorHi);
+    }
+    Vector f{}, r{}, u{};
+    frameAt(rel, f, r, u);
+    const DoorHandle dh = DoorHandleAt(pin.pivot, f, r, u, dm, pin.doorSide, handle);
+    p.index = pin.index;
+    p.hinge = pin.pivot;
+    p.ang = QAngle(pin.doorPitch, pin.doorClosedYaw + rel, pin.doorRoll);
+    p.handleDeg = handle;
+    p.cycle = DoorHandleCycle(handle);
+    p.grip = dh.grip;
+    p.out = dh.out;
+    p.bar = dh.bar;
+    return true;
+}
+
+bool VR::HeldDoorDrawPose(HeldDoorPose& p) const
+{
+    if (!bmvr::g_PhysicalDoors)
+        return false;
+    for (int h = 0; h < 2; ++h)
+    {
+        if (!m_ValvePin[h].valid || !m_ValvePin[h].door)
+            continue;
+        Vector hand{};
+        {
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            const bool ok = h == 0 ? m_LeftControllerTrackingValid : m_PhysicalRightTrackingValid;
+            if (!ok)
+                continue;
+            hand = ControllerTrackingToWorld(BodyOrigin(), h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs);
+        }
+        if (HeldDoorNow(h, hand, p))
+        {
+            // The other hand on it presses deeper: the drawn handle goes by the deeper press.
+            const ValvePin& o = m_ValvePin[1 - h];
+            if (h == 0 && o.valid && o.door && o.index == p.index)
+            {
+                HeldDoorPose q;
+                std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+                if (m_PhysicalRightTrackingValid
+                    && HeldDoorNow(1, ControllerTrackingToWorld(BodyOrigin(), m_PhysicalRightPosAbs), q))
+                {
+                    p.handleDeg = std::max(p.handleDeg, q.handleDeg);
+                    p.cycle = DoorHandleCycle(p.handleDeg);
+                }
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 int VR::ValveObjectCaps(const void* ent, int caps)

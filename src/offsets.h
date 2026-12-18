@@ -260,6 +260,12 @@ public:
     // C_BaseAnimating m_flModelScale (client prediction datamap push 0x7C0, 2026-12-07):
     // the carried flare's drawn size (vr_carry.cpp / SnapCarriedProp).
     static constexpr int kC_BaseAnimating_ModelScale = 0x7C0;
+    // C_BaseAnimating m_flCycle (client.dll, stable 26768221, 2026-12-18): the datamap
+    // builder at 0x100831F7 pushes 0x968 with the "m_flCycle" string (0x1041E27C), and the
+    // four prediction typedescription entries naming it (0x1054FD6C, 0x10550418, 0x1055D718,
+    // 0x1055F21C) carry offset 0x968. The held door's handle drawn at the hand
+    // (hooks.cpp SnapHeldDoor), written after the frame's interpolation.
+    static constexpr int kC_BaseAnimating_Cycle = 0x968;
     static constexpr int kIPhysicsObject_SetVelocityVt = 0xC4;
     static constexpr int kIPhysicsObject_GetVelocityVt = 0xCC;
     static constexpr int kCPhysicsObject_SetVelocity_VPhysics = 0x1AD20;

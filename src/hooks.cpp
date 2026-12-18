@@ -1233,6 +1233,7 @@ namespace
     }
 
     void SnapCarriedProp(bool frameStart);
+    void SnapHeldDoor(bool frameStart);
 
     // Frame start (OnRenderStart, client+0xF3530) calls ParticleMgr()->Simulate
     // once, after the interpolation and before the threaded bone setup: a
@@ -1261,6 +1262,7 @@ namespace
             Hooks::m_VR->WaitPosesForStereoFrame();
         }
         SnapCarriedProp(true);
+        SnapHeldDoor(true);
         BMVR_PROF("client ParticleMgr()->Simulate");
         g_OrigParticleMgrSimulate(ecx, dt);
     }
@@ -12019,6 +12021,59 @@ namespace
         }
     }
 
+    // A door a hand holds (PhysicalDoors): drawn at the hand's pose now
+    // (VR::HeldDoorDrawPose: yaw + handle press), not the server's door
+    // interpolated ~cl_interp behind, which the glove (on the predicted
+    // handle) slid against. Same two points as the carry snap: frame start
+    // (before the bone setup) and each eye view (bones rebuilt). Let go: the
+    // interpolated door takes over again (the server has the last pose sent).
+    void SnapHeldDoor(bool frameStart)
+    {
+        if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
+            return;
+        VR::HeldDoorPose p;
+        if (!Hooks::m_VR->HeldDoorDrawPose(p))
+            return;
+        C_BaseEntity* ent = Hooks::m_Game->GetClientEntity(p.index);
+        if (!ent)
+            return;
+        char* e = reinterpret_cast<char*>(ent);
+        Vector was{};
+        bool ok = false;
+        BMVR_TRY
+        {
+            was = *reinterpret_cast<const Vector*>(e + Offsets::kCBaseEntity_AbsOrigin);
+            ok = true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        // The client door must be where the server's hinge is (a wrong index / entity: leave it).
+        if (!ok || (was - p.hinge).LengthSqr() > 4.f * 4.f)
+        {
+            static int s_badLogs = 0;
+            if (s_badLogs++ < 5)
+                Game::logMsg("Physical doors: client door %d not at its hinge (%.1f units off): not drawn at the hand", p.index, ok ? (was - p.hinge).Length() : -1.f);
+            return;
+        }
+        static int s_loggedIndex = 0;
+        if (s_loggedIndex != p.index)
+        {
+            s_loggedIndex = p.index;
+            Game::logMsg("Physical doors: door %d drawn at the hand (yaw %.1f, handle %.0f deg)", p.index, p.ang.y, p.handleDeg);
+        }
+        BMVR_TRY
+        {
+            float* cyc = reinterpret_cast<float*>(e + Offsets::kC_BaseAnimating_Cycle);
+            if (*cyc >= 0.f && *cyc <= 1.f)
+                *cyc = p.cycle;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+        const float origin3[3] = { p.hinge.x, p.hinge.y, p.hinge.z };
+        const float angles3[3] = { p.ang.x, p.ang.y, p.ang.z };
+        CallSetAbsOriginAngles(ent, origin3, angles3);
+        if (!frameStart)
+            InvalidateBoneCache(ent);
+    }
+
     bool BeamAlongLook(const Vector& start, const Vector& delta)
     {
         Vector eye{};
@@ -13924,6 +13979,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         view.angles = m_VR->GetViewAngle();
         SnapRpgLaserDot();
         SnapCarriedProp(false);
+        SnapHeldDoor(false);
         if (stereo)
             view.origin = leftEye ? m_VR->GetViewOriginLeft(setup.origin)
                                   : m_VR->GetViewOriginRight(setup.origin);

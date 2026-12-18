@@ -20962,7 +20962,13 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
     const ValvePin& valve = m_ValvePin[physicalLeft ? 0 : 1];
     if (valve.valid && bmvr::PhysicalValvesOrLevers())
     {
-        Vector dv = valve.world - ControllerTrackingToWorld(body, trackingPos);
+        const Vector handWorld = ControllerTrackingToWorld(body, trackingPos);
+        Vector target = valve.world;
+        // Door: on its handle as drawn this frame (client prediction).
+        HeldDoorPose door;
+        if (valve.door && HeldDoorNow(physicalLeft ? 0 : 1, handWorld, door))
+            target = door.grip;
+        Vector dv = target - handWorld;
         if (dv.LengthSqr() > 32.f * 32.f)
             return false;
         PivotYaw(dv, -PairYaw());
@@ -21085,6 +21091,27 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
     if (valve.valid && bmvr::PhysicalValvesOrLevers() && bmvr::g_LadderHandWrap)
     {
         point = valve.rim;
+        // Door: the handle as drawn this frame (client prediction, HeldDoorNow).
+        Vector leverOut = valve.leverOut, leverBar = valve.leverBar;
+        if (valve.door)
+        {
+            const int h = physicalLeft ? 0 : 1;
+            Vector hand{};
+            bool ok = false;
+            {
+                std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+                ok = h == 0 ? m_LeftControllerTrackingValid : m_PhysicalRightTrackingValid;
+                if (ok)
+                    hand = ControllerTrackingToWorld(BodyOrigin(), h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs);
+            }
+            HeldDoorPose door;
+            if (ok && HeldDoorNow(h, hand, door))
+            {
+                point = door.grip;
+                leverOut = door.out;
+                leverBar = door.bar;
+            }
+        }
         axis = valve.tangent;
         if (curl)
             *curl = bmvr::g_LadderGripCurl;
@@ -21138,20 +21165,27 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // turning frame they pushed the fist into the handle halfway
             // through the throw and out of it at the end.
             // Bar line in the handle's frame (turns with the throw).
-            Vector across = CrossProduct(valve.leverBar, valve.leverOut);
+            Vector across = CrossProduct(leverBar, leverOut);
             VectorNormalize(across);
-            point += valve.leverBar * (g.along * u) + valve.leverOut * (g.barOut * u) + across * (g.barAcross * u);
+            // Door handles: the face on the other side has the same bar (toward
+            // the hinge) but the opposite face normal, so cross(bar, out)
+            // points the other way there: one tuning put the fist above the
+            // handle on one face and below it on the other (user 2026-12-18).
+            // Across = the way the handle presses down on both faces.
+            if (valve.door && valve.doorSide == 1)
+                across *= -1.f;
+            point += leverBar * (g.along * u) + leverOut * (g.barOut * u) + across * (g.barAcross * u);
             // Bar line direction (user 2026-12-08: the breaker handle's bar
             // is not parallel to the pivot): turned across the handle, then
             // tipped toward its end, in the handle's frame. Stick levers: the
             // line runs along the stick, so it tips toward the pivot axis.
             // Base line = the handle prop's bar (vr_valves: from its own axes),
             // so the rows below turn it in the same frame as the offsets.
-            if (!valve.stick && valve.leverBar.LengthSqr() > 0.25f)
-                axis = valve.leverBar;
+            if (!valve.stick && leverBar.LengthSqr() > 0.25f)
+                axis = leverBar;
             if (g.barTilt != 0.f || g.barTurn != 0.f)
             {
-                const Vector tipTo = valve.stick ? valve.leverBar : valve.leverOut;
+                const Vector tipTo = valve.stick ? leverBar : leverOut;
                 const float tu = g.barTurn * 0.0174533f, ti = g.barTilt * 0.0174533f;
                 Vector a = axis * cosf(tu) + across * sinf(tu);
                 a = a * cosf(ti) + tipTo * sinf(ti);
