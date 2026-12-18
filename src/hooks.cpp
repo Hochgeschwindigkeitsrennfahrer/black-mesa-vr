@@ -4209,8 +4209,13 @@ namespace
             // its sequence never switches (switching blended the crossbow
             // back for a moment after every reload, user 2026-12-01).
             const bool xbowDrawnByMod = crossbowHdr && MagReload::Def(MagReload::kWeaponCrossbow).singleShot;
+            // A string the hand drew stays drawn with the magazine out (user
+            // 2026-12-18: ejecting a part-full magazine let the drawn handle
+            // go forward), and its bolt on it (g_XbowDart).
+            // g_NeedRack: the crossbow's string is loose (UpdateMagReload).
             const bool crossbowUnloaded = crossbowHdr && !xbowDrawnByMod
-                && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kLoaded;
+                && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kLoaded
+                && MagReload::g_NeedRack.load(std::memory_order_relaxed);
             const bool idleClip = std::strncmp(lb, "idle", 4) == 0 && std::strcmp(lb, "idle_unloaded") != 0;
             if (crossbowUnloaded && (idleClip || std::strstr(lb, "reload")))
             {
@@ -7030,7 +7035,9 @@ namespace
                 s_fullValid = true;
             }
         }
-        if (st != MagReload::kLoaded || shown <= 0)
+        // The bolt on the drawn string stays with the magazine out (g_XbowDart,
+        // user 2026-12-18).
+        if ((st != MagReload::kLoaded && !MagReload::g_XbowDart.load(std::memory_order_relaxed)) || shown <= 0)
             hide(s_dart);
         const bool fellEmpty = st == MagReload::kEmpty && MagReload::g_DropFrom.load() == 0
             && MagReload::g_EjectedEmpty.load();
@@ -20169,6 +20176,35 @@ void Hooks::EnsureWeaponShootOriginHooks()
     // push ebp; mov ebp, esp; push esi; push [ebp+8]; mov esi, ecx; mov ecx, [g_pGameRules]
     hookServerFn(hkSwitchToNextBestWeapon, Offsets::kCBasePlayer_SwitchToNextBestWeapon_Server, "558BEC56FF75088BF18B0D",
         &dSwitchToNextBestWeapon, "server empty auto-switch (SwitchToNextBestWeapon)");
+    // The BM weapons' WeaponSound thunk (offsets.h kBmWeaponSound_*), client and server: the
+    // crossbow's reload sound goes while the hands reload it. Checked at the RVA only: the
+    // thunk's shape is common (its unique window is the boot check's).
+    constexpr const char* kWeaponSoundBytes = "558BECFF7510D9450C51D91C24FF7508E8????????5DC20C00";
+    hookServerFn(hkBmWeaponSoundServer, Offsets::kBmWeaponSound_Server, kWeaponSoundBytes,
+        &dBmWeaponSoundServer, "server weapon sound (crossbow reload sound)");
+    if (client && !hkBmWeaponSoundClient.pTarget)
+    {
+        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kBmWeaponSound_Client;
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+            && CodeBytesMatch(p, kWeaponSoundBytes))
+        {
+            if (hkBmWeaponSoundClient.createHook(p, &dBmWeaponSoundClient) == 0 && hkBmWeaponSoundClient.enableHook() == 0)
+                Game::logMsg("Hook enabled: client weapon sound (crossbow reload sound) rva=0x%X", Offsets::kBmWeaponSound_Client);
+            else
+            {
+                Game::logMsg("client weapon sound hook failed");
+                hkBmWeaponSoundClient.pTarget = p;
+            }
+        }
+        else
+        {
+            Game::logMsg("client weapon sound skipped (bytes/rva 0x%X): the crossbow's game reload keeps its sound",
+                Offsets::kBmWeaponSound_Client);
+            Game::noteMissingOffset("client weapon sound");
+            hkBmWeaponSoundClient.pTarget = p;
+        }
+    }
     if (server && !s_AutoSwitchSitesTried)
     {
         s_AutoSwitchSitesTried = true;
@@ -20245,7 +20281,8 @@ void Hooks::EnsureWeaponShootOriginHooks()
         && hkGetAttachmentMatrix.pTarget && hkServerWeaponShootPosition.pTarget
         && hkServerGrabHoldOrigin.pTarget && hkGrabSetTarget.pTarget && hkPlayerUse.pTarget
         && hkGetShootAngles.pTarget && hkClientGetShootAngles.pTarget
-        && hkGrenadeCreate.pTarget && hkGrenadeThrowPosition.pTarget;
+        && hkGrenadeCreate.pTarget && hkGrenadeThrowPosition.pTarget
+        && hkBmWeaponSoundClient.pTarget && hkBmWeaponSoundServer.pTarget;
 }
 
 void __fastcall Hooks::dGetShootAngles(void* ecx, void* edx, QAngle* out)
@@ -21474,23 +21511,26 @@ int __fastcall Hooks::dEnvLaserDotDraw(void* ecx, void* edx, unsigned flags)
         && (flags & 0x4E000000u) == 0;
     // The local player's dot is not drawn at the entity origin: this draw
     // traces from the main view origin along the view forward, so in VR it
-    // follows the head while the gun (aim marker, guidance lines) points
-    // elsewhere. Moving the entity cannot change that; skip it while the
-    // RPG is held. The aim marker and the guidance lines mark the gun aim.
-    if (retarget && RpgWeaponHeld())
-    {
-        static int s_hideLog;
-        if (s_hideLog < 2)
-        {
-            Game::logMsg("EnvLaserDot hidden in VR (view-traced dot)");
-            ++s_hideLog;
-        }
-        return 0;
-    }
+    // would follow the head. Moving the entity cannot change that; its
+    // sprite quad is moved instead (dSpriteQuad, g_EnvLaserDotQuad): the
+    // game's own dot at the gun's laser point, the only RPG mark while the
+    // laser guides (user 2026-12-18: the mod's own marks instead of the
+    // game's dot, at times two dots or none). It was skipped here since
+    // ee8e670 (view-traced dot).
     if (retarget)
     {
+        // The RPG in hand (not RpgWeaponHeld: the line below makes that true).
+        g_EnvLaserDotQuad = m_VR->ViewmodelIsRpg() || RefreshHeldWeaponCache().rpg;
         m_VR->SetRpgLaserActive(true);
-        g_EnvLaserDotQuad = true;
+        // No quad hook (game update): the dot would follow the head, skip it.
+        if (g_EnvLaserDotQuad && !hkSpriteQuad.fOriginal)
+        {
+            g_EnvLaserDotQuad = false;
+            static int s_hideLog;
+            if (s_hideLog++ < 2)
+                Game::logMsg("EnvLaserDot hidden in VR (no sprite quad hook: it would follow the head)");
+            return 0;
+        }
     }
     int result = 0;
     if (hkEnvLaserDotDraw.fOriginal)
@@ -21537,7 +21577,31 @@ void __cdecl Hooks::dSpriteQuad(float* origin, float width, float height, unsign
 {
     BMVR_PROF("hook SpriteQuad");
     Vector parked{};
-    const bool rpg = m_VR && m_VR->m_IsVREnabled && m_VR->RpgLaserActive();
+    // The RPG laser dot's own quad (dEnvLaserDotDraw): always to the gun's
+    // laser point, sized for its distance as the game sized it for the head
+    // ray's (it keeps the dot's size on screen). No point (gun out of sight,
+    // menu): not drawn, never at the head ray.
+    if (g_EnvLaserDotQuad && m_VR && m_VR->m_IsVREnabled && origin)
+    {
+        if (NestedRenderView() || !m_VR->TryGetRpgLaserWorld(parked))
+            return;
+        float k = 1.f;
+        if (g_ClientViewOrigin)
+        {
+            const Vector eye(g_ClientViewOrigin[0], g_ClientViewOrigin[1], g_ClientViewOrigin[2]);
+            const float was = (Vector(origin[0], origin[1], origin[2]) - eye).Length();
+            const float now = (parked - eye).Length();
+            if (was > 1.f && now > 1.f)
+                k = std::clamp(now / was, 0.05f, 20.f);
+        }
+        float at[3] = { parked.x, parked.y, parked.z };
+        if (hkSpriteQuad.fOriginal)
+            hkSpriteQuad.fOriginal(at, width * k, height * k, color);
+        return;
+    }
+    // RPG: only its own dot moves (above). Quads that merely lay on the head
+    // ray while the laser was on were moved to the gun too (a second dot).
+    const bool rpg = false;
     const bool gluon = GluonFxLive();
     if (!rpg && !gluon)
     {
@@ -23020,6 +23084,45 @@ void* __fastcall Hooks::dBmBulletFireClient(void* ecx, void* edx, void* a1, void
     }
     ScopedSpreadScale scale(lookup, weaponId, attack, "client");
     return hkBmBulletFireClient.fOriginal(ecx, a1, angles, weaponId, attack, a5);
+}
+
+namespace
+{
+    // The crossbow's reload sound, played from code by every reload the game
+    // runs (weapon_crossbow.Reload, reload_short.wav; offsets.h
+    // kBmWeaponSound_*). Gone while the hands reload the crossbow: the game's
+    // reload is then only the refill behind the hands' magazine (user
+    // 2026-12-18: a whole reload sound on a part-full magazine's eject, also
+    // with its rounds moved to the reserve first).
+    bool MuteHandsReloadSound(void* weapon, int type, bool server)
+    {
+        if (type != Offsets::kWeaponSoundReload || !weapon || !Hooks::m_Game
+            || !MagReload::HandsReload(MagReload::kWeaponCrossbow))
+            return false;
+        void* active = server ? Hooks::m_Game->ServerActiveWeapon()
+                              : static_cast<void*>(Hooks::m_Game->GetActiveWeaponEntity());
+        if (weapon != active)
+            return false;
+        return true;
+    }
+}
+
+void __fastcall Hooks::dBmWeaponSoundClient(void* ecx, void* edx, int type, float soundtime, int extra)
+{
+    (void)edx;
+    if (MuteHandsReloadSound(ecx, type, false))
+        return;
+    if (hkBmWeaponSoundClient.fOriginal)
+        hkBmWeaponSoundClient.fOriginal(ecx, type, soundtime, extra);
+}
+
+void __fastcall Hooks::dBmWeaponSoundServer(void* ecx, void* edx, int type, float soundtime, int extra)
+{
+    (void)edx;
+    if (MuteHandsReloadSound(ecx, type, true))
+        return;
+    if (hkBmWeaponSoundServer.fOriginal)
+        hkBmWeaponSoundServer.fOriginal(ecx, type, soundtime, extra);
 }
 
 void __fastcall Hooks::dSnarkThrow(void* weapon, void* edx, void* owner, float fspeed, float uspeed)

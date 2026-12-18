@@ -16808,7 +16808,11 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         static int s_lines;
         const bool beamRecent = bmvr::AimLaserBeamOn() && (stereoEye == 1 || stereoEye == 2) && s_lastDrawn[stereoEye]
             && GetTickCount() - s_lastDrawn[stereoEye] < 300;
-        if (SettingsPanelOpen() || WeaponMenuOpen())
+        // RPG laser guiding: the game's own dot (at the gun's laser point,
+        // hooks.cpp dSpriteQuad) is the only mark; no beam, aim marker or
+        // ring from the mod (user 2026-12-18).
+        const bool rpgGameDot = ViewmodelIsRpg() && RpgLaserActive();
+        if (SettingsPanelOpen() || WeaponMenuOpen() || rpgGameDot)
             s_lastDrawn[1] = s_lastDrawn[2] = 0;
         else if (!gameArms
             && ((snap ? (aimBeamValid || aimCrosshairValid) : AimCrosshairVisible()) || RpgLockRingVisible() || beamRecent))
@@ -18440,8 +18444,13 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
     { out.ox = 9.f; out.oy = 8.f; out.oz = -9.5f; out.ax = -1.5f; out.ay = -4.5f; out.numpadKey = "shotgun"; }
     else if (has("crossbow"))
     { out.ox = 12.5f; out.oy = 11.35f; out.oz = -13.f; out.ax = 1.5f; out.ay = -3.5f; out.az = -3.f; out.numpadKey = "crossbow"; out.crossbow = true; }
+    // RPG yaw -3: its idle points the tube 2.99 deg left of straight ahead
+    // (vm_autopose reference "muzzle" yaw), so the laser, which runs along
+    // the aim from the muzzle, met the wall right of the tube (user
+    // 2026-12-18, confirmed in the headset). Turns about the controller: the
+    // hand stays put.
     else if (has("rpg") || has("rocket"))
-    { out.ox = 12.f; out.oy = 10.5f; out.oz = -6.5f; out.ax = -1.f; out.numpadKey = "rpg"; }
+    { out.ox = 12.f; out.oy = 10.5f; out.oz = -6.5f; out.ax = -1.f; out.ay = -3.f; out.numpadKey = "rpg"; }
     else if (has("gauss") || has("tau"))
     { out.ox = 15.f; out.oy = 11.5f; out.oz = -16.5f; out.ax = -5.5f; out.ay = -8.f; out.numpadKey = "gauss"; }
     else if (has("egon") || has("gluon"))
@@ -20418,7 +20427,10 @@ bool VR::UpdateShoulderGestures(bool paused)
         const bool ladderBlocked = z == bmvr::kGestureHead
             && (m_LadderActive.load(std::memory_order_relaxed) || m_LadderView.active
                 || m_LadderPin[0].valid || m_LadderPin[1].valid);
-        const bool in = leftOn(z) && OffHandTrackingValid() && !m_TwoHandActive && !ladderBlocked && LeftHandInSlotZone(z);
+        // The gun's handle / bolt / magazine takes the squeeze first
+        // (MagReload::OffHandSqueezeIsGuns), so no slot arms there.
+        const bool in = leftOn(z) && OffHandTrackingValid() && !m_TwoHandActive && !ladderBlocked
+            && !MagReload::OffHandSqueezeIsGuns() && LeftHandInSlotZone(z);
         leftAny = leftAny || in;
         // Ammo: no gesture, the manual-reload grab takes ammo there
         // (LeftHandInAmmoZone); the zone keeps the grip out of its mapped
@@ -28860,9 +28872,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
     }
     w.lastReserve = reserve;
     // MP5 / glock: a round left in the chamber with the magazine out fires
-    // once (below).
+    // once (below). Black Mesa crossbow: the bolt on the drawn string, the
+    // same (user 2026-12-18: it went with the magazine).
     const bool chamberWithoutMag = def.boltBone && !def.tube && !def.singleShot
-        && weapon != kWeaponCrossbow && weapon != kWeaponRpg && weapon != kWeapon357;
+        && weapon != kWeaponRpg && weapon != kWeapon357;
     // The seated magazine can be taken hold of and pulled out by hand (MP5,
     // Black Mesa crossbow: WeaponDef::tipSnapCm, the draw code's pull).
     const bool magPullable = def.tipSnapCm > 0.f && !def.singleShot;
@@ -28960,16 +28973,16 @@ void VR::UpdateMagReload(uint32_t& buttons)
             unpark("no reload came");
     }
     // Magazine pulled out by hand and dropped: its rounds go with it (as an
-    // eject; an MP5's chambered round stays, the crossbow's bolt goes with
-    // it, as its eject) and the game reloads. Also when it
+    // eject; a round in the MP5 / glock chamber or a bolt on the drawn
+    // crossbow string stays) and the game reloads. Also when it
     // left the hand by a weapon switch or a map change, which only set the
     // state to empty (the next magazine then seated with the old count and no
     // reload, and the dropped rounds were never lost).
     auto dropPulledMag = [&](const char* how) {
         w.magPulled = false;
-        // An MP5 / glock round in the chamber stays; the crossbow's bolt goes
-        // with its magazine.
-        discardMagRounds((weapon != kWeaponCrossbow && w.chambered) ? 1 : 0, "magazine pulled out");
+        // A round in the MP5 / glock chamber stays, and the crossbow's bolt on
+        // its drawn string.
+        discardMagRounds((chamberWithoutMag && w.chambered) ? 1 : 0, "magazine pulled out");
         w.outBase = clip;
         startGameReload(chamberWithoutMag && w.chambered && clip > 0);
         if (reserve != 0)
@@ -29759,7 +29772,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // count from the reserve; those rounds are the next magazine (user
         // 2026-11-19: every magazine cost double).
         if (w.mag == kLoaded)
-            discardMagRounds((weapon != kWeaponCrossbow && w.chambered) ? 1 : 0, "magazine ejected");
+            discardMagRounds((chamberWithoutMag && w.chambered) ? 1 : 0, "magazine ejected");
         w.mag = kEmpty;
         w.outBase = clip;
         w.magPulled = false;
@@ -30137,13 +30150,28 @@ void VR::UpdateMagReload(uint32_t& buttons)
         //   chambers; held open with a loaded magazine, a short tug does it.
         static bool s_slideArmed = false;
         const float pull = g_BoltPull.load();
+        // Black Mesa crossbow: the string's draw sounds as the pull starts,
+        // its catch at full back (user 2026-12-18: silent until fully back).
+        const bool xbowHandle = StringDrawn(def) && !def.singleShot;
+        static bool s_xbowDrawPlayed = false;
         if (s_boltFull && pull <= 0.1f)
             s_boltFull = false;
         if (!s_boltFull && pull >= 0.2f)
+        {
+            if (xbowHandle && !s_slideArmed && !w.chambered)
+            {
+                const char* draw = bmvr::soundcuts::Sample(bmvr::soundcuts::kCrossbowDraw, nullptr);
+                sound(draw);
+                s_xbowDrawPlayed = draw != nullptr;
+            }
             s_slideArmed = true;
+        }
         auto chamberSound = [&]() {
             if (def.slideLocksBack)
                 sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kGlockSlideForward, def.boltSound));
+            // Its draw already sounded: only the catch (else the whole sound).
+            else if (xbowHandle && s_xbowDrawPlayed)
+                sound(bmvr::soundcuts::Sample(bmvr::soundcuts::kCrossbowCatch, nullptr));
             // MP5: Black Mesa's own charging handle (HL2's smg1 switch was
             // louder on the left).
             else if (weapon == kWeaponMp5)
@@ -30279,8 +30307,11 @@ void VR::UpdateMagReload(uint32_t& buttons)
         : ((roundWithoutMag && w.chambered) || w.parked) ? 1 : 0);
     if (w.mag != kDry)
         g_DryClicks.store(0);
+    // The bolt on the string: drawn with a magazine in (also as the hand
+    // draws it), or kept there with the magazine out (roundWithoutMag).
     if (StringDrawn(def))
-        g_XbowDart.store(w.mag == kLoaded && clip > 0 && (w.chambered || (boltGrab && g_BoltPull.load() > 0.85f)));
+        g_XbowDart.store(clip > 0
+            && ((w.mag == kLoaded && (w.chambered || (boltGrab && g_BoltPull.load() > 0.85f))) || (roundWithoutMag && w.chambered)));
     // After a dry fire the game's own reload already moved a magazine from
     // the reserve into its count; until the new magazine is seated the HUD
     // shows those rounds in the reserve (user 2026-11-19: the reserve dropped

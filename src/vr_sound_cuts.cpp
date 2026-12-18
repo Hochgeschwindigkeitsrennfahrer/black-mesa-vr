@@ -198,6 +198,12 @@ namespace
         { "sound/weapons/glock/reload.wav", 1.72, 2.06, "bmvr/glock_slidefwd.wav" },
         // MP5 reload_long.wav: the handle slapped home 2.30-2.38 s.
         { "sound/weapons/mp5/reload_long.wav", 2.26, 2.46, "bmvr/mp5_slap.wav" },
+        // Crossbow draw_string.wav (1.62 s, measured 2026-12-18): handle taken
+        // 0.05 s, the string drawn 0.30-0.80 (quiet), caught 0.85 (loud) and
+        // settling to 1.30. Draw at the pull's start, catch at full back
+        // (user 2026-12-18: no sound until it was fully back).
+        { "sound/weapons/crossbow/draw_string.wav", 0.00, 0.82, "bmvr/crossbow_draw.wav" },
+        { "sound/weapons/crossbow/draw_string.wav", 0.82, 1.34, "bmvr/crossbow_catch.wav" },
     };
     // Black Mesa: Blue Shift ships its own reload wavs under the same names
     // (they shadow Black Mesa's through the game's file system), timed to its
@@ -227,6 +233,10 @@ namespace
         { "sound/weapons/glock/reload.wav", 1.94, 2.24, "bmvr/bs_glock_slidefwd.wav" },
         // MP5 reload_long.wav: the handle slapped home 2.32-2.44 s.
         { "sound/weapons/mp5/reload_long.wav", 2.28, 2.50, "bmvr/bs_mp5_slap.wav" },
+        // Black Mesa's crossbow handle (unused: Blue Shift's crossbow has its
+        // own single-shot knob).
+        { "sound/weapons/crossbow/draw_string.wav", 0.00, 0.82, "bmvr/bs_crossbow_draw.wav" },
+        { "sound/weapons/crossbow/draw_string.wav", 0.82, 1.34, "bmvr/bs_crossbow_catch.wav" },
     };
     bool g_Made[bmvr::soundcuts::kClipCount]{};
     // Played name: "<sample minus .wav>_<t0 ms>_<t1 ms>.wav". A changed cut

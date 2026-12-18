@@ -313,9 +313,10 @@ void VR::UpdatePickupTargets(const Vector& body)
         }
         else if (cur.active)
         {
-            // Fades out where it was (the draw), for a moment.
+            // Items fade out where they were (the draw), for a moment; props
+            // go at once (no fade, user 2026-12-18).
             cur.active = false;
-            cur.offMs = now;
+            cur.offMs = cur.carry ? 0 : now;
         }
     }
     static int s_last[2] = { -1, -1 };

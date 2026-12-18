@@ -2054,7 +2054,11 @@ bool BmVrGloves::DrawForEye(
             {
                 const VR::PickupGlow& g = glows[s];
                 float fade = 0.f;
-                if (g.active)
+                // Props: on or off, no fade (user 2026-12-18: a prop taken
+                // left its highlight fading where it had been).
+                if (g.carry)
+                    fade = g.active ? 1.f : 0.f;
+                else if (g.active)
                     fade = std::clamp((now - g.sinceMs) / 120.f, 0.f, 1.f);
                 else if (g.offMs && now - g.offMs < 180)
                 {

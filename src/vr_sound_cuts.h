@@ -16,6 +16,8 @@ namespace bmvr::soundcuts
         kGlockSlideBack,    // glock reload.wav: slide pulled back only
         kGlockSlideForward, // glock reload.wav: slide let go (snaps forward)
         kMp5Slap,       // MP5 reload_long.wav: charging handle slapped home
+        kCrossbowDraw,  // crossbow draw_string.wav: handle taken and the string drawn
+        kCrossbowCatch, // crossbow draw_string.wav: the string caught at the back
         kClipCount
     };
     // Sample name for PlayUiSound ("bmvr/..."), or fallback when the clip
