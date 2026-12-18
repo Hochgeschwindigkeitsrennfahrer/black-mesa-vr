@@ -979,6 +979,10 @@ namespace
             { "Body yaw: dead zone", RowKind::Number, "BodyYawDeadzoneDeg", nullptr, &bmvr::g_BodyYawDeadzoneDeg, 5.f, 0.f, 90.f, "%.0f\xB0" },
             { "Body yaw: hard limit", RowKind::Number, "BodyYawHardLimitDeg", nullptr, &bmvr::g_BodyYawHardLimitDeg, 5.f, 20.f, 180.f, "%.0f\xB0" },
             { "Body yaw: catch-up delay", RowKind::Number, "BodyYawCatchUpSec", nullptr, &bmvr::g_BodyYawCatchUpSec, 0.1f, 0.f, 5.f, "%.1f s" },
+            // Dynamic zones (user 2026-12-18): grip draws the zone's weapon, a long grip
+            // swaps the one you held into it. Off = old (grip puts the held one away).
+            { "Dynamic holster: long grip swaps", RowKind::Toggle, "DynamicHolsterLongSwap", &bmvr::g_DynamicHolsterLongSwap, nullptr, 0, 0, 0, nullptr },
+            { "Dynamic holster: swap hold time", RowKind::Number, "DynamicHolsterSwapSec", nullptr, &bmvr::g_DynamicHolsterSwapSec, 0.1f, 0.3f, 3.f, "%.1f s" },
             // Drawn at the bottom of every tab.
             { "Close", RowKind::Close, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // In the bottom bar, far left: resets the tab shown (second click confirms).

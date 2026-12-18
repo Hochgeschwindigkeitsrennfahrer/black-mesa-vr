@@ -335,6 +335,8 @@ namespace bmvr
         return false;
     }
     bool g_GestureBodyFrame = true;
+    bool g_DynamicHolsterLongSwap = true;   // A/B (user 2026-12-18), default on
+    float g_DynamicHolsterSwapSec = 0.8f;
     bool g_MenuRoomFront = false;
     float g_BodyYawDeadzoneDeg = 35.f;
     float g_BodyYawHardLimitDeg = 80.f;
@@ -2299,6 +2301,14 @@ namespace bmvr
                 g_GunWeightLift = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWeightReleaseHold") == 0)
                 g_GunWeightReleaseHold = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "DynamicHolsterLongSwap") == 0)
+                g_DynamicHolsterLongSwap = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "DynamicHolsterSwapSec") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.3f && v <= 3.f)
+                    g_DynamicHolsterSwapSec = v;
+            }
             else if (std::strcmp(n, "GunWeightReleaseSec") == 0)
             {
                 const float v = static_cast<float>(atof(val));

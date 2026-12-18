@@ -20315,6 +20315,8 @@ bool VR::UpdateShoulderGestures(bool paused)
     struct Zone { DWORD enteredMs = 0; DWORD holdStartMs = 0; DWORD pulseMs = 0; bool armed = false; bool gripDown = true; };
     static Zone s_left[bmvr::kGestureZoneCount], s_right[bmvr::kGestureWeaponZoneCount];
     static DWORD s_rightLeftMs;
+    struct Swap { int zone = -1; int prevW = -1; DWORD startMs = 0; DWORD pulseMs = 0; };
+    static Swap s_swap;
     auto leftAction = [](int z) { return static_cast<int>(std::lround(bmvr::g_GestureLeft[z])); };
     auto rightSetting = [](int z) { return static_cast<int>(std::lround(bmvr::g_GestureRight[z])); };
     // Ammo counts only while manual reload is on: the left hip defaults to
@@ -20337,6 +20339,7 @@ bool VR::UpdateShoulderGestures(bool paused)
             z = Zone{};
         for (Zone& z : s_right)
             z = Zone{};
+        s_swap = Swap{};
         m_GestureZoneLeft = false;
         return false;
     }
@@ -20521,25 +20524,29 @@ bool VR::UpdateShoulderGestures(bool paused)
     // Dynamic zone that held it before gets this zone's old one (swap), so
     // every weapon keeps one place. Then empty hands, as the holster in its
     // own zone.
-    auto storeHeld = [&](int z) {
+    // keepInHand (long-grip swap): the zone's old weapon was just drawn, so
+    // the hands stay on it instead of going empty.
+    auto storeHeld = [&](int z, int putW, bool keepInHand) {
         const int oldW = bmvr::GestureWeaponAt(z);
         std::vector<std::pair<std::string, std::string>> kv;
         int swapped = -1;
         for (int o = 0; o < bmvr::kGestureWeaponZoneCount; ++o)
         {
-            if (o == z || !isDynamic(o) || bmvr::GestureWeaponAt(o) != heldW)
+            if (o == z || !isDynamic(o) || bmvr::GestureWeaponAt(o) != putW)
                 continue;
             bmvr::g_GestureDyn[o] = static_cast<float>(oldW);
             kv.emplace_back(bmvr::GestureDynKey(o), std::to_string(oldW));
             swapped = o;
         }
-        bmvr::g_GestureDyn[z] = static_cast<float>(heldW);
-        kv.emplace_back(bmvr::GestureDynKey(z), std::to_string(heldW));
+        bmvr::g_GestureDyn[z] = static_cast<float>(putW);
+        kv.emplace_back(bmvr::GestureDynKey(z), std::to_string(putW));
         const bool ok = bmvr::WriteVrConfigValues(kv, {});
-        ToggleEmptyHands();
+        if (!keepInHand)
+            ToggleEmptyHands();
         Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
-        Game::logMsg("Dynamic holster: %s put away at the %s (was %s%s%s), config %s",
-            bmvr::GestureWeaponName(heldW), bmvr::GestureZoneName(z), oldW >= 0 ? bmvr::GestureWeaponName(oldW) : "empty",
+        Game::logMsg("Dynamic holster: %s %s at the %s (was %s%s%s), config %s",
+            bmvr::GestureWeaponName(putW), keepInHand ? "swapped in (long grip)" : "put away",
+            bmvr::GestureZoneName(z), oldW >= 0 ? bmvr::GestureWeaponName(oldW) : "empty",
             swapped >= 0 ? ", that weapon moves to the " : "", swapped >= 0 ? bmvr::GestureZoneName(swapped) : "",
             ok ? "saved" : "SAVE FAILED");
     };
@@ -20591,15 +20598,54 @@ bool VR::UpdateShoulderGestures(bool paused)
     const bool rightOk = GunHandPhysTrackingValid() && !m_TwoHandActive;
     const float rightGrip = PhysicalGripValue(GunHandIsLeft() ? 0 : 1);
     bool anyRightIn = false;
+    // Long-grip swap (g_DynamicHolsterLongSwap, user 2026-12-18): the grip
+    // in a Dynamic zone that holds a carried weapon draws it at once, like a
+    // fixed zone. Grip kept down in the zone for the swap time (rising buzz
+    // after a short pause, so a plain draw stays quiet): the weapon held
+    // before the draw goes into the zone, the drawn one stays in the hand.
+    // Hand out of the zone or grip let go first = just the draw.
     for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
     {
         const bool in = rightOk && rightSetting(z) >= 0 && RightHandInSlotZone(z) && zoneLive(z);
         anyRightIn = anyRightIn || in;
-        if (!step(s_right[z], in, rightGrip, GunHandRole(), 0, 0))
+        const bool pressed = step(s_right[z], in, rightGrip, GunHandRole(), 0, 0);
+        if (s_swap.zone == z)
+        {
+            const DWORD now = GetTickCount();
+            const DWORD swapMs = static_cast<DWORD>(std::clamp(bmvr::g_DynamicHolsterSwapSec, 0.3f, 3.f) * 1000.f);
+            const DWORD quietMs = 200;
+            if (!in || rightGrip <= 0.3f || !bmvr::g_DynamicHolsterLongSwap || !isDynamic(z) || !carries(s_swap.prevW))
+            {
+                s_swap = Swap{};
+            }
+            else if (now - s_swap.startMs >= swapMs)
+            {
+                const int prevW = s_swap.prevW;
+                s_swap = Swap{};
+                storeHeld(z, prevW, true);
+            }
+            else if (now - s_swap.startMs >= quietMs && now - s_swap.pulseMs >= 100)
+            {
+                s_swap.pulseMs = now;
+                const float t = static_cast<float>(now - s_swap.startMs - quietMs) / static_cast<float>(swapMs - quietMs);
+                Buzz(bmvr::haptics::Ev::ZoneHold, GunHandRole(), 0.25f + 0.75f * std::clamp(t, 0.f, 1.f));
+            }
+        }
+        if (!pressed)
             continue;
         const int w = bmvr::GestureWeaponAt(z);
-        if (storesHere(z))
-            storeHeld(z);
+        if (storesHere(z) && bmvr::g_DynamicHolsterLongSwap && carries(w))
+        {
+            s_swap.zone = z;
+            s_swap.prevW = heldW;
+            s_swap.startMs = GetTickCount();
+            s_swap.pulseMs = s_swap.startMs;
+            Game::logMsg("Dynamic holster: draw %s from the %s (keep the grip down %.1f s to put the %s there)",
+                bmvr::GestureWeaponName(w), bmvr::GestureZoneName(z), bmvr::g_DynamicHolsterSwapSec, bmvr::GestureWeaponName(heldW));
+            grabWeapon(bmvr::GestureWeaponName(w), bmvr::GestureWeaponParts(w));
+        }
+        else if (storesHere(z))
+            storeHeld(z, heldW, false);
         else if (w >= 0)
             grabWeapon(bmvr::GestureWeaponName(w), bmvr::GestureWeaponParts(w));
     }
