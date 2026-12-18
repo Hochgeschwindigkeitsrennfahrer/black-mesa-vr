@@ -11867,9 +11867,37 @@ namespace
     // setup) with the hand pose of the frame before: the pose wait and the
     // latch happen later, at RenderView. Invalidating its bone cache after
     // the per-eye snap rebuilds them at the pose the gloves use.
+    // Only for a studio model (.mdl): a brush prop (func_physbox, model
+    // "*N", e.g. Xen's power plug box) is a plain C_BaseEntity, far smaller
+    // than these C_BaseAnimating offsets, and the writes landed in the next
+    // heap object (2026-12 report: client crash on grabbing the plug box).
+    bool HasStudioModel(C_BaseEntity* ent)
+    {
+        static C_BaseEntity* s_ent = nullptr;
+        static int s_model = 0;
+        static bool s_studio = false;
+        int model = 0;
+        BMVR_TRY
+        {
+            model = *reinterpret_cast<const short*>(reinterpret_cast<const char*>(ent) + Offsets::kCBaseEntity_nModelIndex);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        if (ent == s_ent && model == s_model)
+            return s_studio;
+        s_ent = ent;
+        s_model = model;
+        const char* name = Hooks::m_Game ? Hooks::m_Game->GetEntityModelName(ent) : nullptr;
+        const size_t len = name ? std::strlen(name) : 0;
+        s_studio = len > 4 && _stricmp(name + len - 4, ".mdl") == 0;
+        if (!s_studio)
+            Game::logMsg("Physical carry: entity model '%s' is not a studio model: bone cache left alone",
+                name ? name : "(none)");
+        return s_studio;
+    }
+
     void InvalidateBoneCache(C_BaseEntity* ent)
     {
-        if (!BoneCacheFieldsOk())
+        if (!BoneCacheFieldsOk() || !HasStudioModel(ent))
             return;
         BMVR_TRY
         {
