@@ -582,7 +582,7 @@ namespace bmvr
     float g_GunWeightDroop = 6.f;        // user's tuned value 2026-12-11
     bool g_GunWeightLift = true;
     bool g_GunWeightReleaseHold = true;    // user asked for it 2026-12-17, row to compare
-    float g_GunWeightReleaseSec = 2.5f;    // user: maybe longer than 1.5-2 s, tunes live
+    float g_GunWeightReleaseSec = 1.0f;    // user tuned in game (2026-12-18)
     float g_RecoilReturn = 0.9f;        // user's headset tuning 2026-12-15 (0.4 cost too much accuracy), 1 = old
     float g_RecoilClimb = 0.8f;          // Gun feel Standard (plan bmvr-gun-feel, 2026-12-14)
     float g_RecoilClimbTwoHand = 0.45f;
