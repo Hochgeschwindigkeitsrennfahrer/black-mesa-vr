@@ -258,6 +258,15 @@ namespace
         localRot.c[0] = Vector(sn, 0.f, -cs);
         localRot.c[1] = Vector(0.f, 1.f, 0.f);
         localRot.c[2] = Vector(cs, 0.f, sn);
+        // Leaned sideways about the hand's forward axis (user 2026-12-18):
+        // + puts the top toward the hand's left, mirrored in the right hand.
+        if (bmvr::g_CarryFlareSideTilt != 0.f)
+        {
+            float ss = 0.f, sc = 1.f;
+            SinCos(DEG2RAD(left ? bmvr::g_CarryFlareSideTilt : -bmvr::g_CarryFlareSideTilt), &ss, &sc);
+            for (Vector& c : localRot.c)
+                c = Vector(c.x, c.y * sc + c.z * ss, -c.y * ss + c.z * sc);
+        }
         localPos = localRot.c[2] * (-bmvr::g_CarryFlareGrip * bmvr::g_CarryFlareScale)
             + Vector(bmvr::g_CarryFlareForward, left ? bmvr::g_CarryFlareLeft : -bmvr::g_CarryFlareLeft, bmvr::g_CarryFlareUp);
     }

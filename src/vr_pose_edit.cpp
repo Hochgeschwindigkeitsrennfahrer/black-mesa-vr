@@ -187,6 +187,8 @@ v_squeak@03589e92 grip R_Thumb3 0 0 -4.5
             {
                 if (!line.empty() && line[0] == '#')
                     continue;
+                if (line.rfind("flare ", 0) == 0)
+                    continue;   // LoadFlareLines
                 std::istringstream ls(line);
                 std::string key, slot, bone;
                 float r[3]{};
@@ -286,9 +288,57 @@ v_squeak@03589e92 grip R_Thumb3 0 0 -4.5
             }
         }
 
+        // "flare <name> <value>": the carried flare in the fist (the FLARE IN
+        // HAND developer rows, bmvr::g_CarryFlare*), set by the editor's flare
+        // page (user 2026-12-18). A value in the file replaces the row's.
+        struct FlareRow { const char* name; float* value; float lo, hi; };
+        const FlareRow kFlareRows[] = {
+            { "scale", &bmvr::g_CarryFlareScale, 0.3f, 1.5f },
+            { "tilt", &bmvr::g_CarryFlareTilt, -30.f, 90.f },
+            { "side_tilt", &bmvr::g_CarryFlareSideTilt, -90.f, 90.f },
+            { "grip", &bmvr::g_CarryFlareGrip, -6.f, 6.f },
+            { "forward", &bmvr::g_CarryFlareForward, -6.f, 6.f },
+            { "up", &bmvr::g_CarryFlareUp, -6.f, 6.f },
+            { "left", &bmvr::g_CarryFlareLeft, -6.f, 6.f },
+            { "finger_curl", &bmvr::g_CarryFlareFingerCurl, -0.5f, 1.f },
+            { "index_curl", &bmvr::g_CarryFlareIndexCurl, -0.5f, 1.f },
+            { "thumb_curl", &bmvr::g_CarryFlareThumbCurl, -0.5f, 1.f },
+            { "thumb_swing", &bmvr::g_CarryFlareThumbSwing, -60.f, 60.f },
+        };
+
+        void LoadFlareLines(const std::string& path)
+        {
+            std::ifstream in(path);
+            std::string line;
+            int n = 0;
+            bool fingers = false, index = false;
+            while (in && std::getline(in, line))
+            {
+                std::istringstream ss(line);
+                std::string word, name;
+                float v = 0.f;
+                if (!(ss >> word >> name >> v) || Lower(word) != "flare")
+                    continue;
+                for (const FlareRow& r : kFlareRows)
+                    if (Lower(name) == r.name && v >= r.lo && v <= r.hi)
+                    {
+                        *r.value = v;
+                        ++n;
+                        fingers |= r.value == &bmvr::g_CarryFlareFingerCurl;
+                        index |= r.value == &bmvr::g_CarryFlareIndexCurl;
+                    }
+            }
+            // Saved before the index finger had its own row: it curls with the others.
+            if (fingers && !index)
+                bmvr::g_CarryFlareIndexCurl = bmvr::g_CarryFlareFingerCurl;
+            if (n)
+                Game::logMsg("Hand pose edits: flare in hand, %d values from %s", n, path.c_str());
+        }
+
         void LoadFile(const std::string& path)
         {
             LoadDefaults();
+            LoadFlareLines(path);
             std::ifstream in(path);
             std::map<std::string, Entry> file;
             int n = 0, bad = 0;
@@ -451,6 +501,12 @@ v_squeak@03589e92 grip R_Thumb3 0 0 -4.5
     }
 
     void NoteControllers(uint32_t family, const char* systemName, bool aimPose, float indexRoll);
+
+    void Poll()
+    {
+        std::lock_guard<std::mutex> lock(g_Lock);
+        CheckFile();
+    }
 
     void NoteViewmodel(const char* modelPath, int checksum)
     {
