@@ -3161,6 +3161,8 @@ private:
     float m_EngineFovStableValue = 0.f;
     ULONGLONG m_EngineFovStableSinceMs = 0;
     bool m_SawEngineZoomFov = false;
+    // Last tick alt-fire was held (NoteEngineScopeFov's zoom-on gate).
+    ULONGLONG m_EngineZoomAltFireMs = 0;
     bool m_RpgLaserLatched = false;
     bool m_RpgLaserActive = false;
     Vector m_RpgLaserWorld{};

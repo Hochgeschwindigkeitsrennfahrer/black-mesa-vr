@@ -3949,6 +3949,16 @@ void VR::OnLevelInit(const char* newmap)
     m_GameArmsDrawnMs.store(0, std::memory_order_relaxed);
     m_GameArmsShown.store(false, std::memory_order_relaxed);
     m_GameArmsNoCamera = false;
+    // Engine-FOV scope zoom starts clean on every map: a zoom (or a learned
+    // rest FOV) from the last map's cutscene must not carry over.
+    m_ScopeZoomActive = false;
+    m_CrossbowZoomLatched = false;
+    m_EngineZoomOutRamp = false;
+    m_EngineFovRiseFrames = 0;
+    m_EngineRestFov = 0.f;
+    m_EngineFovStableValue = 0.f;
+    m_EngineFovStableSinceMs = 0;
+    m_EngineZoomAltFireMs = 0;
     Game::logMsg("LevelInit map=%s eligible=%d", m_CurrentMapName.c_str(), m_GameplayEligible ? 1 : 0);
     bmvr::session::Line("level").Str("map", m_CurrentMapName.c_str()).Bool("gameplay", m_GameplayEligible);
     ResetDevCheatRows();
@@ -22376,6 +22386,17 @@ void VR::NoteEngineScopeFov(float engineFov)
     }
     if (m_EngineZoomOutRamp && (falling || atRest))
         m_EngineZoomOutRamp = false;
+    // The game zooms the crossbow only while alt-fire is held (button or
+    // ScopeRaiseToZoom). Any other FOV fall is the map's: the Lambda Core
+    // portal swings it to ~142 and back (2026-12-18, VR zoom switched on
+    // three times with m_bZooming 0, then stuck through the load to Xen).
+    {
+        const ULONGLONG now = GetTickCount64();
+        if (HeldButtons() & IN_ATTACK2)
+            m_EngineZoomAltFireMs = now;
+        if (m_EngineZoomAltFireMs == 0 || now - m_EngineZoomAltFireMs > 300)
+            return;
+    }
     if (m_EngineZoomOutRamp || !(engineFov > 1.f))
         return;
     if (engineFov < 45.f || (restKnown && falling && engineFov < m_EngineRestFov - 0.1f))
