@@ -2,7 +2,8 @@
 # mdl_preview.py: quick untextured contact sheet of game models, straight from
 # the VPKs (Black Mesa bms/ + hl2/ + installed workshop addons). One row per
 # model: both sides, plus a close-up of its other body groups (door handles:
-# orange) or of its middle when it has none.
+# orange) or, when it has none, of both vertical edges at mid height (handles
+# built into the mesh sit at the latch edge).
 #
 #   python3 -I tools/mdl_preview.py OUT.png MODEL[@BODY] ...
 #   python3 -I tools/mdl_preview.py OUT.png --list FILE   (lines: "<label> <model> [body]", # = comment)
@@ -140,11 +141,17 @@ def main():
         for j, az in enumerate((face + 30, face + 210)):
             draw(fig.add_subplot(len(rows), 4, i * 4 + j + 1, projection='3d'), v, t, part, 8, az, head if j == 0 else 'other side')
             if hv is None:
-                c = (v.min(0) + v.max(0)) / 2; box = (c - 12, c + 12)
+                # No handle body part: handles are built into the mesh, at an edge
+                # (a door's latch side). Close-up of the long horizontal axis' edge j,
+                # mid height, seen from the side that shows it.
+                lo, hi = v.min(0), v.max(0); c = (lo + hi) / 2
+                long = 1 if face == 0 else 0
+                c[long] = (lo, hi)[j][long]
+                box = (c - np.array([14, 14, 24]), c + np.array([14, 14, 24]))
+                title = 'close-up: %s edge' % ('min', 'max')[j]
             else:
-                box = (hv.min(0) - 3, hv.max(0) + 3)
-            draw(fig.add_subplot(len(rows), 4, i * 4 + j + 3, projection='3d'), v, t, part, 8, az,
-                 'close-up' + ('' if hv is not None else ' (middle; no other body parts)'), box)
+                box = (hv.min(0) - 3, hv.max(0) + 3); title = 'close-up'
+            draw(fig.add_subplot(len(rows), 4, i * 4 + j + 3, projection='3d'), v, t, part, 8, az, title, box)
     plt.tight_layout(); plt.savefig(a.out, dpi=80)
     print('wrote', a.out)
 
