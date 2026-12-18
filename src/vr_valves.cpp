@@ -42,7 +42,7 @@ namespace
     constexpr int kSfDoorUseOpens = 256;     // SF_DOOR_USE_OPENS: a lever pivot that is itself the Use target
     constexpr int kSfRotateRoll = 64;        // SF_DOOR_ROTATE_ROLL
     constexpr int kSfRotatePitch = 128;      // SF_DOOR_ROTATE_PITCH
-    using ServerDataMap::kFieldFloat; using ServerDataMap::kFieldVector; using ServerDataMap::kFieldInteger;
+    using ServerDataMap::kFieldFloat; using ServerDataMap::kFieldVector; using ServerDataMap::kFieldInteger; using ServerDataMap::kFieldString;
     using ServerDataMap::kFieldBoolean; using ServerDataMap::kFieldEmbedded; using ServerDataMap::kFieldPositionVector; using ServerDataMap::kFieldEHandle;
     constexpr float kNearHu = 192.f;         // valves published to the client within this of the player
     constexpr float kReleaseHu = 24.f;       // controller this farthest off its pin lets go
@@ -68,7 +68,9 @@ namespace
         int model = -1;      // lever: kLeverModels index (grip tuning)
         Vector grip{};       // lever: the handle's grip point now (world)
         Vector bar{};        // lever: the handle model's side axis (model +y) now (world): signs the bar direction
-        Vector hF{}, hR{}, hU{};   // lever: the handle prop's own axes now (from its angles)
+        Vector hF{}, hR{}, hU{};   // lever: the handle prop's own axes now (from its angles); door: the door's
+        bool door = false;   // a door (PhysicalDoors): origin = hinge, axis = up, model = kDoorTuneBase + kDoorModels index
+        float handleDeg = 0.f;   // door: its handle's turn now (deg down)
     };
     // Client -> server: what each hand holds and the turn not yet applied.
     struct Shared
@@ -79,6 +81,8 @@ namespace
         int pendingIndex = 0;     // one valve turns per tick (both hands on it = averaged)
         float pendingDeg = 0.f;
         int buzz = 0;             // locked / disabled wheel turned: buzz the hands on it
+        int doorIndex = 0;        // door whose handle a hand holds (the hands' largest press)
+        float doorHandleDeg = 0.f;
     } g_Shared;
 
     // Server entities the hands turn (valve wheels, lever buttons), for the
@@ -239,15 +243,18 @@ namespace
     struct Variant { uint32_t v[3]; uint32_t ehandle; int fieldType; };
     using tAcceptInput = bool(__thiscall*)(void*, const char*, void*, void*, Variant, int);
 
-    void SendUse(void* ent, void* player)
+    // An input with no value (useType 3 = USE_TOGGLE, as the player's Use).
+    void SendInput(void* ent, const char* input, void* player)
     {
         BMVR_TRY
         {
             const Variant empty{ { 0, 0, 0 }, 0xFFFFFFFFu, 0 };
-            reinterpret_cast<tAcceptInput>(Vfn(ent, Offsets::kServerEntity_AcceptInputVtOff))(ent, "Use", player, player, empty, 3);
+            reinterpret_cast<tAcceptInput>(Vfn(ent, Offsets::kServerEntity_AcceptInputVtOff))(ent, input, player, player, empty, 3);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
+
+    void SendUse(void* ent, void* player) { SendInput(ent, "Use", player); }
 
     // The entity's ObjectCaps (FCAP_* use flags); 0 on a fault.
     int ObjectCaps(void* ent)
@@ -375,6 +382,14 @@ namespace
         return is;
     }
 
+    void WriteInt(void* ent, int off, int v)
+    {
+        if (!ent || off <= 0)
+            return;
+        BMVR_TRY { *reinterpret_cast<int*>(static_cast<char*>(ent) + off) = v; }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+
     bool ReadBytes(const void* ent, int off, void* out, size_t n)
     {
         if (!ent || off <= 0)
@@ -468,6 +483,120 @@ namespace
     constexpr const char* kLeverCover = "faf_lever_cover.mdl";
     constexpr float kLeverCoverHu = 48.f;   // cover's origin this close to the pivot (30..31 in the maps)
     constexpr float kStickGripIn = 3.f;   // fist centre this far further in from the stick's grip point (units, drawn)
+
+    // Physical doors (g_PhysicalDoors, first pass 2026-12-18): prop_door_rotating
+    // with one of these models, hardware 1 (lever handle), no partner door,
+    // unlocked; everything else stays on Use. Mesh space (measured from the
+    // .vvd with tools/mdl_preview.py): hinge at the origin, the door along
+    // +x, its face normal y (slab y -2..0), up z. Drawn, the root bone turns
+    // it +90 deg about up (entity = (-y, x, z): the door runs along the
+    // entity's left; server collision bounds (-5.9,-1.3,-54)..(5.8,47.3,54),
+    // 2026-12-18). The handle on each face: a bar turning about the face
+    // normal through its rose (pivotX, pivotZ), bar centre line at yPos /
+    // yNeg, grip point `arm` units from the rose toward the hinge. Sequences: idle seqIdle, the game's "open"
+    // seqOpen turns the handle bone down to 51 deg at frame 7 of 13
+    // (decoded from the .mdl); frames 0..6 drive it at the hand's pace.
+    struct DoorModel { const char* name; const char* path; float width, pivotX, pivotZ, yPos, yNeg, arm; int seqIdle, seqOpen; };
+    constexpr DoorModel kDoorModels[] = {
+        { "door01_left.mdl", "props_c17/door01_left.mdl", 48.f, 43.89f, -10.38f, 4.56f, -6.47f, 4.4f, 0, 3 },
+    };
+    constexpr int kDoorModelCount = static_cast<int>(sizeof(kDoorModels) / sizeof(kDoorModels[0]));
+    constexpr int kDoorTuneBase = 16;          // lever_tune model index of kDoorModels[0] (after kLeverModels)
+    constexpr float kDoorHandleMaxDeg = 50.f;  // handle turn at the bottom ("open" frame 6)
+    constexpr float kDoorUnlatchDeg = 30.f;    // handle down this far: the latch is free
+    constexpr float kDoorGrabHu = 8.f;         // hand this close to a handle's grip point grabs it
+    constexpr float kDoorLatchDeg = 2.f;       // door this close to shut with the handle up: latches
+    constexpr float kDoorBodyHalfHu = 10.f;    // player box half width the door stops at (hull 16: a little give)
+    constexpr int kDoorStateClosed = 0, kDoorStateAjar = 4;   // DoorState_t (CBasePropDoor m_eDoorState)
+    constexpr int kSfDoorIgnoreUse = 32768;    // prop_door_rotating "Ignore player +USE"
+
+    const DoorModel* DoorModelOf(const char* model, int* index = nullptr)
+    {
+        if (!model)
+            return nullptr;
+        const size_t n = std::strlen(model);
+        for (int i = 0; i < kDoorModelCount; ++i)
+        {
+            const size_t m = std::strlen(kDoorModels[i].path);
+            if (n >= m && _stricmp(model + n - m, kDoorModels[i].path) == 0)
+            {
+                if (index)
+                    *index = i;
+                return &kDoorModels[i];
+            }
+        }
+        return nullptr;
+    }
+
+    // "open" cycle for a handle turn: the bone's angle per frame 0..6, linear between.
+    float DoorHandleCycle(float deg)
+    {
+        static const float kFrameDeg[] = { 0.f, 5.1f, 14.9f, 27.0f, 37.7f, 45.4f, 50.0f };
+        constexpr int kLast = static_cast<int>(sizeof(kFrameDeg) / sizeof(kFrameDeg[0])) - 1;
+        float frame = static_cast<float>(kLast);
+        for (int i = 0; i < kLast; ++i)
+            if (deg <= kFrameDeg[i + 1])
+            {
+                frame = i + std::clamp((deg - kFrameDeg[i]) / (kFrameDeg[i + 1] - kFrameDeg[i]), 0.f, 1.f);
+                break;
+            }
+        return frame / 12.f;   // 13 frames
+    }
+
+    // A door handle in the world: rose (turn centre), grip point, bar
+    // direction (rose -> grip, turned down by deg) and the face normal out.
+    struct DoorHandle { Vector rose, grip, bar, out; };
+    // f, r, u: the door entity's axes. Mesh x -> entity left (-r), mesh y -> -f.
+    DoorHandle DoorHandleAt(const Vector& hinge, const Vector& f, const Vector& r, const Vector& u, const DoorModel& m, int side, float deg)
+    {
+        const float y = side == 0 ? m.yPos : m.yNeg;
+        DoorHandle h;
+        h.rose = hinge - r * m.pivotX - f * y + u * m.pivotZ;
+        h.out = side == 0 ? f * -1.f : f;
+        const float a = deg * 3.14159265f / 180.f;
+        h.bar = r * cosf(a) - u * sinf(a);   // rest: toward the hinge (mesh -x = entity right)
+        h.grip = h.rose + h.bar * m.arm;
+        return h;
+    }
+
+    // The hand's angle (deg, down positive) about a handle's rose, from the
+    // bar's rest direction (toward the hinge, the door's right), in the door's plane.
+    float DoorHandAngle(const Vector& hand, const Vector& rose, const Vector& r, const Vector& u)
+    {
+        const Vector d = hand - rose;
+        return atan2f(-d.Dot(u), d.Dot(r)) * 57.2958f;
+    }
+
+    // Door slab (hinge + width along yawDeg = the entity's yaw + 90, flat) through the player's box
+    // (half width kDoorBodyHalfHu round the origin): 2D segment / square.
+    bool DoorHitsBody(const Vector& hinge, float yawDeg, float width, const Vector& player)
+    {
+        if (fabsf(player.z - hinge.z) > 110.f)
+            return false;
+        const float y = yawDeg * 3.14159265f / 180.f;
+        const float x0 = hinge.x - player.x, y0 = hinge.y - player.y;
+        const float dx = cosf(y) * width, dy = sinf(y) * width;
+        float t0 = 0.f, t1 = 1.f;
+        const float p[4] = { -dx, dx, -dy, dy };
+        const float q[4] = { x0 + kDoorBodyHalfHu, kDoorBodyHalfHu - x0, y0 + kDoorBodyHalfHu, kDoorBodyHalfHu - y0 };
+        for (int i = 0; i < 4; ++i)
+        {
+            if (fabsf(p[i]) < 1e-6f)
+            {
+                if (q[i] < 0.f)
+                    return false;
+                continue;
+            }
+            const float t = q[i] / p[i];
+            if (p[i] < 0.f)
+                t0 = std::max(t0, t);
+            else
+                t1 = std::min(t1, t);
+            if (t0 > t1)
+                return false;
+        }
+        return true;
+    }
     constexpr int kFieldModelName = 18;
 
     struct LeverRead
@@ -1041,6 +1170,157 @@ namespace
     {
         return std::clamp((r.w.deg - r.a1[r.w.axis]) / r.range, 0.f, 1.f);
     }
+
+    // A door the hands open (PhysicalDoors): driving state kept across scans.
+    struct Door
+    {
+        int index = 0;
+        int model = 0;               // kDoorModels
+        std::vector<int> portals;    // func_areaportal entities whose target is this door
+        bool held = false;
+        bool stuck = false;          // grabbed while locked / moving by itself: holds only
+        bool ajar = false;           // moved off shut by hand: AJAR, portals open
+        bool anim = false;           // handle on the "open" sequence, held still
+        float handleDeg = 0.f;       // handle turn now
+        bool blockLogged = false;
+    };
+
+    struct DoorRead
+    {
+        bool ok = false;
+        Vector origin{};
+        float ang[3]{}, closed[3]{}, fwd[3]{}, back[3]{};
+        int dir = 0, state = 0;
+        bool locked = false;
+        float lo = 0.f, hi = 0.f, rel = 0.f;   // yaw range and now, from shut (deg)
+        Vector f{}, r{}, u{};
+    };
+
+    DoorRead ReadDoor(void* ent)
+    {
+        DoorRead d;
+        const void* m = ent ? DataMapOf(ent) : nullptr;
+        if (!ClassIs(m, "CPropDoorRotating"))
+            return d;
+        if (!ReadBytes(ent, FieldOf(m, "m_vecAbsOrigin", kFieldPositionVector), &d.origin, 12)
+            || !ReadBytes(ent, FieldOf(m, "m_angRotation", kFieldVector), d.ang, 12)
+            || !ReadBytes(ent, FieldOf(m, "m_angRotationClosed", kFieldVector), d.closed, 12)
+            || !ReadBytes(ent, FieldOf(m, "m_angRotationOpenForward", kFieldVector), d.fwd, 12)
+            || !ReadBytes(ent, FieldOf(m, "m_angRotationOpenBack", kFieldVector), d.back, 12)
+            || !ReadBytes(ent, FieldOf(m, "m_eOpenDirection", kFieldInteger), &d.dir, 4)
+            || !ReadBytes(ent, FieldOf(m, "m_eDoorState", kFieldInteger), &d.state, 4)
+            || !ReadBytes(ent, FieldOf(m, "m_bLocked", kFieldBoolean), &d.locked, 1))
+            return d;
+        // Upright doors only (yaw hinge).
+        if (fabsf(WrapDeg(d.ang[0])) > 1.f || fabsf(WrapDeg(d.ang[2])) > 1.f)
+            return d;
+        const float df = WrapDeg(d.fwd[1] - d.closed[1]), db = WrapDeg(d.back[1] - d.closed[1]);
+        // m_eOpenDirection: 0 both ways, 1 forward only, 2 backward only.
+        d.lo = d.dir == 1 ? std::min(0.f, df) : d.dir == 2 ? std::min(0.f, db) : std::min(df, db);
+        d.hi = d.dir == 1 ? std::max(0.f, df) : d.dir == 2 ? std::max(0.f, db) : std::max(df, db);
+        d.rel = WrapDeg(d.ang[1] - d.closed[1]);
+        QAngle::AngleVectors(QAngle(d.ang[0], d.ang[1], d.ang[2]), &d.f, &d.r, &d.u);
+        d.ok = true;
+        return d;
+    }
+
+    // A game string (string_t) copied out under a fault guard ("" on a fault).
+    std::string SafeString(const char* s)
+    {
+        char buf[128] = {};
+        BMVR_TRY
+        {
+            if (s)
+                for (size_t i = 0; i + 1 < sizeof(buf) && s[i]; ++i)
+                    buf[i] = s[i];
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { buf[0] = 0; }
+        return buf;
+    }
+
+    // Is this a door the hands open (scan): known model, lever handle
+    // (hardware 1), no partner (slavename / master), Use not ignored.
+    bool DoorEligible(void* ent, int* model)
+    {
+        const void* m = ent ? DataMapOf(ent) : nullptr;
+        if (!ClassIs(m, "CPropDoorRotating"))
+        {
+            // Diagnostic: door classes seen (once each).
+            static const void* s_seen[16] = {};
+            static int s_n = 0;
+            bool seen = !m;
+            for (int i = 0; i < s_n && !seen; ++i)
+                seen = s_seen[i] == m;
+            if (!seen && s_n < 16)
+            {
+                const char* cls = nullptr;
+                BMVR_TRY { cls = DataMapClass(m); if (cls && !strstr(cls, "Door")) cls = nullptr; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { cls = nullptr; }
+                s_seen[s_n++] = m;
+                if (cls)
+                    Game::logMsg("Physical doors: door class seen: %s", cls);
+            }
+            return false;
+        }
+        const char* name = nullptr;
+        const char* slave = nullptr;
+        int hardware = -1, flags = 0;
+        uint32_t master = 0;
+        const char* why = nullptr;
+        if (!ReadBytes(ent, FieldOf(m, "m_ModelName", kFieldModelName), &name, 4))
+            why = "m_ModelName unread";
+        else if (!DoorModelOf(name, model))
+            return false;   // another door model (not logged)
+        else if (!ReadBytes(ent, FieldOf(m, "m_nHardwareType", kFieldInteger), &hardware, 4))
+            why = "m_nHardwareType unread";
+        else if (!ReadBytes(ent, FieldOf(m, "m_SlaveName", kFieldString), &slave, 4))
+            why = "m_SlaveName unread";
+        else if (!ReadBytes(ent, FieldOf(m, "m_hMaster", kFieldEHandle), &master, 4))
+            why = "m_hMaster unread";
+        else if (!ReadBytes(ent, FieldOf(m, "m_spawnflags", kFieldInteger), &flags, 4))
+            why = "m_spawnflags unread";
+        else if (!ReadDoor(ent).ok)
+            why = "door fields unread / not upright";
+        bool slaveNamed = false;
+        if (!why)
+        {
+            BMVR_TRY { slaveNamed = slave && slave[0]; }
+            __except (EXCEPTION_EXECUTE_HANDLER) { slaveNamed = true; }
+        }
+        static int s_logs = 0;
+        if (s_logs < 12)
+        {
+            ++s_logs;
+            Game::logMsg("Physical doors: door model entity: %s (hardware %d, partner %s, master %s, flags 0x%X)",
+                why ? why : hardware != 1 ? "not a lever handle" : slaveNamed || master != 0xFFFFFFFFu ? "double door" : (flags & kSfDoorIgnoreUse) ? "ignores Use" : "ok",
+                hardware, slaveNamed ? "named" : "none", master != 0xFFFFFFFFu ? "set" : "none", static_cast<unsigned>(flags));
+        }
+        return !why && hardware == 1 && !slaveNamed && master == 0xFFFFFFFFu && !(flags & kSfDoorIgnoreUse);
+    }
+
+    // The handle drawn at a turn: the "open" sequence held still at that
+    // frame (idle at 0). Written on the server entity directly, so the
+    // entity is marked fully changed to send it (Game::MarkServerEntityChanged).
+    void SetDoorHandle(Game* game, void* ent, const DoorModel& dm, Door& d, float deg)
+    {
+        const void* m = DataMapOf(ent);
+        const int seqOff = FieldOf(m, "m_nSequence", kFieldInteger);
+        const int cycOff = FieldOf(m, "m_flCycle", kFieldFloat);
+        const int rateOff = FieldOf(m, "m_flPlaybackRate", kFieldFloat);
+        if (seqOff <= 0 || cycOff <= 0 || rateOff <= 0)
+            return;
+        const bool anim = deg > 0.05f;
+        BMVR_TRY
+        {
+            char* e = static_cast<char*>(ent);
+            *reinterpret_cast<int*>(e + seqOff) = anim ? dm.seqOpen : dm.seqIdle;
+            *reinterpret_cast<float*>(e + rateOff) = 0.f;
+            *reinterpret_cast<float*>(e + cycOff) = anim ? DoorHandleCycle(deg) : 0.f;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+        d.anim = anim;
+        game->MarkServerEntityChanged(d.index);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1061,6 +1341,7 @@ void VR::PhysicalValveServerTick(void* player)
     static std::vector<RotWheel> s_rotWheels;   // valves that are buttons to the game (state kept across scans)
     static std::vector<int> s_covers;           // cover door props of lever cabinets (kLeverCover)
     static std::vector<Lever> s_levers;   // levers on this map (driving state kept across scans)
+    static std::vector<Door> s_doors;     // doors the hands open (PhysicalDoors; driving state kept across scans)
     static ULONGLONG s_scanMs = 0;
     static size_t s_loggedCount = static_cast<size_t>(-1);
     static std::vector<Driven> s_driven;
@@ -1079,8 +1360,13 @@ void VR::PhysicalValveServerTick(void* player)
     }
     if (!bmvr::PhysicalValvesOrLevers() || !m_Game || !player)
     {
-        if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty() || !s_rotWheels.empty())
+        if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty() || !s_rotWheels.empty() || !s_doors.empty())
         {
+            // A handle held down springs up (the door stays where it is).
+            for (Door& d : s_doors)
+                if (void* e = m_Game && d.anim ? m_Game->ServerEntityByIndex(d.index) : nullptr)
+                    SetDoorHandle(m_Game, e, kDoorModels[d.model], d, 0.f);
+            s_doors.clear();
             // A lever held part way goes back to where the pull started.
             for (const Lever& l : s_levers)
                 if (m_Game)
@@ -1121,6 +1407,9 @@ void VR::PhysicalValveServerTick(void* player)
         struct Found { int index; Vector at; bool useOpens = false; };
         std::vector<Found> buttons, doors, covers;
         std::vector<RotWheel> rotWheels;
+        std::vector<Door> propDoors;
+        struct Portal { int index; std::string target; };
+        std::vector<Portal> portals;
         bool valveFieldsBad = false;
         for (int i = 1; i < 2048; ++i)
         {
@@ -1144,6 +1433,28 @@ void VR::PhysicalValveServerTick(void* player)
                 if (w.ok && (w.spawnflags & kSfUseActivates))
                     s_valves.push_back(i);
                 continue;
+            }
+            if (bmvr::g_PhysicalDoors && SetLocalAnglesFn())
+            {
+                int model = 0;
+                if (DoorEligible(ent, &model))
+                {
+                    Door d;
+                    for (const Door& old : s_doors)
+                        if (old.index == i)
+                            d = old;   // keep the driving state
+                    d.index = i;
+                    d.model = model;
+                    propDoors.push_back(d);
+                    continue;
+                }
+                if (ClassIs(map, "CAreaPortal"))
+                {
+                    const char* target = nullptr;
+                    if (ReadBytes(ent, FieldOf(map, "m_target", kFieldString), &target, 4) && target)
+                        portals.push_back(Portal{ i, SafeString(target) });
+                    continue;
+                }
             }
             const bool isButton = ClassIs(map, "CBaseButton");
             const bool isDoor = !isButton && ClassIs(map, "CRotDoor");
@@ -1192,6 +1503,41 @@ void VR::PhysicalValveServerTick(void* player)
             }
         }
         s_rotWheels.swap(rotWheels);
+        // Each door's area portals (by the door's name), opened / shut as the hand moves it.
+        for (Door& d : propDoors)
+        {
+            d.portals.clear();
+            void* e = m_Game->ServerEntityByIndex(d.index);
+            const char* name = nullptr;
+            if (!e || !ReadBytes(e, FieldOf(DataMapOf(e), "m_iName", kFieldString), &name, 4) || !name)
+                continue;
+            const std::string own = SafeString(name);
+            if (!own.empty())
+                for (const Portal& pt : portals)
+                    if (_stricmp(pt.target.c_str(), own.c_str()) == 0)
+                        d.portals.push_back(pt.index);
+        }
+        // Doors no longer listed (row off, now paired / locked by name ...): handle up.
+        for (Door& old : s_doors)
+        {
+            bool kept = false;
+            for (const Door& d : propDoors)
+                kept = kept || d.index == old.index;
+            if (!kept && old.anim)
+                if (void* e = m_Game->ServerEntityByIndex(old.index))
+                    SetDoorHandle(m_Game, e, kDoorModels[old.model], old, 0.f);
+        }
+        s_doors.swap(propDoors);
+        static size_t s_doorLogged = static_cast<size_t>(-1);
+        if (s_doors.size() != s_doorLogged)
+        {
+            s_doorLogged = s_doors.size();
+            int withPortal = 0;
+            for (const Door& d : s_doors)
+                withPortal += d.portals.empty() ? 0 : 1;
+            Game::logMsg("Physical doors: %d door(s) on this map the hands open (%d with an area portal)",
+                static_cast<int>(s_doors.size()), withPortal);
+        }
         s_covers.clear();
         for (const Found& c : covers)
             s_covers.push_back(c.index);
@@ -1310,6 +1656,11 @@ void VR::PhysicalValveServerTick(void* player)
         // its collision is never where it is drawn.
         for (int index : s_covers)
             add(index);
+        // A door while a hand holds its handle: the glove sits ~4 units off
+        // its face and must not be pushed off the handle by the hand's solid.
+        for (const Door& d : s_doors)
+            if (d.held)
+                add(d.index);
         g_LeverBoxCount.store(n, std::memory_order_release);
     }
 
@@ -1319,6 +1670,8 @@ void VR::PhysicalValveServerTick(void* player)
     int held[2];
     int pendingIndex;
     float pendingDeg;
+    int doorIndex;
+    float doorHandleDeg;
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         held[0] = g_Shared.held[0];
@@ -1327,6 +1680,8 @@ void VR::PhysicalValveServerTick(void* player)
         pendingDeg = g_Shared.pendingDeg;
         g_Shared.pendingIndex = 0;
         g_Shared.pendingDeg = 0.f;
+        doorIndex = g_Shared.doorIndex;
+        doorHandleDeg = g_Shared.doorHandleDeg;
     }
 
     std::vector<ValveInfo> infos;
@@ -1691,6 +2046,122 @@ void VR::PhysicalValveServerTick(void* player)
         }
     }
 
+    // Doors (PhysicalDoors): the handle turns at the hand's pace; pushed
+    // down past kDoorUnlatchDeg the door follows the hand round its hinge
+    // (the hand's turn about the hinge, as a wheel's), within its open
+    // range, and stays where it is let go. Back at shut with the handle up
+    // it latches. The door stays solid (bullets stop at it); it stops at
+    // the player's box instead of moving into it.
+    for (Door& d : s_doors)
+    {
+        void* ent = m_Game->ServerEntityByIndex(d.index);
+        const DoorRead r = ReadDoor(ent);
+        if (!r.ok)
+            continue;
+        const DoorModel& dm = kDoorModels[d.model];
+        const int index = d.index;
+        const bool nowHeld = held[0] == index || held[1] == index;
+        const bool idleState = r.state == kDoorStateClosed || r.state == kDoorStateAjar;
+        if (nowHeld && !d.held)
+        {
+            d.held = true;
+            d.stuck = r.locked || !idleState;
+            d.blockLogged = false;
+            if (s_logs++ < 40)
+                Game::logMsg("Door grab: %d at %.1f deg from shut (range %.0f..%.0f, state %d)%s", index, r.rel, r.lo, r.hi, r.state,
+                    r.locked ? " LOCKED" : !idleState ? " (moving by itself: holds only)" : "");
+        }
+        else if (!nowHeld && d.held)
+        {
+            d.held = false;
+            if (s_logs++ < 40)
+                Game::logMsg("Door let go: %d at %.1f deg from shut", index, r.rel);
+        }
+        // Handle: the hand's press while held; let go, it springs up.
+        float want = 0.f;
+        if (d.held && !d.stuck && doorIndex == index)
+            want = std::clamp(doorHandleDeg, 0.f, kDoorHandleMaxDeg);
+        else if (!d.held)
+            want = std::max(0.f, d.handleDeg - 400.f * dt);
+        else
+            want = d.handleDeg;
+        if (fabsf(want - d.handleDeg) > 0.2f || (want == 0.f && d.anim))
+        {
+            const bool wasFree = d.handleDeg >= kDoorUnlatchDeg;
+            d.handleDeg = want;
+            SetDoorHandle(m_Game, ent, dm, d, want);
+            if ((d.handleDeg >= kDoorUnlatchDeg) != wasFree && fabsf(r.rel) < kDoorLatchDeg)
+            {
+                buzz = index;   // the latch clicks free / back
+                if (s_logs++ < 40)
+                    Game::logMsg("Door %d: handle %s (%.0f deg)", index, wasFree ? "up: latched" : "down: unlatched", d.handleDeg);
+            }
+        }
+        // Swing.
+        float rel = r.rel;
+        if (d.held && !d.stuck && pendingIndex == index && pendingDeg != 0.f)
+        {
+            const bool free = fabsf(r.rel) >= 0.5f || d.handleDeg >= kDoorUnlatchDeg;
+            if (free)
+            {
+                float next = std::clamp(r.rel + pendingDeg, r.lo, r.hi);
+                // Shut with the handle up: latches there (no swinging through).
+                if (d.handleDeg < kDoorUnlatchDeg && (fabsf(next) < kDoorLatchDeg || (next > 0.f) != (r.rel > 0.f)))
+                    next = 0.f;
+                const bool hitsNow = DoorHitsBody(r.origin, r.ang[1] + 90.f, dm.width, playerPos);
+                if (!DoorHitsBody(r.origin, r.closed[1] + next + 90.f, dm.width, playerPos) || hitsNow)
+                    rel = next;
+                else if (!d.blockLogged && s_logs++ < 40)
+                {
+                    d.blockLogged = true;
+                    Game::logMsg("Door %d: stops at the player (%.1f deg from shut)", index, r.rel);
+                }
+            }
+        }
+        // Let go near shut with the handle up: it latches.
+        if (!d.held && d.ajar && fabsf(rel) < kDoorLatchDeg && d.handleDeg < kDoorUnlatchDeg)
+            rel = 0.f;
+        if (rel != r.rel)
+        {
+            const float a[3] = { r.ang[0], r.closed[1] + rel, r.ang[2] };
+            SetAngles(ent, a);
+        }
+        // State and area portals follow the hand's moves only (the door's
+        // own open / close keeps managing them otherwise).
+        if ((d.held && idleState) || d.ajar)
+        {
+            const bool off = fabsf(rel) >= 0.5f;
+            if (off != d.ajar)
+            {
+                d.ajar = off;
+                const int state = off ? kDoorStateAjar : kDoorStateClosed;
+                WriteInt(ent, FieldOf(DataMapOf(ent), "m_eDoorState", kFieldInteger), state);
+                for (int pi : d.portals)
+                    if (void* pe = m_Game->ServerEntityByIndex(pi))
+                        SendInput(pe, off ? "Open" : "Close", player);
+                if (s_logs++ < 40)
+                    Game::logMsg("Door %d: %s by hand (%d area portal(s) %s)", index, off ? "ajar" : "shut",
+                        static_cast<int>(d.portals.size()), off ? "opened" : "closed");
+            }
+        }
+        if (!r.locked && (idleState || d.held) && (r.origin - playerPos).LengthSqr() < kNearHu * kNearHu)
+        {
+            ValveInfo vi;
+            vi.index = index;
+            vi.door = true;
+            vi.lever = true;
+            vi.model = kDoorTuneBase + d.model;
+            vi.origin = r.origin;
+            vi.axis = Vector(0.f, 0.f, 1.f);
+            vi.axisDeg = r.closed[1] + rel;
+            vi.pos = r.hi > r.lo ? (rel - r.lo) / (r.hi - r.lo) : 0.f;
+            vi.radius = dm.width;
+            QAngle::AngleVectors(QAngle(r.ang[0], r.closed[1] + rel, r.ang[2]), &vi.hF, &vi.hR, &vi.hU);
+            vi.handleDeg = d.handleDeg;
+            infos.push_back(vi);
+        }
+    }
+
     // Driven wheels gone (map change, removed) or idle again.
     for (size_t i = 0; i < s_driven.size();)
     {
@@ -1724,6 +2195,8 @@ void VR::PhysicalValveStep()
         g_Shared.held[0] = g_Shared.held[1] = 0;
         g_Shared.pendingIndex = 0;
         g_Shared.pendingDeg = 0.f;
+        g_Shared.doorIndex = 0;
+        g_Shared.doorHandleDeg = 0.f;
     };
     if (!bmvr::PhysicalValvesOrLevers() || !m_Game)
     {
@@ -1779,7 +2252,24 @@ void VR::PhysicalValveStep()
     // thickness + a little). The client does not collide these brushes
     // (a trace from the hand to the hub hit the world behind), so this goes
     // by the server's bounds.
+    // Door: the handle on face `side` now (rose, grip, bar, face normal).
+    auto doorHandle = [](const ValveInfo& v, int side) {
+        const int m = std::clamp(v.model - kDoorTuneBase, 0, kDoorModelCount - 1);
+        return DoorHandleAt(v.origin, v.hF, v.hR, v.hU, kDoorModels[m], side, v.handleDeg);
+    };
+    // Door: the face whose handle is nearer the hand, and how far.
+    auto doorNearSide = [&](const ValveInfo& v, const Vector& hand, float& dist) {
+        const float d0 = (hand - doorHandle(v, 0).grip).Length(), d1 = (hand - doorHandle(v, 1).grip).Length();
+        dist = std::min(d0, d1);
+        return d0 <= d1 ? 0 : 1;
+    };
     auto touching = [&](const ValveInfo& v, const Vector& hand) {
+        if (v.door)
+        {
+            float dist = 0.f;
+            doorNearSide(v, hand, dist);
+            return dist < kDoorGrabHu;
+        }
         // Lever: a small zone round the handle's grip point only.
         if (v.lever)
             return (hand - v.grip).LengthSqr() < kLeverGrabHu * kLeverGrabHu;
@@ -1831,7 +2321,18 @@ void VR::PhysicalValveStep()
                 // LadderHandBack in front of it (the player's side), as on rungs.
                 pin.rim = v->origin + RotateAbout(pin.offset, v->axis, WrapDeg(v->axisDeg - pin.grabDeg));
                 pin.hub = v->origin;
-                if (v->lever)
+                if (v->door)
+                {
+                    // Door: the glove on the handle's grip point as the server
+                    // has it now (turned down by the press, swung with the door);
+                    // the press asked for = the hand's turn about the rose since the grab.
+                    const DoorHandle dh = doorHandle(*v, pin.doorSide);
+                    pin.rim = dh.grip;
+                    pin.leverOut = dh.out;
+                    pin.leverBar = dh.bar;
+                    pin.doorHandle = std::clamp(DoorHandAngle(world[h], dh.rose, v->hR, v->hU) - pin.doorHandOff, 0.f, kDoorHandleMaxDeg);
+                }
+                else if (v->lever)
                 {
                     // Lever: the handle prop's own grip point this tick (ReadLever,
                     // from its origin + angles), not the grab point turned about
@@ -1947,7 +2448,20 @@ void VR::PhysicalValveStep()
             {
                 float radius = 0.f, along = 0.f;
                 planeDir(v, world[h], radius, along);
-                if (v.lever)
+                if (v.door)
+                {
+                    float d = 0.f;
+                    const int side = doorNearSide(v, world[h], d);
+                    const Vector g = doorHandle(v, side).grip;
+                    if (d < 64.f)
+                    {
+                        ++s_logs;
+                        Game::logMsg("Door: %s grip not at entity %d (%.1f from its handle at (%.1f,%.1f,%.1f), hand at (%.1f,%.1f,%.1f), grabs within %.0f%s%s)",
+                            h == 0 ? "left" : "right", v.index, d, g.x, g.y, g.z, world[h].x, world[h].y, world[h].z, kDoorGrabHu,
+                            ladder ? ", hand on a ladder" : "", blocked ? ", gun hand blocked" : "");
+                    }
+                }
+                else if (v.lever)
                 {
                     const float d = (world[h] - v.grip).Length();
                     if (d < 48.f)
@@ -1984,7 +2498,20 @@ void VR::PhysicalValveStep()
                 pin.stick = at->stick;
                 pin.model = at->model;
                 pin.pivot = at->origin;
-                if (at->lever)
+                pin.door = at->door;
+                if (at->door)
+                {
+                    float dist = 0.f;
+                    pin.doorSide = doorNearSide(*at, world[h], dist);
+                    const DoorHandle dh = doorHandle(*at, pin.doorSide);
+                    pin.offset = dh.grip - at->origin;
+                    pin.leverOut0 = pin.leverOut = dh.out;
+                    pin.leverBar0 = pin.leverBar = dh.bar;
+                    pin.doorHandOff = DoorHandAngle(world[h], dh.rose, at->hR, at->hU) - at->handleDeg;
+                    pin.doorHandle = at->handleDeg;
+                    lever_tune::NoteHeld(at->model);
+                }
+                else if (at->lever)
                 {
                     lever_tune::NoteHeld(at->model);
                     // lever_tune frame: the arm from the pivot axis out to the
@@ -2070,6 +2597,18 @@ void VR::PhysicalValveStep()
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         g_Shared.held[0] = m_ValvePin[0].valid ? m_ValvePin[0].index : 0;
         g_Shared.held[1] = m_ValvePin[1].valid ? m_ValvePin[1].index : 0;
+        // Door handle: the hands on a door, the deeper press.
+        g_Shared.doorIndex = 0;
+        g_Shared.doorHandleDeg = 0.f;
+        for (int h = 0; h < 2; ++h)
+        {
+            const ValvePin& pin = m_ValvePin[h];
+            if (pin.valid && pin.door && (!g_Shared.doorIndex || pin.index == g_Shared.doorIndex))
+            {
+                g_Shared.doorIndex = pin.index;
+                g_Shared.doorHandleDeg = std::max(g_Shared.doorHandleDeg, pin.doorHandle);
+            }
+        }
         if (index)
         {
             if (g_Shared.pendingIndex != index)
@@ -2210,6 +2749,9 @@ namespace lever_tune
     const char* Name(int model)
     {
         constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
+        static_assert(n <= kDoorTuneBase, "kDoorTuneBase must stay past kLeverModels");
+        if (model >= kDoorTuneBase && model < kDoorTuneBase + kDoorModelCount)
+            return kDoorModels[model - kDoorTuneBase].name;   // door handles (PhysicalDoors) tune like levers
         return model >= 0 && model < n ? kLeverModels[model].name : nullptr;
     }
 

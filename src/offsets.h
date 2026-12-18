@@ -389,6 +389,13 @@ public:
     static constexpr int kServerPlayer_NextAttack = 0x6BC;
     static constexpr int kEngineServer_PEntityOfEntIndexVt = 19;
     static constexpr int kEdict_Unknown = 0xC;
+    // edict_t +0 m_fStateFlags: engine.dll PEntityOfEntIndex (CVEngineServer vtable 0x34E378 slot 19,
+    // rva 0x16D080, build 26768221, disassembled 2026-12-18) reads [edict+0] and tests bit 1
+    // (FL_EDICT_FREE = 2), as the SDK's CBaseEdict. CBaseEdict::StateChanged sets FL_EDICT_CHANGED (1)
+    // | FL_FULL_EDICT_CHANGED (0x100): the whole entity is packed again, not only the props whose
+    // change was noted (a raw field write, e.g. m_flCycle, is otherwise never sent).
+    static constexpr int kEdict_StateFlags = 0x0;
+    static constexpr int kEdictFlag_FullChanged = 0x1 | 0x100;
     static constexpr int kSnarkThrow_Server = 0x48D730;
     static constexpr int kSnarkPlace_Server = 0x483BF0;
     // server.dll CBM_SP_GameRules::FShouldSwitchWeapon (vtable slot 61, +0xF4; thiscall rules

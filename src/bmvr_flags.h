@@ -1323,7 +1323,12 @@ namespace bmvr
     // Physical levers (player row, beta, default on; own toggle since
     // 2026-12-08): lever handles pulled by hand.
     extern bool g_PhysicalLevers;
-    inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers; }
+    // Physical doors (player row, BETAS, default off; first pass 2026-12-18,
+    // vr_valves.cpp): grip a door's lever handle, push it down, then swing
+    // the door by hand; it stays where it is let go. Single prop doors with
+    // a known handle model only (kDoorModels); the rest stay on Use.
+    extern bool g_PhysicalDoors;
+    inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors; }
     // Push small buttons by finger (player row "Physical small buttons", beta,
     // default on; vr_valves.cpp PhysicalButton*): an empty hand near a usable
     // func_button points its index finger; the fingertip in the button's box

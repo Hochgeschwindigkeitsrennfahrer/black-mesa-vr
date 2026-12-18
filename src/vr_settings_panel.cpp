@@ -220,12 +220,16 @@ namespace
             { "Pull over the top (beta)", RowKind::Toggle, "LadderPullOver", &bmvr::g_LadderPullOver, nullptr, 0, 0, 0, nullptr },
             // Grip a valve wheel / lever handle and turn / pull it by hand (vr_valves.cpp).
             // Player rows, beta (user 2026-12-07; split in two 2026-12-08: valves on, levers off by default).
-            { "VALVES, LEVERS AND BUTTONS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Physical valves (beta)", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
-            { "Physical levers (beta)", RowKind::Toggle, "PhysicalLevers", &bmvr::g_PhysicalLevers, nullptr, 0, 0, 0, nullptr },
+            // Section named BETAS instead of "(beta)" on every row (user 2026-12-18).
+            { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Physical valves", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
+            { "Physical levers", RowKind::Toggle, "PhysicalLevers", &bmvr::g_PhysicalLevers, nullptr, 0, 0, 0, nullptr },
+            // Grip a door handle, push it down, swing the door (vr_valves.cpp, first pass: single
+            // door01_left doors). Default off (user 2026-12-18).
+            { "Physical doors", RowKind::Toggle, "PhysicalDoors", &bmvr::g_PhysicalDoors, nullptr, 0, 0, 0, nullptr },
             // Push small buttons with the index finger (vr_valves.cpp PhysicalButton*; big buttons stay on Use). Player row, beta,
             // default on (2026-12-14). The palm on health/HEV chargers is always on (user 2026-12-15), not under this row.
-            { "Physical small buttons (beta)", RowKind::Toggle, "PhysicalSmallButtons", &bmvr::g_PhysicalSmallButtons, nullptr, 0, 0, 0, nullptr },
+            { "Physical small buttons", RowKind::Toggle, "PhysicalSmallButtons", &bmvr::g_PhysicalSmallButtons, nullptr, 0, 0, 0, nullptr },
             // Pointing finger pose (developer rows, user 2026-12-11: tune it in the headset).
             { "Button finger: straighten", RowKind::Number, "ButtonFingerStraight", nullptr, &bmvr::g_ButtonFingerStraight, 0.05f, 0.f, 1.5f, "%.2f" },
             { "Button finger base: bend", RowKind::Number, "ButtonFingerBaseBend", nullptr, &bmvr::g_ButtonFingerRot[0][0], 2.f, -90.f, 90.f, "%.0f\xB0" },

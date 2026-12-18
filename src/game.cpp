@@ -281,6 +281,30 @@ namespace
     }
 }
 
+bool Game::MarkServerEntityChanged(int index)
+{
+    void* server = EngineServer();
+    if (!server || index <= 0 || index > static_cast<int>(Offsets::kEHandleEntryMask))
+        return false;
+    bool ok = false;
+    BMVR_TRY
+    {
+        using tPEntityOfEntIndex = void*(__thiscall*)(void*, int);
+        void** vt = *reinterpret_cast<void***>(server);
+        void* edict = reinterpret_cast<tPEntityOfEntIndex>(vt[Offsets::kEngineServer_PEntityOfEntIndexVt])(server, index);
+        if (edict)
+        {
+            *reinterpret_cast<int*>(static_cast<char*>(edict) + Offsets::kEdict_StateFlags) |= Offsets::kEdictFlag_FullChanged;
+            ok = true;
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        ok = false;
+    }
+    return ok;
+}
+
 void* Game::ServerEntityByIndex(int index)
 {
     void* server = EngineServer();

@@ -182,6 +182,9 @@ public:
     // Server CBaseEntity of an entity index (single player: the server is in
     // this process), via VEngineServer021 PEntityOfEntIndex; nullptr if none.
     void* ServerEntityByIndex(int index);
+    // Mark a server entity fully changed (edict FL_EDICT_CHANGED | FL_FULL_EDICT_CHANGED), so fields
+    // written directly (no NetworkStateChanged) are sent to the client. False if it has no edict.
+    bool MarkServerEntityChanged(int index);
     // Server CBaseEntity of the local player's active weapon (nullptr if none).
     // The one lookup behind every server clip / attack-time access.
     void* ServerActiveWeapon();
