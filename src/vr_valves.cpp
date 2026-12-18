@@ -503,9 +503,16 @@ namespace
     // yNeg, grip point `arm` units from the rose toward the hinge. Sequences: idle seqIdle, the game's "open"
     // seqOpen turns the handle bone down to 51 deg at frame 7 of 13
     // (decoded from the .mdl); frames 0..6 drive it at the hand's pace.
-    struct DoorModel { const char* name; const char* path; float width, pivotX, pivotZ, yPos, yNeg, arm; int seqIdle, seqOpen; };
+    // rootF / rootL: the idle sequence's root bone also moves the mesh
+    // (door01_left: root pos (-1, -1, 0), rot quaternion (.5,.5,.5,.5) =
+    // entity (-y - 1, x - 1, z); decoded from the .mdl 2026-12-18). Without
+    // it both handles were 1 unit off along the face normal in the same world
+    // direction, so out on one face and in on the other: no grip tuning fit
+    // both (user 2026-12-18, collision view). The server's collision bounds
+    // (-5.9..5.8 across, -1.3..47.3 along) agree with the shifted mesh.
+    struct DoorModel { const char* name; const char* path; float width, pivotX, pivotZ, yPos, yNeg, arm, rootF, rootL; int seqIdle, seqOpen; };
     constexpr DoorModel kDoorModels[] = {
-        { "door01_left.mdl", "props_c17/door01_left.mdl", 48.f, 43.89f, -10.38f, 4.56f, -6.47f, 4.4f, 0, 3 },
+        { "door01_left.mdl", "props_c17/door01_left.mdl", 48.f, 43.89f, -10.38f, 4.56f, -6.47f, 4.4f, -1.f, -1.f, 0, 3 },
     };
     constexpr int kDoorModelCount = static_cast<int>(sizeof(kDoorModels) / sizeof(kDoorModels[0]));
     constexpr int kDoorTuneBase = 16;          // lever_tune model index of kDoorModels[0] (after kLeverModels)
@@ -561,7 +568,7 @@ namespace
     {
         const float y = side == 0 ? m.yPos : m.yNeg;
         DoorHandle h;
-        h.rose = hinge - r * m.pivotX - f * y + u * m.pivotZ;
+        h.rose = hinge - r * (m.pivotX + m.rootL) + f * (m.rootF - y) + u * m.pivotZ;
         h.out = side == 0 ? f * -1.f : f;
         const float a = deg * 3.14159265f / 180.f;
         h.bar = r * cosf(a) - u * sinf(a);   // rest: toward the hinge (mesh -x = entity right)
