@@ -261,6 +261,19 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
+    // The same, with AcceptInput's answer (false: refused, or a fault).
+    bool SendInputOk(void* ent, const char* input, void* player)
+    {
+        bool ok = false;
+        BMVR_TRY
+        {
+            const Variant empty{ { 0, 0, 0 }, 0xFFFFFFFFu, 0 };
+            ok = reinterpret_cast<tAcceptInput>(Vfn(ent, Offsets::kServerEntity_AcceptInputVtOff))(ent, input, player, player, empty, 3);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
     void SendUse(void* ent, void* player) { SendInput(ent, "Use", player); }
 
     // The entity's ObjectCaps (FCAP_* use flags); 0 on a fault.
@@ -524,7 +537,8 @@ namespace
     constexpr float kDoorBodyOutHu = 18.f;     // ... and clear of it again: solid to the body again
     // Push gap, body distance, slowdown, drag, top speed: developer rows
     // (bmvr::g_DoorPushGapHu, g_DoorBodyGapHu, g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed).
-    constexpr int kDoorStateClosed = 0, kDoorStateAjar = 4;   // DoorState_t (CBasePropDoor m_eDoorState)
+    constexpr int kDoorStateClosed = 0, kDoorStateOpen = 2, kDoorStateAjar = 4;   // DoorState_t (CBasePropDoor m_eDoorState)
+    constexpr int kDoorLogs = 24, kDoorPushLogs = 8;   // log lines per door (its own budget: a busy door does not hide the next)
     constexpr int kSfDoorIgnoreUse = 32768;    // prop_door_rotating "Ignore player +USE"
 
     const DoorModel* DoorModelOf(const char* model, int* index = nullptr)
@@ -1218,7 +1232,10 @@ namespace
     struct Door
     {
         int index = 0;
+        void* ent = nullptr;         // the entity at index when listed (a load makes new ones: state starts over)
         int model = 0;               // kDoorModels
+        int logs = 0, pushLogs = 0, bodyLogs = 0;   // log lines written (kDoorLogs; kDoorPushLogs each for pushes, body passes)
+        bool portalClosedLogged = false;   // a portal read closed while ajar by hand: logged once per opening
         std::vector<int> portals;    // func_areaportal entities whose target is this door
         bool held = false;
         bool stuck = false;          // grabbed while locked / moving by itself: holds only
@@ -1253,8 +1270,7 @@ namespace
         else if (group == kInteractiveDebris)
             ok = ServerDataMap::SetServerCollisionGroup(ent, d.ownGroup);
         d.passable = pass;
-        static int s_logs = 0;
-        if (s_logs++ < 20)
+        if (d.bodyLogs++ < kDoorPushLogs)
             Game::logMsg("Door %d: the body %s (collision group %d -> %d)%s", d.index, pass ? "passes" : "is blocked again",
                 group, pass ? kInteractiveDebris : d.ownGroup, ok ? "" : " (FAILED)");
     }
@@ -1266,6 +1282,8 @@ namespace
         float ang[3]{}, closed[3]{}, fwd[3]{}, back[3]{};
         int dir = 0, state = 0;
         bool locked = false;
+        bool autoReturnRead = false;
+        float autoReturn = -1.f;               // m_flAutoReturnDelay: < 0 stays open once opened
         float lo = 0.f, hi = 0.f, rel = 0.f;   // yaw range and now, from shut (deg)
         Vector f{}, r{}, u{};
     };
@@ -1285,6 +1303,7 @@ namespace
             || !ReadBytes(ent, FieldOf(m, "m_eDoorState", kFieldInteger), &d.state, 4)
             || !ReadBytes(ent, FieldOf(m, "m_bLocked", kFieldBoolean), &d.locked, 1))
             return d;
+        d.autoReturnRead = ReadBytes(ent, FieldOf(m, "m_flAutoReturnDelay", kFieldFloat), &d.autoReturn, 4);
         // Upright doors only (yaw hinge).
         if (fabsf(WrapDeg(d.ang[0])) > 1.f || fabsf(WrapDeg(d.ang[2])) > 1.f)
             return d;
@@ -1519,9 +1538,10 @@ void VR::PhysicalValveServerTick(void* player)
                 {
                     Door d;
                     for (const Door& old : s_doors)
-                        if (old.index == i)
-                            d = old;   // keep the driving state
+                        if (old.index == i && old.ent == ent)
+                            d = old;   // keep the driving state (same entity: not after a load)
                     d.index = i;
+                    d.ent = ent;
                     d.model = model;
                     propDoors.push_back(d);
                     continue;
@@ -1596,13 +1616,20 @@ void VR::PhysicalValveServerTick(void* player)
                         d.portals.push_back(pt.index);
         }
         // Doors no longer listed (row off, now paired / locked by name ...): handle up.
+        // A new entity at the index (a load) starts fresh and is left alone.
+        int restarted = 0;
         for (Door& old : s_doors)
         {
-            bool kept = false;
+            bool kept = false, same = false;
             for (const Door& d : propDoors)
+            {
                 kept = kept || d.index == old.index;
+                same = same || (d.index == old.index && d.ent == old.ent);
+            }
+            if (kept && !same)
+                ++restarted;
             if (!kept)
-                if (void* e = m_Game->ServerEntityByIndex(old.index))
+                if (void* e = m_Game->ServerEntityByIndex(old.index); e && e == old.ent)
                 {
                     if (old.anim)
                         SetDoorHandle(m_Game, e, kDoorModels[old.model], old, 0.f);
@@ -1610,6 +1637,29 @@ void VR::PhysicalValveServerTick(void* player)
                 }
         }
         s_doors.swap(propDoors);
+        if (restarted > 0)
+            Game::logMsg("Physical doors: %d door(s) are new entities (a load): their hand state starts over", restarted);
+        // Diagnostic: a door the hand holds open whose portal reads closed
+        // (the far side draws black). Once per opening.
+        for (Door& d : s_doors)
+        {
+            if (!d.ajar || d.portalClosedLogged)
+                continue;
+            for (int pi : d.portals)
+            {
+                void* pe = m_Game->ServerEntityByIndex(pi);
+                int st = -1;
+                if (pe && ReadBytes(pe, FieldOf(DataMapOf(pe), "m_state", kFieldInteger), &st, 4) && st == 0)
+                {
+                    d.portalClosedLogged = true;
+                    void* de = m_Game->ServerEntityByIndex(d.index);
+                    const DoorRead r = ReadDoor(de);
+                    Game::logMsg("Door %d: area portal %d reads CLOSED while the door is ajar by hand (door state %d, %.1f deg from shut)",
+                        d.index, pi, r.state, r.rel);
+                    break;
+                }
+            }
+        }
         static size_t s_doorLogged = static_cast<size_t>(-1);
         if (s_doors.size() != s_doorLogged)
         {
@@ -2145,26 +2195,40 @@ void VR::PhysicalValveServerTick(void* player)
     for (Door& d : s_doors)
     {
         void* ent = m_Game->ServerEntityByIndex(d.index);
+        if (ent != d.ent)
+            continue;   // a new entity at the index (a load): the next scan lists it fresh
         const DoorRead r = ReadDoor(ent);
         if (!r.ok)
             continue;
         const DoorModel& dm = kDoorModels[d.model];
         const int index = d.index;
         const bool nowHeld = held[0] == index || held[1] == index;
-        const bool idleState = r.state == kDoorStateClosed || r.state == kDoorStateAjar;
+        // Shut, ajar, or opened by the game (Use, an NPC, the map) and staying
+        // open: the hand takes it (moved off, it is AJAR). A door that closes
+        // itself again (auto return) or is moving is left to the game.
+        const bool openStays = r.state == kDoorStateOpen && r.autoReturnRead && r.autoReturn < 0.f;
+        const bool idleState = r.state == kDoorStateClosed || r.state == kDoorStateAjar || openStays;
         if (nowHeld && !d.held)
         {
             d.held = true;
             d.stuck = r.locked || !idleState;
-            if (s_logs++ < 40)
-                Game::logMsg("Door grab: %d at %.1f deg from shut (range %.0f..%.0f, state %d)%s", index, r.rel, r.lo, r.hi, r.state,
-                    r.locked ? " LOCKED" : !idleState ? " (moving by itself: holds only)" : "");
+            if (d.logs++ < kDoorLogs)
+                Game::logMsg("Door grab: %d at %.1f deg from shut (range %.0f..%.0f, state %d, %d portal(s))%s", index, r.rel, r.lo, r.hi, r.state,
+                    static_cast<int>(d.portals.size()),
+                    r.locked ? " LOCKED" : !idleState ? " (moving by itself: holds only)" : r.state == kDoorStateOpen ? " (opened by the game)" : "");
         }
         else if (!nowHeld && d.held)
         {
             d.held = false;
-            if (s_logs++ < 40)
+            if (d.logs++ < kDoorLogs)
                 Game::logMsg("Door let go: %d at %.1f deg from shut", index, r.rel);
+        }
+        else if (d.held && !d.stuck && !idleState)
+        {
+            // The game moves it itself while held (an input, a script): the hand only holds.
+            d.stuck = true;
+            if (d.logs++ < kDoorLogs)
+                Game::logMsg("Door %d: the game moves it while held (state %d): the hand holds only", index, r.state);
         }
         // Handle: the hand's press while held; let go, it springs up.
         float want = 0.f;
@@ -2182,7 +2246,7 @@ void VR::PhysicalValveServerTick(void* player)
             if ((d.handleDeg >= kDoorUnlatchDeg) != wasFree && fabsf(r.rel) < kDoorLatchDeg)
             {
                 buzz = index;   // the latch clicks free / back
-                if (s_logs++ < 40)
+                if (d.logs++ < kDoorLogs)
                     Game::logMsg("Door %d: handle %s (%.0f deg)", index, wasFree ? "up: latched" : "down: unlatched", d.handleDeg);
             }
         }
@@ -2205,10 +2269,9 @@ void VR::PhysicalValveServerTick(void* player)
         }
         const bool driven = canSwing;
         bool pushed = canSwing && !d.held;
-        static int s_pushLogs = 0;
-        if (pushed && s_pushLogs < 12 && fabsf(input) > 0.5f)
+        if (pushed && d.pushLogs < kDoorPushLogs && fabsf(input) > 0.5f)
         {
-            ++s_pushLogs;
+            ++d.pushLogs;
             Game::logMsg("Door %d: pushed by a hand / the gun %.1f deg (at %.1f from shut)", index, input, r.rel);
         }
         // Free (off shut, nothing holds it, not in the body): coasts on.
@@ -2241,8 +2304,7 @@ void VR::PhysicalValveServerTick(void* player)
                     canSwing = pushed = true;
                     if (d.vel * dir < 0.f)
                         d.vel = 0.f;   // swinging at the player: stops there
-                    static int s_bodyLogs = 0;
-                    if (s_bodyLogs++ < 8)
+                    if (d.pushLogs++ < kDoorPushLogs)
                         Game::logMsg("Door %d: pushed by the body %.0f deg (at %.1f from shut)", index, dir * extra, r.rel);
                 }
             }
@@ -2293,12 +2355,23 @@ void VR::PhysicalValveServerTick(void* player)
                 d.ajar = off;
                 const int state = off ? kDoorStateAjar : kDoorStateClosed;
                 WriteInt(ent, FieldOf(DataMapOf(ent), "m_eDoorState", kFieldInteger), state);
+                d.portalClosedLogged = false;
+                // Each portal's state read back after the input (0 closed, 1 open, -1 unread).
+                char states[64] = {};
+                size_t len = 0;
                 for (int pi : d.portals)
-                    if (void* pe = m_Game->ServerEntityByIndex(pi))
-                        SendInput(pe, off ? "Open" : "Close", player);
-                if (s_logs++ < 40)
-                    Game::logMsg("Door %d: %s by hand (%d area portal(s) %s)", index, off ? "ajar" : "shut",
-                        static_cast<int>(d.portals.size()), off ? "opened" : "closed");
+                {
+                    void* pe = m_Game->ServerEntityByIndex(pi);
+                    const bool accepted = pe && SendInputOk(pe, off ? "Open" : "Close", player);
+                    int st = -1;
+                    if (pe)
+                        ReadBytes(pe, FieldOf(DataMapOf(pe), "m_state", kFieldInteger), &st, 4);
+                    if (len + 16 < sizeof(states))
+                        len += snprintf(states + len, sizeof(states) - len, " %d:%s%d", pi, accepted ? "" : "refused,", st);
+                }
+                if (d.logs++ < kDoorLogs)
+                    Game::logMsg("Door %d: %s by hand (%d area portal(s) %s; now%s)", index, off ? "ajar" : "shut",
+                        static_cast<int>(d.portals.size()), off ? "opened" : "closed", d.portals.empty() ? " -" : states);
             }
         }
         if (!r.locked && (idleState || d.held) && (r.origin - playerPos).LengthSqr() < kNearHu * kNearHu)
