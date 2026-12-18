@@ -1328,6 +1328,14 @@ namespace bmvr
     // the door by hand; it stays where it is let go. Single prop doors with
     // a known handle model only (kDoorModels); the rest stay on Use.
     extern bool g_PhysicalDoors;
+    // Physical doors tuning (developer rows, DOORS section, 2026-12-18): push
+    // strength of an open hand / the gun / the body (x the angle each pushes
+    // the door this tick, so also the speed it swings on with), the gap a hand
+    // or the gun keeps to the door's face, how far off the body keeps a free
+    // door (u), and the swing's slowdown (per s exponential + deg/s^2) and top speed.
+    extern float g_DoorPushHand, g_DoorPushGun, g_DoorPushBody;
+    extern float g_DoorPushGapHu, g_DoorBodyGapHu;
+    extern float g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed;
     inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors; }
     // Push small buttons by finger (player row "Physical small buttons", beta,
     // default on; vr_valves.cpp PhysicalButton*): an empty hand near a usable

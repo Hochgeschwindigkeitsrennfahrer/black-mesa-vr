@@ -613,6 +613,9 @@ namespace bmvr
     float g_ButtonPalmFwdCm = 0.f, g_ButtonPalmSideCm = 0.f, g_ButtonPalmUpCm = 0.f;
     float g_ButtonPalmRadiusCm = 4.f;
     float g_ButtonSlamSpeedCmS = 60.f;
+    float g_DoorPushHand = 1.f, g_DoorPushGun = 1.f, g_DoorPushBody = 1.f;
+    float g_DoorPushGapHu = 3.f, g_DoorBodyGapHu = 19.f;
+    float g_DoorFriction = 1.8f, g_DoorDrag = 15.f, g_DoorMaxSpeed = 360.f;
     bool g_PhysicalDoors = false;    // player row (BETAS section), off by default (user 2026-12-18: first pass, door01_left single doors)
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
@@ -2175,6 +2178,21 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= -60.f && v <= 60.f)
                     g_ValveTuneThumbSwingDeg = v;
+            }
+            else if (std::strcmp(n, "DoorPushHand") == 0 || std::strcmp(n, "DoorPushGun") == 0 || std::strcmp(n, "DoorPushBody") == 0
+                || std::strcmp(n, "DoorPushGapHu") == 0 || std::strcmp(n, "DoorBodyGapHu") == 0 || std::strcmp(n, "DoorFriction") == 0
+                || std::strcmp(n, "DoorDrag") == 0 || std::strcmp(n, "DoorMaxSpeed") == 0)
+            {
+                struct R { const char* n; float* v; float lo, hi; };
+                static const R kR[] = {
+                    { "DoorPushHand", &g_DoorPushHand, 0.f, 3.f }, { "DoorPushGun", &g_DoorPushGun, 0.f, 3.f },
+                    { "DoorPushBody", &g_DoorPushBody, 1.f, 3.f }, { "DoorPushGapHu", &g_DoorPushGapHu, 0.f, 8.f },
+                    { "DoorBodyGapHu", &g_DoorBodyGapHu, 16.f, 40.f }, { "DoorFriction", &g_DoorFriction, 0.f, 8.f },
+                    { "DoorDrag", &g_DoorDrag, 0.f, 120.f }, { "DoorMaxSpeed", &g_DoorMaxSpeed, 30.f, 720.f } };
+                const float v = static_cast<float>(atof(val));
+                for (const R& r : kR)
+                    if (std::strcmp(n, r.n) == 0 && v >= r.lo && v <= r.hi)
+                        *r.v = v;
             }
             else if (std::strcmp(n, "ValveHandTurnDeg") == 0)
             {

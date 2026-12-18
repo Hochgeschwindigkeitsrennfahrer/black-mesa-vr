@@ -267,6 +267,16 @@ namespace
             { "Throw speed by prop weight", RowKind::Toggle, "ThrowByWeight", &bmvr::g_ThrowByWeight, nullptr, 0, 0, 0, nullptr },
             { "Thrown supply crates break", RowKind::Toggle, "ThrowBreaksCrates", &bmvr::g_ThrowBreaksCrates, nullptr, 0, 0, 0, nullptr },
             { "Thrown crate damage scale", RowKind::Number, "ThrowCrateEnergyScale", nullptr, &bmvr::g_ThrowCrateEnergyScale, 0.25f, 0.f, 5.f, "%.2f" },
+            // Physical doors tuning (developer rows, user 2026-12-18: the gun pushed weaker than hands / body).
+            { "DOORS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Door push: hand strength", RowKind::Number, "DoorPushHand", nullptr, &bmvr::g_DoorPushHand, 0.1f, 0.f, 3.f, "%.1fx" },
+            { "Door push: gun strength", RowKind::Number, "DoorPushGun", nullptr, &bmvr::g_DoorPushGun, 0.1f, 0.f, 3.f, "%.1fx" },
+            { "Door push: body strength", RowKind::Number, "DoorPushBody", nullptr, &bmvr::g_DoorPushBody, 0.1f, 1.f, 3.f, "%.1fx" },
+            { "Door push: hand / gun gap", RowKind::Number, "DoorPushGapHu", nullptr, &bmvr::g_DoorPushGapHu, 0.5f, 0.f, 8.f, "%.1f u" },
+            { "Door push: body distance", RowKind::Number, "DoorBodyGapHu", nullptr, &bmvr::g_DoorBodyGapHu, 1.f, 16.f, 40.f, "%.0f u" },
+            { "Door swing: slowdown", RowKind::Number, "DoorFriction", nullptr, &bmvr::g_DoorFriction, 0.2f, 0.f, 8.f, "%.1f /s" },
+            { "Door swing: drag", RowKind::Number, "DoorDrag", nullptr, &bmvr::g_DoorDrag, 5.f, 0.f, 120.f, "%.0f deg/s²" },
+            { "Door swing: top speed", RowKind::Number, "DoorMaxSpeed", nullptr, &bmvr::g_DoorMaxSpeed, 30.f, 30.f, 720.f, "%.0f deg/s" },
             // Flare in the fist while carried (vr_carry.cpp; size, axis tilt, grip point, offsets in units).
             { "FLARE IN HAND", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Flare in hand: size", RowKind::Number, "CarryFlareScale", nullptr, &bmvr::g_CarryFlareScale, 0.05f, 0.30f, 1.50f, "%.2fx" },
@@ -1009,6 +1019,7 @@ namespace
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
+            "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "ThrowByWeight", "ThrowBreaksCrates", "ThrowCrateEnergyScale", "CarryFlareScale", "CarryFlareTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "McDupSkip", "HandoffThread", "HelperReadWaitMs", "HelperWaitStopsEarly", "HelperPhaseMode", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
@@ -2467,6 +2478,8 @@ namespace
             return !g_PhysicalValves && !g_PhysicalLevers;
         if (is({ "ValveHandTurnDeg" }))
             return !g_PhysicalValves;
+        if (is({ "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed" }))
+            return !g_PhysicalDoors;
         if (is({ "PhysicalXenLevers" }))
             return !g_PhysicalLevers;
         if (is({ "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonSlamSpeed" }))

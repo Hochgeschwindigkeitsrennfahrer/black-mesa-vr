@@ -515,11 +515,8 @@ namespace
     constexpr float kDoorLatchDeg = 2.f;       // door this close to shut with the handle up: latches
     constexpr float kDoorBodyInHu = 15.f;      // door slab inside the player's box (hull half 16; touching = 16 = not in): body passes
     constexpr float kDoorBodyOutHu = 18.f;     // ... and clear of it again: solid to the body again
-    constexpr float kDoorPushHu = 3.f;         // an open hand / the gun keeps the door's face this far off (push)
-    constexpr float kDoorBodyPushHu = 19.f;    // a free door off shut is kept this far off the player's origin (the body pushes it)
-    constexpr float kDoorFriction = 1.8f;      // swing speed lost per second (fraction, exponential) ...
-    constexpr float kDoorDrag = 15.f;          // ... and deg/s per second on top: a shove swings on, then settles
-    constexpr float kDoorMaxVel = 360.f;       // deg/s
+    // Push gap, body distance, slowdown, drag, top speed: developer rows
+    // (bmvr::g_DoorPushGapHu, g_DoorBodyGapHu, g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed).
     constexpr int kDoorStateClosed = 0, kDoorStateAjar = 4;   // DoorState_t (CBasePropDoor m_eDoorState)
     constexpr int kSfDoorIgnoreUse = 32768;    // prop_door_rotating "Ignore player +USE"
 
@@ -2219,7 +2216,8 @@ void VR::PhysicalValveServerTick(void* player)
         if (free && !d.held)
         {
             const float yawNow = r.closed[1] + r.rel + input + 90.f;
-            if (DoorHitsBody(r.origin, yawNow, dm.width, playerPos, kDoorBodyPushHu))
+            const float bodyGap = bmvr::g_DoorBodyGapHu;
+            if (DoorHitsBody(r.origin, yawNow, dm.width, playerPos, bodyGap))
             {
                 // Away from the player: the side of the face the player is on.
                 const Vector toP = playerPos - r.origin;
@@ -2227,11 +2225,12 @@ void VR::PhysicalValveServerTick(void* player)
                 const float side = cosf(y) * toP.y - sinf(y) * toP.x;   // > 0: player CCW of the door
                 const float dir = side > 0.f ? -1.f : 1.f;
                 float extra = 0.f;
-                while (extra < 30.f && DoorHitsBody(r.origin, yawNow + dir * extra, dm.width, playerPos, kDoorBodyPushHu))
+                while (extra < 30.f && DoorHitsBody(r.origin, yawNow + dir * extra, dm.width, playerPos, bodyGap))
                     extra += 1.f;
                 if (extra < 30.f)
                 {
-                    input += dir * extra;
+                    // Body strength > 1: the door is shoved further than clear (a faster swing on).
+                    input += dir * extra * std::max(1.f, bmvr::g_DoorPushBody);
                     canSwing = pushed = true;
                     if (d.vel * dir < 0.f)
                         d.vel = 0.f;   // swinging at the player: stops there
@@ -2250,13 +2249,14 @@ void VR::PhysicalValveServerTick(void* player)
         if (dt > 0.f)
         {
             if (driven || (pushed && !free))
-                d.vel = std::clamp(0.5f * d.vel + 0.5f * (rel - r.rel) / dt, -kDoorMaxVel, kDoorMaxVel);
+                d.vel = std::clamp(0.5f * d.vel + 0.5f * (rel - r.rel) / dt, -bmvr::g_DoorMaxSpeed, bmvr::g_DoorMaxSpeed);
             else if (d.held)
                 d.vel *= 0.6f;   // held still: settles (a throw keeps the last moves' speed)
             else
             {
-                const float v = d.vel * expf(-kDoorFriction * dt);
-                d.vel = fabsf(v) <= kDoorDrag * dt ? 0.f : v - (v > 0.f ? 1.f : -1.f) * kDoorDrag * dt;
+                const float v = d.vel * expf(-bmvr::g_DoorFriction * dt);
+                const float drag = bmvr::g_DoorDrag * dt;
+                d.vel = fabsf(v) <= drag ? 0.f : v - (v > 0.f ? 1.f : -1.f) * drag;
             }
             if (rel == 0.f || rel <= r.lo || rel >= r.hi)
                 d.vel = 0.f;
@@ -2801,8 +2801,9 @@ void VR::PhysicalValveStep()
     }
     // Doors off shut: a hand not holding anything, and the gun (grip,
     // middle, muzzle), push the door's face round its hinge, kept
-    // kDoorPushHu off the point (on the side it came from; a point starting
-    // inside the slab pushes nothing). One door per tick.
+    // g_DoorPushGapHu off the point (on the side it came from; a point
+    // starting inside the slab pushes nothing), x the hand / gun strength row.
+    // One door per tick.
     constexpr int kPushPoints = 5;
     static int s_pushDoor[kPushPoints] = {}, s_pushSide[kPushPoints] = {};
     Vector pts[kPushPoints]{};
@@ -2815,11 +2816,34 @@ void VR::PhysicalValveStep()
     {
         Vector go{}, gf{}, gr{}, gu{}, muzzle{};
         if (GunFrameNow(go, gf, gr, gu) && TryGetVrMuzzleWorld(muzzle) && (muzzle - go).LengthSqr() < 60.f * 60.f)
+        {
+            // The gun as the controller holds it, not as drawn: the gun
+            // collision stops (lowers) the drawn gun at the door's face, so
+            // its points never got past the push gap and it pushed far
+            // weaker than a hand (user 2026-12-18; the hands push from the
+            // controller too). Undo the lowering: turn about the controller's
+            // aim point, then the shift (GunLowerNow / GunLowerShift).
+            Vector axis{}, pivot{}, shiftW{};
+            float deg = 0.f;
+            bool turned = false;
+            {
+                std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+                turned = GunLowerNow(axis, deg);
+                pivot = ControllerTrackingToWorld(body, GunTrackPosRaw());
+                shiftW = ControllerTrackingToWorld(body, GunTrackPos()) - pivot;
+            }
+            auto raw = [&](const Vector& p) {
+                const Vector q = p - shiftW - pivot;
+                return pivot + (turned && deg != 0.f ? RotateAbout(q, axis, -deg) : q);
+            };
+            go = raw(go);
+            muzzle = raw(muzzle);
             for (int k = 0; k < 3; ++k)
             {
                 pts[2 + k] = go + (muzzle - go) * (0.5f * k);
                 ptValid[2 + k] = true;
             }
+        }
     }
     int pushIndex = 0;
     float pushDeg = 0.f;
@@ -2852,7 +2876,7 @@ void VR::PhysicalValveStep()
             s_pushDoor[h] = hit->index;
             s_pushSide[h] = 0;
         }
-        const float margin = atan2f(kDoorPushHu, along) * 57.2958f;
+        const float margin = atan2f(bmvr::g_DoorPushGapHu, along) * 57.2958f;
         if (s_pushSide[h] == 0)
             s_pushSide[h] = beta > margin ? 1 : beta < -margin ? -1 : 0;
         float push = 0.f;
@@ -2862,6 +2886,9 @@ void VR::PhysicalValveStep()
             push = beta + margin;
         if (push != 0.f && fabsf(push) < 60.f && (!pushIndex || pushIndex == hit->index))
         {
+            // Strength rows: x the angle this point pushes the door (and so
+            // the speed it swings on with); > 1 shoves it ahead of the point.
+            push *= h < 2 ? bmvr::g_DoorPushHand : bmvr::g_DoorPushGun;
             pushIndex = hit->index;
             pushDeg = fabsf(push) > fabsf(pushDeg) ? push : pushDeg;
         }
