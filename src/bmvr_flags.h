@@ -1333,6 +1333,10 @@ namespace bmvr
     // per hand. Thumb: curl 0..1 over the folded fingers.
     extern float g_ButtonFingerRot[3][3];   // [joint][bend, side, twist]
     extern float g_ButtonThumbCurl;
+    // Pointing finger presses this far inside a small button's Use box
+    // (cm; at most half its thinnest side). The hands pass those boxes, so
+    // the finger reaches the drawn button behind (user 2026-12-18).
+    extern float g_ButtonPressDepthCm;
     // Big push buttons (developer rows; Use box over 32 u on a side, or a
     // fire box pane): a flat open hand instead of the pointing finger,
     // pressed with the palm, and only on a quick move (any direction).

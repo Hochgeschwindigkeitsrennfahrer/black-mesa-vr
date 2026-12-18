@@ -1439,6 +1439,9 @@ public:
     bool IsCarriedPart(IHandleEntity* ent) const;
     // Invisible pivot / Use box of a lever the hands own (vr_valves.cpp): no wall for hands and guns.
     bool IsLeverBox(const void* clientEnt) const;
+    // Use box of a small push button the finger presses (vr_valves.cpp): no wall
+    // for hands and guns; nearly all are invisible brushes over the drawn panel.
+    bool IsButtonBox(const void* clientEnt) const;
     // The grip holding a physical carry opened (UpdateUseGrab): snapshots the
     // hand velocity for the throw. True = a carried prop is in that hand (drop now).
     bool PhysicalCarryNoteGripOpen();

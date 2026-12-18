@@ -39,7 +39,7 @@ namespace
             : CTraceFilterSkipTwoEntities(player, vm, 0, carried), m_VR(vr) {}
         bool ShouldHitEntity(IHandleEntity* ent, int mask) override
         {
-            if (!CTraceFilterSkipTwoEntities::ShouldHitEntity(ent, mask) || bmvr::staticprops::IsMisplaced(ent) || m_VR->IsCarriedPart(ent) || m_VR->IsLeverBox(ent))
+            if (!CTraceFilterSkipTwoEntities::ShouldHitEntity(ent, mask) || bmvr::staticprops::IsMisplaced(ent) || m_VR->IsCarriedPart(ent) || m_VR->IsLeverBox(ent) || m_VR->IsButtonBox(ent))
                 return false;
             return m_VR->m_HandTracePropsSolid || !(ent && m_VR->IsGunPassProp(ent));
         }

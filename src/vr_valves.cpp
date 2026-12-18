@@ -94,6 +94,12 @@ namespace
     constexpr int kLeverBoxMax = 64;
     std::atomic<const void*> g_LeverBox[kLeverBoxMax]{};
     std::atomic<int> g_LeverBoxCount{ 0 };
+    // Client entities of the small push buttons the finger presses, no wall
+    // for the hand / gun traces either (VR::IsButtonBox); rebuilt every tick
+    // by PhysicalButtonServerTick.
+    constexpr int kButtonBoxMax = 64;
+    std::atomic<const void*> g_ButtonBox[kButtonBoxMax]{};
+    std::atomic<int> g_ButtonBoxCount{ 0 };
 
     // Field offsets of the CMomentaryRotButton datamap chain (by name).
     struct Fields
@@ -2141,6 +2147,27 @@ bool VR::IsLeverBox(const void* clientEnt) const
     return false;
 }
 
+// Small push buttons: the Use box is an invisible brush in front of / around
+// the drawn button (483 of the 486 small finger buttons in Black Mesa have no
+// drawn face; the other three are 1..5 u thick lift buttons). The hand
+// stopped at its face, well short of the button (user 2026-12-18). The
+// finger now goes in; the press comes ButtonPressDepth inside the box.
+bool VR::IsButtonBox(const void* clientEnt) const
+{
+    if (!clientEnt)
+        return false;
+    const int n = g_ButtonBoxCount.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i)
+        if (g_ButtonBox[i].load(std::memory_order_relaxed) == clientEnt)
+        {
+            static std::atomic<const void*> s_logged{ nullptr };
+            if (s_logged.exchange(clientEnt) != clientEnt)
+                Game::logMsg("Physical button: hand / gun passes a push button's Use box %p", clientEnt);
+            return true;
+        }
+    return false;
+}
+
 bool VR::HandAtPhysicalValve(int hand, const Vector& world) const
 {
     if (!bmvr::PhysicalValvesOrLevers() || hand < 0 || hand > 1)
@@ -2351,11 +2378,11 @@ void VR::SyncLeverGripRows()
 // Push buttons by finger (bmvr::g_PhysicalSmallButtons, beta; small buttons only,
 // big ones stay on Use: kBigButtonsPhysical): an empty hand near a
 // usable func_button points its index finger (glove pose: vr_hands.cpp,
-// ButtonPointAmount); the fingertip inside the button's box presses it once
-// (the button's own Use input, as a Use press would) with a short buzz, and
-// again only after the tip has left the box. Many elevator / door buttons
-// are an invisible 16 u Use box in front of the panel, so the press lands
-// just before the panel's face. The Use button still works them.
+// ButtonPointAmount); the fingertip ButtonPressDepth inside the button's box
+// presses it once (the button's own Use input, as a Use press would) with a
+// short buzz, and again only after the tip has left the box. Nearly all of
+// them are an invisible Use box over the drawn button, which the hands pass
+// (VR::IsButtonBox). The Use button still works them.
 // Health / HEV chargers (palm resting on them = Use held) are always on, not
 // part of the button toggle (user 2026-12-15: a charger is no button).
 namespace
@@ -2414,6 +2441,32 @@ namespace
             sq += o * o;
         }
         return sqrtf(sq);
+    }
+
+    // How far p is inside the button's box (distance to its nearest face;
+    // minus the distance to the box when outside).
+    float ButtonDepth(const ButtonInfo& b, const Vector& p)
+    {
+        const Vector d = p - b.origin;
+        const float l[3] = { d.Dot(b.f), -d.Dot(b.r), d.Dot(b.u) };
+        float in = 1e9f;
+        for (int k = 0; k < 3; ++k)
+        {
+            if (l[k] < b.mn[k] || l[k] > b.mx[k])
+                return -ButtonDistance(b, p);
+            in = std::min(in, std::min(l[k] - b.mn[k], b.mx[k] - l[k]));
+        }
+        return in;
+    }
+
+    // Press depth for this button: the row, at most just short of the
+    // middle of its thinnest side (a deeper point can not be reached).
+    float ButtonPressDepth(const ButtonInfo& b, float ucm)
+    {
+        float thin = 1e9f;
+        for (int k = 0; k < 3; ++k)
+            thin = std::min(thin, b.mx[k] - b.mn[k]);
+        return std::min(bmvr::g_ButtonPressDepthCm * ucm, std::max(0.f, thin * 0.5f - 0.25f));
     }
 
     // Any entity's box (origin, axes, collision mins/maxs) into b; false
@@ -2602,6 +2655,7 @@ void VR::PhysicalButtonServerTick(void* player)
             s_zones.clear();
             s_chargers.clear();
             s_logged = ~0ull;
+            g_ButtonBoxCount.store(0, std::memory_order_release);
             std::lock_guard<std::mutex> lock(g_Buttons.lock);
             g_Buttons.infos.clear();
             g_Buttons.presses.clear();
@@ -2726,6 +2780,14 @@ void VR::PhysicalButtonServerTick(void* player)
         b.index = index;
         b.big = b.hold = true;
         infos.push_back(b);
+    }
+    {
+        int n = 0;
+        for (const ButtonInfo& b : infos)
+            if (!b.big && !b.hold && n < kButtonBoxMax)
+                if (const void* ce = m_Game->GetClientEntity(b.index))
+                    g_ButtonBox[n++].store(ce, std::memory_order_relaxed);
+        g_ButtonBoxCount.store(n, std::memory_order_release);
     }
     std::vector<int> presses, holds;
     {
@@ -2998,7 +3060,7 @@ void VR::PhysicalButtonStep()
                 continue;
             }
         }
-        else if (ButtonDistance(*b, tip[h]) > kPressMarginHu)
+        else if (ButtonDepth(*b, tip[h]) < std::max(-kPressMarginHu, ButtonPressDepth(*b, ucm)))
             continue;
         s_armed[h] = b->index;
         presses.push_back(b->index);

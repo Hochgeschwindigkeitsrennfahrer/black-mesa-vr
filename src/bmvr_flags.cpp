@@ -601,6 +601,7 @@ namespace bmvr
     float g_ButtonFingerStraight = 0.5f;
     float g_ButtonFingerRot[3][3] = { { 6.f, -10.f, 14.f }, { -4.f, -8.f, 14.f }, { -36.f, -14.f, 14.f } };   // base, middle, tip: bend, side, twist
     float g_ButtonThumbCurl = 0.75f;
+    float g_ButtonPressDepthCm = 4.f;   // starting value, headset tuning pending (2026-12-18)
     // Flat hand for big push buttons (new 2026-12-13, starting values; headset tuning pending).
     float g_ButtonFlatStraight = 0.7f;   // user tuning 2026-12-14
     float g_ButtonFlatBendDeg = 6.f;
@@ -1946,6 +1947,7 @@ namespace bmvr
                         { "ButtonPalmSide", &g_ButtonPalmSideCm, -15.f, 15.f },
                         { "ButtonPalmUp", &g_ButtonPalmUpCm, -15.f, 15.f },
                         { "ButtonPalmRadius", &g_ButtonPalmRadiusCm, 0.5f, 15.f },
+                        { "ButtonPressDepth", &g_ButtonPressDepthCm, -3.f, 20.f },
                         { "ButtonSlamSpeed", &g_ButtonSlamSpeedCmS, 0.f, 400.f },
                         { "SatchelGripCurl", &g_SatchelGripCurl, 0.f, 1.f },
                         { "SatchelBagDepth", &g_SatchelBagDepth, -5.f, 8.f },
