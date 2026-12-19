@@ -12,6 +12,11 @@
 // 5 s while loading (same file), and at each 16 MB step below 160 MB largest.
 // "VA alloc" lines: every NtAllocateVirtualMemory of 4 MB or more with the
 // code addresses found on the caller's stack (owner of the big blocks).
+// "DXVK memory <tag> devN" lines (every 10 s, 5 s while loading, on drops):
+// what our DXVK holds per Vulkan memory type and how much of it is mapped
+// into this address space; vamap files tag the blocks holding DXVK mappings
+// ("dxvk devN tT"), so the driver's own arenas stand apart (tester OOM on
+// native Windows 2026-12-19: nvoglv32 held ~1 GB).
 #include "bmvr_flags.h"
 #include "MinHook.h"
 
@@ -25,6 +30,11 @@
 #include <map>
 #include <string>
 #include <vector>
+
+// Our DXVK (third_party/l4d2vr/dxvk_new/src/dxvk/dxvk_memory.cpp, same DLL).
+extern "C" void BmvrDxvkMemoryLog(const char* tag);
+extern "C" size_t BmvrDxvkMappedRanges(uintptr_t* bases, uint64_t* sizes, uint8_t* types, uint8_t* devs,
+    uint8_t* dedicated, size_t max);
 
 namespace bmvr
 {
@@ -131,6 +141,57 @@ namespace
     }
 
     unsigned Mb(size_t b) { return static_cast<unsigned>(b >> 20); }
+
+    // Mapped Vulkan memory of our DXVK (third_party dxvk_memory.cpp), to tell
+    // DXVK's own mappings from the driver's private arenas in the vamap files.
+    struct DxvkRange
+    {
+        uintptr_t base;
+        uint64_t size;
+        uint8_t type, dev, dedicated;
+    };
+
+    std::vector<DxvkRange> DxvkMappedRanges()
+    {
+        constexpr size_t kMax = 4096;
+        static uintptr_t bases[kMax];
+        static uint64_t sizes[kMax];
+        static uint8_t types[kMax], devs[kMax], ded[kMax];
+        const size_t n = (std::min)(BmvrDxvkMappedRanges(bases, sizes, types, devs, ded, kMax), kMax);
+        std::vector<DxvkRange> out(n);
+        for (size_t i = 0; i < n; ++i)
+            out[i] = {bases[i], sizes[i], types[i], devs[i], ded[i]};
+        std::sort(out.begin(), out.end(), [](const DxvkRange& a, const DxvkRange& b) { return a.base < b.base; });
+        return out;
+    }
+
+    // " dxvk dev1 t2 3 x 48 MB" for the DXVK mappings inside one allocation.
+    std::string DxvkTag(const VaAlloc& v, const std::vector<DxvkRange>& ranges)
+    {
+        std::string tag;
+        const uintptr_t end = v.base + v.reserved;
+        auto it = std::lower_bound(ranges.begin(), ranges.end(), v.base,
+            [](const DxvkRange& r, uintptr_t b) { return r.base < b; });
+        // Group consecutive ranges with the same device/type/kind.
+        while (it != ranges.end() && it->base < end)
+        {
+            const DxvkRange first = *it;
+            size_t count = 0;
+            uint64_t bytes = 0;
+            while (it != ranges.end() && it->base < end && it->dev == first.dev && it->type == first.type
+                && it->dedicated == first.dedicated)
+            {
+                ++count;
+                bytes += it->size;
+                ++it;
+            }
+            char buf[96];
+            snprintf(buf, sizeof(buf), " dxvk dev%u t%u %zu x %u MB%s", first.dev, first.type, count,
+                static_cast<unsigned>((bytes + (1u << 19)) >> 20), first.dedicated ? " dedicated" : "");
+            tag += buf;
+        }
+        return tag;
+    }
 
     // Linux view of the same 4 GB (Wine exposes / as Z:). The Windows view
     // cannot see what the Unix side (Vulkan driver, LLVM, steamclient, GPU
@@ -274,10 +335,17 @@ namespace
         fprintf(f, "# %s map=%s free %u MB largest %u MB privCommit %u privReserve %u mapped %u image %u allocs %d\n",
             why, g_VaMap, Mb(s.freeTotal), Mb(s.largest), Mb(s.privCommit), Mb(s.privReserve), Mb(s.mapped),
             Mb(s.image), s.allocs);
+        const std::vector<DxvkRange> dxvkRanges = DxvkMappedRanges();
+        uint64_t dxvkBytes = 0;
+        for (const DxvkRange& r : dxvkRanges)
+            dxvkBytes += r.size;
+        fprintf(f, "# DXVK CPU-mapped Vulkan memory: %zu ranges, %u MB (tagged \"dxvk devN tT\" on the blocks that hold them)\n",
+            dxvkRanges.size(), static_cast<unsigned>(dxvkBytes >> 20));
         fprintf(f, "# base reservedKB committedKB type protect owner\n");
         for (const VaAlloc& v : allocs)
-            fprintf(f, "%08zx %8zu %8zu %s %03lx %s\n", static_cast<size_t>(v.base), v.reserved >> 10,
-                v.committed >> 10, TypeName(v.type), static_cast<unsigned long>(v.protect), OwnerName(v).c_str());
+            fprintf(f, "%08zx %8zu %8zu %s %03lx %s%s\n", static_cast<size_t>(v.base), v.reserved >> 10,
+                v.committed >> 10, TypeName(v.type), static_cast<unsigned long>(v.protect), OwnerName(v).c_str(),
+                DxvkTag(v, dxvkRanges).c_str());
         // Histogram of private allocations by reserved size (where the space goes).
         static const size_t kEdges[] = {64u << 10, 1u << 20, 4u << 20, 16u << 20, 64u << 20, ~size_t(0)};
         static const char* kNames[] = {"<64K", "64K-1M", "1-4M", "4-16M", "16-64M", ">=64M"};
@@ -451,7 +519,7 @@ namespace
         InstallAllocHook();
         Sleep(3000);
         size_t lastLargest = 0, lastDumpLargest = ~size_t(0);
-        DWORD lastLine = 0, lastLoadDump = 0;
+        DWORD lastLine = 0, lastLoadDump = 0, lastDxvkLine = 0;
         int seenSeq = 0;
         while (true)
         {
@@ -470,6 +538,12 @@ namespace
             if (phaseChanged || shrunk || now - lastLine >= (loading ? 1000u : 10000u))
             {
                 LogLine(loading ? "loading" : phase == 2 ? "gameplay" : "other", s, lx);
+                // DXVK memory per type: every 10 s, every 5 s while loading, and on each drop.
+                if (shrunk || phaseChanged || now - lastDxvkLine >= (loading ? 5000u : 10000u))
+                {
+                    BmvrDxvkMemoryLog(loading ? "loading" : phase == 2 ? "gameplay" : "other");
+                    lastDxvkLine = now;
+                }
                 lastLine = now;
                 lastLargest = room;
             }

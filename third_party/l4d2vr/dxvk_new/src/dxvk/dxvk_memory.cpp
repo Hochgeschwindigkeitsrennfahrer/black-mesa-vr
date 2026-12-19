@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <sstream>
+#include <cstdio>
 
 #include "../util/util_bit.h"
 
@@ -8,7 +9,92 @@
 #include "dxvk_memory.h"
 #include "dxvk_sparse.h"
 
+namespace bmvr { void Log(const char* fmt, ...); }
+
 namespace dxvk {
+
+  // BMVR: live allocators (one per Vulkan device: the game's D3D9 device and
+  // the new game UI's 1x1 device), so the address-space monitor thread can
+  // log what DXVK holds per memory type next to its "VA" lines (tester OOM
+  // 2026-12-19: the NVIDIA 32-bit driver held ~1 GB of the 4 GB).
+  namespace {
+    dxvk::mutex                        g_bmvrAllocMutex;
+    std::vector<DxvkMemoryAllocator*>  g_bmvrAllocators;
+
+    const char* BmvrTypeName(VkMemoryPropertyFlags f) {
+      const bool dl = f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+      const bool hv = f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+      const bool ca = f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+      if (dl && hv) return "vram-mappable";
+      if (dl)       return "vram";
+      if (hv && ca) return "sys-cached";
+      if (hv)       return "sys";
+      return "other";
+    }
+
+    unsigned BmvrMb(VkDeviceSize v) { return unsigned((v + (1u << 19)) >> 20); }
+  }
+
+  void DxvkMemoryAllocator::bmvrLogStats(uint32_t devIndex, const char* tag) {
+    std::lock_guard<dxvk::mutex> lock(m_mutex);
+
+    char line[1024];
+    int n = 0;
+    VkDeviceSize mappedTotal = 0, mappedDedicated = 0;
+    uint32_t mappedCount = 0;
+
+    for (const auto& kv : m_bmvrDedicatedMaps) {
+      mappedDedicated += kv.second.first;
+      mappedCount += 1u;
+    }
+
+    for (uint32_t i = 0; i < m_memTypeCount && n < int(sizeof(line)) - 160; i++) {
+      const auto& type = m_memTypes[i];
+      if (!type.stats.memoryAllocated)
+        continue;
+
+      VkDeviceSize devChunks = 0, mapChunks = 0;
+      uint32_t devCount = 0, mapCount = 0;
+
+      for (const auto& c : type.devicePool.chunks) {
+        if (c.memory.memory) { devChunks += c.memory.size; devCount++; }
+      }
+      for (const auto& c : type.mappedPool.chunks) {
+        if (c.memory.memory) { mapChunks += c.memory.size; mapCount++; }
+      }
+
+      const VkDeviceSize chunked = devChunks + mapChunks;
+      const VkDeviceSize dedicated = type.stats.memoryAllocated > chunked ? type.stats.memoryAllocated - chunked : 0;
+
+      mappedTotal += mapChunks;
+      mappedCount += mapCount;
+
+      n += std::snprintf(line + n, sizeof(line) - n, "%s t%u %s %u MB (used %u; chunks %u x = %u MB, mapped chunks %u x = %u MB, dedicated %u MB)",
+        n ? " |" : "", i, BmvrTypeName(type.properties.propertyFlags), BmvrMb(type.stats.memoryAllocated),
+        BmvrMb(type.stats.memoryUsed), devCount, BmvrMb(devChunks), mapCount, BmvrMb(mapChunks), BmvrMb(dedicated));
+    }
+
+    mappedTotal += mappedDedicated;
+
+    bmvr::Log("DXVK memory %s dev%u:%s | CPU-mapped %u MB in %u ranges (dedicated %u MB)",
+      tag, devIndex, n ? line : " none", BmvrMb(mappedTotal), mappedCount, BmvrMb(mappedDedicated));
+  }
+
+
+  void DxvkMemoryAllocator::bmvrMappedRanges(uint32_t devIndex, std::vector<BmvrMappedRange>& out) {
+    std::lock_guard<dxvk::mutex> lock(m_mutex);
+
+    for (uint32_t i = 0; i < m_memTypeCount; i++) {
+      for (const auto& c : m_memTypes[i].mappedPool.chunks) {
+        if (c.memory.memory && c.memory.mapPtr)
+          out.push_back({ reinterpret_cast<uintptr_t>(c.memory.mapPtr), c.memory.size, i, devIndex, false });
+      }
+    }
+
+    for (const auto& kv : m_bmvrDedicatedMaps)
+      out.push_back({ kv.first, kv.second.first, kv.second.second, devIndex, true });
+  }
+
 
   void DxvkMemoryChunk::addAllocation(DxvkResourceAllocation* allocation) {
     allocation->m_nextInChunk = allocationList;
@@ -553,6 +639,9 @@ namespace dxvk {
 
   DxvkMemoryAllocator::DxvkMemoryAllocator(DxvkDevice* device)
   : m_device(device), m_sharingModeInfo(m_device->getSharingMode()) {
+    { std::lock_guard<dxvk::mutex> lock(g_bmvrAllocMutex);
+      g_bmvrAllocators.push_back(this); }
+
     VkPhysicalDeviceMemoryProperties memInfo = m_device->adapter()->memoryProperties();
 
     m_memTypeCount = memInfo.memoryTypeCount;
@@ -598,6 +687,9 @@ namespace dxvk {
   
   
   DxvkMemoryAllocator::~DxvkMemoryAllocator() {
+    { std::lock_guard<dxvk::mutex> lock(g_bmvrAllocMutex);
+      g_bmvrAllocators.erase(std::remove(g_bmvrAllocators.begin(), g_bmvrAllocators.end(), this), g_bmvrAllocators.end()); }
+
     auto vk = m_device->vkd();
 
     // Free all resources that are still queued up for relocation
@@ -1417,6 +1509,9 @@ namespace dxvk {
     allocation->m_size = memory.size;
     allocation->m_mapPtr = memory.mapPtr;
 
+    if (memory.mapPtr)
+      m_bmvrDedicatedMaps[reinterpret_cast<uintptr_t>(memory.mapPtr)] = { memory.size, type.index };
+
     allocation->m_buffer = memory.buffer;
     allocation->m_bufferAddress = memory.gpuVa;
     return allocation;
@@ -1460,6 +1555,9 @@ namespace dxvk {
         if (unlikely(allocation->m_flags.test(DxvkAllocationFlag::OwnsMemory))) {
           // We free the actual allocation later, just update stats here.
           allocation->m_type->stats.memoryAllocated -= allocation->m_size;
+
+          if (allocation->m_mapPtr)
+            m_bmvrDedicatedMaps.erase(reinterpret_cast<uintptr_t>(allocation->m_mapPtr));
         } else {
           DxvkMemoryPool& pool = allocation->m_mapPtr
             ? allocation->m_type->mappedPool
@@ -2589,4 +2687,31 @@ namespace dxvk {
     }
   }
 
+}
+
+
+// BMVR exports for src/bmvr_vamap.cpp (same DLL).
+extern "C" void BmvrDxvkMemoryLog(const char* tag) {
+  std::lock_guard<dxvk::mutex> lock(dxvk::g_bmvrAllocMutex);
+  for (size_t i = 0; i < dxvk::g_bmvrAllocators.size(); i++)
+    dxvk::g_bmvrAllocators[i]->bmvrLogStats(uint32_t(i + 1), tag);
+}
+
+// Fills up to max ranges (base, size in bytes, memory type, device number 1..,
+// dedicated flag); returns the total count (may exceed max).
+extern "C" size_t BmvrDxvkMappedRanges(uintptr_t* bases, uint64_t* sizes, uint8_t* types, uint8_t* devs, uint8_t* dedicated, size_t max) {
+  std::vector<dxvk::DxvkMemoryAllocator::BmvrMappedRange> ranges;
+  {
+    std::lock_guard<dxvk::mutex> lock(dxvk::g_bmvrAllocMutex);
+    for (size_t i = 0; i < dxvk::g_bmvrAllocators.size(); i++)
+      dxvk::g_bmvrAllocators[i]->bmvrMappedRanges(uint32_t(i + 1), ranges);
+  }
+  for (size_t i = 0; i < ranges.size() && i < max; i++) {
+    bases[i] = ranges[i].base;
+    sizes[i] = ranges[i].size;
+    types[i] = uint8_t(ranges[i].type);
+    devs[i] = uint8_t(ranges[i].dev);
+    dedicated[i] = ranges[i].dedicated ? 1 : 0;
+  }
+  return ranges.size();
 }
