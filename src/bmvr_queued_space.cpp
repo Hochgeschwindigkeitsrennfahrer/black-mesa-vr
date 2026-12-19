@@ -6,8 +6,9 @@
 // (materialsystem+0x63E96). VR draws both eyes into one queued frame, so it uses about twice what flat
 // does: a tester crashed three times in a row on bm_c2a5i while particles were drawn (2026-12-18).
 //
-// The maximum is raised to 48 MB before the contexts are created. Only address space is reserved up
-// front (3 x 32 MB more, in a 32-bit process: hence not more); memory is committed as a frame uses it.
+// The maximum is raised to 24 MB (1.5x, user 2026-12-19: enough headroom for a rare spike without
+// spending address space in a 32-bit process; only address space is reserved up front, 3 x 8 MB more;
+// memory is committed as a frame uses it) before the contexts are created.
 // The index stack (ctx+0x278, also 16 MB) is left as it is: indices take a fraction of the vertex bytes.
 // This DLL loads before materialsystem.dll, so the patch runs from a loader notification as soon as
 // materialsystem.dll is mapped, before any of its code runs (or at once if it is already loaded). The
@@ -25,7 +26,7 @@
 namespace
 {
     constexpr uint32_t kGameVertexMax = 16u << 20;
-    constexpr uint32_t kVertexMax = 48u << 20;
+    constexpr uint32_t kVertexMax = 24u << 20;
 
     // 0 = materialsystem.dll not seen yet, 1 = raised, 2 = already raised (another install copy of this
     // DLL did it), -2 = unexpected bytes (game updated), -3 = no loader notification
