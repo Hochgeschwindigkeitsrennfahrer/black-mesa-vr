@@ -19464,10 +19464,17 @@ void VR::ApplyTwoHandWeaponAim()
     // support hand's place in the gun's frame then, turned by how it moves.
     static DWORD s_latchMs = 0;
     static Vector s_latchRel(0.f, 0.f, 0.f);
+    // Rigid hold (XenHandleRigid): the gun's forward / up in the support
+    // controller's frame when it took hold.
+    static Vector s_latchGunF(1.f, 0.f, 0.f), s_latchGunU(0.f, 0.f, 1.f);
+    Vector supF, supR, supU;
+    QAngle::AngleVectors(leftHanded ? m_PhysicalRightAngAbs : m_LeftControllerAngAbs, &supF, &supR, &supU);
     if (!was && m_TwoHandActive)
     {
         s_latchMs = GetTickCount() ? GetTickCount() : 1;
         s_latchRel = Vector(d.Dot(F0), d.Dot(R0), d.Dot(U0));
+        s_latchGunF = Vector(F0.Dot(supF), F0.Dot(supR), F0.Dot(supU));
+        s_latchGunU = Vector(U0.Dot(supF), U0.Dot(supR), U0.Dot(supU));
     }
     const float latchW = [&]() {
         // Side handle (tau / gluon): no blend (user 2026-12-06: the gun and
@@ -19539,6 +19546,61 @@ void VR::ApplyTwoHandWeaponAim()
     // hand's aim, the glove stays on the handle, the HUD on the gun, and the
     // support hand's swing turns it by "support hand share" (user
     // 2026-12-06: with none at all the left hand did not matter).
+    // Rigid hold (Debug row "Tau/gluon: hold like one rigid object",
+    // XenHandleRigid; user 2026-12-19: the share blend still felt awkward).
+    // A hand on a rigid handle holds the gun's rotation too, not only a
+    // point: each controller's rotation since taking hold gives a gun
+    // rotation, and the gun takes a blend of the two (support share = the
+    // support hand's weight). No lever between the hands, so no jitter gain
+    // and no cancelled wrist yaw; both hands turning together turn it 1:1.
+    if (xenHandle && bmvr::g_XenHandleRigid)
+    {
+        const float w = (std::max)(0.f, (std::min)(1.f, bmvr::g_XenHandleSupportShare));
+        // The gun as the support hand holds it now.
+        Vector SF = supF * s_latchGunF.x + supR * s_latchGunF.y + supU * s_latchGunF.z;
+        Vector SU = supF * s_latchGunU.x + supR * s_latchGunU.y + supU * s_latchGunU.z;
+        Vector SR = CrossProduct(SF, SU);
+        if (VectorNormalize(SF) > 0.01f && VectorNormalize(SR) > 0.01f)
+        {
+            SU = CrossProduct(SR, SF);
+            VectorNormalize(SU);
+            // Turn from the gun hand's basis to the support hand's:
+            // sum(e x M e) = 2 sin(a) k, trace = 1 + 2 cos(a).
+            const Vector sk = (CrossProduct(F0, SF) + CrossProduct(R0, SR) + CrossProduct(U0, SU)) * 0.5f;
+            const float sn = sk.Length();
+            const float cs = (F0.Dot(SF) + R0.Dot(SR) + U0.Dot(SU) - 1.f) * 0.5f;
+            Vector Fx = F0, Ux = U0;
+            if (sn > 1e-5f)
+            {
+                const Vector k = sk * (1.f / sn);
+                const float ang = std::atan2(sn, cs) * w;
+                const float c = std::cos(ang), s = std::sin(ang);
+                auto rot = [&](const Vector& p) {
+                    return p * c + CrossProduct(k, p) * s + k * (k.Dot(p) * (1.f - c));
+                };
+                Fx = rot(F0);
+                Ux = rot(U0);
+            }
+            Vector Rx = CrossProduct(Fx, Ux);
+            if (VectorNormalize(Fx) > 0.01f && VectorNormalize(Rx) > 0.01f)
+            {
+                Ux = CrossProduct(Rx, Fx);
+                VectorNormalize(Ux);
+                static int s_rigidLog;
+                if (s_rigidLog < 20 && !was)
+                {
+                    Game::logMsg("Two-hand %s rigid hold: support weight %.2f", m_VmClass.numpadKey.c_str(), w);
+                    ++s_rigidLog;
+                }
+                m_ViewmodelForward = Fx;
+                m_ViewmodelRight = Rx;
+                m_ViewmodelUp = Ux;
+                setGunHud(Fx, Rx, Ux);
+                finishDraw(Fx, Rx, Ux, gx);
+                return;
+            }
+        }
+    }
     const float supportShare = bmvr::g_XenHandleGunHandAims
         ? (std::max)(0.f, (std::min)(1.f, bmvr::g_XenHandleSupportShare)) : 1.f;
     if (xenHandle && supportShare <= 0.f)

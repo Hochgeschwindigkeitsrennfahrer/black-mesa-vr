@@ -459,6 +459,7 @@ namespace bmvr
     extern float g_GunLowerInDeg;    // long guns: and this far toward the off side
     extern bool g_XenHandleGunHandAims; // tau/gluon two-hand: gun hand aims, support hand only rolls it (XenHandleGunHandAims, default off, saved)
     extern float g_XenHandleSupportShare; // with it on: share of the support hand's swing that turns the gun (0..1, XenHandleSupportShare, saved)
+    extern bool g_XenHandleRigid; // tau/gluon two-hand: blend both controllers' rotations (XenHandleRigid, default off, saved)
     // VR panel Debug tab, HAPTIC TEST (not saved): what the Buzz / ladder buttons send.
     // Hand 0 = right, 1 = left, 2 = both; frequency 0 = the runtime's default.
     extern float g_HapticTestHand;

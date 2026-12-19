@@ -184,6 +184,9 @@ namespace bmvr
     // With it on: how much of the support hand's swing turns the gun (0 = none, the gun hand
     // alone aims; 1 = all of it, = off). User 2026-12-07: 0.4 (was 0.5).
     float g_XenHandleSupportShare = 0.4f;
+    // Rigid handle (user 2026-12-19, A/B, default off): both controllers' rotations held when
+    // taking hold; the gun turns by a blend of the two (support share = support hand's weight).
+    bool g_XenHandleRigid = false;
     float g_CollisionScale = 1.f;
     float g_HapticTestHand = 0.f;
     float g_HapticTestFreq = 160.f;
@@ -1406,6 +1409,8 @@ namespace bmvr
                 g_OffhandGunCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "XenHandleGunHandAims") == 0)
                 g_XenHandleGunHandAims = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "XenHandleRigid") == 0)
+                g_XenHandleRigid = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "XenHandleSupportShare") == 0)
             {
                 const float s = static_cast<float>(atof(val));
