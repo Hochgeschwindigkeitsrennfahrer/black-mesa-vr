@@ -3,6 +3,11 @@
 #include "d3d9_device.h"
 #include "d3d9_util.h"
 
+// BMVR: bytes of persistent staging copies (mapped, host-cached) of
+// D3D9 buffers, logged with "DXVK memory" (32-bit address space study).
+extern "C" volatile long long g_BmvrD3d9StagingBytes = 0;
+extern "C" volatile long g_BmvrD3d9StagingCount = 0;
+
 namespace dxvk {
 
   D3D9CommonBuffer::D3D9CommonBuffer(
@@ -11,8 +16,11 @@ namespace dxvk {
     : m_parent ( pDevice ), m_desc ( *pDesc ),
       m_mapMode(DetermineMapMode(pDevice->GetOptions())) {
     m_buffer = CreateBuffer();
-    if (m_mapMode == D3D9_COMMON_BUFFER_MAP_MODE_BUFFER)
+    if (m_mapMode == D3D9_COMMON_BUFFER_MAP_MODE_BUFFER) {
       m_stagingBuffer = CreateStagingBuffer();
+      InterlockedExchangeAdd64(&g_BmvrD3d9StagingBytes, (long long)m_desc.Size);
+      InterlockedIncrement(&g_BmvrD3d9StagingCount);
+    }
 
     m_allocation = GetMapBuffer()->storage();
 
@@ -23,6 +31,10 @@ namespace dxvk {
   }
 
   D3D9CommonBuffer::~D3D9CommonBuffer() {
+    if (m_mapMode == D3D9_COMMON_BUFFER_MAP_MODE_BUFFER) {
+      InterlockedExchangeAdd64(&g_BmvrD3d9StagingBytes, -(long long)m_desc.Size);
+      InterlockedDecrement(&g_BmvrD3d9StagingCount);
+    }
     if (m_desc.Pool == D3DPOOL_DEFAULT)
       m_parent->DecrementLosableCounter();
   }

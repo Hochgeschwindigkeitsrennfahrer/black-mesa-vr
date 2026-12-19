@@ -2691,10 +2691,16 @@ namespace dxvk {
 
 
 // BMVR exports for src/bmvr_vamap.cpp (same DLL).
+extern "C" volatile long long g_BmvrD3d9StagingBytes;
+extern "C" volatile long g_BmvrD3d9StagingCount;
+extern "C" volatile long long g_BmvrD3d9TexBufferBytes;
+
 extern "C" void BmvrDxvkMemoryLog(const char* tag) {
   std::lock_guard<dxvk::mutex> lock(dxvk::g_bmvrAllocMutex);
   for (size_t i = 0; i < dxvk::g_bmvrAllocators.size(); i++)
     dxvk::g_bmvrAllocators[i]->bmvrLogStats(uint32_t(i + 1), tag);
+  bmvr::Log("DXVK memory %s D3D9 (all devices): buffer staging copies %ld = %u MB, texture mapping buffers %u MB",
+    tag, (long)g_BmvrD3d9StagingCount, unsigned(g_BmvrD3d9StagingBytes >> 20), unsigned(g_BmvrD3d9TexBufferBytes >> 20));
 }
 
 // Fills up to max ranges (base, size in bytes, memory type, device number 1..,

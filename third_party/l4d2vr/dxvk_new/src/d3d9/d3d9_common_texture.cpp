@@ -11,6 +11,10 @@
 #include <algorithm>
 #include <atomic>
 
+// BMVR: bytes of mapped buffers behind D3D9 textures (SYSTEMMEM/SCRATCH,
+// locked render targets), logged with "DXVK memory".
+extern "C" volatile long long g_BmvrD3d9TexBufferBytes = 0;
+
 namespace dxvk {
 
   D3D9CommonTexture::D3D9CommonTexture(
@@ -110,6 +114,8 @@ namespace dxvk {
 
 
   D3D9CommonTexture::~D3D9CommonTexture() {
+    if (m_bmvrBufferBytes)
+      InterlockedExchangeAdd64(&g_BmvrD3d9TexBufferBytes, -(long long)m_bmvrBufferBytes);
     if (m_size != 0)
       m_device->ChangeReportedMemory(m_size);
 
@@ -309,6 +315,9 @@ namespace dxvk {
   void D3D9CommonTexture::CreateBuffer(bool Initialize, uint32_t Size) {
     if (likely(m_buffer != nullptr))
       return;
+
+    InterlockedExchangeAdd64(&g_BmvrD3d9TexBufferBytes, (long long)Size);
+    m_bmvrBufferBytes = Size;
 
     DxvkBufferCreateInfo info;
     info.size   = Size;
