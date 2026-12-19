@@ -924,6 +924,9 @@ namespace
             { "GLASS & WATER", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // User 2026-11-30: Blue Shift tram glass doubled reflections (mirror the window per eye) and
             // slow (see-through = one more world render per eye; on = copy of the eye image instead).
+            // User 2026-12-19: reflections looked off after the level fix (bf98faa): A/B rows, not saved.
+            { "Water reflection window flip", RowKind::Toggle, nullptr, &bmvr::g_WaterMirrorFlip, nullptr, 0, 0, 0, nullptr },
+            { "Water reflection: level fix", RowKind::Toggle, nullptr, &bmvr::g_WaterMirrorLevelFix, nullptr, 0, 0, 0, nullptr },
             { "Glass reflection per eye", RowKind::Toggle, "GlassMirrorFix", &bmvr::g_GlassMirrorFix, nullptr, 0, 0, 0, nullptr },
             { "Glass see-through from eye (faster)", RowKind::Toggle, "GlassRefractFromEye", &bmvr::g_GlassRefractFromEye, nullptr, 0, 0, 0, nullptr },
             { "Limit refractions per eye", RowKind::Toggle, "RefractOncePerEye", &bmvr::g_RefractOncePerEye, nullptr, 0, 0, 0, nullptr },

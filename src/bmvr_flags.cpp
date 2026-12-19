@@ -430,6 +430,8 @@ namespace bmvr
     bool g_WaterLineClipFix = true;
     bool g_ScreenSpaceModelFix = true;
     bool g_GlassMirrorFix = true;
+    bool g_WaterMirrorFlip = true;
+    bool g_WaterMirrorLevelFix = true;
     bool g_WetBlood = false;
     bool g_GlassRefractFromEye = true;
     bool g_DebugModelReset = false;
