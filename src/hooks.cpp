@@ -21978,12 +21978,21 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
                 && std::fabs(view->origin.x - own.x) < 0.01f && std::fabs(view->origin.y - own.y) < 0.01f
                 && std::fabs(view->origin.z - own.z) < 0.01f && std::fabs(NormAngle180(pitch - own.pitch)) < kAngleEps
                 && std::fabs(NormAngle180(yaw - own.yaw)) < kAngleEps && std::fabs(NormAngle180(roll - own.roll)) < kAngleEps;
-            const bool sameXY = std::fabs(view->origin.x - last.x) < 0.01f && std::fabs(view->origin.y - last.y) < 0.01f;
-            const bool mirrored = last.valid && !isEye
-                && std::fabs(pitch + last.pitch) < kAngleEps
-                && std::fabs(NormAngle180(yaw - last.yaw)) < kAngleEps
-                && std::fabs(roll + last.roll) < kAngleEps
-                && (std::fabs(pitch) > kAngleEps || (sameXY && std::fabs(view->origin.z - last.z) > 1.f));
+            // With the head level (|pitch| < kAngleEps) the negated pitch says nothing, so the camera must also
+            // sit straight below/above the view it mirrors. `last` is then often the 3D skybox view (drawn after
+            // the eye, same angles, origin in skybox space), and the world's water reflection failed the XY test:
+            // its window was not flipped and the reflection jumped / the water flashed white for as long as the
+            // head stayed within 0.01 degrees of level (more often when tilting slowly, 2026-12-19). So the pass's
+            // own eye view counts as a reference too.
+            const auto mirrors = [&](const MirrorRefView& ref) {
+                const bool sameXY = std::fabs(view->origin.x - ref.x) < 0.01f && std::fabs(view->origin.y - ref.y) < 0.01f;
+                return ref.valid
+                    && std::fabs(pitch + ref.pitch) < kAngleEps
+                    && std::fabs(NormAngle180(yaw - ref.yaw)) < kAngleEps
+                    && std::fabs(roll + ref.roll) < kAngleEps
+                    && (std::fabs(pitch) > kAngleEps || (sameXY && std::fabs(view->origin.z - ref.z) > 1.f));
+            };
+            const bool mirrored = !isEye && (mirrors(last) || mirrors(own));
             // Reflective glass (any plane, e.g. Blue Shift's tram windows reflectives/reflect_window):
             // the camera is the eye's camera reflected about the glass plane (origin, forward and up
             // reflected). The right vector is then the negated reflected right, so the rendered image
