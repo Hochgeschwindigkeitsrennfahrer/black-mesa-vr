@@ -29,6 +29,7 @@ endforeach()
 
 set(BMVR_SOURCES
   src/dllmain.cpp
+  src/bmvr_queued_space.cpp
   src/game.cpp
   src/hooks.cpp
   src/vr.cpp

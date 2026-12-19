@@ -1166,6 +1166,12 @@ public:
     static constexpr uint32_t kCMaterialArtificialAddRefRva = 0x39720; // beta 26768221
     static constexpr uint32_t kCMaterialGetRealTimeVersionRva = 0x3B640; // beta 26768221
     static constexpr uint32_t kCMaterialQueueFriendlyGetRealTimeVersionRva = 0x3E4B0; // beta 26768221
+    // CMatQueuedRenderContext init: `push 0x20000; push 0x1000000 (max); lea ecx,[esi+0x258]; call CMemoryStack::Init`
+    // for the vertex stack (the index stack follows at +0x1F, [esi+0x278]). Init 0xA8C80 reserves the max:
+    // user VA log `16384 KB reserve by materialsystem+65639`, 3 contexts. AllocVertices (0x63D40) past the
+    // max prints "AllocVertices( %d, %d ) on %p failed" and writes to 0 (0x63E96). Constant = the
+    // `push imm32` opcode; bmvr_queued_space.cpp raises the imm (MOD_PATCHED in gen_offset_checks).
+    static constexpr uint32_t kMatQueuedVertexStackMaxPushInsnRva = 0x65623; // beta 26768221
     static constexpr int kIVModelRender_ForcedMaterialOverride = 0x4;
     static constexpr uint32_t kModelRenderForcedMaterialOverrideRva = 0x116FF0; // beta 26768221
     static constexpr int kIMaterialSystem_GetRTFBDimensionsVt = 143; // +0x23C

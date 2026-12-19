@@ -21,6 +21,7 @@
 #include <mutex>
 #include <set>
 #include "bmvr_seh.h"
+#include "bmvr_queued_space.h"
 #include "bmvr_lzma.h"
 using tCreateInterface = void*(__cdecl*)(const char* name, int* returnCode);
 
@@ -144,6 +145,7 @@ Game::Game()
         SehVtableSlot(m_EngineClient, 107),
         SehVtableSlot(m_EngineClient, 108));
 
+    bmvr::ReportQueuedRenderSpace();
     // Before any hook patches the bytes the checks read.
     bmvr::VerifyGameOffsets();
     m_Offsets = new Offsets();

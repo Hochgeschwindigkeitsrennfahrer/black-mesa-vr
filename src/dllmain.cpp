@@ -8,6 +8,7 @@
 #include <cwchar>
 #include "bmvr_seh.h"
 #include "bmvr_crashinfo.h"
+#include "bmvr_queued_space.h"
 
 static LONG CALLBACK FaultVeh(PEXCEPTION_POINTERS info)
 {
@@ -339,6 +340,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
         // crash, and a leftover lower desktop resolution (2026-08-16).
         SetEnvironmentVariableA("DXVK_FORCE_WINDOWED", "1");
         bmvr::SetDllModule(hModule);
+        bmvr::StartQueuedRenderSpacePatch();   // before materialsystem creates its queued context
         AddVectoredExceptionHandler(1, FaultVeh);
         AddVectoredExceptionHandler(1, CountFaults);
         bmvr::crashinfo::Install();
