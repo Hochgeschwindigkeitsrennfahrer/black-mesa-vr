@@ -631,6 +631,8 @@ namespace bmvr
     float g_CarryFlareScale = 0.75f;   // defaults = the user's headset tuning 2026-12-18 (flare editor; was 2026-12-07's); flare drawn at this size while carried (client model scale; stays after the throw)
     bool g_ThrowByWeight = true;       // A/B (user 2026-12-15: heavy props flew like cans)
     bool g_ThrowBreaksCrates = true;
+    float g_CarryCrateEnergyScale = 1.f;   // A/B (user 2026-12-20: held crates break when smacked down, as in HL2VR)
+    bool g_CrateRearmFirstImpact = true;
     float g_ThrowCrateEnergyScale = 1.f;   // A/B: thrown crate physics damage scale until the first impact (map 0.1), 0 = map value   // A/B (user 2026-12-15: supply crates break when thrown, as in HL2VR)
     float g_CarryFlareTilt = 68.50f;   // flare axis, degrees up from the hand's forward
     float g_CarryFlareSideTilt = 26.50f;   // and leaned sideways, degrees (+ = top toward the hand's left; mirrored in the right)
@@ -2037,6 +2039,14 @@ namespace bmvr
                 g_ThrowByWeight = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowBreaksCrates") == 0)
                 g_ThrowBreaksCrates = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "CarryCrateEnergyScale") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 5.f)
+                    g_CarryCrateEnergyScale = v;
+            }
+            else if (std::strcmp(n, "CrateRearmFirstImpact") == 0)
+                g_CrateRearmFirstImpact = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowCrateEnergyScale") == 0)
             {
                 const float v = static_cast<float>(atof(val));

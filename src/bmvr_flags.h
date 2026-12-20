@@ -1407,6 +1407,12 @@ namespace bmvr
     // ThrowCrateEnergyScale: a thrown supply crate's m_impactEnergyScale (map physdamagescale,
     // 0.1 on BM's supply crates) is raised to this until its first impact; 0 = keep the map's.
     extern float g_ThrowCrateEnergyScale;
+    // CarryCrateEnergyScale: a carried supply crate's m_impactEnergyScale while in the hand
+    // (game carry mass 1 kg vs HL2VR's 10 kg: 1.0 = HL2VR's smack-into-the-floor break);
+    // 0 = keep the map's. CrateRearmFirstImpact: a thrown crate's first contact within 0.1 s
+    // of the let-go that did no damage does not spend the x10 first impact. Developer rows.
+    extern float g_CarryCrateEnergyScale;
+    extern bool g_CrateRearmFirstImpact;
     extern float g_CarryFlareScale;
     extern float g_CarryFlareTilt;
     extern float g_CarryFlareSideTilt;

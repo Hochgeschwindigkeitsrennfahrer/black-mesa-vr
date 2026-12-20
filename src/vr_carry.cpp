@@ -132,6 +132,7 @@ namespace
     } g_PlayerF;
     // Thrown supply crate, watched for a few seconds (ThrowBreaksCrates diagnostics,
     // user 2026-12-15: thrown crates did not break although the flags were set).
+    constexpr double kCrateRearmSec = 0.1;   // first contact sooner than this = re-armed once
     struct CrateWatch
     {
         void* ent = nullptr;
@@ -142,6 +143,7 @@ namespace
         int lastHp = 0;
         float lastSpeed = 0.f, peakSpeed = 0.f, mapEnergy = -1.f;
         bool energyRestored = true;
+        bool rearmed = false;   // an instant first contact (hand / player) re-armed the flag once
     } g_CW;
     struct PickupFields { const void* map = nullptr; int grab = -1, attached = -1, error = -1, errorTime = -1; } g_PickupF;
     struct PropFields
@@ -320,6 +322,11 @@ namespace
         double releaseT = 0.0;
         bool flare = false;
         bool crate = false;          // CItem_Crate (supply crate): ThrowBreaksCrates
+        // Carried supply crate: m_impactEnergyScale raised while in the hand
+        // (CarryCrateEnergyScale), map value given back at the release.
+        int crateEnergyField = -1;
+        float crateMapEnergy = -1.f;
+        bool crateEnergyRaised = false;
         bool throwPending = false;   // grip opened: thrown after the game's detach
         double throwT = 0.0;
         int measureTicks = 0;
@@ -346,6 +353,14 @@ namespace
         } win, total;
         double winT = 0.0;
     } g_C;
+
+    // Give a carried crate its map impact energy scale back (release, replaced carry).
+    void RestoreCarriedCrateEnergy()
+    {
+        if (g_C.crateEnergyRaised && g_C.ent && g_C.crateEnergyField > 0)
+            WriteAt(g_C.ent, g_C.crateEnergyField, g_C.crateMapEnergy);
+        g_C.crateEnergyRaised = false;
+    }
 
     void LogCarryStats(const char* what, const Carry::Stats& st)
     {
@@ -792,7 +807,10 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
             Game::logMsg("Physical carry: carry of entity %d replaced without a release (pickup %08X -> %08X): its groups back",
                 g_C.index, g_C.pickupHandle, pickupH);
             if (g_C.savedGroup >= 0 && g_C.ent && m_Game->ServerEntityByIndex(g_C.index) == g_C.ent)
+            {
                 SetCollisionGroup(g_C.ent, g_C.savedGroup);
+                RestoreCarriedCrateEnergy();
+            }
             RestoreChildren(m_Game);
             CarryThrowEnd();
         }
@@ -816,6 +834,25 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         g_C.flare = IsFlareClass(cls);
         g_C.crate = cls && (std::strcmp(cls, "CItem_Crate") == 0 || std::strcmp(cls, "CItem_ItemCrate") == 0);
         CarryThrowBegin(left);
+        // A carried supply crate breaks when smacked into something, as in HL2VR:
+        // the game's pickup carries props at 1 kg (REDUCED_CARRY_MASS), HL2VR's
+        // hands at 10 kg (vrplayer_hands.cpp), and impact energy goes with the
+        // mass; BM's crates also have physdamagescale 0.1. Raise the crate's
+        // impact energy scale while it is in the hand (1.0 = HL2VR's 10 kg x 0.1).
+        // Hits from the player do not count (the game: players cannot
+        // damage held objects).
+        if (g_C.crate && bmvr::g_CarryCrateEnergyScale > 0.f)
+        {
+            const void* cmap = DataMapOf(prop);
+            g_C.crateEnergyField = cmap ? FindField(cmap, "m_impactEnergyScale", kFieldFloat) : -1;
+            if (g_C.crateEnergyField > 0 && ReadAt(prop, g_C.crateEnergyField, g_C.crateMapEnergy)
+                && g_C.crateMapEnergy >= 0.f && bmvr::g_CarryCrateEnergyScale > g_C.crateMapEnergy
+                && WriteAt(prop, g_C.crateEnergyField, bmvr::g_CarryCrateEnergyScale))
+                g_C.crateEnergyRaised = true;
+            Game::logMsg("Crate carry: entity %d impact energy scale %.2f -> %.2f while held (field %d)",
+                index, g_C.crateMapEnergy, g_C.crateEnergyRaised ? bmvr::g_CarryCrateEnergyScale : g_C.crateMapEnergy,
+                g_C.crateEnergyField);
+        }
         int group = -1;
         if (ReadAt(prop, g_PropF.group, group) && group != kCollisionGroupInteractiveDebris
             && SetCollisionGroup(prop, kCollisionGroupInteractiveDebris))
@@ -905,6 +942,8 @@ void VR::PhysicalCarryServerTick(void* player)
             // grenade estimate (strongest stretch; user 2026-12-15).
             const bool haveV = g_C.throwPending && TryGetThrowVelocity(hv, !g_C.flare);
             CarryThrowEnd();
+            if (!gone)
+                RestoreCarriedCrateEnergy();
             g_C.active = false;
             g_C.handSpeedAtRelease = haveV ? hv.Length() : -1.f;
             const char* how = "drop";
@@ -1034,9 +1073,31 @@ void VR::PhysicalCarryServerTick(void* player)
             ReadAt(g_CW.ent, g_CW.health, hp);
             if (g_CW.lastFirst && !firstNow)
             {
-                Game::logMsg("Crate throw: entity %d first impact after %.2f s at %.0f u/s (now %.0f), health %d -> %d",
-                    g_CW.index, age, g_CW.lastSpeed, sp, g_CW.lastHp, hp);
-                restoreEnergy(g_CW.ent);
+                // Where it was (player feet = origin): tells a contact with the
+                // player / the throwing hand from the floor.
+                Vector co{}, po{};
+                const bool haveCo = g_PropF.absOrigin > 0 && ReadAt(g_CW.ent, g_PropF.absOrigin, co);
+                const bool havePo = pmap && g_PlayerF.absOrigin > 0 && ReadAt(player, g_PlayerF.absOrigin, po);
+                char where[96] = "";
+                if (haveCo && havePo)
+                    snprintf(where, sizeof where, ", crate %.0f u above the player's feet, %.0f u from the player sideways",
+                        co.z - po.z, Vector(co.x - po.x, co.y - po.y, 0.f).Length());
+                // A contact right after the let-go that did no damage (the hand,
+                // the player, a brush the crate was resting against) spent the
+                // game's one x10 first impact (log 2026-12-19: 0.01-0.03 s, health
+                // unchanged, crate then lands whole). Re-arm it once.
+                const bool rearm = !g_CW.rearmed && age < kCrateRearmSec && hp == g_CW.lastHp
+                    && bmvr::g_CrateRearmFirstImpact && WriteAt(g_CW.ent, g_CW.first, true);
+                Game::logMsg("Crate throw: entity %d first impact after %.2f s at %.0f u/s (now %.0f), health %d -> %d%s%s",
+                    g_CW.index, age, g_CW.lastSpeed, sp, g_CW.lastHp, hp, where,
+                    rearm ? ": no damage this soon after the throw, first-impact flag set again" : "");
+                if (rearm)
+                {
+                    g_CW.rearmed = true;
+                    firstNow = true;
+                }
+                else
+                    restoreEnergy(g_CW.ent);
             }
             else if (hp != g_CW.lastHp)
                 Game::logMsg("Crate throw: entity %d health %d -> %d after %.2f s (speed %.0f -> %.0f)",
