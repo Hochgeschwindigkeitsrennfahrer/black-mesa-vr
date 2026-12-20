@@ -28373,7 +28373,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "crossbow", "clip_export_bone", "handle", 5, 12.25f, false,
           "weapons/crossbow/empty.wav", "weapons/crossbow/draw_string.wav",
           { 0.01f, -0.33f, 0.20f }, { 1.30f, -3.40f, 0.05f }, false, nullptr, { 0, 0, 0 }, "body_export_bone",
-          0.f, 6.21f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f, -1, 0.85f, 40.f, 3.f },
+          0.f, 6.21f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 2.f, -1, 0.85f, 40.f, 3.f, 12.f },
         // .357: speed loader into the swung-out cylinder (Chamber); the
         // cylinder scrubs the stock gun_reload1 clip.
         { "357", "speed_loader", nullptr, 6, 0.f, false,

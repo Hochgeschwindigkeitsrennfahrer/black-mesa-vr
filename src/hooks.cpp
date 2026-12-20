@@ -8656,7 +8656,8 @@ namespace
                     if (VectorNormalize(s_dropA) > 1e-5f)
                     {
                         const float upmD = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
-                        s_dropOut = std::clamp(def.slideDepth * vmScale, 0.06f * upmD, 0.12f * upmD);
+                        s_dropOut = def.ejectCm > 0.f ? def.ejectCm * 0.01f * upmD
+                            : std::clamp(def.slideDepth * vmScale, 0.06f * upmD, 0.12f * upmD);
                         ToGunFrame(s_drop, s_dropLocal, gunOrigin, f, r, u);
                         s_dropALocal = Vector(s_dropA.Dot(f), s_dropA.Dot(r), s_dropA.Dot(u));
                         s_slideLive = true;

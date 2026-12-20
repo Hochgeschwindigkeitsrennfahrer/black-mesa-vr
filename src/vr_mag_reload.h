@@ -118,6 +118,11 @@ namespace MagReload
         // approach; the hand then pushes it the rest of the way (MP5, user
         // 2026-12-01).
         float tipSnapCm = 0.f;
+        // Ejected: how far (cm) it slides out of the well riding the gun before
+        // it falls free; 0 = slideDepth (6-12 cm). The crossbow's rail is a
+        // short straight push into a deep well: on it the magazine went free
+        // still inside the gun and fell through its side (user 2026-12-20).
+        float ejectCm = 0.f;
     };
     const WeaponDef& Def(int weapon);
 
