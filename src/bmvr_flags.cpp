@@ -659,7 +659,7 @@ namespace bmvr
     bool g_LadderCentreHead = true;
     float g_LadderGunHand = 1.f;
     bool g_LadderStickClimb = false;
-    bool g_LadderPullOver = false;   // player row (beta), off by default (user 2026-12-08: issues at several ladders)
+    bool g_LadderPullOver = false;   // developer row since 2026-12-20, off by default (user 2026-12-08: issues at several ladders)
     float g_LadderHandBack = 1.5f;   // user 2026-11-20 (was 3)
     bool g_LadderHandWrap = true;
     float g_LadderGripCurl = 0.7f;
