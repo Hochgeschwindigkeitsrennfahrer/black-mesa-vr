@@ -12420,6 +12420,9 @@ namespace
     };
     struct MirrorRef { MirrorRefView eye, last; };
     MirrorRef g_MirrorRef;
+    // The last view dComputeViewMatrices saw is the running pass's own eye view (not a water reflection,
+    // refraction or other view inside it). Main thread, like the SetHeightClipMode calls that read it.
+    bool g_LastViewIsPassEye = false;
 
     float NormAngle180(float a)
     {
@@ -16335,11 +16338,16 @@ void __fastcall Hooks::dDepthRange(void* ecx, void* edx, float zNear, float zFar
 // views push their own RT (AuxSceneRtBound) and keep it, and the intersection view's "below" clip is untouched.
 // Both threads see the same RT pushes in the same order (thread-local depth), so the queued and the hardware
 // context decide alike.
+// Only the eye's own view: Black Mesa's water reflection view asks for the same "above the water" clip while the
+// back buffer is still bound (it pushes _rt_WaterReflection only after its G-buffer passes), so the RT test let
+// it through and the reflection lost its clip: the under-water parts of walls and props, seen from the mirrored
+// camera below the surface, covered the reflection as dark see-through shapes ("ghost objects", bm_c2a5d valve
+// tunnel, 2026-12-20; props only with water detail "reflect all", walls at any detail).
 static int WaterLineClipMode(int mode)
 {
     constexpr int kRenderAboveHeight = 1, kDisable = 0;
     if (mode != kRenderAboveHeight || !bmvr::g_WaterLineClipFix || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
-        || !Hooks::m_VR->StereoWorldPassActive() || AuxSceneRtBound())
+        || !Hooks::m_VR->StereoWorldPassActive() || AuxSceneRtBound() || !g_LastViewIsPassEye)
         return mode;
     static int s_log;
     if (s_log < 4 || bmvr::g_PassTraceFrames > 0)
@@ -22026,6 +22034,17 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
     // bm_c1a0a, right eye worst, 2026-10-29). Pitch negated + roll 180 makes the mirror image the eye
     // image flipped left-right only (checked numerically, also with head roll), so mirror the window
     // horizontally; top and bottom stay.
+    if (ecx)
+    {
+        const auto* view = static_cast<const CViewSetup*>(ecx);
+        const MirrorRefView& passEye = g_MirrorRef.eye;
+        g_LastViewIsPassEye = passEye.valid
+            && std::fabs(view->origin.x - passEye.x) < 0.01f && std::fabs(view->origin.y - passEye.y) < 0.01f
+            && std::fabs(view->origin.z - passEye.z) < 0.01f
+            && std::fabs(NormAngle180(NormAngle180(view->angles.x) - passEye.pitch)) < 0.01f
+            && std::fabs(NormAngle180(NormAngle180(view->angles.y) - passEye.yaw)) < 0.01f
+            && std::fabs(NormAngle180(NormAngle180(view->angles.z) - passEye.roll)) < 0.01f;
+    }
     if (ecx)
     {
         const auto* view = static_cast<const CViewSetup*>(ecx);

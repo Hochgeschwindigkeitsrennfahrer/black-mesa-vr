@@ -822,6 +822,17 @@ namespace
                 char zb[128];
                 std::snprintf(zb, sizeof(zb), " z=%lu zw=%lu st=%lu ds=%ux%u%s", zOn, zWrite, stencilOn, depthDesc.Width, depthDesc.Height, msState);
                 line += zb;
+                // User clip plane 0 (water views clip at the surface with it).
+                DWORD clipOn = 0;
+                device->GetRenderState(D3DRS_CLIPPLANEENABLE, &clipOn);
+                if (clipOn)
+                {
+                    float cp[4]{};
+                    device->GetClipPlane(0, cp);
+                    char cb[96];
+                    std::snprintf(cb, sizeof(cb), " clip=0x%lx (%.3g,%.3g,%.3g,%.3g)", clipOn, cp[0], cp[1], cp[2], cp[3]);
+                    line += cb;
+                }
             }
             std::string reads;
             for (DWORD stage = 0; stage < 16; ++stage)
