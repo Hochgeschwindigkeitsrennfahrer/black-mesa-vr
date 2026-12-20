@@ -25,9 +25,11 @@ Full guide, screenshots and bug tracker:
      bin\d3d9.dll
      bin\thirdparty\dxvk-windows-x86\d3d9.dll
 3. Steam -> Black Mesa -> Properties -> Launch Options:
-     -heapsize 524288 -processheap -high -novid -windowed -enabledxvk
+     -high -novid -windowed -enabledxvk
    -enabledxvk makes the game load the mod whatever renderer its video
-   menu shows. The game's new menu works well in VR now, so -oldgameui is
+   menu shows. If your launch options still have
+   -heapsize 524288 -processheap from an earlier release, remove them:
+   they only reserve memory the game never uses. The game's new menu works well in VR now, so -oldgameui is
    no longer needed. If you run into a problem in the game, we may ask you
    to check whether it also happens with -oldgameui added (the classic
    menu); bmvr_log.txt records which menu was used.

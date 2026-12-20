@@ -21,7 +21,7 @@ namespace BMVR.Launcher.Core
     /// <summary>What has to be right before Black Mesa starts in VR, read without touching anything.</summary>
     public static class Preflight
     {
-        public const string Recommended = "-heapsize 524288 -processheap -high -novid -windowed -enabledxvk";
+        public const string Recommended = "-high -novid -windowed -enabledxvk";
         public const string ActLocate = "locate", ActInstall = "install", ActRepair = "repair", ActCopyOptions = "copy-options",
                             ActOpenXr = "openxr", ActStartSteam = "start-steam";
 
@@ -91,11 +91,8 @@ namespace BMVR.Launcher.Core
             current = (current ?? "").Trim();
             var add = new List<string>();
             var rec = Recommended.Split(' ');
-            for (int i = 0; i < rec.Length; i++)
-            {
-                if (rec[i] == "-heapsize") { if (!HasFlag(current, "-heapsize")) add.Add("-heapsize " + rec[i + 1]); i++; continue; }
-                if (!HasFlag(current, rec[i])) add.Add(rec[i]);
-            }
+            foreach (var flag in rec)
+                if (!HasFlag(current, flag)) add.Add(flag);
             return (current + " " + string.Join(" ", add)).Trim();
         }
     }

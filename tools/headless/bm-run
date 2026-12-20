@@ -17,7 +17,8 @@
 #      BMVR_DISPLAY (:78)  BMVR_SCREEN  BMVR_W/BMVR_H (window, default 1920x1080 = the player's own setup)
 #      BMVR_OLDUI=1 (-oldgameui; default = the game's new UI, what players use. The new UI has its own D3D9 device + thread)
 #      BMVR_DLLOVERRIDES (WINEDLLOVERRIDES for the game; default d3d9=n,b, empty = unset)
-#      BMVR_HEAP_ARGS="..." (replaces the README's "-heapsize 524288 -processheap"; empty = none, for address-space A/B)
+#      BMVR_HEAP_ARGS="..." (extra heap options, e.g. the old README's "-heapsize 524288 -processheap" for an
+#      address-space A/B; default none, as players run since 2026-12-20)
 #      BMVR_REAL_ARGS=1 (exactly the player's launch arguments: no -w/-h/-noborder/-nosound; the size comes from videoconfig)
 #      BMVR_PUT="src:game/relative/dst ..." (extra files for the run, e.g. a test cfg to +exec; never in the real folder)
 #      BMVR_PUTMOD="src:mod/relative/dst ..." (same, into the -game mod folder, e.g. a save: save/x.sav)
@@ -224,7 +225,7 @@ export BMVR_TESTDIR="Z:${out//\//\\}"
 ui_arg=
 [[ -n ${BMVR_OLDUI:-} ]] && ui_arg=-oldgameui
 
-heap_args=(-heapsize 524288 -processheap)
+heap_args=()
 [[ -v BMVR_HEAP_ARGS ]] && read -r -a heap_args <<<"$BMVR_HEAP_ARGS"
 if [[ -n ${BMVR_REAL_ARGS:-} ]]; then
 	launch_args=(-steam "${heap_args[@]}" -high -novid -windowed $ui_arg -enabledxvk)
