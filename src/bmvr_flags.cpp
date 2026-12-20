@@ -624,7 +624,7 @@ namespace bmvr
     float g_DoorPushHand = 1.f, g_DoorPushGun = 1.f, g_DoorPushBody = 1.f;
     float g_DoorPushGapHu = 3.f, g_DoorBodyGapHu = 19.f;
     float g_DoorFriction = 1.8f, g_DoorDrag = 15.f, g_DoorMaxSpeed = 360.f;
-    bool g_PhysicalDoors = false;    // player row (BETAS section), off by default (user 2026-12-18: first pass, door01_left single doors)
+    bool g_PhysicalDoors = false;    // developer row (BETAS section, hidden for players since 2026-12-20), off by default (user 2026-12-18: first pass, door01_left single doors)
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
@@ -646,8 +646,8 @@ namespace bmvr
     float g_CarryFlareLeft = -1.45f;   // flare moved toward the hand's left (units; left hand, mirrored in the right)
     float g_CarryFlareFingerCurl = 0.22f;   // glove holding a carried flare: finger curl (0 open .. 1 closed)
     float g_CarryFlareIndexCurl = 0.31f;    // and its index finger's (user 2026-12-18: apart from the other three)
-    float g_CarryFlareThumbCurl = 0.03f;    // and its thumb curl
-    float g_CarryFlareThumbSwing = 20.f;    // and its thumb in toward the palm (+) / out, degrees
+    float g_CarryFlareThumbCurl = 0.30f;    // and its thumb curl (user 2026-12-20, headset-tuned; was 0.03)
+    float g_CarryFlareThumbSwing = 30.f;    // and its thumb in toward the palm (+) / out, degrees (user 2026-12-20; was 20)
     bool g_PhysicalCrouch = false;
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
