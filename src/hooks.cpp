@@ -21542,7 +21542,19 @@ int __fastcall Hooks::dEnvLaserDotDraw(void* ecx, void* edx, unsigned flags)
     {
         // The RPG in hand (not RpgWeaponHeld: the line below makes that true).
         g_EnvLaserDotQuad = m_VR->ViewmodelIsRpg() || RefreshHeldWeaponCache().rpg;
-        m_VR->SetRpgLaserActive(true);
+        // The game's laser state (m_bLaserOn, UpdateRpgLaserPoint / dRpgUpdateLaser)
+        // decides, never this draw: setting the laser on here kept it on after
+        // guidance was switched off (SnapRpgLaserDot cleared the dot's NODRAW
+        // again each frame, and the dot sat at the last laser point while the
+        // gun pointed elsewhere, user 2026-12-20). A dot of a laser that is
+        // off is not drawn.
+        if (g_EnvLaserDotQuad && !m_VR->RpgLaserActive())
+        {
+            g_EnvLaserDotQuad = false;
+            return 0;
+        }
+        if (!g_EnvLaserDotQuad)
+            m_VR->SetRpgLaserActive(true);
         // No quad hook (game update): the dot would follow the head, skip it.
         if (g_EnvLaserDotQuad && !hkSpriteQuad.fOriginal)
         {
