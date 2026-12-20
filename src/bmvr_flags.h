@@ -1413,6 +1413,11 @@ namespace bmvr
     // of the let-go that did no damage does not spend the x10 first impact. Developer rows.
     extern float g_CarryCrateEnergyScale;
     extern bool g_CrateRearmFirstImpact;
+    // LetGoPassesHands: a prop just let go (dropped or thrown) is no wall / push for the hands
+    // and guns until it is clear of both hands (3 s at most), so it falls out of the hand
+    // instead of being pushed up off the palm (user 2026-12-20: a dropped flare floated and
+    // jittered in the hand). Developer A/B row.
+    extern bool g_LetGoPassesHands;
     extern float g_CarryFlareScale;
     extern float g_CarryFlareTilt;
     extern float g_CarryFlareSideTilt;

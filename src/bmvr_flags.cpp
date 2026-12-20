@@ -633,6 +633,7 @@ namespace bmvr
     bool g_ThrowBreaksCrates = true;
     float g_CarryCrateEnergyScale = 1.f;   // A/B (user 2026-12-20: held crates break when smacked down, as in HL2VR)
     bool g_CrateRearmFirstImpact = true;
+    bool g_LetGoPassesHands = true;    // A/B (user 2026-12-20: a dropped flare floated in the hand)
     float g_ThrowCrateEnergyScale = 1.f;   // A/B: thrown crate physics damage scale until the first impact (map 0.1), 0 = map value   // A/B (user 2026-12-15: supply crates break when thrown, as in HL2VR)
     float g_CarryFlareTilt = 68.50f;   // flare axis, degrees up from the hand's forward
     float g_CarryFlareSideTilt = 26.50f;   // and leaned sideways, degrees (+ = top toward the hand's left; mirrored in the right)
@@ -2047,6 +2048,8 @@ namespace bmvr
             }
             else if (std::strcmp(n, "CrateRearmFirstImpact") == 0)
                 g_CrateRearmFirstImpact = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "LetGoPassesHands") == 0)
+                g_LetGoPassesHands = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowCrateEnergyScale") == 0)
             {
                 const float v = static_cast<float>(atof(val));

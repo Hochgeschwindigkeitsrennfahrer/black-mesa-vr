@@ -1439,7 +1439,13 @@ public:
     // The carried prop or one of its solid children (a plug's model, a
     // crystal's fan): hand / arm traces skip them all (user 2026-12-14:
     // the hand inside a carried prop's model was held at it).
+    // Also the prop just let go while it is still in a hand (row "Let-go prop
+    // passes the hands"; user 2026-12-20: a dropped flare was pushed up off
+    // the palm, floating and jittering): LetGoPropIndex (0 = none, age since
+    // the let-go), cleared by RefreshNearbyEntities once both hands are clear.
     bool IsCarriedPart(IHandleEntity* ent) const;
+    int LetGoPropIndex(double& ageSec) const;
+    void ClearLetGoProp(int index);
     // Invisible pivot / Use box of a lever the hands own (vr_valves.cpp): no wall for hands and guns.
     bool IsLeverBox(const void* clientEnt) const;
     // Use box of a small push button the finger presses (vr_valves.cpp): no wall
@@ -2110,6 +2116,7 @@ public:
     // with world". Game thread (UpdateHandTraces); the list is read by the
     // trace filters.
     void RefreshNearbyEntities(const Vector& body);
+    const void* LetGoPropInHand();
     // A moveable prop near the player that hands and guns push.
     bool IsPushableProp(const void* clientEnt) const;
     // One the gun's lowering ignores (the solid pose holds the gun at its

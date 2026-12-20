@@ -73,6 +73,8 @@ namespace
     constexpr unsigned int kPushMask = CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_MOVEABLE | CONTENTS_DEBRIS;
     constexpr float kRagdollNear = 32.f;     // TraceRayProps: a ray this near a ragdoll prop's centre asks the server trace (u)
     constexpr unsigned char kMoveTypeVPhysics = 6;
+    constexpr float kLetGoHandHalf = 3.f;    // a hand this near a let-go prop (box half size, u) still holds it
+    constexpr double kLetGoMaxSec = 3.0;     // a let-go prop resting in a hand is pushed again after this
     // Per server datamap: where the fields are.
     struct EntFields
     {
@@ -259,6 +261,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
         const int self = m_Game->m_EngineClient->GetLocalPlayer();
         const int hi = std::min(m_Game->m_ClientEntityList->GetHighestEntityIndex(), 8191);
         const C_BaseEntity* carried = CarriedPropClientEntity();
+        const void* letGo = LetGoPropInHand();
         for (int e = 1; e <= hi; ++e)
         {
             if (e == self)
@@ -332,7 +335,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
                     m_PickupCands.push_back(c);
                 }
             }
-            if (propNear && f.phys > 0 && !f.grenade)
+            if (propNear && f.phys > 0 && !f.grenade && ent != letGo)
             {
                 void* phys = nullptr;
                 if (!ReadAt(server, f.phys, phys) || !phys || !VrPhys::IsMoveable(phys))
@@ -361,6 +364,61 @@ void VR::RefreshNearbyEntities(const Vector& body)
         [](const PushProp& p) { return p.ragdoll; })), std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(m_PushPropsMutex);
     m_PushProps.swap(props);
+}
+
+// The prop just let go while still in a hand (else nullptr): not pushed,
+// and IsCarriedPart keeps the hand / gun traces from stopping at it, so it
+// falls out of the hand. Before, the part-inside-it push read the hand as
+// moving up into the falling prop and held it up, jittering (user
+// 2026-12-20, a dropped flare; a prop let go by a hand inside it). Once
+// both hands are clear of it (or after kLetGoMaxSec) it is a prop again:
+// a thrown one can be knocked in the air.
+const void* VR::LetGoPropInHand()
+{
+    double age = 0.0;
+    const int index = LetGoPropIndex(age);
+    if (index <= 0)
+        return nullptr;
+    C_BaseEntity* ent = m_Game->GetClientEntity(index);
+    const char* why = nullptr;
+    if (!ent)
+        why = "gone";
+    else if (age > kLetGoMaxSec)
+        why = "still in a hand after the time limit";
+    else
+    {
+        OneServerEntityFilter only(ent);
+        const Vector h(kLetGoHandHalf, kLetGoHandHalf, kLetGoHandHalf);
+        bool inside = false;
+        for (int left = 0; left < 2 && !inside; ++left)
+        {
+            Vector at[2];
+            int n = 0;
+            QAngle a{};
+            if (CarryHandPose(left != 0, at[n], a))
+                ++n;
+            if (m_FreeHandProxyValid[left] && m_FreeHandProxy[left].LengthSqr() > 1.f)
+                at[n++] = m_FreeHandProxy[left];
+            for (int i = 0; i < n && !inside; ++i)
+            {
+                Ray_t ray;
+                ray.Init(at[i], at[i], h * -1.f, h);
+                CGameTrace tr{};
+                tr.fraction = 1.f;
+                m_Game->m_EngineTrace->TraceRay(ray, kPushMask, &only, &tr);
+                inside = tr.m_pEnt == ent && (tr.startsolid || tr.allsolid);
+            }
+        }
+        if (!inside)
+            why = "clear of the hands";
+    }
+    if (!why)
+        return ent;
+    ClearLetGoProp(index);
+    static int s_logs;
+    if (s_logs++ < 60)
+        Game::logMsg("Let-go prop: entity %d %s after %.2f s: hands and guns collide with it again", index, why, age);
+    return nullptr;
 }
 
 void VR::TraceRayProps(const Ray_t& ray, unsigned int mask, CTraceFilter* filter, CGameTrace* tr) const

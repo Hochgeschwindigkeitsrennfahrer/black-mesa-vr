@@ -684,6 +684,10 @@ namespace
         float err = 0.f;
         int parts[Carry::kMaxChildren] = {};
         int partCount = 0;
+        // The prop just let go, still in the hand: hands and guns pass it
+        // until it is clear of them (VR::IsCarriedPart, vr_prop_push.cpp).
+        int letGoIndex = 0;
+        double letGoT = 0.0;
     } g_Shared;
 
     void PublishShared()
@@ -823,6 +827,10 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
             RestoreChildren(m_Game);
         g_C = Carry{};
         g_C.active = true;
+        {
+            std::lock_guard<std::mutex> lock(g_Shared.lock);
+            g_Shared.letGoIndex = 0;
+        }
         g_C.pickupHandle = pickupH;
         g_C.handle = propH;
         g_C.index = index;
@@ -1016,6 +1024,11 @@ void VR::PhysicalCarryServerTick(void* player)
             g_C.restoreEnt = g_C.ent;
             g_C.restoreIndex = g_C.index;
             PublishShared();
+            {
+                std::lock_guard<std::mutex> lock(g_Shared.lock);
+                g_Shared.letGoIndex = gone || !bmvr::g_LetGoPassesHands ? 0 : g_C.index;
+                g_Shared.letGoT = NowSec();
+            }
             Game::logMsg("Physical carry: released entity %d (%s), hand speed %.0f u/s (%s), %.0f ms after the grip opened",
                 g_C.index, gone ? "prop gone" : !held ? (g_C.throwPending ? "let go" : "GAME DROPPED IT, grip still closed") : "switched off",
                 g_C.handSpeedAtRelease, how, g_C.throwPending ? (NowSec() - g_C.throwT) * 1000.0 : -1.0);
@@ -1308,16 +1321,21 @@ bool VR::IsCarriedPart(IHandleEntity* ent) const
 {
     if (!ent || !m_Game)
         return false;
-    int idx[Carry::kMaxChildren + 1];
+    int idx[Carry::kMaxChildren + 2];
     int n = 0;
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);
-        if (!g_Shared.active)
-            return false;
-        idx[n++] = g_Shared.index;
-        for (int i = 0; i < g_Shared.partCount; ++i)
-            idx[n++] = g_Shared.parts[i];
+        if (g_Shared.letGoIndex > 0 && bmvr::g_LetGoPassesHands)
+            idx[n++] = g_Shared.letGoIndex;
+        if (g_Shared.active)
+        {
+            idx[n++] = g_Shared.index;
+            for (int i = 0; i < g_Shared.partCount; ++i)
+                idx[n++] = g_Shared.parts[i];
+        }
     }
+    if (n == 0)
+        return false;
     for (int i = 0; i < n; ++i)
     {
         C_BaseEntity* e = idx[i] > 0 ? m_Game->GetClientEntity(idx[i]) : nullptr;
@@ -1325,6 +1343,22 @@ bool VR::IsCarriedPart(IHandleEntity* ent) const
             return true;
     }
     return false;
+}
+
+int VR::LetGoPropIndex(double& ageSec) const
+{
+    std::lock_guard<std::mutex> lock(g_Shared.lock);
+    if (g_Shared.letGoIndex <= 0 || !bmvr::g_LetGoPassesHands)
+        return 0;
+    ageSec = NowSec() - g_Shared.letGoT;
+    return g_Shared.letGoIndex;
+}
+
+void VR::ClearLetGoProp(int index)
+{
+    std::lock_guard<std::mutex> lock(g_Shared.lock);
+    if (g_Shared.letGoIndex == index)
+        g_Shared.letGoIndex = 0;
 }
 
 bool ServerDataMap::SetServerCollisionGroup(void* ent, int group) { return SetCollisionGroup(ent, group); }
