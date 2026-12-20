@@ -31,7 +31,6 @@
 #include "d3d9_vr.h"
 #include <intrin.h>
 #include "bmvr_flags.h"
-#include "bmvr_worldtrace.h"   // TEMP worldtrace
 #include "vr_xen_fog.h"
 #include "vr_godrays.h"
 #include "bmvr_prof.h"
@@ -2283,8 +2282,6 @@ namespace dxvk {
     D3D9CommonTexture* dstTextureInfo = dst->GetCommonTexture();
     D3D9CommonTexture* srcTextureInfo = src->GetCommonTexture();
 
-    if (unlikely(bmvr::worldtrace::InFrame()))   // TEMP worldtrace
-      bmvr::worldtrace::Event("#copy", dstTextureInfo->Desc()->Width, dstTextureInfo->Desc()->Height, srcTextureInfo->Desc()->Width);
 
     if (unlikely(dstTextureInfo->Desc()->Pool != D3DPOOL_DEFAULT ||
                  srcTextureInfo->Desc()->Pool != D3DPOOL_DEFAULT))
@@ -2999,8 +2996,6 @@ namespace dxvk {
 
     D3D9DeviceLock lock = LockDevice();
 
-    if (unlikely(bmvr::worldtrace::InFrame()))   // TEMP worldtrace
-      bmvr::worldtrace::Event("#clear", m_state.viewport.Width, m_state.viewport.Height, Flags);
 
     if (unlikely(m_bmvrDebtEye != nullptr))
       BmvrCopyDebtCheckClear(Flags);
@@ -4797,11 +4792,9 @@ namespace dxvk {
       nullptr
     );
 
-    const uint32_t bmvrTag = unlikely(bmvr::worldtrace::InFrame())
-      ? BmvrWorldtraceDraw(StartVertex, PrimitiveCount, 0, false, false) : 0u;   // TEMP worldtrace
     PrepareDraw(PrimitiveType, !dynamicSysmemVBOs, false);
 
-    EmitCs([this, bmvrTag,
+    EmitCs([this,
       cPrimType    = PrimitiveType,
       cPrimCount   = PrimitiveCount,
       cStartVertex = StartVertex
@@ -4817,9 +4810,7 @@ namespace dxvk {
       draw.instanceCount = 1u;
       draw.firstVertex   = cStartVertex;
 
-      ctx->bmvrDrawTag(bmvrTag);   // TEMP worldtrace
       ctx->draw(1u, &draw);
-      ctx->bmvrDrawTag(0u);
     });
 
     BmvrNoteMsaaAttachmentsWritten();
@@ -4878,11 +4869,9 @@ namespace dxvk {
       &dynamicSysmemIBO
     );
 
-    const uint32_t bmvrTag = unlikely(bmvr::worldtrace::InFrame())
-      ? BmvrWorldtraceDraw(StartIndex, PrimitiveCount, BaseVertexIndex, true, false) : 0u;   // TEMP worldtrace
     PrepareDraw(PrimitiveType, !dynamicSysmemVBOs, !dynamicSysmemIBO);
 
-    EmitCs([this, bmvrTag,
+    EmitCs([this,
       cPrimType        = PrimitiveType,
       cPrimCount       = PrimitiveCount,
       cStartIndex      = StartIndex,
@@ -4899,9 +4888,7 @@ namespace dxvk {
       draw.firstIndex    = cStartIndex;
       draw.vertexOffset  = cBaseVertexIndex;
 
-      ctx->bmvrDrawTag(bmvrTag);   // TEMP worldtrace
       ctx->drawIndexed(1u, &draw);
-      ctx->bmvrDrawTag(0u);
     });
 
     BmvrNoteMsaaAttachmentsWritten();
@@ -9683,8 +9670,6 @@ namespace dxvk {
       if (msDepthFor1x) {
         if (ds->BmvrStandInClear()) {
           ds->BmvrSetStandInClear(false);
-          if (unlikely(bmvr::worldtrace::InFrame()))   // TEMP worldtrace
-            bmvr::worldtrace::Event("#stand-in depth cleared", renderArea.width, renderArea.height, 0);
           VkClearValue cv = { };
           cv.depthStencil = { 1.0f, 0u };
           const Rc<DxvkImageView>& dsv = m_state.depthStencil->GetResolveDepthStencilView(true);
@@ -10362,8 +10347,6 @@ namespace dxvk {
     if (!ds || !ds->BmvrDepthPending())
       return;
     ds->BmvrSetDepthPending(false);
-    if (unlikely(bmvr::worldtrace::InFrame()))   // TEMP worldtrace
-      bmvr::worldtrace::Event("#pending depth resolved", ds->Desc()->Width, ds->Desc()->Height, 0);
     BmvrResolveMsaaForSample(ds, true);
     ++g_bmvrMsaaStats.depthResolves;
   }
@@ -12433,65 +12416,6 @@ namespace bmvr {
 }
 
 namespace dxvk {
-  // TEMP worldtrace: records the draw that is about to run.
-  uint32_t D3D9DeviceEx::BmvrWorldtraceDraw(uint32_t start, uint32_t prims, int32_t base, bool indexed, bool user) {
-    bmvr::worldtrace::DrawIn d = { };
-    if (m_state.renderTargets[0] != nullptr) {
-      const auto* desc = m_state.renderTargets[0]->GetCommonTexture()->Desc();
-      d.rtW = desc->Width;
-      d.rtH = desc->Height;
-      d.rtFormat = uint32_t(desc->Format);
-    }
-    d.vs = m_state.vertexShader.ptr();
-    d.ps = m_state.pixelShader.ptr();
-    auto* vb = m_state.vertexBuffers[0].vertexBuffer.ptr();
-    if (!user && vb && !(vb->GetCommonBuffer()->Desc()->Usage & D3DUSAGE_DYNAMIC))
-      d.vb = vb;
-    auto* ib = m_state.indices.ptr();
-    if (indexed && !user && ib && !(ib->GetCommonBuffer()->Desc()->Usage & D3DUSAGE_DYNAMIC))
-      d.ib = ib;
-    d.start = start;
-    d.prims = prims;
-    d.base = base;
-    d.c = &m_state.vsConsts->fConsts[0].data[0];
-    const auto& rs = m_state.renderStates;
-    // State before this draw's own resolves (PrepareDraw runs after this).
-    uint32_t st = (rs[D3DRS_ZENABLE] ? 1u : 0u) | (rs[D3DRS_ZWRITEENABLE] ? 2u : 0u) | ((rs[D3DRS_ZFUNC] & 15u) << 2)
-      | ((rs[D3DRS_COLORWRITEENABLE] & 15u) << 6) | ((rs[D3DRS_CLIPPLANEENABLE] & 63u) << 10) | ((rs[D3DRS_CULLMODE] & 3u) << 16)
-      | (rs[D3DRS_ALPHATESTENABLE] ? 1u << 18 : 0u) | (rs[D3DRS_ALPHABLENDENABLE] ? 1u << 19 : 0u)
-      | (rs[D3DRS_STENCILENABLE] ? 1u << 20 : 0u) | (rs[D3DRS_SCISSORTESTENABLE] ? 1u << 21 : 0u);
-    if (m_state.depthStencil != nullptr) {
-      auto* ds = m_state.depthStencil->GetCommonTexture();
-      d.ds = ds;
-      d.dsW = ds->Desc()->Width;
-      d.dsH = ds->Desc()->Height;
-      st |= (ds->Desc()->MultiSample != D3DMULTISAMPLE_NONE ? 1u << 22 : 0u) | (ds->BmvrRetired() ? 1u << 23 : 0u)
-        | (ds->BmvrDepthPending() ? 1u << 24 : 0u) | (ds->BmvrStandInClear() ? 1u << 25 : 0u);
-    }
-    if (m_state.renderTargets[0] != nullptr) {
-      auto* rt = m_state.renderTargets[0]->GetCommonTexture();
-      st |= (rt->Desc()->MultiSample != D3DMULTISAMPLE_NONE ? 1u << 26 : 0u) | (rt->BmvrRetired() ? 1u << 27 : 0u);
-    }
-    // Viewport smaller than the target / not the full depth range.
-    if (m_state.viewport.X || m_state.viewport.Y || m_state.viewport.Width != d.rtW || m_state.viewport.Height != d.rtH)
-      st |= 1u << 28;
-    if (m_state.viewport.MinZ != 0.0f || m_state.viewport.MaxZ != 1.0f)
-      st |= 1u << 29;
-    d.state = st;
-    if (rs[D3DRS_STENCILENABLE])
-      d.stencil = (rs[D3DRS_STENCILFUNC] & 0xFFu) | ((rs[D3DRS_STENCILREF] & 0xFFu) << 8) | ((rs[D3DRS_STENCILMASK] & 0xFFu) << 16);
-    for (uint32_t i = 0; i < 16; i++) {
-      const uint32_t t = uint32_t(reinterpret_cast<uintptr_t>(m_state.textures[i]));
-      if (i < 8)
-        d.tex[i] = t;
-      else
-        d.texRest = (d.texRest ^ t) * 16777619u;
-    }
-    d.clip = rs[D3DRS_CLIPPLANEENABLE] ? &m_state.clipPlanes[0].coeff[0] : nullptr;
-    return bmvr::worldtrace::Draw(d);
-  }
-
-
   void D3D9DeviceEx::BmvrWaitPipelines(bool wait) {
     D3D9DeviceLock lock = LockDevice();
     EmitCs([cWait = wait] (DxvkContext* ctx) {
@@ -12502,8 +12426,6 @@ namespace dxvk {
 
   void D3D9DeviceEx::BmvrSetMsaaEyeRetired(IDirect3DSurface9* color, IDirect3DSurface9* depth, bool retire) {
     D3D9DeviceLock lock = LockDevice();
-    if (unlikely(bmvr::worldtrace::InFrame()))   // TEMP worldtrace
-      bmvr::worldtrace::Event(retire ? "#eye to 1x" : "#eye to MSAA", 0, 0, 0);
     bool changed = false;
     if (color && depth) {
       D3D9CommonTexture* ctex = static_cast<D3D9Surface*>(color)->GetCommonTexture();

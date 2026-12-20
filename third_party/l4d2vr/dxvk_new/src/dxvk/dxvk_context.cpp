@@ -6,9 +6,7 @@
 #include "dxvk_device.h"
 #include "dxvk_bmvr_vrs.h"
 
-namespace bmvr { extern bool g_WorldWaitPipelines; }
 extern "C" volatile long g_BmvrPipelineInstances;
-void BmvrWorldtracePipeline(uint32_t tag, double waitedMs);   // TEMP worldtrace
 #include "dxvk_context.h"
 #include "framepacer/dxvk_framepacer.h"
 
@@ -6498,22 +6496,13 @@ namespace dxvk {
                 DxvkContextFlag::GpIndependentSets);
 
     // Retrieve and bind actual Vulkan pipeline handle
-    const bool bmvrAsync = !m_bmvrWaitPipelines && !bmvr::g_WorldWaitPipelines && this->checkAsyncCompilationCompat();
-    const auto bmvrT0 = dxvk::high_resolution_clock::now();   // TEMP worldtrace
+    const bool bmvrAsync = !m_bmvrWaitPipelines && this->checkAsyncCompilationCompat();
     auto pipelineInfo = m_state.gp.pipeline->getPipelineHandle(m_state.gp.state,
       bmvrAsync,
       m_state.dyn.depthStencilState);
 
-    if (unlikely(!pipelineInfo.handle)) {
-      BmvrWorldtracePipeline(m_bmvrDrawTag, -1.0);   // TEMP worldtrace
+    if (unlikely(!pipelineInfo.handle))
       return false;
-    }
-
-    if (unlikely(!bmvrAsync)) {   // TEMP worldtrace
-      const double ms = std::chrono::duration<double, std::milli>(dxvk::high_resolution_clock::now() - bmvrT0).count();
-      if (ms > 0.3)
-        BmvrWorldtracePipeline(m_bmvrDrawTag, ms);
-    }
 
     // Bind-skip: suppress vkCmdBindPipeline when handle is identical
     // to the last bound handle and no pipeline state is dirty.

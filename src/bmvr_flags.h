@@ -632,9 +632,6 @@ namespace bmvr
     };
     extern float g_GestureLeft[kGestureZoneCount];
     bool GestureHasAction(int action);   // any left-hand zone
-    // "World waits for pipelines" (developer A/B, not saved): every draw waits for a
-    // pipeline that is not compiled yet instead of being skipped (read by DXVK).
-    extern bool g_WorldWaitPipelines;
     // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves
     // every box at that hip (holster, cross draw, ammo). GESTURES tab arrows.
     extern float g_GestureHipUpCm[2];
@@ -868,11 +865,6 @@ namespace bmvr
     // Reflective glass views (any plane, e.g. vertical tram windows): mirror the eye's off-centre window
     // left-right, as for mirror floors (2026-11-30, bs_c0m0c double/sliding reflections).
     extern bool g_GlassMirrorFix;
-    // Water reflection views: flip the eye's off-centre window top-bottom (false = stock), and with the head
-    // within 0.01 deg of level also recognise them against the eye's own view, not only the last view (the 3D
-    // skybox): false = the pre-2026-12-19 test. Debug A/B rows, not saved (2026-12-19).
-    extern bool g_WaterMirrorFlip;
-    extern bool g_WaterMirrorLevelFix;
     // Wet blood layer over the game's blood on the gloves and guns (vr_wet_blood.cpp): developer row,
     // off by default (test, user 2026-12-08). Its textures are made from the game's splats at start.
     extern bool g_WetBlood;

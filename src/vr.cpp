@@ -17,7 +17,6 @@
 #include "MinHook.h"
 #include "d3d9_vr.h"
 #include "bmvr_glowtrace.h"
-#include "bmvr_worldtrace.h"   // TEMP worldtrace
 #include "bmvr_flags.h"
 #include "bmvr_cvars.h"
 #include "hooks.h"
@@ -1232,15 +1231,6 @@ namespace
     {
         static int s_on = -1;
         const bool want = bmvr::g_DebugHideXog >= 0.5f;
-        {
-            // TEMP worldtrace: material names; the Bind hooks are created lazily, keep asking
-            static DWORD s_ask;
-            if (GetTickCount() - s_ask > 1000)
-            {
-                s_ask = GetTickCount();
-                Hooks::SetMatBindHooks(want || bmvr::worldtrace::g_On);
-            }
-        }
         if (static_cast<int>(want) == s_on)
             return;
         s_on = want ? 1 : 0;
@@ -6445,7 +6435,6 @@ void VR::PublishOpenXrPair(uint32_t slot, const OpenXrPendingPublish& pend)
         m_OpenXrPublishedPoseGeneration = m_OpenXrLastHmdPoseGeneration;
     }
     const uint32_t frameId = m_OpenXrSubmitFrameId.fetch_add(1, std::memory_order_acq_rel);
-    bmvr::worldtrace::Published(pend.wtFrame, frameId);   // TEMP worldtrace
     m_OpenXrPublishActive = (slot != kOpenXrNoSlot) && m_OpenXrPublishReady;
     if (m_OpenXrPublishActive)
         m_OpenXrPublishSlot = slot;
@@ -18238,10 +18227,8 @@ IDirect3DBaseTexture9* VR::EyeRtSubstitute(IDirect3DBaseTexture9* texture)
                 ++s_log;
                 Game::logMsg("SkyWaterPerEye: eye %d gets its own previous %ux%u image", eye, r.w, r.h);
             }
-            bmvr::worldtrace::Event("#sky water: own previous image", r.w, r.h, 0);   // TEMP worldtrace
             return r.copy[eye];
         }
-        bmvr::worldtrace::Event("#sky water: OTHER EYE'S image", r.w, r.h, 0);   // TEMP worldtrace
         return texture;
     }
     return texture;
@@ -23373,7 +23360,6 @@ IDirect3DSurface9* VR::McPlaybackEyeDepth() const
 void VR::McBindPlaybackEye(int stereoEye, bool flushGpu)
 {
     g_McPlayEye = (stereoEye == 2) ? 2 : 1;
-    bmvr::worldtrace::EyeBegin(g_McPlayEye);   // TEMP worldtrace
     IDirect3DSurface9* dest = McPlaybackEyeSurface();
     BeginStereoEyeBlit(dest);
     ClearStereoEyeSurfaces();
@@ -23395,7 +23381,6 @@ void VR::McBindPlaybackEye(int stereoEye, bool flushGpu)
 void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, const HandDrawSnap* hands)
 {
     m_McPairSinceLoad.store(true, std::memory_order_release);
-    const uint32_t wtFrame = bmvr::worldtrace::FrameEnd();   // TEMP worldtrace: before the gloves
     IDirect3DSurface9* left = m_D9LeftEyeSurface;
     IDirect3DSurface9* right = m_D9RightEyeSurface;
     if (!IsMenuUp()
@@ -23411,7 +23396,6 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     }
 
     OpenXrPendingPublish pend{};
-    pend.wtFrame = wtFrame;   // TEMP worldtrace
     if (pose && pose->valid)
     {
         pend.pose = *pose;
@@ -23778,7 +23762,6 @@ void VR::McBindScopePip()
 {
     g_McPlayScope = true;
     g_McPlayEye = 1;
-    bmvr::worldtrace::EyeBegin(0);   // TEMP worldtrace: not an eye
     BeginStereoEyeBlit(m_D9LeftEyeSurface);
     ClearStereoEyeSurfaces();
 }
@@ -28028,7 +28011,6 @@ void BmvrAuditNoteMaterial(const char* name)
 {
     if (!name)
         name = "";
-    bmvr::worldtrace::NoteMaterial(name);   // TEMP worldtrace
     if (GpuTimerDetail() && g_GpuTimer.device && GpuTimerThreadOk()
         && std::strncmp(name, t_AuditMaterial, sizeof(t_AuditMaterial) - 1) != 0)
     {

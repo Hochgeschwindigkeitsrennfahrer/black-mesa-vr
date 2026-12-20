@@ -581,7 +581,7 @@ struct L4D2VROpenXrBridgeState
     // once-per-frame read the helper may wait this long for a pair that is
     // about to land (handoff just after the read = repeat + skip). Bit 31 =
     // set by the game; low 16 bits = cap in microseconds, 0 = off.
-    // TEMP A/B (2026-12-15): bit 16 = end the wait before the runtime's pick-up
+    // Bit 16 (2026-12-15) = end the wait before the runtime's pick-up
     // point; bits 17-18 = 0 off, 1 keep fast, 2 force blocked.
     // Frame capture ("Save last frames" gesture): bit 19 = keep the ring of
     // recent images; bits 20-27 = request counter, a change writes the ring out.

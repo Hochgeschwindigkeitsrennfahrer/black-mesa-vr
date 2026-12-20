@@ -292,132 +292,7 @@ namespace
         uint32_t m_OnTime = 0, m_Waits = 0, m_Caught = 0, m_TimedOut = 0, m_Idle = 0, m_Paused = 0, m_Pauses = 0;
     };
 
-    // TEMP step timing (2026-12-15): the helper's frame runs in two lasting
-    // modes, xrWaitFrame -> xrEndFrame in 3-5 ms or ~11 ms (blocked). Which
-    // call blocks, and what starts it? Logging only. 10 s summary
-    // [StepTime] per mode; the frames around a mode switch as [StepSwitch].
-    enum FrameStep { kStepWaitFrame, kStepBegin, kStepReadWait, kStepEyeAcquire, kStepEyeImageWait,
-        kStepEyeRelease, kStepOverlayImage, kStepEnd, kStepCount };
-    class StepTiming
-    {
-    public:
-        void StartFrame() { m_Cur = Frame{}; m_Cur.startMs = QpcNowMs(); }
-        void Add(FrameStep step, double ms) { m_Cur.step[step] += ms; }
-        void Displayed(int64_t displayTime)
-        {
-            m_Cur.waitDoneMs = QpcNowMs();
-            m_Cur.displayTime = displayTime;
-        }
-        void EndFrame(Logger& log, bool newEyes, int64_t periodNs)
-        {
-            const double nowMs = QpcNowMs();
-            m_Cur.newEyes = newEyes;
-            m_Cur.toEndMs = nowMs - m_Cur.waitDoneMs;
-            m_Cur.gapMs = m_PrevEndMs > 0.0 ? m_Cur.startMs - m_PrevEndMs : 0.0;
-            m_PrevEndMs = nowMs;
-            // XrTime and QPC may have different zero points: only changes
-            // of this number mean something.
-            const double horizon = m_Cur.displayTime / 1.0e6 - m_Cur.waitDoneMs;
-            if (!m_HaveBase)
-            {
-                m_HaveBase = true;
-                m_HorizonBase = horizon;
-                log.Print("[StepTime] display time minus helper clock at the first frame: %.2f ms (later values relative to this)", horizon);
-            }
-            m_Cur.horizonMs = horizon - m_HorizonBase;
-            if (m_PrevDisplay != 0 && periodNs > 0)
-                m_Cur.slots = static_cast<double>(m_Cur.displayTime - m_PrevDisplay) / static_cast<double>(periodNs);
-            m_PrevDisplay = m_Cur.displayTime;
-
-            const double periodMs = periodNs > 0 ? periodNs / 1.0e6 : 11.11;
-            const int mode = m_Cur.toEndMs > periodMs * 0.8 ? 1 : 0;
-            Sum& sum = m_Sum[mode][newEyes ? 1 : 0];
-            ++sum.frames;
-            for (int i = 0; i < kStepCount; ++i)
-                sum.step[i] += m_Cur.step[i];
-            sum.toEnd += m_Cur.toEndMs;
-            sum.horizon += m_Cur.horizonMs;
-            m_Ring[m_Count++ % kRing] = m_Cur;
-
-            // A switch = 8 frames in a row in the other mode.
-            m_Run = mode != m_Mode ? m_Run + 1 : 0;
-            if (m_Run >= 8)
-            {
-                m_Mode = mode;
-                m_Run = 0;
-                ++m_Switches;
-                if (nowMs - m_LastDumpMs > 5000.0 && m_Dumps < 60)
-                {
-                    m_LastDumpMs = nowMs;
-                    ++m_Dumps;
-                    Dump(log, mode);
-                }
-            }
-            if (m_SummaryMs == 0.0)
-                m_SummaryMs = nowMs;
-            if (nowMs - m_SummaryMs >= 10000.0)
-            {
-                m_SummaryMs = nowMs;
-                for (int b = 0; b < 2; ++b)
-                    for (int e = 0; e < 2; ++e)
-                    {
-                        const Sum& x = m_Sum[b][e];
-                        if (x.frames == 0)
-                            continue;
-                        const double n = x.frames;
-                        log.Print("[StepTime] 10 s: %s, %s image: %u frames, avg ms: waitFrame %.2f | to end %.2f = begin %.2f, read wait %.2f, "
-                            "eye acquire %.2f, eye image wait %.2f, eye release %.2f, overlay image %.2f, endFrame %.2f; display horizon %+.2f; switches %u",
-                            b ? "BLOCKED" : "fast", e ? "new" : "old", x.frames, x.step[kStepWaitFrame] / n, x.toEnd / n,
-                            x.step[kStepBegin] / n, x.step[kStepReadWait] / n, x.step[kStepEyeAcquire] / n, x.step[kStepEyeImageWait] / n,
-                            x.step[kStepEyeRelease] / n, x.step[kStepOverlayImage] / n, x.step[kStepEnd] / n, x.horizon / n, m_Switches);
-                    }
-                for (auto& b : m_Sum)
-                    for (Sum& x : b)
-                        x = Sum{};
-                m_Switches = 0;
-            }
-        }
-
-    private:
-        struct Frame
-        {
-            double startMs = 0.0, waitDoneMs = 0.0, toEndMs = 0.0, gapMs = 0.0, horizonMs = 0.0, slots = 0.0;
-            double step[kStepCount] = {};
-            int64_t displayTime = 0;
-            bool newEyes = false;
-        };
-        struct Sum
-        {
-            uint32_t frames = 0;
-            double step[kStepCount] = {};
-            double toEnd = 0.0, horizon = 0.0;
-        };
-        static constexpr uint32_t kRing = 24;
-
-        void Dump(Logger& log, int mode)
-        {
-            log.Print("[StepSwitch] now %s; last frames:", mode ? "BLOCKED" : "fast");
-            const uint32_t n = m_Count < kRing ? m_Count : kRing;
-            for (uint32_t i = m_Count - n; i != m_Count; ++i)
-            {
-                const Frame& f = m_Ring[i % kRing];
-                log.Print("[StepSwitch] %s slots %.2f horizon %+.2f | gap %.2f waitFrame %.2f | to end %.2f: readWait %.2f acquire %.2f imageWait %.2f release %.2f overlay %.2f endFrame %.2f",
-                    f.newEyes ? "new" : "old", f.slots, f.horizonMs, f.gapMs, f.step[kStepWaitFrame], f.toEndMs, f.step[kStepReadWait],
-                    f.step[kStepEyeAcquire], f.step[kStepEyeImageWait], f.step[kStepEyeRelease], f.step[kStepOverlayImage], f.step[kStepEnd]);
-            }
-        }
-
-        Frame m_Cur, m_Ring[kRing];
-        Sum m_Sum[2][2];
-        double m_PrevEndMs = 0.0, m_HorizonBase = 0.0, m_LastDumpMs = -1.0e9, m_SummaryMs = 0.0;
-        int64_t m_PrevDisplay = 0;
-        bool m_HaveBase = false;
-        int m_Mode = 0;
-        uint32_t m_Run = 0, m_Count = 0, m_Switches = 0, m_Dumps = 0;
-    };
-    StepTiming g_StepTiming;
-
-    // TEMP A/B (2026-12-15). SteamVR picks frames up at one point per display
+    // Pick-up phase (2026-12-15; game Debug rows, Keep fast by default). SteamVR picks frames up at one point per display
     // period (xrEndFrame returns there). Submitting just past it makes
     // xrEndFrame wait for the next one, after which every frame is late: a
     // stable late state. Two game Debug rows: end the read wait before that
@@ -572,15 +447,6 @@ namespace
             m_ReturnBefore = 0.0, m_NextTryMs = 0.0, m_CheckMs = 0.0, m_SummaryMs = 0.0;
     };
     PickupPhase g_PickupPhase;
-
-    template <typename Call>
-    auto TimedStep(FrameStep step, Call&& call)
-    {
-        const double startMs = QpcNowMs();
-        auto result = call();
-        g_StepTiming.Add(step, QpcNowMs() - startMs);
-        return result;
-    }
 
     std::wstring ExeDirectory()
     {
@@ -9262,13 +9128,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
             XrSwapchainImageAcquireInfo acquireInfo{ XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
             uint32_t imageIndex = 0;
-            XrResult xrResult = TimedStep(kStepOverlayImage, [&] { return m_Xr.xrAcquireSwapchainImage(swapchain.handle, &acquireInfo, &imageIndex); });
+            XrResult xrResult = m_Xr.xrAcquireSwapchainImage(swapchain.handle, &acquireInfo, &imageIndex);
             if (!Succeeded(m_Log, "xrAcquireSwapchainImage(overlay)", xrResult))
                 return false;
 
             XrSwapchainImageWaitInfo waitInfo{ XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
             waitInfo.timeout = XR_INFINITE_DURATION;
-            xrResult = TimedStep(kStepOverlayImage, [&] { return m_Xr.xrWaitSwapchainImage(swapchain.handle, &waitInfo); });
+            xrResult = m_Xr.xrWaitSwapchainImage(swapchain.handle, &waitInfo);
             if (!Succeeded(m_Log, "xrWaitSwapchainImage(overlay)", xrResult))
                 return false;
 
@@ -9336,7 +9202,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 return false;
 
             XrSwapchainImageReleaseInfo releaseInfo{ XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-            xrResult = TimedStep(kStepOverlayImage, [&] { return m_Xr.xrReleaseSwapchainImage(swapchain.handle, &releaseInfo); });
+            xrResult = m_Xr.xrReleaseSwapchainImage(swapchain.handle, &releaseInfo);
             return Succeeded(m_Log, "xrReleaseSwapchainImage(overlay)", xrResult);
         }
 
@@ -9742,7 +9608,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 return false;
             XrSwapchainImageReleaseInfo releaseInfo{ XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
             return Succeeded(m_Log, "xrReleaseSwapchainImage",
-                TimedStep(kStepEyeRelease, [&] { return m_Xr.xrReleaseSwapchainImage(m_Eyes[eyeIndex].handle, &releaseInfo); }));
+                m_Xr.xrReleaseSwapchainImage(m_Eyes[eyeIndex].handle, &releaseInfo));
         }
 
         void ReleaseAllAcquiredEyeSwapchains()
@@ -10064,13 +9930,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             VulkanEyeSwapchain& eye = m_Eyes[eyeIndex];
             XrSwapchainImageAcquireInfo acquireInfo{ XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
             uint32_t imageIndex = 0;
-            XrResult xrResult = TimedStep(kStepEyeAcquire, [&] { return m_Xr.xrAcquireSwapchainImage(eye.handle, &acquireInfo, &imageIndex); });
+            XrResult xrResult = m_Xr.xrAcquireSwapchainImage(eye.handle, &acquireInfo, &imageIndex);
             if (!Succeeded(m_Log, "xrAcquireSwapchainImage", xrResult))
                 return false;
             m_EyeSwapchainAcquired[eyeIndex] = true;
             XrSwapchainImageWaitInfo waitInfo{ XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
             waitInfo.timeout = XR_INFINITE_DURATION;
-            xrResult = TimedStep(kStepEyeImageWait, [&] { return m_Xr.xrWaitSwapchainImage(eye.handle, &waitInfo); });
+            xrResult = m_Xr.xrWaitSwapchainImage(eye.handle, &waitInfo);
             if (!Succeeded(m_Log, "xrWaitSwapchainImage", xrResult))
             {
                 ReleaseEyeSwapchain(eyeIndex);
@@ -10635,9 +10501,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 XrFrameState frameState{ XR_TYPE_FRAME_STATE };
                 g_PickupPhase.SetWord(m_Log, m_Bridge.ReadHelperReadWaitWord());
                 g_PickupPhase.BeforeWaitFrame(m_Log);
-                g_StepTiming.StartFrame();
                 const double waitFrameStartMs = QpcNowMs();
-                XrResult result = TimedStep(kStepWaitFrame, [&] { return m_Xr.xrWaitFrame(m_Session, &waitInfo, &frameState); });
+                XrResult result = m_Xr.xrWaitFrame(m_Session, &waitInfo, &frameState);
                 if (!Succeeded(m_Log, "xrWaitFrame", result))
                     return 22;
                 g_PickupPhase.WaitFrameDone(QpcNowMs() - waitFrameStartMs, static_cast<int64_t>(frameState.predictedDisplayTime),
@@ -10658,9 +10523,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                     }
                     lastWaitFrameMs = waitFrameMs;
                 }
-                g_StepTiming.Displayed(static_cast<int64_t>(frameState.predictedDisplayTime));
                 XrFrameBeginInfo beginInfo{ XR_TYPE_FRAME_BEGIN_INFO };
-                result = TimedStep(kStepBegin, [&] { return m_Xr.xrBeginFrame(m_Session, &beginInfo); });
+                result = m_Xr.xrBeginFrame(m_Session, &beginInfo);
                 if (!Succeeded(m_Log, "xrBeginFrame", result))
                     return 23;
 
@@ -10780,7 +10644,6 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                                 nowMs = QpcNowMs();
                             }
                             s_readWait.End(m_Log, nowMs, nowMs - readMs, caught, waitShortened);
-                            g_StepTiming.Add(kStepReadWait, nowMs - readMs);
                         }
                         s_readWait.Summary(m_Log, QpcNowMs());
                         if (sharedTextureFrameReady)
@@ -11581,13 +11444,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                     }
                 }
                 g_PickupPhase.BeforeEndFrame(m_Log);
-                result = TimedStep(kStepEnd, [&] { return m_Xr.xrEndFrame(m_Session, &endInfo); });
+                result = m_Xr.xrEndFrame(m_Session, &endInfo);
                 if (!Succeeded(m_Log, "xrEndFrame", result))
                     return 26;
                 g_PickupPhase.EndFrameDone(m_Log);
                 ++compositorFrames;
-                g_StepTiming.EndFrame(m_Log, blittedSharedTextureFrameId != 0,
-                    static_cast<int64_t>(frameState.predictedDisplayPeriod));
                 {
                     // "Mark log" gesture: the same mark in this log.
                     static uint32_t s_markSeen = 0;

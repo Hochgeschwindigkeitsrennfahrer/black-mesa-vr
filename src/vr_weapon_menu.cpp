@@ -2,7 +2,6 @@
 #include "game.h"
 #include "in_buttons.h"
 #include "bmvr_flags.h"
-#include "bmvr_worldtrace.h"   // TEMP worldtrace
 #include "bmvr_gamefiles.h"
 #include "vr_hud_icons.h"
 #include "vr_mag_reload.h"
@@ -1481,7 +1480,6 @@ void VR::MarkLog(const char* why, const char* verdict)
     else
         Game::logMsg("========== LOG MARK #%d (%s) ==========", s_mark, why);
     L4D2VR_RequestOpenXrHelperDebugMark(static_cast<uint32_t>(s_mark));   // helper log gets the same mark
-    bmvr::worldtrace::Mark(s_mark);   // TEMP worldtrace
     char text[32];
     if (verdict)
         std::snprintf(text, sizeof(text), "MARK %d: %s", s_mark, verdict);

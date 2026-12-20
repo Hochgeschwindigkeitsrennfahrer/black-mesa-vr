@@ -22092,19 +22092,7 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
                     && std::fabs(roll + ref.roll) < kAngleEps
                     && (std::fabs(pitch) > kAngleEps || (sameXY && std::fabs(view->origin.z - ref.z) > 1.f));
             };
-            const bool byLast = mirrors(last);
-            const bool byEye = bmvr::g_WaterMirrorLevelFix && mirrors(own);
-            const bool mirrored = !isEye && (byLast || byEye);
-            if (mirrored && !byLast)
-            {
-                static int s_logEye;
-                if (s_logEye < 6)
-                {
-                    Game::logMsg("Water mirror view: matched the eye view, not the last view (eye %d pitch %.4f, last origin (%.1f,%.1f,%.1f) ang (%.3f,%.3f,%.3f), view origin (%.1f,%.1f,%.1f))",
-                        eye, pitch, last.x, last.y, last.z, last.pitch, last.yaw, last.roll, view->origin.x, view->origin.y, view->origin.z);
-                    ++s_logEye;
-                }
-            }
+            const bool mirrored = !isEye && (mirrors(last) || mirrors(own));
             // Reflective glass (any plane, e.g. Blue Shift's tram windows reflectives/reflect_window):
             // the camera is the eye's camera reflected about the glass plane (origin, forward and up
             // reflected). The right vector is then the negated reflected right, so the rendered image
@@ -22160,7 +22148,7 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
             {
                 last = { true, view->origin.x, view->origin.y, view->origin.z, pitch, yaw, roll };
             }
-            else if (bmvr::g_WaterMirrorFlip && std::fabs(view->m_flOffCenterBottom + view->m_flOffCenterTop - 1.f) > 0.0005f)
+            else if (std::fabs(view->m_flOffCenterBottom + view->m_flOffCenterTop - 1.f) > 0.0005f)
             {
                 CViewSetup flipped = *view;
                 flipped.m_flOffCenterBottom = 1.f - view->m_flOffCenterTop;

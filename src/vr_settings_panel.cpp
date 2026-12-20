@@ -15,7 +15,6 @@
 #include "vr_grab_zones.h"
 #include "game.h"
 #include "bmvr_flags.h"
-#include "bmvr_worldtrace.h"   // TEMP worldtrace
 #include "d3d9_vr.h"
 #include "bmvr_cvars.h"
 #include "vr_button_map.h"
@@ -682,7 +681,7 @@ namespace
             // for a frame that lands just after it picked one up (else that frame
             // shows a frame late: one repeat + one skip). 0 = off.
             { "Wait for a late frame", RowKind::Number, "HelperReadWaitMs", nullptr, &bmvr::g_HelperReadWaitMs, 0.25f, 0.f, 8.f, "%.2f ms" },
-            // TEMP developer rows (A/B, 2026-12-15): frames handed to SteamVR just past
+            // Developer rows (2026-12-15): frames handed to SteamVR just past
             // its pick-up point leave the headset side blocked, ~6 ms later per frame.
             { "Late frame wait stops in time", RowKind::Toggle, "HelperWaitStopsEarly", &bmvr::g_HelperWaitStopsEarly, nullptr, 0, 0, 0, nullptr },
             { "Headset frame timing", RowKind::Choice, "HelperPhaseMode", nullptr, &bmvr::g_HelperPhaseMode, 1.f, 0.f, 2.f, "Off|Keep fast|Force blocked" },
@@ -926,15 +925,9 @@ namespace
             { "Flares on each eye's axis", RowKind::Toggle, nullptr, &bmvr::g_FlareEyeAxis, nullptr, 0, 0, 0, nullptr },
             // Lens flare positions per eye into the log; switch on when a flare sits in the wrong place.
             { "Flare position log", RowKind::Toggle, nullptr, &bmvr::g_FlareLog, nullptr, 0, 0, 0, nullptr },
-            // World flicker hunt (2026-12-16): A/B + TEMP worldtrace, neither is saved.
-            { "World waits for pipelines", RowKind::Toggle, nullptr, &bmvr::g_WorldWaitPipelines, nullptr, 0, 0, 0, nullptr },
-            { "World flicker trace", RowKind::Toggle, nullptr, &bmvr::worldtrace::g_On, nullptr, 0, 0, 0, nullptr },
             { "GLASS & WATER", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // User 2026-11-30: Blue Shift tram glass doubled reflections (mirror the window per eye) and
             // slow (see-through = one more world render per eye; on = copy of the eye image instead).
-            // User 2026-12-19: reflections looked off after the level fix (bf98faa): A/B rows, not saved.
-            { "Water reflection window flip", RowKind::Toggle, nullptr, &bmvr::g_WaterMirrorFlip, nullptr, 0, 0, 0, nullptr },
-            { "Water reflection: level fix", RowKind::Toggle, nullptr, &bmvr::g_WaterMirrorLevelFix, nullptr, 0, 0, 0, nullptr },
             { "Glass reflection per eye", RowKind::Toggle, "GlassMirrorFix", &bmvr::g_GlassMirrorFix, nullptr, 0, 0, 0, nullptr },
             { "Glass see-through from eye (faster)", RowKind::Toggle, "GlassRefractFromEye", &bmvr::g_GlassRefractFromEye, nullptr, 0, 0, 0, nullptr },
             { "Limit refractions per eye", RowKind::Toggle, "RefractOncePerEye", &bmvr::g_RefractOncePerEye, nullptr, 0, 0, 0, nullptr },

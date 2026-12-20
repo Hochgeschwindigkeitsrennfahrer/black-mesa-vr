@@ -1032,11 +1032,6 @@ namespace dxvk {
       m_bmvrWaitPipelines = wait;
     }
 
-    // TEMP worldtrace: the draw that follows (bmvr::worldtrace::Draw).
-    void bmvrDrawTag(uint32_t tag) {
-      m_bmvrDrawTag = tag;
-    }
-
     /**
      * \brief Resolves a multisampled image resource
      * 
@@ -1734,7 +1729,6 @@ namespace dxvk {
     // Invalidated at every command-list, spill, flush, and unbind boundary.
     VkPipeline m_lastBoundGraphicsPipeline = VK_NULL_HANDLE;
     bool m_bmvrWaitPipelines = false;
-    uint32_t m_bmvrDrawTag = 0u;   // TEMP worldtrace
 
     uint32_t getGraphicsPipelineDebugColor() const;
 

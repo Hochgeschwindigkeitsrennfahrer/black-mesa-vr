@@ -275,7 +275,6 @@ namespace bmvr
     const char* GestureRightKey(int zone) { return zone >= 0 && zone < kGestureWeaponZoneCount ? kGestureRightKeys[zone] : ""; }
     const char* GestureDynKey(int zone) { return zone >= 0 && zone < kGestureWeaponZoneCount ? kGestureDynKeys[zone] : ""; }
     const char* GestureZoneName(int zone) { return zone >= 0 && zone < kGestureZoneCount ? kGestureZoneNames[zone] : ""; }
-    bool g_WorldWaitPipelines = false;
     bool GestureHasAction(int action)
     {
         for (float a : g_GestureLeft)
@@ -433,8 +432,6 @@ namespace bmvr
     bool g_WaterLineClipFix = true;
     bool g_ScreenSpaceModelFix = true;
     bool g_GlassMirrorFix = true;
-    bool g_WaterMirrorFlip = true;
-    bool g_WaterMirrorLevelFix = true;
     bool g_WetBlood = false;
     bool g_GlassRefractFromEye = true;
     bool g_DebugModelReset = false;
@@ -564,9 +561,9 @@ namespace bmvr
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
     float g_HelperReadWaitMs = 4.0f;  // developer A/B row (2026-12-14, phase drift; 1.5 too short in the headset, user; 4 default by the user 2026-12-15): helper waits <= this for a pair landing just after its read; 0 = off
-    bool g_HelperWaitStopsEarly = true;   // TEMP A/B (2026-12-15): that wait ends before SteamVR's pick-up point
-    // TEMP A/B (2026-12-15): 0 off, 1 keep fast, 2 force blocked (never loaded).
-    // TODO: recheck this default before the next release (on since 2026-12-16 for testing on next-patch).
+    bool g_HelperWaitStopsEarly = true;   // developer row (2026-12-15): that wait ends before SteamVR's pick-up point
+    // Developer row (2026-12-15): 0 off, 1 keep fast, 2 force blocked (never loaded).
+    // Keep fast = default since 2026-12-16, headset OK (user 2026-12-20: smoother overall, not worse).
     float g_HelperPhaseMode = 1.f;
     bool g_HandoffThread = true;      // developer A/B row (user 2026-12-13, gun/HUD judder); off = poll-only handoff
     bool g_McDupSkip = true;          // 21b1748 behaviour; off = A/B against the old fallback
