@@ -7705,6 +7705,33 @@ namespace
     }
 
 
+    // A 3x4 bone matrix into / out of a gun frame (origin + forward/right/up).
+    void ToGunFrame(const float* w, float* l, const Vector& o, const Vector& f, const Vector& r, const Vector& u)
+    {
+        for (int j = 0; j < 4; ++j)
+        {
+            Vector c(w[j], w[4 + j], w[8 + j]);
+            if (j == 3)
+                c -= o;
+            l[0 * 4 + j] = c.Dot(f);
+            l[1 * 4 + j] = c.Dot(r);
+            l[2 * 4 + j] = c.Dot(u);
+        }
+    }
+
+    void FromGunFrame(const float* l, float* w, const Vector& o, const Vector& f, const Vector& r, const Vector& u)
+    {
+        for (int j = 0; j < 4; ++j)
+        {
+            Vector c = f * l[0 * 4 + j] + r * l[1 * 4 + j] + u * l[2 * 4 + j];
+            if (j == 3)
+                c += o;
+            w[j] = c.x;
+            w[4 + j] = c.y;
+            w[8 + j] = c.z;
+        }
+    }
+
     void ApplyMagReloadBonesInner(VR* vr, unsigned char* hdr, float* bones, int nBones,
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
     {
@@ -8519,9 +8546,10 @@ namespace
         // How fast the magazine in the gun / in the hand moves in the world
         // (walking, the hand's throw): a dropped one keeps it (user
         // 2026-12-02: it fell straight down where it was let go while walking).
-        // s_velBody = the body (stick walking, lifts): a dropped magazine keeps
-        // only DroppedMagWalkCarry of it, so you walk on past it (user
-        // 2026-12-20: it fell "in place next to you" while walking).
+        // s_velBody = the body (stick walking, lifts): a dropped magazine sets
+        // off with all of it, then the share above DroppedMagWalkCarry fades
+        // out, so you walk on past it (user 2026-12-20: it fell "in place next
+        // to you" while walking; cut at once, the gun ran into it).
         static thread_local Vector s_velGun(0.f, 0.f, 0.f), s_velHand(0.f, 0.f, 0.f), s_prevGun, s_prevHand;
         static thread_local Vector s_velBody(0.f, 0.f, 0.f), s_prevBody;
         static thread_local LARGE_INTEGER s_prevT{};
@@ -8532,6 +8560,20 @@ namespace
         // 2026-12-02: it dropped straight down through the grip).
         static thread_local Vector s_dropA(0.f, 0.f, 0.f);
         static thread_local float s_dropOut = 0.f;
+        // The slide in the gun's frame (gunOrigin, f/r/u); s_dropT0 = when it
+        // went free; s_dropBody = the body's velocity then (fades out).
+        static thread_local float s_dropLocal[12]{};
+        static thread_local Vector s_dropALocal(0.f, 0.f, 0.f), s_dropBody(0.f, 0.f, 0.f);
+        static thread_local float s_dropT0 = 0.f;
+        static thread_local bool s_slideLive = false;
+        // Free: the velocity it has now (its slide's exit speed on top), logged.
+        auto goFree = [&](const Vector& v, const char* from) {
+            s_dropVel = v;
+            s_dropBody = s_velBody;
+            Game::logMsg("Mag drop: from %s, v (%.0f %.0f %.0f) u/s, body v (%.0f %.0f %.0f), walk share fades to %.2f",
+                from, v.x, v.y, v.z, s_velBody.x, s_velBody.y, s_velBody.z,
+                std::clamp(bmvr::g_DroppedMagWalkCarry, 0.f, 1.f));
+        };
         {
             LARGE_INTEGER t, fq;
             QueryPerformanceCounter(&t);
@@ -8589,15 +8631,10 @@ namespace
                 std::memcpy(s_drop, m, sizeof(s_drop));
                 s_dropVel = s_velGun;
             }
-            // The hand's own motion in full, the body's (stick walking) only
-            // in part.
-            const Vector carried = s_dropVel;
-            const float walkCarry = std::clamp(bmvr::g_DroppedMagWalkCarry, 0.f, 1.f);
-            s_dropVel = carried - s_velBody * (1.f - walkCarry);
-            Game::logMsg("Mag drop: from %s, hand/gun v (%.0f %.0f %.0f) body v (%.0f %.0f %.0f) -> magazine v (%.0f %.0f %.0f) u/s, walk carry %.2f",
-                MagReload::g_DropFrom.load() == 1 ? "hand" : "gun", carried.x, carried.y, carried.z,
-                s_velBody.x, s_velBody.y, s_velBody.z, s_dropVel.x, s_dropVel.y, s_dropVel.z, walkCarry);
             s_dropOut = 0.f;
+            s_dropT0 = 0.f;
+            s_slideLive = false;
+            s_dropA = Vector(0.f, 0.f, 0.f);
             if (MagReload::g_DropFrom.load() == 0 && !def.tube && def.slideDepth > 0.f && !def.singleShot)
             {
                 int bc = -1;
@@ -8620,31 +8657,54 @@ namespace
                     {
                         const float upmD = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
                         s_dropOut = std::clamp(def.slideDepth * vmScale, 0.06f * upmD, 0.12f * upmD);
+                        ToGunFrame(s_drop, s_dropLocal, gunOrigin, f, r, u);
+                        s_dropALocal = Vector(s_dropA.Dot(f), s_dropA.Dot(r), s_dropA.Dot(u));
+                        s_slideLive = true;
                     }
                 }
             }
+            if (!s_slideLive)
+                goFree(s_dropVel, MagReload::g_DropFrom.load() == 1 ? "hand" : "gun");
         }
         // Falls with that velocity (gravity 386 in/s^2) until 4 ft down, then
         // lies still where it landed.
         auto fall = [&](float t) {
-            // Free from the eject on: the velocity it had then (no gun
-            // following after it), gravity, and on top the 0.12 s slide out
-            // of the well along its axis. Held still during the slide it
-            // leapt after the gun (user 2026-12-20); riding the gun it lost
-            // the hand's swing and kept walking pace beside you (same day).
-            float out = 0.f;
-            if (s_dropOut > 0.f)
+            // Out of the well first, riding the gun in its frame (walking,
+            // strafing, turning the wrist: it never cuts through the gun),
+            // speeding up along the well (gravity + spring) to leave it at
+            // 2 * depth / 0.12 s. Then free: the gun's velocity at that moment
+            // plus that exit speed, gravity; the body's (walking) share above
+            // DroppedMagWalkCarry fades out over ~0.25 s, so you walk past it.
+            // (User 2026-12-20: held still while sliding it leapt after the
+            // gun; free from the eject with walking cut it went through the
+            // side of the gun; it should "launch" out the way you strafe.)
+            const float ts = 0.12f;
+            if (s_slideLive)
             {
-                const float k = (std::min)(t / 0.12f, 1.f);
-                out = s_dropOut * k * (2.f - k);
+                const float k = (std::min)(t / ts, 1.f);
+                FromGunFrame(s_dropLocal, m, gunOrigin, f, r, u);
+                const Vector a = f * s_dropALocal.x + r * s_dropALocal.y + u * s_dropALocal.z;
+                m[3] -= a.x * s_dropOut * k * k;
+                m[7] -= a.y * s_dropOut * k * k;
+                m[11] -= a.z * s_dropOut * k * k;
+                if (t < ts)
+                    return;
+                std::memcpy(s_drop, m, sizeof(s_drop));
+                s_dropT0 = t;
+                s_slideLive = false;
+                goFree(s_velGun - a * (2.f * s_dropOut / ts), "gun");
             }
+            t = (std::max)(t - s_dropT0, 0.f);
             const float g = 193.f, vz = s_dropVel.z;
             const float tLand = (vz + std::sqrt(vz * vz + 4.f * g * 48.f)) / (2.f * g);
             const float tc = (std::min)(t, tLand);
+            // Body share c + (1 - c) e^(-t/tau): integral minus the full share.
+            const float c = std::clamp(bmvr::g_DroppedMagWalkCarry, 0.f, 1.f), tau = 0.25f;
+            const float lost = (1.f - c) * (tc - tau * (1.f - std::exp(-tc / tau)));
             std::memcpy(m, s_drop, sizeof(s_drop));
-            m[3] += s_dropVel.x * tc - s_dropA.x * out;
-            m[7] += s_dropVel.y * tc - s_dropA.y * out;
-            m[11] += (std::max)(vz * tc - g * tc * tc, -48.f) - s_dropA.z * out;
+            m[3] += s_dropVel.x * tc - s_dropBody.x * lost;
+            m[7] += s_dropVel.y * tc - s_dropBody.y * lost;
+            m[11] += (std::max)(vz * tc - g * tc * tc, -48.f) - s_dropBody.z * lost;
         };
         const int st = MagReload::g_State.load(std::memory_order_relaxed);
         if (st == MagReload::kLoaded || st == MagReload::kDry)
