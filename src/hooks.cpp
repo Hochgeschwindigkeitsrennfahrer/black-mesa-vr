@@ -21618,18 +21618,38 @@ void __cdecl Hooks::dSpriteQuad(float* origin, float width, float height, unsign
     {
         if (NestedRenderView() || !m_VR->TryGetRpgLaserWorld(parked))
             return;
-        float k = 1.f;
+        // Steady dot: C_EnvLaserDot::Draw (client 0x218490) gives every draw
+        // a random alpha (RandomInt 128..255) and size (RandomFloat 0.9..1.1).
+        // Drawn once per eye, each eye got its own pick every frame: a
+        // flickering, pulsing dot (user 2026-12-20; the mod's old dot was
+        // steady). Full alpha, and the game's size per distance averaged
+        // over ~0.3 s (the ratio to distance does not depend on where the dot is).
+        float w = width;
+        float h = height;
         if (g_ClientViewOrigin)
         {
             const Vector eye(g_ClientViewOrigin[0], g_ClientViewOrigin[1], g_ClientViewOrigin[2]);
             const float was = (Vector(origin[0], origin[1], origin[2]) - eye).Length();
             const float now = (parked - eye).Length();
             if (was > 1.f && now > 1.f)
-                k = std::clamp(now / was, 0.05f, 20.f);
+            {
+                static float s_perDist = 0.f;
+                static DWORD s_last = 0;
+                const DWORD tick = GetTickCount();
+                const float perDist = width / was;
+                if (s_perDist <= 0.f || tick - s_last > 500)
+                    s_perDist = perDist;
+                else
+                    s_perDist += (perDist - s_perDist) * 0.02f;
+                s_last = tick;
+                const float aspect = width > 0.f ? height / width : 1.f;
+                w = s_perDist * now;
+                h = w * aspect;
+            }
         }
         float at[3] = { parked.x, parked.y, parked.z };
         if (hkSpriteQuad.fOriginal)
-            hkSpriteQuad.fOriginal(at, width * k, height * k, color);
+            hkSpriteQuad.fOriginal(at, w, h, color | 0xFF000000u);
         return;
     }
     // RPG: only its own dot moves (above). Quads that merely lay on the head
