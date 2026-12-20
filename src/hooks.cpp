@@ -7705,6 +7705,33 @@ namespace
     }
 
 
+    // A 3x4 bone matrix into / out of a gun frame (origin + forward/right/up).
+    void ToGunFrame(const float* w, float* l, const Vector& o, const Vector& f, const Vector& r, const Vector& u)
+    {
+        for (int j = 0; j < 4; ++j)
+        {
+            Vector c(w[j], w[4 + j], w[8 + j]);
+            if (j == 3)
+                c -= o;
+            l[0 * 4 + j] = c.Dot(f);
+            l[1 * 4 + j] = c.Dot(r);
+            l[2 * 4 + j] = c.Dot(u);
+        }
+    }
+
+    void FromGunFrame(const float* l, float* w, const Vector& o, const Vector& f, const Vector& r, const Vector& u)
+    {
+        for (int j = 0; j < 4; ++j)
+        {
+            Vector c = f * l[0 * 4 + j] + r * l[1 * 4 + j] + u * l[2 * 4 + j];
+            if (j == 3)
+                c += o;
+            w[j] = c.x;
+            w[4 + j] = c.y;
+            w[8 + j] = c.z;
+        }
+    }
+
     void ApplyMagReloadBonesInner(VR* vr, unsigned char* hdr, float* bones, int nBones,
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
     {
@@ -8528,11 +8555,19 @@ namespace
         // 2026-12-02: it dropped straight down through the grip).
         static thread_local Vector s_dropA(0.f, 0.f, 0.f);
         static thread_local float s_dropOut = 0.f;
+        // That pose and axis in the gun's frame (gunOrigin, f/r/u) while it
+        // slides; s_dropT0 = when the free fall began.
+        static thread_local float s_dropLocal[12]{};
+        static thread_local Vector s_dropALocal(0.f, 0.f, 0.f);
+        static thread_local float s_dropT0 = 0.f;
+        static thread_local bool s_slideLive = false;
         {
             LARGE_INTEGER t, fq;
             QueryPerformanceCounter(&t);
             QueryPerformanceFrequency(&fq);
-            const Vector gunPos(m[3], m[7], m[11]);
+            // The gun itself, not the magazine bone: after an eject the hidden
+            // reload animation moves that bone.
+            const Vector gunPos = gunOrigin;
             const Vector handPos(s_handMag[3], s_handMag[7], s_handMag[11]);
             const double dt = s_prevOk ? double(t.QuadPart - s_prevT.QuadPart) / double(fq.QuadPart) : 0.0;
             if (!s_prevOk || dt > 0.1)
@@ -8580,6 +8615,8 @@ namespace
                 s_dropVel = s_velGun;
             }
             s_dropOut = 0.f;
+            s_dropT0 = 0.f;
+            s_slideLive = false;
             if (MagReload::g_DropFrom.load() == 0 && !def.tube && def.slideDepth > 0.f && !def.singleShot)
             {
                 int bc = -1;
@@ -8602,6 +8639,9 @@ namespace
                     {
                         const float upmD = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
                         s_dropOut = std::clamp(def.slideDepth * vmScale, 0.06f * upmD, 0.12f * upmD);
+                        ToGunFrame(s_drop, s_dropLocal, gunOrigin, f, r, u);
+                        s_dropALocal = Vector(s_dropA.Dot(f), s_dropA.Dot(r), s_dropA.Dot(u));
+                        s_slideLive = true;
                     }
                 }
             }
@@ -8609,29 +8649,37 @@ namespace
         // Falls with that velocity (gravity 386 in/s^2) until 4 ft down, then
         // lies still where it landed.
         auto fall = [&](float t) {
-            // Out of the well first (0.12 s), then the fall from there.
-            if (s_dropOut > 0.f)
+            // Out of the well first (0.12 s), riding the gun in its frame
+            // (walking, turning the wrist): it comes cleanly down out of the
+            // well; the fall starts where the slide ended, with the gun's
+            // velocity then. Held still in the world during the slide, it fell
+            // behind the moving gun and leapt after it (user 2026-12-20:
+            // "slides out, then leaps back").
+            if (s_slideLive)
             {
                 const float ts = 0.12f;
                 const float k = (std::min)(t / ts, 1.f);
                 const float e = k * (2.f - k);
+                FromGunFrame(s_dropLocal, m, gunOrigin, f, r, u);
+                const Vector a = f * s_dropALocal.x + r * s_dropALocal.y + u * s_dropALocal.z;
+                m[3] -= a.x * s_dropOut * e;
+                m[7] -= a.y * s_dropOut * e;
+                m[11] -= a.z * s_dropOut * e;
                 if (t < ts)
-                {
-                    std::memcpy(m, s_drop, sizeof(s_drop));
-                    m[3] -= s_dropA.x * s_dropOut * e;
-                    m[7] -= s_dropA.y * s_dropOut * e;
-                    m[11] -= s_dropA.z * s_dropOut * e;
                     return;
-                }
-                t -= ts;
+                std::memcpy(s_drop, m, sizeof(s_drop));
+                s_dropVel = s_velGun;
+                s_dropT0 = t;
+                s_slideLive = false;
             }
+            t = (std::max)(t - s_dropT0, 0.f);
             const float g = 193.f, vz = s_dropVel.z;
             const float tLand = (vz + std::sqrt(vz * vz + 4.f * g * 48.f)) / (2.f * g);
             const float tc = (std::min)(t, tLand);
             std::memcpy(m, s_drop, sizeof(s_drop));
-            m[3] += s_dropVel.x * tc - s_dropA.x * s_dropOut;
-            m[7] += s_dropVel.y * tc - s_dropA.y * s_dropOut;
-            m[11] += (std::max)(vz * tc - g * tc * tc, -48.f) - s_dropA.z * s_dropOut;
+            m[3] += s_dropVel.x * tc;
+            m[7] += s_dropVel.y * tc;
+            m[11] += (std::max)(vz * tc - g * tc * tc, -48.f);
         };
         const int st = MagReload::g_State.load(std::memory_order_relaxed);
         if (st == MagReload::kLoaded || st == MagReload::kDry)
