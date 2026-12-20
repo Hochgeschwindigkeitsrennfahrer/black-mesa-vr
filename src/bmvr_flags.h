@@ -1418,6 +1418,10 @@ namespace bmvr
     // instead of being pushed up off the palm (user 2026-12-20: a dropped flare floated and
     // jittered in the hand). Developer A/B row.
     extern bool g_LetGoPassesHands;
+    // DroppedMagWalkCarry 0..1: share of the body's (stick walking) velocity a magazine
+    // ejected from the gun or let go from the hand keeps; the hand's own motion is kept in
+    // full. 1 = full physics (it falls beside you), 0 = you walk on past it. Developer row.
+    extern float g_DroppedMagWalkCarry;
     extern float g_CarryFlareScale;
     extern float g_CarryFlareTilt;
     extern float g_CarryFlareSideTilt;

@@ -393,9 +393,9 @@ namespace bmvr
     bool g_ScopeFollowsGun = true;
     // User's tuned crossbow scope values, 2026-12-17.
     float g_ScopeGunSmoothSec = 0.02f;
-    // TODO(release): user tunes these in the headset, then they become the default.
-    float g_ScopeMotionSmoothing = 0.f;
-    float g_ScopeMotionSmoothingStrength = 0.5f;
+    // User's tuned crossbow motion smoothing, 2026-12-20: while scoped, strength 0.3.
+    float g_ScopeMotionSmoothing = 1.f;
+    float g_ScopeMotionSmoothingStrength = 0.3f;
     bool g_ScopeRaiseToZoom = true;
     // 24 cm (user 2026-12-02: 30 cm zoomed on just holding the crossbow).
     float g_ScopeRaiseMeters = 0.24f;
@@ -633,6 +633,7 @@ namespace bmvr
     bool g_ThrowBreaksCrates = true;
     float g_CarryCrateEnergyScale = 1.f;   // A/B (user 2026-12-20: held crates break when smacked down, as in HL2VR)
     bool g_CrateRearmFirstImpact = true;
+    float g_DroppedMagWalkCarry = 0.25f; // A/B (user 2026-12-20: an ejected magazine kept walking pace beside you)
     bool g_LetGoPassesHands = true;    // A/B (user 2026-12-20: a dropped flare floated in the hand)
     float g_ThrowCrateEnergyScale = 1.f;   // A/B: thrown crate physics damage scale until the first impact (map 0.1), 0 = map value   // A/B (user 2026-12-15: supply crates break when thrown, as in HL2VR)
     float g_CarryFlareTilt = 68.50f;   // flare axis, degrees up from the hand's forward
@@ -2048,6 +2049,8 @@ namespace bmvr
             }
             else if (std::strcmp(n, "CrateRearmFirstImpact") == 0)
                 g_CrateRearmFirstImpact = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "DroppedMagWalkCarry") == 0)
+                g_DroppedMagWalkCarry = std::clamp(static_cast<float>(atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "LetGoPassesHands") == 0)
                 g_LetGoPassesHands = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowCrateEnergyScale") == 0)

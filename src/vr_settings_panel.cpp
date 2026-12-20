@@ -417,6 +417,8 @@ namespace
             { "Save values as Standard", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "gunfeel_save1" },
             { "Save values as Heavy", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "gunfeel_save2" },
             { "GUN TWEAKS (TESTING)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Share of the walking speed a dropped / ejected magazine keeps (user 2026-12-20: it fell beside you while walking).
+            { "Dropped magazine keeps walking speed", RowKind::Number, "DroppedMagWalkCarry", nullptr, &bmvr::g_DroppedMagWalkCarry, 0.25f, 0.f, 1.f, "%.2f" },
             // No game wait once the hands finished a reload (until the first shot; Physical weapons only).
             { "Fire right after a manual reload", RowKind::Toggle, "FastFireAfterReload", &bmvr::g_FastFireAfterReload, nullptr, 0, 0, 0, nullptr },
             // Off (default) = new pull after the pump (disconnector); on = held trigger fires as it closes.
