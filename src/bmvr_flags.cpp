@@ -393,6 +393,9 @@ namespace bmvr
     bool g_ScopeFollowsGun = true;
     // User's tuned crossbow scope values, 2026-12-17.
     float g_ScopeGunSmoothSec = 0.02f;
+    // TODO(release): user tunes these in the headset, then they become the default.
+    float g_ScopeMotionSmoothing = 0.f;
+    float g_ScopeMotionSmoothingStrength = 0.5f;
     bool g_ScopeRaiseToZoom = true;
     // 24 cm (user 2026-12-02: 30 cm zoomed on just holding the crossbow).
     float g_ScopeRaiseMeters = 0.24f;
@@ -1618,6 +1621,10 @@ namespace bmvr
                 g_ScopeFollowsGun = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ScopeGunSmoothSec") == 0)
                 g_ScopeGunSmoothSec = std::clamp(static_cast<float>(atof(val)), 0.f, 0.5f);
+            else if (std::strcmp(n, "ScopeMotionSmoothing") == 0)
+                g_ScopeMotionSmoothing = std::clamp(std::round(static_cast<float>(atof(val))), 0.f, 2.f);
+            else if (std::strcmp(n, "ScopeMotionSmoothingStrength") == 0)
+                g_ScopeMotionSmoothingStrength = std::clamp(static_cast<float>(atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "ScopeRaiseToZoom") == 0)
                 g_ScopeRaiseToZoom = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ScopeRaiseMeters") == 0)

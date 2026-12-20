@@ -1165,6 +1165,9 @@ public:
     Vector GetViewAngle() const;
     void UpdateScopeZoomSmooth();
     void UpdateScopeAimOffset();
+    // Which motion smoothing filters the controllers now: 0 none, 1 general
+    // MotionSmoothing, 2 the crossbow's own (ScopeMotionSmoothing); its strength.
+    int ControllerSmoothing(float* strength) const;
     bool UpdateScopeRaise(bool allowed);
     Vector GetViewOrigin(const Vector& setupOrigin) const;
     void GetViewBasis(Vector* forward, Vector* right, Vector* up) const;

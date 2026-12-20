@@ -539,6 +539,8 @@ namespace
             { "CROSSBOW SCOPE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Raise distance", RowKind::Number, "ScopeRaiseMeters", nullptr, &bmvr::g_ScopeRaiseMeters, 0.02f, 0.1f, 0.6f, "%.2f m" },
             { "Zoom smoothing", RowKind::Number, "ScopeGunSmoothSec", nullptr, &bmvr::g_ScopeGunSmoothSec, 0.02f, 0.f, 0.5f, "%.2f s" },
+            { "Motion smoothing (0 off, 1 scoped, 2 in hand)", RowKind::Number, "ScopeMotionSmoothing", nullptr, &bmvr::g_ScopeMotionSmoothing, 1.f, 0.f, 2.f, "%.0f" },
+            { "Motion smoothing strength", RowKind::Number, "ScopeMotionSmoothingStrength", nullptr, &bmvr::g_ScopeMotionSmoothingStrength, 0.1f, 0.f, 1.f, "%.1f" },
             { "Scope picture (0 off, 1 near eye, 2 always)", RowKind::Number, "ScopePip", nullptr, &bmvr::g_ScopePip, 1.f, 0.f, 2.f, "%.0f" },
             { "Scope picture: fade starts at", RowKind::Number, "ScopePipStartCm", nullptr, &bmvr::g_ScopePipStartCm, 2.f, 10.f, 100.f, "%.0f cm" },
             { "Scope picture: fade length", RowKind::Number, "ScopePipFadeCm", nullptr, &bmvr::g_ScopePipFadeCm, 2.f, 2.f, 80.f, "%.0f cm" },
@@ -1026,7 +1028,7 @@ namespace
             "PickupPointing", "PickupCarryGlow",   // user 2026-12-15: not for players (walking over items still takes them)
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
-            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
+            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
@@ -2512,6 +2514,8 @@ namespace
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))
             return !g_MotionSmoothing;
+        if (is({ "ScopeMotionSmoothingStrength" }))
+            return g_ScopeMotionSmoothing < 0.5f;
         if (is({ "VrRecoilScale", "VrRecoilTwoHand", "RecoilClimb", "RecoilClimbTwoHand", "RecoilClimbShots", "RecoilClimbWander" }))
             return !g_VrRecoil;
         if (is({ "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "RecoilReturn", "GunWeightReleaseHold" }))

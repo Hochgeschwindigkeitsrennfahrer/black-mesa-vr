@@ -748,6 +748,14 @@ namespace bmvr
     extern bool g_ScopeFollowsGun;
     // Smoothing time in seconds for that gun-driven view (0 = raw aim).
     extern float g_ScopeGunSmoothSec;
+    // Crossbow's own motion smoothing (developer rows, user 2026-12-20): the
+    // same One Euro filter as MotionSmoothing on both controllers, but only
+    // with the crossbow. ScopeMotionSmoothing 0 = off, 1 = while scoped (zoom
+    // on or the lens picture showing), 2 = whenever the crossbow is in hand.
+    // Own strength 0..1. General MotionSmoothing on wins (its strength).
+    // While it filters, "Zoom smoothing" (ScopeGunSmoothSec) is not applied.
+    extern float g_ScopeMotionSmoothing;
+    extern float g_ScopeMotionSmoothingStrength;
     // Crossbow held with both hands and the gun hand brought within
     // ScopeRaiseMeters of the headset (pointing roughly where the head
     // looks) zooms in; taking it 0.10 m further away zooms out. Holds the

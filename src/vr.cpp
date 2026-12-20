@@ -4628,7 +4628,7 @@ namespace
         return 1.f / (1.f + tau / dt);
     }
 
-    void SmoothControllerPose(L4D2VROpenXrControllerPoseDesc& d, EuroPose& f)
+    void SmoothControllerPose(L4D2VROpenXrControllerPoseDesc& d, EuroPose& f, float strength)
     {
         if (!d.valid || !d.active)
         {
@@ -4660,7 +4660,7 @@ namespace
             const float aD = EuroAlpha(1.f, dt);
             f.speed += (std::sqrt(dp) / dt - f.speed) * aD;
             f.angSpeed += (ang / dt - f.angSpeed) * aD;
-            const float s = std::clamp(bmvr::g_MotionSmoothingStrength, 0.f, 1.f);
+            const float s = std::clamp(strength, 0.f, 1.f);
             const float minCut = 3.f + (0.4f - 3.f) * s;
             const float aP = EuroAlpha(minCut + 6.f * f.speed, dt);
             const float aR = EuroAlpha(minCut + 0.8f * f.angSpeed, dt);
@@ -4687,26 +4687,53 @@ namespace
         std::memcpy(d.orientation, f.rot, sizeof(f.rot));
     }
 
-    void SmoothControllerPoses(L4D2VROpenXrInputStateDesc& in)
+    // source: 0 = off, 1 = general MotionSmoothing, 2 = crossbow's own
+    // (VR::ControllerSmoothing). A switch of source keeps the filter state:
+    // only the strength changes, so the hand does not jump.
+    void SmoothControllerPoses(L4D2VROpenXrInputStateDesc& in, int source, float strength)
     {
-        static bool s_wasOn = false;
-        const bool on = bmvr::g_MotionSmoothing;
-        if (on != s_wasOn)
+        static int s_was = 0;
+        if (source != s_was)
         {
-            s_wasOn = on;
-            for (auto& set : g_EuroPose)
-                for (auto& f : set)
-                    f.have = false;
-            Game::logMsg("Motion smoothing %s (strength %.2f)", on ? "on" : "off", bmvr::g_MotionSmoothingStrength);
+            if (source == 0 || s_was == 0)
+                for (auto& set : g_EuroPose)
+                    for (auto& f : set)
+                        f.have = false;
+            s_was = source;
+            Game::logMsg("Motion smoothing %s (strength %.2f)",
+                source == 0 ? "off" : source == 1 ? "on" : "on: crossbow", strength);
         }
-        if (!on)
+        if (source == 0)
             return;
         for (uint32_t h = 0; h < L4D2VR_OPENXR_HAND_COUNT; ++h)
         {
-            SmoothControllerPose(in.controllerPoses[h], g_EuroPose[0][h]);
-            SmoothControllerPose(in.controllerAimPoses[h], g_EuroPose[1][h]);
+            SmoothControllerPose(in.controllerPoses[h], g_EuroPose[0][h], strength);
+            SmoothControllerPose(in.controllerAimPoses[h], g_EuroPose[1][h], strength);
         }
     }
+}
+
+int VR::ControllerSmoothing(float* strength) const
+{
+    if (bmvr::g_MotionSmoothing)
+    {
+        if (strength)
+            *strength = bmvr::g_MotionSmoothingStrength;
+        return 1;
+    }
+    const float mode = bmvr::g_ScopeMotionSmoothing;
+    if (mode >= 0.5f && ViewmodelIsCrossbow()
+        && (mode >= 1.5f || m_ScopeZoomActive || (m_ScopePipOn && m_ScopePipBlend > 0.01f)))
+    {
+        if (strength)
+            *strength = bmvr::g_ScopeMotionSmoothingStrength;
+        return 2;
+    }
+    return 0;
+}
+
+namespace
+{
 }
 
 bool VR::ConsumeOpenXrTracking()
@@ -4805,7 +4832,11 @@ bool VR::ConsumeOpenXrTracking()
             m_Ipd = ipd;
     }
     L4D2VR_ReadOpenXrInputState(m_OpenXrLastInputState, &m_OpenXrLastInputStateGeneration);
-    SmoothControllerPoses(m_OpenXrLastInputState);
+    {
+        float strength = 0.f;
+        const int source = ControllerSmoothing(&strength);
+        SmoothControllerPoses(m_OpenXrLastInputState, source, strength);
+    }
 
     const L4D2VROpenXrControllerPoseDesc& physicalLeft = PickOpenXrHandPose(
         m_OpenXrLastInputState.controllerPoses[L4D2VR_OPENXR_HAND_LEFT],
@@ -8700,12 +8731,14 @@ void VR::UpdateScopeAimOffset()
         // Motion smoothing already filters the controller pose this aim comes
         // from (adaptive: little lag on fast moves); smoothing it again here
         // stacked a second lag on slow aiming while zoomed. The dev row
-        // "Zoom smoothing" applies only with motion smoothing off.
-        const float tau = bmvr::g_MotionSmoothing ? 0.f : bmvr::g_ScopeGunSmoothSec;
+        // "Zoom smoothing" applies only with motion smoothing off (general or
+        // the crossbow's own).
+        const bool motionSmooth = ControllerSmoothing(nullptr) != 0;
+        const float tau = motionSmooth ? 0.f : bmvr::g_ScopeGunSmoothSec;
         if (!m_ScopeGunDirValid || !(tau > 0.005f))
         {
             if (!m_ScopeGunDirValid)
-                Game::logMsg("Scope follows gun: on (smoothing %.2f s%s)", tau, bmvr::g_MotionSmoothing ? ", off: motion smoothing on" : "");
+                Game::logMsg("Scope follows gun: on (smoothing %.2f s%s)", tau, motionSmooth ? ", off: motion smoothing on" : "");
             m_ScopeGunDir = aim;
             m_ScopeGunDirValid = true;
             m_ScopeGunDirMs = nowMs;
