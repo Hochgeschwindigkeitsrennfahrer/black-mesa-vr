@@ -4090,6 +4090,13 @@ void VR::UpdateVrPhase(bool inGame)
     bmvr::NoteVaPhase(phase == VrPhase::Loading ? 1 : phase == VrPhase::Gameplay ? 2 : 0, m_CurrentMapName.c_str());
     if (phase == VrPhase::Loading && prev != VrPhase::Loading)
         ++m_LoadEpoch;
+    // A load frees the previous models even on the same map (a reload after
+    // dying: the map name never changes, so the map poll does not drop the
+    // cached gun header; crash 2026-12-17 in StudioHdrMatchesModel). Drop it
+    // (and the hand donor, same lifetime) when a load starts; the next gun
+    // draw sets it again.
+    if (phase == VrPhase::Loading && prev != VrPhase::Loading)
+        Hooks::ForgetViewmodelStudioHdr();
     if (prev == VrPhase::Loading && phase != VrPhase::Loading)
         m_PoseDiagUntilMs = now + 30000;   // pose diagnostic after every load
     m_PauseFromLoading = prev == VrPhase::Loading && phase == VrPhase::Pause;

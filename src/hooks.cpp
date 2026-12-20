@@ -3965,14 +3965,8 @@ namespace
         if (!hdr || !model || !model[0])
             return false;
         char name[65]{};
-        BMVR_TRY
-        {
-            std::memcpy(name, hdr + 12, 64);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
+        if (!bmvr::seh::CopyGuarded(name, hdr + 12, 64))
             return false;
-        }
         // The header spells the path with backslashes, entity models with '/'.
         auto norm = [](char c) {
             return c == '\\' ? '/' : static_cast<char>(tolower(static_cast<unsigned char>(c)));
