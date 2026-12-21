@@ -2522,6 +2522,9 @@ public:
     bool AimDotBehindScopeLens(const Vector& eye, const Vector& dot, float halfAngle) const;
     // AimDebug: the world dot's last point per eye (1 left, 2 right), for the overlay's lag log.
     Vector m_AimDotWorldLast[3]{};
+    // Per eye: the overlay's disc goes on top of the world glow. The world's own disc is dimmed by the game's
+    // exposure and colour correction; the overlay is drawn after them. False behind the scope's lens.
+    std::atomic<bool> m_AimDotWorldDisc[3]{};
     bool GunFrameNow(Vector& origin, Vector& f, Vector& r, Vector& u) const;
     // AimDebug=true (config.txt): compare what the server fires with the
     // reticle ray. Called from the shoot-origin/-angle hooks on the game thread.
@@ -3265,7 +3268,7 @@ private:
     bool m_HasLastFireAim = false;
     void DrawAimCrosshair(IDirect3DDevice9* device, float sx, float sy, UINT h) const;
     // depth: z-buffer value (0 = in front of everything).
-    void DrawAimDot(IDirect3DDevice9* device, float sx, float sy, float radiusPx, float depth = 0.f) const;
+    void DrawAimDot(IDirect3DDevice9* device, float sx, float sy, float radiusPx, float depth = 0.f, bool rim = true) const;
     void DrawRpgLockRing(IDirect3DDevice9* device, float sx, float sy, UINT h) const;
     DWORD m_WeaponActionAnimUntilMs = 0;
     int m_LatchedViewmodelIdleSeq = -1;

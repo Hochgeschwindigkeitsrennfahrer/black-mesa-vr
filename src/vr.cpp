@@ -15474,7 +15474,7 @@ void VR::DrawAimCrosshair(IDirect3DDevice9* device, float sx, float sy, UINT h) 
 // Laser dot: a red disc with a dark rim. The caller sizes it like a real
 // laser spot (fixed world size, so it shrinks with distance) with a floor
 // that keeps it visible across a hangar.
-void VR::DrawAimDot(IDirect3DDevice9* device, float sx, float sy, float radius, float depth) const
+void VR::DrawAimDot(IDirect3DDevice9* device, float sx, float sy, float radius, float depth, bool rim) const
 {
     if (!device)
         return;
@@ -15494,7 +15494,8 @@ void VR::DrawAimDot(IDirect3DDevice9* device, float sx, float sy, float radius, 
         }
         device->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, kSegs, v, sizeof(Vert));
     };
-    disc(radius + (std::max)(0.75f, radius * 0.3f), D3DCOLOR_ARGB(120, 0, 0, 0), D3DCOLOR_ARGB(120, 0, 0, 0));
+    if (rim)   // not inside the world glow
+        disc(radius + (std::max)(0.75f, radius * 0.3f), D3DCOLOR_ARGB(120, 0, 0, 0), D3DCOLOR_ARGB(120, 0, 0, 0));
     disc(radius, D3DCOLOR_ARGB(255, 255, 90, 70), D3DCOLOR_ARGB(235, 230, 20, 10));
 }
 
@@ -17268,9 +17269,9 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                         s_n[stereoEye] = 0;
                     }
                 }
-                if (worldDot)
+                if (worldDot && !(stereoEye >= 0 && stereoEye < 3 && m_AimDotWorldDisc[stereoEye].load(std::memory_order_relaxed)))
                 {
-                    // Drawn in the world this frame (hooks.cpp DrawWorldAimDot).
+                    // Drawn in the world this frame (hooks.cpp DrawWorldAimDot), without the disc on top.
                 }
                 else if (bmvr::g_VrCrosshairDot)
                 {
@@ -17288,7 +17289,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     const float pulled = (std::max)(zn + 0.5f, z - (1.5f + 0.01f * z));
                     beginSceneDepth();
                     DrawAimDot(device, cx, cy, (std::max)(floorPx, 0.25f * scale * pxPerHu / z),
-                        sceneDepth ? depthAt(pulled) : 0.f);
+                        sceneDepth ? depthAt(pulled) : 0.f, !worldDot);
                     endSceneDepth();
                 }
                 else

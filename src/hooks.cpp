@@ -1807,6 +1807,8 @@ namespace
                 ? (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f) * (8.f + 8.f * (std::min)(d, 256.f) / 256.f) : half;
             if (vr->AimDotBehindScopeLens(viewOrigin, dot, 0.6f * halo / d))
             {
+                if (vr->m_StereoEye >= 0 && vr->m_StereoEye < 3)
+                    vr->m_AimDotWorldDisc[vr->m_StereoEye].store(false, std::memory_order_relaxed);
                 vr->m_AimDotWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
                 return;
             }
@@ -1820,10 +1822,13 @@ namespace
         using BindFn = void(__thiscall*)(void*, void*, void*);
         auto bind = [&](void* mat) { reinterpret_cast<BindFn>(ScreenModel::Vt(cc.ctx)[Offsets::kIMatRenderContext_Bind / 4])(cc.ctx, mat, nullptr); };
         const float dist = (dot - viewOrigin).Length();
-        // Depth-tested: each layer comes toward this view by its own half size, so a slanted surface does
-        // not cut it, and shrinks by the same share: it covers the same pixels in every eye.
+        // Depth-tested: all layers come toward this view by one distance and shrink by the same share, so they
+        // cover the same pixels. Three halo half sizes: with each layer's own half size, a floor or ceiling met
+        // at less than 45 degrees cut the near side off the halo, and the disc sat low in the glow looking down
+        // and high looking up (user 2026-12-21). Capped: more would show through thin things in front.
+        float pull = 0.f;   // set below, once the halo size is known
         auto quad = [&](float h, unsigned color) {
-            const float share = dist > 1.f ? (std::min)(h / dist, 0.5f) : 0.f;
+            const float share = dist > 1.f ? (std::min)(pull / dist, 0.5f) : 0.f;
             const Vector p = dot + (viewOrigin - dot) * share;
             float origin[3] = { p.x, p.y, p.z };
             Hooks::hkSpriteQuad.fOriginal(origin, h * (1.f - share), h * (1.f - share), color);
@@ -1833,6 +1838,7 @@ namespace
         const float glow = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlow, 0.f), 2.f);
         const float haloHalf = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f) * (8.f + 8.f * (std::min)(dist, 256.f) / 256.f);
         const float contrast = (std::min)((std::max)(bmvr::g_VrAimDotWorldContrast, 0.f), 1.f);
+        pull = (std::max)(1.5f + 0.01f * dist, (std::min)(3.f * (std::max)(half, glow > 0.01f ? haloHalf : 0.f), 12.f));
         auto filter = [&](float h, float strength) {
             const int step = static_cast<int>(strength * kRedFilterSteps + 0.5f);
             if (void* mat = step > 0 ? RedGlowMaterial(step) : nullptr)
@@ -1855,7 +1861,8 @@ namespace
             }
         }
         quad(half, 0xFFFFFFFFu);
-        // Solid centre: the overlay dot's disc, opaque (filter + disc), last.
+        // Solid centre: the overlay dot's disc, opaque (filter + disc), last. In the main view the overlay
+        // draws its own disc over this one (m_AimDotWorldDisc); reflections and refraction only have this.
         if (bmvr::g_VrAimDotWorldSolid)
         {
             if (void* mat = RedGlowMaterial(kRedCoreFilter))
@@ -1872,7 +1879,10 @@ namespace
         vr->m_AimDotWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
         const int eye = vr->m_StereoEye;
         if (viewId == 0 && eye >= 0 && eye < 3)
+        {
             vr->m_AimDotWorldLast[eye] = dot;
+            vr->m_AimDotWorldDisc[eye].store(bmvr::g_VrAimDotWorldSolid, std::memory_order_relaxed);
+        }
         static int s_log;
         if (s_log < 12)
         {
