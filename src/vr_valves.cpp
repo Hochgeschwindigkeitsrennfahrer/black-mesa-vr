@@ -116,6 +116,8 @@ namespace
     constexpr int kLeverBoxMax = 64;
     std::atomic<const void*> g_LeverBox[kLeverBoxMax]{};
     std::atomic<int> g_LeverBoxCount{ 0 };
+    // Client entities of the doors a hand holds by the handle (VR::IsHeldDoor); rebuilt every tick.
+    std::atomic<const void*> g_HeldDoorEnt[2]{};
     // Client entities of the push buttons the finger presses (small ones, and
     // big Use boxes pressed at their drawn buttons: ModelZones), no wall
     // for the hand / gun traces either (VR::IsButtonBox); rebuilt every tick
@@ -1677,6 +1679,7 @@ void VR::PhysicalValveServerTick(void* player)
             g_HandOnlyCount.store(0, std::memory_order_release);
             g_HandDoorCount.store(0, std::memory_order_release);
             g_LeverBoxCount.store(0, std::memory_order_release);
+            g_HeldDoorEnt[0] = g_HeldDoorEnt[1] = nullptr;
             s_loggedCount = static_cast<size_t>(-1);
             std::lock_guard<std::mutex> lock(g_Shared.lock);
             g_Shared.infos.clear();
@@ -2006,12 +2009,17 @@ void VR::PhysicalValveServerTick(void* player)
         // its collision is never where it is drawn.
         for (int index : s_covers)
             add(index);
-        // A door while a hand holds its handle: the glove sits ~4 units off
-        // its face and must not be pushed off the handle by the hand's solid.
-        for (const Door& d : s_doors)
-            if (d.held)
-                add(d.index);
         g_LeverBoxCount.store(n, std::memory_order_release);
+        // A door while a hand holds its handle. That hand has no collision
+        // then (HandAtPhysicalValve); a gun in the other hand stops at the
+        // door (user 2026-12-21: a glock fired through the gap went through
+        // the door the left hand held; it was no wall for anything held).
+        int held = 0;
+        for (const Door& d : s_doors)
+            if (d.held && held < 2)
+                g_HeldDoorEnt[held++].store(m_Game->GetClientEntity(d.index), std::memory_order_release);
+        for (; held < 2; ++held)
+            g_HeldDoorEnt[held].store(nullptr, std::memory_order_release);
     }
 
     Vector playerPos{};
@@ -3764,6 +3772,25 @@ bool VR::IsLeverBox(const void* clientEnt) const
             return true;
         }
     return false;
+}
+
+bool VR::IsHeldDoor(const void* clientEnt) const
+{
+    return clientEnt && (g_HeldDoorEnt[0].load(std::memory_order_acquire) == clientEnt
+        || g_HeldDoorEnt[1].load(std::memory_order_acquire) == clientEnt);
+}
+
+bool VR::HeldDoorFaceToward(const Vector& at, Vector& normal) const
+{
+    HeldDoorPose p;
+    if (!HeldDoorDrawPose(p))
+        return false;
+    normal = Vector(p.out.x, p.out.y, 0.f);
+    if (VectorNormalize(normal) < 0.5f)
+        return false;
+    if ((at - p.hinge).Dot(normal) < 0.f)
+        normal = normal * -1.f;
+    return true;
 }
 
 // Small push buttons: the Use box is an invisible brush in front of / around

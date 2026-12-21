@@ -1483,6 +1483,9 @@ public:
     void ClearLetGoProp(int index);
     // Invisible pivot / Use box of a lever the hands own (vr_valves.cpp): no wall for hands and guns.
     bool IsLeverBox(const void* clientEnt) const;
+    // A door a hand holds by its handle (vr_valves.cpp): the gun and the other hand stop at it as at a prop (no
+    // lowering), the arm lines pass it.
+    bool IsHeldDoor(const void* clientEnt) const;
     // Use box of a small push button the finger presses (vr_valves.cpp): no wall
     // for hands and guns; nearly all are invisible brushes over the drawn panel.
     bool IsButtonBox(const void* clientEnt) const;
@@ -1563,6 +1566,8 @@ public:
     // Any hand on a door: its index and the drawn pose (from the stored
     // controller poses; hooks.cpp snaps the client entity to it).
     bool HeldDoorDrawPose(HeldDoorPose& p) const;
+    // The held door's face normal toward `at` (flat): the way a gun it swings into is pushed.
+    bool HeldDoorFaceToward(const Vector& at, Vector& normal) const;
     ValvePin m_ValvePin[2];
     // Hand at / on a valve: its grip is a grab there, not the mapped action.
     std::atomic<bool> m_ValveTouch[2]{};

@@ -41,7 +41,8 @@ namespace
         {
             if (!CTraceFilterSkipTwoEntities::ShouldHitEntity(ent, mask) || bmvr::staticprops::IsMisplaced(ent) || m_VR->IsCarriedPart(ent) || m_VR->IsLeverBox(ent) || m_VR->IsButtonBox(ent))
                 return false;
-            return m_VR->m_HandTracePropsSolid || !(ent && m_VR->IsGunPassProp(ent));
+            // A door the other hand holds: as a prop, the gun is stopped, not lowered (its aim through the gap stays).
+            return m_VR->m_HandTracePropsSolid || !(ent && (m_VR->IsGunPassProp(ent) || m_VR->IsHeldDoor(ent)));
         }
         // The engine asks a filter about static props only with this type, so
         // only on maps that have one to skip.
@@ -56,14 +57,15 @@ namespace
     // The arm line (chest to hand): walls and railings only, never a prop the
     // hand can push (user 2026-12-13: pulling a crate in with the crowbar's
     // claw, the arm crossed the crate as it came close and held the bar
-    // frozen; the hand / weapon itself still stops at props).
+    // frozen; the hand / weapon itself still stops at props). Nor a door the
+    // other hand holds: a gun reached through the gap would freeze at its edge.
     class ArmWallFilter : public HandWallFilter
     {
     public:
         using HandWallFilter::HandWallFilter;
         bool ShouldHitEntity(IHandleEntity* ent, int mask) override
         {
-            return HandWallFilter::ShouldHitEntity(ent, mask) && !(ent && m_VR->IsPushableProp(ent));
+            return HandWallFilter::ShouldHitEntity(ent, mask) && !(ent && (m_VR->IsPushableProp(ent) || m_VR->IsHeldDoor(ent)));
         }
     };
     // Hand / weapon traces with every prop solid for the scope (the solid
@@ -826,8 +828,17 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
         // was clear again; user 2026-12-04 snapshots). Back out along the
         // contact normal, or pull the weapon back along itself, before letting
         // go (a mover / door closing on it).
+        // A door the other hand swings into the weapon pushes it off its face.
+        Vector doorN{};
+        const bool door = HeldDoorFaceToward(p0 + shape.palm, doorN);
         for (float k : { 0.25f, 0.5f, 1.f, 2.f, 4.f })
         {
+            if (door && poseHit(p0 + doorN * k, d0, nullptr) == 0)
+            {
+                p0 = p0 + doorN * k;
+                start = true;
+                break;
+            }
             const bool hasN = m_SolidPoseN.LengthSqr() > 0.25f;
             for (const Vector& c : { hasN ? p0 + m_SolidPoseN * k : p0 - d0 * k, p0 - d0 * k })
             {
@@ -1883,6 +1894,18 @@ void VR::UpdateGunWallBlock()
             PropsSolidScope solidProps(this);
             CarrySolidPoseWithProp();
             held = SolidPoseStep(dir, shape, wanted, targetD, chest, scale, drawnP, drawnD, n);
+        }
+        // Against a door the other hand holds: a knock (a wall's is above, a prop's is its push).
+        Vector doorN{};
+        if (held && !touching && !m_GunWallTouching && now - m_GunWallClearSinceMs >= kRearmMs
+            && HeldDoorFaceToward(drawnP + shape.palm, doorN) && fabsf(n.Dot(doorN)) > 0.7f)
+        {
+            const float knock = std::clamp(0.33f + speed / 300.f, 0.33f, 1.f);
+            Buzz(bmvr::haptics::Ev::GunKnock, GunHandRole(), knock, 0.75f + 0.25f * knock);
+            static int s_logs = 0;
+            if (s_logs++ < 20)
+                Game::logMsg("Gun stops at the held door: %s %.1f units from the controller, normal %.2f,%.2f,%.2f", model.c_str(),
+                    (drawnP - wanted).Length(), n.x, n.y, n.z);
         }
         shiftW = drawnP - pivot;
         outAxis = CrossProduct(dir, drawnD);
