@@ -486,6 +486,11 @@ namespace bmvr
     // pitch + = up, yaw + = right. To find out why the beam centre misses the aim point.
     extern float g_FlashlightPitchOffset;
     extern float g_FlashlightYawOffset;
+    // Blue Shift / Azure Sheep only: a hand light (no muzzle) starts this far
+    // ahead of the controller along the beam, in cm (developer row, 0 = at the
+    // controller, inside the palm: the bare fingers right in front of it took
+    // the full beam, user 2026-12-21). Black Mesa keeps it at the controller.
+    extern float g_FlashlightHandAheadCm;
     extern bool g_FlashlightOnSquare;    // left Square toggles the flashlight (replaces previous weapon)
     extern float g_FrameCapMode;         // fps_max: 0 = game's own, 1 = headset rate + 10, 2 = 2x headset rate
     extern bool g_VrHandThrow;           // frag leaves the hand at the hand's speed (Lambda1VR-style throw)

@@ -19532,7 +19532,35 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
                 && (muzzle - hand).LengthSqr() < 48.f * 48.f;
             if (fromMuzzle)
                 hand = muzzle;
-            if (VectorNormalize(f) > 0.001f && hand.LengthSqr() > 1.f)
+            const float flen = VectorNormalize(f);
+            // Blue Shift (and Azure Sheep, same bare hands): a light from the
+            // hand itself started at the controller, inside the palm, and the
+            // fingers and palm in front of it took the full beam (user
+            // 2026-12-21, left hand). Start it past the fingertips along the
+            // beam. Black Mesa's HEV hands are fine there: unchanged (user).
+            const bool bareHands = bmvr::IsBlueShift() || bmvr::IsAzureSheep();
+            const float aheadHu = (fromMuzzle || !bareHands) ? 0.f : bmvr::g_FlashlightHandAheadCm * 0.01f * m_VR->m_VRScale;
+            // A hand closer to a wall than that stops short of the wall (else
+            // the light would start behind it).
+            float aheadUsed = aheadHu;
+            if (flen > 0.001f && aheadHu > 0.f && m_Game && m_Game->m_EngineTrace)
+            {
+                CTraceFilterSkipTwoEntities filter(m_Game->GetLocalPlayerEntity(), m_Game->GetViewModelEntity(), 0);
+                Ray_t ray;
+                ray.Init(hand, hand + f * aheadHu);
+                CGameTrace tr{};
+                tr.fraction = 1.f;
+                m_Game->m_EngineTrace->TraceRay(ray, CONTENTS_SOLID | CONTENTS_MOVEABLE | CONTENTS_WINDOW, &filter, &tr);
+                if (tr.startsolid)
+                    aheadUsed = 0.f;
+                else if (tr.fraction < 1.f)
+                    aheadUsed = std::max(0.f, tr.fraction * aheadHu - 1.f);
+            }
+            else
+                aheadUsed = 0.f;
+            if (aheadUsed > 0.f)
+                hand = hand + f * aheadUsed;
+            if (flen > 0.001f && hand.LengthSqr() > 1.f)
             {
                 p = hand;
                 vr = true;
@@ -19551,9 +19579,9 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
                     if (fwd && up)
                         QAngle::VectorAngles(*fwd, *up, gameAng);
                     const Vector va = m_VR->GetViewAngle();
-                    Game::logMsg("BM flashlight from %s %s (%.1f,%.1f,%.1f) light p/y %.1f/%.1f (before trim %.1f/%.1f, trim %+.0f/%+.0f)"
+                    Game::logMsg("BM flashlight from %s %s (%.1f,%.1f,%.1f) ahead %.1f u light p/y %.1f/%.1f (before trim %.1f/%.1f, trim %+.0f/%+.0f)"
                         " gun aim %.1f/%.1f game dir %.1f/%.1f head %.1f/%.1f twoHand=%d",
-                        leftHand ? "left" : "right", fromMuzzle ? "hand, muzzle" : "hand", hand.x, hand.y, hand.z, dir.x, dir.y, aimDir.x, aimDir.y,
+                        leftHand ? "left" : "right", fromMuzzle ? "hand, muzzle" : "hand", hand.x, hand.y, hand.z, aheadUsed, dir.x, dir.y, aimDir.x, aimDir.y,
                         bmvr::g_FlashlightPitchOffset, bmvr::g_FlashlightYawOffset, gunAim.x, gunAim.y,
                         gameAng.x, gameAng.y, va.x, va.y, m_VR->TwoHandGripActive() ? 1 : 0);
                     ++s_log;

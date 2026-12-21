@@ -157,6 +157,7 @@ namespace bmvr
     float g_FlashlightFrom = 0.f;
     float g_FlashlightPitchOffset = 0.f;
     float g_FlashlightYawOffset = 0.f;
+    float g_FlashlightHandAheadCm = 15.f;
     float g_LastShotHaptic = 1.f;
     float g_DryFireHaptic = 2.f;
     float g_LastShotHapticStrength = 1.f;
@@ -1411,6 +1412,8 @@ namespace bmvr
                 g_FlashlightPitchOffset = static_cast<float>(atof(val));
             else if (std::strcmp(n, "FlashlightYawOffset") == 0)
                 g_FlashlightYawOffset = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "FlashlightHandAheadCm") == 0)
+                g_FlashlightHandAheadCm = std::clamp(static_cast<float>(atof(val)), 0.f, 40.f);
             else if (std::strcmp(n, "OffhandGunCollision") == 0)
                 g_OffhandGunCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "XenHandleGunHandAims") == 0)
