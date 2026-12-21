@@ -15520,6 +15520,10 @@ bool VR::AimDotWorldSprite(const Vector& viewOrigin, Vector& dot, float& halfSiz
     if (!m_AimCrosshairValid || SettingsPanelOpen() || WeaponMenuOpen() || GameArmsShown()
         || (ViewmodelIsRpg() && RpgLaserActive()))
         return false;
+    // Nor behind the pause menu, where it reads as a second, wrong mouse pointer (user 2026-12-21). The aim
+    // update stops while the menu is up, so m_AimCrosshairValid keeps its last value.
+    if (IsMenuUp())
+        return false;
     Vector beamA{}, beamB{};
     if (!AimOverlayPointsNow(beamA, beamB, dot))
         dot = m_AimCrosshairWorld;
