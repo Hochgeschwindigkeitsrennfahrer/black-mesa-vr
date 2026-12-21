@@ -53,11 +53,12 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   load, screenshot into the Steam library, recenter; default: left shoulder quick save, left hip ammo, forehead flashlight).
 - **Crowbar swinging** that hits where you swing (HL2VR style); the claw can pull props.
 - **Weapons collide with world (beta):** guns lower or stop at walls, railings, pipes, floors and props, the crowbar stops instead of swinging through, and the hand buzzes on contact. One toggle, on by default.
-- **HL2VR-style weapon wheel** with a hologram look; it skips guns that have no ammo at all. Tilt, animations and an
-  optional VR settings gear: General > Weapon menu.
+- **HL2VR-style weapon wheel** with a hologram look; guns with no ammo at all show red and can still be drawn. Tilt,
+  animations and an optional VR settings gear: General > Weapon menu.
 - **Grenades thrown at the speed of your hand.**
-- **Crossbow scope built for VR:** bring the crossbow to your face with both hands to zoom; the zoomed view follows the
-  crossbow, with smoothing for hand tremor.
+- **Crossbow scope you look through:** bring the scope up to your eye and its lens shows a magnified view (about
+  2.5-3x) with a crosshair on the bolt's line, shaped like the curved glass; aim is smoothed a little while you look
+  through it. Alt-fire still zooms.
 - **Mounted guns** (50 cal, TOW) you steer with your hands.
 - **Ladders that work in VR:** push the stick roughly towards a ladder to get on, also while swimming; no need to
   face it exactly as the game normally wants. With **Physical ladders** (General tab, on by default) you climb hand
@@ -270,7 +271,6 @@ text, one `Key=value` per line).
 - **Small buttons and power switches are betas:** if you can't reach one, turn off Physical small buttons or Physical
   levers (General > Valves, levers and buttons) and use the Use button. The small turn-style door buttons on Xen are
   pushed with a finger, not turned.
-- **Some valve wheels in Blast Pit** can't be turned by hand; press Use on them.
 - **Your hands disappear below the water surface** when you reach into water.
 - **Switching to an addon from the game's new menu (Blue Shift, Military, ...) restarts the game:** the game would
   restart its engine in place, which the mod cannot follow, so the mod closes the game and starts it again with the
