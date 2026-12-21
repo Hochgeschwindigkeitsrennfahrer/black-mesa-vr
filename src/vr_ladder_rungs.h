@@ -11,6 +11,7 @@
 // read from the server only when a hand reaches a ladder (RefreshMovingRungs).
 #include "sdk.h"
 #include <string>
+#include <vector>
 
 class Game;
 
@@ -24,6 +25,17 @@ namespace bmvr::staticprops
     // True for such a prop's handle entity, as the engine gives it to a trace
     // filter of type TRACE_EVERYTHING_FILTER_PROPS. Any other entity: false.
     bool IsMisplaced(const void* handleEntity);
+
+    // Static props with a known button model (bmvr::buttonmodels::kModels,
+    // e.g. bm_c2a5c's shutter switches), from the same read of the lump.
+    struct ButtonProp
+    {
+        int model = -1;   // index into kModels
+        Vector origin{};
+        QAngle angles{};
+    };
+    // A copy of the current map's (empty before the first map load).
+    void ButtonProps(std::vector<ButtonProp>& out);
 }
 
 namespace bmvr::ladders

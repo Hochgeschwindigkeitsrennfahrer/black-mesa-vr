@@ -23,6 +23,8 @@
 #include "bmvr_seh.h"
 #include "server_datamap.h"
 #include "vr_engine_offhand.h"
+#include "vr_button_models.h"
+#include "vr_ladder_rungs.h"
 #include "vr_mag_reload.h"
 #include <algorithm>
 #include <chrono>
@@ -107,7 +109,8 @@ namespace
     constexpr int kLeverBoxMax = 64;
     std::atomic<const void*> g_LeverBox[kLeverBoxMax]{};
     std::atomic<int> g_LeverBoxCount{ 0 };
-    // Client entities of the small push buttons the finger presses, no wall
+    // Client entities of the push buttons the finger presses (small ones, and
+    // big Use boxes pressed at their drawn buttons: ModelZones), no wall
     // for the hand / gun traces either (VR::IsButtonBox); rebuilt every tick
     // by PhysicalButtonServerTick.
     constexpr int kButtonBoxMax = 64;
@@ -3769,11 +3772,18 @@ namespace
     // across the doorway at waist height covering both fire boxes; each
     // fire box has a 2x24x24 pane over its button (user 2026-12-12: fire
     // boxes feel like push buttons).
+    // Also the glass check for model zones (ModelZones): a Use box with a
+    // pane in it is a fire box (break the glass, then the button behind it),
+    // which stays on Use and the weapons (user 2026-12-21: the pane zone
+    // let the finger press through unbroken glass, and once the glass was
+    // broken the zone was gone with it).
     constexpr float kZoneMaxHu = 32.f;
     constexpr float kZoneInHu = 4.f;   // pane origin at most this far outside the button's box
-    std::vector<int> ButtonZones(Game* game, const ButtonInfo& big)
+    struct Pane { int index; Vector centre; };
+    // The map's small func_breakable panes (one pass over the entities per scan).
+    std::vector<Pane> BreakablePanes(Game* game)
     {
-        std::vector<int> out;
+        std::vector<Pane> out;
         for (int i = 1; i < 2048; ++i)
         {
             void* ent = game->ServerEntityByIndex(i);
@@ -3781,11 +3791,91 @@ namespace
             ButtonInfo z;
             if (!map || !ClassIs(map, "CBreakable") || !ReadBox(ent, map, z, kZoneMaxHu))
                 continue;
-            const Vector c = z.origin + z.f * ((z.mn[0] + z.mx[0]) * 0.5f) - z.r * ((z.mn[1] + z.mx[1]) * 0.5f)
-                + z.u * ((z.mn[2] + z.mx[2]) * 0.5f);
-            if (ButtonDistance(big, c) <= kZoneInHu)
-                out.push_back(i);
+            out.push_back(Pane{ i, z.origin + z.f * ((z.mn[0] + z.mx[0]) * 0.5f) - z.r * ((z.mn[1] + z.mx[1]) * 0.5f)
+                + z.u * ((z.mn[2] + z.mx[2]) * 0.5f) });
         }
+        return out;
+    }
+    std::vector<int> ButtonZones(const std::vector<Pane>& panes, const ButtonInfo& big)
+    {
+        std::vector<int> out;
+        for (const Pane& p : panes)
+            if (ButtonDistance(big, p.centre) <= kZoneInHu)
+                out.push_back(p.index);
+        return out;
+    }
+
+    // Finger zones at the drawn buttons inside a Use box too big to push
+    // (bmvr::buttonmodels: vending machine soda buttons, shutter switches,
+    // the microwave's control strip, lift call panels): one small box per
+    // drawn button, all pressing the same func_button. Props are read live
+    // (a lift's panel may move, a killed microwave is gone); static props
+    // come from the map's lump (bmvr::staticprops::ButtonProps).
+    constexpr float kModelInHu = 4.f;   // model origin at most this far outside the button's box
+    struct ButtonModelProp { int prop; int model; Vector origin; QAngle angles; };   // prop: server entity, 0 = static prop
+    struct ModelZone { int button; ButtonModelProp at; };
+
+    void SetModelBox(ButtonInfo& z, const ButtonModelProp& p)
+    {
+        const bmvr::buttonmodels::Model& m = bmvr::buttonmodels::kModels[p.model];
+        z.origin = p.origin;
+        QAngle::AngleVectors(p.angles, &z.f, &z.r, &z.u);
+        for (int k = 0; k < 3; ++k)
+        {
+            z.mn[k] = m.mn[k];
+            z.mx[k] = m.mx[k];
+        }
+    }
+
+    // A prop entity's button model (kModels index), origin and angles; false
+    // when it is no prop with a known button model (any more).
+    bool ReadButtonModelProp(Game* game, int index, ButtonModelProp& out)
+    {
+        void* ent = game->ServerEntityByIndex(index);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        const char* model = nullptr;
+        ButtonModelProp p{ index, -1, {}, {} };
+        float ang[3]{};
+        if (!ClassIs(map, "CDynamicProp") || !ReadBytes(ent, FieldOf(map, "m_ModelName", kFieldModelName), &model, 4) || !model
+            || !ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &p.origin, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_angAbsRotation", kFieldVector), ang, 12))
+            return false;
+        BMVR_TRY { p.model = bmvr::buttonmodels::Of(model, strnlen(model, 260)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { p.model = -1; }
+        if (p.model < 0 || !std::isfinite(p.origin.x) || !std::isfinite(p.origin.y) || !std::isfinite(p.origin.z))
+            return false;
+        p.angles = QAngle(ang[0], ang[1], ang[2]);
+        out = p;
+        return true;
+    }
+
+    // Every button-model prop of the map: entities, then static props.
+    std::vector<ButtonModelProp> ButtonModelProps(Game* game)
+    {
+        std::vector<ButtonModelProp> out;
+        for (int i = 1; i < 2048; ++i)
+        {
+            ButtonModelProp p;
+            if (ReadButtonModelProp(game, i, p))
+                out.push_back(p);
+        }
+        std::vector<bmvr::staticprops::ButtonProp> statics;
+        bmvr::staticprops::ButtonProps(statics);
+        for (const auto& s : statics)
+            if (s.model >= 0 && s.model < bmvr::buttonmodels::kCount)
+                out.push_back(ButtonModelProp{ 0, s.model, s.origin, s.angles });
+        return out;
+    }
+
+    // The drawn buttons in a big Use box; none when glass is in it (fire box).
+    std::vector<ModelZone> ModelZones(const std::vector<ButtonModelProp>& props, const std::vector<Pane>& panes, const ButtonInfo& big)
+    {
+        std::vector<ModelZone> out;
+        if (!ButtonZones(panes, big).empty())
+            return out;
+        for (const ButtonModelProp& p : props)
+            if (ButtonDistance(big, p.origin) <= kModelInHu)
+                out.push_back(ModelZone{ big.index, p });
         return out;
     }
 
@@ -3884,6 +3974,8 @@ void VR::PhysicalButtonServerTick(void* player)
     static std::vector<int> s_buttons;   // push buttons on this map
     struct Zone { int button, pane; };
     static std::vector<Zone> s_zones;    // oversized buttons pressed at a pane (ButtonZones)
+    static std::vector<ModelZone> s_modelZones;   // big buttons pressed at their drawn buttons (ModelZones)
+    static int s_modelButtons = 0;       // ... how many big buttons that is
     static std::vector<int> s_chargers;  // item_healthcharger / item_suitcharger (palm held)
     static int s_wheelSkipped = 0;       // buttons that are a valve wheel or lever to the player, left to Use / the hands (WheelProps)
     static int s_bigSkipped = 0;         // big buttons / fire boxes left to Use (kBigButtonsPhysical off)
@@ -3891,10 +3983,11 @@ void VR::PhysicalButtonServerTick(void* player)
     static ULONGLONG s_logged = ~0ull;
     if (!m_Game || !player)
     {
-        if (!s_buttons.empty() || !s_zones.empty() || !s_chargers.empty())
+        if (!s_buttons.empty() || !s_zones.empty() || !s_modelZones.empty() || !s_chargers.empty())
         {
             s_buttons.clear();
             s_zones.clear();
+            s_modelZones.clear();
             s_chargers.clear();
             s_logged = ~0ull;
             g_ButtonBoxCount.store(0, std::memory_order_release);
@@ -3911,11 +4004,15 @@ void VR::PhysicalButtonServerTick(void* player)
         s_scanMs = now;
         s_buttons.clear();
         s_zones.clear();
+        s_modelZones.clear();
+        s_modelButtons = 0;
         s_chargers.clear();
         s_bigSkipped = 0;
         s_wheelSkipped = 0;
         const std::vector<int> leverButtons = LeverButtons(m_Game);
         const std::vector<Vector> wheels = WheelProps(m_Game);
+        const std::vector<Pane> panes = bmvr::g_PhysicalSmallButtons ? BreakablePanes(m_Game) : std::vector<Pane>{};
+        const std::vector<ButtonModelProp> modelProps = bmvr::g_PhysicalSmallButtons ? ButtonModelProps(m_Game) : std::vector<ButtonModelProp>{};
         for (int i = 1; i < 2048; ++i)
         {
             ButtonInfo b;
@@ -3942,26 +4039,38 @@ void VR::PhysicalButtonServerTick(void* player)
             // Big buttons (a side over kBigButtonHu) and fire boxes stay on the
             // Use button: the palm slam was uncomfortable in practice (user
             // 2026-12-14). TODO: kBigButtonsPhysical back on only with a press
-            // that feels right in the headset.
-            if (FitsButton(b))
+            // that feels right in the headset. A big box around known drawn
+            // buttons (ModelZones) is pressed at those by finger.
+            if (FitsButton(b) && (kBigButtonsPhysical || !IsBigButton(b)))
+                s_buttons.push_back(i);
+            else if (std::vector<ModelZone> mz = ModelZones(modelProps, panes, b); !mz.empty())
             {
-                if (kBigButtonsPhysical || !IsBigButton(b))
-                    s_buttons.push_back(i);
-                else
-                    ++s_bigSkipped;
+                s_modelZones.insert(s_modelZones.end(), mz.begin(), mz.end());
+                ++s_modelButtons;
             }
-            else if (kBigButtonsPhysical)
-                for (int pane : ButtonZones(m_Game, b))
+            else if (kBigButtonsPhysical && !FitsButton(b))
+                for (int pane : ButtonZones(panes, b))
                     s_zones.push_back(Zone{ i, pane });
             else
                 ++s_bigSkipped;
         }
-        const ULONGLONG total = (((static_cast<ULONGLONG>(s_buttons.size()) * 4096 + s_zones.size()) * 64 + s_chargers.size()) * 64 + s_bigSkipped) * 64 + s_wheelSkipped;
+        const ULONGLONG total = ((((static_cast<ULONGLONG>(s_buttons.size()) * 4096 + s_zones.size()) * 64 + s_chargers.size()) * 64 + s_bigSkipped) * 64
+            + s_wheelSkipped) * 4096 + s_modelZones.size();
         if (total != s_logged)
         {
             s_logged = total;
-            Game::logMsg("Physical buttons: %d push button(s) on this map, %d press zone(s) on big Use boxes, %d charger(s) (palm held), %d big button(s) left to Use, %d at a valve wheel or lever (no finger press)",
-                static_cast<int>(s_buttons.size()), static_cast<int>(s_zones.size()), static_cast<int>(s_chargers.size()), s_bigSkipped, s_wheelSkipped);
+            Game::logMsg("Physical buttons: %d push button(s) on this map, %d finger zone(s) at drawn buttons in %d big Use box(es), %d press zone(s) on big Use boxes, %d charger(s) (palm held), %d big button(s) left to Use, %d at a valve wheel or lever (no finger press)",
+                static_cast<int>(s_buttons.size()), static_cast<int>(s_modelZones.size()), s_modelButtons, static_cast<int>(s_zones.size()),
+                static_cast<int>(s_chargers.size()), s_bigSkipped, s_wheelSkipped);
+            for (const ModelZone& z : s_modelZones)
+            {
+                ButtonInfo box;
+                SetModelBox(box, z.at);
+                const Vector c = box.origin + box.f * ((box.mn[0] + box.mx[0]) * 0.5f) - box.r * ((box.mn[1] + box.mx[1]) * 0.5f)
+                    + box.u * ((box.mn[2] + box.mx[2]) * 0.5f);
+                Game::logMsg("Physical buttons: button %d pressed at %s (%s %d), centre (%.0f,%.0f,%.0f)", z.button,
+                    bmvr::buttonmodels::kModels[z.at.model].name, z.at.prop ? "prop" : "static prop", z.at.prop, c.x, c.y, c.z);
+            }
             for (int index : s_chargers)
             {
                 ButtonInfo b;
@@ -4012,6 +4121,19 @@ void VR::PhysicalButtonServerTick(void* player)
         pane.big = true;   // fire box: slammed like a big button
         infos.push_back(pane);
     }
+    for (const ModelZone& z : s_modelZones)
+    {
+        ButtonInfo btn, box;
+        ButtonModelProp at = z.at;
+        if (!ReadButtonAnySize(m_Game, z.button, btn) || (at.prop && (!ReadButtonModelProp(m_Game, at.prop, at) || at.model != z.at.model)))
+            continue;
+        SetModelBox(box, at);
+        if (ButtonDistance(box, playerPos) >= kButtonNearHu)
+            continue;
+        box.index = z.button;
+        box.locked = btn.locked;
+        infos.push_back(box);   // a finger button (big = false)
+    }
     for (int index : s_chargers)
     {
         ButtonInfo b;
@@ -4025,10 +4147,14 @@ void VR::PhysicalButtonServerTick(void* player)
     }
     {
         int n = 0;
+        std::vector<int> listed;   // a button with several zones (ModelZones) once
         for (const ButtonInfo& b : infos)
-            if (!b.big && !b.hold && n < kButtonBoxMax)
+            if (!b.big && !b.hold && n < kButtonBoxMax && std::find(listed.begin(), listed.end(), b.index) == listed.end())
                 if (const void* ce = m_Game->GetClientEntity(b.index))
+                {
+                    listed.push_back(b.index);
                     g_ButtonBox[n++].store(ce, std::memory_order_relaxed);
+                }
         g_ButtonBoxCount.store(n, std::memory_order_release);
     }
     std::vector<int> presses, holds;

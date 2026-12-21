@@ -4,9 +4,11 @@
 #include "bmvr_seh.h"
 #include "bmvr_lzma.h"
 #include "bmvr_entity_lump.h"
+#include "vr_button_models.h"
 #include "server_datamap.h"
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <cstdint>
 #include <windows.h>
 #include <cmath>
@@ -327,6 +329,11 @@ namespace
     std::atomic<int> g_Misplaced[kMisplacedMax]{};
     std::atomic<int> g_MisplacedCount{ 0 };
 
+    // Static props with a button model (bmvr::staticprops::ButtonProps):
+    // written at map load, read by the server's button scan.
+    std::mutex g_ButtonPropsLock;
+    std::vector<bmvr::staticprops::ButtonProp> g_ButtonProps;
+
     bool IsMisplacedModel(const char* path, size_t len)
     {
         std::string n(path, len);
@@ -339,6 +346,16 @@ namespace
     {
         rungs.clear();
         g_MisplacedCount.store(0, std::memory_order_release);
+        std::vector<bmvr::staticprops::ButtonProp> buttonProps;
+        struct Publish   // every return below: the map's button props (or none)
+        {
+            std::vector<bmvr::staticprops::ButtonProp>& v;
+            ~Publish()
+            {
+                std::lock_guard<std::mutex> lock(g_ButtonPropsLock);
+                g_ButtonProps.swap(v);
+            }
+        } publish{ buttonProps };
         std::vector<char> d;
         int version = 0;
         if (!ReadStaticProps(map, d, version))
@@ -354,6 +371,7 @@ namespace
         // Which dictionary entries are ladder models.
         std::vector<int> modelOf(nDict, -1);
         std::vector<char> misplaced(nDict, 0);
+        std::vector<int> buttonOf(nDict, -1);
         for (int i = 0; i < nDict; ++i)
         {
             if (p + 128 > d.size())
@@ -361,6 +379,7 @@ namespace
             const char* name = d.data() + p;
             modelOf[i] = LadderModelOf(name, strnlen(name, 128));
             misplaced[i] = IsMisplacedModel(name, strnlen(name, 128));
+            buttonOf[i] = bmvr::buttonmodels::Of(name, strnlen(name, 128));
             p += 128;
         }
         int nLeaf = 0;
@@ -389,6 +408,8 @@ namespace
                 break;
             if (type < misplaced.size() && misplaced[type] && misplacedProps < kMisplacedMax)
                 g_Misplaced[misplacedProps++].store(i, std::memory_order_relaxed);
+            if (type < buttonOf.size() && buttonOf[type] >= 0)
+                buttonProps.push_back(bmvr::staticprops::ButtonProp{ buttonOf[type], origin, ang });
             if (type >= modelOf.size() || modelOf[type] < 0)
                 continue;
             AppendRungs(modelOf[type], Frame::FromAngles(origin, ang), rungs);
@@ -397,6 +418,8 @@ namespace
         Game::logMsg("Ladder rungs: %s: %d ladder props, %d rungs (lump v%d, %u-byte props)",
             map, ladderProps, static_cast<int>(rungs.size()), version, static_cast<unsigned>(rec));
         g_MisplacedCount.store(misplacedProps, std::memory_order_release);
+        if (!buttonProps.empty())
+            Game::logMsg("Static props: %s: %d with a button model (finger press zones)", map, static_cast<int>(buttonProps.size()));
         if (misplacedProps)
             Game::logMsg("Static props: %s: hands and gun pass %d lever cabinet part(s) with misplaced collision (first: prop %d)",
                 map, misplacedProps, g_Misplaced[0].load(std::memory_order_relaxed));
@@ -540,6 +563,12 @@ namespace bmvr::staticprops
     bool HasMisplaced()
     {
         return g_MisplacedCount.load(std::memory_order_acquire) > 0;
+    }
+
+    void ButtonProps(std::vector<ButtonProp>& out)
+    {
+        std::lock_guard<std::mutex> lock(g_ButtonPropsLock);
+        out = g_ButtonProps;
     }
 
     bool IsMisplaced(const void* handleEntity)

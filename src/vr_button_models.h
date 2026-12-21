@@ -1,0 +1,49 @@
+#pragma once
+// Button models: the drawn buttons that sit inside a Use box too big to push
+// with a finger (vr_valves.cpp, PhysicalButtonServerTick). The map's Use box
+// is an invisible func_button around a strip or a whole machine (a vending
+// machine's 8 soda buttons in one 8x12x46 box, bm_c2a5c's two shutter
+// switches at either end of one 139 u strip, the microwave); the finger
+// presses at the drawn part instead (user 2026-12-21). Boxes are in the
+// model's own frame (x forward, y left, z up), measured from the LOD0
+// vertices (tools/mdl_preview.py). Matched on the file name, so the folder's
+// slash direction and letter case do not matter.
+#include <cstring>
+
+namespace bmvr::buttonmodels
+{
+    struct Model
+    {
+        const char* name;          // file name (Of)
+        float mn[3], mx[3];        // pressable part, model frame
+    };
+    inline constexpr Model kModels[] = {
+        // Vending machine soda button (prop_dynamic, 8 in a column): whole model.
+        { "soda_machine_button.mdl", { -0.56f, -1.92f, -0.73f }, { 0.56f, 1.92f, 0.73f } },
+        // Shutter switch (static prop): the switch box at the bottom, not the
+        // conduit pipe that runs up to z 48.75.
+        { "shutterswitch01.mdl", { 0.f, -2.75f, -5.5f }, { 3.8f, 2.75f, 7.93f } },
+        // bm_c2a5d bunker door button on its desk console: whole model.
+        { "c1a4_powerconsole_button.mdl", { -1.23f, -1.23f, -0.44f }, { 1.23f, 1.23f, 0.44f } },
+        // Lift call post: the tilted button panel on top (z 40.3..52.5), not the post.
+        { "lift_button.mdl", { -4.8f, -5.5f, 40.3f }, { 4.8f, 5.0f, 52.5f } },
+        // Microwave: the control strip right of the door on the front (-y)
+        // face; the door spans x -14.4..~6.2. 2 u deep into the case.
+        { "microwave01.mdl", { 6.5f, -10.4f, -7.6f }, { 14.66f, -8.4f, 7.6f } },
+    };
+    inline constexpr int kCount = static_cast<int>(sizeof(kModels) / sizeof(kModels[0]));
+
+    // Index into kModels for a model path, or -1. Not guarded: callers
+    // reading a game string wrap it in BMVR_TRY.
+    inline int Of(const char* path, size_t len)
+    {
+        for (int i = 0; i < kCount; ++i)
+        {
+            const size_t n = std::strlen(kModels[i].name);
+            for (size_t p = 0; p + n <= len; ++p)
+                if (_strnicmp(path + p, kModels[i].name, n) == 0 && (p == 0 || path[p - 1] == '/' || path[p - 1] == '\\'))
+                    return i;
+        }
+        return -1;
+    }
+}
