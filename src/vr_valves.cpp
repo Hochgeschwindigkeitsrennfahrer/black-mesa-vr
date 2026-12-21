@@ -4197,15 +4197,12 @@ namespace
             ModelZone z{ big.index, p };
             const Vector c = ZoneCentre(p);
             auto known = std::find_if(g_KnownPanes.begin(), g_KnownPanes.end(), [&](const KnownPane& k) { return (k.zone - c).Length() < 1.f; });
-            if (known != g_KnownPanes.end())
+            // A pane there now wins over the remembered one: a save load of the
+            // same map renumbers the entities, and the remembered index then
+            // names something else (user 2026-12-21, bm_c1a3a after a load: the
+            // zone slammed through intact glass, the glass was no smash target).
+            if (!inBox.empty() && bmvr::buttonmodels::kModels[p.model].slam)
             {
-                z.pane = known->pane;
-                z.paneCentre = known->paneCentre;
-            }
-            else if (!inBox.empty())
-            {
-                if (!bmvr::buttonmodels::kModels[p.model].slam)
-                    continue;
                 float best = kPaneNearHu;
                 for (const Pane& pn : panes)
                     if (std::find(inBox.begin(), inBox.end(), pn.index) != inBox.end() && (pn.centre - c).Length() < best)
@@ -4214,9 +4211,24 @@ namespace
                         z.pane = pn.index;
                         z.paneCentre = pn.centre;
                     }
-                if (z.pane)
+            }
+            if (z.pane)
+            {
+                if (known != g_KnownPanes.end())
+                {
+                    known->pane = z.pane;
+                    known->paneCentre = z.paneCentre;
+                }
+                else
                     g_KnownPanes.push_back(KnownPane{ c, z.pane, z.paneCentre });
             }
+            else if (known != g_KnownPanes.end())   // the glass is gone: its zone stays a fire box
+            {
+                z.pane = known->pane;
+                z.paneCentre = known->paneCentre;
+            }
+            else if (!inBox.empty() && !bmvr::buttonmodels::kModels[p.model].slam)
+                continue;
             out.push_back(z);
         }
         return out;
