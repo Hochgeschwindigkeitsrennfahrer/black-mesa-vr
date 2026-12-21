@@ -8,10 +8,14 @@
 #          one finger zone per drawn button ("zones" below)
 # Lever and valve-wheel buttons are left out, as in the mod.
 #
+# Slam models (palm-sized buttons) make a box of any size a flat-hand button
+# when their drawn button is in it (box centre or the prop's
+# origin within 4 u of it); "slam" in the json lists them.
+#
 #   python3 -I tools/button_audit.py [MAP_REGEX] [--json OUT.json]
 #
 # Per map: zones / big buttons with zones; compare with the game's
-# "Physical buttons: ... finger zone(s) at drawn buttons in N big Use box(es)"
+# "Physical buttons: ... zone(s) at drawn buttons in N Use box(es)"
 # log line. The json lists every button with its Use box size and every
 # model drawn in it (cands), for finding new button models.
 import glob, math, os, re, struct, sys, json
@@ -19,7 +23,13 @@ from collections import Counter, defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import interactables_audit as A
-BUTTON_MODELS = re.findall(r'\{ "([\w.]+\.mdl)",', open(os.path.join(HERE, '..', 'src', 'vr_button_models.h')).read())
+_src = open(os.path.join(HERE, '..', 'src', 'vr_button_models.h')).read()
+BUTTON_MODELS = re.findall(r'\{ "([\w.]+\.mdl)",', _src)
+# Palm-sized ones (slam = true): name -> box centre in the model's frame.
+SLAM = {}
+for n, a, b in re.findall(r'\{ "([\w.]+\.mdl)", \{([^}]*)\}, \{([^}]*)\}, true \}', _src):
+    v = [[float(x.strip().rstrip('f')) for x in t.split(',')] for t in (a, b)]
+    SLAM[n] = [(v[0][i] + v[1][i]) / 2 for i in range(3)]
 
 BIG, MAXB = 32.0, 64.0
 steam = os.path.expanduser('~/.local/share/Steam/steamapps')
@@ -174,8 +184,16 @@ def main():
             cands = []
             if vb:
                 cands.append(('brush', size(vb), ''))
+            slam = []
             half = [usz[i] / 2 + 4 for i in range(3)]
             for mdl, mo, ma, me in models:
+                if (short := mdl.replace('\\', '/').split('/')[-1]) in SLAM:
+                    l = SLAM[short]
+                    f, left, u = A.axes(ma)   # y = left
+                    zc = [mo[i] + f[i] * l[0] + left[i] * l[1] + u[i] * l[2] for i in range(3)]
+                    gap = lambda q: A.length([max(0, abs(q[i] - c[i]) - usz[i] / 2) for i in range(3)])
+                    if gap(mo) <= 4 or gap(zc) <= 4:
+                        slam.append((short, [round(x) for x in zc]))
                 mb = mdl_box(mdl)
                 if not mb:
                     continue
@@ -193,7 +211,7 @@ def main():
                 new = 'small' if max(drawn[1]) <= BIG else ('big' if max(drawn[1]) <= MAXB else 'huge')
             rows.append(dict(game=game, map=name, name=e.get('targetname', ''), cls=e['classname'], hammer=e.get('hammerid', ''),
                              centre=[round(x) for x in c], use=usz, now=cur, skip=why, drawn=drawn, new=new,
-                             cands=cands, texs=sorted(texs)[:4], locked=bool(int(e.get('spawnflags', '0') or 0) & 2048)))
+                             cands=cands, slam=slam, texs=sorted(texs)[:4], locked=bool(int(e.get('spawnflags', '0') or 0) & 2048)))
     if out:
         json.dump(dict(rows=rows, errors=errors), open(out, 'w'), indent=1)
     live = [r for r in rows if not r['skip']]
@@ -201,14 +219,14 @@ def main():
           ', '.join('%s %d' % kv for kv in sorted(Counter(r['now'] for r in live).items()))))
     per = defaultdict(lambda: [0, 0])
     for r in live:
-        if r['now'] == 'small':
+        if r['now'] == 'small' and not r['slam']:
             continue
-        z = [c for c in r['cands'] if c[2].split('/')[-1] in BUTTON_MODELS]
+        z = r['slam'] if r['now'] == 'small' else [c for c in r['cands'] if c[2].split('/')[-1] in BUTTON_MODELS] or r['slam']
         if z:
             per[(r['game'], r['map'])][0] += len(z)
             per[(r['game'], r['map'])][1] += 1
     for (g, m), (z, b) in sorted(per.items()):
-        print('%-14s %-16s %3d finger zone(s) in %d big Use box(es)' % (g, m, z, b))
+        print('%-14s %-16s %3d zone(s) in %d Use box(es)' % (g, m, z, b))
     for x in errors:
         print('ERROR', x)
 

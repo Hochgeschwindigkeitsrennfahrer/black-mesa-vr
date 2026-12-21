@@ -4759,16 +4759,23 @@ namespace
     // and toggled the door back, headless 2026-12-21). Cleared on map change.
     struct KnownPane { Vector zone; int pane; Vector paneCentre; };
     std::vector<KnownPane> g_KnownPanes;
-    std::vector<ModelZone> ModelZones(const std::vector<ButtonModelProp>& props, const std::vector<Pane>& panes, const ButtonInfo& big)
+    // slamOnly: a small Use box, which stays a finger button unless a
+    // palm-sized button is drawn in it (user 2026-12-22).
+    std::vector<ModelZone> ModelZones(const std::vector<ButtonModelProp>& props, const std::vector<Pane>& panes, const ButtonInfo& big, bool slamOnly)
     {
         std::vector<ModelZone> out;
         const std::vector<int> inBox = ButtonZones(panes, big);
         for (const ButtonModelProp& p : props)
         {
-            if (ButtonDistance(big, p.origin) > kModelInHu)
+            const bmvr::buttonmodels::Model& model = bmvr::buttonmodels::kModels[p.model];
+            if (slamOnly && !model.slam)
+                continue;
+            // A slam button counts by where it is drawn: a console's origin
+            // is on the floor, 30 u from a Use box around its button.
+            const Vector c = ZoneCentre(p);
+            if (ButtonDistance(big, p.origin) > kModelInHu && !(model.slam && ButtonDistance(big, c) <= kModelInHu))
                 continue;
             ModelZone z{ big.index, p };
-            const Vector c = ZoneCentre(p);
             auto known = std::find_if(g_KnownPanes.begin(), g_KnownPanes.end(), [&](const KnownPane& k) { return (k.zone - c).Length() < 1.f; });
             // A pane there now wins over the remembered one: a save load of the
             // same map renumbers the entities, and the remembered index then
@@ -4991,13 +4998,16 @@ void VR::PhysicalButtonServerTick(void* player)
             // slam on the big red ones and fire boxes); never the box itself
             // (user 2026-12-14: slamming the whole box felt wrong; 2026-12-21:
             // on the button, never anywhere on the desk). Others: Use button.
-            if (FitsButton(b) && !IsBigButton(b))
-                s_buttons.push_back(i);
-            else if (std::vector<ModelZone> mz = ModelZones(modelProps, panes, b); !mz.empty())
+            // A small box takes the finger, unless a palm-sized button is
+            // drawn in it (HEV cabinet, launch / fire consoles): slammed too.
+            const bool smallBox = FitsButton(b) && !IsBigButton(b);
+            if (std::vector<ModelZone> mz = ModelZones(modelProps, panes, b, smallBox); !mz.empty())
             {
                 s_modelZones.insert(s_modelZones.end(), mz.begin(), mz.end());
                 ++s_modelButtons;
             }
+            else if (smallBox)
+                s_buttons.push_back(i);
             else
                 ++s_bigSkipped;
         }
@@ -5041,7 +5051,7 @@ void VR::PhysicalButtonServerTick(void* player)
         if (total != s_logged)
         {
             s_logged = total;
-            Game::logMsg("Physical buttons: %d push button(s) on this map, %d zone(s) at drawn buttons in %d big Use box(es), %d fire-box pane(s) to smash, %d charger(s) (palm held), %d big button(s) left to Use, %d at a valve wheel or lever (no finger press)",
+            Game::logMsg("Physical buttons: %d push button(s) on this map, %d zone(s) at drawn buttons in %d Use box(es), %d fire-box pane(s) to smash, %d charger(s) (palm held), %d big button(s) left to Use, %d at a valve wheel or lever (no finger press)",
                 static_cast<int>(s_buttons.size()), static_cast<int>(s_modelZones.size()), s_modelButtons, static_cast<int>(g_FirePanes.size()),
                 static_cast<int>(s_chargers.size()), s_bigSkipped, s_wheelSkipped);
             for (const ModelZone& z : s_modelZones)

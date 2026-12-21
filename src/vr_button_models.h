@@ -1,6 +1,7 @@
 #pragma once
 // Button models: the drawn buttons that sit inside a Use box too big to push
-// with a finger (vr_valves.cpp, PhysicalButtonServerTick). The map's Use box
+// with a finger, and the palm-sized ones (slam) in a Use box of any size
+// (vr_valves.cpp, PhysicalButtonServerTick). The map's Use box
 // is an invisible func_button around a strip or a whole machine (a vending
 // machine's 8 soda buttons in one 8x12x46 box, bm_c2a5c's two shutter
 // switches at either end of one 139 u strip, the microwave); the finger
@@ -31,8 +32,8 @@ namespace bmvr::buttonmodels
         // Shutter switch (static prop): the switch box at the bottom, not the
         // conduit pipe that runs up to z 48.75.
         { "shutterswitch01.mdl", { 0.f, -2.75f, -5.5f }, { 3.8f, 2.75f, 7.93f } },
-        // bm_c2a5d bunker door button on its desk console: whole model.
-        { "c1a4_powerconsole_button.mdl", { -1.23f, -1.23f, -0.44f }, { 1.23f, 1.23f, 0.44f } },
+        // Red emergency stop put on desk consoles (bm_c2a5d bunker door, bm_c1a4a lift, bm_c1a4d reactor): whole model.
+        { "c1a4_powerconsole_button.mdl", { -1.7f, -1.7f, -0.9f }, { 1.7f, 1.7f, 0.9f }, true },
         // Lift call post: the tilted button panel on top (z 16.3..28.5), not the post.
         { "lift_button.mdl", { -5.0f, -4.8f, 16.3f }, { 5.5f, 4.8f, 28.5f } },
         // Microwave: the control strip right of the door on the front (+x)
@@ -49,6 +50,26 @@ namespace bmvr::buttonmodels
         // once the glass pane in front is broken (vr_valves.cpp ModelZone::pane); the glass breaks by a hand / gun
         // smash (vent smash path), which already closes the door through the map's relay.
         { "wgh_firebutton.mdl", { -3.f, 3.f, -9.f }, { 3.f, 7.f, -3.f }, true },
+        // More palm-sized buttons (user 2026-12-22: "smash buttons", not the finger). Most sit in a small Use box, whose
+        // size says nothing about the button drawn (the HEV cabinet's 14x14x4.5, a 3 u wall button's 16x16x24): the
+        // model decides. Boxes = the button's mesh pieces with their ring, ~0.5 u wider.
+        // HEV cabinet panel (bm_c1a0a): the middle white knob (suit 2, the one its Use box is around), on its base.
+        { "hev_controlpanel.mdl", { 21.9f, -12.4f, 33.7f }, { 27.6f, -7.9f, 37.6f }, true },
+        // Desk console with the red emergency stop at the other end (bm_c1a4a, addons), and Blue Shift's desk console.
+        { "desk_console3.mdl", { 16.3f, -1.2f, 8.1f }, { 20.4f, 2.5f, 11.6f }, true },
+        { "bs_desk_console1.mdl", { -16.1f, -1.6f, 7.f }, { -10.9f, 3.4f, 11.5f }, true },
+        // Rocket launch (bm_c2a2c), Gargantua static discharge (bm_c2a1a), laser fire consoles (bm_c2a4g).
+        { "oar_launch_console.mdl", { 24.6f, -2.3f, 15.2f }, { 28.7f, 2.3f, 19.9f }, true },
+        { "pu_gargkill_console_v2.mdl", { -2.5f, 0.1f, 33.6f }, { 2.5f, 5.1f, 36.7f }, true },
+        { "qe_auxconsole.mdl", { -2.5f, 2.2f, 35.6f }, { 2.5f, 6.8f, 39.6f }, true },
+        // Surgery button (bm_c2a4f), emergency tesla discharge (bm_c2a4e / c2a4f).
+        { "qe_dissection_control.mdl", { -16.3f, -2.2f, 34.4f }, { -11.7f, 2.2f, 38.6f }, true },
+        { "qe_teslaconsole.mdl", { -5.f, -17.f, 3.4f }, { 5.f, -7.1f, 7.4f }, true },
+        // Storm drain console, HATCH RELEASE (bm_c2a5b, c2a5c; front = -y): the plate with the red button.
+        { "st_drain_bottomconsole.mdl", { 15.6f, -3.3f, -1.6f }, { 21.6f, -1.f, 4.4f }, true },
+        // Xen survey box door (Blue Shift), Hazard Course door button.
+        { "bs_xen_survey_modbox_door_button.mdl", { 0.f, -3.5f, -3.5f }, { 2.7f, 3.5f, 3.5f }, true },
+        { "fnahc_button.mdl", { -2.4f, -2.4f, 0.f }, { 2.4f, 2.4f, 1.7f }, true },
     };
     inline constexpr int kCount = static_cast<int>(sizeof(kModels) / sizeof(kModels[0]));
 
