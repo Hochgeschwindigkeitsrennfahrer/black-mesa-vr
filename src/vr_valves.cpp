@@ -3946,10 +3946,11 @@ namespace
         if (!prop && !ClassIs(map, "CBreakable"))
             return false;
         const char* name = nullptr;
-        if (!ReadBytes(ent, prop ? FieldOf(map, "m_ModelName", kFieldModelName) : FieldOf(map, "m_iName", kFieldString), &name, 4) || !name)
+        if (!ReadBytes(ent, prop ? FieldOf(map, "m_ModelName", kFieldModelName) : FieldOf(map, "m_iName", kFieldString), &name, 4))
             return false;
+        // Most fire-box panes have no name (13 of 18): found by index, before the name is asked for.
         bool vent = !prop && std::find(g_FirePanes.begin(), g_FirePanes.end(), index) != g_FirePanes.end();
-        if (!vent)
+        if (!vent && name)
         {
             BMVR_TRY { vent = NameHasVent(name); }
             __except (EXCEPTION_EXECUTE_HANDLER) { vent = false; }
