@@ -630,6 +630,7 @@ namespace bmvr
     float g_DoorPushHand = 1.f, g_DoorPushGun = 1.f, g_DoorPushBody = 1.f;
     float g_DoorPushGapHu = 3.f, g_DoorBodyGapHu = 19.f;
     float g_DoorFriction = 1.8f, g_DoorDrag = 15.f, g_DoorMaxSpeed = 360.f;
+    float g_DoorBarKick = 1.5f;
     bool g_PhysicalDoors = false;    // developer row (BETAS section, hidden for players since 2026-12-20), off by default (user 2026-12-18: first pass, door01_left single doors; 2026-12-21: the five most common lever-handle kinds, double doors, locked doors)
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
@@ -2270,7 +2271,8 @@ namespace bmvr
                     { "DoorPushHand", &g_DoorPushHand, 0.f, 3.f }, { "DoorPushGun", &g_DoorPushGun, 0.f, 3.f },
                     { "DoorPushBody", &g_DoorPushBody, 1.f, 3.f }, { "DoorPushGapHu", &g_DoorPushGapHu, 0.f, 8.f },
                     { "DoorBodyGapHu", &g_DoorBodyGapHu, 16.f, 40.f }, { "DoorFriction", &g_DoorFriction, 0.f, 8.f },
-                    { "DoorDrag", &g_DoorDrag, 0.f, 120.f }, { "DoorMaxSpeed", &g_DoorMaxSpeed, 30.f, 720.f } };
+                    { "DoorDrag", &g_DoorDrag, 0.f, 120.f }, { "DoorMaxSpeed", &g_DoorMaxSpeed, 30.f, 720.f },
+                    { "DoorBarKick", &g_DoorBarKick, 0.f, 4.f } };
                 const float v = static_cast<float>(atof(val));
                 for (const R& r : kR)
                     if (std::strcmp(n, r.n) == 0 && v >= r.lo && v <= r.hi)

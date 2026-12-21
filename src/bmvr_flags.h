@@ -1356,6 +1356,7 @@ namespace bmvr
     extern float g_DoorPushHand, g_DoorPushGun, g_DoorPushBody;
     extern float g_DoorPushGapHu, g_DoorBodyGapHu;
     extern float g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed;
+    extern float g_DoorBarKick;   // push bar: x the hand's speed the door swings off with
     inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors; }
     // Push small buttons by finger (player row "Physical small buttons", beta,
     // default on; vr_valves.cpp PhysicalButton*): an empty hand near a usable

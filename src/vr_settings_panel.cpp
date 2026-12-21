@@ -284,6 +284,7 @@ namespace
             { "Door push: body strength", RowKind::Number, "DoorPushBody", nullptr, &bmvr::g_DoorPushBody, 0.1f, 1.f, 3.f, "%.1fx" },
             { "Door push: hand / gun gap", RowKind::Number, "DoorPushGapHu", nullptr, &bmvr::g_DoorPushGapHu, 0.5f, 0.f, 8.f, "%.1f u" },
             { "Door push: body distance", RowKind::Number, "DoorBodyGapHu", nullptr, &bmvr::g_DoorBodyGapHu, 1.f, 16.f, 40.f, "%.0f u" },
+            { "Push bar: smash strength", RowKind::Number, "DoorBarKick", nullptr, &bmvr::g_DoorBarKick, 0.25f, 0.f, 4.f, "%.2fx" },
             { "Door swing: slowdown", RowKind::Number, "DoorFriction", nullptr, &bmvr::g_DoorFriction, 0.2f, 0.f, 8.f, "%.1f /s" },
             { "Door swing: drag", RowKind::Number, "DoorDrag", nullptr, &bmvr::g_DoorDrag, 5.f, 0.f, 120.f, "%.0f deg/s²" },
             { "Door swing: top speed", RowKind::Number, "DoorMaxSpeed", nullptr, &bmvr::g_DoorMaxSpeed, 30.f, 30.f, 720.f, "%.0f deg/s" },
@@ -1054,7 +1055,7 @@ namespace
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
             "PhysicalDoors",   // user 2026-12-20: developer toggle, off, hidden from players
             "LadderPullOver",  // user 2026-12-20: developer row, off; shown to a player who turned it on (DevRowShownChanged)
-            "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed",
+            "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "ThrowByWeight", "ThrowBreaksCrates", "ThrowCrateEnergyScale", "CarryCrateEnergyScale", "CrateRearmFirstImpact", "LetGoPassesHands", "CarryFlareScale", "CarryFlareTilt", "CarryFlareSideTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareIndexCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "McDupSkip", "HandoffThread", "HelperReadWaitMs", "HelperWaitStopsEarly", "HelperPhaseMode", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
@@ -2513,7 +2514,7 @@ namespace
             return !g_PhysicalValves && !g_PhysicalLevers;
         if (is({ "ValveHandTurnDeg" }))
             return !g_PhysicalValves;
-        if (is({ "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed" }))
+        if (is({ "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick" }))
             return !g_PhysicalDoors;
         if (is({ "PhysicalXenLevers" }))
             return !g_PhysicalLevers;
