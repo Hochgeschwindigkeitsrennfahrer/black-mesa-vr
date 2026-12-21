@@ -1575,8 +1575,10 @@ namespace
         // rim and turns with it. The glove's pose found at the grab is kept
         // in the rim's frame (along the rim, wheel axis) for the whole hold,
         // so twisting the controller during a turn cannot flip it; a new
-        // grab (hand over hand) takes the controller's pose again. Levers:
-        // no wheel axis, the glove follows the controller as before.
+        // grab (hand over hand) takes the controller's pose again. Door
+        // handles the same way: LadderRungGrip gives the door's face normal as
+        // the axis (roll / tilt grip tuning shows at the next grab). Levers:
+        // no axis, the glove follows the controller as before.
         {
             static float s_rel[2][3][3];
             static bool s_relOk[2] = { false, false };

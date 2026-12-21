@@ -21520,7 +21520,13 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         if (eitherWay)
             *eitherWay = true;
         if (wheelAxis)
-            *wheelAxis = valve.wheelAxis;
+        {
+            // Door handle: the glove's pose at the grab is kept in the handle's
+            // frame (bar + face normal) for the whole hold, as on a wheel's rim
+            // (user 2026-12-21: tilting the controller past square turned the
+            // hand 180 degrees on the handle). It turns with handle and door.
+            *wheelAxis = valve.door ? leverOut : valve.wheelAxis;
+        }
         // Lever (user 2026-12-07: fine at the bottom, the fist went into the
         // big power switch handle halfway and at the top): the fist's centre
         // moved in the player's view frame at the handle, turned / tilted,

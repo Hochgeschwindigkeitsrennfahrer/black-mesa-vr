@@ -1521,7 +1521,7 @@ public:
         Vector rim{};         // held point on the rim's centre line (turns with the wheel)
         Vector world{};       // controller drawn here (rim + LadderHandBack toward the player)
         Vector tangent{};     // along the rim at the pin (sign: WrapGloveOnRung picks by the knuckles)
-        Vector wheelAxis{};   // wheel: its turning axis (the glove turns with the rim); lever: zero
+        Vector wheelAxis{};   // wheel: its turning axis (the glove turns with the rim); lever: zero (door handles: LadderRungGrip gives the face normal)
         Vector hub{};         // wheel: disc centre (valve grip tuning: rim out)
         Vector front{};       // wheel: its axis signed toward the player (valve grip tuning: toward you)
         float hapticDeg = 0.f;
