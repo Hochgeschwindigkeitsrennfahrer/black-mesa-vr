@@ -1416,10 +1416,20 @@ public:
     void PhysicalButtonStep();
     void PhysicalButtonServerTick(void* player);
     // Glove index-finger point for that physical hand, 0 (off) .. 1 (pointing).
-    float ButtonPointAmount(bool physicalLeft) const { return m_ButtonPoint[physicalLeft ? 0 : 1].load(std::memory_order_relaxed); }
+    // A push-bar door's bar in reach (m_DoorBarPalm) counts too: the charger's flat hand.
+    float ButtonPointAmount(bool physicalLeft) const
+    {
+        const int h = physicalLeft ? 0 : 1;
+        return std::max(m_ButtonPoint[h].load(std::memory_order_relaxed), m_DoorBarPalm[h].load(std::memory_order_relaxed));
+    }
     std::atomic<float> m_ButtonPoint[2]{};
-    // The button in reach is a big one (flat hand + palm press instead of the finger).
-    bool ButtonFlatHand(bool physicalLeft) const { return m_ButtonFlat[physicalLeft ? 0 : 1].load(std::memory_order_relaxed); }
+    std::atomic<float> m_DoorBarPalm[2]{};   // flat hand toward a door's push bar, 0..1 (vr_valves.cpp, PhysicalValveStep)
+    // The button in reach is a big one (flat hand + palm press instead of the finger), or a door's push bar.
+    bool ButtonFlatHand(bool physicalLeft) const
+    {
+        const int h = physicalLeft ? 0 : 1;
+        return m_ButtonFlat[h].load(std::memory_order_relaxed) || m_DoorBarPalm[h].load(std::memory_order_relaxed) > m_ButtonPoint[h].load(std::memory_order_relaxed);
+    }
     std::atomic<bool> m_ButtonFlat[2]{};
     // Charger (server = client entity index) this physical hand's palm rests on, 0 = none (charger haptics).
     std::atomic<int> m_ChargerPalm[2]{};

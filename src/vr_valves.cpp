@@ -90,6 +90,8 @@ namespace
         float doorRel = 0.f;      // ... and the yaw off shut the hands hold it at (client prediction, sent absolute)
         int pushIndex = 0;        // door an open hand pushes (off shut only), and the turn not yet applied
         float pushDeg = 0.f;
+        int barIndex = 0;         // push-bar door whose bar a hand / the gun presses in, and how far (0..1)
+        float barPress = 0.f;
     } g_Shared;
 
     // Server entities the hands turn (valve wheels, lever buttons), for the
@@ -547,9 +549,23 @@ namespace
         float width, pivotX, pivotZ, yPos, yNeg, arm, rootF, rootL;
         int seqIdle, seqOpen;
         const float* frameDeg; int frameCount, frame0, frames;
+        // Door frame: the code works in a frame where the door runs along
+        // its left from the hinge (door01_left's). axisOff = that frame's
+        // yaw minus the entity's (oc_door_l runs along the entity's back:
+        // +90; oc_door_r along its front: -90). slabMid / zMid: the slab's
+        // middle across (door frame forward) and up from the origin.
+        float axisOff = 0.f, slabMid = 0.f, zMid = 0.f;
+        // Push bar (2026-12-21, user: fire exit doors): no handle to grip;
+        // the bar across one face (side barSide = sign of door-frame
+        // forward) from barA0 to barA1 along the door, barZ0..barZ1 up,
+        // its outside barOut from the door plane, pressed in barTravel by
+        // its "open" frames. Pressed past the unlatch, a push opens the door.
+        bool pushBar = false;
+        float barA0 = 0.f, barA1 = 0.f, barZ0 = 0.f, barZ1 = 0.f, barOut = 0.f, barTravel = 0.f, barSide = 1.f;
         float handleMax() const { return frameDeg[frameCount - 1]; }
         float unlatch() const { return 0.6f * handleMax(); }
     };
+    constexpr float kBarPress[] = { 0.f, 0.5f, 1.f };   // oc_door push bar: press 0..1 over "open" frames 6..8 (in 1.2 u at frame 8)
     constexpr int kDoor01N = static_cast<int>(sizeof(kDoor01Deg) / sizeof(kDoor01Deg[0]));
     constexpr int kBsDoorN = static_cast<int>(sizeof(kBsDoorDeg) / sizeof(kBsDoorDeg[0]));
     constexpr DoorModel kDoorModels[] = {
@@ -562,6 +578,17 @@ namespace
         { "bs_metaldoor01_window_rgt.mdl", "bs_generic/bs_metaldoor01_window_rgt.mdl", "bs_metaldoor01.mdl", 52.4f, 46.93f, -7.65f, 4.15f, -5.15f, 4.29f, 0.f, 0.f, 0, 3, kBsDoorDeg, kBsDoorN, 0, 11 },
         { "bs_metaldoor01_window_big_lft.mdl", "bs_generic/bs_metaldoor01_window_big_lft.mdl", "bs_metaldoor01.mdl", 52.4f, 46.93f, -7.65f, 5.15f, -4.15f, 4.29f, 0.f, 0.f, 0, 3, kBsDoorDeg, kBsDoorN, 0, 11 },
         { "bs_metaldoor01_window_big_rgt.mdl", "bs_generic/bs_metaldoor01_window_big_rgt.mdl", "bs_metaldoor01.mdl", 52.4f, 46.93f, -7.65f, 4.15f, -5.15f, 4.29f, 0.f, 0.f, 0, 3, kBsDoorDeg, kBsDoorN, 0, 11 },
+        // Fire exit doors with a push bar (oc_door_l / _r: 220 in BM + BS +
+        // HC + addons, 133 of them in pairs; measured with tools/mdl_anim.py
+        // 2026-12-21). Origin at the floor, slab 4.67 thick on the bar's
+        // side of the hinge plane; bar 2.6..45.3 along, 48..52.7 up, outside
+        // 7.05 out, in 1.19 at "open" frame 8 of 18. The other face is bare
+        // (Use, or a push once the door is off shut). Hardware does not
+        // matter (the bar is in the mesh).
+        { "oc_door_l.mdl", "props_doors/oc_door_l.mdl", "oc_door.mdl", 48.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0, 2, kBarPress, 3, 6, 18,
+            90.f, 2.33f, 54.f, true, 2.6f, 45.3f, 48.f, 52.7f, 7.05f, 1.19f, 1.f },
+        { "oc_door_r.mdl", "props_doors/oc_door_r.mdl", "oc_door.mdl", 48.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0, 2, kBarPress, 3, 6, 18,
+            -90.f, -2.33f, 54.f, true, 2.6f, 45.3f, 48.f, 52.7f, 7.05f, 1.19f, -1.f },
     };
     constexpr int kDoorModelCount = static_cast<int>(sizeof(kDoorModels) / sizeof(kDoorModels[0]));
     constexpr int kDoorTuneBase = 16;          // lever_tune model index of kDoorModels[0] (after kLeverModels)
@@ -1423,10 +1450,10 @@ namespace
         {
             ++s_logs;
             Game::logMsg("Physical doors: door model entity: %s (hardware %d, partner %s, master %s, flags 0x%X)",
-                why ? why : hardware != 1 ? "not a lever handle" : (flags & kSfDoorIgnoreUse) ? "ignores Use" : slaveNamed || master != 0xFFFFFFFFu ? "ok, double door" : "ok",
+                why ? why : hardware != 1 && !kDoorModels[*model].pushBar ? "not a lever handle" : (flags & kSfDoorIgnoreUse) ? "ignores Use" : slaveNamed || master != 0xFFFFFFFFu ? "ok, double door" : "ok",
                 hardware, slaveNamed ? "named" : "none", master != 0xFFFFFFFFu ? "set" : "none", static_cast<unsigned>(flags));
         }
-        return !why && hardware == 1 && !(flags & kSfDoorIgnoreUse);
+        return !why && (hardware == 1 || kDoorModels[*model].pushBar) && !(flags & kSfDoorIgnoreUse);
     }
 
     // The handle drawn at a turn: the "open" sequence held still at that
@@ -1868,6 +1895,8 @@ void VR::PhysicalValveServerTick(void* player)
     float doorRelWant;
     int pushIndex;
     float pushDeg;
+    int barIndex;
+    float barPress;
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         held[0] = g_Shared.held[0];
@@ -1883,6 +1912,8 @@ void VR::PhysicalValveServerTick(void* player)
         pushDeg = g_Shared.pushDeg;
         g_Shared.pushIndex = 0;
         g_Shared.pushDeg = 0.f;
+        barIndex = g_Shared.barIndex;
+        barPress = g_Shared.barPress;
     }
 
     std::vector<ValveInfo> infos;
@@ -2300,7 +2331,9 @@ void VR::PhysicalValveServerTick(void* player)
         const float lo = r.locked ? r.rel : r.lo, hi = r.locked ? r.rel : r.hi;
         // Handle: the hand's press while held; let go, it springs up.
         float want = 0.f;
-        if (d.held && !d.stuck && doorIndex == index)
+        if (dm.pushBar)
+            want = barIndex == index ? std::clamp(barPress, 0.f, dm.handleMax()) : std::max(0.f, d.handleDeg - 4.f * dt);   // springs out in 1/4 s
+        else if (d.held && !d.stuck && doorIndex == index)
             want = std::clamp(doorHandleDeg, 0.f, dm.handleMax());
         else if (!d.held)
             want = std::max(0.f, d.handleDeg - 400.f * dt);
@@ -2311,13 +2344,13 @@ void VR::PhysicalValveServerTick(void* player)
             const bool wasFree = d.handleDeg >= dm.unlatch();
             d.handleDeg = want;
             SetDoorHandle(m_Game, ent, dm, d, want);
-            if (r.locked && d.held && !d.rattled && d.handleDeg >= dm.unlatch())
+            if (r.locked && (d.held || dm.pushBar) && !d.rattled && d.handleDeg >= dm.unlatch())
             {
                 d.rattled = true;
                 buzz = index;   // the handle stops against the lock
                 const bool used = SendInputOk(ent, "Use", player);
                 if (d.logs++ < kDoorLogs)
-                    Game::logMsg("Door %d: handle down on a LOCKED door (%.0f deg): Use sent%s", index, d.handleDeg, used ? "" : " (refused)");
+                    Game::logMsg("Door %d: %s on a LOCKED door (%.2f): Use sent%s", index, dm.pushBar ? "push bar in" : "handle down", d.handleDeg, used ? "" : " (refused)");
             }
             else if (d.handleDeg < 0.3f * dm.handleMax())
                 d.rattled = false;   // back up: the next press rattles again
@@ -2325,7 +2358,7 @@ void VR::PhysicalValveServerTick(void* player)
             {
                 buzz = index;   // the latch clicks free / back
                 if (d.logs++ < kDoorLogs)
-                    Game::logMsg("Door %d: handle %s (%.0f deg)", index, wasFree ? "up: latched" : "down: unlatched", d.handleDeg);
+                    Game::logMsg("Door %d: %s %s (%.2f)", index, dm.pushBar ? "push bar" : "handle", wasFree ? "out: latched" : "in: unlatched", d.handleDeg);
             }
         }
         // Swing: the hand on the handle, or an open hand / the gun pushing it
@@ -2343,7 +2376,7 @@ void VR::PhysicalValveServerTick(void* player)
         else if (!d.held && idleState && pushIndex == index && pushDeg != 0.f)
         {
             input = pushDeg;
-            canSwing = fabsf(r.rel) >= 0.5f;
+            canSwing = fabsf(r.rel) >= 0.5f || d.handleDeg >= dm.unlatch();   // shut: a push bar pressed in frees the latch
         }
         const bool driven = canSwing;
         bool pushed = canSwing && !d.held;
@@ -2363,7 +2396,7 @@ void VR::PhysicalValveServerTick(void* player)
         // The body pushes a free door away (walking into it), instead of being stopped by it.
         if (free && !d.held)
         {
-            const float yawNow = r.closed[1] + r.rel + input + 90.f;
+            const float yawNow = r.closed[1] + r.rel + input + 90.f + dm.axisOff;
             const float bodyGap = bmvr::g_DoorBodyGapHu;
             if (DoorHitsBody(r.origin, yawNow, dm.width, playerPos, bodyGap))
             {
@@ -2418,7 +2451,7 @@ void VR::PhysicalValveServerTick(void* player)
         }
         // In the player's box: the body passes (hysteresis: clear by a few units first).
         {
-            const float yaw = r.closed[1] + rel + 90.f;
+            const float yaw = r.closed[1] + rel + 90.f + dm.axisOff;
             const bool in = d.passable ? DoorHitsBody(r.origin, yaw, dm.width, playerPos, kDoorBodyOutHu)
                                        : fabsf(rel) >= kDoorLatchDeg && DoorHitsBody(r.origin, yaw, dm.width, playerPos, kDoorBodyInHu);
             DoorLetsBodyThrough(ent, d, in);
@@ -2482,7 +2515,7 @@ void VR::PhysicalValveServerTick(void* player)
             vi.axisDeg = r.closed[1] + rel;
             vi.pos = hi > lo ? (rel - lo) / (hi - lo) : 0.f;
             vi.radius = dm.width;
-            QAngle::AngleVectors(QAngle(r.ang[0], r.closed[1] + rel, r.ang[2]), &vi.hF, &vi.hR, &vi.hU);
+            QAngle::AngleVectors(QAngle(r.ang[0], r.closed[1] + rel + dm.axisOff, r.ang[2]), &vi.hF, &vi.hR, &vi.hU);   // the door frame
             vi.handleDeg = d.handleDeg;
             vi.doorRel = rel;
             vi.doorLo = lo;   // locked: lo = hi = now (the client's prediction does not swing it either)
@@ -2531,6 +2564,8 @@ void VR::PhysicalValveStep()
         g_Shared.doorHandleDeg = 0.f;
         g_Shared.pushIndex = 0;
         g_Shared.pushDeg = 0.f;
+        g_Shared.barIndex = 0;
+        g_Shared.barPress = 0.f;
     };
     if (!bmvr::PhysicalValvesOrLevers() || !m_Game)
     {
@@ -2593,6 +2628,11 @@ void VR::PhysicalValveStep()
     };
     // Door: the face whose handle is nearer the hand, and how far.
     auto doorNearSide = [&](const ValveInfo& v, const Vector& hand, float& dist) {
+        if (kDoorModels[std::clamp(v.model - kDoorTuneBase, 0, kDoorModelCount - 1)].pushBar)
+        {
+            dist = 1e9f;   // no handle: the bar is pressed, not gripped
+            return 0;
+        }
         const float d0 = (hand - doorHandle(v, 0).grip).Length(), d1 = (hand - doorHandle(v, 1).grip).Length();
         dist = std::min(d0, d1);
         return d0 <= d1 ? 0 : 1;
@@ -3021,6 +3061,47 @@ void VR::PhysicalValveStep()
             }
         }
     }
+    // Push bars: the deepest press of a hand / the gun into a bar (the
+    // controller point, not the drawn glove: the hand solid stops at the bar).
+    int barIndex = 0;
+    float barPress = 0.f;
+    bool barNear[2] = { false, false };   // a hand reaching for a bar: the charger's flat hand
+    for (int h = 0; h < kPushPoints; ++h)
+        for (const ValveInfo& v : infos)
+        {
+            const DoorModel& dm = kDoorModels[std::clamp(v.model - kDoorTuneBase, 0, kDoorModelCount - 1)];
+            if (!ptValid[h] || !v.door || !dm.pushBar)
+                continue;
+            const Vector d = pts[h] - v.origin;
+            const float a = d.Dot(v.hR * -1.f), out = d.Dot(v.hF) * dm.barSide, up = d.Dot(v.hU);
+            if (a < dm.barA0 - 2.f || a > dm.barA1 + 2.f || up < dm.barZ0 - 8.f || up > dm.barZ1 + 8.f || out < 0.f)
+                continue;
+            if (h < 2 && out < dm.barOut + 10.f && fabsf(v.doorRel) < 30.f)
+                barNear[h] = true;
+            if (up < dm.barZ0 - 5.f || up > dm.barZ1 + 5.f)
+                continue;
+            // In from the bar's outside (+1 u for the palm), over twice the
+            // bar's real travel (1.2 u is too fine to feel).
+            const float press = std::clamp((dm.barOut + 1.f - out) / (2.f * dm.barTravel), 0.f, 1.f);
+            if (press > barPress && (!barIndex || barIndex == v.index))
+            {
+                barIndex = v.index;
+                barPress = press;
+            }
+        }
+    {
+        // Into the flat hand in ~0.1 s, out in ~0.2 s (as at a charger).
+        static ULONGLONG s_barMs = 0;
+        const ULONGLONG nowMs = GetTickCount64();
+        const float bdt = s_barMs ? std::min(0.1f, (nowMs - s_barMs) / 1000.f) : 0.f;
+        s_barMs = nowMs;
+        for (int h = 0; h < 2; ++h)
+        {
+            float amt = m_DoorBarPalm[h].load(std::memory_order_relaxed);
+            amt = barNear[h] ? std::min(1.f, amt + bdt * 10.f) : std::max(0.f, amt - bdt * 5.f);
+            m_DoorBarPalm[h].store(amt, std::memory_order_relaxed);
+        }
+    }
     int pushIndex = 0;
     float pushDeg = 0.f;
     for (int h = 0; h < kPushPoints; ++h)
@@ -3030,12 +3111,14 @@ void VR::PhysicalValveStep()
         if (ptValid[h])
             for (const ValveInfo& v : infos)
             {
-                if (!v.door || fabsf(v.doorRel) < 0.5f)
-                    continue;
                 const int m = std::clamp(v.model - kDoorTuneBase, 0, kDoorModelCount - 1);
+                const DoorModel& dm = kDoorModels[m];
+                // Shut: only a push bar pressed in (the server's press) lets a push through.
+                if (!v.door || (fabsf(v.doorRel) < 0.5f && !(dm.pushBar && v.handleDeg >= dm.unlatch())))
+                    continue;
                 const Vector d = pts[h] - v.origin;
-                const float a = d.Dot(v.hR * -1.f), across = d.Dot(v.hF), up = d.Dot(v.hU);
-                if (a < 4.f || a > kDoorModels[m].width + 2.f || fabsf(up) > 56.f || fabsf(across) > 12.f)
+                const float a = d.Dot(v.hR * -1.f), across = d.Dot(v.hF) - dm.slabMid, up = d.Dot(v.hU) - dm.zMid;
+                if (a < 4.f || a > dm.width + 2.f || fabsf(up) > 56.f || fabsf(across) > 12.f)
                     continue;
                 hit = &v;
                 along = a;
@@ -3055,6 +3138,11 @@ void VR::PhysicalValveStep()
         const float margin = atan2f(bmvr::g_DoorPushGapHu, along) * 57.2958f;
         if (s_pushSide[h] == 0)
             s_pushSide[h] = beta > margin ? 1 : beta < -margin ? -1 : 0;
+        // A shut push-bar door: the push comes from the bar's face (the hand
+        // may already be inside the push gap when the bar frees the latch).
+        const DoorModel& hm = kDoorModels[std::clamp(hit->model - kDoorTuneBase, 0, kDoorModelCount - 1)];
+        if (s_pushSide[h] == 0 && hm.pushBar && fabsf(hit->doorRel) < 0.5f)
+            s_pushSide[h] = hm.barSide > 0.f ? -1 : 1;
         float push = 0.f;
         if (s_pushSide[h] > 0 && beta < margin)
             push = beta - margin;
@@ -3078,6 +3166,8 @@ void VR::PhysicalValveStep()
             g_Shared.pushIndex = pushIndex;
             g_Shared.pushDeg = pushDeg;   // the door's offset to the hand now (not a sum: the server applies the latest)
         }
+        g_Shared.barIndex = barIndex;
+        g_Shared.barPress = barPress;
         g_Shared.held[0] = m_ValvePin[0].valid ? m_ValvePin[0].index : 0;
         g_Shared.held[1] = m_ValvePin[1].valid ? m_ValvePin[1].index : 0;
         // Door handle: the hands on a door, the deeper press.
