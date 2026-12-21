@@ -93,6 +93,8 @@ namespace
         int pushIndex = 0;        // door an open hand pushes (off shut only), and the turn not yet applied
         float pushDeg = 0.f;
         float barKick = 0.f;      // deg/s the bar was struck with (barIndex's door), once per press
+        int throwIndex = 0;       // door whose handle was just let go, and the speed it swings on with (deg/s), once per release
+        float throwVel = 0.f;
         int barIndex = 0;         // push-bar door whose bar a hand / the gun presses in, and how far (0..1)
         float barPress = 0.f;
     } g_Shared;
@@ -1924,6 +1926,8 @@ void VR::PhysicalValveServerTick(void* player)
     int barIndex;
     float barPress;
     float barKick;
+    int throwIndex;
+    float throwVel;
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         held[0] = g_Shared.held[0];
@@ -1943,6 +1947,10 @@ void VR::PhysicalValveServerTick(void* player)
         barPress = g_Shared.barPress;
         barKick = g_Shared.barKick;
         g_Shared.barKick = 0.f;
+        throwIndex = g_Shared.throwIndex;
+        throwVel = g_Shared.throwVel;
+        g_Shared.throwIndex = 0;
+        g_Shared.throwVel = 0.f;
     }
 
     std::vector<ValveInfo> infos;
@@ -2364,8 +2372,14 @@ void VR::PhysicalValveServerTick(void* player)
         else if (!nowHeld && d.held)
         {
             d.held = false;
+            // Swings on with the speed the hand had it at (PhysicalValveStep). The per-tick speed below halves and
+            // settles while held, so a hand slowing as the fingers open left next to none (user 2026-12-21: brake-y).
+            const float settled = d.vel;
+            if (throwIndex == index && !d.stuck && !r.locked && (throwVel * d.vel <= 0.f || fabsf(throwVel) > fabsf(d.vel)))
+                d.vel = std::clamp(throwVel, -bmvr::g_DoorMaxSpeed, bmvr::g_DoorMaxSpeed);
             if (d.logs++ < kDoorLogs)
-                Game::logMsg("Door let go: %d at %.1f deg from shut", index, r.rel);
+                Game::logMsg("Door let go: %d at %.1f deg from shut, swings on at %.0f deg/s (tick speed %.0f)%s", index, r.rel, d.vel, settled,
+                    d.passable ? ", in the body" : "");
         }
         else if (d.held && !d.stuck && !idleState)
         {
@@ -2456,7 +2470,15 @@ void VR::PhysicalValveServerTick(void* player)
             input = d.vel * dt;
         // Free (off shut, nothing holds it, not in the body): coasts on.
         const bool free = !d.held && idleState && fabsf(r.rel) >= 0.5f && !d.passable;
-        if (!driven && !outruns && free && d.vel != 0.f)
+        // In the body (let go while stepping through): coasts on only away from the player.
+        bool clearing = false;
+        if (d.passable && !d.held && idleState && fabsf(r.rel) >= 0.5f)
+        {
+            const Vector toP = playerPos - r.origin;
+            const float y = (r.closed[1] + r.rel + 90.f + dm.axisOff) * 3.14159265f / 180.f;
+            clearing = (cosf(y) * toP.y - sinf(y) * toP.x) * d.vel < 0.f;   // player CCW of the door, swing CW (or the reverse)
+        }
+        if (!driven && !outruns && (free || clearing) && d.vel != 0.f)
         {
             input = d.vel * dt;
             canSwing = true;
@@ -2525,7 +2547,7 @@ void VR::PhysicalValveServerTick(void* player)
         // Momentum: from what moved it this tick; coasting slows down; stops at the ends / latched.
         if (dt > 0.f)
         {
-            if (!outruns && (driven || (pushed && !free)))
+            if (!outruns && driven)
                 d.vel = std::clamp(0.5f * d.vel + 0.5f * (rel - r.rel) / dt, -bmvr::g_DoorMaxSpeed, bmvr::g_DoorMaxSpeed);
             else if (d.held)
                 d.vel *= 0.6f;   // held still: settles (a throw keeps the last moves' speed)
@@ -2664,6 +2686,8 @@ void VR::PhysicalValveStep()
         g_Shared.barIndex = 0;
         g_Shared.barPress = 0.f;
         g_Shared.barKick = 0.f;
+        g_Shared.throwIndex = 0;
+        g_Shared.throwVel = 0.f;
     };
     if (!bmvr::PhysicalValvesOrLevers() || !m_Game)
     {
@@ -2774,6 +2798,23 @@ void VR::PhysicalValveStep()
     const bool gunOut = m_HasHeldWeapon && !m_EmptyHands;
     const int gunHandMode = static_cast<int>(bmvr::g_LadderGunHand + 0.5f);
 
+    // Held doors: where the hand had the door over the last ticks (the speed it is let go with).
+    struct Swing { float rel; double t; };
+    static Swing s_swing[2][16];
+    static unsigned s_swingN[2] = {};
+    static int s_throwDoor[2] = {};
+    static float s_throwVel[2] = {};
+    static double s_throwT[2] = {};
+    int throwIndex = 0;
+    float throwVel = 0.f;
+    double stepT = 0.0;
+    {
+        LARGE_INTEGER q{}, fq{};
+        QueryPerformanceCounter(&q);
+        QueryPerformanceFrequency(&fq);
+        stepT = double(q.QuadPart) / double(fq.QuadPart);
+    }
+
     float turn[2] = { 0.f, 0.f };
     for (int h = 0; h < 2; ++h)
     {
@@ -2833,9 +2874,11 @@ void VR::PhysicalValveStep()
                             if (s_syncLogs++ < 10)
                                 Game::logMsg("Door %d: hand's swing %.1f deg, server's door %.1f: back to the server's", pin.index, pin.doorRel, v->doorRel);
                             pin.doorRel = v->doorRel;
+                            s_swingN[h] = 0;   // a jump, not the hand's speed
                         }
                     }
                     pin.doorHandYaw = handYaw;
+                    s_swing[h][s_swingN[h]++ % 16] = { pin.doorRel, stepT };
                     Vector f{}, r{}, u{};
                     QAngle::AngleVectors(QAngle(pin.doorPitch, pin.doorClosedYaw + pin.doorRel, pin.doorRoll), &f, &r, &u);
                     const int m = std::clamp(v->model - kDoorTuneBase, 0, kDoorModelCount - 1);
@@ -2889,6 +2932,40 @@ void VR::PhysicalValveStep()
             if (why)
             {
                 pin.valid = false;
+                // A door let go by its last hand: the fastest it was swung over the last 0.15 s (as the push bar's
+                // strike), the way it was going at the end; held still that long, it stays put.
+                const ValvePin& other = m_ValvePin[1 - h];
+                if (pin.door && !pin.doorStuck && !(other.valid && other.index == pin.index))
+                {
+                    const unsigned n = std::min(s_swingN[h], 16u);
+                    auto at = [&](unsigned k) -> const Swing& { return s_swing[h][(s_swingN[h] - 1 - k) % 16]; };   // 0 = newest
+                    unsigned last = 0;
+                    while (last + 1 < n && stepT - at(last + 1).t <= 0.15)
+                        ++last;
+                    const float net = last ? at(0).rel - at(last).rel : 0.f;
+                    float fastest = 0.f;
+                    for (unsigned k = 0; k < last; ++k)
+                    {
+                        // Over 20 ms or more: one tick's tracking noise is not a throw.
+                        unsigned j = k + 1;
+                        while (j < last && at(k).t - at(j).t < 0.02)
+                            ++j;
+                        const double span = at(k).t - at(j).t;
+                        if (span < 0.01)
+                            break;
+                        const float v = (at(k).rel - at(j).rel) / static_cast<float>(span);
+                        if (v * net > 0.f && fabsf(v) > fabsf(fastest))
+                            fastest = v;
+                    }
+                    if (fabsf(fastest) > 10.f)
+                    {
+                        throwIndex = pin.index;
+                        throwVel = fastest * bmvr::g_DoorThrow;
+                        s_throwDoor[h] = pin.index;
+                        s_throwVel[h] = throwVel;
+                        s_throwT[h] = stepT;
+                    }
+                }
                 if (s_logs++ < 60)
                     Game::logMsg("Valve: %s hand lets go of entity %d (%s; hand at most %.1f units off the rim point)",
                         h == 0 ? "left" : "right", pin.index, why, pin.maxOff);
@@ -3022,6 +3099,7 @@ void VR::PhysicalValveStep()
                     pin.doorHandOff = DoorHandAngle(world[h], dh.rose, at->hR, at->hU) - at->handleDeg;
                     pin.doorHandle = at->handleDeg;
                     pin.doorRel = at->doorRel;
+                    s_swingN[h] = 0;
                     pin.doorHandYaw = DoorHandYaw(world[h], at->origin);
                     pin.doorClosedYaw = at->axisDeg - at->doorRel;
                     pin.doorLo = at->doorLo;
@@ -3326,6 +3404,9 @@ void VR::PhysicalValveStep()
             push = beta - margin;
         else if (s_pushSide[h] < 0 && beta > -margin)
             push = beta + margin;
+        // The hand that just let go does not stop the door it threw (pulled open, it swings at that hand).
+        if (h < 2 && s_throwDoor[h] == hit->index && stepT - s_throwT[h] < 0.3 && push * s_throwVel[h] < 0.f)
+            push = 0.f;
         if (push != 0.f && fabsf(push) < 60.f && (!pushIndex || pushIndex == hit->index))
         {
             // Strength rows: x the angle this point pushes the door (and so
@@ -3348,6 +3429,11 @@ void VR::PhysicalValveStep()
         g_Shared.barPress = barPress;
         if (barKick != 0.f)
             g_Shared.barKick = barKick;
+        if (throwIndex)
+        {
+            g_Shared.throwIndex = throwIndex;
+            g_Shared.throwVel = throwVel;
+        }
         g_Shared.held[0] = m_ValvePin[0].valid ? m_ValvePin[0].index : 0;
         g_Shared.held[1] = m_ValvePin[1].valid ? m_ValvePin[1].index : 0;
         // Door handle: the hands on a door, the deeper press.
