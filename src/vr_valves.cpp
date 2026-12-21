@@ -1494,7 +1494,11 @@ void VR::PhysicalValveServerTick(void* player)
         float tryDeg = 0.f;        // turn tried on a stuck wheel since the last locked sound
         ULONGLONG lastTryMs = 0;
         float target = 0.f;
+        bool floorLogged = false;  // "kept off the start" logged this grip
     };
+    // A held wheel turned back to the start stops here (0.002 of its travel,
+    // under half a degree on a 210-degree wheel); the release takes it to 0.
+    constexpr float kHeldFloor = 0.002f;
     static std::vector<int> s_valves;     // usable valve indices on this map
     static std::vector<RotWheel> s_rotWheels;   // valves that are buttons to the game (state kept across scans)
     static std::vector<int> s_covers;           // cover door props of lever cabinets (kLeverCover)
@@ -1947,6 +1951,7 @@ void VR::PhysicalValveServerTick(void* player)
             d->held = true;
             d->returning = false;
             d->tryDeg = 0.f;
+            d->floorLogged = false;
             d->stuck = w.locked || w.disabled;
             if (!d->stuck)
             {
@@ -1999,6 +2004,21 @@ void VR::PhysicalValveServerTick(void* player)
                 {
                     float t = d->target + w.scale * pendingDeg / w.moveDist;
                     t = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
+                    // Off the start, a held wheel stays off it until let go.
+                    // Position 0 makes the target report fully closed (a
+                    // func_movelinear at its start fires OnFullyClosed at
+                    // once), which maps use to close an area portal that only
+                    // the wheel's OnPressed opens; the game fires that once
+                    // per Use, and the grip is one Use. bm_c2a5b rollup door:
+                    // a wobble back to 0 at the start of the turn left the
+                    // far side undrawn while the door opened.
+                    if (t < kHeldFloor && d->target > 0.f)
+                    {
+                        t = kHeldFloor;
+                        if (!d->floorLogged && s_logs++ < 40)
+                            Game::logMsg("Valve: entity %d turned back to the start while held: kept at %.3f until let go", index, kHeldFloor);
+                        d->floorLogged = true;
+                    }
                     if (t != d->target)
                     {
                         d->target = t;
@@ -2018,6 +2038,13 @@ void VR::PhysicalValveServerTick(void* player)
             {
                 ClearLastUsed(ent);
                 d->returning = w.returnSpeed > 0.f && !(w.spawnflags & kSfToggle) && d->target > 0.f;
+                // Kept just off the start while held (kHeldFloor): the start
+                // now, so its outputs fire at the release.
+                if (!d->returning && d->target > 0.f && d->target <= kHeldFloor)
+                {
+                    d->target = 0.f;
+                    SendSetPosition(ent, player, 0.f);
+                }
             }
             d->stuck = false;
             if (s_logs++ < 40)
