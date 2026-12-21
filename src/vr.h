@@ -1361,10 +1361,18 @@ public:
         float holdLen = 0.f;        // current view limit (units), shrinks toward the base limit
         float leanUnits = 0.f;      // furthest lean past the hold limit since the last summary (RoomscaleLean)
         bool leanBlocked = false;   // ... and whether a head trace cut one short
+        Vector stickWish{0.f, 0.f, 0.f};   // the stick's wish velocity in the world (last CreateMove)
+        Vector closer{0.f, 0.f, 0.f};      // head offset added by RoomscaleCloser (tracking frame)
+        LONGLONG closerQpc = 0;            // its last step
+        bool closerOn = false;             // gliding toward something now (log)
     } m_Roomscale;
     // RoomscaleLean: how far (units, <= want) the head may go from above the
     // body along dir before a head-sized box hits something solid.
     float RoomscaleLeanFree(const Vector& headWorld, const Vector& h, float want);
+    void NoteStickWish(const Vector& wish) { m_Roomscale.stickWish = wish; }
+    // RoomscaleCloser: the change to the head offset (world) this frame: toward a low obstacle the stick pushes
+    // at, or back while walking away. h = the head offset now, vel = the body's velocity.
+    Vector RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, const Vector& h, const Vector& vel, bool haveVel, float yaw);
     // ProcessInput: grip state per hand (0 left, 1 right) for PhysicalLadderStep.
     void UpdateLadderGrips();
     std::atomic<bool> m_LadderGrip[2]{};

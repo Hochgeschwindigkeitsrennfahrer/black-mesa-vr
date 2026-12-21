@@ -10463,6 +10463,14 @@ void VR::RoomscaleFollow(const Vector& viewOrigin)
             body.x, body.y, moved.x, moved.y, h.x, h.y, yaw, m_HmdPosAbs.x, m_HmdPosAbs.y,
             m_HmdPosAbsZero.x, m_HmdPosAbsZero.y, now < r.wishUntilMs ? 1 : 0);
     }
+    {
+        const Vector add = RoomscaleCloserStep(body, viewOrigin, h, vel, haveVel, yaw);
+        if (add.x != 0.f || add.y != 0.f)
+        {
+            shiftZero(add * -1.f, "closer");
+            h = headOffset();
+        }
+    }
     // View near the body: past deadzone + 10 cm (walking into a wall, or the
     // body still catching up) the view stops; stepping back moves it again
     // at once.
@@ -10541,6 +10549,99 @@ void VR::RoomscaleFollow(const Vector& viewOrigin)
         r.leanBlocked = false;
         r.lastLogMs = now;
     }
+}
+
+Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, const Vector& h, const Vector& vel, bool haveVel, float yaw)
+{
+    RoomscaleState& r = m_Roomscale;
+    const Vector none(0.f, 0.f, 0.f);
+    LARGE_INTEGER qpc{}, freq{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&freq);
+    const float dt = r.closerQpc && freq.QuadPart ? static_cast<float>(double(qpc.QuadPart - r.closerQpc) / double(freq.QuadPart)) : 0.f;
+    r.closerQpc = qpc.QuadPart;
+    // Never more than the head offset there is (the body may have walked after the head since).
+    const float cl = r.closer.Length(), hl = h.Length();
+    if (cl > hl)
+        r.closer = cl > 0.01f ? r.closer * (hl / cl) : none;
+    if (!(dt > 0.f && dt < 0.1f) || !haveVel || !m_Game->m_EngineTrace || !m_Game->m_EngineClient)
+        return none;
+    auto toTracking = [&](Vector v) { PivotYaw(v, -yaw); return v; };
+    Vector dir = r.stickWish;
+    dir.z = 0.f;
+    const float push = dir.Length();
+    const int flags = m_Game->LocalPlayerFlags();
+    const bool stick = push > 60.f && m_GameplayEligible && !IsMenuUp();
+    bool gliding = false;
+    Vector add = none;
+    if (stick && bmvr::g_RoomscaleCloser && bmvr::g_RoomscaleLean && flags >= 0 && (flags & 1) && !(flags & 2))   // on the ground, standing
+    {
+        dir = dir * (1.f / push);
+        C_BaseEntity* player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
+        CTraceFilterSkipSelf filter(player, 0);
+        const float gap = bmvr::g_RoomscaleCloserGapCm * 0.01f * m_VRScale;
+        // A thin box at desk height (18..42 u up) from the middle of the body.
+        const Vector start(body.x, body.y, body.z + 30.f);
+        auto trace = [&](const Vector& d, float dist, CGameTrace& tr) {
+            tr.fraction = 1.f;
+            tr.startsolid = tr.allsolid = false;
+            Ray_t ray;
+            ray.Init(start, start + d * dist, Vector(-1.f, -1.f, -12.f), Vector(1.f, 1.f, 12.f));
+            m_Game->m_EngineTrace->TraceRay(ray, CONTENTS_SOLID | CONTENTS_MOVEABLE | CONTENTS_WINDOW | CONTENTS_GRATE, &filter, &tr);
+            return !tr.startsolid && !tr.allsolid && tr.fraction < 1.f;
+        };
+        // The player's box (16 u each way, never turned) touches within 23 u.
+        constexpr float kReachHu = 27.f;
+        CGameTrace hit{}, face{};
+        if (trace(dir, kReachHu, hit))
+        {
+            Vector in(-hit.plane.normal.x, -hit.plane.normal.y, 0.f);
+            const float flat = in.Length();
+            if (flat > 0.7f)
+            {
+                in = in * (1.f / flat);
+                // Pushed at squarely enough, and the body is stopped by it.
+                if (in.Dot(dir) > 0.5f && fabsf(vel.x * in.x + vel.y * in.y) < 15.f && trace(in, kReachHu, face))
+                {
+                    const float want = face.fraction * kReachHu - gap;
+                    const float have = h.x * in.x + h.y * in.y;
+                    // Low only: a head-sized box must get well past the face (a wall keeps its distance).
+                    const Vector past = in * (want + gap + 8.f);   // from above the body: LeanFree starts at head - past
+                    if (want > have + 0.05f
+                        && RoomscaleLeanFree(GetViewOriginUnshifted(viewOrigin) - h + past, past, want + gap + 8.f) >= want + gap + 7.f)
+                    {
+                        const float step = (std::min)(want - have, (std::min)(push, 60.f) * dt);
+                        add = in * step;
+                        gliding = true;
+                        if (!r.closerOn)
+                        {
+                            static int s_logs = 0;
+                            if (s_logs++ < 60)
+                                Game::logMsg("Roomscale: closer to a low obstacle %.1f u from the body: view %.1f -> %.1f u ahead of it", want + gap, have, want);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    r.closerOn = gliding;
+    if (gliding)
+    {
+        r.closer += toTracking(add);
+        return add;
+    }
+    // Walking on (away, or past it): the added offset goes again, at half the walking speed.
+    const float speed = sqrtf(vel.x * vel.x + vel.y * vel.y);
+    const float left = r.closer.Length();
+    if (stick && speed > 40.f && left > 0.01f)
+    {
+        const Vector back = r.closer * ((std::min)(left, 0.5f * speed * dt) / left);
+        r.closer = r.closer - back;
+        Vector w = back * -1.f;
+        PivotYaw(w, yaw);
+        return w;
+    }
+    return none;
 }
 
 float VR::RoomscaleLeanFree(const Vector& headWorld, const Vector& h, float want)

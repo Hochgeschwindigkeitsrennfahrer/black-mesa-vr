@@ -659,7 +659,9 @@ namespace bmvr
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
     float g_RoomscaleDeadzoneCm = 15.f;
     bool g_RoomscaleLean = true;         // lean over tables (user 2026-12-21), player row
-    float g_RoomscaleLeanCm = 60.f;      // developer row: how far the view may go past the body when leaning
+    float g_RoomscaleLeanCm = 90.f;      // developer row: how far the view may go past the body when leaning (60 until RoomscaleCloser used up to ~45 of it)
+    bool g_RoomscaleCloser = true;       // stand closer to desks (user 2026-12-21), player row
+    float g_RoomscaleCloserGapCm = 12.f; // developer row: distance kept to the desk
     bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
     int g_RoomscaleTrace = 0;
     float g_VmTunePitch = 0.f, g_VmTuneYaw = 0.f, g_VmTuneRoll = 0.f, g_VmTuneSupportCm = 0.f;
@@ -2173,6 +2175,14 @@ namespace bmvr
             }
             else if (std::strcmp(n, "RoomscaleLean") == 0)
                 g_RoomscaleLean = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "RoomscaleCloser") == 0)
+                g_RoomscaleCloser = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "RoomscaleCloserGapCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 5.f && v <= 40.f)
+                    g_RoomscaleCloserGapCm = v;
+            }
             else if (std::strcmp(n, "RoomscaleLeanCm") == 0)
             {
                 const float v = static_cast<float>(atof(val));
