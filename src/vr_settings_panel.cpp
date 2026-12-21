@@ -226,7 +226,8 @@ namespace
             // Grip a door handle, push it down, swing the door (vr_valves.cpp kDoorModels: lever-handle
             // doors, single or double, locked ones rattle). Default off (user 2026-12-18); developer row since 2026-12-20 (IsDevRow).
             { "Physical doors", RowKind::Toggle, "PhysicalDoors", &bmvr::g_PhysicalDoors, nullptr, 0, 0, 0, nullptr },
-            // Push small buttons with the index finger (vr_valves.cpp PhysicalButton*; big buttons stay on Use). Player row, beta,
+            // Push small buttons with the index finger (vr_valves.cpp PhysicalButton*); big Use boxes only at their drawn buttons
+            // (finger, or a flat-hand slam on big red console buttons and fire boxes; others on Use). Player row, beta,
             // default on (2026-12-14). The palm on health/HEV chargers is always on (user 2026-12-15), not under this row.
             { "Physical small buttons", RowKind::Toggle, "PhysicalSmallButtons", &bmvr::g_PhysicalSmallButtons, nullptr, 0, 0, 0, nullptr },
             // Push breakable vent covers / grates out with a flat hand or knock them out with the gun (vr_valves.cpp,
@@ -249,8 +250,8 @@ namespace
             // How far the fingertip goes into a small button's (invisible) Use box before it presses; -3 = just
             // before it, as before the hands passed those boxes (2026-12-18).
             { "Button finger: press depth", RowKind::Number, "ButtonPressDepth", nullptr, &bmvr::g_ButtonPressDepthCm, 0.5f, -3.f, 20.f, "%.1f cm" },
-            // Flat hand on chargers (developer rows, 2026-12-13). Big buttons are on Use again (kBigButtonsPhysical,
-            // 2026-12-14); their slam speed row (ButtonSlamSpeed) comes back with them.
+            // Flat hand on chargers and big buttons (developer rows, 2026-12-13). Big buttons: a flat-hand slam on the
+            // drawn button only (big red console buttons, fire boxes after the glass; 2026-12-21), at this hand speed.
             { "Charger hand: straighten", RowKind::Number, "ButtonFlatStraight", nullptr, &bmvr::g_ButtonFlatStraight, 0.05f, 0.f, 1.5f, "%.2f" },
             { "Charger hand: finger bend", RowKind::Number, "ButtonFlatBend", nullptr, &bmvr::g_ButtonFlatBendDeg, 2.f, -45.f, 90.f, "%.0f\xB0" },
             { "Charger hand: finger spread", RowKind::Number, "ButtonFlatSpread", nullptr, &bmvr::g_ButtonFlatSpreadDeg, 1.f, -20.f, 20.f, "%.0f\xB0" },
@@ -260,6 +261,7 @@ namespace
             { "Charger palm: right", RowKind::Number, "ButtonPalmSide", nullptr, &bmvr::g_ButtonPalmSideCm, 0.5f, -15.f, 15.f, "%.1f cm" },
             { "Charger palm: up", RowKind::Number, "ButtonPalmUp", nullptr, &bmvr::g_ButtonPalmUpCm, 0.5f, -15.f, 15.f, "%.1f cm" },
             { "Charger palm: size", RowKind::Number, "ButtonPalmRadius", nullptr, &bmvr::g_ButtonPalmRadiusCm, 0.5f, 0.5f, 15.f, "%.1f cm" },
+            { "Big button: slam speed", RowKind::Number, "ButtonSlamSpeed", nullptr, &bmvr::g_ButtonSlamSpeedCmS, 10.f, 0.f, 400.f, "%.0f cm/s" },
             { "Use button turns valves too", RowKind::Toggle, "ValveUseButton", &bmvr::g_ValveUseButton, nullptr, 0, 0, 0, nullptr },
             // One grip turns a wheel at most this far, then hand over hand (user 2026-12-14). Developer row, 0 = no limit.
             { "Valve: turn per grip", RowKind::Number, "ValveHandTurnDeg", nullptr, &bmvr::g_ValveHandTurnDeg, 15.f, 0.f, 720.f, "%.0f deg" },

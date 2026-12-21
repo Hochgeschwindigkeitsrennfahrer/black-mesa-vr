@@ -21,6 +21,10 @@
 #                                     point is straight ahead, tracking +x walks / reaches toward it, and the log line
 #                                     says how far (u and m) and which head pitch looks at it. No more yaw guessing.
 #   where                             log body, eye, view angles, turn offset, both hands in world units (mod bmvr_where)
+#   reach <left|right> <x y z>         put that controller at a world point: three 5 cm probes from its current fake
+#                                     line measure the tracking -> world mapping (`where`), then one jump straight to
+#                                     the point (a fast move: presses / slams count), then `where` once more. Keeps the
+#                                     controller's angles. Start the hand 10-20 cm off the target for a press or slam.
 #   dump <name> [step]                mod writes VR/<name>-left/right/hud.bmp: the eye pair it publishes + overlay
 #                                     (every <step>th pixel, default 4)
 #   projcheck [left|right|both] [deg] projection check (bm-projcheck.py): window shots before/after turning the fake
@@ -215,8 +219,31 @@ while IFS= read -r line || [[ -n $line ]]; do
 			n0=$(grep -c "^$verb: " "$out/bmvr_log.txt" 2>/dev/null || true)
 			echo "bmvr_$verb $arg" >> "$out/VR/cmd.txt"
 			ok=0
-			for _ in $(seq 1 20); do (( $(grep -c "^$verb: " "$out/bmvr_log.txt" 2>/dev/null || echo 0) > ${n0:-0} )) && { ok=1; break; }; sleep 0.25; done
+			for _ in $(seq 1 20); do (( $(grep -c "^$verb: " "$out/bmvr_log.txt" 2>/dev/null || true) > ${n0:-0} )) && { ok=1; break; }; sleep 0.25; done
 			if (( ok )); then grep "^$verb: " "$out/bmvr_log.txt" | tail -1; else echo "$verb: no log line (old DLL?)"; failed=1; fi ;;
+		reach) read -r hand tx ty tz <<< "$arg"
+			cur=$(grep "^$hand " "$out/VR/fake.txt" | tail -1); [[ -n $cur ]] || cur="$hand 0.35 $([[ $hand == left ]] && echo 0.18 || echo -0.18) 1.30 10 0 0"
+			read -r _ cx cy cz cp cyaw cr <<< "$cur"
+			probe() {   # fake line -> world position of that hand (bmvr_where)
+				set_fake "$hand $1 $2 $3 $cp $cyaw $cr"; sleep 0.4
+				local n0; n0=$(grep -c "^where: " "$out/bmvr_log.txt" || true)
+				echo "bmvr_where" >> "$out/VR/cmd.txt"
+				for _ in $(seq 1 20); do (( $(grep -c "^where: " "$out/bmvr_log.txt" || true) > n0 )) && break; sleep 0.25; done
+				grep "^where: " "$out/bmvr_log.txt" | tail -1 | sed -E "s/.*$hand hand \(([-0-9.]+) ([-0-9.]+) ([-0-9.]+)\).*/\1 \2 \3/"
+			}
+			w0=$(probe $cx $cy $cz)
+			wx=$(probe $(python3 -c "print($cx+0.05)") $cy $cz)
+			wy=$(probe $cx $(python3 -c "print($cy+0.05)") $cz)
+			wz=$(probe $cx $cy $(python3 -c "print($cz+0.05)"))
+			set_fake "$cur"; sleep 0.4
+			t=$(python3 -c "
+import numpy as np
+w0=np.array('$w0'.split(),float); J=np.column_stack([(np.array(s.split(),float)-w0)/0.05 for s in ('$wx','$wy','$wz')])
+d=np.linalg.solve(J, np.array([$tx,$ty,$tz])-w0); print(' '.join('%.4f'%v for v in np.array([$cx,$cy,$cz])+d))" 2>&1) \
+				|| { echo "reach $arg: could not solve ($t; probes '$w0' '$wx' '$wy' '$wz')"; failed=1; continue; }
+			set_fake "$hand $t $cp $cyaw $cr"; sleep 0.5
+			echo "bmvr_where" >> "$out/VR/cmd.txt"; sleep 0.5
+			echo "reach $hand -> fake $t: $(grep '^where: ' "$out/bmvr_log.txt" | tail -1 | grep -oE "$hand hand \([^)]*\)") (target $tx $ty $tz)" | tee -a "$out/run.log" ;;
 		projcheck) [[ $arg == projcheck ]] && arg=""; projcheck $arg || failed=1 ;;
 		*) echo "unknown: $line" ;;
 	esac

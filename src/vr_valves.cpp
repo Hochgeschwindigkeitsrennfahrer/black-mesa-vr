@@ -3620,7 +3620,7 @@ void VR::SyncLeverGripRows()
 
 // ---------------------------------------------------------------------------
 // Push buttons by finger (bmvr::g_PhysicalSmallButtons, beta; small buttons only,
-// big ones stay on Use: kBigButtonsPhysical): an empty hand near a
+// big Use boxes only at known drawn buttons, ModelZones): an empty hand near a
 // usable func_button points its index finger (glove pose: vr_hands.cpp,
 // ButtonPointAmount); the fingertip ButtonPressDepth inside the button's box
 // presses it once (the button's own Use input, as a Use press would) with a
@@ -3644,8 +3644,8 @@ namespace
     constexpr float kRearmHu = 3.f;               // tip this far outside the box again: the next touch presses again
     constexpr float kRearmGapHu = 2.f;            // fingertip this far back from its press depth: the next push presses again
     constexpr float kTipFallbackHu = 6.f;         // fingertip along the controller's forward when no glove pose is published
-    constexpr float kBigButtonHu = 32.f;          // a side over this (up to kButtonMaxHu), or a fire box pane: big button,
-                                                  // pressed with a flat hand's palm on a quick move (user 2026-12-13)
+    constexpr float kBigButtonHu = 32.f;          // a side over this: big Use box, pressed only at known drawn buttons in it (ModelZones);
+                                                  // a slam zone there takes a flat hand's palm on a quick move (ButtonSlamSpeed)
 
     struct ButtonInfo
     {
@@ -3656,6 +3656,7 @@ namespace
         bool big = false;   // flat hand + palm, quick move (kBigButtonHu)
         bool hold = false;  // health/HEV charger: flat hand, palm resting on it = Use held (no speed)
         bool smash = false; // breakable vent cover / grate: flat hand (or the held gun), quick move = TakeDamage (big too)
+        bool passBox = false; // a zone at a drawn button: the hands pass the button's own (larger) Use box (VR::IsButtonBox)
     };
     // A vent smash, client -> server: where the palm / gun hit it and the push direction.
     struct VentSmash
@@ -3674,7 +3675,6 @@ namespace
         std::vector<VentSmash> smashes;   // client -> server: vents hit this tick (TakeDamage)
     } g_Buttons;
     constexpr float kChargerMaxHu = 96.f;   // a charger's model box side at most this
-    constexpr bool kBigButtonsPhysical = false;   // big buttons + fire boxes pressed by palm slam (off: Use button)
 
     bool IsBigButton(const ButtonInfo& b)
     {
@@ -3784,6 +3784,12 @@ namespace
     // does (gibs pushed along the hit, break sound, the map's OnBreak). Only
     // these vents: NPCs and other props never take damage from hands or guns.
     constexpr float kVentMaxHu = 96.f;   // a vent's box side at most this
+    // Fire-box glass panes (func_breakable in front of a wgh_firebutton zone,
+    // PhysicalButtonServerTick scan): smashed like a vent (user 2026-12-21:
+    // break the glass first, then slam the button). Breaking it fires the
+    // map's own OnBreak relay, which presses the fire-door button.
+    std::vector<int> g_FirePanes;
+    constexpr int kPaneMaxHealth = 100;   // scripted unbreakable glass (bm_c1a3a no_return_glass: 666666) is no target
 
     bool NameHasVent(const char* s)
     {
@@ -3808,9 +3814,12 @@ namespace
         const char* name = nullptr;
         if (!ReadBytes(ent, prop ? FieldOf(map, "m_ModelName", kFieldModelName) : FieldOf(map, "m_iName", kFieldString), &name, 4) || !name)
             return false;
-        bool vent = false;
-        BMVR_TRY { vent = NameHasVent(name); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { vent = false; }
+        bool vent = !prop && std::find(g_FirePanes.begin(), g_FirePanes.end(), index) != g_FirePanes.end();
+        if (!vent)
+        {
+            BMVR_TRY { vent = NameHasVent(name); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { vent = false; }
+        }
         int health = 0;
         unsigned char take = 0;
         if (!vent || !ReadBytes(ent, FieldOf(map, "m_iHealth", kFieldInteger), &health, 4) || health <= 0
@@ -3961,7 +3970,9 @@ namespace
     // come from the map's lump (bmvr::staticprops::ButtonProps).
     constexpr float kModelInHu = 4.f;   // model origin at most this far outside the button's box
     struct ButtonModelProp { int prop; int model; Vector origin; QAngle angles; };   // prop: server entity, 0 = static prop
-    struct ModelZone { int button; ButtonModelProp at; };
+    // pane: the glass in front of a fire box's knob (0 = none); the zone is off
+    // while that pane is still there (same entity, box centre where it was).
+    struct ModelZone { int button; ButtonModelProp at; int pane = 0; Vector paneCentre{}; };
 
     void SetModelBox(ButtonInfo& z, const ButtonModelProp& p)
     {
@@ -4015,16 +4026,73 @@ namespace
         return out;
     }
 
-    // The drawn buttons in a big Use box; none when glass is in it (fire box).
+    // Box centre of a model zone (world).
+    Vector ZoneCentre(const ButtonModelProp& p)
+    {
+        ButtonInfo z;
+        SetModelBox(z, p);
+        return z.origin + z.f * ((z.mn[0] + z.mx[0]) * 0.5f) - z.r * ((z.mn[1] + z.mx[1]) * 0.5f) + z.u * ((z.mn[2] + z.mx[2]) * 0.5f);
+    }
+
+    // The drawn buttons in a big Use box. A box with glass panes in it (fire
+    // box): only the slam models (wgh_firebutton), each behind its nearest pane
+    // within kPaneNearHu (user 2026-12-21: the old pane zones pressed through
+    // unbroken glass and vanished with it; now the glass is smashed first).
+    constexpr float kPaneNearHu = 24.f;
+    // A fire-box zone keeps the pane it was first seen with, also once the
+    // glass is gone: a rescan after the break must not turn it into a plain
+    // zone (no open delay: one punch through the glass slammed the button too
+    // and toggled the door back, headless 2026-12-21). Cleared on map change.
+    struct KnownPane { Vector zone; int pane; Vector paneCentre; };
+    std::vector<KnownPane> g_KnownPanes;
     std::vector<ModelZone> ModelZones(const std::vector<ButtonModelProp>& props, const std::vector<Pane>& panes, const ButtonInfo& big)
     {
         std::vector<ModelZone> out;
-        if (!ButtonZones(panes, big).empty())
-            return out;
+        const std::vector<int> inBox = ButtonZones(panes, big);
         for (const ButtonModelProp& p : props)
-            if (ButtonDistance(big, p.origin) <= kModelInHu)
-                out.push_back(ModelZone{ big.index, p });
+        {
+            if (ButtonDistance(big, p.origin) > kModelInHu)
+                continue;
+            ModelZone z{ big.index, p };
+            const Vector c = ZoneCentre(p);
+            auto known = std::find_if(g_KnownPanes.begin(), g_KnownPanes.end(), [&](const KnownPane& k) { return (k.zone - c).Length() < 1.f; });
+            if (known != g_KnownPanes.end())
+            {
+                z.pane = known->pane;
+                z.paneCentre = known->paneCentre;
+            }
+            else if (!inBox.empty())
+            {
+                if (!bmvr::buttonmodels::kModels[p.model].slam)
+                    continue;
+                float best = kPaneNearHu;
+                for (const Pane& pn : panes)
+                    if (std::find(inBox.begin(), inBox.end(), pn.index) != inBox.end() && (pn.centre - c).Length() < best)
+                    {
+                        best = (pn.centre - c).Length();
+                        z.pane = pn.index;
+                        z.paneCentre = pn.centre;
+                    }
+                if (z.pane)
+                    g_KnownPanes.push_back(KnownPane{ c, z.pane, z.paneCentre });
+            }
+            out.push_back(z);
+        }
         return out;
+    }
+
+    // Is the glass in front of a fire box still there?
+    bool PaneIntact(Game* game, const ModelZone& z)
+    {
+        if (!z.pane)
+            return false;
+        void* ent = game->ServerEntityByIndex(z.pane);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        ButtonInfo b;
+        if (!map || !ClassIs(map, "CBreakable") || !ReadBox(ent, map, b, kZoneMaxHu))
+            return false;
+        const Vector c = b.origin + b.f * ((b.mn[0] + b.mx[0]) * 0.5f) - b.r * ((b.mn[1] + b.mx[1]) * 0.5f) + b.u * ((b.mn[2] + b.mx[2]) * 0.5f);
+        return (c - z.paneCentre).Length() < 2.f;
     }
 
     // Buttons that work a lever (the nearest Use button within 72 u of a
@@ -4120,23 +4188,22 @@ namespace
 void VR::PhysicalButtonServerTick(void* player)
 {
     static std::vector<int> s_buttons;   // push buttons on this map
-    struct Zone { int button, pane; };
-    static std::vector<Zone> s_zones;    // oversized buttons pressed at a pane (ButtonZones)
     static std::vector<ModelZone> s_modelZones;   // big buttons pressed at their drawn buttons (ModelZones)
     static int s_modelButtons = 0;       // ... how many big buttons that is
     static std::vector<int> s_chargers;  // item_healthcharger / item_suitcharger (palm held)
     static std::vector<int> s_vents;     // breakable vents (flat hand / gun smash, g_PhysicalVents)
     static int s_wheelSkipped = 0;       // buttons that are a valve wheel or lever to the player, left to Use / the hands (WheelProps)
-    static int s_bigSkipped = 0;         // big buttons / fire boxes left to Use (kBigButtonsPhysical off)
+    static int s_bigSkipped = 0;         // big buttons with no known drawn button in them: left to Use
     static ULONGLONG s_scanMs = 0;
     static ULONGLONG s_logged = ~0ull;
     if (!m_Game || !player)
     {
-        if (!s_buttons.empty() || !s_zones.empty() || !s_modelZones.empty() || !s_chargers.empty() || !s_vents.empty())
+        if (!s_buttons.empty() || !s_modelZones.empty() || !s_chargers.empty() || !s_vents.empty())
         {
             s_vents.clear();
             s_buttons.clear();
-            s_zones.clear();
+            g_FirePanes.clear();
+            g_KnownPanes.clear();
             s_modelZones.clear();
             s_chargers.clear();
             s_logged = ~0ull;
@@ -4154,7 +4221,6 @@ void VR::PhysicalButtonServerTick(void* player)
     {
         s_scanMs = now;
         s_buttons.clear();
-        s_zones.clear();
         s_modelZones.clear();
         s_modelButtons = 0;
         s_chargers.clear();
@@ -4194,24 +4260,33 @@ void VR::PhysicalButtonServerTick(void* player)
                 ++s_wheelSkipped;
                 continue;
             }
-            // Big buttons (a side over kBigButtonHu) and fire boxes stay on the
-            // Use button: the palm slam was uncomfortable in practice (user
-            // 2026-12-14). TODO: kBigButtonsPhysical back on only with a press
-            // that feels right in the headset. A big box around known drawn
-            // buttons (ModelZones) is pressed at those by finger.
-            if (FitsButton(b) && (kBigButtonsPhysical || !IsBigButton(b)))
+            // A big Use box (a side over kBigButtonHu) is pressed only at the
+            // known drawn buttons in it (ModelZones: finger, or a flat-hand
+            // slam on the big red ones and fire boxes); never the box itself
+            // (user 2026-12-14: slamming the whole box felt wrong; 2026-12-21:
+            // on the button, never anywhere on the desk). Others: Use button.
+            if (FitsButton(b) && !IsBigButton(b))
                 s_buttons.push_back(i);
             else if (std::vector<ModelZone> mz = ModelZones(modelProps, panes, b); !mz.empty())
             {
                 s_modelZones.insert(s_modelZones.end(), mz.begin(), mz.end());
                 ++s_modelButtons;
             }
-            else if (kBigButtonsPhysical && !FitsButton(b))
-                for (int pane : ButtonZones(panes, b))
-                    s_zones.push_back(Zone{ i, pane });
             else
                 ++s_bigSkipped;
         }
+        // Fire-box glass: smash targets from the next scan on (ReadVent), unless
+        // scripted unbreakable (health over kPaneMaxHealth).
+        g_FirePanes.clear();
+        for (const ModelZone& z : s_modelZones)
+            if (z.pane)
+                if (void* ent = m_Game->ServerEntityByIndex(z.pane))
+                {
+                    const void* map = DataMapOf(ent);
+                    int health = 0;
+                    if (map && ReadBytes(ent, FieldOf(map, "m_iHealth", kFieldInteger), &health, 4) && health > 0 && health <= kPaneMaxHealth)
+                        g_FirePanes.push_back(z.pane);
+                }
         if (s_vents.size() != ventsBefore)
         {
             Game::logMsg("Vent smash: %d breakable vent(s) on this map", static_cast<int>(s_vents.size()));
@@ -4235,13 +4310,13 @@ void VR::PhysicalButtonServerTick(void* player)
             if (!s_vents.empty())
                 TakeDamageFn();   // the offset check's log line now, not at the first smash
         }
-        const ULONGLONG total = ((((static_cast<ULONGLONG>(s_buttons.size()) * 4096 + s_zones.size()) * 64 + s_chargers.size()) * 64 + s_bigSkipped) * 64
+        const ULONGLONG total = ((((static_cast<ULONGLONG>(s_buttons.size()) * 4096 + g_FirePanes.size()) * 64 + s_chargers.size()) * 64 + s_bigSkipped) * 64
             + s_wheelSkipped) * 4096 + s_modelZones.size();
         if (total != s_logged)
         {
             s_logged = total;
-            Game::logMsg("Physical buttons: %d push button(s) on this map, %d finger zone(s) at drawn buttons in %d big Use box(es), %d press zone(s) on big Use boxes, %d charger(s) (palm held), %d big button(s) left to Use, %d at a valve wheel or lever (no finger press)",
-                static_cast<int>(s_buttons.size()), static_cast<int>(s_modelZones.size()), s_modelButtons, static_cast<int>(s_zones.size()),
+            Game::logMsg("Physical buttons: %d push button(s) on this map, %d zone(s) at drawn buttons in %d big Use box(es), %d fire-box pane(s) to smash, %d charger(s) (palm held), %d big button(s) left to Use, %d at a valve wheel or lever (no finger press)",
+                static_cast<int>(s_buttons.size()), static_cast<int>(s_modelZones.size()), s_modelButtons, static_cast<int>(g_FirePanes.size()),
                 static_cast<int>(s_chargers.size()), s_bigSkipped, s_wheelSkipped);
             for (const ModelZone& z : s_modelZones)
             {
@@ -4249,8 +4324,10 @@ void VR::PhysicalButtonServerTick(void* player)
                 SetModelBox(box, z.at);
                 const Vector c = box.origin + box.f * ((box.mn[0] + box.mx[0]) * 0.5f) - box.r * ((box.mn[1] + box.mx[1]) * 0.5f)
                     + box.u * ((box.mn[2] + box.mx[2]) * 0.5f);
-                Game::logMsg("Physical buttons: button %d pressed at %s (%s %d), centre (%.0f,%.0f,%.0f)", z.button,
-                    bmvr::buttonmodels::kModels[z.at.model].name, z.at.prop ? "prop" : "static prop", z.at.prop, c.x, c.y, c.z);
+                Game::logMsg("Physical buttons: button %d pressed at %s (%s %d) by %s, centre (%.0f,%.0f,%.0f)%s", z.button,
+                    bmvr::buttonmodels::kModels[z.at.model].name, z.at.prop ? "prop" : "static prop", z.at.prop,
+                    bmvr::buttonmodels::kModels[z.at.model].slam ? "flat-hand slam" : "finger", c.x, c.y, c.z,
+                    z.pane ? (std::string(", behind glass pane ") + std::to_string(z.pane)).c_str() : "");
             }
             for (int index : s_chargers)
             {
@@ -4262,8 +4339,6 @@ void VR::PhysicalButtonServerTick(void* player)
                         ClassIs(map, "CItem_SuitCharger") ? "HEV" : "health", b.mx[0] - b.mn[0], b.mx[1] - b.mn[1], b.mx[2] - b.mn[2],
                         b.origin.x, b.origin.y, b.origin.z);
             }
-            for (const Zone& z : s_zones)
-                Game::logMsg("Physical buttons: button %d pressed at pane %d (big: flat hand)", z.button, z.pane);
             for (int index : s_buttons)
             {
                 ButtonInfo b;
@@ -4280,6 +4355,13 @@ void VR::PhysicalButtonServerTick(void* player)
     Vector playerPos{};
     m_Game->LocalPlayerAbsOrigin(playerPos);
     std::vector<ButtonInfo> infos;
+    std::vector<int> passBoxes;   // Use boxes the hands pass although no zone of theirs is published (glass still there)
+    // When each fire-box pane was first seen broken: its button zone opens
+    // kPaneOpenMs later, so one punch through the glass (which already
+    // presses the button through the map) does not slam the button too and
+    // toggle the door back.
+    static std::vector<std::pair<int, ULONGLONG>> s_paneGone;
+    constexpr ULONGLONG kPaneOpenMs = 1000;
     for (int index : s_buttons)
     {
         ButtonInfo b;
@@ -4288,19 +4370,6 @@ void VR::PhysicalButtonServerTick(void* player)
             b.big = IsBigButton(b);
             infos.push_back(b);
         }
-    }
-    for (const Zone& z : s_zones)
-    {
-        ButtonInfo btn, pane;
-        void* ent = m_Game->ServerEntityByIndex(z.pane);
-        const void* map = ent ? DataMapOf(ent) : nullptr;
-        if (!map || !ReadButtonAnySize(m_Game, z.button, btn) || !ReadBox(ent, map, pane, kZoneMaxHu)
-            || ButtonDistance(pane, playerPos) >= kButtonNearHu)
-            continue;
-        pane.index = z.button;
-        pane.locked = btn.locked;
-        pane.big = true;   // fire box: slammed like a big button
-        infos.push_back(pane);
     }
     for (const ModelZone& z : s_modelZones)
     {
@@ -4311,9 +4380,35 @@ void VR::PhysicalButtonServerTick(void* player)
         SetModelBox(box, at);
         if (ButtonDistance(box, playerPos) >= kButtonNearHu)
             continue;
+        if (z.pane)   // fire box: glass first
+        {
+            auto gone = std::find_if(s_paneGone.begin(), s_paneGone.end(), [&](const auto& g) { return g.first == z.pane; });
+            if (PaneIntact(m_Game, z))
+            {
+                if (gone != s_paneGone.end())
+                    s_paneGone.erase(gone);   // index reused by a new pane
+                passBoxes.push_back(z.button);
+                continue;
+            }
+            const ULONGLONG nowMs = GetTickCount64();
+            if (gone == s_paneGone.end())
+            {
+                s_paneGone.emplace_back(z.pane, nowMs);
+                Game::logMsg("Physical buttons: glass pane %d of button %d broken, its button zone opens in %llu ms", z.pane, z.button, kPaneOpenMs);
+                passBoxes.push_back(z.button);
+                continue;
+            }
+            if (nowMs - gone->second < kPaneOpenMs)
+            {
+                passBoxes.push_back(z.button);
+                continue;
+            }
+        }
         box.index = z.button;
         box.locked = btn.locked;
-        infos.push_back(box);   // a finger button (big = false)
+        box.big = bmvr::buttonmodels::kModels[at.model].slam;   // flat-hand slam, else the finger
+        box.passBox = true;   // the hands pass the button's own Use box (a whole console / the fire-door slab)
+        infos.push_back(box);
     }
     for (int index : s_chargers)
     {
@@ -4337,10 +4432,13 @@ void VR::PhysicalButtonServerTick(void* player)
         int n = 0;
         std::vector<int> listed;   // a button with several zones (ModelZones) once
         for (const ButtonInfo& b : infos)
-            if (!b.big && !b.hold && n < kButtonBoxMax && std::find(listed.begin(), listed.end(), b.index) == listed.end())
-                if (const void* ce = m_Game->GetClientEntity(b.index))
+            if (b.passBox || (!b.big && !b.hold))
+                passBoxes.push_back(b.index);
+        for (int index : passBoxes)
+            if (n < kButtonBoxMax && std::find(listed.begin(), listed.end(), index) == listed.end())
+                if (const void* ce = m_Game->GetClientEntity(index))
                 {
-                    listed.push_back(b.index);
+                    listed.push_back(index);
                     g_ButtonBox[n++].store(ce, std::memory_order_relaxed);
                 }
         g_ButtonBoxCount.store(n, std::memory_order_release);
@@ -4398,6 +4496,11 @@ void VR::PhysicalButtonStep()
     static bool s_tipLogged = false;
     static bool s_palmLogged = false;
     static bool s_slowLogged[2] = { false, false };   // a slow palm in this big button was logged (once per entry)
+    // Last time each palm was clear of every slam / smash box: a slam counts
+    // only on the way in (within kSlamWindowS of being clear), never while
+    // the palm rests in a box or pulls out of it quickly (headless
+    // 2026-12-21: pulling back out of a fire box pressed it).
+    static double s_palmFreeS[2] = { 0.0, 0.0 };
     // Hand speed for big buttons: tracking-space controller positions (the
     // body's own movement does not count), any direction; the peak over the
     // last kSlamWindowS counts, so the hand may already slow down as it
@@ -4537,6 +4640,9 @@ void VR::PhysicalButtonStep()
         tip[h] = ctrl + f * local.x + r * local.y + u * local.z;
         palm[h] = ctrl + f * (palmLocal.x + bmvr::g_ButtonPalmFwdCm * ucm) + r * (palmLocal.y + bmvr::g_ButtonPalmSideCm * ucm)
             + u * (palmLocal.z + bmvr::g_ButtonPalmUpCm * ucm);
+        if (std::none_of(infos.begin(), infos.end(), [&](const ButtonInfo& i) {
+                return i.big && !i.hold && ButtonDistance(i, palm[h]) <= bmvr::g_ButtonPalmRadiusCm * ucm; }))
+            s_palmFreeS[h] = nowS;
         // Reach goes by a fixed point ahead of the controller, not the
         // posed fingertip: that moves with the pose, and at the edge the
         // pose then switched itself on and off (user 2026-12-11).
@@ -4635,6 +4741,8 @@ void VR::PhysicalButtonStep()
                 s_slowLogged[h] = false;
                 continue;
             }
+            if (nowS - s_palmFreeS[h] > kSlamWindowS)
+                continue;   // the palm was already in: resting there or pulling out, not a slam
             const float need = b->smash ? bmvr::g_VentSmashSpeedCmS : bmvr::g_ButtonSlamSpeedCmS;
             if (need > 0.f && speedCm[h] < need)
             {
