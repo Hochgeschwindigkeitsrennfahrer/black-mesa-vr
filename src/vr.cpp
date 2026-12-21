@@ -15085,7 +15085,10 @@ void VR::UpdateAimCrosshair()
     ray.Init(origin, origin + dir * kMaxRangeHu);
     CGameTrace tr{};
     m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT, &filter, &tr);
-    const bool hit = tr.fraction < 1.f;
+    // The sky is a surface too: outdoors the dot hung in the air (user 2026-12-21). Counts as no hit,
+    // the beam then fades out as it does into nothing.
+    constexpr unsigned short kSurfSky = 0x2 | 0x4;   // SURF_SKY2D | SURF_SKY
+    const bool hit = tr.fraction < 1.f && !(tr.surface.flags & kSurfSky);
     if (bmvr::g_AimHitLog)
         LogAimHit(weaponKey, origin, dir, tr, player);
 
@@ -15109,6 +15112,15 @@ void VR::UpdateAimCrosshair()
         }
     }
     commit.stage = 10;
+    // Looking through the crossbow's scope picture: its own crosshair marks the hit. No dot or beam in either
+    // eye; the eye beside the scope still showed them, which with both eyes open lands in the picture (user
+    // 2026-12-21). After the muzzle update above: the shot needs that. On from ~27 cm, off a little further out.
+    m_AimHiddenByScope = m_ScopePipOn && m_ScopePipBlend >= (m_AimHiddenByScope ? 0.2f : 0.3f);
+    if (m_AimHiddenByScope)
+    {
+        commit.beam = false;
+        return;
+    }
     if (!wantDot || !hit)
         return;
 

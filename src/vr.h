@@ -3217,6 +3217,7 @@ private:
     bool m_AimBeamValid = false;
     int m_AimUpdateStage = 0;   // UpdateAimCrosshair: last stage reached (laser dropout log)
     bool m_AimBeamHit = false;
+    bool m_AimHiddenByScope = false;   // UpdateAimCrosshair: the scope picture is up
     Vector m_AimBeamLocal{};          // muzzle in the gun model frame (fwd, right, up)
     bool m_AimBeamLocalValid = false;
     std::string m_AimBeamLocalKey;
