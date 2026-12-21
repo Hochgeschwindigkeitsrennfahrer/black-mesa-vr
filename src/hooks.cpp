@@ -1695,11 +1695,27 @@ namespace
             return;
         if ((viewId != 0 && viewId != 3 && viewId != 4) || NestedRenderView())
             return;
+        // Not in the scope's magnified picture: its reticle marks the hit (user 2026-12-21).
+        if (vr->m_ScopePipPass)
+            return;
         const Vector viewOrigin(g_ClientViewOrigin[0], g_ClientViewOrigin[1], g_ClientViewOrigin[2]);
         Vector dot{};
         float half = 0.f;
         if (!vr->AimDotWorldSprite(viewOrigin, dot, half))
             return;
+        if (viewId == 0)
+        {
+            // Nor through the scope's lens: the world is drawn before the gun, and the lens picture is partly
+            // see-through, so the dot showed there at its unmagnified place. Stamped as drawn: the overlay dot stays off.
+            const float d = (std::max)(1.f, (dot - viewOrigin).Length());
+            const float halo = bmvr::g_VrAimDotWorldGlow > 0.01f
+                ? (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f) * (8.f + 8.f * (std::min)(d, 256.f) / 256.f) : half;
+            if (vr->AimDotBehindScopeLens(viewOrigin, dot, 0.6f * halo / d))
+            {
+                vr->m_AimDotWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
+                return;
+            }
+        }
         void* material = RedGlowMaterial();
         if (!material)
             return;

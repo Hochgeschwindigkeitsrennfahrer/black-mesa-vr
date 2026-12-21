@@ -10564,6 +10564,7 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
     const float cl = r.closer.Length(), hl = h.Length();
     if (cl > hl)
         r.closer = cl > 0.01f ? r.closer * (hl / cl) : none;
+    const float bodySpeed = haveVel ? sqrtf(vel.x * vel.x + vel.y * vel.y) : 0.f;
     if (!(dt > 0.f && dt < 0.1f) || !haveVel || !m_Game->m_EngineTrace || !m_Game->m_EngineClient)
         return none;
     auto toTracking = [&](Vector v) { PivotYaw(v, -yaw); return v; };
@@ -10600,8 +10601,9 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
             if (flat > 0.7f)
             {
                 in = in * (1.f / flat);
-                // Pushed at squarely enough, and the body is stopped by it.
-                if (in.Dot(dir) > 0.5f && fabsf(vel.x * in.x + vel.y * in.y) < 15.f && trace(in, kReachHu, face))
+                // Pushed at squarely enough. The body may still be walking: only the speed it loses is made up.
+                const float bodyIn = vel.x * in.x + vel.y * in.y;
+                if (in.Dot(dir) > 0.5f && bodyIn > -15.f && trace(in, kReachHu, face))
                 {
                     const float want = face.fraction * kReachHu - gap;
                     const float have = h.x * in.x + h.y * in.y;
@@ -10610,7 +10612,16 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
                     if (want > have + 0.05f
                         && RoomscaleLeanFree(GetViewOriginUnshifted(viewOrigin) - h + past, past, want + gap + 8.f) >= want + gap + 7.f)
                     {
-                        const float step = (std::min)(want - have, (std::min)(push, 60.f) * dt);
+                        // One motion with the walk: on at the speed the body had, easing to a cruise of 80 u/s
+                        // (user 2026-12-21: a nudge after the stop), and braking softly before the end.
+                        constexpr float kAccel = 300.f;
+                        const float cruise = (std::min)(push, 80.f);
+                        float s = r.closerSpeed;
+                        s = s < cruise ? (std::min)(cruise, s + kAccel * dt) : (std::max)(cruise, s - kAccel * dt);
+                        s = (std::max)(s, bodyIn);
+                        s = (std::min)(s, sqrtf(2.f * kAccel * (want - have)) + 2.f);
+                        r.closerSpeed = s;
+                        const float step = (std::min)(want - have, (std::max)(0.f, s - bodyIn) * dt);
                         add = in * step;
                         gliding = true;
                         if (!r.closerOn)
@@ -10627,20 +10638,24 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
     r.closerOn = gliding;
     if (gliding)
     {
+        r.closerBack = 0.f;
         r.closer += toTracking(add);
         return add;
     }
-    // Walking on (away, or past it): the added offset goes again, at half the walking speed.
-    const float speed = sqrtf(vel.x * vel.x + vel.y * vel.y);
+    r.closerSpeed = stick ? bodySpeed : 0.f;
+    // Walking on (away, or past it): the added offset goes again, up to 0.35 x the walking speed, ramped in.
     const float left = r.closer.Length();
-    if (stick && speed > 40.f && left > 0.01f)
+    if (stick && bodySpeed > 40.f && left > 0.01f)
     {
-        const Vector back = r.closer * ((std::min)(left, 0.5f * speed * dt) / left);
+        r.closerBack = (std::min)(0.35f * bodySpeed, r.closerBack + 150.f * dt);
+        const float ease = (std::min)(r.closerBack, 6.f * left + 2.f);   // and out
+        const Vector back = r.closer * ((std::min)(left, ease * dt) / left);
         r.closer = r.closer - back;
         Vector w = back * -1.f;
         PivotYaw(w, yaw);
         return w;
     }
+    r.closerBack = 0.f;
     return none;
 }
 
@@ -23788,6 +23803,24 @@ bool VR::ScopePipWanted()
         return false;
     const uint32_t every = static_cast<uint32_t>((std::max)(1.f, bmvr::g_ScopePipEvery + 0.5f));
     return (m_ScopePipFrame++ % every) == 0;
+}
+
+bool VR::AimDotBehindScopeLens(const Vector& eye, const Vector& dot, float halfAngle) const
+{
+    const unsigned ms = MagReload::g_ScopeBoneMs.load(std::memory_order_acquire);
+    if (!ViewmodelIsCrossbow() || ms == 0 || GetTickCount() - ms > 250)
+        return false;
+    // bone_scope as drawn last (a frame old), the lens as in DrawScopeLens; a margin for the frame.
+    const auto& b = MagReload::g_ScopeBone;
+    const Vector f(b[0].load(std::memory_order_relaxed), b[4].load(std::memory_order_relaxed), b[8].load(std::memory_order_relaxed));
+    const Vector centre = Vector(b[3].load(std::memory_order_relaxed), b[7].load(std::memory_order_relaxed), b[11].load(std::memory_order_relaxed)) + f * 0.13f;
+    Vector dir = dot - eye;
+    const float dist = VectorNormalize(dir);
+    const float along = (centre - eye).Dot(dir);
+    if (along <= 0.f || along >= dist)
+        return false;
+    const float radius = 0.87f * f.Length() * 1.2f + halfAngle * along;
+    return (eye + dir * along - centre).LengthSqr() < radius * radius;
 }
 
 bool VR::ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles) const
