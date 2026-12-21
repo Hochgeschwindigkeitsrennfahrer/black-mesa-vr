@@ -2526,7 +2526,9 @@ public:
     static bool IsGluonWeaponModel(const char* model);
     bool RpgLaserLatched() const { return m_RpgLaserLatched; }
     void SetRpgLaserActive(bool on) { m_RpgLaserActive = on; }
-    bool RpgLaserActive() const { return m_RpgLaserActive || m_RpgLaserLatched; }
+    // Off with empty hands too: the game still has the RPG active there (holstering is the mod's), laser on, and
+    // its dot stayed in the world where the laser last pointed (user 2026-12-21).
+    bool RpgLaserActive() const { return (m_RpgLaserActive || m_RpgLaserLatched) && !GunOutOfSight(); }
     void UpdateRpgLaserPoint();
     void NoteRpgLaserWorld(const Vector& world);
     bool TryGetRpgLaserWorld(Vector& out) const;

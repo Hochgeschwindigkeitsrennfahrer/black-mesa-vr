@@ -21735,7 +21735,7 @@ int __fastcall Hooks::dEnvLaserDotDraw(void* ecx, void* edx, unsigned flags)
         // again each frame, and the dot sat at the last laser point while the
         // gun pointed elsewhere, user 2026-12-20). A dot of a laser that is
         // off is not drawn.
-        if (g_EnvLaserDotQuad && !m_VR->RpgLaserActive())
+        if ((g_EnvLaserDotQuad && !m_VR->RpgLaserActive()) || m_VR->GunOutOfSight())
         {
             g_EnvLaserDotQuad = false;
             return 0;
