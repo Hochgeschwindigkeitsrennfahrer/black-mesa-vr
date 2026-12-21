@@ -930,6 +930,15 @@ namespace dxvk {
     void BmvrRestoreBufferStaging(
             D3D9CommonBuffer*       pResource);
 
+    /**
+     * \brief BMVR: the new game UI's own device (Qt on ANGLE, 1x1 back buffer)
+     * fills its small static buffers with several locks each, so there every
+     * dropped staging copy is restored at once with a GPU wait (menu at
+     * 6-37 fps, 2026-12-21): its buffers keep their copies.
+     */
+    void BmvrSetUiDevice(bool ui) { m_bmvrUiDevice = ui; }
+    bool BmvrIsUiDevice() const { return m_bmvrUiDevice; }
+
     HRESULT UnlockBuffer(
             D3D9CommonBuffer*       pResource);
 
@@ -1853,6 +1862,8 @@ namespace dxvk {
     std::atomic<uint64_t>           m_lastSamplerStats = { 0u };
 
     bool m_unlockAdditionalFormats = false;
+
+    bool m_bmvrUiDevice = false;
   };
 
 }

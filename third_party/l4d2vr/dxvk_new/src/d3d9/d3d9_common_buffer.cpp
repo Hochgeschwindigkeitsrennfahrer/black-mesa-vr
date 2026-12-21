@@ -52,6 +52,7 @@ namespace dxvk {
       && !(m_desc.Usage & D3DUSAGE_DYNAMIC)
       && !m_uploadAtDraw
       && !m_parent->CanOnlySWVP()
+      && !m_parent->BmvrIsUiDevice()
       && !BmvrKeepBufferStaging();
   }
 
