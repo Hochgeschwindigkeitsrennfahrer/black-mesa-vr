@@ -16094,6 +16094,8 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             bmvr::g_LeftHanded ? s.leftPos : s.rightPos, bmvr::g_LeftHanded ? s.leftAng : s.rightAng);
         s.pinned[0] = PinnedHandDrawPos(true, s.body, s.leftPos, &s.pinShift[0]);
         s.pinned[1] = PinnedHandDrawPos(false, s.body, s.rightPos, &s.pinShift[1]);
+        for (int h = 0; h < 2; ++h)
+            s.doorOk[h] = HeldDoorForDraw(h, s.door[h]);
         s.gunHudTwoHand = TwoHandGunHudAngles(
             bmvr::g_LeftHanded ? s.leftAng : s.rightAng, s.gunHudAng, s.gunHudShift);
     }
@@ -16263,6 +16265,23 @@ void VR::NoteViewmodelDrawsForSync(int vmLeft, int vmRight, double pairMs)
         Game::logMsg("Hand sync: pair without viewmodel draw: left %d right %d (pair %.1f ms, model %s)",
             vmLeft, vmRight, pairMs, model.c_str());
     }
+}
+
+bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
+{
+    if (h < 0 || h > 1)
+        return false;
+    if (const HandDrawSnap* snap = t_HandSnap)
+    {
+        if (!snap->doorOk[h])
+            return false;
+        p = snap->door[h];
+        return true;
+    }
+    if (!m_ValvePin[h].valid || !m_ValvePin[h].door)
+        return false;
+    Vector hand{};
+    return DrawHandWorld(h, hand) && HeldDoorNow(h, hand, p);
 }
 
 void VR::MenuDrawBody(Vector& body, float& rotationOffsetY) const
@@ -21380,7 +21399,7 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
         Vector target = valve.world;
         // Door: on its handle as drawn this frame (client prediction).
         HeldDoorPose door;
-        if (valve.door && HeldDoorNow(physicalLeft ? 0 : 1, handWorld, door))
+        if (valve.door && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
             target = door.grip;
         Vector dv = target - handWorld;
         if (dv.LengthSqr() > 32.f * 32.f)
@@ -21510,9 +21529,8 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         if (valve.door)
         {
             const int h = physicalLeft ? 0 : 1;
-            Vector hand{};
             HeldDoorPose door;
-            if (DrawHandWorld(h, hand) && HeldDoorNow(h, hand, door))
+            if (HeldDoorForDraw(h, door))
             {
                 point = door.grip;
                 leverOut = door.out;

@@ -1570,6 +1570,14 @@ public:
     // one is up (as the gloves use), else the live one. Door and glove both go by it, so
     // a fast hand does not put the glove in the handle (user 2026-12-22).
     bool DrawHandWorld(int h, Vector& out) const;
+    // The handle hand h holds, as drawn now (DrawHandWorld + HeldDoorNow): grip point and an
+    // orthonormal frame (bar, face normal, their cross). The game-drawn glove is anchored to it
+    // (EngineOffHand::kDoorHandle), so its wrap goes with the handle of this draw, not with the
+    // controller of the last one (user 2026-12-22: fast moves put the hand through the handle).
+    bool HeldDoorHandFrame(int h, Vector& o, Vector& f, Vector& r, Vector& u) const;
+    // The held door's pose for hand h as this draw shows it: from the frame's hand snapshot on
+    // the render thread (multicore draws frame N while the game thread is on N+1), else now.
+    bool HeldDoorForDraw(int h, HeldDoorPose& p) const;
     // Doors drawn by the mod this frame (hooks.cpp SnapHeldDoor): the held one at the hand,
     // and one the hands moved, swinging on or pushed by the body, at the server's live
     // angle smoothed (not the game's interpolation ~0.1 s behind: let go, the door jumped
@@ -1841,6 +1849,9 @@ public:
         // shift PinnedHandDrawPos gave it.
         bool pinned[2] = { false, false };
         Vector pinShift[2]{};
+        // Per physical hand: the door handle it holds as the eyes drew it (HeldDoorNow at capture).
+        bool doorOk[2] = { false, false };
+        HeldDoorPose door[2]{};
         Vector fwd{}, right{}, up{};
         Vector eyeOrig[3]{};
         Vector viewAngles{};

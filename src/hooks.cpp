@@ -18379,6 +18379,30 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         hp = Vector(mh.t[0], mh.t[1], mh.t[2]);
                         base = VectorNormalize(hf) > 1e-4f && VectorNormalize(hr) > 1e-4f && VectorNormalize(hu) > 1e-4f;
                     }
+                    else if (t_EngineOffAnchor == EngineOffHand::kDoorHandle)
+                    {
+                        // The held handle of this draw; just let go (none this draw): the last one,
+                        // which the pose in flight was taken against.
+                        static thread_local Vector s_dO, s_dF, s_dR, s_dU;
+                        static thread_local DWORD s_dMs = 0;
+                        if (m_VR && m_VR->HeldDoorHandFrame(0, hp, hf, hr, hu))
+                        {
+                            s_dO = hp; s_dF = hf; s_dR = hr; s_dU = hu;
+                            s_dMs = GetTickCount();
+                            base = true;
+                            static bool s_logged = false;
+                            if (!s_logged)
+                            {
+                                s_logged = true;
+                                Game::logMsg("Physical doors: game-drawn hand anchored to the held handle");
+                            }
+                        }
+                        else if (s_dMs && GetTickCount() - s_dMs < 250)
+                        {
+                            hp = s_dO; hf = s_dF; hr = s_dR; hu = s_dU;
+                            base = true;
+                        }
+                    }
                     else if (t_EngineOffAnchor == EngineOffHand::kController && OffhandPoseInGunFrame(m_VR, hp, ha))
                     {
                         QAngle::AngleVectors(ha, &hf, &hr, &hu);

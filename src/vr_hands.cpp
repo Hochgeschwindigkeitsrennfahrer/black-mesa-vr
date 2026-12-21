@@ -3142,7 +3142,17 @@ bool BmVrGloves::DrawForEye(
                 const bool knob = !rightHand && g_KnobAnchorOn;
                 const bool gunWrist = !rightHand && !knob && g_XenAnchorOn;
                 const bool magHeld = !rightHand && !knob && !gunWrist && g_MagAnchorOn;
-                if (knob)
+                Vector dO, dF, dR, dU;
+                const bool doorHeld = !rightHand && !knob && !gunWrist && !magHeld && g_Game && g_Game->m_VR
+                    && g_Game->m_VR->HeldDoorHandFrame(0, dO, dF, dR, dU);
+                if (doorHeld)
+                {
+                    cf = dF;
+                    cr = dR;
+                    cu = dU;
+                    co = dO;
+                }
+                else if (knob)
                 {
                     cf = g_KnobE[0];
                     cr = g_KnobE[1];
@@ -3192,7 +3202,7 @@ bool BmVrGloves::DrawForEye(
                         rel[j][2 * 4 + c] = col.Dot(cu);
                     }
                 }
-                EngineOffHand::Publish(rightHand ? 1 : 0, rel, knob ? EngineOffHand::kXbowKnob
+                EngineOffHand::Publish(rightHand ? 1 : 0, rel, doorHeld ? EngineOffHand::kDoorHandle : knob ? EngineOffHand::kXbowKnob
                     : gunWrist ? EngineOffHand::kGunWrist : magHeld ? EngineOffHand::kGunMag : EngineOffHand::kController);
             }
             if (EngineOffHand::DrawnRecently(rightHand ? 1 : 0))

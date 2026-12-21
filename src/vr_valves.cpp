@@ -3773,6 +3773,20 @@ bool VR::DrawHandWorld(int h, Vector& out) const
     return true;
 }
 
+bool VR::HeldDoorHandFrame(int h, Vector& o, Vector& f, Vector& r, Vector& u) const
+{
+    HeldDoorPose p;
+    if (!HeldDoorForDraw(h, p))
+        return false;
+    f = p.bar;
+    r = p.out - f * p.out.Dot(f);
+    if (VectorNormalize(f) < 1e-4f || VectorNormalize(r) < 1e-4f)
+        return false;
+    u = CrossProduct(f, r);
+    o = p.grip;
+    return true;
+}
+
 bool VR::HeldDoorDrawPose(HeldDoorPose& p) const
 {
     if (!bmvr::g_PhysicalDoors)

@@ -62,7 +62,9 @@ namespace EngineOffHand
     // goes with the gun of this draw; against the controller it lagged the
     // gun a frame: the hand wiggled on the held crossbow magazine, user
     // 2026-12-04).
-    enum Anchor { kController = 0, kXbowKnob = 1, kGunWrist = 2, kGunMag = 3 };
+    // kDoorHandle: a door handle the hand holds (VR::HeldDoorHandFrame): against the
+    // controller the wrap lagged a frame and a fast hand went through the handle (2026-12-22).
+    enum Anchor { kController = 0, kXbowKnob = 1, kGunWrist = 2, kGunMag = 3, kDoorHandle = 4 };
     // The glove pass's hand spot for the pose it publishes (set by VR before
     // DrawForEye, same thread): on a rung / valve or not, and the tracking
     // shift to that spot from the controller (VR::PinnedHandDrawPos). The
