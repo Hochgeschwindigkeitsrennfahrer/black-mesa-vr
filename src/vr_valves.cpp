@@ -1415,8 +1415,9 @@ namespace
         return true;
     }
 
-    // Swung by hand from `from` to `to` (yaw off shut) this tick: a creak as it starts moving or turns back, the shut
-    // sound at shut, the stop at an open end.
+    // Swung by hand from `from` to `to` (yaw off shut) this tick: a creak as it swings free (let go with speed, pushed,
+    // a struck bar) or turns back, the shut sound at shut, the stop at an open end. In the hand it does not creak: the
+    // clip has a fixed length and fits the swing after the release (user 2026-12-21).
     void DoorSounds(void* ent, Door& d, float from, float to, float lo, float hi, float dt, ULONGLONG now)
     {
         if (dt <= 0.f)
@@ -1439,14 +1440,13 @@ namespace
             DoorSound(ent, "m_SoundOpen");
             d.endMs = now;
         }
-        else if (speed > 15.f && (d.still >= 0.25f || dir != d.creakDir) && now - d.creakMs > 900)
+        else if (!d.held && speed > 15.f && (d.still >= 0.25f || dir != d.creakDir) && now - d.creakMs > 900)
         {
             DoorSound(ent, "m_SoundMoving");
             d.creakMs = now;
             d.creakDir = dir;
         }
-        // Held, a tick without a new hand pose does not move it: only a real rest counts.
-        d.still = speed < 8.f ? d.still + dt : 0.f;
+        d.still = d.held ? 1.f : speed < 8.f ? d.still + dt : 0.f;   // held: the release creaks
     }
 
     struct DoorRead
