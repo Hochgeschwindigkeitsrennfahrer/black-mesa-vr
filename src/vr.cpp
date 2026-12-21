@@ -21511,15 +21511,8 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         {
             const int h = physicalLeft ? 0 : 1;
             Vector hand{};
-            bool ok = false;
-            {
-                std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-                ok = h == 0 ? m_LeftControllerTrackingValid : m_PhysicalRightTrackingValid;
-                if (ok)
-                    hand = ControllerTrackingToWorld(BodyOrigin(), h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs);
-            }
             HeldDoorPose door;
-            if (ok && HeldDoorNow(h, hand, door))
+            if (DrawHandWorld(h, hand) && HeldDoorNow(h, hand, door))
             {
                 point = door.grip;
                 leverOut = door.out;

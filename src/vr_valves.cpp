@@ -1375,6 +1375,39 @@ namespace
         int ownGroup = 0;            // its collision group before that
     };
 
+    // Each listed door's angle after the server step (PhysicalValveServerTick, CreateMove), for the
+    // client's smoothed draw of a door the hands moved (VR::DoorDrawPoses). Same thread in single
+    // player; the lock keeps it safe if the step ever moves.
+    struct DoorPub
+    {
+        int index = 0;
+        Vector hinge{};
+        float pitch = 0.f, roll = 0.f, closedYaw = 0.f;
+        float rel = 0.f, vel = 0.f, lo = 0.f, hi = 0.f;   // yaw off shut now, coasting speed (deg/s), range
+        double t = 0.0;                                  // when (DoorClockS)
+        bool held = false;
+    };
+    std::mutex g_DoorPubMutex;
+    std::vector<DoorPub> g_DoorPub;
+    double DoorClockS()
+    {
+        using namespace std::chrono;
+        return duration<double>(steady_clock::now().time_since_epoch()).count();
+    }
+    void PublishDoor(const DoorPub& p)
+    {
+        std::lock_guard<std::mutex> lock(g_DoorPubMutex);
+        for (DoorPub& q : g_DoorPub)
+            if (q.index == p.index)
+            {
+                q = p;
+                return;
+            }
+        g_DoorPub.erase(std::remove_if(g_DoorPub.begin(), g_DoorPub.end(), [&](const DoorPub& q) { return p.t - q.t > 2.0; }),
+            g_DoorPub.end());
+        g_DoorPub.push_back(p);
+    }
+
     // A door in the player's box (pulled into the body, let go there, pushed
     // shut past the player) takes the carried props' group while it is:
     // player movement passes, bullets, NPCs and Use still hit it (the rule
@@ -2745,6 +2778,21 @@ void VR::PhysicalValveServerTick(void* player)
             const float a[3] = { r.ang[0], r.closed[1] + rel, r.ang[2] };
             SetAngles(ent, a);
         }
+        {
+            DoorPub pub;
+            pub.index = index;
+            pub.hinge = r.origin;
+            pub.pitch = r.ang[0];
+            pub.roll = r.ang[2];
+            pub.closedYaw = r.closed[1];
+            pub.rel = rel;
+            pub.vel = !d.held && rel != r.rel ? d.vel : 0.f;   // coasting: the client carries it on between steps
+            pub.lo = lo;
+            pub.hi = hi;
+            pub.t = DoorClockS();
+            pub.held = d.held;
+            PublishDoor(pub);
+        }
         if (idleState)
             DoorSounds(ent, d, r.rel, rel, lo, hi, dt, now);   // moved by the game: its own sounds
         // In the player's box: the body passes (hysteresis: clear by a few units first).
@@ -3692,13 +3740,8 @@ bool VR::HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const
         // Both hands on it: the left (first) swings it; the right follows.
         const ValvePin& lead = shared && h == 1 ? other : pin;
         Vector leadHand = hand;
-        if (&lead != &pin)
-        {
-            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-            if (!m_LeftControllerTrackingValid)
-                return false;
-            leadHand = ControllerTrackingToWorld(BodyOrigin(), m_LeftControllerPosAbs);
-        }
+        if (&lead != &pin && !DrawHandWorld(0, leadHand))
+            return false;
         const float press = std::max(handle, shared ? (&lead != &pin ? pressAt(lead, leadHand, lead.doorRel) : other.doorHandle) : 0.f);
         rel = DoorHeldStep(lead.doorRel, WrapDeg(DoorHandYaw(leadHand, lead.pivot) - lead.doorHandYaw), press, dm.unlatch(), lead.doorLo, lead.doorHi);
     }
@@ -3716,6 +3759,20 @@ bool VR::HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const
     return true;
 }
 
+bool VR::DrawHandWorld(int h, Vector& out) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    const bool frame = m_StereoFramePoseActive;
+    const bool ok = frame ? (h == 0 ? m_StereoFrameLeftCtrlValid : m_StereoFrameRightCtrlValid)
+                          : (h == 0 ? m_LeftControllerTrackingValid : m_PhysicalRightTrackingValid);
+    if (!ok)
+        return false;
+    const Vector& pos = frame ? (h == 0 ? m_StereoFrameLeftCtrlPos : m_StereoFrameRightCtrlPos)
+                              : (h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs);
+    out = ControllerTrackingToWorld(BodyOrigin(), pos);
+    return true;
+}
+
 bool VR::HeldDoorDrawPose(HeldDoorPose& p) const
 {
     if (!bmvr::g_PhysicalDoors)
@@ -3725,13 +3782,8 @@ bool VR::HeldDoorDrawPose(HeldDoorPose& p) const
         if (!m_ValvePin[h].valid || !m_ValvePin[h].door)
             continue;
         Vector hand{};
-        {
-            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-            const bool ok = h == 0 ? m_LeftControllerTrackingValid : m_PhysicalRightTrackingValid;
-            if (!ok)
-                continue;
-            hand = ControllerTrackingToWorld(BodyOrigin(), h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs);
-        }
+        if (!DrawHandWorld(h, hand))
+            continue;
         if (HeldDoorNow(h, hand, p))
         {
             // The other hand on it presses deeper: the drawn handle goes by the deeper press.
@@ -3739,9 +3791,8 @@ bool VR::HeldDoorDrawPose(HeldDoorPose& p) const
             if (h == 0 && o.valid && o.door && o.index == p.index)
             {
                 HeldDoorPose q;
-                std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-                if (m_PhysicalRightTrackingValid
-                    && HeldDoorNow(1, ControllerTrackingToWorld(BodyOrigin(), m_PhysicalRightPosAbs), q))
+                Vector right{};
+                if (DrawHandWorld(1, right) && HeldDoorNow(1, right, q))
                 {
                     p.handleDeg = std::max(p.handleDeg, q.handleDeg);
                     p.cycle = DoorHandleCycle(kDoorModels[std::clamp(m_ValvePin[h].model - kDoorTuneBase, 0, kDoorModelCount - 1)], p.handleDeg);
@@ -3751,6 +3802,124 @@ bool VR::HeldDoorDrawPose(HeldDoorPose& p) const
         }
     }
     return false;
+}
+
+int VR::DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max)
+{
+    // Per door the hands moved: the yaw off shut drawn last, and since when the server's has not changed.
+    struct Smooth
+    {
+        float drawn = 0.f, lastRel = 0.f;
+        double changeT = 0.0, frameT = 0.0;
+        bool active = false, seen = false;
+    };
+    static std::map<int, Smooth> s_smooth;
+    static std::vector<DoorDrawPose> s_free;   // the free doors' poses this frame (the eye views reuse them)
+    constexpr float kTau = 0.03f;              // s: smoothing of the server's per-step angle
+    constexpr double kStillS = 0.4;            // s still: the game's interpolation (~0.1 s) has caught up, hand back
+    constexpr float kExtrapS = 0.03f;          // s at most a coasting door is carried on past the last step
+    if (!out || max <= 0 || !bmvr::g_PhysicalDoors)
+    {
+        s_smooth.clear();
+        s_free.clear();
+        return 0;
+    }
+    std::vector<DoorPub> pubs;
+    {
+        std::lock_guard<std::mutex> lock(g_DoorPubMutex);
+        pubs = g_DoorPub;
+    }
+    auto pubOf = [&](int index) -> const DoorPub* {
+        for (const DoorPub& q : pubs)
+            if (q.index == index)
+                return &q;
+        return nullptr;
+    };
+    const double now = DoorClockS();
+    int n = 0;
+    HeldDoorPose hp;
+    const bool held = HeldDoorDrawPose(hp);
+    if (held)
+    {
+        DoorDrawPose& o = out[n++];
+        o.index = hp.index;
+        o.hinge = hp.hinge;
+        o.ang = hp.ang;
+        o.hasCycle = true;
+        o.cycle = hp.cycle;
+        o.handleDeg = hp.handleDeg;
+        // Let go, the smoothing starts from here: no jump back to the server's angle.
+        if (const DoorPub* q = pubOf(hp.index))
+        {
+            Smooth& sm = s_smooth[hp.index];
+            sm.drawn = WrapDeg(hp.ang.y - q->closedYaw);
+            sm.lastRel = q->rel;
+            sm.changeT = sm.frameT = now;
+            sm.active = sm.seen = true;
+        }
+    }
+    if (frameStart)
+    {
+        s_free.clear();
+        for (const DoorPub& q : pubs)
+        {
+            if (held && q.index == hp.index)
+                continue;
+            Smooth& sm = s_smooth[q.index];
+            if (now - q.t > 0.5)
+            {
+                sm.active = false;   // not stepped any more (off the list, a load): the game's again
+                continue;
+            }
+            if (!sm.seen)
+            {
+                sm.seen = true;
+                sm.drawn = sm.lastRel = q.rel;
+                sm.changeT = sm.frameT = now - kStillS;
+            }
+            if (q.rel != sm.lastRel)
+            {
+                if (!sm.active)
+                {
+                    // It was still past kStillS: the game draws it at lastRel now.
+                    sm.active = true;
+                    sm.drawn = sm.lastRel;
+                    sm.frameT = now;
+                    static int s_logs = 0;
+                    if (s_logs++ < 20)
+                        Game::logMsg("Door %d: moves (%.1f -> %.1f deg from shut): drawn at the server's angle, smoothed", q.index, sm.lastRel, q.rel);
+                }
+                sm.lastRel = q.rel;
+                sm.changeT = now;
+            }
+            if (!sm.active)
+                continue;
+            const float ahead = static_cast<float>(std::clamp(now - q.t, 0.0, static_cast<double>(kExtrapS)));
+            const float target = std::clamp(q.rel + q.vel * ahead, std::min(q.lo, q.rel), std::max(q.hi, q.rel));
+            const float dt = static_cast<float>(std::clamp(now - sm.frameT, 0.0, 0.1));
+            sm.frameT = now;
+            sm.drawn += (target - sm.drawn) * (1.f - expf(-dt / kTau));
+            if (now - sm.changeT > kStillS && fabsf(sm.drawn - q.rel) < 0.05f)
+            {
+                sm.active = false;
+                continue;
+            }
+            DoorDrawPose o;
+            o.index = q.index;
+            o.hinge = q.hinge;
+            o.ang = QAngle(q.pitch, q.closedYaw + sm.drawn, q.roll);
+            s_free.push_back(o);
+        }
+    }
+    for (const DoorDrawPose& o : s_free)
+    {
+        if (n >= max)
+            break;
+        if (held && o.index == hp.index)
+            continue;
+        out[n++] = o;
+    }
+    return n;
 }
 
 int VR::ValveObjectCaps(const void* ent, int caps)

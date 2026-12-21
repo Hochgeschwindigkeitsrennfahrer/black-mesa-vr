@@ -1566,6 +1566,25 @@ public:
     // Any hand on a door: its index and the drawn pose (from the stored
     // controller poses; hooks.cpp snaps the client entity to it).
     bool HeldDoorDrawPose(HeldDoorPose& p) const;
+    // A hand's world point for drawing: the stereo frame's latched controller pose while
+    // one is up (as the gloves use), else the live one. Door and glove both go by it, so
+    // a fast hand does not put the glove in the handle (user 2026-12-22).
+    bool DrawHandWorld(int h, Vector& out) const;
+    // Doors drawn by the mod this frame (hooks.cpp SnapHeldDoor): the held one at the hand,
+    // and one the hands moved, swinging on or pushed by the body, at the server's live
+    // angle smoothed (not the game's interpolation ~0.1 s behind: let go, the door jumped
+    // back that far; user 2026-12-22). frameStart advances the smoothing; the eye views
+    // reuse it. Returns the count.
+    struct DoorDrawPose
+    {
+        int index = 0;
+        Vector hinge{};
+        QAngle ang{};
+        bool hasCycle = false;   // held: the handle frame too
+        float cycle = 0.f;
+        float handleDeg = 0.f;
+    };
+    int DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max);
     // The held door's face normal toward `at` (flat): the way a gun it swings into is pushed.
     bool HeldDoorFaceToward(const Vector& at, Vector& normal) const;
     ValvePin m_ValvePin[2];
