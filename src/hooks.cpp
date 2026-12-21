@@ -32,6 +32,8 @@ extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include <atomic>
 #include <mutex>
 #include <set>
+#include <fstream>
+#include <iterator>
 
 // The areaportal setup's call into ComputeViewMatrices (E8 rel32 just before
 // kAreaPortalComputeViewReturnRva) must target `fn`; otherwise this is another
@@ -1623,11 +1625,33 @@ namespace
     // translucent pass (main 0, water reflection 3, refraction 4; not the 3D sky, monitors or
     // shadow depth) the way C_EnvLaserDot::Draw draws the RPG dot (client 0x218490, build 26768221:
     // GetRenderContext, BeginRender, Bind(sprites/redglow1, proxy), SpriteQuad(origin, w, w,
-    // white with alpha), EndRender, Release). The material (UnlitGeneric, $additive, $ignorez) is
-    // looked up each time (a dictionary lookup; nothing held across map loads); Bind precaches it
-    // at first use. Water reflections, refraction and bloom get it as they get the RPG dot.
-    // The game's RPG dot material, found as its precache finds it (client 0x2188C9, group
-    // "ClientEffect textures"), through FindMaterial only while its slot holds the traced function.
+    // white with alpha), EndRender, Release). The material is looked up each time (a dictionary
+    // lookup; nothing held across map loads); Bind precaches it at first use. Water reflections,
+    // refraction and bloom get it as they get the RPG dot.
+    // Material: the RPG dot's (sprites/redglow1: UnlitGeneric, $additive) without its $ignorez, as a
+    // loose file of ours. With $ignorez the dot showed through dead enemies (shots and the aim trace
+    // pass them) and twice in water: refracted in the refraction view, and straight through the
+    // surface in the main view (user 2026-12-21). Found through FindMaterial (group "ClientEffect
+    // textures", as client 0x2188C9) only while its slot holds the traced function.
+    constexpr const char* kRedDotMaterial = "bmvr/red_dot";
+    bool WriteRedDotMaterial()
+    {
+        constexpr const char* kFile = "bms/materials/bmvr/red_dot.vmt";   // relative to the game folder
+        const std::string text = "\"UnlitGeneric\"\n{\n\t\"$basetexture\" \"sprites/redglow1\"\n\t\"$additive\" 1\n"
+            "\t\"$vertexcolor\" 1\n\t\"$vertexalpha\" 1\n}\n";
+        {
+            std::ifstream in(kFile, std::ios::binary);
+            if (in && std::string(std::istreambuf_iterator<char>(in), {}) == text)
+                return true;
+        }
+        CreateDirectoryA("bms/materials", nullptr);
+        CreateDirectoryA("bms/materials/bmvr", nullptr);
+        std::ofstream out(kFile, std::ios::binary | std::ios::trunc);
+        out << text;
+        out.close();
+        return !out.fail();
+    }
+
     void* RedGlowMaterial()
     {
         static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
@@ -1641,20 +1665,24 @@ namespace
         const bool slotOk = findSlot && ms && reinterpret_cast<uintptr_t>(findSlot) == ms + Offsets::kMaterialSystemFindMaterialRva;
         if (s_state == 0 || !slotOk)
         {
-            s_state = slotOk ? 1 : -1;
-            Game::logMsg("Red dot as world glow: %s", slotOk ? "ready"
+            const bool fileOk = slotOk && WriteRedDotMaterial();
+            s_state = fileOk ? 1 : -1;
+            Game::logMsg("Red dot as world glow: %s", fileOk ? "ready"
+                : slotOk ? "could not write bms/materials/bmvr/red_dot.vmt; the overlay dot stays"
                 : "FindMaterial slot is not the traced function (game update?); the overlay dot stays");
             if (!slotOk)
             {
                 Game::noteMissingOffset("material system FindMaterial (red dot as world glow)");
                 return nullptr;
             }
+            if (!fileOk)
+                return nullptr;
         }
         using FindMaterialFn = void*(__thiscall*)(void*, const char*, const char*, bool, const char*);
         void* material = nullptr;
         BMVR_TRY
         {
-            material = reinterpret_cast<FindMaterialFn>(findSlot)(materials, "sprites/redglow1", "ClientEffect textures", false, nullptr);
+            material = reinterpret_cast<FindMaterialFn>(findSlot)(materials, kRedDotMaterial, "ClientEffect textures", false, nullptr);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { material = nullptr; }
         return material;
@@ -1680,8 +1708,15 @@ namespace
             return;
         using BindFn = void(__thiscall*)(void*, void*, void*);
         reinterpret_cast<BindFn>(ScreenModel::Vt(cc.ctx)[Offsets::kIMatRenderContext_Bind / 4])(cc.ctx, material, nullptr);
-        float origin[3] = { dot.x, dot.y, dot.z };
         const float dist = (dot - viewOrigin).Length();
+        // Depth-tested: each layer comes toward this view by its own half size, so a slanted surface does
+        // not cut it, and shrinks by the same share: it covers the same pixels in every eye.
+        auto quad = [&](float h, unsigned color) {
+            const float share = dist > 1.f ? (std::min)(h / dist, 0.5f) : 0.f;
+            const Vector p = dot + (viewOrigin - dot) * share;
+            float origin[3] = { p.x, p.y, p.z };
+            Hooks::hkSpriteQuad.fOriginal(origin, h * (1.f - share), h * (1.f - share), color);
+        };
         // Halo: a share (size row) of the RPG dot's own size (client 0x218780: RemapValClamped(distance,
         // 0, 256, 8, 16)), dimmed by the strength row through the vertex colour ($vertexcolor, additive).
         const float glow = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlow, 0.f), 2.f);
@@ -1690,14 +1725,14 @@ namespace
             const float share = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f);
             const float haloHalf = share * (8.f + 8.f * (std::min)(dist, 256.f) / 256.f);
             const unsigned c = static_cast<unsigned>((std::min)(glow, 1.f) * 255.f + 0.5f);
-            Hooks::hkSpriteQuad.fOriginal(origin, haloHalf, haloHalf, 0xFF000000u | (c << 16) | (c << 8) | c);
+            quad(haloHalf, 0xFF000000u | (c << 16) | (c << 8) | c);
             if (glow > 1.f)   // above 1: a second, dimmer pass (vertex colour tops out at 1)
             {
                 const unsigned c2 = static_cast<unsigned>((glow - 1.f) * 255.f + 0.5f);
-                Hooks::hkSpriteQuad.fOriginal(origin, haloHalf, haloHalf, 0xFF000000u | (c2 << 16) | (c2 << 8) | c2);
+                quad(haloHalf, 0xFF000000u | (c2 << 16) | (c2 << 8) | c2);
             }
         }
-        Hooks::hkSpriteQuad.fOriginal(origin, half, half, 0xFFFFFFFFu);
+        quad(half, 0xFFFFFFFFu);
         vr->m_AimDotWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
         const int eye = vr->m_StereoEye;
         if (viewId == 0 && eye >= 0 && eye < 3)
