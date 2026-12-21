@@ -241,6 +241,14 @@ public:
     // network state change, write. Physical levers turn a lever's pivot with it.
     // Bytes: 55 8B EC 83 EC 0C 57 68 C0 03 00 00 68 00 03 00 00 FF 75 08.
     static constexpr int kCBaseEntity_SetLocalAngles_Server = 0x11AAE0;
+    // server.dll CBaseEntity::EmitSound(const char* name, float soundtime, float* duration), thiscall, ret 0xC, stable
+    // 26768221 (disassembled 2026-12-21): the only user of "CBaseEntity::EmitSound" as a method; CBasePropDoor's
+    // DoorOpen 0x253E20 / DoorOpenMoveDone 0x253F90 / DoorClose 0x253BF0 call it (name, 0, 0) with m_SoundMoving /
+    // m_SoundOpen. Physical doors play the door's own sounds with it.
+    static constexpr int kCBaseEntity_EmitSound_Server = 0x285620;
+    // server.dll CBaseEntity::StopSound(const char* name), thiscall, ret 4, stable 26768221 (disassembled 2026-12-21):
+    // DoorCloseMoveDone calls it at 0x253D95 with m_SoundMoving, before EmitSound(m_SoundClose).
+    static constexpr int kCBaseEntity_StopSound_Server = 0x286690;
     // server.dll CBaseEntity::SetCollisionGroup(int), thiscall, ret 4, stable 26768221
     // (disassembled 2026-12-15, 128 direct callers): compares with m_CollisionGroup +0x1E0
     // (datamap name), network state change, writes it, then CollisionRulesChanged 0x11E140

@@ -726,6 +726,7 @@ namespace
         return true;
     }
     constexpr int kFieldModelName = 18;
+    constexpr int kFieldSoundName = 19;
 
     struct LeverRead
     {
@@ -1315,6 +1316,9 @@ namespace
         bool notOfferedLogged = false;   // near but not offered (moving / game-owned state): logged once
         bool ajar = false;           // moved off shut by hand: AJAR, portals open
         bool anim = false;           // handle on the "open" sequence, held still
+        float still = 1.f;           // how long it has (nearly) not moved (s), and the way the last creak went: DoorSounds
+        int creakDir = 0;
+        ULONGLONG creakMs = 0, endMs = 0;   // last creak, last shut / open-stop sound
         float handleDeg = 0.f;       // handle turn now
         float vel = 0.f;             // swing speed (deg/s): a push or a throw carries on, slowing down
         bool passable = false;       // in the player's box: the body passes (DoorLetsBodyThrough)
@@ -1347,6 +1351,102 @@ namespace
         if (d.bodyLogs++ < kDoorPushLogs)
             Game::logMsg("Door %d: the body %s (collision group %d -> %d)%s", d.index, pass ? "passes" : "is blocked again",
                 group, pass ? kInteractiveDebris : d.ownGroup, ok ? "" : " (FAILED)");
+    }
+
+    std::string SafeString(const char* s);
+
+    // The door's own sounds (map override or the model's, resolved by the game at spawn: string_t), played as the
+    // game's DoorOpen / DoorClose do. Swung by hand the door never runs those (user 2026-12-21: no squeak).
+    // stop: cut it instead. False: silent door, no such sound, functions not found.
+    bool DoorSound(void* ent, const char* field, bool stop = false)
+    {
+        using tEmitSound = void(__thiscall*)(void*, const char*, float, float*);
+        using tStopSound = void(__thiscall*)(void*, const char*);
+        static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
+        static tEmitSound s_emit = nullptr;
+        static tStopSound s_stop = nullptr;
+        if (s_state == 0)
+        {
+            s_state = -1;
+            unsigned char* base = reinterpret_cast<unsigned char*>(GetModuleHandleA("server.dll"));
+            static const unsigned char kEmit[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x6C, 0x56, 0x57, 0x8B, 0xF9, 0x8B, 0x0D };
+            static const unsigned char kStop[] = { 0x55, 0x8B, 0xEC, 0x51, 0x8B, 0x41, 0x18, 0x56, 0x85, 0xC0, 0x74, 0x06,
+                0x0F, 0xBF, 0x70, 0x06 };
+            bool match = false;
+            if (base)
+            {
+                BMVR_TRY
+                {
+                    match = std::memcmp(base + Offsets::kCBaseEntity_EmitSound_Server, kEmit, sizeof(kEmit)) == 0
+                        && std::memcmp(base + Offsets::kCBaseEntity_StopSound_Server, kStop, sizeof(kStop)) == 0;
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+            }
+            if (match)
+            {
+                s_emit = reinterpret_cast<tEmitSound>(base + Offsets::kCBaseEntity_EmitSound_Server);
+                s_stop = reinterpret_cast<tStopSound>(base + Offsets::kCBaseEntity_StopSound_Server);
+                s_state = 1;
+            }
+            Game::logMsg("Physical doors: server EmitSound / StopSound %s", match ? "ok" : "bytes differ: doors are silent");
+            if (!match)
+                Game::noteMissingOffset("server EmitSound / StopSound (physical door sounds)");
+        }
+        const void* m = ent ? DataMapOf(ent) : nullptr;
+        if (s_state != 1 || !m)
+            return false;
+        constexpr int kSfDoorSilent = 0x1000;
+        int flags = 0;
+        const char* name = nullptr;
+        if (!ReadBytes(ent, FieldOf(m, "m_spawnflags", kFieldInteger), &flags, 4) || (flags & kSfDoorSilent)
+            || !ReadBytes(ent, FieldOf(m, field, kFieldSoundName), &name, 4) || SafeString(name).empty())
+            return false;
+        static int s_logs = 0;
+        if (!stop && s_logs++ < 40)
+            Game::logMsg("Door sound: %s \"%s\"", field, SafeString(name).c_str());
+        BMVR_TRY
+        {
+            if (stop)
+                s_stop(ent, name);
+            else
+                s_emit(ent, name, 0.f, nullptr);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        return true;
+    }
+
+    // Swung by hand from `from` to `to` (yaw off shut) this tick: a creak as it starts moving or turns back, the shut
+    // sound at shut, the stop at an open end.
+    void DoorSounds(void* ent, Door& d, float from, float to, float lo, float hi, float dt, ULONGLONG now)
+    {
+        if (dt <= 0.f)
+            return;
+        const float speed = fabsf(to - from) / dt;
+        const int dir = to > from ? 1 : to < from ? -1 : 0;
+        if (to == 0.f && fabsf(from) >= 0.5f)
+        {
+            if (now - d.endMs > 300)
+            {
+                DoorSound(ent, "m_SoundMoving", true);
+                DoorSound(ent, "m_SoundClose");
+                d.endMs = now;
+            }
+            d.still = 1.f;   // the next opening creaks again
+            return;
+        }
+        if (to != 0.f && lo < hi && speed > 30.f && (to <= lo || to >= hi) && now - d.endMs > 300)
+        {
+            DoorSound(ent, "m_SoundOpen");
+            d.endMs = now;
+        }
+        else if (speed > 15.f && (d.still >= 0.25f || dir != d.creakDir) && now - d.creakMs > 900)
+        {
+            DoorSound(ent, "m_SoundMoving");
+            d.creakMs = now;
+            d.creakDir = dir;
+        }
+        // Held, a tick without a new hand pose does not move it: only a real rest counts.
+        d.still = speed < 8.f ? d.still + dt : 0.f;
     }
 
     struct DoorRead
@@ -1750,11 +1850,11 @@ void VR::PhysicalValveServerTick(void* player)
         s_doors.swap(propDoors);
         if (restarted > 0)
             Game::logMsg("Physical doors: %d door(s) are new entities (a load): their hand state starts over", restarted);
-        // Diagnostic: a door the hand holds open whose portal reads closed
-        // (the far side draws black). Once per opening.
+        // A door open by hand whose portal reads closed (the other leaf shut by the game, the map): the far side
+        // draws black. Opened again; logged once per opening.
         for (Door& d : s_doors)
         {
-            if (!d.ajar || d.portalClosedLogged)
+            if (!d.ajar)
                 continue;
             for (int pi : d.portals)
             {
@@ -1762,12 +1862,14 @@ void VR::PhysicalValveServerTick(void* player)
                 int st = -1;
                 if (pe && ReadBytes(pe, FieldOf(DataMapOf(pe), "m_state", kFieldInteger), &st, 4) && st == 0)
                 {
+                    SendInputOk(pe, "Open", player);
+                    if (d.portalClosedLogged)
+                        continue;
                     d.portalClosedLogged = true;
                     void* de = m_Game->ServerEntityByIndex(d.index);
                     const DoorRead r = ReadDoor(de);
-                    Game::logMsg("Door %d: area portal %d reads CLOSED while the door is ajar by hand (door state %d, %.1f deg from shut)",
+                    Game::logMsg("Door %d: area portal %d reads CLOSED while the door is ajar by hand (door state %d, %.1f deg from shut): opened",
                         d.index, pi, r.state, r.rel);
-                    break;
                 }
             }
         }
@@ -2359,6 +2461,23 @@ void VR::PhysicalValveServerTick(void* player)
         // open: the hand takes it (moved off, it is AJAR). A door that closes
         // itself again (auto return) or is moving is left to the game.
         const bool idleState = DoorForHands(r);
+        // Moved off shut by hand and now the game swings it (Use, an NPC, the map): its state and portals are the
+        // game's again. Kept as ours, passing shut on the way to the other side counted as shut by hand: marked closed
+        // and its portal shut while it swung on open, the far side black (user 2026-12-21). The game opens a door left
+        // ajar, through shut to the far side; the player's Use means close it.
+        if (d.ajar && !idleState)
+        {
+            d.ajar = false;
+            d.vel = 0.f;
+            constexpr int kDoorStateOpening = 1;
+            uint32_t by = 0;
+            const bool used = r.state == kDoorStateOpening && !d.held
+                && ReadBytes(ent, FieldOf(DataMapOf(ent), "m_hActivator", kFieldEHandle), &by, 4) && by != 0xFFFFFFFFu && (by & 0x1FFF) == 1;
+            const bool closes = used && SendInputOk(ent, "Close", player);
+            if (d.logs++ < kDoorLogs)
+                Game::logMsg("Door %d: the game moves it from where the hand left it (state %d, %.1f deg from shut)%s", index, r.state, r.rel,
+                    closes ? ": used by the player, closes" : "");
+        }
         if (nowHeld && !d.held)
         {
             d.held = true;
@@ -2422,6 +2541,8 @@ void VR::PhysicalValveServerTick(void* player)
             if (!r.locked && (d.handleDeg >= dm.unlatch()) != wasFree && fabsf(r.rel) < kDoorLatchDeg)
             {
                 buzz = index;   // the latch clicks free / back
+                if (!wasFree)
+                    DoorSound(ent, "m_ls.sUnlockedSound");   // as the game's Use on an unlocked door
                 if (d.logs++ < kDoorLogs)
                     Game::logMsg("Door %d: %s %s (%.2f)", index, dm.pushBar ? "push bar" : "handle", wasFree ? "out: latched" : "in: unlatched", d.handleDeg);
             }
@@ -2568,6 +2689,8 @@ void VR::PhysicalValveServerTick(void* player)
             const float a[3] = { r.ang[0], r.closed[1] + rel, r.ang[2] };
             SetAngles(ent, a);
         }
+        if (idleState)
+            DoorSounds(ent, d, r.rel, rel, lo, hi, dt, now);   // moved by the game: its own sounds
         // In the player's box: the body passes (hysteresis: clear by a few units first).
         {
             const float yaw = r.closed[1] + rel + 90.f + dm.axisOff;
