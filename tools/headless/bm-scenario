@@ -41,18 +41,52 @@ CONSOLE=$out/overlay/upper/$gamedir/console.log   # the game's console.log lands
 [[ $gamedir == [Zz]:\\* || -L ~/.local/share/Steam/steamapps/common/"Black Mesa"/$gamedir ]] && CONSOLE=$out/overlay/mod-upper/console.log  # mod's own overlay (bm-run)
 "$here/bm-test" "$out" -condebug "$@" >"$out/bm-test.out" 2>&1 &
 runner=$!
-trap 'kill $runner 2>/dev/null || true; wait $runner 2>/dev/null || true' EXIT
+# No outer `timeout` (user 2026-12-21: a fixed budget cut the last steps off slow-loading maps without a word).
+# Instead a stall watchdog: the run is stopped only when the game makes no progress at all for BMVR_STALL_SECS
+# (default 60): no new eye frames (VR/fake-progress.txt, written by the fake runtime once a second) and no new
+# mod-log / console output. Loads, long waits and slow maps are fine as long as the game keeps going. run.log
+# says at which line a run stopped, and why.
+step=0; step_line="(loading)"; t0=$SECONDS; main=$$
+echo "(loading)" > "$out/.step"
+stall=${BMVR_STALL_SECS:-60}
+(
+	set +e +o pipefail   # files missing during load are normal; never let a failed read end the watchdog
+	last=""; same=0
+	while kill -0 $runner 2>/dev/null; do
+		sleep 5
+		cur="$(cat "$out/VR/fake-progress.txt" 2>/dev/null) $(stat -c %s "$out/bmvr_log.txt" "$CONSOLE" 2>/dev/null | tr '\n' ' ')"
+		if [[ $cur == "$last" ]]; then same=$((same + 5)); else same=0; last=$cur; fi
+		if (( same >= stall )); then
+			echo "STALL: no new frames and no log output for ${same}s (BMVR_STALL_SECS=$stall) at $(cat "$out/.step"): stopping the run" | tee -a "$out/run.log" >&2
+			kill -TERM $main 2>/dev/null
+			break
+		fi
+	done
+) &
+watchdog=$!
+finish() {
+	local rc=$?
+	if [[ $step_line == "(done)" ]]; then :
+	else echo "scenario STOPPED at line $step: $step_line (exit $rc after $((SECONDS - t0))s; outer timeout or signal?)" | tee -a "$out/run.log" >&2
+	fi
+	kill $watchdog 2>/dev/null || true
+	kill $runner 2>/dev/null || true; wait $runner 2>/dev/null || true
+}
+trap finish EXIT
+trap 'exit 143' TERM INT HUP
 ready=${BMVR_READY:-$([[ -n ${BMVR_FLAT:-} ]] && echo 'LevelInitPostEntity' || echo 'Stereo HMD-fb pair done')}
 is_ready() {
 	if [[ -n ${BMVR_FLAT:-} ]]; then grep -q "$ready" "$CONSOLE" 2>/dev/null
 	else grep -q "$ready" "$out/bmvr_log.txt" 2>/dev/null; fi
 }
-for i in $(seq 1 ${BMVR_LOAD_TIMEOUT:-300}); do
-	is_ready && break
-	kill -0 $runner 2>/dev/null || { echo "game exited before '$ready'"; exit 1; }
-	sleep 1
+# No fixed load limit: the stall watchdog stops a load that hangs. BMVR_LOAD_TIMEOUT=<s> still caps it if set
+# (e.g. a load that keeps logging but never reaches gameplay).
+i=0
+until is_ready; do
+	kill -0 $runner 2>/dev/null || { echo "game exited before '$ready'" | tee -a "$out/run.log"; exit 1; }
+	(( ${BMVR_LOAD_TIMEOUT:-0} > 0 && i >= BMVR_LOAD_TIMEOUT )) && { echo "no '$ready' after ${i}s (BMVR_LOAD_TIMEOUT)" | tee -a "$out/run.log"; exit 1; }
+	sleep 1; i=$((i + 1))
 done
-is_ready || { echo "no '$ready' after ${i}s"; exit 1; }
 echo "ready after ${i}s"
 
 set_fake() {
@@ -139,10 +173,15 @@ verify_settings() {
 verify_settings
 failed=0
 while IFS= read -r line || [[ -n $line ]]; do
+	step=$((step + 1))
 	[[ -z $line || $line == \#* ]] && continue
+	step_line=$line
+	echo "line $step: $line" > "$out/.step"
+	echo "step $step ($((SECONDS - t0))s): $line" >> "$out/run.log"
+	kill -0 $runner 2>/dev/null || { echo "game exited before line $step: $line" | tee -a "$out/run.log"; failed=1; break; }
 	verb=${line%% *}; arg=${line#* }
 	case $verb in
-		wait) sleep "$arg" ;;
+		wait) sleep "$arg" & wait $! ;;   # in the background: the watchdog's stop interrupts a long wait at once
 		cmd) if [[ -n ${BMVR_FLAT:-} ]]; then echo "cmd needs the mod (flat: +exec a cfg): $arg"; else echo "$arg" >> "$out/VR/cmd.txt"; fi ;;
 		fake) set_fake "$arg" ;;
 		unfake) grep -v "^$arg " "$out/VR/fake.txt" > "$out/VR/fake.tmp" || true; mv "$out/VR/fake.tmp" "$out/VR/fake.txt" ;;
@@ -182,4 +221,6 @@ while IFS= read -r line || [[ -n $line ]]; do
 		*) echo "unknown: $line" ;;
 	esac
 done < "$scenario"
+echo "scenario done: $step lines in $((SECONDS - t0))s$( ((failed)) && echo ', with failures' )" | tee -a "$out/run.log"
+step_line="(done)"
 exit $failed
