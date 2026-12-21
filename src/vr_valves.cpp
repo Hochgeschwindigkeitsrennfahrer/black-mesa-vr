@@ -3791,6 +3791,7 @@ namespace
         bool hold = false;  // health/HEV charger: flat hand, palm resting on it = Use held (no speed)
         bool smash = false; // breakable vent cover / grate: flat hand (or the held gun), quick move = TakeDamage (big too)
         bool passBox = false; // a zone at a drawn button: the hands pass the button's own (larger) Use box (VR::IsButtonBox)
+        bool recess = false;  // drawn button in a recess, front = +y (buttonmodels::Model::recess)
     };
     // A vent smash, client -> server: where the palm / gun hit it and the push direction.
     struct VentSmash
@@ -3849,9 +3850,14 @@ namespace
     }
 
     // Press depth for this button: the row, at most just short of the
-    // middle of its thinnest side (a deeper point can not be reached).
+    // middle of its thinnest side (a deeper point can not be reached). A
+    // zone at a drawn button (passBox) is that button's surface, not an
+    // invisible box in front of it: pressed as soon as the tip is in.
+    constexpr float kDrawnPressHu = 0.3f;
     float ButtonPressDepth(const ButtonInfo& b, float ucm)
     {
+        if (b.passBox)
+            return std::min(bmvr::g_ButtonPressDepthCm * ucm, kDrawnPressHu);
         float thin = 1e9f;
         for (int k = 0; k < 3; ++k)
             thin = std::min(thin, b.mx[k] - b.mn[k]);
@@ -4542,6 +4548,7 @@ void VR::PhysicalButtonServerTick(void* player)
         box.index = z.button;
         box.locked = btn.locked;
         box.big = bmvr::buttonmodels::kModels[at.model].slam;   // flat-hand slam, else the finger
+        box.recess = bmvr::buttonmodels::kModels[at.model].recess;
         box.passBox = true;   // the hands pass the button's own Use box (a whole console / the fire-door slab)
         infos.push_back(box);
     }
@@ -4711,7 +4718,7 @@ void VR::PhysicalButtonStep()
     // Nearest button per hand (distance from the hand), the hand's fingertip and palm.
     float nearD[2] = { 1e9f, 1e9f };
     const ButtonInfo* nearB[2] = { nullptr, nullptr };
-    Vector tip[2]{};
+    Vector tip[2]{}, tipLocal[2]{};
     Vector palm[2]{};
     for (int h = 0; h < 2; ++h)
     {
@@ -4772,6 +4779,7 @@ void VR::PhysicalButtonStep()
                 }
             }
         }
+        tipLocal[h] = local;
         tip[h] = ctrl + f * local.x + r * local.y + u * local.z;
         palm[h] = ctrl + f * (palmLocal.x + bmvr::g_ButtonPalmFwdCm * ucm) + r * (palmLocal.y + bmvr::g_ButtonPalmSideCm * ucm)
             + u * (palmLocal.z + bmvr::g_ButtonPalmUpCm * ucm);
@@ -4785,9 +4793,10 @@ void VR::PhysicalButtonStep()
         for (const ButtonInfo& b : infos)
         {
             float d = std::min(ButtonDistance(b, reach), ButtonDistance(b, ctrl));
-            // The button already pointed at wins within its wider zone.
+            // The button already pointed at wins within its wider zone; of
+            // its zones (8 soda buttons = one func_button) the nearest one.
             if (b.index == s_pointAt[h] && (d < kPointOutHu || now - s_pointMs[h] < kPointHoldMs))
-                d = -1.f;
+                d -= 1000.f;
             if (d < nearD[h])
             {
                 nearD[h] = d;
@@ -4802,6 +4811,45 @@ void VR::PhysicalButtonStep()
     std::vector<VentSmash> smashes;
     static int s_held[2] = { 0, 0 };   // charger this palm rested on last step
     int holding[2] = { 0, 0 };          // ... and this step
+    // At a recessed button: the zone the fingertip is in front of (or in),
+    // sideways within kRecessSideHu, a little more once it is there.
+    {
+        constexpr float kRecessSideHu = 2.f, kRecessSideOutHu = 4.f, kRecessFrontHu = 10.f;
+        static bool s_in[2] = { false, false };
+        FingerRecess at[2];
+        for (int h = 0; h < 2; ++h)
+        {
+            float best = s_in[h] ? kRecessSideOutHu : kRecessSideHu;
+            if (nearB[h] && nearB[h]->recess && nearD[h] < kPointHu)
+                for (const ButtonInfo& i : infos)
+                {
+                    if (!i.recess || i.index != nearB[h]->index)
+                        continue;
+                    const Vector d = tip[h] - i.origin;
+                    const float x = d.Dot(i.f), y = -d.Dot(i.r), z = d.Dot(i.u);
+                    const float sx = std::max({ 0.f, i.mn[0] - x, x - i.mx[0] }), sz = std::max({ 0.f, i.mn[2] - z, z - i.mx[2] });
+                    const float side = sqrtf(sx * sx + sz * sz);
+                    if (side > best || y < i.mn[1] || y > i.mx[1] + kRecessFrontHu)
+                        continue;
+                    best = side;
+                    at[h].ms = now;
+                    at[h].normal = i.r * -1.f;
+                    at[h].face = i.origin + at[h].normal * i.mx[1];
+                    at[h].tipLocal = tipLocal[h];
+                }
+            if ((at[h].ms != 0) != s_in[h])
+            {
+                s_in[h] = at[h].ms != 0;
+                static int s_recessLogs = 0;
+                if (s_recessLogs++ < 40)
+                    Game::logMsg("Physical button: %s finger %s button %d in its recess, tip (%.1f,%.1f,%.1f)", h == 0 ? "left" : "right",
+                        s_in[h] ? "at" : "left", s_in[h] ? nearB[h]->index : s_pointAt[h], tip[h].x, tip[h].y, tip[h].z);
+            }
+        }
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        for (int h = 0; h < 2; ++h)
+            m_FingerRecess[h] = at[h];
+    }
     for (int h = 0; h < 2; ++h)
     {
         const ButtonInfo* b = nearB[h];
@@ -4902,7 +4950,8 @@ void VR::PhysicalButtonStep()
                 continue;
             }
         }
-        else if (ButtonDepth(*b, tip[h]) < std::max(-kPressMarginHu, ButtonPressDepth(*b, ucm)))
+        else if (std::none_of(infos.begin(), infos.end(), [&](const ButtonInfo& i) {   // any of its zones
+                     return i.index == b->index && !i.big && ButtonDepth(i, tip[h]) >= std::max(-kPressMarginHu, ButtonPressDepth(i, ucm)); }))
             continue;
         s_armed[h] = b->index;
         if (b->smash)

@@ -950,8 +950,11 @@ void VR::UpdateFreeHandsSolid()
     Vector body{}, pos[2]{};
     QAngle ang[2]{};
     bool ok[2]{}, gunHeld = false, twoHand = false, pinned[2]{};
+    FingerRecess recess[2];
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        recess[0] = m_FingerRecess[0];
+        recess[1] = m_FingerRecess[1];
         body = BodyOrigin();
         ok[0] = m_LeftControllerTrackingValid;
         ok[1] = m_PhysicalRightTrackingValid;
@@ -1030,7 +1033,26 @@ void VR::UpdateFreeHandsSolid()
         const Vector palm = ctrl + f * centreLocal.x + r * centreLocal.y + u * centreLocal.z;
         Vector normal{};
         const int holdsBefore = m_ArmHolds;
-        bool blocked = StepHandProxy(palm, chest, scale, normal, m_FreeHandProxy[hnd], m_FreeHandArmSince[hnd], m_FreeHandProxyValid[hnd], half);
+        // The pointing finger at a button in a recess (a vending machine's
+        // sodas): the collision there is one box 10 cm in front of the
+        // buttons, the drawn finger stopped short of them (user 2026-12-21).
+        // No collision, only the fingertip stops at the button's face; when
+        // it leaves, the hand starts over in front of the surfaces.
+        const bool atRecess = recess[hnd].ms && GetTickCount64() - recess[hnd].ms < 250;
+        bool blocked = false;
+        if (atRecess)
+        {
+            const Vector& t = recess[hnd].tipLocal;
+            const float in = (recess[hnd].face - (ctrl + f * t.x + r * t.y + u * t.z)).Dot(recess[hnd].normal);
+            blocked = in > 0.f;
+            normal = recess[hnd].normal;
+            m_FreeHandProxy[hnd] = palm + normal * std::max(0.f, in);
+            m_FreeHandProxyValid[hnd] = false;
+            m_FreeHandArmSince[hnd] = 0;
+            m_HandProxyHit = nullptr;
+        }
+        else
+            blocked = StepHandProxy(palm, chest, scale, normal, m_FreeHandProxy[hnd], m_FreeHandArmSince[hnd], m_FreeHandProxyValid[hnd], half);
         // The off hand next to a held gun: it stops at the gun and the gun
         // hand too (not where it grabs or loads, StepOffhandAgainstGun).
         if (!gunHand && gunHeld && bmvr::g_OffhandGunCollision)
@@ -1044,7 +1066,8 @@ void VR::UpdateFreeHandsSolid()
         const bool armHeldNow = m_ArmHolds != holdsBefore;
         // A prop the hand stopped at is pushed by the controller behind it
         // (vr_prop_push.cpp).
-        PushPropsWithHandProxy(hnd, m_FreeHandProxy[hnd], palm, half * CollisionScale(),
+        if (!atRecess)
+            PushPropsWithHandProxy(hnd, m_FreeHandProxy[hnd], palm, half * CollisionScale(),
             left ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         Vector d = m_FreeHandProxy[hnd] - palm;
         {

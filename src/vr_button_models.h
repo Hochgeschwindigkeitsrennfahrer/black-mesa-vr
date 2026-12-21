@@ -5,8 +5,11 @@
 // machine's 8 soda buttons in one 8x12x46 box, bm_c2a5c's two shutter
 // switches at either end of one 139 u strip, the microwave); the finger
 // presses at the drawn part instead (user 2026-12-21). Boxes are in the
-// model's own frame (x forward, y left, z up), measured from the LOD0
-// vertices (tools/mdl_preview.py). Matched on the file name, so the folder's
+// model's own frame (x forward, y left, z up) as the game poses it: LOD0
+// vertices (tools/mdl_preview.py) through the default sequence. Models that
+// are not $staticprop (soda button, lift panel, microwave) are turned 90
+// degrees by it ((x, y) -> (-y, x)), the lift panel also lowered by 24: raw
+// vertices gave zones on the wrong spot (user 2026-12-21). Matched on the file name, so the folder's
 // slash direction and letter case do not matter.
 #include <cstring>
 
@@ -17,20 +20,24 @@ namespace bmvr::buttonmodels
         const char* name;          // file name (Of)
         float mn[3], mx[3];        // pressable part, model frame
         bool slam = false;         // a big button: flat-hand slam (palm, quick move), not the finger
+        bool recess = false;       // sits in a recess the collision around it covers (front = +y): the pointing
+                                   // hand ignores collision there, its fingertip stops at the box's front
     };
     inline constexpr Model kModels[] = {
-        // Vending machine soda button (prop_dynamic, 8 in a column): whole model.
-        { "soda_machine_button.mdl", { -0.56f, -1.92f, -0.73f }, { 0.56f, 1.92f, 0.73f } },
+        // Vending machine soda button (prop_dynamic, 8 in a column, 2 u apart; drawn x +-1.92, y +-0.56, z +-0.73,
+        // front +y): a little wider, so the column has no dead gaps, and deep into the machine, so a quick poke
+        // does not jump through. The machine's collision is one box 3.9 u in front of the buttons.
+        { "soda_machine_button.mdl", { -2.2f, -6.f, -1.35f }, { 2.2f, 0.56f, 1.35f }, false, true },
         // Shutter switch (static prop): the switch box at the bottom, not the
         // conduit pipe that runs up to z 48.75.
         { "shutterswitch01.mdl", { 0.f, -2.75f, -5.5f }, { 3.8f, 2.75f, 7.93f } },
         // bm_c2a5d bunker door button on its desk console: whole model.
         { "c1a4_powerconsole_button.mdl", { -1.23f, -1.23f, -0.44f }, { 1.23f, 1.23f, 0.44f } },
-        // Lift call post: the tilted button panel on top (z 40.3..52.5), not the post.
-        { "lift_button.mdl", { -4.8f, -5.5f, 40.3f }, { 4.8f, 5.0f, 52.5f } },
-        // Microwave: the control strip right of the door on the front (-y)
-        // face; the door spans x -14.4..~6.2. 2 u deep into the case.
-        { "microwave01.mdl", { 6.5f, -10.4f, -7.6f }, { 14.66f, -8.4f, 7.6f } },
+        // Lift call post: the tilted button panel on top (z 16.3..28.5), not the post.
+        { "lift_button.mdl", { -5.0f, -4.8f, 16.3f }, { 5.5f, 4.8f, 28.5f } },
+        // Microwave: the control strip right of the door on the front (+x)
+        // face; the door spans y -14.4..~6.2. 2 u deep into the case.
+        { "microwave01.mdl", { 8.4f, 6.5f, -7.6f }, { 10.4f, 14.66f, 7.6f } },
         // Big red button on its desk console (bm_c2a2a bridge_button, bm_c1a3a SiloSwitch, bm_c2a1a, bm_c2a5g; the Use
         // box is the whole console): the round cap (mesh piece x -15..-12, y 0..2.6, z 8.5..10.9) on its bolted ring
         // (x -16.1..-10.9, y -1.6..3.4, z 7..11.5) on the sloped top. Not the square plate at the other end

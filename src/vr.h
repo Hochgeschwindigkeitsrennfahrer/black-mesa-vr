@@ -1447,6 +1447,13 @@ public:
         return m_ButtonFlat[h].load(std::memory_order_relaxed) || m_DoorBarPalm[h].load(std::memory_order_relaxed) > m_ButtonPoint[h].load(std::memory_order_relaxed);
     }
     std::atomic<bool> m_ButtonFlat[2]{};
+    // The pointing finger at a button in a recess (buttonmodels recess; PhysicalButtonStep, m_ControllerMutex):
+    // no wall collision for that hand (UpdateFreeHandsSolid), its fingertip stops at the button's front face.
+    struct FingerRecess
+    {
+        ULONGLONG ms = 0;                  // written then; 0 = not at one
+        Vector face{}, normal{}, tipLocal{};   // a point on the face, its normal (world), fingertip in the controller frame
+    } m_FingerRecess[2];
     // Charger (server = client entity index) this physical hand's palm rests on, 0 = none (charger haptics).
     std::atomic<int> m_ChargerPalm[2]{};
     // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
