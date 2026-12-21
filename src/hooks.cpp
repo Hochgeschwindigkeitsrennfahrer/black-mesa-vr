@@ -1634,26 +1634,83 @@ namespace
     // surface in the main view (user 2026-12-21). Found through FindMaterial (group "ClientEffect
     // textures", as client 0x2188C9) only while its slot holds the traced function.
     constexpr const char* kRedDotMaterial = "bmvr/red_dot";
-    bool WriteRedDotMaterial()
+    bool WriteMaterialFile(const char* file, const std::string& data)   // relative to the game folder
     {
-        constexpr const char* kFile = "bms/materials/bmvr/red_dot.vmt";   // relative to the game folder
-        const std::string text = "\"UnlitGeneric\"\n{\n\t\"$basetexture\" \"sprites/redglow1\"\n\t\"$additive\" 1\n"
-            "\t\"$vertexcolor\" 1\n\t\"$vertexalpha\" 1\n}\n";
         {
-            std::ifstream in(kFile, std::ios::binary);
-            if (in && std::string(std::istreambuf_iterator<char>(in), {}) == text)
+            std::ifstream in(file, std::ios::binary);
+            if (in && std::string(std::istreambuf_iterator<char>(in), {}) == data)
                 return true;
         }
         CreateDirectoryA("bms/materials", nullptr);
         CreateDirectoryA("bms/materials/bmvr", nullptr);
-        std::ofstream out(kFile, std::ios::binary | std::ios::trunc);
-        out << text;
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << data;
         out.close();
         return !out.fail();
     }
 
-    void* RedGlowMaterial()
+    bool WriteRedDotMaterial()
     {
+        return WriteMaterialFile("bms/materials/bmvr/red_dot.vmt", "\"UnlitGeneric\"\n{\n\t\"$basetexture\" \"sprites/redglow1\"\n\t\"$additive\" 1\n"
+            "\t\"$vertexcolor\" 1\n\t\"$vertexalpha\" 1\n\t\"$nofog\" 1\n}\n");
+    }
+
+    // Daylight contrast: a multiply sprite drawn under the glow, of the glow's own shape, that takes green and blue
+    // out of the background and keeps its red. White + glow is then red, not clipped pink; dark surfaces do not change.
+    // Our own generated texture, one per strength (a multiply has no alpha to dim it by).
+    constexpr int kRedFilterSteps = 4;
+    bool WriteRedFilterMaterial(int step)   // 1..kRedFilterSteps
+    {
+        // Red of sprites/redglow1 (128 px) every 6 px from the middle.
+        static const float kGlow[] = { 255, 155, 116, 83, 59, 41, 27, 18, 11, 5, 3, 0 };
+        auto put = [](std::string& s, size_t at, const void* p, size_t n) { s.replace(at, n, static_cast<const char*>(p), n); };
+        constexpr int kSize = 64;
+        std::string vtf(64, '\0');
+        const unsigned version[2] = { 7, 1 }, header = 64, flags = 0x4 | 0x8, noLowRes = 0xFFFFFFFFu, bgr888 = 3;
+        const unsigned short size[2] = { kSize, kSize }, frames = 1;
+        const float bump = 1.f, refl[3] = { 1.f, 1.f, 1.f };
+        put(vtf, 0, "VTF", 3);
+        put(vtf, 4, version, 8);
+        put(vtf, 12, &header, 4);
+        put(vtf, 16, size, 4);
+        put(vtf, 20, &flags, 4);
+        put(vtf, 24, &frames, 2);
+        put(vtf, 32, refl, 12);
+        put(vtf, 48, &bump, 4);
+        put(vtf, 52, &bgr888, 4);
+        vtf[56] = 7;   // mips 1..64
+        put(vtf, 57, &noLowRes, 4);
+        const float strength = static_cast<float>(step) / kRedFilterSteps;
+        for (int m = 1; m <= kSize; m *= 2)   // smallest first; each texel the average of the full size's
+            for (int y = 0; y < m; ++y)
+                for (int x = 0; x < m; ++x)
+                {
+                    const int box = kSize / m;
+                    float sum = 0.f;
+                    for (int v = 0; v < box; ++v)
+                        for (int u = 0; u < box; ++u)
+                        {
+                            const float dx = x * box + u + 0.5f - kSize / 2, dy = y * box + v + 0.5f - kSize / 2;
+                            const float at = sqrtf(dx * dx + dy * dy) * (128.f / kSize) / 6.f;
+                            const int k = static_cast<int>(at);
+                            if (k < 11)
+                                sum += (std::min)(1.f, 1.3f * (kGlow[k] + (kGlow[k + 1] - kGlow[k]) * (at - k)) / 255.f);
+                        }
+                    const char gb = static_cast<char>(static_cast<unsigned char>(255.f * (1.f - strength * sum / (box * box)) + 0.5f));
+                    vtf += gb;
+                    vtf += gb;
+                    vtf += '\xFF';
+                }
+        const std::string name = "red_filter" + std::to_string(step);
+        return WriteMaterialFile(("bms/materials/bmvr/" + name + ".vtf").c_str(), vtf)
+            && WriteMaterialFile(("bms/materials/bmvr/" + name + ".vmt").c_str(),
+                "\"Modulate\"\n{\n\t\"$basetexture\" \"bmvr/" + name + "\"\n\t\"$nofog\" 1\n}\n");
+    }
+
+    // filterStep 0: the glow, 1..kRedFilterSteps: the filter under it.
+    void* RedGlowMaterial(int filterStep = 0)
+    {
+        static int s_filters = 0;   // 0 not written yet, 1 ok, -1 off
         static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
         void* materials = (g_FlareMaterials && *g_FlareMaterials) ? *g_FlareMaterials : nullptr;
         if (!materials || s_state < 0)
@@ -1678,11 +1735,22 @@ namespace
             if (!fileOk)
                 return nullptr;
         }
+        if (filterStep > 0 && s_filters == 0)
+        {
+            s_filters = 1;
+            for (int k = 1; k <= kRedFilterSteps; ++k)
+                if (!WriteRedFilterMaterial(k))
+                    s_filters = -1;
+            Game::logMsg("Red dot daylight contrast: %s", s_filters > 0 ? "ready" : "could not write bms/materials/bmvr/red_filter*; off");
+        }
+        if (filterStep > 0 && s_filters < 0)
+            return nullptr;
+        static const char* const kFilterNames[] = { kRedDotMaterial, "bmvr/red_filter1", "bmvr/red_filter2", "bmvr/red_filter3", "bmvr/red_filter4" };
         using FindMaterialFn = void*(__thiscall*)(void*, const char*, const char*, bool, const char*);
         void* material = nullptr;
         BMVR_TRY
         {
-            material = reinterpret_cast<FindMaterialFn>(findSlot)(materials, kRedDotMaterial, "ClientEffect textures", false, nullptr);
+            material = reinterpret_cast<FindMaterialFn>(findSlot)(materials, kFilterNames[filterStep], "ClientEffect textures", false, nullptr);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { material = nullptr; }
         return material;
@@ -1723,7 +1791,7 @@ namespace
         if (!cc.ctx)
             return;
         using BindFn = void(__thiscall*)(void*, void*, void*);
-        reinterpret_cast<BindFn>(ScreenModel::Vt(cc.ctx)[Offsets::kIMatRenderContext_Bind / 4])(cc.ctx, material, nullptr);
+        auto bind = [&](void* mat) { reinterpret_cast<BindFn>(ScreenModel::Vt(cc.ctx)[Offsets::kIMatRenderContext_Bind / 4])(cc.ctx, mat, nullptr); };
         const float dist = (dot - viewOrigin).Length();
         // Depth-tested: each layer comes toward this view by its own half size, so a slanted surface does
         // not cut it, and shrinks by the same share: it covers the same pixels in every eye.
@@ -1736,10 +1804,21 @@ namespace
         // Halo: a share (size row) of the RPG dot's own size (client 0x218780: RemapValClamped(distance,
         // 0, 256, 8, 16)), dimmed by the strength row through the vertex colour ($vertexcolor, additive).
         const float glow = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlow, 0.f), 2.f);
+        const float haloHalf = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f) * (8.f + 8.f * (std::min)(dist, 256.f) / 256.f);
+        const float contrast = (std::min)((std::max)(bmvr::g_VrAimDotWorldContrast, 0.f), 1.f);
+        auto filter = [&](float h, float strength) {
+            const int step = static_cast<int>(strength * kRedFilterSteps + 0.5f);
+            if (void* mat = step > 0 ? RedGlowMaterial(step) : nullptr)
+            {
+                bind(mat);
+                quad(h, 0xFFFFFFFFu);
+            }
+        };
+        filter(haloHalf, contrast * (std::min)(glow, 1.f));
+        filter(half, contrast);
+        bind(material);
         if (glow > 0.01f)
         {
-            const float share = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f);
-            const float haloHalf = share * (8.f + 8.f * (std::min)(dist, 256.f) / 256.f);
             const unsigned c = static_cast<unsigned>((std::min)(glow, 1.f) * 255.f + 0.5f);
             quad(haloHalf, 0xFF000000u | (c << 16) | (c << 8) | c);
             if (glow > 1.f)   // above 1: a second, dimmer pass (vertex colour tops out at 1)

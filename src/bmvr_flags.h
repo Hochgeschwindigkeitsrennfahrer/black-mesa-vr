@@ -365,6 +365,9 @@ namespace bmvr
     extern float g_VrAimDotWorldGlow;
     // Halo size as a share of the RPG dot's (user 2026-12-21: the RPG dot is far too large).
     extern float g_VrAimDotWorldGlowSize;
+    // World red dot in daylight: how much of the green and blue behind it is filtered out first (0 = off, the plain
+    // additive glow). The scene is 8-bit: red added to a bright surface clipped to pale pink (user 2026-12-21).
+    extern float g_VrAimDotWorldContrast;
     // Beam half width in game units (1 unit ~ 2.5 cm).
     extern float g_VrLaserWidth;
     // Moves the beam start along the barrel (game units, + = forward).
