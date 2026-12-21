@@ -3655,6 +3655,15 @@ namespace
         bool locked = false;
         bool big = false;   // flat hand + palm, quick move (kBigButtonHu)
         bool hold = false;  // health/HEV charger: flat hand, palm resting on it = Use held (no speed)
+        bool smash = false; // breakable vent cover / grate: flat hand (or the held gun), quick move = TakeDamage (big too)
+    };
+    // A vent smash, client -> server: where the palm / gun hit it and the push direction.
+    struct VentSmash
+    {
+        int index = 0;
+        Vector pos{}, dir{};
+        float speedCmS = 0.f;
+        bool gun = false;
     };
     struct ButtonShared
     {
@@ -3662,6 +3671,7 @@ namespace
         std::vector<ButtonInfo> infos;
         std::vector<int> presses;         // client -> server: Use these this tick
         std::vector<int> holds;           // client -> server: chargers a palm rests on (Use every tick)
+        std::vector<VentSmash> smashes;   // client -> server: vents hit this tick (TakeDamage)
     } g_Buttons;
     constexpr float kChargerMaxHu = 96.f;   // a charger's model box side at most this
     constexpr bool kBigButtonsPhysical = false;   // big buttons + fire boxes pressed by palm slam (off: Use button)
@@ -3764,6 +3774,144 @@ namespace
             return false;
         out = b;
         return true;
+    }
+
+    // ---- Vent smashing (bmvr::g_PhysicalVents, user 2026-12-21) ----
+    // Breakable vent covers (prop_physics bms_vent_*_break.mdl, prop_data
+    // health 12) and grates (func_breakable named *vent* / *grate*) break when
+    // a flat hand or the held gun hits them quickly: the game's own
+    // CBaseEntity::TakeDamage with club damage from the player, as the crowbar
+    // does (gibs pushed along the hit, break sound, the map's OnBreak). Only
+    // these vents: NPCs and other props never take damage from hands or guns.
+    constexpr float kVentMaxHu = 96.f;   // a vent's box side at most this
+
+    bool NameHasVent(const char* s)
+    {
+        char low[96]{};
+        size_t i = 0;
+        for (; s[i] && i + 1 < sizeof(low); ++i)
+            low[i] = static_cast<char>(tolower(static_cast<unsigned char>(s[i])));
+        return std::strstr(low, "vent") || std::strstr(low, "grate");
+    }
+
+    // A breakable vent the player can damage now (health left, takes damage);
+    // its box into out (big + smash). healthOut: its health.
+    bool ReadVent(Game* game, int index, ButtonInfo& out, int* healthOut = nullptr)
+    {
+        void* ent = game->ServerEntityByIndex(index);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        if (!map)
+            return false;
+        const bool prop = ClassIs(map, "CPhysicsProp");
+        if (!prop && !ClassIs(map, "CBreakable"))
+            return false;
+        const char* name = nullptr;
+        if (!ReadBytes(ent, prop ? FieldOf(map, "m_ModelName", kFieldModelName) : FieldOf(map, "m_iName", kFieldString), &name, 4) || !name)
+            return false;
+        bool vent = false;
+        BMVR_TRY { vent = NameHasVent(name); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { vent = false; }
+        int health = 0;
+        unsigned char take = 0;
+        if (!vent || !ReadBytes(ent, FieldOf(map, "m_iHealth", kFieldInteger), &health, 4) || health <= 0
+            || !ReadBytes(ent, FieldOf(map, "m_takedamage", ServerDataMap::kFieldCharacter), &take, 1) || take == 0)
+            return false;
+        ButtonInfo b;
+        b.index = index;
+        if (!ReadBox(ent, map, b, kVentMaxHu))
+            return false;
+        b.big = b.smash = true;
+        out = b;
+        if (healthOut)
+            *healthOut = health;
+        return true;
+    }
+
+    // Push direction of a smash at p: toward the vent's box centre (a palm or
+    // gun at the face pushes it in, whichever way the hand came).
+    Vector SmashDir(const ButtonInfo& b, const Vector& p)
+    {
+        const Vector c = b.origin + b.f * ((b.mn[0] + b.mx[0]) * 0.5f) - b.r * ((b.mn[1] + b.mx[1]) * 0.5f)
+            + b.u * ((b.mn[2] + b.mx[2]) * 0.5f);
+        Vector d = c - p;
+        if (VectorNormalize(d) < 0.01f)
+            d = b.f;
+        return d;
+    }
+
+    // CBaseEntity::TakeDamage and the entity's own EHANDLE (offsets.h), checked once.
+    using tTakeDamage = int(__thiscall*)(void*, const void*);
+    tTakeDamage TakeDamageFn()
+    {
+        static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
+        static tTakeDamage s_fn = nullptr;
+        if (s_state == 0)
+        {
+            s_state = -1;
+            const unsigned char* base = reinterpret_cast<const unsigned char*>(GetModuleHandleA("server.dll"));
+            static const unsigned char kHead[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x78, 0x57, 0x8B, 0xF9, 0x8B, 0x0D };
+            static const unsigned char kTail[] = { 0x85, 0xC9, 0x75, 0x09, 0x33, 0xC0, 0x5F, 0x8B, 0xE5, 0x5D, 0xC2, 0x04, 0x00 };
+            static const unsigned char kRefEHandle[] = { 0x8D, 0x81, 0x20, 0x03, 0x00, 0x00, 0xC3 };
+            static_assert(Offsets::kServerEntity_RefEHandle == 0x320, "kRefEHandle bytes name +0x320");
+            bool match = false;
+            if (base)
+            {
+                BMVR_TRY
+                {
+                    const unsigned char* f = base + Offsets::kCBaseEntity_TakeDamage_Server;
+                    match = std::memcmp(f, kHead, sizeof(kHead)) == 0 && std::memcmp(f + 15, kTail, sizeof(kTail)) == 0
+                        && std::memcmp(base + Offsets::kCBaseEntity_GetRefEHandle_Server, kRefEHandle, sizeof(kRefEHandle)) == 0;
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+            }
+            if (match)
+            {
+                s_fn = reinterpret_cast<tTakeDamage>(const_cast<unsigned char*>(base) + Offsets::kCBaseEntity_TakeDamage_Server);
+                s_state = 1;
+            }
+            Game::logMsg("Vent smash: server TakeDamage rva 0x%X, GetRefEHandle rva 0x%X %s", Offsets::kCBaseEntity_TakeDamage_Server,
+                Offsets::kCBaseEntity_GetRefEHandle_Server, match ? "ok" : "bytes differ: vent smashing off");
+            if (!match)
+                Game::noteMissingOffset("server TakeDamage (vent smashing)");
+        }
+        return s_fn;
+    }
+
+    // Club damage from the player to the vent at the hit, pushed along dir
+    // (the SDK's ImpulseScale: damage x 75 kg x 4). Returns TakeDamage's answer.
+    int SmashVent(void* ent, void* player, const Vector& pos, const Vector& dir, float damage)
+    {
+        tTakeDamage fn = TakeDamageFn();
+        if (!fn || !ent || !player)
+            return 0;
+        constexpr int kDmgClub = 1 << 7;
+        alignas(4) unsigned char info[Offsets::kTakeDamageInfoSize]{};
+        auto f32 = [&](int off, float v) { std::memcpy(info + off, &v, 4); };
+        auto u32 = [&](int off, uint32_t v) { std::memcpy(info + off, &v, 4); };
+        const float force = damage * 75.f * 4.f;
+        for (int k = 0; k < 3; ++k)
+        {
+            f32(0x00 + 4 * k, (&dir.x)[k] * force);
+            f32(0x0C + 4 * k, (&pos.x)[k]);
+            f32(0x18 + 4 * k, (&pos.x)[k]);
+        }
+        int answer = 0;
+        BMVR_TRY
+        {
+            const uint32_t eh = *reinterpret_cast<const uint32_t*>(static_cast<const char*>(player) + Offsets::kServerEntity_RefEHandle);
+            u32(0x24, eh);           // inflictor
+            u32(0x28, eh);           // attacker
+            u32(0x2C, 0xFFFFFFFFu);  // weapon: none
+            f32(0x30, damage);
+            f32(0x34, damage);
+            u32(0x38, 0x7F7FFFFFu);  // base damage: not specified (FLT_MAX)
+            u32(0x3C, kDmgClub);
+            u32(0x48, 0xFFFFFFFFu);  // ammo type
+            u32(0x58, 0xFFFFFFFFu);  // damage bonus provider: none
+            answer = fn(ent, info);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { answer = -1; }
+        return answer;
     }
 
     // Press zones of a button whose Use box is too big to push: the small
@@ -3977,14 +4125,16 @@ void VR::PhysicalButtonServerTick(void* player)
     static std::vector<ModelZone> s_modelZones;   // big buttons pressed at their drawn buttons (ModelZones)
     static int s_modelButtons = 0;       // ... how many big buttons that is
     static std::vector<int> s_chargers;  // item_healthcharger / item_suitcharger (palm held)
+    static std::vector<int> s_vents;     // breakable vents (flat hand / gun smash, g_PhysicalVents)
     static int s_wheelSkipped = 0;       // buttons that are a valve wheel or lever to the player, left to Use / the hands (WheelProps)
     static int s_bigSkipped = 0;         // big buttons / fire boxes left to Use (kBigButtonsPhysical off)
     static ULONGLONG s_scanMs = 0;
     static ULONGLONG s_logged = ~0ull;
     if (!m_Game || !player)
     {
-        if (!s_buttons.empty() || !s_zones.empty() || !s_modelZones.empty() || !s_chargers.empty())
+        if (!s_buttons.empty() || !s_zones.empty() || !s_modelZones.empty() || !s_chargers.empty() || !s_vents.empty())
         {
+            s_vents.clear();
             s_buttons.clear();
             s_zones.clear();
             s_modelZones.clear();
@@ -3995,6 +4145,7 @@ void VR::PhysicalButtonServerTick(void* player)
             g_Buttons.infos.clear();
             g_Buttons.presses.clear();
             g_Buttons.holds.clear();
+            g_Buttons.smashes.clear();
         }
         return;
     }
@@ -4007,6 +4158,8 @@ void VR::PhysicalButtonServerTick(void* player)
         s_modelZones.clear();
         s_modelButtons = 0;
         s_chargers.clear();
+        const size_t ventsBefore = s_vents.size();
+        s_vents.clear();
         s_bigSkipped = 0;
         s_wheelSkipped = 0;
         const std::vector<int> leverButtons = LeverButtons(m_Game);
@@ -4016,6 +4169,11 @@ void VR::PhysicalButtonServerTick(void* player)
         for (int i = 1; i < 2048; ++i)
         {
             ButtonInfo b;
+            if (bmvr::g_PhysicalVents && ReadVent(m_Game, i, b))
+            {
+                s_vents.push_back(i);
+                continue;
+            }
             void* ent = m_Game->ServerEntityByIndex(i);
             if (const void* map = ent ? DataMapOf(ent) : nullptr;
                 map && (ClassIs(map, "CItem_HealthCharger") || ClassIs(map, "CItem_SuitCharger")))
@@ -4053,6 +4211,29 @@ void VR::PhysicalButtonServerTick(void* player)
                     s_zones.push_back(Zone{ i, pane });
             else
                 ++s_bigSkipped;
+        }
+        if (s_vents.size() != ventsBefore)
+        {
+            Game::logMsg("Vent smash: %d breakable vent(s) on this map", static_cast<int>(s_vents.size()));
+            static int s_ventLogs = 0;
+            for (int index : s_vents)
+            {
+                ButtonInfo v;
+                int health = 0;
+                if (s_ventLogs < 60 && ReadVent(m_Game, index, v, &health))
+                {
+                    ++s_ventLogs;
+                    void* ent = m_Game->ServerEntityByIndex(index);
+                    const void* map = ent ? DataMapOf(ent) : nullptr;
+                    const Vector c = v.origin + v.f * ((v.mn[0] + v.mx[0]) * 0.5f) - v.r * ((v.mn[1] + v.mx[1]) * 0.5f)
+                        + v.u * ((v.mn[2] + v.mx[2]) * 0.5f);
+                    Game::logMsg("Vent smash: vent %d (%s), health %d, %.0f x %.0f x %.0f u, centre (%.0f,%.0f,%.0f)", index,
+                        map && ClassIs(map, "CPhysicsProp") ? "prop" : "brush", health, v.mx[0] - v.mn[0], v.mx[1] - v.mn[1],
+                        v.mx[2] - v.mn[2], c.x, c.y, c.z);
+                }
+            }
+            if (!s_vents.empty())
+                TakeDamageFn();   // the offset check's log line now, not at the first smash
         }
         const ULONGLONG total = ((((static_cast<ULONGLONG>(s_buttons.size()) * 4096 + s_zones.size()) * 64 + s_chargers.size()) * 64 + s_bigSkipped) * 64
             + s_wheelSkipped) * 4096 + s_modelZones.size();
@@ -4145,6 +4326,13 @@ void VR::PhysicalButtonServerTick(void* player)
         b.big = b.hold = true;
         infos.push_back(b);
     }
+    if (bmvr::g_PhysicalVents && TakeDamageFn())
+        for (int index : s_vents)
+        {
+            ButtonInfo b;
+            if (ReadVent(m_Game, index, b) && ButtonDistance(b, playerPos) < kButtonNearHu)
+                infos.push_back(b);
+        }
     {
         int n = 0;
         std::vector<int> listed;   // a button with several zones (ModelZones) once
@@ -4158,11 +4346,26 @@ void VR::PhysicalButtonServerTick(void* player)
         g_ButtonBoxCount.store(n, std::memory_order_release);
     }
     std::vector<int> presses, holds;
+    std::vector<VentSmash> smashes;
     {
         std::lock_guard<std::mutex> lock(g_Buttons.lock);
         g_Buttons.infos.swap(infos);
         presses.swap(g_Buttons.presses);
+        smashes.swap(g_Buttons.smashes);
         holds = g_Buttons.holds;
+    }
+    for (const VentSmash& v : smashes)
+    {
+        ButtonInfo b;
+        int before = 0;
+        if (!bmvr::g_PhysicalVents || !ReadVent(m_Game, v.index, b, &before))
+            continue;
+        const int answer = SmashVent(m_Game->ServerEntityByIndex(v.index), player, v.pos, v.dir, bmvr::g_VentSmashDamage);
+        ButtonInfo after;
+        int left = 0;
+        const bool still = ReadVent(m_Game, v.index, after, &left);
+        Game::logMsg("Vent smash: %s hit vent %d at %.0f cm/s, %.0f damage, TakeDamage %d, health %d -> %s", v.gun ? "gun" : "hand",
+            v.index, v.speedCmS, bmvr::g_VentSmashDamage, answer, before, still ? std::to_string(left).c_str() : "broken");
     }
     for (int index : presses)
         if (void* ent = m_Game->ServerEntityByIndex(index))
@@ -4355,6 +4558,7 @@ void VR::PhysicalButtonStep()
     if (nearB[0] && nearB[1] && nearB[0]->index == nearB[1]->index && nearD[0] < kPointHu && nearD[1] < kPointHu)
         nearB[nearD[0] <= nearD[1] ? 1 : 0] = nullptr;
     std::vector<int> presses;
+    std::vector<VentSmash> smashes;
     static int s_held[2] = { 0, 0 };   // charger this palm rested on last step
     int holding[2] = { 0, 0 };          // ... and this step
     for (int h = 0; h < 2; ++h)
@@ -4431,13 +4635,14 @@ void VR::PhysicalButtonStep()
                 s_slowLogged[h] = false;
                 continue;
             }
-            if (bmvr::g_ButtonSlamSpeedCmS > 0.f && speedCm[h] < bmvr::g_ButtonSlamSpeedCmS)
+            const float need = b->smash ? bmvr::g_VentSmashSpeedCmS : bmvr::g_ButtonSlamSpeedCmS;
+            if (need > 0.f && speedCm[h] < need)
             {
                 if (!s_slowLogged[h])
                 {
                     s_slowLogged[h] = true;
-                    Game::logMsg("Physical button: %s palm on big button %d at %.0f cm/s, needs %.0f: no press", h == 0 ? "left" : "right",
-                        b->index, speedCm[h], bmvr::g_ButtonSlamSpeedCmS);
+                    Game::logMsg("Physical button: %s palm on %s %d at %.0f cm/s, needs %.0f: no %s", h == 0 ? "left" : "right",
+                        b->smash ? "vent" : "big button", b->index, speedCm[h], need, b->smash ? "smash" : "press");
                 }
                 continue;
             }
@@ -4445,6 +4650,13 @@ void VR::PhysicalButtonStep()
         else if (ButtonDepth(*b, tip[h]) < std::max(-kPressMarginHu, ButtonPressDepth(*b, ucm)))
             continue;
         s_armed[h] = b->index;
+        if (b->smash)
+        {
+            smashes.push_back(VentSmash{ b->index, palm[h], SmashDir(*b, palm[h]), speedCm[h], false });
+            Buzz(bmvr::haptics::Ev::HandKnock, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+            Game::logMsg("Physical button: %s palm smashed vent %d at %.0f cm/s", h == 0 ? "left" : "right", b->index, speedCm[h]);
+            continue;
+        }
         presses.push_back(b->index);
         Buzz(bmvr::haptics::Ev::ButtonPress, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         if (b->big)
@@ -4459,8 +4671,64 @@ void VR::PhysicalButtonStep()
         s_held[h] = holding[h];
         m_ChargerPalm[h].store(holding[h], std::memory_order_release);
     }
+    // The held gun (not the crowbar: it has its own swing) knocks a vent out:
+    // any part of it as the wall check built it (raw controller pose) in the
+    // vent's box on a quick move. Once per contact.
+    {
+        static int s_gunArmed = 0;
+        int touching = 0;
+        Vector at{};
+        const ButtonInfo* hitVent = nullptr;
+        GunSmashParts parts;
+        {
+            std::lock_guard<std::mutex> lock(m_GunSmashLock);
+            parts = m_GunSmashParts;
+        }
+        if (bmvr::g_PhysicalVents && gunOut && valid[gunHand] && !blockedAll && now - parts.ms < 150 && !IsCrowbarEquipped())
+            for (const ButtonInfo& b : infos)
+            {
+                if (!b.smash)
+                    continue;
+                for (int i = 0; i < parts.shape.n && !touching; ++i)
+                    for (int k = 0; k <= 4 && !touching; ++k)
+                    {
+                        const Vector p = parts.pivot + parts.shape.a[i] + (parts.shape.b[i] - parts.shape.a[i]) * (k * 0.25f);
+                        if (ButtonDistance(b, p) <= parts.shape.half[i])
+                        {
+                            touching = b.index;
+                            at = p;
+                            hitVent = &b;
+                        }
+                    }
+                if (touching)
+                    break;
+            }
+        if (touching && touching != s_gunArmed)
+        {
+            const float sp = speedCm[gunHand];
+            static int s_gunSlowLogged = 0;
+            if (bmvr::g_VentSmashSpeedCmS > 0.f && sp < bmvr::g_VentSmashSpeedCmS)
+            {
+                if (s_gunSlowLogged != touching)
+                {
+                    s_gunSlowLogged = touching;
+                    Game::logMsg("Physical button: gun on vent %d at %.0f cm/s, needs %.0f: no smash", touching, sp, bmvr::g_VentSmashSpeedCmS);
+                }
+            }
+            else
+            {
+                s_gunArmed = touching;
+                smashes.push_back(VentSmash{ touching, at, SmashDir(*hitVent, at), sp, true });
+                Buzz(bmvr::haptics::Ev::GunKnock, GunHandRole());
+                Game::logMsg("Physical button: gun smashed vent %d at %.0f cm/s", touching, sp);
+            }
+        }
+        else if (!touching)
+            s_gunArmed = 0;
+    }
     {
         std::lock_guard<std::mutex> lock(g_Buttons.lock);
+        g_Buttons.smashes.insert(g_Buttons.smashes.end(), smashes.begin(), smashes.end());
         g_Buttons.presses.insert(g_Buttons.presses.end(), presses.begin(), presses.end());
         g_Buttons.holds.clear();
         for (int h = 0; h < 2; ++h)

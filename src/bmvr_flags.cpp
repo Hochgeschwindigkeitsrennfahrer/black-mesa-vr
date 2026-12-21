@@ -619,6 +619,11 @@ namespace bmvr
     float g_ButtonPalmFwdCm = 0.f, g_ButtonPalmSideCm = 0.f, g_ButtonPalmUpCm = 0.f;
     float g_ButtonPalmRadiusCm = 4.f;
     float g_ButtonSlamSpeedCmS = 60.f;
+    // Smash breakable vent covers / grates with a flat hand or the held gun (new 2026-12-21, user: not as a weapon,
+    // vents only). Player row (beta), on. Damage 12 = the vent covers' prop_data health (one push breaks them).
+    bool g_PhysicalVents = true;
+    float g_VentSmashSpeedCmS = 150.f;   // starting value, headset tuning pending
+    float g_VentSmashDamage = 12.f;
     float g_DoorPushHand = 1.f, g_DoorPushGun = 1.f, g_DoorPushBody = 1.f;
     float g_DoorPushGapHu = 3.f, g_DoorBodyGapHu = 19.f;
     float g_DoorFriction = 1.8f, g_DoorDrag = 15.f, g_DoorMaxSpeed = 360.f;
@@ -1951,6 +1956,8 @@ namespace bmvr
                 g_PhysicalDoors = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalSmallButtons") == 0)
                 g_PhysicalSmallButtons = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PhysicalVents") == 0)
+                g_PhysicalVents = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ButtonFingerStraight") == 0)
             {
                 const float v = static_cast<float>(atof(val));
@@ -1977,6 +1984,8 @@ namespace bmvr
                         { "ButtonPalmRadius", &g_ButtonPalmRadiusCm, 0.5f, 15.f },
                         { "ButtonPressDepth", &g_ButtonPressDepthCm, -3.f, 20.f },
                         { "ButtonSlamSpeed", &g_ButtonSlamSpeedCmS, 0.f, 400.f },
+                        { "VentSmashSpeed", &g_VentSmashSpeedCmS, 0.f, 600.f },
+                        { "VentSmashDamage", &g_VentSmashDamage, 1.f, 100.f },
                         { "SatchelGripCurl", &g_SatchelGripCurl, 0.f, 1.f },
                         { "SatchelBagDepth", &g_SatchelBagDepth, -5.f, 8.f },
                         { "SatchelBagTurn", &g_SatchelBagTurn, -180.f, 180.f },

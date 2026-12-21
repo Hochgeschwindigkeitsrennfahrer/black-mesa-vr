@@ -317,6 +317,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_PhysicalDoors, nullptr },
             { "bmvr_physical_small_buttons", "VR: an empty hand near a small push button points a finger; touching the button presses it (0 = Use button only; chargers stay palm-held)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalSmallButtons, nullptr },
+            { "bmvr_physical_vents", "VR: a quick push with a flat hand or the held gun breaks a breakable vent cover / grate (0 = crowbar only)",
+              Kind::Bool, 0.f, 1.f, &g_PhysicalVents, nullptr },
             { "bmvr_physical_xen_levers", "VR: with physical levers, Xen jump-platform levers are pulled by hand too (0 = Use button, game size)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalXenLevers, nullptr },
             { "bmvr_valve_use_button", "VR: with physical valves, the Use button still turns valves and pulls levers (0 = hands only)",

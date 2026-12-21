@@ -1378,6 +1378,9 @@ namespace bmvr
     extern float g_ButtonFlatThumbSwingDeg;   // thumb in (+, toward the palm) / out
     extern float g_ButtonPalmFwdCm, g_ButtonPalmSideCm, g_ButtonPalmUpCm;   // press point from the palm centre, controller frame (side + = right)
     extern float g_ButtonPalmRadiusCm;     // press sphere round that point
+    extern bool g_PhysicalVents;           // flat hand / held gun smashes breakable vents (vr_valves.cpp)
+    extern float g_VentSmashSpeedCmS;      // hand / gun speed needed for a vent smash, cm/s (0 = any)
+    extern float g_VentSmashDamage;        // club damage one smash deals (TakeDamage)
     extern float g_ButtonSlamSpeedCmS;     // hand speed needed for a big button press, cm/s (0 = any)
     // Xen stick levers (jumpplatform_lever) by hand too, drawn
     // g_XenLeverLength bigger (developer row, default off: they stay on the

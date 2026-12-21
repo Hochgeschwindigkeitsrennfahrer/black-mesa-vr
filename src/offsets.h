@@ -247,6 +247,29 @@ public:
     // answers, so the group is never written without it (physical carry).
     // Bytes: 55 8B EC 53 8B D9 56 57 8B 7D 08 39 BB E0 01 00 00.
     static constexpr int kCBaseEntity_SetCollisionGroup_Server = 0x120E00;
+    // server.dll CBaseEntity::TakeDamage(const CTakeDamageInfo&), thiscall, ret 4, stable 26768221
+    // (disassembled 2026-12-21): the only user of "CBaseEntity::TakeDamage:  with
+    // inputInfo.GetDamageForce() == vec3_origin" (push at +0x102). g_pGameRules null -> 0;
+    // Damage_NoPhysicsForce(info+0x3C type) (rules vfunc +0x50), PassesDamageFilter (+0x104),
+    // AllowDamage (rules +0x12C), PhysIsInCallback 0x1FA870 -> PhysCallbackDamage 0x1F97C0, else
+    // copies the info (ctor 0x55850, 0x6C bytes), scales its damage +0x30 by the attacker's / own
+    // damage scales (+0x26C / +0x270) and calls OnTakeDamage (+0x110). Vent smashing (vr_valves.cpp)
+    // breaks vents through it as the crowbar does (gibs, sounds, OnBreak).
+    // Bytes: 55 8B EC 83 EC 78 57 8B F9 8B 0D ?? ?? ?? ?? 85 C9 75 09 33 C0 5F 8B E5 5D C2 04 00.
+    static constexpr int kCBaseEntity_TakeDamage_Server = 0x11C290;
+    // CTakeDamageInfo (server, 0x6C bytes; layout from its copy ctor 0x55850 and the
+    // (inflictor, attacker, weapon, damage, type, ...) ctor ending at 0x294DD9): force +0x00,
+    // position +0x0C, reported position +0x18, inflictor / attacker / weapon EHANDLE +0x24/+0x28/+0x2C
+    // (each via GetRefEHandle), damage +0x30, max damage +0x34 (= damage), base damage +0x38
+    // (FLT_MAX), damage type +0x3C, custom +0x40, ammo type +0x48 (-1), +0x4C/+0x50/+0x54/+0x64/+0x68
+    // = 0, force friendly fire byte +0x5C = 0. The SDK 2013 layout plus two zeroed fields at the end.
+    static constexpr int kTakeDamageInfoSize = 0x6C;
+    // server.dll CBaseEntity::GetRefEHandle (IHandleEntity slot 2, CBaseEntity vtable rva 0x5F8B0C,
+    // tools/offsets/vtable_slots.py 2026-12-21): `lea eax, [ecx+0x320]; ret`; SetRefEHandle (slot 1,
+    // 0x11BDB0) writes [ecx+0x320]. So a server entity's own EHANDLE is the dword at +0x320 (read only
+    // after these bytes match: 8D 81 20 03 00 00 C3).
+    static constexpr int kCBaseEntity_GetRefEHandle_Server = 0x663C0;
+    static constexpr int kServerEntity_RefEHandle = 0x320;
     // vphysics.dll CPhysicsObject (IPhysicsObject) vtable 0x100B4BB0 (no RTTI; written by
     // its ctor/dtor at 0x17838 / 0x1831B / 0x183AB). Traced 2026-12-07, stable 26768221:
     // slot 49 (+0xC4) SetVelocity(const Vector*, const AngularImpulse*) FUN_1001ad20:

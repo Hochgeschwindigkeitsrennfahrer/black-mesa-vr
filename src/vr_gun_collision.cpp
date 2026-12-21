@@ -1538,6 +1538,12 @@ void VR::UpdateGunWallBlock()
         AddHandPart(cf, cr, cu, shape);
         yaw = PairYaw();
     }
+    {
+        std::lock_guard<std::mutex> lock(m_GunSmashLock);
+        m_GunSmashParts.ms = GetTickCount64();
+        m_GunSmashParts.pivot = pivot;
+        m_GunSmashParts.shape = shape;
+    }
     Vector dir = rel;
     const float barrelLen = VectorNormalize(dir);
     if (!(barrelLen > 2.f && barrelLen < 80.f) || !std::isfinite(barrelLen))

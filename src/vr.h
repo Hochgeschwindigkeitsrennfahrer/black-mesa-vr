@@ -2387,6 +2387,17 @@ public:
         // here, not on the controller's tracking point.
         Vector palm{};
     };
+    // The held gun's parts as the wall check built them (UpdateGunWallBlock;
+    // relative to pivot = the raw gun controller, world) and when: vent
+    // smashing (vr_valves.cpp, PhysicalButtonStep) tests them against vents.
+    struct GunSmashParts
+    {
+        ULONGLONG ms = 0;
+        Vector pivot{};
+        WeaponSweepShape shape;
+    };
+    mutable std::mutex m_GunSmashLock;
+    GunSmashParts m_GunSmashParts;
     // The weapon as the solid pose drew it held at a surface (SolidPoseStep):
     // at p, turned by deg about axis from the controller's pose, at the
     // surface with normal n; target = where the controller wanted it.
