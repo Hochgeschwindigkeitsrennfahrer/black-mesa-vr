@@ -285,6 +285,7 @@ public:
     void WriteCaptureState(const std::string& name, const L4D2VROpenXrPoseDesc* pose);
     void FlushCaptureEngineState();
     bool HandleRestoreCommand(const char* cmd);
+    bool HandleAimCommand(const char* cmd);   // bmvr_face / bmvr_where (headless)
     void TickRestoreView();
     std::mutex m_CaptureMutex;
     std::string m_CaptureEngineName;          // set by the render thread, written by the game thread
@@ -1358,7 +1359,12 @@ public:
         ULONGLONG lastWishMs = 0;   // when it was sent
         ULONGLONG blockedSinceMs = 0;  // body slower than asked since (0 = moving freely)
         float holdLen = 0.f;        // current view limit (units), shrinks toward the base limit
+        float leanUnits = 0.f;      // furthest lean past the hold limit since the last summary (RoomscaleLean)
+        bool leanBlocked = false;   // ... and whether a head trace cut one short
     } m_Roomscale;
+    // RoomscaleLean: how far (units, <= want) the head may go from above the
+    // body along dir before a head-sized box hits something solid.
+    float RoomscaleLeanFree(const Vector& headWorld, const Vector& h, float want);
     // ProcessInput: grip state per hand (0 left, 1 right) for PhysicalLadderStep.
     void UpdateLadderGrips();
     std::atomic<bool> m_LadderGrip[2]{};

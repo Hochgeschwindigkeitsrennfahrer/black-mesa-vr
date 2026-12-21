@@ -655,6 +655,8 @@ namespace bmvr
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
     float g_RoomscaleDeadzoneCm = 15.f;
+    bool g_RoomscaleLean = true;         // lean over tables (user 2026-12-21), player row
+    float g_RoomscaleLeanCm = 60.f;      // developer row: how far the view may go past the body when leaning
     bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
     int g_RoomscaleTrace = 0;
     float g_VmTunePitch = 0.f, g_VmTuneYaw = 0.f, g_VmTuneRoll = 0.f, g_VmTuneSupportCm = 0.f;
@@ -2159,6 +2161,14 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= 5.f && v <= 40.f)
                     g_RoomscaleDeadzoneCm = v;
+            }
+            else if (std::strcmp(n, "RoomscaleLean") == 0)
+                g_RoomscaleLean = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "RoomscaleLeanCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 20.f && v <= 100.f)
+                    g_RoomscaleLeanCm = v;
             }
             else if (std::strcmp(n, "PhysicalCrouchDropCm") == 0)
             {

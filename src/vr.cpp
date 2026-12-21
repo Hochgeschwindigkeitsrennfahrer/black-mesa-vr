@@ -6397,6 +6397,60 @@ bool VR::HandleRestoreCommand(const char* cmd)
     return true;
 }
 
+// Game thread, fake runtime only (headless scenarios, from VR/cmd.txt; user
+// 2026-12-21: runs kept needing several tries to face the right way):
+//   bmvr_face <x y z>   turn the view (turn offset) so the head as it is now
+//                       looks at that world point, horizontally; logs the
+//                       head pitch that would look at it and the distance
+//   bmvr_where          log body, eye, view angles, turn offset, both hands
+// After bmvr_face with fake hmd yaw 0, the target is straight ahead: tracking
+// +x (fake hmd / left / right x) walks or reaches toward it.
+bool VR::HandleAimCommand(const char* cmd)
+{
+    static const char kFace[] = "bmvr_face";
+    static const char kWhere[] = "bmvr_where";
+    if (!cmd || !m_Game)
+        return false;
+    const bool face = std::strncmp(cmd, kFace, sizeof(kFace) - 1) == 0;
+    if (!face && std::strncmp(cmd, kWhere, sizeof(kWhere) - 1) != 0)
+        return false;
+    Vector body{};
+    m_Game->LocalPlayerAbsOrigin(body);
+    const Vector eye = GetViewOrigin(m_SetupOrigin);
+    if (face)
+    {
+        Vector t{};
+        if (std::sscanf(cmd + sizeof(kFace) - 1, "%f %f %f", &t.x, &t.y, &t.z) != 3)
+        {
+            Game::logMsg("face: needs x y z: '%s'", cmd);
+            return true;
+        }
+        const Vector d = t - eye;
+        const float flat = sqrtf(d.x * d.x + d.y * d.y);
+        const float wantYaw = atan2f(d.y, d.x) * (180.f / 3.14159265f);
+        const float pitchDown = atan2f(-d.z, flat) * (180.f / 3.14159265f);
+        const float viewYaw = GetViewAngle().y;
+        const float before = m_RotationOffsetY.load(std::memory_order_acquire);
+        float offset = before + WrapYaw(wantYaw - viewYaw);
+        offset -= 360.f * floorf(offset / 360.f);
+        m_RotationOffsetY.store(offset, std::memory_order_release);
+        m_YawSyncTicks = 0;
+        m_FirstCmdYawPending = false;
+        const float perM = m_VRScale > 0.f ? m_VRScale : 1.f;
+        Game::logMsg("face: target (%.1f %.1f %.1f) from eye (%.1f %.1f %.1f): yaw %.1f (view was %.1f), turn offset %.1f -> %.1f; "
+            "%.1f u = %.2f m away flat, %.1f u = %.2f m below the eye, head pitch %.1f looks at it",
+            t.x, t.y, t.z, eye.x, eye.y, eye.z, wantYaw, viewYaw, before, offset, flat, flat / perM, -d.z, -d.z / perM, pitchDown);
+        return true;
+    }
+    const Vector ang = GetViewAngle();
+    const Vector l = GetLeftControllerAbsPos(BodyOrigin());
+    const Vector r = GetRightControllerAbsPos(BodyOrigin());
+    Game::logMsg("where: body (%.1f %.1f %.1f) eye (%.1f %.1f %.1f) view (%.1f %.1f %.1f) turn offset %.1f, left hand (%.1f %.1f %.1f) right hand (%.1f %.1f %.1f), %.1f u per m",
+        body.x, body.y, body.z, eye.x, eye.y, eye.z, ang.x, ang.y, ang.z, m_RotationOffsetY.load(std::memory_order_acquire),
+        l.x, l.y, l.z, r.x, r.y, r.z, m_VRScale);
+    return true;
+}
+
 void VR::TickRestoreView()
 {
     if (!m_RestoreActive || !m_Game)
@@ -10448,21 +10502,72 @@ void VR::RoomscaleFollow(const Vector& viewOrigin)
         }
         limit = r.holdLen;
     }
+    // Lean over tables (RoomscaleLean, user 2026-12-21: buttons at the back
+    // of desks were out of reach): the body stays where it is held (the
+    // desk edge), the view (and the hands with it) goes on toward the real
+    // head while a head-sized box from above the body gets there; a wall
+    // stops it at the wall. Hands move with the view, so the real arm reaches.
+    if (hl > limit && bmvr::g_RoomscaleLean)
+    {
+        const float leanMax = bmvr::g_RoomscaleLeanCm * 0.01f * m_VRScale;
+        if (leanMax > limit)
+        {
+            const float want = hl < leanMax ? hl : leanMax;
+            const float free = RoomscaleLeanFree(GetViewOriginUnshifted(viewOrigin), h, want);
+            if (free > limit)
+            {
+                if (free - limit > r.leanUnits)
+                    r.leanUnits = free - limit;
+                if (free < want - 0.5f)
+                    r.leanBlocked = true;
+                limit = free;
+            }
+        }
+    }
     if (hl > limit)
     {
         shiftZero(h * (1.f - limit / hl), "hold");
         r.clampedUnits += hl - limit;
     }
-    if (r.followedUnits + r.clampedUnits > 0.5f && now - r.lastLogMs > 5000)
+    if ((r.followedUnits + r.clampedUnits > 0.5f || r.leanUnits > 0.5f) && now - r.lastLogMs > 5000)
     {
-        Game::logMsg("Roomscale: body followed the head %.1f u, view held at the body %.1f u, carried %.1f u (deadzone %.0f cm, keep up %d, last wish %.0f u/s)",
-            r.followedUnits, r.clampedUnits, r.carriedUnits, bmvr::g_RoomscaleDeadzoneCm,
-            bmvr::g_RoomscaleKeepUp ? 1 : 0, r.wishSpeed);
+        Game::logMsg("Roomscale: body followed the head %.1f u, view held at the body %.1f u, carried %.1f u, leaned up to %.1f u past the hold%s (deadzone %.0f cm, keep up %d, lean %s %.0f cm, last wish %.0f u/s)",
+            r.followedUnits, r.clampedUnits, r.carriedUnits, r.leanUnits, r.leanBlocked ? " (head trace cut a lean short)" : "",
+            bmvr::g_RoomscaleDeadzoneCm, bmvr::g_RoomscaleKeepUp ? 1 : 0, bmvr::g_RoomscaleLean ? "on" : "off", bmvr::g_RoomscaleLeanCm, r.wishSpeed);
         r.followedUnits = 0.f;
         r.clampedUnits = 0.f;
         r.carriedUnits = 0.f;
+        r.leanUnits = 0.f;
+        r.leanBlocked = false;
         r.lastLogMs = now;
     }
+}
+
+float VR::RoomscaleLeanFree(const Vector& headWorld, const Vector& h, float want)
+{
+    const float hl = h.Length();
+    if (!m_Game || !m_Game->m_EngineTrace || !m_Game->m_EngineClient || hl < 0.01f || want <= 0.f)
+        return 0.f;
+    // From above the body at head height, toward the real head. Head box
+    // 4 u (~8 cm) each way: the head itself, not the shoulders. Solid,
+    // props, windows and grates stop it; NPCs and player clips do not (a
+    // passing NPC must not yank the view; clips keep bodies off counters).
+    constexpr float kHeadHu = 4.f;
+    const Vector dir = h * (1.f / hl);
+    Vector start = headWorld - h;
+    const Vector end = start + dir * want;
+    C_BaseEntity* player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
+    CTraceFilterSkipSelf filter(player, 0);
+    CGameTrace tr{};
+    tr.fraction = 1.f;
+    tr.startsolid = false;
+    tr.allsolid = false;
+    Ray_t ray;
+    ray.Init(start, end, Vector(-kHeadHu, -kHeadHu, -kHeadHu), Vector(kHeadHu, kHeadHu, kHeadHu));
+    m_Game->m_EngineTrace->TraceRay(ray, CONTENTS_SOLID | CONTENTS_MOVEABLE | CONTENTS_WINDOW | CONTENTS_GRATE, &filter, &tr);
+    if (tr.startsolid || tr.allsolid || !(tr.fraction >= 0.f && tr.fraction <= 1.f))
+        return 0.f;   // head over the body already in something (low ceiling): no lean
+    return want * tr.fraction;
 }
 
 void VR::RoomscaleTurnPivot(float yawBefore, float yawAfter)
@@ -12387,7 +12492,7 @@ void VR::FlushPendingGameUi()
         char cmd[512];
         while (L4D2VR_FakeHelperPopCommand(cmd, sizeof(cmd)))
         {
-            if (HandleRestoreCommand(cmd))
+            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd))
                 continue;
             const bool ok = m_Game->ClientCmd_Unrestricted(cmd);
             Game::logMsg("fakehelper cmd '%s' ok=%d", cmd, ok ? 1 : 0);

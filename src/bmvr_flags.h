@@ -1451,6 +1451,11 @@ namespace bmvr
     // Turns pivot around the head. On by default.
     extern bool g_Roomscale;
     extern float g_RoomscaleDeadzoneCm;
+    // Lean over tables / railings (user 2026-12-21: desk buttons out of reach): where the body is held
+    // (desk, wall), the view may go up to g_RoomscaleLeanCm from the body while a head-sized trace from
+    // above the body to the real head is clear (never into a wall). Player row, on.
+    extern bool g_RoomscaleLean;
+    extern float g_RoomscaleLeanCm;
     // Debug A/B (not saved, default on), report 2026-12-06 "sluggish/nauseating vs HL2VR": the body's
     // walk speed grows with the distance to the head (was a flat ~60 u/s within reach), and the view
     // only stops at deadzone + 10 cm when the body is blocked (wall), not while it is catching up
