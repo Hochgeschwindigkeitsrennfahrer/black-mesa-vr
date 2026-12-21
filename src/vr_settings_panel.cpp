@@ -936,6 +936,12 @@ namespace
             { "Flares on each eye's axis", RowKind::Toggle, nullptr, &bmvr::g_FlareEyeAxis, nullptr, 0, 0, 0, nullptr },
             // Lens flare positions per eye into the log; switch on when a flare sits in the wrong place.
             { "Flare position log", RowKind::Toggle, nullptr, &bmvr::g_FlareLog, nullptr, 0, 0, 0, nullptr },
+            // A/B (2026-12-21): the red dot as the RPG dot's glow sprite in the world (water
+            // reflections, bloom) vs the flat disc over the eye image.
+            { "Red dot as world glow", RowKind::Toggle, "VrAimDotWorld", &bmvr::g_VrAimDotWorld, nullptr, 0, 0, 0, nullptr },
+            { "Red dot glow strength", RowKind::Number, "VrAimDotWorldGlow", nullptr, &bmvr::g_VrAimDotWorldGlow, 0.1f, 0.f, 2.f, "%.1f" },
+            // Share of the RPG dot's glow size.
+            { "Red dot glow size", RowKind::Number, "VrAimDotWorldGlowSize", nullptr, &bmvr::g_VrAimDotWorldGlowSize, 0.05f, 0.05f, 1.f, "%.2f" },
             { "GLASS & WATER", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // User 2026-11-30: Blue Shift tram glass doubled reflections (mirror the window per eye) and
             // slow (see-through = one more world render per eye; on = copy of the eye image instead).

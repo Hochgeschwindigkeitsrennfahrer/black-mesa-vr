@@ -2495,6 +2495,14 @@ public:
     void LogAimHit(const std::string& weaponKey, const Vector& origin, const Vector& dir, const CGameTrace& tr, void* player);
     // Beam ends and marker from the current pose and the last trace.
     bool AimOverlayPointsNow(Vector& beamStart, Vector& beamEnd, Vector& dot) const;
+    // Red dot as a world glow sprite (bmvr_aim_dot_world, hooks.cpp DrawWorldAimDot): its point and
+    // core sprite half size (hu) for a view at viewOrigin, sized as the overlay dot; false = no dot now.
+    bool AimDotWorldSprite(const Vector& viewOrigin, Vector& dot, float& halfSize) const;
+    // Game thread: the world dot was drawn (tick). The overlay disc steps aside while it is fresh,
+    // and comes back on its own if the sprite path stops (missing hook, material not found).
+    std::atomic<DWORD> m_AimDotWorldDrawnMs{ 0 };
+    // AimDebug: the world dot's last point per eye (1 left, 2 right), for the overlay's lag log.
+    Vector m_AimDotWorldLast[3]{};
     bool GunFrameNow(Vector& origin, Vector& f, Vector& r, Vector& u) const;
     // AimDebug=true (config.txt): compare what the server fires with the
     // reticle ray. Called from the shoot-origin/-angle hooks on the game thread.

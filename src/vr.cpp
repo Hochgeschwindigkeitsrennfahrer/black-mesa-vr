@@ -15382,6 +15382,32 @@ void VR::DrawAimDot(IDirect3DDevice9* device, float sx, float sy, float radius, 
     disc(radius, D3DCOLOR_ARGB(255, 255, 90, 70), D3DCOLOR_ARGB(235, 230, 20, 10));
 }
 
+bool VR::AimDotWorldSprite(const Vector& viewOrigin, Vector& dot, float& halfSize) const
+{
+    if (!m_IsVREnabled || !bmvr::g_VrAimDotWorld || !bmvr::g_VrCrosshairDot || !IsGameplayEligible())
+        return false;
+    // As the overlay (DrawFrame): no aim marker with the panel or wheel open, with the
+    // game's arms shown, or while the RPG laser guides (the game's own dot is the mark).
+    if (!m_AimCrosshairValid || SettingsPanelOpen() || WeaponMenuOpen() || GameArmsShown()
+        || (ViewmodelIsRpg() && RpgLaserActive()))
+        return false;
+    Vector beamA{}, beamB{};
+    if (!AimOverlayPointsNow(beamA, beamB, dot))
+        dot = m_AimCrosshairWorld;
+    float scale = bmvr::g_VrCrosshairScale;
+    if (!(scale > 0.05f) || scale > 8.f)
+        scale = 1.f;
+    const float dist = (std::max)(4.f, (dot - viewOrigin).Length());
+    // The overlay's radius: 0.25 u x scale, floored at 1.25 px per 1440 px of eye
+    // height x scale, here as the angle that many pixels cover.
+    const float aspect = m_Aspect > 0.1f ? m_Aspect : 1.f;
+    const float tanHalfV = tanf(HorizontalFovForAspect(aspect) * 0.5f * 3.14159265f / 180.f) / aspect;
+    const float floorHu = 1.25f * scale / 1440.f * 2.f * tanHalfV * dist;
+    // x2.5: the glow texture's bright core is well inside the quad.
+    halfSize = (std::max)(floorHu, 0.25f * scale) * 2.5f;
+    return std::isfinite(dot.x) && std::isfinite(dot.y) && std::isfinite(dot.z) && std::isfinite(halfSize);
+}
+
 // Four short red lines rotating around the laser point, about the size of
 // the flat game's: screen-space, so readable on a helicopter far away.
 void VR::DrawRpgLockRing(IDirect3DDevice9* device, float sx, float sy, UINT h) const
@@ -17104,7 +17130,33 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             float cx = 0.f, cy = 0.f;
             if (aimCrosshairValid && project(havePoints ? dotNow : aimCrosshairWorld, cx, cy))
             {
-                if (bmvr::g_VrCrosshairDot)
+                const DWORD worldDotMs = m_AimDotWorldDrawnMs.load(std::memory_order_relaxed);
+                const bool worldDot = bmvr::g_VrAimDotWorld && worldDotMs && GetTickCount() - worldDotMs < 250;
+                if (worldDot && bmvr::g_AimDebug && (stereoEye == 1 || stereoEye == 2))
+                {
+                    // Lag check: the world dot (game thread, translucent pass) vs the
+                    // point the overlay would use (frame snapshot), per eye.
+                    static double s_sum[3], s_max[3];
+                    static int s_n[3], s_lines;
+                    const float d = (m_AimDotWorldLast[stereoEye] - (havePoints ? dotNow : aimCrosshairWorld)).Length();
+                    const float z = (std::max)(4.f, ((havePoints ? dotNow : aimCrosshairWorld) - eyeOrig).Length());
+                    const double mrad = 1000.0 * d / z;
+                    s_sum[stereoEye] += mrad;
+                    s_max[stereoEye] = (std::max)(s_max[stereoEye], mrad);
+                    if (++s_n[stereoEye] >= 90 && s_lines < 200)
+                    {
+                        ++s_lines;
+                        Game::logMsg("world dot vs overlay point e%d: mean %.2f max %.2f mrad over %d frames",
+                            stereoEye, s_sum[stereoEye] / s_n[stereoEye], s_max[stereoEye], s_n[stereoEye]);
+                        s_sum[stereoEye] = s_max[stereoEye] = 0.0;
+                        s_n[stereoEye] = 0;
+                    }
+                }
+                if (worldDot)
+                {
+                    // Drawn in the world this frame (hooks.cpp DrawWorldAimDot).
+                }
+                else if (bmvr::g_VrCrosshairDot)
                 {
                     float scale = bmvr::g_VrCrosshairScale;
                     if (!(scale > 0.05f) || scale > 8.f)

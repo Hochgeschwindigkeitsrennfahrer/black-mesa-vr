@@ -356,6 +356,15 @@ namespace bmvr
     extern float g_VrCrosshairScale;
     // Reticle drawn as a red laser dot; false (config.txt only) = the amber ticks.
     extern bool g_VrCrosshairDot;
+    // Debug A/B row "Red dot as world glow": the red dot drawn in the world as the game's RPG dot
+    // (sprites/redglow1, additive) at the end of each world view's translucent pass, so water
+    // reflections and bloom get it; off = the flat disc over the eye image (2026-12-21).
+    extern bool g_VrAimDotWorld;
+    // Strength of its halo: a second sprite at the RPG dot's size (8..16 u half size over 0..256 u,
+    // C_EnvLaserDot::Draw), whose faint additive edge lights the surface around the dot; 0 = core only.
+    extern float g_VrAimDotWorldGlow;
+    // Halo size as a share of the RPG dot's (user 2026-12-21: the RPG dot is far too large).
+    extern float g_VrAimDotWorldGlowSize;
     // Beam half width in game units (1 unit ~ 2.5 cm).
     extern float g_VrLaserWidth;
     // Moves the beam start along the barrel (game units, + = forward).
