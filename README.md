@@ -70,7 +70,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   over hand. Other levers (breakers, freezer doors, Xen's
   stick levers) still work with the Use button for now.
 - **Small buttons by finger (beta, on by default):** point at a keypad, door or elevator button and push it; your index
-  finger points by itself when you get close (same section, **Physical small buttons**). Big buttons use the Use button.
+  finger points by itself when you get close (same section, **Physical buttons**). Big buttons use the Use button.
 - **Health and HEV chargers by hand:** rest your palm on one to charge.
 - **Physical carrying:** a prop stays in your hand the way you grabbed it and turns with your hand; swing and open your
   grip to throw it with your hand's speed; heavy props leave slower. Grab it with your free hand to pass it over.
@@ -268,7 +268,7 @@ text, one `Key=value` per line).
 - **Odd reflections in door glass and windows** look like Black Mesa's own bugs, not the mod's.
 - **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws every eye separately,
   and its render thread is the limit there.
-- **Small buttons and power switches are betas:** if you can't reach one, turn off Physical small buttons or Physical
+- **Small buttons and power switches are betas:** if you can't reach one, turn off Physical buttons or Physical
   levers (General > Valves, levers and buttons) and use the Use button. The small turn-style door buttons on Xen are
   pushed with a finger, not turned.
 - **Your hands disappear below the water surface** when you reach into water.

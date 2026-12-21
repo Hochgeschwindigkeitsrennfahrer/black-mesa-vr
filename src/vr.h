@@ -1420,6 +1420,9 @@ public:
     // ValveUseButton is on, so the Use button no longer works them (the
     // mod's own Use goes through AcceptInput, which does not ask).
     static int ValveObjectCaps(const void* ent, int caps);
+    // The same for doors the hands open, unless DoorUseButton is on. A door the
+    // hands are not offered now (moving, closes by itself) keeps Use.
+    static int DoorObjectCaps(void* ent, int caps);
     // A free hand this close to a physical valve's rim / a lever's grip
     // (or holding one): no wall collision for it (the handle sits in a
     // recess the hand box could not enter).

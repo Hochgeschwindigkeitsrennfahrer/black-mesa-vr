@@ -216,6 +216,7 @@ public:
     static inline Hook<tPlayerUse> hkBmPlayerUse;   // CBlackMesaPlayer::PlayerUse (the one the game runs)
     static inline Hook<tObjectCaps> hkButtonObjectCaps;
     static inline Hook<tObjectCaps> hkMomentaryObjectCaps;
+    static inline Hook<tObjectCaps> hkPropDoorObjectCaps;
     static inline Hook<tGetShootAngles> hkGetShootAngles;
     static inline Hook<tGetShootAngles> hkClientGetShootAngles;
     static inline Hook<tGrenadeCreate> hkGrenadeCreate;
@@ -324,6 +325,7 @@ public:
     static void PlayerUseAround(void* ecx, tPlayerUse original);
     static int __fastcall dButtonObjectCaps(void* ecx, void* edx);
     static int __fastcall dMomentaryObjectCaps(void* ecx, void* edx);
+    static int __fastcall dPropDoorObjectCaps(void* ecx, void* edx);
     static void __fastcall dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, void* player, Vector* fwd, Vector* right, Vector* up);
     static void __fastcall dGetShootAngles(void* ecx, void* edx, QAngle* out);
     static void __fastcall dClientGetShootAngles(void* ecx, void* edx, QAngle* out);

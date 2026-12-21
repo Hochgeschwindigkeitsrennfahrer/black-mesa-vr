@@ -226,10 +226,11 @@ namespace
             // Grip a door handle, push it down, swing the door (vr_valves.cpp kDoorModels: lever-handle
             // doors, single or double, locked ones rattle). Default off (user 2026-12-18); developer row since 2026-12-20 (IsDevRow).
             { "Physical doors", RowKind::Toggle, "PhysicalDoors", &bmvr::g_PhysicalDoors, nullptr, 0, 0, 0, nullptr },
+            { "Use button opens doors too", RowKind::Toggle, "DoorUseButton", &bmvr::g_DoorUseButton, nullptr, 0, 0, 0, nullptr },
             // Push small buttons with the index finger (vr_valves.cpp PhysicalButton*); big Use boxes only at their drawn buttons
             // (finger, or a flat-hand slam on big red console buttons and fire boxes; others on Use). Player row, beta,
             // default on (2026-12-14). The palm on health/HEV chargers is always on (user 2026-12-15), not under this row.
-            { "Physical small buttons", RowKind::Toggle, "PhysicalSmallButtons", &bmvr::g_PhysicalSmallButtons, nullptr, 0, 0, 0, nullptr },
+            { "Physical buttons", RowKind::Toggle, "PhysicalSmallButtons", &bmvr::g_PhysicalSmallButtons, nullptr, 0, 0, 0, nullptr },
             // Push breakable vent covers / grates out with a flat hand or knock them out with the gun (vr_valves.cpp,
             // vents only, never NPCs). Player row, beta, default on (2026-12-21); speed / damage developer rows.
             { "Smash vents by hand", RowKind::Toggle, "PhysicalVents", &bmvr::g_PhysicalVents, nullptr, 0, 0, 0, nullptr },
@@ -1057,7 +1058,7 @@ namespace
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
             "PhysicalDoors",   // user 2026-12-20: developer toggle, off, hidden from players
             "LadderPullOver",  // user 2026-12-20: developer row, off; shown to a player who turned it on (DevRowShownChanged)
-            "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick",
+            "DoorUseButton", "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "ThrowByWeight", "ThrowBreaksCrates", "ThrowCrateEnergyScale", "CarryCrateEnergyScale", "CrateRearmFirstImpact", "LetGoPassesHands", "CarryFlareScale", "CarryFlareTilt", "CarryFlareSideTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareIndexCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "McDupSkip", "HandoffThread", "HelperReadWaitMs", "HelperWaitStopsEarly", "HelperPhaseMode", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
@@ -2516,7 +2517,7 @@ namespace
             return !g_PhysicalValves && !g_PhysicalLevers;
         if (is({ "ValveHandTurnDeg" }))
             return !g_PhysicalValves;
-        if (is({ "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick" }))
+        if (is({ "DoorUseButton", "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick" }))
             return !g_PhysicalDoors;
         if (is({ "PhysicalXenLevers" }))
             return !g_PhysicalLevers;

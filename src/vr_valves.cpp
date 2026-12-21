@@ -103,6 +103,10 @@ namespace
     constexpr int kHandOnlyMax = 64;
     std::atomic<const void*> g_HandOnly[kHandOnlyMax]{};
     std::atomic<int> g_HandOnlyCount{ 0 };
+    // Doors the hands open, for VR::DoorObjectCaps; same scan.
+    constexpr int kHandDoorMax = 256;
+    std::atomic<const void*> g_HandDoor[kHandDoorMax]{};
+    std::atomic<int> g_HandDoorCount{ 0 };
 
     // Client entities of owned levers that are no wall for the hand / gun
     // traces (VR::IsLeverBox): pivot, Use button, handle, cover door; rebuilt
@@ -1385,6 +1389,13 @@ namespace
         return d;
     }
 
+    // Shut, ajar, or open and staying open: the hands can take it.
+    bool DoorForHands(const DoorRead& r)
+    {
+        const bool openStays = r.state == kDoorStateOpen && r.autoReturnRead && r.autoReturn < 0.f;
+        return r.state == kDoorStateClosed || r.state == kDoorStateAjar || openStays;
+    }
+
     // A game string (string_t) copied out under a fault guard ("" on a fault).
     std::string SafeString(const char* s)
     {
@@ -1562,6 +1573,7 @@ void VR::PhysicalValveServerTick(void* player)
             s_rotWheels.clear();
             s_covers.clear();
             g_HandOnlyCount.store(0, std::memory_order_release);
+            g_HandDoorCount.store(0, std::memory_order_release);
             g_LeverBoxCount.store(0, std::memory_order_release);
             s_loggedCount = static_cast<size_t>(-1);
             std::lock_guard<std::mutex> lock(g_Shared.lock);
@@ -1863,6 +1875,11 @@ void VR::PhysicalValveServerTick(void* player)
             for (const Lever& l : s_levers)
                 add(l.button);
             g_HandOnlyCount.store(n, std::memory_order_release);
+            int doorCount = 0;
+            for (const Door& d : s_doors)
+                if (doorCount < kHandDoorMax)
+                    g_HandDoor[doorCount++].store(d.ent, std::memory_order_relaxed);
+            g_HandDoorCount.store(doorCount, std::memory_order_release);
         }
         if (s_valves.size() * 256 + s_rotWheels.size() != s_loggedCount)
         {
@@ -2333,8 +2350,7 @@ void VR::PhysicalValveServerTick(void* player)
         // Shut, ajar, or opened by the game (Use, an NPC, the map) and staying
         // open: the hand takes it (moved off, it is AJAR). A door that closes
         // itself again (auto return) or is moving is left to the game.
-        const bool openStays = r.state == kDoorStateOpen && r.autoReturnRead && r.autoReturn < 0.f;
-        const bool idleState = r.state == kDoorStateClosed || r.state == kDoorStateAjar || openStays;
+        const bool idleState = DoorForHands(r);
         if (nowHeld && !d.held)
         {
             d.held = true;
@@ -3487,6 +3503,31 @@ int VR::ValveObjectCaps(const void* ent, int caps)
                 s_logged = ent;
                 Game::logMsg("Valve: Use button off for %p (caps 0x%X -> 0x%X; hands only, ValveUseButton off)",
                     ent, caps, caps & ~kUseCaps);
+            }
+            return caps & ~kUseCaps;
+        }
+    return caps;
+}
+
+int VR::DoorObjectCaps(void* ent, int caps)
+{
+    constexpr int kUseCaps = 0x10 | 0x20 | 0x40;   // as ValveObjectCaps
+    if (!bmvr::g_PhysicalDoors || bmvr::g_DoorUseButton || !ent || !(caps & kUseCaps))
+        return caps;
+    const int n = g_HandDoorCount.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i)
+        if (g_HandDoor[i].load(std::memory_order_relaxed) == ent)
+        {
+            const DoorRead r = ReadDoor(ent);
+            if (!r.ok || !DoorForHands(r))
+                return caps;
+            static const void* s_logged = nullptr;
+            static int s_logs = 0;
+            if (s_logged != ent && s_logs < 30)
+            {
+                ++s_logs;
+                s_logged = ent;
+                Game::logMsg("Door: Use button off for %p (caps 0x%X -> 0x%X; hands only, DoorUseButton off)", ent, caps, caps & ~kUseCaps);
             }
             return caps & ~kUseCaps;
         }

@@ -1354,6 +1354,8 @@ namespace bmvr
     // the door by hand; it stays where it is let go. Single prop doors with
     // a known handle model only (kDoorModels); the rest stay on Use.
     extern bool g_PhysicalDoors;
+    // Physical doors: the Use button still opens them too (developer row, default off = hands only, as ValveUseButton; user 2026-12-21).
+    extern bool g_DoorUseButton;
     // Physical doors tuning (developer rows, DOORS section, 2026-12-18): push
     // strength of an open hand / the gun / the body (x the angle each pushes
     // the door this tick, so also the speed it swings on with), the gap a hand
@@ -1364,7 +1366,7 @@ namespace bmvr
     extern float g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed;
     extern float g_DoorBarKick;   // push bar: x the hand's speed the door swings off with
     inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors; }
-    // Push small buttons by finger (player row "Physical small buttons", beta,
+    // Push small buttons by finger (player row "Physical buttons", beta,
     // default on; vr_valves.cpp PhysicalButton*): an empty hand near a usable
     // func_button points its index finger; the fingertip in the button's box
     // uses it (+ a buzz). Big buttons stay on Use. Health/HEV chargers (palm

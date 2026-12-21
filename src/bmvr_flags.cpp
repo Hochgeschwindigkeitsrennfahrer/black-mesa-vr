@@ -606,6 +606,7 @@ namespace bmvr
     float g_CaptionScale = 1.f;
     bool g_VrRecoil = true;          // Simulation preset (user 2026-12-08)
     bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
+    bool g_DoorUseButton = false;    // user 2026-12-21: hands only, Use is pressed from muscle memory
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
     float g_ValveHandTurnDeg = 240.f; // no single-hand spinning in the air, never blocks a natural turn (user 2026-12-15; 180 on 2026-12-14)
     bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
@@ -2062,6 +2063,8 @@ namespace bmvr
                     return false;
                 }())
                 ;
+            else if (std::strcmp(n, "DoorUseButton") == 0)
+                g_DoorUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ValveUseButton") == 0)
                 g_ValveUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalXenLevers") == 0)

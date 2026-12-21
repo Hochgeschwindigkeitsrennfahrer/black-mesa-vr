@@ -68,7 +68,7 @@ MODULES = {
         kBlackMesaPlayer_ShootSource_Server kCGrabController_SetTargetPosition kGrabUpdateObjectSetTargetReturnRva kCBasePlayer_PlayerUse_Server
         kCBlackMesaPlayer_PlayerUse_Server
         kCBasePickup_PickupTouch_Server kCItem_HealthKitRagdoll_Touch_Server
-        kCBaseButton_ObjectCaps_Server kCMomentaryRotButton_ObjectCaps_Server
+        kCBaseButton_ObjectCaps_Server kCMomentaryRotButton_ObjectCaps_Server kCBasePropDoor_ObjectCaps_Server
         kBlackMesaPlayer_GetShootAngles_Server kGrenadeCreate_Server kGrenadeThrowPosition_Server
         kProjectileCreate_Server kBmBulletFire_Server kWeaponDataLookup_Server kCBasePlayer_ImpulseCommands kServerWeaponFireOriginReturnRvas
         kSnarkThrow_Server kSnarkPlace_Server kSetAbsVelocity_Server

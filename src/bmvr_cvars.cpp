@@ -315,6 +315,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_PhysicalLevers, nullptr },
             { "bmvr_physical_doors", "VR: grip a door handle, push it down and swing the door by hand (0 = Use button; single lever-handle doors only)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalDoors, nullptr },
+            { "bmvr_door_use_button", "VR: with physical doors, the Use button still opens them too (0 = hands only)",
+              Kind::Bool, 0.f, 1.f, &g_DoorUseButton, nullptr },
             { "bmvr_physical_small_buttons", "VR: an empty hand near a small push button points a finger; touching the button presses it (0 = Use button only; chargers stay palm-held)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalSmallButtons, nullptr },
             { "bmvr_physical_vents", "VR: a quick push with a flat hand or the held gun breaks a breakable vent cover / grate (0 = crowbar only)",

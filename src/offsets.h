@@ -221,6 +221,9 @@ public:
     // Hooked so physical valves / levers can be hand-only (VR::ValveObjectCaps).
     static constexpr int kCBaseButton_ObjectCaps_Server = 0x142FB0;
     static constexpr int kCMomentaryRotButton_ObjectCaps_Server = 0x142FE0;
+    // CBasePropDoor (also CPropDoorRotating; RTTI vtables 0x656848 / 0x658750 slot +0x98, no other class): the same,
+    // | 0x210 unless m_spawnflags bit 15 (SF_DOOR_IGNORE_USE). Hooked so physical doors can be hand-only (VR::DoorObjectCaps).
+    static constexpr int kCBasePropDoor_ObjectCaps_Server = 0x257940;
     static constexpr int kServerEntity_AcceptInputVtOff = 0x9C;
     // server.dll CBaseEntity::GetDataDescMap, vtable slot 13 (+0x34), stable 26768221
     // (tools/offsets/vtable_slots.py 2026-12-07): `mov eax, <datamap_t>; ret` in every class,

@@ -20471,6 +20471,8 @@ void Hooks::EnsureWeaponShootOriginHooks()
               reinterpret_cast<tObjectCaps>(&dButtonObjectCaps) },
             { &hkMomentaryObjectCaps, Offsets::kCMomentaryRotButton_ObjectCaps_Server, "53568BF18B9E00010000C1EB0AE8",
               "CMomentaryRotButton::ObjectCaps", reinterpret_cast<tObjectCaps>(&dMomentaryObjectCaps) },
+            { &hkPropDoorObjectCaps, Offsets::kCBasePropDoor_ObjectCaps_Server, "538B9900010000C1EB0FE8",
+              "CBasePropDoor::ObjectCaps", reinterpret_cast<tObjectCaps>(&dPropDoorObjectCaps) },
         };
         for (const CapsHook& h : capsHooks)
         {
@@ -20479,7 +20481,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
                 Game::logMsg("Hook enabled: server %s rva=0x%X", h.name, h.rva);
             else
             {
-                Game::logMsg("server %s hook skipped (bytes/rva 0x%X): valves and levers keep the Use button", h.name, h.rva);
+                Game::logMsg("server %s hook skipped (bytes/rva 0x%X): these keep the Use button", h.name, h.rva);
                 Game::noteMissingOffset(h.name);
             }
             h.hook->pTarget = p;
@@ -20798,6 +20800,13 @@ int __fastcall Hooks::dMomentaryObjectCaps(void* ecx, void* edx)
     (void)edx;
     const int caps = hkMomentaryObjectCaps.fOriginal ? hkMomentaryObjectCaps.fOriginal(ecx) : 0;
     return VR::ValveObjectCaps(ecx, caps);
+}
+
+int __fastcall Hooks::dPropDoorObjectCaps(void* ecx, void* edx)
+{
+    (void)edx;
+    const int caps = hkPropDoorObjectCaps.fOriginal ? hkPropDoorObjectCaps.fOriginal(ecx) : 0;
+    return VR::DoorObjectCaps(ecx, caps);
 }
 
 // Base CBasePlayer::PlayerUse (what CarryServerUseDrop calls directly) and
