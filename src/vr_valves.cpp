@@ -465,6 +465,49 @@ namespace
         return s_fn;
     }
 
+    // The entity's UpdatePhysicsShadowToCurrentPosition (offsets.h), through its vtable slot only when the slot
+    // holds CBaseEntity's own (checked bytes): a class that overrides it is left alone.
+    using tUpdateShadow = void(__thiscall*)(void*, float);
+    tUpdateShadow UpdateShadowFn(void* ent)
+    {
+        static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
+        static const unsigned char* s_base = nullptr;
+        static int s_logs = 0;
+        if (s_state == 0)
+        {
+            s_state = -1;
+            s_base = reinterpret_cast<const unsigned char*>(GetModuleHandleA("server.dll"));
+            static const unsigned char kBytes[] = { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF1, 0x80, 0xBE, 0x3E, 0x01, 0x00, 0x00,
+                0x06, 0x74, 0x53, 0x57, 0x8B, 0xBE, 0xE4, 0x01, 0x00, 0x00 };
+            bool match = false;
+            if (s_base)
+            {
+                BMVR_TRY { match = std::memcmp(s_base + Offsets::kCBaseEntity_UpdatePhysicsShadow_Server, kBytes, sizeof(kBytes)) == 0; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+            }
+            s_state = match ? 1 : -1;
+            Game::logMsg("Physical doors: server UpdatePhysicsShadowToCurrentPosition rva 0x%X %s",
+                Offsets::kCBaseEntity_UpdatePhysicsShadow_Server, match ? "ok" : "bytes differ: physics blocks stay where the game put them");
+            if (!match)
+                Game::noteMissingOffset("server UpdatePhysicsShadowToCurrentPosition (physical doors)");
+        }
+        if (s_state != 1 || !ent)
+            return nullptr;
+        const void* slot = nullptr;
+        BMVR_TRY { slot = (*reinterpret_cast<void* const* const*>(ent))[Offsets::kCBaseEntity_UpdatePhysicsShadowVt / 4]; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { slot = nullptr; }
+        if (slot != s_base + Offsets::kCBaseEntity_UpdatePhysicsShadow_Server)
+        {
+            if (s_logs++ < 5)
+                Game::logMsg("Physical doors: entity's shadow update slot is overridden, not called");
+            return nullptr;
+        }
+        return reinterpret_cast<tUpdateShadow>(const_cast<void*>(slot));
+    }
+
+    // Turns a door / lever pivot / wheel. The game's own moves (MOVETYPE_PUSH) bring its physics block (vphysics
+    // shadow) along in FinishPushers; SetLocalAngles alone does not, so physics props (a carried valve, user
+    // 2026-12-21) still hit the door where it was shut, while the player's movement traces pass.
     void SetAngles(void* ent, const float a[3])
     {
         tSetLocalAngles fn = SetLocalAnglesFn();
@@ -472,6 +515,11 @@ namespace
             return;
         BMVR_TRY { fn(ent, a); }
         __except (EXCEPTION_EXECUTE_HANDLER) {}
+        if (tUpdateShadow shadow = UpdateShadowFn(ent))
+        {
+            BMVR_TRY { shadow(ent, 0.015f); }   // one server tick, as the game passes its frametime
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
     }
 
     // A lever: a usable func_button and, next to it, a small

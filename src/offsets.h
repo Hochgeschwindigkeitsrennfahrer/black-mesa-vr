@@ -241,6 +241,16 @@ public:
     // network state change, write. Physical levers turn a lever's pivot with it.
     // Bytes: 55 8B EC 83 EC 0C 57 68 C0 03 00 00 68 00 03 00 00 FF 75 08.
     static constexpr int kCBaseEntity_SetLocalAngles_Server = 0x11AAE0;
+    // server.dll CBaseEntity::UpdatePhysicsShadowToCurrentPosition(float dt), thiscall, ret 4, stable 26768221
+    // (vtable_slots.py 2026-12-21): CBaseEntity vtable slot 174 (+0x2B8), also in CPropDoorRotating's (0x658750);
+    // the next slot (+0x2BC, 0x11CFB0) is VPhysicsGetObjectList. Returns on MOVETYPE_VPHYSICS (+0x13E == 6),
+    // reads m_pPhysicsObject +0x1E4, recomputes the abs transform (0x10EF80, EFL_DIRTY_ABSTRANSFORM), then
+    // IPhysicsObject::UpdateShadow(abs origin, abs angles, false, dt). SetLocalAngles does not move the shadow: only
+    // the game's own push (FinishPushers) does, so a hand-swung door kept its physics block at the shut spot
+    // (user 2026-12-21: a carried valve would not pass a hand-opened door).
+    // Bytes: 55 8B EC 56 8B F1 80 BE 3E 01 00 00 06 74 53 57 8B BE E4 01 00 00.
+    static constexpr int kCBaseEntity_UpdatePhysicsShadow_Server = 0x11CC60;
+    static constexpr int kCBaseEntity_UpdatePhysicsShadowVt = 0x2B8;
     // server.dll CBaseEntity::EmitSound(const char* name, float soundtime, float* duration), thiscall, ret 0xC, stable
     // 26768221 (disassembled 2026-12-21): the only user of "CBaseEntity::EmitSound" as a method; CBasePropDoor's
     // DoorOpen 0x253E20 / DoorOpenMoveDone 0x253F90 / DoorClose 0x253BF0 call it (name, 0, 0) with m_SoundMoving /
