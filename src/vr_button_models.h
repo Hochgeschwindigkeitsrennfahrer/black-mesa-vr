@@ -32,10 +32,11 @@ namespace bmvr::buttonmodels
         // face; the door spans x -14.4..~6.2. 2 u deep into the case.
         { "microwave01.mdl", { 6.5f, -10.4f, -7.6f }, { 14.66f, -8.4f, 7.6f } },
         // Big red button on its desk console (bm_c2a2a bridge_button, bm_c1a3a SiloSwitch, bm_c2a1a, bm_c2a5g; the Use
-        // box is the whole console): the hazard-square plate with the button (separate mesh piece x 16.08..19.82,
-        // y -1.46..1.54, z 8.22..10.88 on the sloped top; the plate in front of it is the label), 0.6 u above it for
-        // the cap. Slammed with a flat hand (user 2026-12-21: on the button, never anywhere on the desk).
-        { "desk_console2_wgh.mdl", { 16.f, -1.5f, 8.2f }, { 19.9f, 1.6f, 11.5f }, true },
+        // box is the whole console): the round cap (mesh piece x -15..-12, y 0..2.6, z 8.5..10.9) on its bolted ring
+        // (x -16.1..-10.9, y -1.6..3.4, z 7..11.5) on the sloped top. Not the square plate at the other end
+        // (x 16..20): that was the zone at first, and real slams on the button did nothing (user 2026-12-21).
+        // Slammed with a flat hand (on the button, never anywhere on the desk).
+        { "desk_console2_wgh.mdl", { -16.1f, -1.6f, 7.f }, { -10.9f, 3.4f, 11.5f }, true },
         // Fire box (bm_c1a3a / c1a3b fire doors): the red knob in the recess (piece x -2..2, y 3..5, z -8..-4; the
         // opening faces +y, glass clips at y 8.5..9.5), reaching 2 u toward the opening for the palm. Active only
         // once the glass pane in front is broken (vr_valves.cpp ModelZone::pane); the glass breaks by a hand / gun

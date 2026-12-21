@@ -4736,9 +4736,21 @@ void VR::PhysicalButtonStep()
         {
             // Palm sphere touching the box, on a quick move (any direction:
             // some are on walls or slanted).
-            if (ButtonDistance(*b, palm[h]) > palmR)
+            const float palmD = ButtonDistance(*b, palm[h]);
+            if (palmD > palmR)
             {
                 s_slowLogged[h] = false;
+                // A quick move that ends near the button but not on it: log where (a zone on the wrong part of the
+                // model looks like this; user 2026-12-21, desk console).
+                static ULONGLONG s_missMs = 0;
+                static int s_missLogs = 0;
+                if (!b->smash && palmD < kPointHu && speedCm[h] >= bmvr::g_ButtonSlamSpeedCmS && s_missLogs < 40 && now - s_missMs > 1000)
+                {
+                    s_missMs = now;
+                    ++s_missLogs;
+                    Game::logMsg("Physical button: %s palm at (%.0f,%.0f,%.0f), %.0f cm/s, %.1f u from big button %d (touches within %.1f): no press yet",
+                        h == 0 ? "left" : "right", palm[h].x, palm[h].y, palm[h].z, speedCm[h], palmD, b->index, palmR);
+                }
                 continue;
             }
             if (nowS - s_palmFreeS[h] > kSlamWindowS)
