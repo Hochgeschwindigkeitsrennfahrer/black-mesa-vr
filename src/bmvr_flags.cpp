@@ -622,7 +622,7 @@ namespace bmvr
     float g_DoorPushHand = 1.f, g_DoorPushGun = 1.f, g_DoorPushBody = 1.f;
     float g_DoorPushGapHu = 3.f, g_DoorBodyGapHu = 19.f;
     float g_DoorFriction = 1.8f, g_DoorDrag = 15.f, g_DoorMaxSpeed = 360.f;
-    bool g_PhysicalDoors = false;    // developer row (BETAS section, hidden for players since 2026-12-20), off by default (user 2026-12-18: first pass, door01_left single doors)
+    bool g_PhysicalDoors = false;    // developer row (BETAS section, hidden for players since 2026-12-20), off by default (user 2026-12-18: first pass, door01_left single doors; 2026-12-21: the five most common lever-handle kinds, double doors, locked doors)
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).

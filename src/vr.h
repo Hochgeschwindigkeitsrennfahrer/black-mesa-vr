@@ -1503,7 +1503,7 @@ public:
         bool door = false;    // a door handle (PhysicalDoors; lever is set too: the glove holds its bar)
         int doorSide = 0;     // door: which face's handle (0 = model +y, 1 = -y)
         float doorHandOff = 0.f;   // door: hand's angle about the handle's rose at the grab, less the handle's turn then
-        float doorHandle = 0.f;    // door: handle turn the hand asks for (deg down, 0..kDoorHandleMaxDeg)
+        float doorHandle = 0.f;    // door: handle turn the hand asks for (deg down, 0..the model's handleMax())
         // Door, client-side: the yaw off shut the hand holds it at (the server
         // is sent this; the door and glove are drawn from it + the hand's turn
         // since this tick, HeldDoorNow), the door's frame and range.

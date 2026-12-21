@@ -223,8 +223,8 @@ namespace
             { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Physical valves", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
             { "Physical levers", RowKind::Toggle, "PhysicalLevers", &bmvr::g_PhysicalLevers, nullptr, 0, 0, 0, nullptr },
-            // Grip a door handle, push it down, swing the door (vr_valves.cpp, first pass: single
-            // door01_left doors). Default off (user 2026-12-18); developer row since 2026-12-20 (IsDevRow).
+            // Grip a door handle, push it down, swing the door (vr_valves.cpp kDoorModels: lever-handle
+            // doors, single or double, locked ones rattle). Default off (user 2026-12-18); developer row since 2026-12-20 (IsDevRow).
             { "Physical doors", RowKind::Toggle, "PhysicalDoors", &bmvr::g_PhysicalDoors, nullptr, 0, 0, 0, nullptr },
             // Push small buttons with the index finger (vr_valves.cpp PhysicalButton*; big buttons stay on Use). Player row, beta,
             // default on (2026-12-14). The palm on health/HEV chargers is always on (user 2026-12-15), not under this row.
