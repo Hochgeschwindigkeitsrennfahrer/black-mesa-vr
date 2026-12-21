@@ -489,6 +489,11 @@ namespace
             // crossbow unscoped. Dot size and beam width are developer rows.
             { "Aim marker", RowKind::Choice, "AimMarker", nullptr, &bmvr::g_AimMarker, 1.f, 0.f, 3.f, "Off|Guns without sights|Red dot|Dot + laser beam" },
             { "Red dot size", RowKind::Number, "VrCrosshairScale", nullptr, &bmvr::g_VrCrosshairScale, 0.1f, 0.2f, 3.f, "%.1f" },
+            // Developer rows (2026-12-21, A/B): the red dot as the RPG dot's glow sprite in the world
+            // (water reflections, bloom) vs the flat disc over the eye image; glow size = share of the RPG dot's.
+            { "Red dot as world glow", RowKind::Toggle, "VrAimDotWorld", &bmvr::g_VrAimDotWorld, nullptr, 0, 0, 0, nullptr },
+            { "Red dot glow strength", RowKind::Number, "VrAimDotWorldGlow", nullptr, &bmvr::g_VrAimDotWorldGlow, 0.1f, 0.f, 2.f, "%.1f" },
+            { "Red dot glow size", RowKind::Number, "VrAimDotWorldGlowSize", nullptr, &bmvr::g_VrAimDotWorldGlowSize, 0.05f, 0.05f, 1.f, "%.2f" },
             { "Laser width", RowKind::Number, "VrLaserWidth", nullptr, &bmvr::g_VrLaserWidth, 0.01f, 0.01f, 0.3f, "%.2f" },
             // One Euro filter on both controllers (VR::ConsumeOpenXrTracking), e.g. for hand tremor.
             { "Motion smoothing", RowKind::Toggle, "MotionSmoothing", &bmvr::g_MotionSmoothing, nullptr, 0, 0, 0, nullptr },
@@ -936,12 +941,6 @@ namespace
             { "Flares on each eye's axis", RowKind::Toggle, nullptr, &bmvr::g_FlareEyeAxis, nullptr, 0, 0, 0, nullptr },
             // Lens flare positions per eye into the log; switch on when a flare sits in the wrong place.
             { "Flare position log", RowKind::Toggle, nullptr, &bmvr::g_FlareLog, nullptr, 0, 0, 0, nullptr },
-            // A/B (2026-12-21): the red dot as the RPG dot's glow sprite in the world (water
-            // reflections, bloom) vs the flat disc over the eye image.
-            { "Red dot as world glow", RowKind::Toggle, "VrAimDotWorld", &bmvr::g_VrAimDotWorld, nullptr, 0, 0, 0, nullptr },
-            { "Red dot glow strength", RowKind::Number, "VrAimDotWorldGlow", nullptr, &bmvr::g_VrAimDotWorldGlow, 0.1f, 0.f, 2.f, "%.1f" },
-            // Share of the RPG dot's glow size.
-            { "Red dot glow size", RowKind::Number, "VrAimDotWorldGlowSize", nullptr, &bmvr::g_VrAimDotWorldGlowSize, 0.05f, 0.05f, 1.f, "%.2f" },
             { "GLASS & WATER", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // User 2026-11-30: Blue Shift tram glass doubled reflections (mirror the window per eye) and
             // slow (see-through = one more world render per eye; on = copy of the eye image instead).
@@ -1045,7 +1044,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
+            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
             "PhysicalDoors",   // user 2026-12-20: developer toggle, off, hidden from players
             "LadderPullOver",  // user 2026-12-20: developer row, off; shown to a player who turned it on (DevRowShownChanged)
@@ -2547,6 +2546,10 @@ namespace
             return g_GunWeight <= 0.f || !g_GunWeightReleaseHold;
         if (is({ "VrCrosshairScale" }))
             return AimMarkerMode() == 0;
+        if (is({ "VrAimDotWorld" }))
+            return AimMarkerMode() == 0 || !g_VrCrosshairDot;
+        if (is({ "VrAimDotWorldGlow", "VrAimDotWorldGlowSize" }))
+            return AimMarkerMode() == 0 || !g_VrCrosshairDot || !g_VrAimDotWorld;
         if (is({ "VrLaserWidth" }))
             return !AimLaserBeamOn();
         if (is({ "LastShotHapticStrength" }))
