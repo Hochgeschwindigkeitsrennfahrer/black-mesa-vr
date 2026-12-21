@@ -4816,9 +4816,11 @@ void VR::PhysicalButtonStep()
             }
         }
     }
-    // Both hands at the same button: only the nearer one points.
-    if (nearB[0] && nearB[1] && nearB[0]->index == nearB[1]->index && nearD[0] < kPointHu && nearD[1] < kPointHu)
-        nearB[nearD[0] <= nearD[1] ? 1 : 0] = nullptr;
+    // Both hands at the same button: both point, each presses on its own
+    // (one press per step, below). The old "nearer one only" compared the
+    // hysteresis-biased distances, so the hand that got there first (e.g.
+    // hanging at the side) kept it and the reaching hand did nothing
+    // (user 2026-12-21).
     std::vector<int> presses;
     std::vector<VentSmash> smashes;
     static int s_held[2] = { 0, 0 };   // charger this palm rested on last step
@@ -4973,7 +4975,8 @@ void VR::PhysicalButtonStep()
             Game::logMsg("Physical button: %s palm smashed vent %d at %.0f cm/s", h == 0 ? "left" : "right", b->index, speedCm[h]);
             continue;
         }
-        presses.push_back(b->index);
+        if (std::find(presses.begin(), presses.end(), b->index) == presses.end())
+            presses.push_back(b->index);
         Buzz(bmvr::haptics::Ev::ButtonPress, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         if (b->big)
             Game::logMsg("Physical button: %s palm pressed big button %d at (%.0f,%.0f,%.0f), %.0f cm/s%s", h == 0 ? "left" : "right",
