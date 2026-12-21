@@ -5157,6 +5157,9 @@ namespace dxvk {
         GetCommonShader(m_state.pixelShader));
     }
 
+    if (unlikely(dst->BmvrStagingDropped()))
+      BmvrRestoreBufferStaging(dst);
+
     if (dst->GetMapMode() == D3D9_COMMON_BUFFER_MAP_MODE_BUFFER) {
       uint32_t copySize = VertexCount * decl->GetSize(0);
 
@@ -8176,6 +8179,9 @@ namespace dxvk {
     if (unlikely(ppbData == nullptr))
       return D3DERR_INVALIDCALL;
 
+    if (unlikely(pResource->BmvrStagingDropped()))
+      BmvrRestoreBufferStaging(pResource);
+
     if (unlikely(!m_d3d9Options.allowDiscard))
       Flags &= ~D3DLOCK_DISCARD;
 
@@ -8343,9 +8349,35 @@ namespace dxvk {
     pResource->DirtyRange().Clear();
     TrackBufferSequenceNumber(pResource);
 
+    // BMVR: static buffers keep no mapped copy after their first upload
+    // (32-bit address space; restored on a later Lock, see D3D9CommonBuffer).
+    if (pResource->BmvrCanDropStaging())
+      pResource->BmvrDropStaging();
+
     UnmapTextures();
     ConsiderFlush(GpuFlushType::ImplicitWeakHint);
     return D3D_OK;
+  }
+
+
+  void D3D9DeviceEx::BmvrRestoreBufferStaging(
+        D3D9CommonBuffer*       pResource) {
+    // Rare path (a static buffer locked again after its first upload):
+    // recreate the mapped copy, fill it from the real buffer (after every
+    // queued upload, CS order) and wait for that copy once.
+    pResource->BmvrRecreateStaging();
+
+    EmitCs([
+      cDst  = pResource->GetBuffer<D3D9_COMMON_BUFFER_TYPE_STAGING>(),
+      cSrc  = pResource->GetBuffer<D3D9_COMMON_BUFFER_TYPE_REAL>(),
+      cSize = VkDeviceSize(pResource->Desc()->Size)
+    ] (DxvkContext* ctx) {
+      ctx->copyBuffer(cDst, 0, cSrc, 0, cSize);
+    });
+    TrackBufferSequenceNumber(pResource);
+
+    WaitForResource(*pResource->GetBuffer<D3D9_COMMON_BUFFER_TYPE_STAGING>(),
+      pResource->GetMappingBufferSequenceNumber(), D3DLOCK_READONLY);
   }
 
 

@@ -924,6 +924,12 @@ namespace dxvk {
     HRESULT FlushBuffer(
             D3D9CommonBuffer*       pResource);
 
+    /**
+     * \brief BMVR: recreates a dropped staging copy from the real buffer.
+     */
+    void BmvrRestoreBufferStaging(
+            D3D9CommonBuffer*       pResource);
+
     HRESULT UnlockBuffer(
             D3D9CommonBuffer*       pResource);
 

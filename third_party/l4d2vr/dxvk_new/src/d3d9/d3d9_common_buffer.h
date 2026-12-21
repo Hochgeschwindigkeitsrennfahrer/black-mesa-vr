@@ -215,6 +215,21 @@ namespace dxvk {
       m_boundMask |= uint8_t(Bound) << Slot;
     }
 
+    // BMVR (32-bit address space): static DEFAULT/MANAGED buffers drop their
+    // persistent mapped staging copy after the first upload; a later Lock or
+    // ProcessVertices restores it once (read back from the real buffer) and the
+    // buffer keeps it from then on. Kill switch: BMVR_DXVK_KEEP_BUFFER_STAGING=1.
+    inline bool BmvrStagingDropped() const { return m_bmvrStagingDropped; }
+
+    inline bool BmvrCanDropStaging() const {
+      return m_bmvrDropEligible && !m_bmvrKeepStaging && !m_bmvrStagingDropped
+          && m_lockCount == 0 && !m_needsReadback && m_dirtyRange.IsDegenerate();
+    }
+
+    void BmvrDropStaging();
+
+    void BmvrRecreateStaging();
+
   private:
 
     Rc<DxvkBuffer> CreateBuffer() const;
@@ -254,6 +269,10 @@ namespace dxvk {
     // 0 if it's not bound at all. Bits 0 - 3 (incl.) are valid
     // for vertex buffers and only bit 0 is valid for index buffers.
     uint8_t                     m_boundMask = 0u;
+
+    bool                        m_bmvrDropEligible   = false;
+    bool                        m_bmvrStagingDropped = false;
+    bool                        m_bmvrKeepStaging    = false;
 
   };
 
