@@ -368,6 +368,9 @@ namespace bmvr
     // World red dot in daylight: how much of the green and blue behind it is filtered out first (0 = off, the plain
     // additive glow). The scene is 8-bit: red added to a bright surface clipped to pale pink (user 2026-12-21).
     extern float g_VrAimDotWorldContrast;
+    // World red dot: the overlay dot's solid disc in the middle of the glow (the glow texture alone has faded to
+    // ~20 % red at that disc's edge: far fainter indoors, user 2026-12-21).
+    extern bool g_VrAimDotWorldSolid;
     // Beam half width in game units (1 unit ~ 2.5 cm).
     extern float g_VrLaserWidth;
     // Moves the beam start along the barrel (game units, + = forward).

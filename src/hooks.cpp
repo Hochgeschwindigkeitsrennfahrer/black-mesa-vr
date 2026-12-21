@@ -1655,14 +1655,10 @@ namespace
             "\t\"$vertexcolor\" 1\n\t\"$vertexalpha\" 1\n\t\"$nofog\" 1\n}\n");
     }
 
-    // Daylight contrast: a multiply sprite drawn under the glow, of the glow's own shape, that takes green and blue
-    // out of the background and keeps its red. White + glow is then red, not clipped pink; dark surfaces do not change.
-    // Our own generated texture, one per strength (a multiply has no alpha to dim it by).
-    constexpr int kRedFilterSteps = 4;
-    bool WriteRedFilterMaterial(int step)   // 1..kRedFilterSteps
+    // A 64 px round texture of ours (BGR888 VTF with mips): colour(distance from the middle, 1 = the edge; rgb 0..1).
+    template <typename Colour>
+    std::string RoundVtf(Colour colour)
     {
-        // Red of sprites/redglow1 (128 px) every 6 px from the middle.
-        static const float kGlow[] = { 255, 155, 116, 83, 59, 41, 27, 18, 11, 5, 3, 0 };
         auto put = [](std::string& s, size_t at, const void* p, size_t n) { s.replace(at, n, static_cast<const char*>(p), n); };
         constexpr int kSize = 64;
         std::string vtf(64, '\0');
@@ -1680,34 +1676,65 @@ namespace
         put(vtf, 52, &bgr888, 4);
         vtf[56] = 7;   // mips 1..64
         put(vtf, 57, &noLowRes, 4);
-        const float strength = static_cast<float>(step) / kRedFilterSteps;
         for (int m = 1; m <= kSize; m *= 2)   // smallest first; each texel the average of the full size's
             for (int y = 0; y < m; ++y)
                 for (int x = 0; x < m; ++x)
                 {
                     const int box = kSize / m;
-                    float sum = 0.f;
+                    float sum[3] = {};
                     for (int v = 0; v < box; ++v)
                         for (int u = 0; u < box; ++u)
                         {
                             const float dx = x * box + u + 0.5f - kSize / 2, dy = y * box + v + 0.5f - kSize / 2;
-                            const float at = sqrtf(dx * dx + dy * dy) * (128.f / kSize) / 6.f;
-                            const int k = static_cast<int>(at);
-                            if (k < 11)
-                                sum += (std::min)(1.f, 1.3f * (kGlow[k] + (kGlow[k + 1] - kGlow[k]) * (at - k)) / 255.f);
+                            float rgb[3] = {};
+                            colour(sqrtf(dx * dx + dy * dy) / (kSize / 2), rgb);
+                            for (int c = 0; c < 3; ++c)
+                                sum[c] += rgb[c];
                         }
-                    const char gb = static_cast<char>(static_cast<unsigned char>(255.f * (1.f - strength * sum / (box * box)) + 0.5f));
-                    vtf += gb;
-                    vtf += gb;
-                    vtf += '\xFF';
+                    for (int c = 2; c >= 0; --c)
+                        vtf += static_cast<char>(static_cast<unsigned char>(255.f * (std::min)(1.f, sum[c] / (box * box)) + 0.5f));
                 }
-        const std::string name = "red_filter" + std::to_string(step);
-        return WriteMaterialFile(("bms/materials/bmvr/" + name + ".vtf").c_str(), vtf)
-            && WriteMaterialFile(("bms/materials/bmvr/" + name + ".vmt").c_str(),
-                "\"Modulate\"\n{\n\t\"$basetexture\" \"bmvr/" + name + "\"\n\t\"$nofog\" 1\n}\n");
+        return vtf;
     }
 
-    // filterStep 0: the glow, 1..kRedFilterSteps: the filter under it.
+    // Daylight contrast: a multiply sprite drawn under the glow, of the glow's own shape, that takes green and blue
+    // out of the background and keeps its red. White + glow is then red, not clipped pink; dark surfaces do not change.
+    // Our own generated texture, one per strength (a multiply has no alpha to dim it by).
+    constexpr int kRedFilterSteps = 4, kRedCoreFilter = 5, kRedCore = 6;
+    bool WriteRedFilterMaterial(int step)   // 1..kRedFilterSteps, kRedCoreFilter, kRedCore
+    {
+        // The solid disc: the overlay dot's (VR::DrawAimDot), its radius 1 / 2.5 of the quad, a soft edge.
+        auto disc = [](float r) { return (std::min)((std::max)((0.43f - r) / 0.06f, 0.f), 1.f); };
+        std::string vtf;
+        if (step == kRedCore)
+            vtf = RoundVtf([&](float r, float* rgb) {
+                const float a = disc(r), t = (std::min)(r / 0.4f, 1.f);
+                rgb[0] = a * (255.f - 25.f * t) / 255.f;
+                rgb[1] = a * (90.f - 70.f * t) / 255.f;
+                rgb[2] = a * (70.f - 60.f * t) / 255.f;
+            });
+        else
+            vtf = RoundVtf([&](float r, float* rgb) {
+                // Red of sprites/redglow1 (128 px) every 6 px from the middle.
+                static const float kGlow[] = { 255, 155, 116, 83, 59, 41, 27, 18, 11, 5, 3, 0 };
+                float take = 0.f;
+                const float at = r * 64.f / 6.f;
+                const int k = static_cast<int>(at);
+                if (step == kRedCoreFilter)
+                    take = disc(r);
+                else if (k < 11)
+                    take = (std::min)(1.f, 1.3f * (kGlow[k] + (kGlow[k + 1] - kGlow[k]) * (at - k)) / 255.f) * step / kRedFilterSteps;
+                rgb[0] = 1.f;
+                rgb[1] = rgb[2] = 1.f - take;
+            });
+        const std::string name = step == kRedCore ? "red_core" : "red_filter" + std::to_string(step);
+        return WriteMaterialFile(("bms/materials/bmvr/" + name + ".vtf").c_str(), vtf)
+            && WriteMaterialFile(("bms/materials/bmvr/" + name + ".vmt").c_str(),
+                (step == kRedCore ? "\"UnlitGeneric\"\n{\n\t\"$additive\" 1\n\t\"$vertexcolor\" 1\n\t\"$vertexalpha\" 1\n" : std::string("\"Modulate\"\n{\n"))
+                    + "\t\"$basetexture\" \"bmvr/" + name + "\"\n\t\"$nofog\" 1\n}\n");
+    }
+
+    // filterStep 0: the glow, 1..kRedFilterSteps: the filter under it, then the solid disc's filter and the disc.
     void* RedGlowMaterial(int filterStep = 0)
     {
         static int s_filters = 0;   // 0 not written yet, 1 ok, -1 off
@@ -1738,14 +1765,14 @@ namespace
         if (filterStep > 0 && s_filters == 0)
         {
             s_filters = 1;
-            for (int k = 1; k <= kRedFilterSteps; ++k)
+            for (int k = 1; k <= kRedCore; ++k)
                 if (!WriteRedFilterMaterial(k))
                     s_filters = -1;
             Game::logMsg("Red dot daylight contrast: %s", s_filters > 0 ? "ready" : "could not write bms/materials/bmvr/red_filter*; off");
         }
         if (filterStep > 0 && s_filters < 0)
             return nullptr;
-        static const char* const kFilterNames[] = { kRedDotMaterial, "bmvr/red_filter1", "bmvr/red_filter2", "bmvr/red_filter3", "bmvr/red_filter4" };
+        static const char* const kFilterNames[] = { kRedDotMaterial, "bmvr/red_filter1", "bmvr/red_filter2", "bmvr/red_filter3", "bmvr/red_filter4", "bmvr/red_filter5", "bmvr/red_core" };
         using FindMaterialFn = void*(__thiscall*)(void*, const char*, const char*, bool, const char*);
         void* material = nullptr;
         BMVR_TRY
@@ -1828,6 +1855,20 @@ namespace
             }
         }
         quad(half, 0xFFFFFFFFu);
+        // Solid centre: the overlay dot's disc, opaque (filter + disc), last.
+        if (bmvr::g_VrAimDotWorldSolid)
+        {
+            if (void* mat = RedGlowMaterial(kRedCoreFilter))
+            {
+                bind(mat);
+                quad(half, 0xFFFFFFFFu);
+            }
+            if (void* mat = RedGlowMaterial(kRedCore))
+            {
+                bind(mat);
+                quad(half, 0xFFFFFFFFu);
+            }
+        }
         vr->m_AimDotWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
         const int eye = vr->m_StereoEye;
         if (viewId == 0 && eye >= 0 && eye < 3)
