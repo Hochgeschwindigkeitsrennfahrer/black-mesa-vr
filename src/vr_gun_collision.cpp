@@ -24,8 +24,10 @@
 
 namespace
 {
-    // World + props + glass + grates. No NPCs (bumping a scientist should
-    // not shove the gun), no debris (cans), no player clip (invisible).
+    // World + props + glass + grates, no debris (cans), no player clip
+    // (invisible). NPCs do get through it: Black Mesa's NPC models are
+    // CONTENTS_SOLID, not MONSTER, so the gun skips them by class
+    // (NpcsPassScope).
     constexpr unsigned int kGunWallMask = CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_MOVEABLE;
     // The wall traces of the hand / gun collision: as CTraceFilterSkipTwoEntities,
     // and props up to a mass are no walls for the gun's lowering
@@ -40,6 +42,8 @@ namespace
         bool ShouldHitEntity(IHandleEntity* ent, int mask) override
         {
             if (!CTraceFilterSkipTwoEntities::ShouldHitEntity(ent, mask) || bmvr::staticprops::IsMisplaced(ent) || m_VR->IsCarriedPart(ent) || m_VR->IsLeverBox(ent) || m_VR->IsButtonBox(ent))
+                return false;
+            if (m_VR->m_HandTraceNpcsPass && ent && m_VR->IsNearbyNpc(ent))
                 return false;
             // A door the other hand holds: as a prop, the gun is stopped, not lowered (its aim through the gap stays).
             return m_VR->m_HandTracePropsSolid || !(ent && (m_VR->IsGunPassProp(ent) || m_VR->IsHeldDoor(ent)));
@@ -77,6 +81,21 @@ namespace
         ~PropsSolidScope() { m_VR->m_HandTracePropsSolid = m_Prev; }
         PropsSolidScope(const PropsSolidScope&) = delete;
         PropsSolidScope& operator=(const PropsSolidScope&) = delete;
+
+    private:
+        VR* m_VR;
+        bool m_Prev;
+    };
+    // Gun traces that pass NPCs for the scope: aiming at a headcrab next to the
+    // player lowered the gun as at a wall (user 2026-12-21). The crowbar, the
+    // grenade hand and free hands still stop at them.
+    class NpcsPassScope
+    {
+    public:
+        explicit NpcsPassScope(VR* vr) : m_VR(vr), m_Prev(vr->m_HandTraceNpcsPass) { vr->m_HandTraceNpcsPass = true; }
+        ~NpcsPassScope() { m_VR->m_HandTraceNpcsPass = m_Prev; }
+        NpcsPassScope(const NpcsPassScope&) = delete;
+        NpcsPassScope& operator=(const NpcsPassScope&) = delete;
 
     private:
         VR* m_VR;
@@ -1538,6 +1557,7 @@ void VR::UpdateGunWallBlock()
         return;
     }
 
+    NpcsPassScope npcsPass(this);
     // The raw (unlowered) gun: the controller's aim point, and the muzzle as
     // drawn taken back through the current lowering. One lock = one pose.
     LARGE_INTEGER qpc0{}, qpcF{};

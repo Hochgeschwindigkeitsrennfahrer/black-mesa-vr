@@ -2165,6 +2165,12 @@ public:
     // The hand / weapon traces treat every prop as solid while set (the solid
     // weapon pose, the free hands, the grenade hand): PropsSolidScope.
     bool m_HandTracePropsSolid = false;
+    // A creature or person near the player (server class CAI_BaseNPC; not
+    // tanks, scripted furniture or turrets that are physics props). Any thread.
+    bool IsNearbyNpc(const void* clientEnt) const;
+    // The gun's traces pass NPCs while set (NpcsPassScope, UpdateGunWallBlock).
+    bool m_HandTraceNpcsPass = false;
+    std::vector<const void*> m_NearbyNpcs;  // client entities, under m_PushPropsMutex
     // One part of a weapon, a box of half size along a..b now and a0..b0 the
     // frame before (world), not held by anything: only a part inside a prop
     // (it came into the weapon) or a swing past a small one pushes it.
@@ -2687,6 +2693,9 @@ public:
     bool ViewmodelHasMuzzle() const { Vector o{}; return TryGetRawMuzzleWorld(o, true); }
     void UpdateMuzzleLocal(const std::string& weaponKey);
     bool TryGetVrShootOrigin(Vector& origin) const;
+    // The muzzle in or past an NPC: the shot starts at the gun hand, on the
+    // same line, so it hits the NPC the barrel is pushed into.
+    void ShootOriginBackToHand(Vector& origin) const;
     bool TryGetScopeShootOrigin(Vector& origin) const;
     // Visual beam/laser segment: muzzle start, aim-ray impact end.
     // Cached per frame so tau/gluon hooks get the same result.

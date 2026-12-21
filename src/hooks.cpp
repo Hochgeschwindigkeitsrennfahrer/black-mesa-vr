@@ -20136,19 +20136,43 @@ namespace
     // muzzle; anything bullet-solid in between keeps the game's origin, so the
     // shot hits that instead. (Server and client run on the game thread in
     // single player, so the client trace is safe here.)
-    bool MuzzleBehindGeometry(const Vector& eye, const Vector& muzzle)
+    // NPCs are not geometry (their models are CONTENTS_SOLID too): atNpc says
+    // whether one is in between.
+    class ShotGeometryFilter : public CTraceFilterSkipTwoEntities
+    {
+    public:
+        using CTraceFilterSkipTwoEntities::CTraceFilterSkipTwoEntities;
+        bool ShouldHitEntity(IHandleEntity* ent, int mask) override
+        {
+            return CTraceFilterSkipTwoEntities::ShouldHitEntity(ent, mask)
+                && (m_NpcsSolid || !(ent && Hooks::m_VR && Hooks::m_VR->IsNearbyNpc(ent)));
+        }
+        bool m_NpcsSolid = true;
+    };
+
+    bool MuzzleBehindGeometry(const Vector& eye, const Vector& muzzle, bool* atNpc = nullptr)
     {
         if (!Hooks::m_Game || !Hooks::m_Game->m_EngineTrace)
             return false;
         C_BaseEntity* local = Hooks::m_Game->GetLocalPlayerEntity();
         C_BaseEntity* vm = Hooks::m_Game->GetViewModelEntity();
-        CTraceFilterSkipTwoEntities filter(local, vm, 0);
+        ShotGeometryFilter filter(local, vm, 0);
         Ray_t ray;
         ray.Init(eye, muzzle);
         CGameTrace tr{};
         Hooks::m_Game->m_EngineTrace->TraceRay(ray, CONTENTS_SOLID | CONTENTS_MOVEABLE | CONTENTS_WINDOW, &filter, &tr);
         if (!(tr.startsolid || tr.fraction < 1.f))
             return false;
+        filter.m_NpcsSolid = false;
+        tr = CGameTrace{};
+        tr.fraction = 1.f;
+        Hooks::m_Game->m_EngineTrace->TraceRay(ray, CONTENTS_SOLID | CONTENTS_MOVEABLE | CONTENTS_WINDOW, &filter, &tr);
+        if (!(tr.startsolid || tr.fraction < 1.f))
+        {
+            if (atNpc)
+                *atNpc = true;
+            return false;
+        }
         static int s_log;
         if (s_log < 16)
         {
@@ -20242,8 +20266,21 @@ namespace
                 muzzle.x, muzzle.y, muzzle.z, out->x, out->y, out->z);
             ++s_log;
         }
-        if (!MuzzleBehindGeometry(*out, muzzle))
+        bool atNpc = false;
+        if (!MuzzleBehindGeometry(*out, muzzle, &atNpc))
+        {
+            if (atNpc)
+            {
+                Hooks::m_VR->ShootOriginBackToHand(muzzle);
+                static int s_npcLog;
+                if (s_npcLog < 16)
+                {
+                    Game::logMsg("Shot origin: muzzle in or past an NPC, fired from the gun hand");
+                    ++s_npcLog;
+                }
+            }
             *out = muzzle;
+        }
         return out;
     }
 }

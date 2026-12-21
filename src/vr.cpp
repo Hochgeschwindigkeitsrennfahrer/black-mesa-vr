@@ -11414,6 +11414,18 @@ bool VR::TryGetVrShootOrigin(Vector& origin) const
     return true;
 }
 
+void VR::ShootOriginBackToHand(Vector& origin) const
+{
+    Vector fwd{};
+    QAngle::AngleVectors(GetAimAngles(), &fwd, nullptr, nullptr);
+    const Vector hand = GetRightControllerAbsPos(BodyOrigin());
+    if (VectorNormalize(fwd) <= 0.01f || hand.LengthSqr() <= 1.f)
+        return;
+    const float along = (origin - hand).Dot(fwd);
+    if (along > 0.f && along < 80.f)
+        origin = origin - fwd * along;
+}
+
 bool VR::TryGetVrUseOrigin(Vector& origin) const
 {
     const bool left = UseFollowsLeftHand();

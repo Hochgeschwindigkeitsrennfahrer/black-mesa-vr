@@ -34,6 +34,7 @@
 #include "server_datamap.h"
 #include "vr_phys.h"
 #include <algorithm>
+#include <unordered_map>
 #include <cmath>
 #include <cstring>
 
@@ -43,6 +44,7 @@ namespace
 
     constexpr float kScanRadius = 200.f;     // props this near the player (u)
     constexpr float kPickupScanRadius = 160.f;
+    constexpr float kNpcScanRadius = 500.f;  // NPC origins (big ones reach far from theirs)
     constexpr float kMaxPushMassKg = 300.f;  // heavier: not pushed (a wall for everything)
     constexpr float kGunPassMassKg = 120.f;  // up to this the gun is not lowered at it (held at it instead)
     constexpr float kArmForceN = 400.f;      // the most an arm pushes with (newtons)
@@ -119,6 +121,25 @@ namespace
                 cls ? cls : "?", f.phys, f.touch, f.classname, f.absOrigin, f.absAngles, f.mins, f.maxs, f.grenade ? 1 : 0);
         }
         return f;
+    }
+
+    // A creature or person, by server class (cached per datamap; game thread).
+    // Not the tanks and scripted furniture: those stay walls.
+    bool IsNpcMap(const void* map)
+    {
+        static std::unordered_map<const void*, bool> s_known;
+        const auto it = s_known.find(map);
+        if (it != s_known.end())
+            return it->second;
+        const bool npc = DataMapChainHas(map, "CAI_BaseNPC") && !DataMapChainHas(map, "CNPC_Furniture")
+            && !DataMapChainHas(map, "CNPC_Abrams") && !DataMapChainHas(map, "CNPC_Lav");
+        s_known.emplace(map, npc);
+        if (npc)
+        {
+            const char* cls = DataMapClass(map);
+            Game::logMsg("Nearby NPC class '%s': guns are not lowered at it", cls ? cls : "?");
+        }
+        return npc;
     }
 
     // Client entity: abs origin, move type, effects (one guarded read).
@@ -213,6 +234,14 @@ bool VR::IsGunPassProp(const void* clientEnt) const
     return false;
 }
 
+bool VR::IsNearbyNpc(const void* clientEnt) const
+{
+    if (!clientEnt)
+        return false;
+    std::lock_guard<std::mutex> lock(m_PushPropsMutex);
+    return std::find(m_NearbyNpcs.begin(), m_NearbyNpcs.end(), clientEnt) != m_NearbyNpcs.end();
+}
+
 void VR::RefreshNearbyEntities(const Vector& body)
 {
     LARGE_INTEGER now{}, freq{};
@@ -240,6 +269,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
     m_PushedThisFrame.clear();
 
     std::vector<PushProp> props;
+    std::vector<const void*> npcs;
     m_PickupCands.clear();
     const bool wantProps = bmvr::g_WeaponCollision;
     const bool wantPickups = bmvr::g_PickupPointing;
@@ -277,11 +307,16 @@ void VR::RefreshNearbyEntities(const Vector& body)
             const float d2 = (origin - body).LengthSqr();
             const bool propNear = wantProps && moveType == kMoveTypeVPhysics && d2 < kScanRadius * kScanRadius;
             const bool pickupNear = wantPickups && !(effects & Offsets::kEF_NODRAW) && d2 < pickupScan * pickupScan;
-            if (!propNear && !pickupNear)
+            const bool npcNear = moveType != kMoveTypeVPhysics && d2 < kNpcScanRadius * kNpcScanRadius;
+            if (!propNear && !pickupNear && !npcNear)
                 continue;
             void* server = m_Game->ServerEntityByIndex(e);
             const void* map = server ? DataMapOf(server) : nullptr;
             if (!map)
+                continue;
+            if (npcNear && IsNpcMap(map))
+                npcs.push_back(ent);
+            if (!propNear && !pickupNear)
                 continue;
             const EntFields& f = FieldsOf(map);
             if (pickupNear && f.touch > 0)
@@ -364,6 +399,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
         [](const PushProp& p) { return p.ragdoll; })), std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(m_PushPropsMutex);
     m_PushProps.swap(props);
+    m_NearbyNpcs.swap(npcs);
 }
 
 // The prop just let go while still in a hand (else nullptr): not pushed,
