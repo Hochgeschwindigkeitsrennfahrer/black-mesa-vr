@@ -512,6 +512,9 @@ namespace
             { "WEAPON GRIP", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Toggle grip", RowKind::Toggle, "TwoHandGripToggle", &bmvr::g_TwoHandGripToggle, nullptr, 0, 0, 0, nullptr },
             { "Grip area scale", RowKind::Number, "TwoHandGripScale", nullptr, &bmvr::g_TwoHandGripScale, 0.1f, 0.5f, 3.f, "%.1fx" },
+            // Developer rows (user 2026-12-22, headset feel test), vr_virtual_stock.h.
+            { "Virtual stock", RowKind::Choice, "VirtualStock", nullptr, &bmvr::g_VirtualStock, 1.f, 0.f, 2.f, "Off|Light|Strong" },
+            { "Virtual stock: tau and gluon too", RowKind::Toggle, "VirtualStockXen", &bmvr::g_VirtualStockXen, nullptr, 0, 0, 0, nullptr },
             { "AIMING", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // One preset for dot + beam (user 2026-11-27); "without sights" = tau, gluon,
             // crossbow unscoped. Dot size and beam width are developer rows.
@@ -1074,7 +1077,7 @@ namespace
             "PickupPointing", "PickupCarryGlow",   // user 2026-12-15: not for players (walking over items still takes them)
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
-            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
+            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
@@ -2740,6 +2743,8 @@ namespace
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))
             return !g_MotionSmoothing;
+        if (is({ "VirtualStockXen" }))
+            return g_VirtualStock < 0.5f;
         if (is({ "ScopeMotionSmoothingStrength" }))
             return g_ScopeMotionSmoothing < 0.5f;
         if (is({ "VrRecoilScale", "VrRecoilTwoHand", "RecoilClimb", "RecoilClimbTwoHand", "RecoilClimbShots", "RecoilClimbWander" }))

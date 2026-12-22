@@ -482,6 +482,8 @@ namespace bmvr
     // User's tuned crossbow motion smoothing, 2026-12-20: while scoped, strength 0.3.
     float g_ScopeMotionSmoothing = 1.f;
     float g_ScopeMotionSmoothingStrength = 0.3f;
+    float g_VirtualStock = 0.f;
+    bool g_VirtualStockXen = false;
     bool g_ScopeRaiseToZoom = true;
     // 24 cm (user 2026-12-02: 30 cm zoomed on just holding the crossbow).
     float g_ScopeRaiseMeters = 0.24f;
@@ -1740,6 +1742,10 @@ namespace bmvr
                 g_ScopeGunSmoothSec = std::clamp(static_cast<float>(atof(val)), 0.f, 0.5f);
             else if (std::strcmp(n, "ScopeMotionSmoothing") == 0)
                 g_ScopeMotionSmoothing = std::clamp(std::round(static_cast<float>(atof(val))), 0.f, 2.f);
+            else if (std::strcmp(n, "VirtualStock") == 0)
+                g_VirtualStock = std::clamp(std::round(static_cast<float>(atof(val))), 0.f, 2.f);
+            else if (std::strcmp(n, "VirtualStockXen") == 0)
+                g_VirtualStockXen = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ScopeMotionSmoothingStrength") == 0)
                 g_ScopeMotionSmoothingStrength = std::clamp(static_cast<float>(atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "ScopeRaiseToZoom") == 0)

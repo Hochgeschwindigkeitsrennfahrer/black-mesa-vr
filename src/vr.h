@@ -3,6 +3,7 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include "vr_virtual_stock.h"
 #include "openvr.h"
 #include "vector.h"
 #include "openxr_bridge_protocol.h"
@@ -3202,6 +3203,8 @@ private:
     // can put it back on the drawn gun; false while it still travels onto it.
     Vector m_TwoHandDrawLocal{};
     bool m_TwoHandDrawLatched = false;
+    bmvr::stock::Filter<Vector> m_Stock;      // virtual stock, tracking space (vr_virtual_stock.h)
+    long long m_StockLastUs = 0;
     Vector m_TwoHandSmoothF{};
     Vector m_TwoHandSmoothU{};
     bool m_TwoHandSmoothValid = false;
