@@ -714,6 +714,8 @@ namespace bmvr
     bool g_DesktopMouseGuard = true;
     bool g_GunHandCuffCap = true;
     bool g_GunHandStump = true;
+    bool g_ArmClip = true;
+    float g_ArmClipCuff = 1.7f;   // Blue Shift: the buttoned cuff, up to the fold behind it (2026-12-22)
     float g_GunHandStumpWidth = 0.7f;   // user 2026-12-01 (high-res A/B 0.3 / 0.5 / 0.7 / 1.0)
     float g_GunHandStumpWidthHev = 0.3f; // HEV armour: wider shows its inner lining
     bool g_PumpStrokeAtController = true;

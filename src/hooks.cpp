@@ -15,6 +15,7 @@
 #include "bmvr_seh.h"
 #include "vr_xen_fog.h"
 #include "vr_shotgun_bolt_patch.h"
+#include "vr_arm_clip.h"
 #include "vr.h"
 #include "offsets.h"
 
@@ -2329,6 +2330,134 @@ namespace
         }
     }
 
+    // Mods' viewmodel arms cut behind the cuff (src/vr_arm_clip.h) while the
+    // GPU mesh is built; the cached .vvd / .vtx get their bytes back after.
+    // Models cut this way, by checksum: their forearm keeps its bind pose
+    // behind the hand (ArmsClipped), no squash and no separate caps.
+    constexpr int kMaxClippedModels = 128;
+    std::atomic<uint32_t> g_ClippedModels[kMaxClippedModels]{};
+
+    void NoteClippedModel(uint32_t checksum, bool clipped)
+    {
+        int freeAt = -1;
+        for (int i = 0; i < kMaxClippedModels; ++i)
+        {
+            const uint32_t v = g_ClippedModels[i].load(std::memory_order_relaxed);
+            if (v == checksum)
+            {
+                if (!clipped)
+                    g_ClippedModels[i].store(0, std::memory_order_relaxed);
+                return;
+            }
+            if (!v && freeAt < 0)
+                freeAt = i;
+        }
+        if (clipped && freeAt >= 0)
+            g_ClippedModels[freeAt].store(checksum, std::memory_order_relaxed);
+    }
+
+    uint8_t* SehCacheVertexData(void* studioHdr)
+    {
+        static void* s_cache = nullptr;
+        static int s_state = 0;   // 0 unchecked, 1 ok, -1 unusable
+        using Fn = void*(__thiscall*)(void*, void*);
+        BMVR_TRY
+        {
+            if (s_state == 0)
+            {
+                s_state = -1;
+                const HMODULE dc = GetModuleHandleA("datacache.dll");
+                using tCreateInterface = void*(__cdecl*)(const char*, int*);
+                const auto create = dc ? reinterpret_cast<tCreateInterface>(GetProcAddress(dc, "CreateInterface")) : nullptr;
+                int rc = 0;
+                s_cache = create ? create("VStudioDataCache005", &rc) : nullptr;
+                if (s_cache && reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(s_cache))[Offsets::kIStudioDataCache_CacheVertexData / 4])
+                        == reinterpret_cast<uintptr_t>(dc) + Offsets::kStudioCacheVertexDataRva)
+                    s_state = 1;
+                else
+                    Game::logMsg("WARNING: arm cut: VStudioDataCache005 CacheVertexData not where expected (game update?); "
+                        "the sleeves are squashed instead. Please report this.");
+            }
+            if (s_state != 1)
+                return nullptr;
+            void** vt = *reinterpret_cast<void***>(s_cache);
+            return static_cast<uint8_t*>(reinterpret_cast<Fn>(vt[Offsets::kIStudioDataCache_CacheVertexData / 4])(s_cache, studioHdr));
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return nullptr;
+        }
+    }
+
+    // Name and checksum of a "weapons/v_*" model, else false.
+    bool SehViewmodelName(const void* studioHdr, char (&name)[65], uint32_t& checksum)
+    {
+        BMVR_TRY
+        {
+            const auto* h = static_cast<const uint8_t*>(studioHdr);
+            std::memcpy(name, h + 12, 64);
+            name[64] = 0;
+            std::memcpy(&checksum, h + 8, 4);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+        const char* leaf = name;
+        for (const char* p = name; *p; ++p)
+            if (*p == '/' || *p == '\\')
+                leaf = p + 1;
+        return _strnicmp(leaf, "v_", 2) == 0 && checksum != 0;
+    }
+
+    void ClipArmsInPlace(const uint8_t* hdr, uint8_t* vvd, uint8_t* vtx, bmvr::ArmClipUndo* undo, bmvr::ArmClipResult* out)
+    {
+        *out = bmvr::ClipViewmodelArms(hdr, vvd, vtx, bmvr::g_ArmClipCuff, *undo, &BmHands::DarkTexel);
+    }
+
+    bool SehClipArms(const uint8_t* hdr, uint8_t* vvd, uint8_t* vtx, bmvr::ArmClipUndo* undo, bmvr::ArmClipResult* out)
+    {
+        BMVR_TRY
+        {
+            ClipArmsInPlace(hdr, vvd, vtx, undo, out);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    bool LoadModelWithClippedArms(void* ecx, void* studioHdr, void* vtx, void* hwData, bool& result)
+    {
+        char name[65]{};
+        uint32_t checksum = 0;
+        if (!bmvr::ModArmRig() || !SehViewmodelName(studioHdr, name, checksum))
+            return false;
+        NoteClippedModel(checksum, false);
+        uint8_t* vvd = bmvr::g_ArmClip ? SehCacheVertexData(studioHdr) : nullptr;
+        if (!vvd)
+            return false;
+        bmvr::ArmClipUndo undo;
+        bmvr::ArmClipResult r;
+        const bool ran = SehClipArms(static_cast<const uint8_t*>(studioHdr), vvd, static_cast<uint8_t*>(vtx), &undo, &r);
+        if (!ran || r.arms == 0)
+        {
+            undo.Restore();
+            Game::logMsg("Arm cut: %s left as it is (%s)", name, ran ? (r.why ? r.why : "nothing to cut") : "fault reading it");
+            return false;
+        }
+        result = g_OrigStudioLoadModel(ecx, studioHdr, vtx, hwData);
+        // The block can only have moved if the cache dropped it (then nothing is left to put back).
+        if (SehCacheVertexData(studioHdr) == vvd)
+            undo.Restore();
+        if (result)
+            NoteClippedModel(checksum, true);
+        Game::logMsg("Arm cut: %s: %d arm ends, %d triangles gone, %d cut, %d open ends [%s]", name, r.arms, r.dropped,
+            r.split, r.uncapped, r.info.c_str());
+        return true;
+    }
+
     bool __fastcall StudioLoadModelHook(void* ecx, void* edx, void* studioHdr, void* vtx, void* hwData)
     {
         (void)edx;
@@ -2347,7 +2476,24 @@ namespace
                     r == -1 ? (why ? why : "layout") : r == -2 ? "vtx data not writable" : "fault reading it");
             }
         }
+        bool loaded = false;
+        if (studioHdr && vtx && hwData && LoadModelWithClippedArms(ecx, studioHdr, vtx, hwData, loaded))
+            return loaded;
         return g_OrigStudioLoadModel(ecx, studioHdr, vtx, hwData);
+    }
+
+    // This model's arms were cut at load (its forearm bones keep their size).
+    bool ArmsClipped(const unsigned char* hdr)
+    {
+        uint32_t checksum = 0;
+        if (!hdr || !bmvr::ModArmRig())
+            return false;
+        BMVR_TRY { std::memcpy(&checksum, hdr + 8, 4); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        for (const auto& v : g_ClippedModels)
+            if (checksum && v.load(std::memory_order_relaxed) == checksum)
+                return true;
+        return false;
     }
 }
 
@@ -5430,7 +5576,8 @@ namespace
         // Black Mesa's own gun in Blue Shift: the caps (cut from Blue Shift's
         // sleeves) do not fit its arms (user 2026-12-02: Blue Shift wrist bits
         // round the snark's hands).
-        MagReload::g_GunArmsForeign.store(FindForeignArms(hdr).index >= 0, std::memory_order_relaxed);
+        // Arms cut at load bring their own closed end (ArmsClipped).
+        MagReload::g_GunArmsForeign.store(FindForeignArms(hdr).index >= 0 || ArmsClipped(hdr), std::memory_order_relaxed);
         for (int sd = 0; sd < 2; ++sd)
         {
             // Arm caps (BmHands::GunArmCaps): before the wrist's release store.
@@ -6317,7 +6464,9 @@ namespace
             // (RestoreKeptForearms), whatever later edits do to the hand.
             // Mods only (user 2026-12-01: in Black Mesa the HEV arm's stump showed
             // yellow beside the MP5's left hand); Black Mesa keeps the point fold.
-            const bool stumpFold = bmvr::g_GunHandStump && forearm >= 0 && bmvr::ModArmRig();
+            // Arms cut at load (ArmsClipped) are not squashed: length and width 1.
+            const bool clipped = forearm >= 0 && ArmsClipped(hdr);
+            const bool stumpFold = clipped || (bmvr::g_GunHandStump && forearm >= 0 && bmvr::ModArmRig());
             if (stumpFold)
             {
                 // Each folded bone first goes to its bind-pose place next to
@@ -6355,7 +6504,8 @@ namespace
                     if (len < 1e-3f)
                         return sd;
                     const float sc = std::sqrt(wm[0] * wm[0] + wm[4] * wm[4] + wm[8] * wm[8]);
-                    const float cuff = (std::min)((std::max)(bmvr::g_GunHandCuff, 0.05f) * (sc > 0.05f ? sc : 1.f), 0.5f * len);
+                    const float cuff = clipped ? len
+                        : (std::min)((std::max)(bmvr::g_GunHandCuff, 0.05f) * (sc > 0.05f ? sc : 1.f), 0.5f * len);
                     sd.ok = true;
                     sd.wrist = wi;
                     sd.s = cuff / len;
@@ -6374,7 +6524,8 @@ namespace
                 // choice as the gloves (VR hands: forceBare / WearingHevSuit).
                 const bool hevArms = !(bmvr::IsBlueShift() || bmvr::IsAzureSheep())
                     && Hooks::m_VR && Hooks::m_VR->WearingHevSuit();
-                const float width = (std::max)(0.f, (std::min)(hevArms ? bmvr::g_GunHandStumpWidthHev : bmvr::g_GunHandStumpWidth, 1.f));
+                const float width = clipped ? 1.f
+                    : (std::max)(0.f, (std::min)(hevArms ? bmvr::g_GunHandStumpWidthHev : bmvr::g_GunHandStumpWidth, 1.f));
                 const Side right = makeSide(c.wrist, forearm);
                 const Side left = keepLeft ? makeSide(c.lwrist, c.lforearm) : Side{};
                 auto* all = reinterpret_cast<float (*)[3][4]>(bones);
@@ -16837,11 +16988,13 @@ namespace
         // point, the left hand had no wrist at all and Blue Shift's right
         // sleeve (its whole forearm skinned to one bone) was pulled into a
         // spike (user 2026-12-02).
-        const bool stumpHands = bmvr::g_GunHandStump && bmvr::ModArmRig();
+        const bool clippedArms = ArmsClipped(hdr);   // cut at load: not squashed
+        const bool stumpHands = clippedArms || (bmvr::g_GunHandStump && bmvr::ModArmRig());
         if (stumpHands)
         {
             const bool hevArms = !(bmvr::IsBlueShift() || bmvr::IsAzureSheep()) && vr->WearingHevSuit();
-            const float width = (std::max)(0.f, (std::min)(hevArms ? bmvr::g_GunHandStumpWidthHev : bmvr::g_GunHandStumpWidth, 1.f));
+            const float width = clippedArms ? 1.f
+                : (std::max)(0.f, (std::min)(hevArms ? bmvr::g_GunHandStumpWidthHev : bmvr::g_GunHandStumpWidth, 1.f));
             for (int s = 0; s < 2; ++s)
             {
                 const int wb = c.joint[s][0], fb = c.forearm[s];
@@ -16856,7 +17009,8 @@ namespace
                 if (len < 1e-3f)
                     continue;
                 const float sc = std::sqrt(B[wb][0][0] * B[wb][0][0] + B[wb][1][0] * B[wb][1][0] + B[wb][2][0] * B[wb][2][0]);
-                const float cuff = (std::min)((std::max)(bmvr::g_GunHandCuff, 0.05f) * (sc > 0.05f ? sc : 1.f), 0.5f * len);
+                const float cuff = clippedArms ? len
+                    : (std::min)((std::max)(bmvr::g_GunHandCuff, 0.05f) * (sc > 0.05f ? sc : 1.f), 0.5f * len);
                 const float sq = cuff / len;
                 const float a[3] = { d[0] / len, d[1] / len, d[2] / len };
                 const float end[3] = { o[0] + a[0] * cuff, o[1] + a[1] * cuff, o[2] + a[2] * cuff };

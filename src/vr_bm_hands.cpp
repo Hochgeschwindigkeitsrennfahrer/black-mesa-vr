@@ -3,6 +3,7 @@
 // wrist + finger subtree in the glove's model space, plus the v_hand texture.
 
 #include "vr_bm_hands.h"
+#include "vr_arm_clip.h"
 
 #include "bmvr_flags.h"
 #include "bmvr_gamefiles.h"
@@ -539,6 +540,9 @@ namespace
         bool ok = false;
         std::string error;
         Model model[2];  // per variant
+        Model clipped[2];   // mods' arms cut behind the cuff (vr_arm_clip.h): the gloves' own copy
+        bool hasClipped[2] = {};
+        std::filesystem::path modMaterials;   // the mod's materials VPK, empty = Black Mesa's
         Bytes bmp[2];
     };
     std::mutex g_Mutex;
@@ -560,6 +564,9 @@ namespace
         GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
         return std::filesystem::path(exeBuf).parent_path() / "bms";
     }
+
+    bool FindDarkTexel(const std::string& material, float uv[2]);
+    bool FindDarkTexelLocked(const char* material, float uv[2]) { return FindDarkTexel(material, uv); }
 
     bool LoadSource(std::string& err)
     {
@@ -654,6 +661,8 @@ namespace
         if (mod)
         {
             const std::filesystem::path modDir(bmvr::GameDirPath());  // the addon may live in the workshop folder
+            if (!mod->textureFromBms)
+                g_Src.modMaterials = modDir / mod->materialsVpk;
             Vpk modModels, modMaterials;
             Bytes mMdl, mVvd, mVtx, mVtf, mBmp;
             Model mModel;
@@ -681,6 +690,25 @@ namespace
                     TintClothMaterials(mModel, mod->skin, { &textures });
                 else
                     TintClothMaterials(mModel, mod->skin, { &modMaterials, &textures });
+                // The gloves get the arms as the game's guns show them: cut
+                // behind the cuff, watch and sleeve in their own shape.
+                bmvr::ArmClipUndo undo;
+                Model cut;
+                std::string cutErr;
+                if (bmvr::g_ArmClip && bmvr::ModArmRig()
+                    && bmvr::ClipViewmodelArms(mMdl.data(), mVvd.data(), mVtx.data(), bmvr::g_ArmClipCuff, undo, &FindDarkTexelLocked).arms > 0
+                    && ParseModel(mMdl, mVvd, mVtx, mod->smd, mod->skin, cut, cutErr))
+                {
+                    cut.clothRgb = mModel.clothRgb;
+                    cut.clothBmp = mModel.clothBmp;
+                    if (mod->both)
+                    {
+                        g_Src.clipped[0] = cut;
+                        g_Src.hasClipped[0] = true;
+                    }
+                    g_Src.clipped[1] = std::move(cut);
+                    g_Src.hasClipped[1] = true;
+                }
                 if (mod->both)
                 {
                     g_Src.model[0] = mModel;
@@ -1293,6 +1321,67 @@ bool BmHands::GloveCuff(Variant variant, int hand, VrHandMeshAsset& cuff, VrHand
     return true;
 }
 
+namespace
+{
+    // g_Mutex held, after LoadSource (it names the mod's materials VPK).
+    bool FindDarkTexel(const std::string& material, float uv[2])
+    {
+        struct Entry { bool ok = false; float uv[2]{}; };
+        static std::map<std::string, Entry> s_known;
+        const auto it = s_known.find(material);
+        if (it != s_known.end())
+        {
+            if (it->second.ok)
+                std::copy(it->second.uv, it->second.uv + 2, uv);
+            return it->second.ok;
+        }
+        Entry& e = s_known[material];
+        const std::string name = "materials/models/weapons/v_hand/" + material + ".vtf";
+        Bytes vtf, bmp;
+        std::string err;
+        Vpk mod, bms;
+        if (!(!g_Src.modMaterials.empty() && mod.Open(g_Src.modMaterials) && mod.Get(name, vtf))
+            && !(bms.Open(GameDir() / "bms_textures_dir.vpk") && bms.Get(name, vtf)))
+            return false;
+        if (!VtfToBmp(vtf, bmp, err))
+            return false;
+        std::int32_t w = 0, h = 0;
+        std::memcpy(&w, bmp.data() + 18, 4);
+        std::memcpy(&h, bmp.data() + 22, 4);
+        constexpr int kBlock = 8;
+        long best = -1;
+        for (int y = 0; y + kBlock <= h; y += kBlock)
+            for (int x = 0; x + kBlock <= w; x += kBlock)
+            {
+                long sum = 0;
+                for (int j = 0; j < kBlock; ++j)
+                    for (int i = 0; i < kBlock; ++i)
+                    {
+                        const std::uint8_t* t = bmp.data() + 54 + (static_cast<size_t>(y + j) * w + x + i) * 4;
+                        sum += t[0] + t[1] + t[2];
+                    }
+                if (best < 0 || sum < best)
+                {
+                    best = sum;
+                    e.uv[0] = (static_cast<float>(x) + kBlock * 0.5f) / static_cast<float>(w);
+                    e.uv[1] = 1.f - (static_cast<float>(y) + kBlock * 0.5f) / static_cast<float>(h);   // rows bottom-up
+                }
+            }
+        e.ok = best >= 0;
+        Game::logMsg("BM hands: %s darkest spot %.3f %.3f (mean %ld of 255)", material.c_str(), e.uv[0], e.uv[1],
+            best / (3L * kBlock * kBlock));
+        std::copy(e.uv, e.uv + 2, uv);
+        return e.ok;
+    }
+}
+
+bool BmHands::DarkTexel(const char* material, float uv[2])
+{
+    std::lock_guard<std::mutex> lock(g_Mutex);
+    std::string err;
+    return material && material[0] && LoadSource(err) && FindDarkTexel(material, uv);
+}
+
 bool BmHands::GunCuffCap(Variant variant, int hand, VrHandMeshAsset& out)
 {
     std::lock_guard<std::mutex> lock(g_Mutex);
@@ -1676,7 +1765,7 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
     if (!LoadSource(error))
         return false;
     const int vi = variant == Variant::Hev ? 0 : 1;
-    const Model& mdl = g_Src.model[vi];
+    const Model& mdl = (g_Src.hasClipped[vi] ? g_Src.clipped[vi] : g_Src.model[vi]);
     const char side = hand == 0 ? 'L' : 'R';
     const char suf = hand == 0 ? 'l' : 'r';
 
@@ -1722,6 +1811,17 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
             if (_stricmp(mdl.bones[b].name.c_str(), nub.c_str()) == 0)
                 srcToJoint[static_cast<int>(b)] = 1 + f * 3 + 2;
     }
+
+    // Arms cut behind the cuff: what is left of the forearm rides the wrist.
+    const bool clipped = g_Src.hasClipped[vi];
+    if (clipped)
+        for (size_t b = 0; b < mdl.bones.size(); ++b)
+            for (const std::string& n : { std::string(1, side) + "_Forearm", std::string("SCI_Hand_Forearm_") + side,
+                     std::string("gman_arms_") + side })
+                if (_stricmp(mdl.bones[b].name.c_str(), n.c_str()) == 0)
+                {
+                    srcToJoint[static_cast<int>(b)] = 0;
+                }
 
     // Glove model space: fingers +Z, back of hand +Y, wrist at the origin.
     auto pos = [&](int joint) { return Col(mdl.bones[srcIds[joint]].world, 3); };
@@ -1998,7 +2098,72 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
     g_CuffValid[vi][hand] = false;
     g_Cuff[vi][hand] = VrHandMeshAsset{};
     g_CuffCap[vi][hand] = VrHandMeshAsset{};
-    do
+    if (clipped)
+    {
+        // The two largest other materials as modelled (sleeve with its closed
+        // end, watch), in the cuff's two slots.
+        std::map<int, std::vector<size_t>> perMat;
+        for (size_t t = 0; t < mdl.allTris.size(); ++t)
+        {
+            const auto& tri = mdl.allTris[t];
+            if (mdl.allTriSkin[t] || tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2])
+                continue;
+            bool mine = true;
+            for (const int v : tri)
+                mine = mine && srcToJoint.count(DominantBone(mdl.verts[v]));
+            if (mine)
+                perMat[mdl.allTriMat[t]].push_back(t);
+        }
+        std::vector<int> mats;
+        for (const auto& kv : perMat)
+            if (kv.first < static_cast<int>(mdl.materials.size()) && kv.second.size() >= 50
+                && mdl.clothBmp.count(mdl.materials[kv.first]))
+                mats.push_back(kv.first);
+        std::sort(mats.begin(), mats.end(), [&](int a, int b) { return perMat[a].size() > perMat[b].size(); });
+        for (size_t k = 0; k < mats.size() && k < 2; ++k)
+        {
+            VrHandMeshAsset& part = k == 0 ? g_Cuff[vi][hand] : g_CuffCap[vi][hand];
+            std::map<int, std::uint16_t> idx;
+            for (const size_t t : perMat[mats[k]])
+            {
+                if (part.vertices.size() > 65000)
+                    break;
+                for (const int src : mdl.allTris[t])
+                {
+                    auto it = idx.find(src);
+                    if (it == idx.end())
+                    {
+                        const SrcVert& sv = mdl.verts[src];
+                        V3 p = XformP(toModel, sv.pos) * (1.f / kUnitsPerMeter);
+                        p.z -= maxZ;
+                        p = p * scale;
+                        const V3 n = Norm(XformN(toModel, sv.nrm));
+                        VrHandVertex o{};
+                        o.position[0] = p.x; o.position[1] = p.y; o.position[2] = p.z;
+                        o.normal[0] = n.x; o.normal[1] = n.y; o.normal[2] = n.z;
+                        o.uv[0] = sv.u;
+                        o.uv[1] = sv.v;
+                        o.joints[0] = 0;
+                        o.weights[0] = 1.f;
+                        it = idx.emplace(src, static_cast<std::uint16_t>(part.vertices.size())).first;
+                        part.vertices.push_back(o);
+                    }
+                    part.indices.push_back(it->second);
+                }
+            }
+            part.jointNames = names;
+            part.jointParents = parents;
+            part.bindMatrices = out.bindMatrices;
+            part.inverseBindMatrices = out.inverseBindMatrices;
+            part.baseColorTextureBytes = mdl.clothBmp.at(mdl.materials[mats[k]]);
+            part.sourcePath = std::string("bm:glove_") + (k == 0 ? "cuff" : "cuffcap") + (vi == 0 ? "_hev_" : "_bare_")
+                + (hand == 0 ? "left" : "right");
+            Game::logMsg("BM hands %s %c: %s as modelled, cut behind the cuff, %zu triangles", vi == 0 ? "hev" : "bare", side,
+                mdl.materials[mats[k]].c_str(), part.indices.size() / 3);
+        }
+        g_CuffValid[vi][hand] = g_Cuff[vi][hand].IsValid();
+    }
+    else do
     {
         const std::string sd(1, side);
         auto boneId = [&](const std::string& n) {

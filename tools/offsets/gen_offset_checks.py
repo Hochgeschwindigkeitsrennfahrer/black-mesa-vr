@@ -90,7 +90,7 @@ MODULES = {
         kMatQueuedVertexStackMaxPushInsnRva''',
     'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_GetVelocity_VPhysics'
         ' kCPhysicsObject_IsMoveable_VPhysics kCPhysicsObject_GetMass_VPhysics kCPhysicsObject_ApplyForceOffset_VPhysics',
-    'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva',
+    'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva kStudioCacheVertexDataRva',
     'studiorender': 'kStudioRenderLoadModelRva',
 }
 MODULE_OF = {n: m for m, names in MODULES.items() for n in names.split()}

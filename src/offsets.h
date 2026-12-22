@@ -984,6 +984,13 @@ public:
     static constexpr int kIMDLCache_GetHardwareData = 0x38;
     static constexpr uint32_t kMdlCacheGetStudioHdrRva = 0x80A0; // beta 26768221
     static constexpr uint32_t kMdlCacheGetHardwareDataRva = 0x7F70; // beta 26768221
+    // IStudioDataCache ("VStudioDataCache005", the CMDLCache subobject at +4, vtable 0x2ABA0): slot 9 (after
+    // IAppSystem's 9) CacheVertexData(studiohdr_t*) -> vertexFileHeader_t* (the .vvd with its fixups applied),
+    // thiscall, ret 4: the cached block of m_MDLDict[hdr->virtualModel handle at +0x158], else loads it.
+    // studiorender's LoadModel reads the vertices through it, so what it returns in the LoadModel hook is what
+    // the GPU mesh gets (arms cut behind the cuff, src/vr_arm_clip.h). Traced 2026-12-22, build 26768221.
+    static constexpr int kIStudioDataCache_CacheVertexData = 0x24;
+    static constexpr uint32_t kStudioCacheVertexDataRva = 0x6BD0; // beta 26768221
     static constexpr int kModelTType = 0x14;
     static constexpr int kModelTStudioHandle = 0x38;
     // IVModelInfoClient::FindOrLoadModel(name) -> model_t* (Game::FindOrLoadModel: a gun model with

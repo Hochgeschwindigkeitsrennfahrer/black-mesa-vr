@@ -1624,6 +1624,8 @@ namespace bmvr
     // Gun's own hands get the forearm stump + arm caps (2026-12-01 Blue Shift work) only in mods
     // with their own arm models; Black Mesa itself keeps the point fold + HEV wrist cap.
     bool ModArmRig();
+    extern bool g_ArmClip;       // mods' arms (ModArmRig): cut behind the cuff at model load (off = the stump squash)
+    extern float g_ArmClipCuff;  // how much sleeve stays, model units from where it starts
     // Folder of the running game: <game root>\bms, or the -game folder (a name next to bms.exe or a full
     // path, e.g. a workshop addon started from the addon list).
     std::wstring GameDirPath();

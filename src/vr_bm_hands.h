@@ -43,6 +43,10 @@ namespace BmHands
         int skinLoops = 0, clothLoops = 0, rejected = 0;
     };
     bool GunArmCaps(Variant variant, int side, ArmCaps& out);
+    // The darkest spot of an arms material's texture (materials/models/weapons/
+    // v_hand/<material>.vtf of the running mod, then Black Mesa's): the inside
+    // of a cut sleeve (vr_arm_clip.h DarkTexelFn). Read once per material.
+    bool DarkTexel(const char* material, float uv[2]);
     // Reload guide mesh (ReloadGhost::Part): the part's triangles from its
     // viewmodel, vertices in their palette bone's own frame (model units),
     // joint j = ReloadGhost::Def(part).bones[j]. Built once, then cached.
