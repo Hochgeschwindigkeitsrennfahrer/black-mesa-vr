@@ -14727,8 +14727,11 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         SnapCarriedProp(false);
         SnapHeldDoor(false);
         if (!stereo || leftEye)
+        {
             if (C_BaseEntity* tram = m_VR->TramLeverFrame(true))
                 InvalidateBoneCache(tram);
+            m_VR->MountedGunFrame();
+        }
         if (stereo)
             view.origin = leftEye ? m_VR->GetViewOriginLeft(setup.origin)
                                   : m_VR->GetViewOriginRight(setup.origin);

@@ -231,6 +231,8 @@ namespace
             { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Physical valves", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
             { "Physical levers", RowKind::Toggle, "PhysicalLevers", &bmvr::g_PhysicalLevers, nullptr, 0, 0, 0, nullptr },
+            // Grip a mounted gun's handles, trigger fires (vr_mounted_gun.h).
+            { "Physical mounted guns", RowKind::Toggle, "PhysicalMountedGuns", &bmvr::g_PhysicalMountedGuns, nullptr, 0, 0, 0, nullptr },
             // Grip a door handle, push it down, swing the door (vr_valves.cpp kDoorModels: lever-handle
             // doors, single or double, locked ones rattle). Default off (user 2026-12-18); developer row since 2026-12-20 (IsDevRow).
             { "Physical doors", RowKind::Toggle, "PhysicalDoors", &bmvr::g_PhysicalDoors, nullptr, 0, 0, 0, nullptr },

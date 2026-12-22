@@ -1,0 +1,34 @@
+#pragma once
+// Mounted guns (props_marines/50cal.mdl, tow_missile_system*.mdl) held by their
+// handles (bmvr::g_PhysicalMountedGuns). This part knows where the gun near the
+// player is as the game draws it; grab, glove and release are the levers'
+// (vr_valves.cpp), taking the gun, aim and fire the mounted guns' (vr.cpp
+// UpdateMountedGun / MountedGunAim).
+#include "sdk.h"
+
+class Game;
+
+namespace MountedGun
+{
+    constexpr const char* kTuneName = "50cal.mdl";   // the lever_tune key of the 50cal's handles
+
+    struct Pose
+    {
+        int index = 0;             // the gun prop (server = client entity index)
+        Vector pivot{};            // where the gun turns on its mount
+        Vector back{}, up{};       // from the muzzle to the player along the barrel; up across it (unit)
+        bool handles = false;      // the model has handles (50cal: two upright spade grips)
+        Vector handle[2]{};        // their middles, 0 = the player's left, 1 = right
+        // The gun's frame: x = back, y = across (cross(up, back)), z = up, from the pivot.
+        Vector ToLocal(const Vector& w) const;
+        // The held point: a handle, or (handle < 0) one kept in the gun's frame.
+        Vector Point(int h, const Vector& local) const;
+        // In reach of a hand there: the nearest handle but `taken`, or without handles the spot itself.
+        bool Reach(const Vector& hand, int taken, int& h, Vector& local) const;
+        bool Near(const Vector& w, float dist) const;
+    };
+
+    // Each frame before the hands are drawn (game thread): the gun nearest the player.
+    void Frame(Game* game, const Vector& body, bool eligible);
+    bool Now(Pose& p);             // false: no gun near
+}

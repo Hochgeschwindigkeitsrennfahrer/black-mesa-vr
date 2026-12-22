@@ -327,6 +327,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_PhysicalVents, nullptr },
             { "bmvr_tram_hold_rider", "VR: rail trams keep you in place when they tip onto a slope (0 = the game's: slide to the rear railing)",
               Kind::Bool, 0.f, 1.f, &g_TramHoldRider, nullptr },
+            { "bmvr_physical_mounted_guns", "VR: mounted guns are held by their handles with the grip buttons, a trigger fires (0 = triggers hold, alt-fire shoots)",
+              Kind::Bool, 0.f, 1.f, &g_PhysicalMountedGuns, nullptr },
             { "bmvr_physical_tram_lever", "VR: with physical levers, the orange rail trams' speed lever is pushed and pulled by hand (0 = Use + stick only)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalTramLever, nullptr },
             { "bmvr_physical_xen_levers", "VR: with physical levers, Xen jump-platform levers are pulled by hand too (0 = Use button, game size)",

@@ -636,6 +636,7 @@ namespace bmvr
     float g_DoorBarKick = 1.5f, g_DoorThrow = 1.5f;
     bool g_PhysicalDoors = false;    // developer row (BETAS section, hidden for players since 2026-12-20), off by default (user 2026-12-18: first pass, door01_left single doors; 2026-12-21: the five most common lever-handle kinds, double doors, locked doors)
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
+    bool g_PhysicalMountedGuns = true;  // player row (beta), on for the headset check (new 2026-12-22)
     bool g_TramHoldRider = true;        // stock bug, flat too (user 2026-12-22)
     bool g_PhysicalTramLever = true;    // developer row, on for the headset check (new 2026-12-22)
     bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
@@ -2073,6 +2074,8 @@ namespace bmvr
                 g_ValveUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "TramHoldRider") == 0)
                 g_TramHoldRider = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PhysicalMountedGuns") == 0)
+                g_PhysicalMountedGuns = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalTramLever") == 0)
                 g_PhysicalTramLever = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalXenLevers") == 0)

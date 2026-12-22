@@ -15,6 +15,7 @@
 #include "sdk.h"
 #include "offsets.h"
 #include "vr_tram.h"
+#include "vr_mounted_gun.h"
 #include "MinHook.h"
 #include "d3d9_vr.h"
 #include "bmvr_glowtrace.h"
@@ -8077,7 +8078,9 @@ void VR::ProcessInput()
         // the handles like L2, and secondary fire shoots the gun: the game
         // fires it on IN_ATTACK only.
         UpdateMountedGun();
-        const bool gunGripRight = m_OnGun || m_GunRightNear;
+        // Gripped by its handles (PhysicalMountedGuns): the triggers fire it.
+        const int gunPins = m_GunPins.load(std::memory_order_acquire);
+        const bool gunGripRight = m_OnGun || m_GunRightNear || gunPins != 0;
         static bool s_detWas = false;
         if (!menuOwnsButtons && primaryHeld && !emptyHands && !IsCrowbarEquipped() && !gunGripRight)
         {
@@ -8126,7 +8129,8 @@ void VR::ProcessInput()
         if (m_OnGun && !s_gunHintWas)
         {
             char hint[32]{};
-            const bool bound = BoundButtonHint(bmvr::BindAction::AltFire, "ALT-FIRE", "FIRE", hint, sizeof(hint));
+            const bool bound = BoundButtonHint(gunPins ? bmvr::BindAction::Fire : bmvr::BindAction::AltFire,
+                gunPins ? "TRIGGER" : "ALT-FIRE", "FIRE", hint, sizeof(hint)) || gunPins != 0;
             if (!bound)
                 strncpy_s(hint, "FIRE = UNBOUND", _TRUNCATE);
             ShowUsageHint(UsageHint::MountedFire, hint, 2, bound ? nullptr : kAltFireUnbound);
@@ -8137,8 +8141,22 @@ void VR::ProcessInput()
             if (PressedDigitalAction(m_ActionSecondaryAttack))
                 buttons |= IN_ATTACK;
         }
-        else if (!menuOwnsButtons && !emptyHands && !s_carryAltWas && PressedDigitalAction(m_ActionSecondaryAttack))
+        else if (!menuOwnsButtons && !emptyHands && !gunPins && !s_carryAltWas && PressedDigitalAction(m_ActionSecondaryAttack))
             buttons |= IN_ATTACK2;
+        // Held by the handles: either trigger fires. One already down when the
+        // hand closed on the handle counts from its next pull.
+        static bool s_gunTriggerArmed = false;
+        if (gunPins == 0)
+            s_gunTriggerArmed = false;
+        else
+        {
+            const bool trigger = primaryHeld || (satchelHands ? satchelThrow : leftUse);
+            if (!trigger)
+                s_gunTriggerArmed = true;
+            else if (s_gunTriggerArmed && m_OnGun && !menuOwnsButtons)
+                buttons |= IN_ATTACK;
+            satchelThrow = false;
+        }
         if (UpdateScopeRaise(!menuOwnsButtons && !emptyHands && !m_OnGun && !paused))
             buttons |= IN_ATTACK2;
         // Right stick up = jump, down = crouch. Only past
@@ -8220,8 +8238,22 @@ void VR::ProcessInput()
             s_ladderUseLogged = leftUse || rightUse;
             leftUse = rightUse = false;
         }
+        // Hands gripping a mounted gun are its Use, not the triggers.
+        if (gunPins)
+        {
+            leftUse = (gunPins & 1) != 0;
+            rightUse = (gunPins & 2) != 0;
+        }
         m_GunHeldLeft = leftUse;
         m_GunHeldRight = rightUse;
+        // Any hand on the gun is one Use hold, on the hand that latched it: as
+        // a "free hand" the second one sent the gun its own Use, and letting go
+        // of the first got off with the other still holding.
+        if ((m_OnGun || gunPins) && (leftUse || rightUse) && m_GrabLatched)
+        {
+            leftUse = m_GrabHandLeft;
+            rightUse = !m_GrabHandLeft;
+        }
         UpdateUseGrab(buttons, leftUse, rightUse);
         if (!menuOwnsButtons && PressedDigitalAction(m_ActionReload))
             buttons |= IN_RELOAD;
@@ -11549,22 +11581,54 @@ void VR::UpdateMountedGun()
         m_GunAimBaseValid = false;
 }
 
+void VR::MountedGunFrame()
+{
+    if (m_Game && bmvr::g_PhysicalMountedGuns)
+        MountedGun::Frame(m_Game, BodyOrigin(), m_GameplayEligible);
+}
+
 bool VR::MountedGunAim(QAngle& out)
 {
-    if (!m_OnGun || !m_Game)
+    if (!m_Game)
+        return false;
+    // Held by its handles (PhysicalMountedGuns): the gun as drawn gives the
+    // real pivot and barrel, so the handles go with the hands one to one.
+    const int pins = m_GunPins.load(std::memory_order_acquire);
+    MountedGun::Pose held;
+    const bool byHandles = pins != 0 && MountedGun::Now(held);
+    if (byHandles && !m_OnGun)
+    {
+        // Not taken yet: the Use press looks from the eye along these angles.
+        // The gun's Use brush is a box round it whose top is about level with
+        // the barrel: a little below and ahead of the handles is inside on
+        // every map's gun.
+        const Vector toGun = held.pivot + held.back * 14.f - held.up * 5.f - m_SetupOrigin;
+        if (m_SetupOrigin.LengthSqr() <= 1.f || toGun.LengthSqr() <= 1.f)
+            return false;
+        QAngle aim{};
+        QAngle::VectorAngles(toGun, aim);
+        if (aim.x > 180.f) aim.x -= 360.f;
+        aim.x = std::clamp(aim.x, -89.f, 89.f);
+        aim.z = 0.f;
+        out = aim;
+        return true;
+    }
+    if (!m_OnGun)
         return false;
     C_BaseEntity* prop = m_Game->GetClientEntity(m_GunPropIndex);
     Vector pivot{};
     QAngle pivotAngles{};
-    const bool haveAttach = prop && m_Game->GetEntityAttachment(prop, "aimrotation", pivot, pivotAngles);
-    if (!haveAttach && !(prop && m_Game->GetEntityAbsOrigin(prop, pivot)))
+    const bool haveAttach = !byHandles && prop && m_Game->GetEntityAttachment(prop, "aimrotation", pivot, pivotAngles);
+    if (byHandles)
+        pivot = held.pivot;
+    else if (!haveAttach && !(prop && m_Game->GetEntityAbsOrigin(prop, pivot)))
         return false;
     // The hands on the handles: those holding a trigger, both = their midpoint.
     Vector body = BodyOrigin();
     if (body.LengthSqr() <= 1.f)
         return false;
-    const bool left = m_GunHeldLeft && m_LeftControllerTrackingValid;
-    const bool right = m_GunHeldRight && m_RightControllerTrackingValid;
+    const bool left = (byHandles ? (pins & 1) != 0 : m_GunHeldLeft) && m_LeftControllerTrackingValid;
+    const bool right = byHandles ? (pins & 2) != 0 && m_PhysicalRightTrackingValid : m_GunHeldRight && m_RightControllerTrackingValid;
     if (!left && !right)
     {
         // Between letting go and the game taking the player off the gun.
@@ -11574,16 +11638,28 @@ bool VR::MountedGunAim(QAngle& out)
         return true;
     }
     Vector hands{};
-    if (left)
+    if (byHandles)
+    {
+        // The controllers themselves, as the grab and the gloves go by them.
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        if (left)
+            hands = ControllerTrackingToWorld(body, m_LeftControllerPosAbs);
+        if (right)
+        {
+            const Vector r = ControllerTrackingToWorld(body, m_PhysicalRightPosAbs);
+            hands = left ? (hands + r) * 0.5f : r;
+        }
+    }
+    else if (left)
         hands = GetLeftControllerAbsPos(body);
-    if (right)
+    if (right && !byHandles)
         hands = left ? (hands + GunHandPointAbs(body)) * 0.5f : GunHandPointAbs(body);
     Vector push = pivot - hands;
     if (VectorNormalize(push) <= 0.01f)
         return false;
     QAngle handAngles{};
     QAngle::VectorAngles(push, handAngles);
-    const int handMask = (left ? 1 : 0) | (right ? 2 : 0);
+    const int handMask = (left ? 1 : 0) | (right ? 2 : 0) | (byHandles ? 4 : 0);
     if (!m_GunAimBaseValid || handMask != m_GunAimHands)
     {
         // A new hold (or a hand added / let go): the barrel stays where it
@@ -11591,7 +11667,9 @@ bool VR::MountedGunAim(QAngle& out)
         Vector muzzle{};
         QAngle unused{};
         Vector barrel{};
-        if (prop && m_Game->GetEntityAttachment(prop, "muzzle", muzzle, unused)
+        if (byHandles)
+            QAngle::VectorAngles(held.back * -1.f, m_GunBarrelBase);
+        else if (prop && m_Game->GetEntityAttachment(prop, "muzzle", muzzle, unused)
             && (barrel = muzzle - pivot, VectorNormalize(barrel) > 0.01f))
             QAngle::VectorAngles(barrel, m_GunBarrelBase);
         else if (m_GunAimBaseValid)
@@ -11609,7 +11687,7 @@ bool VR::MountedGunAim(QAngle& out)
         m_GunAimBaseValid = true;
         Game::logMsg("Mounted gun hold: hands %s, pivot (%.0f,%.0f,%.0f)%s, barrel yaw %.1f pitch %.1f",
             left && right ? "both" : (left ? "left" : "right"), pivot.x, pivot.y, pivot.z,
-            haveAttach ? "" : " (prop origin)", m_GunBarrelBase.y, m_GunBarrelBase.x);
+            byHandles ? " by the handles" : haveAttach ? "" : " (prop origin)", m_GunBarrelBase.y, m_GunBarrelBase.x);
     }
     auto wrap = [](float a) {
         while (a > 180.f) a -= 360.f;
@@ -11619,7 +11697,8 @@ bool VR::MountedGunAim(QAngle& out)
     // MountedGunGain > 1: the barrel turns further than the hands swing, so
     // aiming low/high or far sideways needs less reach (the handle leads the
     // hand instead of staying in it).
-    const float gain = std::clamp(bmvr::g_MountedGunGain, 0.5f, 4.f);
+    // By the handles: one to one, the handle is in the hand.
+    const float gain = byHandles ? 1.f : std::clamp(bmvr::g_MountedGunGain, 0.5f, 4.f);
     QAngle wanted{};
     wanted.x = wrap(m_GunBarrelBase.x) + gain * wrap(handAngles.x - m_GunHandBase.x);
     wanted.y = wrap(m_GunBarrelBase.y + gain * wrap(handAngles.y - m_GunHandBase.y));
@@ -11661,8 +11740,9 @@ bool VR::MountedGunAim(QAngle& out)
         QAngle unused{};
         float barrelYaw = 0.f, barrelPitch = 0.f;
         Vector barrel{};
-        if (prop && m_Game->GetEntityAttachment(prop, "muzzle", muzzle, unused)
-            && (barrel = muzzle - pivot, VectorNormalize(barrel) > 0.01f))
+        if (byHandles ? (barrel = held.back * -1.f, true)
+            : prop && m_Game->GetEntityAttachment(prop, "muzzle", muzzle, unused)
+                && (barrel = muzzle - pivot, VectorNormalize(barrel) > 0.01f))
         {
             QAngle b{};
             QAngle::VectorAngles(barrel, b);
@@ -16315,6 +16395,18 @@ bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
             p.grip = p.grip - p.bar * 2.f;
         return true;
     }
+    if (m_ValvePin[h].valid && m_ValvePin[h].gun)
+    {
+        MountedGun::Pose g;
+        if (!MountedGun::Now(g) || g.index != m_ValvePin[h].index)
+            return false;
+        p.index = g.index;
+        p.hinge = g.pivot;
+        p.grip = g.Point(m_ValvePin[h].gunHandle, m_ValvePin[h].gunLocal);
+        p.out = g.back;
+        p.bar = g.up;   // thumb up on the upright spade grips
+        return true;
+    }
     if (!m_ValvePin[h].valid || !m_ValvePin[h].door)
         return false;
     Vector hand{};
@@ -19087,7 +19179,8 @@ void VR::RefreshHeldWeaponState()
     // Also with empty hands (held = false): the game's own hands are the
     // put-away gun's viewmodel, which goes with the weapon.
     C_BaseEntity* active = m_Game ? m_Game->GetActiveWeaponEntity() : nullptr;
-    const bool weaponHolstered = active && GrabControllerRecentlyActive() && m_Game->EntityNoDraw(active);
+    // The same on a mounted gun: the game puts the weapon away for it.
+    const bool weaponHolstered = active && (GrabControllerRecentlyActive() || m_OnGun) && m_Game->EntityNoDraw(active);
     if (weaponHolstered != EngineOffHand::g_GameHandsHolstered.load(std::memory_order_relaxed))
     {
         EngineOffHand::g_GameHandsHolstered.store(weaponHolstered, std::memory_order_relaxed);
@@ -21484,7 +21577,7 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
         Vector target = valve.world;
         // Door: on its handle as drawn this frame (client prediction).
         HeldDoorPose door;
-        if ((valve.door || valve.tram) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
+        if ((valve.door || valve.tram || valve.gun) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
             target = door.grip;
         Vector dv = target - handWorld;
         if (dv.LengthSqr() > 32.f * 32.f)
@@ -21606,12 +21699,15 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
     // thumb whichever way the hand is turned (wheels; a lever's handle bar
     // too: both have no player side; Xen stick levers: round the stick).
     const ValvePin& valve = m_ValvePin[physicalLeft ? 0 : 1];
+    // A mounted gun with no handles on its model (TOW): the hand rests where it took hold.
+    if (valve.valid && valve.gun && valve.gunHandle < 0)
+        return false;
     if (valve.valid && bmvr::PhysicalValvesOrLevers() && bmvr::g_LadderHandWrap)
     {
         point = valve.rim;
         // Door: the handle as drawn this frame (client prediction, HeldDoorNow).
         Vector leverOut = valve.leverOut, leverBar = valve.leverBar;
-        if (valve.door || valve.tram)
+        if (valve.door || valve.tram || valve.gun)
         {
             const int h = physicalLeft ? 0 : 1;
             HeldDoorPose door;
@@ -21635,7 +21731,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // hand 180 degrees on the handle). It turns with handle and door.
             *wheelAxis = valve.door ? leverOut : valve.wheelAxis;
         }
-        if (valve.tram && eitherWay)
+        if ((valve.tram || valve.gun) && eitherWay)
             *eitherWay = false;   // one way round only: the bar runs toward the thumb
         // Lever (user 2026-12-07: fine at the bottom, the fist went into the
         // big power switch handle halfway and at the top): the fist's centre
@@ -21690,7 +21786,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // points the other way there: one tuning put the fist above the
             // handle on one face and below it on the other (user 2026-12-18).
             // Across = the way the handle presses down on both faces.
-            if ((valve.door && valve.doorSide == 1) || (valve.tram && !physicalLeft))
+            if ((valve.door && valve.doorSide == 1) || ((valve.tram || valve.gun) && !physicalLeft))
                 across *= -1.f;
             point += leverBar * (g.along * u) + leverOut * (g.barOut * u) + across * (g.barAcross * u);
             // Bar line direction (user 2026-12-08: the breaker handle's bar

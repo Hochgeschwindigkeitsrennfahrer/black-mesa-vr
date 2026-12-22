@@ -1353,6 +1353,9 @@ namespace bmvr
     extern bool g_PhysicalLevers;
     // With physical levers: the orange rail trams' speed lever too (developer row, default on; vr_tram.cpp, 2026-12-22).
     extern bool g_PhysicalTramLever;
+    // Mounted guns (50cal, TOW) held by their handles with the grip buttons (player row, beta, default on;
+    // vr_mounted_gun.h): a trigger fires, the barrel goes with the hands. Off = triggers hold, alt-fire shoots.
+    extern bool g_PhysicalMountedGuns;
     // Rail trams tipping onto a slope keep a player who touches the console aboard (vr_tram.cpp HoldRider; stock Black
     // Mesa drives out from under them, to the rear railing). Developer row, default on (2026-12-22).
     extern bool g_TramHoldRider;
@@ -1373,7 +1376,7 @@ namespace bmvr
     extern float g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed;
     extern float g_DoorThrow;     // door handle let go: x the speed the hand swung the door at
     extern float g_DoorBarKick;   // push bar: x the hand's speed the door swings off with
-    inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors; }
+    inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors || g_PhysicalMountedGuns; }
     // Push small buttons by finger (player row "Physical buttons", beta,
     // default on; vr_valves.cpp PhysicalButton*): an empty hand near a usable
     // func_button points its index finger; the fingertip in the button's box
