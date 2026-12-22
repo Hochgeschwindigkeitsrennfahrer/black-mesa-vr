@@ -3126,8 +3126,9 @@ bool BmVrGloves::DrawForEye(
                 const bool gunWrist = !rightHand && !knob && g_XenAnchorOn;
                 const bool magHeld = !rightHand && !knob && !gunWrist && g_MagAnchorOn;
                 Vector dO, dF, dR, dU;
-                const bool doorHeld = !rightHand && !knob && !gunWrist && !magHeld && g_Game && g_Game->m_VR
-                    && g_Game->m_VR->HeldDoorHandFrame(0, dO, dF, dR, dU);
+                // (Not left-handed here: the right glove is the right controller's.)
+                const bool doorHeld = !knob && !gunWrist && !magHeld && g_Game && g_Game->m_VR
+                    && g_Game->m_VR->HeldDoorHandFrame(rightHand ? 1 : 0, dO, dF, dR, dU);
                 if (doorHeld)
                 {
                     cf = dF;

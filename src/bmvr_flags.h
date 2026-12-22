@@ -778,6 +778,12 @@ namespace bmvr
     // While it filters, "Zoom smoothing" (ScopeGunSmoothSec) is not applied.
     extern float g_ScopeMotionSmoothing;
     extern float g_ScopeMotionSmoothingStrength;
+    // Virtual stock (vr_virtual_stock.h; developer rows, WEAPON GRIP): two hands on the MP5,
+    // shotgun or crossbow at the shoulder aim from a stock point behind the gun hand.
+    // VirtualStock 0 = off (default), 1 = light, 2 = strong. VirtualStockXen: the tau / gluon
+    // too, at any height (their handle sits beside the gun hand, a lever of only ~15 cm).
+    extern float g_VirtualStock;
+    extern bool g_VirtualStockXen;
     // Crossbow held with both hands and the gun hand brought within
     // ScopeRaiseMeters of the headset (pointing roughly where the head
     // looks) zooms in; taking it 0.10 m further away zooms out. Holds the
@@ -1374,6 +1380,7 @@ namespace bmvr
     extern float g_DoorPushGapHu, g_DoorBodyGapHu;
     extern float g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed;
     extern float g_DoorThrow;     // door handle let go: x the speed the hand swung the door at
+    extern float g_DoorHandSmash; // open hand bumping an ajar door: x the hand's speed it swings off with
     extern float g_DoorBarKick;   // push bar: x the hand's speed the door swings off with
     inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors || g_PhysicalMountedGuns; }
     // Push small buttons by finger (player row "Physical buttons", beta,

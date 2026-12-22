@@ -16407,10 +16407,11 @@ bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
         p.bar = g.up;   // thumb up on the upright spade grips
         return true;
     }
-    if (!m_ValvePin[h].valid || !m_ValvePin[h].door)
+    const ValvePin& pin = m_ValvePin[h];
+    if (!pin.valid || (!pin.door && !pin.leverDraw))
         return false;
     Vector hand{};
-    return DrawHandWorld(h, hand) && HeldDoorNow(h, hand, p);
+    return DrawHandWorld(h, hand) && (pin.door ? HeldDoorNow(h, hand, p) : HeldLeverNow(h, hand, p));
 }
 
 void VR::MenuDrawBody(Vector& body, float& rotationOffsetY) const
@@ -20014,6 +20015,111 @@ void VR::ApplyTwoHandWeaponAim()
         return;
     }
 
+    // Tau / gluon: the gun hand's basis turned by a share of the turn from v0 to v1 (about
+    // the gun hand), drawn with the glove on the handle and the ammo panel on the gun (it
+    // stayed on the gun hand's controller while the support hand swung the gun: user
+    // 2026-12-06).
+    auto turnGun = [&](Vector v0, Vector v1, float share) {
+        if (VectorNormalize(v0) <= 0.01f || VectorNormalize(v1) <= 0.01f)
+            return false;
+        const Vector ax = CrossProduct(v0, v1);
+        const float sn = ax.Length();
+        Vector Fx = F0, Ux = U0;
+        if (sn > 1e-5f)
+        {
+            const Vector k = ax * (1.f / sn);
+            const float ang = std::atan2(sn, v0.Dot(v1)) * share;
+            const float c = std::cos(ang), s = std::sin(ang);
+            auto rot = [&](const Vector& p) {
+                return p * c + CrossProduct(k, p) * s + k * (k.Dot(p) * (1.f - c));
+            };
+            Fx = rot(F0);
+            Ux = rot(U0);
+        }
+        Vector Rx = CrossProduct(Fx, Ux);
+        if (VectorNormalize(Fx) <= 0.01f || VectorNormalize(Rx) <= 0.01f)
+            return false;
+        Ux = CrossProduct(Rx, Fx);
+        VectorNormalize(Ux);
+        m_ViewmodelForward = Fx;
+        m_ViewmodelRight = Rx;
+        m_ViewmodelUp = Ux;
+        setGunHud(Fx, Rx, Ux);
+        finishDraw(Fx, Rx, Ux, gx);
+        return true;
+    };
+
+    // Virtual stock (vr_virtual_stock.h). hands = the forward the hands ask for. Gives the
+    // stock point relative to the gun hand, turned like d; false = off. weight 0..1 = how
+    // much of it to use (the gun at the shoulder; the tau / gluon at any height).
+    const float stockLen = bmvr::stock::kLengthM * scale;
+    auto stockPoint = [&](const Vector& hands, Vector& out, float& weight) {
+        const int level = static_cast<int>(bmvr::g_VirtualStock + 0.5f);
+        const bool gunOk = xenHandle ? bmvr::g_VirtualStockXen
+            : (m_VmClass.mp5 || m_VmClass.shotgun || m_VmClass.scoped);
+        const long long nowUs = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const float dt = m_StockLastUs ? static_cast<float>(nowUs - m_StockLastUs) * 1e-6f : 0.f;
+        m_StockLastUs = nowUs;
+        if (level <= 0 || !gunOk)
+        {
+            m_Stock.Reset();
+            return false;
+        }
+        if (!was || latchW < 1.f)
+            m_Stock.Reset();
+        const float rotYaw = m_RotationOffsetY.load(std::memory_order_acquire);
+        // Neck pivot as in the body frame: looking around hardly moves it.
+        const Vector neck = m_HmdPosAbs - m_HmdForward * (0.09f * scale) - m_HmdUp * (0.10f * scale);
+        Vector butt = hands * -stockLen;
+        PivotYaw(butt, -rotYaw);
+        butt = gunTracking + butt - neck;
+        const float dist = (butt + Vector(0.f, 0.f, 0.08f * scale)).Length() / scale;
+        const float want = xenHandle ? 1.f : bmvr::stock::ShoulderWeight(dist);
+        const float before = m_Stock.weight;
+        out = m_Stock.Step(butt, dt, scale, bmvr::stock::ForLevel(level), want) + neck - gunTracking;
+        PivotYaw(out, rotYaw);
+        weight = m_Stock.weight;
+        static int s_lines = 0;
+        if (s_lines < 60 && (before < 0.5f) != (weight < 0.5f))
+        {
+            ++s_lines;
+            Game::logMsg("Virtual stock: %s (%s, %s, butt %.2f m from the shoulders)", weight >= 0.5f ? "on" : "off",
+                m_VmClass.numpadKey.c_str(), level >= 2 ? "strong" : "light", dist);
+        }
+        return true;
+    };
+    // Every 2 s while it works: how far it holds the aim off the hands' own (tuning).
+    auto stockLog = [&](const Vector& hands, const Vector& aim, float weight) {
+        static float s_max = 0.f;
+        static DWORD s_nextMs = 0;
+        static int s_lines = 0;
+        const float deg = std::acos(std::clamp(hands.Dot(aim), -1.f, 1.f)) * 57.2957795f;
+        s_max = (std::max)(s_max, deg);
+        if (GetTickCount() < s_nextMs || s_lines >= 300)
+            return;
+        s_nextMs = GetTickCount() + 2000;
+        ++s_lines;
+        Game::logMsg("Virtual stock aim: %s now %.2f deg off the hands' aim, most %.2f, share %.2f",
+            m_VmClass.numpadKey.c_str(), deg, s_max, weight);
+        s_max = 0.f;
+    };
+
+    // Tau / gluon with the stock: the line from the stock point to the support hand, against
+    // the same line when it took hold. The gun hand's wrist sets the stock point, so both
+    // hands turning together turn the gun 1:1 and neither hand's turn is cancelled.
+    if (xenHandle)
+    {
+        Vector point;
+        float weight = 0.f;
+        if (stockPoint(F0, point, weight)
+            && turnGun(F0 * (s_latchRel.x + stockLen) + R0 * s_latchRel.y + U0 * s_latchRel.z, d - point, weight))
+        {
+            stockLog(F0, m_ViewmodelForward, weight);
+            return;
+        }
+    }
+
     // Side handle (tau / gluon): the turn from where the support hand was in
     // the gun's frame when it took hold to where it is now, on top of the
     // gun hand's own aim.
@@ -20091,43 +20197,8 @@ void VR::ApplyTwoHandWeaponAim()
         finishDraw(F0, R0, U0, gx);
         return;
     }
-    if (xenHandle)
-    {
-        Vector v0 =F0 * s_latchRel.x + R0 * s_latchRel.y + U0 * s_latchRel.z;
-        Vector v1 = d;
-        if (VectorNormalize(v0) > 0.01f && VectorNormalize(v1) > 0.01f)
-        {
-            const Vector ax = CrossProduct(v0, v1);
-            const float sn = ax.Length(), cs = v0.Dot(v1);
-            Vector Fx = F0, Ux = U0;
-            if (sn > 1e-5f)
-            {
-                const Vector k = ax * (1.f / sn);
-                const float ang = std::atan2(sn, cs) * latchW * supportShare;
-                auto rot = [&](const Vector& p) {
-                    const float c = std::cos(ang), s = std::sin(ang);
-                    return p * c + CrossProduct(k, p) * s + k * (k.Dot(p) * (1.f - c));
-                };
-                Fx = rot(F0);
-                Ux = rot(U0);
-            }
-            Vector Rx = CrossProduct(Fx, Ux);
-            if (VectorNormalize(Fx) > 0.01f && VectorNormalize(Rx) > 0.01f)
-            {
-                Ux = CrossProduct(Rx, Fx);
-                VectorNormalize(Ux);
-                m_ViewmodelForward = Fx;
-                m_ViewmodelRight = Rx;
-                m_ViewmodelUp = Ux;
-                // The ammo panel turns with the gun (it stayed on the gun
-                // hand's controller while the support hand swung the gun:
-                // user 2026-12-06).
-                setGunHud(Fx, Rx, Ux);
-                finishDraw(Fx, Rx, Ux, gx);
-                return;
-            }
-        }
-    }
+    if (xenHandle && turnGun(F0 * s_latchRel.x + R0 * s_latchRel.y + U0 * s_latchRel.z, d, latchW * supportShare))
+        return;
 
     Vector F = d;
     if (VectorNormalize(F) <= 0.01f)
@@ -20160,7 +20231,8 @@ void VR::ApplyTwoHandWeaponAim()
         gxSlide = gxMax;
 
     Vector corrected = d - (R * gy + U * gz);
-    if (VectorNormalize(corrected) > 0.01f)
+    const float corrected0 = VectorNormalize(corrected);   // gun hand to the front point
+    if (corrected0 > 0.01f)
         F = corrected;
     if (!rebuild(F, R, U))
         return;
@@ -20172,6 +20244,26 @@ void VR::ApplyTwoHandWeaponAim()
         U = U0 + (U - U0) * latchW;
         if (VectorNormalize(F) <= 0.01f || !rebuild(F, R, U))
             return;
+    }
+    // Virtual stock: the front point as the hands have it, seen from the stock point.
+    {
+        Vector point;
+        float weight = 0.f;
+        if (stockPoint(F, point, weight) && weight > 0.f)
+        {
+            Vector S = F * corrected0 - point;
+            if (VectorNormalize(S) > 0.01f)
+            {
+                S = F + (S - F) * weight;
+                if (VectorNormalize(S) > 0.01f)
+                {
+                    stockLog(F, S, weight);
+                    F = S;
+                }
+                if (!rebuild(F, R, U))
+                    return;
+            }
+        }
     }
     if (m_TwoHandSmoothValid)
     {
@@ -21522,7 +21614,7 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
         Vector target = valve.world;
         // Door: on its handle as drawn this frame (client prediction).
         HeldDoorPose door;
-        if ((valve.door || valve.tram || valve.gun) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
+        if ((valve.door || valve.tram || valve.gun || valve.leverDraw) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
             target = door.grip;
         Vector dv = target - handWorld;
         if (dv.LengthSqr() > 32.f * 32.f)
@@ -21652,7 +21744,8 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         point = valve.rim;
         // Door: the handle as drawn this frame (client prediction, HeldDoorNow).
         Vector leverOut = valve.leverOut, leverBar = valve.leverBar;
-        if (valve.door || valve.tram || valve.gun)
+        Vector line = valve.tangent;
+        if (valve.door || valve.tram || valve.gun || valve.leverDraw)
         {
             const int h = physicalLeft ? 0 : 1;
             HeldDoorPose door;
@@ -21661,9 +21754,11 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
                 point = door.grip;
                 leverOut = door.out;
                 leverBar = door.bar;
+                if (valve.leverDraw)
+                    line = door.line;
             }
         }
-        axis = valve.tangent;
+        axis = line;
         if (curl)
             *curl = bmvr::g_LadderGripCurl;
         if (eitherWay)

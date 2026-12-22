@@ -3,6 +3,7 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include "vr_virtual_stock.h"
 #include "openvr.h"
 #include "vector.h"
 #include "openxr_bridge_protocol.h"
@@ -10,6 +11,7 @@
 #include "vr_button_map.h"
 #include "vr_reload_ghost.h"
 #include "vr_haptics.h"
+#include "vr_lever_chain.h"
 #include <cstdint>
 #include <array>
 #include <atomic>
@@ -1605,6 +1607,12 @@ public:
         float doorHandYaw = 0.f;   // the hand's yaw about the hinge at this tick
         float doorClosedYaw = 0.f, doorLo = 0.f, doorHi = 0.f, doorPitch = 0.f, doorRoll = 0.f;
         bool doorStuck = false;    // moving by itself / locked at the grab: the hand holds only
+        // Lever, client-side as a door: drawn at the hand (HeldLeverNow), the server is sent the angle.
+        bool leverDraw = false;
+        LeverChain chain;          // its handle on the pivot, from the server's last tick
+        float leverAng = 0.f;      // the pivot angle the hand holds it at, at this tick
+        float leverLag = 0.f;      // log: the most the server's angle was behind that
+        Vector leverAxis{}, leverLine{};   // world axis of the turn; the line the fist closes round now
         bool tram = false;         // a rail tram's speed lever (vr_tram.cpp; lever is set too): drawn from the tram as drawn
         bool gun = false;          // a mounted gun's handle (vr_mounted_gun.cpp; lever is set too): drawn from the gun as drawn
         int gunHandle = -1;        // gun: MountedGun::Pose::handle index, -1 = held where it was taken (no handles on the model)
@@ -1621,7 +1629,10 @@ public:
         float handleDeg = 0.f;
         float cycle = 0.f;             // the door model's handle sequence cycle for that press
         Vector grip{}, out{}, bar{};   // the held handle's grip point, face normal, bar
+        Vector line{};                 // lever: the line the fist closes round (a stick's runs along `out`, not `bar`)
     };
+    // The same for a lever's handle: at the hand's turn about the pivot since the tick.
+    bool HeldLeverNow(int h, const Vector& hand, HeldDoorPose& p) const;
     // h = 0 left, 1 right; hand = that hand's world point now.
     bool HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const;
     // Any hand on a door: its index and the drawn pose (from the stored
@@ -1649,11 +1660,15 @@ public:
         int index = 0;
         Vector hinge{};
         QAngle ang{};
+        int handle = 0;          // lever: the prop on this pivot, `hinge` its place in the pivot's frame, `ang` the pivot's local angles
         bool hasCycle = false;   // held: the handle frame too
         float cycle = 0.f;
         float handleDeg = 0.f;
     };
     int DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max);
+    // The same for levers, by turning the pivot (the handle prop is parented to it): at the
+    // hand while held, then at the server's angle, smoothed, until it is still.
+    int LeverDrawPoses(bool frameStart, DoorDrawPose* out, int max);
     // A rail tram's speed lever (vr_tram.cpp) this frame: the hands against the tram as drawn,
     // then the lever at the hand. Returns the tram when its bones need rebuilding.
     C_BaseEntity* TramLeverFrame(bool newPoses);
@@ -3189,6 +3204,8 @@ private:
     // can put it back on the drawn gun; false while it still travels onto it.
     Vector m_TwoHandDrawLocal{};
     bool m_TwoHandDrawLatched = false;
+    bmvr::stock::Filter<Vector> m_Stock;      // virtual stock, tracking space (vr_virtual_stock.h)
+    long long m_StockLastUs = 0;
     Vector m_TwoHandSmoothF{};
     Vector m_TwoHandSmoothU{};
     bool m_TwoHandSmoothValid = false;

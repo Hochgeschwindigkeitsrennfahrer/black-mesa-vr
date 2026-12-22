@@ -1035,30 +1035,10 @@ void VR::UpdateFreeHandsSolid()
         Vector centreLocal(1.5f, 0.f, -0.5f);
         float half = 3.f;
         {
-            float rel[EngineOffHand::kJoints][12];
-            int anchor = -1;
             // Published by glove role: [0] left, [1] right (left-handed mode: swapped).
-            const int side = (left != bmvr::g_LeftHanded) ? 0 : 1;
-            if (EngineOffHand::Read(side, rel, 250, &anchor) && anchor == EngineOffHand::kController)
-            {
-                Vector lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
-                for (int j = 0; j < EngineOffHand::kJoints; ++j)
-                {
-                    const Vector p(rel[j][3], rel[j][7], rel[j][11]);
-                    for (int k = 0; k < 3; ++k)
-                    {
-                        lo[k] = std::min(lo[k], p[k]);
-                        hi[k] = std::max(hi[k], p[k]);
-                    }
-                }
-                const Vector ext = hi - lo;
-                const float m = std::max({ ext.x, ext.y, ext.z });
-                if (std::isfinite(m) && m > 0.5f && m < 20.f && (lo + hi).Length() < 30.f)
-                {
-                    centreLocal = (lo + hi) * 0.5f;
-                    half = std::clamp(m * 0.5f + 0.75f, 1.5f, 5.f);
-                }
-            }
+            float centre[3];
+            EngineOffHand::HandBox((left != bmvr::g_LeftHanded) ? 0 : 1, centre, half);
+            centreLocal = Vector(centre[0], centre[1], centre[2]);
         }
         const Vector palm = ctrl + f * centreLocal.x + r * centreLocal.y + u * centreLocal.z;
         Vector normal{};

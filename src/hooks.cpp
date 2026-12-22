@@ -6382,13 +6382,15 @@ namespace
     // The off hand drawn by the game this draw (vr_engine_offhand.h).
     thread_local bool t_EngineOffHand = false;
     thread_local float t_EngineOffRel[EngineOffHand::kJoints][12];
-    // Off hand on a held handle (anchor kDoorHandle): the handle's frame in this draw; just let
-    // go (none this draw): the last one, which the pose in flight was taken against.
-    bool HeldHandleFrame(VR* vr, Vector& o, Vector& f, Vector& r, Vector& u)
+    // Hand h (0 left, 1 right) on a held handle (anchor kDoorHandle): the handle's frame in this
+    // draw; just let go (none this draw): the last one, which the pose in flight was taken against.
+    bool HeldHandleFrame(VR* vr, int h, Vector& o, Vector& f, Vector& r, Vector& u)
     {
-        static thread_local Vector s_o, s_f, s_r, s_u;
-        static thread_local DWORD s_ms = 0;
-        if (vr && vr->HeldDoorHandFrame(0, o, f, r, u))
+        static thread_local Vector s_last[2][4];
+        static thread_local DWORD s_lastMs[2] = {};
+        Vector &s_o = s_last[h][0], &s_f = s_last[h][1], &s_r = s_last[h][2], &s_u = s_last[h][3];
+        DWORD& s_ms = s_lastMs[h];
+        if (vr && vr->HeldDoorHandFrame(h, o, f, r, u))
         {
             s_o = o; s_f = f; s_r = r; s_u = u;
             s_ms = GetTickCount();
@@ -12715,8 +12717,9 @@ namespace
     {
         if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
             return;
-        VR::DoorDrawPose poses[8];
-        const int n = Hooks::m_VR->DoorDrawPoses(frameStart, poses, 8);
+        VR::DoorDrawPose poses[12];
+        int n = Hooks::m_VR->DoorDrawPoses(frameStart, poses, 8);
+        n += Hooks::m_VR->LeverDrawPoses(frameStart, poses + n, 12 - n);
         for (int k = 0; k < n; ++k)
         {
             const VR::DoorDrawPose& p = poses[k];
@@ -12726,6 +12729,35 @@ namespace
             char* e = reinterpret_cast<char*>(ent);
             Vector was{};
             bool ok = false;
+            if (p.handle)
+            {
+                // Lever: the game's functions below write the angles in the parent's frame (+0x2D0,
+                // read in client.dll), so the pivot is turned and its handle goes with it.
+                C_BaseEntity* prop = Hooks::m_Game->GetClientEntity(p.handle);
+                Vector pivotAt{};
+                BMVR_TRY
+                {
+                    if (prop)
+                    {
+                        was = *reinterpret_cast<const Vector*>(reinterpret_cast<const char*>(prop) + Offsets::kCBaseEntity_AbsOrigin);
+                        pivotAt = *reinterpret_cast<const Vector*>(e + Offsets::kCBaseEntity_AbsOrigin);
+                        ok = true;
+                    }
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+                if (!ok || (was - p.hinge).LengthSqr() > 1.f)
+                {
+                    static int s_badLogs = 0;
+                    if (s_badLogs++ < 5)
+                        Game::logMsg("Levers: client handle %d on pivot %d not as on the server (%.1f units off): not drawn by the mod", p.handle, p.index, ok ? (was - p.hinge).Length() : -1.f);
+                    continue;
+                }
+                const float at3[3] = { pivotAt.x, pivotAt.y, pivotAt.z };
+                const float turn3[3] = { p.ang.x, p.ang.y, p.ang.z };
+                CallSetAbsOriginAngles(ent, at3, turn3);
+                InvalidateBoneCache(prop);
+                continue;
+            }
             BMVR_TRY
             {
                 was = *reinterpret_cast<const Vector*>(e + Offsets::kCBaseEntity_AbsOrigin);
@@ -16995,8 +17027,8 @@ namespace
                 QAngle::AngleVectors(ha, &hf[s], &hr[s], &hu[s]);
             // On a held handle (door, tram lever) the pose was taken against the handle, not the
             // controller: empty hands were drawn turned off it (user 2026-12-22, tram lever).
-            if (have[s] && s == 0 && anchor == EngineOffHand::kDoorHandle)
-                HeldHandleFrame(vr, hp[s], hf[s], hr[s], hu[s]);
+            if (have[s] && anchor == EngineOffHand::kDoorHandle)
+                HeldHandleFrame(vr, s, hp[s], hf[s], hr[s], hu[s]);
         }
         struct Cls
         {
@@ -18694,7 +18726,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     }
                     else if (t_EngineOffAnchor == EngineOffHand::kDoorHandle)
                     {
-                        base = HeldHandleFrame(m_VR, hp, hf, hr, hu);
+                        base = HeldHandleFrame(m_VR, 0, hp, hf, hr, hu);
                     }
                     else if (t_EngineOffAnchor == EngineOffHand::kController && OffhandPoseInGunFrame(m_VR, hp, ha))
                     {
