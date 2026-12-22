@@ -15,6 +15,7 @@
 #include "bmvr_seh.h"
 #include "vr_xen_fog.h"
 #include "vr_shotgun_bolt_patch.h"
+#include "vr_console_meter_patch.h"
 #include "vr_arm_clip.h"
 #include "vr.h"
 #include "offsets.h"
@@ -2540,8 +2541,8 @@ namespace
                         == reinterpret_cast<uintptr_t>(dc) + Offsets::kStudioCacheVertexDataRva)
                     s_state = 1;
                 else
-                    Game::logMsg("WARNING: arm cut: VStudioDataCache005 CacheVertexData not where expected (game update?); "
-                        "the sleeves are squashed instead. Please report this.");
+                    Game::logMsg("WARNING: VStudioDataCache005 CacheVertexData not where expected (game update?); mod sleeves are "
+                        "squashed instead of cut and the lab cabinet meters flicker. Please report this.");
             }
             if (s_state != 1)
                 return nullptr;
@@ -2623,6 +2624,60 @@ namespace
         return true;
     }
 
+    // Lab cabinets' top meters off the panel (src/vr_console_meter_patch.h).
+    bool SehIsLabConsole(const void* studioHdr)
+    {
+        BMVR_TRY { return bmvr::IsStockLabConsole(static_cast<const uint8_t*>(studioHdr)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    // Moves the meters, or puts them back (old = their stock x). False = fault.
+    bool SehMoveMeters(uint8_t* (&x)[bmvr::kConsoleMeterVerts], float (&old)[bmvr::kConsoleMeterVerts], bool restore)
+    {
+        BMVR_TRY
+        {
+            const float moved = bmvr::ConsoleMeterX();
+            for (int i = 0; i < bmvr::kConsoleMeterVerts; ++i)
+            {
+                if (!restore)
+                    std::memcpy(&old[i], x[i], sizeof(float));
+                std::memcpy(x[i], restore ? &old[i] : &moved, sizeof(float));
+            }
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    bool SehLocateMeters(const void* studioHdr, uint8_t* vvd, uint8_t* (&x)[bmvr::kConsoleMeterVerts], const char** why)
+    {
+        BMVR_TRY { return bmvr::LocateConsoleMeters(static_cast<const uint8_t*>(studioHdr), vvd, x, why); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { *why = "fault reading it"; return false; }
+    }
+
+    // The GPU mesh is built with the meters moved; the cached .vvd gets its
+    // stock bytes back after.
+    bool LoadLabConsole(void* ecx, void* studioHdr, void* vtx, void* hwData, bool& result)
+    {
+        if (!SehIsLabConsole(studioHdr))
+            return false;
+        uint8_t* vvd = SehCacheVertexData(studioHdr);
+        uint8_t* x[bmvr::kConsoleMeterVerts]{};
+        float old[bmvr::kConsoleMeterVerts]{};
+        const char* why = "no vertex data";
+        if (!vvd || !SehLocateMeters(studioHdr, vvd, x, &why))
+        {
+            Game::logMsg("WARNING: lab cabinet meters left as they are (%s); they flicker from a distance. Please report this.", why);
+            return false;
+        }
+        const bool moved = SehMoveMeters(x, old, false);
+        result = g_OrigStudioLoadModel(ecx, studioHdr, vtx, hwData);
+        if (moved && SehCacheVertexData(studioHdr) == vvd)
+            SehMoveMeters(x, old, true);
+        Game::logMsg("Lab cabinet meters: %s (%.24s)", moved ? "moved off the panel" : "NOT moved (vertex data not writable)",
+            static_cast<const char*>(studioHdr) + 12);
+        return true;
+    }
+
     bool __fastcall StudioLoadModelHook(void* ecx, void* edx, void* studioHdr, void* vtx, void* hwData)
     {
         (void)edx;
@@ -2643,6 +2698,8 @@ namespace
         }
         bool loaded = false;
         if (studioHdr && vtx && hwData && LoadModelWithClippedArms(ecx, studioHdr, vtx, hwData, loaded))
+            return loaded;
+        if (studioHdr && vtx && hwData && LoadLabConsole(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         return g_OrigStudioLoadModel(ecx, studioHdr, vtx, hwData);
     }
