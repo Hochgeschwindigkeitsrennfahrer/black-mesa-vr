@@ -285,6 +285,8 @@ public:
     void WriteCaptureState(const std::string& name, const L4D2VROpenXrPoseDesc* pose);
     void FlushCaptureEngineState();
     bool HandleRestoreCommand(const char* cmd);
+    void TickTestSession();   // vr_test_session.cpp (developer)
+    bool HandleSessionCommand(const char* cmd);
     bool HandleAimCommand(const char* cmd);   // bmvr_face / bmvr_where (headless)
     void TickRestoreView();
     std::mutex m_CaptureMutex;

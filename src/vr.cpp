@@ -12630,6 +12630,7 @@ void VR::FlushPendingGameUi()
     FlushPanelEngineCommands();
     FlushCaptureEngineState();
     TickRestoreView();
+    TickTestSession();
     if (bmvr::g_FakeRuntime && m_Game)
     {
         char cmd[512];
