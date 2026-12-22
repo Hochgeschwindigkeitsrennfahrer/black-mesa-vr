@@ -1374,6 +1374,7 @@ namespace bmvr
     extern float g_DoorPushGapHu, g_DoorBodyGapHu;
     extern float g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed;
     extern float g_DoorThrow;     // door handle let go: x the speed the hand swung the door at
+    extern float g_DoorHandSmash; // open hand bumping an ajar door: x the hand's speed it swings off with
     extern float g_DoorBarKick;   // push bar: x the hand's speed the door swings off with
     inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors || g_PhysicalMountedGuns; }
     // Push small buttons by finger (player row "Physical buttons", beta,

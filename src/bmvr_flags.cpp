@@ -713,7 +713,7 @@ namespace bmvr
     float g_DoorPushHand = 1.f, g_DoorPushGun = 1.f, g_DoorPushBody = 1.f;
     float g_DoorPushGapHu = 3.f, g_DoorBodyGapHu = 19.f;
     float g_DoorFriction = 1.8f, g_DoorDrag = 15.f, g_DoorMaxSpeed = 360.f;
-    float g_DoorBarKick = 1.5f, g_DoorThrow = 1.5f;
+    float g_DoorBarKick = 1.5f, g_DoorThrow = 1.5f, g_DoorHandSmash = 1.5f;
     bool g_PhysicalDoors = false;    // developer row (BETAS section, hidden for players since 2026-12-20), off by default (user 2026-12-18: first pass, door01_left single doors; 2026-12-21: the five most common lever-handle kinds, double doors, locked doors)
     bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalMountedGuns = true;  // player row (beta), on for the headset check (new 2026-12-22)
@@ -2343,7 +2343,8 @@ namespace bmvr
             else if (std::strcmp(n, "DoorPushHand") == 0 || std::strcmp(n, "DoorPushGun") == 0 || std::strcmp(n, "DoorPushBody") == 0
                 || std::strcmp(n, "DoorPushGapHu") == 0 || std::strcmp(n, "DoorBodyGapHu") == 0 || std::strcmp(n, "DoorFriction") == 0
                 || std::strcmp(n, "DoorDrag") == 0 || std::strcmp(n, "DoorMaxSpeed") == 0
-                || std::strcmp(n, "DoorBarKick") == 0 || std::strcmp(n, "DoorThrow") == 0)
+                || std::strcmp(n, "DoorBarKick") == 0 || std::strcmp(n, "DoorThrow") == 0
+                || std::strcmp(n, "DoorHandSmash") == 0)
             {
                 struct R { const char* n; float* v; float lo, hi; };
                 static const R kR[] = {
@@ -2351,7 +2352,8 @@ namespace bmvr
                     { "DoorPushBody", &g_DoorPushBody, 1.f, 3.f }, { "DoorPushGapHu", &g_DoorPushGapHu, 0.f, 8.f },
                     { "DoorBodyGapHu", &g_DoorBodyGapHu, 16.f, 40.f }, { "DoorFriction", &g_DoorFriction, 0.f, 8.f },
                     { "DoorDrag", &g_DoorDrag, 0.f, 120.f }, { "DoorMaxSpeed", &g_DoorMaxSpeed, 30.f, 720.f },
-                    { "DoorBarKick", &g_DoorBarKick, 0.f, 4.f }, { "DoorThrow", &g_DoorThrow, 0.f, 4.f } };
+                    { "DoorBarKick", &g_DoorBarKick, 0.f, 4.f }, { "DoorThrow", &g_DoorThrow, 0.f, 4.f },
+                    { "DoorHandSmash", &g_DoorHandSmash, 0.f, 4.f } };
                 const float v = static_cast<float>(atof(val));
                 for (const R& r : kR)
                     if (std::strcmp(n, r.n) == 0 && v >= r.lo && v <= r.hi)

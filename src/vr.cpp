@@ -16407,10 +16407,11 @@ bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
         p.bar = g.up;   // thumb up on the upright spade grips
         return true;
     }
-    if (!m_ValvePin[h].valid || !m_ValvePin[h].door)
+    const ValvePin& pin = m_ValvePin[h];
+    if (!pin.valid || (!pin.door && !pin.leverDraw))
         return false;
     Vector hand{};
-    return DrawHandWorld(h, hand) && HeldDoorNow(h, hand, p);
+    return DrawHandWorld(h, hand) && (pin.door ? HeldDoorNow(h, hand, p) : HeldLeverNow(h, hand, p));
 }
 
 void VR::MenuDrawBody(Vector& body, float& rotationOffsetY) const
@@ -21522,7 +21523,7 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
         Vector target = valve.world;
         // Door: on its handle as drawn this frame (client prediction).
         HeldDoorPose door;
-        if ((valve.door || valve.tram || valve.gun) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
+        if ((valve.door || valve.tram || valve.gun || valve.leverDraw) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
             target = door.grip;
         Vector dv = target - handWorld;
         if (dv.LengthSqr() > 32.f * 32.f)
@@ -21652,7 +21653,8 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         point = valve.rim;
         // Door: the handle as drawn this frame (client prediction, HeldDoorNow).
         Vector leverOut = valve.leverOut, leverBar = valve.leverBar;
-        if (valve.door || valve.tram || valve.gun)
+        Vector line = valve.tangent;
+        if (valve.door || valve.tram || valve.gun || valve.leverDraw)
         {
             const int h = physicalLeft ? 0 : 1;
             HeldDoorPose door;
@@ -21661,9 +21663,11 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
                 point = door.grip;
                 leverOut = door.out;
                 leverBar = door.bar;
+                if (valve.leverDraw)
+                    line = door.line;
             }
         }
-        axis = valve.tangent;
+        axis = line;
         if (curl)
             *curl = bmvr::g_LadderGripCurl;
         if (eitherWay)
