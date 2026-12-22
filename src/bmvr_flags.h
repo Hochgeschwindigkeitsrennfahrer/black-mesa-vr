@@ -1274,6 +1274,8 @@ namespace bmvr
     // 1 = hybrid: the same collision, but the angle stops at the contact and
     //     nothing is eased, as the old hand.
     // 2 = old: two thick boxes, the guns' movement test, no claw.
+    // Default old (user 2026-12-22): the easing of 0 works in world space, so it
+    // also trails while the player strafes and the hand lags the model.
     // Developer row. TODO: keep one and remove the others once compared.
     extern float g_CrowbarCollisionMode;
     // Shotgun slam fire (developer row, off by default, user 2026-12-10):
