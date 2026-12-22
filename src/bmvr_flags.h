@@ -1273,9 +1273,8 @@ namespace bmvr
     //     turns on toward the controller's angle.
     // 1 = hybrid: the same collision, but the angle stops at the contact.
     // 2 = old: two thick boxes, the guns' movement test, no claw.
-    // Default old (user 2026-12-22) until 0 is confirmed in the headset: its bar
-    // trembled, and easing that away made it trail while strafing; it now rests
-    // still by itself and nothing is eased (2026-12-23).
+    // Default new (user 2026-12-23) since its bar rests still by itself: easing
+    // the trembling away made it trail while strafing.
     // Developer row. TODO: keep one and remove the others once compared.
     extern float g_CrowbarCollisionMode;
     // Shotgun slam fire (developer row, off by default, user 2026-12-10):
