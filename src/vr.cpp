@@ -29215,6 +29215,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
         int seatShow = -1;
         int seatFrom = -1;
         DWORD seatMs = 0;
+        // The game's weapon entity while this gun is the active one (client
+        // handle), 0 once it was put away and its hidden refill given back.
+        uint32_t handle = 0;
+        // Rounds of the game's count that are really in the gun while it waits
+        // for a magazine; the rest is the game's own hidden refill, which the
+        // hands have not loaded yet. -1 = no hidden refill (magazine seated).
+        int RoundsKept() const { return mag == kLoaded ? -1 : dryRefill ? 0 : outBase; }
     };
     static WeaponState s_w[kWeaponCount];
     // Map change: the hands' state from the previous map, taken over per gun
@@ -29306,6 +29313,28 @@ void VR::UpdateMagReload(uint32_t& buttons)
         s_pulseReload = false;
         s_handsDoneWeapon = kWeaponNone;
         g_BoltGrab.store(false);
+    }
+    // Glock and MP5 share their rounds. One put away without a new magazine gives
+    // the game's hidden refill back to the reserve, else those rounds are missing
+    // for the other gun (user 2026-12-15: both empty, 30 rounds picked up, glock
+    // showed 30, MP5 13). By the game's active weapon: empty hands keep the gun.
+    const uint32_t activeHandle = m_Game ? m_Game->ActiveWeaponHandle() : 0;
+    for (const int k : { static_cast<int>(kWeaponMp5), static_cast<int>(kWeaponGlock) })
+    {
+        WeaponState& o = s_w[k];
+        if (!o.handle || !activeHandle || activeHandle == o.handle)
+            continue;
+        const uint32_t handle = o.handle;
+        o.handle = 0;
+        const int keep = o.RoundsKept();
+        int reserveNow = -1;
+        const int moved = keep >= 0 ? m_Game->ReturnClipToReserve(handle, keep, Def(k).maxClip, reserveNow) : 0;
+        if (moved <= 0)
+            continue;
+        o.lastClip = keep;
+        o.lastReserve = reserveNow;
+        Game::logMsg("Mag reload: %s put away without a magazine, %d rounds back to the reserve (%d stays, reserve %d)",
+            Def(k).name, moved, keep, reserveNow);
     }
     const int weapon = MagReloadWeaponNow();
     MagReload::g_HolsteredWeapon.store(weapon == kWeaponNone ? MagReloadWeaponNow(true) : kWeaponNone);
@@ -29451,6 +29480,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 def.name, c.lastClip, clip, c.lastReserve, reserve);
     }
     w.lastReserve = reserve;
+    w.handle = activeHandle;
     // MP5 / glock: a round left in the chamber with the magazine out fires
     // once (below). Black Mesa crossbow: the bolt on the drawn string, the
     // same (user 2026-12-18: it went with the magazine).
@@ -30896,10 +30926,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // the reserve into its count; until the new magazine is seated the HUD
     // shows those rounds in the reserve (user 2026-11-19: the reserve dropped
     // the moment the gun ran dry).
+    const int kept = w.RoundsKept();
     g_DisplayReserveExtra.store(w.mag == kLoaded ? -seatAhead
-        : clip <= 0 ? 0
-        : w.dryRefill ? clip
-        : w.outBase >= 0 ? (std::max)(0, clip - w.outBase) : 0);
+        : kept >= 0 ? (std::max)(0, clip - kept) : 0);
     g_State.store(w.mag);
     if (clip > w.lastClip && w.lastClip >= 0)
         Game::logMsg("Mag reload: %s clip %d -> %d (mag %d, reserve %d)", def.name, w.lastClip, clip, w.mag, reserve);

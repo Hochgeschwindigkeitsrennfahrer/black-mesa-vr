@@ -398,6 +398,52 @@ bool Game::SetServerActiveWeaponClip(int expectClip, int newClip, bool allowRais
     return ok;
 }
 
+int Game::ReturnClipToReserve(uint32_t weaponHandle, int keep, int maxClip, int& reserve)
+{
+    // The client list checks the handle's serial: a gun that is gone (stripped,
+    // its index reused) gives 0 here.
+    const int index = ClientIndexFromHandle(weaponHandle);
+    const int playerIndex = m_EngineClient ? m_EngineClient->GetLocalPlayer() : 0;
+    char* weapon = index > 0 ? static_cast<char*>(ServerEntityByIndex(index)) : nullptr;
+    char* player = playerIndex > 0 ? static_cast<char*>(ServerEntityByIndex(playerIndex)) : nullptr;
+    if (!weapon || !player || keep < 0)
+        return 0;
+    int moved = 0;
+    BMVR_TRY
+    {
+        int* clip = reinterpret_cast<int*>(weapon + Offsets::kServerWeapon_Clip1);
+        const int type = *reinterpret_cast<const int*>(weapon + Offsets::kServerWeapon_PrimaryAmmoType);
+        // maxClip + 1: a full magazine and a round in the chamber.
+        if (type >= 0 && type < 32 && *clip > keep && *clip <= maxClip + 1)
+        {
+            int* ammo = reinterpret_cast<int*>(player + Offsets::kServerPlayer_Ammo) + type;
+            // The game's own count has to agree with the field, else it moved.
+            using tGetAmmoCount = int(__thiscall*)(void*, int);
+            void** vt = *reinterpret_cast<void***>(player);
+            const int counted = reinterpret_cast<tGetAmmoCount>(vt[Offsets::kServerPlayer_GetAmmoCountVt / 4])(player, type);
+            if (*ammo != counted)
+                Game::logMsg("Reserve ammo field %d, the game counts %d: not written", *ammo, counted);
+            else if (counted >= 0)
+            {
+                moved = *clip - keep;
+                *ammo += moved;
+                *clip = keep;
+                reserve = *ammo;
+            }
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        moved = 0;
+    }
+    if (moved > 0)
+    {
+        MarkServerEntityChanged(index);
+        MarkServerEntityChanged(playerIndex);
+    }
+    return moved;
+}
+
 // The one place that shortens the game's wait before the next attack: the
 // server weapon's next primary / secondary attack and the player's next
 // attack, cut to now + capSec where they are further ahead (and less than
@@ -2304,6 +2350,15 @@ bool Game::ReadWristHudValues(int& health, int& armor, int& clip, int& reserve, 
         reserve += MagReload::g_DisplayReserveExtra.load(std::memory_order_relaxed);
         if (reserve < 0)
             reserve = 0;
+        // What the player sees (hidden refills counted back), once per change.
+        static void* s_shownWeapon = nullptr;
+        static int s_shownReserve = -1;
+        if (weapon != s_shownWeapon || reserve != s_shownReserve)
+        {
+            s_shownWeapon = weapon;
+            s_shownReserve = reserve;
+            logMsg("Ammo HUD: %d / %d shown", clip, reserve);
+        }
     }
     const int secType = rdInt(weapon, g_nvSecondaryAmmoType);
     if (secType >= 0 && secType < 32 && player && g_nvAmmoBase >= 0)

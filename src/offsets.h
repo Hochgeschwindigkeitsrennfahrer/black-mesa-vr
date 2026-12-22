@@ -513,6 +513,11 @@ public:
     static constexpr int kServerWeapon_HasAnyAmmoVt = 0x418;
     static constexpr int kServerWeapon_PrimaryAmmoType = 0x4D8;
     static constexpr int kServerPlayer_GetAmmoCountVt = 0x44C;
+    // Server player reserve rounds per ammo type, int[32] (datamap "m_iAmmo", 0x708, the same in 26768221
+    // and 27526170). CBaseCombatCharacter::GiveAmmo (player vtable +0x440, 0xF9C10: type <= 0x1F) and
+    // RemoveAmmo (+0x448, 0x1007C0) read and write [player + type * 4 + 0x708]. Neither can give back
+    // rounds: GiveAmmo caps at the maximum and plays the pickup sound, RemoveAmmo ignores counts <= 0.
+    static constexpr int kServerPlayer_Ammo = 0x708;
     // server.dll CWeapon_Shotgun reload start (0x48D0E0, called from its ItemPostFrame 0x48CC20 slot
     // +0x45C when the tube is empty): tube not full and reserve > 0 -> load a shell; else
     // `cmp [edi+0x4E0], 0` (clip1); `jne` (75 18) -> skip; SetSuitUpdate("!HEV_AMO0") +
