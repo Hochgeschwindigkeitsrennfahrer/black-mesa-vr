@@ -1196,7 +1196,7 @@ void VR::TickPropWatch()
     std::snprintf(b, sizeof(b), " ; body (%.1f %.1f %.1f) n (%.2f %.2f %.2f) hooked %d", m_PushBody.x, m_PushBody.y, m_PushBody.z,
         m_SolidPoseN.x, m_SolidPoseN.y, m_SolidPoseN.z, m_SolidPoseHooked ? 1 : 0);
     t += b;
-    std::snprintf(b, sizeof(b), " ; tip travel controller %.2f collision %.2f drawn %.2f", m_CrowbarTravel[0], m_CrowbarTravel[1], m_CrowbarTravel[2]);
+    std::snprintf(b, sizeof(b), " ; tip travel controller %.2f drawn %.2f", m_CrowbarTravel[0], m_CrowbarTravel[1]);
     t += b;
     std::fill(std::begin(m_CrowbarTravel), std::end(m_CrowbarTravel), 0.f);
     // The free hands: how far off the controller they are drawn, and the box around them there.

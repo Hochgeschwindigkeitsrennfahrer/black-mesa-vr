@@ -1270,12 +1270,12 @@ namespace bmvr
     extern bool g_CrowbarFastRefire;
     // A/B (user 2026-12-22: a stuck crowbar tilts and moves the hand):
     // 0 = new (a9ad756): thin parts, the claw catches and drags, the held bar
-    //     turns on toward the controller's angle, the drawn pose is eased.
-    // 1 = hybrid: the same collision, but the angle stops at the contact and
-    //     nothing is eased, as the old hand.
+    //     turns on toward the controller's angle.
+    // 1 = hybrid: the same collision, but the angle stops at the contact.
     // 2 = old: two thick boxes, the guns' movement test, no claw.
-    // Default old (user 2026-12-22): the easing of 0 works in world space, so it
-    // also trails while the player strafes and the hand lags the model.
+    // Default old (user 2026-12-22) until 0 is confirmed in the headset: its bar
+    // trembled, and easing that away made it trail while strafing; it now rests
+    // still by itself and nothing is eased (2026-12-23).
     // Developer row. TODO: keep one and remove the others once compared.
     extern float g_CrowbarCollisionMode;
     // Shotgun slam fire (developer row, off by default, user 2026-12-10):
