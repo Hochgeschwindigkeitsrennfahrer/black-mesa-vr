@@ -4582,7 +4582,7 @@ namespace dxvk {
         float m[16];
         for (uint32_t r = 0; r < 4; r++)
           std::memcpy(m + r * 4, pc[52 + r].data, sizeof(float) * 4);
-        float c[16];
+        float c[20];
         if (bmvr::GodRaySunConstants(eye, pc[10].data, pc[51].data, m, c)) {
           if (ps->bmvrGrSunPs == nullptr) {
             IDirect3DPixelShader9* created = nullptr;
@@ -4600,7 +4600,7 @@ namespace dxvk {
             saved.psSwapped = true;
             SetPixelShader(ps->bmvrGrSunPs.ptr());
             SetShaderConstants<DxsoProgramTypes::PixelShader, D3D9ConstantType::Float>(
-              bmvr::kGodRaySunConstReg, c, 4);
+              bmvr::kGodRaySunConstReg, c, 5);
             any = true;
           }
         }

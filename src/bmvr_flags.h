@@ -937,8 +937,10 @@ namespace bmvr
     // God rays final pass measured on a level plane facing the light instead of
     // in eye UV (src/vr_godrays.h GodRaySunPatchPs). Debug rows, both default
     // off = the game's look:
-    // - GodRayDiscWorld (bmvr_godray_disc_world): the sun disc + its rim, so it
-    //   stays round off the view axis and does not turn with head roll.
+    // - GodRayDiscWorld (bmvr_godray_disc_world): the sun disc + its rim + the
+    //   glow close to it, so it stays round off the view axis and does not turn
+    //   with head roll. Also the suns and moons drawn other ways: the moon sprite
+    //   (particle/moon) and the Xen suns' lens flare layers (hooks.cpp).
     // - GodRayFadeWorld (bmvr_godray_fade_world): how the glow + rays fade with
     //   distance from the light.
     extern bool g_GodRayDiscWorld;
