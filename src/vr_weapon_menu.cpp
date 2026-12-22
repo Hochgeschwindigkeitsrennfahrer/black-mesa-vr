@@ -1143,6 +1143,11 @@ namespace
             "hud_health_overlay.vtf",
             "hud_hev_overlay.vtf",
             "damage_drown.vtf",
+            "damage_burn.vtf",
+            "damage_shock.vtf",
+            "damage_poison.vtf",
+            "damage_radiation.vtf",
+            "damage_paralyze.vtf",
             "ammo_357.vtf",
             "ammo_buckshot.vtf",
             "ammo_bolt.vtf",
@@ -1221,7 +1226,7 @@ namespace
         char name[64]{};
         IDirect3DTexture9* tex = nullptr;
     };
-    constexpr int kHudIconCacheMax = 32;
+    constexpr int kHudIconCacheMax = 48;
     HudIconEntry g_HudIconCache[kHudIconCacheMax]{};
     int g_HudIconCount = 0;
     IDirect3DDevice9* g_HudIconDevice = nullptr;

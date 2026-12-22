@@ -95,12 +95,24 @@ public:
     const char* PumpHalfSound(bool forward);
     void ScanWristHudNetVars();
     bool ReadWristHudValues(int& health, int& armor, int& clip, int& reserve, int& secondary, int& air);
+    // Hazards the player was hurt by in the last few seconds, as the flat HUD's damage
+    // icons (CHudDamageType): HazardBit flags, 0 = none. Fed by the game's TakeDamage user
+    // message (our own hook next to the game's, installed on first use).
+    enum HazardBit : int
+    {
+        kHazardBurn = 1 << 0, kHazardFreeze = 1 << 1, kHazardShock = 1 << 2, kHazardPoison = 1 << 3,
+        kHazardRadiation = 1 << 4,
+        kHazardCount = 5
+    };
+    int RecentHazardMask();
     // False only when m_bWearingSuit resolved and reads 0 (pre-HEV intro).
     bool LocalPlayerHasSuit();
     // Local player m_hViewEntity is set (a point_viewcontrol camera has the
     // view; death, view punch and shakes never set it). False when it cannot
     // be read (offset not found, no player).
     bool ReadLocalPlayerViewEntitySet(bool& set);
+    // Its handle, 0 when none is set.
+    bool ReadLocalPlayerViewEntity(unsigned int& handle);
     // True only when m_bZooming resolved and reads 1 (crossbow scope).
     bool LocalPlayerZooming();
     // -1 if the netvar is missing/retired, otherwise 0 or 1.

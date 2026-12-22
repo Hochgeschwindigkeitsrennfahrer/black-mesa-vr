@@ -66,4 +66,10 @@ namespace bmvr::ladders
     // depth below p up to a little above it. False = the hand is below all
     // the rung props there (rungs that only cover a ladder's top part).
     bool RungAtOrBelow(const char* map, const Vector& p, float flatDist, float depth);
+    // World pose of a server entity from its own and its move parents' local
+    // poses (a child's m_vecAbsOrigin / m_angAbsRotation stay stale after its
+    // parent moves). False when a link is unreadable or a parent holds it by
+    // an attachment. depth = entities in the chain (1 = no parent).
+    bool ServerWorldPose(Game* game, void* ent, Vector& origin, Vector& fwd, Vector& right, Vector& up,
+        int* depth = nullptr);
 }

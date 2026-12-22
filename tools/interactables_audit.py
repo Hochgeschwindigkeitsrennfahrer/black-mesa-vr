@@ -40,7 +40,7 @@ def load_tables():
     val = open(os.path.join(SRC, 'vr_valves.cpp')).read()
     wheels = re.findall(r'\{ "([\w.]+\.mdl)", [-\d.f]+, [-\d.f]+, [-\d.f]+, [-\d.f]+ \}', val)
     levers = {}
-    for n, x, y, z, stick in re.findall(r'\{ "([\w.]+\.mdl)", ([-\d.f]+), ([-\d.f]+), ([-\d.f]+), (true|false) \}', val):
+    for n, x, y, z, stick in re.findall(r'\{ "([\w.]+\.mdl)", ([-\d.f]+), ([-\d.f]+), ([-\d.f]+), (true|false), [^}]*\}', val):
         levers[n] = (float(x.rstrip('f')), float(y.rstrip('f')), float(z.rstrip('f')), stick == 'true')
     if not rungs or not wheels or not levers:
         sys.exit('could not read the model tables from src/ (format changed?)')
@@ -51,7 +51,7 @@ def load_tables():
 RIG = re.compile(r'harrier|manta|boid|teleporter_focus')
 
 # Lever kinds the mod keeps on the game's Use for now (ReadLever).
-LEVER_OFF = {'panel_leverhandle001a.mdl': 'substation breaker: on Use until the mirrored bar line is fixed'}
+LEVER_OFF = {}
 LEVER_DEV = {True: 'Xen stick lever: physical only with the developer row PhysicalXenLevers'}
 
 # ---------------------------------------------------------------- VPK / BSP reading
@@ -566,7 +566,7 @@ class Map:
                 continue
             x, y, z, stick = self.lever_tab[km]
             reasons, info = [], []
-            off = LEVER_OFF.get(km) or (LEVER_DEV[True] if stick else None)
+            off = LEVER_OFF.get(km) or (LEVER_DEV[True] if km == 'jumpplatform_lever.mdl' else None)
             dist = float(d.get('distance', '90') or 90)
             if abs(dist) < 3 or abs(dist) > 270:
                 reasons.append(('throw of %g deg: outside 3..270, the hands skip it' % dist, None))

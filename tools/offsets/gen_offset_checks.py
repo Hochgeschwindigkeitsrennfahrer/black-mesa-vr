@@ -53,7 +53,7 @@ MODULES = {
         kCBaseAnimating_GetAttachmentMatrix kFormatViewModelAttachment kCTauBeam_ViewMuzzle kCTauBeam_WorldBeam
         kCTauBeam_FireTrace kBmBulletFire_Client kWeaponDataLookup_Client kBmWeaponSound_Client kCWeaponGluon_ImpactTrace kCWeaponGluon_BeamUpdate kCGluonBeamFx_SetBeam
         kCGluonBeamFx_Draw kParticleSetControlPoint kParticleMgr_AddEffect kParticleSystemMgr
-        kParticleSystemMgr_Find kClientGpGlobalsPtr kCWeaponRpg_UpdateLaser kCHudCrosshair_Paint
+        kParticleSystemMgr_Find kClientGpGlobalsPtr kClientUserMessagesPtr kCUserMessages_HookMessage kCWeaponRpg_UpdateLaser kCHudCrosshair_Paint
         kCSpriteRenderer_DrawSprite kCSpriteRenderable_Draw kCEnvLaserDot_Draw kSpriteQuad kGetSpriteAxes
         kCurrentViewOriginGlobal kCViewRenderBeams_DrawBeam kClientCurrentViewIdRva kPixelVisQueryAgeCmpRva
         kPixelVisSetAgeCmpRva kPixelVisQueryFractionRva kSaveShotWriterRva kSaveShotNowRva

@@ -14509,7 +14509,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         if (off != 0.f)
             setup.origin.z += off;
         // Physical crouching: the view stays at the real head.
-        setup.origin.z += m_VR->PhysicalCrouchViewOffset(setup.origin.z - off);
+        setup.origin.z += m_VR->PhysicalCrouchViewOffset(setup.origin.z - off - m_VR->m_MirrorCamDz);
         setup.origin.x += shift.x;
         setup.origin.y += shift.y;
     }
@@ -15761,6 +15761,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     } cmdYawNote{ cmd };
     if (m_VR && m_VR->m_IsVREnabled && cmd->command_number)
     {
+        m_VR->UpdateMirrorCamera();
         if (!m_VR->SyncTurnToRestoredYaw(cmd->viewangles.y))
             m_VR->FollowRideYaw(cmd->viewangles.y);
     }
@@ -15917,7 +15918,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         if (!(m_VR->IsGameplayEligible() && EngineInGame() && m_VR->m_HmdPoseValid))
             return;
         auto apply = [&](const QAngle& a) {
-            cmd->viewangles.Init(a.x, a.y, 0.f);
+            // Mirror camera: the body stands in the tram's fixed copy.
+            cmd->viewangles.Init(a.x, a.y - m_VR->m_MirrorCamYaw, 0.f);
             appliedAim = a;
             haveAppliedAim = true;
             m_VR->RememberFireAim(QAngle(a.x, a.y, 0.f));
@@ -16242,7 +16244,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             && !m_VR->MenuGameplayBlocked())
         {
             const Vector hmdVa = m_VR->GetViewAngle();
-            cmd->viewangles.Init(hmdVa.x, hmdVa.y, 0.f);
+            cmd->viewangles.Init(hmdVa.x, hmdVa.y - m_VR->m_MirrorCamYaw, 0.f);
         }
     }
 

@@ -45,6 +45,7 @@ set(BMVR_SOURCES
   src/vr_shotgun_bolt_patch.cpp
   src/vr_arm_clip.cpp
   src/vr_ladder_rungs.cpp
+  src/vr_mirror_camera.cpp
   src/vr_valves.cpp
   src/vr_tram.cpp
   src/vr_carry.cpp

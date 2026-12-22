@@ -65,12 +65,13 @@ namespace
         float radius = 0.f;  // rim radius (collision bounds, in the wheel's plane)
         float depth = 0.f;   // half thickness along the axis
         float rimLine = 0.f; // wheel: radius of the rim tube's centre line (0 = radius - 2)
+        bool knob = false;   // wheel: a dial knob, turned by the wrist (WheelModel::knob); bar = its ridge
         bool locked = false;
         bool lever = false;  // a lever (pivot + handle), not a wheel
         bool stick = false;  // lever: a stick handle, the fist round the stick (else round a bar along the axis)
         int model = -1;      // lever: kLeverModels index (grip tuning)
         Vector grip{};       // lever: the handle's grip point now (world)
-        Vector bar{};        // lever: the handle model's side axis (model +y) now (world): signs the bar direction
+        Vector bar{};        // lever: the line the fist closes round now (world, from the handle's model)
         Vector hF{}, hR{}, hU{};   // lever: the handle prop's own axes now (from its angles); door: the door's
         bool door = false;   // a door (PhysicalDoors): origin = hinge, axis = up, model = kDoorTuneBase + kDoorModels index
         float handleDeg = 0.f;   // door: its handle's turn now (deg down)
@@ -212,6 +213,8 @@ namespace
         Vector origin{};
         float radius = 0.f, depth = 0.f, planeOff = 0.f;
         float rimLine = 0.f;   // rim tube centre line radius (known wheel model), 0 = radius - 2
+        bool knob = false;     // a dial knob (WheelModel::knob): turned by the wrist, not hand round the rim
+        Vector ridge{};        // knob: its ridge across the face now (world, unit): the part the hand holds
         float ang[3]{};
     };
 
@@ -532,7 +535,7 @@ namespace
     {
         int door = 0, button = 0, child = 0;
         int cover = 0;            // the cabinet's cover door prop next to it (kLeverCover), 0 = none
-        bool stick = false;       // stick handle (kLeverModels), drawn g_XenLeverLength bigger
+        bool xen = false;         // Xen stick handle (kLeverModels), drawn g_XenLeverLength bigger
         // Driving state.
         bool held = false;
         bool stuck = false;       // button locked / pivot not closed: does not move
@@ -554,11 +557,18 @@ namespace
     // top): the fist closes round the stick kStickGripIn below the table
     // point, and the model is drawn g_XenLeverLength bigger about its
     // origin (the pivot), the grip point with it.
-    struct LeverModel { const char* name; float x, y, z; bool stick; };
+    // bar: the line the fist closes round, model space (round: across the
+    // arm; stick: along it). xen: a stick drawn g_XenLeverLength bigger and
+    // geared, behind the PhysicalXenLevers row.
+    struct LeverModel { const char* name; float x, y, z; bool stick; float barX, barY, barZ; bool xen; };
     constexpr LeverModel kLeverModels[] = {
-        { "faf_lever_handle.mdl", -1.88f, -7.53f, 17.78f, false },       // lift / power levers (bm_c1a1d ...)
-        { "jumpplatform_lever.mdl", -0.24f, 3.75f, 42.34f, true },       // Xen jump platform / bridge levers
-        { "panel_leverhandle001a.mdl", 1.48f, -0.07f, 7.18f, false },    // substation breakers (bm_c2a1a)
+        { "faf_lever_handle.mdl", -1.88f, -7.53f, 17.78f, false, 0.f, 1.f, 0.f, false },       // lift / power levers (bm_c1a1d ...)
+        { "jumpplatform_lever.mdl", -0.24f, 3.75f, 42.34f, true, 0.f, 0.f, 1.f, true },       // Xen jump platform / bridge levers
+        // Measured 2026-12-22 from the .vvd: the middle of the crossbar (z 7.2..9.5).
+        { "panel_leverhandle001a.mdl", 1.7f, 0.f, 8.3f, false, 0.f, 1.f, 0.f, false },          // breakers (bm_c2a1a, bm_c2a1b console)
+        { "prison_throwswitchlever001.mdl", 0.f, 0.f, 8.f, true, 0.f, 0.f, 1.f, false },        // throw levers: grip part z 4..12.5 (bm_c2a4a/c, Blue Shift cranes)
+        { "c1a2c_fridgelever_lever.mdl", -12.f, 1.3f, 0.f, true, 1.f, 0.f, 0.f, false },        // flat bar x -5..-16 (bm_c1a2c freezer, bm_c2a5b)
+        { "turntable_crank.mdl", 7.8f, 0.f, 8.5f, false, 0.f, 0.f, 1.f, false },                // ball knob on an upright post (bs_c3m1c/d); drawn 90 deg on from the .vvd
     };
     // The cabinet door prop the maps put next to a faf_lever_handle. Its
     // collision block (.phy) is turned 90 deg against the drawn door, as the
@@ -841,10 +851,121 @@ namespace
         float boundsTip = 0.f;    // handle model bounds' reach (log only: the bounds overshoot)
         bool known = false;       // handle model in kLeverModels
         bool stick = false;       // kLeverModels stick handle
+        bool xen = false;         // ... and a Xen one
         int model = -1;           // kLeverModels index
         float originOff = 0.f;    // handle origin's distance from the pivot (log: the scale is about the origin)
         bool locked = false;
+        bool parented = false;    // pivot on a moving parent: posed from the local chain
     };
+
+    // A lever handle prop, read now: its pose in the world and, from its
+    // model alone, where and along which line the fist closes. What it hangs
+    // on (door pivot, button, momentary button) and how that is turned does
+    // not come into it, so one tuning per model fits every placement.
+    struct HandleRead
+    {
+        int model = -1;           // kLeverModels index
+        bool stick = false, xen = false;
+        Vector origin{}, hF{}, hR{}, hU{};
+        Vector grip{}, bar{};
+    };
+
+    // fromChain: the abs fields of a prop under a moved parent are stale.
+    bool ReadHandle(Game* game, void* child, bool fromChain, HandleRead& h)
+    {
+        const void* cm = child ? DataMapOf(child) : nullptr;
+        const char* model = nullptr;
+        if (!cm || !ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4))
+            return false;
+        const LeverModel* lm = nullptr;
+        int i = 0;
+        for (const LeverModel& k : kLeverModels)
+        {
+            bool hit = false;
+            BMVR_TRY { hit = model && std::strstr(model, k.name) != nullptr; }
+            __except (EXCEPTION_EXECUTE_HANDLER) { hit = false; }
+            if (hit)
+            {
+                lm = &k;
+                h.model = i;
+                break;
+            }
+            ++i;
+        }
+        // Xen stick levers stay on the Use button at the game's size unless
+        // PhysicalXenLevers (developer row) is on.
+        if (!lm || (lm->xen && !bmvr::g_PhysicalXenLevers))
+            return false;
+        if (fromChain)
+        {
+            if (!bmvr::ladders::ServerWorldPose(game, child, h.origin, h.hF, h.hR, h.hU))
+                return false;
+        }
+        else
+        {
+            float a[3]{};
+            if (!ReadBytes(child, FieldOf(cm, "m_vecAbsOrigin", kFieldPositionVector), &h.origin, 12)
+                || !ReadBytes(child, FieldOf(cm, "m_angAbsRotation", kFieldVector), a, 12))
+                return false;
+            QAngle::AngleVectors(QAngle(a[0], a[1], a[2]), &h.hF, &h.hR, &h.hU);
+        }
+        const Vector local = h.hF * lm->x - h.hR * lm->y + h.hU * lm->z;
+        h.bar = h.hF * lm->barX - h.hR * lm->barY + h.hU * lm->barZ;
+        h.grip = h.origin + local;
+        h.stick = lm->stick;
+        h.xen = lm->xen;
+        if (lm->xen && FieldOf(cm, "m_flModelScale", kFieldFloat) > 0)
+            h.grip = h.origin + local * bmvr::g_XenLeverLength - local * (kStickGripIn / std::max(1.f, local.Length()));
+        return std::isfinite(h.grip.x + h.grip.y + h.grip.z);
+    }
+
+    // The world axis a change of ent's local angle component turns about
+    // (ang = its local angles): through its move parent, which may be turned.
+    // origin: set too when there is a parent. False: a link is unreadable.
+    bool PivotAxis(Game* game, void* ent, const void* map, const float ang[3], int comp, Vector& axis, Vector& origin, bool& parented)
+    {
+        axis = AxisFor(ang, comp);
+        parented = false;
+        uint32_t ph = 0xFFFFFFFFu;
+        if (!ReadBytes(ent, FieldOf(map, "m_hMoveParent", kFieldEHandle), &ph, 4) || ph == 0xFFFFFFFFu || ph == 0)
+            return true;
+        void* parent = game->ServerEntityByIndex(static_cast<int>(ph & Offsets::kEHandleEntryMask));
+        Vector pO{}, pF{}, pR{}, pU{}, eF{}, eR{}, eU{};
+        if (!parent || !bmvr::ladders::ServerWorldPose(game, parent, pO, pF, pR, pU)
+            || !bmvr::ladders::ServerWorldPose(game, ent, origin, eF, eR, eU))
+            return false;
+        const Vector a = axis;
+        axis = pF * a.x - pR * a.y + pU * a.z;
+        parented = true;
+        return true;
+    }
+
+    // The lever handle a button / momentary button carries (kLeverModels).
+    void* LeverChildOf(Game* game, void* ent, const void* map)
+    {
+        uint32_t h = 0xFFFFFFFFu;
+        ReadBytes(ent, FieldOf(map, "m_hMoveChild", kFieldEHandle), &h, 4);
+        for (int n = 0; n < 8 && h != 0xFFFFFFFFu; ++n)
+        {
+            void* child = game->ServerEntityByIndex(static_cast<int>(h & Offsets::kEHandleEntryMask));
+            const void* cm = child ? DataMapOf(child) : nullptr;
+            if (!cm)
+                return nullptr;
+            const char* model = nullptr;
+            ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4);
+            for (const LeverModel& k : kLeverModels)
+            {
+                bool hit = false;
+                BMVR_TRY { hit = model && std::strstr(model, k.name) != nullptr; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { hit = false; }
+                if (hit)
+                    return child;
+            }
+            h = 0xFFFFFFFFu;
+            ReadBytes(child, FieldOf(cm, "m_hMovePeer", kFieldEHandle), &h, 4);
+        }
+        return nullptr;
+    }
 
     // Door (pivot), its child (handle) and the button, read now.
     LeverRead ReadLever(Game* game, const Lever& l)
@@ -894,6 +1015,25 @@ namespace
             return r;
         Vector fwd{}, right{}, up{};
         QAngle::AngleVectors(QAngle(cAng[0], cAng[1], cAng[2]), &fwd, &right, &up);
+        // Pivot on a moving parent (bm_c1a4c turbine switch: the panel it sits
+        // on swings open 30 deg at map spawn; the bm_c2a1a breaker panels
+        // stand at +18 and -18 deg): the server's abs pose of the pivot and of
+        // the handle stays where it was last computed (user 2026-12-10:
+        // grabbed only by leaning far past the handle), and the local angles
+        // lack the parent's turn (the hand's bar line 18 deg off, mirrored
+        // between the two breaker walls). Pose both from the parents' local
+        // poses. Levers without a parent keep the abs fields.
+        if (!PivotAxis(game, door, dm, r.ang, r.comp, r.axis, r.pivot, r.parented))
+            return r;   // not ok: the lever stays on the Use button
+        HandleRead handle;
+        const bool known = ReadHandle(game, child, r.parented, handle);
+        if (known)
+        {
+            cOrigin = handle.origin;
+            fwd = handle.hF;
+            right = handle.hR;
+            up = handle.hU;
+        }
         r.hF = fwd;
         r.hR = right;
         r.hU = up;
@@ -912,44 +1052,13 @@ namespace
                 for (const Vector& c : corners)
                     r.boundsTip = std::max(r.boundsTip, (c - r.pivot).Dot(out));
         }
-        // Known handle model: its grip point, turned with the handle.
-        const char* model = nullptr;
-        ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4);
-        bool known = false;
-        for (const LeverModel& lm : kLeverModels)
-        {
-            ++r.model;
-            bool hit = false;
-            BMVR_TRY { hit = model && std::strstr(model, lm.name) != nullptr; }
-            __except (EXCEPTION_EXECUTE_HANDLER) { hit = false; }
-            // Xen stick levers stay on the Use button at the game's size
-            // unless PhysicalXenLevers (developer row) is on.
-            if (hit && lm.stick && !bmvr::g_PhysicalXenLevers)
-                break;
-            // Substation breakers stay on the Use button for now (user
-            // 2026-12-08): the hand's bar line, tuned on one cabinet in
-            // bm_c2a1a, looked mirrored on the other wall although both
-            // handles are placed alike. TODO: turn back on once headless
-            // shots of a pull on each wall show the cause (STATE.md).
-            if (hit && !std::strcmp(lm.name, "panel_leverhandle001a.mdl"))
-                break;
-            if (hit)
-            {
-                r.bar = right * -1.f;
-                const Vector local = fwd * lm.x - right * lm.y + up * lm.z;
-                r.grip = cOrigin + local;
-                if (lm.stick && FieldOf(cm, "m_flModelScale", kFieldFloat) > 0)
-                {
-                    const float s = bmvr::g_XenLeverLength;
-                    const Vector dir = local * (1.f / std::max(1.f, local.Length()));
-                    r.grip = cOrigin + local * s - dir * kStickGripIn;
-                    r.stick = true;
-                }
-                r.originOff = (cOrigin - r.pivot).Length();
-                known = true;
-                break;
-            }
-        }
+        // Known handle model: its grip point and bar, turned with the handle.
+        r.model = handle.model;
+        r.bar = handle.bar;
+        r.grip = handle.grip;
+        r.stick = handle.stick;
+        r.xen = handle.xen;
+        r.originOff = (cOrigin - r.pivot).Length();
         // Only known handle models: a rotating part next to a button is
         // otherwise anything (bm_c2a1a: a breaker cabinet's door, with the
         // button itself on it).
@@ -997,7 +1106,7 @@ namespace
     // Rewritten every tick: a handle that leaves the PVS comes back at 1.
     void DrawLeverScale(Game* game, const Lever& l, float scale)
     {
-        if (!l.stick || !l.child)
+        if (!l.xen || !l.child)
             return;
         C_BaseEntity* ce = game->GetClientEntity(l.child);
         if (!ce)
@@ -1024,7 +1133,9 @@ namespace
     // radius, disc half-thickness (units, from the .vvd). bms_valvewheel:
     // stem from the origin to z ~10, rim tube r 11..13 at z 11..13 (centre
     // line r 12), knurls out to 13.5.
-    struct WheelModel { const char* name; float along, radius, rimLine, half; };
+    // along: the disc centre along the model's turning axis (+z, or +x for a
+    // knob); up: a knob's disc centre off its origin along model +z.
+    struct WheelModel { const char* name; float along, radius, rimLine, half; bool knob = false; float up = 0.f; };
     constexpr WheelModel kWheelModels[] = {
         { "bms_valvewheel.mdl", 12.f, 13.5f, 12.f, 1.f },   // bm_c1a1c, bm_c1a2c inserted crank (pdo_crank_inserted)
         // Measured 2026-12-09 from the .vvd (vertex radius / height bands),
@@ -1032,6 +1143,14 @@ namespace
         { "bs_pipe_valvewheel_big.mdl", 4.5f, 18.6f, 17.3f, 1.6f },          // bs_c3m0c steamer boss tank valves
         // Azure Sheep (as_c5map05 gas pipe valves): flat rim r 12..16.5 at z 28.1..30.1.
         { "metal_pipe_001b_valve_handle.mdl", 29.1f, 16.5f, 14.5f, 1.f },
+        // Dial knob on a func_rot_button (bm_c4a1a1 Xen camp airlock doors P1..P4 and the inner
+        // airlock; bm_c1a4b core power / fuel / entry): measured 2026-12-22 from the .vvd (one
+        // bone, idle only): disc in the model's y-z plane, y -3.1..3.1, z -0.36..5.83 (centre
+        // z 2.74), x 2.31..3.12 with a low ridge across it; the maps turn the button about the
+        // knob's +x (checked against all six: the button's move axis = the knob's forward, disc
+        // centre on the button's origin within 0.1 u off the axis). Held by its edge, turned
+        // by the wrist (user 2026-12-22: a posed hand on the knob, not the pointing finger).
+        { "blast_door_switch_button.mdl", 2.72f, 3.1f, 2.9f, 0.4f, true, 2.74f },
     };
 
     const WheelModel* WheelModelOf(const char* model)
@@ -1109,13 +1228,14 @@ namespace
                 continue;
             Vector fwd{}, right{}, up{};
             QAngle::AngleVectors(QAngle(a[0], a[1], a[2]), &fwd, &right, &up);
-            if (fabsf(up.Dot(axis)) < 0.9f)
+            const Vector& own = wm->knob ? fwd : up;   // the model's own turning axis
+            if (fabsf(own.Dot(axis)) < 0.9f)
             {
                 if (log)
-                    Game::logMsg("Valve: entity %d wheel model %s not turned about the valve's axis (%.2f): disc from its bounds", index, name, up.Dot(axis));
+                    Game::logMsg("Valve: entity %d wheel model %s not turned about the valve's axis (%.2f): disc from its bounds", index, name, own.Dot(axis));
                 continue;
             }
-            const Vector disc = o + up * wm->along;
+            const Vector disc = o + own * wm->along + up * wm->up;
             Vector off = disc - bounds.origin;
             const float planeOff = off.Dot(axis);
             off -= axis * planeOff;
@@ -1131,8 +1251,28 @@ namespace
             w.rimLine = wm->rimLine + off.Length();
             w.planeOff = planeOff;
             w.depth = wm->half;
+            w.knob = wm->knob;
+            if (wm->knob)
+                w.ridge = up;   // the ridge runs along the model's +z through the centre
         }
         return found;
+    }
+
+    // The hand's view of a lever handle turning about vi.axis through pivot.
+    void FillLeverInfo(ValveInfo& vi, const HandleRead& h, const Vector& pivot)
+    {
+        vi.origin = pivot;
+        vi.lever = true;
+        vi.stick = h.stick;
+        vi.model = h.model;
+        vi.grip = h.grip;
+        vi.bar = h.bar;
+        vi.hF = h.hF;
+        vi.hR = h.hR;
+        vi.hU = h.hU;
+        Vector g = h.grip - pivot;
+        g -= vi.axis * g.Dot(vi.axis);
+        vi.radius = g.Length();
     }
 
     // A valve that is a button to the game (func_rot_button carrying a wheel
@@ -1148,6 +1288,8 @@ namespace
         bool held = false;
         bool stuck = false;   // locked, used or moving: does not turn
         bool done = false;    // Use sent by this hand
+        bool back = false;    // lever: this pull starts thrown (f 1) and goes to the start (toggle buttons)
+        bool spring = false;  // lever: let go short of kLeverFinish: back to where the pull started
         float f = 0.f;        // 0 start .. 1 end
         float tryDeg = 0.f;
         ULONGLONG lastTryMs = 0, doneMs = 0;
@@ -1161,6 +1303,9 @@ namespace
         float range = 0.f;    // a2 - a1 along w.axis (degrees, signed)
         Vector axis{};        // world
         bool atStart = false; // never used (TS_AT_BOTTOM)
+        bool atEnd = false;   // resting thrown, and the next Use brings it back (toggle)
+        bool lever = false;   // carries a lever handle, not a wheel
+        HandleRead handle;
     };
 
     // A prop parented straight to ent whose model the test accepts.
@@ -1187,6 +1332,15 @@ namespace
     bool CarriesWheel(Game* game, void* ent, const void* map)
     {
         return CarriesModel(game, ent, map, [](const char* m) { return WheelModelOf(m) != nullptr; });
+    }
+
+    // A dial knob button (kWheelModels knob): the hand turns it (RotWheel), no finger press.
+    bool CarriesKnob(Game* game, void* ent, const void* map)
+    {
+        return CarriesModel(game, ent, map, [](const char* m) {
+            const WheelModel* wm = WheelModelOf(m);
+            return wm && wm->knob;
+        });
     }
 
     // A button that is a lever to the player (func_rot_button with a lever
@@ -1374,10 +1528,22 @@ namespace
                 r.range = d;
                 r.w.axis = k;
             }
-        if (!std::isfinite(r.range) || fabsf(r.range) < 30.f || !CarriesWheel(game, ent, map))
+        void* leverChild = LeverChildOf(game, ent, map);
+        if (!std::isfinite(r.range) || fabsf(r.range) < (leverChild ? 10.f : 30.f) || (!leverChild && !CarriesWheel(game, ent, map)))
             return r;   // a plain button does not turn
         r.w.deg = r.w.ang[r.w.axis];
         r.atStart = toggle == kTsAtBottom;
+        if (leverChild)
+        {
+            bool parented = false;
+            r.lever = true;
+            r.atEnd = toggle == kTsAtTop && (r.w.spawnflags & kSfToggle);
+            r.w.moveDist = fabsf(r.range);
+            r.ok = PivotAxis(game, ent, map, r.w.ang, r.w.axis, r.axis, r.w.origin, parented)
+                && ReadHandle(game, leverChild, parented, r.handle)
+                && std::isfinite(r.w.deg) && std::isfinite(r.axis.x + r.axis.y + r.axis.z);
+            return r;
+        }
         // The angles are the parent's (bm_c2a4a's hatch valve hangs on a
         // hatch turned 270 deg): the local axis through the entity's own
         // frame, which is the same vector in local and world terms.
@@ -1850,7 +2016,7 @@ void VR::PhysicalValveServerTick(void* player)
                 continue;
             if (IsValveClass(map))
             {
-                if (valveFieldsBad || !bmvr::g_PhysicalValves)
+                if (valveFieldsBad || !(LeverChildOf(m_Game, ent, map) ? bmvr::g_PhysicalLevers : bmvr::g_PhysicalValves))
                     continue;
                 ResolveFields(map);
                 if (!g_Fields.ok)
@@ -1895,7 +2061,8 @@ void VR::PhysicalValveServerTick(void* player)
                     covers.push_back(Found{ i, o });
                 continue;
             }
-            if (isButton && bmvr::g_PhysicalValves && ReadRotWheel(m_Game, i, Vector{}).ok && SetLocalAnglesFn())
+            if (const RotWheelRead rr = isButton ? ReadRotWheel(m_Game, i, Vector{}) : RotWheelRead{};
+                rr.ok && (rr.lever ? bmvr::g_PhysicalLevers : bmvr::g_PhysicalValves) && SetLocalAnglesFn())
             {
                 RotWheel rw;
                 rw.index = i;
@@ -2073,7 +2240,7 @@ void VR::PhysicalValveServerTick(void* player)
                         l.cover = c.index;
                     }
                 const LeverRead lr = ReadLever(m_Game, l);
-                l.stick = lr.stick;
+                l.xen = lr.xen;
                 if (lr.ok)
                     levers.push_back(l);
             }
@@ -2103,10 +2270,11 @@ void VR::PhysicalValveServerTick(void* player)
             for (const Lever& l : s_levers)
             {
                 const LeverRead r = ReadLever(m_Game, l);
-                Game::logMsg("Physical lever: pivot %d button %d handle %d at (%.0f,%.0f,%.0f) throw %.0f deg about %s (axis %.2f %.2f %.2f), grip %.1f out at (%.1f,%.1f,%.1f) from %s (model bounds reach %.1f, handle origin %.1f from the pivot%s), cover door %d",
+                Game::logMsg("Physical lever: pivot %d button %d handle %d at (%.0f,%.0f,%.0f) throw %.0f deg about %s (axis %.2f %.2f %.2f), grip %.1f out at (%.1f,%.1f,%.1f) from %s (model bounds reach %.1f, handle origin %.1f from the pivot%s%s), cover door %d",
                     l.door, l.button, l.child, r.pivot.x, r.pivot.y, r.pivot.z, r.range,
                     r.comp == 0 ? "pitch" : r.comp == 1 ? "yaw" : "roll", r.axis.x, r.axis.y, r.axis.z, r.radius, r.grip.x, r.grip.y, r.grip.z, "the model table", r.boundsTip,
-                    r.originOff, l.stick ? ", stick, drawn bigger" : l.button == l.door ? ", the pivot is its own button" : "", l.cover);
+                    r.originOff, l.xen ? ", stick, drawn bigger" : l.button == l.door ? ", the pivot is its own button" : "",
+                    r.parented ? ", on a moving parent: posed from its parents" : "", l.cover);
             }
         }
         {
@@ -2134,6 +2302,22 @@ void VR::PhysicalValveServerTick(void* player)
             s_loggedCount = s_valves.size() * 256 + s_rotWheels.size();
             Game::logMsg("Physical valves: %d usable valve wheel(s) on this map, %d more that are buttons to the game",
                 static_cast<int>(s_valves.size()), static_cast<int>(s_rotWheels.size()));
+            auto logLever = [&](int index, const char* kind) {
+                void* ent = m_Game->ServerEntityByIndex(index);
+                const void* map = ent ? DataMapOf(ent) : nullptr;
+                void* child = map ? LeverChildOf(m_Game, ent, map) : nullptr;
+                HandleRead h;
+                if (child)
+                {
+                    const bool ok = ReadHandle(m_Game, child, true, h);
+                    Game::logMsg("Physical lever: entity %d (%s) handle model %d %s, grip at (%.1f,%.1f,%.1f) bar %.2f %.2f %.2f",
+                        index, kind, h.model, ok ? "ok" : "NOT READ, stays on Use", h.grip.x, h.grip.y, h.grip.z, h.bar.x, h.bar.y, h.bar.z);
+                }
+            };
+            for (int index : s_valves)
+                logLever(index, "momentary button");
+            for (const RotWheel& rw : s_rotWheels)
+                logLever(rw.index, "button");
         }
     }
 
@@ -2146,6 +2330,21 @@ void VR::PhysicalValveServerTick(void* player)
         for (const Lever& l : s_levers)
             for (int index : { l.door, l.button, l.child })
                 add(index);
+        // Levers that are buttons / momentary buttons to the game: the box and the handle.
+        auto addWithHandle = [&](int index) {
+            void* ent = m_Game->ServerEntityByIndex(index);
+            const void* map = ent ? DataMapOf(ent) : nullptr;
+            uint32_t h = 0xFFFFFFFFu;
+            if (!map || !LeverChildOf(m_Game, ent, map))
+                return;
+            add(index);
+            if (ReadBytes(ent, FieldOf(map, "m_hMoveChild", kFieldEHandle), &h, 4) && h != 0xFFFFFFFFu)
+                add(static_cast<int>(h & Offsets::kEHandleEntryMask));
+        };
+        for (int index : s_valves)
+            addWithHandle(index);
+        for (const RotWheel& rw : s_rotWheels)
+            addWithHandle(rw.index);
         // Every cover door, also on a cabinet without a lever the hands own:
         // its collision is never where it is drawn.
         for (int index : s_covers)
@@ -2212,7 +2411,8 @@ void VR::PhysicalValveServerTick(void* player)
         if (!ent || !IsValveClass(DataMapOf(ent)))
             continue;
         WheelState w = ReadWheel(ent);
-        WheelFromModel(m_Game, index, ent, playerPos, w);
+        if (!LeverChildOf(m_Game, ent, DataMapOf(ent)))
+            WheelFromModel(m_Game, index, ent, playerPos, w);
         if (!w.ok)
             continue;
         const bool nowHeld = held[0] == index || held[1] == index;
@@ -2351,6 +2551,23 @@ void VR::PhysicalValveServerTick(void* player)
             ValveInfo vi;
             vi.index = index;
             vi.axis = AxisFor(w.ang, w.axis);   // tilted wheels turn about their own axis
+            // A lever handle on it (Blue Shift crane levers): held by the
+            // handle like any lever, not anywhere round a rim the size of its
+            // brush. The turn drives it as it does a wheel.
+            if (void* child = LeverChildOf(m_Game, ent, DataMapOf(ent)))
+            {
+                HandleRead hr;
+                Vector pivot = w.origin;
+                bool parented = false;
+                if (!PivotAxis(m_Game, ent, DataMapOf(ent), w.ang, w.axis, vi.axis, pivot, parented) || !ReadHandle(m_Game, child, parented, hr))
+                    continue;
+                FillLeverInfo(vi, hr, pivot);
+                vi.axisDeg = w.deg;
+                vi.pos = WheelPos(w);
+                vi.locked = w.locked || w.disabled;
+                infos.push_back(vi);
+                continue;
+            }
             vi.origin = w.origin + vi.axis * w.planeOff;
             vi.axisDeg = w.deg;
             vi.pos = WheelPos(w);
@@ -2358,6 +2575,8 @@ void VR::PhysicalValveServerTick(void* player)
             vi.radius = w.radius;
             vi.depth = w.depth;
             vi.rimLine = w.rimLine;
+            vi.knob = w.knob;
+            vi.bar = w.ridge;
             infos.push_back(vi);
         }
     }
@@ -2380,9 +2599,36 @@ void VR::PhysicalValveServerTick(void* player)
         // Used but it never moved (a script refused it): may be tried again.
         if (rw.done && r.atStart && now - rw.doneMs > 3000)
             rw.done = false;
-        const bool stuck = r.w.locked || !r.atStart || rw.done;
+        // A toggle lever rests at either end and is pulled back the same way.
+        if (r.lever && rw.done && (rw.back ? r.atStart : r.atEnd))
+            rw.done = false;
+        if (r.lever && rw.done && (rw.back ? r.atEnd : r.atStart) && now - rw.doneMs > 3000)
+            rw.done = false;
+        const bool stuck = r.w.locked || !(r.atStart || r.atEnd) || rw.done;
+        auto turnTo = [&](float f) {
+            rw.f = f;
+            float a[3];
+            for (int k = 0; k < 3; ++k)
+                a[k] = r.a1[k] + (r.a2[k] - r.a1[k]) * f;
+            SetAngles(ent, a);
+        };
+        const auto progress = [&]() { return rw.back ? 1.f - rw.f : rw.f; };
+        if (rw.spring && !nowHeld)
+        {
+            if (stuck)
+                rw.spring = false;
+            else
+            {
+                const float step = 180.f * dt / fabsf(r.range);
+                turnTo(rw.back ? std::min(1.f, rw.f + step) : std::max(0.f, rw.f - step));
+                if (progress() <= 0.f)
+                    rw.spring = false;
+            }
+        }
         if (nowHeld && (!rw.held || (rw.stuck && !stuck)))
         {
+            rw.spring = false;
+            rw.back = r.atEnd;
             // New grab, or unlocked while held: turns from where it is.
             if (!rw.held && s_logs++ < 40)
                 Game::logMsg("Valve grab: entity %d (button) pos %.3f axis %.2f %.2f %.2f travel %.0f deg%s origin (%.0f,%.0f,%.0f) rim %.1f disc %+.1f +-%.1f",
@@ -2412,20 +2658,22 @@ void VR::PhysicalValveServerTick(void* player)
             const float f = std::clamp(rw.f + pendingDeg / r.range, 0.f, 1.f);
             if (f != rw.f)
             {
-                rw.f = f;
-                float a[3];
-                for (int k = 0; k < 3; ++k)
-                    a[k] = r.a1[k] + (r.a2[k] - r.a1[k]) * f;
-                SetAngles(ent, a);
-                if (f >= 1.f)
+                turnTo(f);
+                if (progress() >= 1.f)
                     use("turned all the way");
             }
         }
         else if (!nowHeld && rw.held)
         {
             rw.held = false;
-            if (!stuck && rw.f >= kLeverFinish)
+            if (!stuck && progress() >= kLeverFinish)
                 use("let go");
+            else if (r.lever && !stuck && progress() > 0.f)
+            {
+                rw.spring = true;
+                if (s_logs++ < 40)
+                    Game::logMsg("Lever: entity %d (button) let go at %.2f: springs back", rw.index, rw.f);
+            }
             else if (s_logs++ < 40)
                 Game::logMsg("Valve release: entity %d (button) pos %.3f", rw.index, RotWheelFrac(r));
         }
@@ -2435,6 +2683,15 @@ void VR::PhysicalValveServerTick(void* player)
             ValveInfo vi;
             vi.index = rw.index;
             vi.axis = r.axis;
+            if (r.lever)
+            {
+                FillLeverInfo(vi, r.handle, r.w.origin);
+                vi.axisDeg = r.w.deg;
+                vi.pos = RotWheelFrac(r);
+                vi.locked = stuck;
+                infos.push_back(vi);
+                continue;
+            }
             vi.origin = r.w.origin + r.axis * r.w.planeOff;
             vi.axisDeg = r.w.deg;
             vi.pos = RotWheelFrac(r);
@@ -2442,6 +2699,8 @@ void VR::PhysicalValveServerTick(void* player)
             vi.radius = r.w.radius;
             vi.depth = r.w.depth;
             vi.rimLine = r.w.rimLine;
+            vi.knob = r.w.knob;
+            vi.bar = r.w.ridge;
             infos.push_back(vi);
         }
     }
@@ -2498,7 +2757,7 @@ void VR::PhysicalValveServerTick(void* player)
             else if (!l.done && pendingIndex == index && pendingDeg != 0.f)
             {
                 // Stick levers geared (XenLeverGain): less hand travel.
-                const float gain = l.stick ? bmvr::g_XenLeverGain : 1.f;
+                const float gain = l.xen ? bmvr::g_XenLeverGain : 1.f;
                 float f = l.f + gain * pendingDeg / r.range;
                 f = f < 0.f ? 0.f : (f > 1.f ? 1.f : f);
                 if (f != l.f)
@@ -3021,6 +3280,7 @@ void VR::PhysicalValveStep()
     const Vector eye = GetViewOrigin(body);
     bool valid[2]{};
     Vector world[2]{};
+    QAngle ctrlAng[2]{};   // world angles (as the push buttons use them): a knob's twist
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         valid[0] = m_LeftControllerTrackingValid;
@@ -3029,7 +3289,34 @@ void VR::PhysicalValveStep()
             world[0] = ControllerTrackingToWorld(body, m_LeftControllerPosAbs);
         if (valid[1])
             world[1] = ControllerTrackingToWorld(body, m_PhysicalRightPosAbs);
+        ctrlAng[0] = m_LeftControllerAngAbs;
+        ctrlAng[1] = m_PhysicalRightAngAbs;
     }
+    // Knob: controller axis `ref` (0 up, 1 right, 2 forward) in the knob's
+    // plane (unit); its length there before normalising in `len`.
+    auto twistAxis = [&](int h, const Vector& axis, int ref, float& len) {
+        Vector f{}, r{}, u{};
+        QAngle::AngleVectors(ctrlAng[h], &f, &r, &u);
+        Vector d = ref == 0 ? u : ref == 1 ? r : f;
+        d -= axis * d.Dot(axis);
+        len = VectorNormalize(d);
+        return d;
+    };
+    // Knob: the controller axis most square to the knob's axis (its roll is the turn).
+    auto twistPick = [&](int h, const Vector& axis, ValvePin& pin) {
+        float best = -1.f;
+        for (int k = 0; k < 3; ++k)
+        {
+            float len = 0.f;
+            const Vector d = twistAxis(h, axis, k, len);
+            if (len > best)
+            {
+                best = len;
+                pin.twistRef = k;
+                pin.twistPrev = d;
+            }
+        }
+    };
     auto findInfo = [&](int index) -> const ValveInfo* {
         for (const ValveInfo& v : infos)
             if (v.index == index)
@@ -3083,13 +3370,17 @@ void VR::PhysicalValveStep()
             return (hand - v.grip).LengthSqr() < kLeverGrabHu * kLeverGrabHu;
         float radius = 0.f, along = 0.f;
         planeDir(v, hand, radius, along);
+        // Knob: anywhere on it (the wrist turns it, not the hand round the hub).
+        if (v.knob)
+            return radius < v.radius + 3.f && fabsf(along) < v.depth + 5.f;
         // Not at the hub: no leverage there (and its direction is noisy).
         return v.radius > 2.f && radius > std::max(3.f, 0.35f * v.radius) && radius < v.radius + 4.f
             && fabsf(along) < v.depth + 5.f;
     };
 
     // Glove axis at the held point: along the rim (wheel), the handle bar =
-    // the pivot axis (lever), the stick pivot -> grip (stick lever). Its
+    // the pivot axis (lever), the stick itself (stick lever), both from the
+    // handle's model. Its
     // sign only follows the wheel's turn: WrapGloveOnRung picks the way
     // round from the hand's knuckle line. (A "thumb toward the body" sign
     // flipped twice per turn where the rim point passes nearest/farthest
@@ -3101,7 +3392,9 @@ void VR::PhysicalValveStep()
         Vector radial = rim - v.origin;
         radial -= v.axis * radial.Dot(v.axis);
         VectorNormalize(radial);
-        return v.stick ? radial : v.lever ? v.axis : CrossProduct(v.axis, radial);
+        if (v.knob && v.bar.LengthSqr() > 0.25f)
+            return v.bar;   // knob: along its ridge (thumb one side, fingers the other)
+        return v.lever ? v.bar : CrossProduct(v.axis, radial);
     };
 
     // Gun hand: as on ladders (LadderGunHand): 0 = holstered for the turn
@@ -3312,12 +3605,31 @@ void VR::PhysicalValveStep()
                     }
                 float radius = 0.f, along = 0.f;
                 const Vector cur = planeDir(*v, world[h], radius, along);
-                if (radius > 1.f && !v->door && !v->tram)   // doors: their own swing above (sent absolute)
+                if ((radius > 1.f || pin.knob) && !v->door && !v->tram)   // doors: their own swing above (sent absolute)
                 {
+                    if (pin.knob)
+                    {
+                        // Knob: the controller's roll about the knob's axis
+                        // (user 2026-12-22: turned by a turn of the hand, not
+                        // pressed). The axis read is re-picked when the hand
+                        // tips it near the knob's axis (its turn gets noisy).
+                        float len = 0.f;
+                        const Vector now = twistAxis(h, v->axis, pin.twistRef, len);
+                        if (len < 0.4f)
+                            twistPick(h, v->axis, pin);
+                        else
+                        {
+                            turn[h] = atan2f(v->axis.Dot(CrossProduct(pin.twistPrev, now)), pin.twistPrev.Dot(now)) * 57.2958f;
+                            pin.twistPrev = now;
+                        }
+                    }
+                    else
+                    {
                     // Adapted from HL2VR (server/buttons.cpp, CMomentaryRotButton::HandMoveThink)
                     const float det = v->axis.Dot(CrossProduct(pin.prevDir, cur));
                     const float dot = pin.prevDir.Dot(cur);
                     turn[h] = atan2f(det, dot) * 180.f / 3.14159265f;
+                    }
                     pin.prevDir = cur;
                     // Wheels: one grip turns only as far as a wrist and arm
                     // reach (ValveHandTurnDeg either way from the grab); past
@@ -3410,6 +3722,12 @@ void VR::PhysicalValveStep()
         {
             float radius = 0.f, along = 0.f;
             pin.prevDir = planeDir(*at, world[h], radius, along);
+            pin.knob = at->knob && !at->lever && !at->door;
+            if (pin.knob)
+            {
+                twistPick(h, at->axis, pin);
+                radius = std::max(radius, 3.f);
+            }
             if (radius > 2.f)
             {
                 pin.valid = true;
@@ -3419,6 +3737,11 @@ void VR::PhysicalValveStep()
                 // own half thickness). Lever: on the handle's grip point.
                 const float rim = at->rimLine > 3.f ? at->rimLine : at->radius - 2.f > 3.f ? at->radius - 2.f : radius;
                 pin.offset = at->lever ? at->grip - at->origin : pin.prevDir * rim;
+                // Knob: held by the ridge across its face (user 2026-12-22: thumb one side,
+                // fingers the other; not by the edge): on its centre line, half the knob's
+                // depth out on the player's side.
+                if (pin.knob)
+                    pin.offset = ((eye - at->origin).Dot(at->axis) >= 0.f ? at->axis : at->axis * -1.f) * (0.5f * at->depth);
                 pin.lever = at->lever;
                 pin.stick = at->stick;
                 pin.model = at->model;
@@ -3452,14 +3775,15 @@ void VR::PhysicalValveStep()
                 {
                     lever_tune::NoteHeld(at->model);
                     // lever_tune frame: the arm from the pivot axis out to the
-                    // grip, and the bar = the pivot axis signed by the handle
-                    // model's side (the map's door angles give either sign).
+                    // grip, and the bar from the handle's model (a stick's
+                    // line runs along the arm: there the pivot axis, signed by
+                    // the model's side axis).
                     Vector arm = pin.offset - at->axis * pin.offset.Dot(at->axis);
                     if (VectorNormalize(arm) < 0.5f)
                         arm = Vector(0.f, 0.f, 1.f);
-                    const float side = at->bar.Dot(at->axis);
+                    const float side = at->hR.Dot(at->axis);
                     pin.leverOut0 = pin.leverOut = arm;
-                    pin.leverBar0 = pin.leverBar = side < 0.f ? at->axis * -1.f : at->axis;
+                    pin.leverBar0 = pin.leverBar = !at->stick ? at->bar : side > 0.f ? at->axis * -1.f : at->axis;
                     const Vector* hb[3] = { &at->hF, &at->hR, &at->hU };
                     for (int k = 0; k < 3; ++k)
                     {
@@ -3486,9 +3810,10 @@ void VR::PhysicalValveStep()
                     Game::logMsg("Valve grab: weapon holstered%s", gunHandMode == 0 ? "" : " (stays holstered)");
                 }
                 if (s_logs++ < 60)
-                    Game::logMsg("%s: %s hand grabs entity %d (radius %.1f of %.1f, %.1f off the plane, pos %.3f%s)",
+                    Game::logMsg("%s: %s hand grabs entity %d (radius %.1f of %.1f, %.1f off the plane, pos %.3f%s%s) at (%.1f,%.1f,%.1f)",
                         at->lever ? "Lever" : "Valve", h == 0 ? "left" : "right", at->index, radius, at->radius, along, at->pos,
-                        at->locked ? ", locked" : "");
+                        at->locked ? ", locked" : "", pin.knob ? ", knob: turned by the wrist" : "",
+                        at->lever ? at->grip.x : at->origin.x, at->lever ? at->grip.y : at->origin.y, at->lever ? at->grip.z : at->origin.z);
             }
         }
         m_ValveTouch[h].store(touch || pin.valid, std::memory_order_release);
@@ -4967,7 +5292,8 @@ namespace
             const char* model = nullptr;
             Vector at{};
             if (!ClassIs(map, "CDynamicProp") || !ReadBytes(ent, FieldOf(map, "m_ModelName", kFieldModelName), &model, 4)
-                || !WheelModelOf(model) || !ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &at, 12))
+                || !WheelModelOf(model) || WheelModelOf(model)->knob
+                || !ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &at, 12))
                 continue;
             out.push_back(at);
         }
@@ -5054,7 +5380,8 @@ void VR::PhysicalButtonServerTick(void* player)
                 continue;
             if (std::any_of(wheels.begin(), wheels.end(),
                     [&](const Vector& w) { return ButtonDistance(b, w) < kWheelButtonHu; })
-                || CarriesLever(m_Game, ent, DataMapOf(ent)))
+                || CarriesLever(m_Game, ent, DataMapOf(ent))
+                || (bmvr::g_PhysicalValves && CarriesKnob(m_Game, ent, DataMapOf(ent))))
             {
                 ++s_wheelSkipped;
                 continue;
