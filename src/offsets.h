@@ -325,6 +325,10 @@ public:
     // "turn_speed" / "turn_lever" pose parameters from the tram's m_flSpeed / m_maxSpeed. Hooked: the hand-held lever
     // goes over it. thiscall, no arguments.
     static constexpr uint32_t kClientTramPoseRva = 0x220040;
+    // server.dll CBaseEntity::SetLocalOrigin(const Vector&), thiscall, ret 4 (stable 26768221, 2026-12-22): the only user
+    // of "Bad SetLocalOrigin(%f,%f,%f) on %s"; range check, compare with m_vecOrigin +0x308, InvalidatePhysicsRecursive(1),
+    // network change, write. Puts a player a tram drove out from under back on it (vr_tram.cpp HoldRider).
+    static constexpr uint32_t kServerSetLocalOriginRva = 0x11AE10;
     // server.dll CFuncTrackTrain (stable 26768221, 2026-12-22). m_flDesiredSpeed: SendProp push 0x404 at 0x3215E9.
     // Driver (raw player pointer): stored by CFuncTrackTrain::Use (0x2A1E00) at 0x2A1F5E, mov [esi+0x428], eax; the
     // tram prop's think (0x3456E0) stops the tram when that player is off it and 128 u away.

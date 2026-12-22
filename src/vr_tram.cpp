@@ -594,3 +594,134 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
     if (!held && !waiting)
         g_Ask = false;    // let go, and the tram has it: it drives on
 }
+
+void TramLever::HoldRider(Game* game, void* player)
+{
+    using tSetLocalOrigin = void(__thiscall*)(void*, const Vector&);
+    static tSetLocalOrigin s_set = nullptr;
+    static int s_state = 0;
+    static const void* s_tram = nullptr;   // the tram stood on, and as of the last look:
+    static Vector s_at{};                  // the player's place on it
+    static Vector s_me{}, s_to{};          // the player and the tram in the world
+    static ULONGLONG s_ms = 0;
+    static int s_run = 0, s_logs = 0;      // ticks held in a row
+    if (!bmvr::g_TramHoldRider || !game || !player)
+    {
+        s_tram = nullptr;
+        return;
+    }
+    if (!s_state)
+    {
+        char* base = reinterpret_cast<char*>(GetModuleHandleA("server.dll"));
+        static const unsigned char kBytes[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10, 0xF3, 0x0F, 0x10, 0x05 };
+        unsigned char b[sizeof(kBytes)]{};
+        const bool ok = base && ReadAt(base, Offsets::kServerSetLocalOriginRva, b) && !std::memcmp(b, kBytes, sizeof(kBytes));
+        s_state = ok ? 1 : -1;
+        if (ok)
+            s_set = reinterpret_cast<tSetLocalOrigin>(base + Offsets::kServerSetLocalOriginRva);
+        else
+            Game::noteMissingOffset("server SetLocalOrigin (trams hold you on slopes)");
+        Game::logMsg("Tram slopes: server SetLocalOrigin %s", ok ? "ok" : "bytes differ: not held");
+    }
+    if (s_state != 1)
+        return;
+    // What the player stands on: the tram, or a part of it.
+    const void* pm = DataMapOf(player);
+    uint32_t ground = 0xFFFFFFFFu, parent = 0xFFFFFFFFu;
+    Vector me{}, vel{};
+    if (!pm || !ReadAt(player, FindField(pm, "m_hGroundEntity", kFieldEHandle), ground)
+        || !ReadAt(player, FindField(pm, "m_hMoveParent", kFieldEHandle), parent)
+        || !ReadAt(player, FindField(pm, "m_vecAbsOrigin", kFieldPositionVector), me)
+        || !ReadAt(player, FindField(pm, "m_vecVelocity", kFieldVector), vel))
+    {
+        s_tram = nullptr;
+        return;
+    }
+    void* tram = nullptr;
+    const void* tm = nullptr;
+    if (parent == 0xFFFFFFFFu)   // parented to something: carried anyway
+        for (uint32_t h = ground, k = 0; h != 0xFFFFFFFFu && k < 3 && !tram; ++k)
+        {
+            void* e = game->ServerEntityByIndex(static_cast<int>(h & kHandleEntityMask));
+            const void* m = e ? DataMapOf(e) : nullptr;
+            h = 0xFFFFFFFFu;
+            if (!m)
+                break;
+            if (DataMapChainHas(m, "CFuncTrackTrain"))
+            {
+                tram = e;
+                tm = m;
+            }
+            else if (!ReadAt(e, FindField(m, "m_hMoveParent", kFieldEHandle), h))
+                break;
+        }
+    Vector to{};
+    float ta[3]{};
+    if (!tram || !ReadAt(tram, FindField(tm, "m_vecAbsOrigin", kFieldPositionVector), to)
+        || !ReadAt(tram, FindField(tm, "m_angAbsRotation", kFieldVector), ta))
+    {
+        s_tram = nullptr;
+        return;
+    }
+    Vector f{}, r{}, u{};
+    QAngle::AngleVectors(QAngle(ta[0], ta[1], ta[2]), &f, &r, &u);
+    const Vector d = me - to;
+    const Vector at(d.Dot(f), -d.Dot(r), d.Dot(u));
+    const ULONGLONG now = GetTickCount64();
+    const Vector ride = to - s_to;
+    const float rode = ride.Length();
+    if (s_tram == tram && rode < 0.05f)
+        return;   // no server tick since, or standing still
+    const bool follows = s_tram == tram && now - s_ms < 250 && rode < 40.f;
+    // Left behind: the tram went on, the player did not, and did not walk either.
+    const Vector went = me - s_me;
+    const bool left = follows && rode > 0.5f && went.Dot(ride) < 0.25f * rode * rode
+        && vel.x * vel.x + vel.y * vel.y < 40.f * 40.f;
+    s_tram = tram;
+    s_to = to;
+    s_ms = now;
+    // The player's box stays upright: on a floor tipped by the pitch its corner
+    // (half width 16) sits this much lower than its middle.
+    const float corner = 16.f * tanf(std::min(45.f, fabsf(ta[0])) / 57.29578f);
+    static float s_rest = 6.7f;            // height on the level floor
+    static float s_backed = 0.f;           // stepped back so far on this slope
+    static ULONGLONG s_leftMs = 0;
+    if (left && s_run < 200)
+    {
+        // Up off the tipping floor, and toward the middle of the tram, clear of
+        // the console (or the railing, tipping the other way): 9 u does at 18 deg.
+        constexpr float kMiddle = -10.f, kBack = 2.f, kBackMax = 9.f;
+        if (now - s_leftMs > 1000)
+            s_backed = 0.f;
+        s_leftMs = now;
+        Vector put = s_at;
+        if (s_backed < kBackMax)
+        {
+            put.x += put.x > kMiddle ? -kBack : kBack;
+            s_backed += kBack;
+        }
+        put.z = std::max(put.z, s_rest + corner + 0.5f);
+        const Vector w = to + f * put.x - r * put.y + u * put.z;
+        BMVR_TRY { s_set(player, w); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { s_state = -1; }
+        if (!s_run && s_logs++ < 40)
+            Game::logMsg("Tram slopes: left behind at (%.1f %.1f %.1f) on the tram, pitch %.1f: put back", s_at.x, s_at.y, s_at.z, ta[0]);
+        ++s_run;
+        s_at = put;
+        s_me = w;
+        return;
+    }
+    if (s_run && s_logs < 80)
+    {
+        ++s_logs;
+        Game::logMsg("Tram slopes: %s after %d ticks, at (%.1f %.1f %.1f), pitch %.1f", left ? "given up" : "carried again", s_run, at.x, at.y, at.z, ta[0]);
+    }
+    if (!left)
+    {
+        s_run = 0;
+        if (fabsf(ta[0]) < 0.2f && fabsf(vel.z) < 1.f)
+            s_rest = at.z;
+    }
+    s_at = at;
+    s_me = me;
+}

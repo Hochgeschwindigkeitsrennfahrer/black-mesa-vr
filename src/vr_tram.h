@@ -39,6 +39,11 @@ namespace TramLever
     // The game has just posed a tram's lever from its speed: ours goes over it.
     void AfterGamePose(void* clientEnt);
 
+    // Between server ticks: a tram that tips onto a slope overlaps the box of a
+    // player standing at its console; the game then leaves the player where they
+    // are and drives out from under them, to the rear railing (stock bug, bm_c2a2a).
+    // Put back where they stood on it, a little further from the console.
+    void HoldRider(Game* game, void* player);
     // Between server ticks: find trams, read and set the speed.
     void ServerTick(Game* game, void* player, bool on);
 }

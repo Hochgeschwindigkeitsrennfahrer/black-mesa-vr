@@ -15833,6 +15833,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         void* serverPlayer = m_Game && m_Game->m_EngineClient
             ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
         m_VR->PhysicalValveServerTick(serverPlayer);
+        TramLever::HoldRider(m_Game, serverPlayer);
         TramLever::ServerTick(m_Game, serverPlayer, bmvr::g_PhysicalLevers && bmvr::g_PhysicalTramLever);
         m_VR->PhysicalCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();

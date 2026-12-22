@@ -1351,6 +1351,9 @@ namespace bmvr
     extern bool g_PhysicalLevers;
     // With physical levers: the orange rail trams' speed lever too (developer row, default on; vr_tram.cpp, 2026-12-22).
     extern bool g_PhysicalTramLever;
+    // Rail trams tipping onto a slope keep a player who touches the console aboard (vr_tram.cpp HoldRider; stock Black
+    // Mesa drives out from under them, to the rear railing). Developer row, default on (2026-12-22).
+    extern bool g_TramHoldRider;
     // Physical doors (player row, BETAS, default off; first pass 2026-12-18,
     // vr_valves.cpp): grip a door's lever handle, push it down, then swing
     // the door by hand; it stays where it is let go. Single prop doors with
