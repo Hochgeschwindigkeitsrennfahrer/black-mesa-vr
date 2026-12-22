@@ -2631,15 +2631,17 @@ namespace
     // panel's own rows (left column, what they do at the right) through a layout
     // of its own, plus big choice cards and Back / Skip / Next. Clicks on rows
     // take the normal path, so a page and its tab cannot disagree.
-    enum WizPage { kWizWelcome, kWizMovement, kWizComfort, kWizGuns, kWizControls, kWizReady, kWizPages };
+    enum WizPage { kWizWelcome, kWizMovement, kWizComfort, kWizGuns, kWizControls, kWizGestures, kWizReady, kWizPages };
     static_assert(kWizGuns == 3, "WizNeedsGunPick");
-    const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "MOVEMENT", "COMFORT", "GUNS", "CONTROLS", "READY" };
+    const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "MOVEMENT", "COMFORT", "GUNS", "CONTROLS", "GESTURES", "READY" };
     const char* const kWizIntro[kWizPages] = {
         nullptr,   // WizIntro: names the pointing hand
         "How do you want to turn and walk?",
         "Get comfortable. Not sure about one? The settings shown now are fine for most players.",
         "How much of handling a gun do you want to do yourself?",
         "These are your buttons. Click a line in a card to change what it does, or pick another preset.",
+        "Spots on your body: bring a hand to one and squeeze the grip. A spot lights up here while your hand is in it.\n"
+        "Click a line to change what it does. Spot in the wrong place? Hold the grip in it and move it.",
         "You are all set. Good to know:",
     };
     // The pointer is on the gun hand, so it changes sides with the first choice.
@@ -2683,8 +2685,8 @@ namespace
     constexpr int kWizRowPitch = 112;
     constexpr int kWizNavH = 88;
     // READY page: "<button>" + what it does; filled on the game thread when the page opens.
-    struct WizReadyLine { char button[64]; const char* what; };
-    WizReadyLine g_WizReady[4] = {};
+    struct WizReadyLine { char button[64]; char what[160]; };
+    WizReadyLine g_WizReady[5] = {};
 
     bool WizHasCards(int page) { return page == kWizWelcome || page == kWizMovement || page == kWizGuns; }
     int WizRowsY(int page) { return WizHasCards(page) ? kWizCardY + kWizCardH + 72 : kContentTop + 32; }
@@ -2764,6 +2766,18 @@ namespace
                     cy[col] += RowHeight(r);
                 }
                 y = (std::max)(cy[0], cy[1]);
+            }
+            if (p == kWizGestures)
+            {
+                // The GESTURES tab's body figure with its cards, both columns.
+                for (int i = 0; i < n; ++i)
+                    if (rows[i].kind == RowKind::GestureFigure)
+                    {
+                        l.tab[i] = 0;
+                        l.col[i] = rows[i].fmt && rows[i].fmt[0] == 'R' ? 1 : 0;
+                        l.top[i] = y;
+                    }
+                y += kGestureFigureH;
             }
             content = (std::max)(content, y);
         }
@@ -4234,7 +4248,7 @@ namespace
             int y = kContentTop + 48;
             for (const WizReadyLine& l : g_WizReady)
             {
-                if (!l.what)
+                if (!l.what[0])
                     continue;
                 c.text(l.button, 40, y, 760, y + 64, kAmber, 38, true, DT_LEFT);
                 lines(l.what, 780, c.w - 40, y + 32, 42, 34, false, kText, DT_LEFT);
@@ -5160,6 +5174,7 @@ void VR::ShowSetupWizardPage(int page)
     {
         static const struct { bmvr::BindAction action; const char* what; } kLines[] = {
             { bmvr::BindAction::VrSettings, "Opens the VR menu: every setting, also the ones you just picked." },
+            { bmvr::BindAction::Pause, "Pause menu: save, load, the game's own options and quit." },
             { bmvr::BindAction::WeaponMenu, "Weapon menu: point at a weapon and let go to take it." },
             { bmvr::BindAction::Use, "Use: buttons, doors, chargers, picking things up." },
         };
@@ -5169,16 +5184,34 @@ void VR::ShowSetupWizardPage(int page)
             const char* label = nullptr;
             int hand = 0;
             bool hold = false;
-            if (!FindBoundButton(l.action, l.action != bmvr::BindAction::Use, label, hand, hold) || !label)
+            if (!FindBoundButton(l.action, l.action == bmvr::BindAction::VrSettings || l.action == bmvr::BindAction::WeaponMenu,
+                    label, hand, hold) || !label)
                 continue;
-            _snprintf(g_WizReady[n].button, sizeof(g_WizReady[n].button) - 1, "%s %s (%s hand)",
-                hold ? "Hold" : "Press", label, hand == 0 ? "left" : "right");
-            g_WizReady[n++].what = l.what;
+            WizReadyLine& out = g_WizReady[n++];
+            const char* side = hand == 0 ? "left" : "right";
+            strncpy_s(out.what, l.what, _TRUNCATE);
+            // The fire button is Use too while the gun hand holds no gun (rightUse in vr.cpp).
+            const char* fire = nullptr;
+            int fireHand = 0;
+            bool fireHold = false;
+            if (l.action == bmvr::BindAction::Use
+                && FindBoundButton(bmvr::BindAction::Fire, false, fire, fireHand, fireHold) && fire && fireHand != hand)
+            {
+                const char* fireSide = fireHand == 0 ? "left" : "right";
+                if (std::strcmp(fire, label) == 0 && fireHold == hold)
+                {
+                    side = "either";
+                    _snprintf_s(out.what, _TRUNCATE, "%s\nYour %s hand can do this only while it holds no gun.", l.what, fireSide);
+                }
+                else
+                    _snprintf_s(out.what, _TRUNCATE, "%s\n%s (%s hand) does this too while that hand holds no gun.", l.what, fire, fireSide);
+            }
+            _snprintf_s(out.button, _TRUNCATE, "%s %s (%s hand)", hold ? "Hold" : "Press", label, side);
         }
         strncpy_s(g_WizReady[n].button, "Run setup again", _TRUNCATE);
-        g_WizReady[n++].what = "In the VR menu under General, whenever you want to go through this again.";
+        strncpy_s(g_WizReady[n++].what, "In the VR menu under General, whenever you want to go through this again.", _TRUNCATE);
         for (; n < static_cast<int>(std::size(g_WizReady)); ++n)
-            g_WizReady[n].what = nullptr;
+            g_WizReady[n].what[0] = 0;
     }
     g_Wiz = page;
     m_SettingsHover = -1;
@@ -5535,7 +5568,8 @@ void VR::UpdateSettingsPanel()
                 if (rows[i].kind == RowKind::Tab)
                     ++t;
                 const Row& rr = rows[i];
-                if (rr.kind == RowKind::Tab || IsHeading(rr.kind) != (pass == 1) || (g_Wiz >= 0 && !RowVisible(i) && !(g_Wiz == kWizControls && rr.kind == RowKind::Bind)))
+                if (rr.kind == RowKind::Tab || IsHeading(rr.kind) != (pass == 1) || (g_Wiz >= 0 && !RowVisible(i) && !(g_Wiz == kWizControls && rr.kind == RowKind::Bind)
+                    && !(g_Wiz == kWizGestures && rr.kind == RowKind::Choice && IsGestureSlotRow(rr))))
                     continue;
                 const bool hit = (rr.label && _stricmp(rr.label, want.c_str()) == 0)
                     || (rr.kind == RowKind::Bind && (_stricmp(BindRowLabel(rr).c_str(), want.c_str()) == 0
