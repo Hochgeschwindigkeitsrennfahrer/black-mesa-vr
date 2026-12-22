@@ -34,9 +34,15 @@ namespace
     constexpr float kArm = 10.2f;            // pivot to the bar's centre
     constexpr float kRestDeg = 21.5f;        // the arm at rest, back from straight up
     constexpr float kThrowDeg = 26.f;        // each way
-    constexpr float kDead = 0.12f;           // this near the middle = neutral
     constexpr float kReverse = 0.33f;        // full back = this share of the top speed (flat play's)
     constexpr float kNearHu = 192.f;
+    constexpr float kLevelStick = 0.03f;     // a step holds on this far past the halfway point to the next
+    // Pinned (a hand on the lever): the player's middle no closer to the console
+    // than this, in the prop's frame (its front = -y). The console's face is at
+    // y -62, the box reaches 16 u, 22.6 with the tram at 45 deg (it never turns),
+    // and an uphill console tips ~9 u toward the player at 18 deg.
+    constexpr float kPinFrontY = -36.f;
+    constexpr float kPinEaseHu = 40.f;       // stepped back to there at this speed (u/s); the view stays
     constexpr int kSfNoControl = 2, kSfForwardOnly = 4;   // SF_TRACKTRAIN_*
     constexpr int kPoseParam = 1;            // "turn_lever"
     constexpr int kHandleEntityMask = 0x1FFF;
@@ -61,34 +67,41 @@ namespace
     float g_Drawn = 0.f;           // the lever as drawn, -1 (back) .. 1 (front)
     bool g_HaveDrawn = false;
     int g_DrawnProp = 0;
-    int g_Zone = 0;
+    int g_Level = 0;               // the speed step the held lever is on, -1 .. 3
+    bool g_Pinned = false;         // HoldRider holds the player to their place (g_PinProp)
+    int g_PinProp = 0;
     // Asked for by a hand; kept after the let-go until the tram has it.
     bool g_Ask = false;
     float g_AskSpeed = 0.f;
 
-    float LeverToSpeed(float lever)
-    {
-        const float a = fabsf(lever);
-        if (a <= kDead)
-            return 0.f;
-        const float f = std::min(1.f, (a - kDead) / (1.f - kDead));
-        return lever > 0.f ? f : -f * kReverse;
-    }
+    // The game's own steps (CFuncTrackTrain::Use): back, stop, 1/3, 2/3, full.
+    float LevelSpeed(int level) { return level < 0 ? -kReverse : level / 3.f; }
+    float LevelLever(int level) { return level < 0 ? -1.f : level / 3.f; }
+    // Where the lever stands for a speed (the map can set any).
     float SpeedToLever(float speed)
     {
-        const float f = std::min(1.f, speed >= 0.f ? speed : -speed / kReverse);
-        if (f < 0.005f)
-            return 0.f;
-        return (kDead + f * (1.f - kDead)) * (speed > 0.f ? 1.f : -1.f);
+        return std::clamp(speed >= 0.f ? speed : speed / kReverse, -1.f, 1.f);
     }
-    // Neutral, then a notch at each third of the travel (flat play's steps).
-    int Zone(float lever)
+    // The step nearest to the lever; the current one keeps a little more room.
+    int LevelAt(float lever, int current)
     {
-        const float f = fabsf(LeverToSpeed(lever)) / (lever < 0.f ? kReverse : 1.f);
-        if (f <= 0.f)
-            return 0;
-        const int n = 1 + std::min(2, static_cast<int>(f * 3.f));
-        return lever > 0.f ? n : -n;
+        int best = current;
+        float bestD = fabsf(lever - LevelLever(current)) - 2.f * kLevelStick;
+        for (int l = g_ForwardOnly ? 0 : -1; l <= 3; ++l)
+        {
+            const float d = fabsf(lever - LevelLever(l));
+            if (l != current && d < bestD)
+            {
+                bestD = d;
+                best = l;
+            }
+        }
+        return best;
+    }
+    int NearestLevel(float lever)
+    {
+        const int l = lever < -0.5f ? -1 : static_cast<int>(std::max(0.f, lever) * 3.f + 0.5f);
+        return std::clamp(l, g_ForwardOnly ? 0 : -1, 3);
     }
     // Where a point in the tram's frame would put the lever (unclamped).
     float HandLever(const Vector& p)
@@ -203,13 +216,21 @@ namespace
         WriteAt(ent, Offsets::kC_BaseAnimating_PoseParameters + 4 * kPoseParam, std::clamp(0.5f + 0.5f * lever, 0.f, 1.f));
     }
 
+    using SetLocalOriginFn = void(__thiscall*)(void*, const Vector&);
+    bool MovePlayer(SetLocalOriginFn fn, void* player, const Vector& to)
+    {
+        BMVR_TRY { fn(player, to); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        return true;
+    }
+
     void Clear()
     {
         g_Trams.clear();
         g_Near = Tram{};
         g_On = g_HaveDrawn = g_Ask = g_TakenOver = false;
         g_Held[0] = g_Held[1] = g_HandOk[0] = g_HandOk[1] = false;
-        g_Zone = 0;
+        g_Level = 0;
     }
 }
 
@@ -262,7 +283,8 @@ void TramLever::Release(int hand)
     if (!g_Held[hand])
         return;
     g_Held[hand] = false;
-    Game::logMsg("Tram lever: %s hand off it (lever %.2f, asked %.0f %%)", hand == 0 ? "left" : "right", g_Drawn, g_AskSpeed * 100.f);
+    Game::logMsg("Tram lever: %s hand off it (lever %.2f, tram set to %.0f %%)", hand == 0 ? "left" : "right", g_Drawn,
+        (g_Ask ? g_AskSpeed : g_Set) * 100.f);
 }
 
 bool TramLever::TakenOver()
@@ -346,7 +368,8 @@ C_BaseEntity* TramLever::Frame(Game* game, bool newPoses, const Vector& body, co
             {
                 g_NewGrab[h] = false;
                 g_Off[h] = g_Drawn - HandLever(g_Hand[h]);
-                g_Zone = Zone(g_Drawn);
+                if (!g_Held[1 - h] || g_NewGrab[1 - h])
+                    g_Level = NearestLevel(rest);   // a grab alone changes no speed
             }
         }
         float want = 0.f;
@@ -370,15 +393,17 @@ C_BaseEntity* TramLever::Frame(Game* game, bool newPoses, const Vector& body, co
         else if (n)
         {
             g_Drawn = std::clamp(want / n, g_ForwardOnly ? 0.f : -1.f, 1.f);
-            g_Ask = true;
-            g_AskSpeed = LeverToSpeed(g_Drawn);
-            const int zone = Zone(g_Drawn);
-            if (zone != g_Zone)
+            // The lever follows the hand, the speed goes in steps; let go, the
+            // lever eases to its step (rest).
+            const int level = LevelAt(g_Drawn, g_Level);
+            if (level != g_Level)
             {
-                g_Zone = zone;
+                g_Level = level;
+                g_Ask = true;
+                g_AskSpeed = LevelSpeed(level);
                 for (int h = 0; h < 2; ++h)
                     if (g_Held[h])
-                        g_Feel[h] = zone ? Feel::Notch : Feel::Neutral;
+                        g_Feel[h] = level ? Feel::Notch : Feel::Neutral;
             }
         }
         if (!n || g_Stuck)
@@ -572,8 +597,7 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
         waiting = true;
     }
     const bool held = g_Held[0] || g_Held[1];
-    const float gap = fabsf(want - g_Set);
-    if (gap > 0.02f || (gap > 0.002f && (want == 0.f || fabsf(want) >= 0.999f || !held)))
+    if (fabsf(want - g_Set) > 0.002f)
     {
         if (!SendSpeed(train, player, accel, want))
         {
@@ -596,10 +620,43 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
         g_Ask = false;    // let go, and the tram has it: it drives on
 }
 
-void TramLever::HoldRider(Game* game, void* player)
+bool TramLever::Pinned()
 {
-    using tSetLocalOrigin = void(__thiscall*)(void*, const Vector&);
-    static tSetLocalOrigin s_set = nullptr;
+    std::lock_guard<std::recursive_mutex> lock(g_Lock);
+    return g_Pinned;
+}
+
+bool TramLever::PinSlide(Game* game, const Vector& body, Vector& moved)
+{
+    static int s_prop = 0;      // s_at is on this tram (0 = none yet)
+    static Vector s_at{};
+    moved = Vector(0.f, 0.f, 0.f);
+    std::lock_guard<std::recursive_mutex> lock(g_Lock);
+    C_BaseEntity* ent = nullptr;
+    Vector o{}, f{}, r{}, u{};
+    QAngle ang{};
+    if (!g_Pinned || !ClientFrame(game, g_PinProp, ent, o, ang, f, r, u))
+    {
+        s_prop = 0;
+        return false;
+    }
+    const Vector d = body - o;
+    const Vector at(d.Dot(f), -d.Dot(r), 0.f);
+    if (s_prop == g_PinProp)
+        moved = f * (at.x - s_at.x) - r * (at.y - s_at.y);
+    moved.z = 0.f;
+    s_prop = g_PinProp;
+    s_at = at;
+    return true;
+}
+
+void TramLever::HoldRider(Game* game, void* player, bool walking)
+{
+    std::lock_guard<std::recursive_mutex> lock(g_Lock);
+    const bool wasPinned = g_Pinned;
+    g_Pinned = false;                      // until the end of the pin below
+    static Vector s_pin{};                 // the pinned place, prop's frame
+    static SetLocalOriginFn s_set = nullptr;
     static int s_state = 0;
     static const void* s_tram = nullptr;   // the tram stood on, and as of the last look:
     static Vector s_at{};                  // the player's place on it
@@ -619,7 +676,7 @@ void TramLever::HoldRider(Game* game, void* player)
         const bool ok = base && ReadAt(base, Offsets::kServerSetLocalOriginRva, b) && !std::memcmp(b, kBytes, sizeof(kBytes));
         s_state = ok ? 1 : -1;
         if (ok)
-            s_set = reinterpret_cast<tSetLocalOrigin>(base + Offsets::kServerSetLocalOriginRva);
+            s_set = reinterpret_cast<SetLocalOriginFn>(base + Offsets::kServerSetLocalOriginRva);
         else
             Game::noteMissingOffset("server SetLocalOrigin (trams hold you on slopes)");
         Game::logMsg("Tram slopes: server SetLocalOrigin %s", ok ? "ok" : "bytes differ: not held");
@@ -656,9 +713,19 @@ void TramLever::HoldRider(Game* game, void* player)
             else if (!ReadAt(e, FindField(m, "m_hMoveParent", kFieldEHandle), h))
                 break;
         }
+    const bool held = (g_Held[0] || g_Held[1]) && g_On && g_Near.prop && !walking;
+    // Off its floor for a moment while pinned (a bump): still on it.
+    static int s_air = 0;
+    if (tram)
+        s_air = 0;
+    else if (wasPinned && held && ground == 0xFFFFFFFFu && parent == 0xFFFFFFFFu && ++s_air <= 10)
+    {
+        tram = game->ServerEntityByIndex(g_Near.train);
+        tm = tram ? DataMapOf(tram) : nullptr;
+    }
     Vector to{};
     float ta[3]{};
-    if (!tram || !ReadAt(tram, FindField(tm, "m_vecAbsOrigin", kFieldPositionVector), to)
+    if (!tram || !tm || !ReadAt(tram, FindField(tm, "m_vecAbsOrigin", kFieldPositionVector), to)
         || !ReadAt(tram, FindField(tm, "m_angAbsRotation", kFieldVector), ta))
     {
         s_tram = nullptr;
@@ -669,24 +736,73 @@ void TramLever::HoldRider(Game* game, void* player)
     const Vector d = me - to;
     const Vector at(d.Dot(f), -d.Dot(r), d.Dot(u));
     const ULONGLONG now = GetTickCount64();
+    // The player's box stays upright: on a tipped floor its corner (half width
+    // 16) sits this much lower than its middle.
+    const float corner = u.z > 0.5f ? 16.f * (fabsf(u.x) + fabsf(u.y)) / u.z : 16.f;
+    const float lift = corner > 0.1f ? corner + 0.5f : 0.f;
+    static float s_rest = 6.7f;            // height on the level floor
+    static ULONGLONG s_leftMs = 0;
+    // A hand on the lever: held to one place on the tram. The console wedged the
+    // player's box in turns and on slopes (user 2026-12-22: shoved 6-18 u, walked
+    // back in by roomscale, over and over).
+    void* prop = held ? game->ServerEntityByIndex(g_Near.prop) : nullptr;
+    const void* prm = prop ? DataMapOf(prop) : nullptr;
+    Vector po{};
+    float pa[3]{};
+    if (prm && game->ServerEntityByIndex(g_Near.train) == tram
+        && ReadAt(prop, FindField(prm, "m_vecAbsOrigin", kFieldPositionVector), po)
+        && ReadAt(prop, FindField(prm, "m_angAbsRotation", kFieldVector), pa))
+    {
+        Vector pf{}, pr{}, pu{};
+        QAngle::AngleVectors(QAngle(pa[0], pa[1], pa[2]), &pf, &pr, &pu);
+        const Vector pd = me - po;
+        const Vector on(pd.Dot(pf), -pd.Dot(pr), pd.Dot(pu));
+        const float dt = wasPinned ? std::min(0.1f, (now - s_ms) / 1000.f) : 0.f;
+        if (!wasPinned || g_PinProp != g_Near.prop)
+            s_pin = on;
+        if (s_pin.y < kPinFrontY)
+            s_pin.y = std::min(kPinFrontY, s_pin.y + kPinEaseHu * dt);
+        Vector w = po + pf * s_pin.x - pr * s_pin.y + pu * on.z;
+        const float z = (w - to).Dot(u);
+        if ((z < s_rest + corner - 0.1f || z > s_rest + corner + 1.f) && fabsf(s_rest + lift - z) < 12.f)
+            w += u * (s_rest + lift - z);
+        const float off = (w - me).Length();
+        if (off > 0.05f && !MovePlayer(s_set, player, w))
+            s_state = -1;
+        static int s_pinLogs = 0;
+        if (s_pinLogs < 60 && (!wasPinned || off > 2.f))
+        {
+            ++s_pinLogs;
+            Game::logMsg("Tram hold: %s at (%.1f %.1f) by the lever, was %.1f u off, pitch %.1f", wasPinned ? "put back" : "player held",
+                s_pin.x, s_pin.y, off, ta[0]);
+        }
+        g_PinProp = g_Near.prop;
+        g_Pinned = true;
+        const Vector wd = w - to;
+        s_at = Vector(wd.Dot(f), -wd.Dot(r), wd.Dot(u));
+        s_me = w;
+        s_to = to;
+        s_tram = tram;
+        s_ms = s_leftMs = now;
+        s_run = 0;
+        return;
+    }
     const Vector ride = to - s_to;
     const float rode = ride.Length();
     if (s_tram == tram && rode < 0.05f)
         return;   // no server tick since, or standing still
     const bool follows = s_tram == tram && now - s_ms < 250 && rode < 40.f;
-    // Left behind: the tram went on, the player did not, and did not walk either.
-    const Vector went = me - s_me;
-    const bool left = follows && rode > 0.5f && went.Dot(ride) < 0.25f * rode * rode
-        && vel.x * vel.x + vel.y * vel.y < 40.f * 40.f;
+    // Left behind: the tram went on, the player did not, their own walking aside
+    // (roomscale walks after the head at 60 u/s and up).
+    float speed = 0.f;
+    ReadAt(tram, FindField(tm, "m_flSpeed", kFieldFloat), speed);
+    const float tick = fabsf(speed) > 1.f ? std::min(0.05f, rode / fabsf(speed)) : 0.f;
+    const Vector went = me - s_me - Vector(vel.x * tick, vel.y * tick, 0.f);
+    const bool left = follows && rode > 0.1f && went.Dot(ride) < 0.25f * rode * rode;
     s_tram = tram;
     s_to = to;
     s_ms = now;
-    // The player's box stays upright: on a floor tipped by the pitch its corner
-    // (half width 16) sits this much lower than its middle.
-    const float corner = 16.f * tanf(std::min(45.f, fabsf(ta[0])) / 57.29578f);
-    static float s_rest = 6.7f;            // height on the level floor
     static float s_backed = 0.f;           // stepped back so far on this slope
-    static ULONGLONG s_leftMs = 0;
     if (left && s_run < 200)
     {
         // Up off the tipping floor, and toward the middle of the tram, clear of
@@ -701,10 +817,10 @@ void TramLever::HoldRider(Game* game, void* player)
             put.x += put.x > kMiddle ? -kBack : kBack;
             s_backed += kBack;
         }
-        put.z = std::max(put.z, s_rest + corner + 0.5f);
+        put.z = std::max(put.z, s_rest + lift);
         const Vector w = to + f * put.x - r * put.y + u * put.z;
-        BMVR_TRY { s_set(player, w); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { s_state = -1; }
+        if (!MovePlayer(s_set, player, w))
+            s_state = -1;
         if (!s_run && s_logs++ < 40)
             Game::logMsg("Tram slopes: left behind at (%.1f %.1f %.1f) on the tram, pitch %.1f: put back", s_at.x, s_at.y, s_at.z, ta[0]);
         ++s_run;
@@ -720,7 +836,9 @@ void TramLever::HoldRider(Game* game, void* player)
     if (!left)
     {
         s_run = 0;
-        if (fabsf(ta[0]) < 0.2f && fabsf(vel.z) < 1.f)
+        // Never from a height just put here: that climbed 0.5 u a go until the
+        // player was in the air and the tram drove off (user 2026-12-22).
+        if (corner < 0.1f && fabsf(vel.z) < 1.f && now - s_leftMs > 1000)
             s_rest = at.z;
     }
     s_at = at;

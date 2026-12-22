@@ -10367,6 +10367,8 @@ bool VR::RoomscaleWish(Vector& wish, bool onLadder)
             why = "stick";
         else if (flags >= 0 && !(flags & 1))   // FL_ONGROUND
             why = "in the air";
+        else if (TramLever::Pinned())          // a hand on a tram's lever: the body stays put
+            why = "tram lever";
     }
     if (quiet != r.paused)
     {
@@ -10378,7 +10380,7 @@ bool VR::RoomscaleWish(Vector& wish, bool onLadder)
     }
     if (why)
     {
-        if (!quiet && why[0] == 's')   // stick: its moves are not the head's
+        if (!quiet && (why[0] == 's' || why[0] == 't'))   // stick, tram: those moves are not the head's
             r.wishUntilMs = 0;
         return false;
     }
@@ -10499,6 +10501,10 @@ void VR::RoomscaleFollow(const Vector& viewOrigin)
         m_HmdPosAbsZero.x += worldDelta.x;
         m_HmdPosAbsZero.y += worldDelta.y;
     };
+    // Pinned at a tram's lever: the view stays where it is on the tram, whatever
+    // moves the body on it (the step back from the console, a shove).
+    if (Vector slid; TramLever::PinSlide(m_Game, body, slid) && slid.Length() > 0.001f && slid.Length() < 24.f)
+        shiftZero(slid, "tram");
     Vector h = headOffset();
     const float len = h.Length();
     // Only while walking after the head (+ settle); a teleport, level change

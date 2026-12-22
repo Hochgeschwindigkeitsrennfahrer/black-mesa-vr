@@ -4639,6 +4639,8 @@ namespace lever_tune
         // bar); rust_heavy_door and bs_metaldoor01 get their own key to tune.
         if (name && (!strcmp(name, "door01_left.mdl") || !strcmp(name, "rust_heavy_door_001a.mdl") || !strcmp(name, "bs_metaldoor01.mdl")))
             return Grip{ -1.f, -1.f, -1.5f, 0.f, 0.f, 0.35f, 0.65f, 25.f, -0.5f, 0.f, 0.f, 0.f };   // door lever handle (user's headset tuning 2026-12-18, both faces)
+        if (name && !strcmp(name, TramLever::kModel))
+            return Grip{ 0.f, -1.5f, 0.f, 0.f, 20.f, 0.30f, 0.10f, 30.f };   // rail tram lever (user's headset tuning 2026-12-22)
         return Grip{};
     }
 

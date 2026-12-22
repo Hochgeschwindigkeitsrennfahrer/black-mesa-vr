@@ -45,7 +45,13 @@ namespace TramLever
     // player standing at its console; the game then leaves the player where they
     // are and drives out from under them, to the rear railing (stock bug, bm_c2a2a).
     // Put back where they stood on it, a little further from the console.
-    void HoldRider(Game* game, void* player);
+    // With a hand on the lever the player is pinned to their place on the tram
+    // instead, clear of the console. walking = the stick or jump is used: no pin.
+    void HoldRider(Game* game, void* player, bool walking);
+    bool Pinned();                              // pinned now: the body does not walk after the head
+    // Per frame, pinned: how far the player (body, drawn) moved on the tram since
+    // the last call, in the world. False = not pinned.
+    bool PinSlide(Game* game, const Vector& body, Vector& moved);
     // Between server ticks: find trams, read and set the speed.
     void ServerTick(Game* game, void* player, bool on);
 }
