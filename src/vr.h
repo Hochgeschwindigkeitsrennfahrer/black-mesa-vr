@@ -1597,6 +1597,7 @@ public:
         int doorSide = 0;     // door: which face's handle (0 = model +y, 1 = -y)
         float doorHandOff = 0.f;   // door: hand's angle about the handle's rose at the grab, less the handle's turn then
         float doorHandle = 0.f;    // door: handle turn the hand asks for (deg down, 0..the model's handleMax())
+        bool doorLatchFree = false; // door: pressed free in this hold, until the handle is nearly up again (DoorModel::latchFree)
         // Door, client-side: the yaw off shut the hand holds it at (the server
         // is sent this; the door and glove are drawn from it + the hand's turn
         // since this tick, HeldDoorNow), the door's frame and range.
