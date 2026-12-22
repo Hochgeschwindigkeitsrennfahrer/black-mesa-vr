@@ -14322,9 +14322,7 @@ namespace
 
         MatCtxScope scope;
         // New game UI pause: the menu is the QML layer (drawn in
-        // StampPauseOverlayCursor); the VGUI paint is empty there and its
-        // OverrideAlphaWriteEnable faulted in materialsystem at load ends
-        // (2026-11-23). Title layer (intro credits) still paints VGUI.
+        // StampPauseOverlayCursor); the VGUI paint is empty there. Title layer (intro credits) still paints VGUI.
         const bool skipVgui = !title && bmvr::NewUiWindow() != nullptr;
         vr->SetPauseHudSkipVgui(skipVgui);
         vr->SetHudPaintActive(true);
@@ -14351,7 +14349,7 @@ namespace
         // then PAINT_UIPANELS. Software CURSOR fights the ColorFill arrow
         // and strobes. D3D bind replaces named PushRT.
         if (!queued)
-            vr->PreparePauseHudForVgui(scope.ctx);
+            vr->PreparePauseHudForVgui();
         // Title layer: the client HUD tree with only the logo / message
         // panels left visible for this one paint.
         const int paintMode = title ? PAINT_INGAMEPANELS : PAINT_UIPANELS;
@@ -14378,7 +14376,6 @@ namespace
         {
             if (!vr->QueueMcPauseHudEnd())
             {
-                vr->FinishPauseHudExtraPaint(scope.ctx);
                 vr->StampPauseOverlayCursor();
                 vr->UnbindPauseHudAfterExtraPaint();
                 vr->NoteHudPainted();
@@ -14386,7 +14383,6 @@ namespace
         }
         else
         {
-            vr->FinishPauseHudExtraPaint(scope.ctx);
             vr->UnbindPauseHudAfterExtraPaint();
             vr->StampPauseOverlayCursor();
             vr->NoteHudPainted();

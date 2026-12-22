@@ -2140,10 +2140,8 @@ public:
     bool ForceHudOverlayViewport(int& x, int& y, int& w, int& h) const;
     bool BindPauseHudForExtraPaint();
     void UnbindPauseHudAfterExtraPaint();
-    // Alpha write on the bound pause HUD. D3D bind/clear is BindPauseHudForExtraPaint.
-    void PreparePauseHudForVgui(IMatRenderContext* ctx);
-    // HL2VR restores OverrideAlphaWriteEnable(false, true) after RenderHUD.
-    void FinishPauseHudExtraPaint(IMatRenderContext* ctx);
+    // Shared texture of the bound pause HUD. D3D bind/clear is BindPauseHudForExtraPaint.
+    void PreparePauseHudForVgui();
     void StampPauseOverlayCursor();
     // Laser-style click at window coordinates (new UI Back, test clicks).
     void StartSyntheticMenuClick(int x, int y);
@@ -3355,7 +3353,6 @@ private:
     DWORD m_PauseHudPrevColorWrite = 0xF;
     bool m_PauseHudColorWriteSaved = false;
     bool m_PauseHudRtSaved = false;
-    bool m_PauseHudAlphaOverridden = false;
     bool m_HudOverlayHasImage = false;
     std::atomic<int> m_HudPaintedKind{ 0 };
     int m_HudPublishedKind = -1;

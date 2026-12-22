@@ -3124,19 +3124,6 @@ namespace
     using tEndRTAlloc = void(__thiscall*)(void*);
     using tCreateNamedRTEx = ITexture*(__thiscall*)(void*, const char*, int, int, int, int, int, unsigned, unsigned);
 
-    void SehOverrideAlphaWrite(IMatRenderContext* ctx, bool enable, bool write)
-    {
-        if (!ctx)
-            return;
-        BMVR_TRY
-        {
-            ctx->OverrideAlphaWriteEnable(enable, write);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-        }
-    }
-
     // StretchRect without leaving DXVK's swapchain/viewport on the eye RT.
     // Cover-crop onto the HWND backbuffer from the material thread reset the
     // device viewport to 2560x1440, so CLensflare WorldToScreen (eye size)
@@ -26358,31 +26345,20 @@ void VR::UnbindPauseHudAfterExtraPaint()
     m_PauseHudRtSaved = false;
 }
 
-void VR::PreparePauseHudForVgui(IMatRenderContext* ctx)
+// No OverrideAlphaWriteEnable here (HL2VR does it): the slot we called for it, 181,
+// is SetPIXMarker(color, name) in Black Mesa. It never set alpha writes and faulted
+// on the queued context (name = 1, caught; 2026-12-22). The layer's alpha is fixed
+// up afterwards (below).
+void VR::PreparePauseHudForVgui()
 {
     if (m_PauseHudSkipVgui.load(std::memory_order_acquire))
     {
         if (m_D9HUDPublishSurface && !m_VKHUD.m_VRTexture.handle)
             FillSharedTexture(m_D9HUDPublishSurface, m_VKHUD);
-        m_PauseHudAlphaOverridden = false;
         return;
     }
-    // HL2VR RenderHUD / DrawMainMenu: OverrideAlphaWriteEnable so VGUI
-    // writes destination alpha. Empty pixels stay the D3D clear (0,0,0,0).
     if (m_D9HUDPublishSurface && !m_VKHUD.m_VRTexture.handle)
         FillSharedTexture(m_D9HUDPublishSurface, m_VKHUD);
-    SehOverrideAlphaWrite(ctx, true, true);
-    m_PauseHudAlphaOverridden = (ctx != nullptr);
-}
-
-void VR::FinishPauseHudExtraPaint(IMatRenderContext* ctx)
-{
-    // viewrender.cpp / vrviewrender.cpp restore this after HUD. Leaving it
-    // on made every later stereo pass write alpha (50fps areas dropped to 35).
-    if (!m_PauseHudAlphaOverridden && (!ctx || m_PauseHudSkipVgui.load(std::memory_order_acquire)))
-        return;
-    SehOverrideAlphaWrite(ctx, false, true);
-    m_PauseHudAlphaOverridden = false;
 }
 
 // VGUI paints the pause layer with SRCALPHA/INVSRCALPHA on all four
@@ -27106,23 +27082,12 @@ void VR::McPauseHudBeginOnMatThread()
         g_McPauseHudBound.store(false, std::memory_order_release);
         return;
     }
-    IMatRenderContext* ctx = nullptr;
-    if (m_Game && m_Game->m_MaterialSystem)
-        ctx = bmvr::SehGetRenderContext(m_Game->m_MaterialSystem);
-    PreparePauseHudForVgui(ctx);
-    if (ctx)
-        bmvr::SehReleaseMatContext(ctx);
+    PreparePauseHudForVgui();
     g_McPauseHudBound.store(true, std::memory_order_release);
 }
 
 void VR::McPauseHudEndOnMatThread()
 {
-    IMatRenderContext* ctx = nullptr;
-    if (m_Game && m_Game->m_MaterialSystem)
-        ctx = bmvr::SehGetRenderContext(m_Game->m_MaterialSystem);
-    FinishPauseHudExtraPaint(ctx);
-    if (ctx)
-        bmvr::SehReleaseMatContext(ctx);
     // Colour/alpha fix + pointer on the material thread, in order with the
     // paint. Done at Present instead (other thread) it raced the next
     // frame's clear and repaint: flicker (2026-10-27).

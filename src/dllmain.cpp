@@ -131,6 +131,9 @@ static void RestoreDesktopDisplayModes()
 namespace
 {
     volatile LONG g_FaultCount = 0;
+    // Thread running bmvr::seh::SelfTest: its faults are on purpose. Counted, they
+    // read as a crash report in every log and took 4 of the kFaultStacks slots.
+    volatile DWORD g_FaultSelfTestTid = 0;
     constexpr int kFaultStacks = 6;
     constexpr int kFaultStackDepth = 8;
     struct FaultStack
@@ -147,7 +150,8 @@ namespace
     LONG CALLBACK CountFaults(PEXCEPTION_POINTERS info)
     {
         if (info && info->ExceptionRecord
-            && info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION)
+            && info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION
+            && GetCurrentThreadId() != g_FaultSelfTestTid)
         {
             InterlockedIncrement(&g_FaultCount);
             const LONG addr = static_cast<LONG>(reinterpret_cast<uintptr_t>(
@@ -315,7 +319,9 @@ static DWORD WINAPI InitBMVR(LPVOID param)
         bmvr::Log("Command line: %.900s", cmd ? cmd : "?");
     }
     // One caught fault on purpose: checks BMVR_TRY keeps EBX/ESI/EDI (bmvr_seh.h).
+    g_FaultSelfTestTid = GetCurrentThreadId();
     bmvr::seh::SelfTest();
+    g_FaultSelfTestTid = 0;
     // Test switch: hold back the hooks so the engine's first render target pass runs without them, the startup
     // order some real launches get (bloom targets eye-sized). Harness: BMVR_TEST_INIT_DELAY_MS.
     char delayText[16]{};
