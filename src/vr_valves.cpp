@@ -622,10 +622,19 @@ namespace
         // its "open" frames. Pressed past the unlatch, a push opens the door.
         bool pushBar = false;
         float barA0 = 0.f, barA1 = 0.f, barZ0 = 0.f, barZ1 = 0.f, barOut = 0.f, barTravel = 0.f, barSide = 1.f;
+        // Fixed grips (2026-12-22): a handle that does not turn, gripped where it is: Blue Shift's pull handle
+        // on the bare face of its push-bar doors, door_locked_01's knobs. fixedSides: bit 0 = face 0 (out = -f),
+        // bit 1 = face 1 (+f), as DoorHandleAt's side. The grip's centre gripL along from the hinge, gripOut0 /
+        // gripOut1 out from the door plane on face 0 / 1, gripZ up; the bar is vertical. Held, it counts as
+        // pressed all the way (unlatched; a locked door rattles once per grab).
+        int fixedSides = 0;
+        float gripL = 0.f, gripOut0 = 0.f, gripOut1 = 0.f, gripZ = 0.f;
+        bool fixedGrip(int side) const { return ((fixedSides >> side) & 1) != 0; }
         float handleMax() const { return frameDeg[frameCount - 1]; }
         float unlatch() const { return 0.6f * handleMax(); }
     };
     constexpr float kBarPress[] = { 0.f, 0.5f, 1.f };   // oc_door push bar: press 0..1 over "open" frames 6..8 (in 1.2 u at frame 8)
+    constexpr float kFixedPress[] = { 0.f, 1.f };       // no handle animation: press 0..1, nothing drawn moving
     constexpr int kDoor01N = static_cast<int>(sizeof(kDoor01Deg) / sizeof(kDoor01Deg[0]));
     constexpr int kBsDoorN = static_cast<int>(sizeof(kBsDoorDeg) / sizeof(kBsDoorDeg[0]));
     constexpr DoorModel kDoorModels[] = {
@@ -649,6 +658,31 @@ namespace
             90.f, 2.33f, 54.f, true, 2.6f, 45.3f, 48.f, 52.7f, 7.05f, 1.19f, 1.f },
         { "oc_door_r.mdl", "props_doors/oc_door_r.mdl", "oc_door.mdl", 48.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0, 2, kBarPress, 3, 6, 18,
             -90.f, -2.33f, 54.f, true, 2.6f, 45.3f, 48.f, 52.7f, 7.05f, 1.19f, -1.f },
+        // Blue Shift metal doors with hardware 2 (2026-12-22; 13 in BS, until now Use only): the same models, a
+        // push paddle across one face and a pull handle on the other (body part "handle01" model 2). Measured in
+        // the entity frame (idle pose skinned, mdl_anim, all six variants): paddle (bone Pushbar) left 3.53..48.30,
+        // up -10.96..-6.22, out to 6.14 on +f (_lft) / -f (_rgt), swung in ~1.8 u at "openbar" frame 5 (44.8 deg);
+        // pull grip bar left 45.54..46.34, up -13.00..-0.25, out 3.28..5.01 on the other face.
+        // TODO: the paddle is not drawn moving: "openbar" has no root bone turn (idle, open and locked turn the
+        // root +90 deg), so played on the door it would likely draw the door turned 90 deg. Check the game's own
+        // "openbar" in a headless run (ent_fire setanimation), then press it with kBsBarPress frames 0..5.
+        { "bs_metaldoor01_lft.mdl", "bs_generic/bs_metaldoor01_lft.mdl", "bs_metaldoor01_pull.mdl", 52.4f, 46.93f, -7.65f, 5.15f, -4.15f, 4.29f, 0.f, 0.f, 0, 0, kFixedPress, 2, 0, 1,
+            0.f, 0.f, 0.f, true, 3.53f, 48.3f, -10.96f, -6.22f, 6.14f, 1.8f, 1.f, 1, 45.94f, 4.15f, 0.f, -6.6f },
+        { "bs_metaldoor01_rgt.mdl", "bs_generic/bs_metaldoor01_rgt.mdl", "bs_metaldoor01_pull.mdl", 52.4f, 46.93f, -7.65f, 4.15f, -5.15f, 4.29f, 0.f, 0.f, 0, 0, kFixedPress, 2, 0, 1,
+            0.f, 0.f, 0.f, true, 3.54f, 48.3f, -10.96f, -6.22f, 6.14f, 1.8f, -1.f, 2, 45.94f, 0.f, 4.15f, -6.6f },
+        { "bs_metaldoor01_window_lft.mdl", "bs_generic/bs_metaldoor01_window_lft.mdl", "bs_metaldoor01_pull.mdl", 52.4f, 46.93f, -7.65f, 5.15f, -4.15f, 4.29f, 0.f, 0.f, 0, 0, kFixedPress, 2, 0, 1,
+            0.f, 0.f, 0.f, true, 3.53f, 48.3f, -10.96f, -6.22f, 6.14f, 1.8f, 1.f, 1, 45.94f, 4.15f, 0.f, -6.6f },
+        { "bs_metaldoor01_window_rgt.mdl", "bs_generic/bs_metaldoor01_window_rgt.mdl", "bs_metaldoor01_pull.mdl", 52.4f, 46.93f, -7.65f, 4.15f, -5.15f, 4.29f, 0.f, 0.f, 0, 0, kFixedPress, 2, 0, 1,
+            0.f, 0.f, 0.f, true, 3.54f, 48.3f, -10.96f, -6.22f, 6.14f, 1.8f, -1.f, 2, 45.94f, 0.f, 4.15f, -6.6f },
+        { "bs_metaldoor01_window_big_lft.mdl", "bs_generic/bs_metaldoor01_window_big_lft.mdl", "bs_metaldoor01_pull.mdl", 52.4f, 46.93f, -7.65f, 5.15f, -4.15f, 4.29f, 0.f, 0.f, 0, 0, kFixedPress, 2, 0, 1,
+            0.f, 0.f, 0.f, true, 3.53f, 48.3f, -10.96f, -6.22f, 6.14f, 1.8f, 1.f, 1, 45.94f, 4.15f, 0.f, -6.6f },
+        { "bs_metaldoor01_window_big_rgt.mdl", "bs_generic/bs_metaldoor01_window_big_rgt.mdl", "bs_metaldoor01_pull.mdl", 52.4f, 46.93f, -7.65f, 4.15f, -5.15f, 4.29f, 0.f, 0.f, 0, 0, kFixedPress, 2, 0, 1,
+            0.f, 0.f, 0.f, true, 3.54f, 48.3f, -10.96f, -6.22f, 6.14f, 1.8f, -1.f, 2, 45.94f, 0.f, 4.15f, -6.6f },
+        // door_locked_01 (2026-12-22; 5 in BM): one static bone, no sequences but idle; a flat knob 1.2 u proud of
+        // each face (out 2.22 / 2.40), left 40.2..44.6, up 6.3..10.6; slab out -1..1, along -1..47. Grabbed, a
+        // locked one rattles (the game's locked sound); unlocked by the map, it opens by the knob.
+        { "door_locked_01.mdl", "props_generic/door_locked_01.mdl", "door_locked_01.mdl", 47.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0, 0, kFixedPress, 2, 0, 1,
+            0.f, 0.f, 0.f, false, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 3, 42.4f, 3.2f, 3.4f, 8.4f },
     };
     constexpr int kDoorModelCount = static_cast<int>(sizeof(kDoorModels) / sizeof(kDoorModels[0]));
     constexpr int kDoorTuneBase = 16;          // lever_tune model index of kDoorModels[0] (after kLeverModels)
@@ -684,6 +718,8 @@ namespace
     // "open" cycle for a handle turn: the bone's angle per frame, linear between.
     float DoorHandleCycle(const DoorModel& m, float deg)
     {
+        if (m.frames <= 1)
+            return 0.f;   // no handle animation (kFixedPress rows)
         const int last = m.frameCount - 1;
         float frame = static_cast<float>(last);
         for (int i = 0; i < last; ++i)
@@ -701,6 +737,15 @@ namespace
     // f, r, u: the door entity's axes. Mesh x -> entity left (-r), mesh y -> -f.
     DoorHandle DoorHandleAt(const Vector& hinge, const Vector& f, const Vector& r, const Vector& u, const DoorModel& m, int side, float deg)
     {
+        if (m.fixedGrip(side))
+        {
+            DoorHandle h;
+            h.grip = hinge - r * m.gripL + (side == 0 ? f * -m.gripOut0 : f * m.gripOut1) + u * m.gripZ;
+            h.rose = h.grip;
+            h.out = side == 0 ? f * -1.f : f;
+            h.bar = u;
+            return h;
+        }
         const float y = side == 0 ? m.yPos : m.yNeg;
         DoorHandle h;
         h.rose = hinge - r * (m.pivotX + m.rootL) + f * (m.rootF - y) + u * m.pivotZ;
@@ -1632,6 +1677,16 @@ namespace
             return false;   // another door model (not logged)
         else if (!ReadBytes(ent, FieldOf(m, "m_nHardwareType", kFieldInteger), &hardware, 4))
             why = "m_nHardwareType unread";
+        else if (hardware == 2 && !kDoorModels[*model].pushBar)
+        {
+            // Push-bar hardware on a model that also has a lever handle (BS metal doors): its own row.
+            for (int i = 0; i < kDoorModelCount; ++i)
+                if (kDoorModels[i].pushBar && _stricmp(kDoorModels[i].path, kDoorModels[*model].path) == 0)
+                {
+                    *model = i;
+                    break;
+                }
+        }
         else if (!ReadBytes(ent, FieldOf(m, "m_SlaveName", kFieldString), &slave, 4))
             why = "m_SlaveName unread";
         else if (!ReadBytes(ent, FieldOf(m, "m_hMaster", kFieldEHandle), &master, 4))
@@ -1651,10 +1706,10 @@ namespace
         {
             ++s_logs;
             Game::logMsg("Physical doors: door model entity: %s (hardware %d, partner %s, master %s, flags 0x%X)",
-                why ? why : hardware != 1 && !kDoorModels[*model].pushBar ? "not a lever handle" : (flags & kSfDoorIgnoreUse) ? "ignores Use" : slaveNamed || master != 0xFFFFFFFFu ? "ok, double door" : "ok",
+                why ? why : hardware != 1 && !kDoorModels[*model].pushBar && kDoorModels[*model].fixedSides != 3 ? "not a lever handle" : (flags & kSfDoorIgnoreUse) ? "ignores Use" : slaveNamed || master != 0xFFFFFFFFu ? "ok, double door" : "ok",
                 hardware, slaveNamed ? "named" : "none", master != 0xFFFFFFFFu ? "set" : "none", static_cast<unsigned>(flags));
         }
-        return !why && (hardware == 1 || kDoorModels[*model].pushBar) && !(flags & kSfDoorIgnoreUse);
+        return !why && (hardware == 1 || kDoorModels[*model].pushBar || kDoorModels[*model].fixedSides == 3) && !(flags & kSfDoorIgnoreUse);
     }
 
     // The handle drawn at a turn: the "open" sequence held still at that
@@ -1668,7 +1723,9 @@ namespace
         const int rateOff = FieldOf(m, "m_flPlaybackRate", kFieldFloat);
         if (seqOff <= 0 || cycOff <= 0 || rateOff <= 0)
             return;
-        const bool anim = deg > 0.05f;
+        const bool anim = deg > 0.05f && dm.seqOpen != dm.seqIdle;
+        if (dm.seqOpen == dm.seqIdle && !d.anim)
+            return;   // nothing drawn moving (fixed grips, the BS paddle for now)
         BMVR_TRY
         {
             char* e = static_cast<char*>(ent);
@@ -2604,7 +2661,9 @@ void VR::PhysicalValveServerTick(void* player)
         const float lo = r.locked ? r.rel : r.lo, hi = r.locked ? r.rel : r.hi;
         // Handle: the hand's press while held; let go, it springs up.
         float want = 0.f;
-        if (dm.pushBar)
+        if (dm.pushBar && d.held && !d.stuck && doorIndex == index)
+            want = std::clamp(doorHandleDeg, 0.f, dm.handleMax());   // held by the pull handle (fixed grip): unlatched
+        else if (dm.pushBar)
             want = barIndex == index ? std::clamp(barPress, 0.f, dm.handleMax()) : std::max(0.f, d.handleDeg - 4.f * dt);   // springs out in 1/4 s
         else if (d.held && !d.stuck && doorIndex == index)
             want = std::clamp(doorHandleDeg, 0.f, dm.handleMax());
@@ -2977,12 +3036,15 @@ void VR::PhysicalValveStep()
     };
     // Door: the face whose handle is nearer the hand, and how far.
     auto doorNearSide = [&](const ValveInfo& v, const Vector& hand, float& dist) {
-        if (kDoorModels[std::clamp(v.model - kDoorTuneBase, 0, kDoorModelCount - 1)].pushBar)
+        const DoorModel& dm = kDoorModels[std::clamp(v.model - kDoorTuneBase, 0, kDoorModelCount - 1)];
+        // A push bar is pressed, not gripped: only a fixed grip on its other face (BS pull handle) is.
+        const bool g0 = !dm.pushBar || dm.fixedGrip(0), g1 = !dm.pushBar || dm.fixedGrip(1);
+        if (!g0 && !g1)
         {
-            dist = 1e9f;   // no handle: the bar is pressed, not gripped
+            dist = 1e9f;
             return 0;
         }
-        const float d0 = (hand - doorHandle(v, 0).grip).Length(), d1 = (hand - doorHandle(v, 1).grip).Length();
+        const float d0 = g0 ? (hand - doorHandle(v, 0).grip).Length() : 1e9f, d1 = g1 ? (hand - doorHandle(v, 1).grip).Length() : 1e9f;
         dist = std::min(d0, d1);
         return d0 <= d1 ? 0 : 1;
     };
@@ -3086,7 +3148,8 @@ void VR::PhysicalValveStep()
                         QAngle::AngleVectors(QAngle(pin.doorPitch, pin.doorClosedYaw + pin.doorRel, pin.doorRoll), &f, &r, &u);
                         const int m = std::clamp(v->model - kDoorTuneBase, 0, kDoorModelCount - 1);
                         const DoorHandle dh = DoorHandleAt(v->origin, f, r, u, kDoorModels[m], pin.doorSide, pin.doorHandle);
-                        pin.doorHandle = std::clamp(DoorHandAngle(world[h], dh.rose, r, u) - pin.doorHandOff, 0.f, kDoorModels[m].handleMax());
+                        pin.doorHandle = kDoorModels[m].fixedGrip(pin.doorSide) ? kDoorModels[m].handleMax()
+                            : std::clamp(DoorHandAngle(world[h], dh.rose, r, u) - pin.doorHandOff, 0.f, kDoorModels[m].handleMax());
                         // Both hands on it: the first hand swings it, the other follows.
                         if (h == 1 && other.valid && other.door && other.index == pin.index)
                             pin.doorRel = other.doorRel;
@@ -3729,6 +3792,8 @@ bool VR::HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const
     auto pressAt = [&](const ValvePin& q, const Vector& at, float rel) {
         Vector f{}, r{}, u{};
         frameAt(rel, f, r, u);
+        if (dm.fixedGrip(q.doorSide))
+            return dm.handleMax();
         const DoorHandle dh = DoorHandleAt(q.pivot, f, r, u, dm, q.doorSide, q.doorHandle);
         return std::clamp(DoorHandAngle(at, dh.rose, r, u) - q.doorHandOff, 0.f, dm.handleMax());
     };
