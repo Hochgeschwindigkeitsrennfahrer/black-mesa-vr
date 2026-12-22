@@ -2634,15 +2634,15 @@ namespace
     // panel's own rows (left column, what they do at the right) through a layout
     // of its own, plus big choice cards and Back / Skip / Next. Clicks on rows
     // take the normal path, so a page and its tab cannot disagree.
-    enum WizPage { kWizWelcome, kWizMovement, kWizComfort, kWizGuns, kWizItems, kWizControls, kWizGestures, kWizReady, kWizPages };
+    // Order (user 2026-12-22): comfort first, then how to play, then what the buttons and body spots do.
+    enum WizPage { kWizWelcome, kWizComfort, kWizMovement, kWizGuns, kWizControls, kWizGestures, kWizReady, kWizPages };
     static_assert(kWizGuns == 3, "WizNeedsGunPick");
-    const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "MOVEMENT", "COMFORT", "GUNS", "ITEMS", "CONTROLS", "GESTURES", "READY" };
+    const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "COMFORT", "MOVEMENT", "GUNS AND ITEMS", "CONTROLS", "GESTURES", "READY" };
     const char* const kWizIntro[kWizPages] = {
         nullptr,   // WizIntro: names the pointing hand
-        "How do you want to turn and walk?",
         "Get comfortable. Not sure about one? The settings shown now are fine for most players.",
+        "How do you want to turn and walk?",
         "How much of handling a gun do you want to do yourself?",
-        "How do you want to pick up ammo, health kits, batteries and weapons?",
         "These are your buttons. Click a line in a card to change what it does, or pick another preset.",
         "Spots on your body: bring a hand to one and squeeze the grip. A spot lights up here while your hand is in it.\n"
         "Click a line to change what it does. Spot in the wrong place? Hold the grip in it and move it.",
@@ -2668,6 +2668,7 @@ namespace
         { kWizComfort, "FollowScriptedCamera", "On: cutscenes that move the camera move your view too.\nTry off if those scenes feel bad." },
         { kWizComfort, "MenuRoomFront", "On: the main and pause menu open at the front of\nyour play area. Off: they open where you are looking." },
         { kWizGuns, "AimMarker", "Shows where your gun points. Each style above sets its own;\nchange it here if you like." },
+        { kWizGuns, "PickupPointing", "Point a free hand at an item: it glows, and Use takes it.\nWalking over items still picks them up too." },
         { kWizControls, "Preset", "Ready-made button layouts." },
     };
     // Choice cards; `lines` split at '\n'.
@@ -2680,8 +2681,6 @@ namespace
         { kWizGuns, "Arcade", "Reload with a button press.\nRed dot to aim with.\nNothing to learn, all action." },
         { kWizGuns, "Casual", "Magazines, bolts and pumps by\nhand, but forgiving: parts fit easily\nand your hand only grabs them\nwhen a reload needs it.\nRed dot to aim with." },
         { kWizGuns, "Simulation", "The same steps, but strict:\nmagazines need a precise fit, and\nyou can grab the bolt or magazine\nany time, also by accident.\nAim with the gun's own sights." },
-        { kWizItems, "Walk over them", "Items are taken when you walk over\nthem, as in the flat game." },
-        { kWizItems, "Point and pick up", "Point a free hand at an item near you:\nit glows, and the Use button takes it.\nWalking over items still works too." },
     };
     constexpr int kWizCardCount = static_cast<int>(sizeof(kWizCards) / sizeof(kWizCards[0]));
     // Hover ids of what is not a row: kWizElem + card index, and the bottom buttons.
@@ -2694,7 +2693,7 @@ namespace
     struct WizReadyLine { char button[64]; char what[160]; };
     WizReadyLine g_WizReady[5] = {};
 
-    bool WizHasCards(int page) { return page == kWizWelcome || page == kWizMovement || page == kWizGuns || page == kWizItems; }
+    bool WizHasCards(int page) { return page == kWizWelcome || page == kWizMovement || page == kWizGuns; }
     int WizRowsY(int page) { return WizHasCards(page) ? kWizCardY + kWizCardH + 72 : kContentTop + 32; }
     int WizFindRow(const char* id)
     {
@@ -2717,8 +2716,6 @@ namespace
             return bmvr::g_LeftHanded == first;   // left hand = left card (user 2026-12-22)
         if (c.page == kWizMovement)
             return bmvr::g_SnapTurning != first;
-        if (c.page == kWizItems)
-            return bmvr::g_PickupPointing != first;
         if (!g_WizGunPicked)
             return false;
         const StyleSet* s = FindStyleSet("gunplay");
@@ -5279,9 +5276,6 @@ void VR::ClickSetupWizard(int elem)
         break;
     case kWizMovement:
         bmvr::g_SnapTurning = !bmvr::g_SnapTurning;
-        break;
-    case kWizItems:
-        bmvr::g_PickupPointing = !bmvr::g_PickupPointing;
         break;
     default:
         g_WizGunPicked = true;
