@@ -6258,6 +6258,29 @@ namespace
     // The off hand drawn by the game this draw (vr_engine_offhand.h).
     thread_local bool t_EngineOffHand = false;
     thread_local float t_EngineOffRel[EngineOffHand::kJoints][12];
+    // Off hand on a held handle (anchor kDoorHandle): the handle's frame in this draw; just let
+    // go (none this draw): the last one, which the pose in flight was taken against.
+    bool HeldHandleFrame(VR* vr, Vector& o, Vector& f, Vector& r, Vector& u)
+    {
+        static thread_local Vector s_o, s_f, s_r, s_u;
+        static thread_local DWORD s_ms = 0;
+        if (vr && vr->HeldDoorHandFrame(0, o, f, r, u))
+        {
+            s_o = o; s_f = f; s_r = r; s_u = u;
+            s_ms = GetTickCount();
+            static bool s_logged = false;
+            if (!s_logged)
+            {
+                s_logged = true;
+                Game::logMsg("Game-drawn hand anchored to the held handle");
+            }
+            return true;
+        }
+        if (!s_ms || GetTickCount() - s_ms >= 250)
+            return false;
+        o = s_o; f = s_f; r = s_r; u = s_u;
+        return true;
+    }
     thread_local int t_EngineOffAnchor = 0;
     // The drawn gun has no left hand (crowbar): the off hand is borrowed from
     // the last gun model drawn with both (DrawBorrowedLeftHand).
@@ -16873,10 +16896,15 @@ namespace
         for (int s = 0; s < 2; ++s)
         {
             QAngle ha;
-            have[s] = (sideMask & (1 << s)) && EngineOffHand::Read(s, s_rel[s], 100)
+            int anchor = EngineOffHand::kController;
+            have[s] = (sideMask & (1 << s)) && EngineOffHand::Read(s, s_rel[s], 100, &anchor)
                 && vr->HandWorldPoseForDraw(s == 1, hp[s], ha);
             if (have[s])
                 QAngle::AngleVectors(ha, &hf[s], &hr[s], &hu[s]);
+            // On a held handle (door, tram lever) the pose was taken against the handle, not the
+            // controller: empty hands were drawn turned off it (user 2026-12-22, tram lever).
+            if (have[s] && s == 0 && anchor == EngineOffHand::kDoorHandle)
+                HeldHandleFrame(vr, hp[s], hf[s], hr[s], hu[s]);
         }
         struct Cls
         {
@@ -18575,27 +18603,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     }
                     else if (t_EngineOffAnchor == EngineOffHand::kDoorHandle)
                     {
-                        // The held handle of this draw; just let go (none this draw): the last one,
-                        // which the pose in flight was taken against.
-                        static thread_local Vector s_dO, s_dF, s_dR, s_dU;
-                        static thread_local DWORD s_dMs = 0;
-                        if (m_VR && m_VR->HeldDoorHandFrame(0, hp, hf, hr, hu))
-                        {
-                            s_dO = hp; s_dF = hf; s_dR = hr; s_dU = hu;
-                            s_dMs = GetTickCount();
-                            base = true;
-                            static bool s_logged = false;
-                            if (!s_logged)
-                            {
-                                s_logged = true;
-                                Game::logMsg("Physical doors: game-drawn hand anchored to the held handle");
-                            }
-                        }
-                        else if (s_dMs && GetTickCount() - s_dMs < 250)
-                        {
-                            hp = s_dO; hf = s_dF; hr = s_dR; hu = s_dU;
-                            base = true;
-                        }
+                        base = HeldHandleFrame(m_VR, hp, hf, hr, hu);
                     }
                     else if (t_EngineOffAnchor == EngineOffHand::kController && OffhandPoseInGunFrame(m_VR, hp, ha))
                     {

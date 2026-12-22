@@ -3210,11 +3210,6 @@ bool BmVrGloves::DrawForEye(
                         rel[j][2 * 4 + c] = col.Dot(cu);
                     }
                 }
-                static bool s_doorWas = false;
-                static int s_doorLogs = 0;
-                if (doorHeld != s_doorWas && s_doorLogs++ < 20)
-                    Game::logMsg("Off hand for the game: anchored to the held handle %d (bar %.2f %.2f %.2f)", doorHeld ? 1 : 0, dF.x, dF.y, dF.z);
-                s_doorWas = doorHeld;
                 EngineOffHand::Publish(rightHand ? 1 : 0, rel, doorHeld ? EngineOffHand::kDoorHandle : knob ? EngineOffHand::kXbowKnob
                     : gunWrist ? EngineOffHand::kGunWrist : magHeld ? EngineOffHand::kGunMag : EngineOffHand::kController);
             }
