@@ -1086,16 +1086,10 @@ namespace bmvr
     extern float g_VrHandsPoseRotX;
     extern float g_VrHandsPoseRotY;
     extern float g_VrHandsPoseRotZ;
-    // Index OpenXR: aim +Y is the controller face, ~90° from the palm.
-    // Applied only to hand poses around aim forward (weapons stay unrolled).
-    // Left = -deg, right = +deg. Flip the sign if palms go the wrong way.
-    extern float g_VrHandsIndexRollDeg;
     // Glove-only roll around the controller's forward axis so the drawn hands
     // match a hand wrapped around the grip (thumb up) instead of lying flat.
-    // Left = -deg, right = +deg, same convention as the Index roll. One value
-    // for every controller: on Index the pose already carries
-    // g_VrHandsIndexRollDeg, so the glove adds only the difference (90 = as
-    // before). Also on a hand posed on a weapon (it then sits under the gun);
+    // Left = -deg, right = +deg. One value for every controller. Also on a
+    // hand posed on a weapon (it then sits under the gun);
     // never touches the tracked pose, so guns and aim are unaffected.
     extern float g_VrHandsRollDeg;
     // VR panel DEBUG "Show developer rows" (VrPanelDevRows, default off): shows the

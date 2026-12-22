@@ -183,8 +183,7 @@ inline bool L4D2VR_ControllerFamilyPrefersAimPose(uint32_t family)
 {
     // Touch and Index grip -Z follow the handle (up when pointing). OpenXR
     // aim is the pointing axis. L4D2VR instead pitches every OpenVR device
-    // pose -45°. Index hands still need a 90° inward roll around that aim
-    // (thumbstick face vs palm); weapons keep the unrolled aim pose.
+    // pose -45°.
     return family == L4D2VR_OPENXR_CONTROLLER_FAMILY_TOUCH
         || family == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES
         || family == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME;

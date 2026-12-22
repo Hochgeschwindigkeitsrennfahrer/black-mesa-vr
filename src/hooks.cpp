@@ -18400,8 +18400,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     PoseEdit::NoteViewmodel(modelName, checksum);
                     const uint32_t fam = m_VR->m_ControllerFamily;
                     PoseEdit::NoteControllers(fam, m_VR->m_OpenXrLastInputState.systemName,
-                        L4D2VR_ControllerFamilyPrefersAimPose(fam),
-                        fam == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES ? bmvr::g_VrHandsIndexRollDeg : 0.f);
+                        L4D2VR_ControllerFamilyPrefersAimPose(fam));
                 }
                 DumpClipHandPose(hdr, pCustomBoneToWorld, nBones);
                 StabilizeScrubbedBody(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
