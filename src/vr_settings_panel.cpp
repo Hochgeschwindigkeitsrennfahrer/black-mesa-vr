@@ -2652,8 +2652,8 @@ namespace
         if (page != kWizWelcome)
             return kWizIntro[page];
         return bmvr::g_LeftHanded
-            ? "A few quick choices to get you started. Point with the left controller and pull its trigger.\nWhich hand holds your gun?"
-            : "A few quick choices to get you started. Point with the right controller and pull its trigger.\nWhich hand holds your gun?";
+            ? "A few quick choices first. Aim at one with your left controller and pull the trigger to pick it.\nWhich hand do you want to shoot with?"
+            : "A few quick choices first. Aim at one with your right controller and pull the trigger to pick it.\nWhich hand do you want to shoot with?";
     }
     struct WizRow { int page; const char* id; const char* help; };   // id = config key, or label of a row without one
     const WizRow kWizRows[] = {
