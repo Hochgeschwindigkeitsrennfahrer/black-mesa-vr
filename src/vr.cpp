@@ -7802,7 +7802,7 @@ void VR::UpdateButtonMap()
     // still does it on a short stick click, UpdateWeaponMenu).
     if (m_ButtonMapper.Pressed(BindAction::HandsToggle) && m_Game && !m_WeaponMenuOpen && !PauseUiActive())
         ToggleEmptyHands();
-    if (m_ButtonMapper.Pressed(BindAction::VrSettings) && (!paused || m_WelcomeActive) && !m_WeaponMenuOpen)
+    if (m_ButtonMapper.Pressed(BindAction::VrSettings) && !paused && !m_WeaponMenuOpen)
     {
         Game::logMsg("Button map: VR settings panel");
         OpenSettingsPanel();
@@ -8450,7 +8450,7 @@ void VR::ProcessInput()
     // Mapped buttons resolve tap vs hold in the mapper (Pause on release,
     // VrSettings on hold), so the Pause action here is already a tap.
     const bool pauseHoldable = bmvr::g_SettingsTriangleHold && !m_ButtonMapActive
-        && (!paused || m_WelcomeActive) && !IsMenuUp() && !m_SettingsOpen;
+        && !paused && !IsMenuUp() && !m_SettingsOpen;
     if (m_GameplayEligible && pauseHeld && !s_pause)
     {
         s_pauseHoldFired = false;

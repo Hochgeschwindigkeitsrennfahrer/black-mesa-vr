@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -346,6 +347,8 @@ namespace
             { "Near clip (7 = game)", RowKind::Number, "VrNearZ", nullptr, &bmvr::g_VrNearZ, 0.5f, 1.f, 7.f, "%.1f" },
             // No key/fmt: the button's default action is a recenter (closes the panel).
             { "Recenter", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // The first-start wizard again (VR::OpenSetupWizard).
+            { "Run setup again", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "setup_wizard" },
             // Main + pause menu panel tuning (user 2026-11-24: whole section dev-only).
             { "GAME MENUS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Distance", RowKind::Number, "MenuForwardMeters", nullptr, &bmvr::g_MenuForwardMeters, 0.1f, 0.5f, 3.f, "%.1f m" },
@@ -1119,6 +1122,9 @@ namespace
     char g_PanelSystem[64] = {};
     bool g_BindsChanged = false;     // saved on close (Bind.<family>.* keys)
     int g_PickerRow = -1;            // Bind row whose action picker is open
+    // First-start setup wizard: the page shown, -1 = the normal panel. Set by the
+    // game thread, read by the render thread's paint.
+    std::atomic<int> g_Wiz{ -1 };
 
     // Left/right swapped in a label (left-handed mode: the gesture slots and
     // controller headings are by role, the words by side).
@@ -2138,6 +2144,23 @@ namespace
             StyleSetValue(s.fields[k], p.v[k]);
         Game::logMsg("VR settings: %s preset = %s (%s)", s.logName, p.name, StyleCustomNow(s).c_str());
     }
+    // Straight to preset i (setup wizard cards); a Custom mix is kept as in StyleNext.
+    void StylePick(const StyleSet& s, int i)
+    {
+        const int cur = StyleIndex(s);
+        if (cur == i)
+            return;
+        if (cur < 0)
+        {
+            *s.custom = StyleCustomNow(s);
+            const bool ok = WriteConfigValues({ { s.customKey, *s.custom } }, {});
+            Game::logMsg("VR settings: %s Custom kept (%s)%s", s.logName, s.custom->c_str(), ok ? "" : ", NOT saved");
+        }
+        const StylePreset& p = s.presets[i];
+        for (size_t k = 0; k < s.fields.size(); ++k)
+            StyleSetValue(s.fields[k], p.v[k]);
+        Game::logMsg("VR settings: %s preset = %s (%s)", s.logName, p.name, StyleCustomNow(s).c_str());
+    }
     // Changed marks with presets (user 2026-12-14): a preset row is amber when it is
     // not on its default preset; the rows it covers are amber only under Custom (then
     // against their defaults = the default preset), not because another preset set them.
@@ -2420,6 +2443,162 @@ namespace
         }
         return out;
     }
+    // ---- First-start setup wizard ----
+    // Pages over the same settings as the tabs: each page shows some of the
+    // panel's own rows (left column, what they do at the right) through a layout
+    // of its own, plus big choice cards and Back / Skip / Next. Clicks on rows
+    // take the normal path, so a page and its tab cannot disagree.
+    enum WizPage { kWizWelcome, kWizMovement, kWizComfort, kWizGuns, kWizControls, kWizReady, kWizPages };
+    const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "MOVEMENT", "COMFORT", "GUNS", "CONTROLS", "READY" };
+    const char* const kWizIntro[kWizPages] = {
+        nullptr,   // WizIntro: names the pointing hand
+        "How do you want to turn and walk?",
+        "Get comfortable. Not sure about one? The settings shown now are fine for most players.",
+        "How much of handling a gun do you want to do yourself?",
+        "These are your buttons. Click a line in a card to change what it does, or pick another preset.",
+        "You are all set. Good to know:",
+    };
+    // The pointer is on the gun hand, so it changes sides with the first choice.
+    const char* WizIntro(int page)
+    {
+        if (page != kWizWelcome)
+            return kWizIntro[page];
+        return bmvr::g_LeftHanded
+            ? "A few quick choices to get you started. Point with the left controller and pull its trigger.\nWhich hand holds your gun?"
+            : "A few quick choices to get you started. Point with the right controller and pull its trigger.\nWhich hand holds your gun?";
+    }
+    struct WizRow { int page; const char* id; const char* help; };   // id = config key, or label of a row without one
+    const WizRow kWizRows[] = {
+        { kWizMovement, "SnapTurnAngle", "Snap turning: how far one flick turns you." },
+        { kWizMovement, "TurnSpeed", "Smooth turning: how fast the stick turns you." },
+        { kWizMovement, "WalkDir", "Head: stick forward walks where you look.\nMove hand: it walks where your walking-stick hand points." },
+        { kWizComfort, "HeightOffset", "Playing seated? Raise your view until you feel\nas tall as you should be." },
+        { kWizComfort, "PhysicalCrouch", "Duck in real life to crouch in the game. Leave it off when\nseated. The crouch button works either way." },
+        { kWizComfort, "FollowRideYaw", "On: your view turns along when a train takes a corner.\nOff: you keep facing the same way. Try off if rides feel bad." },
+        { kWizComfort, "FollowScriptedCamera", "On: cutscenes that move the camera move your view too.\nTry off if those scenes feel bad." },
+        { kWizComfort, "MenuRoomFront", "On: the main and pause menu open at the front of\nyour play area. Off: they open where you are looking." },
+        { kWizGuns, "AimMarker", "Shows where your gun points. Each style above sets its own;\nchange it here if you like." },
+        { kWizControls, "Preset", "Ready-made button layouts." },
+    };
+    // Choice cards; `lines` split at '\n'.
+    struct WizCard { int page; const char* title; const char* lines; };
+    const WizCard kWizCards[] = {
+        { kWizWelcome, "Left hand", "Gun in your left hand.\nThe sticks, the buttons and this\npointer change sides too." },
+        { kWizWelcome, "Right hand", "Gun in your right hand.\nWalk with the left stick,\nturn with the right stick." },
+        { kWizMovement, "Smooth turning", "The stick turns you evenly, as in a flat game.\nCan feel uneasy if you are new to VR." },
+        { kWizMovement, "Snap turning", "Each flick of the stick turns you in one step.\nEasier on the stomach." },
+        { kWizGuns, "Arcade", "Reload with a button press.\nRed dot to aim with.\nNothing to learn, all action." },
+        { kWizGuns, "Casual", "Reload by hand, made easy:\nguides show the next step and\nmagazines slot in readily.\nRed dot to aim with." },
+        { kWizGuns, "Simulation", "Every step by hand, with guides:\nmagazines need a precise fit, you\nwork the bolts and slides yourself.\nAim with the gun's own sights." },
+    };
+    constexpr int kWizCardCount = static_cast<int>(sizeof(kWizCards) / sizeof(kWizCards[0]));
+    // Hover ids of what is not a row: kWizElem + card index, and the bottom buttons.
+    constexpr int kWizElem = 2000, kWizBack = 2100, kWizSkip = 2101, kWizNext = 2102;
+    constexpr int kWizIntroY = kHeaderPx + 4;
+    constexpr int kWizCardY = kContentTop + 32, kWizCardH = 340;
+    constexpr int kWizRowPitch = 112;
+    constexpr int kWizNavH = 88;
+    // READY page: "<button>" + what it does; filled on the game thread when the page opens.
+    struct WizReadyLine { char button[64]; const char* what; };
+    WizReadyLine g_WizReady[4] = {};
+
+    bool WizHasCards(int page) { return page == kWizWelcome || page == kWizMovement || page == kWizGuns; }
+    int WizRowsY(int page) { return WizHasCards(page) ? kWizCardY + kWizCardH + 72 : kContentTop + 32; }
+    int WizFindRow(const char* id)
+    {
+        const auto& rows = Rows();
+        for (int pass = 0; pass < 2; ++pass)
+            for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+            {
+                const char* v = pass == 0 ? rows[i].key : rows[i].label;
+                if (v && !IsHeading(rows[i].kind) && std::strcmp(v, id) == 0)
+                    return i;
+            }
+        return -1;
+    }
+    // Card `i`'s choice is the one set now.
+    bool WizCardOn(int i)
+    {
+        const WizCard& c = kWizCards[i];
+        const bool first = i == 0 || kWizCards[i - 1].page != c.page;
+        if (c.page == kWizWelcome)
+            return bmvr::g_LeftHanded == first;   // left hand = left card (user 2026-12-22)
+        if (c.page == kWizMovement)
+            return bmvr::g_SnapTurning != first;
+        const StyleSet* s = FindStyleSet("gunplay");
+        const int at = s ? StyleIndex(*s) : -1;
+        return at >= 0 && std::strcmp(s->presets[at].name, c.title) == 0;
+    }
+    // One layout per page, all the same height, so the buttons at the bottom stay
+    // put and nothing is rebuilt under the render thread when the page changes.
+    // Page rows get tab 0 (OpenSetupWizard shows tab 0), all others are hidden.
+    const Layout& WizLayout(int page, int want)
+    {
+        static Layout s_l[kWizPages];
+        static int s_for = -1;
+        if (s_for == want)
+            return s_l[page];
+        const auto& rows = Rows();
+        const int n = static_cast<int>(rows.size());
+        int content = PickerGridY() + ((bmvr::kBindActionCount + kPickerCols - 1) / kPickerCols) * (kPickerCellH + kPickerGap)
+            + 16 + kPickerCellH + 16;
+        for (int p = 0; p < kWizPages; ++p)
+        {
+            Layout& l = s_l[p];
+            l.tab.assign(n, -2);
+            for (std::vector<int>* v : { &l.col, &l.top, &l.x0, &l.x1, &l.folded })
+                v->assign(n, 0);
+            int y = WizRowsY(p);
+            for (const WizRow& w : kWizRows)
+            {
+                const int i = w.page == p ? WizFindRow(w.id) : -1;
+                if (i < 0)
+                    continue;
+                l.tab[i] = 0;
+                l.top[i] = y;
+                y += kWizRowPitch;
+            }
+            if (p == kWizControls)
+            {
+                // Both controllers as on the CONTROLS tab (pictures, or the button
+                // list), without its other sections.
+                const Layout base = BuildLayout(false);
+                int col = -1, cy[2] = { y, y };
+                for (int i = 0; i < n; ++i)
+                {
+                    const Row& r = rows[i];
+                    if (IsHeading(r.kind) || r.kind == RowKind::Tab)
+                        col = !r.fmt ? -1 : std::strcmp(r.fmt, "bind_head_left") == 0 ? 0
+                            : std::strcmp(r.fmt, "bind_head_right") == 0 ? 1 : -1;
+                    if (col < 0 || base.tab[i] < 0 || r.kind == RowKind::ColumnBreak || IsDevRowAt(static_cast<size_t>(i)))
+                        continue;
+                    l.tab[i] = 0;
+                    l.col[i] = col;
+                    l.top[i] = cy[col];
+                    cy[col] += RowHeight(r);
+                }
+                y = (std::max)(cy[0], cy[1]);
+            }
+            content = (std::max)(content, y);
+        }
+        for (Layout& l : s_l)
+        {
+            l.contentMax = content;
+            l.closeTop = content + 16;
+            l.bottom = l.closeTop + kWizNavH + 8;
+        }
+        s_for = want;
+        return s_l[page];
+    }
+
+    int LayoutWant()
+    {
+        // Rebuilt when developer rows or the detected controller (its buttons) change.
+        return (bmvr::g_PanelDevRows ? 1 : 0) | static_cast<int>(g_PanelFamily << 1)
+            | static_cast<int>(((g_PanelRaw[0] >> 16) & 0xF) << 8) | static_cast<int>(((g_PanelRaw[1] >> 16) & 0xF) << 12)
+            | (PictureShown(0) ? 1 << 16 : 0) | (PictureShown(1) ? 1 << 17 : 0)
+            | (bmvr::MoveStickRight(g_PanelFamily) ? 1 << 18 : 0) | (GunHandNoteShown() ? 1 << 19 : 0);
+    }
     // Content bottom every tab shares: the tallest tab without developer rows.
     // With developer rows on, only a tab that grows past it (DEBUG) makes the
     // panel taller while it is shown; the other tabs keep their normal size
@@ -2430,11 +2609,9 @@ namespace
         static Layout l;
         static int s_builtFor = -1;
         static int s_tabFor = -1;
-        // Rebuilt when developer rows or the detected controller (its buttons) change.
-        const int want = (bmvr::g_PanelDevRows ? 1 : 0) | static_cast<int>(g_PanelFamily << 1)
-            | static_cast<int>(((g_PanelRaw[0] >> 16) & 0xF) << 8) | static_cast<int>(((g_PanelRaw[1] >> 16) & 0xF) << 12)
-            | (PictureShown(0) ? 1 << 16 : 0) | (PictureShown(1) ? 1 << 17 : 0)
-            | (bmvr::MoveStickRight(g_PanelFamily) ? 1 << 18 : 0) | (GunHandNoteShown() ? 1 << 19 : 0);
+        const int want = LayoutWant();
+        if (const int wiz = g_Wiz; wiz >= 0)
+            return WizLayout(wiz, want);
         // Changed developer rows shown with "Show developer rows" off: how many
         // (re-counted at most every 200 ms) and the open count that clears them.
         static int s_devSig = 0, s_devSigFor = -1;
@@ -2585,9 +2762,10 @@ namespace
     {
         const auto& rows = Rows();
         const Layout& l = GetLayout();
+        const bool wiz = g_Wiz >= 0;   // no tab bar, Reset or Close there
         const int c = px < kColW ? 0 : 1;
         // Bottom bar, far left: "Reset tab" (only while something on the tab is changed).
-        for (int i = static_cast<int>(rows.size()) - 1; i >= 0; --i)
+        for (int i = static_cast<int>(rows.size()) - 1; i >= 0 && !wiz; --i)
             if (r_IsTabReset(rows[i]))
             {
                 if (px >= l.x0[i] && px < l.x1[i] && py >= l.top[i] && py < l.top[i] + kRowPx)
@@ -2599,6 +2777,8 @@ namespace
             const RowKind k = rows[i].kind;
             if (k == RowKind::Tab || k == RowKind::Close)
             {
+                if (wiz)
+                    continue;
                 const int h = k == RowKind::Tab ? kTabPx : kRowPx;
                 if (px >= l.x0[i] && px < l.x1[i] && py >= l.top[i] && py < l.top[i] + h)
                     return i;
@@ -2613,13 +2793,63 @@ namespace
                 if (k == RowKind::GestureFigure)
                     return GestureFigureHit(rows[i].fmt && rows[i].fmt[0] == 'R', px, py - l.top[i]);
                 if (IsHeading(k))
-                    return bmvr::g_PanelDevRows ? i : -1;   // folds (developer rows on)
+                    return bmvr::g_PanelDevRows && !wiz ? i : -1;   // folds (developer rows on)
                 return (k == RowKind::Info || RowDisabled(rows[i])) ? -1 : i;
             }
         }
         return -1;
     }
     int TexH() { return GetLayout().bottom + 16; }
+    // Setup wizard: a card or bottom button (kWizElem ids) in texture px; empty = not on this page.
+    RECT WizElemRect(int page, int e)
+    {
+        if (e >= kWizElem && e < kWizElem + kWizCardCount)
+        {
+            const int i = e - kWizElem;
+            if (kWizCards[i].page != page)
+                return RECT{};
+            int count = 0, at = 0;
+            for (int k = 0; k < kWizCardCount; ++k)
+                if (kWizCards[k].page == page)
+                {
+                    at += k < i ? 1 : 0;
+                    ++count;
+                }
+            constexpr int kGap = 32;
+            const int w = (kTexW - 80 - (count - 1) * kGap) / count;
+            const int x = 40 + at * (w + kGap);
+            return RECT{ x, kWizCardY, x + w, kWizCardY + kWizCardH };
+        }
+        const int y0 = GetLayout().closeTop, y1 = y0 + kWizNavH;
+        if (e == kWizBack && page > 0)
+            return RECT{ 40, y0, 440, y1 };
+        if (e == kWizSkip && page < kWizPages - 1)
+            return RECT{ kTexW / 2 - 200, y0, kTexW / 2 + 200, y1 };
+        if (e == kWizNext)
+            return RECT{ kTexW - 540, y0, kTexW - 40, y1 };
+        return RECT{};
+    }
+    const char* WizElemName(int page, int e)
+    {
+        return e == kWizBack ? "Back" : e == kWizSkip ? "Skip setup"
+            : e == kWizNext ? (page == kWizPages - 1 ? "Start playing" : "Next") : kWizCards[e - kWizElem].title;
+    }
+    // Elements of `page` for which fn(id, rect) is true; -1 = none.
+    template <class F> int WizElemFind(int page, F fn)
+    {
+        for (int k = 0; k < kWizCardCount + 3; ++k)
+        {
+            const int e = k < kWizCardCount ? kWizElem + k : kWizBack + (k - kWizCardCount);
+            const RECT r = WizElemRect(page, e);
+            if (r.right > r.left && fn(e, r))
+                return e;
+        }
+        return -1;
+    }
+    int WizElemAt(int page, int px, int py)
+    {
+        return WizElemFind(page, [&](int, const RECT& r) { return px >= r.left && px < r.right && py >= r.top && py < r.bottom; });
+    }
     float PanelHeightHu() { return kPanelWidthHu * static_cast<float>(TexH()) / kTexW; }
     // The panel grows with the tallest tab, so it moves back instead of making
     // you look far up and down (two columns keep it near the minimum distance).
@@ -3633,6 +3863,14 @@ namespace
     {
         if (hover < 0)
             return true;
+        if (hover >= kWizElem)
+        {
+            const int page = g_Wiz;
+            if (page < 0 || g_PickerRow >= 0)
+                return false;
+            out.push_back(WizElemRect(page, hover));
+            return true;
+        }
         if (hover >= 1000)
         {
             if (g_PickerRow < 0)
@@ -3689,8 +3927,90 @@ namespace
         c.text(("Hold: reset to " + RowDefaultText(r)).c_str(), x + 40, y0 + 32, x1, y1 - 2, kText, 26, false, DT_LEFT);
     }
 
+    // Setup wizard: intro, choice cards, what each row does, and the bottom buttons
+    // (Paint draws the rows themselves).
+    void PaintWizard(Canvas& c, int page, int hoverId)
+    {
+        // Text lines split at '\n', the block centred on yMid.
+        auto lines = [&](const char* s, int x0, int x1, int yMid, int lineH, int px, bool bold, COLORREF ink, UINT align) {
+            std::vector<std::string> out(1);
+            for (const char* q = s; *q; ++q)
+                if (*q == '\n')
+                    out.emplace_back();
+                else
+                    out.back() += *q;
+            int y = yMid - static_cast<int>(out.size()) * lineH / 2;
+            for (const std::string& t : out)
+            {
+                c.text(t.c_str(), x0, y, x1, y + lineH, ink, px, bold, align);
+                y += lineH;
+            }
+        };
+        char step[32]{};
+        _snprintf(step, sizeof(step) - 1, "Step %d of %d", page + 1, static_cast<int>(kWizPages));
+        c.text(step, c.w - 440, 10, c.w - 40, kHeaderPx - 10, kDim, 34, false, DT_RIGHT);
+        lines(WizIntro(page), 40, c.w - 40, kWizIntroY + 52, 46, 36, false, kText, DT_LEFT);
+        const auto& rows = Rows();
+        for (const WizRow& w : kWizRows)
+        {
+            const int i = w.page == page ? WizFindRow(w.id) : -1;
+            if (i >= 0)
+                lines(w.help, kColW + 20, c.w - 40, RowTop(i) + RowHeight(rows[i]) / 2, 38, 30, false,
+                    RowDisabled(rows[i]) ? kDim : kText, DT_LEFT);
+        }
+        WizElemFind(page, [&](int e, const RECT& r) {
+            const bool hover = e == hoverId;
+            const int x0 = r.left, y0 = r.top, x1 = r.right, y1 = r.bottom;
+            if (e < kWizElem + kWizCardCount)
+            {
+                const WizCard& card = kWizCards[e - kWizElem];
+                const bool on = WizCardOn(e - kWizElem);
+                c.fill(x0, y0, x1, y1, on ? kAmber : hover ? kDim : kBtn);
+                c.fill(x0 + 6, y0 + 6, x1 - 6, y1 - 6, hover ? kRowHover : on ? RGB(52, 42, 16) : kBg);
+                c.text(card.title, x0 + 30, y0 + 16, x1 - 30, y0 + 92, on ? kAmber : kText, 50, true, DT_LEFT);
+                if (on)
+                    c.text("SELECTED", x0 + 30, y0 + 16, x1 - 30, y0 + 92, kAmber, 26, true, DT_RIGHT);
+                lines(card.lines, x0 + 30, x1 - 20, (y0 + 92 + y1 - 16) / 2, 52, 36, false, kText, DT_LEFT);
+                return false;
+            }
+            const bool main = e == kWizNext;
+            c.fill(x0, y0, x1, y1, hover ? kText : main ? kAmber : kBtn);
+            c.text(WizElemName(page, e), x0, y0, x1, y1, hover || main ? RGB(0, 0, 0) : e == kWizSkip ? kDim : kText,
+                main ? 40 : 34, true, DT_CENTER);
+            return false;
+        });
+        if (page == kWizGuns)
+        {
+            const StyleSet* s = FindStyleSet("gunplay");
+            const bool custom = s && StyleIndex(*s) < 0;
+            c.text(custom ? "You have your own mix now. Picking a style replaces it."
+                          : "You can switch styles at any time, also in the middle of the game.",
+                40, kWizCardY + kWizCardH + 8, c.w - 40, kWizCardY + kWizCardH + 56, custom ? kAmber : kDim, 30, false, DT_LEFT);
+        }
+        if (page == kWizWelcome)
+        {
+            const int cur = bmvr::MatchBindPreset(g_PanelFamily);
+            if (cur != 0 && cur != bmvr::BindPresetLeftHanded())
+                c.text("You have your own button bindings: those stay as they are.", 40, kWizCardY + kWizCardH + 8,
+                    c.w - 40, kWizCardY + kWizCardH + 56, kAmber, 30, false, DT_LEFT);
+        }
+        if (page == kWizReady)
+        {
+            int y = kContentTop + 48;
+            for (const WizReadyLine& l : g_WizReady)
+            {
+                if (!l.what)
+                    continue;
+                c.text(l.button, 40, y, 760, y + 64, kAmber, 38, true, DT_LEFT);
+                lines(l.what, 780, c.w - 40, y + 32, 42, 34, false, kText, DT_LEFT);
+                y += 128;
+            }
+        }
+    }
+
     void Paint(Canvas& c, int hoverRow, int hoverZone, const PanelClip* clip = nullptr)
     {
+        const int wiz = g_Wiz;
         HRGN clipRgn = nullptr;
         if (clip)
         {
@@ -3705,18 +4025,23 @@ namespace
         }
         c.fill(0, 0, c.w, c.h, kBg);
         c.fill(0, 0, c.w, 6, kAmber);
-        c.text("VR SETTINGS", 40, 10, c.w - 40, kHeaderPx - 10, kAmber, 46, true, DT_LEFT);
+        c.text(wiz >= 0 ? kWizTitle[wiz] : "VR SETTINGS", 40, 10, c.w - 40, kHeaderPx - 10, kAmber, 46, true, DT_LEFT);
         const Layout& l = GetLayout();
-        // Tab bar: active tab amber, the others like buttons.
-        c.fill(40, kHeaderPx + kTabPx + 4, c.w - 40, kHeaderPx + kTabPx + 8, kAmber);
-        // Column divider.
-        c.fill(kColW - 2, kContentTop, kColW + 2, l.closeTop - 8, RGB(90, 70, 20));
+        if (wiz < 0)
+        {
+            // Tab bar: active tab amber, the others like buttons.
+            c.fill(40, kHeaderPx + kTabPx + 4, c.w - 40, kHeaderPx + kTabPx + 8, kAmber);
+            // Column divider.
+            c.fill(kColW - 2, kContentTop, kColW + 2, l.closeTop - 8, RGB(90, 70, 20));
+        }
         const auto& rows = Rows();
         int tabIndex = 0;
         for (int i = 0; i < static_cast<int>(rows.size()); ++i)
         {
             const Row& r = rows[i];
             const bool hover = (i == hoverRow);
+            if (wiz >= 0 && (r.kind == RowKind::Tab || r.kind == RowKind::Close || r_IsTabReset(r)))
+                continue;
             if (r.kind == RowKind::Tab)
             {
                 const bool active = (tabIndex++ == g_Tab);
@@ -3794,7 +4119,7 @@ namespace
             {
                 int tx = x + 40;
                 std::string head = SectionText(r);
-                if (bmvr::g_PanelDevRows)
+                if (bmvr::g_PanelDevRows && wiz < 0)
                 {
                     // Fold arrow: right (folded) or down (open), from 2 px strips.
                     if (hover)
@@ -3966,6 +4291,8 @@ namespace
                 c.text(val, x + kValueX0, y0, x + kValueX1, y1, ink, 34, true, DT_CENTER);
             }
         }
+        if (wiz >= 0)
+            PaintWizard(c, wiz, hoverRow);
         // Action picker over the content area.
         if (g_PickerRow >= 0 && g_PickerRow < static_cast<int>(rows.size()))
         {
@@ -4305,12 +4632,37 @@ IDirect3DTexture9* VR::PauseVrButtonTexture(IDirect3DDevice9* device, bool hover
     return tex;
 }
 
-// Headless runs (fake runtime) would stall on the welcome pause and write the
+// Headless runs (fake runtime) would stall on the setup wizard and write the
 // live config.txt: only with BMVR_TEST_WELCOME=1 there.
 static bool WelcomeWritesAllowed()
 {
     static const bool s_allowed = !L4D2VR_FakeHelperActive() || GetEnvironmentVariableA("BMVR_TEST_WELCOME", nullptr, 0) > 0;
     return s_allowed;
+}
+
+// Puts the panel in front of the head, at the distance that fits its height.
+void VR::LatchSettingsPanel()
+{
+    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
+    Vector fwd, right, up;
+    GetViewBasis(&fwd, &right, &up);
+    Vector yawFwd = fwd;
+    yawFwd.z = 0.f;
+    if (VectorNormalize(yawFwd) <= 0.01f)
+        yawFwd = Vector(1.f, 0.f, 0.f);
+    const Vector worldUp(0.f, 0.f, 1.f);
+    // Source axes: x forward, y left, z up, so forward x up points right.
+    Vector yawRight = CrossProduct(yawFwd, worldUp);
+    VectorNormalize(yawRight);
+    const Vector eye = GetViewOrigin(body);
+    g_LatchDistHu = PanelDistanceHu();
+    const Vector center = eye + yawFwd * g_LatchDistHu - worldUp * kPanelDropHu;
+    // Same latching as the weapon menu: stored relative to the body and the
+    // turn offset, so the panel stays put in the room while you look around.
+    m_SettingsLatchDelta = center - body;
+    m_SettingsLatchFwd = yawFwd;
+    m_SettingsLatchRight = yawRight;
+    m_SettingsLatchYaw = m_RotationOffsetY.load(std::memory_order_acquire);
 }
 
 void VR::OpenSettingsPanel()
@@ -4324,32 +4676,13 @@ void VR::OpenSettingsPanel()
         if (GetEnvironmentVariableA("BMVR_TEST_PANEL_TAB", v, sizeof(v)))
             g_Tab = std::atoi(v);
     }
-    Vector body = m_HasStereoBodyOrigin ? m_StereoBodyOrigin : m_SetupOrigin;
-    Vector fwd, right, up;
-    GetViewBasis(&fwd, &right, &up);
-    Vector yawFwd = fwd;
-    yawFwd.z = 0.f;
-    if (VectorNormalize(yawFwd) <= 0.01f)
-        yawFwd = Vector(1.f, 0.f, 0.f);
-    const Vector worldUp(0.f, 0.f, 1.f);
-    // Source axes: x forward, y left, z up, so forward x up points right.
-    Vector yawRight = CrossProduct(yawFwd, worldUp);
-    VectorNormalize(yawRight);
-    const Vector eye = GetViewOrigin(body);
     SetPanelController(m_OpenXrLastInputState);
     g_PickerRow = -1;
     g_ResetHoldRow = -1;
     g_ResetHoldStep = 0;
     g_DevShownSticky.clear();
     ++g_DevShownGen;
-    g_LatchDistHu = PanelDistanceHu();
-    const Vector center = eye + yawFwd * g_LatchDistHu - worldUp * kPanelDropHu;
-    // Same latching as the weapon menu: stored relative to the body and the
-    // turn offset, so the panel stays put in the room while you look around.
-    m_SettingsLatchDelta = center - body;
-    m_SettingsLatchFwd = yawFwd;
-    m_SettingsLatchRight = yawRight;
-    m_SettingsLatchYaw = m_RotationOffsetY.load(std::memory_order_acquire);
+    LatchSettingsPanel();
     m_SettingsOpen = true;
     m_SettingsHover = -1;
     m_SettingsHoverZone = -1;
@@ -4363,15 +4696,6 @@ void VR::OpenSettingsPanel()
     if (m_SettingsPausedGame)
         m_PendingPauseCmd.store(1, std::memory_order_release);
     Game::logMsg("VR settings panel opened pause=%d", m_SettingsPausedGame ? 1 : 0);
-    // Any route (button, welcome, pause-menu VR button) counts as "found the
-    // panel": the welcome kept showing every load when it was only ever opened
-    // from the pause menu (user 2026-12-07).
-    if (!bmvr::g_VrWelcomeSeen && WelcomeWritesAllowed())
-    {
-        bmvr::g_VrWelcomeSeen = true;
-        const bool ok = WriteConfigValues({ { "VrWelcomeSeen", "true" } }, {});
-        Game::logMsg("Welcome: VR panel opened, VrWelcomeSeen saved (%s)", ok ? "ok" : "FAILED");
-    }
 }
 
 void VR::ResetDevCheatRows()
@@ -4388,12 +4712,9 @@ void VR::ResetDevCheatRows()
     m_SettingsDirty = true;
 }
 
-void VR::CloseSettingsPanel(const char* why)
+// Changed rows and buttons to config.txt (panel close, each wizard page).
+void VR::SaveSettingsPanel()
 {
-    if (!m_SettingsOpen)
-        return;
-    m_SettingsOpen = false;
-    m_ZoneDrag = ZoneDrag{};
     if (m_SettingsChanged)
     {
         std::vector<std::pair<std::string, std::string>> kv;
@@ -4418,6 +4739,16 @@ void VR::CloseSettingsPanel(const char* why)
     }
     m_SettingsChanged = false;
     g_BindsChanged = false;
+}
+
+void VR::CloseSettingsPanel(const char* why)
+{
+    if (!m_SettingsOpen)
+        return;
+    m_SettingsOpen = false;
+    m_ZoneDrag = ZoneDrag{};
+    SaveSettingsPanel();
+    g_Wiz = -1;
     g_PickerRow = -1;
     // Closed by Black Mesa's pause menu: leave the pause to that menu.
     if (m_SettingsPausedGame && !(why && std::strcmp(why, "pause") == 0))
@@ -4426,41 +4757,26 @@ void VR::CloseSettingsPanel(const char* why)
     Game::logMsg("VR settings panel closed (%s)", why ? why : "");
 }
 
+// The gun hand was switched: with the buttons at the defaults the layout follows.
+static void GunHandChanged()
+{
+    const int lh = bmvr::BindPresetLeftHanded();
+    const int cur = bmvr::MatchBindPreset(g_PanelFamily);
+    const int want = bmvr::g_LeftHanded ? (cur == 0 ? lh : -1) : (cur == lh ? 0 : -1);
+    if (want >= 0)
+    {
+        bmvr::ApplyBindPreset(g_PanelFamily, want);
+        g_BindsChanged = true;
+    }
+    Game::logMsg("VR settings: gun hand %s, buttons %s", bmvr::g_LeftHanded ? "left" : "right",
+        want >= 0 ? bmvr::BindPresetName(want) : "kept");
+}
+
 void VR::WelcomeStep(bool paused)
 {
-    if (bmvr::g_VrWelcomeSeen && !m_WelcomeActive)
+    if (bmvr::g_VrWelcomeSeen || !WelcomeWritesAllowed())
         return;
     const DWORD now = GetTickCount();
-    if (m_WelcomeActive)
-    {
-        if (m_SettingsOpen)
-        {
-            // Opened from the welcome (OpenSettingsPanel saved VrWelcomeSeen).
-            // The panel takes over our pause (its close unpauses); with "Panel
-            // pauses the game" off it does not want one, so drop ours.
-            m_WelcomeActive = false;
-            if (m_WelcomePaused && !m_SettingsPausedGame)
-                m_PendingPauseCmd.store(2, std::memory_order_release);
-            m_WelcomePaused = false;
-            m_ToastUntilMs = 0;
-            return;
-        }
-        if (m_VrPhase != VrPhase::Gameplay || IsMenuUp() || !m_GameplayEligible)
-        {
-            // Game menu (Esc / pause tap), map change or load: give up for this
-            // map; Black Mesa's menu or the load owns the pause now.
-            m_WelcomeActive = false;
-            m_WelcomePaused = false;
-            m_ToastUntilMs = 0;
-            Game::logMsg("Welcome: cancelled (phase %s, gameUi=%d), again next map", VrPhaseName(m_VrPhase),
-                IsMenuUp() ? 1 : 0);
-            return;
-        }
-        ShowToast("WELCOME TO BLACK MESA VR", 1000, m_WelcomeText);
-        return;
-    }
-    if (!WelcomeWritesAllowed())
-        return;
     if (m_WelcomeTriedThisMap || !m_IsVREnabled || !m_GameplayEligible || m_VrPhase != VrPhase::Gameplay
         || IsMenuUp() || m_SettingsOpen || m_WeaponMenuOpen || paused)
     {
@@ -4476,31 +4792,129 @@ void VR::WelcomeStep(bool paused)
     if (now - m_WelcomeGameplaySinceMs < 250)
         return;
     m_WelcomeTriedThisMap = true;
+    OpenSetupWizard("first start");
+}
 
-    // Name the button that opens the panel on this controller (hold slot first).
-    const bool mapped = m_ButtonMapActive;
-    const char* label = nullptr;
-    int labelHand = 0;
-    bool hold = false;
-    FindBoundButton(bmvr::BindAction::VrSettings, true, label, labelHand, hold);
-    if (!label || !label[0] || (!mapped && !bmvr::g_SettingsTriangleHold))
+void VR::OpenSetupWizard(const char* why)
+{
+    const bool wasOpen = m_SettingsOpen;
+    if (wasOpen)
+        SaveSettingsPanel();
+    g_PickerRow = -1;
+    WizLayout(0, LayoutWant());   // built before the render thread can see the page
+    g_Wiz = 0;
+    if (wasOpen)
+        LatchSettingsPanel();   // another height than the tab it was opened from
+    else
+        OpenSettingsPanel();
+    g_Tab = 0;   // the wizard's rows sit on tab 0 (WizLayout)
+    // Always paused, also with "Panel pauses the game" off.
+    if (!m_SettingsPausedGame)
     {
-        Game::logMsg("Welcome: skipped, no button opens the VR panel (mapping=%d)", mapped ? 1 : 0);
+        m_SettingsPausedGame = true;
+        m_PendingPauseCmd.store(1, std::memory_order_release);
+    }
+    m_SettingsHover = -1;
+    m_SettingsHoverZone = -1;
+    m_SettingsDirty = true;
+    Game::logMsg("Setup wizard opened (%s, map %s)", why, m_CurrentMapName.c_str());
+}
+
+// Next / Back: saves what changed, so an interrupted setup keeps its choices.
+void VR::ShowSetupWizardPage(int page)
+{
+    SaveSettingsPanel();
+    if (page == kWizReady)
+    {
+        static const struct { bmvr::BindAction action; const char* what; } kLines[] = {
+            { bmvr::BindAction::VrSettings, "Opens the VR menu: every setting, also the ones you just picked." },
+            { bmvr::BindAction::WeaponMenu, "Weapon menu: point at a weapon and let go to take it." },
+            { bmvr::BindAction::Use, "Use: buttons, doors, chargers, picking things up." },
+        };
+        int n = 0;
+        for (const auto& l : kLines)
+        {
+            const char* label = nullptr;
+            int hand = 0;
+            bool hold = false;
+            if (!FindBoundButton(l.action, l.action != bmvr::BindAction::Use, label, hand, hold) || !label)
+                continue;
+            _snprintf(g_WizReady[n].button, sizeof(g_WizReady[n].button) - 1, "%s %s (%s hand)",
+                hold ? "Hold" : "Press", label, hand == 0 ? "left" : "right");
+            g_WizReady[n++].what = l.what;
+        }
+        strncpy_s(g_WizReady[n].button, "Run setup again", _TRUNCATE);
+        g_WizReady[n++].what = "In the VR menu under General, whenever you want to go through this again.";
+        for (; n < static_cast<int>(std::size(g_WizReady)); ++n)
+            g_WizReady[n].what = nullptr;
+    }
+    g_Wiz = page;
+    m_SettingsHover = -1;
+    m_SettingsHoverZone = -1;
+    m_SettingsDirty = true;
+    Game::logMsg("Setup wizard: page %d/%d (%s)", page + 1, static_cast<int>(kWizPages), kWizTitle[page]);
+}
+
+void VR::ClickSetupWizard(int elem)
+{
+    const int page = g_Wiz;
+    Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
+    if (elem == kWizBack)
+    {
+        ShowSetupWizardPage(page - 1);
         return;
     }
-    std::snprintf(m_WelcomeText, sizeof(m_WelcomeText),
-        "You can %s %s (%s hand) to open the VR menu.\nPlease open it now to set up your playstyle preferences.",
-        hold ? "hold" : "press", label, labelHand == 0 ? "left" : "right");
-    m_WelcomeActive = true;
-    m_WelcomePaused = true;
-    m_PendingPauseCmd.store(1, std::memory_order_release);
-    char logText[sizeof(m_WelcomeText)]{};
-    strncpy_s(logText, m_WelcomeText, _TRUNCATE);
-    if (char* nl = std::strchr(logText, '\n'))
-        *nl = '|';
-    Game::logMsg("Welcome shown: \"%s\" (map %s, %u ms into gameplay)", logText, m_CurrentMapName.c_str(),
-        static_cast<unsigned>(now - m_WelcomeGameplaySinceMs));
-    ShowToast("WELCOME TO BLACK MESA VR", 1000, m_WelcomeText);
+    if (elem == kWizNext && page < kWizPages - 1)
+    {
+        ShowSetupWizardPage(page + 1);
+        return;
+    }
+    if (elem == kWizNext || elem == kWizSkip)
+    {
+        // Only finishing or skipping counts as seen; the game menu or a load in
+        // between brings the wizard back on the next map.
+        if (!bmvr::g_VrWelcomeSeen && WelcomeWritesAllowed())
+        {
+            bmvr::g_VrWelcomeSeen = true;
+            const bool ok = WriteConfigValues({ { "VrWelcomeSeen", "true" } }, {});
+            Game::logMsg("Setup wizard: VrWelcomeSeen saved (%s)", ok ? "ok" : "FAILED");
+        }
+        const char* label = nullptr;
+        int hand = 0;
+        bool hold = false;
+        const bool bound = FindBoundButton(bmvr::BindAction::VrSettings, true, label, hand, hold) && label;
+        CloseSettingsPanel(elem == kWizSkip ? "setup skipped" : "setup done");
+        if (elem == kWizSkip && bound)
+        {
+            char text[96]{};
+            _snprintf(text, sizeof(text) - 1, "%s %s (%s hand) for the VR menu", hold ? "Hold" : "Press", label,
+                hand == 0 ? "left" : "right");
+            ShowToast("SETUP SKIPPED", 5000, text);
+        }
+        return;
+    }
+    const int i = elem - kWizElem;
+    if (i < 0 || i >= kWizCardCount || WizCardOn(i))
+        return;
+    switch (kWizCards[i].page)
+    {
+    case kWizWelcome:
+        bmvr::g_LeftHanded = !bmvr::g_LeftHanded;
+        GunHandChanged();
+        break;
+    case kWizMovement:
+        bmvr::g_SnapTurning = !bmvr::g_SnapTurning;
+        break;
+    default:
+        if (const StyleSet* s = FindStyleSet("gunplay"))
+            for (size_t k = 0; k < s->presets.size(); ++k)
+                if (std::strcmp(s->presets[k].name, kWizCards[i].title) == 0)
+                    StylePick(*s, static_cast<int>(k));
+        break;
+    }
+    m_SettingsChanged = true;
+    m_SettingsDirty = true;
+    Game::logMsg("Setup wizard: %s", kWizCards[i].title);
 }
 
 void VR::SettingsPanelFrame(Vector& origin, Vector& fwd, Vector& right, Vector& up) const
@@ -4531,7 +4945,7 @@ void VR::SwitchSettingsTab(int t)
             label = r.label;
         ++tabs;
     }
-    if (t < 0 || t >= tabs || t == g_Tab)
+    if (t < 0 || t >= tabs || t == g_Tab || g_Wiz >= 0)
         return;
     const int hBefore = TexH();
     g_Tab = t;
@@ -4646,7 +5060,9 @@ void VR::UpdateSettingsPanel()
                 m_SettingsHitValid = true;
                 const int px = static_cast<int>((x / kPanelWidthHu + 0.5f) * kTexW);
                 const int py = static_cast<int>((0.5f - y / PanelHeightHu()) * TexH());
-                const int r = g_PickerRow >= 0 ? -1 : RowAt(px, py);
+                const int wiz = g_Wiz;
+                const int elem = wiz >= 0 && g_PickerRow < 0 ? WizElemAt(wiz, px, py) : -1;
+                const int r = g_PickerRow >= 0 || elem >= 0 ? -1 : RowAt(px, py);
                 hitPx = px;
                 hitPy = py;
                 if (g_PickerRow >= 0)
@@ -4658,6 +5074,11 @@ void VR::UpdateSettingsPanel()
                         row = 1000 + cell;
                         zone = 1;
                     }
+                }
+                else if (elem >= 0)
+                {
+                    row = elem;
+                    zone = 1;
                 }
                 else if (r >= 0)
                 {
@@ -4696,6 +5117,8 @@ void VR::UpdateSettingsPanel()
         const auto& rows = Rows();
         auto name = [](const Row& rr) { return (rr.label && *rr.label) ? rr.label : (rr.fmt ? rr.fmt : "?"); };
         auto rowTab = [&](int idx) {
+            if (g_Wiz >= 0)
+                return g_Tab;
             int t = -1;
             for (int i = 0; i <= idx && i < static_cast<int>(rows.size()); ++i)
                 t += rows[i].kind == RowKind::Tab ? 1 : 0;
@@ -4777,7 +5200,7 @@ void VR::UpdateSettingsPanel()
                 if (rows[i].kind == RowKind::Tab)
                     ++t;
                 const Row& rr = rows[i];
-                if (rr.kind == RowKind::Tab || IsHeading(rr.kind) != (pass == 1))
+                if (rr.kind == RowKind::Tab || IsHeading(rr.kind) != (pass == 1) || (g_Wiz >= 0 && !RowVisible(i) && !(g_Wiz == kWizControls && rr.kind == RowKind::Bind)))
                     continue;
                 const bool hit = (rr.label && _stricmp(rr.label, want.c_str()) == 0)
                     || (rr.kind == RowKind::Bind && (_stricmp(BindRowLabel(rr).c_str(), want.c_str()) == 0
@@ -4791,7 +5214,18 @@ void VR::UpdateSettingsPanel()
                 }
             }
             s_tcRow = -1;
-            if (found < 0)
+            // Setup wizard: a card or bottom button by its text ("Next", "Snap turning").
+            const int wiz = g_Wiz;
+            const int elem = wiz < 0 ? -1 : WizElemFind(wiz, [&](int e, const RECT&) {
+                return _stricmp(WizElemName(wiz, e), want.c_str()) == 0; });
+            if (elem >= 0)
+            {
+                row = elem;
+                zone = 1;
+                testClick = true;
+                Game::logMsg("VR settings test click: setup \"%s\" (page %d)", want.c_str(), wiz + 1);
+            }
+            else if (found < 0)
                 Game::logMsg("VR settings test click: no row \"%s\"", want.c_str());
             else if (RowDisabled(rows[found]))
                 Game::logMsg("VR settings test click: row %d (%s) is greyed out, not clicked (as the trigger)", found, name(rows[found]));
@@ -4805,7 +5239,7 @@ void VR::UpdateSettingsPanel()
             else
             {
                 if (foundTab != g_Tab)
-                    SwitchSettingsTab(foundTab);
+                    SwitchSettingsTab(foundTab);   // not in the wizard
                 row = found;
                 zone = wantZone;
                 testClick = wantHoldMs == 0;
@@ -4906,7 +5340,7 @@ void VR::UpdateSettingsPanel()
         const bool haveTrig = GetAnalogActionData(m_ActionPrimaryAttack, trig);
         Game::logMsg("VR settings trigger %s: row %d (%s) zone %d at %d,%d tab %d trigger %.2f",
             click ? "press" : "release", row,
-            row >= 1000 ? "picker" : row >= 0 ? (Rows()[row].kind == RowKind::Bind ? Rows()[row].fmt : Rows()[row].label) : "-",
+            row >= kWizElem ? "setup" : row >= 1000 ? "picker" : row >= 0 ? (Rows()[row].kind == RowKind::Bind ? Rows()[row].fmt : Rows()[row].label) : "-",
             zone, hitPx, hitPy, g_Tab,
             haveTrig ? trig.x : -1.f);
     }
@@ -4916,6 +5350,12 @@ void VR::UpdateSettingsPanel()
     {
         g_PickerRow = -1;
         m_SettingsDirty = true;
+        return;
+    }
+    if (backEdge && g_Wiz >= 0)
+    {
+        if (g_Wiz > 0)
+            ShowSetupWizardPage(g_Wiz - 1);
         return;
     }
     if (backEdge)
@@ -4961,6 +5401,14 @@ void VR::UpdateSettingsPanel()
         g_PickerRow = -1;
         m_SettingsHover = -1;
         m_SettingsDirty = true;
+        return;
+    }
+    if (row >= kWizElem)
+    {
+        g_ResetHoldRow = -1;
+        g_ResetHoldStep = 0;
+        if (clickEdge)
+            ClickSetupWizard(row);
         return;
     }
     const DWORD now = GetTickCount();
@@ -5301,6 +5749,12 @@ void VR::UpdateSettingsPanel()
             CloseSettingsPanel("glow trace");
             return;
         }
+        if (r.fmt && std::strcmp(r.fmt, "setup_wizard") == 0)
+        {
+            Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
+            OpenSetupWizard("General tab");
+            return;
+        }
         // Recenter (was a right-stick tap, now hands/weapon).
         Recenter("settings panel");
         CloseSettingsPanel("recenter");
@@ -5313,16 +5767,7 @@ void VR::UpdateSettingsPanel()
         // (the note row under it says so).
         if (r.b == &bmvr::g_LeftHanded)
         {
-            const int lh = bmvr::BindPresetLeftHanded();
-            const int cur = bmvr::MatchBindPreset(g_PanelFamily);
-            const int want = bmvr::g_LeftHanded ? (cur == 0 ? lh : -1) : (cur == lh ? 0 : -1);
-            if (want >= 0)
-            {
-                bmvr::ApplyBindPreset(g_PanelFamily, want);
-                g_BindsChanged = true;
-            }
-            Game::logMsg("VR settings: gun hand %s, buttons %s", bmvr::g_LeftHanded ? "left" : "right",
-                want >= 0 ? bmvr::BindPresetName(want) : "kept");
+            GunHandChanged();
         }
         break;
     case RowKind::Number:
@@ -5570,7 +6015,9 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
                 char name[160]{};
                 const bmvr::ctlmodel::Models* pm = wing ? PanelModels() : nullptr;
                 const std::string model = pm && pm->hand[1].ok ? "-" + pm->hand[1].name : std::string();
-                _snprintf(name, sizeof(name) - 1, "panel-tab%d%s%s.bmp", g_Tab, model.c_str(), g_PickerRow >= 0 ? "-picker" : "");
+                const int wizPage = g_Wiz;
+                _snprintf(name, sizeof(name) - 1, "panel-%s%d%s%s.bmp", wizPage >= 0 ? "setup" : "tab",
+                    wizPage >= 0 ? wizPage + 1 : g_Tab, model.c_str(), g_PickerRow >= 0 ? "-picker" : "");
                 if (FILE* f = std::fopen(bmvr::VrFilePath(name).c_str(), "wb"))
                 {
                     BITMAPFILEHEADER fh{};
@@ -6570,7 +7017,10 @@ bool VR::FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label,
 {
     const L4D2VROpenXrInputStateDesc& in = m_OpenXrLastInputState;
     const uint32_t family = in.reserved0;
-    const bool mapped = m_ButtonMapActive;
+    // The mapping is suspended while the panel is open (UpdateButtonMap): name the
+    // buttons that work once it closes, not the fixed layout's (setup wizard).
+    const bool mapped = m_ButtonMapActive || (m_SettingsOpen && m_RuntimeBackend == VrRuntimeBackend::OpenXR
+        && bmvr::g_ButtonMapping && bmvr::ButtonMapper::RawAvailable(in));
     label = nullptr;
     for (int pass = 0; pass < 2; ++pass)
     {
@@ -6695,20 +7145,14 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         ReleaseGfx();
     g_Gfx.device = device;
     const bool detail = m_ToastDetail[0] != 0;
-    // Detail may hold a second line after '\n' (first-run welcome).
+    // Detail may hold a second line after '\n' (guided test session).
     const char* detail2 = detail ? std::strchr(m_ToastDetail, '\n') : nullptr;
     char detail1[128]{};
     if (detail)
         strncpy_s(detail1, m_ToastDetail, detail2 ? static_cast<size_t>(detail2 - m_ToastDetail) : _TRUNCATE);
     if (detail2)
         ++detail2;
-    // First-run welcome sits at the panel's texel density (below), so its
-    // lines use the panel's row font (34 px) and are opaque like the panel;
-    // 24 px there came out ~70% of the panel's text and read blurry (user
-    // 2026-11-24). Other detail toasts keep 24 px at their own scale.
-    const bool welcome = m_WelcomeActive && !m_ToastSmall;
-    const int detailPx = welcome ? 34 : 24;
-    const int lineH = welcome ? 46 : 36;
+    constexpr int detailPx = 24, lineH = 36;
     const int texH = detail2 ? 92 + 2 * lineH + 16 : detail ? 144 : 96;
     if (!g_Gfx.toastGpu || std::strcmp(g_Gfx.toastText, m_ToastText) != 0
         || std::strcmp(g_Gfx.toastDetail, m_ToastDetail) != 0)
@@ -6747,7 +7191,7 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         }
         else if (detail)
             c.text(detail1, 8, 92, c.w - 8, c.h - 8, kText, detailPx, false, DT_CENTER);
-        c.setAlpha(welcome ? 255 : 225);
+        c.setAlpha(225);
         IDirect3DTexture9* sys = nullptr;
         if (!Upload(device, c, sys, g_Gfx.toastGpu) && g_Gfx.toastGpu)
         {
@@ -6784,54 +7228,12 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         return true;
     };
     // Both eyes share the head-centred placement, so it fuses at 30 HU.
-    Vector po = HeadDrawOrigin() + fwd * 30.f - up * 5.f;
-    Vector qr = right, qu = up;
+    const Vector po = HeadDrawOrigin() + fwd * 30.f - up * 5.f;
+    const Vector qr = right, qu = up;
     // Small (reload hints): 4.2 (3.5 was hard to read, user 2026-11-18).
     // hw is per 512 texels, so a wider texture keeps the letter size.
     const float texScale = static_cast<float>(g_Gfx.toastW) / 512.f;
-    float hw0 = m_ToastSmall ? 4.2f : detail ? 10.f : 6.f;  // warnings: larger, readable
-    // First-run welcome: head-locked it smeared under reprojection and filled
-    // the view at 30 HU (user 2026-11-23, the VR panel looked sharp). Placed
-    // like the panel instead: latched in the room, centred in front at the
-    // panel's distance and texel density; follows only when you look >40 deg away.
-    if (m_WelcomeActive && !m_ToastSmall)
-    {
-        Vector mb;
-        float rotY = 0.f;
-        MenuDrawBody(mb, rotY);
-        Vector yawFwd = fwd;
-        yawFwd.z = 0.f;
-        if (VectorNormalize(yawFwd) <= 0.01f)
-            yawFwd = Vector(1.f, 0.f, 0.f);
-        const Vector worldUp(0.f, 0.f, 1.f);
-        auto frame = [&](Vector& o, Vector& f, Vector& r) {
-            const float a = (rotY - m_WelcomeLatchYaw) * (kPi / 180.f), c = cosf(a), sn = sinf(a);
-            auto yaw = [&](const Vector& v) { return Vector(v.x * c - v.y * sn, v.x * sn + v.y * c, v.z); };
-            o = mb + yaw(m_WelcomeLatchDelta);
-            f = yaw(m_WelcomeLatchFwd);
-            r = yaw(m_WelcomeLatchRight);
-        };
-        Vector lo, lf, lr;
-        if (m_WelcomeLatched)
-            frame(lo, lf, lr);
-        if (!m_WelcomeLatched || lf.Dot(yawFwd) < cosf(40.f * kPi / 180.f))
-        {
-            Vector yawRight = CrossProduct(yawFwd, worldUp);
-            VectorNormalize(yawRight);
-            m_WelcomeLatchDelta = GetViewOrigin(mb) + yawFwd * kPanelMinDistanceHu - worldUp * kPanelDropHu - mb;
-            m_WelcomeLatchFwd = yawFwd;
-            m_WelcomeLatchRight = yawRight;
-            m_WelcomeLatchYaw = rotY;
-            m_WelcomeLatched = true;
-            frame(lo, lf, lr);
-        }
-        po = lo;
-        qr = lr;
-        qu = worldUp;
-        hw0 = kPanelWidthHu * 0.5f * 512.f / kTexW;   // panel density: 512 texels = 10 HU
-    }
-    else
-        m_WelcomeLatched = false;
+    const float hw0 = m_ToastSmall ? 4.2f : detail ? 10.f : 6.f;  // warnings: larger, readable
     const float hw = hw0 * texScale, hh = hw0 * static_cast<float>(texH) / 512.f;
     const Vector corners[4] = { po - qr * hw + qu * hh, po + qr * hw + qu * hh, po - qr * hw - qu * hh, po + qr * hw - qu * hh };
     const int left = static_cast<int>(m_ToastUntilMs - GetTickCount());
