@@ -292,6 +292,11 @@ public:
     // server.dll CBaseEntity::StopSound(const char* name), thiscall, ret 4, stable 26768221 (disassembled 2026-12-21):
     // DoorCloseMoveDone calls it at 0x253D95 with m_SoundMoving, before EmitSound(m_SoundClose).
     static inline int kCBaseEntity_StopSound_Server = 0x286990; // beta 27526170 (was 0x286690)
+    // server.dll COutputEvent::FireOutput(CBaseEntity* activator, CBaseEntity* caller, float delay), thiscall, ret 0xC,
+    // the same place in 26768221 and 27526170 (disassembled 2026-12-23): CBasePropDoor's DoorOpen calls it on m_OnOpen,
+    // DoorOpenMoveDone on m_OnFullyOpen, DoorClose on m_OnClose, DoorCloseMoveDone on m_OnFullyClosed. Fired for
+    // doors opened by hand.
+    static inline int kCOutputEvent_FireOutput_Server = 0x146470;
     // server.dll CBaseEntity::SetCollisionGroup(int), thiscall, ret 4, stable 26768221
     // (disassembled 2026-12-15, 128 direct callers): compares with m_CollisionGroup +0x1E0
     // (datamap name), network state change, writes it, then CollisionRulesChanged 0x11E140

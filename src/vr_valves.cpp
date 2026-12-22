@@ -1711,6 +1711,18 @@ namespace
         float vel = 0.f;             // swing speed (deg/s): a push or a throw carries on, slowing down
         bool passable = false;       // in the player's box: the body passes (DoorLetsBodyThrough)
         int ownGroup = 0;            // its collision group before that
+        // The map's outputs (OnOpen ...), fired as the game's own opening and closing do (DoorOutputs).
+        bool evInit = false;         // the three below are known (first step after a load / a new scan)
+        bool opened = false;         // its opening has fired, and its closing not since
+        bool fullDone = false;       // ... and its "fully open"
+        bool byGame = false;         // the game is moving it: its own code fires them
+        bool gameShut = false;       // ... and just shut it
+        float evBase = 0.f;          // the angle the map put it ajar at (deg)
+        float openSide = 0.f;        // the player's side of the doorway when it opened (+ / -, 0 unknown)
+        // After this server step, for DoorOutputs:
+        bool nowOk = false, nowCloses = false, nowSpawnAjar = false;
+        int nowState = 0, nowMaster = 0;
+        float nowRel = 0.f, nowRange = 1.f, nowSide = 0.f, nowAlong = 0.f, nowWidth = 0.f;
     };
 
     // Each listed door's angle after the server step (PhysicalValveServerTick, CreateMove), for the
@@ -1881,6 +1893,8 @@ namespace
         float autoReturn = -1.f;               // m_flAutoReturnDelay: < 0 stays open once opened
         float lo = 0.f, hi = 0.f, rel = 0.f;   // yaw range and now, from shut (deg)
         Vector f{}, r{}, u{};
+        int master = 0;                        // double door: the leaf the game works both by (0: this one)
+        bool closes = false;                   // Use shuts it again (SF_DOOR_USE_CLOSES; of the master)
     };
 
     DoorRead ReadDoor(void* ent)
@@ -1910,6 +1924,224 @@ namespace
         QAngle::AngleVectors(QAngle(d.ang[0], d.ang[1], d.ang[2]), &d.f, &d.r, &d.u);
         d.ok = true;
         return d;
+    }
+
+    // A double door's second leaf goes by its master, as the game's Use does: locked with it, shut again by Use or
+    // not (server.dll 26768221: Use 0x25B420 passes it on to m_hMaster, 0x258E9B asks m_spawnflags bit 13).
+    void DoorMaster(Game* game, void* ent, DoorRead& r)
+    {
+        constexpr int kSfDoorUseCloses = 0x2000;
+        void* lead = ent;
+        uint32_t master = 0xFFFFFFFFu;
+        if (ReadBytes(ent, FieldOf(DataMapOf(ent), "m_hMaster", kFieldEHandle), &master, 4) && master != 0xFFFFFFFFu && (master & 0x1FFF))
+            if (void* e = game->ServerEntityByIndex(master & 0x1FFF); e && e != ent && ClassIs(DataMapOf(e), "CPropDoorRotating"))
+            {
+                bool locked = false;
+                lead = e;
+                r.master = master & 0x1FFF;
+                if (ReadBytes(e, FieldOf(DataMapOf(e), "m_bLocked", kFieldBoolean), &locked, 1))
+                    r.locked = r.locked || locked;
+            }
+        int flags = 0;
+        r.closes = ReadBytes(lead, FieldOf(DataMapOf(lead), "m_spawnflags", kFieldInteger), &flags, 4) && (flags & kSfDoorUseCloses);
+    }
+
+    // Fires a door's output with all the map hung on it: delays, times to fire, parameters are the game's.
+    // False: nothing on it, or the function was not found.
+    bool FireDoorOutput(void* ent, const char* field, void* activator)
+    {
+        using tFireOutput = void(__thiscall*)(void*, void*, void*, float);
+        static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
+        static tFireOutput s_fire = nullptr;
+        if (s_state == 0)
+        {
+            unsigned char* base = reinterpret_cast<unsigned char*>(GetModuleHandleA("server.dll"));
+            static const unsigned char kFire[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x14, 0xD9, 0x45, 0x10, 0x8B, 0xD1, 0x51, 0xD9, 0x1C, 0x24,
+                0xFF, 0x75, 0x0C };
+            bool match = false;
+            if (base)
+            {
+                BMVR_TRY { match = std::memcmp(base + Offsets::kCOutputEvent_FireOutput_Server, kFire, sizeof(kFire)) == 0; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+            }
+            s_state = match ? 1 : -1;
+            s_fire = match ? reinterpret_cast<tFireOutput>(base + Offsets::kCOutputEvent_FireOutput_Server) : nullptr;
+            Game::logMsg("Physical doors: server FireOutput %s", match ? "ok" : "bytes differ: doors opened by hand start nothing in the map");
+            if (!match)
+                Game::noteMissingOffset("server COutputEvent::FireOutput (what the map does when a door opens)");
+        }
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        const int off = map ? FieldOf(map, field, kFieldCustom) : -1;
+        void* actions = nullptr;
+        if (s_state != 1 || off <= 0 || !ReadBytes(ent, off + static_cast<int>(sizeof(Variant)), &actions, 4) || !actions)
+            return false;
+        BMVR_TRY { s_fire(static_cast<char*>(ent) + off, activator, ent, 0.f); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        return true;
+    }
+
+    // Headless (bmvr_door <x y z> <deg>): the door hinged there is swung to that angle off shut.
+    struct DoorTest { bool active = false; Vector at{}; float rel = 0.f; };
+    DoorTest s_doorTest;
+
+    // Opened, fully open and shut by hand, for the map: the outputs the game's own DoorOpen / DoorOpenMoveDone /
+    // DoorClose / DoorCloseMoveDone fire (server.dll 26768221 0x253E20 / 0x253F90 / 0x253BF0 / 0x253D30), which a
+    // door turned by a hand never runs (user 2026-12-23: the level change at the end of bm_c2a5i, scenes).
+    // - The leaves of a double door open and shut together for the map, as in the game: the first one moved opens
+    //   both, the last one shut shuts both; one leaf far enough open, or the player through, is "fully open".
+    // - A door Use does not shut (no SF_DOOR_USE_CLOSES) opens once: shut by hand it says nothing, and opened
+    //   again nothing starts twice. It is left AJAR at shut, so a save keeps that.
+    // - A door the game moves fires them itself.
+    constexpr float kDoorOpenedDeg = 5.f;      // off shut (from where the map left it ajar): opened
+    constexpr float kDoorFullPart = 0.8f;      // of its range: fully open
+    void DoorOutputs(Game* game, std::vector<Door>& doors, void* player)
+    {
+        constexpr int kOpening = 1, kClosing = 3;
+        auto key = [](const Door& d) { return d.nowMaster ? d.nowMaster : d.index; };
+        auto full = [](const Door& d) { return fabsf(d.nowRel) >= kDoorFullPart * d.nowRange; };
+        for (Door& d : doors)
+        {
+            if (!d.nowOk)
+                continue;
+            const bool moving = d.nowState == kOpening || d.nowState == kClosing;
+            if (!d.evInit)
+            {
+                d.evBase = 0.f;
+                d.opened = d.nowState != kDoorStateClosed;
+                if (d.nowState == kDoorStateAjar)
+                {
+                    if (d.nowSpawnAjar)
+                    {
+                        d.evBase = d.nowRel;
+                        d.opened = false;
+                    }
+                    else   // at shut: a door that opens once, shut by hand
+                        d.opened = fabsf(d.nowRel) < 0.5f || fabsf(d.nowRel) >= kDoorOpenedDeg;
+                }
+                d.fullDone = d.opened && (d.nowState == kDoorStateOpen || full(d));
+                d.openSide = fabsf(d.nowSide) > 8.f ? d.nowSide : 0.f;
+            }
+            if (moving)
+            {
+                if (d.nowState == kOpening && !d.byGame && d.evInit && d.opened && d.logs++ < kDoorLogs)
+                    Game::logMsg("Door %d: the game opens it after the hand did: the map's OnOpen fires again", d.index);
+                d.opened = d.byGame = true;
+            }
+            else if (d.byGame)
+            {
+                d.byGame = false;
+                d.evBase = 0.f;
+                if (d.nowState == kDoorStateClosed)
+                {
+                    d.opened = d.fullDone = false;
+                    d.gameShut = true;
+                }
+                else if (d.nowState == kDoorStateOpen)
+                    d.fullDone = true;
+            }
+        }
+        for (size_t i = 0; i < doors.size(); ++i)
+        {
+            const int k = key(doors[i]);
+            if (!doors[i].nowOk)
+                continue;
+            Door* leaf[4] = {};
+            int n = 0;
+            bool first = true;
+            for (size_t j = 0; j < doors.size() && n < 4; ++j)
+                if (doors[j].nowOk && key(doors[j]) == k)
+                {
+                    first = first && j >= i;
+                    leaf[n++] = &doors[j];
+                }
+            if (!first)
+                continue;   // done with its other leaf
+            bool fresh = false, opened = false, fullDone = false, byGame = false, byHand = false, shut = true, gameShut = false;
+            for (int l = 0; l < n; ++l)
+            {
+                Door& d = *leaf[l];
+                fresh = fresh || !d.evInit;
+                opened = opened || d.opened;
+                fullDone = fullDone || d.fullDone;
+                byGame = byGame || d.byGame;
+                byHand = byHand || d.ajar;
+                gameShut = gameShut || d.gameShut;
+                shut = shut && fabsf(d.nowRel) < 0.5f && !(d.held && d.latchFree);
+                d.evInit = true;
+                d.gameShut = false;
+            }
+            if (fresh)   // a load: what one leaf shows goes for both
+                for (int l = 0; l < n; ++l)
+                {
+                    leaf[l]->opened = opened;
+                    leaf[l]->fullDone = fullDone;
+                }
+            if (byGame)
+                continue;
+            auto fire = [&](const char* what, const char* const* fields, int count, bool shutting) {
+                int with = 0;
+                for (int l = 0; l < n; ++l)
+                {
+                    void* e = game->ServerEntityByIndex(leaf[l]->index);
+                    if (!e || e != leaf[l]->ent || (shutting && !leaf[l]->opened && leaf[l]->evBase == 0.f))
+                        continue;   // (shutting: a leaf the game shut has fired its own)
+                    bool any = false;
+                    for (int c = 0; c < count; ++c)
+                        any = FireDoorOutput(e, fields[c], shutting && c == count - 1 ? player : e) || any;
+                    with += any ? 1 : 0;
+                }
+                static int s_logs = 0;
+                if (s_logs++ < 200)
+                    Game::logMsg("Door %d: %s for the map (leaves %d, with something on it %d)", leaf[0]->index, what, n, with);
+            };
+            // Opened: one leaf moved off shut, or further open than the map left it ajar (not: shut from there).
+            bool opens = false, through = false, wide = false, wasAjar = false;
+            for (int l = 0; l < n; ++l)
+            {
+                const Door& d = *leaf[l];
+                opens = opens || (d.ajar && fabsf(d.nowRel) >= kDoorOpenedDeg
+                    && (d.nowRel * d.evBase <= 0.f || fabsf(d.nowRel) >= fabsf(d.evBase) + kDoorOpenedDeg));
+                wasAjar = wasAjar || d.evBase != 0.f;
+                wide = wide || (d.ajar && full(d));
+                // Through the doorway: on its other side, still in front of the opening.
+                through = through || (d.openSide * d.nowSide < 0.f && fabsf(d.nowSide) > 20.f && fabsf(d.nowSide) < 60.f
+                    && d.nowAlong > -4.f && d.nowAlong < d.nowWidth + 4.f);
+            }
+            if (opens && !opened)
+            {
+                static const char* const kOpen[] = { "m_OnOpen" };
+                fire("opened", kOpen, 1, false);
+                opened = true;
+                through = false;
+                for (int l = 0; l < n; ++l)
+                {
+                    leaf[l]->opened = true;
+                    leaf[l]->fullDone = false;
+                    leaf[l]->openSide = leaf[l]->nowSide;
+                }
+                fullDone = false;
+            }
+            if (opened && !fullDone && byHand && (wide || through))
+            {
+                static const char* const kFull[] = { "m_OnFullyOpen" };
+                fire(wide ? "fully open" : "fully open (the player is through)", kFull, 1, false);
+                for (int l = 0; l < n; ++l)
+                    leaf[l]->fullDone = true;
+            }
+            if ((opened || wasAjar) && shut && (leaf[0]->nowCloses || gameShut))
+            {
+                static const char* const kShut[] = { "m_OnClose", "m_OnFullyClosed" };
+                fire("shut", kShut, 2, true);
+                for (int l = 0; l < n; ++l)
+                {
+                    leaf[l]->opened = leaf[l]->fullDone = false;
+                    leaf[l]->evBase = 0.f;
+                }
+            }
+            else if (shut)
+                for (int l = 0; l < n; ++l)
+                    leaf[l]->evBase = 0.f;
+        }
     }
 
     // Shut, ajar, or open and staying open: the hands can take it.
@@ -3153,12 +3385,15 @@ void VR::PhysicalValveServerTick(void* player)
     // solid (bullets stop at it); in the player's box the body passes.
     for (Door& d : s_doors)
     {
+        d.nowOk = false;
         void* ent = m_Game->ServerEntityByIndex(d.index);
         if (ent != d.ent)
             continue;   // a new entity at the index (a load): the next scan lists it fresh
-        const DoorRead r = ReadDoor(ent);
+        DoorRead r = ReadDoor(ent);
         if (!r.ok)
             continue;
+        DoorMaster(m_Game, ent, r);
+        int stateNow = r.state;
         const DoorModel& dm = kDoorModels[d.model];
         const int index = d.index;
         const bool nowHeld = held[0] == index || held[1] == index;
@@ -3191,7 +3426,7 @@ void VR::PhysicalValveServerTick(void* player)
             if (d.logs++ < kDoorLogs)
                 Game::logMsg("Door grab: %d at %.1f deg from shut (range %.0f..%.0f, state %d, %d portal(s))%s", index, r.rel, r.lo, r.hi, r.state,
                     static_cast<int>(d.portals.size()),
-                    r.locked ? " LOCKED" : !idleState ? " (moving by itself: holds only)" : r.state == kDoorStateOpen ? " (opened by the game)" : "");
+                    r.locked ? " LOCKED" : !idleState ? " (moving by itself: holds only)" : r.state == kDoorStateOpen && !d.ajar ? " (opened by the game)" : "");
         }
         else if (!nowHeld && d.held)
         {
@@ -3272,6 +3507,20 @@ void VR::PhysicalValveServerTick(void* player)
         {
             input = pushDeg;
             canSwing = fabsf(r.rel) >= 0.5f || d.latchFree;   // shut: a push bar pressed in frees the latch
+        }
+        if (s_doorTest.active && !d.held && idleState && !r.locked && (r.origin - s_doorTest.at).LengthSqr() < 4.f)
+        {
+            // Headless: swung as an open hand would.
+            const float want = std::clamp(s_doorTest.rel, r.lo, r.hi);
+            input = want - r.rel;
+            d.latchFree = want != 0.f;
+            canSwing = fabsf(input) > 0.01f;
+            if (!canSwing)
+            {
+                d.vel = 0.f;
+                s_doorTest.active = false;
+                Game::logMsg("door test: %d at %.1f deg, state %d, opened %d, fully %d", index, r.rel, r.state, d.opened, d.fullDone);
+            }
         }
         const bool driven = canSwing;
         bool pushed = canSwing && !d.held;
@@ -3443,7 +3692,9 @@ void VR::PhysicalValveServerTick(void* player)
             if (off != d.ajar)
             {
                 d.ajar = off;
-                const int state = off ? kDoorStateAjar : kDoorStateClosed;
+                // A door Use does not shut stays open for the game, shut by hand or not (DoorOutputs).
+                const int state = off || (d.opened && !r.closes) ? kDoorStateAjar : kDoorStateClosed;
+                stateNow = state;
                 WriteInt(ent, FieldOf(DataMapOf(ent), "m_eDoorState", kFieldInteger), state);
                 d.portalClosedLogged = false;
                 // Each portal's state read back after the input (0 closed, 1 open, -1 unread).
@@ -3472,6 +3723,45 @@ void VR::PhysicalValveServerTick(void* player)
                 if (d.logs++ < kDoorLogs)
                     Game::logMsg("Door %d: %s by hand (%d area portal(s) %s; now%s)", index, off ? "ajar" : "shut",
                         static_cast<int>(d.portals.size()), off ? "opened" : "closed", d.portals.empty() ? " -" : states);
+            }
+        }
+        // Wide open by hand: OPEN for the game too (a door that stays open), so an NPC or the map does not open it
+        // once more and start the map's OnOpen again.
+        const float range = std::max(1.f, rel < 0.f ? -r.lo : r.hi);
+        if (d.ajar && idleState && r.autoReturnRead && r.autoReturn < 0.f)
+        {
+            const float part = fabsf(rel) / range;
+            const int want = part >= kDoorFullPart ? kDoorStateOpen : part < kDoorFullPart - 0.05f ? kDoorStateAjar : stateNow;
+            if (want != stateNow)
+            {
+                WriteInt(ent, FieldOf(DataMapOf(ent), "m_eDoorState", kFieldInteger), want);
+                stateNow = want;
+            }
+        }
+        {
+            d.nowOk = true;
+            d.nowCloses = r.closes;
+            d.nowMaster = r.master;
+            d.nowState = stateNow;
+            d.nowRel = rel;
+            d.nowRange = range;
+            d.nowWidth = dm.width;
+            // The player against the doorway (the door at shut).
+            Vector cf{}, cr{}, cu{};
+            QAngle::AngleVectors(QAngle(r.ang[0], r.closed[1] + dm.axisOff, r.ang[2]), &cf, &cr, &cu);
+            const Vector toP = playerPos - r.origin;
+            d.nowSide = toP.Dot(cf) - dm.slabMid;
+            d.nowAlong = toP.Dot(cr) * -1.f;
+            if (!d.evInit)
+            {
+                // Ajar where the map put it (spawnpos 3): not opened yet.
+                constexpr int kSpawnAjar = 3;
+                int spawn = 0;
+                float ajarAng[3]{};
+                const void* dmap = DataMapOf(ent);
+                d.nowSpawnAjar = stateNow == kDoorStateAjar && ReadBytes(ent, FieldOf(dmap, "m_eSpawnPosition", kFieldInteger), &spawn, 4) && spawn == kSpawnAjar
+                    && ReadBytes(ent, FieldOf(dmap, "m_angRotationAjar", kFieldVector), ajarAng, 12)
+                    && (fabsf(WrapDeg(ajarAng[1] - r.ang[1])) < 1.f || fabsf(WrapDeg(ajarAng[1] - r.rel)) < 1.f);
             }
         }
         const bool isNear = (r.origin - playerPos).LengthSqr() < kNearHu * kNearHu;
@@ -3506,6 +3796,8 @@ void VR::PhysicalValveServerTick(void* player)
         }
     }
 
+    DoorOutputs(m_Game, s_doors, player);
+
     // Driven wheels gone (map change, removed) or idle again.
     for (size_t i = 0; i < s_driven.size();)
     {
@@ -3521,6 +3813,24 @@ void VR::PhysicalValveServerTick(void* player)
     g_Shared.infos.swap(infos);
     if (buzz)
         g_Shared.buzz = buzz;
+}
+
+// Fake runtime only (headless scenarios, from VR/cmd.txt): bmvr_door <x y z> <deg> swings the prop_door_rotating with
+// that origin to deg off shut the way a hand does, at the door's top speed; "door test: ..." when it is there.
+bool VR::HandleDoorCommand(const char* cmd)
+{
+    static const char kDoor[] = "bmvr_door ";
+    if (!cmd || std::strncmp(cmd, kDoor, sizeof(kDoor) - 1) != 0)
+        return false;
+    DoorTest t;
+    if (std::sscanf(cmd + sizeof(kDoor) - 1, "%f %f %f %f", &t.at.x, &t.at.y, &t.at.z, &t.rel) != 4)
+    {
+        Game::logMsg("door test: needs x y z deg: '%s'", cmd);
+        return true;
+    }
+    t.active = true;
+    s_doorTest = t;
+    return true;
 }
 
 // ---------------------------------------------------------------------------
