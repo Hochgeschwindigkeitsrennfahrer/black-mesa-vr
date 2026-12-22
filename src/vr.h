@@ -2249,7 +2249,6 @@ public:
     // turns about the hand so it stays on this side of walls, also on swings
     // that would pass a wall between two frames. Called by UpdateGunWallBlock.
     void UpdateCrowbarWallBlock(float dt);
-    bool SteadyHeldCrowbar(bool held, float tipDist, const Vector& handTip, Vector& p, Vector& d);
     // Grenade / tripmine / satchel / snark in the gun hand: the hand box
     // only, out as the gun shift. Called by UpdateGunWallBlock.
     void UpdateThrowableHandBlock(const Vector& body, float dt);
@@ -3415,11 +3414,7 @@ private:
     // draw cannot tilt it; degrees about it.
     Vector m_GunLowerAxis{};
     float m_GunLowerDeg = 0.f;
-    // The held crowbar as drawn (SteadyHeldCrowbar); the collision keeps its own pose.
-    Vector m_SteadyP{}, m_SteadyD{}, m_SteadyHandTip{}, m_SteadyHandVel{};
-    bool m_SteadyValid = false;
-    LONGLONG m_SteadyQpc = 0;
-    float m_CrowbarTravel[3]{};   // bmvr_propwatch: way the tip went since its last line: controller, collision, drawn
+    float m_CrowbarTravel[2]{};   // bmvr_propwatch: way the tip went since its last line: controller, drawn
     Vector m_GunLowerShift{};      // tracking space, after the turn
     float m_GunLowerAmount = 0.f;  // 0 = raw .. 1 = fully lowered (eased, input thread)
     bool m_GunWallTouching = false;

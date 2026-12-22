@@ -670,7 +670,7 @@ namespace bmvr
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
     bool g_FastFireAfterReload = true;  // A/B (user 2026-12-10); user's tuned value 2026-12-11
     bool g_CrowbarFastRefire = true;    // A/B (user 2026-12-10); user's tuned value 2026-12-11
-    float g_CrowbarCollisionMode = 2.f; // A/B (user 2026-12-22): new / hybrid / old; old by default (user, same day)
+    float g_CrowbarCollisionMode = 0.f; // A/B (user 2026-12-22): new / hybrid / old; new by default (user 2026-12-23)
     bool g_ShotgunSlamFire = false;     // user 2026-12-10: new pull after the pump
     float g_GunWeight = 0.5f;           // A/B (user 2026-12-11), 0 = off; user's tuned value
     float g_GunWeightTwoHand = 2.5f;

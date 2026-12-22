@@ -229,10 +229,7 @@ namespace
     constexpr float kCaughtSlackM = 0.25f;    // less pull than this: not caught, the clock starts over
     constexpr DWORD kCaughtMs = 6000;
     constexpr float kCaughtMovedM = 0.1f;
-    constexpr float kSteadyTau = 0.25f;       // s, the drawn bar's easing while held and the hand rests,
-    constexpr float kSteadyTauFast = 0.02f;   // and while the hand moves this fast (u/s at the tip) or is let go
-    constexpr float kSteadySlow = 5.f, kSteadyFast = 30.f;
-    constexpr float kSteadyJump = 16.f;       // u: further than this at once
+    constexpr float kRestGap = 0.25f;         // u, a held bar to the surfaces it rests on
     constexpr float kCaughtGrip = 1.2f;       // sideways on it, as kClawGrip on a prop
     constexpr float kCaughtFacing = 0.3f;     // "behind": the surface looks away from the shoulder by at least this (cosine)
     constexpr float kShapeMarginHu = 0.25f;   // added to each part's radius (world units)
@@ -1000,21 +997,29 @@ bool VR::WeaponContactNormal(const WeaponSweepShape& s, const Vector& rawDir, co
         CGameTrace tr;
         if (!trace(a1, b1, tr))
             continue;
+        // Only just touching, one of the two runs can miss: the other stopped short of the surface, and a box there meets
+        // the wrong face of it (a bar pushed sideways against a pole: the pole's front). Half a box further on it is past the edge.
+        const float past = (half + 0.1f) / std::max((b1 - a1).Length(), 0.1f);
         const float t0 = tr.startsolid ? 0.f : tr.fraction;
-        const float t1 = trace(b1, a1, tr) ? (tr.startsolid ? 1.f : 1.f - tr.fraction) : t0;
-        const float t = 0.5f * (t0 + std::max(t0, t1));
+        const float t1 = trace(b1, a1, tr) ? (tr.startsolid ? 1.f : 1.f - tr.fraction) : t0 + 2.f * past;
         const Vector a0 = at0(s.a[i]), b0 = at0(s.b[i]);
-        const Vector from = a0 + (b0 - a0) * t;
-        Vector move = a1 + (b1 - a1) * t - from;
-        const float len = VectorNormalize(move);
-        if (!(len > 1e-4f) || !trace(from, from + move * (len + 0.5f), tr) || tr.startsolid)
-            continue;
-        const float facing = -tr.plane.normal.Dot(move);
-        if (facing > best)
+        // The middle of it, else just inside either edge.
+        for (float t : { 0.5f * (t0 + std::max(t0, t1)), t0 + past, t1 - past })
         {
-            best = facing;
-            normal = tr.plane.normal;
-            found = true;
+            t = std::clamp(t, 0.f, 1.f);
+            const Vector from = a0 + (b0 - a0) * t;
+            Vector move = a1 + (b1 - a1) * t - from;
+            const float len = VectorNormalize(move);
+            if (!(len > 1e-4f) || !trace(from, from + move * (len + 0.5f), tr) || tr.startsolid)
+                continue;
+            const float facing = -tr.plane.normal.Dot(move);
+            if (facing > best)
+            {
+                best = facing;
+                normal = tr.plane.normal;
+                found = true;
+            }
+            break;
         }
     }
     return found;
@@ -1448,6 +1453,18 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
                 if (WeaponContactNormal(shape, rawDir, a + (b - a) * clear, lerpDir(da, db, clear), a + (b - a) * blocked,
                         lerpDir(da, db, blocked), mask, m))
                     n = m;
+                // Only a surface it moves into can hold it (the probe along the bar answers with the bar's own direction).
+                // Else what it rested on last frame, if it moves into that.
+                else
+                {
+                    const float into = -0.05f * (b - a).Length();
+                    for (const Vector& last : { n, m_SolidPoseN, m_SolidPoseBehindN, m_SolidPoseBesideN, Vector{} })
+                    {
+                        n = last;
+                        if (n.LengthSqr() > 0.25f && n.Dot(b - a) < into)
+                            break;
+                    }
+                }
             }
             return clear;
         };
@@ -1458,20 +1475,11 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
             outP = p0 + (targetP - p0) * clear;
             outD = lerpDir(d0s, targetD, clear);
             held = true;
-            m_SolidPoseN = normal;
-            // A small gap to the surface, so a shape that sways a little (the
-            // crowbar's animated bones) does not start inside it next frame.
-            if (normal.LengthSqr() > 0.25f && poseHit(outP + normal * 0.25f, outD, nullptr) == 0)
-                outP += normal * 0.25f;
-            // Slide: the rest of the hand motion along the surface, and along
-            // a second one it meets (a corner).
-            Vector n = normal;
-            Vector rest = targetP - outP;
+            if (normal.LengthSqr() > 0.25f)
+                m_SolidPoseN = normal;
             // Behind something that does not move, the crowbar's claw end being on its far side: it catches there
             // instead of sliding up over the edge with the first bit of lift in the pull.
             auto behind = [&](const Vector& n1) {
-                if (!crowbar)
-                    return false;
                 const WeaponPlace at(rawDir, outP, outD);
                 Vector claw{};
                 int parts = 0;
@@ -1484,10 +1492,49 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
                 Vector home = chest - claw * (1.f / std::max(parts, 1));
                 return VectorNormalize(home) > 1.f && n1.Dot(home) < -kCaughtFacing;
             };
-            for (int k = 0; k < 2; ++k)
+            // The way that is left along every surface met so far: along one, along the edge between two, none in a corner.
+            Vector met[4];
+            int nMet = 0;
+            auto along = [&](const Vector& way) {
+                auto into = [&](const Vector& w) {
+                    for (int i = 0; i < nMet; ++i)
+                        if (w.Dot(met[i]) < -1e-3f)
+                            return true;
+                    return false;
+                };
+                if (!into(way))
+                    return way;
+                for (int i = 0; i < nMet; ++i)
+                {
+                    const Vector w = way - met[i] * std::min(0.f, way.Dot(met[i]));
+                    if (!into(w))
+                        return w;
+                }
+                for (int i = 0; i < nMet; ++i)
+                    for (int j = i + 1; j < nMet; ++j)
+                    {
+                        Vector edge = CrossProduct(met[i], met[j]);
+                        if (VectorNormalize(edge) < 0.05f)
+                            continue;
+                        const Vector w = edge * way.Dot(edge);
+                        if (!into(w))
+                            return w;
+                    }
+                return Vector{};
+            };
+            // A still hand has to give a still bar: the pose this ends at must be the one it starts from next frame.
+            // It once kept its gap to the first surface only and went to and fro between two for ever (2026-12-23,
+            // tools/tests/crowbar_pose_test.cpp); that was eased over in the drawn pose, which then trailed the player.
+            Vector n = normal;
+            for (int k = 0; k < 4 && n.LengthSqr() > 0.25f; ++k)
             {
-                const float press = -std::min(0.f, rest.Dot(n));
-                rest += n * press;
+                const float press = -std::min(0.f, (targetP - outP).Dot(n));
+                // A small gap to the surface, so a shape that sways a little (the crowbar's animated bones) does not
+                // start inside it next frame. As far off as it was, if that is about right: no trembling by how
+                // exactly the contact was found.
+                const float gap = std::clamp((p0 - outP).Dot(n), kRestGap * 0.6f, kRestGap * 1.4f);
+                if (poseHit(outP + n * gap, outD, nullptr) == 0)
+                    outP += n * gap;
                 // The claw pulling a prop grips it (as wide as its pull does,
                 // PushPropContact): without, it slid round a can or a flask
                 // instead of taking it along (2026-12-22, headless).
@@ -1499,23 +1546,26 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
                     grip = kCaughtGrip;
                     m_SolidPoseHooked = true;
                     m_SolidPoseBehindN = n;
+                    // Caught already: only what the grip below lets through moves it sideways, not the way here.
+                    const Vector stay = p0 + n * (outP - p0).Dot(n);
+                    if (wasHooked && poseHit(stay, outD, nullptr) == 0)
+                        outP = stay;
                 }
                 if (n.Dot(m_SolidPoseBehindN) < 0.5f)
                     m_SolidPoseBesideN = n;
+                met[nMet++] = n;
+                Vector rest = along(targetP - outP);
+                const float len = rest.Length();
                 if (grip > 0.f)
-                {
-                    const float along = rest.Length();
-                    rest = along > grip * press ? rest * (1.f - grip * press / along) : Vector{};
-                }
-                if (rest.LengthSqr() < 0.01f)
+                    rest = len > grip * press ? rest * (1.f - grip * press / len) : Vector{};
+                if (rest.LengthSqr() < 1e-4f)
                     break;
                 float b = -1.f;
                 Vector n2{};
                 const float c = march(outP, outD, outP + rest, outD, 2, b, n2);
                 outP += rest * c;
-                if (b < 0.f || n2.LengthSqr() < 0.25f)
+                if (b < 0.f)
                     break;
-                rest = rest * (1.f - c);
                 n = n2;
             }
             // And the rest of the turn about the hand: a claw behind something
@@ -1526,6 +1576,17 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
                 float b = -1.f;
                 Vector n2{};
                 outD = lerpDir(outD, targetD, march(outP, outD, outP, targetD, 2, b, n2));
+            }
+            // On an edge the two faces beside it can take turns: never to a place further from the controller than the
+            // one it has.
+            const float reach = shape.b[0].Length();
+            auto away = [&](const Vector& p, const Vector& d) {
+                return (p - targetP).Length() + reach * (d - targetD).Length();
+            };
+            if (away(outP, outD) > away(p0, d0s) + 0.02f)
+            {
+                outP = p0;
+                outD = d0s;
             }
         }
     }
@@ -2770,42 +2831,6 @@ void VR::UpdateThrowableHandBlock(const Vector& body, float dt)
     m_SolidPoseValid = false;
 }
 
-// A held bar's pose is found anew every frame between the hand's tremble and the surface, so it
-// jumps by small amounts, or between two resting places (user 2026-12-22: visibly vibrating while
-// stuck). Only what is drawn is eased, the slower the less the hand really moves. No traces.
-// True while the drawn pose is not the controller's.
-bool VR::SteadyHeldCrowbar(bool held, float tipDist, const Vector& handTip, Vector& p, Vector& d)
-{
-    LARGE_INTEGER now{}, freq{};
-    QueryPerformanceCounter(&now);
-    QueryPerformanceFrequency(&freq);
-    const float dt = m_SteadyQpc && freq.QuadPart ? static_cast<float>(static_cast<double>(now.QuadPart - m_SteadyQpc) / freq.QuadPart) : 0.f;
-    m_SteadyQpc = now.QuadPart;
-    if (!(dt > 0.f && dt < 0.1f))
-        m_SteadyValid = false;
-    else   // averaged, so a tremble is no speed
-        m_SteadyHandVel += ((handTip - m_SteadyHandTip) * (1.f / dt) - m_SteadyHandVel) * (1.f - expf(-dt / 0.08f));
-    m_SteadyHandTip = handTip;
-    const float err = m_SteadyValid ? std::max((p - m_SteadyP).Length(), (p + d * tipDist - m_SteadyP - m_SteadyD * tipDist).Length()) : 0.f;
-    if (!m_SteadyValid || err > kSteadyJump || (!held && err < 0.2f))
-    {
-        if (!m_SteadyValid)
-            m_SteadyHandVel = Vector{};
-        m_SteadyValid = held;
-        m_SteadyP = p;
-        m_SteadyD = d;
-        return held;
-    }
-    const float fast = held ? std::clamp((m_SteadyHandVel.Length() - kSteadySlow) / (kSteadyFast - kSteadySlow), 0.f, 1.f) : 1.f;
-    const float k = 1.f - expf(-dt / (kSteadyTau + (kSteadyTauFast - kSteadyTau) * fast));
-    m_SteadyP += (p - m_SteadyP) * k;
-    m_SteadyD += (d - m_SteadyD) * k;
-    VectorNormalize(m_SteadyD);
-    p = m_SteadyP;
-    d = m_SteadyD;
-    return true;
-}
-
 void VR::UpdateCrowbarWallBlock(float dt)
 {
     (void)dt;
@@ -2937,7 +2962,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         held = SolidPoseStep(tDir, shape, pivot, tDir, chest, scale, drawnP, drawnD, normal);
     }
     Vector axis{};
-    float turn = held ? turnTo(drawnD, axis) : 0.f;
+    const float turn = held ? turnTo(drawnD, axis) : 0.f;
     // Props the bar rests on get the controller's push past them
     // (vr_prop_push.cpp; a swing also hits them through the melee).
     if (held)
@@ -2953,17 +2978,12 @@ void VR::UpdateCrowbarWallBlock(float dt)
     else
         PushPropsWithShape(shape, pivot, 2, GunHandRole(), nullptr);
     const Vector solidTip = held ? drawnP + drawnD * tipDist : pivot + relT;
-    if (mode != 0)   // not eased
-        m_SteadyValid = false;
-    if (oldWay)      // what the new way caught on is no longer held
+    if (oldWay)   // what the new way caught on is no longer held
         m_SolidPoseBehindN = m_SolidPoseBesideN = Vector{};
-    const bool eased = mode == 0 && SteadyHeldCrowbar(held, tipDist, pivot + relT, drawnP, drawnD);
-    if (eased)
-        turn = turnTo(drawnD, axis);
     {
-        static Vector s_last[3];
-        const Vector tip[3] = { pivot + relT, solidTip, eased ? drawnP + drawnD * tipDist : solidTip };
-        for (int i = 0; i < 3; ++i)
+        static Vector s_last[2];
+        const Vector tip[2] = { pivot + relT, solidTip };
+        for (int i = 0; i < 2; ++i)
         {
             m_CrowbarTravel[i] += (tip[i] - s_last[i]).Length();
             s_last[i] = tip[i];
