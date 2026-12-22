@@ -2576,14 +2576,10 @@ bool BmVrGloves::DrawForEye(
         }
         // Hands around a grip sit thumb-up, not palm-down: roll the drawn
         // glove (only) around the controller's forward axis, mirrored per
-        // hand. One setting for every controller: Index poses already carry
-        // VrHandsIndexRollDeg (that roll also feeds crowbar/flashlight), so
-        // the glove only adds the difference. Also on a hand holding the gun:
-        // rolled, it sits under the gun instead of on its side.
+        // hand. One setting for every controller. Also on a hand holding the
+        // gun: rolled, it sits under the gun instead of on its side.
         QAngle gloveAngles = *angles[i];
-        float gloveRoll = bmvr::g_VrHandsRollDeg;
-        if (family == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES)
-            gloveRoll -= bmvr::g_VrHandsIndexRollDeg;
+        const float gloveRoll = bmvr::g_VrHandsRollDeg;
         if (gloveRoll != 0.f)
             gloveAngles.z += rightHand ? gloveRoll : -gloveRoll;
         // Support hand on the gun: toward the gun, so the gun sits in the palm.

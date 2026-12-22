@@ -496,7 +496,6 @@ namespace bmvr
     float g_VrHandsPoseRotX = 0.f;
     float g_VrHandsPoseRotY = 180.f;
     float g_VrHandsPoseRotZ = 0.f;
-    float g_VrHandsIndexRollDeg = 90.f;
     float g_VrHandsRollDeg = 90.f;
     bool g_PanelDevRows = false;
     std::string g_PanelCollapsed;
@@ -1852,7 +1851,7 @@ namespace bmvr
                 }
             }
             else if (std::strcmp(n, "VrHandsIndexRollDeg") == 0)
-                g_VrHandsIndexRollDeg = static_cast<float>(atof(val));
+                ;   // retired 2026-12-22: Index hands use the same frame as every controller
             else if (std::strcmp(n, "VrHandsGunGripRight") == 0)
                 g_VrHandsGunGripRight = std::clamp(static_cast<float>(atof(val)), -8.f, 8.f);
             else if (std::strcmp(n, "VrHandsGunGripUp") == 0)

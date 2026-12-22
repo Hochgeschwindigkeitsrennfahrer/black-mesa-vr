@@ -15806,22 +15806,6 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
         dst.right = src.right;
         dst.up = src.up;
     };
-    auto rollAroundForward = [](Sample& s, float deg) {
-        if (!s.valid || deg == 0.f)
-            return;
-        s.up = VectorRotate(s.up, s.fwd, deg);
-        s.right = VectorRotate(s.right, s.fwd, deg);
-        QAngle ctrlAng{};
-        QAngle::VectorAngles(s.fwd, s.up, ctrlAng);
-        ctrlAng.y = WrapYaw(ctrlAng.y);
-        Vector fwd, right, up;
-        QAngle::AngleVectors(ctrlAng, &fwd, &right, &up);
-        s.ang = ctrlAng;
-        s.fwd = fwd;
-        s.right = right;
-        s.up = up;
-    };
-
     Sample physLeft{};
     Sample physRight{};
     Sample weaponLeft{};
@@ -15850,8 +15834,9 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
         {
             // Touch / Index grip -Z follows the handle. Point with the aim
             // pose; keep the palm at the grip origin. Weapons use the full
-            // aim pose (Index user-verified). Index aim +Y is the controller
-            // face, ~90Â° from the palm â roll only the hands inward.
+            // aim pose (Index user-verified). The hands get the same unrolled
+            // frame on every controller: the magazine, grab and HUD offsets are
+            // tuned in it. The drawn glove's roll is VrHandsRollDeg (vr_hands.cpp).
             if (aimLeft.valid)
             {
                 weaponLeft = aimLeft;
@@ -15861,12 +15846,6 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
             {
                 weaponRight = aimRight;
                 copyOrientation(aimRight, physRight);
-            }
-            if (family == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES)
-            {
-                const float roll = bmvr::g_VrHandsIndexRollDeg;
-                rollAroundForward(physLeft, -roll);
-                rollAroundForward(physRight, roll);
             }
         }
     }
@@ -15986,14 +15965,13 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
     static int s_ctrlLog;
     if (s_ctrlLog < 4)
     {
-        Game::logMsg("Controller tracking aim=(%.1f,%.1f,%.1f) left=%d right=%d tilt=%.1f family=%s aimPose=%d indexRoll=%.1f",
+        Game::logMsg("Controller tracking aim=(%.1f,%.1f,%.1f) left=%d right=%d tilt=%.1f family=%s aimPose=%d",
             m_RightControllerPosAbs.x, m_RightControllerPosAbs.y, m_RightControllerPosAbs.z,
             m_LeftControllerTrackingValid ? 1 : 0,
             m_PhysicalRightTrackingValid ? 1 : 0,
             tilt,
             L4D2VR_ControllerFamilyName(family),
-            L4D2VR_ControllerFamilyPrefersAimPose(family) ? 1 : 0,
-            (family == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES) ? bmvr::g_VrHandsIndexRollDeg : 0.f);
+            L4D2VR_ControllerFamilyPrefersAimPose(family) ? 1 : 0);
         ++s_ctrlLog;
     }
     bmvr::EndRisky(L"ctrl_pose");

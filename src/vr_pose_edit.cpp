@@ -500,7 +500,7 @@ v_squeak@03589e92 grip R_Thumb3 0 0 -4.5
         }
     }
 
-    void NoteControllers(uint32_t family, const char* systemName, bool aimPose, float indexRoll);
+    void NoteControllers(uint32_t family, const char* systemName, bool aimPose);
 
     void Poll()
     {
@@ -657,19 +657,17 @@ v_squeak@03589e92 grip R_Thumb3 0 0 -4.5
         return true;
     }
 
-    void NoteControllers(uint32_t family, const char* systemName, bool aimPose, float indexRoll)
+    void NoteControllers(uint32_t family, const char* systemName, bool aimPose)
     {
         static uint32_t s_family = 0xFFFFFFFFu;
         static std::string s_sys;
         static bool s_aim = false;
-        static float s_roll = 0.f;
         const std::string sys = systemName ? systemName : "";
-        if (family == s_family && sys == s_sys && aimPose == s_aim && indexRoll == s_roll)
+        if (family == s_family && sys == s_sys && aimPose == s_aim)
             return;
         s_family = family;
         s_sys = sys;
         s_aim = aimPose;
-        s_roll = indexRoll;
         std::string dir[2];
         for (int h = 0; h < 2; ++h)
             bmvr::ctlmodel::FindModelDir(family, sys.c_str(), h, dir[h]);
@@ -678,11 +676,10 @@ v_squeak@03589e92 grip R_Thumb3 0 0 -4.5
         for (int h = 0; h < 2; ++h)
         {
             // Left: the glove follows the hand pose (grip origin, aim turn on
-            // Touch / Index; Index rolled). Right: the gun follows the aim
+            // Touch / Index). Right: the gun follows the aim
             // pose (grip without an aim preference).
             const char* pose = h == 0 ? (aimPose ? "grip_aim" : "grip") : (aimPose ? "aim" : "grip");
-            std::snprintf(buf, sizeof(buf), "controller %s %s %g ", h ? "right" : "left", pose,
-                h == 0 ? -indexRoll : 0.f);
+            std::snprintf(buf, sizeof(buf), "controller %s %s 0 ", h ? "right" : "left", pose);
             g_CtlLine[h] = dir[h].empty() ? std::string() : buf + dir[h];
         }
         g_FramesDirty = true;
