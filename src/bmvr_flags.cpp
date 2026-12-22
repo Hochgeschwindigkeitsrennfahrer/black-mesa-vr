@@ -667,7 +667,7 @@ namespace bmvr
     bool g_RoomscaleLean = true;         // lean over tables (user 2026-12-21), player row
     float g_RoomscaleLeanCm = 90.f;      // developer row: how far the view may go past the body when leaning (60 until RoomscaleCloser used up to ~45 of it)
     bool g_RoomscaleCloser = true;       // stand closer to desks (user 2026-12-21), player row
-    float g_RoomscaleCloserGapCm = 12.f; // developer row: distance kept to the desk
+    float g_RoomscaleCloserGapCm = 25.f; // developer row: distance kept to the desk (user 2026-12-22, headset-tuned; 12 was too close at metal railings)
     bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
     int g_RoomscaleTrace = 0;
     float g_VmTunePitch = 0.f, g_VmTuneYaw = 0.f, g_VmTuneRoll = 0.f, g_VmTuneSupportCm = 0.f;

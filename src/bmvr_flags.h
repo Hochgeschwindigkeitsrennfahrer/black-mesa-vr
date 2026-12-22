@@ -1482,7 +1482,7 @@ namespace bmvr
     // above the body to the real head is clear (never into a wall). Player row, on.
     extern bool g_RoomscaleLean;
     extern float g_RoomscaleLeanCm;
-    // Stand closer to desks (user 2026-12-21: stopped too far away): the player's box is 82 cm wide and never
+    // Stand closer to low obstacles (user 2026-12-21: stopped too far from desks; railings, crates and low walls too): the player's box is 82 cm wide and never
     // turns, so the body stops 41 cm from a straight desk and up to 58 cm from one at 45 degrees. While the stick
     // pushes on against something low, the view glides on until the body would be g_RoomscaleCloserGapCm from it.
     extern bool g_RoomscaleCloser;
