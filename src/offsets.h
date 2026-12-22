@@ -634,6 +634,16 @@ public:
     // system pointer.
     static constexpr int kClientGpGlobalsPtr = 0x553A00; // beta 26627981 (26234270: 0x550A04)
     static constexpr int kCGlobalVars_curtime = 0xC;
+    // client.dll CUserMessages* usermessages (global) and CUserMessages::HookMessage
+    // (thiscall: this, const char* name, void(*)(bf_read&); appends to the message's
+    // hook list, so the game's own hooks stay). Traced from CHudDamageType's
+    // constructor (26234270: FUN_10278c80 -> FUN_101d70b0, DevMsg "CUserMessages::
+    // HookMessage:  no such message %s"); build 26768221 call sites 0x10277b48 and
+    // 0x10279747: 8B 0D <usermessages> 68 <hook> 68 <"TakeDamage"> E8 <HookMessage>.
+    // TakeDamage = 32 bits of DMG_* (CHudDamageType FUN_102793e0 reads them, one
+    // vgui/hud/damage_<name> icon per bit, names from the table at FUN_1020e010).
+    static constexpr int kClientUserMessagesPtr = 0x55BAE8; // build 26768221
+    static constexpr int kCUserMessages_HookMessage = 0x1D98A0; // build 26768221 (26234270: 0x1D70B0)
     static constexpr int kCGlobalVars_interval_per_tick = 0x1C;   // CGlobalVarsBase (SDK globalvars_base.h)
     // DT_LocalPlayerExclusive (FUN_100b7240): m_nWaterLevel +0x180 (byte),
     // m_AirFinished +0x16e4 (float). WL_Eyes == 3 is fully underwater.

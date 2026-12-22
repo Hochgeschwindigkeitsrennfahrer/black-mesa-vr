@@ -19,6 +19,7 @@
 #include <cstring>
 #include <string>
 #include <mutex>
+#include <atomic>
 #include <set>
 #include "bmvr_seh.h"
 #include "bmvr_queued_space.h"
@@ -2063,6 +2064,157 @@ bool Game::ReadLocalPlayerViewEntity(unsigned int& handle)
     {
         return false;
     }
+}
+
+namespace
+{
+    // DMG_* bits (client damage-type table, FUN_1020e010 on 26234270) -> wrist hazard
+    // icons, as the flat HUD draws them: its damage_slowburn material uses the burn
+    // texture, damage_freeze / damage_slowfreeze the paralyze one. Nerve gas and acid have
+    // no icon of their own: shown as poison. Drown is the air reading, fall no hazard.
+    struct HazardFromDmg { uint32_t dmg; int bit; };
+    constexpr HazardFromDmg kHazardFromDmg[] = {
+        { 0x8, Game::kHazardBurn },          // DMG_BURN
+        { 0x200000, Game::kHazardBurn },     // DMG_SLOWBURN
+        { 0x10, Game::kHazardFreeze },       // DMG_FREEZE
+        { 0x400000, Game::kHazardFreeze },   // DMG_SLOWFREEZE
+        { 0x8000, Game::kHazardFreeze },     // DMG_PARALYZE
+        { 0x100, Game::kHazardShock },       // DMG_SHOCK
+        { 0x20000, Game::kHazardPoison },    // DMG_POISON
+        { 0x10000, Game::kHazardPoison },    // DMG_NERVEGAS
+        { 0x100000, Game::kHazardPoison },   // DMG_ACID
+        { 0x40000, Game::kHazardRadiation }, // DMG_RADIATION
+    };
+    // Shown this long after the last hit of a type (the flat icon fades out after a
+    // moment; damage over time, e.g. burning or a radiation field, hits again before).
+    constexpr ULONGLONG kHazardShowMs = 3000;
+    std::atomic<ULONGLONG> g_HazardLastHitMs[Game::kHazardCount];
+
+    // pfnUserMsgHook. The game hands every hook its own copy of the message reader
+    // (bf_read: data, bytes, bits, current bit); the payload starts at bit 0, so read
+    // the 32 bits from there and leave the reader alone.
+    void __cdecl OnTakeDamageMessage(void* msg)
+    {
+        uint32_t bits = 0;
+        int nbits = -1;
+        BMVR_TRY
+        {
+            const auto* m = static_cast<const int*>(msg);
+            const auto* data = reinterpret_cast<const unsigned char*>(m[0]);
+            nbits = m[2];
+            if (data && nbits >= 32)
+                memcpy(&bits, data, sizeof(bits));
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return;
+        }
+        // Once per new damage mask (capped): what the game sends, hazard or not.
+        {
+            static uint32_t s_seen[16];
+            static int s_seenCount;
+            bool known = false;
+            for (int i = 0; i < s_seenCount; ++i)
+                known = known || s_seen[i] == bits;
+            if (!known && s_seenCount < 16)
+            {
+                s_seen[s_seenCount++] = bits;
+                Game::logMsg("Wrist HUD hazard: TakeDamage bits 0x%08X (%d bits in the message)", bits, nbits);
+            }
+        }
+        if (nbits < 32)
+            return;
+        const ULONGLONG now = GetTickCount64();
+        for (const HazardFromDmg& h : kHazardFromDmg)
+        {
+            if (!(bits & h.dmg))
+                continue;
+            for (int i = 0; i < Game::kHazardCount; ++i)
+            {
+                if (h.bit == (1 << i))
+                    g_HazardLastHitMs[i].store(now, std::memory_order_relaxed);
+            }
+        }
+    }
+
+    // Our own TakeDamage hook beside the game's. Before calling HookMessage, the game's
+    // own registration (CHudDamageType / CHudDamageDirection) must show the same
+    // usermessages global and HookMessage at our constants, so a moved function is
+    // never called.
+    void InstallTakeDamageHook()
+    {
+        static bool s_tried = false;
+        if (s_tried)
+            return;
+        s_tried = true;
+        HMODULE mod = GetModuleHandleA("client.dll");
+        if (!mod)
+            return;
+        const auto* base = reinterpret_cast<const unsigned char*>(mod);
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+        const size_t size = nt->OptionalHeader.SizeOfImage;
+        const char* name = FindStringInImage(base, size, "TakeDamage");
+        const uintptr_t umGlobal = reinterpret_cast<uintptr_t>(base) + Offsets::kClientUserMessagesPtr;
+        const uintptr_t hookFn = reinterpret_cast<uintptr_t>(base) + Offsets::kCUserMessages_HookMessage;
+        int sites = 0;
+        if (name)
+        {
+            const uintptr_t nameVA = reinterpret_cast<uintptr_t>(name);
+            // 8B 0D <um> 68 <fn> 68 <name> E8 <rel>: name imm at i, call at i + 4.
+            for (size_t i = 12; i + 9 < size; ++i)
+            {
+                uintptr_t v = 0;
+                memcpy(&v, base + i, sizeof(v));
+                if (v != nameVA || base[i - 1] != 0x68 || base[i - 6] != 0x68
+                    || base[i - 12] != 0x8B || base[i - 11] != 0x0D || base[i + 4] != 0xE8)
+                    continue;
+                uintptr_t um = 0;
+                int32_t rel = 0;
+                memcpy(&um, base + i - 10, sizeof(um));
+                memcpy(&rel, base + i + 5, sizeof(rel));
+                const uintptr_t target = reinterpret_cast<uintptr_t>(base + i + 9) + rel;
+                if (um == umGlobal && target == hookFn)
+                    ++sites;
+            }
+        }
+        if (sites == 0)
+        {
+            Game::logMsg("Wrist HUD hazards off: no TakeDamage HookMessage call matches kClientUserMessagesPtr / kCUserMessages_HookMessage");
+            Game::noteMissingOffset("kCUserMessages_HookMessage (wrist hazards)");
+            return;
+        }
+        bool ok = false;
+        BMVR_TRY
+        {
+            void* um = *reinterpret_cast<void**>(umGlobal);
+            if (um)
+            {
+                using tHookMessage = void(__thiscall*)(void*, const char*, void(__cdecl*)(void*));
+                reinterpret_cast<tHookMessage>(hookFn)(um, "TakeDamage", &OnTakeDamageMessage);
+                ok = true;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            ok = false;
+        }
+        Game::logMsg("Wrist HUD hazards: TakeDamage hook %s (%d game call sites match)", ok ? "installed" : "FAILED", sites);
+    }
+}
+
+int Game::RecentHazardMask()
+{
+    InstallTakeDamageHook();
+    const ULONGLONG now = GetTickCount64();
+    int mask = 0;
+    for (int i = 0; i < kHazardCount; ++i)
+    {
+        const ULONGLONG t = g_HazardLastHitMs[i].load(std::memory_order_relaxed);
+        if (t != 0 && now - t < kHazardShowMs)
+            mask |= 1 << i;
+    }
+    return mask;
 }
 
 bool Game::ReadWristHudValues(int& health, int& armor, int& clip, int& reserve, int& secondary, int& air)

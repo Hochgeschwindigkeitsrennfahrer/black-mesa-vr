@@ -1902,6 +1902,7 @@ public:
         // a reload, so the reserve flicked back to its old value.
         bool hudOk = false;
         int hud[6] = { -1, -1, -1, -1, -1, -1 };
+        int hudHazards = 0;   // Game::RecentHazardMask with the frame
         // Gun-hand angles for the ammo panel: turned with the two-hand aim
         // while a long gun is held with both hands (TwoHandGunHudAngles).
         bool gunHudTwoHand = false;
@@ -1949,6 +1950,8 @@ public:
     // HUD values for drawing: the drawing frame's snapshot while one is drawn
     // (MC), else read live.
     bool HudValuesForDraw(int& health, int& armor, int& clip, int& reserve, int& secondary, int& air) const;
+    // Hazard icons for the health panel (Game::HazardBit flags) of the frame being drawn.
+    int HudHazardsForDraw() const;
     // Body origin + turn offset for drawing world-latched menus: the drawing
     // frame's snapshot while one is drawn (MC), else the live values.
     void MenuDrawBody(Vector& body, float& rotationOffsetY) const;

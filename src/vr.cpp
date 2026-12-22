@@ -16114,7 +16114,10 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             bmvr::g_LeftHanded ? s.leftAng : s.rightAng, s.gunHudAng, s.gunHudShift);
     }
     if (m_Game)
+    {
         s.hudOk = m_Game->ReadWristHudValues(s.hud[0], s.hud[1], s.hud[2], s.hud[3], s.hud[4], s.hud[5]);
+        s.hudHazards = m_Game->RecentHazardMask();
+    }
     GetViewBasis(&s.fwd, &s.right, &s.up);
     s.eyeOrig[0] = GetViewOrigin(s.body);
     s.eyeOrig[1] = GetViewOriginLeft(s.body);
@@ -16387,6 +16390,13 @@ bool VR::HudValuesForDraw(int& health, int& armor, int& clip, int& reserve, int&
     }
     health = armor = clip = reserve = secondary = air = -1;
     return m_Game && m_Game->ReadWristHudValues(health, armor, clip, reserve, secondary, air);
+}
+
+int VR::HudHazardsForDraw() const
+{
+    if (const HandDrawSnap* snap = t_HandSnap)
+        return snap->hudHazards;
+    return m_Game ? m_Game->RecentHazardMask() : 0;
 }
 
 bool VR::ReloadGhostForDraw(ReloadGhost::GhostFrame& out) const
@@ -18209,6 +18219,33 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         drawValueIcon(p, x0, yTop, cell, fieldW, rowH, iconS, value, color, backing, icon, digits);
     };
 
+    // Hazard icons (fire, freezing, shock, poison, radiation) as the flat HUD's damage
+    // icons, while the player was hurt by one in the last seconds. They share the air
+    // reading's row (user 2026-12-22): air first, then the icons; on land the icons alone.
+    struct HazardIcon { int bit; const char* vtf; };
+    static constexpr HazardIcon kHazardIcons[] = {
+        { Game::kHazardBurn, "damage_burn.vtf" }, { Game::kHazardFreeze, "damage_paralyze.vtf" },
+        { Game::kHazardShock, "damage_shock.vtf" }, { Game::kHazardPoison, "damage_poison.vtf" },
+        { Game::kHazardRadiation, "damage_radiation.vtf" },
+    };
+    const int hazards = HudHazardsForDraw();
+    int hazardCount = 0;
+    for (const HazardIcon& hz : kHazardIcons)
+        hazardCount += (hazards & hz.bit) ? 1 : 0;
+    // Rows of the health panel: health, armor, air + hazards.
+    const bool showArmor = armor >= 0 && armor <= 200;
+    const bool showAir = air >= 0 && air <= 100;
+    const bool showStatusRow = showAir || hazardCount > 0;
+    const int healthRows = 1 + (showArmor ? 1 : 0) + (showStatusRow ? 1 : 0);
+    // Width of that air + hazards line for a row height and panel width (the panel's own
+    // gaps: 0.04 W icon gap, 0.06 W between air and the icons); like the number rows it may
+    // run wider than the square panel.
+    auto statusLineWidth = [&](float rowH, float W) {
+        const float airW = showAir ? rowH * (18.f / 7.f) + 0.04f * W + rowH : 0.f;
+        return airW + (showAir && hazardCount ? 0.06f * W : 0.f)
+            + hazardCount * rowH + (hazardCount > 1 ? (hazardCount - 1) * 0.04f * W : 0.f);
+    };
+
     if (health >= 0 && health <= 200)
     {
         const bool offOk = rightDominant ? leftOk : rightOk;
@@ -18250,9 +18287,10 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                     const float gapExtra = bmvr::g_AmmoHudHealthGap * W;
                     if (side == 1 || side == 2)
                     {
-                        const int rows = 1 + ((armor >= 0 && armor <= 200) ? 1 : 0) + ((air >= 0 && air <= 100) ? 1 : 0);
+                        const int rows = healthRows;
                         const float hRowH = (W - 0.16f * W - 0.06f * W * static_cast<float>(rows - 1)) / static_cast<float>(rows);
-                        const float healthW = hRowH * (18.f / 7.f) + 0.04f * W + hRowH;
+                        const float healthW = (std::max)(hRowH * (18.f / 7.f) + 0.04f * W + hRowH,
+                            showStatusRow ? statusLineWidth(hRowH, W) : 0.f);
                         const float primaryH = (W - 0.16f * W - 0.06f * W) * 0.62f;
                         const float lowerH = (W - 0.16f * W - 0.06f * W) - primaryH;
                         const float ammoPrimaryW = primaryH * (18.f / 7.f) + 0.04f * W + primaryH;
@@ -18293,9 +18331,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             }
             if (handPanel.valid && !HudIsBackfacing(handPanel, eyeOrig))
             {
-                const bool showArmor = armor >= 0 && armor <= 200;
-                const bool showAir = air >= 0 && air <= 100;
-                const int rows = 1 + (showArmor ? 1 : 0) + (showAir ? 1 : 0);
+                const int rows = healthRows;
                 const float pad = handPanel.width * 0.08f;
                 const float gap = handPanel.width * 0.06f;
                 const float rowH = (handPanel.height - 2.f * pad - gap * static_cast<float>(rows - 1))
@@ -18314,12 +18350,27 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                         bmvr::AcquireHudIcon(device, "hud_hev_overlay.vtf"));
                     y += rowH + gap;
                 }
-                if (showAir)
+                if (showStatusRow)
                 {
-                    const bool lowAir = air <= 25;
-                    layoutRow(handPanel, pad, y, rowH, cell, air,
-                        lowAir ? red : theme, healthZeros ? (lowAir ? redBack : themeBack) : 0,
-                        bmvr::AcquireHudIcon(device, "damage_drown.vtf"));
+                    // Air (digits + drown icon) and the hazard icons, centred as one line.
+                    const float iconGap = handPanel.width * 0.04f;
+                    const float airFieldW = 3.f * 6.f * cell;
+                    float x = pad + (handPanel.width - 2.f * pad - statusLineWidth(rowH, handPanel.width)) * 0.5f;
+                    if (showAir)
+                    {
+                        const bool lowAir = air <= 25;
+                        drawValueIcon(handPanel, x, y, cell, airFieldW, rowH, rowH, air,
+                            lowAir ? red : theme, healthZeros ? (lowAir ? redBack : themeBack) : 0,
+                            bmvr::AcquireHudIcon(device, "damage_drown.vtf"));
+                        x += airFieldW + iconGap + rowH + gap;
+                    }
+                    for (const HazardIcon& hz : kHazardIcons)
+                    {
+                        if (!(hazards & hz.bit))
+                            continue;
+                        panelIcon(handPanel, bmvr::AcquireHudIcon(device, hz.vtf), x, y, rowH, rowH, red);
+                        x += rowH + iconGap;
+                    }
                 }
             }
         }
