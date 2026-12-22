@@ -984,6 +984,15 @@ public:
     float m_ScriptedCamHmdYaw0 = 0.f;
     QAngle m_ScriptedCamAngles{};
     void UpdateScriptedCamera(const Vector& engineAngles);
+    // Mirror camera (vr_mirror_camera.cpp): a camera on a moving tram that
+    // copies the player's eyes from a fixed copy of it. The view is the normal
+    // head view; m_MirrorCamYaw is the turn from the copy (usercmds, the
+    // player's body) to the tram (view, hands), m_MirrorCamDz the height.
+    bool m_MirrorCamActive = false;
+    float m_MirrorCamYaw = 0.f;
+    float m_MirrorCamDz = 0.f;
+    void ScanMapForMirrorCameras(const std::string& lump);
+    void UpdateMirrorCamera();
     bool ScriptedCameraActive() const;
     // Camera x head orientation for the eyes (pitch, yaw, roll), and its right vector.
     bool ScriptedCameraView(Vector& angles, Vector& right) const;

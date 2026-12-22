@@ -2034,6 +2034,15 @@ bool Game::WeaponHasNoAmmo(C_BaseEntity* weapon)
 
 bool Game::ReadLocalPlayerViewEntitySet(bool& set)
 {
+    unsigned int h = 0;
+    if (!ReadLocalPlayerViewEntity(h))
+        return false;
+    set = h != 0;
+    return true;
+}
+
+bool Game::ReadLocalPlayerViewEntity(unsigned int& handle)
+{
     ScanWristHudNetVars();
     if (!m_EngineClient || !m_ClientEntityList || g_nvViewEntity < 0)
         return false;
@@ -2047,7 +2056,7 @@ bool Game::ReadLocalPlayerViewEntitySet(bool& set)
     {
         const unsigned int h = *reinterpret_cast<volatile unsigned int*>(
             reinterpret_cast<unsigned char*>(player) + g_nvViewEntity);
-        set = h != 0xFFFFFFFFu && h != 0;
+        handle = h == 0xFFFFFFFFu ? 0 : h;
         return true;
     }
     __except (EXCEPTION_EXECUTE_HANDLER)

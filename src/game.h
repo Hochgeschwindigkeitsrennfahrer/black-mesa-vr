@@ -101,6 +101,8 @@ public:
     // view; death, view punch and shakes never set it). False when it cannot
     // be read (offset not found, no player).
     bool ReadLocalPlayerViewEntitySet(bool& set);
+    // Its handle, 0 when none is set.
+    bool ReadLocalPlayerViewEntity(unsigned int& handle);
     // True only when m_bZooming resolved and reads 1 (crossbow scope).
     bool LocalPlayerZooming();
     // -1 if the netvar is missing/retired, otherwise 0 or 1.
