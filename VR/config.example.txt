@@ -209,3 +209,8 @@
 
 # Black Mesa crossbow: its cocking handle on the off hand's side (default true).
 # CrossbowLeftHandle=true
+
+# HEVR native experimental body (default false). Restart after changing.
+# Requires stock campaign, multicore hand snapshot, native gloves, matched eye depth.
+# Does not require the legacy tracker, SourceMod, MetaMod, or Workshop models.
+HevrNativeBody=false

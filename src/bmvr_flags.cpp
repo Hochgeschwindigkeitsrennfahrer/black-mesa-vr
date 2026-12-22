@@ -193,6 +193,7 @@ namespace bmvr
     bool g_HideLocalPlayerModel = true;
     bool g_HideViewmodelArms = true;
     bool g_VrHandsGlovesEnabled = true;
+    bool g_HevrNativeBody = false;
     bool g_VrHandsRightEnabled = false;
     float g_VrHandsModelScale = 0.85f;
     bool g_VrHandsDebugBoxes = false;
@@ -1375,6 +1376,8 @@ namespace bmvr
                 g_HideLocalPlayerModel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HideViewmodelArms") == 0)
                 g_HideViewmodelArms = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrNativeBody") == 0)
+                g_HevrNativeBody = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrHandsGlovesEnabled") == 0)
                 g_VrHandsGlovesEnabled = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrHandsRightEnabled") == 0)

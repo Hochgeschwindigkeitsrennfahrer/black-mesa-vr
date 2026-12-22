@@ -7,6 +7,7 @@
 #include <string>
 
 struct IDirect3DDevice9;
+namespace hevr { struct Input; }
 
 // Game thread: sample GetLightForPoint at a hand (0 left, 1 right) for the
 // glove shading; the draw path (material thread) only reads the cache.
@@ -77,13 +78,14 @@ public:
         const QAngle& rightAngles,
         float zNear,
         float zFar,
-        bool overlayNoDepth = false);
+        bool overlayNoDepth = false,
+        const hevr::Input* nativeBody = nullptr, bool bodySceneDepth = false);
 
     bool AssetsReady() const;
     bool HasBareHands() const;
     bool Failed() const;
     const std::string& FailureReason() const;
-    bool WarmupGpu(IDirect3DDevice9* device);
+    bool WarmupGpu(IDirect3DDevice9* device, const hevr::Input* nativeBody = nullptr);
 
 private:
     struct Impl;

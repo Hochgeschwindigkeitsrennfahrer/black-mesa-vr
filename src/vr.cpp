@@ -16264,6 +16264,97 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         }
     }
     s.ghostOk = ReloadGhost::ReadLatest(s.ghost);
+    // HEVR Route B: capture every body input on the game thread, in the
+    // immutable hand snapshot. No live engine state reads by the body solver.
+    if (bmvr::g_HevrNativeBody && bmvr::g_McHandSnapshot && bmvr::g_MulticoreMode
+        && m_Game && m_GameplayEligible && m_HmdPoseValid && m_HmdOriginLatched
+        && m_BodyFrameValid && !GameArmsShown() && !m_ScopeZoomActive && !IsMenuUp()
+        && !bmvr::IsBlueShift() && !bmvr::IsAzureSheep() && !bmvr::IsBmMilitary()
+        && !bmvr::ModArmRig() && !(s.hudOk && s.hud[0] <= 0))
+    {
+        auto vec = [](const Vector& v) { return hevr::V{v.x, v.y, v.z}; };
+        auto& b = s.nativeBody;
+        Vector origin{}, velocity{};
+        const int flags = m_Game->LocalPlayerFlags(), move = m_Game->LocalPlayerMoveType();
+        const int ground = m_Game->LocalPlayerGroundIndex();
+        const int water = m_Game->LocalPlayerWaterLevel();
+        if (flags >= 0 && ground >= 0 && water >= 0 && water < 2 && (move == 2 || move == 9)
+            && m_Game->LocalPlayerAbsOrigin(origin) && m_Game->LocalPlayerVelocity(velocity))
+        {
+            static uint64_t serial = 0;
+            b.serial = ++serial;
+            b.seconds = GetTickCount64() * .001;
+            b.root = vec(origin);
+            b.velocity = vec(velocity);
+            b.suit = WearingHevSuit();
+            b.grounded = (flags & 1) != 0;
+            b.crouch = (flags & 2) != 0 || m_CrouchView.active;
+            b.ladder = move == 9 || m_LadderView.active;
+            b.carrier = b.grounded ? ground : 0;
+            b.lefty = bmvr::g_LeftHanded;
+            b.head = vec(s.eyeOrig[0]);
+            const Vector zone = ControllerTrackingToWorld(s.body, m_ZoneOrigin, &s.track);
+            const Vector ahead = ControllerTrackingToWorld(s.body, m_ZoneOrigin + m_ZoneFwd, &s.track);
+            b.zone = vec(zone);
+            b.forward = hevr::unit(hevr::xy(vec(ahead - zone)), {0,0,0});
+            const float hr = DEG2RAD(m_BodyHeadYawDeg);
+            const Vector headAhead = ControllerTrackingToWorld(s.body, m_ZoneOrigin + Vector(std::cos(hr),std::sin(hr),0), &s.track);
+            b.headForward = hevr::unit(hevr::xy(vec(headAhead - zone)), b.forward);
+            b.wristOk[0] = s.leftOk; b.wristOk[1] = s.rightOk;
+            b.wrist[0] = vec(ControllerTrackingToWorld(s.body, s.leftPos, &s.track));
+            b.wrist[1] = vec(ControllerTrackingToWorld(s.body, s.rightPos, &s.track));
+            // Native gun wrists are by weapon role. Apply physical mapping.
+            if (s.gunWristOk && !m_EmptyHands)
+            {
+                const int side = b.lefty ? 0 : 1;
+                b.wrist[side] = {s.gunWrist[3],s.gunWrist[7],s.gunWrist[11]};
+                b.wristUp[side] = hevr::unit({s.gunWrist[2],s.gunWrist[6],s.gunWrist[10]}); b.wristAxisOk[side] = true;
+                b.wristOk[side] = true;
+            }
+            if (s.gunWristLOk && !m_EmptyHands)
+            {
+                const int side = b.lefty ? 1 : 0;
+                b.wrist[side] = {s.gunWristL[3],s.gunWristL[7],s.gunWristL[11]};
+                b.wristUp[side] = hevr::unit({s.gunWristL[2],s.gunWristL[6],s.gunWristL[10]}); b.wristAxisOk[side] = true;
+                b.wristOk[side] = true;
+            }
+            b.valid = hevr::finite(b.root) && hevr::finite(b.head) && hevr::finite(b.zone)
+                && hevr::finite(b.velocity) && hevr::len(b.forward) > .5f
+                && hevr::len(b.head - b.root) < 120.f;
+            // Two conservative support-plane probes. The solver uses these
+            // normals and world-space foot contacts, not synthetic lab terrain.
+            // No raycast runs on the material thread.
+            if (b.valid && b.grounded && !b.ladder && m_Game->m_EngineTrace)
+            {
+                CTraceFilterSkipTwoEntities filter(m_Game->GetLocalPlayerEntity(), m_Game->GetViewModelEntity(), 0);
+                const hevr::V lateral = hevr::cross({0,0,1},b.forward);
+                for (int side = 0; side < 2; ++side)
+                {
+                    const hevr::V at = b.root + lateral * (side ? -5.f : 5.f)
+                        + hevr::clampLen(hevr::xy(b.velocity)*.08f,12.f);
+                    Ray_t ray;
+                    ray.Init(Vector(at.x,at.y,at.z+22.f), Vector(at.x,at.y,at.z-32.f));
+                    CGameTrace tr{};
+                    m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT, &filter, &tr);
+                    if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.f && tr.plane.normal.z > .35f)
+                    {
+                        b.floor[side].valid = true;
+                        b.floor[side].point = vec(tr.endpos);
+                        b.floor[side].normal = vec(tr.plane.normal);
+                    }
+                }
+            }
+        }
+    }
+    if (bmvr::g_HevrNativeBody && m_GameplayEligible && !s.nativeBody.valid)
+    {
+        static bool warned = false;
+        if (!warned)
+        {
+            warned = true;
+            Game::logMsg("HEVR native: capture unavailable for this state (requires MC snapshot, valid stock gameplay/body frame and player state)");
+        }
+    }
     s.valid = true;
 }
 
@@ -16729,7 +16820,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             bmvr::PumpHudIconUploads(device);
 
         if (bmvr::TryVrGloves() && bmvr::g_VrHandsGlovesEnabled)
-            g_VrGloves.WarmupGpu(device);
+            g_VrGloves.WarmupGpu(device, (stereoEye == 1 && drawGloves && snap && snap->nativeBody.valid) ? &snap->nativeBody : nullptr);
     }
 
     D3DSURFACE_DESC desc{};
@@ -17499,9 +17590,11 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     if (drawGloves && bmvr::TryVrGloves() && bmvr::g_VrHandsGlovesEnabled && (m_HasHevSuit || g_VrGloves.HasBareHands()))
     {
         BMVR_PROF("hands: gloves");
+        bool nativeDepthBound = false;
         if (gloveDepth)
         {
-            device->SetDepthStencilSurface(gloveDepth);
+            const HRESULT depthResult = device->SetDepthStencilSurface(gloveDepth);
+            nativeDepthBound = SUCCEEDED(depthResult);
             // Private eye depth is the stereo scene when HookedSetDepthStencil
             // redirects the eye RenderView into it (world + gun). Clearing it
             // made gloves an IgnoreZ overlay on top of the gun and through
@@ -17560,7 +17653,10 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             rightAng,
             eyeZNear,
             eyeZFar,
-            stereoEye == 0);
+            stereoEye == 0,
+            (snap && snap->nativeBody.valid && (stereoEye == 1 || stereoEye == 2)) ? &snap->nativeBody : nullptr,
+            nativeDepthBound && gloveDepth && ((stereoEye == 1 && gloveDepth == m_D9LeftEyeDepthSurface)
+                || (stereoEye == 2 && gloveDepth == m_D9RightEyeDepthSurface)));
         BmvrSetWaitPipelines(device, false);
         static int s_gloveDepthLog;
         if (s_gloveDepthLog < 4)
@@ -24013,6 +24109,24 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
             || ToastVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones || bmvr::g_DebugCollisionShapes))
     {
         t_HandSnap = (hands && hands->valid && bmvr::g_McHandSnapshot) ? hands : nullptr;
+        HandDrawSnap bodySafeSnap{};
+        if (t_HandSnap && t_HandSnap->nativeBody.valid)
+        {
+            auto matched = [](IDirect3DSurface9* color, IDirect3DSurface9* depth) {
+                D3DSURFACE_DESC c{}, d{};
+                return color && depth && SUCCEEDED(color->GetDesc(&c)) && SUCCEEDED(depth->GetDesc(&d))
+                    && c.Width == d.Width && c.Height == d.Height && c.MultiSampleType == d.MultiSampleType
+                    && c.MultiSampleQuality == d.MultiSampleQuality;
+            };
+            if (!matched(left, m_D9LeftEyeDepthSurface) || !matched(right, m_D9RightEyeDepthSurface))
+            {
+                bodySafeSnap = *t_HandSnap;
+                bodySafeSnap.nativeBody.valid = false;
+                t_HandSnap = &bodySafeSnap;
+                static bool warned = false;
+                if (!warned) { warned = true; Game::logMsg("HEVR native: stereo pair lacks matched depth surfaces, skipping both eyes"); }
+            }
+        }
         DrawIndependentHandMarkers(left, 1, true, true);
         DrawIndependentHandMarkers(right, 2, true, true);
         t_HandSnap = nullptr;
