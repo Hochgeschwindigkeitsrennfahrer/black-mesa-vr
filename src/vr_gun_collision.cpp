@@ -103,7 +103,7 @@ namespace
         bool m_Prev;
     };
     constexpr float kBarrelHalf = 1.25f;     // hull half size around the barrel (HU)
-    constexpr float kCrowbarOldHookHalf = 1.f;   // the claw box of g_CrowbarOldCollision
+    constexpr float kCrowbarOldHookHalf = 1.f;   // the claw box of g_CrowbarCollisionMode 2
     constexpr float kMuzzleMargin = 1.f;     // keep the muzzle this far off the surface
     constexpr float kClearMargin = 0.03f;    // lower this much (of the full pose) past the first clear one
     constexpr float kLowerPerSec = 6.f;      // full pose per second, going down
@@ -1519,8 +1519,9 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
                 n = n2;
             }
             // And the rest of the turn about the hand: a claw behind something
-            // is unhooked by tipping the bar, not only by moving it.
-            if (outD.Dot(targetD) < 0.99999f)
+            // is unhooked by tipping the bar, not only by moving it. Not in the
+            // hybrid (g_CrowbarCollisionMode 1): the angle stops at the contact.
+            if (bmvr::g_CrowbarCollisionMode < 0.5f && outD.Dot(targetD) < 0.99999f)
             {
                 float b = -1.f;
                 Vector n2{};
@@ -2820,7 +2821,8 @@ void VR::UpdateCrowbarWallBlock(float dt)
         m_HandProxy.valid = false;
         m_SolidPoseValid = false;
     };
-    const bool oldWay = bmvr::g_CrowbarOldCollision;   // A/B
+    const int mode = static_cast<int>(bmvr::g_CrowbarCollisionMode + 0.5f);   // A/B: 0 new, 1 hybrid, 2 old
+    const bool oldWay = mode == 2;
     Vector body{}, startLocal{}, tipLocal{}, hookBase{}, hookTip{}, bone[4]{};
     DWORD drawnMs = 0;
     {
@@ -2951,12 +2953,11 @@ void VR::UpdateCrowbarWallBlock(float dt)
     else
         PushPropsWithShape(shape, pivot, 2, GunHandRole(), nullptr);
     const Vector solidTip = held ? drawnP + drawnD * tipDist : pivot + relT;
-    if (oldWay)   // not eased; what the new way caught on is no longer held
-    {
+    if (mode != 0)   // not eased
         m_SteadyValid = false;
+    if (oldWay)      // what the new way caught on is no longer held
         m_SolidPoseBehindN = m_SolidPoseBesideN = Vector{};
-    }
-    const bool eased = !oldWay && SteadyHeldCrowbar(held, tipDist, pivot + relT, drawnP, drawnD);
+    const bool eased = mode == 0 && SteadyHeldCrowbar(held, tipDist, pivot + relT, drawnP, drawnD);
     if (eased)
         turn = turnTo(drawnD, axis);
     {
@@ -3020,7 +3021,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         if (now - s_logMs > 5000)
         {
             s_logMs = now;
-            Game::logMsg("Crowbar wall contact (%s): turn=%.0fdeg pull=%.1fHU normal=%.2f,%.2f,%.2f", oldWay ? "old" : "new",
+            Game::logMsg("Crowbar wall contact (%s): turn=%.0fdeg pull=%.1fHU normal=%.2f,%.2f,%.2f", oldWay ? "old" : mode == 1 ? "hybrid" : "new",
                 turn, pull.Length(), normal.x, normal.y, normal.z);
         }
     }

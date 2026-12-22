@@ -1268,11 +1268,14 @@ namespace bmvr
     // hit), and the game's own crowbar wait cut at each hit. Developer row,
     // off by default (A/B).
     extern bool g_CrowbarFastRefire;
-    // A/B (user 2026-12-22: a stuck crowbar tilts the hand): the crowbar's
-    // collision from before a9ad756: two thick boxes, the guns' movement test
-    // (the angle stops with the hand), no claw catch or drag, no easing.
-    // Developer row, off. TODO: remove with the old path once compared.
-    extern bool g_CrowbarOldCollision;
+    // A/B (user 2026-12-22: a stuck crowbar tilts and moves the hand):
+    // 0 = new (a9ad756): thin parts, the claw catches and drags, the held bar
+    //     turns on toward the controller's angle, the drawn pose is eased.
+    // 1 = hybrid: the same collision, but the angle stops at the contact and
+    //     nothing is eased, as the old hand.
+    // 2 = old: two thick boxes, the guns' movement test, no claw.
+    // Developer row. TODO: keep one and remove the others once compared.
+    extern float g_CrowbarCollisionMode;
     // Shotgun slam fire (developer row, off by default, user 2026-12-10):
     // a trigger held through the pump fires as the action closes. Off = a
     // modern pump gun's disconnector: let go and pull again after the pump.

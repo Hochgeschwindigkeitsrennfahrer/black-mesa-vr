@@ -669,7 +669,7 @@ namespace bmvr
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
     bool g_FastFireAfterReload = true;  // A/B (user 2026-12-10); user's tuned value 2026-12-11
     bool g_CrowbarFastRefire = true;    // A/B (user 2026-12-10); user's tuned value 2026-12-11
-    bool g_CrowbarOldCollision = false; // A/B (user 2026-12-22)
+    float g_CrowbarCollisionMode = 0.f; // A/B (user 2026-12-22): new / hybrid / old
     bool g_ShotgunSlamFire = false;     // user 2026-12-10: new pull after the pump
     float g_GunWeight = 0.5f;           // A/B (user 2026-12-11), 0 = off; user's tuned value
     float g_GunWeightTwoHand = 2.5f;
@@ -2480,8 +2480,8 @@ namespace bmvr
                 g_FastFireAfterReload = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "CrowbarFastRefire") == 0)
                 g_CrowbarFastRefire = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "CrowbarOldCollision") == 0)
-                g_CrowbarOldCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "CrowbarCollisionMode") == 0)
+                g_CrowbarCollisionMode = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "ShotgunSlamFire") == 0)
                 g_ShotgunSlamFire = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWeight") == 0 || std::strcmp(n, "GunWeightTwoHand") == 0

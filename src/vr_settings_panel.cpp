@@ -695,8 +695,8 @@ namespace
             // (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
             { "WEAPON COLLISION (BETA)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Weapons collide with world", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
-            // A/B: off (default) = its own shape, the claw catches and drags; on = as before 2026-12-22.
-            { "Crowbar: old collision (A/B)", RowKind::Toggle, "CrowbarOldCollision", &bmvr::g_CrowbarOldCollision, nullptr, 0, 0, 0, nullptr },
+            // A/B: Hybrid = the new collision, the hand as before 2026-12-22 (angle stops at the contact, not eased).
+            { "Crowbar collision (A/B)", RowKind::Choice, "CrowbarCollisionMode", nullptr, &bmvr::g_CrowbarCollisionMode, 1.f, 0.f, 2.f, "New|Hybrid|Old" },
             // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
             // (VR::StepOffhandAgainstGun; needs "Weapons collide with world").
             { "Off hand stops at gun", RowKind::Toggle, "OffhandGunCollision", &bmvr::g_OffhandGunCollision, nullptr, 0, 0, 0, nullptr },
@@ -1266,7 +1266,7 @@ namespace
             "VrSpreadOneHand", "VrSpreadTwoHand", "VrSpreadPistolOneHand", "VrSpreadPistolTwoHand",
             "VrRecoilScale", "VrRecoilTwoHand", "RecoilClimb", "RecoilClimbTwoHand", "RecoilClimbShots", "RecoilClimbWander",
             "gunfeel_save0", "gunfeel_save1", "gunfeel_save2",
-            "FastFireAfterReload", "CrowbarFastRefire", "CrowbarOldCollision", "ShotgunSlamFire",
+            "FastFireAfterReload", "CrowbarFastRefire", "CrowbarCollisionMode", "ShotgunSlamFire",
             "RideYawSmoothSec", "WeaponMenuOldLook",
             "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "RecoilReturn",
             "GunWeightReleaseHold", "GunWeightReleaseSec",
@@ -2912,7 +2912,7 @@ namespace
             return !g_PhysicalVents;
         if (is({ "XenLeverLength", "XenLeverGain" }))
             return !g_PhysicalLevers || !g_PhysicalXenLevers;
-        if (is({ "OffhandGunCollision", "CrowbarOldCollision" }))
+        if (is({ "OffhandGunCollision", "CrowbarCollisionMode" }))
             return !g_WeaponCollision;
         if (is({ "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm" }))
             return g_FlashlightFrom >= 1.5f;
