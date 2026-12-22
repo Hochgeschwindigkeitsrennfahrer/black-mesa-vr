@@ -229,6 +229,17 @@ def group(key, label, how='', tune=''):
         HOW.setdefault(key, (how, tune))
     return key
 
+BUTTON_NAME = {   # what the player sees, per vr_button_models.h model
+    'soda_machine_button.mdl': 'Vending machine buttons', 'shutterswitch01.mdl': 'Shutter wall switch',
+    'c1a4_powerconsole_button.mdl': 'Red emergency stop on a console', 'lift_button.mdl': 'Lift call post',
+    'microwave01.mdl': 'Microwave controls', 'desk_console2_wgh.mdl': 'Big red button on a desk console',
+    'wgh_firebutton.mdl': 'Fire box with a glass pane', 'hev_controlpanel.mdl': 'HEV suit cabinet knob',
+    'desk_console3.mdl': 'Emergency stop on a desk console', 'bs_desk_console1.mdl': 'Blue Shift desk console button',
+    'oar_launch_console.mdl': 'Rocket launch button', 'pu_gargkill_console_v2.mdl': 'Static discharge button (Gargantua)',
+    'qe_auxconsole.mdl': 'Laser fire console button', 'qe_dissection_control.mdl': 'Surgery machine button',
+    'qe_teslaconsole.mdl': 'Tesla discharge button', 'st_drain_bottomconsole.mdl': 'Hatch release button (storm drain)',
+    'bs_xen_survey_modbox_door_button.mdl': 'Xen survey box door button', 'fnahc_button.mdl': 'Hazard Course door button',
+}
 TUNE_LEVER = 'Hold it, then DEBUG > LEVER GRIP TUNING. Saved per handle model.'
 TUNE_VALVE = 'Hold it, then DEBUG > VALVE GRIP TUNING. Shared by all wheels and knobs.'
 LEVER_HOW = {
@@ -345,7 +356,7 @@ class Map:
         ps = self.by_name.get(pn, [])
         return ps[0].get('classname', '?') if ps else None
 
-    def item(self, kind, e, pos, tier, reasons, info, gated=False, stand=None):
+    def item(self, kind, e, pos, tier, reasons, info, gated=False, stand=None, title=None):
         """reasons: list of (text, group key or None)."""
         name = e.get('targetname', '') or ''
         # Ids keep the compiled position: tracker marks are keyed by id.
@@ -356,7 +367,7 @@ class Map:
         groups = sorted({g for _, g in reasons if g}) if tier == 'check' else []
         self.items.append({
             'id': '%s:%s:%s:%s' % (self.game, self.name, kind, key),
-            'game': self.game, 'map': self.name, 'kind': kind, 'name': name or '(unnamed)',
+            'game': self.game, 'map': self.name, 'kind': kind, 'name': name or title or '(unnamed)',
             'hammerid': e.get('hammerid', ''), 'pos': [round(v) for v in pos],
             'setpos': 'setpos %d %d %d' % tuple(round(v) for v in (stand or pos)), 'gated': bool(gated),
             'tier': tier, 'reasons': [t for t, _ in reasons], 'info': info,
@@ -671,7 +682,7 @@ class Map:
             label, how = self.DOOR_KIND[kind]
             tune = rows[kind]
             self.item('door', e, mid, 'check', [('door by hand: ' + label[0].lower() + label[1:],
-                group('door:' + tune, '%s (tuned as %s)' % (label, tune), how, '' if kind == 'bar' else TUNE_LEVER))], info, sf & 2048, stand)
+                group('door:' + tune, '%s (tuned as %s)' % (label, tune), how, '' if kind == 'bar' else TUNE_LEVER))], info, sf & 2048, stand, 'Door')
 
     # ---- buttons (PhysicalButtonServerTick)
     def buttons(self):
@@ -718,13 +729,13 @@ class Map:
                     info.append('%d of them in this one Use box' % len(cs))
                 if n == 'wgh_firebutton.mdl':
                     self.item('fire box', e, cs[0], 'check', [('fire box: glass, then the red button',
-                        group('button:' + n, 'Fire boxes with a glass pane', 'Smash the glass with your hand or gun, wait a second, then slam the red button. Try it once after loading a save.', 'Slam speed: the "Big button: slam speed" row.'))], info, sf & 2048)
+                        group('button:' + n, BUTTON_NAME.get(n, n), 'Smash the glass with your hand or gun, wait a second, then slam the red button. Try it once after loading a save.', 'Slam speed: the "Big button: slam speed" row.'))], info, sf & 2048, title=BUTTON_NAME.get(n))
                 elif HAND[2][n][2]:
                     self.item('big button', e, cs[0], 'check', [('big button drawn as %s: slammed with a flat hand' % n,
-                        group('button:' + n, 'Big buttons on %s' % n, 'Slam the button itself with a flat hand. A slow touch should do nothing.', 'Too hard or too easy: the "Big button: slam speed" row.'))], info, sf & 2048)
+                        group('button:' + n, BUTTON_NAME.get(n, n), 'Slam the button itself with a flat hand. A slow touch should do nothing.', 'Too hard or too easy: the "Big button: slam speed" row.'))], info, sf & 2048, title=BUTTON_NAME.get(n))
                 else:
                     self.item('finger button', e, cs[0], 'check', [('drawn button %s in a large Use box: pressed with the finger' % n,
-                        group('button:' + n, 'Finger buttons on %s' % n, 'Point and press the drawn button with your fingertip.'))], info, sf & 2048)
+                        group('button:' + n, BUTTON_NAME.get(n, n), 'Point and press the drawn button with your fingertip.'))], info, sf & 2048, title=BUTTON_NAME.get(n))
             if not hits and big:
                 self.item('finger button', e, self.centre(e), 'use', [('large Use box with no known drawn button in it: Use only', None)], info)
             elif not hits:
@@ -745,7 +756,7 @@ class Map:
                 g = group('vent:prop', 'Vent covers (models)', how)
             else:
                 g = group('vent:brush', 'Vent grates built into the map', how)
-            self.item('vent', e, self.centre(e), 'check', [('breakable vent, smashed by hand', g)], [m] if prop else [])
+            self.item('vent', e, self.centre(e), 'check', [('breakable vent, smashed by hand', g)], [m] if prop else [], title='Vent cover' if prop else 'Vent grate')
 
     # ---- wall chargers
     def chargers(self):
@@ -754,7 +765,7 @@ class Map:
             if c in ('item_healthcharger', 'item_suitcharger'):
                 n = 'Health' if 'health' in c else 'HEV'
                 self.item('charger', e, vec(e.get('origin')), 'check', [('wall charger, worked by the palm',
-                    group('charger:' + n.lower(), n + ' wall chargers', 'Rest a flat hand on it: it charges with ticks in that hand, and stops when you take the hand off.'))], [])
+                    group('charger:' + n.lower(), n + ' wall chargers', 'Rest a flat hand on it: it charges with ticks in that hand, and stops when you take the hand off.'))], [], title=n + ' charger')
 
     # ---- the orange rail trams' speed lever (vr_tram.cpp)
     def trams(self):
