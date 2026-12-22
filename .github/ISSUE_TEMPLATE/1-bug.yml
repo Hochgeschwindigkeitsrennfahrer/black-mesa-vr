@@ -1,0 +1,110 @@
+name: Bug or crash
+description: The game runs in VR, but something looks wrong, doesn't work or crashes.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check the [known issues](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr#known-issues) first, and report **one problem per issue**.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What you see, and what you expected instead. If you used an AI to write this or read the logs, please keep it short and say which parts you saw yourself.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Where and when?
+      description: Chapter or map, weapon in hand, what you were doing. Does it happen every time? Did it work in an earlier release?
+      placeholder: |
+        Office Complex, after picking up the shotgun.
+        Every time I reload with the left hand.
+    validations:
+      required: true
+  - type: dropdown
+    id: campaign
+    attributes:
+      label: Campaign
+      options:
+        - Black Mesa
+        - Blue Shift
+        - Another addon (say which below)
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Mod release
+      description: The first line of `bmvr_log.txt` shows it. Please try the [latest release](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/releases/latest) first.
+      placeholder: stable-26768221.9
+    validations:
+      required: true
+  - type: input
+    id: headset
+    attributes:
+      label: Headset and controllers
+      placeholder: Quest 3 with Touch controllers
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: OpenXR runtime
+      description: The one that is set as active, which can differ from the app you stream with.
+      options:
+        - SteamVR
+        - Virtual Desktop (VDXR)
+        - Meta Link
+        - Windows Mixed Reality
+        - Other (say which below)
+        - I don't know
+    validations:
+      required: true
+  - type: input
+    id: connection
+    attributes:
+      label: Connection
+      description: How the headset is connected to the PC.
+      placeholder: Steam Link over Wi-Fi, Virtual Desktop, Link cable, DisplayPort, ...
+  - type: input
+    id: pc
+    attributes:
+      label: Graphics card, CPU and operating system
+      description: On Linux, add the Proton version.
+      placeholder: RTX 3080, Ryzen 7 5700X, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Drag the files into this box. Copy them **before you start the game again**: every start overwrites them.
+
+        - `bmvr_log.txt`, next to `bms.exe` (Steam → Black Mesa → Manage → Browse local files)
+        - `VR\openxr_helper64\openxr_helper64_from_game.log`, in the same folder
+        - After a crash: also `bmvr_crash.txt` and `bms_d3d9.log`, next to `bms.exe`, if they are there
+
+        On Windows, the optional launcher can collect most of this: Support → Export report puts a zip on your Desktop, with your user name, computer name and Steam IDs taken out. Add the `openxr_helper64_from_game.log` file next to it. Logs you attach yourself can contain your user name in folder paths.
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshot or video
+      description: |
+        Often the quickest way for us to understand it, above all for hands, weapons and anything visual.
+
+        For visual problems, also use **VR settings → Debug → Capture debug frame** while the problem is visible, then zip and attach the new `capture-*` files from the `VR` folder.
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you try?
+      description: |
+        Settings you changed, other mods, and whether any of these make a difference:
+
+        - Graphics tab → Foveated rendering off (for flickering or missing objects)
+        - SteamVR as the OpenXR runtime (if you use another one)
+        - Steam Input off for Black Mesa (for button and stick problems)

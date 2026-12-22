@@ -1,0 +1,97 @@
+name: Doesn't start in VR
+description: No picture in the headset, a black screen, or a crash during startup.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Most startup problems come from one of the install steps, so please go through these first.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Install check
+      description: The steps are in the [install guide](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr#install).
+      options:
+        - label: I installed the zip from this repository's Releases page by hand, not with another app or mod manager.
+          required: true
+        - label: The game was closed while I copied **everything inside** `drop-into-Black-Mesa-folder` into the folder with `bms.exe`.
+          required: true
+        - label: "The Steam launch options are complete: `-high -novid -windowed -enabledxvk`"
+          required: true
+        - label: My headset's OpenXR runtime was running before I started the game.
+          required: true
+        - label: "On Linux: the game runs through Proton, not as a native build."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What you see in the headset and on the desktop, how far it gets, and any error message. Did an earlier release work?
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Mod release
+      description: The first line of `bmvr_log.txt` shows it. Please try the [latest release](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/releases/latest) first.
+      placeholder: stable-26768221.9
+    validations:
+      required: true
+  - type: input
+    id: headset
+    attributes:
+      label: Headset and controllers
+      placeholder: Quest 3 with Touch controllers
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: OpenXR runtime
+      description: The one that is set as active, which can differ from the app you stream with.
+      options:
+        - SteamVR
+        - Virtual Desktop (VDXR)
+        - Meta Link
+        - Windows Mixed Reality
+        - Other (say which below)
+        - I don't know
+    validations:
+      required: true
+  - type: input
+    id: connection
+    attributes:
+      label: Connection
+      description: How the headset is connected to the PC.
+      placeholder: Steam Link over Wi-Fi, Virtual Desktop, Link cable, DisplayPort, ...
+  - type: input
+    id: pc
+    attributes:
+      label: Graphics card, CPU and operating system
+      description: On Linux, add the Proton version.
+      placeholder: RTX 3080, Ryzen 7 5700X, Windows 11
+    validations:
+      required: true
+  - type: input
+    id: launch-options
+    attributes:
+      label: Launch options
+      description: Copied from Steam → Black Mesa → Properties.
+      placeholder: -high -novid -windowed -enabledxvk
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Drag the files into this box. Copy them **before you start the game again**: every start overwrites them.
+
+        - `bmvr_log.txt`, next to `bms.exe` (Steam → Black Mesa → Manage → Browse local files)
+        - `VR\openxr_helper64\openxr_helper64_from_game.log`, in the same folder
+        - `bms_d3d9.log`, next to `bms.exe`, if it is there
+
+        **No `bmvr_log.txt`?** Then the mod did not load: write that here. Steam's "Verify integrity of game files" removes part of the mod, so copy the files again after using it.
+
+        On Windows, the optional launcher can collect most of this: Support → Export report puts a zip on your Desktop, with your user name, computer name and Steam IDs taken out. Add the `openxr_helper64_from_game.log` file next to it. Logs you attach yourself can contain your user name in folder paths.
+    validations:
+      required: true

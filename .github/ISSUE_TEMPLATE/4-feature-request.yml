@@ -1,0 +1,32 @@
+name: Feature request
+description: An idea for something new, or for how something should work differently.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please keep it to **one idea per issue**, so each can be discussed and closed on its own. Many things are already an option: have a look through the VR settings panel first.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What it should do, and what bothers you about how it works now.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example
+      description: Does another VR game or mod do this well? A screenshot or short clip helps a lot.
+  - type: input
+    id: headset
+    attributes:
+      label: Headset and controllers
+      description: For ideas about controls, hands or a specific headset.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you post
+      options:
+        - label: I looked through the VR settings of the latest release and the [existing issues](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues?q=is%3Aissue), closed ones too.
+          required: true
