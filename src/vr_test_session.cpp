@@ -31,6 +31,8 @@ namespace
     DWORD g_NextPoll = 0;
     DWORD g_FaceAt = 0;
     Vector g_FaceTarget{};
+    std::string g_GotoCmd;   // the setpos, sent again while the player is not there yet
+    int g_GotoTries = 0;
 
     void Trace(Game* game, const Ray_t& ray, CGameTrace& tr)
     {
@@ -122,6 +124,8 @@ bool VR::HandleSessionCommand(const char* cmd)
         std::snprintf(b, sizeof(b), "setpos %.1f %.1f %.1f", feet.x, feet.y, feet.z);
         const bool ok = m_Game->ClientCmd_Unrestricted(b);
         g_FaceTarget = t;
+        g_GotoCmd = b;
+        g_GotoTries = 1;
         g_FaceAt = GetTickCount() + 600;   // once the player and the eye are there
         Game::logMsg("session goto (%.1f %.1f %.1f): %s, '%s' ok=%d", t.x, t.y, t.z,
             found ? "free floor" : "NO FREE FLOOR in reach", b, ok ? 1 : 0);
@@ -138,6 +142,16 @@ void VR::TickTestSession()
     if (g_FaceAt && static_cast<LONG>(now - g_FaceAt) >= 0)
     {
         g_FaceAt = 0;
+        // A map's own start (spawn scripts, a late load) can put the player back.
+        const float off = (GetViewOrigin(m_SetupOrigin) - g_FaceTarget).Length();
+        if (off > 150.f && g_GotoTries < 8)
+        {
+            const bool ok = m_Game->ClientCmd_Unrestricted(g_GotoCmd.c_str());
+            ++g_GotoTries;
+            g_FaceAt = now + 600;
+            Game::logMsg("session goto: still %.0f u away, try %d ok=%d", off, g_GotoTries, ok ? 1 : 0);
+            return;
+        }
         char b[96];
         std::snprintf(b, sizeof(b), "bmvr_face %.1f %.1f %.1f", g_FaceTarget.x, g_FaceTarget.y, g_FaceTarget.z);
         HandleAimCommand(b);
