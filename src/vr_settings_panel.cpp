@@ -435,6 +435,7 @@ namespace
             // Xen jump-platform levers by hand, handles drawn longer (and as much thicker). Developer rows.
             // The orange rail trams' speed lever (vr_tram.cpp). Developer row.
             { "Trams hold you on slopes", RowKind::Toggle, "TramHoldRider", &bmvr::g_TramHoldRider, nullptr, 0, 0, 0, nullptr },
+            { "Trams reverse smoothly in bends", RowKind::Toggle, "TramEaseTurn", &bmvr::g_TramEaseTurn, nullptr, 0, 0, 0, nullptr },
             { "Tram lever by hand", RowKind::Toggle, "PhysicalTramLever", &bmvr::g_PhysicalTramLever, nullptr, 0, 0, 0, nullptr },
             { "Xen levers by hand", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },
             { "Xen lever: length", RowKind::Number, "XenLeverLength", nullptr, &bmvr::g_XenLeverLength, 0.05f, 1.00f, 1.80f, "%.2fx" },
@@ -1255,7 +1256,7 @@ namespace
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
             "PhysicalDoors",   // user 2026-12-20: developer toggle, off, hidden from players
             "LadderPullOver",  // user 2026-12-20: developer row, off; shown to a player who turned it on (DevRowShownChanged)
-            "PhysicalTramLever", "TramHoldRider",
+            "PhysicalTramLever", "TramHoldRider", "TramEaseTurn",
             "DoorUseButton", "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick", "DoorThrow", "DoorHandSmash",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
             "ThrowByWeight", "ThrowBreaksCrates", "ThrowCrateEnergyScale", "CarryCrateEnergyScale", "CrateRearmFirstImpact", "LetGoPassesHands", "CarryFlareScale", "CarryFlareTilt", "CarryFlareSideTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareIndexCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",

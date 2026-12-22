@@ -1391,6 +1391,17 @@ namespace
         TramLever::AfterGamePose(ecx);
     }
 }
+namespace
+{
+    using tTrackTrainNext = void(__thiscall*)(void* self);
+    Hook<tTrackTrainNext> hkTrackTrainNext;
+    void __fastcall dTrackTrainNext(void* ecx, void* edx)
+    {
+        (void)edx;
+        hkTrackTrainNext.fOriginal(ecx);
+        TramLever::EaseTurn(Hooks::m_Game, ecx);
+    }
+}
 static void InstallTramPoseHook(uintptr_t client)
 {
     if (g_OrigTramPose)
@@ -20791,6 +20802,9 @@ void Hooks::EnsureWeaponShootOriginHooks()
     InstallCheckedHook(hkServerBmShootSource, server, Offsets::kBlackMesaPlayer_ShootSource_Server,
         "558BECFF7508E8????????8B45085DC20400",
         &dServerBmShootSource, "server BM player +0x474 shot origin");
+    InstallCheckedHook(hkTrackTrainNext, server, Offsets::kServerTrackTrainNextRva,
+        "558BEC83EC30568BF1F30F10466C0F2E05????????578D7E6C",
+        &dTrackTrainNext, "server CFuncTrackTrain::Next", IfMoved::Skip, "rail trams snap when they reverse in a bend");
     InstallCheckedHook(hkGrabSetTarget, server, Offsets::kCGrabController_SetTargetPosition,
         "558BEC8B45088BD1D900D95A04",
         &dGrabSetTarget, "server grab SetTargetPosition");

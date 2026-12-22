@@ -54,4 +54,8 @@ namespace TramLever
     bool PinSlide(Game* game, const Vector& body, Vector& moved);
     // Between server ticks: find trams, read and set the speed.
     void ServerTick(Game* game, void* player, bool on);
+    // In the server tick, after the game set a train's turn (CFuncTrackTrain::Next,
+    // hooks.cpp): a turn it wants done in one tick (the tram in reach changed
+    // direction in a bend) is spread out.
+    void EaseTurn(Game* game, void* train);
 }

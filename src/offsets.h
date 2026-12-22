@@ -368,6 +368,10 @@ public:
     static constexpr int kServerTrackTrain_DesiredSpeed = 0x404;
     static constexpr int kServerTrackTrain_Owner = 0x428;
     static inline uint32_t kServerTrackTrainOwnerStoreRva = 0x2A225E; // beta 27526170 (was 0x2A1F5E)
+    // server.dll CFuncTrackTrain::Next(), thiscall, no arguments (2026-12-23): the only user of "TRAIN(%s): Speed is 0"
+    // and "TRAIN(%s): Lost path"; then m_ppath +0x354 ->LookAhead(origin less m_height +0x394, m_flSpeed +0x6C * 0.1, 1),
+    // as in the SDK's trains.cpp. Sets the train's velocity and turn, applied later in the same tick. Hooked: vr_tram.cpp EaseTurn.
+    static inline uint32_t kServerTrackTrainNextRva = 0x29E950; // beta 27526170 (was 0x29E650)
     static constexpr int kIPhysicsObject_SetVelocityVt = 0xC4;
     static constexpr int kIPhysicsObject_GetVelocityVt = 0xCC;
     static inline int kCPhysicsObject_SetVelocity_VPhysics = 0x1AD20;

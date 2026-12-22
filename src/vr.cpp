@@ -7470,6 +7470,8 @@ void VR::FollowRideYaw(float engineYaw)
         || m_FirstCmdYawPending || m_ScriptedCamActive || !std::isfinite(engineYaw))
         return;
     const float delta = WrapYaw(engineYaw - m_LastGameplayCmdYaw);
+    if (bmvr::g_TramTrace >= 1.f)
+        Game::logMsg("TramTrace cmd engine %.3f sent %.3f delta %.3f", engineYaw, m_LastGameplayCmdYaw, delta);
     if (fabsf(delta) < 0.01f || fabsf(delta) > 10.f || (m_YawSyncTicks > 0 && fabsf(delta) >= 1.f))
         return;
     // Smoothed: the next commands send the view yaw without the part still

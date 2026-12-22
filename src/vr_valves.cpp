@@ -4816,7 +4816,20 @@ C_BaseEntity* VR::TramLeverFrame(bool newPoses)
     if (newPoses)
         for (int h = 0; h < 2; ++h)
             ok[h] = DrawHandWorld(h, hand[h]);
-    return TramLever::Frame(m_Game, newPoses, BodyOrigin(), hand, ok);
+    C_BaseEntity* changed = TramLever::Frame(m_Game, newPoses, BodyOrigin(), hand, ok);
+    if (TramLever::Pose p; newPoses && bmvr::g_TramTrace >= 1.f && TramLever::Now(m_Game, p))
+    {
+        bmvr::g_TramTrace -= 1.f;
+        LARGE_INTEGER qpc{}, freq{};
+        QueryPerformanceCounter(&qpc);
+        QueryPerformanceFrequency(&freq);
+        const Vector b = BodyOrigin() - p.pivot, e = GetViewOrigin(BodyOrigin()) - p.pivot;
+        Game::logMsg("TramTrace t %.2f tram %.3f at %.2f %.2f turn %.3f pend %.3f view %.3f body %.3f %.3f eye %.3f %.3f %.3f",
+            1000.0 * double(qpc.QuadPart) / double(freq.QuadPart), p.ang.y, p.pivot.x, p.pivot.y,
+            m_RotationOffsetY.load(std::memory_order_acquire), m_RideYawPending.load(std::memory_order_acquire), GetViewAngle().y,
+            b.Dot(p.hF), -b.Dot(p.hR), e.Dot(p.hF), -e.Dot(p.hR), e.Dot(p.hU));
+    }
+    return changed;
 }
 
 bool VR::HeldDoorHandFrame(int h, Vector& o, Vector& f, Vector& r, Vector& u) const

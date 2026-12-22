@@ -395,6 +395,8 @@ namespace bmvr
     // gun wrist, cuff-cap wrist, laser start in world units) for an offline
     // frame-by-frame check of what each consumer draws (2026-11-27).
     extern float g_SyncProbeEyes;
+    // cvar bmvr_tram_trace N (tests): the next N frames on a rail tram log its drawn yaw, the view turn and the eye on it.
+    extern float g_TramTrace;
     // OffCenterTest=true (flat only, diagnostic): while VR/offcenter_test_on
     // exists, the main view renders the PSVR2 left-eye off-centre subrect
     // (left 0, right 0.758 of the frustum) to check the engine's off-centre
@@ -1377,6 +1379,9 @@ namespace bmvr
     // Rail trams tipping onto a slope keep a player who touches the console aboard (vr_tram.cpp HoldRider; stock Black
     // Mesa drives out from under them, to the rear railing). Developer row, default on (2026-12-22).
     extern bool g_TramHoldRider;
+    // A rail tram that changes direction in a bend turns over about a second (vr_tram.cpp EaseTurn; stock Black Mesa
+    // snaps it up to ~10 degrees in a tick or two). Developer row, default on (2026-12-23).
+    extern bool g_TramEaseTurn;
     // Physical doors (player row, BETAS, default off; first pass 2026-12-18,
     // vr_valves.cpp): grip a door's lever handle, push it down, then swing
     // the door by hand; it stays where it is let go. Single prop doors with

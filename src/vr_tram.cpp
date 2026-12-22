@@ -844,3 +844,76 @@ void TramLever::HoldRider(Game* game, void* player, bool walking)
     s_at = at;
     s_me = me;
 }
+
+// CFuncTrackTrain points itself along the track ahead of it in its direction of
+// travel and sets the angular velocity that gets it there within one tick (SDK
+// trains.cpp UpdateOrientationAtPathTracks, DoUpdateOrientation). In a bend the
+// track behind lies up to ~10 degrees off the one ahead: each change of
+// direction snapped the tram (3 and 6 degrees in one frame, headless bm_c2a2a
+// 2026-12-23), and the view swung after it. A jump in the wanted angle goes into
+// an offset that dies out; a steady bend has no jumps and stays the game's.
+// Has to run right after Next: the turn is applied later in that same tick (a
+// write between ticks came too late).
+void TramLever::EaseTurn(Game* game, void* train)
+{
+    constexpr float kJumpDeg = 1.f;        // per tick; a bend at full speed turns up to 0.6
+    constexpr float kOmega = 5.f;          // 1/s, critically damped: 10 degrees peak at ~18 deg/s, gone in ~1.2 s
+    static const void* s_train = nullptr;
+    static ULONGLONG s_ms = 0;
+    static float s_want[2]{}, s_off[2]{}, s_rate[2]{};   // pitch, yaw: wanted angle, offset still to go, its speed
+    std::lock_guard<std::recursive_mutex> lock(g_Lock);
+    if (!bmvr::g_TramEaseTurn || !game || !train || !g_On || !g_Near.train || game->ServerEntityByIndex(g_Near.train) != train)
+        return;
+    const void* tm = DataMapOf(train);
+    const int velOff = tm ? FindField(tm, "m_vecAngVelocity", kFieldVector) : -1;
+    float cur[3]{}, vel[3]{}, speed = 0.f;
+    if (!tm || velOff <= 0 || !DataMapChainHas(tm, "CFuncTrackTrain")
+        || !ReadAt(train, FindField(tm, "m_flSpeed", kFieldFloat), speed)
+        || !ReadAt(train, FindField(tm, "m_angAbsRotation", kFieldVector), cur) || !ReadAt(train, velOff, vel))
+    {
+        s_train = nullptr;
+        return;
+    }
+    if (speed == 0.f)
+        return;   // Next set nothing
+    const ULONGLONG now = GetTickCount64();
+    const bool follows = s_train == train && now - s_ms < 250;
+    const float dt = game->TickInterval();
+    bool write = false;
+    for (int i = 0; i < 2; ++i)
+    {
+        const float turn = vel[i] * dt;    // what the game wants done in the next tick
+        if (!follows)
+        {
+            s_want[i] = cur[i];
+            s_off[i] = s_rate[i] = 0.f;
+        }
+        const float want = cur[i] + turn;
+        const float jump = remainderf(want - s_want[i], 360.f);
+        s_want[i] = want;
+        if (fabsf(turn) < 0.01f)           // there, or stopped
+        {
+            s_off[i] = s_rate[i] = 0.f;
+            continue;
+        }
+        if (fabsf(jump) > kJumpDeg)
+        {
+            static int s_logs = 0;
+            if (s_logs++ < 60)
+                Game::logMsg("Tram turn: %s jump of %.1f deg eased", i ? "yaw" : "pitch", jump);
+            s_off[i] += jump;
+        }
+        if (s_off[i] == 0.f)
+            continue;
+        s_rate[i] -= (2.f * kOmega * s_rate[i] + kOmega * kOmega * s_off[i]) * dt;
+        s_off[i] += s_rate[i] * dt;
+        if (fabsf(s_off[i]) < 0.02f)
+            s_off[i] = s_rate[i] = 0.f;
+        vel[i] = (turn - s_off[i]) / dt;
+        write = true;
+    }
+    if (write)
+        WriteAt(train, velOff, vel);
+    s_train = train;
+    s_ms = now;
+}
