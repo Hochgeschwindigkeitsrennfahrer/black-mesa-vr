@@ -1531,6 +1531,9 @@ public:
         float handDeg = 0.f;  // wheel: hand's own turn round the axis since the grab (past the limit too)
         float wheelDeg = 0.f; // wheel: turn applied to the wheel while this hand held it
         bool atLimit = false; // wheel: hand at its turn limit (ValveHandTurnDeg), buzzed once
+        bool knob = false;    // wheel: a dial knob, turned by the wrist's roll about its axis (vr_valves.cpp)
+        int twistRef = 0;     // knob: the controller axis whose turn is read (0 up, 1 right, 2 forward)
+        Vector twistPrev{};   // knob: that axis in the knob's plane last step (unit)
         float maxOff = 0.f;   // largest hand -> pin distance this grab (log)
         bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
         bool stick = false;   // lever: a stick handle (the axis runs along it)
