@@ -1565,6 +1565,11 @@ public:
         float doorClosedYaw = 0.f, doorLo = 0.f, doorHi = 0.f, doorPitch = 0.f, doorRoll = 0.f;
         bool doorStuck = false;    // moving by itself / locked at the grab: the hand holds only
         bool tram = false;         // a rail tram's speed lever (vr_tram.cpp; lever is set too): drawn from the tram as drawn
+        bool gun = false;          // a mounted gun's handle (vr_mounted_gun.cpp; lever is set too): drawn from the gun as drawn
+        int gunHandle = -1;        // gun: MountedGun::Pose::handle index, -1 = held where it was taken (no handles on the model)
+        Vector gunLocal{};         // gun, no handle: that point in the gun's frame
+        bool gunMounted = false;   // gun: the game had the player on it during this hold
+        ULONGLONG gunOffMs = 0;    // gun: ... and since when no more
     };
     // A held door drawn at the hand's pose now (client prediction, vr_valves.cpp).
     struct HeldDoorPose
@@ -1640,9 +1645,10 @@ public:
     // left-hand Use latch. Only a live physics hold redirects those.
     bool UseGrabRedirectsFire() const { return m_GrabLatched && m_GrabUseEntityHeld; }
     // Mounted gun (func_50cal / func_tow): the player's use entity while
-    // standing at one. Either trigger holds the handles (letting go of both
-    // gets off), secondary fire shoots, and the barrel swings around its
-    // mount opposite to the hands (MountedGunAim).
+    // standing at one. Gripped by its handles (PhysicalMountedGuns) a trigger
+    // fires; else either trigger holds and secondary fire shoots. Letting go
+    // with both hands gets off, and the barrel swings around its mount
+    // opposite to the hands (MountedGunAim).
     bool OnMountedGun() const { return m_OnGun; }
     // Free-hand Use (VR::UpdateUseGrab): the hand that is not the latched Use
     // hand, its target (UpdateFreeHandUseTarget, client entity index = server
@@ -1660,6 +1666,7 @@ public:
     static constexpr uint64_t kCarryThrowPulseMs = 60;
     std::atomic<uint64_t> m_CarryThrowUntilMs{0};
     void UpdateMountedGun();
+    void MountedGunFrame();   // each frame, before the hands: the near gun's handles as it is drawn
     // Usercmd angles that turn the gun's barrel where the hands push it:
     // hands right = barrel left, hands up = barrel down, relative to where
     // the barrel pointed when the hands took hold. The game aims the barrel at
@@ -3458,6 +3465,8 @@ private:
     bool m_GunRightNear = false;
     bool m_GunHeldLeft = false;
     bool m_GunHeldRight = false;
+    // Hands gripping a mounted gun's handles (bit 0 left, 1 right, physical controllers; PhysicalValveStep).
+    std::atomic<int> m_GunPins{0};
     bool m_GunAimBaseValid = false;
     int m_GunAimHands = 0;
     QAngle m_GunHandBase{};

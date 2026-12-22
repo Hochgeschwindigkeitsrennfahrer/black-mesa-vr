@@ -232,6 +232,8 @@ namespace
             { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Physical valves", RowKind::Toggle, "PhysicalValves", &bmvr::g_PhysicalValves, nullptr, 0, 0, 0, nullptr },
             { "Physical levers", RowKind::Toggle, "PhysicalLevers", &bmvr::g_PhysicalLevers, nullptr, 0, 0, 0, nullptr },
+            // Grip a mounted gun's handles, trigger fires (vr_mounted_gun.h).
+            { "Physical mounted guns", RowKind::Toggle, "PhysicalMountedGuns", &bmvr::g_PhysicalMountedGuns, nullptr, 0, 0, 0, nullptr },
             // Grip a door handle, push it down, swing the door (vr_valves.cpp kDoorModels: lever-handle
             // doors, single or double, locked ones rattle). Default off (user 2026-12-18); developer row since 2026-12-20 (IsDevRow).
             { "Physical doors", RowKind::Toggle, "PhysicalDoors", &bmvr::g_PhysicalDoors, nullptr, 0, 0, 0, nullptr },
@@ -327,9 +329,9 @@ namespace
             // user 2026-12-21: buttons at the back of desks). Player row, on; the distance is a developer row.
             { "Lean over tables", RowKind::Toggle, "RoomscaleLean", &bmvr::g_RoomscaleLean, nullptr, 0, 0, 0, nullptr },
             { "Lean distance", RowKind::Number, "RoomscaleLeanCm", nullptr, &bmvr::g_RoomscaleLeanCm, 5.f, 20.f, 100.f, "%.0f cm" },
-            // Walking on against a desk brings the view up to it (VR::RoomscaleCloserStep). Player row, on; the gap is a developer row.
-            { "Stand closer to desks", RowKind::Toggle, "RoomscaleCloser", &bmvr::g_RoomscaleCloser, nullptr, 0, 0, 0, nullptr },
-            { "Distance to desks", RowKind::Number, "RoomscaleCloserGapCm", nullptr, &bmvr::g_RoomscaleCloserGapCm, 1.f, 5.f, 40.f, "%.0f cm" },
+            // Walking on against anything low (desk, railing, crate) brings the view up to it (VR::RoomscaleCloserStep). Player row, on; the gap is a developer row.
+            { "Stand closer to low obstacles", RowKind::Toggle, "RoomscaleCloser", &bmvr::g_RoomscaleCloser, nullptr, 0, 0, 0, nullptr },
+            { "Distance to low obstacles", RowKind::Number, "RoomscaleCloserGapCm", nullptr, &bmvr::g_RoomscaleCloserGapCm, 1.f, 5.f, 40.f, "%.0f cm" },
             { "Recenter after pause menu", RowKind::Toggle, "AutoRecenterOnResume", &bmvr::g_AutoRecenterOnResume, nullptr, 0, 0, 0, nullptr },
             { "Cutscene cameras move the view", RowKind::Toggle, "FollowScriptedCamera", &bmvr::g_FollowScriptedCamera, nullptr, 0, 0, 0, nullptr },
             // VR::FollowRideYaw: player row, default on (user 2026-12-12); smoothing stays a developer row.

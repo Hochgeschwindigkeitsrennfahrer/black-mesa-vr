@@ -26,6 +26,7 @@
 #include "vr_button_models.h"
 #include "vr_ladder_rungs.h"
 #include "vr_tram.h"
+#include "vr_mounted_gun.h"
 #include "vr_mag_reload.h"
 #include <algorithm>
 #include <chrono>
@@ -80,6 +81,7 @@ namespace
         float doorPitch = 0.f, doorRoll = 0.f; // door: its other two angles
         bool doorStuck = false;  // door: held, but moving by itself / locked at the grab (the hand only holds)
         bool tram = false;       // a rail tram's speed lever (vr_tram.cpp)
+        bool gun = false;        // a mounted gun by its handles (vr_mounted_gun.cpp)
     };
     // Client -> server: what each hand holds and the turn not yet applied.
     struct Shared
@@ -697,6 +699,8 @@ namespace
             0.f, 0.f, 0.f, false, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 3, 42.4f, 3.2f, 3.4f, 8.4f },
     };
     constexpr int kDoorModelCount = static_cast<int>(sizeof(kDoorModels) / sizeof(kDoorModels[0]));
+    constexpr int kGunTuneIndex = 14;          // lever_tune model index of the 50cal's handles (vr_mounted_gun.h)
+    constexpr float kGunReleaseHu = 30.f;      // as kReleaseHu: the gun turns slower than a quick hand (45-60 deg/s)
     constexpr int kTramTuneIndex = 15;         // lever_tune model index of the rail tram's lever (vr_tram.h)
     constexpr int kDoorTuneBase = 16;          // lever_tune model index of kDoorModels[0] (after kLeverModels)
     constexpr float kDoorGrabHu = 8.f;         // hand this close to a handle's grip point grabs it
@@ -3238,6 +3242,7 @@ void VR::PhysicalValveStep()
         g_Shared.throwVel = 0.f;
         TramLever::Release(0);
         TramLever::Release(1);
+        m_GunPins.store(0, std::memory_order_release);
     };
     if (!bmvr::PhysicalValvesOrLevers() || !m_Game)
     {
@@ -3270,6 +3275,23 @@ void VR::PhysicalValveStep()
         vi.hU = t.hU;
         vi.radius = (t.grip - t.pivot).Length();
         vi.locked = t.stuck;
+        infos.push_back(vi);
+    }
+    MountedGun::Pose gunPose;
+    if (bmvr::g_PhysicalMountedGuns && MountedGun::Now(gunPose))
+    {
+        ValveInfo vi;
+        vi.index = gunPose.index;
+        vi.gun = vi.lever = true;
+        vi.model = kGunTuneIndex;
+        vi.origin = gunPose.pivot;
+        vi.axis = CrossProduct(gunPose.up, gunPose.back);
+        vi.grip = gunPose.pivot + gunPose.back * 25.f;
+        vi.bar = gunPose.up;
+        vi.hF = gunPose.back;
+        vi.hR = vi.axis;
+        vi.hU = gunPose.up;
+        vi.radius = 25.f;
         infos.push_back(vi);
     }
 
@@ -3358,6 +3380,12 @@ void VR::PhysicalValveStep()
         dist = std::min(d0, d1);
         return d0 <= d1 ? 0 : 1;
     };
+    // Mounted gun: the handle nearest the hand that the other hand is not on
+    // (-1 = taken where the hand is), and how far; big when out of reach.
+    auto gunNear = [&](int h, int& handle, Vector& local) {
+        const ValvePin& other = m_ValvePin[1 - h];
+        return gunPose.Reach(world[h], other.valid && other.gun ? other.gunHandle : -1, handle, local);
+    };
     auto touching = [&](const ValveInfo& v, const Vector& hand) {
         if (v.door)
         {
@@ -3432,7 +3460,18 @@ void VR::PhysicalValveStep()
         if (pin.valid)
         {
             const ValveInfo* v = findInfo(pin.index);
-            const char* why = !grip ? "grip released" : !v ? "valve gone" : v->tram && tramTaken ? "the tram set its own speed" : nullptr;
+            if (pin.gun)
+            {
+                if (m_OnGun)
+                {
+                    pin.gunMounted = true;
+                    pin.gunOffMs = 0;
+                }
+                else if (!pin.gunOffMs)
+                    pin.gunOffMs = GetTickCount64();
+            }
+            const char* why = !grip ? "grip released"
+                : pin.gun && pin.gunMounted && pin.gunOffMs && GetTickCount64() - pin.gunOffMs > 300 ? "the game took the player off the gun" : !v ? "valve gone" : v->tram && tramTaken ? "the tram set its own speed" : nullptr;
             if (!why)
             {
                 // Rim point turned with the wheel; the controller is drawn
@@ -3502,6 +3541,14 @@ void VR::PhysicalValveStep()
                     VectorNormalize(pin.leverOut);
                     pin.leverBar = v->bar;
                 }
+                else if (v->gun)
+                {
+                    // Drawn from the gun of each frame, as the tram's lever.
+                    pin.rim = gunPose.Point(pin.gunHandle, pin.gunLocal);
+                    pin.pivot = v->origin;
+                    pin.leverOut = gunPose.back;
+                    pin.leverBar = gunPose.up;
+                }
                 else if (v->lever)
                 {
                     // Lever: the handle prop's own grip point this tick (ReadLever,
@@ -3541,7 +3588,7 @@ void VR::PhysicalValveStep()
                 pin.front = front;
                 const float off = v->tram ? TramLever::HandDist(h) : (world[h] - pin.world).Length();
                 pin.maxOff = std::max(pin.maxOff, off);
-                if (off > kReleaseHu)
+                if (off > (v->gun ? kGunReleaseHu : kReleaseHu))
                     why = "hand pulled off";
             }
             if (why)
@@ -3605,7 +3652,7 @@ void VR::PhysicalValveStep()
                     }
                 float radius = 0.f, along = 0.f;
                 const Vector cur = planeDir(*v, world[h], radius, along);
-                if ((radius > 1.f || pin.knob) && !v->door && !v->tram)   // doors: their own swing above (sent absolute)
+                if ((radius > 1.f || pin.knob) && !v->door && !v->tram && !v->gun)   // doors: their own swing above (sent absolute)
                 {
                     if (pin.knob)
                     {
@@ -3668,10 +3715,17 @@ void VR::PhysicalValveStep()
         // Touch / grab.
         bool touch = false;
         const ValveInfo* at = nullptr;
-        if (!pin.valid && valid[h] && !ladder && !blocked)
+        int gunHandle = -1;
+        Vector gunLocal{};
+        // A mounted gun takes a hand with a weapon out too (the game puts the
+        // weapon away for it), but not one supporting it or a carried prop.
+        const bool gunFree = m_OnGun || ((h == gunHand || !blocked || !m_TwoHandActive) && !GrabControllerRecentlyActive());
+        if (!pin.valid && valid[h] && !ladder)
         {
             for (const ValveInfo& v : infos)
-                if (v.tram ? TramLever::HandDist(h) < kLeverGrabHu : touching(v, world[h]))
+                if (v.gun ? !gunFree : blocked)
+                    continue;
+                else if (v.gun ? gunNear(h, gunHandle, gunLocal) : v.tram ? TramLever::HandDist(h) < kLeverGrabHu : touching(v, world[h]))
                 {
                     at = &v;
                     touch = true;
@@ -3701,7 +3755,7 @@ void VR::PhysicalValveStep()
                 else if (v.lever)
                 {
                     const float d = v.tram ? TramLever::HandDist(h) : (world[h] - v.grip).Length();
-                    if (d < 48.f)
+                    if (d < (v.gun ? 24.f : 48.f))
                     {
                         ++s_logs;
                         Game::logMsg("Lever: %s grip not at entity %d (%.1f from the handle, grabs within %.0f%s%s)",
@@ -3748,6 +3802,15 @@ void VR::PhysicalValveStep()
                 pin.pivot = at->origin;
                 pin.door = at->door;
                 pin.tram = at->tram;
+                pin.gun = at->gun;
+                if (at->gun)
+                {
+                    pin.gunHandle = gunHandle;
+                    pin.gunLocal = gunLocal;
+                    pin.gunMounted = false;
+                    pin.gunOffMs = 0;
+                    pin.offset = gunPose.Point(gunHandle, gunLocal) - at->origin;
+                }
                 if (at->tram)
                     TramLever::Grab(h);
                 if (at->door)
@@ -3803,7 +3866,7 @@ void VR::PhysicalValveStep()
                 pin.tangent = rimDir(*at, pin.rim);
                 pin.wheelAxis = at->lever ? Vector(0.f, 0.f, 0.f) : at->axis;
                 Buzz(bmvr::haptics::Ev::ValveGrab, role(h));
-                if (h == gunHand && gunOut)
+                if (h == gunHand && gunOut && !at->gun)
                 {
                     m_EmptyHands = true;
                     s_autoHolstered = gunHandMode == 0;
@@ -3819,6 +3882,9 @@ void VR::PhysicalValveStep()
         m_ValveTouch[h].store(touch || pin.valid, std::memory_order_release);
         s_prevGrip[h] = grip;
     }
+
+    m_GunPins.store((m_ValvePin[0].valid && m_ValvePin[0].gun ? 1 : 0) | (m_ValvePin[1].valid && m_ValvePin[1].gun ? 2 : 0),
+        std::memory_order_release);
 
     // One turn per valve and tick; both hands on it = their average.
     int index = 0;
@@ -4504,6 +4570,8 @@ bool VR::HandAtPhysicalValve(int hand, const Vector& world) const
         return true;
     if (bmvr::g_PhysicalLevers && bmvr::g_PhysicalTramLever && TramLever::HandDist(hand) < 16.f)
         return true;
+    if (MountedGun::Pose g; bmvr::g_PhysicalMountedGuns && MountedGun::Now(g) && g.Near(world, 16.f))
+        return true;
     std::lock_guard<std::mutex> lock(g_Shared.lock);
     for (const ValveInfo& v : g_Shared.infos)
     {
@@ -4540,9 +4608,11 @@ namespace lever_tune
     const char* Name(int model)
     {
         constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
-        static_assert(n <= kTramTuneIndex && kTramTuneIndex < kDoorTuneBase, "kDoorTuneBase must stay past kLeverModels");
+        static_assert(n <= kGunTuneIndex && kGunTuneIndex < kTramTuneIndex && kTramTuneIndex < kDoorTuneBase, "kDoorTuneBase must stay past kLeverModels");
         if (model == kTramTuneIndex)
             return TramLever::kModel;
+        if (model == kGunTuneIndex)
+            return MountedGun::kTuneName;
         if (model >= kDoorTuneBase && model < kDoorTuneBase + kDoorModelCount)
             return kDoorModels[model - kDoorTuneBase].tune;   // door handles (PhysicalDoors) tune like levers, one key per handle mesh
         return model >= 0 && model < n ? kLeverModels[model].name : nullptr;
@@ -4585,6 +4655,7 @@ namespace lever_tune
         for (const DoorModel& dm : kDoorModels)
             g_Grip[dm.tune] = Builtin(dm.tune);
         g_Grip[TramLever::kModel] = Builtin(TramLever::kModel);
+        g_Grip[MountedGun::kTuneName] = Builtin(MountedGun::kTuneName);
         std::ifstream in(Path());
         std::string line;
         int n = 0, converted = 0;

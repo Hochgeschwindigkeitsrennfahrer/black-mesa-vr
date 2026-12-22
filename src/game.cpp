@@ -1463,8 +1463,11 @@ int Game::CollectMountedGunProps(int* indexes, int maxProps)
     static int s_index[32];
     static int s_count = 0;
     static DWORD s_scanMs = 0;
+    // The input (render thread) and the drawn gun (game thread) both ask.
+    static std::mutex s_lock;
     if (!m_ClientEntityList)
         return 0;
+    std::lock_guard<std::mutex> lock(s_lock);
     const DWORD now = GetTickCount();
     if (s_scanMs == 0 || now - s_scanMs > 1000)
     {
