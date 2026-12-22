@@ -156,6 +156,7 @@ static const OffsetCheck kOffsetChecks[] = {
     { "client.dll", "kClientParticleRenderStartRva", OffsetCheckKind::Code, Offsets::kClientParticleRenderStartRva, 0, 0, "55 8B EC 83 EC 48 A1 ?? ?? ?? ?? 33 C5 89 45 FC 8B 45 08 53 8B 5D 0C 57 8B F9 89 45 B8 F6 87 94", nullptr },
     { "client.dll", "kClientPrecipRenderRva", OffsetCheckKind::Code, Offsets::kClientPrecipRenderRva, 0, 0, "55 8B EC 81 EC 38 02 00 00 A1 ?? ?? ?? ?? 33 C5 89 45 FC 33 C0 89 85 D0 FD FF FF 39 05 ?? ?? ??", nullptr },
     { "client.dll", "kClientPcfCameraFacingRva", OffsetCheckKind::Code, Offsets::kClientPcfCameraFacingRva, 0, 0, "55 8B EC 81 EC C8 02 00 00 A1 ?? ?? ?? ?? 33 C5 89 45 FC 8B 55 08 56 8B 75 0C 57 8B 7D 14 89 8D", nullptr },
+    { "client.dll", "kLensflareType", OffsetCheckKind::FieldPush, Offsets::kLensflareType, 0x2231d5, 0, nullptr, "m_iFlareType" },
     { "client.dll", "kClientParticleMgrSimulateRva", OffsetCheckKind::Code, Offsets::kClientParticleMgrSimulateRva, 0, 0, "55 8B EC 83 79 64 00 C7 05 ?? ?? ?? ?? 00 00 00 00 74 ?? D9 45 08 51 D9 1C 24 E8 ?? ?? ?? ?? 5D", nullptr, true },
     { "engine.dll", "kEngineWorldStaticMeshesRva", OffsetCheckKind::Data, Offsets::kEngineWorldStaticMeshesRva, 0x10584f, 8, "01 FF 50 24 8B 4F 08 A1 ?? ?? ?? ?? 8B 95 FC FD FF FF 6A 00 6A 00 FF 34", nullptr, true },
     { "client.dll", "kLensflareWorldToScreenRva", OffsetCheckKind::Code, Offsets::kLensflareWorldToScreenRva, 0, 0, "55 8B EC 81 EC E4 00 00 00 A1 ?? ?? ?? ?? 33 C5 89 45 FC 8B 0D ?? ?? ?? ?? 53 8B 5D 10 56 8B 01", nullptr },

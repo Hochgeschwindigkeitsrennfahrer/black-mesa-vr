@@ -93,6 +93,8 @@ namespace bmvr::haptics
             { "panel click", Cat::Ui, 0.30f, 200.f, 20.f },
             { "panel pick", Cat::Ui, 0.25f, 200.f, 20.f },
             { "panel repeat", Cat::Ui, 0.10f, 250.f, 10.f },
+            { "panel hold", Cat::Ui, 0.35f, 200.f, 15.f },       // callers ramp 0.3 -> 1
+            { "panel reset", Cat::Ui, 0.55f, 120.f, 40.f },
             { "wheel open", Cat::Ui, 0.30f, 200.f, 25.f },
             { "quick swap", Cat::Ui, 0.30f, 200.f, 25.f },
             { "wheel deny", Cat::Ui, 0.35f, 200.f, 20.f },

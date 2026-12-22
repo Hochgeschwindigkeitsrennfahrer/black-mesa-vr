@@ -693,6 +693,12 @@ static float g_FlareAxisShiftY = 0.f;
 static bool g_FlareElementOnLight = true;
 static float g_FlareAngleFade = 1.f;
 static float g_FlareRoll = 0.f;
+// Sun flares (GodRayDiscWorld): the quads are sized in eye pixels, so off the
+// view axis they look oval. Affine in NDC (x' = a x + b y + tx, ...) about the
+// light that draws them as if they lay on a plane facing it. Set per element.
+struct FlareWarp { bool on = false; float a = 1.f, b = 0.f, c = 0.f, d = 1.f, tx = 0.f, ty = 0.f; };
+static FlareWarp g_FlareWarp;
+static bool g_FlareIsSun = false;
 // client CurrentViewOrigin() global: the view of the pass being drawn.
 static const float* g_ClientViewOrigin = nullptr;
 
@@ -769,11 +775,57 @@ static float FlareLevelRoll(const float* world, const float* view)
     return a * level;
 }
 
+// The warp for a light at `world`, and the roll that puts the quad's horizontal
+// on the world horizon there. False = light behind the eye or odd matrices.
+static bool FlareSunWarp(const float* world, const float* view, const float* proj, FlareWarp& w, float& roll)
+{
+    float v[3];
+    for (int r = 0; r < 3; ++r)
+        v[r] = view[r * 4] * world[0] + view[r * 4 + 1] * world[1] + view[r * 4 + 2] * world[2] + view[r * 4 + 3];
+    const float depth = -v[2];
+    if (!(depth > 1.f) || !(proj[0] > 0.01f) || !(proj[5] > 0.01f))
+        return false;
+    const float tx = v[0] / depth, ty = v[1] / depth;
+    const float t2 = tx * tx + ty * ty;
+    if (!(t2 < 25.f))
+        return false;
+    // Tangent space: 1/cos across, 1/cos^2 along the direction from the view axis.
+    const float k = std::sqrt(1.f + t2);   // 1 / cos
+    const float s = t2 > 1e-8f ? k * (k - 1.f) / t2 : 0.f;
+    const float axx = k + s * tx * tx, axy = s * tx * ty, ayy = k + s * ty * ty;
+    w.a = axx;
+    w.b = axy * proj[0] / proj[5];
+    w.c = axy * proj[5] / proj[0];
+    w.d = ayy;
+    const float lx = proj[0] * tx - proj[2], ly = proj[5] * ty - proj[6];
+    w.tx = lx - w.a * lx - w.b * ly;
+    w.ty = ly - w.c * lx - w.d * ly;
+    w.on = true;
+    // World horizontal at the light (world up x direction) in camera space,
+    // turned back with the plane onto the view axis.
+    const float n[3] = { tx / k, ty / k, -1.f / k };
+    const float up[3] = { view[2], view[6], view[10] };
+    float h[3] = { n[1] * up[2] - n[2] * up[1], n[2] * up[0] - n[0] * up[2], n[0] * up[1] - n[1] * up[0] };
+    const float hLen = std::sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
+    roll = 0.f;
+    if (hLen > 1e-3f)
+    {
+        const float f = h[2] / (1.f + 1.f / k);   // (h . (axis + n)) / (1 + axis . n), h . n = 0
+        roll = std::atan2(h[1] + f * n[1], h[0] + f * n[0]);
+        const float pi = 3.14159265f;   // a streak looks the same turned half way round
+        while (roll > pi * 0.5f) roll -= pi;
+        while (roll <= -pi * 0.5f) roll += pi;
+        roll *= (std::min)(1.f, hLen / 0.2f);
+    }
+    return true;
+}
+
 static void __cdecl FlareWorldToScreenHook(const float* world, const float* size, float* out)
 {
     g_OrigFlareWorldToScreen(world, size, out);
     g_FlareAxisShiftX = 0.f;
     g_FlareAxisShiftY = 0.f;
+    g_FlareWarp = FlareWarp();
     if (!g_FlareMaterials || !*g_FlareMaterials)
         return;
     void* materials = *g_FlareMaterials;
@@ -819,6 +871,12 @@ static void __cdecl FlareWorldToScreenHook(const float* world, const float* size
     g_FlareRoll = 0.f;
     if (bmvr::g_FlareLevel && Hooks::m_VR && Hooks::m_VR->m_StereoEye != 0)
         g_FlareRoll = FlareLevelRoll(world, view);
+    if (bmvr::g_GodRayDiscWorld && g_FlareIsSun && g_FlareElementOnLight && Hooks::m_VR && Hooks::m_VR->m_StereoEye != 0)
+    {
+        float roll = 0.f;
+        if (FlareSunWarp(world, view, proj, g_FlareWarp, roll) && bmvr::g_FlareLevel)
+            g_FlareRoll = roll;
+    }
     // Fade by the angle off the view axis, seen from between the eyes.
     g_FlareAngleFade = 1.f;
     if (bmvr::g_FlareFadeAngle > 0.f && proj[0] > 0.01f && proj[5] > 0.01f && size[0] > 0.f && size[1] > 0.f)
@@ -841,8 +899,11 @@ static void __fastcall FlareElementHook(void* ecx, void* edx, float scale, float
     const int type = *reinterpret_cast<const int*>(element);
     const float along = *reinterpret_cast<const float*>(element + 0x30);
     g_FlareElementOnLight = !(type == 1 || type == 4) || std::abs(along) < 0.01f;
+    g_FlareIsSun = ecx && *reinterpret_cast<const int*>(static_cast<const char*>(ecx) + Offsets::kLensflareType) == 1;
     g_OrigFlareElement(ecx, scale, x, y, z, element, size);
     g_FlareElementOnLight = true;
+    g_FlareIsSun = false;
+    g_FlareWarp = FlareWarp();
 }
 
 static void __fastcall FlareDrawQuadHook(void* ecx, void* edx, void* material, int x, int y, int w, int h, void* color, float angle)
@@ -912,9 +973,24 @@ static void __fastcall FlareDrawQuadHook(void* ecx, void* edx, void* material, i
     // The quad draw uses the client's render context; identity model around it (ScreenModel above).
     static ScreenModel::SiteStats s_flareModel{ "flare quad" };
     ScreenModel::ClientCtx cc;
-    const bool wrap = ScreenModel::Check(s_flareModel, cc.ctx, "lensflare");
+    const bool warp = g_FlareWarp.on && cc.ctx;
+    const bool wrap = ScreenModel::Check(s_flareModel, cc.ctx, "lensflare") || warp;
     if (wrap)
         ScreenModel::Begin(cc.ctx);
+    if (warp)
+    {
+        const FlareWarp& f = g_FlareWarp;
+        const float model[16] = { f.a, f.b, 0.f, f.tx, f.c, f.d, 0.f, f.ty, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f };
+        using MatFn = void(__thiscall*)(void*, const float*);
+        reinterpret_cast<MatFn>(ScreenModel::Vt(cc.ctx)[0x60 / 4])(cc.ctx, model);
+        static int s_log;
+        if (s_log < 4)
+        {
+            ++s_log;
+            Game::logMsg("round sun flare: eye %d scale %.2f %.2f / %.2f %.2f roll %.1f deg", Hooks::m_VR ? Hooks::m_VR->m_StereoEye : 0,
+                f.a, f.b, f.c, f.d, g_FlareRoll * 57.2958f);
+        }
+    }
     g_OrigFlareDrawQuad(ecx, material, x, y, drawW, drawH, color, angle);
     if (wrap)
         ScreenModel::End(cc.ctx);
@@ -1545,12 +1621,59 @@ namespace
 {
     using PcfCameraFacingFn = void(__thiscall*)(void* self, void* particles, void* context, void* ctx, void* material);
     PcfCameraFacingFn g_OrigPcfCameraFacing = nullptr;
+    bool g_PcfParticlePosOk = false;
+
+    // The moon (oar_nightsky_moon: one particle/moon sprite) gets a quad square
+    // to the line of sight with world up, not to the view axis: parallel to the
+    // eye image it is oval off-centre and tilts as the head turns. turn: rows =
+    // right, up, back of a camera at the eye facing the moon, in camera space.
+    bool PcfMoonTurn(const void* particles, void* material, const float* view, float turn[9])
+    {
+        if (!bmvr::g_GodRayDiscWorld || !g_PcfParticlePosOk || !particles || !material)
+            return false;
+        const char* base = static_cast<const char*>(particles);
+        if (*reinterpret_cast<const int*>(base + Offsets::kParticleCollectionCount) != 1)
+            return false;
+        const char* name = reinterpret_cast<IMaterial*>(material)->GetName();
+        if (!name || (_stricmp(name, "particle/moon") != 0 && _stricmp(name, "particle\\moon") != 0))
+            return false;
+        const float* xyz = *reinterpret_cast<const float* const*>(base + Offsets::kParticleCollectionXyz);
+        if (!xyz)
+            return false;
+        float back[3];   // from the moon to the eye
+        float len = 0.f;
+        for (int r = 0; r < 3; ++r)
+        {
+            back[r] = -(view[r * 4] * xyz[0] + view[r * 4 + 1] * xyz[4] + view[r * 4 + 2] * xyz[8] + view[r * 4 + 3]);
+            len += back[r] * back[r];
+        }
+        len = std::sqrt(len);
+        if (!(len > 1.f) || !std::isfinite(len))
+            return false;
+        for (float& b : back)
+            b /= len;
+        const float up[3] = { view[2], view[6], view[10] };
+        float right[3] = { up[1] * back[2] - up[2] * back[1], up[2] * back[0] - up[0] * back[2], up[0] * back[1] - up[1] * back[0] };
+        const float rl = std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]);
+        if (!(rl > 0.1f))   // straight overhead: no level there
+            return false;
+        for (float& r : right)
+            r /= rl;
+        for (int k = 0; k < 3; ++k)
+        {
+            turn[k] = right[k];
+            turn[3 + k] = back[(k + 1) % 3] * right[(k + 2) % 3] - back[(k + 2) % 3] * right[(k + 1) % 3];
+            turn[6 + k] = back[k];
+        }
+        return true;
+    }
 
     void __fastcall PcfCameraFacingLevel(void* self, void* edx, void* particles, void* context, void* ctx, void* material)
     {
         (void)edx;
         BMVR_PROF("hook PcfCameraFacing");
-        if (!bmvr::g_ParticleLevel || !ctx || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled || Hooks::m_VR->m_StereoEye == 0)
+        if ((!bmvr::g_ParticleLevel && !bmvr::g_GodRayDiscWorld) || !ctx || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
+            || Hooks::m_VR->m_StereoEye == 0)
         {
             g_OrigPcfCameraFacing(self, particles, context, ctx, material);
             return;
@@ -1562,26 +1685,25 @@ namespace
         float view[16] = {}, proj[16] = {};
         reinterpret_cast<GetMatrixFn>(vt[0x78 / 4])(ctx, 0 /* MATERIAL_VIEW */, view);
         reinterpret_cast<GetMatrixFn>(vt[0x78 / 4])(ctx, 1 /* MATERIAL_PROJECTION */, proj);
-        const float phi = ParticleLevelAngle(view);
-        if (std::fabs(phi) < 1e-4f)
+        const float phi = bmvr::g_ParticleLevel ? ParticleLevelAngle(view) : 0.f;
+        const float c = std::cos(phi), s = std::sin(phi);
+        float turn[9] = { c, s, 0.f, -s, c, 0.f, 0.f, 0.f, 1.f };
+        const bool moon = PcfMoonTurn(particles, material, view, turn);
+        if (!moon && std::fabs(phi) < 1e-4f)
         {
             g_OrigPcfCameraFacing(self, particles, context, ctx, material);
             return;
         }
-        const float c = std::cos(phi), s = std::sin(phi);
+        // Built in turn * view, drawn with projection * turn^-1: same centres.
         float level[16], turned[16];
         std::memcpy(level, view, sizeof(level));
         std::memcpy(turned, proj, sizeof(turned));
-        for (int k = 0; k < 4; ++k)
-        {
-            level[k] = c * view[k] + s * view[4 + k];
-            level[4 + k] = -s * view[k] + c * view[4 + k];
-        }
+        for (int r = 0; r < 3; ++r)
+            for (int k = 0; k < 4; ++k)
+                level[r * 4 + k] = turn[r * 3] * view[k] + turn[r * 3 + 1] * view[4 + k] + turn[r * 3 + 2] * view[8 + k];
         for (int r = 0; r < 4; ++r)
-        {
-            turned[r * 4 + 0] = c * proj[r * 4 + 0] + s * proj[r * 4 + 1];
-            turned[r * 4 + 1] = -s * proj[r * 4 + 0] + c * proj[r * 4 + 1];
-        }
+            for (int k = 0; k < 3; ++k)
+                turned[r * 4 + k] = turn[k * 3] * proj[r * 4] + turn[k * 3 + 1] * proj[r * 4 + 1] + turn[k * 3 + 2] * proj[r * 4 + 2];
         ScreenModel::Probe probe(ctx);
         reinterpret_cast<IntFn>(vt[0x50 / 4])(ctx, 1);
         reinterpret_cast<MatFn>(vt[0x60 / 4])(ctx, turned);
@@ -1599,6 +1721,13 @@ namespace
             ++s_log;
             Game::logMsg("particle level: pcf camera-facing sprites turned %.1f deg (eye %d)", phi * 57.2958f,
                 Hooks::m_VR->m_StereoEye);
+        }
+        static int s_moonLog;
+        if (moon && s_moonLog < 4)
+        {
+            ++s_moonLog;
+            Game::logMsg("round moon: sprite faces the eye, %.1f deg off the view axis (eye %d)",
+                std::acos((std::min)(1.f, (std::max)(-1.f, turn[8]))) * 57.2958f, Hooks::m_VR->m_StereoEye);
         }
     }
 }
@@ -2628,6 +2757,14 @@ static void InstallParticleLevel(uintptr_t client)
                                  reinterpret_cast<LPVOID*>(&g_OrigPcfCameraFacing)) == MH_OK
                 && MH_EnableHook(cfn) == MH_OK;
             Game::logMsg("particle level: pcf camera-facing renderer hook %s", cok ? "on" : "FAILED");
+            static const unsigned char kXyz[] = { 0x8B, 0x81, 0xC4, 0x17, 0x00, 0x00 };
+            g_PcfParticlePosOk = std::memcmp(reinterpret_cast<unsigned char*>(client + Offsets::kClientPcfCameraFacingRva)
+                + Offsets::kPcfCameraFacingXyzRead, kXyz, sizeof(kXyz)) == 0;
+            if (!g_PcfParticlePosOk)
+            {
+                Game::logMsg("round moon: particle position layout MISMATCH (moon stays stock)");
+                Game::noteMissingOffset("round moon (particle positions)");
+            }
         }
     }
     {

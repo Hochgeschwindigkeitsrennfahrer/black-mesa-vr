@@ -1139,6 +1139,13 @@ public:
     // context, IMatRenderContext*, material), ret 0x10; GetMatrix(VIEW) -> UserClipTransform -> push identity
     // view, quads built in camera space. Single caller at 0x32BDD6.
     static constexpr uint32_t kClientPcfCameraFacingRva = 0x330530; // beta 26627981 (26234270: 0x32C5E0)
+    // CParticleCollection fields read by that renderer: particle count, and the xyz attribute (groups of
+    // four: x[4] y[4] z[4]). InstallParticleLevel compares the renderer's own `mov eax,[ecx+0x17C4]` (+0xE5).
+    static constexpr int kParticleCollectionCount = 0x30;
+    static constexpr int kParticleCollectionXyz = 0x17C4;
+    static constexpr int kPcfCameraFacingXyzRead = 0xE5;
+    // C_LensFlare::m_iFlareType (client netvar): 1 = directional, the Xen suns.
+    static constexpr int kLensflareType = 0x6EC;
     static constexpr uint32_t kClientParticleMgrSimulateRva = 0x197090; // beta 26627981 (26234270: 0x1948A0)
     static constexpr uint32_t kEngineWorldStaticMeshesRva = 0x8E82A4; // beta 26672462 (26627981: 0x8E62A4)
     // CLensflare's world-to-pixel helper (cdecl: world, size[2], out).  Reads the

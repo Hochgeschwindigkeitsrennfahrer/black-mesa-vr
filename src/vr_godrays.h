@@ -64,14 +64,15 @@ namespace bmvr
     // (texture reads keep vM). The disc and the falloff share one distance in
     // the game's shader; pow(distance, c11.w) gets its own here (rD.x, same
     // formula), so GodRayDiscWorld (c110.x: rV = plane or vM) and
-    // GodRayFadeWorld (c110.y: same for rD) switch apart.
+    // GodRayFadeWorld (c110.y: same for rD) switch apart. The glow right
+    // around the sun goes with the disc (c111, fades out by ~27 deg).
     // False = not that layout (stock kept).
     bool GodRaySunPatchPs(const uint32_t* bytecode, std::vector<uint32_t>& out);
     constexpr unsigned kGodRaySunConstReg = 107;
-    // Final draw: c107-c110 for the copy from this eye's c10 (light UV) and
+    // Final draw: c107-c111 for the copy from this eye's c10 (light UV) and
     // the frame's PS c51 (eye) + c52-c55 (inverse view-projection). False =
     // keep the stock PS (light near the zenith, odd matrix).
-    bool GodRaySunConstants(int eye, const float c10[4], const float c51[4], const float c52to55[16], float out[16]);
+    bool GodRaySunConstants(int eye, const float c10[4], const float c51[4], const float c52to55[16], float out[20]);
     // GodRayBlurScale (Debug row "God rays blur size"): the blur pass draws
     // into a 1/divisor-size stand-in for the game's eye-sized _rt_lsBlur*
     // (swapped at the draw, read back by the final pass with linear

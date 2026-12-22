@@ -365,6 +365,7 @@ namespace bmvr
         const uint32_t cA = 0xA0000000u | kGodRaySunConstReg;
         const uint32_t rQ = 0x80000000u | Q, rV = 0x80000000u | V, rD = 0x80000000u | D;
         const uint32_t cS = cA + 3;   // x = disc, y = fade (1 = level plane, 0 = stock), z = 0, w = 1e-12
+        const uint32_t cN = cA + 4;   // near weight = sat(plane distance^2 * x + y): 1 at the light, 0 away from it
         const uint32_t prologue[] = {
             0x0400005Au, rQ | 0x00010000u, vM, cA | 0x00E40000u, cA | 0x00AA0000u,               // dp2add rQ.x, vM, c107, c107.z
             0x0400005Au, rQ | 0x00020000u, vM, (cA + 1) | 0x00E40000u, (cA + 1) | 0x00AA0000u,   // dp2add rQ.y, vM, c108, c108.z
@@ -372,7 +373,11 @@ namespace bmvr
             0x0300000Bu, rQ | 0x00010000u, rQ | 0x00000000u, cA | 0x00FF0000u,                    // max rQ.x, rQ.x, c107.w
             0x02000006u, rQ | 0x00080000u, rQ | 0x00000000u,                                       // rcp rQ.w, rQ.x
             0x04000004u, rV | 0x00030000u, rQ | 0x00A90000u, rQ | 0x00FF0000u, 0xA0E4000Au,       // mad rV.xy, rQ.yzzz, rQ.w, c10
-            0x04000012u, rD | 0x00030000u, cS | 0x00550000u, rV | 0x00E40000u, vM,                // lrp rD.xy, c110.y, rV, vM
+            0x03000002u, rQ | 0x00030000u, rV | 0x00E40000u, 0xA1E4000Au,                         // add rQ.xy, rV, -c10
+            0x0400005Au, rQ | 0x00010000u, rQ | 0x00E40000u, rQ | 0x00E40000u, cS | 0x00AA0000u,  // dp2add rQ.x, rQ, rQ, c110.z
+            0x04000004u, rQ | 0x00110000u, rQ | 0x00000000u, cN | 0x00000000u, cN | 0x00550000u,  // mad_sat rQ.x, rQ.x, c111.x, c111.y
+            0x0300000Bu, rQ | 0x00010000u, rQ | 0x00000000u, cS | 0x00550000u,                    // max rQ.x, rQ.x, c110.y
+            0x04000012u, rD | 0x00030000u, rQ | 0x00000000u, rV | 0x00E40000u, vM,                // lrp rD.xy, rQ.x, rV, vM
             0x04000012u, rV | 0x00030000u, cS | 0x00000000u, rV | 0x00E40000u, vM,                // lrp rV.xy, c110.x, rV, vM
             // rD.x = the game's distance: |(rD - c10) * (c10.w, 1)|, at least 1e-6
             0x03000002u, rD | 0x00030000u, rD | 0x00E40000u, 0xA1E4000Au,                         // add rD.xy, rD, -c10
@@ -386,7 +391,7 @@ namespace bmvr
         return true;
     }
 
-    bool GodRaySunConstants(int eye, const float c10[4], const float c51[4], const float m[16], float out[16])
+    bool GodRaySunConstants(int eye, const float c10[4], const float c51[4], const float m[16], float out[20])
     {
         if ((!g_GodRayDiscWorld && !g_GodRayFadeWorld) || (eye != 1 && eye != 2) || !std::isfinite(c10[0]) || !std::isfinite(c10[1]))
             return false;
@@ -466,6 +471,20 @@ namespace bmvr
         out[13] = g_GodRayFadeWorld ? 1.f : 0.f;
         out[14] = 0.f;
         out[15] = 1e-12f;
+        // The glow close to the sun reads as part of it (Xen suns have almost
+        // no disc): on the plane up to ~11 deg from the light, back to the
+        // game's own distance by ~27 deg, so the rays at the edge of the view
+        // keep the stock look.
+        constexpr float kNearFull = 0.2f * 0.2f, kNearEnd = 0.5f * 0.5f;   // tan^2
+        // Off again as the light leaves the view (45..60 deg off the view axis,
+        // the same for both eyes): the plane distance is much shorter than the
+        // stock one there and would spread the glow of an unseen sun inwards.
+        const float offAxis = std::acos(std::clamp(dot(n, f), -1.f, 1.f)) * 57.29578f;
+        const float seen = g_GodRayDiscWorld ? std::clamp((60.f - offAxis) / 15.f, 0.f, 1.f) : 0.f;
+        out[16] = -seen * spanV * spanV / (kNearEnd - kNearFull);
+        out[17] = seen * kNearEnd / (kNearEnd - kNearFull);
+        out[18] = 0.f;
+        out[19] = 0.f;
         if (TraceTake())
             Game::logMsg("God rays trace %u: sun plane eye %d uv %.3f,%.3f dir (%.3f %.3f %.3f) eye (%.0f %.0f %.0f) span %.3f x %.3f disc %d fade %d",
                 g_TraceSeq, eye, c10[0], c10[1], n[0], n[1], n[2], c51[0], c51[1], c51[2], spanU, spanV,

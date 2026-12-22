@@ -104,6 +104,7 @@ line is done, so end with a `wait` after a `dump`. Use a fresh output directory 
 | `trace N` / `audit N` | log every render pass / render-target use for N frames |
 | `click x y` | left click at game-window coordinates, like the laser's menu click |
 | `paneltab N` | switch the open VR settings panel to tab N (0 General ... 5 Debug); with `BMVR_TEST_PANEL_DUMP=1` each tab's latest paint is saved as `VR/panel-tab<N>-<controller>.bmp` |
+| `panelclick <label>` | click that row of the VR settings panel; `=value` until it shows it, `\|plus` / `\|minus` one step, `\|tap` / `\|cancel` / `\|hold` trigger down on the label for 0.1 / 0.6 / 1.3 s (hold = reset to default) |
 
 Fake runtime keys (metres, x forward, y left, z up; pitch yaw roll in degrees): `hmd`, `left`, `right`, `size w h`,
 `fov out in up down`, `ipd`, `move x y`, `turn x y`, `buttons ...` (attack attack2 reload jump duck use recenter pause

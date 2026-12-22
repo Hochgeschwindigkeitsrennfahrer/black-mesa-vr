@@ -427,7 +427,7 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_GodRayRadialMask, nullptr },
             { "bmvr_godray_jitter", "VR: god ray blur starts each pixel's taps at a per-pixel offset (0 = stock: the taps show as stacked layers that swing with the head)",
               Kind::Bool, 0.f, 1.f, &g_GodRayJitter, nullptr },
-            { "bmvr_godray_disc_world", "VR: sun disc measured on a level plane facing the sun (0 = stock eye UV: the disc gets oval off-centre)",
+            { "bmvr_godray_disc_world", "VR: suns and moons stay round and level wherever you look: god ray sun disc, moon sprite, Xen sun flares (0 = stock: oval off-centre)",
               Kind::Bool, 0.f, 1.f, &g_GodRayDiscWorld, nullptr },
             { "bmvr_godray_fade_world", "VR: god ray glow + rays fade with the distance on a level plane facing the light (0 = stock: distance in eye UV)",
               Kind::Bool, 0.f, 1.f, &g_GodRayFadeWorld, nullptr },
