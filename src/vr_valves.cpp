@@ -64,7 +64,7 @@ namespace
         float radius = 0.f;  // rim radius (collision bounds, in the wheel's plane)
         float depth = 0.f;   // half thickness along the axis
         float rimLine = 0.f; // wheel: radius of the rim tube's centre line (0 = radius - 2)
-        bool knob = false;   // wheel: a dial knob, turned by the wrist (WheelModel::knob)
+        bool knob = false;   // wheel: a dial knob, turned by the wrist (WheelModel::knob); bar = its ridge
         bool locked = false;
         bool lever = false;  // a lever (pivot + handle), not a wheel
         bool stick = false;  // lever: a stick handle, the fist round the stick (else round a bar along the axis)
@@ -212,6 +212,7 @@ namespace
         float radius = 0.f, depth = 0.f, planeOff = 0.f;
         float rimLine = 0.f;   // rim tube centre line radius (known wheel model), 0 = radius - 2
         bool knob = false;     // a dial knob (WheelModel::knob): turned by the wrist, not hand round the rim
+        Vector ridge{};        // knob: its ridge across the face now (world, unit): the part the hand holds
         float ang[3]{};
     };
 
@@ -1142,6 +1143,8 @@ namespace
             w.planeOff = planeOff;
             w.depth = wm->half;
             w.knob = wm->knob;
+            if (wm->knob)
+                w.ridge = up;   // the ridge runs along the model's +z through the centre
         }
         return found;
     }
@@ -2379,6 +2382,7 @@ void VR::PhysicalValveServerTick(void* player)
             vi.depth = w.depth;
             vi.rimLine = w.rimLine;
             vi.knob = w.knob;
+            vi.bar = w.ridge;
             infos.push_back(vi);
         }
     }
@@ -2464,6 +2468,7 @@ void VR::PhysicalValveServerTick(void* player)
             vi.depth = r.w.depth;
             vi.rimLine = r.w.rimLine;
             vi.knob = r.w.knob;
+            vi.bar = r.w.ridge;
             infos.push_back(vi);
         }
     }
@@ -3134,6 +3139,8 @@ void VR::PhysicalValveStep()
         Vector radial = rim - v.origin;
         radial -= v.axis * radial.Dot(v.axis);
         VectorNormalize(radial);
+        if (v.knob && v.bar.LengthSqr() > 0.25f)
+            return v.bar;   // knob: along its ridge (thumb one side, fingers the other)
         return v.stick ? radial : v.lever ? v.axis : CrossProduct(v.axis, radial);
     };
 
@@ -3442,17 +3449,7 @@ void VR::PhysicalValveStep()
             pin.knob = at->knob && !at->lever && !at->door;
             if (pin.knob)
             {
-                // Held by its edge on the hand's side of the centre (the
-                // controller's up in the knob's plane when the hand is at
-                // the centre), the fist round the edge as on a wheel's rim.
                 twistPick(h, at->axis, pin);
-                if (radius < 1.f)
-                {
-                    float len = 0.f;
-                    pin.prevDir = twistAxis(h, at->axis, 0, len);
-                    if (len < 0.4f)
-                        pin.prevDir = pin.twistPrev;
-                }
                 radius = std::max(radius, 3.f);
             }
             if (radius > 2.f)
@@ -3464,6 +3461,11 @@ void VR::PhysicalValveStep()
                 // own half thickness). Lever: on the handle's grip point.
                 const float rim = at->rimLine > 3.f ? at->rimLine : at->radius - 2.f > 3.f ? at->radius - 2.f : radius;
                 pin.offset = at->lever ? at->grip - at->origin : pin.prevDir * rim;
+                // Knob: held by the ridge across its face (user 2026-12-22: thumb one side,
+                // fingers the other; not by the edge): on its centre line, half the knob's
+                // depth out on the player's side.
+                if (pin.knob)
+                    pin.offset = ((eye - at->origin).Dot(at->axis) >= 0.f ? at->axis : at->axis * -1.f) * (0.5f * at->depth);
                 pin.lever = at->lever;
                 pin.stick = at->stick;
                 pin.model = at->model;
