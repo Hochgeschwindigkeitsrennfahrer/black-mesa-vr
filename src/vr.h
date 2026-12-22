@@ -2593,8 +2593,6 @@ public:
     bool TryGetThrowVelocity(Vector& out, bool atRelease = false);
     bool TryGetThrowOrigin(Vector& out);
     void LogLastThrow() const;
-    // Mark yes / Mark no gestures: one line tying the verdict to the last hand throw.
-    void LogThrowVerdict(const char* verdict) const;
     // HL2VR physical crowbar (vr_crowbar.mdl on the hand, tip-velocity hits).
     static bool IsCrowbarWeaponModel(const char* model);
     bool IsCrowbarEquipped() const;

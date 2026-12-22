@@ -815,7 +815,6 @@ namespace
     };
     ThrowDiag g_LastThrowDiag;
     int g_ThrowSeq;                  // throws estimated this session
-    double g_LastThrowT;             // ThrowNowSec() of the last estimate
 }
 
 // Called with m_ControllerMutex held, once per controller update.
@@ -1291,7 +1290,6 @@ bool VR::TryGetThrowVelocity(Vector& out, bool atRelease)
     }
     g_LastThrowDiag = diag;
     ++g_ThrowSeq;
-    g_LastThrowT = now;
     out = world;
     return true;
 }
@@ -1299,9 +1297,9 @@ bool VR::TryGetThrowVelocity(Vector& out, bool atRelease)
 void VR::LogLastThrow() const
 {
     const ThrowDiag& d = g_LastThrowDiag;
-    Game::logMsg("VR frag throw detail: hand avg %.0f u/s (fastest step %.0f, %d steps), up %.0f deg, "
+    Game::logMsg("VR frag throw detail #%d: %.0f u/s before the cap, hand avg %.0f u/s (fastest step %.0f, %d steps), up %.0f deg, "
         "peak %+.0f ms vs release, thrown %.0f ms after release%s, scale %.2f",
-        d.avg, d.peakStep, d.steps, d.elevDeg, d.peakVsRelease * 1000.0,
+        g_ThrowSeq, d.uncapped, d.avg, d.peakStep, d.steps, d.elevDeg, d.peakVsRelease * 1000.0,
         d.releaseAge >= 0.0 ? d.releaseAge * 1000.0 : -1.0,
         d.capped ? " (capped)" : "", bmvr::g_ThrowScale);
     Game::logMsg("VR frag throw estimates: used %s | stroke %.0f u/s up %.0f deg (%.0f units over %.0f ms, "
@@ -1314,17 +1312,4 @@ void VR::LogLastThrow() const
         "(estimate window -150..+30 ms) | bins -600..+165 ms u/s: %s",
         g_ThrowSeq, d.holdSec >= 0.0 ? d.holdSec * 1000.0 : -1.0, d.swingPeak, d.swingPeakVsRelease * 1000.0,
         d.releaseAge >= 0.0 ? "release" : "throw (no release seen)", d.profileText);
-}
-
-void VR::LogThrowVerdict(const char* verdict) const
-{
-    if (g_ThrowSeq <= 0)
-    {
-        Game::logMsg("VERDICT %s: no hand throw yet this session", verdict);
-        return;
-    }
-    const ThrowDiag& d = g_LastThrowDiag;
-    Game::logMsg("VERDICT %s: hand throw #%d, %.1f s ago: %.0f u/s (%s), up %.0f deg, swing peak %.0f u/s at %+.0f ms",
-        verdict, g_ThrowSeq, ThrowNowSec() - g_LastThrowT, d.uncapped, d.fitMode, d.elevDeg,
-        d.swingPeak, d.swingPeakVsRelease * 1000.0);
 }

@@ -707,6 +707,21 @@ class Map:
             near = sorted((length(sub(self.centre(b), o)), i) for i, b in enumerate(usable))
             if near and near[0][0] < 72:
                 taken.add(near[0][1])
+        # Static lever handles (DummyLever, kDummyLeverHu): held by the handle, never move, no finger press.
+        for n, po, pa in [(n.split('/')[-1], o, a) for n, o, a in self.props]:
+            if n not in self.lever_tab or n == 'jumpplatform_lever.mdl':
+                continue
+            x, y, z, stick = self.lever_tab[n]
+            f, l, u = axes(pa)
+            grip = add(add(add(po, f, x), l, y), u, z)
+            near = sorted((length(sub(self.centre(b), grip)), i) for i, b in enumerate(usable) if i not in taken)
+            if near and near[0][0] < 14:
+                taken.add(near[0][1])
+                e = usable[near[0][1]]
+                self.item('lever', e, grip, 'check', [('handle %s is only drawn (static prop): held, never moves, a pull gives the locked sound and a buzz' % n,
+                    group('lever:dummy:' + n, 'Dummy levers (%s, only drawn)' % n,
+                        'Grab the handle: the hand must sit as on the lever that works. Pull: it stays put, with a locked sound and a buzz.', TUNE_LEVER))],
+                    ['starts locked'] if int(e.get('spawnflags', '0') or 0) & 2048 else [])
         def dist(bb, p):   # local frame box
             return math.sqrt(sum(max(bb[0][i] - p[i], p[i] - bb[1][i], 0) ** 2 for i in range(3)))
         for i, e in enumerate(usable):

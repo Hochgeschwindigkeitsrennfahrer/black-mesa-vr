@@ -645,8 +645,8 @@ namespace bmvr
         // while "Show developer rows" is on.
         kGestureMarkLog,
         // Developer: a log mark tagged as a verdict on what just happened
-        // (user 2026-12-13: rate grenade throws good / badly tracked), same
-        // mark + dumps as Mark log plus a "VERDICT yes/no" line.
+        // (good / bad), same mark + dumps as Mark log with YES / NO on the
+        // line. About anything: what was judged logs its own details.
         kGestureMarkYes,
         kGestureMarkNo,
         // Developer: the helper writes the last ~4 s of headset images to

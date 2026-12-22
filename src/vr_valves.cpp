@@ -569,6 +569,21 @@ namespace
         { "c1a2c_fridgelever_lever.mdl", -12.f, 1.3f, 0.f, true, 1.f, 0.f, 0.f, false },        // flat bar x -5..-16 (bm_c1a2c freezer, bm_c2a5b)
         { "turntable_crank.mdl", 7.8f, 0.f, 8.5f, false, 0.f, 0.f, 1.f, false },                // ball knob on an upright post (bs_c3m1c/d); drawn 90 deg on from the .vvd
     };
+    // kLeverModels index of a model path, -1 = none.
+    int LeverModelOf(const char* model)
+    {
+        int i = 0;
+        for (const LeverModel& k : kLeverModels)
+        {
+            bool hit = false;
+            BMVR_TRY { hit = model && std::strstr(model, k.name) != nullptr; }
+            __except (EXCEPTION_EXECUTE_HANDLER) { hit = false; }
+            if (hit)
+                return i;
+            ++i;
+        }
+        return -1;
+    }
     // The cabinet door prop the maps put next to a faf_lever_handle. Its
     // collision block (.phy) is turned 90 deg against the drawn door, as the
     // handle's is: an invisible 28x6x34 slab from 16 to 44 units out in front
@@ -871,6 +886,32 @@ namespace
         Vector grip{}, bar{};
     };
 
+    // Grip and bar from the model's table row and the pose (h.model, origin, axes).
+    void PlaceHandle(HandleRead& h)
+    {
+        const LeverModel& lm = kLeverModels[h.model];
+        h.bar = h.hF * lm.barX - h.hR * lm.barY + h.hU * lm.barZ;
+        h.grip = h.origin + h.hF * lm.x - h.hR * lm.y + h.hU * lm.z;
+        h.stick = lm.stick;
+        h.xen = lm.xen;
+    }
+
+    // A dummy lever: the handle is a static prop (part of the map, it cannot
+    // turn) with an invisible Use button over it, mostly locked and wired to
+    // nothing (bm_c1a2c: 10 next to the one freezer lever that works, same
+    // model). Held like the real one, by the model's grip tuning; it never
+    // moves, a pull gives the button's own sound and a buzz (user 2026-12-22;
+    // before, the finger pressed the box as a small button).
+    struct DummyLever
+    {
+        int button = 0;
+        HandleRead handle;
+        bool held = false;
+        float tryDeg = 0.f;       // pull since the last rattle, signed (a hand at rest does not add up)
+        ULONGLONG lastTryMs = 0;
+    };
+    constexpr float kDummyLeverHu = 14.f;   // grip point this close to the button's centre (bm_c1a2c: 9, the lever behind the wall 26)
+
     // fromChain: the abs fields of a prop under a moved parent are stale.
     bool ReadHandle(Game* game, void* child, bool fromChain, HandleRead& h)
     {
@@ -878,21 +919,8 @@ namespace
         const char* model = nullptr;
         if (!cm || !ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4))
             return false;
-        const LeverModel* lm = nullptr;
-        int i = 0;
-        for (const LeverModel& k : kLeverModels)
-        {
-            bool hit = false;
-            BMVR_TRY { hit = model && std::strstr(model, k.name) != nullptr; }
-            __except (EXCEPTION_EXECUTE_HANDLER) { hit = false; }
-            if (hit)
-            {
-                lm = &k;
-                h.model = i;
-                break;
-            }
-            ++i;
-        }
+        h.model = LeverModelOf(model);
+        const LeverModel* lm = h.model >= 0 ? &kLeverModels[h.model] : nullptr;
         // Xen stick levers stay on the Use button at the game's size unless
         // PhysicalXenLevers (developer row) is on.
         if (!lm || (lm->xen && !bmvr::g_PhysicalXenLevers))
@@ -910,11 +938,8 @@ namespace
                 return false;
             QAngle::AngleVectors(QAngle(a[0], a[1], a[2]), &h.hF, &h.hR, &h.hU);
         }
-        const Vector local = h.hF * lm->x - h.hR * lm->y + h.hU * lm->z;
-        h.bar = h.hF * lm->barX - h.hR * lm->barY + h.hU * lm->barZ;
-        h.grip = h.origin + local;
-        h.stick = lm->stick;
-        h.xen = lm->xen;
+        PlaceHandle(h);
+        const Vector local = h.grip - h.origin;
         if (lm->xen && FieldOf(cm, "m_flModelScale", kFieldFloat) > 0)
             h.grip = h.origin + local * bmvr::g_XenLeverLength - local * (kStickGripIn / std::max(1.f, local.Length()));
         return std::isfinite(h.grip.x + h.grip.y + h.grip.z);
@@ -1931,6 +1956,7 @@ void VR::PhysicalValveServerTick(void* player)
     static std::vector<RotWheel> s_rotWheels;   // valves that are buttons to the game (state kept across scans)
     static std::vector<int> s_covers;           // cover door props of lever cabinets (kLeverCover)
     static std::vector<Lever> s_levers;   // levers on this map (driving state kept across scans)
+    static std::vector<DummyLever> s_dummies;   // levers that are only drawn (state kept across scans)
     static std::vector<Door> s_doors;     // doors the hands open (PhysicalDoors; driving state kept across scans)
     static ULONGLONG s_scanMs = 0;
     static size_t s_loggedCount = static_cast<size_t>(-1);
@@ -1950,7 +1976,7 @@ void VR::PhysicalValveServerTick(void* player)
     }
     if (!bmvr::PhysicalValvesOrLevers() || !m_Game || !player)
     {
-        if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty() || !s_rotWheels.empty() || !s_doors.empty())
+        if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty() || !s_rotWheels.empty() || !s_doors.empty() || !s_dummies.empty())
         {
             // A handle held down springs up (the door stays where it is).
             for (Door& d : s_doors)
@@ -1976,6 +2002,7 @@ void VR::PhysicalValveServerTick(void* player)
                         SetLeverFrac(m_Game, l, r, l.back ? 1.f : 0.f);
                 }
             s_levers.clear();
+            s_dummies.clear();
             for (const Driven& d : s_driven)
                 if (void* ent = m_Game ? m_Game->ServerEntityByIndex(d.index) : nullptr)
                     if (d.held && g_Fields.ok && IsValveClass(DataMapOf(ent)))
@@ -2260,6 +2287,49 @@ void VR::PhysicalValveServerTick(void* player)
             }
         }
         s_levers.swap(levers);
+        // Static lever handles with a free Use button at them.
+        std::vector<DummyLever> dummies;
+        if (bmvr::g_PhysicalLevers)
+        {
+            std::vector<bmvr::staticprops::LeverProp> props;
+            bmvr::staticprops::LeverProps(props);
+            for (const auto& p : props)
+            {
+                DummyLever l;
+                l.handle.model = LeverModelOf(p.model.c_str());
+                if (l.handle.model < 0 || kLeverModels[l.handle.model].xen)
+                    continue;
+                l.handle.origin = p.origin;
+                QAngle::AngleVectors(p.angles, &l.handle.hF, &l.handle.hR, &l.handle.hU);
+                PlaceHandle(l.handle);
+                float bestD = kDummyLeverHu;
+                for (const Found& b : buttons)
+                {
+                    const auto taken = [&](const auto& o) { return o.button == b.index; };
+                    const float dist = (b.at - l.handle.grip).Length();
+                    if (dist >= bestD || std::any_of(s_levers.begin(), s_levers.end(), taken) || std::any_of(dummies.begin(), dummies.end(), taken))
+                        continue;
+                    bestD = dist;
+                    l.button = b.index;
+                }
+                if (!l.button)
+                    continue;
+                for (const DummyLever& old : s_dummies)
+                    if (old.button == l.button)
+                    {
+                        l.held = old.held;
+                        l.tryDeg = old.tryDeg;
+                        l.lastTryMs = old.lastTryMs;
+                    }
+                dummies.push_back(l);
+            }
+        }
+        const bool dummiesChanged = dummies.size() != s_dummies.size();
+        s_dummies.swap(dummies);
+        if (dummiesChanged)
+            for (const DummyLever& l : s_dummies)
+                Game::logMsg("Physical lever: button %d has a handle that is only drawn (static prop): held, never moves; grip at (%.1f,%.1f,%.1f)",
+                    l.button, l.handle.grip.x, l.handle.grip.y, l.handle.grip.z);
         for (const Lever& l : s_levers)
             LeverBlocksBody(m_Game, l, false);
         static size_t s_leverLogged = static_cast<size_t>(-1);
@@ -2290,6 +2360,8 @@ void VR::PhysicalValveServerTick(void* player)
             for (const RotWheel& rw : s_rotWheels)
                 add(rw.index);
             for (const Lever& l : s_levers)
+                add(l.button);
+            for (const DummyLever& l : s_dummies)
                 add(l.button);
             g_HandOnlyCount.store(n, std::memory_order_release);
             int doorCount = 0;
@@ -2331,6 +2403,8 @@ void VR::PhysicalValveServerTick(void* player)
         for (const Lever& l : s_levers)
             for (int index : { l.door, l.button, l.child })
                 add(index);
+        for (const DummyLever& l : s_dummies)
+            add(l.button);
         // Levers that are buttons / momentary buttons to the game: the box and the handle.
         auto addWithHandle = [&](int index) {
             void* ent = m_Game->ServerEntityByIndex(index);
@@ -2845,6 +2919,41 @@ void VR::PhysicalValveServerTick(void* player)
             vi.hR = r.hR;
             vi.hU = r.hU;
             vi.locked = r.locked;
+            infos.push_back(vi);
+        }
+    }
+
+    for (DummyLever& l : s_dummies)
+    {
+        void* button = m_Game->ServerEntityByIndex(l.button);
+        if (!button)
+            continue;
+        const bool nowHeld = held[0] == l.button || held[1] == l.button;
+        if (nowHeld != l.held)
+        {
+            l.held = nowHeld;
+            l.tryDeg = 0.f;
+        }
+        else if (nowHeld && pendingIndex == l.button)
+        {
+            l.tryDeg += pendingDeg;
+            if (fabsf(l.tryDeg) >= 6.f && now - l.lastTryMs > 700)
+            {
+                SendUse(button, player);   // locked: its locked sound
+                buzz = l.button;
+                l.tryDeg = 0.f;
+                l.lastTryMs = now;
+                if (s_logs++ < 40)
+                    Game::logMsg("Lever: button %d has a handle that is only drawn, pull refused", l.button);
+            }
+        }
+        if ((l.handle.grip - playerPos).LengthSqr() < kNearHu * kNearHu)
+        {
+            ValveInfo vi;
+            vi.index = l.button;
+            vi.axis = l.handle.hR;   // the hinge of these handles: the model's side axis, through its origin
+            FillLeverInfo(vi, l.handle, l.handle.origin);
+            vi.locked = true;
             infos.push_back(vi);
         }
     }
