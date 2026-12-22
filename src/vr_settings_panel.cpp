@@ -91,9 +91,164 @@ namespace
     bool g_DevGod = false;
     bool g_DevNoclip = false;
     bool g_DevNotarget = false;
-    bool IsGameValueKey(const char* key) { return key && std::strncmp(key, "cvar:r_4way_", 12) == 0; }
+    // Black Mesa's own video options that decide the VR frame rate (GRAPHICS tab, "game:" rows; user
+    // 2026-12-22, after an update of the game had put them back to heavy levels unnoticed). Names and levels
+    // as in the game's video menu, and each row writes what that menu writes for it (routeview-video.qml):
+    // players never see a console name. `rec` = the highest level we recommend; lower is fine, higher is
+    // "too heavy" (red). FXAA is the other way round: only a remark when off.
+    struct GameVideo
+    {
+        const char* key;
+        const char* name;   // in the headset warning
+        float rec;
+        float value;
+    };
+    enum { kGvSun, kGvLights, kGvShadows, kGvShadowRes, kGvShadowSoft, kGvGodRays, kGvFxaa, kGvCount };
+    GameVideo g_GameVideo[kGvCount] = {
+        { "game:sun", "Sun shadows", 0.f, kEngUnread },              // Off, then cl_csm_qualitymode 0..4
+        { "game:lights", "Dynamic lights", 2.f, kEngUnread },        // nr_lights_quality
+        { "game:shadows", "Dynamic shadows", 3.f, kEngUnread },      // nr_shadow_quality, 0 = off
+        { "game:shadowres", "Shadow detail", 2.f, kEngUnread },      // 3 - nr_shadow_res
+        { "game:shadowsoft", "Shadow softness", 1.f, kEngUnread },   // nr_shadow_filter_quality
+        { "game:godrays", "God rays", 1.f, kEngUnread },             // np_gr_quality
+        { "game:fxaa", "Anti-aliasing (FXAA)", 1.f, kEngUnread },    // mat_fxaa_enabled
+    };
+    // Lights at Medium or lower but the terrain still blended the full way (addons and old configs leave it so,
+    // ~2.5 ms per frame in Xen caves): counts as too heavy lights, setting the level again fixes it.
+    bool g_GameTerrainHeavy = false;
+    // Light level the game started with: Black Mesa builds its lighting buffers for it once.
+    float g_GameLightsAtStart = kEngUnread;
+    int GameVideoIndex(const char* key)
+    {
+        if (key && std::strncmp(key, "game:", 5) == 0)
+            for (int i = 0; i < kGvCount; ++i)
+                if (std::strcmp(key, g_GameVideo[i].key) == 0)
+                    return i;
+        return -1;
+    }
+    // 0 = as recommended (or lighter), 1 = a remark, 2 = too heavy for VR.
+    int GameVideoLevel(int i)
+    {
+        if (i < 0 || g_GameVideo[i].value == kEngUnread)
+            return 0;
+        if (i == kGvFxaa)
+            return g_GameVideo[i].value < 0.5f ? 1 : 0;
+        return g_GameVideo[i].value > g_GameVideo[i].rec + 0.5f || (i == kGvLights && g_GameTerrainHeavy) ? 2 : 0;
+    }
+    int GameVideoCount(int level)
+    {
+        int n = 0;
+        for (int i = 0; i < kGvCount; ++i)
+            n += GameVideoLevel(i) == level ? 1 : 0;
+        return n;
+    }
+    // The lighting buffers differ between Medium and High.
+    bool GameVideoNeedsRestart()
+    {
+        const float now = g_GameVideo[kGvLights].value;
+        return g_GameLightsAtStart != kEngUnread && now != kEngUnread && (g_GameLightsAtStart > 2.5f) != (now > 2.5f);
+    }
+    // Game thread. True when a value changed since the last read.
+    bool ReadGameVideo(const Game* game)
+    {
+        float v[kGvCount];
+        for (float& f : v)
+            f = kEngUnread;
+        int a = 0, b = 0;
+        if (game->GetConVarInt("cl_csm_enabled", a) && game->GetConVarInt("cl_csm_qualitymode", b))
+            v[kGvSun] = a ? static_cast<float>(std::clamp(b, 0, 4) + 1) : 0.f;
+        if (game->GetConVarInt("nr_lights_quality", a))
+            v[kGvLights] = static_cast<float>(std::clamp(a, 0, 5));
+        if (game->GetConVarInt("nr_shadow_active", a) && game->GetConVarInt("nr_shadow_quality", b))
+            v[kGvShadows] = a == 666 ? static_cast<float>(std::clamp(b, 0, 4)) : 0.f;   // 666 = on (the menu's value)
+        if (game->GetConVarInt("nr_shadow_res", a))
+            v[kGvShadowRes] = static_cast<float>(3 - std::clamp(a, 0, 3));
+        if (game->GetConVarInt("nr_shadow_filter_quality", a))
+            v[kGvShadowSoft] = static_cast<float>(std::clamp(a, 0, 2));
+        if (game->GetConVarInt("np_gr_quality", a))
+            v[kGvGodRays] = static_cast<float>(std::clamp(a, 0, 2));
+        if (game->GetConVarInt("mat_fxaa_enabled", a))
+            v[kGvFxaa] = a ? 1.f : 0.f;
+        const bool terrain = v[kGvLights] != kEngUnread && v[kGvLights] < 2.5f
+            && game->GetConVarInt("r_4way_minimal_mode", a) && a == 0;
+        bool changed = terrain != g_GameTerrainHeavy;
+        g_GameTerrainHeavy = terrain;
+        for (int i = 0; i < kGvCount; ++i)
+        {
+            changed = changed || v[i] != g_GameVideo[i].value;
+            g_GameVideo[i].value = v[i];
+        }
+        if (g_GameLightsAtStart == kEngUnread)
+            g_GameLightsAtStart = v[kGvLights];
+        return changed;
+    }
+    // Console commands that set option i to its row's value (run by FlushPanelEngineCommands), the same
+    // console values as the game's menu.
+    void QueueGameVideo(int i)
+    {
+        const int v = static_cast<int>(std::lround(g_GameVideo[i].value));
+        auto set = [](const char* name, int value) {
+            char cmd[96]{};
+            _snprintf(cmd, sizeof(cmd) - 1, "%s %d", name, value);
+            g_EngCmds.emplace_back(cmd);
+        };
+        std::lock_guard<std::mutex> lock(g_EngCmdLock);
+        switch (i)
+        {
+        case kGvSun:
+            set("cl_csm_enabled", v > 0 ? 1 : 0);
+            set("cl_csm_qualitymode", (std::max)(0, v - 1));
+            if (v == 0)
+                set("cl_csm_memoryusage", 0);   // off: no big shadow maps kept (32-bit game)
+            break;
+        case kGvLights:
+            set("nr_lights_quality", v);
+            set("r_4way_minimal_mode", v < 3 ? 2 : 0);
+            set("r_4way_use_fast_normals", 1);
+            break;
+        case kGvShadows:
+        {
+            static const int kPasses[5] = { 0, 10, 12, 16, 24 };
+            set("nr_shadow_active", v > 0 ? 666 : 0);
+            set("nr_shadow_quality", v);
+            set("nr_shadow_max_passes_per_frame", kPasses[std::clamp(v, 0, 4)]);
+            break;
+        }
+        case kGvShadowRes: set("nr_shadow_res", 3 - v); break;
+        case kGvShadowSoft: set("nr_shadow_filter_quality", v); break;
+        case kGvGodRays:
+            set("np_gr_quality", v);
+            if (v > 0)
+            {
+                set("np_gr_quality_sample_count", 3);
+                set("np_gr_quality_pass_count", 1);
+            }
+            break;
+        case kGvFxaa: set("mat_fxaa_enabled", v); break;
+        default: break;
+        }
+    }
+    // "Use recommended settings": only what is not as recommended; lighter settings stay.
+    int FixGameVideo()
+    {
+        int n = 0;
+        for (int i = 0; i < kGvCount; ++i)
+            if (GameVideoLevel(i) > 0)
+            {
+                if (i != kGvLights || g_GameVideo[i].value > g_GameVideo[i].rec)
+                    g_GameVideo[i].value = g_GameVideo[i].rec;
+                if (i == kGvLights)
+                    g_GameTerrainHeavy = false;
+                QueueGameVideo(i);
+                Game::logMsg("VR settings: game video option %s -> %g (recommended)", g_GameVideo[i].name, g_GameVideo[i].value);
+                ++n;
+            }
+        return n;
+    }
+    // Rows that show a value of the game: the mod has no default for them (not "changed", not reset with the tab).
+    bool IsGameValueKey(const char* key) { return key && (std::strncmp(key, "cvar:r_4way_", 12) == 0 || GameVideoIndex(key) >= 0); }
     bool IsEngineCmdKey(const char* key) { return key && std::strncmp(key, "cmd:", 4) == 0; }
-    bool IsEngineKey(const char* key) { return IsEngineCvarKey(key) || IsEngineCmdKey(key); }
+    bool IsEngineKey(const char* key) { return IsEngineCvarKey(key) || IsEngineCmdKey(key) || GameVideoIndex(key) >= 0; }
 
     // Info: a read-only status line (label left, text from InfoText right); not clickable.
     // Choice: a float stepped lo..hi by step, shown by name; fmt = "Name0|Name1|..."
@@ -714,6 +869,18 @@ namespace
             { "", RowKind::Bind, nullptr, nullptr, nullptr, 0, 0, 0, "R.stickdown" },
             { "Stick sideways", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "fixedR:stick" },
             { "GRAPHICS", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // The game's own options, read live and saved by the game (GameVideo above).
+            { "BLACK MESA VIDEO OPTIONS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Good for VR?", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "game_video" },
+            { "Use recommended settings", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "game_video_fix" },
+            { "Sun shadows", RowKind::Choice, "game:sun", nullptr, &g_GameVideo[kGvSun].value, 1.f, 0.f, 5.f, "Off|Potato|Low|High|Ultra|Ridiculous" },
+            { "Dynamic lights", RowKind::Choice, "game:lights", nullptr, &g_GameVideo[kGvLights].value, 1.f, 0.f, 5.f, "Potato|Low|Medium|High|Ultra|Ridiculous" },
+            { "Dynamic shadows", RowKind::Choice, "game:shadows", nullptr, &g_GameVideo[kGvShadows].value, 1.f, 0.f, 4.f, "Off|Potato|Low|Medium|High" },
+            { "Shadow detail (memory)", RowKind::Choice, "game:shadowres", nullptr, &g_GameVideo[kGvShadowRes].value, 1.f, 0.f, 3.f, "Potato|Low|Medium|High" },
+            { "Shadow softness", RowKind::Choice, "game:shadowsoft", nullptr, &g_GameVideo[kGvShadowSoft].value, 1.f, 0.f, 2.f, "Low|Medium|High" },
+            { "God rays", RowKind::Choice, "game:godrays", nullptr, &g_GameVideo[kGvGodRays].value, 1.f, 0.f, 2.f, "Off|Low|High" },
+            { "Anti-aliasing (FXAA)", RowKind::Choice, "game:fxaa", nullptr, &g_GameVideo[kGvFxaa].value, 1.f, 0.f, 1.f, "Off|On" },
+            { "Warn when too heavy", RowKind::Toggle, "GameVideoWarn", &bmvr::g_GameVideoWarn, nullptr, 0, 0, 0, nullptr },
             { "PERFORMANCE", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Frame cap", RowKind::Choice, "FrameCap", nullptr, &bmvr::g_FrameCapMode, 1.f, 0.f, 2.f, "Off|Headset +10|2x headset" },
             // Below the headset rate: every frame shown twice (45 on 90 Hz) instead
@@ -2237,7 +2404,7 @@ namespace
                 name += w >= 0 && o ? " (" + (oe ? std::string(o, oe) : std::string(o)) + ")" : " (empty)";
             }
         if (g_DefaultsCaptured && std::lround((*r.f - r.lo) / r.step) == std::lround((r.defF - r.lo) / r.step))
-            name += " (default)";
+            name += GameVideoIndex(r.key) >= 0 ? " (recommended)" : " (default)";
         return name;
     }
 
@@ -2700,6 +2867,8 @@ namespace
         using namespace bmvr;
         if (IsGameValueKey(r.key))
             return r.f && *r.f == kEngUnread;   // not read (or the game no longer has it)
+        if (is({ "game_video_fix" }))
+            return GameVideoCount(1) + GameVideoCount(2) == 0;
         if (is({ "AimMarker" }))
             return WizNeedsGunPick();   // the style picked sets it
         if (is({ "SnapTurnAngle" }))
@@ -2920,7 +3089,12 @@ namespace
         return !IsDefault(r);
     }
     // Holding the trigger on this row's label resets it. Preset rows have their own cycle.
-    bool RowHoldResets(const Row& r) { return r.kind != RowKind::Preset && RowChanged(r); }
+    bool RowHoldResets(const Row& r)
+    {
+        if (const int gv = GameVideoIndex(r.key); gv >= 0)
+            return GameVideoLevel(gv) > 0;
+        return r.kind != RowKind::Preset && RowChanged(r);
+    }
     // The default as the row would show it ("OFF", "0.25", "Double", "Jump").
     std::string RowDefaultText(const Row& r)
     {
@@ -2940,8 +3114,9 @@ namespace
             Row d = r;
             d.f = &def;
             std::string name = ChoiceText(d);
-            if (const size_t at = name.rfind(" (default)"); at != std::string::npos && at + 10 == name.size())
-                name.erase(at);
+            for (const char* mark : { " (default)", " (recommended)" })
+                if (const size_t at = name.rfind(mark); at != std::string::npos && at + std::strlen(mark) == name.size())
+                    name.erase(at);
             return name;
         }
         char buf[32]{};
@@ -3393,6 +3568,15 @@ namespace
                                       : "Buttons are still left-handed; pick a preset to change them";
         if (r.fmt && std::strcmp(r.fmt, "foveation") == 0)
             return bmvr::FoveationStatusText();
+        if (r.fmt && std::strcmp(r.fmt, "game_video") == 0)
+        {
+            const int heavy = GameVideoCount(2), notes = GameVideoCount(1);
+            if (heavy > 0)
+                return std::to_string(heavy) + (heavy == 1 ? " option is" : " options are") + " too heavy for VR";
+            if (GameVideoNeedsRestart())
+                return "Restart the game to finish";
+            return notes > 0 ? "Yes, one tip below" : "Yes";
+        }
         if (r.fmt && std::strcmp(r.fmt, "haptic_test") == 0)
             return bmvr::HapticTestStatusText();
         if (!r.fmt || std::strcmp(r.fmt, "missing_hooks") != 0)
@@ -3933,10 +4117,33 @@ namespace
 
     // A row's label. Under the pointer and changed: a small line with what holding the
     // trigger puts back, and the fill while it is held.
+    // Red warning triangle with a white "!", s px wide and high.
+    void PaintWarnSign(Canvas& c, int x, int y, int s)
+    {
+        for (int k = 0; k < s; k += 2)
+            c.fill(x + (s - k) / 2 - 1, y + k, x + (s + k) / 2 + 1, y + k + 2, kAlert);
+        const int m = x + s / 2, w = (std::max)(2, s / 10);
+        c.fill(m - w / 2, y + s * 34 / 100, m - w / 2 + w, y + s * 68 / 100, RGB(255, 255, 255));
+        c.fill(m - w / 2, y + s * 76 / 100, m - w / 2 + w, y + s * 88 / 100, RGB(255, 255, 255));
+    }
+
     void PaintRowLabel(Canvas& c, int i, const char* label, int x, int y0, int y1, COLORREF ink, bool hover)
     {
         const Row& r = Rows()[i];
         const int x1 = x + kMinusX0 - (r.kind == RowKind::Bind ? 130 : 10);
+        const int gv = GameVideoIndex(r.key), level = GameVideoLevel(gv);
+        if (level > 0 && !(hover && i == g_ResetHoldRow && g_ResetHoldStep > 0))
+        {
+            // Name over what we recommend; too heavy with the warning sign.
+            const int lx = level == 2 ? x + 92 : x + 40;
+            if (level == 2)
+                PaintWarnSign(c, x + 40, y0 + 12, 40);
+            c.text(label, lx, y0, x1, y0 + 38, ink, 30, level == 2, DT_LEFT);
+            const std::string sub = gv == kGvLights && g_GameTerrainHeavy && g_GameVideo[gv].value <= g_GameVideo[gv].rec
+                ? std::string("Terrain still on a heavy level") : "Recommended: " + RowDefaultText(r);
+            c.text(sub.c_str(), lx, y0 + 32, x1, y1 - 2, kText, 24, false, DT_LEFT);
+            return;
+        }
         if (!hover || !RowHoldResets(r))
         {
             c.text(label, x + 40, y0, x + kMinusX0 - 10, y1, ink, 34, false, DT_LEFT);
@@ -4098,6 +4305,9 @@ namespace
                 while (tabPx > 22 && c.textWidth(tabText, tabPx, true) > l.x1[i] - l.x0[i] - 36)
                     tabPx -= 2;
                 c.text(tabText, l.x0[i], y0 + 4, l.x1[i], y1, active ? RGB(0, 0, 0) : kText, tabPx, true, DT_CENTER);
+                // The game's own video options are too heavy: the warning sign shows from any tab.
+                if (std::strcmp(r.label, "GRAPHICS") == 0 && GameVideoCount(2) > 0)
+                    PaintWarnSign(c, l.x0[i] + 12, y0 + 18, 40);
                 // Something on this tab differs from the defaults: a dot in the corner.
                 if (TabChangedCount(tabIndex - 1) > 0)
                     c.fill(l.x1[i] - 22, y0 + 12, l.x1[i] - 10, y0 + 24, active ? RGB(0, 0, 0) : kAmber);
@@ -4230,8 +4440,11 @@ namespace
             {
                 // At least 360 px, wider for a long label, never past the column.
                 const int half = (std::min)(cw / 2 - 24, (std::max)(180, c.textWidth(r.label, 34, true) / 2 + 28));
-                c.fill(mid - half, y0 + 8, mid + half, y1 - 8, hover ? kBtnHover : kBtn);
-                c.text(r.label, x, y0, x + cw, y1, hover ? RGB(0, 0, 0) : kText, 34, true, DT_CENTER);
+                const bool fix = r.fmt && std::strcmp(r.fmt, "game_video_fix") == 0;
+                const bool off = fix && RowDisabled(r);
+                const COLORREF fill = off ? kDisabledBtn : hover ? kBtnHover : fix && GameVideoCount(2) > 0 ? kAlert : kBtn;
+                c.fill(mid - half, y0 + 8, mid + half, y1 - 8, fill);
+                c.text(r.label, x, y0, x + cw, y1, off ? kDim : hover ? RGB(0, 0, 0) : kText, 34, true, DT_CENTER);
                 continue;
             }
             if (r.kind == RowKind::Info)
@@ -4243,6 +4456,19 @@ namespace
                     while (fontPx > 20 && c.textWidth(info.c_str(), fontPx, false) > cw - 80)
                         fontPx -= 2;
                     c.text(info.c_str(), x + 40, y0, x + cw - 40, y1, kAmber, fontPx, false, DT_LEFT);
+                    continue;
+                }
+                if (r.fmt && std::strcmp(r.fmt, "game_video") == 0)
+                {
+                    const bool heavy = GameVideoCount(2) > 0;
+                    if (heavy)
+                    {
+                        c.fill(x + 16, y0 + 4, x + cw - 16, y1 - 4, kAlert);
+                        c.text(info.c_str(), x + 40, y0, x + cw - 40, y1, RGB(255, 255, 255), 34, true, DT_CENTER);
+                        continue;
+                    }
+                    c.text(r.label, x + 40, y0, x + kMinusX0 - 10, y1, kDim, 34, false, DT_LEFT);
+                    c.text(info.c_str(), x + kMinusX0 - 60, y0, x + cw - 40, y1, GameVideoNeedsRestart() ? kAmber : kOn, 30, true, DT_RIGHT);
                     continue;
                 }
                 const int level = (r.fmt && std::strcmp(r.fmt, "missing_hooks") == 0) ? MissingHooksLevel() : 0;
@@ -4263,8 +4489,10 @@ namespace
             // Depends on a setting that is off: everything in kDim, dark buttons.
             const bool dis = RowDisabled(r);
             const bool changed = RowChanged(r);
-            const COLORREF ink = dis ? kDim : changed ? kAmber : kText;
-            const COLORREF btn = dis ? kDisabledBtn : kBtn;
+            // The game's own option above what VR can take: red, not the amber of a changed setting.
+            const int gameLevel = GameVideoLevel(GameVideoIndex(r.key));
+            const COLORREF ink = dis ? kDim : gameLevel == 2 ? RGB(255, 255, 255) : changed || gameLevel == 1 ? kAmber : kText;
+            const COLORREF btn = dis ? kDisabledBtn : gameLevel == 2 ? kAlert : kBtn;
             PaintRowLabel(c, i, RowLabelText(r).c_str(), x, y0, y1, ink, hover && !dis);
             if (r.kind == RowKind::Choice || r.kind == RowKind::Preset)
             {
@@ -4354,7 +4582,7 @@ namespace
                 c.fill(cx0, cy0, cx0 + kPickerCellW, cy0 + kPickerCellH, hv ? kBtnHover : kBtn);
                 std::string label = choice ? opts[a] : std::string(bmvr::BindActionLabel(static_cast<bmvr::BindAction>(a)));
                 if (defIdx == a)
-                    label += " (default)";
+                    label += choice && GameVideoIndex(pr.key) >= 0 ? " (recommended)" : " (default)";
                 c.text(label.c_str(), cx0, cy0, cx0 + kPickerCellW, cy0 + kPickerCellH, hv ? RGB(0, 0, 0) : kText, 32, true, DT_CENTER);
             }
             const bool hvCancel = hoverRow == 1000 + kPickerCancel;
@@ -4428,8 +4656,8 @@ std::string bmvr::CaptureSettingsScenario(Game* game)
     char line[256];
     for (const Row& r : Rows())
     {
-        if (!r.b && !r.f && !IsEngineCvarKey(r.key))
-            continue;
+        if ((!r.b && !r.f && !IsEngineCvarKey(r.key)) || GameVideoIndex(r.key) >= 0)
+            continue;   // game: rows = the "engine" lines below
         if (IsEngineCvarKey(r.key))
         {
             float v = 0.f;
@@ -4476,6 +4704,8 @@ void bmvr::CapturePanelDefaults()
             r.defB = *r.b;
         if (r.f)
             r.defF = *r.f;
+        if (const int gv = GameVideoIndex(r.key); gv >= 0)
+            r.defF = g_GameVideo[gv].rec;
     }
     g_DefaultsCaptured = true;
 }
@@ -4585,6 +4815,7 @@ void VR::FlushPanelEngineCommands()
             changed = true;
         }
     }
+    changed = ReadGameVideo(m_Game) || changed;
     {
         // Video-settings FXAA: the FXAA rows are greyed while it is off.
         float fx = 1.f;
@@ -4752,6 +4983,48 @@ void VR::OpenSettingsPanel()
     if (m_SettingsPausedGame)
         m_PendingPauseCmd.store(1, std::memory_order_release);
     Game::logMsg("VR settings panel opened pause=%d", m_SettingsPausedGame ? 1 : 0);
+}
+
+// On every phase change (UpdateVrPhase): log Black Mesa's own video options when they changed (updates,
+// addon switches and quality presets write them), and warn once in the headset while some are too heavy.
+// Never changed by the mod itself: the player decides (user 2026-11-30, 2026-12-22).
+void VR::CheckGameVideoOptions()
+{
+    if (!m_Game)
+        return;
+    const bool first = g_GameLightsAtStart == kEngUnread;
+    if (ReadGameVideo(m_Game))
+    {
+        std::string line;
+        for (int i = 0; i < kGvCount; ++i)
+        {
+            char one[96]{};
+            _snprintf(one, sizeof(one) - 1, " %s %g%s", g_GameVideo[i].key + 5, g_GameVideo[i].value,
+                GameVideoLevel(i) == 2 ? "!" : "");
+            line += one;
+        }
+        Game::logMsg("Game video options%s:%s%s (! = too heavy for VR; phase %s, map %s)", first ? "" : " CHANGED",
+            line.c_str(), g_GameTerrainHeavy ? " full-terrain-blend" : "", VrPhaseName(m_VrPhase), m_CurrentMapName.c_str());
+        m_SettingsDirty = true;
+    }
+    if (GameVideoCount(2) == 0)
+    {
+        m_GameVideoToastShown = false;
+        return;
+    }
+    if (!bmvr::g_GameVideoWarn || m_GameVideoToastShown || m_VrPhase != VrPhase::Gameplay || ToastVisible())
+        return;
+    m_GameVideoToastShown = true;
+    std::string names;
+    int listed = 0;
+    for (int i = 0; i < kGvCount; ++i)
+        if (GameVideoLevel(i) == 2 && ++listed <= 3)
+            names += (names.empty() ? "" : ", ") + std::string(g_GameVideo[i].name);
+    if (listed > 3)
+        names += " and more";
+    names += "\nFix it in one click: VR settings, GRAPHICS tab";
+    ShowToast("GAME VIDEO OPTIONS TOO HEAVY FOR VR", 12000, names.c_str());
+    Game::logMsg("Game video options: too heavy warning shown (%d)", listed);
 }
 
 void VR::ResetDevCheatRows()
@@ -5200,9 +5473,9 @@ void VR::UpdateSettingsPanel()
                 v = ChoiceText(rr);
             else if (rr.kind == RowKind::Bind)
                 v = bmvr::BindActionLabel(BindRowAction(rr));
-            constexpr const char* kDef = " (default)";
-            if (v.size() > std::strlen(kDef) && v.compare(v.size() - std::strlen(kDef), std::string::npos, kDef) == 0)
-                v.resize(v.size() - std::strlen(kDef));
+            for (const char* mark : { " (default)", " (recommended)" })
+                if (v.size() > std::strlen(mark) && v.compare(v.size() - std::strlen(mark), std::string::npos, mark) == 0)
+                    v.resize(v.size() - std::strlen(mark));
             return lower(v);
         };
         auto matches = [&](const Row& rr, const std::string& want) -> bool {
@@ -5719,6 +5992,11 @@ void VR::UpdateSettingsPanel()
             }
             break;
         }
+        if (r.fmt && std::strcmp(r.fmt, "game_video_fix") == 0)
+        {
+            FixGameVideo();
+            break;
+        }
         if (r.fmt && std::strcmp(r.fmt, "impulse101") == 0)
         {
             std::lock_guard<std::mutex> lock(g_EngCmdLock);
@@ -5881,7 +6159,11 @@ void VR::UpdateSettingsPanel()
         m_SettingsPausedGame = bmvr::g_VrSettingsPause;
         m_PendingPauseCmd.store(m_SettingsPausedGame ? 1 : 2, std::memory_order_release);
     }
-    if (IsEngineCmdKey(r.key))
+    if (const int gv = GameVideoIndex(r.key); gv >= 0)
+        QueueGameVideo(gv);
+    else if (r.kind == RowKind::Button && r.fmt && std::strcmp(r.fmt, "game_video_fix") == 0)
+        ;   // the game's own values: nothing for config.txt
+    else if (IsEngineCmdKey(r.key))
     {
         std::lock_guard<std::mutex> lock(g_EngCmdLock);
         if (r.b && *r.b)

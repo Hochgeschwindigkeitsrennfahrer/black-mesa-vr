@@ -242,9 +242,15 @@ of the mod zip. Put it next to `bms.exe`. It:
 - **Reflections (shimmer): Balanced** (default). **Subtle** if shiny floors still shimmer, **Full** for the game's
   original look.
 
-### In Black Mesa's video options
-- **Anti-aliasing: FXAA** (the mod tunes it for the headset).
-- Lower shadow and light quality first if you run short on frame rate; those cost more in VR than in flat play.
+### Black Mesa's own video options
+These decide a lot of your frame rate, and a game update or an addon can put them back to heavy levels without telling
+you. You can change them from inside VR: **VR settings, GRAPHICS tab, "Black Mesa video options"**.
+- Options that are too heavy for VR show in **red** with a warning sign and the level we recommend. **"Use recommended
+  settings"** fixes them in one click. It never raises an option you have set lower.
+- Recommended: sun shadows **Off**, dynamic lights **Medium**, dynamic shadows, their detail (memory) and softness
+  **Medium**, god rays **Low**, FXAA **On** (the mod tunes it for the headset). Lower is fine if you run short on frame rate.
+- Moving dynamic lights between Medium and High needs a game restart to take full effect.
+- One warning shows in the headset while something is too heavy. Turn it off with "Warn when too heavy".
 
 ### In `VR\config.txt` (not in the panel)
 A few settings can only be changed in this file, because they set up the eye images when the game starts.

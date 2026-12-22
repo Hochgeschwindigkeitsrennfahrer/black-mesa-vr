@@ -1107,6 +1107,9 @@ namespace bmvr
     // VR panel DEBUG "Show developer rows" (VrPanelDevRows, default off): shows the
     // developer groups (A/B switches, tests, engine cvars) on the DEBUG tab.
     extern bool g_PanelDevRows;
+    // GRAPHICS tab "Warn when too heavy" (GameVideoWarn, default on): one headset
+    // warning while Black Mesa's own video options are too heavy for VR.
+    extern bool g_GameVideoWarn;
     // VR panel headings folded shut with "Show developer rows" on (VrPanelCollapsed,
     // heading labels joined by '|'; vr_settings_panel.cpp SectionCollapsed).
     extern std::string g_PanelCollapsed;
