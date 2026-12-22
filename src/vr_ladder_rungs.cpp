@@ -613,6 +613,21 @@ namespace bmvr::ladders
         return static_cast<int>(c.rungs.size());
     }
 
+    bool ServerWorldPose(Game* game, void* ent, Vector& origin, Vector& fwd, Vector& right, Vector& up, int* depth)
+    {
+        Frame fr;
+        int d = 0;
+        if (!game || !ent || !ComposePose(game, ent, fr, d))
+            return false;
+        origin = fr.o;
+        fwd = fr.f;
+        right = fr.l * -1.f;
+        up = fr.u;
+        if (depth)
+            *depth = d;
+        return true;
+    }
+
     void AddMapEntities(const char* map, const std::string& lump)
     {
         if (!map || !map[0])
