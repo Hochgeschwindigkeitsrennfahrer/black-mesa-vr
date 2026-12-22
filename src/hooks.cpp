@@ -3,6 +3,7 @@
 #include "vr_wet_blood.h"
 #include "vr_engine_offhand.h"
 #include "vr_grab_zones.h"
+#include "vr_body_radius.h"
 #include "vr_xbow_cock_bshift.h"
 #include "vr_xbow_cock_bm.h"
 #include "vr_gluon_grip.h"
@@ -6217,7 +6218,7 @@ namespace
     {
         static unsigned char* s_hdr = nullptr;
         static int s_b[4] = { -1, -1, -1, -1 };
-        static int s_wrist = -1, s_knuckle = -1;
+        static int s_joint[EngineOffHand::kJoints];
         if (!vr || !hdr || !bones)
             return;
         if (s_hdr != hdr)
@@ -6226,8 +6227,8 @@ namespace
             const char* kCentre[4] = { "R_Wrist", "R_Middle1", "R_Middle2", "R_Middle3" };
             for (int i = 0; i < 4; ++i)
                 s_b[i] = FindStudioBoneIndex(hdr, kCentre[i]);
-            s_wrist = s_b[0];
-            s_knuckle = s_b[1];
+            for (int i = 0; i < EngineOffHand::kJoints; ++i)
+                s_joint[i] = FindStudioBoneIndex(hdr, EngineOffHand::kBoneNames[1][i]);
         }
         Vector c(0.f, 0.f, 0.f);
         for (int b : s_b)
@@ -6246,7 +6247,14 @@ namespace
             const Vector p = Vector(m[3], m[7], m[11]) - ctrl;
             return Vector(p.Dot(f), p.Dot(r), p.Dot(u));
         };
-        vr->NoteDrawnPalm(local, loc(s_wrist), loc(s_knuckle));
+        Vector joints[EngineOffHand::kJoints];
+        for (int i = 0; i < EngineOffHand::kJoints; ++i)
+        {
+            if (s_joint[i] < 0 || s_joint[i] >= nBones)
+                return;
+            joints[i] = loc(s_joint[i]);
+        }
+        vr->NoteDrawnPalm(local, joints);
         static unsigned char* s_logHdr = nullptr;
         if (s_logHdr != hdr)
         {
@@ -6307,6 +6315,16 @@ namespace
         vr->NoteDrawnCrowbarBar(Vector(ds.Dot(f), ds.Dot(r), ds.Dot(u)), Vector(dt.Dot(f), dt.Dot(r), dt.Dot(u)),
             Vector(db.Dot(f), db.Dot(r), db.Dot(u)), Vector(hb.Dot(f), hb.Dot(r), hb.Dot(u)),
             Vector(ht.Dot(f), ht.Dot(r), ht.Dot(u)));
+        // The whole bone, for the collision parts that follow the mesh.
+        Vector bone[4];
+        for (int c = 0; c < 4; ++c)
+        {
+            Vector w(m[c], m[4 + c], m[8 + c]);
+            if (c == 3)
+                w = w - ctrl;
+            bone[c] = Vector(w.Dot(f), w.Dot(r), w.Dot(u));
+        }
+        vr->NoteDrawnCrowbarBone(bone);
         static int s_log = 0;
         if (s_log < 3 && ++s_log)
             Game::logMsg("Crowbar hit bar: start %.1f/%.1f/%.1f tip %.1f/%.1f/%.1f butt %.1f/%.1f/%.1f (controller fwd/right/up, units)",
@@ -20973,6 +20991,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
     }
     hookServerFn(hkSnarkThrow, Offsets::kSnarkThrow_Server, "558BEC83EC3C53578B7D088BD9",
         &dSnarkThrow, "server snark throw");
+    BodyRadius::Install(server);
     hookServerFn(hkSnarkPlace, Offsets::kSnarkPlace_Server, "558BEC83EC18538B5D1485DB",
         &dSnarkPlace, "server snark placement");
     hookServerFn(hkShouldSwitchWeapon, Offsets::kSpRules_FShouldSwitchWeapon_Server, "558BEC56578B7D0C8BCF8B078B8018040000",

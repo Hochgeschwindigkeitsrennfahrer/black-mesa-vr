@@ -668,6 +668,8 @@ namespace bmvr
     float g_RoomscaleLeanCm = 90.f;      // developer row: how far the view may go past the body when leaning (60 until RoomscaleCloser used up to ~45 of it)
     bool g_RoomscaleCloser = true;       // stand closer to desks (user 2026-12-21), player row
     float g_RoomscaleCloserGapCm = 25.f; // developer row: distance kept to the desk (user 2026-12-22, headset-tuned; 12 was too close at metal railings)
+    bool g_PropBodySlim = false;         // developer row, off (user 2026-12-22: next to the desk leaning work)
+    float g_PropBodyRadiusCm = 20.f;     // config.txt only (user 2026-12-22)
     bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
     int g_RoomscaleTrace = 0;
     float g_VmTunePitch = 0.f, g_VmTuneYaw = 0.f, g_VmTuneRoll = 0.f, g_VmTuneSupportCm = 0.f;
@@ -2202,6 +2204,14 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= 5.f && v <= 40.f)
                     g_RoomscaleCloserGapCm = v;
+            }
+            else if (std::strcmp(n, "PropBodySlim") == 0)
+                g_PropBodySlim = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PropBodyRadiusCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 60.f)
+                    g_PropBodyRadiusCm = v;
             }
             else if (std::strcmp(n, "RoomscaleLeanCm") == 0)
             {

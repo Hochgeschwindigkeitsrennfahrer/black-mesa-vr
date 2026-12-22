@@ -33,15 +33,16 @@ namespace VrPhys
         return fn;
     }
 
-    // Linear velocity (u/s, pending pushes included).
-    inline bool GetVelocity(void* phys, Vector& v)
+    // Linear velocity (u/s, pending pushes included); angular: local deg/s (the
+    // same function, its second pointer; pending ones included too).
+    inline bool GetVelocity(void* phys, Vector& v, Vector* angular = nullptr)
     {
         void* fn = Slot(phys, Offsets::kIPhysicsObject_GetVelocityVt, Offsets::kCPhysicsObject_GetVelocity_VPhysics);
         if (!fn)
             return false;
         using Fn = void(__thiscall*)(void*, Vector*, void*);
         bool ok = false;
-        BMVR_TRY { reinterpret_cast<Fn>(fn)(phys, &v, nullptr); ok = true; }
+        BMVR_TRY { reinterpret_cast<Fn>(fn)(phys, &v, angular); ok = true; }
         __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
         return ok;
     }

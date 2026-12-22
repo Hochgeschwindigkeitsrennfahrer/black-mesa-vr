@@ -12703,11 +12703,12 @@ void VR::FlushPendingGameUi()
         char cmd[512];
         while (L4D2VR_FakeHelperPopCommand(cmd, sizeof(cmd)))
         {
-            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd))
+            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd) || HandlePropWatchCommand(cmd))
                 continue;
             const bool ok = m_Game->ClientCmd_Unrestricted(cmd);
             Game::logMsg("fakehelper cmd '%s' ok=%d", cmd, ok ? 1 : 0);
         }
+        TickPropWatch();
     }
     if (const int pc = m_PendingPauseCmd.exchange(0, std::memory_order_acq_rel); pc && m_Game)
     {
@@ -17146,11 +17147,12 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
                     return true;
                 };
-                Vert lines[2200];
+                constexpr int kMaxVerts = 12000;
+                static thread_local Vert lines[kMaxVerts];
                 int n = 0;
                 auto line = [&](const Vector& a, const Vector& b, D3DCOLOR c) {
                     float ax, ay, bx, by;
-                    if (n + 2 > 2200 || !toEye(a, ax, ay) || !toEye(b, bx, by))
+                    if (n + 2 > kMaxVerts || !toEye(a, ax, ay) || !toEye(b, bx, by))
                         return;
                     lines[n++] = { ax, ay, 0.f, 1.f, c };
                     lines[n++] = { bx, by, 0.f, 1.f, c };
@@ -17173,7 +17175,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     for (int i = 0; i < 8; ++i)
                         line(corner(s, h, i), corner(e, h, i), col);
                 };
-                for (int i = 0; i < cd.count && i < 16; ++i)
+                for (int i = 0; i < cd.count && i < CollisionDebug::kMaxSweeps; ++i)
                 {
                     const CollisionDebug::Sweep& sw = cd.sweeps[i];
                     D3DCOLOR col = D3DCOLOR_XRGB(40, 255, 40);
@@ -17185,8 +17187,13 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     case CollisionDebug::HandTracked: col = D3DCOLOR_XRGB(255, 255, 255); break;
                     case CollisionDebug::HandProxy: col = D3DCOLOR_XRGB(255, 220, 0); break;
                     case CollisionDebug::Arm: col = D3DCOLOR_XRGB(120, 160, 255); break;
+                    case CollisionDebug::Lower: col = D3DCOLOR_XRGB(110, 90, 60); break;
+                    case CollisionDebug::Push: col = D3DCOLOR_XRGB(255, 150, 0); break;
+                    case CollisionDebug::Drag: col = D3DCOLOR_XRGB(255, 80, 220); break;
                     default: break;
                     }
+                    if (sw.kind == CollisionDebug::Push || sw.kind == CollisionDebug::Drag)
+                        box(sw.s, 0.4f, col);
                     if (sw.half <= 0.f)
                     {
                         line(sw.s, sw.e, col);
@@ -17199,19 +17206,21 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                         line(sw.hitPos, sw.hitPos + sw.hitNormal * 8.f, D3DCOLOR_XRGB(255, 150, 0));
                     }
                 }
-                // Free hands (no weapon in them): the palm box where the
-                // controller has it (white), where it is drawn when a surface
-                // holds it (yellow), and the arm to it.
+                // Free hands (no weapon in them): the hand's boxes where it is
+                // drawn, yellow while a surface holds it off the controller
+                // (then the palm's where the controller has it, white), and the
+                // arm to it.
                 for (int i = 0; i < 2; ++i)
                 {
                     if (!fhFresh[i])
                         continue;
                     const FreeHandDebug& d = fhd[i];
-                    const float hb = d.half;
-                    box(d.target, hb, D3DCOLOR_XRGB(255, 255, 255));
-                    if ((d.proxy - d.target).LengthSqr() > 0.25f)
-                        box(d.proxy, hb, D3DCOLOR_XRGB(255, 220, 0));
-                    line(d.chest, d.proxy, d.armBlocked ? D3DCOLOR_XRGB(255, 40, 40) : D3DCOLOR_XRGB(120, 160, 255));
+                    const bool off = (d.proxy - d.target).LengthSqr() > 0.01f;
+                    for (int k = 0; k < d.shape.n; ++k)
+                        box(d.proxy + d.shape.at[k], d.shape.half[k], off ? D3DCOLOR_XRGB(255, 220, 0) : D3DCOLOR_XRGB(255, 255, 255));
+                    if (off)
+                        box(d.target + d.shape.at[0], d.shape.half[0], D3DCOLOR_XRGB(255, 255, 255));
+                    line(d.chest, d.proxy + d.shape.at[0], d.armBlocked ? D3DCOLOR_XRGB(255, 40, 40) : D3DCOLOR_XRGB(120, 160, 255));
                 }
                 for (int hh = 0; hh < 2; ++hh)
                 {
