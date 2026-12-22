@@ -1127,6 +1127,11 @@ namespace
     // First-start setup wizard: the page shown, -1 = the normal panel. Set by the
     // game thread, read by the render thread's paint.
     std::atomic<int> g_Wiz{ -1 };
+    // GUNS page: no style is highlighted until the player picks one (user 2026-12-22:
+    // let them choose, no default). On the first start Next waits for the pick; "Run
+    // setup again" may keep the style it has.
+    std::atomic<bool> g_WizGunPicked{ false };
+    bool WizNeedsGunPick() { return g_Wiz == 3 && !g_WizGunPicked && !bmvr::g_VrWelcomeSeen; }   // 3 = kWizGuns
 
     // Left/right swapped in a label (left-handed mode: the gesture slots and
     // controller headings are by role, the words by side).
@@ -2451,6 +2456,7 @@ namespace
     // of its own, plus big choice cards and Back / Skip / Next. Clicks on rows
     // take the normal path, so a page and its tab cannot disagree.
     enum WizPage { kWizWelcome, kWizMovement, kWizComfort, kWizGuns, kWizControls, kWizReady, kWizPages };
+    static_assert(kWizGuns == 3, "WizNeedsGunPick");
     const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "MOVEMENT", "COMFORT", "GUNS", "CONTROLS", "READY" };
     const char* const kWizIntro[kWizPages] = {
         nullptr,   // WizIntro: names the pointing hand
@@ -2527,6 +2533,8 @@ namespace
             return bmvr::g_LeftHanded == first;   // left hand = left card (user 2026-12-22)
         if (c.page == kWizMovement)
             return bmvr::g_SnapTurning != first;
+        if (!g_WizGunPicked)
+            return false;
         const StyleSet* s = FindStyleSet("gunplay");
         const int at = s ? StyleIndex(*s) : -1;
         return at >= 0 && std::strcmp(s->presets[at].name, c.title) == 0;
@@ -2685,6 +2693,8 @@ namespace
         using namespace bmvr;
         if (IsGameValueKey(r.key))
             return r.f && *r.f == kEngUnread;   // not read (or the game no longer has it)
+        if (is({ "AimMarker" }))
+            return WizNeedsGunPick();   // the style picked sets it
         if (is({ "SnapTurnAngle" }))
             return !g_SnapTurning;
         if (is({ "TurnSpeed" }))
@@ -2850,7 +2860,7 @@ namespace
     }
     int WizElemAt(int page, int px, int py)
     {
-        return WizElemFind(page, [&](int, const RECT& r) { return px >= r.left && px < r.right && py >= r.top && py < r.bottom; });
+        return WizElemFind(page, [&](int e, const RECT& r) { return !(e == kWizNext && WizNeedsGunPick()) && px >= r.left && px < r.right && py >= r.top && py < r.bottom; });
     }
     float PanelHeightHu() { return kPanelWidthHu * static_cast<float>(TexH()) / kTexW; }
     // The panel grows with the tallest tab, so it moves back instead of making
@@ -3975,19 +3985,24 @@ namespace
                 lines(card.lines, x0 + 30, x1 - 20, (y0 + 92 + y1 - 16) / 2, 52, 36, false, kText, DT_LEFT);
                 return false;
             }
-            const bool main = e == kWizNext;
-            c.fill(x0, y0, x1, y1, hover ? kText : main ? kAmber : kBtn);
-            c.text(WizElemName(page, e), x0, y0, x1, y1, hover || main ? RGB(0, 0, 0) : e == kWizSkip ? kDim : kText,
-                main ? 40 : 34, true, DT_CENTER);
+            const bool wait = e == kWizNext && WizNeedsGunPick();
+            const bool main = e == kWizNext && !wait;
+            c.fill(x0, y0, x1, y1, hover ? kText : main ? kAmber : wait ? kDisabledBtn : kBtn);
+            c.text(WizElemName(page, e), x0, y0, x1, y1, hover || main ? RGB(0, 0, 0) : e == kWizSkip || wait ? kDim : kText,
+                e == kWizNext ? 40 : 34, true, DT_CENTER);
             return false;
         });
         if (page == kWizGuns)
         {
             const StyleSet* s = FindStyleSet("gunplay");
-            const bool custom = s && StyleIndex(*s) < 0;
-            c.text(custom ? "You have your own mix now. Picking a style replaces it."
-                          : "You can switch styles at any time, also in the middle of the game.",
-                40, kWizCardY + kWizCardH + 8, c.w - 40, kWizCardY + kWizCardH + 56, custom ? kAmber : kDim, 30, false, DT_LEFT);
+            const int at = s ? StyleIndex(*s) : -1;
+            const bool need = WizNeedsGunPick(), picked = g_WizGunPicked;
+            const bool custom = at < 0 && !need;
+            const std::string note = need ? "Pick the one that sounds like you. You can switch at any time, also in the middle of the game."
+                : custom ? "You have your own mix now. Picking a style replaces it."
+                : picked ? "You can switch styles at any time, also in the middle of the game."
+                : "You play with " + std::string(s->presets[at].name) + " now. Pick another one, or click Next to keep it.";
+            c.text(note.c_str(), 40, kWizCardY + kWizCardH + 8, c.w - 40, kWizCardY + kWizCardH + 56, custom || need ? kAmber : kDim, 30, false, DT_LEFT);
         }
         if (page == kWizWelcome)
         {
@@ -4803,6 +4818,7 @@ void VR::OpenSetupWizard(const char* why)
     if (wasOpen)
         SaveSettingsPanel();
     g_PickerRow = -1;
+    g_WizGunPicked = false;
     WizLayout(0, LayoutWant());   // built before the render thread can see the page
     g_Wiz = 0;
     if (wasOpen)
@@ -4860,6 +4876,8 @@ void VR::ShowSetupWizardPage(int page)
 void VR::ClickSetupWizard(int elem)
 {
     const int page = g_Wiz;
+    if (elem == kWizNext && WizNeedsGunPick())
+        return;
     Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
     if (elem == kWizBack)
     {
@@ -4908,6 +4926,7 @@ void VR::ClickSetupWizard(int elem)
         bmvr::g_SnapTurning = !bmvr::g_SnapTurning;
         break;
     default:
+        g_WizGunPicked = true;
         if (const StyleSet* s = FindStyleSet("gunplay"))
             for (size_t k = 0; k < s->presets.size(); ++k)
                 if (std::strcmp(s->presets[k].name, kWizCards[i].title) == 0)
