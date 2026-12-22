@@ -214,3 +214,9 @@
 # Requires stock campaign, multicore hand snapshot, native gloves, matched eye depth.
 # Does not require the legacy tracker, SourceMod, MetaMod, or Workshop models.
 # HevrNativeBody=true
+
+# Your body against loose things (crates, cans, chairs): half its width in cm (default 20).
+# The game uses a box 82 cm wide, which pushes them away before a hand gets there. You still
+# push what you walk into. Walls, doors and people keep the game's box.
+# Only with the developer row "Slim body against props" on (restart the game after switching it).
+#PropBodyRadiusCm=20

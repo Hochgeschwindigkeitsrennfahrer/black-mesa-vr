@@ -234,7 +234,7 @@ namespace bmvr
     bool g_TwoHandHoldWhileGrip = true;
     bool g_TwoHandGripToggle = false;
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
-    bool g_PickupPointing = false;    // developer row, off (user 2026-12-15: only some items, look not finished, walking over items takes them anyway)
+    bool g_PickupPointing = false;    // player row, off; the setup wizard asks (user 2026-12-22)
     bool g_PickupCarryGlow = false;   // player row, off (user 2026-12-13)
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;
@@ -755,6 +755,8 @@ namespace bmvr
     float g_RoomscaleCloserGapCm = 12.f; // developer row: distance kept to the desk with a button / lever / valve ahead
     float g_RoomscaleCloserPlainGapCm = 25.f; // developer row: ... without one (user 2026-12-22, headset-tuned: 12 was too close at metal railings)
     float g_RoomscaleCloserUseM = 2.f;   // developer row: how near that control has to be; 0 = always the plain gap
+    bool g_PropBodySlim = false;         // developer row, off (user 2026-12-22: next to the desk leaning work)
+    float g_PropBodyRadiusCm = 20.f;     // config.txt only (user 2026-12-22)
     bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
     int g_RoomscaleTrace = 0;
     float g_VmTunePitch = 0.f, g_VmTuneYaw = 0.f, g_VmTuneRoll = 0.f, g_VmTuneSupportCm = 0.f;
@@ -2261,6 +2263,14 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= 5.f && v <= 40.f)
                     g_RoomscaleCloserGapCm = v;
+            }
+            else if (std::strcmp(n, "PropBodySlim") == 0)
+                g_PropBodySlim = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PropBodyRadiusCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 0.f && v <= 60.f)
+                    g_PropBodyRadiusCm = v;
             }
             else if (std::strcmp(n, "RoomscaleCloserPlainGapCm") == 0)
             {

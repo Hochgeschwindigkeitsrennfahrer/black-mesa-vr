@@ -447,7 +447,7 @@ namespace bmvr
     // the crowbar stops and pivots about the hand instead of swinging through.
     extern bool g_WeaponCollision;
     // Items by pointing (vr_pickup.cpp): the item a Use hand points at in reach
-    // glows (reload-guide hologram) and Use takes it. Player row, on.
+    // glows (reload-guide hologram) and Use takes it. Player row and setup page, off.
     extern bool g_PickupPointing;
     // With it: physics props the game lets you carry glow the same way when
     // pointed at, and Use carries the lit one (the game's own carry). Player
@@ -1505,6 +1505,12 @@ namespace bmvr
     // were leaned through at the short gap). 0 m = always the plain gap.
     extern float g_RoomscaleCloserPlainGapCm;
     extern float g_RoomscaleCloserUseM;
+    // The body against loose props (user 2026-12-22: props were shoved away before a hand reached them): half its
+    // width; the game's box is 82 cm wide. It still shoves what it touches; walls keep the game's box
+    // (vr_body_radius.cpp). config.txt only; 0 = the game's box. Used from the next level load.
+    // Only with the developer row on (off by default; read at the game's start).
+    extern bool g_PropBodySlim;
+    extern float g_PropBodyRadiusCm;
     // Debug A/B (not saved, default on), report 2026-12-06 "sluggish/nauseating vs HL2VR": the body's
     // walk speed grows with the distance to the head (was a flat ~60 u/s within reach), and the view
     // only stops at deadzone + 10 cm when the body is blocked (wall), not while it is catching up
