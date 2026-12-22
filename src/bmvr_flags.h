@@ -935,8 +935,8 @@ namespace bmvr
     // that swing with the head. false = the game's blur.
     extern bool g_GodRayJitter;
     // God rays final pass measured on a level plane facing the light instead of
-    // in eye UV (src/vr_godrays.h GodRaySunPatchPs). Debug rows, both default
-    // off = the game's look:
+    // in eye UV (src/vr_godrays.h GodRaySunPatchPs). Developer rows, off = the
+    // game's look; DiscWorld default on, FadeWorld default off:
     // - GodRayDiscWorld (bmvr_godray_disc_world): the sun disc + its rim + the
     //   glow close to it, so it stays round off the view axis and does not turn
     //   with head roll. Also the suns and moons drawn other ways: the moon sprite
