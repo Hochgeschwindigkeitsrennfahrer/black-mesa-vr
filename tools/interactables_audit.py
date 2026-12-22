@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # interactables_audit.py: offline audit of every ladder, valve, lever, dial
 # knob, door, button, vent, charger and rail tram lever the VR hands can use, in every map of Black Mesa and the installed addons.
+# Also every sun and moon (kept round by the mod), with a spot to see it from.
 #
 #   python3 -I tools/interactables_audit.py [--game-root DIR] [--workshop DIR]
 #                                          [--json OUT.json] [--maps REGEX]
@@ -177,6 +178,7 @@ def axes(a):
 def add(a, b, s=1.0): return tuple(a[i] + b[i] * s for i in range(3))
 def sub(a, b): return tuple(a[i] - b[i] for i in range(3))
 def dot(a, b): return sum(a[i] * b[i] for i in range(3))
+def cross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 def length(a): return math.sqrt(dot(a, a))
 
 def ent_angles(e):
@@ -262,6 +264,8 @@ PREFERRED = {
     'bm:bm_c4a1a1:knob:P1_button',
     'bm:bm_c1a4a:tram lever:c1a4a_tram_prop',
     'bm:bm_c1a2c:lever:lever_rotate',
+    'bm:bm_c2a2c:sun or moon:moon', 'bm:bm_c1a3c:sun or moon:sun', 'bm:bm_c2a5a:sun or moon:sun',
+    'bm:bm_c4a1c:sun or moon:sun', 'bm:bm_c4a2a:sun or moon:sun', 'bm:bm_c4a3a1:sun or moon:sun',
 }
 
 PARENT_KIND = {'func_door': 'slide', 'func_movelinear': 'slide', 'func_door_rotating': 'swing', 'func_rotating': 'swing',
@@ -276,6 +280,7 @@ class Map:
     def __init__(self, game, name, b, tables):
         self.game, self.name = game, name
         self.rung_tab, self.wheels, self.lever_tab = tables
+        self.bsp = b
         self.ents = list(entities(b))
         self.props = list(staticprops(b))
         self.brushes = brush_models(b)
@@ -850,6 +855,182 @@ class Map:
             else:
                 self.item('lever', d, grip, 'check' if reasons else 'ok', reasons, info)
 
+    # ---- suns and moons (panel "Round suns and moons": vr_godrays.cpp, hooks.cpp)
+    def suns(self):
+        by = {}
+        for e in self.ents:
+            c = e.get('classname', '')
+            if c == 'newLight_Dir' and e.get('enablegodrays') == '1':
+                by.setdefault('light', e)
+            elif c == 'env_lensflare' and e.get('flaretype') == '1':
+                by.setdefault('flare', e)
+            elif c == 'env_sun':
+                by.setdefault('glow', e)
+            elif c == 'info_particle_system' and e.get('effect_name', '').lower() == 'oar_nightsky_moon':
+                by.setdefault('moon', e)
+        light, flare, glow, moon = (by.get(k) for k in ('light', 'flare', 'glow', 'moon'))
+        disc = light is not None and float(light.get('diskradius', '0') or 0) > 0
+        if not (moon or flare or disc or glow):
+            return
+        # The way to the sun: against the light's / flare's own angles.
+        src = flare or (light if light and (disc or moon) and any(ent_angles(light)) else None) or glow or light or moon
+        a = ent_angles(src)
+        pitch = float(glow.get('pitch') or a[0]) if src is glow else a[0]
+        up = abs((pitch + 180) % 360 - 180)   # mappers mix signs; no sun shines from below
+        yaw = math.radians((a[1] + 180) % 360)
+        el = math.radians(up)
+        d = (math.cos(el) * math.cos(yaw), math.cos(el) * math.sin(yaw), math.sin(el))
+        name = 'moon' if moon else 'sun'
+        parts = [t for t, on in (('moon sprite', moon), ('god ray disc, radius %s' % (light or {}).get('diskradius'), disc),
+                                 ('sun flare layers', flare), ('glow sprite (env_sun)', glow)) if on]
+        xen = flare is not None and re.match(r'(bm_c4|bm_c5|bs_c4|as_c6)', self.name)
+        if moon:
+            key, label = 'sky:moon', 'Moon at the rocket launch'
+        elif xen and self.name.startswith('bm_c4a2'):
+            key, label = 'sky:gonarch', 'Xen sun, Gonarch maps'
+        elif xen and self.name.startswith(('bm_c4a3', 'bm_c5')):
+            key, label = 'sky:interloper', 'Xen sun, Interloper maps'
+        elif xen:
+            key, label = 'sky:xen', 'Xen sun, first Xen maps'
+        elif flare or not disc:
+            key, label = 'sky:addon', 'Surface sun with a flare or a glow sprite, addons'
+        elif up < 30:
+            key, label = 'sky:low', 'Surface sun low over the horizon'
+        else:
+            key, label = 'sky:high', 'Surface sun high in the sky'
+        spot, clear = SKY_SPOTS.get(self.name), True
+        if not spot:
+            spot, clear = SkyView(self).best(d)
+        info = ['drawn as: ' + ', '.join(parts), 'look %.0f deg up' % up]
+        if not clear:
+            info.append('no spot with a clear view found: fly up with noclip')
+        eye = add(spot, (0, 0, 64))
+        self.item('sun or moon', dict(src, targetname=name), eye, 'check', [('%s, kept round by the mod' % name,
+                  group(key, label, 'Look at it, then turn and tilt your head until it is near the edge of the view. It must stay round and level.',
+                        'DEBUG > GOD RAYS (developer rows) > Round suns and moons. Off = as in the flat game, to compare.'))], info, stand=spot)
+        self.items[-1]['look'] = [round(v) for v in add(eye, d, 20000.0)]
+
+# Standing spots with the sun in view, seen in a headless run.
+SKY_SPOTS = {'bm_c2a2c': (-370, -1582, 58), 'bm_c4a2a': (-296, 1830, 3163), 'bm_c4a3a1': (-7680, 0, -94)}
+
+class SkyView:
+    """Floor spots of a map (nodes, items, starts) from which a direction ends
+    in the sky. World brushes and displacements only: props are not looked at."""
+    def __init__(self, m):
+        up = lambda i, f: list(struct.iter_unpack(f, lump(m.bsp, i)))
+        self.ents = m.ents
+        self.planes, self.nodes, self.leaves = up(1, '<4fi'), up(5, '<3i6h2H2h'), up(10, '<ihH6h4Hhh')
+        self.leafbrushes = [x[0] for x in up(17, '<H')]
+        self.brushes, self.sides = up(18, '<3i'), up(19, '<Hhhh')
+        self.texflags = [x[0] for x in up(6, '<64xi4x')]
+        verts, edges, surf = up(3, '<3f'), up(12, '<2H'), up(13, '<i')
+        faces, dv = up(7, '<HBBihhhh40x'), up(33, '<5f')
+        self.disps = []
+        for x in up(26, '<3f6iH138x'):
+            start, first, power, face = x[:3], x[3], x[5], faces[x[9]]
+            c = [verts[edges[s][0] if s >= 0 else edges[-s][1]] for (s,) in surf[face[3]:face[3] + 4]]
+            k = min(range(4), key=lambda i: length(sub(c[i], start)))
+            c, n, g = c[k:] + c[:k], 2 ** power, []
+            for i in range(n + 1):
+                l, r = add(c[0], sub(c[1], c[0]), i / n), add(c[3], sub(c[2], c[3]), i / n)
+                for j in range(n + 1):
+                    v = dv[first + i * (n + 1) + j]
+                    g.append(add(add(l, sub(r, l), j / n), v[:3], v[3]))
+            mid = tuple((min(p[i] for p in g) + max(p[i] for p in g)) / 2 for i in range(3))
+            self.disps.append((mid, max(length(sub(p, mid)) for p in g), n, g))
+
+    def clip(self, brush, o, d):
+        """Entry distance of a ray into a solid brush and the side it hits."""
+        first, num, contents = self.brushes[brush]
+        if not contents & 1:
+            return None
+        t0, t1, hit = 0.0, 1e9, None
+        for s in self.sides[first:first + num]:
+            p = self.planes[s[0]]
+            dist, dn = dot(p, o) - p[3], dot(p, d)
+            if abs(dn) < 1e-9:
+                if dist > 0:
+                    return None
+            elif dn < 0:
+                if -dist / dn > t0:
+                    t0, hit = -dist / dn, s
+            else:
+                t1 = min(t1, -dist / dn)
+            if t0 > t1:
+                return None
+        return t0, hit
+
+    def sky(self, o, d):
+        stack, tested, best = [(0, 0.0, 60000.0)], set(), (1e9, None)
+        while stack:
+            n, a, b = stack.pop()
+            if a > best[0]:
+                continue
+            if n < 0:
+                leaf = self.leaves[-1 - n]
+                for x in self.leafbrushes[leaf[11]:leaf[11] + leaf[12]]:
+                    if x not in tested:
+                        tested.add(x)
+                        h = self.clip(x, o, d)
+                        if h and h[0] < best[0]:
+                            best = h
+                continue
+            nd = self.nodes[n]
+            p = self.planes[nd[0]]
+            dist, dn = dot(p, o) - p[3], dot(p, d)
+            da, db = dist + dn * a, dist + dn * b
+            near, far = (nd[1], nd[2]) if da >= 0 else (nd[2], nd[1])
+            if da * db < 0:
+                t = -dist / dn
+                stack += [(far, t, b), (near, a, t)]
+            else:
+                stack.append((near, a, b))
+        side = best[1]
+        if not side or side[1] < 0 or not self.texflags[side[1]] & 6:   # SURF_SKY | SURF_SKY2D
+            return False
+        for mid, rad, n, g in self.disps:
+            m = sub(mid, o)
+            t = dot(m, d)
+            if t < -rad or dot(m, m) - t * t > rad * rad:
+                continue
+            for i in range(n):
+                for j in range(n):
+                    q = i * (n + 1) + j
+                    for A, B, C in ((g[q], g[q + 1], g[q + n + 2]), (g[q], g[q + n + 2], g[q + n + 1])):
+                        e1, e2, s = sub(B, A), sub(C, A), sub(o, A)
+                        h = cross(d, e2)
+                        det = dot(e1, h)
+                        if abs(det) < 1e-9:
+                            continue
+                        u, w = dot(s, h) / det, cross(s, e1)
+                        v = dot(d, w) / det
+                        if u >= 0 and v >= 0 and u + v <= 1 and 0 < dot(e2, w) / det < best[0]:
+                            return False
+        return True
+
+    def best(self, d):
+        """(floor position, sun in view): the widest open sky around the sun wins."""
+        at = lambda want: [vec(e.get('origin')) for e in self.ents if want(e.get('classname', ''))]
+        spots = at(lambda c: c in ('info_player_start', 'info_node') or c.startswith(('item_', 'weapon_'))) \
+            or at(lambda c: c in ('env_cubemap', 'info_landmark')) or [(0.0, 0.0, 0.0)]
+        flat = math.hypot(d[0], d[1]) or 1.0
+        l = (-d[1] / flat, d[0] / flat, 0.0)
+        u = cross(d, l)
+        rays = [d]
+        for x, y in ((.05, 0), (-.05, 0), (0, .05), (0, -.05), (.25, 0), (-.25, 0), (0, .25), (.25, .25), (-.25, .25)):
+            r = add(add(d, l, x), u, y)
+            rays.append(tuple(v / length(r) for v in r))
+        top = (0, spots[0])
+        for p in spots[::max(1, len(spots) // 150)]:
+            o, n = add(p, (0, 0, 64)), 0
+            if self.sky(o, d):
+                n = 1 + sum(self.sky(o, r) for r in rays[1:])
+            if n > top[0]:
+                top = (n, p)
+            if n == len(rays):
+                break
+        return add(top[1], (0, 0, 2)), top[0] > 0
+
 # ---------------------------------------------------------------- main
 GAME_ORDER = ['bm', 'bs', 'hc']
 
@@ -886,7 +1067,7 @@ def main():
     for game, name, load in maps:
         try:
             m = Map(game, name, load(), tables)
-            m.ladders(); m.valves(); m.levers(); m.knobs(); m.doors(); m.buttons(); m.vents(); m.chargers(); m.trams()
+            m.ladders(); m.valves(); m.levers(); m.knobs(); m.doors(); m.buttons(); m.vents(); m.chargers(); m.trams(); m.suns()
             items += m.items
         except Exception as ex:   # one broken map must not stop the audit
             errors.append('%s/%s: %s' % (game, name, ex))
