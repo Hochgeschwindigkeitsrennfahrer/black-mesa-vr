@@ -2496,14 +2496,14 @@ namespace
         { kWizMovement, "Smooth turning", "The stick turns you evenly, as in a flat game.\nCan feel uneasy if you are new to VR." },
         { kWizMovement, "Snap turning", "Each flick of the stick turns you in one step.\nEasier on the stomach." },
         { kWizGuns, "Arcade", "Reload with a button press.\nRed dot to aim with.\nNothing to learn, all action." },
-        { kWizGuns, "Casual", "Reload by hand, made easy:\nguides show the next step and\nmagazines slot in readily.\nRed dot to aim with." },
-        { kWizGuns, "Simulation", "Every step by hand, with guides:\nmagazines need a precise fit, you\nwork the bolts and slides yourself.\nAim with the gun's own sights." },
+        { kWizGuns, "Casual", "Magazines, bolts and pumps by\nhand, but forgiving: parts fit easily\nand your hand only grabs them\nwhen a reload needs it.\nRed dot to aim with." },
+        { kWizGuns, "Simulation", "The same steps, but strict:\nmagazines need a precise fit, and\nyou can grab the bolt or magazine\nany time, also by accident.\nAim with the gun's own sights." },
     };
     constexpr int kWizCardCount = static_cast<int>(sizeof(kWizCards) / sizeof(kWizCards[0]));
     // Hover ids of what is not a row: kWizElem + card index, and the bottom buttons.
     constexpr int kWizElem = 2000, kWizBack = 2100, kWizSkip = 2101, kWizNext = 2102;
     constexpr int kWizIntroY = kHeaderPx + 4;
-    constexpr int kWizCardY = kContentTop + 32, kWizCardH = 340;
+    constexpr int kWizCardY = kContentTop + 32, kWizCardH = 384;
     constexpr int kWizRowPitch = 112;
     constexpr int kWizNavH = 88;
     // READY page: "<button>" + what it does; filled on the game thread when the page opens.
