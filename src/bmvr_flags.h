@@ -446,7 +446,7 @@ namespace bmvr
     // the crowbar stops and pivots about the hand instead of swinging through.
     extern bool g_WeaponCollision;
     // Items by pointing (vr_pickup.cpp): the item a Use hand points at in reach
-    // glows (reload-guide hologram) and Use takes it. Player row, on.
+    // glows (reload-guide hologram) and Use takes it. Player row and setup page, off.
     extern bool g_PickupPointing;
     // With it: physics props the game lets you carry glow the same way when
     // pointed at, and Use carries the lit one (the game's own carry). Player

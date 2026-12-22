@@ -752,6 +752,19 @@ void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, co
     }
 }
 
+// The first prop that can be pushed in a box's way.
+bool VR::TracePushProps(const Vector& from, const Vector& to, float half, CGameTrace& tr) const
+{
+    PushPropsFilter filter(this);
+    const Vector h(half, half, half);
+    Ray_t ray;
+    ray.Init(from, to, h * -1.f, h);
+    tr = CGameTrace{};
+    tr.fraction = 1.f;
+    TraceRayProps(ray, kPushMask, &filter, &tr);
+    return tr.m_pEnt && (tr.startsolid || tr.fraction < 1.f);
+}
+
 void VR::PushPropsWithPart(const Vector& a, const Vector& b, const Vector& a0, const Vector& b0, float half,
     vr::ETrackedControllerRole role)
 {
@@ -768,16 +781,7 @@ void VR::PushPropsWithPart(const Vector& a, const Vector& b, const Vector& a0, c
     const Vector va = (a - a0) * inv, vb = (b - b0) * inv;
     if (va.Length() > kMaxPartSpeed || vb.Length() > kMaxPartSpeed)
         return;
-    PushPropsFilter filter(this);
-    const Vector h(half, half, half);
-    auto trace = [&](const Vector& from, const Vector& to, CGameTrace& tr) {
-        Ray_t ray;
-        ray.Init(from, to, h * -1.f, h);
-        tr = CGameTrace{};
-        tr.fraction = 1.f;
-        TraceRayProps(ray, kPushMask, &filter, &tr);
-        return tr.m_pEnt && (tr.startsolid || tr.fraction < 1.f);
-    };
+    auto trace = [&](const Vector& from, const Vector& to, CGameTrace& tr) { return TracePushProps(from, to, half, tr); };
     // The contact on the prop's surface: the box centre where it stopped, out
     // by its half size against the normal (inside it: where it started).
     auto hit = [&](const CGameTrace& t, const Vector& from, const Vector& v) {
@@ -862,20 +866,11 @@ int VR::HeldPropContacts(const WeaponSweepShape& shape, const HeldWeaponPose& he
     }
     if (!PropsNearParts(da, db, da, db, n))
         return 0;
-    PushPropsFilter filter(this);
     int count = 0;
     for (int i = 0; i < n; ++i)
     {
         const float half = shape.half[i] * CollisionBoxScale();
-        const Vector h(half, half, half);
-        auto trace = [&](const Vector& from, const Vector& to, CGameTrace& tr) {
-            Ray_t ray;
-            ray.Init(from, to, h * -1.f, h);
-            tr = CGameTrace{};
-            tr.fraction = 1.f;
-            TraceRayProps(ray, kPushMask, &filter, &tr);
-            return tr.m_pEnt && (tr.startsolid || tr.fraction < 1.f);
-        };
+        auto trace = [&](const Vector& from, const Vector& to, CGameTrace& tr) { return TracePushProps(from, to, half, tr); };
         const Vector ra = reach(sa[i]), rb = reach(sb[i]);
         if (ra.LengthSqr() < 0.01f && rb.LengthSqr() < 0.01f)
             continue;

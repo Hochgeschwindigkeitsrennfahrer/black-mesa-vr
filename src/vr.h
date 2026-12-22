@@ -2305,6 +2305,7 @@ public:
     // The parts of a hand (bit = part) with anything the trace finds near them, a finger at a time.
     template <class Touches> static unsigned HandPartsNear(const HandShape& hand, const Vector* before, const Vector& from,
         const Vector& to, float margin, Touches&& touches);
+    bool TracePushProps(const Vector& from, const Vector& to, float half, CGameTrace& tr) const;
     void TraceRayProps(const Ray_t& ray, unsigned int mask, CTraceFilter* filter, CGameTrace* tr) const;
     std::atomic<int> m_RagdollPropCount{ 0 };
     DWORD m_PushThreadId = 0;

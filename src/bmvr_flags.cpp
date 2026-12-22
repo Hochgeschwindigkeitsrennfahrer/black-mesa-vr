@@ -233,7 +233,7 @@ namespace bmvr
     bool g_TwoHandHoldWhileGrip = true;
     bool g_TwoHandGripToggle = false;
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
-    bool g_PickupPointing = false;    // developer row, off (user 2026-12-15: only some items, look not finished, walking over items takes them anyway)
+    bool g_PickupPointing = false;    // player row, off; the setup wizard asks (user 2026-12-22)
     bool g_PickupCarryGlow = false;   // player row, off (user 2026-12-13)
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;

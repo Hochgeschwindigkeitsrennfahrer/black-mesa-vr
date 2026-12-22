@@ -1200,50 +1200,6 @@ public:
     static inline uint32_t kLensflareElementRva = 0x2251B0; // beta 27526170 (was 0x224540)
     static inline uint32_t kClientMaterialsPtrRva = 0x706EE0; // beta 27526170 (was 0x705C18)
 
-    // The player's body against loose props (src/vr_body_radius.cpp). Traced in stable 26768221
-    // (bms\\bin\\server.dll, 2026-12-22); the beta's DLL was not at hand, so these are not newest-build
-    // constants: each function is taken at its stable RVA or, in another build, at the one place its
-    // bytes are found (else the feature is off, logged).
-    // TODO at the next port: beta RVAs, as constants in gen_offset_checks.MODULES.
-    struct ServerSig { const char* name; int rva; const char* bytes; };
-    // CBasePlayer::InitVCollision(origin, velocity), ret 8: VPhysicsDestroyObject, returns under
-    // sv_turbophysics, then PhysCreateBbox twice (standing, crouched hull from the view vectors) into
-    // SetupVPhysicsShadow (0x235030, "player_stand" / "player_crouch"), whose only caller it is.
-    static constexpr ServerSig kSigInitVCollision{ "InitVCollision", 0x22EDA0,
-        "55 8B EC 83 EC 34 57 8B F9 8B 07 FF 90 ? ? ? ? A1 ? ? ? ? B9 ? ? ? ? FF 50 2C 85 C0 0F 85 58 01 00 00" };
-    // PhysCreateBbox(mins, maxs), cdecl: copies both, IPhysicsCollision +0x74 (BBoxToCollide).
-    static constexpr ServerSig kSigPhysCreateBbox{ "PhysCreateBbox", 0x21C620,
-        "55 8B EC 83 EC 18 8B 4D 08 8D 55 F4 56 52 8D 55 E8 8B 01 89 45 E8 8B 41 04 89 45 EC 8B 41 08 8B 4D 0C 89 45 F0 52 8B 01 89 45 F4" };
-    // CGameMovement (CBlackMesaGameMovement vtable 0x6ACC60, vtable_slots.py). LockTraceFilter(group),
-    // slot 74: the next of 8 static filters, set to skip the player; UnlockTraceFilter (slot 75,
-    // 0x1A9710) only counts down and clears the caller's pointer. Only the next two and
-    // CategorizePosition (0x1A1080, its quadrant test) lock one.
-    static constexpr ServerSig kSigLockTraceFilter{ "LockTraceFilter", 0x1A6F90,
-        "55 8B EC 8B 15 ? ? ? ? 83 FA 08 7C 06 33 C0 5D C2 04 00 8D 04 92 42 56 8D 34 85 ? ? ? ? 89 15 ? ? ? ? 8B 41 08 8B 50 04" };
-    // TracePlayerBBox(start, end, mask, group, trace_t*), slot 15, ret 0x14: a box ray from
-    // GetPlayerMins / GetPlayerMaxs (slots 13, 14, called through the vtable) and a locked filter.
-    static constexpr ServerSig kSigTracePlayerBBox{ "TracePlayerBBox", 0x1A8940,
-        "53 8B DC 83 EC 08 83 E4 F0 83 C4 04 55 8B 6B 04 89 6C 24 04 8B EC 83 EC 7C 56 8B F1 C7 45 D0 00 00 00 00 8D 4D F0 51 8B CE 8B 06 FF 86 ? ? ? ? 8B 40 38 FF D0 50 8B 06 8D 4D E4 51 8B CE 8B 40 34 FF D0 50 FF 73 0C 8D 4D 90 FF 73 08" };
-    // TestPlayerPosition(CBaseHandle* ret, pos, group, trace_t*), slot 71, ret 0x10: the same box in
-    // place; contents (+0x30) & PlayerSolidMask (slot 16) and m_pEnt (+0x4C): its GetRefEHandle
-    // (vtable +8), else -1.
-    static constexpr ServerSig kSigTestPlayerPosition{ "TestPlayerPosition", 0x1A8820,
-        "53 8B DC 83 EC 08 83 E4 F0 83 C4 04 55 8B 6B 04 89 6C 24 04 8B EC 83 EC 78 56 57 8B F9 C7 45 D0 00 00 00 00 8D 4D F0 51 8B CF 8B 07 FF 87 ? ? ? ? 8B 40 38 FF D0 50 8B 07 8D 4D E4 51 8B CF 8B 40 34 FF D0 50 8B 43 0C" };
-    // GetPlayerMins / GetPlayerMaxs(Vector* ret): player at this+4, crouched or not, view vectors
-    // (+0x48 / +0x54 crouched) x the model scale.
-    static constexpr ServerSig kSigGetPlayerMins{ "GetPlayerMins", 0x1A60B0,
-        "55 8B EC 83 EC 10 8B 49 04 8B 81 ? ? ? ? F3 0F 10 81 ? ? ? ? C1 E8 03 F3 0F 11 45 FC A8 01 74 44 8B 0D ? ? ? ? 8B 01 FF 50 7C F3 0F 10 4D FC 8B C8 8B 45 08 F3 0F 10 41 48" };
-    static constexpr ServerSig kSigGetPlayerMaxs{ "GetPlayerMaxs", 0x1A5F10,
-        "55 8B EC 83 EC 10 8B 49 04 8B 81 ? ? ? ? F3 0F 10 81 ? ? ? ? C1 E8 03 F3 0F 11 45 FC A8 01 74 44 8B 0D ? ? ? ? 8B 01 FF 50 7C F3 0F 10 4D FC 8B C8 8B 45 08 F3 0F 10 41 54" };
-    // UTIL_TraceEntity(entity, start, end, mask, ignore, group, trace_t*), cdecl: a CTraceFilterEntity
-    // (vtable 0x67478C) and enginetrace +0x24 (SweepCollideable). The player's VPhysicsShadowUpdate
-    // (0x2373E0) calls it five times with group 8 and puts the player at the shadow when it starts solid.
-    static constexpr ServerSig kSigTraceEntity{ "UTIL_TraceEntity", 0x2B95F0,
-        "55 8B EC 83 EC 20 56 8B 75 08 8B CE 57 8B 06 FF 50 0C 8B 4D 1C 8B F8 89 4D E8 8B CE 89 75 E4 C7 45 EC 00 00 00 00 C7 45 E0" };
-    // CTraceFilterEntity::ShouldHitEntity(IHandleEntity*, mask), slot 0 of 0x67478C.
-    static constexpr ServerSig kSigEntityFilterHit{ "CTraceFilterEntity::ShouldHitEntity", 0x2B7B90,
-        "55 8B EC 53 8B 5D 08 56 8B F1 8B 0D ? ? ? ? 57 53 8B 01 8B 40 0C FF D0 84 C0 75 6A 8B 03 8B CB FF 50 14 8B F8 85 FF" };
-
     Offset ProcessUsercmds{ "server.dll", 0x533A20,
         "55 8B EC B8 ? ? ? ? E8 ? ? ? ? A1 ? ? ? ? 33 C5 89 45 FC 8B 45 0C 8B 55 08", 0, true };
 
