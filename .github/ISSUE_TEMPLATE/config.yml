@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Install guide
+    url: https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr#install
+    about: Every install step, including launch options and OpenXR runtime.
+  - name: Known issues
+    url: https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr#known-issues
+    about: Problems we already know about.
