@@ -1,0 +1,44 @@
+#pragma once
+// The control lever of Black Mesa's orange rail trams (prop_train_awesome,
+// oar_awesome_tram.mdl) worked by hand (bmvr::g_PhysicalTramLever, vr_tram.cpp).
+// Grab, glove and release are the levers' (vr_valves.cpp); this part knows the
+// lever, the hands in the tram's own frame, and the tram's speed.
+#include "sdk.h"
+
+class Game;
+class C_BaseEntity;
+
+namespace TramLever
+{
+    constexpr const char* kModel = "oar_awesome_tram.mdl";   // also the lever_tune key
+
+    // The lever as last drawn, in the world (this frame's drawn tram).
+    struct Pose
+    {
+        int index = 0;             // the tram prop (server = client entity index)
+        Vector pivot{}, axis{};    // turning point and axis (unit)
+        Vector grip{}, out{}, bar{};   // middle of the T bar, pivot -> bar, along the bar (units)
+        Vector hF{}, hR{}, hU{};   // the tram's axes
+        QAngle ang{};
+        bool stuck = false;        // the game has the controls off: held, but does not move
+    };
+    enum class Feel { None, Notch, Neutral, Locked };
+
+    bool Now(Game* game, Pose& p);              // false: no tram lever near
+    float HandDist(int hand);                   // controller to grip point; big when unknown
+    void Grab(int hand);                        // the hand now works the lever
+    void Release(int hand);
+    bool TakenOver();                           // the game changed the speed itself: the hands let go (read once)
+    Feel TakeFeel(int hand);                    // haptic since the last call
+
+    // Each frame (hooks.cpp SnapHeldDoor): the hands against the tram as it is
+    // drawn now, then the lever. hands[h] valid only with ok[h].
+    // body = the player position the view and hands are built from.
+    // Returns the tram prop when its lever changed (its bones need rebuilding).
+    C_BaseEntity* Frame(Game* game, bool newPoses, const Vector& body, const Vector hands[2], const bool ok[2]);
+    // The game has just posed a tram's lever from its speed: ours goes over it.
+    void AfterGamePose(void* clientEnt);
+
+    // Between server ticks: find trams, read and set the speed.
+    void ServerTick(Game* game, void* player, bool on);
+}

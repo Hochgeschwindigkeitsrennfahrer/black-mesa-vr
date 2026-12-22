@@ -1684,8 +1684,16 @@ namespace
         if (now - s_logMs[h] > 2000)
         {
             s_logMs[h] = now;
-            Game::logMsg("Ladder hand wrap: %s glove turned %.0f deg onto the rung, curl centre moved %.1f units",
-                rightHand ? "right" : "left", std::acos(std::clamp(cs, -1.f, 1.f)) * 57.2958f, (rung - c).Length());
+            // Wrist -> middle knuckle before and after, for a hand that looks wrong on a bar.
+            Vector w0(M[0][3], M[1][3], M[2][3]);
+            Vector fw = p[2] - w0;
+            VectorNormalize(fw);
+            const Vector fa(R[0][0] * fw.x + R[0][1] * fw.y + R[0][2] * fw.z, R[1][0] * fw.x + R[1][1] * fw.y + R[1][2] * fw.z,
+                R[2][0] * fw.x + R[2][1] * fw.y + R[2][2] * fw.z);
+            Game::logMsg("Ladder hand wrap: %s glove turned %.0f deg onto the rung, curl centre moved %.1f units; axis (%.2f %.2f %.2f), "
+                "knuckle line (%.2f %.2f %.2f), wrist to knuckles (%.2f %.2f %.2f) -> (%.2f %.2f %.2f)",
+                rightHand ? "right" : "left", std::acos(std::clamp(cs, -1.f, 1.f)) * 57.2958f, (rung - c).Length(), axis.x, axis.y, axis.z,
+                a.x, a.y, a.z, fw.x, fw.y, fw.z, fa.x, fa.y, fa.z);
         }
     }
 
@@ -3202,6 +3210,11 @@ bool BmVrGloves::DrawForEye(
                         rel[j][2 * 4 + c] = col.Dot(cu);
                     }
                 }
+                static bool s_doorWas = false;
+                static int s_doorLogs = 0;
+                if (doorHeld != s_doorWas && s_doorLogs++ < 20)
+                    Game::logMsg("Off hand for the game: anchored to the held handle %d (bar %.2f %.2f %.2f)", doorHeld ? 1 : 0, dF.x, dF.y, dF.z);
+                s_doorWas = doorHeld;
                 EngineOffHand::Publish(rightHand ? 1 : 0, rel, doorHeld ? EngineOffHand::kDoorHandle : knob ? EngineOffHand::kXbowKnob
                     : gunWrist ? EngineOffHand::kGunWrist : magHeld ? EngineOffHand::kGunMag : EngineOffHand::kController);
             }

@@ -310,6 +310,27 @@ public:
     // 0x1055F21C) carry offset 0x968. The held door's handle drawn at the hand
     // (hooks.cpp SnapHeldDoor), written after the frame's interpolation.
     static constexpr int kC_BaseAnimating_Cycle = 0x968;
+    // client.dll C_BaseEntity::GetAbsOrigin / GetAbsAngles, primary vtable slots 9 / 10 (vtable_slots.py 2026-12-22):
+    // both call CalcAbsolutePosition (0x99E10) and return this+0x264 / +0x270. For a parented entity (a rail tram's
+    // prop) kCBaseEntity_AbsOrigin / AbsAngles above hold the offset from the parent, so use these.
+    static constexpr uint32_t kClientGetAbsOriginRva = 0x9BF40;
+    static constexpr uint32_t kClientGetAbsAnglesRva = 0x9BF30;
+    static constexpr int kC_BaseEntity_GetAbsOriginVt = 0x24;
+    static constexpr int kC_BaseEntity_GetAbsAnglesVt = 0x28;
+    // C_BaseAnimating m_flPoseParameter[] (client.dll, stable 26768221, 2026-12-22): SetPoseParameter(hdr, index, value)
+    // 0x90230 stores the 0..1 value with movss [edi+esi*4+0x7C4], xmm0 at 0x9025F (vr_tram.cpp compares those bytes).
+    static constexpr int kC_BaseAnimating_PoseParameters = 0x7C4;
+    static constexpr uint32_t kClientSetPoseParameterStoreRva = 0x9025F;
+    // client.dll C_OAR_Awesome_Train, primary vtable slot 228 (2026-12-22): sets the rail tram's sequence and its
+    // "turn_speed" / "turn_lever" pose parameters from the tram's m_flSpeed / m_maxSpeed. Hooked: the hand-held lever
+    // goes over it. thiscall, no arguments.
+    static constexpr uint32_t kClientTramPoseRva = 0x220040;
+    // server.dll CFuncTrackTrain (stable 26768221, 2026-12-22). m_flDesiredSpeed: SendProp push 0x404 at 0x3215E9.
+    // Driver (raw player pointer): stored by CFuncTrackTrain::Use (0x2A1E00) at 0x2A1F5E, mov [esi+0x428], eax; the
+    // tram prop's think (0x3456E0) stops the tram when that player is off it and 128 u away.
+    static constexpr int kServerTrackTrain_DesiredSpeed = 0x404;
+    static constexpr int kServerTrackTrain_Owner = 0x428;
+    static constexpr uint32_t kServerTrackTrainOwnerStoreRva = 0x2A1F5E;
     static constexpr int kIPhysicsObject_SetVelocityVt = 0xC4;
     static constexpr int kIPhysicsObject_GetVelocityVt = 0xCC;
     static constexpr int kCPhysicsObject_SetVelocity_VPhysics = 0x1AD20;

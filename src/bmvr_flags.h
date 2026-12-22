@@ -1349,6 +1349,8 @@ namespace bmvr
     // Physical levers (player row, beta, default on; own toggle since
     // 2026-12-08): lever handles pulled by hand.
     extern bool g_PhysicalLevers;
+    // With physical levers: the orange rail trams' speed lever too (developer row, default on; vr_tram.cpp, 2026-12-22).
+    extern bool g_PhysicalTramLever;
     // Physical doors (player row, BETAS, default off; first pass 2026-12-18,
     // vr_valves.cpp): grip a door's lever handle, push it down, then swing
     // the door by hand; it stays where it is let go. Single prop doors with

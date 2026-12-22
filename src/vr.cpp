@@ -14,6 +14,7 @@
 #include "game.h"
 #include "sdk.h"
 #include "offsets.h"
+#include "vr_tram.h"
 #include "MinHook.h"
 #include "d3d9_vr.h"
 #include "bmvr_glowtrace.h"
@@ -16278,6 +16279,24 @@ bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
         p = snap->door[h];
         return true;
     }
+    if (m_ValvePin[h].valid && m_ValvePin[h].tram)
+    {
+        TramLever::Pose t;
+        if (!TramLever::Now(m_Game, t) || t.index != m_ValvePin[h].index)
+            return false;
+        p.index = t.index;
+        p.hinge = t.pivot;
+        p.ang = t.ang;
+        p.grip = t.grip;
+        p.out = t.out;
+        // Palm down (user 2026-12-22): the bar runs toward the thumb, so toward the player's
+        // middle. The tilt round the bar stays the controller's, as on rungs and the power
+        // switch. Both hands on it: side by side.
+        p.bar = h == 0 ? t.bar * -1.f : t.bar;
+        if (m_ValvePin[1 - h].valid && m_ValvePin[1 - h].tram)
+            p.grip = p.grip - p.bar * 2.f;
+        return true;
+    }
     if (!m_ValvePin[h].valid || !m_ValvePin[h].door)
         return false;
     Vector hand{};
@@ -21399,7 +21418,7 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
         Vector target = valve.world;
         // Door: on its handle as drawn this frame (client prediction).
         HeldDoorPose door;
-        if (valve.door && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
+        if ((valve.door || valve.tram) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
             target = door.grip;
         Vector dv = target - handWorld;
         if (dv.LengthSqr() > 32.f * 32.f)
@@ -21526,7 +21545,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         point = valve.rim;
         // Door: the handle as drawn this frame (client prediction, HeldDoorNow).
         Vector leverOut = valve.leverOut, leverBar = valve.leverBar;
-        if (valve.door)
+        if (valve.door || valve.tram)
         {
             const int h = physicalLeft ? 0 : 1;
             HeldDoorPose door;
@@ -21550,6 +21569,8 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // hand 180 degrees on the handle). It turns with handle and door.
             *wheelAxis = valve.door ? leverOut : valve.wheelAxis;
         }
+        if (valve.tram && eitherWay)
+            *eitherWay = false;   // one way round only: the bar runs toward the thumb
         // Lever (user 2026-12-07: fine at the bottom, the fist went into the
         // big power switch handle halfway and at the top): the fist's centre
         // moved in the player's view frame at the handle, turned / tilted,
@@ -21603,7 +21624,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // points the other way there: one tuning put the fist above the
             // handle on one face and below it on the other (user 2026-12-18).
             // Across = the way the handle presses down on both faces.
-            if (valve.door && valve.doorSide == 1)
+            if ((valve.door && valve.doorSide == 1) || (valve.tram && !physicalLeft))
                 across *= -1.f;
             point += leverBar * (g.along * u) + leverOut * (g.barOut * u) + across * (g.barAcross * u);
             // Bar line direction (user 2026-12-08: the breaker handle's bar

@@ -1550,6 +1550,7 @@ public:
         float doorHandYaw = 0.f;   // the hand's yaw about the hinge at this tick
         float doorClosedYaw = 0.f, doorLo = 0.f, doorHi = 0.f, doorPitch = 0.f, doorRoll = 0.f;
         bool doorStuck = false;    // moving by itself / locked at the grab: the hand holds only
+        bool tram = false;         // a rail tram's speed lever (vr_tram.cpp; lever is set too): drawn from the tram as drawn
     };
     // A held door drawn at the hand's pose now (client prediction, vr_valves.cpp).
     struct HeldDoorPose
@@ -1593,6 +1594,9 @@ public:
         float handleDeg = 0.f;
     };
     int DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max);
+    // A rail tram's speed lever (vr_tram.cpp) this frame: the hands against the tram as drawn,
+    // then the lever at the hand. Returns the tram when its bones need rebuilding.
+    C_BaseEntity* TramLeverFrame(bool newPoses);
     // The held door's face normal toward `at` (flat): the way a gun it swings into is pushed.
     bool HeldDoorFaceToward(const Vector& at, Vector& normal) const;
     ValvePin m_ValvePin[2];

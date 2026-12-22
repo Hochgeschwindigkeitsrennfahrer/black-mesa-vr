@@ -25,6 +25,7 @@
 #include "vr_engine_offhand.h"
 #include "vr_button_models.h"
 #include "vr_ladder_rungs.h"
+#include "vr_tram.h"
 #include "vr_mag_reload.h"
 #include <algorithm>
 #include <chrono>
@@ -77,6 +78,7 @@ namespace
         float doorLo = 0.f, doorHi = 0.f;      // door: its open range (yaw off shut)
         float doorPitch = 0.f, doorRoll = 0.f; // door: its other two angles
         bool doorStuck = false;  // door: held, but moving by itself / locked at the grab (the hand only holds)
+        bool tram = false;       // a rail tram's speed lever (vr_tram.cpp)
     };
     // Client -> server: what each hand holds and the turn not yet applied.
     struct Shared
@@ -685,6 +687,7 @@ namespace
             0.f, 0.f, 0.f, false, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 3, 42.4f, 3.2f, 3.4f, 8.4f },
     };
     constexpr int kDoorModelCount = static_cast<int>(sizeof(kDoorModels) / sizeof(kDoorModels[0]));
+    constexpr int kTramTuneIndex = 15;         // lever_tune model index of the rail tram's lever (vr_tram.h)
     constexpr int kDoorTuneBase = 16;          // lever_tune model index of kDoorModels[0] (after kLeverModels)
     constexpr float kDoorGrabHu = 8.f;         // hand this close to a handle's grip point grabs it
     constexpr float kDoorLatchDeg = 2.f;       // door this close to shut with the handle up: latches
@@ -2974,6 +2977,8 @@ void VR::PhysicalValveStep()
         g_Shared.barKick = 0.f;
         g_Shared.throwIndex = 0;
         g_Shared.throwVel = 0.f;
+        TramLever::Release(0);
+        TramLever::Release(1);
     };
     if (!bmvr::PhysicalValvesOrLevers() || !m_Game)
     {
@@ -2989,6 +2994,24 @@ void VR::PhysicalValveStep()
         infos = g_Shared.infos;
         buzz = g_Shared.buzz;
         g_Shared.buzz = 0;
+    }
+    const bool tramTaken = TramLever::TakenOver();
+    if (TramLever::Pose t; bmvr::g_PhysicalLevers && bmvr::g_PhysicalTramLever && TramLever::Now(m_Game, t))
+    {
+        ValveInfo vi;
+        vi.index = t.index;
+        vi.tram = vi.lever = true;
+        vi.model = kTramTuneIndex;
+        vi.origin = t.pivot;
+        vi.axis = t.axis;
+        vi.grip = t.grip;
+        vi.bar = t.bar;
+        vi.hF = t.hF;
+        vi.hR = t.hR;
+        vi.hU = t.hU;
+        vi.radius = (t.grip - t.pivot).Length();
+        vi.locked = t.stuck;
+        infos.push_back(vi);
     }
 
     const Vector body = BodyOrigin();
@@ -3056,7 +3079,7 @@ void VR::PhysicalValveStep()
             return dist < kDoorGrabHu;
         }
         // Lever: a small zone round the handle's grip point only.
-        if (v.lever)
+        if (v.lever && !v.tram)
             return (hand - v.grip).LengthSqr() < kLeverGrabHu * kLeverGrabHu;
         float radius = 0.f, along = 0.f;
         planeDir(v, hand, radius, along);
@@ -3116,7 +3139,7 @@ void VR::PhysicalValveStep()
         if (pin.valid)
         {
             const ValveInfo* v = findInfo(pin.index);
-            const char* why = !grip ? "grip released" : !v ? "valve gone" : nullptr;
+            const char* why = !grip ? "grip released" : !v ? "valve gone" : v->tram && tramTaken ? "the tram set its own speed" : nullptr;
             if (!why)
             {
                 // Rim point turned with the wheel; the controller is drawn
@@ -3177,6 +3200,15 @@ void VR::PhysicalValveStep()
                     pin.leverOut = dh.out;
                     pin.leverBar = dh.bar;
                 }
+                else if (v->tram)
+                {
+                    // Drawn (glove and lever) from the tram of each frame: HeldDoorForDraw.
+                    pin.rim = v->grip;
+                    pin.pivot = v->origin;
+                    pin.leverOut = v->grip - v->origin;
+                    VectorNormalize(pin.leverOut);
+                    pin.leverBar = v->bar;
+                }
                 else if (v->lever)
                 {
                     // Lever: the handle prop's own grip point this tick (ReadLever,
@@ -3214,7 +3246,7 @@ void VR::PhysicalValveStep()
                 const Vector front = (eye - v->origin).Dot(v->axis) >= 0.f ? v->axis : v->axis * -1.f;
                 pin.world = v->lever ? pin.rim : pin.rim + front * bmvr::g_LadderHandBack;
                 pin.front = front;
-                const float off = (world[h] - pin.world).Length();
+                const float off = v->tram ? TramLever::HandDist(h) : (world[h] - pin.world).Length();
                 pin.maxOff = std::max(pin.maxOff, off);
                 if (off > kReleaseHu)
                     why = "hand pulled off";
@@ -3222,6 +3254,12 @@ void VR::PhysicalValveStep()
             if (why)
             {
                 pin.valid = false;
+                if (pin.tram)
+                {
+                    TramLever::Release(h);
+                    if (v && tramTaken)
+                        Buzz(bmvr::haptics::Ev::ValveLocked, role(h));
+                }
                 // A door let go by its last hand: the fastest it was swung over the last 0.15 s (as the push bar's
                 // strike), the way it was going at the end; held still that long, it stays put.
                 const ValvePin& other = m_ValvePin[1 - h];
@@ -3264,9 +3302,17 @@ void VR::PhysicalValveStep()
             {
                 if (buzz == pin.index)
                     Buzz(bmvr::haptics::Ev::ValveLocked, role(h));   // locked: it does not give
+                if (v->tram)
+                    switch (TramLever::TakeFeel(h))
+                    {
+                    case TramLever::Feel::Notch: Buzz(bmvr::haptics::Ev::ValveTick, role(h)); break;
+                    case TramLever::Feel::Neutral: Buzz(bmvr::haptics::Ev::ValveLimit, role(h)); break;
+                    case TramLever::Feel::Locked: Buzz(bmvr::haptics::Ev::ValveLocked, role(h)); break;
+                    default: break;
+                    }
                 float radius = 0.f, along = 0.f;
                 const Vector cur = planeDir(*v, world[h], radius, along);
-                if (radius > 1.f && !v->door)   // doors: their own swing above (sent absolute)
+                if (radius > 1.f && !v->door && !v->tram)   // doors: their own swing above (sent absolute)
                 {
                     // Adapted from HL2VR (server/buttons.cpp, CMomentaryRotButton::HandMoveThink)
                     const float det = v->axis.Dot(CrossProduct(pin.prevDir, cur));
@@ -3313,7 +3359,7 @@ void VR::PhysicalValveStep()
         if (!pin.valid && valid[h] && !ladder && !blocked)
         {
             for (const ValveInfo& v : infos)
-                if (touching(v, world[h]))
+                if (v.tram ? TramLever::HandDist(h) < kLeverGrabHu : touching(v, world[h]))
                 {
                     at = &v;
                     touch = true;
@@ -3342,7 +3388,7 @@ void VR::PhysicalValveStep()
                 }
                 else if (v.lever)
                 {
-                    const float d = (world[h] - v.grip).Length();
+                    const float d = v.tram ? TramLever::HandDist(h) : (world[h] - v.grip).Length();
                     if (d < 48.f)
                     {
                         ++s_logs;
@@ -3378,6 +3424,9 @@ void VR::PhysicalValveStep()
                 pin.model = at->model;
                 pin.pivot = at->origin;
                 pin.door = at->door;
+                pin.tram = at->tram;
+                if (at->tram)
+                    TramLever::Grab(h);
                 if (at->door)
                 {
                     float dist = 0.f;
@@ -3838,6 +3887,18 @@ bool VR::DrawHandWorld(int h, Vector& out) const
     return true;
 }
 
+C_BaseEntity* VR::TramLeverFrame(bool newPoses)
+{
+    if (!m_Game || !bmvr::g_PhysicalLevers || !bmvr::g_PhysicalTramLever)
+        return nullptr;
+    Vector hand[2]{};
+    bool ok[2] = { false, false };
+    if (newPoses)
+        for (int h = 0; h < 2; ++h)
+            ok[h] = DrawHandWorld(h, hand[h]);
+    return TramLever::Frame(m_Game, newPoses, BodyOrigin(), hand, ok);
+}
+
 bool VR::HeldDoorHandFrame(int h, Vector& o, Vector& f, Vector& r, Vector& u) const
 {
     HeldDoorPose p;
@@ -4116,6 +4177,8 @@ bool VR::HandAtPhysicalValve(int hand, const Vector& world) const
         return false;
     if (m_ValvePin[hand].valid)
         return true;
+    if (bmvr::g_PhysicalLevers && bmvr::g_PhysicalTramLever && TramLever::HandDist(hand) < 16.f)
+        return true;
     std::lock_guard<std::mutex> lock(g_Shared.lock);
     for (const ValveInfo& v : g_Shared.infos)
     {
@@ -4152,7 +4215,9 @@ namespace lever_tune
     const char* Name(int model)
     {
         constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
-        static_assert(n <= kDoorTuneBase, "kDoorTuneBase must stay past kLeverModels");
+        static_assert(n <= kTramTuneIndex && kTramTuneIndex < kDoorTuneBase, "kDoorTuneBase must stay past kLeverModels");
+        if (model == kTramTuneIndex)
+            return TramLever::kModel;
         if (model >= kDoorTuneBase && model < kDoorTuneBase + kDoorModelCount)
             return kDoorModels[model - kDoorTuneBase].tune;   // door handles (PhysicalDoors) tune like levers, one key per handle mesh
         return model >= 0 && model < n ? kLeverModels[model].name : nullptr;
@@ -4194,6 +4259,7 @@ namespace lever_tune
             g_Grip[lm.name] = Builtin(lm.name);
         for (const DoorModel& dm : kDoorModels)
             g_Grip[dm.tune] = Builtin(dm.tune);
+        g_Grip[TramLever::kModel] = Builtin(TramLever::kModel);
         std::ifstream in(Path());
         std::string line;
         int n = 0, converted = 0;

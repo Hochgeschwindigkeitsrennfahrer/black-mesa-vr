@@ -18,6 +18,7 @@
 #include "vr_arm_clip.h"
 #include "vr.h"
 #include "offsets.h"
+#include "vr_tram.h"
 
 // Diagnostic: DXVK logs every draw while this is set (BM deferred-light pass in a pass trace).
 extern "C" volatile int g_BmvrD3dDrawTrace = 0;
@@ -1266,6 +1267,8 @@ namespace
         }
         SnapCarriedProp(true);
         SnapHeldDoor(true);
+        if (Hooks::m_VR && Hooks::m_VR->m_IsVREnabled && Hooks::m_VR->IsGameplayEligible())
+            Hooks::m_VR->TramLeverFrame(false);
         BMVR_PROF("client ParticleMgr()->Simulate");
         g_OrigParticleMgrSimulate(ecx, dt);
     }
@@ -1291,6 +1294,38 @@ static void InstallParticleMgrSimulateHook(uintptr_t client)
     if (!ok)
         g_OrigParticleMgrSimulate = nullptr;
     Game::logMsg("ParticleMgr::Simulate hook %s (carried prop snapped before bone setup)", ok ? "on" : "FAILED");
+}
+
+// The rail tram's lever: the game poses it from the tram's speed (whenever it
+// updates the tram); the hand-held one goes over that (vr_tram.cpp).
+namespace
+{
+    using TramPoseFn = void(__thiscall*)(void* self);
+    TramPoseFn g_OrigTramPose = nullptr;
+    void __fastcall TramPoseHook(void* ecx, void* edx)
+    {
+        (void)edx;
+        g_OrigTramPose(ecx);
+        TramLever::AfterGamePose(ecx);
+    }
+}
+static void InstallTramPoseHook(uintptr_t client)
+{
+    if (g_OrigTramPose)
+        return;
+    static const unsigned char kBytes[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C, 0x56, 0x8B, 0xF1, 0x8B, 0x96, 0x84, 0x01, 0x00, 0x00 };
+    auto* fn = reinterpret_cast<unsigned char*>(client + Offsets::kClientTramPoseRva);
+    if (std::memcmp(fn, kBytes, sizeof(kBytes)) != 0)
+    {
+        Game::logMsg("Tram lever: client+0x%X prologue MISMATCH (the lever follows the tram's speed while held)", Offsets::kClientTramPoseRva);
+        Game::noteMissingOffset("client rail tram pose (tram lever)");
+        return;
+    }
+    const bool ok = MH_CreateHook(fn, reinterpret_cast<void*>(&TramPoseHook), reinterpret_cast<void**>(&g_OrigTramPose)) == MH_OK
+        && MH_EnableHook(fn) == MH_OK;
+    if (!ok)
+        g_OrigTramPose = nullptr;
+    Game::logMsg("Tram lever: pose hook %s", ok ? "on" : "FAILED");
 }
 
 static void InstallBoneParticleProf(uintptr_t client)
@@ -2715,6 +2750,7 @@ static void InstallPixelVisPerEye()
     InstallEngineWorldBatchStats();
     InstallBoneParticleProf(client);
     InstallParticleMgrSimulateHook(client);
+    InstallTramPoseHook(client);
     InstallFlareHooks(client);
     // Headless A/B aid: BMVR_PIXELVIS_NOGRACE=1 keeps the stock 1-frame age.
     char noGrace[8] = {};
@@ -14530,6 +14566,9 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         SnapRpgLaserDot();
         SnapCarriedProp(false);
         SnapHeldDoor(false);
+        if (!stereo || leftEye)
+            if (C_BaseEntity* tram = m_VR->TramLeverFrame(true))
+                InvalidateBoneCache(tram);
         if (stereo)
             view.origin = leftEye ? m_VR->GetViewOriginLeft(setup.origin)
                                   : m_VR->GetViewOriginRight(setup.origin);
@@ -15770,6 +15809,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         void* serverPlayer = m_Game && m_Game->m_EngineClient
             ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
         m_VR->PhysicalValveServerTick(serverPlayer);
+        TramLever::ServerTick(m_Game, serverPlayer, bmvr::g_PhysicalLevers && bmvr::g_PhysicalTramLever);
         m_VR->PhysicalCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();
         m_VR->PhysicalButtonServerTick(serverPlayer);
