@@ -349,6 +349,43 @@ public:
     bool EyeRenderAspect(int stereoEye, float& aspect) const;
     // Overlay reference-frustum NDC -> this eye's NDC: ndc' = ndc * s + o.
     bool OffCenterNdc(int stereoEye, float& sx, float& ox, float& sy, float& oy) const;
+    // Game units -> pixels of the eye image (w x h) an overlay is drawn into: the union frustum plus this eye's
+    // off-centre remap. The one place that decides fov and aspect for everything the mod draws over the eyes.
+    struct EyeProjection
+    {
+        Vector eye, fwd, right, up;
+        float w = 0.f, h = 0.f, aspect = 1.f, fov = 0.f, tanHalf = 1.f;
+        float sx = 1.f, ox = 0.f, sy = 1.f, oy = 0.f;   // OffCenterNdc
+
+        // False nearer than minZ units (or behind the eye).
+        bool Project(const Vector& world, float& px, float& py, float& rhw, float minZ = 0.5f) const
+        {
+            const Vector d = world - eye;
+            const float z = d.Dot(fwd);
+            if (z < minZ)
+                return false;
+            rhw = 1.f / z;
+            const float ndcX = (d.Dot(right) * rhw) / tanHalf * sx + ox;
+            const float ndcY = ((d.Dot(up) * rhw) * aspect) / tanHalf * sy + oy;
+            px = (ndcX * 0.5f + 0.5f) * w;
+            py = (-ndcY * 0.5f + 0.5f) * h;
+            return true;
+        }
+        // Also false more than `margin` pixels outside the image.
+        bool ProjectVisible(const Vector& world, float& px, float& py, float margin) const
+        {
+            float rhw;
+            return Project(world, px, py, rhw, 4.f) && px > -margin && py > -margin && px < w + margin && py < h + margin;
+        }
+    };
+    // False when there is no usable field of view (draw nothing).
+    bool MakeEyeProjection(int stereoEye, UINT w, UINT h, const Vector& eyeOrig, const Vector& fwd,
+        const Vector& right, const Vector& up, EyeProjection& out) const;
+    // Fixed-function state of a textured overlay quad (screen-space vertices, texture x vertex colour).
+    static void SetLinearClampSampler(IDirect3DDevice9* device);
+    static void BindOverlayTexture(IDirect3DDevice9* device, IDirect3DTexture9* tex);
+    // Seconds (wraps at 600), one value per presented frame so both eyes animate alike. Eye overlay code only.
+    float OverlaySeconds() const;
     bool AnyEyeOffCenter() const { return EyeRenderIsCustom(1) || EyeRenderIsCustom(2); }
     // l/r/d/u = tangents of each eye's left/right/down/up half-angles.
     void SetupOffCenter(const float leftEye[4], const float rightEye[4]);

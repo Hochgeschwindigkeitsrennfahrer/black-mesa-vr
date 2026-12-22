@@ -4373,6 +4373,36 @@ namespace
         D3DCOLOR color;
         float u, v;
     };
+
+    // Blended textured quad in the world (corners: top left, top right, bottom left, bottom right). False when a
+    // corner is behind the eye (nothing drawn). Leaves flat-colour drawing set up.
+    bool DrawWorldTexQuad(IDirect3DDevice9* device, const VR::EyeProjection& ep, const Vector (&corners)[4],
+        IDirect3DTexture9* tex, D3DCOLOR color)
+    {
+        MenuVertTex v[4]{};
+        const float uv[4][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
+        for (int i = 0; i < 4; ++i)
+        {
+            if (!ep.Project(corners[i], v[i].x, v[i].y, v[i].rhw))
+                return false;
+            v[i].color = color;
+            v[i].u = uv[i][0];
+            v[i].v = uv[i][1];
+        }
+        device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        VR::SetLinearClampSampler(device);
+        VR::BindOverlayTexture(device, tex);
+        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(MenuVertTex));
+        device->SetTexture(0, nullptr);
+        device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+        device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+        device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+        device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+        device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+        return true;
+    }
     struct MenuVert
     {
         float x, y, z, rhw;
@@ -6147,28 +6177,10 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
     if (!g_Gfx.gpu)
         return;
 
-    // Same projection as DrawWeaponMenu (union frustum + this eye's off-centre remap).
-    const float pixelAspect = (h > 0) ? (static_cast<float>(w) / static_cast<float>(h)) : m_Aspect;
-    const float aspect = m_OffCenterActive ? m_OffCenterAspect
-        : (bmvr::UseGbMatchViewLock() && m_Aspect > 0.1f) ? m_Aspect : pixelAspect;
-    const float projFov = m_OffCenterActive ? WorldRenderFov() : HorizontalFovForAspect(aspect);
-    const float tanHalf = tanf(projFov * 0.5f * kPi / 180.f);
-    if (!(tanHalf > 0.01f))
+    EyeProjection ep;
+    if (!MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, ep))
         return;
-    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
-    OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy);
-    auto project = [&](const Vector& world, float& sx, float& sy, float& rhw) -> bool {
-        const Vector d = world - eyeOrig;
-        const float z = d.Dot(fwd);
-        if (z < 0.5f)
-            return false;
-        rhw = 1.f / z;
-        const float ndcX = (d.Dot(right) * rhw) / tanHalf * ocSx + ocOx;
-        const float ndcY = ((d.Dot(up) * rhw) * aspect) / tanHalf * ocSy + ocOy;
-        sx = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
-        sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
-        return true;
-    };
+    auto project = [&](const Vector& world, float& sx, float& sy, float& rhw) { return ep.Project(world, sx, sy, rhw); };
 
     Vector po, pf, pr, pu;
     SettingsPanelFrame(po, pf, pr, pu);
@@ -6176,39 +6188,8 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
     const float hw = kPanelWidthHu * 0.5f * (g_Gfx.w > 0 ? static_cast<float>(g_Gfx.w) / kTexW : 1.f);
     const float hh = PanelHeightHu() * 0.5f;
     const Vector corners[4] = { po - pr * hw + pu * hh, po + pr * hw + pu * hh, po - pr * hw - pu * hh, po + pr * hw - pu * hh };
-    MenuVertTex v[4]{};
-    const float uv[4][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
-    for (int i = 0; i < 4; ++i)
-    {
-        if (!project(corners[i], v[i].x, v[i].y, v[i].rhw))
-            return;
-        v[i].color = D3DCOLOR_ARGB(255, 255, 255, 255);
-        v[i].u = uv[i][0];
-        v[i].v = uv[i][1];
-    }
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-    device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-    device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-    device->SetTexture(0, g_Gfx.gpu);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
-    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(MenuVertTex));
-    device->SetTexture(0, nullptr);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    if (!DrawWorldTexQuad(device, ep, corners, g_Gfx.gpu, D3DCOLOR_ARGB(255, 255, 255, 255)))
+        return;
 
     // Pointer dot where the controller ray meets the panel, from the ray of
     // the frame being drawn (PanelPointerRayForDraw), not the last
@@ -6390,39 +6371,12 @@ bool VR::ShowUsageHint(UsageHint id, const char* text, int maxPerStart, const ch
 void VR::DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
 {
-    const float pixelAspect = (h > 0) ? (static_cast<float>(w) / static_cast<float>(h)) : m_Aspect;
-    const float aspect = m_OffCenterActive ? m_OffCenterAspect
-        : (bmvr::UseGbMatchViewLock() && m_Aspect > 0.1f) ? m_Aspect : pixelAspect;
-    const float projFov = m_OffCenterActive ? WorldRenderFov() : HorizontalFovForAspect(aspect);
-    const float tanHalf = tanf(projFov * 0.5f * kPi / 180.f);
-    if (!(tanHalf > 0.01f))
+    EyeProjection ep;
+    if (!MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, ep))
         return;
-    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
-    OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy);
-    auto project = [&](const Vector& world, float& sx, float& sy, float& rhw) -> bool {
-        const Vector d = world - eyeOrig;
-        const float z = d.Dot(fwd);
-        if (z < 0.5f)
-            return false;
-        rhw = 1.f / z;
-        const float ndcX = (d.Dot(right) * rhw) / tanHalf * ocSx + ocOx;
-        const float ndcY = ((d.Dot(up) * rhw) * aspect) / tanHalf * ocSy + ocOy;
-        sx = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
-        sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
-        return true;
-    };
+    auto project = [&](const Vector& world, float& sx, float& sy, float& rhw) { return ep.Project(world, sx, sy, rhw); };
     // One time per frame (the HUD's present tick), so both eyes match.
-    static uint32_t s_tick = ~0u;
-    static float s_t = 0.f;
-    if (m_PresentTick != s_tick)
-    {
-        s_tick = m_PresentTick;
-        LARGE_INTEGER f{}, c{};
-        QueryPerformanceFrequency(&f);
-        QueryPerformanceCounter(&c);
-        s_t = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
-    }
-    const float t = s_t;
+    const float t = OverlaySeconds();
     auto hash = [](float n) { const float x = std::sin(n) * 43758.5453f; return x - std::floor(x); };
 
     const char* text = m_ToastText;
@@ -6721,28 +6675,12 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
 {
     if (!device || !m_SettingsOpen || !m_BodyFrameValid || !GestureTabShown() || w == 0 || h == 0)
         return;
-    const float pixelAspect = static_cast<float>(w) / static_cast<float>(h);
-    const float aspect = m_OffCenterActive ? m_OffCenterAspect
-        : (bmvr::UseGbMatchViewLock() && m_Aspect > 0.1f) ? m_Aspect : pixelAspect;
-    const float projFov = m_OffCenterActive ? WorldRenderFov() : HorizontalFovForAspect(aspect);
-    const float tanHalf = tanf(projFov * 0.5f * kPi / 180.f);
-    if (!(tanHalf > 0.01f))
+    EyeProjection ep;
+    if (!MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, ep))
         return;
-    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
-    OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy);
 
     // One time per frame (the present tick), so both eyes match.
-    static uint32_t s_tick = ~0u;
-    static float s_t = 0.f;
-    if (m_PresentTick != s_tick)
-    {
-        s_tick = m_PresentTick;
-        LARGE_INTEGER f{}, c{};
-        QueryPerformanceFrequency(&f);
-        QueryPerformanceCounter(&c);
-        s_t = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
-    }
-    const float t = s_t;
+    const float t = OverlaySeconds();
     auto hash = [](float n) { const float x = std::sin(n) * 43758.5453f; return x - std::floor(x); };
     const float flicker = 0.75f + 0.25f * hash(std::floor(t * 14.f));
     const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
@@ -6994,7 +6932,7 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
     const float glow[4] = { blue ? 0.08f : 0.78f, blue ? 0.27f : 0.27f, blue ? 0.75f : 0.f, 1.f };
     const float core[4] = { blue ? 0.35f : 1.f, blue ? 0.70f : 0.62f, blue ? 1.f : 0.18f, 1.f };
     const float params[4] = { t, s_level, walls ? 1.f : 0.f, flicker };
-    const float proj[4] = { ocSx / tanHalf, ocSy * aspect / tanHalf, ocOx, ocOy };
+    const float proj[4] = { ep.sx / ep.tanHalf, ep.sy * ep.aspect / ep.tanHalf, ep.ox, ep.oy };
     const float misc[4] = { 1.f, 0.f, 0.f, 0.f };   // near plane: 1 unit
 
     IDirect3DVertexShader9* oldVs = nullptr;
@@ -7230,27 +7168,9 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     if (!g_Gfx.toastGpu)
         return;
 
-    const float pixelAspect = (h > 0) ? (static_cast<float>(w) / static_cast<float>(h)) : m_Aspect;
-    const float aspect = m_OffCenterActive ? m_OffCenterAspect
-        : (bmvr::UseGbMatchViewLock() && m_Aspect > 0.1f) ? m_Aspect : pixelAspect;
-    const float projFov = m_OffCenterActive ? WorldRenderFov() : HorizontalFovForAspect(aspect);
-    const float tanHalf = tanf(projFov * 0.5f * kPi / 180.f);
-    if (!(tanHalf > 0.01f))
+    EyeProjection ep;
+    if (!MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, ep))
         return;
-    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
-    OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy);
-    auto project = [&](const Vector& world, float& sx, float& sy, float& rhw) -> bool {
-        const Vector d = world - eyeOrig;
-        const float z = d.Dot(fwd);
-        if (z < 0.5f)
-            return false;
-        rhw = 1.f / z;
-        const float ndcX = (d.Dot(right) * rhw) / tanHalf * ocSx + ocOx;
-        const float ndcY = ((d.Dot(up) * rhw) * aspect) / tanHalf * ocSy + ocOy;
-        sx = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
-        sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
-        return true;
-    };
     // Both eyes share the head-centred placement, so it fuses at 30 HU.
     const Vector po = HeadDrawOrigin() + fwd * 30.f - up * 5.f;
     const Vector qr = right, qu = up;
@@ -7262,37 +7182,6 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     const Vector corners[4] = { po - qr * hw + qu * hh, po + qr * hw + qu * hh, po - qr * hw - qu * hh, po + qr * hw - qu * hh };
     const int left = static_cast<int>(m_ToastUntilMs - GetTickCount());
     const int alpha = (std::min)(255, (std::max)(0, left * 255 / 400));
-    MenuVertTex v[4]{};
-    const float uv[4][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
-    for (int i = 0; i < 4; ++i)
-    {
-        if (!project(corners[i], v[i].x, v[i].y, v[i].rhw))
-            return;
-        v[i].color = D3DCOLOR_ARGB(alpha, 255, 255, 255);
-        v[i].u = uv[i][0];
-        v[i].v = uv[i][1];
-    }
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-    device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-    device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-    device->SetTexture(0, g_Gfx.toastGpu);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
-    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(MenuVertTex));
-    device->SetTexture(0, nullptr);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    if (!DrawWorldTexQuad(device, ep, corners, g_Gfx.toastGpu, D3DCOLOR_ARGB(alpha, 255, 255, 255)))
+        return;
 }

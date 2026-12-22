@@ -282,8 +282,10 @@ text, one `Key=value` per line).
   (the tram ride) run slower than Black Mesa: that is the game's own rendering. `RenderScale.bshift` (above) helps.
 - The first launch after an update recompiles shaders: expect some hitches in the first minutes.
 
-**Reporting a bug:** attach `bmvr_log.txt` (next to `bms.exe`). For visual problems, **Debug → Capture debug frame**
-while the problem is visible helps a lot.
+**Reporting a bug:** [open an issue](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues/new/choose)
+and pick the form that fits. Attach `bmvr_log.txt` (next to `bms.exe`) and
+`VR\openxr_helper64\openxr_helper64_from_game.log`. For visual problems, **Debug → Capture debug frame** while the
+problem is visible helps a lot.
 
 ## Credits
 

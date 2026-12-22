@@ -29,7 +29,10 @@ ninja -C build-beta-helper    # build-beta-helper/OpenXRHelper64.exe (64-bit Ope
 ```
 
 A full DLL build compiles all of DXVK and takes a few minutes; after that ninja rebuilds only what changed. The build
-fails on a bare `__try` (use `BMVR_TRY`, see `AGENTS.md`). If you move or rename a build directory, configure it
+fails on a bare `__try` (use `BMVR_TRY`, see `AGENTS.md`) and when a constant in `offsets.h` changed without
+regenerating `offsets_checks.inc` (§4; for a local experiment configure with `-DBMVR_ALLOW_STALE_OFFSETS=ON`, never for a
+build you share). It warns about new copy-pasted code: merge it, or accept a copy that should stay with
+`python3 -I tools/find_duplicates.py --update-baseline` (the check is skipped without Python 3). If you move or rename a build directory, configure it
 again with `cmake --fresh`: CMake keeps absolute paths.
 
 **Windows:** Visual Studio 2022 with CMake:
@@ -136,7 +139,7 @@ ninja -C build-beta d3d9
 
 Boot the game (or a headless run with `+map`) and check `Offset checks <dll>: N/N ok` for every module. Anything listed
 as ambiguous or not found must be fixed before release. Every new address belongs in `src/offsets.h`; run
-`gen_offset_checks.py` after adding one.
+`gen_offset_checks.py` after adding or changing any constant (the build stops until you do).
 
 **One DLL, several game builds.** `offsets.h` holds the addresses of the newest supported build (now public beta
 27526170). `offsets_checks.inc` also holds, for each older build given with `--alt` (now stable 26768221), its
@@ -147,7 +150,7 @@ DLL gets the nearest build and the usual out-of-date message). So:
   generator finds it in the older ones and stops when it cannot. You need the DLLs of every supported build (above) to
   regenerate. An address traced in the older build: port it first.
 - Never copy such a constant into a `constexpr` or an early static. Field offsets and vtable slots stay `constexpr`: they
-  must be equal in all supported builds (the generator checks the registered fields, `port_offsets.py` the vtable lengths).
+  must be equal in all supported builds (the generator checks the registered fields and the slots in `SLOTS`, `port_offsets.py` the vtable lengths).
 - Drop a build with `--drop-alt` once nobody runs it.
 - Test on each build: `BMVR_GAME_LOWER=<copy of the older game>` runs the headless harness on it.
 
@@ -159,7 +162,11 @@ python3 -I tools/offsets/vtable_slots.py materialsystem CMatRenderContext 0xA0 [
 
 lists the class's vtables (RTTI) and disassembles that slot with the strings it uses (e.g. slot 0xA0 forwards to the
 shader API function that prints "CullMode: invalid cullMode"). Put the evidence in the `offsets.h` comment, add the
-function's RVA as a constant (+ `gen_offset_checks.MODULES`), and call through the slot only when it holds that RVA.
+slot constant to `gen_offset_checks.SLOTS`, regenerate, and guard the call with `BMVR_OFFSET_OK(kThatSlot)`. The boot check
+finds the class by its RTTI name and compares the bytes of the slot's function. If the object's class may override the
+slot, also add the function's RVA (+ `gen_offset_checks.MODULES`) and call only when the slot holds it.
+**Test the failure path:** `BMVR_TEST_BAD_OFFSETS="kName kOther"` makes those boot checks fail; the feature must go off
+cleanly, and `bmvr_log.txt` names it (`Missing hook: ...`).
 Without the headless harness (Windows), the minimum check is a normal game start: `Offset checks <dll>: N/N ok` in
 `bmvr_log.txt`, and the feature's own log line showing the checked path was taken.
 

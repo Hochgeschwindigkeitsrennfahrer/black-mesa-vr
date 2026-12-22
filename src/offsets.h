@@ -60,15 +60,17 @@ struct Offset
         {
             this->offset = newOffset;
             // The bytes at the known offset no longer match (game update) and the scan found the
-            // signature more than once: the nearest match is a guess, so say so in the headset.
-            if (SigScanner::s_LastScanHits > 1 && !optional)
+            // signature more than once: the nearest match is a guess, so it stays invalid (AGENTS.md rule 3).
+            if (SigScanner::s_LastScanHits > 1)
             {
-                Game::logMsg("Signature ambiguous in %s (%d matches, nearest 0x%X used, was 0x%X): %s",
-                    this->moduleName.c_str(), SigScanner::s_LastScanHits, newOffset, currentOffset, this->signature.c_str());
-                Game::noteMissingOffset(("ambiguous " + this->moduleName + ": " + this->signature).c_str());
+                Game::logMsg("Signature ambiguous in %s (%d matches, nearest 0x%X, was 0x%X), not used%s: %s",
+                    this->moduleName.c_str(), SigScanner::s_LastScanHits, newOffset, currentOffset,
+                    optional ? " (optional)" : "", this->signature.c_str());
+                if (!optional)
+                    Game::noteMissingOffset(("ambiguous " + this->moduleName + ": " + this->signature).c_str());
+                return;
             }
-            else
-                Game::logMsg("Signature moved in %s: 0x%X -> 0x%X (unique)", this->moduleName.c_str(), currentOffset, newOffset);
+            Game::logMsg("Signature moved in %s: 0x%X -> 0x%X (unique)", this->moduleName.c_str(), currentOffset, newOffset);
         }
         if (newOffset == -1)
         {
@@ -77,11 +79,10 @@ struct Offset
             const auto* at = reinterpret_cast<const unsigned char*>(GetModuleHandleA(this->moduleName.c_str())) + currentOffset;
             if (!optional && currentOffset > 0 && *at == 0xE9)
                 return;
+            Game::logMsg("Signature not found in %s%s: %s", this->moduleName.c_str(), optional ? " (optional)" : "",
+                this->signature.c_str());
             if (!optional)
-            {
-                Game::logMsg("Signature not found in %s: %s", this->moduleName.c_str(), this->signature.c_str());
                 Game::noteMissingOffset((this->moduleName + ": " + this->signature).c_str());
-            }
             return;
         }
         this->address = (int)((uintptr_t)GetModuleHandleA(this->moduleName.c_str()) + this->offset);
@@ -136,6 +137,26 @@ public:
     static constexpr int kVguiVtInternalMouseReleased = 0x114 / 4;
     static constexpr int kVguiVtSetMouseCodeState = 0x14C / 4;
     static constexpr int kVguiMouseLeftCode = 0x6B;
+    // vgui2.dll VGUI_Panel009 = VPanelWrapper (slot 0 is the destructor), slots from its thunks (2026-11-01).
+    static constexpr int kIPanel_GetPosVt = 3;
+    static constexpr int kIPanel_SetSizeVt = 4;
+    static constexpr int kIPanel_GetSizeVt = 5;
+    static constexpr int kIPanel_GetAbsPosVt = 10;
+    static constexpr int kIPanel_GetClipRectVt = 11;
+    static constexpr int kIPanel_SetVisibleVt = 14;
+    static constexpr int kIPanel_IsVisibleVt = 15;
+    static constexpr int kIPanel_GetChildCountVt = 17;
+    static constexpr int kIPanel_GetChildVt = 18;
+    static constexpr int kIPanel_GetParentVt = 20;
+    static constexpr int kIPanel_GetNameVt = 37;
+    // vguimatsurface.dll VGUI_Surface030 = CMatSystemSurface, both ret 0x10 (0x3E480 / 0x41920 in both builds).
+    static constexpr int kISurface_DrawFilledRectVt = 15;
+    static constexpr int kISurface_DrawTexturedRectVt = 37;
+    // engine.dll IEngineSoundClient003 = CEngineSoundClient, Source 2013 order.
+    static constexpr int kIEngineSound_PrecacheSoundVt = 0;
+    static constexpr int kIEngineSound_EmitAmbientSoundVt = 11;
+    // client.dll IClientNetworkable (C_BaseEntity + 8): `mov eax, <ClientClass>; ret` in C_BlackMesaPlayer.
+    static constexpr int kIClientNetworkable_GetClientClassVt = 2;
     static constexpr int kCBasePlayer_GetTeamNumberVt = 0x134;
     static constexpr int kCBasePlayer_EyePositionVt = 0x268;
     static constexpr int kCBasePlayer_EyeAnglesVt = 0x26C;
@@ -513,6 +534,11 @@ public:
     static constexpr int kServerWeapon_HasAnyAmmoVt = 0x418;
     static constexpr int kServerWeapon_PrimaryAmmoType = 0x4D8;
     static constexpr int kServerPlayer_GetAmmoCountVt = 0x44C;
+    // Server player reserve rounds per ammo type, int[32] (datamap "m_iAmmo", 0x708, the same in 26768221
+    // and 27526170). CBaseCombatCharacter::GiveAmmo (player vtable +0x440, 0xF9C10: type <= 0x1F) and
+    // RemoveAmmo (+0x448, 0x1007C0) read and write [player + type * 4 + 0x708]. Neither can give back
+    // rounds: GiveAmmo caps at the maximum and plays the pickup sound, RemoveAmmo ignores counts <= 0.
+    static constexpr int kServerPlayer_Ammo = 0x708;
     // server.dll CWeapon_Shotgun reload start (0x48D0E0, called from its ItemPostFrame 0x48CC20 slot
     // +0x45C when the tube is empty): tube not full and reserve > 0 -> load a shell; else
     // `cmp [edi+0x4E0], 0` (clip1); `jne` (75 18) -> skip; SetSuitUpdate("!HEV_AMO0") +

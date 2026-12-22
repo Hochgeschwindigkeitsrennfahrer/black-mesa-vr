@@ -40,7 +40,8 @@ public:
 		s_LastScanHits = 0;
 
 		// Check if current offset is good when a known offset exists.
-		if (currentOffset > 0)
+		const int start = currentOffset - sigOffset;
+		if (currentOffset > 0 && start >= 0 && start + patternLen <= (int)moduleInfo.SizeOfImage)
 		{
 			bool offsetMatchesSig = true;
 			for (int i = 0; i < patternLen; ++i)

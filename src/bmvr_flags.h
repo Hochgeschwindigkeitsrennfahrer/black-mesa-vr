@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 
 struct IDirect3DDevice9;
 struct IDirect3DTexture9;
@@ -412,6 +413,11 @@ namespace bmvr
     // "<TestDir>\VR\<leaf>" when BMVR_TESTDIR is set, else "VR\<leaf>"
     // (relative to the game folder, as before).
     std::string VrFilePath(const char* leaf);
+    // Strips white space at both ends.
+    void TrimString(std::string& s);
+    // key=value lines of VR\config.txt, then VR\config2.txt over it (// # ; comments, UTF-8 BOM ok). For code
+    // that runs before the settings are loaded.
+    std::unordered_map<std::string, std::string> ReadVrConfigValues();
     // The mod log this process writes (<exe or TestDir>\bmvr_log.txt).
     std::wstring LogFilePath();
     // VRRuntimeBackend=fake: the OpenXR helper path with an in-process fake
@@ -1086,16 +1092,10 @@ namespace bmvr
     extern float g_VrHandsPoseRotX;
     extern float g_VrHandsPoseRotY;
     extern float g_VrHandsPoseRotZ;
-    // Index OpenXR: aim +Y is the controller face, ~90° from the palm.
-    // Applied only to hand poses around aim forward (weapons stay unrolled).
-    // Left = -deg, right = +deg. Flip the sign if palms go the wrong way.
-    extern float g_VrHandsIndexRollDeg;
     // Glove-only roll around the controller's forward axis so the drawn hands
     // match a hand wrapped around the grip (thumb up) instead of lying flat.
-    // Left = -deg, right = +deg, same convention as the Index roll. One value
-    // for every controller: on Index the pose already carries
-    // g_VrHandsIndexRollDeg, so the glove adds only the difference (90 = as
-    // before). Also on a hand posed on a weapon (it then sits under the gun);
+    // Left = -deg, right = +deg. One value for every controller. Also on a
+    // hand posed on a weapon (it then sits under the gun);
     // never touches the tracked pose, so guns and aim are unaffected.
     extern float g_VrHandsRollDeg;
     // VR panel DEBUG "Show developer rows" (VrPanelDevRows, default off): shows the

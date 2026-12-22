@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <mutex>
 #include <share.h>
 #include <string.h>
@@ -55,6 +56,87 @@ namespace bmvr
             }
         }
         return base + "VR\\" + leaf;
+    }
+
+    // <prefix>{Base,Mid,Tip}{Bend,Side,Twist}: one finger joint's turn (degrees). False for another key.
+    static bool ParseFingerRot(const char* key, const char* prefix, const char* val, float (&rot)[3][3])
+    {
+        static const char* kJ[3] = { "Base", "Mid", "Tip" };
+        static const char* kA[3] = { "Bend", "Side", "Twist" };
+        for (int j = 0; j < 3; ++j)
+            for (int a = 0; a < 3; ++a)
+            {
+                char name[48];
+                snprintf(name, sizeof(name), "%s%s%s", prefix, kJ[j], kA[a]);
+                if (std::strcmp(key, name) != 0)
+                    continue;
+                const float v = static_cast<float>(atof(val));
+                if (v >= -90.f && v <= 90.f)
+                    rot[j][a] = v;
+                return true;
+            }
+        return false;
+    }
+
+    void TrimString(std::string& s)
+    {
+        auto space = [](unsigned char ch) { return std::isspace(ch) != 0; };
+        s.erase(s.begin(), std::find_if_not(s.begin(), s.end(), space));
+        s.erase(std::find_if_not(s.rbegin(), s.rend(), space).base(), s.end());
+    }
+
+    std::unordered_map<std::string, std::string> ReadVrConfigValues()
+    {
+        std::unordered_map<std::string, std::string> values;
+
+        auto parsePath = [&](const char* path)
+            {
+                std::ifstream stream(path);
+                if (!stream)
+                    return;
+
+                std::string line;
+                while (std::getline(stream, line))
+                {
+                    size_t cut = std::string::npos;
+                    const size_t p1 = line.find("//");
+                    const size_t p2 = line.find('#');
+                    const size_t p3 = line.find(';');
+                    if (p1 != std::string::npos) cut = p1;
+                    if (p2 != std::string::npos) cut = (cut == std::string::npos) ? p2 : std::min(cut, p2);
+                    if (p3 != std::string::npos) cut = (cut == std::string::npos) ? p3 : std::min(cut, p3);
+                    if (cut != std::string::npos)
+                        line.erase(cut);
+
+                    TrimString(line);
+                    if (line.empty())
+                        continue;
+
+                    const size_t eq = line.find('=');
+                    if (eq == std::string::npos)
+                        continue;
+
+                    std::string key = line.substr(0, eq);
+                    std::string value = line.substr(eq + 1);
+                    TrimString(key);
+                    TrimString(value);
+                    if (key.size() >= 3 &&
+                        static_cast<unsigned char>(key[0]) == 0xEF &&
+                        static_cast<unsigned char>(key[1]) == 0xBB &&
+                        static_cast<unsigned char>(key[2]) == 0xBF)
+                    {
+                        key.erase(0, 3);
+                        TrimString(key);
+                    }
+
+                    if (!key.empty())
+                        values[key] = value;
+                }
+            };
+
+        parsePath(VrFilePath("config.txt").c_str());
+        parsePath(VrFilePath("config2.txt").c_str());
+        return values;
     }
 
     uint32_t g_RecommendedEyeWidth = 0;
@@ -496,7 +578,6 @@ namespace bmvr
     float g_VrHandsPoseRotX = 0.f;
     float g_VrHandsPoseRotY = 180.f;
     float g_VrHandsPoseRotZ = 0.f;
-    float g_VrHandsIndexRollDeg = 90.f;
     float g_VrHandsRollDeg = 90.f;
     bool g_PanelDevRows = false;
     std::string g_PanelCollapsed;
@@ -1854,7 +1935,7 @@ namespace bmvr
                 }
             }
             else if (std::strcmp(n, "VrHandsIndexRollDeg") == 0)
-                g_VrHandsIndexRollDeg = static_cast<float>(atof(val));
+                ;   // retired 2026-12-22: Index hands use the same frame as every controller
             else if (std::strcmp(n, "VrHandsGunGripRight") == 0)
                 g_VrHandsGunGripRight = std::clamp(static_cast<float>(atof(val)), -8.f, 8.f);
             else if (std::strcmp(n, "VrHandsGunGripUp") == 0)
@@ -1911,25 +1992,7 @@ namespace bmvr
                     g_VrGmanFingerRot[0][2] = v;
             }
             else if (std::strncmp(n, "VrGmanFinger", 12) == 0 && std::strlen(n) > 12
-                && [&]() {
-                    // VrGmanFinger{Base,Mid,Tip}{Bend,Side,Twist}
-                    static const char* kJ[3] = { "Base", "Mid", "Tip" };
-                    static const char* kA[3] = { "Bend", "Side", "Twist" };
-                    for (int j = 0; j < 3; ++j)
-                        for (int a = 0; a < 3; ++a)
-                        {
-                            char key[48];
-                            snprintf(key, sizeof(key), "VrGmanFinger%s%s", kJ[j], kA[a]);
-                            if (std::strcmp(n, key) == 0)
-                            {
-                                const float v = static_cast<float>(atof(val));
-                                if (v >= -90.f && v <= 90.f)
-                                    g_VrGmanFingerRot[j][a] = v;
-                                return true;
-                            }
-                        }
-                    return false;
-                }())
+                && ParseFingerRot(n, "VrGmanFinger", val, g_VrGmanFingerRot))
                 ;
             else if (std::strcmp(n, "VrHandsPoseOffsetMeters") == 0)
             {
@@ -2049,25 +2112,7 @@ namespace bmvr
                 }())
                 ;
             else if (std::strncmp(n, "ButtonFinger", 12) == 0 && std::strlen(n) > 12
-                && [&]() {
-                    // ButtonFinger{Base,Mid,Tip}{Bend,Side,Twist}
-                    static const char* kJ[3] = { "Base", "Mid", "Tip" };
-                    static const char* kA[3] = { "Bend", "Side", "Twist" };
-                    for (int j = 0; j < 3; ++j)
-                        for (int a = 0; a < 3; ++a)
-                        {
-                            char key[48];
-                            snprintf(key, sizeof(key), "ButtonFinger%s%s", kJ[j], kA[a]);
-                            if (std::strcmp(n, key) == 0)
-                            {
-                                const float v = static_cast<float>(atof(val));
-                                if (v >= -90.f && v <= 90.f)
-                                    g_ButtonFingerRot[j][a] = v;
-                                return true;
-                            }
-                        }
-                    return false;
-                }())
+                && ParseFingerRot(n, "ButtonFinger", val, g_ButtonFingerRot))
                 ;
             else if (std::strcmp(n, "DoorUseButton") == 0)
                 g_DoorUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);

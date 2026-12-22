@@ -112,7 +112,7 @@ namespace PoseEdit
     // written to VR/hand_frames.txt when it changed. right: the gun hand.
     // The controller family / system in use (render model folders and which
     // pose each hand follows). Cheap when unchanged.
-    void NoteControllers(uint32_t family, const char* systemName, bool aimPose, float indexRoll);
+    void NoteControllers(uint32_t family, const char* systemName, bool aimPose);
     void NoteHandFrame(int slot, bool right, const float wristAxes[3][3], const float wristOrigin[3], float unit,
         const float ctrlOrigin[3], const float f[3], const float r[3], const float u[3], float unitsPerMeter);
 }

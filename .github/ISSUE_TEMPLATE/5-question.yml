@@ -1,0 +1,11 @@
+name: Question or something else
+description: Anything that isn't a bug report or a feature request.
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question or message
+      description: If it is about a problem in the game, please use one of the bug forms instead, since we need the logs to help.
+    validations:
+      required: true

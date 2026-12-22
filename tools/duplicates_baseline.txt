@@ -1,0 +1,37 @@
+# Known copies in src/: hash of 8 equal lines, how often they occur, files.
+# Written by tools/find_duplicates.py --update-baseline. Merge conflict: take either side, run it again.
+3a9c405a1a2899fc 9 src/bmvr_flags.cpp
+8809f2043ccd4ae7 10 src/bmvr_flags.cpp
+dacad9d08f94d57a 8 src/bmvr_flags.cpp
+40e67a8faa89d515 2 src/game.cpp
+0a8b205f485307de 2 src/hooks.cpp
+b19b46236e80fb27 2 src/hooks.cpp
+b69efb15571c6b10 2 src/hooks.cpp
+31f77489020b4f7e 2 src/vr.cpp
+19ee361d90590711 13 src/vr_button_map.cpp
+db51addeb1ff034d 2 src/vr_hand_renderer_d3d9.cpp
+533571feb114efd3 2 src/vr_hands.cpp src/vr_hands.h
+83df74d45b27965c 2 src/vr_hands.cpp src/vr_hands.h
+8795a82ea6992481 2 src/vr_hands.cpp src/vr_hands.h
+afe22532335f4915 2 src/vr_hands.cpp src/vr_hands.h
+b7ed474bb5035b6f 2 src/vr_hands.cpp src/vr_hands.h
+c442345277cb575e 2 src/vr_hands.cpp src/vr_hands.h
+cfe8ff231886714e 2 src/vr_hands.cpp src/vr_hands.h
+d43aa086eb70722f 2 src/vr_hands.cpp src/vr_hands.h
+da11fabe18fa77d5 2 src/vr_hands.cpp src/vr_hands.h
+df839e6a4625f1f6 2 src/vr_hands.cpp src/vr_hands.h
+fae7a98a958c1821 2 src/vr_hands.cpp src/vr_hands.h
+0ed06a90c149d0ee 2 src/vr_settings_panel.cpp
+53adbb58f134794e 2 src/vr_settings_panel.cpp
+afab1215b073d833 2 src/vr_settings_panel.cpp
+d086c9d9502d98b3 18 src/vr_settings_panel.cpp
+57408190a7a584ba 2 src/vr_settings_panel.cpp src/vr_weapon_menu.cpp
+46d2c32e22d9cec7 2 src/vr_valves.cpp
+04ee744f1ce39ded 2 src/vr_weapon_menu.cpp
+29d3e29443ad6e18 2 src/vr_weapon_menu.cpp
+45a3396eed61daf8 2 src/vr_weapon_menu.cpp
+4dffb33227c88cad 2 src/vr_weapon_menu.cpp
+90d9dd1bdfe52f6b 2 src/vr_weapon_menu.cpp
+9e7815878dafea8b 2 src/vr_weapon_menu.cpp
+a310f65704448792 2 src/vr_weapon_menu.cpp
+bb68423669410723 2 src/vr_weapon_menu.cpp
