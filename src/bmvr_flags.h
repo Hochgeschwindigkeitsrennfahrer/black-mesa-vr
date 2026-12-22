@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 
 struct IDirect3DDevice9;
 struct IDirect3DTexture9;
@@ -412,6 +413,11 @@ namespace bmvr
     // "<TestDir>\VR\<leaf>" when BMVR_TESTDIR is set, else "VR\<leaf>"
     // (relative to the game folder, as before).
     std::string VrFilePath(const char* leaf);
+    // Strips white space at both ends.
+    void TrimString(std::string& s);
+    // key=value lines of VR\config.txt, then VR\config2.txt over it (// # ; comments, UTF-8 BOM ok). For code
+    // that runs before the settings are loaded.
+    std::unordered_map<std::string, std::string> ReadVrConfigValues();
     // The mod log this process writes (<exe or TestDir>\bmvr_log.txt).
     std::wstring LogFilePath();
     // VRRuntimeBackend=fake: the OpenXR helper path with an in-process fake

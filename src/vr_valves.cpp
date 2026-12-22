@@ -159,6 +159,24 @@ namespace
         return is;
     }
 
+    // m_Collision's m_vecMins / m_vecMaxs as offsets in the entity; left alone when the datamap has none.
+    void FindCollisionBounds(const void* map, int& mins, int& maxs)
+    {
+        const void* coll = nullptr;
+        const int base = FindEmbedded(map, "m_Collision", coll);
+        const char* cls = coll ? DataMapClass(coll) : nullptr;
+        bool isColl = false;
+        BMVR_TRY { isColl = cls && std::strcmp(cls, "CCollisionProperty") == 0; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { isColl = false; }
+        const int mn = isColl ? FindField(coll, "m_vecMins", kFieldVector) : -1;
+        const int mx = isColl ? FindField(coll, "m_vecMaxs", kFieldVector) : -1;
+        if (base > 0 && mn >= 0 && mx >= 0)
+        {
+            mins = base + mn;
+            maxs = base + mx;
+        }
+    }
+
     void ResolveFields(const void* map)
     {
         if (g_Fields.map == map)
@@ -176,21 +194,7 @@ namespace
         f.angRotation = FindField(map, "m_angRotation", kFieldVector);
         f.absOrigin = FindField(map, "m_vecAbsOrigin", kFieldPositionVector);
         f.lastUsed = FindField(map, "m_lastUsed", kFieldInteger);
-        {
-            const void* coll = nullptr;
-            const int base = FindEmbedded(map, "m_Collision", coll);
-            const char* cls = coll ? DataMapClass(coll) : nullptr;
-            bool isColl = false;
-            BMVR_TRY { isColl = cls && std::strcmp(cls, "CCollisionProperty") == 0; }
-            __except (EXCEPTION_EXECUTE_HANDLER) { isColl = false; }
-            const int mn = isColl ? FindField(coll, "m_vecMins", kFieldVector) : -1;
-            const int mx = isColl ? FindField(coll, "m_vecMaxs", kFieldVector) : -1;
-            if (base > 0 && mn >= 0 && mx >= 0)
-            {
-                f.mins = base + mn;
-                f.maxs = base + mx;
-            }
-        }
+        FindCollisionBounds(map, f.mins, f.maxs);
         f.ok = f.moveAng > 0 && f.moveDist > 0 && f.start > 0 && f.returnSpeed > 0 && f.speed > 0 && f.locked > 0
             && f.spawnflags > 0 && f.angRotation > 0 && f.absOrigin > 0 && f.lastUsed > 0 && f.mins > 0 && f.maxs > 0;
         g_Fields = f;
@@ -397,19 +401,7 @@ namespace
                 return mins > 0;
             }
         Entry e{ map, -1, -1 };
-        const void* coll = nullptr;
-        const int base = FindEmbedded(map, "m_Collision", coll);
-        const char* cls = coll ? DataMapClass(coll) : nullptr;
-        bool isColl = false;
-        BMVR_TRY { isColl = cls && std::strcmp(cls, "CCollisionProperty") == 0; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { isColl = false; }
-        const int mn = isColl ? FindField(coll, "m_vecMins", kFieldVector) : -1;
-        const int mx = isColl ? FindField(coll, "m_vecMaxs", kFieldVector) : -1;
-        if (base > 0 && mn >= 0 && mx >= 0)
-        {
-            e.mins = base + mn;
-            e.maxs = base + mx;
-        }
+        FindCollisionBounds(map, e.mins, e.maxs);
         s_cache.push_back(e);
         mins = e.mins;
         maxs = e.maxs;

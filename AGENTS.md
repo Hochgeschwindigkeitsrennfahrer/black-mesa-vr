@@ -68,6 +68,12 @@ Docs (READMEs, config example, screenshots) need not follow every change; they g
    | Body origin / the real head | `VR::BodyOrigin()`; eye = `GetViewOrigin(...)`, never `m_SetupOrigin` |
    | Gameplay map or menu map | `bmvr::MapNameIsGameplay` |
    | Window-sized rect -> eye rect | `VR::MapRectToEye` |
+   | World -> eye pixels for anything drawn over the eyes (fov, aspect, off-centre remap) | `VR::MakeEyeProjection` |
+   | Animation time in eye overlays (same in both eyes) | `VR::OverlaySeconds()` |
+   | Save / restore device state + render target around an extra pass | `SavedTargetState` (`vr.cpp`) |
+   | Glove held on a magazine on the gun | `publishGloveRail`, `publishGloveShift` (`ApplyMagReloadBonesInner`) |
+   | Local player entity | `Game::GetLocalPlayerEntity()` |
+   | `config.txt` before the settings load | `bmvr::ReadVrConfigValues()` |
    | One shot per press | `SemiAutoPress` (`hooks.cpp`) |
    | Hooking a game function | `InstallCheckedHook` (address + bytes), `HookOrNote` (already checked) (`hooks.cpp`), not a bare `MH_CreateHook` |
 9. **Deferred renderer:** world render targets (FullFrame, G-buffer) must match the size of the view drawn into them.

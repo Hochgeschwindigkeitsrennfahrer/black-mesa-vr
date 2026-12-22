@@ -22,10 +22,7 @@ namespace
 
     std::string NormalizeBackendName(std::string value)
     {
-        value.erase(value.begin(), std::find_if(value.begin(), value.end(),
-            [](unsigned char ch) { return !std::isspace(ch); }));
-        value.erase(std::find_if(value.rbegin(), value.rend(),
-            [](unsigned char ch) { return !std::isspace(ch); }).base(), value.end());
+        bmvr::TrimString(value);
         std::transform(value.begin(), value.end(), value.begin(),
             [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
 
@@ -320,62 +317,7 @@ VrRuntimeBackendConfig L4D2VR_ReadRuntimeBackendConfig()
 {
     VrRuntimeBackendConfig config{};
 
-    auto trim = [](std::string& s)
-        {
-            s.erase(s.begin(), std::find_if(s.begin(), s.end(),
-                [](unsigned char ch) { return !std::isspace(ch); }));
-            s.erase(std::find_if(s.rbegin(), s.rend(),
-                [](unsigned char ch) { return !std::isspace(ch); }).base(), s.end());
-        };
-
-    std::unordered_map<std::string, std::string> values;
-    auto parsePath = [&](const char* path)
-        {
-            std::ifstream configStream(path);
-            if (!configStream)
-                return;
-
-            std::string line;
-            while (std::getline(configStream, line))
-            {
-                size_t cut = std::string::npos;
-                const size_t p1 = line.find("//");
-                const size_t p2 = line.find('#');
-                const size_t p3 = line.find(';');
-                if (p1 != std::string::npos) cut = p1;
-                if (p2 != std::string::npos) cut = (cut == std::string::npos) ? p2 : std::min(cut, p2);
-                if (p3 != std::string::npos) cut = (cut == std::string::npos) ? p3 : std::min(cut, p3);
-                if (cut != std::string::npos)
-                    line.erase(cut);
-
-                trim(line);
-                if (line.empty())
-                    continue;
-
-                const size_t eq = line.find('=');
-                if (eq == std::string::npos)
-                    continue;
-
-                std::string key = line.substr(0, eq);
-                std::string value = line.substr(eq + 1);
-                trim(key);
-                trim(value);
-                if (key.size() >= 3 &&
-                    static_cast<unsigned char>(key[0]) == 0xEF &&
-                    static_cast<unsigned char>(key[1]) == 0xBB &&
-                    static_cast<unsigned char>(key[2]) == 0xBF)
-                {
-                    key.erase(0, 3);
-                    trim(key);
-                }
-
-                if (!key.empty())
-                    values[key] = value;
-            }
-        };
-
-    parsePath(bmvr::VrFilePath("config.txt").c_str());
-    parsePath(bmvr::VrFilePath("config2.txt").c_str());
+    const auto values = bmvr::ReadVrConfigValues();
 
     auto backendIt = values.find("VRRuntimeBackend");
     if (backendIt != values.end() && !backendIt->second.empty())

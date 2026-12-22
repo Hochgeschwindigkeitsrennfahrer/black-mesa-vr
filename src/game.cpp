@@ -1173,12 +1173,9 @@ void Game::ScanWristHudNetVars()
 // retired for reading something that was never a bool, or cannot be read.
 int Game::ReadPlayerFlagByte(int& offset)
 {
-    if (offset < 0 || !m_EngineClient || !m_ClientEntityList)
+    if (offset < 0)
         return -1;
-    const int local = m_EngineClient->GetLocalPlayer();
-    if (local <= 0)
-        return -1;
-    void* player = m_ClientEntityList->GetClientEntity(local);
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return -1;
     unsigned char value = 0;
@@ -1208,12 +1205,9 @@ int Game::ReadPlayerFlagByte(int& offset)
 int Game::LocalPlayerMoveType()
 {
     ScanWristHudNetVars();
-    if (g_nvMoveType < 0 || !m_EngineClient || !m_ClientEntityList)
+    if (g_nvMoveType < 0)
         return -1;
-    const int local = m_EngineClient->GetLocalPlayer();
-    if (local <= 0)
-        return -1;
-    void* player = m_ClientEntityList->GetClientEntity(local);
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return -1;
     unsigned char value = 0;
@@ -1240,10 +1234,9 @@ int Game::LocalPlayerMoveType()
 int Game::LocalPlayerWaterLevel()
 {
     ScanWristHudNetVars();
-    if (g_nvWaterLevel < 0 || !m_EngineClient || !m_ClientEntityList)
+    if (g_nvWaterLevel < 0)
         return -1;
-    const int local = m_EngineClient->GetLocalPlayer();
-    void* player = local > 0 ? m_ClientEntityList->GetClientEntity(local) : nullptr;
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return -1;
     unsigned char value = 0;
@@ -1263,12 +1256,9 @@ int Game::LocalPlayerWaterLevel()
 int Game::LocalPlayerFlags()
 {
     ScanWristHudNetVars();
-    if (g_nvFlags < 0 || !m_EngineClient || !m_ClientEntityList)
+    if (g_nvFlags < 0)
         return -1;
-    const int local = m_EngineClient->GetLocalPlayer();
-    if (local <= 0)
-        return -1;
-    void* player = m_ClientEntityList->GetClientEntity(local);
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return -1;
     int value = 0;
@@ -1293,10 +1283,9 @@ int Game::LocalPlayerFlags()
 int Game::LocalPlayerGroundIndex()
 {
     ScanWristHudNetVars();
-    if (g_nvGroundEntity < 0 || !m_EngineClient || !m_ClientEntityList)
+    if (g_nvGroundEntity < 0)
         return -1;
-    const int local = m_EngineClient->GetLocalPlayer();
-    void* player = local > 0 ? m_ClientEntityList->GetClientEntity(local) : nullptr;
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return -1;
     uint32_t handle = 0xFFFFFFFFu;
@@ -1334,8 +1323,7 @@ bool Game::LocalPlayerAbsOrigin(Vector& out)
 {
     if (!m_EngineClient || !m_ClientEntityList)
         return false;
-    const int local = m_EngineClient->GetLocalPlayer();
-    void* player = local > 0 ? m_ClientEntityList->GetClientEntity(local) : nullptr;
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return false;
     BMVR_TRY
@@ -1353,8 +1341,7 @@ bool Game::LocalPlayerEyePosition(Vector& out)
 {
     if (!m_EngineClient || !m_ClientEntityList || !BMVR_OFFSET_OK(kCBasePlayer_EyePositionVt))
         return false;
-    const int local = m_EngineClient->GetLocalPlayer();
-    void* player = local > 0 ? m_ClientEntityList->GetClientEntity(local) : nullptr;
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return false;
     BMVR_TRY
@@ -1381,8 +1368,7 @@ bool Game::LocalPlayerVelocity(Vector& out)
     constexpr int kVecVelocity = 0xF8;
     if (!m_EngineClient || !m_ClientEntityList)
         return false;
-    const int local = m_EngineClient->GetLocalPlayer();
-    void* player = local > 0 ? m_ClientEntityList->GetClientEntity(local) : nullptr;
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return false;
     BMVR_TRY
@@ -1883,8 +1869,7 @@ bool Game::LocalPlayerHasSuit()
     int health = 1;
     if (g_nvHealth > 0 && m_EngineClient && m_ClientEntityList)
     {
-        const int local = m_EngineClient->GetLocalPlayer();
-        void* player = local > 0 ? m_ClientEntityList->GetClientEntity(local) : nullptr;
+        void* player = GetLocalPlayerEntity();
         if (player)
         {
             BMVR_TRY
@@ -2107,10 +2092,7 @@ bool Game::ReadLocalPlayerViewEntity(unsigned int& handle)
     ScanWristHudNetVars();
     if (!m_EngineClient || !m_ClientEntityList || g_nvViewEntity < 0)
         return false;
-    const int local = m_EngineClient->GetLocalPlayer();
-    if (local <= 0)
-        return false;
-    void* player = m_ClientEntityList->GetClientEntity(local);
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return false;
     BMVR_TRY
@@ -2283,10 +2265,7 @@ bool Game::ReadWristHudValues(int& health, int& armor, int& clip, int& reserve, 
     health = armor = clip = reserve = secondary = air = -1;
     if (!m_EngineClient || !m_ClientEntityList)
         return false;
-    const int local = m_EngineClient->GetLocalPlayer();
-    if (local <= 0)
-        return false;
-    void* player = m_ClientEntityList->GetClientEntity(local);
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return false;
     auto rdInt = [](void* ent, int off) -> int {
@@ -2418,10 +2397,7 @@ int Game::CycleWeaponSelect(int direction)
     // from DT_BaseCombatCharacter::m_hMyWeapons instead.
     if (!m_EngineClient || !m_ClientEntityList || direction == 0)
         return 0;
-    const int local = m_EngineClient->GetLocalPlayer();
-    if (local <= 0)
-        return 0;
-    void* player = m_ClientEntityList->GetClientEntity(local);
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return 0;
 
@@ -2455,12 +2431,9 @@ int Game::CycleWeaponSelect(int direction)
 
 int Game::CollectInventoryWeapons(InventoryWeapon* out, int maxCount)
 {
-    if (!out || maxCount <= 0 || !m_EngineClient || !m_ClientEntityList)
+    if (!out || maxCount <= 0)
         return 0;
-    const int local = m_EngineClient->GetLocalPlayer();
-    if (local <= 0)
-        return 0;
-    void* player = m_ClientEntityList->GetClientEntity(local);
+    void* player = GetLocalPlayerEntity();
     if (!player)
         return 0;
 

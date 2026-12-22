@@ -1266,11 +1266,9 @@ namespace
             static_cast<int>(asset.jointNames.size()), static_cast<int>(asset.vertices.size()));
     }
 
-    void NoteGloveFrame(const VrHandMeshAsset& asset, const VrHandMatrix4& world, const Vector& controller,
-        const QAngle& controllerAng, float unitsPerMeter, int slot)
+    // The left glove's Black Mesa wrist in the world, its origin, and game units per model unit at the glove's size.
+    bool GloveWrist(const VrHandMeshAsset& asset, const VrHandMatrix4& world, VrHandMatrix4& w, Vector& wo, float& unit)
     {
-        if (slot < 0)
-            return;
         static const VrHandMeshAsset* s_asset = nullptr;
         static int s_wrist = -1, s_middle = -1;
         if (s_asset != &asset)
@@ -1281,13 +1279,26 @@ namespace
         }
         const size_t n = asset.sourceBoneBind.size();
         if (s_wrist < 0 || s_middle < 0 || static_cast<size_t>(s_wrist) >= n || static_cast<size_t>(s_middle) >= n)
-            return;
-        const VrHandMatrix4 w = VrHandMath::Multiply(world, asset.sourceBoneBind[static_cast<size_t>(s_wrist)]);
+            return false;
+        w = VrHandMath::Multiply(world, asset.sourceBoneBind[static_cast<size_t>(s_wrist)]);
         const VrHandMatrix4 mid = VrHandMath::Multiply(world, asset.sourceBoneBind[static_cast<size_t>(s_middle)]);
-        const Vector wo(VrHandMath::Get(w, 0, 3), VrHandMath::Get(w, 1, 3), VrHandMath::Get(w, 2, 3));
+        wo = Vector(VrHandMath::Get(w, 0, 3), VrHandMath::Get(w, 1, 3), VrHandMath::Get(w, 2, 3));
         const Vector mo(VrHandMath::Get(mid, 0, 3), VrHandMath::Get(mid, 1, 3), VrHandMath::Get(mid, 2, 3));
-        constexpr float kBmWristToMiddle = 5.894f;   // as StoreLeftClipWrist
-        const float unit = (mo - wo).Length() / kBmWristToMiddle;
+        constexpr float kBmWristToMiddle = 5.894f;
+        unit = (mo - wo).Length() / kBmWristToMiddle;
+        return true;
+    }
+
+    void NoteGloveFrame(const VrHandMeshAsset& asset, const VrHandMatrix4& world, const Vector& controller,
+        const QAngle& controllerAng, float unitsPerMeter, int slot)
+    {
+        if (slot < 0)
+            return;
+        VrHandMatrix4 w;
+        Vector wo;
+        float unit;
+        if (!GloveWrist(asset, world, w, wo, unit))
+            return;
         float axes[3][3];
         for (int c = 0; c < 3; ++c)
             for (int k = 0; k < 3; ++k)
@@ -1304,23 +1315,11 @@ namespace
     bool LeftClipWristRel(const VrHandMeshAsset& asset, const VrHandMatrix4& world, const Vector& controller,
         const QAngle& controllerAng, float out[12], float& unitOut)
     {
-        static const VrHandMeshAsset* s_asset = nullptr;
-        static int s_wrist = -1, s_middle = -1;
-        if (s_asset != &asset)
-        {
-            s_asset = &asset;
-            s_wrist = FindNameIndex(asset.jointNames, "wrist_l");
-            s_middle = FindNameIndex(asset.jointNames, "finger_middle_0_l");
-        }
-        const size_t n = asset.sourceBoneBind.size();
-        if (s_wrist < 0 || s_middle < 0 || static_cast<size_t>(s_wrist) >= n || static_cast<size_t>(s_middle) >= n)
+        VrHandMatrix4 w;
+        Vector wo;
+        float unit;
+        if (!GloveWrist(asset, world, w, wo, unit))
             return false;
-        const VrHandMatrix4 w = VrHandMath::Multiply(world, asset.sourceBoneBind[static_cast<size_t>(s_wrist)]);
-        const VrHandMatrix4 mid = VrHandMath::Multiply(world, asset.sourceBoneBind[static_cast<size_t>(s_middle)]);
-        const Vector wo(VrHandMath::Get(w, 0, 3), VrHandMath::Get(w, 1, 3), VrHandMath::Get(w, 2, 3));
-        const Vector mo(VrHandMath::Get(mid, 0, 3), VrHandMath::Get(mid, 1, 3), VrHandMath::Get(mid, 2, 3));
-        constexpr float kBmWristToMiddle = 5.894f;
-        const float unit = (mo - wo).Length() / kBmWristToMiddle;
         if (!(unit > 1e-4f))
             return false;
         Vector f, r, u;
@@ -2031,17 +2030,7 @@ bool BmVrGloves::DrawForEye(
             for (size_t j = 0; j < n; ++j)
                 std::copy(std::begin(gs.bones[j]), std::end(gs.bones[j]), m_Impl->ghostPalette[j].v.begin());
             // One time per frame, so both eyes animate (and flicker) alike.
-            static uint32_t s_tick = ~0u;
-            static float s_time = 0.f;
-            const uint32_t tick = g_Game->m_VR->m_PresentTick;
-            if (tick != s_tick)
-            {
-                s_tick = tick;
-                LARGE_INTEGER f{}, c{};
-                QueryPerformanceFrequency(&f);
-                QueryPerformanceCounter(&c);
-                s_time = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
-            }
+            const float s_time = g_Game->m_VR->OverlaySeconds();
             // Fading out (the draw keeps it on the gun): the start backwards.
             const unsigned fadeMs = ReloadGhost::g_FadeOutMs.load(std::memory_order_relaxed);
             static bool s_wasFading = false;
@@ -2139,17 +2128,7 @@ bool BmVrGloves::DrawForEye(
         if (g_Game->m_VR->PickupGlowForDraw(glows))
         {
             const DWORD now = GetTickCount();
-            static uint32_t s_tick = ~0u;
-            static float s_time = 0.f;
-            const uint32_t tick = g_Game->m_VR->m_PresentTick;
-            if (tick != s_tick)
-            {
-                s_tick = tick;
-                LARGE_INTEGER f{}, c{};
-                QueryPerformanceFrequency(&f);
-                QueryPerformanceCounter(&c);
-                s_time = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
-            }
+            const float s_time = g_Game->m_VR->OverlaySeconds();
             const VrHandMatrix4 viewProj = VrHandMath::Multiply(projection, camera);
             for (int s = 0; s < 2; ++s)
             {

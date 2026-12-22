@@ -5115,13 +5115,10 @@ namespace
 
     const char* StudioRelString(const unsigned char* base, int rel);
 
-    int FindStudioBoneIndex(unsigned char* hdr, const char* name)
+    // Count and offset of a model's bone table; false when the header makes no sense.
+    bool StudioBoneTable(unsigned char* hdr, int& numbones, int& boneindex)
     {
-        if (!hdr || !name || !name[0])
-            return -1;
         int length = 0;
-        int numbones = 0;
-        int boneindex = 0;
         BMVR_TRY
         {
             length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
@@ -5130,13 +5127,24 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
-            return -1;
+            return false;
         }
         if (length < 256 || length > 4 * 1024 * 1024)
-            return -1;
+            return false;
         if (numbones <= 0 || numbones > kMaxStudioBones)
-            return -1;
+            return false;
         if (boneindex < 0 || boneindex + numbones * kStudioBoneSize > length)
+            return false;
+        return true;
+    }
+
+    int FindStudioBoneIndex(unsigned char* hdr, const char* name)
+    {
+        if (!hdr || !name || !name[0])
+            return -1;
+        int numbones = 0;
+        int boneindex = 0;
+        if (!StudioBoneTable(hdr, numbones, boneindex))
             return -1;
         for (int i = 0; i < numbones; ++i)
         {
@@ -5859,6 +5867,26 @@ namespace
             Game::logMsg("Detonator thumb pressed with the trigger (clip seq %d cycle %.2f)", seq, cycle);
     }
 
+    // rot = turn about the unit axis (ca, sa = cos, sin of the angle) * rot.
+    void RotateBasis(float (&rot)[3][3], const Vector& axis, float ca, float sa)
+    {
+        const float K[3] = { axis.x, axis.y, axis.z };
+        float Rm[3][3];
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+            {
+                const float cross = (i == 0 ? (j == 1 ? -K[2] : j == 2 ? K[1] : 0.f)
+                    : i == 1 ? (j == 0 ? K[2] : j == 2 ? -K[0] : 0.f)
+                             : (j == 0 ? -K[1] : j == 1 ? K[0] : 0.f));
+                Rm[i][j] = (i == j ? ca : 0.f) + sa * cross + (1.f - ca) * K[i] * K[j];
+            }
+        float nr[3][3];
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                nr[i][j] = Rm[i][0] * rot[0][j] + Rm[i][1] * rot[1][j] + Rm[i][2] * rot[2][j];
+        std::memcpy(rot, nr, sizeof(nr));
+    }
+
     void SatchelBagToLeftHand(VR* vr, unsigned char* hdr, float* bones, int nBones)
     {
         static thread_local unsigned char* s_hdr = nullptr;
@@ -6003,21 +6031,7 @@ namespace
                     const float s = CrossProduct(e, knuckle).Dot(up);
                     const float ang = std::atan2(s, c);
                     const float ca = std::cos(ang), sa = std::sin(ang);
-                    const float K[3] = { up.x, up.y, up.z };
-                    float Rm[3][3];
-                    for (int i = 0; i < 3; ++i)
-                        for (int j = 0; j < 3; ++j)
-                        {
-                            const float cross = (i == 0 ? (j == 1 ? -K[2] : j == 2 ? K[1] : 0.f)
-                                : i == 1 ? (j == 0 ? K[2] : j == 2 ? -K[0] : 0.f)
-                                         : (j == 0 ? -K[1] : j == 1 ? K[0] : 0.f));
-                            Rm[i][j] = (i == j ? ca : 0.f) + sa * cross + (1.f - ca) * K[i] * K[j];
-                        }
-                    float nr[3][3];
-                    for (int i = 0; i < 3; ++i)
-                        for (int j = 0; j < 3; ++j)
-                            nr[i][j] = Rm[i][0] * rot[0][j] + Rm[i][1] * rot[1][j] + Rm[i][2] * rot[2][j];
-                    std::memcpy(rot, nr, sizeof(rot));
+                    RotateBasis(rot, up, ca, sa);
                 }
                 // The top is ~5 units thick at the viewmodel scale, more than a
                 // fist closes round (user 2026-11-19: still hung below the
@@ -6047,21 +6061,7 @@ namespace
                     return;
                 const float a = deg * (3.14159265f / 180.f);
                 const float ca = std::cos(a), sa = std::sin(a);
-                const float K[3] = { axis.x, axis.y, axis.z };
-                float Rm[3][3];
-                for (int i = 0; i < 3; ++i)
-                    for (int j = 0; j < 3; ++j)
-                    {
-                        const float cross = (i == 0 ? (j == 1 ? -K[2] : j == 2 ? K[1] : 0.f)
-                            : i == 1 ? (j == 0 ? K[2] : j == 2 ? -K[0] : 0.f)
-                                     : (j == 0 ? -K[1] : j == 1 ? K[0] : 0.f));
-                        Rm[i][j] = (i == j ? ca : 0.f) + sa * cross + (1.f - ca) * K[i] * K[j];
-                    }
-                float nr[3][3];
-                for (int i = 0; i < 3; ++i)
-                    for (int j = 0; j < 3; ++j)
-                        nr[i][j] = Rm[i][0] * rot[0][j] + Rm[i][1] * rot[1][j] + Rm[i][2] * rot[2][j];
-                std::memcpy(rot, nr, sizeof(rot));
+                RotateBasis(rot, axis, ca, sa);
             };
             // The turns go round the bag's own centre (user 2026-12-14: round
             // the top edge it hangs from, every turn swung the whole bag away
@@ -8401,22 +8401,69 @@ namespace
                 mm[4] * p[0] + mm[5] * p[1] + mm[6] * p[2] + mm[7],
                 mm[8] * p[0] + mm[9] * p[1] + mm[10] * p[2] + mm[11]);
         };
-        // The magazine centre where the reload-clip hand pose holds it, from
-        // the drawn glove's wrist (as the magazine in the hand below); false
-        // without a fresh glove in that pose.
-        auto clipPoseAnchor = [&](int want, Vector& out) -> bool {
+        // The drawn left glove's wrist (axes, origin, game units per model unit) while it is in the reload-clip pose
+        // `want`; false without a fresh one.
+        auto clipWrist = [&](int want, Vector (&ax)[3], Vector& wo, float& unit) -> bool {
             const unsigned clipMs = MagReload::g_LeftClipMs.load(std::memory_order_relaxed);
-            const float unit = MagReload::g_LeftClipUnit.load(std::memory_order_relaxed);
+            unit = MagReload::g_LeftClipUnit.load(std::memory_order_relaxed);
             if (want < 0 || MagReload::g_LeftClipPose.load(std::memory_order_relaxed) != want
                 || clipMs == 0 || now - clipMs >= 500 || !(unit > 1e-4f))
                 return false;
             float W[12];
             for (int k = 0; k < 12; ++k)
                 W[k] = MagReload::g_LeftClipWrist[k].load(std::memory_order_relaxed);
-            Vector ax[3];
             for (int c = 0; c < 3; ++c)
                 ax[c] = hf * W[0 * 4 + c] + hr * W[1 * 4 + c] + hu * W[2 * 4 + c];
-            const Vector wo = hand + hf * W[3] + hr * W[7] + hu * W[11];
+            wo = hand + hf * W[3] + hr * W[7] + hu * W[11];
+            return true;
+        };
+        // Where the glove goes with a magazine that is on the gun: its place (shift) and its turn on the gun about the
+        // grasp point holdAt; target = the magazine, the anchor of the game-drawn hand (kGunMag).
+        auto publishGloveShift = [&](const Vector& sh) {
+            MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
+            MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
+            MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
+            MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
+        };
+        auto publishGloveRail = [&](const Vector& holdAt, const Vector& target) {
+            const Vector pv = holdAt - hand;
+            MagReload::g_GloveRailPivot[0].store(pv.Dot(hf), std::memory_order_relaxed);
+            MagReload::g_GloveRailPivot[1].store(pv.Dot(hr), std::memory_order_relaxed);
+            MagReload::g_GloveRailPivot[2].store(pv.Dot(hu), std::memory_order_relaxed);
+            const Vector ax[3] = { MirrorGunDir(f), MirrorGunDir(r), MirrorGunDir(u) };
+            for (int i = 0; i < 3; ++i)
+            {
+                MagReload::g_GunAxes[i * 3 + 0].store(ax[i].x, std::memory_order_relaxed);
+                MagReload::g_GunAxes[i * 3 + 1].store(ax[i].y, std::memory_order_relaxed);
+                MagReload::g_GunAxes[i * 3 + 2].store(ax[i].z, std::memory_order_relaxed);
+            }
+            {
+                // The game-drawn hand's anchor (kGunMag) this draw.
+                const Vector tg = MirrorGunPoint(target);
+                MagReload::g_GloveRailTarget[0].store(tg.x, std::memory_order_relaxed);
+                MagReload::g_GloveRailTarget[1].store(tg.y, std::memory_order_relaxed);
+                MagReload::g_GloveRailTarget[2].store(tg.z, std::memory_order_relaxed);
+                for (int a = 0; a < 3; ++a)
+                {
+                    EngineOffHand::t_MagHold.e[a][0] = ax[a].x;
+                    EngineOffHand::t_MagHold.e[a][1] = ax[a].y;
+                    EngineOffHand::t_MagHold.e[a][2] = ax[a].z;
+                }
+                EngineOffHand::t_MagHold.t[0] = tg.x;
+                EngineOffHand::t_MagHold.t[1] = tg.y;
+                EngineOffHand::t_MagHold.t[2] = tg.z;
+                EngineOffHand::t_MagHold.ms = now ? now : 1;
+            }
+            MagReload::g_GloveRailTurnMs.store(now ? now : 1, std::memory_order_relaxed);
+        };
+        // The magazine centre where the reload-clip hand pose holds it, from
+        // the drawn glove's wrist (as the magazine in the hand below); false
+        // without a fresh glove in that pose.
+        auto clipPoseAnchor = [&](int want, Vector& out) -> bool {
+            float unit;
+            Vector ax[3], wo;
+            if (!clipWrist(want, ax, wo, unit))
+                return false;
             const float* O = ClipHandPose::Get(want).object;
             const float (*fing)[12] = ClipHandPose::Get(want).fingers;
             float v[3];
@@ -9488,41 +9535,8 @@ namespace
                     // glove pass, vr_hands.cpp): from the rail it rode in on,
                     // or from when the hold took it (user 2026-12-03: after
                     // reinserting, the hand turned freely on the magazine).
-                    {
-                        const Vector pv = holdAt - hand;
-                        MagReload::g_GloveRailPivot[0].store(pv.Dot(hf), std::memory_order_relaxed);
-                        MagReload::g_GloveRailPivot[1].store(pv.Dot(hr), std::memory_order_relaxed);
-                        MagReload::g_GloveRailPivot[2].store(pv.Dot(hu), std::memory_order_relaxed);
-                        const Vector ax[3] = { MirrorGunDir(f), MirrorGunDir(r), MirrorGunDir(u) };
-                        for (int i = 0; i < 3; ++i)
-                        {
-                            MagReload::g_GunAxes[i * 3 + 0].store(ax[i].x, std::memory_order_relaxed);
-                            MagReload::g_GunAxes[i * 3 + 1].store(ax[i].y, std::memory_order_relaxed);
-                            MagReload::g_GunAxes[i * 3 + 2].store(ax[i].z, std::memory_order_relaxed);
-                        }
-                        {
-                            // The game-drawn hand's anchor (kGunMag) this draw.
-                            const Vector tg = MirrorGunPoint((seatC + A * p));
-                            MagReload::g_GloveRailTarget[0].store(tg.x, std::memory_order_relaxed);
-                            MagReload::g_GloveRailTarget[1].store(tg.y, std::memory_order_relaxed);
-                            MagReload::g_GloveRailTarget[2].store(tg.z, std::memory_order_relaxed);
-                            for (int a = 0; a < 3; ++a)
-                            {
-                                EngineOffHand::t_MagHold.e[a][0] = ax[a].x;
-                                EngineOffHand::t_MagHold.e[a][1] = ax[a].y;
-                                EngineOffHand::t_MagHold.e[a][2] = ax[a].z;
-                            }
-                            EngineOffHand::t_MagHold.t[0] = tg.x;
-                            EngineOffHand::t_MagHold.t[1] = tg.y;
-                            EngineOffHand::t_MagHold.t[2] = tg.z;
-                            EngineOffHand::t_MagHold.ms = now ? now : 1;
-                        }
-                        MagReload::g_GloveRailTurnMs.store(now ? now : 1, std::memory_order_relaxed);
-                    }
-                    MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
-                    MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
-                    MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
-                    MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
+                    publishGloveRail(holdAt, seatC + A * p);
+                    publishGloveShift(sh);
                 }
                 // Let go with the magazine still in: how far it got.
                 else if (s_held && s_holdLog < 40)
@@ -9846,18 +9860,10 @@ namespace
         // differs from the viewmodel scale keeps it in the fingers.
         if (const int want = MagReload::InHandClipPose(weapon); want >= 0)
         {
-            const unsigned clipMs = MagReload::g_LeftClipMs.load(std::memory_order_relaxed);
-            const float unit = MagReload::g_LeftClipUnit.load(std::memory_order_relaxed);
-            if (MagReload::g_LeftClipPose.load(std::memory_order_relaxed) == want && clipMs != 0 && now - clipMs < 500
-                && unit > 1e-4f)
+            float unit;
+            Vector ax[3], wo;
+            if (clipWrist(want, ax, wo, unit))
             {
-                float W[12];
-                for (int k = 0; k < 12; ++k)
-                    W[k] = MagReload::g_LeftClipWrist[k].load(std::memory_order_relaxed);
-                Vector ax[3];
-                for (int c = 0; c < 3; ++c)
-                    ax[c] = hf * W[0 * 4 + c] + hr * W[1 * 4 + c] + hu * W[2 * 4 + c];
-                const Vector wo = hand + hf * W[3] + hr * W[7] + hu * W[11];
                 const float* O = ClipHandPose::Get(want).object;
                 for (int j = 0; j < 3; ++j)
                 {
@@ -10419,45 +10425,12 @@ namespace
                     // Every magazine on its rail (user 2026-12-03: the crossbow
                     // hand turned freely on the magazine).
                     if (handOk)
-                    {
-                        const Vector pv = handC - hand;
-                        MagReload::g_GloveRailPivot[0].store(pv.Dot(hf), std::memory_order_relaxed);
-                        MagReload::g_GloveRailPivot[1].store(pv.Dot(hr), std::memory_order_relaxed);
-                        MagReload::g_GloveRailPivot[2].store(pv.Dot(hu), std::memory_order_relaxed);
-                        const Vector ax[3] = { MirrorGunDir(f), MirrorGunDir(r), MirrorGunDir(u) };
-                        for (int i = 0; i < 3; ++i)
-                        {
-                            MagReload::g_GunAxes[i * 3 + 0].store(ax[i].x, std::memory_order_relaxed);
-                            MagReload::g_GunAxes[i * 3 + 1].store(ax[i].y, std::memory_order_relaxed);
-                            MagReload::g_GunAxes[i * 3 + 2].store(ax[i].z, std::memory_order_relaxed);
-                        }
-                        {
-                            // The game-drawn hand's anchor (kGunMag) this draw.
-                            const Vector tg = MirrorGunPoint(local(m, def.magCenter));
-                            MagReload::g_GloveRailTarget[0].store(tg.x, std::memory_order_relaxed);
-                            MagReload::g_GloveRailTarget[1].store(tg.y, std::memory_order_relaxed);
-                            MagReload::g_GloveRailTarget[2].store(tg.z, std::memory_order_relaxed);
-                            for (int a = 0; a < 3; ++a)
-                            {
-                                EngineOffHand::t_MagHold.e[a][0] = ax[a].x;
-                                EngineOffHand::t_MagHold.e[a][1] = ax[a].y;
-                                EngineOffHand::t_MagHold.e[a][2] = ax[a].z;
-                            }
-                            EngineOffHand::t_MagHold.t[0] = tg.x;
-                            EngineOffHand::t_MagHold.t[1] = tg.y;
-                            EngineOffHand::t_MagHold.t[2] = tg.z;
-                            EngineOffHand::t_MagHold.ms = now ? now : 1;
-                        }
-                        MagReload::g_GloveRailTurnMs.store(now ? now : 1, std::memory_order_relaxed);
-                    }
+                        publishGloveRail(handC, local(m, def.magCenter));
                     // The glove goes with it: it holds the magazine / bolt on
                     // the rail, not the controller.
                     {
                         const Vector sh = local(m, def.magCenter) - handC;
-                        MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
-                        MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
-                        MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
-                        MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
+                        publishGloveShift(sh);
                     }
                     const float in = 1.f + p / (depth > 1e-4f ? depth : 1.f);
                     MagReload::g_MagSlide.store(in, std::memory_order_relaxed);
@@ -10569,10 +10542,7 @@ namespace
                     std::memcpy(m, tgt, sizeof(tgt));
                 // The hand carries it (still in its shell pose).
                 const Vector sh = local(m, def.magCenter) - handC;
-                MagReload::g_GloveShift[0].store(sh.x, std::memory_order_relaxed);
-                MagReload::g_GloveShift[1].store(sh.y, std::memory_order_relaxed);
-                MagReload::g_GloveShift[2].store(sh.z, std::memory_order_relaxed);
-                MagReload::g_GloveShiftMs.store(now ? now : 1, std::memory_order_relaxed);
+                publishGloveShift(sh);
                 shellAtPort = k >= 1.f;
                 MagReload::g_MagSlide.store(std::clamp(k, 0.f, 1.f), std::memory_order_relaxed);
                 MagReload::g_NearWell.store(shellAtPort);
@@ -11355,24 +11325,9 @@ namespace
     {
         if (!hdr)
             return -1;
-        int length = 0;
         int numbones = 0;
         int boneindex = 0;
-        BMVR_TRY
-        {
-            length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
-            numbones = *reinterpret_cast<int*>(hdr + kStudioHdrNumBones);
-            boneindex = *reinterpret_cast<int*>(hdr + kStudioHdrBoneIndex);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            return -1;
-        }
-        if (length < 256 || length > 4 * 1024 * 1024)
-            return -1;
-        if (numbones <= 0 || numbones > 256)
-            return -1;
-        if (boneindex < 0 || boneindex + numbones * kStudioBoneSize > length)
+        if (!StudioBoneTable(hdr, numbones, boneindex))
             return -1;
 
         int bestScore = -1;

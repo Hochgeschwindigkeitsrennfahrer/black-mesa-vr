@@ -3597,11 +3597,10 @@ static void ViewmodelDrawsNow(bool begin)
     device->Release();
 }
 
-// Start / end of the held weapon's draws in the queued stream.
-class ViewmodelDrawsFunctor : public CFunctor
+// Base for the mod's queued functors: deleted with the last reference.
+class RefCountedFunctor : public CFunctor
 {
 public:
-    explicit ViewmodelDrawsFunctor(bool begin) : m_begin(begin) {}
     int AddRef() override { return m_refs.fetch_add(1, std::memory_order_relaxed) + 1; }
     int Release() override
     {
@@ -3610,11 +3609,20 @@ public:
             delete this;
         return n;
     }
+
+private:
+    std::atomic<int> m_refs{ 0 };
+};
+
+// Start / end of the held weapon's draws in the queued stream.
+class ViewmodelDrawsFunctor : public RefCountedFunctor
+{
+public:
+    explicit ViewmodelDrawsFunctor(bool begin) : m_begin(begin) {}
     void operator()() override { ViewmodelDrawsNow(m_begin); }
 
 private:
     bool m_begin;
-    std::atomic<int> m_refs{ 0 };
 };
 
 // DXVK drops a draw whose pipeline is still being compiled (enableAsync). For
@@ -3637,7 +3645,7 @@ void VR::QueueViewmodelDraws(bool begin)
     QueueMcMatFunctor(functor, "QueueViewmodelDraws");
 }
 
-class McMatFunctor : public CFunctor
+class McMatFunctor : public RefCountedFunctor
 {
 public:
     enum class Kind { Bind, Composite, RetireMsaa, RefractReset, ScopeBind, ScopeCopy };
@@ -3662,18 +3670,6 @@ public:
             m_hands = *hands;
     }
 
-    int AddRef() override
-    {
-        return m_refs.fetch_add(1, std::memory_order_relaxed) + 1;
-    }
-
-    int Release() override
-    {
-        const int n = m_refs.fetch_sub(1, std::memory_order_acq_rel) - 1;
-        if (n == 0)
-            delete this;
-        return n;
-    }
 
     void operator()() override
     {
@@ -3702,10 +3698,9 @@ private:
     bool m_havePose = false;
     L4D2VROpenXrPoseDesc m_pose{};
     VR::HandDrawSnap m_hands{};
-    std::atomic<int> m_refs{ 0 };
 };
 
-class McPauseHudFunctor : public CFunctor
+class McPauseHudFunctor : public RefCountedFunctor
 {
 public:
     enum class Kind { Begin, End };
@@ -3716,18 +3711,6 @@ public:
     {
     }
 
-    int AddRef() override
-    {
-        return m_refs.fetch_add(1, std::memory_order_relaxed) + 1;
-    }
-
-    int Release() override
-    {
-        const int n = m_refs.fetch_sub(1, std::memory_order_acq_rel) - 1;
-        if (n == 0)
-            delete this;
-        return n;
-    }
 
     void operator()() override
     {
@@ -3742,7 +3725,6 @@ public:
 private:
     VR* m_vr;
     Kind m_kind;
-    std::atomic<int> m_refs{ 0 };
 };
 
 // One textured quad over the whole w x h target (pre-transformed XYZRHW,
@@ -5699,6 +5681,66 @@ IDirect3DTexture9* VR::NewUiLayerTexture()
     return best ? best->texture : nullptr;
 }
 
+// Everything bound on the device plus render target 0 and depth; put back by Restore() or at the end of the scope.
+class SavedTargetState
+{
+public:
+    explicit SavedTargetState(IDirect3DDevice9* device) : m_device(device)
+    {
+        if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &m_block)))
+            m_block = nullptr;
+        if (!m_block)
+            return;
+        device->GetRenderTarget(0, &m_rt);
+        device->GetDepthStencilSurface(&m_ds);
+    }
+    ~SavedTargetState() { Restore(); }
+    SavedTargetState(const SavedTargetState&) = delete;
+    SavedTargetState& operator=(const SavedTargetState&) = delete;
+
+    bool ok() const { return m_block != nullptr; }
+    void Restore()
+    {
+        if (!m_block)
+            return;
+        m_block->Apply();
+        m_block->Release();
+        m_block = nullptr;
+        if (m_rt)
+        {
+            m_device->SetRenderTarget(0, m_rt);
+            m_rt->Release();
+        }
+        m_device->SetDepthStencilSurface(m_ds);
+        if (m_ds)
+            m_ds->Release();
+    }
+
+private:
+    IDirect3DDevice9* m_device;
+    IDirect3DStateBlock9* m_block = nullptr;
+    IDirect3DSurface9* m_rt = nullptr;
+    IDirect3DSurface9* m_ds = nullptr;
+};
+
+// Fixed-function 2D drawing over the whole bound target: no depth, no shaders, no tests.
+static void SetFlatDrawState(IDirect3DDevice9* device, UINT w, UINT h)
+{
+    device->SetDepthStencilSurface(nullptr);
+    D3DVIEWPORT9 vp{ 0, 0, w, h, 0.f, 1.f };
+    device->SetViewport(&vp);
+    device->SetVertexShader(nullptr);
+    device->SetPixelShader(nullptr);
+    device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    device->SetRenderState(D3DRS_LIGHTING, FALSE);
+    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+}
+
 // Copy the QML layer (flipped, cropped to the window size, alpha kept) onto
 // the pause overlay. Its own state block: callers come from the VGUI paint
 // path with the game's state bound.
@@ -5723,13 +5765,9 @@ bool VR::DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst, floa
     const float u1 = static_cast<float>(uiW) / static_cast<float>(td.Width);
     const float vTop = 1.f;
     const float vBottom = static_cast<float>(td.Height - uiH) / static_cast<float>(td.Height);
-    IDirect3DStateBlock9* saved = nullptr;
-    if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &saved)) || !saved)
+    SavedTargetState saved(device);
+    if (!saved.ok())
         return false;
-    IDirect3DSurface9* prevRt = nullptr;
-    IDirect3DSurface9* prevDs = nullptr;
-    device->GetRenderTarget(0, &prevRt);
-    device->GetDepthStencilSurface(&prevDs);
     bool ok = false;
     if (SUCCEEDED(device->SetRenderTarget(0, dst)))
     {
@@ -5775,16 +5813,7 @@ bool VR::DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst, floa
         ok = DrawFullTargetQuad(device, dd.Width, dd.Height, 0.f, vTop, u1, vBottom);
         device->SetTexture(0, nullptr);
     }
-    saved->Apply();
-    saved->Release();
-    if (prevRt)
-    {
-        device->SetRenderTarget(0, prevRt);
-        prevRt->Release();
-    }
-    device->SetDepthStencilSurface(prevDs);
-    if (prevDs)
-        prevDs->Release();
+    saved.Restore();
     static int s_log;
     if (s_log < 6)
     {
@@ -8748,6 +8777,21 @@ void VR::ChooseEyeRenderSize()
     m_RenderHeight = winH;
 }
 
+// View angles along dir with up; pitch and yaw in -180..180. Left alone when dir / up give none.
+static void LookAlong(const Vector& dir, const Vector& up, float& pitch, float& yaw, float& roll)
+{
+    QAngle out{};
+    QAngle::VectorAngles(dir, up, out);
+    if (!std::isfinite(out.x) || !std::isfinite(out.y) || !std::isfinite(out.z))
+        return;
+    pitch = out.x;
+    yaw = out.y;
+    roll = out.z;
+    if (pitch > 180.f) pitch -= 360.f;
+    if (pitch < -180.f) pitch += 360.f;
+    yaw -= 360.f * floorf((yaw + 180.f) / 360.f);
+}
+
 Vector VR::GetViewAngle() const
 {
     BMVR_PROF("vr GetViewAngle");
@@ -8780,17 +8824,7 @@ Vector VR::GetViewAngle() const
         Vector up = u - m_ScopeGunDir * DotProduct(u, m_ScopeGunDir);
         if (VectorNormalize(up) < 0.05f)
             up = u;
-        QAngle out{};
-        QAngle::VectorAngles(m_ScopeGunDir, up, out);
-        if (std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z))
-        {
-            pitch = out.x;
-            yaw = out.y;
-            roll = out.z;
-            if (pitch > 180.f) pitch -= 360.f;
-            if (pitch < -180.f) pitch += 360.f;
-            yaw -= 360.f * floorf((yaw + 180.f) / 360.f);
-        }
+        LookAlong(m_ScopeGunDir, up, pitch, yaw, roll);
         return Vector(pitch, yaw, roll);
     }
     // Zoomed: look along the laser direction captured at zoom start, kept
@@ -8802,17 +8836,7 @@ Vector VR::GetViewAngle() const
         QAngle::AngleVectors(QAngle(pitch, yaw, roll), &f, &r, &u);
         const Vector& d = m_ScopeAimLocal;
         const Vector dir = f * d.x + r * d.y + u * d.z;
-        QAngle out{};
-        QAngle::VectorAngles(dir, u, out);
-        if (std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z))
-        {
-            pitch = out.x;
-            yaw = out.y;
-            roll = out.z;
-            if (pitch > 180.f) pitch -= 360.f;
-            if (pitch < -180.f) pitch += 360.f;
-            yaw -= 360.f * floorf((yaw + 180.f) / 360.f);
-        }
+        LookAlong(dir, u, pitch, yaw, roll);
     }
     // L4D2VR GetViewAngle keeps HMD roll. Zeroing it here while OpenVR
     // Submit uses the full pose makes a head tilt rotate the world.
@@ -9152,17 +9176,22 @@ Vector VR::GetLeftControllerAbsPos(const Vector& eyePosition) const
     return ControllerTrackingToWorld(eyePosition, m_LeftControllerPosAbs);
 }
 
+static void LowerModelName(const char* model, char (&out)[128])
+{
+    size_t n = 0;
+    for (; n + 1 < sizeof(out) && model[n]; ++n)
+        out[n] = static_cast<char>(tolower(static_cast<unsigned char>(model[n])));
+    out[n] = 0;
+}
+
 bool VR::IsScopedWeaponModel(const char* model)
 {
     if (!model || !model[0])
         return false;
     // Requiring the crossbow as well as m_bZooming means a scan that landed on
     // the wrong byte cannot hijack the aim on every other weapon.
-    char m[128]{};
-    size_t n = 0;
-    for (; n + 1 < sizeof(m) && model[n]; ++n)
-        m[n] = static_cast<char>(tolower(static_cast<unsigned char>(model[n])));
-    m[n] = 0;
+    char m[128];
+    LowerModelName(model, m);
     return std::strstr(m, "crossbow") != nullptr;
 }
 
@@ -9170,11 +9199,8 @@ bool VR::IsRpgWeaponModel(const char* model)
 {
     if (!model || !model[0])
         return false;
-    char m[128]{};
-    size_t n = 0;
-    for (; n + 1 < sizeof(m) && model[n]; ++n)
-        m[n] = static_cast<char>(tolower(static_cast<unsigned char>(model[n])));
-    m[n] = 0;
+    char m[128];
+    LowerModelName(model, m);
     return std::strstr(m, "rpg") != nullptr || std::strstr(m, "rocket") != nullptr;
 }
 
@@ -9182,11 +9208,8 @@ bool VR::IsGluonWeaponModel(const char* model)
 {
     if (!model || !model[0])
         return false;
-    char m[128]{};
-    size_t n = 0;
-    for (; n + 1 < sizeof(m) && model[n]; ++n)
-        m[n] = static_cast<char>(tolower(static_cast<unsigned char>(model[n])));
-    m[n] = 0;
+    char m[128];
+    LowerModelName(model, m);
     return std::strstr(m, "egon") != nullptr || std::strstr(m, "gluon") != nullptr;
 }
 
@@ -13109,12 +13132,13 @@ namespace
             && BMVR_OFFSET_OK(kIMaterialSystem_InvalidMaterialVt) && BMVR_OFFSET_OK(kIMaterialSystem_GetMaterialVt);
     }
 
-    // Code-made materials are not in FindMaterial's lookup; walk the list.
-    int SehFindScreenEffectMaterials(void* matsys, IMaterial** out)
+    // Every loaded material with a name; false on a fault or when the slots failed their check.
+    using MaterialVisit = void (*)(void* ctx, IMaterial* m, const char* name);
+
+    bool SehWalkMaterials(void* matsys, MaterialVisit visit, void* ctx, int* count)
     {
-        int found = 0;
         if (!MaterialWalkOk())
-            return 0;
+            return false;
         BMVR_TRY
         {
             void** vt = *reinterpret_cast<void***>(matsys);
@@ -13130,22 +13154,37 @@ namespace
             {
                 IMaterial* m = get(matsys, h);
                 const char* name = m ? m->GetName() : nullptr;
-                if (!name || name[0] != '_' || name[1] != '_')
-                    continue;
-                for (int i = 0; i < kScreenFxCount; ++i)
-                {
-                    if (!out[i] && std::strcmp(name, kVrSkippedScreenEffects[i]) == 0)
-                    {
-                        out[i] = m;
-                        ++found;
-                    }
-                }
+                if (count)
+                    ++*count;
+                if (name)
+                    visit(ctx, m, name);
             }
+            return true;
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
+            return false;
         }
-        return found;
+    }
+
+    // Code-made materials are not in FindMaterial's lookup; walk the list.
+    int SehFindScreenEffectMaterials(void* matsys, IMaterial** out)
+    {
+        struct Ctx { IMaterial** out; int found; } ctx{ out, 0 };
+        SehWalkMaterials(matsys, [](void* p, IMaterial* m, const char* name) {
+            Ctx& c = *static_cast<Ctx*>(p);
+            if (name[0] != '_' || name[1] != '_')
+                return;
+            for (int i = 0; i < kScreenFxCount; ++i)
+            {
+                if (!c.out[i] && std::strcmp(name, kVrSkippedScreenEffects[i]) == 0)
+                {
+                    c.out[i] = m;
+                    ++c.found;
+                }
+            }
+        }, &ctx, nullptr);
+        return ctx.found;
     }
 
     int SehNumMaterials(void* matsys)
@@ -13390,39 +13429,6 @@ namespace
         int tinted[3] = {};
         int changed = 0;
     };
-
-    using EnvmapVisit = void (*)(void* ctx, IMaterial* m, const char* name);
-
-    bool SehWalkMaterials(void* matsys, EnvmapVisit visit, void* ctx, int* count)
-    {
-        if (!MaterialWalkOk())
-            return false;
-        BMVR_TRY
-        {
-            void** vt = *reinterpret_cast<void***>(matsys);
-            using tFirst = unsigned short(__thiscall*)(void*);
-            using tNext = unsigned short(__thiscall*)(void*, unsigned short);
-            using tGet = IMaterial*(__thiscall*)(void*, unsigned short);
-            const auto first = reinterpret_cast<tFirst>(vt[Offsets::kIMaterialSystem_FirstMaterialVt]);
-            const auto next = reinterpret_cast<tNext>(vt[Offsets::kIMaterialSystem_NextMaterialVt]);
-            const auto invalid = reinterpret_cast<tFirst>(vt[Offsets::kIMaterialSystem_InvalidMaterialVt]);
-            const auto get = reinterpret_cast<tGet>(vt[Offsets::kIMaterialSystem_GetMaterialVt]);
-            const unsigned short end = invalid(matsys);
-            for (unsigned short h = first(matsys); h != end; h = next(matsys, h))
-            {
-                IMaterial* m = get(matsys, h);
-                const char* name = m ? m->GetName() : nullptr;
-                ++*count;
-                if (name)
-                    visit(ctx, m, name);
-            }
-            return true;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            return false;
-        }
-    }
 }
 
 // Cubemap reflection strength per material class, as one-time material
@@ -14227,6 +14233,14 @@ void VR::LatchMenuPanelIfNeeded()
         (m_Game && SehIsPaused(m_Game->m_EngineClient)) ? 1 : 0, m_MenuOverlayEpoch);
 }
 
+// The pose a menu laser comes from: aim, else grip; null when the hand is not tracked.
+static const L4D2VROpenXrControllerPoseDesc* PointerPose(const L4D2VROpenXrInputStateDesc& input, uint32_t hand)
+{
+    const L4D2VROpenXrControllerPoseDesc& aim = input.controllerAimPoses[hand];
+    const L4D2VROpenXrControllerPoseDesc& grip = input.controllerPoses[hand];
+    return (aim.valid && aim.active) ? &aim : (grip.valid && grip.active) ? &grip : nullptr;
+}
+
 bool VR::IntersectMenuPanelUv(float& u, float& v)
 {
     if (!m_OpenXrHelperBridgeActive || !m_MenuPanelPoseValid)
@@ -14267,15 +14281,7 @@ bool VR::IntersectMenuPanelUv(float& u, float& v)
     auto tryHand = [&](uint32_t hand) -> bool {
         if (hand >= L4D2VR_OPENXR_HAND_COUNT)
             return false;
-        const L4D2VROpenXrControllerPoseDesc& aim =
-            m_OpenXrLastInputState.controllerAimPoses[hand];
-        const L4D2VROpenXrControllerPoseDesc& grip =
-            m_OpenXrLastInputState.controllerPoses[hand];
-        const L4D2VROpenXrControllerPoseDesc* pose = nullptr;
-        if (aim.valid && aim.active)
-            pose = &aim;
-        else if (grip.valid && grip.active)
-            pose = &grip;
+        const L4D2VROpenXrControllerPoseDesc* pose = PointerPose(m_OpenXrLastInputState, hand);
         if (!pose)
             return false;
         float dir[3];
@@ -14548,15 +14554,7 @@ void VR::ApplyMenuCursor()
     {
         const uint32_t hand = (m_MenuPointerHand == 0)
             ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT;
-        const L4D2VROpenXrControllerPoseDesc& aim =
-            m_OpenXrLastInputState.controllerAimPoses[hand];
-        const L4D2VROpenXrControllerPoseDesc& grip =
-            m_OpenXrLastInputState.controllerPoses[hand];
-        const L4D2VROpenXrControllerPoseDesc* pose = nullptr;
-        if (aim.valid && aim.active)
-            pose = &aim;
-        else if (grip.valid && grip.active)
-            pose = &grip;
+        const L4D2VROpenXrControllerPoseDesc* pose = PointerPose(m_OpenXrLastInputState, hand);
         if (pose)
         {
             pointerPos[0] = pose->position[0];
@@ -16731,37 +16729,15 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     }
     w = desc.Width;
     h = desc.Height;
-    // gbmatch paints an HMD frustum into 16:9 pixels. Use the HMD aspect so
-    // glove projection matches the anamorphic scene that squash-blits to the eye.
-    const float pixelAspect = (h > 0) ? (static_cast<float>(w) / static_cast<float>(h)) : m_Aspect;
-    // OffCenterEyes: project into the union frustum (WorldRenderFov,
-    // m_OffCenterAspect), then remap to this eye's sub-rectangle.
-    const float aspect = m_OffCenterActive ? m_OffCenterAspect
-        : (bmvr::UseGbMatchViewLock() && m_Aspect > 0.1f) ? m_Aspect : pixelAspect;
-    const float projFov = m_OffCenterActive ? WorldRenderFov() : HorizontalFovForAspect(aspect);
-    const float tanHalf = tanf(projFov * 0.5f * 3.14159265f / 180.f);
-    if (!(tanHalf > 0.01f))
+    EyeProjection ep;
+    if (!MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, ep))
     {
         device->Release();
         return false;
     }
-    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
-    OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy);
-
-    auto project = [&](const Vector& world, float& sx, float& sy) -> bool {
-        const Vector delta = world - eyeOrig;
-        const float z = delta.Dot(fwd);
-        if (z < 4.f)
-            return false;
-        const float x = delta.Dot(right);
-        const float y = delta.Dot(up);
-        const float ndcX = (x / z) / tanHalf * ocSx + ocOx;
-        const float ndcY = ((y / z) * aspect) / tanHalf * ocSy + ocOy;
-        sx = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
-        sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
-        return sx > -40.f && sy > -40.f
-            && sx < static_cast<float>(w) + 40.f && sy < static_cast<float>(h) + 40.f;
-    };
+    const float aspect = ep.aspect, projFov = ep.fov, tanHalf = ep.tanHalf;
+    const float ocSx = ep.sx, ocOx = ep.ox, ocSy = ep.sy, ocOy = ep.oy;
+    auto project = [&](const Vector& world, float& sx, float& sy) { return ep.ProjectVisible(world, sx, sy, 40.f); };
 
     IDirect3DSurface9* oldRt = nullptr;
     IDirect3DSurface9* oldDepth = nullptr;
@@ -17959,14 +17935,9 @@ void VR::DrawDamageFlash(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h
     const float edgeA = std::clamp(bmvr::g_DamageFlashStrength * m_DmgFlashLevel * rise * fall, 0.f, 1.f);
     if (edgeA < 0.004f)
         return;
-    const float aspect = m_OffCenterActive ? m_OffCenterAspect
-        : static_cast<float>(w) / static_cast<float>(h);
-    const float projFov = m_OffCenterActive ? WorldRenderFov() : HorizontalFovForAspect(aspect);
-    const float tanHalf = tanf(projFov * 0.5f * 3.14159265f / 180.f);
-    if (!(tanHalf > 0.01f))
+    EyeProjection ep;   // head-fixed: only the field of view is used
+    if (!MakeEyeProjection(stereoEye, w, h, Vector(), Vector(), Vector(), Vector(), ep))
         return;
-    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
-    OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy);
 
     // Rings in view-tangent space (head-fixed, matches the off-centre eye
     // projection): centre at half strength, full strength from tan 1.0 out
@@ -17979,8 +17950,8 @@ void VR::DrawDamageFlash(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h
         const float ang = static_cast<float>(seg) * (6.2831853f / kSeg);
         const float tx = cosf(ang) * radius[ring];
         const float ty = sinf(ang) * radius[ring];
-        const float ndcX = tx / tanHalf * ocSx + ocOx;
-        const float ndcY = ty * aspect / tanHalf * ocSy + ocOy;
+        const float ndcX = tx / ep.tanHalf * ep.sx + ep.ox;
+        const float ndcY = ty * ep.aspect / ep.tanHalf * ep.sy + ep.oy;
         const int a = static_cast<int>(edgeA * alphaMul[ring] * 255.f + 0.5f);
         return Vert{ (ndcX * 0.5f + 0.5f) * static_cast<float>(w),
             (-ndcY * 0.5f + 0.5f) * static_cast<float>(h), 0.f, 1.f,
@@ -18058,27 +18029,10 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             }
         }
     }
-    const float aspect = m_OffCenterActive ? m_OffCenterAspect
-        : (h > 0) ? (static_cast<float>(w) / static_cast<float>(h)) : m_Aspect;
-    const float projFov = m_OffCenterActive ? WorldRenderFov() : HorizontalFovForAspect(aspect);
-    const float tanHalf = tanf(projFov * 0.5f * 3.14159265f / 180.f);
-    if (!(tanHalf > 0.01f))
+    EyeProjection ep;
+    if (!MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, ep))
         return;
-    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
-    OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy);
-    auto project = [&](const Vector& world, float& sx, float& sy) -> bool {
-        const Vector delta = world - eyeOrig;
-        const float z = delta.Dot(fwd);
-        if (z < 4.f)
-            return false;
-        const float x = delta.Dot(right);
-        const float y = delta.Dot(up);
-        const float ndcX = (x / z) / tanHalf * ocSx + ocOx;
-        const float ndcY = ((y / z) * aspect) / tanHalf * ocSy + ocOy;
-        sx = (ndcX * 0.5f + 0.5f) * static_cast<float>(w);
-        sy = (-ndcY * 0.5f + 0.5f) * static_cast<float>(h);
-        return sx > -80.f && sy > -80.f && sx < static_cast<float>(w) + 80.f && sy < static_cast<float>(h) + 80.f;
-    };
+    auto project = [&](const Vector& world, float& sx, float& sy) { return ep.ProjectVisible(world, sx, sy, 80.f); };
 
     auto panelWorld = [](const HudPanel& p, float u, float v) {
         return p.ul + p.xaxis * u + p.yDown * v;
@@ -18193,19 +18147,8 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             || !project(panelWorld(p, x + iw, y + ih), x11, y11))
             return;
         flushQuads();
-        device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-        device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-        device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-        device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-        device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-        device->SetTexture(0, tex);
-        device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
-        device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-        device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-        device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-        device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-        device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-        device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+        VR::SetLinearClampSampler(device);
+        VR::BindOverlayTexture(device, tex);
         HudVertTex verts[4] = {
             { x00, y00, 0.f, 1.f, tint, 0.f, 0.f },
             { x10, y10, 0.f, 1.f, tint, 1.f, 0.f },
@@ -23241,6 +23184,66 @@ bool VR::EyeRenderAspect(int stereoEye, float& aspect) const
     return EyeOffCenterView(stereoEye, fov, aspect, frac);
 }
 
+bool VR::MakeEyeProjection(int stereoEye, UINT w, UINT h, const Vector& eyeOrig, const Vector& fwd,
+    const Vector& right, const Vector& up, EyeProjection& out) const
+{
+    out = EyeProjection{};
+    out.eye = eyeOrig;
+    out.fwd = fwd;
+    out.right = right;
+    out.up = up;
+    out.w = static_cast<float>(w);
+    out.h = static_cast<float>(h);
+    // OffCenterEyes: project into the union frustum (WorldRenderFov, m_OffCenterAspect), then remap to this eye's
+    // sub-rectangle. gbmatch paints an HMD frustum into 16:9 pixels: use the HMD aspect so overlays match the
+    // anamorphic scene that squash-blits to the eye.
+    out.aspect = m_OffCenterActive ? m_OffCenterAspect
+        : (bmvr::UseGbMatchViewLock() && m_Aspect > 0.1f) ? m_Aspect
+        : (h > 0) ? out.w / out.h : m_Aspect;
+    out.fov = m_OffCenterActive ? WorldRenderFov() : HorizontalFovForAspect(out.aspect);
+    out.tanHalf = tanf(out.fov * 0.5f * 3.14159265f / 180.f);
+    if (!(out.tanHalf > 0.01f))
+        return false;
+    OffCenterNdc(stereoEye, out.sx, out.ox, out.sy, out.oy);
+    return true;
+}
+
+void VR::SetLinearClampSampler(IDirect3DDevice9* device)
+{
+    device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+}
+
+void VR::BindOverlayTexture(IDirect3DDevice9* device, IDirect3DTexture9* tex)
+{
+    device->SetTexture(0, tex);
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+}
+
+float VR::OverlaySeconds() const
+{
+    static uint32_t s_tick = ~0u;
+    static float s_t = 0.f;
+    if (m_PresentTick != s_tick)
+    {
+        s_tick = m_PresentTick;
+        LARGE_INTEGER f{}, c{};
+        QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&c);
+        s_t = f.QuadPart ? static_cast<float>(std::fmod(static_cast<double>(c.QuadPart) / f.QuadPart, 600.0)) : 0.f;
+    }
+    return s_t;
+}
+
 bool VR::OffCenterNdc(int stereoEye, float& sx, float& ox, float& sy, float& oy) const
 {
     if (!EyeRenderIsCustom(stereoEye))
@@ -26102,31 +26105,15 @@ void VR::DrawToastOnEyeSurface(IDirect3DSurface9* eyeSurf, int stereoEye)
     IDirect3DDevice9* device = nullptr;
     if (FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
         return;
-    IDirect3DStateBlock9* saved = nullptr;
-    if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &saved)) || !saved)
+    SavedTargetState saved(device);
+    if (!saved.ok())
     {
         device->Release();
         return;
     }
-    IDirect3DSurface9* prevRt = nullptr;
-    IDirect3DSurface9* prevDs = nullptr;
-    device->GetRenderTarget(0, &prevRt);
-    device->GetDepthStencilSurface(&prevDs);
     if (SUCCEEDED(device->SetRenderTarget(0, eyeSurf)))
     {
-        device->SetDepthStencilSurface(nullptr);
-        D3DVIEWPORT9 vp{ 0, 0, desc.Width, desc.Height, 0.f, 1.f };
-        device->SetViewport(&vp);
-        device->SetVertexShader(nullptr);
-        device->SetPixelShader(nullptr);
-        device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
-        device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
-        device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-        device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
-        device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-        device->SetRenderState(D3DRS_FOGENABLE, FALSE);
-        device->SetRenderState(D3DRS_LIGHTING, FALSE);
-        device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+        SetFlatDrawState(device, desc.Width, desc.Height);
         device->SetRenderState(D3DRS_COLORWRITEENABLE,
             D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
         device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
@@ -26139,16 +26126,7 @@ void VR::DrawToastOnEyeSurface(IDirect3DSurface9* eyeSurf, int stereoEye)
             : (stereoEye == 2) ? GetViewOriginRight(body) : GetViewOrigin(body);
         DrawToast(device, stereoEye, desc.Width, desc.Height, eyeOrig, fwd, right, up);
     }
-    saved->Apply();
-    saved->Release();
-    if (prevRt)
-    {
-        device->SetRenderTarget(0, prevRt);
-        prevRt->Release();
-    }
-    device->SetDepthStencilSurface(prevDs);
-    if (prevDs)
-        prevDs->Release();
+    saved.Restore();
     device->Release();
 }
 
@@ -26592,31 +26570,15 @@ static void PauseLayerColourFromBackbuffer(IDirect3DDevice9* device, IDirect3DSu
             Game::logMsg("Pause layer: backbuffer copy failed (bb %ux%u, layer %ux%u)", bbDesc.Width, bbDesc.Height, desc.Width, desc.Height);
         return;
     }
-    IDirect3DStateBlock9* saved = nullptr;
-    if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &saved)) || !saved)
+    SavedTargetState saved(device);
+    if (!saved.ok())
     {
         copySurf->Release();
         return;
     }
-    IDirect3DSurface9* prevRt = nullptr;
-    IDirect3DSurface9* prevDs = nullptr;
-    device->GetRenderTarget(0, &prevRt);
-    device->GetDepthStencilSurface(&prevDs);
     if (SUCCEEDED(device->SetRenderTarget(0, surf)))
     {
-        device->SetDepthStencilSurface(nullptr);
-        D3DVIEWPORT9 vp{ 0, 0, desc.Width, desc.Height, 0.f, 1.f };
-        device->SetViewport(&vp);
-        device->SetVertexShader(nullptr);
-        device->SetPixelShader(nullptr);
-        device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
-        device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
-        device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-        device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
-        device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-        device->SetRenderState(D3DRS_FOGENABLE, FALSE);
-        device->SetRenderState(D3DRS_LIGHTING, FALSE);
-        device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+        SetFlatDrawState(device, desc.Width, desc.Height);
         device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
         device->SetRenderState(D3DRS_COLORWRITEENABLE,
             D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
@@ -26635,16 +26597,7 @@ static void PauseLayerColourFromBackbuffer(IDirect3DDevice9* device, IDirect3DSu
         device->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
         DrawFullTargetQuad(device, desc.Width, desc.Height);
     }
-    saved->Apply();
-    saved->Release();
-    if (prevRt)
-    {
-        device->SetRenderTarget(0, prevRt);
-        prevRt->Release();
-    }
-    device->SetDepthStencilSurface(prevDs);
-    if (prevDs)
-        prevDs->Release();
+    saved.Restore();
     copySurf->Release();
     static int s_ok;
     if (s_ok++ < 2)
@@ -26666,29 +26619,17 @@ static void FixPauseLayerAlpha(IDirect3DDevice9* device, IDirect3DSurface9* surf
         copySurf->Release();
         copySurf = nullptr;
     }
-    IDirect3DStateBlock9* saved = nullptr;
-    if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &saved)) || !saved)
+    SavedTargetState saved(device);
+    if (!saved.ok())
+    {
+        if (copySurf)
+            copySurf->Release();
         return;
-    IDirect3DSurface9* prevRt = nullptr;
-    IDirect3DSurface9* prevDs = nullptr;
-    device->GetRenderTarget(0, &prevRt);
-    device->GetDepthStencilSurface(&prevDs);
+    }
     if (SUCCEEDED(device->SetRenderTarget(0, surf)))
     {
-        device->SetDepthStencilSurface(nullptr);
-        D3DVIEWPORT9 vp{ 0, 0, desc.Width, desc.Height, 0.f, 1.f };
-        device->SetViewport(&vp);
-        device->SetVertexShader(nullptr);
-        device->SetPixelShader(nullptr);
+        SetFlatDrawState(device, desc.Width, desc.Height);
         device->SetTexture(0, nullptr);
-        device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
-        device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
-        device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-        device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
-        device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-        device->SetRenderState(D3DRS_FOGENABLE, FALSE);
-        device->SetRenderState(D3DRS_LIGHTING, FALSE);
-        device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
         device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
         device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
         device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
@@ -26729,16 +26670,7 @@ static void FixPauseLayerAlpha(IDirect3DDevice9* device, IDirect3DSurface9* surf
     }
     else if (copySurf)
         copySurf->Release();
-    saved->Apply();
-    saved->Release();
-    if (prevRt)
-    {
-        device->SetRenderTarget(0, prevRt);
-        prevRt->Release();
-    }
-    device->SetDepthStencilSurface(prevDs);
-    if (prevDs)
-        prevDs->Release();
+    saved.Restore();
 }
 
 // One full-target quad with the bound pixel shader (state saved by the caller).
@@ -26874,17 +26806,13 @@ static void TitleLayerPremultiplied(IDirect3DDevice9* device, IDirect3DSurface9*
     const BootHudRects& capRects = g_BootHudRects[g_BootHudRectsSlot.load(std::memory_order_acquire)];
     const float noRect[4] = { 2.f, 2.f, -1.f, -1.f };
     const float* capMask = capRects.capMask ? capRects.capRect : noRect;
-    IDirect3DStateBlock9* saved = nullptr;
-    if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &saved)) || !saved)
+    SavedTargetState saved(device);
+    if (!saved.ok())
     {
         if (b0) b0->Release();
         if (b1) b1->Release();
         return;
     }
-    IDirect3DSurface9* prevRt = nullptr;
-    IDirect3DSurface9* prevDs = nullptr;
-    device->GetRenderTarget(0, &prevRt);
-    device->GetDepthStencilSurface(&prevDs);
     device->SetDepthStencilSurface(nullptr);
     device->SetVertexShader(nullptr);
     device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
@@ -26930,18 +26858,9 @@ static void TitleLayerPremultiplied(IDirect3DDevice9* device, IDirect3DSurface9*
     TitleLayerSampler(device, 0, copy, false);
     TitleLayerSampler(device, 1, doGlow ? static_cast<IDirect3DBaseTexture9*>(bloom0) : copy, true);
     TitleLayerQuad(device, surf, desc.Width, desc.Height);
-    saved->Apply();
-    saved->Release();
+    saved.Restore();
     if (b0) b0->Release();
     if (b1) b1->Release();
-    if (prevRt)
-    {
-        device->SetRenderTarget(0, prevRt);
-        prevRt->Release();
-    }
-    device->SetDepthStencilSurface(prevDs);
-    if (prevDs)
-        prevDs->Release();
     static int s_log;
     static int s_lastMode = -1;
     const int mode = doGlow ? 1 : 0;
