@@ -583,6 +583,7 @@ namespace bmvr
     float g_VrHandsPoseRotZ = 0.f;
     float g_VrHandsRollDeg = 90.f;
     bool g_PanelDevRows = false;
+    bool g_GameVideoWarn = true;
     std::string g_PanelCollapsed;
     float g_VrHandsGunGripRight = 1.2f;
     float g_VrHandsGunGripUp = 0.f;
@@ -1953,6 +1954,8 @@ namespace bmvr
                 g_VrHandsGunGripForward = std::clamp(static_cast<float>(atof(val)), -12.f, 12.f);
             else if (std::strcmp(n, "VrPanelDevRows") == 0)
                 g_PanelDevRows = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "GameVideoWarn") == 0)
+                g_GameVideoWarn = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrPanelCollapsed") == 0)
                 g_PanelCollapsed = val;
             else if (std::strcmp(n, "VrHandsRollDeg") == 0)

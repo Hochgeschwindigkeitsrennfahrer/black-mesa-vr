@@ -19,8 +19,7 @@
 // radial test ("farther from the eye than the light") was stable too but
 // left only a faint shaft there. The light's position comes from its
 // depth (c27.z) + its screen position (the blur pass's c10, same eye, the
-// previous frame) through the frame's inverse view-projection (PS c52-c55,
-// eye c51). Bytecode + maths here; the draw-time swap is in DXVK's
+// previous frame) through the draw's own view (GodRayView). Bytecode + maths here; the draw-time swap is in DXVK's
 // d3d9_device.cpp (BmvrGodRayMaskBegin).
 namespace bmvr
 {
@@ -70,9 +69,9 @@ namespace bmvr
     bool GodRaySunPatchPs(const uint32_t* bytecode, std::vector<uint32_t>& out);
     constexpr unsigned kGodRaySunConstReg = 107;
     // Final draw: c107-c111 for the copy from this eye's c10 (light UV) and
-    // the frame's PS c51 (eye) + c52-c55 (inverse view-projection). False =
+    // the draw's view (GodRayView: eye + inverse view-projection). False =
     // keep the stock PS (light near the zenith, odd matrix).
-    bool GodRaySunConstants(int eye, const float c10[4], const float c51[4], const float c52to55[16], float out[20]);
+    bool GodRaySunConstants(int eye, const float c10[4], const float eyePos[4], const float invViewProj[16], float out[20]);
     // GodRayBlurScale (Debug row "God rays blur size"): the blur pass draws
     // into a 1/divisor-size stand-in for the game's eye-sized _rt_lsBlur*
     // (swapped at the draw, read back by the final pass with linear
@@ -87,9 +86,17 @@ namespace bmvr
     void GodRayNoteBlur(int eye, const float c10[4]);
     // 1/2 = the eye being drawn (MulticoreMode playback aware), 0 = none.
     int CurrentDrawEye();
+    // The view of a god ray draw, from the vertex shader's cViewProj (c8-c11,
+    // rows): out = eye position (4 floats) + inverse view-projection (16), the
+    // layout of the game's PS c51 + c52-c55. Those PS registers are written by
+    // the light and fog passes only: with none drawn in this eye they still
+    // hold the other eye's view, and the sun disc came out ~1.7x too wide for
+    // as long as that lasted (bm_c1a3c, 2026-12-22). False = no perspective
+    // view in c8-c11.
+    bool GodRayView(const float viewProj[16], float out[20]);
     // Mask draw: c104-c105 for the replacement PS from the mask's light depth
-    // (VS c27.z) and the frame's PS c51 (eye) + c52-c55 (inverse
-    // view-projection). False = keep the game's mask (no light position
+    // (VS c27.z) and the draw's view (GodRayView: eye, inverse
+    // view-projection; the PS reads them at c107-c111). False = keep the game's mask (no light position
     // yet, light behind the eye, odd numbers).
-    bool GodRayMaskConstants(int eye, float lightDepth, const float c51[4], const float c52to55[16], float out[8]);
+    bool GodRayMaskConstants(int eye, float lightDepth, const float eyePos[4], const float invViewProj[16], float out[8]);
 }

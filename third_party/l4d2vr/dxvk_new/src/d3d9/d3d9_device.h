@@ -648,6 +648,7 @@ namespace dxvk {
       DWORD filter[4][3] = {};
       unsigned texSwapped = 0;
     };
+    bool BmvrGodRayDrawView(int eye, float view[20]);
     bool BmvrGodRayBegin(BmvrGodRaySaved& saved);
     void BmvrGodRayEnd(BmvrGodRaySaved& saved);
     D3D9Texture2D* BmvrGodRaySmallBlur(D3D9CommonTexture* full, bool create);
@@ -1137,6 +1138,7 @@ namespace dxvk {
     std::unordered_map<D3D9CommonTexture*, Com<D3D9Texture2D, false>> m_bmvrGrSmall;
     bool m_bmvrGrSmallLogged = false;
     bool m_bmvrGrMaskPsFailed = false;
+    bool m_bmvrGrViewLogged = false;
     float m_bmvrLodBias = 0.0f;   // bmvr::g_LodBias as applied to the bound samplers (0 off the 3D views)
     // Held weapon: its draws wait for a missing pipeline instead of being skipped.
     void BmvrWaitPipelines(bool wait);
