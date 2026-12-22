@@ -48,6 +48,7 @@ set(BMVR_SOURCES
   src/vr_mirror_camera.cpp
   src/vr_valves.cpp
   src/vr_tram.cpp
+  src/vr_test_session.cpp
   src/vr_carry.cpp
   src/vr_prop_push.cpp
   src/vr_pickup.cpp
