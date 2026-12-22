@@ -10649,7 +10649,6 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
         dir = dir * (1.f / push);
         C_BaseEntity* player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
         CTraceFilterSkipSelf filter(player, 0);
-        const float gap = bmvr::g_RoomscaleCloserGapCm * 0.01f * m_VRScale;
         // A thin box at desk height (18..42 u up) from the middle of the body.
         const Vector start(body.x, body.y, body.z + 30.f);
         auto trace = [&](const Vector& d, float dist, CGameTrace& tr) {
@@ -10674,16 +10673,16 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
                 const float bodyIn = vel.x * in.x + vel.y * in.y;
                 if (in.Dot(dir) > 0.5f && bodyIn > -15.f && trace(in, kReachHu, face))
                 {
+                    // Closer with a control ahead to reach than at a plain railing or window (user 2026-12-22).
+                    float usableDist = 0.f;
+                    const int usable = bmvr::g_RoomscaleCloserUseM > 0.f
+                        ? UsableAhead(body, in, bmvr::g_RoomscaleCloserUseM * m_VRScale, usableDist) : 0;
+                    const float gap = (usable ? bmvr::g_RoomscaleCloserGapCm : bmvr::g_RoomscaleCloserPlainGapCm) * 0.01f * m_VRScale;
                     const float want = face.fraction * kReachHu - gap;
                     const float have = h.x * in.x + h.y * in.y;
                     // Low only: a head-sized box must get well past the face (a wall keeps its distance).
                     const Vector past = in * (want + gap + 8.f);   // from above the body: LeanFree starts at head - past
-                    // Only for a control to reach (user 2026-12-22): a plain railing or window keeps the game's distance.
-                    int usable = 0;
-                    float usableDist = 0.f;
                     if (want > have + 0.05f
-                        && (bmvr::g_RoomscaleCloserUseM <= 0.f
-                            || (usable = UsableAhead(body, in, bmvr::g_RoomscaleCloserUseM * m_VRScale, usableDist)) != 0)
                         && RoomscaleLeanFree(GetViewOriginUnshifted(viewOrigin) - h + past, past, want + gap + 8.f) >= want + gap + 7.f)
                     {
                         // One motion with the walk: on at the speed the body had, easing to a cruise of 80 u/s

@@ -748,8 +748,9 @@ namespace bmvr
     bool g_RoomscaleLean = true;         // lean over tables (user 2026-12-21), player row
     float g_RoomscaleLeanCm = 90.f;      // developer row: how far the view may go past the body when leaning (60 until RoomscaleCloser used up to ~45 of it)
     bool g_RoomscaleCloser = true;       // stand closer to desks (user 2026-12-21), player row
-    float g_RoomscaleCloserGapCm = 12.f; // developer row: distance kept to the desk (25 for a day because of railings; those are left alone since g_RoomscaleCloserUseM)
-    float g_RoomscaleCloserUseM = 2.f;   // developer row: only with a button / lever / valve ahead within this (user 2026-12-22); 0 = at anything low
+    float g_RoomscaleCloserGapCm = 12.f; // developer row: distance kept to the desk with a button / lever / valve ahead
+    float g_RoomscaleCloserPlainGapCm = 25.f; // developer row: ... without one (user 2026-12-22, headset-tuned: 12 was too close at metal railings)
+    float g_RoomscaleCloserUseM = 2.f;   // developer row: how near that control has to be; 0 = always the plain gap
     bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
     int g_RoomscaleTrace = 0;
     float g_VmTunePitch = 0.f, g_VmTuneYaw = 0.f, g_VmTuneRoll = 0.f, g_VmTuneSupportCm = 0.f;
@@ -2248,6 +2249,12 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= 5.f && v <= 40.f)
                     g_RoomscaleCloserGapCm = v;
+            }
+            else if (std::strcmp(n, "RoomscaleCloserPlainGapCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 5.f && v <= 40.f)
+                    g_RoomscaleCloserPlainGapCm = v;
             }
             else if (std::strcmp(n, "RoomscaleCloserUseM") == 0)
             {
