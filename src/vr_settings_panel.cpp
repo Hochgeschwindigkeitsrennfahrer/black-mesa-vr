@@ -485,6 +485,8 @@ namespace
             // user 2026-12-21: buttons at the back of desks). Player row, on; the distance is a developer row.
             { "Lean over tables", RowKind::Toggle, "RoomscaleLean", &bmvr::g_RoomscaleLean, nullptr, 0, 0, 0, nullptr },
             { "Lean distance", RowKind::Number, "RoomscaleLeanCm", nullptr, &bmvr::g_RoomscaleLeanCm, 5.f, 20.f, 100.f, "%.0f cm" },
+            // The body's box against loose props (vr_body_radius.cpp).
+            { "Slim body against props (restart)", RowKind::Toggle, "PropBodySlim", &bmvr::g_PropBodySlim, nullptr, 0, 0, 0, nullptr },
             // Walking on against anything low (desk, railing, crate) brings the view up to it, closer with a button / lever /
             // valve ahead (VR::RoomscaleCloserStep). Player row, on; the gaps and the range are developer rows.
             { "Stand closer to low obstacles", RowKind::Toggle, "RoomscaleCloser", &bmvr::g_RoomscaleCloser, nullptr, 0, 0, 0, nullptr },
@@ -1241,12 +1243,13 @@ namespace
             return false;
         static const char* kDev[] = {
             "LadderBodyFollowsArms", "LadderCentreHead", "LadderHandBack", "LadderHandWrap", "VrNearZ", "MenuHeightOffsetMeters", "MenuCursorSmoothSec",
-            "PickupPointing", "PickupCarryGlow",   // user 2026-12-15: not for players (walking over items still takes them)
+            "PickupCarryGlow",   // user 2026-12-15: not for players
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
+            "PropBodySlim",   // user 2026-12-22: developer toggle, off
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
             "PhysicalDoors",   // user 2026-12-20: developer toggle, off, hidden from players
             "LadderPullOver",  // user 2026-12-20: developer row, off; shown to a player who turned it on (DevRowShownChanged)
@@ -2629,14 +2632,15 @@ namespace
     // panel's own rows (left column, what they do at the right) through a layout
     // of its own, plus big choice cards and Back / Skip / Next. Clicks on rows
     // take the normal path, so a page and its tab cannot disagree.
-    enum WizPage { kWizWelcome, kWizMovement, kWizComfort, kWizGuns, kWizControls, kWizGestures, kWizReady, kWizPages };
+    enum WizPage { kWizWelcome, kWizMovement, kWizComfort, kWizGuns, kWizItems, kWizControls, kWizGestures, kWizReady, kWizPages };
     static_assert(kWizGuns == 3, "WizNeedsGunPick");
-    const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "MOVEMENT", "COMFORT", "GUNS", "CONTROLS", "GESTURES", "READY" };
+    const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "MOVEMENT", "COMFORT", "GUNS", "ITEMS", "CONTROLS", "GESTURES", "READY" };
     const char* const kWizIntro[kWizPages] = {
         nullptr,   // WizIntro: names the pointing hand
         "How do you want to turn and walk?",
         "Get comfortable. Not sure about one? The settings shown now are fine for most players.",
         "How much of handling a gun do you want to do yourself?",
+        "How do you want to pick up ammo, health kits, batteries and weapons?",
         "These are your buttons. Click a line in a card to change what it does, or pick another preset.",
         "Spots on your body: bring a hand to one and squeeze the grip. A spot lights up here while your hand is in it.\n"
         "Click a line to change what it does. Spot in the wrong place? Hold the grip in it and move it.",
@@ -2674,6 +2678,8 @@ namespace
         { kWizGuns, "Arcade", "Reload with a button press.\nRed dot to aim with.\nNothing to learn, all action." },
         { kWizGuns, "Casual", "Magazines, bolts and pumps by\nhand, but forgiving: parts fit easily\nand your hand only grabs them\nwhen a reload needs it.\nRed dot to aim with." },
         { kWizGuns, "Simulation", "The same steps, but strict:\nmagazines need a precise fit, and\nyou can grab the bolt or magazine\nany time, also by accident.\nAim with the gun's own sights." },
+        { kWizItems, "Walk over them", "Items are taken when you walk over\nthem, as in the flat game." },
+        { kWizItems, "Point and pick up", "Point a free hand at an item near you:\nit glows, and the Use button takes it.\nWalking over items still works too." },
     };
     constexpr int kWizCardCount = static_cast<int>(sizeof(kWizCards) / sizeof(kWizCards[0]));
     // Hover ids of what is not a row: kWizElem + card index, and the bottom buttons.
@@ -2686,7 +2692,7 @@ namespace
     struct WizReadyLine { char button[64]; char what[160]; };
     WizReadyLine g_WizReady[5] = {};
 
-    bool WizHasCards(int page) { return page == kWizWelcome || page == kWizMovement || page == kWizGuns; }
+    bool WizHasCards(int page) { return page == kWizWelcome || page == kWizMovement || page == kWizGuns || page == kWizItems; }
     int WizRowsY(int page) { return WizHasCards(page) ? kWizCardY + kWizCardH + 72 : kContentTop + 32; }
     int WizFindRow(const char* id)
     {
@@ -2709,6 +2715,8 @@ namespace
             return bmvr::g_LeftHanded == first;   // left hand = left card (user 2026-12-22)
         if (c.page == kWizMovement)
             return bmvr::g_SnapTurning != first;
+        if (c.page == kWizItems)
+            return bmvr::g_PickupPointing != first;
         if (!g_WizGunPicked)
             return false;
         const StyleSet* s = FindStyleSet("gunplay");
@@ -5269,6 +5277,9 @@ void VR::ClickSetupWizard(int elem)
         break;
     case kWizMovement:
         bmvr::g_SnapTurning = !bmvr::g_SnapTurning;
+        break;
+    case kWizItems:
+        bmvr::g_PickupPointing = !bmvr::g_PickupPointing;
         break;
     default:
         g_WizGunPicked = true;

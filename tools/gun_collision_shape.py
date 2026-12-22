@@ -11,6 +11,9 @@ uncovered part (grip, magazine, pump, stock) until <1% of the vertices stick out
     python3 -I tools/gun_collision_shape.py DIR --cpp       # kGunShapes table
     python3 -I tools/gun_collision_shape.py DIR --slices W  # x-slices of one weapon (fitting by eye)
     python3 -I tools/gun_collision_shape.py DIR --parts N   # capsules per gun (default 2: barrel + grip/magazine)
+    python3 -I tools/gun_collision_shape.py DIR --crowbar   # check kCrowbarParts (vr_gun_collision.cpp) against the mesh
+
+The crowbar has thin parts written by hand instead, which follow its mesh (needs the .dx90.vtx too).
 """
 import os
 import struct
@@ -185,8 +188,168 @@ def coverage(pts, caps, tol=0.75):
     return float((ex <= tol).mean()), float(ex.max())
 
 
+# ---- the crowbar's parts against its mesh ----
+VOXEL = 0.4
+
+
+PARKED = ('speed_loader',)
+
+
+def gun_mesh(m, keep=lambda name: name != 'arms', posed=True):
+    """(vertices, triangles) of the default body of the wanted bodyparts, LOD 0, at the idle pose (or the bind pose)."""
+    base = m.path[:-4]
+    vvd, vtx = open(base + '.vvd', 'rb').read(), open(base + '.dx90.vtx', 'rb').read()
+    VI = lambda o: struct.unpack_from('<i', vvd, o)[0]
+    XI = lambda o: struct.unpack_from('<i', vtx, o)[0]
+    nfix, fixs, vds = VI(48), VI(52), VI(56)
+    if nfix:
+        ids = []
+        for k in range(nfix):
+            lod, src, num = struct.unpack_from('<3i', vvd, fixs + k * 12)
+            if lod >= 0:
+                ids.append(np.arange(src, src + num))
+        ids = np.concatenate(ids)
+    else:
+        ids = np.arange(VI(16))
+    raw = np.frombuffer(vvd, np.uint8)[vds:vds + (int(ids.max()) + 1) * 48].reshape(-1, 48)[ids]
+    w = raw[:, 0:12].copy().view('<f4').reshape(-1, 3)
+    bb, nb = raw[:, 12:15], raw[:, 15]
+    v = raw[:, 16:28].copy().view('<f4').reshape(-1, 3).astype(float)
+    if posed:
+        P = m.pose(idle_seq(m), 0.0)
+        skin = np.array([np.array(mul(P[k], b['poseToBone']))[:3] for k, b in enumerate(m.bones)])
+        acc, tw = np.zeros_like(v), np.zeros(len(v))
+        for k in range(3):
+            use = (k < nb) & (w[:, k] > 0)
+            S = skin[bb[use, k]]
+            acc[use] += (np.einsum('nij,nj->ni', S[:, :, :3], v[use]) + S[:, :, 3]) * w[use, k:k + 1]
+            tw[use] += w[use, k]
+        v = acc / np.maximum(tw, 1e-6)[:, None]
+    d, I = m.d, m.I
+    tris = []
+    for b, bp in enumerate(m.bodyparts):
+        if not keep(bp['name'].lower()):
+            continue
+        mm = bp['ofs'] + I(bp['ofs'] + 12)
+        nmesh, meshi, mvi = I(mm + 72), I(mm + 76), I(mm + 84) // 48
+        xb = XI(32) + b * 8
+        xm = xb + XI(xb + 4)
+        xl = xm + XI(xm + 4)
+        for s in range(min(nmesh, XI(xl))):
+            voff = I(mm + meshi + s * 116 + 12)
+            xme = xl + XI(xl + 4) + s * 9
+            nsg, sgo = XI(xme), XI(xme + 4)
+            size = 25   # strip group header; 33 with the topology fields
+            if nsg:
+                nvt, _, ni, io = struct.unpack_from('<iiii', vtx, xme + sgo)
+                if not (0 < nvt < 65536 and 0 < ni < 1 << 20 and xme + sgo + io + ni * 2 <= len(vtx)):
+                    size = 33
+            for g in range(nsg):
+                sg = xme + sgo + g * size
+                nvt, vto, ni, io = struct.unpack_from('<iiii', vtx, sg)
+                orig = np.array([struct.unpack_from('<H', vtx, sg + vto + k * 9 + 4)[0] for k in range(nvt)])
+                ind = np.frombuffer(vtx, '<u2', ni, sg + io)[:ni // 3 * 3]
+                tris.append(mvi + voff + orig[ind].reshape(-1, 3))
+    t = np.concatenate(tris)
+    t = t[(t < len(v)).all(axis=1)]
+    # Reload pieces the idle pose parks out of sight under the gun (the .357's speed loader).
+    parked = np.array([b['name'].lower() in PARKED for b in m.bones])
+    return v, t[~parked[bb[t[:, 0], 0]]]
+
+
+def surface(v, t, n=60000):
+    """n points spread evenly over the triangles (big flat faces have few vertices)."""
+    A, B, C = v[t[:, 0]], v[t[:, 1]], v[t[:, 2]]
+    area = np.linalg.norm(np.cross(B - A, C - A), axis=1)
+    rng = np.random.default_rng(1)
+    k = rng.choice(len(t), n, p=area / area.sum())
+    r1, r2 = np.sqrt(rng.random(n))[:, None], rng.random(n)[:, None]
+    return (1 - r1) * A[k] + r1 * (1 - r2) * B[k] + r1 * r2 * C[k]
+
+
+def solid(S, h=VOXEL, pad=8, close=0):
+    """Voxel grid of the mesh filled in: (inside mask, origin). Outside = what a flood from the corner reaches.
+    close: holes up to twice this many voxels are shut first (tubes and shells that are open in the mesh)."""
+    pad += close
+    lo = S.min(axis=0) - pad * h
+    dim = np.ceil((S.max(axis=0) - lo) / h).astype(int) + pad
+    shell = np.zeros(dim, bool)
+    shell[tuple(((S - lo) / h).astype(int).T)] = True
+    wall = shell
+    for _ in range(close):
+        wall = grow(wall)
+    out = np.zeros(dim, bool)
+    out[0, 0, 0] = True
+    while True:
+        g = grow(out) & ~wall
+        if (g == out).all():
+            break
+        out = g
+    for _ in range(close):
+        out = grow(out) & ~shell
+    return ~out, lo
+
+
+def grow(m):
+    g = m.copy()
+    for ax in range(3):
+        a, b = [slice(None)] * 3, [slice(None)] * 3
+        a[ax], b[ax] = slice(1, None), slice(None, -1)
+        g[tuple(a)] |= m[tuple(b)]
+        g[tuple(b)] |= m[tuple(a)]
+    return g
+
+
+def fine_error(S, caps):
+    """(share of the surface within 0.5 of a capsule, 95 % / worst gap; 95 % / worst that a capsule sticks out)."""
+    ex = np.maximum(0, union_excess(S, caps))
+    rng = np.random.default_rng(3)
+    over = []
+    inside, lo = solid(S)
+    for a, b, r in caps:
+        a, b = np.array(a), np.array(b)
+        u = rng.normal(size=(1500, 3))
+        u /= np.linalg.norm(u, axis=1)[:, None]
+        q = a + (b - a) * rng.random((1500, 1)) + u * r
+        q = q[np.abs(seg_dist(q, a, b) - r) < 0.02]
+        k = ((q - lo) / VOXEL).astype(int)
+        ok = ((k >= 0) & (k < inside.shape)).all(axis=1)
+        q = q[~ok | ~inside[tuple(np.where(ok[:, None], k, 0).T)]]
+        T = S[::12]
+        for i in range(0, len(q), 400):
+            over.append(np.linalg.norm(q[i:i + 400, None] - T[None], axis=2).min(axis=1))
+    over = np.concatenate(over) if over else np.zeros(1)
+    return ((ex <= 0.5).mean(), np.percentile(ex, 95), ex.max(), np.percentile(over, 95), over.max())
+
+
+# Mirror of kCrowbarParts (src/vr_gun_collision.cpp): bone crowbar_new, y z of the centreline (x ~0.05) and the half
+# thickness there; the claw is the end at +z.
+CROWBAR = [((2.86, -13.15), (2.05, -12.2), 0.30), ((1.95, -12.1), (1.50, -10.9), 0.40), ((1.45, -10.7), (1.57, 0.0), 0.42),
+           ((1.57, 0.0), (1.67, 10.4), 0.42), ((1.67, 10.4), (1.38, 11.9), 0.42), ((1.38, 11.9), (0.62, 12.7), 0.42),
+           ((0.62, 12.7), (-0.45, 12.92), 0.42), ((-0.45, 12.92), (-1.45, 12.4), 0.42), ((-1.45, 12.4), (-2.2, 11.6), 0.36),
+           ((-2.2, 11.6), (-2.85, 10.85), 0.28)]
+
+
+def crowbar(root):
+    m = Model(os.path.join(root, 'models', 'weapons', 'v_crowbar.mdl'))
+    v, t = gun_mesh(m, posed=False)
+    T = np.array(m.bones[m.bone('crowbar_new')]['poseToBone'])[:3]
+    S = surface(v @ T[:, :3].T + T[:, 3], t)
+    new = [((0.05, *a), (0.05, *b), r) for a, b, r in CROWBAR]
+    old = [((0, 1.5, -12.25), (0, 1.5, 12.25), 1.25), ((0, 1.0, 11.5), (0, -2.2, 11.0), 1.0)]
+    pocket = np.array([(0.05, y, z) for y in np.arange(-2.4, 1.1, 0.1) for z in np.arange(10.4, 12.4, 0.1)])
+    pocket = pocket[np.array([np.linalg.norm(S - p, axis=1).min() for p in pocket]) > 0.45]
+    for name, caps in (('old', old), ('new', new)):
+        e = fine_error(S, caps)
+        free = (union_excess(pocket, caps) > 0).mean()
+        print('%s: %d parts, surface within 0.5: %.1f%% (worst %.2f out); sticks out of the mesh: 95%% %.2f, worst %.2f;'
+              ' hook pocket open: %.0f%%' % (name, len(caps), e[0] * 100, e[2], e[3], e[4], free * 100))
+
+
 def main(argv):
     root = argv[1]
+    if '--crowbar' in argv:
+        return crowbar(root)
     cpp = '--cpp' in argv
     parts = int(argv[argv.index('--parts') + 1]) if '--parts' in argv else 2
     if '--slices' in argv:
