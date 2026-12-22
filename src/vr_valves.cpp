@@ -46,7 +46,7 @@ namespace
     constexpr int kSfDoorUseOpens = 256;     // SF_DOOR_USE_OPENS: a lever pivot that is itself the Use target
     constexpr int kSfRotateRoll = 64;        // SF_DOOR_ROTATE_ROLL
     constexpr int kSfRotatePitch = 128;      // SF_DOOR_ROTATE_PITCH
-    using ServerDataMap::kFieldFloat; using ServerDataMap::kFieldVector; using ServerDataMap::kFieldInteger; using ServerDataMap::kFieldString;
+    using ServerDataMap::kFieldFloat; using ServerDataMap::kFieldVector; using ServerDataMap::kFieldInteger; using ServerDataMap::kFieldString; using ServerDataMap::kFieldCustom;
     using ServerDataMap::kFieldBoolean; using ServerDataMap::kFieldEmbedded; using ServerDataMap::kFieldPositionVector; using ServerDataMap::kFieldEHandle;
     constexpr float kNearHu = 192.f;         // valves published to the client within this of the player
     constexpr float kReleaseHu = 24.f;       // controller this farthest off its pin lets go
@@ -125,6 +125,7 @@ namespace
         float doorRel = 0.f;      // ... and the yaw off shut the hands hold it at (client prediction, sent absolute)
         int pushIndex = 0;        // door an open hand pushes (off shut only), and the turn not yet applied
         float pushDeg = 0.f;
+        int pushBy = 0;           // ... and what pushes it: 0 / 1 left / right hand, 2..4 the gun's grip, middle, muzzle
         float barKick = 0.f;      // deg/s the bar was struck with (barIndex's door), once per press
         int hitIndex = 0;         // door an open hand bumped into (off shut), and the speed that gives it (deg/s), once per touch
         float hitVel = 0.f;
@@ -1693,7 +1694,8 @@ namespace
         int model = 0;               // kDoorModels
         int logs = 0, pushLogs = 0, bodyLogs = 0;   // log lines written (kDoorLogs; kDoorPushLogs each for pushes, body passes)
         bool portalClosedLogged = false;   // a portal read closed while ajar by hand: logged once per opening
-        std::vector<int> portals;    // func_areaportal entities whose target is this door or its partner leaf
+        std::vector<int> portals;    // func_areaportal entities whose target is this door or its partner leaf, or that its outputs open
+        std::vector<int> portalsStay;   // of those, the ones the map opens but never shuts
         std::string name, slave;     // targetname, partner leaf's name (m_SlaveName; double doors)
         bool held = false;
         bool stuck = false;          // grabbed while moving by itself: holds only
@@ -1931,6 +1933,30 @@ namespace
         return buf;
     }
 
+    // Does the entity's output (OnOpen ...) send this input to an entity of this name? An output is its value
+    // (Variant) and then its list of actions; an action: target, input, parameter, delay, times, stamp, next
+    // (server.dll's own field table, the same in 26768221 and 27526170).
+    bool OutputSends(void* ent, const char* output, const std::string& target, const char* input)
+    {
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        const int off = map ? FieldOf(map, output, kFieldCustom) : -1;
+        struct Action { const char* target; const char* input; const char* param; float delay; int times, stamp; void* next; };
+        static_assert(sizeof(Action) == 0x1C);
+        void* at = nullptr;
+        if (off <= 0 || !ReadBytes(ent, off + static_cast<int>(sizeof(Variant)), &at, 4))
+            return false;
+        for (int n = 0; at && n < 32; ++n)
+        {
+            Action a{};
+            if (!ReadBytes(static_cast<const char*>(at) - 4, 4, &a, sizeof(a)))   // (it takes no offset 0)
+                return false;
+            if (_stricmp(SafeString(a.target).c_str(), target.c_str()) == 0 && _stricmp(SafeString(a.input).c_str(), input) == 0)
+                return true;
+            at = a.next;
+        }
+        return false;
+    }
+
     // Is this a door the hands open (scan): known model, lever handle
     // (hardware 1), Use not ignored. A leaf of a double door (slavename /
     // master) counts since 2026-12-21: each leaf swings by itself, they
@@ -2127,7 +2153,7 @@ void VR::PhysicalValveServerTick(void* player)
         std::vector<Found> buttons, doors, covers;
         std::vector<RotWheel> rotWheels;
         std::vector<Door> propDoors;
-        struct Portal { int index; std::string target; };
+        struct Portal { int index; std::string target, name; };
         std::vector<Portal> portals;
         bool valveFieldsBad = false;
         for (int i = 1; i < 2048; ++i)
@@ -2171,8 +2197,11 @@ void VR::PhysicalValveServerTick(void* player)
                 if (ClassIs(map, "CAreaPortal"))
                 {
                     const char* target = nullptr;
-                    if (ReadBytes(ent, FieldOf(map, "m_target", kFieldString), &target, 4) && target)
-                        portals.push_back(Portal{ i, SafeString(target) });
+                    const char* name = nullptr;
+                    ReadBytes(ent, FieldOf(map, "m_target", kFieldString), &target, 4);
+                    ReadBytes(ent, FieldOf(map, "m_iName", kFieldString), &name, 4);
+                    if (target || name)
+                        portals.push_back(Portal{ i, SafeString(target), SafeString(name) });
                     continue;
                 }
             }
@@ -2231,6 +2260,7 @@ void VR::PhysicalValveServerTick(void* player)
         for (Door& d : propDoors)
         {
             d.portals.clear();
+            d.portalsStay.clear();
             d.name.clear();
             d.slave.clear();
             void* e = m_Game->ServerEntityByIndex(d.index);
@@ -2260,6 +2290,17 @@ void VR::PhysicalValveServerTick(void* player)
                             d.portals.push_back(pt.index);
                         break;
                     }
+            // Or by the map's outputs on the door (OnOpen > the portal's Open), which a door moved by hand does not
+            // fire: the far side stayed black (bm_c2a5f armoury doors 05 / 12, user 2026-12-22).
+            void* e = m_Game->ServerEntityByIndex(d.index);
+            for (const Portal& pt : portals)
+                if (!pt.name.empty() && std::find(d.portals.begin(), d.portals.end(), pt.index) == d.portals.end()
+                    && (OutputSends(e, "m_OnOpen", pt.name, "Open") || OutputSends(e, "m_OnFullyOpen", pt.name, "Open")))
+                {
+                    d.portals.push_back(pt.index);
+                    if (!OutputSends(e, "m_OnFullyClosed", pt.name, "Close") && !OutputSends(e, "m_OnClose", pt.name, "Close"))
+                        d.portalsStay.push_back(pt.index);   // the map never shuts it again
+                }
         }
         // Doors no longer listed (row off, now paired / locked by name ...): handle up.
         // A new entity at the index (a load) starts fresh and is left alone.
@@ -2554,6 +2595,7 @@ void VR::PhysicalValveServerTick(void* player)
     float barKick;
     int throwIndex;
     float throwVel;
+    int pushBy = 0;
     int hitIndex;
     float hitVel;
     int leverIndex[2];
@@ -2572,6 +2614,7 @@ void VR::PhysicalValveServerTick(void* player)
         doorRelWant = g_Shared.doorRel;
         pushIndex = g_Shared.pushIndex;
         pushDeg = g_Shared.pushDeg;
+        pushBy = g_Shared.pushBy;
         g_Shared.pushIndex = 0;
         g_Shared.pushDeg = 0.f;
         barIndex = g_Shared.barIndex;
@@ -3235,7 +3278,8 @@ void VR::PhysicalValveServerTick(void* player)
         if (pushed && d.pushLogs < kDoorPushLogs && fabsf(input) > 0.5f)
         {
             ++d.pushLogs;
-            Game::logMsg("Door %d: pushed by a hand / the gun %.1f deg (at %.1f from shut)", index, input, r.rel);
+            static const char* const kBy[] = { "the left hand", "the right hand", "the gun's grip", "the gun's middle", "the gun's muzzle" };
+            Game::logMsg("Door %d: pushed by %s %.1f deg (at %.1f from shut)", index, kBy[std::clamp(pushBy, 0, 4)], input, r.rel);
         }
         // A struck push bar: the door swings off with the hand's speed (user 2026-12-21), not only as far as the
         // hand follows it.
@@ -3409,7 +3453,7 @@ void VR::PhysicalValveServerTick(void* player)
                 {
                     void* pe = m_Game->ServerEntityByIndex(pi);
                     // Shut: a portal another door (the other leaf) holds open stays open.
-                    bool keep = false;
+                    bool keep = !off && std::find(d.portalsStay.begin(), d.portalsStay.end(), pi) != d.portalsStay.end();
                     if (!off)
                         for (const Door& o : s_doors)
                             if (&o != &d && std::find(o.portals.begin(), o.portals.end(), pi) != o.portals.end())
@@ -3423,7 +3467,7 @@ void VR::PhysicalValveServerTick(void* player)
                     if (pe)
                         ReadBytes(pe, FieldOf(DataMapOf(pe), "m_state", kFieldInteger), &st, 4);
                     if (len + 16 < sizeof(states))
-                        len += snprintf(states + len, sizeof(states) - len, " %d:%s%d", pi, !accepted ? "refused," : keep ? "kept (other leaf)," : "", st);
+                        len += snprintf(states + len, sizeof(states) - len, " %d:%s%d", pi, !accepted ? "refused," : keep ? "kept," : "", st);
                 }
                 if (d.logs++ < kDoorLogs)
                     Game::logMsg("Door %d: %s by hand (%d area portal(s) %s; now%s)", index, off ? "ajar" : "shut",
@@ -4281,7 +4325,9 @@ void VR::PhysicalValveStep()
     }
     {
         Vector go{}, gf{}, gr{}, gu{}, muzzle{};
-        if (GunFrameNow(go, gf, gr, gu) && TryGetVrMuzzleWorld(muzzle) && (muzzle - go).LengthSqr() < 60.f * 60.f)
+        // Only a gun in the hand: put away it still has a pose at the controller. Pushing a door open with that
+        // hand its muzzle was through the door, counted as behind it, and drew it shut again (user 2026-12-22).
+        if (m_HasHeldWeapon && !m_EmptyHands && GunFrameNow(go, gf, gr, gu) && TryGetVrMuzzleWorld(muzzle) && (muzzle - go).LengthSqr() < 60.f * 60.f)
         {
             // The gun as the controller holds it, not as drawn: the gun
             // collision stops (lowers) the drawn gun at the door's face, so
@@ -4425,6 +4471,7 @@ void VR::PhysicalValveStep()
     }
     int pushIndex = 0;
     float pushDeg = 0.f;
+    int pushBy = 0;
     // A free hand pushes with all of the drawn hand: the box its own collision goes by. From the
     // controller's point the drawn hand stopped at the door, and the door only moved ~10 cm of
     // pushing later: a bump did next to nothing (user 2026-12-22).
@@ -4469,9 +4516,8 @@ void VR::PhysicalValveStep()
                 beta = atan2f(-across, a) * 57.2958f;   // the point's angle about the hinge off the face, CCW +
                 break;
             }
-        // Just let go of this door's handle: the hand is on the face it held it on. By position the middle of the
-        // hand could be past the slab (the door pushed open, the server's door a tick behind): it counted as
-        // behind the door and drew it shut as it backed off (user 2026-12-22).
+        // Just let go of this door's handle: the hand is on the face it held it on, also when the middle of the hand
+        // is past the slab at that moment (by position it would count as behind the door).
         LetGo* letGo = h < 2 && s_letGo[h].door ? &s_letGo[h] : nullptr;
         const float fullGap = wholeHand ? handHalf[h] + 1.f : bmvr::g_DoorPushGapHu;
         // Out past the other face counts only when the door was thrown at the hand (pulled open): it swung past it.
@@ -4578,7 +4624,11 @@ void VR::PhysicalValveStep()
             // the speed it swings on with); > 1 shoves it ahead of the point.
             push *= h < 2 ? bmvr::g_DoorPushHand : bmvr::g_DoorPushGun;
             pushIndex = hit->index;
-            pushDeg = fabsf(push) > fabsf(pushDeg) ? push : pushDeg;
+            if (fabsf(push) > fabsf(pushDeg))
+            {
+                pushDeg = push;
+                pushBy = h;
+            }
         }
     }
     {
@@ -4588,6 +4638,7 @@ void VR::PhysicalValveStep()
             if (g_Shared.pushIndex != pushIndex)
                 g_Shared.pushDeg = 0.f;
             g_Shared.pushIndex = pushIndex;
+            g_Shared.pushBy = pushBy;
             g_Shared.pushDeg = pushDeg;   // the door's offset to the hand now (not a sum: the server applies the latest)
         }
         g_Shared.barIndex = barIndex;
