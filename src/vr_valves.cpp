@@ -3304,7 +3304,7 @@ void VR::PhysicalValveServerTick(void* player)
                 d.vel = std::clamp(hitVel, -bmvr::g_DoorMaxSpeed, bmvr::g_DoorMaxSpeed);
             outruns = canSwing = pushed = true;
             if (d.pushLogs++ < kDoorPushLogs)
-                Game::logMsg("Door %d: bumped by a hand, swings off at %.0f deg/s (at %.1f from shut)", index, d.vel, r.rel);
+                Game::logMsg("Door %d: bumped by a hand / the gun, swings off at %.0f deg/s (at %.1f from shut)", index, d.vel, r.rel);
         }
         // A door already faster than the hand behind it is not slowed by it.
         else if (driven && !d.held && d.vel * input > 0.f && fabsf(d.vel * dt) > fabsf(input))
@@ -4415,9 +4415,9 @@ void VR::PhysicalValveStep()
     // a hand out does not count), sent once per press.
     float barKick = 0.f;
     struct Sample { Vector p; double t; };
-    static Sample s_hist[2][16];
+    static Sample s_hist[kPushPoints][16];   // the hands, the gun's points
     static unsigned s_histN = 0;
-    // Hand h's fastest move along dir over the last 0.12 s, against the body (u/s).
+    // Hand (or gun point) h's fastest move along dir over the last 0.12 s, against the body (u/s).
     auto fastestAlong = [&](int h, const Vector& dir) {
         float fastest = 0.f;
         for (unsigned k = 1; k < 16 && k < s_histN; ++k)
@@ -4435,6 +4435,13 @@ void VR::PhysicalValveStep()
         static bool s_struck = false;
         for (int h = 0; h < 2; ++h)
             s_hist[h][s_histN % 16] = { world[h] - body, valid[h] ? stepT : -1.0 };
+        // Another gun drawn: its muzzle is elsewhere at once, not a move.
+        static float s_gunLen = 0.f;
+        const float gunLen = ptValid[2] ? (pts[4] - pts[2]).Length() : 0.f;
+        const bool sameGun = ptValid[2] && fabsf(gunLen - s_gunLen) < 0.5f;
+        s_gunLen = gunLen;
+        for (int h = 2; h < kPushPoints; ++h)
+            s_hist[h][s_histN % 16] = { pts[h] - body, sameGun ? stepT : -1.0 };
         ++s_histN;
         if (!barIndex || barPress < 0.2f)
             s_struck = false;
@@ -4478,7 +4485,27 @@ void VR::PhysicalValveStep()
     int hitIndex = 0;
     float hitVel = 0.f;
     static float s_pushGap[2] = {};
-    static double s_touchFrom[2] = {}, s_touchLast[2] = {};
+    static double s_touchFrom[kPushPoints] = {}, s_touchLast[kPushPoints] = {};
+    // Gun points that were through a shut door (the other hand opens it): behind it by position, they would draw
+    // it shut. They push nothing until they are on the grip's side of it again, or past its edge.
+    static int s_gunThrough[kPushPoints] = {};
+    for (int h = 3; h < kPushPoints; ++h)
+    {
+        int through = 0;
+        if (ptValid[h])
+            for (const ValveInfo& v : infos)
+            {
+                if (!v.door || (s_gunThrough[h] != v.index && fabsf(v.doorRel) >= 0.5f))
+                    continue;
+                const DoorModel& dm = kDoorModels[std::clamp(v.model - kDoorTuneBase, 0, kDoorModelCount - 1)];
+                const Vector d = pts[h] - v.origin, g = pts[2] - v.origin;
+                const float a = d.Dot(v.hR * -1.f), up = d.Dot(v.hU) - dm.zMid;
+                if (a >= 0.f && a <= dm.width + 2.f && fabsf(up) <= 56.f
+                    && (d.Dot(v.hF) - dm.slabMid) * (g.Dot(v.hF) - dm.slabMid) < 0.f)
+                    through = v.index;
+            }
+        s_gunThrough[h] = through;
+    }
     Vector handMid[2]{};
     float handHalf[2]{};
     for (int h = 0; h < 2; ++h)
@@ -4532,7 +4559,7 @@ void VR::PhysicalValveStep()
         }
         if (letGo && hit && hit->index != letGo->door)
             letGo = nullptr;   // another door (the other leaf)
-        if (!hit)
+        if (!hit || s_gunThrough[h] == hit->index)
         {
             s_pushDoor[h] = s_pushSide[h] = 0;
             continue;
@@ -4600,21 +4627,23 @@ void VR::PhysicalValveStep()
         // been clear of it once.
         if (h < 2 && s_throwDoor[h] == hit->index && (stepT - s_throwT[h] < 0.3 || (letGo && s_throwT[h] >= letGo->t)) && push * s_throwVel[h] < 0.f)
             push = 0.f;
-        if (wholeHand && push != 0.f)
+        if ((wholeHand || h >= 2) && push != 0.f)
         {
-            // A bump: the door swings off with the hand's speed, not only as far as the hand follows.
+            // A bump: the door swings off with the hand's (the gun's) speed, not only as far as it follows.
             if (stepT - s_touchLast[h] > 0.1)
                 s_touchFrom[h] = stepT;
             s_touchLast[h] = stepT;
             const float dir = s_pushSide[h] > 0 ? 1.f : -1.f;   // the way along the door's normal the hand goes
             const float fastest = stepT - s_touchFrom[h] < 0.05 ? fastestAlong(h, hit->hF * dir) : 0.f;
-            if (fastest > 0.4f * m_VRScale && !hitIndex)   // slower: a plain push
+            const float vel = -dir * std::min(fastest, 6.f * m_VRScale) / std::max(along, 12.f) * 57.2958f * bmvr::g_DoorHandSmash;
+            if (fastest > 0.4f * m_VRScale && (!hitIndex || (hitIndex == hit->index && fabsf(vel) > fabsf(hitVel))))   // slower: a plain push
             {
                 hitIndex = hit->index;
-                hitVel = -dir * std::min(fastest, 6.f * m_VRScale) / std::max(along, 12.f) * 57.2958f * bmvr::g_DoorHandSmash;
+                hitVel = vel;
                 static int s_logs = 0;
                 if (s_logs++ < 60)
-                    Game::logMsg("Door %d: %s hand bumps it at %.0f cm/s, %.0f u from the hinge", hitIndex, h == 0 ? "left" : "right",
+                    Game::logMsg("Door %d: %s bumps it at %.0f cm/s, %.0f u from the hinge", hitIndex,
+                        h == 0 ? "left hand" : h == 1 ? "right hand" : h == 2 ? "gun's grip" : h == 3 ? "gun's middle" : "gun's muzzle",
                         fastest / m_VRScale * 100.f, along);
             }
         }
