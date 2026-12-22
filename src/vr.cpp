@@ -10678,7 +10678,12 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
                     const float have = h.x * in.x + h.y * in.y;
                     // Low only: a head-sized box must get well past the face (a wall keeps its distance).
                     const Vector past = in * (want + gap + 8.f);   // from above the body: LeanFree starts at head - past
+                    // Only for a control to reach (user 2026-12-22): a plain railing or window keeps the game's distance.
+                    int usable = 0;
+                    float usableDist = 0.f;
                     if (want > have + 0.05f
+                        && (bmvr::g_RoomscaleCloserUseM <= 0.f
+                            || (usable = UsableAhead(body, in, bmvr::g_RoomscaleCloserUseM * m_VRScale, usableDist)) != 0)
                         && RoomscaleLeanFree(GetViewOriginUnshifted(viewOrigin) - h + past, past, want + gap + 8.f) >= want + gap + 7.f)
                     {
                         // One motion with the walk: on at the speed the body had, easing to a cruise of 80 u/s
@@ -10697,7 +10702,8 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
                         {
                             static int s_logs = 0;
                             if (s_logs++ < 60)
-                                Game::logMsg("Roomscale: closer to a low obstacle %.1f u from the body: view %.1f -> %.1f u ahead of it", want + gap, have, want);
+                                Game::logMsg("Roomscale: closer to a low obstacle %.1f u from the body: view %.1f -> %.1f u ahead of it (control %d, %.0f u away)",
+                                    want + gap, have, want, usable, usableDist);
                         }
                     }
                 }

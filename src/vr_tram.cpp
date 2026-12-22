@@ -30,7 +30,7 @@ namespace
 {
     using namespace ServerDataMap;
 
-    const Vector kPivot(8.64f, -73.60f, 63.11f);
+    using TramLever::kPivot;
     constexpr float kArm = 10.2f;            // pivot to the bar's centre
     constexpr float kRestDeg = 21.5f;        // the arm at rest, back from straight up
     constexpr float kThrowDeg = 26.f;        // each way

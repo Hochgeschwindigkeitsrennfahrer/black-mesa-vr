@@ -5376,10 +5376,82 @@ namespace
                 return true;
         return false;
     }
+
+    // Everything on the map worked by hand or Use on the spot (buttons of any
+    // size, valves, levers, chargers, the rail trams' lever), for
+    // VR::UsableAhead. Independent of the physical-hands switches: the Use
+    // button's reach matters just as much. No props to pick up, no doors.
+    struct UsableShared
+    {
+        std::mutex lock;
+        std::vector<ButtonInfo> infos;   // near the player, every server tick
+    } g_Usables;
+
+    bool ReadUsable(Game* game, int index, ButtonInfo& b)
+    {
+        void* ent = game->ServerEntityByIndex(index);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        if (!map)
+            return false;
+        b.index = index;
+        if (HandOnly(ent))   // also pivots the hands turn that are no button (Lever::button == door)
+            return ReadBox(ent, map, b, 1e6f);
+        if (ClassIs(map, "CBaseButton"))
+            return ReadButtonAnySize(game, index, b);
+        if (IsValveClass(map))
+        {
+            int flags = 0;
+            return ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4) && (flags & kSfUseActivates)
+                && ReadBox(ent, map, b, 1e6f);
+        }
+        if (ClassIs(map, "CItem_HealthCharger") || ClassIs(map, "CItem_SuitCharger"))
+            return ReadBox(ent, map, b, kChargerMaxHu);
+        const char* model = nullptr;
+        if (!ServerDataMap::DataMapChainHas(map, "CBasePropTrain") || !ReadBytes(ent, FieldOf(map, "m_ModelName", kFieldModelName), &model, 4)
+            || !model || SafeString(model).find(TramLever::kModel) == std::string::npos || !ReadBox(ent, map, b, 1e6f))
+            return false;
+        // The lever, not the prop's box: that is the whole tram, railings too.
+        const float at[3] = { TramLever::kPivot.x, TramLever::kPivot.y, TramLever::kPivot.z };
+        for (int k = 0; k < 3; ++k)
+        {
+            b.mn[k] = at[k] - 4.f;
+            b.mx[k] = at[k] + 4.f;
+        }
+        return true;
+    }
+}
+
+int VR::UsableAhead(const Vector& body, const Vector& dir, float range, float& dist) const
+{
+    const Vector chest(body.x, body.y, body.z + 44.f);
+    int best = 0;
+    dist = range;
+    std::lock_guard<std::mutex> lock(g_Usables.lock);
+    for (const ButtonInfo& b : g_Usables.infos)
+    {
+        // The box's point nearest to the chest.
+        const Vector d = chest - b.origin;
+        const float l[3] = { d.Dot(b.f), -d.Dot(b.r), d.Dot(b.u) };
+        float c[3];
+        for (int k = 0; k < 3; ++k)
+            c[k] = std::clamp(l[k], b.mn[k], b.mx[k]);
+        Vector to = b.origin + b.f * c[0] - b.r * c[1] + b.u * c[2] - body;
+        if (to.z < 8.f || to.z > 84.f)   // on another floor
+            continue;
+        to.z = 0.f;
+        const float flat = to.Length();
+        // Ahead within ~70 degrees (a railing with the button behind you is just a railing), unless right at the body.
+        if (flat > dist || (flat > 16.f && to.Dot(dir) < 0.35f * flat))
+            continue;
+        dist = flat;
+        best = b.index;
+    }
+    return best;
 }
 
 void VR::PhysicalButtonServerTick(void* player)
 {
+    static std::vector<int> s_usables;   // ReadUsable's, for UsableAhead
     static std::vector<int> s_buttons;   // push buttons on this map
     static std::vector<ModelZone> s_modelZones;   // big buttons pressed at their drawn buttons (ModelZones)
     static int s_modelButtons = 0;       // ... how many big buttons that is
@@ -5391,6 +5463,12 @@ void VR::PhysicalButtonServerTick(void* player)
     static ULONGLONG s_logged = ~0ull;
     if (!m_Game || !player)
     {
+        if (!s_usables.empty())
+        {
+            s_usables.clear();
+            std::lock_guard<std::mutex> lock(g_Usables.lock);
+            g_Usables.infos.clear();
+        }
         if (!s_buttons.empty() || !s_modelZones.empty() || !s_chargers.empty() || !s_vents.empty())
         {
             s_vents.clear();
@@ -5413,6 +5491,7 @@ void VR::PhysicalButtonServerTick(void* player)
     if (now - s_scanMs > 1000 || now < s_scanMs)
     {
         s_scanMs = now;
+        s_usables.clear();
         s_buttons.clear();
         s_modelZones.clear();
         s_modelButtons = 0;
@@ -5428,6 +5507,8 @@ void VR::PhysicalButtonServerTick(void* player)
         for (int i = 1; i < 2048; ++i)
         {
             ButtonInfo b;
+            if (ButtonInfo any; ReadUsable(m_Game, i, any))
+                s_usables.push_back(i);
             if (bmvr::g_PhysicalVents && ReadVent(m_Game, i, b))
             {
                 s_vents.push_back(i);
@@ -5551,6 +5632,19 @@ void VR::PhysicalButtonServerTick(void* player)
     }
     Vector playerPos{};
     m_Game->LocalPlayerAbsOrigin(playerPos);
+    {
+        // RoomscaleCloserUseM goes up to 5 m.
+        std::vector<ButtonInfo> usables;
+        const float nearHu = std::max(kButtonNearHu, bmvr::g_RoomscaleCloserUseM * m_VRScale + 64.f);
+        for (int index : s_usables)
+        {
+            ButtonInfo b;
+            if (ReadUsable(m_Game, index, b) && ButtonDistance(b, playerPos) < nearHu)
+                usables.push_back(b);
+        }
+        std::lock_guard<std::mutex> lock(g_Usables.lock);
+        g_Usables.infos.swap(usables);
+    }
     std::vector<ButtonInfo> infos;
     std::vector<int> passBoxes;   // Use boxes the hands pass although no zone of theirs is published (glass still there)
     // When each fire-box pane was first seen broken: its button zone opens

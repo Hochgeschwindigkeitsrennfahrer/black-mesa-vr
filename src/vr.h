@@ -1481,6 +1481,9 @@ public:
     // press + buzz) and server half (usable func_buttons near the player,
     // the press sent as the button's Use input).
     void PhysicalButtonStep();
+    // Entity index of a button / lever / valve / charger / tram lever ahead of the body (feet position) toward dir
+    // (unit, level) within range units, 0 = none (RoomscaleCloserStep). dist: how far, level.
+    int UsableAhead(const Vector& body, const Vector& dir, float range, float& dist) const;
     void PhysicalButtonServerTick(void* player);
     // Glove index-finger point for that physical hand, 0 (off) .. 1 (pointing).
     // A push-bar door's bar in reach (m_DoorBarPalm) counts too: the charger's flat hand.

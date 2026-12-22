@@ -1484,11 +1484,14 @@ namespace bmvr
     // above the body to the real head is clear (never into a wall). Player row, on.
     extern bool g_RoomscaleLean;
     extern float g_RoomscaleLeanCm;
-    // Stand closer to low obstacles (user 2026-12-21: stopped too far from desks; railings, crates and low walls too): the player's box is 82 cm wide and never
+    // Stand closer to controls behind something low (user 2026-12-21: stopped too far from desks): the player's box is 82 cm wide and never
     // turns, so the body stops 41 cm from a straight desk and up to 58 cm from one at 45 degrees. While the stick
     // pushes on against something low, the view glides on until the body would be g_RoomscaleCloserGapCm from it.
     extern bool g_RoomscaleCloser;
     extern float g_RoomscaleCloserGapCm;
+    // ... only with something to work by hand (button, lever, valve, charger, tram lever) ahead within this many
+    // metres of the body (user 2026-12-22: plain railings and low windows were leaned through). 0 = at anything low.
+    extern float g_RoomscaleCloserUseM;
     // Debug A/B (not saved, default on), report 2026-12-06 "sluggish/nauseating vs HL2VR": the body's
     // walk speed grows with the distance to the head (was a flat ~60 u/s within reach), and the view
     // only stops at deadzone + 10 cm when the body is blocked (wall), not while it is catching up

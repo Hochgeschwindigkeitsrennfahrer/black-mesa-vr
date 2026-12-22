@@ -12,6 +12,8 @@ namespace TramLever
 {
     constexpr const char* kModel = "oar_awesome_tram.mdl";   // also the lever_tune key
 
+    const Vector kPivot(8.64f, -73.60f, 63.11f);   // the lever's turning point in the prop's frame
+
     // The lever as last drawn, in the world (this frame's drawn tram).
     struct Pose
     {
