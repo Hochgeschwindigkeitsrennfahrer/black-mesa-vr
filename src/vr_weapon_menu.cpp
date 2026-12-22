@@ -1467,12 +1467,13 @@ void VR::MarkLog(const char* why, const char* verdict)
     static int s_mark;
     ++s_mark;
     if (verdict)
-    {
         Game::logMsg("========== LOG MARK #%d %s (%s) ==========", s_mark, verdict, why);
-        LogThrowVerdict(verdict);
-    }
     else
         Game::logMsg("========== LOG MARK #%d (%s) ==========", s_mark, why);
+    // Where the player was: a mark is about whatever happened there, found again from this line.
+    Vector at{};
+    if (m_Game && m_Game->LocalPlayerAbsOrigin(at))
+        Game::logMsg("LOG MARK #%d: player at (%.0f,%.0f,%.0f), view yaw %.0f", s_mark, at.x, at.y, at.z, m_HmdAngAbs.y);
     L4D2VR_RequestOpenXrHelperDebugMark(static_cast<uint32_t>(s_mark));   // helper log gets the same mark
     char text[32];
     if (verdict)

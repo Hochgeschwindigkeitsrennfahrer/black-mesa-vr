@@ -1640,9 +1640,9 @@ void VR::UpdateFreeHandsSolid()
         const Vector ctrl = ControllerTrackingToWorld(body, pos[hnd]);
         HandShape hand;
         {
+            // Published by glove role: [0] left, [1] right (left-handed mode: swapped).
             float rel[EngineOffHand::kJoints][12];
             int anchor = -1;
-            // Published by glove role: [0] left, [1] right (left-handed mode: swapped).
             const int side = (left != bmvr::g_LeftHanded) ? 0 : 1;
             Vector joints[EngineOffHand::kJoints];
             bool shaped = EngineOffHand::Read(side, rel, 250, &anchor) && anchor == EngineOffHand::kController;

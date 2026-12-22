@@ -36,6 +36,16 @@ namespace bmvr::staticprops
     };
     // A copy of the current map's (empty before the first map load).
     void ButtonProps(std::vector<ButtonProp>& out);
+
+    // Static props with "lever" in the model's file name, same read: handles
+    // that are only drawn (bm_c1a2c's dummy freezer levers).
+    struct LeverProp
+    {
+        std::string model;   // path, lower case
+        Vector origin{};
+        QAngle angles{};
+    };
+    void LeverProps(std::vector<LeverProp>& out);
 }
 
 namespace bmvr::ladders

@@ -645,8 +645,8 @@ namespace bmvr
         // while "Show developer rows" is on.
         kGestureMarkLog,
         // Developer: a log mark tagged as a verdict on what just happened
-        // (user 2026-12-13: rate grenade throws good / badly tracked), same
-        // mark + dumps as Mark log plus a "VERDICT yes/no" line.
+        // (good / bad), same mark + dumps as Mark log with YES / NO on the
+        // line. About anything: what was judged logs its own details.
         kGestureMarkYes,
         kGestureMarkNo,
         // Developer: the helper writes the last ~4 s of headset images to
@@ -778,6 +778,12 @@ namespace bmvr
     // While it filters, "Zoom smoothing" (ScopeGunSmoothSec) is not applied.
     extern float g_ScopeMotionSmoothing;
     extern float g_ScopeMotionSmoothingStrength;
+    // Virtual stock (vr_virtual_stock.h; developer rows, WEAPON GRIP): two hands on the MP5,
+    // shotgun or crossbow at the shoulder aim from a stock point behind the gun hand.
+    // VirtualStock 0 = off (default), 1 = light, 2 = strong. VirtualStockXen: the tau / gluon
+    // too, at any height (their handle sits beside the gun hand, a lever of only ~15 cm).
+    extern float g_VirtualStock;
+    extern bool g_VirtualStockXen;
     // Crossbow held with both hands and the gun hand brought within
     // ScopeRaiseMeters of the headset (pointing roughly where the head
     // looks) zooms in; taking it 0.10 m further away zooms out. Holds the
@@ -1374,6 +1380,7 @@ namespace bmvr
     extern float g_DoorPushGapHu, g_DoorBodyGapHu;
     extern float g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed;
     extern float g_DoorThrow;     // door handle let go: x the speed the hand swung the door at
+    extern float g_DoorHandSmash; // open hand bumping an ajar door: x the hand's speed it swings off with
     extern float g_DoorBarKick;   // push bar: x the hand's speed the door swings off with
     inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors || g_PhysicalMountedGuns; }
     // Push small buttons by finger (player row "Physical buttons", beta,
@@ -1489,6 +1496,11 @@ namespace bmvr
     // pushes on against something low, the view glides on until the body would be g_RoomscaleCloserGapCm from it.
     extern bool g_RoomscaleCloser;
     extern float g_RoomscaleCloserGapCm;
+    // That gap is for something to work by hand (button, lever, valve, charger, tram lever) ahead within
+    // g_RoomscaleCloserUseM metres of the body; else the plain one (user 2026-12-22: plain railings and low windows
+    // were leaned through at the short gap). 0 m = always the plain gap.
+    extern float g_RoomscaleCloserPlainGapCm;
+    extern float g_RoomscaleCloserUseM;
     // The body against loose props (user 2026-12-22: props were shoved away before a hand reached them): half its
     // width; the game's box is 82 cm wide. It still shoves what it touches; walls keep the game's box
     // (vr_body_radius.cpp). config.txt only; 0 = the game's box. Used from the next level load.

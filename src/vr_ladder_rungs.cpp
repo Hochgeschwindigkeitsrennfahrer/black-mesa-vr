@@ -333,6 +333,17 @@ namespace
     // written at map load, read by the server's button scan.
     std::mutex g_ButtonPropsLock;
     std::vector<bmvr::staticprops::ButtonProp> g_ButtonProps;
+    std::vector<bmvr::staticprops::LeverProp> g_LeverProps;   // same lock
+
+    // The path in lower case when the file name has "lever" in it, else empty.
+    std::string LeverModelPath(const char* path, size_t len)
+    {
+        std::string n(path, len);
+        for (char& ch : n)
+            ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        const size_t slash = n.find_last_of("/\\");
+        return n.find("lever", slash == std::string::npos ? 0 : slash) != std::string::npos ? n : std::string{};
+    }
 
     bool IsMisplacedModel(const char* path, size_t len)
     {
@@ -347,15 +358,18 @@ namespace
         rungs.clear();
         g_MisplacedCount.store(0, std::memory_order_release);
         std::vector<bmvr::staticprops::ButtonProp> buttonProps;
-        struct Publish   // every return below: the map's button props (or none)
+        std::vector<bmvr::staticprops::LeverProp> leverProps;
+        struct Publish   // every return below: the map's button and lever props (or none)
         {
             std::vector<bmvr::staticprops::ButtonProp>& v;
+            std::vector<bmvr::staticprops::LeverProp>& l;
             ~Publish()
             {
                 std::lock_guard<std::mutex> lock(g_ButtonPropsLock);
                 g_ButtonProps.swap(v);
+                g_LeverProps.swap(l);
             }
-        } publish{ buttonProps };
+        } publish{ buttonProps, leverProps };
         std::vector<char> d;
         int version = 0;
         if (!ReadStaticProps(map, d, version))
@@ -372,6 +386,7 @@ namespace
         std::vector<int> modelOf(nDict, -1);
         std::vector<char> misplaced(nDict, 0);
         std::vector<int> buttonOf(nDict, -1);
+        std::vector<std::string> leverOf(nDict);
         for (int i = 0; i < nDict; ++i)
         {
             if (p + 128 > d.size())
@@ -380,6 +395,7 @@ namespace
             modelOf[i] = LadderModelOf(name, strnlen(name, 128));
             misplaced[i] = IsMisplacedModel(name, strnlen(name, 128));
             buttonOf[i] = bmvr::buttonmodels::Of(name, strnlen(name, 128));
+            leverOf[i] = LeverModelPath(name, strnlen(name, 128));
             p += 128;
         }
         int nLeaf = 0;
@@ -410,6 +426,8 @@ namespace
                 g_Misplaced[misplacedProps++].store(i, std::memory_order_relaxed);
             if (type < buttonOf.size() && buttonOf[type] >= 0)
                 buttonProps.push_back(bmvr::staticprops::ButtonProp{ buttonOf[type], origin, ang });
+            if (type < leverOf.size() && !leverOf[type].empty())
+                leverProps.push_back(bmvr::staticprops::LeverProp{ leverOf[type], origin, ang });
             if (type >= modelOf.size() || modelOf[type] < 0)
                 continue;
             AppendRungs(modelOf[type], Frame::FromAngles(origin, ang), rungs);
@@ -569,6 +587,12 @@ namespace bmvr::staticprops
     {
         std::lock_guard<std::mutex> lock(g_ButtonPropsLock);
         out = g_ButtonProps;
+    }
+
+    void LeverProps(std::vector<LeverProp>& out)
+    {
+        std::lock_guard<std::mutex> lock(g_ButtonPropsLock);
+        out = g_LeverProps;
     }
 
     bool IsMisplaced(const void* handleEntity)

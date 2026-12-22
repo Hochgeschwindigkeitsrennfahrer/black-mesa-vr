@@ -3,6 +3,7 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include "vr_virtual_stock.h"
 #include "openvr.h"
 #include "vector.h"
 #include "openxr_bridge_protocol.h"
@@ -10,6 +11,7 @@
 #include "vr_button_map.h"
 #include "vr_reload_ghost.h"
 #include "vr_haptics.h"
+#include "vr_lever_chain.h"
 #include <cstdint>
 #include <array>
 #include <atomic>
@@ -582,6 +584,7 @@ public:
     // False from a loading phase until the next multicore pair is drawn: the
     // eyes still hold the pair from before the load, never published again.
     std::atomic<bool> m_McPairSinceLoad{ true };
+    DWORD m_FirstPairWaitTick = 0;   // first Present after the pass-through warmup without a stereo pair (0 = none)
     DWORD m_McAfterLoadTick = 0;     // first Present back in gameplay after a load (0 = not yet)
     // Eye copies that failed to queue (main thread counts up). Present compares
     // it with the count it saw last (m_McQueueFailSeen, material thread only):
@@ -1483,6 +1486,9 @@ public:
     // press + buzz) and server half (usable func_buttons near the player,
     // the press sent as the button's Use input).
     void PhysicalButtonStep();
+    // Entity index of a button / lever / valve / charger / tram lever ahead of the body (feet position) toward dir
+    // (unit, level) within range units, 0 = none (RoomscaleCloserStep). dist: how far, level.
+    int UsableAhead(const Vector& body, const Vector& dir, float range, float& dist) const;
     void PhysicalButtonServerTick(void* player);
     // Glove index-finger point for that physical hand, 0 (off) .. 1 (pointing).
     // A push-bar door's bar in reach (m_DoorBarPalm) counts too: the charger's flat hand.
@@ -1596,6 +1602,7 @@ public:
         int doorSide = 0;     // door: which face's handle (0 = model +y, 1 = -y)
         float doorHandOff = 0.f;   // door: hand's angle about the handle's rose at the grab, less the handle's turn then
         float doorHandle = 0.f;    // door: handle turn the hand asks for (deg down, 0..the model's handleMax())
+        bool doorLatchFree = false; // door: pressed free in this hold, until the handle is nearly up again (DoorModel::latchFree)
         // Door, client-side: the yaw off shut the hand holds it at (the server
         // is sent this; the door and glove are drawn from it + the hand's turn
         // since this tick, HeldDoorNow), the door's frame and range.
@@ -1603,6 +1610,12 @@ public:
         float doorHandYaw = 0.f;   // the hand's yaw about the hinge at this tick
         float doorClosedYaw = 0.f, doorLo = 0.f, doorHi = 0.f, doorPitch = 0.f, doorRoll = 0.f;
         bool doorStuck = false;    // moving by itself / locked at the grab: the hand holds only
+        // Lever, client-side as a door: drawn at the hand (HeldLeverNow), the server is sent the angle.
+        bool leverDraw = false;
+        LeverChain chain;          // its handle on the pivot, from the server's last tick
+        float leverAng = 0.f;      // the pivot angle the hand holds it at, at this tick
+        float leverLag = 0.f;      // log: the most the server's angle was behind that
+        Vector leverAxis{}, leverLine{};   // world axis of the turn; the line the fist closes round now
         bool tram = false;         // a rail tram's speed lever (vr_tram.cpp; lever is set too): drawn from the tram as drawn
         bool gun = false;          // a mounted gun's handle (vr_mounted_gun.cpp; lever is set too): drawn from the gun as drawn
         int gunHandle = -1;        // gun: MountedGun::Pose::handle index, -1 = held where it was taken (no handles on the model)
@@ -1619,7 +1632,10 @@ public:
         float handleDeg = 0.f;
         float cycle = 0.f;             // the door model's handle sequence cycle for that press
         Vector grip{}, out{}, bar{};   // the held handle's grip point, face normal, bar
+        Vector line{};                 // lever: the line the fist closes round (a stick's runs along `out`, not `bar`)
     };
+    // The same for a lever's handle: at the hand's turn about the pivot since the tick.
+    bool HeldLeverNow(int h, const Vector& hand, HeldDoorPose& p) const;
     // h = 0 left, 1 right; hand = that hand's world point now.
     bool HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const;
     // Any hand on a door: its index and the drawn pose (from the stored
@@ -1647,11 +1663,15 @@ public:
         int index = 0;
         Vector hinge{};
         QAngle ang{};
+        int handle = 0;          // lever: the prop on this pivot, `hinge` its place in the pivot's frame, `ang` the pivot's local angles
         bool hasCycle = false;   // held: the handle frame too
         float cycle = 0.f;
         float handleDeg = 0.f;
     };
     int DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max);
+    // The same for levers, by turning the pivot (the handle prop is parented to it): at the
+    // hand while held, then at the server's angle, smoothed, until it is still.
+    int LeverDrawPoses(bool frameStart, DoorDrawPose* out, int max);
     // A rail tram's speed lever (vr_tram.cpp) this frame: the hands against the tram as drawn,
     // then the lever at the hand. Returns the tram when its bones need rebuilding.
     C_BaseEntity* TramLeverFrame(bool newPoses);
@@ -2670,8 +2690,6 @@ public:
     bool TryGetThrowVelocity(Vector& out, bool atRelease = false);
     bool TryGetThrowOrigin(Vector& out);
     void LogLastThrow() const;
-    // Mark yes / Mark no gestures: one line tying the verdict to the last hand throw.
-    void LogThrowVerdict(const char* verdict) const;
     // HL2VR physical crowbar (vr_crowbar.mdl on the hand, tip-velocity hits).
     static bool IsCrowbarWeaponModel(const char* model);
     bool IsCrowbarEquipped() const;
@@ -3273,6 +3291,8 @@ private:
     // can put it back on the drawn gun; false while it still travels onto it.
     Vector m_TwoHandDrawLocal{};
     bool m_TwoHandDrawLatched = false;
+    bmvr::stock::Filter<Vector> m_Stock;      // virtual stock, tracking space (vr_virtual_stock.h)
+    long long m_StockLastUs = 0;
     Vector m_TwoHandSmoothF{};
     Vector m_TwoHandSmoothU{};
     bool m_TwoHandSmoothValid = false;
