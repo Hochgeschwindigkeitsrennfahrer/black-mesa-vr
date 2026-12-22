@@ -19225,10 +19225,10 @@ void __fastcall Hooks::dDrawScreenSpaceRectangleBody(void* ecx, void* edx, IMate
     const bool windowUv = LooksLikeWindowUv(srcX0, srcY0, srcX1, srcY1);
     const bool potSrc = SrcLooksLikePowerOfTwoFb(srcWidth, srcHeight, eyeW, eyeH);
     const bool waterWarp = matName && std::strstr(matName, "water_warp") != nullptr;
-    // No motion blur in VR. The beta re-enables mat_motion_blur_enabled after
-    // our cfg (2026-10-15) and ran a full-eye blur pass per eye. The pass
+    // Never motion blur in VR, whatever the video settings say: a game update resets them with
+    // blur on (2026-10-15, 2026-12-18 betas), and it ran a full-eye blur pass per eye. The pass
     // draws over the scene still in the target, so skipping it is safe.
-    if (bmvr::g_VrSkipMotionBlur && matName && std::strstr(matName, "motion_blur") != nullptr
+    if (matName && std::strstr(matName, "motion_blur") != nullptr
         && m_VR && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible())
     {
         static int s_skipBlur;

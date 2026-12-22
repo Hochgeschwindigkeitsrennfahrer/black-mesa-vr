@@ -209,7 +209,6 @@ namespace bmvr
     float g_MountedGunGain = 1.75f;
     float g_ThrowScale = 5.5f;
     float g_SnarkThrowScale = 0.7f;
-    bool g_VrSkipMotionBlur = true;
     bool g_VrSkipScreenEffects = true;
     float g_EnvmapScaleWorld = 0.4f;
     float g_EnvmapScaleModels = 0.8f;
@@ -1555,7 +1554,7 @@ namespace bmvr
             else if (std::strcmp(n, "TwoHandHoldWhileGrip") == 0)
                 g_TwoHandHoldWhileGrip = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrSkipMotionBlur") == 0)
-                g_VrSkipMotionBlur = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                ;   // retired 2026-12-22: motion blur is always off in VR
             else if (std::strcmp(n, "VrSkipScreenEffects") == 0)
                 g_VrSkipScreenEffects = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "EnvmapScaleWorld") == 0)

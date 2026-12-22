@@ -512,7 +512,6 @@ namespace bmvr
     extern float g_MountedGunGain;       // mounted gun: barrel turn per degree of hand swing around the mount (1 = handle stays in the hand)
     extern float g_SnarkThrowScale;      // snark hand throw: x this on top of the frag throw speed
     extern float g_ThrowScale;           // hand speed x 2/3 x this, capped at 1500 u/s (Lambda1VR vr_throw_scale)
-    extern bool g_VrSkipMotionBlur;      // skip the engine motion blur pass in VR
     extern bool g_VrSkipScreenEffects;   // skip env_screeneffect overlays (stun / intro blur) in VR
     // EnvmapScaleWorld / EnvmapScaleModels (0..1, default 0.4 / 0.8): cubemap reflection
     // strength ($envmaptint) of brush materials / model materials in VR.
