@@ -3705,6 +3705,10 @@ void VR::PhysicalValveStep()
     static int s_throwDoor[2] = {};
     static float s_throwVel[2] = {};
     static double s_throwT[2] = {};
+    // The door each hand last let go of, until that hand has been clear of it once: the face it held the
+    // handle on (as s_pushSide), and when. logged = where the hand was at the first step after is logged.
+    struct LetGo { int door = 0; int side = 0; double t = 0.0; bool logged = false; };
+    static LetGo s_letGo[2];
     int throwIndex = 0;
     float throwVel = 0.f;
     double stepT = 0.0;
@@ -3900,6 +3904,8 @@ void VR::PhysicalValveStep()
                 // A door let go by its last hand: the fastest it was swung over the last 0.15 s (as the push bar's
                 // strike), the way it was going at the end; held still that long, it stays put.
                 const ValvePin& other = m_ValvePin[1 - h];
+                if (pin.door)
+                    s_letGo[h] = { pin.index, pin.doorSide == 0 ? 1 : -1, stepT, false };
                 if (pin.door && !pin.doorStuck && !(other.valid && other.index == pin.index))
                 {
                     const unsigned n = std::min(s_swingN[h], 16u);
@@ -4463,6 +4469,23 @@ void VR::PhysicalValveStep()
                 beta = atan2f(-across, a) * 57.2958f;   // the point's angle about the hinge off the face, CCW +
                 break;
             }
+        // Just let go of this door's handle: the hand is on the face it held it on. By position the middle of the
+        // hand could be past the slab (the door pushed open, the server's door a tick behind): it counted as
+        // behind the door and drew it shut as it backed off (user 2026-12-22).
+        LetGo* letGo = h < 2 && s_letGo[h].door ? &s_letGo[h] : nullptr;
+        const float fullGap = wholeHand ? handHalf[h] + 1.f : bmvr::g_DoorPushGapHu;
+        // Out past the other face counts only when the door was thrown at the hand (pulled open): it swung past it.
+        const bool thrownAt = letGo && s_throwDoor[h] == letGo->door && s_throwT[h] >= letGo->t && s_throwVel[h] * letGo->side > 0.f;
+        if (letGo && stepT - letGo->t > 0.3 && (!hit || hit->index != letGo->door
+            || (thrownAt ? fabsf(off) : -off * letGo->side) >= fullGap + 1.f))
+        {
+            // Clear of it: from here on by position again.
+            letGo->door = 0;
+            letGo = nullptr;
+            s_pushSide[h] = 0;
+        }
+        if (letGo && hit && hit->index != letGo->door)
+            letGo = nullptr;   // another door (the other leaf)
         if (!hit)
         {
             s_pushDoor[h] = s_pushSide[h] = 0;
@@ -4474,11 +4497,28 @@ void VR::PhysicalValveStep()
             s_pushSide[h] = 0;
         }
         float gap = bmvr::g_DoorPushGapHu;
-        if (wholeHand)
+        if (letGo)
+        {
+            // From where it is (< 0: past the slab), growing as it backs off, so the door is not shoved at once.
+            const float out = -off * letGo->side;
+            const bool first = s_pushSide[h] != letGo->side || !letGo->logged;
+            s_pushGap[h] = std::min(fullGap, first ? out : std::max(s_pushGap[h], out));
+            s_pushSide[h] = letGo->side;
+            gap = s_pushGap[h];
+            if (!letGo->logged)
+            {
+                letGo->logged = true;
+                static int s_logs = 0;
+                if (s_logs++ < 60)
+                    Game::logMsg("Door %d: %s hand let go on the %s face, %.1f u out from the slab's middle%s", hit->index, h == 0 ? "left" : "right",
+                        letGo->side > 0 ? "-f" : "+f", out, out < 0.f ? " (past it: by position it would count as behind the door)" : "");
+            }
+        }
+        else if (wholeHand)
         {
             // Half the hand + half the slab. First seen closer (it just let go of the handle):
             // from where it is, growing as it backs off, so the door is not shoved at once.
-            const float full = handHalf[h] + 1.f;
+            const float full = fullGap;
             if (s_pushSide[h] == 0)
             {
                 s_pushGap[h] = std::min(full, fabsf(off));
@@ -4510,8 +4550,9 @@ void VR::PhysicalValveStep()
             push = beta - margin;
         else if (s_pushSide[h] < 0 && beta > -margin)
             push = beta + margin;
-        // The hand that just let go does not stop the door it threw (pulled open, it swings at that hand).
-        if (h < 2 && s_throwDoor[h] == hit->index && stepT - s_throwT[h] < 0.3 && push * s_throwVel[h] < 0.f)
+        // The hand that let go does not stop the door it threw (pulled open, it swings at that hand) until it has
+        // been clear of it once.
+        if (h < 2 && s_throwDoor[h] == hit->index && (stepT - s_throwT[h] < 0.3 || (letGo && s_throwT[h] >= letGo->t)) && push * s_throwVel[h] < 0.f)
             push = 0.f;
         if (wholeHand && push != 0.f)
         {
