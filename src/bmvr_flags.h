@@ -1651,6 +1651,9 @@ namespace bmvr
     // Folder of the running game: <game root>\bms, or the -game folder (a name next to bms.exe or a full
     // path, e.g. a workshop addon started from the addon list).
     std::wstring GameDirPath();
+    // Black Mesa own folder (bms next to bms.exe), also in test runs, where
+    // GameDirPath is the test folder: for reading the stock archives.
+    std::wstring StockGameDirPath();
     // Wrist HUD, weapon-wheel chrome, HUD icons, and the pause cursor use
     // Calhoun blue (64,168,255) instead of HEV orange.
     bool UseBlueHud();

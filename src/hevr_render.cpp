@@ -11,7 +11,7 @@ using bmvr::gamefiles::Vpk;
 struct StockFiles {
     std::vector<Vpk> archives;
     bool open(){
-        std::filesystem::path dir(bmvr::GameDirPath());
+        std::filesystem::path dir(bmvr::StockGameDirPath());
         for(const char* n:{"bms_models_dir.vpk","bms_textures_dir.vpk","bms_misc_dir.vpk","bms_materials_dir.vpk"}){
             Vpk v;if(v.Open(dir/n))archives.push_back(std::move(v));
         }

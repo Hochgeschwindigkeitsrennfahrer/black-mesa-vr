@@ -3270,6 +3270,15 @@ namespace bmvr
         return g_GameDirPath.empty() ? ExeDir() + L"\\bms" : g_GameDirPath;
     }
 
+    std::wstring StockGameDirPath()
+    {
+        wchar_t path[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, path, MAX_PATH);
+        std::wstring full(path);
+        const size_t slash = full.find_last_of(L"\\/");
+        return (slash == std::wstring::npos ? std::wstring(L".") : full.substr(0, slash)) + L"\\bms";
+    }
+
     static void DetectCampaignSession()
     {
         g_IsBlueShift = false;
