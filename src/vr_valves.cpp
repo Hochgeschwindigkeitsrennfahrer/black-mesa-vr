@@ -2309,6 +2309,10 @@ void VR::PhysicalValveServerTick(void* player)
                     const float dist = (b.at - l.handle.grip).Length();
                     if (dist >= bestD || std::any_of(s_levers.begin(), s_levers.end(), taken) || std::any_of(dummies.begin(), dummies.end(), taken))
                         continue;
+                    // One with its own moving handle is a real lever (bm_c2a1b's console switch, a drawn handle 9 u away).
+                    void* be = m_Game->ServerEntityByIndex(b.index);
+                    if (!be || CarriesLever(m_Game, be, DataMapOf(be)))
+                        continue;
                     bestD = dist;
                     l.button = b.index;
                 }

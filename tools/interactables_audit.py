@@ -714,7 +714,8 @@ class Map:
             x, y, z, stick = self.lever_tab[n]
             f, l, u = axes(pa)
             grip = add(add(add(po, f, x), l, y), u, z)
-            near = sorted((length(sub(self.centre(b), grip)), i) for i, b in enumerate(usable) if i not in taken)
+            near = sorted((length(sub(self.centre(b), grip)), i) for i, b in enumerate(usable)
+                          if i not in taken and not any('lever' in k['model'].lower() for k in self.kids(b)))
             if near and near[0][0] < 14:
                 taken.add(near[0][1])
                 e = usable[near[0][1]]
