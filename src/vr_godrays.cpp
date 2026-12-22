@@ -8,6 +8,7 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <utility>
 
 namespace bmvr
 {
@@ -101,9 +102,9 @@ namespace bmvr
         //   mad r0.xy, r0, c0.xy, c0.zw      NDC
         //   mov r0.z, c104.z                 the light's depth
         //   mov r0.w, c0.w
-        //   dp4 r1.x..w, r0, c52..c55        inverse view-projection
+        //   dp4 r1.x..w, r0, c108..c111      inverse view-projection
         //   rcp r1.w, r1.w
-        //   mad r1.xyz, r1, r1.w, -c51       V = ray to the light's depth plane (view depth zL)
+        //   mad r1.xyz, r1, r1.w, -c107      V = ray to the light's depth plane (view depth zL)
         //   dp3 r2.x, r1, c105               V . a (a = reference axis, unit)
         //   mul r2.x, r2.x, c104.w           1 / view depth of the threshold point
         //   mad_sat r2.x, r2.x, c104.x, c104.y   -> depth buffer value
@@ -124,12 +125,12 @@ namespace bmvr
             0x04000004u, 0x80030000u, 0x80E40000u, 0xA0E40000u, 0xA0EE0000u,
             0x02000001u, 0x80040000u, 0xA0AA0068u,
             0x02000001u, 0x80080000u, 0xA0FF0000u,
-            0x03000009u, 0x80010001u, 0x80E40000u, 0xA0E40034u,
-            0x03000009u, 0x80020001u, 0x80E40000u, 0xA0E40035u,
-            0x03000009u, 0x80040001u, 0x80E40000u, 0xA0E40036u,
-            0x03000009u, 0x80080001u, 0x80E40000u, 0xA0E40037u,
+            0x03000009u, 0x80010001u, 0x80E40000u, 0xA0E4006Cu,
+            0x03000009u, 0x80020001u, 0x80E40000u, 0xA0E4006Du,
+            0x03000009u, 0x80040001u, 0x80E40000u, 0xA0E4006Eu,
+            0x03000009u, 0x80080001u, 0x80E40000u, 0xA0E4006Fu,
             0x02000006u, 0x80080001u, 0x80FF0001u,
-            0x04000004u, 0x80070001u, 0x80E40001u, 0x80FF0001u, 0xA1E40033u,
+            0x04000004u, 0x80070001u, 0x80E40001u, 0x80FF0001u, 0xA1E4006Bu,
             0x03000008u, 0x80010002u, 0x80E40001u, 0xA0E40069u,
             0x03000005u, 0x80010002u, 0x80000002u, 0xA0FF0068u,
             0x04000004u, 0x80110002u, 0x80000002u, 0xA0000068u, 0xA0550068u,
@@ -391,12 +392,63 @@ namespace bmvr
         return true;
     }
 
-    bool GodRaySunConstants(int eye, const float c10[4], const float c51[4], const float m[16], float out[20])
+    bool GodRayView(const float viewProj[16], float out[20])
     {
-        if ((!g_GodRayDiscWorld && !g_GodRayFadeWorld) || (eye != 1 && eye != 2) || !std::isfinite(c10[0]) || !std::isfinite(c10[1]))
+        double a[4][8] = {};
+        for (int r = 0; r < 4; ++r)
+        {
+            for (int k = 0; k < 4; ++k)
+            {
+                if (!std::isfinite(viewProj[r * 4 + k]))
+                    return false;
+                a[r][k] = viewProj[r * 4 + k];
+            }
+            a[r][4 + r] = 1.0;
+        }
+        // w row = the view axis; zero = a flat (screen-space) matrix.
+        if (!(std::hypot(a[3][0], a[3][1], a[3][2]) > 1e-3))
             return false;
-        // Same check as the mask: c55 must be a projection's w row (w the
-        // same over the screen), else these are not this view's constants.
+        for (int c = 0; c < 4; ++c)
+        {
+            int p = c;
+            for (int r = c + 1; r < 4; ++r)
+                if (std::fabs(a[r][c]) > std::fabs(a[p][c]))
+                    p = r;
+            if (std::fabs(a[p][c]) < 1e-9)
+                return false;
+            if (p != c)
+                std::swap(a[p], a[c]);
+            const double d = a[c][c];
+            for (double& x : a[c])
+                x /= d;
+            for (int r = 0; r < 4; ++r)
+            {
+                const double f = a[r][c];
+                if (r == c || f == 0.0)
+                    continue;
+                for (int k = 0; k < 8; ++k)
+                    a[r][k] -= f * a[c][k];
+            }
+        }
+        // The eye has clip x = y = w = 0: the inverse's z column.
+        const double w = a[3][6];
+        if (std::fabs(w) < 1e-12)
+            return false;
+        for (int k = 0; k < 3; ++k)
+            out[k] = static_cast<float>(a[k][6] / w);
+        out[3] = 0.f;
+        for (int r = 0; r < 4; ++r)
+            for (int k = 0; k < 4; ++k)
+                out[4 + r * 4 + k] = static_cast<float>(a[r][4 + k]);
+        return true;
+    }
+
+    bool GodRaySunConstants(int eye, const float c10[4], const float eyePos[4], const float m[16], float out[20])
+    {
+        if ((!g_GodRayDiscWorld && !g_GodRayFadeWorld) || (eye != 1 && eye != 2) || !std::isfinite(c10[0]) || !std::isfinite(c10[1])
+            || !(c10[3] > 0.1f && c10[3] < 10.f))
+            return false;
+        // Same check as the mask: a projection's w row (w the same over the screen).
         if (!(std::fabs(m[14]) > 1e-12f && std::fabs(m[12]) < 1e-4f * std::fabs(m[14])
             && std::fabs(m[13]) < 1e-4f * std::fabs(m[14])))
             return false;
@@ -409,7 +461,7 @@ namespace bmvr
                 w4[k] = m[k * 4] * p[0] + m[k * 4 + 1] * p[1] + m[k * 4 + 2] * p[2] + m[k * 4 + 3] * p[3];
             const float sgn = w4[3] < 0.f ? -1.f : 1.f;
             for (int k = 0; k < 3; ++k)
-                r[k] = sgn * (w4[k] - c51[k] * w4[3]);
+                r[k] = sgn * (w4[k] - eyePos[k] * w4[3]);
         };
         auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
         float g0[3], gu[3], gv[3], tmp[3];
@@ -465,7 +517,11 @@ namespace bmvr
         };
         row(n, 1.f, out);
         out[3] = 0.02f;   // ~89 deg from the light: pushed far off instead of mirrored
-        row(right, 1.f / spanU, out + 4);
+        // The game's distance is |(du * c10.w, dv)| with c10.w = the target's
+        // width / height: round only where pixels are square. PSVR2 eyes are
+        // 2.79 x 2.15 in tangents on 3328 x 3184 (sun 25 % too wide), so the
+        // sideways offset is scaled to come out in the same unit as dv.
+        row(right, 1.f / (spanV * c10[3]), out + 4);
         row(up, -1.f / spanV, out + 8);
         out[12] = g_GodRayDiscWorld ? 1.f : 0.f;
         out[13] = g_GodRayFadeWorld ? 1.f : 0.f;
@@ -487,7 +543,7 @@ namespace bmvr
         out[19] = 0.f;
         if (TraceTake())
             Game::logMsg("God rays trace %u: sun plane eye %d uv %.3f,%.3f dir (%.3f %.3f %.3f) eye (%.0f %.0f %.0f) span %.3f x %.3f disc %d fade %d",
-                g_TraceSeq, eye, c10[0], c10[1], n[0], n[1], n[2], c51[0], c51[1], c51[2], spanU, spanV,
+                g_TraceSeq, eye, c10[0], c10[1], n[0], n[1], n[2], eyePos[0], eyePos[1], eyePos[2], spanU, spanV,
                 int(g_GodRayDiscWorld), int(g_GodRayFadeWorld));
         return true;
     }
@@ -522,7 +578,7 @@ namespace bmvr
             Game::logMsg("God rays trace %u: blur eye %d #%d uv %.3f,%.3f", g_TraceSeq, eye, e.pending - 1, c10[0], c10[1]);
     }
 
-    bool GodRayMaskConstants(int eye, float lightDepth, const float c51[4], const float m[16], float out[8])
+    bool GodRayMaskConstants(int eye, float lightDepth, const float eyePos[4], const float m[16], float out[8])
     {
         if (!g_GodRayRadialMask || (eye != 1 && eye != 2))
             return false;
@@ -557,11 +613,10 @@ namespace bmvr
             w4[r] = m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3] * p[3];
         if (!(w4[3] > 1e-12f))
             return false;
-        const float dx = w4[0] / w4[3] - c51[0], dy = w4[1] / w4[3] - c51[1], dz = w4[2] / w4[3] - c51[2];
+        const float dx = w4[0] / w4[3] - eyePos[0], dy = w4[1] / w4[3] - eyePos[1], dz = w4[2] / w4[3] - eyePos[2];
         const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
         const float viewZ = 1.f / w4[3];           // c55 row = 1 / view depth
-        // c51-c55 are the game's per-view constants (eye, inverse view-projection)
-        // left by this eye's lighting passes; c55 must be a projection's w row.
+        // m's last row must be a projection's w row.
         const bool invOk = std::fabs(m[14]) > 1e-12f && std::fabs(m[12]) < 1e-4f * std::fabs(m[14])
             && std::fabs(m[13]) < 1e-4f * std::fabs(m[14]);
         if (!(dist > 1.f && dist < 1e7f) || !invOk)

@@ -4555,6 +4555,24 @@ namespace dxvk {
     return ptr;
   }
 
+  // The eye + inverse view-projection of the current draw (vr_godrays.h GodRayView).
+  bool D3D9DeviceEx::BmvrGodRayDrawView(int eye, float view[20]) {
+    float vp[16];
+    for (uint32_t r = 0; r < 4; r++)
+      std::memcpy(vp + r * 4, m_state.vsConsts->fConsts[8 + r].data, sizeof(float) * 4);
+    const bool ok = bmvr::GodRayView(vp, view);
+    if (!ok && !m_bmvrGrViewLogged) {
+      m_bmvrGrViewLogged = true;
+      bmvr::Log("God rays: no view in the draw's constants (eye %d), stock sun and mask", eye);
+    }
+    if (bmvr::g_GodRayLog >= 1.f) {
+      const float* e = m_state.psConsts->fConsts[51].data;
+      bmvr::Log("God rays trace: draw view ok %d eye %d at (%.2f %.2f %.2f), light/fog pass constants at (%.2f %.2f %.2f)",
+        int(ok), eye, view[0], view[1], view[2], e[0], e[1], e[2]);
+    }
+    return ok;
+  }
+
   bool D3D9DeviceEx::BmvrGodRayBegin(BmvrGodRaySaved& saved) {
     auto* vs = m_state.vertexShader.ptr();
     auto* ps = m_state.pixelShader.ptr();
@@ -4579,11 +4597,8 @@ namespace dxvk {
             eye, pc[10].data[0], pc[10].data[1], pc[10].data[2], pc[10].data[3], pc[11].data[3],
             pc[14].data[0], pc[14].data[1], pc[14].data[2], pc[14].data[3],
             pc[15].data[0], pc[15].data[1], pc[15].data[2], pc[15].data[3], pc[17].data[0]);
-        float m[16];
-        for (uint32_t r = 0; r < 4; r++)
-          std::memcpy(m + r * 4, pc[52 + r].data, sizeof(float) * 4);
-        float c[20];
-        if (bmvr::GodRaySunConstants(eye, pc[10].data, pc[51].data, m, c)) {
+        float view[20] = {}, c[20];
+        if (BmvrGodRayDrawView(eye, view) && bmvr::GodRaySunConstants(eye, pc[10].data, view, view + 4, c)) {
           if (ps->bmvrGrSunPs == nullptr) {
             IDirect3DPixelShader9* created = nullptr;
             if (FAILED(CreatePixelShader(reinterpret_cast<const DWORD*>(ps->bmvrGrSunCode.data()), &created)) || !created) {
@@ -4666,11 +4681,10 @@ namespace dxvk {
     }
     if (!bmvr::g_GodRayRadialMask || m_bmvrGrMaskPsFailed)
       return false;
-    const auto& pc = m_state.psConsts->fConsts;
-    float m[16];
-    for (uint32_t r = 0; r < 4; r++)
-      std::memcpy(m + r * 4, pc[52 + r].data, sizeof(float) * 4);
-    float c[12] = {};
+    // c104-c106 ours, c107-c111 the draw's view.
+    float c[32] = {};
+    if (!BmvrGodRayDrawView(eye, c + 12))
+      return false;
     if (bmvr::g_GodRayLog >= 1.f)
       bmvr::Log("God rays trace: mask state zenable %u zfunc %u zwrite %u vp minz %.4f maxz %.4f clipping %u",
         unsigned(m_state.renderStates[D3DRS_ZENABLE]), unsigned(m_state.renderStates[D3DRS_ZFUNC]),
@@ -4679,7 +4693,7 @@ namespace dxvk {
     // c106.xy = 1 / target size for the replacement PS (pixel -> NDC).
     c[8] = m_state.viewport.Width ? 1.f / float(m_state.viewport.Width) : 0.f;
     c[9] = m_state.viewport.Height ? 1.f / float(m_state.viewport.Height) : 0.f;
-    if (!bmvr::GodRayMaskConstants(eye, m_state.vsConsts->fConsts[27].data[2], pc[51].data, m, c))
+    if (!bmvr::GodRayMaskConstants(eye, m_state.vsConsts->fConsts[27].data[2], c + 12, c + 16, c))
       return false;
     if (m_bmvrGrMaskPs == nullptr) {
       size_t n = 0;
@@ -4697,7 +4711,7 @@ namespace dxvk {
     saved.psSwapped = true;
     SetPixelShader(m_bmvrGrMaskPs.ptr());
     SetShaderConstants<DxsoProgramTypes::PixelShader, D3D9ConstantType::Float>(
-      bmvr::kGodRayConstReg, c, 3);
+      bmvr::kGodRayConstReg, c, 8);
     return true;
   }
 
