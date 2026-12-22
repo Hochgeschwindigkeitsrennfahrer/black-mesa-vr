@@ -984,6 +984,15 @@ public:
     float m_ScriptedCamHmdYaw0 = 0.f;
     QAngle m_ScriptedCamAngles{};
     void UpdateScriptedCamera(const Vector& engineAngles);
+    // Mirror camera (vr_mirror_camera.cpp): a camera on a moving tram that
+    // copies the player's eyes from a fixed copy of it. The view is the normal
+    // head view; m_MirrorCamYaw is the turn from the copy (usercmds, the
+    // player's body) to the tram (view, hands), m_MirrorCamDz the height.
+    bool m_MirrorCamActive = false;
+    float m_MirrorCamYaw = 0.f;
+    float m_MirrorCamDz = 0.f;
+    void ScanMapForMirrorCameras(const std::string& lump);
+    void UpdateMirrorCamera();
     bool ScriptedCameraActive() const;
     // Camera x head orientation for the eyes (pitch, yaw, roll), and its right vector.
     bool ScriptedCameraView(Vector& angles, Vector& right) const;
@@ -1531,6 +1540,9 @@ public:
         float handDeg = 0.f;  // wheel: hand's own turn round the axis since the grab (past the limit too)
         float wheelDeg = 0.f; // wheel: turn applied to the wheel while this hand held it
         bool atLimit = false; // wheel: hand at its turn limit (ValveHandTurnDeg), buzzed once
+        bool knob = false;    // wheel: a dial knob, turned by the wrist's roll about its axis (vr_valves.cpp)
+        int twistRef = 0;     // knob: the controller axis whose turn is read (0 up, 1 right, 2 forward)
+        Vector twistPrev{};   // knob: that axis in the knob's plane last step (unit)
         float maxOff = 0.f;   // largest hand -> pin distance this grab (log)
         bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
         bool stick = false;   // lever: a stick handle (the axis runs along it)

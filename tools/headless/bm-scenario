@@ -25,6 +25,7 @@
 #                                     line measure the tracking -> world mapping (`where`), then one jump straight to
 #                                     the point (a fast move: presses / slams count), then `where` once more. Keeps the
 #                                     controller's angles. Start the hand 10-20 cm off the target for a press or slam.
+#   turnhand <left|right> <p y r>      that controller's angles (degrees), its position kept (twist a held knob)
 #   dump <name> [step]                mod writes VR/<name>-left/right/hud.bmp: the eye pair it publishes + overlay
 #                                     (every <step>th pixel, default 4)
 #   projcheck [left|right|both] [deg] projection check (bm-projcheck.py): window shots before/after turning the fake
@@ -221,6 +222,11 @@ while IFS= read -r line || [[ -n $line ]]; do
 			ok=0
 			for _ in $(seq 1 20); do (( $(grep -c "^$verb: " "$out/bmvr_log.txt" 2>/dev/null || true) > ${n0:-0} )) && { ok=1; break; }; sleep 0.25; done
 			if (( ok )); then grep "^$verb: " "$out/bmvr_log.txt" | tail -1; else echo "$verb: no log line (old DLL?)"; failed=1; fi ;;
+		turnhand) read -r hand tp tyaw tr <<< "$arg"
+			cur=$(grep "^$hand " "$out/VR/fake.txt" | tail -1)
+			[[ -n $cur ]] || { echo "turnhand $arg: no fake $hand line"; failed=1; continue; }
+			read -r _ cx cy cz _ <<< "$cur"
+			set_fake "$hand $cx $cy $cz $tp $tyaw $tr" ;;
 		reach) read -r hand tx ty tz <<< "$arg"
 			cur=$(grep "^$hand " "$out/VR/fake.txt" | tail -1); [[ -n $cur ]] || cur="$hand 0.35 $([[ $hand == left ]] && echo 0.18 || echo -0.18) 1.30 10 0 0"
 			read -r _ cx cy cz cp cyaw cr <<< "$cur"

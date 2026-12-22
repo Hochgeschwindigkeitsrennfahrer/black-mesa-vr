@@ -3971,6 +3971,7 @@ void VR::OnLevelInit(const char* newmap)
             ? m_Game->ReadMapEntityLump(m_CurrentMapName.c_str(), lump) : -100;
         if (rc >= 0)
             bmvr::ladders::AddMapEntities(m_CurrentMapName.c_str(), lump);
+        ScanMapForMirrorCameras(rc >= 0 ? lump : std::string());
         ScanMapForGman(std::move(lump), rc);
     }
     m_PhysicalCrowbarModel = nullptr;
@@ -7214,6 +7215,14 @@ void VR::UpdateScriptedCamera(const Vector& engineAngles)
     BMVR_PROF("vr UpdateScriptedCamera");
     if (!m_LastCmdYawValid || !std::isfinite(engineAngles.x) || !std::isfinite(engineAngles.y))
         return;
+    // Follows the player's own aim: the normal head view (UpdateMirrorCamera).
+    if (m_MirrorCamActive)
+    {
+        m_ScriptedCamActive = false;
+        m_ScriptedCamDiffersNow = false;
+        m_ScriptedCamFrames = 0;
+        return;
+    }
     // Only a cutscene camera (point_viewcontrol) sets the player's view
     // entity. Death (the view rolled onto the floor; followed, it turned the
     // whole view over), view punch, shakes and grabs never do.
@@ -7424,12 +7433,12 @@ bool VR::SyncTurnToRestoredYaw(float engineYaw)
         m_YawSyncTicks = 0;
         const float viewYaw = GetViewAngle().y;
         const float before = m_RotationOffsetY.load(std::memory_order_acquire);
-        float offset = before + WrapYaw(m_FirstCmdYaw - viewYaw);
+        float offset = before + WrapYaw(m_FirstCmdYaw + m_MirrorCamYaw - viewYaw);
         offset -= 360.f * floorf(offset / 360.f);
         m_RotationOffsetY.store(offset, std::memory_order_release);
         Game::logMsg("Turn synced to the start view (no earlier command): engine yaw %.1f, view %.1f, turn offset %.1f -> %.1f",
             m_FirstCmdYaw, viewYaw, before, offset);
-        ResetWalkTurnRef(m_FirstCmdYaw - offset);
+        ResetWalkTurnRef(m_FirstCmdYaw + m_MirrorCamYaw - offset);
         m_RideYawPending.store(0.f, std::memory_order_release);
         return true;
     }
@@ -7449,12 +7458,12 @@ bool VR::SyncTurnToRestoredYaw(float engineYaw)
     m_YawSyncTicks = 0;
     const float viewYaw = GetViewAngle().y;
     const float before = m_RotationOffsetY.load(std::memory_order_acquire);
-    float offset = before + WrapYaw(engineYaw - viewYaw);
+    float offset = before + WrapYaw(engineYaw + m_MirrorCamYaw - viewYaw);
     offset -= 360.f * floorf(offset / 360.f);
     m_RotationOffsetY.store(offset, std::memory_order_release);
     Game::logMsg("Turn synced to the restored view: engine yaw %.1f (last sent in gameplay %.1f valid=%d), view %.1f, turn offset %.1f -> %.1f",
         engineYaw, m_LastGameplayCmdYaw, m_LastGameplayCmdYawValid ? 1 : 0, viewYaw, before, offset);
-    ResetWalkTurnRef(engineYaw - offset);
+    ResetWalkTurnRef(engineYaw + m_MirrorCamYaw - offset);
     m_RideYawPending.store(0.f, std::memory_order_release);
     return true;
 }
@@ -10370,6 +10379,9 @@ void VR::RoomscaleFollow(const Vector& viewOrigin)
     const ULONGLONG now = GetTickCount64();
     Vector moved = body - r.lastBody;
     moved.z = 0.f;
+    // The body walks in the fixed copy of the tram, the view is in the real one.
+    if (m_MirrorCamActive)
+        PivotYaw(moved, m_MirrorCamYaw);
     bool measured = r.haveBody;
     // The intro tram (player parented to it), trains and lifts carry the
     // body: only the player's own walk may go into the head offset
@@ -10385,6 +10397,8 @@ void VR::RoomscaleFollow(const Vector& viewOrigin)
         const double dt = (r.lastQpc && freq.QuadPart) ? double(qpc.QuadPart - r.lastQpc) / double(freq.QuadPart) : 0.0;
         if (measured && dt > 0.0 && dt < 0.25 && (haveVel = m_Game->LocalPlayerVelocity(vel)))
         {
+            if (m_MirrorCamActive)
+                PivotYaw(vel, m_MirrorCamYaw);
             Vector own(vel.x * float(dt), vel.y * float(dt), 0.f);
             const Vector carry = moved - own;
             if (carry.Length() > 0.4f + 0.3f * own.Length())
