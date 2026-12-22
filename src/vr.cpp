@@ -27865,6 +27865,26 @@ void VR::SubmitVRTextures()
                 LogOpenXrPublishRate();
                 return;
             }
+            // Warmup done, first stereo pair not drawn yet: this Present would
+            // send the window, i.e. the desktop mirror (left | right eye side
+            // by side), as a flat panel for a frame after every load of
+            // another map. Keep the loading panel; at most 1 s, in case
+            // stereo never starts.
+            if (inGame && m_GameplayEligible && !Want2dMenuPanel() && !m_DirectEyeSubmit)
+            {
+                if (m_FirstPairWaitTick == 0)
+                {
+                    m_FirstPairWaitTick = (std::max<DWORD>)(GetTickCount(), 1u);
+                    Game::logMsg("OpenXR publish held until the first stereo pair (keep last compositor frame)");
+                }
+                if (GetTickCount() - m_FirstPairWaitTick < 1000u)
+                {
+                    LogOpenXrPublishRate();
+                    return;
+                }
+            }
+            else
+                m_FirstPairWaitTick = 0;
         }
         // Skip Present copy only when the mat-thread functor actually queued
         // (or already copied). Returning here with no copy froze the HMD on
@@ -27938,7 +27958,7 @@ void VR::SubmitVRTextures()
         }
         else if (McPipelineEnabled() && !m_McPairSinceLoad.load(std::memory_order_acquire) && m_DirectEyeSubmit
             && !Want2dMenuPanel()
-            && (m_McAfterLoadTick == 0 ? (m_McAfterLoadTick = GetTickCount() | 1u, true)
+            && (m_McAfterLoadTick == 0 ? (m_McAfterLoadTick = (std::max<DWORD>)(GetTickCount(), 1u), true)
                                        : GetTickCount() - m_McAfterLoadTick < 1000u))
         {
             static int s_heldAfterLoad;
@@ -28061,6 +28081,13 @@ void VR::SubmitVRTextures()
                 }
                 m_CaptureReentry = false;
                 copyDev->Release();
+                // The eyes now hold a flat picture. Until a stereo pair is
+                // drawn over it the Present fallback must not send them as
+                // one: the same picture at the same pixels of two off-centre
+                // eyes = a different direction per eye. (Loading alone does
+                // not arm this: a map change leaves the multicore path off.)
+                m_McPairSinceLoad.store(false, std::memory_order_release);
+                m_McAfterLoadTick = 0;
                 static int s_monoCopyLog;
                 if (s_monoCopyLog < 4)
                 {

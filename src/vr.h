@@ -580,6 +580,7 @@ public:
     // False from a loading phase until the next multicore pair is drawn: the
     // eyes still hold the pair from before the load, never published again.
     std::atomic<bool> m_McPairSinceLoad{ true };
+    DWORD m_FirstPairWaitTick = 0;   // first Present after the pass-through warmup without a stereo pair (0 = none)
     DWORD m_McAfterLoadTick = 0;     // first Present back in gameplay after a load (0 = not yet)
     // Eye copies that failed to queue (main thread counts up). Present compares
     // it with the count it saw last (m_McQueueFailSeen, material thread only):

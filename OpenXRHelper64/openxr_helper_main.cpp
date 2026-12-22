@@ -9796,6 +9796,32 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 ++m_CapCount;
         }
 
+        std::string CaptureSubmitsText(double now) const
+        {
+            std::string text = "ms before the mark, game frame, new/held picture, layer (stereo/flat), flat flag of the pose, "
+                "pose gen, overlays, then per eye: position, orientation, fov L R U D (rad)\n";
+            const uint32_t n = std::min(m_CapSubmitCount, kCapSubmits);
+            for (uint32_t i = m_CapSubmitCount - n; i != m_CapSubmitCount; ++i)
+            {
+                const CapSubmit& s = m_CapSubmits[i % kCapSubmits];
+                if (now - s.ms > 4000.0)
+                    continue;
+                char line[512];
+                int len = std::snprintf(line, sizeof(line), "%7.1f f%u %s %s mono=%u gen=%u ov=%u", now - s.ms, s.frameId,
+                    s.fresh ? "new " : "held", s.stereo ? "stereo" : s.flat ? "flat  " : "none  ", s.monoFlag ? 1u : 0u,
+                    s.poseGen, s.overlays);
+                for (uint32_t e = 0; e < 2 && len > 0 && len < static_cast<int>(sizeof(line)); ++e)
+                    len += std::snprintf(line + len, sizeof(line) - len,
+                        " | %.4f %.4f %.4f  %.4f %.4f %.4f %.4f  %.4f %.4f %.4f %.4f",
+                        s.pose[e].position.x, s.pose[e].position.y, s.pose[e].position.z,
+                        s.pose[e].orientation.x, s.pose[e].orientation.y, s.pose[e].orientation.z, s.pose[e].orientation.w,
+                        s.fov[e].angleLeft, s.fov[e].angleRight, s.fov[e].angleUp, s.fov[e].angleDown);
+                text += line;
+                text += '\n';
+            }
+            return text;
+        }
+
         // Once per frame, outside command buffer recording: the game's word
         // (bit 19 = keep the ring, bits 20-27 = save request counter).
         void UpdateFrameCapture(uint32_t word)
@@ -9912,7 +9938,14 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 std::snprintf(path, sizeof(path), "%s\\%03u_f%u_%04.0fms.bmp", dir, i, m_CapFrameId[order[i]], now - m_CapMs[order[i]]);
                 names->push_back(path);
             }
-            std::thread([pixels, names, layerBytes]() {
+            const std::string submits = CaptureSubmitsText(now);
+            const std::string submitsPath = std::string(dir) + "\\submits.txt";
+            std::thread([pixels, names, layerBytes, submits, submitsPath]() {
+                if (FILE* f = std::fopen(submitsPath.c_str(), "wb"))
+                {
+                    std::fwrite(submits.data(), 1, submits.size(), f);
+                    std::fclose(f);
+                }
                 for (size_t i = 0; i < names->size(); ++i)
                     WriteImageDumpBmp((*names)[i], kCapW, kCapH, VK_FORMAT_B8G8R8A8_UNORM, pixels->data() + layerBytes * i);
             }).detach();
@@ -11449,6 +11482,26 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                     return 26;
                 g_PickupPhase.EndFrameDone(m_Log);
                 ++compositorFrames;
+                if (m_CapWanted)
+                {
+                    static uint32_t s_shownFrame = 0;
+                    if (blittedSharedTextureFrameId != 0)
+                        s_shownFrame = blittedSharedTextureFrameId;
+                    CapSubmit& s = m_CapSubmits[m_CapSubmitCount++ % kCapSubmits];
+                    s.ms = QpcNowMs();
+                    s.frameId = s_shownFrame;
+                    s.fresh = blittedSharedTextureFrameId != 0;
+                    s.stereo = submitProjectionLayer;
+                    s.flat = addedMono2dQuad;
+                    s.monoFlag = poseMono2d;
+                    s.poseGen = lastGameRenderPoseGeneration;
+                    s.overlays = overlayLayerCount;
+                    for (uint32_t e = 0; e < 2; ++e)
+                    {
+                        s.pose[e] = projectionViews[e].pose;
+                        s.fov[e] = projectionViews[e].fov;
+                    }
+                }
                 {
                     // "Mark log" gesture: the same mark in this log.
                     static uint32_t s_markSeen = 0;
@@ -11709,6 +11762,20 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         uint32_t m_CapHead = 0, m_CapCount = 0, m_CapMarkSeen = 0;
         uint32_t m_CapFrameId[kCapLayers]{};
         double m_CapMs[kCapLayers]{};
+        // What went to the runtime with each display frame, held pictures
+        // included: the pictures alone do not show a wrong pose, FOV or
+        // flat / stereo choice. Written as submits.txt next to them.
+        struct CapSubmit
+        {
+            double ms;
+            uint32_t frameId, poseGen, overlays;
+            bool fresh, stereo, flat, monoFlag;
+            XrPosef pose[2];
+            XrFovf fov[2];
+        };
+        static constexpr uint32_t kCapSubmits = 720;
+        CapSubmit m_CapSubmits[kCapSubmits]{};
+        uint32_t m_CapSubmitCount = 0;
         uint32_t m_BlitSet = 0;
         uint32_t m_BlitSkips = 0;
         bool m_UseShaderBlit = false;
