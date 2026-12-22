@@ -12703,7 +12703,7 @@ void VR::FlushPendingGameUi()
         char cmd[512];
         while (L4D2VR_FakeHelperPopCommand(cmd, sizeof(cmd)))
         {
-            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd) || HandlePropWatchCommand(cmd))
+            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd) || HandleDoorCommand(cmd) || HandlePropWatchCommand(cmd))
                 continue;
             const bool ok = m_Game->ClientCmd_Unrestricted(cmd);
             Game::logMsg("fakehelper cmd '%s' ok=%d", cmd, ok ? 1 : 0);

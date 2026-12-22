@@ -290,6 +290,7 @@ public:
     void TickTestSession();   // vr_test_session.cpp (developer)
     bool HandleSessionCommand(const char* cmd);
     bool HandleAimCommand(const char* cmd);   // bmvr_face / bmvr_where (headless)
+    bool HandleDoorCommand(const char* cmd);  // bmvr_door (headless)
     bool HandlePropWatchCommand(const char* cmd);   // bmvr_propwatch (headless)
     void TickPropWatch();
     void TickRestoreView();
