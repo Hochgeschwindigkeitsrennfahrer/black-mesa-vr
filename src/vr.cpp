@@ -15076,6 +15076,55 @@ bool VR::TryGetMeleeAim(Vector& origin, QAngle& angles) const
     return true;
 }
 
+// The first surface before maxDist that shots pass but eyes do not: terrain flagged "no ray collision" (only rays
+// skip it, so a thin box finds it) or a solid-looking prop with grate contents. Real grates and chain link do not count.
+bool VR::AimStopsAtSolidLooking(const Vector& origin, const Vector& dir, CTraceFilter* filter, float maxDist, Vector& hitPos) const
+{
+    const Vector half(0.1f, 0.1f, 0.1f);
+    float from = 0.f;
+    for (int step = 0; step < 4 && from < maxDist; ++step)
+    {
+        Ray_t ray;
+        ray.Init(origin + dir * from, origin + dir * maxDist, half * -1.f, half);
+        CGameTrace tr{};
+        m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT | CONTENTS_GRATE, filter, &tr);
+        if (tr.fraction >= 1.f)
+            return false;
+        const float dist = (tr.endpos - origin).Length();
+        bool terrain = false, prop = false;
+        BMVR_TRY
+        {
+            const char* name = tr.surface.name;
+            terrain = name && std::strcmp(name, "**displacement**") == 0;
+            prop = name && std::strcmp(name, "**studio**") == 0;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+        const bool grate = (tr.contents & CONTENTS_GRATE) != 0;
+        if (!tr.startsolid && (terrain || (prop && grate && bmvr::staticprops::IsSolidLookingGrate(tr.hitbox))))
+        {
+            // Ordinary terrain: the shot stops there too, its own trace is the exact one.
+            if (dist > maxDist - 2.f)
+                return false;
+            hitPos = tr.endpos;
+            static int s_log = 0;
+            if (s_log < 8)
+            {
+                ++s_log;
+                Game::logMsg("Aim marker: on %s that shots pass, at (%.0f %.0f %.0f), %.0f u from the muzzle (shot ends at %.0f u)",
+                    terrain ? "terrain" : "a prop", hitPos.x, hitPos.y, hitPos.z, dist, maxDist);
+            }
+            return true;
+        }
+        if (!grate)
+            return false;   // the shot stops here too
+        from = dist + 8.f;   // a see-through grate: look on behind it
+    }
+    return false;
+}
+
 void VR::UpdateAimCrosshair()
 {
     BMVR_PROF("vr UpdateAimCrosshair");
@@ -15171,7 +15220,11 @@ void VR::UpdateAimCrosshair()
     // The sky is a surface too: outdoors the dot hung in the air (user 2026-12-21). Counts as no hit,
     // the beam then fades out as it does into nothing.
     constexpr unsigned short kSurfSky = 0x2 | 0x4;   // SURF_SKY2D | SURF_SKY
-    const bool hit = tr.fraction < 1.f && !(tr.surface.flags & kSurfSky);
+    bool hit = tr.fraction < 1.f && !(tr.surface.flags & kSurfSky);
+    Vector hitPos = tr.endpos;
+    // Some terrain and the concrete fences let shots through although nobody can see through them: the hit is then
+    // behind them and the depth-tested dot was hidden (bm_c2a5f, user 2026-12-22). The marker stops there; the shot does not.
+    hit = AimStopsAtSolidLooking(origin, dir, &filter, hit ? (tr.endpos - origin).Length() : kMaxRangeHu, hitPos) || hit;
     if (bmvr::g_AimHitLog)
         LogAimHit(weaponKey, origin, dir, tr, player);
 
@@ -15183,7 +15236,7 @@ void VR::UpdateAimCrosshair()
         return;
     commit.stage = 9;
     m_AimShootAlong = (origin - pivot).Dot(f);
-    m_AimHitDist = hit ? (tr.endpos - origin).Length() - 1.5f : 0.f;
+    m_AimHitDist = hit ? (hitPos - origin).Length() - 1.5f : 0.f;
 
     if (wantBeam || bmvr::g_VrShootFromMuzzle)
     {
@@ -15210,7 +15263,7 @@ void VR::UpdateAimCrosshair()
     // Pull the reticle a hair off the surface it landed on. The overlay pass
     // draws without depth testing, so this is only to keep it from sinking into
     // geometry the glove pass does depth-test against.
-    m_AimCrosshairWorld = tr.endpos - dir * 1.5f;
+    m_AimCrosshairWorld = hitPos - dir * 1.5f;
     commit.cross = true;
 }
 

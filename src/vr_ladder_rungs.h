@@ -26,6 +26,11 @@ namespace bmvr::staticprops
     // filter of type TRACE_EVERYTHING_FILTER_PROPS. Any other entity: false.
     bool IsMisplaced(const void* handleEntity);
 
+    // Static props that look solid but let shots through (their model's contents
+    // are "grate"): the concrete fences around Surface Tension. index = the
+    // prop's place in the map's lump, CGameTrace::hitbox of a static prop hit.
+    bool IsSolidLookingGrate(int index);
+
     // Static props with a known button model (bmvr::buttonmodels::kModels,
     // e.g. bm_c2a5c's shutter switches), from the same read of the lump.
     struct ButtonProp

@@ -2707,6 +2707,7 @@ public:
     // the per-eye overlay only has to project a point. Engine traces are not
     // safe from the render thread.
     void UpdateAimCrosshair();
+    bool AimStopsAtSolidLooking(const Vector& origin, const Vector& dir, CTraceFilter* filter, float maxDist, Vector& hitPos) const;
     // Cleared by UpdateAimCrosshair when the reticle is off or the ray missed.
     // Also true while only the laser beam is to be drawn.
     bool AimCrosshairVisible() const { return m_AimCrosshairValid || m_AimBeamValid; }

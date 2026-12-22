@@ -335,6 +335,18 @@ namespace
     std::vector<bmvr::staticprops::ButtonProp> g_ButtonProps;
     std::vector<bmvr::staticprops::LeverProp> g_LeverProps;   // same lock
 
+    std::vector<int> g_SolidLookingGrates;   // lump indices, ascending; same lock
+
+    // All 9 of the game's models with grate contents were checked (2026-12-23): the others are chain link
+    // (metalfence01*, concfence01a_*) and a see-through Xen vein.
+    bool IsSolidLookingGrateModel(const char* path, size_t len)
+    {
+        std::string n(path, len);
+        for (char& ch : n)
+            ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        return n.find("concfence01b_") != std::string::npos || n.find("interloper/vein_holder_lg.mdl") != std::string::npos;
+    }
+
     // The path in lower case when the file name has "lever" in it, else empty.
     std::string LeverModelPath(const char* path, size_t len)
     {
@@ -359,17 +371,20 @@ namespace
         g_MisplacedCount.store(0, std::memory_order_release);
         std::vector<bmvr::staticprops::ButtonProp> buttonProps;
         std::vector<bmvr::staticprops::LeverProp> leverProps;
+        std::vector<int> solidGrates;
         struct Publish   // every return below: the map's button and lever props (or none)
         {
             std::vector<bmvr::staticprops::ButtonProp>& v;
             std::vector<bmvr::staticprops::LeverProp>& l;
+            std::vector<int>& g;
             ~Publish()
             {
                 std::lock_guard<std::mutex> lock(g_ButtonPropsLock);
                 g_ButtonProps.swap(v);
                 g_LeverProps.swap(l);
+                g_SolidLookingGrates.swap(g);
             }
-        } publish{ buttonProps, leverProps };
+        } publish{ buttonProps, leverProps, solidGrates };
         std::vector<char> d;
         int version = 0;
         if (!ReadStaticProps(map, d, version))
@@ -385,6 +400,7 @@ namespace
         // Which dictionary entries are ladder models.
         std::vector<int> modelOf(nDict, -1);
         std::vector<char> misplaced(nDict, 0);
+        std::vector<char> solidGrate(nDict, 0);
         std::vector<int> buttonOf(nDict, -1);
         std::vector<std::string> leverOf(nDict);
         for (int i = 0; i < nDict; ++i)
@@ -394,6 +410,7 @@ namespace
             const char* name = d.data() + p;
             modelOf[i] = LadderModelOf(name, strnlen(name, 128));
             misplaced[i] = IsMisplacedModel(name, strnlen(name, 128));
+            solidGrate[i] = IsSolidLookingGrateModel(name, strnlen(name, 128));
             buttonOf[i] = bmvr::buttonmodels::Of(name, strnlen(name, 128));
             leverOf[i] = LeverModelPath(name, strnlen(name, 128));
             p += 128;
@@ -424,6 +441,8 @@ namespace
                 break;
             if (type < misplaced.size() && misplaced[type] && misplacedProps < kMisplacedMax)
                 g_Misplaced[misplacedProps++].store(i, std::memory_order_relaxed);
+            if (type < solidGrate.size() && solidGrate[type])
+                solidGrates.push_back(i);
             if (type < buttonOf.size() && buttonOf[type] >= 0)
                 buttonProps.push_back(bmvr::staticprops::ButtonProp{ buttonOf[type], origin, ang });
             if (type < leverOf.size() && !leverOf[type].empty())
@@ -438,6 +457,9 @@ namespace
         g_MisplacedCount.store(misplacedProps, std::memory_order_release);
         if (!buttonProps.empty())
             Game::logMsg("Static props: %s: %d with a button model (finger press zones)", map, static_cast<int>(buttonProps.size()));
+        if (!solidGrates.empty())
+            Game::logMsg("Static props: %s: %d solid-looking prop(s) that let shots through (the aim marker stops on them)",
+                map, static_cast<int>(solidGrates.size()));
         if (misplacedProps)
             Game::logMsg("Static props: %s: hands and gun pass %d lever cabinet part(s) with misplaced collision (first: prop %d)",
                 map, misplacedProps, g_Misplaced[0].load(std::memory_order_relaxed));
@@ -593,6 +615,12 @@ namespace bmvr::staticprops
     {
         std::lock_guard<std::mutex> lock(g_ButtonPropsLock);
         out = g_LeverProps;
+    }
+
+    bool IsSolidLookingGrate(int index)
+    {
+        std::lock_guard<std::mutex> lock(g_ButtonPropsLock);
+        return std::binary_search(g_SolidLookingGrates.begin(), g_SolidLookingGrates.end(), index);
     }
 
     bool IsMisplaced(const void* handleEntity)
