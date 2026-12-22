@@ -103,6 +103,7 @@ namespace
         bool m_Prev;
     };
     constexpr float kBarrelHalf = 1.25f;     // hull half size around the barrel (HU)
+    constexpr float kCrowbarOldHookHalf = 1.f;   // the claw box of g_CrowbarOldCollision
     constexpr float kMuzzleMargin = 1.f;     // keep the muzzle this far off the surface
     constexpr float kClearMargin = 0.03f;    // lower this much (of the full pose) past the first clear one
     constexpr float kLowerPerSec = 6.f;      // full pose per second, going down
@@ -2819,7 +2820,8 @@ void VR::UpdateCrowbarWallBlock(float dt)
         m_HandProxy.valid = false;
         m_SolidPoseValid = false;
     };
-    Vector body{}, startLocal{}, tipLocal{}, bone[4]{};
+    const bool oldWay = bmvr::g_CrowbarOldCollision;   // A/B
+    Vector body{}, startLocal{}, tipLocal{}, hookBase{}, hookTip{}, bone[4]{};
     DWORD drawnMs = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -2829,6 +2831,8 @@ void VR::UpdateCrowbarWallBlock(float dt)
         // unchecked end and went straight through).
         startLocal = m_DrawnCrowbarButtLocal;
         tipLocal = m_DrawnCrowbarTipLocal;
+        hookBase = m_DrawnCrowbarHookBaseLocal;
+        hookTip = m_DrawnCrowbarHookTipLocal;
         std::copy(std::begin(m_DrawnCrowbarBone), std::end(m_DrawnCrowbarBone), std::begin(bone));
         drawnMs = m_DrawnCrowbarMs;
     }
@@ -2885,7 +2889,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         for (int c = 0; c < 4; ++c)
             w[c] = cf * bone[c].x + cr * bone[c].y + cu * bone[c].z;
         const float s = w[0].Length();
-        if (s > 0.2f && s < 3.f)
+        if (!oldWay && s > 0.2f && s < 3.f)
         {
             auto pt = [&](float y, float z) { return w[0] * kCrowbarX + w[1] * y + w[2] * z + w[3]; };
             for (const CrowbarPart& part : kCrowbarParts)
@@ -2905,9 +2909,19 @@ void VR::UpdateCrowbarWallBlock(float dt)
             shape.a[0] = relS;
             shape.b[0] = relT;
             shape.half[0] = kBarrelHalf;
+            // The claw as one box. No hookMask: SolidPoseStep moves the bar as a gun, nothing catches.
+            const Vector hb = cf * hookBase.x + cr * hookBase.y + cu * hookBase.z;
+            const Vector ht = cf * hookTip.x + cr * hookTip.y + cu * hookTip.z;
+            if (oldWay && (ht - hb).LengthSqr() > 1.f && (ht - hb).LengthSqr() < 100.f)
+            {
+                shape.a[1] = hb;
+                shape.b[1] = ht;
+                shape.half[1] = kCrowbarOldHookHalf;
+                shape.n = 2;
+            }
         }
         shape.palm = PalmRel(cf, cr, cu);
-        AddHandPart(cf, cr, cu, shape);
+        AddHandPart(cf, cr, cu, shape, oldWay);
     }
     LARGE_INTEGER qpc0{}, qpcF{};
     QueryPerformanceCounter(&qpc0);
@@ -2937,7 +2951,12 @@ void VR::UpdateCrowbarWallBlock(float dt)
     else
         PushPropsWithShape(shape, pivot, 2, GunHandRole(), nullptr);
     const Vector solidTip = held ? drawnP + drawnD * tipDist : pivot + relT;
-    const bool eased = SteadyHeldCrowbar(held, tipDist, pivot + relT, drawnP, drawnD);
+    if (oldWay)   // not eased; what the new way caught on is no longer held
+    {
+        m_SteadyValid = false;
+        m_SolidPoseBehindN = m_SolidPoseBesideN = Vector{};
+    }
+    const bool eased = !oldWay && SteadyHeldCrowbar(held, tipDist, pivot + relT, drawnP, drawnD);
     if (eased)
         turn = turnTo(drawnD, axis);
     {
@@ -3001,8 +3020,8 @@ void VR::UpdateCrowbarWallBlock(float dt)
         if (now - s_logMs > 5000)
         {
             s_logMs = now;
-            Game::logMsg("Crowbar wall contact: turn=%.0fdeg pull=%.1fHU normal=%.2f,%.2f,%.2f", turn, pull.Length(),
-                normal.x, normal.y, normal.z);
+            Game::logMsg("Crowbar wall contact (%s): turn=%.0fdeg pull=%.1fHU normal=%.2f,%.2f,%.2f", oldWay ? "old" : "new",
+                turn, pull.Length(), normal.x, normal.y, normal.z);
         }
     }
     Vector shift = pull;
