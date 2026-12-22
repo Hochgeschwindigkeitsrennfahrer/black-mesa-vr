@@ -448,7 +448,7 @@ void VR::PickupServerTick(void* player)
 bool VR::ServerUseCaps(void* serverEnt, int& caps)
 {
     caps = 0;
-    if (!serverEnt)
+    if (!serverEnt || !BMVR_OFFSET_OK(kServerEntity_ObjectCapsVtOff))
         return false;
     using Fn = int(__thiscall*)(void*);
     bool ok = false;

@@ -280,8 +280,16 @@ namespace
             s_engineServer = GetInterfaceAny("engine.dll", { "VEngineServer021" });
             Game::logMsg("VEngineServer021 %s", s_engineServer ? "found" : "missing");
         }
-        return s_engineServer;
+        // Its one use is PEntityOfEntIndex.
+        return BMVR_OFFSET_OK(kEngineServer_PEntityOfEntIndexVt) ? s_engineServer : nullptr;
     }
+}
+
+// client.dll's gpGlobals; 0 when its address failed the startup check (call inside BMVR_TRY). The times
+// read from it are written into weapon timers, so a wrong but readable address has to be refused.
+static uintptr_t ClientGlobals(uintptr_t client)
+{
+    return BMVR_OFFSET_OK(kClientGpGlobalsPtr) ? *reinterpret_cast<uintptr_t*>(client + Offsets::kClientGpGlobalsPtr) : 0;
 }
 
 bool Game::MarkServerEntityChanged(int index)
@@ -406,7 +414,7 @@ int Game::ReturnClipToReserve(uint32_t weaponHandle, int keep, int maxClip, int&
     const int playerIndex = m_EngineClient ? m_EngineClient->GetLocalPlayer() : 0;
     char* weapon = index > 0 ? static_cast<char*>(ServerEntityByIndex(index)) : nullptr;
     char* player = playerIndex > 0 ? static_cast<char*>(ServerEntityByIndex(playerIndex)) : nullptr;
-    if (!weapon || !player || keep < 0)
+    if (!weapon || !player || keep < 0 || !BMVR_OFFSET_OK(kServerPlayer_GetAmmoCountVt))
         return 0;
     int moved = 0;
     BMVR_TRY
@@ -491,7 +499,7 @@ bool Game::CutActiveWeaponWait(float capSec, float* oldPriOut, float* oldSecOut)
     bool changed = false;
     BMVR_TRY
     {
-        const uintptr_t gp = *reinterpret_cast<uintptr_t*>(m_BaseClient + Offsets::kClientGpGlobalsPtr);
+        const uintptr_t gp = ClientGlobals(m_BaseClient);
         if (gp)
         {
             const float now = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_curtime);
@@ -532,7 +540,7 @@ bool Game::ClampServerWeaponDeploy(float capSec)
         if (entity && s_ticksLeft == 0 && s_switchTime >= 0.f)
         {
             // Log how long after the switch the first shot left (clip dropped).
-            const uintptr_t gp0 = *reinterpret_cast<uintptr_t*>(m_BaseClient + Offsets::kClientGpGlobalsPtr);
+            const uintptr_t gp0 = ClientGlobals(m_BaseClient);
             if (gp0)
             {
                 const float t = *reinterpret_cast<float*>(gp0 + Offsets::kCGlobalVars_curtime);
@@ -548,7 +556,7 @@ bool Game::ClampServerWeaponDeploy(float capSec)
         if (s_ticksLeft > 0 && entity)
         {
             --s_ticksLeft;
-            const uintptr_t gp = *reinterpret_cast<uintptr_t*>(m_BaseClient + Offsets::kClientGpGlobalsPtr);
+            const uintptr_t gp = ClientGlobals(m_BaseClient);
             if (gp)
             {
                 const float now = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_curtime);
@@ -760,7 +768,8 @@ C_BaseEntity* Game::GetViewModelEntity()
 
 bool Game::GetEntityAttachment(C_BaseEntity* entity, const char* name, Vector& origin, QAngle& angles)
 {
-    if (!entity || !name || !name[0])
+    if (!entity || !name || !name[0] || !BMVR_OFFSET_OK(kIClientRenderable_LookupAttachment)
+        || !BMVR_OFFSET_OK(kIClientRenderable_GetAttachmentVec))
         return false;
     int ok = 0;
     BMVR_TRY
@@ -817,6 +826,8 @@ void Game::PlayUiSound(const char* sample, float volume)
 {
     if (!sample || !sample[0])
         return;
+    if (!BMVR_OFFSET_OK(kIEngineSound_PrecacheSoundVt) || !BMVR_OFFSET_OK(kIEngineSound_EmitAmbientSoundVt))
+        return;
     if (!m_EngineSound)
         m_EngineSound = GetInterfaceAny("engine.dll", { "IEngineSoundClient003", "IEngineSoundClient002" });
     if (!m_EngineSound)
@@ -832,21 +843,21 @@ void Game::PlayUiSound(const char* sample, float volume)
     }
     if (!vt)
         return;
-    // Source 2013 IEngineSoundClient003: PrecacheSound=0, EmitAmbientSound=11.
     using PrecacheFn = bool(__thiscall*)(void*, const char*, bool, bool);
     using AmbientFn = void(__thiscall*)(void*, const char*, float, int, int, float);
     static int s_logged;
     BMVR_TRY
     {
-        auto precache = reinterpret_cast<PrecacheFn>(vt[0]);
+        auto precache = reinterpret_cast<PrecacheFn>(vt[Offsets::kIEngineSound_PrecacheSoundVt]);
         if (precache)
             precache(m_EngineSound, sample, false, true);
-        auto ambient = reinterpret_cast<AmbientFn>(vt[11]);
+        auto ambient = reinterpret_cast<AmbientFn>(vt[Offsets::kIEngineSound_EmitAmbientSoundVt]);
         if (ambient)
             ambient(m_EngineSound, sample, volume, 100, 0, 0.f);
         if (s_logged < 4)
         {
-            Game::logMsg("PlayUiSound '%s' engine=%p slot11=%p", sample, m_EngineSound, vt[11]);
+            Game::logMsg("PlayUiSound '%s' engine=%p EmitAmbientSound=%p", sample, m_EngineSound,
+                vt[Offsets::kIEngineSound_EmitAmbientSoundVt]);
             ++s_logged;
         }
     }
@@ -862,7 +873,7 @@ void Game::PlayUiSound(const char* sample, float volume)
 
 const char* Game::GetEntityNetworkName(int entityIndex)
 {
-    if (!m_ClientEntityList || entityIndex <= 0)
+    if (!m_ClientEntityList || entityIndex <= 0 || !BMVR_OFFSET_OK(kIClientNetworkable_GetClientClassVt))
         return nullptr;
     void* net = nullptr;
     BMVR_TRY
@@ -886,7 +897,7 @@ const char* Game::GetEntityNetworkName(int entityIndex)
     {
         void** vt = *reinterpret_cast<void***>(net);
         using tGetClientClass = ClientClassLite*(__thiscall*)(void*);
-        ClientClassLite* cc = reinterpret_cast<tGetClientClass>(vt[2])(net);
+        ClientClassLite* cc = reinterpret_cast<tGetClientClass>(vt[Offsets::kIClientNetworkable_GetClientClassVt])(net);
         if (cc)
             name = cc->networkName;
     }
@@ -899,7 +910,7 @@ const char* Game::GetEntityNetworkName(int entityIndex)
 
 const char* Game::GetEntityClientClassName(C_BaseEntity* entity)
 {
-    if (!entity)
+    if (!entity || !BMVR_OFFSET_OK(kIClientNetworkable_GetClientClassVt))
         return nullptr;
     struct ClientClassLite
     {
@@ -913,7 +924,7 @@ const char* Game::GetEntityClientClassName(C_BaseEntity* entity)
         unsigned char* net = reinterpret_cast<unsigned char*>(entity) + 8;
         void** vt = *reinterpret_cast<void***>(net);
         using tGetClientClass = ClientClassLite*(__thiscall*)(void*);
-        ClientClassLite* cc = reinterpret_cast<tGetClientClass>(vt[2])(net);
+        ClientClassLite* cc = reinterpret_cast<tGetClientClass>(vt[Offsets::kIClientNetworkable_GetClientClassVt])(net);
         if (cc)
             name = cc->networkName;
     }
@@ -1340,7 +1351,7 @@ bool Game::LocalPlayerAbsOrigin(Vector& out)
 
 bool Game::LocalPlayerEyePosition(Vector& out)
 {
-    if (!m_EngineClient || !m_ClientEntityList)
+    if (!m_EngineClient || !m_ClientEntityList || !BMVR_OFFSET_OK(kCBasePlayer_EyePositionVt))
         return false;
     const int local = m_EngineClient->GetLocalPlayer();
     void* player = local > 0 ? m_ClientEntityList->GetClientEntity(local) : nullptr;
@@ -1392,7 +1403,7 @@ float Game::TickInterval()
     {
         BMVR_TRY
         {
-            const uintptr_t gp = *reinterpret_cast<uintptr_t*>(m_BaseClient + Offsets::kClientGpGlobalsPtr);
+            const uintptr_t gp = ClientGlobals(m_BaseClient);
             if (gp)
                 t = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_interval_per_tick);
         }
@@ -1411,7 +1422,7 @@ float Game::ClientCurTime()
     {
         BMVR_TRY
         {
-            const uintptr_t gp = *reinterpret_cast<uintptr_t*>(m_BaseClient + Offsets::kClientGpGlobalsPtr);
+            const uintptr_t gp = ClientGlobals(m_BaseClient);
             if (gp)
                 t = *reinterpret_cast<float*>(gp + Offsets::kCGlobalVars_curtime);
         }
@@ -2519,7 +2530,7 @@ bool Game::TryGetLightForPoint(const Vector& pos, Vector& outRgb, bool clamp) co
     outRgb.y = 1.f;
     outRgb.z = 1.f;
     static bool s_broken;
-    if (s_broken || !m_EngineClient)
+    if (s_broken || !m_EngineClient || !BMVR_OFFSET_OK(kIEngineClient_GetLightForPoint))
         return false;
     if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z))
         return false;
@@ -3064,8 +3075,15 @@ namespace
 
 void Game::noteMissingOffset(const char* what, bool debugOnly)
 {
-    std::lock_guard<std::mutex> lock(g_MissingOffsetsMutex);
-    (debugOnly ? g_MissingDebugOffsets : g_MissingOffsets).insert(what ? what : "?");
+    if (!what)
+        what = "?";
+    {
+        std::lock_guard<std::mutex> lock(g_MissingOffsetsMutex);
+        if (!(debugOnly ? g_MissingDebugOffsets : g_MissingOffsets).insert(what).second)
+            return;
+    }
+    // Always by name: the headset and the bug report show only the count.
+    logMsg("Missing hook%s: %s", debugOnly ? " (debug only)" : "", what);
 }
 
 int Game::missingOffsetCount()

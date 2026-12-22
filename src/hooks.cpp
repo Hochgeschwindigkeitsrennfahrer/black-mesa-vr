@@ -37,6 +37,18 @@ extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include <fstream>
 #include <iterator>
 
+// Hooks fn (already checked by the caller) and turns the hook on. A failure is logged and counted for
+// the out-of-date toast, and leaves *orig null.
+template <typename Fn>
+static bool HookOrNote(void* fn, void* detour, Fn* orig, const char* what, bool debugOnly = false)
+{
+    if (fn && MH_CreateHook(fn, detour, reinterpret_cast<LPVOID*>(orig)) == MH_OK && MH_EnableHook(fn) == MH_OK)
+        return true;
+    *orig = nullptr;
+    Game::noteMissingOffset(what, debugOnly);
+    return false;
+}
+
 // The areaportal setup's call into ComputeViewMatrices (E8 rel32 just before
 // kAreaPortalComputeViewReturnRva) must target `fn`; otherwise this is another
 // engine build and the return-address filter would never match.
@@ -201,7 +213,8 @@ static void __fastcall SaveShotWriter(void* ecx, void* edx, const char* name, in
     using GetContextFn = void*(__thiscall*)(void*);
     using ReleaseFn = int(__thiscall*)(void*);
     void* ctx = (*reinterpret_cast<GetContextFn**>(materials))[Offsets::kIMaterialSystem_GetRenderContext / 4](materials);
-    void** slot = ctx ? *reinterpret_cast<void***>(ctx) + Offsets::kIMatRenderContext_ReadPixels / 4 : nullptr;
+    void** slot = ctx && BMVR_OFFSET_OK(kIMatRenderContext_ReadPixels)
+        ? *reinterpret_cast<void***>(ctx) + Offsets::kIMatRenderContext_ReadPixels / 4 : nullptr;
     void* real = slot ? *slot : nullptr;
     g_RealSaveShotReadPixels = reinterpret_cast<SaveShotReadPixelsFn>(real);
     g_SaveShotThread = GetCurrentThreadId();
@@ -1070,17 +1083,14 @@ static void InstallFlareHooks(uintptr_t client)
         return;
     }
     g_FlareMaterials = reinterpret_cast<void* const*>(client + Offsets::kClientMaterialsPtrRva);
-    if (MH_CreateHook(quad, reinterpret_cast<LPVOID>(&FlareDrawQuadHook),
-            reinterpret_cast<LPVOID*>(&g_OrigFlareDrawQuad)) != MH_OK
-        || MH_EnableHook(quad) != MH_OK)
+    if (!HookOrNote(quad, reinterpret_cast<void*>(&FlareDrawQuadHook), &g_OrigFlareDrawQuad,
+            "Lens flare quad draw (per-eye flare layout)"))
     {
-        g_OrigFlareDrawQuad = nullptr;
         Game::logMsg("Lens flare eye axis: quad hook failed (off)");
         return;
     }
-    if (MH_CreateHook(pos, reinterpret_cast<LPVOID>(&FlareWorldToScreenHook),
-            reinterpret_cast<LPVOID*>(&g_OrigFlareWorldToScreen)) != MH_OK
-        || MH_EnableHook(pos) != MH_OK)
+    if (!HookOrNote(pos, reinterpret_cast<void*>(&FlareWorldToScreenHook), &g_OrigFlareWorldToScreen,
+            "Lens flare position (per-eye flare layout)"))
     {
         Game::logMsg("Lens flare eye axis: position hook failed (off)");
         return;
@@ -1088,9 +1098,8 @@ static void InstallFlareHooks(uintptr_t client)
     static const unsigned char kElementPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x2C, 0x56, 0x57 };
     auto* element = reinterpret_cast<unsigned char*>(client + Offsets::kLensflareElementRva);
     if (std::memcmp(element, kElementPrologue, sizeof(kElementPrologue)) != 0
-        || MH_CreateHook(element, reinterpret_cast<LPVOID>(&FlareElementHook),
-            reinterpret_cast<LPVOID*>(&g_OrigFlareElement)) != MH_OK
-        || MH_EnableHook(element) != MH_OK)
+        || !HookOrNote(element, reinterpret_cast<void*>(&FlareElementHook), &g_OrigFlareElement,
+            "Lens flare element (flare layers)"))
         Game::logMsg("Lens flare layers: element hook failed, all layers stay on");
     Game::logMsg("Lens flare eye axis hooks on (FlareEyeAxis=%d)", bmvr::g_FlareEyeAxis ? 1 : 0);
 
@@ -1103,9 +1112,8 @@ static void InstallFlareHooks(uintptr_t client)
     auto* frac = reinterpret_cast<unsigned char*>(client + Offsets::kLensflareFractionRva);
     if (std::memcmp(frac, kFractionPrologue, sizeof(kFractionPrologue)) != 0)
         Game::logMsg("flare log: fraction client+0x%X MISMATCH (off)", Offsets::kLensflareFractionRva);
-    else if (MH_CreateHook(frac, reinterpret_cast<LPVOID>(&FlareFractionLog),
-            reinterpret_cast<LPVOID*>(&g_OrigFlareFraction)) == MH_OK)
-        MH_EnableHook(frac);
+    else
+        HookOrNote(frac, reinterpret_cast<void*>(&FlareFractionLog), &g_OrigFlareFraction, "Lens flare fraction log", true);
 }
 
 // Performance log (PerfLog=true in VR/config.txt, or env BMVR_WORLDBATCH_STATS=1):
@@ -1239,9 +1247,8 @@ static void InstallEngineWorldBatchStats()
         Game::logMsg("worldbatch stats: prologue MISMATCH (not hooked)");
         return;
     }
-    if (MH_CreateHook(fn, reinterpret_cast<LPVOID>(&EngineWorldBatchStats),
-            reinterpret_cast<LPVOID*>(&g_OrigEngineWorldBatch)) == MH_OK
-        && MH_EnableHook(fn) == MH_OK)
+    if (HookOrNote(fn, reinterpret_cast<void*>(&EngineWorldBatchStats), &g_OrigEngineWorldBatch,
+            "world batch counters", true))
         Game::logMsg("Perf log: world batch counters on (%s), GPU pass timing %s",
             env ? "BMVR_WORLDBATCH_STATS" : "PerfLog", (bmvr::g_GpuPassTiming || bmvr::g_PerfLog) ? "on" : "off");
 }
@@ -1364,11 +1371,8 @@ static void InstallParticleMgrSimulateHook(uintptr_t client)
         Game::noteMissingOffset("ParticleMgr::Simulate (carried prop at the hand before bone setup)");
         return;
     }
-    const bool ok = MH_CreateHook(fn, reinterpret_cast<void*>(&ParticleMgrSimulateHook),
-                        reinterpret_cast<void**>(&g_OrigParticleMgrSimulate)) == MH_OK
-        && MH_EnableHook(fn) == MH_OK;
-    if (!ok)
-        g_OrigParticleMgrSimulate = nullptr;
+    const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&ParticleMgrSimulateHook), &g_OrigParticleMgrSimulate,
+            "ParticleMgr::Simulate (carried prop at the hand before bone setup)");
     Game::logMsg("ParticleMgr::Simulate hook %s (carried prop snapped before bone setup)", ok ? "on" : "FAILED");
 }
 
@@ -1397,10 +1401,8 @@ static void InstallTramPoseHook(uintptr_t client)
         Game::noteMissingOffset("client rail tram pose (tram lever)");
         return;
     }
-    const bool ok = MH_CreateHook(fn, reinterpret_cast<void*>(&TramPoseHook), reinterpret_cast<void**>(&g_OrigTramPose)) == MH_OK
-        && MH_EnableHook(fn) == MH_OK;
-    if (!ok)
-        g_OrigTramPose = nullptr;
+    const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&TramPoseHook), &g_OrigTramPose,
+            "client rail tram pose (tram lever)");
     Game::logMsg("Tram lever: pose hook %s", ok ? "on" : "FAILED");
 }
 
@@ -1427,7 +1429,7 @@ static void InstallBoneParticleProf(uintptr_t client)
             Game::logMsg("Perf log: %s prologue MISMATCH (not hooked)", h.name);
             continue;
         }
-        const bool ok = MH_CreateHook(fn, h.detour, h.orig) == MH_OK && MH_EnableHook(fn) == MH_OK;
+        const bool ok = HookOrNote(fn, h.detour, h.orig, h.name, true);
         Game::logMsg("Perf log: %s hook %s", h.name, ok ? "on" : "FAILED");
     }
 }
@@ -2134,7 +2136,8 @@ namespace
         if (s_tex)
             return s_tex;
         Game* game = Hooks::m_Game;
-        if (!game || !game->m_MaterialSystem)
+        if (!game || !game->m_MaterialSystem || !BMVR_OFFSET_OK(kIMaterialSystem_FindTextureVt)
+            || !BMVR_OFFSET_OK(kIMatRenderContext_CopyRenderTargetToTexture))
             return nullptr;
         using FindFn = ITexture*(__thiscall*)(void*, const char*, const char*, bool, int);
         BMVR_TRY
@@ -2353,9 +2356,8 @@ static void InstallRenderLightShadowHook(uintptr_t client)
         Game::logMsg("light shadows once per frame: MISMATCH (not hooked; shadows render per eye)");
         return;
     }
-    const bool ok = MH_CreateHook(fn, reinterpret_cast<LPVOID>(&RenderLightShadowHook),
-                        reinterpret_cast<LPVOID*>(&g_OrigRenderLightShadow)) == MH_OK
-        && MH_EnableHook(fn) == MH_OK;
+    const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&RenderLightShadowHook), &g_OrigRenderLightShadow,
+            "light shadows once per frame");
     Game::logMsg("light shadows once per frame: hook %s", ok ? "on" : "FAILED");
 }
 
@@ -2372,12 +2374,12 @@ static void InstallTranslucentPassHooks(uintptr_t client)
         Game::logMsg("translucent pass: MISMATCH (not hooked; MSAA skips particles has no effect)");
         return;
     }
-    const bool ok = MH_CreateHook(r, reinterpret_cast<LPVOID>(&DrawTranslucentRenderableHook), reinterpret_cast<LPVOID*>(&g_OrigDrawTranslucentRenderable)) == MH_OK
-        && MH_EnableHook(r) == MH_OK
-        && MH_CreateHook(a, reinterpret_cast<LPVOID>(&DrawTranslucentAHook), reinterpret_cast<LPVOID*>(&g_OrigDrawTranslucentA)) == MH_OK
-        && MH_EnableHook(a) == MH_OK
-        && MH_CreateHook(b, reinterpret_cast<LPVOID>(&DrawTranslucentBHook), reinterpret_cast<LPVOID*>(&g_OrigDrawTranslucentB)) == MH_OK
-        && MH_EnableHook(b) == MH_OK;
+    const bool ok = HookOrNote(r, reinterpret_cast<void*>(&DrawTranslucentRenderableHook), &g_OrigDrawTranslucentRenderable,
+            "translucent pass (renderable)")
+        && HookOrNote(a, reinterpret_cast<void*>(&DrawTranslucentAHook), &g_OrigDrawTranslucentA,
+            "translucent pass (A)")
+        && HookOrNote(b, reinterpret_cast<void*>(&DrawTranslucentBHook), &g_OrigDrawTranslucentB,
+            "translucent pass (B)");
     Game::logMsg("translucent pass: hooks %s", ok ? "on" : "FAILED");
 }
 
@@ -2450,9 +2452,8 @@ static void InstallSoundListenerHmd()
         Game::noteMissingOffset("SetAudioState (sound listener follows the head)");
         return;
     }
-    const bool ok = MH_CreateHook(fn, reinterpret_cast<LPVOID>(&SetAudioStateHmd),
-                        reinterpret_cast<LPVOID*>(&g_OrigSetAudioState)) == MH_OK
-        && MH_EnableHook(fn) == MH_OK;
+    const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&SetAudioStateHmd), &g_OrigSetAudioState,
+            "SetAudioState (sound listener follows the head)");
     Game::logMsg("Sound listener: SetAudioState hook %s", ok ? "on" : "FAILED");
 }
 
@@ -2688,9 +2689,8 @@ static void InstallShotgunBoltPatch()
         Game::noteMissingOffset("studiorender LoadModel (shotgun handle moves with the pump)");
         return;
     }
-    const bool ok = MH_CreateHook(fn, reinterpret_cast<LPVOID>(&StudioLoadModelHook),
-                        reinterpret_cast<LPVOID*>(&g_OrigStudioLoadModel)) == MH_OK
-        && MH_EnableHook(fn) == MH_OK;
+    const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&StudioLoadModelHook), &g_OrigStudioLoadModel,
+            "studiorender LoadModel (shotgun handle moves with the pump)");
     Game::logMsg("Shotgun bolt: studiorender LoadModel hook %s", ok ? "on" : "FAILED");
 }
 
@@ -2740,9 +2740,8 @@ static void InstallParticleLevel(uintptr_t client)
         }
         else
         {
-            const bool eok = MH_CreateHook(efn, reinterpret_cast<LPVOID>(&ParticleEyeVectorsHead),
-                                 reinterpret_cast<LPVOID*>(&g_OrigParticleEyeVectors)) == MH_OK
-                && MH_EnableHook(efn) == MH_OK;
+            const bool eok = HookOrNote(efn, reinterpret_cast<void*>(&ParticleEyeVectorsHead), &g_OrigParticleEyeVectors,
+            "particle query eye vectors");
             Game::logMsg("particle eye vectors follow the headset: hook %s", eok ? "on" : "FAILED");
         }
     }
@@ -2753,9 +2752,8 @@ static void InstallParticleLevel(uintptr_t client)
             Game::logMsg("particle level: pcf camera-facing renderer MISMATCH (not hooked)");
         else
         {
-            const bool cok = MH_CreateHook(cfn, reinterpret_cast<LPVOID>(&PcfCameraFacingLevel),
-                                 reinterpret_cast<LPVOID*>(&g_OrigPcfCameraFacing)) == MH_OK
-                && MH_EnableHook(cfn) == MH_OK;
+            const bool cok = HookOrNote(cfn, reinterpret_cast<void*>(&PcfCameraFacingLevel), &g_OrigPcfCameraFacing,
+            "particle level (camera-facing)");
             Game::logMsg("particle level: pcf camera-facing renderer hook %s", cok ? "on" : "FAILED");
             static const unsigned char kXyz[] = { 0x8B, 0x81, 0xC4, 0x17, 0x00, 0x00 };
             g_PcfParticlePosOk = std::memcmp(reinterpret_cast<unsigned char*>(client + Offsets::kClientPcfCameraFacingRva)
@@ -2774,9 +2772,8 @@ static void InstallParticleLevel(uintptr_t client)
             Game::logMsg("particle level: precipitation render MISMATCH (not hooked)");
         else
         {
-            const bool pok = MH_CreateHook(pfn, reinterpret_cast<LPVOID>(&PrecipRenderLevel),
-                                 reinterpret_cast<LPVOID*>(&g_OrigPrecipRender)) == MH_OK
-                && MH_EnableHook(pfn) == MH_OK;
+            const bool pok = HookOrNote(pfn, reinterpret_cast<void*>(&PrecipRenderLevel), &g_OrigPrecipRender,
+            "particle level (precipitation)");
             Game::logMsg("particle level: precipitation render hook %s", pok ? "on" : "FAILED");
         }
     }
@@ -2787,9 +2784,8 @@ static void InstallParticleLevel(uintptr_t client)
         Game::logMsg("particle level: RenderStart MISMATCH (not hooked)");
         return;
     }
-    const bool ok = MH_CreateHook(fn, reinterpret_cast<LPVOID>(&ParticleRenderStartLevel),
-                        reinterpret_cast<LPVOID*>(&g_OrigParticleRenderStart)) == MH_OK
-        && MH_EnableHook(fn) == MH_OK;
+    const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&ParticleRenderStartLevel), &g_OrigParticleRenderStart,
+            "particle level (RenderStart)");
     Game::logMsg("particle level: RenderStart hook %s", ok ? "on" : "FAILED");
 }
 
@@ -2823,18 +2819,16 @@ static void InstallPixelVisStats(uintptr_t client)
     char v[8] = {};
     g_PixelVisStatsOn = (GetEnvironmentVariableA("BMVR_PIXELVIS_STATS", v, sizeof(v)) && v[0] == '1') || bmvr::g_PerfLog;
     auto* fn = reinterpret_cast<LPVOID>(client + Offsets::kPixelVisGetFractionRva);
-    if (MH_CreateHook(fn, reinterpret_cast<LPVOID>(&PixelVisFractionStats),
-            reinterpret_cast<LPVOID*>(&g_OrigPixelVisFraction)) == MH_OK
-        && MH_EnableHook(fn) == MH_OK)
+    if (BMVR_OFFSET_OK(kPixelVisGetFractionRva) && HookOrNote(fn, reinterpret_cast<void*>(&PixelVisFractionStats), &g_OrigPixelVisFraction,
+            "Pixel visibility fraction (glow smoothing)"))
         Game::logMsg("pixelvis hook on (glow trace%s; GlowSmooth %.2f s, GlowHideMs %.0f)", g_PixelVisStatsOn ? " + stats" : "", bmvr::g_GlowSmooth, bmvr::g_GlowHideMs);
     else
         return;
-    if (!g_PixelVisStatsOn)
+    if (!g_PixelVisStatsOn || !BMVR_OFFSET_OK(kPixelVisQueryForViewRva))
         return;
     auto* qfn = reinterpret_cast<LPVOID>(client + Offsets::kPixelVisQueryForViewRva);
-    if (MH_CreateHook(qfn, reinterpret_cast<LPVOID>(&PixelVisQueryForViewStats),
-            reinterpret_cast<LPVOID*>(&g_OrigPixelVisQueryForView)) == MH_OK)
-        MH_EnableHook(qfn);
+    HookOrNote(qfn, reinterpret_cast<void*>(&PixelVisQueryForViewStats), &g_OrigPixelVisQueryForView,
+        "Pixel visibility query stats", true);
 }
 
 static void InstallPixelVisPerEye()
@@ -2916,9 +2910,8 @@ static void InstallPixelVisPerEye()
     auto* qf = reinterpret_cast<unsigned char*>(client + Offsets::kPixelVisQueryFractionRva);
     static const unsigned char kQfPrologue[] = { 0x55, 0x8B, 0xEC, 0x51, 0x57, 0x8B, 0xF9, 0x83, 0x7F, 0x18, 0x00 };
     if (std::memcmp(qf, kQfPrologue, sizeof(kQfPrologue)) == 0
-        && MH_CreateHook(qf, reinterpret_cast<LPVOID>(&PixelVisQueryFractionHold),
-            reinterpret_cast<LPVOID*>(&g_OrigPixelVisQueryFraction)) == MH_OK
-        && MH_EnableHook(qf) == MH_OK)
+        && HookOrNote(qf, reinterpret_cast<void*>(&PixelVisQueryFractionHold), &g_OrigPixelVisQueryFraction,
+            "Pixel visibility query fraction (glow hold)"))
         Game::logMsg("Glow hold hook on (GlowHold %.2f s, cvar bmvr_glow_hold)", bmvr::g_GlowHold);
     else
         Game::noteMissingOffset("Pixel visibility query fraction (glow hold)");
@@ -3128,7 +3121,10 @@ Hooks::Hooks(Game* game)
             if (hk.enableHook() == 0)
                 Game::logMsg("Hook enabled: %s", name);
             else
+            {
                 Game::logMsg("Hook enable failed: %s", name);
+                Game::noteMissingOffset(name);
+            }
         }
         else
             Game::logMsg("Hook skipped: %s", name);
@@ -3188,24 +3184,31 @@ Hooks::~Hooks()
 int Hooks::initSourceHooks()
 {
     auto& o = *m_Game->m_Offsets;
+    // Creates the hook (the Hooks constructor enables it). A signature that did not resolve was
+    // already logged and counted by its Offset{}; a hook that cannot be created is counted here.
+    auto create = [](auto& hook, const Offset& at, auto detour, const char* what) {
+        if (!at.valid || hook.pTarget)
+            return hook.pTarget != nullptr;
+        if (hook.createHook((LPVOID)at.address, detour) == 0)
+            return true;
+        Game::noteMissingOffset(what);
+        return false;
+    };
+    auto createSlot = [](auto& hook, void* fn, auto detour, const char* what) {
+        if (!fn || hook.createHook(fn, detour) != 0)
+            Game::noteMissingOffset(what);
+    };
 
-    if (o.GetRenderTarget.valid)
-        hkGetRenderTarget.createHook((LPVOID)o.GetRenderTarget.address, &dGetRenderTarget);
-    if (o.RenderView.valid)
-        hkRenderView.createHook((LPVOID)o.RenderView.address, &dRenderView);
+    create(hkGetRenderTarget, o.GetRenderTarget, &dGetRenderTarget, "GetRenderTarget");
+    create(hkRenderView, o.RenderView, &dRenderView, "RenderView");
     // Portal 2 VR: CreateMove writes viewangles. Camera stays HMD on the
     // RenderView copies. Only mutate cmds on gameplay maps — a previous
     // trampoline on background01 coincided with a 17s crash after the first
     // menu Submit.
-    if (o.CreateMove.valid)
-        hkCreateMove.createHook((LPVOID)o.CreateMove.address, &dCreateMove);
-    if (o.CalcViewModelView.valid)
-        hkCalcViewModelView.createHook((LPVOID)o.CalcViewModelView.address, &dCalcViewModelView);
-    if (o.GetViewModelFOV.valid)
-        hkGetViewModelFOV.createHook((LPVOID)o.GetViewModelFOV.address, &dGetViewModelFOV);
-    if (o.DrawViewModelList.valid)
-        hkDrawViewModelList.createHook((LPVOID)o.DrawViewModelList.address, &dDrawViewModelList);
-    else
+    create(hkCreateMove, o.CreateMove, &dCreateMove, "CreateMove");
+    create(hkCalcViewModelView, o.CalcViewModelView, &dCalcViewModelView, "CalcViewModelView");
+    create(hkGetViewModelFOV, o.GetViewModelFOV, &dGetViewModelFOV, "GetViewModelFOV");
+    if (!create(hkDrawViewModelList, o.DrawViewModelList, &dDrawViewModelList, "DrawViewModelList"))
         Game::logMsg("WARNING: viewmodel list draw (client.dll) not found (game update?): with no weapon the hands "
             "are the mod's gloves. Please report this.");
     // VGUI reads the menu cursor back with GetCursorPos (vgui::Button fires on
@@ -3222,50 +3225,36 @@ int Hooks::initSourceHooks()
         // when another app has focus: hovering the window traps the cursor.
         hkSetCursorPos.createHook((LPVOID)GetProcAddress(user32, "SetCursorPos"), &dSetCursorPos);
     }
-    if (o.AdjustEngineViewport.valid)
-        hkAdjustEngineViewport.createHook((LPVOID)o.AdjustEngineViewport.address, &dAdjustEngineViewport);
-    if (o.Viewport.valid)
-        hkViewport.createHook((LPVOID)o.Viewport.address, &dViewport);
-    if (o.GetViewport.valid)
-        hkGetViewport.createHook((LPVOID)o.GetViewport.address, &dGetViewport);
-    if (o.GetViewportQueued.valid)
-        hkGetViewportQueued.createHook((LPVOID)o.GetViewportQueued.address, &dGetViewport);
-    if (o.GetRenderTargetDimensions.valid)
-        hkGetRenderTargetDimensions.createHook((LPVOID)o.GetRenderTargetDimensions.address, &dGetRenderTargetDimensions);
-    if (o.GetRenderTargetDimensionsBase.valid)
-        hkGetRenderTargetDimensionsBase.createHook((LPVOID)o.GetRenderTargetDimensionsBase.address, &dGetRenderTargetDimensions);
-    if (o.GetRenderTargetDimensionsQueued.valid)
-        hkGetRenderTargetDimensionsQueued.createHook((LPVOID)o.GetRenderTargetDimensionsQueued.address, &dGetRenderTargetDimensions);
-    if (o.PushRenderTargetAndViewport.valid)
-        hkPushRenderTargetAndViewport.createHook((LPVOID)o.PushRenderTargetAndViewport.address, &dPushRenderTargetAndViewport);
-    if (o.PopRenderTargetAndViewport.valid)
-        hkPopRenderTargetAndViewport.createHook((LPVOID)o.PopRenderTargetAndViewport.address, &dPopRenderTargetAndViewport);
-    if (o.DrawScreenSpaceRectangle.valid)
-        hkDrawScreenSpaceRectangle.createHook((LPVOID)o.DrawScreenSpaceRectangle.address, &dDrawScreenSpaceRectangle);
-    if (o.CopyRenderTargetToTextureEx.valid)
-        hkCopyRenderTargetToTextureEx.createHook((LPVOID)o.CopyRenderTargetToTextureEx.address, &dCopyRenderTargetToTextureEx);
-    if (o.GetBackBufferDimensions.valid && !hkGetBackBufferDimensions.pTarget)
-        hkGetBackBufferDimensions.createHook((LPVOID)o.GetBackBufferDimensions.address, &dGetBackBufferDimensions);
-    if (o.GetScreenSize.valid && !hkGetScreenSize.pTarget)
-        hkGetScreenSize.createHook((LPVOID)o.GetScreenSize.address, &dGetScreenSize);
-    if (o.GetScreenAspectRatio.valid && !hkGetScreenAspectRatio.pTarget)
-        hkGetScreenAspectRatio.createHook((LPVOID)o.GetScreenAspectRatio.address, &dGetScreenAspectRatio);
+    create(hkAdjustEngineViewport, o.AdjustEngineViewport, &dAdjustEngineViewport, "AdjustEngineViewport");
+    create(hkViewport, o.Viewport, &dViewport, "Viewport");
+    create(hkGetViewport, o.GetViewport, &dGetViewport, "GetViewport");
+    create(hkGetViewportQueued, o.GetViewportQueued, &dGetViewport, "GetViewportQueued");
+    create(hkGetRenderTargetDimensions, o.GetRenderTargetDimensions, &dGetRenderTargetDimensions, "GetRenderTargetDimensions");
+    create(hkGetRenderTargetDimensionsBase, o.GetRenderTargetDimensionsBase, &dGetRenderTargetDimensions, "GetRenderTargetDimensionsBase");
+    if (o.GetRenderTargetDimensionsQueued.address != o.GetRenderTargetDimensionsBase.address)   // one function: hooked above
+        create(hkGetRenderTargetDimensionsQueued, o.GetRenderTargetDimensionsQueued, &dGetRenderTargetDimensions, "GetRenderTargetDimensionsQueued");
+    create(hkPushRenderTargetAndViewport, o.PushRenderTargetAndViewport, &dPushRenderTargetAndViewport, "PushRenderTargetAndViewport");
+    create(hkPopRenderTargetAndViewport, o.PopRenderTargetAndViewport, &dPopRenderTargetAndViewport, "PopRenderTargetAndViewport");
+    create(hkDrawScreenSpaceRectangle, o.DrawScreenSpaceRectangle, &dDrawScreenSpaceRectangle, "DrawScreenSpaceRectangle");
+    create(hkCopyRenderTargetToTextureEx, o.CopyRenderTargetToTextureEx, &dCopyRenderTargetToTextureEx, "CopyRenderTargetToTextureEx");
+    create(hkGetBackBufferDimensions, o.GetBackBufferDimensions, &dGetBackBufferDimensions, "GetBackBufferDimensions");
+    create(hkGetScreenSize, o.GetScreenSize, &dGetScreenSize, "GetScreenSize");
+    create(hkGetScreenAspectRatio, o.GetScreenAspectRatio, &dGetScreenAspectRatio, "GetScreenAspectRatio");
     // Off-centre eyes only (OffCenterEyes, LeftEyeCullPad): the areaportal
     // pass must see the centred union view.
     if ((bmvr::g_OffCenterEyes || bmvr::g_LeftEyeCullPad > 0.f) && o.ComputeViewMatrices.valid && !hkComputeViewMatrices.pTarget
         && AreaPortalComputeViewCallSiteOk(o.ComputeViewMatrices.address))
-        hkComputeViewMatrices.createHook((LPVOID)o.ComputeViewMatrices.address, &dComputeViewMatrices);
-    if (o.NewRendererUpdatePerCamera.valid && !hkNewRendererUpdatePerCamera.pTarget)
-        hkNewRendererUpdatePerCamera.createHook((LPVOID)o.NewRendererUpdatePerCamera.address, &dNewRendererUpdatePerCamera);
+        create(hkComputeViewMatrices, o.ComputeViewMatrices, &dComputeViewMatrices, "ComputeViewMatrices");
+    create(hkNewRendererUpdatePerCamera, o.NewRendererUpdatePerCamera, &dNewRendererUpdatePerCamera, "NewRendererUpdatePerCamera");
     if (o.ClientUpdatePvsNotifiers.valid && o.ClientPvsNotifierCheck.valid && !hkClientPvsNotifierCheck.pTarget)
     {
-        hkClientUpdatePvsNotifiers.createHook((LPVOID)o.ClientUpdatePvsNotifiers.address, &dClientUpdatePvsNotifiers);
-        hkClientPvsNotifierCheck.createHook((LPVOID)o.ClientPvsNotifierCheck.address, &dClientPvsNotifierCheck);
+        create(hkClientUpdatePvsNotifiers, o.ClientUpdatePvsNotifiers, &dClientUpdatePvsNotifiers, "ClientUpdatePvsNotifiers");
+        create(hkClientPvsNotifierCheck, o.ClientPvsNotifierCheck, &dClientPvsNotifierCheck, "ClientPvsNotifierCheck");
     }
     else if (!o.ClientUpdatePvsNotifiers.valid || !o.ClientPvsNotifierCheck.valid)
         Game::noteMissingOffset("Client PVS notifier check (MulticoreMode shadow flicker fix)");
     if (bmvr::g_OcclusionTrackerPerEye && o.OcclusionTrackerBeginView.valid && !hkOcclusionBeginView.pTarget)
-        hkOcclusionBeginView.createHook((LPVOID)o.OcclusionTrackerBeginView.address, &dOcclusionBeginView);
+        create(hkOcclusionBeginView, o.OcclusionTrackerBeginView, &dOcclusionBeginView, "OcclusionTrackerBeginView");
     else if (bmvr::g_OcclusionTrackerPerEye && !o.OcclusionTrackerBeginView.valid)
         Game::noteMissingOffset("Occlusion tracker BeginView (per-eye occlusion culling)");
     InstallShotgunBoltPatch();
@@ -3277,9 +3266,8 @@ int Hooks::initSourceHooks()
         const uintptr_t flag = client + Offsets::kSaveShotNowRva;
         if (fn[0] == 0x55 && fn[1] == 0x8B && fn[2] == 0xEC && fn[0x13] == 0x80 && fn[0x14] == 0x3D
             && *reinterpret_cast<const uint32_t*>(fn + 0x15) == static_cast<uint32_t>(flag)
-            && MH_CreateHook(const_cast<unsigned char*>(fn), reinterpret_cast<LPVOID>(&SaveShotWriter),
-                reinterpret_cast<LPVOID*>(&g_OrigSaveShotWriter)) == MH_OK
-            && MH_EnableHook(const_cast<unsigned char*>(fn)) == MH_OK)
+            && HookOrNote(const_cast<unsigned char*>(fn), reinterpret_cast<void*>(&SaveShotWriter), &g_OrigSaveShotWriter,
+            "Save thumbnail writer (save pictures)"))
         {
             g_SaveShotNow = reinterpret_cast<volatile unsigned char*>(flag);
             Game::logMsg("Save thumbnail hook on (saves get the left eye)");
@@ -3288,22 +3276,16 @@ int Hooks::initSourceHooks()
             Game::noteMissingOffset("Save thumbnail writer (save pictures)");
     }
     if ((bmvr::g_OccluderViewPerEye || bmvr::g_OffCenterEyes) && o.OccluderSetView.valid && !hkOccluderSetView.pTarget)
-        hkOccluderSetView.createHook((LPVOID)o.OccluderSetView.address, &dOccluderSetView);
+        create(hkOccluderSetView, o.OccluderSetView, &dOccluderSetView, "OccluderSetView");
     else if ((bmvr::g_OccluderViewPerEye || bmvr::g_OffCenterEyes) && !o.OccluderSetView.valid)
         Game::noteMissingOffset("Occluder SetView (per-eye occluder culling)");
-    if (o.DrawWorldLists.valid && !hkDrawWorldLists.pTarget)
-        hkDrawWorldLists.createHook((LPVOID)o.DrawWorldLists.address, &dDrawWorldLists);
-    else if (!o.DrawWorldLists.valid)
+    create(hkDrawWorldLists, o.DrawWorldLists, &dDrawWorldLists, "DrawWorldLists");
+    if (!o.DrawWorldLists.valid)
         Game::noteMissingOffset("DrawWorldLists (underwater world in the eyes)");
-    if (o.OccluderIsOccluded.valid && !hkOccluderIsOccluded.pTarget)
-        hkOccluderIsOccluded.createHook((LPVOID)o.OccluderIsOccluded.address, &dOccluderIsOccluded);
-    if (o.CreateNamedRTEx.valid)
-        hkCreateNamedRTEx.createHook((LPVOID)o.CreateNamedRTEx.address, &dCreateNamedRTEx);
-    if (o.EndRTAlloc.valid)
-        hkEndRTAlloc.createHook((LPVOID)o.EndRTAlloc.address, &dEndRTAlloc);
-    // vguimatsurface.dll VGUI_Surface030: CMatSystemSurface vtable slot 15
-    // DrawFilledRect / 37 DrawTexturedRect (both ret 0x10). File offsets
-    // 0x3D880 / 0x40D20 in the Steam BM module.
+    create(hkOccluderIsOccluded, o.OccluderIsOccluded, &dOccluderIsOccluded, "OccluderIsOccluded");
+    create(hkCreateNamedRTEx, o.CreateNamedRTEx, &dCreateNamedRTEx, "CreateNamedRTEx");
+    create(hkEndRTAlloc, o.EndRTAlloc, &dEndRTAlloc, "EndRTAlloc");
+    // vguimatsurface.dll VGUI_Surface030: CMatSystemSurface DrawFilledRect / DrawTexturedRect (offsets.h).
     if (m_Game)
     {
         void* surf = m_Game->GetInterface("vguimatsurface.dll", "VGUI_Surface030");
@@ -3322,16 +3304,18 @@ int Hooks::initSourceHooks()
             }
             if (vt)
             {
-                if (hkDrawFilledRect.createHook(vt[15], &dDrawFilledRect) != 0)
-                    Game::logMsg("DrawFilledRect createHook failed");
-                if (hkDrawTexturedRect.createHook(vt[37], &dDrawTexturedRect) != 0)
-                    Game::logMsg("DrawTexturedRect createHook failed");
+                // A failed slot check is already counted; the pause dimmer then stays.
+                if (BMVR_OFFSET_OK(kISurface_DrawFilledRectVt))
+                    createSlot(hkDrawFilledRect, vt[Offsets::kISurface_DrawFilledRectVt], &dDrawFilledRect, "DrawFilledRect");
+                if (BMVR_OFFSET_OK(kISurface_DrawTexturedRectVt))
+                    createSlot(hkDrawTexturedRect, vt[Offsets::kISurface_DrawTexturedRectVt], &dDrawTexturedRect, "DrawTexturedRect");
             }
         }
         else
+        {
             Game::logMsg("VGUI_Surface030/031 missing; pause dimmer skip unavailable");
-        // vgui2.dll VGUI_Panel009 slot 4 SetSize (same table as the panel
-        // calls in vr.cpp: 3 GetPos, 5 GetSize).
+            Game::noteMissingOffset("VGUI_Surface030 (pause dimmer)");
+        }
         void* ipanel = m_Game->GetInterface("vgui2.dll", "VGUI_Panel009");
         void** pvt = nullptr;
         BMVR_TRY
@@ -3344,11 +3328,11 @@ int Hooks::initSourceHooks()
         }
         if (!pvt)
             Game::noteMissingOffset("VGUI_Panel009 (client UI root at window size)");
-        else if (hkPanelSetSize.createHook(pvt[4], &dPanelSetSize) != 0)
-            Game::logMsg("Panel SetSize createHook failed");
+        else if (BMVR_OFFSET_OK(kIPanel_SetSizeVt))
+            createSlot(hkPanelSetSize, pvt[Offsets::kIPanel_SetSizeVt], &dPanelSetSize, "VGUI panel SetSize");
     }
     if (o.VGui_Paint.valid && bmvr::TryVguiPaint())
-        hkVgui_Paint.createHook((LPVOID)o.VGui_Paint.address, &dVGui_Paint);
+        create(hkVgui_Paint, o.VGui_Paint, &dVGui_Paint, "VGui_Paint");
     else if (o.VGui_Paint.valid)
         Game::logMsg("VGui_Paint createHook skipped (sticky vgui_paint)");
     // Real CModelRender::DrawModelExecute is engine.dll 0x113E80 (vtable +0x4C),
@@ -3359,7 +3343,7 @@ int Hooks::initSourceHooks()
         // the first gameplay DME, so a later crash (ff_hmdfit) false-banned
         // yFix / scale / HideViewmodelArms.
         bmvr::BeginRisky(L"dme");
-        if (hkDrawModelExecute.createHook((LPVOID)o.DrawModelExecute.address, &dDrawModelExecute) != 0)
+        if (!create(hkDrawModelExecute, o.DrawModelExecute, &dDrawModelExecute, "DrawModelExecute"))
         {
             bmvr::EndRisky(L"dme");
             Game::logMsg("DrawModelExecute createHook failed");
@@ -3378,13 +3362,16 @@ int Hooks::initSourceHooks()
         {
             InitializeCriticalSection(&g_LcLock);
             g_LcLockReady = true;
-            if (hkLightcacheFindNearest.createHook((LPVOID)o.LightcacheFindNearest.address, &dLightcacheFindNearest) != 0)
+            if (!create(hkLightcacheFindNearest, o.LightcacheFindNearest, &dLightcacheFindNearest, "LightcacheFindNearest"))
                 Game::logMsg("LightcacheFindNearest createHook failed");
             else
                 Game::logMsg("LightcacheFindNearest createHook rva=0x%X (LRU cycle guard)", o.LightcacheFindNearest.offset);
         }
         else
+        {
             Game::logMsg("LightcacheFindNearest skipped (could not parse LRU head/base)");
+            Game::noteMissingOffset("LightcacheFindNearest");
+        }
     }
     // LevelInit stays unhooked: MinHook on it crashed inside the original on
     // background01 (bring-up, 2026-08). Map names come from GetLevelNameShort.
@@ -3392,7 +3379,7 @@ int Hooks::initSourceHooks()
     {
         void** vt = SehMaterialSystemVTable(m_Game->m_MaterialSystem);
         if (vt && vt[37])
-            hkEndFrame.createHook(vt[37], &dEndFrame);
+            createSlot(hkEndFrame, vt[37], &dEndFrame, "EndFrame");
         else
             Game::logMsg("EndFrame hook skipped (no vtbl[37])");
     }
@@ -12301,6 +12288,11 @@ namespace
             s_findBad = true;
             return;
         }
+        if (!BMVR_OFFSET_OK(kParticleSystemMgr))
+        {
+            s_findBad = true;
+            return;
+        }
         auto* find = reinterpret_cast<tFind>(findCode);
         void* mgr = nullptr;
         BMVR_TRY
@@ -12941,7 +12933,7 @@ namespace
 
     void ContextSetRenderTarget(IMatRenderContext* ctx, ITexture* texture)
     {
-        if (!ctx)
+        if (!ctx || !BMVR_OFFSET_OK(kIMatRenderContext_SetRenderTarget))
             return;
         BMVR_TRY
         {
@@ -13518,9 +13510,12 @@ namespace
 
     void TryHookMatContextQueries(void* ctx)
     {
-        void* dimFn = SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_GetRenderTargetDimensions);
-        void* vpFn = SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_GetViewport);
-        void* depthRangeFn = SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_DepthRange);
+        void* dimFn = BMVR_OFFSET_OK(kIMatRenderContext_GetRenderTargetDimensions)
+            ? SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_GetRenderTargetDimensions) : nullptr;
+        void* vpFn = BMVR_OFFSET_OK(kIMatRenderContext_GetViewport)
+            ? SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_GetViewport) : nullptr;
+        void* depthRangeFn = BMVR_OFFSET_OK(kIMatRenderContext_DepthRange)
+            ? SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_DepthRange) : nullptr;
         if (depthRangeFn
             && !HookAlreadyHasTarget(Hooks::hkDepthRange, depthRangeFn)
             && !HookAlreadyHasTarget(Hooks::hkDepthRangeQueued, depthRangeFn))
@@ -13547,7 +13542,8 @@ namespace
                 }
             }
         }
-        void* clipFn = SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_SetHeightClipMode);
+        void* clipFn = BMVR_OFFSET_OK(kIMatRenderContext_SetHeightClipMode)
+            ? SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_SetHeightClipMode) : nullptr;
         if (clipFn
             && !HookAlreadyHasTarget(Hooks::hkSetHeightClipMode, clipFn)
             && !HookAlreadyHasTarget(Hooks::hkSetHeightClipModeQueued, clipFn))
@@ -13569,7 +13565,8 @@ namespace
             if (!tryClip(Hooks::hkSetHeightClipMode, reinterpret_cast<tSetHeightClipMode>(&Hooks::dSetHeightClipMode), "ctx"))
                 tryClip(Hooks::hkSetHeightClipModeQueued, reinterpret_cast<tSetHeightClipMode>(&Hooks::dSetHeightClipModeQueued), "ctx-queued");
         }
-        void* bindFn = SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_Bind);
+        void* bindFn = BMVR_OFFSET_OK(kIMatRenderContext_Bind)
+            ? SehContextVtableSlot(ctx, Offsets::kIMatRenderContext_Bind) : nullptr;
         if (bindFn
             && !HookAlreadyHasTarget(Hooks::hkMatBind, bindFn)
             && !HookAlreadyHasTarget(Hooks::hkMatBindQueued, bindFn))
@@ -19878,6 +19875,8 @@ void Hooks::EnsureServerFlashlightHook()
         || hkImpulseCommands.enableHook() != 0)
     {
         Game::logMsg("ImpulseCommands hook failed rva=0x%X", Offsets::kCBasePlayer_ImpulseCommands);
+        Game::noteMissingOffset("ImpulseCommands");
+        hkImpulseCommands.pTarget = p;
         return;
     }
     Game::logMsg("Hook enabled: ImpulseCommands rva=0x%X (passthrough; CreateMove impulse 100)",
@@ -19932,6 +19931,8 @@ void Hooks::EnsureClientFlashlightHook()
         || hkUpdateFlashlightState.enableHook() != 0)
     {
         Game::logMsg("UpdateFlashlightState hook failed rva=0x%X", Offsets::kUpdateFlashlightState);
+        Game::noteMissingOffset("UpdateFlashlightState");
+        hkUpdateFlashlightState.pTarget = p;
         return;
     }
     Game::logMsg("Hook enabled: UpdateFlashlightState rva=0x%X (HMD origin/forward for VR eyes)",
@@ -20029,7 +20030,10 @@ void Hooks::EnsureBmFlashlightHook()
         Game::logMsg("Hook enabled: BM flashlight update rva=0x%X (light from the right hand)",
             Offsets::kBmFlashlightUpdate);
     else
+    {
         Game::logMsg("BM flashlight update hook failed rva=0x%X", Offsets::kBmFlashlightUpdate);
+        Game::noteMissingOffset("BmFlashlightUpdate");
+    }
 }
 
 namespace
@@ -20328,6 +20332,14 @@ namespace
         return i > 0;
     }
 
+    bool ExecutableBytesMatch(const unsigned char* p, const char* hex)
+    {
+        MEMORY_BASIC_INFORMATION mbi{};
+        return VirtualQuery(p, &mbi, sizeof(mbi))
+            && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+            && CodeBytesMatch(p, hex);
+    }
+
     // unique: nullptr unless the pattern occurs exactly once (ResolveCode's fallback after a game update).
     unsigned char* FindPatternInModule(HMODULE mod, const char* hex, bool unique = false)
     {
@@ -20373,12 +20385,34 @@ namespace
         if (!mod || !hex)
             return nullptr;
         auto* p = reinterpret_cast<unsigned char*>(mod) + rva;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi))
-            && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, hex))
-            return p;
-        return FindPatternInModule(mod, hex, true);
+        return ExecutableBytesMatch(p, hex) ? p : FindPatternInModule(mod, hex, true);
+    }
+
+    // The one way to hook a game function by its offsets.h address: only when its bytes match there, or
+    // (FindUnique) at the one place in the DLL where they occur. Every failure is logged, counted for the
+    // out-of-date toast, and final: pTarget is parked, so the caller does not try again every tick.
+    // True = the hook is on (also from an earlier call). `without`: what the player loses, for the log.
+    enum class IfMoved { Skip, FindUnique };
+    template <typename HookT, typename Detour>
+    bool InstallCheckedHook(HookT& hook, HMODULE mod, int rva, const char* bytes, Detour detour, const char* what,
+        IfMoved moved = IfMoved::Skip, const char* without = nullptr)
+    {
+        if (!mod || hook.pTarget)
+            return hook.isEnabled;
+        auto* known = reinterpret_cast<unsigned char*>(mod) + rva;
+        unsigned char* p = moved == IfMoved::FindUnique ? ResolveCode(mod, rva, bytes)
+            : ExecutableBytesMatch(known, bytes) ? known : nullptr;
+        const bool on = p && hook.createHook(p, detour) == 0 && hook.enableHook() == 0;
+        if (on)
+            Game::logMsg("Hook enabled: %s rva=0x%X", what, static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(mod)));
+        else
+        {
+            Game::logMsg("%s %s%s%s", what, p ? "hook failed" : "skipped: other bytes at its address", without ? ": " : "",
+                without ? without : "");
+            Game::noteMissingOffset(what);
+            hook.pTarget = known;
+        }
+        return on;
     }
 
     bool InServerDll(const void* p)
@@ -20671,277 +20705,65 @@ void Hooks::EnsureWeaponShootOriginHooks()
     // its offsets before the hooks below patch it.
     bmvr::VerifyGameOffsets();
     HMODULE client = GetModuleHandleA("client.dll");
-    if (client && !hkClientWeaponShootPosition.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kCBasePlayer_Weapon_ShootPosition;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC8B11FF7508FF9268020000"))
-        {
-            if (hkClientWeaponShootPosition.createHook(p, &dClientWeaponShootPosition) == 0
-                && hkClientWeaponShootPosition.enableHook() == 0)
-                Game::logMsg("Hook enabled: client Weapon_ShootPosition rva=0x%X", Offsets::kCBasePlayer_Weapon_ShootPosition);
-            else
-                Game::logMsg("client Weapon_ShootPosition hook failed");
-        }
-        else if (!hkClientWeaponShootPosition.pTarget)
-        {
-            Game::logMsg("client Weapon_ShootPosition skipped (bytes/rva 0x%X)", Offsets::kCBasePlayer_Weapon_ShootPosition);
-            Game::noteMissingOffset("client Weapon_ShootPosition");
-            hkClientWeaponShootPosition.pTarget = p;
-        }
-    }
-    if (client && !hkGetAttachmentVec.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kCBaseAnimating_GetAttachmentVec;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC56578B7D088BF183FF01"))
-        {
-            if (hkGetAttachmentVec.createHook(p, &dGetAttachmentVec) == 0
-                && hkGetAttachmentVec.enableHook() == 0)
-                Game::logMsg("Hook enabled: GetAttachment vec rva=0x%X", Offsets::kCBaseAnimating_GetAttachmentVec);
-            else
-                Game::logMsg("GetAttachment vec hook failed");
-        }
-        else
-        {
-            Game::logMsg("GetAttachment vec skipped (bytes/rva 0x%X)", Offsets::kCBaseAnimating_GetAttachmentVec);
-            Game::noteMissingOffset("GetAttachment vec");
-            hkGetAttachmentVec.pTarget = p;
-        }
-    }
-    if (client && !hkFormatViewModelAttachment.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kFormatViewModelAttachment;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC83EC188B0D????????56578B01FF5030"))
-        {
-            if (hkFormatViewModelAttachment.createHook(p, &dFormatViewModelAttachment) == 0
-                && hkFormatViewModelAttachment.enableHook() == 0)
-                Game::logMsg("Hook enabled: FormatViewModelAttachment rva=0x%X (VR: viewmodel attachments stay where the gun is drawn)", Offsets::kFormatViewModelAttachment);
-            else
-                Game::logMsg("FormatViewModelAttachment hook failed");
-        }
-        else
-        {
-            Game::logMsg("FormatViewModelAttachment skipped (bytes/rva 0x%X)", Offsets::kFormatViewModelAttachment);
-            Game::noteMissingOffset("FormatViewModelAttachment");
-            hkFormatViewModelAttachment.pTarget = p;
-        }
-    }
-    if (client && !hkGetAttachmentMatrix.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kCBaseAnimating_GetAttachmentMatrix;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC568B7508578BF983FE01"))
-        {
-            if (hkGetAttachmentMatrix.createHook(p, &dGetAttachmentMatrix) == 0
-                && hkGetAttachmentMatrix.enableHook() == 0)
-                Game::logMsg("Hook enabled: GetAttachment matrix rva=0x%X", Offsets::kCBaseAnimating_GetAttachmentMatrix);
-            else
-                Game::logMsg("GetAttachment matrix hook failed");
-        }
-        else
-        {
-            Game::logMsg("GetAttachment matrix skipped (bytes/rva 0x%X)", Offsets::kCBaseAnimating_GetAttachmentMatrix);
-            Game::noteMissingOffset("GetAttachment matrix");
-            hkGetAttachmentMatrix.pTarget = p;
-        }
-    }
+    InstallCheckedHook(hkClientWeaponShootPosition, client, Offsets::kCBasePlayer_Weapon_ShootPosition,
+        "558BEC8B11FF7508FF9268020000",
+        &dClientWeaponShootPosition, "client Weapon_ShootPosition");
+    InstallCheckedHook(hkGetAttachmentVec, client, Offsets::kCBaseAnimating_GetAttachmentVec,
+        "558BEC56578B7D088BF183FF01",
+        &dGetAttachmentVec, "GetAttachment vec");
+    InstallCheckedHook(hkFormatViewModelAttachment, client, Offsets::kFormatViewModelAttachment,
+        "558BEC83EC188B0D????????56578B01FF5030",
+        &dFormatViewModelAttachment, "FormatViewModelAttachment");
+    InstallCheckedHook(hkGetAttachmentMatrix, client, Offsets::kCBaseAnimating_GetAttachmentMatrix,
+        "558BEC568B7508578BF983FE01",
+        &dGetAttachmentMatrix, "GetAttachment matrix");
 
     HMODULE server = GetModuleHandleA("server.dll");
-    if (server && !hkServerWeaponShootPosition.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(server) + Offsets::kCBasePlayer_Weapon_ShootPosition_Server;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC8B11FF7508FF9230020000"))
-        {
-            if (hkServerWeaponShootPosition.createHook(p, &dServerWeaponShootPosition) == 0
-                && hkServerWeaponShootPosition.enableHook() == 0)
-                Game::logMsg("Hook enabled: server Weapon_ShootPosition rva=0x%X", Offsets::kCBasePlayer_Weapon_ShootPosition_Server);
-            else
-                Game::logMsg("server Weapon_ShootPosition hook failed");
-        }
-        else
-        {
-            Game::logMsg("server Weapon_ShootPosition skipped (bytes/rva 0x%X)", Offsets::kCBasePlayer_Weapon_ShootPosition_Server);
-            Game::noteMissingOffset("server Weapon_ShootPosition");
-            hkServerWeaponShootPosition.pTarget = p;
-        }
-    }
-    if (server && !hkServerGrabHoldOrigin.pTarget)
-    {
-        // CGrabController::UpdateObject calls player vtable +0x474, not +0x23C.
-        auto* p = reinterpret_cast<unsigned char*>(server) + Offsets::kCBasePlayer_GrabHoldOrigin_Server;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC83EC24578BF98D4DE86A00516A008B078BCFFF904C020000"))
-        {
-            if (hkServerGrabHoldOrigin.createHook(p, &dServerGrabHoldOrigin) == 0
-                && hkServerGrabHoldOrigin.enableHook() == 0)
-                Game::logMsg("Hook enabled: server grab hold origin rva=0x%X", Offsets::kCBasePlayer_GrabHoldOrigin_Server);
-            else
-                Game::logMsg("server grab hold origin hook failed");
-        }
-        else
-        {
-            Game::logMsg("server grab hold origin skipped (bytes/rva 0x%X)", Offsets::kCBasePlayer_GrabHoldOrigin_Server);
-            Game::noteMissingOffset("server grab hold origin");
-            hkServerGrabHoldOrigin.pTarget = p;
-        }
-    }
-    if (server && !hkServerBmShootSource.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(server) + Offsets::kBlackMesaPlayer_ShootSource_Server;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BECFF7508E8????????8B45085DC20400"))
-        {
-            if (hkServerBmShootSource.createHook(p, &dServerBmShootSource) == 0
-                && hkServerBmShootSource.enableHook() == 0)
-                Game::logMsg("Hook enabled: server BM player +0x474 shot origin rva=0x%X", Offsets::kBlackMesaPlayer_ShootSource_Server);
-            else
-                Game::logMsg("server BM player +0x474 shot origin hook failed");
-        }
-        else
-        {
-            Game::logMsg("server BM player +0x474 shot origin skipped (bytes/rva 0x%X)", Offsets::kBlackMesaPlayer_ShootSource_Server);
-            Game::noteMissingOffset("server BM player +0x474 shot origin");
-            hkServerBmShootSource.pTarget = p;
-        }
-    }
-    if (server && !hkGrabSetTarget.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(server) + Offsets::kCGrabController_SetTargetPosition;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC8B45088BD1D900D95A04"))
-        {
-            if (hkGrabSetTarget.createHook(p, &dGrabSetTarget) == 0
-                && hkGrabSetTarget.enableHook() == 0)
-                Game::logMsg("Hook enabled: server grab SetTargetPosition rva=0x%X", Offsets::kCGrabController_SetTargetPosition);
-            else
-                Game::logMsg("server grab SetTargetPosition hook failed");
-        }
-        else
-        {
-            Game::logMsg("server grab SetTargetPosition skipped (bytes/rva 0x%X)", Offsets::kCGrabController_SetTargetPosition);
-            Game::noteMissingOffset("server grab SetTargetPosition");
-            hkGrabSetTarget.pTarget = p;
-        }
-    }
-    if (server && !hkPlayerUse.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(server) + Offsets::kCBasePlayer_PlayerUse_Server;
-        MEMORY_BASIC_INFORMATION mbi{};
-        // aligned-frame prologue, sub esp 0xC8, cookie, mov edi,ecx; mov eax,[edi+0xAD8]
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "538BDC83EC0883E4F083C404558B6B04896C24048BEC81ECC8000000A1????????33C58945FC56578BF98B87D80A0000"))
-        {
-            if (hkPlayerUse.createHook(p, &dPlayerUse) == 0 && hkPlayerUse.enableHook() == 0)
-                Game::logMsg("Hook enabled: server PlayerUse rva=0x%X", Offsets::kCBasePlayer_PlayerUse_Server);
-            else
-                Game::logMsg("server PlayerUse hook failed");
-        }
-        else
-        {
-            Game::logMsg("server PlayerUse skipped (bytes/rva 0x%X)", Offsets::kCBasePlayer_PlayerUse_Server);
-            Game::noteMissingOffset("server PlayerUse");
-        }
-        hkPlayerUse.pTarget = p;
-    }
+    InstallCheckedHook(hkServerWeaponShootPosition, server, Offsets::kCBasePlayer_Weapon_ShootPosition_Server,
+        "558BEC8B11FF7508FF9230020000",
+        &dServerWeaponShootPosition, "server Weapon_ShootPosition");
+    // CGrabController::UpdateObject calls player vtable +0x474, not +0x23C.
+    InstallCheckedHook(hkServerGrabHoldOrigin, server, Offsets::kCBasePlayer_GrabHoldOrigin_Server,
+        "558BEC83EC24578BF98D4DE86A00516A008B078BCFFF904C020000",
+        &dServerGrabHoldOrigin, "server grab hold origin");
+    InstallCheckedHook(hkServerBmShootSource, server, Offsets::kBlackMesaPlayer_ShootSource_Server,
+        "558BECFF7508E8????????8B45085DC20400",
+        &dServerBmShootSource, "server BM player +0x474 shot origin");
+    InstallCheckedHook(hkGrabSetTarget, server, Offsets::kCGrabController_SetTargetPosition,
+        "558BEC8B45088BD1D900D95A04",
+        &dGrabSetTarget, "server grab SetTargetPosition");
+    // aligned-frame prologue, sub esp 0xC8, cookie, mov edi,ecx; mov eax,[edi+0xAD8]
+    InstallCheckedHook(hkPlayerUse, server, Offsets::kCBasePlayer_PlayerUse_Server,
+        "538BDC83EC0883E4F083C404558B6B04896C24048BEC81ECC8000000A1????????33C58945FC56578BF98B87D80A0000",
+        &dPlayerUse, "server PlayerUse");
     // The override the game actually runs (offsets.h kCBlackMesaPlayer_PlayerUse_Server).
-    if (server && !hkBmPlayerUse.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(server) + Offsets::kCBlackMesaPlayer_PlayerUse_Server;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC83EC185356578BF98B87D80A00000B87DC0A00000B87E00A0000A820"))
-        {
-            if (hkBmPlayerUse.createHook(p, &dBmPlayerUse) == 0 && hkBmPlayerUse.enableHook() == 0)
-                Game::logMsg("Hook enabled: server BM PlayerUse rva=0x%X", Offsets::kCBlackMesaPlayer_PlayerUse_Server);
-            else
-                Game::logMsg("server BM PlayerUse hook failed");
-        }
-        else
-        {
-            Game::logMsg("server BM PlayerUse skipped (bytes/rva 0x%X): pointed carry and free-hand Use off",
-                Offsets::kCBlackMesaPlayer_PlayerUse_Server);
-            Game::noteMissingOffset("server BM PlayerUse");
-        }
-        hkBmPlayerUse.pTarget = p;
-    }
+    InstallCheckedHook(hkBmPlayerUse, server, Offsets::kCBlackMesaPlayer_PlayerUse_Server,
+        "558BEC83EC185356578BF98B87D80A00000B87DC0A00000B87E00A0000A820",
+        &dBmPlayerUse, "server BM PlayerUse", IfMoved::Skip,
+        "pointed carry and free-hand Use off");
     // Physical valves / levers without the Use button (ValveUseButton off):
     // their ObjectCaps lose the Use bits (VR::ValveObjectCaps).
     if (server && !hkButtonObjectCaps.pTarget)
     {
-        struct CapsHook { Hook<tObjectCaps>* hook; int rva; const char* bytes; const char* name; tObjectCaps fn; };
+        struct CapsHook { Hook<tObjectCaps>* hook; int rva; const char* bytes; const char* name; void* fn; };
         const CapsHook capsHooks[] = {
             { &hkButtonObjectCaps, Offsets::kCBaseButton_ObjectCaps_Server, "538B9900010000C1EB0AE8", "CBaseButton::ObjectCaps",
-              reinterpret_cast<tObjectCaps>(&dButtonObjectCaps) },
+              reinterpret_cast<void*>(&dButtonObjectCaps) },
             { &hkMomentaryObjectCaps, Offsets::kCMomentaryRotButton_ObjectCaps_Server, "53568BF18B9E00010000C1EB0AE8",
-              "CMomentaryRotButton::ObjectCaps", reinterpret_cast<tObjectCaps>(&dMomentaryObjectCaps) },
+              "CMomentaryRotButton::ObjectCaps", reinterpret_cast<void*>(&dMomentaryObjectCaps) },
             { &hkPropDoorObjectCaps, Offsets::kCBasePropDoor_ObjectCaps_Server, "538B9900010000C1EB0FE8",
-              "CBasePropDoor::ObjectCaps", reinterpret_cast<tObjectCaps>(&dPropDoorObjectCaps) },
+              "CBasePropDoor::ObjectCaps", reinterpret_cast<void*>(&dPropDoorObjectCaps) },
         };
         for (const CapsHook& h : capsHooks)
-        {
-            auto* p = reinterpret_cast<unsigned char*>(server) + h.rva;
-            if (CodeBytesMatch(p, h.bytes) && h.hook->createHook(p, reinterpret_cast<void*>(h.fn)) == 0 && h.hook->enableHook() == 0)
-                Game::logMsg("Hook enabled: server %s rva=0x%X", h.name, h.rva);
-            else
-            {
-                Game::logMsg("server %s hook skipped (bytes/rva 0x%X): these keep the Use button", h.name, h.rva);
-                Game::noteMissingOffset(h.name);
-            }
-            h.hook->pTarget = p;
-        }
+            InstallCheckedHook(*h.hook, server, h.rva, h.bytes, h.fn, h.name, IfMoved::Skip, "these keep the Use button");
     }
-    if (server && !hkGetShootAngles.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(server) + Offsets::kBlackMesaPlayer_GetShootAngles_Server;
-        MEMORY_BASIC_INFORMATION mbi{};
-        // prologue, mov esi/ecx, call vtable+0x234 (EyeAngles), fetch the out arg
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC568BF18B06FF90340200008B5508"))
-        {
-            if (hkGetShootAngles.createHook(p, &dGetShootAngles) == 0
-                && hkGetShootAngles.enableHook() == 0)
-                Game::logMsg("Hook enabled: server GetShootAngles rva=0x%X", Offsets::kBlackMesaPlayer_GetShootAngles_Server);
-            else
-                Game::logMsg("server GetShootAngles hook failed");
-        }
-        else
-        {
-            Game::logMsg("server GetShootAngles skipped (bytes/rva 0x%X)", Offsets::kBlackMesaPlayer_GetShootAngles_Server);
-            Game::noteMissingOffset("server GetShootAngles");
-            hkGetShootAngles.pTarget = p;
-        }
-    }
+    // prologue, mov esi/ecx, call vtable+0x234 (EyeAngles), fetch the out arg
+    InstallCheckedHook(hkGetShootAngles, server, Offsets::kBlackMesaPlayer_GetShootAngles_Server,
+        "558BEC568BF18B06FF90340200008B5508",
+        &dGetShootAngles, "server GetShootAngles");
     auto hookServerFn = [&](auto& hook, int rva, const char* bytes, auto detour, const char* what)
     {
-        if (!server || hook.pTarget)
-            return;
-        auto* p = reinterpret_cast<unsigned char*>(server) + rva;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, bytes))
-        {
-            if (hook.createHook(p, detour) == 0 && hook.enableHook() == 0)
-                Game::logMsg("Hook enabled: %s rva=0x%X", what, rva);
-            else
-                Game::logMsg("%s hook failed", what);
-        }
-        else
-        {
-            Game::logMsg("%s skipped (bytes/rva 0x%X)", what, rva);
-            Game::noteMissingOffset(what);
-            hook.pTarget = p;
-        }
+        InstallCheckedHook(hook, server, rva, bytes, detour, what);
     };
     hookServerFn(hkGrenadeCreate, Offsets::kGrenadeCreate_Server, "558BEC8B450883EC3083F815",
         &dGrenadeCreate, "server grenade create");
@@ -20988,29 +20810,10 @@ void Hooks::EnsureWeaponShootOriginHooks()
     constexpr const char* kWeaponSoundBytes = "558BECFF7510D9450C51D91C24FF7508E8????????5DC20C00";
     hookServerFn(hkBmWeaponSoundServer, Offsets::kBmWeaponSound_Server, kWeaponSoundBytes,
         &dBmWeaponSoundServer, "server weapon sound (crossbow reload sound)");
-    if (client && !hkBmWeaponSoundClient.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kBmWeaponSound_Client;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, kWeaponSoundBytes))
-        {
-            if (hkBmWeaponSoundClient.createHook(p, &dBmWeaponSoundClient) == 0 && hkBmWeaponSoundClient.enableHook() == 0)
-                Game::logMsg("Hook enabled: client weapon sound (crossbow reload sound) rva=0x%X", Offsets::kBmWeaponSound_Client);
-            else
-            {
-                Game::logMsg("client weapon sound hook failed");
-                hkBmWeaponSoundClient.pTarget = p;
-            }
-        }
-        else
-        {
-            Game::logMsg("client weapon sound skipped (bytes/rva 0x%X): the crossbow's game reload keeps its sound",
-                Offsets::kBmWeaponSound_Client);
-            Game::noteMissingOffset("client weapon sound");
-            hkBmWeaponSoundClient.pTarget = p;
-        }
-    }
+    InstallCheckedHook(hkBmWeaponSoundClient, client, Offsets::kBmWeaponSound_Client,
+        kWeaponSoundBytes,
+        &dBmWeaponSoundClient, "client weapon sound", IfMoved::Skip,
+        "the crossbow's game reload keeps its sound");
     if (server && !s_AutoSwitchSitesTried)
     {
         s_AutoSwitchSitesTried = true;
@@ -21038,9 +20841,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
         for (const Site& st : sites)
         {
             auto* p = reinterpret_cast<unsigned char*>(server) + st.rva;
-            MEMORY_BASIC_INFORMATION mbi{};
-            if (VirtualQuery(p - st.at, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-                && CodeBytesMatch(p - st.at, st.ctx))
+            if (ExecutableBytesMatch(p - st.at, st.ctx))
             {
                 *st.slot = p;
                 Game::logMsg("%s patch site ok rva=0x%X", st.what, st.rva);
@@ -21053,34 +20854,11 @@ void Hooks::EnsureWeaponShootOriginHooks()
         }
         ApplyAutoSwitchPatches();
     }
-    if (client && !hkClientGetShootAngles.pTarget)
-    {
-        // C_BlackMesaPlayer::GetShootAngles (vtable slot 0x9D): EyeAngles (client vtable +0x26C, not the
-        // server's +0x234) plus punch. C_BasePlayer has an identical copy (0x6C660), so no pattern fallback.
-        constexpr const char* kShootAngBytes = "558BEC568BF18B06FF906C0200008B5508";
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kC_BlackMesaPlayer_GetShootAngles;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (!VirtualQuery(p, &mbi, sizeof(mbi))
-            || !(mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            || !CodeBytesMatch(p, kShootAngBytes))
-            p = nullptr;
-        if (p)
-        {
-            if (hkClientGetShootAngles.createHook(p, &dClientGetShootAngles) == 0
-                && hkClientGetShootAngles.enableHook() == 0)
-                Game::logMsg("Hook enabled: client GetShootAngles rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("client GetShootAngles hook failed");
-        }
-        else
-        {
-            Game::logMsg("client GetShootAngles skipped (bytes/rva 0x%X)", Offsets::kC_BlackMesaPlayer_GetShootAngles);
-            Game::noteMissingOffset("client GetShootAngles");
-            hkClientGetShootAngles.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kCBasePlayer_Weapon_ShootPosition;
-        }
-    }
+    // C_BlackMesaPlayer::GetShootAngles (vtable slot 0x9D): EyeAngles (client vtable +0x26C, not the
+    // server's +0x234) plus punch. C_BasePlayer has an identical copy (0x6C660), so no pattern fallback.
+    InstallCheckedHook(hkClientGetShootAngles, client, Offsets::kC_BlackMesaPlayer_GetShootAngles,
+        "558BEC568BF18B06FF906C0200008B5508",
+        &dClientGetShootAngles, "client GetShootAngles");
     bmvr::VerifyGameOffsets();   // server.dll came in after the check above
     const bool vfxDone = EnsureWeaponVfxHooks();
     s_done = vfxDone
@@ -21262,7 +21040,8 @@ void Hooks::PlayerUseAround(void* ecx, tPlayerUse original)
     // without the press, then the press's Use (toggle, as PlayerUse sends it
     // for an impulse-use entity) on that prop.
     int pressedOff = -1, pressed = 0;
-    void* carryProp = (m_VR && m_Game && ecx) ? m_VR->PointedCarryBegin(ecx, pressedOff, pressed) : nullptr;
+    const bool slotsOk = BMVR_OFFSET_OK(kServerEntity_AcceptInputVtOff) && BMVR_OFFSET_OK(kServerEntity_ObjectCapsVtOff);
+    void* carryProp = (slotsOk && m_VR && m_Game && ecx) ? m_VR->PointedCarryBegin(ecx, pressedOff, pressed) : nullptr;
     if (original)
         original(ecx);
     if (carryProp)
@@ -21276,7 +21055,7 @@ void Hooks::PlayerUseAround(void* ecx, tPlayerUse original)
         __except (EXCEPTION_EXECUTE_HANDLER) { used = false; }
         m_VR->PointedCarryEnd(ecx, pressedOff, pressed, carryProp, used);
     }
-    if (!m_VR || !m_Game || !ecx)
+    if (!slotsOk || !m_VR || !m_Game || !ecx)
     {
         --s_depth;
         return;
@@ -21469,387 +21248,81 @@ bool Hooks::EnsureWeaponVfxHooks()
     if (!client)
         return false;
 
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (!hkTauBeamView.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kCTauBeam_ViewMuzzle;
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC83EC60807D14008B550856578B"))
-        {
-            if (hkTauBeamView.createHook(p, &dTauBeamView) == 0 && hkTauBeamView.enableHook() == 0)
-                Game::logMsg("Hook enabled: TAU Fire02 beam rva=0x%X", Offsets::kCTauBeam_ViewMuzzle);
-            else
-                Game::logMsg("TAU Fire02 beam hook failed");
-        }
-        else
-        {
-            Game::logMsg("TAU Fire02 beam skipped (bytes/rva 0x%X)", Offsets::kCTauBeam_ViewMuzzle);
-            Game::noteMissingOffset("TAU Fire02 beam");
-            hkTauBeamView.pTarget = p;
-        }
-    }
-    if (!hkTauBeamWorld.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kCTauBeam_WorldBeam;
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC83EC788B45080F57C956578B7D"))
-        {
-            if (hkTauBeamWorld.createHook(p, &dTauBeamWorld) == 0 && hkTauBeamWorld.enableHook() == 0)
-                Game::logMsg("Hook enabled: TAU impact glow rva=0x%X", Offsets::kCTauBeam_WorldBeam);
-            else
-                Game::logMsg("TAU impact glow hook failed");
-        }
-        else
-        {
-            Game::logMsg("TAU impact glow skipped (bytes/rva 0x%X)", Offsets::kCTauBeam_WorldBeam);
-            Game::noteMissingOffset("TAU impact glow");
-            hkTauBeamWorld.pTarget = p;
-        }
-    }
-    if (!hkTauBeamFireTrace.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kCTauBeam_FireTrace;
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "538BDC83EC0883E4F083C404558B6B04896C24048BEC81ECEC000000"))
-        {
-            if (hkTauBeamFireTrace.createHook(p, &dTauBeamFireTrace) == 0 && hkTauBeamFireTrace.enableHook() == 0)
-                Game::logMsg("Hook enabled: TAU fire trace rva=0x%X", Offsets::kCTauBeam_FireTrace);
-            else
-                Game::logMsg("TAU fire trace hook failed");
-        }
-        else
-        {
-            Game::logMsg("TAU fire trace skipped (bytes/rva 0x%X)", Offsets::kCTauBeam_FireTrace);
-            Game::noteMissingOffset("TAU fire trace");
-            hkTauBeamFireTrace.pTarget = p;
-        }
-    }
+    InstallCheckedHook(hkTauBeamView, client, Offsets::kCTauBeam_ViewMuzzle,
+        "558BEC83EC60807D14008B550856578B",
+        &dTauBeamView, "TAU Fire02 beam");
+    InstallCheckedHook(hkTauBeamWorld, client, Offsets::kCTauBeam_WorldBeam,
+        "558BEC83EC788B45080F57C956578B7D",
+        &dTauBeamWorld, "TAU impact glow");
+    InstallCheckedHook(hkTauBeamFireTrace, client, Offsets::kCTauBeam_FireTrace,
+        "538BDC83EC0883E4F083C404558B6B04896C24048BEC81ECEC000000",
+        &dTauBeamFireTrace, "TAU fire trace");
     if (!hkBmBulletFireClient.pTarget)
     {
         // Predicted copy of the bullet routine (impact effects); same checks as the server one:
         // +0x10D = 0x2282BD `add eax, 768h`, +0x42C = 0x2285DC cone multiplies.
         auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kBmBulletFire_Client;
         auto* look = reinterpret_cast<unsigned char*>(client) + Offsets::kWeaponDataLookup_Client;
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "538BDC83EC0883E4F083C404558B6B04896C24048BEC81ECE8000000568BF18B")
-            && CodeBytesMatch(p + 0x10D, "0568070000") && CodeBytesMatch(p + 0x42C, "F30F594028F30F597024")
+        if (CodeBytesMatch(p + 0x10D, "0568070000") && CodeBytesMatch(p + 0x42C, "F30F594028F30F597024")
             && CodeBytesMatch(look, "558BEC803D????????005675??C605????????0133F65756"))
         {
             g_WeaponDataLookupClient = look;
-            if (hkBmBulletFireClient.createHook(p, &dBmBulletFireClient) == 0 && hkBmBulletFireClient.enableHook() == 0)
-                Game::logMsg("Hook enabled: client bullet spread rva=0x%X", Offsets::kBmBulletFire_Client);
-            else
-                Game::logMsg("client bullet spread hook failed");
+            InstallCheckedHook(hkBmBulletFireClient, client, Offsets::kBmBulletFire_Client,
+                "538BDC83EC0883E4F083C404558B6B04896C24048BEC81ECE8000000568BF18B",
+                &dBmBulletFireClient, "client bullet spread");
         }
         else
         {
-            Game::logMsg("client bullet spread skipped (bytes/rva 0x%X)", Offsets::kBmBulletFire_Client);
+            Game::logMsg("client bullet spread skipped (layout bytes, rva 0x%X)", Offsets::kBmBulletFire_Client);
             Game::noteMissingOffset("client bullet spread");
             hkBmBulletFireClient.pTarget = p;
         }
     }
-    if (!hkGluonImpactTrace.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kCWeaponGluon_ImpactTrace;
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "538BDC83EC0883E4F083C404558B6B04896C24048BEC81ECD8000000"))
-        {
-            if (hkGluonImpactTrace.createHook(p, &dGluonImpactTrace) == 0 && hkGluonImpactTrace.enableHook() == 0)
-                Game::logMsg("Hook enabled: gluon impact trace rva=0x%X", Offsets::kCWeaponGluon_ImpactTrace);
-            else
-                Game::logMsg("gluon impact trace hook failed");
-        }
-        else
-        {
-            Game::logMsg("gluon impact trace skipped (bytes/rva 0x%X)", Offsets::kCWeaponGluon_ImpactTrace);
-            Game::noteMissingOffset("gluon impact trace");
-            hkGluonImpactTrace.pTarget = p;
-        }
-    }
-    if (!hkGluonBeamUpdate.pTarget)
-    {
-        constexpr const char* kBytes =
-            "558BEC81ECD0000000A1????????33C58945FC56578BF9";
-        auto* p = ResolveCode(client, Offsets::kCWeaponGluon_BeamUpdate, kBytes);
-        if (p)
-        {
-            if (hkGluonBeamUpdate.createHook(p, &dGluonBeamUpdate) == 0
-                && hkGluonBeamUpdate.enableHook() == 0)
-                Game::logMsg("Hook enabled: gluon beam update rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("gluon beam update hook failed");
-        }
-        else
-        {
-            Game::logMsg("gluon beam update skipped (bytes/rva 0x%X)", Offsets::kCWeaponGluon_BeamUpdate);
-            Game::noteMissingOffset("gluon beam update");
-            hkGluonBeamUpdate.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kCWeaponGluon_BeamUpdate;
-        }
-    }
-    if (!hkGluonBeamFxSet.pTarget)
-    {
-        constexpr const char* kBytes = "558BEC8B450C568BF1C6460C01";
-        auto* p = ResolveCode(client, Offsets::kCGluonBeamFx_SetBeam, kBytes);
-        if (p)
-        {
-            if (hkGluonBeamFxSet.createHook(p, &dGluonBeamFxSet) == 0
-                && hkGluonBeamFxSet.enableHook() == 0)
-                Game::logMsg("Hook enabled: gluon beam set rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("gluon beam set hook failed");
-        }
-        else
-        {
-            Game::logMsg("gluon beam set skipped (bytes/rva 0x%X)", Offsets::kCGluonBeamFx_SetBeam);
-            Game::noteMissingOffset("gluon beam set");
-            hkGluonBeamFxSet.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kCGluonBeamFx_SetBeam;
-        }
-    }
-    if (!hkGluonBeamFxDraw.pTarget)
-    {
-        constexpr const char* kBytes =
-            "538BDC83EC0883E4F083C404558B6B04896C24048BEC81EC68050000";
-        auto* p = ResolveCode(client, Offsets::kCGluonBeamFx_Draw, kBytes);
-        if (p)
-        {
-            if (hkGluonBeamFxDraw.createHook(p, &dGluonBeamFxDraw) == 0
-                && hkGluonBeamFxDraw.enableHook() == 0)
-                Game::logMsg("Hook enabled: gluon beam draw rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("gluon beam draw hook failed");
-        }
-        else
-        {
-            Game::logMsg("gluon beam draw skipped (bytes/rva 0x%X)", Offsets::kCGluonBeamFx_Draw);
-            Game::noteMissingOffset("gluon beam draw");
-            hkGluonBeamFxDraw.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kCGluonBeamFx_Draw;
-        }
-    }
-    if (!hkParticleSetControlPoint.pTarget)
-    {
-        constexpr const char* kBytes = "558BEC538B5D0C578BF983BF541B0000FF";
-        auto* p = ResolveCode(client, Offsets::kParticleSetControlPoint, kBytes);
-        if (p)
-        {
-            if (hkParticleSetControlPoint.createHook(p, &dParticleSetControlPoint) == 0
-                && hkParticleSetControlPoint.enableHook() == 0)
-                Game::logMsg("Hook enabled: particle SetControlPoint rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("particle SetControlPoint hook failed");
-        }
-        else
-        {
-            Game::logMsg("particle SetControlPoint skipped (bytes/rva 0x%X)",
-                Offsets::kParticleSetControlPoint);
-            Game::noteMissingOffset("particle SetControlPoint");
-            hkParticleSetControlPoint.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kParticleSetControlPoint;
-        }
-    }
-    if (!hkParticleMgrAddEffect.pTarget)
-    {
-        auto* p = reinterpret_cast<unsigned char*>(client) + Offsets::kParticleMgr_AddEffect;
-        if (VirtualQuery(p, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && CodeBytesMatch(p, "558BEC8B414C53568B7508"))
-        {
-            if (hkParticleMgrAddEffect.createHook(p, &dParticleMgrAddEffect) == 0
-                && hkParticleMgrAddEffect.enableHook() == 0)
-                Game::logMsg("Hook enabled: particle AddEffect rva=0x%X",
-                    Offsets::kParticleMgr_AddEffect);
-            else
-                Game::logMsg("particle AddEffect hook failed");
-        }
-        else
-        {
-            Game::logMsg("particle AddEffect skipped (bytes/rva 0x%X)",
-                Offsets::kParticleMgr_AddEffect);
-            Game::noteMissingOffset("particle AddEffect");
-            hkParticleMgrAddEffect.pTarget = p;
-        }
-    }
-    if (!hkRpgUpdateLaser.pTarget)
-    {
-        constexpr const char* kRpgLaserBytes =
-            "558BEC83EC44A1????????33C58945FC8BC1568945D0";
-        auto* p = ResolveCode(client, Offsets::kCWeaponRpg_UpdateLaser, kRpgLaserBytes);
-        if (p)
-        {
-            if (hkRpgUpdateLaser.createHook(p, &dRpgUpdateLaser) == 0 && hkRpgUpdateLaser.enableHook() == 0)
-                Game::logMsg("Hook enabled: RPG laser rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("RPG laser hook failed");
-        }
-        else
-        {
-            Game::logMsg("RPG laser skipped (bytes/rva 0x%X)", Offsets::kCWeaponRpg_UpdateLaser);
-            Game::noteMissingOffset("RPG laser");
-            hkRpgUpdateLaser.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kCWeaponRpg_UpdateLaser;
-        }
-    }
-    if (!hkHudCrosshairPaint.pTarget)
-    {
-        constexpr const char* kHudCrosshairBytes =
-            "558BEC5153568B35????????8BD9578BCE8B06FF5070";
-        auto* p = ResolveCode(client, Offsets::kCHudCrosshair_Paint, kHudCrosshairBytes);
-        if (p)
-        {
-            if (hkHudCrosshairPaint.createHook(p, &dHudCrosshairPaint) == 0
-                && hkHudCrosshairPaint.enableHook() == 0)
-                Game::logMsg("Hook enabled: HUD crosshair rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("HUD crosshair hook failed");
-        }
-        else
-        {
-            Game::logMsg("HUD crosshair skipped (bytes/rva 0x%X)", Offsets::kCHudCrosshair_Paint);
-            Game::noteMissingOffset("HUD crosshair");
-            hkHudCrosshairPaint.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kCHudCrosshair_Paint;
-        }
-    }
-    if (!hkSpriteRendererDraw.pTarget)
-    {
-        constexpr const char* kDrawSpriteBytes =
-            "558BEC83EC48894DF88B0D????????FF15????????8845FF";
-        auto* p = ResolveCode(client, Offsets::kCSpriteRenderer_DrawSprite, kDrawSpriteBytes);
-        if (p)
-        {
-            if (hkSpriteRendererDraw.createHook(p, &dSpriteRendererDraw) == 0
-                && hkSpriteRendererDraw.enableHook() == 0)
-                Game::logMsg("Hook enabled: DrawSprite rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("DrawSprite hook failed");
-        }
-        else
-        {
-            Game::logMsg("DrawSprite skipped (bytes/rva 0x%X)", Offsets::kCSpriteRenderer_DrawSprite);
-            Game::noteMissingOffset("DrawSprite");
-            hkSpriteRendererDraw.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kCSpriteRenderer_DrawSprite;
-        }
-    }
-    if (!hkViewRenderBeamsDraw.pTarget)
-    {
-        constexpr const char* kDrawBeamBytes =
-            "558BEC83EC2CA1????????33C58945FC894DE88B0D????????568B7508";
-        auto* p = ResolveCode(client, Offsets::kCViewRenderBeams_DrawBeam, kDrawBeamBytes);
-        if (p)
-        {
-            if (hkViewRenderBeamsDraw.createHook(p, &dViewRenderBeamsDraw) == 0
-                && hkViewRenderBeamsDraw.enableHook() == 0)
-                Game::logMsg("Hook enabled: DrawBeam rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("DrawBeam hook failed");
-        }
-        else
-        {
-            Game::logMsg("DrawBeam skipped (bytes/rva 0x%X)", Offsets::kCViewRenderBeams_DrawBeam);
-            Game::noteMissingOffset("DrawBeam");
-            hkViewRenderBeamsDraw.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kCViewRenderBeams_DrawBeam;
-        }
-    }
-    if (!hkSpriteRenderableDraw.pTarget)
-    {
-        constexpr const char* kSprBytes =
-            "558BEC83EC64538B5D088BCB568B03FF5004";
-        auto* p = ResolveCode(client, Offsets::kCSpriteRenderable_Draw, kSprBytes);
-        if (p)
-        {
-            if (hkSpriteRenderableDraw.createHook(p, &dSpriteRenderableDraw) == 0
-                && hkSpriteRenderableDraw.enableHook() == 0)
-                Game::logMsg("Hook enabled: SpriteRenderableDraw rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("SpriteRenderableDraw hook failed");
-        }
-        else
-        {
-            Game::logMsg("SpriteRenderableDraw skipped (bytes/rva 0x%X)",
-                Offsets::kCSpriteRenderable_Draw);
-            Game::noteMissingOffset("SpriteRenderableDraw");
-            hkSpriteRenderableDraw.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kCSpriteRenderable_Draw;
-        }
-    }
-    if (!hkEnvLaserDotDraw.pTarget)
-    {
-        constexpr const char* kDotBytes =
-            "558BEC81ECA0000000A1????????33C58945FCF745080000004E";
-        auto* p = ResolveCode(client, Offsets::kCEnvLaserDot_Draw, kDotBytes);
-        if (p)
-        {
-            if (hkEnvLaserDotDraw.createHook(p, &dEnvLaserDotDraw) == 0
-                && hkEnvLaserDotDraw.enableHook() == 0)
-                Game::logMsg("Hook enabled: EnvLaserDot draw rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("EnvLaserDot draw hook failed");
-        }
-        else
-        {
-            Game::logMsg("EnvLaserDot draw skipped (bytes/rva 0x%X)", Offsets::kCEnvLaserDot_Draw);
-            Game::noteMissingOffset("EnvLaserDot draw");
-            hkEnvLaserDotDraw.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kCEnvLaserDot_Draw;
-        }
-    }
-    if (!hkSpriteQuad.pTarget)
-    {
-        constexpr const char* kQuadBytes =
-            "538BDC83EC0883E4F083C404558B6B04896C24048BEC81EC58020000";
-        auto* p = ResolveCode(client, Offsets::kSpriteQuad, kQuadBytes);
-        if (p)
-        {
-            if (hkSpriteQuad.createHook(p, &dSpriteQuad) == 0
-                && hkSpriteQuad.enableHook() == 0)
-                Game::logMsg("Hook enabled: sprite quad rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("sprite quad hook failed");
-        }
-        else
-        {
-            Game::logMsg("sprite quad skipped (bytes/rva 0x%X)", Offsets::kSpriteQuad);
-            Game::noteMissingOffset("sprite quad");
-            hkSpriteQuad.pTarget = reinterpret_cast<unsigned char*>(client)
-                + Offsets::kSpriteQuad;
-        }
-    }
-    if (!hkSpriteAxes.pTarget)
-    {
-        constexpr const char* kAxesBytes =
-            "538BDC83EC0883E4F083C404558B6B04896C24048BEC83EC388B4B10F30F100D";
-        auto* p = ResolveCode(client, Offsets::kGetSpriteAxes, kAxesBytes);
-        if (p)
-        {
-            g_ClientViewOrigin = reinterpret_cast<const float*>(
-                reinterpret_cast<unsigned char*>(client) + Offsets::kCurrentViewOriginGlobal);
-            if (hkSpriteAxes.createHook(p, &dSpriteAxes) == 0 && hkSpriteAxes.enableHook() == 0)
-                Game::logMsg("Hook enabled: sprite axes rva=0x%X",
-                    static_cast<unsigned>(p - reinterpret_cast<unsigned char*>(client)));
-            else
-                Game::logMsg("sprite axes hook failed");
-        }
-        else
-        {
-            Game::logMsg("sprite axes skipped (bytes/rva 0x%X)", Offsets::kGetSpriteAxes);
-            Game::noteMissingOffset("sprite axes");
-            hkSpriteAxes.pTarget = reinterpret_cast<unsigned char*>(client) + Offsets::kGetSpriteAxes;
-        }
-    }
+    InstallCheckedHook(hkGluonImpactTrace, client, Offsets::kCWeaponGluon_ImpactTrace,
+        "538BDC83EC0883E4F083C404558B6B04896C24048BEC81ECD8000000",
+        &dGluonImpactTrace, "gluon impact trace");
+    InstallCheckedHook(hkGluonBeamUpdate, client, Offsets::kCWeaponGluon_BeamUpdate,
+        "558BEC81ECD0000000A1????????33C58945FC56578BF9",
+        &dGluonBeamUpdate, "gluon beam update", IfMoved::FindUnique);
+    InstallCheckedHook(hkGluonBeamFxSet, client, Offsets::kCGluonBeamFx_SetBeam,
+        "558BEC8B450C568BF1C6460C01",
+        &dGluonBeamFxSet, "gluon beam set", IfMoved::FindUnique);
+    InstallCheckedHook(hkGluonBeamFxDraw, client, Offsets::kCGluonBeamFx_Draw,
+        "538BDC83EC0883E4F083C404558B6B04896C24048BEC81EC68050000",
+        &dGluonBeamFxDraw, "gluon beam draw", IfMoved::FindUnique);
+    InstallCheckedHook(hkParticleSetControlPoint, client, Offsets::kParticleSetControlPoint,
+        "558BEC538B5D0C578BF983BF541B0000FF",
+        &dParticleSetControlPoint, "particle SetControlPoint", IfMoved::FindUnique);
+    InstallCheckedHook(hkParticleMgrAddEffect, client, Offsets::kParticleMgr_AddEffect,
+        "558BEC8B414C53568B7508",
+        &dParticleMgrAddEffect, "particle AddEffect");
+    InstallCheckedHook(hkRpgUpdateLaser, client, Offsets::kCWeaponRpg_UpdateLaser,
+        "558BEC83EC44A1????????33C58945FC8BC1568945D0",
+        &dRpgUpdateLaser, "RPG laser", IfMoved::FindUnique);
+    InstallCheckedHook(hkHudCrosshairPaint, client, Offsets::kCHudCrosshair_Paint,
+        "558BEC5153568B35????????8BD9578BCE8B06FF5070",
+        &dHudCrosshairPaint, "HUD crosshair", IfMoved::FindUnique);
+    InstallCheckedHook(hkSpriteRendererDraw, client, Offsets::kCSpriteRenderer_DrawSprite,
+        "558BEC83EC48894DF88B0D????????FF15????????8845FF",
+        &dSpriteRendererDraw, "DrawSprite", IfMoved::FindUnique);
+    InstallCheckedHook(hkViewRenderBeamsDraw, client, Offsets::kCViewRenderBeams_DrawBeam,
+        "558BEC83EC2CA1????????33C58945FC894DE88B0D????????568B7508",
+        &dViewRenderBeamsDraw, "DrawBeam", IfMoved::FindUnique);
+    InstallCheckedHook(hkSpriteRenderableDraw, client, Offsets::kCSpriteRenderable_Draw,
+        "558BEC83EC64538B5D088BCB568B03FF5004",
+        &dSpriteRenderableDraw, "SpriteRenderableDraw", IfMoved::FindUnique);
+    InstallCheckedHook(hkEnvLaserDotDraw, client, Offsets::kCEnvLaserDot_Draw,
+        "558BEC81ECA0000000A1????????33C58945FCF745080000004E",
+        &dEnvLaserDotDraw, "EnvLaserDot draw", IfMoved::FindUnique);
+    InstallCheckedHook(hkSpriteQuad, client, Offsets::kSpriteQuad,
+        "538BDC83EC0883E4F083C404558B6B04896C24048BEC81EC58020000",
+        &dSpriteQuad, "sprite quad", IfMoved::FindUnique);
+    if (InstallCheckedHook(hkSpriteAxes, client, Offsets::kGetSpriteAxes,
+            "538BDC83EC0883E4F083C404558B6B04896C24048BEC83EC388B4B10F30F100D", &dSpriteAxes, "sprite axes",
+            IfMoved::FindUnique)
+        && BMVR_OFFSET_OK(kCurrentViewOriginGlobal))
+        g_ClientViewOrigin = reinterpret_cast<const float*>(
+            reinterpret_cast<unsigned char*>(client) + Offsets::kCurrentViewOriginGlobal);
     s_done = hkTauBeamView.pTarget && hkTauBeamWorld.pTarget && hkTauBeamFireTrace.pTarget
         && hkGluonImpactTrace.pTarget && hkGluonBeamUpdate.pTarget && hkGluonBeamFxSet.pTarget
         && hkBmBulletFireClient.pTarget
@@ -22582,9 +22055,12 @@ namespace
         int fbW = 0, fbH = 0;
         BMVR_TRY
         {
+            if (BMVR_OFFSET_OK(kIMaterialSystem_GetRTFBDimensionsVt))
+            {
             using GetFn = void(__thiscall*)(void*, int&, int&);
             void** vt = *reinterpret_cast<void***>(materialSystem);
             reinterpret_cast<GetFn>(vt[Offsets::kIMaterialSystem_GetRTFBDimensionsVt])(materialSystem, fbW, fbH);
+            }
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -23598,10 +23074,15 @@ void bmvr::InstallEarlyFramebufferHook()
 
     // The addresses in the newest build, mapped to the running one (as Offset{} does).
     const int gbdRva = bmvr::BuildRva("materialsystem.dll", 0x53EF0);
-    int off = SigScanner::VerifyOffset("materialsystem.dll", gbdRva,
+    // -1 = not found, or found more than once (the nearest one would be a guess).
+    auto findOne = [](const char* dll, int rva, const char* sig) {
+        const int at = SigScanner::VerifyOffset(dll, rva, sig);
+        return at > 0 && SigScanner::s_LastScanHits > 1 ? -1 : at;
+    };
+    int off = findOne("materialsystem.dll", gbdRva,
         "55 8B EC 8B 0D ? ? ? ? 8B 01 8B 80 58 04 00 00 5D FF E0");
     if (off < 0)
-        off = SigScanner::VerifyOffset("MaterialSystem.dll", gbdRva,
+        off = findOne("MaterialSystem.dll", gbdRva,
             "55 8B EC 8B 0D ? ? ? ? 8B 01 8B 80 58 04 00 00 5D FF E0");
     if (off == -1)
     {
@@ -23628,7 +23109,7 @@ void bmvr::InstallEarlyFramebufferHook()
     }
     const int screenRva = bmvr::BuildRva("engine.dll", 0xA6E00);
     const int aspectRva = bmvr::BuildRva("engine.dll", 0x1016B0);
-    int screenOff = SigScanner::VerifyOffset("engine.dll", screenRva,
+    int screenOff = findOne("engine.dll", screenRva,
         "55 8B EC 8B 0D ? ? ? ? 56 8B 01 FF 90 9C 01 00 00");
     if (screenOff == -1)
     {
@@ -23650,7 +23131,7 @@ void bmvr::InstallEarlyFramebufferHook()
     }
     if (!Hooks::hkGetScreenAspectRatio.pTarget)
     {
-        int aspectOff = SigScanner::VerifyOffset("engine.dll", aspectRva,
+        int aspectOff = findOne("engine.dll", aspectRva,
             "55 8B EC 8B 0D ? ? ? ? 83 EC 0C 81 F9 ? ? ? ? 75 16 F3 0F 10 0D");
         if (aspectOff == -1)
             Log("GetScreenAspectRatio signature not found");
@@ -24120,7 +23601,7 @@ bool __fastcall Hooks::dWeaponCanSwitchTo(void* player, void* edx, void* weapon)
 {
     if (!hkWeaponCanSwitchTo.fOriginal)
         return false;
-    if (player && weapon)
+    if (player && weapon && BMVR_OFFSET_OK(kServerWeapon_HasAnyAmmoVt) && BMVR_OFFSET_OK(kServerPlayer_GetAmmoCountVt))
     {
         typedef bool(__thiscall* tHasAnyAmmo)(void* weapon);
         typedef int(__thiscall* tGetAmmoCount)(void* player, int type);
@@ -24162,7 +23643,7 @@ namespace
         static uintptr_t s_base = 0;
         if (!s_base)
             s_base = reinterpret_cast<uintptr_t>(GetModuleHandleA("server.dll"));
-        if (!s_base)
+        if (!s_base || !BMVR_OFFSET_OK(kServerGpGlobalsPtr_Server))
             return false;
         bool ok = false;
         BMVR_TRY

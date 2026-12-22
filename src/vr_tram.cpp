@@ -189,7 +189,8 @@ namespace
         {
             Variant v{ { 0, 0, 0 }, 0xFFFFFFFFu, kFieldFloat };
             std::memcpy(&v.v[0], &speed, sizeof(float));
-            ok = reinterpret_cast<tAcceptInput>(Vfn(train, Offsets::kServerEntity_AcceptInputVtOff))(
+            ok = BMVR_OFFSET_OK(kServerEntity_AcceptInputVtOff)
+                && reinterpret_cast<tAcceptInput>(Vfn(train, Offsets::kServerEntity_AcceptInputVtOff))(
                 train, accel ? "SetSpeedDirAccel" : "SetSpeedDir", player, player, v, 0);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }

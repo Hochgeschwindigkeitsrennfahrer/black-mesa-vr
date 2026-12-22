@@ -3298,6 +3298,8 @@ namespace
 
     int SehPlayerTeamNumber(void* player)
     {
+        if (!BMVR_OFFSET_OK(kCBasePlayer_GetTeamNumberVt))
+            return 0;
         void** vt = SehObjectVTable(player);
         if (!vt)
             return 0;
@@ -3318,6 +3320,8 @@ namespace
 
     bool SehPlayerEyePose(void* player, Vector& eye, QAngle& ang)
     {
+        if (!BMVR_OFFSET_OK(kCBasePlayer_EyePositionVt) || !BMVR_OFFSET_OK(kCBasePlayer_EyeAnglesVt))
+            return false;
         void** vt = SehObjectVTable(player);
         if (!vt)
             return false;
@@ -3445,7 +3449,8 @@ namespace
     // follows game updates; kClientModeGlobalRva only when the signature did not resolve.
     void SehActivateInGameVgui(uintptr_t clientBase, uintptr_t modeSite, void* panel)
     {
-        if (!clientBase || !panel)
+        if (!clientBase || !panel || !BMVR_OFFSET_OK(kIClientMode_ActivateInGameVGuiContext)
+            || (!modeSite && !BMVR_OFFSET_OK(kClientModeGlobalRva)))
             return;
         BMVR_TRY
         {
@@ -3467,6 +3472,8 @@ namespace
 
     void SehVguiCursorMoved(IInput* in, int x, int y)
     {
+        if (!BMVR_OFFSET_OK(kVguiVtInternalCursorMoved))
+            return;
         void** vt = SehObjectVTable(in);
         if (!vt)
             return;
@@ -3484,6 +3491,9 @@ namespace
 
     void SehVguiMouseButton(IInput* in, bool down)
     {
+        if (!BMVR_OFFSET_OK(kVguiVtSetMouseCodeState) || !BMVR_OFFSET_OK(kVguiVtInternalMousePressed)
+            || !BMVR_OFFSET_OK(kVguiVtInternalMouseReleased))
+            return;
         void** vt = SehObjectVTable(in);
         if (!vt)
             return;
@@ -3751,6 +3761,8 @@ static bool DrawFullTargetQuad(IDirect3DDevice9* device, UINT w, UINT h,
     return SUCCEEDED(device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, tq, sizeof(VT)));
 }
 
+// GetRenderContext's and Release's slots are in the startup check, but not refused here: every eye needs
+// them, and that check also fails when only the function's body changed.
 IMatRenderContext* bmvr::SehGetRenderContext(void* mat)
 {
     IMatRenderContext* ctx = nullptr;
@@ -4256,7 +4268,7 @@ void VR::LogFullFrameSizeIfReady()
     {
         vt = nullptr;
     }
-    if (!vt || !vt[Offsets::kIMaterialSystem_FindTextureVt])
+    if (!vt || !BMVR_OFFSET_OK(kIMaterialSystem_FindTextureVt))
         return;
     using FindFn = ITexture*(__thiscall*)(void*, const char*, const char*, bool, int);
     const char* names[] = { "_rt_FullFrameFB", "_rt_FullFrameFB1", "_rt_gui", "_rt_Hud" };
@@ -12776,9 +12788,16 @@ void VR::NoteEngineVGui(void* engineVgui)
 
 namespace
 {
-    // vgui2.dll VGUI_Panel009 (VPanelWrapper; slot 0 is the destructor).
-    // Slots from the Steam BM vgui2.dll thunks (2026-11-01): 14 SetVisible,
-    // 15 IsVisible, 17 GetChildCount, 18 GetChild, 20 GetParent, 37 GetName.
+    // vgui2.dll VGUI_Panel009. m_VguiPanel is only set when all of its slots passed the startup check.
+    bool PanelSlotsOk()
+    {
+        return BMVR_OFFSET_OK(kIPanel_GetPosVt) && BMVR_OFFSET_OK(kIPanel_SetSizeVt) && BMVR_OFFSET_OK(kIPanel_GetSizeVt)
+            && BMVR_OFFSET_OK(kIPanel_GetAbsPosVt) && BMVR_OFFSET_OK(kIPanel_GetClipRectVt)
+            && BMVR_OFFSET_OK(kIPanel_SetVisibleVt) && BMVR_OFFSET_OK(kIPanel_IsVisibleVt)
+            && BMVR_OFFSET_OK(kIPanel_GetChildCountVt) && BMVR_OFFSET_OK(kIPanel_GetChildVt)
+            && BMVR_OFFSET_OK(kIPanel_GetParentVt) && BMVR_OFFSET_OK(kIPanel_GetNameVt);
+    }
+
     template <typename R, typename... A>
     R PanelCall(void* ipanel, int slot, A... a)
     {
@@ -12786,14 +12805,6 @@ namespace
         return (*reinterpret_cast<Fn**>(ipanel))[slot](ipanel, a...);
     }
 
-    constexpr int kPanelGetPos = 3;
-    constexpr int kPanelGetSize = 5;
-    constexpr int kPanelSetVisible = 14;
-    constexpr int kPanelIsVisible = 15;
-    constexpr int kPanelGetChildCount = 17;
-    constexpr int kPanelGetChild = 18;
-    constexpr int kPanelGetParent = 20;
-    constexpr int kPanelGetName = 37;
 
     // HudCredits = the "BL@CK MESA" intro logo, HudMessage = chapter titles,
     // CHudIntroCredits = the developer names (bottom left, env_introcredits
@@ -12818,7 +12829,7 @@ namespace
             {
                 const unsigned int p = stack[--sp];
                 ++visited;
-                const char* name = PanelCall<const char*>(ipanel, kPanelGetName, p);
+                const char* name = PanelCall<const char*>(ipanel, Offsets::kIPanel_GetNameVt, p);
                 if (name)
                 {
                     for (int i = 0; i < kTitleHudCount; ++i)
@@ -12832,10 +12843,10 @@ namespace
                     all = found[i] != 0;
                 if (all)
                     return true;
-                const int n = PanelCall<int>(ipanel, kPanelGetChildCount, p);
+                const int n = PanelCall<int>(ipanel, Offsets::kIPanel_GetChildCountVt, p);
                 for (int c = 0; c < n && sp < 64; ++c)
                 {
-                    const unsigned int child = PanelCall<unsigned int>(ipanel, kPanelGetChild, p, c);
+                    const unsigned int child = PanelCall<unsigned int>(ipanel, Offsets::kIPanel_GetChildVt, p, c);
                     if (child)
                         stack[sp++] = child;
                 }
@@ -12848,8 +12859,6 @@ namespace
         }
     }
 
-    constexpr int kPanelGetAbsPos = 10;
-    constexpr int kPanelGetClipRect = 11;
 
     // One line per panel from p up to the root: what VGUI clips the title
     // paint against (abs pos + clip rect are only valid during a paint).
@@ -12860,16 +12869,16 @@ namespace
             for (int depth = 0; p && depth < 12; ++depth)
             {
                 int x = 0, y = 0, w = 0, h = 0, ax = 0, ay = 0, c0 = 0, c1 = 0, c2 = 0, c3 = 0;
-                PanelCall<void, unsigned int, int*, int*>(ipanel, kPanelGetPos, p, &x, &y);
-                PanelCall<void, unsigned int, int*, int*>(ipanel, kPanelGetSize, p, &w, &h);
-                PanelCall<void, unsigned int, int*, int*>(ipanel, kPanelGetAbsPos, p, &ax, &ay);
-                PanelCall<void, unsigned int, int*, int*, int*, int*>(ipanel, kPanelGetClipRect, p,
+                PanelCall<void, unsigned int, int*, int*>(ipanel, Offsets::kIPanel_GetPosVt, p, &x, &y);
+                PanelCall<void, unsigned int, int*, int*>(ipanel, Offsets::kIPanel_GetSizeVt, p, &w, &h);
+                PanelCall<void, unsigned int, int*, int*>(ipanel, Offsets::kIPanel_GetAbsPosVt, p, &ax, &ay);
+                PanelCall<void, unsigned int, int*, int*, int*, int*>(ipanel, Offsets::kIPanel_GetClipRectVt, p,
                     &c0, &c1, &c2, &c3);
-                const char* name = PanelCall<const char*>(ipanel, kPanelGetName, p);
+                const char* name = PanelCall<const char*>(ipanel, Offsets::kIPanel_GetNameVt, p);
                 Game::logMsg("Title HUD chain %s d%d %s vis=%d pos %d,%d size %dx%d abs %d,%d clip %d,%d-%d,%d",
-                    tag, depth, name ? name : "?", PanelCall<bool>(ipanel, kPanelIsVisible, p) ? 1 : 0,
+                    tag, depth, name ? name : "?", PanelCall<bool>(ipanel, Offsets::kIPanel_IsVisibleVt, p) ? 1 : 0,
                     x, y, w, h, ax, ay, c0, c1, c2, c3);
-                p = PanelCall<unsigned int>(ipanel, kPanelGetParent, p);
+                p = PanelCall<unsigned int>(ipanel, Offsets::kIPanel_GetParentVt, p);
             }
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
@@ -12882,8 +12891,8 @@ namespace
     {
         BMVR_TRY
         {
-            PanelCall<void, unsigned int, int*, int*>(ipanel, kPanelGetPos, p, &out[0], &out[1]);
-            PanelCall<void, unsigned int, int*, int*>(ipanel, kPanelGetSize, p, &out[2], &out[3]);
+            PanelCall<void, unsigned int, int*, int*>(ipanel, Offsets::kIPanel_GetPosVt, p, &out[0], &out[1]);
+            PanelCall<void, unsigned int, int*, int*>(ipanel, Offsets::kIPanel_GetSizeVt, p, &out[2], &out[3]);
             return true;
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
@@ -12896,7 +12905,7 @@ namespace
     {
         BMVR_TRY
         {
-            return PanelCall<bool>(ipanel, kPanelIsVisible, p);
+            return PanelCall<bool>(ipanel, Offsets::kIPanel_IsVisibleVt, p);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -12909,18 +12918,18 @@ namespace
     {
         BMVR_TRY
         {
-            const int n = PanelCall<int>(ipanel, kPanelGetChildCount, p);
+            const int n = PanelCall<int>(ipanel, Offsets::kIPanel_GetChildCountVt, p);
             int vis = 0;
             size_t used = 0;
             if (buf && bufLen)
                 buf[0] = 0;
             for (int c = 0; c < n; ++c)
             {
-                const unsigned int child = PanelCall<unsigned int>(ipanel, kPanelGetChild, p, c);
-                const bool v = child && PanelCall<bool>(ipanel, kPanelIsVisible, child);
+                const unsigned int child = PanelCall<unsigned int>(ipanel, Offsets::kIPanel_GetChildVt, p, c);
+                const bool v = child && PanelCall<bool>(ipanel, Offsets::kIPanel_IsVisibleVt, child);
                 if (v)
                     ++vis;
-                const char* name = child ? PanelCall<const char*>(ipanel, kPanelGetName, child) : nullptr;
+                const char* name = child ? PanelCall<const char*>(ipanel, Offsets::kIPanel_GetNameVt, child) : nullptr;
                 if (buf && used + 40 < bufLen && c < 8)
                     used += static_cast<size_t>(snprintf(buf + used, bufLen - used, "%s%s=%d", c ? " " : "", name ? name : "?", v ? 1 : 0));
             }
@@ -12948,21 +12957,21 @@ namespace
             {
                 if (keepCount < 40)
                     keep[keepCount++] = targets[t];
-                unsigned int p = PanelCall<unsigned int>(ipanel, kPanelGetParent, targets[t]);
+                unsigned int p = PanelCall<unsigned int>(ipanel, Offsets::kIPanel_GetParentVt, targets[t]);
                 for (int depth = 0; p && depth < 16 && keepCount < 40 && parentCount < 32; ++depth)
                 {
                     keep[keepCount++] = p;
                     parents[parentCount++] = p;
-                    p = PanelCall<unsigned int>(ipanel, kPanelGetParent, p);
+                    p = PanelCall<unsigned int>(ipanel, Offsets::kIPanel_GetParentVt, p);
                 }
             }
             for (int a = 0; a < parentCount; ++a)
             {
                 const unsigned int parent = parents[a];
-                const int n = PanelCall<int>(ipanel, kPanelGetChildCount, parent);
+                const int n = PanelCall<int>(ipanel, Offsets::kIPanel_GetChildCountVt, parent);
                 for (int c = 0; c < n && count < cap; ++c)
                 {
-                    const unsigned int child = PanelCall<unsigned int>(ipanel, kPanelGetChild, parent, c);
+                    const unsigned int child = PanelCall<unsigned int>(ipanel, Offsets::kIPanel_GetChildVt, parent, c);
                     if (!child)
                         continue;
                     bool kept = false;
@@ -12970,9 +12979,9 @@ namespace
                         kept = keep[k] == child;
                     for (int h = 0; h < count && !kept; ++h)
                         kept = hidden[h] == child;
-                    if (kept || !PanelCall<bool>(ipanel, kPanelIsVisible, child))
+                    if (kept || !PanelCall<bool>(ipanel, Offsets::kIPanel_IsVisibleVt, child))
                         continue;
-                    PanelCall<void>(ipanel, kPanelSetVisible, child, false);
+                    PanelCall<void>(ipanel, Offsets::kIPanel_SetVisibleVt, child, false);
                     hidden[count++] = child;
                 }
             }
@@ -12983,7 +12992,6 @@ namespace
         return count;
     }
 
-    constexpr int kPanelSetSize = 4;
 
     // Sizes p and its parents that are bigger than w x h down to w x h;
     // returns how many were changed (old sizes in sizes[]).
@@ -12995,7 +13003,7 @@ namespace
             for (int depth = 0; p && depth < 12 && count < cap; ++depth)
             {
                 int pw = 0, ph = 0;
-                PanelCall<void, unsigned int, int*, int*>(ipanel, kPanelGetSize, p, &pw, &ph);
+                PanelCall<void, unsigned int, int*, int*>(ipanel, Offsets::kIPanel_GetSizeVt, p, &pw, &ph);
                 bool seen = false;
                 for (int i = 0; i < count && !seen; ++i)
                     seen = panels[i] == p;
@@ -13005,9 +13013,9 @@ namespace
                     sizes[count][0] = pw;
                     sizes[count][1] = ph;
                     ++count;
-                    PanelCall<void, unsigned int, int, int>(ipanel, kPanelSetSize, p, w, h);
+                    PanelCall<void, unsigned int, int, int>(ipanel, Offsets::kIPanel_SetSizeVt, p, w, h);
                 }
-                p = PanelCall<unsigned int>(ipanel, kPanelGetParent, p);
+                p = PanelCall<unsigned int>(ipanel, Offsets::kIPanel_GetParentVt, p);
             }
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
@@ -13027,16 +13035,16 @@ namespace
         int count = 0;
         BMVR_TRY
         {
-            const int n = PanelCall<int>(ipanel, kPanelGetChildCount, p);
+            const int n = PanelCall<int>(ipanel, Offsets::kIPanel_GetChildCountVt, p);
             const int mid = screenW / 2, band = screenW / 20;
             for (int c = 0; c < n && count < cap; ++c)
             {
-                const unsigned int child = PanelCall<unsigned int>(ipanel, kPanelGetChild, p, c);
-                if (!child || !PanelCall<bool>(ipanel, kPanelIsVisible, child))
+                const unsigned int child = PanelCall<unsigned int>(ipanel, Offsets::kIPanel_GetChildVt, p, c);
+                if (!child || !PanelCall<bool>(ipanel, Offsets::kIPanel_IsVisibleVt, child))
                     continue;
                 int x = 0, y = 0, w = 0, h = 0;
-                PanelCall<void, unsigned int, int*, int*>(ipanel, kPanelGetPos, child, &x, &y);
-                PanelCall<void, unsigned int, int*, int*>(ipanel, kPanelGetSize, child, &w, &h);
+                PanelCall<void, unsigned int, int*, int*>(ipanel, Offsets::kIPanel_GetPosVt, child, &x, &y);
+                PanelCall<void, unsigned int, int*, int*>(ipanel, Offsets::kIPanel_GetSizeVt, child, &w, &h);
                 if (w <= 0 || h <= 0)
                     continue;
                 const int cx = x + w / 2;
@@ -13059,7 +13067,7 @@ namespace
         BMVR_TRY
         {
             for (int i = count - 1; i >= 0; --i)
-                PanelCall<void, unsigned int, int, int>(ipanel, kPanelSetSize, panels[i], sizes[i][0], sizes[i][1]);
+                PanelCall<void, unsigned int, int, int>(ipanel, Offsets::kIPanel_SetSizeVt, panels[i], sizes[i][0], sizes[i][1]);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -13071,7 +13079,7 @@ namespace
         BMVR_TRY
         {
             for (int i = 0; i < count; ++i)
-                PanelCall<void>(ipanel, kPanelSetVisible, panels[i], true);
+                PanelCall<void>(ipanel, Offsets::kIPanel_SetVisibleVt, panels[i], true);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -13095,10 +13103,18 @@ namespace
     const char* const kVrSkippedScreenEffects[kScreenFxCount] = { "__ep1introeffect", "__stuneffect", "__ep2stuneffect",
         "__gbxog0" };
 
+    bool MaterialWalkOk()
+    {
+        return BMVR_OFFSET_OK(kIMaterialSystem_FirstMaterialVt) && BMVR_OFFSET_OK(kIMaterialSystem_NextMaterialVt)
+            && BMVR_OFFSET_OK(kIMaterialSystem_InvalidMaterialVt) && BMVR_OFFSET_OK(kIMaterialSystem_GetMaterialVt);
+    }
+
     // Code-made materials are not in FindMaterial's lookup; walk the list.
     int SehFindScreenEffectMaterials(void* matsys, IMaterial** out)
     {
         int found = 0;
+        if (!MaterialWalkOk())
+            return 0;
         BMVR_TRY
         {
             void** vt = *reinterpret_cast<void***>(matsys);
@@ -13134,6 +13150,8 @@ namespace
 
     int SehNumMaterials(void* matsys)
     {
+        if (!BMVR_OFFSET_OK(kIMaterialSystem_GetNumMaterialsVt))
+            return -1;
         BMVR_TRY
         {
             using tNum = int(__thiscall*)(void*);
@@ -13147,6 +13165,8 @@ namespace
 
     void SehSetNoDraw(IMaterial* m, bool on)
     {
+        if (!BMVR_OFFSET_OK(kIMaterial_SetMaterialVarFlagVt))
+            return;
         BMVR_TRY
         {
             using tSetFlag = void(__thiscall*)(IMaterial*, int, bool);
@@ -13268,6 +13288,8 @@ namespace
     // vector, or null.
     void* SehFindVarFloats(IMaterial* m, const char* name, bool vector, float* out)
     {
+        if (!BMVR_OFFSET_OK(kIMaterial_FindVarVt))
+            return nullptr;
         BMVR_TRY
         {
             using tFindVar = void*(__thiscall*)(IMaterial*, const char*, bool*, bool);
@@ -13327,6 +13349,8 @@ namespace
     // $envmaptint as a vector var, or null.
     void* SehFindEnvmapTint(IMaterial* m, float* rgb)
     {
+        if (!BMVR_OFFSET_OK(kIMaterial_FindVarVt) || !BMVR_OFFSET_OK(kIMaterialVar_SetVecValue3Vt))
+            return nullptr;
         BMVR_TRY
         {
             using tFindVar = void*(__thiscall*)(IMaterial*, const char*, bool*, bool);
@@ -13371,6 +13395,8 @@ namespace
 
     bool SehWalkMaterials(void* matsys, EnvmapVisit visit, void* ctx, int* count)
     {
+        if (!MaterialWalkOk())
+            return false;
         BMVR_TRY
         {
             void** vt = *reinterpret_cast<void***>(matsys);
@@ -13615,7 +13641,7 @@ void VR::UpdateTitleHud()
     m_TitleHudActive = false;
     if (!m_IsVREnabled || !m_GameplayEligible || !m_SeenGameplay || PauseUiActive())
         return;
-    if (!m_VguiPanel && m_Game)
+    if (!m_VguiPanel && m_Game && PanelSlotsOk())
         m_VguiPanel = m_Game->GetInterface("vgui2.dll", "VGUI_Panel009");
     if (!m_VguiPanel || !m_Game->m_EngineVGui)
         return;
@@ -13831,12 +13857,12 @@ void VR::LogBootHudChildren()
         {
             for (int c = 0; c < total && c < 24; ++c)
             {
-                const unsigned int child = PanelCall<unsigned int>(m_VguiPanel, kPanelGetChild, p, c);
+                const unsigned int child = PanelCall<unsigned int>(m_VguiPanel, Offsets::kIPanel_GetChildVt, p, c);
                 if (!child)
                     continue;
                 int cb[4] = {};
                 SehPanelBounds(m_VguiPanel, child, cb);
-                const char* name = PanelCall<const char*>(m_VguiPanel, kPanelGetName, child);
+                const char* name = PanelCall<const char*>(m_VguiPanel, Offsets::kIPanel_GetNameVt, child);
                 Game::logMsg("Boot HUD   child %d %s vis=%d bounds %d,%d %dx%d", c, name ? name : "?",
                     SehPanelVisible(m_VguiPanel, child) ? 1 : 0, cb[0], cb[1], cb[2], cb[3]);
             }

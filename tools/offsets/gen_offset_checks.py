@@ -15,11 +15,14 @@ Check kinds (all O(1) at runtime, no image scans):
   FIELD  the game's own registration of the field the constant's comment names:
          `push <offset>; push "m_name"` (datamap) in .text, or a RecvProp
          {char* name; int offset} pair in .data.
-Field constants whose comment names no registered field, vtable slots and
-other small numbers are listed as unchecked (printed, not emitted).
-A vtable slot the mod calls through needs the slot's function RVA as its own
-constant (traced with vtable_slots.py), which is checked here; the call site
-compares the slot with it (AGENTS.md rule 3).
+  SLOT   a vtable slot the mod calls or hooks (SLOTS below: module, class, object offset):
+         the class's vtable is found by its RTTI name, and the masked bytes of the function
+         in the slot must match. A build whose slot holds other code stops the script.
+Field constants whose comment names no registered field and other small numbers
+are listed as unchecked (printed, not emitted).
+Code asks for the result with BMVR_OFFSET_OK(kName) (src/offset_checks.h). An object whose
+class is not the one in SLOTS (it could override the slot) also needs the function's RVA as its
+own constant, compared at the call site (AGENTS.md rule 3).
 
 The module of each RVA constant is in MODULES below: a new RVA constant must be
 added there (the script stops otherwise). Run against the installed game:
@@ -52,7 +55,8 @@ DEFAULT_GAME = os.path.expanduser('~/.local/share/Steam/steamapps/common/Black M
 DLL = {'client': 'bms/bin/client.dll', 'server': 'bms/bin/server.dll', 'engine': 'bin/engine.dll',
        'materialsystem': 'bin/materialsystem.dll', 'shaderapidx9': 'bin/shaderapidx9.dll',
        'vphysics': 'bin/vphysics.dll', 'datacache': 'bin/datacache.dll',
-       'studiorender': 'bin/studiorender.dll'}
+       'studiorender': 'bin/studiorender.dll', 'vgui2': 'bin/vgui2.dll',
+       'vguimatsurface': 'bin/vguimatsurface.dll'}
 
 # Module of every RVA constant in offsets.h (value >= 0x10000, or any value listed here).
 MODULES = {
@@ -101,11 +105,44 @@ MODULES = {
     'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva kStudioCacheVertexDataRva',
     'studiorender': 'kStudioRenderLoadModelRva',
 }
+# Vtable slot constants: 'module class object-offset unit': names. unit = 4 when the constant is a byte
+# offset (0x9C), 1 when it is an index. Trace a new one with vtable_slots.py first.
+SLOTS = {
+    'client ClientModeBlackMesaNormal 0 1': 'kIClientMode_ActivateInGameVGuiContext',
+    'client C_BlackMesaPlayer 0 4': '''kCBasePlayer_GetTeamNumberVt kCBasePlayer_EyePositionVt kCBasePlayer_EyeAnglesVt
+        kC_BaseEntity_GetAbsOriginVt kC_BaseEntity_GetAbsAnglesVt''',
+    'client C_BlackMesaPlayer 8 1': 'kIClientNetworkable_GetClientClassVt',
+    'client C_BaseAnimating 4 4': 'kIClientRenderable_LookupAttachment kIClientRenderable_GetAttachmentVec kIClientRenderable_SetupBones',
+    'client C_BaseAnimating 4 1': 'kIClientRenderable_GetRenderBoundsWorldspace',
+    'server CBaseEntity 0 4': 'kServerEntity_GetDataDescMapVtOff kServerEntity_ObjectCapsVtOff kServerEntity_AcceptInputVtOff',
+    'server CBlackMesaPlayer 0 4': 'kServerPlayer_GetAmmoCountVt',
+    'server CBlackMesaBaseWeapon 0 4': 'kServerWeapon_HasAnyAmmoVt',
+    'engine CVEngineServer 0 1': 'kEngineServer_PEntityOfEntIndexVt',
+    'engine CEngineClient 0 1': 'kIEngineClient_GetLightForPoint',
+    'engine CEngineSoundClient 0 1': 'kIEngineSound_PrecacheSoundVt kIEngineSound_EmitAmbientSoundVt',
+    'materialsystem CMaterialSystem 0 4': 'kIMaterialSystem_GetRenderContext',
+    'materialsystem CMaterialSystem 0 1': '''kIMaterialSystem_FindTextureVt kIMaterialSystem_FindMaterialVt
+        kIMaterialSystem_FirstMaterialVt kIMaterialSystem_NextMaterialVt kIMaterialSystem_InvalidMaterialVt
+        kIMaterialSystem_GetMaterialVt kIMaterialSystem_GetNumMaterialsVt kIMaterialSystem_GetRTFBDimensionsVt kDumpEndFrameVt''',
+    'materialsystem CMaterial 0 1': 'kIMaterial_SetMaterialVarFlagVt kIMaterial_FindVarVt',
+    'materialsystem CMaterialVar 0 1': 'kIMaterialVar_SetVecValue3Vt',
+    'materialsystem CMatRenderContext 0 4': '''kIMatRenderContext_Release kIMatRenderContext_ReadPixels
+        kIMatRenderContext_SetRenderTarget kIMatRenderContext_GetRenderTargetDimensions kIMatRenderContext_DepthRange
+        kIMatRenderContext_Bind kIMatRenderContext_GetViewport kIMatRenderContext_SetHeightClipMode
+        kIMatRenderContext_CopyRenderTargetToTexture''',
+    'vgui2 CInputSystem 0 1': '''kVguiVtInternalCursorMoved kVguiVtInternalMousePressed kVguiVtInternalMouseReleased
+        kVguiVtSetMouseCodeState''',
+    'vgui2 VPanelWrapper 0 1': '''kIPanel_GetPosVt kIPanel_SetSizeVt kIPanel_GetSizeVt kIPanel_GetAbsPosVt kIPanel_GetClipRectVt
+        kIPanel_SetVisibleVt kIPanel_IsVisibleVt kIPanel_GetChildCountVt kIPanel_GetChildVt kIPanel_GetParentVt
+        kIPanel_GetNameVt''',
+    'vguimatsurface CMatSystemSurface 0 1': 'kISurface_DrawFilledRectVt kISurface_DrawTexturedRectVt',
+}
+SLOT_OF = {n: (k.split()[0], k.split()[1], int(k.split()[2]), int(k.split()[3])) for k, names in SLOTS.items() for n in names.split()}
 MODULE_OF = {n: m for m, names in MODULES.items() for n in names.split()}
 # Constants that only feed debug features (PerfLog stats and profiling, BMVR_*_STATS / flare
 # logs): a failed check goes to the VR panel's Debug tab instead of the "VR MOD OUT OF DATE"
 # toast, since players lose nothing. Anything a player sees or feels stays out of this list.
-DEBUG_ONLY = set('''kEngineWorldBatchRva kEngineWorldStaticMeshesRva kPixelVisGetFractionRva
+DEBUG_ONLY = set('''kEngineWorldBatchRva kEngineWorldStaticMeshesRva
     kPixelVisQueryForViewRva kClientFrameStartRva kClientBuildTransformationsRva
     kClientParticleCollectionSimulateRva kClientParticleMgrSimulateRva kLensflareFractionRva'''.split())
 # Bytes the mod itself rewrites at run time (offset from the constant): wildcarded, so the check
@@ -130,7 +167,7 @@ def constants(text):
         if s.startswith('//'):
             comment.append(s)
             continue
-        m = re.match(r'static (?:constexpr|inline) \w+ (k\w+)(\[\d*\])? = (\{[^}]*\}|0x[0-9A-Fa-f]+|\d+);(.*)', s)
+        m = re.match(r'static (?:constexpr|inline) \w+ (k\w+)(\[\d*\])? = (\{[^}]*\}|(?:0x[0-9A-Fa-f]+|\d+)(?: [*/] 4)?);(.*)', s)
         if not m:
             if s and not s.startswith('Offset ') and not s.startswith('"'):
                 comment = []
@@ -146,7 +183,10 @@ def constants(text):
             for k, v in enumerate(vals):
                 out.append((name, k, int(v, 16), ' '.join(comment) + tail))
         else:
-            out.append((name, None, int(val, 0), ' '.join(comment) + tail))
+            num, _, op = val.partition(' ')
+            v = int(num, 0)
+            v = v // 4 if op.startswith('/') else v * 4 if op.startswith('*') else v
+            out.append((name, None, v, ' '.join(comment) + tail))
         comment = []
     return out
 
@@ -229,6 +269,26 @@ def field_sites(pe, name):
     return out
 
 
+def slot_check(pe, cls, objoff, slot):
+    """(vtable rva, masked bytes) of the function in the slot of class cls, or (None, why)"""
+    from vtable_slots import vtables   # it imports this module
+    found = [(vt, n) for off, vt, n in vtables(pe, cls) if off == objoff]
+    if len(found) != 1:
+        return None, f'{len(found)} vtables of {cls} at object offset {objoff}'
+    vt, n = found[0]
+    if slot >= n:
+        return None, f'{cls} has only {n} slots'
+    raw, mask = masked(pe, u32(pe, vt + slot * 4) - pe.base, 48)
+    # A short function ends before the window does: what follows is another one.
+    end = re.search(rb'(?:\xc3|\xc2.\x00)(?=\xcc|\x55\x8b\xec|\x56\x8b\xf1)', raw[5:], re.S)
+    if end:
+        raw, mask = raw[:5 + end.end()], mask[:5 + end.end()]
+    elif b'\xcc\xcc\xcc' in raw:
+        n = raw.index(b'\xcc\xcc\xcc')
+        raw, mask = raw[:n], mask[:n]
+    return vt, hexpat(raw, mask)
+
+
 def fingerprint(pe):
     e = struct.unpack_from('<I', pe.d, 0x3C)[0]
     ts = struct.unpack_from('<I', pe.d, e + 8)[0]
@@ -247,12 +307,22 @@ def build_id(game):
 
 def collect(pes, consts, refs):
     """Checks of one build. consts: (name, idx, value in this build, comment); refs: C++ text per constant."""
-    entries, unchecked, errors, warnings = [], [], [], []
+    entries, unchecked, errors, warnings, slots = [], [], [], [], {}
     for (name, idx, val, comment), ref in zip(consts, refs):
         if name in NOT_OFFSETS:
             continue
         dbg = ', true' if name in DEBUG_ONLY else ''
         label = name + (f'[{idx}]' if idx is not None else '')
+        if name in SLOT_OF:
+            mod, cls, objoff, unit = SLOT_OF[name]
+            vt, pat = slot_check(pes[mod], cls, objoff, val // unit)
+            if vt is None:
+                errors.append(f'{label}: {pat}')
+                continue
+            slots[name] = pat
+            entries.append(f'    {{ "{mod}.dll", "{label}", OffsetCheckKind::Slot, {val // unit}, {vt:#x}, {objoff}, '
+                           f'"{pat}", ".?AV{cls}@@"{dbg} }},')
+            continue
         # Small DLLs (datacache) have functions below 0x10000: listed in MODULES = an RVA.
         if val >= 0x10000 or name in MODULE_OF:
             mod = MODULE_OF.get(name)
@@ -303,7 +373,7 @@ def collect(pes, consts, refs):
                 break
         if not done:
             unchecked.append(f'{label} = {val:#x}' + (f' (comment names {", ".join(fields)}, none registered at that offset)' if fields else ''))
-    return entries, unchecked, errors, warnings
+    return entries, unchecked, errors, warnings, slots
 
 
 def map_alt(pes, alt, consts, sigs):
@@ -369,7 +439,8 @@ def main():
                for n in sorted(set(MODULE_OF) - {c[0] for c in consts})]
     errors += [f'{n}: remapped per build, so it must be `static inline`, not constexpr, in offsets.h'
                for n in sorted({c[0] for c in consts} & set(MODULE_OF)) if re.search(rf'static constexpr \w+ {n}\b', text)]
-    entries, unchecked, errs, warnings = collect(pes, consts, refs)
+    errors += [f'{n}: in SLOTS but not found in offsets.h' for n in sorted(set(SLOT_OF) - {c[0] for c in consts})]
+    entries, unchecked, errs, warnings, slots = collect(pes, consts, refs)
     errors += errs
     builds = [(bid, pes, entries, [])]
     for abid, folder in alts:
@@ -378,9 +449,11 @@ def main():
         errors += [f'build {abid}: {e}' for e in errs]
         if errs:
             continue
-        aentries, aunchecked, errs, awarn = collect(ape, aconsts, [f'{c[2]:#x}' for c in aconsts])
+        aentries, aunchecked, errs, awarn, aslots = collect(ape, aconsts, [f'{c[2]:#x}' for c in aconsts])
         errors += [f'build {abid}: {e}' for e in errs]
         warnings += [f'build {abid}: {w}' for w in awarn]
+        errors += [f'build {abid}: {n}: the slot holds other code than in build {bid} (vtable_slots.py)'
+                   for n in sorted(slots) if n in aslots and aslots[n] != slots[n]]
         # A field registered at our offset in the newest build but not in this one = it moved.
         errors += [f'build {abid}: field differs from build {bid}: {u}' for u in aunchecked if u not in unchecked]
         builds.append((abid, ape, aentries, rows))

@@ -277,7 +277,8 @@ namespace
         BMVR_TRY
         {
             const Variant empty{ { 0, 0, 0 }, 0xFFFFFFFFu, 0 };
-            reinterpret_cast<tAcceptInput>(Vfn(ent, Offsets::kServerEntity_AcceptInputVtOff))(ent, input, player, player, empty, 3);
+            if (BMVR_OFFSET_OK(kServerEntity_AcceptInputVtOff))
+                reinterpret_cast<tAcceptInput>(Vfn(ent, Offsets::kServerEntity_AcceptInputVtOff))(ent, input, player, player, empty, 3);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
@@ -289,7 +290,8 @@ namespace
         BMVR_TRY
         {
             const Variant empty{ { 0, 0, 0 }, 0xFFFFFFFFu, 0 };
-            ok = reinterpret_cast<tAcceptInput>(Vfn(ent, Offsets::kServerEntity_AcceptInputVtOff))(ent, input, player, player, empty, 3);
+            ok = BMVR_OFFSET_OK(kServerEntity_AcceptInputVtOff)
+                && reinterpret_cast<tAcceptInput>(Vfn(ent, Offsets::kServerEntity_AcceptInputVtOff))(ent, input, player, player, empty, 3);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
         return ok;
@@ -303,7 +305,8 @@ namespace
         int caps = 0;
         BMVR_TRY
         {
-            caps = reinterpret_cast<int(__thiscall*)(void*)>(Vfn(ent, Offsets::kServerEntity_ObjectCapsVtOff))(ent);
+            if (BMVR_OFFSET_OK(kServerEntity_ObjectCapsVtOff))
+                caps = reinterpret_cast<int(__thiscall*)(void*)>(Vfn(ent, Offsets::kServerEntity_ObjectCapsVtOff))(ent);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { caps = 0; }
         return caps;
@@ -316,6 +319,8 @@ namespace
     // old hold-Use keep the map's value.
     void SendSetPosition(void* ent, void* player, float pos)
     {
+        if (!BMVR_OFFSET_OK(kServerEntity_AcceptInputVtOff))
+            return;
         BMVR_TRY
         {
             float* speed = reinterpret_cast<float*>(static_cast<char*>(ent) + g_Fields.speed);

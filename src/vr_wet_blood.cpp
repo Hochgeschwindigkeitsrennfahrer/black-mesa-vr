@@ -201,6 +201,8 @@ namespace
 
     void* FindVar(void* material, const char* name)
     {
+        if (!BMVR_OFFSET_OK(kIMaterial_FindVarVt))
+            return nullptr;
         BMVR_TRY
         {
             using tFindVar = void*(__thiscall*)(void*, const char*, bool*, bool);
