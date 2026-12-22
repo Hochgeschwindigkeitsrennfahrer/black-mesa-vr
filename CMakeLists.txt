@@ -106,6 +106,25 @@ add_custom_target(bmvr_seh_guards
   VERBATIM
 )
 add_dependencies(d3d9 bmvr_seh_guards)
+# offsets.h changed without regenerating the boot check table is a build error.
+option(BMVR_ALLOW_STALE_OFFSETS "Local experiments only: warn instead of stopping on a stale offsets_checks.inc" OFF)
+add_custom_target(bmvr_offset_table
+  COMMAND "${CMAKE_COMMAND}" -DSRC_DIR=${ROOT}/src -DALLOW_STALE=${BMVR_ALLOW_STALE_OFFSETS}
+          -P "${ROOT}/tools/check_offset_table.cmake"
+  COMMENT "BMVR: check the offset table"
+  VERBATIM
+)
+add_dependencies(d3d9 bmvr_offset_table)
+# New copy-pasted code is a warning, never an error (skipped without Python).
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_custom_target(bmvr_duplicates
+    COMMAND "${Python3_EXECUTABLE}" -I "${ROOT}/tools/find_duplicates.py" --new
+    COMMENT "BMVR: check for new duplicate code"
+    VERBATIM
+  )
+  add_dependencies(d3d9 bmvr_duplicates)
+endif()
 set_target_properties(d3d9 PROPERTIES
   OUTPUT_NAME "d3d9"
   PREFIX ""

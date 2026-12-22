@@ -58,7 +58,7 @@ Docs (READMEs, config example, screenshots) need not follow every change; they g
    are lost"). Unsure whether players want it: put it behind a row, default to the old behaviour, ask testers.
 7. **A switch turned off "for now"** gets a `TODO` naming what turns it back on, and a line in the commit message.
 8. **Change behaviour in one place.** Before fixing a code path, find its copies (`python3 -I tools/find_duplicates.py`,
-   `--mode ident` for renamed copies) and merge them into one helper. Existing helpers, use instead of re-deciding:
+   `--mode ident` for renamed copies) and merge them into one helper. The build warns about new copies. Existing helpers, use instead of re-deciding:
 
    | Decision | Helper |
    |---|---|

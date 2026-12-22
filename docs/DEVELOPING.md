@@ -29,7 +29,10 @@ ninja -C build-beta-helper    # build-beta-helper/OpenXRHelper64.exe (64-bit Ope
 ```
 
 A full DLL build compiles all of DXVK and takes a few minutes; after that ninja rebuilds only what changed. The build
-fails on a bare `__try` (use `BMVR_TRY`, see `AGENTS.md`). If you move or rename a build directory, configure it
+fails on a bare `__try` (use `BMVR_TRY`, see `AGENTS.md`) and when a constant in `offsets.h` changed without
+regenerating `offsets_checks.inc` (§4; for a local experiment configure with `-DBMVR_ALLOW_STALE_OFFSETS=ON`, never for a
+build you share). It warns about new copy-pasted code: merge it, or accept a copy that should stay with
+`python3 -I tools/find_duplicates.py --update-baseline` (the check is skipped without Python 3). If you move or rename a build directory, configure it
 again with `cmake --fresh`: CMake keeps absolute paths.
 
 **Windows:** Visual Studio 2022 with CMake:
@@ -136,7 +139,7 @@ ninja -C build-beta d3d9
 
 Boot the game (or a headless run with `+map`) and check `Offset checks <dll>: N/N ok` for every module. Anything listed
 as ambiguous or not found must be fixed before release. Every new address belongs in `src/offsets.h`; run
-`gen_offset_checks.py` after adding one.
+`gen_offset_checks.py` after adding or changing any constant (the build stops until you do).
 
 **One DLL, several game builds.** `offsets.h` holds the addresses of the newest supported build (now public beta
 27526170). `offsets_checks.inc` also holds, for each older build given with `--alt` (now stable 26768221), its
