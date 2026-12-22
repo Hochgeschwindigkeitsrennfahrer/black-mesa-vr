@@ -10,7 +10,7 @@ approaches, read before reviving one), `README.md` (player docs).
 
 | Path | What |
 |---|---|
-| `src/` | Mod code: `dllmain`, `game` (interfaces), `hooks`, `vr*` (stereo, input, hands, wheel, panel), `sdk/`. `offsets.h` = every RVA/field offset for the current game build |
+| `src/` | Mod code: `dllmain`, `game` (interfaces), `hooks`, `vr*` (stereo, input, hands, wheel, panel), `sdk/`. `offsets.h` = every RVA/field offset, for the newest supported game build; older builds are remapped at startup (`docs/DEVELOPING.md` §4) |
 | `OpenXRHelper64/` | x64 helper (OpenXR session). Protocol `src/openxr_bridge_protocol.h` is shared with the DLL: change both together |
 | `third_party/l4d2vr/dxvk_new` | DXVK fork; only files in `tools/dxvk_sources.txt` are built. Upgrades: `docs/DXVK-UPGRADE.md` |
 | `L4D2VR/` | Include shims only, no new code |

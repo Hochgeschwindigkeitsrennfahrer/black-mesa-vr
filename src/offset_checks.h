@@ -33,8 +33,33 @@ struct OffsetModuleFingerprint
     uint32_t sizeOfImage;
 };
 
+// An address that differs from offsets.h in an older supported build.
+struct OffsetRemap
+{
+    const char* module;
+    const char* name;
+    void* target;       // the Offsets:: constant (int or uint32_t); null = an Offset{} default
+    uint32_t newest;    // its value in offsets.h when the table was generated
+    uint32_t value;     // this build's address
+};
+
+struct OffsetBuild
+{
+    const char* build;                           // Steam buildid
+    const OffsetModuleFingerprint* fingerprints; // same modules, same order in every build
+    const OffsetCheck* checks;
+    size_t checkCount;
+    const OffsetRemap* remaps;                   // null for the newest build (offsets.h itself)
+    size_t remapCount;
+};
+
 namespace bmvr
 {
+    // Recognises the build of every loaded game DLL and points the Offsets:: constants at it.
+    // Cheap after the first time; safe to call from any thread, before any use of an address.
+    void SelectGameBuild();
+    // An offsets.h address (newest build) -> the same address in the running build of `module`.
+    int BuildRva(const char* module, int newestRva);
     // Checks every module from the table that is loaded and not checked yet (server.dll
     // only exists once a map is loading, so call again from LevelInit). Failures are
     // logged by name and counted in Game::noteMissingOffset (the in-headset toast, or the

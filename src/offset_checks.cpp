@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -115,7 +116,13 @@ namespace
         return "unknown check";
     }
 
-    bool g_Checked[sizeof(kOffsetFingerprints) / sizeof(kOffsetFingerprints[0])]{};
+    constexpr size_t kBuilds = sizeof(kOffsetBuilds) / sizeof(kOffsetBuilds[0]);
+    constexpr size_t kModules = kOffsetModuleCount;
+    bool g_Checked[kModules]{};
+    std::recursive_mutex g_BuildMutex;
+    int g_ModuleBuild[kModules];         // index in kOffsetBuilds, valid once g_ModuleKnown
+    bool g_ModuleKnown[kModules]{};      // the DLL was loaded and recognised (or scored)
+    bool g_ModuleExact[kModules]{};      // by its fingerprint
 
     std::string Fingerprint(uintptr_t base, const OffsetModuleFingerprint& fp, bool& same)
     {
@@ -132,10 +139,121 @@ namespace
             static_cast<unsigned>(nt->OptionalHeader.SizeOfImage));
         return buf;
     }
+
+    // Points the constants of one module at build b. Values are written as a whole dword each.
+    void ApplyBuild(size_t m, size_t b)
+    {
+        // The newest build's own value first: a module can go from a provisional build to the real one.
+        for (size_t other = 0; other < kBuilds; ++other)
+        {
+            if (other == b)
+                continue;
+            for (size_t i = 0; i < kOffsetBuilds[other].remapCount; ++i)
+            {
+                const OffsetRemap& r = kOffsetBuilds[other].remaps[i];
+                if (r.target && _stricmp(r.module, kOffsetBuilds[0].fingerprints[m].module) == 0)
+                    *static_cast<volatile uint32_t*>(r.target) = r.newest;
+            }
+        }
+        for (size_t i = 0; i < kOffsetBuilds[b].remapCount; ++i)
+        {
+            const OffsetRemap& r = kOffsetBuilds[b].remaps[i];
+            if (r.target && _stricmp(r.module, kOffsetBuilds[0].fingerprints[m].module) == 0)
+                *static_cast<volatile uint32_t*>(r.target) = r.value;
+        }
+    }
+
+    // An unknown DLL (a game update): the supported build most of whose checks still pass.
+    size_t NearestBuild(size_t m, uintptr_t base)
+    {
+        size_t best = 0;
+        int bestOk = -1;
+        for (size_t b = 0; b < kBuilds; ++b)
+        {
+            int ok = 0;
+            for (size_t i = 0; i < kOffsetBuilds[b].checkCount; ++i)
+            {
+                const OffsetCheck& c = kOffsetBuilds[b].checks[i];
+                if (_stricmp(c.module, kOffsetBuilds[b].fingerprints[m].module) == 0 && RunCheck(base, c).empty())
+                    ++ok;
+            }
+            if (ok > bestOk)
+            {
+                bestOk = ok;
+                best = b;
+            }
+        }
+        return best;
+    }
+}
+
+void bmvr::SelectGameBuild()
+{
+    std::lock_guard<std::recursive_mutex> lock(g_BuildMutex);
+    static int s_provisional = -1;
+    for (size_t m = 0; m < kModules; ++m)
+    {
+        if (g_ModuleKnown[m])
+            continue;
+        const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(kOffsetBuilds[0].fingerprints[m].module));
+        if (!base)
+            continue;
+        size_t build = kBuilds;
+        int matches = 0;
+        for (size_t b = 0; b < kBuilds; ++b)
+        {
+            bool same = false;
+            Fingerprint(base, kOffsetBuilds[b].fingerprints[m], same);
+            if (!same)
+                continue;
+            ++matches;
+            if (build == kBuilds)
+                build = b;
+        }
+        g_ModuleExact[m] = matches > 0;
+        if (!matches)
+            build = NearestBuild(m, base);
+        ApplyBuild(m, build);
+        g_ModuleBuild[m] = static_cast<int>(build);
+        g_ModuleKnown[m] = true;
+        if (matches == 1 && s_provisional != static_cast<int>(build))
+        {
+            // This DLL exists in one build only: DLLs that load later (server.dll) are most likely
+            // from it too, so nothing sees another build's address in between.
+            s_provisional = static_cast<int>(build);
+            for (size_t later = 0; later < kModules; ++later)
+            {
+                if (!g_ModuleKnown[later])
+                    ApplyBuild(later, build);
+            }
+            Game::logMsg("Game build %s (from %s)", kOffsetBuilds[build].build, kOffsetBuilds[0].fingerprints[m].module);
+        }
+    }
+}
+
+int bmvr::BuildRva(const char* module, int newestRva)
+{
+    SelectGameBuild();
+    std::lock_guard<std::recursive_mutex> lock(g_BuildMutex);
+    for (size_t m = 0; m < kModules; ++m)
+    {
+        if (!g_ModuleKnown[m] || _stricmp(kOffsetBuilds[0].fingerprints[m].module, module) != 0)
+            continue;
+        const OffsetBuild& b = kOffsetBuilds[g_ModuleBuild[m]];
+        for (size_t i = 0; i < b.remapCount; ++i)
+        {
+            // Offset{} rows only: an Offsets:: constant already holds the running build's address.
+            if (!b.remaps[i].target && b.remaps[i].newest == static_cast<uint32_t>(newestRva)
+                && _stricmp(b.remaps[i].module, module) == 0)
+                return static_cast<int>(b.remaps[i].value);
+        }
+    }
+    return newestRva;
 }
 
 void bmvr::VerifyGameOffsets()
 {
+    SelectGameBuild();
     // Test only: BMVR_TEST_MISSING_HOOKS=<gameplay>,<debug> adds that many fake missing offsets, to
     // check the out-of-date toast and the Debug tab alert headless.
     static bool s_testInjected = false;
@@ -154,20 +272,22 @@ void bmvr::VerifyGameOffsets()
                 Game::noteMissingOffset(("test debug " + std::to_string(i)).c_str(), true);
         }
     }
-    const size_t nModules = sizeof(kOffsetFingerprints) / sizeof(kOffsetFingerprints[0]);
-    for (size_t m = 0; m < nModules; ++m)
+    std::lock_guard<std::recursive_mutex> lock(g_BuildMutex);
+    for (size_t m = 0; m < kModules; ++m)
     {
-        if (g_Checked[m])
+        if (g_Checked[m] || !g_ModuleKnown[m])
             continue;
-        const OffsetModuleFingerprint& fp = kOffsetFingerprints[m];
+        const OffsetBuild& build = kOffsetBuilds[g_ModuleBuild[m]];
+        const OffsetModuleFingerprint& fp = build.fingerprints[m];
         const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(fp.module));
         if (!base)
             continue;
         g_Checked[m] = true;
         const DWORD t0 = GetTickCount();
         int total = 0, failed = 0;
-        for (const OffsetCheck& c : kOffsetChecks)
+        for (size_t i = 0; i < build.checkCount; ++i)
         {
+            const OffsetCheck& c = build.checks[i];
             if (_stricmp(c.module, fp.module) != 0)
                 continue;
             ++total;
@@ -179,11 +299,23 @@ void bmvr::VerifyGameOffsets()
                 c.name, c.module, c.value, why.c_str());
             Game::noteMissingOffset((std::string("offset ") + c.name).c_str(), c.debugOnly);
         }
+        // offsets.h edited without regenerating the table: the remap would put back an old address.
+        for (size_t i = 0; i < build.remapCount; ++i)
+        {
+            const OffsetRemap& r = build.remaps[i];
+            if (r.target && _stricmp(r.module, fp.module) == 0
+                && *static_cast<const volatile uint32_t*>(r.target) != r.value)
+            {
+                ++failed;
+                Game::logMsg("Offset remap FAILED: %s", r.name);
+                Game::noteMissingOffset((std::string("offset ") + r.name).c_str());
+            }
+        }
         bool same = false;
         const std::string have = Fingerprint(base, fp, same);
         Game::logMsg("Offset checks %s: %d/%d ok (%u ms); module %s game build %s it was ported for (%s)",
             fp.module, total - failed, total, static_cast<unsigned>(GetTickCount() - t0),
-            same ? "IS the" : "is NOT the", kOffsetChecksGameBuild, have.c_str());
+            g_ModuleExact[m] ? "IS the" : "is NOT the", build.build, have.c_str());
         bmvr::session::Line("offsets").Str("module", fp.module).Int("ok", total - failed).Int("total", total);
     }
 }

@@ -111,7 +111,7 @@ Fake runtime keys (metres, x forward, y left, z up; pitch yaw roll in degrees): 
 flashlight select back next prev weaponmenu sprint gripleft; held until the next `buttons` line).
 
 **Environment:** `BMVR_DLL` (your build; default the installed one), `BMVR_CONFIG_SET="Key=Value ..."` (config
-overrides), `BMVR_EYE_SIZE="w h"` (default PS VR2's 2884×2940), `BMVR_FAKE_FOV`, `BMVR_W`/`BMVR_H` (window,
+overrides), `BMVR_GAME_LOWER=<dir>` (run another copy of the game, e.g. an older build), `BMVR_EYE_SIZE="w h"` (default PS VR2's 2884×2940), `BMVR_FAKE_FOV`, `BMVR_W`/`BMVR_H` (window,
 default 1920×1080), `BMVR_KEEP_UPPER=1` (keep what the game wrote), `BMVR_PUT="src:game/relative/dst"` (extra files;
 no spaces in paths). `BMVR_SETTINGS=live` uses your current game settings; the other profiles (`vr`, `flat`) come from a
 settings-switching launcher that is not part of this repo. `tools/headless/bm-restore <capture>-state.txt <outdir>`
@@ -130,13 +130,26 @@ layout: `bin/engine.dll`, `bin/materialsystem.dll`, `bin/shaderapidx9.dll`, `bms
 ```sh
 python3 -I tools/offsets/port_offsets.py --old <old dll folder>           # dry run: read PROBLEMS and layout gates
 python3 -I tools/offsets/port_offsets.py --old <old dll folder> --write
-python3 -I tools/offsets/gen_offset_checks.py                             # regenerate src/offsets_checks.inc
+python3 -I tools/offsets/gen_offset_checks.py --alt <buildid>=<dll folder>  # regenerate src/offsets_checks.inc
 ninja -C build-beta d3d9
 ```
 
 Boot the game (or a headless run with `+map`) and check `Offset checks <dll>: N/N ok` for every module. Anything listed
 as ambiguous or not found must be fixed before release. Every new address belongs in `src/offsets.h`; run
 `gen_offset_checks.py` after adding one.
+
+**One DLL, several game builds.** `offsets.h` holds the addresses of the newest supported build (now public beta
+27526170). `offsets_checks.inc` also holds, for each older build given with `--alt` (now stable 26768221), its
+fingerprints, checks and the addresses that differ. At startup `bmvr::SelectGameBuild` recognises each game DLL and
+switches the `static inline` constants and the `Offset{}` defaults to that build (`Game build ...` in the log; an unknown
+DLL gets the nearest build and the usual out-of-date message). So:
+- A new address goes into `offsets.h` as `static inline`, on one line, with its value in the **newest** build; the
+  generator finds it in the older ones and stops when it cannot. You need the DLLs of every supported build (above) to
+  regenerate. An address traced in the older build: port it first.
+- Never copy such a constant into a `constexpr` or an early static. Field offsets and vtable slots stay `constexpr`: they
+  must be equal in all supported builds (the generator checks the registered fields, `port_offsets.py` the vtable lengths).
+- Drop a build with `--drop-alt` once nobody runs it.
+- Test on each build: `BMVR_GAME_LOWER=<copy of the older game>` runs the headless harness on it.
 
 **New addresses and vtable slots are traced, never guessed** (AGENTS.md rule 3). For a slot:
 

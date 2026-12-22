@@ -19837,6 +19837,7 @@ void Hooks::EnsureServerFlashlightHook()
     HMODULE server = GetModuleHandleA("server.dll");
     if (!server)
         return;
+    bmvr::VerifyGameOffsets();   // server.dll's build, before the first patch
     auto* p = reinterpret_cast<unsigned char*>(server) + Offsets::kCBasePlayer_ImpulseCommands;
     MEMORY_BASIC_INFORMATION mbi{};
     if (!VirtualQuery(p, &mbi, sizeof(mbi)) || !(mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
@@ -20666,6 +20667,9 @@ void Hooks::EnsureWeaponShootOriginHooks()
     static bool s_done = false;
     if (s_done)
         return;
+    // server.dll loads at its own moment (LevelInit is not always hooked): pick its build and check
+    // its offsets before the hooks below patch it.
+    bmvr::VerifyGameOffsets();
     HMODULE client = GetModuleHandleA("client.dll");
     if (client && !hkClientWeaponShootPosition.pTarget)
     {
@@ -21077,6 +21081,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
                 + Offsets::kCBasePlayer_Weapon_ShootPosition;
         }
     }
+    bmvr::VerifyGameOffsets();   // server.dll came in after the check above
     const bool vfxDone = EnsureWeaponVfxHooks();
     s_done = vfxDone
         && hkClientWeaponShootPosition.pTarget && hkGetAttachmentVec.pTarget
@@ -23591,10 +23596,12 @@ void bmvr::InstallEarlyFramebufferHook()
     if (!TryHmdFramebuffer())
         return;
 
-    int off = SigScanner::VerifyOffset("materialsystem.dll", 0x53EF0,
+    // The addresses in the newest build, mapped to the running one (as Offset{} does).
+    const int gbdRva = bmvr::BuildRva("materialsystem.dll", 0x53EF0);
+    int off = SigScanner::VerifyOffset("materialsystem.dll", gbdRva,
         "55 8B EC 8B 0D ? ? ? ? 8B 01 8B 80 58 04 00 00 5D FF E0");
     if (off < 0)
-        off = SigScanner::VerifyOffset("MaterialSystem.dll", 0x53EF0,
+        off = SigScanner::VerifyOffset("MaterialSystem.dll", gbdRva,
             "55 8B EC 8B 0D ? ? ? ? 8B 01 8B 80 58 04 00 00 5D FF E0");
     if (off == -1)
     {
@@ -23602,7 +23609,7 @@ void bmvr::InstallEarlyFramebufferHook()
         return;
     }
     if (off == 0)
-        off = 0x53EF0;
+        off = gbdRva;
     void* target = reinterpret_cast<uint8_t*>(mat) + off;
     if (Hooks::hkGetBackBufferDimensions.createHook(target, &Hooks::dGetBackBufferDimensions) != 0
         || Hooks::hkGetBackBufferDimensions.enableHook() != 0)
@@ -23619,7 +23626,9 @@ void bmvr::InstallEarlyFramebufferHook()
         Log("GetScreenSize: engine.dll not loaded yet");
         return;
     }
-    int screenOff = SigScanner::VerifyOffset("engine.dll", 0xA6DC0,
+    const int screenRva = bmvr::BuildRva("engine.dll", 0xA6E00);
+    const int aspectRva = bmvr::BuildRva("engine.dll", 0x1016B0);
+    int screenOff = SigScanner::VerifyOffset("engine.dll", screenRva,
         "55 8B EC 8B 0D ? ? ? ? 56 8B 01 FF 90 9C 01 00 00");
     if (screenOff == -1)
     {
@@ -23627,7 +23636,7 @@ void bmvr::InstallEarlyFramebufferHook()
         return;
     }
     if (screenOff == 0)
-        screenOff = 0xA6DC0;
+        screenOff = screenRva;
     void* screenTarget = reinterpret_cast<uint8_t*>(eng) + screenOff;
     if (!Hooks::hkGetScreenSize.pTarget)
     {
@@ -23641,14 +23650,14 @@ void bmvr::InstallEarlyFramebufferHook()
     }
     if (!Hooks::hkGetScreenAspectRatio.pTarget)
     {
-        int aspectOff = SigScanner::VerifyOffset("engine.dll", 0x101670,
+        int aspectOff = SigScanner::VerifyOffset("engine.dll", aspectRva,
             "55 8B EC 8B 0D ? ? ? ? 83 EC 0C 81 F9 ? ? ? ? 75 16 F3 0F 10 0D");
         if (aspectOff == -1)
             Log("GetScreenAspectRatio signature not found");
         else
         {
             if (aspectOff == 0)
-                aspectOff = 0x101670;
+                aspectOff = aspectRva;
             void* aspectTarget = reinterpret_cast<uint8_t*>(eng) + aspectOff;
             if (Hooks::hkGetScreenAspectRatio.createHook(aspectTarget, &Hooks::dGetScreenAspectRatio) != 0
                 || Hooks::hkGetScreenAspectRatio.enableHook() != 0)

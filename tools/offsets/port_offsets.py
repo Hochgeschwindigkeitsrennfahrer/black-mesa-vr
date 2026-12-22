@@ -19,7 +19,7 @@ What it does:
      classes whose vtable length changed (then check slots the mod calls), and datamap
      (push offset; push "m_name") fields whose offset changed.
 Anything not unique is listed under PROBLEMS and is never written. Then regenerate the checks
-(gen_offset_checks.py), build, and boot the game: the log line `Offset checks <dll>: N/N ok`.
+(gen_offset_checks.py, with --alt for every older build the mod keeps supporting), build, and boot the game: the log line `Offset checks <dll>: N/N ok`.
 """
 import argparse
 import collections
@@ -54,6 +54,16 @@ def map_code(o, n, old, before=0, lens=(96, 64, 48, 32, 24, 16)):
             best = min(hits, key=lambda h: abs(h + before - old))
             return best + before, f'nearest of {len(hits)}@{L} (CHECK)'
     return None, 'no match'
+
+
+def map_rva(o, n, old, mid):
+    """map_code with the window that fits: around the address for mid-function sites, then from the
+    address itself (a window that starts inside an instruction disassembles wrong, so its branch
+    targets are not masked), and the other way round for function starts."""
+    r, why = map_code(o, n, old, before=24 if mid else 0)
+    if r is None:
+        r, why = map_code(o, n, old, before=0 if mid else 24)
+    return r, why
 
 
 def map_data(o, n, old, maxsites=40):
@@ -123,7 +133,7 @@ def main():
 
     print('== RVA constants')
     for name, idx, val, _ in gen.constants(text):
-        if val < 0x10000:
+        if (val < 0x10000 and name not in gen.MODULE_OF) or name in gen.NOT_OFFSETS:
             continue
         label = name + (f'[{idx}]' if idx is not None else '')
         mod = gen.MODULE_OF.get(name)
@@ -133,9 +143,7 @@ def main():
         o, n = old[mod], new[mod]
         if in_text(o, val):
             mid = bool(gen.MID.search(name)) or idx is not None
-            r, why = map_code(o, n, val, before=24 if mid else 0)
-            if r is None and not mid:
-                r, why = map_code(o, n, val, before=24)
+            r, why = map_rva(o, n, val, mid)
         else:
             votes, nsites = map_data(o, n, val)
             if votes:
@@ -153,19 +161,15 @@ def main():
 
     print('== Signature Offset{} entries')
     sig_changes = {}
-    for m in re.finditer(r'Offset\s+(\w+)\{\s*"([\w.]+)",\s*(0x[0-9A-Fa-f]+),\s*((?:"[^"]*"\s*)+)(?:,\s*(-?\w+))?', text):
-        name, dll, off, sig, so = m.groups()
-        mod = dll.lower().replace('.dll', '')
-        off = int(off, 16)
-        so = int(so, 0) if so and so not in ('true', 'false') else 0
-        toks = ' '.join(re.findall(r'"([^"]*)"', sig)).split()
-        rx = b''.join(b'.' if t in ('?', '??') else re.escape(bytes([int(t, 16)])) for t in toks)
-        t = new[mod].text()
-        hits = [x.start() + t[1] + so for x in re.finditer(rx, new[mod].d[t[3]:t[3] + t[4]], re.S)]
+    for name, mod, off, sig, so in gen.signatures(text):
+        hits = gen.sig_hits(new[mod], sig, so)
         r, why = map_code(old[mod], new[mod], off, before=24)
         ok = r in hits if r is not None else len(hits) == 1
         target = r if r is not None else (hits[0] if len(hits) == 1 else None)
         print(f'  {name:34s} {mod:8s} {off:#x} -> {target if target is None else hex(target)}  sig matches {len(hits)}, map {why}')
+        if len(hits) == 1 and not ok:
+            # The old default was stale (the mod's scan found the signature at startup).
+            ok, target = True, hits[0]
         if not ok or target is None:
             problems.append(f'Offset {name}: signature matches {len(hits)}, map {why}')
             continue
@@ -204,7 +208,7 @@ def main():
         if k != 1:
             print(f'  could not rewrite {name}[{idx}] ({k} matches)')
     for name, (ov, nv) in sig_changes.items():
-        text, k = re.subn(rf'(Offset {name}\{{ "[\w.]+", )0x{ov:X},', lambda x: f'{x.group(1)}0x{nv:X},', text, flags=re.I)
+        text, k = re.subn(rf'(Offset {name}\{{\s*"[\w.]+", )0x{ov:X},', lambda x: f'{x.group(1)}0x{nv:X},', text, flags=re.I)
         if k != 1:
             print(f'  could not rewrite Offset {name}')
     open(path, 'w', newline='\n').write(text)

@@ -24,7 +24,15 @@ compares the slot with it (AGENTS.md rule 3).
 The module of each RVA constant is in MODULES below: a new RVA constant must be
 added there (the script stops otherwise). Run against the installed game:
 
-    python3 -I tools/offsets/gen_offset_checks.py [--game "<Black Mesa dir>"]
+    python3 -I tools/offsets/gen_offset_checks.py [--game "<Black Mesa dir>"] --alt <buildid>=<dir> ...
+
+One mod DLL supports several game builds: offsets.h holds the addresses of the newest one
+(--game), and each --alt names an older build and a folder with its DLLs (game layout). For an
+older build the table gets its own fingerprints and checks plus a remap row per address that
+moved (offsets.h value -> that build's value), found by matching the code of both builds; the
+mod picks the build per DLL at startup (src/offset_checks.cpp). Field offsets and vtable slots
+are not remapped: the script stops when a registered field differs. Dropping a build = leaving
+out its --alt, which has to be said with --drop-alt.
 
 Regenerate after every port (tools/offsets/port_offsets.py) and whenever an
 offset constant is added or changed; the runtime check of a constant whose
@@ -122,7 +130,7 @@ def constants(text):
         if s.startswith('//'):
             comment.append(s)
             continue
-        m = re.match(r'static constexpr \w+ (k\w+)(\[\d*\])? = (\{[^}]*\}|0x[0-9A-Fa-f]+|\d+);(.*)', s)
+        m = re.match(r'static (?:constexpr|inline) \w+ (k\w+)(\[\d*\])? = (\{[^}]*\}|0x[0-9A-Fa-f]+|\d+);(.*)', s)
         if not m:
             if s and not s.startswith('Offset ') and not s.startswith('"'):
                 comment = []
@@ -141,6 +149,23 @@ def constants(text):
             out.append((name, None, int(val, 0), ' '.join(comment) + tail))
         comment = []
     return out
+
+
+def signatures(text):
+    """[(name, module key, default rva, signature, sigOffset)] of the Offset{} entries in offsets.h."""
+    out = []
+    code = re.sub(r'//[^\n]*', '', text)
+    for m in re.finditer(r'Offset\s+(\w+)\{\s*"([\w.]+)",\s*(0x[0-9A-Fa-f]+),\s*((?:"[^"]*"\s*)+)(?:,\s*(\d+))?', code):
+        name, dll, off, sig, so = m.groups()
+        out.append((name, dll.lower().replace('.dll', ''), int(off, 16), ' '.join(re.findall(r'"([^"]*)"', sig)),
+                    int(so) if so else 0))
+    return out
+
+
+def sig_hits(pe, sig, sig_offset):
+    rx = b''.join(b'.' if t in ('?', '??') else re.escape(bytes([int(t, 16)])) for t in sig.split())
+    t = pe.text()
+    return [m.start() + t[1] + sig_offset for m in re.finditer(rx, pe.d[t[3]:t[3] + t[4]], re.S)]
 
 
 def hexpat(raw, mask):
@@ -220,21 +245,13 @@ def build_id(game):
         return '?'
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--game', default=DEFAULT_GAME)
-    ap.add_argument('--out', default=os.path.join(REPO, 'src', 'offsets_checks.inc'))
-    args = ap.parse_args()
-    pes = {m: PE(os.path.join(args.game, p)) for m, p in DLL.items()}
-    text = open(os.path.join(REPO, 'src', 'offsets.h')).read()
+def collect(pes, consts, refs):
+    """Checks of one build. consts: (name, idx, value in this build, comment); refs: C++ text per constant."""
     entries, unchecked, errors, warnings = [], [], [], []
-    consts = constants(text)
-    errors += [f'{n}: in DEBUG_ONLY but not in offsets.h' for n in sorted(DEBUG_ONLY - {c[0] for c in consts})]
-    for name, idx, val, comment in consts:
+    for (name, idx, val, comment), ref in zip(consts, refs):
         if name in NOT_OFFSETS:
             continue
         dbg = ', true' if name in DEBUG_ONLY else ''
-        ref = f'Offsets::{name}' + (f'[{idx}]' if idx is not None else '')
         label = name + (f'[{idx}]' if idx is not None else '')
         # Small DLLs (datacache) have functions below 0x10000: listed in MODULES = an RVA.
         if val >= 0x10000 or name in MODULE_OF:
@@ -286,21 +303,111 @@ def main():
                 break
         if not done:
             unchecked.append(f'{label} = {val:#x}' + (f' (comment names {", ".join(fields)}, none registered at that offset)' if fields else ''))
+    return entries, unchecked, errors, warnings
+
+
+def map_alt(pes, alt, consts, sigs):
+    """Addresses of an older build, by matching code: (its consts, remap rows, errors)."""
+    from port_offsets import in_text, map_code, map_data, map_rva   # it imports this module
+    out, rows, errors = [], [], []
+    for name, idx, val, comment in consts:
+        mod = MODULE_OF.get(name)
+        if not mod:
+            out.append((name, idx, val, comment))
+            continue
+        label = name + (f'[{idx}]' if idx is not None else '')
+        if in_text(pes[mod], val):
+            r, why = map_rva(pes[mod], alt[mod], val, bool(MID.search(name)) or idx is not None)
+            bad = r is None or 'CHECK' in why
+        else:
+            votes, sites = map_data(pes[mod], alt[mod], val)
+            top = votes.most_common(2)
+            r, why = (top[0][0], f'{top[0][1]}/{sites} sites') if top else (None, f'no mappable reference ({sites} sites)')
+            bad = r is None or (len(top) > 1 and top[1][1] * 3 > top[0][1])
+        if bad:
+            errors.append(f'{label}: {why}')
+            continue
+        out.append((name, idx, r, comment))
+        if r != val:
+            rows.append(f'    {{ "{mod}.dll", "{label}", &Offsets::{label}, {val:#x}, {r:#x} }},')
+    for name, mod, off, sig, so in sigs:
+        hits = sig_hits(alt[mod], sig, so)
+        r, why = map_code(pes[mod], alt[mod], off, before=24)
+        if len(hits) == 1:
+            r = hits[0]
+        if r not in hits or off not in sig_hits(pes[mod], sig, so):
+            errors.append(f'Offset {name}: signature matches {len(hits)}, map {why}')
+        elif r != off:
+            rows.append(f'    {{ "{mod}.dll", "{name}", nullptr, {off:#x}, {r:#x} }},')
+    return out, rows, errors
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--game', default=DEFAULT_GAME)
+    ap.add_argument('--build', help='buildid of --game (default: from its Steam manifest)')
+    ap.add_argument('--alt', action='append', default=[], metavar='BUILDID=DIR')
+    ap.add_argument('--drop-alt', action='store_true', help='write a table without the older builds it has now')
+    ap.add_argument('--out', default=os.path.join(REPO, 'src', 'offsets_checks.inc'))
+    args = ap.parse_args()
+    bid = args.build or build_id(args.game)
+    alts = [a.split('=', 1) for a in args.alt]
+    if os.path.exists(args.out) and not args.drop_alt:
+        have = re.findall(r'^// older build (\d+)', open(args.out).read(), re.M)
+        lost = [b for b in have if b not in [a[0] for a in alts]]
+        if lost:
+            sys.exit(f'the table also supports build {", ".join(lost)}: pass --alt <buildid>=<dir with its DLLs> '
+                     '(DepotDownloader, Windows depot 362894) or --drop-alt')
+    if bid in [a[0] for a in alts]:
+        sys.exit(f'--game is build {bid}, which is also an --alt: offsets.h holds the newest build, point --game at that one')
+    text = open(os.path.join(REPO, 'src', 'offsets.h')).read()
+    consts = constants(text)
+    pes = {m: PE(os.path.join(args.game, p)) for m, p in DLL.items()}
+    refs = [f'(uint32_t)Offsets::{n}' + (f'[{i}]' if i is not None else '') for n, i, _, _ in consts]
+    errors = [f'{n}: in DEBUG_ONLY but not in offsets.h' for n in sorted(DEBUG_ONLY - {c[0] for c in consts})]
+    errors += [f'{n}: in MODULES but not found in offsets.h (a constant must fit on one line)'
+               for n in sorted(set(MODULE_OF) - {c[0] for c in consts})]
+    errors += [f'{n}: remapped per build, so it must be `static inline`, not constexpr, in offsets.h'
+               for n in sorted({c[0] for c in consts} & set(MODULE_OF)) if re.search(rf'static constexpr \w+ {n}\b', text)]
+    entries, unchecked, errs, warnings = collect(pes, consts, refs)
+    errors += errs
+    builds = [(bid, pes, entries, [])]
+    for abid, folder in alts:
+        ape = {m: PE(os.path.join(folder, p)) for m, p in DLL.items()}
+        aconsts, rows, errs = map_alt(pes, ape, consts, signatures(text))
+        errors += [f'build {abid}: {e}' for e in errs]
+        if errs:
+            continue
+        aentries, aunchecked, errs, awarn = collect(ape, aconsts, [f'{c[2]:#x}' for c in aconsts])
+        errors += [f'build {abid}: {e}' for e in errs]
+        warnings += [f'build {abid}: {w}' for w in awarn]
+        # A field registered at our offset in the newest build but not in this one = it moved.
+        errors += [f'build {abid}: field differs from build {bid}: {u}' for u in aunchecked if u not in unchecked]
+        builds.append((abid, ape, aentries, rows))
     if errors:
         print('ERRORS (nothing written):', *errors, sep='\n  ')
         sys.exit(1)
-    fp = []
-    for m in DLL:
-        ts, size = fingerprint(pes[m])
-        fp.append(f'    {{ "{m}.dll", {ts:#010x}, {size:#x} }},')
-    bid = build_id(args.game)
     with open(args.out, 'w', newline='\n') as f:
         f.write('// Generated by tools/offsets/gen_offset_checks.py - do not edit by hand.\n')
-        f.write(f'// Black Mesa buildid {bid}. {len(entries)} checks; regenerate after a port or an offsets.h change.\n')
-        f.write(f'static const char kOffsetChecksGameBuild[] = "{bid}";\n')
-        f.write('static const OffsetModuleFingerprint kOffsetFingerprints[] = {\n' + '\n'.join(fp) + '\n};\n')
-        f.write('static const OffsetCheck kOffsetChecks[] = {\n' + '\n'.join(entries) + '\n};\n')
-    print(f'wrote {args.out}: {len(entries)} checks, build {bid}')
+        f.write(f'// Black Mesa buildid {bid} (offsets.h). {len(entries)} checks; regenerate after a port or an offsets.h change.\n')
+        for abid, _, aentries, rows in builds[1:]:
+            f.write(f'// older build {abid}: {len(aentries)} checks, {len(rows)} moved addresses.\n')
+        for b, pe, ents, rows in builds:
+            f.write(f'\nstatic const OffsetModuleFingerprint kOffsetFingerprints_{b}[] = {{\n')
+            for m in DLL:
+                ts, size = fingerprint(pe[m])
+                f.write(f'    {{ "{m}.dll", {ts:#010x}, {size:#x} }},\n')
+            f.write('};\n')
+            f.write(f'static const OffsetCheck kOffsetChecks_{b}[] = {{\n' + '\n'.join(ents) + '\n};\n')
+            if rows:
+                f.write(f'static const OffsetRemap kOffsetRemaps_{b}[] = {{\n' + '\n'.join(rows) + '\n};\n')
+        f.write('\n// Newest first: [0] = offsets.h.\nstatic const OffsetBuild kOffsetBuilds[] = {\n')
+        for b, _, ents, rows in builds:
+            r = f'kOffsetRemaps_{b}, {len(rows)}' if rows else 'nullptr, 0'
+            f.write(f'    {{ "{b}", kOffsetFingerprints_{b}, kOffsetChecks_{b}, {len(ents)}, {r} }},\n')
+        f.write('};\n')
+        f.write(f'static constexpr size_t kOffsetModuleCount = {len(DLL)};\n')
+    print(f'wrote {args.out}: ' + ', '.join(f'build {b}: {len(e)} checks, {len(r)} remaps' for b, _, e, r in builds))
     print(f'warnings ({len(warnings)}):', *warnings, sep='\n  ')
     print(f'unchecked ({len(unchecked)}):', *unchecked, sep='\n  ')
 
