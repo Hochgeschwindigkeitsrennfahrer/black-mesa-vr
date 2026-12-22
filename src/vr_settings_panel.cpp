@@ -189,6 +189,14 @@ namespace
     // tester's own layout). Armed = that tab's index.
     int g_BindPresetArmed = -1;
     DWORD g_BindPresetArmedAt = 0;
+    // Trigger held on a changed row's label puts that one setting back to its default
+    // (user 2026-12-22). Such a label acts on release, so a hold never clicks it too: let go
+    // before kResetHoldShowMs = a normal click, later = cancelled, at kResetHoldMs = reset.
+    constexpr DWORD kResetHoldShowMs = 350, kResetHoldMs = 950;
+    constexpr int kResetHoldSteps = 12;   // of the fill behind the label
+    int g_ResetHoldRow = -1;
+    DWORD g_ResetHoldAt = 0;
+    int g_ResetHoldStep = 0;              // 0 = nothing shown yet
 
     std::vector<Row>& Rows()
     {
@@ -1700,6 +1708,25 @@ namespace
         return IsDevRowAt(i) && !DevRowShownChanged(i);
     }
 
+    // Rows whose default is not r.defF: per weapon / per lever model.
+    bool RowOwnDefault(const Row& r, float& def)
+    {
+        if (bmvr::AmmoHudRowDefault(r.f, def) || bmvr::LeverGripRowDefault(r.f, def))
+            return true;
+        if (!r.f || (r.f != &bmvr::g_VmTuneSeatCm && r.f != &bmvr::g_VmTuneSeatDeg))
+            return false;
+        float cm = 0.f, deg = 0.f;
+        bmvr::HeldWeaponSeatDefaults(cm, deg);
+        def = r.f == &bmvr::g_VmTuneSeatCm ? cm : deg;
+        return true;
+    }
+    // What a reset puts a Number / Choice row back to.
+    float RowDefault(const Row& r)
+    {
+        float def = 0.f;
+        return RowOwnDefault(r, def) ? def : r.defF;
+    }
+
     int ResetTabRows(int tab)
     {
         std::vector<Row>& rows = Rows();
@@ -1736,49 +1763,15 @@ namespace
                 Game::logMsg("VR settings reset: %s -> %s", r.label, r.defB ? "on" : "off");
                 ++changed;
             }
-            else if (float ammoDef = 0.f; (r.kind == RowKind::Number || r.kind == RowKind::Choice) && bmvr::AmmoHudRowDefault(r.f, ammoDef))
+            else if ((r.kind == RowKind::Number || r.kind == RowKind::Choice) && r.f && std::fabs(*r.f - RowDefault(r)) > 1e-4f)
             {
-                // Per-weapon ammo HUD rows: back to the held weapon's built-in values.
-                if (std::fabs(*r.f - ammoDef) > 1e-4f)
-                {
-                    *r.f = ammoDef;
-                    Game::logMsg("VR settings reset: %s -> %g", r.label, ammoDef);
-                    ++changed;
-                }
-            }
-            else if (float leverDef = 0.f; r.kind == RowKind::Number && bmvr::LeverGripRowDefault(r.f, leverDef))
-            {
-                // Per-model lever grip rows: back to the held lever's built-in values.
-                if (std::fabs(*r.f - leverDef) > 1e-4f)
-                {
-                    *r.f = leverDef;
-                    Game::logMsg("VR settings reset: %s -> %g", r.label, leverDef);
-                    ++changed;
-                }
-            }
-            else if ((r.kind == RowKind::Number || r.kind == RowKind::Choice) && r.f
-                && (r.f == &bmvr::g_VmTuneSeatCm || r.f == &bmvr::g_VmTuneSeatDeg))
-            {
-                // Per-weapon seat rows: back to the held weapon's built-in values.
-                float cm = 0.f, deg = 0.f;
-                bmvr::HeldWeaponSeatDefaults(cm, deg);
-                const float want = r.f == &bmvr::g_VmTuneSeatCm ? cm : deg;
-                if (std::fabs(*r.f - want) > 1e-4f)
-                {
-                    *r.f = want;
-                    Game::logMsg("VR settings reset: %s -> %g", r.label, want);
-                    ++changed;
-                }
-            }
-            else if ((r.kind == RowKind::Number || r.kind == RowKind::Choice) && r.f && std::fabs(*r.f - r.defF) > 1e-4f)
-            {
-                *r.f = r.defF;
+                *r.f = RowDefault(r);
                 if (IsEngineCvarKey(r.key))
                 {
-                    _snprintf(cmd, sizeof(cmd) - 1, "%s %g", r.key + 5, r.defF);
+                    _snprintf(cmd, sizeof(cmd) - 1, "%s %g", r.key + 5, *r.f);
                     cvars.emplace_back(cmd);
                 }
-                Game::logMsg("VR settings reset: %s -> %g", r.label, r.defF);
+                Game::logMsg("VR settings reset: %s -> %g", r.label, *r.f);
                 ++changed;
             }
         }
@@ -2669,17 +2662,38 @@ namespace
             return false;   // set by a named preset: the preset row carries the mark
         // Key-less rows (bmvr_* fixes, tests, tuning) count too: "Reset tab" puts them back,
         // so they must be marked and counted (user 2026-11-22: render fixes were not).
-        if (float ammoDef = 0.f; bmvr::AmmoHudRowDefault(r.f, ammoDef))
-            return std::fabs(*r.f - ammoDef) > 1e-4f;
-        if (float leverDef = 0.f; bmvr::LeverGripRowDefault(r.f, leverDef))
-            return std::fabs(*r.f - leverDef) > 1e-4f;
-        if (r.f && (r.f == &bmvr::g_VmTuneSeatCm || r.f == &bmvr::g_VmTuneSeatDeg))
-        {
-            float cm = 0.f, deg = 0.f;
-            bmvr::HeldWeaponSeatDefaults(cm, deg);   // per weapon, as ResetTabRows
-            return std::fabs(*r.f - (r.f == &bmvr::g_VmTuneSeatCm ? cm : deg)) > 1e-4f;
-        }
+        if (float def = 0.f; RowOwnDefault(r, def))
+            return std::fabs(*r.f - def) > 1e-4f;
         return !IsDefault(r);
+    }
+    // Holding the trigger on this row's label resets it. Preset rows have their own cycle.
+    bool RowHoldResets(const Row& r) { return r.kind != RowKind::Preset && RowChanged(r); }
+    // The default as the row would show it ("OFF", "0.25", "Double", "Jump").
+    std::string RowDefaultText(const Row& r)
+    {
+        if (r.kind == RowKind::Bind)
+            return bmvr::BindActionLabel(BindRowAction(r, true));
+        if (r.kind == RowKind::Toggle)
+        {
+            const char* bar = r.fmt ? std::strchr(r.fmt, '|') : nullptr;
+            if (bar)
+                return r.defB ? std::string(bar + 1) : std::string(r.fmt, bar - r.fmt);
+            const bool inverted = r.fmt && r.fmt[0] == '!' && r.fmt[1] == 0;
+            return r.defB != inverted ? "ON" : "OFF";
+        }
+        float def = RowDefault(r);
+        if (r.kind == RowKind::Choice)
+        {
+            Row d = r;
+            d.f = &def;
+            std::string name = ChoiceText(d);
+            if (const size_t at = name.rfind(" (default)"); at != std::string::npos && at + 10 == name.size())
+                name.erase(at);
+            return name;
+        }
+        char buf[32]{};
+        _snprintf(buf, sizeof(buf) - 1, r.fmt, def);
+        return buf;
     }
     // Changed developer rows of tab `tab` that are hidden ("Show developer rows"
     // off): shown as a note beside "Reset tab", which leaves them alone.
@@ -3163,11 +3177,13 @@ namespace
             if (capW)
                 c.text(ln.caption.c_str(), cx0 + 24, ly0, cx0 + 24 + capW, ly1, hv ? RGB(0, 0, 0) : kDim, 26, false, DT_LEFT);
             const int tx0 = cx0 + 24 + capW, tx1 = cx1 - (ln.fixed ? 20 : 44);
+            const bool holding = hv && ln.row == g_ResetHoldRow && g_ResetHoldStep > 0;
+            const std::string text = holding ? "Hold: reset to " + RowDefaultText(Rows()[ln.row]) : ln.text;
             int fontPx = 30;
-            while (fontPx > 20 && c.textWidth(ln.text.c_str(), fontPx, true) > tx1 - tx0)
+            while (fontPx > 20 && c.textWidth(text.c_str(), fontPx, true) > tx1 - tx0)
                 fontPx -= 2;
             const COLORREF ink = hv ? RGB(0, 0, 0) : ln.fixed ? kDim : ln.changed ? kAmber : kText;
-            c.text(ln.text.c_str(), tx0, ly0, tx1, ly1, ink, fontPx, !ln.fixed, DT_LEFT);
+            c.text(text.c_str(), tx0, ly0, tx1, ly1, ink, fontPx, !ln.fixed, DT_LEFT);
             if (!ln.fixed)
                 c.text(">", cx1 - 44, ly0, cx1 - 14, ly1 - 2, hv ? RGB(0, 0, 0) : kDim, 28, true, DT_CENTER);
         }
@@ -3654,6 +3670,23 @@ namespace
         return false;
     }
 
+    // A row's label. Under the pointer and changed: a small line with what holding the
+    // trigger puts back, and the fill while it is held.
+    void PaintRowLabel(Canvas& c, int i, const char* label, int x, int y0, int y1, COLORREF ink, bool hover)
+    {
+        const Row& r = Rows()[i];
+        const int x1 = x + kMinusX0 - (r.kind == RowKind::Bind ? 130 : 10);
+        if (!hover || !RowHoldResets(r))
+        {
+            c.text(label, x + 40, y0, x + kMinusX0 - 10, y1, ink, 34, false, DT_LEFT);
+            return;
+        }
+        if (i == g_ResetHoldRow && g_ResetHoldStep > 0)
+            c.fill(x + 32, y0 + 4, x + 32 + (x1 - x - 32) * g_ResetHoldStep / kResetHoldSteps, y1 - 4, RGB(120, 84, 0));
+        c.text(label, x + 40, y0, x1, y0 + 36, ink, 30, false, DT_LEFT);
+        c.text(("Hold: reset to " + RowDefaultText(r)).c_str(), x + 40, y0 + 32, x1, y1 - 2, kText, 26, false, DT_LEFT);
+    }
+
     void Paint(Canvas& c, int hoverRow, int hoverZone, const PanelClip* clip = nullptr)
     {
         HRGN clipRgn = nullptr;
@@ -3813,7 +3846,7 @@ namespace
                     name = bmvr::BindActionLabel(a);
                     if (a != BindRowAction(r, true))
                         ink = kAmber;
-                    c.text(BindRowLabel(r).c_str(), x + 40, y0, x + kMinusX0 - 10, y1, ink, 34, false, DT_LEFT);
+                    PaintRowLabel(c, i, BindRowLabel(r).c_str(), x, y0, y1, ink, hover);
                 }
                 else
                 {
@@ -3879,7 +3912,7 @@ namespace
             const bool changed = RowChanged(r);
             const COLORREF ink = dis ? kDim : changed ? kAmber : kText;
             const COLORREF btn = dis ? kDisabledBtn : kBtn;
-            c.text(RowLabelText(r).c_str(), x + 40, y0, x + kMinusX0 - 10, y1, ink, 34, false, DT_LEFT);
+            PaintRowLabel(c, i, RowLabelText(r).c_str(), x, y0, y1, ink, hover && !dis);
             if (r.kind == RowKind::Choice || r.kind == RowKind::Preset)
             {
                 // One wide button (the -/+ span); a click picks the next value.
@@ -4303,6 +4336,8 @@ void VR::OpenSettingsPanel()
     const Vector eye = GetViewOrigin(body);
     SetPanelController(m_OpenXrLastInputState);
     g_PickerRow = -1;
+    g_ResetHoldRow = -1;
+    g_ResetHoldStep = 0;
     g_DevShownSticky.clear();
     ++g_DevShownGen;
     g_LatchDistHu = PanelDistanceHu();
@@ -4589,6 +4624,7 @@ void VR::UpdateSettingsPanel()
     Vector dir;
     QAngle::AngleVectors(GetRightControllerAbsAngle(), &dir, nullptr, nullptr);
     int row = -1, zone = -1;
+    bool onLabel = false;   // left of the row's value (binds, gesture slots: anywhere on it)
     int hitPx = -1, hitPy = -1;
     m_SettingsHitValid = false;
     const float denom = dir.Dot(fwd);
@@ -4631,6 +4667,8 @@ void VR::UpdateSettingsPanel()
                         zone = (cx >= kMinusX0 && cx < kMinusX1) ? 0 : (cx >= kPlusX0 && cx < kPlusX1) ? 2 : 1;
                     else
                         zone = 1;
+                    onLabel = Rows()[r].kind == RowKind::Bind || IsGestureSlotRow(Rows()[r])
+                        || cx < (Rows()[r].kind == RowKind::Toggle ? kPillX0 : kMinusX0);
                 }
             }
         }
@@ -4639,6 +4677,7 @@ void VR::UpdateSettingsPanel()
     // laser took calibration runs, user 2026-12-05). One line:
     //   "<row label>"           one click on the row (its button / value)
     //   "<row label>|minus|plus" one step of a number row
+    //   "<row label>|tap|cancel|hold"  trigger down on the label for 0.1 / 0.6 / 1.3 s
     //   "<row label>=<value>"   clicks (one per frame, picker cell included)
     //                           until the row shows <value>: on/off, a number,
     //                           a choice / preset name ("Custom" too), a
@@ -4646,8 +4685,10 @@ void VR::UpdateSettingsPanel()
     // The row's tab is shown first; labels ignore case (Bind rows: their
     // label or fmt, e.g. "L.face1"), the first match on the shown tab wins.
     // Greyed-out rows are refused, as by the trigger.
-    bool testClick = false;
+    bool testClick = false, testHold = false;
     {
+        static int s_thRow = -1;
+        static DWORD s_thAt = 0, s_thMs = 0;
         static int s_tcRow = -1, s_tcLeft = 0;
         static std::string s_tcWant;
         const auto& rows = Rows();
@@ -4710,6 +4751,7 @@ void VR::UpdateSettingsPanel()
             while (!want.empty() && (want.back() == '\n' || want.back() == '\r' || want.back() == ' '))
                 want.pop_back();
             int wantZone = 1;
+            DWORD wantHoldMs = 0;
             std::string wantValue;
             bool setValue = false;
             if (const size_t eq = want.find('='); eq != std::string::npos)
@@ -4722,6 +4764,7 @@ void VR::UpdateSettingsPanel()
             {
                 const std::string z = want.substr(bar + 1);
                 wantZone = z == "minus" ? 0 : z == "plus" ? 2 : 1;
+                wantHoldMs = z == "hold" ? 1300 : z == "cancel" ? 600 : z == "tap" ? 100 : 0;
                 want.resize(bar);
             }
             int found = -1, foundTab = -1;
@@ -4763,7 +4806,13 @@ void VR::UpdateSettingsPanel()
                     SwitchSettingsTab(foundTab);
                 row = found;
                 zone = wantZone;
-                testClick = true;
+                testClick = wantHoldMs == 0;
+                if (wantHoldMs)
+                {
+                    s_thRow = found;
+                    s_thAt = GetTickCount() + 100;   // a panel just opened wants the trigger up first
+                    s_thMs = wantHoldMs;
+                }
                 Game::logMsg("VR settings test click: row %d (%s) zone %d tab %d", row, name(rows[row]), zone, g_Tab);
             }
         }
@@ -4820,6 +4869,16 @@ void VR::UpdateSettingsPanel()
                 testClick = true;
             }
         }
+        if (s_thRow >= 0)
+        {
+            row = s_thRow;
+            zone = 1;
+            onLabel = true;
+            const int held = static_cast<int>(GetTickCount() - s_thAt);
+            testHold = held >= 0 && held < static_cast<int>(s_thMs);
+            if (held >= static_cast<int>(s_thMs))
+                s_thRow = -1;   // this frame is the release
+        }
     }
     if (row != m_SettingsHover || zone != m_SettingsHoverZone)
     {
@@ -4833,7 +4892,7 @@ void VR::UpdateSettingsPanel()
     // Full trigger pull (a resting finger on the PS VR2 Sense trigger reads
     // 0.6-0.7, see the menu) or A / Cross (MenuSelect), as in the game menus.
     static bool s_panelTrigLatch;
-    const bool click = (MenuTriggerClickHeld(s_panelTrigLatch) || MenuSelectHeld()) && !testClick;
+    const bool click = (MenuTriggerClickHeld(s_panelTrigLatch) || MenuSelectHeld() || testHold) && !testClick;
     const bool back = MenuBackHeld();
     const bool clickEdge = testClick || (click && !m_SettingsClickHeld);
     const bool backEdge = back && !m_SettingsBackHeld;
@@ -4902,12 +4961,51 @@ void VR::UpdateSettingsPanel()
         m_SettingsDirty = true;
         return;
     }
+    const DWORD now = GetTickCount();
+    // Trigger on a changed row's label: click on release, reset when held (kResetHoldMs).
+    bool labelTap = false, holdReset = false;
+    if (g_ResetHoldRow >= 0)
+    {
+        const DWORD held = now - g_ResetHoldAt;
+        int step = 0;
+        if (row != g_ResetHoldRow || !click)
+        {
+            labelTap = row == g_ResetHoldRow && held < kResetHoldShowMs;
+            if (!labelTap)
+                Game::logMsg("VR settings: hold to reset let go after %u ms (%s)", static_cast<unsigned>(held),
+                    row == g_ResetHoldRow ? "released" : "pointer left the row");
+            g_ResetHoldRow = -1;
+        }
+        else if (held >= kResetHoldMs)
+        {
+            holdReset = true;
+            g_ResetHoldRow = -1;
+        }
+        else if (held >= kResetHoldShowMs)
+        {
+            step = 1 + static_cast<int>((held - kResetHoldShowMs) * (kResetHoldSteps - 1) / (kResetHoldMs - kResetHoldShowMs));
+            if (step != g_ResetHoldStep && (step & 1))
+                Buzz(bmvr::haptics::Ev::PanelHold, GunHandRole(), 0.3f + 0.7f * step / kResetHoldSteps);
+        }
+        // The picture tabs repaint in full (~40 ms): shown once there, no moving fill.
+        if (step != g_ResetHoldStep && (!TabHasFigures() || !step || !g_ResetHoldStep))
+            m_SettingsHoverDirty = true;
+        g_ResetHoldStep = step;
+        if (labelTap || holdReset)
+            zone = 1;
+    }
+    else if (clickEdge && !testClick && onLabel && row >= 0 && RowHoldResets(Rows()[row]))
+    {
+        g_ResetHoldRow = row;
+        g_ResetHoldAt = now;
+        g_ResetHoldStep = 0;
+        return;
+    }
     // Holding the trigger on a number row's -/+ repeats the step: first repeat
     // after 0.4 s, then ~11/s, ~25/s once held 1.5 s. Moving off the zone stops it.
     static int s_repeatRow = -1, s_repeatZone = -1;
     static DWORD s_holdStart = 0, s_nextRepeat = 0;
     static bool s_repeated = false;
-    const DWORD now = GetTickCount();
     bool repeat = false;
     if (clickEdge)
     {
@@ -4935,7 +5033,7 @@ void VR::UpdateSettingsPanel()
                 FormatValue(Rows()[s_repeatRow]).c_str());
         s_repeatRow = -1;
     }
-    if ((!clickEdge && !repeat) || row < 0)
+    if ((!clickEdge && !repeat && !labelTap && !holdReset) || row < 0)
         return;
     if (repeat)
         s_repeated = true;
@@ -4971,6 +5069,18 @@ void VR::UpdateSettingsPanel()
     case RowKind::GestureFigure:
         return;
     case RowKind::Bind:
+        if (holdReset)
+        {
+            const BindRowSpec b = ParseBindRow(r);
+            std::string key, value;
+            bmvr::SetBind(g_PanelFamily, b.hand, b.input, b.hold, BindRowAction(r, true), key, value);
+            g_BindsChanged = true;
+            m_SettingsChanged = true;
+            m_SettingsDirty = true;
+            Buzz(bmvr::haptics::Ev::PanelReset, GunHandRole());
+            Game::logMsg("VR settings: %s = (default) (held to reset)", key.c_str());
+            return;
+        }
         g_PickerRow = row;
         m_SettingsHover = -1;
         m_SettingsDirty = true;
@@ -5028,7 +5138,9 @@ void VR::UpdateSettingsPanel()
     case RowKind::Choice:
         if (!r.f || r.step <= 0.f)
             return;
-        if (choicePicked)
+        if (holdReset)
+            *r.f = RowDefault(r);
+        if (choicePicked || holdReset)
             break;
         if (ChoiceUsesPicker(r))
         {
@@ -5193,7 +5305,7 @@ void VR::UpdateSettingsPanel()
         return;
     case RowKind::Toggle:
         if (r.b)
-            *r.b = !*r.b;
+            *r.b = !*r.b;   // held to reset: only on a changed row, so this is the default
         // Gun hand (user 2026-12-01): with the buttons at the defaults the
         // layout follows (Default <-> Left-handed preset); own bindings stay
         // (the note row under it says so).
@@ -5212,7 +5324,7 @@ void VR::UpdateSettingsPanel()
         }
         break;
     case RowKind::Number:
-        if (r.f && zone != 1)
+        if (r.f && (zone != 1 || holdReset))
         {
             const float was = *r.f;
             float v = *r.f + (zone == 2 ? r.step : -r.step);
@@ -5230,7 +5342,7 @@ void VR::UpdateSettingsPanel()
             }
             if (hasDef && ((was < def - 1e-4f && v > def + 1e-4f) || (was > def + 1e-4f && v < def - 1e-4f)))
                 v = def;
-            *r.f = std::clamp(v, r.lo, r.hi);
+            *r.f = holdReset ? RowDefault(r) : std::clamp(v, r.lo, r.hi);
             // Foveation rings stay ordered: a half-rate radius inside the sharp
             // one does nothing (DXVK uses max(Mid, Inner)), so raising sharp
             // pushes half-rate along and half-rate stops at sharp.
@@ -5290,13 +5402,13 @@ void VR::UpdateSettingsPanel()
         Buzz(bmvr::haptics::Ev::PanelRepeat, GunHandRole());
         return;
     }
-    Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
+    Buzz(holdReset ? bmvr::haptics::Ev::PanelReset : bmvr::haptics::Ev::PanelClick, GunHandRole());
     if (r.kind == RowKind::Button)
         Game::logMsg("VR settings: %s pressed", r.label);
     else if (r.kind == RowKind::Preset || r.kind == RowKind::BindPreset)
         ;   // logged with the preset name above
     else
-        Game::logMsg("VR settings: %s = %s", r.label, FormatValue(r).c_str());
+        Game::logMsg("VR settings: %s = %s%s", r.label, FormatValue(r).c_str(), holdReset ? " (held to reset)" : "");
 }
 
 void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
@@ -5395,7 +5507,7 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
     const bool backoff = s_gfxRetryAt != 0 && static_cast<int32_t>(s_gfxRetryAt - nowMs) > 0;
     // Hover painted into the kept canvases; s_paintedValid false = they are
     // not a complete image (new canvas, failed repaint), so no partial repaint.
-    static int s_paintedHover = -1, s_paintedZone = -1;
+    static int s_paintedHover = -1, s_paintedZone = -1, s_paintedHold = 0;
     static bool s_paintedValid = false;
     if (!g_BodyCanvas || !g_Gfx.gpu)
         s_paintedValid = false;
@@ -5414,7 +5526,8 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
             && g_BodyCanvas->w == kTexW && g_BodyCanvas->h == TexH()
             && (!wing || (g_WideCanvas && g_WideCanvas->w == kTexW + 2 * wing && g_WideCanvas->h == TexH()));
         // Hover moved and came back before this frame: the image is already right.
-        const bool unchanged = canvasesKept && s_paintedHover == hover && s_paintedZone == hoverZone;
+        const bool unchanged = canvasesKept && s_paintedHover == hover && s_paintedZone == hoverZone
+            && s_paintedHold == g_ResetHoldStep;
         const bool partial = canvasesKept && !unchanged && !TabHasFigures()
             && HoverPaintRect(s_paintedHover, clipRects) && HoverPaintRect(hover, clipRects) && !clipRects.empty();
         if (!wing)
@@ -5532,6 +5645,7 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
         {
             s_paintedHover = hover;
             s_paintedZone = hoverZone;
+            s_paintedHold = g_ResetHoldStep;
             s_paintedValid = true;
         }
         else

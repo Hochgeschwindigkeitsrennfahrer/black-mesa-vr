@@ -150,7 +150,9 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 
 - **Debug:** diagnostics, logs and debug captures for bug reports.
 
-Most changes apply right away. Settings you changed show in amber (the screenshots show a player's own setup). The panel only saves those into `VR\config.txt`, so improved
+Most changes apply right away. Settings you changed show in amber (the screenshots show a player's own setup):
+**hold the trigger on the setting's name** for about a second to put that one back to its default, or use Reset tab for
+the whole tab. The panel only saves those into `VR\config.txt`, so improved
 defaults reach you with each update.
 
 ## Install

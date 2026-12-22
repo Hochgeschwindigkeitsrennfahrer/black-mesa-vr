@@ -43,7 +43,7 @@ namespace bmvr::haptics
         ValveGrab, ValveLocked, ValveLimit, ValveTick,
         ButtonPress, ChargerPalm, ChargerTick, TwoHandGrab,
         // UI / input / body zones (hovers: "you are here")
-        PanelOpen, PanelHover, PanelClick, PanelPick, PanelRepeat,
+        PanelOpen, PanelHover, PanelClick, PanelPick, PanelRepeat, PanelHold, PanelReset,
         WheelOpen, QuickSwap, WheelDeny,
         UsePress, ButtonTick,       // alt fire / reload / next-prev buttons
         ZoneArmed, ZoneHold, ZoneAction,
