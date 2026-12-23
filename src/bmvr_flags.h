@@ -1379,7 +1379,7 @@ namespace bmvr
     // that spin back need a hand on them (two hands to re-grip).
     // Physical levers (player row, default on; own toggle since
     // 2026-12-08): lever handles pulled by hand.
-    // With physical levers: the orange rail trams' speed lever too (developer row, default on; vr_tram.cpp, 2026-12-22).
+    // With physical levers: the rail trams' speed lever too, orange and yellow (developer row, default on; vr_tram.cpp, 2026-12-22).
     extern bool g_PhysicalTramLever;
     // Rail trams tipping onto a slope keep a player who touches the console aboard (vr_tram.cpp HoldRider; stock Black
     // Mesa drives out from under them, to the rear railing). Developer row, default on (2026-12-22).

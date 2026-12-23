@@ -904,6 +904,12 @@ public:
     // checking vtx version 7. The GPU bone of a vertex comes from the .vtx Vertex_t::boneID (studiorender
     // +0x74000 copies byte +6..8 of each 9-byte vertex), so the patch needs only the .vtx.
     static inline uint32_t kStudioRenderLoadModelRva = 0x71030;
+    // studiorender.dll CStudioRenderContext::AddDecal (vtable slot 39), thiscall, ret 0x28: (decal handle, studiohdr_t*,
+    // matrix3x4_t* bones, const Ray_t&, const Vector& up, IMaterial*, float radius, int body, bool noPokeThru,
+    // int maxLOD). With material threading on it queues CStudioRender::AddDecal (0x45E0) with the bones as a plain
+    // pointer. AddDecal (0x466B) and the decal draw (0x6CE6) each branch on studiohdr numbones == 1, so both have to
+    // see the same header (yellow train, src/vr_yellow_tram_model.h). Traced 2026-12-23, builds 26768221 and 27526170.
+    static inline uint32_t kStudioRenderAddDecalRva = 0x6E990;
     // SetHeightClipMode(MaterialHeightClipMode_t) / SetHeightClipZ(float): SDK slots 39/40 + IRefCounted = 41/42.
     // client.dll CBaseWorldView::PushView calls [ctx+0xA8](waterZ) then [ctx+0xA4](mode) (beta 26672462: 0x1FDD2F,
     // 0x1FDDF2, 0x2033D6, 0x2034E2).

@@ -83,6 +83,10 @@ namespace bmvr::haptics
             { "valve locked", Cat::World, 0.50f, 70.f, 50.f },
             { "valve limit", Cat::World, 0.40f, 90.f, 40.f },
             { "valve tick", Cat::World, 0.15f, 200.f, 15.f },
+            // A big rusty handle (user 2026-12-23: the wheel tick was far too subtle for it).
+            { "tram lever rub", Cat::World, 0.32f, 65.f, 24.f },     // callers vary it: uneven, stronger when pulled fast
+            { "tram lever notch", Cat::World, 0.80f, 60.f, 55.f },   // + a 0.4x echo
+            { "tram lever stop", Cat::World, 1.00f, 50.f, 80.f },    // + the echo
             { "button press", Cat::World, 0.40f, 140.f, 30.f },
             { "charger palm", Cat::World, 0.25f, 160.f, 25.f },
             { "charger tick", Cat::World, 0.25f, 200.f, 20.f },

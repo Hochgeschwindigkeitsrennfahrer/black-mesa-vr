@@ -329,7 +329,7 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_TramHoldRider, nullptr },
             { "bmvr_tram_ease_turn", "VR: rail trams that change direction in a bend turn smoothly (0 = the game's: they snap a few degrees at once)",
               Kind::Bool, 0.f, 1.f, &g_TramEaseTurn, nullptr },
-            { "bmvr_physical_tram_lever", "VR: with physical levers, the orange rail trams' speed lever is pushed and pulled by hand (0 = Use + stick only)",
+            { "bmvr_physical_tram_lever", "VR: with physical levers, the rail trams' speed lever (orange and yellow) is pushed and pulled by hand (0 = Use + stick only)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalTramLever, nullptr },
             { "bmvr_physical_xen_levers", "VR: with physical levers, Xen jump-platform levers are bumped or gripped by hand too (0 = Use button, game size)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalXenLevers, nullptr },
