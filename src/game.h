@@ -28,6 +28,10 @@ class Hooks;
 
 inline class Game* g_Game = nullptr;
 
+// Entities with an edict: indices 1..kMaxEdicts-1. Black Mesa has more than the SDK's 2048 (a locker button at 2324 on
+// Azure Sheep Reborn's first map, 2026-12-23): scans up to 2048 missed valves, levers and buttons on big maps.
+constexpr int kMaxEdicts = 4096;
+
 class Game
 {
 public:

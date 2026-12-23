@@ -73,7 +73,7 @@ def load_handctl():
     body = val[val.index('kHandCtlModels[] = {'):]
     out = {}
     for name, a, b in re.findall(r'\{ "([\w.]+\.mdl)", CtlKind::\w+, \{ \{([^}]*)\}, \{([^}]*)\} \}', body[:body.index('\n    };')]):
-        out[name.lower()] = [tuple(float(x.strip().rstrip('f')) for x in t.split(',')) for t in (a, b)]
+        out.setdefault(name.lower(), []).extend(tuple(float(x.strip().rstrip('f')) for x in t.split(',')) for t in (a, b))
     if not out:
         sys.exit('could not read kHandCtlModels from src/ (format changed?)')
     return out
@@ -703,7 +703,8 @@ class Map:
 
     # ---- buttons (PhysicalButtonServerTick)
     def ctl_props(self):
-        return [(p['model'].lower().split('/')[-1], vec(p.get('origin')), ent_angles(p)) for p in self.ents
+        btn = {(e.get('targetname') or '#').lower() for e in self.ents if e.get('classname') == 'func_button'}
+        return [(p['model'].lower().split('/')[-1], vec(p.get('origin')), ent_angles(p), p.get('parentname', '').split(',')[0].lower() if p.get('parentname', '').split(',')[0].lower() in btn else None) for p in self.ents
                 if p.get('classname', '').startswith('prop_dynamic') and p.get('model', '').lower().split('/')[-1] in HANDCTL]
 
     def buttons(self):
@@ -759,7 +760,7 @@ class Map:
                     continue
                 pf, pl, pu = axes(pa)
                 c = add(add(add(po, pf, (mn[0] + mx[0]) / 2), pl, (mn[1] + mx[1]) / 2), pu, (mn[2] + mx[2]) / 2)
-                if dist(bb, loc(po)) <= 4 or (slam and dist(bb, loc(c)) <= 4):
+                if dist(bb, loc(po)) <= 4 or dist(bb, loc(c)) <= 4:
                     hits.setdefault(n, []).append(c)
             for n, cs in hits.items():
                 if len(cs) > 1:
@@ -774,7 +775,7 @@ class Map:
                     self.item('finger button', e, cs[0], 'check', [('drawn button %s in a large Use box: pressed with the finger' % n,
                         group('button:' + n, BUTTON_NAME.get(n, n), 'Point and press the drawn button with your fingertip.'))], info, sf & 2048, title=BUTTON_NAME.get(n))
             # Hand controls (HandCtl, vr_valves.cpp kHandCtlModels): the held point in or near the Use box.
-            ctl = next((n for n, x in HANDCTL.items() for mdl, po, pa in self.ctl_props() if mdl == n
+            ctl = next((n for n, x in HANDCTL.items() for mdl, po, pa, own in self.ctl_props() if mdl == n and own in (None, (e.get('targetname') or '#').lower())
                         and min(dist(bb, loc(add(add(add(po, axes(pa)[0], g[0]), axes(pa)[1], g[1]), axes(pa)[2], g[2]))) for g in x) <= 6), None)
             if ctl:
                 self.item('big button', e, self.centre(e), 'check', [('held and moved by hand: ' + ctl,

@@ -91,7 +91,7 @@ namespace
         {
             if (!NameIs(camera, m.camera))
                 continue;
-            for (int i = 1; i < 2048 && !(g_Found.moving && g_Found.fixed); ++i)
+            for (int i = 1; i < kMaxEdicts && !(g_Found.moving && g_Found.fixed); ++i)
             {
                 void* ent = game->ServerEntityByIndex(i);
                 if (!ent)

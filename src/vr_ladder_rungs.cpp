@@ -789,7 +789,7 @@ namespace bmvr::ladders
         if (rescan)
         {
             c.moving.clear();
-            for (int i = 1; i < 2048; ++i)
+            for (int i = 1; i < kMaxEdicts; ++i)
             {
                 void* ent = game->ServerEntityByIndex(i);
                 const int mi = ent ? MovingLadderModel(ent, c.movingModels) : -1;
