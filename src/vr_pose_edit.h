@@ -22,6 +22,21 @@
 // (magazine / speed loader / shell / bolt in the off hand), bolt (MP5 handle,
 // glock slide), pin_hold, pin_pulled (grenade pin).
 // bone: L_/R_ Thumb|Index|Middle|Ring|Pinky 1..3.
+//
+// Handles, valves and buttons in the world, keyed by their model's file name
+// ("faf_lever_handle", "door01_left"; Hold() below):
+//   <prop> hold|point|flat <bone> <rx> <ry> <rz>
+//   <prop> hold hand move <fwd> <side> <palm>    (cm)
+//   <prop> hold hand turn <tilt> <roll> <spin>   (degrees)
+// hold = the fist on a lever, door handle, valve, knob, tram lever or mounted
+// gun; point = the finger at a small button; flat = the open hand at a big
+// button, charger, vent or push bar. One entry serves both hands: values are
+// the left hand's, mirrored for the right (R_ bones in the file are mirrored
+// back on reading). "any_button" / "any_flat" apply to every prop without an
+// entry of its own. hand move / turn go on top of the grip tuning rows, along
+// / about the hand's own frame (fwd = wrist -> middle finger base, side =
+// towards the index finger, palm = out of the palm), round the held point.
+//
 // Joint j turns as joint_new = parent_new * inv(parent_old) * joint_old * R,
 // R = Rz(rz) * Ry(ry) * Rx(rx): the finger beyond it follows.
 // mag move / turn: along / about the hand frame of the baked clip pose
@@ -45,7 +60,7 @@
 // them as a ghost).
 namespace PoseEdit
 {
-    enum Slot { kGrip = 0, kSupport, kMag, kBolt, kPinHold, kPinPulled, kSlotCount };
+    enum Slot { kGrip = 0, kSupport, kMag, kBolt, kPinHold, kPinPulled, kHold, kPoint, kFlat, kSlotCount };
 
     // Joint order: thumb, index, middle, ring, pinky; 3 each (base first),
     // as ClipHandPose::Pose::fingers.
@@ -89,6 +104,14 @@ namespace PoseEdit
     // world. unitsPerCm scales the move. False (D = identity) without an offset.
     bool HandDelta(int slot, const float origin[3], const float f[3], const float r[3], const float u[3],
         float unitsPerCm, float D[12]);
+    // The edits for a hand on a prop (kHold / kPoint / kFlat), for the left or
+    // right glove, scaled by amount (0..1, a pose blending in). prop: model
+    // file name, with or without .mdl. place: the hand's own move / turn
+    // (MagPlace: cm, degrees), left hand's values. False: none.
+    bool Hold(const char* prop, int slot, bool right, float amount, Offsets& joints, MagPlace& place);
+    // MagPlace's turn (tilt about side, roll about fwd, spin about out) for
+    // axes H (rows fwd, side, out); mirrored: H is the mirror image (right hand).
+    void PlaceRotation(const MagPlace& m, const float H[3][3], bool mirrored, float R[3][3]);
     // Slot of a ClipHandPose::Id (kNone -> -1).
     int SlotForClipPose(int clipId);
 

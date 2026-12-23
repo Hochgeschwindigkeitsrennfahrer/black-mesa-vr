@@ -21,7 +21,8 @@ namespace PoseEdit
 {
     namespace
     {
-        const char* const kSlotNames[kSlotCount] = { "grip", "support", "mag", "bolt", "pin_hold", "pin_pulled" };
+        const char* const kSlotNames[kSlotCount] = { "grip", "support", "mag", "bolt", "pin_hold", "pin_pulled",
+            "hold", "point", "flat" };
         const char* const kFingers[5] = { "thumb", "index", "middle", "ring", "pinky" };
 
         struct Entry
@@ -29,6 +30,7 @@ namespace PoseEdit
             Offsets slot[kSlotCount];
             float scale = 0.f;   // held item size (0 = not set)
             MagPlace mag;
+            MagPlace hold;       // the hand on a prop (kHold)
             CtlOffset ctl[kSlotCount];
         };
 
@@ -231,6 +233,27 @@ v_squeak@03589e92 grip R_Thumb3 0 0 -4.5
                         continue;
                     }
                 }
+                // "<prop> hold hand move|turn <a> <b> <c>": the hand on a handle.
+                {
+                    std::istringstream ss(line);
+                    std::string k, sl, word, what;
+                    float v[3]{};
+                    if ((ss >> k >> sl >> word >> what >> v[0] >> v[1] >> v[2]) && Lower(sl) == "hold" && Lower(word) == "hand")
+                    {
+                        const bool move = Lower(what) == "move";
+                        const float lim = move ? 20.f : 180.f;
+                        if ((move || Lower(what) == "turn") && std::fabs(v[0]) <= lim && std::fabs(v[1]) <= lim && std::fabs(v[2]) <= lim)
+                        {
+                            MagPlace& m = g_File[Lower(k)].hold;
+                            std::memcpy(move ? m.move : m.turn, v, sizeof(v));
+                            m.any = true;
+                            ++n;
+                        }
+                        else
+                            ++bad;
+                        continue;
+                    }
+                }
                 // "<key> <slot> controller move|turn <a> <b> <c>": the controller's offset.
                 {
                     std::istringstream ss(line);
@@ -264,6 +287,12 @@ v_squeak@03589e92 grip R_Thumb3 0 0 -4.5
                 {
                     ++bad;
                     continue;
+                }
+                // Props: the left hand's values, whichever hand they were written for.
+                if (si >= kHold && Lower(bone)[0] == 'r')
+                {
+                    r[0] = -r[0];
+                    r[2] = -r[2];
                 }
                 Offsets& o = g_File[Lower(key)].slot[si];
                 for (int k = 0; k < 3; ++k)
@@ -763,6 +792,61 @@ v_squeak@03589e92 grip R_Thumb3 0 0 -4.5
         // a game, so the editor can show it for weapons not yet held.
         if (!right && slot != kSupport)
             note(bmvr::IsBlueShift() ? "left_glove@bshift" : "left_glove@bms");
+    }
+
+    bool Hold(const char* prop, int slot, bool right, float amount, Offsets& joints, MagPlace& place)
+    {
+        joints = Offsets{};
+        place = MagPlace{};
+        if (!prop || slot < kHold || slot >= kSlotCount || !(amount > 0.f))
+            return false;
+        std::string key = Lower(prop);
+        if (key.size() > 4 && key.compare(key.size() - 4, 4, ".mdl") == 0)
+            key.resize(key.size() - 4);
+        std::lock_guard<std::mutex> lock(g_Lock);
+        CheckFile();
+        auto has = [slot](const Entry& e) { return e.slot[slot].any || (slot == kHold && e.hold.any); };
+        auto it = g_File.find(key);
+        if ((it == g_File.end() || !has(it->second)) && slot != kHold)
+            it = g_File.find(slot == kPoint ? "any_button" : "any_flat");
+        if (it == g_File.end() || !has(it->second))
+            return false;
+        joints = it->second.slot[slot];
+        if (slot == kHold)
+            place = it->second.hold;
+        // The hands mirror through each joint's local y (tools/bake_clip_hand_poses_mdl.py):
+        // turns about x and z change sign on the right one.
+        const float k = amount < 1.f ? amount : 1.f, m = right ? -k : k;
+        for (auto& j : joints.rot)
+        {
+            j[0] *= m;
+            j[1] *= k;
+            j[2] *= m;
+        }
+        return true;
+    }
+
+    void PlaceRotation(const MagPlace& m, const float H[3][3], bool mirrored, float R[3][3])
+    {
+        // R = Rout(spin) * Rfwd(roll) * Rside(tilt), about H's axes.
+        const int axis[3] = { 1, 0, 2 };
+        const float id[3][3] = { { 1.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }, { 0.f, 0.f, 1.f } };
+        std::memcpy(R, id, sizeof(id));
+        for (int s = 0; s < 3; ++s)
+        {
+            const float a = (mirrored ? -m.turn[s] : m.turn[s]) * 3.14159265f / 180.f;
+            const float c = std::cos(a), sn = std::sin(a), t = 1.f - c;
+            const float x = H[axis[s]][0], y = H[axis[s]][1], z = H[axis[s]][2];
+            const float Q[3][3] = {
+                { c + x * x * t, x * y * t - z * sn, x * z * t + y * sn },
+                { y * x * t + z * sn, c + y * y * t, y * z * t - x * sn },
+                { z * x * t - y * sn, z * y * t + x * sn, c + z * z * t } };
+            float out[3][3];
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    out[i][j] = Q[i][0] * R[0][j] + Q[i][1] * R[1][j] + Q[i][2] * R[2][j];
+            std::memcpy(R, out, sizeof(out));
+        }
     }
 
     int SlotForClipPose(int clipId)

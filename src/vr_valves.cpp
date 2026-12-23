@@ -28,6 +28,7 @@
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
 #include "vr_mag_reload.h"
+#include "vr_pose_edit.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -80,6 +81,7 @@ namespace
         return p;
     }
 
+    constexpr const char* kAnyWheel = "valve_wheel";   // pose edit key of a wheel with no known model
     struct ValveInfo
     {
         LeverChain chain;    // lever with a handle prop on a pivot
@@ -92,6 +94,7 @@ namespace
         float depth = 0.f;   // half thickness along the axis
         float rimLine = 0.f; // wheel: radius of the rim tube's centre line (0 = radius - 2)
         bool knob = false;   // wheel: a dial knob, turned by the wrist (WheelModel::knob); bar = its ridge
+        const char* wheel = kAnyWheel;   // wheel: its model's name (hand pose edits)
         bool locked = false;
         bool lever = false;  // a lever (pivot + handle), not a wheel
         bool stick = false;  // lever: a stick handle, the fist round the stick (else round a bar along the axis)
@@ -262,6 +265,7 @@ namespace
         float radius = 0.f, depth = 0.f, planeOff = 0.f;
         float rimLine = 0.f;   // rim tube centre line radius (known wheel model), 0 = radius - 2
         bool knob = false;     // a dial knob (WheelModel::knob): turned by the wrist, not hand round the rim
+        const char* model = kAnyWheel;   // WheelModel::name when known
         Vector ridge{};        // knob: its ridge across the face now (world, unit): the part the hand holds
         float ang[3]{};
     };
@@ -1374,6 +1378,7 @@ namespace
             w.planeOff = planeOff;
             w.depth = wm->half;
             w.knob = wm->knob;
+            w.model = wm->name;
             if (wm->knob)
                 w.ridge = up;   // the ridge runs along the model's +z through the centre
         }
@@ -3061,6 +3066,7 @@ void VR::PhysicalValveServerTick(void* player)
             vi.depth = w.depth;
             vi.rimLine = w.rimLine;
             vi.knob = w.knob;
+            vi.wheel = w.model;
             vi.bar = w.ridge;
             infos.push_back(vi);
         }
@@ -3191,6 +3197,7 @@ void VR::PhysicalValveServerTick(void* player)
             vi.depth = r.w.depth;
             vi.rimLine = r.w.rimLine;
             vi.knob = r.w.knob;
+            vi.wheel = r.w.model;
             vi.bar = r.w.ridge;
             infos.push_back(vi);
         }
@@ -4458,6 +4465,7 @@ void VR::PhysicalValveStep()
                 pin.leverDraw = false;
                 pin.stick = at->stick;
                 pin.model = at->model;
+                pin.prop = at->lever || at->door ? lever_tune::Name(at->model) : at->wheel;
                 pin.pivot = at->origin;
                 pin.door = at->door;
                 pin.tram = at->tram;
@@ -4697,7 +4705,10 @@ void VR::PhysicalValveStep()
             if (a < dm.barA0 - 2.f || a > dm.barA1 + 2.f || up < dm.barZ0 - 8.f || up > dm.barZ1 + 8.f || out < 0.f)
                 continue;
             if (h < 2 && out < dm.barOut + 10.f && fabsf(v.doorRel) < 30.f)
+            {
                 barNear[h] = true;
+                m_DoorBarProp[h].store(dm.tune, std::memory_order_relaxed);
+            }
             // On the bar itself (+ half a palm): lower, hands at rest pressed it on the way through.
             if (up < dm.barZ0 - 3.f || up > dm.barZ1 + 3.f)
                 continue;
@@ -5185,6 +5196,23 @@ bool VR::HeldDoorDrawPose(HeldDoorPose& p) const
         }
     }
     return false;
+}
+
+const char* VR::HandOnProp(bool physicalLeft, int& slot, float& amount) const
+{
+    const int h = physicalLeft ? 0 : 1;
+    if (m_ValvePin[h].valid)
+    {
+        slot = PoseEdit::kHold;
+        amount = 1.f;
+        return m_ValvePin[h].prop;
+    }
+    amount = ButtonPointAmount(physicalLeft);
+    if (!(amount > 0.f))
+        return nullptr;
+    slot = ButtonFlatHand(physicalLeft) ? PoseEdit::kFlat : PoseEdit::kPoint;
+    const bool bar = m_DoorBarPalm[h].load(std::memory_order_relaxed) > m_ButtonPoint[h].load(std::memory_order_relaxed);
+    return (bar ? m_DoorBarProp[h] : m_ButtonProp[h]).load(std::memory_order_relaxed);
 }
 
 int VR::DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max)
@@ -5815,6 +5843,7 @@ namespace
         bool smash = false; // breakable vent cover / grate: flat hand (or the held gun), quick move = TakeDamage (big too)
         bool passBox = false; // a zone at a drawn button: the hands pass the button's own (larger) Use box (VR::IsButtonBox)
         bool recess = false;  // drawn button in a recess, front = +y (buttonmodels::Model::recess)
+        const char* prop = nullptr;   // pose edit key (PoseEdit::Hold): the drawn button's model, null = any
     };
     // A vent smash, client -> server: where the palm / gun hit it and the push direction.
     struct VentSmash
@@ -5993,6 +6022,7 @@ namespace
         b.index = index;
         if (!ReadBox(ent, map, b, kVentMaxHu))
             return false;
+        b.prop = "vent";
         b.big = b.smash = true;
         out = b;
         if (healthOut)
@@ -6690,6 +6720,7 @@ void VR::PhysicalButtonServerTick(void* player)
         box.locked = btn.locked;
         box.big = bmvr::buttonmodels::kModels[at.model].slam;   // flat-hand slam, else the finger
         box.recess = bmvr::buttonmodels::kModels[at.model].recess;
+        box.prop = bmvr::buttonmodels::kModels[at.model].name;
         box.passBox = true;   // the hands pass the button's own Use box (a whole console / the fire-door slab)
         infos.push_back(box);
     }
@@ -6702,6 +6733,7 @@ void VR::PhysicalButtonServerTick(void* player)
             continue;
         b.index = index;
         b.big = b.hold = true;
+        b.prop = ClassIs(map, "CItem_SuitCharger") ? "suit_charger" : "health_charger";
         infos.push_back(b);
     }
     if (bmvr::g_PhysicalVents && TakeDamageFn())
@@ -7006,7 +7038,10 @@ void VR::PhysicalButtonStep()
         else if (!point)
             s_pointAt[h] = 0;
         if (point)
+        {
             m_ButtonFlat[h].store(b->big, std::memory_order_relaxed);   // kept while the pose blends out
+            m_ButtonProp[h].store(b->prop ? b->prop : b->big ? "any_flat" : "any_button", std::memory_order_relaxed);
+        }
         const float palmR = bmvr::g_ButtonPalmRadiusCm * ucm;
         // Into the pose in ~0.1 s, out in ~0.2 s.
         float amt = m_ButtonPoint[h].load(std::memory_order_relaxed);

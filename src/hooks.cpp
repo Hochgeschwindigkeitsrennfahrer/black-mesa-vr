@@ -10027,23 +10027,15 @@ namespace
                         hx[k] = ax[0] * H[k][0] + ax[1] * H[k][1] + ax[2] * H[k][2];
                         VectorNormalize(hx[k]);
                     }
-                    auto turnMag = [&](const Vector& axis, float deg) {
-                        if (deg == 0.f)
-                            return;
-                        const float a = deg * (3.14159265f / 180.f);
-                        const float ca = std::cos(a), sa = std::sin(a);
-                        for (int j = 0; j < 3; ++j)
-                        {
-                            const Vector q(m[0 * 4 + j], m[1 * 4 + j], m[2 * 4 + j]);
-                            const Vector col = q * ca + CrossProduct(axis, q) * sa + axis * (axis.Dot(q) * (1.f - ca));
-                            m[0 * 4 + j] = col.x;
-                            m[1 * 4 + j] = col.y;
-                            m[2 * 4 + j] = col.z;
-                        }
-                    };
-                    turnMag(hx[1], place.turn[0]);
-                    turnMag(hx[0], place.turn[1]);
-                    turnMag(hx[2], place.turn[2]);
+                    const float axes[3][3] = { { hx[0].x, hx[0].y, hx[0].z }, { hx[1].x, hx[1].y, hx[1].z }, { hx[2].x, hx[2].y, hx[2].z } };
+                    float turn[3][3];
+                    PoseEdit::PlaceRotation(place, axes, false, turn);
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        const float q[3] = { m[0 * 4 + j], m[1 * 4 + j], m[2 * 4 + j] };
+                        for (int i = 0; i < 3; ++i)
+                            m[i * 4 + j] = turn[i][0] * q[0] + turn[i][1] * q[1] + turn[i][2] * q[2];
+                    }
                     const float ucm = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f;
                     magAnchor = magAnchor + (hx[0] * place.move[0] + hx[1] * place.move[1] + hx[2] * place.move[2]) * ucm;
                 }

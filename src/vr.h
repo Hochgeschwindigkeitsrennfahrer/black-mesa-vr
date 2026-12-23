@@ -126,6 +126,7 @@ namespace lever_tune
     };
     Grip For(int model);
     void NoteHeld(int model);
+    const char* Name(int model);   // the handle model's file name, null = unknown
 }
 
 struct Ray_t;
@@ -1507,6 +1508,11 @@ public:
         return m_ButtonFlat[h].load(std::memory_order_relaxed) || m_DoorBarPalm[h].load(std::memory_order_relaxed) > m_ButtonPoint[h].load(std::memory_order_relaxed);
     }
     std::atomic<bool> m_ButtonFlat[2]{};
+    // What that hand is at, for its pose edits (PoseEdit::Hold): the handle / button model's
+    // file name (static string) and the slot; amount = the pose's blend. Null = nothing.
+    const char* HandOnProp(bool physicalLeft, int& slot, float& amount) const;
+    std::atomic<const char*> m_ButtonProp[2]{};    // kept while the pose blends out, as m_ButtonFlat
+    std::atomic<const char*> m_DoorBarProp[2]{};
     // The pointing finger at a button in a recess (buttonmodels recess; PhysicalButtonStep, m_ControllerMutex):
     // no wall collision for that hand (UpdateFreeHandsSolid), its fingertip stops at the button's front face.
     struct FingerRecess
@@ -1595,6 +1601,7 @@ public:
         bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
         bool stick = false;   // lever: a stick handle (the axis runs along it)
         int model = -1;       // lever: handle model (lever_tune)
+        const char* prop = nullptr;   // the held handle / wheel's model name (PoseEdit::Hold), static string
         Vector pivot{};       // lever: pivot origin
         Vector leverOut0{}, leverBar0{};   // lever: handle arm (pivot -> grip, unit) and bar direction at the grab
         float leverOutLocal[3]{}, leverBarLocal[3]{};   // lever: the same in the handle prop's own axes

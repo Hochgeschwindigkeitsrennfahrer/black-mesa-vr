@@ -1696,6 +1696,83 @@ namespace
         }
     }
 
+    // The joint edits of a hand on a prop (PoseEdit::Hold) on the posed fingers.
+    // Joint turns are about the source bones' own axes, as in the editor.
+    void EditPalette(const VrHandMeshAsset& asset, HandRig& rig, const PoseEdit::Offsets& edit,
+        std::vector<VrHandMatrixRows3x4>& palette)
+    {
+        const size_t n = asset.jointNames.size();
+        if (!edit.any || !rig.valid || palette.size() != n || asset.sourceBoneBind.size() != n)
+            return;
+        auto matrix = [](const float* rows) {
+            VrHandMatrix4 m = VrHandMath::Identity();
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c)
+                    VrHandMath::Set(m, r, c, rows[r * 4 + c]);
+            return m;
+        };
+        float posed[15][12];
+        for (int k = 0; k < 15; ++k)
+        {
+            const size_t j = static_cast<size_t>(rig.fingerJoint[k / 3][k % 3]);
+            const VrHandMatrixRows3x4 m = VrHandMath::ToRows3x4(VrHandMath::Multiply(matrix(&palette[j].v[0]), asset.sourceBoneBind[j]));
+            std::memcpy(posed[k], &m.v[0], sizeof(posed[k]));
+        }
+        PoseEdit::ApplyRel(edit, posed);
+        for (int k = 0; k < 15; ++k)
+        {
+            const size_t j = static_cast<size_t>(rig.fingerJoint[k / 3][k % 3]);
+            VrHandMatrix4 inv;
+            if (VrHandMath::Invert4x4(asset.sourceBoneBind[j], inv))
+                palette[j] = VrHandMath::ToRows3x4(VrHandMath::Multiply(matrix(posed[k]), inv));
+        }
+        rig.paletteValid = false;   // the curl cache holds the unedited fingers
+    }
+
+    // "<prop> hold hand move / turn": the glove as WrapGloveOnRung put it, turned about the held
+    // point and moved in its own frame. xf is carried along (the held point's transform).
+    void PlaceGloveOnProp(const VrHandMeshAsset& asset, const HandRig& rig, const std::vector<VrHandMatrixRows3x4>& palette,
+        VrHandMatrix4& world, const PoseEdit::MagPlace& place, float unitsPerCm, VrGloveRungXform& xf)
+    {
+        if (!place.any || !rig.valid || !xf.valid)
+            return;
+        Vector wrist, middle, index, pinky;
+        const int w = FindNameIndex(asset.jointNames, rig.rightHand ? "wrist_r" : "wrist_l");
+        if (!GloveJointWorld(asset, palette, world, w, wrist) || !GloveJointWorld(asset, palette, world, rig.fingerJoint[2][0], middle)
+            || !GloveJointWorld(asset, palette, world, rig.fingerJoint[1][0], index)
+            || !GloveJointWorld(asset, palette, world, rig.fingerJoint[4][0], pinky))
+            return;
+        Vector fwd = middle - wrist, side = index - pinky;
+        if (VectorNormalize(fwd) < 1e-3f)
+            return;
+        side -= fwd * side.Dot(fwd);
+        if (VectorNormalize(side) < 1e-3f)
+            return;
+        // Out of the palm: fwd x side on the left hand, the other way on the right.
+        const Vector out = CrossProduct(fwd, side) * (rig.rightHand ? -1.f : 1.f);
+        const float H[3][3] = { { fwd.x, fwd.y, fwd.z }, { side.x, side.y, side.z }, { out.x, out.y, out.z } };
+        float R[3][3];
+        PoseEdit::PlaceRotation(place, H, rig.rightHand, R);
+        const Vector to = xf.to + (fwd * place.move[0] + side * place.move[1] + out * place.move[2]) * unitsPerCm;
+        const float from[3] = { xf.to.x, xf.to.y, xf.to.z }, at[3] = { to.x, to.y, to.z };
+        const VrHandMatrix4 M = world;
+        float XR[3][3];
+        for (int i = 0; i < 3; ++i)
+        {
+            for (int j = 0; j < 4; ++j)
+            {
+                float v = j == 3 ? at[i] : 0.f;
+                for (int k = 0; k < 3; ++k)
+                    v += R[i][k] * (VrHandMath::Get(M, k, j) - (j == 3 ? from[k] : 0.f));
+                VrHandMath::Set(world, i, j, v);
+            }
+            for (int j = 0; j < 3; ++j)
+                XR[i][j] = R[i][0] * xf.R[0][j] + R[i][1] * xf.R[1][j] + R[i][2] * xf.R[2][j];
+        }
+        std::memcpy(xf.R, XR, sizeof(XR));
+        xf.to = to;
+    }
+
     // The left fist in the glove's own space (before its world matrix): the
     // grip tunnel's centre (circumcentre of the middle finger's joints), its
     // axis (pinky -> index knuckle) and the wrist.
@@ -2277,6 +2354,7 @@ bool BmVrGloves::DrawForEye(
         bool rungEitherWay = false;
         float rungRoll = 0.f, rungTilt = 0.f, rungThumb = -1.f, rungThumbSwing = 0.f;
         float thumbSwing = 0.f;   // thumb in/out for this glove (lever / carried flare rows)
+        PoseEdit::MagPlace propPlace;   // the hand's own place on a held handle (PoseEdit::Hold)
         // Ladders go by the physical hand.
         const bool physLeft = (!rightHand) != lefty;
         // Only while this pass's hand spot is on the rung too (the frame
@@ -2493,6 +2571,17 @@ bool BmVrGloves::DrawForEye(
                     (gripCurl && !pinch && !xbowLever) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle, thumbSwing,
                     pinch ? 0.f : straightIndex, pinch ? 0.f : straightFlat))
                 BuildBindPosePalette(hand.asset, hand.palette);
+            // The desktop editor's edits for the handle, valve or button this hand is at.
+            if (!stockPose && !clipPose && !pinch && !bagGrip && g_Game && g_Game->m_VR)
+            {
+                int slot = -1;
+                float amount = 0.f;
+                PoseEdit::Offsets joints;
+                const char* prop = g_Game->m_VR->HandOnProp(physLeft, slot, amount);
+                if (prop && (slot == PoseEdit::kHold) == rungGrip
+                    && PoseEdit::Hold(prop, slot, rightHand, amount, joints, propPlace))
+                    EditPalette(hand.asset, hand.rig, joints, hand.palette);
+            }
             // The off hand going into a held pose (clip pose, pinch, fist, the
             // gun's grip) or out of it: blended over 0.12 s, so the fingers
             // are seen closing (user 2026-12-02: they jumped).
@@ -2615,6 +2704,9 @@ bool BmVrGloves::DrawForEye(
         }
         if (rungGrip)
             WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, rungEitherWay, rungRoll, rungTilt, g_VrGloveRungXform[physLeft ? 0 : 1], rungWheelAxis, rungShiftK, rungShiftW);
+        if (rungGrip)
+            PlaceGloveOnProp(hand.asset, hand.rig, hand.palette, world, propPlace,
+                (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f, g_VrGloveRungXform[physLeft ? 0 : 1]);
         // The left-glove data is stored unreflected: it is read in the gun's
         // unreflected frame (hooks.cpp GunMirror) with the same controller.
         if (i == 0 && !gripCurl)
