@@ -569,7 +569,7 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
     {
         s_scanMs = now;
         g_Trams.clear();
-        for (int i = 1; i < 2048; ++i)
+        for (int i = 1; i < kMaxEdicts; ++i)
         {
             void* e = game->ServerEntityByIndex(i);
             const void* m = e ? DataMapOf(e) : nullptr;

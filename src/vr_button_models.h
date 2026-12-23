@@ -27,6 +27,7 @@ namespace bmvr::buttonmodels
         // (model frame), from the area-weighted normals of its mesh in the box. The drawn hand rests there
         // (vr_valves.cpp, m_ButtonStop). {0,0,0}: the box's faces.
         float top[3] = {}, topAt = 0.f;
+        bool plain = false;        // a desk's own little buttons: only when no other known button is in the Use box
     };
     inline constexpr Model kModels[] = {
         // Vending machine soda button (prop_dynamic, 8 in a column, 2 u apart; drawn x +-1.92, y +-0.56, z +-0.73,
@@ -75,6 +76,15 @@ namespace bmvr::buttonmodels
         { "oar_liftcon.mdl", { 17.3f, -15.f, 7.6f }, { 20.6f, -11.1f, 11.4f }, true, false, { 0.83f, 0.f, 0.559f }, 21.43f },
         { "snark_pen_console.mdl", { 16.f, -5.4f, 39.6f }, { 21.f, -0.6f, 42.2f }, true, false, { 0.f, 0.f, 1.f }, 41.74f },
         { "qe_primeconsole.mdl", { -254.7f, 15.4f, 35.8f }, { -250.f, 19.9f, 39.8f }, true, false, { 0.424f, 0.424f, 0.8f }, -68.8f },
+        // Add-ons (2026-12-23). Freight yard console: the round green button at its left end (Blue Shift bs_c3m1b's two
+        // cranes); by finger, as bm_c2a2b's blast door on the same console.
+        { "consolepanelloadingbay.mdl", { -6.f, -29.7f, 16.4f }, { -2.4f, -25.4f, 19.8f } },
+        // Desk console without the red button: its two rows of little lit buttons (Azure Sheep as_c3map04, gate).
+        { "desk_console2.mdl", { -2.6f, -1.3f, 6.8f }, { 12.8f, 3.7f, 11.2f }, false, false, {}, 0.f, true },
+        // Blue Shift's incident lift (bs_c1m0c): the flat keypad panel (front = -x), 2 u deep.
+        { "bs_incident_elevator_console.mdl", { 79.5f, -82.f, -11.f }, { 82.f, -62.f, 10.2f } },
+        // Blue Shift's Xen relay (bs_c4m2a): the big round button in front, as posed once the console is open.
+        { "bs_xen_relaysite_controls.mdl", { 19.3f, -2.5f, 18.4f }, { 24.4f, 2.5f, 23.f }, true },
         // Storm drain console, HATCH RELEASE (bm_c2a5b, c2a5c; front = -y): the plate with the red button.
         { "st_drain_bottomconsole.mdl", { 15.6f, -3.3f, -1.6f }, { 21.6f, -1.f, 4.4f }, true, false, { 0.f, -1.f, 0.f }, 2.75f },
         // Xen survey box door (Blue Shift), Hazard Course door button.

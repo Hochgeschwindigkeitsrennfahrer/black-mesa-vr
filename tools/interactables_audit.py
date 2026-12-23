@@ -73,7 +73,7 @@ def load_handctl():
     body = val[val.index('kHandCtlModels[] = {'):]
     out = {}
     for name, a, b in re.findall(r'\{ "([\w.]+\.mdl)", CtlKind::\w+, \{ \{([^}]*)\}, \{([^}]*)\} \}', body[:body.index('\n    };')]):
-        out[name.lower()] = [tuple(float(x.strip().rstrip('f')) for x in t.split(',')) for t in (a, b)]
+        out.setdefault(name.lower(), []).extend(tuple(float(x.strip().rstrip('f')) for x in t.split(',')) for t in (a, b))
     if not out:
         sys.exit('could not read kHandCtlModels from src/ (format changed?)')
     return out
@@ -83,9 +83,14 @@ HANDCTL = load_handctl()
 # the bm_c4a1c1 teleporter crystals the console buttons turn by script).
 RIG = re.compile(r'harrier|manta|boid|teleporter_focus')
 
-# Lever kinds the mod keeps on the game's Use for now (ReadLever), and those with their own row.
+# Lever kinds the mod keeps on the game's Use for now (ReadLever).
 LEVER_OFF = {}
-LEVER_DEV = {True: 'Xen stick lever: bump or grip, own beta row XenLeversBy'}
+def pulled_stick(d):
+    return (d.get('targetname') or '').lower() == 'deeplake_checkpointladder_lever'
+def xen_stick():
+    """The long red levers (jumpplatform_lever), by hand by default since 2026-12-23, own row XenLeversBy."""
+    return ('long red lever: shove or grip', group('lever:xen-stick', 'Long red levers (Xen, Blue Shift gates)',
+        'Shove it the way it goes with a hand or the gun: it knocks and goes over. Or grip the red part anywhere and move it. Calmly reaching for it should do nothing.', TUNE_LEVER))
 
 # ---------------------------------------------------------------- VPK / BSP reading
 def vpk_index(path):
@@ -637,7 +642,7 @@ class Map:
                 self.item('lever', e, grip, 'ignore', [('decoration: the map gives the player no Use on it', None)], info)
                 continue
             if km == 'jumpplatform_lever.mdl':
-                self.item('lever', e, grip, 'use', [(LEVER_DEV[True], None)], info)
+                self.item('lever', e, grip, 'check', [xen_stick()], info)
                 continue
             if sf & 2048:
                 info.append('starts locked (a script unlocks it)')
@@ -703,7 +708,8 @@ class Map:
 
     # ---- buttons (PhysicalButtonServerTick)
     def ctl_props(self):
-        return [(p['model'].lower().split('/')[-1], vec(p.get('origin')), ent_angles(p)) for p in self.ents
+        btn = {(e.get('targetname') or '#').lower() for e in self.ents if e.get('classname') == 'func_button'}
+        return [(p['model'].lower().split('/')[-1], vec(p.get('origin')), ent_angles(p), p.get('parentname', '').split(',')[0].lower() if p.get('parentname', '').split(',')[0].lower() in btn else None) for p in self.ents
                 if p.get('classname', '').startswith('prop_dynamic') and p.get('model', '').lower().split('/')[-1] in HANDCTL]
 
     def buttons(self):
@@ -759,7 +765,7 @@ class Map:
                     continue
                 pf, pl, pu = axes(pa)
                 c = add(add(add(po, pf, (mn[0] + mx[0]) / 2), pl, (mn[1] + mx[1]) / 2), pu, (mn[2] + mx[2]) / 2)
-                if dist(bb, loc(po)) <= 4 or (slam and dist(bb, loc(c)) <= 4):
+                if dist(bb, loc(po)) <= 4 or dist(bb, loc(c)) <= 4:
                     hits.setdefault(n, []).append(c)
             for n, cs in hits.items():
                 if len(cs) > 1:
@@ -774,7 +780,7 @@ class Map:
                     self.item('finger button', e, cs[0], 'check', [('drawn button %s in a large Use box: pressed with the finger' % n,
                         group('button:' + n, BUTTON_NAME.get(n, n), 'Point and press the drawn button with your fingertip.'))], info, sf & 2048, title=BUTTON_NAME.get(n))
             # Hand controls (HandCtl, vr_valves.cpp kHandCtlModels): the held point in or near the Use box.
-            ctl = next((n for n, x in HANDCTL.items() for mdl, po, pa in self.ctl_props() if mdl == n
+            ctl = next((n for n, x in HANDCTL.items() for mdl, po, pa, own in self.ctl_props() if mdl == n and own in (None, (e.get('targetname') or '#').lower())
                         and min(dist(bb, loc(add(add(add(po, axes(pa)[0], g[0]), axes(pa)[1], g[1]), axes(pa)[2], g[2]))) for g in x) <= 6), None)
             if ctl:
                 self.item('big button', e, self.centre(e), 'check', [('held and moved by hand: ' + ctl,
@@ -830,11 +836,15 @@ class Map:
             if d.get('classname') != 'func_door_rotating':
                 continue
             bb = self.brush(d)
-            if not bb or max(max(abs(v) for v in bb[0]), max(abs(v) for v in bb[1])) >= 40:
+            if not bb:
                 continue
             kids = self.children.get((d.get('targetname') or '#').lower(), [])
             kids = [k for k in kids if k.get('model', '').lower().endswith('.mdl')]
             if not kids:
+                continue
+            # A whole door is bigger, unless it carries a known lever handle.
+            if (max(max(abs(v) for v in bb[0]), max(abs(v) for v in bb[1])) >= 40
+                    and not any(k['model'].lower().split('/')[-1] in self.lever_tab for k in kids)):
                 continue
             o = vec(d.get('origin'))
             sf = int(d.get('spawnflags', '0') or 0)
@@ -856,7 +866,14 @@ class Map:
                 continue
             x, y, z, stick = self.lever_tab[km]
             reasons, info = self.new_lever(km, d), []
-            off = LEVER_OFF.get(km) or (LEVER_DEV[True] if km == 'jumpplatform_lever.mdl' else None)
+            off = LEVER_OFF.get(km)
+            if km == 'jumpplatform_lever.mdl':
+                # Of several handles the nearest to the pivot, as LeverChildOf (bm_c4a1b: one is 1300 u off).
+                kids.sort(key=lambda k: length(sub(vec(k.get('origin')), o)))
+                if pulled_stick(d):
+                    reasons.append(('it goes over toward the platform: grip and pull, a shove away does nothing', None))
+                else:
+                    reasons.append(xen_stick())
             dist = float(d.get('distance', '90') or 90)
             if abs(dist) < 3 or abs(dist) > 270:
                 reasons.append(('throw of %g deg: outside 3..270, the hands skip it' % dist, None))

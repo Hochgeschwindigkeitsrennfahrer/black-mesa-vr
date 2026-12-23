@@ -374,6 +374,23 @@ namespace bmvr
     extern bool g_VrAimDotWorldSolid;
     // Beam half width in game units (1 unit ~ 2.5 cm).
     extern float g_VrLaserWidth;
+    // World laser beam (developer rows, 2026-12-23): drawn in the world like the red dot above (water reflections,
+    // refraction, bloom) as a thin line with a soft glow, lit unevenly by hazy air and dust specks
+    // (vr_world_beam.h). Off = the flat strip over the eye image.
+    extern bool g_VrBeamWorld;
+    // World red dot and beam below a water surface, seen from above: 1 = as in air, 0 = gone.
+    extern float g_VrLaserUnderWater;
+    // World red dot and beam fade in the game's fog (A/B, for foggy rooms; no difference in the bm_c2a5d tunnel
+    // or its water, 2026-12-23); off = they shine through it.
+    extern bool g_VrLaserFog;
+    extern float g_VrBeamWorldCore;   // How solid its thin middle line is.
+    extern float g_VrBeamWorldGlow;   // Strength of the soft glow around the line.
+    extern float g_VrBeamWorldGlowSize;   // Glow width, times the laser width.
+    extern float g_VrBeamWorldHaze;   // Brighter and darker patches of air along the beam (0 = even).
+    extern float g_VrBeamWorldHazeCm;   // Size of those patches.
+    extern float g_VrBeamWorldDust;   // How many dust specks light up in the beam.
+    extern float g_VrBeamWorldDustSize;   // Size of the specks.
+    extern float g_VrBeamWorldDrift;   // How fast haze and dust drift (0 = still air).
     // Moves the beam start along the barrel (game units, + = forward).
     extern float g_VrLaserStartForward;
     // AimDebug=true: per shot, log the server bullet origin/direction and its
@@ -612,6 +629,7 @@ namespace bmvr
     extern bool g_AutoSwitchPickup;
     extern bool g_AutoSwitchEmpty;
     extern bool g_ThrowStroke;           // frag throw velocity from the throwing stroke (far point of the hold -> release)
+    extern bool g_SnarkIdleAlive;        // snark idle/fidget clips play in the hand, the hand held on its idle anchor
     extern bool g_DeltaSeqIdle;          // a delta layer as the main viewmodel sequence shows idle (tau/crossbow)
     extern bool g_CrowbarHitDrawnBar;    // crowbar hit sweep along the drawn v_crowbar bar (not the old HL2VR grip frame)
     extern bool g_NoLowerAtFriendly;     // no lowered clip at friendlies (one or two hands), laser stays on
@@ -972,6 +990,14 @@ namespace bmvr
     // Screen-aligned particles (spritecard: smoke, fog, steam) keep their
     // up with world up when the head rolls; they still turn with head yaw.
     extern bool g_ParticleLevel;
+    // SpriteFace ("Smoke faces you"): those particles face the point between the
+    // eyes, so they do not swing with head yaw either (vr_sprite_face.h; wins over
+    // ParticleLevel). SpriteFaceFrom: units from the head where a sprite fully
+    // faces it; view-aligned up to half of that.
+    extern bool g_SpriteFace;
+    extern float g_SpriteFaceFrom;
+    // Light glows (SpriteLevel on) face: 0 = each eye, 1 = the point between the eyes.
+    extern float g_GlowFaceMode;
     // Muzzle flashes etc. follow the gun while moving (control point shifted
     // by the player's move since last frame's view).
     extern bool g_ViewmodelFxCatchUp;

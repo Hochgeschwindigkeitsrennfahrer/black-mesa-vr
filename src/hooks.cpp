@@ -9,12 +9,14 @@
 #include "vr_gluon_grip.h"
 #include "vr_bm_hands.h"
 #include "vr_reload_ghost.h"
+#include "vr_world_beam.h"
 #include "vr_pose_edit.h"
 #include "offset_checks.h"
 #include "game.h"
 #include "sdk.h"
 #include "bmvr_seh.h"
 #include "vr_xen_fog.h"
+#include "vr_sprite_face.h"
 #include "vr_shotgun_bolt_patch.h"
 #include "vr_console_meter_patch.h"
 #include "vr_arm_clip.h"
@@ -1477,11 +1479,168 @@ namespace
         return phi;
     }
 
+    // SpriteFace for the particles the game builds on the CPU: both renderers
+    // write whole quads in camera space through CMeshBuilder, so they are
+    // turned to the player when the mesh is unlocked (IMesh::UnlockMesh,
+    // vtable slot 21, before the vertices go to the queue or the GPU).
+    // Game thread only: armed around / by the two renderer hooks.
+    constexpr int kMeshUnlockSlot = 0x54 / 4;
+    constexpr int kCtxGetDynamicMeshSlot = 0xE0 / 4;
+    using MeshUnlockFn = void(__thiscall*)(void* mesh, int vertices, int indices, void* desc);
+    struct MeshClass { void** vt; MeshUnlockFn orig; };
+    MeshClass g_FaceMeshClasses[4] = {};
+    struct FaceScope
+    {
+        bool on = false;
+        bool identityView = false;   // old-style: until the renderer puts the view back
+        void* ctx = nullptr;
+        DWORD thread = 0;
+        bmvr::SpriteFaceView view;
+    };
+    FaceScope g_Face;
+    bool g_FaceSlotsOk = false;
+
+    // The two slots as the game's own .pcf renderer calls them:
+    //   mov eax,[eax+0E0h]; call eax                          GetDynamicMesh
+    //   push edx; push [ebp-x]; push [ebp-y]; call [eax+54h]  UnlockMesh(vertices, indices, desc)
+    bool FaceMeshSlotsMatch(const unsigned char* fn)
+    {
+        bool get = false, unlock = false;
+        for (int i = 0; i < 0xB00; ++i)
+        {
+            const unsigned char* b = fn + i;
+            get = get || (b[0] == 0x8B && b[1] == 0x80 && b[2] == 0xE0 && b[3] == 0 && b[4] == 0 && b[5] == 0
+                && b[6] == 0xFF && b[7] == 0xD0);
+            unlock = unlock || (b[0] == 0x52 && b[1] == 0xFF && b[2] == 0xB5 && b[7] == 0xFF && b[8] == 0xB5
+                && b[13] == 0xFF && b[14] == 0x50 && b[15] == 0x54);
+        }
+        return get && unlock;
+    }
+
+    void __fastcall MeshUnlockFace(void* mesh, void* edx, int vertices, int indices, void* desc)
+    {
+        (void)edx;
+        MeshUnlockFn orig = nullptr;
+        void** vt = *reinterpret_cast<void***>(mesh);
+        for (const MeshClass& c : g_FaceMeshClasses)
+            if (c.vt == vt)
+                orig = c.orig;
+        if (g_Face.on && desc && vertices >= 4 && GetCurrentThreadId() == g_Face.thread)
+        {
+            if (g_Face.identityView)
+            {
+                float now[16] = {};
+                void** cvt = *reinterpret_cast<void***>(g_Face.ctx);
+                reinterpret_cast<void(__thiscall*)(void*, int, float*)>(cvt[0x78 / 4])(g_Face.ctx, 0 /* MATERIAL_VIEW */, now);
+                for (int k = 0; k < 16; ++k)
+                    if (std::fabs(now[k] - (k % 5 == 0 ? 1.f : 0.f)) > 1e-6f)
+                        g_Face.on = false;   // the effect is done
+            }
+            // VertexDesc_t: m_VertexSize_Position first, m_pPosition at 0x54.
+            const int stride = *static_cast<const int*>(desc);
+            float* pos = *reinterpret_cast<float**>(static_cast<char*>(desc) + 0x54);
+            if (g_Face.on && pos && stride >= 12 && stride <= 256 && vertices <= 65536)
+            {
+                int skipped = -1;
+                const int turned = bmvr::SpriteFaceQuads(g_Face.view, pos, static_cast<size_t>(stride), vertices, &skipped);
+                static int s_skipLog;
+                if (skipped >= 0 && s_skipLog < 6)
+                {
+                    ++s_skipLog;
+                    const auto p = [&](int i) { return reinterpret_cast<const float*>(reinterpret_cast<const char*>(pos) + (skipped * 4 + i) * stride); };
+                    Game::logMsg("SpriteFace: quad left alone (not a square facing the view): (%.2f %.2f %.2f) (%.2f %.2f %.2f) (%.2f %.2f %.2f) (%.2f %.2f %.2f)",
+                        p(0)[0], p(0)[1], p(0)[2], p(1)[0], p(1)[1], p(1)[2], p(2)[0], p(2)[1], p(2)[2], p(3)[0], p(3)[1], p(3)[2]);
+                }
+                static int s_log[2];
+                if (s_log[g_Face.identityView] < 6)
+                {
+                    ++s_log[g_Face.identityView];
+                    Game::logMsg("SpriteFace: %s: %d of %d quads turned (eye %d)", g_Face.identityView ? "old-style effect" : "pcf sprites",
+                        turned, vertices / 4, Hooks::m_VR ? Hooks::m_VR->m_StereoEye : 0);
+                }
+            }
+        }
+        if (orig)
+            orig(mesh, vertices, indices, desc);
+    }
+
+    // The mesh class of this render context (queued or direct) has its unlock
+    // hooked. False: not possible, the caller levels the sprites as before.
+    bool FaceMeshReady(void* ctx)
+    {
+        if (!g_FaceSlotsOk)
+            return false;
+        struct Ctx { void** vt; bool ok; };
+        static Ctx s_ctx[4];
+        static int s_n;
+        void** cvt = *reinterpret_cast<void***>(ctx);
+        for (int i = 0; i < s_n; ++i)
+            if (s_ctx[i].vt == cvt)
+                return s_ctx[i].ok;
+        if (s_n >= 4)
+            return false;
+        bool ok = false;
+        using GetDynamicMeshFn = void*(__thiscall*)(void*, bool, void*, void*, void*);
+        void* mesh = reinterpret_cast<GetDynamicMeshFn>(cvt[kCtxGetDynamicMeshSlot])(ctx, true, nullptr, nullptr, nullptr);
+        if (mesh)
+        {
+            void** vt = *reinterpret_cast<void***>(mesh);
+            MeshClass* slot = nullptr;
+            for (MeshClass& c : g_FaceMeshClasses)
+            {
+                if (c.vt == vt)
+                    ok = true;
+                if (!c.vt && !slot)
+                    slot = &c;
+            }
+            DWORD old = 0;
+            if (!ok && slot && VirtualProtect(&vt[kMeshUnlockSlot], sizeof(void*), PAGE_READWRITE, &old))
+            {
+                slot->orig = reinterpret_cast<MeshUnlockFn>(vt[kMeshUnlockSlot]);
+                slot->vt = vt;
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                vt[kMeshUnlockSlot] = reinterpret_cast<void*>(&MeshUnlockFace);
+                VirtualProtect(&vt[kMeshUnlockSlot], sizeof(void*), old, &old);
+                ok = true;
+            }
+            Game::logMsg("SpriteFace: mesh class %p (context %p) unlock %s", (void*)vt, (void*)cvt, ok ? "hooked" : "NOT hooked");
+        }
+        if (!ok)
+            Game::noteMissingOffset("Particle quads (smoke faces you)");
+        s_ctx[s_n++] = { cvt, ok };
+        return ok;
+    }
+
+    void ArmFace(void* ctx, const float* view, bool identityView)
+    {
+        g_Face.view = bmvr::SpriteFaceViewFor(view);
+        g_Face.ctx = ctx;
+        g_Face.thread = GetCurrentThreadId();
+        g_Face.identityView = identityView;
+        g_Face.on = true;
+    }
+
     void __fastcall ParticleRenderStartLevel(void* self, void* edx, float* tempModel, float* tempView)
     {
         (void)edx;
         BMVR_PROF("hook ParticleRenderStart");
+        g_Face.on = false;
         const bool cameraSpace = self && (*(reinterpret_cast<unsigned char*>(self) + 0x94) & 0x80) != 0;
+        if (bmvr::g_SpriteFace && cameraSpace && tempView && Hooks::m_VR && Hooks::m_VR->m_IsVREnabled
+            && Hooks::m_VR->m_StereoEye != 0)
+        {
+            void* mgr = *reinterpret_cast<void**>(reinterpret_cast<char*>(self) + 0x90);
+            void* materials = mgr ? *reinterpret_cast<void**>(reinterpret_cast<char*>(mgr) + 0x64) : nullptr;
+            void* ctx = materials
+                ? (*reinterpret_cast<void*(__thiscall***)(void*)>(materials))[0x19C / 4](materials) : nullptr;
+            if (ctx && FaceMeshReady(ctx))
+            {
+                // Stores the view the quads are built in as tempView.
+                g_OrigParticleRenderStart(self, tempModel, tempView);
+                ArmFace(ctx, tempView, true);
+                return;
+            }
+        }
         if (!bmvr::g_ParticleLevel || !cameraSpace || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
             || Hooks::m_VR->m_StereoEye == 0 || !tempView)
         {
@@ -1688,7 +1847,8 @@ namespace
     {
         (void)edx;
         BMVR_PROF("hook PcfCameraFacing");
-        if ((!bmvr::g_ParticleLevel && !bmvr::g_GodRayDiscWorld) || !ctx || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
+        g_Face.on = false;
+        if ((!bmvr::g_ParticleLevel && !bmvr::g_GodRayDiscWorld && !bmvr::g_SpriteFace) || !ctx || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
             || Hooks::m_VR->m_StereoEye == 0)
         {
             g_OrigPcfCameraFacing(self, particles, context, ctx, material);
@@ -1705,6 +1865,13 @@ namespace
         const float c = std::cos(phi), s = std::sin(phi);
         float turn[9] = { c, s, 0.f, -s, c, 0.f, 0.f, 0.f, 1.f };
         const bool moon = PcfMoonTurn(particles, material, view, turn);
+        if (!moon && bmvr::g_SpriteFace && FaceMeshReady(ctx))
+        {
+            ArmFace(ctx, view, false);
+            g_OrigPcfCameraFacing(self, particles, context, ctx, material);
+            g_Face.on = false;
+            return;
+        }
         if (!moon && std::fabs(phi) < 1e-4f)
         {
             g_OrigPcfCameraFacing(self, particles, context, ctx, material);
@@ -1815,7 +1982,7 @@ namespace
     // surface in the main view (user 2026-12-21). Found through FindMaterial (group "ClientEffect
     // textures", as client 0x2188C9) only while its slot holds the traced function.
     constexpr const char* kRedDotMaterial = "bmvr/red_dot";
-    bool WriteMaterialFile(const char* file, const std::string& data)   // relative to the game folder
+    bool WriteGameFile(const char* file, const std::string& data)   // relative to the game folder
     {
         {
             std::ifstream in(file, std::ios::binary);
@@ -1828,6 +1995,29 @@ namespace
         out << data;
         out.close();
         return !out.fail();
+    }
+
+    // Our materials ignore the game's fog. Each also gets a "_fog" twin without $nofog (bmvr_laser_fog, A/B).
+    bool WriteMaterialFile(const char* file, const std::string& data)
+    {
+        const std::string noFog = "\t\"$nofog\" 1\n", name = file;
+        const size_t at = data.find(noFog);
+        if (at != std::string::npos
+            && !WriteGameFile((name.substr(0, name.size() - 4) + "_fog.vmt").c_str(), std::string(data).erase(at, noFog.size())))
+            return false;
+        return WriteGameFile(file, data);
+    }
+    std::string LaserMaterialName(const char* name) { return std::string(name) + (bmvr::g_VrLaserFog ? "_fog" : ""); }
+    // Apart from the callers: a function with __try cannot hold a std::string.
+    using FindLaserMaterialFn = void*(__thiscall*)(void*, const char*, const char*, bool, const char*);
+    void* SehFindMaterial(FindLaserMaterialFn find, void* materials, const char* name)
+    {
+        BMVR_TRY { return find(materials, name, "ClientEffect textures", false, nullptr); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    }
+    void* FindLaserMaterial(void* find, void* materials, const char* name)
+    {
+        return SehFindMaterial(reinterpret_cast<FindLaserMaterialFn>(find), materials, LaserMaterialName(name).c_str());
     }
 
     bool WriteRedDotMaterial()
@@ -1874,6 +2064,29 @@ namespace
                         }
                     for (int c = 2; c >= 0; --c)
                         vtf += static_cast<char>(static_cast<unsigned char>(255.f * (std::min)(1.f, sum[c] / (box * box)) + 0.5f));
+                }
+        return vtf;
+    }
+
+    // A 64 px white texture of ours with its shape in the alpha (BGRA8888 VTF with mips): shape(x, y), both -1..1.
+    template <typename Shape>
+    std::string ShapeVtf(Shape shape)
+    {
+        std::string vtf = RoundVtf([](float, float* rgb) { rgb[0] = rgb[1] = rgb[2] = 0.f; }).substr(0, 64);   // the header
+        const unsigned flags = 0x4 | 0x8 | 0x2000, bgra8888 = 12;   // clamp S + T, eight bit alpha
+        vtf.replace(20, 4, reinterpret_cast<const char*>(&flags), 4);
+        vtf.replace(52, 4, reinterpret_cast<const char*>(&bgra8888), 4);
+        for (int m = 1; m <= 64; m *= 2)
+            for (int y = 0; y < m; ++y)
+                for (int x = 0; x < m; ++x)
+                {
+                    const int box = 64 / m;
+                    float sum = 0.f;
+                    for (int v = 0; v < box; ++v)
+                        for (int u = 0; u < box; ++u)
+                            sum += shape((x * box + u + 0.5f) / 32.f - 1.f, (y * box + v + 0.5f) / 32.f - 1.f);
+                    vtf.append(3, '\xFF');
+                    vtf += static_cast<char>(static_cast<unsigned char>(255.f * (std::min)((std::max)(sum / (box * box), 0.f), 1.f) + 0.5f));
                 }
         return vtf;
     }
@@ -1954,14 +2167,59 @@ namespace
         if (filterStep > 0 && s_filters < 0)
             return nullptr;
         static const char* const kFilterNames[] = { kRedDotMaterial, "bmvr/red_filter1", "bmvr/red_filter2", "bmvr/red_filter3", "bmvr/red_filter4", "bmvr/red_filter5", "bmvr/red_core" };
-        using FindMaterialFn = void*(__thiscall*)(void*, const char*, const char*, bool, const char*);
-        void* material = nullptr;
-        BMVR_TRY
+        return FindLaserMaterial(findSlot, materials, kFilterNames[filterStep]);
+    }
+
+    bool PassEyeOrigin(Vector& eye);   // below (MirrorRef)
+
+    // Water (or mirror glass) in the reflection (3) and see-through (4) views: the game's clip plane does not cut
+    // what we draw, so the part of the beam and the dot under water was mirrored above it (user 2026-12-23).
+    // The reflection camera is the eye mirrored in the surface, so the surface lies halfway between the two.
+    // Keep points with side(p) >= 0: the eye's side in the reflection, the far side in the see-through view.
+    struct SurfaceClip
+    {
+        bool on = false;
+        Vector n{};
+        float d = 0.f;
+        float Side(const Vector& p) const { return on ? p.Dot(n) - d : 1.f; }
+    };
+    SurfaceClip SurfaceClipForView(int viewId, const Vector& viewOrigin)
+    {
+        static SurfaceClip s_plane;   // eye's side positive
+        static Vector s_eye;          // of the pass it was measured in: the see-through view comes after the reflection
+        Vector eye{};
+        if ((viewId != 3 && viewId != 4) || !PassEyeOrigin(eye))
+            return {};
+        if (viewId == 3)
         {
-            material = reinterpret_cast<FindMaterialFn>(findSlot)(materials, kFilterNames[filterStep], "ClientEffect textures", false, nullptr);
+            Vector n = eye - viewOrigin;
+            s_plane.on = VectorNormalize(n) > 0.05f;
+            s_plane.n = n;
+            s_plane.d = 0.5f * (eye + viewOrigin).Dot(n);
+            s_eye = eye;
+            return s_plane;
         }
-        __except (EXCEPTION_EXECUTE_HANDLER) { material = nullptr; }
-        return material;
+        if (!s_plane.on || (s_eye - eye).LengthSqr() > 1e-4f)
+            return {};
+        SurfaceClip beyond = s_plane;
+        beyond.n = beyond.n * -1.f;
+        beyond.d = -beyond.d;
+        return beyond;
+    }
+
+    // Laser under water, seen from above it (bmvr_laser_under_water, user 2026-12-23): clear water shows hardly any
+    // beam, and red light dies out over a few metres. How much is left after `path` units of water: 1 at the row's 1,
+    // 0 at 0; at 0.3 half is gone after 1.2 m. The beam itself is also dimmed by the row from the surface on.
+    bool FarSideIsUnderWater(const SurfaceClip& clip, int viewId)
+    {
+        return viewId == 4 && clip.on && clip.n.z < -0.99f;   // not mirror glass, not looking up from under water
+    }
+    float LaserLeftUnderWater(float path)
+    {
+        const float u = (std::min)((std::max)(bmvr::g_VrLaserUnderWater, 0.f), 1.f);
+        if (u <= 0.f)
+            return 0.f;
+        return u >= 1.f ? 1.f : expf(-(std::max)(path, 0.f) * (1.f - u) / (160.f * u));
     }
 
     void DrawWorldAimDot(int viewId)
@@ -1979,6 +2237,19 @@ namespace
         float half = 0.f;
         if (!vr->AimDotWorldSprite(viewOrigin, dot, half))
             return;
+        const SurfaceClip clip = SurfaceClipForView(viewId, viewOrigin);
+        const float beyond = clip.Side(dot);
+        if (beyond < 0.f)
+            return;
+        float left = 1.f;   // of its light, under water
+        Vector gun{}, beamEnd{}, point{};
+        if (FarSideIsUnderWater(clip, viewId) && vr->AimOverlayPointsNow(gun, beamEnd, point))
+        {
+            const float gunSide = clip.Side(gun), length = (dot - gun).Length();
+            left = LaserLeftUnderWater(gunSide < 0.f ? length * beyond / (beyond - gunSide) : length);
+            if (left < 0.01f)
+                return;
+        }
         if (viewId == 0)
         {
             // Nor through the scope's lens: the world is drawn before the gun, and the lens picture is partly
@@ -2016,9 +2287,10 @@ namespace
         };
         // Halo: a share (size row) of the RPG dot's own size (client 0x218780: RemapValClamped(distance,
         // 0, 256, 8, 16)), dimmed by the strength row through the vertex colour ($vertexcolor, additive).
-        const float glow = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlow, 0.f), 2.f);
+        const float glow = left * (std::min)((std::max)(bmvr::g_VrAimDotWorldGlow, 0.f), 2.f);
         const float haloHalf = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f) * (8.f + 8.f * (std::min)(dist, 256.f) / 256.f);
-        const float contrast = (std::min)((std::max)(bmvr::g_VrAimDotWorldContrast, 0.f), 1.f);
+        const float contrast = left * (std::min)((std::max)(bmvr::g_VrAimDotWorldContrast, 0.f), 1.f);
+        const unsigned grey = static_cast<unsigned>(left * 255.f + 0.5f), full = 0xFF000000u | (grey << 16) | (grey << 8) | grey;
         pull = (std::max)(1.5f + 0.01f * dist, (std::min)(3.f * (std::max)(half, glow > 0.01f ? haloHalf : 0.f), 12.f));
         auto filter = [&](float h, float strength) {
             const int step = static_cast<int>(strength * kRedFilterSteps + 0.5f);
@@ -2041,12 +2313,14 @@ namespace
                 quad(haloHalf, 0xFF000000u | (c2 << 16) | (c2 << 8) | c2);
             }
         }
-        quad(half, 0xFFFFFFFFu);
+        quad(half, full);
         // Solid centre: the overlay dot's disc, opaque (filter + disc), last. In the main view the overlay
         // draws its own disc over this one (m_AimDotWorldDisc); reflections and refraction only have this.
         if (bmvr::g_VrAimDotWorldSolid)
         {
-            if (void* mat = RedGlowMaterial(kRedCoreFilter))
+            if (left < 1.f)
+                filter(half, left);   // the disc's own filter has one strength
+            else if (void* mat = RedGlowMaterial(kRedCoreFilter))
             {
                 bind(mat);
                 quad(half, 0xFFFFFFFFu);
@@ -2054,7 +2328,7 @@ namespace
             if (void* mat = RedGlowMaterial(kRedCore))
             {
                 bind(mat);
-                quad(half, 0xFFFFFFFFu);
+                quad(half, full);
             }
         }
         vr->m_AimDotWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
@@ -2070,6 +2344,293 @@ namespace
             ++s_log;
             Game::logMsg("Red dot as world glow: view %d eye %d at (%.1f %.1f %.1f) core half %.2f u, glow %.1f, %.0f u from the view",
                 viewId, eye, dot.x, dot.y, dot.z, half, glow, dist);
+        }
+    }
+
+    // --- Laser beam in the world (bmvr_beam_world, 2026-12-23) ---
+    // Drawn where the world dot is, in the same views. A strip facing the view, built through the engine's dynamic
+    // mesh the way SpriteQuad builds its square: a thin alpha-blended line (readable in daylight, where added red
+    // clips to pink), a wide additive glow, and dust specks. Brightness along it: vr_world_beam.h.
+    enum BeamMat { kBeamCore, kBeamGlow, kBeamDust, kBeamMats };
+    constexpr const char* kBeamNames[] = { "bmvr/beam_core", "bmvr/beam_glow", "bmvr/beam_dust" };
+    bool WriteBeamMaterials()
+    {
+        // Across the strip only (v), so small mips do not dim it lengthwise.
+        auto soft = [](float r) { const float t = (std::min)((std::max)(r, 0.f), 1.f); return (1.f - t) * (1.f - t) * (1.f + 2.f * t); };
+        const std::string core = ShapeVtf([&](float, float y) { return soft((fabsf(y) - 0.3f) / 0.7f); });
+        const std::string glow = ShapeVtf([&](float, float y) { const float s = soft(fabsf(y)); return s * s * s; });
+        const std::string dust = ShapeVtf([&](float x, float y) { return soft((sqrtf(x * x + y * y) - 0.15f) / 0.85f); });
+        auto write = [](const char* name, const std::string& vtf, const char* blend) {
+            const std::string base = std::string("bms/materials/") + name;
+            return WriteMaterialFile((base + ".vtf").c_str(), vtf)
+                && WriteMaterialFile((base + ".vmt").c_str(), std::string("\"UnlitGeneric\"\n{\n\t\"$basetexture\" \"") + name + "\"\n"
+                    + blend + "\t\"$vertexcolor\" 1\n\t\"$vertexalpha\" 1\n\t\"$nocull\" 1\n\t\"$nofog\" 1\n}\n");
+        };
+        return write(kBeamNames[kBeamCore], core, "\t\"$translucent\" 1\n")
+            && write(kBeamNames[kBeamGlow], glow, "\t\"$translucent\" 1\n\t\"$additive\" 1\n")
+            && write(kBeamNames[kBeamDust], dust, "\t\"$translucent\" 1\n\t\"$additive\" 1\n");
+    }
+
+    void* BeamMaterial(BeamMat which)
+    {
+        static int s_files = 0;   // 0 not written yet, 1 ok, -1 off
+        if (s_files < 0 || !RedGlowMaterial())   // also checks the FindMaterial slot
+            return nullptr;
+        if (s_files == 0)
+        {
+            s_files = WriteBeamMaterials() ? 1 : -1;
+            Game::logMsg("Laser beam in the world: %s", s_files > 0 ? "materials ready" : "could not write bms/materials/bmvr/beam_*; the flat beam stays");
+            if (s_files < 0)
+                return nullptr;
+        }
+        void* materials = *g_FlareMaterials;
+        return FindLaserMaterial((*reinterpret_cast<void***>(materials))[Offsets::kIMaterialSystem_FindMaterialVt], materials, kBeamNames[which]);
+    }
+
+    // The game's own SpriteQuad calls the mesh slots we use, in this order. A game update that moves one = no world beam.
+    bool SpriteQuadUsesMeshSlots()
+    {
+        static int s_ok = 0;
+        if (s_ok == 0 && Hooks::hkSpriteQuad.pTarget)
+        {
+            const unsigned char kCalls[][7] = {
+                { 6, 0x8B, 0x80, Offsets::kIMatRenderContext_GetDynamicMesh, 0, 0, 0 },   // mov eax,[eax+0xE0]
+                { 3, 0xFF, 0x52, Offsets::kIMesh_SetPrimitiveType },                      // call [edx+0x2C]
+                { 3, 0xFF, 0x50, Offsets::kIMesh_LockMesh },                              // call [eax+..]
+                { 3, 0xFF, 0x50, Offsets::kIMesh_UnlockMesh },
+                { 3, 0xFF, 0x50, Offsets::kIMesh_Draw } };
+            const unsigned char* code = static_cast<const unsigned char*>(Hooks::hkSpriteQuad.pTarget);
+            size_t at = 16, k = 0;   // past the hook's jump
+            BMVR_TRY
+            {
+                for (; at < 0x900 && k < 5; ++at)
+                    if (std::memcmp(code + at, kCalls[k] + 1, kCalls[k][0]) == 0)
+                        ++k;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { k = 0; }
+            s_ok = k == 5 ? 1 : -1;
+            if (s_ok < 0)
+                Game::noteMissingOffset("dynamic mesh calls in SpriteQuad (laser beam in the world)");
+        }
+        return s_ok > 0;
+    }
+
+    struct BeamVert
+    {
+        float pos[3];
+        unsigned color;   // D3DCOLOR
+        float uv[2];
+    };
+
+    // Quads (4 corners each: 0-1-2, 0-2-3) with the given material, through the engine's dynamic mesh.
+    void DrawBeamQuads(void* ctx, void* material, const std::vector<BeamVert>& verts)
+    {
+        const int quads = static_cast<int>(verts.size() / 4);
+        if (!material || quads <= 0)
+            return;
+        using BindFn = void(__thiscall*)(void*, void*, void*);
+        using GetMeshFn = void*(__thiscall*)(void*, bool, void*, void*, void*);
+        using TypeFn = void(__thiscall*)(void*, int);
+        using LockFn = void(__thiscall*)(void*, int, int, void*);
+        using DrawFn = void(__thiscall*)(void*, int, int);
+        auto slot = [](void* obj, int offset) { return ScreenModel::Vt(obj)[offset / 4]; };
+        reinterpret_cast<BindFn>(slot(ctx, Offsets::kIMatRenderContext_Bind))(ctx, material, nullptr);
+        void* mesh = reinterpret_cast<GetMeshFn>(slot(ctx, Offsets::kIMatRenderContext_GetDynamicMesh))(ctx, true, nullptr, nullptr, nullptr);
+        if (!mesh)
+            return;
+        reinterpret_cast<TypeFn>(slot(mesh, Offsets::kIMesh_SetPrimitiveType))(mesh, 2);
+        const int nv = quads * 4, ni = quads * 6;
+        alignas(16) unsigned char desc[0x100] = {};   // MeshDesc_t is 0xB4
+        reinterpret_cast<LockFn>(slot(mesh, Offsets::kIMesh_LockMesh))(mesh, nv, ni, desc);
+        auto at = [&](int o) { return *reinterpret_cast<int*>(desc + o); };
+        auto ptr = [&](int o) { return *reinterpret_cast<unsigned char**>(desc + o); };
+        unsigned char* pos = ptr(Offsets::kMeshDesc_Position);
+        unsigned char* col = ptr(Offsets::kMeshDesc_Color);
+        unsigned char* tex = ptr(Offsets::kMeshDesc_TexCoord);
+        unsigned short* idx = reinterpret_cast<unsigned short*>(ptr(Offsets::kMeshDesc_Indices));
+        const bool ok = pos && col && tex && idx && at(Offsets::kMeshDesc_PositionStride) >= 12 && desc[Offsets::kMeshDesc_IndexSize] == 1;
+        if (ok)
+        {
+            const int sp = at(Offsets::kMeshDesc_PositionStride), sc = at(Offsets::kMeshDesc_ColorStride), st = at(Offsets::kMeshDesc_TexCoordStride);
+            for (int i = 0; i < nv; ++i)
+            {
+                std::memcpy(pos + i * sp, verts[i].pos, 12);
+                std::memcpy(col + i * sc, &verts[i].color, 4);
+                std::memcpy(tex + i * st, verts[i].uv, 8);
+            }
+            const int first = at(Offsets::kMeshDesc_FirstVertex);
+            static const int kCorner[6] = { 0, 1, 2, 0, 2, 3 };
+            for (int i = 0; i < ni; ++i)
+                idx[i] = static_cast<unsigned short>(first + (i / 6) * 4 + kCorner[i % 6]);
+        }
+        reinterpret_cast<LockFn>(slot(mesh, Offsets::kIMesh_UnlockMesh))(mesh, ok ? nv : 0, ok ? ni : 0, desc);
+        if (ok)
+            reinterpret_cast<DrawFn>(slot(mesh, Offsets::kIMesh_Draw))(mesh, -1, 0);
+        else
+        {
+            static bool s_said;
+            if (!s_said)
+                Game::logMsg("Laser beam in the world: the engine gave no vertex buffer (strides %d %d %d, index size %d)",
+                    at(Offsets::kMeshDesc_PositionStride), at(Offsets::kMeshDesc_ColorStride), at(Offsets::kMeshDesc_TexCoordStride), desc[Offsets::kMeshDesc_IndexSize]);
+            s_said = true;
+        }
+    }
+
+    void DrawWorldBeam(int viewId)
+    {
+        VR* vr = Hooks::m_VR;
+        if (!vr || !g_ClientViewOrigin || (viewId != 0 && viewId != 3 && viewId != 4) || NestedRenderView()
+            || vr->m_ScopePipPass || !SpriteQuadUsesMeshSlots())
+            return;
+        Vector a{}, b{};
+        bool hit = false;
+        float pixel = 0.f;
+        if (!vr->AimBeamWorld(a, b, hit, pixel))
+            return;
+        BMVR_PROF("world laser beam");
+        void* mats[kBeamMats];
+        for (int m = 0; m < kBeamMats; ++m)
+            if (!(mats[m] = BeamMaterial(static_cast<BeamMat>(m))))
+                return;
+        ScreenModel::ClientCtx cc;
+        if (!cc.ctx)
+            return;
+        auto limit = [](float v, float lo, float hi) { return v > lo ? (std::min)(v, hi) : lo; };   // NaN = lo
+        const Vector eye(g_ClientViewOrigin[0], g_ClientViewOrigin[1], g_ClientViewOrigin[2]);
+        Vector dir = b - a;
+        const float length = VectorNormalize(dir);
+        // The piece of the beam this view shows (from, to), in units from the gun.
+        const SurfaceClip clip = SurfaceClipForView(viewId, eye);
+        float from = 0.f, to = length;
+        const float sideA = clip.Side(a), sideB = clip.Side(b);
+        if (sideA < 0.f && sideB < 0.f)
+            return;
+        if (sideA < 0.f || sideB < 0.f)
+            (sideA < 0.f ? from : to) = length * sideA / (sideA - sideB);
+        const bool wet = FarSideIsUnderWater(clip, viewId);
+        auto water = [&](float s) { return wet ? limit(bmvr::g_VrLaserUnderWater, 0.f, 1.f) * LaserLeftUnderWater(s - from) : 1.f; };
+        if (wet && water(from) <= 0.f)
+            return;
+        static LARGE_INTEGER s_freq{};
+        LARGE_INTEGER now{};
+        if (!s_freq.QuadPart)
+            QueryPerformanceFrequency(&s_freq);
+        QueryPerformanceCounter(&now);
+        // The air moves on once per frame: both eyes and the water views show the same moment. The drift is summed
+        // up, so changing the speed row does not make the air jump.
+        static double s_last = 0.0, s_air = 0.0;
+        static uint32_t s_frame = 0;
+        const double secs = static_cast<double>(now.QuadPart) / static_cast<double>(s_freq.QuadPart);
+        const bool newFrame = vr->m_StereoFrameSeq != s_frame || vr->m_StereoFrameSeq == 0 || secs - s_last > 0.1;
+        s_frame = vr->m_StereoFrameSeq;
+        if (newFrame)
+            s_air = fmod(s_air + (std::min)((std::max)(secs - s_last, 0.0), 0.1) * limit(bmvr::g_VrBeamWorldDrift, 0.f, 4.f), 36000.0);
+        if (newFrame)
+            s_last = secs;
+        const float air = static_cast<float>(s_air);
+        const float drift[3] = { world_beam::kWind[0] * air, world_beam::kWind[1] * air, world_beam::kWind[2] * air };
+
+        const float width = limit(bmvr::g_VrLaserWidth, 0.01f, 0.5f);
+        const float core = limit(bmvr::g_VrBeamWorldCore, 0.f, 1.f);
+        const float glow = limit(bmvr::g_VrBeamWorldGlow, 0.f, 2.f);
+        const float glowSize = limit(bmvr::g_VrBeamWorldGlowSize, 2.f, 30.f);
+        const float haze = limit(bmvr::g_VrBeamWorldHaze, 0.f, 1.f);
+        const float hazeHu = limit(bmvr::g_VrBeamWorldHazeCm, 10.f, 200.f) / 2.54f;
+        auto shade = [](float alpha, unsigned rgb) { return (static_cast<unsigned>((std::min)((std::max)(alpha, 0.f), 1.f) * 255.f + 0.5f) << 24) | rgb; };
+
+        static std::vector<BeamVert> s_core, s_glow, s_dust;   // client thread only
+        s_core.clear();
+        s_glow.clear();
+        s_dust.clear();
+        struct Edge { Vector p, side; float coreHalf, glowHalf, coreA, glowA; };
+        auto edgeAt = [&](float s, float step) {
+            Edge e;
+            e.p = a + dir * s;
+            const Vector toEye = eye - e.p;
+            const float dist = (std::max)(1.f, toEye.Length());
+            e.side = Vector(dir.y * toEye.z - dir.z * toEye.y, dir.z * toEye.x - dir.x * toEye.z, dir.x * toEye.y - dir.y * toEye.x);
+            if (VectorNormalize(e.side) < 1e-4f)
+                e.side = Vector(0.f, 0.f, 0.f);
+            // The textures' bright part is about half the quad; never thinner than ~1 pixel, so it does not crawl far away.
+            e.coreHalf = 1.6f * (std::max)(width, 0.6f * pixel * dist);
+            e.glowHalf = (std::max)(width * glowSize, 3.f * pixel * dist);
+            const float p[3] = { e.p.x, e.p.y, e.p.z };
+            const float air01 = haze > 0.f ? world_beam::Haze(p, drift, hazeHu, haze, limit(0.7f * hazeHu / step, 0.f, 1.f)) : 1.f;
+            // As the overlay strip: to 65 % at the hit, to nothing when it ends in the open.
+            const float fade = (1.f - (hit ? 0.35f : 1.f) * s / length) * water(s);
+            e.coreA = core * fade * air01;
+            // The glow fades in from the muzzle: no square edge there. By brightness, not width: a strip that
+            // widens shows saw teeth where its triangles meet.
+            e.glowA = 0.6f * glow * fade * air01 * limit(s / (2.f * width * glowSize + 4.f), 0.f, 1.f);
+            return e;
+        };
+        auto strip = [&](std::vector<BeamVert>& out, const Edge& p, const Edge& q, float hp, float hq, float ap, float aq, unsigned rgb) {
+            auto add = [&](const Edge& e, float h, float sign, float alpha) {
+                const Vector v = e.p + e.side * (h * sign);
+                out.push_back({ { v.x, v.y, v.z }, shade(alpha, rgb), { 0.5f, 0.5f + 0.5f * sign } });
+            };
+            add(p, hp, 1.f, ap);
+            add(p, hp, -1.f, ap);
+            add(q, hq, -1.f, aq);
+            add(q, hq, 1.f, aq);
+        };
+        // Points: a quarter haze patch apart near the gun, 3 % of the distance further on.
+        const float fine = (std::max)((std::min)(0.25f * hazeHu, 3.f), 1.f);
+        Edge prev = edgeAt(from, fine);
+        for (float s = from; s < to && s_core.size() < 4 * 400;)
+        {
+            const float step = (std::max)(fine, 0.03f * s);
+            s = s + step > to - 0.25f * step ? to : s + step;
+            const Edge next = edgeAt(s, step);
+            if (core > 0.f)
+                strip(s_core, prev, next, prev.coreHalf, next.coreHalf, prev.coreA, next.coreA, 0xFF281Au);
+            if (glow > 0.f)
+                strip(s_glow, prev, next, prev.glowHalf, next.glowHalf, prev.glowA, next.glowA, 0xFF2010u);
+            prev = next;
+        }
+        // Dust: near the gun only (6 m), dimmer toward the end of that.
+        constexpr int kMaxSpecks = 96;
+        constexpr float kDustRange = 240.f;
+        static world_beam::Speck specks[kMaxSpecks];   // found once per frame, drawn in each of its views
+        static int count = 0;
+        const float a3[3] = { a.x, a.y, a.z }, d3[3] = { dir.x, dir.y, dir.z };
+        const float dustSize = limit(bmvr::g_VrBeamWorldDustSize, 0.3f, 3.f);
+        if (newFrame)
+            count = world_beam::FindSpecks(a3, d3, (std::min)(length, kDustRange), drift, s_air,
+                limit(bmvr::g_VrBeamWorldDust, 0.f, 2.f), specks, kMaxSpecks);
+        for (int i = 0; i < count; ++i)
+        {
+            const Vector p(specks[i].pos[0], specks[i].pos[1], specks[i].pos[2]);
+            Vector toEye = eye - p;
+            const float dist = VectorNormalize(toEye);
+            if (dist < 4.f || clip.Side(p) < 0.f)
+                continue;
+            Vector side(-toEye.y, toEye.x, 0.f);
+            if (VectorNormalize(side) < 1e-3f)
+                side = Vector(1.f, 0.f, 0.f);
+            const Vector up(side.y * toEye.z - side.z * toEye.y, side.z * toEye.x - side.x * toEye.z, side.x * toEye.y - side.y * toEye.x);
+            const float half = (std::max)(0.16f * dustSize * specks[i].size, 1.5f * pixel * dist);
+            const float at = (p - a).Length(), fade = 1.f - at / kDustRange;
+            const unsigned c = shade(specks[i].light * (std::min)(1.f, 2.f * fade) * water(at), 0xFFA080u);
+            auto add = [&](float x, float y) {
+                const Vector v = p + side * (x * half) + up * (y * half);
+                s_dust.push_back({ { v.x, v.y, v.z }, c, { 0.5f + 0.5f * x, 0.5f + 0.5f * y } });
+            };
+            add(-1.f, -1.f);
+            add(1.f, -1.f);
+            add(1.f, 1.f);
+            add(-1.f, 1.f);
+        }
+        DrawBeamQuads(cc.ctx, mats[kBeamGlow], s_glow);
+        DrawBeamQuads(cc.ctx, mats[kBeamCore], s_core);
+        DrawBeamQuads(cc.ctx, mats[kBeamDust], s_dust);
+        vr->m_AimBeamWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
+        static int s_log[5];
+        if (s_log[viewId] < 4)
+        {
+            ++s_log[viewId];
+            Game::logMsg("Laser beam in the world: view %d eye %d, %.0f u long (hit %d), shown %.0f..%.0f, %d strip pieces, %d dust specks",
+                viewId, vr->m_StereoEye, length, hit ? 1 : 0, from, to, static_cast<int>(s_core.size() / 4), count);
         }
     }
 
@@ -2103,6 +2664,8 @@ namespace
         }
         if (g_TranslucentMainView && bmvr::g_RefractOncePerEye && Hooks::m_VR && Hooks::m_VR->m_IsVREnabled)
             Hooks::m_VR->NoteWorldTranslucentsDone();
+        if (bmvr::g_VrBeamWorld && g_ClientCurrentViewId)
+            DrawWorldBeam(g_ClientCurrentViewId());
         if (bmvr::g_VrAimDotWorld && g_ClientCurrentViewId)
             DrawWorldAimDot(g_ClientCurrentViewId());
     }
@@ -2942,6 +3505,12 @@ static void InstallParticleLevel(uintptr_t client)
             Game::logMsg("particle level: pcf camera-facing renderer MISMATCH (not hooked)");
         else
         {
+            g_FaceSlotsOk = FaceMeshSlotsMatch(cfn);   // before the hook rewrites the prologue
+            if (!g_FaceSlotsOk)
+            {
+                Game::logMsg("SpriteFace: mesh interface MISMATCH (haze and old-style smoke stay level only)");
+                Game::noteMissingOffset("Particle quads (smoke faces you)");
+            }
             const bool cok = HookOrNote(cfn, reinterpret_cast<void*>(&PcfCameraFacingLevel), &g_OrigPcfCameraFacing,
             "particle level (camera-facing)");
             Game::logMsg("particle level: pcf camera-facing renderer hook %s", cok ? "on" : "FAILED");
@@ -4201,6 +4770,24 @@ namespace
         return false;
     }
 
+    // Snark idle that plays in the hand (bmvr_snark_idle_alive, user
+    // 2026-12-23): v_squeak's own idle / fidget clips, not idletolow,
+    // idletosprint or lowidle.
+    bool SnarkLiveIdleLabel(const char* label)
+    {
+        if (!label)
+            return false;
+        char lb[64]{};
+        for (int i = 0; i < 63 && label[i]; ++i)
+            lb[i] = static_cast<char>(tolower(static_cast<unsigned char>(label[i])));
+        return std::strncmp(lb, "idle", 4) == 0 && !std::strstr(lb, "to") && !std::strstr(lb, "low")
+            && !std::strstr(lb, "sprint");
+    }
+
+    // The snark model whose wrist anchor is taken (GrenadeHoldCorrection): its
+    // idle stays frozen until then, then plays with the hand held on the anchor.
+    std::atomic<unsigned char*> g_SnarkAnchoredHdr{ nullptr };
+
     bool SequenceLabelLooksLikeEquipOnly(const char* label)
     {
         if (!label || !label[0])
@@ -5156,11 +5743,12 @@ namespace
         // Never rewrite m_nSequence. Freeze cycle/rate only for explicit
         // sprint/swim/walk/run/bob/idle/fidget. Never freeze draw/holster/
         // reload/fire/attack. If idle zeroed playbackRate, restore 1 on action.
-        // Snark idle frozen too (user 2026-12-08: its squirming idle moved
-        // the hand, which feels wrong in VR). TODO: let the snark's idle play
-        // again once the hand is held still through it (GrenadeHoldCorrection
-        // in idle, anchor taken after the draw blend), after the release.
-        if (isLoco && !isAction)
+        // Snark: its squirming idle plays once the hand can be held still
+        // through it (user 2026-12-08: the clip moved the hand;
+        // GrenadeHoldCorrection, anchor taken from this frozen pose).
+        const bool snarkLive = isLoco && !isAction && bmvr::g_SnarkIdleAlive
+            && g_SnarkAnchoredHdr.load(std::memory_order_relaxed) == hdr && SnarkLiveIdleLabel(label);
+        if (isLoco && !isAction && !snarkLive)
             freeze();
         else
             restoreRate();
@@ -6385,6 +6973,57 @@ namespace
         const Vector d = (c - ctrl) * (100.f / scale);
         Game::logMsg("Gun right hand: fist vs controller fwd %.1f right %.1f up %.1f cm (%s)",
             d.Dot(f), d.Dot(r), d.Dot(u), modelName ? modelName : "?");
+    }
+
+    // Snark in the hand: how far the drawn wrist and a leg of the snark move in
+    // the controller's frame over 5 s windows (the first 6). Hand held still
+    // while the snark squirms = wrist ~0, leg > 0 (its root is rigid in the fist
+    // in every idle clip, the fingers too).
+    void LogSnarkWristSpread(VR* vr, unsigned char* hdr, const float* bones, int nBones, const Vector& ctrl)
+    {
+        static int s_logged = 0;
+        static ULONGLONG s_start = 0;
+        static unsigned char* s_hdr = nullptr;
+        static int s_bone[2]{ -1, -1 };
+        static float s_lo[2][3], s_hi[2][3];
+        static int s_n = 0;
+        if (!vr || !hdr || !bones || s_logged >= 6)
+            return;
+        const ULONGLONG now = GetTickCount64();
+        if (hdr != s_hdr)
+        {
+            s_hdr = hdr;
+            s_bone[0] = FindStudioBoneIndex(hdr, "R_Wrist");
+            s_bone[1] = FindStudioBoneIndex(hdr, "LegFrontR2");
+            s_n = 0;
+        }
+        if (s_bone[0] < 0 || s_bone[0] >= nBones || s_bone[1] < 0 || s_bone[1] >= nBones)
+            return;
+        if (s_n == 0)
+            s_start = now;
+        Vector f, r, u;
+        QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &f, &r, &u);
+        const float cm = 100.f / (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f);
+        for (int b = 0; b < 2; ++b)
+        {
+            const float* m = bones + s_bone[b] * 12;
+            const Vector d = (Vector(m[3], m[7], m[11]) - ctrl) * cm;
+            const float v[3] = { d.Dot(f), d.Dot(r), d.Dot(u) };
+            for (int k = 0; k < 3; ++k)
+            {
+                s_lo[b][k] = s_n ? (std::min)(s_lo[b][k], v[k]) : v[k];
+                s_hi[b][k] = s_n ? (std::max)(s_hi[b][k], v[k]) : v[k];
+            }
+        }
+        ++s_n;
+        if (now - s_start < 5000)
+            return;
+        Game::logMsg("Snark in hand, 5 s: wrist moved %.2f/%.2f/%.2f cm, leg %.2f/%.2f/%.2f cm (controller fwd/right/up, %d draws, alive=%d)",
+            s_hi[0][0] - s_lo[0][0], s_hi[0][1] - s_lo[0][1], s_hi[0][2] - s_lo[0][2],
+            s_hi[1][0] - s_lo[1][0], s_hi[1][1] - s_lo[1][1], s_hi[1][2] - s_lo[1][2],
+            s_n, bmvr::g_SnarkIdleAlive ? 1 : 0);
+        ++s_logged;
+        s_n = 0;
     }
 
     // The drawn right palm (R_Wrist + R_Middle1-3 average, as
@@ -11013,8 +11652,12 @@ namespace
     // Snark (user 2026-11-19): on the hand throw's release the game plays
     // snark_throw (0.4 s, spawn at cycle 0.67), which swung the snark sideways
     // in the hand before it left, so it did not look thrown. During the throw
-    // clips the whole model (hand + snark) is held where SnarkROOT sits in
-    // idle, like the grenade; other clips (draw, reload) play as they are.
+    // clips the whole model (hand + snark) is held where the wrist sits in
+    // idle, like the grenade; draw / holster play as they are.
+    // Idle too with bmvr_snark_idle_alive (user 2026-12-23): the clip plays and
+    // only its motion relative to the hand shows. The anchor is then taken
+    // once per model, after 0.4 s of frozen idle (cycle 0, past the 0.2 s
+    // blend out of the draw), the pose the frozen idle always showed.
     bool GrenadeHoldCorrection(unsigned char* hdr, const void* bones, int nBones,
         const float entity[3][4], float out[3][4], bool snark = false)
     {
@@ -11034,6 +11677,8 @@ namespace
             // pulled back and came back with a new snark).
             s_bone = FindStudioBoneIndex(hdr, snark ? "R_Wrist" : "GrenadeSpawn");
             s_haveAnchor = false;
+            if (snark)
+                g_SnarkAnchoredHdr.store(nullptr, std::memory_order_relaxed);
         }
         if (s_bone < 0 || s_bone >= nBones || !Hooks::m_Game)
             return false;
@@ -11060,17 +11705,52 @@ namespace
         // 2026-12-08, "Gun right hand: fist vs controller"): that frame can
         // still blend out of the draw clip, and the anchor stayed until the
         // model changed.
-        if (label && (_stricmp(label, "idle1") == 0 || _stricmp(label, "idle2") == 0))
+        const bool liveIdle = snark && bmvr::g_SnarkIdleAlive && SnarkLiveIdleLabel(label);
+        const bool anchored = snark && s_haveAnchor && g_SnarkAnchoredHdr.load(std::memory_order_relaxed) == hdr;
+        if (liveIdle && !anchored)
         {
+            static unsigned char* s_waitHdr = nullptr;
+            static int s_waitSeq = -1;
+            static ULONGLONG s_since = 0;
+            float cycle = 1.f, rate = 1.f;
+            BMVR_TRY
+            {
+                cycle = *reinterpret_cast<float*>(static_cast<char*>(vm) + kViewmodelCycle);
+                rate = *reinterpret_cast<float*>(static_cast<char*>(vm) + kViewmodelPlaybackRate);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { cycle = rate = 1.f; }
+            const ULONGLONG now = GetTickCount64();
+            if (s_waitHdr != hdr || s_waitSeq != seq || cycle > 0.001f || rate > 0.001f)
+            {
+                s_waitHdr = hdr;
+                s_waitSeq = seq;
+                s_since = now;
+            }
+            MulMatrix3x4(entityInv, cur, s_anchor);
+            s_haveAnchor = true;
+            if (now - s_since >= 400)
+            {
+                g_SnarkAnchoredHdr.store(hdr, std::memory_order_relaxed);
+                Game::logMsg("Snark idle: hand anchor taken from '%s' (%.2f %.2f %.2f), the idle plays from here",
+                    label, s_anchor[0][3], s_anchor[1][3], s_anchor[2][3]);
+            }
+            return false;
+        }
+        if (!liveIdle && label && (_stricmp(label, "idle1") == 0 || _stricmp(label, "idle2") == 0))
+        {
+            // Alive switched off: back to the old per-frame anchor; the next
+            // switch-on takes a fresh one.
+            if (snark)
+                g_SnarkAnchoredHdr.store(nullptr, std::memory_order_relaxed);
             MulMatrix3x4(entityInv, cur, s_anchor);
             s_haveAnchor = true;
             return false;
         }
         if (!s_haveAnchor)
             return false;
-        // Snark: held through the throw and the "reload" that brings the next
-        // snark into the hand; draw / holster play as they are.
-        if (snark && !(label && (_strnicmp(label, "snark_throw", 11) == 0 || _stricmp(label, "reload") == 0)))
+        // Snark: held through the live idle, the throw and the "reload" that
+        // brings the next snark into the hand; draw / holster play as they are.
+        if (snark && !liveIdle && !(label && (_strnicmp(label, "snark_throw", 11) == 0 || _stricmp(label, "reload") == 0)))
             return false;
         // out = entity * anchor * cur^-1: moves GrenadeSpawn back onto its idle pose.
         float want[3][4], curInv[3][4];
@@ -13238,6 +13918,11 @@ namespace
     };
     struct MirrorRef { MirrorRefView eye, last; };
     MirrorRef g_MirrorRef;
+    bool PassEyeOrigin(Vector& eye)
+    {
+        eye = Vector(g_MirrorRef.eye.x, g_MirrorRef.eye.y, g_MirrorRef.eye.z);
+        return g_MirrorRef.eye.valid;
+    }
     // The last view dComputeViewMatrices saw is the running pass's own eye view (not a water reflection,
     // refraction or other view inside it). Main thread, like the SetHeightClipMode calls that read it.
     bool g_LastViewIsPassEye = false;
@@ -15156,6 +15841,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
             m_VR->NoteStereoClipPlanes(leftEyeView.zNear, leftEyeView.zFar);
             applyL4d2VrHead(leftEyeView, true, true);
             applyL4d2VrHead(rightEyeView, true, false);
+            bmvr::NoteEyePair(&leftEyeView.origin.x, &rightEyeView.origin.x);
             if (s_hwndBlit < 8)
             {
                 const float ipd = m_VR->m_Ipd * m_VR->m_IpdScale * m_VR->m_VRScale;
@@ -15297,6 +15983,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         // Scope picture (ScopePip): third view, before the eyes, through the
         // left eye's targets; the left eye's bind clears them again.
         bool scopePip = mc && m_VR->ScopePipWanted();
+        bmvr::NoteEyePair(&leftEyeView.origin.x, &rightEyeView.origin.x);
         if (scopePip)
         {
             CViewSetup scopeView = setup;
@@ -18843,6 +19530,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         AlignWristToReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                         SatchelRadioToRightHand(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                     }
+                    if (snarkModel)
+                        LogSnarkWristSpread(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                     LogGunFistVsController(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot,
                         modelName);
                     // The gun hand's controller in its drawn R_Wrist frame, for the
@@ -22120,7 +22809,11 @@ void __cdecl Hooks::dSpriteAxes(int type, const float* origin, const float* angl
         return;
     if (!(type == 0 || (type == 2 && !(angles && angles[2] != 0.f))))
         return;
-    Vector f(origin[0] - g_ClientViewOrigin[0], origin[1] - g_ClientViewOrigin[1], origin[2] - g_ClientViewOrigin[2]);
+    // GlowFaceMode 1: one point for both eyes, so they see the same quad.
+    float from[3] = { g_ClientViewOrigin[0], g_ClientViewOrigin[1], g_ClientViewOrigin[2] };
+    if (bmvr::g_GlowFaceMode >= 0.5f)
+        bmvr::PlayerPointForEye(g_ClientViewOrigin, from);
+    Vector f(origin[0] - from[0], origin[1] - from[1], origin[2] - from[2]);
     if (VectorNormalize(f) < 1.f)
         return;
     // Straight above or below: no horizon, keep the game's axes.
