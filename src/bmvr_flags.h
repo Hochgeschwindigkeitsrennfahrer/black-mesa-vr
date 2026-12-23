@@ -447,9 +447,11 @@ namespace bmvr
     // contact pulses the hand, guns (and hands) lower / stop at the surface,
     // the crowbar stops and pivots about the hand instead of swinging through.
     extern bool g_WeaponCollision;
-    // Items by pointing (vr_pickup.cpp): the item a Use hand points at in reach
-    // glows (reload-guide hologram) and Use takes it. Player row and setup page, off.
-    extern bool g_PickupPointing;
+    // How items are picked up (vr_pickup.cpp; user 2026-12-23): 0 grab (the item a Use hand points at in reach glows,
+    // Use makes it fly to the hand; walking over items does not take them), 1 walk over (the game's own), 2 both.
+    // Player row and setup page.
+    extern float g_PickupMode;
+    inline bool PickupGrabOn() { return g_PickupMode < 0.5f || g_PickupMode > 1.5f; }
     // With it: physics props the game lets you carry glow the same way when
     // pointed at, and Use carries the lit one (the game's own carry). Player
     // row, off (user 2026-12-13).
