@@ -79,6 +79,8 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   finger points by itself when you get close (same section, **Buttons**). Big red buttons take a smack with your flat
   hand, blasting plungers are pushed down by their handle, and the round locks on the reactor consoles are turned with
   your wrist. The Use button no longer presses a button your hand can; set **Buttons** to Both to get it back.
+- **Blue Shift's machines by hand:** grab the throttle handle in the freight engine to drive it (middle is stop, let go
+  and it keeps its speed), and grab a forklift's lever to send the forks up or down.
 - **Doors by hand (beta, on by default):** press a door handle and swing the door open. The Use button does not open
   these doors; set **Doors** (General > Betas) to Both or Use button if you want it to.
 - **Health and HEV chargers by hand:** rest your palm on one to charge.
