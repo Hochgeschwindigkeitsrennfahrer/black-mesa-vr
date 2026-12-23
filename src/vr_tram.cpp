@@ -69,6 +69,7 @@ namespace
 
     struct Tram { int prop = 0, train = 0; const Kind* kind = &kOrange; };
     std::atomic<bool> g_YellowMovable{ false };
+    const void* g_EasedTrain = nullptr;      // EaseTurn left a turn speed on this train (under g_Lock)
 
     std::recursive_mutex g_Lock;
     // Server side, from ServerTick.
@@ -644,6 +645,20 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
         s_train = nullptr;
         return;
     }
+    // Stopped halfway an eased turn: the turn speed written last must not stay on, or the train keeps turning on
+    // the spot, off its track (user 2026-12-23, bm_c2a2a: > 90 degrees after a stop in a bend).
+    if (g_EasedTrain == train && fabsf(speed) < 0.01f)
+    {
+        g_EasedTrain = nullptr;
+        const int velOff = FindField(tm, "m_vecAngVelocity", kFieldVector);
+        float vel[3]{};
+        if (velOff > 0 && ReadAt(train, velOff, vel) && (vel[0] != 0.f || vel[1] != 0.f || vel[2] != 0.f))
+        {
+            Game::logMsg("Tram turn: stopped halfway an eased turn, turn speed %.2f %.2f %.2f deg/s cleared", vel[0], vel[1], vel[2]);
+            const float none[3]{};
+            WriteAt(train, velOff, none);
+        }
+    }
     ReadAt(propEnt, FindField(prm, "m_bTrainDisabled", kFieldBoolean), off);
     // Without acceleration the game keeps the wanted speed unsigned and the
     // speed itself changes at once: go by that.
@@ -1065,7 +1080,12 @@ void TramLever::EaseTurn(Game* game, void* train)
         write = true;
     }
     if (write)
+    {
         WriteAt(train, velOff, vel);
+        g_EasedTrain = train;
+    }
+    else if (g_EasedTrain == train)
+        g_EasedTrain = nullptr;   // the game's own turn again
     s_train = train;
     s_ms = now;
 }
