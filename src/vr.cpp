@@ -10580,6 +10580,23 @@ void VR::RoomscaleFollow(const Vector& viewOrigin)
     }
 }
 
+namespace
+{
+    // What stops a lean toward a control: not a lever's or plunger's invisible box, which can be far larger
+    // than what is drawn (bm_c4a2b's plungers: 63 u tall, to the eyes; user 2026-12-24: could not get close).
+    class CloserFilter : public CTraceFilterSkipSelf
+    {
+    public:
+        CloserFilter(C_BaseEntity* player, const VR* vr) : CTraceFilterSkipSelf(player, 0), m_Vr(vr) {}
+        bool ShouldHitEntity(IHandleEntity* ent, int mask) override
+        {
+            return CTraceFilterSkipSelf::ShouldHitEntity(ent, mask) && !m_Vr->IsLeverBox(ent);
+        }
+    private:
+        const VR* m_Vr;
+    };
+}
+
 Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, const Vector& h, const Vector& vel, bool haveVel, float yaw)
 {
     RoomscaleState& r = m_Roomscale;
@@ -10608,7 +10625,7 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
     {
         dir = dir * (1.f / push);
         C_BaseEntity* player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
-        CTraceFilterSkipSelf filter(player, 0);
+        CloserFilter filter(player, this);
         // A thin box at desk height (18..42 u up) from the middle of the body.
         const Vector start(body.x, body.y, body.z + 30.f);
         auto trace = [&](const Vector& d, float dist, CGameTrace& tr) {
@@ -10661,8 +10678,9 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
                         {
                             static int s_logs = 0;
                             if (s_logs++ < 60)
-                                Game::logMsg("Roomscale: closer to a low obstacle %.1f u from the body: view %.1f -> %.1f u ahead of it (control %d, %.0f u away)",
-                                    want + gap, have, want, usable, usableDist);
+                                Game::logMsg("Roomscale: closer to a low obstacle %.1f u from the body: view %.1f -> %.1f u ahead of it (control %d, %.0f u away) body (%.0f %.0f %.0f) hit %s",
+                                    want + gap, have, want, usable, usableDist, body.x, body.y, body.z,
+                                    face.m_pEnt ? m_Game->GetEntityClientClassName(reinterpret_cast<C_BaseEntity*>(face.m_pEnt)) : "?");
                         }
                     }
                 }
@@ -10707,7 +10725,7 @@ float VR::RoomscaleLeanFree(const Vector& headWorld, const Vector& h, float want
     Vector start = headWorld - h;
     const Vector end = start + dir * want;
     C_BaseEntity* player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
-    CTraceFilterSkipSelf filter(player, 0);
+    CloserFilter filter(player, this);
     CGameTrace tr{};
     tr.fraction = 1.f;
     tr.startsolid = false;
