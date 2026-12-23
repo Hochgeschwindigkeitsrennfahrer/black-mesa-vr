@@ -1590,6 +1590,7 @@ public:
         float handDeg = 0.f;  // wheel: hand's own turn round the axis since the grab (past the limit too)
         float wheelDeg = 0.f; // wheel: turn applied to the wheel while this hand held it
         bool atLimit = false; // wheel: hand at its turn limit (ValveHandTurnDeg), buzzed once
+        float slideFrom = 0.f, slideAt = 0.f;   // a handle pushed straight (HandCtl): the hand along its way at 0, how far it is now (u)
         bool knob = false;    // wheel: a dial knob, turned by the wrist's roll about its axis (vr_valves.cpp)
         int twistRef = 0;     // knob: the controller axis whose turn is read (0 up, 1 right, 2 forward)
         Vector twistPrev{};   // knob: that axis in the knob's plane last step (unit)
@@ -2864,6 +2865,7 @@ public:
     void ExecVrConfigsOnce();
     void UpdateSettingsPanel();
     void SwitchSettingsTab(int t);
+    void NoteTuneTargets();
     void DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
     void SettingsPanelFrame(Vector& origin, Vector& fwd, Vector& right, Vector& up) const;
