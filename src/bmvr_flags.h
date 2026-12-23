@@ -973,6 +973,14 @@ namespace bmvr
     // Screen-aligned particles (spritecard: smoke, fog, steam) keep their
     // up with world up when the head rolls; they still turn with head yaw.
     extern bool g_ParticleLevel;
+    // SpriteFace ("Smoke faces you"): those particles face the point between the
+    // eyes, so they do not swing with head yaw either (vr_sprite_face.h; wins over
+    // ParticleLevel). SpriteFaceFrom: units from the head where a sprite fully
+    // faces it; view-aligned up to half of that.
+    extern bool g_SpriteFace;
+    extern float g_SpriteFaceFrom;
+    // Light glows (SpriteLevel on) face: 0 = each eye, 1 = the point between the eyes.
+    extern float g_GlowFaceMode;
     // Muzzle flashes etc. follow the gun while moving (control point shifted
     // by the player's move since last frame's view).
     extern bool g_ViewmodelFxCatchUp;

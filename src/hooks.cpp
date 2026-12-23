@@ -15,6 +15,7 @@
 #include "sdk.h"
 #include "bmvr_seh.h"
 #include "vr_xen_fog.h"
+#include "vr_sprite_face.h"
 #include "vr_shotgun_bolt_patch.h"
 #include "vr_console_meter_patch.h"
 #include "vr_arm_clip.h"
@@ -1477,11 +1478,168 @@ namespace
         return phi;
     }
 
+    // SpriteFace for the particles the game builds on the CPU: both renderers
+    // write whole quads in camera space through CMeshBuilder, so they are
+    // turned to the player when the mesh is unlocked (IMesh::UnlockMesh,
+    // vtable slot 21, before the vertices go to the queue or the GPU).
+    // Game thread only: armed around / by the two renderer hooks.
+    constexpr int kMeshUnlockSlot = 0x54 / 4;
+    constexpr int kCtxGetDynamicMeshSlot = 0xE0 / 4;
+    using MeshUnlockFn = void(__thiscall*)(void* mesh, int vertices, int indices, void* desc);
+    struct MeshClass { void** vt; MeshUnlockFn orig; };
+    MeshClass g_FaceMeshClasses[4] = {};
+    struct FaceScope
+    {
+        bool on = false;
+        bool identityView = false;   // old-style: until the renderer puts the view back
+        void* ctx = nullptr;
+        DWORD thread = 0;
+        bmvr::SpriteFaceView view;
+    };
+    FaceScope g_Face;
+    bool g_FaceSlotsOk = false;
+
+    // The two slots as the game's own .pcf renderer calls them:
+    //   mov eax,[eax+0E0h]; call eax                          GetDynamicMesh
+    //   push edx; push [ebp-x]; push [ebp-y]; call [eax+54h]  UnlockMesh(vertices, indices, desc)
+    bool FaceMeshSlotsMatch(const unsigned char* fn)
+    {
+        bool get = false, unlock = false;
+        for (int i = 0; i < 0xB00; ++i)
+        {
+            const unsigned char* b = fn + i;
+            get = get || (b[0] == 0x8B && b[1] == 0x80 && b[2] == 0xE0 && b[3] == 0 && b[4] == 0 && b[5] == 0
+                && b[6] == 0xFF && b[7] == 0xD0);
+            unlock = unlock || (b[0] == 0x52 && b[1] == 0xFF && b[2] == 0xB5 && b[7] == 0xFF && b[8] == 0xB5
+                && b[13] == 0xFF && b[14] == 0x50 && b[15] == 0x54);
+        }
+        return get && unlock;
+    }
+
+    void __fastcall MeshUnlockFace(void* mesh, void* edx, int vertices, int indices, void* desc)
+    {
+        (void)edx;
+        MeshUnlockFn orig = nullptr;
+        void** vt = *reinterpret_cast<void***>(mesh);
+        for (const MeshClass& c : g_FaceMeshClasses)
+            if (c.vt == vt)
+                orig = c.orig;
+        if (g_Face.on && desc && vertices >= 4 && GetCurrentThreadId() == g_Face.thread)
+        {
+            if (g_Face.identityView)
+            {
+                float now[16] = {};
+                void** cvt = *reinterpret_cast<void***>(g_Face.ctx);
+                reinterpret_cast<void(__thiscall*)(void*, int, float*)>(cvt[0x78 / 4])(g_Face.ctx, 0 /* MATERIAL_VIEW */, now);
+                for (int k = 0; k < 16; ++k)
+                    if (std::fabs(now[k] - (k % 5 == 0 ? 1.f : 0.f)) > 1e-6f)
+                        g_Face.on = false;   // the effect is done
+            }
+            // VertexDesc_t: m_VertexSize_Position first, m_pPosition at 0x54.
+            const int stride = *static_cast<const int*>(desc);
+            float* pos = *reinterpret_cast<float**>(static_cast<char*>(desc) + 0x54);
+            if (g_Face.on && pos && stride >= 12 && stride <= 256 && vertices <= 65536)
+            {
+                int skipped = -1;
+                const int turned = bmvr::SpriteFaceQuads(g_Face.view, pos, static_cast<size_t>(stride), vertices, &skipped);
+                static int s_skipLog;
+                if (skipped >= 0 && s_skipLog < 6)
+                {
+                    ++s_skipLog;
+                    const auto p = [&](int i) { return reinterpret_cast<const float*>(reinterpret_cast<const char*>(pos) + (skipped * 4 + i) * stride); };
+                    Game::logMsg("SpriteFace: quad left alone (not a square facing the view): (%.2f %.2f %.2f) (%.2f %.2f %.2f) (%.2f %.2f %.2f) (%.2f %.2f %.2f)",
+                        p(0)[0], p(0)[1], p(0)[2], p(1)[0], p(1)[1], p(1)[2], p(2)[0], p(2)[1], p(2)[2], p(3)[0], p(3)[1], p(3)[2]);
+                }
+                static int s_log[2];
+                if (s_log[g_Face.identityView] < 6)
+                {
+                    ++s_log[g_Face.identityView];
+                    Game::logMsg("SpriteFace: %s: %d of %d quads turned (eye %d)", g_Face.identityView ? "old-style effect" : "pcf sprites",
+                        turned, vertices / 4, Hooks::m_VR ? Hooks::m_VR->m_StereoEye : 0);
+                }
+            }
+        }
+        if (orig)
+            orig(mesh, vertices, indices, desc);
+    }
+
+    // The mesh class of this render context (queued or direct) has its unlock
+    // hooked. False: not possible, the caller levels the sprites as before.
+    bool FaceMeshReady(void* ctx)
+    {
+        if (!g_FaceSlotsOk)
+            return false;
+        struct Ctx { void** vt; bool ok; };
+        static Ctx s_ctx[4];
+        static int s_n;
+        void** cvt = *reinterpret_cast<void***>(ctx);
+        for (int i = 0; i < s_n; ++i)
+            if (s_ctx[i].vt == cvt)
+                return s_ctx[i].ok;
+        if (s_n >= 4)
+            return false;
+        bool ok = false;
+        using GetDynamicMeshFn = void*(__thiscall*)(void*, bool, void*, void*, void*);
+        void* mesh = reinterpret_cast<GetDynamicMeshFn>(cvt[kCtxGetDynamicMeshSlot])(ctx, true, nullptr, nullptr, nullptr);
+        if (mesh)
+        {
+            void** vt = *reinterpret_cast<void***>(mesh);
+            MeshClass* slot = nullptr;
+            for (MeshClass& c : g_FaceMeshClasses)
+            {
+                if (c.vt == vt)
+                    ok = true;
+                if (!c.vt && !slot)
+                    slot = &c;
+            }
+            DWORD old = 0;
+            if (!ok && slot && VirtualProtect(&vt[kMeshUnlockSlot], sizeof(void*), PAGE_READWRITE, &old))
+            {
+                slot->orig = reinterpret_cast<MeshUnlockFn>(vt[kMeshUnlockSlot]);
+                slot->vt = vt;
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                vt[kMeshUnlockSlot] = reinterpret_cast<void*>(&MeshUnlockFace);
+                VirtualProtect(&vt[kMeshUnlockSlot], sizeof(void*), old, &old);
+                ok = true;
+            }
+            Game::logMsg("SpriteFace: mesh class %p (context %p) unlock %s", (void*)vt, (void*)cvt, ok ? "hooked" : "NOT hooked");
+        }
+        if (!ok)
+            Game::noteMissingOffset("Particle quads (smoke faces you)");
+        s_ctx[s_n++] = { cvt, ok };
+        return ok;
+    }
+
+    void ArmFace(void* ctx, const float* view, bool identityView)
+    {
+        g_Face.view = bmvr::SpriteFaceViewFor(view);
+        g_Face.ctx = ctx;
+        g_Face.thread = GetCurrentThreadId();
+        g_Face.identityView = identityView;
+        g_Face.on = true;
+    }
+
     void __fastcall ParticleRenderStartLevel(void* self, void* edx, float* tempModel, float* tempView)
     {
         (void)edx;
         BMVR_PROF("hook ParticleRenderStart");
+        g_Face.on = false;
         const bool cameraSpace = self && (*(reinterpret_cast<unsigned char*>(self) + 0x94) & 0x80) != 0;
+        if (bmvr::g_SpriteFace && cameraSpace && tempView && Hooks::m_VR && Hooks::m_VR->m_IsVREnabled
+            && Hooks::m_VR->m_StereoEye != 0)
+        {
+            void* mgr = *reinterpret_cast<void**>(reinterpret_cast<char*>(self) + 0x90);
+            void* materials = mgr ? *reinterpret_cast<void**>(reinterpret_cast<char*>(mgr) + 0x64) : nullptr;
+            void* ctx = materials
+                ? (*reinterpret_cast<void*(__thiscall***)(void*)>(materials))[0x19C / 4](materials) : nullptr;
+            if (ctx && FaceMeshReady(ctx))
+            {
+                // Stores the view the quads are built in as tempView.
+                g_OrigParticleRenderStart(self, tempModel, tempView);
+                ArmFace(ctx, tempView, true);
+                return;
+            }
+        }
         if (!bmvr::g_ParticleLevel || !cameraSpace || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
             || Hooks::m_VR->m_StereoEye == 0 || !tempView)
         {
@@ -1688,7 +1846,8 @@ namespace
     {
         (void)edx;
         BMVR_PROF("hook PcfCameraFacing");
-        if ((!bmvr::g_ParticleLevel && !bmvr::g_GodRayDiscWorld) || !ctx || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
+        g_Face.on = false;
+        if ((!bmvr::g_ParticleLevel && !bmvr::g_GodRayDiscWorld && !bmvr::g_SpriteFace) || !ctx || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
             || Hooks::m_VR->m_StereoEye == 0)
         {
             g_OrigPcfCameraFacing(self, particles, context, ctx, material);
@@ -1705,6 +1864,13 @@ namespace
         const float c = std::cos(phi), s = std::sin(phi);
         float turn[9] = { c, s, 0.f, -s, c, 0.f, 0.f, 0.f, 1.f };
         const bool moon = PcfMoonTurn(particles, material, view, turn);
+        if (!moon && bmvr::g_SpriteFace && FaceMeshReady(ctx))
+        {
+            ArmFace(ctx, view, false);
+            g_OrigPcfCameraFacing(self, particles, context, ctx, material);
+            g_Face.on = false;
+            return;
+        }
         if (!moon && std::fabs(phi) < 1e-4f)
         {
             g_OrigPcfCameraFacing(self, particles, context, ctx, material);
@@ -2942,6 +3108,12 @@ static void InstallParticleLevel(uintptr_t client)
             Game::logMsg("particle level: pcf camera-facing renderer MISMATCH (not hooked)");
         else
         {
+            g_FaceSlotsOk = FaceMeshSlotsMatch(cfn);   // before the hook rewrites the prologue
+            if (!g_FaceSlotsOk)
+            {
+                Game::logMsg("SpriteFace: mesh interface MISMATCH (haze and old-style smoke stay level only)");
+                Game::noteMissingOffset("Particle quads (smoke faces you)");
+            }
             const bool cok = HookOrNote(cfn, reinterpret_cast<void*>(&PcfCameraFacingLevel), &g_OrigPcfCameraFacing,
             "particle level (camera-facing)");
             Game::logMsg("particle level: pcf camera-facing renderer hook %s", cok ? "on" : "FAILED");
@@ -15267,6 +15439,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
             m_VR->NoteStereoClipPlanes(leftEyeView.zNear, leftEyeView.zFar);
             applyL4d2VrHead(leftEyeView, true, true);
             applyL4d2VrHead(rightEyeView, true, false);
+            bmvr::NoteEyePair(&leftEyeView.origin.x, &rightEyeView.origin.x);
             if (s_hwndBlit < 8)
             {
                 const float ipd = m_VR->m_Ipd * m_VR->m_IpdScale * m_VR->m_VRScale;
@@ -15408,6 +15581,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         // Scope picture (ScopePip): third view, before the eyes, through the
         // left eye's targets; the left eye's bind clears them again.
         bool scopePip = mc && m_VR->ScopePipWanted();
+        bmvr::NoteEyePair(&leftEyeView.origin.x, &rightEyeView.origin.x);
         if (scopePip)
         {
             CViewSetup scopeView = setup;
@@ -22233,7 +22407,11 @@ void __cdecl Hooks::dSpriteAxes(int type, const float* origin, const float* angl
         return;
     if (!(type == 0 || (type == 2 && !(angles && angles[2] != 0.f))))
         return;
-    Vector f(origin[0] - g_ClientViewOrigin[0], origin[1] - g_ClientViewOrigin[1], origin[2] - g_ClientViewOrigin[2]);
+    // GlowFaceMode 1: one point for both eyes, so they see the same quad.
+    float from[3] = { g_ClientViewOrigin[0], g_ClientViewOrigin[1], g_ClientViewOrigin[2] };
+    if (bmvr::g_GlowFaceMode >= 0.5f)
+        bmvr::PlayerPointForEye(g_ClientViewOrigin, from);
+    Vector f(origin[0] - from[0], origin[1] - from[1], origin[2] - from[2]);
     if (VectorNormalize(f) < 1.f)
         return;
     // Straight above or below: no horizon, keep the game's axes.

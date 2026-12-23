@@ -182,6 +182,9 @@ namespace dxvk {
     // BMVR: screen-aligned particle shader (spritecard): first registers of
     // cModelView (3) and cProj (4), both read only by dp4. -1 = not one.
     int bmvrParticleModelView = -1;
+    // BMVR: the module turns the particle's corners with the axes in c246-c249
+    // (vr_sprite_face_patch.h), which must be set for every draw.
+    bool bmvrSpriteFace = false;
     // BMVR: god ray mask VS (quad at the light's depth, c27.z; vr_godrays.h).
     bool bmvrGrMask = false;
     int bmvrParticleProj = -1;
