@@ -5115,14 +5115,18 @@ void VR::PhysicalValveStep()
             {
                 if (buzz == pin.index)
                     Buzz(v->xen && !v->locked ? bmvr::haptics::Ev::LeverBump : bmvr::haptics::Ev::ValveLocked, role(h));   // locked: it does not give; or thrown (a Xen stick knocks as from a bump)
-                if (v->tram)
+                if (pin.lever && !pin.door && !pin.gun)
                 {
-                    // One hand holds the bar in the middle; with both on it they go side by side (user 2026-12-23).
+                    // One hand holds the bar in the middle; when the other takes hold too the first makes room,
+                    // side by side, and goes back once alone (user 2026-12-23; every lever 2026-12-24).
                     const ValvePin& o = m_ValvePin[1 - h];
                     const float to = o.valid && o.index == pin.index ? pin.barSide : 0.f;
                     const float most = pin.barShiftT > 0.0 ? static_cast<float>(std::clamp(stepT - pin.barShiftT, 0.0, 0.1)) * 7.f : 0.f;
                     pin.barShift += std::clamp(to - pin.barShift, -most, most);
                     pin.barShiftT = stepT;
+                }
+                if (v->tram)
+                {
                     // (Weaker than the clunk still playing: SendHaptic drops it.)
                     if (const float rub = TramLever::TakeRub(h); rub > 0.f)
                         Buzz(bmvr::haptics::Ev::TramRub, role(h), rub);
@@ -5318,18 +5322,18 @@ void VR::PhysicalValveStep()
                 pin.barSide = 1.f;
                 if (at->lever && at->bar.LengthSqr() > 0.25f)
                 {
-                    // T bar: beside its post, on the other hand's free side, else where the hand is, in the middle its own side.
-                    const float along = (world[h] - at->grip).Dot(at->bar);
-                    const Vector right = CrossProduct(at->grip - eye, Vector(0.f, 0.f, 1.f));
-                    const ValvePin& o = m_ValvePin[1 - h];
+                    // The other hand has it already: each to the side it is on (the arms never cross), else its own.
+                    ValvePin& o = m_ValvePin[1 - h];
                     if (o.valid && o.index == at->index)
-                        pin.barSide = -o.barSide;
-                    else if (fabsf(along) > 1.5f)
-                        pin.barSide = along > 0.f ? 1.f : -1.f;
-                    else
-                        pin.barSide = (right.Dot(at->bar) >= 0.f) == (h == 1) ? 1.f : -1.f;
+                    {
+                        const float along = (world[h] - world[1 - h]).Dot(at->bar);
+                        const Vector right = CrossProduct(at->grip - eye, Vector(0.f, 0.f, 1.f));
+                        pin.barSide = fabsf(along) > 1.5f ? (along > 0.f ? 1.f : -1.f)
+                            : (right.Dot(at->bar) >= 0.f) == (h == 1) ? 1.f : -1.f;
+                        o.barSide = -pin.barSide;
+                    }
                 }
-                pin.barShift = at->tram && !(m_ValvePin[1 - h].valid && m_ValvePin[1 - h].index == at->index) ? 0.f : pin.barSide;
+                pin.barShift = m_ValvePin[1 - h].valid && m_ValvePin[1 - h].index == at->index ? pin.barSide : 0.f;
                 pin.barShiftT = 0.0;
                 pin.rimLine = at->lever ? 0.f : at->rimLine;
                 pin.rimOut = at->radius - at->rimLine;
@@ -6416,6 +6420,25 @@ bool VR::HoldsDoorLever(bool physicalLeft) const
     return pin.valid && pin.door && fabsf(pin.leverBar0.z) < 0.5f;
 }
 
+Vector VR::LeverPairShift(int h, const HeldDoorPose* now, float* side, const Vector* ez) const
+{
+    const ValvePin& pin = m_ValvePin[h];
+    if (side)
+        *side = 0.f;
+    if (!pin.valid || !pin.lever || pin.door || pin.gun || pin.barShift == 0.f)
+        return Vector(0.f, 0.f, 0.f);
+    constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
+    const int c = pin.model - kHandCtlTuneBase;
+    const int section = pin.tram ? (pin.model == kYellowTramTuneIndex ? FingerFit::kYellowTramBar : FingerFit::kTramBar)
+        : c >= 0 && c < kHandCtlModelCount ? kHandCtlModels[c].hold.section
+        : pin.model >= 0 && pin.model < n ? kLeverModels[pin.model].hold.section : -1;
+    // The bar's line, the way barShift counts. A tram's is given toward each hand's thumb (HeldDoorForDraw).
+    const Vector line = pin.tram && now ? (h == 0 ? now->bar * -1.f : now->bar) : pin.leverDraw && now ? now->line : pin.leverLine;
+    if (side && ez)
+        *side = line.Dot(*ez) >= 0.f ? pin.barShift : -pin.barShift;
+    return line * (FingerFit::PairOffset(section) * pin.barShift);
+}
+
 // The part of a held lever, wheel or knob the glove closes round, as drawn now
 // (vr_finger_fit.h). False: no outline for it (doors, mounted guns, wheels with
 // no known model), the glove takes the fixed grip (LadderRungGrip).
@@ -6461,10 +6484,18 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
         out.sy = std::clamp(pin.rimHalf, 0.6f, 2.f);
         return true;
     }
+    // How far off the bar's middle, in the outline's own direction (its ez).
+    auto pairSide = [&](const HeldDoorPose* now) {
+        const Vector ez(out.ez.x, out.ez.y, out.ez.z);
+        float side = 0.f;
+        LeverPairShift(h, now, &side, &ez);
+        return side;
+    };
     Vector grip = pin.rim, f = pin.hF, r = pin.hR, u = pin.hU;
+    HeldDoorPose drawn;
     if (pin.tram || pin.leverDraw)
     {
-        HeldDoorPose now;
+        HeldDoorPose& now = drawn;
         if (!HeldDoorForDraw(h, now))
             return false;
         grip = now.grip;
@@ -6478,7 +6509,7 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
             out.o = v3(grip);
             if (!yellow)
                 out.o = out.o + out.ex * 0.115f + out.ey * -0.03f;
-            FingerFit::AddStand(out, pin.barShift);
+            FingerFit::AddStand(out, pairSide(&now));
             return true;
         }
         QAngle::AngleVectors(now.ang, &f, &r, &u);
@@ -6509,7 +6540,7 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
         out.ey = v3(u);
         out.ez = FingerFit::Cross(out.ex, out.ey);
         out.o = v3(grip) + (plunger ? out.ey * 0.02f : out.ex * 0.29f + out.ey * 0.01f);
-        FingerFit::AddStand(out, plunger ? pin.barSide : -face);   // the leg into the door is toward the prop's +y
+        FingerFit::AddStand(out, plunger ? pairSide(nullptr) : -face);   // the leg into the door is toward the prop's +y
         return true;
     }
     constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
@@ -6537,6 +6568,8 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
     out.ez = FingerFit::Cross(out.ex, out.ey);
     out.sx = out.sy = size;
     out.o = v3(grip) + out.ex * (lm.hold.x * size) + out.ey * (lm.hold.y * size);
+    if (FingerFit::PairOffset(out.section) > 0.f)
+        FingerFit::AddStand(out, pairSide(pin.leverDraw ? &drawn : nullptr));
     return true;
 }
 

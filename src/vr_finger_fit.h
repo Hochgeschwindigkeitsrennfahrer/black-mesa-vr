@@ -145,13 +145,28 @@ namespace FingerFit
         }
     };
 
+    // Handles with room for two hands: how far along the bar each goes from the middle when both hold it
+    // (one alone holds the middle). 0 = one hand only, or the hand picks its own place (wheel, Xen stick).
+    inline float PairOffset(int section)
+    {
+        switch (section)
+        {
+        case kTramBar: return 2.65f;
+        case kYellowTramBar: return 2.8f;
+        case kPlungerBar: return 3.f;
+        case kPowerBar: return 2.5f;
+        case kBreakerPlate: case kThrowPaddle: case kFreezerBar: return 2.1f;
+        default: return 0.f;
+        }
+    }
+
     // The post a handle stands on, from its mesh; h.o, the axes and the section are set. On a T bar the hand
     // goes beside the post: side = which way along ez (+-1; 0 = on the middle, over the post, which then stops no
     // finger; in between while the hand moves there). kDoorLever: which way its leg into the door is.
     inline void AddStand(Handle& h, float side)
     {
-        auto tee = [&h, side](float post, float x, float y, float off) {
-            h.along = side * off;
+        auto tee = [&h, side](float post, float x, float y) {
+            h.along = side * PairOffset(h.section);
             h.o = h.o + h.ez * h.along;
             h.post = std::fabs(side) > 0.5f ? post : 0.f;
             h.postX = x;
@@ -160,9 +175,13 @@ namespace FingerFit
         };
         switch (h.section)
         {
-        case kTramBar: tee(0.62f, -1.f, 0.f, 2.65f); break;
-        case kYellowTramBar: tee(0.68f, -1.f, 0.f, 2.8f); break;
-        case kPlungerBar: tee(0.78f, 0.f, -1.f, 3.f); break;
+        case kTramBar: tee(0.62f, -1.f, 0.f); break;
+        case kYellowTramBar: tee(0.68f, -1.f, 0.f); break;
+        case kPlungerBar: tee(0.78f, 0.f, -1.f); h.sx *= 1.f + 0.12f * (1.f - std::min(1.f, std::fabs(side))); break;   // thicker in the middle
+        case kPowerBar: case kBreakerPlate: case kThrowPaddle: case kFreezerBar:
+            h.along = side * PairOffset(h.section);
+            h.o = h.o + h.ez * h.along;
+            break;
         case kDoorLever: h.post = 0.65f; h.postX = -1.f; h.postAt = side * 3.3f; break;
         case kRoundLever: h.post = 0.43f; h.postX = -1.f; h.postAt = 4.5f; break;
         case kPanelBar:

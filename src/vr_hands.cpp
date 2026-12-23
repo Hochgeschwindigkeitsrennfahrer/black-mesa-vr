@@ -1795,7 +1795,9 @@ namespace
             Dial(g.hand, hd, 1.f, w);
             g.dialSign = Dot(w.Dir(g.hand.fingers), want) >= 0.f ? 1.f : -1.f;
         }
-        if ((dial || wheel) ? fresh : moved > 0.002f)
+        // Slid along its bar (the other hand joined or let go): another thickness, or a post beside the fingers now.
+        const bool slid = std::fabs(hd.along - g.handle.along) > 0.05f || hd.post != g.handle.post;
+        if ((dial || wheel) ? fresh : moved > 0.002f || slid)
         {
             Handle h = hd;   // the same handle at the axes themselves
             h.o = {};

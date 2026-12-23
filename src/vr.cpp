@@ -16368,10 +16368,8 @@ bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
         p.out = t.out;
         // Palm down (user 2026-12-22): the bar runs toward the thumb, so toward the player's
         // middle. The tilt round the bar stays the controller's, as on rungs and the power
-        // switch. Both hands on it: side by side.
+        // switch. Both hands on it: LeverPairShift.
         p.bar = h == 0 ? t.bar * -1.f : t.bar;
-        if (m_ValvePin[1 - h].valid && m_ValvePin[1 - h].tram)
-            p.grip = p.grip - p.bar * 2.f;
         return true;
     }
     if (m_ValvePin[h].valid && m_ValvePin[h].gun)
@@ -21743,12 +21741,14 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         // Door: the handle as drawn this frame (client prediction, HeldDoorNow).
         Vector leverOut = valve.leverOut, leverBar = valve.leverBar;
         Vector line = valve.tangent;
+        const HeldDoorPose* drawn = nullptr;
+        HeldDoorPose door;
         if (valve.door || valve.tram || valve.gun || valve.leverDraw)
         {
             const int h = physicalLeft ? 0 : 1;
-            HeldDoorPose door;
             if (HeldDoorForDraw(h, door))
             {
+                drawn = &door;
                 point = door.grip;
                 leverOut = door.out;
                 leverBar = door.bar;
@@ -21756,6 +21756,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
                     line = door.line;
             }
         }
+        point += LeverPairShift(physicalLeft ? 0 : 1, drawn);
         axis = line;
         if (curl)
             *curl = bmvr::g_LadderGripCurl;

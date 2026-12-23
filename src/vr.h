@@ -1609,8 +1609,8 @@ public:
         bool stick = false;   // lever: a stick handle (the axis runs along it)
         int model = -1;       // lever: handle model (lever_tune)
         bool twist = false;   // knob: a twist console's bail handle (HandCtl), held by a fist, not pinched
-        float barSide = 1.f;  // T bar on a post (trams, plunger): the glove holds it this way along its bar from the post
-        float barShift = 1.f; // tram bar: how far beside the post now (0 = one hand, on the middle; +-1 = both, side by side)
+        float barSide = 1.f;  // lever both hands hold: this one goes this way along the bar (+1 = along the lever's bar)
+        float barShift = 1.f; // ... how far that way now (0 = one hand, in the middle; +-1 = both, side by side)
         double barShiftT = 0.0;
         Vector pivot{};       // lever: pivot origin
         Vector hF{}, hR{}, hU{};   // lever: the handle prop's own axes at the server's last tick
@@ -1675,6 +1675,8 @@ public:
     // The held door's pose for hand h as this draw shows it: from the frame's hand snapshot on
     // the render thread (multicore draws frame N while the game thread is on N+1), else now.
     bool HeldDoorForDraw(int h, HeldDoorPose& p) const;
+    // Both hands on one lever: how far along its bar (world) this one is held off the middle (FingerFit::PairOffset).
+    Vector LeverPairShift(int h, const HeldDoorPose* now, float* side = nullptr, const Vector* ez = nullptr) const;
     bool GloveHandle(bool physicalLeft, FingerFit::Handle& out) const;
     bool HoldsDoorLever(bool physicalLeft) const;   // a door's lever handle (lying bar): held palm down
     // Doors drawn by the mod this frame (hooks.cpp SnapHeldDoor): the held one at the hand,
