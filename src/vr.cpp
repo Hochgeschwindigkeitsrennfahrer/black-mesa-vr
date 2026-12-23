@@ -17523,6 +17523,14 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         for (int side = 0; side < 2; ++side)
         {
             const int phys = (side == 1) != bmvr::g_LeftHanded ? 1 : 0;
+            // Let go since the frame's snapshot: the glove is drawn open now (DrawForEye goes by the live pin),
+            // so at the controller, not on the handle still (user 2026-12-24: a ghost beside the train lever).
+            if (pinned[phys] && !m_ValvePin[phys].valid && !m_LadderPin[phys].valid)
+            {
+                (phys == 0 ? leftPos : rightPos) -= pinShift[phys];
+                pinShift[phys] = Vector{};
+                pinned[phys] = false;
+            }
             EngineOffHand::t_GlovePin[side].pinned = pinned[phys];
             EngineOffHand::t_GlovePin[side].shift[0] = pinShift[phys].x;
             EngineOffHand::t_GlovePin[side].shift[1] = pinShift[phys].y;
