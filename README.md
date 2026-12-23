@@ -255,14 +255,22 @@ of the mod zip. Put it next to `bms.exe`. It:
   original look.
 
 ### Black Mesa's own video options
-These decide a lot of your frame rate, and a game update or an addon can put them back to heavy levels without telling
-you. You can change them from inside VR: **VR settings, GRAPHICS tab, "Black Mesa video options"**.
-- Options that are too heavy for VR show in **red** with a warning sign and the level we recommend. **"Use recommended
-  settings"** fixes them in one click. It never raises an option you have set lower.
-- Recommended: sun shadows **Off**, dynamic lights **Medium**, dynamic shadows, their detail (memory) and softness
-  **Medium**, god rays **Low**, FXAA **On** (the mod tunes it for the headset). Lower is fine if you run short on frame rate.
+You can change these from inside VR: **VR settings, GRAPHICS tab, "Black Mesa video options"**. Most of them cost little.
+The numbers below are extra time per frame, measured on an RX 9070 in heavy scenes; yours will differ. For comparison: at
+90 Hz a whole frame may take 11.1 ms.
+- **Dynamic lights** cost the most on Xen: about 2 ms at High, 3 at Ultra and 6 at Ridiculous, for a small difference in
+  the picture. Medium is a good level; lower gains nothing.
+- **Xen terrain detail** at Full costs about 3 ms on Xen and is hard to see. The game's own menu switches it to Full together
+  with dynamic lights at High; in the VR panel it is a row of its own.
+- **Sun shadows** clearly change the picture outdoors. Up to High they cost about 1 ms, Ridiculous up to 2.5 ms of processor
+  time.
+- **Dynamic shadows** at High can cost 2 ms of processor time more than Medium.
+- **Shadow detail, shadow softness and god rays** made no measurable difference in our tests.
+- Leave **FXAA On**: the mod tunes it for the headset.
+- Only the options that cost a lot for little to see get a warning sign. **"Turn down the heavy ones"** lowers those and
+  leaves the rest alone. A game update or an addon can raise them without telling you, so one warning shows in the headset;
+  turn it off with "Warn about heavy options".
 - Moving dynamic lights between Medium and High needs a game restart to take full effect.
-- One warning shows in the headset while something is too heavy. Turn it off with "Warn when too heavy".
 
 ### In `VR\config.txt` (not in the panel)
 A few settings can only be changed in this file, because they set up the eye images when the game starts.

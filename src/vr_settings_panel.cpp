@@ -96,28 +96,28 @@ namespace
     // Black Mesa's own video options that decide the VR frame rate (GRAPHICS tab, "game:" rows; user
     // 2026-12-22, after an update of the game had put them back to heavy levels unnoticed). Names and levels
     // as in the game's video menu, and each row writes what that menu writes for it (routeview-video.qml):
-    // players never see a console name. `rec` = the highest level we recommend; lower is fine, higher is
-    // "too heavy" (red). FXAA is the other way round: only a remark when off.
+    // players never see a console name. Measured on Xen and at the Surface Tension dam (2026-12-23): most
+    // levels show what they cost, only a level above `warn` is called heavy (red): much time for little to
+    // see. `rec` = what "Turn down the heavy ones" goes back to. FXAA: only a remark when off.
     struct GameVideo
     {
         const char* key;
         const char* name;   // in the headset warning
         float rec;
+        float warn;         // highest level without a warning
         float value;
     };
-    enum { kGvSun, kGvLights, kGvShadows, kGvShadowRes, kGvShadowSoft, kGvGodRays, kGvFxaa, kGvCount };
+    enum { kGvSun, kGvLights, kGvTerrain, kGvShadows, kGvShadowRes, kGvShadowSoft, kGvGodRays, kGvFxaa, kGvCount };
     GameVideo g_GameVideo[kGvCount] = {
-        { "game:sun", "Sun shadows", 0.f, kEngUnread },              // Off, then cl_csm_qualitymode 0..4
-        { "game:lights", "Dynamic lights", 2.f, kEngUnread },        // nr_lights_quality
-        { "game:shadows", "Dynamic shadows", 3.f, kEngUnread },      // nr_shadow_quality, 0 = off
-        { "game:shadowres", "Shadow detail", 2.f, kEngUnread },      // 3 - nr_shadow_res
-        { "game:shadowsoft", "Shadow softness", 1.f, kEngUnread },   // nr_shadow_filter_quality
-        { "game:godrays", "God rays", 1.f, kEngUnread },             // np_gr_quality
-        { "game:fxaa", "Anti-aliasing (FXAA)", 1.f, kEngUnread },    // mat_fxaa_enabled
+        { "game:sun", "Sun shadows", 0.f, 9.f, kEngUnread },              // Off, then cl_csm_qualitymode 0..4
+        { "game:lights", "Dynamic lights", 2.f, 3.f, kEngUnread },        // nr_lights_quality
+        { "game:terrain", "Xen terrain detail", 0.f, 0.f, kEngUnread },   // r_4way_minimal_mode: 0 = full
+        { "game:shadows", "Dynamic shadows", 3.f, 9.f, kEngUnread },      // nr_shadow_quality, 0 = off
+        { "game:shadowres", "Shadow detail", 2.f, 9.f, kEngUnread },      // 3 - nr_shadow_res
+        { "game:shadowsoft", "Shadow softness", 1.f, 9.f, kEngUnread },   // nr_shadow_filter_quality
+        { "game:godrays", "God rays", 1.f, 9.f, kEngUnread },             // np_gr_quality
+        { "game:fxaa", "Anti-aliasing (FXAA)", 1.f, 9.f, kEngUnread },    // mat_fxaa_enabled
     };
-    // Lights at Medium or lower but the terrain still blended the full way (addons and old configs leave it so,
-    // ~2.5 ms per frame in Xen caves): counts as too heavy lights, setting the level again fixes it.
-    bool g_GameTerrainHeavy = false;
     // Light level the game started with: Black Mesa builds its lighting buffers for it once.
     float g_GameLightsAtStart = kEngUnread;
     int GameVideoIndex(const char* key)
@@ -128,14 +128,33 @@ namespace
                     return i;
         return -1;
     }
-    // 0 = as recommended (or lighter), 1 = a remark, 2 = too heavy for VR.
+    // 0 = nothing to say, 1 = a remark (FXAA off), 2 = heavy: a warning.
     int GameVideoLevel(int i)
     {
         if (i < 0 || g_GameVideo[i].value == kEngUnread)
             return 0;
         if (i == kGvFxaa)
             return g_GameVideo[i].value < 0.5f ? 1 : 0;
-        return g_GameVideo[i].value > g_GameVideo[i].rec + 0.5f || (i == kGvLights && g_GameTerrainHeavy) ? 2 : 0;
+        return g_GameVideo[i].value > g_GameVideo[i].warn + 0.5f ? 2 : 0;
+    }
+    // Shown under the row's name: what this level costs over the recommended one (RX 9070, 3328x3392 per eye).
+    // Empty: no cost measured.
+    const char* GameVideoCost(int i)
+    {
+        if (i < 0 || g_GameVideo[i].value == kEngUnread)
+            return "";
+        const int v = static_cast<int>(std::lround(g_GameVideo[i].value));
+        switch (i)
+        {
+        case kGvSun: return v >= 4 ? "1 to 2.5 ms outdoors, mostly processor" : v > 0 ? "Up to 1 ms outdoors" : "";
+        case kGvLights:
+            return v >= 5 ? "Up to 6 ms on Xen, little to see" : v == 4 ? "Up to 3 ms on Xen, little to see"
+                : v == 3 ? "Up to 2 ms on Xen" : "";
+        case kGvTerrain: return v > 0 ? "About 3 ms on Xen, little to see" : "";
+        case kGvShadows: return v >= 4 ? "Up to 2 ms of processor time" : "";
+        case kGvFxaa: return v == 0 ? "Recommended: On" : "";
+        default: return "";
+        }
     }
     int GameVideoCount(int level)
     {
@@ -171,10 +190,10 @@ namespace
             v[kGvGodRays] = static_cast<float>(std::clamp(a, 0, 2));
         if (game->GetConVarInt("mat_fxaa_enabled", a))
             v[kGvFxaa] = a ? 1.f : 0.f;
-        const bool terrain = v[kGvLights] != kEngUnread && v[kGvLights] < 2.5f
-            && game->GetConVarInt("r_4way_minimal_mode", a) && a == 0;
-        bool changed = terrain != g_GameTerrainHeavy;
-        g_GameTerrainHeavy = terrain;
+        // The game's menu ties this to the lights level (full from High), addons and old configs can differ.
+        if (game->GetConVarInt("r_4way_minimal_mode", a))
+            v[kGvTerrain] = a == 0 ? 1.f : 0.f;
+        bool changed = false;
         for (int i = 0; i < kGvCount; ++i)
         {
             changed = changed || v[i] != g_GameVideo[i].value;
@@ -185,7 +204,7 @@ namespace
         return changed;
     }
     // Console commands that set option i to its row's value (run by FlushPanelEngineCommands), the same
-    // console values as the game's menu.
+    // console values as the game's menu, except that lights and terrain are two rows here.
     void QueueGameVideo(int i)
     {
         const int v = static_cast<int>(std::lround(g_GameVideo[i].value));
@@ -205,9 +224,9 @@ namespace
             break;
         case kGvLights:
             set("nr_lights_quality", v);
-            set("r_4way_minimal_mode", v < 3 ? 2 : 0);
             set("r_4way_use_fast_normals", 1);
             break;
+        case kGvTerrain: set("r_4way_minimal_mode", v > 0 ? 0 : 2); break;
         case kGvShadows:
         {
             static const int kPasses[5] = { 0, 10, 12, 16, 24 };
@@ -230,19 +249,16 @@ namespace
         default: break;
         }
     }
-    // "Use recommended settings": only what is not as recommended; lighter settings stay.
+    // "Turn down the heavy ones": only what has a warning; everything else stays as the player set it.
     int FixGameVideo()
     {
         int n = 0;
         for (int i = 0; i < kGvCount; ++i)
-            if (GameVideoLevel(i) > 0)
+            if (GameVideoLevel(i) == 2)
             {
-                if (i != kGvLights || g_GameVideo[i].value > g_GameVideo[i].rec)
-                    g_GameVideo[i].value = g_GameVideo[i].rec;
-                if (i == kGvLights)
-                    g_GameTerrainHeavy = false;
+                g_GameVideo[i].value = g_GameVideo[i].rec;
                 QueueGameVideo(i);
-                Game::logMsg("VR settings: game video option %s -> %g (recommended)", g_GameVideo[i].name, g_GameVideo[i].value);
+                Game::logMsg("VR settings: game video option %s -> %g (turned down)", g_GameVideo[i].name, g_GameVideo[i].value);
                 ++n;
             }
         return n;
@@ -694,16 +710,17 @@ namespace
             { "GRAPHICS", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // The game's own options, read live and saved by the game (GameVideo above).
             { "BLACK MESA VIDEO OPTIONS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Good for VR?", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "game_video" },
-            { "Use recommended settings", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "game_video_fix" },
+            { "Cost in VR", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "game_video" },
+            { "Turn down the heavy ones", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "game_video_fix" },
             { "Sun shadows", RowKind::Choice, "game:sun", nullptr, &g_GameVideo[kGvSun].value, 1.f, 0.f, 5.f, "Off|Potato|Low|High|Ultra|Ridiculous" },
             { "Dynamic lights", RowKind::Choice, "game:lights", nullptr, &g_GameVideo[kGvLights].value, 1.f, 0.f, 5.f, "Potato|Low|Medium|High|Ultra|Ridiculous" },
+            { "Xen terrain detail", RowKind::Choice, "game:terrain", nullptr, &g_GameVideo[kGvTerrain].value, 1.f, 0.f, 1.f, "Low|Full" },
             { "Dynamic shadows", RowKind::Choice, "game:shadows", nullptr, &g_GameVideo[kGvShadows].value, 1.f, 0.f, 4.f, "Off|Potato|Low|Medium|High" },
             { "Shadow detail (memory)", RowKind::Choice, "game:shadowres", nullptr, &g_GameVideo[kGvShadowRes].value, 1.f, 0.f, 3.f, "Potato|Low|Medium|High" },
             { "Shadow softness", RowKind::Choice, "game:shadowsoft", nullptr, &g_GameVideo[kGvShadowSoft].value, 1.f, 0.f, 2.f, "Low|Medium|High" },
             { "God rays", RowKind::Choice, "game:godrays", nullptr, &g_GameVideo[kGvGodRays].value, 1.f, 0.f, 2.f, "Off|Low|High" },
             { "Anti-aliasing (FXAA)", RowKind::Choice, "game:fxaa", nullptr, &g_GameVideo[kGvFxaa].value, 1.f, 0.f, 1.f, "Off|On" },
-            { "Warn when too heavy", RowKind::Toggle, "GameVideoWarn", &bmvr::g_GameVideoWarn, nullptr, 0, 0, 0, nullptr },
+            { "Warn about heavy options", RowKind::Toggle, "GameVideoWarn", &bmvr::g_GameVideoWarn, nullptr, 0, 0, 0, nullptr },
             { "PERFORMANCE", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Frame cap", RowKind::Choice, "FrameCap", nullptr, &bmvr::g_FrameCapMode, 1.f, 0.f, 2.f, "Off|Headset +10|2x headset" },
             // Below the headset rate: every frame shown twice (45 on 90 Hz) instead
@@ -3035,7 +3052,7 @@ namespace
         if (IsGameValueKey(r.key))
             return r.f && *r.f == kEngUnread;   // not read (or the game no longer has it)
         if (is({ "game_video_fix" }))
-            return GameVideoCount(1) + GameVideoCount(2) == 0;
+            return GameVideoCount(2) == 0;
         if (is({ "AimMarker" }))
             return WizNeedsGunPick();   // the style picked sets it
         if (is({ "SnapTurnAngle" }))
@@ -3270,7 +3287,7 @@ namespace
     bool RowHoldResets(const Row& r)
     {
         if (const int gv = GameVideoIndex(r.key); gv >= 0)
-            return GameVideoLevel(gv) > 0;
+            return GameVideoLevel(gv) > 0 || (g_GameVideo[gv].value != kEngUnread && g_GameVideo[gv].value > g_GameVideo[gv].rec + 0.5f);
         return r.kind != RowKind::Preset && RowChanged(r);
     }
     // The default as the row would show it ("OFF", "0.25", "Double", "Jump").
@@ -3750,10 +3767,10 @@ namespace
         {
             const int heavy = GameVideoCount(2), notes = GameVideoCount(1);
             if (heavy > 0)
-                return std::to_string(heavy) + (heavy == 1 ? " option is" : " options are") + " too heavy for VR";
+                return std::to_string(heavy) + (heavy == 1 ? " option costs" : " options cost") + " a lot";
             if (GameVideoNeedsRestart())
                 return "Restart the game to finish";
-            return notes > 0 ? "Yes, one tip below" : "Yes";
+            return notes > 0 ? "Nothing heavy, one tip below" : "Nothing heavy";
         }
         if (r.fmt && std::strcmp(r.fmt, "haptic_test") == 0)
             return bmvr::HapticTestStatusText();
@@ -4322,16 +4339,18 @@ namespace
         const Row& r = Rows()[i];
         const int x1 = x + kMinusX0 - (r.kind == RowKind::Bind ? 130 : 10);
         const int gv = GameVideoIndex(r.key), level = GameVideoLevel(gv);
-        if (level > 0 && !(hover && i == g_ResetHoldRow && g_ResetHoldStep > 0))
+        const char* cost = GameVideoCost(gv);
+        if (*cost && !(hover && i == g_ResetHoldRow && g_ResetHoldStep > 0))
         {
-            // Name over what we recommend; too heavy with the warning sign.
+            // Name over what the level costs; heavy with the warning sign.
             const int lx = level == 2 ? x + 92 : x + 40;
             if (level == 2)
                 PaintWarnSign(c, x + 40, y0 + 12, 40);
             c.text(label, lx, y0, x1, y0 + 38, ink, 30, level == 2, DT_LEFT);
-            const std::string sub = gv == kGvLights && g_GameTerrainHeavy && g_GameVideo[gv].value <= g_GameVideo[gv].rec
-                ? std::string("Terrain still on a heavy level") : "Recommended: " + RowDefaultText(r);
-            c.text(sub.c_str(), lx, y0 + 32, x1, y1 - 2, kText, 24, false, DT_LEFT);
+            int px = 24;
+            while (px > 18 && c.textWidth(cost, px, false) > x1 - lx)
+                px -= 2;
+            c.text(cost, lx, y0 + 32, x1, y1 - 2, kText, px, false, DT_LEFT);
             return;
         }
         if (!hover || !RowHoldResets(r))
@@ -4504,7 +4523,7 @@ namespace
                 while (tabPx > 22 && c.textWidth(tabText, tabPx, true) > l.x1[i] - l.x0[i] - 36)
                     tabPx -= 2;
                 c.text(tabText, l.x0[i], y0 + 4, l.x1[i], y1, active ? RGB(0, 0, 0) : kText, tabPx, true, DT_CENTER);
-                // The game's own video options are too heavy: the warning sign shows from any tab.
+                // One of the game's own video options is heavy: the warning sign shows from any tab.
                 if (std::strcmp(r.label, "GRAPHICS") == 0 && GameVideoCount(2) > 0)
                     PaintWarnSign(c, l.x0[i] + 12, y0 + 18, 40);
                 // Something on this tab differs from the defaults: a dot in the corner.
@@ -4721,7 +4740,7 @@ namespace
             // Depends on a setting that is off: everything in kDim, dark buttons.
             const bool dis = RowDisabled(r);
             const bool changed = RowChanged(r);
-            // The game's own option above what VR can take: red, not the amber of a changed setting.
+            // One of the game's own options at a heavy level: red, not the amber of a changed setting.
             const int gameLevel = GameVideoLevel(GameVideoIndex(r.key));
             const COLORREF ink = dis ? kDim : gameLevel == 2 ? RGB(255, 255, 255) : changed || gameLevel == 1 ? kAmber : kText;
             const COLORREF btn = dis ? kDisabledBtn : gameLevel == 2 ? kAlert : kBtn;
@@ -5236,7 +5255,7 @@ void VR::OpenSettingsPanel()
 }
 
 // On every phase change (UpdateVrPhase): log Black Mesa's own video options when they changed (updates,
-// addon switches and quality presets write them), and warn once in the headset while some are too heavy.
+// addon switches and quality presets write them), and warn once in the headset while some are heavy.
 // Never changed by the mod itself: the player decides (user 2026-11-30, 2026-12-22).
 void VR::CheckGameVideoOptions()
 {
@@ -5253,8 +5272,8 @@ void VR::CheckGameVideoOptions()
                 GameVideoLevel(i) == 2 ? "!" : "");
             line += one;
         }
-        Game::logMsg("Game video options%s:%s%s (! = too heavy for VR; phase %s, map %s)", first ? "" : " CHANGED",
-            line.c_str(), g_GameTerrainHeavy ? " full-terrain-blend" : "", VrPhaseName(m_VrPhase), m_CurrentMapName.c_str());
+        Game::logMsg("Game video options%s:%s (! = heavy; phase %s, map %s)", first ? "" : " CHANGED",
+            line.c_str(), VrPhaseName(m_VrPhase), m_CurrentMapName.c_str());
         m_SettingsDirty = true;
     }
     if (GameVideoCount(2) == 0)
@@ -5272,9 +5291,9 @@ void VR::CheckGameVideoOptions()
             names += (names.empty() ? "" : ", ") + std::string(g_GameVideo[i].name);
     if (listed > 3)
         names += " and more";
-    names += "\nFix it in one click: VR settings, GRAPHICS tab";
-    ShowToast("GAME VIDEO OPTIONS TOO HEAVY FOR VR", 12000, names.c_str());
-    Game::logMsg("Game video options: too heavy warning shown (%d)", listed);
+    names += "\nShort on frame rate? Turn them down: VR settings, GRAPHICS tab";
+    ShowToast("SOME VIDEO OPTIONS COST A LOT IN VR", 12000, names.c_str());
+    Game::logMsg("Game video options: warning shown (%d)", listed);
 }
 
 void VR::ResetDevCheatRows()
