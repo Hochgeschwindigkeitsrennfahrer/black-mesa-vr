@@ -2472,11 +2472,17 @@ namespace
         if (!s_freq.QuadPart)
             QueryPerformanceFrequency(&s_freq);
         QueryPerformanceCounter(&now);
-        // The drift is summed up, so changing the speed row does not make the air jump. Each view adds its share.
+        // The air moves on once per frame: both eyes and the water views show the same moment. The drift is summed
+        // up, so changing the speed row does not make the air jump.
         static double s_last = 0.0, s_air = 0.0;
+        static uint32_t s_frame = 0;
         const double secs = static_cast<double>(now.QuadPart) / static_cast<double>(s_freq.QuadPart);
-        s_air = fmod(s_air + (std::min)((std::max)(secs - s_last, 0.0), 0.1) * limit(bmvr::g_VrBeamWorldDrift, 0.f, 4.f), 36000.0);
-        s_last = secs;
+        const bool newFrame = vr->m_StereoFrameSeq != s_frame || vr->m_StereoFrameSeq == 0 || secs - s_last > 0.1;
+        s_frame = vr->m_StereoFrameSeq;
+        if (newFrame)
+            s_air = fmod(s_air + (std::min)((std::max)(secs - s_last, 0.0), 0.1) * limit(bmvr::g_VrBeamWorldDrift, 0.f, 4.f), 36000.0);
+        if (newFrame)
+            s_last = secs;
         const float air = static_cast<float>(s_air);
         const float drift[3] = { world_beam::kWind[0] * air, world_beam::kWind[1] * air, world_beam::kWind[2] * air };
 
@@ -2541,11 +2547,13 @@ namespace
         // Dust: near the gun only (6 m), dimmer toward the end of that.
         constexpr int kMaxSpecks = 96;
         constexpr float kDustRange = 240.f;
-        world_beam::Speck specks[kMaxSpecks];
+        static world_beam::Speck specks[kMaxSpecks];   // found once per frame, drawn in each of its views
+        static int count = 0;
         const float a3[3] = { a.x, a.y, a.z }, d3[3] = { dir.x, dir.y, dir.z };
         const float dustSize = limit(bmvr::g_VrBeamWorldDustSize, 0.3f, 3.f);
-        const int count = world_beam::FindSpecks(a3, d3, (std::min)(length, kDustRange), drift, s_air,
-            limit(bmvr::g_VrBeamWorldDust, 0.f, 2.f), specks, kMaxSpecks);
+        if (newFrame)
+            count = world_beam::FindSpecks(a3, d3, (std::min)(length, kDustRange), drift, s_air,
+                limit(bmvr::g_VrBeamWorldDust, 0.f, 2.f), specks, kMaxSpecks);
         for (int i = 0; i < count; ++i)
         {
             const Vector p(specks[i].pos[0], specks[i].pos[1], specks[i].pos[2]);
