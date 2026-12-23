@@ -24,6 +24,7 @@
 #include "offsets.h"
 #include "vr_tram.h"
 #include "vr_yellow_tram_model.h"
+#include "vr_screen_flicker.h"
 
 // Diagnostic: DXVK logs every draw while this is set (BM deferred-light pass in a pass trace).
 extern "C" volatile int g_BmvrD3dDrawTrace = 0;
@@ -53,6 +54,19 @@ static bool HookOrNote(void* fn, void* detour, Fn* orig, const char* what, bool 
     *orig = nullptr;
     Game::noteMissingOffset(what, debugOnly);
     return false;
+}
+
+// Fast "Sine" material proxies = the flicker of monitors and TVs (vr_screen_flicker.h). Runs only when
+// a material with that proxy is bound. The proxy itself is never written: the game's code gets a copy.
+using SineProxyOnBindFn = void(__thiscall*)(const void* proxy, void* entity);
+static SineProxyOnBindFn g_OrigSineProxyOnBind = nullptr;
+
+static void __fastcall SineProxyOnBindSoft(void* ecx, void* edx, void* entity)
+{
+    (void)edx;
+    bmvr::SineProxy copy = *static_cast<const bmvr::SineProxy*>(ecx);
+    const bool soft = bmvr::SoftenSineProxy(copy, bmvr::g_ScreenFlicker);
+    g_OrigSineProxyOnBind(soft ? &copy : ecx, entity);
 }
 
 // The areaportal setup's call into ComputeViewMatrices (E8 rel32 just before
@@ -3971,6 +3985,14 @@ int Hooks::initSourceHooks()
         Game::noteMissingOffset("Occlusion tracker BeginView (per-eye occlusion culling)");
     InstallShotgunBoltPatch();
     InstallPixelVisPerEye();
+    if (!g_OrigSineProxyOnBind)
+    {
+        if (!o.SineProxyOnBind.valid)
+            Game::noteMissingOffset("Sine material proxy (monitor flicker)");
+        else if (HookOrNote(reinterpret_cast<void*>(o.SineProxyOnBind.address), reinterpret_cast<void*>(&SineProxyOnBindSoft),
+            &g_OrigSineProxyOnBind, "Sine material proxy (monitor flicker)"))
+            Game::logMsg("Monitor flicker hook on (keeps %.2f of the game's)", bmvr::g_ScreenFlicker);
+    }
     if (const uintptr_t client = reinterpret_cast<uintptr_t>(GetModuleHandleA("client.dll")); client && !g_OrigSaveShotWriter)
     {
         // Prologue, then cmp byte ptr [kSaveShotNowRva], 0 at +0x13.

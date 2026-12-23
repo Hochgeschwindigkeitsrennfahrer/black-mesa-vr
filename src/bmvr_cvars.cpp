@@ -443,6 +443,8 @@ namespace bmvr
               Kind::Float, 4.f, 200.f, nullptr, &g_SpriteFaceFrom },
             { "bmvr_glow_face_mode", "VR: light glows face each eye (0) or the point between the eyes (1)",
               Kind::Float, 0.f, 1.f, nullptr, &g_GlowFaceMode },
+            { "bmvr_screen_flicker", "VR: share of the game's fast brightness flicker that monitors and TVs keep (1 = the game's own, 0 = steady)",
+              Kind::Float, 0.f, 1.f, nullptr, &g_ScreenFlicker },
             { "bmvr_vm_fx_catchup", "VR: muzzle flashes follow the gun while moving (0 = old: they trail behind when strafing)",
               Kind::Bool, 0.f, 1.f, &g_ViewmodelFxCatchUp, nullptr },
             { "bmvr_flare_eye_axis", "VR: lens flares lay out around each eye's view axis instead of the image centre",
