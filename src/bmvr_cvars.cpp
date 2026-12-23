@@ -355,7 +355,7 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_VrAimDotWorld, nullptr },
             { "bmvr_aim_dot_world_glow", "VR: world red dot halo strength (the RPG dot's glow around the point; 0 = no halo)",
               Kind::Float, 0.f, 2.f, nullptr, &g_VrAimDotWorldGlow },
-            { "bmvr_aim_dot_world_glow_size", "VR: world red dot halo size as a share of the RPG dot's (8..16 u half size)",
+            { "bmvr_aim_dot_world_glow_size", "VR: world red dot halo size as a share of the RPG dot's (8..16 u half size) at red dot size 0.7",
               Kind::Float, 0.05f, 1.f, nullptr, &g_VrAimDotWorldGlowSize },
             { "bmvr_skip_draw_anim", "VR: guns appear in the hand in their idle pose (no draw/holster/pickup animation)",
               Kind::Bool, 0.f, 1.f, &g_SkipDrawAnim, nullptr },

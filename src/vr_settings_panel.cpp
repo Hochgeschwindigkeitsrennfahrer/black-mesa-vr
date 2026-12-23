@@ -545,8 +545,6 @@ namespace
             { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "FLASHLIGHT", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Flashlight from", RowKind::Choice, "FlashlightFrom", nullptr, &bmvr::g_FlashlightFrom, 1.f, 0.f, 2.f, "Right hand|Left hand|Head" },
-            // Developer row: hand light starts ahead of the fingers (hooks.cpp BM flashlight).
-            { "Hand light ahead", RowKind::Number, "FlashlightHandAheadCm", nullptr, &bmvr::g_FlashlightHandAheadCm, 1.f, 0.f, 40.f, "%.0f cm" },
             // Support hand on the gun. Grip area scale sizes the zone where a squeeze takes the gun
             // (long guns: wider, lower and further forward, rear end and top fixed; pistols max 2x).
             { "WEAPON GRIP", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -1026,15 +1024,15 @@ namespace
             { "AIM, HUD", RowKind::SubTab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "RED DOT AND LASER", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Red dot size", RowKind::Number, "VrCrosshairScale", nullptr, &bmvr::g_VrCrosshairScale, 0.1f, 0.2f, 3.f, "%.1f" },
-            // Developer rows (2026-12-21, A/B): the red dot as the RPG dot's glow sprite in the world
-            // (water reflections, bloom) vs the flat disc over the eye image; glow size = share of the RPG dot's.
+            // Developer rows (2026-12-21, on by default): the red dot as the RPG dot's glow sprite in the world
+            // (water reflections, bloom) vs the flat disc over the eye image; glow size = share of the RPG dot's at red dot size 0.7.
             { "Red dot as world glow", RowKind::Toggle, "VrAimDotWorld", &bmvr::g_VrAimDotWorld, nullptr, 0, 0, 0, nullptr },
             { "Red dot glow strength", RowKind::Number, "VrAimDotWorldGlow", nullptr, &bmvr::g_VrAimDotWorldGlow, 0.1f, 0.f, 2.f, "%.1f" },
             { "Red dot solid centre", RowKind::Toggle, "VrAimDotWorldSolid", &bmvr::g_VrAimDotWorldSolid, nullptr, 0, 0, 0, nullptr },
             { "Red dot daylight contrast", RowKind::Number, "VrAimDotWorldContrast", nullptr, &bmvr::g_VrAimDotWorldContrast, 0.25f, 0.f, 1.f, "%.2f" },
             { "Red dot glow size", RowKind::Number, "VrAimDotWorldGlowSize", nullptr, &bmvr::g_VrAimDotWorldGlowSize, 0.05f, 0.05f, 1.f, "%.2f" },
             { "Laser width", RowKind::Number, "VrLaserWidth", nullptr, &bmvr::g_VrLaserWidth, 0.01f, 0.01f, 0.3f, "%.2f" },
-            // Developer rows (2026-12-23, A/B): the beam in the world, with hazy air and dust (vr_world_beam.h).
+            // Developer rows (2026-12-23, on by default): the beam in the world, with hazy air and dust (vr_world_beam.h).
             { "Laser beam as world glow", RowKind::Toggle, "VrBeamWorld", &bmvr::g_VrBeamWorld, nullptr, 0, 0, 0, nullptr },
             { "Laser under water", RowKind::Number, "VrLaserUnderWater", nullptr, &bmvr::g_VrLaserUnderWater, 0.1f, 0.f, 1.f, "%.1f" },
             { "Laser fades in fog", RowKind::Toggle, "VrLaserFog", &bmvr::g_VrLaserFog, nullptr, 0, 0, 0, nullptr },
@@ -1307,7 +1305,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDrift", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
+            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
             "PropBodySlim",   // user 2026-12-22: developer toggle, off
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
@@ -3060,8 +3058,6 @@ namespace
             return !LeversByHand() || !XenLeversByHand() || !g_XenLeverGrab;
         if (is({ "OffhandGunCollision", "CrowbarCollisionMode" }))
             return !g_WeaponCollision;
-        if (is({ "FlashlightHandAheadCm" }))
-            return g_FlashlightFrom >= 1.5f;
         if (is({ "PhysicalCrouchDropCm" }))
             return !g_PhysicalCrouch;
         if (is({ "RoomscaleDeadzoneCm", "RoomscaleLean" }))

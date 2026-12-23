@@ -355,16 +355,25 @@ namespace bmvr
     inline bool AimLaserBeamOn() { return AimMarkerMode() == 3; }
     // Reticle size multiplier (panel developer row "Red dot size").
     extern float g_VrCrosshairScale;
+    // The size row as drawn. The world dot has no dark rim (30 % wider than the disc) and looked smaller than the
+    // flat dot at the same setting: 0.8 of it matches 0.7 of the flat one (user, headset 2026-12-21), so it is
+    // drawn that much larger and sizes set for the flat dot keep their look.
+    inline float AimDotScale(bool world)
+    {
+        const float s = (g_VrCrosshairScale > 0.05f && g_VrCrosshairScale <= 8.f) ? g_VrCrosshairScale : 1.f;
+        return world ? s * (0.8f / 0.7f) : s;
+    }
     // Reticle drawn as a red laser dot; false (config.txt only) = the amber ticks.
     extern bool g_VrCrosshairDot;
-    // Debug A/B row "Red dot as world glow": the red dot drawn in the world as the game's RPG dot
+    // Developer row "Red dot as world glow" (on): the red dot drawn in the world as the game's RPG dot
     // (sprites/redglow1, additive) at the end of each world view's translucent pass, so water
     // reflections and bloom get it; off = the flat disc over the eye image (2026-12-21).
     extern bool g_VrAimDotWorld;
     // Strength of its halo: a second sprite at the RPG dot's size (8..16 u half size over 0..256 u,
     // C_EnvLaserDot::Draw), whose faint additive edge lights the surface around the dot; 0 = core only.
     extern float g_VrAimDotWorldGlow;
-    // Halo size as a share of the RPG dot's (user 2026-12-21: the RPG dot is far too large).
+    // Halo size as a share of the RPG dot's (user 2026-12-21: the RPG dot is far too large), at red dot size 0.7;
+    // it grows and shrinks with the red dot size.
     extern float g_VrAimDotWorldGlowSize;
     // World red dot in daylight: how much of the green and blue behind it is filtered out first (0 = off, the plain
     // additive glow). The scene is 8-bit: red added to a bright surface clipped to pale pink (user 2026-12-21).
@@ -374,7 +383,7 @@ namespace bmvr
     extern bool g_VrAimDotWorldSolid;
     // Beam half width in game units (1 unit ~ 2.5 cm).
     extern float g_VrLaserWidth;
-    // World laser beam (developer rows, 2026-12-23): drawn in the world like the red dot above (water reflections,
+    // World laser beam (developer rows, on by default, 2026-12-23): drawn in the world like the red dot above (water reflections,
     // refraction, bloom) as a thin line with a soft glow, lit unevenly by hazy air and dust specks
     // (vr_world_beam.h). Off = the flat strip over the eye image.
     extern bool g_VrBeamWorld;
@@ -524,11 +533,6 @@ namespace bmvr
     // gun while two-handed), 2 = head (the light follows the view, as in the flat game).
     // The old FlashlightLeftHand=true maps to 1.
     extern float g_FlashlightFrom;
-    // Blue Shift / Azure Sheep only: a hand light (no muzzle) starts this far
-    // ahead of the controller along the beam, in cm (developer row, 0 = at the
-    // controller, inside the palm: the bare fingers right in front of it took
-    // the full beam, user 2026-12-21). Black Mesa keeps it at the controller.
-    extern float g_FlashlightHandAheadCm;
     extern bool g_FlashlightOnSquare;    // left Square toggles the flashlight (replaces previous weapon)
     extern float g_FrameCapMode;         // fps_max: 0 = game's own, 1 = headset rate + 10, 2 = 2x headset rate
     extern bool g_VrHandThrow;           // frag leaves the hand at the hand's speed (Lambda1VR-style throw)

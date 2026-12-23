@@ -2222,6 +2222,14 @@ namespace
         return u >= 1.f ? 1.f : expf(-(std::max)(path, 0.f) * (1.f - u) / (160.f * u));
     }
 
+    // Half size of the world dot's halo: a share (size row) of the RPG dot's own (client 0x218780:
+    // RemapValClamped(distance, 0, 256, 8, 16)), growing with the red dot size like the disc in its middle
+    // (drawn size 0.8 = red dot size 0.7, what the glow was tuned at in the headset).
+    float AimDotHaloHalf(float dist)
+    {
+        return bmvr::AimDotScale(true) / 0.8f * (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f) * (8.f + 8.f * (std::min)(dist, 256.f) / 256.f);
+    }
+
     void DrawWorldAimDot(int viewId)
     {
         VR* vr = Hooks::m_VR;
@@ -2255,8 +2263,7 @@ namespace
             // Nor through the scope's lens: the world is drawn before the gun, and the lens picture is partly
             // see-through, so the dot showed there at its unmagnified place. Stamped as drawn: the overlay dot stays off.
             const float d = (std::max)(1.f, (dot - viewOrigin).Length());
-            const float halo = bmvr::g_VrAimDotWorldGlow > 0.01f
-                ? (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f) * (8.f + 8.f * (std::min)(d, 256.f) / 256.f) : half;
+            const float halo = bmvr::g_VrAimDotWorldGlow > 0.01f ? AimDotHaloHalf(d) : half;
             if (vr->AimDotBehindScopeLens(viewOrigin, dot, 0.6f * halo / d))
             {
                 if (vr->m_StereoEye >= 0 && vr->m_StereoEye < 3)
@@ -2285,10 +2292,9 @@ namespace
             float origin[3] = { p.x, p.y, p.z };
             Hooks::hkSpriteQuad.fOriginal(origin, h * (1.f - share), h * (1.f - share), color);
         };
-        // Halo: a share (size row) of the RPG dot's own size (client 0x218780: RemapValClamped(distance,
-        // 0, 256, 8, 16)), dimmed by the strength row through the vertex colour ($vertexcolor, additive).
+        // Halo: dimmed by the strength row through the vertex colour ($vertexcolor, additive).
         const float glow = left * (std::min)((std::max)(bmvr::g_VrAimDotWorldGlow, 0.f), 2.f);
-        const float haloHalf = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f) * (8.f + 8.f * (std::min)(dist, 256.f) / 256.f);
+        const float haloHalf = AimDotHaloHalf(dist);
         const float contrast = left * (std::min)((std::max)(bmvr::g_VrAimDotWorldContrast, 0.f), 1.f);
         const unsigned grey = static_cast<unsigned>(left * 255.f + 0.5f), full = 0xFF000000u | (grey << 16) | (grey << 8) | grey;
         pull = (std::max)(1.5f + 0.01f * dist, (std::min)(3.f * (std::max)(half, glow > 0.01f ? haloHalf : 0.f), 12.f));
@@ -2342,8 +2348,8 @@ namespace
         if (s_log < 12)
         {
             ++s_log;
-            Game::logMsg("Red dot as world glow: view %d eye %d at (%.1f %.1f %.1f) core half %.2f u, glow %.1f, %.0f u from the view",
-                viewId, eye, dot.x, dot.y, dot.z, half, glow, dist);
+            Game::logMsg("Red dot as world glow: view %d eye %d at (%.1f %.1f %.1f) core half %.2f u, halo half %.2f u, glow %.1f, %.0f u from the view",
+                viewId, eye, dot.x, dot.y, dot.z, half, haloHalf, glow, dist);
         }
     }
 
@@ -21137,8 +21143,9 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
             // fingers and palm in front of it took the full beam (user
             // 2026-12-21, left hand). Start it past the fingertips along the
             // beam. Black Mesa's HEV hands are fine there: unchanged (user).
+            constexpr float kBareHandAheadM = 0.15f;
             const bool bareHands = bmvr::IsBlueShift() || bmvr::IsAzureSheep();
-            const float aheadHu = (fromMuzzle || !bareHands) ? 0.f : bmvr::g_FlashlightHandAheadCm * 0.01f * m_VR->m_VRScale;
+            const float aheadHu = (fromMuzzle || !bareHands) ? 0.f : kBareHandAheadM * m_VR->m_VRScale;
             // A hand closer to a wall than that stops short of the wall (else
             // the light would start behind it).
             float aheadUsed = aheadHu;
