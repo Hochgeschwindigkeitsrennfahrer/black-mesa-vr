@@ -13,6 +13,9 @@ namespace bmvr
         constexpr int kBoneSize = 216;            // mstudiobone_t
         constexpr int kBonesAt = 2960;            // in the copy, after the stock file
         constexpr int kModelVerts = 8349;
+        // Model detail below high (r_rootlod 1): the engine drops the vertices only LOD 0 has, moves the
+        // meshes' offsets in the .mdl to match and never draws LOD 0 (headless 2026-12-23).
+        constexpr int kLod1Verts = 5775;
         constexpr int kVertSize = 48, kVertPos = 16;   // mstudiovertex_t
         constexpr int kVtxVert = 9;               // OptimizedModel::Vertex_t
         constexpr int kStaticProp = 0x10;         // STUDIOHDR_FLAGS_STATIC_PROP
@@ -51,7 +54,7 @@ namespace bmvr
             return false;
         }
         if (std::memcmp(vvd, "IDSV", 4) != 0 || I32(vvd + 4) != 4 || static_cast<uint32_t>(I32(vvd + 8)) != kChecksum
-            || I32(vvd + 16) != kModelVerts || I32(vvd + 56) < 64 || I32(vvd + 56) > 4096)
+            || (I32(vvd + 16) != kModelVerts && I32(vvd + 16) != kLod1Verts) || I32(vvd + 56) < 64 || I32(vvd + 56) > 4096)
         {
             *why = "vvd header";
             return false;
@@ -105,6 +108,7 @@ namespace bmvr
         if (mdlMeshes <= 0 || mdlMeshes > kYellowTramHdrBytes - 4 * 116)
             return false;
         const uint8_t* verts = vvd + I32(vvd + 56);
+        const int haveVerts = I32(vvd + 16), rootLod = haveVerts == kModelVerts ? 0 : 1;
         for (int l = 0; l < 2; ++l)
         {
             const int lod = model + I32(v + model + 4) + l * 12;
@@ -132,11 +136,15 @@ namespace bmvr
                     {
                         uint8_t* x = v + va + i * kVtxVert;
                         const int vert = first + (x[4] | x[5] << 8);
-                        if (vert < 0 || vert >= kModelVerts)
+                        if (vert < 0 || vert >= (l < rootLod ? kModelVerts : haveVerts))
                             return false;
-                        float p[3];
-                        std::memcpy(p, verts + static_cast<size_t>(vert) * kVertSize + kVertPos, sizeof(p));
-                        const bool on = OnLever(p);
+                        bool on = false;
+                        if (l >= rootLod)
+                        {
+                            float p[3];
+                            std::memcpy(p, verts + static_cast<size_t>(vert) * kVertSize + kVertPos, sizeof(p));
+                            on = OnLever(p);
+                        }
                         lever += on;
                         x[0] = x[1] = x[2] = 0;        // weight 0 (1.0 in the file)
                         x[3] = 1;                      // one bone
@@ -149,7 +157,7 @@ namespace bmvr
                     Put32(v + sa + 23, listAt - sa);
                 }
             }
-            if (lever != kYellowLeverVerts[l])
+            if (l >= rootLod && lever != kYellowLeverVerts[l])
             {
                 *why = "lever vertices not where expected";
                 return false;

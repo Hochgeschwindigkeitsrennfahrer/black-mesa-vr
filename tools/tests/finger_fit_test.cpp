@@ -62,6 +62,7 @@ int main(int argc, char** argv)
         hd.section = s;
         hd.ex = { 1, 0, 0 }; hd.ey = { 0, 1, 0 }; hd.ez = { 0, 0, 1 };
         hd.ring = s == kWheelRim ? 12.f : 0.f;
+        AddStand(hd, 1.f);
         float worst = 0.f, ms = 0.f;
         const int turns = s == kDial ? 1 : 12;
         for (int way = 1; way >= -1; way -= 2)
