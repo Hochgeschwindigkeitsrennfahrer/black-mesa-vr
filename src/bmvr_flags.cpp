@@ -288,7 +288,6 @@ namespace bmvr
     bool g_FreezeHead = false;
     float g_FrameCapMode = 1.f;
     bool g_VrHandThrow = true;
-    float g_MountedGunGain = 1.75f;
     float g_ThrowScale = 5.5f;
     float g_SnarkThrowScale = 0.7f;
     bool g_VrSkipScreenEffects = true;
@@ -337,10 +336,11 @@ namespace bmvr
     static bool s_oldWalkDirection = false;   // WalkDirection (old numbering, 2026-12-15) in config.txt
     static int g_OldLeftHandedControls = -1;   // LeftHandedControls (retired 2026-12-01): -1 absent, 0 / 1
     // Defaults: left shoulder quick save, left hip ammo, forehead flashlight;
-    // right shoulder crowbar, above the left hip MP5, right hip pistol.
+    // right shoulder crowbar, right hip pistol; left shoulder and above the left
+    // hip Dynamic (user 2026-12-23), the hip starting with the MP5 it was fixed to.
     float g_GestureLeft[kGestureZoneCount] = { 0.f, -1.f, 2.f, -1.f, 1.f };
-    float g_GestureRight[kGestureWeaponZoneCount] = { -1.f, 0.f, 3.f, 1.f };
-    float g_GestureDyn[kGestureWeaponZoneCount] = { -1.f, -1.f, -1.f, -1.f };
+    float g_GestureRight[kGestureWeaponZoneCount] = { kGestureDynamic, 0.f, kGestureDynamic, 1.f };
+    float g_GestureDyn[kGestureWeaponZoneCount] = { -1.f, -1.f, 3.f, -1.f };
     float g_GestureHipUpCm[2] = { 0.f, 0.f };
     float g_GestureZoneCm[kGestureZoneCount][3] = {};
     namespace
@@ -690,12 +690,11 @@ namespace bmvr
     float g_CaptionHeightDeg = 0.f;
     float g_CaptionScale = 1.f;
     bool g_VrRecoil = true;          // Simulation preset (user 2026-12-08)
-    bool g_PhysicalLadders = true;   // out of beta, on by default (user 2026-11-26)
-    bool g_DoorUseButton = false;    // user 2026-12-21: hands only, Use is pressed from muscle memory
-    bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
+    // 0 by hand, 1 both, 2 the game's way (user 2026-12-23: all by hand)
+    float g_LaddersBy = 0.f, g_ValvesBy = 0.f, g_LeversBy = 0.f, g_DoorsBy = 0.f, g_ButtonsBy = 0.f, g_XenLeversBy = 0.f;
+    // Old on/off keys in config.txt (-1 absent): Physical*, and the "Use button / stick too" ones. Migrated once.
+    static int s_oldBy[6] = { -1, -1, -1, -1, -1, -1 }, s_oldAlso[3] = { -1, -1, -1 };
     float g_ValveHandTurnDeg = 240.f; // no single-hand spinning in the air, never blocks a natural turn (user 2026-12-15; 180 on 2026-12-14)
-    bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
-    bool g_PhysicalSmallButtons = true;   // player row (beta), on by default (user 2026-12-14, like PhysicalLevers; new 2026-12-11: press elevator/door buttons with a finger)
     // Pointing finger: the user's headset tuning (2026-12-11).
     float g_ButtonFingerStraight = 0.5f;
     float g_ButtonFingerRot[3][3] = { { 6.f, -10.f, 14.f }, { -4.f, -8.f, 14.f }, { -36.f, -14.f, 14.f } };   // base, middle, tip: bend, side, twist
@@ -711,7 +710,7 @@ namespace bmvr
     float g_ButtonPalmRadiusCm = 4.f;
     float g_ButtonSlamSpeedCmS = 60.f;
     // Smash breakable vent covers / grates with a flat hand or the held gun (new 2026-12-21, user: not as a weapon,
-    // vents only). Player row (beta), on. Damage 12 = the vent covers' prop_data health (one push breaks them).
+    // vents only). Player row, on. Damage 12 = the vent covers' prop_data health (one push breaks them).
     bool g_PhysicalVents = true;
     float g_VentSmashSpeedCmS = 150.f;   // starting value, headset tuning pending
     float g_VentSmashDamage = 12.f;
@@ -719,13 +718,9 @@ namespace bmvr
     float g_DoorPushGapHu = 3.f, g_DoorBodyGapHu = 19.f;
     float g_DoorFriction = 1.8f, g_DoorDrag = 15.f, g_DoorMaxSpeed = 360.f;
     float g_DoorBarKick = 1.5f, g_DoorThrow = 1.5f, g_DoorHandSmash = 1.5f;
-    bool g_PhysicalDoors = false;    // developer row (BETAS section, hidden for players since 2026-12-20), off by default (user 2026-12-18: first pass, door01_left single doors; 2026-12-21: the five most common lever-handle kinds, double doors, locked doors)
-    bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
-    bool g_PhysicalMountedGuns = true;  // player row (beta), on for the headset check (new 2026-12-22)
     bool g_TramHoldRider = true;        // stock bug, flat too (user 2026-12-22)
     bool g_TramEaseTurn = true;         // stock snap (user 2026-12-23: view jitter working the lever in a bend)
     bool g_PhysicalTramLever = true;    // developer row, on for the headset check (new 2026-12-22)
-    bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
     float g_CarryFlareScale = 0.75f;   // defaults = the user's headset tuning 2026-12-18 (flare editor; was 2026-12-07's); flare drawn at this size while carried (client model scale; stays after the throw)
     bool g_ThrowByWeight = true;       // A/B (user 2026-12-15: heavy props flew like cans)
@@ -740,8 +735,10 @@ namespace bmvr
     float g_CarryFlareGrip = -3.00f;   // point of the flare in the fist, units along it from its centre (- = bottom)
     float g_CarryFlareForward = 0.85f;   // flare moved along the hand's forward (units)
     float g_CarryFlareUp = 0.00f;   // flare moved along the hand's up (units)
-    float g_XenLeverGain = 1.80f;   // Xen stick levers turn this much faster than the hand (user 2026-12-07: pushed too far before it fired)
-    float g_XenLeverLength = 1.20f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-07: had to bend over)
+    float g_XenLeverBumpCmS = 80.f;   // Xen stick levers: a bump this fast throws them (user 2026-12-23: a real bump, reaching to grip is none)
+    bool g_XenLeverGrab = true;       // ... and the grip holds them too
+    float g_XenLeverTipCm = 15.f;     // ... tipping over after this much hand travel (the full throw is 36+ cm)
+    float g_XenLeverLength = 1.40f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-23: 1.2 was too small to reach)
     float g_CarryFlareLeft = -1.45f;   // flare moved toward the hand's left (units; left hand, mirrored in the right)
     float g_CarryFlareFingerCurl = 0.22f;   // glove holding a carried flare: finger curl (0 open .. 1 closed)
     float g_CarryFlareIndexCurl = 0.31f;    // and its index finger's (user 2026-12-18: apart from the other three)
@@ -768,7 +765,6 @@ namespace bmvr
     bool g_LadderBodyFollowsArms = true;
     bool g_LadderCentreHead = true;
     float g_LadderGunHand = 1.f;
-    bool g_LadderStickClimb = false;
     bool g_LadderPullOver = false;   // developer row since 2026-12-20, off by default (user 2026-12-08: issues at several ladders)
     float g_LadderHandBack = 1.5f;   // user 2026-11-20 (was 3)
     bool g_LadderHandWrap = true;
@@ -1643,7 +1639,7 @@ namespace bmvr
             else if (std::strcmp(n, "VrHandThrow") == 0)
                 g_VrHandThrow = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MountedGunGain") == 0)
-                g_MountedGunGain = std::clamp(static_cast<float>(atof(val)), 0.5f, 4.f);
+                ;   // retired 2026-12-23: by the handles the barrel goes one to one
             else if (std::strcmp(n, "ThrowScale") == 0)
                 g_ThrowScale = static_cast<float>(atof(val));
             else if (std::strcmp(n, "TwoHandHoldWhileGrip") == 0)
@@ -2054,16 +2050,28 @@ namespace bmvr
             }
             else if (std::strcmp(n, "RpgRocketShown") == 0)
                 g_RpgRocketShown = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "LaddersBy") == 0)
+                g_LaddersBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
+            else if (std::strcmp(n, "ValvesBy") == 0)
+                g_ValvesBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
+            else if (std::strcmp(n, "LeversBy") == 0)
+                g_LeversBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
+            else if (std::strcmp(n, "DoorsBy") == 0)
+                g_DoorsBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
+            else if (std::strcmp(n, "XenLeversBy") == 0)
+                g_XenLeversBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
+            else if (std::strcmp(n, "ButtonsBy") == 0)
+                g_ButtonsBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "PhysicalLadders") == 0)
-                g_PhysicalLadders = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldBy[0] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalValves") == 0)
-                g_PhysicalValves = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldBy[1] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalLevers") == 0)
-                g_PhysicalLevers = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldBy[2] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalDoors") == 0)
-                g_PhysicalDoors = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldBy[3] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalSmallButtons") == 0)
-                g_PhysicalSmallButtons = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldBy[4] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalVents") == 0)
                 g_PhysicalVents = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ButtonFingerStraight") == 0)
@@ -2133,19 +2141,19 @@ namespace bmvr
                 && ParseFingerRot(n, "ButtonFinger", val, g_ButtonFingerRot))
                 ;
             else if (std::strcmp(n, "DoorUseButton") == 0)
-                g_DoorUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldAlso[2] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ValveUseButton") == 0)
-                g_ValveUseButton = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldAlso[1] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "TramHoldRider") == 0)
                 g_TramHoldRider = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "TramEaseTurn") == 0)
                 g_TramEaseTurn = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalMountedGuns") == 0)
-                g_PhysicalMountedGuns = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                ;   // retired 2026-12-23: mounted guns are always held by their handles
             else if (std::strcmp(n, "PhysicalTramLever") == 0)
                 g_PhysicalTramLever = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalXenLevers") == 0)
-                g_PhysicalXenLevers = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldBy[5] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowByWeight") == 0)
                 g_ThrowByWeight = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowBreaksCrates") == 0)
@@ -2200,11 +2208,19 @@ namespace bmvr
                 if (v >= -6.00f && v <= 6.00f)
                     g_CarryFlareForward = v;
             }
-            else if (std::strcmp(n, "XenLeverGain") == 0)
+            else if (std::strcmp(n, "XenLeverBump") == 0)
             {
                 const float v = static_cast<float>(atof(val));
-                if (v >= 1.00f && v <= 3.00f)
-                    g_XenLeverGain = v;
+                if (v >= 5.f && v <= 200.f)
+                    g_XenLeverBumpCmS = v;
+            }
+            else if (std::strcmp(n, "XenLeverGrab") == 0)
+                g_XenLeverGrab = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "XenLeverTipCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 5.f && v <= 60.f)
+                    g_XenLeverTipCm = v;
             }
             else if (std::strcmp(n, "XenLeverLength") == 0)
             {
@@ -2309,7 +2325,7 @@ namespace bmvr
             else if (std::strcmp(n, "PhysicalLadderSmooth") == 0)
                 g_PhysicalLadderSmooth = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "LadderStickClimb") == 0)
-                g_LadderStickClimb = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldAlso[0] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "LadderPullOver") == 0)
                 g_LadderPullOver = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "LadderHandWrap") == 0)
@@ -3489,6 +3505,7 @@ namespace bmvr
             if (!g_ShoulderGestures)
             {
                 off(g_GestureLeft[kGestureShoulderLeft], kGestureLeftKeys[kGestureShoulderLeft]);
+                off(g_GestureRight[kGestureShoulderLeft], kGestureRightKeys[kGestureShoulderLeft]);
                 off(g_GestureRight[kGestureShoulderRight], kGestureRightKeys[kGestureShoulderRight]);
             }
             if (!g_HipGestures)
@@ -3595,6 +3612,30 @@ namespace bmvr
                 set.emplace_back("WalkDir", std::to_string(static_cast<int>(g_WalkDirection + 0.5f)));
             const bool ok = WriteVrConfigValues(set, { "WalkDirection" });
             Log("Walk direction: old WalkDirection migrated to WalkDir=%d, %s", static_cast<int>(g_WalkDirection + 0.5f), ok ? "ok" : "FAILED");
+        }
+        // Physical* on/off + "Use button too" became one three-way row each (2026-12-23).
+        if (std::any_of(std::begin(s_oldBy), std::end(s_oldBy), [](int v) { return v >= 0; })
+            || std::any_of(std::begin(s_oldAlso), std::end(s_oldAlso), [](int v) { return v >= 0; }))
+        {
+            struct { float* by; const char* key; int also; } rows[6] = { { &g_LaddersBy, "LaddersBy", s_oldAlso[0] },
+                { &g_ValvesBy, "ValvesBy", s_oldAlso[1] }, { &g_LeversBy, "LeversBy", s_oldAlso[1] },
+                { &g_DoorsBy, "DoorsBy", s_oldAlso[2] }, { &g_ButtonsBy, "ButtonsBy", -1 },
+                { &g_XenLeversBy, "XenLeversBy", -1 } };
+            std::vector<std::pair<std::string, std::string>> set;
+            for (int i = 0; i < 6; ++i)
+            {
+                const float def = *rows[i].by;
+                if (s_oldBy[i] == 0)
+                    *rows[i].by = 2.f;
+                else if (rows[i].also > 0)
+                    *rows[i].by = 1.f;
+                if (*rows[i].by != def)
+                    set.emplace_back(rows[i].key, std::to_string(static_cast<int>(*rows[i].by)));
+            }
+            const bool ok = WriteVrConfigValues(set, { "PhysicalLadders", "PhysicalValves", "PhysicalLevers", "PhysicalDoors",
+                "PhysicalSmallButtons", "PhysicalXenLevers", "LadderStickClimb", "ValveUseButton", "DoorUseButton" });
+            Log("Physical interactions: old on/off keys migrated: ladders %g, valves %g, levers %g, doors %g, buttons %g, Xen levers %g (0 by hand, 1 both, 2 the game's way), %s",
+                g_LaddersBy, g_ValvesBy, g_LeversBy, g_DoorsBy, g_ButtonsBy, g_XenLeversBy, ok ? "ok" : "FAILED");
         }
         MigrateShippedUserConfig(ExeDir() + L"\\VR\\config.txt");   // after the key migrations above
         g_FoveatedAtStart = g_Foveated > 0.f;

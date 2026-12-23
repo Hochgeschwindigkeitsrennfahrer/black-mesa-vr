@@ -67,13 +67,25 @@ def load_hand_tables():
     return doors, knobs, buttons
 HAND = None   # load_hand_tables(), set in main
 
+def load_handctl():
+    """kHandCtlModels: {file: held points in the model's frame}."""
+    val = open(os.path.join(SRC, 'vr_valves.cpp')).read()
+    body = val[val.index('kHandCtlModels[] = {'):]
+    out = {}
+    for name, a, b in re.findall(r'\{ "([\w.]+\.mdl)", CtlKind::\w+, \{ \{([^}]*)\}, \{([^}]*)\} \}', body[:body.index('\n    };')]):
+        out[name.lower()] = [tuple(float(x.strip().rstrip('f')) for x in t.split(',')) for t in (a, b)]
+    if not out:
+        sys.exit('could not read kHandCtlModels from src/ (format changed?)')
+    return out
+HANDCTL = load_handctl()
+
 # Valve-class entities that only drive scripted props (flying Xen creatures,
 # the bm_c4a1c1 teleporter crystals the console buttons turn by script).
 RIG = re.compile(r'harrier|manta|boid|teleporter_focus')
 
-# Lever kinds the mod keeps on the game's Use for now (ReadLever).
+# Lever kinds the mod keeps on the game's Use for now (ReadLever), and those with their own row.
 LEVER_OFF = {}
-LEVER_DEV = {True: 'Xen stick lever: physical only with the developer row PhysicalXenLevers'}
+LEVER_DEV = {True: 'Xen stick lever: bump or grip, own beta row XenLeversBy'}
 
 # ---------------------------------------------------------------- VPK / BSP reading
 def vpk_index(path):
@@ -690,6 +702,10 @@ class Map:
                 group('door:' + tune, '%s (tuned as %s)' % (label, tune), how, '' if kind == 'bar' else TUNE_LEVER))], info, sf & 2048, stand, 'Door')
 
     # ---- buttons (PhysicalButtonServerTick)
+    def ctl_props(self):
+        return [(p['model'].lower().split('/')[-1], vec(p.get('origin')), ent_angles(p)) for p in self.ents
+                if p.get('classname', '').startswith('prop_dynamic') and p.get('model', '').lower().split('/')[-1] in HANDCTL]
+
     def buttons(self):
         props = [(n.split('/')[-1], o, a) for n, o, a in self.props]
         props += [(e['model'].lower().replace('\\', '/').split('/')[-1], vec(e.get('origin')), ent_angles(e)) for e in self.ents
@@ -757,6 +773,13 @@ class Map:
                 else:
                     self.item('finger button', e, cs[0], 'check', [('drawn button %s in a large Use box: pressed with the finger' % n,
                         group('button:' + n, BUTTON_NAME.get(n, n), 'Point and press the drawn button with your fingertip.'))], info, sf & 2048, title=BUTTON_NAME.get(n))
+            # Hand controls (HandCtl, vr_valves.cpp kHandCtlModels): the held point in or near the Use box.
+            ctl = next((n for n, x in HANDCTL.items() for mdl, po, pa in self.ctl_props() if mdl == n
+                        and min(dist(bb, loc(add(add(add(po, axes(pa)[0], g[0]), axes(pa)[1], g[1]), axes(pa)[2], g[2]))) for g in x) <= 6), None)
+            if ctl:
+                self.item('big button', e, self.centre(e), 'check', [('held and moved by hand: ' + ctl,
+                    group('handctl:' + ctl, 'Hand control (%s)' % ctl, 'Grip the handle and push it down / turn the disc a quarter clockwise with your wrist.'))], info, sf & 2048)
+                continue
             if not hits and big:
                 self.item('finger button', e, self.centre(e), 'use', [('large Use box with no known drawn button in it: Use only', None)], info)
             elif not hits:

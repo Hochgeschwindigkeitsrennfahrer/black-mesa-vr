@@ -84,12 +84,32 @@ is_ready() {
 	if [[ -n ${BMVR_FLAT:-} ]]; then grep -q "$ready" "$CONSOLE" 2>/dev/null
 	else grep -q "$ready" "$out/bmvr_log.txt" 2>/dev/null; fi
 }
-# No fixed load limit: the stall watchdog stops a load that hangs. BMVR_LOAD_TIMEOUT=<s> still caps it if set
-# (e.g. a load that keeps logging but never reaches gameplay).
+# The stall watchdog stops a load that hangs, but not a game that sits in the menu: that keeps drawing frames
+# (2026-12-23: a missing -game cost every queued run 24 minutes). So the load alone, never the steps, has limits:
+# the game says the map failed; still no map after BMVR_MENU_SECS (120); not ready after BMVR_LOAD_TIMEOUT (300,
+# 0 = none). Slowest normal start of 170 runs: 56 s. A BMVR_READY of your own (menu runs) skips the first two.
+wants_map=
+[[ -z ${BMVR_READY:-}${BMVR_FLAT:-} && " ${args[*]} " =~ \ \+(map|load)\  ]] && wants_map=1
+asked_map=
+for ((i = 0; i + 1 < ${#args[@]}; i++)); do [[ ${args[i]} == +map ]] && asked_map=${args[i + 1]}; done
+load_failed() {   # prints why the load can never get ready
+	local l
+	[[ -n $wants_map ]] || return 1
+	# only the map asked for: an addon always reports its missing menu map (background01) too
+	l=
+	[[ -n $asked_map ]] && l=$(grep -a -m1 -i -F "map load failed: $asked_map " "$CONSOLE" 2>/dev/null | tr -d '\r' || true)
+	[[ -n $l ]] && { echo "$l (an addon map needs its -game)"; return 0; }
+	(( i >= ${BMVR_MENU_SECS:-120} )) || return 1
+	l=$(tail -c 20000 "$out/bmvr_log.txt" 2>/dev/null | grep -a '^present tick' | tail -1 || true)
+	[[ $l == *" inGame=0 "*" map= "* ]] && { echo "still in the menu after ${i}s, no map loaded (old save? wrong -game?)"; return 0; }
+	return 1
+}
+load_limit=${BMVR_LOAD_TIMEOUT:-300}
 i=0
 until is_ready; do
 	kill -0 $runner 2>/dev/null || { echo "game exited before '$ready'" | tee -a "$out/run.log"; exit 1; }
-	(( ${BMVR_LOAD_TIMEOUT:-0} > 0 && i >= BMVR_LOAD_TIMEOUT )) && { echo "no '$ready' after ${i}s (BMVR_LOAD_TIMEOUT)" | tee -a "$out/run.log"; exit 1; }
+	if why=$(load_failed); then echo "LOAD FAILED: $why" | tee -a "$out/run.log"; exit 1; fi
+	(( load_limit > 0 && i >= load_limit )) && { echo "LOAD FAILED: no '$ready' after ${i}s (BMVR_LOAD_TIMEOUT)" | tee -a "$out/run.log"; exit 1; }
 	sleep 1; i=$((i + 1))
 done
 echo "ready after ${i}s"

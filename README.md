@@ -48,9 +48,11 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   Hands & Weapons > Gun interaction > Reload guides. Shotgun shells go in one at a time; **Shotgun: two shells at
   once** (same section) loads pairs.
 - **Grab gestures:** a hand behind a shoulder, at a hip or (left hand) at the forehead + grip. Each zone has a setting
-  per hand: the right hand draws a weapon (default: right shoulder crowbar, right hip pistol, above the left hip MP5;
-  "Dynamic" zones keep what you put away there), the left hand does an action (quick save, flashlight, ammo, quick
+  per hand: the right hand draws a weapon (default: right shoulder crowbar, right hip pistol, left shoulder and above
+  the left hip "Dynamic", the hip starting with the MP5), the left hand does an action (quick save, flashlight, ammo, quick
   load, screenshot into the Steam library, recenter; default: left shoulder quick save, left hip ammo, forehead flashlight).
+  **Dynamic zones** keep the weapon you put there: a short grip draws it, holding grip puts the one in your hand there
+  instead (an empty zone takes it at once). A weapon with its own fixed zone is never stored in a Dynamic one.
 - **Crowbar swinging** that hits where you swing (HL2VR style); the claw can pull props.
 - **Weapons collide with world (beta):** guns lower or stop at walls, railings, pipes, floors and props, the crowbar stops instead of swinging through, and the hand buzzes on contact. One toggle, on by default.
 - **HL2VR-style weapon wheel** with a hologram look; guns with no ammo at all show red and can still be drawn. Tilt,
@@ -59,18 +61,26 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 - **Crossbow scope you look through:** bring the scope up to your eye and its lens shows a magnified view (about
   2.5-3x) with a crosshair on the bolt's line, shaped like the curved glass; aim is smoothed a little while you look
   through it. Alt-fire still zooms.
-- **Mounted guns** (50 cal, TOW) you steer with your hands.
+- **Mounted guns** (50 cal, TOW) held by their grips: squeeze the grip buttons to take hold, aim with your hands, fire with
+  a trigger, let go to get off.
 - **Ladders that work in VR:** push the stick roughly towards a ladder to get on, also while swimming; no need to
-  face it exactly as the game normally wants. With **Physical ladders** (General tab, on by default) you climb hand
+  face it exactly as the game normally wants. By default (General tab, **Ladders**: By hand) you climb hand
   over hand by the rungs, also on ladders that only appear later (ceiling hatches, fire escapes that drop down) or
   can break.
 - **Per-hand item holding and use.**
-- **Valves and power switches by hand (beta, on by default):** grip a valve wheel and turn it with one or both hands,
-  pull a power switch handle to throw it, or back again (General > Valves, levers and buttons). Long valves turn hand
-  over hand. Other levers (breakers, freezer doors, Xen's
-  stick levers) still work with the Use button for now.
-- **Small buttons by finger (beta, on by default):** point at a keypad, door or elevator button and push it; your index
-  finger points by itself when you get close (same section, **Physical buttons**). Big buttons use the Use button.
+- **Valves and power switches by hand (on by default):** grip a valve wheel and turn it with one or both hands,
+  pull a power switch handle to throw it, or back again (General > Physical interactions). Long valves turn hand
+  over hand. Breakers, freezer doors and crane
+  levers work the same way.
+- **Xen's long levers by hand (beta, on by default):** give the lever a good shove with your hand or gun and it goes
+  over, or grip it and push. The Use button does not work on them then; set **Xen levers** (General > Betas) to Both to
+  get it back.
+- **Small buttons by finger (on by default):** point at a keypad, door or elevator button and push it; your index
+  finger points by itself when you get close (same section, **Buttons**). Big red buttons take a smack with your flat
+  hand, blasting plungers are pushed down by their handle, and the round locks on the reactor consoles are turned with
+  your wrist. The Use button no longer presses a button your hand can; set **Buttons** to Both to get it back.
+- **Doors by hand (beta, on by default):** press a door handle and swing the door open. The Use button does not open
+  these doors; set **Doors** (General > Betas) to Both or Use button if you want it to.
 - **Health and HEV chargers by hand:** rest your palm on one to charge.
 - **Physical carrying:** a prop stays in your hand the way you grabbed it and turns with your hand; swing and open your
   grip to throw it with your hand's speed; heavy props leave slower. Grab it with your free hand to pass it over.
@@ -276,8 +286,8 @@ text, one `Key=value` per line).
 - **Odd reflections in door glass and windows** look like Black Mesa's own bugs, not the mod's.
 - **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws every eye separately,
   and its render thread is the limit there.
-- **Small buttons and power switches are betas:** if you can't reach one, turn off Physical buttons or Physical
-  levers (General > Valves, levers and buttons) and use the Use button. The small turn-style door buttons on Xen are
+- **A button, power switch or valve you can't reach by hand:** set Buttons, Levers or Valves (General > Physical
+  interactions) to Both and use the Use button. The small turn-style door buttons on Xen are
   pushed with a finger, not turned.
 - **Your hands disappear below the water surface** when you reach into water.
 - **Switching to an addon from the game's new menu (Blue Shift, Military, ...) restarts the game:** the game would
