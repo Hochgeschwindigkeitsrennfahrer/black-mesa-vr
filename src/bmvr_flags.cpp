@@ -694,8 +694,8 @@ namespace bmvr
     bool g_DoorUseButton = false;    // user 2026-12-21: hands only, Use is pressed from muscle memory
     bool g_ValveUseButton = false;   // user 2026-12-07: hands only, like ladders
     float g_ValveHandTurnDeg = 240.f; // no single-hand spinning in the air, never blocks a natural turn (user 2026-12-15; 180 on 2026-12-14)
-    bool g_PhysicalValves = true;    // player row (beta), on by default (user 2026-12-07)
-    bool g_PhysicalSmallButtons = true;   // player row (beta), on by default (user 2026-12-14, like PhysicalLevers; new 2026-12-11: press elevator/door buttons with a finger)
+    bool g_PhysicalValves = true;    // player row, on by default (user 2026-12-07)
+    bool g_PhysicalSmallButtons = true;   // player row, on by default (user 2026-12-14, like PhysicalLevers; new 2026-12-11: press elevator/door buttons with a finger)
     // Pointing finger: the user's headset tuning (2026-12-11).
     float g_ButtonFingerStraight = 0.5f;
     float g_ButtonFingerRot[3][3] = { { 6.f, -10.f, 14.f }, { -4.f, -8.f, 14.f }, { -36.f, -14.f, 14.f } };   // base, middle, tip: bend, side, twist
@@ -711,7 +711,7 @@ namespace bmvr
     float g_ButtonPalmRadiusCm = 4.f;
     float g_ButtonSlamSpeedCmS = 60.f;
     // Smash breakable vent covers / grates with a flat hand or the held gun (new 2026-12-21, user: not as a weapon,
-    // vents only). Player row (beta), on. Damage 12 = the vent covers' prop_data health (one push breaks them).
+    // vents only). Player row, on. Damage 12 = the vent covers' prop_data health (one push breaks them).
     bool g_PhysicalVents = true;
     float g_VentSmashSpeedCmS = 150.f;   // starting value, headset tuning pending
     float g_VentSmashDamage = 12.f;
@@ -719,8 +719,8 @@ namespace bmvr
     float g_DoorPushGapHu = 3.f, g_DoorBodyGapHu = 19.f;
     float g_DoorFriction = 1.8f, g_DoorDrag = 15.f, g_DoorMaxSpeed = 360.f;
     float g_DoorBarKick = 1.5f, g_DoorThrow = 1.5f, g_DoorHandSmash = 1.5f;
-    bool g_PhysicalDoors = false;    // developer row (BETAS section, hidden for players since 2026-12-20), off by default (user 2026-12-18: first pass, door01_left single doors; 2026-12-21: the five most common lever-handle kinds, double doors, locked doors)
-    bool g_PhysicalLevers = true;    // player row (beta), on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
+    bool g_PhysicalDoors = false;    // player row (BETAS section; hidden 2026-12-20 to 12-23), off by default (user 2026-12-18: first pass, door01_left single doors; 2026-12-21: the five most common lever-handle kinds, double doors, locked doors)
+    bool g_PhysicalLevers = true;    // player row, on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalMountedGuns = true;  // player row (beta), on for the headset check (new 2026-12-22)
     bool g_TramHoldRider = true;        // stock bug, flat too (user 2026-12-22)
     bool g_TramEaseTurn = true;         // stock snap (user 2026-12-23: view jitter working the lever in a bend)

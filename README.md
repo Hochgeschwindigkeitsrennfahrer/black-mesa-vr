@@ -65,12 +65,14 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   over hand by the rungs, also on ladders that only appear later (ceiling hatches, fire escapes that drop down) or
   can break.
 - **Per-hand item holding and use.**
-- **Valves and power switches by hand (beta, on by default):** grip a valve wheel and turn it with one or both hands,
-  pull a power switch handle to throw it, or back again (General > Valves, levers and buttons). Long valves turn hand
+- **Valves and power switches by hand (on by default):** grip a valve wheel and turn it with one or both hands,
+  pull a power switch handle to throw it, or back again (General > Physical interactions). Long valves turn hand
   over hand. Other levers (breakers, freezer doors, Xen's
   stick levers) still work with the Use button for now.
-- **Small buttons by finger (beta, on by default):** point at a keypad, door or elevator button and push it; your index
+- **Small buttons by finger (on by default):** point at a keypad, door or elevator button and push it; your index
   finger points by itself when you get close (same section, **Physical buttons**). Big buttons use the Use button.
+- **Doors by hand (beta, off by default):** press a door handle and swing the door open (General > Betas, **Physical
+  doors**).
 - **Health and HEV chargers by hand:** rest your palm on one to charge.
 - **Physical carrying:** a prop stays in your hand the way you grabbed it and turns with your hand; swing and open your
   grip to throw it with your hand's speed; heavy props leave slower. Grab it with your free hand to pass it over.
@@ -276,8 +278,8 @@ text, one `Key=value` per line).
 - **Odd reflections in door glass and windows** look like Black Mesa's own bugs, not the mod's.
 - **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws every eye separately,
   and its render thread is the limit there.
-- **Small buttons and power switches are betas:** if you can't reach one, turn off Physical buttons or Physical
-  levers (General > Valves, levers and buttons) and use the Use button. The small turn-style door buttons on Xen are
+- **A button or power switch you can't reach by hand:** turn off Physical buttons or Physical levers (General >
+  Physical interactions) and use the Use button. The small turn-style door buttons on Xen are
   pushed with a finger, not turned.
 - **Your hands disappear below the water surface** when you reach into water.
 - **Switching to an addon from the game's new menu (Blue Shift, Military, ...) restarts the game:** the game would

@@ -1365,11 +1365,11 @@ namespace bmvr
     // Physical ladders: grip a ladder with either hand and pull/push to
     // climb (the stick still climbs too). On by default.
     extern bool g_PhysicalLadders;
-    // Physical valves (player row, beta, default on): grip a valve wheel
+    // Physical valves (player row, default on): grip a valve wheel
     // (momentary_rot_button) with either hand and turn it by hand; wheels
     // that spin back need a hand on them (two hands to re-grip).
     extern bool g_PhysicalValves;
-    // Physical levers (player row, beta, default on; own toggle since
+    // Physical levers (player row, default on; own toggle since
     // 2026-12-08): lever handles pulled by hand.
     extern bool g_PhysicalLevers;
     // With physical levers: the orange rail trams' speed lever too (developer row, default on; vr_tram.cpp, 2026-12-22).
@@ -1402,7 +1402,7 @@ namespace bmvr
     extern float g_DoorHandSmash; // open hand bumping an ajar door: x the hand's speed it swings off with
     extern float g_DoorBarKick;   // push bar: x the hand's speed the door swings off with
     inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors || g_PhysicalMountedGuns; }
-    // Push small buttons by finger (player row "Physical buttons", beta,
+    // Push small buttons by finger (player row "Physical buttons",
     // default on; vr_valves.cpp PhysicalButton*): an empty hand near a usable
     // func_button points its index finger; the fingertip in the button's box
     // uses it (+ a buzz). Big buttons stay on Use. Health/HEV chargers (palm
