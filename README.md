@@ -71,8 +71,8 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   stick levers) still work with the Use button for now.
 - **Small buttons by finger (on by default):** point at a keypad, door or elevator button and push it; your index
   finger points by itself when you get close (same section, **Physical buttons**). Big buttons use the Use button.
-- **Doors by hand (beta, off by default):** press a door handle and swing the door open (General > Betas, **Physical
-  doors**).
+- **Doors by hand (beta, on by default):** press a door handle and swing the door open. The Use button does not open
+  these doors; turn off **Physical doors** (General > Betas) to open them with Use.
 - **Health and HEV chargers by hand:** rest your palm on one to charge.
 - **Physical carrying:** a prop stays in your hand the way you grabbed it and turns with your hand; swing and open your
   grip to throw it with your hand's speed; heavy props leave slower. Grab it with your free hand to pass it over.

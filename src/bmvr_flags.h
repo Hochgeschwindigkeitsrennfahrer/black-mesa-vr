@@ -1383,7 +1383,7 @@ namespace bmvr
     // A rail tram that changes direction in a bend turns over about a second (vr_tram.cpp EaseTurn; stock Black Mesa
     // snaps it up to ~10 degrees in a tick or two). Developer row, default on (2026-12-23).
     extern bool g_TramEaseTurn;
-    // Physical doors (player row, BETAS, default off; first pass 2026-12-18,
+    // Physical doors (player row, BETAS, default on; first pass 2026-12-18,
     // vr_valves.cpp): grip a door's lever handle, push it down, then swing
     // the door by hand; it stays where it is let go. Single prop doors with
     // a known handle model only (kDoorModels); the rest stay on Use.

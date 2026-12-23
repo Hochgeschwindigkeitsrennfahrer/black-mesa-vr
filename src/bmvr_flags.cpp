@@ -719,7 +719,7 @@ namespace bmvr
     float g_DoorPushGapHu = 3.f, g_DoorBodyGapHu = 19.f;
     float g_DoorFriction = 1.8f, g_DoorDrag = 15.f, g_DoorMaxSpeed = 360.f;
     float g_DoorBarKick = 1.5f, g_DoorThrow = 1.5f, g_DoorHandSmash = 1.5f;
-    bool g_PhysicalDoors = false;    // player row (BETAS section; hidden 2026-12-20 to 12-23), off by default (user 2026-12-18: first pass, door01_left single doors; 2026-12-21: the five most common lever-handle kinds, double doors, locked doors)
+    bool g_PhysicalDoors = true;     // player row (BETAS section), on by default (user 2026-12-23; 2026-12-18: first pass, door01_left single doors; 2026-12-21: the five most common lever-handle kinds, double doors, locked doors)
     bool g_PhysicalLevers = true;    // player row, on by default (user 2026-12-10, after 14a8ecf made the bm_c1a2c wind switch grabbable; power switches only)
     bool g_PhysicalMountedGuns = true;  // player row (beta), on for the headset check (new 2026-12-22)
     bool g_TramHoldRider = true;        // stock bug, flat too (user 2026-12-22)

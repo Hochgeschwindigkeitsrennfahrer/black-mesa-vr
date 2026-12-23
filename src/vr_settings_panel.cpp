@@ -446,7 +446,7 @@ namespace
             // Grip a mounted gun's handles, trigger fires (vr_mounted_gun.h).
             { "Physical mounted guns", RowKind::Toggle, "PhysicalMountedGuns", &bmvr::g_PhysicalMountedGuns, nullptr, 0, 0, 0, nullptr },
             // Grip a door handle, push it down, swing the door (vr_valves.cpp kDoorModels: lever-handle
-            // doors, single or double, locked ones rattle). Player row, default off (user 2026-12-23).
+            // doors, single or double, locked ones rattle). Player row, default on (user 2026-12-23).
             { "Physical doors", RowKind::Toggle, "PhysicalDoors", &bmvr::g_PhysicalDoors, nullptr, 0, 0, 0, nullptr },
             { "Use button opens doors too", RowKind::Toggle, "DoorUseButton", &bmvr::g_DoorUseButton, nullptr, 0, 0, 0, nullptr },
             // Physical doors tuning (developer rows, user 2026-12-18: the gun pushed weaker than hands / body).
