@@ -4996,7 +4996,21 @@ void VR::PhysicalValveStep()
                 pin.leverDraw = false;
                 pin.stick = at->stick;
                 pin.model = at->model;
-                pin.ownTune = at->travel > 0.f;
+                pin.twist = pin.knob && at->travel > 0.f;
+                pin.barSide = 1.f;
+                if (at->lever && at->bar.LengthSqr() > 0.25f)
+                {
+                    // T bar: beside its post, on the other hand's free side, else where the hand is, in the middle its own side.
+                    const float along = (world[h] - at->grip).Dot(at->bar);
+                    const Vector right = CrossProduct(at->grip - eye, Vector(0.f, 0.f, 1.f));
+                    const ValvePin& o = m_ValvePin[1 - h];
+                    if (o.valid && o.index == at->index)
+                        pin.barSide = -o.barSide;
+                    else if (fabsf(along) > 1.5f)
+                        pin.barSide = along > 0.f ? 1.f : -1.f;
+                    else
+                        pin.barSide = (right.Dot(at->bar) >= 0.f) == (h == 1) ? 1.f : -1.f;
+                }
                 pin.rimLine = at->lever ? 0.f : at->rimLine;
                 pin.rimOut = at->radius - at->rimLine;
                 pin.rimHalf = at->depth;
@@ -6083,9 +6097,6 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
         return false;
     auto v3 = [](const Vector& v) { return FingerFit::V3{ v.x, v.y, v.z }; };
     out = FingerFit::Handle{};
-    // No outline of these yet: the yellow train's bar and the controls of kHandCtlModels keep their own tuning.
-    if ((pin.tram && pin.model != kTramTuneIndex) || pin.ownTune)
-        return false;
     if (!pin.lever)
     {
         const Vector axis = pin.wheelAxis;
@@ -6097,11 +6108,13 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
             Vector ridge = pin.tangent - pin.front * pin.tangent.Dot(pin.front);
             if (VectorNormalize(ridge) < 0.5f)
                 return false;
-            out.section = FingerFit::kDial;
+            out.section = pin.twist ? FingerFit::kTwistBar : FingerFit::kDial;
             out.o = v3(pin.hub);
             out.ex = v3(pin.front);
             out.ez = v3(ridge);
             out.ey = FingerFit::Cross(out.ez, out.ex);
+            if (pin.twist)
+                out.o = out.o + out.ex * 0.08f;
             return true;
         }
         Vector radial = pin.rim - pin.hub;
@@ -6127,14 +6140,31 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
         grip = now.grip;
         if (pin.tram)
         {
-            out.section = FingerFit::kTramBar;
+            const bool yellow = pin.model == kYellowTramTuneIndex;
+            out.section = yellow ? FingerFit::kYellowTramBar : FingerFit::kTramBar;
             out.ex = FingerFit::Unit(v3(now.out));
             out.ez = FingerFit::Unit(v3(now.bar));
             out.ey = FingerFit::Cross(out.ez, out.ex);
-            out.o = v3(grip) + out.ex * 0.115f + out.ey * -0.03f;
+            out.o = v3(grip);
+            if (!yellow)
+                out.o = out.o + out.ex * 0.115f + out.ey * -0.03f;
+            FingerFit::AddStand(out, pin.barSide);
             return true;
         }
         QAngle::AngleVectors(now.ang, &f, &r, &u);
+    }
+    if (const int c = pin.model - kHandCtlTuneBase; c >= 0 && c < kHandCtlModelCount && f.LengthSqr() > 0.5f)
+    {
+        // Prop axes: f = x, r = -y, u = z. Both have their bar along y.
+        const bool plunger = kHandCtlModels[c].kind == CtlKind::Plunger;
+        const float face = (grip - pin.pivot).Dot(f) >= 0.f ? 1.f : -1.f;   // Latch: which face of the door
+        out.section = plunger ? FingerFit::kPlungerBar : FingerFit::kDoorLever;
+        out.ex = v3(f * (plunger ? -1.f : face));
+        out.ey = v3(u);
+        out.ez = FingerFit::Cross(out.ex, out.ey);
+        out.o = v3(grip) + (plunger ? out.ey * 0.02f : out.ex * 0.29f + out.ey * 0.01f);
+        FingerFit::AddStand(out, plunger ? pin.barSide : -face);   // the leg into the door is toward the prop's +y
+        return true;
     }
     constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
     if (pin.model < 0 || pin.model >= n || f.LengthSqr() < 0.5f)
@@ -6367,7 +6397,7 @@ namespace lever_tune
             return Grip{ 0.5f, -1.f, 0.f, 0.f, 20.f, 0.45f, 0.25f, 30.f, 1.5f, 0.f };   // power / lift switches (user's headset tuning 2026-12-08, hand frame + bar line)
         if (name && !strcmp(name, "jumpplatform_lever.mdl"))
             return Grip{ 0.f, 0.f, 0.5f, 0.f, 10.f, 0.10f, 0.15f, 25.f };     // Xen jump-platform levers
-        for (const char* n : { "panel_leverhandle001a.mdl", "prison_throwswitchlever001.mdl", "c1a2c_fridgelever_lever.mdl" })
+        for (const char* n : { "panel_leverhandle001a.mdl", "prison_throwswitchlever001.mdl", "c1a2c_fridgelever_lever.mdl", "blastingkit01_blastingmachine_handle.mdl" })
             if (name && !strcmp(name, n))
                 return Grip{ 0.f, 0.f, 0.f, 0.f, 10.f };
         // Door lever handles: door01_left's tuning for all (the same kind of

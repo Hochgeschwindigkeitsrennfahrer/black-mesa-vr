@@ -72,9 +72,9 @@ namespace bmvr::buttonmodels
         // The last red buttons that were left to Use (2026-12-23; measured from the .vvd, all $staticprop): the launch
         // platform console's RAISE button (bm_c2a2b), the snark / zapper pen consoles' mushroom button (bm_c2a4e), the
         // laser's TEST FIRE button on the long curved desk (bm_c2a4g).
-        { "oar_liftcon.mdl", { 17.3f, -15.f, 7.6f }, { 20.6f, -11.1f, 11.4f }, true },
-        { "snark_pen_console.mdl", { 16.f, -5.4f, 39.6f }, { 21.f, -0.6f, 42.2f }, true },
-        { "qe_primeconsole.mdl", { -254.7f, 15.4f, 35.8f }, { -250.f, 19.9f, 39.8f }, true },
+        { "oar_liftcon.mdl", { 17.3f, -15.f, 7.6f }, { 20.6f, -11.1f, 11.4f }, true, false, { 0.83f, 0.f, 0.559f }, 21.43f },
+        { "snark_pen_console.mdl", { 16.f, -5.4f, 39.6f }, { 21.f, -0.6f, 42.2f }, true, false, { 0.f, 0.f, 1.f }, 41.74f },
+        { "qe_primeconsole.mdl", { -254.7f, 15.4f, 35.8f }, { -250.f, 19.9f, 39.8f }, true, false, { 0.424f, 0.424f, 0.8f }, -68.8f },
         // Storm drain console, HATCH RELEASE (bm_c2a5b, c2a5c; front = -y): the plate with the red button.
         { "st_drain_bottomconsole.mdl", { 15.6f, -3.3f, -1.6f }, { 21.6f, -1.f, 4.4f }, true, false, { 0.f, -1.f, 0.f }, 2.75f },
         // Xen survey box door (Blue Shift), Hazard Course door button.

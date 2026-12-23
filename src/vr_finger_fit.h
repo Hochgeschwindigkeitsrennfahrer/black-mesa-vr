@@ -50,7 +50,8 @@ namespace FingerFit
     // ---- handles ----
     // Section outlines, units, in the handle's (ex, ey) about the outline's middle; lo..hi along ez.
     struct Outline { int n; float p[10][2]; float lo, hi; };
-    enum Section { kPowerBar, kXenStick, kBreakerPlate, kThrowPaddle, kFreezerBar, kCrankBall, kTramBar, kWheelRim, kDial, kSectionCount };
+    enum Section { kPowerBar, kXenStick, kBreakerPlate, kThrowPaddle, kFreezerBar, kCrankBall, kTramBar, kWheelRim, kDial,
+        kYellowTramBar, kPlungerBar, kDoorLever, kTwistBar, kSectionCount };
     inline const Outline& OutlineOf(int s)
     {
         static const Outline k[kSectionCount] = {
@@ -66,12 +67,21 @@ namespace FingerFit
             { 4, { { -1.f, -0.5f }, { 1.f, -0.5f }, { 1.f, 0.5f }, { -1.f, 0.5f } }, -4.f, 7.f },
             // turntable_crank: the ball knob, r 1.5.
             { 8, { { -1.5f, 0.f }, { -1.1f, -1.1f }, { 0.f, -1.5f }, { 1.1f, -1.1f }, { 1.5f, 0.f }, { 1.1f, 1.1f }, { 0.f, 1.5f }, { -1.1f, 1.1f } }, -1.5f, 1.2f },
-            // oar_awesome_tram: the crossbar (ex = away from the lever's pivot).
-            { 10, { { -1.115f, 0.36f }, { -1.095f, -0.4f }, { -0.845f, -0.74f }, { -0.455f, -0.94f }, { 0.735f, -0.91f }, { 1.115f, -0.51f }, { 1.085f, 0.56f }, { 0.685f, 0.94f }, { -0.505f, 0.91f }, { -0.885f, 0.71f } }, -3.9f, 3.9f },
+            // oar_awesome_tram: the crossbar with the clamps under it (ex = away from the lever's pivot).
+            { 10, { { -1.3f, 0.45f }, { -1.3f, -0.45f }, { -0.9f, -0.74f }, { -0.455f, -0.94f }, { 0.735f, -0.91f }, { 1.115f, -0.51f }, { 1.085f, 0.56f }, { 0.685f, 0.94f }, { -0.505f, 0.91f }, { -0.885f, 0.71f } }, -3.9f, 3.9f },
             // bms_valvewheel's rim (ex = out from the hub), about the tube's centre line, half way up its knurls.
             { 8, { { -1.09f, 0.f }, { -0.8f, -0.71f }, { -0.04f, -1.f }, { 1.1f, -0.72f }, { 1.42f, 0.f }, { 1.1f, 0.72f }, { -0.04f, 1.f }, { -0.8f, 0.71f } }, -9.f, 9.f },
             // blast_door_switch_button: the ridge on the dial, the box behind it (ex = out of the face).
             { 8, { { -6.f, -4.5f }, { 0.f, -4.5f }, { 0.f, -0.6f }, { 0.38f, -0.43f }, { 0.38f, 0.43f }, { 0.f, 0.6f }, { 0.f, 4.5f }, { -6.f, 4.5f } }, -5.f, 5.f },
+            // oar_tram: a round bar (ex = away from the lever's pivot).
+            { 8, { { -1.16f, 0.f }, { -0.82f, -0.82f }, { 0.f, -1.16f }, { 0.82f, -0.82f }, { 1.16f, 0.f }, { 0.82f, 0.82f }, { 0.f, 1.16f }, { -0.82f, 0.82f } }, -5.1f, 5.1f },
+            // blastingkit01_blastingmachine_handle: a tapered grip, cut 3 u from its middle, where the hand is (ey = up).
+            { 8, { { -1.14f, 0.f }, { -0.81f, -0.9f }, { 0.f, -1.28f }, { 0.81f, -0.9f }, { 1.14f, 0.f }, { 0.81f, 0.9f }, { 0.f, 1.28f }, { -0.81f, 0.9f } }, -7.9f, 7.9f },
+            // cinderblock_part2's door handle: a flat lever (ex = out of the door, ey = up).
+            { 5, { { -0.31f, -0.63f }, { 0.21f, -0.63f }, { 0.31f, 0.f }, { 0.21f, 0.63f }, { -0.31f, 0.63f } }, -3.9f, 3.9f },
+            // c3a2e_containment_console: the round bail handle in front of the dome (ex = out of the
+            // console), 3.6 u and more behind it: closed fingers stay clear of that.
+            { 8, { { -0.61f, 0.f }, { -0.43f, -0.43f }, { 0.f, -0.61f }, { 0.43f, -0.43f }, { 0.61f, 0.f }, { 0.43f, 0.43f }, { 0.f, 0.61f }, { -0.43f, 0.43f } }, -3.6f, 3.6f },
         };
         return k[s];
     }
@@ -82,6 +92,9 @@ namespace FingerFit
         V3 o, ex, ey, ez;       // the outline's middle at the grip and its unit axes (world)
         float sx = 1.f, sy = 1.f;   // outline size
         float ring = 0.f;       // > 0: bent round a hub this far down -ex
+        // What it stands on (AddStand), all from o in the handle's own axes:
+        float along = 0.f;      // o is this far along ez from the outline's middle
+        float post = 0.f, postX = 0.f, postY = 0.f, postAt = 0.f;   // > 0: a round post this thick from ez = postAt, along (postX, postY)
 
         // + outside, - inside.
         float Distance(const V3& w) const
@@ -89,7 +102,13 @@ namespace FingerFit
             const Outline& s = OutlineOf(section);
             const V3 d = w - o;
             float x = Dot(d, ex);
-            const float y = Dot(d, ey), z = Dot(d, ez);
+            const float y = Dot(d, ey), across = Dot(d, ez), z = across + along;
+            float stand = 1e9f;
+            if (post > 0.f)
+            {
+                const float k = std::max(0.f, x * postX + y * postY), px = x - postX * k, py = y - postY * k, pz = across - postAt;
+                stand = std::sqrt(px * px + py * py + pz * pz) - post;
+            }
             if (ring > 0.f)
                 x = std::sqrt((x + ring) * (x + ring) + z * z) - ring;
             float best = 1e18f;
@@ -108,9 +127,31 @@ namespace FingerFit
             if (ring > 0.f)
                 return a;
             const float e = std::max(s.lo - z, z - s.hi);
-            return a > 0.f && e > 0.f ? std::sqrt(a * a + e * e) : std::max(a, e);
+            return std::min(stand, a > 0.f && e > 0.f ? std::sqrt(a * a + e * e) : std::max(a, e));
         }
     };
+
+    // The post a handle stands on, from its mesh; h.o, the axes and the section are set. On a T bar the hand
+    // goes beside the post: side = which way along ez (+-1). kDoorLever: which way its leg into the door is.
+    inline void AddStand(Handle& h, float side)
+    {
+        auto tee = [&h, side](float post, float x, float y, float off) {
+            h.along = side * off;
+            h.o = h.o + h.ez * h.along;
+            h.post = post;
+            h.postX = x;
+            h.postY = y;
+            h.postAt = -h.along;
+        };
+        switch (h.section)
+        {
+        case kTramBar: tee(0.62f, -1.f, 0.f, 2.65f); break;
+        case kYellowTramBar: tee(0.68f, -1.f, 0.f, 2.8f); break;
+        case kPlungerBar: tee(0.78f, 0.f, -1.f, 3.f); break;
+        case kDoorLever: h.post = 0.65f; h.postX = -1.f; h.postAt = side * 3.3f; break;
+        default: break;
+        }
+    }
 
     // ---- the hand ----
     constexpr float kMaxCurl[5][3] = { { 0.75f, 0.90f, 0.65f }, { 1.15f, 1.25f, 0.90f }, { 1.15f, 1.25f, 0.90f }, { 1.15f, 1.25f, 0.90f }, { 1.15f, 1.25f, 0.90f } };

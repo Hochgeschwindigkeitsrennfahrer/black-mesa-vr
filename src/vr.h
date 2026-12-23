@@ -1608,7 +1608,8 @@ public:
         bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
         bool stick = false;   // lever: a stick handle (the axis runs along it)
         int model = -1;       // lever: handle model (lever_tune)
-        bool ownTune = false; // a twist console or slid handle (HandCtl): no finger-fit outline (GloveHandle)
+        bool twist = false;   // knob: a twist console's bail handle (HandCtl), held by a fist, not pinched
+        float barSide = 1.f;  // T bar on a post (trams, plunger): the glove holds it this way along its bar from the post
         Vector pivot{};       // lever: pivot origin
         Vector hF{}, hR{}, hU{};   // lever: the handle prop's own axes at the server's last tick
         float rimLine = 0.f;  // wheel of a known model: the rim's centre line, how far it goes out from it, half its thickness

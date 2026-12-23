@@ -34,6 +34,24 @@ int main(int argc, char** argv)
         std::memcpy(&vvd[to], &raw[I(&raw[56]) + I(f + 4) * 48], I(f + 8) * 48);
         to += I(f + 8) * 48;
     }
+    // Model detail medium (r_rootlod 1): without the vertices only LOD 0 has, mesh offsets to match.
+    Bytes vvd1 = raw, mdl1 = mdl;
+    to = I(&raw[56]);
+    for (int i = 0; i < I(&raw[48]); ++i)
+        if (const uint8_t* f = &raw[I(&raw[52]) + i * 12]; I(f) >= 1)
+        {
+            std::memcpy(&vvd1[to], &raw[I(&raw[56]) + I(f + 4) * 48], I(f + 8) * 48);
+            to += I(f + 8) * 48;
+        }
+    std::memcpy(&vvd1[16], &raw[20], 4);
+    const int part = I(&mdl[236]), model = part + I(&mdl[part + 12]), meshes = model + I(&mdl[model + 76]);
+    for (int k = 0, sum = 0; k < 4; ++k)
+    {
+        uint8_t* mesh = &mdl1[meshes + k * 116];
+        std::memcpy(mesh + 8, mesh + 56, 4);
+        std::memcpy(mesh + 12, &sum, 4);
+        sum += I(mesh + 56);
+    }
     CHECK(bmvr::IsStockYellowTram(mdl.data()));
     CHECK(!bmvr::IsStockYellowTram(nullptr));
     for (const char* ext : { ".dx90.vtx", ".dx80.vtx", ".sw.vtx" })
@@ -46,6 +64,10 @@ int main(int argc, char** argv)
         const char* why = nullptr;
         const bool ok = bmvr::BuildYellowTram(mdl.data(), vvd.data(), vtx.data(), hdr, out, &why);
         if (!ok) { std::printf("FAIL: %s: %s\n", ext, why ? why : "?"); return 1; }
+        {
+            uint8_t hdr1[bmvr::kYellowTramCopyBytes];
+            CHECK(bmvr::BuildYellowTram(mdl1.data(), vvd1.data(), vtx.data(), hdr1, out, &why));
+        }
         CHECK(I(hdr + 156) == 2 && !(I(hdr + 152) & 0x10));
         for (int b = 0; b < 2; ++b)
         {
