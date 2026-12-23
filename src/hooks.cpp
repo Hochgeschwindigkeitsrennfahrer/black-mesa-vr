@@ -4373,6 +4373,24 @@ namespace
         return false;
     }
 
+    // Snark idle that plays in the hand (bmvr_snark_idle_alive, user
+    // 2026-12-23): v_squeak's own idle / fidget clips, not idletolow,
+    // idletosprint or lowidle.
+    bool SnarkLiveIdleLabel(const char* label)
+    {
+        if (!label)
+            return false;
+        char lb[64]{};
+        for (int i = 0; i < 63 && label[i]; ++i)
+            lb[i] = static_cast<char>(tolower(static_cast<unsigned char>(label[i])));
+        return std::strncmp(lb, "idle", 4) == 0 && !std::strstr(lb, "to") && !std::strstr(lb, "low")
+            && !std::strstr(lb, "sprint");
+    }
+
+    // The snark model whose wrist anchor is taken (GrenadeHoldCorrection): its
+    // idle stays frozen until then, then plays with the hand held on the anchor.
+    std::atomic<unsigned char*> g_SnarkAnchoredHdr{ nullptr };
+
     bool SequenceLabelLooksLikeEquipOnly(const char* label)
     {
         if (!label || !label[0])
@@ -5328,11 +5346,12 @@ namespace
         // Never rewrite m_nSequence. Freeze cycle/rate only for explicit
         // sprint/swim/walk/run/bob/idle/fidget. Never freeze draw/holster/
         // reload/fire/attack. If idle zeroed playbackRate, restore 1 on action.
-        // Snark idle frozen too (user 2026-12-08: its squirming idle moved
-        // the hand, which feels wrong in VR). TODO: let the snark's idle play
-        // again once the hand is held still through it (GrenadeHoldCorrection
-        // in idle, anchor taken after the draw blend), after the release.
-        if (isLoco && !isAction)
+        // Snark: its squirming idle plays once the hand can be held still
+        // through it (user 2026-12-08: the clip moved the hand;
+        // GrenadeHoldCorrection, anchor taken from this frozen pose).
+        const bool snarkLive = isLoco && !isAction && bmvr::g_SnarkIdleAlive
+            && g_SnarkAnchoredHdr.load(std::memory_order_relaxed) == hdr && SnarkLiveIdleLabel(label);
+        if (isLoco && !isAction && !snarkLive)
             freeze();
         else
             restoreRate();
@@ -6557,6 +6576,57 @@ namespace
         const Vector d = (c - ctrl) * (100.f / scale);
         Game::logMsg("Gun right hand: fist vs controller fwd %.1f right %.1f up %.1f cm (%s)",
             d.Dot(f), d.Dot(r), d.Dot(u), modelName ? modelName : "?");
+    }
+
+    // Snark in the hand: how far the drawn wrist and a leg of the snark move in
+    // the controller's frame over 5 s windows (the first 6). Hand held still
+    // while the snark squirms = wrist ~0, leg > 0 (its root is rigid in the fist
+    // in every idle clip, the fingers too).
+    void LogSnarkWristSpread(VR* vr, unsigned char* hdr, const float* bones, int nBones, const Vector& ctrl)
+    {
+        static int s_logged = 0;
+        static ULONGLONG s_start = 0;
+        static unsigned char* s_hdr = nullptr;
+        static int s_bone[2]{ -1, -1 };
+        static float s_lo[2][3], s_hi[2][3];
+        static int s_n = 0;
+        if (!vr || !hdr || !bones || s_logged >= 6)
+            return;
+        const ULONGLONG now = GetTickCount64();
+        if (hdr != s_hdr)
+        {
+            s_hdr = hdr;
+            s_bone[0] = FindStudioBoneIndex(hdr, "R_Wrist");
+            s_bone[1] = FindStudioBoneIndex(hdr, "LegFrontR2");
+            s_n = 0;
+        }
+        if (s_bone[0] < 0 || s_bone[0] >= nBones || s_bone[1] < 0 || s_bone[1] >= nBones)
+            return;
+        if (s_n == 0)
+            s_start = now;
+        Vector f, r, u;
+        QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &f, &r, &u);
+        const float cm = 100.f / (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f);
+        for (int b = 0; b < 2; ++b)
+        {
+            const float* m = bones + s_bone[b] * 12;
+            const Vector d = (Vector(m[3], m[7], m[11]) - ctrl) * cm;
+            const float v[3] = { d.Dot(f), d.Dot(r), d.Dot(u) };
+            for (int k = 0; k < 3; ++k)
+            {
+                s_lo[b][k] = s_n ? (std::min)(s_lo[b][k], v[k]) : v[k];
+                s_hi[b][k] = s_n ? (std::max)(s_hi[b][k], v[k]) : v[k];
+            }
+        }
+        ++s_n;
+        if (now - s_start < 5000)
+            return;
+        Game::logMsg("Snark in hand, 5 s: wrist moved %.2f/%.2f/%.2f cm, leg %.2f/%.2f/%.2f cm (controller fwd/right/up, %d draws, alive=%d)",
+            s_hi[0][0] - s_lo[0][0], s_hi[0][1] - s_lo[0][1], s_hi[0][2] - s_lo[0][2],
+            s_hi[1][0] - s_lo[1][0], s_hi[1][1] - s_lo[1][1], s_hi[1][2] - s_lo[1][2],
+            s_n, bmvr::g_SnarkIdleAlive ? 1 : 0);
+        ++s_logged;
+        s_n = 0;
     }
 
     // The drawn right palm (R_Wrist + R_Middle1-3 average, as
@@ -11185,8 +11255,12 @@ namespace
     // Snark (user 2026-11-19): on the hand throw's release the game plays
     // snark_throw (0.4 s, spawn at cycle 0.67), which swung the snark sideways
     // in the hand before it left, so it did not look thrown. During the throw
-    // clips the whole model (hand + snark) is held where SnarkROOT sits in
-    // idle, like the grenade; other clips (draw, reload) play as they are.
+    // clips the whole model (hand + snark) is held where the wrist sits in
+    // idle, like the grenade; draw / holster play as they are.
+    // Idle too with bmvr_snark_idle_alive (user 2026-12-23): the clip plays and
+    // only its motion relative to the hand shows. The anchor is then taken
+    // once per model, after 0.4 s of frozen idle (cycle 0, past the 0.2 s
+    // blend out of the draw), the pose the frozen idle always showed.
     bool GrenadeHoldCorrection(unsigned char* hdr, const void* bones, int nBones,
         const float entity[3][4], float out[3][4], bool snark = false)
     {
@@ -11206,6 +11280,8 @@ namespace
             // pulled back and came back with a new snark).
             s_bone = FindStudioBoneIndex(hdr, snark ? "R_Wrist" : "GrenadeSpawn");
             s_haveAnchor = false;
+            if (snark)
+                g_SnarkAnchoredHdr.store(nullptr, std::memory_order_relaxed);
         }
         if (s_bone < 0 || s_bone >= nBones || !Hooks::m_Game)
             return false;
@@ -11232,17 +11308,52 @@ namespace
         // 2026-12-08, "Gun right hand: fist vs controller"): that frame can
         // still blend out of the draw clip, and the anchor stayed until the
         // model changed.
-        if (label && (_stricmp(label, "idle1") == 0 || _stricmp(label, "idle2") == 0))
+        const bool liveIdle = snark && bmvr::g_SnarkIdleAlive && SnarkLiveIdleLabel(label);
+        const bool anchored = snark && s_haveAnchor && g_SnarkAnchoredHdr.load(std::memory_order_relaxed) == hdr;
+        if (liveIdle && !anchored)
         {
+            static unsigned char* s_waitHdr = nullptr;
+            static int s_waitSeq = -1;
+            static ULONGLONG s_since = 0;
+            float cycle = 1.f, rate = 1.f;
+            BMVR_TRY
+            {
+                cycle = *reinterpret_cast<float*>(static_cast<char*>(vm) + kViewmodelCycle);
+                rate = *reinterpret_cast<float*>(static_cast<char*>(vm) + kViewmodelPlaybackRate);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { cycle = rate = 1.f; }
+            const ULONGLONG now = GetTickCount64();
+            if (s_waitHdr != hdr || s_waitSeq != seq || cycle > 0.001f || rate > 0.001f)
+            {
+                s_waitHdr = hdr;
+                s_waitSeq = seq;
+                s_since = now;
+            }
+            MulMatrix3x4(entityInv, cur, s_anchor);
+            s_haveAnchor = true;
+            if (now - s_since >= 400)
+            {
+                g_SnarkAnchoredHdr.store(hdr, std::memory_order_relaxed);
+                Game::logMsg("Snark idle: hand anchor taken from '%s' (%.2f %.2f %.2f), the idle plays from here",
+                    label, s_anchor[0][3], s_anchor[1][3], s_anchor[2][3]);
+            }
+            return false;
+        }
+        if (!liveIdle && label && (_stricmp(label, "idle1") == 0 || _stricmp(label, "idle2") == 0))
+        {
+            // Alive switched off: back to the old per-frame anchor; the next
+            // switch-on takes a fresh one.
+            if (snark)
+                g_SnarkAnchoredHdr.store(nullptr, std::memory_order_relaxed);
             MulMatrix3x4(entityInv, cur, s_anchor);
             s_haveAnchor = true;
             return false;
         }
         if (!s_haveAnchor)
             return false;
-        // Snark: held through the throw and the "reload" that brings the next
-        // snark into the hand; draw / holster play as they are.
-        if (snark && !(label && (_strnicmp(label, "snark_throw", 11) == 0 || _stricmp(label, "reload") == 0)))
+        // Snark: held through the live idle, the throw and the "reload" that
+        // brings the next snark into the hand; draw / holster play as they are.
+        if (snark && !liveIdle && !(label && (_strnicmp(label, "snark_throw", 11) == 0 || _stricmp(label, "reload") == 0)))
             return false;
         // out = entity * anchor * cur^-1: moves GrenadeSpawn back onto its idle pose.
         float want[3][4], curInv[3][4];
@@ -19017,6 +19128,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         AlignWristToReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                         SatchelRadioToRightHand(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                     }
+                    if (snarkModel)
+                        LogSnarkWristSpread(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                     LogGunFistVsController(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot,
                         modelName);
                     // The gun hand's controller in its drawn R_Wrist frame, for the

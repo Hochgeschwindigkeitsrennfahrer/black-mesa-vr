@@ -612,6 +612,7 @@ namespace bmvr
     extern bool g_AutoSwitchPickup;
     extern bool g_AutoSwitchEmpty;
     extern bool g_ThrowStroke;           // frag throw velocity from the throwing stroke (far point of the hold -> release)
+    extern bool g_SnarkIdleAlive;        // snark idle/fidget clips play in the hand, the hand held on its idle anchor
     extern bool g_DeltaSeqIdle;          // a delta layer as the main viewmodel sequence shows idle (tau/crossbow)
     extern bool g_CrowbarHitDrawnBar;    // crowbar hit sweep along the drawn v_crowbar bar (not the old HL2VR grip frame)
     extern bool g_NoLowerAtFriendly;     // no lowered clip at friendlies (one or two hands), laser stays on

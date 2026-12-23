@@ -363,6 +363,8 @@ namespace bmvr
               Kind::Float, -1.f, 1.f, nullptr, &g_QuickDrawSec },
             { "bmvr_throw_stroke", "VR: frag throw speed and direction from the whole throwing stroke, far point of the hold to the release (0 = strongest ~66 ms fit, default)",
               Kind::Bool, 0.f, 1.f, &g_ThrowStroke, nullptr },
+            { "bmvr_snark_idle_alive", "VR: the snark squirms in the hand (its idle clip plays, the hand held still on the idle pose)",
+              Kind::Bool, 0.f, 1.f, &g_SnarkIdleAlive, nullptr },
             { "bmvr_delta_seq_idle", "VR: tau/crossbow show idle instead of the sideways reference pose after a fast weapon-menu switch",
               Kind::Bool, 0.f, 1.f, &g_DeltaSeqIdle, nullptr },
             { "bmvr_crowbar_hit_drawn_bar", "VR: crowbar hits along the drawn crowbar bar (0 = the old HL2VR grip frame)",

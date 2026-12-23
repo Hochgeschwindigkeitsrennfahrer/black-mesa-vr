@@ -324,6 +324,7 @@ namespace bmvr
     bool g_NoLowerAtFriendly = true;
     bool g_CrowbarHitDrawnBar = true;
     bool g_ThrowStroke = false;
+    bool g_SnarkIdleAlive = true;
     bool g_MuteFidgetSounds = true;
     // Optional features: off unless enabled in VR/config.txt.
     static bool g_ShoulderGestures = true;   // old switches, read only for the migration
@@ -1726,6 +1727,8 @@ namespace bmvr
                 g_ScopeClipIdle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowStroke") == 0)
                 g_ThrowStroke = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SnarkIdleAlive") == 0)
+                g_SnarkIdleAlive = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MuteFidgetSounds") == 0)
                 g_MuteFidgetSounds = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MirrorBothEyes") == 0)

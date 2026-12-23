@@ -935,6 +935,9 @@ namespace
             { "Throw at hand speed", RowKind::Toggle, "VrHandThrow", &bmvr::g_VrHandThrow, nullptr, 0, 0, 0, nullptr },
             { "Throw strength", RowKind::Number, "ThrowScale", nullptr, &bmvr::g_ThrowScale, 0.25f, 1.f, 8.f, "%.2f" },
             { "Throw from whole stroke (test)", RowKind::Toggle, "ThrowStroke", &bmvr::g_ThrowStroke, nullptr, 0, 0, 0, nullptr },
+            // User 2026-12-23: the snark looks alive in the hand without moving the hand
+            // (hooks.cpp GrenadeHoldCorrection, wrist anchor from the frozen idle).
+            { "Snark squirms in the hand", RowKind::Toggle, "SnarkIdleAlive", &bmvr::g_SnarkIdleAlive, nullptr, 0, 0, 0, nullptr },
             // Flare in the fist while carried (vr_carry.cpp; size, axis tilt, grip point, offsets in units).
             { "FLARE IN HAND", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Flare in hand: size", RowKind::Number, "CarryFlareScale", nullptr, &bmvr::g_CarryFlareScale, 0.05f, 0.30f, 1.50f, "%.2fx" },
