@@ -1169,6 +1169,8 @@ namespace
             { "Smoke faces you", RowKind::Toggle, "SpriteFace", &bmvr::g_SpriteFace, nullptr, 0, 0, 0, nullptr },
             { "Smoke faces you from", RowKind::Number, "SpriteFaceFrom", nullptr, &bmvr::g_SpriteFaceFrom, 4.f, 4.f, 200.f, "%.0f u" },
             { "Light glows face", RowKind::Choice, "GlowFaceMode", nullptr, &bmvr::g_GlowFaceMode, 1.f, 0.f, 1.f, "Each eye|Between the eyes" },
+            // User 2026-12-23: monitors flicker far more in the headset than on a desktop. 1 = the game's own.
+            { "Monitor flicker", RowKind::Number, "ScreenFlicker", nullptr, &bmvr::g_ScreenFlicker, 0.1f, 0.f, 1.f, "%.1fx" },
             { "Glow queries per eye", RowKind::Toggle, nullptr, &bmvr::g_PixelVisPerEye, nullptr, 0, 0, 0, nullptr },
             { "Glow through objects fix", RowKind::Toggle, nullptr, &bmvr::g_GlowCountDepthFix, nullptr, 0, 0, 0, nullptr },
             { "Flares on each eye's axis", RowKind::Toggle, nullptr, &bmvr::g_FlareEyeAxis, nullptr, 0, 0, 0, nullptr },
