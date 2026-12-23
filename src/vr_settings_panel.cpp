@@ -859,7 +859,6 @@ namespace
             { "Lever grip thumb curl", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneThumbCurl, 0.05f, 0.f, 1.f, "%.2f" },
             { "Lever grip thumb in/out", RowKind::Number, nullptr, nullptr, &bmvr::g_LeverTuneThumbSwingDeg, 5.f, -60.f, 60.f, "%+.0f\xB0" },
             { "TRAMS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // Xen jump-platform levers by hand, handles drawn longer (and as much thicker). Developer rows.
             // The orange rail trams' speed lever (vr_tram.cpp). Developer row.
             { "Trams hold you on slopes", RowKind::Toggle, "TramHoldRider", &bmvr::g_TramHoldRider, nullptr, 0, 0, 0, nullptr },
             { "Trams reverse smoothly in bends", RowKind::Toggle, "TramEaseTurn", &bmvr::g_TramEaseTurn, nullptr, 0, 0, 0, nullptr },
