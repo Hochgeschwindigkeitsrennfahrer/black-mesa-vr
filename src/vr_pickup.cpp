@@ -4,7 +4,7 @@
 // hologram outline, vr_hands.cpp), and Use makes it fly to that hand (user 2026-12-23), where it is taken. The take is
 // the item's own touch, the one walking over it runs (CBasePickup::PickupTouch, offsets.h; the health kit an NPC
 // drops: its ragdoll's touch), so the game decides as always. What it would leave lying (full health, full ammo)
-// does not glow. By default walking over an item does not take it (BlockWalkOverPickup).
+// does not glow. With "Grabbing" walking over an item does not take it (BlockWalkOverPickup).
 // Which entities are items: vr_prop_push.cpp's nearby scan (FindPickupTaker;
 // the suit is left to the game's own pickup scene).
 #include "vr.h"

@@ -2829,7 +2829,7 @@ namespace
         { kWizComfort, "FollowScriptedCamera", "On: cutscenes that move the camera move your view too.\nTry off if those scenes feel bad." },
         { kWizComfort, "MenuRoomFront", "On: the main and pause menu open at the front of\nyour play area. Off: they open where you are looking." },
         { kWizGuns, "AimMarker", "Shows where your gun points. Each style above sets its own;\nchange it here if you like." },
-        { kWizGuns, "PickupMode", "Grabbing: point a free hand at an item until it glows, press\nUse and it flies to you. Walking over: as in the flat game." },
+        { kWizGuns, "PickupMode", "Grabbing: point a free hand at an item until it glows, press\nUse and it flies to you. Both: walking over it works too." },
         { kWizControls, "Preset", "Ready-made button layouts." },
     };
     // Choice cards; `lines` split at '\n'.
