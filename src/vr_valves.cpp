@@ -5937,6 +5937,11 @@ bool bmvr::LeverGripRowDefault(const float* f, float& def)
     return true;
 }
 
+bool bmvr::IsXenLeverModel(int model)
+{
+    return model >= 0 && model < static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0])) && kLeverModels[model].xen;
+}
+
 void VR::SyncLeverGripRows()
 {
     constexpr int kN = 12;

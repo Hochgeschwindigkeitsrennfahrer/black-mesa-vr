@@ -2864,6 +2864,7 @@ public:
     void ExecVrConfigsOnce();
     void UpdateSettingsPanel();
     void SwitchSettingsTab(int t);
+    void NoteTuneTargets();
     void DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
     void SettingsPanelFrame(Vector& origin, Vector& fwd, Vector& right, Vector& up) const;

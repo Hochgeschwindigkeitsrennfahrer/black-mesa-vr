@@ -1585,6 +1585,7 @@ namespace bmvr
     // Panel row `f` is a lever grip row: `def` = the held lever model's built-in
     // value (unchanged marker, "Reset tab"), not a fixed default.
     bool LeverGripRowDefault(const float* f, float& def);
+    bool IsXenLeverModel(int model);   // vr_valves.cpp: a lever_tune / kLeverModels index
     // VR panel DEBUG "AMMO HUD (SAVED PER WEAPON)": the ammo panel beside the gun
     // hand, for the weapon in the hand. Forward / sideways (+ = away from the
     // gun) / up in game units, tilt / turn / roll in degrees, size in game units
