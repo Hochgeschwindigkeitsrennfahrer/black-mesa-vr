@@ -1437,9 +1437,9 @@ namespace bmvr
     extern float g_VentSmashDamage;        // club damage one smash deals (TakeDamage)
     extern float g_ButtonSlamSpeedCmS;     // hand speed needed for a big button press, cm/s (0 = any)
     // Xen stick levers (jumpplatform_lever) by hand too, drawn
-    // g_XenLeverLength bigger (developer row, default off: they stay on the
-    // Use button at the game's size): a bump with a hand or the held gun
-    // throws them (user 2026-12-23). TODO: on by default after the headset check.
+    // g_XenLeverLength bigger (player row in BETAS, default on; off = the Use
+    // button and the game's size): a bump with a hand or the held gun
+    // throws them (user 2026-12-23).
     extern bool g_PhysicalXenLevers;
     // Physical valves: the Use button still turns valves / pulls levers
     // (developer row, default off = hands only, as LadderStickClimb).
@@ -1486,8 +1486,9 @@ namespace bmvr
     // the side) drawn this much bigger, scaled about the pivot (client model
     // scale only: saves and the server keep 1). 1 = the game's size.
     extern float g_XenLeverLength;
-    // Xen stick levers: a hand / gun moving this fast (cm/s) against the
-    // stick, the way it is thrown, throws it.
+    // Xen stick levers: a hand / gun still moving this fast (cm/s) as it goes
+    // through the stick, the way it is thrown, throws it. A hand reaching to
+    // grip it slows down before that.
     extern float g_XenLeverBumpCmS;
     // ... and they can be gripped too: the stick follows the hand and tips
     // over by itself after XenLeverTipCm of hand travel (cm).

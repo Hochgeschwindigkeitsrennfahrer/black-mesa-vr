@@ -41,6 +41,7 @@ namespace bmvr::haptics
         GunKnock, GunScrape, HandKnock, HandScrape, PropPush,
         Pickup, PickupMiss, LadderGrab,
         ValveGrab, ValveLocked, ValveLimit, ValveTick,
+        LeverBump,          // a Xen stick lever knocked over
         ButtonPress, ChargerPalm, ChargerTick, TwoHandGrab,
         // UI / input / body zones (hovers: "you are here")
         PanelOpen, PanelHover, PanelClick, PanelPick, PanelRepeat, PanelHold, PanelReset,

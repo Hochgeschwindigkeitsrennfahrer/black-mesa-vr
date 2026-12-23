@@ -83,6 +83,7 @@ namespace bmvr::haptics
             { "valve locked", Cat::World, 0.50f, 70.f, 50.f },
             { "valve limit", Cat::World, 0.40f, 90.f, 40.f },
             { "valve tick", Cat::World, 0.15f, 200.f, 15.f },
+            { "lever bump", Cat::World, 0.90f, 55.f, 80.f },      // callers scale by speed
             { "button press", Cat::World, 0.40f, 140.f, 30.f },
             { "charger palm", Cat::World, 0.25f, 160.f, 25.f },
             { "charger tick", Cat::World, 0.25f, 200.f, 20.f },

@@ -430,11 +430,6 @@ namespace
             { "Trams hold you on slopes", RowKind::Toggle, "TramHoldRider", &bmvr::g_TramHoldRider, nullptr, 0, 0, 0, nullptr },
             { "Trams reverse smoothly in bends", RowKind::Toggle, "TramEaseTurn", &bmvr::g_TramEaseTurn, nullptr, 0, 0, 0, nullptr },
             { "Tram lever by hand", RowKind::Toggle, "PhysicalTramLever", &bmvr::g_PhysicalTramLever, nullptr, 0, 0, 0, nullptr },
-            { "Xen levers by hand", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },
-            { "Xen lever: length", RowKind::Number, "XenLeverLength", nullptr, &bmvr::g_XenLeverLength, 0.05f, 1.00f, 1.80f, "%.2fx" },
-            { "Xen lever: bump speed", RowKind::Number, "XenLeverBump", nullptr, &bmvr::g_XenLeverBumpCmS, 5.f, 5.f, 200.f, "%.0f cm/s" },
-            { "Xen lever: grip works too", RowKind::Toggle, "XenLeverGrab", &bmvr::g_XenLeverGrab, nullptr, 0, 0, 0, nullptr },
-            { "Xen lever: tips over after", RowKind::Number, "XenLeverTipCm", nullptr, &bmvr::g_XenLeverTipCm, 1.f, 5.f, 60.f, "%.0f cm" },
             // Carried prop throws (developer A/B rows, user 2026-12-15).
             { "Throw speed by prop weight", RowKind::Toggle, "ThrowByWeight", &bmvr::g_ThrowByWeight, nullptr, 0, 0, 0, nullptr },
             { "Thrown supply crates break", RowKind::Toggle, "ThrowBreaksCrates", &bmvr::g_ThrowBreaksCrates, nullptr, 0, 0, 0, nullptr },
@@ -447,10 +442,17 @@ namespace
             { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Grip a mounted gun's handles, trigger fires (vr_mounted_gun.h).
             { "Physical mounted guns", RowKind::Toggle, "PhysicalMountedGuns", &bmvr::g_PhysicalMountedGuns, nullptr, 0, 0, 0, nullptr },
+            // The long red Xen levers: bump them over, or grip them (vr_valves.cpp).
+            { "Physical Xen levers", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },
             // Grip a door handle, push it down, swing the door (vr_valves.cpp kDoorModels: lever-handle
             // doors, single or double, locked ones rattle). Player row, default on (user 2026-12-23).
             { "Physical doors", RowKind::Toggle, "PhysicalDoors", &bmvr::g_PhysicalDoors, nullptr, 0, 0, 0, nullptr },
             { "Use button opens doors too", RowKind::Toggle, "DoorUseButton", &bmvr::g_DoorUseButton, nullptr, 0, 0, 0, nullptr },
+            { "XEN LEVERS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Xen lever: length", RowKind::Number, "XenLeverLength", nullptr, &bmvr::g_XenLeverLength, 0.05f, 1.00f, 1.80f, "%.2fx" },
+            { "Xen lever: bump speed", RowKind::Number, "XenLeverBump", nullptr, &bmvr::g_XenLeverBumpCmS, 5.f, 5.f, 200.f, "%.0f cm/s" },
+            { "Xen lever: grip works too", RowKind::Toggle, "XenLeverGrab", &bmvr::g_XenLeverGrab, nullptr, 0, 0, 0, nullptr },
+            { "Xen lever: tips over after", RowKind::Number, "XenLeverTipCm", nullptr, &bmvr::g_XenLeverTipCm, 1.f, 5.f, 60.f, "%.0f cm" },
             // Physical doors tuning (developer rows, user 2026-12-18: the gun pushed weaker than hands / body).
             { "DOORS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Door push: hand strength", RowKind::Number, "DoorPushHand", nullptr, &bmvr::g_DoorPushHand, 0.1f, 0.f, 3.f, "%.1fx" },
@@ -1253,7 +1255,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PhysicalXenLevers", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
+            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
             "PropBodySlim",   // user 2026-12-22: developer toggle, off
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)

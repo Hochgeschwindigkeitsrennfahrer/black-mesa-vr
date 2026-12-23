@@ -1017,9 +1017,15 @@ namespace
         return true;
     }
 
-    // The lever handle a button / momentary button carries (kLeverModels).
+    // The lever handle a pivot / button / momentary button carries
+    // (kLeverModels); of several the one nearest to it (bm_c4a1b: two sticks
+    // on one pivot, one of them 1300 u off).
     void* LeverChildOf(Game* game, void* ent, const void* map, int* index = nullptr)
     {
+        Vector at{};
+        ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &at, 12);
+        void* found = nullptr;
+        float foundD = 1e18f;
         uint32_t h = 0xFFFFFFFFu;
         ReadBytes(ent, FieldOf(map, "m_hMoveChild", kFieldEHandle), &h, 4);
         for (int n = 0; n < 8 && h != 0xFFFFFFFFu; ++n)
@@ -1027,25 +1033,25 @@ namespace
             void* child = game->ServerEntityByIndex(static_cast<int>(h & Offsets::kEHandleEntryMask));
             const void* cm = child ? DataMapOf(child) : nullptr;
             if (!cm)
-                return nullptr;
+                return found;
             const char* model = nullptr;
             ReadBytes(child, FieldOf(cm, "m_ModelName", kFieldModelName), &model, 4);
-            for (const LeverModel& k : kLeverModels)
+            if (LeverModelOf(model) >= 0)
             {
-                bool hit = false;
-                BMVR_TRY { hit = model && std::strstr(model, k.name) != nullptr; }
-                __except (EXCEPTION_EXECUTE_HANDLER) { hit = false; }
-                if (hit)
+                Vector o{};
+                ReadBytes(child, FieldOf(cm, "m_vecAbsOrigin", kFieldPositionVector), &o, 12);
+                if (const float d = (o - at).LengthSqr(); !found || d < foundD)
                 {
+                    found = child;
+                    foundD = d;
                     if (index)
                         *index = static_cast<int>(h & Offsets::kEHandleEntryMask);
-                    return child;
                 }
             }
             h = 0xFFFFFFFFu;
             ReadBytes(child, FieldOf(cm, "m_hMovePeer", kFieldEHandle), &h, 4);
         }
-        return nullptr;
+        return found;
     }
 
     // The chain of a lever: ent = its pivot (world origin `pivot`, local angles `ang`), child = the
@@ -2629,6 +2635,7 @@ void VR::PhysicalValveServerTick(void* player)
                 l.door = d.index;
                 l.button = best;
                 l.child = static_cast<int>(childHandle & Offsets::kEHandleEntryMask);
+                LeverChildOf(m_Game, door, DataMapOf(door), &l.child);
                 for (const Lever& old : s_levers)
                     if (old.door == l.door && old.button == l.button && old.child == l.child)
                         l = old;   // keep the driving state
@@ -2644,6 +2651,13 @@ void VR::PhysicalValveServerTick(void* player)
                 l.xen = lr.xen;
                 if (lr.ok)
                     levers.push_back(l);
+                else if (LeverChildOf(m_Game, door, DataMapOf(door)))
+                {
+                    static int s_skipLogs = 0;
+                    if (s_skipLogs++ < 12)
+                        Game::logMsg("Physical lever: pivot %d (button %d, handle %d) has a lever handle but stays on Use: throw %.0f, model %d, grip %.0f out",
+                            l.door, l.button, l.child, lr.range, lr.model, lr.radius);
+                }
             }
         }
         // A stick lever no longer on the list (PhysicalXenLevers turned
@@ -4875,11 +4889,30 @@ void VR::PhysicalValveStep()
     // Xen stick levers: a hand (also one with a gun) or the held gun bumping
     // the stick the way it is thrown throws it (user 2026-12-23: they are
     // pushed away, not pulled). It must come from the near side and be clear
-    // of the stick before the next one.
+    // of the stick before the next one. Reaching to grip it is no bump: the
+    // hand must still be fast as its middle goes through the stick, and not
+    // hold the grip button.
     int bumpIndex = 0;
     {
+        // Along dir over the last ~0.05 s, against the body (cm/s): the speed now, not the reach's peak.
+        auto speedNow = [&](int h, const Vector& dir) {
+            const Sample& now = s_hist[h][(s_histN - 1) % 16];
+            const Sample* from = nullptr;
+            for (unsigned k = 1; k < 16 && k < s_histN; ++k)
+            {
+                const Sample& a = s_hist[h][(s_histN - 1 - k) % 16];
+                if (a.t < 0.0 || (from && now.t - a.t > 0.05))
+                    break;
+                from = &a;
+            }
+            if (!from || now.t < 0.0 || now.t - from->t < 0.002 || now.t - from->t > 0.25)
+                return 0.f;
+            return (now.p - from->p).Dot(dir) / static_cast<float>(now.t - from->t) / (m_VRScale > 1.f ? m_VRScale : 39.37f) * 100.f;
+        };
         static int s_bumpAt[kPushPoints] = {};         // stick this point touches
         static bool s_bumpReady[kPushPoints] = {};     // ... came at it from the side it is pushed from, not used up yet
+        static float s_bumpBest[kPushPoints] = {};     // ... its fastest through the stick so far, for the log
+        static int s_bumpLogs = 0;
         const bool off = IsMenuUp() || m_WeaponMenuOpen;
         for (int h = 0; h < kPushPoints; ++h)
         {
@@ -4908,26 +4941,31 @@ void VR::PhysicalValveStep()
                 }
             if (!at)
             {
+                if (s_bumpAt[h] && s_bumpReady[h] && s_bumpBest[h] > 0.f && s_bumpLogs++ < 60)
+                    Game::logMsg("Lever: %s went through pivot %d at %.0f cm/s, a bump needs %.0f", h == 0 ? "left hand" : h == 1 ? "right hand" : "gun",
+                        s_bumpAt[h], s_bumpBest[h], bmvr::g_XenLeverBumpCmS);
                 s_bumpAt[h] = 0;
+                s_bumpReady[h] = false;
                 continue;
             }
             if (s_bumpAt[h] != at->index)
             {
                 s_bumpAt[h] = at->index;
                 s_bumpReady[h] = at->bumpDeg != 0.f && side < 1.f;
+                s_bumpBest[h] = 0.f;
             }
-            if (!s_bumpReady[h] || at->bumpDeg == 0.f)
+            if (!s_bumpReady[h] || at->bumpDeg == 0.f || side < -0.5f)
                 continue;
-            const float cmS = fastestAlong(h, push) / (m_VRScale > 1.f ? m_VRScale : 39.37f) * 100.f;
+            if (h < 2 && m_LadderGrip[h].load(std::memory_order_acquire))
+                continue;
+            const float cmS = speedNow(h, push);
+            s_bumpBest[h] = std::max(s_bumpBest[h], cmS);
             if (cmS < bmvr::g_XenLeverBumpCmS)
                 continue;
             s_bumpReady[h] = false;
             bumpIndex = at->index;
-            if (h < 2)
-                Buzz(bmvr::haptics::Ev::HandKnock, role(h));
-            else
-                Buzz(bmvr::haptics::Ev::GunKnock, GunHandRole());
-            static int s_bumpLogs = 0;
+            Buzz(at->locked ? bmvr::haptics::Ev::ValveLocked : bmvr::haptics::Ev::LeverBump, h < 2 ? role(h) : GunHandRole(),
+                at->locked ? 1.f : std::clamp(cmS / 200.f, 0.7f, 1.f));
             if (s_bumpLogs++ < 60)
                 Game::logMsg("Lever: %s bumps pivot %d at %.0f cm/s (needs %.0f), %.1f u to the push side%s",
                     h == 0 ? "left hand" : h == 1 ? "right hand" : "gun", at->index, cmS, bmvr::g_XenLeverBumpCmS, side, at->locked ? ", LOCKED" : "");

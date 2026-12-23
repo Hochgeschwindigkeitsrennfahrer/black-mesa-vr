@@ -67,8 +67,10 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 - **Per-hand item holding and use.**
 - **Valves and power switches by hand (on by default):** grip a valve wheel and turn it with one or both hands,
   pull a power switch handle to throw it, or back again (General > Physical interactions). Long valves turn hand
-  over hand. Other levers (breakers, freezer doors, Xen's
-  stick levers) still work with the Use button for now.
+  over hand. Breakers, freezer doors and crane
+  levers work the same way.
+- **Xen's long levers by hand (beta, on by default):** give the lever a good shove with your hand or gun and it goes
+  over, or grip it and push. The Use button does not work on them then; turn off **Physical Xen levers** to get it back.
 - **Small buttons by finger (on by default):** point at a keypad, door or elevator button and push it; your index
   finger points by itself when you get close (same section, **Physical buttons**). Big buttons use the Use button.
 - **Doors by hand (beta, on by default):** press a door handle and swing the door open. The Use button does not open

@@ -71,9 +71,9 @@ HAND = None   # load_hand_tables(), set in main
 # the bm_c4a1c1 teleporter crystals the console buttons turn by script).
 RIG = re.compile(r'harrier|manta|boid|teleporter_focus')
 
-# Lever kinds the mod keeps on the game's Use for now (ReadLever).
+# Lever kinds the mod keeps on the game's Use for now (ReadLever), and those with their own row.
 LEVER_OFF = {}
-LEVER_DEV = {True: 'Xen stick lever: physical only with the developer row PhysicalXenLevers'}
+LEVER_DEV = {True: 'Xen stick lever: bump or grip, own beta row PhysicalXenLevers'}
 
 # ---------------------------------------------------------------- VPK / BSP reading
 def vpk_index(path):

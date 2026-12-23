@@ -725,7 +725,7 @@ namespace bmvr
     bool g_TramHoldRider = true;        // stock bug, flat too (user 2026-12-22)
     bool g_TramEaseTurn = true;         // stock snap (user 2026-12-23: view jitter working the lever in a bend)
     bool g_PhysicalTramLever = true;    // developer row, on for the headset check (new 2026-12-22)
-    bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until the bump is checked in the headset (built 2026-12-23)
+    bool g_PhysicalXenLevers = true;    // player row (beta), on by default (user 2026-12-23)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
     float g_CarryFlareScale = 0.75f;   // defaults = the user's headset tuning 2026-12-18 (flare editor; was 2026-12-07's); flare drawn at this size while carried (client model scale; stays after the throw)
     bool g_ThrowByWeight = true;       // A/B (user 2026-12-15: heavy props flew like cans)
@@ -740,7 +740,7 @@ namespace bmvr
     float g_CarryFlareGrip = -3.00f;   // point of the flare in the fist, units along it from its centre (- = bottom)
     float g_CarryFlareForward = 0.85f;   // flare moved along the hand's forward (units)
     float g_CarryFlareUp = 0.00f;   // flare moved along the hand's up (units)
-    float g_XenLeverBumpCmS = 25.f;   // Xen stick levers: a bump this fast throws them (user 2026-12-23: just a bump)
+    float g_XenLeverBumpCmS = 80.f;   // Xen stick levers: a bump this fast throws them (user 2026-12-23: a real bump, reaching to grip is none)
     bool g_XenLeverGrab = true;       // ... and the grip holds them too
     float g_XenLeverTipCm = 15.f;     // ... tipping over after this much hand travel (the full throw is 36+ cm)
     float g_XenLeverLength = 1.40f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-23: 1.2 was too small to reach)
