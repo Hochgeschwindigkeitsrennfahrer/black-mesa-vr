@@ -146,13 +146,14 @@ namespace FingerFit
     };
 
     // The post a handle stands on, from its mesh; h.o, the axes and the section are set. On a T bar the hand
-    // goes beside the post: side = which way along ez (+-1). kDoorLever: which way its leg into the door is.
+    // goes beside the post: side = which way along ez (+-1; 0 = on the middle, over the post, which then stops no
+    // finger; in between while the hand moves there). kDoorLever: which way its leg into the door is.
     inline void AddStand(Handle& h, float side)
     {
         auto tee = [&h, side](float post, float x, float y, float off) {
             h.along = side * off;
             h.o = h.o + h.ez * h.along;
-            h.post = post;
+            h.post = std::fabs(side) > 0.5f ? post : 0.f;
             h.postX = x;
             h.postY = y;
             h.postAt = -h.along;

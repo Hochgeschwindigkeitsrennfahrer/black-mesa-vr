@@ -5117,6 +5117,12 @@ void VR::PhysicalValveStep()
                     Buzz(v->xen && !v->locked ? bmvr::haptics::Ev::LeverBump : bmvr::haptics::Ev::ValveLocked, role(h));   // locked: it does not give; or thrown (a Xen stick knocks as from a bump)
                 if (v->tram)
                 {
+                    // One hand holds the bar in the middle; with both on it they go side by side (user 2026-12-23).
+                    const ValvePin& o = m_ValvePin[1 - h];
+                    const float to = o.valid && o.index == pin.index ? pin.barSide : 0.f;
+                    const float most = pin.barShiftT > 0.0 ? static_cast<float>(std::clamp(stepT - pin.barShiftT, 0.0, 0.1)) * 7.f : 0.f;
+                    pin.barShift += std::clamp(to - pin.barShift, -most, most);
+                    pin.barShiftT = stepT;
                     // (Weaker than the clunk still playing: SendHaptic drops it.)
                     if (const float rub = TramLever::TakeRub(h); rub > 0.f)
                         Buzz(bmvr::haptics::Ev::TramRub, role(h), rub);
@@ -5323,6 +5329,8 @@ void VR::PhysicalValveStep()
                     else
                         pin.barSide = (right.Dot(at->bar) >= 0.f) == (h == 1) ? 1.f : -1.f;
                 }
+                pin.barShift = at->tram && !(m_ValvePin[1 - h].valid && m_ValvePin[1 - h].index == at->index) ? 0.f : pin.barSide;
+                pin.barShiftT = 0.0;
                 pin.rimLine = at->lever ? 0.f : at->rimLine;
                 pin.rimOut = at->radius - at->rimLine;
                 pin.rimHalf = at->depth;
@@ -6470,7 +6478,7 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
             out.o = v3(grip);
             if (!yellow)
                 out.o = out.o + out.ex * 0.115f + out.ey * -0.03f;
-            FingerFit::AddStand(out, pin.barSide);
+            FingerFit::AddStand(out, pin.barShift);
             return true;
         }
         QAngle::AngleVectors(now.ang, &f, &r, &u);

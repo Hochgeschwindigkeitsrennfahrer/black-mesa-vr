@@ -1610,6 +1610,8 @@ public:
         int model = -1;       // lever: handle model (lever_tune)
         bool twist = false;   // knob: a twist console's bail handle (HandCtl), held by a fist, not pinched
         float barSide = 1.f;  // T bar on a post (trams, plunger): the glove holds it this way along its bar from the post
+        float barShift = 1.f; // tram bar: how far beside the post now (0 = one hand, on the middle; +-1 = both, side by side)
+        double barShiftT = 0.0;
         Vector pivot{};       // lever: pivot origin
         Vector hF{}, hR{}, hU{};   // lever: the handle prop's own axes at the server's last tick
         float rimLine = 0.f;  // wheel of a known model: the rim's centre line, how far it goes out from it, half its thickness
