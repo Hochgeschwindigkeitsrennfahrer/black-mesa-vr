@@ -130,6 +130,8 @@ namespace lever_tune
 
 struct Ray_t;
 class CTraceFilter;
+namespace FingerFit { struct Handle; }
+
 class VR
 {
 public:
@@ -1516,6 +1518,14 @@ public:
         ULONGLONG ms = 0;                  // written then; 0 = not at one
         Vector face{}, normal{}, tipLocal{};   // a point on the face, its normal (world), fingertip in the controller frame
     } m_FingerRecess[2];
+    // The fingertip / palm at a drawn button (buttonmodels zone; PhysicalButtonStep, m_ControllerMutex): the hand
+    // passes the button's Use box, and most button models have no collision, so the drawn hand went into them.
+    // How far it is moved back out this step (world), added after the wall check (UpdateFreeHandsSolid).
+    struct ButtonStop
+    {
+        ULONGLONG ms = 0;                  // written then; 0 = not at one
+        Vector face{}, normal{}, tipLocal{};   // as FingerRecess; tipLocal = the fingertip, or the palm's skin
+    } m_ButtonStop[2];
     // Charger (server = client entity index) this physical hand's palm rests on, 0 = none (charger haptics).
     std::atomic<int> m_ChargerPalm[2]{};
     // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
@@ -1598,7 +1608,11 @@ public:
         bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
         bool stick = false;   // lever: a stick handle (the axis runs along it)
         int model = -1;       // lever: handle model (lever_tune)
+        bool ownTune = false; // a twist console or slid handle (HandCtl): no finger-fit outline (GloveHandle)
         Vector pivot{};       // lever: pivot origin
+        Vector hF{}, hR{}, hU{};   // lever: the handle prop's own axes at the server's last tick
+        float rimLine = 0.f;  // wheel of a known model: the rim's centre line, how far it goes out from it, half its thickness
+        float rimOut = 0.f, rimHalf = 0.f;
         Vector leverOut0{}, leverBar0{};   // lever: handle arm (pivot -> grip, unit) and bar direction at the grab
         float leverOutLocal[3]{}, leverBarLocal[3]{};   // lever: the same in the handle prop's own axes
         Vector leverOut{}, leverBar{};     // lever: the same now (turned with the throw; lever_tune frame)
@@ -1618,6 +1632,7 @@ public:
         bool leverDraw = false;
         LeverChain chain;          // its handle on the pivot, from the server's last tick
         float leverAng = 0.f;      // the pivot angle the hand holds it at, at this tick
+        float leverAlong = 0.f;    // Xen stick: held this far along the stick from its grip point (units, + = to the tip)
         float leverLag = 0.f;      // log: the most the server's angle was behind that
         Vector leverAxis{}, leverLine{};   // world axis of the turn; the line the fist closes round now
         bool tram = false;         // a rail tram's speed lever (vr_tram.cpp; lever is set too): drawn from the tram as drawn
@@ -1657,6 +1672,7 @@ public:
     // The held door's pose for hand h as this draw shows it: from the frame's hand snapshot on
     // the render thread (multicore draws frame N while the game thread is on N+1), else now.
     bool HeldDoorForDraw(int h, HeldDoorPose& p) const;
+    bool GloveHandle(bool physicalLeft, FingerFit::Handle& out) const;
     // Doors drawn by the mod this frame (hooks.cpp SnapHeldDoor): the held one at the hand,
     // and one the hands moved, swinging on or pushed by the body, at the server's live
     // angle smoothed (not the game's interpolation ~0.1 s behind: let go, the door jumped
@@ -2754,6 +2770,11 @@ public:
     // Game thread: the world dot was drawn (tick). The overlay disc steps aside while it is fresh,
     // and comes back on its own if the sprite path stops (missing hook, material not found).
     std::atomic<DWORD> m_AimDotWorldDrawnMs{ 0 };
+    // Laser beam in the world (bmvr_beam_world, hooks.cpp DrawWorldBeam): its ends, whether it ends on a surface,
+    // and the angle of one eye pixel (radians); false = no beam now.
+    bool AimBeamWorld(Vector& start, Vector& end, bool& hit, float& pixelAngle) const;
+    // As m_AimDotWorldDrawnMs, for the beam: the overlay strip steps aside while it is fresh.
+    std::atomic<DWORD> m_AimBeamWorldDrawnMs{ 0 };
     // The line from an eye to the dot goes through the crossbow's scope lens (halfAngle = the glow's, radians).
     bool AimDotBehindScopeLens(const Vector& eye, const Vector& dot, float halfAngle) const;
     // AimDebug: the world dot's last point per eye (1 left, 2 right), for the overlay's lag log.

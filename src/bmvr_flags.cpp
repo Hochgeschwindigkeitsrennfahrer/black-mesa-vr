@@ -218,6 +218,15 @@ namespace bmvr
     float g_VrAimDotWorldContrast = 1.f;
     bool g_VrAimDotWorldSolid = true;
     float g_VrLaserWidth = 0.06f;
+    bool g_VrBeamWorld = false;
+    float g_VrBeamWorldCore = 0.35f;
+    float g_VrBeamWorldGlow = 0.3f;
+    float g_VrBeamWorldGlowSize = 10.f;
+    float g_VrBeamWorldHaze = 0.8f;
+    float g_VrBeamWorldHazeCm = 40.f;
+    float g_VrBeamWorldDust = 1.f;
+    float g_VrBeamWorldDustSize = 1.f;
+    float g_VrBeamWorldDrift = 1.f;
     float g_VrLaserStartForward = 0.f;
     bool g_AimDebug = false;
     bool g_AimHitLog = false;
@@ -324,6 +333,7 @@ namespace bmvr
     bool g_NoLowerAtFriendly = true;
     bool g_CrowbarHitDrawnBar = true;
     bool g_ThrowStroke = false;
+    bool g_SnarkIdleAlive = true;
     bool g_MuteFidgetSounds = true;
     // Optional features: off unless enabled in VR/config.txt.
     static bool g_ShoulderGestures = true;   // old switches, read only for the migration
@@ -545,6 +555,9 @@ namespace bmvr
     bool g_FlareLevel = true;
     bool g_SpriteLevel = true;
     bool g_ParticleLevel = true;
+    bool g_SpriteFace = true;
+    float g_SpriteFaceFrom = 24.f;
+    float g_GlowFaceMode = 1.f;
     bool g_ViewmodelFxCatchUp = true;
     bool g_LightCullEyeView = true;
     bool g_FlareSharedLayout = true;
@@ -1448,6 +1461,24 @@ namespace bmvr
                 oldLaserBeam = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0) ? 1 : 0;
             else if (std::strcmp(n, "VrLaserWidth") == 0)
                 g_VrLaserWidth = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorld") == 0)
+                g_VrBeamWorld = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrBeamWorldCore") == 0)
+                g_VrBeamWorldCore = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldGlow") == 0)
+                g_VrBeamWorldGlow = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldGlowSize") == 0)
+                g_VrBeamWorldGlowSize = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldHaze") == 0)
+                g_VrBeamWorldHaze = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldHazeCm") == 0)
+                g_VrBeamWorldHazeCm = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldDust") == 0)
+                g_VrBeamWorldDust = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldDustSize") == 0)
+                g_VrBeamWorldDustSize = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldDrift") == 0)
+                g_VrBeamWorldDrift = static_cast<float>(atof(val));
             else if (std::strcmp(n, "VrLaserStartForward") == 0)
                 g_VrLaserStartForward = static_cast<float>(atof(val));
             else if (std::strcmp(n, "AimDebug") == 0)
@@ -1723,6 +1754,8 @@ namespace bmvr
                 g_ScopeClipIdle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowStroke") == 0)
                 g_ThrowStroke = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SnarkIdleAlive") == 0)
+                g_SnarkIdleAlive = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MuteFidgetSounds") == 0)
                 g_MuteFidgetSounds = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MirrorBothEyes") == 0)
@@ -1890,6 +1923,12 @@ namespace bmvr
                 g_FlareLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "SpriteLevel") == 0)
                 g_SpriteLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SpriteFace") == 0)
+                g_SpriteFace = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SpriteFaceFrom") == 0)
+                g_SpriteFaceFrom = (std::min)(200.f, (std::max)(4.f, static_cast<float>(std::atof(val))));
+            else if (std::strcmp(n, "GlowFaceMode") == 0)
+                g_GlowFaceMode = std::atof(val) >= 0.5 ? 1.f : 0.f;
             else if (std::strcmp(n, "ParticleLevel") == 0)
                 g_ParticleLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "FlareEyeAxis") == 0)

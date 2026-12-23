@@ -1650,10 +1650,13 @@ void VR::UpdateFreeHandsSolid()
     QAngle ang[2]{};
     bool ok[2]{}, gunHeld = false, twoHand = false, pinned[2]{};
     FingerRecess recess[2];
+    ButtonStop button[2];
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         recess[0] = m_FingerRecess[0];
         recess[1] = m_FingerRecess[1];
+        button[0] = m_ButtonStop[0];
+        button[1] = m_ButtonStop[1];
         body = BodyOrigin();
         ok[0] = m_LeftControllerTrackingValid;
         ok[1] = m_PhysicalRightTrackingValid;
@@ -1760,7 +1763,25 @@ void VR::UpdateFreeHandsSolid()
                 left ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         QueryPerformanceCounter(&qpc1);
         QueryPerformanceFrequency(&qpcF);
-        const Vector drawn = m_FreeHandProxy[hnd].p;
+        Vector drawn = m_FreeHandProxy[hnd].p;
+        // The finger or palm on a drawn button (m_ButtonStop).
+        if (!atRecess && button[hnd].ms && GetTickCount64() - button[hnd].ms < 250)
+        {
+            const Vector& t = button[hnd].tipLocal;
+            const float in = (button[hnd].face - (drawn + f * t.x + r * t.y + u * t.z)).Dot(button[hnd].normal);
+            if (in > 0.f && in < 12.f)
+                drawn += button[hnd].normal * in;
+            static DWORD s_restMs[2];
+            static int s_restLogs = 0;
+            if (in > 0.5f && s_restLogs < 40 && GetTickCount() - s_restMs[hnd] > 2000)
+            {
+                ++s_restLogs;
+                s_restMs[hnd] = GetTickCount();
+                Game::logMsg("Physical button: drawn %s hand stays on the button's surface at (%.1f,%.1f,%.1f), facing (%.2f,%.2f,%.2f), the real one %.1f u further",
+                    left ? "left" : "right", button[hnd].face.x, button[hnd].face.y, button[hnd].face.z, button[hnd].normal.x,
+                    button[hnd].normal.y, button[hnd].normal.z, in);
+            }
+        }
         Vector d = drawn - ctrl;
         {
             std::lock_guard<std::mutex> lk(m_CollisionDbgMutex);

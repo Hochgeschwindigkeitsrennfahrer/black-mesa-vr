@@ -763,6 +763,22 @@ public:
     // client.dll camera-facing sprite quad (FUN_100821a0). cdecl, origin* +
     // width/height/color. Unique bytes: 53 8B DC 83 EC 08 83 E4 F0 83 C4 04 55 8B 6B 04
     static inline int kSpriteQuad = 0x745F0; // beta 27526170 (was 0x743D0)
+    // The mesh calls that function makes (read at 0x74A11..0x74E8E of build 27526170 and 0x747F1.. of 26768221, same
+    // slots and layout), used to draw a strip of our own; checked in its code before first use (SpriteQuadUsesMeshSlots).
+    static constexpr int kIMatRenderContext_GetDynamicMesh = 0xE0;   // (buffered, vertex override, index override, material)
+    static constexpr int kIMesh_SetPrimitiveType = 0x2C;             // 2 = triangles
+    static constexpr int kIMesh_Draw = 0x34;                         // (first index -1, count 0) = all
+    static constexpr int kIMesh_LockMesh = 0x48;                     // (vertices, indices, MeshDesc_t&)
+    static constexpr int kIMesh_UnlockMesh = 0x54;                   // (vertices, indices, MeshDesc_t&)
+    static constexpr int kMeshDesc_PositionStride = 0x00;
+    static constexpr int kMeshDesc_ColorStride = 0x10;
+    static constexpr int kMeshDesc_TexCoordStride = 0x18;
+    static constexpr int kMeshDesc_Position = 0x54;
+    static constexpr int kMeshDesc_Color = 0x64;
+    static constexpr int kMeshDesc_TexCoord = 0x6C;
+    static constexpr int kMeshDesc_FirstVertex = 0x9C;
+    static constexpr int kMeshDesc_Indices = 0xA4;
+    static constexpr int kMeshDesc_IndexSize = 0xB0;                 // 0 = nothing to write to
     // client.dll GetSpriteAxes (FUN_100e9380, SDK sprite.cpp): cdecl (type,
     // origin, angles, &forward, &right, &up), called by C_SpriteRenderer::
     // DrawSprite. Type 2 (VP_PARALLEL) copies CurrentViewForward/Right/Up.
