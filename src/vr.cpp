@@ -21213,7 +21213,9 @@ bool VR::UpdateShoulderGestures(bool paused)
     };
     // Not while both hands hold the gun. Weapon zones arm at once (a buzz on
     // entry): the grip squeeze is needed anyway, and a wait lost hurried grabs.
-    const bool rightOk = GunHandPhysTrackingValid() && !m_TwoHandActive;
+    // Nor at a lever, valve or knob: the squeeze grabs that (a low one is at the hip: it drew the crowbar too).
+    const bool rightOk = GunHandPhysTrackingValid() && !m_TwoHandActive
+        && !m_ValveTouch[GunHandIsLeft() ? 0 : 1].load(std::memory_order_acquire);
     const float rightGrip = PhysicalGripValue(GunHandIsLeft() ? 0 : 1);
     bool anyRightIn = false;
     // Long grip (g_DynamicHolsterLongSwap, user 2026-12-18): in a Dynamic
