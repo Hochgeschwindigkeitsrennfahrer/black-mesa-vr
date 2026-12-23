@@ -12,15 +12,21 @@
 //   1), and notes the player as the driver: the tram stops when its driver is
 //   left behind. The lever sets any speed in that range the same way, through
 //   the tram's own SetSpeedDirAccel / SetSpeedDir input.
+// - The yellow train (offline, stable 26768221 = beta 27526170): the T bar stands
+//   upright in a quadrant 5 u to the front and back of it; bar centre
+//   (18.77, -34.3, 86.15). It only drives forward (spawnflag 4), with the same
+//   steps and inputs; the lever stands still in flat play.
 // - Changing direction moves the tram's track pointer at once, so forward to
 //   back goes through a standstill (as it has to in flat play).
 #include "vr_tram.h"
+#include "vr_yellow_tram_model.h"
 #include "game.h"
 #include "offsets.h"
 #include "bmvr_flags.h"
 #include "bmvr_seh.h"
 #include "server_datamap.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -30,24 +36,39 @@ namespace
 {
     using namespace ServerDataMap;
 
-    using TramLever::kPivot;
-    constexpr float kArm = 10.2f;            // pivot to the bar's centre
-    constexpr float kRestDeg = 21.5f;        // the arm at rest, back from straight up
-    constexpr float kThrowDeg = 26.f;        // each way
+    struct Kind
+    {
+        const char* model;
+        Vector pivot;          // the lever's turning point, prop's frame (front = -y)
+        float arm;             // pivot to the bar's centre
+        float restDeg;         // the arm at rest, back from straight up
+        float throwDeg;        // each way
+        // Pinned (a hand on the lever): the player's middle no closer to the console
+        // than this, in the prop's frame. The box reaches 16 u, 22.6 with the tram at
+        // 45 deg (it never turns), and an uphill console tips ~9 u toward the player
+        // at 18 deg. Console faces: orange y -62, yellow -27.
+        float pinFrontY;
+        float middle;          // middle of the standing room, along the train entity
+        float floor;           // the player's height on the level floor, train entity's frame
+    };
+    const Kind kOrange{ TramLever::kModel, Vector(8.64f, -73.60f, 63.11f), 10.2f, 21.5f, 26.f, -36.f, -10.f, 6.7f };
+    const Kind kYellow{ TramLever::kYellowModel,
+        Vector(bmvr::kYellowLeverPivot[0], bmvr::kYellowLeverPivot[1], bmvr::kYellowLeverPivot[2]), 15.15f, 0.f, 22.f, -2.f, 87.f, 19.4f };
+    const Kind* KindOf(const char* model)
+    {
+        return !model ? nullptr : std::strstr(model, kOrange.model) ? &kOrange : std::strstr(model, kYellow.model) ? &kYellow : nullptr;
+    }
+
     constexpr float kReverse = 0.33f;        // full back = this share of the top speed (flat play's)
     constexpr float kNearHu = 192.f;
     constexpr float kLevelStick = 0.03f;     // a step holds on this far past the halfway point to the next
-    // Pinned (a hand on the lever): the player's middle no closer to the console
-    // than this, in the prop's frame (its front = -y). The console's face is at
-    // y -62, the box reaches 16 u, 22.6 with the tram at 45 deg (it never turns),
-    // and an uphill console tips ~9 u toward the player at 18 deg.
-    constexpr float kPinFrontY = -36.f;
     constexpr float kPinEaseHu = 40.f;       // stepped back to there at this speed (u/s); the view stays
     constexpr int kSfNoControl = 2, kSfForwardOnly = 4;   // SF_TRACKTRAIN_*
     constexpr int kPoseParam = 1;            // "turn_lever"
     constexpr int kHandleEntityMask = 0x1FFF;
 
-    struct Tram { int prop = 0, train = 0; };
+    struct Tram { int prop = 0, train = 0; const Kind* kind = &kOrange; };
+    std::atomic<bool> g_YellowMovable{ false };
 
     std::recursive_mutex g_Lock;
     // Server side, from ServerTick.
@@ -64,6 +85,14 @@ namespace
     Vector g_Hand[2]{};            // controller in the tram's frame
     bool g_HandOk[2] = { false, false };
     TramLever::Feel g_Feel[2] = { TramLever::Feel::None, TramLever::Feel::None };
+    // Haptics: grinding ticks by the way the lever goes, a clunk as it comes onto a
+    // speed step (where the step is, not halfway, where the speed changes).
+    constexpr float kRubStep = 0.05f;        // lever units between ticks: 6 mm of hand (orange 12 cm each way, yellow 15)
+    constexpr float kSpotIn = 0.03f, kSpotOut = 0.10f;   // on a step this close, off it again this far
+    constexpr int kNoSpot = -9;
+    float g_Rub[2] = { 0.f, 0.f };
+    float g_RubWay = 0.f;          // moved since the last tick
+    int g_Spot = kNoSpot;          // the step the lever is on
     float g_Drawn = 0.f;           // the lever as drawn, -1 (back) .. 1 (front)
     bool g_HaveDrawn = false;
     int g_DrawnProp = 0;
@@ -103,15 +132,51 @@ namespace
         const int l = lever < -0.5f ? -1 : static_cast<int>(std::max(0.f, lever) * 3.f + 0.5f);
         return std::clamp(l, g_ForwardOnly ? 0 : -1, 3);
     }
+    // The lever went from a to b (hands on it) in dt seconds.
+    void LeverFeel(float a, float b, float dt)
+    {
+        if (g_Spot != kNoSpot && fabsf(b - LevelLever(g_Spot)) > kSpotOut)
+            g_Spot = kNoSpot;
+        int hit = kNoSpot;
+        for (int l = g_ForwardOnly ? 0 : -1; l <= 3; ++l)
+        {
+            const float s = LevelLever(l);
+            const bool passed = (a < s && b >= s) || (a > s && b <= s);   // a quick pull goes over it in one frame
+            if (l != g_Spot && (passed || fabsf(b - s) < kSpotIn))
+                hit = l;
+        }
+        if (hit != kNoSpot)
+        {
+            g_Spot = fabsf(b - LevelLever(hit)) <= kSpotOut ? hit : kNoSpot;
+            g_RubWay = 0.f;
+            for (int h = 0; h < 2; ++h)
+                if (g_Held[h])
+                    g_Feel[h] = hit ? TramLever::Feel::Notch : TramLever::Feel::Neutral;
+            return;
+        }
+        g_RubWay += fabsf(b - a);
+        if (g_RubWay < kRubStep)
+            return;
+        g_RubWay = 0.f;
+        // Rust: no two spots alike, but the same spot always the same.
+        const float at = sinf(floorf(b / kRubStep) * 12.9898f) * 43758.547f;
+        const float rough = 0.65f + 0.5f * (at - floorf(at));
+        const float speed = dt > 0.001f ? fabsf(b - a) / dt : 0.f;       // lever units a second, 2 = a quick pull
+        const float rub = rough * std::clamp(0.75f + 0.25f * speed, 0.75f, 1.4f);
+        for (int h = 0; h < 2; ++h)
+            if (g_Held[h])
+                g_Rub[h] = rub;
+    }
     // Where a point in the tram's frame would put the lever (unclamped).
     float HandLever(const Vector& p)
     {
-        const float back = atan2f(p.y - kPivot.y, p.z - kPivot.z) * 57.29578f;
-        return (kRestDeg - back) / kThrowDeg;
+        const Kind& k = *g_Near.kind;
+        const float back = atan2f(p.y - k.pivot.y, p.z - k.pivot.z) * 57.29578f;
+        return (k.restDeg - back) / k.throwDeg;
     }
-    Vector ArmDir(float lever)
+    Vector ArmDir(const Kind& k, float lever)
     {
-        const float a = (kRestDeg - lever * kThrowDeg) / 57.29578f;
+        const float a = (k.restDeg - lever * k.throwDeg) / 57.29578f;
         return Vector(0.f, sinf(a), cosf(a));
     }
 
@@ -120,7 +185,7 @@ namespace
     {
         ent = index > 0 ? game->GetClientEntity(index) : nullptr;
         const char* model = ent ? game->GetEntityModelName(ent) : nullptr;
-        if (!model || !std::strstr(model, TramLever::kModel))
+        if (!KindOf(model))
             return false;
         // Through the game's getters: the prop hangs on the tram, its own fields are relative to it.
         const char* base = reinterpret_cast<const char*>(GetModuleHandleA("client.dll"));
@@ -234,9 +299,31 @@ namespace
     }
 }
 
+bool TramLever::PivotOf(const char* model, Vector& pivot)
+{
+    const Kind* k = KindOf(model);
+    if (!k)
+        return false;
+    pivot = k->pivot;
+    return true;
+}
+
+void TramLever::SetYellowMovable(bool on)
+{
+    g_YellowMovable.store(on, std::memory_order_release);
+}
+
+float TramLever::YellowTilt(int entity)
+{
+    std::lock_guard<std::recursive_mutex> lock(g_Lock);
+    return entity > 0 && g_On && g_HaveDrawn && g_DrawnProp == entity && g_Near.prop == entity && g_Near.kind == &kYellow
+        ? g_Drawn * kYellow.throwDeg : 0.f;
+}
+
 bool TramLever::Now(Game* game, Pose& p)
 {
     int prop = 0;
+    const Kind* kind = nullptr;
     float lever = 0.f;
     {
         std::lock_guard<std::recursive_mutex> lock(g_Lock);
@@ -244,7 +331,9 @@ bool TramLever::Now(Game* game, Pose& p)
             return false;
         prop = g_Near.prop;
         lever = g_Drawn;
+        kind = g_Near.kind;
         p.stuck = g_Stuck;
+        p.yellow = kind == &kYellow;
     }
     C_BaseEntity* ent = nullptr;
     Vector o{};
@@ -252,10 +341,10 @@ bool TramLever::Now(Game* game, Pose& p)
         return false;
     auto dir = [&](const Vector& v) { return p.hF * v.x - p.hR * v.y + p.hU * v.z; };
     p.index = prop;
-    p.pivot = o + dir(kPivot);
+    p.pivot = o + dir(kind->pivot);
     p.axis = p.bar = p.hF;
-    p.out = dir(ArmDir(lever));
-    p.grip = p.pivot + p.out * kArm;
+    p.out = dir(ArmDir(*kind, lever));
+    p.grip = p.pivot + p.out * kind->arm;
     return true;
 }
 
@@ -264,7 +353,8 @@ float TramLever::HandDist(int hand)
     std::lock_guard<std::recursive_mutex> lock(g_Lock);
     if (hand < 0 || hand > 1 || !g_HandOk[hand])
         return 1e9f;
-    return (g_Hand[hand] - (kPivot + ArmDir(g_Drawn) * kArm)).Length();
+    const Kind& k = *g_Near.kind;
+    return (g_Hand[hand] - (k.pivot + ArmDir(k, g_Drawn) * k.arm)).Length();
 }
 
 void TramLever::Grab(int hand)
@@ -272,6 +362,13 @@ void TramLever::Grab(int hand)
     std::lock_guard<std::recursive_mutex> lock(g_Lock);
     g_Held[hand] = g_NewGrab[hand] = true;
     g_Feel[hand] = Feel::None;
+    g_Rub[hand] = 0.f;
+    if (!g_Held[1 - hand])
+    {
+        const int l = NearestLevel(g_Drawn);
+        g_Spot = fabsf(g_Drawn - LevelLever(l)) <= kSpotOut ? l : kNoSpot;   // no clunk for the step it already stands on
+        g_RubWay = 0.f;
+    }
     g_TakenOver = false;
     Game::logMsg("Tram lever: %s hand on it (lever %.2f, tram set to %.0f %%%s)", hand == 0 ? "left" : "right", g_Drawn, g_Set * 100.f,
         g_Stuck ? ", controls off" : "");
@@ -303,25 +400,37 @@ TramLever::Feel TramLever::TakeFeel(int hand)
     return f;
 }
 
-C_BaseEntity* TramLever::Frame(Game* game, bool newPoses, const Vector& body, const Vector hands[2], const bool ok[2])
+float TramLever::TakeRub(int hand)
+{
+    std::lock_guard<std::recursive_mutex> lock(g_Lock);
+    const float r = g_Rub[hand];
+    g_Rub[hand] = 0.f;
+    return r;
+}
+
+C_BaseEntity* TramLever::Frame(Game* game, bool newPoses, const Vector& body, const Vector hands[2], const bool ok[2], float yawToCome)
 {
     int prop = 0;
+    const Kind* kind = nullptr;
     {
         std::lock_guard<std::recursive_mutex> lock(g_Lock);
         if (!g_On)
             return nullptr;
         prop = g_Near.prop;
+        kind = g_Near.kind;
     }
     C_BaseEntity* ent = nullptr;
     Vector o{}, f{}, r{}, u{};
     QAngle ang{};
-    if (!prop || !PoseArrayOk() || !ClientFrame(game, prop, ent, o, ang, f, r, u))
+    if (!prop || (kind == &kOrange && !PoseArrayOk()) || !ClientFrame(game, prop, ent, o, ang, f, r, u))
     {
         std::lock_guard<std::recursive_mutex> lock(g_Lock);
         g_HaveDrawn = false;
         return nullptr;
     }
     std::lock_guard<std::recursive_mutex> lock(g_Lock);
+    if (g_Near.prop != prop)
+        return nullptr;   // another tram since: next frame
     if (g_DrawnProp != prop)
     {
         g_DrawnProp = prop;
@@ -362,7 +471,17 @@ C_BaseEntity* TramLever::Frame(Game* game, bool newPoses, const Vector& body, co
             g_HandOk[h] = ok[h];
             if (!ok[h])
                 continue;
-            const Vector d = hands[h] - o;
+            Vector at = hands[h];
+            if (g_Held[h])
+            {
+                // The view turns after the tram with a delay, and the hands with it: in a
+                // bend a still hand swung over the lever and changed the speed back and forth.
+                const float a = yawToCome / 57.29578f, c = cosf(a), s = sinf(a);
+                const Vector b = at - body;
+                at.x = body.x + b.x * c - b.y * s;
+                at.y = body.y + b.x * s + b.y * c;
+            }
+            const Vector d = at - o;
             g_Hand[h] = Vector(d.Dot(f), -d.Dot(r), d.Dot(u));
             if (g_Held[h] && g_NewGrab[h])
             {
@@ -393,6 +512,7 @@ C_BaseEntity* TramLever::Frame(Game* game, bool newPoses, const Vector& body, co
         else if (n)
         {
             g_Drawn = std::clamp(want / n, g_ForwardOnly ? 0.f : -1.f, 1.f);
+            LeverFeel(was, g_Drawn, dt);
             // The lever follows the hand, the speed goes in steps; let go, the
             // lever eases to its step (rest).
             const int level = LevelAt(g_Drawn, g_Level);
@@ -401,9 +521,6 @@ C_BaseEntity* TramLever::Frame(Game* game, bool newPoses, const Vector& body, co
                 g_Level = level;
                 g_Ask = true;
                 g_AskSpeed = LevelSpeed(level);
-                for (int h = 0; h < 2; ++h)
-                    if (g_Held[h])
-                        g_Feel[h] = level ? Feel::Notch : Feel::Neutral;
             }
         }
         if (!n || g_Stuck)
@@ -411,10 +528,13 @@ C_BaseEntity* TramLever::Frame(Game* game, bool newPoses, const Vector& body, co
     }
     if (first)
     {
-        const Vector g = kPivot + ArmDir(g_Drawn) * kArm;
+        const Vector g = kind->pivot + ArmDir(*kind, g_Drawn) * kind->arm;
         const Vector w = o + f * g.x - r * g.y + u * g.z;
-        Game::logMsg("Tram lever: tram prop %d drawn by the mod, lever %.2f at (%.1f %.1f %.1f), tram yaw %.1f", prop, g_Drawn, w.x, w.y, w.z, ang.y);
+        Game::logMsg("Tram lever: tram prop %d (%s) drawn by the mod, lever %.2f at (%.1f %.1f %.1f), tram yaw %.1f", prop, kind->model, g_Drawn,
+            w.x, w.y, w.z, ang.y);
     }
+    if (kind == &kYellow)
+        return nullptr;   // its lever is turned as it is drawn (YellowTilt)
     WritePose(ent, g_Drawn);
     return first || fabsf(g_Drawn - was) > 0.001f ? ent : nullptr;
 }
@@ -422,7 +542,7 @@ C_BaseEntity* TramLever::Frame(Game* game, bool newPoses, const Vector& body, co
 void TramLever::AfterGamePose(void* clientEnt)
 {
     std::lock_guard<std::recursive_mutex> lock(g_Lock);
-    if (!g_On || !g_HaveDrawn || !g_DrawnProp || !g_Game)
+    if (!g_On || !g_HaveDrawn || !g_DrawnProp || !g_Game || g_Near.prop != g_DrawnProp || g_Near.kind != &kOrange)
         return;
     C_BaseEntity* ent = g_Game->GetClientEntity(g_DrawnProp);
     if (ent && ent == clientEnt)
@@ -457,7 +577,8 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
                 continue;
             C_BaseEntity* ce = game->GetClientEntity(i);
             const char* model = ce ? game->GetEntityModelName(ce) : nullptr;
-            if (!model || !std::strstr(model, kModel))
+            const Kind* kind = KindOf(model);
+            if (!kind || (kind == &kYellow && !g_YellowMovable.load(std::memory_order_acquire)))
                 continue;
             uint32_t parent = 0xFFFFFFFFu;
             if (!ReadAt(e, FindField(m, "m_hMoveParent", kFieldEHandle), parent) || parent == 0xFFFFFFFFu)
@@ -466,7 +587,7 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
             void* t = game->ServerEntityByIndex(ti);
             const void* tm = t ? DataMapOf(t) : nullptr;
             if (tm && DataMapChainHas(tm, "CFuncTrackTrain"))
-                g_Trams.push_back({ i, ti });
+                g_Trams.push_back({ i, ti, kind });
         }
         if (g_Trams.size() != s_logged)
         {
@@ -527,8 +648,14 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
     // Without acceleration the game keeps the wanted speed unsigned and the
     // speed itself changes at once: go by that.
     const bool accel = velType == 1;
-    auto share = [&]() { return std::clamp((accel ? desired : speed) / top, -1.f, 1.f); };
     const bool fresh = s_train != train;
+    // A level change forgets the wanted speed, the tram drives on: by its speed until one is set.
+    static bool s_forgot = false;
+    if (fresh)
+        s_forgot = desired == 0.f && fabsf(speed) > 1.f;
+    else if (desired != 0.f || fabsf(speed) <= 1.f)
+        s_forgot = false;
+    auto share = [&]() { return std::clamp((accel && !(s_forgot && desired == 0.f) ? desired : speed) / top, -1.f, 1.f); };
     if (fresh)
     {
         s_train = train;
@@ -610,6 +737,7 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
         ReadAt(train, Offsets::kServerTrackTrain_DesiredSpeed, desired);
         ReadAt(train, FindField(tm, "m_flSpeed", kFieldFloat), speed);
         s_desired = desired;
+        s_forgot = false;
         g_Set = share();
         static int s_logs = 0;
         if (s_logs++ < 80)
@@ -740,7 +868,14 @@ void TramLever::HoldRider(Game* game, void* player, bool walking)
     // 16) sits this much lower than its middle.
     const float corner = u.z > 0.5f ? 16.f * (fabsf(u.x) + fabsf(u.y)) / u.z : 16.f;
     const float lift = corner > 0.1f ? corner + 0.5f : 0.f;
-    static float s_rest = 6.7f;            // height on the level floor
+    const Kind& kind = game->ServerEntityByIndex(g_Near.train) == tram ? *g_Near.kind : kOrange;
+    static float s_rest = kOrange.floor;   // height on the level floor
+    static const Kind* s_restKind = &kOrange;
+    if (s_restKind != &kind)
+    {
+        s_restKind = &kind;
+        s_rest = kind.floor;
+    }
     static ULONGLONG s_leftMs = 0;
     // A hand on the lever: held to one place on the tram. The console wedged the
     // player's box in turns and on slopes (user 2026-12-22: shoved 6-18 u, walked
@@ -760,8 +895,8 @@ void TramLever::HoldRider(Game* game, void* player, bool walking)
         const float dt = wasPinned ? std::min(0.1f, (now - s_ms) / 1000.f) : 0.f;
         if (!wasPinned || g_PinProp != g_Near.prop)
             s_pin = on;
-        if (s_pin.y < kPinFrontY)
-            s_pin.y = std::min(kPinFrontY, s_pin.y + kPinEaseHu * dt);
+        if (s_pin.y < kind.pinFrontY)
+            s_pin.y = std::min(kind.pinFrontY, s_pin.y + kPinEaseHu * dt);
         Vector w = po + pf * s_pin.x - pr * s_pin.y + pu * on.z;
         const float z = (w - to).Dot(u);
         if ((z < s_rest + corner - 0.1f || z > s_rest + corner + 1.f) && fabsf(s_rest + lift - z) < 12.f)
@@ -807,14 +942,14 @@ void TramLever::HoldRider(Game* game, void* player, bool walking)
     {
         // Up off the tipping floor, and toward the middle of the tram, clear of
         // the console (or the railing, tipping the other way): 9 u does at 18 deg.
-        constexpr float kMiddle = -10.f, kBack = 2.f, kBackMax = 9.f;
+        constexpr float kBack = 2.f, kBackMax = 9.f;
         if (now - s_leftMs > 1000)
             s_backed = 0.f;
         s_leftMs = now;
         Vector put = s_at;
         if (s_backed < kBackMax)
         {
-            put.x += put.x > kMiddle ? -kBack : kBack;
+            put.x += put.x > kind.middle ? -kBack : kBack;
             s_backed += kBack;
         }
         put.z = std::max(put.z, s_rest + lift);
@@ -862,7 +997,8 @@ void TramLever::EaseTurn(Game* game, void* train)
     static ULONGLONG s_ms = 0;
     static float s_want[2]{}, s_off[2]{}, s_rate[2]{};   // pitch, yaw: wanted angle, offset still to go, its speed
     std::lock_guard<std::recursive_mutex> lock(g_Lock);
-    if (!bmvr::g_TramEaseTurn || !game || !train || !g_On || !g_Near.train || game->ServerEntityByIndex(g_Near.train) != train)
+    // The yellow train never reverses, and at its speed a plain bend turns more than kJumpDeg a tick.
+    if (!bmvr::g_TramEaseTurn || !game || !train || !g_On || !g_Near.train || g_Near.kind != &kOrange || game->ServerEntityByIndex(g_Near.train) != train)
         return;
     const void* tm = DataMapOf(train);
     const int velOff = tm ? FindField(tm, "m_vecAngVelocity", kFieldVector) : -1;

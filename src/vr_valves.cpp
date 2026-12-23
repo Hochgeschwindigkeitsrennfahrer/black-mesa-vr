@@ -764,7 +764,8 @@ namespace
     constexpr int kGunTuneIndex = 14;          // lever_tune model index of the 50cal's handles (vr_mounted_gun.h)
     constexpr float kGunReleaseHu = 30.f;      // as kReleaseHu: the gun turns slower than a quick hand (45-60 deg/s)
     constexpr int kTramTuneIndex = 15;         // lever_tune model index of the rail tram's lever (vr_tram.h)
-    constexpr int kDoorTuneBase = 16;          // lever_tune model index of kDoorModels[0] (after kLeverModels)
+    constexpr int kYellowTramTuneIndex = 16;   // ... and of the yellow train's
+    constexpr int kDoorTuneBase = 17;          // lever_tune model index of kDoorModels[0] (after kLeverModels)
     constexpr float kDoorGrabHu = 8.f;         // hand this close to a handle's grip point grabs it
     constexpr float kDoorLatchDeg = 2.f;       // door this close to shut with the handle up: latches
     constexpr float kPushBarBodyDeg = 15.f;    // push-bar door open this far (by a hand): the body may shove it further open
@@ -3930,7 +3931,7 @@ void VR::PhysicalValveStep()
         ValveInfo vi;
         vi.index = t.index;
         vi.tram = vi.lever = true;
-        vi.model = kTramTuneIndex;
+        vi.model = t.yellow ? kYellowTramTuneIndex : kTramTuneIndex;
         vi.origin = t.pivot;
         vi.axis = t.axis;
         vi.grip = t.grip;
@@ -4347,13 +4348,24 @@ void VR::PhysicalValveStep()
                 if (buzz == pin.index)
                     Buzz(bmvr::haptics::Ev::ValveLocked, role(h));   // locked: it does not give
                 if (v->tram)
+                {
+                    // (Weaker than the clunk still playing: SendHaptic drops it.)
+                    if (const float rub = TramLever::TakeRub(h); rub > 0.f)
+                        Buzz(bmvr::haptics::Ev::TramRub, role(h), rub);
                     switch (TramLever::TakeFeel(h))
                     {
-                    case TramLever::Feel::Notch: Buzz(bmvr::haptics::Ev::ValveTick, role(h)); break;
-                    case TramLever::Feel::Neutral: Buzz(bmvr::haptics::Ev::ValveLimit, role(h)); break;
+                    case TramLever::Feel::Notch:
+                        Buzz(bmvr::haptics::Ev::TramNotch, role(h));
+                        BuzzLater(90, bmvr::haptics::Ev::TramNotch, role(h), 0.4f, 0.5f);   // the handle settling
+                        break;
+                    case TramLever::Feel::Neutral:
+                        Buzz(bmvr::haptics::Ev::TramStop, role(h));
+                        BuzzLater(110, bmvr::haptics::Ev::TramNotch, role(h), 0.4f, 0.5f);
+                        break;
                     case TramLever::Feel::Locked: Buzz(bmvr::haptics::Ev::ValveLocked, role(h)); break;
                     default: break;
                     }
+                }
                 float radius = 0.f, along = 0.f;
                 const Vector cur = planeDir(*v, world[h], radius, along);
                 if ((radius > 1.f || pin.knob) && !v->door && !v->tram && !v->gun)   // doors: their own swing above (sent absolute)
@@ -5235,7 +5247,8 @@ C_BaseEntity* VR::TramLeverFrame(bool newPoses)
     if (newPoses)
         for (int h = 0; h < 2; ++h)
             ok[h] = DrawHandWorld(h, hand[h]);
-    C_BaseEntity* changed = TramLever::Frame(m_Game, newPoses, BodyOrigin(), hand, ok);
+    C_BaseEntity* changed = TramLever::Frame(m_Game, newPoses, BodyOrigin(), hand, ok,
+        m_RideYawPending.load(std::memory_order_acquire));
     if (TramLever::Pose p; newPoses && bmvr::g_TramTrace >= 1.f && TramLever::Now(m_Game, p))
     {
         bmvr::g_TramTrace -= 1.f;
@@ -5703,9 +5716,11 @@ namespace lever_tune
     const char* Name(int model)
     {
         constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
-        static_assert(n <= kGunTuneIndex && kGunTuneIndex < kTramTuneIndex && kTramTuneIndex < kDoorTuneBase, "kDoorTuneBase must stay past kLeverModels");
+        static_assert(n <= kGunTuneIndex && kGunTuneIndex < kTramTuneIndex && kYellowTramTuneIndex < kDoorTuneBase, "kDoorTuneBase must stay past kLeverModels");
         if (model == kTramTuneIndex)
             return TramLever::kModel;
+        if (model == kYellowTramTuneIndex)
+            return TramLever::kYellowModel;
         if (model == kGunTuneIndex)
             return MountedGun::kTuneName;
         if (model >= kDoorTuneBase && model < kDoorTuneBase + kDoorModelCount)
@@ -5737,7 +5752,7 @@ namespace lever_tune
         // bar); rust_heavy_door and bs_metaldoor01 get their own key to tune.
         if (name && (!strcmp(name, "door01_left.mdl") || !strcmp(name, "rust_heavy_door_001a.mdl") || !strcmp(name, "bs_metaldoor01.mdl")))
             return Grip{ -1.f, -1.f, -1.5f, 0.f, 0.f, 0.35f, 0.65f, 25.f, -0.5f, 0.f, 0.f, 0.f };   // door lever handle (user's headset tuning 2026-12-18, both faces)
-        if (name && !strcmp(name, TramLever::kModel))
+        if (name && (!strcmp(name, TramLever::kModel) || !strcmp(name, TramLever::kYellowModel)))
             return Grip{ 0.f, -1.5f, 0.f, 0.f, 20.f, 0.30f, 0.10f, 30.f };   // rail tram lever (user's headset tuning 2026-12-22)
         return Grip{};
     }
@@ -5752,6 +5767,7 @@ namespace lever_tune
         for (const DoorModel& dm : kDoorModels)
             g_Grip[dm.tune] = Builtin(dm.tune);
         g_Grip[TramLever::kModel] = Builtin(TramLever::kModel);
+        g_Grip[TramLever::kYellowModel] = Builtin(TramLever::kYellowModel);
         g_Grip[MountedGun::kTuneName] = Builtin(MountedGun::kTuneName);
         std::ifstream in(Path());
         std::string line;
@@ -6507,11 +6523,12 @@ namespace
         if (ClassIs(map, "CItem_HealthCharger") || ClassIs(map, "CItem_SuitCharger"))
             return ReadBox(ent, map, b, kChargerMaxHu);
         const char* model = nullptr;
+        Vector pivot{};
         if (!ServerDataMap::DataMapChainHas(map, "CBasePropTrain") || !ReadBytes(ent, FieldOf(map, "m_ModelName", kFieldModelName), &model, 4)
-            || !model || SafeString(model).find(TramLever::kModel) == std::string::npos || !ReadBox(ent, map, b, 1e6f))
+            || !model || !TramLever::PivotOf(SafeString(model).c_str(), pivot) || !ReadBox(ent, map, b, 1e6f))
             return false;
         // The lever, not the prop's box: that is the whole tram, railings too.
-        const float at[3] = { TramLever::kPivot.x, TramLever::kPivot.y, TramLever::kPivot.z };
+        const float at[3] = { pivot.x, pivot.y, pivot.z };
         for (int k = 0; k < 3; ++k)
         {
             b.mn[k] = at[k] - 4.f;

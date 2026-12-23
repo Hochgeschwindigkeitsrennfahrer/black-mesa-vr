@@ -1372,7 +1372,7 @@ namespace bmvr
     // Physical levers (player row, default on; own toggle since
     // 2026-12-08): lever handles pulled by hand.
     extern bool g_PhysicalLevers;
-    // With physical levers: the orange rail trams' speed lever too (developer row, default on; vr_tram.cpp, 2026-12-22).
+    // With physical levers: the rail trams' speed lever too, orange and yellow (developer row, default on; vr_tram.cpp, 2026-12-22).
     extern bool g_PhysicalTramLever;
     // Mounted guns (50cal, TOW) held by their handles with the grip buttons (player row, beta, default on;
     // vr_mounted_gun.h): a trigger fires, the barrel goes with the hands. Off = triggers hold, alt-fire shoots.
