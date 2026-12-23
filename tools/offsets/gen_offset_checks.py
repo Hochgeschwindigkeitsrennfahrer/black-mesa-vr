@@ -104,7 +104,7 @@ MODULES = {
     'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_GetVelocity_VPhysics'
         ' kCPhysicsObject_IsMoveable_VPhysics kCPhysicsObject_GetMass_VPhysics kCPhysicsObject_ApplyForceOffset_VPhysics',
     'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva kStudioCacheVertexDataRva',
-    'studiorender': 'kStudioRenderLoadModelRva',
+    'studiorender': 'kStudioRenderLoadModelRva kStudioRenderAddDecalRva',
 }
 # Vtable slot constants: 'module class object-offset unit': names. unit = 4 when the constant is a byte
 # offset (0x9C), 1 when it is an index. Trace a new one with vtable_slots.py first.

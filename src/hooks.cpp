@@ -21,6 +21,7 @@
 #include "vr.h"
 #include "offsets.h"
 #include "vr_tram.h"
+#include "vr_yellow_tram_model.h"
 
 // Diagnostic: DXVK logs every draw while this is set (BM deferred-light pass in a pass trace).
 extern "C" volatile int g_BmvrD3dDrawTrace = 0;
@@ -2690,6 +2691,112 @@ namespace
         return true;
     }
 
+    // The yellow rail train with its lever on a bone of its own (src/vr_yellow_tram_model.h).
+    // Header copies: two, so draws still queued with the last one stay good while the model loads again.
+    alignas(16) uint8_t g_YellowHdr[2][bmvr::kYellowTramCopyBytes]{};
+    std::atomic<uint8_t*> g_YellowCopy{ nullptr };       // null = its mesh is the stock one
+    using StudioAddDecalFn = void(__thiscall*)(void* self, void* handle, void* hdr, void* bones, const void* ray, const void* up,
+        void* material, float radius, int body, int noPokeThru, int maxLod);
+    StudioAddDecalFn g_OrigStudioAddDecal = nullptr;
+
+    bool SehIsYellowTram(const void* studioHdr)
+    {
+        BMVR_TRY { return bmvr::IsStockYellowTram(static_cast<const uint8_t*>(studioHdr)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    bool SehBuildYellowTram(const void* hdr, const uint8_t* vvd, const void* vtx, uint8_t* out, std::vector<uint8_t>* vtxOut, const char** why)
+    {
+        BMVR_TRY { return bmvr::BuildYellowTram(static_cast<const uint8_t*>(hdr), vvd, static_cast<const uint8_t*>(vtx), out, *vtxOut, why); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { *why = "fault reading it"; return false; }
+    }
+
+    // What LoadModel noted in the header it was given (flags from the materials) goes to the game's own too.
+    bool SehYellowFlagsBack(uint8_t* hdr, const uint8_t* copy)
+    {
+        constexpr int kFlags = 152, kStaticProp = 0x10;
+        BMVR_TRY
+        {
+            int own = 0, noted = 0;
+            std::memcpy(&own, hdr + kFlags, 4);
+            std::memcpy(&noted, copy + kFlags, 4);
+            own = noted | (own & kStaticProp);
+            std::memcpy(hdr + kFlags, &own, 4);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    bool LoadYellowTram(void* ecx, void* studioHdr, void* vtx, void* hwData, bool& result)
+    {
+        if (!SehIsYellowTram(studioHdr))
+            return false;
+        g_YellowCopy.store(nullptr, std::memory_order_release);
+        TramLever::SetYellowMovable(false);
+        static int s_slot = 0;
+        s_slot ^= 1;
+        uint8_t* copy = g_YellowHdr[s_slot];
+        std::vector<uint8_t> mesh;
+        const char* why = "decal hook missing";
+        const uint8_t* vvd = g_OrigStudioAddDecal ? SehCacheVertexData(studioHdr) : nullptr;
+        if (g_OrigStudioAddDecal && !vvd)
+            why = "no vertex data";
+        if (!vvd || !SehBuildYellowTram(studioHdr, vvd, vtx, copy, &mesh, &why))
+        {
+            Game::logMsg("WARNING: yellow train: lever left as it is (%s); that train stays on the game's controls. Please report this.", why);
+            return false;
+        }
+        result = g_OrigStudioLoadModel(ecx, copy, mesh.data(), hwData);
+        if (result && SehYellowFlagsBack(static_cast<uint8_t*>(studioHdr), copy))
+        {
+            g_YellowCopy.store(copy, std::memory_order_release);
+            TramLever::SetYellowMovable(true);
+        }
+        Game::logMsg("Yellow train: lever on its own bone: %s", result ? "ok" : "LoadModel refused it");
+        return true;
+    }
+
+    // The two-bone header for a draw or decal of the yellow train, else null.
+    uint8_t* YellowCopyFor(const void* studioHdr)
+    {
+        uint8_t* copy = g_YellowCopy.load(std::memory_order_acquire);
+        if (!copy || !studioHdr)
+            return nullptr;
+        BMVR_TRY
+        {
+            // Checksum first: this runs for every model drawn.
+            if (std::memcmp(static_cast<const uint8_t*>(studioHdr) + 8, copy + 8, 4) != 0)
+                return nullptr;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+        return SehIsYellowTram(studioHdr) ? copy : nullptr;
+    }
+
+    void __fastcall StudioAddDecalHook(void* ecx, void* edx, void* handle, void* hdr, void* bones, const void* ray, const void* up,
+        void* material, float radius, int body, int noPokeThru, int maxLod)
+    {
+        (void)edx;
+        if (uint8_t* copy = bones ? YellowCopyFor(hdr) : nullptr)
+        {
+            // The queued call keeps only the pointer: a ring, far longer than one frame's hits.
+            static float s_ring[256][2][3][4];
+            static std::atomic<unsigned> s_next{ 0 };
+            float (&two)[2][3][4] = s_ring[s_next.fetch_add(1, std::memory_order_relaxed) % 256];
+            float body0[3][4];
+            std::memcpy(body0, bones, sizeof(body0));
+            bmvr::YellowTramBones(body0, 0.f, two);
+            hdr = copy;
+            bones = two;
+            static bool s_told = false;
+            if (!s_told)
+            {
+                s_told = true;
+                Game::logMsg("Yellow train: first bullet mark on it");
+            }
+        }
+        g_OrigStudioAddDecal(ecx, handle, hdr, bones, ray, up, material, radius, body, noPokeThru, maxLod);
+    }
+
     bool __fastcall StudioLoadModelHook(void* ecx, void* edx, void* studioHdr, void* vtx, void* hwData)
     {
         (void)edx;
@@ -2712,6 +2819,8 @@ namespace
         if (studioHdr && vtx && hwData && LoadModelWithClippedArms(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         if (studioHdr && vtx && hwData && LoadLabConsole(ecx, studioHdr, vtx, hwData, loaded))
+            return loaded;
+        if (studioHdr && vtx && hwData && LoadYellowTram(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         return g_OrigStudioLoadModel(ecx, studioHdr, vtx, hwData);
     }
@@ -2758,6 +2867,18 @@ static void InstallShotgunBoltPatch()
         Game::noteMissingOffset("studiorender LoadModel (shotgun handle moves with the pump)");
         return;
     }
+    // Before LoadModel: the yellow train is only changed with this one on.
+    static const unsigned char kDecal[] = { 0x55, 0x8B, 0xEC, 0x51, 0x53, 0x56, 0x57, 0xFF, 0x75, 0x1C, 0x89, 0x4D, 0xFC, 0xE8 };
+    auto* decal = reinterpret_cast<unsigned char*>(sr + Offsets::kStudioRenderAddDecalRva);
+    bool decalMatch = false;
+    BMVR_TRY { decalMatch = std::memcmp(decal, kDecal, sizeof(kDecal)) == 0; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { decalMatch = false; }
+    if (!decalMatch)
+        Game::noteMissingOffset("studiorender AddDecal (yellow train lever)");
+    else if (!HookOrNote(decal, reinterpret_cast<void*>(&StudioAddDecalHook), &g_OrigStudioAddDecal,
+            "studiorender AddDecal (yellow train lever)"))
+        g_OrigStudioAddDecal = nullptr;
+    Game::logMsg("Yellow train: studiorender AddDecal hook %s", g_OrigStudioAddDecal ? "on" : "FAILED (its lever stays still)");
     const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&StudioLoadModelHook), &g_OrigStudioLoadModel,
             "studiorender LoadModel (shotgun handle moves with the pump)");
     Game::logMsg("Shotgun bolt: studiorender LoadModel hook %s", ok ? "on" : "FAILED");
@@ -16041,7 +16162,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         m_VR->PhysicalValveServerTick(serverPlayer);
         TramLever::HoldRider(m_Game, serverPlayer, (m_VR->HeldButtons() & IN_JUMP) != 0
             || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f);
-        TramLever::ServerTick(m_Game, serverPlayer, bmvr::g_PhysicalLevers && bmvr::g_PhysicalTramLever);
+        TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever);
         m_VR->PhysicalCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();
         m_VR->PhysicalButtonServerTick(serverPlayer);
@@ -16091,10 +16212,10 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         m_VR->m_LadderTouch[0].store(false, std::memory_order_release);
         m_VR->m_LadderTouch[1].store(false, std::memory_order_release);
     }
-    // Hands only (PhysicalLadders without LadderStickClimb): no stick mount
+    // Hands only (LaddersBy 0): no stick mount
     // assist and no stick climbing; walking into a ladder does not mount it
     // either (sv_ladder_useonly, VR::SyncLadderUseOnly).
-    const bool ladderHandsOnly = bmvr::g_PhysicalLadders && !bmvr::g_LadderStickClimb;
+    const bool ladderHandsOnly = bmvr::LaddersByHand() && !bmvr::LaddersByStick();
     const bool ladderMode = ladderBase
         && (physLadderOn || (!ladderHandsOnly && m_VR->LadderMode(ladderBits, onLadder, &ladderMountYaw)));
     // Hands only: on a ladder the stick never climbs, also when the hand
@@ -16603,7 +16724,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     // 2026-11-20): hands-only climbing drops it there too; letting go with
     // both hands still gets off (the drop's IN_USE comes from
     // applyLadderButtons below).
-    if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::g_PhysicalLadders && !bmvr::g_LadderStickClimb && onLadderNow)
+    if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::LaddersByHand() && !bmvr::LaddersByStick() && onLadderNow)
     {
         if (!s_ladderUseLogged)
             Game::logMsg("Ladder: Use on the ladder dropped (hands-only ladders: let go with both hands to get off)");
@@ -16623,7 +16744,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         s_carryUseSwallow = false;
     if (s_carryUseSwallow)
         cmd->buttons &= ~IN_USE;
-    if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::g_PhysicalLadders && !bmvr::g_LadderStickClimb
+    if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::LaddersByHand() && !bmvr::LaddersByStick()
         && !onLadderNow && !m_VR->m_LadderMountActive.load(std::memory_order_relaxed)
         && m_Game->m_EngineTrace && m_VR->m_SetupOrigin.LengthSqr() > 1.f)
     {
@@ -19060,7 +19181,21 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             if (isViewmodel && t_VmCullFlipped && g_MatCtx)
                 SetViewmodelCullMode(g_MatCtx, 1);
             const long long t0 = g_Cost.active ? QpcNow() : 0;
-            hkDrawModelExecute.fOriginal(ecx, state, *infoToDraw, bonesToDraw);
+            DrawModelStateLite* yellow = !isViewmodel && bonesToDraw ? static_cast<DrawModelStateLite*>(state) : nullptr;
+            uint8_t* yellowCopy = yellow ? YellowCopyFor(yellow->studioHdr) : nullptr;
+            if (yellowCopy)
+            {
+                // The yellow train: its lever's bone too (copied by the draw, as any bones).
+                unsigned char* const own = yellow->studioHdr;
+                float body0[3][4], two[2][3][4];
+                std::memcpy(body0, bonesToDraw, sizeof(body0));
+                bmvr::YellowTramBones(body0, TramLever::YellowTilt(entityIndex), two);
+                yellow->studioHdr = yellowCopy;
+                hkDrawModelExecute.fOriginal(ecx, state, *infoToDraw, two);
+                yellow->studioHdr = own;
+            }
+            else
+                hkDrawModelExecute.fOriginal(ecx, state, *infoToDraw, bonesToDraw);
             if (isViewmodel)
                 WetBlood::DrawAfter(hkDrawModelExecute.fOriginal, ecx, state, *infoToDraw, bonesToDraw);
             if (g_Cost.active)
@@ -20871,7 +21006,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
         "558BEC83EC185356578BF98B87D80A00000B87DC0A00000B87E00A0000A820",
         &dBmPlayerUse, "server BM PlayerUse", IfMoved::Skip,
         "pointed carry and free-hand Use off");
-    // Physical valves / levers without the Use button (ValveUseButton off):
+    // Physical valves / levers without the Use button (ValvesBy / LeversBy 0):
     // their ObjectCaps lose the Use bits (VR::ValveObjectCaps).
     if (server && !hkButtonObjectCaps.pTarget)
     {
@@ -21118,7 +21253,7 @@ int __fastcall Hooks::dButtonObjectCaps(void* ecx, void* edx)
 {
     (void)edx;
     const int caps = hkButtonObjectCaps.fOriginal ? hkButtonObjectCaps.fOriginal(ecx) : 0;
-    return VR::ValveObjectCaps(ecx, caps);
+    return VR::ButtonObjectCaps(ecx, VR::ValveObjectCaps(ecx, caps));
 }
 
 int __fastcall Hooks::dMomentaryObjectCaps(void* ecx, void* edx)

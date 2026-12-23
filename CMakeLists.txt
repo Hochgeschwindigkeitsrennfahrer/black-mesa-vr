@@ -49,6 +49,7 @@ set(BMVR_SOURCES
   src/vr_mirror_camera.cpp
   src/vr_valves.cpp
   src/vr_tram.cpp
+  src/vr_yellow_tram_model.cpp
   src/vr_mounted_gun.cpp
   src/vr_test_session.cpp
   src/vr_carry.cpp

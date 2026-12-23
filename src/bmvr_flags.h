@@ -519,7 +519,6 @@ namespace bmvr
     extern bool g_FlashlightOnSquare;    // left Square toggles the flashlight (replaces previous weapon)
     extern float g_FrameCapMode;         // fps_max: 0 = game's own, 1 = headset rate + 10, 2 = 2x headset rate
     extern bool g_VrHandThrow;           // frag leaves the hand at the hand's speed (Lambda1VR-style throw)
-    extern float g_MountedGunGain;       // mounted gun: barrel turn per degree of hand swing around the mount (1 = handle stays in the hand)
     extern float g_SnarkThrowScale;      // snark hand throw: x this on top of the frag throw speed
     extern float g_ThrowScale;           // hand speed x 2/3 x this, capped at 1500 u/s (Lambda1VR vr_throw_scale)
     extern bool g_VrSkipScreenEffects;   // skip env_screeneffect overlays (stun / intro blur) in VR
@@ -1362,34 +1361,32 @@ namespace bmvr
     // ~0.15 s); both hands on the gun cut it to 30 % (pistol grip 50 %).
     // Off by default (user A/B). Strength scales every weapon's kick.
     extern bool g_VrRecoil;
-    // Physical ladders: grip a ladder with either hand and pull/push to
-    // climb (the stick still climbs too). On by default.
-    extern bool g_PhysicalLadders;
+    // How each interaction is worked (panel rows "Ladders", "Valves", "Levers",
+    // "Doors", "Buttons"; user 2026-12-23): 0 = by hand only, 1 = both, 2 = the
+    // game's way (Use button; ladders: the stick). By hand takes Use away only
+    // where a hand can do it: other buttons and doors keep it.
+    extern float g_LaddersBy, g_ValvesBy, g_LeversBy, g_DoorsBy, g_ButtonsBy;
+    inline bool HandOnlyMode(float by) { return by < 0.5f; }
+    // Physical ladders: grip a ladder with either hand and pull/push to climb.
+    inline bool LaddersByHand() { return g_LaddersBy < 1.5f; }
+    inline bool LaddersByStick() { return g_LaddersBy > 0.5f; }   // the stick mounts (walk-on, mount assist) and climbs; else sv_ladder_useonly
+    inline bool ValvesByHand() { return g_ValvesBy < 1.5f; }
+    inline bool LeversByHand() { return g_LeversBy < 1.5f; }
+    inline bool DoorsByHand() { return g_DoorsBy < 1.5f; }
+    inline bool ButtonsByHand() { return g_ButtonsBy < 1.5f; }
     // Physical valves (player row, default on): grip a valve wheel
     // (momentary_rot_button) with either hand and turn it by hand; wheels
     // that spin back need a hand on them (two hands to re-grip).
-    extern bool g_PhysicalValves;
     // Physical levers (player row, default on; own toggle since
     // 2026-12-08): lever handles pulled by hand.
-    extern bool g_PhysicalLevers;
-    // With physical levers: the orange rail trams' speed lever too (developer row, default on; vr_tram.cpp, 2026-12-22).
+    // With physical levers: the rail trams' speed lever too, orange and yellow (developer row, default on; vr_tram.cpp, 2026-12-22).
     extern bool g_PhysicalTramLever;
-    // Mounted guns (50cal, TOW) held by their handles with the grip buttons (player row, beta, default on;
-    // vr_mounted_gun.h): a trigger fires, the barrel goes with the hands. Off = triggers hold, alt-fire shoots.
-    extern bool g_PhysicalMountedGuns;
     // Rail trams tipping onto a slope keep a player who touches the console aboard (vr_tram.cpp HoldRider; stock Black
     // Mesa drives out from under them, to the rear railing). Developer row, default on (2026-12-22).
     extern bool g_TramHoldRider;
     // A rail tram that changes direction in a bend turns over about a second (vr_tram.cpp EaseTurn; stock Black Mesa
     // snaps it up to ~10 degrees in a tick or two). Developer row, default on (2026-12-23).
     extern bool g_TramEaseTurn;
-    // Physical doors (player row, BETAS, default on; first pass 2026-12-18,
-    // vr_valves.cpp): grip a door's lever handle, push it down, then swing
-    // the door by hand; it stays where it is let go. Single prop doors with
-    // a known handle model only (kDoorModels); the rest stay on Use.
-    extern bool g_PhysicalDoors;
-    // Physical doors: the Use button still opens them too (developer row, default off = hands only, as ValveUseButton; user 2026-12-21).
-    extern bool g_DoorUseButton;
     // Physical doors tuning (developer rows, DOORS section, 2026-12-18): push
     // strength of an open hand / the gun / the body (x the angle each pushes
     // the door this tick, so also the speed it swings on with), the gap a hand
@@ -1401,13 +1398,12 @@ namespace bmvr
     extern float g_DoorThrow;     // door handle let go: x the speed the hand swung the door at
     extern float g_DoorHandSmash; // open hand bumping an ajar door: x the hand's speed it swings off with
     extern float g_DoorBarKick;   // push bar: x the hand's speed the door swings off with
-    inline bool PhysicalValvesOrLevers() { return g_PhysicalValves || g_PhysicalLevers || g_PhysicalDoors || g_PhysicalMountedGuns; }
+    inline bool PhysicalValvesOrLevers() { return ValvesByHand() || LeversByHand() || DoorsByHand(); }
     // Push small buttons by finger (player row "Physical buttons",
     // default on; vr_valves.cpp PhysicalButton*): an empty hand near a usable
     // func_button points its index finger; the fingertip in the button's box
     // uses it (+ a buzz). Big buttons stay on Use. Health/HEV chargers (palm
     // held) do not depend on it: always on.
-    extern bool g_PhysicalSmallButtons;
     // Pointing finger (developer rows): how far the index finger is
     // straightened (0 = the glove's bent rest pose .. 1 = along the knuckle
     // line; above 1 = past it, bent back), then its curl on top (negative = bent back).
@@ -1441,9 +1437,6 @@ namespace bmvr
     // button and the game's size): a bump with a hand or the held gun
     // throws them (user 2026-12-23).
     extern bool g_PhysicalXenLevers;
-    // Physical valves: the Use button still turns valves / pulls levers
-    // (developer row, default off = hands only, as LadderStickClimb).
-    extern bool g_ValveUseButton;
     // Physical valves: one grip turns a wheel at most this far either way
     // (degrees, a wrist and arm's reach), then the hand stops: more turns go
     // hand over hand. 0 = no limit. Developer row.
@@ -1562,9 +1555,6 @@ namespace bmvr
     // when off the ladder), 1 = only an empty hand grabs a ladder (default),
     // 2 = grabbing holsters it and it stays holstered.
     extern float g_LadderGunHand;
-    // Physical ladders: the stick also mounts (walk-on, mount assist) and
-    // climbs, as before hand climbing. Off = hands only (sv_ladder_useonly).
-    extern bool g_LadderStickClimb;
     // Physical ladders: near the top, a hand pull the engine no longer turns
     // into height steps off like the stick does (no stick needed). Developer
     // row, default off (A/B, user 2026-12-07).

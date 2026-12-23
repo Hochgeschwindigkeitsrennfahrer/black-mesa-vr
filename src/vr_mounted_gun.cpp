@@ -105,7 +105,7 @@ namespace
             const Vector l = p.handles ? p.ToLocal(p.handle[0]) : Vector(0.f, 0.f, 0.f), r = p.handles ? p.ToLocal(p.handle[1]) : l;
             Game::logMsg("Mounted gun by hand: prop %d %s: pivot (%.1f,%.1f,%.1f) back (%.2f,%.2f,%.2f) up (%.2f,%.2f,%.2f) handles L (%.1f,%.1f,%.1f) R (%.1f,%.1f,%.1f)%s",
                 index, name, p.pivot.x, p.pivot.y, p.pivot.z, p.back.x, p.back.y, p.back.z, p.up.x, p.up.y, p.up.z,
-                l.x, l.y, l.z, r.x, r.y, r.z, ok ? "" : ": not as in the model, triggers only");
+                l.x, l.y, l.z, r.x, r.y, r.z, ok ? "" : ": not as in the model, skipped");
         }
         return ok;
     }
