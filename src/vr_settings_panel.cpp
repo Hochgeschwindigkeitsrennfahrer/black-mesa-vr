@@ -3750,12 +3750,7 @@ namespace
         {
             const int heavy = GameVideoCount(2), notes = GameVideoCount(1);
             if (heavy > 0)
-            {
-                // On, they show in one eye only or turn sunlit ground dark (2026-12-23): say more than "heavy".
-                if (GameVideoLevel(kGvSun) == 2)
-                    return "Sun shadows look wrong in VR: set them Off";
                 return std::to_string(heavy) + (heavy == 1 ? " option is" : " options are") + " too heavy for VR";
-            }
             if (GameVideoNeedsRestart())
                 return "Restart the game to finish";
             return notes > 0 ? "Yes, one tip below" : "Yes";

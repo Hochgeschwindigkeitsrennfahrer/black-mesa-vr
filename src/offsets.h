@@ -1202,6 +1202,9 @@ public:
     // Called per queued light from "CViewRender::RenderShadows" (VPROF name; 26234270: 0x181C60),
     // once per view = once per eye. light+4 = type, +0x48 = atlas slot (beta 26672462; 26234270: 0x181190).
     static inline uint32_t kClientRenderLightShadowRva = 0x184490; // beta 27526170 (was 0x183980)
+    // Sun shadow cascades: set up one cascade state from a view, thiscall (state, const CViewSetup*, 10 more), ret 0x2C.
+    // Called from the cascade light manager's per-view update (26234270: 0xBD9C0, caller 0xB7350).
+    static inline uint32_t kClientCascadeSetupRva = 0xBDD00; // beta 27526170 (was 0xBDA30)
     static inline uint32_t kClientParticleRenderStartRva = 0x197030; // beta 27526170 (was 0x196450)
     // Black Mesa's precipitation renderer (cdecl, no args; debug string "Rain render    : %du"; called from
     // 0x20444A): per precipitation entity GetMatrix(VIEW) -> local, LoadIdentity view, clip override, quads

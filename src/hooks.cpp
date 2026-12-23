@@ -2911,6 +2911,81 @@ static void InstallRenderLightShadowHook(uintptr_t client)
     Game::logMsg("light shadows once per frame: hook %s", ok ? "on" : "FAILED");
 }
 
+// Sun shadows (cl_csm_enabled): the cascade set-up builds each cascade's culling volume from the view it is
+// handed, once per eye. With an off-centre eye (OffCenterEyes) the left eye's volume missed most of what it
+// sees: 2 models in the first cascade against 22 for the right eye, so sun shadows showed in one eye only
+// (bm_c2a5a, 2026-12-23). A copy without the off-centre part gives the union frustum of both eyes (fov and
+// aspect are the union's), the same way the areaportals are handled in dComputeViewMatrices. The shadow maps
+// are world to light, so nothing else follows this view.
+using CascadeSetupFn = void(__fastcall*)(void* ecx, void* edx, const CViewSetup* view, void* a2, uint32_t a3,
+    uint32_t a4, uint32_t a5, uint32_t a6, uint32_t a7, uint32_t a8, uint32_t a9, uint32_t a10, uint32_t a11);
+static CascadeSetupFn g_OrigCascadeSetup = nullptr;
+// Set when the game (re)creates _rt_CSMShadowDepthStatic, the kept shadow map of the things that never move.
+static std::atomic<bool> g_SunStaticMapNew{ false };
+
+// The game recreates that map when sun shadows are switched on or change quality in the game, but does not draw
+// it again: sunlit ground stayed dark (2026-12-23). Its own switch that skips the kept map
+// makes it draw a new one, so that is on for a moment after each recreation.
+static void RedrawSunStaticMap()
+{
+    static const char* const kSwitch = "cl_csm_cascade_static_cache_disable";
+    static ULONGLONG s_until = 0;
+    Game* game = Hooks::m_Game;
+    if (!game)
+        return;
+    const ULONGLONG now = GetTickCount64();
+    if (g_SunStaticMapNew.exchange(false))
+    {
+        int value = 0;
+        if (!s_until && (!game->GetConVarInt(kSwitch, value) || value != 0))
+            return;   // no such switch, or somebody has it on: leave it
+        if (!game->SetConVarInt(kSwitch, 1))
+            return;
+        s_until = now + 1000;
+        Game::logMsg("Sun shadows: shadow maps are new, the kept one is drawn again");
+    }
+    else if (s_until && now >= s_until)
+    {
+        game->SetConVarInt(kSwitch, 0);
+        s_until = 0;
+    }
+}
+
+static void __fastcall CascadeSetupHook(void* ecx, void* edx, const CViewSetup* view, void* a2, uint32_t a3,
+    uint32_t a4, uint32_t a5, uint32_t a6, uint32_t a7, uint32_t a8, uint32_t a9, uint32_t a10, uint32_t a11)
+{
+    RedrawSunStaticMap();
+    if (!view || !view->m_bOffCenter)
+    {
+        g_OrigCascadeSetup(ecx, edx, view, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11);
+        return;
+    }
+    CViewSetup both = *view;
+    both.m_bOffCenter = false;
+    static bool s_logged;
+    if (!s_logged)
+    {
+        s_logged = true;
+        Game::logMsg("Sun shadows: cascades set up for both eyes' view (fov=%.1f aspect=%.3f)", both.fov, both.m_flAspectRatio);
+    }
+    g_OrigCascadeSetup(ecx, edx, &both, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11);
+}
+
+static void InstallCascadeSetupHook(uintptr_t client)
+{
+    static const unsigned char kSig[] = { 0x53, 0x8B, 0xDC, 0x83, 0xEC, 0x08, 0x83, 0xE4, 0xF0, 0x83, 0xC4, 0x04,
+        0x55, 0x8B, 0x6B, 0x04, 0x89, 0x6C, 0x24, 0x04, 0x8B, 0xEC, 0x81, 0xEC, 0x68, 0x03, 0x00, 0x00 };
+    auto* fn = reinterpret_cast<unsigned char*>(client + Offsets::kClientCascadeSetupRva);
+    if (std::memcmp(fn, kSig, sizeof(kSig)) != 0)
+    {
+        Game::logMsg("sun shadow cascades: MISMATCH (not hooked; sun shadows can miss in one eye)");
+        Game::noteMissingOffset("Sun shadow cascade set-up (sun shadows in both eyes)");
+        return;
+    }
+    const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&CascadeSetupHook), &g_OrigCascadeSetup, "sun shadow cascades");
+    Game::logMsg("sun shadow cascades: hook %s", ok ? "on" : "FAILED");
+}
+
 static void InstallTranslucentPassHooks(uintptr_t client)
 {
     static const unsigned char kA[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x54, 0xA1 };
@@ -3610,6 +3685,7 @@ static void InstallPixelVisPerEye()
     InstallTranslucentPassHooks(client);
     InstallRefractiveGlassHook(client);
     InstallRenderLightShadowHook(client);
+    InstallCascadeSetupHook(client);
     InstallEngineWorldBatchStats();
     InstallBoneParticleProf(client);
     InstallParticleMgrSimulateHook(client);
@@ -23791,6 +23867,9 @@ ITexture* __fastcall Hooks::dCreateNamedRTEx(void* ecx, void* edx, const char* n
         || std::strstr(name, "Water") || std::strstr(name, "Reflect")
         || std::strstr(name, "Refract")
         || std::strstr(name, "PowerOfTwo") || std::strstr(name, "_rt_Camera"));
+
+    if (name && std::strcmp(name, "_rt_CSMShadowDepthStatic") == 0)
+        g_SunStaticMapNew = true;
 
     uint32_t growW = 0, growH = 0;
     // hmd_world (WorldRenderAtEyeSize): FullFrame and G-buffer must grow on the
