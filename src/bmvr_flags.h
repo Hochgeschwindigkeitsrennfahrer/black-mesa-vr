@@ -994,6 +994,9 @@ namespace bmvr
     extern float g_SpriteFaceFrom;
     // Light glows (SpriteLevel on) face: 0 = each eye, 1 = the point between the eyes.
     extern float g_GlowFaceMode;
+    // ScreenFlicker: how much of the game's fast brightness flicker monitors and TVs keep
+    // (1 = the game's own, 0 = steady; vr_screen_flicker.h).
+    extern float g_ScreenFlicker;
     // Muzzle flashes etc. follow the gun while moving (control point shifted
     // by the player's move since last frame's view).
     extern bool g_ViewmodelFxCatchUp;
