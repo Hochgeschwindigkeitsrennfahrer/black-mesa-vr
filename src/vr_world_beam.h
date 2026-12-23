@@ -82,13 +82,25 @@ namespace world_beam
                         if (Hash01(x, y, z, 2) >= chance)
                             continue;
                         const int cell[3] = { x, y, z };
-                        float d[3], along = 0.f;
+                        float d[3], along = 0.f, rest = 0.f;
+                        for (int i = 0; i < 3; ++i)
+                        {
+                            d[i] = cell[i] + 0.2f + 0.6f * Hash01(x, y, z, 3u + i) - o[i];
+                            along += d[i] * dir[i];
+                        }
+                        for (int i = 0; i < 3; ++i)
+                            rest += (d[i] - dir[i] * along) * (d[i] - dir[i] * along);
+                        // It floats at most 0.2 u per axis: most motes are out of reach without working that out.
+                        constexpr float kFar = kReach + 0.35f;
+                        if (rest > kFar * kFar)
+                            continue;
+                        along = 0.f;
                         for (int i = 0; i < 3; ++i)
                         {
                             // Each mote also floats around a little inside its own cell.
-                            const float h = Hash01(x, y, z, 3u + i), phase = Hash01(x, y, z, 6u + i);
+                            const float phase = Hash01(x, y, z, 6u + i);
                             const double turn = time * (0.25 + 0.35 * phase) + phase * 40.0;
-                            d[i] = cell[i] + 0.2f + 0.6f * h + 0.2f * static_cast<float>(sin(turn)) - o[i];
+                            d[i] += 0.2f * static_cast<float>(sin(turn));
                             along += d[i] * dir[i];
                         }
                         if (along < k || along >= k + 1)
