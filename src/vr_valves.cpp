@@ -2204,6 +2204,7 @@ namespace
         bool anim = false;           // handle on the "open" sequence, held still
         float still = 1.f;           // how long it has (nearly) not moved (s), and the way the last creak went: DoorSounds
         int creakDir = 0;
+        bool creakReady = true;      // it came to rest, was held or was shut since the last creak
         ULONGLONG creakMs = 0, endMs = 0;   // last creak, last shut / open-stop sound
         float handleDeg = 0.f;       // handle turn now
         bool latchFree = false;      // the latch is out of the way (held: as the hand has it, DoorModel::latchFree)
@@ -2349,7 +2350,25 @@ namespace
 
     // Swung by hand from `from` to `to` (yaw off shut) this tick: a creak as it swings free (let go with speed, pushed,
     // a struck bar) or turns back, the shut sound at shut, the stop at an open end. In the hand it does not creak: the
-    // clip has a fixed length and fits the swing after the release (user 2026-12-21).
+    // clip has a fixed length and fits the swing after the release (user 2026-12-21). So it only plays when a real
+    // swing follows: a door eased open and let go near the end played the whole clip over a few degrees (user
+    // 2026-12-23).
+    constexpr float kCreakSpeed = 45.f;    // deg/s at least
+    constexpr float kCreakTravel = 25.f;   // deg at least still to go
+    // How far a free door at `rel` still swings: slows down as in the server step, stops at its ends and at shut.
+    float DoorCoastTravel(float rel, float vel, float lo, float hi)
+    {
+        constexpr float kStep = 0.02f;
+        float gone = 0.f;
+        for (float v = fabsf(vel), t = 0.f; v > 0.f && t < 3.f; t += kStep)
+        {
+            gone += v * kStep;
+            v = v * expf(-bmvr::g_DoorFriction * kStep) - bmvr::g_DoorDrag * kStep;
+        }
+        const float room = vel > 0.f ? (rel < 0.f ? -rel : hi - rel) : (rel > 0.f ? rel : rel - lo);
+        return std::min(gone, std::max(room, 0.f));
+    }
+
     void DoorSounds(void* ent, Door& d, float from, float to, float lo, float hi, float dt, ULONGLONG now)
     {
         if (dt <= 0.f)
@@ -2365,6 +2384,7 @@ namespace
                 d.endMs = now;
             }
             d.still = 1.f;   // the next opening creaks again
+            d.creakReady = true;
             return;
         }
         if (to != 0.f && lo < hi && speed > 30.f && (to <= lo || to >= hi) && now - d.endMs > 300)
@@ -2372,13 +2392,24 @@ namespace
             DoorSound(ent, "m_SoundOpen");
             d.endMs = now;
         }
-        else if (!d.held && speed > 15.f && (d.still >= 0.25f || dir != d.creakDir) && now - d.creakMs > 900)
+        else if (!d.held && speed > kCreakSpeed && (d.creakReady || dir != d.creakDir) && now - d.creakMs > 900)
         {
-            DoorSound(ent, "m_SoundMoving");
-            d.creakMs = now;
-            d.creakDir = dir;
+            const float travel = DoorCoastTravel(to, dir * std::max(speed, fabsf(d.vel)), lo, hi);
+            if (travel >= kCreakTravel)
+            {
+                DoorSound(ent, "m_SoundMoving");
+                d.creakMs = now;
+                d.creakDir = dir;
+                d.creakReady = false;
+            }
+            static int s_logs = 0;
+            if (s_logs++ < 40)
+                Game::logMsg("Door %d: swings at %.0f deg/s from %.1f, %.0f deg to go: %s", d.index, speed, to, travel,
+                    travel >= kCreakTravel ? "moving sound" : "no moving sound");
         }
         d.still = d.held ? 1.f : speed < 8.f ? d.still + dt : 0.f;   // held: the release creaks
+        if (d.still >= 0.25f)
+            d.creakReady = true;
     }
 
     struct DoorRead

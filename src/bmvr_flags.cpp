@@ -212,13 +212,13 @@ namespace bmvr
     float g_GunAutoPose = 1.f;
     float g_VrCrosshairScale = 0.5f;
     bool g_VrCrosshairDot = true;
-    bool g_VrAimDotWorld = false;
-    float g_VrAimDotWorldGlow = 1.f;
-    float g_VrAimDotWorldGlowSize = 0.3f;
+    bool g_VrAimDotWorld = true;   // default since 2026-12-23 (user), as the beam below; glow = the user's headset tuning
+    float g_VrAimDotWorldGlow = 1.4f;
+    float g_VrAimDotWorldGlowSize = 0.15f;
     float g_VrAimDotWorldContrast = 1.f;
     bool g_VrAimDotWorldSolid = true;
     float g_VrLaserWidth = 0.06f;
-    bool g_VrBeamWorld = false;
+    bool g_VrBeamWorld = true;
     float g_VrLaserUnderWater = 0.3f;
     bool g_VrLaserFog = false;
     float g_VrBeamWorldCore = 0.35f;
@@ -253,9 +253,6 @@ namespace bmvr
     float g_VrGlockFastPulls = 0.f;  // 0 = Quick shot, 1 = alt-fire (plan bmvr-gun-feel, 2026-12-14)
     static bool g_GlockFastPullsSeen = false;
     float g_FlashlightFrom = 0.f;
-    float g_FlashlightPitchOffset = 0.f;
-    float g_FlashlightYawOffset = 0.f;
-    float g_FlashlightHandAheadCm = 15.f;
     float g_LastShotHaptic = 1.f;
     float g_DryFireHaptic = 2.f;
     float g_LastShotHapticStrength = 1.f;
@@ -529,6 +526,7 @@ namespace bmvr
     // laser and cuff cap on the same frame for hand steps and walking.
     float g_SyncProbeEyes = 0.f;
     float g_TramTrace = 0.f;
+    float g_HoldTrace = 0.f;
     bool g_SkyWaterPerEye = true;
     bool g_EyeUnderwaterWorld = true;
     bool g_WaterLineClipFix = true;
@@ -560,6 +558,7 @@ namespace bmvr
     bool g_SpriteFace = true;
     float g_SpriteFaceFrom = 24.f;
     float g_GlowFaceMode = 1.f;
+    float g_ScreenFlicker = 0.2f;
     bool g_ViewmodelFxCatchUp = true;
     bool g_LightCullEyeView = true;
     bool g_FlareSharedLayout = true;
@@ -1566,12 +1565,9 @@ namespace bmvr
                 g_PickupCarryGlow = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWallHaptics") == 0 || std::strcmp(n, "GunWallBlock") == 0)
                 ;   // retired 2026-12-08: one WeaponCollision toggle (contact buzz + stop)
-            else if (std::strcmp(n, "FlashlightPitchOffset") == 0)
-                g_FlashlightPitchOffset = static_cast<float>(atof(val));
-            else if (std::strcmp(n, "FlashlightYawOffset") == 0)
-                g_FlashlightYawOffset = static_cast<float>(atof(val));
-            else if (std::strcmp(n, "FlashlightHandAheadCm") == 0)
-                g_FlashlightHandAheadCm = std::clamp(static_cast<float>(atof(val)), 0.f, 40.f);
+            else if (std::strcmp(n, "FlashlightPitchOffset") == 0 || std::strcmp(n, "FlashlightYawOffset") == 0
+                || std::strcmp(n, "FlashlightHandAheadCm") == 0)
+                ;   // retired 2026-12-23: the hand light aims right by itself (UndoGameLightBias), always 15 cm ahead of bare hands
             else if (std::strcmp(n, "OffhandGunCollision") == 0)
                 g_OffhandGunCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "XenHandleGunHandAims") == 0)
@@ -1935,6 +1931,8 @@ namespace bmvr
                 g_SpriteFaceFrom = (std::min)(200.f, (std::max)(4.f, static_cast<float>(std::atof(val))));
             else if (std::strcmp(n, "GlowFaceMode") == 0)
                 g_GlowFaceMode = std::atof(val) >= 0.5 ? 1.f : 0.f;
+            else if (std::strcmp(n, "ScreenFlicker") == 0)
+                g_ScreenFlicker = std::clamp(static_cast<float>(atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "ParticleLevel") == 0)
                 g_ParticleLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "FlareEyeAxis") == 0)

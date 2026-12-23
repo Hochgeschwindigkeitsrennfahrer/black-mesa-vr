@@ -1012,6 +1012,12 @@ public:
     // one result per object, queried against the first eye's depth. Beta 26234270.
     Offset OcclusionTrackerBeginView{ "client.dll", 0x258A90,
         "55 8B EC 56 8B F1 80 7E 04 00 74 ? A1 ? ? ? ? B9 ? ? ? ? FF 50 2C 85 C0 74 ? 8A 45 14 88 46 06 66 8B 45 08 66 89 46", 0, true };
+    // CSineProxy::OnBind(void* entity), the "Sine" material proxy: thiscall, ret 4, slot 1 of the vtable its
+    // RTTI (.?AVCSineProxy@@) names. result = sin(2 pi (curtime - timeOffset) / period) scaled to min..max.
+    // The bytes hold the input offsets SineProxy (vr_screen_flicker.h) uses: 0x30, 0x18, 0x24, 0x0C.
+    // Traced in beta 27526170 (stable 26768221: 0x170AC0, same bytes).
+    Offset SineProxyOnBind{ "client.dll", 0x1715D0,
+        "55 8B EC 83 EC 10 56 8B F1 8D 4E 30 E8 ? ? ? ? D9 5D F8 8D 4E 18 E8 ? ? ? ? D9 5D F4 8D 4E 24 E8 ? ? ? ? D9 5D F0 8D 4E 0C E8", 0, true };
     // COcclusionSystem::SetView(const Vector* origin, float fov, const VMatrix* worldToView,
     // const VMatrix* viewToProjection, const VPlane* nearPlane), vtable slot 1, thiscall,
     // ret 0x14. Called by CRender::Push3DView / PopView; the occluder edge list is rebuilt
