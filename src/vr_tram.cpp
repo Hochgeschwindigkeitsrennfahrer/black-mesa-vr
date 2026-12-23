@@ -104,8 +104,9 @@ namespace
     bool g_Ask = false;
     float g_AskSpeed = 0.f;
 
-    // The game's own steps (CFuncTrackTrain::Use): back, stop, 1/3, 2/3, full.
-    float LevelSpeed(int level) { return level < 0 ? -kReverse : level / 3.f; }
+    // The game's own steps (CFuncTrackTrain::Use): back, stop, 0.33, 0.66, full. Not 1/3 and 2/3: the gauge on the
+    // tram counts 0.33 and up as its second lamp, 0.66 and up as its last (user 2026-12-23: lamp 1 skipped).
+    float LevelSpeed(int level) { return level < 0 ? -kReverse : level == 1 ? 0.33f : level == 2 ? 0.66f : static_cast<float>(level) / 3.f; }
     float LevelLever(int level) { return level < 0 ? -1.f : level / 3.f; }
     // Where the lever stands for a speed (the map can set any).
     float SpeedToLever(float speed)

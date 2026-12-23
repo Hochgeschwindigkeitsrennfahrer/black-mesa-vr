@@ -5130,11 +5130,11 @@ void VR::PhysicalValveStep()
                     {
                     case TramLever::Feel::Notch:
                         Buzz(bmvr::haptics::Ev::TramNotch, role(h));
-                        BuzzLater(90, bmvr::haptics::Ev::TramNotch, role(h), 0.4f, 0.5f);   // the handle settling
+                        BuzzLater(140, bmvr::haptics::Ev::TramNotch, role(h), 0.4f, 0.5f);   // the handle settling
                         break;
                     case TramLever::Feel::Neutral:
                         Buzz(bmvr::haptics::Ev::TramStop, role(h));
-                        BuzzLater(110, bmvr::haptics::Ev::TramNotch, role(h), 0.4f, 0.5f);
+                        BuzzLater(180, bmvr::haptics::Ev::TramNotch, role(h), 0.4f, 0.5f);
                         break;
                     case TramLever::Feel::Locked: Buzz(bmvr::haptics::Ev::ValveLocked, role(h)); break;
                     default: break;
