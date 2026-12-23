@@ -439,7 +439,7 @@ namespace
             // Betas under one heading instead of "(beta)" on every row (user 2026-12-18).
             { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // The long red Xen levers: bump them over, or grip them (vr_valves.cpp).
-            { "Xen levers by hand", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },
+            { "Xen levers", RowKind::Choice, "XenLeversBy", nullptr, &bmvr::g_XenLeversBy, 1.f, 0.f, 2.f, "By hand|Both|Use button" },
             // Grip a door handle, push it down, swing the door (vr_valves.cpp kDoorModels: lever-handle
             // doors, single or double, locked ones rattle). Player row, default on (user 2026-12-23).
             { "Doors", RowKind::Choice, "DoorsBy", nullptr, &bmvr::g_DoorsBy, 1.f, 0.f, 2.f, "By hand|Both|Use button" },
@@ -2900,16 +2900,16 @@ namespace
             return !ValvesByHand();
         if (is({ "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick", "DoorThrow", "DoorHandSmash" }))
             return !DoorsByHand();
-        if (is({ "PhysicalXenLevers", "PhysicalTramLever" }))
+        if (is({ "XenLeversBy", "PhysicalTramLever" }))
             return !LeversByHand();
         if (is({ "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonSlamSpeed" }))
             return !ButtonsByHand();   // charger hand/palm rows (ButtonFlat*, ButtonPalm*) stay: chargers are always on
         if (is({ "VentSmashSpeed", "VentSmashDamage" }))
             return !g_PhysicalVents;
         if (is({ "XenLeverLength", "XenLeverBump", "XenLeverGrab" }))
-            return !LeversByHand() || !g_PhysicalXenLevers;
+            return !LeversByHand() || !XenLeversByHand();
         if (is({ "XenLeverTipCm" }))
-            return !LeversByHand() || !g_PhysicalXenLevers || !g_XenLeverGrab;
+            return !LeversByHand() || !XenLeversByHand() || !g_XenLeverGrab;
         if (is({ "OffhandGunCollision", "CrowbarCollisionMode" }))
             return !g_WeaponCollision;
         if (is({ "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm" }))
