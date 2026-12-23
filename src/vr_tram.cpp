@@ -671,7 +671,24 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
         s_forgot = desired == 0.f && fabsf(speed) > 1.f;
     else if (desired != 0.f || fabsf(speed) <= 1.f)
         s_forgot = false;
-    auto share = [&]() { return std::clamp((accel && !(s_forgot && desired == 0.f) ? desired : speed) / top, -1.f, 1.f); };
+    // A wanted speed the tram does not follow: bm_c2a2a's is lowered in with "back 33 %" set by the game and stands
+    // still (user 2026-12-24: the lever starts at -1). Standing for a second with no hand on it: the lever goes by the
+    // tram itself, until it drives or another speed is set.
+    static bool s_idle = false;
+    static float s_idleWant = 0.f;
+    static ULONGLONG s_stillMs = 0;
+    if (fresh || fabsf(speed) > 1.f || desired == 0.f || fabsf(desired - s_idleWant) > 0.5f)
+    {
+        s_idle = false;
+        s_idleWant = desired;
+        s_stillMs = now;
+    }
+    else if (!s_idle && accel && !g_Ask && !g_Held[0] && !g_Held[1] && now - s_stillMs > 1000)
+    {
+        s_idle = true;
+        Game::logMsg("Tram lever: tram %d stands still, though set to %.0f of %.0f: lever at stop", g_Near.train, desired, top);
+    }
+    auto share = [&]() { return std::clamp((accel && !s_idle && !(s_forgot && desired == 0.f) ? desired : speed) / top, -1.f, 1.f); };
     if (fresh)
     {
         s_train = train;
@@ -753,7 +770,9 @@ void TramLever::ServerTick(Game* game, void* player, bool on)
         ReadAt(train, Offsets::kServerTrackTrain_DesiredSpeed, desired);
         ReadAt(train, FindField(tm, "m_flSpeed", kFieldFloat), speed);
         s_desired = desired;
-        s_forgot = false;
+        s_forgot = s_idle = false;
+        s_idleWant = desired;
+        s_stillMs = now;
         g_Set = share();
         static int s_logs = 0;
         if (s_logs++ < 80)
