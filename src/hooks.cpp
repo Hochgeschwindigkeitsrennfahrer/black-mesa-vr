@@ -1982,7 +1982,7 @@ namespace
     // surface in the main view (user 2026-12-21). Found through FindMaterial (group "ClientEffect
     // textures", as client 0x2188C9) only while its slot holds the traced function.
     constexpr const char* kRedDotMaterial = "bmvr/red_dot";
-    bool WriteMaterialFile(const char* file, const std::string& data)   // relative to the game folder
+    bool WriteGameFile(const char* file, const std::string& data)   // relative to the game folder
     {
         {
             std::ifstream in(file, std::ios::binary);
@@ -1995,6 +1995,29 @@ namespace
         out << data;
         out.close();
         return !out.fail();
+    }
+
+    // Our materials ignore the game's fog. Each also gets a "_fog" twin without $nofog (bmvr_laser_fog, A/B).
+    bool WriteMaterialFile(const char* file, const std::string& data)
+    {
+        const std::string noFog = "\t\"$nofog\" 1\n", name = file;
+        const size_t at = data.find(noFog);
+        if (at != std::string::npos
+            && !WriteGameFile((name.substr(0, name.size() - 4) + "_fog.vmt").c_str(), std::string(data).erase(at, noFog.size())))
+            return false;
+        return WriteGameFile(file, data);
+    }
+    std::string LaserMaterialName(const char* name) { return std::string(name) + (bmvr::g_VrLaserFog ? "_fog" : ""); }
+    // Apart from the callers: a function with __try cannot hold a std::string.
+    using FindLaserMaterialFn = void*(__thiscall*)(void*, const char*, const char*, bool, const char*);
+    void* SehFindMaterial(FindLaserMaterialFn find, void* materials, const char* name)
+    {
+        BMVR_TRY { return find(materials, name, "ClientEffect textures", false, nullptr); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    }
+    void* FindLaserMaterial(void* find, void* materials, const char* name)
+    {
+        return SehFindMaterial(reinterpret_cast<FindLaserMaterialFn>(find), materials, LaserMaterialName(name).c_str());
     }
 
     bool WriteRedDotMaterial()
@@ -2144,14 +2167,7 @@ namespace
         if (filterStep > 0 && s_filters < 0)
             return nullptr;
         static const char* const kFilterNames[] = { kRedDotMaterial, "bmvr/red_filter1", "bmvr/red_filter2", "bmvr/red_filter3", "bmvr/red_filter4", "bmvr/red_filter5", "bmvr/red_core" };
-        using FindMaterialFn = void*(__thiscall*)(void*, const char*, const char*, bool, const char*);
-        void* material = nullptr;
-        BMVR_TRY
-        {
-            material = reinterpret_cast<FindMaterialFn>(findSlot)(materials, kFilterNames[filterStep], "ClientEffect textures", false, nullptr);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { material = nullptr; }
-        return material;
+        return FindLaserMaterial(findSlot, materials, kFilterNames[filterStep]);
     }
 
     bool PassEyeOrigin(Vector& eye);   // below (MirrorRef)
@@ -2191,6 +2207,21 @@ namespace
         return beyond;
     }
 
+    // Laser under water, seen from above it (bmvr_laser_under_water, user 2026-12-23): clear water shows hardly any
+    // beam, and red light dies out over a few metres. How much is left after `path` units of water: 1 at the row's 1,
+    // 0 at 0; at 0.3 half is gone after 1.2 m. The beam itself is also dimmed by the row from the surface on.
+    bool FarSideIsUnderWater(const SurfaceClip& clip, int viewId)
+    {
+        return viewId == 4 && clip.on && clip.n.z < -0.99f;   // not mirror glass, not looking up from under water
+    }
+    float LaserLeftUnderWater(float path)
+    {
+        const float u = (std::min)((std::max)(bmvr::g_VrLaserUnderWater, 0.f), 1.f);
+        if (u <= 0.f)
+            return 0.f;
+        return u >= 1.f ? 1.f : expf(-(std::max)(path, 0.f) * (1.f - u) / (160.f * u));
+    }
+
     void DrawWorldAimDot(int viewId)
     {
         VR* vr = Hooks::m_VR;
@@ -2204,8 +2235,21 @@ namespace
         const Vector viewOrigin(g_ClientViewOrigin[0], g_ClientViewOrigin[1], g_ClientViewOrigin[2]);
         Vector dot{};
         float half = 0.f;
-        if (!vr->AimDotWorldSprite(viewOrigin, dot, half) || SurfaceClipForView(viewId, viewOrigin).Side(dot) < 0.f)
+        if (!vr->AimDotWorldSprite(viewOrigin, dot, half))
             return;
+        const SurfaceClip clip = SurfaceClipForView(viewId, viewOrigin);
+        const float beyond = clip.Side(dot);
+        if (beyond < 0.f)
+            return;
+        float left = 1.f;   // of its light, under water
+        Vector gun{}, beamEnd{}, point{};
+        if (FarSideIsUnderWater(clip, viewId) && vr->AimOverlayPointsNow(gun, beamEnd, point))
+        {
+            const float gunSide = clip.Side(gun), length = (dot - gun).Length();
+            left = LaserLeftUnderWater(gunSide < 0.f ? length * beyond / (beyond - gunSide) : length);
+            if (left < 0.01f)
+                return;
+        }
         if (viewId == 0)
         {
             // Nor through the scope's lens: the world is drawn before the gun, and the lens picture is partly
@@ -2243,9 +2287,10 @@ namespace
         };
         // Halo: a share (size row) of the RPG dot's own size (client 0x218780: RemapValClamped(distance,
         // 0, 256, 8, 16)), dimmed by the strength row through the vertex colour ($vertexcolor, additive).
-        const float glow = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlow, 0.f), 2.f);
+        const float glow = left * (std::min)((std::max)(bmvr::g_VrAimDotWorldGlow, 0.f), 2.f);
         const float haloHalf = (std::min)((std::max)(bmvr::g_VrAimDotWorldGlowSize, 0.05f), 1.f) * (8.f + 8.f * (std::min)(dist, 256.f) / 256.f);
-        const float contrast = (std::min)((std::max)(bmvr::g_VrAimDotWorldContrast, 0.f), 1.f);
+        const float contrast = left * (std::min)((std::max)(bmvr::g_VrAimDotWorldContrast, 0.f), 1.f);
+        const unsigned grey = static_cast<unsigned>(left * 255.f + 0.5f), full = 0xFF000000u | (grey << 16) | (grey << 8) | grey;
         pull = (std::max)(1.5f + 0.01f * dist, (std::min)(3.f * (std::max)(half, glow > 0.01f ? haloHalf : 0.f), 12.f));
         auto filter = [&](float h, float strength) {
             const int step = static_cast<int>(strength * kRedFilterSteps + 0.5f);
@@ -2268,12 +2313,14 @@ namespace
                 quad(haloHalf, 0xFF000000u | (c2 << 16) | (c2 << 8) | c2);
             }
         }
-        quad(half, 0xFFFFFFFFu);
+        quad(half, full);
         // Solid centre: the overlay dot's disc, opaque (filter + disc), last. In the main view the overlay
         // draws its own disc over this one (m_AimDotWorldDisc); reflections and refraction only have this.
         if (bmvr::g_VrAimDotWorldSolid)
         {
-            if (void* mat = RedGlowMaterial(kRedCoreFilter))
+            if (left < 1.f)
+                filter(half, left);   // the disc's own filter has one strength
+            else if (void* mat = RedGlowMaterial(kRedCoreFilter))
             {
                 bind(mat);
                 quad(half, 0xFFFFFFFFu);
@@ -2281,7 +2328,7 @@ namespace
             if (void* mat = RedGlowMaterial(kRedCore))
             {
                 bind(mat);
-                quad(half, 0xFFFFFFFFu);
+                quad(half, full);
             }
         }
         vr->m_AimDotWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
@@ -2336,15 +2383,8 @@ namespace
             if (s_files < 0)
                 return nullptr;
         }
-        using FindMaterialFn = void*(__thiscall*)(void*, const char*, const char*, bool, const char*);
-        void* material = nullptr;
-        BMVR_TRY
-        {
-            void* materials = *g_FlareMaterials;
-            material = (*reinterpret_cast<FindMaterialFn**>(materials))[Offsets::kIMaterialSystem_FindMaterialVt](materials, kBeamNames[which], "ClientEffect textures", false, nullptr);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { material = nullptr; }
-        return material;
+        void* materials = *g_FlareMaterials;
+        return FindLaserMaterial((*reinterpret_cast<void***>(materials))[Offsets::kIMaterialSystem_FindMaterialVt], materials, kBeamNames[which]);
     }
 
     // The game's own SpriteQuad calls the mesh slots we use, in this order. A game update that moves one = no world beam.
@@ -2467,6 +2507,10 @@ namespace
             return;
         if (sideA < 0.f || sideB < 0.f)
             (sideA < 0.f ? from : to) = length * sideA / (sideA - sideB);
+        const bool wet = FarSideIsUnderWater(clip, viewId);
+        auto water = [&](float s) { return wet ? limit(bmvr::g_VrLaserUnderWater, 0.f, 1.f) * LaserLeftUnderWater(s - from) : 1.f; };
+        if (wet && water(from) <= 0.f)
+            return;
         static LARGE_INTEGER s_freq{};
         LARGE_INTEGER now{};
         if (!s_freq.QuadPart)
@@ -2513,7 +2557,7 @@ namespace
             const float p[3] = { e.p.x, e.p.y, e.p.z };
             const float air01 = haze > 0.f ? world_beam::Haze(p, drift, hazeHu, haze, limit(0.7f * hazeHu / step, 0.f, 1.f)) : 1.f;
             // As the overlay strip: to 65 % at the hit, to nothing when it ends in the open.
-            const float fade = 1.f - (hit ? 0.35f : 1.f) * s / length;
+            const float fade = (1.f - (hit ? 0.35f : 1.f) * s / length) * water(s);
             e.coreA = core * fade * air01;
             // The glow fades in from the muzzle: no square edge there. By brightness, not width: a strip that
             // widens shows saw teeth where its triangles meet.
@@ -2566,8 +2610,8 @@ namespace
                 side = Vector(1.f, 0.f, 0.f);
             const Vector up(side.y * toEye.z - side.z * toEye.y, side.z * toEye.x - side.x * toEye.z, side.x * toEye.y - side.y * toEye.x);
             const float half = (std::max)(0.16f * dustSize * specks[i].size, 1.5f * pixel * dist);
-            const float fade = 1.f - (p - a).Length() / kDustRange;
-            const unsigned c = shade(specks[i].light * (std::min)(1.f, 2.f * fade), 0xFFA080u);
+            const float at = (p - a).Length(), fade = 1.f - at / kDustRange;
+            const unsigned c = shade(specks[i].light * (std::min)(1.f, 2.f * fade) * water(at), 0xFFA080u);
             auto add = [&](float x, float y) {
                 const Vector v = p + side * (x * half) + up * (y * half);
                 s_dust.push_back({ { v.x, v.y, v.z }, c, { 0.5f + 0.5f * x, 0.5f + 0.5f * y } });

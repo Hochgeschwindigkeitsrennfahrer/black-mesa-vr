@@ -378,6 +378,11 @@ namespace bmvr
     // refraction, bloom) as a thin line with a soft glow, lit unevenly by hazy air and dust specks
     // (vr_world_beam.h). Off = the flat strip over the eye image.
     extern bool g_VrBeamWorld;
+    // World red dot and beam below a water surface, seen from above: 1 = as in air, 0 = gone.
+    extern float g_VrLaserUnderWater;
+    // World red dot and beam fade in the game's fog (A/B, for foggy rooms; no difference in the bm_c2a5d tunnel
+    // or its water, 2026-12-23); off = they shine through it.
+    extern bool g_VrLaserFog;
     extern float g_VrBeamWorldCore;   // How solid its thin middle line is.
     extern float g_VrBeamWorldGlow;   // Strength of the soft glow around the line.
     extern float g_VrBeamWorldGlowSize;   // Glow width, times the laser width.
