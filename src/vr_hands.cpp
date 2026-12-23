@@ -1443,14 +1443,17 @@ namespace
     // finger's curl (circle through its three joints) lands on the rung.
     // eitherWay (valve rims): the axis may be taken either way round; the
     // one nearer the hand's own knuckle line wins (kept until the hand turns
-    // well past square to it), so the glove keeps the controller's
+    // well past square to it; on a lever for the whole hold), so the glove keeps the controller's
     // orientation instead of a fixed thumb side (user 2026-12-07: with the
     // thumb toward the body's middle the hand flipped upside down onto the
     // far side of the rim when standing in line with the hub).
+    // palmDown (door lever handles): rungAxis is the thumb side of a hand on top of the bar. A controller held level
+    // (thumb up) is square to the bar, so the nearest side was a coin toss and the hand took the handle from below
+    // (user 2026-12-23); now only a palm clearly turned up does.
     void WrapGloveOnRung(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         VrHandMatrix4& world, bool rightHand, const Vector& rung, const Vector& rungAxis, bool eitherWay,
         float rollDeg, float tiltDeg, VrGloveRungXform& xf, const Vector& wheelAxis = Vector(0.f, 0.f, 0.f),
-        float shiftKnuckles = 0.f, float shiftWrist = 0.f)
+        float shiftKnuckles = 0.f, float shiftWrist = 0.f, bool palmDown = false)
     {
         const char* suf = rightHand ? "r" : "l";
         auto idx = [&](const char* base) { return FindNameIndex(asset.jointNames, std::string(base) + suf); };
@@ -1478,8 +1481,12 @@ namespace
         {
             static float s_sign[2] = { 1.f, 1.f };
             static DWORD s_seenMs[2] = { 0, 0 };
+            static Vector s_axis[2];   // the bar as held last time (signed)
             const DWORD nowMs = GetTickCount();
             const float d = a.Dot(rungAxis);
+            // A lever's bar (no wheel axis) turns in the fist while the wrist may stay: the hand keeps the way round
+            // it took hold, following the bar. Picked by the wrist it turned over halfway through a pull (freezer lever).
+            const bool lever = wheelAxis.LengthSqr() < 0.25f;
             if (!eitherWay)
                 s_seenMs[h] = 0;
             else
@@ -1487,11 +1494,14 @@ namespace
                 const bool fresh = !s_seenMs[h] || nowMs - s_seenMs[h] > 250;
                 freshGrab = fresh;
                 if (fresh)
-                    s_sign[h] = d >= 0.f ? 1.f : -1.f;
+                    s_sign[h] = d >= (palmDown ? -0.7f : 0.f) ? 1.f : -1.f;
+                else if (lever || palmDown)
+                    s_sign[h] = s_axis[h].Dot(rungAxis) >= 0.f ? 1.f : -1.f;
                 else if (s_sign[h] * d < -0.25f)
                     s_sign[h] = -s_sign[h];
                 s_seenMs[h] = nowMs ? nowMs : 1;
                 axis = rungAxis * s_sign[h];
+                s_axis[h] = axis;
             }
         }
         // Curl centre: circumcentre of the middle finger's joints.
@@ -2790,7 +2800,7 @@ bool BmVrGloves::DrawForEye(
         if (!fitted)
             g_GloveFit[rightHand ? 1 : 0].held = false;
         if (rungGrip)
-            WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, rungEitherWay, rungRoll, rungTilt, g_VrGloveRungXform[physLeft ? 0 : 1], rungWheelAxis, rungShiftK, rungShiftW);
+            WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, rungEitherWay, rungRoll, rungTilt, g_VrGloveRungXform[physLeft ? 0 : 1], rungWheelAxis, rungShiftK, rungShiftW, rungValve && g_Game->m_VR->HoldsDoorLever(physLeft));
         if (fitted)
         {
             FitGloveToHandle(hand.asset, hand.rig, handle, rungWheelAxis.LengthSqr() > 0.25f, freeWorld, world, hand.palette, g_VrGloveRungXform[physLeft ? 0 : 1]);

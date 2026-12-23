@@ -796,7 +796,7 @@ namespace
     // Push gap, body distance, slowdown, drag, top speed: developer rows
     // (bmvr::g_DoorPushGapHu, g_DoorBodyGapHu, g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed).
     constexpr int kDoorStateClosed = 0, kDoorStateOpen = 2, kDoorStateAjar = 4;   // DoorState_t (CBasePropDoor m_eDoorState)
-    constexpr int kDoorLogs = 24, kDoorPushLogs = 8;   // log lines per door (its own budget: a busy door does not hide the next)
+    constexpr int kDoorLogs = 100, kDoorPushLogs = 8;   // log lines per door (its own budget: a busy door does not hide the next)
     constexpr int kSfDoorIgnoreUse = 32768;    // prop_door_rotating "Ignore player +USE"
 
     const DoorModel* DoorModelOf(const char* model, int* index = nullptr)
@@ -3701,8 +3701,9 @@ void VR::PhysicalValveServerTick(void* player)
         // Used but it never moved (a script refused it): may be tried again.
         if (rw.done && r.atStart && now - rw.doneMs > 3000)
             rw.done = false;
-        // A toggle lever rests at either end and is pulled back the same way.
-        if (r.lever && rw.done && (rw.back ? r.atStart : r.atEnd))
+        // A toggle lever rests at either end and is pulled back the same way, by a new grab: cleared while still
+        // held, letting go at the end sent a second Use and the lever went back.
+        if (r.lever && rw.done && !nowHeld && !rw.held && (rw.back ? r.atStart : r.atEnd))
             rw.done = false;
         if (r.lever && rw.done && (rw.back ? r.atEnd : r.atStart) && now - rw.doneMs > 3000)
             rw.done = false;
@@ -6398,6 +6399,13 @@ int VR::LeverDrawPoses(bool frameStart, DoorDrawPose* out, int max)
         ++it;
     }
     return n;
+}
+
+bool VR::HoldsDoorLever(bool physicalLeft) const
+{
+    // Upright grips (pull handles, a round knob) have no palm down side.
+    const ValvePin& pin = m_ValvePin[physicalLeft ? 0 : 1];
+    return pin.valid && pin.door && fabsf(pin.leverBar0.z) < 0.5f;
 }
 
 // The part of a held lever, wheel or knob the glove closes round, as drawn now

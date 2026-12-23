@@ -21836,6 +21836,13 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
                 if (VectorNormalize(a) > 0.5f)
                     axis = a;
             }
+            // The thumb side of a palm lying on the handle: right of the way into the door for the left hand.
+            if (HoldsDoorLever(physicalLeft))
+            {
+                const Vector right(-leverOut.y, leverOut.x, 0.f);   // into the door x up
+                if (axis.Dot(right) * (physicalLeft ? 1.f : -1.f) < 0.f)
+                    axis *= -1.f;
+            }
             if (shiftKnuckles)
                 *shiftKnuckles = g.out * u;
             if (shiftWrist)

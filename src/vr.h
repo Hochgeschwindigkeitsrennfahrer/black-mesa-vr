@@ -1674,6 +1674,7 @@ public:
     // the render thread (multicore draws frame N while the game thread is on N+1), else now.
     bool HeldDoorForDraw(int h, HeldDoorPose& p) const;
     bool GloveHandle(bool physicalLeft, FingerFit::Handle& out) const;
+    bool HoldsDoorLever(bool physicalLeft) const;   // a door's lever handle (lying bar): held palm down
     // Doors drawn by the mod this frame (hooks.cpp SnapHeldDoor): the held one at the hand,
     // and one the hands moved, swinging on or pushed by the body, at the server's live
     // angle smoothed (not the game's interpolation ~0.1 s behind: let go, the door jumped

@@ -767,7 +767,7 @@ namespace bmvr
     bool g_RoomscaleCloser = true;       // stand closer to desks (user 2026-12-21), player row
     float g_RoomscaleCloserGapCm = 12.f; // developer row: distance kept to the desk with a button / lever / valve ahead
     float g_RoomscaleCloserPlainGapCm = 25.f; // developer row: ... without one (user 2026-12-22, headset-tuned: 12 was too close at metal railings)
-    float g_RoomscaleCloserUseM = 2.f;   // developer row: how near that control has to be; 0 = always the plain gap
+    float g_RoomscaleCloserUseM = 1.f;   // developer row: how near that control has to be; 0 = always the plain gap
     bool g_PropBodySlim = false;         // developer row, off (user 2026-12-22: next to the desk leaning work)
     float g_PropBodyRadiusCm = 20.f;     // config.txt only (user 2026-12-22)
     bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
