@@ -14,7 +14,7 @@
 //   the tram's own SetSpeedDirAccel / SetSpeedDir input.
 // - The yellow train (offline, stable 26768221 = beta 27526170): the T bar stands
 //   upright in a quadrant 5 u to the front and back of it; bar centre
-//   (18.77, -34.3, 86.15). It only drives forward (spawnflag 4), with the same
+//   (18.77, -34.3, 86.15) when upright; ours stops 22 deg back. It only drives forward (spawnflag 4), with the same
 //   steps and inputs; the lever stands still in flat play.
 // - Changing direction moves the tram's track pointer at once, so forward to
 //   back goes through a standstill (as it has to in flat play).
@@ -42,7 +42,7 @@ namespace
         Vector pivot;          // the lever's turning point, prop's frame (front = -y)
         float arm;             // pivot to the bar's centre
         float restDeg;         // the arm at rest, back from straight up
-        float throwDeg;        // each way
+        float throwDeg;        // stop to full
         // Pinned (a hand on the lever): the player's middle no closer to the console
         // than this, in the prop's frame. The box reaches 16 u, 22.6 with the tram at
         // 45 deg (it never turns), and an uphill console tips ~9 u toward the player
@@ -52,8 +52,10 @@ namespace
         float floor;           // the player's height on the level floor, train entity's frame
     };
     const Kind kOrange{ TramLever::kModel, Vector(8.64f, -73.60f, 63.11f), 10.2f, 21.5f, 26.f, -36.f, -10.f, 6.7f };
+    // Forward only: stop at the back end of the slot, toward the player, full at the front end (user 2026-12-24: from
+    // upright, half the slot, all speeds were within 6 cm).
     const Kind kYellow{ TramLever::kYellowModel,
-        Vector(bmvr::kYellowLeverPivot[0], bmvr::kYellowLeverPivot[1], bmvr::kYellowLeverPivot[2]), 15.15f, 0.f, 22.f, -2.f, 87.f, 19.4f };
+        Vector(bmvr::kYellowLeverPivot[0], bmvr::kYellowLeverPivot[1], bmvr::kYellowLeverPivot[2]), 15.15f, 22.f, 44.f, -2.f, 87.f, 19.4f };
     const Kind* KindOf(const char* model)
     {
         return !model ? nullptr : std::strstr(model, kOrange.model) ? &kOrange : std::strstr(model, kYellow.model) ? &kYellow : nullptr;
@@ -319,7 +321,7 @@ float TramLever::YellowTilt(int entity)
 {
     std::lock_guard<std::recursive_mutex> lock(g_Lock);
     return entity > 0 && g_On && g_HaveDrawn && g_DrawnProp == entity && g_Near.prop == entity && g_Near.kind == &kYellow
-        ? g_Drawn * kYellow.throwDeg : 0.f;
+        ? g_Drawn * kYellow.throwDeg - kYellow.restDeg : -kYellow.restDeg;   // others: at stop, no jump as one comes in reach
 }
 
 bool TramLever::Now(Game* game, Pose& p)
