@@ -1471,12 +1471,14 @@ public:
     void PhysicalValveServerTick(void* player);
     // Server ObjectCaps hooks: a wheel / lever button the mod turns by hand
     // loses its Use bits (impulse / continuous / on-off) unless
-    // ValveUseButton is on, so the Use button no longer works them (the
+    // ValvesBy / LeversBy is not 0, so the Use button no longer works them (the
     // mod's own Use goes through AcceptInput, which does not ask).
     static int ValveObjectCaps(const void* ent, int caps);
-    // The same for doors the hands open, unless DoorUseButton is on. A door the
+    // The same for doors the hands open, unless DoorsBy is not 0. A door the
     // hands are not offered now (moving, closes by itself) keeps Use.
     static int DoorObjectCaps(void* ent, int caps);
+    // ... and for buttons a hand can press. Others keep Use.
+    static int ButtonObjectCaps(const void* ent, int caps);
     // A free hand this close to a physical valve's rim / a lever's grip
     // (or holding one): no wall collision for it (the handle sits in a
     // recess the hand box could not enter).
@@ -1705,8 +1707,7 @@ public:
     // left-hand Use latch. Only a live physics hold redirects those.
     bool UseGrabRedirectsFire() const { return m_GrabLatched && m_GrabUseEntityHeld; }
     // Mounted gun (func_50cal / func_tow): the player's use entity while
-    // standing at one. Gripped by its handles (PhysicalMountedGuns) a trigger
-    // fires; else either trigger holds and secondary fire shoots. Letting go
+    // standing at one. Gripped by its handles, a trigger fires. Letting go
     // with both hands gets off, and the barrel swings around its mount
     // opposite to the hands (MountedGunAim).
     bool OnMountedGun() const { return m_OnGun; }
@@ -1726,6 +1727,7 @@ public:
     static constexpr uint64_t kCarryThrowPulseMs = 60;
     std::atomic<uint64_t> m_CarryThrowUntilMs{0};
     void UpdateMountedGun();
+    bool HandAtMountedGun(int hand);
     void MountedGunFrame();   // each frame, before the hands: the near gun's handles as it is drawn
     // Usercmd angles that turn the gun's barrel where the hands push it:
     // hands right = barrel left, hands up = barrel down, relative to where
@@ -3629,11 +3631,6 @@ private:
     bool m_GameArmsNoCamera = false; // drawn without a scene camera (logged, VR hands kept)
     bool m_OnGun = false;
     int m_GunPropIndex = 0;
-    // Right hand within reach of a gun's mount while not on it: R2 grabs
-    // (= Use) instead of firing the weapon.
-    bool m_GunRightNear = false;
-    bool m_GunHeldLeft = false;
-    bool m_GunHeldRight = false;
     // Hands gripping a mounted gun's handles (bit 0 left, 1 right, physical controllers; PhysicalValveStep).
     std::atomic<int> m_GunPins{0};
     bool m_GunAimBaseValid = false;

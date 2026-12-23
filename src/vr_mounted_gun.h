@@ -1,6 +1,6 @@
 #pragma once
 // Mounted guns (props_marines/50cal.mdl, tow_missile_system*.mdl) held by their
-// handles (bmvr::g_PhysicalMountedGuns). This part knows where the gun near the
+// handles. This part knows where the gun near the
 // player is as the game draws it; grab, glove and release are the levers'
 // (vr_valves.cpp), taking the gun, aim and fire the mounted guns' (vr.cpp
 // UpdateMountedGun / MountedGunAim).

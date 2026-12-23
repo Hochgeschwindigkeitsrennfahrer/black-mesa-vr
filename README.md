@@ -59,9 +59,10 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 - **Crossbow scope you look through:** bring the scope up to your eye and its lens shows a magnified view (about
   2.5-3x) with a crosshair on the bolt's line, shaped like the curved glass; aim is smoothed a little while you look
   through it. Alt-fire still zooms.
-- **Mounted guns** (50 cal, TOW) you steer with your hands.
+- **Mounted guns** (50 cal, TOW) held by their grips: squeeze the grip buttons to take hold, aim with your hands, fire with
+  a trigger, let go to get off.
 - **Ladders that work in VR:** push the stick roughly towards a ladder to get on, also while swimming; no need to
-  face it exactly as the game normally wants. With **Physical ladders** (General tab, on by default) you climb hand
+  face it exactly as the game normally wants. By default (General tab, **Ladders**: By hand) you climb hand
   over hand by the rungs, also on ladders that only appear later (ceiling hatches, fire escapes that drop down) or
   can break.
 - **Per-hand item holding and use.**
@@ -70,9 +71,9 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   over hand. Other levers (breakers, freezer doors, Xen's
   stick levers) still work with the Use button for now.
 - **Small buttons by finger (on by default):** point at a keypad, door or elevator button and push it; your index
-  finger points by itself when you get close (same section, **Physical buttons**). Big buttons use the Use button.
+  finger points by itself when you get close (same section, **Buttons**). The Use button works on buttons too.
 - **Doors by hand (beta, on by default):** press a door handle and swing the door open. The Use button does not open
-  these doors; turn off **Physical doors** (General > Betas) to open them with Use.
+  these doors; set **Doors** (General > Betas) to Both or Use button if you want it to.
 - **Health and HEV chargers by hand:** rest your palm on one to charge.
 - **Physical carrying:** a prop stays in your hand the way you grabbed it and turns with your hand; swing and open your
   grip to throw it with your hand's speed; heavy props leave slower. Grab it with your free hand to pass it over.
@@ -278,8 +279,8 @@ text, one `Key=value` per line).
 - **Odd reflections in door glass and windows** look like Black Mesa's own bugs, not the mod's.
 - **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws every eye separately,
   and its render thread is the limit there.
-- **A button or power switch you can't reach by hand:** turn off Physical buttons or Physical levers (General >
-  Physical interactions) and use the Use button. The small turn-style door buttons on Xen are
+- **A power switch or valve you can't reach by hand:** set Levers or Valves (General > Physical interactions) to Both and
+  use the Use button. The small turn-style door buttons on Xen are
   pushed with a finger, not turned.
 - **Your hands disappear below the water surface** when you reach into water.
 - **Switching to an addon from the game's new menu (Blue Shift, Military, ...) restarts the game:** the game would

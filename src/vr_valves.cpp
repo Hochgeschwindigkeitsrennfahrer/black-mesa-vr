@@ -1,4 +1,4 @@
-// Physical valves (bmvr::g_PhysicalValves; levers: g_PhysicalLevers): grip a valve wheel
+// Physical valves (bmvr::ValvesByHand(); levers: LeversByHand()): grip a valve wheel
 // (momentary_rot_button) with either hand and turn it by hand instead of
 // holding Use. The glove stays on the rim and turns with the wheel (as on
 // ladder rungs). Wheels that spin back on their own (returnspeed) keep their
@@ -154,7 +154,13 @@ namespace
     // scan; a stale entry only costs that entity its Use for up to a second.
     constexpr int kHandOnlyMax = 64;
     std::atomic<const void*> g_HandOnly[kHandOnlyMax]{};
+    std::atomic<bool> g_HandOnlyLever[kHandOnlyMax]{};   // a lever (LeversBy), else a valve (ValvesBy)
     std::atomic<int> g_HandOnlyCount{ 0 };
+    // Buttons a finger or a flat hand can press (VR::ButtonObjectCaps); the
+    // once-a-second button scan.
+    constexpr int kHandButtonMax = 512;
+    std::atomic<const void*> g_HandButton[kHandButtonMax]{};
+    std::atomic<int> g_HandButtonCount{ 0 };
     // Doors the hands open, for VR::DoorObjectCaps; same scan.
     constexpr int kHandDoorMax = 256;
     std::atomic<const void*> g_HandDoor[kHandDoorMax]{};
@@ -637,7 +643,7 @@ namespace
     constexpr float kLeverCoverHu = 48.f;   // cover's origin this close to the pivot (30..31 in the maps)
     constexpr float kStickGripIn = 3.f;   // fist centre this far further in from the stick's grip point (units, drawn)
 
-    // Physical doors (g_PhysicalDoors, first pass 2026-12-18): prop_door_rotating
+    // Physical doors (DoorsByHand(), first pass 2026-12-18): prop_door_rotating
     // with one of these models, hardware 1 (lever handle), single or one leaf
     // of a double door (2026-12-21); push bars (hardware 2, the oc_door rail
     // doors) and every other model stay on Use. Mesh space (measured from the
@@ -2402,7 +2408,7 @@ void VR::PhysicalValveServerTick(void* player)
                 continue;
             if (IsValveClass(map))
             {
-                if (valveFieldsBad || !(LeverChildOf(m_Game, ent, map) ? bmvr::g_PhysicalLevers : bmvr::g_PhysicalValves))
+                if (valveFieldsBad || !(LeverChildOf(m_Game, ent, map) ? bmvr::LeversByHand() : bmvr::ValvesByHand()))
                     continue;
                 ResolveFields(map);
                 if (!g_Fields.ok)
@@ -2415,7 +2421,7 @@ void VR::PhysicalValveServerTick(void* player)
                     s_valves.push_back(i);
                 continue;
             }
-            if (bmvr::g_PhysicalDoors && SetLocalAnglesFn())
+            if (bmvr::DoorsByHand() && SetLocalAnglesFn())
             {
                 int model = 0;
                 if (DoorEligible(ent, &model))
@@ -2446,12 +2452,12 @@ void VR::PhysicalValveServerTick(void* player)
             if (!isButton && !isDoor)
             {
                 Vector o{};
-                if (bmvr::g_PhysicalLevers && IsLeverCover(ent, map) && ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &o, 12))
+                if (bmvr::LeversByHand() && IsLeverCover(ent, map) && ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &o, 12))
                     covers.push_back(Found{ i, o });
                 continue;
             }
             if (const RotWheelRead rr = isButton ? ReadRotWheel(m_Game, i, Vector{}) : RotWheelRead{};
-                rr.ok && (rr.lever ? bmvr::g_PhysicalLevers : bmvr::g_PhysicalValves) && SetLocalAnglesFn())
+                rr.ok && (rr.lever ? bmvr::LeversByHand() : bmvr::ValvesByHand()) && SetLocalAnglesFn())
             {
                 RotWheel rw;
                 rw.index = i;
@@ -2600,7 +2606,7 @@ void VR::PhysicalValveServerTick(void* player)
             s_covers.push_back(c.index);
         // Each pivot takes the nearest usable button within reach.
         std::vector<Lever> levers;
-        if (bmvr::g_PhysicalLevers && SetLocalAnglesFn())
+        if (bmvr::LeversByHand() && SetLocalAnglesFn())
         {
             for (const Found& d : doors)
             {
@@ -2662,7 +2668,7 @@ void VR::PhysicalValveServerTick(void* player)
         s_levers.swap(levers);
         // Static lever handles with a free Use button at them.
         std::vector<DummyLever> dummies;
-        if (bmvr::g_PhysicalLevers)
+        if (bmvr::LeversByHand())
         {
             std::vector<bmvr::staticprops::LeverProp> props;
             bmvr::staticprops::LeverProps(props);
@@ -2727,19 +2733,26 @@ void VR::PhysicalValveServerTick(void* player)
         }
         {
             int n = 0;
-            auto add = [&](int index) {
+            auto add = [&](int index, bool lever) {
                 void* e = index ? m_Game->ServerEntityByIndex(index) : nullptr;
                 if (e && n < kHandOnlyMax)
+                {
+                    g_HandOnlyLever[n].store(lever, std::memory_order_relaxed);
                     g_HandOnly[n++].store(e, std::memory_order_relaxed);
+                }
             };
             for (int index : s_valves)
-                add(index);
+            {
+                void* e = m_Game->ServerEntityByIndex(index);
+                const void* em = e ? DataMapOf(e) : nullptr;
+                add(index, em && LeverChildOf(m_Game, e, em));
+            }
             for (const RotWheel& rw : s_rotWheels)
-                add(rw.index);
+                add(rw.index, ReadRotWheel(m_Game, rw.index, Vector{}).lever);
             for (const Lever& l : s_levers)
-                add(l.button);
+                add(l.button, true);
             for (const DummyLever& l : s_dummies)
-                add(l.button);
+                add(l.button, true);
             g_HandOnlyCount.store(n, std::memory_order_release);
             int doorCount = 0;
             for (const Door& d : s_doors)
@@ -3909,7 +3922,7 @@ void VR::PhysicalValveStep()
         TramLever::Release(1);
         m_GunPins.store(0, std::memory_order_release);
     };
-    if (!bmvr::PhysicalValvesOrLevers() || !m_Game)
+    if (!m_Game)
     {
         if (m_ValvePin[0].valid || m_ValvePin[1].valid || m_ValveTouch[0].load() || m_ValveTouch[1].load())
             releaseAll();
@@ -3925,7 +3938,7 @@ void VR::PhysicalValveStep()
         g_Shared.buzz = 0;
     }
     const bool tramTaken = TramLever::TakenOver();
-    if (TramLever::Pose t; bmvr::g_PhysicalLevers && bmvr::g_PhysicalTramLever && TramLever::Now(m_Game, t))
+    if (TramLever::Pose t; bmvr::LeversByHand() && bmvr::g_PhysicalTramLever && TramLever::Now(m_Game, t))
     {
         ValveInfo vi;
         vi.index = t.index;
@@ -3943,7 +3956,7 @@ void VR::PhysicalValveStep()
         infos.push_back(vi);
     }
     MountedGun::Pose gunPose;
-    if (bmvr::g_PhysicalMountedGuns && MountedGun::Now(gunPose))
+    if (MountedGun::Now(gunPose))
     {
         ValveInfo vi;
         vi.index = gunPose.index;
@@ -4124,7 +4137,7 @@ void VR::PhysicalValveStep()
     {
         ValvePin& pin = m_ValvePin[h];
         const bool grip = m_LadderGrip[h].load(std::memory_order_acquire) && valid[h];
-        const bool ladder = m_LadderPin[h].valid && bmvr::g_PhysicalLadders;
+        const bool ladder = m_LadderPin[h].valid && bmvr::LaddersByHand();
         const bool blocked = !pin.valid && gunOut
             && ((h == gunHand && gunHandMode == 1) || (h != gunHand && m_SupportNearGun.load(std::memory_order_acquire)));
         // Holding: follow the hand round the axis.
@@ -5168,7 +5181,7 @@ void VR::PhysicalValveStep()
 bool VR::HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const
 {
     const ValvePin& pin = m_ValvePin[h];
-    if (!pin.valid || !pin.door || !bmvr::g_PhysicalDoors)
+    if (!pin.valid || !pin.door || !bmvr::DoorsByHand())
         return false;
     const ValvePin& other = m_ValvePin[1 - h];
     const bool shared = other.valid && other.door && other.index == pin.index;
@@ -5228,7 +5241,7 @@ bool VR::DrawHandWorld(int h, Vector& out) const
 
 C_BaseEntity* VR::TramLeverFrame(bool newPoses)
 {
-    if (!m_Game || !bmvr::g_PhysicalLevers || !bmvr::g_PhysicalTramLever)
+    if (!m_Game || !bmvr::LeversByHand() || !bmvr::g_PhysicalTramLever)
         return nullptr;
     Vector hand[2]{};
     bool ok[2] = { false, false };
@@ -5267,7 +5280,7 @@ bool VR::HeldDoorHandFrame(int h, Vector& o, Vector& f, Vector& r, Vector& u) co
 
 bool VR::HeldDoorDrawPose(HeldDoorPose& p) const
 {
-    if (!bmvr::g_PhysicalDoors)
+    if (!bmvr::DoorsByHand())
         return false;
     for (int h = 0; h < 2; ++h)
     {
@@ -5310,7 +5323,7 @@ int VR::DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max)
     constexpr float kTau = 0.03f;              // s: smoothing of the server's per-step angle
     constexpr double kStillS = 0.4;            // s still: the game's interpolation (~0.1 s) has caught up, hand back
     constexpr float kExtrapS = 0.03f;          // s at most a coasting door is carried on past the last step
-    if (!out || max <= 0 || !bmvr::g_PhysicalDoors)
+    if (!out || max <= 0 || !bmvr::DoorsByHand())
     {
         s_smooth.clear();
         s_free.clear();
@@ -5551,17 +5564,19 @@ int VR::LeverDrawPoses(bool frameStart, DoorDrawPose* out, int max)
 int VR::ValveObjectCaps(const void* ent, int caps)
 {
     constexpr int kUseCaps = 0x10 | 0x20 | 0x40;   // FCAP_IMPULSE_USE | FCAP_CONTINUOUS_USE | FCAP_ONOFF_USE
-    if (!bmvr::PhysicalValvesOrLevers() || bmvr::g_ValveUseButton || !ent || !(caps & kUseCaps))
+    if (!ent || !(caps & kUseCaps))
         return caps;
     const int n = g_HandOnlyCount.load(std::memory_order_acquire);
     for (int i = 0; i < n; ++i)
         if (g_HandOnly[i].load(std::memory_order_relaxed) == ent)
         {
+            if (g_HandOnlyLever[i].load(std::memory_order_relaxed) ? !bmvr::HandOnlyMode(bmvr::g_LeversBy) : !bmvr::HandOnlyMode(bmvr::g_ValvesBy))
+                return caps;
             static const void* s_logged = nullptr;
             if (s_logged != ent)
             {
                 s_logged = ent;
-                Game::logMsg("Valve: Use button off for %p (caps 0x%X -> 0x%X; hands only, ValveUseButton off)",
+                Game::logMsg("Valve: Use button off for %p (caps 0x%X -> 0x%X; by hand only)",
                     ent, caps, caps & ~kUseCaps);
             }
             return caps & ~kUseCaps;
@@ -5569,10 +5584,22 @@ int VR::ValveObjectCaps(const void* ent, int caps)
     return caps;
 }
 
+int VR::ButtonObjectCaps(const void* ent, int caps)
+{
+    constexpr int kUseCaps = 0x10 | 0x20 | 0x40;   // as ValveObjectCaps
+    if (!bmvr::HandOnlyMode(bmvr::g_ButtonsBy) || !ent || !(caps & kUseCaps))
+        return caps;
+    const int n = g_HandButtonCount.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i)
+        if (g_HandButton[i].load(std::memory_order_relaxed) == ent)
+            return caps & ~kUseCaps;
+    return caps;
+}
+
 int VR::DoorObjectCaps(void* ent, int caps)
 {
     constexpr int kUseCaps = 0x10 | 0x20 | 0x40;   // as ValveObjectCaps
-    if (!bmvr::g_PhysicalDoors || bmvr::g_DoorUseButton || !ent || !(caps & kUseCaps))
+    if (!bmvr::HandOnlyMode(bmvr::g_DoorsBy) || !ent || !(caps & kUseCaps))
         return caps;
     const int n = g_HandDoorCount.load(std::memory_order_acquire);
     for (int i = 0; i < n; ++i)
@@ -5587,7 +5614,7 @@ int VR::DoorObjectCaps(void* ent, int caps)
             {
                 ++s_logs;
                 s_logged = ent;
-                Game::logMsg("Door: Use button off for %p (caps 0x%X -> 0x%X; hands only, DoorUseButton off)", ent, caps, caps & ~kUseCaps);
+                Game::logMsg("Door: Use button off for %p (caps 0x%X -> 0x%X; by hand only)", ent, caps, caps & ~kUseCaps);
             }
             return caps & ~kUseCaps;
         }
@@ -5659,13 +5686,13 @@ bool VR::IsButtonBox(const void* clientEnt) const
 
 bool VR::HandAtPhysicalValve(int hand, const Vector& world) const
 {
-    if (!bmvr::PhysicalValvesOrLevers() || hand < 0 || hand > 1)
+    if (hand < 0 || hand > 1)
         return false;
     if (m_ValvePin[hand].valid)
         return true;
-    if (bmvr::g_PhysicalLevers && bmvr::g_PhysicalTramLever && TramLever::HandDist(hand) < 16.f)
+    if (bmvr::LeversByHand() && bmvr::g_PhysicalTramLever && TramLever::HandDist(hand) < 16.f)
         return true;
-    if (MountedGun::Pose g; bmvr::g_PhysicalMountedGuns && MountedGun::Now(g) && g.Near(world, 16.f))
+    if (MountedGun::Pose g; MountedGun::Now(g) && g.Near(world, 16.f))
         return true;
     std::lock_guard<std::mutex> lock(g_Shared.lock);
     for (const ValveInfo& v : g_Shared.infos)
@@ -5885,7 +5912,7 @@ void VR::SyncLeverGripRows()
 }
 
 // ---------------------------------------------------------------------------
-// Push buttons by finger (bmvr::g_PhysicalSmallButtons, beta; small buttons only,
+// Push buttons by finger (bmvr::ButtonsByHand(), beta; small buttons only,
 // big Use boxes only at known drawn buttons, ModelZones): an empty hand near a
 // usable func_button points its index finger (glove pose: vr_hands.cpp,
 // ButtonPointAmount); the fingertip ButtonPressDepth inside the button's box
@@ -6579,6 +6606,7 @@ void VR::PhysicalButtonServerTick(void* player)
             s_chargers.clear();
             s_logged = ~0ull;
             g_ButtonBoxCount.store(0, std::memory_order_release);
+            g_HandButtonCount.store(0, std::memory_order_release);
             std::lock_guard<std::mutex> lock(g_Buttons.lock);
             g_Buttons.infos.clear();
             g_Buttons.presses.clear();
@@ -6602,8 +6630,8 @@ void VR::PhysicalButtonServerTick(void* player)
         s_wheelSkipped = 0;
         const std::vector<int> leverButtons = LeverButtons(m_Game);
         const std::vector<Vector> wheels = WheelProps(m_Game);
-        const std::vector<Pane> panes = bmvr::g_PhysicalSmallButtons ? BreakablePanes(m_Game) : std::vector<Pane>{};
-        const std::vector<ButtonModelProp> modelProps = bmvr::g_PhysicalSmallButtons ? ButtonModelProps(m_Game) : std::vector<ButtonModelProp>{};
+        const std::vector<Pane> panes = bmvr::ButtonsByHand() ? BreakablePanes(m_Game) : std::vector<Pane>{};
+        const std::vector<ButtonModelProp> modelProps = bmvr::ButtonsByHand() ? ButtonModelProps(m_Game) : std::vector<ButtonModelProp>{};
         for (int i = 1; i < 2048; ++i)
         {
             ButtonInfo b;
@@ -6622,7 +6650,7 @@ void VR::PhysicalButtonServerTick(void* player)
                     s_chargers.push_back(i);
                 continue;
             }
-            if (!bmvr::g_PhysicalSmallButtons)   // chargers stay on without it
+            if (!bmvr::ButtonsByHand())   // chargers stay on without it
                 continue;
             if (!ent || !ReadButtonAnySize(m_Game, i, b) || HandOnly(ent)
                 || std::find(leverButtons.begin(), leverButtons.end(), i) != leverButtons.end())
@@ -6630,7 +6658,7 @@ void VR::PhysicalButtonServerTick(void* player)
             if (std::any_of(wheels.begin(), wheels.end(),
                     [&](const Vector& w) { return ButtonDistance(b, w) < kWheelButtonHu; })
                 || CarriesLever(m_Game, ent, DataMapOf(ent))
-                || (bmvr::g_PhysicalValves && CarriesKnob(m_Game, ent, DataMapOf(ent))))
+                || (bmvr::ValvesByHand() && CarriesKnob(m_Game, ent, DataMapOf(ent))))
             {
                 ++s_wheelSkipped;
                 continue;
@@ -6652,6 +6680,18 @@ void VR::PhysicalButtonServerTick(void* player)
                 s_buttons.push_back(i);
             else
                 ++s_bigSkipped;
+        }
+        {
+            int n = 0;
+            auto add = [&](int index) {
+                if (const void* e = m_Game->ServerEntityByIndex(index); e && n < kHandButtonMax)
+                    g_HandButton[n++].store(e, std::memory_order_relaxed);
+            };
+            for (int index : s_buttons)
+                add(index);
+            for (const ModelZone& z : s_modelZones)
+                add(z.button);
+            g_HandButtonCount.store(n, std::memory_order_release);
         }
         // Fire-box glass: smash targets from the next scan on (ReadVent), unless
         // scripted unbreakable (health over kPaneMaxHealth).
@@ -6909,7 +6949,7 @@ void VR::PhysicalButtonStep()
     const float dt = s_lastMs && now > s_lastMs ? std::min(0.1f, (now - s_lastMs) / 1000.f) : 0.015f;
     s_lastMs = now;
     std::vector<ButtonInfo> infos;
-    if (m_Game)   // buttons only with g_PhysicalSmallButtons (server tick); chargers always
+    if (m_Game)   // buttons only with ButtonsByHand() (server tick); chargers always
     {
         std::lock_guard<std::mutex> lock(g_Buttons.lock);
         infos = g_Buttons.infos;
@@ -6976,7 +7016,7 @@ void VR::PhysicalButtonStep()
         const bool busy = blockedAll || !valid[h]
             || (h == gunHand ? gunOut : (m_TwoHandActive || m_SupportNearGun.load(std::memory_order_acquire)
                 || MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand))
-            || (m_LadderPin[h].valid && bmvr::g_PhysicalLadders) || m_ValvePin[h].valid
+            || (m_LadderPin[h].valid && bmvr::LaddersByHand()) || m_ValvePin[h].valid
             || m_ValveTouch[h].load(std::memory_order_acquire)
             || (m_GrabLatched && m_GrabHandLeft == left) || CarryFlareInHand(left);
         if (busy)

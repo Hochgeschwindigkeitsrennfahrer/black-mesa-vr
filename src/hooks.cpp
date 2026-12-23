@@ -16041,7 +16041,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         m_VR->PhysicalValveServerTick(serverPlayer);
         TramLever::HoldRider(m_Game, serverPlayer, (m_VR->HeldButtons() & IN_JUMP) != 0
             || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f);
-        TramLever::ServerTick(m_Game, serverPlayer, bmvr::g_PhysicalLevers && bmvr::g_PhysicalTramLever);
+        TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever);
         m_VR->PhysicalCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();
         m_VR->PhysicalButtonServerTick(serverPlayer);
@@ -16091,10 +16091,10 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         m_VR->m_LadderTouch[0].store(false, std::memory_order_release);
         m_VR->m_LadderTouch[1].store(false, std::memory_order_release);
     }
-    // Hands only (PhysicalLadders without LadderStickClimb): no stick mount
+    // Hands only (LaddersBy 0): no stick mount
     // assist and no stick climbing; walking into a ladder does not mount it
     // either (sv_ladder_useonly, VR::SyncLadderUseOnly).
-    const bool ladderHandsOnly = bmvr::g_PhysicalLadders && !bmvr::g_LadderStickClimb;
+    const bool ladderHandsOnly = bmvr::LaddersByHand() && !bmvr::LaddersByStick();
     const bool ladderMode = ladderBase
         && (physLadderOn || (!ladderHandsOnly && m_VR->LadderMode(ladderBits, onLadder, &ladderMountYaw)));
     // Hands only: on a ladder the stick never climbs, also when the hand
@@ -16603,7 +16603,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     // 2026-11-20): hands-only climbing drops it there too; letting go with
     // both hands still gets off (the drop's IN_USE comes from
     // applyLadderButtons below).
-    if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::g_PhysicalLadders && !bmvr::g_LadderStickClimb && onLadderNow)
+    if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::LaddersByHand() && !bmvr::LaddersByStick() && onLadderNow)
     {
         if (!s_ladderUseLogged)
             Game::logMsg("Ladder: Use on the ladder dropped (hands-only ladders: let go with both hands to get off)");
@@ -16623,7 +16623,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         s_carryUseSwallow = false;
     if (s_carryUseSwallow)
         cmd->buttons &= ~IN_USE;
-    if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::g_PhysicalLadders && !bmvr::g_LadderStickClimb
+    if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::LaddersByHand() && !bmvr::LaddersByStick()
         && !onLadderNow && !m_VR->m_LadderMountActive.load(std::memory_order_relaxed)
         && m_Game->m_EngineTrace && m_VR->m_SetupOrigin.LengthSqr() > 1.f)
     {
@@ -20871,7 +20871,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
         "558BEC83EC185356578BF98B87D80A00000B87DC0A00000B87E00A0000A820",
         &dBmPlayerUse, "server BM PlayerUse", IfMoved::Skip,
         "pointed carry and free-hand Use off");
-    // Physical valves / levers without the Use button (ValveUseButton off):
+    // Physical valves / levers without the Use button (ValvesBy / LeversBy 0):
     // their ObjectCaps lose the Use bits (VR::ValveObjectCaps).
     if (server && !hkButtonObjectCaps.pTarget)
     {
@@ -21118,7 +21118,7 @@ int __fastcall Hooks::dButtonObjectCaps(void* ecx, void* edx)
 {
     (void)edx;
     const int caps = hkButtonObjectCaps.fOriginal ? hkButtonObjectCaps.fOriginal(ecx) : 0;
-    return VR::ValveObjectCaps(ecx, caps);
+    return VR::ButtonObjectCaps(ecx, VR::ValveObjectCaps(ecx, caps));
 }
 
 int __fastcall Hooks::dMomentaryObjectCaps(void* ecx, void* edx)

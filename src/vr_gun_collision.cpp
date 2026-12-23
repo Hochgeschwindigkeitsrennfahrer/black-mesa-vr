@@ -1663,8 +1663,8 @@ void VR::UpdateFreeHandsSolid()
         ang[1] = m_PhysicalRightAngAbs;
         gunHeld = m_HasHeldWeapon && !m_EmptyHands;
         twoHand = m_TwoHandActive;
-        pinned[0] = m_LadderPin[0].valid && bmvr::g_PhysicalLadders;
-        pinned[1] = m_LadderPin[1].valid && bmvr::g_PhysicalLadders;
+        pinned[0] = m_LadderPin[0].valid && bmvr::LaddersByHand();
+        pinned[1] = m_LadderPin[1].valid && bmvr::LaddersByHand();
     }
     const bool base = bmvr::g_WeaponCollision && m_IsVREnabled && m_ControllerPoseValid && m_Game
         && m_Game->m_EngineTrace && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked() && body.LengthSqr() > 1.f;
