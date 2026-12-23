@@ -25,6 +25,7 @@
 #include "vr_engine_offhand.h"
 #include "vr_button_models.h"
 #include "vr_ladder_rungs.h"
+#include "vr_finger_fit.h"
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
 #include "vr_mag_reload.h"
@@ -601,15 +602,19 @@ namespace
     // bar: the line the fist closes round, model space (round: across the
     // arm; stick: along it). xen: a stick drawn g_XenLeverLength bigger and
     // geared, behind the PhysicalXenLevers row.
-    struct LeverModel { const char* name; float x, y, z; bool stick; float barX, barY, barZ; bool xen; };
+    // hold: what the fingers close round (vr_finger_fit.h): the outline, the
+    // model axes its ex and ey lie along (0 x, 1 y, 2 z; ez = their cross), and
+    // its middle off the grip point along those two.
+    struct LeverHold { int section, ex, ey; float x, y; };
+    struct LeverModel { const char* name; float x, y, z; bool stick; float barX, barY, barZ; bool xen; LeverHold hold; };
     constexpr LeverModel kLeverModels[] = {
-        { "faf_lever_handle.mdl", -1.88f, -7.53f, 17.78f, false, 0.f, 1.f, 0.f, false },       // lift / power levers (bm_c1a1d ...)
-        { "jumpplatform_lever.mdl", -0.24f, 3.75f, 42.34f, true, 0.f, 0.f, 1.f, true },       // Xen jump platform / bridge levers
+        { "faf_lever_handle.mdl", -1.88f, -7.53f, 17.78f, false, 0.f, 1.f, 0.f, false, { FingerFit::kPowerBar, 0, 2, 0.03f, -0.70f } },       // lift / power levers (bm_c1a1d ...)
+        { "jumpplatform_lever.mdl", -0.24f, 3.75f, 42.34f, true, 0.f, 0.f, 1.f, true, { FingerFit::kXenStick, 0, 1, -0.11f, -0.11f } },       // Xen jump platform / bridge levers
         // Measured 2026-12-22 from the .vvd: the middle of the crossbar (z 7.2..9.5).
-        { "panel_leverhandle001a.mdl", 1.7f, 0.f, 8.3f, false, 0.f, 1.f, 0.f, false },          // breakers (bm_c2a1a, bm_c2a1b console)
-        { "prison_throwswitchlever001.mdl", 0.f, 0.f, 8.f, true, 0.f, 0.f, 1.f, false },        // throw levers: grip part z 4..12.5 (bm_c2a4a/c, Blue Shift cranes)
-        { "c1a2c_fridgelever_lever.mdl", -12.f, 1.3f, 0.f, true, 1.f, 0.f, 0.f, false },        // flat bar x -5..-16 (bm_c1a2c freezer, bm_c2a5b)
-        { "turntable_crank.mdl", 7.8f, 0.f, 8.5f, false, 0.f, 0.f, 1.f, false },                // ball knob on an upright post (bs_c3m1c/d); drawn 90 deg on from the .vvd
+        { "panel_leverhandle001a.mdl", 1.7f, 0.f, 8.3f, false, 0.f, 1.f, 0.f, false, { FingerFit::kBreakerPlate, 0, 2, 0.075f, 0.385f } },          // breakers (bm_c2a1a, bm_c2a1b console)
+        { "prison_throwswitchlever001.mdl", 0.f, 0.f, 8.f, true, 0.f, 0.f, 1.f, false, { FingerFit::kThrowPaddle, 0, 1, 0.01f, -0.035f } },        // throw levers: grip part z 4..12.5 (bm_c2a4a/c, Blue Shift cranes)
+        { "c1a2c_fridgelever_lever.mdl", -12.f, 1.3f, 0.f, true, 1.f, 0.f, 0.f, false, { FingerFit::kFreezerBar, 1, 2, -0.30f, 0.f } },        // flat bar x -5..-16 (bm_c1a2c freezer, bm_c2a5b)
+        { "turntable_crank.mdl", 7.8f, 0.f, 8.5f, false, 0.f, 0.f, 1.f, false, { FingerFit::kCrankBall, 0, 1, -0.05f, -0.025f } },                // ball knob on an upright post (bs_c3m1c/d); drawn 90 deg on from the .vvd
     };
     // kLeverModels index of a model path, -1 = none.
     int LeverModelOf(const char* model)
@@ -4213,6 +4218,9 @@ void VR::PhysicalValveStep()
                     static float s_driftMax = 0.f;
                     static int s_driftLogs = 0;
                     const float drift = (v->grip - pin.rim).Length();
+                    pin.hF = v->hF;
+                    pin.hR = v->hR;
+                    pin.hU = v->hU;
                     if (drift > s_driftMax + 0.5f && s_driftLogs < 20)
                     {
                         ++s_driftLogs;
@@ -4458,6 +4466,9 @@ void VR::PhysicalValveStep()
                 pin.leverDraw = false;
                 pin.stick = at->stick;
                 pin.model = at->model;
+                pin.rimLine = at->lever ? 0.f : at->rimLine;
+                pin.rimOut = at->radius - at->rimLine;
+                pin.rimHalf = at->depth;
                 pin.pivot = at->origin;
                 pin.door = at->door;
                 pin.tram = at->tram;
@@ -4506,6 +4517,9 @@ void VR::PhysicalValveStep()
                         arm = Vector(0.f, 0.f, 1.f);
                     const float side = at->hR.Dot(at->axis);
                     pin.leverOut0 = pin.leverOut = arm;
+                    pin.hF = at->hF;
+                    pin.hR = at->hR;
+                    pin.hU = at->hU;
                     pin.leverBar0 = pin.leverBar = !at->stick ? at->bar : side > 0.f ? at->axis * -1.f : at->axis;
                     const Vector* hb[3] = { &at->hF, &at->hR, &at->hU };
                     for (int k = 0; k < 3; ++k)
@@ -5439,6 +5453,82 @@ int VR::LeverDrawPoses(bool frameStart, DoorDrawPose* out, int max)
     return n;
 }
 
+// The part of a held lever, wheel or knob the glove closes round, as drawn now
+// (vr_finger_fit.h). False: no outline for it (doors, mounted guns, wheels with
+// no known model), the glove takes the fixed grip (LadderRungGrip).
+bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
+{
+    const int h = physicalLeft ? 0 : 1;
+    const ValvePin& pin = m_ValvePin[h];
+    if (!pin.valid || pin.door || pin.gun || !bmvr::PhysicalValvesOrLevers() || !bmvr::g_LadderHandWrap)
+        return false;
+    auto v3 = [](const Vector& v) { return FingerFit::V3{ v.x, v.y, v.z }; };
+    out = FingerFit::Handle{};
+    if (!pin.lever)
+    {
+        const Vector axis = pin.wheelAxis;
+        if (axis.LengthSqr() < 0.25f)
+            return false;
+        if (pin.knob)
+        {
+            // Its ridge (tangent), out of the face toward the player.
+            Vector ridge = pin.tangent - pin.front * pin.tangent.Dot(pin.front);
+            if (VectorNormalize(ridge) < 0.5f)
+                return false;
+            out.section = FingerFit::kDial;
+            out.o = v3(pin.hub);
+            out.ex = v3(pin.front);
+            out.ez = v3(ridge);
+            out.ey = FingerFit::Cross(out.ez, out.ex);
+            return true;
+        }
+        Vector radial = pin.rim - pin.hub;
+        radial -= axis * radial.Dot(axis);
+        if (pin.rimLine < 3.f || VectorNormalize(radial) < 1.f)
+            return false;
+        out.section = FingerFit::kWheelRim;
+        out.o = v3(pin.hub + radial * pin.rimLine);
+        out.ex = v3(radial);
+        out.ey = v3(axis);
+        out.ez = FingerFit::Cross(out.ex, out.ey);
+        out.ring = pin.rimLine;
+        out.sx = std::clamp(pin.rimOut / 1.5f, 0.6f, 2.f);   // the outline is bms_valvewheel's (rim 1.5 out, 1 thick)
+        out.sy = std::clamp(pin.rimHalf, 0.6f, 2.f);
+        return true;
+    }
+    Vector grip = pin.rim, f = pin.hF, r = pin.hR, u = pin.hU;
+    if (pin.tram || pin.leverDraw)
+    {
+        HeldDoorPose now;
+        if (!HeldDoorForDraw(h, now))
+            return false;
+        grip = now.grip;
+        if (pin.tram)
+        {
+            out.section = FingerFit::kTramBar;
+            out.ex = FingerFit::Unit(v3(now.out));
+            out.ez = FingerFit::Unit(v3(now.bar));
+            out.ey = FingerFit::Cross(out.ez, out.ex);
+            out.o = v3(grip) + out.ex * 0.115f + out.ey * -0.03f;
+            return true;
+        }
+        QAngle::AngleVectors(now.ang, &f, &r, &u);
+    }
+    constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
+    if (pin.model < 0 || pin.model >= n || f.LengthSqr() < 0.5f)
+        return false;
+    const LeverModel& lm = kLeverModels[pin.model];
+    const Vector axes[3] = { f, r * -1.f, u };
+    const float size = lm.xen ? std::max(1.f, bmvr::g_XenLeverLength) : 1.f;
+    out.section = lm.hold.section;
+    out.ex = v3(axes[lm.hold.ex]);
+    out.ey = v3(axes[lm.hold.ey]);
+    out.ez = FingerFit::Cross(out.ex, out.ey);
+    out.sx = out.sy = size;
+    out.o = v3(grip) + out.ex * (lm.hold.x * size) + out.ey * (lm.hold.y * size);
+    return true;
+}
+
 int VR::ValveObjectCaps(const void* ent, int caps)
 {
     constexpr int kUseCaps = 0x10 | 0x20 | 0x40;   // FCAP_IMPULSE_USE | FCAP_CONTINUOUS_USE | FCAP_ONOFF_USE
@@ -5620,10 +5710,15 @@ namespace lever_tune
         // Hand frame (2026-12-08): out = fist toward its knuckles, toward =
         // toward the wrist; then along the bar, turn, tilt, curls, thumb in,
         // bar line out / across (handle frame).
+        // Handles with an outline (LeverModel::hold) use only turn and tilt of
+        // these: the hand's place and its fingers are fitted (vr_finger_fit.h).
         if (name && !strcmp(name, "faf_lever_handle.mdl"))
-            return Grip{ 0.5f, -1.f, 0.f, 10.f, 20.f, 0.45f, 0.25f, 30.f, 1.5f, 0.f };   // power / lift switches (user's headset tuning 2026-12-08, hand frame + bar line)
+            return Grip{ 0.5f, -1.f, 0.f, 0.f, 20.f, 0.45f, 0.25f, 30.f, 1.5f, 0.f };   // power / lift switches (user's headset tuning 2026-12-08, hand frame + bar line)
         if (name && !strcmp(name, "jumpplatform_lever.mdl"))
-            return Grip{ 0.f, 0.f, 0.5f, 0.f, 0.f, 0.10f, 0.15f, 25.f };     // Xen jump-platform levers
+            return Grip{ 0.f, 0.f, 0.5f, 0.f, 10.f, 0.10f, 0.15f, 25.f };     // Xen jump-platform levers
+        for (const char* n : { "panel_leverhandle001a.mdl", "prison_throwswitchlever001.mdl", "c1a2c_fridgelever_lever.mdl" })
+            if (name && !strcmp(name, n))
+                return Grip{ 0.f, 0.f, 0.f, 0.f, 10.f };
         // Door lever handles: door01_left's tuning for all (the same kind of
         // bar); rust_heavy_door and bs_metaldoor01 get their own key to tune.
         if (name && (!strcmp(name, "door01_left.mdl") || !strcmp(name, "rust_heavy_door_001a.mdl") || !strcmp(name, "bs_metaldoor01.mdl")))
@@ -5815,6 +5910,9 @@ namespace
         bool smash = false; // breakable vent cover / grate: flat hand (or the held gun), quick move = TakeDamage (big too)
         bool passBox = false; // a zone at a drawn button: the hands pass the button's own (larger) Use box (VR::IsButtonBox)
         bool recess = false;  // drawn button in a recess, front = +y (buttonmodels::Model::recess)
+        Vector top{};         // the drawn button's own top: outward normal (world), a point on it; 0 = the box's faces
+        Vector topAt{};
+        bool spent = false;   // client only: gone from the game while a hand was still on it (the microwave after its press)
     };
     // A vent smash, client -> server: where the palm / gun hit it and the push direction.
     struct VentSmash
@@ -6148,6 +6246,8 @@ namespace
             z.mn[k] = m.mn[k];
             z.mx[k] = m.mx[k];
         }
+        z.top = z.f * m.top[0] - z.r * m.top[1] + z.u * m.top[2];
+        z.topAt = z.origin + z.top * m.topAt;
     }
 
     // A prop entity's button model (kModels index), origin and angles; false
@@ -6805,6 +6905,17 @@ void VR::PhysicalButtonStep()
         std::lock_guard<std::mutex> lock(g_Buttons.lock);
         infos = g_Buttons.infos;
     }
+    // The drawn button a hand is on: when the game drops it after the press,
+    // its surface stays until the hand is off it (the finger went on through
+    // the panel). It takes no press.
+    static ButtonInfo s_keep[2];
+    static bool s_keepOn[2] = { false, false };
+    for (int h = 0; h < 2; ++h)
+        if (s_keepOn[h] && std::none_of(infos.begin(), infos.end(), [&](const ButtonInfo& i) { return i.index == s_keep[h].index; }))
+        {
+            infos.push_back(s_keep[h]);
+            infos.back().spent = true;
+        }
     const Vector body = BodyOrigin();
     bool valid[2]{};
     Vector pos[2]{};
@@ -6861,6 +6972,7 @@ void VR::PhysicalButtonStep()
     const ButtonInfo* nearB[2] = { nullptr, nullptr };
     Vector tip[2]{}, tipLocal[2]{};
     Vector palm[2]{};
+    Vector palmSkin[2]{};   // the palm's surface over that centre (controller frame)
     for (int h = 0; h < 2; ++h)
     {
         const bool left = h == 0;
@@ -6883,6 +6995,7 @@ void VR::PhysicalButtonStep()
         // glove (any finger pose), then the ButtonPalm* rows (controller
         // frame, cm); else on the controller.
         Vector palmLocal(0.f, 0.f, 0.f);
+        Vector palmOut(0.f, left ? 1.f : -1.f, 0.f);
         {
             float rel[EngineOffHand::kJoints][12];
             int anchor = -1;
@@ -6897,6 +7010,12 @@ void VR::PhysicalButtonStep()
                 if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && p.Length() < 15.f)
                 {
                     palmLocal = p;
+                    const Vector across = Vector(rel[4][3], rel[4][7], rel[4][11]) - Vector(rel[13][3], rel[13][7], rel[13][11]);
+                    Vector n = CrossProduct(across, knuckles * 0.25f - Vector(rel[0][3], rel[0][7], rel[0][11]));
+                    if (n.Dot(palmOut) < 0.f)   // the left palm faces right
+                        n = n * -1.f;
+                    if (VectorNormalize(n) > 0.1f)
+                        palmOut = n;
                     if (!s_palmLogged)
                     {
                         s_palmLogged = true;
@@ -6907,7 +7026,7 @@ void VR::PhysicalButtonStep()
             if (glove && m_ButtonPoint[h].load(std::memory_order_relaxed) > 0.9f && !m_ButtonFlat[h].load(std::memory_order_relaxed))
             {
                 const Vector j2(rel[5][3], rel[5][7], rel[5][11]), j3(rel[6][3], rel[6][7], rel[6][11]);
-                const Vector t = j3 + (j3 - j2) * 0.9f;
+                const Vector t = j3 + (j3 - j2) * 1.3f;   // the glove mesh's fingertip (0.9 was 3 mm short)
                 if (std::isfinite(t.x) && std::isfinite(t.y) && std::isfinite(t.z) && t.Length() < 15.f)
                 {
                     local = t;
@@ -6921,6 +7040,8 @@ void VR::PhysicalButtonStep()
             }
         }
         tipLocal[h] = local;
+        constexpr float kPalmSkinHu = 1.5f;   // palm centre (between the joints) to the glove's skin, measured on its mesh
+        palmSkin[h] = palmLocal + palmOut * kPalmSkinHu;
         tip[h] = ctrl + f * local.x + r * local.y + u * local.z;
         palm[h] = ctrl + f * (palmLocal.x + bmvr::g_ButtonPalmFwdCm * ucm) + r * (palmLocal.y + bmvr::g_ButtonPalmSideCm * ucm)
             + u * (palmLocal.z + bmvr::g_ButtonPalmUpCm * ucm);
@@ -6993,6 +7114,97 @@ void VR::PhysicalButtonStep()
         for (int h = 0; h < 2; ++h)
             m_FingerRecess[h] = at[h];
     }
+    // A drawn button (not one in a recess, above): the fingertip, or the palm,
+    // stops on its surface. The side it stops at is the one it came in
+    // through (kept while it is inside). Only the drawn hand: a press still
+    // goes by the real one.
+    {
+        static int s_side[2] = { -1, -1 };          // 0..5: axis * 2 + (high side)
+        static Vector s_sideAt[2]{};                // of the zone at this place
+        VR::ButtonStop stop[2];
+        for (int h = 0; h < 2; ++h)
+        {
+            const ButtonInfo* zone = nullptr;
+            const bool flat = nearB[h] && nearB[h]->big;
+            float best = kPointHu;
+            if (nearB[h] && nearD[h] < kPointHu)
+                for (const ButtonInfo& i : infos)
+                {
+                    if (i.index != nearB[h]->index || !i.passBox || i.recess || i.hold || i.smash)
+                        continue;
+                    const float d = ButtonDistance(i, flat ? palm[h] : tip[h]);
+                    if (d < best)
+                    {
+                        best = d;
+                        zone = &i;
+                    }
+                }
+            s_keepOn[h] = zone && best < (s_keepOn[h] ? kPointHu : kRearmGapHu) && s_side[h] >= 0;
+            if (s_keepOn[h])
+                s_keep[h] = *zone;
+            if (!zone)
+            {
+                s_side[h] = -1;
+                continue;
+            }
+            const Vector at = flat ? palm[h] : tip[h];
+            const Vector d = at - zone->origin;
+            const Vector axes[3] = { zone->f, zone->r * -1.f, zone->u };
+            if (zone->top.LengthSqr() > 0.5f)
+            {
+                // Its own top: from the moment the hand is in front of it, while it stays over the button.
+                constexpr float kOverHu = 1.5f;
+                const float front = (at - zone->topAt).Dot(zone->top);
+                bool over = true;
+                for (int k = 0; k < 3; ++k)
+                    if (fabsf(zone->top.Dot(axes[k])) < 0.9f)   // sideways to the top
+                    {
+                        // where the hand would come through the top's plane
+                        const float l = (d - zone->top * front).Dot(axes[k]);
+                        over = over && l > zone->mn[k] - kOverHu && l < zone->mx[k] + kOverHu;
+                    }
+                if (front > 0.f)
+                    s_side[h] = 6;
+                else if (!over || s_side[h] != 6 || s_sideAt[h].DistToSqr(zone->origin) > 0.25f)
+                    s_side[h] = -1;
+                s_sideAt[h] = zone->origin;
+                if (s_side[h] < 0 || !over)
+                    continue;
+                stop[h].ms = now;
+                stop[h].normal = zone->top;
+                stop[h].face = zone->topAt;
+                stop[h].tipLocal = flat ? palmSkin[h] : tipLocal[h];
+                continue;
+            }
+            float out = 0.f;
+            int side = -1;
+            for (int k = 0; k < 3; ++k)
+            {
+                const float l = d.Dot(axes[k]);
+                if (l - zone->mx[k] > out) { out = l - zone->mx[k]; side = k * 2 + 1; }
+                if (zone->mn[k] - l > out) { out = zone->mn[k] - l; side = k * 2; }
+            }
+            // Out at the back of a shallow box (the microwave's panel, 2 u) is still in through the front.
+            constexpr float kThroughHu = 6.f;
+            const bool same = s_side[h] >= 0 && s_side[h] < 6 && s_sideAt[h].DistToSqr(zone->origin) <= 0.25f;
+            if (side >= 0 && !(same && side == (s_side[h] ^ 1) && out < kThroughHu))
+                s_side[h] = side;
+            else if (s_sideAt[h].DistToSqr(zone->origin) > 0.25f)
+                s_side[h] = -1;   // another zone, and already inside: no stop
+            s_sideAt[h] = zone->origin;
+            if (s_side[h] < 0 || s_side[h] > 5)
+                continue;
+            const int k = s_side[h] / 2;
+            const bool high = (s_side[h] & 1) != 0;
+            stop[h].ms = now;
+            stop[h].normal = axes[k] * (high ? 1.f : -1.f);
+            stop[h].face = zone->origin + axes[k] * (high ? zone->mx[k] : zone->mn[k]);
+            stop[h].tipLocal = flat ? palmSkin[h] : tipLocal[h];
+        }
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        for (int h = 0; h < 2; ++h)
+            m_ButtonStop[h] = stop[h];
+    }
     for (int h = 0; h < 2; ++h)
     {
         const ButtonInfo* b = nearB[h];
@@ -7056,7 +7268,7 @@ void VR::PhysicalButtonStep()
             }
             continue;
         }
-        if (!point || amt < 0.6f)
+        if (!point || amt < 0.6f || b->spent)
             continue;
         if (b->big)
         {
