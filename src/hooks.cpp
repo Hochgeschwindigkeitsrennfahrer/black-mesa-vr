@@ -21091,14 +21091,6 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
                 dir.z = 0.f;
             }
             QAngle::AngleVectors(dir, &f, &r, &u);
-            // Developer rows: trim the hand light's aim (pitch + = up, yaw + = right).
-            const QAngle aimDir = dir;
-            if (bmvr::g_FlashlightPitchOffset != 0.f || bmvr::g_FlashlightYawOffset != 0.f)
-            {
-                dir.x = std::clamp(dir.x - bmvr::g_FlashlightPitchOffset, -89.f, 89.f);
-                dir.y = dir.y - bmvr::g_FlashlightYawOffset;
-                QAngle::AngleVectors(dir, &f, &r, &u);
-            }
             // This runs every game frame (~180/s). Between pose updates the
             // controller is not flagged valid and ControllerTrackingToWorld
             // falls back to the head, so the light jumped to the face a few
@@ -21186,10 +21178,9 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
                     if (fwd && up)
                         QAngle::VectorAngles(*fwd, *up, gameAng);
                     const Vector va = m_VR->GetViewAngle();
-                    Game::logMsg("BM flashlight from %s %s (%.1f,%.1f,%.1f) ahead %.1f u light p/y %.1f/%.1f (before trim %.1f/%.1f, trim %+.0f/%+.0f)"
+                    Game::logMsg("BM flashlight from %s %s (%.1f,%.1f,%.1f) ahead %.1f u light p/y %.1f/%.1f"
                         " gun aim %.1f/%.1f game dir %.1f/%.1f head %.1f/%.1f twoHand=%d",
-                        leftHand ? "left" : "right", fromMuzzle ? "hand, muzzle" : "hand", hand.x, hand.y, hand.z, aheadUsed, dir.x, dir.y, aimDir.x, aimDir.y,
-                        bmvr::g_FlashlightPitchOffset, bmvr::g_FlashlightYawOffset, gunAim.x, gunAim.y,
+                        leftHand ? "left" : "right", fromMuzzle ? "hand, muzzle" : "hand", hand.x, hand.y, hand.z, aheadUsed, dir.x, dir.y, gunAim.x, gunAim.y,
                         gameAng.x, gameAng.y, va.x, va.y, m_VR->TwoHandGripActive() ? 1 : 0);
                     ++s_log;
                 }

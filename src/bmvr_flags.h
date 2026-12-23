@@ -524,10 +524,6 @@ namespace bmvr
     // gun while two-handed), 2 = head (the light follows the view, as in the flat game).
     // The old FlashlightLeftHand=true maps to 1.
     extern float g_FlashlightFrom;
-    // Hand flashlight aim trim in degrees (developer rows, 0 = along the aim / the light hand):
-    // pitch + = up, yaw + = right. To find out why the beam centre misses the aim point.
-    extern float g_FlashlightPitchOffset;
-    extern float g_FlashlightYawOffset;
     // Blue Shift / Azure Sheep only: a hand light (no muzzle) starts this far
     // ahead of the controller along the beam, in cm (developer row, 0 = at the
     // controller, inside the palm: the bare fingers right in front of it took

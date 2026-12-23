@@ -253,8 +253,6 @@ namespace bmvr
     float g_VrGlockFastPulls = 0.f;  // 0 = Quick shot, 1 = alt-fire (plan bmvr-gun-feel, 2026-12-14)
     static bool g_GlockFastPullsSeen = false;
     float g_FlashlightFrom = 0.f;
-    float g_FlashlightPitchOffset = 0.f;
-    float g_FlashlightYawOffset = 0.f;
     float g_FlashlightHandAheadCm = 15.f;
     float g_LastShotHaptic = 1.f;
     float g_DryFireHaptic = 2.f;
@@ -1566,10 +1564,8 @@ namespace bmvr
                 g_PickupCarryGlow = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWallHaptics") == 0 || std::strcmp(n, "GunWallBlock") == 0)
                 ;   // retired 2026-12-08: one WeaponCollision toggle (contact buzz + stop)
-            else if (std::strcmp(n, "FlashlightPitchOffset") == 0)
-                g_FlashlightPitchOffset = static_cast<float>(atof(val));
-            else if (std::strcmp(n, "FlashlightYawOffset") == 0)
-                g_FlashlightYawOffset = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "FlashlightPitchOffset") == 0 || std::strcmp(n, "FlashlightYawOffset") == 0)
+                ;   // retired 2026-12-23: the hand light is aimed right by itself (UndoGameLightBias)
             else if (std::strcmp(n, "FlashlightHandAheadCm") == 0)
                 g_FlashlightHandAheadCm = std::clamp(static_cast<float>(atof(val)), 0.f, 40.f);
             else if (std::strcmp(n, "OffhandGunCollision") == 0)
