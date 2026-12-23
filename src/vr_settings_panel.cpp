@@ -4180,12 +4180,12 @@ namespace
                 SelectObject(dc, op);
                 DeleteObject(pen);
             }
-            // How a Dynamic zone works, while one is set (user 2026-12-23).
+            // How a Dynamic holster works, while one is set (user 2026-12-23).
             bool dynamicZone = false;
             for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
                 dynamicZone = dynamicZone || std::lround(bmvr::g_GestureRight[z]) == bmvr::kGestureDynamic;
             if (dynamicZone && bmvr::g_DynamicHolsterLongSwap)
-                c.text("Dynamic: short grip draws the weapon, hold grip to put the one in your hand there",
+                c.text("Dynamic holsters: short grip draws the weapon, hold grip to put the one in your hand there",
                     40, top + kGestureFigureH - 84, kTexW - 40, top + kGestureFigureH - 44, kText, 32, false, DT_CENTER);
             // Manual reload with no zone set to Ammo: no way to reload.
             bool ammoZone = false;

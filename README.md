@@ -51,7 +51,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   per hand: the right hand draws a weapon (default: right shoulder crowbar, right hip pistol, left shoulder and above
   the left hip "Dynamic", the hip starting with the MP5), the left hand does an action (quick save, flashlight, ammo, quick
   load, screenshot into the Steam library, recenter; default: left shoulder quick save, left hip ammo, forehead flashlight).
-  **Dynamic zones** keep the weapon you put there: a short grip draws it, holding grip puts the one in your hand there
+  **Dynamic holsters** keep the weapon you put there: a short grip draws it, holding grip puts the one in your hand there
   instead (an empty zone takes it at once). A weapon with its own fixed zone is never stored in a Dynamic one.
 - **Crowbar swinging** that hits where you swing (HL2VR style); the claw can pull props.
 - **Weapons collide with world (beta):** guns lower or stop at walls, railings, pipes, floors and props, the crowbar stops instead of swinging through, and the hand buzzes on contact. One toggle, on by default.
