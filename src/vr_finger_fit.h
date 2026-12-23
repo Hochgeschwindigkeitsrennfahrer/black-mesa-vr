@@ -51,7 +51,8 @@ namespace FingerFit
     // Section outlines, units, in the handle's (ex, ey) about the outline's middle; lo..hi along ez.
     struct Outline { int n; float p[10][2]; float lo, hi; };
     enum Section { kPowerBar, kXenStick, kBreakerPlate, kThrowPaddle, kFreezerBar, kCrankBall, kTramBar, kWheelRim, kDial,
-        kYellowTramBar, kPlungerBar, kDoorLever, kTwistBar, kSectionCount };
+        kYellowTramBar, kPlungerBar, kDoorLever, kTwistBar,
+        kThrottleGrip, kSmallKnob, kPanelBar, kLockerKnob, kRoundLever, kSectionCount };
     inline const Outline& OutlineOf(int s)
     {
         static const Outline k[kSectionCount] = {
@@ -82,6 +83,16 @@ namespace FingerFit
             // c3a2e_containment_console: the round bail handle in front of the dome (ex = out of the
             // console), 3.6 u and more behind it: closed fingers stay clear of that.
             { 8, { { -0.61f, 0.f }, { -0.43f, -0.43f }, { 0.f, -0.61f }, { 0.43f, -0.43f }, { 0.61f, 0.f }, { 0.43f, 0.43f }, { 0.f, 0.61f }, { -0.43f, 0.43f } }, -3.6f, 3.6f },
+            // Add-ons. train_engine_interior_handle (Blue Shift): a round grip, 0.6 u thick, 0.77 at its head (top at 0.45).
+            { 8, { { -0.7f, 0.f }, { -0.5f, -0.5f }, { 0.f, -0.7f }, { 0.5f, -0.5f }, { 0.7f, 0.f }, { 0.5f, 0.5f }, { 0.f, 0.7f }, { -0.5f, 0.5f } }, -6.6f, 0.45f },
+            // bs_forklift_body_(mirror_)useable: the ball on the lever, r 0.8 (its 0.3 u rod goes between the fingers).
+            { 8, { { -0.8f, 0.f }, { -0.57f, -0.57f }, { 0.f, -0.8f }, { 0.57f, -0.57f }, { 0.8f, 0.f }, { 0.57f, 0.57f }, { 0.f, 0.8f }, { -0.57f, 0.57f } }, -0.75f, 0.75f },
+            // bs_xen_survey_mountconsole: the lever's bar, close above the panel (AddStand).
+            { 8, { { -0.48f, 0.f }, { -0.34f, -0.34f }, { 0.f, -0.48f }, { 0.34f, -0.34f }, { 0.48f, 0.f }, { 0.34f, 0.34f }, { 0.f, 0.48f }, { -0.34f, 0.34f } }, -2.9f, 2.9f },
+            // insecurity_lockers_001_door (Blue Shift): the lock's knob (ex = out of the door), the door behind it (AddStand).
+            { 6, { { -0.35f, -1.06f }, { 0.f, -0.66f }, { 0.42f, -0.62f }, { 0.42f, 0.62f }, { 0.f, 0.66f }, { -0.35f, 1.06f } }, -0.65f, 0.65f },
+            // props_office/door_handle: a round lever, its leg to the door at one end (ex = out of the door).
+            { 8, { { -0.43f, 0.f }, { -0.3f, -0.3f }, { 0.f, -0.44f }, { 0.3f, -0.3f }, { 0.43f, 0.f }, { 0.3f, 0.3f }, { 0.f, 0.44f }, { -0.3f, 0.3f } }, -3.f, 4.5f },
         };
         return k[s];
     }
@@ -95,6 +106,7 @@ namespace FingerFit
         // What it stands on (AddStand), all from o in the handle's own axes:
         float along = 0.f;      // o is this far along ez from the outline's middle
         float post = 0.f, postX = 0.f, postY = 0.f, postAt = 0.f;   // > 0: a round post this thick from ez = postAt, along (postX, postY)
+        float wall = 0.f, wallX = 0.f, wallY = 0.f;     // > 0: solid from this far behind, (wallX, wallY) = out of it
 
         // + outside, - inside.
         float Distance(const V3& w) const
@@ -109,6 +121,8 @@ namespace FingerFit
                 const float k = std::max(0.f, x * postX + y * postY), px = x - postX * k, py = y - postY * k, pz = across - postAt;
                 stand = std::sqrt(px * px + py * py + pz * pz) - post;
             }
+            if (wall > 0.f)
+                stand = std::min(stand, x * wallX + y * wallY + wall);
             if (ring > 0.f)
                 x = std::sqrt((x + ring) * (x + ring) + z * z) - ring;
             float best = 1e18f;
@@ -149,6 +163,20 @@ namespace FingerFit
         case kYellowTramBar: tee(0.68f, -1.f, 0.f, 2.8f); break;
         case kPlungerBar: tee(0.78f, 0.f, -1.f, 3.f); break;
         case kDoorLever: h.post = 0.65f; h.postX = -1.f; h.postAt = side * 3.3f; break;
+        case kRoundLever: h.post = 0.43f; h.postX = -1.f; h.postAt = 4.5f; break;
+        case kPanelBar:
+        {
+            // Out of the sloping panel, not straight up; the wall is over the panel's small parts.
+            const V3 o = h.ex;
+            h.ex = Unit(o * 0.9f + h.ey * 0.43f);
+            h.ey = Cross(h.ez, h.ex);
+            h.wall = 1.2f;
+            h.wallX = 1.f;
+            break;
+        }
+        case kLockerKnob: h.wall = 0.24f; h.wallX = 1.f; break;
+        // Held below its head, above the bracket at -4.2.
+        case kThrottleGrip: h.along = -1.5f; h.o = h.o + h.ez * h.along; break;
         default: break;
         }
     }
@@ -420,6 +448,9 @@ namespace FingerFit
         return out;
     }
 
+    // Too close to what is behind it for a fist: thumb and fingertips either side (Dial).
+    inline bool Pinched(int section) { return section == kDial || section == kPanelBar || section == kLockerKnob; }
+
     // A dial knob: thumb and fingertips either side of its ridge, on the dial. One pose (found offline
     // 2026-12-23 for the left glove, at most 2 mm into the knob), in the dial's axes; sign: which way along
     // the ridge the index finger lies. The right hand is its mirror image across the ridge.
@@ -443,6 +474,21 @@ namespace FingerFit
                 world.m[r][c] = v * s;
             }
         world.Move(hd.o + in(2.2688f, 0.4636f, -0.1159f) * size - world.Point(h.mid));
-        return kPose;
+        Joints out = kPose;
+        // Other knobs are a little wider than the one the pose was found on: the fingers open to theirs.
+        for (int f = 0; f < 5 && hd.section != kDial; ++f)
+            for (int i = 0; i < 20; ++i)
+            {
+                M34 m[3];
+                h.Pose(f, Mul(world, h.bind[h.parent0[f]]), out.curl[f], f ? 0.f : out.swing, m);
+                float d = 1e9f;
+                for (int g = 0; g < 3; ++g)
+                    for (const V3& p : h.skin[f][g])
+                        d = std::min(d, hd.Distance(m[g].Point(p)));
+                if (d >= -kFingerIn)
+                    break;
+                out.curl[f][0] -= 0.02f;
+            }
+        return out;
     }
 }

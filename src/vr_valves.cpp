@@ -632,7 +632,7 @@ namespace
         { "panel_leverhandle001a.mdl", 1.7f, 0.f, 8.3f, false, 0.f, 1.f, 0.f, false, { FingerFit::kBreakerPlate, 0, 2, 0.075f, 0.385f } },          // breakers (bm_c2a1a, bm_c2a1b console)
         { "prison_throwswitchlever001.mdl", 0.f, 0.f, 8.f, true, 0.f, 0.f, 1.f, false, { FingerFit::kThrowPaddle, 0, 1, 0.01f, -0.035f } },        // throw levers: grip part z 4..12.5 (bm_c2a4a/c, Blue Shift cranes)
         { "c1a2c_fridgelever_lever.mdl", -12.f, 1.3f, 0.f, true, 1.f, 0.f, 0.f, false, { FingerFit::kFreezerBar, 1, 2, -0.30f, 0.f } },        // flat bar x -5..-16 (bm_c1a2c freezer, bm_c2a5b)
-        { "train_engine_interior_handle.mdl", -45.1f, -87.7f, 53.6f, true, 0.176f, 0.405f, 0.897f, false, { -1, 0, 1, 0.f, 0.f } },   // Blue Shift freight engine throttle (Throttle)
+        { "train_engine_interior_handle.mdl", -45.1f, -87.7f, 53.6f, true, 0.f, 0.4226f, 0.9063f, false, { FingerFit::kThrottleGrip, 0, 1, 0.01f, 0.14f } },   // Blue Shift freight engine throttle (Throttle)
         { "turntable_crank.mdl", 7.8f, 0.f, 8.5f, false, 0.f, 0.f, 1.f, false, { FingerFit::kCrankBall, 0, 1, -0.05f, -0.025f } },                // ball knob on an upright post (bs_c3m1c/d); drawn 90 deg on from the .vvd
     };
     // kLeverModels index of a model path, -1 = none.
@@ -1456,29 +1456,31 @@ namespace
         const char* tune;    // lever_tune key
         float out[3];        // from the part toward the hand (two faces: on the second)
         float way[3];        // Latch, Clip: the hand's way for 0..1
-        bool fitted = false; // GloveHandle has its outline (measured); else the fixed grip
+        // What the fingers close round (vr_finger_fit.h), -1 = not measured: the fixed grip. Its middle off `grip`
+        // along out, along bar x out, and along the bar.
+        struct { int section = -1; float x = 0.f, y = 0.f, z = 0.f; } hold;
     };
     constexpr HandCtlModel kHandCtlModels[] = {
         { "blastingkit01_blastingmachine_handle.mdl", CtlKind::Plunger, { { -2.4f, 0.f, 18.6f }, { -2.4f, 0.f, 18.6f } }, { 0.f, 1.f, 0.f },
-            "blastingkit01_blastingmachine_handle.mdl", { 0.f, 0.f, 1.f }, {}, true },
+            "blastingkit01_blastingmachine_handle.mdl", { 0.f, 0.f, 1.f }, {}, { FingerFit::kPlungerBar } },
         { "cinderblock_part2.mdl", CtlKind::Latch, { { 338.7f, -287.2f, 43.6f }, { 349.2f, -287.2f, 43.6f } }, { 0.f, 1.f, 0.f }, "door01_left.mdl",
-            { 1.f, 0.f, 0.f }, { 0.f, 0.f, -2.5f }, true },
+            { 1.f, 0.f, 0.f }, { 0.f, 0.f, -2.5f }, { FingerFit::kDoorLever } },
         { "c3a2e_containment_console.mdl", CtlKind::Twist, { { 0.f, -4.4f, 58.44f }, { 0.f, -4.4f, 58.44f } }, { 1.f, 0.f, 0.f }, nullptr, {}, {} },
         { "door_handle.mdl", CtlKind::Latch, { { -3.6f, -4.5f, 0.f }, { -3.6f, -4.5f, 0.f } }, { 0.f, 1.f, 0.f }, "door01_left.mdl",
-            { -1.f, 0.f, 0.f }, { 0.f, 0.f, -2.5f } },
+            { -1.f, 0.f, 0.f }, { 0.f, 0.f, -2.5f }, { FingerFit::kRoundLever } },
         { "insecurity_lockers_001_door.mdl", CtlKind::Latch, { { 0.9f, -32.8f, 0.5f }, { 0.9f, -32.8f, 0.5f } }, { 0.f, 0.f, 1.f },
-            "insecurity_lockers_001_door.mdl", { 1.f, 0.f, 0.f }, { 3.f, 0.f, 0.f } },
+            "insecurity_lockers_001_door.mdl", { 1.f, 0.f, 0.f }, { 3.f, 0.f, 0.f }, { FingerFit::kLockerKnob, -0.48f, 0.f, -0.56f } },
         // Azure Sheep Reborn's own model of that name, turned a quarter: the entry whose latch is at the button counts.
         { "insecurity_lockers_001_door.mdl", CtlKind::Latch, { { -35.f, -0.6f, -1.f }, { -35.f, -0.6f, -1.f } }, { 0.f, 0.f, 1.f },
             "insecurity_lockers_001_door.mdl", { 0.f, -1.f, 0.f }, { 0.f, -3.f, 0.f } },
         { "bs_xen_survey_mountconsole.mdl", CtlKind::Clip, { { 0.f, -15.7f, 21.f }, { 0.f, -15.7f, 21.f } }, { 1.f, 0.f, 0.f },
-            "bs_xen_survey_mountconsole.mdl", { 0.f, 0.f, 1.f }, { 0.f, 4.5f, 1.4f } },
+            "bs_xen_survey_mountconsole.mdl", { 0.f, 0.f, 1.f }, { 0.f, 4.5f, 1.4f }, { FingerFit::kPanelBar, 0.39f, 0.28f, 0.f } },
         // Forklifts whose forks go up and down as a lift (Blue Shift bs_c2m0b, bs_c3m1d): the hand lever, forward and
         // pulled back (ForkLeverAt for where it is now). Azure Sheep's stay finger buttons: not where a lever is drawn.
         { "bs_forklift_body_useable.mdl", CtlKind::Grab, { { 7.7f, -13.f, 1.8f }, { 1.7f, -12.8f, -0.3f } }, { 0.f, 0.f, 1.f },
-            "bs_forklift_body_useable.mdl", { 0.f, 0.f, 1.f }, {} },
+            "bs_forklift_body_useable.mdl", { 0.f, 0.f, 1.f }, {}, { FingerFit::kSmallKnob } },
         { "bs_forklift_body_mirror_useable.mdl", CtlKind::Grab, { { 7.7f, 13.f, 1.8f }, { 1.8f, 13.5f, -0.3f } }, { 0.f, 0.f, 1.f },
-            "bs_forklift_body_useable.mdl", { 0.f, 0.f, 1.f }, {} },
+            "bs_forklift_body_useable.mdl", { 0.f, 0.f, 1.f }, {}, { FingerFit::kSmallKnob } },
     };
     constexpr int kHandCtlModelCount = static_cast<int>(sizeof(kHandCtlModels) / sizeof(kHandCtlModels[0]));
     constexpr int kHandCtlTuneBase = kDoorTuneBase + kDoorModelCount;   // lever_tune model index of kHandCtlModels[0]
@@ -6467,10 +6469,24 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
     }
     if (const int c = pin.model - kHandCtlTuneBase; c >= 0 && c < kHandCtlModelCount && f.LengthSqr() > 0.5f)
     {
-        if (!kHandCtlModels[c].fitted)
+        const HandCtlModel& m = kHandCtlModels[c];
+        if (m.hold.section < 0)
             return false;
-        // Prop axes: f = x, r = -y, u = z. Both have their bar along y.
-        const bool plunger = kHandCtlModels[c].kind == CtlKind::Plunger;
+        if (m.hold.section != FingerFit::kPlungerBar && m.hold.section != FingerFit::kDoorLever)
+        {
+            auto dir = [&](const float (&d)[3]) { return FingerFit::Unit(v3(f * d[0] - r * d[1] + u * d[2])); };
+            out.section = m.hold.section;
+            out.ez = dir(m.bar);
+            out.ex = dir(m.out);
+            if (fabsf(FingerFit::Dot(out.ex, out.ez)) > 0.9f)
+                out.ex = v3(f);   // a ball held along its rod: any way round
+            out.ey = FingerFit::Cross(out.ez, out.ex);
+            out.o = v3(grip) + out.ex * m.hold.x + out.ey * m.hold.y + out.ez * m.hold.z;
+            FingerFit::AddStand(out, 1.f);
+            return true;
+        }
+        // Prop axes: f = x, r = -y, u = z. These two have their bar along y.
+        const bool plunger = m.hold.section == FingerFit::kPlungerBar;
         const float face = (grip - pin.pivot).Dot(f) >= 0.f ? 1.f : -1.f;   // Latch: which face of the door
         out.section = plunger ? FingerFit::kPlungerBar : FingerFit::kDoorLever;
         out.ex = v3(f * (plunger ? -1.f : face));
@@ -6486,6 +6502,17 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
     const LeverModel& lm = kLeverModels[pin.model];
     if (lm.hold.section < 0)
         return false;   // not measured: the fixed grip
+    if (lm.hold.section == FingerFit::kThrottleGrip)
+    {
+        // Leans: no model axis lies along it.
+        out.section = lm.hold.section;
+        out.ez = FingerFit::Unit(v3(f * lm.barX - r * lm.barY + u * lm.barZ));
+        out.ex = FingerFit::Unit(FingerFit::Cross(out.ez, v3(u)));
+        out.ey = FingerFit::Cross(out.ez, out.ex);
+        out.o = v3(grip) + out.ex * lm.hold.x + out.ey * lm.hold.y;
+        FingerFit::AddStand(out, 1.f);
+        return true;
+    }
     const Vector axes[3] = { f, r * -1.f, u };
     const float size = lm.xen ? std::max(1.f, bmvr::g_XenLeverLength) : 1.f;
     out.section = lm.hold.section;
