@@ -5592,7 +5592,17 @@ int VR::ButtonObjectCaps(const void* ent, int caps)
     const int n = g_HandButtonCount.load(std::memory_order_acquire);
     for (int i = 0; i < n; ++i)
         if (g_HandButton[i].load(std::memory_order_relaxed) == ent)
+        {
+            static const void* s_logged = nullptr;
+            static int s_logs = 0;
+            if (s_logged != ent && s_logs < 30)
+            {
+                ++s_logs;
+                s_logged = ent;
+                Game::logMsg("Button: Use button off for %p (caps 0x%X -> 0x%X; by hand only)", ent, caps, caps & ~kUseCaps);
+            }
             return caps & ~kUseCaps;
+        }
     return caps;
 }
 
