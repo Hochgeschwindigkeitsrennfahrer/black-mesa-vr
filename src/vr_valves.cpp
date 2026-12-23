@@ -2900,6 +2900,22 @@ void VR::PhysicalValveServerTick(void* player)
         for (Driven& x : s_driven)
             if (x.index == index)
                 d = &x;
+        // One Use is a tap to the game: 0.1 s later its use move ends and fires OnUnpressed, with the hand still on
+        // the wheel (server.dll 26768221 0x144E33; headless 2026-12-23, bm_c2a4c coolant pipe: the conveyor got
+        // start, stop and reverse at the grab). A SetPosition elsewhere takes that move's place: a hair off here.
+        auto holdUse = [&]() {
+            d->target = WheelPos(w);
+            d->target += d->target < 0.5f ? kHeldFloor : -kHeldFloor;
+            SendSetPosition(ent, player, d->target);
+        };
+        // ... and OnUnpressed fires when the use really ends. m_lastUsed: still set = the game has not fired it.
+        auto endUse = [&]() {
+            int lastUsed = 0;
+            if (ReadBytes(ent, g_Fields.lastUsed, &lastUsed, 4) && lastUsed != 0
+                && FireDoorOutput(ent, "m_OnUnpressed", player) && s_logs++ < 40)
+                Game::logMsg("Valve: entity %d use ends: OnUnpressed for the map", index);
+            ClearLastUsed(ent);
+        };
         if (nowHeld && (!d || !d->held))
         {
             // New grab. A locked / disabled wheel is held too (the glove on
@@ -2925,10 +2941,7 @@ void VR::PhysicalValveServerTick(void* player)
                 d->stuck = w.locked || w.disabled;
             }
             if (!d->stuck)
-            {
-                d->target = WheelPos(w);
-                SendSetPosition(ent, player, d->target);
-            }
+                holdUse();
             if (s_logs++ < 40)
                 Game::logMsg("Valve grab: entity %d pos %.3f axis %s travel %.0f deg return %.0f deg/s%s%s origin (%.0f,%.0f,%.0f) rim %.1f disc %+.1f +-%.1f",
                     index, WheelPos(w), w.axis == 2 ? "roll" : w.axis == 0 ? "pitch" : "yaw", w.moveDist, w.returnSpeed,
@@ -2942,6 +2955,8 @@ void VR::PhysicalValveServerTick(void* player)
                 // Held but stuck: every ~8 degrees tried (at most every
                 // 0.7 s) the game's Use = locked sound (+ jiggle on wheels
                 // that have it), and the hands buzz.
+                if (!d->stuck)
+                    endUse();   // locked in the hand by the map: the game's Use ends there too
                 d->stuck = true;
                 if (pendingIndex == index)
                     d->tryDeg += fabsf(pendingDeg);
@@ -2960,9 +2975,12 @@ void VR::PhysicalValveServerTick(void* player)
             {
                 if (d->stuck)
                 {
-                    // Unlocked while held (a script): turns from here.
+                    // Unlocked while held (a script): turns from here, a new Use as holding the key would be.
                     d->stuck = false;
-                    d->target = WheelPos(w);
+                    SendUse(ent, player);
+                    w = ReadWheel(ent);
+                    WheelFromModel(m_Game, index, ent, playerPos, w);
+                    holdUse();
                 }
                 float want = 0.f;
                 const bool absolute = leverAt(index, want);
@@ -3002,7 +3020,7 @@ void VR::PhysicalValveServerTick(void* player)
                 d->returning = false;   // never moved it
             else
             {
-                ClearLastUsed(ent);
+                endUse();
                 d->returning = w.returnSpeed > 0.f && !(w.spawnflags & kSfToggle) && d->target > 0.f;
                 // Kept just off the start while held (kHeldFloor): the start
                 // now, so its outputs fire at the release.
