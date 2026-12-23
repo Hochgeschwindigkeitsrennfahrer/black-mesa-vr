@@ -219,6 +219,8 @@ namespace bmvr
     bool g_VrAimDotWorldSolid = true;
     float g_VrLaserWidth = 0.06f;
     bool g_VrBeamWorld = false;
+    float g_VrLaserUnderWater = 0.3f;
+    bool g_VrLaserFog = false;
     float g_VrBeamWorldCore = 0.35f;
     float g_VrBeamWorldGlow = 0.3f;
     float g_VrBeamWorldGlowSize = 10.f;
@@ -1463,6 +1465,10 @@ namespace bmvr
                 g_VrLaserWidth = static_cast<float>(atof(val));
             else if (std::strcmp(n, "VrBeamWorld") == 0)
                 g_VrBeamWorld = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrLaserUnderWater") == 0)
+                g_VrLaserUnderWater = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrLaserFog") == 0)
+                g_VrLaserFog = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrBeamWorldCore") == 0)
                 g_VrBeamWorldCore = static_cast<float>(atof(val));
             else if (std::strcmp(n, "VrBeamWorldGlow") == 0)

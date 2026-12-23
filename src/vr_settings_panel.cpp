@@ -1039,6 +1039,8 @@ namespace
             { "Laser width", RowKind::Number, "VrLaserWidth", nullptr, &bmvr::g_VrLaserWidth, 0.01f, 0.01f, 0.3f, "%.2f" },
             // Developer rows (2026-12-23, A/B): the beam in the world, with hazy air and dust (vr_world_beam.h).
             { "Laser beam as world glow", RowKind::Toggle, "VrBeamWorld", &bmvr::g_VrBeamWorld, nullptr, 0, 0, 0, nullptr },
+            { "Laser under water", RowKind::Number, "VrLaserUnderWater", nullptr, &bmvr::g_VrLaserUnderWater, 0.1f, 0.f, 1.f, "%.1f" },
+            { "Laser fades in fog", RowKind::Toggle, "VrLaserFog", &bmvr::g_VrLaserFog, nullptr, 0, 0, 0, nullptr },
             { "Laser beam brightness", RowKind::Number, "VrBeamWorldCore", nullptr, &bmvr::g_VrBeamWorldCore, 0.05f, 0.f, 1.f, "%.2f" },
             { "Laser beam glow", RowKind::Number, "VrBeamWorldGlow", nullptr, &bmvr::g_VrBeamWorldGlow, 0.1f, 0.f, 2.f, "%.1f" },
             { "Laser beam glow size", RowKind::Number, "VrBeamWorldGlowSize", nullptr, &bmvr::g_VrBeamWorldGlowSize, 1.f, 2.f, 30.f, "%.0fx" },
@@ -1308,7 +1310,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDrift", "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
+            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDrift", "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
             "PropBodySlim",   // user 2026-12-22: developer toggle, off
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
@@ -3098,6 +3100,8 @@ namespace
             return AimMarkerMode() == 0 || !g_VrCrosshairDot || !g_VrAimDotWorld;
         if (is({ "VrLaserWidth", "VrBeamWorld" }))
             return !AimLaserBeamOn();
+        if (is({ "VrLaserUnderWater", "VrLaserFog" }))
+            return AimMarkerMode() == 0 || !((g_VrAimDotWorld && g_VrCrosshairDot) || (AimLaserBeamOn() && g_VrBeamWorld));
         if (is({ "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDrift" }))
             return !AimLaserBeamOn() || !g_VrBeamWorld;
         if (is({ "LastShotHapticStrength" }))
