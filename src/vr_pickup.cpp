@@ -343,12 +343,31 @@ bool VR::BlockWalkOverPickup(void* item, void* other) const
     char cls[64];
     if (!map || std::strcmp(ClassName(item, cls), "item_suit") == 0)
         return false;
-    // One that cannot be seen cannot be pointed at: the map means it to be walked into. (The hidden kit of a dropped
-    // health kit has no touch of its own; its ragdoll is what lies there.)
-    uintptr_t touch = 0;
-    if ((IntField(item, map, "m_fEffects", 0) & Offsets::kEF_NODRAW)
-        && ReadAt(item, FindField(map, "m_pfnTouch", kFieldFunction), touch) && touch)
+    static int s_letLogs;
+    static const void* s_letLast;
+    auto let = [&](const char* why) {
+        if (item != s_letLast && s_letLogs < 20)
+        {
+            ++s_letLogs;
+            s_letLast = item;
+            Game::logMsg("Pickup: %s touched, left to the game (%s)", cls, why);
+        }
         return false;
+    };
+    // Known to the nearby scan: itself, or the ragdoll that lies there for a health kit (the kit behind it is hidden).
+    const bool seen = std::any_of(m_PickupCands.begin(), m_PickupCands.end(), [&](const PickupCand& c) {
+        if (c.server == item)
+            return true;
+        const void* cm = c.carry || !c.server ? nullptr : DataMapOf(c.server);
+        PickupTaker taker;
+        return cm && FindPickupTaker(c.server, FindField(cm, "m_pfnTouch", kFieldFunction), taker) && taker.item == item;
+    });
+    // One that cannot be seen cannot be pointed at: the map means it to be walked into. A health kit's own entity is
+    // hidden too, but its ragdoll can be pointed at.
+    uintptr_t touch = 0;
+    if (!seen && (IntField(item, map, "m_fEffects", 0) & Offsets::kEF_NODRAW)
+        && ReadAt(item, FindField(map, "m_pfnTouch", kFieldFunction), touch) && touch)
+        return let("it cannot be seen");
     // Given by the map or the console: CBasePlayer::GiveNamedItem (player vtable +0x698, 0x22E100) makes it at the
     // player's origin with SF_NORESPAWN (`or edx,40000000h` at 0x22E1AB) and touches it at once, so the nearby scan has
     // not seen it. Dropped items have that flag too.
@@ -357,11 +376,10 @@ bool VR::BlockWalkOverPickup(void* item, void* other) const
     {
         Vector at{}, me{};
         const void* pm = DataMapOf(other);
-        const bool seen = std::any_of(m_PickupCands.begin(), m_PickupCands.end(), [&](const PickupCand& c) { return c.server == item; });
         if (!seen && pm && ReadAt(item, FindField(map, "m_vecAbsOrigin", kFieldPositionVector), at)
             && ReadAt(other, FindField(pm, "m_vecAbsOrigin", kFieldPositionVector), me)
             && std::fabs(at.x - me.x) < 1.f && std::fabs(at.y - me.y) < 1.f)
-            return false;
+            return let("given");
     }
     static int s_logs;
     static const void* s_last;
