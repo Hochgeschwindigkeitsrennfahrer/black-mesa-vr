@@ -130,6 +130,8 @@ namespace lever_tune
 
 struct Ray_t;
 class CTraceFilter;
+namespace FingerFit { struct Handle; }
+
 class VR
 {
 public:
@@ -1516,6 +1518,14 @@ public:
         ULONGLONG ms = 0;                  // written then; 0 = not at one
         Vector face{}, normal{}, tipLocal{};   // a point on the face, its normal (world), fingertip in the controller frame
     } m_FingerRecess[2];
+    // The fingertip / palm at a drawn button (buttonmodels zone; PhysicalButtonStep, m_ControllerMutex): the hand
+    // passes the button's Use box, and most button models have no collision, so the drawn hand went into them.
+    // How far it is moved back out this step (world), added after the wall check (UpdateFreeHandsSolid).
+    struct ButtonStop
+    {
+        ULONGLONG ms = 0;                  // written then; 0 = not at one
+        Vector face{}, normal{}, tipLocal{};   // as FingerRecess; tipLocal = the fingertip, or the palm's skin
+    } m_ButtonStop[2];
     // Charger (server = client entity index) this physical hand's palm rests on, 0 = none (charger haptics).
     std::atomic<int> m_ChargerPalm[2]{};
     // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
@@ -1598,7 +1608,11 @@ public:
         bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
         bool stick = false;   // lever: a stick handle (the axis runs along it)
         int model = -1;       // lever: handle model (lever_tune)
+        bool ownTune = false; // a twist console or slid handle (HandCtl): no finger-fit outline (GloveHandle)
         Vector pivot{};       // lever: pivot origin
+        Vector hF{}, hR{}, hU{};   // lever: the handle prop's own axes at the server's last tick
+        float rimLine = 0.f;  // wheel of a known model: the rim's centre line, how far it goes out from it, half its thickness
+        float rimOut = 0.f, rimHalf = 0.f;
         Vector leverOut0{}, leverBar0{};   // lever: handle arm (pivot -> grip, unit) and bar direction at the grab
         float leverOutLocal[3]{}, leverBarLocal[3]{};   // lever: the same in the handle prop's own axes
         Vector leverOut{}, leverBar{};     // lever: the same now (turned with the throw; lever_tune frame)
@@ -1658,6 +1672,7 @@ public:
     // The held door's pose for hand h as this draw shows it: from the frame's hand snapshot on
     // the render thread (multicore draws frame N while the game thread is on N+1), else now.
     bool HeldDoorForDraw(int h, HeldDoorPose& p) const;
+    bool GloveHandle(bool physicalLeft, FingerFit::Handle& out) const;
     // Doors drawn by the mod this frame (hooks.cpp SnapHeldDoor): the held one at the hand,
     // and one the hands moved, swinging on or pushed by the body, at the server's live
     // angle smoothed (not the game's interpolation ~0.1 s behind: let go, the door jumped

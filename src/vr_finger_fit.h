@@ -1,0 +1,407 @@
+#pragma once
+// The glove closed round what it holds (levers, valve wheels, dial knobs): the palm slid onto the handle's
+// surface, then every finger joint bent until its part of the finger touches it, the thumb last and clear of
+// the index and middle finger. One fixed curl per handle could not do it: the hand may come round a handle
+// from any side, and only a round bar is the same from all of them (measured 2026-12-23 with the glove's mesh
+// against the handle meshes: fingers and palm 10..27 mm inside at the fixed curls, 0..5 mm this way).
+//
+// A handle is one cross-section (a closed outline) drawn along a straight line, or round a wheel's hub. The
+// outlines are cut from the game's own meshes at the grip. No game types here: tools/tests/finger_fit_test.cpp
+// runs this file by itself.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+namespace FingerFit
+{
+    struct V3 { float x = 0.f, y = 0.f, z = 0.f; };
+    inline V3 operator+(const V3& a, const V3& b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
+    inline V3 operator-(const V3& a, const V3& b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
+    inline V3 operator*(const V3& a, float s) { return { a.x * s, a.y * s, a.z * s }; }
+    inline float Dot(const V3& a, const V3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+    inline V3 Cross(const V3& a, const V3& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
+    inline float Len(const V3& a) { return std::sqrt(Dot(a, a)); }
+    inline V3 Unit(const V3& a) { const float l = Len(a); return l > 1e-9f ? a * (1.f / l) : V3{}; }
+
+    struct M34   // rows, column vectors
+    {
+        float m[3][4]{ { 1.f, 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f, 0.f }, { 0.f, 0.f, 1.f, 0.f } };
+        V3 Point(const V3& p) const
+        {
+            return { m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z + m[0][3], m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + m[1][3],
+                m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z + m[2][3] };
+        }
+        V3 Dir(const V3& p) const { return Point(p) - Origin(); }
+        V3 Origin() const { return { m[0][3], m[1][3], m[2][3] }; }
+        void Move(const V3& d) { m[0][3] += d.x; m[1][3] += d.y; m[2][3] += d.z; }
+    };
+    inline M34 Mul(const M34& a, const M34& b)
+    {
+        M34 o;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c)
+                o.m[r][c] = a.m[r][0] * b.m[0][c] + a.m[r][1] * b.m[1][c] + a.m[r][2] * b.m[2][c] + (c == 3 ? a.m[r][3] : 0.f);
+        return o;
+    }
+    inline M34 RotZ(float a) { M34 o; const float c = std::cos(a), s = std::sin(a); o.m[0][0] = c; o.m[0][1] = -s; o.m[1][0] = s; o.m[1][1] = c; return o; }
+    inline M34 RotY(float a) { M34 o; const float c = std::cos(a), s = std::sin(a); o.m[0][0] = c; o.m[0][2] = s; o.m[2][0] = -s; o.m[2][2] = c; return o; }
+
+    // ---- handles ----
+    // Section outlines, units, in the handle's (ex, ey) about the outline's middle; lo..hi along ez.
+    struct Outline { int n; float p[10][2]; float lo, hi; };
+    enum Section { kPowerBar, kXenStick, kBreakerPlate, kThrowPaddle, kFreezerBar, kCrankBall, kTramBar, kWheelRim, kDial, kSectionCount };
+    inline const Outline& OutlineOf(int s)
+    {
+        static const Outline k[kSectionCount] = {
+            // faf_lever_handle: octagonal bar, 2 u thick.
+            { 8, { { -1.02f, 0.f }, { -0.72f, -0.72f }, { 0.f, -1.02f }, { 0.72f, -0.72f }, { 1.02f, 0.f }, { 0.72f, 0.72f }, { 0.f, 1.02f }, { -0.72f, 0.72f } }, -5.3f, 5.3f },
+            // jumpplatform_lever: the serrated grip at a tooth's top, 3.8 x 2.1.
+            { 10, { { -1.89f, 0.f }, { -1.61f, -0.79f }, { -0.87f, -1.05f }, { 1.12f, -1.05f }, { 1.69f, -0.79f }, { 1.89f, 0.f }, { 1.69f, 0.79f }, { 1.12f, 1.05f }, { -0.87f, 1.05f }, { -1.61f, 0.79f } }, -9.f, 4.6f },
+            // panel_leverhandle001a: a slanted plate.
+            { 7, { { -1.545f, 0.435f }, { -0.935f, -0.035f }, { 0.685f, -0.765f }, { 1.485f, -0.825f }, { 1.545f, -0.345f }, { 1.405f, -0.165f }, { -1.175f, 0.825f } }, -4.1f, 4.1f },
+            // prison_throwswitchlever001: a flat paddle, 2.7 x 0.77, above its collar.
+            { 8, { { -1.35f, -0.225f }, { -1.2f, -0.385f }, { 1.2f, -0.385f }, { 1.35f, -0.225f }, { 1.35f, 0.235f }, { 1.2f, 0.385f }, { -1.2f, 0.385f }, { -1.35f, 0.235f } }, -4.f, 4.5f },
+            // c1a2c_fridgelever_lever: flat bar 2 x 1 (the narrow slot in it takes no finger).
+            { 4, { { -1.f, -0.5f }, { 1.f, -0.5f }, { 1.f, 0.5f }, { -1.f, 0.5f } }, -4.f, 7.f },
+            // turntable_crank: the ball knob, r 1.5.
+            { 8, { { -1.5f, 0.f }, { -1.1f, -1.1f }, { 0.f, -1.5f }, { 1.1f, -1.1f }, { 1.5f, 0.f }, { 1.1f, 1.1f }, { 0.f, 1.5f }, { -1.1f, 1.1f } }, -1.5f, 1.2f },
+            // oar_awesome_tram: the crossbar (ex = away from the lever's pivot).
+            { 10, { { -1.115f, 0.36f }, { -1.095f, -0.4f }, { -0.845f, -0.74f }, { -0.455f, -0.94f }, { 0.735f, -0.91f }, { 1.115f, -0.51f }, { 1.085f, 0.56f }, { 0.685f, 0.94f }, { -0.505f, 0.91f }, { -0.885f, 0.71f } }, -3.9f, 3.9f },
+            // bms_valvewheel's rim (ex = out from the hub), about the tube's centre line, half way up its knurls.
+            { 8, { { -1.09f, 0.f }, { -0.8f, -0.71f }, { -0.04f, -1.f }, { 1.1f, -0.72f }, { 1.42f, 0.f }, { 1.1f, 0.72f }, { -0.04f, 1.f }, { -0.8f, 0.71f } }, -9.f, 9.f },
+            // blast_door_switch_button: the ridge on the dial, the box behind it (ex = out of the face).
+            { 8, { { -6.f, -4.5f }, { 0.f, -4.5f }, { 0.f, -0.6f }, { 0.38f, -0.43f }, { 0.38f, 0.43f }, { 0.f, 0.6f }, { 0.f, 4.5f }, { -6.f, 4.5f } }, -5.f, 5.f },
+        };
+        return k[s];
+    }
+
+    struct Handle
+    {
+        int section = -1;
+        V3 o, ex, ey, ez;       // the outline's middle at the grip and its unit axes (world)
+        float sx = 1.f, sy = 1.f;   // outline size
+        float ring = 0.f;       // > 0: bent round a hub this far down -ex
+
+        // + outside, - inside.
+        float Distance(const V3& w) const
+        {
+            const Outline& s = OutlineOf(section);
+            const V3 d = w - o;
+            float x = Dot(d, ex);
+            const float y = Dot(d, ey), z = Dot(d, ez);
+            if (ring > 0.f)
+                x = std::sqrt((x + ring) * (x + ring) + z * z) - ring;
+            float best = 1e18f;
+            bool in = false;
+            for (int i = 0, j = s.n - 1; i < s.n; j = i++)
+            {
+                const float ax = s.p[i][0] * sx, ay = s.p[i][1] * sy, bx = s.p[j][0] * sx, by = s.p[j][1] * sy;
+                const float ux = bx - ax, uy = by - ay, wx = x - ax, wy = y - ay;
+                const float k = std::clamp((wx * ux + wy * uy) / (ux * ux + uy * uy), 0.f, 1.f);
+                const float qx = wx - ux * k, qy = wy - uy * k;
+                best = std::min(best, qx * qx + qy * qy);
+                if ((ay > y) != (by > y) && x < ux * (y - ay) / uy + ax)
+                    in = !in;
+            }
+            const float a = in ? -std::sqrt(best) : std::sqrt(best);
+            if (ring > 0.f)
+                return a;
+            const float e = std::max(s.lo - z, z - s.hi);
+            return a > 0.f && e > 0.f ? std::sqrt(a * a + e * e) : std::max(a, e);
+        }
+    };
+
+    // ---- the hand ----
+    constexpr float kMaxCurl[5][3] = { { 0.75f, 0.90f, 0.65f }, { 1.15f, 1.25f, 0.90f }, { 1.15f, 1.25f, 0.90f }, { 1.15f, 1.25f, 0.90f }, { 1.15f, 1.25f, 0.90f } };
+    struct Joints { float curl[5][3]{}; float swing = 0.f; };   // shares of kMaxCurl; thumb swing in degrees (+ = toward the palm)
+
+    struct Hand   // one glove, in its own space
+    {
+        bool ok = false, right = false;
+        int joint[5][3]{}, parent0[5]{};
+        std::vector<M34> bind;               // joint -> glove
+        M34 local[5][3];                     // joint -> its parent at rest
+        std::vector<V3> skin[5][3];          // points of the glove's surface, in their joint
+        std::vector<V3> palm;                // the same on the palm and wrist, glove space
+        std::vector<V3> root;                // ... and on the finger roots
+        V3 knuckles, fingers, out, mid;      // knuckle line toward the index, finger direction, out of the palm, middle of the knuckles
+
+        // vert(i, position, joint) for each of n vertices: its strongest joint.
+        template <class Vert> void Build(bool rightHand, const int fj[5][3], const std::vector<int>& parents, const std::vector<M34>& bindM, int n, Vert vert)
+        {
+            ok = false;
+            right = rightHand;
+            bind = bindM;
+            std::vector<V3> all[5][3], rest;
+            std::vector<int> part(bind.size(), -1);
+            for (int f = 0; f < 5; ++f)
+            {
+                parent0[f] = parents[fj[f][0]];
+                if (parent0[f] < 0)
+                    return;
+                for (int g = 0; g < 3; ++g)
+                {
+                    joint[f][g] = fj[f][g];
+                    part[fj[f][g]] = f * 3 + g;
+                    local[f][g] = Mul(Inverse(bind[parents[fj[f][g]]]), bind[fj[f][g]]);
+                }
+            }
+            for (int i = 0; i < n; ++i)
+            {
+                V3 p;
+                int j = -1;
+                vert(i, p, j);
+                if (j < 0 || j >= static_cast<int>(part.size()))
+                    continue;
+                if (part[j] < 0) rest.push_back(p);
+                else all[part[j] / 3][part[j] % 3].push_back(p);
+            }
+            palm = Spread(rest, 44);
+            root.clear();
+            for (int f = 0; f < 5; ++f)
+                for (int g = 0; g < 3; ++g)
+                {
+                    const M34 to = Inverse(bind[joint[f][g]]);
+                    skin[f][g] = Spread(all[f][g], 11);
+                    if (skin[f][g].empty())
+                        return;
+                    if (f > 0 && g == 0)
+                        root.insert(root.end(), skin[f][g].begin(), skin[f][g].end());
+                    for (V3& p : skin[f][g])
+                        p = to.Point(p);
+                }
+            V3 tip{};
+            mid = V3{};
+            for (int f = 1; f < 5; ++f)
+            {
+                mid = mid + bind[joint[f][0]].Origin() * 0.25f;
+                tip = tip + bind[joint[f][2]].Origin() * 0.25f;
+            }
+            knuckles = Unit(bind[joint[1][0]].Origin() - bind[joint[4][0]].Origin());
+            const V3 d = mid - bind[parent0[2]].Origin();
+            fingers = Unit(d - knuckles * Dot(d, knuckles));
+            out = Cross(knuckles, fingers);
+            if (Dot(tip - mid, out) < 0.f)
+                out = out * -1.f;
+            ok = !palm.empty() && Len(fingers) > 0.5f;
+        }
+        static M34 Inverse(const M34& a)   // rotation + move
+        {
+            M34 o;
+            const V3 t = a.Origin();
+            for (int r = 0; r < 3; ++r)
+            {
+                for (int c = 0; c < 3; ++c)
+                    o.m[r][c] = a.m[c][r];
+                o.m[r][3] = -(a.m[0][r] * t.x + a.m[1][r] * t.y + a.m[2][r] * t.z);
+            }
+            return o;
+        }
+        static std::vector<V3> Spread(const std::vector<V3>& v, size_t n)   // n points far from each other
+        {
+            std::vector<V3> o;
+            if (v.empty())
+                return o;
+            std::vector<float> d(v.size(), 1e18f);
+            size_t at = 0;
+            while (o.size() < std::min(n, v.size()))
+            {
+                o.push_back(v[at]);
+                size_t next = 0;
+                for (size_t i = 0; i < v.size(); ++i)
+                {
+                    const V3 q = v[i] - v[at];
+                    d[i] = std::min(d[i], Dot(q, q));
+                    if (d[i] > d[next])
+                        next = i;
+                }
+                at = next;
+            }
+            return o;
+        }
+        void Pose(int f, const M34& base, const float a[3], float swing, M34 o[3]) const
+        {
+            const float s = f ? -1.f : 1.f;
+            M34 m = base;
+            for (int g = 0; g < 3; ++g)
+            {
+                m = Mul(m, local[f][g]);
+                if (f == 0 && g == 0 && swing != 0.f)
+                    m = Mul(m, RotY((right ? -1.f : 1.f) * swing * 0.0174533f));
+                m = Mul(m, RotZ(s * a[g] * kMaxCurl[f][g]));
+                o[g] = m;
+            }
+        }
+    };
+
+    constexpr float kPalmIn = 0.03f;    // units the palm presses in
+    constexpr float kFingerIn = 0.05f;  // ... and the fingers (soft skin; the rest is the outline against the mesh)
+
+    // Slides the hand (world: glove -> world, turned as it should be) onto the handle along its palm.
+    inline void Place(const Hand& h, const Handle& hd, M34& world)
+    {
+        const V3 n = Unit(world.Dir(h.out));
+        world.Move(hd.o - world.Point(h.mid) - n * 6.f);
+        std::vector<V3> p;
+        p.reserve(h.palm.size() + h.root.size());
+        for (const std::vector<V3>* s : { &h.palm, &h.root })
+            for (const V3& q : *s)
+                p.push_back(world.Point(q));
+        float t = 0.f;
+        for (int i = 0; i < 60 && t < 12.f; ++i)
+        {
+            float d = 1e9f;
+            for (const V3& q : p)
+                d = std::min(d, hd.Distance(q + n * t));
+            if (d < 0.01f)
+                break;
+            t += std::max(d, 0.01f);
+        }
+        world.Move(n * (t + kPalmIn));
+    }
+
+    // Bends every joint until its part of the finger touches.
+    inline Joints Close(const Hand& h, const Handle& hd, const M34& world)
+    {
+        Joints out;
+        struct Bone { V3 a, b; } bones[6];
+        int nBones = 0;
+        constexpr float kFingerR = 0.36f;
+        const int order[5] = { 1, 2, 3, 4, 0 };
+        for (const int f : order)
+        {
+            const M34 base = Mul(world, h.bind[h.parent0[f]]);
+            // Closest of the finger's joints from `from` on; the thumb also to the fingers it lies over.
+            auto dist = [&](const float a[3], int from, float swing) {
+                M34 m[3];
+                h.Pose(f, base, a, swing, m);
+                float d = 1e9f;
+                for (int g = from; g < 3; ++g)
+                    for (const V3& s : h.skin[f][g])
+                    {
+                        const V3 p = m[g].Point(s);
+                        d = std::min(d, hd.Distance(p));
+                        if (f == 0 && g > 0)
+                            for (int b = 0; b < nBones; ++b)
+                            {
+                                const V3 e = bones[b].b - bones[b].a, q = p - bones[b].a;
+                                d = std::min(d, Len(q - e * std::clamp(Dot(q, e) / Dot(e, e), 0.f, 1.f)) - kFingerR);
+                            }
+                    }
+                return d;
+            };
+            auto run = [&](float swing, float a[3]) {   // returns how far it is still inside
+                a[0] = a[1] = a[2] = 0.f;
+                const float lim = f ? 1.15f : 0.8f, open = f ? -0.3f : -0.15f;
+                float d = dist(a, 0, swing);
+                while (d < -kFingerIn && a[0] > open)
+                {
+                    for (int g = 0; g < 3; ++g)
+                        a[g] -= 0.05f;
+                    d = dist(a, 0, swing);
+                }
+                const float bad = std::max(0.f, -kFingerIn - d);
+                for (int g = 0; g < 3; ++g)
+                {
+                    float lo[3], hi[3], b[3];
+                    // A fingertip cannot bend far by itself.
+                    const float to = g == 0 ? lim : std::min(lim, a[g - 1] + 0.55f);
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        lo[k] = a[k];
+                        hi[k] = k >= g ? to : a[k];
+                    }
+                    auto at = [&](float k) {
+                        for (int q = 0; q < 3; ++q)
+                            b[q] = lo[q] + (hi[q] - lo[q]) * k;
+                        return dist(b, g, swing) < -kFingerIn;
+                    };
+                    float k0 = 0.f, k1 = 1.f;
+                    bool hit = false;
+                    constexpr int kSteps = 10;
+                    for (int i = 1; i <= kSteps && !hit; ++i)
+                    {
+                        if (at(i / static_cast<float>(kSteps)))
+                        {
+                            hit = true;
+                            k1 = i / static_cast<float>(kSteps);
+                        }
+                        else
+                            k0 = i / static_cast<float>(kSteps);
+                    }
+                    for (int i = 0; i < 4 && hit; ++i)
+                    {
+                        const float k = (k0 + k1) * 0.5f;
+                        (at(k) ? k1 : k0) = k;
+                    }
+                    for (int k = 0; k < 3; ++k)
+                        a[k] = lo[k] + (hi[k] - lo[k]) * k0;
+                    if (!hit)
+                        break;
+                }
+                return bad;
+            };
+            if (f)
+                run(0.f, out.curl[f]);
+            else
+            {
+                // The thumb lies where its tip comes to rest on the handle.
+                float best = 1e9f;
+                for (const float swing : { 35.f, 25.f, 15.f, 5.f, -5.f, -15.f, -25.f })
+                {
+                    float a[3];
+                    const float bad = run(swing, a);
+                    M34 m[3];
+                    h.Pose(0, base, a, swing, m);
+                    float gap = 1e9f;
+                    for (const V3& s : h.skin[0][2])
+                        gap = std::min(gap, hd.Distance(m[2].Point(s)));
+                    const float cost = bad * 20.f + std::fabs(gap) + std::fabs(swing - 15.f) * 0.004f + std::max(0.f, -a[0]);
+                    if (cost < best)
+                    {
+                        best = cost;
+                        std::memcpy(out.curl[0], a, sizeof(a));
+                        out.swing = swing;
+                    }
+                }
+            }
+            if (f == 1 || f == 2)
+            {
+                M34 m[3];
+                h.Pose(f, base, out.curl[f], 0.f, m);
+                const V3 a = m[0].Origin(), b = m[1].Origin(), c = m[2].Origin();
+                bones[nBones++] = { a, b };
+                bones[nBones++] = { b, c };
+                bones[nBones++] = { c, c + (c - b) * 0.8f };
+            }
+        }
+        return out;
+    }
+
+    // A dial knob: thumb and fingertips either side of its ridge, on the dial. One pose (found offline
+    // 2026-12-23 for the left glove, at most 2 mm into the knob), in the dial's axes; sign: which way along
+    // the ridge the index finger lies. The right hand is its mirror image across the ridge.
+    inline Joints Dial(const Hand& h, const Handle& hd, float sign, M34& world)
+    {
+        static const Joints kPose = { { { 0.404f, 0.193f, 0.193f }, { -0.057f, 0.047f, 0.023f }, { -0.186f, 0.002f, 0.023f },
+            { -0.067f, 0.069f, 0.023f }, { -0.039f, 0.011f, 0.023f } }, -0.6f };
+        const float my = h.right ? -1.f : 1.f;
+        const V3 ex = hd.ex, ey = hd.ey * sign, ez = hd.ez * sign;
+        auto in = [&](float x, float y, float z) { return ex * x + ey * (y * my) + ez * z; };
+        const V3 to[3] = { in(0.f, 0.3384f, 0.941f), in(-0.2141f, -0.9192f, 0.3306f), in(-0.9768f, 0.2015f, -0.0724f) };
+        const V3 from[3] = { h.knuckles, h.fingers, h.out };
+        const float s = Len(world.Dir({ 1.f, 0.f, 0.f }));
+        const float size = s / 33.4645f;   // the pose was found at this glove size
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+            {
+                float v = 0.f;
+                for (int k = 0; k < 3; ++k)
+                    v += (r == 0 ? to[k].x : r == 1 ? to[k].y : to[k].z) * (c == 0 ? from[k].x : c == 1 ? from[k].y : from[k].z);
+                world.m[r][c] = v * s;
+            }
+        world.Move(hd.o + in(2.2688f, 0.4636f, -0.1159f) * size - world.Point(h.mid));
+        return kPose;
+    }
+}
