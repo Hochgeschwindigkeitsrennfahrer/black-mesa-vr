@@ -1365,7 +1365,7 @@ namespace bmvr
     // "Doors", "Buttons"; user 2026-12-23): 0 = by hand only, 1 = both, 2 = the
     // game's way (Use button; ladders: the stick). By hand takes Use away only
     // where a hand can do it: other buttons and doors keep it.
-    extern float g_LaddersBy, g_ValvesBy, g_LeversBy, g_DoorsBy, g_ButtonsBy;
+    extern float g_LaddersBy, g_ValvesBy, g_LeversBy, g_DoorsBy, g_ButtonsBy, g_XenLeversBy;
     inline bool HandOnlyMode(float by) { return by < 0.5f; }
     // Physical ladders: grip a ladder with either hand and pull/push to climb.
     inline bool LaddersByHand() { return g_LaddersBy < 1.5f; }
@@ -1374,6 +1374,7 @@ namespace bmvr
     inline bool LeversByHand() { return g_LeversBy < 1.5f; }
     inline bool DoorsByHand() { return g_DoorsBy < 1.5f; }
     inline bool ButtonsByHand() { return g_ButtonsBy < 1.5f; }
+    inline bool XenLeversByHand() { return g_XenLeversBy < 1.5f; }   // only while levers are by hand too
     // Physical valves (player row, default on): grip a valve wheel
     // (momentary_rot_button) with either hand and turn it by hand; wheels
     // that spin back need a hand on them (two hands to re-grip).
@@ -1398,7 +1399,7 @@ namespace bmvr
     extern float g_DoorThrow;     // door handle let go: x the speed the hand swung the door at
     extern float g_DoorHandSmash; // open hand bumping an ajar door: x the hand's speed it swings off with
     extern float g_DoorBarKick;   // push bar: x the hand's speed the door swings off with
-    inline bool PhysicalValvesOrLevers() { return ValvesByHand() || LeversByHand() || DoorsByHand(); }
+    inline bool PhysicalValvesOrLevers() { return ValvesByHand() || LeversByHand() || DoorsByHand() || ButtonsByHand(); }
     // Push small buttons by finger (player row "Physical buttons",
     // default on; vr_valves.cpp PhysicalButton*): an empty hand near a usable
     // func_button points its index finger; the fingertip in the button's box
@@ -1436,7 +1437,6 @@ namespace bmvr
     // g_XenLeverLength bigger (player row in BETAS, default on; off = the Use
     // button and the game's size): a bump with a hand or the held gun
     // throws them (user 2026-12-23).
-    extern bool g_PhysicalXenLevers;
     // Physical valves: one grip turns a wheel at most this far either way
     // (degrees, a wrist and arm's reach), then the hand stops: more turns go
     // hand over hand. 0 = no limit. Developer row.

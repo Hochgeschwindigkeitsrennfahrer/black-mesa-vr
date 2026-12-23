@@ -90,10 +90,14 @@ is_ready() {
 # 0 = none). Slowest normal start of 170 runs: 56 s. A BMVR_READY of your own (menu runs) skips the first two.
 wants_map=
 [[ -z ${BMVR_READY:-}${BMVR_FLAT:-} && " ${args[*]} " =~ \ \+(map|load)\  ]] && wants_map=1
+asked_map=
+for ((i = 0; i + 1 < ${#args[@]}; i++)); do [[ ${args[i]} == +map ]] && asked_map=${args[i + 1]}; done
 load_failed() {   # prints why the load can never get ready
 	local l
 	[[ -n $wants_map ]] || return 1
-	l=$(grep -a -m1 -E '^map load failed:' "$CONSOLE" 2>/dev/null | tr -d '\r' || true)
+	# only the map asked for: an addon always reports its missing menu map (background01) too
+	l=
+	[[ -n $asked_map ]] && l=$(grep -a -m1 -i -F "map load failed: $asked_map " "$CONSOLE" 2>/dev/null | tr -d '\r' || true)
 	[[ -n $l ]] && { echo "$l (an addon map needs its -game)"; return 0; }
 	(( i >= ${BMVR_MENU_SECS:-120} )) || return 1
 	l=$(tail -c 20000 "$out/bmvr_log.txt" 2>/dev/null | grep -a '^present tick' | tail -1 || true)

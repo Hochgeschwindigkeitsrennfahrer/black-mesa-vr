@@ -65,6 +65,12 @@ namespace bmvr::buttonmodels
         // Surgery button (bm_c2a4f), emergency tesla discharge (bm_c2a4e / c2a4f).
         { "qe_dissection_control.mdl", { -16.3f, -2.2f, 34.4f }, { -11.7f, 2.2f, 38.6f }, true },
         { "qe_teslaconsole.mdl", { -5.f, -17.f, 3.4f }, { 5.f, -7.1f, 7.4f }, true },
+        // The last red buttons that were left to Use (2026-12-23; measured from the .vvd, all $staticprop): the launch
+        // platform console's RAISE button (bm_c2a2b), the snark / zapper pen consoles' mushroom button (bm_c2a4e), the
+        // laser's TEST FIRE button on the long curved desk (bm_c2a4g).
+        { "oar_liftcon.mdl", { 17.3f, -15.f, 7.6f }, { 20.6f, -11.1f, 11.4f }, true },
+        { "snark_pen_console.mdl", { 16.f, -5.4f, 39.6f }, { 21.f, -0.6f, 42.2f }, true },
+        { "qe_primeconsole.mdl", { -254.7f, 15.4f, 35.8f }, { -250.f, 19.9f, 39.8f }, true },
         // Storm drain console, HATCH RELEASE (bm_c2a5b, c2a5c; front = -y): the plate with the red button.
         { "st_drain_bottomconsole.mdl", { 15.6f, -3.3f, -1.6f }, { 21.6f, -1.f, 4.4f }, true },
         // Xen survey box door (Blue Shift), Hazard Course door button.

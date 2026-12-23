@@ -336,10 +336,11 @@ namespace bmvr
     static bool s_oldWalkDirection = false;   // WalkDirection (old numbering, 2026-12-15) in config.txt
     static int g_OldLeftHandedControls = -1;   // LeftHandedControls (retired 2026-12-01): -1 absent, 0 / 1
     // Defaults: left shoulder quick save, left hip ammo, forehead flashlight;
-    // right shoulder crowbar, above the left hip MP5, right hip pistol.
+    // right shoulder crowbar, right hip pistol; left shoulder and above the left
+    // hip Dynamic (user 2026-12-23), the hip starting with the MP5 it was fixed to.
     float g_GestureLeft[kGestureZoneCount] = { 0.f, -1.f, 2.f, -1.f, 1.f };
-    float g_GestureRight[kGestureWeaponZoneCount] = { -1.f, 0.f, 3.f, 1.f };
-    float g_GestureDyn[kGestureWeaponZoneCount] = { -1.f, -1.f, -1.f, -1.f };
+    float g_GestureRight[kGestureWeaponZoneCount] = { kGestureDynamic, 0.f, kGestureDynamic, 1.f };
+    float g_GestureDyn[kGestureWeaponZoneCount] = { -1.f, -1.f, 3.f, -1.f };
     float g_GestureHipUpCm[2] = { 0.f, 0.f };
     float g_GestureZoneCm[kGestureZoneCount][3] = {};
     namespace
@@ -689,10 +690,10 @@ namespace bmvr
     float g_CaptionHeightDeg = 0.f;
     float g_CaptionScale = 1.f;
     bool g_VrRecoil = true;          // Simulation preset (user 2026-12-08)
-    // 0 by hand, 1 both, 2 the game's way (user 2026-12-23: by hand; buttons on both until the last big ones work by hand)
-    float g_LaddersBy = 0.f, g_ValvesBy = 0.f, g_LeversBy = 0.f, g_DoorsBy = 0.f, g_ButtonsBy = 1.f;
+    // 0 by hand, 1 both, 2 the game's way (user 2026-12-23: all by hand)
+    float g_LaddersBy = 0.f, g_ValvesBy = 0.f, g_LeversBy = 0.f, g_DoorsBy = 0.f, g_ButtonsBy = 0.f, g_XenLeversBy = 0.f;
     // Old on/off keys in config.txt (-1 absent): Physical*, and the "Use button / stick too" ones. Migrated once.
-    static int s_oldBy[5] = { -1, -1, -1, -1, -1 }, s_oldAlso[3] = { -1, -1, -1 };
+    static int s_oldBy[6] = { -1, -1, -1, -1, -1, -1 }, s_oldAlso[3] = { -1, -1, -1 };
     float g_ValveHandTurnDeg = 240.f; // no single-hand spinning in the air, never blocks a natural turn (user 2026-12-15; 180 on 2026-12-14)
     // Pointing finger: the user's headset tuning (2026-12-11).
     float g_ButtonFingerStraight = 0.5f;
@@ -720,7 +721,6 @@ namespace bmvr
     bool g_TramHoldRider = true;        // stock bug, flat too (user 2026-12-22)
     bool g_TramEaseTurn = true;         // stock snap (user 2026-12-23: view jitter working the lever in a bend)
     bool g_PhysicalTramLever = true;    // developer row, on for the headset check (new 2026-12-22)
-    bool g_PhysicalXenLevers = true;    // player row (beta), on by default (user 2026-12-23)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
     float g_CarryFlareScale = 0.75f;   // defaults = the user's headset tuning 2026-12-18 (flare editor; was 2026-12-07's); flare drawn at this size while carried (client model scale; stays after the throw)
     bool g_ThrowByWeight = true;       // A/B (user 2026-12-15: heavy props flew like cans)
@@ -2058,6 +2058,8 @@ namespace bmvr
                 g_LeversBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "DoorsBy") == 0)
                 g_DoorsBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
+            else if (std::strcmp(n, "XenLeversBy") == 0)
+                g_XenLeversBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "ButtonsBy") == 0)
                 g_ButtonsBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "PhysicalLadders") == 0)
@@ -2151,7 +2153,7 @@ namespace bmvr
             else if (std::strcmp(n, "PhysicalTramLever") == 0)
                 g_PhysicalTramLever = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalXenLevers") == 0)
-                g_PhysicalXenLevers = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldBy[5] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowByWeight") == 0)
                 g_ThrowByWeight = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowBreaksCrates") == 0)
@@ -3503,6 +3505,7 @@ namespace bmvr
             if (!g_ShoulderGestures)
             {
                 off(g_GestureLeft[kGestureShoulderLeft], kGestureLeftKeys[kGestureShoulderLeft]);
+                off(g_GestureRight[kGestureShoulderLeft], kGestureRightKeys[kGestureShoulderLeft]);
                 off(g_GestureRight[kGestureShoulderRight], kGestureRightKeys[kGestureShoulderRight]);
             }
             if (!g_HipGestures)
@@ -3614,11 +3617,12 @@ namespace bmvr
         if (std::any_of(std::begin(s_oldBy), std::end(s_oldBy), [](int v) { return v >= 0; })
             || std::any_of(std::begin(s_oldAlso), std::end(s_oldAlso), [](int v) { return v >= 0; }))
         {
-            struct { float* by; const char* key; int also; } rows[5] = { { &g_LaddersBy, "LaddersBy", s_oldAlso[0] },
+            struct { float* by; const char* key; int also; } rows[6] = { { &g_LaddersBy, "LaddersBy", s_oldAlso[0] },
                 { &g_ValvesBy, "ValvesBy", s_oldAlso[1] }, { &g_LeversBy, "LeversBy", s_oldAlso[1] },
-                { &g_DoorsBy, "DoorsBy", s_oldAlso[2] }, { &g_ButtonsBy, "ButtonsBy", -1 } };
+                { &g_DoorsBy, "DoorsBy", s_oldAlso[2] }, { &g_ButtonsBy, "ButtonsBy", -1 },
+                { &g_XenLeversBy, "XenLeversBy", -1 } };
             std::vector<std::pair<std::string, std::string>> set;
-            for (int i = 0; i < 5; ++i)
+            for (int i = 0; i < 6; ++i)
             {
                 const float def = *rows[i].by;
                 if (s_oldBy[i] == 0)
@@ -3629,9 +3633,9 @@ namespace bmvr
                     set.emplace_back(rows[i].key, std::to_string(static_cast<int>(*rows[i].by)));
             }
             const bool ok = WriteVrConfigValues(set, { "PhysicalLadders", "PhysicalValves", "PhysicalLevers", "PhysicalDoors",
-                "PhysicalSmallButtons", "LadderStickClimb", "ValveUseButton", "DoorUseButton" });
-            Log("Physical interactions: old on/off keys migrated: ladders %g, valves %g, levers %g, doors %g, buttons %g (0 by hand, 1 both, 2 the game's way), %s",
-                g_LaddersBy, g_ValvesBy, g_LeversBy, g_DoorsBy, g_ButtonsBy, ok ? "ok" : "FAILED");
+                "PhysicalSmallButtons", "PhysicalXenLevers", "LadderStickClimb", "ValveUseButton", "DoorUseButton" });
+            Log("Physical interactions: old on/off keys migrated: ladders %g, valves %g, levers %g, doors %g, buttons %g, Xen levers %g (0 by hand, 1 both, 2 the game's way), %s",
+                g_LaddersBy, g_ValvesBy, g_LeversBy, g_DoorsBy, g_ButtonsBy, g_XenLeversBy, ok ? "ok" : "FAILED");
         }
         MigrateShippedUserConfig(ExeDir() + L"\\VR\\config.txt");   // after the key migrations above
         g_FoveatedAtStart = g_Foveated > 0.f;
