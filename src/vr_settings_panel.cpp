@@ -1280,7 +1280,7 @@ namespace
     // under a texture point (px absolute, ly from the row top), and the grab
     // zones a hand is in now (bit z = left hand, bit 8 + z = right hand; set
     // by VR::DrawSettingsPanel while the tab shows, lights the zone up).
-    constexpr int kGestureFigureH = 990;
+    constexpr int kGestureFigureH = 1050;
     int GestureFigureHit(bool rightSide, int px, int ly);
     bool IsGestureSlotRow(const Row& r);
     unsigned g_GestureHot = 0;
@@ -4021,6 +4021,13 @@ namespace
                 SelectObject(dc, op);
                 DeleteObject(pen);
             }
+            // How a Dynamic zone works, while one is set (user 2026-12-23).
+            bool dynamicZone = false;
+            for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
+                dynamicZone = dynamicZone || std::lround(bmvr::g_GestureRight[z]) == bmvr::kGestureDynamic;
+            if (dynamicZone && bmvr::g_DynamicHolsterLongSwap)
+                c.text("Dynamic: short grip draws the weapon, hold grip to put the one in your hand there",
+                    40, top + kGestureFigureH - 84, kTexW - 40, top + kGestureFigureH - 44, kText, 32, false, DT_CENTER);
             // Manual reload with no zone set to Ammo: no way to reload.
             bool ammoZone = false;
             for (int z = 0; z < bmvr::kGestureZoneCount; ++z)

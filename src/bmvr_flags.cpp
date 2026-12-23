@@ -336,10 +336,11 @@ namespace bmvr
     static bool s_oldWalkDirection = false;   // WalkDirection (old numbering, 2026-12-15) in config.txt
     static int g_OldLeftHandedControls = -1;   // LeftHandedControls (retired 2026-12-01): -1 absent, 0 / 1
     // Defaults: left shoulder quick save, left hip ammo, forehead flashlight;
-    // right shoulder crowbar, above the left hip MP5, right hip pistol.
+    // right shoulder crowbar, right hip pistol; left shoulder and above the left
+    // hip Dynamic (user 2026-12-23), the hip starting with the MP5 it was fixed to.
     float g_GestureLeft[kGestureZoneCount] = { 0.f, -1.f, 2.f, -1.f, 1.f };
-    float g_GestureRight[kGestureWeaponZoneCount] = { -1.f, 0.f, 3.f, 1.f };
-    float g_GestureDyn[kGestureWeaponZoneCount] = { -1.f, -1.f, -1.f, -1.f };
+    float g_GestureRight[kGestureWeaponZoneCount] = { kGestureDynamic, 0.f, kGestureDynamic, 1.f };
+    float g_GestureDyn[kGestureWeaponZoneCount] = { -1.f, -1.f, 3.f, -1.f };
     float g_GestureHipUpCm[2] = { 0.f, 0.f };
     float g_GestureZoneCm[kGestureZoneCount][3] = {};
     namespace
@@ -3504,6 +3505,7 @@ namespace bmvr
             if (!g_ShoulderGestures)
             {
                 off(g_GestureLeft[kGestureShoulderLeft], kGestureLeftKeys[kGestureShoulderLeft]);
+                off(g_GestureRight[kGestureShoulderLeft], kGestureRightKeys[kGestureShoulderLeft]);
                 off(g_GestureRight[kGestureShoulderRight], kGestureRightKeys[kGestureShoulderRight]);
             }
             if (!g_HipGestures)
