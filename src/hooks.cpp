@@ -9,6 +9,7 @@
 #include "vr_gluon_grip.h"
 #include "vr_bm_hands.h"
 #include "vr_reload_ghost.h"
+#include "vr_world_beam.h"
 #include "vr_pose_edit.h"
 #include "offset_checks.h"
 #include "game.h"
@@ -1878,6 +1879,29 @@ namespace
         return vtf;
     }
 
+    // A 64 px white texture of ours with its shape in the alpha (BGRA8888 VTF with mips): shape(x, y), both -1..1.
+    template <typename Shape>
+    std::string ShapeVtf(Shape shape)
+    {
+        std::string vtf = RoundVtf([](float, float* rgb) { rgb[0] = rgb[1] = rgb[2] = 0.f; }).substr(0, 64);   // the header
+        const unsigned flags = 0x4 | 0x8 | 0x2000, bgra8888 = 12;   // clamp S + T, eight bit alpha
+        vtf.replace(20, 4, reinterpret_cast<const char*>(&flags), 4);
+        vtf.replace(52, 4, reinterpret_cast<const char*>(&bgra8888), 4);
+        for (int m = 1; m <= 64; m *= 2)
+            for (int y = 0; y < m; ++y)
+                for (int x = 0; x < m; ++x)
+                {
+                    const int box = 64 / m;
+                    float sum = 0.f;
+                    for (int v = 0; v < box; ++v)
+                        for (int u = 0; u < box; ++u)
+                            sum += shape((x * box + u + 0.5f) / 32.f - 1.f, (y * box + v + 0.5f) / 32.f - 1.f);
+                    vtf.append(3, '\xFF');
+                    vtf += static_cast<char>(static_cast<unsigned char>(255.f * (std::min)((std::max)(sum / (box * box), 0.f), 1.f) + 0.5f));
+                }
+        return vtf;
+    }
+
     // Daylight contrast: a multiply sprite drawn under the glow, of the glow's own shape, that takes green and blue
     // out of the background and keeps its red. White + glow is then red, not clipped pink; dark surfaces do not change.
     // Our own generated texture, one per strength (a multiply has no alpha to dim it by).
@@ -1964,6 +1988,43 @@ namespace
         return material;
     }
 
+    bool PassEyeOrigin(Vector& eye);   // below (MirrorRef)
+
+    // Water (or mirror glass) in the reflection (3) and see-through (4) views: the game's clip plane does not cut
+    // what we draw, so the part of the beam and the dot under water was mirrored above it (user 2026-12-23).
+    // The reflection camera is the eye mirrored in the surface, so the surface lies halfway between the two.
+    // Keep points with side(p) >= 0: the eye's side in the reflection, the far side in the see-through view.
+    struct SurfaceClip
+    {
+        bool on = false;
+        Vector n{};
+        float d = 0.f;
+        float Side(const Vector& p) const { return on ? p.Dot(n) - d : 1.f; }
+    };
+    SurfaceClip SurfaceClipForView(int viewId, const Vector& viewOrigin)
+    {
+        static SurfaceClip s_plane;   // eye's side positive
+        static Vector s_eye;          // of the pass it was measured in: the see-through view comes after the reflection
+        Vector eye{};
+        if ((viewId != 3 && viewId != 4) || !PassEyeOrigin(eye))
+            return {};
+        if (viewId == 3)
+        {
+            Vector n = eye - viewOrigin;
+            s_plane.on = VectorNormalize(n) > 0.05f;
+            s_plane.n = n;
+            s_plane.d = 0.5f * (eye + viewOrigin).Dot(n);
+            s_eye = eye;
+            return s_plane;
+        }
+        if (!s_plane.on || (s_eye - eye).LengthSqr() > 1e-4f)
+            return {};
+        SurfaceClip beyond = s_plane;
+        beyond.n = beyond.n * -1.f;
+        beyond.d = -beyond.d;
+        return beyond;
+    }
+
     void DrawWorldAimDot(int viewId)
     {
         VR* vr = Hooks::m_VR;
@@ -1977,7 +2038,7 @@ namespace
         const Vector viewOrigin(g_ClientViewOrigin[0], g_ClientViewOrigin[1], g_ClientViewOrigin[2]);
         Vector dot{};
         float half = 0.f;
-        if (!vr->AimDotWorldSprite(viewOrigin, dot, half))
+        if (!vr->AimDotWorldSprite(viewOrigin, dot, half) || SurfaceClipForView(viewId, viewOrigin).Side(dot) < 0.f)
             return;
         if (viewId == 0)
         {
@@ -2073,6 +2134,288 @@ namespace
         }
     }
 
+    // --- Laser beam in the world (bmvr_beam_world, 2026-12-23) ---
+    // Drawn where the world dot is, in the same views. A strip facing the view, built through the engine's dynamic
+    // mesh the way SpriteQuad builds its square: a thin alpha-blended line (readable in daylight, where added red
+    // clips to pink), a wide additive glow, and dust specks. Brightness along it: vr_world_beam.h.
+    enum BeamMat { kBeamCore, kBeamGlow, kBeamDust, kBeamMats };
+    constexpr const char* kBeamNames[] = { "bmvr/beam_core", "bmvr/beam_glow", "bmvr/beam_dust" };
+    bool WriteBeamMaterials()
+    {
+        // Across the strip only (v), so small mips do not dim it lengthwise.
+        auto soft = [](float r) { const float t = (std::min)((std::max)(r, 0.f), 1.f); return (1.f - t) * (1.f - t) * (1.f + 2.f * t); };
+        const std::string core = ShapeVtf([&](float, float y) { return soft((fabsf(y) - 0.3f) / 0.7f); });
+        const std::string glow = ShapeVtf([&](float, float y) { const float s = soft(fabsf(y)); return s * s * s; });
+        const std::string dust = ShapeVtf([&](float x, float y) { return soft((sqrtf(x * x + y * y) - 0.15f) / 0.85f); });
+        auto write = [](const char* name, const std::string& vtf, const char* blend) {
+            const std::string base = std::string("bms/materials/") + name;
+            return WriteMaterialFile((base + ".vtf").c_str(), vtf)
+                && WriteMaterialFile((base + ".vmt").c_str(), std::string("\"UnlitGeneric\"\n{\n\t\"$basetexture\" \"") + name + "\"\n"
+                    + blend + "\t\"$vertexcolor\" 1\n\t\"$vertexalpha\" 1\n\t\"$nocull\" 1\n\t\"$nofog\" 1\n}\n");
+        };
+        return write(kBeamNames[kBeamCore], core, "\t\"$translucent\" 1\n")
+            && write(kBeamNames[kBeamGlow], glow, "\t\"$translucent\" 1\n\t\"$additive\" 1\n")
+            && write(kBeamNames[kBeamDust], dust, "\t\"$translucent\" 1\n\t\"$additive\" 1\n");
+    }
+
+    void* BeamMaterial(BeamMat which)
+    {
+        static int s_files = 0;   // 0 not written yet, 1 ok, -1 off
+        if (s_files < 0 || !RedGlowMaterial())   // also checks the FindMaterial slot
+            return nullptr;
+        if (s_files == 0)
+        {
+            s_files = WriteBeamMaterials() ? 1 : -1;
+            Game::logMsg("Laser beam in the world: %s", s_files > 0 ? "materials ready" : "could not write bms/materials/bmvr/beam_*; the flat beam stays");
+            if (s_files < 0)
+                return nullptr;
+        }
+        using FindMaterialFn = void*(__thiscall*)(void*, const char*, const char*, bool, const char*);
+        void* material = nullptr;
+        BMVR_TRY
+        {
+            void* materials = *g_FlareMaterials;
+            material = (*reinterpret_cast<FindMaterialFn**>(materials))[Offsets::kIMaterialSystem_FindMaterialVt](materials, kBeamNames[which], "ClientEffect textures", false, nullptr);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { material = nullptr; }
+        return material;
+    }
+
+    // The game's own SpriteQuad calls the mesh slots we use, in this order. A game update that moves one = no world beam.
+    bool SpriteQuadUsesMeshSlots()
+    {
+        static int s_ok = 0;
+        if (s_ok == 0 && Hooks::hkSpriteQuad.pTarget)
+        {
+            const unsigned char kCalls[][7] = {
+                { 6, 0x8B, 0x80, Offsets::kIMatRenderContext_GetDynamicMesh, 0, 0, 0 },   // mov eax,[eax+0xE0]
+                { 3, 0xFF, 0x52, Offsets::kIMesh_SetPrimitiveType },                      // call [edx+0x2C]
+                { 3, 0xFF, 0x50, Offsets::kIMesh_LockMesh },                              // call [eax+..]
+                { 3, 0xFF, 0x50, Offsets::kIMesh_UnlockMesh },
+                { 3, 0xFF, 0x50, Offsets::kIMesh_Draw } };
+            const unsigned char* code = static_cast<const unsigned char*>(Hooks::hkSpriteQuad.pTarget);
+            size_t at = 16, k = 0;   // past the hook's jump
+            BMVR_TRY
+            {
+                for (; at < 0x900 && k < 5; ++at)
+                    if (std::memcmp(code + at, kCalls[k] + 1, kCalls[k][0]) == 0)
+                        ++k;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { k = 0; }
+            s_ok = k == 5 ? 1 : -1;
+            if (s_ok < 0)
+                Game::noteMissingOffset("dynamic mesh calls in SpriteQuad (laser beam in the world)");
+        }
+        return s_ok > 0;
+    }
+
+    struct BeamVert
+    {
+        float pos[3];
+        unsigned color;   // D3DCOLOR
+        float uv[2];
+    };
+
+    // Quads (4 corners each: 0-1-2, 0-2-3) with the given material, through the engine's dynamic mesh.
+    void DrawBeamQuads(void* ctx, void* material, const std::vector<BeamVert>& verts)
+    {
+        const int quads = static_cast<int>(verts.size() / 4);
+        if (!material || quads <= 0)
+            return;
+        using BindFn = void(__thiscall*)(void*, void*, void*);
+        using GetMeshFn = void*(__thiscall*)(void*, bool, void*, void*, void*);
+        using TypeFn = void(__thiscall*)(void*, int);
+        using LockFn = void(__thiscall*)(void*, int, int, void*);
+        using DrawFn = void(__thiscall*)(void*, int, int);
+        auto slot = [](void* obj, int offset) { return ScreenModel::Vt(obj)[offset / 4]; };
+        reinterpret_cast<BindFn>(slot(ctx, Offsets::kIMatRenderContext_Bind))(ctx, material, nullptr);
+        void* mesh = reinterpret_cast<GetMeshFn>(slot(ctx, Offsets::kIMatRenderContext_GetDynamicMesh))(ctx, true, nullptr, nullptr, nullptr);
+        if (!mesh)
+            return;
+        reinterpret_cast<TypeFn>(slot(mesh, Offsets::kIMesh_SetPrimitiveType))(mesh, 2);
+        const int nv = quads * 4, ni = quads * 6;
+        alignas(16) unsigned char desc[0x100] = {};   // MeshDesc_t is 0xB4
+        reinterpret_cast<LockFn>(slot(mesh, Offsets::kIMesh_LockMesh))(mesh, nv, ni, desc);
+        auto at = [&](int o) { return *reinterpret_cast<int*>(desc + o); };
+        auto ptr = [&](int o) { return *reinterpret_cast<unsigned char**>(desc + o); };
+        unsigned char* pos = ptr(Offsets::kMeshDesc_Position);
+        unsigned char* col = ptr(Offsets::kMeshDesc_Color);
+        unsigned char* tex = ptr(Offsets::kMeshDesc_TexCoord);
+        unsigned short* idx = reinterpret_cast<unsigned short*>(ptr(Offsets::kMeshDesc_Indices));
+        const bool ok = pos && col && tex && idx && at(Offsets::kMeshDesc_PositionStride) >= 12 && desc[Offsets::kMeshDesc_IndexSize] == 1;
+        if (ok)
+        {
+            const int sp = at(Offsets::kMeshDesc_PositionStride), sc = at(Offsets::kMeshDesc_ColorStride), st = at(Offsets::kMeshDesc_TexCoordStride);
+            for (int i = 0; i < nv; ++i)
+            {
+                std::memcpy(pos + i * sp, verts[i].pos, 12);
+                std::memcpy(col + i * sc, &verts[i].color, 4);
+                std::memcpy(tex + i * st, verts[i].uv, 8);
+            }
+            const int first = at(Offsets::kMeshDesc_FirstVertex);
+            static const int kCorner[6] = { 0, 1, 2, 0, 2, 3 };
+            for (int i = 0; i < ni; ++i)
+                idx[i] = static_cast<unsigned short>(first + (i / 6) * 4 + kCorner[i % 6]);
+        }
+        reinterpret_cast<LockFn>(slot(mesh, Offsets::kIMesh_UnlockMesh))(mesh, ok ? nv : 0, ok ? ni : 0, desc);
+        if (ok)
+            reinterpret_cast<DrawFn>(slot(mesh, Offsets::kIMesh_Draw))(mesh, -1, 0);
+        else
+        {
+            static bool s_said;
+            if (!s_said)
+                Game::logMsg("Laser beam in the world: the engine gave no vertex buffer (strides %d %d %d, index size %d)",
+                    at(Offsets::kMeshDesc_PositionStride), at(Offsets::kMeshDesc_ColorStride), at(Offsets::kMeshDesc_TexCoordStride), desc[Offsets::kMeshDesc_IndexSize]);
+            s_said = true;
+        }
+    }
+
+    void DrawWorldBeam(int viewId)
+    {
+        VR* vr = Hooks::m_VR;
+        if (!vr || !g_ClientViewOrigin || (viewId != 0 && viewId != 3 && viewId != 4) || NestedRenderView()
+            || vr->m_ScopePipPass || !SpriteQuadUsesMeshSlots())
+            return;
+        Vector a{}, b{};
+        bool hit = false;
+        float pixel = 0.f;
+        if (!vr->AimBeamWorld(a, b, hit, pixel))
+            return;
+        BMVR_PROF("world laser beam");
+        void* mats[kBeamMats];
+        for (int m = 0; m < kBeamMats; ++m)
+            if (!(mats[m] = BeamMaterial(static_cast<BeamMat>(m))))
+                return;
+        ScreenModel::ClientCtx cc;
+        if (!cc.ctx)
+            return;
+        auto limit = [](float v, float lo, float hi) { return v > lo ? (std::min)(v, hi) : lo; };   // NaN = lo
+        const Vector eye(g_ClientViewOrigin[0], g_ClientViewOrigin[1], g_ClientViewOrigin[2]);
+        Vector dir = b - a;
+        const float length = VectorNormalize(dir);
+        // The piece of the beam this view shows (from, to), in units from the gun.
+        const SurfaceClip clip = SurfaceClipForView(viewId, eye);
+        float from = 0.f, to = length;
+        const float sideA = clip.Side(a), sideB = clip.Side(b);
+        if (sideA < 0.f && sideB < 0.f)
+            return;
+        if (sideA < 0.f || sideB < 0.f)
+            (sideA < 0.f ? from : to) = length * sideA / (sideA - sideB);
+        static LARGE_INTEGER s_freq{};
+        LARGE_INTEGER now{};
+        if (!s_freq.QuadPart)
+            QueryPerformanceFrequency(&s_freq);
+        QueryPerformanceCounter(&now);
+        // The drift is summed up, so changing the speed row does not make the air jump. Each view adds its share.
+        static double s_last = 0.0, s_air = 0.0;
+        const double secs = static_cast<double>(now.QuadPart) / static_cast<double>(s_freq.QuadPart);
+        s_air = fmod(s_air + (std::min)((std::max)(secs - s_last, 0.0), 0.1) * limit(bmvr::g_VrBeamWorldDrift, 0.f, 4.f), 36000.0);
+        s_last = secs;
+        const float air = static_cast<float>(s_air);
+        const float drift[3] = { world_beam::kWind[0] * air, world_beam::kWind[1] * air, world_beam::kWind[2] * air };
+
+        const float width = limit(bmvr::g_VrLaserWidth, 0.01f, 0.5f);
+        const float core = limit(bmvr::g_VrBeamWorldCore, 0.f, 1.f);
+        const float glow = limit(bmvr::g_VrBeamWorldGlow, 0.f, 2.f);
+        const float glowSize = limit(bmvr::g_VrBeamWorldGlowSize, 2.f, 30.f);
+        const float haze = limit(bmvr::g_VrBeamWorldHaze, 0.f, 1.f);
+        const float hazeHu = limit(bmvr::g_VrBeamWorldHazeCm, 10.f, 200.f) / 2.54f;
+        auto shade = [](float alpha, unsigned rgb) { return (static_cast<unsigned>((std::min)((std::max)(alpha, 0.f), 1.f) * 255.f + 0.5f) << 24) | rgb; };
+
+        static std::vector<BeamVert> s_core, s_glow, s_dust;   // client thread only
+        s_core.clear();
+        s_glow.clear();
+        s_dust.clear();
+        struct Edge { Vector p, side; float coreHalf, glowHalf, coreA, glowA; };
+        auto edgeAt = [&](float s, float step) {
+            Edge e;
+            e.p = a + dir * s;
+            const Vector toEye = eye - e.p;
+            const float dist = (std::max)(1.f, toEye.Length());
+            e.side = Vector(dir.y * toEye.z - dir.z * toEye.y, dir.z * toEye.x - dir.x * toEye.z, dir.x * toEye.y - dir.y * toEye.x);
+            if (VectorNormalize(e.side) < 1e-4f)
+                e.side = Vector(0.f, 0.f, 0.f);
+            // The textures' bright part is about half the quad; never thinner than ~1 pixel, so it does not crawl far away.
+            e.coreHalf = 1.6f * (std::max)(width, 0.6f * pixel * dist);
+            e.glowHalf = (std::max)(width * glowSize, 3.f * pixel * dist);
+            const float p[3] = { e.p.x, e.p.y, e.p.z };
+            const float air01 = haze > 0.f ? world_beam::Haze(p, drift, hazeHu, haze, limit(0.7f * hazeHu / step, 0.f, 1.f)) : 1.f;
+            // As the overlay strip: to 65 % at the hit, to nothing when it ends in the open.
+            const float fade = 1.f - (hit ? 0.35f : 1.f) * s / length;
+            e.coreA = core * fade * air01;
+            // The glow fades in from the muzzle: no square edge there. By brightness, not width: a strip that
+            // widens shows saw teeth where its triangles meet.
+            e.glowA = 0.6f * glow * fade * air01 * limit(s / (2.f * width * glowSize + 4.f), 0.f, 1.f);
+            return e;
+        };
+        auto strip = [&](std::vector<BeamVert>& out, const Edge& p, const Edge& q, float hp, float hq, float ap, float aq, unsigned rgb) {
+            auto add = [&](const Edge& e, float h, float sign, float alpha) {
+                const Vector v = e.p + e.side * (h * sign);
+                out.push_back({ { v.x, v.y, v.z }, shade(alpha, rgb), { 0.5f, 0.5f + 0.5f * sign } });
+            };
+            add(p, hp, 1.f, ap);
+            add(p, hp, -1.f, ap);
+            add(q, hq, -1.f, aq);
+            add(q, hq, 1.f, aq);
+        };
+        // Points: a quarter haze patch apart near the gun, 3 % of the distance further on.
+        const float fine = (std::max)((std::min)(0.25f * hazeHu, 3.f), 1.f);
+        Edge prev = edgeAt(from, fine);
+        for (float s = from; s < to && s_core.size() < 4 * 400;)
+        {
+            const float step = (std::max)(fine, 0.03f * s);
+            s = s + step > to - 0.25f * step ? to : s + step;
+            const Edge next = edgeAt(s, step);
+            if (core > 0.f)
+                strip(s_core, prev, next, prev.coreHalf, next.coreHalf, prev.coreA, next.coreA, 0xFF281Au);
+            if (glow > 0.f)
+                strip(s_glow, prev, next, prev.glowHalf, next.glowHalf, prev.glowA, next.glowA, 0xFF2010u);
+            prev = next;
+        }
+        // Dust: near the gun only (6 m), dimmer toward the end of that.
+        constexpr int kMaxSpecks = 96;
+        constexpr float kDustRange = 240.f;
+        world_beam::Speck specks[kMaxSpecks];
+        const float a3[3] = { a.x, a.y, a.z }, d3[3] = { dir.x, dir.y, dir.z };
+        const float dustSize = limit(bmvr::g_VrBeamWorldDustSize, 0.3f, 3.f);
+        const int count = world_beam::FindSpecks(a3, d3, (std::min)(length, kDustRange), drift, s_air,
+            limit(bmvr::g_VrBeamWorldDust, 0.f, 2.f), specks, kMaxSpecks);
+        for (int i = 0; i < count; ++i)
+        {
+            const Vector p(specks[i].pos[0], specks[i].pos[1], specks[i].pos[2]);
+            Vector toEye = eye - p;
+            const float dist = VectorNormalize(toEye);
+            if (dist < 4.f || clip.Side(p) < 0.f)
+                continue;
+            Vector side(-toEye.y, toEye.x, 0.f);
+            if (VectorNormalize(side) < 1e-3f)
+                side = Vector(1.f, 0.f, 0.f);
+            const Vector up(side.y * toEye.z - side.z * toEye.y, side.z * toEye.x - side.x * toEye.z, side.x * toEye.y - side.y * toEye.x);
+            const float half = (std::max)(0.16f * dustSize * specks[i].size, 1.5f * pixel * dist);
+            const float fade = 1.f - (p - a).Length() / kDustRange;
+            const unsigned c = shade(specks[i].light * (std::min)(1.f, 2.f * fade), 0xFFA080u);
+            auto add = [&](float x, float y) {
+                const Vector v = p + side * (x * half) + up * (y * half);
+                s_dust.push_back({ { v.x, v.y, v.z }, c, { 0.5f + 0.5f * x, 0.5f + 0.5f * y } });
+            };
+            add(-1.f, -1.f);
+            add(1.f, -1.f);
+            add(1.f, 1.f);
+            add(-1.f, 1.f);
+        }
+        DrawBeamQuads(cc.ctx, mats[kBeamGlow], s_glow);
+        DrawBeamQuads(cc.ctx, mats[kBeamCore], s_core);
+        DrawBeamQuads(cc.ctx, mats[kBeamDust], s_dust);
+        vr->m_AimBeamWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
+        static int s_log[5];
+        if (s_log[viewId] < 4)
+        {
+            ++s_log[viewId];
+            Game::logMsg("Laser beam in the world: view %d eye %d, %.0f u long (hit %d), shown %.0f..%.0f, %d strip pieces, %d dust specks",
+                viewId, vr->m_StereoEye, length, hit ? 1 : 0, from, to, static_cast<int>(s_core.size() / 4), count);
+        }
+    }
+
     void TranslucentPassEnter()
     {
         if (g_TranslucentDepth++ != 0)
@@ -2103,6 +2446,8 @@ namespace
         }
         if (g_TranslucentMainView && bmvr::g_RefractOncePerEye && Hooks::m_VR && Hooks::m_VR->m_IsVREnabled)
             Hooks::m_VR->NoteWorldTranslucentsDone();
+        if (bmvr::g_VrBeamWorld && g_ClientCurrentViewId)
+            DrawWorldBeam(g_ClientCurrentViewId());
         if (bmvr::g_VrAimDotWorld && g_ClientCurrentViewId)
             DrawWorldAimDot(g_ClientCurrentViewId());
     }
@@ -13238,6 +13583,11 @@ namespace
     };
     struct MirrorRef { MirrorRefView eye, last; };
     MirrorRef g_MirrorRef;
+    bool PassEyeOrigin(Vector& eye)
+    {
+        eye = Vector(g_MirrorRef.eye.x, g_MirrorRef.eye.y, g_MirrorRef.eye.z);
+        return g_MirrorRef.eye.valid;
+    }
     // The last view dComputeViewMatrices saw is the running pass's own eye view (not a water reflection,
     // refraction or other view inside it). Main thread, like the SetHeightClipMode calls that read it.
     bool g_LastViewIsPassEye = false;

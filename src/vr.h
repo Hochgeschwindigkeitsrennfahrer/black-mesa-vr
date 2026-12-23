@@ -2754,6 +2754,11 @@ public:
     // Game thread: the world dot was drawn (tick). The overlay disc steps aside while it is fresh,
     // and comes back on its own if the sprite path stops (missing hook, material not found).
     std::atomic<DWORD> m_AimDotWorldDrawnMs{ 0 };
+    // Laser beam in the world (bmvr_beam_world, hooks.cpp DrawWorldBeam): its ends, whether it ends on a surface,
+    // and the angle of one eye pixel (radians); false = no beam now.
+    bool AimBeamWorld(Vector& start, Vector& end, bool& hit, float& pixelAngle) const;
+    // As m_AimDotWorldDrawnMs, for the beam: the overlay strip steps aside while it is fresh.
+    std::atomic<DWORD> m_AimBeamWorldDrawnMs{ 0 };
     // The line from an eye to the dot goes through the crossbow's scope lens (halfAngle = the glow's, radians).
     bool AimDotBehindScopeLens(const Vector& eye, const Vector& dot, float halfAngle) const;
     // AimDebug: the world dot's last point per eye (1 left, 2 right), for the overlay's lag log.

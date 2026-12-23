@@ -218,6 +218,15 @@ namespace bmvr
     float g_VrAimDotWorldContrast = 1.f;
     bool g_VrAimDotWorldSolid = true;
     float g_VrLaserWidth = 0.06f;
+    bool g_VrBeamWorld = false;
+    float g_VrBeamWorldCore = 0.5f;
+    float g_VrBeamWorldGlow = 0.6f;
+    float g_VrBeamWorldGlowSize = 12.f;
+    float g_VrBeamWorldHaze = 0.8f;
+    float g_VrBeamWorldHazeCm = 40.f;
+    float g_VrBeamWorldDust = 1.f;
+    float g_VrBeamWorldDustSize = 1.f;
+    float g_VrBeamWorldDrift = 1.f;
     float g_VrLaserStartForward = 0.f;
     bool g_AimDebug = false;
     bool g_AimHitLog = false;
@@ -1447,6 +1456,24 @@ namespace bmvr
                 oldLaserBeam = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0) ? 1 : 0;
             else if (std::strcmp(n, "VrLaserWidth") == 0)
                 g_VrLaserWidth = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorld") == 0)
+                g_VrBeamWorld = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrBeamWorldCore") == 0)
+                g_VrBeamWorldCore = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldGlow") == 0)
+                g_VrBeamWorldGlow = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldGlowSize") == 0)
+                g_VrBeamWorldGlowSize = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldHaze") == 0)
+                g_VrBeamWorldHaze = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldHazeCm") == 0)
+                g_VrBeamWorldHazeCm = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldDust") == 0)
+                g_VrBeamWorldDust = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldDustSize") == 0)
+                g_VrBeamWorldDustSize = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldDrift") == 0)
+                g_VrBeamWorldDrift = static_cast<float>(atof(val));
             else if (std::strcmp(n, "VrLaserStartForward") == 0)
                 g_VrLaserStartForward = static_cast<float>(atof(val));
             else if (std::strcmp(n, "AimDebug") == 0)

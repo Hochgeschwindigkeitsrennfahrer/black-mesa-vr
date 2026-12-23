@@ -374,6 +374,18 @@ namespace bmvr
     extern bool g_VrAimDotWorldSolid;
     // Beam half width in game units (1 unit ~ 2.5 cm).
     extern float g_VrLaserWidth;
+    // World laser beam (developer rows, 2026-12-23): drawn in the world like the red dot above (water reflections,
+    // refraction, bloom) as a thin line with a soft glow, lit unevenly by hazy air and dust specks
+    // (vr_world_beam.h). Off = the flat strip over the eye image.
+    extern bool g_VrBeamWorld;
+    extern float g_VrBeamWorldCore;   // How solid its thin middle line is.
+    extern float g_VrBeamWorldGlow;   // Strength of the soft glow around the line.
+    extern float g_VrBeamWorldGlowSize;   // Glow width, times the laser width.
+    extern float g_VrBeamWorldHaze;   // Brighter and darker patches of air along the beam (0 = even).
+    extern float g_VrBeamWorldHazeCm;   // Size of those patches.
+    extern float g_VrBeamWorldDust;   // How many dust specks light up in the beam.
+    extern float g_VrBeamWorldDustSize;   // Size of the specks.
+    extern float g_VrBeamWorldDrift;   // How fast haze and dust drift (0 = still air).
     // Moves the beam start along the barrel (game units, + = forward).
     extern float g_VrLaserStartForward;
     // AimDebug=true: per shot, log the server bullet origin/direction and its

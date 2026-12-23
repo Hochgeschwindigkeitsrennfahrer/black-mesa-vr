@@ -15635,6 +15635,23 @@ bool VR::AimDotWorldSprite(const Vector& viewOrigin, Vector& dot, float& halfSiz
     return std::isfinite(dot.x) && std::isfinite(dot.y) && std::isfinite(dot.z) && std::isfinite(halfSize);
 }
 
+bool VR::AimBeamWorld(Vector& start, Vector& end, bool& hit, float& pixelAngle) const
+{
+    // Same hides as the overlay strip and the world dot.
+    if (!m_IsVREnabled || !bmvr::g_VrBeamWorld || !bmvr::AimLaserBeamOn() || !IsGameplayEligible() || !m_AimBeamValid
+        || m_ViewmodelBeamHidden.load(std::memory_order_relaxed) || SettingsPanelOpen() || WeaponMenuOpen() || GameArmsShown()
+        || (ViewmodelIsRpg() && RpgLaserActive()) || IsMenuUp())
+        return false;
+    Vector dot{};
+    if (!AimOverlayPointsNow(start, end, dot))
+        return false;
+    hit = m_AimBeamHit;
+    const float aspect = m_Aspect > 0.1f ? m_Aspect : 1.f;
+    const float tanHalfV = tanf(HorizontalFovForAspect(aspect) * 0.5f * 3.14159265f / 180.f) / aspect;
+    pixelAngle = 2.f * tanHalfV / (m_RenderHeight > 8 ? static_cast<float>(m_RenderHeight) : 1440.f);
+    return std::isfinite(start.x + start.y + start.z + end.x + end.y + end.z) && (end - start).LengthSqr() > 1.f;
+}
+
 // Four short red lines rotating around the laser point, about the size of
 // the flat game's: screen-space, so readable on a helicopter far away.
 void VR::DrawRpgLockRing(IDirect3DDevice9* device, float sx, float sy, UINT h) const
@@ -17299,7 +17316,10 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             };
             bool beamDrawn = false;
             float dropZa = 0.f, dropZb = 0.f, dropLen = -1.f;
-            if (aimBeamValid && !beamHidden && havePoints && (beamB - beamA).LengthSqr() > 1.f)
+            const DWORD worldBeamMs = m_AimBeamWorldDrawnMs.load(std::memory_order_relaxed);
+            if (bmvr::g_VrBeamWorld && worldBeamMs && GetTickCount() - worldBeamMs < 250)
+                beamDrawn = true;   // in the world already (hooks.cpp DrawWorldBeam)
+            else if (aimBeamValid && !beamHidden && havePoints && (beamB - beamA).LengthSqr() > 1.f)
             {
                 // Clip to just in front of the eye, then a quad whose width is
                 // a fixed world size at each end (perspective taper), never
