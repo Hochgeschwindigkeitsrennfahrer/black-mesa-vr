@@ -11,7 +11,6 @@ struct LeverChain
     int comp = 1;             // the pivot's local angle component that turns
     float deg = 0.f;          // that angle now (server)
     float lo = 0.f, hi = 0.f; // ... and its ends
-    float gain = 1.f;         // pivot degrees per degree of the hand
     Vector pivot{};           // world
     Vector pF{ 1.f, 0.f, 0.f }, pR{ 0.f, -1.f, 0.f }, pU{ 0.f, 0.f, 1.f };   // the pivot's parent (none: the world's axes)
     float ang[3]{};           // the pivot's local angles

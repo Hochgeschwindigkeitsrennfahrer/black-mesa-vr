@@ -432,7 +432,9 @@ namespace
             { "Tram lever by hand", RowKind::Toggle, "PhysicalTramLever", &bmvr::g_PhysicalTramLever, nullptr, 0, 0, 0, nullptr },
             { "Xen levers by hand", RowKind::Toggle, "PhysicalXenLevers", &bmvr::g_PhysicalXenLevers, nullptr, 0, 0, 0, nullptr },
             { "Xen lever: length", RowKind::Number, "XenLeverLength", nullptr, &bmvr::g_XenLeverLength, 0.05f, 1.00f, 1.80f, "%.2fx" },
-            { "Xen lever: pull gain", RowKind::Number, "XenLeverGain", nullptr, &bmvr::g_XenLeverGain, 0.10f, 1.00f, 3.00f, "%.1fx" },
+            { "Xen lever: bump speed", RowKind::Number, "XenLeverBump", nullptr, &bmvr::g_XenLeverBumpCmS, 5.f, 5.f, 200.f, "%.0f cm/s" },
+            { "Xen lever: grip works too", RowKind::Toggle, "XenLeverGrab", &bmvr::g_XenLeverGrab, nullptr, 0, 0, 0, nullptr },
+            { "Xen lever: tips over after", RowKind::Number, "XenLeverTipCm", nullptr, &bmvr::g_XenLeverTipCm, 1.f, 5.f, 60.f, "%.0f cm" },
             // Carried prop throws (developer A/B rows, user 2026-12-15).
             { "Throw speed by prop weight", RowKind::Toggle, "ThrowByWeight", &bmvr::g_ThrowByWeight, nullptr, 0, 0, 0, nullptr },
             { "Thrown supply crates break", RowKind::Toggle, "ThrowBreaksCrates", &bmvr::g_ThrowBreaksCrates, nullptr, 0, 0, 0, nullptr },
@@ -1251,7 +1253,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "MountedGunGain", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PhysicalXenLevers", "XenLeverLength", "XenLeverGain",
+            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PhysicalXenLevers", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
             "PropBodySlim",   // user 2026-12-22: developer toggle, off
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
@@ -2911,8 +2913,10 @@ namespace
             return !g_PhysicalSmallButtons;   // charger hand/palm rows (ButtonFlat*, ButtonPalm*) stay: chargers are always on
         if (is({ "VentSmashSpeed", "VentSmashDamage" }))
             return !g_PhysicalVents;
-        if (is({ "XenLeverLength", "XenLeverGain" }))
+        if (is({ "XenLeverLength", "XenLeverBump", "XenLeverGrab" }))
             return !g_PhysicalLevers || !g_PhysicalXenLevers;
+        if (is({ "XenLeverTipCm" }))
+            return !g_PhysicalLevers || !g_PhysicalXenLevers || !g_XenLeverGrab;
         if (is({ "OffhandGunCollision", "CrowbarCollisionMode" }))
             return !g_WeaponCollision;
         if (is({ "FlashlightPitchOffset", "FlashlightYawOffset", "FlashlightHandAheadCm" }))

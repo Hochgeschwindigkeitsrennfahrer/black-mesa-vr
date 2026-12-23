@@ -725,7 +725,7 @@ namespace bmvr
     bool g_TramHoldRider = true;        // stock bug, flat too (user 2026-12-22)
     bool g_TramEaseTurn = true;         // stock snap (user 2026-12-23: view jitter working the lever in a bend)
     bool g_PhysicalTramLever = true;    // developer row, on for the headset check (new 2026-12-22)
-    bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until their grab is consistent (user 2026-12-07)
+    bool g_PhysicalXenLevers = false;   // developer row: Xen stick levers on Use until the bump is checked in the headset (built 2026-12-23)
     // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
     float g_CarryFlareScale = 0.75f;   // defaults = the user's headset tuning 2026-12-18 (flare editor; was 2026-12-07's); flare drawn at this size while carried (client model scale; stays after the throw)
     bool g_ThrowByWeight = true;       // A/B (user 2026-12-15: heavy props flew like cans)
@@ -740,8 +740,10 @@ namespace bmvr
     float g_CarryFlareGrip = -3.00f;   // point of the flare in the fist, units along it from its centre (- = bottom)
     float g_CarryFlareForward = 0.85f;   // flare moved along the hand's forward (units)
     float g_CarryFlareUp = 0.00f;   // flare moved along the hand's up (units)
-    float g_XenLeverGain = 1.80f;   // Xen stick levers turn this much faster than the hand (user 2026-12-07: pushed too far before it fired)
-    float g_XenLeverLength = 1.20f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-07: had to bend over)
+    float g_XenLeverBumpCmS = 25.f;   // Xen stick levers: a bump this fast throws them (user 2026-12-23: just a bump)
+    bool g_XenLeverGrab = true;       // ... and the grip holds them too
+    float g_XenLeverTipCm = 15.f;     // ... tipping over after this much hand travel (the full throw is 36+ cm)
+    float g_XenLeverLength = 1.40f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-23: 1.2 was too small to reach)
     float g_CarryFlareLeft = -1.45f;   // flare moved toward the hand's left (units; left hand, mirrored in the right)
     float g_CarryFlareFingerCurl = 0.22f;   // glove holding a carried flare: finger curl (0 open .. 1 closed)
     float g_CarryFlareIndexCurl = 0.31f;    // and its index finger's (user 2026-12-18: apart from the other three)
@@ -2200,11 +2202,19 @@ namespace bmvr
                 if (v >= -6.00f && v <= 6.00f)
                     g_CarryFlareForward = v;
             }
-            else if (std::strcmp(n, "XenLeverGain") == 0)
+            else if (std::strcmp(n, "XenLeverBump") == 0)
             {
                 const float v = static_cast<float>(atof(val));
-                if (v >= 1.00f && v <= 3.00f)
-                    g_XenLeverGain = v;
+                if (v >= 5.f && v <= 200.f)
+                    g_XenLeverBumpCmS = v;
+            }
+            else if (std::strcmp(n, "XenLeverGrab") == 0)
+                g_XenLeverGrab = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "XenLeverTipCm") == 0)
+            {
+                const float v = static_cast<float>(atof(val));
+                if (v >= 5.f && v <= 60.f)
+                    g_XenLeverTipCm = v;
             }
             else if (std::strcmp(n, "XenLeverLength") == 0)
             {

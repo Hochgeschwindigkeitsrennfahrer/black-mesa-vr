@@ -1438,8 +1438,8 @@ namespace bmvr
     extern float g_ButtonSlamSpeedCmS;     // hand speed needed for a big button press, cm/s (0 = any)
     // Xen stick levers (jumpplatform_lever) by hand too, drawn
     // g_XenLeverLength bigger (developer row, default off: they stay on the
-    // Use button at the game's size). TODO: on by default once the Xen lever
-    // grab is the same every time (user 2026-12-07).
+    // Use button at the game's size): a bump with a hand or the held gun
+    // throws them (user 2026-12-23). TODO: on by default after the headset check.
     extern bool g_PhysicalXenLevers;
     // Physical valves: the Use button still turns valves / pulls levers
     // (developer row, default off = hands only, as LadderStickClimb).
@@ -1486,10 +1486,13 @@ namespace bmvr
     // the side) drawn this much bigger, scaled about the pivot (client model
     // scale only: saves and the server keep 1). 1 = the game's size.
     extern float g_XenLeverLength;
-    // Xen stick levers: the handle turns this many times the hand's angle
-    // about the pivot (shorter hand travel for the full throw; the handle
-    // still follows the hand, never finishes on its own while held).
-    extern float g_XenLeverGain;
+    // Xen stick levers: a hand / gun moving this fast (cm/s) against the
+    // stick, the way it is thrown, throws it.
+    extern float g_XenLeverBumpCmS;
+    // ... and they can be gripped too: the stick follows the hand and tips
+    // over by itself after XenLeverTipCm of hand travel (cm).
+    extern bool g_XenLeverGrab;
+    extern float g_XenLeverTipCm;
     extern float g_CarryFlareLeft;
     extern float g_CarryFlareFingerCurl, g_CarryFlareIndexCurl, g_CarryFlareThumbCurl, g_CarryFlareThumbSwing;   // glove holding a carried flare
     // Physical crouching: the head this many cm below the recenter height

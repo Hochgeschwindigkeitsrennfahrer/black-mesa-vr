@@ -337,7 +337,7 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_PhysicalMountedGuns, nullptr },
             { "bmvr_physical_tram_lever", "VR: with physical levers, the orange rail trams' speed lever is pushed and pulled by hand (0 = Use + stick only)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalTramLever, nullptr },
-            { "bmvr_physical_xen_levers", "VR: with physical levers, Xen jump-platform levers are pulled by hand too (0 = Use button, game size)",
+            { "bmvr_physical_xen_levers", "VR: with physical levers, Xen jump-platform levers are bumped or gripped by hand too (0 = Use button, game size)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalXenLevers, nullptr },
             { "bmvr_valve_use_button", "VR: with physical valves, the Use button still turns valves and pulls levers (0 = hands only)",
               Kind::Bool, 0.f, 1.f, &g_ValveUseButton, nullptr },

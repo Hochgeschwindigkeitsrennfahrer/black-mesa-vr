@@ -95,6 +95,8 @@ namespace
         bool locked = false;
         bool lever = false;  // a lever (pivot + handle), not a wheel
         bool stick = false;  // lever: a stick handle, the fist round the stick (else round a bar along the axis)
+        bool xen = false;    // lever: a Xen stick, a bump throws it
+        float bumpDeg = 0.f; // ... which way about axis (its throw, signed; 0 = thrown, moving or held: a bump does nothing)
         int model = -1;      // lever: kLeverModels index (grip tuning)
         Vector grip{};       // lever: the handle's grip point now (world)
         Vector bar{};        // lever: the line the fist closes round now (world, from the handle's model)
@@ -133,6 +135,7 @@ namespace
         float throwVel = 0.f;
         int barIndex = 0;         // push-bar door whose bar a hand / the gun presses in, and how far (0..1)
         float barPress = 0.f;
+        int bumpIndex = 0;        // Xen lever a hand or the gun just bumped, once per touch
     } g_Shared;
 
     // Levers drawn by the mod (VR::LeverDrawPoses): held ones, and let go until they are still.
@@ -600,7 +603,7 @@ namespace
     // origin (the pivot), the grip point with it.
     // bar: the line the fist closes round, model space (round: across the
     // arm; stick: along it). xen: a stick drawn g_XenLeverLength bigger and
-    // geared, behind the PhysicalXenLevers row.
+    // thrown by a bump, behind the PhysicalXenLevers row.
     struct LeverModel { const char* name; float x, y, z; bool stick; float barX, barY, barZ; bool xen; };
     constexpr LeverModel kLeverModels[] = {
         { "faf_lever_handle.mdl", -1.88f, -7.53f, 17.78f, false, 0.f, 1.f, 0.f, false },       // lift / power levers (bm_c1a1d ...)
@@ -1192,7 +1195,8 @@ namespace
             r.radius = g.Length();
         }
         r.known = known;
-        if (r.radius < 3.f || r.radius > 64.f)
+        // The limit is for the game's size: a Xen stick is drawn longer.
+        if (r.radius < 3.f || r.radius > 64.f * (handle.xen ? std::max(1.f, bmvr::g_XenLeverLength) : 1.f))
             return r;
         r.chain = LeverChainOf(game, door, l.child, handle, r.pivot, r.ang, r.comp);
         r.chain.lo = std::min(r.a1[r.comp], r.a2[r.comp]);
@@ -2832,6 +2836,7 @@ void VR::PhysicalValveServerTick(void* player)
     float hitVel;
     int leverIndex[2];
     float leverWant[2];
+    int bumpIndex;
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         held[0] = g_Shared.held[0];
@@ -2861,6 +2866,8 @@ void VR::PhysicalValveServerTick(void* player)
         hitVel = g_Shared.hitVel;
         g_Shared.hitIndex = 0;
         g_Shared.hitVel = 0.f;
+        bumpIndex = g_Shared.bumpIndex;
+        g_Shared.bumpIndex = 0;
         for (int h = 0; h < 2; ++h)
         {
             leverIndex[h] = g_Shared.leverIndex[h];
@@ -3229,6 +3236,21 @@ void VR::PhysicalValveServerTick(void* player)
         const int index = l.door;
         const bool nowHeld = held[0] == index || held[1] == index;
         const bool idle = r.toggle == kTsAtBottom || r.toggle == kTsAtTop;
+        // A bump (Xen sticks): the button's Use, the map's door throws the
+        // stick. Only from rest: a thrown one stays, the hand on its way
+        // back would undo the throw.
+        if (bumpIndex == index && l.xen && !nowHeld && !l.held && !l.done && r.toggle == kTsAtBottom)
+        {
+            SendUse(button, player);   // locked: its locked sound
+            if (!r.locked)
+            {
+                l.done = true;
+                l.back = l.spring = false;
+                l.doneMs = now;
+            }
+            if (s_logs++ < 40)
+                Game::logMsg("Lever: pivot %d bumped%s: button %d used", index, r.locked ? " (LOCKED: refused)" : "", l.button);
+        }
         if (nowHeld && !l.held)
         {
             l.held = true;
@@ -3265,23 +3287,25 @@ void VR::PhysicalValveServerTick(void* player)
             }
             else if (float want = 0.f; !l.done && (leverAt(index, want) || (pendingIndex == index && pendingDeg != 0.f)))
             {
-                // Stick levers geared (XenLeverGain): less hand travel.
-                const float gain = l.xen ? bmvr::g_XenLeverGain : 1.f;
-                float f = leverAt(index, want) ? (want - r.a1[r.comp]) / r.range : l.f + gain * pendingDeg / r.range;
+                float f = leverAt(index, want) ? (want - r.a1[r.comp]) / r.range : l.f + pendingDeg / r.range;
                 f = f < 0.f ? 0.f : (f > 1.f ? 1.f : f);
                 if (f != l.f)
                 {
                     l.f = f;
                     SetLeverFrac(m_Game, l, r, f);
                 }
-                if (LeverProgress(l) >= 1.f)
+                // A Xen stick tips over by itself after XenLeverTipCm of the
+                // hand's way: its full throw is an awkwardly long reach.
+                const float travelCm = LeverProgress(l) * fabsf(r.range) * 0.0174533f * r.radius / (m_VRScale > 1.f ? m_VRScale : 39.37f) * 100.f;
+                const bool tips = l.xen && travelCm >= bmvr::g_XenLeverTipCm;
+                if (LeverProgress(l) >= 1.f || tips)
                 {
                     SendUse(button, player);
                     l.done = true;
                     l.doneMs = now;
                     buzz = index;
                     if (s_logs++ < 40)
-                        Game::logMsg("Lever: pivot %d pulled all the way%s: button %d used", index, l.back ? " back" : "", l.button);
+                        Game::logMsg("Lever: pivot %d %s%s (%.0f cm, f %.2f): button %d used", index, tips ? "tips over" : "pulled all the way", l.back ? " back" : "", travelCm, l.f, l.button);
                 }
             }
         }
@@ -3354,7 +3378,8 @@ void VR::PhysicalValveServerTick(void* player)
             vi.hU = r.hU;
             vi.locked = r.locked;
             vi.chain = r.chain;
-            vi.chain.gain = l.xen ? bmvr::g_XenLeverGain : 1.f;
+            vi.xen = l.xen;
+            vi.bumpDeg = l.xen && !l.held && !l.done && r.toggle == kTsAtBottom ? r.range : 0.f;
             vi.chain.drive = !l.done && (l.held ? !l.stuck : idle && !r.locked);
             infos.push_back(vi);
         }
@@ -3872,6 +3897,7 @@ void VR::PhysicalValveStep()
         g_Shared.leverIndex[0] = g_Shared.leverIndex[1] = 0;
         g_Shared.hitIndex = 0;
         g_Shared.hitVel = 0.f;
+        g_Shared.bumpIndex = 0;
         g_Shared.pushIndex = 0;
         g_Shared.pushDeg = 0.f;
         g_Shared.barIndex = 0;
@@ -4033,6 +4059,8 @@ void VR::PhysicalValveStep()
             return dist < kDoorGrabHu;
         }
         // Lever: a small zone round the handle's grip point only.
+        if (v.xen && !bmvr::g_XenLeverGrab)
+            return false;
         if (v.lever && !v.tram)
             return (hand - v.grip).LengthSqr() < kLeverGrabHu * kLeverGrabHu;
         float radius = 0.f, along = 0.f;
@@ -4616,7 +4644,7 @@ void VR::PhysicalValveStep()
         {
             ValvePin& pin = m_ValvePin[h];
             if (pin.valid && pin.leverDraw && pin.chain.drive)
-                pin.leverAng = std::clamp(pin.leverAng + pin.chain.gain * add[h], pin.chain.lo, pin.chain.hi);
+                pin.leverAng = std::clamp(pin.leverAng + add[h], pin.chain.lo, pin.chain.hi);
         }
     }
     // Both hands hold the wheel rigidly: it turns no further than the hand
@@ -4844,6 +4872,67 @@ void VR::PhysicalValveStep()
         QAngle::AngleVectors(ctrlAng[h], &f, &r, &u);
         handMid[h] = world[h] + f * c[0] + r * c[1] + u * c[2];
     }
+    // Xen stick levers: a hand (also one with a gun) or the held gun bumping
+    // the stick the way it is thrown throws it (user 2026-12-23: they are
+    // pushed away, not pulled). It must come from the near side and be clear
+    // of the stick before the next one.
+    int bumpIndex = 0;
+    {
+        static int s_bumpAt[kPushPoints] = {};         // stick this point touches
+        static bool s_bumpReady[kPushPoints] = {};     // ... came at it from the side it is pushed from, not used up yet
+        const bool off = IsMenuUp() || m_WeaponMenuOpen;
+        for (int h = 0; h < kPushPoints; ++h)
+        {
+            const ValveInfo* at = nullptr;
+            Vector push{};
+            float side = 0.f;
+            if (ptValid[h] && !off)
+                for (const ValveInfo& v : infos)
+                {
+                    if (!v.xen)
+                        continue;
+                    const Vector p = h < 2 && barHand[h] ? handMid[h] : pts[h];
+                    // The stick: its upper two thirds, up to the tip.
+                    const float t = std::clamp((p - v.grip).Dot(v.bar), -0.65f * v.radius, kStickGripIn);
+                    const Vector q = v.grip + v.bar * t;
+                    const float reach = (h < 2 ? handHalf[h] + 1.5f : 3.f) + (s_bumpAt[h] == v.index ? 2.f : 0.f);
+                    if ((p - q).LengthSqr() > reach * reach)
+                        continue;
+                    at = &v;
+                    push = CrossProduct(v.axis, q - v.origin);
+                    VectorNormalize(push);
+                    if (v.bumpDeg < 0.f)
+                        push = push * -1.f;
+                    side = (p - q).Dot(push);
+                    break;
+                }
+            if (!at)
+            {
+                s_bumpAt[h] = 0;
+                continue;
+            }
+            if (s_bumpAt[h] != at->index)
+            {
+                s_bumpAt[h] = at->index;
+                s_bumpReady[h] = at->bumpDeg != 0.f && side < 1.f;
+            }
+            if (!s_bumpReady[h] || at->bumpDeg == 0.f)
+                continue;
+            const float cmS = fastestAlong(h, push) / (m_VRScale > 1.f ? m_VRScale : 39.37f) * 100.f;
+            if (cmS < bmvr::g_XenLeverBumpCmS)
+                continue;
+            s_bumpReady[h] = false;
+            bumpIndex = at->index;
+            if (h < 2)
+                Buzz(bmvr::haptics::Ev::HandKnock, role(h));
+            else
+                Buzz(bmvr::haptics::Ev::GunKnock, GunHandRole());
+            static int s_bumpLogs = 0;
+            if (s_bumpLogs++ < 60)
+                Game::logMsg("Lever: %s bumps pivot %d at %.0f cm/s (needs %.0f), %.1f u to the push side%s",
+                    h == 0 ? "left hand" : h == 1 ? "right hand" : "gun", at->index, cmS, bmvr::g_XenLeverBumpCmS, side, at->locked ? ", LOCKED" : "");
+        }
+    }
     for (int h = 0; h < kPushPoints; ++h)
     {
         const ValveInfo* hit = nullptr;
@@ -4998,6 +5087,8 @@ void VR::PhysicalValveStep()
             g_Shared.pushBy = pushBy;
             g_Shared.pushDeg = pushDeg;   // the door's offset to the hand now (not a sum: the server applies the latest)
         }
+        if (bumpIndex)
+            g_Shared.bumpIndex = bumpIndex;
         g_Shared.barIndex = barIndex;
         g_Shared.barPress = barPress;
         if (barKick != 0.f)
@@ -5346,7 +5437,7 @@ bool VR::HeldLeverNow(int h, const Vector& hand, HeldDoorPose& p) const
             Vector at{};
             add = 0.5f * (add + (DrawHandWorld(1 - h, at) ? turned(other, at) : 0.f));
         }
-        deg = std::clamp(deg + pin.chain.gain * add, pin.chain.lo, pin.chain.hi);
+        deg = std::clamp(deg + add, pin.chain.lo, pin.chain.hi);
     }
     else
     {
