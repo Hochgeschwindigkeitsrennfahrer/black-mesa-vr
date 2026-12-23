@@ -261,6 +261,8 @@ you. You can change them from inside VR: **VR settings, GRAPHICS tab, "Black Mes
   settings"** fixes them in one click. It never raises an option you have set lower.
 - Recommended: sun shadows **Off**, dynamic lights **Medium**, dynamic shadows, their detail (memory) and softness
   **Medium**, god rays **Low**, FXAA **On** (the mod tunes it for the headset). Lower is fine if you run short on frame rate.
+- Leave sun shadows **Off**: besides being heavy they do not draw correctly in VR yet (shadows in one eye only, or
+  sunlit ground turning dark).
 - Moving dynamic lights between Medium and High needs a game restart to take full effect.
 - One warning shows in the headset while something is too heavy. Turn it off with "Warn when too heavy".
 
