@@ -479,6 +479,8 @@ namespace bmvr
               Kind::Float, 0.f, 20000.f, nullptr, &g_SyncProbeEyes },
             { "bmvr_tram_trace", "VR test: the next N frames on a rail tram log TramTrace lines (drawn tram yaw, view turn, eye on the tram)",
               Kind::Float, 0.f, 20000.f, nullptr, &g_TramTrace },
+            { "bmvr_hold_trace", "VR test: the next N draws of a hand on a door / lever handle log HoldTrace lines (drawn wrist in the drawn handle's bones)",
+              Kind::Float, 0.f, 20000.f, nullptr, &g_HoldTrace },
             { "bmvr_viewproj_normal_fix", "VR: ropes get the same normals in both off-centre eyes (0 = stock: one eye's ropes can sit in their own shadow)",
               Kind::Bool, 0.f, 1.f, &g_ViewProjNormalFix, nullptr },
             { "bmvr_eye_bloom", "VR: bloom + auto-exposure on the eyes (0 = skipped on the eyes)",

@@ -7181,6 +7181,48 @@ namespace
     // The off hand drawn by the game this draw (vr_engine_offhand.h).
     thread_local bool t_EngineOffHand = false;
     thread_local float t_EngineOffRel[EngineOffHand::kJoints][12];
+    // bmvr_hold_trace: the held door / lever as drawn (bones of its last draw on this thread) against the
+    // wrist as drawn: the wrist in each bone's frame stays constant when the hand is fixed to the handle.
+    std::atomic<int> g_HoldTraceEnt{ 0 };
+    thread_local float t_HoldBones[8][3][4];
+    thread_local int t_HoldBoneCount = 0;
+    void HoldTraceProp(void* state, const void* bones)
+    {
+        t_HoldBoneCount = 0;
+        unsigned char* hdr = ResolveStudioHdr(state);
+        const int n = std::min(hdr ? StudioHdrNumBones(hdr) : 0, 8);
+        if (n <= 0 || !bones)
+            return;
+        BMVR_TRY { std::memcpy(t_HoldBones, bones, static_cast<size_t>(n) * sizeof(t_HoldBones[0])); t_HoldBoneCount = n; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { t_HoldBoneCount = 0; }
+    }
+    void HoldTraceHand(int h, const float (*w)[4], const Vector& grip, const char* path)
+    {
+        if (bmvr::g_HoldTrace < 1.f)
+            return;
+        bmvr::g_HoldTrace -= 1.f;
+        char line[600];
+        int at = 0;
+        for (int b = 0; b < t_HoldBoneCount && at < 480; ++b)
+        {
+            const float (*m)[4] = t_HoldBones[b];
+            float l[3]{}, g[3]{};
+            const float gp[3] = { grip.x, grip.y, grip.z };
+            for (int c = 0; c < 3; ++c)
+                for (int r = 0; r < 3; ++r)
+                {
+                    l[c] += m[r][c] * (w[r][3] - m[r][3]);
+                    g[c] += m[r][c] * (gp[r] - m[r][3]);
+                }
+            at += sprintf_s(line + at, sizeof(line) - at, " b%d %.2f %.2f %.2f / %.2f %.2f %.2f", b, l[0], l[1], l[2], g[0], g[1], g[2]);
+        }
+        line[at] = 0;
+        LARGE_INTEGER q{}, f{};
+        QueryPerformanceCounter(&q);
+        QueryPerformanceFrequency(&f);
+        Game::logMsg("HoldTrace t %.2f hand %d %s yaw %.2f wrist/grip in bones:%s", 1000.0 * double(q.QuadPart) / double(f.QuadPart), h, path,
+            t_HoldBoneCount ? atan2f(t_HoldBones[0][1][0], t_HoldBones[0][0][0]) * 57.2958f : 0.f, line);
+    }
     // Hand h (0 left, 1 right) on a held handle (anchor kDoorHandle): the handle's frame in this
     // draw; just let go (none this draw): the last one, which the pose in flight was taken against.
     bool HeldHandleFrame(VR* vr, int h, Vector& o, Vector& f, Vector& r, Vector& u)
@@ -13564,6 +13606,8 @@ namespace
         {
             const VR::DoorDrawPose& p = poses[k];
             C_BaseEntity* ent = Hooks::m_Game->GetClientEntity(p.index);
+            if (p.hasCycle || p.handle)
+                g_HoldTraceEnt.store(p.handle ? p.handle : p.index, std::memory_order_relaxed);
             if (!ent)
                 continue;
             char* e = reinterpret_cast<char*>(ent);
@@ -17864,6 +17908,7 @@ namespace
         bool have[2];
         Vector hp[2];
         Vector hf[2], hr[2], hu[2];
+        bool onHandle[2]{};
         for (int s = 0; s < 2; ++s)
         {
             QAngle ha;
@@ -17874,6 +17919,7 @@ namespace
                 QAngle::AngleVectors(ha, &hf[s], &hr[s], &hu[s]);
             // On a held handle (door, tram lever) the pose was taken against the handle, not the
             // controller: empty hands were drawn turned off it (user 2026-12-22, tram lever).
+            onHandle[s] = have[s] && anchor == EngineOffHand::kDoorHandle;
             if (have[s] && anchor == EngineOffHand::kDoorHandle)
                 HeldHandleFrame(vr, s, hp[s], hf[s], hr[s], hu[s]);
         }
@@ -18120,6 +18166,9 @@ namespace
             // Black Mesa's own gun put away in Blue Shift: its guard arms.
             ModelRenderInfo_t di = info;
             di.body = GuardArmsBody(hdr, info.body);
+            for (int h = 0; h < 2 && bmvr::g_HoldTrace >= 1.f; ++h)
+                if (have[h] && onHandle[h])
+                    HoldTraceHand(h, B[c.joint[h][0]], hp[h], "empty");
             Hooks::hkDrawModelExecute.fOriginal(ecx, state, di, static_cast<void*>(B));
             WetBlood::DrawAfter(Hooks::hkDrawModelExecute.fOriginal, ecx, state, di, static_cast<void*>(B));
         }
@@ -19135,6 +19184,10 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
     if (isViewmodel && m_VR && m_VR->IsMenuUp() && m_VR->IsGameplayEligible() && EngineInGame())
         return;
 
+    if (!isViewmodel && bmvr::g_HoldTrace >= 1.f && entityIndex > 0
+        && entityIndex == g_HoldTraceEnt.load(std::memory_order_relaxed))
+        HoldTraceProp(state, pCustomBoneToWorld);
+
     const bool vrViewmodelPass = m_VR && m_VR->PassThroughWarmupDone()
         && m_VR->StereoWorldPassActive();
     // Turning the gun's own right hand on gives back the arm meshes hidden
@@ -19668,6 +19721,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                             }
                         if (done > 0)
                         {
+                            if (bmvr::g_HoldTrace >= 1.f && t_EngineOffAnchor == EngineOffHand::kDoorHandle && wb >= 0 && wb < nBones)
+                                HoldTraceHand(0, g_ScaledViewmodelBones[slot][wb], hp, "gun");
                             EngineOffHand::NoteDrawn(0);
                         }
                     }

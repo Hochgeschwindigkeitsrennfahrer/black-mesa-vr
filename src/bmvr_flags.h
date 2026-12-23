@@ -414,6 +414,7 @@ namespace bmvr
     extern float g_SyncProbeEyes;
     // cvar bmvr_tram_trace N (tests): the next N frames on a rail tram log its drawn yaw, the view turn and the eye on it.
     extern float g_TramTrace;
+    extern float g_HoldTrace;     // the next N draws of a hand on a door / lever handle: hand against the drawn handle
     // OffCenterTest=true (flat only, diagnostic): while VR/offcenter_test_on
     // exists, the main view renders the PSVR2 left-eye off-centre subrect
     // (left 0, right 0.758 of the frustum) to check the engine's off-centre

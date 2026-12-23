@@ -527,6 +527,7 @@ namespace bmvr
     // laser and cuff cap on the same frame for hand steps and walking.
     float g_SyncProbeEyes = 0.f;
     float g_TramTrace = 0.f;
+    float g_HoldTrace = 0.f;
     bool g_SkyWaterPerEye = true;
     bool g_EyeUnderwaterWorld = true;
     bool g_WaterLineClipFix = true;
