@@ -15621,9 +15621,7 @@ bool VR::AimDotWorldSprite(const Vector& viewOrigin, Vector& dot, float& halfSiz
     Vector beamA{}, beamB{};
     if (!AimOverlayPointsNow(beamA, beamB, dot))
         dot = m_AimCrosshairWorld;
-    float scale = bmvr::g_VrCrosshairScale;
-    if (!(scale > 0.05f) || scale > 8.f)
-        scale = 1.f;
+    const float scale = bmvr::AimDotScale(true);
     const float dist = (std::max)(4.f, (dot - viewOrigin).Length());
     // The overlay's radius: 0.25 u x scale, floored at 1.25 px per 1440 px of eye
     // height x scale, here as the angle that many pixels cover.
@@ -17429,9 +17427,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                 }
                 else if (bmvr::g_VrCrosshairDot)
                 {
-                    float scale = bmvr::g_VrCrosshairScale;
-                    if (!(scale > 0.05f) || scale > 8.f)
-                        scale = 1.f;
+                    const float scale = bmvr::AimDotScale(worldDot);   // on top of the world dot: its size
                     // World radius 0.25 u (~6 mm) x scale; floor 1.25 px per
                     // 1440 px of eye height x scale.
                     const Vector dotWorld = havePoints ? dotNow : aimCrosshairWorld;
