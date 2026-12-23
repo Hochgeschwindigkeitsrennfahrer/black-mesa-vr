@@ -32,6 +32,7 @@ extern "C" volatile int g_BmvrD3dDrawTrace = 0;
 extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "bmvr_flags.h"
 #include "bmvr_glowtrace.h"
+#include "vr_glow_smooth.h"
 #include "bmvr_prof.h"
 #include "bmvr_sampler.h"
 #include <intrin.h>
@@ -291,64 +292,16 @@ static double GlowNowMs()
 
 static float GlowStereoSmooth(const void* handle, int viewId, int eye, float raw)
 {
-    struct State
-    {
-        float raw[2] = {};
-        double seenMs[2] = { -1e9, -1e9 };
-        double zeroSinceMs[2] = { -1.0, -1.0 };   // -1 = not reading 0
-        float ema = 0.f;
-        double emaMs = 0.0;
-    };
     static SRWLOCK s_lock = SRWLOCK_INIT;
-    static std::unordered_map<uint64_t, State> s_glows;
+    static std::unordered_map<uint64_t, bmvr::GlowSmoothState> s_glows;
     static double s_nextPurge;
     const double now = GlowNowMs();
     const double tauMs = bmvr::g_GlowSmooth * 1000.0;
     const double hideMs = bmvr::g_GlowHideMs;
-    const int e = eye - 1, o = 1 - e;
     const uint64_t key = (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(handle)) << 16) | static_cast<uint16_t>(viewId);
     AcquireSRWLockExclusive(&s_lock);
     auto [it, fresh] = s_glows.try_emplace(key);
-    State& st = it->second;
-    // New, or not asked for a while (off screen, reused handle): start from now.
-    if (fresh || now - (std::max)(st.seenMs[0], st.seenMs[1]) > 500.0)
-    {
-        st = State{};
-        st.ema = raw;
-        st.emaMs = now;
-    }
-    st.raw[e] = raw;
-    st.seenMs[e] = now;
-    if (raw > 0.f)
-        st.zeroSinceMs[e] = -1.0;
-    else if (st.zeroSinceMs[e] < 0.0)
-        st.zeroSinceMs[e] = now;
-    auto hidden = [&](int i) { return st.zeroSinceMs[i] >= 0.0 && now - st.zeroSinceMs[i] >= hideMs; };
-    float out;
-    if (hidden(e))
-    {
-        // Really hidden in this eye: dark now; if the other eye agrees (or is
-        // gone), the glow restarts from 0 when it shows again.
-        if (hidden(o) || now - st.seenMs[o] > 100.0)
-            st.ema = 0.f;
-        out = 0.f;
-    }
-    else
-    {
-        float sum = raw;
-        int n = 1;
-        if (now - st.seenMs[o] <= 100.0 && !hidden(o))
-        {
-            sum += st.raw[o];
-            ++n;
-        }
-        const float target = sum / static_cast<float>(n);
-        const double dt = now - st.emaMs;
-        const float a = tauMs > 0.0 ? static_cast<float>(1.0 - std::exp(-(std::max)(dt, 0.0) / tauMs)) : 1.f;
-        st.ema += a * (target - st.ema);
-        out = st.ema;
-    }
-    st.emaMs = now;
+    const float out = bmvr::GlowSmoothStep(it->second, fresh, eye - 1, raw, now, tauMs, hideMs);
     if (now >= s_nextPurge)
     {
         s_nextPurge = now + 10000.0;
