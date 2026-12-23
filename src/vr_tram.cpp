@@ -870,13 +870,35 @@ void TramLever::HoldRider(Game* game, void* player, bool walking)
     const float lift = corner > 0.1f ? corner + 0.5f : 0.f;
     const Kind& kind = game->ServerEntityByIndex(g_Near.train) == tram ? *g_Near.kind : kOrange;
     static float s_rest = kOrange.floor;   // height on the level floor
-    static const Kind* s_restKind = &kOrange;
-    if (s_restKind != &kind)
+    static const void* s_restTram = nullptr;
+    static float s_restZ = 0.f;            // the height now, and since when it is that
+    static ULONGLONG s_restMs = 0;
+    static ULONGLONG s_leftMs = 0;         // last put somewhere here
+    const bool onFloor = ground != 0xFFFFFFFFu && corner < 0.1f && fabsf(vel.z) < 1.f;
+    if (s_restTram != tram)
     {
-        s_restKind = &kind;
+        s_restTram = tram;
         s_rest = kind.floor;
+        s_restMs = now;
+        s_restZ = at.z;
     }
-    static ULONGLONG s_leftMs = 0;
+    if (!onFloor || fabsf(at.z - s_restZ) > 0.05f)
+    {
+        s_restMs = now;
+        s_restZ = at.z;
+    }
+    // Only once settled: the game says "on the ground" from 2 u above the floor, so a player just landing gave a
+    // floor up to 2 u too high, and a hand on the lever then lifted them there every tick while the game pulled them
+    // down again (user 2026-12-23: spazzing up and down on some trams). Lower counts always, the game never lets a
+    // player sink into the floor; higher never from a height just put here: that climbed 0.5 u a go until the
+    // player was in the air and the tram drove off (user 2026-12-22).
+    else if (now - s_restMs > 150 && fabsf(at.z - s_rest) > 0.05f && (at.z < s_rest || now - s_leftMs > 1000))
+    {
+        static int s_floorLogs = 0;
+        if (s_floorLogs++ < 20)
+            Game::logMsg("Tram hold: floor at %.2f on the tram (was taken as %.2f)", at.z, s_rest);
+        s_rest = at.z;
+    }
     // A hand on the lever: held to one place on the tram. The console wedged the
     // player's box in turns and on slopes (user 2026-12-22: shoved 6-18 u, walked
     // back in by roomscale, over and over).
@@ -969,13 +991,7 @@ void TramLever::HoldRider(Game* game, void* player, bool walking)
         Game::logMsg("Tram slopes: %s after %d ticks, at (%.1f %.1f %.1f), pitch %.1f", left ? "given up" : "carried again", s_run, at.x, at.y, at.z, ta[0]);
     }
     if (!left)
-    {
         s_run = 0;
-        // Never from a height just put here: that climbed 0.5 u a go until the
-        // player was in the air and the tram drove off (user 2026-12-22).
-        if (corner < 0.1f && fabsf(vel.z) < 1.f && now - s_leftMs > 1000)
-            s_rest = at.z;
-    }
     s_at = at;
     s_me = me;
 }

@@ -84,7 +84,7 @@ namespace bmvr::buttonmodels
         // Blue Shift's incident lift (bs_c1m0c): the flat keypad panel (front = -x), 2 u deep.
         { "bs_incident_elevator_console.mdl", { 79.5f, -82.f, -11.f }, { 82.f, -62.f, 10.2f } },
         // Blue Shift's Xen relay (bs_c4m2a): the big round button in front, as posed once the console is open.
-        { "bs_xen_relaysite_controls.mdl", { 19.3f, -2.5f, 18.4f }, { 24.4f, 2.5f, 23.f }, true },
+        { "bs_xen_relaysite_controls.mdl", { 19.3f, -2.5f, 18.4f }, { 24.4f, 2.5f, 23.f }, true, false, { 0.f, 0.f, 1.f }, 22.48f },
         // Storm drain console, HATCH RELEASE (bm_c2a5b, c2a5c; front = -y): the plate with the red button.
         { "st_drain_bottomconsole.mdl", { 15.6f, -3.3f, -1.6f }, { 21.6f, -1.f, 4.4f }, true, false, { 0.f, -1.f, 0.f }, 2.75f },
         // Xen survey box door (Blue Shift), Hazard Course door button.

@@ -28663,6 +28663,7 @@ std::atomic<unsigned> MagReload::g_LeftTunnelMs{ 0 };
 std::atomic<unsigned> MagReload::g_DetonateHeldMs{ 0 };
 std::atomic<unsigned> MagReload::g_EjectTick{ 0 };
 std::atomic<unsigned> MagReload::g_RoundEjectTick{ 0 };
+std::atomic<float> MagReload::g_RoundFloorZ{ MagReload::kNoRoundFloor };
 std::atomic<int> MagReload::g_DryClicks{ 0 };
 std::atomic<unsigned> MagReload::g_BoltGrabEndMs{ 0 };
 std::atomic<float> MagReload::g_RoundWorld[12]{};
@@ -29695,16 +29696,37 @@ void VR::UpdateMagReload(uint32_t& buttons)
         if (!s_tinkAt)
             s_tinkAt = 1;
     };
+    // The floor (or table) under the gun, for the rounds about to leave it.
+    auto findRoundFloor = [&]() {
+        float z = kNoRoundFloor;
+        if (m_Game && m_Game->m_EngineTrace && m_Game->m_EngineClient)
+        {
+            const Vector from = GetRecommendedViewmodelAbsPos(BodyOrigin());
+            CTraceFilterSkipSelf filter(m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer()), 0);
+            CGameTrace tr{};
+            tr.fraction = 1.f;
+            Ray_t ray;
+            ray.Init(from, from - Vector(0.f, 0.f, 200.f));
+            m_Game->m_EngineTrace->TraceRay(ray, CONTENTS_SOLID | CONTENTS_MOVEABLE | CONTENTS_WINDOW | CONTENTS_GRATE, &filter, &tr);
+            if (!tr.startsolid && !tr.allsolid && tr.fraction > 0.f && tr.fraction < 1.f)
+                z = from.z - 200.f * tr.fraction;
+        }
+        g_RoundFloorZ.store(z);
+    };
     // A live round thrown out of the chamber by working the action (MP5
-    // charging handle, glock slide, ...): it flies out and lands either way;
-    // it leaves the count only with "Ejected rounds are lost" (VrMagDiscard).
-    // One place for every rack path (user 2026-12-04: the MP5 handle had its
-    // own copy and kept costing a round after the slide was fixed).
+    // charging handle, glock slide, ...): it flies out, lands and leaves the
+    // count, also with "Ejected rounds are lost" off (user 2026-12-23: that
+    // setting is about the rounds in an ejected magazine).
+    // One place for every rack path.
     auto ejectChamberedRound = [&]() {
         if (clip <= 0)
             return;
-        if (bmvr::g_VrMagDiscard)
-            writeClip(clip - 1);
+        // As a shot from the chamber: the rounds counted for the next
+        // magazine lose it.
+        if (writeClip(clip - 1) && w.mag != kLoaded && w.outBase > 0)
+            w.outBase -= 1;
+        Game::logMsg("Mag reload: %s live round racked out, %d left", def.name, clip);
+        findRoundFloor();
         g_RoundEjectTick.store(now ? now : 1);
         tinkLater(false);
     };
@@ -30243,6 +30265,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             s_phase = 2;
             if (!bmvr::g_Vr357Tilt)
             {
+                findRoundFloor();
                 g_357EjectTick.store(now ? now : 1);
                 if (gameRounds != 0)
                     arm357(ShowAmmoZoneHint(UsageHint::GrabLoader, "SPEED LOADERS"));
@@ -30270,6 +30293,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             }
             if (m_RightControllerTrackingValid && pitch >= bmvr::g_Vr357TiltPitch)
             {
+                findRoundFloor();
                 g_357EjectTick.store(now ? now : 1);
                 Buzz(bmvr::haptics::Ev::RevolverOpen, GunHandRole());
                 Game::logMsg("Mag reload: 357 tilted %.0f deg, empties out", pitch);

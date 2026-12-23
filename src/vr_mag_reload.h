@@ -400,6 +400,10 @@ namespace MagReload
     // Game -> draw: a live round racked out of a glock / MP5 (its magazine's
     // top round bone flies out of the ejection port).
     extern std::atomic<unsigned> g_RoundEjectTick;
+    // The floor under the gun (world z) when rounds last left it, set before
+    // their tick; kNoRoundFloor = none found (the player's feet then).
+    constexpr float kNoRoundFloor = -1e9f;
+    extern std::atomic<float> g_RoundFloorZ;
     // Trigger pulls on a gun fired dry since it ran dry (the magazine guide
     // shows from the second).
     extern std::atomic<int> g_DryClicks;

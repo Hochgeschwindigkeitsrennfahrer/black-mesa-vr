@@ -8237,6 +8237,52 @@ namespace
         }
     }
 
+    // Where a round falling from h over the floor, set off upward at v, is after t seconds: it bounces a few times,
+    // each lower, and lies still. travel = seconds of sideways drift so far, done = its share of all of it (0..1).
+    struct RoundFall { float height = 0.f, travel = 0.f, done = 1.f; };
+    RoundFall FallAndBounce(float h, float v, float t)
+    {
+        constexpr float kGravity = 386.f;   // units/s^2 (1 unit ~ 1 inch)
+        RoundFall r;
+        float all = 0.f, carry = 1.f;
+        bool landed = true;
+        for (int i = 0; i < 4 && (i == 0 || v > 15.f); ++i)
+        {
+            const float hit = std::sqrt(v * v + 2.f * kGravity * h), air = (v + hit) / kGravity;
+            if (landed && t < air)
+            {
+                landed = false;
+                r.height = h + v * t - 0.5f * kGravity * t * t;
+                r.travel = all + carry * t;
+            }
+            t -= air;
+            all += carry * air;
+            h = 0.f;
+            v = hit * 0.35f;
+            carry *= 0.5f;
+        }
+        if (landed)
+            r.travel = all;
+        r.done = all > 0.f ? r.travel / all : 1.f;
+        return r;
+    }
+
+    // The floor for rounds leaving a gun at height z: the one under it, else the player's feet, else 48 units down.
+    float RoundFloor(float z, const char*& how)
+    {
+        const float found = MagReload::g_RoundFloorZ.load(std::memory_order_relaxed);
+        if (found > MagReload::kNoRoundFloor && found < z)
+            return found;
+        Vector feet;
+        if (Hooks::m_Game && Hooks::m_Game->LocalPlayerAbsOrigin(feet) && feet.z < z)
+        {
+            how = " (the feet's)";
+            return feet.z;
+        }
+        how = " (guessed)";
+        return z - 48.f;
+    }
+
     void Apply357ExtrasRounds(unsigned char* hdr, float* bones, int nBones, const QAngle& gunAng, float vmScale)
     {
         static thread_local unsigned char* s_hdr = nullptr;
@@ -8358,17 +8404,16 @@ namespace
             return;
         }
         static thread_local float s_floorZ = 0.f;
+        static thread_local Vector s_ejectF, s_ejectR;   // the gun's axes then: the rounds no longer follow it
         if (s_ejectSeen != eject)
         {
             s_ejectSeen = eject;
             std::memcpy(s_ejectStart, seated, sizeof(seated));
-            // Floor = the player's feet (origin), else 48 units under the gun.
-            Vector feet;
-            const bool haveFeet = Hooks::m_Game && Hooks::m_Game->LocalPlayerAbsOrigin(feet)
-                && feet.z < seated[0][2][3];
-            s_floorZ = haveFeet ? feet.z + 0.6f : seated[0][2][3] - 48.f;
-            Game::logMsg("Mag reload: 357 empties out, %.1f units above the floor%s",
-                seated[0][2][3] - s_floorZ, haveFeet ? "" : " (floor guessed)");
+            Vector up;
+            QAngle::AngleVectors(gunAng, &s_ejectF, &s_ejectR, &up);
+            const char* how = "";
+            s_floorZ = RoundFloor(seated[0][2][3], how);
+            Game::logMsg("Mag reload: 357 empties out, %.1f units above the floor%s", seated[0][2][3] - s_floorZ, how);
         }
         if (te >= 2.5f)
         {
@@ -8379,48 +8424,47 @@ namespace
         // User, 2026-11-18: the empties fall out of the gun itself to the
         // floor. Pushed out of the back of the cylinder, then nearly straight
         // down with a slight drift to the gun's left (clear of the gun hand;
-        // a strong push put them next to the left hand), tumbling until
-        // they land.
-        Vector f, r, u;
-        QAngle::AngleVectors(gunAng, &f, &r, &u);
-        constexpr float kGravity = 386.f; // units/s^2 (1 unit ~ 1 inch)
+        // a strong push put them next to the left hand), tumbling. They
+        // bounce and come to rest lying flat (2026-12-23: tipped up to dump,
+        // the push went straight down and left them under the floor).
+        const Vector up(0.f, 0.f, 1.f);
+        const float pushAll = 0.08f * 60.f * vmScale;
+        const float push = (std::min)(te / 0.08f, 1.f) * pushAll;
         for (int i = 0; i < 6; ++i)
         {
-            const float push = (std::min)(te, 0.08f) * 60.f * vmScale;
-            const float tf = (std::max)(0.f, te - 0.05f); // falling time after the push
             const float vary = 0.75f + 0.1f * static_cast<float>(i);
-            Vector side = r * -1.f;
+            Vector side = s_ejectR * -1.f;
             side.z = 0.f;
             VectorNormalize(side);
-            Vector back = f * -1.f;
+            Vector back = s_ejectF * -1.f;
             back.z = 0.f;
             VectorNormalize(back);
-            const float startZ = s_ejectStart[i][2][3];
-            float drop = 0.5f * kGravity * tf * tf;
-            float tAir = tf;
-            if (startZ - drop < s_floorZ)
-            {
-                drop = (std::max)(0.f, startZ - s_floorZ);
-                tAir = std::sqrt(2.f * drop / kGravity);
-            }
-            const Vector d = f * -push + (side * 7.f + back * 3.f + r * ((i % 3) - 1.f) * 2.f) * (vary * tAir)
-                - Vector(0.f, 0.f, drop);
-            // Tumble about the gun's forward axis while in the air.
-            const float ang = tAir * (9.f + 1.5f * static_cast<float>(i)) * (i % 2 ? 1.f : -1.f);
+            const float (&m0)[3][4] = s_ejectStart[i];
+            // A round: 1.75 long (bone z), 0.61 thick, its bone in the middle (v_357.mdl; Blue Shift's casings 1.9).
+            Vector axis(m0[0][2], m0[1][2], m0[2][2]);
+            const float size = VectorNormalize(axis), thick = 0.31f * size, half = 0.9f * size;
+            const float h0 = (std::max)(0.f, m0[2][3] - s_ejectF.z * pushAll - s_floorZ - thick);
+            const RoundFall fall = FallAndBounce(h0, 0.f, (std::max)(0.f, te - 0.05f));
+            // End over end about the level line across it, any number of half turns that ends level.
+            const float pitch = std::asin(std::clamp(axis.z, -1.f, 1.f));
+            Vector k = CrossProduct(up, axis);
+            if (VectorNormalize(k) < 0.05f)
+                k = s_ejectR;
+            const float ang = (pitch + 3.14159265f * (1 + i / 2) * (i % 2 ? 1.f : -1.f)) * fall.done;
+            const float tip = std::fabs(std::sin(pitch - ang));
+            const Vector d = s_ejectF * -push + (side * 7.f + back * 3.f + s_ejectR * ((i % 3) - 1.f) * 2.f) * (vary * fall.travel);
             const float c = std::cos(ang), sn = std::sin(ang), t1 = 1.f - c;
-            const Vector a = f;
             const float R[3][3] = {
-                { c + a.x * a.x * t1, a.x * a.y * t1 - a.z * sn, a.x * a.z * t1 + a.y * sn },
-                { a.y * a.x * t1 + a.z * sn, c + a.y * a.y * t1, a.y * a.z * t1 - a.x * sn },
-                { a.z * a.x * t1 - a.y * sn, a.z * a.y * t1 + a.x * sn, c + a.z * a.z * t1 } };
-            float* out = &all[s_bullet[i]][0][0];
+                { c + k.x * k.x * t1, k.x * k.y * t1 - k.z * sn, k.x * k.z * t1 + k.y * sn },
+                { k.y * k.x * t1 + k.z * sn, c + k.y * k.y * t1, k.y * k.z * t1 - k.x * sn },
+                { k.z * k.x * t1 - k.y * sn, k.z * k.y * t1 + k.x * sn, c + k.z * k.z * t1 } };
+            float (&out)[3][4] = all[s_bullet[i]];
             for (int row = 0; row < 3; ++row)
                 for (int col = 0; col < 3; ++col)
-                    out[row * 4 + col] = R[row][0] * s_ejectStart[i][0][col] + R[row][1] * s_ejectStart[i][1][col]
-                        + R[row][2] * s_ejectStart[i][2][col];
-            all[s_bullet[i]][0][3] = s_ejectStart[i][0][3] + d.x;
-            all[s_bullet[i]][1][3] = s_ejectStart[i][1][3] + d.y;
-            all[s_bullet[i]][2][3] = s_ejectStart[i][2][3] + d.z;
+                    out[row][col] = R[row][0] * m0[0][col] + R[row][1] * m0[1][col] + R[row][2] * m0[2][col];
+            out[0][3] = m0[0][3] + d.x;
+            out[1][3] = m0[1][3] + d.y;
+            out[2][3] = (std::max)(m0[2][3] + d.z - (h0 - fall.height), s_floorZ + thick + (half - thick) * tip);
         }
     }
 
@@ -10447,7 +10491,7 @@ namespace
                 if ((s_round >= 0 && s_round < nBones || standIn) && tr < 0.9f)
                 {
                     static thread_local Vector s_rPos, s_rVel;
-                    static thread_local float s_rRot[3][3];
+                    static thread_local float s_rRot[3][3], s_rFloor = 0.f;
                     float* rb = standIn ? s_standIn : bones + s_round * 12;
                     if (s_rSeen != rt)
                     {
@@ -10459,6 +10503,9 @@ namespace
                         if (weapon == MagReload::kWeaponGlock)
                             s_rPos = s_rPos - f * (2.f * vmScale);
                         s_rVel = (r * 65.f + u * 55.f - f * 10.f) * vmScale;
+                        const char* how = "";
+                        s_rFloor = RoundFloor(s_rPos.z, how) + 0.5f * vmScale;
+                        Game::logMsg("Mag reload: racked round out, %.1f units above the floor%s", s_rPos.z - s_rFloor, how);
                         if (standIn)
                         {
                             // The MP5 round's long axis is its bone y: along the
@@ -10476,7 +10523,8 @@ namespace
                     // The stand-in tumbles end over end (about up, its long
                     // axis along the gun) at a calmer rate; the guns' own
                     // rounds as before.
-                    const float a = tr * (standIn ? 11.f : 18.f);
+                    const RoundFall fall = FallAndBounce((std::max)(0.f, s_rPos.z - s_rFloor), s_rVel.z, tr);
+                    const float a = fall.travel * (standIn ? 11.f : 18.f);
                     const float c = std::cos(a), sn = std::sin(a);
                     const Vector k = standIn ? u : f;
                     const float Rk[3][3] = {
@@ -10486,7 +10534,8 @@ namespace
                     for (int i = 0; i < 3; ++i)
                         for (int j = 0; j < 3; ++j)
                             rb[i * 4 + j] = Rk[i][0] * s_rRot[0][j] + Rk[i][1] * s_rRot[1][j] + Rk[i][2] * s_rRot[2][j];
-                    const Vector pos = s_rPos + s_rVel * tr - Vector(0.f, 0.f, (std::min)(0.5f * 386.f * tr * tr, 48.f));
+                    Vector pos = s_rPos + s_rVel * fall.travel;
+                    pos.z = s_rFloor + fall.height;
                     rb[3] = pos.x;
                     rb[7] = pos.y;
                     rb[11] = pos.z;

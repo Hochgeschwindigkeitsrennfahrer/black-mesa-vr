@@ -64,12 +64,14 @@ int main(int argc, char** argv)
         hd.ring = s == kWheelRim ? 12.f : 0.f;
         AddStand(hd, 1.f);
         float worst = 0.f, ms = 0.f;
-        const int turns = s == kDial ? 1 : 12;
+        const int turns = Pinched(s) ? 1 : 12;
         for (int way = 1; way >= -1; way -= 2)
             for (int t = 0; t < turns; ++t)
             {
                 // Knuckles along the bar, the back of the hand turned t/turns round it.
                 const float a = 6.2831853f * t / turns;
+                if (hd.wall > 0.f && std::cos(a) * hd.wallX + std::sin(a) * hd.wallY < 0.4f)
+                    continue;   // no hand comes from behind the wall
                 const V3 kn = hd.ez * static_cast<float>(way), palm = (hd.ex * std::cos(a) + hd.ey * std::sin(a)) * -1.f;
                 V3 fd = Cross(palm, kn);
                 if (Dot(Cross(h.knuckles, h.fingers), h.out) < 0.f) fd = fd * -1.f;
@@ -84,7 +86,7 @@ int main(int argc, char** argv)
                     }
                 Joints j;
                 const auto t0 = std::chrono::steady_clock::now();
-                if (s == kDial) j = Dial(h, hd, static_cast<float>(way), w);
+                if (Pinched(s)) j = Dial(h, hd, static_cast<float>(way), w);
                 else { Place(h, hd, w); j = Close(h, hd, w); }
                 ms += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 for (int f = 0; f < 5; ++f)

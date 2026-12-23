@@ -1752,7 +1752,7 @@ namespace
         }
         if (!g.hand.ok)
             return;
-        const bool dial = hd.section == kDial;
+        const bool dial = Pinched(hd.section);
         const M34 start = ToFit(world);
         // Both in the handle's axes: a glove that turns with its handle keeps its answer.
         auto local = [&hd](const M34& w) {
