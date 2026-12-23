@@ -16,6 +16,7 @@
 #include "sdk.h"
 #include "bmvr_seh.h"
 #include "vr_xen_fog.h"
+#include "vr_sprite_face.h"
 #include "vr_shotgun_bolt_patch.h"
 #include "vr_console_meter_patch.h"
 #include "vr_arm_clip.h"
@@ -1478,11 +1479,168 @@ namespace
         return phi;
     }
 
+    // SpriteFace for the particles the game builds on the CPU: both renderers
+    // write whole quads in camera space through CMeshBuilder, so they are
+    // turned to the player when the mesh is unlocked (IMesh::UnlockMesh,
+    // vtable slot 21, before the vertices go to the queue or the GPU).
+    // Game thread only: armed around / by the two renderer hooks.
+    constexpr int kMeshUnlockSlot = 0x54 / 4;
+    constexpr int kCtxGetDynamicMeshSlot = 0xE0 / 4;
+    using MeshUnlockFn = void(__thiscall*)(void* mesh, int vertices, int indices, void* desc);
+    struct MeshClass { void** vt; MeshUnlockFn orig; };
+    MeshClass g_FaceMeshClasses[4] = {};
+    struct FaceScope
+    {
+        bool on = false;
+        bool identityView = false;   // old-style: until the renderer puts the view back
+        void* ctx = nullptr;
+        DWORD thread = 0;
+        bmvr::SpriteFaceView view;
+    };
+    FaceScope g_Face;
+    bool g_FaceSlotsOk = false;
+
+    // The two slots as the game's own .pcf renderer calls them:
+    //   mov eax,[eax+0E0h]; call eax                          GetDynamicMesh
+    //   push edx; push [ebp-x]; push [ebp-y]; call [eax+54h]  UnlockMesh(vertices, indices, desc)
+    bool FaceMeshSlotsMatch(const unsigned char* fn)
+    {
+        bool get = false, unlock = false;
+        for (int i = 0; i < 0xB00; ++i)
+        {
+            const unsigned char* b = fn + i;
+            get = get || (b[0] == 0x8B && b[1] == 0x80 && b[2] == 0xE0 && b[3] == 0 && b[4] == 0 && b[5] == 0
+                && b[6] == 0xFF && b[7] == 0xD0);
+            unlock = unlock || (b[0] == 0x52 && b[1] == 0xFF && b[2] == 0xB5 && b[7] == 0xFF && b[8] == 0xB5
+                && b[13] == 0xFF && b[14] == 0x50 && b[15] == 0x54);
+        }
+        return get && unlock;
+    }
+
+    void __fastcall MeshUnlockFace(void* mesh, void* edx, int vertices, int indices, void* desc)
+    {
+        (void)edx;
+        MeshUnlockFn orig = nullptr;
+        void** vt = *reinterpret_cast<void***>(mesh);
+        for (const MeshClass& c : g_FaceMeshClasses)
+            if (c.vt == vt)
+                orig = c.orig;
+        if (g_Face.on && desc && vertices >= 4 && GetCurrentThreadId() == g_Face.thread)
+        {
+            if (g_Face.identityView)
+            {
+                float now[16] = {};
+                void** cvt = *reinterpret_cast<void***>(g_Face.ctx);
+                reinterpret_cast<void(__thiscall*)(void*, int, float*)>(cvt[0x78 / 4])(g_Face.ctx, 0 /* MATERIAL_VIEW */, now);
+                for (int k = 0; k < 16; ++k)
+                    if (std::fabs(now[k] - (k % 5 == 0 ? 1.f : 0.f)) > 1e-6f)
+                        g_Face.on = false;   // the effect is done
+            }
+            // VertexDesc_t: m_VertexSize_Position first, m_pPosition at 0x54.
+            const int stride = *static_cast<const int*>(desc);
+            float* pos = *reinterpret_cast<float**>(static_cast<char*>(desc) + 0x54);
+            if (g_Face.on && pos && stride >= 12 && stride <= 256 && vertices <= 65536)
+            {
+                int skipped = -1;
+                const int turned = bmvr::SpriteFaceQuads(g_Face.view, pos, static_cast<size_t>(stride), vertices, &skipped);
+                static int s_skipLog;
+                if (skipped >= 0 && s_skipLog < 6)
+                {
+                    ++s_skipLog;
+                    const auto p = [&](int i) { return reinterpret_cast<const float*>(reinterpret_cast<const char*>(pos) + (skipped * 4 + i) * stride); };
+                    Game::logMsg("SpriteFace: quad left alone (not a square facing the view): (%.2f %.2f %.2f) (%.2f %.2f %.2f) (%.2f %.2f %.2f) (%.2f %.2f %.2f)",
+                        p(0)[0], p(0)[1], p(0)[2], p(1)[0], p(1)[1], p(1)[2], p(2)[0], p(2)[1], p(2)[2], p(3)[0], p(3)[1], p(3)[2]);
+                }
+                static int s_log[2];
+                if (s_log[g_Face.identityView] < 6)
+                {
+                    ++s_log[g_Face.identityView];
+                    Game::logMsg("SpriteFace: %s: %d of %d quads turned (eye %d)", g_Face.identityView ? "old-style effect" : "pcf sprites",
+                        turned, vertices / 4, Hooks::m_VR ? Hooks::m_VR->m_StereoEye : 0);
+                }
+            }
+        }
+        if (orig)
+            orig(mesh, vertices, indices, desc);
+    }
+
+    // The mesh class of this render context (queued or direct) has its unlock
+    // hooked. False: not possible, the caller levels the sprites as before.
+    bool FaceMeshReady(void* ctx)
+    {
+        if (!g_FaceSlotsOk)
+            return false;
+        struct Ctx { void** vt; bool ok; };
+        static Ctx s_ctx[4];
+        static int s_n;
+        void** cvt = *reinterpret_cast<void***>(ctx);
+        for (int i = 0; i < s_n; ++i)
+            if (s_ctx[i].vt == cvt)
+                return s_ctx[i].ok;
+        if (s_n >= 4)
+            return false;
+        bool ok = false;
+        using GetDynamicMeshFn = void*(__thiscall*)(void*, bool, void*, void*, void*);
+        void* mesh = reinterpret_cast<GetDynamicMeshFn>(cvt[kCtxGetDynamicMeshSlot])(ctx, true, nullptr, nullptr, nullptr);
+        if (mesh)
+        {
+            void** vt = *reinterpret_cast<void***>(mesh);
+            MeshClass* slot = nullptr;
+            for (MeshClass& c : g_FaceMeshClasses)
+            {
+                if (c.vt == vt)
+                    ok = true;
+                if (!c.vt && !slot)
+                    slot = &c;
+            }
+            DWORD old = 0;
+            if (!ok && slot && VirtualProtect(&vt[kMeshUnlockSlot], sizeof(void*), PAGE_READWRITE, &old))
+            {
+                slot->orig = reinterpret_cast<MeshUnlockFn>(vt[kMeshUnlockSlot]);
+                slot->vt = vt;
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                vt[kMeshUnlockSlot] = reinterpret_cast<void*>(&MeshUnlockFace);
+                VirtualProtect(&vt[kMeshUnlockSlot], sizeof(void*), old, &old);
+                ok = true;
+            }
+            Game::logMsg("SpriteFace: mesh class %p (context %p) unlock %s", (void*)vt, (void*)cvt, ok ? "hooked" : "NOT hooked");
+        }
+        if (!ok)
+            Game::noteMissingOffset("Particle quads (smoke faces you)");
+        s_ctx[s_n++] = { cvt, ok };
+        return ok;
+    }
+
+    void ArmFace(void* ctx, const float* view, bool identityView)
+    {
+        g_Face.view = bmvr::SpriteFaceViewFor(view);
+        g_Face.ctx = ctx;
+        g_Face.thread = GetCurrentThreadId();
+        g_Face.identityView = identityView;
+        g_Face.on = true;
+    }
+
     void __fastcall ParticleRenderStartLevel(void* self, void* edx, float* tempModel, float* tempView)
     {
         (void)edx;
         BMVR_PROF("hook ParticleRenderStart");
+        g_Face.on = false;
         const bool cameraSpace = self && (*(reinterpret_cast<unsigned char*>(self) + 0x94) & 0x80) != 0;
+        if (bmvr::g_SpriteFace && cameraSpace && tempView && Hooks::m_VR && Hooks::m_VR->m_IsVREnabled
+            && Hooks::m_VR->m_StereoEye != 0)
+        {
+            void* mgr = *reinterpret_cast<void**>(reinterpret_cast<char*>(self) + 0x90);
+            void* materials = mgr ? *reinterpret_cast<void**>(reinterpret_cast<char*>(mgr) + 0x64) : nullptr;
+            void* ctx = materials
+                ? (*reinterpret_cast<void*(__thiscall***)(void*)>(materials))[0x19C / 4](materials) : nullptr;
+            if (ctx && FaceMeshReady(ctx))
+            {
+                // Stores the view the quads are built in as tempView.
+                g_OrigParticleRenderStart(self, tempModel, tempView);
+                ArmFace(ctx, tempView, true);
+                return;
+            }
+        }
         if (!bmvr::g_ParticleLevel || !cameraSpace || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
             || Hooks::m_VR->m_StereoEye == 0 || !tempView)
         {
@@ -1689,7 +1847,8 @@ namespace
     {
         (void)edx;
         BMVR_PROF("hook PcfCameraFacing");
-        if ((!bmvr::g_ParticleLevel && !bmvr::g_GodRayDiscWorld) || !ctx || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
+        g_Face.on = false;
+        if ((!bmvr::g_ParticleLevel && !bmvr::g_GodRayDiscWorld && !bmvr::g_SpriteFace) || !ctx || !Hooks::m_VR || !Hooks::m_VR->m_IsVREnabled
             || Hooks::m_VR->m_StereoEye == 0)
         {
             g_OrigPcfCameraFacing(self, particles, context, ctx, material);
@@ -1706,6 +1865,13 @@ namespace
         const float c = std::cos(phi), s = std::sin(phi);
         float turn[9] = { c, s, 0.f, -s, c, 0.f, 0.f, 0.f, 1.f };
         const bool moon = PcfMoonTurn(particles, material, view, turn);
+        if (!moon && bmvr::g_SpriteFace && FaceMeshReady(ctx))
+        {
+            ArmFace(ctx, view, false);
+            g_OrigPcfCameraFacing(self, particles, context, ctx, material);
+            g_Face.on = false;
+            return;
+        }
         if (!moon && std::fabs(phi) < 1e-4f)
         {
             g_OrigPcfCameraFacing(self, particles, context, ctx, material);
@@ -3287,6 +3453,12 @@ static void InstallParticleLevel(uintptr_t client)
             Game::logMsg("particle level: pcf camera-facing renderer MISMATCH (not hooked)");
         else
         {
+            g_FaceSlotsOk = FaceMeshSlotsMatch(cfn);   // before the hook rewrites the prologue
+            if (!g_FaceSlotsOk)
+            {
+                Game::logMsg("SpriteFace: mesh interface MISMATCH (haze and old-style smoke stay level only)");
+                Game::noteMissingOffset("Particle quads (smoke faces you)");
+            }
             const bool cok = HookOrNote(cfn, reinterpret_cast<void*>(&PcfCameraFacingLevel), &g_OrigPcfCameraFacing,
             "particle level (camera-facing)");
             Game::logMsg("particle level: pcf camera-facing renderer hook %s", cok ? "on" : "FAILED");
@@ -4546,6 +4718,24 @@ namespace
         return false;
     }
 
+    // Snark idle that plays in the hand (bmvr_snark_idle_alive, user
+    // 2026-12-23): v_squeak's own idle / fidget clips, not idletolow,
+    // idletosprint or lowidle.
+    bool SnarkLiveIdleLabel(const char* label)
+    {
+        if (!label)
+            return false;
+        char lb[64]{};
+        for (int i = 0; i < 63 && label[i]; ++i)
+            lb[i] = static_cast<char>(tolower(static_cast<unsigned char>(label[i])));
+        return std::strncmp(lb, "idle", 4) == 0 && !std::strstr(lb, "to") && !std::strstr(lb, "low")
+            && !std::strstr(lb, "sprint");
+    }
+
+    // The snark model whose wrist anchor is taken (GrenadeHoldCorrection): its
+    // idle stays frozen until then, then plays with the hand held on the anchor.
+    std::atomic<unsigned char*> g_SnarkAnchoredHdr{ nullptr };
+
     bool SequenceLabelLooksLikeEquipOnly(const char* label)
     {
         if (!label || !label[0])
@@ -5501,11 +5691,12 @@ namespace
         // Never rewrite m_nSequence. Freeze cycle/rate only for explicit
         // sprint/swim/walk/run/bob/idle/fidget. Never freeze draw/holster/
         // reload/fire/attack. If idle zeroed playbackRate, restore 1 on action.
-        // Snark idle frozen too (user 2026-12-08: its squirming idle moved
-        // the hand, which feels wrong in VR). TODO: let the snark's idle play
-        // again once the hand is held still through it (GrenadeHoldCorrection
-        // in idle, anchor taken after the draw blend), after the release.
-        if (isLoco && !isAction)
+        // Snark: its squirming idle plays once the hand can be held still
+        // through it (user 2026-12-08: the clip moved the hand;
+        // GrenadeHoldCorrection, anchor taken from this frozen pose).
+        const bool snarkLive = isLoco && !isAction && bmvr::g_SnarkIdleAlive
+            && g_SnarkAnchoredHdr.load(std::memory_order_relaxed) == hdr && SnarkLiveIdleLabel(label);
+        if (isLoco && !isAction && !snarkLive)
             freeze();
         else
             restoreRate();
@@ -6730,6 +6921,57 @@ namespace
         const Vector d = (c - ctrl) * (100.f / scale);
         Game::logMsg("Gun right hand: fist vs controller fwd %.1f right %.1f up %.1f cm (%s)",
             d.Dot(f), d.Dot(r), d.Dot(u), modelName ? modelName : "?");
+    }
+
+    // Snark in the hand: how far the drawn wrist and a leg of the snark move in
+    // the controller's frame over 5 s windows (the first 6). Hand held still
+    // while the snark squirms = wrist ~0, leg > 0 (its root is rigid in the fist
+    // in every idle clip, the fingers too).
+    void LogSnarkWristSpread(VR* vr, unsigned char* hdr, const float* bones, int nBones, const Vector& ctrl)
+    {
+        static int s_logged = 0;
+        static ULONGLONG s_start = 0;
+        static unsigned char* s_hdr = nullptr;
+        static int s_bone[2]{ -1, -1 };
+        static float s_lo[2][3], s_hi[2][3];
+        static int s_n = 0;
+        if (!vr || !hdr || !bones || s_logged >= 6)
+            return;
+        const ULONGLONG now = GetTickCount64();
+        if (hdr != s_hdr)
+        {
+            s_hdr = hdr;
+            s_bone[0] = FindStudioBoneIndex(hdr, "R_Wrist");
+            s_bone[1] = FindStudioBoneIndex(hdr, "LegFrontR2");
+            s_n = 0;
+        }
+        if (s_bone[0] < 0 || s_bone[0] >= nBones || s_bone[1] < 0 || s_bone[1] >= nBones)
+            return;
+        if (s_n == 0)
+            s_start = now;
+        Vector f, r, u;
+        QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &f, &r, &u);
+        const float cm = 100.f / (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f);
+        for (int b = 0; b < 2; ++b)
+        {
+            const float* m = bones + s_bone[b] * 12;
+            const Vector d = (Vector(m[3], m[7], m[11]) - ctrl) * cm;
+            const float v[3] = { d.Dot(f), d.Dot(r), d.Dot(u) };
+            for (int k = 0; k < 3; ++k)
+            {
+                s_lo[b][k] = s_n ? (std::min)(s_lo[b][k], v[k]) : v[k];
+                s_hi[b][k] = s_n ? (std::max)(s_hi[b][k], v[k]) : v[k];
+            }
+        }
+        ++s_n;
+        if (now - s_start < 5000)
+            return;
+        Game::logMsg("Snark in hand, 5 s: wrist moved %.2f/%.2f/%.2f cm, leg %.2f/%.2f/%.2f cm (controller fwd/right/up, %d draws, alive=%d)",
+            s_hi[0][0] - s_lo[0][0], s_hi[0][1] - s_lo[0][1], s_hi[0][2] - s_lo[0][2],
+            s_hi[1][0] - s_lo[1][0], s_hi[1][1] - s_lo[1][1], s_hi[1][2] - s_lo[1][2],
+            s_n, bmvr::g_SnarkIdleAlive ? 1 : 0);
+        ++s_logged;
+        s_n = 0;
     }
 
     // The drawn right palm (R_Wrist + R_Middle1-3 average, as
@@ -11358,8 +11600,12 @@ namespace
     // Snark (user 2026-11-19): on the hand throw's release the game plays
     // snark_throw (0.4 s, spawn at cycle 0.67), which swung the snark sideways
     // in the hand before it left, so it did not look thrown. During the throw
-    // clips the whole model (hand + snark) is held where SnarkROOT sits in
-    // idle, like the grenade; other clips (draw, reload) play as they are.
+    // clips the whole model (hand + snark) is held where the wrist sits in
+    // idle, like the grenade; draw / holster play as they are.
+    // Idle too with bmvr_snark_idle_alive (user 2026-12-23): the clip plays and
+    // only its motion relative to the hand shows. The anchor is then taken
+    // once per model, after 0.4 s of frozen idle (cycle 0, past the 0.2 s
+    // blend out of the draw), the pose the frozen idle always showed.
     bool GrenadeHoldCorrection(unsigned char* hdr, const void* bones, int nBones,
         const float entity[3][4], float out[3][4], bool snark = false)
     {
@@ -11379,6 +11625,8 @@ namespace
             // pulled back and came back with a new snark).
             s_bone = FindStudioBoneIndex(hdr, snark ? "R_Wrist" : "GrenadeSpawn");
             s_haveAnchor = false;
+            if (snark)
+                g_SnarkAnchoredHdr.store(nullptr, std::memory_order_relaxed);
         }
         if (s_bone < 0 || s_bone >= nBones || !Hooks::m_Game)
             return false;
@@ -11405,17 +11653,52 @@ namespace
         // 2026-12-08, "Gun right hand: fist vs controller"): that frame can
         // still blend out of the draw clip, and the anchor stayed until the
         // model changed.
-        if (label && (_stricmp(label, "idle1") == 0 || _stricmp(label, "idle2") == 0))
+        const bool liveIdle = snark && bmvr::g_SnarkIdleAlive && SnarkLiveIdleLabel(label);
+        const bool anchored = snark && s_haveAnchor && g_SnarkAnchoredHdr.load(std::memory_order_relaxed) == hdr;
+        if (liveIdle && !anchored)
         {
+            static unsigned char* s_waitHdr = nullptr;
+            static int s_waitSeq = -1;
+            static ULONGLONG s_since = 0;
+            float cycle = 1.f, rate = 1.f;
+            BMVR_TRY
+            {
+                cycle = *reinterpret_cast<float*>(static_cast<char*>(vm) + kViewmodelCycle);
+                rate = *reinterpret_cast<float*>(static_cast<char*>(vm) + kViewmodelPlaybackRate);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { cycle = rate = 1.f; }
+            const ULONGLONG now = GetTickCount64();
+            if (s_waitHdr != hdr || s_waitSeq != seq || cycle > 0.001f || rate > 0.001f)
+            {
+                s_waitHdr = hdr;
+                s_waitSeq = seq;
+                s_since = now;
+            }
+            MulMatrix3x4(entityInv, cur, s_anchor);
+            s_haveAnchor = true;
+            if (now - s_since >= 400)
+            {
+                g_SnarkAnchoredHdr.store(hdr, std::memory_order_relaxed);
+                Game::logMsg("Snark idle: hand anchor taken from '%s' (%.2f %.2f %.2f), the idle plays from here",
+                    label, s_anchor[0][3], s_anchor[1][3], s_anchor[2][3]);
+            }
+            return false;
+        }
+        if (!liveIdle && label && (_stricmp(label, "idle1") == 0 || _stricmp(label, "idle2") == 0))
+        {
+            // Alive switched off: back to the old per-frame anchor; the next
+            // switch-on takes a fresh one.
+            if (snark)
+                g_SnarkAnchoredHdr.store(nullptr, std::memory_order_relaxed);
             MulMatrix3x4(entityInv, cur, s_anchor);
             s_haveAnchor = true;
             return false;
         }
         if (!s_haveAnchor)
             return false;
-        // Snark: held through the throw and the "reload" that brings the next
-        // snark into the hand; draw / holster play as they are.
-        if (snark && !(label && (_strnicmp(label, "snark_throw", 11) == 0 || _stricmp(label, "reload") == 0)))
+        // Snark: held through the live idle, the throw and the "reload" that
+        // brings the next snark into the hand; draw / holster play as they are.
+        if (snark && !liveIdle && !(label && (_strnicmp(label, "snark_throw", 11) == 0 || _stricmp(label, "reload") == 0)))
             return false;
         // out = entity * anchor * cur^-1: moves GrenadeSpawn back onto its idle pose.
         float want[3][4], curInv[3][4];
@@ -15506,6 +15789,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
             m_VR->NoteStereoClipPlanes(leftEyeView.zNear, leftEyeView.zFar);
             applyL4d2VrHead(leftEyeView, true, true);
             applyL4d2VrHead(rightEyeView, true, false);
+            bmvr::NoteEyePair(&leftEyeView.origin.x, &rightEyeView.origin.x);
             if (s_hwndBlit < 8)
             {
                 const float ipd = m_VR->m_Ipd * m_VR->m_IpdScale * m_VR->m_VRScale;
@@ -15647,6 +15931,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         // Scope picture (ScopePip): third view, before the eyes, through the
         // left eye's targets; the left eye's bind clears them again.
         bool scopePip = mc && m_VR->ScopePipWanted();
+        bmvr::NoteEyePair(&leftEyeView.origin.x, &rightEyeView.origin.x);
         if (scopePip)
         {
             CViewSetup scopeView = setup;
@@ -19193,6 +19478,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         AlignWristToReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                         SatchelRadioToRightHand(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                     }
+                    if (snarkModel)
+                        LogSnarkWristSpread(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                     LogGunFistVsController(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot,
                         modelName);
                     // The gun hand's controller in its drawn R_Wrist frame, for the
@@ -22470,7 +22757,11 @@ void __cdecl Hooks::dSpriteAxes(int type, const float* origin, const float* angl
         return;
     if (!(type == 0 || (type == 2 && !(angles && angles[2] != 0.f))))
         return;
-    Vector f(origin[0] - g_ClientViewOrigin[0], origin[1] - g_ClientViewOrigin[1], origin[2] - g_ClientViewOrigin[2]);
+    // GlowFaceMode 1: one point for both eyes, so they see the same quad.
+    float from[3] = { g_ClientViewOrigin[0], g_ClientViewOrigin[1], g_ClientViewOrigin[2] };
+    if (bmvr::g_GlowFaceMode >= 0.5f)
+        bmvr::PlayerPointForEye(g_ClientViewOrigin, from);
+    Vector f(origin[0] - from[0], origin[1] - from[1], origin[2] - from[2]);
     if (VectorNormalize(f) < 1.f)
         return;
     // Straight above or below: no horizon, keep the game's axes.

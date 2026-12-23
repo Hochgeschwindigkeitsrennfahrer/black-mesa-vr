@@ -88,7 +88,8 @@ Grab gestures: reach behind a shoulder, to a hip or (left hand) to your
 forehead and squeeze grip. By default the right hand draws the crowbar
 (right shoulder), pistol (right hip) and MP5 (left hip); the left hand
 quick saves (left shoulder), takes ammo (left hip) and toggles the
-flashlight (forehead).
+flashlight (forehead). The left hip and left shoulder are Dynamic: a short
+grip draws the weapon there, holding grip puts the one in your hand there.
 
 Menus: point the right controller at them and pull the trigger or press
 Cross (A). Circle (B) or Triangle (Y) goes back a page.

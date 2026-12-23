@@ -624,6 +624,7 @@ namespace bmvr
     extern bool g_AutoSwitchPickup;
     extern bool g_AutoSwitchEmpty;
     extern bool g_ThrowStroke;           // frag throw velocity from the throwing stroke (far point of the hold -> release)
+    extern bool g_SnarkIdleAlive;        // snark idle/fidget clips play in the hand, the hand held on its idle anchor
     extern bool g_DeltaSeqIdle;          // a delta layer as the main viewmodel sequence shows idle (tau/crossbow)
     extern bool g_CrowbarHitDrawnBar;    // crowbar hit sweep along the drawn v_crowbar bar (not the old HL2VR grip frame)
     extern bool g_NoLowerAtFriendly;     // no lowered clip at friendlies (one or two hands), laser stays on
@@ -984,6 +985,14 @@ namespace bmvr
     // Screen-aligned particles (spritecard: smoke, fog, steam) keep their
     // up with world up when the head rolls; they still turn with head yaw.
     extern bool g_ParticleLevel;
+    // SpriteFace ("Smoke faces you"): those particles face the point between the
+    // eyes, so they do not swing with head yaw either (vr_sprite_face.h; wins over
+    // ParticleLevel). SpriteFaceFrom: units from the head where a sprite fully
+    // faces it; view-aligned up to half of that.
+    extern bool g_SpriteFace;
+    extern float g_SpriteFaceFrom;
+    // Light glows (SpriteLevel on) face: 0 = each eye, 1 = the point between the eyes.
+    extern float g_GlowFaceMode;
     // Muzzle flashes etc. follow the gun while moving (control point shifted
     // by the player's move since last frame's view).
     extern bool g_ViewmodelFxCatchUp;
@@ -1597,6 +1606,7 @@ namespace bmvr
     // Panel row `f` is a lever grip row: `def` = the held lever model's built-in
     // value (unchanged marker, "Reset tab"), not a fixed default.
     bool LeverGripRowDefault(const float* f, float& def);
+    bool IsXenLeverModel(int model);   // vr_valves.cpp: a lever_tune / kLeverModels index
     // VR panel DEBUG "AMMO HUD (SAVED PER WEAPON)": the ammo panel beside the gun
     // hand, for the weapon in the hand. Forward / sideways (+ = away from the
     // gun) / up in game units, tilt / turn / roll in degrees, size in game units

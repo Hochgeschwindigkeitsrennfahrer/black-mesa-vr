@@ -149,8 +149,10 @@
 # the Steam screenshot library, recenter; rest
 # the hand there ~0.25 s until a light buzz, then grip), the right hand takes a
 # weapon (grip right away). Dynamic = the zone keeps the weapon you last put
-# away there. Defaults: left shoulder quick save, left hip ammo, forehead
-# flashlight; right shoulder crowbar, right hip pistol, above the left hip MP5.
+# there: short grip draws it, hold grip to put the one in your hand there.
+# Defaults: left shoulder quick save, left hip ammo, forehead flashlight; right
+# shoulder crowbar, right hip pistol, left shoulder Dynamic, above the left hip
+# Dynamic (starts with the MP5).
 
 # Buttons are set in the VR settings panel (CONTROLS) and saved here as
 # Bind.<controller>.<hand>.<button>[.hold]=<action>. The old switches

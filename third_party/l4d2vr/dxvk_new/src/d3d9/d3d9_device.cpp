@@ -32,6 +32,7 @@
 #include <intrin.h>
 #include "bmvr_flags.h"
 #include "vr_xen_fog.h"
+#include "vr_sprite_face.h"
 #include "vr_godrays.h"
 #include "bmvr_prof.h"
 
@@ -4459,6 +4460,34 @@ namespace dxvk {
     }
   }
 
+  bool D3D9DeviceEx::BmvrSpriteFaceBegin(float saved[16], bool& facing) {
+    facing = false;
+    auto* vs = m_state.vertexShader.ptr();
+    if (likely(!vs || !vs->bmvrSpriteFace))
+      return false;
+    const auto& c = m_state.vsConsts->fConsts;
+    std::memcpy(saved, c[bmvr::kSpriteFaceConstReg].data, 16 * sizeof(float));
+    float k[16];
+    if (bmvr::g_SpriteFace && g_Game && g_Game->m_VR && g_Game->m_VR->m_IsVREnabled) {
+      bool eye = false;
+      const bmvr::SpriteFaceView view = bmvr::SpriteFaceViewFor(c[vs->bmvrParticleModelView].data, &eye);
+      bmvr::SpriteFaceConstants(&view, k);
+      facing = true;
+      static std::atomic<int> s_log[2];
+      if (s_log[eye].fetch_add(1) < 4)
+        bmvr::Log("SpriteFace: VS %p %s, player point in view (%.2f, %.2f, %.2f)", (void*)vs,
+          eye ? "eye view" : "other view (faces its own camera)", view.player[0], view.player[1], view.player[2]);
+    } else {
+      bmvr::SpriteFaceConstants(nullptr, k);
+    }
+    SetShaderConstants<DxsoProgramTypes::VertexShader, D3D9ConstantType::Float>(bmvr::kSpriteFaceConstReg, k, bmvr::kSpriteFaceConstCount);
+    return true;
+  }
+
+  void D3D9DeviceEx::BmvrSpriteFaceEnd(const float saved[16]) {
+    SetShaderConstants<DxsoProgramTypes::VertexShader, D3D9ConstantType::Float>(bmvr::kSpriteFaceConstReg, saved, bmvr::kSpriteFaceConstCount);
+  }
+
   bool D3D9DeviceEx::BmvrParticleLevelBegin(float saved[28]) {
     auto* vs = m_state.vertexShader.ptr();
     if (likely(!vs || vs->bmvrParticleModelView < 0))
@@ -4740,18 +4769,23 @@ namespace dxvk {
       D3D9DeviceEx* dev;
       bool on;
       bool particle;
+      bool spriteFace;
       bool godRay;
       float saved[12];
       float particleSaved[28];
+      float faceSaved[16];
       D3D9DeviceEx::BmvrGodRaySaved godRaySaved;
       explicit BmvrViewProjNormalScope(D3D9DeviceEx* d) : dev(d) {
         on = dev->BmvrViewProjNormalsBegin(saved);
-        particle = dev->BmvrParticleLevelBegin(particleSaved);
+        bool facing;
+        spriteFace = dev->BmvrSpriteFaceBegin(faceSaved, facing);
+        particle = !facing && dev->BmvrParticleLevelBegin(particleSaved);
         godRay = dev->BmvrGodRayBegin(godRaySaved);
       }
       ~BmvrViewProjNormalScope() {
         if (godRay) dev->BmvrGodRayEnd(godRaySaved);
         if (particle) dev->BmvrParticleLevelEnd(particleSaved);
+        if (spriteFace) dev->BmvrSpriteFaceEnd(faceSaved);
         if (on) dev->BmvrViewProjNormalsEnd(saved);
       }
     };
@@ -5318,7 +5352,28 @@ namespace dxvk {
     const std::vector<DWORD> bmvrCode = BmvrPatchViewProjNormals(pFunction, bmvrPatched);
     const DWORD* compileFrom = bmvrCode.empty() ? pFunction : bmvrCode.data();
 
-    if (FAILED(this->CreateShaderModule(&module,
+    // Screen-aligned particle shader: a copy that can turn each sprite to the player.
+    std::vector<uint32_t> bmvrFaceCode;
+    if (bmvrCode.empty()) {
+      const int mv = BmvrCtabFloatReg(pFunction, "cModelView", 3);
+      const int pr = mv >= 0 ? BmvrCtabFloatReg(pFunction, "cProj", 4) : -1;
+      if (mv >= 0 && pr >= 0 && BmvrParticleRegsDp4Only(pFunction, mv, pr)) {
+        const bmvr::SpriteFacePatchInfo info = bmvr::SpriteFacePatchBytecode(
+          reinterpret_cast<const uint32_t*>(pFunction), mv, pr, bmvrFaceCode);
+        if (!info.patched) {
+          bmvr::Log("SpriteFace: particle shader not patched (%s), stays level only", info.why);
+          Game::noteMissingOffset("Particle shader (smoke faces you)");
+        }
+      }
+    }
+
+    if (!bmvrFaceCode.empty() && FAILED(this->CreateShaderModule(&module, &bytecodeLength,
+          VK_SHADER_STAGE_VERTEX_BIT, reinterpret_cast<const DWORD*>(bmvrFaceCode.data()), &moduleInfo))) {
+      bmvr::Log("SpriteFace: patched particle shader rejected, original used");
+      Game::noteMissingOffset("Particle shader (smoke faces you)");
+      bmvrFaceCode.clear();
+    }
+    if (bmvrFaceCode.empty() && FAILED(this->CreateShaderModule(&module,
       &bytecodeLength,
       VK_SHADER_STAGE_VERTEX_BIT,
       compileFrom,
@@ -5346,12 +5401,14 @@ namespace dxvk {
         const bool dp4 = BmvrParticleRegsDp4Only(pFunction, mv, pr);
         if (dp4) {
           vs->bmvrParticleModelView = mv;
+          vs->bmvrSpriteFace = !bmvrFaceCode.empty();
           vs->bmvrParticleProj = pr;
         }
         static std::atomic<int> s_pl{0};
         if (s_pl.fetch_add(1) < 16)
           bmvr::Log("ParticleLevel: VS %p cModelView c%d cProj c%d %s", (void*)vs, mv, pr,
-            dp4 ? "(screen-aligned particles, levelled)" : "(not dp4-only, left alone)");
+            !dp4 ? "(not dp4-only, left alone)" : vs->bmvrSpriteFace ? "(screen-aligned particles, can face the player)"
+                                                                      : "(screen-aligned particles, levelled only)");
       }
     }
     *ppShader = ref(vs);
