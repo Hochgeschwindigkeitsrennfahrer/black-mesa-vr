@@ -555,7 +555,7 @@ namespace bmvr
     bool g_FlareLevel = true;
     bool g_SpriteLevel = true;
     bool g_ParticleLevel = true;
-    bool g_SpriteFace = false;
+    bool g_SpriteFace = true;
     float g_SpriteFaceFrom = 24.f;
     float g_GlowFaceMode = 0.f;
     bool g_ViewmodelFxCatchUp = true;
