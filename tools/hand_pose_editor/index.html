@@ -1,0 +1,1448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BMVR Hand Pose Editor</title>
+<style>
+  :root {
+    --bg: #12161b; --panel: #1a2027; --line: #2a323c; --text: #e1e6eb; --dim: #8a939c;
+    --accent: #ffb000; --ok: #3c9650; --warn: #d2281e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #app { display: grid; grid-template-columns: 260px 1fr 360px; grid-template-rows: minmax(0, 1fr); height: 100vh; }
+  #app > * { min-height: 0; }
+  aside, #joints { background: var(--panel); overflow-y: auto; padding: 12px; }
+  aside { border-right: 1px solid var(--line); }
+  #joints { border-left: 1px solid var(--line); }
+  #view { position: relative; min-width: 0; overflow: hidden; outline: none; }
+  #view canvas { display: block; width: 100%; height: 100%; }
+  h1 { font-size: 14px; margin: 0 0 10px; color: var(--accent); letter-spacing: .04em; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 16px 0 6px; }
+  label.f { display: block; margin: 6px 0 2px; color: var(--dim); font-size: 12px; }
+  select, input[type=number], button { width: 100%; background: #0f1317; color: var(--text);
+    border: 1px solid var(--line); border-radius: 4px; padding: 5px 6px; font: inherit; }
+  button { cursor: pointer; background: #283039; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #111; font-weight: 600; border-color: var(--accent); }
+  .list { display: flex; flex-direction: column; gap: 3px; }
+  .list button { text-align: left; background: #20272f; }
+  .list button.on { background: rgba(255, 176, 0, .15); border-color: var(--accent); color: var(--accent); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  .row > * { flex: 1; }
+  .check { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+  .check input { width: auto; }
+  #status { margin-top: 10px; color: var(--dim); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+  #status.err { color: var(--warn); }
+  #status.ok { color: var(--ok); }
+  .finger { border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; }
+  .finger > header { display: flex; justify-content: space-between; align-items: center;
+    padding: 5px 8px; background: #20272f; border-radius: 6px 6px 0 0; font-weight: 600; }
+  .finger > header button { width: auto; padding: 2px 8px; font-size: 11px; }
+  .joint { padding: 4px 8px 6px; border-top: 1px solid var(--line); }
+  .joint.sel { background: rgba(255, 176, 0, .08); box-shadow: inset 3px 0 0 var(--accent); }
+  .joint .name { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); cursor: pointer; }
+  .joint.sel .name { color: var(--accent); }
+  .joint.missing { opacity: .4; }
+  .ax { display: grid; grid-template-columns: 48px 1fr 58px; gap: 6px; align-items: center; margin-top: 2px; }
+  .ax span { font-size: 11px; color: var(--dim); }
+  .ax.wide { grid-template-columns: 1fr 58px; }
+  .ax.wide span { grid-column: 1 / -1; }
+  .ax input[type=range] { width: 100%; accent-color: var(--accent); }
+  .ax input[type=number] { padding: 2px 4px; }
+  #hud { position: absolute; left: 10px; bottom: 10px; color: var(--dim); font-size: 12px; pointer-events: none;
+    background: rgba(0,0,0,.5); padding: 6px 8px; border-radius: 4px; }
+  #keys { position: absolute; right: 10px; top: 10px; color: var(--dim); font-size: 11px; pointer-events: none;
+    background: rgba(0,0,0,.5); padding: 6px 8px; border-radius: 4px; line-height: 1.6; }
+  #dirty { color: var(--accent); }
+  kbd { background: #0f1317; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 11px; color: var(--text); }
+  .note { color: var(--dim); font-size: 12px; }
+  body.flare .wpnOnly { display: none !important; }
+  body:not(.flare) .flareOnly { display: none !important; }
+  #weapons button.flareBtn { grid-column: 1 / -1; }
+  body.prop .gunOnly { display: none !important; }
+  body:not(.prop) .propOnly { display: none !important; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <h1>HAND POSE EDITOR</h1>
+    <label class="f">Models from</label>
+    <select id="src"></select>
+
+    <h2>Weapon</h2>
+    <div id="weapons" class="grid2"></div>
+
+    <h2>Doors, levers, valves, buttons</h2>
+    <select id="props"><option value="">Pick one...</option></select>
+    <div id="propNote" class="note propOnly" style="margin-top:6px"></div>
+
+    <div class="wpnOnly">
+    <h2>Hand interaction</h2>
+    <div id="slots" class="list"></div>
+
+    <label class="f gunOnly" id="handsLabel">Hands</label>
+    <select id="hands" class="gunOnly"></select>
+    <div class="propOnly">
+      <div class="row">
+        <select id="propGlove" title="Glove"><option value="hev">HEV suit</option><option value="bare">Bare hands</option></select>
+        <select id="propHand" title="Hand shown"><option value="left">Left hand</option><option value="right">Right hand</option></select>
+      </div>
+      <label class="f">Your hand at the grab (preview only: in game it follows the controller)</label>
+      <div id="viewRows"></div>
+      <div class="check" id="flipRow"><input id="propFlip" type="checkbox"><label for="propFlip">Thumb the other way</label></div>
+    </div>
+    </div>
+    <div class="flareOnly">
+      <label class="f" for="flareGlove">Glove</label>
+      <select id="flareGlove"><option value="hev">HEV suit</option><option value="bare">Bare hands (no suit)</option></select>
+    </div>
+    <div class="flareOnly note" id="flareNote"></div>
+
+    <div id="itemBox" style="display:none">
+      <label class="f" for="itemScale">Grenade size (this game's grenade model)</label>
+      <div class="ax"><span>Size</span><input id="itemScale" type="range" min="0.5" max="2" step="0.01" value="1">
+        <input id="itemScaleNum" type="number" min="0.5" max="2" step="0.01" value="1"></div>
+    </div>
+
+    <div id="magBox" style="display:none">
+      <label class="f" id="magTitle">Place in the hand</label>
+      <div id="magRows"></div>
+      <button id="magReset" style="margin-top:4px">Reset the place</button>
+    </div>
+
+    <h2>Save</h2>
+    <div class="wpnOnly gunOnly">
+    <label class="f">Applies to</label>
+    <select id="scope">
+      <option value="exact">This exact model file</option>
+      <option value="name">Every model of this name</option>
+    </select>
+    </div>
+    <div class="check"><input id="autosave" type="checkbox"><label for="autosave">Save on every change (live in game)</label></div>
+    <div class="row">
+      <button id="save" class="primary">Save <kbd>Ctrl+S</kbd></button>
+      <button id="revert">Revert</button>
+    </div>
+    <button id="resetAll" class="wpnOnly" style="margin-top:6px">Reset all joints of this interaction</button>
+    <button id="flareDefaults" class="flareOnly" style="margin-top:6px">Back to the mod's defaults</button>
+    <div id="status"></div>
+
+    <h2>View</h2>
+    <div class="check wpnOnly gunOnly"><input id="showOther" type="checkbox"><label for="showOther">Show the other hand</label></div>
+    <div class="check"><input id="showTex" type="checkbox" checked><label for="showTex">Textures</label></div>
+    <div class="check wpnOnly"><input id="showAxes" type="checkbox"><label for="showAxes">Selected joint's axes</label></div>
+    <div class="check wpnOnly"><input id="showDots" type="checkbox" checked><label for="showDots">Joint points and highlight <kbd>H</kbd></label></div>
+    <div class="check gunOnly"><input id="showGhost" type="checkbox" checked><label for="showGhost">Controller ghost <kbd>G</kbd></label></div>
+    <select id="ghostModel" class="gunOnly" title="Controller model"></select>
+    <div id="ghostNote" class="note gunOnly"></div>
+    <div id="ctlBox" class="wpnOnly gunOnly" style="display:none">
+      <label class="f">Controller against the hand (this interaction; in game the hand moves the other way)</label>
+      <div id="ctlRows"></div>
+      <button id="ctlReset" style="margin-top:4px">Reset the controller</button>
+    </div>
+    <button id="focus">Focus the hand <kbd>F</kbd></button>
+    <p class="note">Click a joint to pick it. Bend + curls the finger in. Each joint turns in its own frame; the rest
+      of the finger follows.</p>
+  </aside>
+  <div id="view" tabindex="0">
+    <div id="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>Q</kbd><kbd>E</kbd> down / up<br>
+      <kbd>&larr;</kbd><kbd>&rarr;</kbd><kbd>&uarr;</kbd><kbd>&darr;</kbd> rotate &nbsp; <kbd>Shift</kbd> faster<br>
+      mouse: drag rotate, right-drag pan, wheel zoom</div>
+    <div id="hud"></div>
+  </div>
+  <div id="joints"></div>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import * as PM from "/prop_math.js";
+
+const $ = (id) => document.getElementById(id);
+const FINGERS = ["Thumb", "Index", "Middle", "Ring", "Pinky"];
+const AXES = ["Bend", "Spread", "Twist"];
+
+// ---------------------------------------------------------------- state
+const st = {
+  sources: [], weapon: null, slot: "grip", model: null, pose: null, edits: {}, fileEdits: {},
+  sel: 0, dirty: false, saveTimer: null, req: 0, textures: [], mag: { move: [0, 0, 0], turn: [0, 0, 0] }, ctl: { move: [0, 0, 0], turn: [0, 0, 0] },
+};
+
+// ---------------------------------------------------------------- math (3x4 rows as flat [12])
+function mul(a, b) {
+  const r = new Array(12);
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 4; j++)
+      r[i * 4 + j] = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j];
+    r[i * 4 + 3] += a[i * 4 + 3];
+  }
+  return r;
+}
+function inv(m) {
+  const [a, b, c, , d, e, f, , g, h, i] = m;
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C, s = 1 / det;
+  const r = [A * s, -(b * i - c * h) * s, (b * f - c * e) * s, 0,
+             B * s, (a * i - c * g) * s, -(a * f - c * d) * s, 0,
+             C * s, -(a * h - b * g) * s, (a * e - b * d) * s, 0];
+  for (let k = 0; k < 3; k++) r[k * 4 + 3] = -(r[k * 4] * m[3] + r[k * 4 + 1] * m[7] + r[k * 4 + 2] * m[11]);
+  return r;
+}
+// Rz * Ry * Rx, degrees: same as PoseEdit::RotationRows (src/vr_pose_edit.cpp).
+function rot(rx, ry, rz) {
+  const k = Math.PI / 180;
+  const cx = Math.cos(rx * k), sx = Math.sin(rx * k), cy = Math.cos(ry * k), sy = Math.sin(ry * k);
+  const cz = Math.cos(rz * k), sz = Math.sin(rz * k);
+  return [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx, 0,
+          sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx, 0,
+          -sy, cy * sx, cy * cx, 0];
+}
+
+// ---------------------------------------------------------------- slots, sides, axes
+const slotInfo = () => st.model?.slots[st.slot];
+const side = () => slotInfo()?.side || "R";
+const jointName = (j, s = side()) => `${s}_${FINGERS[Math.floor(j / 3)]}${(j % 3) + 1}`;
+function boneIndexOf(j, s = side()) {
+  const m = st.model;
+  const f = Math.floor(j / 3), seg = j % 3;
+  const names = [jointName(j, s).toLowerCase(),
+    (seg === 0 ? `valvebiped.bip01_${s}_finger${f}` : `valvebiped.bip01_${s}_finger${f}${seg}`).toLowerCase()];
+  for (const n of names) if (m.boneIndex.has(n)) return m.boneIndex.get(n);
+  return -1;
+}
+// Bend / spread / twist -> the joint's local axis and sign. Black Mesa's fingers bend about local y, the thumbs about
+// local z; twist is x (along the bone). The hands mirror through each joint's local y (tools/bake_clip_hand_poses_mdl.py:
+// L = D R D), so turns about z and x flip sign on the right hand: shown flipped, the same value is the same motion on
+// both hands. Checked on v_mp5: Bend + brings every finger and both thumbs toward the palm.
+function axisOf(j, which) {
+  const thumb = j < 3;
+  const axis = which === 2 ? 0 : (which === 0) === thumb ? 2 : 1;
+  const sign = side() === "R" && axis !== 1 ? -1 : 1;
+  return { axis, sign };
+}
+const editKey = () => ($("scope").value === "exact" ? `${st.model.name}@${st.model.checksum}` : st.model.name);
+
+// ---------------------------------------------------------------- three.js
+const view = $("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e12);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 2000);
+camera.up.set(0, 0, 1);   // Source: z up, x forward, y left
+camera.position.set(-18, -10, 8);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xeef2ff, 0x5a5040, 2.0));
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+scene.add(sun);
+scene.add(sun.target);
+const grid = new THREE.GridHelper(80, 16, 0x2a323c, 0x1c2229);
+grid.rotation.x = Math.PI / 2;
+scene.add(grid);
+
+const meshGroup = new THREE.Group();
+scene.add(meshGroup);
+const jointGroup = new THREE.Group();
+scene.add(jointGroup);
+const axes = new THREE.AxesHelper(2.5);
+axes.matrixAutoUpdate = false;
+axes.visible = false;
+scene.add(axes);
+const parts = [];   // {mesh, src, dom, part, index}
+const plainMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, vertexColors: true, roughness: 0.8 });
+
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / Math.max(1, h);
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+// ---------------------------------------------------------------- keyboard camera
+const keys = new Set();
+const typing = (e) => /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== "checkbox";
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); return; }
+  if (typing(e) || e.ctrlKey || e.altKey || e.metaKey) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k === "f") { focusHand(); return; }
+  if (k === "h") { $("showDots").checked = !$("showDots").checked; redraw(); return; }
+  if (k === "g") { $("showGhost").checked = !$("showGhost").checked; redraw(); return; }
+  if (["w", "a", "s", "d", "q", "e", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Shift"].includes(k)) {
+    keys.add(k);
+    if (k.startsWith("Arrow")) e.preventDefault();
+  }
+});
+window.addEventListener("keyup", (e) => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
+window.addEventListener("blur", () => keys.clear());
+const clock = new THREE.Clock();
+function keyCamera(dt) {
+  if (!keys.size) return;
+  const fast = keys.has("Shift") ? 3 : 1;
+  const move = 14 * fast * dt, turn = 1.6 * fast * dt;
+  const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);
+  const right = new THREE.Vector3().crossVectors(fwd, camera.up).normalize();
+  const d = new THREE.Vector3();
+  if (keys.has("w")) d.addScaledVector(fwd, move);
+  if (keys.has("s")) d.addScaledVector(fwd, -move);
+  if (keys.has("d")) d.addScaledVector(right, move);
+  if (keys.has("a")) d.addScaledVector(right, -move);
+  if (keys.has("e")) d.z += move;
+  if (keys.has("q")) d.z -= move;
+  camera.position.add(d);
+  controls.target.add(d);
+  // Arrows: orbit round the target (yaw about z, pitch about the camera's right axis, kept off the poles).
+  const off = camera.position.clone().sub(controls.target);
+  let yaw = 0, pitch = 0;
+  if (keys.has("ArrowLeft")) yaw += turn;
+  if (keys.has("ArrowRight")) yaw -= turn;
+  if (keys.has("ArrowUp")) pitch += turn;
+  if (keys.has("ArrowDown")) pitch -= turn;
+  if (yaw) off.applyAxisAngle(new THREE.Vector3(0, 0, 1), yaw);
+  if (pitch) {
+    const len = off.length();
+    const elev = Math.asin(THREE.MathUtils.clamp(off.z / len, -1, 1));
+    const want = THREE.MathUtils.clamp(elev + pitch, -1.5, 1.5);
+    off.applyAxisAngle(right, -(want - elev));
+  }
+  camera.position.copy(controls.target).add(off);
+}
+renderer.setAnimationLoop(() => {
+  keyCamera(Math.min(clock.getDelta(), 0.1));
+  controls.update();
+  sun.position.copy(camera.position).add(new THREE.Vector3(0, 0, 20));
+  sun.target.position.copy(controls.target);
+  renderer.render(scene, camera);
+});
+
+// ---------------------------------------------------------------- API
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body) } : undefined);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function status(msg, cls = "") { const s = $("status"); s.textContent = msg; s.className = cls; }
+const q = (o) => Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+
+// ---------------------------------------------------------------- weapon / interaction pickers
+async function init() {
+  try {
+    const j = await api("/api/sources");
+    st.sources = j.sources;
+    const cat = await api("/api/props");
+    $("props").innerHTML += cat.groups.map((g) => `<optgroup label="${g.label}">` +
+      g.items.map((p) => `<option value="${p.id}">${p.label}</option>`).join("") + "</optgroup>").join("");
+    $("src").innerHTML = st.sources.map((s) => `<option value="${s.id}">${s.label}</option>`).join("");
+    fillWeapons();
+    await pickWeapon(currentSource().weapons.find((w) => w.model === "v_mp5")?.model || currentSource().weapons[0].model);
+  } catch (e) { status(e.message, "err"); }
+}
+const currentSource = () => st.sources.find((x) => x.id === $("src").value);
+function fillWeapons() {
+  $("weapons").innerHTML = currentSource().weapons.map((w) =>
+    `<button data-model="${w.model}" class="${w.model === st.weapon ? "on" : ""}">${w.label}</button>`).join("") +
+    `<button data-model="flare" class="flareBtn ${st.weapon === "flare" ? "on" : ""}">Flare in hand (carried)</button>`;
+  $("weapons").querySelectorAll("button").forEach((b) => b.addEventListener("click", guard(async () => {
+    if (!leaveOk()) return;
+    await pickWeapon(b.dataset.model);
+  })));
+}
+function fillSlots() {
+  if (isProp()) {
+    $("slots").innerHTML = pr.data.holds.map((h) =>
+      `<button data-hold="${h.id}" class="${h.id === pr.hold.id ? "on" : ""}">${h.label}</button>`).join("");
+    $("slots").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      if (b.dataset.hold !== pr.hold.id && leaveOk()) pickHold(b.dataset.hold);
+    }));
+    return;
+  }
+  const w = currentSource().weapons.find((x) => x.model === st.weapon);
+  $("slots").innerHTML = w.slots.map((s) =>
+    `<button data-slot="${s.slot}" class="${s.slot === st.slot ? "on" : ""}">${s.label}</button>`).join("");
+  $("slots").querySelectorAll("button").forEach((b) => b.addEventListener("click", guard(async () => {
+    if (b.dataset.slot === st.slot || !leaveOk()) return;
+    await pickSlot(b.dataset.slot);
+  })));
+}
+
+async function pickWeapon(model) {
+  st.weapon = model;
+  leaveProp();
+  fillWeapons();
+  if (model === "flare") { await enterFlare(); return; }
+  leaveFlare();
+  status("Loading...");
+  const id = ++st.req;
+  const m = await api(`/api/model?${q({ src: $("src").value, name: model })}`);
+  if (id !== st.req) return;
+  m.boneIndex = new Map(m.bones.map((b, i) => [b.name.toLowerCase(), i]));
+  st.model = m;
+  if (!m.slots[st.slot]) st.slot = Object.keys(m.slots)[0];
+  buildMeshes();
+  loadTextures();
+  st.fileEdits = await api("/api/edits");
+  await pickSlot(st.slot, true);
+  status(m.meshError ? `Mesh not read: ${m.meshError}` : `${m.label} (${m.name})  checksum ${m.checksum}`, m.meshError ? "err" : "");
+}
+
+async function pickSlot(slot, keepCamera = false) {
+  st.slot = slot;
+  fillSlots();
+  $("showOther").checked = slot === "support";   // both hands are on the gun then
+  loadSlotEdits();
+  const id = ++st.req;
+  const p = await api(`/api/pose?${q({ src: $("src").value, name: st.model.name, slot })}`);
+  if (id !== st.req) return;
+  st.pose = p.bones;
+  st.place = p.place;
+  st.ghost = p.ghost;
+  $("ctlBox").style.display = st.ghost ? "" : "none";
+  $("magBox").style.display = st.place ? "" : "none";
+  syncMag();
+  await loadGhost();
+  if (id !== st.req) return;
+  st.sel = Math.min(st.sel, 14);
+  redraw();
+  focusHand();
+}
+
+// ---------------------------------------------------------------- meshes and textures
+function buildMeshes() {
+  for (const p of parts) { meshGroup.remove(p.mesh); p.mesh.geometry.dispose(); }
+  parts.length = 0;
+  const m = st.model;
+  // Hands variant: the "arms" body part (HEV, guard, scientist, ...); other body parts at their default.
+  const armsPart = m.bodyparts.findIndex((bp) => /arm|hand/i.test(bp.name) && bp.models.length > 1);
+  $("hands").style.display = $("handsLabel").style.display = armsPart >= 0 ? "" : "none";
+  if (armsPart >= 0) {
+    $("hands").innerHTML = m.bodyparts[armsPart].models.map((x, i) => x.pos.length
+      ? `<option value="${i}">${(x.name || "").replace(/^v_[a-z0-9]+_/i, "").replace(/(_standardrig)?\.smd$/i, "").replace(/_/g, " ") || "model " + i}</option>` : "").join("");
+  }
+  st.armsPart = armsPart;
+  m.bodyparts.forEach((part, pi) => {
+    part.models.forEach((src, mi) => {
+      if (!src.pos.length) return;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(src.pos.length), 3));
+      g.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(src.pos.length), 3));
+      g.setAttribute("uv", new THREE.Float32BufferAttribute(src.uv, 2));
+      g.setIndex(src.idx);
+      for (const [start, count, tex] of src.groups) g.addGroup(start, count, tex);
+      const dom = new Int32Array(src.pos.length / 3);
+      for (let v = 0; v < dom.length; v++) {
+        let best = 0;
+        for (let k = 1; k < 3; k++) if (src.weights[v * 3 + k] > src.weights[v * 3 + best]) best = k;
+        dom[v] = src.bones[v * 3 + best];
+      }
+      const mesh = new THREE.Mesh(g, plainMat);
+      mesh.frustumCulled = false;   // hidden vertices are NaN: no bounding sphere
+      parts.push({ mesh, src, dom, part: pi, index: mi });
+      meshGroup.add(mesh);
+    });
+  });
+  applyMaterials();
+}
+
+const S3TC = { dxt1: THREE.RGB_S3TC_DXT1_Format, dxt3: THREE.RGBA_S3TC_DXT3_Format, dxt5: THREE.RGBA_S3TC_DXT5_Format };
+async function loadTextures() {
+  const m = st.model, name = m.name, src = $("src").value;
+  st.textures = m.textures.map(() => new THREE.MeshStandardMaterial({ color: 0x9aa0a6, vertexColors: true, roughness: 0.75, metalness: 0.05 }));
+  applyMaterials();
+  await Promise.all(m.textures.map(async (_, i) => {
+    try {
+      const r = await fetch(`/api/texture?${q({ src, name, i })}`);
+      if (!r.ok || st.model?.name !== name) return;
+      const kind = r.headers.get("X-Kind"), w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height");
+      const alpha = r.headers.get("X-Alpha");
+      const data = new Uint8Array(await r.arrayBuffer());
+      let tex;
+      if (kind === "rgba") tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+      else tex = new THREE.CompressedTexture([{ data, width: w, height: h }], w, h, alpha === "test" && kind === "dxt1" ? THREE.RGBA_S3TC_DXT1_Format : S3TC[kind]);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = 4;
+      tex.needsUpdate = true;
+      const mat = st.textures[i];
+      mat.map = tex;
+      mat.color.set(0xffffff);
+      if (alpha === "test") mat.alphaTest = 0.5;
+      if (alpha === "blend") { mat.transparent = true; mat.depthWrite = false; }
+      mat.needsUpdate = true;
+    } catch (e) { /* no texture: stays grey */ }
+  }));
+}
+function applyMaterials() {
+  const tex = $("showTex").checked;
+  for (const p of parts) {
+    if (!tex || !st.textures.length) { p.mesh.material = plainMat; continue; }
+    const n = Math.max(st.textures.length, ...p.src.groups.map((g) => g[2] + 1));
+    const mats = [];
+    for (let i = 0; i < n; i++) mats.push(st.textures[i] || plainMat);
+    p.mesh.material = mats;
+  }
+}
+
+// ---------------------------------------------------------------- posing + skinning
+// Held item size (the mod's ScaleHeldGrenade, "<key> scale k" in hand_poses.txt, always for the exact model file so
+// Black Mesa and Blue Shift keep their own): GrenadeSpawn and its pin bones scaled about the right fist centre
+// (R_Wrist + R_Middle1..3 before finger edits).
+const HELD_BONES = ["grenadespawn", "grenade_pin2", "grenade_pin1", "grenad_pin1"];
+function hasHeldItem() { return st.model?.name === "v_grenade" && st.slot === "grip"; }
+function scaleHeldItem(out, P) {
+  const k = st.itemScale ?? 1;
+  if (!hasHeldItem() || Math.abs(k - 1) < 0.005) return;
+  const bi = st.model.boneIndex, c = [0, 0, 0];
+  for (const n of ["r_wrist", "r_middle1", "r_middle2", "r_middle3"]) {
+    const b = bi.get(n);
+    if (b == null) return;
+    c[0] += P[b][3] / 4; c[1] += P[b][7] / 4; c[2] += P[b][11] / 4;
+  }
+  for (const n of HELD_BONES) {
+    const b = bi.get(n);
+    if (b == null) continue;
+    const M = out[b].slice();
+    for (let r = 0; r < 3; r++) {
+      M[r * 4] *= k; M[r * 4 + 1] *= k; M[r * 4 + 2] *= k;
+      M[r * 4 + 3] = c[r] + (M[r * 4 + 3] - c[r]) * k;
+    }
+    out[b] = M;
+  }
+}
+// ---------------------------------------------------------------- held magazine place (PoseEdit::MagPlace)
+// Turned round its centre (tilt about the hand's side axis, roll about fwd, spin about out), then moved along
+// fwd / side / out (cm), all in the baked clip pose's hand frame (PoseEdit::HandFrame), as the mod does.
+const MAG_ROWS = [["move", 0, "Along the fingers", "cm", 6], ["move", 1, "Towards the index finger", "cm", 6],
+  ["move", 2, "Out of the palm", "cm", 6], ["turn", 0, "Tilt", "deg", 90], ["turn", 1, "Roll", "deg", 90],
+  ["turn", 2, "Spin", "deg", 180]];
+function buildMagRows() {
+  $("magRows").innerHTML = MAG_ROWS.map(([w, i, label, unit, lim]) => `<div class="ax wide"><span>${label}</span>
+    <input type="range" min="${-lim}" max="${lim}" step="${unit === "cm" ? 0.1 : 0.5}" data-w="${w}" data-i="${i}">
+    <input type="number" min="${-lim}" max="${lim}" step="${unit === "cm" ? 0.1 : 0.5}" data-w="${w}" data-i="${i}"></div>`).join("");
+  $("magRows").querySelectorAll("input").forEach((inp) => inp.addEventListener("input", () => {
+    st.mag[inp.dataset.w][+inp.dataset.i] = +inp.value || 0;
+    $("magRows").querySelectorAll(`input[data-w="${inp.dataset.w}"][data-i="${inp.dataset.i}"]`).forEach((x) => { if (x !== inp) x.value = inp.value; });
+    changed();
+  }));
+}
+function syncMag() {
+  $("magRows").querySelectorAll("input").forEach((x) => { x.value = st.mag[x.dataset.w][+x.dataset.i]; });
+}
+// Controller offset (PoseEdit::CtlOffset): moved along its own fwd / left / up (cm), turned pitch (nose up +), yaw
+// (left +), roll (right +): T = Rz(yaw) Ry(-pitch) Rx(roll), x fwd y left z up.
+const CTL_ROWS = [["move", 0, "Forward", "cm", 10], ["move", 1, "Left", "cm", 10], ["move", 2, "Up", "cm", 10],
+  ["turn", 0, "Pitch (nose up +)", "deg", 60], ["turn", 1, "Yaw (left +)", "deg", 60], ["turn", 2, "Roll (right +)", "deg", 60]];
+function buildCtlRows() {
+  $("ctlRows").innerHTML = CTL_ROWS.map(([w, i, label, unit, lim]) => `<div class="ax wide"><span>${label}</span>
+    <input type="range" min="${-lim}" max="${lim}" step="${unit === "cm" ? 0.1 : 0.5}" data-w="${w}" data-i="${i}">
+    <input type="number" min="${-lim}" max="${lim}" step="${unit === "cm" ? 0.1 : 0.5}" data-w="${w}" data-i="${i}"></div>`).join("");
+  $("ctlRows").querySelectorAll("input").forEach((inp) => inp.addEventListener("input", () => {
+    st.ctl[inp.dataset.w][+inp.dataset.i] = +inp.value || 0;
+    $("ctlRows").querySelectorAll(`input[data-w="${inp.dataset.w}"][data-i="${inp.dataset.i}"]`).forEach((x) => { if (x !== inp) x.value = inp.value; });
+    changed();
+  }));
+}
+function syncCtl() {
+  $("ctlRows").querySelectorAll("input").forEach((x) => { x.value = st.ctl[x.dataset.w][+x.dataset.i]; });
+}
+function ctlMatrix(perMeter) {
+  const [p, y, r] = st.ctl.turn;
+  const T = mul(axisRot([0, 0, 1], y), mul(axisRot([0, 1, 0], -p), axisRot([1, 0, 0], r)));
+  for (let i = 0; i < 3; i++) T[i * 4 + 3] = st.ctl.move[i] * 0.01 * perMeter;
+  return T;
+}
+function axisRot(a, deg) {
+  const t = deg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), [x, y, z] = a, k = 1 - c;
+  return [c + x * x * k, x * y * k - z * s, x * z * k + y * s, 0,
+    y * x * k + z * s, c + y * y * k, y * z * k - x * s, 0,
+    z * x * k - y * s, z * y * k + x * s, c + z * z * k, 0];
+}
+function applyMagPlace(out) {
+  const pl = st.place, mg = st.mag;
+  if (!pl || st.slot !== "mag" || !slotInfo()?.part) return;
+  if (![...mg.move, ...mg.turn].some((v) => v)) return;
+  const H = pl.frame, c = pl.centre, rv = pl.raise;
+  const R = mul(axisRot(H[2], mg.turn[2]), mul(axisRot(H[0], mg.turn[1]), axisRot(H[1], mg.turn[0])));
+  const ap = (M, v) => [0, 1, 2].map((r) => M[r * 4] * v[0] + M[r * 4 + 1] * v[1] + M[r * 4 + 2] * v[2]);
+  const Rrv = ap(R, rv), Rc = ap(R, c);
+  const X = R.slice();
+  for (let r = 0; r < 3; r++) {
+    const mv = (H[0][r] * mg.move[0] + H[1][r] * mg.move[1] + H[2][r] * mg.move[2]) * pl.cmToUnits;
+    X[r * 4 + 3] = c[r] + mv + Rrv[r] - rv[r] - Rc[r];
+  }
+  const Wm = st.pose[pl.wrist], D = mul(Wm, mul(X, inv(Wm)));
+  for (const b of slotInfo().part) out[b] = mul(D, out[b]);
+}
+
+// ---------------------------------------------------------------- controller ghost
+// The SteamVR render model where the mod's controller pose sits relative to the hand's wrist bone
+// (VR/hand_frames.txt, recorded by the mod in play): model = wrist * X * metres->model * device->controller.
+const ghostMat = new THREE.MeshStandardMaterial({ color: 0x9fd4ff, transparent: true, opacity: 0.38, depthWrite: false,
+  roughness: 0.6, metalness: 0.0, side: THREE.DoubleSide });
+let ghostMesh = null, ghostDir = null;
+const ghostCache = new Map();
+// The list holds left / right pairs; the pick is kept in this browser.
+async function fillGhostModels() {
+  st.controllers = await api("/api/controllers");
+  $("ghostModel").innerHTML = `<option value="">In use (${pairLabel(st.controllers.reported.left?.dir) || "unknown"})</option>` +
+    st.controllers.pairs.map((p) => `<option value="${p.key}">${p.label}</option>`).join("");
+  $("ghostModel").value = localStorage.getItem("bmvr.ghostPair") || "";
+  if ($("ghostModel").selectedIndex < 0) $("ghostModel").value = "";
+}
+function pairLabel(d) {
+  return st.controllers.pairs.find((p) => p.left === d || p.right === d)?.label;
+}
+function ghostWanted() {
+  const g = st.ghost;
+  if (!g) return null;
+  const pair = st.controllers.pairs.find((p) => p.key === $("ghostModel").value);
+  return pair ? pair[g.hand] || null : g.controller?.dir || null;
+}
+async function loadGhost() {
+  if (!st.controllers) await fillGhostModels();
+  const d = ghostWanted();
+  const g = st.ghost;
+  $("ghostNote").textContent = !g ? (side() === "R"
+    ? "No controller recorded for this weapon yet: hold it once in game with this mod build."
+    : "No controller for this hand here.") : `Controller from ${g.from}.`;
+  if (!d || d === ghostDir) return;
+  ghostDir = d;
+  if (ghostMesh) { scene.remove(ghostMesh); ghostMesh.geometry.dispose(); ghostMesh = null; }
+  let m = ghostCache.get(d);
+  if (!m) {
+    m = await api(`/api/controller?${q({ dir: d })}`);
+    ghostCache.set(d, m);
+  }
+  if (ghostDir !== d) return;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(m.pos, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(m.uv, 2));
+  geo.computeVertexNormals();
+  ghostMesh = new THREE.Mesh(geo, ghostMat);
+  ghostMesh.matrixAutoUpdate = false;
+  ghostMesh.frustumCulled = false;
+  ghostMesh.renderOrder = 5;
+  ghostMesh.userData.frames = m.frames;
+  scene.add(ghostMesh);
+}
+function placeGhost() {
+  if (!ghostMesh) return;
+  const g = st.ghost;
+  ghostMesh.visible = !!g && $("showGhost").checked && ghostWanted() === ghostDir && (st.weapon === "flare") === !!g.flare;
+  if (!ghostMesh.visible) return;
+  const fr = ghostMesh.userData.frames, pose = (g.controller?.pose) || (g.hand === "left" ? "grip_aim" : "aim");
+  const aim = fr.openxr_aim || fr.openxr_grip, grip = fr.openxr_grip || fr.openxr_aim;
+  if (!aim) { ghostMesh.visible = false; return; }
+  const rotFrom = pose === "grip" ? grip : aim, orgFrom = pose === "aim" ? aim : grip;
+  // Hand frame in device space (OpenXR: x right, y up, -z forward) -> controller x fwd, y left, z up.
+  const Rh = rotFrom, o = [orgFrom[0][3], orgFrom[1][3], orgFrom[2][3]];
+  const C = [[0, 0, -1], [-1, 0, 0], [0, 1, 0]];
+  const Mdc = new Array(12).fill(0);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      let v = 0;
+      for (let k = 0; k < 3; k++) v += C[r][k] * Rh[c][k];   // C * Rh^T
+      Mdc[r * 4 + c] = v * g.perMeter;
+    }
+    Mdc[r * 4 + 3] = -(Mdc[r * 4] * o[0] + Mdc[r * 4 + 1] * o[1] + Mdc[r * 4 + 2] * o[2]);
+  }
+  let M;
+  if (st.weapon === "flare") M = Mdc;   // the scene is the controller's own frame
+  else M = mul(st.pose[g.wrist], mul(g.X, mul(ctlMatrix(g.perMeter), Mdc)));
+  ghostMesh.matrix.set(M[0], M[1], M[2], M[3], M[4], M[5], M[6], M[7], M[8], M[9], M[10], M[11], 0, 0, 0, 1);
+}
+
+function posedBones() {
+  const m = st.model, P = st.pose, n = m.bones.length;
+  const editBone = new Map();
+  for (let j = 0; j < 15; j++) {
+    const b = boneIndexOf(j);
+    const r = st.edits[jointName(j)];
+    if (b >= 0 && r && (r[0] || r[1] || r[2])) editBone.set(b, rot(r[0], r[1], r[2]));
+  }
+  const out = new Array(n);
+  for (let b = 0; b < n; b++) {
+    const par = m.bones[b].parent;
+    if (par < 0 || !editBone.size) { out[b] = editBone.has(b) ? mul(P[b], editBone.get(b)) : P[b]; continue; }
+    // local = inv(parent as animated) * bone as animated; re-composed on the edited parent.
+    let w = mul(out[par], mul(inv(P[par]), P[b]));
+    if (editBone.has(b)) w = mul(w, editBone.get(b));
+    out[b] = w;
+  }
+  scaleHeldItem(out, P);
+  applyMagPlace(out);
+  return out;
+}
+
+// What VR shows for this interaction: the edited hand (no arms: the mod folds them away), the other hand only if
+// asked, and the weapon, or for an item held in the off hand (magazine, loader, shell, bolt) just that item.
+function visibleBones() {
+  const m = st.model, s = side(), info = slotInfo();
+  const part = info?.part ? new Set(info.part) : null;
+  const showOther = $("showOther").checked;
+  return m.bones.map((b, i) => {
+    if (b.kind === "arm") return false;
+    if (b.kind === "L" || b.kind === "R") return b.kind === s || showOther;
+    return part ? part.has(i) : true;
+  });
+}
+function partVisible(p, vis) {
+  const m = st.model;
+  const bp = m.bodyparts[p.part];
+  if (p.part === st.armsPart) return +$("hands").value === p.index;
+  if (bp.models.length === 1) return true;
+  // Other body parts: their default model, or for a held item the first model that carries it.
+  if (slotInfo()?.part) {
+    const first = bp.models.findIndex((x) => x.bones.some((bi, k) => x.weights[k] > 0 && vis[bi]));
+    return first === p.index;
+  }
+  // Default: the first model with geometry (v_grenade's "grenade" group starts with an empty model; the game shows
+  // the grenade).
+  const first = bp.models.findIndex((x) => x.bones && x.bones.length);
+  return p.index === (first < 0 ? 0 : first);
+}
+
+function redraw() {
+  if (isProp()) { redrawProp(); return; }
+  if (st.weapon === "flare") { redrawFlare(); return; }
+  if (!st.pose) return;
+  const m = st.model;
+  const B = posedBones();
+  st.drawn = B;
+  const skin = m.bones.map((b, i) => mul(B[i], b.poseToBone));
+  const selBone = $("showDots").checked ? boneIndexOf(st.sel) : -1;
+  const vis = visibleBones();
+  for (const p of parts) {
+    p.mesh.visible = partVisible(p, vis);
+    if (!p.mesh.visible) continue;
+    const { src, dom } = p;
+    const pos = p.mesh.geometry.attributes.position.array, col = p.mesh.geometry.attributes.color.array;
+    for (let v = 0, n = src.pos.length / 3; v < n; v++) {
+      const d = dom[v];
+      if (!vis[d]) { pos[v * 3] = pos[v * 3 + 1] = pos[v * 3 + 2] = NaN; continue; }
+      const x = src.pos[v * 3], y = src.pos[v * 3 + 1], z = src.pos[v * 3 + 2];
+      let ox = 0, oy = 0, oz = 0, wsum = 0;
+      for (let k = 0; k < 3; k++) {
+        const w = src.weights[v * 3 + k];
+        if (w <= 0) continue;
+        const M = skin[src.bones[v * 3 + k]];
+        ox += w * (M[0] * x + M[1] * y + M[2] * z + M[3]);
+        oy += w * (M[4] * x + M[5] * y + M[6] * z + M[7]);
+        oz += w * (M[8] * x + M[9] * y + M[10] * z + M[11]);
+        wsum += w;
+      }
+      if (wsum > 0) { ox /= wsum; oy /= wsum; oz /= wsum; }
+      pos[v * 3] = ox; pos[v * 3 + 1] = oy; pos[v * 3 + 2] = oz;
+      const sel = d === selBone;
+      col[v * 3] = 1; col[v * 3 + 1] = sel ? 0.72 : 1; col[v * 3 + 2] = sel ? 0.25 : 1;
+    }
+    p.mesh.geometry.attributes.position.needsUpdate = true;
+    p.mesh.geometry.attributes.color.needsUpdate = true;
+    p.mesh.geometry.computeVertexNormals();
+  }
+  drawJoints(B);
+  placeGhost();
+  $("hud").innerHTML = `${m.label} &middot; ${slotInfo()?.label} &middot; ${side() === "R" ? "gun" : "off"} hand` +
+    (st.dirty ? ' &middot; <span id="dirty">unsaved</span>' : "");
+}
+
+const sphereGeo = new THREE.SphereGeometry(0.22, 12, 8);
+function drawJoints(B) {
+  jointGroup.clear();
+  axes.visible = false;
+  if (!$("showDots").checked) return;
+  for (let j = 0; j < 15; j++) {
+    const b = boneIndexOf(j);
+    if (b < 0) continue;
+    const M = B[b];
+    const sel = j === st.sel;
+    const s = new THREE.Mesh(sphereGeo, new THREE.MeshBasicMaterial({ color: sel ? 0xffb000 : 0x4aa3ff, depthTest: false, transparent: true, opacity: sel ? 1 : 0.75 }));
+    s.position.set(M[3], M[7], M[11]);
+    s.scale.setScalar(sel ? 1.4 : 1);
+    s.renderOrder = 10;
+    s.userData.joint = j;
+    jointGroup.add(s);
+    if (sel) {
+      const m4 = new THREE.Matrix4().set(M[0], M[1], M[2], M[3], M[4], M[5], M[6], M[7], M[8], M[9], M[10], M[11], 0, 0, 0, 1);
+      const sc = new THREE.Vector3(); m4.decompose(new THREE.Vector3(), new THREE.Quaternion(), sc);
+      axes.matrix.copy(m4).multiply(new THREE.Matrix4().makeScale(1 / sc.x, 1 / sc.y, 1 / sc.z));
+      axes.visible = $("showAxes").checked;
+    }
+  }
+}
+
+// Centre of the drawn vertices hanging on the given bones.
+function itemCentre(bones) {
+  const set = new Set(bones), c = new THREE.Vector3();
+  let n = 0;
+  for (const p of parts) {
+    if (!p.mesh.visible) continue;
+    const pos = p.mesh.geometry.attributes.position.array;
+    for (let v = 0; v < p.dom.length; v++)
+      if (set.has(p.dom[v]) && !Number.isNaN(pos[v * 3])) { c.x += pos[v * 3]; c.y += pos[v * 3 + 1]; c.z += pos[v * 3 + 2]; n++; }
+  }
+  return n ? c.divideScalar(n) : null;
+}
+
+function focusHand() {
+  if (isProp()) { focusProp(); return; }
+  if (st.weapon === "flare") { focusFlare(); return; }
+  if (!st.drawn) return;
+  const m = st.model, s = side();
+  const w = m.boneIndex.get(`${s}_wrist`.toLowerCase()), k = boneIndexOf(6);
+  const pts = [w, k].filter((b) => b != null && b >= 0).map((b) => st.drawn[b]);
+  if (!pts.length) return;
+  const t = new THREE.Vector3();
+  for (const M of pts) t.add(new THREE.Vector3(M[3], M[7], M[11]));
+  t.divideScalar(pts.length);
+  // A held item: aim between the hand and the item, seen from the palm side (below, inside).
+  const part = slotInfo()?.part;
+  let off = new THREE.Vector3(10, s === "R" ? -16 : 16, 7);   // the hand's outer side, in front, above (y = left)
+  if (part && part.length) {
+    const P = st.drawn[part[0]];
+    const c = itemCentre(part) || new THREE.Vector3(P[3], P[7], P[11]);
+    t.lerp(c, 0.5);
+    off = new THREE.Vector3(7, s === "R" ? 15 : -15, -8);
+  }
+  controls.target.copy(t);
+  camera.position.copy(t).add(off);
+  grid.position.set(t.x, t.y, t.z - 8);
+}
+
+// ---------------------------------------------------------------- joint panel
+function buildJointPanel() {
+  const host = $("joints");
+  host.innerHTML = isProp() ? `<h1>HAND JOINTS</h1><p class="note">One pose for both hands: the right hand is the mirror image.</p>`
+    : `<h1>${side() === "R" ? "GUN HAND" : "OFF HAND"} JOINTS</h1>`;
+  FINGERS.forEach((fname, f) => {
+    let html = `<div class="finger"><header>${fname}<button data-reset-finger="${f}">Reset</button></header>`;
+    for (let seg = 0; seg < 3; seg++) {
+      const j = f * 3 + seg;
+      const miss = boneIndexOf(j) < 0;
+      html += `<div class="joint ${miss ? "missing" : ""}" data-joint="${j}">
+        <div class="name"><span>${jointName(j)}${miss ? " (not in this model)" : ""}</span><span>${["base", "middle", "tip"][seg]}</span></div>`;
+      for (let a = 0; a < 3; a++)
+        html += `<div class="ax"><span>${AXES[a]}</span>
+          <input type="range" min="-120" max="120" step="0.5" data-j="${j}" data-a="${a}">
+          <input type="number" min="-180" max="180" step="0.5" data-j="${j}" data-a="${a}"></div>`;
+      html += "</div>";
+    }
+    host.insertAdjacentHTML("beforeend", html + "</div>");
+  });
+  host.querySelectorAll("input").forEach((inp) => inp.addEventListener("input", () => {
+    setValue(+inp.dataset.j, +inp.dataset.a, +inp.value || 0, inp);
+  }));
+  host.querySelectorAll(".joint .name").forEach((n) => n.addEventListener("click", () => select(+n.parentElement.dataset.joint)));
+  host.querySelectorAll("input").forEach((inp) => inp.addEventListener("focus", () => select(+inp.dataset.j, false)));
+  host.querySelectorAll("[data-reset-finger]").forEach((b) => b.addEventListener("click", () => {
+    const f = +b.dataset.resetFinger;
+    for (let s = 0; s < 3; s++) delete st.edits[jointName(f * 3 + s)];
+    syncInputs();
+    changed();
+  }));
+  syncInputs();
+}
+function getValue(j, a) {
+  const r = st.edits[jointName(j)], { axis, sign } = axisOf(j, a);
+  return r ? r[axis] * sign || 0 : 0;
+}
+function setValue(j, a, v, from) {
+  const name = jointName(j);
+  const r = st.edits[name] || [0, 0, 0];
+  const { axis, sign } = axisOf(j, a);
+  r[axis] = v * sign;
+  st.edits[name] = r;
+  if (!r[0] && !r[1] && !r[2]) delete st.edits[name];
+  $("joints").querySelectorAll(`input[data-j="${j}"][data-a="${a}"]`).forEach((x) => { if (x !== from) x.value = v; });
+  st.sel = j;
+  changed();
+}
+function syncInputs() {
+  $("joints").querySelectorAll("input").forEach((x) => { x.value = getValue(+x.dataset.j, +x.dataset.a); });
+  $("joints").querySelectorAll(".joint").forEach((d) => d.classList.toggle("sel", +d.dataset.joint === st.sel));
+}
+function select(j, scroll = true) {
+  st.sel = j;
+  $("joints").querySelectorAll(".joint").forEach((d) => d.classList.toggle("sel", +d.dataset.joint === j));
+  if (scroll) $("joints").querySelector(`.joint[data-joint="${j}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  redraw();
+}
+
+// ---------------------------------------------------------------- edits file
+function loadSlotEdits() {
+  const slot = st.slot, m = st.model;
+  const exact = `${m.name}@${m.checksum}`;
+  const ex = st.fileEdits[exact]?.[slot], nm = st.fileEdits[m.name]?.[slot];
+  // As the mod: an exact-model entry wins over a name-only one.
+  const hasEx = ex && Object.keys(ex).length, hasNm = nm && Object.keys(nm).length;
+  $("scope").value = hasEx ? "exact" : hasNm ? "name" : "exact";
+  st.edits = {};
+  for (const [bone, r] of Object.entries((hasEx ? ex : nm) || {})) st.edits[bone] = [...r];
+  st.itemScale = st.fileEdits[exact]?._scale ?? st.fileEdits[m.name]?._scale ?? 1;
+  const mg = st.fileEdits[exact]?._mag || st.fileEdits[m.name]?._mag || {};
+  st.mag = { move: [...(mg.move || [0, 0, 0])], turn: [...(mg.turn || [0, 0, 0])] };
+  syncMag();
+  const cx = st.fileEdits[exact]?._ctl?.[slot], cn = st.fileEdits[m.name]?._ctl?.[slot];
+  const ct = (cx && (cx.move || cx.turn)) ? cx : cn || {};
+  st.ctl = { move: [...(ct.move || [0, 0, 0])], turn: [...(ct.turn || [0, 0, 0])] };
+  syncCtl();
+  $("itemBox").style.display = hasHeldItem() ? "" : "none";
+  $("itemScale").value = $("itemScaleNum").value = st.itemScale;
+  st.dirty = false;
+  buildJointPanel();
+}
+function changed() {
+  st.dirty = true;
+  redraw();
+  if ($("autosave").checked) {
+    clearTimeout(st.saveTimer);
+    st.saveTimer = setTimeout(save, 350);
+  }
+}
+async function save() {
+  if (isProp()) { await saveProp(); return; }
+  if (st.weapon === "flare") { await saveFlare(); return; }
+  if (!st.model) return;
+  try {
+    const key = editKey(), slot = st.slot;
+    const joints = {};
+    for (const [b, r] of Object.entries(st.edits)) if (r[0] || r[1] || r[2]) joints[b] = r;
+    const body = { key, slot, joints };
+    if (hasHeldItem()) { body.scale = st.itemScale ?? 1; body.scaleKey = `${st.model.name}@${st.model.checksum}`; }
+    if (st.slot === "mag" && st.place) body.mag = st.mag;
+    if (st.ghost) body.ctl = st.ctl;
+    const j = await api("/api/save", body);
+    st.fileEdits = await api("/api/edits");
+    st.dirty = false;
+    redraw();
+    status(`Saved ${Object.keys(joints).length} joints: ${key} ${slot}\n${j.file}`, "ok");
+  } catch (e) { status(e.message, "err"); }
+}
+
+
+// ---------------------------------------------------------------- flare in hand (carried prop)
+// The scene is the left controller's frame (x forward, y left, z up; game units), the frame the mod places a carried
+// flare in (VR::CarryHandPose). The glove is the mod's own left glove as it drew it holding a flare (VR/hand_glove.txt,
+// written in play by src/vr_hands.cpp DumpFlareGlove); its fingers bend here with BuildSummaryCurlPalette's curl math,
+// and the flare goes where src/vr_carry.cpp FlareHandPose puts it. Saved as "flare <row> <value>" in hand_poses.txt.
+const fl = { rows: [], values: {}, glove: null, gloveMesh: null, flareParts: [], flareMats: [] };
+const flareGroup = new THREE.Group();
+flareGroup.visible = false;
+scene.add(flareGroup);
+const K_MAX_CURL = [[0.75, 0.90, 0.65], [1.15, 1.25, 0.90], [1.15, 1.25, 0.90], [1.15, 1.25, 0.90], [1.15, 1.25, 0.90]];
+const rowsM4 = (a) => new THREE.Matrix4().set(...a);
+
+function leaveFlare() {
+  document.body.classList.remove("flare");
+  flareGroup.visible = false;
+  meshGroup.visible = jointGroup.visible = true;
+}
+
+async function enterFlare() {
+  document.body.classList.add("flare");
+  meshGroup.visible = jointGroup.visible = false;
+  axes.visible = false;
+  flareGroup.visible = true;
+  status("Loading the flare...");
+  const id = ++st.req;
+  const j = await api(`/api/flare?${q({ src: $("src").value, glove: $("flareGlove").value })}`);
+  if (id !== st.req) return;
+  fl.rows = j.rows;
+  fl.values = { ...j.values };
+  fl.glove = j.glove;
+  buildFlareMeshes(j);
+  buildFlareRows();
+  const perMeter = j.glove?.unitsPerMeter || 39.37;
+  st.ghost = { flare: true, hand: "left", controller: j.ghost, perMeter, from: "the left controller" };
+  await loadGhost();
+  if (id !== st.req) return;
+  $("flareGlove").disabled = !!(j.glove && !j.glove.built);
+  $("flareNote").innerHTML = !j.glove ? "The glove could not be built from the game files."
+    : j.glove.built ? `The mod's left glove, built from the game files and placed on the controller with your hand
+       settings, as the game draws it. The flare and the fingers follow the sliders; with live save on, a flare in
+       the game's hand changes at once.`
+    : `Left glove exactly as the game drew it (VR/hand_glove.txt, ${new Date(j.glove.mtime * 1000).toLocaleString()}).
+       The flare and the fingers follow the sliders; with live save on, a flare in the game's hand changes at once.`;
+  st.dirty = false;
+  redrawFlare();
+  focusFlare();
+  status(j.flare.meshError ? `Flare mesh not read: ${j.flare.meshError}` : "Flare in hand: values from " +
+    "hand_poses.txt, else your config.txt, else the mod's defaults", j.flare.meshError ? "err" : "");
+}
+
+function buildFlareMeshes(j) {
+  for (const o of [...flareGroup.children]) { flareGroup.remove(o); o.geometry?.dispose(); }
+  fl.flareParts = [];
+  fl.gloveMesh = null;
+  // Flare: a static prop, its bind pose is its model space.
+  fl.flareMats = j.flare.textures.map(() => new THREE.MeshStandardMaterial({ color: 0xc0392b, roughness: 0.7 }));
+  for (const part of j.flare.bodyparts || []) {
+    const src = part.models.find((x) => x.pos.length);
+    if (!src) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(src.pos, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(src.uv, 2));
+    g.setIndex(src.idx);
+    for (const [start, count, tex] of src.groups) g.addGroup(start, count, tex);
+    g.computeVertexNormals();
+    const mats = [];
+    const n = Math.max(1, fl.flareMats.length, ...src.groups.map((x) => x[2] + 1));
+    for (let i = 0; i < n; i++) mats.push(fl.flareMats[i] || plainMat);
+    const mesh = new THREE.Mesh(g, mats);
+    mesh.matrixAutoUpdate = false;
+    flareGroup.add(mesh);
+    fl.flareParts.push(mesh);
+  }
+  j.flare.textures.forEach(async (_, i) => {
+    try {
+      const r = await fetch(`/api/texture?${q({ src: $("src").value, name: "flare", i })}`);
+      if (!r.ok) return;
+      const kind = r.headers.get("X-Kind"), w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height");
+      const data = new Uint8Array(await r.arrayBuffer());
+      const tex = kind === "rgba" ? new THREE.DataTexture(data, w, h, THREE.RGBAFormat)
+        : new THREE.CompressedTexture([{ data, width: w, height: h }], w, h, S3TC[kind]);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = tex.magFilter = THREE.LinearFilter;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.needsUpdate = true;
+      fl.flareMats[i].map = tex;
+      fl.flareMats[i].color.set(0xffffff);
+      fl.flareMats[i].needsUpdate = true;
+    } catch (e) { /* stays red */ }
+  });
+  // Glove.
+  const G = fl.glove;
+  if (G) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(G.pos.length), 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(G.uv, 2));
+    geo.setIndex(G.idx);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xd8c4a8, roughness: 0.8, side: THREE.DoubleSide });
+    let gmat = mat;
+    if (G.built) {
+      // Built here: the v_glock textures its triangles use.
+      for (const [start, count, tex] of G.groups) geo.addGroup(start, count, tex);
+      const mats = [];
+      for (let i = 0; i < G.textures.length; i++) mats.push(new THREE.MeshStandardMaterial({ color: 0xd8c4a8, roughness: 0.8, side: THREE.DoubleSide }));
+      gmat = mats;
+      for (const [, , tex] of G.groups) {
+        fetch(`/api/texture?${q({ src: G.src, name: "v_glock", i: tex })}`).then(async (r) => {
+          if (!r.ok) return;
+          const kind = r.headers.get("X-Kind"), w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height");
+          const data = new Uint8Array(await r.arrayBuffer());
+          const t = kind === "rgba" ? new THREE.DataTexture(data, w, h, THREE.RGBAFormat)
+            : new THREE.CompressedTexture([{ data, width: w, height: h }], w, h, S3TC[kind]);
+          t.colorSpace = THREE.SRGBColorSpace;
+          t.minFilter = t.magFilter = THREE.LinearFilter;
+          t.wrapS = t.wrapT = THREE.RepeatWrapping;
+          t.needsUpdate = true;
+          mats[tex].map = t;
+          mats[tex].color.set(0xffffff);
+          mats[tex].needsUpdate = true;
+        }).catch(() => {});
+      }
+    } else if (j.gloveTex) {
+      new THREE.TextureLoader().load(`/api/glove_tex?t=${G.mtime}`, (tex) => {
+        tex.flipY = false;   // Direct3D UVs (v down), as the mod draws it
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+        mat.map = tex;
+        mat.color.set(0xffffff);
+        mat.needsUpdate = true;
+      });
+    }
+    fl.gloveMesh = new THREE.Mesh(geo, gmat);
+    fl.gloveMesh.frustumCulled = false;
+    flareGroup.add(fl.gloveMesh);
+    G.world4 = rowsM4(G.world);
+    G.bind4 = G.joints.map((jt) => rowsM4(jt.bindLocal));
+    G.inv4 = G.joints.map((jt) => rowsM4(jt.invBind));
+  }
+  // Controller origin marker.
+  const ax = new THREE.AxesHelper(3);
+  flareGroup.add(ax);
+}
+
+function buildFlareRows() {
+  const host = $("joints");
+  host.innerHTML = `<h1>FLARE IN HAND</h1><p class="note">Tuned in the left hand; the right hand mirrors the left
+    offset. Same rows as the game's developer panel (FLARE IN HAND); a value saved here replaces the panel's.</p>` +
+    fl.rows.map((r) => `<div class="ax wide"><span>${r.label}</span>
+      <input type="range" min="${r.min}" max="${r.max}" step="${r.step}" data-f="${r.name}">
+      <input type="number" min="${r.min}" max="${r.max}" step="${r.step}" data-f="${r.name}"></div>`).join("");
+  host.querySelectorAll("input").forEach((inp) => inp.addEventListener("input", () => {
+    const r = fl.rows.find((x) => x.name === inp.dataset.f);
+    fl.values[r.name] = Math.min(r.max, Math.max(r.min, +inp.value || 0));
+    host.querySelectorAll(`input[data-f="${r.name}"]`).forEach((x) => { if (x !== inp) x.value = fl.values[r.name]; });
+    changed();
+  }));
+  syncFlareRows();
+}
+function syncFlareRows() {
+  $("joints").querySelectorAll("input[data-f]").forEach((x) => { x.value = fl.values[x.dataset.f]; });
+}
+
+// src/vr_carry.cpp FlareHandPose (left hand): model x, y, z axes in the hand frame, the model point grip*scale on z at
+// the hand point plus the offsets; the model drawn at scale.
+function flareMatrix() {
+  const v = fl.values, t = v.tilt * Math.PI / 180, sn = Math.sin(t), cs = Math.cos(t), k = v.scale;
+  let c0 = [sn, 0, -cs], c1 = [0, 1, 0], c2 = [cs, 0, sn];
+  // Sideways lean about the hand's forward axis (+ = top toward the left), as FlareHandPose.
+  const a = (v.side_tilt || 0) * Math.PI / 180, ss = Math.sin(a), sc = Math.cos(a);
+  [c0, c1, c2] = [c0, c1, c2].map((c) => [c[0], c[1] * sc + c[2] * ss, -c[1] * ss + c[2] * sc]);
+  const p = [0, 1, 2].map((i) => c2[i] * (-v.grip * k) + [v.forward, v.left, v.up][i]);
+  return new THREE.Matrix4().set(
+    c0[0] * k, c1[0] * k, c2[0] * k, p[0],
+    c0[1] * k, c1[1] * k, c2[1] * k, p[1],
+    c0[2] * k, c1[2] * k, c2[2] * k, p[2],
+    0, 0, 0, 1);
+}
+
+// src/vr_hands.cpp BuildSummaryCurlPalette for a carried flare: thumb curl, four finger curls, the thumb's swing.
+function glovePalette() {
+  const G = fl.glove, v = fl.values, n = G.joints.length;
+  const curls = [v.thumb_curl, v.index_curl ?? v.finger_curl, v.finger_curl, v.finger_curl, v.finger_curl]
+    .map((c) => Math.min(1, Math.max(-0.5, c)));
+  const local = G.bind4.map((m) => m.clone());
+  for (let f = 0; f < 5; f++) {
+    const sign = G.valve && f > 0 ? -1 : 1;
+    for (let s = 0; s < 3; s++) {
+      const j = G.fingers[f][s];
+      if (j < 0 || j >= n) continue;
+      if (f === 0 && s === 0 && v.thumb_swing)
+        local[j].multiply(new THREE.Matrix4().makeRotationY((G.right ? -1 : 1) * v.thumb_swing * Math.PI / 180));
+      local[j].multiply(new THREE.Matrix4().makeRotationZ(sign * curls[f] * K_MAX_CURL[f][s]));
+    }
+  }
+  const model = new Array(n);
+  const get = (j) => {
+    if (model[j]) return model[j];
+    const p = G.joints[j].parent;
+    model[j] = p >= 0 && p < n ? get(p).clone().multiply(local[j]) : local[j].clone();
+    return model[j];
+  };
+  return G.inv4.map((ib, j) => G.world4.clone().multiply(get(j)).multiply(ib));
+}
+
+function redrawFlare() {
+  const F = flareMatrix();
+  for (const m of fl.flareParts) { m.matrix.copy(F); m.matrixWorldNeedsUpdate = true; }
+  const G = fl.glove;
+  if (G && fl.gloveMesh) {
+    const pal = glovePalette().map((m) => m.elements);   // column-major
+    const pos = fl.gloveMesh.geometry.attributes.position.array;
+    for (let i = 0, nv = G.pos.length / 3; i < nv; i++) {
+      const x = G.pos[i * 3], y = G.pos[i * 3 + 1], z = G.pos[i * 3 + 2];
+      let ox = 0, oy = 0, oz = 0, ws = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = G.weights[i * 4 + k];
+        if (w <= 0) continue;
+        const e = pal[G.bones[i * 4 + k]];
+        if (!e) continue;
+        ox += w * (e[0] * x + e[4] * y + e[8] * z + e[12]);
+        oy += w * (e[1] * x + e[5] * y + e[9] * z + e[13]);
+        oz += w * (e[2] * x + e[6] * y + e[10] * z + e[14]);
+        ws += w;
+      }
+      if (ws > 0) { ox /= ws; oy /= ws; oz /= ws; }
+      pos[i * 3] = ox; pos[i * 3 + 1] = oy; pos[i * 3 + 2] = oz;
+    }
+    fl.gloveMesh.geometry.attributes.position.needsUpdate = true;
+    fl.gloveMesh.geometry.computeVertexNormals();
+  }
+  placeGhost();
+  $("hud").innerHTML = `Flare in hand &middot; left hand` + (st.dirty ? ' &middot; <span id="dirty">unsaved</span>' : "");
+}
+
+function focusFlare() {
+  const F = flareMatrix(), t = new THREE.Vector3().setFromMatrixPosition(F).multiplyScalar(0.5);
+  controls.target.copy(t);
+  camera.position.copy(t).add(new THREE.Vector3(6, 14, 6));
+  grid.position.set(t.x, t.y, t.z - 8);
+}
+
+async function saveFlare() {
+  try {
+    const j = await api("/api/save_flare", { values: fl.values });
+    st.fileEdits = await api("/api/edits");
+    st.dirty = false;
+    redrawFlare();
+    status(`Saved the flare in hand\n${j.file}`, "ok");
+  } catch (e) { status(e.message, "err"); }
+}
+
+// ---------------------------------------------------------------- doors, levers, valves, buttons
+// The scene is the prop's own frame (x forward, y left, z up; game units). The glove is the mod's own (built from
+// v_glock), put on the handle by prop_math.js, a port of the mod's placement; the grip tuning rows (built in, or
+// VR/lever_grip.txt and config.txt) are the base, the joints and the hand's place below go on top. Saved as
+// "<prop> hold|point|flat ..." in hand_poses.txt, always the left hand's values.
+const pr = { id: null, data: null, hold: null, view: {}, mesh: null, mats: [], glove: null, last: null };
+const isProp = () => pr.id !== null;
+const propGroup = new THREE.Group();
+propGroup.visible = false;
+scene.add(propGroup);
+const NO_PLACE = () => ({ move: [0, 0, 0], turn: [0, 0, 0] });
+
+function leaveProp() {
+  if (!isProp()) return;
+  pr.id = pr.data = null;
+  $("props").value = "";
+  document.body.classList.remove("prop");
+  propGroup.visible = false;
+  meshGroup.visible = jointGroup.visible = true;
+  $("magTitle").textContent = "Place in the hand";
+  $("magReset").textContent = "Reset the place";
+}
+async function propTexture(mat, o) {
+  try {
+    const r = await fetch(`/api/texture?${q(o)}`);
+    if (!r.ok) return;
+    const kind = r.headers.get("X-Kind"), w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height"), alpha = r.headers.get("X-Alpha");
+    const data = new Uint8Array(await r.arrayBuffer());
+    const t = kind === "rgba" ? new THREE.DataTexture(data, w, h, THREE.RGBAFormat)
+      : new THREE.CompressedTexture([{ data, width: w, height: h }], w, h, S3TC[kind]);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.minFilter = t.magFilter = THREE.LinearFilter;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.needsUpdate = true;
+    mat.map = t;
+    mat.color.set(0xffffff);
+    if (alpha === "test") mat.alphaTest = 0.5;
+    if (alpha === "blend") { mat.transparent = true; mat.depthWrite = false; }
+    mat.needsUpdate = true;
+  } catch (e) { /* stays plain */ }
+}
+function texturedMesh(src, count, color, request) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(src.pos.slice(), 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(src.uv, 2));
+  g.setIndex(src.idx);
+  const mats = [];
+  for (let i = 0; i < count; i++) mats.push(new THREE.MeshStandardMaterial({ color, roughness: 0.8, side: THREE.DoubleSide }));
+  for (const [start, n, tex] of src.groups) g.addGroup(start, n, tex);
+  for (const tex of new Set(src.groups.map((x) => x[2]))) propTexture(mats[tex], request(tex));
+  g.computeVertexNormals();
+  const mesh = new THREE.Mesh(g, mats);
+  mesh.frustumCulled = false;
+  mesh.userData.mats = mats;
+  return mesh;
+}
+const plainProp = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.8, side: THREE.DoubleSide });
+function propMaterials() {
+  for (const m of [pr.mesh, pr.glove]) if (m) m.material = $("showTex").checked ? m.userData.mats : m.userData.mats.map(() => plainProp);
+}
+async function enterProp(id, holdId) {
+  status("Loading...");
+  const req = ++st.req;
+  const d = await api(`/api/prop?${q({ id, glove: $("propGlove").value })}`);
+  const file = await api("/api/edits");
+  if (req !== st.req) return;
+  leaveFlare();
+  st.weapon = null;
+  st.ghost = null;
+  st.fileEdits = file;
+  pr.id = id;
+  pr.data = d;
+  $("props").value = id;
+  fillWeapons();
+  document.body.classList.add("prop");
+  meshGroup.visible = false;
+  jointGroup.visible = propGroup.visible = true;
+  $("itemBox").style.display = "none";
+  if (ghostMesh) ghostMesh.visible = false;
+  for (const o of [...propGroup.children]) { propGroup.remove(o); o.geometry?.dispose(); }
+  d.glove.world4scale = d.gloveScale;
+  pr.mesh = texturedMesh(d.mesh, Math.max(1, d.textures.length), 0x9aa0a6, (i) => ({ src: d.src, name: d.name, i }));
+  pr.glove = texturedMesh(d.glove, d.glove.textures.length, 0xd8c4a8, (i) => ({ src: d.glove.src, name: "v_glock", i }));
+  propGroup.add(pr.mesh, pr.glove);
+  propMaterials();
+  pickHold(holdId || d.holds[0].id);
+  status(`${d.label}\n${d.file}`);
+}
+function pickHold(id) {
+  const h = pr.hold = pr.data.holds.find((x) => x.id === id) || pr.data.holds[0];
+  st.slot = h.slot;
+  // The joint panel works on a stand-in model: just the left hand's 15 joints.
+  const names = FINGERS.flatMap((f) => [1, 2, 3].map((s) => `l_${f}${s}`.toLowerCase()));
+  st.model = { name: h.key, label: pr.data.label, slots: { [h.slot]: { label: h.label, side: "L" } }, boneIndex: new Map(names.map((n, i) => [n, i])) };
+  if (h.hand) $("propHand").value = h.hand;
+  $("propHand").disabled = !!h.hand;
+  const topButton = h.kind === "press" && h.normal[2] > 0.6;
+  pr.view = { turn: 0, rim: h.kind === "wheel" && !h.knob ? 90 : 0, lean: topButton && h.slot === "point" ? 40 : 0 };
+  $("propFlip").checked = false;
+  $("flipRow").style.display = h.kind === "press" || h.oneWay ? "none" : "";
+  buildViewRows();
+  const hold = h.kind !== "press";
+  $("magBox").style.display = hold ? "" : "none";
+  $("magTitle").textContent = "Place on the handle (this is saved)";
+  $("magReset").textContent = "Reset the place";
+  fillSlots();
+  loadPropEdits();
+  redraw();
+  focusHand();
+}
+function buildViewRows() {
+  const h = pr.hold, rowsV = [["turn", h.kind === "press" ? "Turned on the button" : "Turned round the handle", -180, 180]];
+  if (h.kind === "wheel" && !h.knob) rowsV.push(["rim", "Where on the rim", 0, 360]);
+  if (h.kind === "press") rowsV.push(["lean", "Leaning over", -60, 80]);
+  $("viewRows").innerHTML = rowsV.map(([k, label, lo, hi]) => `<div class="ax wide"><span>${label}</span>
+    <input type="range" min="${lo}" max="${hi}" step="1" data-v="${k}" value="${pr.view[k]}">
+    <input type="number" min="${lo}" max="${hi}" step="1" data-v="${k}" value="${pr.view[k]}"></div>`).join("");
+  $("viewRows").querySelectorAll("input").forEach((inp) => inp.addEventListener("input", () => {
+    pr.view[inp.dataset.v] = +inp.value || 0;
+    $("viewRows").querySelectorAll(`input[data-v="${inp.dataset.v}"]`).forEach((x) => { if (x !== inp) x.value = inp.value; });
+    redraw();
+  }));
+}
+function loadPropEdits() {
+  const h = pr.hold, own = st.fileEdits[h.key], any = h.slot === "point" ? "any_button" : "any_flat";
+  let joints = own?.[h.slot], from = "";
+  // As the mod: a button without a pose of its own takes the one for every other button.
+  if (h.slot !== "hold" && !Object.keys(joints || {}).length && h.key !== any && Object.keys(st.fileEdits[any]?.[h.slot] || {}).length) {
+    joints = st.fileEdits[any][h.slot];
+    from = h.slot === "point" ? " Now showing \"Every other small button\", which it uses until you save one here." :
+      " Now showing \"Every other big button\", which it uses until you save one here.";
+  }
+  st.edits = {};
+  for (const [bone, r] of Object.entries(joints || {}))
+    st.edits["L" + bone.slice(1)] = /^r/i.test(bone) ? [-r[0], r[1], -r[2]] : [...r];
+  const m = own?._hold || {};
+  st.mag = h.slot === "hold" ? { move: [...(m.move || [0, 0, 0])], turn: [...(m.turn || [0, 0, 0])] } : NO_PLACE();
+  syncMag();
+  $("propNote").textContent = (h.kind === "press"
+    ? "In game only the fingers take this pose: the hand stays where your controller is, so the spot shown is an example."
+    : "The hand sits here as the game places it. The joints and the place below are saved for this handle.")
+    + (h.door ? " Every door with this handle uses it, on both faces." : "") + from;
+  st.dirty = false;
+  buildJointPanel();
+}
+function redrawProp() {
+  const d = pr.data, G = d.glove, h = pr.hold;
+  const edits = FINGERS.flatMap((f) => [1, 2, 3].map((s) => st.edits[`L_${f}${s}`] || null));
+  const r = pr.last = PM.pose(G, h, d.values, { ...pr.view, flip: $("propFlip").checked, right: $("propHand").value === "right" }, edits, st.mag);
+  const pos = pr.glove.geometry.attributes.position;
+  PM.eachVertex(G, r.pal, r.world, (p, j, i) => pos.setXYZ(i, p[0], r.mirrored ? -p[1] : p[1], p[2]));
+  pos.needsUpdate = true;
+  pr.glove.geometry.computeVertexNormals();
+  drawJoints(G.fingers.flat().map((j) => PM.boneFrame(G, r, j)));
+  $("hud").innerHTML = `${d.label} &middot; ${h.label} &middot; ${$("propHand").value} hand` +
+    (st.dirty ? ' &middot; <span id="dirty">unsaved</span>' : "");
+}
+function focusProp() {
+  const h = pr.hold, r = pr.last, mir = (v) => (r.mirrored ? PM.mirror(v) : v);
+  const at = mir(r.to), wrist = mir(PM.jointAt(pr.data.glove, r.pal, r.world, 0));
+  const t = new THREE.Vector3(...at).lerp(new THREE.Vector3(...wrist), 0.4);
+  // From the player's side, a little above and off to the thumb's side.
+  const p = h.kind === "press" ? (h.normal[2] > 0.6 ? [-h.away[0], -h.away[1], 0.9] : h.normal) : h.player;
+  const f = new THREE.Vector3(...p).normalize();
+  const sideways = Math.abs(f.z) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(-f.y, f.x, 0).normalize();
+  controls.target.copy(t);
+  camera.position.copy(t).addScaledVector(f, 21).addScaledVector(sideways, $("propHand").value === "right" ? -11 : 11);
+  camera.position.z += 9;
+  grid.position.set(t.x, t.y, t.z - 60);
+}
+async function saveProp() {
+  try {
+    const h = pr.hold, joints = {};
+    for (const [b, r] of Object.entries(st.edits)) if (r[0] || r[1] || r[2]) joints[b] = r;
+    const body = { key: h.key, slot: h.slot, joints };
+    if (h.slot === "hold") body.hold = st.mag;
+    const j = await api("/api/save", body);
+    st.fileEdits = await api("/api/edits");
+    st.dirty = false;
+    redraw();
+    status(`Saved ${Object.keys(joints).length} joints: ${h.key} ${h.slot}\n${j.file}`, "ok");
+  } catch (e) { status(e.message, "err"); }
+}
+
+// ---------------------------------------------------------------- picking
+const ray = new THREE.Raycaster();
+let downAt = null;
+renderer.domElement.addEventListener("pointerdown", (e) => { downAt = [e.clientX, e.clientY]; view.focus(); });
+renderer.domElement.addEventListener("pointerup", (e) => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  const hit = ray.intersectObjects(jointGroup.children)[0];
+  if (hit) select(hit.object.userData.joint);
+});
+
+// ---------------------------------------------------------------- wiring
+const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { status(e.message, "err"); } };
+const leaveOk = () => !st.dirty || confirm("Discard unsaved changes to this interaction?");
+let prevSrc = $("src").value;
+$("src").addEventListener("change", guard(async () => {
+  if (!leaveOk()) { $("src").value = prevSrc; return; }
+  prevSrc = $("src").value;
+  const ws = currentSource().weapons;
+  fillWeapons();
+  await pickWeapon(ws.some((w) => w.model === st.weapon) ? st.weapon : ws[0].model);
+}));
+$("hands").addEventListener("change", redraw);
+$("save").addEventListener("click", save);
+$("revert").addEventListener("click", guard(async () => {
+  if (st.weapon === "flare") { await enterFlare(); return; }
+  st.fileEdits = await api("/api/edits");
+  if (isProp()) loadPropEdits(); else loadSlotEdits();
+  redraw();
+}));
+$("flareGlove").addEventListener("change", guard(async () => { if (!leaveOk()) return; await enterFlare(); }));
+$("flareDefaults").addEventListener("click", () => {
+  for (const r of fl.rows) fl.values[r.name] = r.def;
+  syncFlareRows();
+  changed();
+});
+$("resetAll").addEventListener("click", () => { st.edits = {}; syncInputs(); changed(); });
+$("scope").addEventListener("change", () => { st.dirty = true; redraw(); });
+$("showTex").addEventListener("change", () => { applyMaterials(); propMaterials(); });
+$("props").addEventListener("change", guard(async () => {
+  if (!$("props").value || !leaveOk()) { $("props").value = pr.id || ""; return; }
+  await enterProp($("props").value);
+}));
+$("propGlove").addEventListener("change", guard(async () => { if (leaveOk()) await enterProp(pr.id, pr.hold.id); }));
+$("propHand").addEventListener("change", () => { redraw(); focusHand(); });
+$("propFlip").addEventListener("change", redraw);
+for (const id of ["showOther", "showAxes", "showDots"]) $(id).addEventListener("change", redraw);
+for (const id of ["itemScale", "itemScaleNum"])
+  $(id).addEventListener("input", (e) => {
+    const v = Math.min(2, Math.max(0.5, +e.target.value || 1));
+    st.itemScale = v;
+    if (id === "itemScale") $("itemScaleNum").value = v; else $("itemScale").value = v;
+    changed();
+  });
+$("magReset").addEventListener("click", () => { st.mag = { move: [0, 0, 0], turn: [0, 0, 0] }; syncMag(); changed(); });
+$("showGhost").addEventListener("change", redraw);
+$("ghostModel").addEventListener("change", guard(async () => {
+  localStorage.setItem("bmvr.ghostPair", $("ghostModel").value);
+  await loadGhost();
+  redraw();
+}));
+buildMagRows();
+buildCtlRows();
+$("ctlReset").addEventListener("click", () => { st.ctl = { move: [0, 0, 0], turn: [0, 0, 0] }; syncCtl(); changed(); });
+$("focus").addEventListener("click", focusHand);
+window.addEventListener("beforeunload", (e) => { if (st.dirty) { e.preventDefault(); e.returnValue = ""; } });
+window.dbg = { camera, controls, st, keys, fl, pr, PM };   // console access
+
+init();
+</script>
+</body>
+</html>
