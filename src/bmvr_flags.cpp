@@ -219,9 +219,9 @@ namespace bmvr
     bool g_VrAimDotWorldSolid = true;
     float g_VrLaserWidth = 0.06f;
     bool g_VrBeamWorld = false;
-    float g_VrBeamWorldCore = 0.5f;
-    float g_VrBeamWorldGlow = 0.6f;
-    float g_VrBeamWorldGlowSize = 12.f;
+    float g_VrBeamWorldCore = 0.35f;
+    float g_VrBeamWorldGlow = 0.3f;
+    float g_VrBeamWorldGlowSize = 10.f;
     float g_VrBeamWorldHaze = 0.8f;
     float g_VrBeamWorldHazeCm = 40.f;
     float g_VrBeamWorldDust = 1.f;
