@@ -18099,6 +18099,52 @@ void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int 
         m_VR->QueueViewmodelDraws(false);
 }
 
+// A model drawn with `move` (world to world, 3x4 rows) on every bone.
+static void DrawFlyingPickup(void* ecx, void* state, const ModelRenderInfo_t& info, void* bones, const float move[12])
+{
+    static float s_bones[4][kMaxStudioBones][12];   // the queued draw may read them after this returns
+    static std::atomic<unsigned> s_slot{ 0 };
+    static float s_world[4][12];
+    if (!Hooks::hkDrawModelExecute.fOriginal || !state)
+        return;
+    auto moved = [&](const float* b, float* out) {
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c)
+                out[r * 4 + c] = move[r * 4] * b[c] + move[r * 4 + 1] * b[4 + c] + move[r * 4 + 2] * b[8 + c]
+                    + (c == 3 ? move[r * 4 + 3] : 0.f);
+    };
+    BMVR_TRY
+    {
+        const unsigned slot = s_slot.fetch_add(1, std::memory_order_relaxed) % 4;
+        const unsigned char* hdr = reinterpret_cast<const DrawModelStateLite*>(state)->studioHdr;
+        const int n = hdr ? *reinterpret_cast<const int*>(hdr + kStudioHdrNumBones) : 0;
+        void* draw = bones;
+        if (bones && n > 0 && n <= kMaxStudioBones)
+        {
+            for (int i = 0; i < n; ++i)
+                moved(static_cast<const float*>(bones) + i * 12, s_bones[slot][i]);
+            draw = s_bones[slot];
+        }
+        ModelRenderInfo_t di = info;
+        const Vector o = info.origin;
+        di.origin = Vector(move[0] * o.x + move[1] * o.y + move[2] * o.z + move[3],
+            move[4] * o.x + move[5] * o.y + move[6] * o.z + move[7],
+            move[8] * o.x + move[9] * o.y + move[10] * o.z + move[11]);
+        if (info.pModelToWorld)
+        {
+            moved(reinterpret_cast<const float*>(info.pModelToWorld), s_world[slot]);
+            di.pModelToWorld = reinterpret_cast<const matrix3x4_t*>(s_world[slot]);
+        }
+        Hooks::hkDrawModelExecute.fOriginal(ecx, state, di, draw);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        static int s_logs;
+        if (s_logs++ < 4)
+            Game::logMsg("Pickup flight: draw fault, entity %d", info.entity_index);
+    }
+}
+
 void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, const ModelRenderInfo_t& info, void* pCustomBoneToWorld)
 {
     (void)edx;
@@ -18995,6 +19041,14 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 ++s_scaleLog;
             }
         }
+    }
+
+    // An item on its way to the hand (vr_pickup.cpp).
+    float flight[12];
+    if (!isViewmodel && m_VR && entityIndex > 0 && m_VR->PickupFlightMove(entityIndex, flight))
+    {
+        DrawFlyingPickup(ecx, state, info, pCustomBoneToWorld, flight);
+        return;
     }
 
     if (hkDrawModelExecute.fOriginal)
@@ -20872,6 +20926,8 @@ void Hooks::EnsureWeaponShootOriginHooks()
     hookServerFn(hkSnarkThrow, Offsets::kSnarkThrow_Server, "558BEC83EC3C53578B7D088BD9",
         &dSnarkThrow, "server snark throw");
     BodyRadius::Install(server);
+    hookServerFn(hkPickupTouch, Offsets::kCBasePickup_PickupTouch_Server, "558BEC568BF180BEE0040000",
+        &dPickupTouch, "server item touch (walk-over pickup)");
     hookServerFn(hkSnarkPlace, Offsets::kSnarkPlace_Server, "558BEC83EC18538B5D1485DB",
         &dSnarkPlace, "server snark placement");
     hookServerFn(hkShouldSwitchWeapon, Offsets::kSpRules_FShouldSwitchWeapon_Server, "558BEC56578B7D0C8BCF8B078B8018040000",
@@ -23919,6 +23975,16 @@ void Hooks::ApplyAutoSwitchPatches()
         FlushInstructionCache(GetCurrentProcess(), t.p, 1);
         Game::logMsg("%s auto-switch %s", t.what, t.gameDefault ? "on (game default)" : "off");
     }
+}
+
+// An item touched. With "Pick up items by: Grabbing" the player walking over it is no touch (vr_pickup.cpp).
+void __fastcall Hooks::dPickupTouch(void* item, void* edx, void* other)
+{
+    (void)edx;
+    if (m_VR && m_VR->BlockWalkOverPickup(item, other))
+        return;
+    if (hkPickupTouch.fOriginal)
+        hkPickupTouch.fOriginal(item, other);
 }
 
 bool __cdecl Hooks::dSnarkPlace(void* snark, Vector* pos, QAngle* ang, void* owner)

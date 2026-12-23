@@ -288,7 +288,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
     std::vector<const void*> npcs;
     m_PickupCands.clear();
     const bool wantProps = bmvr::g_WeaponCollision;
-    const bool wantPickups = bmvr::g_PickupPointing;
+    const bool wantPickups = bmvr::PickupGrabOn();
     m_PushGroundIndex = -1;
     m_PushFeetValid = false;
     if ((wantProps || wantPickups) && m_IsVREnabled && m_Game && m_Game->m_ClientEntityList && m_Game->m_EngineClient

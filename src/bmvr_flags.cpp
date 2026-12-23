@@ -233,7 +233,7 @@ namespace bmvr
     bool g_TwoHandHoldWhileGrip = true;
     bool g_TwoHandGripToggle = false;
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
-    bool g_PickupPointing = false;    // player row, off; the setup wizard asks (user 2026-12-22)
+    float g_PickupMode = 0.f;         // player row and setup page: 0 grab, 1 walk over, 2 both (user 2026-12-23)
     bool g_PickupCarryGlow = false;   // player row, off (user 2026-12-13)
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;
@@ -1523,8 +1523,12 @@ namespace bmvr
                 g_TwoHandGripToggle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponCollision") == 0)
                 g_WeaponCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "PickupPointing") == 0)
-                g_PickupPointing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PickupMode") == 0)
+            {
+                const int v = atoi(val);
+                if (v >= 0 && v <= 2)
+                    g_PickupMode = static_cast<float>(v);
+            }
             else if (std::strcmp(n, "PickupCarryGlow") == 0)
                 g_PickupCarryGlow = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWallHaptics") == 0 || std::strcmp(n, "GunWallBlock") == 0)

@@ -226,6 +226,7 @@ public:
     static inline Hook<tWeaponCanSwitchTo> hkWeaponCanSwitchTo;
     static inline Hook<tSwitchToNextBestWeapon> hkSwitchToNextBestWeapon;
     static inline Hook<tGrenadeThrowPosition> hkSnarkPlace;
+    static inline Hook<void(__thiscall*)(void*, void*)> hkPickupTouch;
     static inline Hook<tProjectileCreate> hkProjectileCreate;
     static inline Hook<tGetAttachmentVec> hkGetAttachmentVec;
     static inline Hook<tFormatViewModelAttachment> hkFormatViewModelAttachment;
@@ -331,6 +332,7 @@ public:
     static void __fastcall dClientGetShootAngles(void* ecx, void* edx, QAngle* out);
     static void* __cdecl dGrenadeCreate(int type, Vector* velocity, void* angImpulse, void* owner, void* thrower, int mode);
     static void __fastcall dSnarkThrow(void* weapon, void* edx, void* owner, float fspeed, float uspeed);
+    static void __fastcall dPickupTouch(void* item, void* edx, void* other);
     static bool __cdecl dSnarkPlace(void* snark, Vector* pos, QAngle* ang, void* owner);
     static bool __fastcall dShouldSwitchWeapon(void* rules, void* edx, void* player, void* weapon);
     static bool __fastcall dSwitchToNextBestWeapon(void* player, void* edx, void* current);

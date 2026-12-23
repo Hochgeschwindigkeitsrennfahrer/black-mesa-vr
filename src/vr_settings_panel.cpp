@@ -645,8 +645,8 @@ namespace
             // The developer rows (size, gun hand, roll) only show with "Show developer rows";
             // the tab reset covers them.
             { "HANDS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // Point at an item in reach: it glows, Use takes it (vr_pickup.cpp, user 2026-12-13).
-            { "Point to pick up items", RowKind::Toggle, "PickupPointing", &bmvr::g_PickupPointing, nullptr, 0, 0, 0, nullptr },
+            // Grab: point at an item in reach, it glows, Use makes it fly to the hand (vr_pickup.cpp, user 2026-12-23).
+            { "Pick up items by", RowKind::Choice, "PickupMode", nullptr, &bmvr::g_PickupMode, 1.f, 0.f, 2.f, "Grabbing|Walking over|Both" },
             // Props you can carry glow too when pointed at (off; user 2026-12-13).
             { "Highlight props you can carry", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
             // Gloves are always built from the installed game's own first-person arms.
@@ -2669,7 +2669,7 @@ namespace
         { kWizComfort, "FollowScriptedCamera", "On: cutscenes that move the camera move your view too.\nTry off if those scenes feel bad." },
         { kWizComfort, "MenuRoomFront", "On: the main and pause menu open at the front of\nyour play area. Off: they open where you are looking." },
         { kWizGuns, "AimMarker", "Shows where your gun points. Each style above sets its own;\nchange it here if you like." },
-        { kWizGuns, "PickupPointing", "Point a free hand at an item: it glows, and Use takes it.\nWalking over items still picks them up too." },
+        { kWizGuns, "PickupMode", "Grabbing: point a free hand at an item until it glows, press\nUse and it flies to you. Walking over: as in the flat game." },
         { kWizControls, "Preset", "Ready-made button layouts." },
     };
     // Choice cards; `lines` split at '\n'.

@@ -2122,7 +2122,7 @@ bool BmVrGloves::DrawForEye(
     // in quickly and out where it was (taken, or the hand moved off).
     static_assert(VrHandRendererD3D9::kGhostMeshBase + ReloadGhost::kCount <= VrHandRendererD3D9::kPickupMeshBase,
         "reload guide mesh slots run into the pickup highlight's");
-    if (g_Game && g_Game->m_VR && bmvr::g_PickupPointing)
+    if (g_Game && g_Game->m_VR && bmvr::PickupGrabOn())
     {
         VR::PickupGlow glows[2];
         if (g_Game->m_VR->PickupGlowForDraw(glows))

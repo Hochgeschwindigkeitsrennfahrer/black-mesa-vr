@@ -2350,7 +2350,7 @@ public:
     // Items in reach (vr_pickup.cpp): a hand that can pick up points at an
     // ammo box / health kit / battery / weapon lying around; it glows as the
     // reload guides do and Use takes it (the item's own touch, as walking over
-    // it). PickupPointing row. Game thread; the glow is read by the draw.
+    // it). PickupMode row. Game thread; the glow is read by the draw.
     struct PickupCand
     {
         const void* client = nullptr;
@@ -2400,6 +2400,31 @@ public:
         DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
     };
     bool PickupGlowForDraw(PickupGlow out[2]) const;
+    // The item the hand called flies to it, then its touch runs (user 2026-12-23). Only what is drawn moves: the
+    // entity stays where it lies until it is taken, so a level change or a refusal on the way loses nothing.
+    struct PickupFlight
+    {
+        enum State { kNone, kOut, kArrived, kBack };
+        int state = kNone;
+        int index = 0;
+        double startMs = 0.0, durMs = 0.0;   // of this state
+        Vector from{}, to{};                 // the item's centre where it lies, the palm
+        float move[12]{};                    // world to world, 3x4 rows: from there to where it is drawn
+    };
+    void UpdatePickupFlight(int s, bool handValid, const Vector& palm);
+    // The matrix for a flying item's bones; false for everything else. Any thread.
+    bool PickupFlightMove(int entityIndex, float out[12]) const;
+    PickupFlight m_PickupFlight[2];           // written by the game thread under m_PickupMutex
+    std::atomic<int> m_PickupFlightEnt[2]{};  // 0 = none
+    // False when the game would leave it lying now (full health, full ammo, switched off).
+    bool PickupWouldTake(void* server, int touchOff) const;
+    // Walking over it while the row says grabbing (Hooks::dPickupTouch).
+    bool BlockWalkOverPickup(void* item, void* other) const;
+    // Has the player left the spot where the map (a load, a teleport) put them? Maps lay the starting guns there.
+    void NotePickupWalk(const Vector& body);
+    Vector m_PickupStart{}, m_PickupBody{};
+    float m_PickupClock = 0.f;
+    bool m_PickupWalked = false;
     mutable std::mutex m_PickupMutex;
     PickupGlow m_PickupGlow[2];             // [0] off hand, [1] gun hand; under m_PickupMutex
     std::atomic<int> m_PickupTarget[2]{};   // entity index per hand ([0] off, [1] gun hand)
@@ -2410,10 +2435,12 @@ public:
     std::atomic<int> m_PickupSuppressIndex{ 0 };
     std::atomic<DWORD> m_PickupSuppressMs{ 0 };
     void EndPickupGlowNow(int hand);
-    std::atomic<int> m_PickupRequestIndex{ 0 };
-    std::atomic<bool> m_PickupRequestLeft{ false };
-    std::atomic<uint32_t> m_PickupRequestSeq{ 0 };
-    uint32_t m_PickupDoneSeq = 0;
+    std::atomic<int> m_PickupRequest[2]{};    // an item that arrived at that hand: the server's to take, 0 = none
+    std::atomic<int> m_PickupResult[2]{};     // 0 waiting, 1 taken, 2 left
+    void TakePickup(void* player, int index, int s);
+    // The last item the game left lying, and the player's health / armour / ammo then: not lit until those change.
+    int m_PickupLeftIndex = 0;
+    uint32_t m_PickupLeftPlayer = 0;
     // A Use press on a lit carriable prop: the server's PlayerUse on that
     // press Uses this prop instead of what it finds itself (Hooks::dPlayerUse).
     std::atomic<int> m_CarryRequestIndex{ 0 };
