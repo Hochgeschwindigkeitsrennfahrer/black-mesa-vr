@@ -1618,6 +1618,7 @@ public:
         bool leverDraw = false;
         LeverChain chain;          // its handle on the pivot, from the server's last tick
         float leverAng = 0.f;      // the pivot angle the hand holds it at, at this tick
+        float leverAlong = 0.f;    // Xen stick: held this far along the stick from its grip point (units, + = to the tip)
         float leverLag = 0.f;      // log: the most the server's angle was behind that
         Vector leverAxis{}, leverLine{};   // world axis of the turn; the line the fist closes round now
         bool tram = false;         // a rail tram's speed lever (vr_tram.cpp; lever is set too): drawn from the tram as drawn

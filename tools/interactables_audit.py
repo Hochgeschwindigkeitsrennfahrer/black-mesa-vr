@@ -830,11 +830,15 @@ class Map:
             if d.get('classname') != 'func_door_rotating':
                 continue
             bb = self.brush(d)
-            if not bb or max(max(abs(v) for v in bb[0]), max(abs(v) for v in bb[1])) >= 40:
+            if not bb:
                 continue
             kids = self.children.get((d.get('targetname') or '#').lower(), [])
             kids = [k for k in kids if k.get('model', '').lower().endswith('.mdl')]
             if not kids:
+                continue
+            # A whole door is bigger, unless it carries a known lever handle.
+            if (max(max(abs(v) for v in bb[0]), max(abs(v) for v in bb[1])) >= 40
+                    and not any(k['model'].lower().split('/')[-1] in self.lever_tab for k in kids)):
                 continue
             o = vec(d.get('origin'))
             sf = int(d.get('spawnflags', '0') or 0)

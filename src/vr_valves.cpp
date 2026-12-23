@@ -80,6 +80,13 @@ namespace
         return p;
     }
 
+    // The held point moved along the bar (a Xen stick is held anywhere on its red handle).
+    void SlideGrip(LeverChain& c, float along)
+    {
+        for (int k = 0; k < 3; ++k)
+            c.gripL[k] += c.barL[k] * along;
+    }
+
     struct ValveInfo
     {
         LeverChain chain;    // lever with a handle prop on a pivot
@@ -643,6 +650,7 @@ namespace
     // of the open cabinet (handle: 12x2x14, to 15 units out). Measured 2026-12-17.
     constexpr const char* kLeverCover = "faf_lever_cover.mdl";
     constexpr float kLeverCoverHu = 48.f;   // cover's origin this close to the pivot (30..31 in the maps)
+    constexpr float kXenGripDown = 0.35f; // a Xen stick's red handle: from its grip point this share of the arm down
     constexpr float kStickGripIn = 3.f;   // fist centre this far further in from the stick's grip point (units, drawn)
 
     // Physical doors (DoorsByHand(), first pass 2026-12-18): prop_door_rotating
@@ -2759,12 +2767,13 @@ void VR::PhysicalValveServerTick(void* player)
             }
             else
             {
-                // Small pivot with a model on it (a whole door is bigger).
+                // Small pivot with a model on it (a whole door is bigger), or any size with a known
+                // lever handle on it (Blue Shift's fence gate and ladder levers: hinge brushes of 42-44 u).
                 uint32_t childHandle = 0xFFFFFFFFu;
                 float ext = 0.f;
                 for (int k = 0; k < 3; ++k)
                     ext = std::max(ext, std::max(fabsf(mn[k]), fabsf(mx[k])));
-                if (ext < 40.f && ReadBytes(ent, FieldOf(map, "m_hMoveChild", 13), &childHandle, 4) && childHandle != 0xFFFFFFFFu)
+                if ((ext < 40.f || LeverChildOf(m_Game, ent, map)) && ReadBytes(ent, FieldOf(map, "m_hMoveChild", 13), &childHandle, 4) && childHandle != 0xFFFFFFFFu)
                 {
                     int flags = 0;
                     ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4);
@@ -4500,6 +4509,12 @@ void VR::PhysicalValveStep()
         const ValvePin& other = m_ValvePin[1 - h];
         return gunPose.Reach(world[h], other.valid && other.gun ? other.gunHandle : -1, handle, local);
     };
+    // How far a hand is from a lever's handle: its grip point; a Xen stick is
+    // held anywhere on its red handle (along: where, from the grip point).
+    auto leverDist = [](const ValveInfo& v, const Vector& hand, float& along) {
+        along = v.xen ? std::clamp((hand - v.grip).Dot(v.bar), -kXenGripDown * v.radius, kStickGripIn) : 0.f;
+        return (hand - (v.grip + v.bar * along)).Length();
+    };
     auto touching = [&](const ValveInfo& v, const Vector& hand) {
         if (v.door)
         {
@@ -4507,11 +4522,14 @@ void VR::PhysicalValveStep()
             doorNearSide(v, hand, dist);
             return dist < kDoorGrabHu;
         }
-        // Lever: a small zone round the handle's grip point only.
+        // Lever: a small zone round the handle's grip point (a Xen stick: its red handle) only.
         if (v.xen && !bmvr::g_XenLeverGrab)
             return false;
         if (v.lever && !v.tram)
-            return (hand - v.grip).LengthSqr() < kLeverGrabHu * kLeverGrabHu;
+        {
+            float at = 0.f;
+            return leverDist(v, hand, at) < kLeverGrabHu;
+        }
         float radius = 0.f, along = 0.f;
         planeDir(v, hand, radius, along);
         // Knob: anywhere on it (the wrist turns it, not the hand round the hub).
@@ -4684,6 +4702,7 @@ void VR::PhysicalValveStep()
                     // glove ran ahead of the handle, which the game draws ~0.1 s behind: a fast
                     // pull put the hand through it (user 2026-12-22).
                     pin.chain = v->chain;
+                    SlideGrip(pin.chain, pin.leverAlong);
                     pin.leverAxis = v->axis;
                     pin.pivot = v->origin;
                     pin.leverLag = std::max(pin.leverLag, fabsf(pin.leverAng - v->chain.deg));
@@ -4707,14 +4726,14 @@ void VR::PhysicalValveStep()
                     // to turn about the wrong point). Log how far that copy was off.
                     static float s_driftMax = 0.f;
                     static int s_driftLogs = 0;
-                    const float drift = (v->grip - pin.rim).Length();
+                    const float drift = (v->grip + v->bar * pin.leverAlong - pin.rim).Length();
                     if (drift > s_driftMax + 0.5f && s_driftLogs < 20)
                     {
                         ++s_driftLogs;
                         Game::logMsg("Lever: pivot %d turned grip point %.1f units off the handle's own (pos %.2f)", v->index, drift, v->pos);
                     }
                     s_driftMax = std::max(s_driftMax, drift);
-                    pin.rim = v->grip;
+                    pin.rim = v->grip + v->bar * pin.leverAlong;
                     // The handle frame from the handle prop's own axes (the grab-time
                     // arm / bar kept in its local coordinates), not turned about
                     // the door axis by us (user 2026-12-08: a breaker bar line
@@ -4794,7 +4813,7 @@ void VR::PhysicalValveStep()
             else
             {
                 if (buzz == pin.index)
-                    Buzz(bmvr::haptics::Ev::ValveLocked, role(h));   // locked: it does not give
+                    Buzz(v->xen && !v->locked ? bmvr::haptics::Ev::LeverBump : bmvr::haptics::Ev::ValveLocked, role(h));   // locked: it does not give; or thrown (a Xen stick knocks as from a bump)
                 if (v->tram)
                 {
                     // (Weaker than the clunk still playing: SendHaptic drops it.)
@@ -4936,7 +4955,7 @@ void VR::PhysicalValveStep()
                 }
                 else if (v.lever)
                 {
-                    const float d = v.tram ? TramLever::HandDist(h) : (world[h] - v.grip).Length();
+                    const float d = v.tram ? TramLever::HandDist(h) : leverDist(v, world[h], along);
                     if (d < (v.gun ? 24.f : 48.f))
                     {
                         ++s_logs;
@@ -5045,6 +5064,8 @@ void VR::PhysicalValveStep()
                     }
                     pin.leverLine = at->bar;
                     pin.leverLag = 0.f;
+                    leverDist(*at, world[h], pin.leverAlong);
+                    pin.offset = pin.offset + at->bar * pin.leverAlong;
                     if (at->chain.ok)
                     {
                         // The chain must put the handle where the server has it.
@@ -5052,6 +5073,7 @@ void VR::PhysicalValveStep()
                         const float off = (p.grip - at->grip).Length(), square = p.bar.Dot(at->bar);
                         pin.leverDraw = off < 2.f && square > 0.95f;
                         pin.chain = at->chain;
+                        SlideGrip(pin.chain, pin.leverAlong);
                         pin.leverAng = at->chain.deg;
                         pin.leverAxis = at->axis;
                         // The other hand has it already: as that one holds it.
@@ -6967,7 +6989,7 @@ namespace
             float ext = 0.f;
             for (int k = 0; k < 3; ++k)
                 ext = std::max(ext, std::max(fabsf(mn[k]), fabsf(mx[k])));
-            if (ext < 40.f && ReadBytes(ent, FieldOf(map, "m_hMoveChild", 13), &childHandle, 4) && childHandle != 0xFFFFFFFFu)
+            if ((ext < 40.f || LeverChildOf(game, ent, map)) && ReadBytes(ent, FieldOf(map, "m_hMoveChild", 13), &childHandle, 4) && childHandle != 0xFFFFFFFFu)
                 pivots.push_back(Found{ i, at });
         }
         std::vector<int> out;
