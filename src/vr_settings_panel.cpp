@@ -1139,6 +1139,10 @@ namespace
             // (user 2026-12-08: the tuning sections had grown the left column and with it
             // every tab): the tab splits at the heading that best halves it.
             { "GLOWS & FLARES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // User 2026-12-23 (BetterVR 1.0.3's idea): sprites that swing when looking around.
+            { "Smoke faces you", RowKind::Toggle, "SpriteFace", &bmvr::g_SpriteFace, nullptr, 0, 0, 0, nullptr },
+            { "Smoke faces you from", RowKind::Number, "SpriteFaceFrom", nullptr, &bmvr::g_SpriteFaceFrom, 4.f, 4.f, 200.f, "%.0f u" },
+            { "Light glows face", RowKind::Choice, "GlowFaceMode", nullptr, &bmvr::g_GlowFaceMode, 1.f, 0.f, 1.f, "Each eye|Between the eyes" },
             { "Glow queries per eye", RowKind::Toggle, nullptr, &bmvr::g_PixelVisPerEye, nullptr, 0, 0, 0, nullptr },
             { "Glow through objects fix", RowKind::Toggle, nullptr, &bmvr::g_GlowCountDepthFix, nullptr, 0, 0, 0, nullptr },
             { "Flares on each eye's axis", RowKind::Toggle, nullptr, &bmvr::g_FlareEyeAxis, nullptr, 0, 0, 0, nullptr },

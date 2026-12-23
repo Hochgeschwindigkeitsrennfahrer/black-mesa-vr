@@ -636,6 +636,10 @@ namespace dxvk {
     void BmvrViewProjNormalsEnd(const float saved[12]);
     // Screen-aligned particles stay level with world up (see d3d9_device.cpp).
     bool BmvrParticleLevelBegin(float saved[28]);
+    // ... or face the player (SpriteFace). True: constants set, restore them;
+    // facing = the sprites are turned, no levelling on top.
+    bool BmvrSpriteFaceBegin(float saved[16], bool& facing);
+    void BmvrSpriteFaceEnd(const float saved[16]);
     // God ray mask drawn with the radial-depth PS (vr_godrays.h); End restores the game's PS.
     struct BmvrGodRaySaved {
       Com<D3D9PixelShader, false> ps;

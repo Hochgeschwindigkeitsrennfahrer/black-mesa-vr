@@ -544,6 +544,9 @@ namespace bmvr
     bool g_FlareLevel = true;
     bool g_SpriteLevel = true;
     bool g_ParticleLevel = true;
+    bool g_SpriteFace = false;
+    float g_SpriteFaceFrom = 24.f;
+    float g_GlowFaceMode = 0.f;
     bool g_ViewmodelFxCatchUp = true;
     bool g_LightCullEyeView = true;
     bool g_FlareSharedLayout = true;
@@ -1890,6 +1893,12 @@ namespace bmvr
                 g_FlareLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "SpriteLevel") == 0)
                 g_SpriteLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SpriteFace") == 0)
+                g_SpriteFace = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SpriteFaceFrom") == 0)
+                g_SpriteFaceFrom = (std::min)(200.f, (std::max)(4.f, static_cast<float>(std::atof(val))));
+            else if (std::strcmp(n, "GlowFaceMode") == 0)
+                g_GlowFaceMode = std::atof(val) >= 0.5 ? 1.f : 0.f;
             else if (std::strcmp(n, "ParticleLevel") == 0)
                 g_ParticleLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "FlareEyeAxis") == 0)
