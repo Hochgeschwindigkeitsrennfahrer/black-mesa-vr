@@ -178,6 +178,7 @@ namespace bmvr
     float g_PostCopySwapAlpha = 1.f;
     volatile unsigned long g_PostSwapArmThread = 0;
     volatile unsigned long g_FullOverwriteArmThread = 0;
+    bool g_SunShadowAlign = true;
     bool g_MsaaParticles1x = true;   // no-op while Msaa is 0
     float g_MsaaF = 0.f;
     bool g_AlphaToCoverage = true;   // no-op while Msaa is 0
@@ -1722,6 +1723,8 @@ namespace bmvr
                 g_LodBias = std::clamp(static_cast<float>(atof(val)), -1.f, 2.f);
             else if (std::strcmp(n, "AlphaToCoverage") == 0)
                 g_AlphaToCoverage = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SunShadowAlign") == 0)
+                g_SunShadowAlign = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MsaaParticles1x") == 0)
                 g_MsaaParticles1x = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MsaaPostSwitch") == 0)

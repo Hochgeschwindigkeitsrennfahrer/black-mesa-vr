@@ -86,6 +86,8 @@ namespace bmvr
               Kind::Float, 1.f, 4.f, nullptr, &g_ScopePipEvery },
             { "bmvr_scope_pip_coarse", "VR: scope picture test: shading rate (0 full, 1 2x2, 2 4x4)",
               Kind::Float, 0.f, 2.f, nullptr, &g_ScopePipCoarse },
+            { "bmvr_sun_shadow_align", "VR: sun shadows read the depth of their own pixel (0 = the game's own, lit lines right of and below objects)",
+              Kind::Bool, 0.f, 1.f, &g_SunShadowAlign, nullptr },
             { "bmvr_scope_pip_msaa", "VR: scope picture test: eye MSAA in the scope view too",
               Kind::Bool, 0.f, 1.f, &g_ScopePipMsaa, nullptr },
             { "bmvr_scope_pip_start_cm", "VR: scope picture test: mode 1 starts fading in with the lens this many cm from the nearest eye",

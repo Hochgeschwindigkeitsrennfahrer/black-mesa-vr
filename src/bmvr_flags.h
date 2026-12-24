@@ -249,6 +249,7 @@ namespace bmvr
     extern bool g_RefractOncePerEye; // RefractOncePerEye (default true): glass refraction copied once per eye
     extern float g_RefractCopiesPerEye; // RefractCopiesPerEye (1..20, default 18): copies per eye RefractOncePerEye lets through
     extern float g_MsaaF;           // VR panel copy of g_Msaa (0/2/4); applied live by recreating the eyes
+    extern bool g_SunShadowAlign; // SunShadowAlign (default true): the sun shadow gather reads the depth of its own pixel
     extern bool g_MsaaParticles1x; // MsaaParticles1x (default true, needs Msaa): particles drawn last, on the 1x resolve (the gun too in frames with particles)
     extern bool g_MsaaPostSwitch;   // MsaaPostSwitch (default true): post chain on the 1x resolve
     // PostCopySwap (default true, panel DEBUG > LIGHTS & FRAME): the post chain's

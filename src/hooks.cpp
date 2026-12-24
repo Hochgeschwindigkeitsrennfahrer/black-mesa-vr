@@ -21281,6 +21281,17 @@ void __fastcall Hooks::dDrawScreenSpaceRectangleBody(void* ecx, void* edx, IMate
         srcX1 = static_cast<float>(origSrcW) - 1.f;
         srcY1 = static_cast<float>(origSrcH) - 1.f;
     }
+    // The game draws the sun shadow gather (__csmshadowbuffer*) with a source rect of
+    // 0..size-2 on a target of the same size, so the depth it reads drifts from 0 to 1 pixel
+    // towards the right and bottom: ground next to an object got the object's sun value.
+    // 0..size-1 maps every pixel onto itself.
+    if (bmvr::g_SunShadowAlign && srcX0 == 0.f && srcY0 == 0.f && width == srcWidth && height == srcHeight
+        && srcX1 == static_cast<float>(srcWidth) - 2.f && srcY1 == static_cast<float>(srcHeight) - 2.f
+        && std::strncmp(matName, "__csmshadowbuffer", 17) == 0)
+    {
+        srcX1 += 1.f;
+        srcY1 += 1.f;
+    }
     static int s_dssrLog;
     static int s_stereoDssrLog;
     static char s_seen[24][80];
