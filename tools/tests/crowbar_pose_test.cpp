@@ -2,10 +2,8 @@
 //   tools/tests/run_crowbar_pose_test.sh [source.cpp]
 // The real functions, cut out of the source by the script, against simple solids (boxes, swept as the engine does it).
 // A still hand has to give a still bar; the bar goes along with a moving hand or a walking player without trailing;
-// it never ends up inside something. Also by hand:  crowbar_pose_test [scene|-1] [mode 0 new, 1 hybrid, 2 old] [dump]
-//   -6 <mode> <count> <first> [us per trace] = random scenes, "Collision search" New against As before, frame by frame;
-//   (NUDGE=0.02: instead As before against itself with the hand that much higher = how much any difference grows);
-//   -7 the same for a free hand; -2 = moving cases, -9 <mode> <count> <first> = random scenes (LIST=1 names the ones that do not settle, DET=1 frames).
+// it never ends up inside something. Also by hand:  crowbar_pose_test [scene|-1] [mode 0] [dump]
+//   -2 = moving cases, -9 <mode> <count> <first> = random scenes (LIST=1 names the ones that do not settle, DET=1 frames).
 #include "sdk/vector.h"
 #include <vector>
 #include <cstdio>
@@ -58,7 +56,7 @@ struct Game{Eng*m_EngineTrace;C_BaseEntity*GetLocalPlayerEntity(){return nullptr
  static bool verbose;template<class...A>static void logMsg(const char*f,A...a){if(verbose){printf(f,a...);puts("");}}};
 bool Game::verbose=false;
 constexpr unsigned kGunWallMask=1;
-namespace bmvr{float g_CrowbarCollisionMode=0,g_CollisionSearch=0,g_CollisionSearchMs=1;bool g_CollisionSearchHands=true;}
+namespace bmvr{float g_CollisionSearchMs=1;bool g_CollisionSearchHands=true;}
 struct CollisionDebug{struct Sweep{Vector s,e;float half;int kind;Vector hitPos,hitNormal;};enum{StartSolid,Hit,Clear};static constexpr int kMaxSweeps=96;Sweep sweeps[96];int count=0;};
 struct VR{
  Eng eng;Game game{&eng};Game*m_Game=&game;
@@ -110,7 +108,7 @@ struct Res{float hj=0,hmax=0,tj=0,tmax=0,aj=0,range=0,off=0,ang=0;int held=0,hoo
 static bool g_dump=false,g_quiet=false;static int g_fail=0;
 static void Check(bool ok,const char*what,const char*name,float v){if(!ok){g_fail++;printf("FAIL %s: %s (%.3f)\n",name,what,v);}}
 static Res Run(const Scene&sc,int mode,float tremor,double hz=120,double T=4,double settle=2){
- g_world.clear();sc.world();bmvr::g_CrowbarCollisionMode=(float)mode;VR vr;std::mt19937 rng(7);std::normal_distribution<float>g(0,1);Res r;g_now+=100;double t0=g_now;
+ g_world.clear();sc.world();VR vr;std::mt19937 rng(7);std::normal_distribution<float>g(0,1);Res r;g_now+=100;double t0=g_now;
  Vector lp,lt,ld,lcp,lct;Vector lo(1e9f,1e9f,1e9f),hi=lo*-1.f;bool have=false;
  for(int i=0;i<T*hz;i++){double t=i/hz;g_now=t0+t;Pose q=sc.pose(t);
   if(tremor>0){Vector n;for(int k=0;k<3;k++)n[k]=tremor*(0.03f*sinf(6.283f*(8.3f+k*0.9f)*t+k)+0.02f*sinf(6.283f*(4.1f+k*0.7f)*t+2*k)+0.004f*g(rng));q.p+=n;
@@ -134,7 +132,7 @@ struct MScene{const char*name;std::function<void()>world;Pose at;Vector vel;Vect
 // steady motion along the surface(s): the drawn hand should go along at the same speed
 static float g_lag,g_step;
 static void Move(const MScene&m,int mode,float tremor,double hz){
- g_world.clear();m.world();bmvr::g_CrowbarCollisionMode=(float)mode;VR vr;std::mt19937 rng(7);std::normal_distribution<float>g(0,1);g_now+=100;double t0=g_now;
+ g_world.clear();m.world();VR vr;std::mt19937 rng(7);std::normal_distribution<float>g(0,1);g_now+=100;double t0=g_now;
  Vector v=m.vel;float sp=v.Length();Vector dir=sp>0?N(v):Vector(0,0,0);float lagSum=0,lagMax=0,stepMax=0,rough=0,angSum=0;int n=0,held=0,still=0;Vector lp;bool have=false;float lag0=0;Vector ltip;float tipStep=0;
  double push=0.6,T=push+0.6+2.5;
  for(int i=0;i<T*hz;i++){double t=i/hz;g_now=t0+t;Pose q=m.at;Vector ch=m.chest;float in=std::clamp((float)(t/push),0.f,1.f);
@@ -150,50 +148,6 @@ static void Move(const MScene&m,int mode,float tremor,double hz){
  if(!g_quiet)printf("  %-34s %-7s %5.0f u/s | lag %.2f (max %.2f) | jerk per frame %.3f (max %.2f, tip %.2f) | stands still %.0f%% | ang %.1f held %.0f%%\n",m.name,mode==0?"new":mode==1?"hybrid":"old",sp,lagSum/n,lagMax,rough/(n-1),stepMax,tipStep,100.f*still/(n-1),angSum/n,100.f*held/n);}
 // New against As before on the same hand movement, each going its own way from frame to frame. usPerTrace > 0: the time
 // limit counts, so many us a trace, and only New's end pose has to be the same (the hand stands still for the last part).
-static int Compare(bool hands,int mode,int count,int first,double usPerTrace){
- std::mt19937 r;auto u=[&](float a,float b){return a+(b-a)*(float)(r()%100000)/1e5f;};
- std::vector<float>step,dp,da,dt,tr[2];long inside[2]{},through[2]{};int cases=0,frames=0,late=0,lateIn=0,off=0;float worst=0;int worstI=-1;double jit[2]{},worstJ[2]{};float lag=0;
- const char*kinds[]={"slow","reach","fast","swing"};
- for(int i=first;i<first+count;i++){r.seed(5000+i);g_world.clear();bmvr::g_CrowbarCollisionMode=(float)mode;const int nb=1+r()%4;Vector ch(-14,6,60);
-  for(int b=0;b<nb;b++){int ty=r()%5;Vector c(u(12,40),u(-15,15),u(25,60));float yaw=(r()%3)?u(-45,45):0;
-   if(ty==0)BoxBrush(Vector(u(35,60),0,50),Vector(10,200,200),yaw*0.5f);else if(ty==1)BoxBrush(c,Vector(u(0.5f,2),u(0.5f,2),200),yaw);else if(ty==2)BoxBrush(c,Vector(u(0.5f,2),100,u(0.5f,2)),yaw*0.6f);
-   else if(ty==3)BoxBrush(Vector(20,0,u(5,20)),Vector(200,200,10));else BoxBrush(c,Vector(u(3,10),u(3,10),u(3,10)),yaw);}
-  const int kind=r()%4;const double leg=kind==0?1.2:kind==1?0.5:kind==2?0.2:0.09;const bool tremor=r()%2;
-  Pose way[5];for(auto&w:way){w.d=N(Vector(u(0.2f,1),u(-0.7f,0.7f),u(-0.8f,0.9f)));w.c=N(Vector(u(-1,1),u(-1,1),u(-1,1)));w.p=Vector(u(-2,24),u(-14,14),u(28,60));}way[0].p.x=u(-6,2);
-  auto poseAt=[&](double t){int k=std::min(3,(int)(t/leg));Pose q=t>=4*leg?way[4]:Mix(way[k],way[k+1],(float)(t/leg-k));
-   if(tremor)for(int k2=0;k2<3;k2++){q.p[k2]+=0.03f*sinf(6.283f*(8.3f+k2*0.9f)*t+k2)+0.02f*sinf(6.283f*(4.1f+k2*0.7f)*t+2*k2);q.d[k2]+=0.0025f*sinf(6.283f*(9.1f+k2*0.8f)*t+k2*1.7f);}q.d=N(q.d);return q;};
-  auto handAt=[&](const Pose&q,float curl){Vector z=N(q.d),y=N(q.c-z*q.c.Dot(z)),x=CrossProduct(y,z);Vector j[16];j[0]=z*-1.5f;
-   for(int f=0;f<5;f++){float s=(f-2.f)*0.8f;Vector base=j[0]+z*(f?3.6f:1.5f)+x*s;Vector dir=N(z*cosf(curl)-y*sinf(curl)+x*(f?0.f:-0.7f));for(int k=0;k<3;k++)j[1+3*f+k]=base+dir*(k*1.1f);}
-   VR::HandShape h;VR::HandShapeFromJoints(j,h);return h;};
-  {VR v;Pose q=poseAt(0);if(hands){auto h=handAt(q,0.3f);bool in=false;for(int k=0;k<h.n;k++){Ray_t ry;CGameTrace t;float e=h.half[k];ry.Init(q.p+h.at[k],q.p+h.at[k],Vector(-e,-e,-e),Vector(e,e,e));DoTrace(ry,&t);in|=t.startsolid;}if(in||v.ArmBlocked(ch,q.p+h.at[0],1))continue;}
-   else{Vector td;float tl;auto sh=Shape(q,mode,td,tl);if(v.WeaponShapeHit(sh,q.p,Vector(0,0,1),0,nullptr,nullptr,nullptr)||v.ArmBlocked(ch,q.p+sh.palm,1))continue;}}
-  cases++;g_now+=100;const double t0=g_now;std::vector<Vector>P[2],D[2];std::vector<char>H[2];float reach=1;
-  for(int s=0;s<2;s++){VR vr;VR::HandProxy hp;bool was=false,have=false;Vector ld;const float nudge=getenv("NUDGE")?(float)atof(getenv("NUDGE")):0.f;bmvr::g_CollisionSearch=s&&!nudge?0.f:1.f;Vector lp;
-   for(int j=0;j<120*(4*leg+0.7);j++){double t=j/120.0;g_now=t0+t;g_us=0;g_usPerTrace=usPerTrace;Pose q=poseAt(t);if(s)q.p.z+=nudge;Vector p,d,n(0,0,0);bool h;int used=0;vr.m_WallTraceCount=0;vr.m_SearchLate=false;
-    if(hands){auto shp=handAt(q,0.3f+0.9f*(float)(0.5-0.5*cos(t*4)));h=vr.StepHandProxy(q.p,shp,ch,39.37f,n,hp);used=vr.m_WallTraceCount;p=hp.p;d=N(q.d);
-     bool in=false;for(int k=0;k<shp.n&&!in;k++){Ray_t ry;CGameTrace tr1;float e=std::max(0.02f,shp.half[k]-0.15f);ry.Init(p+shp.at[k],p+shp.at[k],Vector(-e,-e,-e),Vector(e,e,e));DoTrace(ry,&tr1);in=tr1.startsolid;}inside[s]+=in;}
-    else{Vector td;float tl;auto sh=Shape(q,mode,td,tl);VR same=vr;h=vr.SolidPoseStep(td,sh,q.p,td,ch,39.37f,p,d,n);used=vr.m_WallTraceCount;reach=tl;
-     if(s&&usPerTrace==0&&!nudge){ // one step from the same state
-      bmvr::g_CollisionSearch=1;Vector p2,d2,n2(0,0,0);const bool h2=same.SolidPoseStep(td,sh,q.p,td,ch,39.37f,p2,d2,n2);bmvr::g_CollisionSearch=0;if(h||h2){const float e=h!=h2?99.f:(p-p2).Length()+tl*(d-d2).Length();step.push_back(e);
-       if(e>0.001f&&getenv("STEP"))printf("  case %d t%.3f %s apart %.4f held %d %d hooked %d %d n(%.2f %.2f %.2f) (%.2f %.2f %.2f) off %.2f glide %d %d arm %d %d\n",i,t,kinds[kind],e,h,h2,vr.m_SolidPoseHooked,same.m_SolidPoseHooked,n.x,n.y,n.z,n2.x,n2.y,n2.z,(p2-q.p).Length(),vr.m_SolidPoseGlide,same.m_SolidPoseGlide,vr.m_SolidPoseArmSince!=0,same.m_SolidPoseArmSince!=0);}}if(!h){p=q.p;d=td;}
-     if(!vr.m_SolidPoseGlide&&!vr.m_SolidPoseStuckMs){const WeaponPlace at(td,p,d);auto s2=sh;for(int z=0;z<s2.n;z++)s2.half[z]=std::max(0.02f,s2.half[z]-0.15f);const bool in=vr.WeaponShapeHit(s2,p,at.axis,at.deg,nullptr,nullptr,nullptr,-1,0x3fffffffu)!=0;inside[s]+=in;
-      // Out of time: into something it was not in. Straight from the last pose to this one: through something (round a corner too).
-      if(s&&vr.m_SearchLate&&in&&!was)lateIn++;was=in;
-      if(have&&h)for(int z=1;z<8&&!in;z++){Vector dz=N(ld+(d-ld)*(z/8.f));const WeaponPlace az(td,lp+(p-lp)*(z/8.f),dz);if(vr.WeaponShapeHit(s2,az.p,az.axis,az.deg,nullptr,nullptr,nullptr,-1,0x3fffffffu)){through[s]++;break;}}have=true;}else have=false;ld=d;}
-    tr[s].push_back((float)used);if(s&&vr.m_SearchLate)late++;P[s].push_back(p);D[s].push_back(d);H[s].push_back(h);
-    // The last quarter second: a still hand, a still bar.
-    if(!tremor&&t>4*leg+0.45){float m=(p-P[s][P[s].size()-2]).Length();jit[s]+=m;worstJ[s]=std::max(worstJ[s],(double)m);}lp=p;}}
-  float wc=0;for(size_t j=0;j<P[0].size();j++){float a=(P[0][j]-P[1][j]).Length(),b=acosf(std::clamp(D[0][j].Dot(D[1][j]),-1.f,1.f))*57.3f,c=((P[0][j]+D[0][j]*reach)-(P[1][j]+D[1][j]*reach)).Length();
-   if(usPerTrace>0&&j+1<P[0].size()){lag=std::max(lag,a);continue;}
-   if(H[0][j]||H[1][j]){dp.push_back(a);da.push_back(b);dt.push_back(c);}frames++;wc=std::max(wc,std::max(a,c));}
-  if(wc>0.1f){off++;if(getenv("LIST"))printf("  case %d %s max %.2f\n",i,kinds[kind],wc);}if(wc>worst){worst=wc;worstI=i;}}
- auto q=[](std::vector<float>&v,double p){if(v.empty())return 0.f;std::sort(v.begin(),v.end());return v[std::min(v.size()-1,(size_t)(v.size()*p))];};
- printf("%s, new against as before%s: %d cases, %zu held frames | hand apart, u: median %.4f p99 %.4f max %.2f | turned apart, deg: p99 %.4f max %.2f | tip apart, u: p99 %.4f max %.2f | cases over 0.1 u: %d (worst %d) | inside something: before %ld new %ld frames (from clear, when out of time: %d) | straight way from frame to frame through something: before %ld new %ld | still hand, bar moves, u per frame at most: before %.4f new %.4f | late frames %d of %zu\n",
-  hands?"free hand":mode?"crowbar, hybrid":"crowbar",usPerTrace>0?", time limit, end poses only":"",cases,dp.size(),q(dp,.5),q(dp,.99),q(dp,1),q(da,.99),q(da,1),q(dt,.99),q(dt,1),off,worstI,inside[0],inside[1],lateIn,through[0],through[1],worstJ[0],worstJ[1],late,tr[1].size());
- if(!step.empty()){const long n1=std::count_if(step.begin(),step.end(),[](float v){return v>0.001f;}),n2=std::count_if(step.begin(),step.end(),[](float v){return v>0.1f;});printf("  one step from the same pose (hand + tip): apart > 0.001 u in %ld, > 0.1 u in %ld of %zu; p99 %.4f max %.2f\n",n1,n2,step.size(),q(step,.99),q(step,1));Check(n2*100<(long)step.size(),"new and before part from the same pose, frames","Collision search",(float)n2);}
- Check(!lateIn,"out of time, into something, frames","Collision search",(float)lateIn);if(hands&&usPerTrace==0)Check(!off,"free hand, new is not as before, cases","Collision search",(float)off);
- for(int s=0;s<2;s++)printf("  traces %s: median %.0f p95 %.0f p99 %.0f max %.0f\n",s?"new   ":"before",q(tr[s],.5),q(tr[s],.95),q(tr[s],.99),q(tr[s],1));
- return g_fail!=0;}
 int main(int argc,char**argv){
  Vector X(1,0,0),Y(0,1,0),Z(0,0,1);Vector ch(-14,6,50);
  Vector fu=N(X+Z*0.7f); // bar forward-up, claw forward-down
@@ -213,15 +167,13 @@ int main(int argc,char**argv){
  S.push_back({"pole, bar pushed sideways",[]{BoxBrush(Vector(24,-6,50),Vector(1,1,100));},push({Vector(10,2,42),N(X+Z*0.3f),claw},{Vector(10,-14,42),N(X+Z*0.3f),claw}),ch});
  S.push_back({"box edge, bar laid over it",[]{BoxBrush(Vector(40,0,20),Vector(20,40,20));},push({Vector(8,0,50),N(X-Z*0.2f),Z*-1.f},{Vector(8,0,33),N(X+Z*0.1f),Z*-1.f}),Vector(-14,6,60)});
 
- if(getenv("OLD"))bmvr::g_CollisionSearch=1;
  int only=argc>1?atoi(argv[1]):-1;int om=argc>2?atoi(argv[2]):-1;g_dump=argc>3;
 
- if(only==-6||only==-7)return Compare(only==-7,std::max(om,0),argc>3?atoi(argv[3]):2000,argc>4?atoi(argv[4]):0,argc>5?atof(argv[5]):0);
  if(only==-9){ // random scenes: mode, count
   int N0=argc>3?atoi(argv[3]):2000;int I0=argc>4?atoi(argv[4]):0;bool det=getenv("DET")!=nullptr;g_dump=false;
-  for(int mode:{0,1}){if(om>=0&&mode!=om)continue;std::mt19937 r;auto u=[&](float a,float b){return a+(b-a)*(float)(r()%100000)/1e5f;};
+  for(int mode:{0}){if(om>=0&&mode!=om)continue;std::mt19937 r;auto u=[&](float a,float b){return a+(b-a)*(float)(r()%100000)/1e5f;};
   int cases=0,unsettled=0,inside=0,jumpy=0,bad=0;double jerk=0,tr=0,trMax=0;float worst=0;int worstI=-1;long frames=0;
-  for(int i=I0;i<I0+N0;i++){r.seed(1000+i);g_world.clear();bmvr::g_CrowbarCollisionMode=mode;VR vr;int nb=1+r()%3;Vector ch(-14,6,60);
+  for(int i=I0;i<I0+N0;i++){r.seed(1000+i);g_world.clear();VR vr;int nb=1+r()%3;Vector ch(-14,6,60);
    for(int b=0;b<nb;b++){int ty=r()%4;Vector c(u(18,40),u(-15,15),u(25,60));float yaw=(r()%3)?u(-45,45):0;
     if(ty==0)BoxBrush(Vector(u(35,60),0,50),Vector(10,200,200),yaw*0.5f);else if(ty==1)BoxBrush(c,Vector(u(0.7f,2),u(0.7f,2),200),yaw);else if(ty==2)BoxBrush(c,Vector(u(0.7f,2),100,u(0.7f,2)),yaw*0.6f);else BoxBrush(c,Vector(u(3,10),u(3,10),u(3,10)),yaw);}
    auto rp=[&](){Vector d=N(Vector(u(0.3f,1),u(-0.7f,0.7f),u(-0.8f,0.9f)));Vector c=N(Vector(u(-1,1),u(-1,1),u(-1,1)));return Pose{Vector(u(-2,22),u(-14,14),u(30,60)),d,c};};

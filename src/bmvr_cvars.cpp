@@ -399,6 +399,8 @@ namespace bmvr
               Kind::Float, 0.f, 2.f, nullptr, &g_VrBeamWorldDust },
             { "bmvr_beam_world_dust_size", "VR: world laser beam: size of the dust specks",
               Kind::Float, 0.3f, 3.f, nullptr, &g_VrBeamWorldDustSize },
+            { "bmvr_beam_world_dust_light", "VR: world laser beam: brightness of the dust specks",
+              Kind::Float, 0.f, 2.f, nullptr, &g_VrBeamWorldDustLight },
             { "bmvr_beam_world_drift", "VR: world laser beam: how fast haze and dust drift (0 = still air)",
               Kind::Float, 0.f, 4.f, nullptr, &g_VrBeamWorldDrift },
             { "bmvr_flare_shared", "VR: both eyes use one flare layout, from the point between the eyes",

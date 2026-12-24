@@ -408,6 +408,7 @@ namespace bmvr
     extern float g_VrBeamWorldHazeCm;   // Size of those patches.
     extern float g_VrBeamWorldDust;   // How many dust specks light up in the beam.
     extern float g_VrBeamWorldDustSize;   // Size of the specks.
+    extern float g_VrBeamWorldDustLight;  // ... and how bright.
     extern float g_VrBeamWorldDrift;   // How fast haze and dust drift (0 = still air).
     // Moves the beam start along the barrel (game units, + = forward).
     extern float g_VrLaserStartForward;
@@ -1316,20 +1317,9 @@ namespace bmvr
     // hit), and the game's own crowbar wait cut at each hit. Developer row,
     // off by default (A/B).
     extern bool g_CrowbarFastRefire;
-    // A/B (user 2026-12-22: a stuck crowbar tilts and moves the hand):
-    // 0 = new (a9ad756): thin parts, the claw catches and drags, the held bar
-    //     turns on toward the controller's angle.
-    // 1 = hybrid: the same collision, but the angle stops at the contact.
-    // 2 = old: two thick boxes, the guns' movement test, no claw.
-    // Default new (user 2026-12-23) since its bar rests still by itself: easing
-    // the trembling away made it trail while strafing.
-    // Developer row. TODO: keep one and remove the others once compared.
-    extern float g_CrowbarCollisionMode;
-    // How the crowbar looks for its place at a surface (user 2026-12-24: up to 4 ms a frame):
-    // 0 = new, the same places with fewer engine traces and a time limit, 1 = as before.
-    // Developer row. TODO: remove "as before" once compared in the headset.
-    extern float g_CollisionSearch;
-    // The new search for the free hands too: the same places with a third fewer traces, but dearer ones: hands moving fast
+    // The crowbar's search for its place at a surface (vr_gun_collision.cpp) finds the same places with fewer engine
+    // traces and a time limit (user 2026-12-24: up to 4 ms a frame before).
+    // That search for the free hands too: the same places with a third fewer traces, but dearer ones: hands moving fast
     // over a desk cost up to twice as much in the slow frames (p95 1.4 / 0.8 ms). Off; config.txt only.
     extern bool g_CollisionSearchHands;
     // New search: ms a frame (each hand its own), then the rest goes on the next frame; 0 = no limit. config.txt only.

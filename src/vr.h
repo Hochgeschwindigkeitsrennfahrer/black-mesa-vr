@@ -1494,6 +1494,12 @@ public:
     // Entity index of a button / lever / valve / charger / tram lever ahead of the body (feet position) toward dir
     // (unit, level) within range units, 0 = none (RoomscaleCloserStep). dist: how far, level.
     int UsableAhead(const Vector& body, const Vector& dir, float range, float& dist) const;
+    // A water surface between a (above it) and b: how far along, and its height.
+    bool WaterOnTheWay(const Vector& a, const Vector& b, float& at, float& z) const;
+    // A blasting plunger walked at (within ~37 deg of dir, 48 u): to = the flat way to its middle.
+    bool PlungerAhead(const Vector& body, const Vector& dir, Vector& to) const;
+    // ... and the body touches its machine: the stick walks no further (it slid off the turned box's corner).
+    bool StoppedAtPlunger(const Vector& wish) const;
     void PhysicalButtonServerTick(void* player);
     // Glove index-finger point for that physical hand, 0 (off) .. 1 (pointing).
     // A push-bar door's bar in reach (m_DoorBarPalm) counts too: the charger's flat hand.

@@ -15,6 +15,7 @@
 // its cork is one flat panel at x -0.25, there 0.05 units (1.3 mm) in front of
 // the wall: from 16 m the wall showed through it, the notes stayed (user
 // 2026-12-24). All of the board but its back edge (x -0.75) goes 0.3 units out.
+// The papers lie in layers from 0.1 (2.5 mm) above the cork: 1.8 times that, for the last of the flicker.
 namespace bmvr
 {
     constexpr int kConsoleMeterVerts = 36;   // 3 thin boxes: 4 front corners each, 3 vertices (normals) per corner
@@ -32,6 +33,7 @@ namespace bmvr
     constexpr int kPinBoardVerts = 330;   // all of the model's
     constexpr float kPinBoardForward = 0.3f;
     bool IsStockPinBoard(const uint8_t* studioHdr);
-    // As LocateConsoleMeters: the x coordinates that move by kPinBoardForward; how many, 0 = not the known layout.
+    float PinBoardX(float x);   // the new x for a vertex
+    // As LocateConsoleMeters: the x coordinates that move; how many, 0 = not the known layout.
     int LocatePinBoard(const uint8_t* studioHdr, uint8_t* vvd, uint8_t* (&x)[kPinBoardVerts], const char** why);
 }
