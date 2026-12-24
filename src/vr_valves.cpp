@@ -2208,6 +2208,7 @@ namespace
         bool anim = false;           // handle on the "open" sequence, held still
         int animParity = 0;          // ... and the entity's m_nNewSequenceParity then (SetDoorHandle)
         float still = 1.f;           // how long it has (nearly) not moved (s), and the way the last creak went: DoorSounds
+        float swing = 0.f;          // its speed (deg/s, signed) over the last ~0.05 s: DoorSounds
         int creakDir = 0;
         bool creakReady = true;      // it came to rest, was held or was shut since the last creak
         ULONGLONG creakMs = 0, endMs = 0;   // last creak, last shut / open-stop sound
@@ -2377,11 +2378,15 @@ namespace
         return std::min(gone, std::max(room, 0.f));
     }
 
-    void DoorSounds(void* ent, Door& d, float from, float to, float lo, float hi, float dt, ULONGLONG now)
+    // coast: the speed it swings on with by itself (0: it goes with a hand or the body).
+    void DoorSounds(void* ent, Door& d, float from, float to, float lo, float hi, float dt, ULONGLONG now, float coast)
     {
         if (dt <= 0.f)
             return;
-        const float speed = fabsf(to - from) / dt;
+        // Not one step's own speed: the body shoves it in whole degrees and steps can be 1-2 ms apart, so a door that
+        // crept read as 65-90 deg/s and played its moving or stop sound (user 2026-12-24: at odd moments).
+        d.swing += ((to - from) / dt - d.swing) * (1.f - expf(-dt / 0.05f));
+        const float speed = std::max(fabsf(d.swing), to != from ? fabsf(coast) : 0.f);   // (stopped by the body: no swing)
         const int dir = to > from ? 1 : to < from ? -1 : 0;
         if (to == 0.f && fabsf(from) >= 0.5f)
         {
@@ -2402,7 +2407,7 @@ namespace
         }
         else if (!d.held && speed > kCreakSpeed && (d.creakReady || dir != d.creakDir) && now - d.creakMs > 900)
         {
-            const float travel = DoorCoastTravel(to, dir * std::max(speed, fabsf(d.vel)), lo, hi);
+            const float travel = DoorCoastTravel(to, dir * speed, lo, hi);
             if (travel >= kCreakTravel)
             {
                 DoorSound(ent, "m_SoundMoving");
@@ -4553,7 +4558,9 @@ void VR::PhysicalValveServerTick(void* player)
             PublishDoor(pub);
         }
         if (idleState)
-            DoorSounds(ent, d, r.rel, rel, lo, hi, dt, now);   // moved by the game: its own sounds
+            DoorSounds(ent, d, r.rel, rel, lo, hi, dt, now, d.held || (driven && !outruns) ? 0.f : d.vel);   // moved by the game: its own sounds
+        else
+            d.swing = 0.f;
         // In the player's box: the body passes (hysteresis: clear by a few units first).
         {
             const float yaw = r.closed[1] + rel + 90.f + dm.axisOff;
