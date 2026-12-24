@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <Windows.h>
 #include <cstdint>
 #include <string>
@@ -478,6 +479,7 @@ namespace bmvr
     // How items are picked up (vr_pickup.cpp; user 2026-12-23): 0 grab (the item a Use hand points at in reach glows,
     // Use makes it fly to the hand; walking over items does not take them), 1 walk over (the game's own), 2 both.
     // Player row and setup page.
+    extern std::atomic<float> g_MoveCmd[2];   // forward, side of the last user command (for log lines)
     extern float g_PickupMode;
     inline bool PickupGrabOn() { return g_PickupMode < 0.5f || g_PickupMode > 1.5f; }
     // With it: physics props the game lets you carry glow the same way when

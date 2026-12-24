@@ -245,6 +245,7 @@ namespace bmvr
     bool g_TwoHandHoldWhileGrip = true;
     bool g_TwoHandGripToggle = false;
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
+    std::atomic<float> g_MoveCmd[2]{};
     float g_PickupMode = 2.f;         // player row and setup page: 0 grab, 1 walk over, 2 both (default: walking over keeps working for existing players)
     bool g_PickupCarryGlow = false;   // player row, off (user 2026-12-13)
     bool g_OffhandGunCollision = false;

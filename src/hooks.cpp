@@ -17372,6 +17372,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const int stickBits = IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT;
             cmd->buttons &= ~(stickBits & ~(ladderMode ? ladderBits : 0));
         }
+        bmvr::g_MoveCmd[0].store(cmd->forwardmove, std::memory_order_relaxed);
+        bmvr::g_MoveCmd[1].store(cmd->sidemove, std::memory_order_relaxed);
         const int inv = m_VR->m_PendingInvDelta.exchange(0, std::memory_order_acq_rel);
         if (inv != 0 && m_Game)
         {

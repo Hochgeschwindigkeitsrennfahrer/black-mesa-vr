@@ -983,6 +983,9 @@ namespace
         bool held = false;
         float tryDeg = 0.f;       // pull since the last rattle, signed (a hand at rest does not add up)
         ULONGLONG lastTryMs = 0;
+        Vector bodyAt{ 0.f, 0.f, 0.f };      // the player's place at the grab and at the last log line
+        Vector bodyLogged{ 0.f, 0.f, 0.f };
+        ULONGLONG bodyUntilMs = 0;           // watched until a second after letting go
     };
     constexpr float kDummyLeverHu = 14.f;   // grip point this close to the button's centre (bm_c1a2c: 9, the lever behind the wall 26)
 
@@ -3245,6 +3248,9 @@ void VR::PhysicalValveServerTick(void* player)
                         l.held = old.held;
                         l.tryDeg = old.tryDeg;
                         l.lastTryMs = old.lastTryMs;
+                        l.bodyAt = old.bodyAt;
+                        l.bodyLogged = old.bodyLogged;
+                        l.bodyUntilMs = old.bodyUntilMs;
                     }
                 dummies.push_back(l);
             }
@@ -4151,6 +4157,8 @@ void VR::PhysicalValveServerTick(void* player)
         {
             l.held = nowHeld;
             l.tryDeg = 0.f;
+            if (nowHeld)
+                l.bodyAt = l.bodyLogged = playerPos;
         }
         else if (nowHeld && pendingIndex == l.button)
         {
@@ -4164,6 +4172,23 @@ void VR::PhysicalValveServerTick(void* player)
                 if (s_logs++ < 40)
                     Game::logMsg("Lever: button %d has a handle that is only drawn, pull refused", l.button);
             }
+        }
+        // The first pull moved the player sideways (bm_c1a2c, user 2026-12-24; not seen headless): says what moved them.
+        if (l.held)
+            l.bodyUntilMs = now + 1000;
+        if (now < l.bodyUntilMs && (playerPos - l.bodyLogged).LengthSqr() > (l.held && (l.bodyLogged - l.bodyAt).LengthSqr() < 0.01f ? 0.25f : 4.f))
+        {
+            static int s_bodyLogs = 0;
+            if (s_bodyLogs++ < 100)
+            {
+                Vector vel(0.f, 0.f, 0.f);
+                m_Game->LocalPlayerVelocity(vel);
+                Game::logMsg("Lever: button %d %s, body moved (%.1f %.1f %.1f) since the grab, at (%.1f %.1f %.1f), velocity (%.0f %.0f), stick forward %.0f side %.0f, last pull %d ms ago",
+                    l.button, l.held ? "held" : "let go", playerPos.x - l.bodyAt.x, playerPos.y - l.bodyAt.y, playerPos.z - l.bodyAt.z,
+                    playerPos.x, playerPos.y, playerPos.z, vel.x, vel.y, bmvr::g_MoveCmd[0].load(std::memory_order_relaxed),
+                    bmvr::g_MoveCmd[1].load(std::memory_order_relaxed), l.lastTryMs ? static_cast<int>(now - l.lastTryMs) : -1);
+            }
+            l.bodyLogged = playerPos;
         }
         if ((l.handle.grip - playerPos).LengthSqr() < kNearHu * kNearHu)
         {
