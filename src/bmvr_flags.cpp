@@ -689,6 +689,8 @@ namespace bmvr
     bool g_FastFireAfterReload = true;  // A/B (user 2026-12-10); user's tuned value 2026-12-11
     bool g_CrowbarFastRefire = true;    // A/B (user 2026-12-10); user's tuned value 2026-12-11
     float g_CrowbarCollisionMode = 0.f; // A/B (user 2026-12-22): new / hybrid / old; new by default (user 2026-12-23)
+    float g_CollisionSearch = 0.f;      // A/B (user 2026-12-24): new / as before
+    float g_CollisionSearchMs = 1.f;
     bool g_ShotgunSlamFire = false;     // user 2026-12-10: new pull after the pump
     float g_GunWeight = 0.5f;           // A/B (user 2026-12-11), 0 = off; user's tuned value
     float g_GunWeightTwoHand = 2.5f;
@@ -2567,6 +2569,10 @@ namespace bmvr
                 g_CrowbarFastRefire = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "CrowbarCollisionMode") == 0)
                 g_CrowbarCollisionMode = static_cast<float>(std::clamp(atoi(val), 0, 2));
+            else if (std::strcmp(n, "CollisionSearch") == 0)
+                g_CollisionSearch = static_cast<float>(std::clamp(atoi(val), 0, 1));
+            else if (std::strcmp(n, "CollisionSearchMs") == 0)
+                g_CollisionSearchMs = std::clamp(static_cast<float>(atof(val)), 0.f, 20.f);
             else if (std::strcmp(n, "ShotgunSlamFire") == 0)
                 g_ShotgunSlamFire = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWeight") == 0 || std::strcmp(n, "GunWeightTwoHand") == 0

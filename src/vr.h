@@ -2519,6 +2519,7 @@ public:
         bool valid = false;
         DWORD armSince = 0;      // kept back because its arm crosses something since (0 = not)
         int n = 0;               // its boxes as of the last step
+        int last = 0;            // the box that stopped it last: asked first, nothing else
         Vector at[HandShape::kMax]{};
         Vector Palm() const { return n > 0 ? p + at[0] : p; }
     };
@@ -2693,12 +2694,15 @@ public:
     // itself inside a surface. The shape turned by deg about axis, at hand.
     // dbg: one sweep per part (full test, no early out).
     // mask: only these parts (bit = part; what WeaponPartsNear found).
+    // first: set to the bit of the part that hit; no box around them all first.
     int WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vector& axis, float deg,
-        float* depth, Vector* normal, CollisionDebug* dbg, int dbgKind = -1, unsigned mask = ~0u) const;
+        float* depth, Vector* normal, CollisionDebug* dbg, int dbgKind = -1, unsigned mask = ~0u, unsigned* first = nullptr) const;
     // The parts with anything solid near them on the way from one pose to the other (a direction each, turned from
     // rawDir as SolidPoseStep does), margin units around: the only ones a step between them has to test.
+    // Whole: one box around all of them, all or none. Grouped: neighbours together first. The same parts as Each.
+    enum class PartsTest { Each, Grouped, Whole };
     unsigned WeaponPartsNear(const WeaponSweepShape& s, const Vector& rawDir, const Vector& p0, const Vector& d0,
-        const Vector& p1, const Vector& d1, float margin, unsigned among = ~0u) const;
+        const Vector& p1, const Vector& d1, float margin, unsigned among = ~0u, PartsTest test = PartsTest::Each) const;
     // The surface a weapon meets between a clear pose and one it hits in: the parts that hit, swept the way they
     // moved (a trace along the bar answers with the side the bar's end-on box runs into, not the face it came down on).
     bool WeaponContactNormal(const WeaponSweepShape& s, const Vector& rawDir, const Vector& p0, const Vector& d0,
@@ -2707,6 +2711,14 @@ public:
     // from last frame's drawn pose toward the wanted one and stops before the
     // first contact of the shape (given for rawDir), then slides the rest of
     // the hand motion along the surface. True = held.
+    // The quicker search's time limit (g_CollisionSearchMs x share), from its start; not before it did `least` traces.
+    void StartSearchClock(float share, int least);
+    bool SearchLate();
+    LONGLONG m_SearchEnd = 0;
+    int m_SearchFrom = 0, m_SearchLeast = 0;
+    bool m_SearchLate = false;
+    int m_SearchLateCount = 0;            // for the log
+    unsigned m_SolidPoseHitPart = 0;      // the part (bit) that hit last: asked first, nothing else
     bool SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, const Vector& targetP,
         const Vector& targetD, const Vector& chest, float scale, Vector& outP, Vector& outD, Vector& normal);
     Vector m_SolidPoseP{}, m_SolidPoseD{};

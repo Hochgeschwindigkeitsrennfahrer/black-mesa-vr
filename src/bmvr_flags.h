@@ -1325,6 +1325,13 @@ namespace bmvr
     // the trembling away made it trail while strafing.
     // Developer row. TODO: keep one and remove the others once compared.
     extern float g_CrowbarCollisionMode;
+    // How the crowbar and the free hands look for their place at a surface (user 2026-12-24: up to 4 ms a frame):
+    // 0 = new, the same places with fewer engine traces and a time limit, 1 = as before.
+    // Developer row. TODO: remove "as before" once compared in the headset.
+    extern float g_CollisionSearch;
+    // New search: ms a frame for the crowbar (half of it for each hand), then the rest goes on the next frame; 0 = no
+    // limit. config.txt only.
+    extern float g_CollisionSearchMs;
     // Shotgun slam fire (developer row, off by default, user 2026-12-10):
     // a trigger held through the pump fires as the action closes. Off = a
     // modern pump gun's disconnector: let go and pull again after the pump.

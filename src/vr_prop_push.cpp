@@ -1041,8 +1041,11 @@ void VR::PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& targ
             lo[k] = std::min(lo[k], hand.at[i][k] - hand.half[i]);
             hi[k] = std::max(hi[k], hand.at[i][k] + hand.half[i]);
         }
+    // Only what it meets within kHeldGap counts below: no need to look further (g_CollisionSearch 1: as before, all the way).
+    const float way = (target - proxy).Length(), look = kHeldGap + 0.1f;
+    const Vector reach = bmvr::g_CollisionSearch < 0.5f && way > look ? proxy + (target - proxy) * (look / way) : target;
     CGameTrace tr;
-    if (!trace(proxy, target, lo, hi, tr))
+    if (!trace(proxy, reach, lo, hi, tr))
         return;
     // Each part of the hand from where it is drawn (held on this side of the
     // prop) to where the controller has it: the prop it stopped at, the contact,
@@ -1053,7 +1056,7 @@ void VR::PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& targ
     struct Touch { const void* ent = nullptr; bool inside = false; float weight = 0.f, depth = 0.f; Vector at{}, into{}, v{}; };
     Touch found[kMaxHeldProps];
     int count = 0;
-    const unsigned parts = HandPartsNear(hand, nullptr, proxy, target, 0.1f, [&](const Vector& bl, const Vector& bh) {
+    const unsigned parts = HandPartsNear(hand, nullptr, proxy, reach, 0.1f, [&](const Vector& bl, const Vector& bh) {
         const Vector c = (bl + bh) * 0.5f;
         CGameTrace t;
         return trace(c, c, bl - c, bh - c, t);
