@@ -6233,26 +6233,6 @@ void VR::PhysicalValveStep()
     float hitVel = 0.f;
     static float s_pushGap[2] = {};
     static double s_touchFrom[kPushPoints] = {}, s_touchLast[kPushPoints] = {};
-    // Gun points that were through a shut door (the other hand opens it): behind it by position, they would draw
-    // it shut. They push nothing until they are on the grip's side of it again, or past its edge.
-    static int s_gunThrough[kPushPoints] = {};
-    for (int h = 3; h < kPushPoints; ++h)
-    {
-        int through = 0;
-        if (ptValid[h])
-            for (const ValveInfo& v : infos)
-            {
-                if (!v.door || (s_gunThrough[h] != v.index && fabsf(v.doorRel) >= 0.5f))
-                    continue;
-                const DoorModel& dm = DoorModelRow(v.model - kDoorTuneBase);
-                const Vector d = pts[h] - v.origin, g = pts[2] - v.origin;
-                const float a = d.Dot(v.hR * -1.f), up = d.Dot(v.hU) - dm.zMid;
-                if (a >= 0.f && a <= dm.width + 2.f && fabsf(up) <= 56.f
-                    && (d.Dot(v.hF) - dm.slabMid) * (g.Dot(v.hF) - dm.slabMid) < 0.f)
-                    through = v.index;
-            }
-        s_gunThrough[h] = through;
-    }
     Vector handMid[2]{};
     float handHalf[2]{};
     for (int h = 0; h < 2; ++h)
@@ -6354,6 +6334,7 @@ void VR::PhysicalValveStep()
         bool wholeHand = false;
         float off = 0.f;
         float beta = 0.f, along = 0.f;
+        bool through = false;
         if (ptValid[h])
             for (const ValveInfo& v : infos)
             {
@@ -6366,8 +6347,15 @@ void VR::PhysicalValveStep()
                 wholeHand = h < 2 && barHand[h] && !dm.pushBar;
                 const Vector d = (wholeHand ? handMid[h] : pts[h]) - v.origin;
                 const float a = d.Dot(v.hR * -1.f), across = d.Dot(v.hF) - dm.slabMid, up = d.Dot(v.hU) - dm.zMid;
-                if (a < 4.f || a > dm.width + 2.f || fabsf(up) > 56.f || fabsf(across) > 12.f)
+                if (a < 4.f || a > dm.width + 2.f || fabsf(up) > 56.f)
                     continue;
+                if (fabsf(across) > 12.f)
+                {
+                    // Right through a door that could not follow (at its stop): still the face it came from, or on its
+                    // way back it would count as behind the door and draw it along.
+                    through = through || (s_pushDoor[h] == v.index && across * s_pushSide[h] > 0.f && fabsf(across) < 48.f);
+                    continue;
+                }
                 hit = &v;
                 along = a;
                 off = across;
@@ -6390,7 +6378,9 @@ void VR::PhysicalValveStep()
         }
         if (letGo && hit && hit->index != letGo->door)
             letGo = nullptr;   // another door (the other leaf)
-        if (!hit || s_gunThrough[h] == hit->index)
+        if (!hit && through)
+            continue;
+        if (!hit)
         {
             s_pushDoor[h] = s_pushSide[h] = 0;
             continue;
@@ -6443,7 +6433,13 @@ void VR::PhysicalValveStep()
                 s_pushSide[h] = headAcross > 0.f ? -1 : 1;
         }
         if (s_pushSide[h] == 0)
+        {
             s_pushSide[h] = beta > margin ? 1 : beta < -margin ? -1 : 0;
+            // A gun or crowbar pushes a door away from the hand that holds it. Its far end behind the door (round the
+            // edge of a door pushed near its edge, or through a shut one the other hand opens) drew it back.
+            if (h > 2 && ((pts[2] - hit->origin).Dot(hit->hF) - DoorModelRow(hit->model - kDoorTuneBase).slabMid) * s_pushSide[h] > 0.f)
+                s_pushSide[h] = 0;
+        }
         // A shut push-bar door: the push comes from the bar's face (the hand
         // may already be inside the push gap when the bar frees the latch).
         const DoorModel& hm = DoorModelRow(hit->model - kDoorTuneBase);
