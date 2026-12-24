@@ -35,20 +35,35 @@ namespace EngineOffHand
         { "R_Thumbnub", "R_Indexnub", "R_Middlenub", "R_Ringnub", "R_Pinkynub" },
     };
 
-    struct Shared
+    struct Published
     {
-        std::mutex mu;
         float rel[2][kJoints][12]{}; // 3x4 rows, in the anchor's frame, world units
         unsigned ms[2]{};
         int anchor[2]{};
         bool pinned[2]{};
         float pinShift[2][3]{};
     };
+    struct Shared : Published
+    {
+        std::mutex mu;
+    };
     inline Shared& State()
     {
         static Shared s;
         return s;
     }
+    // Both eyes of a pair draw the same pose: with MulticoreMode the glove pass publishes at any moment, also between the
+    // two eyes' draws (one eye saw the hand still on the handle, the other already off it, 2026-12-24).
+    inline thread_local Published t_Pair{};
+    inline thread_local bool t_PairOn = false;
+    inline void LatchPair()
+    {
+        Shared& s = State();
+        std::lock_guard<std::mutex> lock(s.mu);
+        t_Pair = s;
+        t_PairOn = true;
+    }
+    inline void UnlatchPair() { t_PairOn = false; }
     // What the pose is relative to: the hand's controller (forward, right,
     // up), or the Black Mesa crossbow's lever knob while the off hand holds
     // it (knob axis, back toward the player, their cross; at the grip point):
@@ -86,8 +101,9 @@ namespace EngineOffHand
     }
     inline bool Read(int side, float rel[kJoints][12], unsigned maxAgeMs, int* anchor = nullptr)
     {
-        Shared& s = State();
-        std::lock_guard<std::mutex> lock(s.mu);
+        Shared& shared = State();
+        std::lock_guard<std::mutex> lock(shared.mu);
+        const Published& s = t_PairOn ? t_Pair : shared;
         if (!s.ms[side] || GetTickCount() - s.ms[side] > maxAgeMs)
             return false;
         std::memcpy(rel, s.rel[side], sizeof(s.rel[side]));
@@ -132,8 +148,9 @@ namespace EngineOffHand
     // The pin state of the last published pose (see t_GlovePin).
     inline bool ReadPin(int side, bool& pinned, float shift[3], unsigned maxAgeMs)
     {
-        Shared& s = State();
-        std::lock_guard<std::mutex> lock(s.mu);
+        Shared& shared = State();
+        std::lock_guard<std::mutex> lock(shared.mu);
+        const Published& s = t_PairOn ? t_Pair : shared;
         if (!s.ms[side] || GetTickCount() - s.ms[side] > maxAgeMs)
             return false;
         pinned = s.pinned[side];

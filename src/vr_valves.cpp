@@ -5912,9 +5912,11 @@ void VR::PhysicalValveStep()
                 pin.atLimit = false;
                 pin.maxOff = 0.f;
                 pin.rim = at->origin + pin.offset;
-                pin.world = world[h];
                 pin.hub = at->origin;
                 pin.front = (eye - at->origin).Dot(at->axis) >= 0.f ? at->axis : at->axis * -1.f;
+                // As while holding (above), from the first tick on: at the hand itself for that tick, the glove drawn from
+                // it jumped past the handle for a frame (freezer lever, user 2026-12-24).
+                pin.world = at->lever ? pin.rim : pin.rim + pin.front * bmvr::g_LadderHandBack;
                 pin.tangent = rimDir(*at, pin.rim);
                 pin.wheelAxis = at->lever ? Vector(0.f, 0.f, 0.f) : at->axis;
                 Buzz(bmvr::haptics::Ev::ValveGrab, role(h));
@@ -6628,7 +6630,7 @@ bool VR::HeldDoorHandFrame(int h, Vector& o, Vector& f, Vector& r, Vector& u) co
         // A wheel, knob or twist lock: its glove goes with the rim / ridge (FitGloveToHandle, WrapGloveOnRung), whatever
         // the controller's turn. Against the controller the wrap was a frame old: on the grab, while the closing hand
         // still turns, it sat beside the handle for 1-2 frames (user 2026-12-24, twist lock).
-        const ValvePin& pin = m_ValvePin[h];
+        const ValvePin& pin = ValvePinForDraw(h);
         if (!pin.valid || pin.lever || pin.door || pin.wheelAxis.LengthSqr() < 0.25f || !bmvr::g_LadderHandWrap)
             return false;
         r = pin.wheelAxis;
@@ -6938,13 +6940,13 @@ int VR::LeverDrawPoses(bool frameStart, DoorDrawPose* out, int max)
 bool VR::HoldsDoorLever(bool physicalLeft) const
 {
     // Upright grips (pull handles, a round knob) have no palm down side.
-    const ValvePin& pin = m_ValvePin[physicalLeft ? 0 : 1];
+    const ValvePin& pin = ValvePinForDraw(physicalLeft ? 0 : 1);
     return pin.valid && pin.door && fabsf(pin.leverBar0.z) < 0.5f;
 }
 
 Vector VR::LeverPairShift(int h, const HeldDoorPose* now, float* side, const Vector* ez) const
 {
-    const ValvePin& pin = m_ValvePin[h];
+    const ValvePin& pin = ValvePinForDraw(h);
     if (side)
         *side = 0.f;
     if (!pin.valid || !pin.lever || pin.door || pin.gun || pin.barShift == 0.f)
@@ -6967,7 +6969,7 @@ Vector VR::LeverPairShift(int h, const HeldDoorPose* now, float* side, const Vec
 bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
 {
     const int h = physicalLeft ? 0 : 1;
-    const ValvePin& pin = m_ValvePin[h];
+    const ValvePin& pin = ValvePinForDraw(h);
     if (!pin.valid || pin.gun || !bmvr::g_LadderHandWrap || (!pin.door && !bmvr::PhysicalValvesOrLevers()))
         return false;
     auto v3 = [](const Vector& v) { return FingerFit::V3{ v.x, v.y, v.z }; };

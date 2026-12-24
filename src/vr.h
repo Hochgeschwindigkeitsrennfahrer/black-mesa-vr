@@ -1714,6 +1714,10 @@ public:
     // The held door's face normal toward `at` (flat): the way a gun it swings into is pushed.
     bool HeldDoorFaceToward(const Vector& at, Vector& normal) const;
     ValvePin m_ValvePin[2];
+    // What the hand holds, for drawing: the drawn frame's (HandDrawSnap), not the live pin a frame ahead. Mixed, a hand
+    // was drawn in the new pose at the old spot for a frame, on the grab and on letting go (user 2026-12-24).
+    const ValvePin& ValvePinForDraw(int h) const;
+    const LadderPin& LadderPinForDraw(int h) const;
     // Hand at / on a valve: its grip is a grab there, not the mapped action.
     std::atomic<bool> m_ValveTouch[2]{};
     bool TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos) const;
@@ -1972,6 +1976,9 @@ public:
         // Per physical hand: the door handle it holds as the eyes drew it (HeldDoorNow at capture).
         bool doorOk[2] = { false, false };
         HeldDoorPose door[2]{};
+        // ... and what it holds: the glove's wrap goes by the same moment as its spot above.
+        ValvePin valvePin[2]{};
+        LadderPin ladderPin[2]{};
         Vector fwd{}, right{}, up{};
         Vector eyeOrig[3]{};
         Vector viewAngles{};

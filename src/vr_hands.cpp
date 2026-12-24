@@ -2488,7 +2488,7 @@ bool BmVrGloves::DrawForEye(
         EngineOffHand::GlovePin& gpin = EngineOffHand::t_GlovePin[rightHand ? 1 : 0];
         const bool rungGrip = gpin.pinned && g_Game && g_Game->m_VR
             && g_Game->m_VR->LadderRungGrip(physLeft, rungPoint, rungAxis, &rungCurl, &rungEitherWay, &rungRoll, &rungTilt, &rungThumb, &rungThumbSwing, &rungWheelAxis, &rungShiftK, &rungShiftW);
-        const bool rungValve = rungGrip && g_Game->m_VR->m_ValvePin[physLeft ? 0 : 1].valid;
+        const bool rungValve = rungGrip && g_Game->m_VR->ValvePinForDraw(physLeft ? 0 : 1).valid;
         // Published with this glove's pose: wrapped or not.
         gpin.pinned = rungGrip;
         const bool gripCurl = !rungGrip && g_Game && g_Game->m_VR && (

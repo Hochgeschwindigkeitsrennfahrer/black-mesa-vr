@@ -16212,7 +16212,11 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         s.pinned[0] = PinnedHandDrawPos(true, s.body, s.leftPos, &s.pinShift[0]);
         s.pinned[1] = PinnedHandDrawPos(false, s.body, s.rightPos, &s.pinShift[1]);
         for (int h = 0; h < 2; ++h)
+        {
             s.doorOk[h] = HeldDoorForDraw(h, s.door[h]);
+            s.valvePin[h] = m_ValvePin[h];
+            s.ladderPin[h] = m_LadderPin[h];
+        }
         s.gunHudTwoHand = TwoHandGunHudAngles(
             bmvr::g_LeftHanded ? s.leftAng : s.rightAng, s.gunHudAng, s.gunHudShift);
     }
@@ -16385,6 +16389,16 @@ void VR::NoteViewmodelDrawsForSync(int vmLeft, int vmRight, double pairMs)
         Game::logMsg("Hand sync: pair without viewmodel draw: left %d right %d (pair %.1f ms, model %s)",
             vmLeft, vmRight, pairMs, model.c_str());
     }
+}
+
+const VR::ValvePin& VR::ValvePinForDraw(int h) const
+{
+    return t_HandSnap ? t_HandSnap->valvePin[h] : m_ValvePin[h];
+}
+
+const VR::LadderPin& VR::LadderPinForDraw(int h) const
+{
+    return t_HandSnap ? t_HandSnap->ladderPin[h] : m_LadderPin[h];
 }
 
 bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
@@ -17563,28 +17577,6 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         for (int side = 0; side < 2; ++side)
         {
             const int phys = (side == 1) != bmvr::g_LeftHanded ? 1 : 0;
-            // Let go since the frame's snapshot: the glove is drawn open now (DrawForEye goes by the live pin),
-            // so at the controller, not on the handle still (user 2026-12-24: a ghost beside the train lever).
-            if (pinned[phys] && !m_ValvePin[phys].valid && !m_LadderPin[phys].valid)
-            {
-                (phys == 0 ? leftPos : rightPos) -= pinShift[phys];
-                pinShift[phys] = Vector{};
-                pinned[phys] = false;
-            }
-            // Taken hold since the snapshot: the fist is drawn on the handle now, not beside it for a frame (user
-            // 2026-12-24, every grab of the freezer lever).
-            else if (!pinned[phys] && (m_ValvePin[phys].valid || m_LadderPin[phys].valid))
-            {
-                Vector& pos = phys == 0 ? leftPos : rightPos;
-                const Vector controller = pos - pinShift[phys];
-                Vector held = controller;
-                if (TryGetLadderPinDrawPos(phys == 0, body, held))
-                {
-                    pos = held;
-                    pinShift[phys] = held - controller;
-                    pinned[phys] = true;
-                }
-            }
             EngineOffHand::t_GlovePin[side].pinned = pinned[phys];
             EngineOffHand::t_GlovePin[side].shift[0] = pinShift[phys].x;
             EngineOffHand::t_GlovePin[side].shift[1] = pinShift[phys].y;
@@ -21787,7 +21779,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
     // A valve rim is held like a rung: fist round it, along the rim, the
     // thumb whichever way the hand is turned (wheels; a lever's handle bar
     // too: both have no player side; Xen stick levers: round the stick).
-    const ValvePin& valve = m_ValvePin[physicalLeft ? 0 : 1];
+    const ValvePin& valve = ValvePinForDraw(physicalLeft ? 0 : 1);
     // A mounted gun with no handles on its model (TOW): the hand rests where it took hold.
     if (valve.valid && valve.gun && valve.gunHandle < 0)
         return false;
@@ -21925,7 +21917,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         }
         return true;
     }
-    const LadderPin& pin = m_LadderPin[physicalLeft ? 0 : 1];
+    const LadderPin& pin = LadderPinForDraw(physicalLeft ? 0 : 1);
     if (!pin.valid || !pin.hasAxis || !bmvr::LaddersByHand() || !bmvr::g_LadderHandWrap)
         return false;
     const ladder_tune::Grip g = ladder_tune::For(pin.model);
@@ -23568,6 +23560,7 @@ void VR::BeginStereoFramePose(const Vector* body)
         m_StereoFrameIpd = m_Ipd * m_IpdScale;
     }
     m_StereoFramePoseActive = true;
+    EngineOffHand::LatchPair();
     UpdateScopeZoomSmooth();
     UpdateScopeAimOffset();
     if (m_OpenXrHelperBridgeActive)
@@ -23595,6 +23588,7 @@ void VR::EndStereoFramePose()
 {
     BMVR_PROF("vr EndStereoFramePose");
     m_StereoFramePoseActive = false;
+    EngineOffHand::UnlatchPair();
 }
 
 void VR::TickOpenXrHelperWatchdog()
