@@ -31,4 +31,7 @@ namespace MountedGun
     // Each frame before the hands are drawn (game thread): the gun nearest the player.
     void Frame(Game* game, const Vector& body, bool eligible);
     bool Now(Pose& p);             // false: no gun near
+
+    // Server half, each tick: while the hands hold the gun it may turn as fast as they do.
+    void ServerTick(Game* game, void* player, bool held);
 }

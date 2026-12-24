@@ -91,7 +91,9 @@ MODULES = {
         kCanSwitchToAmmoJneInsn_Server kDefaultDeployAmmoJneInsn_Server kShotgunEmptyHevPushInsn_Server kShotgunEmptySwitchReturn_Server kCBaseEntity_SetLocalAngles_Server kCBaseEntity_UpdatePhysicsShadow_Server kServerTrackTrainOwnerStoreRva kServerTrackTrainNextRva kServerSetLocalOriginRva
         kCBaseEntity_SetCollisionGroup_Server kCBaseEntity_TakeDamage_Server kCBaseEntity_GetRefEHandle_Server
         kCBasePlayer_SwitchToNextBestWeapon_Server kExhaustibleEmptySwitchReturn_Server
-        kCBasePlayer_SetSuitUpdate_Server kCWeapon_RPG_ItemPostFrame_Server kServerGpGlobalsPtr_Server kCWeapon_RPG_Vtable_Server''',
+        kCBasePlayer_SetSuitUpdate_Server kCWeapon_RPG_ItemPostFrame_Server kServerGpGlobalsPtr_Server kCWeapon_RPG_Vtable_Server
+        kCBasePlayer_InitVCollision_Server kPhysCreateBbox_Server kCGameMovement_LockTraceFilter_Server kCGameMovement_TracePlayerBBox_Server kCGameMovement_TestPlayerPosition_Server
+        kCGameMovement_GetPlayerMins_Server kCGameMovement_GetPlayerMaxs_Server kUtilTraceEntity_Server kCTraceFilterEntity_ShouldHitEntity_Server''',
     'engine': '''kEngineSetAudioStateRva kAreaPortalComputeViewReturnRva kEngineWorldBatchRva kEngineWorldStaticMeshesRva
         kMixPlayInsnRva kModelInfoFindOrLoadModelRva kModelInfoRegisterDynamicModelRva
         kRenderViewSetBlendRva kRenderViewGetBlendRva kRenderViewSetColorModulationRva kRenderViewGetColorModulationRva

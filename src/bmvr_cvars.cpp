@@ -335,8 +335,6 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_TramEaseTurn, nullptr },
             { "bmvr_physical_tram_lever", "VR: with physical levers, the rail trams' speed lever (orange and yellow) is pushed and pulled by hand (0 = Use + stick only)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalTramLever, nullptr },
-            { "bmvr_xen_levers_by", "VR: with levers by hand, Xen jump-platform levers: 0 = bumped or gripped by hand, 1 = by hand and with the Use button, 2 = the Use button only",
-              Kind::Float, 0.f, 2.f, nullptr, &g_XenLeversBy },
             { "bmvr_snap_angle", "VR: snap turn angle in degrees",
               Kind::Float, 15.f, 90.f, nullptr, &g_SnapTurnAngle },
             { "bmvr_turn_speed", "VR: smooth turn speed",

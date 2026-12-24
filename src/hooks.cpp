@@ -27,6 +27,7 @@
 #include "vr.h"
 #include "offsets.h"
 #include "vr_tram.h"
+#include "vr_mounted_gun.h"
 #include "vr_yellow_tram_model.h"
 #include "vr_screen_flicker.h"
 
@@ -7593,8 +7594,11 @@ namespace
         static thread_local DWORD s_lastMs[2] = {};
         Vector &s_o = s_last[h][0], &s_f = s_last[h][1], &s_r = s_last[h][2], &s_u = s_last[h][3];
         DWORD& s_ms = s_lastMs[h];
+        static thread_local int s_tram[2] = { -1, -1 };   // the rail tram whose handle that was, -1 = something else
         if (vr && vr->HeldDoorHandFrame(h, o, f, r, u))
         {
+            const VR::ValvePin& pin = vr->ValvePinForDraw(h);
+            s_tram[h] = pin.valid && pin.tram ? pin.index : -1;
             s_o = o; s_f = f; s_r = r; s_u = u;
             s_ms = GetTickCount();
             static bool s_logged = false;
@@ -7607,6 +7611,10 @@ namespace
         }
         if (!s_ms || GetTickCount() - s_ms >= 250)
             return false;
+        // Just let go: the hand's pose is still the held one for a frame. A tram has moved on since: at the handle's old
+        // spot in the world the hand was drawn behind, further at speed (user 2026-12-24).
+        if (VR::HeldDoorPose now; vr && s_tram[h] >= 0 && vr->TramHandleNow(h, s_tram[h], now) && VR::HandleFrame(now, o, f, r, u))
+            return true;
         o = s_o; f = s_f; r = s_r; u = s_u;
         return true;
     }
@@ -14421,10 +14429,10 @@ namespace
             }
             if (p.hasCycle)
             {
-                static int s_loggedIndex = 0;
-                if (s_loggedIndex != p.index)
+                static int s_loggedIndex[2] = {};   // one per hand: a door in each
+                if (s_loggedIndex[0] != p.index && s_loggedIndex[1] != p.index)
                 {
-                    s_loggedIndex = p.index;
+                    s_loggedIndex[k & 1] = p.index;
                     Game::logMsg("Physical doors: door %d drawn at the hand (yaw %.1f, handle %.0f deg)", p.index, p.ang.y, p.handleDeg);
                 }
                 if (!p.leaf) BMVR_TRY
@@ -17615,6 +17623,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         TramLever::HoldRider(m_Game, serverPlayer, (m_VR->HeldButtons() & IN_JUMP) != 0
             || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f);
         TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever);
+        MountedGun::ServerTick(m_Game, serverPlayer, m_VR->HoldsMountedGun());
         m_VR->PhysicalCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();
         m_VR->PhysicalButtonServerTick(serverPlayer);

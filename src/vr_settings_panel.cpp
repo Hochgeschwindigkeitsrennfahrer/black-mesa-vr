@@ -422,6 +422,7 @@ namespace
             // Player rows, on by default; out of beta 2026-12-23 with the buttons and vents (user).
             { "PHYSICAL INTERACTIONS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Valves", RowKind::Choice, "ValvesBy", nullptr, &bmvr::g_ValvesBy, 1.f, 0.f, 2.f, "By hand|Both|Use button" },
+            // Xen's long red levers too: bump them over, or grip them (vr_valves.cpp).
             { "Levers", RowKind::Choice, "LeversBy", nullptr, &bmvr::g_LeversBy, 1.f, 0.f, 2.f, "By hand|Both|Use button" },
             // Push small buttons with the index finger (vr_valves.cpp PhysicalButton*); big Use boxes only at their drawn buttons
             // (finger, or a flat-hand slam on big red console buttons and fire boxes; others on Use). Player row,
@@ -442,8 +443,6 @@ namespace
             { "Valve: turn per grip", RowKind::Number, "ValveHandTurnDeg", nullptr, &bmvr::g_ValveHandTurnDeg, 15.f, 0.f, 720.f, "%.0f deg" },
             // Betas under one heading instead of "(beta)" on every row (user 2026-12-18).
             { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // The long red Xen levers: bump them over, or grip them (vr_valves.cpp).
-            { "Xen levers", RowKind::Choice, "XenLeversBy", nullptr, &bmvr::g_XenLeversBy, 1.f, 0.f, 2.f, "By hand|Both|Use button" },
             // Grip a door handle, push it down, swing the door (vr_valves.cpp kDoorModels: lever-handle
             // doors, single or double, locked ones rattle). Player row, default on (user 2026-12-23).
             { "Doors", RowKind::Choice, "DoorsBy", nullptr, &bmvr::g_DoorsBy, 1.f, 0.f, 2.f, "By hand|Both|Use button" },
@@ -1337,7 +1336,7 @@ namespace
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
-            "PropBodySlim",   // user 2026-12-22: developer toggle, off
+            "PropBodySlim",   // developer toggle, on (user 2026-12-24)
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
             "LadderPullOver",  // user 2026-12-20: developer row, off; shown to a player who turned it on (DevRowShownChanged)
             "PhysicalTramLever", "TramHoldRider", "TramEaseTurn",
@@ -3080,7 +3079,7 @@ namespace
             return !ValvesByHand();
         if (is({ "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick", "DoorThrow", "DoorHandSmash" }))
             return !DoorsByHand();
-        if (is({ "XenLeversBy", "PhysicalTramLever" }))
+        if (is({ "PhysicalTramLever", "XenLeverLength", "XenLeverBump", "XenLeverGrab" }))
             return !LeversByHand();
         if (is({ "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonSlamSpeed" }))
             return !ButtonsByHand();   // charger hand/palm rows (ButtonFlat*, ButtonPalm*) stay: chargers are always on
@@ -3088,10 +3087,8 @@ namespace
             return !g_PhysicalVents;
         if (is({ "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed" }))
             return !g_PropSmash;
-        if (is({ "XenLeverLength", "XenLeverBump", "XenLeverGrab" }))
-            return !LeversByHand() || !XenLeversByHand();
         if (is({ "XenLeverTipCm" }))
-            return !LeversByHand() || !XenLeversByHand() || !g_XenLeverGrab;
+            return !LeversByHand() || !g_XenLeverGrab;
         if (is({ "OffhandGunCollision" }))
             return !g_WeaponCollision;
         if (is({ "PhysicalCrouchDropCm" }))
@@ -4518,6 +4515,9 @@ namespace
                 lines(l.what, 780, c.w - 40, y + 32, 42, 34, false, kText, DT_LEFT);
                 y += 128;
             }
+            // A last word from us, in the open space above "Start playing" (user 2026-12-24).
+            lines("Black Mesa is the amazing work of Crowbar Collective. Thank you for bringing it to life!\nThis VR mod is made by fans, out of love for the Half-Life universe.\nWe hope you enjoy playing it as much as we enjoy making it!",
+                40, c.w - 40, (y + GetLayout().closeTop) / 2, 56, 40, true, kAmber, DT_CENTER);
         }
     }
 
@@ -5502,7 +5502,7 @@ void VR::ShowSetupWizardPage(int page)
             { bmvr::BindAction::VrSettings, "Opens the VR menu: every setting, also the ones you just picked." },
             { bmvr::BindAction::Pause, "Pause menu: save, load, the game's own options and quit." },
             { bmvr::BindAction::WeaponMenu, "Weapon menu: point at a weapon and let go to take it." },
-            { bmvr::BindAction::Use, "Use: buttons, doors, chargers, picking things up." },
+            { bmvr::BindAction::Use, "Use: items from a distance, and what your hands cannot do themselves." },
         };
         int n = 0;
         for (const auto& l : kLines)

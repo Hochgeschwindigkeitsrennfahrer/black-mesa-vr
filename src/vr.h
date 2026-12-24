@@ -1684,7 +1684,7 @@ public:
     bool HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const;
     // Any hand on a door: its index and the drawn pose (from the stored
     // controller poses; hooks.cpp snaps the client entity to it).
-    bool HeldDoorDrawPose(HeldDoorPose& p) const;
+    bool HeldDoorDrawPose(HeldDoorPose& p, int fromHand = 0) const;
     // A hand's world point for drawing: the stereo frame's latched controller pose while
     // one is up (as the gloves use), else the live one. Door and glove both go by it, so
     // a fast hand does not put the glove in the handle (user 2026-12-22).
@@ -1697,11 +1697,14 @@ public:
     // The held door's pose for hand h as this draw shows it: from the frame's hand snapshot on
     // the render thread (multicore draws frame N while the game thread is on N+1), else now.
     bool HeldDoorForDraw(int h, HeldDoorPose& p) const;
+    // The rail tram's handle as it is now, whether or not the hand (h) still holds it.
+    bool TramHandleNow(int h, int index, HeldDoorPose& p) const;
+    static bool HandleFrame(const HeldDoorPose& p, Vector& o, Vector& f, Vector& r, Vector& u);
     // Both hands on one lever: how far along its bar (world) this one is held off the middle (FingerFit::PairOffset).
     Vector LeverPairShift(int h, const HeldDoorPose* now, float* side = nullptr, const Vector* ez = nullptr) const;
     bool GloveHandle(bool physicalLeft, FingerFit::Handle& out) const;
     // A hinged leaf held by a fixed handle (locker, fridge, stall door, fence gate): its face toward that hand.
-    bool HeldLeafFace(bool physicalLeft, Vector& face) const;
+    bool HeldLeafFace(bool physicalLeft, Vector& face, Vector* edge = nullptr) const;
     bool HoldsDoorLever(bool physicalLeft) const;   // a door's lever handle (lying bar): held palm down
     // Doors drawn by the mod this frame (hooks.cpp SnapHeldDoor): the held one at the hand,
     // and one the hands moved, swinging on or pushed by the body, at the server's live
@@ -1763,6 +1766,7 @@ public:
     // with both hands gets off, and the barrel swings around its mount
     // opposite to the hands (MountedGunAim).
     bool OnMountedGun() const { return m_OnGun; }
+    bool HoldsMountedGun() const { return m_OnGun && m_GunPins.load(std::memory_order_acquire) != 0; }   // by its handles
     // Free-hand Use (VR::UpdateUseGrab): the hand that is not the latched Use
     // hand, its target (UpdateFreeHandUseTarget, client entity index = server
     // index, 0 = none) and a press counter for impulse Use (Hooks::dPlayerUse).

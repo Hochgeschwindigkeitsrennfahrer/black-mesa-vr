@@ -67,14 +67,14 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   face it exactly as the game normally wants. By default (General tab, **Ladders**: By hand) you climb hand
   over hand by the rungs, also on ladders that only appear later (ceiling hatches, fire escapes that drop down) or
   can break.
-- **Per-hand item holding and use.**
+- **Per-hand item holding and use.** You can also walk right up to loose crates, barrels and cans: your body no longer
+  pushes them away before your hands get there.
 - **Valves and power switches by hand (on by default):** grip a valve wheel and turn it with one or both hands,
   pull a power switch handle to throw it, or back again (General > Physical interactions). Long valves turn hand
   over hand. Breakers, freezer doors and crane
   levers work the same way.
-- **Xen's long levers by hand (beta, on by default):** give the lever a good shove with your hand or gun and it goes
-  over, or grip it and push. The Use button does not work on them then; set **Xen levers** (General > Betas) to Both to
-  get it back.
+- **Xen's long levers by hand (on by default):** give the lever a good shove with your hand or gun and it goes over, or
+  grip it and push. Same setting as the other levers (**Levers**).
 - **Small buttons by finger (on by default):** point at a keypad, door or elevator button and push it; your index
   finger points by itself when you get close (same section, **Buttons**). Big red buttons take a smack with your flat
   hand, blasting plungers are pushed down by their handle, and the round locks on the reactor consoles are turned with
@@ -170,7 +170,7 @@ defaults reach you with each update.
 ## Install
 
 ### What you need
-- **Black Mesa on Steam**, up to date on the default branch (no beta). On **Linux** use the **Proton** version
+- **Black Mesa on Steam**, up to date: the normal version or the public beta, both work. On **Linux** use the **Proton** version
   of the game (Properties → Compatibility), not a native build.
 - A PC VR headset with an **OpenXR runtime**: SteamVR, Meta Link, Virtual Desktop (VDXR), WMR and others.
 - An AMD, NVIDIA or **Intel Arc** graphics card. Arc support is new: confirmed by a player on an Arc B580 (Windows,

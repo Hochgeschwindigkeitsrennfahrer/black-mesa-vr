@@ -1577,10 +1577,17 @@ namespace
             Vector arm(R[0][0] * q.x + R[0][1] * q.y + R[0][2] * q.z, R[1][0] * q.x + R[1][1] * q.y + R[1][2] * q.z,
                 R[2][0] * q.x + R[2][1] * q.y + R[2][2] * q.z);
             arm -= axis * arm.Dot(axis);
-            const float at = atan2f(axis.Dot(CrossProduct(*leafFace, arm)), leafFace->Dot(arm)) * 57.29578f;
-            constexpr float kArmMax = 80.f;
-            if (fabsf(at) > kArmMax)
-                turnR(axis, (at > 0.f ? kArmMax : -kArmMax) - at);
+            auto round = [&](const Vector& v) { return atan2f(axis.Dot(CrossProduct(*leafFace, v)), leafFace->Dot(v)) * 57.29578f; };
+            const float at = round(arm);
+            // Counted toward the leaf's free edge: past it there is no leaf, so the arm of a player standing at the
+            // edge may come from a little behind. Followed past half a turn: near straight behind, the clamp jumped
+            // from one side to the other (fence gate, user 2026-12-24).
+            constexpr float kArmHinge = -80.f, kArmEdge = 120.f;
+            const float side = round(leafFace[1]) < 0.f ? -1.f : 1.f;
+            static float s_armAt[2] = {};
+            const float around = freshGrab ? 0.5f * (kArmHinge + kArmEdge) : s_armAt[h];
+            s_armAt[h] = around + std::remainder(at * side - around, 360.f);
+            turnR(axis, std::clamp(s_armAt[h], kArmHinge, kArmEdge) * side - at);
         }
         float M[3][4];
         for (int i = 0; i < 3; ++i)
@@ -2869,11 +2876,11 @@ bool BmVrGloves::DrawForEye(
         const VrHandMatrix4 freeWorld = world;
         if (!fitted)
             g_GloveFit[rightHand ? 1 : 0].held = false;
-        Vector leafFace;
-        const bool leafFist = rungGrip && rungValve && !fitted && g_Game->m_VR->HeldLeafFace(physLeft, leafFace);
+        Vector leafFace[2];   // out of its face, toward its free edge
+        const bool leafFist = rungGrip && rungValve && !fitted && g_Game->m_VR->HeldLeafFace(physLeft, leafFace[0], &leafFace[1]);
         if (rungGrip)
             WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, rungEitherWay, rungRoll, rungTilt, g_VrGloveRungXform[physLeft ? 0 : 1], rungWheelAxis, rungShiftK, rungShiftW, rungValve && g_Game->m_VR->HoldsDoorLever(physLeft),
-                leafFist ? &leafFace : nullptr);
+                leafFist ? leafFace : nullptr);
         if (fitted)
         {
             FitGloveToHandle(hand.asset, hand.rig, handle, rungWheelAxis.LengthSqr() > 0.25f, freeWorld, world, hand.palette, g_VrGloveRungXform[physLeft ? 0 : 1]);

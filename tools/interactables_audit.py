@@ -88,7 +88,7 @@ LEVER_OFF = {}
 def pulled_stick(d):
     return (d.get('targetname') or '').lower() == 'deeplake_checkpointladder_lever'
 def xen_stick():
-    """The long red levers (jumpplatform_lever), by hand by default since 2026-12-23, own row XenLeversBy."""
+    """The long red levers (jumpplatform_lever), by hand by default since 2026-12-23, row LeversBy."""
     return ('long red lever: shove or grip', group('lever:xen-stick', 'Long red levers (Xen, Blue Shift gates)',
         'Shove it the way it goes with a hand or the gun: it knocks and goes over. Or grip the red part anywhere and move it. Calmly reaching for it should do nothing.', TUNE_LEVER))
 

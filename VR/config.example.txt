@@ -221,5 +221,6 @@
 # Your body against loose things (crates, cans, chairs): half its width in cm (default 20).
 # The game uses a box 82 cm wide, which pushes them away before a hand gets there. You still
 # push what you walk into. Walls, doors and people keep the game's box.
-# Only with the developer row "Slim body against props" on (restart the game after switching it).
+# Doors you move by hand stop at the same size. PropBodySlim=false = the game's box for loose things again (restart the game).
+#PropBodySlim=true
 #PropBodyRadiusCm=20

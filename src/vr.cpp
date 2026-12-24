@@ -16490,6 +16490,23 @@ const VR::LadderPin& VR::LadderPinForDraw(int h) const
     return t_HandSnap ? t_HandSnap->ladderPin[h] : m_LadderPin[h];
 }
 
+bool VR::TramHandleNow(int h, int index, HeldDoorPose& p) const
+{
+    TramLever::Pose t;
+    if (!TramLever::Now(m_Game, t) || t.index != index)
+        return false;
+    p.index = t.index;
+    p.hinge = t.pivot;
+    p.ang = t.ang;
+    p.grip = t.grip;
+    p.out = t.out;
+    // Palm down (user 2026-12-22): the bar runs toward the thumb, so toward the player's
+    // middle. The tilt round the bar stays the controller's, as on rungs and the power
+    // switch. Both hands on it: LeverPairShift.
+    p.bar = h == 0 ? t.bar * -1.f : t.bar;
+    return true;
+}
+
 bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
 {
     if (h < 0 || h > 1)
@@ -16502,21 +16519,7 @@ bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
         return true;
     }
     if (m_ValvePin[h].valid && m_ValvePin[h].tram)
-    {
-        TramLever::Pose t;
-        if (!TramLever::Now(m_Game, t) || t.index != m_ValvePin[h].index)
-            return false;
-        p.index = t.index;
-        p.hinge = t.pivot;
-        p.ang = t.ang;
-        p.grip = t.grip;
-        p.out = t.out;
-        // Palm down (user 2026-12-22): the bar runs toward the thumb, so toward the player's
-        // middle. The tilt round the bar stays the controller's, as on rungs and the power
-        // switch. Both hands on it: LeverPairShift.
-        p.bar = h == 0 ? t.bar * -1.f : t.bar;
-        return true;
-    }
+        return TramHandleNow(h, m_ValvePin[h].index, p);
     if (m_ValvePin[h].valid && m_ValvePin[h].gun)
     {
         MountedGun::Pose g;
@@ -18546,11 +18549,16 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                     const float rowsHalf = 0.5f * (3.f * 6.f * cell + iconGap + rowH);
                     const float mid = handPanel.width * 0.5f;
                     float x = hazardsLeft ? mid - rowsHalf - gap - iconS : mid + rowsHalf + gap;
+                    // They pulse once a second between 59% and full, as the flat HUD's
+                    // (client.dll CHudDamageType icon panel: 0.794 + 0.206 cos(2 pi t)).
+                    const float phase = static_cast<float>(GetTickCount64() % 1000) * 0.001f;
+                    const float pulse = 0.794f + 0.206f * cosf(6.2831853f * phase);
+                    const D3DCOLOR iconRed = D3DCOLOR_RGBA(255, 48, 32, static_cast<int>(240.f * pulse));
                     for (const HazardIcon& hz : kHazardIcons)
                     {
                         if (!(hazards & hz.bit))
                             continue;
-                        panelIcon(handPanel, bmvr::AcquireHudIcon(device, hz.vtf), x, pad, iconS, iconS, red);
+                        panelIcon(handPanel, bmvr::AcquireHudIcon(device, hz.vtf), x, pad, iconS, iconS, iconRed);
                         x += hazardsLeft ? -(iconS + iconGap) : iconS + iconGap;
                     }
                 }
