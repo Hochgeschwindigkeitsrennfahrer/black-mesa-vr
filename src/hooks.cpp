@@ -6838,6 +6838,45 @@ namespace
     }
 
     bool InvertMatrix3x4General(const float in[3][4], float out[3][4]);
+
+    // The detonator's box is its own root bone, not under the wrist: at the start of the radio's draw clip and the end of
+    // its detonate and holster clips it is 3 to 6 units away from the hand (out of view on a flat screen). The hand is
+    // pinned to the controller here, so the box sat beside the fingers after the first charge (user 2026-12-24). Moved
+    // back to its idle place in the hand; it never turns there, and the button keeps its own press.
+    void SeatDetonatorInHand(unsigned char* hdr, float* bones, int nBones)
+    {
+        // DetonatorRoot in R_Wrist's frame, idle1 (tools/mdl_anim.py rel idle1 0 R_Wrist DetonatorRoot). Black Mesa's model.
+        constexpr unsigned kChecksum = 0x9394c401u;
+        constexpr float kSeat[3] = { 4.6615f, -0.2913f, -1.6174f };
+        static thread_local unsigned char* s_hdr = nullptr;
+        static thread_local int s_wrist = -1, s_box[3]{ -1, -1, -1 };
+        if (!hdr || !bones)
+            return;
+        BMVR_TRY
+        {
+            if (s_hdr != hdr)
+            {
+                s_hdr = hdr;
+                s_wrist = *reinterpret_cast<unsigned*>(hdr + 8) == kChecksum ? FindStudioBoneIndex(hdr, "R_Wrist") : -1;
+                static const char* kBox[3] = { "DetonatorRoot", "DetonatorKey", "DetonatorButton" };
+                for (int i = 0; i < 3; ++i)
+                    s_box[i] = FindStudioBoneIndex(hdr, kBox[i]);
+            }
+            if (s_wrist < 0 || s_wrist >= nBones || s_box[0] < 0 || s_box[0] >= nBones)
+                return;
+            const float* w = bones + s_wrist * 12;
+            const float* root = bones + s_box[0] * 12;
+            float d[3];
+            for (int r = 0; r < 3; ++r)
+                d[r] = w[r * 4] * kSeat[0] + w[r * 4 + 1] * kSeat[1] + w[r * 4 + 2] * kSeat[2] + w[r * 4 + 3] - root[r * 4 + 3];
+            for (int b : s_box)
+                if (b >= 0 && b < nBones)
+                    for (int r = 0; r < 3; ++r)
+                        bones[b * 12 + r * 4 + 3] += d[r];
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+
     void PressDetonatorThumb(unsigned char* hdr, float* bones, int nBones)
     {
         static thread_local unsigned char* s_hdr = nullptr;
@@ -12390,6 +12429,69 @@ namespace
         InvertMatrix3x4TR(cur, curInv);
         MulMatrix3x4(want, curInv, out);
         return true;
+    }
+
+    // Tripmine: after a placing the game plays "place" (the hand reaches out and swings away, up to 30 units and 137 deg)
+    // and "reload" (it comes back up with the next mine), then blends into the idle. The hand is the player's own: every
+    // bone stays where the frozen idle has it, only the mine goes and comes (the clips' events switch its body group).
+    // The pose is taken once per model after 0.4 s of idle, past the 0.2 s blend, as the snark's anchor.
+    // Returns the bones to draw: the held ones, or the game's own until the pose is known.
+    const void* TripmineHeldBones(unsigned char* hdr, const void* bones, int nBones, const float entity[3][4])
+    {
+        static unsigned char* s_hdr = nullptr;
+        static bool s_have = false;
+        static int s_seq = -1;
+        static ULONGLONG s_since = 0;
+        static float s_pose[kMaxStudioBones][3][4];      // in the viewmodel's frame
+        static thread_local float t_out[kMaxStudioBones][3][4];
+        if (!hdr || !bones || nBones <= 0 || nBones > kMaxStudioBones || !Hooks::m_Game)
+            return bones;
+        if (hdr != s_hdr)
+        {
+            s_hdr = hdr;
+            s_have = false;
+            s_seq = -1;
+        }
+        BMVR_TRY
+        {
+            if (!s_have)
+            {
+                void* vm = Hooks::m_Game->GetViewModelEntity();
+                if (!vm)
+                    return bones;
+                const int seq = *reinterpret_cast<int*>(static_cast<char*>(vm) + kViewmodelSequence);
+                const float cycle = *reinterpret_cast<float*>(static_cast<char*>(vm) + kViewmodelCycle);
+                const float rate = *reinterpret_cast<float*>(static_cast<char*>(vm) + kViewmodelPlaybackRate);
+                const char* label = seq >= 0 ? StudioSequenceLabel(hdr, seq) : nullptr;
+                const ULONGLONG now = GetTickCount64();
+                if (!label || _strnicmp(label, "idle", 4) != 0 || !SequenceLabelLooksLikeLocomotionOnly(label)
+                    || cycle > 0.001f || rate > 0.001f)
+                {
+                    s_seq = -1;
+                    return bones;
+                }
+                if (seq != s_seq)
+                {
+                    s_seq = seq;
+                    s_since = now;
+                }
+                if (now - s_since < 400)
+                    return bones;
+                float inv[3][4];
+                InvertMatrix3x4TR(entity, inv);
+                for (int i = 0; i < nBones; ++i)
+                    MulMatrix3x4(inv, reinterpret_cast<const float (*)[4]>(static_cast<const float*>(bones) + i * 12), s_pose[i]);
+                s_have = true;
+                Game::logMsg("Tripmine: hand pose taken from '%s', held through placing and the next mine", label);
+            }
+            for (int i = 0; i < nBones; ++i)
+                MulMatrix3x4(entity, s_pose[i], t_out[i]);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return bones;
+        }
+        return t_out;
     }
 
     bool SehCopyAndFixViewmodelMatrices(float* dst, const void* src, int count,
@@ -19566,15 +19668,16 @@ namespace
     {
         const char* view;        // in the viewmodel's name
         const char* bone;        // its bone that carries the item, all of the item on it or on bones under it
+        const char* group;       // its body group that shows the item (model 0 = empty hand), or null: always there
         const char* world;
         unsigned checksum;       // of the world model the fit is for
         float fit[12];           // world model's space -> that bone (3x4 rows): meshes laid over each other (q95 0.2-0.3 units)
     };
     constexpr WholeItem kWholeItems[] = {
-        { "v_tripmine", "world.spawn", "models/weapons/w_tripmine.mdl", 0x94b49613u,
+        { "v_tripmine", "world.spawn", "tripmine", "models/weapons/w_tripmine.mdl", 0x94b49613u,
             { -0.7077f, -0.0010f, 0.0004f, -0.0021f, 0.0010f, -0.7077f, 0.0014f, -2.2890f, 0.0003f, 0.0014f, 0.7077f, -0.4077f } },
         // Blue Shift's bag has the same bone and shape (fitted alone: 0.1 units apart).
-        { "v_satchel.", "SatchelSpawn", "models/weapons/w_satchel.mdl", 0x03ff7338u,
+        { "v_satchel.", "SatchelSpawn", nullptr, "models/weapons/w_satchel.mdl", 0x03ff7338u,
             { -0.0107f, 0.9254f, 0.0499f, 1.7930f, -0.0067f, -0.0500f, 0.9254f, -2.9360f, 0.9267f, 0.0103f, 0.0072f, -0.0556f } },
     };
 
@@ -19589,7 +19692,8 @@ namespace
     };
 
     // Works out the world model's bones and folds the viewmodel's item. False (nothing changed): the viewmodel stays.
-    bool TakeWholeItem(const char* modelName, unsigned char* hdr, float* bones, int nBones, WholeItemDraw& out)
+    // body: the viewmodel's, a tripmine just placed is switched off in it until the next one is in the hand.
+    bool TakeWholeItem(const char* modelName, unsigned char* hdr, float* bones, int nBones, int body, WholeItemDraw& out)
     {
         if (!modelName || !hdr || !bones || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
             return false;
@@ -19597,6 +19701,9 @@ namespace
         {
             if (!std::strstr(modelName, item.view))
                 continue;
+            int groupBase = 0, groupModels = 0;
+            if (item.group && FindBodypartBase(hdr, item.group, groupBase, groupModels) && (body / groupBase) % groupModels == 0)
+                return false;
             const int slot = static_cast<int>(&item - kWholeItems);
             auto refuse = [&](const char* why) {
                 static const char* s_why[2]{};
@@ -20105,9 +20212,16 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     boneDelta = &grenadeDelta[0][0];
                 }
             }
+            const void* sourceBones = pCustomBoneToWorld;
+            if (rigidPtr && modelName && std::strstr(modelName, "v_tripmine"))
+            {
+                float entity[3][4]{};
+                BuildMatrix3x4FromOrgAngles(entity, info.origin, info.angles);
+                sourceBones = TripmineHeldBones(hdr, pCustomBoneToWorld, nBones, entity);
+            }
             bool usedBones = false;
             if (pCustomBoneToWorld && nBones > 0
-                && SehCopyAndFixViewmodelMatrices(&g_ScaledViewmodelBones[slot][0][0][0], pCustomBoneToWorld,
+                && SehCopyAndFixViewmodelMatrices(&g_ScaledViewmodelBones[slot][0][0][0], sourceBones,
                     nBones, pivot3, needScale ? scale : 1.f, pivot3, right3, up3, fwd3,
                     needYFix ? yFix : 1.f, boneDelta))
             {
@@ -20317,6 +20431,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         AlignWristToReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                     if (std::strstr(modelName, "v_satchel_radio") && m_VR->SatchelHandsActive())
                     {
+                        SeatDetonatorInHand(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                         PressDetonatorThumb(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                         // The wrist turned like the gun hands' (user 2026-12-13:
                         // the detonate clip turns the hand up to 32 deg, idle
@@ -20670,7 +20785,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             if (isViewmodel && bonesToDraw && bonesToDraw != pCustomBoneToWorld)   // the mod's own copy of the bones
             {
                 unsigned char* const vh = ResolveStudioHdr(state);
-                TakeWholeItem(modelName, vh, static_cast<float*>(bonesToDraw), StudioHdrNumBones(vh), whole);
+                TakeWholeItem(modelName, vh, static_cast<float*>(bonesToDraw), StudioHdrNumBones(vh), body, whole);
             }
             const long long t0 = g_Cost.active ? QpcNow() : 0;
             DrawModelStateLite* yellow = !isViewmodel && bonesToDraw ? static_cast<DrawModelStateLite*>(state) : nullptr;
