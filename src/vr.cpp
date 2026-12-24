@@ -17348,7 +17348,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             bool beamDrawn = false;
             float dropZa = 0.f, dropZb = 0.f, dropLen = -1.f;
             const DWORD worldBeamMs = m_AimBeamWorldDrawnMs.load(std::memory_order_relaxed);
-            if (bmvr::g_VrBeamWorld && worldBeamMs && GetTickCount() - worldBeamMs < 250)
+            if (bmvr::g_VrBeamWorld && bmvr::StampFresh(worldBeamMs, 1000))   // long: after a hitch the solid strip flashed for a frame
                 beamDrawn = true;   // in the world already (hooks.cpp DrawWorldBeam)
             else if (aimBeamValid && !beamHidden && havePoints && (beamB - beamA).LengthSqr() > 1.f)
             {
@@ -17433,7 +17433,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             if (aimCrosshairValid && project(havePoints ? dotNow : aimCrosshairWorld, cx, cy))
             {
                 const DWORD worldDotMs = m_AimDotWorldDrawnMs.load(std::memory_order_relaxed);
-                const bool worldDot = bmvr::g_VrAimDotWorld && worldDotMs && GetTickCount() - worldDotMs < 250;
+                const bool worldDot = bmvr::g_VrAimDotWorld && bmvr::StampFresh(worldDotMs, 250);
                 if (worldDot && bmvr::g_AimDebug && (stereoEye == 1 || stereoEye == 2))
                 {
                     // Lag check: the world dot (game thread, translucent pass) vs the

@@ -2784,6 +2784,8 @@ public:
     bool AimBeamWorld(Vector& start, Vector& end, bool& hit, float& pixelAngle) const;
     // As m_AimDotWorldDrawnMs, for the beam: the overlay strip steps aside while it is fresh.
     std::atomic<DWORD> m_AimBeamWorldDrawnMs{ 0 };
+    // The game's underwater distortion was drawn (tick): it bends the finished picture, the world dot in it too.
+    std::atomic<DWORD> m_UnderwaterWarpMs{ 0 };
     // The line from an eye to the dot goes through the crossbow's scope lens (halfAngle = the glow's, radians).
     bool AimDotBehindScopeLens(const Vector& eye, const Vector& dot, float halfAngle) const;
     // AimDebug: the world dot's last point per eye (1 left, 2 right), for the overlay's lag log.

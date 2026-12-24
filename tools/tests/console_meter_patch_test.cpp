@@ -1,6 +1,6 @@
 // Host test for src/vr_console_meter_patch.cpp (no game, no Windows):
 //   g++ -std=c++17 -O1 -Isrc tools/tests/console_meter_patch_test.cpp src/vr_console_meter_patch.cpp -o /tmp/cmp
-//   /tmp/cmp <dir with console01{a,b,c}.mdl + .vvd from bms_models_dir.vpk (tools/vpk.py)>
+//   /tmp/cmp <dir with console01{a,b,c}, post_board .mdl + .vvd from bms_models_dir.vpk (tools/vpk.py)>
 #include "vr_console_meter_patch.h"
 #include <cstdio>
 #include <cstring>
@@ -41,7 +41,21 @@ int main(int argc, char** argv)
         auto bad = stock; bad[8] ^= 1;
         CHECK(!bmvr::LocateConsoleMeters(mdl.data(), bad.data(), x, &why));
     }
+    {
+        auto mdl = Read(std::string(argv[1]) + "/post_board.mdl"), vvd = Read(std::string(argv[1]) + "/post_board.vvd");
+        if (mdl.size() < 256 || vvd.size() < 64) { std::printf("FAIL: cannot read post_board\n"); return 1; }
+        CHECK(bmvr::IsStockPinBoard(mdl.data()) && !bmvr::IsStockLabConsole(mdl.data()));
+        uint8_t* x[bmvr::kPinBoardVerts]{};
+        const char* why = nullptr;
+        const int n = bmvr::LocatePinBoard(mdl.data(), vvd.data(), x, &why);
+        CHECK(n > 200 && n < bmvr::kPinBoardVerts);   // the back edge stays
+        std::printf("pin board: %d of %d vertices move\n", n, bmvr::kPinBoardVerts);
+        for (int i = 0; i < n; ++i) { float v; std::memcpy(&v, x[i], 4); v += bmvr::kPinBoardForward; std::memcpy(x[i], &v, 4); }
+        why = nullptr;
+        CHECK(bmvr::LocatePinBoard(mdl.data(), vvd.data(), x, &why) == 0 && why);   // moved already: refused
+    }
     CHECK(!bmvr::IsStockLabConsole(nullptr));
+    CHECK(!bmvr::IsStockPinBoard(nullptr));
     std::puts(g_Fail ? "FAILED" : "ok");
     return g_Fail != 0;
 }

@@ -2235,9 +2235,18 @@ namespace
             {
                 if (vr->m_StereoEye >= 0 && vr->m_StereoEye < 3)
                     vr->m_AimDotWorldDisc[vr->m_StereoEye].store(false, std::memory_order_relaxed);
-                vr->m_AimDotWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
+                vr->m_AimDotWorldDrawnMs.store(bmvr::TickStamp(), std::memory_order_relaxed);
                 return;
             }
+        }
+        // The eye under water: the game bends the finished picture, which broke this dot up into dark specks beside
+        // the overlay's disc (user 2026-12-24). There the overlay's disc, drawn after the bending, is the whole dot.
+        if (viewId == 0 && bmvr::StampFresh(vr->m_UnderwaterWarpMs.load(std::memory_order_relaxed), 250))
+        {
+            if (vr->m_StereoEye >= 0 && vr->m_StereoEye < 3)
+                vr->m_AimDotWorldDisc[vr->m_StereoEye].store(true, std::memory_order_relaxed);
+            vr->m_AimDotWorldDrawnMs.store(bmvr::TickStamp(), std::memory_order_relaxed);
+            return;
         }
         void* material = RedGlowMaterial();
         if (!material)
@@ -2304,7 +2313,7 @@ namespace
                 quad(half, full);
             }
         }
-        vr->m_AimDotWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
+        vr->m_AimDotWorldDrawnMs.store(bmvr::TickStamp(), std::memory_order_relaxed);
         const int eye = vr->m_StereoEye;
         if (viewId == 0 && eye >= 0 && eye < 3)
         {
@@ -2481,7 +2490,13 @@ namespace
         if (sideA < 0.f || sideB < 0.f)
             (sideA < 0.f ? from : to) = length * sideA / (sideA - sideB);
         const bool wet = FarSideIsUnderWater(clip, viewId);
-        auto water = [&](float s) { return wet ? limit(bmvr::g_VrLaserUnderWater, 0.f, 1.f) * LaserLeftUnderWater(s - from) : 1.f; };
+        // The eye under water: the game's bending tears the beam's end into specks beside the dot (DrawWorldAimDot), so
+        // it fades out toward it.
+        const bool bent = viewId == 0 && hit && bmvr::StampFresh(vr->m_UnderwaterWarpMs.load(std::memory_order_relaxed), 250);
+        auto water = [&](float s) {
+            const float end = bent ? limit((length - s) / (0.4f * length) - 0.5f, 0.f, 1.f) : 1.f;
+            return end * (wet ? limit(bmvr::g_VrLaserUnderWater, 0.f, 1.f) * LaserLeftUnderWater(s - from) : 1.f);
+        };
         if (wet && water(from) <= 0.f)
             return;
         static LARGE_INTEGER s_freq{};
@@ -2597,7 +2612,7 @@ namespace
         DrawBeamQuads(cc.ctx, mats[kBeamGlow], s_glow);
         DrawBeamQuads(cc.ctx, mats[kBeamCore], s_core);
         DrawBeamQuads(cc.ctx, mats[kBeamDust], s_dust);
-        vr->m_AimBeamWorldDrawnMs.store(GetTickCount() | 1u, std::memory_order_relaxed);
+        vr->m_AimBeamWorldDrawnMs.store(bmvr::TickStamp(), std::memory_order_relaxed);
         static int s_log[5];
         if (s_log[viewId] < 4)
         {
@@ -3394,6 +3409,54 @@ namespace
         return true;
     }
 
+    // The pin board's cork off the wall (same file, same way: stock bytes back after).
+    bool SehIsPinBoard(const void* studioHdr)
+    {
+        BMVR_TRY { return bmvr::IsStockPinBoard(static_cast<const uint8_t*>(studioHdr)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    int SehLocatePinBoard(const void* studioHdr, uint8_t* vvd, uint8_t* (&x)[bmvr::kPinBoardVerts], const char** why)
+    {
+        BMVR_TRY { return bmvr::LocatePinBoard(static_cast<const uint8_t*>(studioHdr), vvd, x, why); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { *why = "fault reading it"; return 0; }
+    }
+    bool SehMovePinBoard(uint8_t* (&x)[bmvr::kPinBoardVerts], float (&old)[bmvr::kPinBoardVerts], int count, bool restore)
+    {
+        BMVR_TRY
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                if (!restore)
+                    std::memcpy(&old[i], x[i], sizeof(float));
+                const float to = restore ? old[i] : old[i] + bmvr::kPinBoardForward;
+                std::memcpy(x[i], &to, sizeof(float));
+            }
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    bool LoadPinBoard(void* ecx, void* studioHdr, void* vtx, void* hwData, bool& result)
+    {
+        if (!SehIsPinBoard(studioHdr))
+            return false;
+        uint8_t* vvd = SehCacheVertexData(studioHdr);
+        uint8_t* x[bmvr::kPinBoardVerts]{};
+        float old[bmvr::kPinBoardVerts]{};
+        const char* why = "no vertex data";
+        const int count = vvd ? SehLocatePinBoard(studioHdr, vvd, x, &why) : 0;
+        if (count == 0)
+        {
+            Game::logMsg("WARNING: pin board left as it is (%s); it can flicker from a distance. Please report this.", why);
+            return false;
+        }
+        const bool moved = SehMovePinBoard(x, old, count, false);
+        result = g_OrigStudioLoadModel(ecx, studioHdr, vtx, hwData);
+        if (moved && SehCacheVertexData(studioHdr) == vvd)
+            SehMovePinBoard(x, old, count, true);
+        Game::logMsg("Pin board: %s", moved ? "moved off the wall" : "NOT moved (vertex data not writable)");
+        return true;
+    }
+
     // The yellow rail train with its lever on a bone of its own (src/vr_yellow_tram_model.h).
     // Header copies: two, so draws still queued with the last one stay good while the model loads again.
     alignas(16) uint8_t g_YellowHdr[2][bmvr::kYellowTramCopyBytes]{};
@@ -3522,6 +3585,8 @@ namespace
         if (studioHdr && vtx && hwData && LoadModelWithClippedArms(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         if (studioHdr && vtx && hwData && LoadLabConsole(ecx, studioHdr, vtx, hwData, loaded))
+            return loaded;
+        if (studioHdr && vtx && hwData && LoadPinBoard(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         if (studioHdr && vtx && hwData && LoadYellowTram(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
@@ -20429,6 +20494,8 @@ void __fastcall Hooks::dDrawScreenSpaceRectangleBody(void* ecx, void* edx, IMate
     const bool windowUv = LooksLikeWindowUv(srcX0, srcY0, srcX1, srcY1);
     const bool potSrc = SrcLooksLikePowerOfTwoFb(srcWidth, srcHeight, eyeW, eyeH);
     const bool waterWarp = matName && std::strstr(matName, "water_warp") != nullptr;
+    if (waterWarp && m_VR)
+        m_VR->m_UnderwaterWarpMs.store(bmvr::TickStamp(), std::memory_order_relaxed);
     // Never motion blur in VR, whatever the video settings say: a game update resets them with
     // blur on (2026-10-15, 2026-12-18 betas), and it ran a full-eye blur pass per eye. The pass
     // draws over the scene still in the target, so skipping it is safe.
@@ -24996,7 +25063,7 @@ bool __fastcall Hooks::dSwitchToNextBestWeapon(void* player, void* edx, void* cu
             // Only within a few seconds of the last rocket leaving the tube (the ask comes again
             // every frame, also while that rocket is still in flight).
             const unsigned long fired = s_RpgLastRocketFiredTick.load(std::memory_order_acquire);
-            play = fired != 0 && GetTickCount() - fired < 5000;
+            play = bmvr::StampFresh(fired, 5000);
             if (play)
                 s_RpgLastRocketFiredTick.store(0, std::memory_order_relaxed);
         }
@@ -25010,7 +25077,7 @@ bool __fastcall Hooks::dSwitchToNextBestWeapon(void* player, void* edx, void* cu
     if (exhaustible && !isRpg)
     {
         s_EmptySwitchRefusedWeapon.store(current, std::memory_order_relaxed);
-        s_EmptySwitchRefusedTick.store(GetTickCount() | 1u, std::memory_order_release);
+        s_EmptySwitchRefusedTick.store(bmvr::TickStamp(), std::memory_order_release);
     }
     return false;
 }

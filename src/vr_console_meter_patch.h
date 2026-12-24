@@ -10,6 +10,11 @@
 // the meters' front corners (face and rim) sit 0.3 units (6 mm) further out.
 // No game or Windows dependencies (host test:
 // tools/tests/console_meter_patch_test.cpp).
+//
+// Pin board props_am/post_board (bm_c1a0a washroom and ~60 more on other maps):
+// its cork is one flat panel at x -0.25, there 0.05 units (1.3 mm) in front of
+// the wall: from 16 m the wall showed through it, the notes stayed (user
+// 2026-12-24). All of the board but its back edge (x -0.75) goes 0.3 units out.
 namespace bmvr
 {
     constexpr int kConsoleMeterVerts = 36;   // 3 thin boxes: 4 front corners each, 3 vertices (normals) per corner
@@ -23,4 +28,10 @@ namespace bmvr
 
     // The new x for a meter vertex.
     float ConsoleMeterX();
+
+    constexpr int kPinBoardVerts = 330;   // all of the model's
+    constexpr float kPinBoardForward = 0.3f;
+    bool IsStockPinBoard(const uint8_t* studioHdr);
+    // As LocateConsoleMeters: the x coordinates that move by kPinBoardForward; how many, 0 = not the known layout.
+    int LocatePinBoard(const uint8_t* studioHdr, uint8_t* vvd, uint8_t* (&x)[kPinBoardVerts], const char** why);
 }

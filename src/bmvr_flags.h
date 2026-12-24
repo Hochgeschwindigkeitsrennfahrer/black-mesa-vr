@@ -17,6 +17,13 @@ class Game;
 
 namespace bmvr
 {
+    // Time stamps other threads check: set with TickStamp (0 = never), read with StampFresh.
+    // TickStamp is up to 1 ms ahead of the clock, which stands still for ~16 ms at a time. Plain
+    // "now - stamp < ms" then wraps to 4 billion = "long ago": the flat laser beam came back over the
+    // world beam in 17-52 % of frames at 90 fps (measured under Proton, user's captures 2026-12-24).
+    inline DWORD TickStamp() { return GetTickCount() | 1u; }
+    inline bool StampFresh(DWORD stamp, int ms) { return stamp != 0 && static_cast<int>(GetTickCount() - stamp) < ms; }
+
     void SetDllModule(HMODULE module);
     HMODULE DllModule();
     void InitFromDisk();

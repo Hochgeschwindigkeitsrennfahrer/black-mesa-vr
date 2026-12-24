@@ -1583,7 +1583,7 @@ void VR::UpdateEmptyAutoSwitch()
                 || (rounds >= 0 && s_lastRounds >= 0 && rounds < s_lastRounds);
             if (fired && s_lastRounds == 0)
             {
-                Hooks::s_RpgLastRocketFiredTick.store(GetTickCount() | 1u, std::memory_order_release);
+                Hooks::s_RpgLastRocketFiredTick.store(bmvr::TickStamp(), std::memory_order_release);
                 Game::logMsg("Empty auto-switch: RPG last rocket fired");
             }
             s_lastNeed = need;
@@ -1593,7 +1593,7 @@ void VR::UpdateEmptyAutoSwitch()
     const unsigned long t = Hooks::s_EmptySwitchRefusedTick.load(std::memory_order_acquire);
     // The game asks every frame while the weapon stays empty; a recent refusal = still empty.
     // Throwables only (the hook leaves the RPG and the shotgun out).
-    if (t == 0 || GetTickCount() - t > 250 || m_EmptyHands)
+    if (!bmvr::StampFresh(t, 251) || m_EmptyHands)
         return;
     // Only for the weapon in the hand now: a refusal for the weapon before must not empty the
     // hands for the next one (harness 2026-12-11).

@@ -88,4 +88,39 @@ namespace bmvr
     }
 
     float ConsoleMeterX() { return kMeterX + kForward; }
+
+    bool IsStockPinBoard(const uint8_t* studioHdr)
+    {
+        constexpr char kName[] = "props_am\\post_board.mdl";
+        return studioHdr && static_cast<uint32_t>(I32(studioHdr + 8)) == 0x882573DFu
+            && std::memcmp(studioHdr + 12, kName, sizeof(kName)) == 0;
+    }
+
+    int LocatePinBoard(const uint8_t* studioHdr, uint8_t* vvd, uint8_t* (&x)[kPinBoardVerts], const char** why)
+    {
+        const int start = I32(vvd + 56);
+        if (std::memcmp(vvd, "IDSV", 4) != 0 || I32(vvd + 4) != 4 || I32(vvd + 8) != I32(studioHdr + 8)
+            || I32(vvd + 16) != kPinBoardVerts || I32(vvd + 48) != 0 || start < 64 || start > (1 << 20))
+        {
+            *why = "vvd header or layout";
+            return 0;
+        }
+        int found = 0, cork = 0;
+        for (int i = 0; i < kPinBoardVerts; ++i)
+        {
+            uint8_t* at = vvd + start + static_cast<size_t>(i) * kVertSize + kVertPos;
+            float px;
+            std::memcpy(&px, at, sizeof(px));
+            if (px > -0.7f)
+                x[found++] = at;
+            if (Near(px, -0.25f))
+                ++cork;
+        }
+        if (cork != 12)   // the panel's corners, 3 vertices (normals) each; moved already = not found either
+        {
+            *why = "cork panel not where expected";
+            return 0;
+        }
+        return found;
+    }
 }

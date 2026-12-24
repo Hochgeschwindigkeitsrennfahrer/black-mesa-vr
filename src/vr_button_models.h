@@ -90,6 +90,8 @@ namespace bmvr::buttonmodels
         // Xen survey box door (Blue Shift), Hazard Course door button.
         { "bs_xen_survey_modbox_door_button.mdl", { 0.f, -3.5f, -3.5f }, { 2.7f, 3.5f, 3.5f }, true, false, { 1.f, 0.f, 0.f }, 2.2f },
         { "fnahc_button.mdl", { -2.4f, -2.4f, 0.f }, { 2.4f, 2.4f, 1.7f }, true },
+        // Hand dryer's round button, 12 cm across (bm_c1a0a washroom, and as a wall button in Lambda Core); front = +y.
+        { "hand_dryer_button.mdl", { -8.9f, 7.6f, -2.8f }, { -3.3f, 9.8f, 2.8f }, true, false, { 0.f, 1.f, 0.f }, 9.61f },
     };
     inline constexpr int kCount = static_cast<int>(sizeof(kModels) / sizeof(kModels[0]));
 
