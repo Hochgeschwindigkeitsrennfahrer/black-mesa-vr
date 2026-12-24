@@ -6206,7 +6206,21 @@ bool VR::HeldDoorHandFrame(int h, Vector& o, Vector& f, Vector& r, Vector& u) co
 {
     HeldDoorPose p;
     if (!HeldDoorForDraw(h, p))
-        return false;
+    {
+        // A wheel, knob or twist lock: its glove goes with the rim / ridge (FitGloveToHandle, WrapGloveOnRung), whatever
+        // the controller's turn. Against the controller the wrap was a frame old: on the grab, while the closing hand
+        // still turns, it sat beside the handle for 1-2 frames (user 2026-12-24, twist lock).
+        const ValvePin& pin = m_ValvePin[h];
+        if (!pin.valid || pin.lever || pin.door || pin.wheelAxis.LengthSqr() < 0.25f || !bmvr::g_LadderHandWrap)
+            return false;
+        r = pin.wheelAxis;
+        f = pin.tangent - r * pin.tangent.Dot(r);
+        if (VectorNormalize(f) < 0.5f || VectorNormalize(r) < 0.5f)
+            return false;
+        u = CrossProduct(f, r);
+        o = pin.knob ? pin.hub : pin.rim;
+        return true;
+    }
     f = p.bar;
     r = p.out - f * p.out.Dot(f);
     if (VectorNormalize(f) < 1e-4f || VectorNormalize(r) < 1e-4f)
