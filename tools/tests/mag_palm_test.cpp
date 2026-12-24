@@ -42,31 +42,49 @@ int main()
 
     // The push: shares of an 11.2 cm travel.
     {
+        constexpr float kSlack = 0.18f, kTilt = 75.f;   // tilt: 55 deg to catch + 20
         Push p;
-        p.Catch(-1.2f, 5.f);
+        p.Catch(-1.2f, 5.f, 2.f);
         Check(p.in == 0.f, "starts at the mouth", p.in);
-        p.Move(5.3f, 0.18f);
+        p.Move(5.3f, kSlack, 2.f);
         const float half = p.in;
-        p.Move(5.2f, 0.18f);
+        p.Move(5.2f, kSlack, 2.f);
         Check(p.in == half, "a small pull back does not move it", p.in);
-        Check(!p.Out(5.2f, 12.f), "over a quarter in: 12 cm to the side keeps it in", DrawnIn(p.in));
+        Check(!p.Out(5.2f, 5.5f, 20.f, kTilt), "over a quarter in: 5.5 cm to the side keeps it in", DrawnIn(p.in));
+        Check(p.Out(5.2f, 6.5f, 20.f, kTilt), "over a quarter in: 6.5 cm to the side takes it out", DrawnIn(p.in));
+        Check(p.Out(5.2f, 2.f, 80.f, kTilt), "turned away takes it out", DrawnIn(p.in));
         Check(!p.Home(), "not home yet", p.in);
-        p.Move(5.69f, 0.18f);
+        p.Move(5.6f, kSlack, 2.f);
+        Check(!p.Out(5.6f, 3.7f, 10.f + kPalmTurnDeg + 45.f, kTilt), "the wrist flat under the base keeps it in", p.in);
+        Check(p.Out(5.6f, 12.f, 20.f, kTilt), "nearly home: 12 cm to the side takes it out", p.in);
+        p.Move(5.69f, kSlack, 2.f);
         Check(p.Home(), "home after 68 % of the travel", p.in);
-        p.Move(4.7f, 0.18f);
-        Check(p.in == 0.f && p.Out(4.7f, 0.f), "pulled out below the mouth", p.in);
-        p.Catch(-0.95f, 5.f);
-        p.Move(4.8f, 0.18f);
-        p.Move(5.49f, 0.18f);
+        p.Move(4.7f, kSlack, 2.f);
+        Check(p.in == 0.f && p.Out(4.7f, 0.f, 0.f, kTilt), "pulled out below the mouth", p.in);
+        p.Catch(-0.95f, 5.f, 2.f);
+        p.Move(4.8f, kSlack, 2.f);
+        p.Move(5.49f, kSlack, 2.f);
         Check(p.Home(), "backed off first: the same push from there", p.in);
+        // Caught far off the line: stays on, and the allowance shrinks as the hand comes in line.
+        p.Catch(-1.f, 5.f, 9.f);
+        Check(!p.Out(5.f, 10.f, 50.f, kTilt), "caught 9 cm off: does not come off at once", p.side);
+        p.Move(5.1f, kSlack, 3.f);
+        Check(p.Out(5.1f, 7.f, 20.f, kTilt), "in line since: 7 cm takes it out", p.side);
+        // The pose's own numbers.
+        Xf pinch, flat;
+        FromRows(GlockMagPose::kPinch.object, pinch);
+        FromRows(GlockMagPose::kPush.object, flat);
+        const float turn = std::acos(pinch.r[0][0] * flat.r[0][0] + pinch.r[1][0] * flat.r[1][0]
+            + pinch.r[2][0] * flat.r[2][0]) * 57.3f;
+        Check(std::fabs(turn - kPalmTurnDeg) < 2.f, "tilt between pinch and palm", turn);
     }
 
     {
         // A trembling hand does not walk it in.
         Push p;
-        p.Catch(-1.f, 0.f);
+        p.Catch(-1.f, 0.f, 0.f);
         for (int i = 0; i < 2000; ++i)
-            p.Move(0.15f + (i % 2 ? 0.01f : -0.01f), 0.18f);
+            p.Move(0.15f + (i % 2 ? 0.01f : -0.01f), 0.18f, 0.f);
         Check(p.in < 0.17f, "a trembling hand does not walk it in", p.in);
     }
 

@@ -147,6 +147,20 @@ namespace MagPalm
         return kStartGain * hand + (kCatchIn - kStartGain * kHandCatch) * (hand * hand) / (kHandCatch * kHandCatch);
     }
 
+    // How far the hand has opened (0 = pinch, 1 = flat palm) for a magazine this far in. The fingers are off its sides
+    // before the grip reaches them (they reach 2.4 model units up the magazine, 37 % of its travel).
+    inline float OpenFor(float in) { return Clamp01((in - 0.30f) / 0.58f); }
+    // Of that opening: the fingers go first, the wrist turns under the base after them.
+    inline float FingerShare(float open) { return Smooth(open * 1.5f); }
+    inline float WristShare(float open) { return Smooth((open - 0.12f) / 0.88f); }
+
+    // It catches with its top this far from the seat (shares of the travel; -1 = at the mouth): 1.5 cm short of the mouth.
+    // Was 3.4 cm, as for a magazine held in the fist, but held by its base it reaches up to 2.4 cm further from the
+    // controller, so the well took it that much sooner (user 2026-12-24: far too eager).
+    inline constexpr float kCatchFrom = -1.13f;
+    inline constexpr float kSideCm = 6.f;         // off the well's line: out of the gun
+    inline constexpr float kPalmTurnDeg = 66.f;   // the magazine's tilt between the pinch and the flat palm (vr_glock_mag_pose.h)
+
     // The hand's push on the magazine, from where the controller moves along the well (shares of the travel). Not from
     // the magazine it holds: turning the wrist flat to push swings that 10 cm away and tilts it, and it was taken for
     // pulled out (user 2026-12-24, log: off at 45 deg or 6 cm to the side, half way in).
@@ -157,34 +171,36 @@ namespace MagPalm
         float caught = 0.f;  // the controller along the well then
         float hand0 = 0.f;   // where the push counts from: there, or lower if the hand backed off first
         float in = 0.f;      // pushed so far
-        void Catch(float along, float hand)
+        float side = 0.f;    // the hand off the well's line (cm), the least since it caught
+        void Catch(float along, float hand, float sideCm)
         {
+            side = sideCm;
             start = along;
             first = in = Clamp01(1.f + along);
             caught = hand0 = hand;
         }
         // slack: this much of a pull back does not move it yet (less of it near the mouth).
-        void Move(float hand, float slack)
+        void Move(float hand, float slack, float sideCm)
         {
+            side = (std::min)(side, sideCm);
             const float at = first + hand - hand0;
             in = Clamp01((std::min)((std::max)(in, at), at + (std::min)(slack, (std::max)(at, 0.f))));
             if (in <= 0.f)
                 hand0 = (std::min)(hand0, hand + first);
         }
         bool Home() const { return in >= (std::max)(kHandHome, first + 0.15f); }
-        // Out: pulled well below the mouth; or, only just in, taken off to the side; or the hand is somewhere else.
-        bool Out(float hand, float sideCm) const
+        // Out: pulled well below the mouth, taken off to the side or turned away, at any depth.
+        // sideCm: how far the hand is off the well's line. kSideCm, or a little further than it was held
+        // when it caught (it catches up to 5 cm off and tilted). Was 20 cm of the controller once a quarter in: the
+        // magazine stayed in the gun with the hand long gone (user 2026-12-24: far too eager).
+        // tiltDeg: the magazine as it is held against the well, tiltMax = what the well allows a magazine; the wrist
+        // turning flat under the base tilts it too and is not a turn away.
+        bool Out(float hand, float sideCm, float tiltDeg, float tiltMax) const
         {
-            return (in <= 0.f && start + hand - caught < -1.45f) || sideCm > (DrawnIn(in) < 0.25f ? 8.f : 20.f);
+            return (in <= 0.f && start + hand - caught < -1.45f) || sideCm > (std::max)(kSideCm, side + 2.f)
+                || tiltDeg > tiltMax + kPalmTurnDeg * WristShare(OpenFor(DrawnIn(in)));
         }
     };
-
-    // How far the hand has opened (0 = pinch, 1 = flat palm) for a magazine this far in. The fingers are off its sides
-    // before the grip reaches them (they reach 2.4 model units up the magazine, 37 % of its travel).
-    inline float OpenFor(float in) { return Clamp01((in - 0.30f) / 0.58f); }
-    // Of that opening: the fingers go first, the wrist turns under the base after them.
-    inline float FingerShare(float open) { return Smooth(open * 1.5f); }
-    inline float WristShare(float open) { return Smooth((open - 0.12f) / 0.88f); }
 
     // The palm's middle in the wrist's frame (model units): what moves in a straight line while the wrist turns.
     inline constexpr float kPalm[3] = { 4.2f, -0.5f, -1.0f };

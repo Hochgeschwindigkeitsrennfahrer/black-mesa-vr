@@ -9648,7 +9648,6 @@ namespace
         float homeT = -1.f;   // when it clicked home
         MagPalm::Xf pinch;    // the wrist on the magazine, as it was carried
         MagPalm::Push push;
-        Vector side;          // the controller off the well's line when it caught
         // One step per frame (OverlaySeconds stands still between the eyes).
         void Step(float now, float toLine, float toOpen)
         {
@@ -11605,6 +11604,9 @@ namespace
         float held[12];
         std::memcpy(held, m, sizeof(held));
         bool palmHand = false;
+        Vector pinchBase(0.f, 0.f, 0.f), palmBase(0.f, 0.f, 0.f);   // the base plate in the hand: in the pinch, on the flat palm
+        if (palm)
+            pinchBase = palmBase = local(held, GlockMagPose::kBase);
         if (palm)
         {
             if (now - s_palm.ms > 250)
@@ -11630,6 +11632,13 @@ namespace
                 W.t[1] = wo.y;
                 W.t[2] = wo.z;
                 s_palm.pinch = MagPalm::Mul(MagPalm::Inverse(H), W);
+                // Where the flat palm has the base plate (as publishPalmHand).
+                if (MagPalm::Xf flat; MagPalm::FromRows(GlockMagPose::kPush.object, flat))
+                {
+                    float at[3];
+                    MagPalm::Apply(flat, GlockMagPose::kBase, at);
+                    palmBase = wo + ax[0] * (at[0] * unit) + ax[1] * (at[1] * unit) + ax[2] * (at[2] * unit);
+                }
             }
         }
         // m = the magazine on its way between the hand and the well's line; the hand goes with it.
@@ -11788,6 +11797,18 @@ namespace
                     if (def.singleShot)
                         engage = !s_railOn && alongZ >= -depth - 5.f * cm && alongZ <= 0.f
                             && radialZ < 4.f * cm * magTune.size && cosA > std::cos(cone);
+                    else if (palm)
+                    {
+                        // Its own mouth window (MagPalm::kCatchFrom); pushed through it between two draws, it caught too.
+                        static thread_local bool s_wasBelow = false;
+                        static thread_local DWORD s_belowMs = 0;
+                        const bool onLine = radialZ < reachCm * cm * magTune.size && cosA > std::cos(cone);
+                        const bool below = alongZ < MagPalm::kCatchFrom * depth;
+                        engage = !s_railOn && onLine && !below
+                            && (alongZ <= -0.85f * depth || (s_wasBelow && now - s_belowMs < 100 && alongZ <= -0.5f * depth));
+                        s_wasBelow = onLine && below;
+                        s_belowMs = now;
+                    }
                     else
                         engage = !s_railOn && alongZ >= -1.3f * depth && alongZ <= -0.85f * depth && radialZ < reachCm * cm * magTune.size
                             && cosA > std::cos(cone);
@@ -11797,17 +11818,20 @@ namespace
                 // the rail the hand is set on the bolt, off it on the
                 // controller, so a flicker shows as a jumping hand).
                 static int s_railLog = 0;
-                // Glock: the controller along the well (shares of the travel) and off its line.
-                const Vector handD = hand - seatC;
-                const float handAlong = handD.Dot(A) / (depth > 1e-4f ? depth : 1.f);
-                const Vector handSide = handD - A * handD.Dot(A);
+                // Glock: the controller along the well (shares of the travel), and how far off its line (cm) the hand is:
+                // the magazine as it is held (never less than what catches, or it would catch again at once), or the base
+                // plate in the pinch or on the palm, whichever is nearest (the wrist goes from one to the other).
+                const float handAlong = (hand - seatC).Dot(A) / (depth > 1e-4f ? depth : 1.f);
+                auto offLine = [&](const Vector& p) {
+                    const Vector q = p - seatC;
+                    return (q - A * q.Dot(A)).Length() / cm;
+                };
+                const float handSide = palm ? (std::min)({ radial / cm, offLine(pinchBase), offLine(palmBase) }) : 0.f;
+                const float tilt = std::acos(std::clamp(cosA, -1.f, 1.f)) * 57.2958f;
                 if (palm && engage)
-                {
-                    s_palm.push.Catch(along / (depth > 1e-4f ? depth : 1.f), handAlong);
-                    s_palm.side = handSide;
-                }
+                    s_palm.push.Catch(along / (depth > 1e-4f ? depth : 1.f), handAlong, handSide);
                 else if (palm && s_railOn)
-                    s_palm.push.Move(handAlong, 2.f * cm / (depth > 1e-4f ? depth : 1.f));
+                    s_palm.push.Move(handAlong, 2.f * cm / (depth > 1e-4f ? depth : 1.f), handSide);
                 if (engage)
                 {
                     s_railOn = true;
@@ -11829,7 +11853,7 @@ namespace
                 // or turned 20 deg past the lock-on tilt.
                 // MP5 (taken by its top, held up to 40 deg off): the hand's
                 // centre sits further off the axis, so 10 cm / 5 cm below.
-                else if (s_railOn && (palm ? s_palm.push.Out(handAlong, (handSide - s_palm.side).Length() / cm)
+                else if (s_railOn && (palm ? s_palm.push.Out(handAlong, handSide, tilt, coneDeg + 20.f)
                     : def.tipSnapCm > 0.f
                         ? (radial > 10.f * cm || along < -depth - 5.f * cm)
                         : (radial > 6.f * cm || along < (def.singleShot ? -depth - 7.f * cm : -1.45f * depth)
