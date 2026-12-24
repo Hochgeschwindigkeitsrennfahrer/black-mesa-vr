@@ -3082,6 +3082,19 @@ namespace
                                 k.path, r.origin.x, r.origin.y, r.origin.z, r.lo, r.hi, r.rel, r.state, r.locked ? " LOCKED" : "", dm.width,
                                 r.closed[1] + dm.axisOff, dm.gripL, dm.gripZ, dm.gripOut0, dm.gripOut1, dm.fixedSides);
                     }
+                    // Gordon's locker opens inward, out of the room's light: the lights on the leaf changed as it moved, and
+                    // with them its shader; DXVK leaves a draw out until a new one is compiled, so the whole door was
+                    // gone from one eye for a frame. Lit from the hinge, which stays where it is (as the game's own
+                    // SetLightingOrigin input), nothing changes while it opens.
+                    const int lit = &k == &kRotDoorModels[0] && row >= 0 ? FieldOf(cm, "m_hLightingOrigin", kFieldEHandle) : 0;
+                    uint32_t from = 0, door = 0xFFFFFFFFu;
+                    if (ReadBytes(child, lit, &from, 4) && from == 0xFFFFFFFFu
+                        && ReadBytes(child, FieldOf(cm, "m_hMoveParent", kFieldEHandle), &door, 4) && door != 0xFFFFFFFFu)
+                    {
+                        WriteInt(child, lit, static_cast<int>(door));
+                        game->MarkServerEntityChanged(index);
+                        Game::logMsg("Physical doors: locker door %d lit from its hinge", index);
+                    }
                     *model = row;
                     *leaf = index;
                     return row >= 0;
