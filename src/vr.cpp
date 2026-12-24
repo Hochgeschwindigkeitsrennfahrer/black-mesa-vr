@@ -30972,6 +30972,17 @@ void VR::UpdateMagReload(uint32_t& buttons)
             s_slideArmed = false;
         }
     }
+    // ActionGrabAnyTime off: the slide / handle is only for the hand while the gun needs it. A round chambered, the hand
+    // comes off and has to open before it takes anything again (g_SqueezeSpent, set at the grab): held on, every further
+    // stroke threw a round out (user 2026-12-24, MP5 and Glock).
+    if (boltGrab && !bmvr::g_ActionGrabAnyTime && w.chambered)
+    {
+        boltGrab = false;
+        s_boltFull = false;
+        g_SqueezeSpent.store(true);
+        g_BoltGrabEndMs.store(now ? now : 1);
+        Game::logMsg("Mag reload: %s chambered, the hand comes off the bolt", def.name);
+    }
     g_BoltGrab.store(boltGrab);
 
     // A hand resting on a closed slide / handle does not block the trigger.
