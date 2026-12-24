@@ -1050,6 +1050,24 @@ void TramLever::EaseTurn(Game* game, void* train)
     static ULONGLONG s_ms = 0;
     static float s_want[2]{}, s_off[2]{}, s_rate[2]{};   // pitch, yaw: wanted angle, offset still to go, its speed
     std::lock_guard<std::recursive_mutex> lock(g_Lock);
+    // The last tick of a stop: Next has written all that was still to be eased as one tick's turn, and the train keeps
+    // that turn speed for its last half second (~230 deg/s, 110 degrees). Here and not in ServerTick alone: the player
+    // may just have left the train (headless 2026-12-24). It stays a few degrees short, as it does while easing.
+    if (g_EasedTrain && g_EasedTrain == train)
+    {
+        const void* m = DataMapOf(train);
+        const int at = m && DataMapChainHas(m, "CFuncTrackTrain") ? FindField(m, "m_vecAngVelocity", kFieldVector) : -1;
+        float left = 1.f, turn[3]{};
+        if (at > 0 && ReadAt(train, FindField(m, "m_flSpeed", kFieldFloat), left) && left == 0.f && ReadAt(train, at, turn))
+        {
+            g_EasedTrain = nullptr;
+            const float none[3]{};
+            WriteAt(train, at, none);
+            Game::logMsg("Tram turn: stopped halfway an eased turn, turn speed %.2f %.2f %.2f deg/s dropped in the last tick",
+                turn[0], turn[1], turn[2]);
+            return;
+        }
+    }
     // The yellow train never reverses, and at its speed a plain bend turns more than kJumpDeg a tick.
     if (!bmvr::g_TramEaseTurn || !game || !train || !g_On || !g_Near.train || g_Near.kind != &kOrange || game->ServerEntityByIndex(g_Near.train) != train)
         return;
