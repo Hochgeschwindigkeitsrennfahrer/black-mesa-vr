@@ -1119,7 +1119,9 @@ namespace
         { "locker_cluster003.mdl", -134.5f, 0.2f, -90.f }, { "locker_cluster003.mdl", -71.5f, 0.2f, -90.f },
         { "locker_cluster003.mdl", 24.5f, 0.2f, -90.f }, { "locker_cluster003.mdl", 88.5f, 0.3f, -90.f },
     };
-    struct FakeDoor { int model = 0; Vector hinge{}; };
+    // lock: the map's own locked door over it (invisible, for the Use key), whose locked sound it makes. likeIt: only one
+    // of the same kind elsewhere on the map: its sound, played here. 0: none.
+    struct FakeDoor { int model = 0; Vector hinge{}; Vector latch{}; int lock = 0; bool likeIt = false; };
     constexpr int kFakeDoorIndex = 0x10000;   // past every entity index
     struct DummyLever
     {
@@ -2928,6 +2930,14 @@ namespace
         return buf;
     }
 
+    // What a locked brush door says when used ("" = nothing).
+    std::string LockedSoundOf(void* ent)
+    {
+        const char* name = nullptr;
+        const void* m = ent ? DataMapOf(ent) : nullptr;
+        return m && ReadBytes(ent, FieldOf(m, "m_ls.sLockedSound", kFieldSoundName), &name, 4) ? SafeString(name) : std::string();
+    }
+
     // Does the entity's output (OnOpen ...) send this input to an entity of this name? An output is its value
     // (Variant) and then its list of actions; an action: target, input, parameter, delay, times, stamp, next
     // (server.dll's own field table, the same in 26768221 and 27526170).
@@ -3251,6 +3261,8 @@ void VR::PhysicalValveServerTick(void* player)
         s_valves.clear();
         struct Found { int index; Vector at; bool useOpens = false; };
         std::vector<Found> buttons, doors, covers;
+        struct LockedDoor { int index; Vector lo, hi; };
+        std::vector<LockedDoor> lockedDoors;   // brush doors with a locked sound (FakeDoor::lock)
         std::vector<RotWheel> rotWheels;
         std::vector<Door> propDoors;
         struct Portal { int index; std::string target, name; };
@@ -3344,6 +3356,9 @@ void VR::PhysicalValveServerTick(void* player)
             }
             else
             {
+                bool locked = false;
+                if (bmvr::DoorsByHand() && ReadBytes(ent, FieldOf(map, "m_bLocked", kFieldBoolean), &locked, 1) && locked && !LockedSoundOf(ent).empty())
+                    lockedDoors.push_back(LockedDoor{ i, at + Vector(mn[0], mn[1], mn[2]), at + Vector(mx[0], mx[1], mx[2]) });
                 // Small pivot with a model on it (a whole door is bigger), or any size with a known
                 // lever handle on it (Blue Shift's fence gate and ladder levers: hinge brushes of 42-44 u).
                 uint32_t childHandle = 0xFFFFFFFFu;
@@ -3556,6 +3571,19 @@ void VR::PhysicalValveServerTick(void* player)
                 if (d.model < 0)
                     return;
                 d.hinge = origin + hinge;
+                const float x = k.gripFront != 0.f ? k.gripFront : k.gripBack;
+                d.latch = origin + Vector(x * cosf(a) - k.gripY * sinf(a), x * sinf(a) + k.gripY * cosf(a), k.gripZ);
+                float best = 6.f;
+                for (const LockedDoor& l : lockedDoors)
+                {
+                    const Vector& p = d.latch;
+                    const float off = std::max({ l.lo.x - p.x, p.x - l.hi.x, l.lo.y - p.y, p.y - l.hi.y, l.lo.z - p.z, p.z - l.hi.z, 0.f });
+                    if (off < best)
+                    {
+                        best = off;
+                        d.lock = l.index;
+                    }
+                }
                 s_fakeDoors.push_back(d);
             };
             for (const auto& p : props)
@@ -3579,9 +3607,20 @@ void VR::PhysicalValveServerTick(void* player)
                     }
             }
         }
+        int withLock = 0;
+        for (const FakeDoor& d : s_fakeDoors)
+            withLock += d.lock && !d.likeIt;
+        for (FakeDoor& d : s_fakeDoors)
+            for (size_t i = 0; i < s_fakeDoors.size() && !d.lock; ++i)
+                if (const FakeDoor& o = s_fakeDoors[i]; o.lock && !o.likeIt && DoorModelRow(o.model).path == DoorModelRow(d.model).path)
+                {
+                    d.lock = o.lock;
+                    d.likeIt = true;
+                }
         static size_t s_fakeLogged = 0;
         if (s_fakeDoors.size() != s_fakeLogged)
-            Game::logMsg("Physical doors: %d door(s) that are only scenery, held as locked ones", static_cast<int>(s_fakeDoors.size()));
+            Game::logMsg("Physical doors: %d door(s) that are only scenery, held as locked ones (%d with a locked door of the map over them)",
+                static_cast<int>(s_fakeDoors.size()), withLock);
         s_fakeLogged = s_fakeDoors.size();
         // Static lever handles with a free Use button at them.
         std::vector<DummyLever> dummies;
@@ -5048,10 +5087,15 @@ void VR::PhysicalValveServerTick(void* player)
             if (held[h] == index && s_rattled[h] != index)
             {
                 static int s_fakeLogs = 0;
-                DoorSound(player, "", false, "SolidMetal.ImpactSoft");   // a surface sound: always loaded
+                // Loaded with the map as that door's own; else a surface sound, which always is.
+                void* lock = d.lock ? m_Game->ServerEntityByIndex(d.lock) : nullptr;
+                const std::string sound = lock ? LockedSoundOf(lock) : std::string();
+                if (sound.empty() || !(d.likeIt ? DoorSound(player, "scenery", false, sound.c_str()) : DoorSound(lock, "m_ls.sLockedSound")))
+                    DoorSound(player, "scenery", false, "SolidMetal.ImpactSoft");
                 buzz = index;
                 if (s_fakeLogs++ < 20)
-                    Game::logMsg("Door scenery %d: held at (%.0f,%.0f,%.0f), rattles", static_cast<int>(i), d.hinge.x, d.hinge.y, d.hinge.z);
+                    Game::logMsg("Door scenery %d: held at (%.0f,%.0f,%.0f), rattles (locked door %d%s)", static_cast<int>(i), d.hinge.x, d.hinge.y, d.hinge.z,
+                        d.lock, d.likeIt ? ", another one's" : "");
             }
             if (held[h] == index || s_rattled[h] == index)
                 s_rattled[h] = held[h] == index ? index : 0;
@@ -6940,6 +6984,17 @@ bool VR::HoldsDoorLever(bool physicalLeft) const
     // Upright grips (pull handles, a round knob) have no palm down side.
     const ValvePin& pin = m_ValvePin[physicalLeft ? 0 : 1];
     return pin.valid && pin.door && fabsf(pin.leverBar0.z) < 0.5f;
+}
+
+bool VR::HeldLeafFace(bool physicalLeft, Vector& face) const
+{
+    const int h = physicalLeft ? 0 : 1;
+    const ValvePin& pin = m_ValvePin[h];
+    HeldDoorPose now;
+    if (!pin.valid || !pin.door || pin.model < kDoorTuneBase + kMadeDoorBase || !HeldDoorForDraw(h, now))
+        return false;
+    face = now.out;
+    return true;
 }
 
 Vector VR::LeverPairShift(int h, const HeldDoorPose* now, float* side, const Vector* ez) const

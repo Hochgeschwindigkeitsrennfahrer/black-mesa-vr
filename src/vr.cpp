@@ -21824,7 +21824,10 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // frame (bar + face normal) for the whole hold, as on a wheel's rim
             // (user 2026-12-21: tilting the controller past square turned the
             // hand 180 degrees on the handle). It turns with handle and door.
-            *wheelAxis = valve.door ? leverOut : valve.wheelAxis;
+            // A locker, fridge or gate goes round the player: as a lever, the hand turns about the handle and the
+            // wrist stays with the controller (user 2026-12-24: it pointed off to the side with the door open).
+            Vector leaf;
+            *wheelAxis = !valve.door ? valve.wheelAxis : HeldLeafFace(physicalLeft, leaf) ? Vector(0.f, 0.f, 0.f) : leverOut;
         }
         if ((valve.tram || valve.gun) && eitherWay)
             *eitherWay = false;   // one way round only: the bar runs toward the thumb

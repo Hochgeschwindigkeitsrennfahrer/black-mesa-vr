@@ -58,6 +58,39 @@ int main(int argc, char** argv)
     int bad = 0;
     for (int s = 0; s < kSectionCount; ++s)
     {
+        if (const TurnGrips grips = TurnGripsOf(s); grips.n)
+        {
+            // The hand turning about it, and what it does past the ends.
+            Handle hd;
+            hd.section = s;
+            hd.ex = { 1, 0, 0 }; hd.ey = { 0, 1, 0 }; hd.ez = { 0, 0, 1 };
+            AddStand(hd, 1.f);
+            float worst = 0.f, step = 0.f, off = 0.f;
+            V3 was{};
+            for (int a = -100; a <= 120; ++a)
+            {
+                M34 w;
+                for (int k = 0; k < 3; ++k) w.m[k][k] = scale;
+                const Joints j = Turned(h, hd, static_cast<float>(a), w);
+                const float held = std::clamp(static_cast<float>(a), grips.row[0].wrist, grips.row[grips.n - 1].wrist);
+                off = std::max(off, std::fabs(WristRound(h, hd, w) - held));
+                const V3 wrist = w.Point({});
+                if (a > -100) step = std::max(step, Len(wrist - was));
+                was = wrist;
+                for (const V3& p : h.palm) worst = std::max(worst, -hd.Distance(w.Point(p)));
+                for (int f = 0; f < 5; ++f)
+                {
+                    M34 m[3];
+                    h.Pose(f, Mul(w, h.bind[h.parent0[f]]), j.curl[f], f ? 0.f : j.swing, m);
+                    for (int g = 0; g < 3; ++g)
+                        for (const V3& p : h.skin[f][g])
+                            worst = std::max(worst, -hd.Distance(m[g].Point(p)));
+                }
+            }
+            std::printf("section %d: turned round it: at most %.2f u inside, wrist %.2f deg off, %.2f u a degree\n", s, worst, off, step);
+            bad += worst > 0.3f || off > 0.1f || step > 0.4f;
+            continue;
+        }
         Handle hd;
         hd.section = s;
         hd.ex = { 1, 0, 0 }; hd.ey = { 0, 1, 0 }; hd.ez = { 0, 0, 1 };
