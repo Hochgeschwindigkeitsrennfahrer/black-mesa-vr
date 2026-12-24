@@ -914,6 +914,9 @@ namespace bmvr
     // "keep above the water" clip, so the G-buffer has the world under the surface for the
     // engine's water intersection view (false = stock: black/fog-green lower part of the view).
     extern bool g_WaterLineClipFix;
+    // WaterReflectWorldAboveM (metres, 0 = off): from this high above a water surface its reflection draws the
+    // world only, as r_waterforcereflectentities 0 would; closer by nothing changes. The game's cvar is only read.
+    extern float g_WaterReflectWorldAboveM;
     // Screen-space quads (DrawScreenSpaceRectangle: underwater warp, post chain; lens flare layers) get an
     // identity model matrix around the draw. Both set identity view + projection but inherit the model
     // matrix; a leftover translation drew the warp / flares shifted for a whole launch (2026-11-17).

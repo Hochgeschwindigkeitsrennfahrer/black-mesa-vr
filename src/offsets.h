@@ -1194,6 +1194,12 @@ public:
     // DrawExecute = a full world render into _rt_WaterRefraction per eye). Stable 26768221.
     static inline uint32_t kClientRefractiveGlassViewVtableRva = 0x46AAB0; // beta 27526170 (was 0x469930)
     static inline uint32_t kClientRefractiveGlassViewDrawRva = 0x1FB350; // beta 27526170 (was 0x1FA6E0)
+    // CViewRender::DetermineWaterRenderInfo(const VisibleFogVolumeInfo_t&, WaterRenderInfo_t&) (SDK 2013 viewrender.cpp),
+    // thiscall, ret 8: the only reader of the r_waterforcereflectentities object, one caller (WaterDrawWorldAndEntities
+    // 0x200DF0, at 0x200E3B). Fog volume info: +0x10 float water height (surface z, same struct as SDK: +0xC distance,
+    // read at 0x1FA05E; +0x14 material, 0x1F9ECC). Render info = one byte of flags: 0x1 cheap, 0x2 reflect, 0x4 refract,
+    // 0x8 reflect entities (set at 0x1FA0E0 when the cvar is on), 0x10 draw the surface, 0x20 opaque.
+    static inline uint32_t kClientDetermineWaterRenderInfoRva = 0x1F9EB0; // beta 27526170
     // IMatRenderContext slot 17 = CopyRenderTargetToTexture(ITexture*) (calls the Ex slot with 0/NULL/NULL;
     // materialsystem CMatRenderContext 0x687A0, queued context 0x49310).
     static constexpr int kIMatRenderContext_CopyRenderTargetToTexture = 17 * 4;

@@ -34,6 +34,17 @@ namespace bmvr
             ++g_Count;
     }
 
+    bool NewestEyePairMid(float out[3])
+    {
+        std::lock_guard<std::mutex> lock(g_Lock);
+        if (g_Count == 0)
+            return false;
+        const Pair& p = g_Pairs[(g_Next + kPairs - 1) % kPairs];
+        for (int k = 0; k < 3; ++k)
+            out[k] = p.mid[k];
+        return true;
+    }
+
     bool PlayerPointForEye(const float eye[3], float out[3])
     {
         // The matrix -> eye position round trip loses about 0.01 units far

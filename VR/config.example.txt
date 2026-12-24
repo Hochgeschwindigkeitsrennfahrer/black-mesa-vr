@@ -30,6 +30,12 @@
 # edges at headset resolution. Costs GPU in rooms with big reflective floors.
 #ReflectionRtScale=0.5
 
+# From this many metres above a water surface its reflection shows the world
+# only: no props or characters. From that far up you can hardly see them, and
+# they cost a lot (the dam in Surface Tension). 0 = off: always everything the
+# game's water detail asks for.
+#WaterReflectWorldAboveM=90
+
 # The screen copy shiny floors and wired glass sample (_rt_PowerOfTwoFB) as a
 # fraction of the eye size. At the engine's 1024x1024 the floor next to walls
 # and other floor types shows a blown-up copy of that edge: jagged junctions

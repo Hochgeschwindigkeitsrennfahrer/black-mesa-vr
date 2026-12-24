@@ -12,6 +12,8 @@ namespace bmvr
 {
     // Game thread, once per stereo pair before the first eye is drawn.
     void NoteEyePair(const float left[3], const float right[3]);
+    // Any thread: the point between the eyes of the newest pair. False before the first one.
+    bool NewestEyePairMid(float out[3]);
     // Any thread: the point between the eyes for a view drawn from `eye`.
     // The render thread runs up to a frame behind the game thread, so the last
     // few pairs are kept and matched by position. False (out = eye) for views

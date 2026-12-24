@@ -2986,6 +2986,98 @@ static void InstallCascadeSetupHook(uintptr_t client)
     Game::logMsg("sun shadow cascades: hook %s", ok ? "on" : "FAILED");
 }
 
+// Water reflections from high above (WaterReflectWorldAboveM): with water detail High the reflection view draws
+// every prop and character the mirrored eye sees. High above the water that eye is as far below it and sees the whole
+// canyon: at the dam (bm_c2a5a) 18.8 ms a frame against 12.8 with the world only (2026-12-23). What is missing then
+// gets smaller with the height; from 90 m it is lost in the waves (headless, averaged pictures, 2026-12-24), and
+// nobody stands between 5 and 95 m above that river. Only the "reflect entities" flag of the view being set up is
+// cleared, so r_waterforcereflectentities and the saved settings stay as they are; with the cvar at 0 (water detail
+// Medium or Low) nothing is done. Decided once per pair of eyes and water surface, from the point between the eyes;
+// the scope picture and monitors stay as the game draws them.
+namespace
+{
+    using DetermineWaterInfoFn = void(__thiscall*)(void* self, const void* fogVolume, unsigned char* info);
+    DetermineWaterInfoFn g_OrigDetermineWaterInfo = nullptr;
+
+    struct WaterSurface
+    {
+        float z = 0.f;
+        bool used = false, worldOnly = false;
+        int pairSeq = 0;
+    };
+
+    bool WaterReflectsWorldOnly(float surfaceZ)
+    {
+        constexpr float kUnitsPerMetre = 39.37f, kBandM = 4.f;   // back on this far below the switch height
+        constexpr int kMaxLogs = 40;
+        static WaterSurface s_surfaces[8];   // main thread
+        WaterSurface* s = nullptr;
+        for (WaterSurface& c : s_surfaces)
+            if (c.used && std::fabs(c.z - surfaceZ) < 1.f)
+                s = &c;
+        if (s && s->pairSeq == bmvr::g_StereoPairSeq)
+            return s->worldOnly;
+        float mid[3];
+        if (!bmvr::NewestEyePairMid(mid))
+            return false;
+        if (!s)
+        {
+            s = &s_surfaces[0];
+            for (WaterSurface& c : s_surfaces)
+                if (!c.used || (s->used && c.pairSeq < s->pairSeq))
+                    s = &c;
+            *s = { surfaceZ, true, false, 0 };
+        }
+        s->pairSeq = bmvr::g_StereoPairSeq;
+        const float height = (mid[2] - surfaceZ) / kUnitsPerMetre, limit = bmvr::g_WaterReflectWorldAboveM;
+        const bool worldOnly = limit > 0.f && height > (s->worldOnly ? limit - kBandM : limit);
+        if (worldOnly != s->worldOnly)
+        {
+            s->worldOnly = worldOnly;
+            static int s_log;
+            if (s_log < kMaxLogs)
+                Game::logMsg("Water reflection: %s, eyes %.1f m above the water at z %.0f (switch at %.0f m, back %.0f m lower; 0 = off)%s",
+                    worldOnly ? "world only" : "everything", height, surfaceZ, limit, kBandM,
+                    ++s_log == kMaxLogs ? "; not logged any more" : "");
+        }
+        return worldOnly;
+    }
+
+    void __fastcall DetermineWaterInfoHook(void* self, void* edx, const void* fogVolume, unsigned char* info)
+    {
+        (void)edx;
+        g_OrigDetermineWaterInfo(self, fogVolume, info);
+        constexpr unsigned char kReflectEntities = 0x8;
+        constexpr int kViewMain = 0;
+        VR* vr = Hooks::m_VR;
+        if (!(*info & kReflectEntities) || !vr || !vr->m_IsVREnabled || (vr->m_StereoEye != 1 && vr->m_StereoEye != 2)
+            || vr->m_ScopePipPass || !g_ClientCurrentViewId || g_ClientCurrentViewId() != kViewMain)
+            return;
+        const float surfaceZ = *reinterpret_cast<const float*>(static_cast<const unsigned char*>(fogVolume) + 0x10);
+        int forced = 0;
+        if (WaterReflectsWorldOnly(surfaceZ) && Hooks::m_Game
+            && Hooks::m_Game->GetConVarInt("r_waterforcereflectentities", forced) && forced != 0)
+            *info &= static_cast<unsigned char>(~kReflectEntities);
+    }
+}
+
+static void InstallWaterInfoHook(uintptr_t client)
+{
+    static const unsigned char kSig[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10, 0x56, 0x8B, 0x75, 0x0C, 0x57, 0x89, 0x4D, 0xF0,
+        0x8A, 0x06, 0x24, 0xE1, 0x0C, 0x21, 0x88, 0x06, 0x8B, 0x45, 0x08, 0x83, 0x38, 0xFF, 0x8B, 0x78, 0x14 };
+    auto* fn = reinterpret_cast<unsigned char*>(client + Offsets::kClientDetermineWaterRenderInfoRva);
+    if (std::memcmp(fn, kSig, sizeof(kSig)) != 0)
+    {
+        Game::logMsg("water reflection from high above: MISMATCH (not hooked; everything is reflected at any height)");
+        Game::noteMissingOffset("Water reflection from high above (frame rate)");
+        return;
+    }
+    const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&DetermineWaterInfoHook), &g_OrigDetermineWaterInfo,
+        "Water reflection from high above (frame rate)");
+    Game::logMsg("water reflection from high above: hook %s, world only above %.0f m", ok ? "on" : "FAILED",
+        bmvr::g_WaterReflectWorldAboveM);
+}
+
 static void InstallTranslucentPassHooks(uintptr_t client)
 {
     static const unsigned char kA[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x54, 0xA1 };
@@ -3686,6 +3778,7 @@ static void InstallPixelVisPerEye()
     InstallRefractiveGlassHook(client);
     InstallRenderLightShadowHook(client);
     InstallCascadeSetupHook(client);
+    InstallWaterInfoHook(client);
     InstallEngineWorldBatchStats();
     InstallBoneParticleProf(client);
     InstallParticleMgrSimulateHook(client);

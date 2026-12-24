@@ -419,6 +419,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_XenGlobalFogOff, nullptr },
             { "bmvr_waterline_clip_fix", "VR: eye at the water line: the eye view is not clipped at the water surface, so the part of the view under the water is lit (0 = stock: black lower part)",
               Kind::Bool, 0.f, 1.f, &g_WaterLineClipFix, nullptr },
+            { "bmvr_water_reflect_world_above", "VR: from this many metres above a water surface its reflection shows the world only, no props or characters (0 = off: always as the game's water detail says)",
+              Kind::Float, 0.f, 1000.f, nullptr, &g_WaterReflectWorldAboveM },
             { "bmvr_screenspace_model_fix", "VR: screen-space quads (underwater warp, post passes, lens flares) are drawn with an identity model matrix, whatever an earlier draw left (0 = stock: inherit it)",
               Kind::Bool, 0.f, 1.f, &g_ScreenSpaceModelFix, nullptr },
             { "bmvr_glass_mirror_fix", "VR: reflective glass (any plane, e.g. tram windows) reads each eye's reflection from the matching part of the window (0 = old: only mirror floors did; glass reflections doubled and slid with the head)",
