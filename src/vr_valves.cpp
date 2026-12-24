@@ -6991,7 +6991,7 @@ bool VR::HoldsDoorLever(bool physicalLeft) const
 bool VR::HeldLeafFace(bool physicalLeft, Vector& face) const
 {
     const int h = physicalLeft ? 0 : 1;
-    const ValvePin& pin = m_ValvePin[h];
+    const ValvePin& pin = ValvePinForDraw(h);
     HeldDoorPose now;
     if (!pin.valid || !pin.door || pin.model < kDoorTuneBase + kMadeDoorBase || !HeldDoorForDraw(h, now))
         return false;
