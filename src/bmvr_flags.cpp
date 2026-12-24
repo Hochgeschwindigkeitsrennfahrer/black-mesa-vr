@@ -732,6 +732,9 @@ namespace bmvr
     bool g_PhysicalVents = true;
     float g_VentSmashSpeedCmS = 150.f;   // starting value, headset tuning pending
     float g_VentSmashDamage = 12.f;
+    // Swung or thrown props break windows, vents and fire-box glass (user 2026-12-24). Player row, on.
+    bool g_PropSmash = true;
+    float g_PropSmashCmS = 250.f, g_PropSmashThrowCmS = 500.f, g_PropSmashLightCmS = 900.f;   // starting values, headset tuning pending
     float g_DoorPushHand = 1.f, g_DoorPushGun = 1.f, g_DoorPushBody = 1.f;
     float g_DoorPushGapHu = 3.f, g_DoorBodyGapHu = 19.f;
     float g_DoorFriction = 1.8f, g_DoorDrag = 15.f, g_DoorMaxSpeed = 360.f;
@@ -2125,6 +2128,8 @@ namespace bmvr
                 s_oldBy[3] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalSmallButtons") == 0)
                 s_oldBy[4] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PropSmash") == 0)
+                g_PropSmash = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalVents") == 0)
                 g_PhysicalVents = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ButtonFingerStraight") == 0)
@@ -2155,6 +2160,9 @@ namespace bmvr
                         { "ButtonSlamSpeed", &g_ButtonSlamSpeedCmS, 0.f, 400.f },
                         { "VentSmashSpeed", &g_VentSmashSpeedCmS, 0.f, 600.f },
                         { "VentSmashDamage", &g_VentSmashDamage, 1.f, 100.f },
+                        { "PropSmashSpeed", &g_PropSmashCmS, 50.f, 1500.f },
+                        { "PropSmashThrowSpeed", &g_PropSmashThrowCmS, 50.f, 1500.f },
+                        { "PropSmashLightSpeed", &g_PropSmashLightCmS, 50.f, 1500.f },
                         { "SatchelGripCurl", &g_SatchelGripCurl, 0.f, 1.f },
                         { "SatchelBagDepth", &g_SatchelBagDepth, -5.f, 8.f },
                         { "SatchelBagTurn", &g_SatchelBagTurn, -180.f, 180.f },

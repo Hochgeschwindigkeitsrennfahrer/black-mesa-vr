@@ -39,6 +39,7 @@
 #include "bmvr_seh.h"
 #include "server_datamap.h"
 #include "vr_phys.h"
+#include "vr_prop_smash.h"
 #include "in_buttons.h"
 #include <algorithm>
 #include <cmath>
@@ -145,7 +146,7 @@ namespace
         bool energyRestored = true;
         bool rearmed = false;   // an instant first contact (hand / player) re-armed the flag once
     } g_CW;
-    struct PickupFields { const void* map = nullptr; int grab = -1, attached = -1, error = -1, errorTime = -1; } g_PickupF;
+    struct PickupFields { const void* map = nullptr; int grab = -1, attached = -1, error = -1, errorTime = -1, savedMass = -1; } g_PickupF;
     struct PropFields
     {
         const void* map = nullptr;
@@ -193,6 +194,7 @@ namespace
         // that stays far from its target is dropped by the game).
         g_PickupF.error = grabMap ? FindField(grabMap, "m_error", kFieldFloat) : -1;
         g_PickupF.errorTime = grabMap ? FindField(grabMap, "m_errorTime", kFieldFloat) : -1;
+        g_PickupF.savedMass = grabMap ? FindField(grabMap, "m_savedMass", kFieldFloat) : -1;   // its real mass: carried at 1 kg
         const char* cls = DataMapClass(map);
         const char* gcls = grabMap ? DataMapClass(grabMap) : nullptr;
         Game::logMsg("Physical carry: pickup '%s' grab controller 0x%X ('%s') attached 0x%X error 0x%X errorTime 0x%X",
@@ -332,6 +334,7 @@ namespace
         int measureTicks = 0;
         float handSpeedAtRelease = 0.f;
         float propSpeedMax = 0.f;
+        float mass = -1.f;           // kg, the prop's own (not the 1 kg it is carried at)
         float gameErr = -1.f, gameErrTime = -1.f;   // CGrabController m_error / m_errorTime, last target
         // Draw diagnostics (per 2 s window while held): the server prop's
         // distance from its last target, ticks past kDrawMaxErr (drawn where
@@ -353,6 +356,85 @@ namespace
         } win, total;
         double winT = 0.0;
     } g_C;
+
+    // The prop in the hand, or the one just thrown, against windows and vents (vr_prop_smash.h).
+    constexpr float kSmashMinKg = 0.9f;      // paper, mice, pads: never
+    constexpr float kSmashLightKg = 2.f;     // the game's own limit for props on glass: under it, a hard throw only
+    constexpr double kSmashThrownSec = 3.0;
+    constexpr double kSmashStepSec = 0.1;    // a held prop's speeds this old still count (the glass has stopped it)
+    struct SmashTrack
+    {
+        void* ent = nullptr;
+        int index = 0;
+        bool held = false;
+        float mass = -1.f;
+        double t0 = 0.0, stepT[PropSmash::Prop::kSteps]{};
+        Vector v[PropSmash::Prop::kSteps]{};   // newest first
+        int steps = 0;
+        void Push(const Vector& s, double t)
+        {
+            for (int i = PropSmash::Prop::kSteps - 1; i > 0; --i)
+            {
+                v[i] = v[i - 1];
+                stepT[i] = stepT[i - 1];
+            }
+            v[0] = s;
+            stepT[0] = t;
+            steps = (std::min)(steps + 1, PropSmash::Prop::kSteps);
+        }
+    } g_ST;
+
+    void SmashBegin(Game* game, bool held)
+    {
+        g_ST = SmashTrack{};
+        if (!bmvr::g_PropSmash || g_C.flare || !(g_C.mass >= kSmashMinKg))
+            return;
+        g_ST.ent = g_C.ent;
+        g_ST.index = g_C.index;
+        g_ST.held = held;
+        g_ST.mass = g_C.mass;
+        g_ST.t0 = NowSec();
+        PropSmash::Scan(game);
+    }
+
+    void SmashTick(VR* vr, Game* game, void* player)
+    {
+        if (!g_ST.ent)
+            return;
+        const double now = NowSec();
+        if (!bmvr::g_PropSmash || game->ServerEntityByIndex(g_ST.index) != g_ST.ent || (g_ST.held && !g_C.active)
+            || (!g_ST.held && now - g_ST.t0 > kSmashThrownSec))
+        {
+            g_ST = SmashTrack{};
+            return;
+        }
+        Vector o{}, mins{}, maxs{};
+        QAngle a{};
+        if (!ReadAt(g_ST.ent, g_PropF.absOrigin, o) || !ReadAt(g_ST.ent, g_PropF.absAngles, a)
+            || !ReadAt(g_ST.ent, g_PropF.mins, mins) || !ReadAt(g_ST.ent, g_PropF.maxs, maxs))
+            return;
+        // Held: the swing of the hand itself, not the player's walking or turning.
+        Vector v{};
+        if (g_ST.held ? vr->CarryHandVelocity(v) : PhysGetVelocity(g_ST.ent, v))
+            g_ST.Push(v, now);
+        PropSmash::Prop p;
+        p.index = g_ST.index;
+        p.held = g_ST.held;
+        p.needCmS = g_ST.held ? bmvr::g_PropSmashCmS : g_ST.mass < kSmashLightKg ? bmvr::g_PropSmashLightCmS : bmvr::g_PropSmashThrowCmS;
+        const Mat3 r = FromAngles(a);
+        p.centre = o + Apply(r, (mins + maxs) * 0.5f);
+        const Vector half = (maxs - mins) * 0.5f;
+        for (int k = 0; k < 3; ++k)
+        {
+            p.axis[k] = r.c[k];
+            p.half[k] = (&half.x)[k];
+        }
+        // Thrown: this tick's and the last one's (it may just have bounced off).
+        const int most = g_ST.held ? PropSmash::Prop::kSteps : 2;
+        for (int i = 0; i < g_ST.steps && i < most && now - g_ST.stepT[i] < kSmashStepSec; ++i)
+            p.v[p.steps++] = g_ST.v[i];
+        PropSmash::Check(game, player, p);
+    }
 
     // Give a carried crate its map impact energy scale back (release, replaced carry).
     void RestoreCarriedCrateEnergy()
@@ -841,6 +923,8 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         const char* cls = DataMapClass(omap);
         g_C.flare = IsFlareClass(cls);
         g_C.crate = cls && (std::strcmp(cls, "CItem_Crate") == 0 || std::strcmp(cls, "CItem_ItemCrate") == 0);
+        ReadAt(grabController, g_PickupF.savedMass, g_C.mass);
+        SmashBegin(m_Game, true);
         CarryThrowBegin(left);
         // A carried supply crate breaks when smacked into something, as in HL2VR:
         // the game's pickup carries props at 1 kg (REDUCED_CARRY_MASS), HL2VR's
@@ -883,8 +967,8 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
             ReadAt(player, g_PlayerF.absOrigin, po);
             char cs[160];
             FormatConstraint(ReadMoveConstraint(player), po, cs, sizeof cs);
-            Game::logMsg("Physical carry: entity %d name '%s', mass %.1f kg, moveable %d, parent %s %d; prop centre (%.0f %.0f %.0f) %.0f u from the player at (%.0f %.0f %.0f), hand %.0f u from the player; %s",
-                index, name, VrPhys::GetMass(phys), VrPhys::IsMoveable(phys) ? 1 : 0, parentCls, parentIdx,
+            Game::logMsg("Physical carry: entity %d name '%s', own mass %.1f kg (carried at %.1f), moveable %d, parent %s %d; prop centre (%.0f %.0f %.0f) %.0f u from the player at (%.0f %.0f %.0f), hand %.0f u from the player; %s",
+                index, name, g_C.mass, VrPhys::GetMass(phys), VrPhys::IsMoveable(phys) ? 1 : 0, parentCls, parentIdx,
                 centre.x, centre.y, centre.z, (centre - po).Length(), po.x, po.y, po.z, (hand - po).Length(), cs);
         }
         g_W.jumpLines = 0;
@@ -976,6 +1060,8 @@ void VR::PhysicalCarryServerTick(void* player)
                 v += playerVel;
                 const Vector spin(0.f, kFlareSpinDeg, 0.f);
                 how = PhysSetVelocity(g_C.ent, v, g_C.flare ? &spin : nullptr) ? "throw" : "throw failed";
+                if (std::strcmp(how, "throw") == 0)
+                    SmashBegin(m_Game, false);
                 if (mass > 0.f)
                     Game::logMsg("Physical carry: throw of a %.1f kg prop at x%.2f speed", mass, weightScale);
                 // A thrown supply crate breaks like a launched prop: CPhysicsProp's first
@@ -1049,7 +1135,10 @@ void VR::PhysicalCarryServerTick(void* player)
     }
 
     if (pmap)
+    {
         WatchPlayer(m_Game, player);
+        SmashTick(this, m_Game, player);
+    }
 
     // After the release: the prop's speed (does the throw keep the hand's?).
     if (g_C.measureTicks > 0)

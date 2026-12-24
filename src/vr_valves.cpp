@@ -24,6 +24,7 @@
 #include "server_datamap.h"
 #include "vr_engine_offhand.h"
 #include "vr_button_models.h"
+#include "vr_prop_smash.h"
 #include "vr_ladder_rungs.h"
 #include "vr_finger_fit.h"
 #include "vr_tram.h"
@@ -7332,12 +7333,12 @@ namespace
 
     // Club damage from the player to the vent at the hit, pushed along dir
     // (the SDK's ImpulseScale: damage x 75 kg x 4). Returns TakeDamage's answer.
-    int SmashVent(void* ent, void* player, const Vector& pos, const Vector& dir, float damage)
+    constexpr int kDmgCrush = 1, kDmgClub = 1 << 7;
+    int SmashVent(void* ent, void* player, const Vector& pos, const Vector& dir, float damage, int type = kDmgClub)
     {
         tTakeDamage fn = TakeDamageFn();
         if (!fn || !ent || !player)
             return 0;
-        constexpr int kDmgClub = 1 << 7;
         alignas(4) unsigned char info[Offsets::kTakeDamageInfoSize]{};
         auto f32 = [&](int off, float v) { std::memcpy(info + off, &v, 4); };
         auto u32 = [&](int off, uint32_t v) { std::memcpy(info + off, &v, 4); };
@@ -7358,13 +7359,49 @@ namespace
             f32(0x30, damage);
             f32(0x34, damage);
             u32(0x38, 0x7F7FFFFFu);  // base damage: not specified (FLT_MAX)
-            u32(0x3C, kDmgClub);
+            u32(0x3C, static_cast<uint32_t>(type));
             u32(0x48, 0xFFFFFFFFu);  // ammo type
             u32(0x58, 0xFFFFFFFFu);  // damage bonus provider: none
             answer = fn(ent, info);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { answer = -1; }
         return answer;
+    }
+
+    // An unbroken office window (func_breakable_surf, glass, not tiles) from its four corners: x = through the pane.
+    bool ReadWindow(Game* game, int index, ButtonInfo& out)
+    {
+        void* ent = game->ServerEntityByIndex(index);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        if (!map || !ClassIs(map, "CBreakableSurface"))
+            return false;
+        bool broken = true;
+        int surface = -1;
+        unsigned char take = 0;
+        Vector ll{}, ul{}, lr{};
+        if (!ReadBytes(ent, FieldOf(map, "m_bIsBroken", kFieldBoolean), &broken, 1) || broken
+            || !ReadBytes(ent, FieldOf(map, "m_nSurfaceType", kFieldInteger), &surface, 4) || surface != 0
+            || !ReadBytes(ent, FieldOf(map, "m_takedamage", ServerDataMap::kFieldCharacter), &take, 1) || take == 0
+            || !ReadBytes(ent, FieldOf(map, "m_vLLVertex", kFieldVector), &ll, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_vULVertex", kFieldVector), &ul, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_vLRVertex", kFieldVector), &lr, 12))
+            return false;
+        Vector side = lr - ll, up = ul - ll;
+        const float w = VectorNormalize(side), h = VectorNormalize(up);
+        if (!(w > 1.f && w < 4096.f && h > 1.f && h < 4096.f) || fabsf(side.Dot(up)) > 0.1f)
+            return false;
+        ButtonInfo b;
+        b.index = index;
+        b.origin = ll;
+        b.f = Vector(side.y * up.z - side.z * up.y, side.z * up.x - side.x * up.z, side.x * up.y - side.y * up.x);
+        b.r = side * -1.f;
+        b.u = up;
+        b.mn[0] = -1.f;
+        b.mx[0] = 1.f;
+        b.mx[1] = w;
+        b.mx[2] = h;
+        out = b;
+        return true;
     }
 
     // Press zones of a button whose Use box is too big to push: the small
@@ -7724,6 +7761,107 @@ int VR::UsableAhead(const Vector& body, const Vector& dir, float range, float& d
         best = b.index;
     }
     return best;
+}
+
+// ---- Props smash glass and vents (vr_prop_smash.h, bmvr::g_PropSmash, user 2026-12-24) ----
+namespace
+{
+    std::vector<int> g_PropTargets;   // windows, vents, fire-box panes of the last scan
+    constexpr float kPropGapHu = 2.f;       // this close to the face = touching
+    constexpr float kPropLookSec = 0.017f;  // ... plus the way of one tick (it bounces off within the next one)
+    constexpr float kPropInPlane = 0.6f;    // of the prop's box beside its centre: a corner of the box is mostly air
+
+    bool ReadPropTarget(Game* game, int index, ButtonInfo& out, bool& window)
+    {
+        window = ReadWindow(game, index, out);
+        return window || (bmvr::g_PhysicalVents && ReadVent(game, index, out));
+    }
+}
+
+void PropSmash::Scan(Game* game)
+{
+    g_PropTargets.clear();
+    if (!game || !bmvr::g_PropSmash || !TakeDamageFn())
+        return;
+    int windows = 0;
+    for (int i = 1; i < kMaxEdicts; ++i)
+    {
+        ButtonInfo b;
+        bool window = false;
+        if (ReadPropTarget(game, i, b, window))
+        {
+            g_PropTargets.push_back(i);
+            windows += window ? 1 : 0;
+        }
+    }
+    static int s_last = -1, s_logs = 0;
+    const int key = windows * 10000 + static_cast<int>(g_PropTargets.size());
+    if (key != s_last && s_logs++ < 40)
+        Game::logMsg("Prop smash: %d window(s), %d vent(s) / fire-box pane(s) on this map", windows,
+            static_cast<int>(g_PropTargets.size()) - windows);
+    s_last = key;
+}
+
+bool PropSmash::Check(Game* game, void* player, const Prop& p)
+{
+    if (!game || !player || !bmvr::g_PropSmash)
+        return false;
+    for (size_t n = 0; n < g_PropTargets.size(); ++n)
+    {
+        ButtonInfo b;
+        bool window = false;
+        const int index = g_PropTargets[n];
+        if (index == p.index || !ReadPropTarget(game, index, b, window))
+            continue;
+        const Vector ax[3] = { b.f, b.r * -1.f, b.u };
+        int thin = 0;
+        for (int k = 1; k < 3; ++k)
+            if (b.mx[k] - b.mn[k] < b.mx[thin] - b.mn[thin])
+                thin = k;
+        float c[3], e[3];
+        bool beside = false;
+        for (int k = 0; k < 3; ++k)
+        {
+            c[k] = (p.centre - b.origin).Dot(ax[k]);
+            e[k] = 0.f;
+            for (int i = 0; i < 3; ++i)
+                e[k] += p.half[i] * fabsf(p.axis[i].Dot(ax[k]));
+            if (k != thin && (c[k] + e[k] * kPropInPlane < b.mn[k] || c[k] - e[k] * kPropInPlane > b.mx[k]))
+                beside = true;
+        }
+        if (beside)
+            continue;
+        const float mid = 0.5f * (b.mn[thin] + b.mx[thin]);
+        const Vector into = ax[thin] * (c[thin] > mid ? -1.f : 1.f);
+        float speed = 0.f;
+        for (int i = 0; i < p.steps; ++i)
+            speed = (std::max)(speed, p.v[i].Dot(into));
+        const float gap = fabsf(c[thin] - mid) - 0.5f * (b.mx[thin] - b.mn[thin]) - e[thin];
+        if (gap > kPropGapHu + speed * kPropLookSec)
+            continue;
+        const float cmS = speed * 2.54f;
+        static int s_soft = 0;
+        if (cmS < p.needCmS)
+        {
+            if (cmS > 0.4f * p.needCmS && s_soft++ < 60)
+                Game::logMsg("Prop smash: %s prop %d on %s %d at %.0f cm/s, needs %.0f", p.held ? "held" : "thrown", p.index,
+                    window ? "window" : "vent / pane", index, cmS, p.needCmS);
+            continue;
+        }
+        Vector at = b.origin;
+        for (int k = 0; k < 3; ++k)
+            at += ax[k] * (std::clamp)(c[k], b.mn[k], b.mx[k]);
+        // A window shatters from crush damage of any size (what the game deals for a heavy thrown prop).
+        const int answer = SmashVent(game->ServerEntityByIndex(index), player, at, into,
+            window ? 100.f : bmvr::g_VentSmashDamage, window ? kDmgCrush : kDmgClub);
+        ButtonInfo after;
+        bool w2 = false;
+        const bool whole = ReadPropTarget(game, index, after, w2);
+        Game::logMsg("Prop smash: %s prop %d hit %s %d at %.0f cm/s (needs %.0f): %s (TakeDamage %d)", p.held ? "held" : "thrown",
+            p.index, window ? "window" : "vent / pane", index, cmS, p.needCmS, whole ? "still whole" : "broken", answer);
+        return !whole;
+    }
+    return false;
 }
 
 void VR::PhysicalButtonServerTick(void* player)

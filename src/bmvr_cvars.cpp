@@ -325,6 +325,8 @@ namespace bmvr
               Kind::Float, 0.f, 2.f, nullptr, &g_ButtonsBy },
             { "bmvr_physical_vents", "VR: a quick push with a flat hand or the held gun breaks a breakable vent cover / grate (0 = crowbar only)",
               Kind::Bool, 0.f, 1.f, &g_PhysicalVents, nullptr },
+            { "bmvr_prop_smash", "VR: a prop swung in the hand or thrown breaks windows, vents and fire-box glass (0 = the game's own rules)",
+              Kind::Bool, 0.f, 1.f, &g_PropSmash, nullptr },
             { "bmvr_tram_hold_rider", "VR: rail trams keep you in place when they tip onto a slope (0 = the game's: slide to the rear railing)",
               Kind::Bool, 0.f, 1.f, &g_TramHoldRider, nullptr },
             { "bmvr_tram_ease_turn", "VR: rail trams that change direction in a bend turn smoothly (0 = the game's: they snap a few degrees at once)",

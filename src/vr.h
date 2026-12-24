@@ -1579,6 +1579,9 @@ public:
     void CarryThrowBegin(bool left);
     void CarryThrowRelease();
     void CarryThrowEnd();
+    // The carrying hand's own speed now (world u/s, last 66 ms of controller poses): not the player's walking or
+    // turning, not scaled like a throw. False = no steady poses.
+    bool CarryHandVelocity(Vector& out);
     std::atomic<int> m_CarryThrowHand{ -1 };   // -1 none, 0 right, 1 left (physical)
     bool CarryHandPose(bool left, Vector& origin, QAngle& angles) const;
     // A carried flare in that physical hand (its glove: CarryFlareFinger/ThumbCurl).

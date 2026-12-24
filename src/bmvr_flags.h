@@ -1470,6 +1470,10 @@ namespace bmvr
     extern bool g_PhysicalVents;           // flat hand / held gun smashes breakable vents (vr_valves.cpp)
     extern float g_VentSmashSpeedCmS;      // hand / gun speed needed for a vent smash, cm/s (0 = any)
     extern float g_VentSmashDamage;        // club damage one smash deals (TakeDamage)
+    extern bool g_PropSmash;               // a swung or thrown prop breaks windows, vents, fire-box glass (vr_prop_smash.h)
+    extern float g_PropSmashCmS;           // speed into it needed, cm/s: held prop (the hand's own speed)
+    extern float g_PropSmashThrowCmS;      // ... thrown prop from 2 kg (the prop's speed: ~3.7 x the hand's, ThrowScale)
+    extern float g_PropSmashLightCmS;      // ... thrown prop under 2 kg (the game lets those bounce off glass)
     extern float g_ButtonSlamSpeedCmS;     // hand speed needed for a big button press, cm/s (0 = any)
     // Xen stick levers (jumpplatform_lever) by hand too, drawn
     // g_XenLeverLength bigger (player row in BETAS, default on; off = the Use

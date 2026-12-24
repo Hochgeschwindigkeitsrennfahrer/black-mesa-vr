@@ -1,0 +1,27 @@
+#pragma once
+// A prop in the hand or just thrown breaks what it hits hard enough: office windows (func_breakable_surf), vent
+// covers / grates and fire-box glass. The game itself ignores props under 2 kg on glass, and held ones on windows.
+// The carry (vr_carry.cpp) calls this for that one prop; the targets live with the vent smashing (vr_valves.cpp).
+#include "vector.h"
+
+class Game;
+
+namespace PropSmash
+{
+    struct Prop
+    {
+        int index = 0;
+        Vector centre{};
+        Vector axis[3]{};       // the prop's own axes (unit) ...
+        float half[3]{};        // ... and half sizes along them
+        bool held = false;
+        float needCmS = 0.f;    // speed into the target that breaks it
+        // Speeds (u/s) of the last moments: the hand's own (held) or the prop's.
+        static constexpr int kSteps = 6;
+        Vector v[kSteps]{};
+        int steps = 0;
+    };
+    void Scan(Game* game);      // at a grab and a throw: lists the map's targets
+    // True when it broke something.
+    bool Check(Game* game, void* player, const Prop& p);
+}
