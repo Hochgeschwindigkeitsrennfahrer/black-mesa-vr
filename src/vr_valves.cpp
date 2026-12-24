@@ -4608,7 +4608,7 @@ void VR::PhysicalValveServerTick(void* player)
         if (pushed && d.pushLogs < kDoorPushLogs && fabsf(input) > 0.5f)
         {
             ++d.pushLogs;
-            static const char* const kBy[] = { "the left hand", "the right hand", "the gun's grip", "the gun's middle", "the gun's muzzle" };
+            static const char* const kBy[] = { "the left hand", "the right hand", "the weapon's grip", "the weapon's middle", "the weapon's tip" };
             Game::logMsg("Door %d: pushed by %s %.1f deg (at %.1f from shut)", index, kBy[std::clamp(pushBy, 0, 4)], input, r.rel);
         }
         // A struck push bar: the door swings off with the hand's speed (user 2026-12-21), not only as far as the
@@ -5840,7 +5840,8 @@ void VR::PhysicalValveStep()
         Vector go{}, gf{}, gr{}, gu{}, muzzle{};
         // Only a gun in the hand: put away it still has a pose at the controller. Pushing a door open with that
         // hand its muzzle was through the door, counted as behind it, and drew it shut again (user 2026-12-22).
-        if (m_HasHeldWeapon && !m_EmptyHands && GunFrameNow(go, gf, gr, gu) && TryGetVrMuzzleWorld(muzzle) && (muzzle - go).LengthSqr() < 60.f * 60.f)
+        const bool crowbar = ViewmodelIsCrowbar();
+        if (m_HasHeldWeapon && !m_EmptyHands && !crowbar && GunFrameNow(go, gf, gr, gu) && TryGetVrMuzzleWorld(muzzle) && (muzzle - go).LengthSqr() < 60.f * 60.f)
         {
             // The gun as the controller holds it, not as drawn: the gun
             // collision stops (lowers) the drawn gun at the door's face, so
@@ -5867,6 +5868,25 @@ void VR::PhysicalValveStep()
             {
                 pts[2 + k] = go + (muzzle - go) * (0.5f * k);
                 ptValid[2 + k] = true;
+            }
+        }
+        // The crowbar's "muzzle" is not on the bar, so it pushed no door (user 2026-12-24): its fist, the bar's middle and its tip,
+        // as the controller holds them (UpdateCrowbarWallBlock).
+        else if (m_HasHeldWeapon && !m_EmptyHands && crowbar)
+        {
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            if (m_DrawnCrowbarMs != 0 && GetTickCount() - m_DrawnCrowbarMs < 1000)
+            {
+                Vector cf{}, cr{}, cu{};
+                QAngle::AngleVectors(GunTrackAngRaw(), &cf, &cr, &cu);
+                const Vector tip = cf * m_DrawnCrowbarTipLocal.x + cr * m_DrawnCrowbarTipLocal.y + cu * m_DrawnCrowbarTipLocal.z;
+                const float len = tip.Length();
+                go = ControllerTrackingToWorld(body, GunTrackPosRaw());
+                for (int k = 0; k < 3 && len > 4.f && len < 60.f; ++k)
+                {
+                    pts[2 + k] = go + tip * (0.5f * k);
+                    ptValid[2 + k] = true;
+                }
             }
         }
     }
@@ -6240,7 +6260,7 @@ void VR::PhysicalValveStep()
                 static int s_logs = 0;
                 if (s_logs++ < 60)
                     Game::logMsg("Door %d: %s bumps it at %.0f cm/s, %.0f u from the hinge", hitIndex,
-                        h == 0 ? "left hand" : h == 1 ? "right hand" : h == 2 ? "gun's grip" : h == 3 ? "gun's middle" : "gun's muzzle",
+                        h == 0 ? "left hand" : h == 1 ? "right hand" : h == 2 ? "weapon's grip" : h == 3 ? "weapon's middle" : "weapon's tip",
                         fastest / m_VRScale * 100.f, along);
             }
         }

@@ -213,6 +213,7 @@ namespace MagReload
 
     // Draw -> game thread.
     extern std::atomic<bool> g_NearWell;   // magazine in the hand is at the well
+    extern std::atomic<unsigned> g_ShellGrabs; // shotgun shells taken in the hand so far: each starts its own way into the port
     extern std::atomic<float> g_SeatDistCm;   // last magazine -> well distance (cm)
     extern std::atomic<float> g_SeatAngleDeg; // last magazine angle off its seated pose
     extern std::atomic<bool> g_NearBolt;   // left hand is at the bolt/slide
@@ -358,6 +359,13 @@ namespace MagReload
     // Black Mesa crossbow: its bolt on the string is shown (string drawn on a
     // magazine with bolts); game -> viewmodel draw (dart_live bodygroup).
     extern std::atomic<bool> g_XbowDart;
+    // The hand on a Glock magazine going in (vr_mag_palm.h): its wrist in the controller's frame (3x4 rows, forward /
+    // right / up; unreflected, as g_LeftClipWrist) and how far it has opened from the pinch to the flat palm (0..1).
+    // Magazine draw -> glove draw.
+    extern std::atomic<float> g_PalmWrist[12];
+    extern std::atomic<float> g_PalmOpen;
+    extern std::atomic<unsigned> g_PalmMs;
+    bool PalmOnMag();
     // Tau / gluon held by the side handle: Black Mesa's own left wrist on
     // the drawn gun (3x4 rows, world, unreflected); the glove takes its
     // place and turn (as the flat game's hand holds it).

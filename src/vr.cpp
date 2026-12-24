@@ -7,6 +7,8 @@
 #include "vr_mag_reload.h"
 #include "vr_grab_zones.h"
 #include "vr_clip_hand_poses_bshift.h"
+#include "vr_glock_mag_pose.h"
+#include "vr_mp5_mag_pose.h"
 #include "vm_autopose.h"
 #include "bmvr_seh.h"
 #include "bmvr_prof.h"
@@ -28671,6 +28673,7 @@ std::atomic<const char*> MagReload::g_ScrubSeq{ nullptr };
 std::atomic<float> MagReload::g_ScrubCycle{ 0.f };
 std::atomic<bool> MagReload::g_ScrubActive{ false };
 std::atomic<bool> MagReload::g_NearWell{ false };
+std::atomic<unsigned> MagReload::g_ShellGrabs{ 0 };
 std::atomic<float> MagReload::g_SeatDistCm{ 0.f };
 std::atomic<float> MagReload::g_SeatAngleDeg{ 0.f };
 std::atomic<bool> MagReload::g_NearBolt{ false };
@@ -28695,6 +28698,9 @@ std::atomic<unsigned> MagReload::g_KeptWristMs{ 0 };
 std::atomic<float> MagReload::g_SupportShift[3]{};
 std::atomic<unsigned> MagReload::g_SupportShiftMs{ 0 };
 std::atomic<bool> MagReload::g_XbowDart{ true };
+std::atomic<float> MagReload::g_PalmWrist[12]{};
+std::atomic<float> MagReload::g_PalmOpen{ 0.f };
+std::atomic<unsigned> MagReload::g_PalmMs{ 0 };
 std::atomic<float> MagReload::g_XenWrist[12]{};
 std::atomic<unsigned> MagReload::g_XenWristMs{ 0 };
 std::atomic<unsigned> MagReload::g_SatchelBagMs{ 0 };
@@ -29002,7 +29008,7 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
         { "glock", "bone_clip", "Bone01", 17, 1.8f, true,
           "weapons/pistol/pistol_empty.wav", "weapons/glock/reload_roundchambered.wav",
           { 2.79f, -0.08f, 0.04f }, { 2.31f, -0.05f, 0.05f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 3.f, 6.4f },
+          0.f, 2.86f, 9.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 6.4f },
         // Port: Black Mesa's tuned point moved with the receiver, which sits
         // ~0.35 lower and ~0.5 further right on bone_gun (tube axis and
         // ejection port in both models); shell 3.96 long; the action bar
@@ -29049,8 +29055,12 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
 const ClipHandPose::Pose& ClipHandPose::Get(int id)
 {
     const int i = (id >= 0 && id < kCount) ? id : 0;
+    // Both games: held by its base, not as in the reload clip (vr_glock_mag_pose.h).
+    if (i == kGlockMag)
+        return GlockMagPose::kPinch;
+    // MP5: the fingers fitted to the magazine (vr_mp5_mag_pose.h).
     if (!bmvr::IsBlueShift())
-        return kPoses[i];
+        return i == kMp5Mag ? Mp5MagPose::kGrip : kPoses[i];
     // MP5 magazine: Black Mesa's grip (user 2026-12-04: Blue Shift's own
     // reload frame looked strange). Blue Shift's magazine is Black Mesa's
     // mesh: Clip_New's rigid vertices of both v_mp5.mdl (tools/mdl_anim.py)
@@ -29067,63 +29077,13 @@ const ClipHandPose::Pose& ClipHandPose::Get(int id)
                 0.020163f, 0.980119f, 0.197384f, -8.668118f,
                 0.000485f, -0.197434f, 0.980316f, -9.139543f,
             };
-            Pose p = kPoses[kMp5Mag];
+            Pose p = Mp5MagPose::kGrip;
             float o[12];
             for (int r = 0; r < 3; ++r)
                 for (int c = 0; c < 4; ++c)
                     o[r * 4 + c] = p.object[r * 4 + 0] * T[c] + p.object[r * 4 + 1] * T[4 + c] + p.object[r * 4 + 2] * T[8 + c]
                         + (c == 3 ? p.object[r * 4 + 3] : 0.f);
             std::memcpy(p.object, o, sizeof(o));
-            // Fingers fitted to the magazine (user screenshots 2026-12-04):
-            // the thumb sank into its side (the magazine centre lands 0.19
-            // units nearer the thumb than in Black Mesa); turned 12 deg away
-            // it stood clear off it, so 5 deg. The four fingers curled past
-            // its far edge with a gap to it: turned 8 deg towards it. Each
-            // chain turns as a whole about its base joint, in the plane of
-            // base -> third joint and base -> magazine centre.
-            {
-                const float mc[3] = { 0.00f, -0.39f, 0.94f }; // WeaponDef magCenter, Blue Shift mp5
-                float c[3];
-                for (int r = 0; r < 3; ++r)
-                    c[r] = o[r * 4 + 0] * mc[0] + o[r * 4 + 1] * mc[1] + o[r * 4 + 2] * mc[2] + o[r * 4 + 3];
-                // deg > 0: towards the magazine centre.
-                auto turnChain = [&](int first, float deg) {
-                    float b[3], v[3], w[3];
-                    for (int r = 0; r < 3; ++r)
-                    {
-                        b[r] = p.fingers[first][r * 4 + 3];
-                        v[r] = p.fingers[first + 2][r * 4 + 3] - b[r];
-                        w[r] = c[r] - b[r];
-                    }
-                    float k[3] = { v[1] * w[2] - v[2] * w[1], v[2] * w[0] - v[0] * w[2], v[0] * w[1] - v[1] * w[0] };
-                    const float kl = std::sqrt(k[0] * k[0] + k[1] * k[1] + k[2] * k[2]);
-                    if (kl < 1e-4f)
-                        return;
-                    for (float& x : k)
-                        x /= kl;
-                    const float a = deg * (3.14159265f / 180.f);
-                    const float ca = std::cos(a), sa = std::sin(a), t = 1.f - ca;
-                    const float R[3][3] = {
-                        { ca + k[0] * k[0] * t, k[0] * k[1] * t - k[2] * sa, k[0] * k[2] * t + k[1] * sa },
-                        { k[1] * k[0] * t + k[2] * sa, ca + k[1] * k[1] * t, k[1] * k[2] * t - k[0] * sa },
-                        { k[2] * k[0] * t - k[1] * sa, k[2] * k[1] * t + k[0] * sa, ca + k[2] * k[2] * t } };
-                    for (int j = first; j < first + 3; ++j)
-                    {
-                        float* f = p.fingers[j];
-                        float n[12];
-                        for (int r = 0; r < 3; ++r)
-                        {
-                            for (int col = 0; col < 3; ++col)
-                                n[r * 4 + col] = R[r][0] * f[0 * 4 + col] + R[r][1] * f[1 * 4 + col] + R[r][2] * f[2 * 4 + col];
-                            n[r * 4 + 3] = b[r] + R[r][0] * (f[3] - b[0]) + R[r][1] * (f[7] - b[1]) + R[r][2] * (f[11] - b[2]);
-                        }
-                        std::memcpy(f, n, sizeof(n));
-                    }
-                };
-                turnChain(0, -5.f); // thumb
-                for (int first = 3; first < 15; first += 3)
-                    turnChain(first, 8.f); // index, middle, ring, pinky
-            }
             return p;
         }();
         return s_mp5Mag;
@@ -29184,9 +29144,16 @@ int MagReload::WantedClipHandPose()
             return ClipHandPose::kGlockSlide;
         return ClipHandPose::kNone;
     }
-    if (g_State.load(std::memory_order_relaxed) == kInHand)
+    // (Also just after it clicked home: the palm is still on its base.)
+    if (g_State.load(std::memory_order_relaxed) == kInHand || (w == kWeaponGlock && PalmOnMag()))
         return InHandClipPose(w);
     return ClipHandPose::kNone;
+}
+
+bool MagReload::PalmOnMag()
+{
+    const unsigned ms = g_PalmMs.load(std::memory_order_relaxed);
+    return ms && GetTickCount() - ms < 60;
 }
 
 bool VR::OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const
@@ -30063,6 +30030,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
         else if (!boltGrab && gripEdge && w.mag != kInHand && w.shells < tubeCap && atLeftHip())
         {
             w.mag = kInHand;
+            // A new shell: nothing left of the last one's way into the port, or it loads itself in the hand.
+            g_NearWell.store(false);
+            g_ShellGrabs.fetch_add(1);
             g_SqueezeSpent.store(true); // not a two-hand grab too (magazine above)
             Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
             Game::logMsg("Mag reload: shotgun shell taken from the hip (%d in the tube)", w.shells);
@@ -30360,6 +30330,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         else if (w.mag == kEmpty && s_phase == 2 && gripEdge && atLeftHip())
         {
             w.mag = kInHand;
+            g_NearWell.store(false);    // as the shotgun's shell
             g_SqueezeSpent.store(true); // not a two-hand grab too (magazine above)
             Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
             Game::logMsg("Mag reload: 357 speed loader taken from the hip");
@@ -30616,7 +30587,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
             // almost freely, a few faint ticks.
             const bool mp5 = weapon == kWeaponMp5;
             const bool boltOpen = mp5 && w.handleLocked;
-            const DWORD tickEvery = !mp5 ? 120 : boltOpen ? 220 : 70;
+            // Glock: the last bit, under the palm, pushes back harder.
+            const bool glockPush = weapon == kWeaponGlock && slide > 0.85f;
+            const DWORD tickEvery = glockPush ? 60 : !mp5 ? 120 : boltOpen ? 220 : 70;
             if (onRail && !s_railWas)
                 Buzz(bmvr::haptics::Ev::MagAtWell, OffHandRole());
             else if (onRail && now - s_tickMs > tickEvery)
@@ -30624,7 +30597,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 s_tickMs = now;
                 const float in = (std::clamp)(slide, 0.f, 1.f);
                 if (!mp5)
-                    Buzz(bmvr::haptics::Ev::RailTick, OffHandRole(), 0.15f, 1.f + slide);
+                    Buzz(bmvr::haptics::Ev::RailTick, OffHandRole(), glockPush ? 0.35f : 0.15f, 1.f + slide);
                 else if (boltOpen)
                     Buzz(bmvr::haptics::Ev::RailTick, OffHandRole(), 0.08f);
                 else

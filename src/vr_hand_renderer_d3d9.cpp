@@ -373,6 +373,7 @@ float4 gParams : register(c2); // x = nearness 0..1, y = part units per cm, z = 
 float4 gAxis : register(c3);   // xyz = the part's long axis (its own frame), w = glitch strength
 float4 gAxis2 : register(c4);  // xyz = its second axis
 float4 gHot : register(c5);    // rgb = the hot core colour, w = scanline strength (0 = plain fill)
+float4 gOutside : register(c6); // plane in the part's frame: only where xyz . p + w > 0 (0 0 0 1 = everywhere)
 
 // The weapon wheel's hologram (vr_weapon_menu.cpp kWheelPs) on a gun part,
 // (user 2026-12-12: the same treatment, kept to the guide's own outline
@@ -414,6 +415,7 @@ float TapeGlitch(float t, float nearness, float s)
 
 float4 main(PS_INPUT i) : COLOR0
 {
+    clip(dot(i.localPos, gOutside.xyz) + gOutside.w);
     float t = gEye.w;
     float g = TapeGlitch(t, saturate(gParams.x), gAxis.w);
     float seed = fmod(floor(t * 24.0), 89.0) * 2.11 + 0.5;
@@ -1425,11 +1427,15 @@ bool VrHandRendererD3D9::DrawGhost(
     // One layer, split into the visible part (depth-tested, full) and the
     // covered part (no depth test, dim); the stencil op marks each pixel
     // as drawn, so the second pass only fills what the first left.
+    static const float kEverywhere[4] = { 0.f, 0.f, 0.f, 1.f };
+    device->SetPixelShaderConstantF(6, kEverywhere, 1);
     auto layer = [&](float inflateCm, float mode, float strength, float ringPlace = 0.f) {
         if (depthDim)
         {
             depth(true);
+            device->SetPixelShaderConstantF(6, params.outside, 1);
             pass(inflateCm, mode, strength, ringPlace);
+            device->SetPixelShaderConstantF(6, kEverywhere, 1);
             depth(false);
             pass(inflateCm, mode, strength * dim, ringPlace);
         }
