@@ -254,6 +254,7 @@ namespace bmvr
     // render call (light, atlas slot, flags) matches one the first eye made in this stereo
     // pair (same frame, same content). Saves engine CPU (shadow views) and GPU.
     extern bool g_ShadowsOncePerFrame;
+    extern bool g_DepthRt32;  // scene depth the lights read: 32-bit float instead of the game's 16-bit
     // Bumped once per stereo pair on the main thread (dRenderView), before the first eye.
     extern int g_StereoPairSeq;
     // bmvr_shadows_once_test (test, not saved): the second eye skips every light shadow, matched or not.

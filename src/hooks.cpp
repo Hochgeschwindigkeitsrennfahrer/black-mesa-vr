@@ -24034,6 +24034,17 @@ ITexture* __fastcall Hooks::dCreateNamedRTEx(void* ecx, void* edx, const char* n
     }
     if (!hkCreateNamedRTEx.fOriginal)
         return nullptr;
+    // The lights rebuild each pixel's world position from this depth copy. Below "Ridiculous" the game
+    // makes it 16-bit float: steps of 0.06-0.13 u at 130 u, 0.12-0.25 at 250, more than the shadow bias on a wall the
+    // light grazes, so the wall shadows itself in stripes along the steps (lobby pillars, bm_c1a0a).
+    // R32F is the format the game itself uses on "Ridiculous".
+    if (name && std::strcmp(name, "_rt_gbDepthRT") == 0)
+    {
+        const int was = format;
+        if (bmvr::g_DepthRt32)
+            format = IMAGE_FORMAT_R32F;
+        Game::logMsg("CreateNamedRT %s: format %d -> %d", name, was, format);
+    }
     // Named engine RTs (G-buffer, light buffers, FullFrame) stay 1x. The old
     // name-based HL2VR MSAA scope made only the light buffers 4x; DXVK then
     // dropped their 1x depth attachment. MSAA now lives on the private eye

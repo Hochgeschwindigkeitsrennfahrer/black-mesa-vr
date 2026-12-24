@@ -171,6 +171,7 @@ namespace bmvr
     bool g_MsaaPostSwitch = true;
     bool g_PostCopySwap = true;
     bool g_ShadowsOncePerFrame = true;
+    bool g_DepthRt32 = true;
     int g_StereoPairSeq = 0;
     bool g_ShadowsOnceTestSkipAll = false;
     float g_CpuSampleSeconds = 0.f;
@@ -1717,6 +1718,8 @@ namespace bmvr
                 g_MsaaPostSwitch = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PostCopySwap") == 0)
                 g_PostCopySwap = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "DepthRt32") == 0)
+                g_DepthRt32 = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ShadowsOncePerFrame") == 0)
                 g_ShadowsOncePerFrame = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PerfLog") == 0)
