@@ -1447,7 +1447,7 @@ namespace
     void WrapGloveOnRung(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         VrHandMatrix4& world, bool rightHand, const Vector& rung, const Vector& rungAxis, bool eitherWay,
         float rollDeg, float tiltDeg, VrGloveRungXform& xf, const Vector& wheelAxis = Vector(0.f, 0.f, 0.f),
-        float shiftKnuckles = 0.f, float shiftWrist = 0.f, bool palmDown = false)
+        float shiftKnuckles = 0.f, float shiftWrist = 0.f, bool palmDown = false, const Vector* leafFace = nullptr)
     {
         const char* suf = rightHand ? "r" : "l";
         auto idx = [&](const char* base) { return FindNameIndex(asset.jointNames, std::string(base) + suf); };
@@ -1569,6 +1569,18 @@ namespace
             hk -= axis * hk.Dot(axis);
             if (VectorNormalize(hk) > 1e-3f)
                 turnR(hk, tiltDeg);
+        }
+        // A fist on a leaf's handle that turns with the controller (VR::HeldLeafFace): the arm stays on this side of the leaf.
+        if (leafFace)
+        {
+            const Vector q(VrHandMath::Get(world, 0, 3) - c.x, VrHandMath::Get(world, 1, 3) - c.y, VrHandMath::Get(world, 2, 3) - c.z);
+            Vector arm(R[0][0] * q.x + R[0][1] * q.y + R[0][2] * q.z, R[1][0] * q.x + R[1][1] * q.y + R[1][2] * q.z,
+                R[2][0] * q.x + R[2][1] * q.y + R[2][2] * q.z);
+            arm -= axis * arm.Dot(axis);
+            const float at = atan2f(axis.Dot(CrossProduct(*leafFace, arm)), leafFace->Dot(arm)) * 57.29578f;
+            constexpr float kArmMax = 80.f;
+            if (fabsf(at) > kArmMax)
+                turnR(axis, (at > 0.f ? kArmMax : -kArmMax) - at);
         }
         float M[3][4];
         for (int i = 0; i < 3; ++i)
@@ -1717,6 +1729,8 @@ namespace
         float seconds = 0.f;
         bool held = false;
         float dialSign = 1.f;
+        float wrist = 0.f, wristAt = 0.f;   // a handle the hand turns about (Turned): where the wrist is, and in the last answer
+        float age = 0.f;                    // seconds since the grab
     };
     GloveFit g_GloveFit[2];
 
@@ -1757,6 +1771,7 @@ namespace
         if (!g.hand.ok)
             return;
         const bool dial = Pinched(hd.section);
+        const TurnGrips turning = TurnGripsOf(hd.section);
         const M34 start = ToFit(world);
         // Both in the handle's axes: a glove that turns with its handle keeps its answer.
         auto local = [&hd](const M34& w) {
@@ -1791,7 +1806,14 @@ namespace
         }
         // Slid along its bar (the other hand joined or let go): another thickness, or a post beside the fingers now.
         const bool slid = std::fabs(hd.along - g.handle.along) > 0.05f || hd.post != g.handle.post;
-        if ((dial || wheel) ? fresh : moved > 0.002f || slid)
+        if (turning.n)
+        {
+            // Followed past half a turn, so a hand behind the door stays at the end it went out at.
+            const float at = WristRound(g.hand, hd, start);
+            const float around = fresh ? 0.5f * (turning.row[0].wrist + turning.row[turning.n - 1].wrist) : g.wrist;
+            g.wrist = around + std::remainder(at - around, 360.f);
+        }
+        if (turning.n ? fresh || std::fabs(g.wrist - g.wristAt) > 0.05f : (dial || wheel) ? fresh : moved > 0.002f || slid)
         {
             Handle h = hd;   // the same handle at the axes themselves
             h.o = {};
@@ -1799,7 +1821,12 @@ namespace
             h.ey = { 0.f, 1.f, 0.f };
             h.ez = { 0.f, 0.f, 1.f };
             M34 w = in;
-            if (dial)
+            if (turning.n)
+            {
+                g.want = Turned(g.hand, h, g.wrist, w);
+                g.wristAt = g.wrist;
+            }
+            else if (dial)
                 g.want = Dial(g.hand, h, g.dialSign, w);
             else
             {
@@ -1815,7 +1842,9 @@ namespace
             g.now = Joints{};
             g.now.swing = g.want.swing;
         }
-        const float k = fresh ? 0.f : 1.f - std::exp(-dt / 0.045f);
+        g.age = fresh ? 0.f : g.age + dt;
+        // Closed on such a handle, the fingers go with the turn at once: late, they would lift off it.
+        const float k = fresh ? 0.f : turning.n && g.age > 0.25f ? 1.f : 1.f - std::exp(-dt / 0.045f);
         for (int f = 0; f < 5; ++f)
             for (int s = 0; s < 3; ++s)
                 g.now.curl[f][s] += (g.want.curl[f][s] - g.now.curl[f][s]) * k;
@@ -2841,8 +2870,11 @@ bool BmVrGloves::DrawForEye(
         const VrHandMatrix4 freeWorld = world;
         if (!fitted)
             g_GloveFit[rightHand ? 1 : 0].held = false;
+        Vector leafFace;
+        const bool leafFist = rungGrip && rungValve && !fitted && g_Game->m_VR->HeldLeafFace(physLeft, leafFace);
         if (rungGrip)
-            WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, rungEitherWay, rungRoll, rungTilt, g_VrGloveRungXform[physLeft ? 0 : 1], rungWheelAxis, rungShiftK, rungShiftW, rungValve && g_Game->m_VR->HoldsDoorLever(physLeft));
+            WrapGloveOnRung(hand.asset, hand.palette, world, rightHand, rungPoint, rungAxis, rungEitherWay, rungRoll, rungTilt, g_VrGloveRungXform[physLeft ? 0 : 1], rungWheelAxis, rungShiftK, rungShiftW, rungValve && g_Game->m_VR->HoldsDoorLever(physLeft),
+                leafFist ? &leafFace : nullptr);
         if (fitted)
         {
             FitGloveToHandle(hand.asset, hand.rig, handle, rungWheelAxis.LengthSqr() > 0.25f, freeWorld, world, hand.palette, g_VrGloveRungXform[physLeft ? 0 : 1]);

@@ -1687,6 +1687,8 @@ public:
     // Both hands on one lever: how far along its bar (world) this one is held off the middle (FingerFit::PairOffset).
     Vector LeverPairShift(int h, const HeldDoorPose* now, float* side = nullptr, const Vector* ez = nullptr) const;
     bool GloveHandle(bool physicalLeft, FingerFit::Handle& out) const;
+    // A hinged leaf held by a fixed handle (locker, fridge, stall door, fence gate): its face toward that hand.
+    bool HeldLeafFace(bool physicalLeft, Vector& face) const;
     bool HoldsDoorLever(bool physicalLeft) const;   // a door's lever handle (lying bar): held palm down
     // Doors drawn by the mod this frame (hooks.cpp SnapHeldDoor): the held one at the hand,
     // and one the hands moved, swinging on or pushed by the body, at the server's live
