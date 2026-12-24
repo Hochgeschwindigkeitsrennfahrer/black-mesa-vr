@@ -383,6 +383,7 @@ namespace
     // 3 s applies the next preset (user 2026-12-07: one stray click wiped a
     // tester's own layout). Armed = that tab's index.
     int g_BindPresetArmed = -1;
+    DWORD g_ZoneResetArmedAt = 0;   // "Reset area positions" clicked once (0 = not)
     DWORD g_BindPresetArmedAt = 0;
     // Trigger held on a changed row's label puts that one setting back to its default
     // (user 2026-12-22). Such a label acts on release, so a hold never clicks it too: let go
@@ -643,6 +644,8 @@ namespace
             { "Forehead zone forward", RowKind::Number, "GestureZone4Fwd", nullptr, &bmvr::g_GestureZoneCm[4][0], 1.f, -40.f, 40.f, "%+.0f cm" },
             { "Forehead zone outward", RowKind::Number, "GestureZone4Out", nullptr, &bmvr::g_GestureZoneCm[4][1], 1.f, -40.f, 40.f, "%+.0f cm" },
             { "Forehead zone up", RowKind::Number, "GestureZone4Up", nullptr, &bmvr::g_GestureZoneCm[4][2], 1.f, -40.f, 40.f, "%+.0f cm" },
+            // Drawn in the figure, only while an area is not where it started (user 2026-12-24).
+            { "Reset area positions", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "gesture_pos_default" },
             { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "", RowKind::GestureFigure, nullptr, nullptr, nullptr, 0, 0, 0, "R" },
             { "CONTROLS", RowKind::Tab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -3956,8 +3959,37 @@ namespace
         b.y1 += kFigDy;
         return b;
     }
+    // Where a grab area sits (dragged by its hologram), not what it does.
+    bool IsGesturePosRow(const Row& r)
+    {
+        return r.f && ((r.f >= &bmvr::g_GestureZoneCm[0][0] && r.f <= &bmvr::g_GestureZoneCm[bmvr::kGestureZoneCount - 1][2])
+            || r.f == &bmvr::g_GestureHipUpCm[0] || r.f == &bmvr::g_GestureHipUpCm[1]);
+    }
+    bool IsGesturePosReset(const Row& r)
+    {
+        return r.kind == RowKind::Button && r.fmt && std::strcmp(r.fmt, "gesture_pos_default") == 0;
+    }
+    // The figure's "Reset area positions" row while an area was moved, else -1.
+    int GesturePosResetRow()
+    {
+        const auto& rows = Rows();
+        int row = -1;
+        bool moved = false;
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+        {
+            if (IsGesturePosReset(rows[i]))
+                row = i;
+            else if (IsGesturePosRow(rows[i]))
+                moved = moved || RowChanged(rows[i]);
+        }
+        return moved ? row : -1;
+    }
+    // Under the right column's cards; the note below it goes to y + 90.
+    constexpr int kPosResetY = 866, kPosResetH = 50;
     bool IsGestureSlotRow(const Row& r)
     {
+        if (IsGesturePosReset(r))
+            return true;
         if (!r.f)
             return false;
         for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
@@ -3966,9 +3998,7 @@ namespace
         for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
             if (r.f == &bmvr::g_GestureRight[z])
                 return true;
-        if (r.f >= &bmvr::g_GestureZoneCm[0][0] && r.f <= &bmvr::g_GestureZoneCm[bmvr::kGestureZoneCount - 1][2])
-            return true;
-        return r.f == &bmvr::g_GestureHipUpCm[0] || r.f == &bmvr::g_GestureHipUpCm[1];
+        return IsGesturePosRow(r);
     }
     struct GestureCard
     {
@@ -4038,6 +4068,8 @@ namespace
                 if (ly >= y && ly < y + kCardLinePx && !c.lines[k].fixed)
                     return c.lines[k].row;
             }
+        if (rightSide && ly >= kPosResetY && ly < kPosResetY + kPosResetH)
+            return GesturePosResetRow();
         return -1;
     }
     bool GestureZoneOn(int z)
@@ -4218,6 +4250,15 @@ namespace
                     40, top + kGestureFigureH - 34, kTexW - 40, top + kGestureFigureH, kAlert, 28, true, DT_CENTER);
         }
         const int cx0 = rightSide ? kGCardR0 : kGCardL0, cx1 = cx0 + kGCardW;
+        if (const int reset = rightSide ? GesturePosResetRow() : -1; reset >= 0)
+        {
+            const bool hv = hoverRow == reset, armed = g_ZoneResetArmedAt != 0;
+            const int y0 = top + kPosResetY, y1 = y0 + kPosResetH;
+            c.fill(cx0, y0, cx1, y1, hv ? kBtnHover : RGB(26, 31, 38));
+            c.text(armed ? "Click again to reset positions" : Rows()[reset].label, cx0 + 10, y0, cx1 - 10, y1,
+                hv ? RGB(0, 0, 0) : armed ? kAmber : kDim, 28, armed, DT_CENTER);
+            c.text("Only where the areas are. What they do stays.", cx0, y1 + 4, cx1, y1 + 40, kDim, 24, false, DT_CENTER);
+        }
         for (const GestureCard& card : GestureCards(rightSide))
         {
             PaintCard(c, cx0, cx1, top + card.y0, top + card.y1, card.head, card.lines, hoverRow);
@@ -5718,6 +5759,11 @@ void VR::UpdateSettingsPanel()
         CloseSettingsPanel("pause");
         return;
     }
+    if (g_ZoneResetArmedAt && (!GestureTabShown() || GetTickCount() - g_ZoneResetArmedAt > 3000))
+    {
+        g_ZoneResetArmedAt = 0;
+        m_SettingsDirty = true;
+    }
     // GESTURES tab: grab a zone with a grip and move it.
     UpdateGestureZoneDrag(GestureTabShown());
     if (SetPanelController(m_OpenXrLastInputState))
@@ -6383,6 +6429,25 @@ void VR::UpdateSettingsPanel()
                 m_SettingsPausedGame = bmvr::g_VrSettingsPause;
                 m_PendingPauseCmd.store(m_SettingsPausedGame ? 1 : 2, std::memory_order_release);
             }
+            break;
+        }
+        // Two clicks, as "Reset tab"; the areas' actions and weapons stay.
+        if (IsGesturePosReset(r))
+        {
+            if (GesturePosResetRow() < 0)
+                return;
+            if (!g_ZoneResetArmedAt)
+            {
+                g_ZoneResetArmedAt = std::max<DWORD>(GetTickCount(), 1u);
+                m_SettingsDirty = true;
+                Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
+                return;
+            }
+            g_ZoneResetArmedAt = 0;
+            for (Row& pos : Rows())
+                if (IsGesturePosRow(pos))
+                    *pos.f = RowDefault(pos);
+            Game::logMsg("VR settings: gesture area positions reset");
             break;
         }
         if (r.fmt && std::strcmp(r.fmt, "game_video_fix") == 0)
