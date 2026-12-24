@@ -793,6 +793,7 @@ namespace
     constexpr float kPushBarBodyDeg = 15.f;    // push-bar door open this far (by a hand): the body may shove it further open
     constexpr float kDoorBodyInHu = 15.f;      // door slab inside the player's box (hull half 16; touching = 16 = not in): body passes
     constexpr float kDoorBodyOutHu = 18.f;     // ... and clear of it again: solid to the body again
+    constexpr float kDoorBodyRestHu = 16.5f;   // ... kept this clear of a player who stands still (walking into it: g_DoorBodyGapHu)
     // Push gap, body distance, slowdown, drag, top speed: developer rows
     // (bmvr::g_DoorPushGapHu, g_DoorBodyGapHu, g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed).
     constexpr int kDoorStateClosed = 0, kDoorStateOpen = 2, kDoorStateAjar = 4;   // DoorState_t (CBasePropDoor m_eDoorState)
@@ -2214,6 +2215,9 @@ namespace
         bool latchFree = false;      // the latch is out of the way (held: as the hand has it, DoorModel::latchFree)
         float vel = 0.f;             // swing speed (deg/s): a push or a throw carries on, slowing down
         bool passable = false;       // in the player's box: the body passes (DoorLetsBodyThrough)
+        Vector bodyWas{};            // the player last step, and when they last came nearer to it
+        ULONGLONG bodyCameMs = 0;
+        ULONGLONG handToBodyMs = 0;  // ... and when a hand last drove it toward them
         int ownGroup = 0;            // its collision group before that
         // The map's outputs (OnOpen ...), fired as the game's own opening and closing do (DoorOutputs).
         bool evInit = false;         // the three below are known (first step after a load / a new scan)
@@ -4440,8 +4444,21 @@ void VR::PhysicalValveServerTick(void* player)
         if (free && !d.held && (!dm.pushBar || fabsf(r.rel) >= kPushBarBodyDeg))
         {
             const float yawNow = r.closed[1] + r.rel + input + 90.f + dm.axisOff;
-            const float bodyGap = bmvr::g_DoorBodyGapHu;
-            if (DoorHitsBody(r.origin, yawNow, dm.width, playerPos, bodyGap))
+            // Only a body that comes nearer shoves it, and never against the hand: a player standing by a fully open
+            // door held it there, a gentle push went up to 17 deg into it and nothing moved (user 2026-12-24).
+            const float yawWas = (r.closed[1] + r.rel + 90.f + dm.axisOff) * 3.14159265f / 180.f;
+            const Vector toBody = playerPos - r.origin, step = playerPos - d.bodyWas;
+            const float offNow = cosf(yawWas) * toBody.y - sinf(yawWas) * toBody.x;
+            const float came = (cosf(yawWas) * step.y - sinf(yawWas) * step.x) * (offNow > 0.f ? -1.f : 1.f);
+            if (came > 0.02f)
+                d.bodyCameMs = now;
+            const float bodyGap = now - d.bodyCameMs < 100 ? bmvr::g_DoorBodyGapHu : kDoorBodyRestHu;
+            // Toward the player: goes with the hand, as when held. Also just after its last touch: the door coasts a
+            // little ahead of a pushing hand, and the body threw it back 2-3 deg each time.
+            if (driven && input * offNow > 0.f)
+                d.handToBodyMs = now;
+            const bool handDrives = now - d.handToBodyMs < 150;
+            if (!handDrives && DoorHitsBody(r.origin, yawNow, dm.width, playerPos, bodyGap))
             {
                 // Away from the player: the side of the face the player is on.
                 const Vector toP = playerPos - r.origin;
@@ -4464,6 +4481,7 @@ void VR::PhysicalValveServerTick(void* player)
                 }
             }
         }
+        d.bodyWas = playerPos;
         if (canSwing)
         {
             // Shut with the handle up: latches there (no swinging through).
@@ -4476,7 +4494,8 @@ void VR::PhysicalValveServerTick(void* player)
                 const float most = std::max(1.f, bmvr::g_DoorMaxSpeed * dt);
                 next = r.rel + std::clamp(next - r.rel, -most, most);
                 auto hits = [&](float at) { return DoorHitsBody(r.origin, r.closed[1] + at + 90.f + dm.axisOff, dm.width, playerPos, kDoorBodyInHu); };
-                if (!hits(r.rel))
+                const bool handDrives = driven && !outruns;   // goes with the hand, as when held; the body passes
+                if (!handDrives && !hits(r.rel))
                 {
                     const int steps = std::max(1, static_cast<int>(ceilf(fabsf(next - r.rel))));
                     const float step = (next - r.rel) / steps;
@@ -4538,7 +4557,8 @@ void VR::PhysicalValveServerTick(void* player)
         // In the player's box: the body passes (hysteresis: clear by a few units first).
         {
             const float yaw = r.closed[1] + rel + 90.f + dm.axisOff;
-            const bool in = d.passable ? DoorHitsBody(r.origin, yaw, dm.width, playerPos, kDoorBodyOutHu)
+            // A hand that drives it at the player: before it touches them (16 u), a solid leaf dragged them along 4-14 u.
+            const bool in = d.passable || now - d.handToBodyMs < 150 ? DoorHitsBody(r.origin, yaw, dm.width, playerPos, kDoorBodyOutHu)
                                        : fabsf(rel) >= kDoorLatchDeg && DoorHitsBody(r.origin, yaw, dm.width, playerPos, kDoorBodyInHu);
             DoorLetsBodyThrough(ent, d, in);
         }
