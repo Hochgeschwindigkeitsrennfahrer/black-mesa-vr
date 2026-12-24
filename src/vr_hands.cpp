@@ -1716,8 +1716,8 @@ namespace
     // The glove closed round a held lever / wheel / knob (vr_finger_fit.h):
     // replaces the fixed curls. WrapGloveOnRung has turned the glove along the
     // handle (its own turn kept, or the grab's on a wheel); here the palm goes
-    // onto the surface and the fingers bend until they touch it. The fingers
-    // take a moment to close (OverlaySeconds: the same in both eyes).
+    // onto the surface and the fingers bend until they touch it. A change
+    // while held takes them a moment (OverlaySeconds: the same in both eyes).
     struct GloveFit
     {
         const VrHandMeshAsset* asset = nullptr;
@@ -1837,11 +1837,10 @@ namespace
             g.out = w;
             g.handle = hd;
         }
+        // Closed from the first frame on: the hand is on the handle at once, and opened there it showed a wide open hand
+        // for a frame or two on every grab (twist lock, user 2026-12-24).
         if (fresh)
-        {
-            g.now = Joints{};
-            g.now.swing = g.want.swing;
-        }
+            g.now = g.want;
         g.age = fresh ? 0.f : g.age + dt;
         // Closed on such a handle, the fingers go with the turn at once: late, they would lift off it.
         const float k = fresh ? 0.f : turning.n && g.age > 0.25f ? 1.f : 1.f - std::exp(-dt / 0.045f);
