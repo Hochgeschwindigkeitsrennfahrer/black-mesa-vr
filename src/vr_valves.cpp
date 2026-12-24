@@ -723,6 +723,10 @@ namespace
         // pressed all the way (unlatched; a locked door rattles once per grab).
         int fixedSides = 0;
         float gripL = 0.f, gripOut0 = 0.f, gripOut1 = 0.f, gripZ = 0.f;
+        // What the glove closes round on face holdSide (vr_finger_fit.h): the outline's middle from the grip, out of the
+        // door, sideways (up x out) and up; lean = how far the bar leans out per unit up. section -1: the fixed fist.
+        struct Hold { int section = -1; float out = 0.f, side = 0.f, up = 0.f, lean = 0.f; } hold;
+        int holdSide = 0;
         bool fixedGrip(int side) const { return ((fixedSides >> side) & 1) != 0; }
         float handleMax() const { return frameDeg[frameCount - 1]; }
         float unlatch() const { return 0.6f * handleMax(); }
@@ -810,14 +814,15 @@ namespace
         const char* name; const char* path;
         float y0, y1, x0, x1, z0, z1;
         float gripY, gripZ, gripBack, gripFront;   // grip centre; x on the -x and the +x face
+        DoorModel::Hold hold;                      // ... and what is held on the +x face
     };
     constexpr RotDoorModel kRotDoorModels[] = {
-        { "locker_door.mdl", "props_am/locker_door.mdl", -23.f, 14.f, -0.5f, 0.5f, 3.f, 99.f, 6.5f, 40.f, -2.5f, 1.8f },   // front: a small latch in a recess, 5.7..7.3, 38.7..43.2; back: its box, 1.5 out (mesh turned 90 deg to the prop)
-        { "lockerdoor.mdl", "props_lab/lockerdoorright.mdl", -8.f, 7.f, 0.f, 1.f, -31.f, 31.f, -5.f, 2.f, 0.f, 2.5f },
-        { "lockerdoor.mdl", "props_lab/lockerdoorleft.mdl", -8.f, 7.f, 0.f, 1.f, -31.f, 31.f, 5.1f, 2.f, 0.f, 2.5f },
-        { "lockerdoor.mdl", "props_lab/lockerdoorsingle.mdl", -7.f, 7.f, 0.f, 1.f, -31.f, 31.f, -3.f, 2.f, 0.f, 2.5f },
-        { "frig_door.mdl", "props_generic/frig_door1.mdl", -16.1f, 16.1f, -1.f, 2.f, -27.8f, 27.8f, 12.9f, 21.6f, 0.f, 3.9f },   // bar 16.5..26.5 up
-        { "frig_door.mdl", "props_generic/frig_door2.mdl", -16.1f, 16.1f, -1.f, 2.f, -8.7f, 8.7f, 12.8f, -2.7f, 0.f, 3.9f },
+        { "locker_door.mdl", "props_am/locker_door.mdl", -23.f, 14.f, -0.5f, 0.5f, 3.f, 99.f, 6.5f, 40.f, -2.5f, 1.8f, { FingerFit::kLockerDial, -1.55f, 0.f, -0.5f } },   // front: a small latch in a recess, 5.7..7.3, 38.7..43.2; back: its box, 1.5 out (mesh turned 90 deg to the prop)
+        { "lockerdoor.mdl", "props_lab/lockerdoorright.mdl", -8.f, 7.f, 0.f, 1.f, -31.f, 31.f, -5.f, 2.f, 0.f, 2.5f, { FingerFit::kLockerLatch, -1.78f, 0.06f, 1.f } },
+        { "lockerdoor.mdl", "props_lab/lockerdoorleft.mdl", -8.f, 7.f, 0.f, 1.f, -31.f, 31.f, 5.1f, 2.f, 0.f, 2.5f, { FingerFit::kLockerPlate, -1.19f, 0.03f, 0.f } },
+        { "lockerdoor.mdl", "props_lab/lockerdoorsingle.mdl", -7.f, 7.f, 0.f, 1.f, -31.f, 31.f, -3.f, 2.f, 0.f, 2.5f, { FingerFit::kLockerLatch, -1.88f, 0.f, 1.f } },
+        { "frig_door.mdl", "props_generic/frig_door1.mdl", -16.1f, 16.1f, -1.f, 2.f, -27.8f, 27.8f, 12.9f, 21.6f, 0.f, 3.9f, { FingerFit::kFridgeBar, 0.1f, -0.1f, -1.f, 0.095f } },   // bar 16.5..26.5 up
+        { "frig_door.mdl", "props_generic/frig_door2.mdl", -16.1f, 16.1f, -1.f, 2.f, -8.7f, 8.7f, 12.8f, -2.7f, 0.f, 3.9f, { FingerFit::kFridgeBar, 0.1f, -0.05f, 1.f, -0.095f } },
         { "am_stall_door.mdl", "props_am/am_stall_door.mdl", -42.2f, 0.f, -1.f, 1.f, -40.f, 40.f, -38.f, -3.8f, -3.f, 2.3f },   // knob one side, latch the other
         { "fence_gate.mdl", "props_wasteland/exterior_fence003b.mdl", -23.4f, 23.3f, -1.f, 1.f, -74.f, 32.4f, -22.2f, -25.6f, -4.3f, 4.2f },   // U bars, 9 u tall, both faces
         { "fence_gate.mdl", "props_wasteland/interior_fence001g.mdl", -23.1f, 23.3f, -1.f, 1.f, -61.6f, 43.5f, -21.9f, -13.7f, -4.3f, 4.2f },
@@ -865,6 +870,11 @@ namespace
             (side == 0 ? m.gripOut0 : m.gripOut1) = side == 0 ? -out : out;
             m.gripL = g.Dot(left);
             m.gripZ = g.z;
+            if (x == k.gripFront && x > 0.f)
+            {
+                m.hold = k.hold;
+                m.holdSide = side;
+            }
         }
         const int count = g_MadeDoorCount.load(std::memory_order_relaxed);
         for (int i = 0; i < count; ++i)
@@ -6794,16 +6804,31 @@ Vector VR::LeverPairShift(int h, const HeldDoorPose* now, float* side, const Vec
 }
 
 // The part of a held lever, wheel or knob the glove closes round, as drawn now
-// (vr_finger_fit.h). False: no outline for it (doors, mounted guns, wheels with
+// (vr_finger_fit.h). False: no outline for it (door levers, mounted guns, wheels with
 // no known model), the glove takes the fixed grip (LadderRungGrip).
 bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
 {
     const int h = physicalLeft ? 0 : 1;
     const ValvePin& pin = m_ValvePin[h];
-    if (!pin.valid || pin.door || pin.gun || !bmvr::PhysicalValvesOrLevers() || !bmvr::g_LadderHandWrap)
+    if (!pin.valid || pin.gun || !bmvr::g_LadderHandWrap || (!pin.door && !bmvr::PhysicalValvesOrLevers()))
         return false;
     auto v3 = [](const Vector& v) { return FingerFit::V3{ v.x, v.y, v.z }; };
     out = FingerFit::Handle{};
+    if (pin.door)
+    {
+        const DoorModel& dm = DoorModelRow(pin.model - kDoorTuneBase);
+        HeldDoorPose now;
+        if (dm.hold.section < 0 || pin.doorSide != dm.holdSide || !HeldDoorForDraw(h, now))
+            return false;
+        const FingerFit::V3 face = FingerFit::Unit(v3(now.out)), up = FingerFit::Unit(v3(now.bar));
+        out.section = dm.hold.section;
+        out.ez = FingerFit::Unit(up + face * dm.hold.lean);
+        out.ey = FingerFit::Unit(FingerFit::Cross(out.ez, face));
+        out.ex = FingerFit::Cross(out.ey, out.ez);
+        out.o = v3(now.grip) + face * dm.hold.out + out.ey * dm.hold.side + up * dm.hold.up;
+        FingerFit::AddStand(out, 1.f);
+        return true;
+    }
     if (!pin.lever)
     {
         const Vector axis = pin.wheelAxis;

@@ -1804,7 +1804,7 @@ namespace
             else
             {
                 Place(g.hand, h, w);
-                g.want = Close(g.hand, h, w);
+                g.want = Close(g.hand, h, w, fresh ? nullptr : &g.want);
             }
             g.in = in;
             g.out = w;

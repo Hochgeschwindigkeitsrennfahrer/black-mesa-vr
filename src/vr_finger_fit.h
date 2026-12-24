@@ -49,10 +49,11 @@ namespace FingerFit
 
     // ---- handles ----
     // Section outlines, units, in the handle's (ex, ey) about the outline's middle; lo..hi along ez.
-    struct Outline { int n; float p[10][2]; float lo, hi; };
+    struct Outline { int n; float p[12][2]; float lo, hi; };
     enum Section { kPowerBar, kXenStick, kBreakerPlate, kThrowPaddle, kFreezerBar, kCrankBall, kTramBar, kWheelRim, kDial,
         kYellowTramBar, kPlungerBar, kDoorLever, kTwistBar,
-        kThrottleGrip, kSmallKnob, kPanelBar, kLockerKnob, kRoundLever, kSectionCount };
+        kThrottleGrip, kSmallKnob, kPanelBar, kLockerKnob, kRoundLever,
+        kFridgeBar, kLockerLatch, kLockerPlate, kLockerDial, kSectionCount };
     inline const Outline& OutlineOf(int s)
     {
         static const Outline k[kSectionCount] = {
@@ -64,7 +65,7 @@ namespace FingerFit
             { 7, { { -1.545f, 0.435f }, { -0.935f, -0.035f }, { 0.685f, -0.765f }, { 1.485f, -0.825f }, { 1.545f, -0.345f }, { 1.405f, -0.165f }, { -1.175f, 0.825f } }, -4.1f, 4.1f },
             // prison_throwswitchlever001: a flat paddle, 2.7 x 0.77, above its collar.
             { 8, { { -1.35f, -0.225f }, { -1.2f, -0.385f }, { 1.2f, -0.385f }, { 1.35f, -0.225f }, { 1.35f, 0.235f }, { 1.2f, 0.385f }, { -1.2f, 0.385f }, { -1.35f, 0.235f } }, -4.f, 4.5f },
-            // c1a2c_fridgelever_lever: flat bar 2 x 1 (the narrow slot in it takes no finger).
+            // c1a2c_fridgelever_lever: flat bar 2 x 1, its back flat on the wall's panel, a slot through it (AddStand).
             { 4, { { -1.f, -0.5f }, { 1.f, -0.5f }, { 1.f, 0.5f }, { -1.f, 0.5f } }, -4.f, 7.f },
             // turntable_crank: the ball knob, r 1.5.
             { 8, { { -1.5f, 0.f }, { -1.1f, -1.1f }, { 0.f, -1.5f }, { 1.1f, -1.1f }, { 1.5f, 0.f }, { 1.1f, 1.1f }, { 0.f, 1.5f }, { -1.1f, 1.1f } }, -1.5f, 1.2f },
@@ -93,6 +94,15 @@ namespace FingerFit
             { 6, { { -0.35f, -1.06f }, { 0.f, -0.66f }, { 0.42f, -0.62f }, { 0.42f, 0.62f }, { 0.f, 0.66f }, { -0.35f, 1.06f } }, -0.65f, 0.65f },
             // props_office/door_handle: a round lever, its leg to the door at one end (ex = out of the door).
             { 8, { { -0.43f, 0.f }, { -0.3f, -0.3f }, { 0.f, -0.44f }, { 0.3f, -0.3f }, { 0.43f, 0.f }, { 0.3f, 0.3f }, { 0.f, 0.44f }, { -0.3f, 0.3f } }, -3.f, 4.5f },
+            // Hinged leaves of On A Rail and Gordon's locker (ex = out of the door, ez = up), from their meshes.
+            // frig_door1 / 2: the bow's straight part, 1.1 x 0.63, 2 u off the door (AddStand).
+            { 4, { { -0.32f, -0.55f }, { 0.32f, -0.55f }, { 0.32f, 0.55f }, { -0.32f, 0.55f } }, -3.6f, 3.6f },
+            // lockerdoorright / single: the latch, 0.66 wide, in its recess (ex 0 = the latch's top).
+            { 12, { { -3.f, -5.f }, { 0.36f, -5.f }, { 0.36f, -2.f }, { -0.51f, -1.33f }, { -0.51f, -0.33f }, { 0.f, -0.33f }, { 0.f, 0.33f }, { -0.51f, 0.33f }, { -0.51f, 1.33f }, { 0.36f, 2.f }, { 0.36f, 5.f }, { -3.f, 5.f } }, -5.f, 3.f },
+            // lockerdoorleft: a flat plate on the door, 0.32 high.
+            { 8, { { -3.f, -5.f }, { -0.32f, -5.f }, { -0.32f, -0.89f }, { 0.f, -0.6f }, { 0.f, 0.6f }, { -0.32f, 0.89f }, { -0.32f, 5.f }, { -3.f, 5.f } }, -4.f, 4.f },
+            // locker_door: the lock's dial in its recess (ex 0 = the dial's face).
+            { 12, { { -3.f, -5.f }, { 0.25f, -5.f }, { 0.25f, -2.5f }, { -1.25f, -2.f }, { -1.25f, -1.5f }, { 0.f, -0.77f }, { 0.f, 0.77f }, { -1.25f, 1.5f }, { -1.25f, 2.f }, { 0.25f, 2.5f }, { 0.25f, 5.f }, { -3.f, 5.f } }, -1.5f, 1.5f },
         };
         return k[s];
     }
@@ -107,6 +117,12 @@ namespace FingerFit
         float along = 0.f;      // o is this far along ez from the outline's middle
         float post = 0.f, postX = 0.f, postY = 0.f, postAt = 0.f;   // > 0: a round post this thick from ez = postAt, along (postX, postY)
         float wall = 0.f, wallX = 0.f, wallY = 0.f;     // > 0: solid from this far behind, (wallX, wallY) = out of it
+        // to > from: the palm stays on the front, its back this far round the bar from ex (radians, + = toward the wrist).
+        float faceFrom = 0.f, faceTo = 0.f;
+        float slot[4]{};        // a slot through it along ey: ex from, to; ez from, to (from the outline's middle). from == to: none
+        bool HasSlot() const { return slot[1] > slot[0]; }
+        // Middle of the slot at the hand.
+        V3 SlotAt() const { return o + ex * ((slot[0] + slot[1]) * 0.5f); }
 
         // + outside, - inside.
         float Distance(const V3& w) const
@@ -141,7 +157,10 @@ namespace FingerFit
             if (ring > 0.f)
                 return a;
             const float e = std::max(s.lo - z, z - s.hi);
-            return std::min(stand, a > 0.f && e > 0.f ? std::sqrt(a * a + e * e) : std::max(a, e));
+            float bar = a > 0.f && e > 0.f ? std::sqrt(a * a + e * e) : std::max(a, e);
+            if (HasSlot())   // as far as it is to the slot's sides
+                bar = std::max(bar, std::min(std::min(x - slot[0], slot[1] - x), std::min(z - slot[2], slot[3] - z)));
+            return std::min(stand, bar);
         }
     };
 
@@ -178,7 +197,18 @@ namespace FingerFit
         case kTramBar: tee(0.62f, -1.f, 0.f); break;
         case kYellowTramBar: tee(0.68f, -1.f, 0.f); break;
         case kPlungerBar: tee(0.78f, 0.f, -1.f); h.sx *= 1.f + 0.12f * (1.f - std::min(1.f, std::fabs(side))); break;   // thicker in the middle
-        case kPowerBar: case kBreakerPlate: case kThrowPaddle: case kFreezerBar:
+        case kFreezerBar:
+            h.wall = 1.2f;   // the panel, 0.2 behind its back (static props in bm_c1a2c, bm_c2a5b)
+            h.wallX = 1.f;
+            // The thumb reaches the slot from -0.1 to 0.42 (tried every 6 degrees with the left glove, both ways round).
+            h.faceFrom = -0.1f;
+            h.faceTo = 0.42f;
+            h.slot[0] = -0.25f;
+            h.slot[1] = 0.75f;
+            h.slot[2] = -2.9f;   // model x -15..-9
+            h.slot[3] = 2.9f;
+            [[fallthrough]];
+        case kPowerBar: case kBreakerPlate: case kThrowPaddle:
             h.along = side * PairOffset(h.section);
             h.o = h.o + h.ez * h.along;
             break;
@@ -195,6 +225,12 @@ namespace FingerFit
             break;
         }
         case kLockerKnob: h.wall = 0.24f; h.wallX = 1.f; break;
+        case kFridgeBar:
+            h.wall = 1.9f;
+            h.wallX = 1.f;
+            h.faceFrom = -0.6f;   // further round, two fingers no longer get behind the bar (door) or the palm misses it
+            h.faceTo = 0.42f;
+            break;
         // Held below its head, above the bracket at -4.2.
         case kThrottleGrip: h.along = -1.5f; h.o = h.o + h.ez * h.along; break;
         default: break;
@@ -214,6 +250,7 @@ namespace FingerFit
         std::vector<V3> skin[5][3];          // points of the glove's surface, in their joint
         std::vector<V3> palm;                // the same on the palm and wrist, glove space
         std::vector<V3> root;                // ... and on the finger roots
+        V3 pad;                              // the thumb's last part, its middle (in its joint)
         V3 knuckles, fingers, out, mid;      // knuckle line toward the index, finger direction, out of the palm, middle of the knuckles
 
         // vert(i, position, joint) for each of n vertices: its strongest joint.
@@ -260,6 +297,9 @@ namespace FingerFit
                     for (V3& p : skin[f][g])
                         p = to.Point(p);
                 }
+            pad = V3{};
+            for (const V3& p : skin[0][2])
+                pad = pad + p * (1.f / skin[0][2].size());
             V3 tip{};
             mid = V3{};
             for (int f = 1; f < 5; ++f)
@@ -330,6 +370,22 @@ namespace FingerFit
     // Slides the hand (world: glove -> world, turned as it should be) onto the handle along its palm.
     inline void Place(const Hand& h, const Handle& hd, M34& world)
     {
+        if (hd.faceTo > hd.faceFrom)
+        {
+            const V3 back = world.Dir(h.out) * -1.f;
+            const float wrist = Dot(Cross(hd.ez, back), world.Dir(h.fingers)) > 0.f ? -1.f : 1.f;
+            const float a = std::atan2(Dot(back, hd.ey), Dot(back, hd.ex));
+            const float turn = std::clamp(a * wrist, hd.faceFrom, hd.faceTo) * wrist - a;
+            const float c = std::cos(turn), s = std::sin(turn);
+            for (int k = 0; k < 3; ++k)
+            {
+                const V3 v{ world.m[0][k], world.m[1][k], world.m[2][k] };
+                const V3 t = v * c + Cross(hd.ez, v) * s + hd.ez * (Dot(hd.ez, v) * (1.f - c));
+                world.m[0][k] = t.x;
+                world.m[1][k] = t.y;
+                world.m[2][k] = t.z;
+            }
+        }
         const V3 n = Unit(world.Dir(h.out));
         world.Move(hd.o - world.Point(h.mid) - n * 6.f);
         std::vector<V3> p;
@@ -350,8 +406,13 @@ namespace FingerFit
         world.Move(n * (t + kPalmIn));
     }
 
-    // Bends every joint until its part of the finger touches.
-    inline Joints Close(const Hand& h, const Handle& hd, const M34& world)
+    // How much better (units) another place for the thumb has to be than the one it is in. Without it two places about
+    // as good took turns while the hand turned: 50-60 times straight back in one turn round a breaker, a jittery thumb.
+    constexpr float kThumbStay = 0.25f;
+    constexpr float kThumbStayIn = 0.08f;   // and this much deeper it may be where it is
+
+    // Bends every joint until its part of the finger touches. was: the grip so far on the same hold, nullptr = a new one.
+    inline Joints Close(const Hand& h, const Handle& hd, const M34& world, const Joints* was = nullptr)
     {
         Joints out;
         struct Bone { V3 a, b; } bones[6];
@@ -446,7 +507,11 @@ namespace FingerFit
                     float gap = 1e9f;
                     for (const V3& s : h.skin[0][2])
                         gap = std::min(gap, hd.Distance(m[2].Point(s)));
-                    const float cost = bad * 20.f + std::fabs(gap) + std::fabs(swing - 15.f) * 0.004f + std::max(0.f, -a[0]);
+                    if (hd.HasSlot())   // it rests in the slot
+                        gap = Len(m[2].Point(h.pad) - hd.SlotAt()) * 0.5f;
+                    const bool stay = was && std::fabs(was->swing - swing) <= 1.f;
+                    const float cost = std::max(0.f, bad - (stay ? kThumbStayIn : 0.f)) * 20.f + std::fabs(gap) + std::fabs(swing - 15.f) * 0.004f + std::max(0.f, -a[0])
+                        + (was && !stay ? kThumbStay : 0.f);
                     if (cost < best)
                     {
                         best = cost;
@@ -469,7 +534,8 @@ namespace FingerFit
     }
 
     // Too close to what is behind it for a fist: thumb and fingertips either side (Dial).
-    inline bool Pinched(int section) { return section == kDial || section == kPanelBar || section == kLockerKnob; }
+    inline bool Pinched(int section) { return section == kDial || section == kPanelBar || section == kLockerKnob
+        || section == kLockerLatch || section == kLockerPlate || section == kLockerDial; }
 
     // A dial knob: thumb and fingertips either side of its ridge, on the dial. One pose (found offline
     // 2026-12-23 for the left glove, at most 2 mm into the knob), in the dial's axes; sign: which way along
