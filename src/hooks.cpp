@@ -2189,6 +2189,32 @@ namespace
         return u >= 1.f ? 1.f : expf(-(std::max)(path, 0.f) * (1.f - u) / (160.f * u));
     }
 
+    // Where the laser goes into water, seen by an eye above it: the game draws what is under there bent by the waves, so
+    // the beam and the dot in that picture lay beside the real spot (user 2026-12-24, bm_c2a2a). The part under water
+    // is drawn straight in the main view instead, pulled along the sight lines to just above the surface.
+    struct WaterEntry
+    {
+        bool on = false;
+        float at = 0.f;   // along the beam
+        float z = 0.f;    // the surface
+        Vector eye{};
+        // How far from the eye (0..1 of the way) p is drawn: 1 = where it is.
+        float Pull(const Vector& p) const
+        {
+            constexpr float kAboveHu = 0.5f;
+            return !on || p.z >= z + kAboveHu ? 1.f : (eye.z - z - kAboveHu) / (eye.z - p.z);
+        }
+    };
+    WaterEntry LaserWaterEntry(const Vector& a, const Vector& b, const Vector& eye)
+    {
+        WaterEntry w;
+        if (!Hooks::m_VR || b.z >= a.z || !Hooks::m_VR->WaterOnTheWay(a, b, w.at, w.z) || eye.z < w.z + 2.f)
+            return w;
+        w.on = true;
+        w.eye = eye;
+        return w;
+    }
+
     // Half size of the world dot's halo: a share (size row) of the RPG dot's own (client 0x218780:
     // RemapValClamped(distance, 0, 256, 8, 16)), growing with the red dot size like the disc in its middle
     // (drawn size 0.8 = red dot size 0.7, what the glow was tuned at in the headset).
@@ -2217,13 +2243,29 @@ namespace
         if (beyond < 0.f)
             return;
         float left = 1.f;   // of its light, under water
+        WaterEntry water;
         Vector gun{}, beamEnd{}, point{};
-        if (FarSideIsUnderWater(clip, viewId) && vr->AimOverlayPointsNow(gun, beamEnd, point))
+        if ((viewId == 0 || FarSideIsUnderWater(clip, viewId)) && vr->AimOverlayPointsNow(gun, beamEnd, point))
         {
-            const float gunSide = clip.Side(gun), length = (dot - gun).Length();
-            left = LaserLeftUnderWater(gunSide < 0.f ? length * beyond / (beyond - gunSide) : length);
+            const float length = (dot - gun).Length();
+            water = LaserWaterEntry(gun, dot, viewOrigin);
+            if (water.on && viewId == 4)
+                return;   // drawn in the main view
+            const float gunSide = clip.Side(gun);
+            if (water.on)
+                left = LaserLeftUnderWater(length - water.at);
+            else if (viewId == 4)
+                left = LaserLeftUnderWater(gunSide < 0.f ? length * beyond / (beyond - gunSide) : length);
             if (left < 0.01f)
+            {
+                if (viewId == 0)
+                {
+                    if (vr->m_StereoEye >= 0 && vr->m_StereoEye < 3)
+                        vr->m_AimDotWorldDisc[vr->m_StereoEye].store(false, std::memory_order_relaxed);
+                    vr->m_AimDotWorldDrawnMs.store(bmvr::TickStamp(), std::memory_order_relaxed);
+                }
                 return;
+            }
         }
         if (viewId == 0)
         {
@@ -2263,7 +2305,7 @@ namespace
         // and high looking up (user 2026-12-21). Capped: more would show through thin things in front.
         float pull = 0.f;   // set below, once the halo size is known
         auto quad = [&](float h, unsigned color) {
-            const float share = dist > 1.f ? (std::min)(pull / dist, 0.5f) : 0.f;
+            const float share = (std::max)(dist > 1.f ? (std::min)(pull / dist, 0.5f) : 0.f, 1.f - water.Pull(dot));
             const Vector p = dot + (viewOrigin - dot) * share;
             float origin[3] = { p.x, p.y, p.z };
             Hooks::hkSpriteQuad.fOriginal(origin, h * (1.f - share), h * (1.f - share), color);
@@ -2318,7 +2360,7 @@ namespace
         if (viewId == 0 && eye >= 0 && eye < 3)
         {
             vr->m_AimDotWorldLast[eye] = dot;
-            vr->m_AimDotWorldDisc[eye].store(bmvr::g_VrAimDotWorldSolid, std::memory_order_relaxed);
+            vr->m_AimDotWorldDisc[eye].store(bmvr::g_VrAimDotWorldSolid && left >= 1.f, std::memory_order_relaxed);
         }
         static int s_log;
         if (s_log < 12)
@@ -2490,12 +2532,16 @@ namespace
         if (sideA < 0.f || sideB < 0.f)
             (sideA < 0.f ? from : to) = length * sideA / (sideA - sideB);
         const bool wet = FarSideIsUnderWater(clip, viewId);
+        const WaterEntry entry = viewId == 0 || wet ? LaserWaterEntry(a, b, eye) : WaterEntry{};
+        if (wet && entry.on)
+            return;   // drawn in the main view
         // The eye under water: the game's bending tears the beam's end into specks beside the dot (DrawWorldAimDot), so
         // it fades out toward it.
         const bool bent = viewId == 0 && hit && bmvr::StampFresh(vr->m_UnderwaterWarpMs.load(std::memory_order_relaxed), 250);
         auto water = [&](float s) {
             const float end = bent ? limit((length - s) / (0.4f * length) - 0.5f, 0.f, 1.f) : 1.f;
-            return end * (wet ? limit(bmvr::g_VrLaserUnderWater, 0.f, 1.f) * LaserLeftUnderWater(s - from) : 1.f);
+            const float in = entry.on ? entry.at : from;
+            return end * (wet || (entry.on && s > in) ? limit(bmvr::g_VrLaserUnderWater, 0.f, 1.f) * LaserLeftUnderWater(s - in) : 1.f);
         };
         if (wet && water(from) <= 0.f)
             return;
@@ -2550,6 +2596,12 @@ namespace
             // The glow fades in from the muzzle: no square edge there. By brightness, not width: a strip that
             // widens shows saw teeth where its triangles meet.
             e.glowA = 0.6f * glow * fade * air01 * limit(s / (2.f * width * glowSize + 4.f), 0.f, 1.f);
+            if (const float near01 = entry.Pull(e.p); near01 < 1.f)
+            {
+                e.p = eye + (e.p - eye) * near01;
+                e.coreHalf *= near01;
+                e.glowHalf *= near01;
+            }
             return e;
         };
         auto strip = [&](std::vector<BeamVert>& out, const Edge& p, const Edge& q, float hp, float hq, float ap, float aq, unsigned rgb) {
@@ -2568,7 +2620,10 @@ namespace
         for (float s = from; s < to && s_core.size() < 4 * 400;)
         {
             const float step = (std::max)(fine, 0.03f * s);
+            const float was = s;
             s = s + step > to - 0.25f * step ? to : s + step;
+            if (entry.on && was < entry.at - 0.01f && s > entry.at)
+                s = entry.at;   // a point on the surface: the line bends there on its way to the sight lines
             const Edge next = edgeAt(s, step);
             if (core > 0.f)
                 strip(s_core, prev, next, prev.coreHalf, next.coreHalf, prev.coreA, next.coreA, 0xFF281Au);
@@ -2588,7 +2643,9 @@ namespace
                 limit(bmvr::g_VrBeamWorldDust, 0.f, 2.f), specks, kMaxSpecks);
         for (int i = 0; i < count; ++i)
         {
-            const Vector p(specks[i].pos[0], specks[i].pos[1], specks[i].pos[2]);
+            const Vector at3(specks[i].pos[0], specks[i].pos[1], specks[i].pos[2]);
+            const float near01 = entry.Pull(at3);
+            const Vector p = eye + (at3 - eye) * near01;
             Vector toEye = eye - p;
             const float dist = VectorNormalize(toEye);
             if (dist < 4.f || clip.Side(p) < 0.f)
@@ -2597,8 +2654,8 @@ namespace
             if (VectorNormalize(side) < 1e-3f)
                 side = Vector(1.f, 0.f, 0.f);
             const Vector up(side.y * toEye.z - side.z * toEye.y, side.z * toEye.x - side.x * toEye.z, side.x * toEye.y - side.y * toEye.x);
-            const float half = (std::max)(0.16f * dustSize * specks[i].size, 1.5f * pixel * dist);
-            const float at = (p - a).Length(), fade = 1.f - at / kDustRange;
+            const float half = (std::max)(0.16f * dustSize * specks[i].size * near01, 1.5f * pixel * dist);
+            const float at = (at3 - a).Length(), fade = 1.f - at / kDustRange;
             const unsigned c = shade(specks[i].light * (std::min)(1.f, 2.f * fade) * water(at), 0xFFA080u);
             auto add = [&](float x, float y) {
                 const Vector v = p + side * (x * half) + up * (y * half);
@@ -17460,8 +17517,11 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             QAngle::AngleVectors(QAngle(0.f, aim.y, 0.f), &cF, &cR, &cU);
             const Vector wish = hmdF * analogF + hmdR * analogS;
             m_VR->NoteStickWish(wish);
-            cmd->forwardmove += DotProduct2D(wish, cF);
-            cmd->sidemove += DotProduct2D(wish, cR);
+            if (!m_VR->StoppedAtPlunger(wish))
+            {
+                cmd->forwardmove += DotProduct2D(wish, cF);
+                cmd->sidemove += DotProduct2D(wish, cR);
+            }
             // Roomscale (beta): walk the body after the real head (world
             // velocity, same aim basis as the stick; engine collision/steps).
             Vector roomWish;

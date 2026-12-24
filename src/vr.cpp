@@ -10640,9 +10640,14 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
         // The player's box (16 u each way, never turned) touches within 23 u.
         constexpr float kReachHu = 27.f;
         CGameTrace hit{}, face{};
+        // A plunger's machine is a turned box: straight at its middle, not at the face the body touches.
+        Vector toPlunger{};
+        const bool plunger = PlungerAhead(body, dir, toPlunger);
+        if (plunger)
+            dir = toPlunger;
         if (trace(dir, kReachHu, hit, all))
         {
-            Vector in(-hit.plane.normal.x, -hit.plane.normal.y, 0.f);
+            Vector in = plunger ? dir : Vector(-hit.plane.normal.x, -hit.plane.normal.y, 0.f);
             const float flat = in.Length();
             if (flat > 0.7f)
             {
@@ -17563,6 +17568,20 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                 (phys == 0 ? leftPos : rightPos) -= pinShift[phys];
                 pinShift[phys] = Vector{};
                 pinned[phys] = false;
+            }
+            // Taken hold since the snapshot: the fist is drawn on the handle now, not beside it for a frame (user
+            // 2026-12-24, every grab of the freezer lever).
+            else if (!pinned[phys] && (m_ValvePin[phys].valid || m_LadderPin[phys].valid))
+            {
+                Vector& pos = phys == 0 ? leftPos : rightPos;
+                const Vector controller = pos - pinShift[phys];
+                Vector held = controller;
+                if (TryGetLadderPinDrawPos(phys == 0, body, held))
+                {
+                    pos = held;
+                    pinShift[phys] = held - controller;
+                    pinned[phys] = true;
+                }
             }
             EngineOffHand::t_GlovePin[side].pinned = pinned[phys];
             EngineOffHand::t_GlovePin[side].shift[0] = pinShift[phys].x;

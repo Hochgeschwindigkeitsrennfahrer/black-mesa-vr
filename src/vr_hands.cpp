@@ -2545,6 +2545,31 @@ bool BmVrGloves::DrawForEye(
                 gmanThumb = 0.f;
                 straightMiddle = 0.f;
             }
+            // Squeezed at a handle: the grab is decided a tick after the squeeze, so the fingers wait for it (else a fist
+            // beside the handle for a frame, user 2026-12-24). No grab = they close kGrabWaitMs late.
+            {
+                constexpr ULONGLONG kGrabWaitMs = 60;
+                struct Wait { ULONGLONG since = 0; float open[5]{}; };
+                static Wait s_wait[2];
+                Wait& w = s_wait[physLeft ? 0 : 1];
+                const bool atHandle = !rungGrip && !bagGrip && g_Game && g_Game->m_VR
+                    && g_Game->m_VR->m_ValveTouch[physLeft ? 0 : 1].load(std::memory_order_acquire);
+                if (!atHandle || summary.flFingerCurl[2] < 0.5f)
+                {
+                    w.since = 0;
+                    for (int f = 0; f < 5; ++f)
+                        w.open[f] = summary.flFingerCurl[f];
+                }
+                else
+                {
+                    const ULONGLONG now = GetTickCount64();
+                    if (!w.since)
+                        w.since = now;
+                    if (now - w.since < kGrabWaitMs && w.open[2] < 0.5f)
+                        for (int f = 0; f < 5; ++f)
+                            summary.flFingerCurl[f] = w.open[f];
+                }
+            }
             // Carried flare in this glove: one fixed curl from the flare rows
             // (user 2026-12-07: open hand / thumb tunables).
             if (!rungGrip && g_Game && g_Game->m_VR && g_Game->m_VR->CarryFlareInHand(physLeft))
