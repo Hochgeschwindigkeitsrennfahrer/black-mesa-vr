@@ -10625,10 +10625,11 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
     {
         dir = dir * (1.f / push);
         C_BaseEntity* player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
-        CloserFilter filter(player, this);
+        CTraceFilterSkipSelf all(player, 0);
+        CloserFilter noBoxes(player, this);
         // A thin box at desk height (18..42 u up) from the middle of the body.
         const Vector start(body.x, body.y, body.z + 30.f);
-        auto trace = [&](const Vector& d, float dist, CGameTrace& tr) {
+        auto trace = [&](const Vector& d, float dist, CGameTrace& tr, CTraceFilter& filter) {
             tr.fraction = 1.f;
             tr.startsolid = tr.allsolid = false;
             Ray_t ray;
@@ -10639,7 +10640,7 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
         // The player's box (16 u each way, never turned) touches within 23 u.
         constexpr float kReachHu = 27.f;
         CGameTrace hit{}, face{};
-        if (trace(dir, kReachHu, hit))
+        if (trace(dir, kReachHu, hit, all))
         {
             Vector in(-hit.plane.normal.x, -hit.plane.normal.y, 0.f);
             const float flat = in.Length();
@@ -10648,14 +10649,30 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
                 in = in * (1.f / flat);
                 // Pushed at squarely enough. The body may still be walking: only the speed it loses is made up.
                 const float bodyIn = vel.x * in.x + vel.y * in.y;
-                if (in.Dot(dir) > 0.5f && bodyIn > -15.f && trace(in, kReachHu, face))
+                if (in.Dot(dir) > 0.5f && bodyIn > -15.f && trace(in, kReachHu, face, all))
                 {
                     // Closer with a control ahead to reach than at a plain railing or window (user 2026-12-22).
                     float usableDist = 0.f;
                     const int usable = bmvr::g_RoomscaleCloserUseM > 0.f
                         ? UsableAhead(body, in, bmvr::g_RoomscaleCloserUseM * m_VRScale, usableDist) : 0;
                     const float gap = (usable ? bmvr::g_RoomscaleCloserGapCm : bmvr::g_RoomscaleCloserPlainGapCm) * 0.01f * m_VRScale;
-                    const float want = face.fraction * kReachHu - gap;
+                    float reach = face.fraction * kReachHu;
+                    // A lever's or plunger's invisible box keeps the body off, not the head: up to the control in the
+                    // middle of it, or to what really stands in there.
+                    auto* faceEnt = reinterpret_cast<C_BaseEntity*>(face.m_pEnt);
+                    Vector middle{};
+                    if (IsLeverBox(faceEnt) && m_Game->GetEntityAbsOrigin(faceEnt, middle))
+                    {
+                        constexpr float kHandleHu = 4.f;   // half a plunger's bar
+                        constexpr float kDeepestHu = 45.f;
+                        CGameTrace inside{};
+                        float free = (middle.x - body.x) * in.x + (middle.y - body.y) * in.y - kHandleHu;
+                        free = (std::min)(free, kDeepestHu);
+                        if (free > reach && trace(in, free, inside, noBoxes))
+                            free *= inside.fraction;
+                        reach = (std::max)(reach, free);
+                    }
+                    const float want = reach - gap;
                     const float have = h.x * in.x + h.y * in.y;
                     // Low only: a head-sized box must get well past the face (a wall keeps its distance).
                     const Vector past = in * (want + gap + 8.f);   // from above the body: LeanFree starts at head - past
