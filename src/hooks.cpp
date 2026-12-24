@@ -13975,7 +13975,7 @@ namespace
                     s_loggedIndex = p.index;
                     Game::logMsg("Physical doors: door %d drawn at the hand (yaw %.1f, handle %.0f deg)", p.index, p.ang.y, p.handleDeg);
                 }
-                BMVR_TRY
+                if (!p.leaf) BMVR_TRY
                 {
                     float* cyc = reinterpret_cast<float*>(e + Offsets::kC_BaseAnimating_Cycle);
                     if (*cyc >= 0.f && *cyc <= 1.f)
@@ -13986,7 +13986,12 @@ namespace
             const float origin3[3] = { p.hinge.x, p.hinge.y, p.hinge.z };
             const float angles3[3] = { p.ang.x, p.ang.y, p.ang.z };
             CallSetAbsOriginAngles(ent, origin3, angles3);
-            if (!frameStart)
+            if (p.leaf)
+            {
+                if (C_BaseEntity* leaf = Hooks::m_Game->GetClientEntity(p.leaf))
+                    InvalidateBoneCache(leaf);
+            }
+            else if (!frameStart)
                 InvalidateBoneCache(ent);
         }
     }
@@ -22022,6 +22027,8 @@ void Hooks::EnsureWeaponShootOriginHooks()
               "CMomentaryRotButton::ObjectCaps", reinterpret_cast<void*>(&dMomentaryObjectCaps) },
             { &hkPropDoorObjectCaps, Offsets::kCBasePropDoor_ObjectCaps_Server, "538B9900010000C1EB0FE8",
               "CBasePropDoor::ObjectCaps", reinterpret_cast<void*>(&dPropDoorObjectCaps) },
+            { &hkBrushDoorObjectCaps, Offsets::kCBaseDoor_ObjectCaps_Server, "568BF1E8????????8B8E00010000C1E9085EF6C101",
+              "CBaseDoor::ObjectCaps", reinterpret_cast<void*>(&dBrushDoorObjectCaps) },
         };
         for (const CapsHook& h : capsHooks)
             InstallCheckedHook(*h.hook, server, h.rva, h.bytes, h.fn, h.name, IfMoved::Skip, "these keep the Use button");
@@ -22271,6 +22278,13 @@ int __fastcall Hooks::dPropDoorObjectCaps(void* ecx, void* edx)
 {
     (void)edx;
     const int caps = hkPropDoorObjectCaps.fOriginal ? hkPropDoorObjectCaps.fOriginal(ecx) : 0;
+    return VR::DoorObjectCaps(ecx, caps);
+}
+
+int __fastcall Hooks::dBrushDoorObjectCaps(void* ecx, void* edx)
+{
+    (void)edx;
+    const int caps = hkBrushDoorObjectCaps.fOriginal ? hkBrushDoorObjectCaps.fOriginal(ecx) : 0;
     return VR::DoorObjectCaps(ecx, caps);
 }
 

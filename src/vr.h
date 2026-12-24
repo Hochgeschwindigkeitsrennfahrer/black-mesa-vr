@@ -1693,6 +1693,7 @@ public:
         Vector hinge{};
         QAngle ang{};
         int handle = 0;          // lever: the prop on this pivot, `hinge` its place in the pivot's frame, `ang` the pivot's local angles
+        int leaf = 0;            // brush door: the prop on it, which goes with it
         bool hasCycle = false;   // held: the handle frame too
         float cycle = 0.f;
         float handleDeg = 0.f;

@@ -257,6 +257,9 @@ public:
     // CBasePropDoor (also CPropDoorRotating; RTTI vtables 0x656848 / 0x658750 slot +0x98, no other class): the same,
     // | 0x210 unless m_spawnflags bit 15 (SF_DOOR_IGNORE_USE). Hooked so physical doors can be hand-only (VR::DoorObjectCaps).
     static inline int kCBasePropDoor_ObjectCaps_Server = 0x257C40; // beta 27526170 (was 0x257940)
+    // CBaseDoor (also CRotDoor; RTTI vtables 0x606AA8 / 0x6072B4 slot +0x98, both builds): CBaseEntity's | 0x210 with
+    // m_spawnflags bit 8 (SF_DOOR_USE_OPENS). Hooked for the lockers and gates the hands open (VR::DoorObjectCaps).
+    static inline int kCBaseDoor_ObjectCaps_Server = 0x15CAE0;
     static constexpr int kServerEntity_AcceptInputVtOff = 0x9C;
     // server.dll CBaseEntity::GetDataDescMap, vtable slot 13 (+0x34), stable 26768221
     // (tools/offsets/vtable_slots.py 2026-12-07): `mov eax, <datamap_t>; ret` in every class,
