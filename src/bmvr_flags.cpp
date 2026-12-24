@@ -211,7 +211,7 @@ namespace bmvr
     float g_AmmoHudLayout = 0.f;
     float g_AmmoHudScale = 1.f;
     float g_GunAutoPose = 1.f;
-    float g_VrCrosshairScale = 0.5f;
+    float g_VrCrosshairScale = 0.6f;
     bool g_VrCrosshairDot = true;
     bool g_VrAimDotWorld = true;   // default since 2026-12-23 (user), as the beam below; glow = the user's headset tuning
     float g_VrAimDotWorldGlow = 1.4f;
@@ -220,16 +220,16 @@ namespace bmvr
     bool g_VrAimDotWorldSolid = true;
     float g_VrLaserWidth = 0.06f;
     bool g_VrBeamWorld = true;
-    float g_VrLaserUnderWater = 0.3f;
-    bool g_VrLaserFog = false;
-    float g_VrBeamWorldCore = 0.35f;
-    float g_VrBeamWorldGlow = 0.3f;
+    float g_VrLaserUnderWater = 1.f;   // this and the beam below: the user's headset tuning (2026-12-24)
+    bool g_VrLaserFog = true;
+    float g_VrBeamWorldCore = 0.05f;
+    float g_VrBeamWorldGlow = 0.f;
     float g_VrBeamWorldGlowSize = 10.f;
-    float g_VrBeamWorldHaze = 0.8f;
+    float g_VrBeamWorldHaze = 0.5f;
     float g_VrBeamWorldHazeCm = 40.f;
-    float g_VrBeamWorldDust = 1.f;
-    float g_VrBeamWorldDustSize = 1.f;
-    float g_VrBeamWorldDrift = 1.f;
+    float g_VrBeamWorldDust = 0.25f;
+    float g_VrBeamWorldDustSize = 0.4f;
+    float g_VrBeamWorldDrift = 0.75f;
     float g_VrLaserStartForward = 0.f;
     bool g_AimDebug = false;
     bool g_AimHitLog = false;
