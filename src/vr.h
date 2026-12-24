@@ -2699,7 +2699,7 @@ public:
         float* depth, Vector* normal, CollisionDebug* dbg, int dbgKind = -1, unsigned mask = ~0u, unsigned* first = nullptr) const;
     // The parts with anything solid near them on the way from one pose to the other (a direction each, turned from
     // rawDir as SolidPoseStep does), margin units around: the only ones a step between them has to test.
-    // Whole: one box around all of them, all or none. Grouped: neighbours together first. The same parts as Each.
+    // Whole: one box around all of them, all or none. Grouped: neighbours together first (kPartGroups).
     enum class PartsTest { Each, Grouped, Whole };
     unsigned WeaponPartsNear(const WeaponSweepShape& s, const Vector& rawDir, const Vector& p0, const Vector& d0,
         const Vector& p1, const Vector& d1, float margin, unsigned among = ~0u, PartsTest test = PartsTest::Each) const;

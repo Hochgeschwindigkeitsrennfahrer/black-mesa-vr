@@ -260,9 +260,10 @@ namespace
     // The quicker search (g_CollisionSearch 0).
     constexpr float kTraceGap = 0.05f;        // a trace stops 1/32 off a surface: a box that is to rule one out is this much bigger
     constexpr float kNearRoom = 0.75f;        // u, the parts with something this near are looked up once per frame
+    constexpr float kCloseRoom = 0.4f;
     constexpr int kSearchLeast = 60;          // traces a frame gets whatever the clock says (g_CollisionSearchMs)
     constexpr int kSearchLeastHand = 30;
-    constexpr float kLateStill = 0.06f;       // u, out of time and hardly moved: not at all (no trembling)
+    constexpr float kLateGain = 0.3f;         // u, out of time: a held bar or hand only moves to get this much nearer (no trembling)
 
     // Tracking -> world orientation for yawDeg > 0 (as ControllerTrackingToWorld).
     void YawRotate(Vector& v, float yawDeg)
@@ -732,7 +733,7 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
         // Out of time: the slide goes on next frame, from where the hand is.
         if (quick && i > 0 && SearchLate())
         {
-            if ((pos - start).LengthSqr() < kLateStill * kLateStill)
+            if ((pos - target).Length() > (start - target).Length() - kLateGain)
                 pos = start;
             break;
         }
@@ -857,6 +858,9 @@ void VR::BuildGunSweepShape(const Vector& muzzleRel, const Vector& drawnCtrl, bo
 
 // In a part mask (WeaponPartsNear): the palm's own box, the arm (SolidPoseStep).
 static constexpr unsigned kPalmBit = 1u << 31, kArmBit = 1u << 30;
+// Neighbours, four at a time, the palm with the last of them (the crowbar's hand): PartsTest::Grouped, SolidPoseStep.
+static constexpr int kFewGroups = 3;
+static constexpr unsigned kPartGroups[] = { 0xfu, 0xf0u, 0xf00u, 0xff000u | kPalmBit };
 
 void VR::StartSearchClock(float share, int least)
 {
@@ -1105,24 +1109,37 @@ unsigned VR::WeaponPartsNear(const WeaponSweepShape& s, const Vector& rawDir, co
         return 0;
     if (test == PartsTest::Whole)
         return among;
-    // Four neighbours at a time first.
     if (test == PartsTest::Grouped)
-        for (int first = 0; first < n; first += 4)
+    {
+        unsigned found = 0;
+        int groups = 0;
+        for (const unsigned group : kPartGroups)
         {
-            const unsigned group = among & (15u << first) & ((1u << n) - 1u);
-            if ((group & (group - 1)) == 0)
-                continue;
+            const unsigned bits = among & group;
             Vector gLo(1e9f, 1e9f, 1e9f), gHi(-1e9f, -1e9f, -1e9f);
-            for (int i = first; i < std::min(n, first + 4); ++i)
-                if (group >> i & 1u)
-                    for (int c = 0; c < 3; ++c)
-                    {
-                        gLo[c] = std::min(gLo[c], lo[i][c]);
-                        gHi[c] = std::max(gHi[c], hi[i][c]);
-                    }
-            if (!touches(gLo, gHi))
-                among &= ~group;
+            auto add = [&](const Vector& l, const Vector& h) {
+                for (int c = 0; c < 3; ++c)
+                {
+                    gLo[c] = std::min(gLo[c], l[c]);
+                    gHi[c] = std::max(gHi[c], h[c]);
+                }
+            };
+            for (int i = 0; i < n; ++i)
+                if (bits >> i & 1u)
+                    add(lo[i], hi[i]);
+            if (bits & kPalmBit)
+                add(palmLo, palmHi);
+            if (gLo.x <= gHi.x && touches(gLo, gHi))
+            {
+                found |= bits;
+                ++groups;
+            }
         }
+        // Most of the weapon along a wall: each part by itself would cost more than it saves.
+        if (groups > kFewGroups)
+            return found;
+        among = found;
+    }
     unsigned mask = (among & kPalmBit) && touches(palmLo, palmHi) ? kPalmBit : 0u;
     for (int i = 0; i < n; ++i)
         if ((among >> i & 1u) && touches(lo[i], hi[i]))
@@ -1210,7 +1227,8 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
     struct NearPose
     {
         bool known = false;
-        unsigned parts = ~0u;
+        unsigned parts = ~0u;     // with something within kNearRoom
+        unsigned close = ~0u;     // within kCloseRoom
         Vector p{}, ax[3]{};
     } home;
     unsigned stretch = ~0u;   // the parts near the stretch march is on
@@ -1228,10 +1246,11 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
             ax[c] = turn(e);
         }
     };
-    // No point of the shape further than kNearRoom (less a trace's gap) from where it is at home.
-    auto atHome = [&](const Vector& p, const Vector& d) {
+    // The furthest any point of the shape is from where it is at home, along an axis (at most).
+    auto fromHome = [&](const Vector& p, const Vector& d) {
         if (!home.known)
-            return false;
+            return 1e9f;
+        float most = 0.f;
         Vector ax[3];
         axesAt(d, ax);
         for (int c = 0; c < 3; ++c)
@@ -1239,24 +1258,41 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
             float way = fabsf(p[c] - home.p[c]);
             for (int e = 0; e < 3; ++e)
                 way += fabsf(ax[e][c] - home.ax[e][c]) * span[e];
-            if (way > kNearRoom - kTraceGap)
-                return false;
+            most = std::max(most, way);
         }
-        return true;
+        return most;
     };
-    auto partsAt = [&](const Vector& p, const Vector& d) { return mask & (atHome(p, d) ? home.parts : stretch); };
+    auto atHome = [&](const Vector& p, const Vector& d) { return fromHome(p, d) <= kNearRoom - kTraceGap; };
+    auto partsAt = [&](const Vector& p, const Vector& d) {
+        const float way = fromHome(p, d);
+        return mask & (way <= kCloseRoom - kTraceGap ? home.close : way <= kNearRoom - kTraceGap ? home.parts : stretch);
+    };
+    unsigned leaky = 0;       // groups whose box met something while none of its parts did: not worth asking again this frame
+    // None of these neighbours meets anything there: one box around them says so.
+    auto groupClear = [&](unsigned bits, const Vector& p, const Vector& d) {
+        return (bits & (bits - 1)) != 0 && !(leaky & bits)
+            && !WeaponPartsNear(shape, rawDir, p, d, p, d, kTraceGap, bits, PartsTest::Whole);
+    };
+    const unsigned allParts = ((1u << shape.n) - 1u) | kPalmBit;
     // Does one of these parts (kPalmBit, kArmBit too) hit there? Which one.
     auto anyHit = [&](const Vector& hand, const Vector& d, unsigned parts, unsigned& who) -> int {
         const WeaponPlace at(rawDir, hand, d);
         who = 0;
         for (const unsigned some : { parts & m_SolidPoseHitPart, parts & ~m_SolidPoseHitPart })
         {
-            if (const unsigned bar = some & ~kArmBit)
+            for (const unsigned group : kPartGroups)
+            {
+                const unsigned bar = some & group & allParts;
+                if (!bar || groupClear(bar, hand, d))
+                    continue;
                 if (const int r = WeaponShapeHit(shape, hand, at.axis, at.deg, nullptr, nullptr, nullptr, -1, bar, &who))
                 {
                     m_SolidPoseHitPart = who;
                     return r;
                 }
+                if (bar & (bar - 1))
+                    leaky |= bar;
+            }
             if ((some & kArmBit) && armCheck && armNear && ArmBlocked(chest, hand + shape.palm, palmHalf))
             {
                 ++m_ArmHolds;
@@ -1470,7 +1506,10 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
         home.known = true;
         home.p = p;
         axesAt(d, home.ax);
-        home.parts = WeaponPartsNear(shape, rawDir, p, d, p, d, kNearRoom, ~0u, PartsTest::Grouped);
+        home.parts = home.close = WeaponPartsNear(shape, rawDir, p, d, p, d, kNearRoom, ~0u, PartsTest::Grouped);
+        // All along a wall: most tests are right beside it, worth a closer look at each part once.
+        if ((home.parts & allParts) == allParts)
+            home.close = WeaponPartsNear(shape, rawDir, p, d, p, d, kCloseRoom, ~0u);
     };
     mask = partsNear(p0, d0);
     lookAround(p0, d0);
@@ -1675,32 +1714,32 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
                 d = lerpDir(da, db, t);
             };
             Vector p, d;
+            int until = 0;          // quick: the last step the stretch looked at reaches
             for (int i = 1; i <= steps && blocked < 0.f; ++i)
             {
                 // Out of time: as far as it got, the rest next frame.
                 if (quick && SearchLate())
                     break;
-                if (all && (i - 1) % kStretch == 0)
+                bool look = false;
+                if (quick && i > until)
+                {
+                    stretch = ~0u;
+                    stepAt(static_cast<float>(i) / steps, p, d);
+                    look = all && !atHome(p, d);
+                    // Not when the part that hit last is in the way right here.
+                    if (look && m_SolidPoseHitPart && anyHit(p, d, partsAt(p, d) & m_SolidPoseHitPart, hitters))
+                    {
+                        blocked = static_cast<float>(i) / steps;
+                        break;
+                    }
+                }
+                if (quick ? look : all && (i - 1) % kStretch == 0)
                 {
                     mask = all;
-                    stretch = ~0u;
                     const int end = std::min(steps, i - 1 + kStretch);
-                    bool look = end - i >= 2;
-                    if (quick && look)
+                    if (end - i >= (quick ? 1 : 2))
                     {
-                        // Not when the part that hit last is in the way right here, or all of it stays near home.
-                        stepAt(static_cast<float>(i) / steps, p, d);
-                        if (m_SolidPoseHitPart && anyHit(p, d, partsAt(p, d) & m_SolidPoseHitPart, hitters))
-                        {
-                            blocked = static_cast<float>(i) / steps;
-                            break;
-                        }
-                        const bool here = atHome(p, d);
-                        stepAt(static_cast<float>(end) / steps, p, d);
-                        look = !here || !atHome(p, d);
-                    }
-                    if (look)
-                    {
+                        until = end;
                         const float t0 = static_cast<float>(i - 1) / steps, t1 = static_cast<float>(end) / steps;
                         const Vector e0 = lerpDir(da, db, t0), e1 = lerpDir(da, db, t1);
                         const float turn = acosf(std::clamp(e0.Dot(e1), -1.f, 1.f));
@@ -1766,7 +1805,11 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
             {
                 Vector m{};
                 stepAt(blocked, p, d);
-                const unsigned parts = quick ? partsAt(p, d) : mask;
+                unsigned parts = quick ? partsAt(p, d) : mask;
+                if (quick)
+                    for (const unsigned group : kPartGroups)
+                        if (groupClear(parts & group & allParts, p, d))
+                            parts &= ~group;
                 if (quick)   // the parts' own answer, for when there is none below
                     n = Vector{};
                 if (WeaponContactNormal(shape, rawDir, a + (b - a) * clear, lerpDir(da, db, clear), p, d, parts, m))
@@ -1924,9 +1967,12 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
         }
         if (quick && m_SearchLate && held)
         {
-            // Out of time: nothing lets go because of it, and a still bar stays still.
+            // Out of time: nothing lets go because of it, and a still bar stays still (without its last slides a step ends
+            // beside the place it rests at): it only moves to get clearly nearer to the controller.
             m_SolidPoseHooked |= wasHooked;
-            if (wasHeld && (outP - p0).Length() + shape.b[0].Length() * (outD - d0s).Length() < kLateStill)
+            const float reach = shape.b[0].Length();
+            auto away = [&](const Vector& p, const Vector& d) { return (p - targetP).Length() + reach * (d - targetD).Length(); };
+            if (wasHeld && away(outP, outD) > away(p0, d0s) - kLateGain)
             {
                 outP = p0;
                 outD = d0s;
