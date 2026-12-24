@@ -98,7 +98,9 @@ namespace
     // as in the game's video menu, and each row writes what that menu writes for it (routeview-video.qml):
     // players never see a console name. Measured on Xen and at the Surface Tension dam (2026-12-23): most
     // levels show what they cost, only a level above `warn` is called heavy (red): much time for little to
-    // see. `rec` = what "Turn down the heavy ones" goes back to. FXAA: only a remark when off.
+    // see, or frames dropped while walking around big areas: sun shadows and lights both on High were not
+    // playable at the dam in the headset (user 2026-12-24), though cheap standing still.
+    // `rec` = what "Turn down the heavy ones" goes back to. FXAA: only a remark when off.
     struct GameVideo
     {
         const char* key;
@@ -109,8 +111,8 @@ namespace
     };
     enum { kGvSun, kGvLights, kGvTerrain, kGvShadows, kGvShadowRes, kGvShadowSoft, kGvGodRays, kGvFxaa, kGvCount };
     GameVideo g_GameVideo[kGvCount] = {
-        { "game:sun", "Sun shadows", 0.f, 9.f, kEngUnread },              // Off, then cl_csm_qualitymode 0..4
-        { "game:lights", "Dynamic lights", 2.f, 3.f, kEngUnread },        // nr_lights_quality
+        { "game:sun", "Sun shadows", 0.f, 2.f, kEngUnread },              // Off, then cl_csm_qualitymode 0..4
+        { "game:lights", "Dynamic lights", 2.f, 2.f, kEngUnread },        // nr_lights_quality
         { "game:terrain", "Xen terrain detail", 0.f, 0.f, kEngUnread },   // r_4way_minimal_mode: 0 = full
         { "game:shadows", "Dynamic shadows", 3.f, 9.f, kEngUnread },      // nr_shadow_quality, 0 = off
         { "game:shadowres", "Shadow detail", 2.f, 9.f, kEngUnread },      // 3 - nr_shadow_res
@@ -146,10 +148,10 @@ namespace
         const int v = static_cast<int>(std::lround(g_GameVideo[i].value));
         switch (i)
         {
-        case kGvSun: return v >= 4 ? "1 to 2.5 ms outdoors, mostly processor" : v > 0 ? "Up to 1 ms outdoors" : "";
+        case kGvSun: return v >= 3 ? "Drops frames in big outdoor areas" : v > 0 ? "About 1 ms outdoors, more in big areas" : "";
         case kGvLights:
             return v >= 5 ? "Up to 6 ms on Xen, little to see" : v == 4 ? "Up to 3 ms on Xen, little to see"
-                : v == 3 ? "Up to 2 ms on Xen" : "";
+                : v == 3 ? "Drops frames in big areas and on Xen" : "";
         case kGvTerrain: return v > 0 ? "About 3 ms on Xen, little to see" : "";
         case kGvShadows: return v >= 4 ? "Up to 2 ms of processor time" : "";
         case kGvFxaa: return v == 0 ? "Recommended: On" : "";
