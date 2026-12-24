@@ -3803,6 +3803,16 @@ namespace
         return buf;
     }
 
+    // Opens a list to pick from: an arrow down, as "<" / ">" step through the values (user 2026-12-24).
+    void PaintOpensList(Canvas& c, int cx, int cy, COLORREF ink)
+    {
+        for (int i = 0; i < 10; ++i)
+        {
+            c.fill(cx - 11 + i, cy - 6 + i, cx - 7 + i, cy - 3 + i, ink);
+            c.fill(cx + 7 - i, cy - 6 + i, cx + 11 - i, cy - 3 + i, ink);
+        }
+    }
+
     // One card: amber head, then a line per CardLine (fixed lines dim, the
     // others buttons that open the row's picker). Controller and gesture cards.
     void PaintCard(Canvas& c, int cx0, int cx1, int y0, int y1, const std::string& head,
@@ -3831,7 +3841,7 @@ namespace
             const COLORREF ink = hv ? RGB(0, 0, 0) : ln.fixed ? kDim : ln.changed ? kAmber : kText;
             c.text(text.c_str(), tx0, ly0, tx1, ly1, ink, fontPx, !ln.fixed, DT_LEFT);
             if (!ln.fixed)
-                c.text(">", cx1 - 44, ly0, cx1 - 14, ly1 - 2, hv ? RGB(0, 0, 0) : kDim, 28, true, DT_CENTER);
+                PaintOpensList(c, cx1 - 29, (ly0 + ly1) / 2, hv ? RGB(0, 0, 0) : kDim);
         }
     }
 
@@ -4730,7 +4740,10 @@ namespace
                 while (fontPx > 20 && c.textWidth(name.c_str(), fontPx, true) > (kPlusX1 - 36 - kMinusX0 + 120) - 16)
                     fontPx -= 2;
                 c.text(name.c_str(), bx0, y0, x + kPlusX1 - 36, y1, hover ? RGB(0, 0, 0) : ink, fontPx, true, DT_CENTER);
-                c.text(">", x + kPlusX1 - 40, y0, x + kPlusX1 - 8, y1 - 2, hover ? RGB(0, 0, 0) : kDim, 30, true, DT_CENTER);
+                if (r.kind == RowKind::Bind)
+                    PaintOpensList(c, x + kPlusX1 - 24, (y0 + y1) / 2, hover ? RGB(0, 0, 0) : kDim);
+                else
+                    c.text(">", x + kPlusX1 - 40, y0, x + kPlusX1 - 8, y1 - 2, hover ? RGB(0, 0, 0) : kDim, 30, true, DT_CENTER);
                 continue;
             }
             if (r.kind == RowKind::Close)
@@ -4799,7 +4812,7 @@ namespace
             PaintRowLabel(c, i, RowLabelText(r).c_str(), x, y0, y1, ink, hover && !dis);
             if (r.kind == RowKind::Choice || r.kind == RowKind::Preset)
             {
-                // One wide button (the -/+ span); a click picks the next value.
+                // One wide button (the -/+ span): left half = previous value, right half = next, or it opens the list.
                 c.fill(x + kMinusX0, y0 + 10, x + kPlusX1, y1 - 10, hover ? kBtnHover : btn);
                 std::string name = r.kind == RowKind::Preset ? PresetText(r) : ChoiceText(r);
                 // Long names ("Headset +10 (default)") get a smaller font instead of spilling over.
@@ -4818,8 +4831,11 @@ namespace
                 if (steps)
                     c.text("<", x + kMinusX0 + 8, y0, x + kMinusX0 + 40, y1 - 2,
                         hover && hoverZone == 0 ? RGB(0, 0, 0) : arrowIdle, hover && hoverZone == 0 ? 36 : 30, true, DT_CENTER);
-                c.text(">", x + kPlusX1 - 40, y0, x + kPlusX1 - 8, y1 - 2,
-                    hover && (!steps || hoverZone != 0) ? RGB(0, 0, 0) : arrowIdle, hover && steps && hoverZone == 2 ? 36 : 30, true, DT_CENTER);
+                if (!steps)
+                    PaintOpensList(c, x + kPlusX1 - 24, (y0 + y1) / 2, hover ? RGB(0, 0, 0) : arrowIdle);
+                else
+                    c.text(">", x + kPlusX1 - 40, y0, x + kPlusX1 - 8, y1 - 2,
+                    hover && hoverZone != 0 ? RGB(0, 0, 0) : arrowIdle, hover && hoverZone == 2 ? 36 : 30, true, DT_CENTER);
             }
             else if (r.kind == RowKind::Toggle)
             {
@@ -5836,12 +5852,17 @@ void VR::UpdateSettingsPanel()
                     // -/+ zones only on number rows; elsewhere the zone
                     // flickered across the pill and repainted every frame.
                     const int cx = px - RowX(r);
-                    if ((Rows()[r].kind == RowKind::Number || RowSteps(Rows()[r])) && !IsGestureSlotRow(Rows()[r]))
+                    // "<" / ">" rows: the button's left half and a margin beside it go back, the right half on. With only
+                    // the 90 px at the "<", a click just beside it went forward (user 2026-12-24, log: x 592).
+                    const bool steps = RowSteps(Rows()[r]) && !IsGestureSlotRow(Rows()[r]);
+                    if (steps)
+                        zone = cx < kMinusX0 - 60 ? 1 : cx < (kMinusX0 + kPlusX1) / 2 ? 0 : 2;
+                    else if (Rows()[r].kind == RowKind::Number && !IsGestureSlotRow(Rows()[r]))
                         zone = (cx >= kMinusX0 && cx < kMinusX1) ? 0 : (cx >= kPlusX0 && cx < kPlusX1) ? 2 : 1;
                     else
                         zone = 1;
                     onLabel = Rows()[r].kind == RowKind::Bind || IsGestureSlotRow(Rows()[r])
-                        || cx < (Rows()[r].kind == RowKind::Toggle ? kPillX0 : kMinusX0);
+                        || cx < (Rows()[r].kind == RowKind::Toggle ? kPillX0 : steps ? kMinusX0 - 60 : kMinusX0);
                 }
             }
         }
