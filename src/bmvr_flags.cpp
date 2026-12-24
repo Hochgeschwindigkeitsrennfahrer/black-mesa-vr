@@ -229,6 +229,7 @@ namespace bmvr
     float g_VrBeamWorldHazeCm = 40.f;
     float g_VrBeamWorldDust = 0.25f;
     float g_VrBeamWorldDustSize = 0.4f;
+    float g_VrBeamWorldDustLight = 1.f;
     float g_VrBeamWorldDrift = 0.75f;
     float g_VrLaserStartForward = 0.f;
     bool g_AimDebug = false;
@@ -688,8 +689,6 @@ namespace bmvr
     bool g_CrossbowLeftHandle = true; // user 2026-12-02: handle by the off hand
     bool g_FastFireAfterReload = true;  // A/B (user 2026-12-10); user's tuned value 2026-12-11
     bool g_CrowbarFastRefire = true;    // A/B (user 2026-12-10); user's tuned value 2026-12-11
-    float g_CrowbarCollisionMode = 0.f; // A/B (user 2026-12-22): new / hybrid / old; new by default (user 2026-12-23)
-    float g_CollisionSearch = 0.f;      // A/B (user 2026-12-24): new / as before
     bool g_CollisionSearchHands = false;
     float g_CollisionSearchMs = 1.f;
     bool g_ShotgunSlamFire = false;     // user 2026-12-10: new pull after the pump
@@ -1490,6 +1489,8 @@ namespace bmvr
                 g_VrBeamWorldHazeCm = static_cast<float>(atof(val));
             else if (std::strcmp(n, "VrBeamWorldDust") == 0)
                 g_VrBeamWorldDust = static_cast<float>(atof(val));
+            else if (std::strcmp(n, "VrBeamWorldDustLight") == 0)
+                g_VrBeamWorldDustLight = static_cast<float>(atof(val));
             else if (std::strcmp(n, "VrBeamWorldDustSize") == 0)
                 g_VrBeamWorldDustSize = static_cast<float>(atof(val));
             else if (std::strcmp(n, "VrBeamWorldDrift") == 0)
@@ -2568,10 +2569,6 @@ namespace bmvr
                 g_FastFireAfterReload = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "CrowbarFastRefire") == 0)
                 g_CrowbarFastRefire = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "CrowbarCollisionMode") == 0)
-                g_CrowbarCollisionMode = static_cast<float>(std::clamp(atoi(val), 0, 2));
-            else if (std::strcmp(n, "CollisionSearch") == 0)
-                g_CollisionSearch = static_cast<float>(std::clamp(atoi(val), 0, 1));
             else if (std::strcmp(n, "CollisionSearchHands") == 0)
                 g_CollisionSearchHands = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "CollisionSearchMs") == 0)

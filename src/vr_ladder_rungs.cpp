@@ -347,14 +347,17 @@ namespace
         return n.find("concfence01b_") != std::string::npos || n.find("interloper/vein_holder_lg.mdl") != std::string::npos;
     }
 
-    // The path in lower case when the file name has "lever" in it, else empty.
+    // The path in lower case when the file name has "lever" (or a small door's name) in it, else empty.
     std::string LeverModelPath(const char* path, size_t len)
     {
         std::string n(path, len);
         for (char& ch : n)
             ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
         const size_t slash = n.find_last_of("/\\");
-        return n.find("lever", slash == std::string::npos ? 0 : slash) != std::string::npos ? n : std::string{};
+        for (const char* word : { "lever", "locker_cluster", "locker_door", "lockerdoor", "frig_door", "stall_door" })
+            if (n.find(word, slash == std::string::npos ? 0 : slash) != std::string::npos)
+                return n;
+        return {};
     }
 
     bool IsMisplacedModel(const char* path, size_t len)

@@ -11,9 +11,6 @@ pids=()
 "$out/t" -5 & pids+=($!)
 "$out/t" -4 & pids+=($!)
 for i in 0 1 2 3 4 5; do CHECK=1 "$out/t" -9 0 700 $((i * 700)) & pids+=($!); done
-"$out/t" -6 0 1500 & pids+=($!)       # "Collision search": New against As before
-"$out/t" -6 0 1500 0 10 & pids+=($!)  # and running out of time
-"$out/t" -7 0 1500 & pids+=($!)
 bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
 (( bad )) && { echo FAILED; exit 1; }
 echo ok

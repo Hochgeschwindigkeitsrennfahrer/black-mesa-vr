@@ -2,6 +2,7 @@
 //   g++ -std=c++17 -O1 -Isrc tools/tests/console_meter_patch_test.cpp src/vr_console_meter_patch.cpp -o /tmp/cmp
 //   /tmp/cmp <dir with console01{a,b,c}, post_board .mdl + .vvd from bms_models_dir.vpk (tools/vpk.py)>
 #include "vr_console_meter_patch.h"
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -50,7 +51,9 @@ int main(int argc, char** argv)
         const int n = bmvr::LocatePinBoard(mdl.data(), vvd.data(), x, &why);
         CHECK(n > 200 && n < bmvr::kPinBoardVerts);   // the back edge stays
         std::printf("pin board: %d of %d vertices move\n", n, bmvr::kPinBoardVerts);
-        for (int i = 0; i < n; ++i) { float v; std::memcpy(&v, x[i], 4); v += bmvr::kPinBoardForward; std::memcpy(x[i], &v, 4); }
+        for (int i = 0; i < n; ++i) { float v; std::memcpy(&v, x[i], 4); v = bmvr::PinBoardX(v); std::memcpy(x[i], &v, 4); }
+        const auto to = [](float v) { return bmvr::PinBoardX(v); };
+        CHECK(fabsf(to(-0.25f) - 0.05f) < 1e-4f && to(-0.15f) - to(-0.25f) > 0.17f && fabsf(to(0.75f) - 1.05f) < 1e-4f);
         why = nullptr;
         CHECK(bmvr::LocatePinBoard(mdl.data(), vvd.data(), x, &why) == 0 && why);   // moved already: refused
     }

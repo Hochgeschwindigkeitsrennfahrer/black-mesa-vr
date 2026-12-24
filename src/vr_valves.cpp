@@ -1097,6 +1097,20 @@ namespace
     // model). Held like the real one, by the model's grip tuning; it never
     // moves, a pull gives the button's own sound and a buzz (user 2026-12-22;
     // before, the finger pressed the box as a small button).
+    // Latches in the models that are a whole row of locker_door.mdl lockers (kRotDoorModels[0]), from their vertices: the
+    // latch's round part, 24 below the origin; yaw = the way the door faces.
+    struct RowLatch { const char* path; float x, y, yaw; };
+    constexpr RowLatch kLockerRows[] = {
+        { "locker_cluster001.mdl", 1.3f, -153.5f, 0.f }, { "locker_cluster001.mdl", 1.3f, -57.5f, 0.f },
+        { "locker_cluster001.mdl", 1.3f, 6.5f, 0.f }, { "locker_cluster001.mdl", 1.3f, 102.5f, 0.f },
+        { "locker_cluster002.mdl", -56.5f, -156.8f, 90.f }, { "locker_cluster002.mdl", 7.5f, -156.8f, 90.f },
+        { "locker_cluster002.mdl", 77.7f, -99.5f, 180.f }, { "locker_cluster002.mdl", 77.7f, -35.5f, 180.f },
+        { "locker_cluster002.mdl", 77.7f, 60.5f, 180.f }, { "locker_cluster002.mdl", 77.7f, 124.5f, 180.f },
+        { "locker_cluster003.mdl", -134.5f, 0.2f, -90.f }, { "locker_cluster003.mdl", -71.5f, 0.2f, -90.f },
+        { "locker_cluster003.mdl", 24.5f, 0.2f, -90.f }, { "locker_cluster003.mdl", 88.5f, 0.3f, -90.f },
+    };
+    struct FakeDoor { int model = 0; Vector hinge{}; };
+    constexpr int kFakeDoorIndex = 0x10000;   // past every entity index
     struct DummyLever
     {
         int button = 0;
@@ -2449,7 +2463,8 @@ namespace
     // The door's own sounds (map override or the model's, resolved by the game at spawn: string_t), played as the
     // game's DoorOpen / DoorClose do. Swung by hand the door never runs those (user 2026-12-21: no squeak).
     // stop: cut it instead. False: silent door, no such sound, functions not found.
-    bool DoorSound(void* ent, const char* field, bool stop = false)
+    // always: this sound instead of a field's.
+    bool DoorSound(void* ent, const char* field, bool stop = false, const char* always = nullptr)
     {
         using tEmitSound = void(__thiscall*)(void*, const char*, float, float*);
         using tStopSound = void(__thiscall*)(void*, const char*);
@@ -2490,7 +2505,11 @@ namespace
         int flags = 0;
         const char* name = nullptr;
         if (!ReadBytes(ent, FieldOf(m, "m_spawnflags", kFieldInteger), &flags, 4) || (flags & kSfDoorSilent)
-            || !ReadBytes(ent, FieldOf(m, field, kFieldSoundName), &name, 4) || SafeString(name).empty())
+            || (!always && !ReadBytes(ent, FieldOf(m, field, kFieldSoundName), &name, 4)))
+            return false;
+        if (always)
+            name = always;
+        if (SafeString(name).empty())
             return false;
         static int s_logs = 0;
         if (!stop && s_logs++ < 40)
@@ -3138,6 +3157,7 @@ void VR::PhysicalValveServerTick(void* player)
     static std::vector<RotWheel> s_rotWheels;   // valves that are buttons to the game (state kept across scans)
     static std::vector<int> s_covers;           // cover door props of lever cabinets (kLeverCover)
     static std::vector<Lever> s_levers;   // levers on this map (driving state kept across scans)
+    static std::vector<FakeDoor> s_fakeDoors;
     static std::vector<DummyLever> s_dummies;   // levers that are only drawn (state kept across scans)
     static std::vector<HandCtl> s_ctls;         // plungers, the trapped door handle, twist consoles (state kept across scans)
     static std::vector<TwistEnd> s_twistEnds;
@@ -3161,7 +3181,7 @@ void VR::PhysicalValveServerTick(void* player)
     }
     if (!bmvr::PhysicalValvesOrLevers() || !m_Game || !player)
     {
-        if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty() || !s_rotWheels.empty() || !s_doors.empty() || !s_dummies.empty() || !s_ctls.empty())
+        if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty() || !s_rotWheels.empty() || !s_doors.empty() || !s_dummies.empty() || !s_ctls.empty() || !s_fakeDoors.empty())
         {
             for (const HandCtl& c : s_ctls)   // a console held part way goes back
                 if (m_Game && (c.kind == CtlKind::Twist || c.kind == CtlKind::Clip) && !c.done && (c.out > 0.f || c.f > 0.f) && ReadHandCtl(m_Game, c).ok)
@@ -3194,6 +3214,7 @@ void VR::PhysicalValveServerTick(void* player)
                 }
             s_levers.clear();
             s_dummies.clear();
+            s_fakeDoors.clear();
             for (const Driven& d : s_driven)
                 if (void* ent = m_Game ? m_Game->ServerEntityByIndex(d.index) : nullptr)
                     if (d.held && g_Fields.ok && IsValveClass(DataMapOf(ent)))
@@ -3507,6 +3528,51 @@ void VR::PhysicalValveServerTick(void* player)
             }
         }
         s_levers.swap(levers);
+        // Locker, fridge and stall doors that are only scenery: held and rattled as a locked one (user 2026-12-24).
+        s_fakeDoors.clear();
+        if (bmvr::DoorsByHand())
+        {
+            std::vector<bmvr::staticprops::LeverProp> props;
+            bmvr::staticprops::LeverProps(props);
+            auto add = [&](const RotDoorModel& k, const Vector& origin, float yaw) {
+                if (s_fakeDoors.size() >= 512)
+                    return;
+                // The hinge on the end away from the grip.
+                const float y = k.gripY > 0.5f * (k.y0 + k.y1) ? k.y0 + 1.f : k.y1 - 1.f;
+                const float a = yaw * 3.14159265f / 180.f;
+                const Vector hinge(-sinf(a) * y, cosf(a) * y, 0.5f * (k.z0 + k.z1));
+                FakeDoor d;
+                d.model = MakeRotDoorModel(k, hinge * -1.f, yaw);
+                if (d.model < 0)
+                    return;
+                d.hinge = origin + hinge;
+                s_fakeDoors.push_back(d);
+            };
+            for (const auto& p : props)
+            {
+                if (fabsf(p.angles.x) > 1.f || fabsf(p.angles.z) > 1.f)
+                    continue;
+                for (const RotDoorModel& k : kRotDoorModels)
+                    if (p.model.find(k.path) != std::string::npos && !std::strstr(k.path, "fence"))
+                    {
+                        add(k, p.origin, p.angles.y);
+                        break;
+                    }
+                // A whole row of lockers in one model: the same door at each latch.
+                for (const RowLatch& l : kLockerRows)
+                    if (p.model.find(l.path) != std::string::npos)
+                    {
+                        const RotDoorModel& k = kRotDoorModels[0];
+                        const float a = p.angles.y * 3.14159265f / 180.f, b = l.yaw * 3.14159265f / 180.f;
+                        const float x = l.x - cosf(b) * 0.3f + sinf(b) * k.gripY, y = l.y - sinf(b) * 0.3f - cosf(b) * k.gripY;
+                        add(k, p.origin + Vector(x * cosf(a) - y * sinf(a), x * sinf(a) + y * cosf(a), -24.f - k.gripZ), p.angles.y + l.yaw);
+                    }
+            }
+        }
+        static size_t s_fakeLogged = 0;
+        if (s_fakeDoors.size() != s_fakeLogged)
+            Game::logMsg("Physical doors: %d door(s) that are only scenery, held as locked ones", static_cast<int>(s_fakeDoors.size()));
+        s_fakeLogged = s_fakeDoors.size();
         // Static lever handles with a free Use button at them.
         std::vector<DummyLever> dummies;
         if (bmvr::LeversByHand())
@@ -4958,6 +5024,39 @@ void VR::PhysicalValveServerTick(void* player)
             vi.doorStuck = d.held && d.stuck;
             infos.push_back(vi);
         }
+    }
+
+    for (size_t i = 0; i < s_fakeDoors.size(); ++i)
+    {
+        const FakeDoor& d = s_fakeDoors[i];
+        if ((d.hinge - playerPos).LengthSqr() >= kNearHu * kNearHu)
+            continue;
+        const int index = kFakeDoorIndex + static_cast<int>(i);
+        static int s_rattled[2] = {};
+        for (int h = 0; h < 2; ++h)
+        {
+            if (held[h] == index && s_rattled[h] != index)
+            {
+                static int s_fakeLogs = 0;
+                DoorSound(player, "", false, "SolidMetal.ImpactSoft");   // a surface sound: always loaded
+                buzz = index;
+                if (s_fakeLogs++ < 20)
+                    Game::logMsg("Door scenery %d: held at (%.0f,%.0f,%.0f), rattles", static_cast<int>(i), d.hinge.x, d.hinge.y, d.hinge.z);
+            }
+            if (held[h] == index || s_rattled[h] == index)
+                s_rattled[h] = held[h] == index ? index : 0;
+        }
+        const DoorModel& dm = DoorModelRow(d.model);
+        ValveInfo vi;
+        vi.index = index;
+        vi.door = vi.lever = vi.locked = true;
+        vi.model = kDoorTuneBase + d.model;
+        vi.origin = d.hinge;
+        vi.axis = Vector(0.f, 0.f, 1.f);
+        vi.radius = dm.width;
+        DoorFrame(dm, QAngle(0.f, 0.f, 0.f), vi.hF, vi.hR, vi.hU);
+        vi.doorStuck = held[0] == index || held[1] == index;
+        infos.push_back(vi);
     }
 
     DoorOutputs(m_Game, s_doors, player);

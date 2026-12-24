@@ -207,7 +207,7 @@ void* Game::GetInterface(const char* dllname, const char* interfacename)
 
 C_BaseEntity* Game::GetClientEntity(int entityIndex)
 {
-    if (!m_ClientEntityList)
+    if (!m_ClientEntityList || entityIndex < 0 || entityIndex >= 4096)   // past it: drawn-only doors (kFakeDoorIndex)
         return nullptr;
     return static_cast<C_BaseEntity*>(m_ClientEntityList->GetClientEntity(entityIndex));
 }

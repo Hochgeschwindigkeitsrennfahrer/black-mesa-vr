@@ -2656,7 +2656,7 @@ namespace
             const Vector up(side.y * toEye.z - side.z * toEye.y, side.z * toEye.x - side.x * toEye.z, side.x * toEye.y - side.y * toEye.x);
             const float half = (std::max)(0.16f * dustSize * specks[i].size * near01, 1.5f * pixel * dist);
             const float at = (at3 - a).Length(), fade = 1.f - at / kDustRange;
-            const unsigned c = shade(specks[i].light * (std::min)(1.f, 2.f * fade) * water(at), 0xFFA080u);
+            const unsigned c = shade(limit(bmvr::g_VrBeamWorldDustLight, 0.f, 2.f) * specks[i].light * (std::min)(1.f, 2.f * fade) * water(at), 0xFFA080u);
             auto add = [&](float x, float y) {
                 const Vector v = p + side * (x * half) + up * (y * half);
                 s_dust.push_back({ { v.x, v.y, v.z }, c, { 0.5f + 0.5f * x, 0.5f + 0.5f * y } });
@@ -3485,7 +3485,7 @@ namespace
             {
                 if (!restore)
                     std::memcpy(&old[i], x[i], sizeof(float));
-                const float to = restore ? old[i] : old[i] + bmvr::kPinBoardForward;
+                const float to = restore ? old[i] : bmvr::PinBoardX(old[i]);
                 std::memcpy(x[i], &to, sizeof(float));
             }
             return true;

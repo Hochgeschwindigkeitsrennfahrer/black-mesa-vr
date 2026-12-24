@@ -43,7 +43,7 @@ namespace bmvr::staticprops
     void ButtonProps(std::vector<ButtonProp>& out);
 
     // Static props with "lever" in the model's file name, same read: handles
-    // that are only drawn (bm_c1a2c's dummy freezer levers).
+    // that are only drawn (bm_c1a2c's dummy freezer levers); and locker, fridge and stall doors.
     struct LeverProp
     {
         std::string model;   // path, lower case

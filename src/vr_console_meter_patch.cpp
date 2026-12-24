@@ -1,5 +1,6 @@
 #include "vr_console_meter_patch.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -94,6 +95,13 @@ namespace bmvr
         constexpr char kName[] = "props_am\\post_board.mdl";
         return studioHdr && static_cast<uint32_t>(I32(studioHdr + 8)) == 0x882573DFu
             && std::memcmp(studioHdr + 12, kName, sizeof(kName)) == 0;
+    }
+
+    float PinBoardX(float x)
+    {
+        constexpr float kCork = -0.25f, kTopPaper = 0.35f, kFrame = 0.75f, kSpread = 0.8f;
+        const float above = Near(x, kFrame) ? 0.f : std::min(x, kTopPaper) - kCork;   // pins go with the top paper, the frame does not
+        return x + kPinBoardForward + kSpread * std::max(above, 0.f);
     }
 
     int LocatePinBoard(const uint8_t* studioHdr, uint8_t* vvd, uint8_t* (&x)[kPinBoardVerts], const char** why)

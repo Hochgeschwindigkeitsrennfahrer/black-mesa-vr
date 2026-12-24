@@ -103,7 +103,6 @@ namespace
         bool m_Prev;
     };
     constexpr float kBarrelHalf = 1.25f;     // hull half size around the barrel (HU)
-    constexpr float kCrowbarOldHookHalf = 1.f;   // the claw box of g_CrowbarCollisionMode 2
     constexpr float kMuzzleMargin = 1.f;     // keep the muzzle this far off the surface
     constexpr float kClearMargin = 0.03f;    // lower this much (of the full pose) past the first clear one
     constexpr float kLowerPerSec = 6.f;      // full pose per second, going down
@@ -257,7 +256,7 @@ namespace
         { -2.2f, 11.6f, -2.85f, 10.85f, 0.28f, true },
     };
     constexpr float kHandSolidHalf = 1.f;     // the hand point "inside a surface" test
-    // The quicker search (g_CollisionSearch 0).
+    // The crowbar's quicker search (SolidPoseStep).
     constexpr float kTraceGap = 0.05f;        // a trace stops 1/32 off a surface: a box that is to rule one out is this much bigger
     constexpr float kShortRoom = 1.5f;        // a sweep into a prop's model can stop most of a unit early along its way (0.8 measured)
     constexpr float kNearRoom = 0.75f;        // u, the parts with something this near are looked up once per frame
@@ -542,7 +541,7 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
     };
     // "Collision search" (g_CollisionSearchHands, off): as before, or the same answer with fewer traces: one box around
     // several parts' way first, and only when that meets something each of them.
-    const bool quick = bmvr::g_CollisionSearchHands && bmvr::g_CollisionSearch < 0.5f;
+    const bool quick = bmvr::g_CollisionSearchHands;
     m_SearchLate = false;
     if (quick)
         StartSearchClock(1.f, kSearchLeastHand);   // each hand; with half of it a fast swipe over a desk was often cut short
@@ -1222,10 +1221,10 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
     bool armNear = true;   // something solid where the arm can be this frame
     const float palmHalf = kHandSolidHalf * CollisionScale();
     const bool crowbar = shape.hookMask != 0;
-    // "Collision search" (g_CollisionSearch), the crowbar only: as before, or the same poses found with fewer traces.
+    // The crowbar only (guns meet little): the same poses found with fewer traces and within a time limit.
     // What was near the pose the frame starts from is looked up once and holds for every pose close to that; the part
     // that hit last is asked first; and a contact is narrowed down with the parts that hit (march below).
-    const bool quick = crowbar && bmvr::g_CollisionSearch < 0.5f;
+    const bool quick = crowbar;
     m_SearchLate = false;
     struct NearPose
     {
@@ -1948,9 +1947,8 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
                 n = n2;
             }
             // And the rest of the turn about the hand: a claw behind something
-            // is unhooked by tipping the bar, not only by moving it. Not in the
-            // hybrid (g_CrowbarCollisionMode 1): the angle stops at the contact.
-            if (bmvr::g_CrowbarCollisionMode < 0.5f && outD.Dot(targetD) < 0.99999f && !(quick && SearchLate()))
+            // is unhooked by tipping the bar, not only by moving it.
+            if (outD.Dot(targetD) < 0.99999f && !(quick && SearchLate()))
             {
                 float b = -1.f;
                 Vector n2{};
@@ -3271,9 +3269,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         m_HandProxy.valid = false;
         m_SolidPoseValid = false;
     };
-    const int mode = static_cast<int>(bmvr::g_CrowbarCollisionMode + 0.5f);   // A/B: 0 new, 1 hybrid, 2 old
-    const bool oldWay = mode == 2;
-    Vector body{}, startLocal{}, tipLocal{}, hookBase{}, hookTip{}, bone[4]{};
+    Vector body{}, startLocal{}, tipLocal{}, bone[4]{};
     DWORD drawnMs = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -3283,8 +3279,6 @@ void VR::UpdateCrowbarWallBlock(float dt)
         // unchecked end and went straight through).
         startLocal = m_DrawnCrowbarButtLocal;
         tipLocal = m_DrawnCrowbarTipLocal;
-        hookBase = m_DrawnCrowbarHookBaseLocal;
-        hookTip = m_DrawnCrowbarHookTipLocal;
         std::copy(std::begin(m_DrawnCrowbarBone), std::end(m_DrawnCrowbarBone), std::begin(bone));
         drawnMs = m_DrawnCrowbarMs;
     }
@@ -3341,7 +3335,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         for (int c = 0; c < 4; ++c)
             w[c] = cf * bone[c].x + cr * bone[c].y + cu * bone[c].z;
         const float s = w[0].Length();
-        if (!oldWay && s > 0.2f && s < 3.f)
+        if (s > 0.2f && s < 3.f)
         {
             auto pt = [&](float y, float z) { return w[0] * kCrowbarX + w[1] * y + w[2] * z + w[3]; };
             for (const CrowbarPart& part : kCrowbarParts)
@@ -3361,19 +3355,9 @@ void VR::UpdateCrowbarWallBlock(float dt)
             shape.a[0] = relS;
             shape.b[0] = relT;
             shape.half[0] = kBarrelHalf;
-            // The claw as one box. No hookMask: SolidPoseStep moves the bar as a gun, nothing catches.
-            const Vector hb = cf * hookBase.x + cr * hookBase.y + cu * hookBase.z;
-            const Vector ht = cf * hookTip.x + cr * hookTip.y + cu * hookTip.z;
-            if (oldWay && (ht - hb).LengthSqr() > 1.f && (ht - hb).LengthSqr() < 100.f)
-            {
-                shape.a[1] = hb;
-                shape.b[1] = ht;
-                shape.half[1] = kCrowbarOldHookHalf;
-                shape.n = 2;
-            }
         }
         shape.palm = PalmRel(cf, cr, cu);
-        AddHandPart(cf, cr, cu, shape, oldWay);
+        AddHandPart(cf, cr, cu, shape, false);
     }
     LARGE_INTEGER qpc0{}, qpcF{};
     QueryPerformanceCounter(&qpc0);
@@ -3403,8 +3387,6 @@ void VR::UpdateCrowbarWallBlock(float dt)
     else
         PushPropsWithShape(shape, pivot, 2, GunHandRole(), nullptr);
     const Vector solidTip = held ? drawnP + drawnD * tipDist : pivot + relT;
-    if (oldWay)   // what the new way caught on is no longer held
-        m_SolidPoseBehindN = m_SolidPoseBesideN = Vector{};
     {
         static Vector s_last[2];
         const Vector tip[2] = { pivot + relT, solidTip };
@@ -3467,7 +3449,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         if (now - s_logMs > 5000)
         {
             s_logMs = now;
-            Game::logMsg("Crowbar wall contact (%s): turn=%.0fdeg pull=%.1fHU normal=%.2f,%.2f,%.2f", oldWay ? "old" : mode == 1 ? "hybrid" : "new",
+            Game::logMsg("Crowbar wall contact: turn=%.0fdeg pull=%.1fHU normal=%.2f,%.2f,%.2f",
                 turn, pull.Length(), normal.x, normal.y, normal.z);
         }
     }

@@ -591,10 +591,6 @@ namespace
             // (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
             { "WEAPON COLLISION (BETA)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Weapons collide with world", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
-            // A/B: Hybrid = the new collision, the hand as before 2026-12-22 (angle stops at the contact).
-            { "Crowbar collision (A/B)", RowKind::Choice, "CrowbarCollisionMode", nullptr, &bmvr::g_CrowbarCollisionMode, 1.f, 0.f, 2.f, "New|Hybrid|Old" },
-            // A/B, crowbar: the same places found with fewer traces and within a time limit (g_CollisionSearch).
-            { "Collision search", RowKind::Choice, "CollisionSearch", nullptr, &bmvr::g_CollisionSearch, 1.f, 0.f, 1.f, "New|As before" },
             // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
             // (VR::StepOffhandAgainstGun; needs "Weapons collide with world").
             { "Off hand stops at gun", RowKind::Toggle, "OffhandGunCollision", &bmvr::g_OffhandGunCollision, nullptr, 0, 0, 0, nullptr },
@@ -1072,6 +1068,7 @@ namespace
             { "Laser beam haze patch size", RowKind::Number, "VrBeamWorldHazeCm", nullptr, &bmvr::g_VrBeamWorldHazeCm, 5.f, 10.f, 200.f, "%.0f cm" },
             { "Laser beam dust specks", RowKind::Number, "VrBeamWorldDust", nullptr, &bmvr::g_VrBeamWorldDust, 0.05f, 0.f, 2.f, "%.2f" },
             { "Laser beam speck size", RowKind::Number, "VrBeamWorldDustSize", nullptr, &bmvr::g_VrBeamWorldDustSize, 0.05f, 0.3f, 3.f, "%.2f" },
+            { "Laser beam speck brightness", RowKind::Number, "VrBeamWorldDustLight", nullptr, &bmvr::g_VrBeamWorldDustLight, 0.05f, 0.f, 2.f, "%.2f" },
             { "Laser beam air speed", RowKind::Number, "VrBeamWorldDrift", nullptr, &bmvr::g_VrBeamWorldDrift, 0.05f, 0.f, 4.f, "%.2f" },
             { "CROSSBOW SCOPE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Raise distance", RowKind::Number, "ScopeRaiseMeters", nullptr, &bmvr::g_ScopeRaiseMeters, 0.02f, 0.1f, 0.6f, "%.2f m" },
@@ -1336,7 +1333,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
+            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
             "PropBodySlim",   // user 2026-12-22: developer toggle, off
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
@@ -1352,7 +1349,7 @@ namespace
             "VrSpreadOneHand", "VrSpreadTwoHand", "VrSpreadPistolOneHand", "VrSpreadPistolTwoHand",
             "VrRecoilScale", "VrRecoilTwoHand", "RecoilClimb", "RecoilClimbTwoHand", "RecoilClimbShots", "RecoilClimbWander",
             "gunfeel_save0", "gunfeel_save1", "gunfeel_save2",
-            "FastFireAfterReload", "CrowbarFastRefire", "CrowbarCollisionMode", "CollisionSearch", "ShotgunSlamFire",
+            "FastFireAfterReload", "CrowbarFastRefire", "ShotgunSlamFire",
             "RideYawSmoothSec", "WeaponMenuOldLook",
             "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "RecoilReturn",
             "GunWeightReleaseHold", "GunWeightReleaseSec",
@@ -3091,7 +3088,7 @@ namespace
             return !LeversByHand() || !XenLeversByHand();
         if (is({ "XenLeverTipCm" }))
             return !LeversByHand() || !XenLeversByHand() || !g_XenLeverGrab;
-        if (is({ "OffhandGunCollision", "CrowbarCollisionMode", "CollisionSearch" }))
+        if (is({ "OffhandGunCollision" }))
             return !g_WeaponCollision;
         if (is({ "PhysicalCrouchDropCm" }))
             return !g_PhysicalCrouch;
@@ -3130,7 +3127,7 @@ namespace
             return !AimLaserBeamOn();
         if (is({ "VrLaserUnderWater", "VrLaserFog" }))
             return AimMarkerMode() == 0 || !((g_VrAimDotWorld && g_VrCrosshairDot) || (AimLaserBeamOn() && g_VrBeamWorld));
-        if (is({ "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDrift" }))
+        if (is({ "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift" }))
             return !AimLaserBeamOn() || !g_VrBeamWorld;
         if (is({ "LastShotHapticStrength" }))
             return g_LastShotHaptic < 0.5f;
