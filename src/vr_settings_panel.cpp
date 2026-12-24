@@ -593,7 +593,7 @@ namespace
             { "Weapons collide with world", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
             // A/B: Hybrid = the new collision, the hand as before 2026-12-22 (angle stops at the contact).
             { "Crowbar collision (A/B)", RowKind::Choice, "CrowbarCollisionMode", nullptr, &bmvr::g_CrowbarCollisionMode, 1.f, 0.f, 2.f, "New|Hybrid|Old" },
-            // A/B, crowbar and free hands: the same places found with fewer traces and within a time limit (g_CollisionSearch).
+            // A/B, crowbar: the same places found with fewer traces and within a time limit (g_CollisionSearch).
             { "Collision search", RowKind::Choice, "CollisionSearch", nullptr, &bmvr::g_CollisionSearch, 1.f, 0.f, 1.f, "New|As before" },
             // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
             // (VR::StepOffhandAgainstGun; needs "Weapons collide with world").

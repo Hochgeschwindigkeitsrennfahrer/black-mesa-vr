@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vector.h"
+#include <cstring>
 
 
 
@@ -131,7 +132,9 @@ public:
 	void* m_pEnt;
 	int			hitbox;
 
-	CGameTrace() {}
+	// Cleared: CGameTrace{} left the stack's bytes in it, and a sweep that met nothing said "started inside" (a free
+	// hand let through a desk, 2026-12-24).
+	CGameTrace() { memset(static_cast<void*>(this), 0, sizeof(*this)); }
 
 private:
 	// No copy constructors allowed

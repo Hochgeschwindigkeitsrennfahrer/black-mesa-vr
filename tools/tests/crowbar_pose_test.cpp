@@ -58,7 +58,7 @@ struct Game{Eng*m_EngineTrace;C_BaseEntity*GetLocalPlayerEntity(){return nullptr
  static bool verbose;template<class...A>static void logMsg(const char*f,A...a){if(verbose){printf(f,a...);puts("");}}};
 bool Game::verbose=false;
 constexpr unsigned kGunWallMask=1;
-namespace bmvr{float g_CrowbarCollisionMode=0,g_CollisionSearch=0,g_CollisionSearchMs=1;}
+namespace bmvr{float g_CrowbarCollisionMode=0,g_CollisionSearch=0,g_CollisionSearchMs=1;bool g_CollisionSearchHands=true;}
 struct CollisionDebug{struct Sweep{Vector s,e;float half;int kind;Vector hitPos,hitNormal;};enum{StartSolid,Hit,Clear};static constexpr int kMaxSweeps=96;Sweep sweeps[96];int count=0;};
 struct VR{
  Eng eng;Game game{&eng};Game*m_Game=&game;

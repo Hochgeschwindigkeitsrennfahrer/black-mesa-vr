@@ -259,6 +259,7 @@ namespace
     constexpr float kHandSolidHalf = 1.f;     // the hand point "inside a surface" test
     // The quicker search (g_CollisionSearch 0).
     constexpr float kTraceGap = 0.05f;        // a trace stops 1/32 off a surface: a box that is to rule one out is this much bigger
+    constexpr float kShortRoom = 1.5f;        // a sweep into a prop's model can stop most of a unit early along its way (0.8 measured)
     constexpr float kNearRoom = 0.75f;        // u, the parts with something this near are looked up once per frame
     constexpr float kCloseRoom = 0.4f;
     constexpr int kSearchLeast = 60;          // traces a frame gets whatever the clock says (g_CollisionSearchMs)
@@ -539,12 +540,12 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
     auto box = [&](const Vector& from, const Vector& to, float h, CGameTrace& tr) {
         return trace(from, to, Vector(-h, -h, -h), Vector(h, h, h), tr);
     };
-    // "Collision search" (g_CollisionSearch): as before, or the same answer with fewer traces: one box around several
-    // parts' way first, and only when that meets something each of them.
-    const bool quick = bmvr::g_CollisionSearch < 0.5f;
+    // "Collision search" (g_CollisionSearchHands, off): as before, or the same answer with fewer traces: one box around
+    // several parts' way first, and only when that meets something each of them.
+    const bool quick = bmvr::g_CollisionSearchHands && bmvr::g_CollisionSearch < 0.5f;
     m_SearchLate = false;
     if (quick)
-        StartSearchClock(0.5f, kSearchLeastHand);
+        StartSearchClock(1.f, kSearchLeastHand);   // each hand; with half of it a fast swipe over a desk was often cut short
     // Anything on these parts' way (each from a[i] to b[i], off0 / off1 added)?
     auto groupMeets = [&](unsigned bits, const Vector& off0, const Vector* a, const Vector& off1, const Vector* b) {
         Vector lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
@@ -600,7 +601,8 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
                     at = i;
                 }
             };
-            // The palm, and the part that stopped the hand last; the others only count on the way up to there.
+            // The palm, and the part that stopped the hand last; the others only count on the way up to there (and a bit:
+            // kShortRoom).
             part(0);
             if (hit.startsolid)
                 return true;
@@ -608,7 +610,8 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
             if (last)
                 part(last);
             const unsigned rest = (hand.n < 32 ? (1u << hand.n) - 1u : ~0u) & ~(1u | 1u << last);
-            eachNear(rest, from, hand.at, from + (to - from) * hit.fraction, hand.at, part);
+            const float way = std::max((to - from).Length(), 0.01f);
+            eachNear(rest, from, hand.at, from + (to - from) * std::min(1.f, hit.fraction + kShortRoom / way), hand.at, part);
             if (at >= 0)
                 hp.last = at;
             return hit.fraction < 1.f;

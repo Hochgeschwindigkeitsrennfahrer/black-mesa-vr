@@ -1041,9 +1041,9 @@ void VR::PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& targ
             lo[k] = std::min(lo[k], hand.at[i][k] - hand.half[i]);
             hi[k] = std::max(hi[k], hand.at[i][k] + hand.half[i]);
         }
-    // Only what it meets within kHeldGap counts below: no need to look further (g_CollisionSearch 1: as before, all the way).
+    // Only what it meets within kHeldGap counts below: no need to look further (g_CollisionSearchHands off: as before, all the way).
     const float way = (target - proxy).Length(), look = kHeldGap + 0.1f;
-    const Vector reach = bmvr::g_CollisionSearch < 0.5f && way > look ? proxy + (target - proxy) * (look / way) : target;
+    const Vector reach = bmvr::g_CollisionSearchHands && bmvr::g_CollisionSearch < 0.5f && way > look ? proxy + (target - proxy) * (look / way) : target;
     CGameTrace tr;
     if (!trace(proxy, reach, lo, hi, tr))
         return;
