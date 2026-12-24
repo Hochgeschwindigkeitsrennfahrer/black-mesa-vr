@@ -482,6 +482,8 @@ namespace bmvr
     extern std::atomic<float> g_MoveCmd[2];   // forward, side of the last user command (for log lines)
     extern float g_PickupMode;
     inline bool PickupGrabOn() { return g_PickupMode < 0.5f || g_PickupMode > 1.5f; }
+    // Off: the item pointed at does not light up; Use takes it all the same.
+    extern bool g_PickupGlow;
     // With it: physics props the game lets you carry glow the same way when
     // pointed at, and Use carries the lit one (the game's own carry). Player
     // row, off (user 2026-12-13).

@@ -503,7 +503,7 @@ namespace
             // Arcade / Casual / Simulation (StyleSets "gunplay"): sets the weapon rows it covers.
             { "Gun interaction", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "gunplay" },
             // Rows in preset order (user 2026-12-08: options stack): Arcade = all off, Casual = up to
-            // Reload guides, Simulation = all on but "Ejected rounds are lost" (opt-in in every preset,
+            // Reload guides, Simulation = all on but "Ejected magazines are lost" (opt-in in every preset,
             // user 2026-12-15) and two shells at once. "Magazines need a precise fit" shows
             // MagCaptureEasy inverted (fmt "!").
             { "Physical weapons", RowKind::Toggle, "PhysicalWeapons", &bmvr::g_PhysicalWeapons, nullptr, 0, 0, 0, nullptr },
@@ -512,7 +512,7 @@ namespace
             // Orange hologram on the gun of the next reload step (vr_reload_ghost.h).
             { "Reload guides", RowKind::Toggle, "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr, 0, 0, 0, nullptr },
             { "Magazines need a precise fit", RowKind::Toggle, "MagCaptureEasy", &bmvr::g_MagCaptureEasy, nullptr, 0, 0, 0, "!" },
-            { "Ejected rounds are lost", RowKind::Toggle, "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr, 0, 0, 0, nullptr },
+            { "Ejected magazines are lost", RowKind::Toggle, "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr, 0, 0, 0, nullptr },
             // Off = bolt / slide / magazine only when the reload needs them (A/B user 2026-12-04;
             // player row since 2026-12-08).
             { "Grab bolt/magazine any time", RowKind::Toggle, "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr, 0, 0, 0, nullptr },
@@ -554,6 +554,8 @@ namespace
             { "HANDS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Grab: point at an item in reach, it glows, Use makes it fly to the hand (vr_pickup.cpp, user 2026-12-23).
             { "Pick up items by", RowKind::Choice, "PickupMode", nullptr, &bmvr::g_PickupMode, 1.f, 0.f, 2.f, "Grabbing|Walking over|Both" },
+            // Off: pointing + Use takes an item just the same, it only does not light up (user 2026-12-24).
+            { "Items glow when pointed at", RowKind::Toggle, "PickupGlow", &bmvr::g_PickupGlow, nullptr, 0, 0, 0, nullptr },
             // Props you can carry glow too when pointed at (off; user 2026-12-13).
             { "Highlight props you can carry", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
             // Left column: gunplay + HUD + hands; right: flashlight, grip, aiming, grenades, ammo feedback ...
@@ -2257,7 +2259,7 @@ namespace
               // Stacked (user 2026-12-08): Arcade = every row off, Casual = physical .. reload guides,
               // Simulation = all of them (easy catch off = "precise fit" on) except two shells at once
               // (user 2026-12-12: one shell per push; a full tube + pump holds 9) and lost rounds
-              // (user 2026-12-15: "Ejected rounds are lost" is off in every preset, players turn it on). Simulation's aim marker:
+              // (user 2026-12-15: "Ejected magazines are lost" is off in every preset, players turn it on). Simulation's aim marker:
               // guns without sights (was off). Recoil moved to Gun feel (plan bmvr-gun-feel,
               // 2026-12-14); a kept Custom copy's VrRecoil is skipped (unknown key).
               //                physical discard 2shells slidein easy guides grabany +1  aim
@@ -3055,6 +3057,8 @@ namespace
             return GameVideoCount(2) == 0;
         if (is({ "AimMarker" }))
             return WizNeedsGunPick();   // the style picked sets it
+        if (is({ "PickupGlow" }))
+            return !PickupGrabOn();
         if (is({ "SnapTurnAngle" }))
             return !g_SnapTurning;
         if (is({ "TurnSpeed" }))

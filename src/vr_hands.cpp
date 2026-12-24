@@ -2315,6 +2315,8 @@ bool BmVrGloves::DrawForEye(
             for (int s = 0; s < 2; ++s)
             {
                 const VR::PickupGlow& g = glows[s];
+                if (!g.carry && !bmvr::g_PickupGlow)
+                    continue;
                 float fade = 0.f;
                 // Props: on or off, no fade (user 2026-12-18: a prop taken
                 // left its highlight fading where it had been).

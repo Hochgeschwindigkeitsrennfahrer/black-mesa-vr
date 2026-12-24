@@ -29613,7 +29613,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         return true;
     };
     // A magazine (or the .357's rounds) leaves the gun with live rounds in
-    // it: they are lost only with "Ejected rounds are lost" (VrMagDiscard)
+    // it: they are lost only with "Ejected magazines are lost" (VrMagDiscard)
     // and while the reserve can refill it; `keep` rounds stay (a chambered
     // round). Every magazine-out path calls this (hand pull, eject button,
     // .357 cylinder), so the rule lives in one place.
@@ -29762,7 +29762,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     };
     // A live round thrown out of the chamber by working the action (MP5
     // charging handle, glock slide, ...): it flies out, lands and leaves the
-    // count, also with "Ejected rounds are lost" off (user 2026-12-23: that
+    // count, also with "Ejected magazines are lost" off (user 2026-12-23: that
     // setting is about the rounds in an ejected magazine).
     // One place for every rack path.
     auto ejectChamberedRound = [&]() {
