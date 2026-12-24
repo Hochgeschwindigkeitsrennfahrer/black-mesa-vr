@@ -2205,6 +2205,7 @@ namespace
         bool notOfferedLogged = false;   // near but not offered (moving / game-owned state): logged once
         bool ajar = false;           // moved off shut by hand: AJAR, portals open
         bool anim = false;           // handle on the "open" sequence, held still
+        int animParity = 0;          // ... and the entity's m_nNewSequenceParity then (SetDoorHandle)
         float still = 1.f;           // how long it has (nearly) not moved (s), and the way the last creak went: DoorSounds
         int creakDir = 0;
         bool creakReady = true;      // it came to rest, was held or was shut since the last creak
@@ -2795,9 +2796,16 @@ namespace
     }
 
     // The handle drawn at a turn: the "open" sequence held still at that
-    // frame (idle at 0). Written on the server entity directly, so the
-    // entity is marked fully changed to send it (Game::MarkServerEntityChanged).
-    void SetDoorHandle(Game* game, void* ent, const DoorModel& dm, Door& d, float deg)
+    // frame (idle at 0, unless a hand holds it: `hold`). Written on the server
+    // entity directly, so the entity is marked fully changed to send it
+    // (Game::MarkServerEntityChanged).
+    // The client fades 0.2 s from one sequence to the next (the models' fade
+    // times), and does so again on every step of m_nNewSequenceParity: the
+    // drawn handle trailed the glove by up to 40 deg on each press from all
+    // the way up (user 2026-12-24: the handle goes through the hand). So a
+    // held handle stays on "open", also at 0 (its first frame = idle), and
+    // the parity is kept.
+    void SetDoorHandle(Game* game, void* ent, const DoorModel& dm, Door& d, float deg, bool hold = false)
     {
         const void* m = DataMapOf(ent);
         const int seqOff = FieldOf(m, "m_nSequence", kFieldInteger);
@@ -2805,7 +2813,8 @@ namespace
         const int rateOff = FieldOf(m, "m_flPlaybackRate", kFieldFloat);
         if (seqOff <= 0 || cycOff <= 0 || rateOff <= 0)
             return;
-        const bool anim = deg > 0.05f && dm.seqOpen != dm.seqIdle;
+        const int parityOff = FieldOf(m, "m_nNewSequenceParity", kFieldInteger);
+        const bool anim = (hold || deg > 0.05f) && dm.seqOpen != dm.seqIdle;
         if (dm.seqOpen == dm.seqIdle && !d.anim)
             return;   // nothing drawn moving (fixed grips, the BS paddle for now)
         BMVR_TRY
@@ -2814,10 +2823,27 @@ namespace
             *reinterpret_cast<int*>(e + seqOff) = anim ? dm.seqOpen : dm.seqIdle;
             *reinterpret_cast<float*>(e + rateOff) = 0.f;
             *reinterpret_cast<float*>(e + cycOff) = anim ? DoorHandleCycle(dm, deg) : 0.f;
+            if (parityOff > 0)
+            {
+                if (anim && d.anim)
+                    *reinterpret_cast<int*>(e + parityOff) = d.animParity;
+                else
+                    d.animParity = *reinterpret_cast<int*>(e + parityOff);
+            }
         }
         __except (EXCEPTION_EXECUTE_HANDLER) {}
         d.anim = anim;
         game->MarkServerEntityChanged(d.index);
+    }
+
+    // The game put another clip on a door whose handle we hold still (its Use
+    // on a locked door plays "locked").
+    bool DoorHandleTaken(void* ent, const DoorModel& dm, const Door& d)
+    {
+        const void* m = DataMapOf(ent);
+        int seq = 0, parity = 0;
+        return d.anim && ((ReadBytes(ent, FieldOf(m, "m_nSequence", kFieldInteger), &seq, 4) && seq != dm.seqOpen)
+            || (ReadBytes(ent, FieldOf(m, "m_nNewSequenceParity", kFieldInteger), &parity, 4) && parity != d.animParity));
     }
 }
 
@@ -4289,10 +4315,11 @@ void VR::PhysicalValveServerTick(void* player)
             want = std::max(0.f, d.handleDeg - 400.f * dt);
         else
             want = d.handleDeg;
-        if (fabsf(want - d.handleDeg) > 0.2f || (want == 0.f && d.anim))
+        const bool holdAnim = d.held && !d.stuck && doorIndex == index && !dm.pushBar;
+        if (fabsf(want - d.handleDeg) > 0.2f || (want == 0.f && d.anim && !holdAnim) || (holdAnim && !d.anim && dm.seqOpen != dm.seqIdle))
         {
             d.handleDeg = want;
-            SetDoorHandle(m_Game, ent, dm, d, want);
+            SetDoorHandle(m_Game, ent, dm, d, want, holdAnim);
             if (r.locked && (d.held || dm.pushBar) && !d.rattled && d.handleDeg >= dm.unlatch())
             {
                 d.rattled = true;
@@ -4303,6 +4330,13 @@ void VR::PhysicalValveServerTick(void* player)
             }
             else if (d.handleDeg < 0.3f * dm.handleMax())
                 d.rattled = false;   // back up: the next press rattles again
+        }
+        // The Use above, before the client hears of it: the clip and its fade are not drawn, the handle stays the hand's.
+        if (holdAnim && DoorHandleTaken(ent, dm, d))
+        {
+            SetDoorHandle(m_Game, ent, dm, d, d.handleDeg, true);
+            if (d.logs++ < kDoorLogs)
+                Game::logMsg("Door %d: the game's own handle clip replaced, the hand holds the handle", index);
         }
         // Latch: a holding hand's own state (the client swings the door by it); let go or a push bar, by the press.
         const bool wasFree = d.latchFree;
