@@ -1424,9 +1424,11 @@ namespace
     std::atomic<int> g_Wiz{ -1 };
     // GUNS page: no style is highlighted until the player picks one (user 2026-12-22:
     // let them choose, no default). On the first start Next waits for the pick; "Run
-    // setup again" may keep the style it has.
+    // setup again" may keep the style it has, and so may a player who already has settings of
+    // their own when the wizard comes back by itself (user 2026-12-24: had to give up their mix).
     std::atomic<bool> g_WizGunPicked{ false };
-    bool WizNeedsGunPick() { return g_Wiz == 3 && !g_WizGunPicked && !bmvr::g_VrWelcomeSeen; }   // 3 = kWizGuns
+    std::atomic<bool> g_WizOwnStyle{ false };   // set by OpenSetupWizard
+    bool WizNeedsGunPick() { return g_Wiz == 3 && !g_WizGunPicked && !g_WizOwnStyle && !bmvr::g_VrWelcomeSeen; }   // 3 = kWizGuns
 
     // Left/right swapped in a label (left-handed mode: the gesture slots and
     // controller headings are by role, the words by side).
@@ -5469,6 +5471,8 @@ void VR::OpenSetupWizard(const char* why)
         SaveSettingsPanel();
     g_PickerRow = -1;
     g_WizGunPicked = false;
+    if (const StyleSet* s = FindStyleSet("gunplay"))
+        g_WizOwnStyle = StyleIndex(*s) != s->def || !s->custom->empty();
     WizLayout(0, LayoutWant());   // built before the render thread can see the page
     g_Wiz = 0;
     if (wasOpen)
