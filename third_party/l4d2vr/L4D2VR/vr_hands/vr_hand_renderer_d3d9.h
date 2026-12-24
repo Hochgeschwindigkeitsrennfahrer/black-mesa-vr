@@ -44,6 +44,9 @@ struct VrGhostParams
     // depth-tests the guide against the scene; 1 = no depth test (parts
     // drawn exactly over the gun's own, which would flicker).
     float occludedDim = 1.f;
+    // Plane in the part's own frame (xyz . p + w > 0 = sticks out of the gun): the rest is always drawn at
+    // occludedDim, also where the outline and glow reach past the gun's thin walls. xyz 0 = none.
+    float outside[4] = { 0.f, 0.f, 0.f, 1.f };
     // The fill's rolling scanlines (and the tracking band in them): 0 = a
     // plain faint fill (the item highlight).
     float scanlines = 1.f;

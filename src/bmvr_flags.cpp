@@ -812,8 +812,6 @@ namespace bmvr
     float g_RpgThumbCurl = 0.f, g_RpgThumbSwing = 30.f, g_SatchelThumbCurl = 0.f, g_SatchelThumbSwing = 10.f;
     float g_SatchelBagDepth = 1.f;
     float g_RpgFistCurl = 0.f, g_RpgFistOutCm = 6.5f;
-    // User 2026-11-20 (headset): glock magazine in the hand.
-    float g_GlockMagTurn = 30.f, g_GlockMagRoll = -55.f, g_GlockMagSpin = -90.f, g_GlockMagFwdCm = -2.f, g_GlockMagUpCm = 0.f, g_GlockMagSideCm = 0.f, g_GlockThumbCurl = 20.f, g_GlockThumbBase = 25.f;
     float g_RpgHandTurn = -15.f, g_RpgHandRoll = 0.f, g_RpgHandSpin = 15.f, g_RpgHandFwdCm = 2.5f, g_RpgHandUpCm = 9.5f, g_RpgHandSideCm = -11.5f;
     float g_SatchelBagTurn = -20.f, g_SatchelBagInCm = -3.5f, g_SatchelBagUpCm = 15.f;
     float g_SatchelBagRoll = 25.f, g_SatchelBagSpin = 95.f, g_SatchelBagSideCm = -5.5f;

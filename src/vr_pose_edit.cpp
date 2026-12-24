@@ -138,8 +138,6 @@ namespace PoseEdit
         // every key it names. Same format as the file.
         const char* const kDefaultPoses = R"BMVR(
 v_357@c7c181f6 grip controller move -3.7 -0.7 -1.9
-v_crowbar@467893a0 grip R_Pinky2 0 -17 0
-v_crowbar@467893a0 grip R_Pinky3 0 1.5 0
 v_crowbar@50e28091 grip controller move -1.4 -0.4 -2.7
 v_crowbar_classic@e3a6af35 grip controller move -1.4 -1.7 -10
 v_glock@a188fd7c grip controller move -2.7 0 1.7

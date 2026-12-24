@@ -6,6 +6,7 @@
 #include "vr_bm_hands.h"
 #include "vr_hand_math.h"
 #include "vr_hand_renderer_d3d9.h"
+#include "vr_mag_palm.h"
 #include "vr_mag_reload.h"
 #include "vr_engine_offhand.h"
 #include "vr_finger_fit.h"
@@ -516,51 +517,6 @@ namespace
     // Only the joint rotations come from the viewmodel; bone lengths come
     // from the glove's source bones (asset.sourceBoneBind: BM bone frames
     // in glove space), so units and per-model bind differences drop out.
-    // Extra thumb bend on a wrist-relative finger pose (rows 3x4, joints
-    // thumb1..3 first), each about the joint's own z (BM bend axis; + closes
-    // the left thumb toward the palm, checked on the glock clip pose), joints
-    // further out carried along: Thumb1 (root: the whole thumb) by baseDeg,
-    // Thumb2 and Thumb3 by tipDeg.
-    void CurlThumb(float rel[15][12], float baseDeg, float tipDeg)
-    {
-        for (int seg = 0; seg < 3; ++seg)
-        {
-            const float deg = seg == 0 ? baseDeg : tipDeg;
-            if (deg == 0.f)
-                continue;
-            const float a = deg * (3.14159265f / 180.f);
-            const float ca = std::cos(a), sa = std::sin(a);
-            const float* pj = rel[seg];
-            const float ax[3] = { pj[2], pj[6], pj[10] };
-            const float len = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]);
-            if (len < 1e-6f)
-                continue;
-            const float k[3] = { ax[0] / len, ax[1] / len, ax[2] / len };
-            const float piv[3] = { pj[3], pj[7], pj[11] };
-            // Rodrigues matrix about k.
-            float R[3][3];
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
-                    R[i][j] = (i == j ? ca : 0.f) + k[i] * k[j] * (1.f - ca);
-            R[0][1] -= k[2] * sa; R[0][2] += k[1] * sa;
-            R[1][0] += k[2] * sa; R[1][2] -= k[0] * sa;
-            R[2][0] -= k[1] * sa; R[2][1] += k[0] * sa;
-            for (int j = seg; j < 3; ++j)
-            {
-                float* m = rel[j];
-                float out[12];
-                for (int r = 0; r < 3; ++r)
-                {
-                    for (int c = 0; c < 3; ++c)
-                        out[r * 4 + c] = R[r][0] * m[0 * 4 + c] + R[r][1] * m[1 * 4 + c] + R[r][2] * m[2 * 4 + c];
-                    const float d[3] = { m[3] - piv[0], m[7] - piv[1], m[11] - piv[2] };
-                    out[r * 4 + 3] = piv[r] + R[r][0] * d[0] + R[r][1] * d[1] + R[r][2] * d[2];
-                }
-                std::memcpy(m, out, sizeof(out));
-            }
-        }
-    }
-
     bool BuildStockPosePalette(const VrHandMeshAsset& asset, HandRig& rig, const float rel[15][12],
         std::vector<VrHandMatrixRows3x4>& outPalette)
     {
@@ -1341,6 +1297,44 @@ namespace
         out[7] = d.Dot(r);
         out[11] = d.Dot(u);
         unitOut = unit;
+        return true;
+    }
+
+    // The glove moved so that its wrist is at K in the controller's frame (3x4 rows as LeftClipWristRel gives them).
+    bool PutGloveWrist(const VrHandMeshAsset& asset, VrHandMatrix4& world, const Vector& controller,
+        const QAngle& controllerAng, const MagPalm::Xf& K)
+    {
+        VrHandMatrix4 w;
+        Vector wo;
+        float unit;
+        MagPalm::Xf was, to;
+        float rows[12];
+        if (!GloveWrist(asset, world, w, wo, unit))
+            return false;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c)
+                rows[r * 4 + c] = VrHandMath::Get(w, r, c);
+        if (!MagPalm::FromRows(rows, was))
+            return false;
+        Vector f, r, u;
+        QAngle::AngleVectors(controllerAng, &f, &r, &u);
+        for (int c = 0; c < 4; ++c)
+        {
+            const float k[3] = { c < 3 ? K.r[0][c] : K.t[0], c < 3 ? K.r[1][c] : K.t[1], c < 3 ? K.r[2][c] : K.t[2] };
+            const Vector v = f * k[0] + r * k[1] + u * k[2] + (c == 3 ? controller : Vector(0.f, 0.f, 0.f));
+            (c < 3 ? to.r[0][c] : to.t[0]) = v.x;
+            (c < 3 ? to.r[1][c] : to.t[1]) = v.y;
+            (c < 3 ? to.r[2][c] : to.t[2]) = v.z;
+        }
+        const MagPalm::Xf move = MagPalm::Mul(to, MagPalm::Inverse(was));
+        VrHandMatrix4 m = VrHandMath::Identity();
+        for (int row = 0; row < 3; ++row)
+        {
+            for (int c = 0; c < 3; ++c)
+                VrHandMath::Set(m, row, c, move.r[row][c]);
+            VrHandMath::Set(m, row, 3, move.t[row]);
+        }
+        world = VrHandMath::Multiply(m, world);
         return true;
     }
 
@@ -2252,9 +2246,32 @@ bool BmVrGloves::DrawForEye(
             // handle, pump, pin) are not depth-tested: they would flicker.
             switch (gs.part)
             {
-            case ReloadGhost::kXbowMag: gp.occludedDim = 0.25f; break;
+            // Magazines: only what sticks out of the gun lights up (user 2026-12-24), below the edge of the
+            // well as measured on the viewmodels' meshes, magazine seated, in its bone's frame.
+            case ReloadGhost::kXbowMag:
+            {
+                static const float kWell[4] = { 0.f, -1.f, 0.f, 2.6f }; // the higher part of the bent stock; the lower part hides it itself
+                gp.occludedDim = bmvr::IsBlueShift() ? 0.25f : 0.06f; // Blue Shift: a bolt, no magazine
+                if (!bmvr::IsBlueShift())
+                    std::copy(std::begin(kWell), std::end(kWell), gp.outside);
+                break;
+            }
             case ReloadGhost::kGlockMag:
+            {
+                static const float kWell[4] = { -0.964f, -0.265f, 0.f, 0.13f };
+                gp.occludedDim = 0.06f;
+                std::copy(std::begin(kWell), std::end(kWell), gp.outside);
+                break;
+            }
             case ReloadGhost::kMp5Mag:
+            {
+                static const float kWell[4] = { 0.f, -0.138f, -0.990f, -7.72f };
+                static const float kWellBlueShift[4] = { 0.f, 0.113f, -0.994f, 2.51f };
+                const float* well = bmvr::IsBlueShift() ? kWellBlueShift : kWell;
+                gp.occludedDim = 0.06f;
+                std::copy(well, well + 4, gp.outside);
+                break;
+            }
             case ReloadGhost::kShotgunShell:
             case ReloadGhost::kRevolverLoader: gp.occludedDim = 0.45f; break;
             default: gp.occludedDim = 1.f; break;
@@ -2622,26 +2639,23 @@ bool BmVrGloves::DrawForEye(
                 static const VrHandMeshAsset* s_clipAsset = nullptr;
                 static const ClipHandPose::Pose* s_clipPose = nullptr;
                 static int s_clipId = -1;
-                static float s_clipThumb = 0.f, s_clipThumbBase = 0.f;
+                static float s_clipOpen = 0.f;
                 static PoseEdit::Offsets s_clipEdit;
                 static std::vector<VrHandMatrixRows3x4> s_clipPalette;
-                // Glock magazine: thumb curl tuning (DEBUG "GLOCK MAGAZINE IN THE HAND").
-                // Black Mesa only: Blue Shift's pose is a still hold, baked as is.
-                const bool glockMag = clipId == ClipHandPose::kGlockMag && !bmvr::IsBlueShift();
-                const float thumb = glockMag ? bmvr::g_GlockThumbCurl : 0.f;
-                const float thumbBase = glockMag ? bmvr::g_GlockThumbBase : 0.f;
+                // Glock magazine going in: the pinch opens to the flat palm (vr_mag_palm.h).
+                const float open = clipId == ClipHandPose::kGlockMag && MagReload::PalmOnMag()
+                    ? MagReload::g_PalmOpen.load(std::memory_order_relaxed) : 0.f;
                 const ClipHandPose::Pose* pose = &ClipHandPose::Get(clipId);
                 float fingers[15][12];
                 std::memcpy(fingers, pose->fingers, sizeof(fingers));
-                if (thumb != 0.f || thumbBase != 0.f)
-                    CurlThumb(fingers, thumbBase, thumb);
                 // Desktop editor edits (VR/hand_poses.txt) on top.
                 PoseEdit::Offsets edit;
                 PoseEdit::Current(PoseEdit::SlotForClipPose(clipId), edit);
                 PoseEdit::ApplyRel(edit, fingers);
+                MagPalm::OpenFingers(fingers, GlockMagPose::kPush.fingers, MagPalm::FingerShare(open));
                 const bool sameEdit = std::memcmp(&edit, &s_clipEdit, sizeof(edit)) == 0;
-                if (s_clipAsset == &hand.asset && s_clipPose == pose && s_clipId == clipId && s_clipThumb == thumb
-                    && s_clipThumbBase == thumbBase && sameEdit && !s_clipPalette.empty())
+                if (s_clipAsset == &hand.asset && s_clipPose == pose && s_clipId == clipId && s_clipOpen == open
+                    && sameEdit && !s_clipPalette.empty())
                 {
                     hand.palette = s_clipPalette;
                     clipPose = true;
@@ -2651,8 +2665,7 @@ bool BmVrGloves::DrawForEye(
                     s_clipAsset = &hand.asset;
                     s_clipPose = pose;
                     s_clipId = clipId;
-                    s_clipThumb = thumb;
-                    s_clipThumbBase = thumbBase;
+                    s_clipOpen = open;
                     s_clipEdit = edit;
                     s_clipPalette = hand.palette;
                     clipPose = true;
@@ -3141,6 +3154,38 @@ bool BmVrGloves::DrawForEye(
                 world.m[14] += w * sh.z;
                 if (age >= 60)
                     clipEase = sh * w;
+            }
+        }
+        // A Glock magazine going in (vr_mag_palm.h): the wrist where the magazine draw put it, on the magazine; let go,
+        // back to the controller over 0.22 s.
+        if (i == 0)
+        {
+            static MagPalm::Xf s_palmLast;
+            static float s_palmT = -1.f;     // OverlaySeconds when it was last on the magazine
+            const float t = g_Game && g_Game->m_VR ? g_Game->m_VR->OverlaySeconds() : 0.f;
+            float share = 0.f, rows[12], unit;
+            if (MagReload::PalmOnMag())
+            {
+                for (int k = 0; k < 12; ++k)
+                    rows[k] = MagReload::g_PalmWrist[k].load(std::memory_order_relaxed);
+                if (MagPalm::FromRows(rows, s_palmLast))
+                {
+                    s_palmT = t;
+                    share = 1.f;
+                    // As the turn lock above: only while the magazine is being drawn.
+                    g_MagAnchorOn = GetTickCount() - MagReload::g_PalmMs.load(std::memory_order_relaxed) < 40;
+                }
+            }
+            else if (s_palmT >= 0.f && t >= s_palmT && t - s_palmT < 0.22f)
+                share = 1.f - MagPalm::Smooth((t - s_palmT) / 0.22f);
+            else
+                s_palmT = -1.f;
+            MagPalm::Xf ctrl;
+            if (share > 0.f && LeftClipWristRel(hand.asset, world, *origins[0], *angles[0], rows, unit)
+                && MagPalm::FromRows(rows, ctrl))
+            {
+                const float palm[3] = { MagPalm::kPalm[0] * unit, MagPalm::kPalm[1] * unit, MagPalm::kPalm[2] * unit };
+                PutGloveWrist(hand.asset, world, *origins[0], *angles[0], MagPalm::Mix(ctrl, s_palmLast, share, palm));
             }
         }
         // Tau / gluon side handle: the glove takes Black Mesa's own left
