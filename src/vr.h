@@ -1395,6 +1395,11 @@ public:
     // taken out of the head offset (zero shifts), so the view stays where
     // the real head is; then the head offset is held within deadzone + 10 cm.
     void RoomscaleFollow(const Vector& viewOrigin);
+    void RoomscaleFollowBody(const Vector& viewOrigin);
+    bool RoomscaleGamePaused() const;
+    // Around RoomscaleFollowBody, m_ControllerMutex held by neither.
+    void RoomscalePauseBegin(bool paused);
+    void RoomscalePauseEnd();
     // Turn around the head instead of the recenter point (roomscale on):
     // rebases the zero for a turn offset change before -> after. Caller
     // holds m_ControllerMutex.
@@ -1407,6 +1412,14 @@ public:
         float carriedUnits = 0.f;   // body moves not from its own velocity (since the last summary)
         ULONGLONG wishUntilMs = 0;  // absorb body moves until (wish + settle)
         bool paused = true;         // last RoomscaleWish verdict, for the log
+        // Game paused (menu, settings panel): the player may walk about; on the way back they stand where they paused.
+        std::atomic<bool> pauseSeen{ false };   // paused since the last RoomscaleFollow (ProcessInput)
+        bool inPause = false;
+        bool haveLast = false;      // lastZero / lastOffset are set
+        Vector lastZero{0.f, 0.f, 0.f};    // recenter point after the last RoomscaleFollow: another value now = a recenter
+        Vector lastOffset{0.f, 0.f, 0.f};  // head from that point then (tracking frame, flat)
+        Vector pauseOffset{0.f, 0.f, 0.f}; // ... as it was when the pause began
+        Vector pauseShift{0.f, 0.f, 0.f};  // how far the view hold moved the recenter point during the pause
         const char* pauseWhy = "";
         float followedUnits = 0.f;  // since the last summary line
         float clampedUnits = 0.f;

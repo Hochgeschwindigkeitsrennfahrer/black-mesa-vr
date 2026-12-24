@@ -7909,6 +7909,8 @@ void VR::ProcessInput()
     DrainRideYaw(deltaMs);
 
     const bool paused = SehIsPaused(m_Game->m_EngineClient);
+    if (paused || PauseUiActive())
+        m_Roomscale.pauseSeen.store(true);
 
     RefreshActiveWeaponModel();
     // Off the game thread (MulticoreMode Present): the game thread's
@@ -10325,6 +10327,8 @@ bool VR::RoomscaleWish(Vector& wish, bool onLadder)
             why = "in the air";
         else if (TramLever::Pinned())          // a hand on a tram's lever: the body stays put
             why = "tram lever";
+        else if (RoomscaleGamePaused())
+            why = "game paused";
     }
     if (quiet != r.paused)
     {
@@ -10378,7 +10382,92 @@ bool VR::RoomscaleWish(Vector& wish, bool onLadder)
     return true;
 }
 
+bool VR::RoomscaleGamePaused() const
+{
+    // The menu does not set the engine's paused bit (WantPause3d), the settings panel's setpause does.
+    return PauseUiActive() || (m_Game && SehIsPaused(m_Game->m_EngineClient));
+}
+
+// Paused, the body cannot walk after the head, but the view hold went on moving the recenter point: a player who walked
+// off and came back stood beside their spot, and the body set out for it (user 2026-12-24). Now the hold's moves are
+// taken back on resuming; someone who comes back to another place in the room stands where they paused.
+void VR::RoomscalePauseBegin(bool paused)
+{
+    RoomscaleState& r = m_Roomscale;
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (!m_HmdOriginLatched || !m_HmdPoseValid || m_VRScale <= 0.f)
+    {
+        r.haveLast = r.inPause = false;
+        return;
+    }
+    auto offset = [&]() { return Vector(m_HmdPosAbs.x - m_HmdPosAbsZero.x, m_HmdPosAbs.y - m_HmdPosAbsZero.y, 0.f); };
+    // Recentered since the last frame (by the player, on resuming, a load): that is where they stand now.
+    const bool recentered = !r.haveLast || fabsf(m_HmdPosAbsZero.x - r.lastZero.x) + fabsf(m_HmdPosAbsZero.y - r.lastZero.y) > 0.01f;
+    if (recentered)
+    {
+        r.pauseShift = Vector(0.f, 0.f, 0.f);
+        r.lastOffset = r.pauseOffset = offset();
+    }
+    // A pause without a frame in between counts too.
+    if (!r.inPause && (paused || r.pauseSeen.exchange(false)))
+    {
+        r.inPause = true;
+        r.pauseOffset = r.lastOffset;
+        r.pauseShift = Vector(0.f, 0.f, 0.f);
+    }
+    if (r.inPause && !paused)
+    {
+        r.inPause = false;
+        r.pauseSeen.store(false);
+        const Vector held = offset();
+        m_HmdPosAbsZero.x -= r.pauseShift.x;
+        m_HmdPosAbsZero.y -= r.pauseShift.y;
+        const float room = bmvr::g_RoomscaleDeadzoneCm * 0.01f * m_VRScale;
+        const float was = r.pauseOffset.Length();
+        const bool elsewhere = offset().Length() > (was > room ? was : room);
+        if (elsewhere)
+        {
+            m_HmdPosAbsZero.x = m_HmdPosAbs.x - r.pauseOffset.x;
+            m_HmdPosAbsZero.y = m_HmdPosAbs.y - r.pauseOffset.y;
+        }
+        const float moved = (offset() - held).Length();
+        if (moved > 0.5f)
+            Game::logMsg("Roomscale: game resumed, view put back %.1f u (%s)", moved,
+                elsewhere ? "head at another place than at the pause" : "the hold's moves during the pause");
+    }
+    r.lastZero = m_HmdPosAbsZero;
+}
+
+void VR::RoomscalePauseEnd()
+{
+    RoomscaleState& r = m_Roomscale;
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (!m_HmdOriginLatched || !m_HmdPoseValid)
+        return;
+    if (r.inPause)
+    {
+        r.pauseShift.x += m_HmdPosAbsZero.x - r.lastZero.x;
+        r.pauseShift.y += m_HmdPosAbsZero.y - r.lastZero.y;
+    }
+    r.lastZero = m_HmdPosAbsZero;
+    r.lastOffset = Vector(m_HmdPosAbs.x - m_HmdPosAbsZero.x, m_HmdPosAbs.y - m_HmdPosAbsZero.y, 0.f);
+    r.haveLast = true;
+}
+
 void VR::RoomscaleFollow(const Vector& viewOrigin)
+{
+    if (!bmvr::g_Roomscale)
+    {
+        m_Roomscale.haveLast = m_Roomscale.inPause = false;
+        RoomscaleFollowBody(viewOrigin);
+        return;
+    }
+    RoomscalePauseBegin(RoomscaleGamePaused());
+    RoomscaleFollowBody(viewOrigin);
+    RoomscalePauseEnd();
+}
+
+void VR::RoomscaleFollowBody(const Vector& viewOrigin)
 {
     RoomscaleState& r = m_Roomscale;
     // The player's own (render-interpolated) origin: the view origin passed
@@ -18320,8 +18409,8 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     };
 
     // Hazard icons (fire, freezing, shock, poison, radiation) as the flat HUD's damage
-    // icons, while the player was hurt by one in the last seconds. They share the air
-    // reading's row (user 2026-12-22): air first, then the icons; on land the icons alone.
+    // icons, while the player was hurt by one in the last seconds. Right of the health and armor
+    // rows, as tall as those together, so the numbers keep their size (user 2026-12-24).
     struct HazardIcon { int bit; const char* vtf; };
     static constexpr HazardIcon kHazardIcons[] = {
         { Game::kHazardBurn, "damage_burn.vtf" }, { Game::kHazardFreeze, "damage_paralyze.vtf" },
@@ -18332,19 +18421,11 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     int hazardCount = 0;
     for (const HazardIcon& hz : kHazardIcons)
         hazardCount += (hazards & hz.bit) ? 1 : 0;
-    // Rows of the health panel: health, armor, air + hazards.
+    // Rows of the health panel: health, armor, air.
     const bool showArmor = armor >= 0 && armor <= 200;
     const bool showAir = air >= 0 && air <= 100;
-    const bool showStatusRow = showAir || hazardCount > 0;
-    const int healthRows = 1 + (showArmor ? 1 : 0) + (showStatusRow ? 1 : 0);
-    // Width of that air + hazards line for a row height and panel width (the panel's own
-    // gaps: 0.04 W icon gap, 0.06 W between air and the icons); like the number rows it may
-    // run wider than the square panel.
-    auto statusLineWidth = [&](float rowH, float W) {
-        const float airW = showAir ? rowH * (18.f / 7.f) + 0.04f * W + rowH : 0.f;
-        return airW + (showAir && hazardCount ? 0.06f * W : 0.f)
-            + hazardCount * rowH + (hazardCount > 1 ? (hazardCount - 1) * 0.04f * W : 0.f);
-    };
+    const int healthRows = 1 + (showArmor ? 1 : 0) + (showAir ? 1 : 0);
+    bool hazardsLeft = false;   // the ammo panel is on the right: the icons go on the other side
 
     if (health >= 0 && health <= 200)
     {
@@ -18389,8 +18470,8 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                     {
                         const int rows = healthRows;
                         const float hRowH = (W - 0.16f * W - 0.06f * W * static_cast<float>(rows - 1)) / static_cast<float>(rows);
-                        const float healthW = (std::max)(hRowH * (18.f / 7.f) + 0.04f * W + hRowH,
-                            showStatusRow ? statusLineWidth(hRowH, W) : 0.f);
+                        const float healthW = hRowH * (18.f / 7.f) + 0.04f * W + hRowH;
+                        hazardsLeft = side == 1;
                         const float primaryH = (W - 0.16f * W - 0.06f * W) * 0.62f;
                         const float lowerH = (W - 0.16f * W - 0.06f * W) - primaryH;
                         const float ammoPrimaryW = primaryH * (18.f / 7.f) + 0.04f * W + primaryH;
@@ -18450,26 +18531,27 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                         bmvr::AcquireHudIcon(device, "hud_hev_overlay.vtf"));
                     y += rowH + gap;
                 }
-                if (showStatusRow)
+                if (showAir)
                 {
-                    // Air (digits + drown icon) and the hazard icons, centred as one line.
+                    const bool lowAir = air <= 25;
+                    layoutRow(handPanel, pad, y, rowH, cell, air,
+                        lowAir ? red : theme, healthZeros ? (lowAir ? redBack : themeBack) : 0,
+                        bmvr::AcquireHudIcon(device, "damage_drown.vtf"));
+                }
+                if (hazardCount > 0)
+                {
+                    const float iconS = showArmor ? 2.f * rowH + gap : rowH;
                     const float iconGap = handPanel.width * 0.04f;
-                    const float airFieldW = 3.f * 6.f * cell;
-                    float x = pad + (handPanel.width - 2.f * pad - statusLineWidth(rowH, handPanel.width)) * 0.5f;
-                    if (showAir)
-                    {
-                        const bool lowAir = air <= 25;
-                        drawValueIcon(handPanel, x, y, cell, airFieldW, rowH, rowH, air,
-                            lowAir ? red : theme, healthZeros ? (lowAir ? redBack : themeBack) : 0,
-                            bmvr::AcquireHudIcon(device, "damage_drown.vtf"));
-                        x += airFieldW + iconGap + rowH + gap;
-                    }
+                    // The rows are centred on the panel (layoutRow) and can be wider than it.
+                    const float rowsHalf = 0.5f * (3.f * 6.f * cell + iconGap + rowH);
+                    const float mid = handPanel.width * 0.5f;
+                    float x = hazardsLeft ? mid - rowsHalf - gap - iconS : mid + rowsHalf + gap;
                     for (const HazardIcon& hz : kHazardIcons)
                     {
                         if (!(hazards & hz.bit))
                             continue;
-                        panelIcon(handPanel, bmvr::AcquireHudIcon(device, hz.vtf), x, y, rowH, rowH, red);
-                        x += rowH + iconGap;
+                        panelIcon(handPanel, bmvr::AcquireHudIcon(device, hz.vtf), x, pad, iconS, iconS, red);
+                        x += hazardsLeft ? -(iconS + iconGap) : iconS + iconGap;
                     }
                 }
             }
@@ -22042,16 +22124,16 @@ namespace ammo_hud
             { "snark", { 0.f, -1.25f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
         };
         // Blue Shift Compact: starting point for the headset tuning (2026-12-22) = the
-        // Standard spots above at the Compact sizes; the glock's spot is the user's.
+        // Standard spots above at the Compact sizes; glock and shotgun are headset-tuned (2026-12-24).
         static const Row kRowsBlueShiftCompact[] = {
             { "357", { 2.25f, 0.25f, 0.5f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
             { "crossbow", { 0.f, 1.75f, 1.f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
-            { "glock", { -0.25f, -0.25f, 2.5f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
+            { "glock", { -0.25f, -0.25f, 2.5f, 0.f, 0.f, 0.f, 0.75f, 1.f, 0.f } },
             { "grenade", { -0.75f, 0.f, -0.5f, 0.f, 20.f, 10.f, 1.f, 0.f, 0.f } },
             { "mp5", { 0.25f, 0.f, 2.f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
             { "rpg", { 4.f, 0.75f, -0.5f, 20.f, 90.f, 0.f, 1.25f, 0.f, 0.f } },
             { "satchel", { -1.75f, 1.f, -0.75f, 0.f, 30.f, 0.f, 1.f, 0.f, 0.f } },
-            { "shotgun", { 3.25f, 1.f, 1.25f, -5.f, -5.f, 0.f, 1.f, 1.f, 0.f } },
+            { "shotgun", { 3.25f, 1.25f, 2.25f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
             { "snark", { 0.f, -1.25f, 1.25f, 0.f, 60.f, 0.f, 1.f, 0.f, 0.f } },
         };
         if (bmvr::IsBlueShift())
