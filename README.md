@@ -293,8 +293,7 @@ text, one `Key=value` per line).
 ## Known issues
 - **Thin lit objects stay jagged even with MSAA 4x** (railings, thin bars). Black Mesa lights the scene in a separate
   pass at 1x that MSAA cannot reach. FXAA softens it.
-- **Odd reflections in door glass and windows** look like Black Mesa's own bugs, not the mod's.
-- **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws every eye separately,
+- **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws each eye separately,
   and its render thread is the limit there.
 - **A button, power switch or valve you can't reach by hand:** set Buttons, Levers or Valves (General > Physical
   interactions) to Both and use the Use button. The small turn-style door buttons on Xen are
