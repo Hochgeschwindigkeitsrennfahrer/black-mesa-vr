@@ -459,7 +459,9 @@ namespace PropGrip
         constexpr float kTouching = 0.14f;   // at most this far from the surface counts as touching
         constexpr float kFingerR = 0.36f;    // a finger's thickness for the thumb that lies over it
         constexpr float kFull[3] = { 1.32f, 1.44f, 1.03f };   // most a finger joint bends (FingerFit's 1.15 of kMaxCurl)
-        constexpr float kThumbFull[3] = { 0.6f, 0.9f, 0.75f };
+        // The thumb stops where a relaxed one does: further round, its root kinks out of the hand (user: on cans it bent too far).
+        constexpr float kThumbFull[3] = { 0.5f, 0.7f, 0.6f };
+        constexpr float kThumbSwing = 82.f, kThumbEasySwing = 54.f;
         constexpr float kRelaxed[3] = { 0.33f, 0.36f, 0.24f };
 
         constexpr float kNoHold = 9.f;      // a cost above this is no hold: better the hand as it is without a fit
@@ -794,9 +796,9 @@ namespace PropGrip
             };
             struct Way { float s0, s1, c0, c1; };
             // Bent across the palm at one swing; from far round in, against the fingers; from beside the hand onto a face.
-            static const Way kWays[] = { { 20.f, 20.f, -0.3f, 1.f }, { 45.f, 45.f, -0.3f, 1.f }, { 68.f, 68.f, -0.3f, 1.f },
-                { 82.f, 10.f, -0.2f, -0.2f }, { 82.f, 10.f, 0.25f, 0.25f }, { 82.f, 10.f, 0.6f, 0.6f }, { -22.f, 82.f, -0.4f, -0.4f }, { -22.f, 82.f, 0.1f, 0.1f },
-                { -22.f, 82.f, 0.5f, 0.5f } };
+            static const Way kWays[] = { { 15.f, 15.f, -0.3f, 1.f }, { 40.f, 40.f, -0.3f, 1.f }, { 60.f, 60.f, -0.3f, 1.f },
+                { kThumbSwing, 8.f, -0.2f, -0.2f }, { kThumbSwing, 8.f, 0.3f, 0.3f }, { kThumbSwing, 8.f, 0.75f, 0.75f }, { -22.f, kThumbSwing, -0.4f, -0.4f },
+                { -22.f, kThumbSwing, 0.15f, 0.15f }, { -22.f, kThumbSwing, 0.6f, 0.6f } };
             float best = 1e9f;
             Eval top = e;
             bool any = false;
@@ -834,7 +836,8 @@ namespace PropGrip
                 std::memcpy(t.bend[0], a, sizeof(a));
                 t.swing = swing;
                 Settle(t, 0, to);
-                float cost = std::min(t.on[0].gap, 1.5f) * 0.7f + (t.on[0].touch ? 0.f : 0.5f) + std::max(0.f, swing - 60.f) * 0.006f + std::max(0.f, -swing) * 0.01f;
+                float cost = std::min(t.on[0].gap, 1.5f) * 0.7f + (t.on[0].touch ? 0.f : 0.5f) + std::max(0.f, swing - kThumbEasySwing) * 0.02f + std::max(0.f, -swing) * 0.01f
+                    + std::max(0.f, a[0] + a[1] + a[2] - 0.9f) * 0.2f;
                 if (t.on[0].touch)
                     cost += 0.5f * (1.f + Dot(t.on[0].normal, against)) * (Len(against) > 0.f ? 1.f : 0.f);
                 if (cost < best)
