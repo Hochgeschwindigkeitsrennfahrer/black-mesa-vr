@@ -161,7 +161,12 @@ namespace PropWeight
             std::sort(d, d + 3);
             hands = w.kg >= 12.f || (d[0] >= 10.f && d[1] >= 16.5f && d[2] >= 21.5f) ? 2 : 1;
         }
-        w.hands = model && *model == '*' ? 1 : hands;   // a map's own piece (a power plug): never in the way of the story
+        if (model && *model == '*')   // a map's own piece (a power plug in an unseen box): light, never in the way of the story
+        {
+            w.kg = std::min(w.kg, 3.f);
+            hands = 1;
+        }
+        w.hands = hands;
         return w;
     }
 
