@@ -252,7 +252,7 @@ float4 main(PS_IN i) : COLOR0
     };
 
     // Up on the end of each arm (0 = the off hand's), once per frame. The world's up, never the head's (user 2026-12-25: the HUD
-    // moved with the head). A hand that points straight up or down has none: there it goes on as it was.
+    // moved with the head), or with the row "Wrist HUD numbers stay level" off the wrist's (user 2026-12-26). A hand that points straight up or down has none: there it goes on as it was.
     Vector g_Up[2]{};
     Vector OnEnd(const Vector& v, const VrDrawnWrist& at)
     {
@@ -263,6 +263,11 @@ float4 main(PS_IN i) : COLOR0
     {
         if (!at.valid)
             return;
+        if (!bmvr::g_VrWristHudLevel)
+        {
+            g_Up[role] = at.thumb;   // as the arcs lie
+            return;
+        }
         const float steep = std::sqrt((std::max)(1.f - at.out.z * at.out.z, 0.f)), t = std::clamp((steep - 0.1f) / 0.25f, 0.f, 1.f);
         const Vector was = OnEnd(g_Up[role], at), world = OnEnd(Vector(0.f, 0.f, 1.f), at);
         g_Up[role] = OnEnd(was * (1.f - t) + world * t, at);

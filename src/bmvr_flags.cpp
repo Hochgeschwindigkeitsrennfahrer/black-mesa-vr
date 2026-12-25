@@ -214,6 +214,7 @@ namespace bmvr
     bool g_HandHud = true;
     bool g_VrWristHud = false;
     float g_VrWristHudLook = 1.f;
+    bool g_VrWristHudLevel = true;
     bool g_DamageFlash = true;
     float g_DamageFlashStrength = 0.6f;
     float g_HandHudSize = 2.5f;
@@ -1470,6 +1471,8 @@ namespace bmvr
                 g_HandHud = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWristHud") == 0)
                 g_VrWristHud = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrWristHudLevel") == 0)
+                g_VrWristHudLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWristHudLook") == 0)
                 g_VrWristHudLook = static_cast<float>(std::clamp(atoi(val), 0, 4));
             else if (std::strcmp(n, "DamageFlash") == 0)

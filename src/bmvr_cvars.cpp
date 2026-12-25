@@ -132,6 +132,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_VrWristHud, nullptr },
             { "bmvr_wrist_hud_look", "VR: its look: 0 oval, 1 arcs, 2 arcs with armor / reserve outside, 3 arcs of blocks, 4 numbers only",
               Kind::Float, 0.f, 4.f, nullptr, &g_VrWristHudLook },
+            { "bmvr_wrist_hud_level", "VR: its numbers stay level however the hand turns; 0 = they turn with the wrist, the thumb's side up",
+              Kind::Bool, 0.f, 1.f, &g_VrWristHudLevel, nullptr },
             { "bmvr_damage_flash", "VR: red flash on the eye edges when health or armor drops (flat HUD damage indicator)",
               Kind::Bool, 0.f, 1.f, &g_DamageFlash, nullptr },
             { "bmvr_damage_flash_strength", "VR: damage flash peak opacity (0..1)",
