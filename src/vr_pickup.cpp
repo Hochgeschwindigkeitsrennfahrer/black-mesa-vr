@@ -2,7 +2,8 @@
 // hand item pickup, items only): a hand that can press Use (the off hand; the gun hand with empty hands) points at an
 // ammo box, health kit, battery, grenade or weapon lying in reach; that item glows as the reload guides do (stylised
 // hologram outline, vr_hands.cpp), and Use makes it fly to that hand (user 2026-12-23), where it is taken. The take is
-// the item's own touch, the one walking over it runs (CBasePickup::PickupTouch, offsets.h; the health kit an NPC
+// the item's own touch, the one walking over it runs (CBasePickup::PickupTouch, offsets.h; for a gun or grenade a soldier
+// drops CBaseCombatWeapon::DefaultTouch; the health kit an NPC
 // drops: its ragdoll's touch), so the game decides as always. What it would leave lying (full health, full ammo)
 // does not glow. With "Grabbing" walking over an item does not take it (BlockWalkOverPickup).
 // Which entities are items: vr_prop_push.cpp's nearby scan (FindPickupTaker;
@@ -256,6 +257,29 @@ namespace
         return s_server;
     }
 
+    // A weapon entity lying around whose touch gives it to the player (offsets.h kCBaseCombatWeapon_DefaultTouch_Server).
+    bool IsLyingWeapon(void* server, uintptr_t touch)
+    {
+        if (!touch || !BMVR_OFFSET_OK(kCBaseCombatWeapon_DefaultTouch_Server))
+            return false;
+        bool match = false;
+        BMVR_TRY
+        {
+            static const unsigned char kStub[] = { 0x8B, 0x01, 0xFF, 0xA0, 0xDC, 0x03, 0x00, 0x00 };
+            static_assert(Offsets::kServerWeapon_DefaultTouchVt == 0x3DC, "the slot in the stub");
+            match = !std::memcmp(reinterpret_cast<const void*>(touch), kStub, sizeof(kStub))
+                && (*static_cast<uintptr_t* const*>(server))[Offsets::kServerWeapon_DefaultTouchVt / 4]
+                    == ServerBase() + Offsets::kCBaseCombatWeapon_DefaultTouch_Server;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+        if (!match)
+            return false;
+        const void* map = DataMapOf(server);
+        std::uint32_t owner = 0xFFFFFFFFu;
+        ReadAt(server, map ? FindField(map, "m_hOwnerEntity", kFieldEHandle) : -1, owner);
+        return owner == 0xFFFFFFFFu && !(IntField(server, map, "m_spawnflags", 0) & 2);
+    }
+
     // The health kit ragdoll's touch reads its kit link where offsets.h says
     // (`8B 97 <hItem>` at the site); checked once.
     bool HealthKitRagdollLinkOk(uintptr_t touchFn)
@@ -297,6 +321,12 @@ bool VR::FindPickupTaker(void* server, int touchOff, PickupTaker& out) const
     if (ReadAt(server, touchOff, touch) && touch == pickupTouch)
     {
         out.fn = pickupTouch;
+        out.self = out.item = server;
+        return true;
+    }
+    if (IsLyingWeapon(server, touch))
+    {
+        out.fn = base + Offsets::kCBaseCombatWeapon_DefaultTouch_Server;
         out.self = out.item = server;
         return true;
     }
@@ -364,6 +394,12 @@ bool VR::PickupWouldTake(void* server, int touchOff) const
         return IntField(player, pm, "m_iHealth", 0) < IntField(player, pm, "m_iMaxHealth", 100);
     if (!std::strcmp(cls, "item_battery"))   // 0x4734F0: armour below the maximum (100), suit on
         return IntField(player, pm, "m_ArmorValue", 0) < 100;
+    if (taker.fn == ServerBase() + Offsets::kCBaseCombatWeapon_DefaultTouch_Server)
+    {
+        int type = -1;
+        return !OwnsWeapon(player, cls, m_Game)
+            || (ReadAt(taker.item, Offsets::kServerWeapon_PrimaryAmmoType, type) && type >= 0 && AmmoRoom(player, type) != 0);
+    }
     const int room = ItemAmmoRoom(taker.item, player, m_Game);
     return room != 0;
 }

@@ -417,6 +417,14 @@ public:
     // Picking items up by pointing (vr_pickup.cpp) calls it only when the item's
     // m_pfnTouch holds this RVA.
     static inline int kCBasePickup_PickupTouch_Server = 0x32E290; // beta 27526170 (was 0x32DF90)
+    // server.dll CBaseCombatWeapon::DefaultTouch(CBaseEntity* other), thiscall, ret 4: the touch of a weapon entity lying
+    // around (weapon_mp5, weapon_frag ...: what a killed soldier drops; the maps lay CItem_weapon_* instead). Virtual,
+    // vtable +0x3DC, the same function in every weapon class; m_pfnTouch holds the compiler's stub for the slot
+    // (`mov eax,[ecx] / jmp [eax+3DCh]`, 0x1038B4). Leaves unless other is a player, then player->BumpWeapon (+0x680,
+    // 0x473F30): a gun not owned is equipped, of an owned one the rounds are taken and it is removed, or it stays when
+    // there is no room. Spawnflag 2 = players cannot take it.
+    static inline int kCBaseCombatWeapon_DefaultTouch_Server = 0x1044E0; // the same in beta 27526170 and stable 26768221
+    static constexpr int kServerWeapon_DefaultTouchVt = 0x3DC;
     // server.dll CItem_HealthKitRagdoll::Touch(CBaseEntity* other), thiscall, ret 4 (traced
     // 2026-12-13, stable 26768221): the health kit an NPC drops when the player is low
     // (entity "item_healthkit_ragdoll_clone", created by an NPC Event_Killed override at
