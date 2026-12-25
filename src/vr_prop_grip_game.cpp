@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -30,6 +31,7 @@ namespace PropGrip
             Hand hand;
             bool mirrored = false;
             std::vector<M34> inverseBind;
+            std::vector<char> made;   // Record: what Hand::Build was given
         };
         struct Part   // one studio model, as the game has it
         {
@@ -110,8 +112,34 @@ namespace PropGrip
                 Game::logMsg("Prop grip: %s: %s, the hand stays as it is", what.c_str(), why);
         }
 
+        // BMVR_TEST_GRIP_RECORD=1: every fit's input and time in VR/grip-<n>.bin, for tools/tests/prop_grip_replay.cpp: the same
+        // work outside the game. The worker is named then, so its processor counters can be read (tools/headless/thread-counters.py).
+        struct Record
+        {
+            std::vector<char> b;
+            void Raw(const void* p, size_t n) { const char* c = static_cast<const char*>(p); b.insert(b.end(), c, c + n); }
+            template <class T> void Add(const T& v) { Raw(&v, sizeof(v)); }
+            template <class T> void List(const std::vector<T>& v)
+            {
+                Add(static_cast<int>(v.size()));
+                Raw(v.data(), v.size() * sizeof(T));
+            }
+        };
+        bool Recording()
+        {
+            static const bool on = [] { char v[8]{}; return GetEnvironmentVariableA("BMVR_TEST_GRIP_RECORD", v, sizeof(v)) && v[0] == '1'; }();
+            return on;
+        }
+
         // ---- worker ----
-        struct Cached { std::shared_ptr<const Mesh> mesh; std::vector<M34> pose; bool mirrored = false; };
+        struct Cached
+        {
+            std::shared_ptr<const Mesh> mesh;
+            std::vector<M34> pose;
+            bool mirrored = false;
+            std::shared_ptr<const std::vector<char>> made;   // Record: the mesh as Build got it
+        };
+        std::shared_ptr<const std::vector<char>> g_MeshMade;   // of the latest MeshOf
         std::unordered_map<std::string, Cached> g_Meshes;   // worker only
 
         bool SamePose(const std::vector<M34>& a, const std::vector<M34>& b)
@@ -144,7 +172,10 @@ namespace PropGrip
                 {
                     const auto at = g_Meshes.find(key);
                     if (at != g_Meshes.end() && SamePose(at->second.pose, pose))
+                    {
+                        g_MeshMade = at->second.made;
                         return at->second.mesh;
+                    }
                 }
                 VrHandMeshAsset a;
                 float lo[3], hi[3];
@@ -186,11 +217,19 @@ namespace PropGrip
             mesh->Build(verts, tris);
             if (mesh->Empty())
                 return nullptr;
+            g_MeshMade = nullptr;
+            if (Recording())
+            {
+                Record rec;
+                rec.List(verts);
+                rec.List(tris);
+                g_MeshMade = std::make_shared<const std::vector<char>>(std::move(rec.b));
+            }
             if (!key.empty())
             {
                 if (g_Meshes.size() > 64)
                     g_Meshes.clear();
-                g_Meshes[key] = { mesh, pose, mirrored };
+                g_Meshes[key] = { mesh, pose, mirrored, g_MeshMade };
             }
             return mesh;
         }
@@ -233,6 +272,24 @@ namespace PropGrip
                     why = "no hold found";
             }
             const float fitMs = MsSince(t1);
+            if (!why && Recording() && g_MeshMade)
+            {
+                static int s_count = 0;
+                Grab g = j.grab;
+                if (j.glove->mirrored)
+                    g.prop = Mirrored(g.prop);
+                Record rec;
+                rec.Raw("GRIP1", 6);
+                rec.List(std::vector<char>(name.begin(), name.end()));
+                rec.Raw(j.glove->made.data(), j.glove->made.size());
+                rec.Raw(g_MeshMade->data(), g_MeshMade->size());
+                rec.Add(g);
+                rec.Add(hold.cost);
+                rec.Add(hold.tries);
+                rec.Add(guessMs - std::chrono::duration<float, std::milli>(t1 - j.asked).count());
+                rec.Add(fitMs);
+                std::ofstream(bmvr::VrFilePath(("grip-" + std::to_string(s_count++) + ".bin").c_str()), std::ios::binary).write(rec.b.data(), static_cast<std::streamsize>(rec.b.size()));
+            }
             if (why)
                 LogFail(name, why);
             else
@@ -252,6 +309,10 @@ namespace PropGrip
 
         void Worker()
         {
+            if (Recording())
+                if (const HMODULE k = GetModuleHandleA("kernelbase.dll"))
+                    if (const auto name = reinterpret_cast<HRESULT(WINAPI*)(HANDLE, PCWSTR)>(GetProcAddress(k, "SetThreadDescription")))
+                        name(GetCurrentThread(), L"bmvr-grips");
             for (;;)
             {
                 std::unique_ptr<Job> job;
@@ -308,6 +369,25 @@ namespace PropGrip
                 w[q] = v.weights[q];
             }
         });
+        if (Recording())
+        {
+            Record rec;
+            rec.Add(static_cast<int>(rightGlove));
+            rec.Raw(fingerJoint, sizeof(int) * 15);
+            rec.List(asset.jointParents);
+            rec.List(bind);
+            rec.Add(gloveToHand);
+            rec.Add(static_cast<int>(asset.vertices.size()));
+            for (const VrHandVertex& v : asset.vertices)
+            {
+                rec.Raw(v.position, 12);
+                for (int q = 0; q < 4; ++q)
+                    rec.Add(static_cast<int>(v.joints[q]));
+                for (int q = 0; q < 4; ++q)
+                    rec.Add(static_cast<float>(v.weights[q]));
+            }
+            g->made = std::move(rec.b);
+        }
         static int s_logs = 0;
         if (s_logs++ < 12)
             Game::logMsg("Prop grip: %s glove%s %s", physLeft ? "left" : "right", mirrored ? " (mirrored)" : "", g->hand.ok ? "ready" : "NOT usable, props are held as before");

@@ -12148,7 +12148,7 @@ void VR::UpdateChargerHaptics()
         if (!tick[h])
             continue;
         Buzz(bmvr::haptics::Ev::ChargerTick, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
-        if (s_log < 6)
+        if (s_log < 60)
         {
             ++s_log;
             Game::logMsg("Charger haptic: %s hand, health %+d armor %+d", h == 0 ? "left" : "right", gainH, gainA);
@@ -18457,7 +18457,7 @@ void VR::UpdateDamageFlash(int stereoEye)
             m_DmgFlashLevel = std::min(1.f, current + 0.4f + static_cast<float>(lost) / 40.f);
             m_DmgFlashStartMs = now;
             static int s_log;
-            if (s_log < 8)
+            if (s_log < 60)
             {
                 Game::logMsg("Damage flash: health %d -> %d, armor %d -> %d, level %.2f",
                     m_DmgLastHealth, health, m_DmgLastArmor, armor, m_DmgFlashLevel);
