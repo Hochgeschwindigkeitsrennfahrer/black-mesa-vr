@@ -7867,8 +7867,8 @@ namespace
     // A usable func_button's own box (any size: callers check it).
     // Blue Shift's retina scanners (Azure Sheep's too): a bare box the game turns while Use is held, 90 degrees at 77 a
     // second. In Black Mesa a scanner is a push button of the same size that scans by itself after one press; here one
-    // finger press holds Use until the scan is through (user 2026-12-25). Longer holds (cargo locks, 7.5 s) and larger
-    // boxes (retro chargers, the interceptor) stay on the Use button.
+    // finger press holds Use until the scan is through (user 2026-12-25). Longer holds (cargo locks, 7.5 s) and the
+    // interceptor's large box stay on the Use button; retro chargers take the palm (IsCharger).
     constexpr float kScanMaxS = 2.f;
     bool IsScanner(Game* game, void* ent, const void* map, float* seconds = nullptr)
     {
@@ -7888,10 +7888,51 @@ namespace
         return true;
     }
 
+    bool NameHas(void* ent, const void* map, const char* part)
+    {
+        const char* name = nullptr;
+        return ReadBytes(ent, FieldOf(map, "m_iName", kFieldString), &name, 4) && name && SafeString(name).find(part) != std::string::npos;
+    }
+
+    // The scanner beside bs_c3m2c / bs_c4m3a's sliding doors: a small sliding brush door that opens by Use, OnOpen opens
+    // the real ones (proto_mainroom_slidedoor_retinal, the only two on all maps). By name: sinks, padlocks and keypads
+    // are built the same way.
+    bool IsDoorScanner(void* ent, const void* map)
+    {
+        constexpr int kSfDoorUseOpens = 0x100;
+        int flags = 0;
+        ButtonInfo b;
+        return ClassIs(map, "CBaseDoor") && ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4) && (flags & kSfDoorUseOpens)
+            && NameHas(ent, map, "retinal") && ReadBox(ent, map, b, kButtonMaxHu) && !IsBigButton(b);
+    }
+
+    // What a resting palm works: the health and suit chargers, and Blue Shift's retro health chargers, a bare box of the
+    // valve class that wants Use held (bs_retrocharger_btn on five maps; user 2026-12-26).
+    bool IsRetroCharger(Game* game, void* ent, const void* map)
+    {
+        int flags = 0;
+        return IsValveClass(map) && ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4) && (flags & kSfUseActivates)
+            && NameHas(ent, map, "charger") && !CarriesAnyModel(game, ent, map);
+    }
+    bool IsCharger(Game* game, void* ent, const void* map)
+    {
+        return map && (ClassIs(map, "CItem_HealthCharger") || ClassIs(map, "CItem_SuitCharger") || IsRetroCharger(game, ent, map));
+    }
+
     bool ReadButtonAnySize(Game* game, int index, ButtonInfo& out)
     {
         void* ent = game->ServerEntityByIndex(index);
         const void* map = ent ? DataMapOf(ent) : nullptr;
+        if (IsDoorScanner(ent, map))
+        {
+            ButtonInfo b;
+            b.index = index;
+            if (!ReadBox(ent, map, b, kButtonMaxHu))
+                return false;
+            ReadBytes(ent, FieldOf(map, "m_bLocked", kFieldBoolean), &b.locked, 1);
+            out = b;
+            return true;
+        }
         if (!ClassIs(map, "CBaseButton") && !IsScanner(game, ent, map))
             return false;
         int flags = 0;
@@ -8470,7 +8511,7 @@ namespace
         b.index = index;
         if (HandOnly(ent))   // also pivots the hands turn that are no button (Lever::button == door)
             return ReadBox(ent, map, b, 1e6f);
-        if (ClassIs(map, "CBaseButton"))
+        if (ClassIs(map, "CBaseButton") || IsDoorScanner(ent, map))
             return ReadButtonAnySize(game, index, b);
         if (IsValveClass(map))
         {
@@ -8746,7 +8787,7 @@ void VR::PhysicalButtonServerTick(void* player)
             }
             void* ent = m_Game->ServerEntityByIndex(i);
             if (const void* map = ent ? DataMapOf(ent) : nullptr;
-                map && (ClassIs(map, "CItem_HealthCharger") || ClassIs(map, "CItem_SuitCharger")))
+                IsCharger(m_Game, ent, map))
             {
                 if (ReadBox(ent, map, b, kChargerMaxHu))
                     s_chargers.push_back(i);

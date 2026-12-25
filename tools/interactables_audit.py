@@ -579,7 +579,10 @@ class Map:
             elif bb and not kid_models:
                 size = max(bb[1][i] - bb[0][i] for i in range(3))
                 secs = float(e.get('distance', 0) or 0) / max(float(e.get('speed', 0) or 0), 0.01)
-                if size <= 32 and secs <= 2:   # IsScanner
+                if 'charger' in (e.get('targetname') or '').lower():   # IsRetroCharger
+                    self.item('charger', e, pos, 'check', [('retro health charger: a palm resting on it holds Use', group('charger:retro', 'Retro health chargers (Blue Shift)',
+                        'Hurt yourself a little, then rest a flat palm on it: health goes up while the palm stays, and stops when it leaves.'))], [])
+                elif size <= 32 and secs <= 2:   # IsScanner
                     self.item('finger button', e, pos, 'check', [('retina scanner that wants Use held: one finger press runs the whole scan',
                         group('button:scanner', 'Retina scanners (Blue Shift)', 'Press it once with your fingertip and take the hand away: the scan runs to the end and the door opens.'))],
                         ['starts locked'] if int(e.get('spawnflags', '0') or 0) & 2048 else [])
@@ -811,6 +814,11 @@ class Map:
     def cross_checks(self):
         """What the rules above can not see: a drawn button two Use boxes share with different outputs and no nearer one
         (ZonesToNearestButton), and usable buttons no rule listed (they were dropped without a word before 2026-12-25)."""
+        for e in self.ents:   # IsDoorScanner
+            if e.get('classname') == 'func_door' and int(e.get('spawnflags', '0') or 0) & 256 and 'retinal' in (e.get('targetname') or '').lower() and self.brush(e):
+                self.item('finger button', e, self.centre(e), 'check', [('retina scanner built as a sliding door',
+                    group('button:scanner', 'Retina scanners (Blue Shift)', 'Press it once with your fingertip and take the hand away: the scan runs to the end and the door opens.'))],
+                    ['starts locked'] if int(e.get('spawnflags', '0') or 0) & 2048 else [])
         listed = {i['hammerid'] for i in self.items}
         usable = [e for e in self.ents if e.get('classname') in ('func_button', 'func_rot_button')
                   and int(e.get('spawnflags', '0') or 0) & 1024 and self.brush(e)]

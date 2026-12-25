@@ -12148,7 +12148,11 @@ void VR::UpdateChargerHaptics()
     if (m_FreeUseHeld.load(std::memory_order_acquire))
         check(m_FreeUseLeft.load(std::memory_order_relaxed), chargerKind(m_FreeUseEntIndex.load(std::memory_order_acquire)));
     for (int h = 0; h < 2; ++h)   // a palm resting on a charger (physical buttons)
-        check(h == 0, chargerKind(m_ChargerPalm[h].load(std::memory_order_acquire)));
+    {
+        const int at = m_ChargerPalm[h].load(std::memory_order_acquire);
+        const int kind = chargerKind(at);
+        check(h == 0, at > 0 && kind == kNone ? int(kHealth) : kind);   // Blue Shift's retro charger is a button to the game
+    }
     static int s_log;
     for (int h = 0; h < 2; ++h)
     {

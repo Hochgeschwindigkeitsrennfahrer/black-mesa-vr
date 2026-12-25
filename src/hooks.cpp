@@ -23399,7 +23399,7 @@ int __fastcall Hooks::dBrushDoorObjectCaps(void* ecx, void* edx)
 {
     (void)edx;
     const int caps = hkBrushDoorObjectCaps.fOriginal ? hkBrushDoorObjectCaps.fOriginal(ecx) : 0;
-    return VR::DoorObjectCaps(ecx, caps);
+    return VR::ButtonObjectCaps(ecx, VR::DoorObjectCaps(ecx, caps));   // a scanner built as a sliding door (IsDoorScanner)
 }
 
 // Base CBasePlayer::PlayerUse (what CarryServerUseDrop calls directly) and
