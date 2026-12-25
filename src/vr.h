@@ -134,6 +134,7 @@ namespace lever_tune
 
 struct Ray_t;
 class CTraceFilter;
+namespace HeavyProps { struct InHand; }
 namespace FingerFit { struct Handle; }
 
 class VR
@@ -1645,6 +1646,8 @@ public:
     bool HeavyPropPose(int index, Vector& origin, QAngle& angles) const;   // lifted by both hands: where it is
     // Once per controller pose update (m_ControllerMutex held): the weight's play.
     void StepPropWeight();
+    // The two props held, one in each hand, stop at each other (vr_held_touch.cpp). True: body.to of both was changed.
+    bool HeldPropsMeet(HeavyProps::InHand prop[2], float dt);
     // The drawn hand with what it holds: on the heavy prop it grips, or behind the controller by the weight. Tracking
     // position, world angles; m_ControllerMutex held.
     void LoadedHandPose(bool physLeft, const Vector& body, Vector& trackingPos, QAngle& ang) const;

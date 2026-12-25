@@ -4,11 +4,14 @@
 // one place that decides where a carried prop is held (server prop and drawn prop alike).
 #include "vr_prop_grip.h"
 
+#include <memory>
 #include <vector>
 
 class Game;
 struct VrHandMeshAsset;
 struct VrHandMatrixRows3x4;
+
+namespace PropTouch { struct Solid; }
 
 namespace PropGrip
 {
@@ -29,4 +32,6 @@ namespace PropGrip
     // before a model's bones are read, so that they go with where the entity is now. parts: its children (a plug on its box).
     void Collect(Game* game, bool left, int index, const int* parts, int partCount, void (*invalidate)(void* clientEnt));
     bool Collecting(bool left);
+    // The surface of the prop asked for last for that hand (vr_prop_touch.h), once the worker has it.
+    std::shared_ptr<const PropTouch::Solid> SolidOf(bool left);
 }

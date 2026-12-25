@@ -7,6 +7,7 @@
 #include "server_datamap.h"
 #include "vr_bm_hands.h"
 #include "vr_hand_types.h"
+#include "vr_prop_touch.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -65,6 +66,7 @@ namespace PropGrip
             std::shared_ptr<const Glove> glove;     // on this hand now
             std::shared_ptr<const Glove> used;      // the one the hold is for
             std::unique_ptr<Job> job;
+            std::shared_ptr<const PropTouch::Solid> solid;
         };
         struct State
         {
@@ -297,10 +299,12 @@ namespace PropGrip
                     name.c_str(), mesh->Triangles(), KindName(hold.kind), hold.touch & 1 ? "T" : "-", hold.touch & 2 ? "I" : "-", hold.touch & 4 ? "M" : "-",
                     hold.touch & 8 ? "R" : "-", hold.touch & 16 ? "P" : "-", hold.touch & 32 ? " palm" : "", hold.moved, hold.turned, hold.cost, j.gameMs, loadMs, fitMs, hold.tries,
                     MsSince(j.asked), guessMs, guessed.cost, GetCurrentProcessorNumber());
+            const auto solid = PropTouch::MakeSolid(mesh, j.glove->mirrored);
             std::lock_guard<std::mutex> lock(S.lock);
             Slot& h = Of(j.left);
             if (h.id != j.id || (h.phase != kWorking && h.phase != kGuessed))
                 return;   // let go or handed over meanwhile
+            h.solid = solid;
             h.hold = hold;
             h.used = j.glove;
             h.phase = why ? kFailed : kReady;
@@ -489,6 +493,7 @@ namespace PropGrip
         s.hi = hi;
         s.asked = Clock::now();
         s.used = nullptr;
+        s.solid = nullptr;
         return s.id;
     }
 
@@ -510,6 +515,12 @@ namespace PropGrip
         std::lock_guard<std::mutex> lock(S.lock);
         const Phase p = Of(left).phase;
         return p == kAsked || p == kWorking;
+    }
+
+    std::shared_ptr<const PropTouch::Solid> SolidOf(bool left)
+    {
+        std::lock_guard<std::mutex> lock(S.lock);
+        return Of(left).solid;
     }
 
     bool Collecting(bool left)

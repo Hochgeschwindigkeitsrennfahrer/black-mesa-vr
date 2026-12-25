@@ -29,6 +29,7 @@ namespace PropGrip
         void Build(const std::vector<V3>& verts, const std::vector<int>& tris);   // three indices a triangle
         bool Empty() const { return m_Tri.empty(); }
         size_t Triangles() const { return m_Tri.size(); }
+        void Triangle(size_t i, V3& a, V3& b, V3& c) const { const Tri& t = m_Tri[i]; a = t.a; b = t.a + t.ab; c = t.a + t.ac; }
         // Distance to the surface, never more than `most` (what is further is not looked for).
         float Distance(const V3& p, float most) const;
         struct Hit { float d = 1e9f; V3 at, normal; };   // normal: the triangle's, turned toward the point asked from

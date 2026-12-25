@@ -45,6 +45,7 @@ namespace PropWeight
         float apart = 0.f;    // two hands: how far from each other (units), 0 = one hand
         Touch touch;
     };
+    float Inertia(const Load& load);   // about the hand
     class Swing
     {
     public:
@@ -54,6 +55,9 @@ namespace PropWeight
         // want: where the hands put it (tracking space, z up, units). Where it is now.
         M34 Step(const M34& want, const Load& load, float dt);
         bool Running() const { return m_On; }
+        const M34& Now() const { return m_At; }
+        // Something it ran into put it there in the last Step's time: the way it did not go is no speed either.
+        void Pushed(const M34& to, float dt);
     private:
         bool m_On = false;
         M34 m_At, m_Want;

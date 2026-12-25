@@ -208,6 +208,24 @@ namespace PropWeight
         m_WantSpin = f.m_WantSpin;
     }
 
+    float Inertia(const Load& load)
+    {
+        return load.kg * (Dot(load.centre, load.centre) + Dot(load.size, load.size) / 12.f + 1.f);
+    }
+
+    void Swing::Pushed(const M34& to, float dt)
+    {
+        if (!m_On || dt <= 0.f)
+            return;
+        m_Vel = m_Vel + Capped((to.Origin() - m_At.Origin()) * (1.f / dt), 400.f);
+        m_Spin = m_Spin + Capped(TurnBetween(m_At, to) * (1.f / dt), 20.f);
+        // They rub: a thing wedged against another comes to rest.
+        const float keep = std::exp(-dt / 0.06f);
+        m_Vel = m_WantVel + (m_Vel - m_WantVel) * keep;
+        m_Spin = m_WantSpin + (m_Spin - m_WantSpin) * keep;
+        m_At = to;
+    }
+
     M34 Swing::Step(const M34& want, const Load& load, float dt)
     {
         // The arm: a spring of kArm on the load, no more force than a person has. The wrist likewise; two hands turn a
@@ -230,7 +248,7 @@ namespace PropWeight
         }
         const float w = std::clamp(std::sqrt(kArm * (two ? 3.f : 1.f) / kg), 9.f, 70.f);
         const float most = std::max(kArmN * (two ? 3.2f : 1.f), 1.4f * kg * kGravity) / kg;   // u/s^2
-        const float inertia = kg * (Dot(load.centre, load.centre) + Dot(load.size, load.size) / 12.f + 1.f);
+        const float inertia = Inertia(load);
         const float wr = std::clamp(std::sqrt((two ? kArm * 3.f * load.apart * load.apart * 0.25f : kWrist) / inertia), two ? 8.f : 6.f, 70.f);
         const V3 gravity{ 0.f, 0.f, -kGravity };
         const V3 vel = (want.Origin() - m_Want.Origin()) * (1.f / dt), spin = TurnBetween(m_Want, want) * (1.f / dt);

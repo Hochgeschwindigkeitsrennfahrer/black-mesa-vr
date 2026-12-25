@@ -7,7 +7,8 @@
 //  - Moved into a hand or a weapon that keeps still, it takes the place they had last frame along (it would be in them
 //    before their next trace, and that starts out clear); from there they are traced back to their controller, up to it.
 // The prop's place is the drawn one, the client's (VR::PhysicalCarryDrawPose). A blow with the crowbar is the game's hit
-// as well (VR::UpdateCrowbarMelee). Not flares: small, and lit in the fist.
+// as well (VR::UpdateCrowbarMelee).
+// A prop in each hand (user 2026-12-25): the two stop at each other by their own meshes (vr_prop_touch.h).
 #include "vr.h"
 #include "game.h"
 #include "sdk.h"
@@ -17,6 +18,7 @@
 #include "bmvr_seh.h"
 #include "server_datamap.h"
 #include "vr_heavy_props.h"
+#include "vr_prop_grip_game.h"
 
 #include <algorithm>
 #include <cmath>
@@ -65,6 +67,17 @@ namespace
         TraceType GetTraceType() const override { return TraceType::TRACE_ENTITIES_ONLY; }
     };
 
+    // The prop in each hand. Game thread, under VR::m_ControllerMutex.
+    struct Both
+    {
+        int index[2] = {};
+        std::shared_ptr<const PropTouch::Solid> solid[2];
+        bool box[2] = {};       // no mesh: its box
+        bool clear = false;     // they are not in each other (taken so, or pushed past what an arm holds: they pass until they are out)
+        DWORD metMs = 0;
+    } g_Both;
+    constexpr float kMostGive = 8.5f;   // PropWeight::Swing lets a prop hang no further off than 9
+
     // It is on the way of a box from one place to another.
     bool Meets(IEngineTrace* trace, const Vector& from, const Vector& to, float half)
     {
@@ -79,6 +92,69 @@ namespace
     }
 }
 
+bool VR::HeldPropsMeet(InHand prop[2], float dt)
+{
+    Both& b = g_Both;
+    if (!prop[0].index || !prop[1].index || dt <= 0.f)
+    {
+        if (b.index[0])
+            b = Both{};
+        return false;
+    }
+    if (dt > 0.1f)
+        return false;   // a hitch: the arms start anew
+    for (int h = 0; h < 2; ++h)
+    {
+        if (b.index[h] != prop[h].index)
+        {
+            b.index[h] = prop[h].index;
+            b.solid[h] = nullptr;
+            b.box[h] = b.clear = false;
+        }
+        if (!b.solid[h] || b.box[h])
+        {
+            if (auto mesh = PropGrip::SolidOf(h == 0))
+            {
+                b.solid[h] = mesh;
+                b.box[h] = b.clear = false;
+            }
+            else if (!b.solid[h] && !PropGrip::Waiting(h == 0))
+            {
+                b.solid[h] = PropTouch::MakeBox(prop[h].centre, prop[h].size);
+                b.box[h] = true;
+            }
+        }
+        if (!b.solid[h])
+            return false;
+        prop[h].body.solid = b.solid[h].get();
+    }
+    PropTouch::Body &l = prop[0].body, &r = prop[1].body;
+    if (!b.clear)
+    {
+        b.clear = !PropTouch::Inside(l, r);
+        return false;
+    }
+    const V3 speed = ((l.to.Origin() - l.from.Origin()) - (r.to.Origin() - r.from.Origin())) * (1.f / dt);
+    const PropTouch::Met met = PropTouch::Meet(l, r);
+    if (!met.on)
+        return false;
+    b.clear = !met.in && Len(l.to.Origin() - prop[0].want) < kMostGive && Len(r.to.Origin() - prop[1].want) < kMostGive;
+    const DWORD now = GetTickCount();
+    const bool fresh = now - b.metMs > kNewContactMs;
+    b.metMs = now;
+    if (!fresh)
+        return true;
+    // Felt in both hands, by how hard.
+    const float hit = std::clamp(-Dot(speed, met.into), 0.f, kMaxSpeed), amp = std::clamp(0.12f + hit / 250.f, 0.12f, 0.7f) / 0.7f;
+    Buzz(bmvr::haptics::Ev::PropPush, vr::TrackedControllerRole_LeftHand, amp);
+    Buzz(bmvr::haptics::Ev::PropPush, vr::TrackedControllerRole_RightHand, amp);
+    static int s_logs;
+    if (s_logs++ < 60)
+        Game::logMsg("Held props: entity %d (%.2f kg%s) and %d (%.2f kg%s) meet at %.0f u/s%s", b.index[0], l.kg, b.box[0] ? ", its box" : "", b.index[1], r.kg,
+            b.box[1] ? ", its box" : "", hit, b.clear ? "" : ", pushed through");
+    return true;
+}
+
 PropWeight::Touch HeavyProps::TakeTouch()
 {
     const PropWeight::Touch t = g_Held.touch;
@@ -88,7 +164,7 @@ PropWeight::Touch HeavyProps::TakeTouch()
 
 bool VR::HeldPropSolidFor(bool physLeft) const
 {
-    return g_Held.client && g_Held.left != physLeft && !HeavyPropInHand(physLeft) && SecondPropHand() < 0;   // a prop in each hand: they pass
+    return g_Held.client && g_Held.left != physLeft && !HeavyPropInHand(physLeft) && SecondPropHand() < 0;   // a prop in each hand: those stop at each other
 }
 
 bool VR::HeldPropTouched() const

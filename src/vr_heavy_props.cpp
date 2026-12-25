@@ -912,9 +912,12 @@ void VR::StepPropWeight()
     }
     // In one hand each.
     bool used[2] = { false, false };
+    const Carried second = SecondNow();
+    const bool meet = !lifted && carried.index && second.index && carried.left != second.left && bmvr::g_HeldPropSolid && bmvr::g_WeaponCollision;
+    InHand in[2];
     auto single = [&](const Carried& c, bool first) {
         const int h = c.left ? 0 : 1;
-        if (!c.index || !ok[h] || !(amount > 0.01f || (g_Hang[h].asGripped && g_Hang[h].index == c.index)))
+        if (!c.index || !ok[h] || !(amount > 0.01f || meet || (g_Hang[h].asGripped && g_Hang[h].index == c.index)))
             return;
         Hang& g = g_Hang[h];
         used[h] = true;
@@ -926,19 +929,35 @@ void VR::StepPropWeight()
         }
         const M34 want = g.Want(room[h], c.hold);
         PropWeight::Load l;
-        l.kg = (std::max)(c.weight.kg * amount, g.asGripped ? 0.15f : 0.f);   // with the weight off it still comes to the hand smoothly
+        l.kg = (std::max)(c.weight.kg * amount, g.asGripped || meet ? 0.15f : 0.f);   // with the weight off it still comes to the hand smoothly
         l.centre = c.hold.Point(c.centre);
         l.size = c.size;
         if (first)
             l.touch = touch;
+        InHand& i = in[h];
+        i.body.from = g.swing.Now();
         const M34 at = g.swing.Step(want, l, dt);
+        i.index = c.index;
+        i.body.hold = c.hold;
+        i.body.kg = l.kg;
+        i.body.inertia = PropWeight::Inertia(l);
+        i.body.to = at;
+        i.centre = c.centre;
+        i.size = c.size;
+        i.want = want.Origin();
         hang(h, at);
         if (first)
             g_Most.Note(c.index, l.kg, false, want, at);
     };
     if (!lifted)
         single(carried, true);
-    single(SecondNow(), false);
+    single(second, false);
+    if (HeldPropsMeet(in, meet ? dt : 0.f))
+        for (int h = 0; h < 2; ++h)
+        {
+            g_Hang[h].swing.Pushed(in[h].body.to, dt);
+            hang(h, in[h].body.to);
+        }
     for (int h = 0; h < 2; ++h)
         if (!used[h])
             g_Hang[h].index = 0;
