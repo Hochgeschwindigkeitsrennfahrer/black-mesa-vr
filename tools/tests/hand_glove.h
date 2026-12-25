@@ -1,5 +1,5 @@
 #pragma once
-// The glove as the mod writes it (VR\hand_glove.txt, src/vr_hands.cpp DumpFlareGlove), for the host tests.
+// The glove as the mod writes it (VR\hand_glove.txt, src/vr_hands.cpp DumpGlove), for the host tests.
 #include "vr_finger_fit.h"
 
 #include <array>

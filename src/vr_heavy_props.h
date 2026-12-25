@@ -13,7 +13,6 @@ namespace HeavyProps
     {
         int index = 0;       // 0 = none
         bool left = false;   // the hand it is in (the first one of two)
-        bool flare = false;
         PropWeight::What weight;
         M34 hold;            // prop -> hand frame, now
         V3 centre, size;     // its box, in its own frame

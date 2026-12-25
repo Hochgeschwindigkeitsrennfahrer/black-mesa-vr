@@ -387,12 +387,11 @@ bool VR::PropTakesSecondHand(int h) const
     Vector o{};
     QAngle a{};
     int index = 0;
-    float scale = 1.f;
     C_BaseEntity* client = nullptr;
-    if (!bmvr::g_PropSecondHand || !c.index || c.flare || c.left == (h == 0) || !m_Game || m_OnGun || !m_GrabLatched || !m_UseWasHeld
+    if (!bmvr::g_PropSecondHand || !c.index || c.left == (h == 0) || !m_Game || m_OnGun || !m_GrabLatched || !m_UseWasHeld
         || m_GrabHandLeft != c.left || (bmvr::g_HeavyPropsTwoHands && c.weight.hands == 2)
         || !(client = m_Game->GetClientEntity(c.index)) || !PropWeight::RoomForTwo(m_Game->GetEntityModelName(client), c.size)
-        || !HeavyHandRoom(h, room) || !PhysicalCarryDrawPose(index, o, a, scale) || index != c.index)
+        || !HeavyHandRoom(h, room) || !PhysicalCarryDrawPose(index, o, a) || index != c.index)
         return false;
     VR::PropBox box;
     box.origin = o;
@@ -430,10 +429,9 @@ void VR::UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& 
             Vector o{};
             QAngle a{};
             int index = 0;
-            float scale = 1.f;
             M34 room[2];
             if (!press[h] || H.hand[h].mute || !PropTakesSecondHand(h)
-                || !HeavyHandRoom(0, room[0]) || !HeavyHandRoom(1, room[1]) || !PhysicalCarryDrawPose(index, o, a, scale))
+                || !HeavyHandRoom(0, room[0]) || !HeavyHandRoom(1, room[1]) || !PhysicalCarryDrawPose(index, o, a))
                 continue;
             const int f = 1 - h;
             H.index = index;
@@ -753,7 +751,7 @@ void VR::HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*))
         const double now = Now();
         if (!carried.index)
             H.refused = 0;
-        else if (bmvr::g_HeavyPropsTwoHands && H.phase <= kHeld && !carried.flare && carried.weight.hands == 2 && !m_OnGun
+        else if (bmvr::g_HeavyPropsTwoHands && H.phase <= kHeld && carried.weight.hands == 2 && !m_OnGun
             && ServerPropBox(m_Game->ServerEntityByIndex(carried.index), box) && CanLiftWithBoth(box.phys))
         {
             const int h = carried.left ? 0 : 1;
@@ -916,7 +914,7 @@ void VR::StepPropWeight()
     bool used[2] = { false, false };
     auto single = [&](const Carried& c, bool first) {
         const int h = c.left ? 0 : 1;
-        if (!c.index || c.flare || !ok[h] || !(amount > 0.01f || (g_Hang[h].asGripped && g_Hang[h].index == c.index)))
+        if (!c.index || !ok[h] || !(amount > 0.01f || (g_Hang[h].asGripped && g_Hang[h].index == c.index)))
             return;
         Hang& g = g_Hang[h];
         used[h] = true;

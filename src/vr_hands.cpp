@@ -363,7 +363,7 @@ namespace
             {
                 const size_t joint = static_cast<size_t>(rig.fingerJoint[finger][segment]);
                 float radians = sign * curls[finger] * kMaxCurlRadians[finger][segment];
-                // Thumb in/out (levers, carried flare; user 2026-12-07: round a
+                // Thumb in/out (levers; user 2026-12-07: round a
                 // thick handle the thumb swings in toward the palm, not down):
                 // the gesture's root swing hinge, + = in, mirrored per hand.
                 if (finger == 0 && segment == 0 && thumbSwingDeg != 0.f)
@@ -1160,14 +1160,10 @@ namespace
         return o;
     }
 
-    // The left glove holding a carried flare, for the desktop editor's flare
-    // page (user 2026-12-18): VR/hand_glove.txt (rig, mesh, and where the
-    // glove sits against the controller the flare follows, VR::CarryHandPose)
-    // and VR/hand_glove.bmp (its texture). The editor bends the fingers with
-    // the same curl math as BuildSummaryCurlPalette and places the flare as
-    // FlareHandPose does. Written when the glove or its place changed, at most
-    // every 2 s.
-    void DumpFlareGlove(const VrHandMeshAsset& asset, const HandRig& rig, const VrHandMatrix4& world,
+    // The left glove for the host tests (tools/tests, hand_glove.h): VR/hand_glove.txt (rig, mesh, and where the glove
+    // sits against the controller a held prop follows, VR::CarryHandPose) and VR/hand_glove.bmp (its texture). Written
+    // when the glove or its place changed, at most every 2 s.
+    void DumpGlove(const VrHandMeshAsset& asset, const HandRig& rig, const VrHandMatrix4& world,
         const Vector& controller, const QAngle& controllerAng, float unitsPerMeter)
     {
         static const VrHandMeshAsset* s_asset = nullptr;
@@ -1195,8 +1191,8 @@ namespace
         FILE* fp = std::fopen(tmp.c_str(), "wb");
         if (!fp)
             return;
-        std::fprintf(fp, "# Written by the VR mod for tools/hand_pose_editor (src/vr_hands.cpp DumpFlareGlove): the left\n"
-            "# glove as drawn holding a carried flare. Not a setting: deleting it only hides the editor's flare page glove.\n"
+        std::fprintf(fp, "# Written by the VR mod for tools/tests (src/vr_hands.cpp DumpGlove): the left glove as drawn holding a prop.\n"
+            "# Not a setting: it can be deleted.\n"
             "# Matrices are 16 numbers, rows of 4x4. world: glove model (metres) -> controller frame (x forward, y left,\n"
             "# z up; game units). finger <f> <segment> <joint>; joint <i> <parent> <name> <bindLocal 16> <inverseBind 16>.\n");
         std::fprintf(fp, "glove valve %d right %d unitsPerMeter %.4f\n", rig.valveBiped ? 1 : 0, rig.rightHand ? 1 : 0,
@@ -1237,7 +1233,7 @@ namespace
                 std::fclose(fb);
             }
         }
-        Game::logMsg("Hand pose editor: flare glove written to %s (%d joints, %d vertices)", path.c_str(),
+        Game::logMsg("Glove for the host tests written to %s (%d joints, %d vertices)", path.c_str(),
             static_cast<int>(asset.jointNames.size()), static_cast<int>(asset.vertices.size()));
     }
 
@@ -2684,7 +2680,7 @@ bool BmVrGloves::DrawForEye(
         float rungCurl = bmvr::g_LadderGripCurl;
         bool rungEitherWay = false;
         float rungRoll = 0.f, rungTilt = 0.f, rungThumb = -1.f, rungThumbSwing = 0.f;
-        float thumbSwing = 0.f;   // thumb in/out for this glove (lever / carried flare rows)
+        float thumbSwing = 0.f;   // thumb in/out for this glove (lever rows)
         // Ladders go by the physical hand.
         const bool physLeft = (!rightHand) != lefty;
         // Only while this pass's hand spot is on the rung too (the frame
@@ -2795,18 +2791,6 @@ bool BmVrGloves::DrawForEye(
                         for (int f = 0; f < 5; ++f)
                             summary.flFingerCurl[f] = w.open[f];
                 }
-            }
-            // Carried flare in this glove: one fixed curl from the flare rows
-            // (user 2026-12-07: open hand / thumb tunables).
-            if (!rungGrip && g_Game && g_Game->m_VR && g_Game->m_VR->CarryFlareInHand(physLeft))
-            {
-                summary.flFingerCurl[0] = bmvr::g_CarryFlareThumbCurl;
-                summary.flFingerCurl[1] = bmvr::g_CarryFlareIndexCurl;
-                for (int f = 2; f < 5; ++f)
-                    summary.flFingerCurl[f] = bmvr::g_CarryFlareFingerCurl;
-                thumbSwing = bmvr::g_CarryFlareThumbSwing;
-                gmanThumb = 0.f;
-                straightMiddle = 0.f;
             }
             // Push button in reach (PhysicalSmallButtons, vr_valves.cpp): the index
             // finger out, the other fingers folded, thumb over them; blended
@@ -3050,12 +3034,10 @@ bool BmVrGloves::DrawForEye(
         // editor's controller ghost (VR/hand_frames.txt).
         if (i == 0 && !lefty)
             NoteGloveFrame(hand.asset, world, *origins[0], *angles[0], sourceUnitsPerMeter, editSlot);
-        // Flare in the left fist: the glove for the editor's flare page, and
-        // the editor's saves applied with no viewmodel drawn.
-        if (i == 0 && !lefty && !rungGrip && g_Game && g_Game->m_VR && g_Game->m_VR->CarryFlareInHand(true))
+        // Developer rows on, a prop in the left hand: the glove for the host tests.
+        if (i == 0 && !lefty && !rungGrip && bmvr::g_PanelDevRows && g_Game && g_Game->m_VR && g_Game->m_VR->CarryPropInHand(true))
         {
-            PoseEdit::Poll();
-            DumpFlareGlove(hand.asset, hand.rig, world, *origins[0], *angles[0], sourceUnitsPerMeter);
+            DumpGlove(hand.asset, hand.rig, world, *origins[0], *angles[0], sourceUnitsPerMeter);
         }
         // Holding the Black Mesa crossbow's handle: the glove keeps the turn it
         // had on the gun when it took hold (turned about the fist, so it stays

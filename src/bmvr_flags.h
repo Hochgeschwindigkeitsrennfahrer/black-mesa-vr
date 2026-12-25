@@ -1506,7 +1506,7 @@ namespace bmvr
     // Physical carry (always on since 2026-12-07, vr_carry.cpp): a carried
     // prop keeps the pose it had in the hand when grabbed (turns with the
     // hand), does not block the player, is drawn at the hand's latest pose
-    // and leaves the hand with its velocity. Flare rows below: developer.
+    // and leaves the hand with its velocity.
     // ThrowByWeight: a thrown prop leaves at the hand's speed x sqrt(10 kg / mass), 0.35..1
     // (10 kg and lighter = full speed). ThrowBreaksCrates: a thrown supply crate (CItem_Crate)
     // takes the game's first-impact x10 damage as when launched (HL2VR does the same for
@@ -1546,12 +1546,6 @@ namespace bmvr
     // ejected from the gun or let go from the hand keeps; the hand's own motion is kept in
     // full. 1 = full physics (it falls beside you), 0 = you walk on past it. Developer row.
     extern float g_DroppedMagWalkCarry;
-    extern float g_CarryFlareScale;
-    extern float g_CarryFlareTilt;
-    extern float g_CarryFlareSideTilt;
-    extern float g_CarryFlareGrip;
-    extern float g_CarryFlareForward;
-    extern float g_CarryFlareUp;
     // Physical levers: Xen jump-platform lever handles (a stick, grabbed from
     // the side) drawn this much bigger, scaled about the pivot (client model
     // scale only: saves and the server keep 1). 1 = the game's size.
@@ -1564,8 +1558,6 @@ namespace bmvr
     // over by itself after XenLeverTipCm of hand travel (cm).
     extern bool g_XenLeverGrab;
     extern float g_XenLeverTipCm;
-    extern float g_CarryFlareLeft;
-    extern float g_CarryFlareFingerCurl, g_CarryFlareIndexCurl, g_CarryFlareThumbCurl, g_CarryFlareThumbSwing;   // glove holding a carried flare
     // Physical crouching: the head this many cm below the recenter height
     // crouches the player (back up 6 cm higher stands again). The view stays
     // at the real head: the engine's lower crouch eye is added back while

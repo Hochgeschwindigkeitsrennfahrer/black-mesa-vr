@@ -966,19 +966,6 @@ namespace
             // User 2026-12-23: the snark looks alive in the hand without moving the hand
             // (hooks.cpp GrenadeHoldCorrection, wrist anchor from the frozen idle).
             { "Snark squirms in the hand", RowKind::Toggle, "SnarkIdleAlive", &bmvr::g_SnarkIdleAlive, nullptr, 0, 0, 0, nullptr },
-            // Flare in the fist while carried (vr_carry.cpp; size, axis tilt, grip point, offsets in units).
-            { "FLARE IN HAND", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Flare in hand: size", RowKind::Number, "CarryFlareScale", nullptr, &bmvr::g_CarryFlareScale, 0.05f, 0.30f, 1.50f, "%.2fx" },
-            { "Flare in hand: tilt", RowKind::Number, "CarryFlareTilt", nullptr, &bmvr::g_CarryFlareTilt, 5.00f, -30.00f, 90.00f, "%.0f\xB0" },
-            { "Flare in hand: tilt sideways", RowKind::Number, "CarryFlareSideTilt", nullptr, &bmvr::g_CarryFlareSideTilt, 5.00f, -90.00f, 90.00f, "%.0f\xB0" },
-            { "Flare in hand: grip point", RowKind::Number, "CarryFlareGrip", nullptr, &bmvr::g_CarryFlareGrip, 0.50f, -6.00f, 6.00f, "%.1f" },
-            { "Flare in hand: forward", RowKind::Number, "CarryFlareForward", nullptr, &bmvr::g_CarryFlareForward, 0.50f, -6.00f, 6.00f, "%.1f" },
-            { "Flare in hand: up", RowKind::Number, "CarryFlareUp", nullptr, &bmvr::g_CarryFlareUp, 0.50f, -6.00f, 6.00f, "%.1f" },
-            { "Flare in hand: left (mirrored in right)", RowKind::Number, "CarryFlareLeft", nullptr, &bmvr::g_CarryFlareLeft, 0.50f, -6.00f, 6.00f, "%.1f" },
-            { "Flare in hand: fingers curl", RowKind::Number, "CarryFlareFingerCurl", nullptr, &bmvr::g_CarryFlareFingerCurl, 0.05f, -0.5f, 1.f, "%.2f" },
-            { "Flare in hand: index finger curl", RowKind::Number, "CarryFlareIndexCurl", nullptr, &bmvr::g_CarryFlareIndexCurl, 0.05f, -0.5f, 1.f, "%.2f" },
-            { "Flare in hand: thumb curl", RowKind::Number, "CarryFlareThumbCurl", nullptr, &bmvr::g_CarryFlareThumbCurl, 0.05f, -0.5f, 1.f, "%.2f" },
-            { "Flare in hand: thumb in/out", RowKind::Number, "CarryFlareThumbSwing", nullptr, &bmvr::g_CarryFlareThumbSwing, 5.f, -60.f, 60.f, "%+.0f\xB0" },
             { "GUNS", RowKind::SubTab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "GUN FEEL TUNING", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Recoil strength", RowKind::Number, "VrRecoilScale", nullptr, &bmvr::g_VrRecoilScale, 0.05f, 0.25f, 3.f, "%.2f" },
@@ -1366,7 +1353,7 @@ namespace
             "PhysicalTramLever", "TramHoldRider", "TramEaseTurn",
             "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick", "DoorThrow", "DoorHandSmash",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
-            "ThrowByWeight", "ThrowBreaksCrates", "ThrowCrateEnergyScale", "CarryCrateEnergyScale", "CrateRearmFirstImpact", "LetGoPassesHands", "CarryFitHands", "CarryFlareScale", "CarryFlareTilt", "CarryFlareSideTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareIndexCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
+            "ThrowByWeight", "ThrowBreaksCrates", "ThrowCrateEnergyScale", "CarryCrateEnergyScale", "CrateRearmFirstImpact", "LetGoPassesHands", "CarryFitHands",
             "McDupSkip", "HandoffThread", "HelperReadWaitMs", "HelperWaitStopsEarly", "HelperPhaseMode", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",
@@ -5576,11 +5563,6 @@ void VR::NoteTuneTargets()
         {
             name = "ladder";
             section = "LADDER GRIP TUNING (SAVED PER LADDER MODEL)";
-        }
-        else if (CarryFlareInHand(h == 0))
-        {
-            name = "flare";
-            section = "FLARE IN HAND";
         }
     }
     if (name)

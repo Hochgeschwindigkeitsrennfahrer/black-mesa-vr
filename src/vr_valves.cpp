@@ -9103,7 +9103,7 @@ void VR::PhysicalButtonStep()
                 || MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand))
             || (m_LadderPin[h].valid && bmvr::LaddersByHand()) || m_ValvePin[h].valid
             || m_ValveTouch[h].load(std::memory_order_acquire)
-            || (m_GrabLatched && m_GrabHandLeft == left) || CarryFlareInHand(left);
+            || (m_GrabLatched && m_GrabHandLeft == left) || HandHoldsProp(left);
         if (busy)
             continue;
         Vector f, r, u;

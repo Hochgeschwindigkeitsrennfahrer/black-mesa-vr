@@ -760,8 +760,6 @@ namespace bmvr
     bool g_TramHoldRider = true;        // stock bug, flat too (user 2026-12-22)
     bool g_TramEaseTurn = true;         // stock snap (user 2026-12-23: view jitter working the lever in a bend)
     bool g_PhysicalTramLever = true;    // developer row, on for the headset check (new 2026-12-22)
-    // Flare in the fist while physically carried (developer rows, vr_carry.cpp; user 2026-12-07).
-    float g_CarryFlareScale = 0.75f;   // defaults = the user's headset tuning 2026-12-18 (flare editor; was 2026-12-07's); flare drawn at this size while carried (client model scale; stays after the throw)
     bool g_ThrowByWeight = true;       // A/B (user 2026-12-15: heavy props flew like cans)
     bool g_ThrowBreaksCrates = true;
     float g_CarryCrateEnergyScale = 1.f;   // A/B (user 2026-12-20: held crates break when smacked down, as in HL2VR)
@@ -775,20 +773,10 @@ namespace bmvr
     bool g_PropEachHand = true;
     bool g_LetGoPassesHands = true;    // A/B (user 2026-12-20: a dropped flare floated in the hand)
     float g_ThrowCrateEnergyScale = 1.f;   // A/B: thrown crate physics damage scale until the first impact (map 0.1), 0 = map value   // A/B (user 2026-12-15: supply crates break when thrown, as in HL2VR)
-    float g_CarryFlareTilt = 68.50f;   // flare axis, degrees up from the hand's forward
-    float g_CarryFlareSideTilt = 26.50f;   // and leaned sideways, degrees (+ = top toward the hand's left; mirrored in the right)
-    float g_CarryFlareGrip = -3.00f;   // point of the flare in the fist, units along it from its centre (- = bottom)
-    float g_CarryFlareForward = 0.85f;   // flare moved along the hand's forward (units)
-    float g_CarryFlareUp = 0.00f;   // flare moved along the hand's up (units)
     float g_XenLeverBumpCmS = 80.f;   // Xen stick levers: a bump this fast throws them (user 2026-12-23: a real bump, reaching to grip is none)
     bool g_XenLeverGrab = true;       // ... and the grip holds them too
     float g_XenLeverTipCm = 15.f;     // ... tipping over after this much hand travel (the full throw is 36+ cm)
     float g_XenLeverLength = 1.40f;   // Xen jump-platform lever handles drawn this much longer (user 2026-12-23: 1.2 was too small to reach)
-    float g_CarryFlareLeft = -1.45f;   // flare moved toward the hand's left (units; left hand, mirrored in the right)
-    float g_CarryFlareFingerCurl = 0.22f;   // glove holding a carried flare: finger curl (0 open .. 1 closed)
-    float g_CarryFlareIndexCurl = 0.31f;    // and its index finger's (user 2026-12-18: apart from the other three)
-    float g_CarryFlareThumbCurl = 0.30f;    // and its thumb curl (user 2026-12-20, headset-tuned; was 0.03)
-    float g_CarryFlareThumbSwing = 30.f;    // and its thumb in toward the palm (+) / out, degrees (user 2026-12-20; was 20)
     bool g_PhysicalCrouch = false;
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
@@ -2321,36 +2309,8 @@ namespace bmvr
             }
             else if (std::strcmp(n, "PhysicalCarry") == 0)
                 ;   // retired 2026-12-07: physical carry is always on
-            else if (std::strcmp(n, "CarryFlareScale") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= 0.30f && v <= 1.50f)
-                    g_CarryFlareScale = v;
-            }
-            else if (std::strcmp(n, "CarryFlareSideTilt") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= -90.00f && v <= 90.00f)
-                    g_CarryFlareSideTilt = v;
-            }
-            else if (std::strcmp(n, "CarryFlareTilt") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= -30.00f && v <= 90.00f)
-                    g_CarryFlareTilt = v;
-            }
-            else if (std::strcmp(n, "CarryFlareGrip") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= -6.00f && v <= 6.00f)
-                    g_CarryFlareGrip = v;
-            }
-            else if (std::strcmp(n, "CarryFlareForward") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= -6.00f && v <= 6.00f)
-                    g_CarryFlareForward = v;
-            }
+            else if (std::strncmp(n, "CarryFlare", 10) == 0)
+                ;   // retired 2026-12-25: a flare is held like any other prop
             else if (std::strcmp(n, "XenLeverBump") == 0)
             {
                 const float v = static_cast<float>(atof(val));
@@ -2370,42 +2330,6 @@ namespace bmvr
                 const float v = static_cast<float>(atof(val));
                 if (v >= 1.00f && v <= 1.80f)
                     g_XenLeverLength = v;
-            }
-            else if (std::strcmp(n, "CarryFlareUp") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= -6.00f && v <= 6.00f)
-                    g_CarryFlareUp = v;
-            }
-            else if (std::strcmp(n, "CarryFlareFingerCurl") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= -0.5f && v <= 1.f)   // - bends back (user 2026-12-18)
-                    g_CarryFlareFingerCurl = v;
-            }
-            else if (std::strcmp(n, "CarryFlareThumbSwing") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= -60.f && v <= 60.f)
-                    g_CarryFlareThumbSwing = v;
-            }
-            else if (std::strcmp(n, "CarryFlareIndexCurl") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= -0.5f && v <= 1.f)
-                    g_CarryFlareIndexCurl = v;
-            }
-            else if (std::strcmp(n, "CarryFlareThumbCurl") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= -0.5f && v <= 1.f)   // - bends back (user 2026-12-18)
-                    g_CarryFlareThumbCurl = v;
-            }
-            else if (std::strcmp(n, "CarryFlareLeft") == 0)
-            {
-                const float v = static_cast<float>(atof(val));
-                if (v >= -6.00f && v <= 6.00f)
-                    g_CarryFlareLeft = v;
             }
             else if (std::strcmp(n, "PhysicalCrouch") == 0)
                 g_PhysicalCrouch = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);

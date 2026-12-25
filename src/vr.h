@@ -1576,7 +1576,7 @@ public:
     bool PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang);
     void PhysicalCarryServerTick(void* player);
     // scale: the drawn model scale to set (flare rows), 0 = leave it.
-    bool PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float& scale) const;
+    bool PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles) const;
     // The prop the mod's physical carry holds (client entity, nullptr when
     // none): hand and gun collision traces skip it (the carrying hand was
     // pushed out of its own prop, the other hand bumped into it).
@@ -1622,7 +1622,7 @@ public:
     bool SecondCarryTake(bool left, int index);
     void SecondCarryServerTick(void* player);
     void SecondCarryLetGo(void* player, const Vector* speed, const char* why);
-    bool CarryDrawPoseOf(bool second, int& index, Vector& origin, QAngle& angles, float& scale) const;
+    bool CarryDrawPoseOf(bool second, int& index, Vector& origin, QAngle& angles) const;
     int m_SecondPassOn = -1;                    // its hand presses the game's Use this frame: the game takes the prop over
     // Something held (server m_hUseEntity): runs the server's PlayerUse
     // once with IN_USE only in m_afButtonPressed, so the held prop drops
@@ -1659,8 +1659,8 @@ public:
     void PropBackToOneHand(int keep);
     void HeavyLetGo(int h, bool mute);
     void HeavyHint(int h, bool miss = true);
-    // That hand holds a prop, a flare, or its side of a heavy one.
-    bool HandHoldsProp(bool physLeft) const { return CarryPropInHand(physLeft) || CarryFlareInHand(physLeft); }
+    // That hand holds a prop, or its side of a heavy one.
+    bool HandHoldsProp(bool physLeft) const { return CarryPropInHand(physLeft); }
     // A weapon in the gun hand, to be seen and used. A prop in the other hand leaves it out (vr_carry_weapon.h); the gun
     // hand takes props with empty hands only.
     bool GunInHand() const { return m_HasHeldWeapon && !GunOutOfSight(); }
@@ -1679,8 +1679,6 @@ public:
     bool CarryHandVelocity(Vector& out);
     std::atomic<int> m_CarryThrowHand{ -1 };   // -1 none, 0 right, 1 left (physical)
     bool CarryHandPose(bool left, Vector& origin, QAngle& angles) const;
-    // A carried flare in that physical hand (its glove: CarryFlareFinger/ThumbCurl).
-    bool CarryFlareInHand(bool physicalLeft) const;
     // Any other prop carried in that hand (the glove closes round it, vr_prop_grip_game.h).
     bool CarryPropInHand(bool physicalLeft) const;
     // Game thread, once a frame: the prop's shape for the glove, while a new carry waits for it.

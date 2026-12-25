@@ -15,8 +15,8 @@
 //  - it is drawn at the hand's latest pose while the server prop follows its
 //    target (VR::PhysicalCarryDrawPose, called per eye view), not where the
 //    last server tick + interpolation left it;
-//  - a flare (prop_flare, also a weapon) sits in the fist instead: lower
-//    end in the palm, burning end up and forward (kFlare*);
+//  - a flare (prop_flare) is held like any prop (its fixed pose in the fist is gone, user 2026-12-25); only its throw is
+//    its own;
 //  - letting go drops it at once (no wait to tell a carry from train
 //    controls: the server says what is held) and it is thrown like a hand
 //    grenade: the grenade throw estimator (VR::TryGetThrowVelocity, same
@@ -62,7 +62,6 @@ namespace
     constexpr float kThrowMinSpeed = 60.f;   // hand slower than this at the release: a plain drop (u/s)
     constexpr float kThrowJoule = 260.f;     // most energy of a throw ("Throw speed by prop weight")
     constexpr float kThrowMaxSpeed = 500.f;  // ~13 m/s; flares: the grenade estimator's cap
-    // Flare in the fist: developer rows bmvr::g_CarryFlare* (FlareHandPose).
     constexpr float kFlareSpinDeg = 540.f;   // thrown flare: end over end (local y, deg/s)
 
     // 3x3 rotation, columns forward / left / up (Source AngleMatrix).
@@ -273,33 +272,6 @@ namespace
     bool PhysSetVelocity(void* prop, const Vector& v, const Vector* angular = nullptr)
     {
         return VrPhys::SetVelocity(PropPhys(prop), v, angular);
-    }
-
-    // Flare in the fist (hand frame forward/left/up, model +z = burning end,
-    // hull z -6.5..6.2): axis g_CarryFlareTilt up from the hand's forward,
-    // model y along the hand's left, the model point g_CarryFlareGrip (x the
-    // drawn size) at the hand point plus the forward/up/left offsets. Read
-    // every tick, so the rows act at once. The side offset is as tuned in
-    // the left hand; the right hand mirrors it (user 2026-12-07: tuned in
-    // the left, wrong in the right).
-    void FlareHandPose(bool left, Vector& localPos, Mat3& localRot)
-    {
-        float sn = 0.f, cs = 1.f;
-        SinCos(DEG2RAD(bmvr::g_CarryFlareTilt), &sn, &cs);
-        localRot.c[0] = Vector(sn, 0.f, -cs);
-        localRot.c[1] = Vector(0.f, 1.f, 0.f);
-        localRot.c[2] = Vector(cs, 0.f, sn);
-        // Leaned sideways about the hand's forward axis (user 2026-12-18):
-        // + puts the top toward the hand's left, mirrored in the right hand.
-        if (bmvr::g_CarryFlareSideTilt != 0.f)
-        {
-            float ss = 0.f, sc = 1.f;
-            SinCos(DEG2RAD(left ? bmvr::g_CarryFlareSideTilt : -bmvr::g_CarryFlareSideTilt), &ss, &sc);
-            for (Vector& c : localRot.c)
-                c = Vector(c.x, c.y * sc + c.z * ss, -c.y * ss + c.z * sc);
-        }
-        localPos = localRot.c[2] * (-bmvr::g_CarryFlareGrip * bmvr::g_CarryFlareScale)
-            + Vector(bmvr::g_CarryFlareForward, left ? bmvr::g_CarryFlareLeft : -bmvr::g_CarryFlareLeft, bmvr::g_CarryFlareUp);
     }
 
     bool IsFlareClass(const char* cls)
@@ -1005,7 +977,6 @@ namespace
         bool active = false;
         int index = 0;
         bool left = false;
-        bool flare = false;
         Vector localPos{};
         Mat3 localRot{};
         PropGrip::Eased fit;
@@ -1027,7 +998,6 @@ namespace
         sh.active = hold.active;
         sh.index = hold.index;
         sh.left = hold.left;
-        sh.flare = hold.flare;
         sh.localPos = hold.localPos;
         sh.localRot = hold.localRot;
         sh.fit = hold.fit;
@@ -1062,7 +1032,6 @@ namespace HeavyProps
             return c;
         c.index = sh.index;
         c.left = sh.left;
-        c.flare = sh.flare;
         c.weight = sh.weight;
         c.centre = sh.boxCentre;
         c.size = sh.boxSize;
@@ -1154,8 +1123,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         g_C.localRot = MulT(handRot, propRot);
         g_C.target = Vector(0.f, 0.f, 0.f);
         g_C.fit = PropGrip::Eased{};
-        if (!g_C.flare)
-            askGrip();
+        askGrip();
         CarryThrowBegin(left);
         Game::logMsg("Physical carry: entity %d now in the %s hand, offset (%.1f %.1f %.1f) |%.1f|, pulled in %.1f",
             index, left ? "left" : "right", g_C.localPos.x, g_C.localPos.y, g_C.localPos.z, g_C.localPos.Length(), pulled);
@@ -1211,7 +1179,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
             PublishShared(g_T);
         const char* cls = DataMapClass(omap);
         g_C.flare = IsFlareClass(cls);
-        if (!g_C.flare && !bothHands && !stays)
+        if (!bothHands && !stays)
             askGrip();
         g_C.crate = cls && (std::strcmp(cls, "CItem_Crate") == 0 || std::strcmp(cls, "CItem_ItemCrate") == 0);
         ReadAt(grabController, g_PickupF.savedMass, g_C.mass);
@@ -1225,7 +1193,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         CarryThrowBegin(left);
         const int group = BeginHold(m_Game, g_C, omap);
         Game::logMsg("Physical carry: grab %s hand, entity %d '%s'%s, offset (%.1f %.1f %.1f) |%.1f|, pulled in %.1f, size (%.0f %.0f %.0f), group %d -> %d",
-            left ? "left" : "right", index, cls ? cls : "?", g_C.flare ? " (flare: in the fist)" : "", g_C.localPos.x, g_C.localPos.y, g_C.localPos.z,
+            left ? "left" : "right", index, cls ? cls : "?", g_C.flare ? " (flare)" : "", g_C.localPos.x, g_C.localPos.y, g_C.localPos.z,
             g_C.localPos.Length(), pulled, size.x, size.y, size.z, group,
             g_C.savedGroup >= 0 ? kCollisionGroupInteractiveDebris : group);
         {
@@ -1247,9 +1215,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         g_W.jumpLines = 0;
     }
 
-    if (g_C.flare)
-        FlareHandPose(g_C.left, g_C.localPos, g_C.localRot);
-    else if (PropGrip::M34 hold; PropGrip::Answer(g_C.left, hold))
+    if (PropGrip::M34 hold; PropGrip::Answer(g_C.left, hold))
         g_C.fit.Add(hold, NowSec());
     Vector heldPos = g_C.localPos;
     Mat3 heldRot = g_C.localRot;
@@ -1495,15 +1461,14 @@ bool VR::PhysicalCarryNoteGripOpen()
     return true;
 }
 
-bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float& scale) const
+bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles) const
 {
-    return CarryDrawPoseOf(false, index, origin, angles, scale);
+    return CarryDrawPoseOf(false, index, origin, angles);
 }
 
-bool VR::CarryDrawPoseOf(bool second, int& index, Vector& origin, QAngle& angles, float& scale) const
+bool VR::CarryDrawPoseOf(bool second, int& index, Vector& origin, QAngle& angles) const
 {
     Shared& sh = second ? g_SharedT : g_Shared;
-    scale = 0.f;
     bool left = false;
     Vector localPos{};
     Mat3 localRot{};
@@ -1517,8 +1482,6 @@ bool VR::CarryDrawPoseOf(bool second, int& index, Vector& origin, QAngle& angles
         localPos = sh.localPos;
         localRot = sh.localRot;
         fit = sh.fit;
-        if (sh.flare)
-            scale = bmvr::g_CarryFlareScale;
     }
     if (!second && HeavyPropPose(index, origin, angles))
         return true;
@@ -1547,12 +1510,6 @@ C_BaseEntity* VR::CarriedPropClientEntity() const
     return index > 0 ? m_Game->GetClientEntity(index) : nullptr;
 }
 
-bool VR::CarryFlareInHand(bool physicalLeft) const
-{
-    std::lock_guard<std::mutex> lock(g_Shared.lock);
-    return g_Shared.active && g_Shared.flare && g_Shared.left == physicalLeft;
-}
-
 bool VR::CarryPropInHand(bool physicalLeft) const
 {
     if (HeavyPropInHand(physicalLeft))
@@ -1560,7 +1517,7 @@ bool VR::CarryPropInHand(bool physicalLeft) const
     if (SecondPropHand() == (physicalLeft ? 0 : 1))
         return true;
     std::lock_guard<std::mutex> lock(g_Shared.lock);
-    return g_Shared.active && !g_Shared.flare && g_Shared.left == physicalLeft;
+    return g_Shared.active && g_Shared.left == physicalLeft;
 }
 
 void VR::CarryCollectGrip(void (*invalidateBones)(void* clientEnt))
@@ -1574,7 +1531,7 @@ void VR::CarryCollectGrip(void (*invalidateBones)(void* clientEnt))
         {
             Shared& sh = SecondPropHand() == (left ? 0 : 1) ? g_SharedT : g_Shared;
             std::lock_guard<std::mutex> lock(sh.lock);
-            if (!sh.active || sh.flare || sh.left != left)
+            if (!sh.active || sh.left != left)
                 continue;
             index = sh.index;
             count = sh.partCount;

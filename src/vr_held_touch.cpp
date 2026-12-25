@@ -106,7 +106,7 @@ bool VR::NoteHeldProp(const C_BaseEntity* carried)
     }
     Vector o{};
     QAngle a{};
-    if (!carried || !c.index || c.flare || !bmvr::g_HeldPropSolid || !bmvr::g_WeaponCollision || !m_IsVREnabled || !m_Game || !m_Game->m_EngineTrace
+    if (!carried || !c.index || !bmvr::g_HeldPropSolid || !bmvr::g_WeaponCollision || !m_IsVREnabled || !m_Game || !m_Game->m_EngineTrace
         || !ServerDataMap::ReadAt(carried, Offsets::kCBaseEntity_AbsOrigin, o) || !ServerDataMap::ReadAt(carried, Offsets::kCBaseEntity_AbsAngles, a)
         || !std::isfinite(o.x) || !std::isfinite(a.x))
     {

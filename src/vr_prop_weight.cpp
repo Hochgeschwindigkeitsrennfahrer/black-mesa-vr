@@ -53,7 +53,7 @@ namespace PropWeight
             { "scalpel", .04f, 1 }, { "autopsy_hammer", .8f, 1 }, { "handtowel", .4f, 1 }, { "towel", .5f, 1 }, { "soap_dish", .1f, 1 }, { "soap", .15f, 1 }, { "battery_empty", 1.2f, 1 }, { "car_battery", 11.f, 1 },
             { "6vbattery", .9f, 1 }, { "battery", .1f, 1 }, { "capacitor", .1f, 1 },
             // tools
-            { "screwdriver", .2f, 1 }, { "wrench", 1.2f, 1 }, { "spanner", .7f, 1 }, { "pliers", .5f, 1 }, { "hacksaw", .7f, 1 }, { "soldering", .3f, 1 }, { "ripcutters", 2.5f, 1 },
+            { "flare", .25f, 1 }, { "screwdriver", .2f, 1 }, { "wrench", 1.2f, 1 }, { "spanner", .7f, 1 }, { "pliers", .5f, 1 }, { "hacksaw", .7f, 1 }, { "soldering", .3f, 1 }, { "ripcutters", 2.5f, 1 },
             { "drill", 2.f, 1 }, { "shovel", 2.f, 1 }, { "plunger", .6f, 1 }, { "gluegun", .4f, 1 }, { "aircan", .5f, 1 }, { "oil_can", .8f, 1 }, { "shoe001", .6f, 1 }, { "smoking_boots", 1.2f, 1 }, { "mop0", 1.5f, 1 }, { "caulktube", .4f, 1 }, { "duct_tape", .3f, 1 }, { "padlock", .5f, 1 }, { "wd43", .45f, 1 },
             { "cable_reel", 11.f, 0 }, { "wirespool01a", 5.f, 1 }, { "flashlight", .5f, 1 }, { "walkietalkie", .6f, 1 }, { "goggles", .2f, 1 }, { "earmuffs", .25f, 1 }, { "welding_mask", .6f, 1 },
             { "dust_mask", .05f, 1 }, { "hardhat", .4f, 1 }, { "hev_mark3_helmet", 2.f, 1 }, { "helmet", 1.3f, 1 }, { "guard_vest", 5.f, 1 }, { "c4_", 1.5f, 1 }, { "valvewheel", 7.f, 1 },

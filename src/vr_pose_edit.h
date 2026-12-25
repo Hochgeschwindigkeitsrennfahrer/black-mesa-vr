@@ -11,8 +11,6 @@
 //   <model key> mag turn <tilt> <roll> <spin>    held magazine turned (degrees)
 //   <model key> <slot> controller move <fwd> <left> <up>      (cm)
 //   <model key> <slot> controller turn <pitch> <yaw> <roll>   (degrees)
-//   flare <scale|tilt|side_tilt|grip|forward|up|left|finger_curl|index_curl|thumb_curl|thumb_swing> <value>
-//       the carried flare in the fist (the FLARE IN HAND rows, same units)
 //
 // model key: the viewmodel's file name without folder or .mdl ("v_mp5"),
 // optionally "@<checksum hex>" (studiohdr_t checksum) for one exact model
