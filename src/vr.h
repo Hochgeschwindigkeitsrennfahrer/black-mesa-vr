@@ -1,4 +1,5 @@
 #pragma once
+#include "hevr_math.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -2015,6 +2016,7 @@ public:
     struct HandDrawSnap
     {
         bool valid = false;
+        hevr::Input nativeBody{};
         bool leftOk = false, rightOk = false;
         QAngle leftAng{}, rightAng{};
         Vector leftPos{}, rightPos{}, body{};

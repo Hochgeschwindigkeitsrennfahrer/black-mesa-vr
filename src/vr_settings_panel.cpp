@@ -822,6 +822,9 @@ namespace
             // whether a scene is CPU- or GPU-limited.
             { "GPU timing in log", RowKind::Toggle, "GpuPassTiming", &bmvr::g_GpuPassTiming, nullptr, 0, 0, 0, nullptr },
             { "Blank eye", RowKind::Choice, nullptr, nullptr, &bmvr::g_DebugBlankEye, 1.f, 0.f, 2.f, "Off|Left|Right" },
+            // HEVR (hevr_render.h): the player body, experimental, by Z!LEX.
+            { "HEVR body (experimental)", RowKind::Toggle, "HevrNativeBody", &bmvr::g_HevrNativeBody, nullptr, 0, 0, 0, nullptr },
+            { "HEVR body backset", RowKind::Number, "HevrBodyBackset", nullptr, &bmvr::g_HevrBodyBackset, .5f, -12.f, 24.f, "%+.1f HU" },
             // Support-hand grab zones on two-handed guns as wire boxes (yellow, green = hand in
             // the zone, cyan = held). Not saved.
             { "Show grip zones", RowKind::Toggle, nullptr, &bmvr::g_DebugGripZones, nullptr, 0, 0, 0, nullptr },
@@ -1337,7 +1340,7 @@ namespace
             "PickupCarryGlow",   // user 2026-12-15: not for players
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
-            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
+            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "HevrNativeBody", "HevrBodyBackset", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
             "PropBodySlim",   // developer toggle, on (user 2026-12-24)
@@ -2003,6 +2006,9 @@ namespace
         if (PanelNoDevTest())
             return false;
         const auto& rows = Rows();
+        // A tuned HEVR fit is private to the developer panel, even when changed.
+        if (rows[i].f == &bmvr::g_HevrBodyBackset)
+            return false;
         if (g_DevShownSticky.size() != rows.size())
             g_DevShownSticky.assign(rows.size(), 0);
         if (g_DevShownSticky[i])

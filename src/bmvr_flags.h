@@ -305,6 +305,19 @@ namespace bmvr
     // The mod's gloves (Black Mesa's arms, built from the game files) on each
     // controller where the game does not draw the hand. Default on.
     extern bool g_VrHandsGlovesEnabled;
+    extern bool g_HevrShowArms, g_HevrLadderClearance, g_HevrChestClearance;
+    extern float g_HevrBodyBackset, g_HevrBodySide, g_HevrBodyHeight;
+    extern float g_HevrHeightCm;
+    extern bool g_HevrBank;
+    extern bool g_HevrBodyTracking;
+    extern bool g_HevrStretch;
+    extern bool g_HevrTiptoe;
+    extern bool g_HevrScale;
+    extern bool g_HevrNeutral;
+    extern bool g_HevrStains;
+    extern bool g_HevrCalibrateHeight, g_HevrAdaptiveReach, g_HevrShowChestInAir, g_HevrRefineBend;
+    extern bool g_HevrLegacyWalking, g_HevrLegacyCrouch, g_HevrRequireEngineWalking;
+    extern bool g_HevrNativeBody; // experimental, restart required
     // Temporary: right HEV glove off while holding a gun. Left stays on.
     // Both hands still draw when inventory is empty (intro tram, after HEV
     // before the first weapon).
@@ -1725,6 +1738,9 @@ namespace bmvr
     // Folder of the running game: <game root>\bms, or the -game folder (a name next to bms.exe or a full
     // path, e.g. a workshop addon started from the addon list).
     std::wstring GameDirPath();
+    // Black Mesa own folder (bms next to bms.exe), also in test runs, where
+    // GameDirPath is the test folder: for reading the stock archives.
+    std::wstring StockGameDirPath();
     // Wrist HUD, weapon-wheel chrome, HUD icons, and the pause cursor use
     // Calhoun blue (64,168,255) instead of HEV orange.
     bool UseBlueHud();

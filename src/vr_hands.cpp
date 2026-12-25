@@ -1,4 +1,5 @@
 #include "vr_hands.h"
+#include "hevr_render.h"
 
 #include "bmvr_flags.h"
 #include "game.h"
@@ -905,6 +906,7 @@ struct BmVrGloves::Impl
         Game::logMsg("Reload guides: %d/%d part meshes built", ok, static_cast<int>(ReloadGhost::kCount));
     }
     VrHandRendererD3D9 renderer;
+    hevr::NativeBody nativeBody;
     bool assetAttempted = false;
     bool assetsLoaded = false;
     bool hevLoaded = false;
@@ -1044,7 +1046,10 @@ BmVrGloves::~BmVrGloves() = default;
 void BmVrGloves::OnDeviceLost()
 {
     if (m_Impl)
+    {
         m_Impl->renderer.OnDeviceLost();
+        m_Impl->nativeBody.deviceLost();
+    }
 }
 
 bool BmVrGloves::AssetsReady() const
@@ -1068,10 +1073,12 @@ const std::string& BmVrGloves::FailureReason() const
     return m_Impl ? m_Impl->failure : kEmpty;
 }
 
-bool BmVrGloves::WarmupGpu(IDirect3DDevice9* device)
+bool BmVrGloves::WarmupGpu(IDirect3DDevice9* device, const hevr::Input* nativeBody)
 {
     if (!device || !m_Impl || !m_Impl->EnsureAssets())
         return false;
+    if (nativeBody && nativeBody->valid)
+        m_Impl->nativeBody.warmup(device, *nativeBody);
     auto warmup = [&](int gpuIndex, Impl::Hand& hand, const char* label) {
         std::string error;
         if (m_Impl->renderer.EnsureHandMesh(device, gpuIndex, hand.asset, error))
@@ -2202,7 +2209,7 @@ bool BmVrGloves::DrawForEye(
     const QAngle& rightAngles,
     float zNear,
     float zFar,
-    bool overlayNoDepth)
+    bool overlayNoDepth, const hevr::Input* nativeBody, bool bodySceneDepth)
 {
     g_VrGloveRungXform[0].valid = g_VrGloveRungXform[1].valid = false;
     g_VrOffHandHudXform.valid = false;
@@ -2226,6 +2233,8 @@ bool BmVrGloves::DrawForEye(
         }
     }
     const VrHandMatrix4 camera = VrHandMath::BuildSourceView(eyeOrigin, viewAngles);
+    hevr::Input bodyInput{};
+    if (nativeBody) bodyInput = *nativeBody;
 
     bool drew = false;
     // Index 0 = the off hand's glove (Black Mesa's left glove and its poses:
@@ -3477,6 +3486,54 @@ bool BmVrGloves::DrawForEye(
             mirror.m[15] = 1.f;
             world = VrHandMath::Multiply(mirror, world);
         }
+        // HEVR: final rendered glove wrist (after rung, pin, reload, mirror).
+        // Prefer visible glove over a possibly stale snapshot of a gun wrist.
+        if (nativeBody && stereoEye == 1)
+        {
+            const int w = FindNameIndex(hand.asset.jointNames, i == 0 ? "wrist_l" : "wrist_r");
+            if (w >= 0 && static_cast<size_t>(w) < hand.palette.size() && static_cast<size_t>(w) < hand.asset.sourceBoneBind.size())
+            {
+                VrHandMatrix4 pal = VrHandMath::Identity();
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 4; ++c)
+                        VrHandMath::Set(pal, r, c, hand.palette[w].v[r * 4 + c]);
+                const auto wrist = VrHandMath::Multiply(world, VrHandMath::Multiply(pal, hand.asset.sourceBoneBind[w]));
+                const int physical = lefty ? 1 - i : i;
+                hevr::V p{wrist.m[12], wrist.m[13], wrist.m[14]};
+                if (hevr::finite(p))
+                {
+                    if(bodyInput.fix24){
+                        // Use the same final palette as the visible glove, including mirroring.
+                        auto jointPoint=[&](const char* name,hevr::V& result){
+                            const int j=FindNameIndex(hand.asset.jointNames,name);
+                            if(j<0||size_t(j)>=hand.palette.size()||size_t(j)>=hand.asset.sourceBoneBind.size())return false;
+                            VrHandMatrix4 skin=VrHandMath::Identity();
+                            for(int row=0;row<3;row++)for(int col=0;col<4;col++)
+                                VrHandMath::Set(skin,row,col,hand.palette[j].v[row*4+col]);
+                            const auto boneWorld=VrHandMath::Multiply(world,VrHandMath::Multiply(skin,hand.asset.sourceBoneBind[j]));
+                            result={boneWorld.m[12],boneWorld.m[13],boneWorld.m[14]};
+                            return hevr::finite(result);
+                        };
+                        hevr::V idx{},little{};
+                        if(jointPoint(i?"finger_index_0_r":"finger_index_0_l",idx)&&
+                           jointPoint(i?"finger_pinky_0_r":"finger_pinky_0_l",little)){
+                            bodyInput.gloveSpan[physical]=idx-little;
+                            // Tiny overlap inside the palm, derived independently on each side.
+                            p=p+hevr::clampLen(((idx+little)*.5f-p)*.12f,.4f);
+                        }
+                    }
+                    bodyInput.wrist[physical] = p;
+                    bodyInput.wristOk[physical] = true;
+                    bodyInput.wristUp[physical] = hevr::unit({wrist.m[8],wrist.m[9],wrist.m[10]});
+                    bodyInput.wristAxisOk[physical] = true;
+                    if(bodyInput.tracking22){
+                        bodyInput.wristSide[physical]=hevr::unit({wrist.m[4],wrist.m[5],wrist.m[6]});
+                        // Actual visible glove wins over the previous gun draw.
+                        bodyInput.elbowCueOk[physical]=false;
+                    }
+                }
+            }
+        }
         // The off hand drawn by the game (vr_engine_offhand.h): every joint's
         // source-bone frame (world x palette x source bind, rotation scaled to
         // model units) in the controller's frame. Published after the last
@@ -3774,6 +3831,14 @@ bool BmVrGloves::DrawForEye(
         }
     }
 
+    if (nativeBody && stereoEye >= 1 && stereoEye <= 2)
+    {
+        float exposure = .45f;
+        const Vector bodyPoint(bodyInput.head.x, bodyInput.head.y, bodyInput.head.z);
+        const Vector rgb = stereoEye == 1 ? SamplePalmSceneLight(bodyPoint, exposure) : Vector(1,1,1);
+        m_Impl->nativeBody.draw(device, stereoEye, bodyInput, bodySceneDepth,
+            VrHandMath::Multiply(projection, camera), eyeOrigin, rgb, exposure);
+    }
     if (drew && !m_Impl->loggedReady)
     {
         m_Impl->loggedReady = true;
