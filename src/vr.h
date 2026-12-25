@@ -3015,9 +3015,8 @@ public:
     bool ToastVisible() const;
     void DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
-    // LOADING: the HUD's 5x7 pixel font as an orange hologram.
-    void DrawLoadingText(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
-        const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
+    // LOADING in the usage hints' text (vr_world_hints.cpp).
+    bool DrawLoadingText(IDirect3DDevice9* device, const EyeProjection& ep);
     // Window-blit fallback: the hand renderer (which draws toasts) does not run
     // there, so draw a visible toast straight onto an eye surface.
     void DrawToastOnEyeSurface(IDirect3DSurface9* eyeSurf, int stereoEye);

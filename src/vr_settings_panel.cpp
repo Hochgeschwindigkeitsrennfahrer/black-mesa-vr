@@ -18,7 +18,6 @@
 #include "d3d9_vr.h"
 #include "bmvr_cvars.h"
 #include "vr_button_map.h"
-#include "vr_hud_font.h"
 #include "vr_mag_reload.h"
 #include "vr_controller_models.h"
 #include "vr_gdi_canvas.h"
@@ -495,7 +494,7 @@ namespace
             { "WEAPON MENU", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Weapon menu tilt", RowKind::Toggle, "WeaponMenuTilt", &bmvr::g_WeaponMenuTilt, nullptr, 0, 0, 0, nullptr },
             // The weapon menu's opening animation and tape look (flicker, wobble, sweeping band, glitches); off =
-            // a still menu. Renamed from "Weapon menu tape effects" (user 2026-12-15), config key kept.
+            // a still menu. The usage hints follow it (holo::Tape). Renamed from "Weapon menu tape effects" (user 2026-12-15), config key kept.
             { "Weapon menu animations", RowKind::Toggle, "WeaponMenuTapeFx", &bmvr::g_WeaponMenuTapeFx, nullptr, 0, 0, 0, nullptr },
             // The gear only hides while some button opens this panel (VR settings mapped).
             { "VR gear in weapon menu", RowKind::Toggle, "WeaponMenuSettingsGear", &bmvr::g_WeaponMenuSettingsGear, nullptr, 0, 0, 0, nullptr },
@@ -6937,100 +6936,6 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
     device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
 }
 
-// LOADING in the wrist HUD's 5x7 pixel font (vr_hud_font.h) and its amber, with a dark orange glow round the letters
-// and still scanlines, head-locked. It is painted on the eye pair the helper then holds, frozen, through the load: no
-// fade-in (painted at age 0 it was invisible until the load ended) and no animation (user 2026-11-30).
-void VR::DrawLoadingText(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
-    const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
-{
-    EyeProjection ep;
-    if (!MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, ep))
-        return;
-    const char* text = m_ToastText;
-    const int len = static_cast<int>(std::strlen(text));
-    // Same spot as the other messages: 30 units ahead, 5 down.
-    constexpr float cell = 0.17f;   // one font pixel; advance 6 cells
-    const Vector origin = HeadDrawOrigin() + fwd * 30.f - up * 5.f - right * ((len * 6.f - 1.f) * cell * 0.5f) + up * (3.5f * cell);
-    const float fade = std::clamp(static_cast<int>(m_ToastUntilMs - GetTickCount()) / 400.f, 0.f, 1.f);
-    auto scanline = [](float v) {
-        // v in font pixels; one thin line per ~1.2 pixels.
-        const float x = v / 1.2f;
-        return std::fabs(x - std::floor(x) - 0.5f) * 2.f > 0.65f ? 1.f : 0.f;
-    };
-
-    // The wrist HUD's colours (amber, or Blue Shift blue) with a dark glow.
-    const bool blue = bmvr::UseBlueHud();
-    struct Rgb { int r, g, b; };
-    const Rgb core = blue ? Rgb{ 64, 168, 255 } : Rgb{ 255, 176, 0 };
-    const Rgb glow = blue ? Rgb{ 10, 50, 150 } : Rgb{ 150, 48, 0 };
-
-    std::vector<MenuVert> quads;
-    quads.reserve(static_cast<size_t>(len) * 35 * 18);
-    bool ok = true;
-    auto quad = [&](float u, float v, float qw, float qh, const Rgb& c, float a) {
-        if (a <= 0.003f)
-            return;
-        const D3DCOLOR col = D3DCOLOR_ARGB((std::min)(255, static_cast<int>(a * 255.f)), c.r, c.g, c.b);
-        const Vector p[4] = { origin + right * u - up * v, origin + right * (u + qw) - up * v,
-            origin + right * u - up * (v + qh), origin + right * (u + qw) - up * (v + qh) };
-        MenuVert mv[4]{};
-        for (int i = 0; i < 4; ++i)
-        {
-            if (!ep.Project(p[i], mv[i].x, mv[i].y, mv[i].rhw))
-            {
-                ok = false;
-                return;
-            }
-            mv[i].color = col;
-        }
-        const int order[6] = { 0, 1, 2, 1, 3, 2 };
-        for (int k : order)
-            quads.push_back(mv[k]);
-    };
-    // Layer: 0 = outer glow, 1 = inner glow, 2 = the letters (three strips
-    // per font pixel, so the scanlines are thinner than the pixels).
-    for (int layer = 0; layer < 3 && ok; ++layer)
-        for (int i = 0; i < len && ok; ++i)
-        {
-            const uint8_t* g = bmvr::HudGlyph5x7(text[i]);
-            if (!g)
-                continue;
-            for (int row = 0; row < 7; ++row)
-                for (int col = 0; col < 5; ++col)
-                {
-                    if (!(g[row] & (0x10 >> col)))
-                        continue;
-                    const float u = (i * 6.f + col) * cell, v = row * cell;
-                    if (layer < 2)
-                    {
-                        const float e = cell * (layer == 0 ? 1.2f : 0.5f);
-                        quad(u - e, v - e, cell + 2.f * e, cell + 2.f * e, glow, (layer == 0 ? 0.118f : 0.235f) * fade);
-                        continue;
-                    }
-                    for (int s3 = 0; s3 < 3; ++s3)
-                    {
-                        // The wrist HUD's own amber at its opacity; the scanlines change only how
-                        // bright it is, so the dark glow under the letters never shifts the tone.
-                        const float k = 0.6f + 0.4f * scanline(row + (s3 + 0.5f) / 3.f);
-                        const Rgb c{ static_cast<int>(core.r * k), static_cast<int>(core.g * k), static_cast<int>(core.b * k) };
-                        quad(u, v + s3 * cell * 0.28f, cell * 0.84f, cell * 0.28f, c, (235.f / 255.f) * fade);
-                    }
-                }
-        }
-    if (!ok || quads.empty())
-        return;
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    device->SetTexture(0, nullptr);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(quads.size() / 3), quads.data(), sizeof(MenuVert));
-}
-
 namespace
 {
     // Grab-zone hologram shaders (GESTURES tab). The vertex shader takes eye
@@ -7566,11 +7471,14 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     // Short head-locked message (quick save), slightly below the view centre.
     if (!device || !ToastVisible())
         return;
-    if (m_ToastDetail[0] == 0 && std::strcmp(m_ToastText, "LOADING") == 0)
-    {
-        DrawLoadingText(device, stereoEye, w, h, eyeOrig, fwd, right, up);
+    // Sharp text: it sits partly in the left eye's coarse zone.
+    if (bmvr::g_FoveatedAtStart)
+        bmvr::FoveationSelect(device, 0, m_RenderWidth, m_RenderHeight, 0.5f, 0.5f);
+    EyeProjection ep;
+    if (!MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, ep))
         return;
-    }
+    if (m_ToastDetail[0] == 0 && std::strcmp(m_ToastText, "LOADING") == 0 && DrawLoadingText(device, ep))
+        return;
     if (g_Gfx.device && g_Gfx.device != device)
         ReleaseGfx();
     g_Gfx.device = device;
@@ -7634,10 +7542,6 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         strncpy_s(g_Gfx.toastDetail, m_ToastDetail, _TRUNCATE);
     }
     if (!g_Gfx.toastGpu)
-        return;
-
-    EyeProjection ep;
-    if (!MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, ep))
         return;
     // Both eyes share the head-centred placement, so it fuses at 30 HU.
     const Vector po = HeadDrawOrigin() + fwd * 30.f - up * 5.f;

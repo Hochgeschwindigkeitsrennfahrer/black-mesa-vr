@@ -1,6 +1,7 @@
 #pragma once
-// What the weapon wheel (vr_weapon_menu.cpp) and the in-world usage hints (vr_world_hints.cpp) share as holograms:
-// the HUD's colours, scanlines, how they are blended, and how their shaders are built. Their shapes are their own.
+// The look of the mod's holograms: the weapon wheel (vr_weapon_menu.cpp) and the usage hints and LOADING
+// (vr_world_hints.cpp) are drawn from the same dark glass, outline, scanlines and tape effects, in the HUD's colours.
+// Only their shapes are their own.
 #include <Windows.h>
 #include <d3d9.h>
 #include <atomic>
@@ -29,12 +30,28 @@ namespace bmvr::holo
     };
     Colours HudColours();
 
+    // The moving part of the look, the same for both eyes: flicker, glitches, row wobble and the opening, all only with
+    // the tape effects on (row "Weapon menu animations").
+    struct Tape
+    {
+        float t = 0.f, dt = 0.f;               // s, of this frame
+        float time[4] = { 0.f, 1.f, 1.f, 0.f };   // gTime: still by default
+        float noise[4]{};                      // gNoise
+        // Once per drawn frame. opened = it was not there the frame before.
+        void Step(float seconds, bool opened);
+        // The shaders' shared constants (c0, c1, c2, c5).
+        void Set(IDirect3DDevice9* device) const;
+
+    private:
+        float m_OpenT = 0.f, m_GlitchAt = -10.f, m_GlitchLen = 0.f, m_GlitchAmp = 0.f, m_NextGlitch = 0.f;
+    };
+
     // Drawn over the scene: no depth, no culling, premultiplied blend (rgb adds light, alpha darkens what is
     // behind), linear clamped sampler 0.
     void SetGlowState(IDirect3DDevice9* device);
 
     // A vs_3_0 / ps_3_0 pair, compiled once on a worker thread (no hitch when it is first needed) and created per
-    // device. The pixel shader's source comes after the shared shape functions (Hash, Lines, Band, Moving).
+    // device. The pixel shader's source comes after the shared look (kShared: constants c0-c2, c5, Glass, Level, ...).
     // Lives for the whole run (a global).
     class ShaderPair
     {

@@ -3,7 +3,7 @@
 // sharp corners floats above the hand it is about, one straight line runs from it to the button to press, lit on a
 // hologram of the player's own controller. Steps that move a hand somewhere (slide, magazine well, ammo pouch) also
 // get a path of chevrons from the controller to that place, which sits between four corner marks. A hint stays until
-// its step is done. In the HUD's colours, so blue in Blue Shift.
+// its step is done. Colours and effects are the weapon wheel's (vr_holo_look.h).
 //
 // Shown and ended on the game thread (VR::ShowUsageHint / UpdateWorldHint), drawn over both eyes with the hands
 // (VR::DrawWorldHint) from one Frame per stereo frame.

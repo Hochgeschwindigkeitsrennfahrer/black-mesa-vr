@@ -137,37 +137,41 @@ namespace
 
     // ---- Shaders ----
 
-    // The look: Half-Life: Alyx's hints (user 2026-12-25), in the HUD's colours. A see-through panel with sharp corners
-    // and scanlines, glowing text, one straight strand of light to a white button, layers of light sinking through all
-    // of it. From Alyx: the times of the flicker (kPanelOn, kTextOn, kOff) and the formula and strengths of the
-    // controller's glow, both written anew here (allowed by the user 2026-12-25). None of Valve's code, shaders,
-    // textures, fonts or other files are in the mod, and none may be copied in.
+    // The look is the weapon wheel's (vr_holo_look, user 2026-12-25): its dark glass, outline, colours, scanlines and
+    // tape effects, on a panel with sharp corners, with glowing text and one straight line to the button. From
+    // Half-Life: Alyx's hints: the times of the flicker (kPanelOn, kTextOn, kOff) and how the controller glows towards
+    // its edges, both written anew here (allowed by the user 2026-12-25). None of Valve's code, shaders, textures,
+    // fonts or other files are in the mod, and none may be copied in.
     // Coordinates in kUnit game units. c.z = mode:
-    //  0 panel   a.xy = place on it; b = half width, half height, opacity, -
-    //  1 text    a.xy = uv (texture: r = its glow, a = its letters); b as above; c.xy = place on the panel
+    //  0 panel   a.xy = place on it; b = half width, half height, opacity, seconds since it came up
+    //  1 text    a.xy = uv (texture: r = its glow, a = its letters), a.z = uv per unit; b as above; c.xy = place on the panel
     //  2 marks   the four corners of a square: a.xy = place; b = strength, half its side, -, -
     //  3 line    a = across, along 0..1, -, its length
     //  4 path    as 3, along = the way to go; b.x = strength
     //  5 light   a.xy = place; b = strength, radius, -, -
     const char kHintPs[] = R"HLSL(
 sampler2D gTex : register(s0);
-float4 gTime : register(c0);   // x = time (s), y = opening 0..1, z = fade out 1..0, w = flicker around 1
-float4 gBase : register(c1);
-float4 gHot : register(c2);
+float4 gHint : register(c3);   // x = fade out 1..0, y = how much it is lit, as a wheel slot pointed at 0..1
 struct PS_IN { float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
+
+float Box(float2 p, float2 h)
+{
+    float2 q = abs(p) - h;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
 
 float4 main(PS_IN i) : COLOR0
 {
-    float t = gTime.x, open = gTime.y;
+    float t = gTime.x, open = gTime.z, hover = gHint.y;
     float mode = i.c.z;
     float3 base = gBase.rgb, hot = gHot.rgb;
-    float3 ink = saturate(base * 1.5);
+    float3 ink = EdgeColour(hover, base, hot);
     float4 o;
     if (mode > 4.5)
     {
         float r = length(i.a.xy) / i.b.y;
         float k = exp(-r * r * 3.5) * (1.0 - smoothstep(0.8, 1.0, r)) * i.b.x * open;
-        o = float4(lerp(ink, hot, 0.6) * k, 0.0);
+        o = float4(hot * k * (0.8 + 0.2 * Pulse()), 0.0);
     }
     else if (mode > 2.5)
     {
@@ -188,7 +192,7 @@ float4 main(PS_IN i) : COLOR0
         else
         {
             // A strand of light 1.5 mm wide, never thinner than a pixel.
-            float k = saturate((open * 1.7 - i.a.y) * 10.0) * gTime.w;
+            float k = saturate((open * 1.7 - i.a.y) * 10.0) * gTime.y;
             float core = Band(x, max(0.015, px * 0.65), px * 0.65);
             o = float4(ink * (core + exp(-x * 40.0) * 0.18) * k, core * 0.35 * k);
         }
@@ -202,41 +206,36 @@ float4 main(PS_IN i) : COLOR0
         float corner = saturate((min(q.x, q.y) - i.b.y * 0.52) / px);
         float edge = Band(d, hw, px) * corner;
         float halo = exp(-abs(d) * 20.0) * 0.3 * smoothstep(0.35, 0.65, min(q.x, q.y) / i.b.y);
-        o = float4(ink * (edge + halo) * gTime.w, edge * 0.5) * i.b.x;
+        o = float4(ink * (edge + halo) * gTime.y, edge * 0.5) * i.b.x;
     }
     else
     {
         float2 p = mode > 0.5 ? i.c.xy : i.a.xy;
-        float mid = 1.0 - saturate(length(p / i.b.xy) * 0.85);   // 1 in the middle .. 0 towards the sides
-        float moving = Moving(p.y, t);
-        float scan = 1.0 - 0.42 * Lines(p.y * 26.0, 0.45);
+        float shift = RowShift(p.y), bleed = Bleed(hover);
         if (mode > 0.5)
         {
-            float4 tx = tex2D(gTex, i.a.xy);
-            float3 letters = saturate(base * lerp(1.3, 1.65, mid)) * lerp(1.0, scan, 0.3) * (0.95 + 0.4 * moving);
-            o = float4(letters * tx.a + base * tx.r * (1.0 - tx.a) * 0.55, tx.a);
+            // Letters in the outline's colour, hotter in the middle, with a soft glow round them.
+            float mid = 1.0 - saturate(length(p / i.b.xy) * 0.85);
+            float2 uv = i.a.xy + float2(shift * i.a.z, 0.0);
+            float4 tx = tex2D(gTex, uv);
+            float aR = tex2D(gTex, uv + float2(bleed * i.a.z, 0.0)).a;
+            float aB = tex2D(gTex, uv - float2(bleed * i.a.z, 0.0)).a;
+            float3 c = saturate(lerp(base, hot, 0.15 + 0.35 * mid) * 1.25) * tx.a;
+            c += base * tx.r * (1.0 - tx.a) * (0.8 + 0.25 * Pulse());
+            c += float3(1.0, 0.18, 0.06) * max(aR - tx.a, 0.0) * 0.4;
+            c += float3(0.12, 0.55, 1.0) * max(aB - tx.a, 0.0) * 0.4;
+            o = float4(c, tx.a + (1.0 - tx.a) * tx.r * 0.3);
         }
         else
         {
-            float2 q = abs(p) - i.b.xy;
-            float d = max(q.x, q.y);
-            float px = max(fwidth(d), 1e-4);
-            float inside = 1.0 - smoothstep(-px, px, d);
-            float edge = Band(d + max(0.007, px * 0.6), max(0.007, px * 0.6), px * 0.6);
-            float halo = (1.0 - inside) * exp(-length(max(q, 0.0)) * 17.0);
-            float3 deep = lerp(base * base, base, 0.45);
-            float3 body = lerp(deep * 0.56, lerp(base, hot, 0.1) * 0.74, mid * mid);
-            // Pixels that stay lit, flaring up as the layers pass; a few lines are broken.
-            float2 cell = floor(p * 26.0);
-            float h = Hash(dot(cell, float2(12.9898, 78.233)));
-            float spark = step(0.99, h) * (0.12 + 1.6 * moving);
-            float broken = step(Hash(cell.y * 7.31 + floor(p.x * 5.0) * 3.17), 0.02) * 0.22;
-            float3 c = body * scan * (0.95 + 0.55 * moving - broken) + ink * spark * 0.6;
-            o = float4(c * inside + lerp(deep, base, 0.6) * edge * 0.42 + deep * halo * 0.34, inside * 0.8 + halo * 0.3);
+            float2 at = p + float2(shift, 0.0), side = float2(bleed, 0.0);
+            float sweepY = (frac(i.b.w * 0.85) * 2.4 - 1.2) * i.b.y * 1.5;
+            o = Glass(Box(at, i.b.xy), Box(at + side, i.b.xy), Box(at - side, i.b.xy), at.y - sweepY, hover, i.b.w, base, hot);
         }
-        o *= i.b.z * gTime.w;
+        o.rgb *= Level(p.y);
+        o *= i.b.z;
     }
-    return o * gTime.z;
+    return o * gHint.x;
 }
 )HLSL";
 
@@ -261,32 +260,21 @@ VS_OUT main(VS_IN i)
 }
 )HLSL";
     const char kControllerPs[] = R"HLSL(
-float4 gTime : register(c0);   // as kHintPs
-float4 gBase : register(c1);
-float4 gHot : register(c2);
 float4 gPart : register(c3);   // x = lit 0 / 1, y = strength, z = darkens what is behind 0 / 1
 struct PS_IN { float3 n : TEXCOORD0; float3 v : TEXCOORD1; float3 g : TEXCOORD2; };
 float4 main(PS_IN i) : COLOR0
 {
-    float t = gTime.x;
     float facing = saturate(abs(dot(normalize(i.n), normalize(i.v))));
     float rim = 1.0 - facing;
-    // Alyx's formula with its strengths, worked out in linear light.
-    float moving = Moving(i.g.z * 20.0, t) + 0.6;
-    float scan = 1.0 - Lines(i.g.z * 420.0, 0.45);
-    float flicker = 0.37 * gTime.w;
-    float3 cell = floor(i.g * 450.0);
-    float spark = step(0.996, Hash(dot(cell, float3(12.9898, 78.233, 37.719)))) * (moving - 0.5);
-    float a = rim * flicker * (1.0 + (0.5 + 0.5 * scan) * moving) + spark;
-    float b = (0.5 + 0.25 * scan) * 3.0 * pow(rim, 6.0) * moving * flicker;
-    float k = min(a + b, 1.0);
-    float3 c = pow(max((gBase.rgb * a + lerp(gBase.rgb, gHot.rgb, 0.6) * b) * 1.15 * k, 1e-6), 0.4545);
-    float dark = 1.0 - pow(1.0 - k, 1.36);
-    // The button to press: white hot, beating once a second.
-    float beat = abs(frac(t) - 0.5) * 2.0;
-    c = lerp(c, lerp(gHot.rgb, 1.0, 0.8) * (0.68 + 0.32 * beat) * (0.8 + 0.2 * facing), gPart.x);
+    // Dark glass that lights up towards its edges, like a slot of the wheel.
+    float glow = 0.59 * rim + 0.5 * pow(rim, 6.0);
+    float3 c = lerp(EdgeColour(0.0, gBase.rgb, gHot.rgb), gHot.rgb, 0.4 * pow(rim, 6.0)) * pow(max(glow * min(glow, 1.0), 1e-6), 0.6);
+    float dark = max(1.0 - pow(1.0 - min(glow, 1.0), 1.36), 0.4);
+    // The button to press: the white of the wheel's cursor, breathing with the rest.
+    c = lerp(c, lerp(gHot.rgb, 1.0, 0.65) * (0.75 + 0.25 * Pulse()) * (0.8 + 0.2 * facing), gPart.x);
     dark = lerp(dark, 0.95, gPart.x);
-    return float4(c, dark * gPart.z) * gPart.y * gTime.y * gTime.z;
+    c *= Level(i.g.z * 20.0);   // m -> about slot radii, as the panel's
+    return float4(c, dark * gPart.z) * gPart.y * gTime.z;
 }
 )HLSL";
 
@@ -302,15 +290,26 @@ float4 main(PS_IN i) : COLOR0
     constexpr int kTextPx = 48, kLinePx = 56, kDetailPx = 32, kDetailLinePx = 38, kDetailGapPx = 8, kGlowPx = 20, kWrapPx = 780;
     constexpr float kUnitsPerPx = 0.0185f;             // capitals 0.6 units high: about 1.7 deg at arm's length
 
+    constexpr float kLit = 0.35f;                      // between a wheel slot at rest and the one pointed at
+
     struct TextTexture
     {
+        const int scale;                   // pixels per px of the sizes above
         IDirect3DDevice9* device = nullptr;
         IDirect3DTexture9* gpu = nullptr;
         char text[64]{}, detail[64]{};
         int w = 0, h = 0;
         bool failed = false;
+
+        void Release()
+        {
+            if (gpu)
+                gpu->Release();
+            gpu = nullptr;
+            device = nullptr;
+        }
     };
-    TextTexture g_Text;
+    TextTexture g_Text{ 1 }, g_LoadingText{ 2 };
 
     // One line, or the two most even ones when it is wider than maxW. After a comma is a good place.
     std::vector<std::string> Lines(bmvr::Canvas& c, const char* text, int px, int maxW)
@@ -336,13 +335,12 @@ float4 main(PS_IN i) : COLOR0
     }
 
     // The letters' alpha, blurred, as red: the glow round them.
-    void GlowInRed(bmvr::Canvas& c)
+    void GlowInRed(bmvr::Canvas& c, int r)
     {
         std::vector<float> a(static_cast<size_t>(c.w) * c.h), b(a.size());
         for (size_t i = 0; i < a.size(); ++i)
             a[i] = static_cast<float>(c.px[i] >> 24);
-        auto blur = [](const std::vector<float>& from, std::vector<float>& to, int n, int lines, int step, int lineStep) {
-            constexpr int r = kGlowPx / 3;
+        auto blur = [r](const std::vector<float>& from, std::vector<float>& to, int n, int lines, int step, int lineStep) {
             for (int l = 0; l < lines; ++l)
             {
                 float sum = 0.f;
@@ -366,18 +364,19 @@ float4 main(PS_IN i) : COLOR0
             c.px[i] = (c.px[i] & 0xFF00FFFFu) | (static_cast<uint32_t>(std::clamp(a[i] * 1.6f, 0.f, 255.f)) << 16);
     }
 
-    bool TextFor(IDirect3DDevice9* device, const WorldHints::Frame& f)
+    bool TextFor(IDirect3DDevice9* device, TextTexture& t, const char* text, const char* detailText)
     {
-        TextTexture& t = g_Text;
-        if (t.device == device && (t.gpu || t.failed) && std::strcmp(t.text, f.text) == 0 && std::strcmp(t.detail, f.detail) == 0)
+        if (t.device == device && (t.gpu || t.failed) && std::strcmp(t.text, text) == 0 && std::strcmp(t.detail, detailText) == 0)
             return t.gpu != nullptr;
-        if (t.device == device && t.gpu)
-            t.gpu->Release();
-        t = TextTexture{};
+        if (t.device == device)
+            t.Release();
+        t.gpu = nullptr;
         t.device = device;
         t.failed = true;
-        strncpy_s(t.text, f.text, _TRUNCATE);
-        strncpy_s(t.detail, f.detail, _TRUNCATE);
+        strncpy_s(t.text, text, _TRUNCATE);
+        strncpy_s(t.detail, detailText, _TRUNCATE);
+        const int textPx = kTextPx * t.scale, linePx = kLinePx * t.scale, detailPx = kDetailPx * t.scale,
+            detailLinePx = kDetailLinePx * t.scale, glowPx = kGlowPx * t.scale;
         std::vector<std::string> main, detail;
         int w = 0;
         {
@@ -385,35 +384,35 @@ float4 main(PS_IN i) : COLOR0
             if (!probe.ok())
                 return false;
             probe.face = kFont;
-            main = Lines(probe, f.text, kTextPx, kWrapPx);
-            detail = Lines(probe, f.detail, kDetailPx, kWrapPx);
+            main = Lines(probe, text, textPx, kWrapPx * t.scale);
+            detail = Lines(probe, detailText, detailPx, kWrapPx * t.scale);
             for (const std::string& l : main)
-                w = (std::max)(w, probe.textWidth(l.c_str(), kTextPx, true));
+                w = (std::max)(w, probe.textWidth(l.c_str(), textPx, true));
             for (const std::string& l : detail)
-                w = (std::max)(w, probe.textWidth(l.c_str(), kDetailPx, true));
+                w = (std::max)(w, probe.textWidth(l.c_str(), detailPx, true));
         }
-        w = (w + 2 * kGlowPx + 3) & ~3;
-        const int h = 2 * kGlowPx + static_cast<int>(main.size()) * kLinePx
-            + (detail.empty() ? 0 : kDetailGapPx + static_cast<int>(detail.size()) * kDetailLinePx);
+        w = (w + 2 * glowPx + 3) & ~3;
+        const int h = 2 * glowPx + static_cast<int>(main.size()) * linePx
+            + (detail.empty() ? 0 : kDetailGapPx * t.scale + static_cast<int>(detail.size()) * detailLinePx);
         bmvr::Canvas c(w, h);
         if (!c.ok())
             return false;
         c.face = kFont;
         c.fill(0, 0, w, h, RGB(0, 0, 0));
-        int y = kGlowPx;
+        int y = glowPx;
         for (const std::string& l : main)
         {
-            c.text(l.c_str(), 0, y, w, y + kLinePx, RGB(255, 255, 255), kTextPx, true, DT_CENTER);
-            y += kLinePx;
+            c.text(l.c_str(), 0, y, w, y + linePx, RGB(255, 255, 255), textPx, true, DT_CENTER);
+            y += linePx;
         }
-        y += kDetailGapPx;
+        y += kDetailGapPx * t.scale;
         for (const std::string& l : detail)
         {
-            c.text(l.c_str(), 0, y, w, y + kDetailLinePx, RGB(255, 255, 255), kDetailPx, true, DT_CENTER);
-            y += kDetailLinePx;
+            c.text(l.c_str(), 0, y, w, y + detailLinePx, RGB(255, 255, 255), detailPx, true, DT_CENTER);
+            y += detailLinePx;
         }
         c.whiteOnClear();
-        GlowInRed(c);
+        GlowInRed(c, glowPx / 3);
         IDirect3DTexture9* sys = nullptr;
         const bool ok = Upload(device, c, sys, t.gpu);
         if (sys)
@@ -551,7 +550,7 @@ float4 main(PS_IN i) : COLOR0
                 const float x = (k & 1) ? 1.f : -1.f, y = k < 2 ? 1.f : -1.f;
                 const Vector w = at + f.right * (x * hw) + f.up * (y * hh);
                 const float px = x * hw / unit, py = y * hh / unit;
-                c[k] = mode == 1.f ? At(w, x * 0.5f + 0.5f, 0.5f - y * 0.5f, 0.f, 0.f, b, px, py, mode)
+                c[k] = mode == 1.f ? At(w, x * 0.5f + 0.5f, 0.5f - y * 0.5f, unit / (2.f * hw), 0.f, b, px, py, mode)
                                    : At(w, px, py, 0.f, 0.f, b, px, py, mode);
             }
             Quad(c);
@@ -612,6 +611,8 @@ float4 main(PS_IN i) : COLOR0
         Vector room{};
         float size = 1.f;
         float path = 0.f;                   // strength of the chevrons
+        float age = 0.f;                    // the hint's then
+        bmvr::holo::Tape tape;
     };
     Placed g_Placed;
 }
@@ -792,7 +793,8 @@ bool VR::UsageHintDone(UsageHint id, int weapon, float age, bool& pressed) const
 // Game thread, once per input update after the reload steps.
 void VR::UpdateWorldHint()
 {
-    // bmvr_test_hint N: hint N (1 = the first name in the memory file) stays up, uncounted.
+    g_HintShaders.Kick();   // for the first hint and the first level change
+    // bmvr_test_hint N: hint N (1 = the first name in the memory file) stays up, uncounted; past the last one LOADING.
     static int s_test = 0;
     const int test = static_cast<int>(bmvr::g_TestHint);
     if (test != s_test)
@@ -805,6 +807,10 @@ void VR::UpdateWorldHint()
             { "HOLD TRIGGER, LET GO TO THROW" }, { "PULL THE HANDLE BACK" },
             { "TOO HEAVY FOR ONE HAND", "PUT THE WEAPON AWAY, USE BOTH HANDS" },
         };
+        if (test == kHintCount + 1)
+            ShowToast("LOADING", 3600000);
+        else if (std::strcmp(m_ToastText, "LOADING") == 0)
+            m_ToastUntilMs = 0;
         if (test >= 1 && test <= kHintCount)
             StartWorldHint(static_cast<UsageHint>(test - 1), kText[test - 1][0], kText[test - 1][1], true);
         else
@@ -917,15 +923,14 @@ void VR::ReleaseWorldHintGpu()
 {
     for (GpuMesh& m : g_Mesh)
         m.Release();
-    if (g_Text.gpu)
-        g_Text.gpu->Release();
-    g_Text = TextTexture{};
+    g_Text.Release();
+    g_LoadingText.Release();
 }
 
 void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const WorldHints::Frame& f, const HintHands& hands,
     IDirect3DSurface9* eyeDepth, const D3DVIEWPORT9& eyeVp)
 {
-    if (!f.on || f.fade <= 0.f || !g_HintShaders.Ready(device) || !TextFor(device, f))
+    if (!f.on || f.fade <= 0.f || !g_HintShaders.Ready(device) || !TextFor(device, g_Text, f.text, f.detail))
         return;
     const Vector head = HeadDrawOrigin();
     // Up for whatever faces the head: the world's, a little of the head's own, so looking straight down at the
@@ -1004,6 +1009,8 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
         float dt = f.seconds - at.seconds;
         const bool fresh = !at.ok || dt < 0.f || dt > 0.5f;
         at.seconds = f.seconds;
+        at.tape.Step(f.seconds, fresh || f.age < at.age);
+        at.age = f.age;
         at.ok = true;
 
         // Above the hand and a little towards the middle of the view: the line slants down to the button.
@@ -1050,10 +1057,8 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
     const float size = at.size * (0.8f + 0.2f * Smooth(f.age / 0.3f)) * (0.9f + 0.1f * f.fade), unit = kUnit * size;
     const Facing face(plate, head, upHint);
 
-    const bmvr::holo::Colours hud = bmvr::holo::HudColours();
-    // Slightly unsteady light, the same in both eyes.
-    const float flicker = 1.f + 0.045f * std::sin(f.seconds * 43.f) * std::sin(f.seconds * 7.1f) + 0.03f * std::sin(f.seconds * 71.f);
-    const float time[4] = { f.seconds, open, f.fade, flicker };
+    bmvr::holo::Tape tape = at.tape;
+    tape.time[2] = open;
     float proj[4];
     ep.ShaderScale(proj);
     bmvr::holo::SetGlowState(device);
@@ -1089,9 +1094,7 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
             g_ControllerShaders.Bind(device);
             device->SetVertexShaderConstantF(0, proj, 1);
             device->SetVertexShaderConstantF(1, rows[0], 4);
-            device->SetPixelShaderConstantF(0, time, 1);
-            device->SetPixelShaderConstantF(1, hud.base, 1);
-            device->SetPixelShaderConstantF(2, hud.hot, 1);
+            tape.Set(device);
             const GpuMesh& g = g_Mesh[s.hand];
             device->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL);
             device->SetStreamSource(0, g.vb, 0, sizeof(ctlmodel::HoloMesh::Vert));
@@ -1103,7 +1106,7 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
             const UINT litFirst = s.part >= 0 ? s.model->holo.first[s.part] : g.indices;
             const UINT litCount = s.part >= 0 ? s.model->holo.count[s.part] : 0;
             auto look = [&](float lit, float strength, float dark) {
-                const float p[4] = { lit, strength, dark, 0.f };
+                const float p[4] = { lit, strength * f.fade, dark, 0.f };
                 device->SetPixelShaderConstantF(3, p, 1);
             };
             if (depth)
@@ -1180,7 +1183,7 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
             b.Ribbon(p, kPoints, head, 0.3f * kUnit, kUnit, 4.f, at.path);
         }
     }
-    const float panel[4] = { halfW * size / unit, halfH * size / unit, Opacity(kPanelOn, f.age / 0.3f) * Opacity(kOff, 1.f - f.fade), 0.f };
+    const float panel[4] = { halfW * size / unit, halfH * size / unit, Opacity(kPanelOn, f.age / 0.3f) * Opacity(kOff, 1.f - f.fade), f.age };
     for (int i = 0; i < count; ++i)
     {
         // One straight line from the middle of the panel's edge to the button (user 2026-12-25).
@@ -1200,17 +1203,46 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
     const float halo = 0.4f * unit;
     b.Flat(plate, face, halfW * size + halo, halfH * size + halo, unit, 0.f, panel);
     const UINT shapes = static_cast<UINT>(b.v.size());
-    const float text[4] = { panel[0], panel[1], Opacity(kTextOn, f.age / 0.4f) * Opacity(kOff, 1.f - f.fade), 0.f };
+    const float text[4] = { panel[0], panel[1], Opacity(kTextOn, f.age / 0.4f) * Opacity(kOff, 1.f - f.fade), f.age };
     b.Flat(plate, face, textW * size, textH * size, unit, 1.f, text);
 
     g_HintShaders.Bind(device);
     device->SetVertexShaderConstantF(0, proj, 1);
-    device->SetPixelShaderConstantF(0, time, 1);
-    device->SetPixelShaderConstantF(1, hud.base, 1);
-    device->SetPixelShaderConstantF(2, hud.hot, 1);
+    tape.Set(device);
+    const float hint[4] = { f.fade, kLit, 0.f, 0.f };
+    device->SetPixelShaderConstantF(3, hint, 1);
     device->SetFVF(bmvr::holo::kQuadFvf);
     device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, shapes / 3, b.v.data(), sizeof(b.v[0]));
     device->SetTexture(0, g_Text.gpu);
     device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(b.v.size() - shapes) / 3, b.v.data() + shapes, sizeof(b.v[0]));
     device->SetTexture(0, nullptr);
+}
+
+// LOADING on the eye pair the helper then holds, frozen, through a level change: the hints' text, twice their size, at
+// once and still (user 2026-11-30: no animation in a frozen picture). Head-locked, 30 units ahead, 5 down.
+// False = no shaders (yet).
+bool VR::DrawLoadingText(IDirect3DDevice9* device, const EyeProjection& ep)
+{
+    if (!g_HintShaders.Ready(device) || !TextFor(device, g_LoadingText, m_ToastText, ""))
+        return false;
+    const Vector head = HeadDrawOrigin(), at = head + ep.fwd * 30.f - ep.up * 5.f;
+    const float w = g_LoadingText.w * kUnitsPerPx * 0.5f, h = g_LoadingText.h * kUnitsPerPx * 0.5f;
+    const float unit = kUnit * static_cast<float>(g_LoadingText.scale);
+    const float shape[4] = { w / unit, h / unit, 1.f, 10.f }, hint[4] = { 1.f, kLit, 0.f, 0.f };
+    Builder b(ep);
+    b.Flat(at, Facing(at, head, ep.up), w, h, unit, 1.f, shape);
+    float proj[4];
+    ep.ShaderScale(proj);
+    bmvr::holo::SetGlowState(device);
+    g_HintShaders.Bind(device);
+    device->SetVertexShaderConstantF(0, proj, 1);
+    bmvr::holo::Tape{}.Set(device);
+    device->SetPixelShaderConstantF(3, hint, 1);
+    device->SetFVF(bmvr::holo::kQuadFvf);
+    device->SetTexture(0, g_LoadingText.gpu);
+    device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(b.v.size() / 3), b.v.data(), sizeof(b.v[0]));
+    device->SetTexture(0, nullptr);
+    device->SetVertexShader(nullptr);
+    device->SetPixelShader(nullptr);
+    return true;
 }
