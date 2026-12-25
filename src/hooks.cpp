@@ -10120,7 +10120,14 @@ namespace
                         // The same for the way its fingers point (L_Wrist x): along the gun = the wrist toward the player.
                         const float along = (hf * 0.985f + hr * -0.0971f + hu * -0.1424f).Dot(f);
                         const bool behind = along > GlockSlideGrip::kBehindAlong;
-                        if (behind)
+                        const bool onTop = behind && at + def.boltCenter[0] < GlockSlideGrip::kOnTopReach;
+                        if (onTop)
+                        {
+                            t_SlideGrip.pose = GlockSlideGrip::kOnTop;
+                            t_SlideGrip.on = true;
+                            s_grabAt = GlockSlideGrip::kOnTopShift * vmScale;
+                        }
+                        else if (behind)
                         {
                             t_SlideGrip.pose = GlockSlideGrip::kBehind;
                             t_SlideGrip.on = true;
@@ -10137,7 +10144,7 @@ namespace
                         {
                             ++s_gripLog;
                             Game::logMsg("Glock slide taken %.1f forward, back of the hand %.0f deg, fingers %.2f along the gun: %s grip", at, angle, along,
-                                behind ? "behind" : t_SlideGrip.on ? "fitted" : "rear");
+                                onTop ? "on top" : behind ? "behind" : t_SlideGrip.on ? "fitted" : "rear");
                         }
                     }
                     s_grabUp = upNow;

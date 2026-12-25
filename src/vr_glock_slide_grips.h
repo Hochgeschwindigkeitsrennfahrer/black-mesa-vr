@@ -104,7 +104,33 @@ namespace GlockSlideGrip
     // As kCentre, kShiftMin and kShiftMax: the fist's middle; from the finger pads on the slide's rear serrations to behind the front sight.
     inline constexpr float kBehindCentre = 0.67f;
     inline constexpr float kBehindMin = 1.57f, kBehindMax = 8.62f;
-    // How far the fingers point along the gun (cosine) for it: within 63 degrees (hands from behind came in at 0.52 to 0.95, across the gun at about 0).
+    // From behind at the slide's rear: the index finger flat along its top, the thumb on its right side, the other fingers
+    // folded (user 2026-12-25, picked from pictures over the pinch). Fitted 2026-12-25 to the slide's real rear end: the palm
+    // is behind it, so further forward it would go into the gun and the pinch (kBehind) stays.
+    inline constexpr ClipHandPose::Pose kOnTop =
+        { "glock slide", "on top", 0.f, "Bone01",
+          { 0.9999f, -0.0130f, 0.0063f, 5.8718f, 0.0056f, -0.0527f, -0.9986f, -1.8959f, 0.0133f, 0.9985f, -0.0526f, -1.5426f },
+          {
+            { 0.8005f, 0.5992f, 0.0045f, 1.7720f, -0.5800f, 0.7769f, -0.2452f, -1.1680f, -0.1506f, 0.1937f, 0.9694f, -1.1980f }, // L_Thumb1
+            { 0.9609f, 0.2767f, 0.0045f, 4.0698f, -0.2672f, 0.9320f, -0.2452f, -2.8329f, -0.0722f, 0.2344f, 0.9694f, -1.6302f }, // L_Thumb2
+            { 0.9897f, -0.1427f, 0.0045f, 5.5630f, 0.1395f, 0.9594f, -0.2452f, -3.2481f, 0.0306f, 0.2434f, 0.9694f, -1.7423f }, // L_Thumb3
+            { 0.9879f, -0.0019f, 0.1548f, 5.8350f, 0.0019f, 1.0000f, 0.0003f, -1.9450f, -0.1548f, 0.0000f, 0.9879f, 0.1940f }, // L_Index1
+            { 0.9884f, -0.0019f, 0.1521f, 7.5317f, 0.0019f, 1.0000f, 0.0003f, -1.9418f, -0.1521f, 0.0000f, 0.9884f, -0.0719f }, // L_Index2
+            { 0.9879f, -0.0019f, 0.1549f, 8.6658f, 0.0019f, 1.0000f, 0.0003f, -1.9396f, -0.1549f, 0.0000f, 0.9879f, -0.2464f }, // L_Index3
+            { 0.1472f, 0.1983f, 0.9690f, 5.8420f, -0.0298f, 0.9801f, -0.1961f, -0.7530f, -0.9887f, 0.0000f, 0.1502f, 0.2140f }, // L_Middle1
+            { -0.7358f, 0.1983f, 0.6475f, 6.0560f, 0.1489f, 0.9801f, -0.1310f, -0.7963f, -0.6606f, 0.0000f, -0.7508f, -1.2231f }, // L_Middle2
+            { -0.9729f, 0.1983f, 0.1189f, 5.1612f, 0.1969f, 0.9801f, -0.0241f, -0.6152f, -0.1213f, 0.0000f, -0.9926f, -2.0264f }, // L_Middle3
+            { 0.1502f, 0.0130f, 0.9886f, 5.8530f, -0.0020f, 0.9999f, -0.0129f, 0.4150f, -0.9887f, 0.0000f, 0.1502f, 0.2560f }, // L_Ring1
+            { -0.7828f, 0.0130f, 0.6222f, 6.0965f, 0.0102f, 0.9999f, -0.0081f, 0.4118f, -0.6222f, 0.0000f, -0.7828f, -1.3464f }, // L_Ring2
+            { -0.9986f, 0.0130f, 0.0516f, 5.1259f, 0.0130f, 0.9999f, -0.0007f, 0.4245f, -0.0516f, 0.0000f, -0.9987f, -2.1180f }, // L_Ring3
+            { 0.2482f, 0.0000f, 0.9687f, 5.9300f, 0.0000f, 1.0000f, 0.0000f, 1.4600f, -0.9687f, 0.0000f, 0.2482f, 0.0000f }, // L_Pinky1
+            { -0.7508f, 0.0000f, 0.6606f, 6.3088f, 0.0000f, 1.0000f, 0.0000f, 1.4600f, -0.6606f, 0.0000f, -0.7508f, -1.4788f }, // L_Pinky2
+            { -0.9974f, 0.0000f, 0.0715f, 5.5044f, 0.0000f, 1.0000f, 0.0000f, 1.4600f, -0.0715f, 0.0000f, -0.9974f, -2.1866f }, // L_Pinky3
+          } };
+    // Where along the slide it sits (model units), and how far forward (Bone01 x) a hand that took the slide still gets it.
+    inline constexpr float kOnTopShift = 0.35f;
+    inline constexpr float kOnTopReach = 3.2f;
+    // How far the fingers point along the gun (cosine) for either: within 63 degrees (hands from behind came in at 0.52 to 0.95, across the gun at about 0).
     inline constexpr float kBehindAlong = 0.45f;
 
     // The grip for a hand whose back points angleDeg from up toward the right.
