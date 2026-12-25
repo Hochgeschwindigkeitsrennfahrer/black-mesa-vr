@@ -8220,7 +8220,6 @@ void VR::ProcessInput()
         // First mounted gun of a game start: name the fire button (user
         // 2026-11-26: players miss gun fire). The carried-prop "ALT-FIRE =
         // THROW" hint is gone (user 2026-12-08: props are thrown by hand now);
-        // UsageHint::CarryThrow stays for the hint memory file's order.
         static bool s_gunHintWas = false;
         const bool gunHeld = m_OnGun && gunPins != 0;
         if (gunHeld && !s_gunHintWas)
@@ -17213,6 +17212,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     // Set again by this eye's glove draw (no gloves drawn = no rung turn).
     g_VrGloveRungXform[0].valid = g_VrGloveRungXform[1].valid = false;
     g_VrOffHandHudXform.valid = false;
+    g_VrHandOnController[0].valid = g_VrHandOnController[1].valid = false;
     if (snap)
     {
         leftOk = snap->leftOk;
@@ -30779,8 +30779,6 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 sound(def.emptyClick);
                 if (w.shells <= 0 && tubeRounds != 0)
                     ShowAmmoZoneHint(UsageHint::GrabShell, "SHELLS");
-                if (w.shells > 0 && w.needPump)
-                    ShowUsageHint(UsageHint::Pump, "PUMP IT");
                 Game::logMsg("Mag reload: shotgun fire blocked (tube %d, game %d, needPump %d, pull %.2f, pump grabbed %d)",
                     w.shells, clip, w.needPump ? 1 : 0, pull, boltGrab ? 1 : 0);
             }
@@ -31156,8 +31154,6 @@ void VR::UpdateMagReload(uint32_t& buttons)
         Game::logMsg("Mag reload: %s magazine taken from the hip", def.name);
         // The reload held back for a chambered round (no-op once it ran).
         startGameReload(false);
-        ShowUsageHint(UsageHint::InsertMag, weapon == kWeaponGlock ? "PUSH IT UP INTO THE GRIP"
-            : weapon == kWeaponMp5 ? "PUSH IT INTO THE MAG WELL" : "PUSH IT INTO THE CROSSBOW");
     }
     else if (w.mag == kInHand)
     {
@@ -31246,13 +31242,6 @@ void VR::UpdateMagReload(uint32_t& buttons)
             }
             Game::logMsg("Mag reload: %s seated (%.1f cm, %.0f deg; clip %d, game reload %d, chambered %d)",
                 def.name, g_SeatDistCm.load(), g_SeatAngleDeg.load(), clip, s_pulseReload ? 1 : 0, w.chambered ? 1 : 0);
-            // Next step right away (the pistol is the first gun: user
-            // 2026-11-30), not only after a click on the unchambered gun.
-            if (!w.chambered && def.boltBone)
-                ShowUsageHint(weapon == kWeaponGlock ? UsageHint::RackSlide
-                        : weapon == kWeaponCrossbow ? UsageHint::DrawString : UsageHint::ChargingHandle,
-                    weapon == kWeaponGlock ? "RACK THE SLIDE" : weapon == kWeaponCrossbow ? "PULL THE HANDLE BACK" : "PULL THE CHARGING HANDLE",
-                    weapon == kWeaponCrossbow ? 4 : 2);
         }
         else if (released)
         {
@@ -31580,14 +31569,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
             sound(def.emptyClick);
             Game::logMsg("Mag reload: %s fire blocked (mag state %d, chambered %d, bolt grabbed %d, game clip %d)",
                 def.name, w.mag, w.chambered ? 1 : 0, boltGrab ? 1 : 0, clip);
-            // Loaded but nothing chambered: the step people miss.
-            if (w.mag == kLoaded && !w.chambered && clip > 0)
-                ShowUsageHint(weapon == kWeaponGlock ? UsageHint::RackSlide
-                        : weapon == kWeaponCrossbow ? UsageHint::DrawString : UsageHint::ChargingHandle,
-                    weapon == kWeaponGlock ? "RACK THE SLIDE" : weapon == kWeaponCrossbow ? "PULL THE HANDLE BACK" : "PULL THE CHARGING HANDLE",
-                    weapon == kWeaponCrossbow ? 4 : 2);
-            // Fired dry: the first step is the eject button.
-            else if (w.mag == kDry)
+            // Fired dry: the first step is the eject button. (Loaded with nothing chambered: the reload guide on the
+            // slide / handle says it.)
+            if (w.mag == kDry)
             {
                 char hint[64]{};
                 BoundButtonPhrase(bmvr::BindAction::Reload, "RELOAD", "EJECT MAGAZINE", hint, sizeof(hint));

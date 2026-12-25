@@ -118,6 +118,18 @@ bmvr::holo::Colours bmvr::holo::HudColours()
     return { { 1.f, 0.58f, 0.07f, 1.f }, { 1.f, 0.88f, 0.50f, 1.f } };
 }
 
+float bmvr::holo::BulbStart(float t)
+{
+    return t < 0.04f ? 0.55f : t < 0.09f ? 0.05f : t < 0.15f ? 0.85f : t < 0.21f ? 0.12f : t < 0.26f ? 1.f : t < 0.30f ? 0.45f
+        : t < 0.40f ? 0.6f + 4.f * (t - 0.30f) : 1.f;
+}
+
+float bmvr::holo::GuideFlicker(float seconds)
+{
+    const float x = std::sin(std::floor(seconds * 14.f)) * 43758.5453f;
+    return 0.88f + 0.12f * (x - std::floor(x));
+}
+
 void bmvr::holo::Tape::Step(float seconds, bool opened)
 {
     dt = seconds - t;

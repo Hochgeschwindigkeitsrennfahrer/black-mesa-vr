@@ -2986,14 +2986,15 @@ public:
     void ShowToast(const char* text, DWORD ms = kToastMs, const char* detail = nullptr);
     // Usage hint, a hologram in the world by the hand it is about (vr_world_hints.h), up until its step is done;
     // each id at most maxPerStart times per playthrough; VrUsageHints off = never.
+    // Only what the gun itself does not show: where a magazine goes, the slide, the pump and the handles have their
+    // reload guide (vr_reload_ghost.h), no hint (user 2026-12-25).
     enum class UsageHint : uint8_t
     {
-        ChargingHandle, RackSlide, Pump, FlickClose, TiltDump, // reload steps
-        CarryThrow, MountedFire,                               // first two carries / mounted guns
-        GrabMag, GrabShell, GrabRocket, GrabLoader,            // where the ammo pouch is
-        EjectMag, InsertMag, GrenadeThrow,                     // first steps (pistol, grenade)
-        DrawString,                                            // crossbow (Black Mesa): handle back after a shot
-        BothHands,                                             // a prop too heavy for one hand
+        FlickClose, TiltDump,                       // .357
+        MountedFire,                                // mounted guns
+        GrabMag, GrabShell, GrabRocket, GrabLoader, // where the ammo pouch is
+        EjectMag, GrenadeThrow,                     // first steps (pistol, grenade)
+        BothHands,                                  // a prop too heavy for one hand
         Count
     };
     // Forget which usage hints were shown (a new game).

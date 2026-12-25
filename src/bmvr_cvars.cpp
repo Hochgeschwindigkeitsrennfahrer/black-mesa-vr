@@ -491,7 +491,7 @@ namespace bmvr
               Kind::Float, 16.f, 16384.f, nullptr, &g_XenFogWorldFar },
             { "bmvr_xen_fog_noise_size", "VR: Xen global fog noise size, units per texture repeat",
               Kind::Float, 16.f, 4096.f, nullptr, &g_XenFogNoiseSize },
-            { "bmvr_test_hint", "VR test: usage hint N stays up (1 charging handle ... 16 both hands, 17 LOADING; 0 = off)",
+            { "bmvr_test_hint", "VR test: usage hint N stays up (1 flick to close ... 10 both hands, 11 LOADING; 0 = off)",
               Kind::Float, 0.f, 17.f, nullptr, &g_TestHint },
             { "bmvr_sync_probe", "VR test: the next N eye draws log SyncProbe lines (eye, HUD hand, gun wrist, cuff cap, laser start)",
               Kind::Float, 0.f, 20000.f, nullptr, &g_SyncProbeEyes },

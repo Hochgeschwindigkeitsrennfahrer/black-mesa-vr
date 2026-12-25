@@ -1,4 +1,5 @@
 #include "vr_hands.h"
+#include "vr_holo_look.h"
 #include "bmvr_prof.h"
 #include "hevr_render.h"
 
@@ -1974,18 +1975,22 @@ namespace
     // The left fist in the glove's own space (before its world matrix): the
     // grip tunnel's centre (circumcentre of the middle finger's joints), its
     // axis (pinky -> index knuckle) and the wrist.
-    // The left glove's wrist frame (world x palette x source bind: the L_Wrist
-    // bone's frame), unit axes.
-    bool OffWristFrame(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
+    // A glove's wrist frame (world x palette x source bind: the L_Wrist /
+    // R_Wrist bone's frame), unit axes.
+    bool GloveWristFrame(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         const VrHandMatrix4& world, float R[3][3], Vector& t)
     {
-        static const VrHandMeshAsset* s_asset = nullptr;
-        static int s_w = -1;
-        if (s_asset != &asset)
+        static const VrHandMeshAsset* s_asset[2]{};
+        static int s_wrist[2]{ -1, -1 };
+        const int k = s_asset[0] == &asset ? 0 : s_asset[1] == &asset ? 1 : s_asset[0] ? 1 : 0;
+        if (s_asset[k] != &asset)
         {
-            s_asset = &asset;
-            s_w = FindNameIndex(asset.jointNames, "wrist_l");
+            s_asset[k] = &asset;
+            s_wrist[k] = FindNameIndex(asset.jointNames, "wrist_l");
+            if (s_wrist[k] < 0)
+                s_wrist[k] = FindNameIndex(asset.jointNames, "wrist_r");
         }
+        const int s_w = s_wrist[k];
         if (s_w < 0 || static_cast<size_t>(s_w) >= palette.size() || static_cast<size_t>(s_w) >= asset.sourceBoneBind.size())
             return false;
         VrHandMatrix4 pal = VrHandMath::Identity();
@@ -2006,9 +2011,8 @@ namespace
         return true;
     }
     // to = Rt * from^-1 (rotation Rt Rf^T about the from point).
-    void SetOffHandHudXform(const float Rf[3][3], const Vector& tf, const float Rt[3][3], const Vector& tt)
+    void SetHandXform(VrGloveRungXform& x, const float Rf[3][3], const Vector& tf, const float Rt[3][3], const Vector& tt)
     {
-        VrGloveRungXform& x = g_VrOffHandHudXform;
         for (int r = 0; r < 3; ++r)
             for (int c = 0; c < 3; ++c)
                 x.R[r][c] = Rt[r][0] * Rf[c][0] + Rt[r][1] * Rf[c][1] + Rt[r][2] * Rf[c][2];
@@ -2157,6 +2161,100 @@ namespace
 
 namespace
 {
+    bool UnitAxes(const float W[12], float R[3][3])
+    {
+        for (int c = 0; c < 3; ++c)
+        {
+            Vector a(W[c], W[4 + c], W[8 + c]);
+            if (VectorNormalize(a) <= 1e-6f)
+                return false;
+            R[0][c] = a.x;
+            R[1][c] = a.y;
+            R[2][c] = a.z;
+        }
+        return true;
+    }
+
+    // Where the player's settings put a glove against its controller.
+    void GloveOffsets(bool rightHand, bool gripCurl, Vector& pos, Vector& rot)
+    {
+        rot = Vector(
+            bmvr::g_VrHandsPoseRotX + (rightHand && gripCurl ? bmvr::g_VrHandsRightGripRotX : 0.f),
+            bmvr::g_VrHandsPoseRotY + (rightHand && gripCurl ? bmvr::g_VrHandsRightGripRotY : 0.f),
+            bmvr::g_VrHandsPoseRotZ + (rightHand && gripCurl ? bmvr::g_VrHandsRightGripRotZ : 0.f));
+        pos = Vector(0.f, 0.f, 0.f);
+        const uint32_t family = (g_Game && g_Game->m_VR)
+            ? g_Game->m_VR->m_ControllerFamily
+            : L4D2VR_OPENXR_CONTROLLER_FAMILY_UNKNOWN;
+        bmvr::EffectiveVrHandsPoseOffset(family, pos.x, pos.y, pos.z);
+        pos.x += rightHand ? bmvr::g_VrHandsRightPoseOffX : bmvr::g_VrHandsLeftPoseOffX;
+        pos.y += rightHand ? bmvr::g_VrHandsRightPoseOffY : bmvr::g_VrHandsLeftPoseOffY;
+        pos.z += rightHand ? bmvr::g_VrHandsRightPoseOffZ : bmvr::g_VrHandsLeftPoseOffZ;
+    }
+
+    // Hands around a grip sit thumb-up, not palm-down: roll the drawn
+    // glove (only) around the controller's forward axis, mirrored per
+    // hand. One setting for every controller. Also on a hand holding the
+    // gun: rolled, it sits under the gun instead of on its side.
+    QAngle GloveAngles(bool rightHand, const QAngle& controller)
+    {
+        QAngle a = controller;
+        a.z += rightHand ? bmvr::g_VrHandsRollDeg : -bmvr::g_VrHandsRollDeg;
+        return a;
+    }
+
+    // Reflection across a controller's own vertical plane (through it, normal = its right axis).
+    VrHandMatrix4 ControllerMirror(const Vector& p, const QAngle& ang)
+    {
+        Vector cf, cr, cu;
+        QAngle::AngleVectors(ang, &cf, &cr, &cu);
+        const float n[3] = { cr.x, cr.y, cr.z };
+        const float pd = p.Dot(cr);
+        VrHandMatrix4 mirror;
+        for (int c = 0; c < 3; ++c)
+            for (int r = 0; r < 3; ++r)
+                mirror.m[c * 4 + r] = (r == c ? 1.f : 0.f) - 2.f * n[r] * n[c];
+        for (int r = 0; r < 3; ++r)
+            mirror.m[12 + r] = 2.f * pd * n[r];
+        mirror.m[3] = mirror.m[7] = mirror.m[11] = 0.f;
+        mirror.m[15] = 1.f;
+        return mirror;
+    }
+
+    // g_VrHandOnController of a glove drawn at `world`, or (null) of the gun model's own wrist as drawn.
+    void NoteHandOnController(int role, const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
+        const VrHandMatrix4* world, const Vector& controller, const QAngle& controllerAng, float unitsPerMeter, float scale)
+    {
+        float Rt[3][3], Rf[3][3], W[12];
+        Vector tt, tf, pos, rot;
+        if (world)
+        {
+            if (!GloveWristFrame(asset, palette, *world, Rt, tt))
+                return;
+        }
+        else
+        {
+            const VR* vr = g_Game ? g_Game->m_VR : nullptr;
+            if (!vr || !(role == 1 ? vr->GunCapWristForDraw(W) : vr->GunLeftWristForDraw(W)) || !UnitAxes(W, Rt))
+                return;
+            tt = Vector(W[3], W[7], W[11]);
+        }
+        GloveOffsets(role == 1, false, pos, rot);
+        VrHandMatrix4 free = VrHandMath::BuildControllerWorld(controller, GloveAngles(role == 1, controllerAng), unitsPerMeter, scale, pos, rot);
+        if (bmvr::g_LeftHanded)
+            free = VrHandMath::Multiply(ControllerMirror(controller, controllerAng), free);
+        static std::vector<VrHandMatrixRows3x4> s_bind[2];
+        if (s_bind[role].empty())
+            BuildBindPosePalette(asset, s_bind[role]);
+        if (!GloveWristFrame(asset, s_bind[role], free, Rf, tf))
+            return;
+        VrGloveRungXform& x = g_VrHandOnController[role];
+        SetHandXform(x, Rf, tf, Rt, tt);
+        // A turn only (one of the two reflected = not the wrist as drawn), and not a wrist from somewhere else.
+        const float det = x.Dir(Vector(1.f, 0.f, 0.f)).Dot(CrossProduct(x.Dir(Vector(0.f, 1.f, 0.f)), x.Dir(Vector(0.f, 0.f, 1.f))));
+        x.valid = det > 0.9f && (tt - tf).LengthSqr() < 48.f * 48.f;
+    }
+
     // The hand HUD onto the left wrist the gun model drew this frame (the
     // gun's own left hand, or the game-drawn off hand), from the glove's
     // wrist at the bare controller pose (g_OffWristCtrl*), so it sits on the
@@ -2177,16 +2275,9 @@ namespace
             for (int c = 0; c < 3; ++c)
                 Rf[r][c] = (&ax[0].x)[r] * g_OffWristCtrlR[0][c] + (&ax[1].x)[r] * g_OffWristCtrlR[1][c]
                     + (&ax[2].x)[r] * g_OffWristCtrlR[2][c];
-        for (int c = 0; c < 3; ++c)
-        {
-            Vector a(W[c], W[4 + c], W[8 + c]);
-            if (VectorNormalize(a) <= 1e-6f)
-                return false;
-            Rt[0][c] = a.x;
-            Rt[1][c] = a.y;
-            Rt[2][c] = a.z;
-        }
-        SetOffHandHudXform(Rf, tf, Rt, Vector(W[3], W[7], W[11]));
+        if (!UnitAxes(W, Rt))
+            return false;
+        SetHandXform(g_VrOffHandHudXform, Rf, tf, Rt, Vector(W[3], W[7], W[11]));
         return true;
     }
 }
@@ -2245,6 +2336,7 @@ bool BmVrGloves::DrawForEye(
 {
     g_VrGloveRungXform[0].valid = g_VrGloveRungXform[1].valid = false;
     g_VrOffHandHudXform.valid = false;
+    g_VrHandOnController[0].valid = g_VrHandOnController[1].valid = false;
     if (!device || !m_Impl || !m_Impl->EnsureAssets())
         return false;
 
@@ -2335,14 +2427,7 @@ bool BmVrGloves::DrawForEye(
             gp.time = s_time;
             // Bulb start: on dim, off, on, off, on and up to full by 0.4 s.
             const float t = (now - s_onMs) * 0.001f;
-            float bulb = 1.f;
-            if (t < 0.04f) bulb = 0.55f;
-            else if (t < 0.09f) bulb = 0.05f;
-            else if (t < 0.15f) bulb = 0.85f;
-            else if (t < 0.21f) bulb = 0.12f;
-            else if (t < 0.26f) bulb = 1.f;
-            else if (t < 0.30f) bulb = 0.45f;
-            else if (t < 0.40f) bulb = 0.6f + 4.f * (t - 0.30f);
+            float bulb = bmvr::holo::BulbStart(t);
             // Fading out: a quick smooth fade (0.2 s), in place.
             if (fadeMs)
             {
@@ -2563,10 +2648,13 @@ bool BmVrGloves::DrawForEye(
         const bool showRight = g_Game && g_Game->m_VR
             ? g_Game->m_VR->WantsRightGloveVisible()
             : bmvr::g_VrHandsRightEnabled;
-        if (rightHand && !showRight)
-            continue;
         if (!valid[i])
             continue;
+        if (rightHand && !showRight)
+        {
+            NoteHandOnController(1, pair[1].asset, pair[1].palette, nullptr, *origins[1], *angles[1], sourceUnitsPerMeter, scale);
+            continue;
+        }
         // The gun's own left hand is the support hand this frame (not with
         // empty hands: the right glove shows then and no gun is drawn).
         if (!rightHand)
@@ -2576,6 +2664,7 @@ bool BmVrGloves::DrawForEye(
             if (fromGun != 0 && GetTickCount() - fromGun < 150 && !emptyHands)
             {
                 g_OffGloveHiddenMs = GetTickCount() ? GetTickCount() : 1;
+                NoteHandOnController(0, pair[0].asset, pair[0].palette, nullptr, *origins[0], *angles[0], sourceUnitsPerMeter, scale);
                 // The hand HUD onto the gun's own left wrist (on a bolt /
                 // slide; not the two-hand grip, whose HUD sits at the grip).
                 // Tau / gluon side handle: also with two hands (the HUD stays on that hand).
@@ -2874,36 +2963,9 @@ bool BmVrGloves::DrawForEye(
             BuildBindPosePalette(hand.asset, hand.palette);
         }
 
-        Vector rotOffset(
-            bmvr::g_VrHandsPoseRotX + (rightHand && gripCurl ? bmvr::g_VrHandsRightGripRotX : 0.f),
-            bmvr::g_VrHandsPoseRotY + (rightHand && gripCurl ? bmvr::g_VrHandsRightGripRotY : 0.f),
-            bmvr::g_VrHandsPoseRotZ + (rightHand && gripCurl ? bmvr::g_VrHandsRightGripRotZ : 0.f));
-        Vector posOffset(
-            0.f, 0.f, 0.f);
-        const uint32_t family = (g_Game && g_Game->m_VR)
-            ? g_Game->m_VR->m_ControllerFamily
-            : L4D2VR_OPENXR_CONTROLLER_FAMILY_UNKNOWN;
-        bmvr::EffectiveVrHandsPoseOffset(family, posOffset.x, posOffset.y, posOffset.z);
-        if (i == 0)
-        {
-            posOffset.x += bmvr::g_VrHandsLeftPoseOffX;
-            posOffset.y += bmvr::g_VrHandsLeftPoseOffY;
-            posOffset.z += bmvr::g_VrHandsLeftPoseOffZ;
-        }
-        else
-        {
-            posOffset.x += bmvr::g_VrHandsRightPoseOffX;
-            posOffset.y += bmvr::g_VrHandsRightPoseOffY;
-            posOffset.z += bmvr::g_VrHandsRightPoseOffZ;
-        }
-        // Hands around a grip sit thumb-up, not palm-down: roll the drawn
-        // glove (only) around the controller's forward axis, mirrored per
-        // hand. One setting for every controller. Also on a hand holding the
-        // gun: rolled, it sits under the gun instead of on its side.
-        QAngle gloveAngles = *angles[i];
-        const float gloveRoll = bmvr::g_VrHandsRollDeg;
-        if (gloveRoll != 0.f)
-            gloveAngles.z += rightHand ? gloveRoll : -gloveRoll;
+        Vector posOffset, rotOffset;
+        GloveOffsets(rightHand, gripCurl, posOffset, rotOffset);
+        const QAngle gloveAngles = GloveAngles(rightHand, *angles[i]);
         // Support hand on the gun: toward the gun, so the gun sits in the palm.
         Vector gloveOrigin = *origins[i];
         if (gripCurl && g_Game && g_Game->m_VR)
@@ -2918,7 +2980,7 @@ bool BmVrGloves::DrawForEye(
         // The off glove's wrist at its controller pose (hand HUD transform).
         float hudR0[3][3];
         Vector hudT0;
-        const bool hudWrist0 = i == 0 && !lefty && OffWristFrame(hand.asset, hand.palette, world, hudR0, hudT0);
+        const bool hudWrist0 = i == 0 && !lefty && GloveWristFrame(hand.asset, hand.palette, world, hudR0, hudT0);
         if (hudWrist0)
         {
             Vector cf, cr, cu;
@@ -3482,28 +3544,16 @@ bool BmVrGloves::DrawForEye(
         {
             float R1[3][3];
             Vector t1;
-            if (OffWristFrame(hand.asset, hand.palette, world, R1, t1))
-                SetOffHandHudXform(hudR0, hudT0, R1, t1);
+            if (GloveWristFrame(hand.asset, hand.palette, world, R1, t1))
+                SetHandXform(g_VrOffHandHudXform, hudR0, hudT0, R1, t1);
         }
         // Left-handed mode: reflect the glove across its controller's own
         // vertical plane (through the controller, normal = its right axis).
         if (lefty)
         {
-            Vector cf, cr, cu;
-            QAngle::AngleVectors(*angles[i], &cf, &cr, &cu);
-            const Vector& p = *origins[i];
-            const float n[3] = { cr.x, cr.y, cr.z };
-            const float pd = p.Dot(cr);
-            VrHandMatrix4 mirror;
-            for (int c = 0; c < 3; ++c)
-                for (int r = 0; r < 3; ++r)
-                    mirror.m[c * 4 + r] = (r == c ? 1.f : 0.f) - 2.f * n[r] * n[c];
-            for (int r = 0; r < 3; ++r)
-                mirror.m[12 + r] = 2.f * pd * n[r];
-            mirror.m[3] = mirror.m[7] = mirror.m[11] = 0.f;
-            mirror.m[15] = 1.f;
-            world = VrHandMath::Multiply(mirror, world);
+            world = VrHandMath::Multiply(ControllerMirror(*origins[i], *angles[i]), world);
         }
+        NoteHandOnController(i, hand.asset, hand.palette, &world, *origins[i], *angles[i], sourceUnitsPerMeter, scale);
         // HEVR: final rendered glove wrist (after rung, pin, reload, mirror).
         // Prefer visible glove over a possibly stale snapshot of a gun wrist.
         if (nativeBody && stereoEye == 1)
@@ -3635,6 +3685,8 @@ bool BmVrGloves::DrawForEye(
             if (EngineOffHand::DrawnRecently(rightHand ? 1 : 0))
             {
                 NoteHandDrawSource(rightHand ? 1 : 0, true);
+                // On the wrist the game drew, where it is fresh (else the glove's, set above).
+                NoteHandOnController(i, hand.asset, hand.palette, nullptr, *origins[i], *angles[i], sourceUnitsPerMeter, scale);
                 // The HUD on the hand the game drew (user 2026-12-06: it
                 // wobbled against it when turning the controller). Not on the
                 // two-hand grip of a long gun: its HUD is on the gun.
@@ -3870,6 +3922,7 @@ bool BmVrGloves::DrawForEye(
 
 VrGloveRungXform g_VrGloveRungXform[2];
 VrGloveRungXform g_VrOffHandHudXform;
+VrGloveRungXform g_VrHandOnController[2];
 
 void VrHands_UpdatePalmLight(int hand, const Vector& pos)
 {

@@ -5,6 +5,7 @@
 #include "game.h"
 #include "vr_controller_models.h"
 #include "vr_gdi_canvas.h"
+#include "vr_hands.h"
 #include "vr_holo_look.h"
 #include "vr_mag_reload.h"
 
@@ -30,9 +31,8 @@ namespace
     // (a new game). Names, not numbers, so new hints never shift old counts.
     constexpr int kHintCount = static_cast<int>(VR::UsageHint::Count);
     const char* const kUsageHintNames[] = {
-        "ChargingHandle", "RackSlide", "Pump", "FlickClose", "TiltDump", "CarryThrow", "MountedFire",
-        "GrabMag", "GrabShell", "GrabRocket", "GrabLoader", "EjectMag", "InsertMag", "GrenadeThrow",
-        "DrawString", "BothHands",
+        "FlickClose", "TiltDump", "MountedFire", "GrabMag", "GrabShell", "GrabRocket", "GrabLoader", "EjectMag",
+        "GrenadeThrow", "BothHands",
     };
     static_assert(sizeof(kUsageHintNames) / sizeof(kUsageHintNames[0]) == kHintCount, "a name for every usage hint");
     struct HintMemory
@@ -128,7 +128,7 @@ namespace
 
     // The look is the weapon wheel's (vr_holo_look, user 2026-12-25): its dark glass, outline, colours, scanlines and
     // tape effects, on a panel with sharp corners, with glowing text and one straight line to the button. From
-    // Half-Life: Alyx's hints: the times of the flicker (kPanelOn, kTextOn, kOff) and how the controller glows towards
+    // Half-Life: Alyx's hints: the times of its going (kOff) and how the controller glows towards
     // its edges, both written anew here (allowed by the user 2026-12-25). None of Valve's code, shaders, textures,
     // fonts or other files are in the mod, and none may be copied in.
     // Coordinates in kUnit game units. c.z = mode:
@@ -193,8 +193,7 @@ float4 main(PS_IN i) : COLOR0
             float sweepY = (frac(i.b.w * 0.85) * 2.4 - 1.2) * i.b.y * 1.5;
             o = Glass(Box(at, i.b.xy), Box(at + side, i.b.xy), Box(at - side, i.b.xy), 0.011, at.y - sweepY, hover, i.b.w, base, hot);
         }
-        // The flicker at half strength on the letters, for reading.
-        o.rgb *= Level(p.y) * (mode > 0.5 ? 0.5 + 0.5 / gTime.y : 1.0);
+        o.rgb *= Level(p.y);
         return o * i.b.z;
     }
     return o * gHint.x;
@@ -456,22 +455,10 @@ float4 main(PS_IN i) : COLOR0
     }
     float Smooth(float x) { x = std::clamp(x, 0.f, 1.f); return x * x * (3.f - 2.f * x); }
 
-    // How the panel and then its text come on, and how both go: Alyx's flicker (world_hint.css). Time 0..1, opacity.
+    // How it goes: Alyx's (world_hint.css). Time 0..1, opacity. It comes on and flickers as the reload guides do
+    // (holo::BulbStart, GuideFlicker; user 2026-12-25: Alyx's own was too much).
     struct Key { float at, a; };
-    constexpr Key kPanelOn[] = { { 0.1f, 0.f }, { 0.11f, 0.3f }, { 0.25f, 0.3f }, { 0.26f, 0.1f }, { 0.31f, 0.4f }, { 0.4f, 0.2f },
-        { 0.51f, 0.5f }, { 0.64f, 0.f }, { 0.78f, 0.6f }, { 0.83f, 0.1f }, { 0.84f, 0.7f }, { 0.89f, 0.f }, { 0.94f, 0.6f }, { 1.f, 1.f } };
-    constexpr Key kTextOn[] = { { 0.5f, 0.f }, { 0.51f, 0.3f }, { 0.56f, 0.f }, { 0.61f, 0.4f }, { 0.69f, 0.f }, { 0.71f, 0.5f },
-        { 0.74f, 0.f }, { 0.78f, 0.6f }, { 0.83f, 0.1f }, { 0.84f, 0.7f }, { 0.89f, 0.f }, { 0.94f, 0.6f }, { 1.f, 1.f } };
     constexpr Key kOff[] = { { 0.1f, 1.f }, { 0.11f, 0.3f }, { 0.35f, 0.4f }, { 0.51f, 0.2f }, { 0.64f, 0.f } };
-    // While it is up its light keeps wavering, panel, line and controller together: smooth, mostly 2-14 Hz, about 16 %
-    // either way, as measured in Alyx's (user 2026-12-25). Always, unlike the tape effects.
-    float Flicker(float t)
-    {
-        float k = 1.f;
-        for (const float hz : { 1.1f, 3.1f, 6.7f, 12.3f, 14.2f })
-            k += 0.1f * std::sin(6.2831853f * hz * t + hz * hz);
-        return std::clamp(k, 0.65f, 1.3f);
-    }
     template <size_t N>
     float Opacity(const Key (&k)[N], float t)
     {
@@ -577,6 +564,51 @@ float4 main(PS_IN i) : COLOR0
         bmvr::holo::Tape tape;
     };
     Placed g_Placed;
+
+    // Where the line from `end` to `at` meets the outline of a controller as the head sees it (the same point for both
+    // eyes), a little short of it; without a model, `reach` from its middle. False = `end` is over the controller.
+    bool EdgeTowards(const ctlmodel::HoloMesh* mesh, const Vector& origin, const Vector axes[3], const Vector& at, float reach,
+        const Vector& end, const Vector& head, const Facing& f, Vector& out)
+    {
+        const Vector way = end - at, toAt = at - head;
+        const float dist = toAt.Length();
+        if (dist < 1.f)
+            return false;
+        const Vector ahead = toAt * (1.f / dist);
+        // On the plane through `at` that faces the head: u along the line, v across it.
+        const float x = way.Dot(f.right), y = way.Dot(f.up), len = std::sqrt(x * x + y * y);
+        if (len < 0.01f)
+            return false;
+        const Vector u = (f.right * x + f.up * y) * (1.f / len), v = (f.up * x - f.right * y) * (1.f / len);
+        float edge = mesh ? 0.f : reach;
+        if (mesh)
+        {
+            static thread_local std::vector<std::pair<float, float>> s_at;
+            s_at.resize(mesh->verts.size());
+            for (size_t i = 0; i < s_at.size(); ++i)
+            {
+                const float* p = mesh->verts[i].p;
+                const Vector d = origin + axes[0] * p[0] + axes[1] * p[1] + axes[2] * p[2] - at;
+                const float k = dist / (std::max)(dist + d.Dot(ahead), 1.f);
+                s_at[i] = { d.Dot(u) * k, d.Dot(v) * k };
+            }
+            for (size_t i = 0; i + 2 < mesh->indices.size(); i += 3)
+                for (int e = 0; e < 3; ++e)
+                {
+                    const auto& a = s_at[mesh->indices[i + e]];
+                    const auto& b = s_at[mesh->indices[i + (e + 1) % 3]];
+                    if ((a.second > 0.f) != (b.second > 0.f))
+                        edge = (std::max)(edge, a.first + (b.first - a.first) * a.second / (a.second - b.second));
+                }
+        }
+        edge += 0.15f;
+        // Back onto the line itself.
+        const float below = way.Dot(u) * dist - edge * way.Dot(ahead), k = below > 0.f ? edge * dist / below : 1.f;
+        if (k >= 0.97f)
+            return false;
+        out = at + way * k;
+        return true;
+    }
 }
 
 void VR::ResetUsageHints(const char* why)
@@ -614,8 +646,6 @@ bool VR::ShowUsageHint(UsageHint id, const char* text, int maxPerStart, const ch
     char group[32];
     if (id == UsageHint::GrenadeThrow)
         strncpy_s(group, "grenade", _TRUNCATE);
-    else if (id == UsageHint::CarryThrow)
-        strncpy_s(group, "carry", _TRUNCATE);
     else if (id == UsageHint::MountedFire)
         strncpy_s(group, "mounted", _TRUNCATE);
     else
@@ -664,8 +694,6 @@ bool VR::StartWorldHint(UsageHint id, const char* text, const char* detail, bool
     h.maxSec = 15.f;
     switch (id)
     {
-    case UsageHint::ChargingHandle: case UsageHint::RackSlide: case UsageHint::Pump: case UsageHint::DrawString:
-    case UsageHint::InsertMag:
     case UsageHint::GrabMag: case UsageHint::GrabShell: case UsageHint::GrabRocket: case UsageHint::GrabLoader:
         h.f.target[0] = { true, off, ctlmodel::kGrip };
         break;
@@ -675,7 +703,7 @@ bool VR::StartWorldHint(UsageHint id, const char* text, const char* detail, bool
     case UsageHint::GrenadeThrow:
         button(bmvr::BindAction::Fire, ctlmodel::kTrigger);
         break;
-    case UsageHint::MountedFire: case UsageHint::CarryThrow:
+    case UsageHint::MountedFire:
         button(bmvr::BindAction::Fire, ctlmodel::kTrigger);
         h.maxSec = 8.f;
         break;
@@ -721,12 +749,9 @@ bool VR::UsageHintDone(UsageHint id, int weapon, float age, bool& pressed) const
         return true;
     switch (id)
     {
-    case UsageHint::ChargingHandle: case UsageHint::RackSlide: case UsageHint::Pump: case UsageHint::DrawString:
-        return !g_NeedRack.load();
     case UsageHint::GrabMag: case UsageHint::GrabShell: case UsageHint::GrabRocket: case UsageHint::GrabLoader:
         return !m_AmmoGrabReady;
     case UsageHint::EjectMag: return state != kDry;
-    case UsageHint::InsertMag: return state != kInHand;
     case UsageHint::TiltDump: return g_357EjectTick.load() != 0;
     case UsageHint::FlickClose: return state == kLoaded;
     default: return false;
@@ -744,10 +769,9 @@ void VR::UpdateWorldHint()
     {
         s_test = test;
         static const char* const kText[kHintCount][2] = {
-            { "PULL THE CHARGING HANDLE" }, { "RACK THE SLIDE" }, { "PUMP IT" }, { "FLICK TO CLOSE" }, { "TILT UP TO DUMP" },
-            { "THROW" }, { "PRESS TRIGGER TO FIRE" }, { "GRAB A MAGAZINE" }, { "GRAB A SHELL" }, { "GRAB A ROCKET" },
-            { "GRAB A SPEED LOADER" }, { "PRESS A TO EJECT MAGAZINE" }, { "PUSH IT UP INTO THE GRIP" },
-            { "HOLD TRIGGER, LET GO TO THROW" }, { "PULL THE HANDLE BACK" },
+            { "FLICK TO CLOSE" }, { "TILT UP TO DUMP" }, { "PRESS TRIGGER TO FIRE" }, { "MAGAZINES AT LEFT HIP" },
+            { "SHELLS AT LEFT HIP" }, { "ROCKETS AT LEFT HIP" }, { "SPEED LOADERS AT LEFT HIP" },
+            { "PRESS A TO EJECT MAGAZINE" }, { "HOLD TRIGGER, LET GO TO THROW" },
             { "TOO HEAVY FOR ONE HAND", "PUT THE WEAPON AWAY, USE BOTH HANDS" },
         };
         if (test == kHintCount + 1)
@@ -864,6 +888,14 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
             s.axes[k] = (hf * a.x + hr * a.y + hu * a.z) * m_VRScale;
         }
         s.origin = hands.pos[t.hand];
+        // In the hand as it is drawn (on the gun, a handle, a prop), not where the real one is (user 2026-12-25).
+        const VrGloveRungXform& on = g_VrHandOnController[(t.hand == 1) != bmvr::g_LeftHanded ? 1 : 0];
+        if (on.valid)
+        {
+            s.origin = on.Point(s.origin);
+            for (Vector& a : s.axes)
+                a = on.Dir(a);
+        }
         if (models && models->hand[t.hand].ok && models->hand[t.hand].gripKnown && !models->hand[t.hand].holo.indices.empty())
             s.model = &models->hand[t.hand];
         Vector p;
@@ -938,9 +970,9 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
     const Facing face(plate, head, upHint);
 
     bmvr::holo::Tape tape = at.tape;
-    tape.time[1] *= Flicker(f.seconds);
+    tape.time[1] = bmvr::holo::GuideFlicker(f.seconds);
     tape.time[2] = open;
-    const float off = Opacity(kOff, 1.f - f.fade), shows = Opacity(kPanelOn, f.age / 0.3f) * off;
+    const float off = Opacity(kOff, 1.f - f.fade), shows = bmvr::holo::BulbStart(f.age) * off;
     float proj[4];
     ep.ShaderScale(proj);
     bmvr::holo::SetGlowState(device);
@@ -1038,7 +1070,11 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
         const Shown& s = shown[i];
         const Facing sf(s.at, head, upHint);
         const Vector end = plate + face.up * ((s.at - plate).Dot(face.up) > 0.f ? halfH * size : -halfH * size);
-        b.Line(s.at, end, head, 0.2f * kUnit, kUnit);
+        Vector from = s.at;
+        // No button to press: only up to the controller's edge as seen (user 2026-12-25), not into it.
+        if (s.part < 0 && !EdgeTowards(s.model ? &s.model->holo : nullptr, s.origin, s.axes, s.at, s.reach, end, head, sf, from))
+            continue;
+        b.Line(from, end, head, 0.2f * kUnit, kUnit);
         if (s.part >= 0)
         {
             // Without a model to light up there is only this at the button's usual place.
@@ -1049,7 +1085,7 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
     const float halo = 0.4f * unit;
     b.Flat(plate, face, halfW * size + halo, halfH * size + halo, unit, 0.f, panel);
     const UINT shapes = static_cast<UINT>(b.v.size());
-    const float text[4] = { panel[0], panel[1], Opacity(kTextOn, f.age / 0.4f) * off, f.age };
+    const float text[4] = { panel[0], panel[1], shows, f.age };
     b.Flat(plate, face, textW * size, textH * size, unit, 1.f, text);
 
     g_HintShaders.Bind(device);

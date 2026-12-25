@@ -47,6 +47,9 @@ extern VrGloveRungXform g_VrGloveRungXform[2];
 // hand on a bolt): the hand HUD rides it (user 2026-12-02: it stayed at the
 // controller while racking). Right-handed mode only; includes the rung turn.
 extern VrGloveRungXform g_VrOffHandHudXform;
+// Each hand as drawn this eye (0 = the off hand, 1 = the gun hand; the gun's own hand, the game's or the glove) against
+// the empty hand at its controller: what a controller lying in the drawn hand takes (vr_world_hints.cpp).
+extern VrGloveRungXform g_VrHandOnController[2];
 
 // BM hybrid gloves: L4D2VR GLB + summary-curl mechanism only.
 // No ValveBiped VM-pose, magazine interaction, or world-model pose relay.

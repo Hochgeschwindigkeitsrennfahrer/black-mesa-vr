@@ -76,4 +76,9 @@ namespace bmvr::holo
         IDirect3DVertexShader9* m_Vs = nullptr;
         IDirect3DPixelShader9* m_Ps = nullptr;
     };
+
+    // The reload guides' light (vr_hand_renderer_d3d9.cpp), also the usage hints': how one comes on, like an old bulb
+    // (a few flickers, full by 0.4 s), and its faint flicker while it is up (the guides' shader has the same).
+    float BulbStart(float sinceOn);
+    float GuideFlicker(float seconds);
 }
