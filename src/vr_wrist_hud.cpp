@@ -328,34 +328,72 @@ float4 main(PS_IN i) : COLOR0
         g_Up[role] = OnEnd(was * (1.f - t) + world * t, at);
     }
 
+    // The arcs: how far out they lie along `palm` and `thumb`, units. 0.88: a bit smaller than first made (user 2026-12-25), still
+    // outside the glove.
+    constexpr float kMargin = 1.1f;   // round the arm, a little wider than the glove
+    constexpr float kArcsSize = 0.88f;
+    float ArcsPalm(const VrDrawnWrist& at) { return kArcsSize * (at.halfPalm * kMargin + 0.05f * at.hand); }
+    float ArcsThumb(const VrDrawnWrist& at) { return kArcsSize * (at.halfThumb * kMargin + 0.05f * at.hand); }
+
+    // Wrists side by side (a pistol in both hands): the arc of each that faces the other one goes, the outer two hold both
+    // (user 2026-12-25). An arc shows what its twin does, so nothing is lost.
+    struct ArcSides
+    {
+        float seen[2] = { 1.f, 1.f };   // at the back of the hand, at the palm
+        int facing = 1;
+    } g_Sides[2];
+    void StepSides(const VrDrawnWrist& off, const VrDrawnWrist& gun, bool both, float dt)
+    {
+        constexpr float kNear = 1.5f, kGone = 0.5f, kFadeSec = 0.08f;   // units between the two where it begins, and where it is gone
+        const VrDrawnWrist* const at[2] = { &off, &gun };
+        Vector way = both ? gun.centre - off.centre : Vector(0.f, 0.f, 0.f);
+        const float apart = VectorNormalize(way);
+        float room = apart;
+        for (int i = 0; both && i < 2; ++i)
+        {
+            const float p = way.Dot(at[i]->palm) * ArcsPalm(*at[i]), t = way.Dot(at[i]->thumb) * ArcsThumb(*at[i]);
+            room -= std::sqrt(p * p + t * t);
+        }
+        const float gone = both && apart > 0.01f ? std::clamp((kNear - room) / (kNear - kGone), 0.f, 1.f) : 0.f;
+        const float ease = 1.f - std::exp(-std::clamp(dt, 0.f, 0.1f) / kFadeSec);
+        for (int i = 0; i < 2; ++i)
+        {
+            ArcSides& s = g_Sides[i];
+            if (both)
+                if (const float to = way.Dot(at[i]->palm) * (i ? -1.f : 1.f); std::fabs(to) > 0.12f)   // neither: as it was
+                    s.facing = to > 0.f ? 1 : 0;
+            for (int k = 0; k < 2; ++k)
+                s.seen[k] += ((k == s.facing ? 1.f - gone : 1.f) - s.seen[k]) * ease;
+        }
+    }
+
     // The readout at the end of a wrist, with room for w x h, and what its look has round it. All of it lies on the end of the
     // arm and goes with it; the numbers do not turn with a twist, `level` stays up. gauge: 0..1; outer: the second one, -1 =
     // none; low: in red.
-    Readout AtWrist(WristLook look, const VR::EyeProjection& ep, const Vector& head, const VrDrawnWrist& at, const Vector& level, float w,
+    Readout AtWrist(WristLook look, const VR::EyeProjection& ep, const Vector& head, const VrDrawnWrist& at, const ArcSides& sides, const Vector& level, float w,
         float h, float gauge, float outer, bool low)
     {
-        constexpr float kMargin = 1.1f;   // the oval round the arm, a little wider than the glove
         const float ax = at.halfThumb * kMargin, ay = at.halfPalm * kMargin;
         const Vector end = at.centre + at.out * (0.045f * at.hand);   // closer, the uneven cut comes through the glass
-        const float size = look == kArcs ? 0.88f : 1.f;   // a bit smaller (user 2026-12-25), still outside the glove
-        const float scale = size * kRoom[look] * at.halfPalm / std::sqrt(w * w + h * h);
+        const bool arcs = look >= kArcs && look <= kArcsBand;
+        const float scale = (arcs ? kArcsSize : 1.f) * kRoom[look] * at.halfPalm / std::sqrt(w * w + h * h);
         Vector face = head - end;
         VectorNormalize(face);
         const Vector up = OnEnd(level, at), right = CrossProduct(up, at.out), mid = end + at.out * (0.02f * at.hand);
         Readout r{ ep, mid, right, up, w, h, scale, 1.f, {}, {}, {} };
-        const bool arcs = look >= kArcs && look <= kArcsBand;
         const float red = low ? 1.f : 0.f, style = arcs ? static_cast<float>(look - kArcs) : 0.f;
-        auto vert = [&](const Vector& p, const float (&a)[4], float b1, float c1, float mode) {
+        auto vert = [&](const Vector& p, const float (&a)[4], float b1, float c1, float mode, float seen = 1.f) {
             const Vector d = p - ep.eye;
-            r.plain.push_back({ d.Dot(ep.right), d.Dot(ep.up), d.Dot(ep.fwd), { a[0], a[1], a[2], a[3] }, { gauge, b1, red, r.alpha },
+            r.plain.push_back({ d.Dot(ep.right), d.Dot(ep.up), d.Dot(ep.fwd), { a[0], a[1], a[2], a[3] }, { gauge, b1, red, r.alpha * seen },
                 { style, c1, mode, outer } });
         };
-        // A pane round `o`: an oval with half axes a, b along x, y in it.
-        auto pane = [&](const Vector& o, const Vector& x, const Vector& y, float a, float b, float edge, float b1, float mode) {
+        // A pane round `o`: an oval with half axes a, b along x, y in it. half: only that side of x.
+        auto pane = [&](const Vector& o, const Vector& x, const Vector& y, float a, float b, float edge, float b1, float mode, int half = 0,
+            float seen = 1.f) {
             for (const int k : { 0, 1, 2, 2, 1, 3 })
             {
-                const float u = (k & 1) ? edge : -edge, v = k < 2 ? edge : -edge;
-                vert(o + x * (u * a) + y * (v * b), { u, v, a, b }, b1, v * b / kUnit, mode);
+                const float u = (k & 1) ? (half < 0 ? 0.f : edge) : (half > 0 ? 0.f : -edge), v = k < 2 ? edge : -edge;
+                vert(o + x * (u * a) + y * (v * b), { u, v, a, b }, b1, v * b / kUnit, mode, seen);
             }
         };
         if (look == kOval)
@@ -367,7 +405,8 @@ float4 main(PS_IN i) : COLOR0
         }
         else if (arcs)
             // On the wrist, along the palm and the back of the hand; the numbers fit between them at any twist.
-            pane(end, at.palm, at.thumb, size * (ay + 0.05f * at.hand), size * (ax + 0.05f * at.hand), 1.4f, 0.f, 4.f);
+            for (const int side : { 0, 1 })
+                pane(end, at.palm, at.thumb, ArcsPalm(at), ArcsThumb(at), 1.4f, 0.f, 4.f, side ? 1 : -1, sides.seen[side]);
         else if (look == kCuff)
         {
             const float ref = std::atan2(up.Dot(at.palm) / ay, up.Dot(at.thumb) / ax) / 6.2831853f + 1.f;   // lit from the top
@@ -415,6 +454,10 @@ void VR::DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect
     constexpr float kCellH1 = 0.17f, kCellGap = 0.1f;
     const float cells = look == kCells ? kCellH1 + kCellGap : 0.f;
 
+    const bool showClip = clip >= 0 && clip <= 999, showReserve = reserve >= 0 && reserve <= 999, showSecond = secondary >= 0 && secondary <= 999;
+    const bool showHealth = off.valid && health >= 0 && health <= 200;
+    const bool showAmmo = gun.valid && !GunOutOfSight() && (showClip || showReserve || showSecond);
+
     // Once per frame, the same for both eyes.
     static holo::Tape s_tape;
     const float now = OverlaySeconds();
@@ -423,10 +466,11 @@ void VR::DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect
         s_tape.Step(now, false);
         StepUp(0, off);
         StepUp(1, gun);
+        StepSides(off, gun, showHealth && showAmmo, s_tape.dt);
     }
 
     std::vector<Readout> readouts;
-    if (off.valid && health >= 0 && health <= 200)
+    if (showHealth)
     {
         healthDrawn = true;
         const int hazards = HudHazardsForDraw();
@@ -439,7 +483,7 @@ void VR::DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect
         // Room for three places, so that it does not change its size with the numbers.
         const float w = (std::max)(1.22f * kBig + 3.f * Readout::Advance(kBig), hurtsW);
         const float h = kBig + cells + (showArmor ? kGap + kSmall + cells : 0.f) + (showAir ? kGap + kSmall : 0.f) + (hurts ? kGap + kIcon : 0.f);
-        Readout p = AtWrist(look, ep, head, off, g_Up[0], w, h, health * 0.01f, showArmor ? (std::min)(armor * 0.01f, 1.f) : -1.f, low);
+        Readout p = AtWrist(look, ep, head, off, g_Sides[0], g_Up[0], w, h, health * 0.01f, showArmor ? (std::min)(armor * 0.01f, 1.f) : -1.f, low);
         p.Line(bmvr::AcquireHudIcon(device, "hud_health_overlay.vtf"), 0.f, kBig, health, low ? kRed : bright);
         float y = kBig + kGap;
         if (cells > 0.f)
@@ -469,12 +513,11 @@ void VR::DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect
         readouts.push_back(std::move(p));
     }
 
-    const bool showClip = clip >= 0 && clip <= 999, showReserve = reserve >= 0 && reserve <= 999, showSecond = secondary >= 0 && secondary <= 999;
     // Always here, not beside the gun (user 2026-12-25). Weapons without a hand (hivehand) have no wrist to show it at: those
     // keep the panel, but a wrist missing for a moment does not bring it back.
     static float s_ammoAt = -10.f;
     ammoDrawn = now >= s_ammoAt && now - s_ammoAt < 1.f;
-    if (gun.valid && !GunOutOfSight() && (showClip || showReserve || showSecond))
+    if (showAmmo)
     {
         ammoDrawn = true;
         s_ammoAt = now;
@@ -495,7 +538,7 @@ void VR::DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect
         // The reserve, of what the player can carry of it.
         const int most = m_AmmoMost.load(std::memory_order_relaxed);
         const float spare = showReserve && most > 0 ? (std::min)(static_cast<float>(reserve) / most, 1.f) : -1.f;
-        Readout p = AtWrist(look, ep, head, gun, g_Up[1], w, h, gauge, spare, first == 0);
+        Readout p = AtWrist(look, ep, head, gun, g_Sides[1], g_Up[1], w, h, gauge, spare, first == 0);
         // Nothing left in the gun: red.
         p.Number((w - Readout::Places(first) * Readout::Advance(kBig)) * 0.5f, 0.f, kBig, first, first == 0 ? kRed : bright);
         // A cell per round where they fit.
