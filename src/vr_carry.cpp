@@ -1566,7 +1566,7 @@ bool VR::IsCarriedPart(IHandleEntity* ent) const
         return false;
     int idx[Carry::kMaxChildren + 3];
     int n = 0;
-    if (const int heavy = HeavyPropGripped())
+    if (const int heavy = HeavyPropGripped(); heavy && !m_HandTraceHeavyProp)
         idx[n++] = heavy;
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);

@@ -59,6 +59,40 @@ namespace
         Game* m_Game;
     };
 
+    void TraceSight(Game* game, const Vector& from, const Vector& to, CGameTrace& tr)
+    {
+        BrushOnlyFilter world(game);
+        Ray_t ray;
+        ray.Init(from, to);
+        tr.fraction = 1.f;
+        game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &world, &tr);
+    }
+
+    // Where the hand looks from. A controller pushed through a wall or a shut vent is past it, though the glove is drawn
+    // in front: it lit and took the items behind (player report 2026-12-25, battery in a duct of bm_c1a2a). So: as far as
+    // the hand gets from the head. The real head, not the game's eye, which stays up when the player crouches for real;
+    // that one only when the head is inside something (the ceiling of a duct).
+    Vector SightStart(Game* game, const Vector& head, const Vector& hand)
+    {
+        Vector eye = head;
+        for (int i = 0; i < 2; ++i)
+        {
+            CGameTrace tr{};
+            TraceSight(game, eye, hand, tr);
+            if (!tr.startsolid)
+            {
+                if (tr.fraction >= 1.f)
+                    return hand;
+                const Vector way = hand - eye;
+                const float len = way.Length();
+                return eye + way * std::max(tr.fraction - 1.f / std::max(len, 1.f), 0.f);   // 1 u short of it
+            }
+            if (i == 0 && !game->LocalPlayerEyePosition(eye))
+                break;
+        }
+        return hand;
+    }
+
     double NowMs()
     {
         LARGE_INTEGER t{}, f{};
@@ -491,6 +525,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         && m_Game->m_EngineTrace && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
         && !m_LadderActive.load(std::memory_order_relaxed) && body.LengthSqr() > 1.f && !m_PickupCands.empty();
     const bool satchel = SatchelHandsActive();
+    Vector head{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         // [0] the off hand (Use on its trigger), [1] the gun hand (Use only
@@ -505,6 +540,7 @@ void VR::UpdatePickupTargets(const Vector& body)
                 ang[s] = physLeft ? m_LeftControllerAngAbs : m_PhysicalRightAngAbs;
             }
         }
+        head = GetViewOrigin(body);
         const bool holding = m_GrabLatched;
         carryOk = carryOk && !holding && !m_GrabUseEntityHeld;
         eligible[0] = base && valid[0] && !m_TwoHandActive && !satchel && !(holding && m_GrabHandLeft != bmvr::g_LeftHanded);
@@ -524,7 +560,6 @@ void VR::UpdatePickupTargets(const Vector& body)
     int target[2]{};
     bool carry[2]{};
     float nearness[2]{};
-    BrushOnlyFilter world(m_Game);
     for (int s = 0; s < 2; ++s)
     {
         if (!eligible[s] || flying[s])
@@ -577,16 +612,14 @@ void VR::UpdatePickupTargets(const Vector& body)
             }
         }
         std::sort(best, best + nb, [](const Scored& a, const Scored& b) { return a.score < b.score; });
-        // The best one the hand can see (no wall between): at most four traces.
+        // The best one the hand can see (no wall between): at most four traces, and one or two for the hand itself.
+        const Vector sight = nb ? SightStart(m_Game, head, pos[s]) : pos[s];
         for (int i = 0; i < nb && i < 4; ++i)
         {
             const PickupCand& c = *best[i].c;
-            Ray_t ray;
-            ray.Init(pos[s], c.centre);
             CGameTrace tr{};
-            tr.fraction = 1.f;
-            m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &world, &tr);
-            if (!tr.startsolid && tr.fraction < 1.f && (1.f - tr.fraction) * best[i].dist > c.radius + 1.f)
+            TraceSight(m_Game, sight, c.centre, tr);
+            if (!tr.startsolid && tr.fraction < 1.f && (1.f - tr.fraction) * (c.centre - sight).Length() > c.radius + 1.f)
                 continue;
             if (!c.carry)
             {

@@ -23,6 +23,18 @@ namespace PropWeight
     // The second hand finds a place on it (a chair, a box, a plank; not a can or a map's own piece, a power plug).
     bool RoomForTwo(const char* model, const V3& size);
 
+    // Something in the other hand (that hand, a weapon) against the held thing: pressed on it, that arm is a spring too, so
+    // the two share the way.
+    struct Touch
+    {
+        V3 at;                // the place on it, in the hold's own frame
+        V3 where;             // ... where that was (`want`'s space, as `into` and `hit`)
+        V3 into;              // the way it presses, length 1
+        float depth = 0.f;    // how far past that the other hand would be, had it not stopped there
+        V3 hit;               // the blow of a new contact (kg u/s), for one Step
+        bool on = false;
+    };
+
     // One thing on a hand (or between two): it hangs on the arm's strength. It sags, comes along late when it is swung,
     // goes up slower than down, and tips toward its heavy end as far as the wrist cannot hold it.
     struct Load
@@ -31,6 +43,7 @@ namespace PropWeight
         V3 centre;            // the thing's middle, from what holds it (`want`'s frame)
         V3 size;
         float apart = 0.f;    // two hands: how far from each other (units), 0 = one hand
+        Touch touch;
     };
     class Swing
     {

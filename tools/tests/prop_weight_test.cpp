@@ -231,6 +231,64 @@ int main(int argc, char** argv)
         Check(most < 1.3f * tremble, "a barrel held at its side turns no more than the hand trembles (times)", most / tremble);
         Check(off < 0.5f, "... and stays in the hand, off by at most", off);
     }
+    // The other hand (or its weapon) against it, 6 units past where its side is: both give way, nothing trembles, and it
+    // comes back when that hand is gone. Then a full swing with a crowbar.
+    for (const float dt : { 1.f / 72.f, 1.f / 90.f, 1.f / 144.f })
+        for (const float kg : { 0.15f, 0.4f, 1.f, 4.5f, 12.f })
+        {
+            char what[96];
+            const float reach = kg < 1.f ? 2.f : 9.f;   // the side pressed is this far from the hand
+            const Load free_ = Of(kg, { 0, 0, kg < 1.f ? 1.f : 6.f }, kg < 1.f ? V3{ 3, 3, 5 } : V3{ 18, 18, 24 });
+            const V3 side{ reach, 0, kg < 1.f ? 1.f : 6.f };
+            Swing s;
+            s.Reset(Place({}));
+            M34 at = Place({});
+            float t = 0.f;
+            for (; t < 1.5f; t += dt)
+                at = s.Step(Place({}), free_, dt);
+            const float x0 = at.Point(side).x, stop = x0 - 6.f;
+            float lo = 1e9f, hi = -1e9f;
+            for (t = 0.f; t < 1.5f; t += dt)
+            {
+                Load l = free_;
+                const float depth = at.Point(side).x - stop * std::fmin(t / 0.15f, 1.f) - x0 * (1.f - std::fmin(t / 0.15f, 1.f));
+                l.touch.on = depth > 0.f;
+                l.touch.at = side;
+                l.touch.where = at.Point(side);
+                l.touch.into = { -1, 0, 0 };
+                l.touch.depth = depth;
+                at = s.Step(Place({}), l, dt);
+                if (t > 0.8f)
+                {
+                    lo = std::fmin(lo, at.Point(side).x);
+                    hi = std::fmax(hi, at.Point(side).x);
+                }
+            }
+            std::snprintf(what, sizeof(what), "%.2f kg pressed 6 u at %.0f fps: gives way", kg, 1.f / dt);
+            Check(x0 - hi > 1.5f && x0 - lo < 6.01f, what, x0 - 0.5f * (lo + hi));
+            Check(hi - lo < (kg > 10.f ? 0.1f : 0.05f), "... and lies still", hi - lo);
+            for (t = 0.f; t < 0.6f; t += dt)
+                at = s.Step(Place({}), free_, dt);
+            Check(std::fabs(at.Point(side).x - x0) < (kg > 10.f ? 1.2f : 0.3f), "... back 0.6 s after", at.Point(side).x - x0);
+            float most = 0.f, turn = 0.f;
+            for (int i = 0; i * dt < 0.8f; ++i)
+            {
+                Load l = free_;
+                if (i == 0)
+                {
+                    l.touch.on = true;
+                    l.touch.at = side;
+                    l.touch.where = at.Point(side);
+                    l.touch.into = { -1, 0, 0 };
+                    l.touch.hit = V3{ -1, 0, 0 } * (1.2f * kg * 8.f / (kg + 8.f) * 600.f);
+                }
+                at = s.Step(Place({}), l, dt);
+                most = std::fmax(most, Len(at.Origin()));
+                turn = std::fmax(turn, Deg(at, Place({})));
+            }
+            Check(most > 0.3f && most < 7.f && turn < 40.f, "... a crowbar's blow moves it", most);
+            Check(std::fabs(at.Point(side).x - x0) < (kg > 10.f ? 1.f : 0.4f), "... and it is back 0.8 s after", at.Point(side).x - x0);
+        }
     std::printf(g_Bad ? "%d BAD\n" : "all ok\n", g_Bad);
     return g_Bad ? 1 : 0;
 }
