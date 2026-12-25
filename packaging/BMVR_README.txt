@@ -8,7 +8,8 @@ Full guide, screenshots and bug tracker:
 
 1) What you need
 ----------------
-- Black Mesa on Steam, up to date on the default branch (no beta).
+- Black Mesa on Steam, up to date: the normal version or the public
+  beta, both work.
   On Linux, use the Proton version of the game, not a native build.
 - A PC VR headset with an OpenXR runtime: SteamVR, Meta Link,
   Virtual Desktop (VDXR), WMR and others.
@@ -25,9 +26,11 @@ Full guide, screenshots and bug tracker:
      bin\d3d9.dll
      bin\thirdparty\dxvk-windows-x86\d3d9.dll
 3. Steam -> Black Mesa -> Properties -> Launch Options:
-     -heapsize 524288 -processheap -high -novid -windowed -enabledxvk
+     -high -novid -windowed -enabledxvk
    -enabledxvk makes the game load the mod whatever renderer its video
-   menu shows. The game's new menu works well in VR now, so -oldgameui is
+   menu shows. If your launch options still have
+   -heapsize 524288 -processheap from an earlier release, remove them:
+   they only reserve memory the game never uses. The game's new menu works well in VR now, so -oldgameui is
    no longer needed. If you run into a problem in the game, we may ask you
    to check whether it also happens with -oldgameui added (the classic
    menu); bmvr_log.txt records which menu was used.
@@ -51,6 +54,14 @@ Full guide, screenshots and bug tracker:
 Blue Shift: subscribe to Black Mesa: Blue Shift on the Steam Workshop,
 start Black Mesa as usual and pick Blue Shift in the game's addon list; the
 game restarts into it in VR. No extra install or launch options.
+
+Optional launcher (Windows, separate download BMVR-Launcher-<version>.zip on
+the release page, not in this zip): BMVR-Launcher.exe next to bms.exe checks the
+setup (DLL copies, launch options, OpenXR runtime), starts the game, keeps
+the frame times of past sessions, sets the render scale and exports a bug
+report zip. It tells you when a new release is out but never downloads or
+installs anything: get the zip from GitHub and update as below. You never
+need it to play.
 
 Updating: copy the new files over the old install the same way. The zip
 has no VR\config.txt, so your settings are kept: that file holds only what
@@ -78,7 +89,8 @@ Grab gestures: reach behind a shoulder, to a hip or (left hand) to your
 forehead and squeeze grip. By default the right hand draws the crowbar
 (right shoulder), pistol (right hip) and MP5 (left hip); the left hand
 quick saves (left shoulder), takes ammo (left hip) and toggles the
-flashlight (forehead).
+flashlight (forehead). The left hip and left shoulder are Dynamic: a short
+grip draws the weapon there, holding grip puts the one in your hand there.
 
 Menus: point the right controller at them and pull the trigger or press
 Cross (A). Circle (B) or Triangle (Y) goes back a page.
@@ -91,6 +103,17 @@ Every button and gesture can be changed in the VR settings panel.
 Hold Triangle (Y) for about half a second, or click VR SETTINGS on the
 pause menu. Tabs: General, Hands & Weapons, Gestures, Controls, Graphics, Debug.
 Most changes apply right away and are saved into VR\config.txt.
+
+Good to know:
+- Trains and trams turn your view with them in corners. If you are
+  sensitive to motion sickness, turn that off: General -> View ->
+  Trains turn the view. Cutscene cameras move the view is next to it.
+- Gun feel (Hands & Weapons) sets gun weight, recoil and bullet spread:
+  Light, Standard (default), Heavy or Legacy. Gun interaction sets how
+  much of a reload you do by hand.
+- Doors, valves, levers and buttons work by hand, and the Use button
+  no longer works on them. If you can't reach one, set it to Both
+  under General (Physical interactions, Betas for doors).
 
 Graphics tips:
 - Foveated rendering: Eye-tracked (default). It falls back to the lens

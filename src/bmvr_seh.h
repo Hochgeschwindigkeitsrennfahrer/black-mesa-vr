@@ -38,4 +38,11 @@ namespace bmvr::seh
 
     // True when [p, p + size) is committed readable memory. No fault, no SEH.
     bool IsReadable(const void* p, size_t size);
+
+    // Copies size bytes from src, false when a read faults (dst then holds
+    // what was read so far). Use instead of std::memcpy inside BMVR_TRY:
+    // clang treats an inlined memcpy as unable to fault and moves it out of
+    // the guarded region (2026-12-17: reload crash in StudioHdrMatchesModel
+    // with the try-state already -1). Out of line, byte-wise volatile reads.
+    bool CopyGuarded(void* dst, const void* src, size_t size);
 }

@@ -574,6 +574,8 @@ namespace dxvk {
       if (!pPresentationParameters->Windowed)
         ActivateFocusWindow(hFocusWindow ? hFocusWindow : pPresentationParameters->hDeviceWindow);
 
+      device->BmvrSetUiDevice(pPresentationParameters->BackBufferWidth == 1 && pPresentationParameters->BackBufferHeight == 1);
+
       hr = device->InitialReset(pPresentationParameters, pFullscreenDisplayMode);
 
       if (unlikely(FAILED(hr)))

@@ -28,16 +28,22 @@ class Hooks;
 
 inline class Game* g_Game = nullptr;
 
+// Entities with an edict: indices 1..kMaxEdicts-1. Black Mesa has more than the SDK's 2048 (a locker button at 2324 on
+// Azure Sheep Reborn's first map, 2026-12-23): scans up to 2048 missed valves, levers and buttons on big maps.
+constexpr int kMaxEdicts = 4096;
+
 class Game
 {
 public:
     IClientEntityList* m_ClientEntityList = nullptr;
     IEngineTrace* m_EngineTrace = nullptr;
+    IEngineTrace* m_EngineTraceServer = nullptr;   // server entities (VR::TraceRayProps: ragdoll props); may be null
     IEngineClient* m_EngineClient = nullptr;
     IEngineVGui* m_EngineVGui = nullptr;
     IMaterialSystem* m_MaterialSystem = nullptr;
     IModelInfo* m_ModelInfo = nullptr;
     IModelRender* m_ModelRender = nullptr;
+    void* m_RenderView = nullptr;   // IVRenderView ("VEngineRenderView014"), slots in offsets.h
     IInput* m_VguiInput = nullptr;
     ISurface* m_VguiSurface = nullptr;
     void* m_EngineSound = nullptr;
@@ -76,6 +82,11 @@ public:
     // not holding a pickup.
     C_BaseEntity* LocalPlayerUseEntity();
     C_BaseEntity* ResolveEntityFromHandle(uint32_t handle);
+    // Client entity index of an EHANDLE (0 = none). Every handle -> index
+    // lookup goes through here (entry mask, stale-handle fallback scan).
+    int ClientIndexFromHandle(uint32_t handle);
+    // m_hActiveWeapon of the local player (0 = none / unreadable).
+    uint32_t ActiveWeaponHandle();
     C_BaseEntity* GetActiveWeaponEntity();
     C_BaseEntity* GetViewModelEntity();
     bool GetEntityAttachment(C_BaseEntity* entity, const char* name, Vector& origin, QAngle& angles);
@@ -88,12 +99,24 @@ public:
     const char* PumpHalfSound(bool forward);
     void ScanWristHudNetVars();
     bool ReadWristHudValues(int& health, int& armor, int& clip, int& reserve, int& secondary, int& air);
+    // Hazards the player was hurt by in the last few seconds, as the flat HUD's damage
+    // icons (CHudDamageType): HazardBit flags, 0 = none. Fed by the game's TakeDamage user
+    // message (our own hook next to the game's, installed on first use).
+    enum HazardBit : int
+    {
+        kHazardBurn = 1 << 0, kHazardFreeze = 1 << 1, kHazardShock = 1 << 2, kHazardPoison = 1 << 3,
+        kHazardRadiation = 1 << 4,
+        kHazardCount = 5
+    };
+    int RecentHazardMask();
     // False only when m_bWearingSuit resolved and reads 0 (pre-HEV intro).
     bool LocalPlayerHasSuit();
     // Local player m_hViewEntity is set (a point_viewcontrol camera has the
     // view; death, view punch and shakes never set it). False when it cannot
     // be read (offset not found, no player).
     bool ReadLocalPlayerViewEntitySet(bool& set);
+    // Its handle, 0 when none is set.
+    bool ReadLocalPlayerViewEntity(unsigned int& handle);
     // True only when m_bZooming resolved and reads 1 (crossbow scope).
     bool LocalPlayerZooming();
     // -1 if the netvar is missing/retired, otherwise 0 or 1.
@@ -101,8 +124,19 @@ public:
     // MOVETYPE_* of the local player (9 = ladder), -1 when unavailable.
     int LocalPlayerMoveType();
     int LocalPlayerFlags();
+    // Network class name of what the local player stands on ("" = world/none), nullptr = unknown
+    // (m_hGroundEntity not found). Tells train controls (standing on an entity) from a game_ui
+    // (standing on the world): both set FL_ONTRAIN.
+    const char* LocalPlayerGroundNetworkName();
+    // Entity index of what the local player stands on: 0 = the world or
+    // nothing (in the air), -1 = unknown (m_hGroundEntity not found).
+    int LocalPlayerGroundIndex();
     int LocalPlayerWaterLevel();
     bool LocalPlayerAbsOrigin(Vector& out);
+    // The game's own eye (C_BasePlayer::EyePosition = origin + view offset,
+    // ducked when crouched): where the server's melee/use traces start. Not
+    // the VR head (physical crouch keeps the view higher than this).
+    bool LocalPlayerEyePosition(Vector& out);
     // m_vecVelocity of the local player: its own movement, without what a
     // parent (intro tram) or pusher carries. False = unreadable.
     bool LocalPlayerVelocity(Vector& out);
@@ -111,6 +145,13 @@ public:
     int CollectLadders(Vector* bottoms, Vector* tops, int maxLadders);
     // gpGlobals->interval_per_tick (seconds), 0.015 when unreadable.
     float TickInterval();
+    // Client gpGlobals->curtime (seconds), -1 when unreadable.
+    float ClientCurTime();
+    // The client entity's bone-to-world matrices (3x4 rows, kMaxStudioBones of
+    // them) as the game draws it: its renderable's SetupBones (offsets.h), only
+    // while that slot holds C_BaseAnimating's. False: not an animating model,
+    // or it failed.
+    bool ClientSetupBones(const void* clientEnt, float (*out)[12]);
     // Entity indexes of the props mounted guns turn (50cal / TOW model; the
     // func_50cal / func_tow itself is a brush with no model of its own).
     // Rescanned at most once a second.
@@ -131,6 +172,8 @@ public:
     // EF_NODRAW; -1 otherwise. Fills its abs origin (may be stale while the
     // entity is dormant, so check line of sight).
     int VisibleEntityModelIndex(int entityIndex, Vector& origin);
+    // EF_NODRAW set on the entity (m_fEffects); false when null or unreadable.
+    bool EntityNoDraw(C_BaseEntity* ent);
     int RpgLaserOnOffset() const;
     // True when m_bLaserOn was found in DT_Weapon_RPG (not the fallback offset).
     bool RpgLaserOnResolved() const;
@@ -148,6 +191,11 @@ public:
     // allowRaise: one round more is allowed (a chambered round the mod took
     // out of the count for the game's reload, given back on top).
     bool SetServerActiveWeaponClip(int expectClip, int newClip, bool allowRaise = false);
+    // Single player: rounds above `keep` in the clip of a gun that was put away
+    // go back to the player's reserve, on the server, and both entities are sent
+    // to the client. weaponHandle: the gun's client handle. Returns the rounds
+    // moved (0 = nothing to move or not possible); reserve = the count after it.
+    int ReturnClipToReserve(uint32_t weaponHandle, int keep, int maxClip, int& reserve);
     // The server's own clip of the active weapon (-1 = not available). A clip
     // the mod wrote there is not sent to the client copy until the game
     // changes it itself (no network state change is flagged).
@@ -155,10 +203,23 @@ public:
     // Server CBaseEntity of an entity index (single player: the server is in
     // this process), via VEngineServer021 PEntityOfEntIndex; nullptr if none.
     void* ServerEntityByIndex(int index);
+    // Mark a server entity fully changed (edict FL_EDICT_CHANGED | FL_FULL_EDICT_CHANGED), so fields
+    // written directly (no NetworkStateChanged) are sent to the client. False if it has no edict.
+    bool MarkServerEntityChanged(int index);
+    // Server CBaseEntity of the local player's active weapon (nullptr if none).
+    // The one lookup behind every server clip / attack-time access.
+    void* ServerActiveWeapon();
     // Quick draw: right after the active weapon changed, cuts the server weapon's
     // next primary / secondary attack time (the deploy wait) to curtime + capSec.
     // Call every usercmd; returns true on the tick it shortened a timer.
     bool ClampServerWeaponDeploy(float capSec);
+    // The active server weapon's wait before its next attack (primary,
+    // secondary, the player's next attack) cut to curtime + capSec where it is
+    // further ahead. oldPri / oldSec out: the waits before (s from now). True
+    // when it shortened one. Fast fire after a manual reload, crowbar refire.
+    bool CutActiveWeaponWait(float capSec, float* oldPriOut = nullptr, float* oldSecOut = nullptr);
+    // Inner part of the two above (server weapon entity, curtime known).
+    bool CutWeaponWait(char* entity, float now, float capSec, float& oldPri, float& oldSec);
     bool WeaponHasNoAmmo(C_BaseEntity* weapon);
     // m_nBody (bodygroups) of a client entity; -1 if unknown.
     int ReadEntityBody(void* entity);

@@ -77,8 +77,9 @@ namespace MagReload
         // that rides it (Blue Shift: casing Shell%d + bullet Bullet%d).
         const char* roundBone = nullptr;
         const char* roundTip = nullptr;
-        // Bone that moves with the bolt/pump (Blue Shift shotgun: the
-        // action bar in the ejection port), nullptr = none.
+        // Bone that moves with the bolt/pump (shotgun: Black Mesa's bolt with
+        // its handle and slide, Blue Shift's action bar in the ejection port),
+        // nullptr = none.
         const char* boltRider = nullptr;
         // Seat check: -1 = the magazine's whole turn against its seated
         // pose; 0..2 = only that bone axis (a round bolt can roll).
@@ -117,6 +118,11 @@ namespace MagReload
         // approach; the hand then pushes it the rest of the way (MP5, user
         // 2026-12-01).
         float tipSnapCm = 0.f;
+        // Ejected: how far (cm) it slides out of the well riding the gun before
+        // it falls free; 0 = slideDepth (6-12 cm). The crossbow's rail is a
+        // short straight push into a deep well: on it the magazine went free
+        // still inside the gun and fell through its side (user 2026-12-20).
+        float ejectCm = 0.f;
     };
     // The running game's numbers for the held gun's own model: BaseDef(), with
     // the parts its model lacks taken out (RigFlags).
@@ -230,6 +236,7 @@ namespace MagReload
 
     // Draw -> game thread.
     extern std::atomic<bool> g_NearWell;   // magazine in the hand is at the well
+    extern std::atomic<unsigned> g_ShellGrabs; // shotgun shells taken in the hand so far: each starts its own way into the port
     extern std::atomic<float> g_SeatDistCm;   // last magazine -> well distance (cm)
     extern std::atomic<float> g_SeatAngleDeg; // last magazine angle off its seated pose
     extern std::atomic<bool> g_NearBolt;   // left hand is at the bolt/slide
@@ -251,6 +258,13 @@ namespace MagReload
             && g_NeedRack.load(std::memory_order_relaxed)
             && g_BoltScore.load(std::memory_order_relaxed) < 1.8f;
     }
+    // The off hand's squeeze belongs to the gun: it holds the handle / bolt
+    // or a seated magazine, or a handle / bolt that needs drawing is within
+    // reach (g_BoltScore, set every frame, so before the squeeze's edge
+    // reaches either side). The off hand's gesture slots then
+    // do nothing (user 2026-12-18: the crossbow handle taken by the forehead
+    // also turned the flashlight on). Defined below g_SqueezeSpent.
+    inline bool OffHandSqueezeIsGuns();
     // A bolt / handle that needs racking (MP5 right after a magazine): the
     // nearer of it and the grip spot takes the squeeze. Was: anywhere in the
     // (large) bolt zone the bolt took it and the grip could not be taken at
@@ -285,9 +299,27 @@ namespace MagReload
     }
     // Draw -> game: the held seated magazine was pulled down out of the well.
     extern std::atomic<bool> g_MagPulled;
-    // GetTickCount() of the last frame the two-hand grip was on (game ->
-    // game: the grip may be let go by the same squeeze that grabs a bolt).
-    extern std::atomic<unsigned long> g_TwoHandOnMs;
+    // The off hand's current squeeze already did something (took or let go
+    // of the gun, took a handle / bolt / seated magazine): nothing else takes
+    // it; cleared once the grip is let go (below 0.20). One press = one action
+    // (user 2026-12-06: the toggle-grip press that let go of the crossbow
+    // briefly took its handle through the 0.4 s grab grace).
+    extern std::atomic<bool> g_SqueezeSpent;
+    inline bool OffHandSqueezeIsGuns()
+    {
+        if (g_Weapon.load(std::memory_order_relaxed) == kWeaponNone)
+            return false;
+        return g_BoltGrab.load(std::memory_order_relaxed) || g_MagHold.load(std::memory_order_relaxed)
+            || XbowHandleFirst() || (g_NeedRack.load(std::memory_order_relaxed) && RackWins());
+    }
+    // The hands reload this gun (in the hand or put away with empty hands):
+    // the game's own reload of it is a silent refill.
+    inline bool HandsReload(int weapon)
+    {
+        return weapon != kWeaponNone
+            && (g_Weapon.load(std::memory_order_relaxed) == weapon
+                || g_HolsteredWeapon.load(std::memory_order_relaxed) == weapon);
+    }
     extern std::atomic<float> g_BoltPull;  // 0..1 of boltTravel while grabbed
     // RPG: the rocket in the hand is on the tube axis in front of the muzzle
     // (0 = just engaged at the muzzle .. 1 = seated), -1 = not in the tube.
@@ -350,6 +382,13 @@ namespace MagReload
     // Black Mesa crossbow: its bolt on the string is shown (string drawn on a
     // magazine with bolts); game -> viewmodel draw (dart_live bodygroup).
     extern std::atomic<bool> g_XbowDart;
+    // The hand on a Glock magazine going in (vr_mag_palm.h): its wrist in the controller's frame (3x4 rows, forward /
+    // right / up; unreflected, as g_LeftClipWrist) and how far it has opened from the pinch to the flat palm (0..1).
+    // Magazine draw -> glove draw.
+    extern std::atomic<float> g_PalmWrist[12];
+    extern std::atomic<float> g_PalmOpen;
+    extern std::atomic<unsigned> g_PalmMs;
+    bool PalmOnMag();
     // Tau / gluon held by the side handle: Black Mesa's own left wrist on
     // the drawn gun (3x4 rows, world, unreflected); the glove takes its
     // place and turn (as the flat game's hand holds it).
@@ -362,9 +401,7 @@ namespace MagReload
     {
         return d.boltBone && d.name && d.name[0] == 'c' && d.name[1] == 'r'; // "crossbow"
     }
-    // GetTickCount of the last satchel radio (detonator) draw: until it
-    // exists (first charge out) the right glove shows instead.
-    extern std::atomic<unsigned> g_SatchelRadioMs;
+    // The satchel radio (detonator) draws: EngineOffHand::SatchelRadioOut.
     // GetTickCount of the last satchel bag draw (hung from the left glove):
     // the left glove closes into a fist round its top while it is drawn.
     extern std::atomic<unsigned> g_SatchelBagMs;
@@ -373,6 +410,10 @@ namespace MagReload
     // the glove renderer caps their open HEV cuffs there.
     extern std::atomic<float> g_GunWrist[2][12];
     extern std::atomic<unsigned> g_GunWristMs[2];
+    // The crossbow's "bone_scope" as drawn (x forward, y up), for the picture
+    // on its lens; when = GetTickCount, 0 = never.
+    extern std::atomic<float> g_ScopeBone[12];
+    extern std::atomic<unsigned> g_ScopeBoneMs;
     // Arm bones as drawn (BmHands::kArmCapBones order, same publish as
     // g_GunWrist): the arm caps are skinned to them. Bit j = bone found.
     extern std::atomic<float> g_GunArmBones[2][5][12];
@@ -396,6 +437,10 @@ namespace MagReload
     // Game -> draw: a live round racked out of a glock / MP5 (its magazine's
     // top round bone flies out of the ejection port).
     extern std::atomic<unsigned> g_RoundEjectTick;
+    // The floor under the gun (world z) when rounds last left it, set before
+    // their tick; kNoRoundFloor = none found (the player's feet then).
+    constexpr float kNoRoundFloor = -1e9f;
+    extern std::atomic<float> g_RoundFloorZ;
     // Trigger pulls on a gun fired dry since it ran dry (the magazine guide
     // shows from the second).
     extern std::atomic<int> g_DryClicks;

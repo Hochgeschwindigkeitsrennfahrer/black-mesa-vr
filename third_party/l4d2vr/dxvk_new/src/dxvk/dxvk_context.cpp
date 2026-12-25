@@ -5,6 +5,8 @@
 
 #include "dxvk_device.h"
 #include "dxvk_bmvr_vrs.h"
+
+extern "C" volatile long g_BmvrPipelineInstances;
 #include "dxvk_context.h"
 #include "framepacer/dxvk_framepacer.h"
 
@@ -6494,8 +6496,9 @@ namespace dxvk {
                 DxvkContextFlag::GpIndependentSets);
 
     // Retrieve and bind actual Vulkan pipeline handle
+    const bool bmvrAsync = !m_bmvrWaitPipelines && this->checkAsyncCompilationCompat();
     auto pipelineInfo = m_state.gp.pipeline->getPipelineHandle(m_state.gp.state,
-      this->checkAsyncCompilationCompat(),
+      bmvrAsync,
       m_state.dyn.depthStencilState);
 
     if (unlikely(!pipelineInfo.handle))

@@ -70,6 +70,14 @@ namespace dxvk {
       pDesc->Height = desc->Height;
       pDesc->Format = tex->GetFormatMapping().FormatColor;
       pDesc->SampleCount = uint32_t(image->info().sampleCount);
+      // BMVR: driver without KMT sharing (see D3D9CommonTexture::CreateNtSharedImage)
+      if (unlikely(tex->m_bmvrNtHandle != nullptr)) {
+        pDesc->SharedHandle = tex->m_bmvrNtValue;
+        pDesc->SharedHandleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        pDesc->SharedHandleValid = 1u;
+        return D3D_OK;
+      }
+
       HANDLE sharedHandle = image->sharedHandle();
       pDesc->SharedHandle = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(sharedHandle));
       pDesc->SharedHandleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT_BIT;

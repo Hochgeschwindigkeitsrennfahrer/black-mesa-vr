@@ -600,6 +600,13 @@ namespace dxvk {
     HANDLE sharedHandle() const;
 
     /**
+     * \brief BMVR: whether the driver accepted the requested kind of sharing
+     */
+    bool isShared() const {
+      return m_shared;
+    }
+
+    /**
      * \brief Retrives sparse page table
      * \returns Page table
      */

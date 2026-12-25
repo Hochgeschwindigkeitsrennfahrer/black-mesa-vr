@@ -1,5 +1,6 @@
 #include <Windows.h>
 #include "game.h"
+#include "bmvr_session_log.h"
 #include "bmvr_flags.h"
 #include "bmvr_version.h"
 #include <cstdint>
@@ -7,6 +8,7 @@
 #include <cwchar>
 #include "bmvr_seh.h"
 #include "bmvr_crashinfo.h"
+#include "bmvr_queued_space.h"
 
 static LONG CALLBACK FaultVeh(PEXCEPTION_POINTERS info)
 {
@@ -42,6 +44,7 @@ static LONG CALLBACK FaultVeh(PEXCEPTION_POINTERS info)
     char body[1600];
     int used = snprintf(body, sizeof(body), "fault eip=%08X code=%08X tid=%lu tick=%lu\n", eip, code,
         GetCurrentThreadId(), GetTickCount());
+    bool inPhysics = false;
     HMODULE mod = nullptr;
     if (GetModuleHandleExA(
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -53,6 +56,7 @@ static LONG CALLBACK FaultVeh(PEXCEPTION_POINTERS info)
         base = base ? base + 1 : modPath;
         used += snprintf(body + used, sizeof(body) - static_cast<size_t>(used),
             "  at %s+%08X\n", base, eip - reinterpret_cast<DWORD>(mod));
+        inPhysics = _stricmp(base, "vphysics.dll") == 0;
     }
     DWORD ebp = info->ContextRecord->Ebp;
     for (int frame = 0; frame < 12 && used < static_cast<int>(sizeof(body)) - 80; ++frame)
@@ -93,6 +97,11 @@ static LONG CALLBACK FaultVeh(PEXCEPTION_POINTERS info)
         WriteFile(h, body, static_cast<DWORD>(used), &wrote, nullptr);
         CloseHandle(h);
     }
+    // The game died in vphysics (a freed object in a new contact, user
+    // 2026-12-15, prop in the hand) without reaching the unhandled filter:
+    // the dump says which objects.
+    if (inPhysics)
+        bmvr::crashinfo::DumpNow(info, "fault in vphysics");
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -122,6 +131,9 @@ static void RestoreDesktopDisplayModes()
 namespace
 {
     volatile LONG g_FaultCount = 0;
+    // Thread running bmvr::seh::SelfTest: its faults are on purpose. Counted, they
+    // read as a crash report in every log and took 4 of the kFaultStacks slots.
+    volatile DWORD g_FaultSelfTestTid = 0;
     constexpr int kFaultStacks = 6;
     constexpr int kFaultStackDepth = 8;
     struct FaultStack
@@ -138,7 +150,8 @@ namespace
     LONG CALLBACK CountFaults(PEXCEPTION_POINTERS info)
     {
         if (info && info->ExceptionRecord
-            && info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION)
+            && info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION
+            && GetCurrentThreadId() != g_FaultSelfTestTid)
         {
             InterlockedIncrement(&g_FaultCount);
             const LONG addr = static_cast<LONG>(reinterpret_cast<uintptr_t>(
@@ -287,6 +300,7 @@ static DWORD WINAPI InitBMVR(LPVOID param)
     bmvr::Log("Black Mesa VR %s (commit %s %s, built %s %s)",
         BMVR_RELEASE, BMVR_COMMIT, BMVR_COMMIT_DATE, __DATE__, __TIME__);
     bmvr::InitFromDisk();
+    bmvr::session::Start(BMVR_RELEASE, BMVR_COMMIT);   // bmvr_session.jsonl, for the launcher
     char path[MAX_PATH]{};
     GetModuleFileNameA(static_cast<HMODULE>(param), path, MAX_PATH);
     bmvr::Log("BMVR d3d9.dll loaded (L4D2VR architecture, Black Mesa offsets) from %s",
@@ -305,7 +319,9 @@ static DWORD WINAPI InitBMVR(LPVOID param)
         bmvr::Log("Command line: %.900s", cmd ? cmd : "?");
     }
     // One caught fault on purpose: checks BMVR_TRY keeps EBX/ESI/EDI (bmvr_seh.h).
+    g_FaultSelfTestTid = GetCurrentThreadId();
     bmvr::seh::SelfTest();
+    g_FaultSelfTestTid = 0;
     // Test switch: hold back the hooks so the engine's first render target pass runs without them, the startup
     // order some real launches get (bloom targets eye-sized). Harness: BMVR_TEST_INIT_DELAY_MS.
     char delayText[16]{};
@@ -330,10 +346,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
         // crash, and a leftover lower desktop resolution (2026-08-16).
         SetEnvironmentVariableA("DXVK_FORCE_WINDOWED", "1");
         bmvr::SetDllModule(hModule);
+        bmvr::StartQueuedRenderSpacePatch();   // before materialsystem creates its queued context
         AddVectoredExceptionHandler(1, FaultVeh);
         AddVectoredExceptionHandler(1, CountFaults);
         bmvr::crashinfo::Install();
         bmvr::StartWatchdog();
+        bmvr::StartVaMonitor();
         bmvr::SetStage("dll_attach");
         CreateThread(nullptr, 0, InitBMVR, hModule, 0, nullptr);
         break;

@@ -1,14 +1,21 @@
 #pragma once
+#include "hevr_math.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include "vr_virtual_stock.h"
 #include "openvr.h"
 #include "vector.h"
 #include "openxr_bridge_protocol.h"
 #include "vr_runtime_backend.h"
 #include "vr_button_map.h"
 #include "vr_reload_ghost.h"
+#include "vr_world_hints.h"
+#include "vr_haptics.h"
+#include "vr_lever_chain.h"
+#include "vr_prop_grip.h"
+#include "vr_prop_weight.h"
 #include <cstdint>
 #include <array>
 #include <atomic>
@@ -25,10 +32,21 @@
 struct D3D9_TEXTURE_VR_DESC;
 struct ModelRenderInfo_t;
 class Game;
+class C_BaseEntity;
+class IHandleEntity;
 class ITexture;
 class IMaterial;
 class IMatRenderContext;
 class ICallQueue;
+
+namespace bmvr
+{
+    // IMaterialSystem::GetRenderContext / IMatRenderContext::Release through
+    // their checked vtable slots, fault-guarded. The only copies (vr.cpp);
+    // hooks.cpp calls these too.
+    IMatRenderContext* SehGetRenderContext(void* matsys);
+    void SehReleaseMatContext(IMatRenderContext* ctx);
+}
 class CFunctor;
 class CViewSetup;
 class CUserCmd;
@@ -86,6 +104,37 @@ struct BootHudRects
     int rects[kBootHudMaxRects][5] = {};
 };
 void PublishBootHudRects(const BootHudRects& r);
+
+// Lever grip tuning per handle model (vr_valves.cpp, DEBUG rows).
+namespace lever_tune
+{
+    // The hand slides round the handle bar like a rung (user 2026-12-08).
+    // The bar line (where the fist centre sits) is in the handle's frame and
+    // turns with the throw: barOut = along the handle arm, away from the
+    // pivot; barAcross = across the arm (bar x arm, the model's own sign);
+    // along = along the bar. out / toward shift the fist in its own frame.
+    struct Grip
+    {
+        float out = 0.f;      // cm, fist toward its knuckles (hand frame)
+        float toward = 0.f;   // cm, fist toward the wrist (hand frame)
+        float along = 0.f;    // cm, along the bar
+        float roll = 0.f;     // deg, fist turned round the handle (on top of the controller's roll)
+        float tilt = 0.f;     // deg, knuckle line tilted off the handle's line
+        float curl = -1.f;    // fingers, < 0 = g_LadderGripCurl
+        float thumb = -1.f;   // thumb, < 0 = as the fingers
+        float thumbSwing = 0.f;   // deg, thumb in toward the palm (+) / out
+        float barOut = 0.f;       // cm, bar line toward the handle's end (handle frame)
+        float barAcross = 0.f;    // cm, bar line across the handle arm (handle frame)
+        float barTilt = 0.f;      // deg, bar line direction tipped toward the handle's end (handle frame)
+        float barTurn = 0.f;      // deg, bar line direction turned across the handle (handle frame)
+    };
+    Grip For(int model);
+    void NoteHeld(int model);
+}
+
+struct Ray_t;
+class CTraceFilter;
+namespace FingerFit { struct Handle; }
 
 class VR
 {
@@ -211,6 +260,12 @@ public:
     // Publish every pending slot whose copy the GPU has completed (newest
     // wins; older completed ones are dropped as stale).
     void PollOpenXrDeferredPublish();
+    // Frame handoff thread (bmvr::g_HandoffThread): publishes each pending
+    // pair as soon as its GPU copy is done. Kicked when a copy is queued.
+    std::condition_variable m_HandoffCv;
+    std::atomic<bool> m_HandoffThreadStarted{ false };
+    void KickHandoffThread();
+    void HandoffThreadMain();
     // Wait for the helper's next xrWaitFrame pose (HL2VR WaitGetPoses).
     // Does not wait for slot consume. Returns true if displayTime/gen changed.
     bool AwaitOpenXrCompositorFrame();
@@ -238,6 +293,12 @@ public:
     void WriteCaptureState(const std::string& name, const L4D2VROpenXrPoseDesc* pose);
     void FlushCaptureEngineState();
     bool HandleRestoreCommand(const char* cmd);
+    void TickTestSession();   // vr_test_session.cpp (developer)
+    bool HandleSessionCommand(const char* cmd);
+    bool HandleAimCommand(const char* cmd);   // bmvr_face / bmvr_where (headless)
+    bool HandleDoorCommand(const char* cmd);  // bmvr_door (headless)
+    bool HandlePropWatchCommand(const char* cmd);   // bmvr_propwatch (headless)
+    void TickPropWatch();
     void TickRestoreView();
     std::mutex m_CaptureMutex;
     std::string m_CaptureEngineName;          // set by the render thread, written by the game thread
@@ -297,6 +358,51 @@ public:
     bool EyeRenderAspect(int stereoEye, float& aspect) const;
     // Overlay reference-frustum NDC -> this eye's NDC: ndc' = ndc * s + o.
     bool OffCenterNdc(int stereoEye, float& sx, float& ox, float& sy, float& oy) const;
+    // Game units -> pixels of the eye image (w x h) an overlay is drawn into: the union frustum plus this eye's
+    // off-centre remap. The one place that decides fov and aspect for everything the mod draws over the eyes.
+    struct EyeProjection
+    {
+        Vector eye, fwd, right, up;
+        float w = 0.f, h = 0.f, aspect = 1.f, fov = 0.f, tanHalf = 1.f;
+        float sx = 1.f, ox = 0.f, sy = 1.f, oy = 0.f;   // OffCenterNdc
+
+        // False nearer than minZ units (or behind the eye).
+        bool Project(const Vector& world, float& px, float& py, float& rhw, float minZ = 0.5f) const
+        {
+            const Vector d = world - eye;
+            const float z = d.Dot(fwd);
+            if (z < minZ)
+                return false;
+            rhw = 1.f / z;
+            const float ndcX = (d.Dot(right) * rhw) / tanHalf * sx + ox;
+            const float ndcY = ((d.Dot(up) * rhw) * aspect) / tanHalf * sy + oy;
+            px = (ndcX * 0.5f + 0.5f) * w;
+            py = (-ndcY * 0.5f + 0.5f) * h;
+            return true;
+        }
+        // Also false more than `margin` pixels outside the image.
+        bool ProjectVisible(const Vector& world, float& px, float& py, float margin) const
+        {
+            float rhw;
+            return Project(world, px, py, rhw, 4.f) && px > -margin && py > -margin && px < w + margin && py < h + margin;
+        }
+        // For vertex shaders that take eye space (vr_holo_look.h kQuadVs): x, y = scale (right, up), z, w = off-centre offset.
+        void ShaderScale(float out[4]) const
+        {
+            out[0] = sx / tanHalf;
+            out[1] = sy * aspect / tanHalf;
+            out[2] = ox;
+            out[3] = oy;
+        }
+    };
+    // False when there is no usable field of view (draw nothing).
+    bool MakeEyeProjection(int stereoEye, UINT w, UINT h, const Vector& eyeOrig, const Vector& fwd,
+        const Vector& right, const Vector& up, EyeProjection& out) const;
+    // Fixed-function state of a textured overlay quad (screen-space vertices, texture x vertex colour).
+    static void SetLinearClampSampler(IDirect3DDevice9* device);
+    static void BindOverlayTexture(IDirect3DDevice9* device, IDirect3DTexture9* tex);
+    // Seconds (wraps at 600), one value per presented frame so both eyes animate alike. Eye overlay code only.
+    float OverlaySeconds() const;
     bool AnyEyeOffCenter() const { return EyeRenderIsCustom(1) || EyeRenderIsCustom(2); }
     // l/r/d/u = tangents of each eye's left/right/down/up half-angles.
     void SetupOffCenter(const float leftEye[4], const float rightEye[4]);
@@ -333,6 +439,9 @@ public:
     // filled from AimControllerRole(). Independent hand meshes use these.
     Vector m_LeftControllerPosAbs{};
     QAngle m_LeftControllerAngAbs{};
+    // Per physical hand (0 = left): the grip pose's x, y, z axes in the frame of the hand's angles (forward, right,
+    // up), which are the aim pose's on some controllers.
+    Vector m_CtrlGripAxes[2][3]{};
     vr::HmdMatrix34_t m_LeftControllerTracking{};
     vr::TrackedDeviceIndex_t m_LeftControllerDevice = vr::k_unTrackedDeviceIndexInvalid;
     bool m_LeftControllerTrackingValid = false;
@@ -406,6 +515,9 @@ public:
         kVmFlag357 = 1u << 8,
         kVmFlagSnark = 1u << 9,
         kVmFlagSatchel = 1u << 10,
+        kVmFlagSideHandle = 1u << 11,   // tau / gluon: support hand on the side handle
+        kVmFlagTau = 1u << 12,          // haptics: the shot per gun
+        kVmFlagHivehand = 1u << 13,
     };
     // Manual MP5 magazine (VrMagReload): eject / hip grab / seat, game thread.
     void UpdateMagReload(uint32_t& buttons);
@@ -418,6 +530,13 @@ public:
     std::atomic<unsigned> m_SnarkHandThrowUntil{ 0 };
     std::atomic<bool> m_ThrowFromLeft{ false }; // satchel: throw samples from the left hand
     int MagReloadWeaponNow(bool holstered = false) const;
+    // The carried RPG's client entity (in hand or not), null if none.
+    C_BaseEntity* CarriedRpgEntity();
+    // Counts up each time the hands finish a manual reload (the mod stops
+    // blocking the trigger); hooks.cpp ApplyFastFire. Crowbar: counts up at
+    // each motion hit (its game wait cut with CrowbarFastRefire).
+    unsigned ManualReadySeq() const { return m_ManualReadySeq.load(std::memory_order_acquire); }
+    unsigned MeleeHitSeq() const { return m_MeleeHitSeq.load(std::memory_order_acquire); }
     // Left controller world pose for the viewmodel draw (render thread).
     bool OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const;
     // The physical left (false) / right (true) controller's world pose, from
@@ -437,6 +556,11 @@ public:
     void NoteViewmodelBeamHidden(bool hide) { m_ViewmodelBeamHidden.store(hide, std::memory_order_relaxed); }
     // Muzzle in the gun frame, from the bones as drawn (viewmodel DME).
     void NoteDrawnMuzzleLocal(const Vector& local);
+    // Left-handed mode: normal of the plane the gun is reflected across, in
+    // the gun's own frame (forward, right, up) = the aim's right vector.
+    // Not the gun's right: the per-weapon pose angles turn the gun off the
+    // aim, and a reflection across the gun's own plane doubled that turn.
+    Vector GunMirrorNormalLocal() const;
     // Viewmodel clip state (game thread, weapon's own viewmodel header):
     // idle / lowered (idletolow, lowidle, lowtoidle) / other. The stock
     // off-hand finger sample waits for a settled idle.
@@ -444,6 +568,7 @@ public:
     void NoteViewmodelLowerState(int state, const void* studioHdr);
     bool ViewmodelIsRpg() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagRpg) != 0; }
     bool ViewmodelIsGluon() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagGluon) != 0; }
+    bool ViewmodelHasSideHandle() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagSideHandle) != 0; }
     bool ViewmodelIsScoped() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagScoped) != 0; }
     bool ViewmodelIsCrowbar() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagCrowbar) != 0; }
     bool m_HasViewmodelBake = false;
@@ -474,6 +599,11 @@ public:
     // 0 = none since the pipeline reset. Written and read on the material
     // thread (it also runs Present in MulticoreMode).
     std::atomic<DWORD> m_McCompositeTick{ 0 };
+    // False from a loading phase until the next multicore pair is drawn: the
+    // eyes still hold the pair from before the load, never published again.
+    std::atomic<bool> m_McPairSinceLoad{ true };
+    DWORD m_FirstPairWaitTick = 0;   // first Present after the pass-through warmup without a stereo pair (0 = none)
+    DWORD m_McAfterLoadTick = 0;     // first Present back in gameplay after a load (0 = not yet)
     // Eye copies that failed to queue (main thread counts up). Present compares
     // it with the count it saw last (m_McQueueFailSeen, material thread only):
     // a new failure means the eyes hold a pair nobody published, so the
@@ -548,6 +678,7 @@ public:
     IDirect3DTexture9* m_D9HUDPublishTexture = nullptr;
     IDirect3DSurface9* m_D9HUDPublishSurface = nullptr;
     IDirect3DSurface9* m_D9ScopeSurface = nullptr;
+    IDirect3DTexture9* m_D9ScopeTexture = nullptr;   // m_D9ScopeSurface is its level 0
     IDirect3DTexture9* m_D9ScopeLensScratchTexture = nullptr;
     IDirect3DSurface9* m_D9ScopeLensScratchSurface = nullptr;
     IDirect3DTexture9* m_D9ScopeLensTexture = nullptr;
@@ -751,7 +882,44 @@ public:
     int m_RecoilClip = -1;
     DWORD m_RecoilLastMs = 0;
     DWORD m_RecoilAttackMs = 0;
+    // Rapid-fire climb (g_RecoilClimb*): heat in shots (cools ~4/s), climb up (deg) and
+    // sideways (deg, + = left), added to the aim and the viewmodel basis like the kick.
+    float m_RecoilHeat = 0.f;
+    std::atomic<float> m_RecoilClimbDeg{ 0.f };
+    std::atomic<float> m_RecoilClimbYawDeg{ 0.f };
+    uint32_t m_RecoilRng = 0x9E3779B9u;
     void UpdateVrRecoil();
+    // Gun weight (g_GunWeight, A/B 2026-12-11): the drawn gun's turn follows
+    // the basis the hands ask for through an angular spring-damper about the
+    // gun hand (ApplyGunWeight), simulated in tracking space (stick turns do
+    // not swing it). m_GunWeightFrom -> m_GunWeightTo = the basis asked for ->
+    // the drawn one (world), for GetAimAngles' one-hand path.
+    Vector m_GunWeightBasis[3]{};
+    Vector m_GunWeightAngVel{};       // rad/s, tracking space
+    long long m_GunWeightLastUs = 0;
+    std::string m_GunWeightKey;
+    bool m_GunWeightSim = false;
+    Vector m_GunWeightFrom[3]{};
+    Vector m_GunWeightTo[3]{};
+    bool m_GunWeightAimValid = false;
+    std::atomic<bool> m_GunWeightLive{ false };
+    // Recoil through the spring (always while gun weight is on): muzzle-up kick in
+    // degrees queued by UpdateVrRecoil, taken by the next ApplyGunWeight.
+    std::atomic<float> m_GunWeightKickDeg{ 0.f };
+    // Heavy lift (g_GunWeightLift): two-hand -> one-hand edge, time of the last release.
+    bool m_GunWeightWasTwoHand = false;
+    long long m_GunWeightReleaseUs = 0;
+    // Release hold (g_GunWeightReleaseHold): turn (axis * rad, tracking space) from the
+    // gun hand's aim to where the gun is held after letting go; its size at release,
+    // fade progress 0..1, and the gun hand's aim last frame (wrist turns take it up).
+    Vector m_GunWeightHold{};
+    float m_GunWeightHoldStart = 0.f;
+    float m_GunWeightHoldT = 0.f;
+    Vector m_GunWeightPrevAim[3]{};
+    bool m_GunWeightPrevAimValid = false;
+    void ApplyGunWeight();
+    // Gun HUD turn (TwoHandGunHudAngles): from the one-hand basis to the drawn one.
+    void SetGunHudTurn(const Vector from[3], const Vector to[3], const Vector& gunTracking);
     bool m_AmmoGrabReady = false;     // UpdateMagReload: a grip at the ammo zone would take ammo now
     bool m_GestureZoneLeft = false;   // last frame: left hand in one of its gesture zones
     bool m_GestureZoneRight = false;  // last frame: right hand in a shoulder/hip zone (or just left one)
@@ -808,6 +976,16 @@ public:
     int m_StereoEye = 0;
     bool m_HasStereoBodyOrigin = false;
     Vector m_StereoBodyOrigin{};
+    // The body (pre-HMD camera) origin hands, gun, HUD and traces are placed
+    // from: the stereo frame's copy while one is set, else this frame's setup
+    // origin. Use this, never the members directly (the choice was written
+    // out ~35 times, in three slightly different variants). The real head =
+    // GetViewOrigin(BodyOrigin()); physical crouch keeps m_SetupOrigin at
+    // standing height, so never trace "from the eye" with it.
+    Vector BodyOrigin() const
+    {
+        return (m_HasStereoBodyOrigin && m_StereoBodyOrigin.LengthSqr() > 1.f) ? m_StereoBodyOrigin : m_SetupOrigin;
+    }
     bool m_StereoCopyOffset = false;
     bool m_SeenGameplay = false;
     // Loading a save (or a level change) restores the player's angles in the
@@ -833,7 +1011,13 @@ public:
     bool m_FirstCmdYawPending = false;
     float m_FirstCmdYaw = 0.f;
     float m_LastCmdYaw = 0.f;
-    void SyncTurnToRestoredYaw(float engineYaw);
+    // True when it set the turn offset on this command (a restored view).
+    bool SyncTurnToRestoredYaw(float engineYaw);
+    void FollowRideYaw(float engineYaw);
+    // Ride turn not yet in the turn offset (RideYawSmoothSec); added on the game
+    // thread (CreateMove), drained per frame (DrainRideYaw).
+    std::atomic<float> m_RideYawPending{ 0.f };
+    void DrainRideYaw(float deltaMs);
     float m_LastCmdPitch = 0.f;
     void NoteCmdAngles(float pitch, float yaw)
     {
@@ -862,6 +1046,15 @@ public:
     float m_ScriptedCamHmdYaw0 = 0.f;
     QAngle m_ScriptedCamAngles{};
     void UpdateScriptedCamera(const Vector& engineAngles);
+    // Mirror camera (vr_mirror_camera.cpp): a camera on a moving tram that
+    // copies the player's eyes from a fixed copy of it. The view is the normal
+    // head view; m_MirrorCamYaw is the turn from the copy (usercmds, the
+    // player's body) to the tram (view, hands), m_MirrorCamDz the height.
+    bool m_MirrorCamActive = false;
+    float m_MirrorCamYaw = 0.f;
+    float m_MirrorCamDz = 0.f;
+    void ScanMapForMirrorCameras(const std::string& lump);
+    void UpdateMirrorCamera();
     bool ScriptedCameraActive() const;
     // Camera x head orientation for the eyes (pitch, yaw, roll), and its right vector.
     bool ScriptedCameraView(Vector& angles, Vector& right) const;
@@ -921,6 +1114,15 @@ public:
     int m_EnvmapMaterialCount = -1;
     float m_EnvmapAppliedWorld = 1.f;
     float m_EnvmapAppliedModels = 1.f;
+    float m_EnvmapAppliedHandMetal = 0.f;
+    // The game's HEV glove materials (UpdateEnvmapScale walk): v_hand gets
+    // v_hand_m's highlight settings while VR is on (ApplyHandPhong).
+    IMaterial* m_HandMatPlain = nullptr;
+    IMaterial* m_HandMatMetal = nullptr;
+    float m_HandPhongOrig[5]{};      // $phongboost, $phongexponent, $phongfresnelranges
+    float m_HandPhongWritten[5]{};
+    bool m_HandPhongSet = false;
+    void ApplyHandPhong(bool on);
     unsigned long long m_EnvmapNextWalkMs = 0;
     bool m_FrameCopyLatched = false;
     uint32_t m_FrameCopyWidth = 0;
@@ -1034,6 +1236,9 @@ public:
     Vector GetViewAngle() const;
     void UpdateScopeZoomSmooth();
     void UpdateScopeAimOffset();
+    // Which motion smoothing filters the controllers now: 0 none, 1 general
+    // MotionSmoothing, 2 the crossbow's own (ScopeMotionSmoothing); its strength.
+    int ControllerSmoothing(float* strength) const;
     bool UpdateScopeRaise(bool allowed);
     Vector GetViewOrigin(const Vector& setupOrigin) const;
     void GetViewBasis(Vector* forward, Vector* right, Vector* up) const;
@@ -1058,7 +1263,7 @@ public:
     // pair is drawn (live otherwise): the gun's draw-time bone re-target, the
     // laser start and the shot direction use the same tracking sample as the
     // HUD and gloves, also when the render thread updates tracking mid-pair.
-    // GunWallBlock: the gun is lowered (UpdateGunWallBlock) just far enough
+    // WeaponCollision: the gun is lowered (UpdateGunWallBlock) just far enough
     // to keep it out of walls: turned muzzle-down about the controller's aim
     // point (GunTrackPosRaw), then shifted (both hands down, pulled in toward
     // the chest, held on this side of a railing the hand reached through).
@@ -1087,6 +1292,19 @@ public:
     // pose relative to the gun (basis + aim angles) as unlowered. Logs drift.
     void CheckGunLowerLock(const Vector& rawPos, const QAngle& rawAng, const Vector& lowPos, const QAngle& lowAng) const;
     Vector GetRightControllerAbsPos(const Vector& eyePosition) const;
+    // The gun hand's own point for what the hand itself does (Use reach,
+    // the flashlight from the hand, the glove's light, mounted-gun handles):
+    // the grip pose its glove is drawn at while the hand is empty or holds
+    // the satchel detonator, the aim pose (the gun's pivot) while it holds a
+    // gun. On aim-pose controllers (Touch family, PSVR2 as SteamVR reports
+    // it) the aim origin is cm ahead of the grip (user 2026-12-14).
+    Vector GunHandPointAbs(const Vector& body) const;
+    // The hand that uses and carries, by the real hand (m_GrabHandLeft): the right one is the off hand when left-handed.
+    Vector UseHandPointAbs(bool left, const Vector& body) const;
+    QAngle UseHandAngle(bool left) const;
+    bool UseHandTracked(bool left) const;
+    // Use on the right controller and Fire on the left one (the Left-handed preset).
+    bool UseFireSwapped() const;
     QAngle GetRightControllerAbsAngle() const;
     Vector GetLeftControllerAbsPos(const Vector& eyePosition) const;
     QAngle GetLeftControllerAbsAngle() const;
@@ -1121,8 +1339,15 @@ public:
         bool drop = false;      // let go of the ladder (IN_USE on it, view straight down)
         bool topExit = false;   // step off at the top end (IN_USE on it, level head view)
         bool stickTop = false;  // near the top with the stick moved: stick ladder mode this tick
-        float yaw = 0.f;        // view yaw towards the ladder while mounting
+        bool pullOver = false;  // LadderPullOver: pulled past the top end: climb forward, level view (auto-dismount)
+        bool jumpOff = false;   // top exit fallback: no dismount taken at the top end, jump off towards yaw
+        float yaw = 0.f;        // view yaw towards the ladder while mounting; jumpOff: the jump's yaw
         int dir = 0;
+        // LadderTrace (diagnostics): the climb step's numbers this tick.
+        int climbHand = -1;     // -1 none, 0 left, 1 right
+        bool climbed = false;   // reached the climb step (on the ladder with a climb hand)
+        float handZ = 0.f, anchorHandZ = 0.f, headZ = 0.f;   // tracking space
+        float want = 0.f, sent = 0.f, actual = 0.f, k = 0.f;
     };
     bool PhysicalLadderStep(PhysicalLadderCmd& out);
     // RenderView: height to add to the main view while climbing by hand
@@ -1191,6 +1416,11 @@ public:
     // taken out of the head offset (zero shifts), so the view stays where
     // the real head is; then the head offset is held within deadzone + 10 cm.
     void RoomscaleFollow(const Vector& viewOrigin);
+    void RoomscaleFollowBody(const Vector& viewOrigin);
+    bool RoomscaleGamePaused() const;
+    // Around RoomscaleFollowBody, m_ControllerMutex held by neither.
+    void RoomscalePauseBegin(bool paused);
+    void RoomscalePauseEnd();
     // Turn around the head instead of the recenter point (roomscale on):
     // rebases the zero for a turn offset change before -> after. Caller
     // holds m_ControllerMutex.
@@ -1203,11 +1433,39 @@ public:
         float carriedUnits = 0.f;   // body moves not from its own velocity (since the last summary)
         ULONGLONG wishUntilMs = 0;  // absorb body moves until (wish + settle)
         bool paused = true;         // last RoomscaleWish verdict, for the log
+        // Game paused (menu, settings panel): the player may walk about; on the way back they stand where they paused.
+        std::atomic<bool> pauseSeen{ false };   // paused since the last RoomscaleFollow (ProcessInput)
+        bool inPause = false;
+        bool haveLast = false;      // lastZero / lastOffset are set
+        Vector lastZero{0.f, 0.f, 0.f};    // recenter point after the last RoomscaleFollow: another value now = a recenter
+        Vector lastOffset{0.f, 0.f, 0.f};  // head from that point then (tracking frame, flat)
+        Vector pauseOffset{0.f, 0.f, 0.f}; // ... as it was when the pause began
+        Vector pauseShift{0.f, 0.f, 0.f};  // how far the view hold moved the recenter point during the pause
         const char* pauseWhy = "";
         float followedUnits = 0.f;  // since the last summary line
         float clampedUnits = 0.f;
         ULONGLONG lastLogMs = 0;
+        float wishSpeed = 0.f;      // last wish speed sent (u/s), 0 = none
+        ULONGLONG lastWishMs = 0;   // when it was sent
+        ULONGLONG blockedSinceMs = 0;  // body slower than asked since (0 = moving freely)
+        float holdLen = 0.f;        // current view limit (units), shrinks toward the base limit
+        float leanUnits = 0.f;      // furthest lean past the hold limit since the last summary (RoomscaleLean)
+        bool leanBlocked = false;   // ... and whether a head trace cut one short
+        Vector viewHeld{0.f, 0.f, 0.f};    // recenter moves that only held or slid the view, added up (world, for the HEVR body)
+        Vector stickWish{0.f, 0.f, 0.f};   // the stick's wish velocity in the world (last CreateMove)
+        Vector closer{0.f, 0.f, 0.f};      // head offset added by RoomscaleCloser (tracking frame)
+        LONGLONG closerQpc = 0;            // its last step
+        bool closerOn = false;             // gliding toward something now (log)
+        float closerSpeed = 0.f;           // the view's speed toward it (u/s): carries on at the walking speed
+        float closerBack = 0.f;            // speed the added offset is taken back with (u/s), ramps up
     } m_Roomscale;
+    // RoomscaleLean: how far (units, <= want) the head may go from above the
+    // body along dir before a head-sized box hits something solid.
+    float RoomscaleLeanFree(const Vector& headWorld, const Vector& h, float want);
+    void NoteStickWish(const Vector& wish) { m_Roomscale.stickWish = wish; }
+    // RoomscaleCloser: the change to the head offset (world) this frame: toward a low obstacle the stick pushes
+    // at, or back while walking away. h = the head offset now, vel = the body's velocity.
+    Vector RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, const Vector& h, const Vector& vel, bool haveVel, float yaw);
     // ProcessInput: grip state per hand (0 left, 1 right) for PhysicalLadderStep.
     void UpdateLadderGrips();
     std::atomic<bool> m_LadderGrip[2]{};
@@ -1241,14 +1499,328 @@ public:
         Vector slack{};
     };
     LadderPin m_LadderPin[2];
+    // Physical valves and levers (PhysicalValves, vr_valves.cpp): a grip on
+    // a momentary_rot_button wheel or a lever handle holds it; turning the
+    // hand round its axis turns it (HL2VR CMomentaryRotButton::HandMoveThink
+    // maths). CreateMove: grab / release / angle per hand. The server side
+    // (also called from CreateMove) drives the wheel through its SetPosition input.
+    void PhysicalValveStep();
+    void PhysicalValveServerTick(void* player);
+    // Server ObjectCaps hooks: a wheel / lever button the mod turns by hand
+    // loses its Use bits (impulse / continuous / on-off) unless
+    // ValvesBy / LeversBy is not 0, so the Use button no longer works them (the
+    // mod's own Use goes through AcceptInput, which does not ask).
+    static int ValveObjectCaps(const void* ent, int caps);
+    // The same for doors the hands open, unless DoorsBy is not 0. A door the
+    // hands are not offered now (moving, closes by itself) keeps Use.
+    static int DoorObjectCaps(void* ent, int caps);
+    // ... and for buttons a hand can press. Others keep Use.
+    static int ButtonObjectCaps(const void* ent, int caps);
+    // A free hand this close to a physical valve's rim / a lever's grip
+    // (or holding one): no wall collision for it (the handle sits in a
+    // recess the hand box could not enter).
+    bool HandAtPhysicalValve(int hand, const Vector& world) const;
+    // Push buttons by finger (PhysicalSmallButtons) and palm on chargers (always),
+    // vr_valves.cpp: CreateMove,
+    // client half (which free hand points, fingertip in a button's box =
+    // press + buzz) and server half (usable func_buttons near the player,
+    // the press sent as the button's Use input).
+    void PhysicalButtonStep();
+    // Entity index of a button / lever / valve / charger / tram lever ahead of the body (feet position) toward dir
+    // (unit, level) within range units, 0 = none (RoomscaleCloserStep). dist: how far, level.
+    int UsableAhead(const Vector& body, const Vector& dir, float range, float& dist) const;
+    // A water surface between a (above it) and b: how far along, and its height.
+    bool WaterOnTheWay(const Vector& a, const Vector& b, float& at, float& z) const;
+    // A blasting plunger walked at (within ~37 deg of dir, 48 u): to = the flat way to its middle.
+    bool PlungerAhead(const Vector& body, const Vector& dir, Vector& to) const;
+    // ... and the body touches its machine: the stick walks no further (it slid off the turned box's corner).
+    bool StoppedAtPlunger(const Vector& wish) const;
+    void PhysicalButtonServerTick(void* player);
+    // Glove index-finger point for that physical hand, 0 (off) .. 1 (pointing).
+    // A push-bar door's bar in reach (m_DoorBarPalm) counts too: the charger's flat hand.
+    float ButtonPointAmount(bool physicalLeft) const
+    {
+        const int h = physicalLeft ? 0 : 1;
+        return std::max(m_ButtonPoint[h].load(std::memory_order_relaxed), m_DoorBarPalm[h].load(std::memory_order_relaxed));
+    }
+    std::atomic<float> m_ButtonPoint[2]{};
+    std::atomic<float> m_DoorBarPalm[2]{};   // flat hand toward a door's push bar, 0..1 (vr_valves.cpp, PhysicalValveStep)
+    // The button in reach is a big one (flat hand + palm press instead of the finger), or a door's push bar.
+    bool ButtonFlatHand(bool physicalLeft) const
+    {
+        const int h = physicalLeft ? 0 : 1;
+        return m_ButtonFlat[h].load(std::memory_order_relaxed) || m_DoorBarPalm[h].load(std::memory_order_relaxed) > m_ButtonPoint[h].load(std::memory_order_relaxed);
+    }
+    std::atomic<bool> m_ButtonFlat[2]{};
+    // The pointing finger at a button in a recess (buttonmodels recess; PhysicalButtonStep, m_ControllerMutex):
+    // no wall collision for that hand (UpdateFreeHandsSolid), its fingertip stops at the button's front face.
+    struct FingerRecess
+    {
+        ULONGLONG ms = 0;                  // written then; 0 = not at one
+        Vector face{}, normal{}, tipLocal{};   // a point on the face, its normal (world), fingertip in the controller frame
+    } m_FingerRecess[2];
+    // The fingertip / palm at a drawn button (buttonmodels zone; PhysicalButtonStep, m_ControllerMutex): the hand
+    // passes the button's Use box, and most button models have no collision, so the drawn hand went into them.
+    // How far it is moved back out this step (world), added after the wall check (UpdateFreeHandsSolid).
+    struct ButtonStop
+    {
+        ULONGLONG ms = 0;                  // written then; 0 = not at one
+        Vector face{}, normal{}, tipLocal{};   // as FingerRecess; tipLocal = the fingertip, or the palm's skin
+    } m_ButtonStop[2];
+    // Charger (server = client entity index) this physical hand's palm rests on, 0 = none (charger haptics).
+    std::atomic<int> m_ChargerPalm[2]{};
+    // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
+    // in the hand. Target: from Hooks::dGrabSetTarget (server), true = use
+    // pos/ang. Server tick (CreateMove): release, collision group back,
+    // release-speed log. Draw pose: the held prop at the hand now (per eye).
+    bool PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang);
+    void PhysicalCarryServerTick(void* player);
+    // scale: the drawn model scale to set (flare rows), 0 = leave it.
+    bool PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float& scale) const;
+    // The prop the mod's physical carry holds (client entity, nullptr when
+    // none): hand and gun collision traces skip it (the carrying hand was
+    // pushed out of its own prop, the other hand bumped into it).
+    C_BaseEntity* CarriedPropClientEntity() const;
+    // The carried prop or one of its solid children (a plug's model, a
+    // crystal's fan): hand / arm traces skip them all (user 2026-12-14:
+    // the hand inside a carried prop's model was held at it).
+    // Also the prop just let go while it is still in a hand (row "Let-go prop
+    // passes the hands"; user 2026-12-20: a dropped flare was pushed up off
+    // the palm, floating and jittering): LetGoPropIndex (0 = none, age since
+    // the let-go), cleared by RefreshNearbyEntities once both hands are clear.
+    bool IsCarriedPart(IHandleEntity* ent) const;
+    int LetGoPropIndex(double& ageSec) const;
+    void ClearLetGoProp(int index);
+    // Invisible pivot / Use box of a lever the hands own (vr_valves.cpp): no wall for hands and guns.
+    bool IsLeverBox(const void* clientEnt) const;
+    // A door a hand holds by its handle (vr_valves.cpp): the gun and the other hand stop at it as at a prop (no
+    // lowering), the arm lines pass it.
+    bool IsHeldDoor(const void* clientEnt) const;
+    // Use box of a small push button the finger presses (vr_valves.cpp): no wall
+    // for hands and guns; nearly all are invisible brushes over the drawn panel.
+    bool IsButtonBox(const void* clientEnt) const;
+    // The grip holding a physical carry opened (UpdateUseGrab): snapshots the
+    // hand velocity for the throw. True = a carried prop is in that hand (drop now).
+    bool PhysicalCarryNoteGripOpen();
+    // Hand-over (user 2026-12-14): the free hand's Use press within
+    // kHandOverReach of the carried prop takes it over (UpdateUseGrab).
+    bool PhysicalCarryHandNear(bool left) const;
+    void PhysicalCarryHandOver(bool left);
+    // Both hands had it and the carrying one let go: it is in this one now, held as that hand already does.
+    void PhysicalCarryStaysIn(bool left, const FingerFit::M34& grab, const PropGrip::Eased& fit);
+    // ent is the carried prop or parented to it (free-hand Use skips it: a
+    // Use on the plug's model started a second pickup of the plug).
+    bool CarryOwnsServerEntity(void* ent) const;
+    // Something held (server m_hUseEntity): runs the server's PlayerUse
+    // once with IN_USE only in m_afButtonPressed, so the held prop drops
+    // without the usercmd carrying a fresh IN_USE (LadderMove would mount a
+    // ladder in reach and swallow the press). False = nothing held / failed.
+    bool CarryServerUseDrop(void* serverPlayer, void(__thiscall* playerUse)(void*), const char* why);
+    // Heavy and big props want both hands, and what is carried has a weight (vr_heavy_props.cpp, vr_prop_weight.h).
+    // Input, before the game's Use: the hands on a heavy prop, their presses taken out (true = the game's Use grab is this
+    // prop's: no UpdateUseGrab).
+    bool UpdateHeavyProps(bool& leftUse, bool& rightUse);
+    // CreateMove, before PhysicalCarryServerTick: the game's pickup and drop, one hand's pull.
+    // The carried prop let go by the server itself (a Use press to drop it did not get through); false = nothing carried.
+    bool AskServerDrop();
+    void HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*));
+    void HeavyPropFrameStart();                 // where a gripped prop is drawn this frame
+    int HeavyPropGripped() const;               // entity a hand grips (0 = none), lifted or not
+    bool HeavyPropInHand(bool physLeft) const;
+    // Gripped by the other hand only, not lifted: for this one and its weapon a prop like those lying around.
+    bool HeavyPropSolidFor(bool physLeft) const;
+    bool HeavyPropPose(int index, Vector& origin, QAngle& angles) const;   // lifted by both hands: where it is
+    // Once per controller pose update (m_ControllerMutex held): the weight's play.
+    void StepPropWeight();
+    // The drawn hand with what it holds: on the heavy prop it grips, or behind the controller by the weight. Tracking
+    // position, world angles; m_ControllerMutex held.
+    void LoadedHandPose(bool physLeft, const Vector& body, Vector& trackingPos, QAngle& ang) const;
+    bool HeavyHandRoom(int h, FingerFit::M34& room) const;
+    FingerFit::M34 HeavyToWorld(const FingerFit::M34& room) const;
+    FingerFit::M34 HeavyToRoom(const FingerFit::M34& world, const FingerFit::M34& near_) const;   // near_: a place in it
+    int HeavyPropAtHand(int h, bool& at);
+    void HeavyGrip(int h, const FingerFit::M34* drawn = nullptr);   // drawn: the prop, when not where the server has it
+    // A carried prop in one hand that the other may hold too (PropSecondHand).
+    bool PropTakesSecondHand(int h) const;
+    void UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& leftUse, bool& rightUse);
+    void PropBackToOneHand(int keep);
+    void HeavyLetGo(int h, bool mute);
+    void HeavyHint(int h, bool miss = true);
+    // That hand holds a prop, a flare, or its side of a heavy one.
+    bool HandHoldsProp(bool physLeft) const { return CarryPropInHand(physLeft) || CarryFlareInHand(physLeft); }
+    // A weapon in the gun hand, to be seen and used. A prop in the other hand leaves it out (vr_carry_weapon.h); the gun
+    // hand takes props with empty hands only.
+    bool GunInHand() const { return m_HasHeldWeapon && !GunOutOfSight(); }
+    // The gun hand's aim is the command's while the other hand carries: nothing of the carry goes by those angles.
+    bool CarryLeavesAimToGun() const;
+    std::atomic<bool> m_OffGripSpent{ false };   // the off hand's grip closed round a prop: no grip on the gun until let go
+    // Physical carry throws use the grenade estimator (TryGetThrowVelocity)
+    // on the carrying hand: Begin at the grab (samples that hand, pin pulled),
+    // Release at the grip open, End after the throw.
+    void CarryThrowBegin(bool left);
+    void CarryThrowRelease();
+    void CarryThrowEnd();
+    // The carrying hand's own speed now (world u/s, last 66 ms of controller poses): not the player's walking or
+    // turning, not scaled like a throw. False = no steady poses.
+    bool CarryHandVelocity(Vector& out);
+    std::atomic<int> m_CarryThrowHand{ -1 };   // -1 none, 0 right, 1 left (physical)
+    bool CarryHandPose(bool left, Vector& origin, QAngle& angles) const;
+    // A carried flare in that physical hand (its glove: CarryFlareFinger/ThumbCurl).
+    bool CarryFlareInHand(bool physicalLeft) const;
+    // Any other prop carried in that hand (the glove closes round it, vr_prop_grip_game.h).
+    bool CarryPropInHand(bool physicalLeft) const;
+    // Game thread, once a frame: the prop's shape for the glove, while a new carry waits for it.
+    void CarryCollectGrip(void (*invalidateBones)(void* clientEnt));
+    struct ValvePin
+    {
+        bool valid = false;
+        int index = 0;        // server = client entity index
+        Vector offset{};      // hand - wheel origin at the grab (world)
+        float grabDeg = 0.f;  // wheel angle about its axis at the grab
+        Vector prevDir{};     // last in-plane direction origin -> hand
+        Vector rim{};         // held point on the rim's centre line (turns with the wheel)
+        Vector world{};       // controller drawn here (rim + LadderHandBack toward the player)
+        Vector tangent{};     // along the rim at the pin (sign: WrapGloveOnRung picks by the knuckles)
+        Vector wheelAxis{};   // wheel: its turning axis (the glove turns with the rim); lever: zero (door handles: LadderRungGrip gives the face normal)
+        Vector hub{};         // wheel: disc centre (valve grip tuning: rim out)
+        Vector front{};       // wheel: its axis signed toward the player (valve grip tuning: toward you)
+        float hapticDeg = 0.f;
+        float handDeg = 0.f;  // wheel: hand's own turn round the axis since the grab (past the limit too)
+        float wheelDeg = 0.f; // wheel: turn applied to the wheel while this hand held it
+        bool atLimit = false; // wheel: hand at its turn limit (ValveHandTurnDeg), buzzed once
+        float slideFrom = 0.f, slideAt = 0.f;   // a handle pushed straight (HandCtl): the hand along its way at 0, how far it is now (u)
+        bool knob = false;    // wheel: a dial knob, turned by the wrist's roll about its axis (vr_valves.cpp)
+        int twistRef = 0;     // knob: the controller axis whose turn is read (0 up, 1 right, 2 forward)
+        Vector twistPrev{};   // knob: that axis in the knob's plane last step (unit)
+        float maxOff = 0.f;   // largest hand -> pin distance this grab (log)
+        bool lever = false;   // a lever handle (vr_valves.cpp), not a wheel
+        bool stick = false;   // lever: a stick handle (the axis runs along it)
+        int model = -1;       // lever: handle model (lever_tune)
+        bool twist = false;   // knob: a twist console's bail handle (HandCtl), held by a fist, not pinched
+        float barSide = 1.f;  // lever both hands hold: this one goes this way along the bar (+1 = along the lever's bar)
+        float barShift = 1.f; // ... how far that way now (0 = one hand, in the middle; +-1 = both, side by side)
+        double barShiftT = 0.0;
+        Vector pivot{};       // lever: pivot origin
+        Vector hF{}, hR{}, hU{};   // lever: the handle prop's own axes at the server's last tick
+        float rimLine = 0.f;  // wheel of a known model: the rim's centre line, how far it goes out from it, half its thickness
+        float rimOut = 0.f, rimHalf = 0.f;
+        Vector leverOut0{}, leverBar0{};   // lever: handle arm (pivot -> grip, unit) and bar direction at the grab
+        float leverOutLocal[3]{}, leverBarLocal[3]{};   // lever: the same in the handle prop's own axes
+        Vector leverOut{}, leverBar{};     // lever: the same now (turned with the throw; lever_tune frame)
+        bool door = false;    // a door handle (PhysicalDoors; lever is set too: the glove holds its bar)
+        int doorSide = 0;     // door: which face's handle (0 = model +y, 1 = -y)
+        float doorHandOff = 0.f;   // door: hand's angle about the handle's rose at the grab, less the handle's turn then
+        float doorHandle = 0.f;    // door: handle turn the hand asks for (deg down, 0..the model's handleMax())
+        bool doorLatchFree = false; // door: pressed free in this hold, until the handle is nearly up again (DoorModel::latchFree)
+        // Door, client-side: the yaw off shut the hand holds it at (the server
+        // is sent this; the door and glove are drawn from it + the hand's turn
+        // since this tick, HeldDoorNow), the door's frame and range.
+        float doorRel = 0.f;
+        float doorHandYaw = 0.f;   // the hand's yaw about the hinge at this tick
+        float doorClosedYaw = 0.f, doorLo = 0.f, doorHi = 0.f, doorPitch = 0.f, doorRoll = 0.f;
+        bool doorStuck = false;    // moving by itself / locked at the grab: the hand holds only
+        // Lever, client-side as a door: drawn at the hand (HeldLeverNow), the server is sent the angle.
+        bool leverDraw = false;
+        LeverChain chain;          // its handle on the pivot, from the server's last tick
+        float leverAng = 0.f;      // the pivot angle the hand holds it at, at this tick
+        float leverAlong = 0.f;    // Xen stick: held this far along the stick from its grip point (units, + = to the tip)
+        float leverLag = 0.f;      // log: the most the server's angle was behind that
+        Vector leverAxis{}, leverLine{};   // world axis of the turn; the line the fist closes round now
+        bool tram = false;         // a rail tram's speed lever (vr_tram.cpp; lever is set too): drawn from the tram as drawn
+        bool gun = false;          // a mounted gun's handle (vr_mounted_gun.cpp; lever is set too): drawn from the gun as drawn
+        int gunHandle = -1;        // gun: MountedGun::Pose::handle index, -1 = held where it was taken (no handles on the model)
+        Vector gunLocal{};         // gun, no handle: that point in the gun's frame
+        bool gunMounted = false;   // gun: the game had the player on it during this hold
+        ULONGLONG gunOffMs = 0;    // gun: ... and since when no more
+    };
+    // A held door drawn at the hand's pose now (client prediction, vr_valves.cpp).
+    struct HeldDoorPose
+    {
+        int index = 0;
+        Vector hinge{};
+        QAngle ang{};
+        float handleDeg = 0.f;
+        float cycle = 0.f;             // the door model's handle sequence cycle for that press
+        Vector grip{}, out{}, bar{};   // the held handle's grip point, face normal, bar
+        Vector line{};                 // lever: the line the fist closes round (a stick's runs along `out`, not `bar`)
+    };
+    // The same for a lever's handle: at the hand's turn about the pivot since the tick.
+    bool HeldLeverNow(int h, const Vector& hand, HeldDoorPose& p) const;
+    // h = 0 left, 1 right; hand = that hand's world point now.
+    bool HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const;
+    // Any hand on a door: its index and the drawn pose (from the stored
+    // controller poses; hooks.cpp snaps the client entity to it).
+    bool HeldDoorDrawPose(HeldDoorPose& p, int fromHand = 0) const;
+    // A hand's world point for drawing: the stereo frame's latched controller pose while
+    // one is up (as the gloves use), else the live one. Door and glove both go by it, so
+    // a fast hand does not put the glove in the handle (user 2026-12-22).
+    bool DrawHandWorld(int h, Vector& out) const;
+    // The handle hand h holds, as drawn now (DrawHandWorld + HeldDoorNow): grip point and an
+    // orthonormal frame (bar, face normal, their cross). The game-drawn glove is anchored to it
+    // (EngineOffHand::kDoorHandle), so its wrap goes with the handle of this draw, not with the
+    // controller of the last one (user 2026-12-22: fast moves put the hand through the handle).
+    bool HeldDoorHandFrame(int h, Vector& o, Vector& f, Vector& r, Vector& u) const;
+    // The held door's pose for hand h as this draw shows it: from the frame's hand snapshot on
+    // the render thread (multicore draws frame N while the game thread is on N+1), else now.
+    bool HeldDoorForDraw(int h, HeldDoorPose& p) const;
+    // The rail tram's handle as it is now, whether or not the hand (h) still holds it.
+    bool TramHandleNow(int h, int index, HeldDoorPose& p) const;
+    static bool HandleFrame(const HeldDoorPose& p, Vector& o, Vector& f, Vector& r, Vector& u);
+    // Both hands on one lever: how far along its bar (world) this one is held off the middle (FingerFit::PairOffset).
+    Vector LeverPairShift(int h, const HeldDoorPose* now, float* side = nullptr, const Vector* ez = nullptr) const;
+    bool GloveHandle(bool physicalLeft, FingerFit::Handle& out) const;
+    // A hinged leaf held by a fixed handle (locker, fridge, stall door, fence gate): its face toward that hand.
+    bool HeldLeafFace(bool physicalLeft, Vector& face, Vector* edge = nullptr) const;
+    bool HoldsDoorLever(bool physicalLeft) const;   // a door's lever handle (lying bar): held palm down
+    // Doors drawn by the mod this frame (hooks.cpp SnapHeldDoor): the held one at the hand,
+    // and one the hands moved, swinging on or pushed by the body, at the server's live
+    // angle smoothed (not the game's interpolation ~0.1 s behind: let go, the door jumped
+    // back that far; user 2026-12-22). frameStart advances the smoothing; the eye views
+    // reuse it. Returns the count.
+    struct DoorDrawPose
+    {
+        int index = 0;
+        Vector hinge{};
+        QAngle ang{};
+        int handle = 0;          // lever: the prop on this pivot, `hinge` its place in the pivot's frame, `ang` the pivot's local angles
+        int leaf = 0;            // brush door: the prop on it, which goes with it
+        bool hasCycle = false;   // held: the handle frame too
+        float cycle = 0.f;
+        float handleDeg = 0.f;
+    };
+    int DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max);
+    // The same for levers, by turning the pivot (the handle prop is parented to it): at the
+    // hand while held, then at the server's angle, smoothed, until it is still.
+    int LeverDrawPoses(bool frameStart, DoorDrawPose* out, int max);
+    // A rail tram's speed lever (vr_tram.cpp) this frame: the hands against the tram as drawn,
+    // then the lever at the hand. Returns the tram when its bones need rebuilding.
+    C_BaseEntity* TramLeverFrame(bool newPoses);
+    // The held door's face normal toward `at` (flat): the way a gun it swings into is pushed.
+    bool HeldDoorFaceToward(const Vector& at, Vector& normal) const;
+    ValvePin m_ValvePin[2];
+    // What the hand holds, for drawing: the drawn frame's (HandDrawSnap), not the live pin a frame ahead. Mixed, a hand
+    // was drawn in the new pose at the old spot for a frame, on the grab and on letting go (user 2026-12-24).
+    const ValvePin& ValvePinForDraw(int h) const;
+    const LadderPin& LadderPinForDraw(int h) const;
+    // Hand at / on a valve: its grip is a grab there, not the mapped action.
+    std::atomic<bool> m_ValveTouch[2]{};
     bool TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos) const;
+    // The drawn hand's spot: rung / valve pin, then the solid free hand
+    // shift. Returns whether it is pinned; shift = what both moved it.
+    bool PinnedHandDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos, Vector* shift) const;
     // LadderHandWrap: the glove holding a rung is turned so its fist closes
     // round the rung (vr_hands.cpp). Point on the rung + axis (thumb side).
     // curl: the finger curl for that ladder model (DEBUG ladder grip tuning).
-    bool LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl = nullptr) const;
+    // rollDeg / tiltDeg (levers, lever_tune): the fist turned about the
+    // rung axis / its knuckle line tilted off it, after the wrap.
+    // shiftKnuckles / shiftWrist (levers): the fist moved in its own frame (units).
+    bool LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* curl = nullptr, bool* eitherWay = nullptr,
+        float* rollDeg = nullptr, float* tiltDeg = nullptr, float* thumbCurl = nullptr, float* thumbSwingDeg = nullptr, Vector* wheelAxis = nullptr,
+        float* shiftKnuckles = nullptr, float* shiftWrist = nullptr) const;
     // DEBUG "LADDER GRIP TUNING" rows <-> VR/ladder_grip.txt for the ladder
     // model last held (game thread).
     void SyncLadderGripRows();
+    void SyncLeverGripRows();   // vr_valves.cpp
     void SyncAmmoHudRows();
     bool UseFollowsLeftHand() const { return m_GrabLatched && m_GrabHandLeft; }
     bool UseGrabActive() const { return m_GrabLatched; }
@@ -1256,10 +1828,11 @@ public:
     // left-hand Use latch. Only a live physics hold redirects those.
     bool UseGrabRedirectsFire() const { return m_GrabLatched && m_GrabUseEntityHeld; }
     // Mounted gun (func_50cal / func_tow): the player's use entity while
-    // standing at one. Either trigger holds the handles (letting go of both
-    // gets off), secondary fire shoots, and the barrel swings around its
-    // mount opposite to the hands (MountedGunAim).
+    // standing at one. Gripped by its handles, a trigger fires. Letting go
+    // with both hands gets off, and the barrel swings around its mount
+    // opposite to the hands (MountedGunAim).
     bool OnMountedGun() const { return m_OnGun; }
+    bool HoldsMountedGun() const { return m_OnGun && m_GunPins.load(std::memory_order_acquire) != 0; }   // by its handles
     // Free-hand Use (VR::UpdateUseGrab): the hand that is not the latched Use
     // hand, its target (UpdateFreeHandUseTarget, client entity index = server
     // index, 0 = none) and a press counter for impulse Use (Hooks::dPlayerUse).
@@ -1268,11 +1841,16 @@ public:
     std::atomic<uint32_t> m_FreeUsePressSeq{0};
     std::atomic<int> m_FreeUseEntIndex{0};
     void UpdateFreeHandUseTarget();
+    int HandAimEntityIndex(bool left, C_BaseEntity** outEnt);
+    // Ticks the hand on a health/HEV charger while it actually charges (CreateMove).
+    void UpdateChargerHaptics();
     // Alt-fire while carrying a prop: the game's throw (fire press) is due.
     bool CarryThrowActive() const { return GetTickCount64() < m_CarryThrowUntilMs.load(std::memory_order_acquire); }
     static constexpr uint64_t kCarryThrowPulseMs = 60;
     std::atomic<uint64_t> m_CarryThrowUntilMs{0};
     void UpdateMountedGun();
+    bool HandAtMountedGun(int hand);
+    void MountedGunFrame();   // each frame, before the hands: the near gun's handles as it is drawn
     // Usercmd angles that turn the gun's barrel where the hands push it:
     // hands right = barrel left, hands up = barrel down, relative to where
     // the barrel pointed when the hands took hold. The game aims the barrel at
@@ -1290,7 +1868,7 @@ public:
     {
         return UseGrabRedirectsFire()
             || (m_GrabLatched && m_UseWasHeld
-                && (GetTickCount64() - m_UsePressTick < 300 || !m_UseFireHeld));
+                && (GetTickCount64() - m_UsePressTick < 300 || (!m_UseFireHeld && !CarryLeavesAimToGun())));
     }
     // The server grab controller sets its target every tick while the player
     // carries something (Hooks::dGrabSetTarget). The client's m_hUseEntity
@@ -1313,7 +1891,7 @@ public:
     {
         if (!m_GrabLatched)
             return false;
-        return m_GrabHandLeft ? m_LeftControllerTrackingValid : m_RightControllerTrackingValid;
+        return UseHandTracked(m_GrabHandLeft);
     }
     bool TryGetVrUseOrigin(Vector& origin) const;
     // carryRadius: the game's own hold clearance (prop extent + player hull,
@@ -1390,6 +1968,12 @@ public:
     bool StereoEyeBlitActive() const { return m_StereoEyeBlitActive; }
     // GMod: queued material system writes band M of a 2W x 3H ring; helper
     // copies band (M-2). False keeps the verified single-core 1x-eye path.
+    // Brackets the held weapon's draws: they wait for a pipeline that is not
+    // compiled yet (new light count, 1x/2x eye) instead of being skipped.
+    void QueueViewmodelDraws(bool begin);
+    void QueueHeldWaterLift();   // vr_held_water.h: before the eye's gun draws
+    void LiftHeldWaterNow(int eye, const struct HeldWaterFrame& frame);
+    bool HeldThingUnderWater(const Vector& eye, float& z) const;
     bool McPipelineEnabled() const;
     // One log line when the gameplay render path changes (best / fallback + why).
     void LogRenderPathIfChanged();
@@ -1419,6 +2003,18 @@ public:
     UINT McRingHeight() const { return m_RenderHeight * 3u; }
     bool McOriginIsRingBand(int x, int y) const;
     bool McClipAmbiguousWindowVp(int inX, int inY, int inW, int inH, int& x, int& y, int& w, int& h) const;
+    // Where a window- or eye-sized rect lands in the current eye: the one rule
+    // for the D3D / IMat rect hooks (viewport, scissor, clear, StretchRect,
+    // PushRT, DSSR, CopyRT). onRing = the caller's test that the target is
+    // the multicore ring (it differs per API, so the caller decides).
+    //   Eye:  eye-sized rect at x/y (ring: the eye's ring origin; else 0,0).
+    //   Clip: 1x1 at 0,0 (an HWND-sized leftover pass, McClipAmbiguousWindowVp).
+    //   None: on the ring, no eye origin known; the caller keeps its fallback.
+    // Resolve-then-clip and clip-then-resolve give the same answer (the clip
+    // only takes a non-eye-sized rect at 0,0 off the record thread, which
+    // McResolveRingEyeOrigin refuses), so every hook can use this one order.
+    enum class EyeRect { None, Eye, Clip };
+    EyeRect MapRectToEye(bool onRing, int inX, int inY, int inW, int inH, int& x, int& y, int& w, int& h) const;
     // Ring dest origin for a window or eye rect. Recording (game thread) uses
     // m_StereoEye + write band. Playback (material thread) must not: queue 2
     // overlaps the next pair, so McWriteBand/m_StereoEye are the *next* frame
@@ -1428,6 +2024,25 @@ public:
     void McNoteRingEyeViewport(int x, int y, int w, int h);
     bool McLastRingEyeOrigin(int& x, int& y) const;
     bool QueueMcEyeBind(int stereoEye, bool flushGpu);
+    // Scope picture (ScopePip): true on the game thread while its view is
+    // recorded; the eye index stays 1 (left eye's targets).
+    bool m_ScopePipPass = false;
+    const void* m_ScopePipLightView = nullptr;   // CViewSetup the scope pass tests the lights against (the left eye's)
+    uint32_t m_ScopePipFrame = 0;
+    bool m_ScopePipOn = false;      // this frame's lens shows the picture (else the model's own glass)
+    float m_ScopePipBlend = 0.f;    // its strength over that glass (mode 1 fades with the distance)
+    bool m_ScopeNearClip = false;   // scope fade almost done: eye near plane down to 1 unit
+    Vector m_ScopePipBody{};        // setup origin of the previous UpdateScopePip
+    void UpdateScopePip(const Vector& setupOrigin);
+    bool ScopePipWanted();
+    bool ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles) const;
+    bool QueueScopePipBind();
+    bool QueueScopePipCopy();
+    void McBindScopePip();
+    void McCopyScopePip();
+    // The picture on the crossbow's lens, depth-tested against this eye's scene.
+    void DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone[12], const Vector eyes[3], const Vector& fwd,
+        const Vector& right, const Vector& up, const float ndc[6], float zNear, float zFar, float blend, UINT w, UINT h);
     bool QueueMcCompositeToRing(uint32_t band);
     bool QueueMcPauseHudBegin();
     bool QueueMcPauseHudEnd();
@@ -1439,9 +2054,20 @@ public:
     struct HandDrawSnap
     {
         bool valid = false;
+        hevr::Input nativeBody{};
         bool leftOk = false, rightOk = false;
         QAngle leftAng{}, rightAng{};
         Vector leftPos{}, rightPos{}, body{};
+        // Per physical hand (0 left): on a rung / valve, and the tracking
+        // shift PinnedHandDrawPos gave it.
+        bool pinned[2] = { false, false };
+        Vector pinShift[2]{};
+        // Per physical hand: the door handle it holds as the eyes drew it (HeldDoorNow at capture).
+        bool doorOk[2] = { false, false };
+        HeldDoorPose door[2]{};
+        // ... and what it holds: the glove's wrap goes by the same moment as its spot above.
+        ValvePin valvePin[2]{};
+        LadderPin ladderPin[2]{};
         Vector fwd{}, right{}, up{};
         Vector eyeOrig[3]{};
         Vector viewAngles{};
@@ -1452,6 +2078,13 @@ public:
         Vector aimCrosshairWorld{};
         // Gun's own right wrist as drawn in this frame (cuff cap), from
         // MagReload::g_GunWrist when the snapshot was taken.
+        bool scopeBoneOk = false;   // MagReload::g_ScopeBone, as gunWrist
+        float scopeBone[12]{};
+        bool scopePicOn = false;    // m_ScopePipOn
+        float scopePicBlend = 0.f;  // m_ScopePipBlend
+        // This frame's eye clip planes: the near one moves with the crossbow
+        // at the face (m_ScopeNearClip).
+        float zNear = 7.f, zFar = 30000.f;
         bool gunWristOk = false;
         float gunWrist[12]{};
         unsigned gunArmMask = 0;   // + the right arm bones (arm caps)
@@ -1461,6 +2094,8 @@ public:
         float gunWristL[12]{};
         unsigned gunArmMaskL = 0;
         float gunArmL[5][12]{};
+        // The usage hint in the world (vr_world_hints.cpp).
+        WorldHints::Frame worldHint{};
         // Reload guide of this frame (ReloadGhost::ReadLatest at capture).
         bool ghostOk = false;
         ReloadGhost::GhostFrame ghost{};
@@ -1473,6 +2108,7 @@ public:
         // a reload, so the reserve flicked back to its old value.
         bool hudOk = false;
         int hud[6] = { -1, -1, -1, -1, -1, -1 };
+        int hudHazards = 0;   // Game::RecentHazardMask with the frame
         // Gun-hand angles for the ammo panel: turned with the two-hand aim
         // while a long gun is held with both hands (TwoHandGunHudAngles).
         bool gunHudTwoHand = false;
@@ -1482,6 +2118,15 @@ public:
         uint32_t pairId = 0, seq = 0;
         // Pair frame toWorld uses on the render thread (CurrentTrackFrame at capture).
         TrackFrame track{};
+        // VR panel pointer: the gun-hand controller ray (UpdateSettingsPanel's)
+        // from this frame's body, so both eyes draw the dot where this frame's
+        // panel and hand are.
+        bool panelRayOk = false;
+        Vector panelRayStart{}, panelRayDir{};
+        // Weapon menu: the menu hand (WeaponMenuHandPosAbs) from this frame's
+        // body, for the cursor drawn with this frame's wheel.
+        bool menuHandOk = false;
+        Vector menuHand{};
     };
     void CaptureHandDrawSnap(HandDrawSnap& s);
     // HandSyncLog (bmvr::g_HandSyncLog). CalcViewModelView: the gun-hand
@@ -1511,9 +2156,20 @@ public:
     // HUD values for drawing: the drawing frame's snapshot while one is drawn
     // (MC), else read live.
     bool HudValuesForDraw(int& health, int& armor, int& clip, int& reserve, int& secondary, int& air) const;
+    // Hazard icons for the health panel (Game::HazardBit flags) of the frame being drawn.
+    int HudHazardsForDraw() const;
     // Body origin + turn offset for drawing world-latched menus: the drawing
     // frame's snapshot while one is drawn (MC), else the live values.
     void MenuDrawBody(Vector& body, float& rotationOffsetY) const;
+    // The VR panel pointer ray to draw the dot with: the frame snapshot's
+    // (MC: both eyes the same) or the live controller from MenuDrawBody's body.
+    bool PanelPointerRayForDraw(Vector& start, Vector& dir) const;
+    // Weapon menu cursor on the wheel's plane (right, up from its centre) for
+    // the hand at `hand` with the body and turn the wheel is placed from.
+    // One mapping for the hover (game thread, live) and the drawn cursor
+    // (WeaponMenuCursorForDraw: the frame snapshot under MC).
+    void WeaponMenuPlaneXY(const Vector& hand, const Vector& body, float rotationOffsetY, float& x, float& y) const;
+    bool WeaponMenuCursorForDraw(float& x, float& y) const;
     // The head (centre eye) for head-locked overlays, from the same snapshot
     // as the eyes they are drawn into (see MenuDrawBody).
     Vector HeadDrawOrigin() const;
@@ -1677,10 +2333,8 @@ public:
     bool ForceHudOverlayViewport(int& x, int& y, int& w, int& h) const;
     bool BindPauseHudForExtraPaint();
     void UnbindPauseHudAfterExtraPaint();
-    // Alpha write on the bound pause HUD. D3D bind/clear is BindPauseHudForExtraPaint.
-    void PreparePauseHudForVgui(IMatRenderContext* ctx);
-    // HL2VR restores OverrideAlphaWriteEnable(false, true) after RenderHUD.
-    void FinishPauseHudExtraPaint(IMatRenderContext* ctx);
+    // Shared texture of the bound pause HUD. D3D bind/clear is BindPauseHudForExtraPaint.
+    void PreparePauseHudForVgui();
     void StampPauseOverlayCursor();
     // Laser-style click at window coordinates (new UI Back, test clicks).
     void StartSyntheticMenuClick(int x, int y);
@@ -1692,7 +2346,20 @@ public:
     void SetPauseHudSkipVgui(bool skip) { m_PauseHudSkipVgui.store(skip, std::memory_order_release); }
     std::atomic<bool> m_PauseHudSkipVgui{ false };
     IDirect3DTexture9* NewUiLayerTexture();
-    bool DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst);
+    // maxDarkAlpha < 1: the translucent menu backdrop (alpha ~0.74) shown at that
+    // opacity; opaque pixels unchanged.
+    bool DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst, float maxDarkAlpha = 1.f);
+    // Main menu background on its own quad (MenuBackgroundSize, new game UI):
+    // the scale the helper gets (0 = off), the backbuffer grabbed when the
+    // game binds its UI layer (= the background map before the UI goes over
+    // it), and the eye copies at publish (left = UI with alpha, right = map).
+    float MenuBackgroundSplitScale() const;
+    void NoteNewUiLayerBound(IDirect3DDevice9* device);
+    bool CopyMenuBackgroundSplit(IDirect3DDevice9* device, bool& leftOk, bool& rightOk);
+    std::atomic<uint32_t> m_MenuBgGrabPresent{ 0 };   // m_MenuBgPresentSeq of the last grab
+    std::atomic<uint32_t> m_MenuBgPresentSeq{ 1 };
+    bool m_MenuBgHaveGrab = false;
+    float m_MenuBgPublishedScale = 0.f;   // what the eyes hold now (sent with the menu quad)
     bool IntersectMenuPanelUv(float& u, float& v);
     // Paint complete: copy the HUD RT to the publish surface, then flag it.
     void NoteHudPainted();
@@ -1703,36 +2370,520 @@ public:
     bool TakeHudPaintFor(int kind);
     bool HudPaintedThisFrame() const { return m_HudPaintedThisFrame.load(std::memory_order_acquire); }
     void UpdateCrowbarMelee();
+    // A weapon switch goes out in this CUserCmd: drop a running crowbar hit
+    // pulse (IN_ATTACK for 180 ms) and hold off new hits until the viewmodel
+    // has changed, so the pulse cannot fire the weapon just drawn.
+    void CancelMeleeForWeaponSwitch();
     // Gun vs walls (vr_gun_collision.cpp, input thread): barrel trace from the
     // controller's grip to the muzzle; contact pulses the gun hand
-    // (GunWallHaptics), GunWallBlock lowers the gun until it clears
+    // and lowers the gun until it clears (WeaponCollision)
     // (m_GunLowerAxis / m_GunLowerDeg / m_GunLowerShift).
     void UpdateGunWallBlock();
     // Crowbar vs walls (same rigid transform as the gun lowering): the bar
     // turns about the hand so it stays on this side of walls, also on swings
     // that would pass a wall between two frames. Called by UpdateGunWallBlock.
     void UpdateCrowbarWallBlock(float dt);
+    // Grenade / tripmine / satchel / snark in the gun hand: the hand box
+    // only, out as the gun shift. Called by UpdateGunWallBlock.
+    void UpdateThrowableHandBlock(const Vector& body, float dt);
+    // Tripmine (bmvr_tripmine_face_aim): the wall point in front of the hand
+    // (out of the mine's back), and the aim from the game's own eye onto it,
+    // which GetAimAngles hands the game: it traces from its eye, so the mine
+    // goes where the hand is (user 2026-12-13: it went on the wall above the
+    // hand). Per frame; invalid without a wall in reach.
+    void UpdateTripmineAim(const Vector& body);
+    void GunHandContactHaptics(bool touching, float depth, const Vector& grip, float dt, float strain = 0.f);
+    // Hands and weapons vs physics props (vr_prop_push.cpp, after HL2VR's
+    // physical hands: a hand driven to the controller that shoves what it
+    // meets, slowed by heavy things). Hands, guns and the crowbar stop at
+    // props as at walls (the drawn hand / weapon stays on the surface and
+    // slides; user 2026-12-13: guns that passed props got them stuck and
+    // spinning), and the controller's motion past the surface pushes the
+    // prop with at most an arm's force, so light things move with the hand
+    // and heavy ones creep. Guns do not lower at props up to a mass (user
+    // 2026-12-13: they pointed down at every crate). Needs "Weapons collide
+    // with world". Game thread (UpdateHandTraces); the list is read by the
+    // trace filters.
+    void RefreshNearbyEntities(const Vector& body);
+    const void* LetGoPropInHand();
+    // A moveable prop near the player that hands and guns push.
+    bool IsPushableProp(const void* clientEnt) const;
+    // One the gun's lowering ignores (the solid pose holds the gun at its
+    // surface instead). Traces in m_HandTracePropsSolid mode: none.
+    bool IsGunPassProp(const void* clientEnt) const;
+    // The hand / weapon traces treat every prop as solid while set (the solid
+    // weapon pose, the free hands, the grenade hand): PropsSolidScope.
+    bool m_HandTracePropsSolid = false;
+    // A creature or person near the player (server class CAI_BaseNPC; not
+    // tanks, scripted furniture or turrets that are physics props). Any thread.
+    bool IsNearbyNpc(const void* clientEnt) const;
+    // The gun's traces pass NPCs while set (NpcsPassScope, UpdateGunWallBlock).
+    bool m_HandTraceNpcsPass = false;
+    // A carried prop is solid for the other hand and the weapon in it, and gives way to them (row "Held props are solid",
+    // vr_held_touch.cpp). Set while the traces of such a hand run (HeldPropScope): the hand that holds it passes it.
+    bool m_HandTraceHeldProp = false;
+    bool m_HandTraceHeavyProp = false;   // ... the heavy one the other hand only grips (HeavyPropSolidFor)
+    bool HeldPropSolidFor(bool physLeft) const;
+    bool NoteHeldProp(const C_BaseEntity* carried);   // once a frame, before the traces
+    bool HeldPropSwept(const Vector* a, const Vector* b, const float* half, int n) const;   // its move since then went through these boxes
+    bool HeldPropIn(const Vector* at, const float* half, int n, float deep) const;   // further than that in one of these boxes
+    Vector MoveWithHeldProp(Vector& p, Vector* dir) const;   // the way out of it there
+    struct WeaponSweepShape;
+    // Caught behind it, this far from the controller, which is in the clear: true when it is time to go through it.
+    template <class Clear> bool PastHeldProp(float offM, DWORD& since, Clear&& clear) const;
+    bool HeldPropTouched() const;   // the other hand or its weapon was at it just now
+    void SolidPoseWithHeldProp(const Vector& rawDir, const WeaponSweepShape& shape);
+    void TouchHeldProp(const Vector& contact, Vector into, const Vector& v, float depth, bool inside, vr::ETrackedControllerRole role);
+    std::vector<const void*> m_NearbyNpcs;  // client entities, under m_PushPropsMutex
+    // One part of a weapon, a box of half size along a..b now and a0..b0 the
+    // frame before (world), not held by anything: only a part inside a prop
+    // (it came into the weapon) or a swing past a small one pushes it.
+    // role: the hand to buzz.
+    void PushPropsWithPart(const Vector& a, const Vector& b, const Vector& a0, const Vector& b0, float half,
+        vr::ETrackedControllerRole role);
+    // A hand held at surfaces: drawn at proxy, the controller has it at
+    // target (inside the prop it stopped at). key 0 / 1 free hands, 2 the
+    // grenade hand.
+    struct HandShape;
+    void PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& target, const HandShape& hand,
+        vr::ETrackedControllerRole role);
+    // The push at one contact: a part moving at v (world) meets prop ent at
+    // contact; into = into the prop (inside: none, the part started in it);
+    // depth = how far the controller is past the surface. claw: the claw is
+    // hooked behind it, this far behind the controller: the prop follows it.
+    void PushPropContact(const void* ent, const Vector& contact, Vector into, const Vector& v, float depth,
+        bool inside, vr::ETrackedControllerRole role, const Vector* claw = nullptr);
+    struct PushProp
+    {
+        const void* client = nullptr;
+        int index = 0;
+        void* server = nullptr;
+        void* phys = nullptr;
+        float mass = 0.f;
+        bool gunPass = false;
+        bool ragdoll = false;   // CRagdollProp (dropped health kits): client traces miss it, TraceRayProps
+        bool held = false;      // carried: only for the other hand (m_HandTraceHeldProp), pushed in the hand (TouchHeldProp)
+        Vector origin{};
+        Vector centre{};    // of its collision box (world): where pushes act, so they do not tip it over
+        Vector lead{};      // server minus client origin: the prop is this far ahead of where it is drawn and traced
+    };
+    // The engine's client trace, plus the ragdoll props near the player (health
+    // kits: CItem_HealthKitRagdoll), whose shape only the server's trace tests.
+    // Same filter (asked with the client entity) and result (client entity).
+    // Game thread.
+    // The parts of a hand (bit = part) with anything the trace finds near them, a finger at a time.
+    template <class Touches> static unsigned HandPartsNear(const HandShape& hand, const Vector* before, const Vector& from,
+        const Vector& to, float margin, Touches&& touches);
+    bool TracePushProps(const Vector& from, const Vector& to, float half, CGameTrace& tr) const;
+    void TraceRayProps(const Ray_t& ray, unsigned int mask, CTraceFilter* filter, CGameTrace* tr) const;
+    std::atomic<int> m_RagdollPropCount{ 0 };
+    DWORD m_PushThreadId = 0;
+    mutable std::mutex m_PushPropsMutex;
+    std::vector<PushProp> m_PushProps;      // under m_PushPropsMutex
+    std::vector<int> m_PushedThisFrame;     // entity indexes pushed this frame (game thread)
+    float m_PushDt = 0.f;                   // s since the last hand update (0 = no previous)
+    float m_PushPrevYaw = 0.f;
+    LARGE_INTEGER m_PushPrevQpc{};
+    Vector m_PushBody{};
+    int m_PushGroundIndex = -1;             // what the player stands on (0 world / air, -1 unknown)
+    float m_PushFeetZ = 0.f;
+    bool m_PushFeetValid = false;
+    // Gun parts and hands as they were last frame (world), for their speed.
+    Vector m_PushGunPrevA[20]{}, m_PushGunPrevB[20]{};   // WeaponSweepShape::kMax
+    Vector m_PushGunVelA[20]{}, m_PushGunVelB[20]{};     // their speeds, smoothed
+    int m_PushGunPrevN = 0;
+    bool m_PushGunPrevValid = false;
+    struct HandPushPrev { int n = 0; Vector at[28]{}; };   // HandShape::kMax; n 0 = none
+    HandPushPrev m_PushHandPrev[3];
+    DWORD m_PushLastMs[2]{};                // last push by each hand (haptic on a new contact)
+    // Items in reach (vr_pickup.cpp): a hand that can pick up points at an
+    // ammo box / health kit / battery / weapon lying around; it glows as the
+    // reload guides do and Use takes it (the item's own touch, as walking over
+    // it). PickupMode row. Game thread; the glow is read by the draw.
+    struct PickupCand
+    {
+        const void* client = nullptr;
+        int index = 0;
+        void* server = nullptr;
+        Vector centre{};
+        float radius = 0.f;
+        // A physics prop the game carries on Use (row "Highlight props you
+        // can carry"): lit within the carry reach, and the Use press goes to
+        // the game with this prop as its target (PointedCarryBegin).
+        bool carry = false;
+    };
+    std::vector<PickupCand> m_PickupCands;  // game thread
+    // The touch that takes an item (offsets.h), as walking over it: the
+    // item's own PickupTouch, or for the health kit an NPC drops (a ragdoll
+    // linked to a hidden kit) the ragdoll's touch. fn(self, player); item =
+    // the CBasePickup whose state says it was taken. touchOff: m_pfnTouch in
+    // the entity's datamap.
+    struct PickupTaker
+    {
+        uintptr_t fn = 0;
+        void* self = nullptr;
+        void* item = nullptr;
+    };
+    bool FindPickupTaker(void* server, int touchOff, PickupTaker& out) const;
+    // Pickup reach from the hand (u): 2 m (user 2026-12-13).
+    float PickupReach() const;
+    void UpdatePickupTargets(const Vector& body);
+    // Use pressed on that hand (UpdateUseGrab): true = it took the press for
+    // the item it points at (the hand's Use stays off until released).
+    bool PickupOnUsePress(bool left);
+    void PickupServerTick(void* player);
+    struct PickupGlow
+    {
+        bool active = false;
+        int index = 0;
+        char model[128]{};
+        float world[12]{};          // entity to world, 3x4 rows
+        // Bone to world (3x4 rows) as the game draws it (Game::ClientSetupBones);
+        // bones = 0: unknown, the mesh is placed with world.
+        static constexpr int kBones = 64;   // BmHands::kPickupMaxBones
+        int bones = 0;
+        float bone[kBones][12]{};
+        float nearness = 0.f;
+        bool carry = false;         // a carriable prop (drawn still), not an item (pulses)
+        DWORD sinceMs = 0;          // lit since (fade in)
+        DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
+    };
+    bool PickupGlowForDraw(PickupGlow out[2]) const;
+    // The item the hand called flies to it, then its touch runs (user 2026-12-23). Only what is drawn moves: the
+    // entity stays where it lies until it is taken, so a level change or a refusal on the way loses nothing.
+    struct PickupFlight
+    {
+        enum State { kNone, kOut, kArrived, kBack };
+        int state = kNone;
+        int index = 0;
+        double startMs = 0.0, durMs = 0.0;   // of this state
+        Vector from{}, to{};                 // the item's centre where it lies, the palm
+        float move[12]{};                    // world to world, 3x4 rows: from there to where it is drawn
+    };
+    void UpdatePickupFlight(int s, bool handValid, const Vector& palm);
+    // The matrix for a flying item's bones; false for everything else. Any thread.
+    bool PickupFlightMove(int entityIndex, float out[12]) const;
+    PickupFlight m_PickupFlight[2];           // written by the game thread under m_PickupMutex
+    std::atomic<int> m_PickupFlightEnt[2]{};  // 0 = none
+    // False when the game would leave it lying now (full health, full ammo, switched off).
+    bool PickupWouldTake(void* server, int touchOff) const;
+    // Walking over it while the row says grabbing (Hooks::dPickupTouch).
+    bool BlockWalkOverPickup(void* item, void* other) const;
+    // Has the player left the spot where the map (a load, a teleport) put them? Maps lay the starting guns there.
+    void NotePickupWalk(const Vector& body);
+    Vector m_PickupStart{}, m_PickupBody{};
+    float m_PickupClock = 0.f;
+    bool m_PickupWalked = false;
+    mutable std::mutex m_PickupMutex;
+    PickupGlow m_PickupGlow[2];             // [0] off hand, [1] gun hand; under m_PickupMutex
+    std::atomic<int> m_PickupTarget[2]{};   // entity index per hand ([0] off, [1] gun hand)
+    std::atomic<bool> m_PickupTargetCarry[2]{};   // that target is a carriable prop
+    // Taken with Use: that one is not lit again for a moment and its glow ends
+    // at once, not fading where it was (user 2026-12-13: the glow stayed in
+    // the old place for a split second).
+    std::atomic<int> m_PickupSuppressIndex{ 0 };
+    std::atomic<DWORD> m_PickupSuppressMs{ 0 };
+    void EndPickupGlowNow(int hand);
+    std::atomic<int> m_PickupRequest[2]{};    // an item that arrived at that hand: the server's to take, 0 = none
+    std::atomic<int> m_PickupResult[2]{};     // 0 waiting, 1 taken, 2 left
+    void TakePickup(void* player, int index, int s);
+    // The last item the game left lying, and the player's health / armour / ammo then: not lit until those change.
+    int m_PickupLeftIndex = 0;
+    uint32_t m_PickupLeftPlayer = 0;
+    // A Use press on a lit carriable prop: the server's PlayerUse on that
+    // press Uses this prop instead of what it finds itself (Hooks::dPlayerUse).
+    std::atomic<int> m_CarryRequestIndex{ 0 };
+    std::atomic<uint32_t> m_CarryRequestSeq{ 0 };
+    std::atomic<DWORD> m_CarryRequestMs{ 0 };
+    uint32_t m_CarryDoneSeq = 0;
+    // Server tick, before PlayerUse: the lit prop to Use on this press (or
+    // nullptr), with the press taken out of m_afButtonPressed for the
+    // game's own pass (put back by PointedCarryEnd).
+    void* PointedCarryBegin(void* player, int& pressedOff, int& pressed);
+    void PointedCarryEnd(void* player, int pressedOff, int pressed, void* prop, bool used);
+    // A server entity's ObjectCaps (vtable kServerEntity_ObjectCapsVtOff, as
+    // PlayerUse calls it); false if it faults. PlayerUse Uses what it found on
+    // a press only with FCAP_IMPULSE_USE 0x10 or FCAP_ONOFF_USE 0x40 (`test
+    // al, 0x50` at server+0x12DE51, stable 26768221), with useType toggle (3)
+    // unless ONOFF (`test al, 0x40` at +0x12DE6E). A carriable prop: impulse
+    // only (kUseCapsCarry), so the pointed Use sends toggle as the game does.
+    static bool ServerUseCaps(void* serverEnt, int& caps);
+    struct PropBox { Vector origin{}, mins{}, maxs{}; QAngle angles{}; void* phys = nullptr; };
+    static bool ServerPropBox(void* serverEnt, PropBox& out);   // false: no physics prop (or a thrown grenade)
+    bool IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const;
+    static constexpr int kUseCapsCarry = 0x10;
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but
     // sweeps from where it was and slides along surfaces, so the drawn hand
     // never passes a railing or wall until the real hand goes around it.
     // True = held off the controller (normal = last surface). Input thread.
-    bool StepHandProxy(const Vector& target, const Vector& chest, float scale, Vector& normal);
-    Vector m_HandProxy{};
-    bool m_HandProxyValid = false;
+    // A hand as the collision has it: small boxes along its drawn fingers and
+    // over the palm (user 2026-12-22: it was one cube around the controller),
+    // or one box (what decides when a gun is lowered; no fresh finger pose).
+    struct HandShape
+    {
+        static constexpr int kMax = 28;
+        int n = 0;
+        Vector at[kMax]{};       // from the hand's reference point (the controller), world axes
+        float half[kMax]{};      // with CollisionBoxScale
+        // [0] is the middle of the palm: the arm ends there, and it is never let through a surface.
+        void Add(const Vector& p, float h)
+        {
+            if (n < kMax)
+            {
+                at[n] = p;
+                half[n++] = h;
+            }
+        }
+    };
+    struct HandProxy
+    {
+        Vector p{};              // the hand's reference point as drawn (world)
+        bool valid = false;
+        DWORD armSince = 0;      // kept back because its arm crosses something since (0 = not)
+        DWORD pastSince = 0;     // caught behind a prop the other hand holds since (PastHeldProp)
+        DWORD throughSince = 0;  // ... on its way through it to the controller
+        int n = 0;               // its boxes as of the last step
+        int last = 0;            // the box that stopped it last: asked first, nothing else
+        Vector at[HandShape::kMax]{};
+        Vector Palm() const { return n > 0 ? p + at[0] : p; }
+    };
+    bool StepHandProxy(const Vector& target, const HandShape& hand, const Vector& chest, float scale, Vector& normal, HandProxy& proxy);
+    // The same for a hand that may meet a prop the other hand holds (vr_held_touch.cpp).
+    bool StepHandAtHeldProp(const Vector& target, const HandShape& hand, const Vector& chest, float scale, Vector& normal, HandProxy& proxy);
+    // The hand of the game's 16 hand joints (EngineOffHand's order), relative to the reference point; false: no hand.
+    static bool HandShapeFromJoints(const Vector* joints, HandShape& out);
+    // A hand that holds no weapon (the off hand, both with empty hands): it
+    // collides and slides like the gun hand's proxy; the drawn hand
+    // (glove, game-drawn hand, wrist HUD) is moved by the difference
+    // (ApplyFreeHandSolid, next to every TryGetLadderPinDrawPos).
+    void UpdateFreeHandsSolid();
+    // Crowbar melee, gun wall block and solid free hands: every engine trace
+    // of the hand update. A client trace first moves every entity that moved
+    // since the last trace, and one attached to an NPC's attachment sets up
+    // that NPC's bones; on the render thread that raced the game thread's own
+    // bone setup (client.dll IK crash, 2026-12-07 dump). So they run on the
+    // game thread only: ProcessInput when Present is there, else
+    // TickMatQueueFromRenderView.
+    void UpdateHandTraces(bool paused);
+    bool OnGameThread() const;
+    std::atomic<DWORD> m_GameThreadId{ 0 };
+    std::atomic<bool> m_HandTracesOnRenderView{ false };
+    // The arm as a straight line (a thin box) from the chest to a hand box of
+    // half size handHalf: true when something is in the way (not when the
+    // chest itself starts inside something).
+    bool ArmBlocked(const Vector& chest, const Vector& hand, float handHalf) const;
+    // Where the arm line starts: that hand's shoulder (eye - 25 cm, 18 cm to
+    // its side along the view's yaw). Was the chest centre (user 2026-12-04:
+    // the arm check "doesn't do anything").
+    Vector ShoulderPoint(const Vector& body, bool physicalLeft, float scale) const;
+    mutable int m_ArmHolds = 0;   // steps the arm refused (snapshot / log)
+    // What the last StepHandProxy ran into, for the log only (null = nothing / the arm line).
+    const void* m_HandProxyHit = nullptr;
+    int m_HandProxyHitBox = 0;    // static props: the world entity, hitbox = prop number + 1
+    // Since when the solid pose has been kept back because its arm crosses
+    // something (0 = not); after kArmGiveUpMs it follows again.
+    DWORD m_SolidPoseArmSince = 0;
+    mutable Vector m_ShoulderSide{};   // smoothed body-right vector for ShoulderPoint
+    mutable DWORD m_ShoulderSideMs = 0;
+    void ApplyFreeHandSolid(bool physicalLeft, Vector& trackingPos) const;
+    struct FreeHandDebug
+    {
+        DWORD ms = 0;
+        Vector target{}, proxy{}, chest{};   // body-relative: the controller, where it is drawn, the shoulder
+        HandShape shape;
+        bool armBlocked = false;             // shoulder -> controller hand crosses something
+        int armHolds = 0;                    // steps the arm refused, last second
+        int traces = 0;                      // engine traces and time of this hand's step
+        float us = 0.f;
+    };
+    FreeHandDebug m_FreeHandDbg[2];          // m_CollisionDbgMutex
+    HandProxy m_FreeHandProxy[2];
+    Vector m_FreeHandShift[2]{};             // tracking space, m_ControllerMutex
+    bool m_FreeHandShiftValid[2]{};
+    // Off hand vs the held gun + the gun hand's fist (OffhandGunCollision):
+    // the hand's last clear point in the drawn gun hand's frame (controller
+    // axes, game units), and whether it started inside the gun (then it may
+    // move freely until it is out: no pop when a grab / reload lets go).
+    Vector m_OffGunLocal[2]{};
+    bool m_OffGunValid[2]{};
+    bool m_OffGunInside[2]{};
+    // Moves the free off hand's proxy (world) so it does not enter the gun;
+    // true = held at the gun this frame.
+    bool StepOffhandAgainstGun(int hnd, const Vector& body, const HandShape& hand, Vector& proxy, bool ammoInHand);
+    HandProxy m_HandProxy;
+    // The held weapon for the wall check: capsules (a..b, radius = half),
+    // relative to the controller's aim point for the raw (unlowered) pose.
+    // Traced as world-axis cubes of that half size swept a -> b, which
+    // contain the capsule at any gun angle. Guns: Black Mesa's model outline
+    // (kGunShapes, tools/gun_collision_shape.py); crowbar / unknown guns: one
+    // bar.
+    // Debug tab "Show collision shapes" + debug capture: what the gun/crowbar
+    // wall check traced this frame (UpdateGunWallBlock / UpdateCrowbarWallBlock),
+    // drawn by DrawIndependentHandMarkers. Positions relative to the body origin.
+    // Engine hull traces are world-axis boxes, so a sweep = box half size `half`
+    // moved from s to e (it does not turn with the gun).
+    struct CollisionDebug
+    {
+        // Arm: chest -> hand line (half 0). Lower: the 2-part gun outline that lowers the gun at a wall (shown
+        // only while it touches). Push / Drag: a prop being pushed / dragged by the claw, contact -> direction.
+        enum Kind : int { Clear, Hit, StartSolid, Drawn, HandTracked, HandProxy, Arm, Lower, Push, Drag };
+        struct Sweep
+        {
+            Vector s{}, e{};          // sweep start / end (box centres)
+            Vector hitPos{}, hitNormal{};   // Hit: box centre where it stopped, surface normal
+            float half = 0.f;
+            int kind = Clear;
+        };
+        DWORD ms = 0;                 // GetTickCount of the update; 0 = none
+        bool crowbar = false;
+        bool block = false;           // WeaponCollision on
+        bool held = false;            // solid pose held at a surface
+        float lower = 0.f;            // gun: lowered amount 0..1
+        float turnDeg = 0.f;          // drawn pose turn vs the controller
+        int count = 0;
+        static constexpr int kMaxSweeps = 96;
+        Sweep sweeps[kMaxSweeps]{};
+        int traces = 0;               // engine traces in this update
+        float us = 0.f;               // time of this update, microseconds
+        char model[64]{};
+        Vector palmLocal{};     // drawn palm vs controller, fwd/right/up (units)
+    };
+    mutable int m_WallTraceCount = 0;   // engine traces of the wall check, per update
+    struct WeaponSweepShape
+    {
+        static constexpr int kMax = 20;
+        int n = 0;
+        Vector a[kMax]{}, b[kMax]{};
+        float half[kMax]{};
+        bool fromModel = false;
+        unsigned hookMask = 0;        // parts of the crowbar's claw (bit = part)
+        // The drawn palm relative to the hand point (the controller), turned
+        // with the parts: the "hand in a surface" test and the hand box sit
+        // here, not on the controller's tracking point.
+        Vector palm{};
+    };
+    // The held gun's parts as the wall check built them (UpdateGunWallBlock;
+    // relative to pivot = the raw gun controller, world) and when: vent
+    // smashing (vr_valves.cpp, PhysicalButtonStep) tests them against vents.
+    struct GunSmashParts
+    {
+        ULONGLONG ms = 0;
+        Vector pivot{};
+        WeaponSweepShape shape;
+    };
+    mutable std::mutex m_GunSmashLock;
+    GunSmashParts m_GunSmashParts;
+    // The weapon as the solid pose drew it held at a surface (SolidPoseStep):
+    // at p, turned by deg about axis from the controller's pose, at the
+    // surface with normal n; target = where the controller wanted it.
+    struct HeldWeaponPose
+    {
+        Vector p{}, axis{}, n{}, target{};
+        float deg = 0.f;
+        Vector targetAxis{};      // how the wanted pose is turned (a lowered gun); crowbar: not
+        float targetDeg = 0.f;
+    };
+    // Where a held weapon presses on a prop (HeldPropContacts).
+    struct PropContact
+    {
+        const void* ent = nullptr;
+        Vector at{}, into{};      // on the prop's surface; into it (against its surface normal)
+        Vector spring{};          // drawn part -> where the controller has that part
+        Vector v{};               // the controller's speed at that part
+        int part = -1;
+        bool hook = false;        // by the claw, sideways: it drags
+        float score = 0.f;
+    };
+    bool PropsNearParts(const Vector* a, const Vector* b, const Vector* a0, const Vector* b0, const float* half, int n) const;
+    int HeldPropContacts(const WeaponSweepShape& shape, const HeldWeaponPose& held, const Vector* a, const Vector* b,
+        bool prev, PropContact* out, int max);
+    // What the prop pushes of this frame did, for "Show collision shapes".
+    struct PushMark { Vector at{}, dir{}; bool drag = false; };
+    std::vector<PushMark> m_PushMarks;      // game thread
+    void AddPushMarks(CollisionDebug& dbg) const;
+    // Prop pushes (vr_prop_push.cpp) by the gun / crowbar parts (relative to
+    // pivot, the controller's pose, as the wall check has them). held: the
+    // props the drawn weapon rests on get the controller's push past them;
+    // none: PushPropsWithPart. kind: which shape (a change drops last frame's
+    // parts: no speed).
+    void PushPropsWithShape(const WeaponSweepShape& shape, const Vector& pivot, int kind, vr::ETrackedControllerRole role,
+        const HeldWeaponPose* held);
+    int m_PushGunPrevKind = 0;
+    // Panel "Collision box scale" for every wall-check box (0.1..2).
+    static float CollisionBoxScale();
+    // Gun parts on this frame's drawn gun (GunFrameNow, ViewmodelVisualScale),
+    // relative to the drawn controller point and turned back through the
+    // current lowering, like the muzzle. Unknown gun: one bar to muzzleRel.
+    void BuildGunSweepShape(const Vector& muzzleRel, const Vector& drawnCtrl, bool lowered, const Vector& lowerAxis,
+        float lowerDeg, WeaponSweepShape& out) const;
+    // 0 clear, 1 hit (depth along that part, surface normal), 2 the hand
+    // itself inside a surface. The shape turned by deg about axis, at hand.
+    // dbg: one sweep per part (full test, no early out).
+    // mask: only these parts (bit = part; what WeaponPartsNear found).
+    // first: set to the bit of the part that hit; no box around them all first.
+    int WeaponShapeHit(const WeaponSweepShape& s, const Vector& hand, const Vector& axis, float deg,
+        float* depth, Vector* normal, CollisionDebug* dbg, int dbgKind = -1, unsigned mask = ~0u, unsigned* first = nullptr) const;
+    // The parts with anything solid near them on the way from one pose to the other (a direction each, turned from
+    // rawDir as SolidPoseStep does), margin units around: the only ones a step between them has to test.
+    // Whole: one box around all of them, all or none. Grouped: neighbours together first (kPartGroups).
+    enum class PartsTest { Each, Grouped, Whole };
+    unsigned WeaponPartsNear(const WeaponSweepShape& s, const Vector& rawDir, const Vector& p0, const Vector& d0,
+        const Vector& p1, const Vector& d1, float margin, unsigned among = ~0u, PartsTest test = PartsTest::Each) const;
+    // The surface a weapon meets between a clear pose and one it hits in: the parts that hit, swept the way they
+    // moved (a trace along the bar answers with the side the bar's end-on box runs into, not the face it came down on).
+    bool WeaponContactNormal(const WeaponSweepShape& s, const Vector& rawDir, const Vector& p0, const Vector& d0,
+        const Vector& p1, const Vector& d1, unsigned mask, Vector& normal) const;
     // Solid weapon pose (world hand position + bar/barrel direction): moves
     // from last frame's drawn pose toward the wanted one and stops before the
-    // first contact of the bar (relS..relT, given for rawDir), then slides
-    // the rest of the hand motion along the surface. True = held.
-    bool SolidPoseStep(const Vector& rawDir, const Vector& relS, const Vector& relT, const Vector& targetP,
+    // first contact of the shape (given for rawDir), then slides the rest of
+    // the hand motion along the surface. True = held.
+    // The quicker search's time limit (g_CollisionSearchMs x share), from its start; not before it did `least` traces.
+    void StartSearchClock(float share, int least);
+    bool SearchLate();
+    LONGLONG m_SearchEnd = 0;
+    int m_SearchFrom = 0, m_SearchLeast = 0;
+    bool m_SearchLate = false;
+    int m_SearchLateCount = 0;            // for the log
+    unsigned m_SolidPoseHitPart = 0;      // the part (bit) that hit last: asked first, nothing else
+    bool SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, const Vector& targetP,
         const Vector& targetD, const Vector& chest, float scale, Vector& outP, Vector& outD, Vector& normal);
     Vector m_SolidPoseP{}, m_SolidPoseD{};
+    Vector m_SolidPoseN{};  // last contact normal (recovery direction)
     bool m_SolidPoseValid = false;
+    bool m_SolidPoseHeld = false;     // held at a surface last step
+    bool m_SolidPoseHooked = false;   // held: the crowbar is behind something that does not move, pulled against it
+    DWORD m_SolidPosePastMs = 0;      // caught behind a prop the other hand holds since (PastHeldProp)
+    bool m_SolidPoseLetGo = false;    // this step the caught crowbar let go (kCaughtPullM)
+    DWORD m_SolidPoseCaughtMs = 0;    // caught, the hand well away from it, since (0 = not)
+    Vector m_SolidPoseBehindN{}, m_SolidPoseBesideN{};   // while held: the surface it is behind, and another it rests on
+    Vector m_SolidPoseCaughtP{};      // where
+    float m_SolidPoseCaughtReach = 0.f;   // the shoulder's least distance to the held bar's hand
+    // The prop the solid pose rests on (PushPropsWithShape): the contact in
+    // the prop's frame, so the next frame's pose moves with the prop before
+    // SolidPoseStep (CarrySolidPoseWithProp; user 2026-12-13: pulling a prop
+    // in with the crowbar's claw, the prop moved into the bar's old pose and
+    // the bar stuck, jumped or snapped back). Set each frame, used once.
+    const void* m_SolidPoseProp = nullptr;
+    DWORD m_SolidPoseStuckMs = 0;   // the claw is stuck inside that prop since (0 = not)
+    Vector m_SolidPoseHookN{};   // the claw pulls a prop: that surface's normal (it grips there, SolidPoseStep)
+    Vector m_SolidPosePropLocal{}, m_SolidPosePropContact{};
+    void CarrySolidPoseWithProp();
+    // Last time the pose rested on a pushable prop, and the glide back to the
+    // controller after it lets go of one (SolidPoseStep; user 2026-12-13:
+    // pulling a crate in with the claw, a failed pull teleported the bar
+    // back to the hand): 0 none, 1 swept (still solid), 2 through the prop.
+    DWORD m_SolidPosePropMs = 0;
+    int m_SolidPoseGlide = 0;
+    DWORD m_SolidPoseGlideMs = 0;   // when the glide started
     bool m_CrowbarWallPrevValid = false;
     // Hand throw: sampled every input frame; read by the server grenade hooks.
     void SampleThrowHand();
     void RecordThrowPose(const Vector& trackingPos, int64_t poseTimeNs);
-    bool TryGetThrowVelocity(Vector& out);
+    // atRelease (physical carry): the hand's velocity at the grip opening (fit
+    // ending just after it) instead of the strongest stretch before it, so a
+    // gentle let-go after a small lift does not fling the prop (user 2026-12-15).
+    bool TryGetThrowVelocity(Vector& out, bool atRelease = false);
     bool TryGetThrowOrigin(Vector& out);
     void LogLastThrow() const;
     // HL2VR physical crowbar (vr_crowbar.mdl on the hand, tip-velocity hits).
@@ -1740,6 +2891,7 @@ public:
     bool IsCrowbarEquipped() const;
     bool PhysicalCrowbarModelReady() const { return m_PhysicalCrowbarModel != nullptr; }
     bool ComputePhysicalCrowbarPose(Vector& origin, QAngle& angles, Vector& topPos, Vector& topFwd, Vector& shaftStart) const;
+    bool CrowbarClawWorld(Vector& base, Vector& tip) const;
     bool DrawPhysicalCrowbar(void* modelRender, const ModelRenderInfo_t& vmInfo);
     void EnsurePhysicalCrowbarModel();
     void GetRightHandAttach(Vector& posMeters, Vector& rotDeg) const;
@@ -1751,6 +2903,7 @@ public:
     // the per-eye overlay only has to project a point. Engine traces are not
     // safe from the render thread.
     void UpdateAimCrosshair();
+    bool AimStopsAtSolidLooking(const Vector& origin, const Vector& dir, CTraceFilter* filter, float maxDist, Vector& hitPos) const;
     // Cleared by UpdateAimCrosshair when the reticle is off or the ray missed.
     // Also true while only the laser beam is to be drawn.
     bool AimCrosshairVisible() const { return m_AimCrosshairValid || m_AimBeamValid; }
@@ -1761,6 +2914,26 @@ public:
     void LogAimHit(const std::string& weaponKey, const Vector& origin, const Vector& dir, const CGameTrace& tr, void* player);
     // Beam ends and marker from the current pose and the last trace.
     bool AimOverlayPointsNow(Vector& beamStart, Vector& beamEnd, Vector& dot) const;
+    // Red dot as a world glow sprite (bmvr_aim_dot_world, hooks.cpp DrawWorldAimDot): its point and
+    // core sprite half size (hu) for a view at viewOrigin, sized as the overlay dot; false = no dot now.
+    bool AimDotWorldSprite(const Vector& viewOrigin, Vector& dot, float& halfSize) const;
+    // Game thread: the world dot was drawn (tick). The overlay disc steps aside while it is fresh,
+    // and comes back on its own if the sprite path stops (missing hook, material not found).
+    std::atomic<DWORD> m_AimDotWorldDrawnMs{ 0 };
+    // Laser beam in the world (bmvr_beam_world, hooks.cpp DrawWorldBeam): its ends, whether it ends on a surface,
+    // and the angle of one eye pixel (radians); false = no beam now.
+    bool AimBeamWorld(Vector& start, Vector& end, bool& hit, float& pixelAngle) const;
+    // As m_AimDotWorldDrawnMs, for the beam: the overlay strip steps aside while it is fresh.
+    std::atomic<DWORD> m_AimBeamWorldDrawnMs{ 0 };
+    // The game's underwater distortion was drawn (tick): it bends the finished picture, the world dot in it too.
+    std::atomic<DWORD> m_UnderwaterWarpMs{ 0 };
+    // The line from an eye to the dot goes through the crossbow's scope lens (halfAngle = the glow's, radians).
+    bool AimDotBehindScopeLens(const Vector& eye, const Vector& dot, float halfAngle) const;
+    // AimDebug: the world dot's last point per eye (1 left, 2 right), for the overlay's lag log.
+    Vector m_AimDotWorldLast[3]{};
+    // Per eye: the overlay's disc goes on top of the world glow. The world's own disc is dimmed by the game's
+    // exposure and colour correction; the overlay is drawn after them. False behind the scope's lens.
+    std::atomic<bool> m_AimDotWorldDisc[3]{};
     bool GunFrameNow(Vector& origin, Vector& f, Vector& r, Vector& u) const;
     // AimDebug=true (config.txt): compare what the server fires with the
     // reticle ray. Called from the shoot-origin/-angle hooks on the game thread.
@@ -1784,7 +2957,9 @@ public:
     static bool IsGluonWeaponModel(const char* model);
     bool RpgLaserLatched() const { return m_RpgLaserLatched; }
     void SetRpgLaserActive(bool on) { m_RpgLaserActive = on; }
-    bool RpgLaserActive() const { return m_RpgLaserActive || m_RpgLaserLatched; }
+    // Off with empty hands too: the game still has the RPG active there (holstering is the mod's), laser on, and
+    // its dot stayed in the world where the laser last pointed (user 2026-12-21).
+    bool RpgLaserActive() const { return (m_RpgLaserActive || m_RpgLaserLatched) && !GunOutOfSight(); }
     void UpdateRpgLaserPoint();
     void NoteRpgLaserWorld(const Vector& world);
     bool TryGetRpgLaserWorld(Vector& out) const;
@@ -1794,6 +2969,11 @@ public:
     bool WeaponMenuClickHeld() const { return m_WeaponMenuClickHeld; }
     bool WeaponMenuStickHeld() const;
     bool EmptyHands() const { return m_EmptyHands; }
+    // No gun to show in the gun hand: empty hands, or the game holstered it
+    // for a carry. Gun visuals (laser, ammo panel, gun-hand glove) follow
+    // this; input follows m_EmptyHands.
+    bool GunOutOfSight() const { return m_EmptyHands || m_GunHolsteredForCarry; }
+    bool OnTrainControls() const { return m_OnTrainControls; }
     void UpdateWeaponMenu(bool stickClickHeld, float deltaMs);
     // In-VR settings panel (vr_settings_panel.cpp), opened from the weapon
     // menu's gear slot. Render thread only.
@@ -1804,23 +2984,41 @@ public:
     void ResetDevCheatRows();
     // Short head-locked message (quick save); detail = optional smaller second line.
     void ShowToast(const char* text, DWORD ms = kToastMs, const char* detail = nullptr);
-    // Usage hint (small toast), each id at most maxPerStart times per game
-    // start (not saved); VrUsageHints off = never.
+    // Usage hint, a hologram in the world by the hand it is about (vr_world_hints.h), up until its step is done;
+    // each id at most maxPerStart times per playthrough; VrUsageHints off = never.
+    // Only what the gun itself does not show: where a magazine goes, the slide, the pump and the handles have their
+    // reload guide (vr_reload_ghost.h), no hint (user 2026-12-25).
     enum class UsageHint : uint8_t
     {
-        ChargingHandle, RackSlide, Pump, FlickClose, TiltDump, // reload steps
-        CarryThrow, MountedFire,                               // first two carries / mounted guns
-        GrabMag, GrabShell, GrabRocket, GrabLoader,            // where the ammo pouch is
-        EjectMag, InsertMag, GrenadeThrow,                     // first steps (pistol, grenade)
-        DrawString,                                            // crossbow (Black Mesa): handle back after a shot
+        FlickClose, TiltDump,                       // .357
+        MountedFire,                                // mounted guns
+        GrabMag, GrabShell, GrabRocket, GrabLoader, // where the ammo pouch is
+        EjectMag, GrenadeThrow,                     // first steps (pistol, grenade)
+        BothHands,                                  // a prop too heavy for one hand
         Count
     };
-    // With `detail`: the larger toast with a second line, 4 s (e.g. the action
-    // is on no button).
     // Forget which usage hints were shown (a new game).
     void ResetUsageHints(const char* why);
-    // True when it showed (not over its count this playthrough, hints on).
+    // True when it showed (not over its count this playthrough, hints on). detail = optional smaller second line.
     bool ShowUsageHint(UsageHint id, const char* text, int maxPerStart = 2, const char* detail = nullptr);
+    bool StartWorldHint(UsageHint id, const char* text, const char* detail, bool test);
+    bool UsageHintDone(UsageHint id, int weapon, float age, bool& pressed) const;
+    void UpdateWorldHint();
+    bool WorldHintVisible() const;
+    void CaptureWorldHint(WorldHints::Frame& out) const;
+    // The physical hands as drawn this frame (0 = left), and what turns tracking space into the world for them.
+    struct HintHands
+    {
+        bool ok[2];
+        Vector pos[2];
+        QAngle ang[2];
+        Vector body;
+        const TrackFrame* track;
+    };
+    // Last thing drawn over an eye. eyeDepth = its depth buffer (may be null; written to, nothing reads it after).
+    void DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const WorldHints::Frame& f, const HintHands& hands,
+        IDirect3DSurface9* eyeDepth, const D3DVIEWPORT9& eyeVp);
+    static void ReleaseWorldHintGpu();
     // "LEFT HIP" etc.: the first grab zone set to Ammo for the off hand
     // (nullptr = none).
     const char* AmmoZoneName() const;
@@ -1828,24 +3026,20 @@ public:
     bool ShowAmmoZoneHint(UsageHint id, const char* what);
     // The button the player has set to action `a` on the detected controller
     // (press slot first unless holdFirst; the default layout while mapping is
-    // off). False = none bound.
-    bool FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label, int& hand, bool& hold) const;
+    // off). False = none bound. which = the input itself.
+    bool FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label, int& hand, bool& hold,
+        bmvr::BindInput* which = nullptr) const;
     // Hint text "<BUTTON> = <what>", e.g. "CIRCLE = THROW", "HOLD B = THROW",
     // "RIGHT GRIP = FIRE" (hand named when the other hand has the same button);
     // "<fallback> = <what>" and false when the action is not bound.
     bool BoundButtonHint(bmvr::BindAction a, const char* fallback, const char* what, char* out, size_t n) const;
     // "PRESS <BUTTON> TO <what>" ("HOLD ..." for a hold slot).
     bool BoundButtonPhrase(bmvr::BindAction a, const char* fallback, const char* what, char* out, size_t n) const;
-    bool m_ToastSmall = false;
     bool ToastVisible() const;
     void DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
-    // Usage hints and LOADING (one line, no detail): the HUD's 5x7 pixel font
-    // as an animated orange hologram (glow, scanlines, flicker, typing in),
-    // matching the reload guides (user 2026-11-30).
-    void DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
-        const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
-    DWORD m_ToastStartMs = 0;
+    // LOADING in the usage hints' text (vr_world_hints.cpp).
+    bool DrawLoadingText(IDirect3DDevice9* device, const EyeProjection& ep);
     // Window-blit fallback: the hand renderer (which draws toasts) does not run
     // there, so draw a visible toast straight onto an eye surface.
     void DrawToastOnEyeSurface(IDirect3DSurface9* eyeSurf, int stereoEye);
@@ -1858,27 +3052,24 @@ public:
     void ExecVrConfigsOnce();
     void UpdateSettingsPanel();
     void SwitchSettingsTab(int t);
+    void NoteTuneTargets();
     void DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
     void SettingsPanelFrame(Vector& origin, Vector& fwd, Vector& right, Vector& up) const;
     static IDirect3DTexture9* SettingsGearTexture(IDirect3DDevice9* device);
     static IDirect3DTexture9* PauseVrButtonTexture(IDirect3DDevice9* device, bool hover);
     bool m_SettingsOpen = false;
-    // First-run welcome: once per map until the player opened the VR panel
-    // from it, pause the game and show "hold <button> to open the VR menu"
-    // until they do (WelcomeStep, vr_settings_panel.cpp).
+    void LatchSettingsPanel();
+    void SaveSettingsPanel();
+    // First start: once per map until it was finished or skipped, the VR panel
+    // opens as a setup wizard (WelcomeStep, vr_settings_panel.cpp). General >
+    // "Run setup again" opens it later.
     void WelcomeStep(bool paused);
-    bool m_WelcomeActive = false;
-    bool m_WelcomePaused = false;      // our setpause is on
+    void OpenSetupWizard(const char* why);
+    void ShowSetupWizardPage(int page);
+    void ClickSetupWizard(int elem);
     bool m_WelcomeTriedThisMap = false;
     DWORD m_WelcomeGameplaySinceMs = 0;
-    char m_WelcomeText[128]{};
-    // Welcome toast latched in the room like the VR panel (DrawToast).
-    bool m_WelcomeLatched = false;
-    float m_WelcomeLatchYaw = 0.f;
-    Vector m_WelcomeLatchDelta{};
-    Vector m_WelcomeLatchFwd{};
-    Vector m_WelcomeLatchRight{};
     // Set by the game thread, cleared by the render thread before it paints:
     // a change during a paint stays set and is painted next frame.
     std::atomic<bool> m_SettingsDirty{ false };
@@ -1903,9 +3094,14 @@ public:
     bool UpdateWeaponFireHaptics();
     void AfterCreateMoveFireHaptics();
     bool TryGetVrMuzzleWorld(Vector& origin) const;
-    bool TryGetRawMuzzleWorld(Vector& origin) const;
+    bool TryGetRawMuzzleWorld(Vector& origin, bool attachmentOnly = false) const;
+    // The drawn viewmodel has a muzzle attachment (a gun, not fists/melee/grenade).
+    bool ViewmodelHasMuzzle() const { Vector o{}; return TryGetRawMuzzleWorld(o, true); }
     void UpdateMuzzleLocal(const std::string& weaponKey);
     bool TryGetVrShootOrigin(Vector& origin) const;
+    // The muzzle in or past an NPC: the shot starts at the gun hand, on the
+    // same line, so it hits the NPC the barrel is pushed into.
+    void ShootOriginBackToHand(Vector& origin) const;
     bool TryGetScopeShootOrigin(Vector& origin) const;
     // Visual beam/laser segment: muzzle start, aim-ray impact end.
     // Cached per frame so tau/gluon hooks get the same result.
@@ -1928,7 +3124,17 @@ public:
     // startLocal = the controller projected on the bar (melee sweep start, so
     // it does not run through the hand); buttLocal = the bar's own near end
     // past the fist (CrowbarWallBlock collides the whole bar).
-    void NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal);
+    // joints: that hand's 16 (EngineOffHand's order).
+    void NoteDrawnPalm(const Vector& local, const Vector* joints);
+    // m_DrawnPalmLocal on a controller basis; zero when no fresh sample.
+    Vector PalmRel(const Vector& cf, const Vector& cr, const Vector& cu) const;
+    // The drawn fist as one more part of the shape (wrist to the middle
+    // knuckles, as thick as the hand); false when no fresh sample.
+    bool DrawnHandJoints(const Vector& cf, const Vector& cr, const Vector& cu, Vector* out) const;   // 16, on that basis
+    bool AddHandPart(const Vector& cf, const Vector& cr, const Vector& cu, struct WeaponSweepShape& shape, bool fist = false) const;
+    void NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal,
+        const Vector& hookBaseLocal, const Vector& hookTipLocal);
+    void NoteDrawnCrowbarBone(const Vector (&bone)[4]);
     // Visible crowbar strike point and blade axis while a VR swing is live, so
     // the engine's melee trace runs along the bar the player can see.
     bool TryGetMeleeAim(Vector& origin, QAngle& angles) const;
@@ -1945,12 +3151,27 @@ public:
     bool GmanGestureActive() const { return m_GmanGestureActive.load(std::memory_order_relaxed); }
     // Blue Shift first-person scenes (door knock, shooting range, keycard...)
     // draw the game's own arms. While they do, the VR hands, held weapon, wrist
-    // HUD and aim aid are not drawn, or there would be a third arm.
+    // HUD and aim aid are not drawn, or there would be a third arm. Only while
+    // a scene camera is active: the same arms props stand in the world outside
+    // their scene (bs_c1m0a shooting range / equipment, 2026-12-04 headset).
     bool OnBlueShiftMap() const { return m_BlueShiftMap.load(std::memory_order_relaxed); }
-    void NoteGameArmsDrawn() { m_GameArmsDrawnMs.store(GetTickCount64(), std::memory_order_relaxed); }
+    void NoteGameArmsDrawn(float viewDist)
+    {
+        m_GameArmsViewDist.store(viewDist, std::memory_order_relaxed);
+        m_GameArmsDrawnMs.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     bool GameArmsShown() const { return m_GameArmsShown.load(std::memory_order_relaxed); }
     void UpdateGameArms();
     bool TwoHandGripActive() const { return m_TwoHandActive; }
+    // The support hand while it holds the gun (two-hand grip), else Invalid:
+    // shots and wall contact are felt through both hands.
+    vr::ETrackedControllerRole SupportHandRole() const
+    {
+        if (!m_TwoHandActive)
+            return vr::TrackedControllerRole_Invalid;
+        return GunHandRole() == vr::TrackedControllerRole_LeftHand
+            ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand;
+    }
     // VrStockHandPose: the drawn gun's stock left-hand finger joints in idle,
     // relative to L_Wrist (thumb..pinky x 3 segments, 3x4 rows, game units).
     // Viewmodel draw -> glove draw. Get is false for another gun's pose.
@@ -1965,6 +3186,17 @@ public:
     // shift: move the gun-hand controller position by it (the gun pivots on
     // the aim pose, the panel hangs off the grip pose).
     bool TwoHandGunHudAngles(const QAngle& gunCtrlAng, QAngle& out, Vector& shift) const;
+    // The gun-hand controller pose (ctrlPos / ctrlAng, as the ammo panel is
+    // placed from) moved the way the held gun's grip controller offset
+    // (VR/hand_poses.txt "grip controller move / turn") moves the gun, so the
+    // per-weapon ammo panel stays where it was tuned on the gun. False (out =
+    // in) without an offset.
+    bool GunGripHudPose(const Vector& ctrlPos, const QAngle& ctrlAng, Vector& pos, QAngle& ang) const;
+    // The grip controller move (world, in the gun hand's controller frame)
+    // turned the way the drawn gun turned away from that frame (two-hand aim,
+    // gun weight: m_TwoHandHudFrom -> To), so gun, ammo panel and support
+    // glove move as one. Unchanged when the gun keeps the controller's turn.
+    Vector GunGripMoveDrawn(const Vector& move) const;
     bool HudOverlayReady() const { return m_HudOverlayReady; }
     void EnsureHudOverlay();
     void ClearHudSurface(bool opaque);
@@ -2044,12 +3276,10 @@ private:
     unsigned m_LoadEpoch = 0;   // +1 each time the Loading phase starts (map change, save load, death reload)
     DWORD m_VrPhaseSinceMs = 0;
     bool m_PauseFromLoading = false;   // this pause phase came straight from loading (load end)
-    // Terrain blend watch (2026-11-30): log Black Mesa's 4-way / lights cvars
-    // on phase changes when they changed; toast once when the full 4-way
-    // blend (r_4way_minimal_mode 0, ~2.5 ms/frame in VR) is on in gameplay.
-    void CheckTerrainBlendCvars();
-    int m_TerrainCvars[4] = { -99, -99, -99, -99 };
-    bool m_TerrainToastShown = false;
+    // Black Mesa's own video options that are too heavy for VR: logged on
+    // change, one headset warning (vr_settings_panel.cpp, GRAPHICS tab).
+    void CheckGameVideoOptions();
+    bool m_GameVideoToastShown = false;
     // In-game load without the game's loading dialog (trigger changelevel,
     // reload after death): a LOADING card painted onto the held eye pair,
     // as flat Black Mesa shows its small LOADING box. Painted on the eyes
@@ -2098,21 +3328,31 @@ private:
     void UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose);
     void UpdateAutoMatQueueMode();
     void ApplyVrQualityOfLifeCvars();
-    void PulseAimHaptic(unsigned short durationUs = 2500);
-    void PulseHandHaptic(vr::ETrackedControllerRole hand, unsigned short durationUs, float amplitude = 0.6f);
-    // Real vibration time (OpenXR); OpenVR maps it to its 1-3999 us click.
-    void PulseHandHapticSeconds(vr::ETrackedControllerRole hand, float seconds, float amplitude);
-    // Last-shot / empty-trigger buzz patterns (LastShotHaptic, DryFireHaptic); the second
-    // pulse of a double is queued and sent by PumpHapticFollowUp (ProcessInput thread).
+    // Controller buzzes (src/vr_haptics.{h,cpp}): every call site names an event of the
+    // one table; Buzz scales it (speed-scaled contacts, ramps), BuzzLater queues a second
+    // tick, PumpHaptics sends due ones (game + ProcessInput threads both call it).
+    void Buzz(bmvr::haptics::Ev ev, vr::ETrackedControllerRole hand, float ampScale = 1.f, float msScale = 1.f, float hzOverride = 0.f);
+    void BuzzLater(DWORD delayMs, bmvr::haptics::Ev ev, vr::ETrackedControllerRole hand, float ampScale = 1.f, float msScale = 1.f);
+    void PumpHaptics();
+    // The gun in the hand's shot, on the gun hand + the support hand on the gun.
+    void BuzzShot(float ampScale = 1.f);
+    bmvr::haptics::Ev ShotEvent() const;
+    // Last-shot / empty-trigger buzz patterns (LastShotHaptic, DryFireHaptic).
     void StartLastShotHaptic();
     void StartDryFireHaptic();
-    void PumpHapticFollowUp();
+    // Weapon wheel: the hovered weapon has no ammo at all (the game would
+    // refuse the switch). Two short pulses on the wheel hand.
+    void StartDenyHaptic();
     // Reload feel (user, 2026-11-18: "doable by touch"): distinct patterns,
-    // felt in both hands where the gun takes something in. The second tick
-    // of a pattern is queued and sent by PumpHapticQueue (game thread).
-    enum class ReloadFeel { Seat, ShellIn, Chamber, PinTaken, PinPulled, Grab };
+    // felt in both hands where the gun takes something in.
+    enum class ReloadFeel { Seat, ShellIn, Chamber, PinTaken, PinPulled, Pump, Slap };
     void ReloadHaptic(ReloadFeel feel);
-    void PumpHapticQueue();
+    // Debug tab HAPTIC TEST (user 2026-12-14): what does the PSVR2 through SteamVR do with
+    // frequency, short lengths and amplitude? kind: 0 buzz once, 1 your buzz then a
+    // shotgun shot (from the table), 2 strength steps, 3 length steps, 4 frequency steps.
+    // Sends straight to the helper (outside the gameplay limits, no menu check); steps logged.
+    void StartHapticTest(int kind);
+    void PumpHapticTest();
     void UpdateViewmodelNumpadAdjust(bool paused);
     void SyncHeldWeaponAngleRows();
     void ResolveWeaponViewmodelPose(float& ox, float& oy, float& oz, float& ax, float& ay, float& az) const;
@@ -2134,7 +3374,24 @@ private:
     double m_DmgSettleUntilMs = 0.0;   // drops before this only move the baseline (just back in gameplay)
     void RefreshActiveWeaponModel();
     void ToggleEmptyHands();
+    // Hands empty with the active weapon kept (the right-stick tap / wheel holster state); the
+    // active weapon is remembered for going back.
+    void EnterEmptyHands(const char* why);
+    // AutoSwitchEmpty off: a throwable the game wanted to switch away from (out of ammo,
+    // Hooks::s_EmptySwitchRefusedTick) goes to empty hands; the RPG stays in the hand.
+    void UpdateEmptyAutoSwitch();
+    // Every weapon switch the mod queues for CreateMove goes through these two: the server holds
+    // the old weapon until that command ran, and UpdateEmptyAutoSwitch waits for it meanwhile.
+    void QueueWeaponSelect(int entityIndex);
+public:
+    // Frag, satchel, tripmine or snark in the player's inventory (entity index).
+    bool IsThrowableEntity(int entityIndex);
+private:
+    void QueueWeaponCycle(int dir);
     void Recenter(const char* why);
+    // Numbered mark in bmvr_log.txt (developer gesture "Mark log"), plus debug history dumps.
+    // verdict (Mark yes / Mark no gestures): "YES" / "NO", tagged on the mark line and toast.
+    void MarkLog(const char* why, const char* verdict = nullptr);
     // Head position only (turn direction kept): AutoRecenterOnResume.
     void RecenterPosition(const char* why);
     void RefreshHeldWeaponState();
@@ -2152,6 +3409,19 @@ private:
     // left hand at the left hip, HipCrossRight = left hand above the right hip.
     enum class GestureZone { ShoulderLeft, ShoulderRight, HipRight, HipCrossLeft, HipAmmo, HipCrossRight, AmmoWideLeft, AmmoWideRight };
     void UpdateBodyFrame();
+    // Walk direction "Body" (bmvr::g_WalkDirection 1): estimated body yaw, tracking space.
+    void UpdateWalkBodyYaw();
+public:
+    // Yaw stick forward walks along (bmvr::g_WalkDirection), world degrees; headYaw = GetViewAngle().y.
+    float WalkYaw(float headYaw) const;
+private:
+    std::atomic<float> m_WalkBodyYawDeg{ 0.f };
+    // Walk direction "Turn only": head yaw (tracking space) at the first latch,
+    // at each explicit Recenter and when a load re-aims the view (ResetWalkTurnRef);
+    // pause-close / level re-latches keep it.
+    float m_WalkTurnRefYawDeg = 0.f;
+    bool m_WalkTurnRefPending = true;
+    void ResetWalkTurnRef(float headYaw);
     bool HandInGestureZone(const Vector& hand, GestureZone zone, float growM = 0.f) const;
     // A grab box in metres: side (-1 left, +1 right), along (back..front),
     // height (lo..hi) and lateral toward its side (latLo..latHi), with the
@@ -2213,6 +3483,14 @@ private:
     };
     GripZoneDebug m_GripZoneDbg;
     mutable std::mutex m_GripZoneDbgMutex;
+    CollisionDebug m_CollisionDbg;
+    mutable std::mutex m_CollisionDbgMutex;
+    void StoreCollisionDebug(const CollisionDebug& d, const Vector& body);
+    // Its extra traces: every frame only while something shows them, else a few times a second (snapshots, captures).
+    bool CollisionDebugDue(DWORD& lastMs) const;
+    DWORD m_CollisionDbgDueMs[3]{};   // gun / crowbar, free left, free right hand
+    std::string CollisionDebugText() const;   // "collision ..." + "collision_sweep ..." lines of the newest update
+    static void LogCollisionLines(const std::string& prefix, const std::string& text);
     std::atomic<bool> m_SupportNearGun{ false };   // support hand at the gun (ApplyTwoHandWeaponAim)
     bool m_TwoHandGripWasDown = false;   // TwoHandGripToggle press edge
     bool m_OffhandGripBoneValid = false;
@@ -2226,6 +3504,12 @@ private:
     QAngle m_TwoHandDrawAng{};
     bool m_TwoHandDrawValid = false;
     bool m_TwoHandDrawPhysicalLeft = true;
+    // The glove's grip spot in the gun's frame (finishDraw), so ApplyGunWeight
+    // can put it back on the drawn gun; false while it still travels onto it.
+    Vector m_TwoHandDrawLocal{};
+    bool m_TwoHandDrawLatched = false;
+    bmvr::stock::Filter<Vector> m_Stock;      // virtual stock, tracking space (vr_virtual_stock.h)
+    long long m_StockLastUs = 0;
     Vector m_TwoHandSmoothF{};
     Vector m_TwoHandSmoothU{};
     bool m_TwoHandSmoothValid = false;
@@ -2293,10 +3577,26 @@ private:
     Vector m_DrawnCrowbarStartLocal{};
     Vector m_DrawnCrowbarTipLocal{};
     Vector m_DrawnCrowbarButtLocal{};
+    // The claw at the head (bone z +10.5..13.5 sticks out to y -3.1, the bar
+    // runs at y ~1.5): base on the bar, end at the claw tip.
+    // The drawn right palm (R_Wrist + R_Middle1-3 average) relative to the
+    // controller point, controller forward/right/up (NoteDrawnPalm).
+    Vector m_DrawnPalmLocal{};
+    Vector m_DrawnHandJoints[16]{};
+    DWORD m_DrawnPalmMs = 0;
+    Vector m_DrawnCrowbarHookBaseLocal{};
+    Vector m_DrawnCrowbarHookTipLocal{};
+    // The drawn bar's bone (crowbar_new) against the controller, in its forward/right/up: the bone's x y z axes
+    // (with the drawn scale) and its origin. The collision parts (kCrowbarParts) are in that bone's frame.
+    Vector m_DrawnCrowbarBone[4]{};
     DWORD m_DrawnCrowbarMs = 0;
     QAngle m_MeleeBladeAngles{};
     bool m_MeleeBladeAnglesValid = false;
     Vector m_CrowbarPrevTipLocal{};
+    // Strike points at the last motion sample (UpdateCrowbarMelee), body/yaw
+    // local like m_CrowbarPrevTipLocal: bar tip, bar middle, claw end.
+    Vector m_CrowbarPrevStrikeLocal[3]{};
+    bool m_CrowbarPrevStrikeValid = false;
     // Hand throw (vr_crowbar.cpp): one sample per new controller pose of the
     // weapon hand's grip, in tracking space (Source units, before the
     // stick-turn yaw), so walking and turning add nothing. poseT is the
@@ -2315,6 +3615,7 @@ private:
     ThrowSample m_ThrowSamples[kThrowSamples]{};
     int m_ThrowSampleNext = 0;
     int64_t m_ThrowLastPoseNs = 0;
+    int m_ThrowSampleHand = -1;                  // physical hand of the samples (1 = left); a switch clears them
     Vector m_ThrowLastLocal{};
     Vector m_ThrowHandWorld{};
     Vector m_ThrowBodyWorld{};
@@ -2322,6 +3623,8 @@ private:
     bool m_ThrowHandValid = false;
     DWORD m_CrowbarLastMotionCheckMs = 0;
     DWORD m_CrowbarNextAttackMs = 0;
+    std::atomic<unsigned> m_ManualReadySeq{ 0 };
+    std::atomic<unsigned> m_MeleeHitSeq{ 0 };
     DWORD m_CrowbarNextSwingSoundMs = 0;
     void* m_PhysicalCrowbarModel = nullptr;
     int m_PhysicalCrowbarLoadTries = 0;
@@ -2330,9 +3633,12 @@ private:
     // draw cannot tilt it; degrees about it.
     Vector m_GunLowerAxis{};
     float m_GunLowerDeg = 0.f;
+    float m_CrowbarTravel[2]{};   // bmvr_propwatch: way the tip went since its last line: controller, drawn
     Vector m_GunLowerShift{};      // tracking space, after the turn
     float m_GunLowerAmount = 0.f;  // 0 = raw .. 1 = fully lowered (eased, input thread)
     bool m_GunWallTouching = false;
+    bool m_TripmineAimValid = false; // UpdateTripmineAim, under m_ControllerMutex
+    QAngle m_TripmineAim{};
     float m_GunWallLastPulseDepth = 0.f;
     DWORD m_GunWallLastPulseMs = 0;
     DWORD m_GunWallClearSinceMs = 0;
@@ -2343,6 +3649,7 @@ private:
     bool m_AimBeamValid = false;
     int m_AimUpdateStage = 0;   // UpdateAimCrosshair: last stage reached (laser dropout log)
     bool m_AimBeamHit = false;
+    bool m_AimHiddenByScope = false;   // UpdateAimCrosshair: the scope picture is up
     Vector m_AimBeamLocal{};          // muzzle in the gun model frame (fwd, right, up)
     bool m_AimBeamLocalValid = false;
     std::string m_AimBeamLocalKey;
@@ -2381,6 +3688,8 @@ private:
     float m_EngineFovStableValue = 0.f;
     ULONGLONG m_EngineFovStableSinceMs = 0;
     bool m_SawEngineZoomFov = false;
+    // Last tick alt-fire was held (NoteEngineScopeFov's zoom-on gate).
+    ULONGLONG m_EngineZoomAltFireMs = 0;
     bool m_RpgLaserLatched = false;
     bool m_RpgLaserActive = false;
     Vector m_RpgLaserWorld{};
@@ -2392,7 +3701,7 @@ private:
     bool m_HasLastFireAim = false;
     void DrawAimCrosshair(IDirect3DDevice9* device, float sx, float sy, UINT h) const;
     // depth: z-buffer value (0 = in front of everything).
-    void DrawAimDot(IDirect3DDevice9* device, float sx, float sy, float radiusPx, float depth = 0.f) const;
+    void DrawAimDot(IDirect3DDevice9* device, float sx, float sy, float radiusPx, float depth = 0.f, bool rim = true) const;
     void DrawRpgLockRing(IDirect3DDevice9* device, float sx, float sy, UINT h) const;
     DWORD m_WeaponActionAnimUntilMs = 0;
     int m_LatchedViewmodelIdleSeq = -1;
@@ -2407,7 +3716,6 @@ private:
     DWORD m_PauseHudPrevColorWrite = 0xF;
     bool m_PauseHudColorWriteSaved = false;
     bool m_PauseHudRtSaved = false;
-    bool m_PauseHudAlphaOverridden = false;
     bool m_HudOverlayHasImage = false;
     std::atomic<int> m_HudPaintedKind{ 0 };
     int m_HudPublishedKind = -1;
@@ -2435,6 +3743,7 @@ private:
     // Menu re-anchor while open: head moved away from the latch point / turned
     // > 90 deg off the panel since this tick (0 = not pending).
     DWORD m_MenuPanelMovedSinceMs = 0;
+    DWORD m_MenuPanelHeightSinceMs = 0;   // eye height off the panel's by > 12 cm since
     DWORD m_MenuPanelTurnedSinceMs = 0;
     bool m_MenuPanelRoomFront = false;
     Vector m_MenuPanelRight{};
@@ -2472,6 +3781,8 @@ private:
     bool m_WeaponMenuOpenedThisHold = false;
     bool m_WeaponMenuLatched = false;
     bool m_EmptyHands = false;
+    int m_SwitchTarget = 0;               // last queued switch: entity index, -1 = next / previous
+    unsigned long m_SwitchQueuedTick = 0; // GetTickCount of it
     // Pickup stays on the hand that pressed Use until drop. Vanilla is a
     // Use-toggle, so release has to pulse a second press to drop.
     // Local player has FL_ONTRAIN (driving a func_tracktrain from its controls).
@@ -2489,7 +3800,7 @@ private:
     // On his maps the entity list is rescanned at most once a second and
     // only the cached entities are checked per frame.
     void UpdateGmanGesture();
-    void ScanMapForGman();
+    void ScanMapForGman(std::string lump, int rc);   // rc: ReadMapEntityLump result
     int m_GmanModelIndex[2] = { -1, -1 };
     int m_GmanMapState = 0;            // 0 unknown, 1 has a G-Man, 2 none
     int m_GmanMapChecks = 0;
@@ -2505,13 +3816,12 @@ private:
     std::atomic<bool> m_BlueShiftMap{ false };
     std::atomic<bool> m_GameArmsShown{ false };
     std::atomic<ULONGLONG> m_GameArmsDrawnMs{ 0 };
+    std::atomic<float> m_GameArmsViewDist{ -1.f }; // arms origin to the drawing pass's view, -1 unknown
+    bool m_GameArmsNoCamera = false; // drawn without a scene camera (logged, VR hands kept)
     bool m_OnGun = false;
     int m_GunPropIndex = 0;
-    // Right hand within reach of a gun's mount while not on it: R2 grabs
-    // (= Use) instead of firing the weapon.
-    bool m_GunRightNear = false;
-    bool m_GunHeldLeft = false;
-    bool m_GunHeldRight = false;
+    // Hands gripping a mounted gun's handles (bit 0 left, 1 right, physical controllers; PhysicalValveStep).
+    std::atomic<int> m_GunPins{0};
     bool m_GunAimBaseValid = false;
     int m_GunAimHands = 0;
     QAngle m_GunHandBase{};
@@ -2533,6 +3843,13 @@ private:
     // True while inventory has a weapon and empty-hands is not selected.
     // Sampled on the game thread for right-glove visibility.
     bool m_HasHeldWeapon = false;
+    // The game holstered the active weapon for a Use pickup
+    // (CPlayerPickupController::Init: the weapon entity is EF_NODRAW until
+    // the drop deploys it again; the viewmodel is not drawn meanwhile). The
+    // gun's own hand goes with it, so the right glove draws instead (user
+    // 2026-12-07: carrying with the left hand made the right hand vanish).
+    // Game thread, with m_HasHeldWeapon.
+    bool m_GunHolsteredForCarry = false;
     DWORD m_WeaponMenuClickStartMs = 0;
     int m_WeaponMenuHover = -1;
     uint32_t m_PrevHeldButtons = 0;
@@ -2578,9 +3895,10 @@ private:
     int m_LastMuzzleFlashParity = -1;
     int m_LastFireClip = -1;
     unsigned long m_LastShotHapticMs = 0;   // GetTickCount of the last-shot pattern
-    unsigned long m_HapticFollowUpMs = 0;   // 0 = none queued
-    float m_HapticFollowUpSec = 0.f;
-    float m_HapticFollowUpAmp = 0.f;
+    DWORD m_CrowbarHitHapticMs = 0;         // last crowbar hit buzz (the wall knock skips it)
+    // One pulse to the helper with the safety limits (vr_haptics.h); a weaker pulse in the
+    // same frame as a stronger one on that hand is dropped (one request slot per hand).
+    void SendHaptic(vr::ETrackedControllerRole hand, float amp, float hz, float ms, const char* what);
     void* m_LastFireWeapon = nullptr;
     bool m_StereoEyeBlitOk = false;
     int m_StereoEyeBlitRank = 0;

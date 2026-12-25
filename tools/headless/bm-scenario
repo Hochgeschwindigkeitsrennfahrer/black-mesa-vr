@@ -16,6 +16,16 @@
 #   audit [frames]                    render-target audit: per draw/copy/clear the RT written (size, viewport) and the RT
 #                                     textures sampled, with the eye/frame that last wrote each (OTHER-EYE, PREV-FRAME, UNSEEN flags)
 #   trace [frames]                    mod logs every render pass (RT push/pop, copies, viewports, screen rects) for N frames
+#   face <x y z>                      turn the view so the head as it is now looks at that world point (mod bmvr_face;
+#                                     waits for its log line). Set `fake hmd ... 0 0 0` (yaw 0) first: afterwards the
+#                                     point is straight ahead, tracking +x walks / reaches toward it, and the log line
+#                                     says how far (u and m) and which head pitch looks at it. No more yaw guessing.
+#   where                             log body, eye, view angles, turn offset, both hands in world units (mod bmvr_where)
+#   reach <left|right> <x y z>         put that controller at a world point: three 5 cm probes from its current fake
+#                                     line measure the tracking -> world mapping (`where`), then one jump straight to
+#                                     the point (a fast move: presses / slams count), then `where` once more. Keeps the
+#                                     controller's angles. Start the hand 10-20 cm off the target for a press or slam.
+#   turnhand <left|right> <p y r>      that controller's angles (degrees), its position kept (twist a held knob)
 #   dump <name> [step]                mod writes VR/<name>-left/right/hud.bmp: the eye pair it publishes + overlay
 #                                     (every <step>th pixel, default 4)
 #   projcheck [left|right|both] [deg] projection check (bm-projcheck.py): window shots before/after turning the fake
@@ -36,18 +46,72 @@ CONSOLE=$out/overlay/upper/$gamedir/console.log   # the game's console.log lands
 [[ $gamedir == [Zz]:\\* || -L ~/.local/share/Steam/steamapps/common/"Black Mesa"/$gamedir ]] && CONSOLE=$out/overlay/mod-upper/console.log  # mod's own overlay (bm-run)
 "$here/bm-test" "$out" -condebug "$@" >"$out/bm-test.out" 2>&1 &
 runner=$!
-trap 'kill $runner 2>/dev/null || true; wait $runner 2>/dev/null || true' EXIT
+# No outer `timeout` (user 2026-12-21: a fixed budget cut the last steps off slow-loading maps without a word).
+# Instead a stall watchdog: the run is stopped only when the game makes no progress at all for BMVR_STALL_SECS
+# (default 60): no new eye frames (VR/fake-progress.txt, written by the fake runtime once a second) and no new
+# mod-log / console output. Loads, long waits and slow maps are fine as long as the game keeps going. run.log
+# says at which line a run stopped, and why.
+step=0; step_line="(loading)"; t0=$SECONDS; main=$$
+echo "(loading)" > "$out/.step"
+stall=${BMVR_STALL_SECS:-60}
+(
+	set +e +o pipefail   # files missing during load are normal; never let a failed read end the watchdog
+	last=""; same=0
+	while kill -0 $runner 2>/dev/null; do
+		sleep 5
+		cur="$(cat "$out/VR/fake-progress.txt" 2>/dev/null) $(stat -c %s "$out/bmvr_log.txt" "$CONSOLE" 2>/dev/null | tr '\n' ' ')"
+		if [[ $cur == "$last" ]]; then same=$((same + 5)); else same=0; last=$cur; fi
+		if (( same >= stall )); then
+			echo "STALL: no new frames and no log output for ${same}s (BMVR_STALL_SECS=$stall) at $(cat "$out/.step"): stopping the run" | tee -a "$out/run.log" >&2
+			kill -TERM $main 2>/dev/null
+			break
+		fi
+	done
+) &
+watchdog=$!
+finish() {
+	local rc=$?
+	if [[ $step_line == "(done)" ]]; then :
+	else echo "scenario STOPPED at line $step: $step_line (exit $rc after $((SECONDS - t0))s; outer timeout or signal?)" | tee -a "$out/run.log" >&2
+	fi
+	kill $watchdog 2>/dev/null || true
+	kill $runner 2>/dev/null || true; wait $runner 2>/dev/null || true
+}
+trap finish EXIT
+trap 'exit 143' TERM INT HUP
 ready=${BMVR_READY:-$([[ -n ${BMVR_FLAT:-} ]] && echo 'LevelInitPostEntity' || echo 'Stereo HMD-fb pair done')}
 is_ready() {
 	if [[ -n ${BMVR_FLAT:-} ]]; then grep -q "$ready" "$CONSOLE" 2>/dev/null
 	else grep -q "$ready" "$out/bmvr_log.txt" 2>/dev/null; fi
 }
-for i in $(seq 1 ${BMVR_LOAD_TIMEOUT:-300}); do
-	is_ready && break
-	kill -0 $runner 2>/dev/null || { echo "game exited before '$ready'"; exit 1; }
-	sleep 1
+# The stall watchdog stops a load that hangs, but not a game that sits in the menu: that keeps drawing frames
+# (2026-12-23: a missing -game cost every queued run 24 minutes). So the load alone, never the steps, has limits:
+# the game says the map failed; still no map after BMVR_MENU_SECS (120); not ready after BMVR_LOAD_TIMEOUT (300,
+# 0 = none). Slowest normal start of 170 runs: 56 s. A BMVR_READY of your own (menu runs) skips the first two.
+wants_map=
+[[ -z ${BMVR_READY:-}${BMVR_FLAT:-} && " ${args[*]} " =~ \ \+(map|load)\  ]] && wants_map=1
+asked_map=
+for ((i = 0; i + 1 < ${#args[@]}; i++)); do [[ ${args[i]} == +map ]] && asked_map=${args[i + 1]}; done
+load_failed() {   # prints why the load can never get ready
+	local l
+	[[ -n $wants_map ]] || return 1
+	# only the map asked for: an addon always reports its missing menu map (background01) too
+	l=
+	[[ -n $asked_map ]] && l=$(grep -a -m1 -i -F "map load failed: $asked_map " "$CONSOLE" 2>/dev/null | tr -d '\r' || true)
+	[[ -n $l ]] && { echo "$l (an addon map needs its -game)"; return 0; }
+	(( i >= ${BMVR_MENU_SECS:-120} )) || return 1
+	l=$(tail -c 20000 "$out/bmvr_log.txt" 2>/dev/null | grep -a '^present tick' | tail -1 || true)
+	[[ $l == *" inGame=0 "*" map= "* ]] && { echo "still in the menu after ${i}s, no map loaded (old save? wrong -game?)"; return 0; }
+	return 1
+}
+load_limit=${BMVR_LOAD_TIMEOUT:-300}
+i=0
+until is_ready; do
+	kill -0 $runner 2>/dev/null || { echo "game exited before '$ready'" | tee -a "$out/run.log"; exit 1; }
+	if why=$(load_failed); then echo "LOAD FAILED: $why" | tee -a "$out/run.log"; exit 1; fi
+	(( load_limit > 0 && i >= load_limit )) && { echo "LOAD FAILED: no '$ready' after ${i}s (BMVR_LOAD_TIMEOUT)" | tee -a "$out/run.log"; exit 1; }
+	sleep 1; i=$((i + 1))
 done
-is_ready || { echo "no '$ready' after ${i}s"; exit 1; }
 echo "ready after ${i}s"
 
 set_fake() {
@@ -134,16 +198,23 @@ verify_settings() {
 verify_settings
 failed=0
 while IFS= read -r line || [[ -n $line ]]; do
+	step=$((step + 1))
 	[[ -z $line || $line == \#* ]] && continue
+	step_line=$line
+	echo "line $step: $line" > "$out/.step"
+	echo "step $step ($((SECONDS - t0))s): $line" >> "$out/run.log"
+	kill -0 $runner 2>/dev/null || { echo "game exited before line $step: $line" | tee -a "$out/run.log"; failed=1; break; }
 	verb=${line%% *}; arg=${line#* }
 	case $verb in
-		wait) sleep "$arg" ;;
+		wait) sleep "$arg" & wait $! ;;   # in the background: the watchdog's stop interrupts a long wait at once
 		cmd) if [[ -n ${BMVR_FLAT:-} ]]; then echo "cmd needs the mod (flat: +exec a cfg): $arg"; else echo "$arg" >> "$out/VR/cmd.txt"; fi ;;
 		fake) set_fake "$arg" ;;
 		unfake) grep -v "^$arg " "$out/VR/fake.txt" > "$out/VR/fake.tmp" || true; mv "$out/VR/fake.tmp" "$out/VR/fake.txt" ;;
 		shot) if window_shot "$out/$arg.png"; then echo "shot $arg"; else echo "shot $arg FAILED"; fi ;;
 		log) if [[ -n ${BMVR_FLAT:-} ]]; then cp "$CONSOLE" "$out/console-$(date +%H%M%S).txt"; else cp "$out/bmvr_log.txt" "$out/log-$(date +%H%M%S).txt"; fi ;;
-		paneltab) echo "$arg" > "$out/VR/paneltab.txt"   # open VR panel: switch to tab N (0 GENERAL .. 5 DEBUG)
+		paneltab) echo "$arg" > "$out/VR/paneltab.txt"   # VR panel (opens it if closed): switch to tab N (0 GENERAL .. 5 DEBUG)
+			sleep 0.5 ;;
+		panelclick) printf '%s\n' "$arg" > "$out/VR/panelclick.txt"   # VR panel (opens it if closed): click the row labelled <arg> ("Label|minus" / "Label|plus" for number rows)
 			sleep 0.5 ;;
 		click) echo "$arg" > "$out/VR/click.txt"   # left click at game-window x y (posted like the laser's menu click)
 			sleep 0.5 ;;
@@ -165,8 +236,44 @@ while IFS= read -r line || [[ -n $line ]]; do
 		dump) echo "$arg" > "$out/VR/dump.txt"   # mod writes VR/<arg>-left/right/hud.bmp (published eyes + overlay)
 			for _ in $(seq 1 40); do [[ -e $out/VR/dump.txt ]] || break; sleep 0.25; done
 			[[ -e $out/VR/dump.txt ]] && echo "dump $arg: not picked up" || echo "dump $arg" ;;
+		face|where) [[ $verb == where ]] && arg=""   # mod bmvr_face / bmvr_where, then wait for its log line
+			n0=$(grep -c "^$verb: " "$out/bmvr_log.txt" 2>/dev/null || true)
+			echo "bmvr_$verb $arg" >> "$out/VR/cmd.txt"
+			ok=0
+			for _ in $(seq 1 20); do (( $(grep -c "^$verb: " "$out/bmvr_log.txt" 2>/dev/null || true) > ${n0:-0} )) && { ok=1; break; }; sleep 0.25; done
+			if (( ok )); then grep "^$verb: " "$out/bmvr_log.txt" | tail -1; else echo "$verb: no log line (old DLL?)"; failed=1; fi ;;
+		turnhand) read -r hand tp tyaw tr <<< "$arg"
+			cur=$(grep "^$hand " "$out/VR/fake.txt" | tail -1)
+			[[ -n $cur ]] || { echo "turnhand $arg: no fake $hand line"; failed=1; continue; }
+			read -r _ cx cy cz _ <<< "$cur"
+			set_fake "$hand $cx $cy $cz $tp $tyaw $tr" ;;
+		reach) read -r hand tx ty tz <<< "$arg"
+			cur=$(grep "^$hand " "$out/VR/fake.txt" | tail -1); [[ -n $cur ]] || cur="$hand 0.35 $([[ $hand == left ]] && echo 0.18 || echo -0.18) 1.30 10 0 0"
+			read -r _ cx cy cz cp cyaw cr <<< "$cur"
+			probe() {   # fake line -> world position of that hand (bmvr_where)
+				set_fake "$hand $1 $2 $3 $cp $cyaw $cr"; sleep 0.4
+				local n0; n0=$(grep -c "^where: " "$out/bmvr_log.txt" || true)
+				echo "bmvr_where" >> "$out/VR/cmd.txt"
+				for _ in $(seq 1 20); do (( $(grep -c "^where: " "$out/bmvr_log.txt" || true) > n0 )) && break; sleep 0.25; done
+				grep "^where: " "$out/bmvr_log.txt" | tail -1 | sed -E "s/.*$hand hand \(([-0-9.]+) ([-0-9.]+) ([-0-9.]+)\).*/\1 \2 \3/"
+			}
+			w0=$(probe $cx $cy $cz)
+			wx=$(probe $(python3 -c "print($cx+0.05)") $cy $cz)
+			wy=$(probe $cx $(python3 -c "print($cy+0.05)") $cz)
+			wz=$(probe $cx $cy $(python3 -c "print($cz+0.05)"))
+			set_fake "$cur"; sleep 0.4
+			t=$(python3 -c "
+import numpy as np
+w0=np.array('$w0'.split(),float); J=np.column_stack([(np.array(s.split(),float)-w0)/0.05 for s in ('$wx','$wy','$wz')])
+d=np.linalg.solve(J, np.array([$tx,$ty,$tz])-w0); print(' '.join('%.4f'%v for v in np.array([$cx,$cy,$cz])+d))" 2>&1) \
+				|| { echo "reach $arg: could not solve ($t; probes '$w0' '$wx' '$wy' '$wz')"; failed=1; continue; }
+			set_fake "$hand $t $cp $cyaw $cr"; sleep 0.5
+			echo "bmvr_where" >> "$out/VR/cmd.txt"; sleep 0.5
+			echo "reach $hand -> fake $t: $(grep '^where: ' "$out/bmvr_log.txt" | tail -1 | grep -oE "$hand hand \([^)]*\)") (target $tx $ty $tz)" | tee -a "$out/run.log" ;;
 		projcheck) [[ $arg == projcheck ]] && arg=""; projcheck $arg || failed=1 ;;
 		*) echo "unknown: $line" ;;
 	esac
 done < "$scenario"
+echo "scenario done: $step lines in $((SECONDS - t0))s$( ((failed)) && echo ', with failures' )" | tee -a "$out/run.log"
+step_line="(done)"
 exit $failed

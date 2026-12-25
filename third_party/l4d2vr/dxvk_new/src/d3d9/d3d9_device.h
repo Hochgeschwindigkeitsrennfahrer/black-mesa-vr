@@ -636,6 +636,10 @@ namespace dxvk {
     void BmvrViewProjNormalsEnd(const float saved[12]);
     // Screen-aligned particles stay level with world up (see d3d9_device.cpp).
     bool BmvrParticleLevelBegin(float saved[28]);
+    // ... or face the player (SpriteFace). True: constants set, restore them;
+    // facing = the sprites are turned, no levelling on top.
+    bool BmvrSpriteFaceBegin(float saved[16], bool& facing);
+    void BmvrSpriteFaceEnd(const float saved[16]);
     // God ray mask drawn with the radial-depth PS (vr_godrays.h); End restores the game's PS.
     struct BmvrGodRaySaved {
       Com<D3D9PixelShader, false> ps;
@@ -648,6 +652,7 @@ namespace dxvk {
       DWORD filter[4][3] = {};
       unsigned texSwapped = 0;
     };
+    bool BmvrGodRayDrawView(int eye, float view[20]);
     bool BmvrGodRayBegin(BmvrGodRaySaved& saved);
     void BmvrGodRayEnd(BmvrGodRaySaved& saved);
     D3D9Texture2D* BmvrGodRaySmallBlur(D3D9CommonTexture* full, bool create);
@@ -924,6 +929,21 @@ namespace dxvk {
     HRESULT FlushBuffer(
             D3D9CommonBuffer*       pResource);
 
+    /**
+     * \brief BMVR: recreates a dropped staging copy from the real buffer.
+     */
+    void BmvrRestoreBufferStaging(
+            D3D9CommonBuffer*       pResource);
+
+    /**
+     * \brief BMVR: the new game UI's own device (Qt on ANGLE, 1x1 back buffer)
+     * fills its small static buffers with several locks each, so there every
+     * dropped staging copy is restored at once with a GPU wait (menu at
+     * 6-37 fps, 2026-12-21): its buffers keep their copies.
+     */
+    void BmvrSetUiDevice(bool ui) { m_bmvrUiDevice = ui; }
+    bool BmvrIsUiDevice() const { return m_bmvrUiDevice; }
+
     HRESULT UnlockBuffer(
             D3D9CommonBuffer*       pResource);
 
@@ -1122,7 +1142,10 @@ namespace dxvk {
     std::unordered_map<D3D9CommonTexture*, Com<D3D9Texture2D, false>> m_bmvrGrSmall;
     bool m_bmvrGrSmallLogged = false;
     bool m_bmvrGrMaskPsFailed = false;
+    bool m_bmvrGrViewLogged = false;
     float m_bmvrLodBias = 0.0f;   // bmvr::g_LodBias as applied to the bound samplers (0 off the 3D views)
+    // Held weapon: its draws wait for a missing pipeline instead of being skipped.
+    void BmvrWaitPipelines(bool wait);
     void BmvrSetMsaaEyeRetired(IDirect3DSurface9* color, IDirect3DSurface9* depth, bool retire);
     void BmvrResolveMsaaForSample(D3D9CommonTexture* tex, bool force = false);
     void BmvrResolvePendingDepth();
@@ -1161,7 +1184,7 @@ namespace dxvk {
       uint32_t uploads = 0;               // re-uploads into the same image
     };
     void BmvrFoveationSelect(int stereoEye, uint32_t eyeW, uint32_t eyeH, float centreU, float centreV);
-    BmvrFovMap        m_bmvrFovMap[2];
+    BmvrFovMap        m_bmvrFovMap[3];   // L, R, scope picture
     Rc<DxvkImageView> m_bmvrFovBound;     // last view emitted to the context
     bool              m_bmvrFovBoundValid = false;
     VkExtent2D        m_bmvrFovTexel = { };
@@ -1845,6 +1868,8 @@ namespace dxvk {
     std::atomic<uint64_t>           m_lastSamplerStats = { 0u };
 
     bool m_unlockAdditionalFormats = false;
+
+    bool m_bmvrUiDevice = false;
   };
 
 }

@@ -1023,6 +1023,16 @@ namespace dxvk {
     }
 
     /**
+     * \brief BMVR: wait for missing pipelines instead of skipping the draw
+     *
+     * With enableAsync a draw whose pipeline is not compiled yet is dropped.
+     * On while the held weapon is drawn (VR::QueueViewmodelDraws).
+     */
+    void bmvrWaitPipelines(bool wait) {
+      m_bmvrWaitPipelines = wait;
+    }
+
+    /**
      * \brief Resolves a multisampled image resource
      * 
      * Resolves a multisampled image into a non-multisampled
@@ -1718,6 +1728,7 @@ namespace dxvk {
     // Bind-skip: tracks the last successfully bound pipeline handle.
     // Invalidated at every command-list, spill, flush, and unbind boundary.
     VkPipeline m_lastBoundGraphicsPipeline = VK_NULL_HANDLE;
+    bool m_bmvrWaitPipelines = false;
 
     uint32_t getGraphicsPipelineDebugColor() const;
 

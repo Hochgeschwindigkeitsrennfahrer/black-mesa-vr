@@ -26,7 +26,7 @@ inline void L4D2VR_SeqlockAcquire()
 }
 
 constexpr uint32_t L4D2VR_OPENXR_BRIDGE_MAGIC = 0x5258344Cu; // L4XR
-constexpr uint32_t L4D2VR_OPENXR_BRIDGE_VERSION = 19;
+constexpr uint32_t L4D2VR_OPENXR_BRIDGE_VERSION = 21;
 // 13: XR_KHR_visibility_mask hidden triangle list (NDC xy per eye).
 // 14: helperConsumingFrameId / helperConsumedFrameId (helper -> game blit
 //     progress; the game reuses a publish slot only once the helper's blit
@@ -38,6 +38,10 @@ constexpr uint32_t L4D2VR_OPENXR_BRIDGE_VERSION = 19;
 // 19: stagePose (STAGE space origin located in the LOCAL app space; the
 //     room's floor + forward, for menus anchored to the room front) and
 //     L4D2VROpenXrOverlayDesc.anchorPosition (OVERLAY_FLAG_ANCHOR_POSE).
+// 20: L4D2VROpenXrMenuQuadDesc.backgroundScale (main menu: the background
+//     map alone in the right eye, shown as a bigger quad behind the menu).
+// 21: debugMarkSeq (game -> helper: "Mark log" gesture; the helper writes the
+//     same mark into its log when it changes).
 // L4D2VROpenXrRuntimeViewConfigDesc.reserved0: 0 = recommended size only
 // (CreateDevice), 1 = xrLocateViews FOV (InitOpenXR stereo fusion).
 constexpr uint32_t L4D2VR_OPENXR_RUNTIME_VIEW_SIZE_ONLY = 0;
@@ -179,8 +183,7 @@ inline bool L4D2VR_ControllerFamilyPrefersAimPose(uint32_t family)
 {
     // Touch and Index grip -Z follow the handle (up when pointing). OpenXR
     // aim is the pointing axis. L4D2VR instead pitches every OpenVR device
-    // pose -45°. Index hands still need a 90° inward roll around that aim
-    // (thumbstick face vs palm); weapons keep the unrolled aim pose.
+    // pose -45°.
     return family == L4D2VR_OPENXR_CONTROLLER_FAMILY_TOUCH
         || family == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES
         || family == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME;
@@ -350,6 +353,11 @@ struct L4D2VROpenXrMenuQuadDesc
     float widthMeters = 0.0f;
     float offsetYMeters = 0.0f;
     float contentScale = 0.0f;
+    // v20, main menu only. > 1: the left eye holds the menu with alpha and
+    // the right eye the background map alone (same letterbox); the helper
+    // shows the right eye as a second quad this many times the menu's angular
+    // size, behind it. 0 = one opaque menu picture (left eye) as before.
+    float backgroundScale = 0.0f;
 };
 
 struct L4D2VROpenXrControllerPoseDesc
@@ -565,4 +573,16 @@ struct L4D2VROpenXrBridgeState
     // or cannot locate it (orientation not tracked).
     uint32_t stagePoseGeneration = 0;
     L4D2VROpenXrPoseDesc stagePose = {};
+    // Game -> helper (v21). Bumped by the developer "Mark log" gesture.
+    uint32_t debugMarkSeq = 0;
+    // Game -> helper (2026-12-14, was reservedTail1; no version bump: an
+    // old helper ignores it, 0 = old DLL = helper default). Read wait: at its
+    // once-per-frame read the helper may wait this long for a pair that is
+    // about to land (handoff just after the read = repeat + skip). Bit 31 =
+    // set by the game; low 16 bits = cap in microseconds, 0 = off.
+    // Bit 16 (2026-12-15) = end the wait before the runtime's pick-up
+    // point; bits 17-18 = 0 off, 1 keep fast, 2 force blocked.
+    // Frame capture ("Save last frames" gesture): bit 19 = keep the ring of
+    // recent images; bits 20-27 = request counter, a change writes the ring out.
+    uint32_t helperReadWaitUs = 0;
 };

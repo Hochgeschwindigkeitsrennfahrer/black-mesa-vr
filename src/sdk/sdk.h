@@ -1118,12 +1118,8 @@ public:
 	virtual void sub_10017780() = 0;
 	virtual void sub_10018180() = 0;
 	virtual void sub_10028B00() = 0;
-	// public-beta materialsystem inserted one virtual below this. Slot 180
-	// (+0x2D0) is now a 0-arg `ret 0`; calling it as (bool, bool) left
-	// ESP 8 bytes off and corrupted EDI in the pause HUD paint.
-	// OverrideAlphaWriteEnable is slot 181 (ret 8) in both contexts.
-	virtual void sub_beta_matsys_inserted() = 0;
-	virtual void OverrideAlphaWriteEnable(bool bEnable, bool bAlphaWriteEnable) = 0;
+	// Next slots in Black Mesa: 179 BeginPIXEvent(color, name), 180 EndPIXEvent(),
+	// 181 SetPIXMarker(color, name). Not OverrideAlphaWriteEnable (2026-12-22).
 };
 
 class CMatRenderContextPtr : public CRefPtr<IMatRenderContext>

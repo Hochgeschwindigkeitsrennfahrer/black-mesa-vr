@@ -1320,9 +1320,21 @@ namespace dxvk {
       return m_relocations.poll(count, size);
     }
 
+    /// BMVR: one bmvr_log line with this allocator's memory per type
+    /// (32-bit address space study, see BmvrDxvkMemoryLog).
+    void bmvrLogStats(uint32_t devIndex, const char* tag);
+
+    /// BMVR: CPU address ranges of mapped Vulkan memory (chunks of the
+    /// mapped pools + mapped dedicated allocations), for the vamap files.
+    struct BmvrMappedRange { uintptr_t base; VkDeviceSize size; uint32_t type; uint32_t dev; bool dedicated; };
+    void bmvrMappedRanges(uint32_t devIndex, std::vector<BmvrMappedRange>& out);
+
   private:
 
     DxvkDevice* m_device;
+
+    /// BMVR: mapped dedicated allocations (mapPtr -> size, type). Guarded by m_mutex.
+    std::map<uintptr_t, std::pair<VkDeviceSize, uint32_t>> m_bmvrDedicatedMaps;
 
     DxvkSharingModeInfo       m_sharingModeInfo;
 

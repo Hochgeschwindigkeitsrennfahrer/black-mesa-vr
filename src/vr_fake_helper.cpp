@@ -56,6 +56,8 @@
 //                                lost (blink). Without the line: no eye tracking.
 // <VR dir>\cmd.txt: console commands, one per line, appended by the test; each new
 // line is run once (ClientCmd_Unrestricted on the engine thread).
+// <VR dir>\fake-progress.txt: written once a second, "frames <consumed eye frames>"
+// (bm-scenario's stall watchdog).
 
 #include "openxr_helper_bridge.h"
 #include "bmvr_flags.h"
@@ -427,6 +429,7 @@ namespace
         ReadScript(script);
         const std::string fakePath = bmvr::VrFilePath("fake.txt");
         const std::string cmdPath = bmvr::VrFilePath("cmd.txt");
+        const std::string progressPath = bmvr::VrFilePath("fake-progress.txt");   // frames consumed, for bm-scenario's watchdog
         uint64_t fakeStamp = FileStamp(fakePath);
         size_t cmdLinesDone = 0;
 
@@ -728,6 +731,22 @@ namespace
                 }
             }
             state->heartbeatTickMs = GetTickCount64();
+            // Progress for the headless watchdog (bm-scenario): eye frames
+            // consumed so far, once a second. A run is stuck only when this and
+            // the mod log both stop moving, not after a fixed time (user 2026-12-21).
+            {
+                static ULONGLONG s_progressMs = 0;
+                const ULONGLONG nowMs = GetTickCount64();
+                if (nowMs - s_progressMs >= 1000)
+                {
+                    s_progressMs = nowMs;
+                    if (FILE* f = std::fopen(progressPath.c_str(), "w"))
+                    {
+                        std::fprintf(f, "frames %u\n", consumedCount);
+                        std::fclose(f);
+                    }
+                }
+            }
         }
     }
 }

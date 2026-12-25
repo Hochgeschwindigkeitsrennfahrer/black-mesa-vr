@@ -6,7 +6,52 @@
 // The map's BSP static prop lump is read once per map through the game's
 // file system, and each prop with a known ladder model (table in the .cpp,
 // rung heights measured from the model vertices) adds its rungs.
+// prop_dynamic ladders come from the entity lump (AddMapEntities, once per
+// map load); those that move with a parent (a ladder on a ceiling hatch) are
+// read from the server only when a hand reaches a ladder (RefreshMovingRungs).
 #include "sdk.h"
+#include <string>
+#include <vector>
+
+class Game;
+
+namespace bmvr::staticprops
+{
+    // Static props whose collision is turned 90 degrees against what is drawn
+    // (the lever cabinet's cover door and handle): an invisible slab in empty
+    // air, no wall for the hands and the gun. Found with the ladder props,
+    // in the same read of the map's static prop lump.
+    bool HasMisplaced();
+    // True for such a prop's handle entity, as the engine gives it to a trace
+    // filter of type TRACE_EVERYTHING_FILTER_PROPS. Any other entity: false.
+    bool IsMisplaced(const void* handleEntity);
+
+    // Static props that look solid but let shots through (their model's contents
+    // are "grate"): the concrete fences around Surface Tension. index = the
+    // prop's place in the map's lump, CGameTrace::hitbox of a static prop hit.
+    bool IsSolidLookingGrate(int index);
+
+    // Static props with a known button model (bmvr::buttonmodels::kModels,
+    // e.g. bm_c2a5c's shutter switches), from the same read of the lump.
+    struct ButtonProp
+    {
+        int model = -1;   // index into kModels
+        Vector origin{};
+        QAngle angles{};
+    };
+    // A copy of the current map's (empty before the first map load).
+    void ButtonProps(std::vector<ButtonProp>& out);
+
+    // Static props with "lever" in the model's file name, same read: handles
+    // that are only drawn (bm_c1a2c's dummy freezer levers); and locker, fridge and stall doors.
+    struct LeverProp
+    {
+        std::string model;   // path, lower case
+        Vector origin{};
+        QAngle angles{};
+    };
+    void LeverProps(std::vector<LeverProp>& out);
+}
 
 namespace bmvr::ladders
 {
@@ -20,9 +65,26 @@ namespace bmvr::ladders
     // Rungs of the given map ("bm_c1a1e"); loads on the first call for a map.
     // Empty when the map could not be read or has no known ladder props.
     int MapRungs(const char* map, const Rung** out);
+    // Adds the map's prop_dynamic ladder props from its entity lump (BSP
+    // lump 0, read once at LevelInit). Starts the map's table over.
+    void AddMapEntities(const char* map, const std::string& lump);
+    // Rebuilds the rungs of ladder props that move with a parent from their
+    // server entities' current pose. Event-driven (a hand reaching a ladder),
+    // not per frame; does nothing on maps without such props.
+    void RefreshMovingRungs(Game* game, const char* map);
     // Nearest rung point to p within maxDist (world units). The point keeps a
     // little distance from the rails. False when none is that close.
     bool NearestRung(const char* map, const Vector& p, float maxDist, Vector& onRung, float* dist = nullptr,
         Vector* axis = nullptr,    // axis: unit vector along that rung (a -> b)
         int* model = nullptr);     // that rung's ladder model
+    // True when a rung's middle lies within flatDist of p sideways and from
+    // depth below p up to a little above it. False = the hand is below all
+    // the rung props there (rungs that only cover a ladder's top part).
+    bool RungAtOrBelow(const char* map, const Vector& p, float flatDist, float depth);
+    // World pose of a server entity from its own and its move parents' local
+    // poses (a child's m_vecAbsOrigin / m_angAbsRotation stay stale after its
+    // parent moves). False when a link is unreadable or a parent holds it by
+    // an attachment. depth = entities in the chain (1 = no parent).
+    bool ServerWorldPose(Game* game, void* ent, Vector& origin, Vector& fwd, Vector& right, Vector& up,
+        int* depth = nullptr);
 }

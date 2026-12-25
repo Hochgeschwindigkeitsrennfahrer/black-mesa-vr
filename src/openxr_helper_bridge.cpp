@@ -15,7 +15,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
-#include <fstream>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -25,22 +24,15 @@
 namespace
 {
     std::atomic<bool> g_OpenXrHelperStarted{ false };
+    std::atomic<uint32_t> g_SaveFramesSeq{ 0 };
     std::mutex g_OpenXrBridgeStateMutex;
     L4D2VROpenXrBridgeState* g_OpenXrBridgeState = nullptr;
     std::mutex g_OpenXrHelperLogMutex;
     std::wstring g_OpenXrHelperLog;
 
-    void Trim(std::string& value)
-    {
-        value.erase(value.begin(), std::find_if(value.begin(), value.end(),
-            [](unsigned char ch) { return !std::isspace(ch); }));
-        value.erase(std::find_if(value.rbegin(), value.rend(),
-            [](unsigned char ch) { return !std::isspace(ch); }).base(), value.end());
-    }
-
     bool ParseBool(std::string value, bool fallback)
     {
-        Trim(value);
+        bmvr::TrimString(value);
         std::transform(value.begin(), value.end(), value.begin(),
             [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
 
@@ -53,7 +45,7 @@ namespace
 
     uint32_t ParseUint(std::string value, uint32_t fallback, uint32_t minValue, uint32_t maxValue)
     {
-        Trim(value);
+        bmvr::TrimString(value);
         if (value.empty())
             return fallback;
 
@@ -67,7 +59,7 @@ namespace
 
     int ParseProjectionEye(std::string value, int fallback)
     {
-        Trim(value);
+        bmvr::TrimString(value);
         std::transform(value.begin(), value.end(), value.begin(),
             [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
 
@@ -82,7 +74,7 @@ namespace
 
     int ParseFlipSubmitY(std::string value, int fallback)
     {
-        Trim(value);
+        bmvr::TrimString(value);
         std::transform(value.begin(), value.end(), value.begin(),
             [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
 
@@ -111,60 +103,6 @@ namespace
         if (eye == L4D2VR_OPENXR_EYE_RIGHT)
             return "right";
         return "none";
-    }
-
-    std::unordered_map<std::string, std::string> ReadConfigValues()
-    {
-        std::unordered_map<std::string, std::string> values;
-
-        auto parsePath = [&](const char* path)
-            {
-                std::ifstream stream(path);
-                if (!stream)
-                    return;
-
-                std::string line;
-                while (std::getline(stream, line))
-                {
-                    size_t cut = std::string::npos;
-                    const size_t p1 = line.find("//");
-                    const size_t p2 = line.find('#');
-                    const size_t p3 = line.find(';');
-                    if (p1 != std::string::npos) cut = p1;
-                    if (p2 != std::string::npos) cut = (cut == std::string::npos) ? p2 : std::min(cut, p2);
-                    if (p3 != std::string::npos) cut = (cut == std::string::npos) ? p3 : std::min(cut, p3);
-                    if (cut != std::string::npos)
-                        line.erase(cut);
-
-                    Trim(line);
-                    if (line.empty())
-                        continue;
-
-                    const size_t eq = line.find('=');
-                    if (eq == std::string::npos)
-                        continue;
-
-                    std::string key = line.substr(0, eq);
-                    std::string value = line.substr(eq + 1);
-                    Trim(key);
-                    Trim(value);
-                    if (key.size() >= 3 &&
-                        static_cast<unsigned char>(key[0]) == 0xEF &&
-                        static_cast<unsigned char>(key[1]) == 0xBB &&
-                        static_cast<unsigned char>(key[2]) == 0xBF)
-                    {
-                        key.erase(0, 3);
-                        Trim(key);
-                    }
-
-                    if (!key.empty())
-                        values[key] = value;
-                }
-            };
-
-        parsePath(bmvr::VrFilePath("config.txt").c_str());
-        parsePath(bmvr::VrFilePath("config2.txt").c_str());
-        return values;
     }
 
     std::wstring CurrentDirectoryPath()
@@ -260,7 +198,7 @@ namespace
 OpenXrHelperLaunchConfig L4D2VR_ReadOpenXrHelperLaunchConfig()
 {
     OpenXrHelperLaunchConfig config{};
-    const auto values = ReadConfigValues();
+    const auto values = bmvr::ReadVrConfigValues();
 
     auto get = [&](const char* key) -> std::string
         {
@@ -452,6 +390,29 @@ bool L4D2VR_StartOpenXrHelper(const OpenXrHelperLaunchConfig& config)
 
     std::wstring commandLineText = commandLine.str();
 
+    // Addon switch: the previous game process starts us, then quits; its helper
+    // ends its OpenXR session only after that. SteamVR knows both helpers as the
+    // same app, and the old one disconnecting clears the new one's registration
+    // (xrCreateSession then fails for good: "No app info", 2026-12-08). Start
+    // ours only once the old helper is gone. BMVR_HELPER_PID is set below and
+    // inherited by the process the addon switch starts.
+    {
+        char oldPid[16] = {};
+        const DWORD n = GetEnvironmentVariableA("BMVR_HELPER_PID", oldPid, sizeof(oldPid));
+        const DWORD pid = n > 0 && n < sizeof(oldPid) ? strtoul(oldPid, nullptr, 10) : 0;
+        if (pid != 0)
+        {
+            if (HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, pid))
+            {
+                const ULONGLONG t0 = GetTickCount64();
+                const DWORD wait = WaitForSingleObject(old, 10000);
+                CloseHandle(old);
+                Game::logMsg("[VR][OpenXRHelper] previous helper pid=%lu %s after %llu ms", static_cast<unsigned long>(pid),
+                    wait == WAIT_OBJECT_0 ? "exited" : "still running (starting anyway)", GetTickCount64() - t0);
+            }
+        }
+    }
+
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -483,6 +444,11 @@ bool L4D2VR_StartOpenXrHelper(const OpenXrHelperLaunchConfig& config)
     }
 
     state->helperPid = pi.dwProcessId;
+    {
+        char pidText[16];
+        std::snprintf(pidText, sizeof(pidText), "%lu", static_cast<unsigned long>(pi.dwProcessId));
+        SetEnvironmentVariableA("BMVR_HELPER_PID", pidText);
+    }
     Game::logMsg(
         "[VR][OpenXRHelper] launched pid=%lu frames=%u waitReadySeconds=%u swapProjectionEyes=%s(%d) swapProjectionViewOrder=%d mirrorProjectionHorizontal=%d disableProjectionLayer=%d useSymmetricProjectionFov=%d useGameRenderPoseForProjection=%d forceMonoProjectionEye=%s(%d) forceMonoProjectionView=%s(%d) flipSubmitY=%s(%d) disableQuadOverlays=%d exe=%ls",
         static_cast<unsigned long>(pi.dwProcessId),
@@ -560,6 +526,32 @@ bool L4D2VR_OpenXrHelperHasSubmittedFrame()
         state->status == static_cast<uint32_t>(L4D2VROpenXrBridgeStatus::SubmittedFrame);
 }
 
+// Copies a block the helper publishes under a generation counter (odd while it writes). False when it is not
+// published yet, not valid, or was being written on every try.
+template <typename Gen, typename T>
+static bool ReadBridgeSnapshot(const Gen& counter, const T& block, T& out, uint32_t* generation)
+{
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+        const uint32_t gen0 = counter;
+        if (gen0 == 0 || (gen0 & 1u))
+            continue;
+
+        L4D2VR_SeqlockAcquire();
+        T snapshot = block;
+        L4D2VR_SeqlockAcquire();
+        const uint32_t gen1 = counter;
+        if (gen0 == gen1 && !(gen1 & 1u) && snapshot.valid)
+        {
+            out = snapshot;
+            if (generation)
+                *generation = gen1;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool L4D2VR_ReadOpenXrHelperSubmittedFrames(uint32_t& submittedFrames)
 {
     std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
@@ -569,6 +561,38 @@ bool L4D2VR_ReadOpenXrHelperSubmittedFrames(uint32_t& submittedFrames)
 
     submittedFrames = state->submittedFrames;
     return true;
+}
+
+void L4D2VR_PublishOpenXrHelperReadWait(uint32_t capUs, bool stopBeforePickup, uint32_t phaseMode)
+{
+    std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
+    L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
+    if (!state)
+        return;
+    const uint32_t v = 0x80000000u | (capUs > 0xFFFFu ? 0xFFFFu : capUs)
+        | (stopBeforePickup ? 0x10000u : 0u) | ((phaseMode & 3u) << 17)
+        | (bmvr::GestureHasAction(bmvr::kGestureSaveFrames) ? 0x80000u : 0u)
+        | ((g_SaveFramesSeq.load(std::memory_order_relaxed) & 0xFFu) << 20);
+    if (state->helperReadWaitUs != v)
+    {
+        state->helperReadWaitUs = v;
+        std::atomic_thread_fence(std::memory_order_release);
+    }
+}
+
+void L4D2VR_RequestOpenXrHelperSaveFrames()
+{
+    ++g_SaveFramesSeq;   // goes out with the next published frame
+}
+
+void L4D2VR_RequestOpenXrHelperDebugMark(uint32_t seq)
+{
+    std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
+    L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
+    if (!state)
+        return;
+    state->debugMarkSeq = seq;
+    std::atomic_thread_fence(std::memory_order_release);
 }
 
 bool L4D2VR_ReadOpenXrHelperConsumedFrame(uint32_t& consuming, uint32_t& consumed, uint32_t& consumedCount)
@@ -592,29 +616,7 @@ bool L4D2VR_ReadOpenXrHmdPose(L4D2VROpenXrPoseDesc& pose, uint32_t* generation)
 {
     std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
     const L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
-    if (!state)
-        return false;
-
-    for (int attempt = 0; attempt < 3; ++attempt)
-    {
-        const uint32_t gen0 = state->trackingPoseGeneration;
-        if (gen0 == 0 || (gen0 & 1u))
-            continue;
-
-        L4D2VR_SeqlockAcquire();
-        L4D2VROpenXrPoseDesc snapshot = state->hmdPose;
-        L4D2VR_SeqlockAcquire();
-        const uint32_t gen1 = state->trackingPoseGeneration;
-        if (gen0 == gen1 && !(gen1 & 1u) && snapshot.valid)
-        {
-            pose = snapshot;
-            if (generation)
-                *generation = gen1;
-            return true;
-        }
-    }
-
-    return false;
+    return state && ReadBridgeSnapshot(state->trackingPoseGeneration, state->hmdPose, pose, generation);
 }
 
 bool L4D2VR_ReadOpenXrStagePose(L4D2VROpenXrPoseDesc& pose)
@@ -649,29 +651,7 @@ bool L4D2VR_ReadOpenXrRuntimeViewConfig(L4D2VROpenXrRuntimeViewConfigDesc& confi
 {
     std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
     const L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
-    if (!state)
-        return false;
-
-    for (int attempt = 0; attempt < 3; ++attempt)
-    {
-        const uint32_t gen0 = state->runtimeViewConfigGeneration;
-        if (gen0 == 0 || (gen0 & 1u))
-            continue;
-
-        L4D2VR_SeqlockAcquire();
-        L4D2VROpenXrRuntimeViewConfigDesc snapshot = state->runtimeViewConfig;
-        L4D2VR_SeqlockAcquire();
-        const uint32_t gen1 = state->runtimeViewConfigGeneration;
-        if (gen0 == gen1 && !(gen1 & 1u) && snapshot.valid)
-        {
-            config = snapshot;
-            if (generation)
-                *generation = gen1;
-            return true;
-        }
-    }
-
-    return false;
+    return state && ReadBridgeSnapshot(state->runtimeViewConfigGeneration, state->runtimeViewConfig, config, generation);
 }
 
 bool L4D2VR_PeekOpenXrVisibilityMaskGeneration(uint32_t* generation)
@@ -693,58 +673,14 @@ bool L4D2VR_ReadOpenXrVisibilityMask(L4D2VROpenXrVisibilityMaskDesc& mask, uint3
 {
     std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
     const L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
-    if (!state)
-        return false;
-
-    for (int attempt = 0; attempt < 3; ++attempt)
-    {
-        const uint32_t gen0 = state->visibilityMaskGeneration;
-        if (gen0 == 0 || (gen0 & 1u))
-            continue;
-
-        L4D2VR_SeqlockAcquire();
-        L4D2VROpenXrVisibilityMaskDesc snapshot = state->visibilityMask;
-        L4D2VR_SeqlockAcquire();
-        const uint32_t gen1 = state->visibilityMaskGeneration;
-        if (gen0 == gen1 && !(gen1 & 1u) && snapshot.valid)
-        {
-            mask = snapshot;
-            if (generation)
-                *generation = gen1;
-            return true;
-        }
-    }
-
-    return false;
+    return state && ReadBridgeSnapshot(state->visibilityMaskGeneration, state->visibilityMask, mask, generation);
 }
 
 bool L4D2VR_ReadOpenXrInputState(L4D2VROpenXrInputStateDesc& inputState, uint32_t* generation)
 {
     std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
     const L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
-    if (!state)
-        return false;
-
-    for (int attempt = 0; attempt < 3; ++attempt)
-    {
-        const uint32_t gen0 = state->inputStateGeneration;
-        if (gen0 == 0 || (gen0 & 1u))
-            continue;
-
-        L4D2VR_SeqlockAcquire();
-        L4D2VROpenXrInputStateDesc snapshot = state->inputState;
-        L4D2VR_SeqlockAcquire();
-        const uint32_t gen1 = state->inputStateGeneration;
-        if (gen0 == gen1 && !(gen1 & 1u) && snapshot.valid)
-        {
-            inputState = snapshot;
-            if (generation)
-                *generation = gen1;
-            return true;
-        }
-    }
-
-    return false;
+    return state && ReadBridgeSnapshot(state->inputStateGeneration, state->inputState, inputState, generation);
 }
 
 bool L4D2VR_ReadOpenXrEyeGaze(L4D2VROpenXrEyeGazeDesc& gaze)
@@ -798,7 +734,8 @@ void L4D2VR_PublishOpenXrMenuQuad(const L4D2VROpenXrMenuQuadDesc& menu)
     const L4D2VROpenXrMenuQuadDesc& cur = state->menuQuad;
     if (state->menuQuadGeneration != 0
         && cur.distanceMeters == menu.distanceMeters && cur.widthMeters == menu.widthMeters
-        && cur.offsetYMeters == menu.offsetYMeters && cur.contentScale == menu.contentScale)
+        && cur.offsetYMeters == menu.offsetYMeters && cur.contentScale == menu.contentScale
+        && cur.backgroundScale == menu.backgroundScale)
         return;
     L4D2VR_SeqlockBegin(state->menuQuadGeneration);
     state->menuQuad = menu;
@@ -811,7 +748,7 @@ void L4D2VR_PublishOpenXrHapticRequest(uint32_t handIndex, float durationSeconds
         return;
 
     durationSeconds = std::clamp(durationSeconds, 0.0f, 0.5f);
-    frequency = std::clamp(frequency, 0.0f, 320.0f);
+    frequency = std::clamp(frequency, 0.0f, 1000.0f);   // 0 = the runtime's default
     amplitude = std::clamp(amplitude, 0.0f, 1.0f);
     if (durationSeconds <= 0.0f || amplitude <= 0.0f)
         return;

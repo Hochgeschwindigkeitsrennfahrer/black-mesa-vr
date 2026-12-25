@@ -1,7 +1,9 @@
 #pragma once
+#include <atomic>
 #include <Windows.h>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 
 struct IDirect3DDevice9;
 struct IDirect3DTexture9;
@@ -15,10 +17,20 @@ class Game;
 
 namespace bmvr
 {
+    // Time stamps other threads check: set with TickStamp (0 = never), read with StampFresh.
+    // TickStamp is up to 1 ms ahead of the clock, which stands still for ~16 ms at a time. Plain
+    // "now - stamp < ms" then wraps to 4 billion = "long ago": the flat laser beam came back over the
+    // world beam in 17-52 % of frames at 90 fps (measured under Proton, user's captures 2026-12-24).
+    inline DWORD TickStamp() { return GetTickCount() | 1u; }
+    inline bool StampFresh(DWORD stamp, int ms) { return stamp != 0 && static_cast<int>(GetTickCount() - stamp) < ms; }
+
     void SetDllModule(HMODULE module);
     HMODULE DllModule();
     void InitFromDisk();
     void StartWatchdog();
+    // Address-space monitor (src/bmvr_vamap.cpp): VA lines + VR/vamap-*.txt.
+    void StartVaMonitor();
+    void NoteVaPhase(int phase, const char* map);   // 0 other, 1 loading, 2 gameplay
 
     void Log(const char* fmt, ...);
     void SetStage(const char* stage);
@@ -55,6 +67,9 @@ namespace bmvr
     // Peeked from GetLevelNameShort during CreateNamedRT / LevelInit.
     // background* still blocks OffscreenWorldMatchesEyes (menu 2D path).
     void NoteEngineMapName(const char* map);
+    // A level the player plays in (not "dedicated", not a menu background
+    // map). The one map classifier: VR::IsGameplayMapName uses it too.
+    bool MapNameIsGameplay(const char* map);
     // gbmatch keeps CViewSetup at HWND/G-buffer size unless FullFrame and
     // G-buffers actually allocated at offscreen eye size (native HMD pixels).
     bool UseGbMatchViewLock();
@@ -175,6 +190,19 @@ namespace bmvr
     extern float g_RenderScale;
     extern float g_TurnSpeed;
     extern bool g_SnapTurning;
+    // StopBrake=false (default; user 2026-12-06: feels bad, opt-in): letting the move stick go stops the player within a few ticks instead of
+    // the engine's ground-friction coast (~0.5 s / ~1 m from run speed, worse with sv_always_run).
+    // CreateMove sends a move against the velocity, sized so the engine's acceleration never reverses it.
+    extern bool g_StopBrake;
+    // Walk direction (config WalkDir), what stick forward means (hooks.cpp CreateMove):
+    // kWalkHead = where the head looks (default, old behaviour); kWalkHand = where the controller
+    // holding the move stick points (Pavlov's default); developer options (user 2026-12-15: games
+    // offer head and hand): kWalkBody = an estimate of where the body faces (VR::UpdateWalkBodyYaw:
+    // glances inside the BodyYaw dead zone and anything while walking stay out, past the hard
+    // limit it is dragged along), kWalkTurnOnly = the turn stick / snap turns (VR::PairYaw), head
+    // and hands ignored. Old key WalkDirection (0 head, 1 body, 2 turn only, 3 hand) is read once.
+    enum : int { kWalkHead = 0, kWalkHand = 1, kWalkBody = 2, kWalkTurnOnly = 3 };
+    extern float g_WalkDirection;
     extern float g_SnapTurnAngle;
     // sd805 / Portal 2 uncoupled viewmodel (Source units along controller axes).
     extern float g_ViewmodelPosOffsetX;
@@ -219,8 +247,9 @@ namespace bmvr
     extern bool g_AlphaToCoverage;   // AlphaToCoverage (default true, needs Msaa): alpha-tested draws use the eye MSAA samples (foliage, fences)
     extern float g_LodBias;          // LodBias (default 0): extra mip LOD bias in the 3D views (softer textures; foliage/fences more solid)
     extern bool g_RefractOncePerEye; // RefractOncePerEye (default true): glass refraction copied once per eye
-    extern float g_RefractCopiesPerEye; // RefractCopiesPerEye (1..20, default 6): copies per eye RefractOncePerEye lets through
+    extern float g_RefractCopiesPerEye; // RefractCopiesPerEye (1..20, default 18): copies per eye RefractOncePerEye lets through
     extern float g_MsaaF;           // VR panel copy of g_Msaa (0/2/4); applied live by recreating the eyes
+    extern bool g_SunShadowAlign; // SunShadowAlign (default true): the sun shadow gather reads the depth of its own pixel
     extern bool g_MsaaParticles1x; // MsaaParticles1x (default true, needs Msaa): particles drawn last, on the 1x resolve (the gun too in frames with particles)
     extern bool g_MsaaPostSwitch;   // MsaaPostSwitch (default true): post chain on the 1x resolve
     // PostCopySwap (default true, panel DEBUG > LIGHTS & FRAME): the post chain's
@@ -234,6 +263,7 @@ namespace bmvr
     // render call (light, atlas slot, flags) matches one the first eye made in this stereo
     // pair (same frame, same content). Saves engine CPU (shadow views) and GPU.
     extern bool g_ShadowsOncePerFrame;
+    extern bool g_DepthRt32;  // scene depth the lights read: 32-bit float instead of the game's 16-bit
     // Bumped once per stereo pair on the main thread (dRenderView), before the first eye.
     extern int g_StereoPairSeq;
     // bmvr_shadows_once_test (test, not saved): the second eye skips every light shadow, matched or not.
@@ -272,16 +302,28 @@ namespace bmvr
     // Hybrid VR hands: hide FP `arms` bodypart by zeroing studiohdr nummeshes
     // (not MATERIAL_VAR_NO_DRAW). Opposite of L4D2VR NativeViewmodelHandsOnly.
     extern bool g_HideViewmodelArms;
-    // SteamVR vr_glove_*.glb on each controller (plan §4.3.2). Default on for
-    // BM hybrid; L4D2VR sample ships gloves off / native IK on.
+    // The mod's gloves (Black Mesa's arms, built from the game files) on each
+    // controller where the game does not draw the hand. Default on.
     extern bool g_VrHandsGlovesEnabled;
+    extern bool g_HevrShowArms, g_HevrLadderClearance, g_HevrChestClearance;
+    extern float g_HevrBodyBackset, g_HevrBodySide, g_HevrBodyHeight;
+    extern float g_HevrSuitModel;   // 0 = Gordon's suit, 1 = the multiplayer one
+    extern bool g_HevrBank;
+    extern bool g_HevrBodyTracking;
+    extern bool g_HevrStretch;
+    extern bool g_HevrTiptoe;
+    extern bool g_HevrNeutral;
+    extern bool g_HevrStains;
+    extern bool g_HevrAdaptiveReach, g_HevrShowChestInAir, g_HevrRefineBend;
+    extern bool g_HevrLegacyWalking, g_HevrLegacyCrouch, g_HevrRequireEngineWalking;
+    extern bool g_HevrNativeBody; // experimental, restart required
     // Temporary: right HEV glove off while holding a gun. Left stays on.
     // Both hands still draw when inventory is empty (intro tram, after HEV
     // before the first weapon).
     extern bool g_VrHandsRightEnabled;
     extern float g_VrHandsModelScale;
-    // Debug boxes at each controller. Drawn if gloves are off, or if GLB draw
-    // fails. Leave off once gloves are verified.
+    // Debug boxes at each controller. Drawn if gloves are off, or if the glove
+    // draw fails. Leave off once gloves are verified.
     extern bool g_VrHandsDebugBoxes;
     // Wrist HUD: health+suit flat on the off-hand, ammo sideways beside the gun hand.
     extern bool g_HandHud;
@@ -303,9 +345,25 @@ namespace bmvr
     // Replaces the VrCrosshair / VrLaserBeam switches (still read once as a
     // migration when AimMarker is missing).
     extern float g_AimMarker;
-    // Dim "0" backing digits on the wrist HUD (HudLeadingZeros, DEBUG row, user 2026-11-27:
+    // Dim "0" backing digits on the wrist HUD (HudLeadingZeros, user 2026-11-27:
     // "006" rockets looks lame): 0 = shown everywhere, 1 = off on ammo, 2 = off on ammo + health.
+    // Player row in HUD since 2026-12-11 (HUD style covers it).
     extern float g_HudLeadingZeros;
+    // Ammo HUD layout (AmmoHudLayout, user 2026-12-11): which built-in per-weapon
+    // table places the ammo panel: 0 = Standard, 1 = Compact (smaller, the user's
+    // headset tuning). Each layout has its own tuning file (ammo_hud::Path).
+    extern float g_AmmoHudLayout;
+    // Ammo HUD size (AmmoHudScale): multiplier on the per-weapon panel size.
+    extern float g_AmmoHudScale;
+    // HUD style "Custom" copy of the rows the style covers ("Key=v,...",
+    // vr_settings_panel.cpp StyleNext), as g_WeaponPresetCustom for Gunplay style.
+    extern std::string g_HudPresetCustom;
+    // Gun feel (plan bmvr-gun-feel): "Custom" copy as g_HudPresetCustom; g_GunFeelSaved =
+    // developer "Save as Light/Standard/Heavy" values ("Key=v,...", config GunFeelLight/
+    // Standard/Heavy) that replace the built-in preset; g_GunFeelSavedGen bumps on a change.
+    extern std::string g_GunFeelPresetCustom;
+    extern std::string g_GunFeelSaved[3];
+    extern unsigned g_GunFeelSavedGen;
     // Gun auto pose (GunAutoPose, DEBUG row, vm_autopose): mod guns whose model
     // differs from Black Mesa's are moved so barrel + fist match Black Mesa's.
     // 0 = off, 1 = guns without hand tuning for that game (default), 2 = every
@@ -319,10 +377,52 @@ namespace bmvr
     inline bool AimLaserBeamOn() { return AimMarkerMode() == 3; }
     // Reticle size multiplier (panel developer row "Red dot size").
     extern float g_VrCrosshairScale;
+    // The size row as drawn. The world dot has no dark rim (30 % wider than the disc) and looked smaller than the
+    // flat dot at the same setting: 0.8 of it matches 0.7 of the flat one (user, headset 2026-12-21), so it is
+    // drawn that much larger and sizes set for the flat dot keep their look.
+    inline float AimDotScale(bool world)
+    {
+        const float s = (g_VrCrosshairScale > 0.05f && g_VrCrosshairScale <= 8.f) ? g_VrCrosshairScale : 1.f;
+        return world ? s * (0.8f / 0.7f) : s;
+    }
     // Reticle drawn as a red laser dot; false (config.txt only) = the amber ticks.
     extern bool g_VrCrosshairDot;
+    // Developer row "Red dot as world glow" (on): the red dot drawn in the world as the game's RPG dot
+    // (sprites/redglow1, additive) at the end of each world view's translucent pass, so water
+    // reflections and bloom get it; off = the flat disc over the eye image (2026-12-21).
+    extern bool g_VrAimDotWorld;
+    // Strength of its halo: a second sprite at the RPG dot's size (8..16 u half size over 0..256 u,
+    // C_EnvLaserDot::Draw), whose faint additive edge lights the surface around the dot; 0 = core only.
+    extern float g_VrAimDotWorldGlow;
+    // Halo size as a share of the RPG dot's (user 2026-12-21: the RPG dot is far too large), at red dot size 0.7;
+    // it grows and shrinks with the red dot size.
+    extern float g_VrAimDotWorldGlowSize;
+    // World red dot in daylight: how much of the green and blue behind it is filtered out first (0 = off, the plain
+    // additive glow). The scene is 8-bit: red added to a bright surface clipped to pale pink (user 2026-12-21).
+    extern float g_VrAimDotWorldContrast;
+    // World red dot: the overlay dot's solid disc in the middle of the glow (the glow texture alone has faded to
+    // ~20 % red at that disc's edge: far fainter indoors, user 2026-12-21).
+    extern bool g_VrAimDotWorldSolid;
     // Beam half width in game units (1 unit ~ 2.5 cm).
     extern float g_VrLaserWidth;
+    // World laser beam (developer rows, on by default, 2026-12-23): drawn in the world like the red dot above (water reflections,
+    // refraction, bloom) as a thin line with a soft glow, lit unevenly by hazy air and dust specks
+    // (vr_world_beam.h). Off = the flat strip over the eye image.
+    extern bool g_VrBeamWorld;
+    // World red dot and beam below a water surface, seen from above: 1 = as in air, 0 = gone.
+    extern float g_VrLaserUnderWater;
+    // World red dot and beam fade in the game's fog (A/B, for foggy rooms; no difference in the bm_c2a5d tunnel
+    // or its water, 2026-12-23); off = they shine through it.
+    extern bool g_VrLaserFog;
+    extern float g_VrBeamWorldCore;   // How solid its thin middle line is.
+    extern float g_VrBeamWorldGlow;   // Strength of the soft glow around the line.
+    extern float g_VrBeamWorldGlowSize;   // Glow width, times the laser width.
+    extern float g_VrBeamWorldHaze;   // Brighter and darker patches of air along the beam (0 = even).
+    extern float g_VrBeamWorldHazeCm;   // Size of those patches.
+    extern float g_VrBeamWorldDust;   // How many dust specks light up in the beam.
+    extern float g_VrBeamWorldDustSize;   // Size of the specks.
+    extern float g_VrBeamWorldDustLight;  // ... and how bright.
+    extern float g_VrBeamWorldDrift;   // How fast haze and dust drift (0 = still air).
     // Moves the beam start along the barrel (game units, + = forward).
     extern float g_VrLaserStartForward;
     // AimDebug=true: per shot, log the server bullet origin/direction and its
@@ -344,6 +444,11 @@ namespace bmvr
     // gun wrist, cuff-cap wrist, laser start in world units) for an offline
     // frame-by-frame check of what each consumer draws (2026-11-27).
     extern float g_SyncProbeEyes;
+    // bmvr_test_hint N: usage hint N stays up, for looking at it (vr_world_hints.cpp).
+    extern float g_TestHint;
+    // cvar bmvr_tram_trace N (tests): the next N frames on a rail tram log its drawn yaw, the view turn and the eye on it.
+    extern float g_TramTrace;
+    extern float g_HoldTrace;     // the next N draws of a hand on a door / lever handle: hand against the drawn handle
     // OffCenterTest=true (flat only, diagnostic): while VR/offcenter_test_on
     // exists, the main view renders the PSVR2 left-eye off-centre subrect
     // (left 0, right 0.758 of the frustum) to check the engine's off-centre
@@ -362,6 +467,11 @@ namespace bmvr
     // "<TestDir>\VR\<leaf>" when BMVR_TESTDIR is set, else "VR\<leaf>"
     // (relative to the game folder, as before).
     std::string VrFilePath(const char* leaf);
+    // Strips white space at both ends.
+    void TrimString(std::string& s);
+    // key=value lines of VR\config.txt, then VR\config2.txt over it (// # ; comments, UTF-8 BOM ok). For code
+    // that runs before the settings are loaded.
+    std::unordered_map<std::string, std::string> ReadVrConfigValues();
     // The mod log this process writes (<exe or TestDir>\bmvr_log.txt).
     std::wstring LogFilePath();
     // VRRuntimeBackend=fake: the OpenXR helper path with an in-process fake
@@ -384,17 +494,35 @@ namespace bmvr
     // Fixes, default on (a config key can turn each off):
     extern bool g_TwoHandHoldWhileGrip;  // long guns stay two-handed while the grip is held
     extern bool g_TwoHandGripToggle;     // support grip latches: squeeze on the gun = on, squeeze again = off
-    extern bool g_GunWallHaptics;        // gun barrel touching a wall/prop pulses the gun hand
-    // Weapons stop at walls (one setting, user 2026-12-01; developer row, off
-    // by default until tuned): guns (and hands) lower / stop at the surface,
+    // Weapons collide with world (one setting, user 2026-12-08: was "Feel walls
+    // with the gun" + "Weapons stop at walls"; player row, beta, on by default):
+    // contact pulses the hand, guns (and hands) lower / stop at the surface,
     // the crowbar stops and pivots about the hand instead of swinging through.
-    extern bool g_GunWallBlock;
-    extern bool g_TwoHandToggleAutoRelease; // latched grip also lets go when the support hand leaves the gun
-    extern float g_TwoHandGripScale;     // support-hand grip zone scale (1 = default; rear end fixed, 0.5..2)
+    extern bool g_WeaponCollision;
+    // How items are picked up (vr_pickup.cpp; user 2026-12-23): 0 grab (the item a Use hand points at in reach glows,
+    // Use makes it fly to the hand; walking over items does not take them), 1 walk over (the game's own), 2 both.
+    // Player row and setup page.
+    extern std::atomic<float> g_MoveCmd[2];   // forward, side of the last user command (for log lines)
+    extern float g_PickupMode;
+    inline bool PickupGrabOn() { return g_PickupMode < 0.5f || g_PickupMode > 1.5f; }
+    // Off: the item pointed at does not light up; Use takes it all the same.
+    extern bool g_PickupGlow;
+    // With it: physics props the game lets you carry glow the same way when
+    // pointed at, and Use carries the lit one (the game's own carry). Player
+    // row, off (user 2026-12-13).
+    extern bool g_PickupCarryGlow;
+    // Off hand (and the ammo it holds) stops at the held gun and the gun
+    // hand instead of passing through; never near a grab spot, the magazine
+    // well, or while racking / holding a magazine (developer row, off).
+    extern bool g_OffhandGunCollision;
+    extern float g_TwoHandGripScale;     // support-hand grip zone scale (1 = default; long guns grow sideways/down/forward, rear + top fixed; pistols max 2; 0.5..3)
     // Pistols (glock, .357): one shot per trigger pull; holding fires no more (off = hold repeats, game default).
     extern bool g_VrPistolSemiAuto;
-    // Glock: a pull within VrGlockRapidWindow s of the last one fires Black Mesa's alt-fire (fast, wide spread).
-    extern bool g_VrGlockRapidAlt;
+    // Glock fast pulls (VrGlockFastPulls, choice; plan bmvr-gun-feel 2026-12-14):
+    // 0 = Quick shot: a fresh pull cuts the glock's 0.32 s wait (floor 0.18 s, the
+    // alt-fire's rate), primary fire + spread; 1 = a pull within 0.4 s of the last one
+    // fires Black Mesa's alt-fire (fast, wide spread). Old key VrGlockRapidAlt migrates.
+    extern float g_VrGlockFastPulls;
     extern unsigned long g_ScreenshotAt;     // VR panel "Screenshot": GetTickCount when to dump the eyes (0 = none)
     extern unsigned long g_SteamScreenshotAt; // gesture screenshot: GetTickCount when to send the right eye to Steam (0 = none)
     extern unsigned long g_DebugCaptureAt;   // VR panel "Capture debug frame": GetTickCount when to capture (0 = none)
@@ -405,6 +533,29 @@ namespace bmvr
     extern float g_DebugHideXog;         // VR panel debug row: skip Xen fog draws, 1 = global (__gbxog0), 2 = volumes, 3 = both (not saved)
     extern float g_DebugBlankEye;        // VR panel debug row: 1 = blank the left eye, 2 = the right (not saved)
     extern bool g_DebugGripZones;        // VR panel debug row: support-hand grab zones on guns as wire boxes (not saved)
+    extern float g_GunRaisePerSec;   // gun lowering: full poses per second coming back up (Debug, not saved)
+    extern float g_GunLowerDropCm;   // long guns: both hands down this much in the full lowered pose
+    extern float g_GunLowerDownDeg;  // long guns: lowered muzzle this far below level
+    extern float g_GunLowerInDeg;    // long guns: and this far toward the off side
+    extern bool g_XenHandleGunHandAims; // tau/gluon two-hand: gun hand aims, support hand only rolls it (XenHandleGunHandAims, default off, saved)
+    extern float g_XenHandleSupportShare; // with it on: share of the support hand's swing that turns the gun (0..1, XenHandleSupportShare, saved)
+    extern bool g_XenHandleRigid; // tau/gluon two-hand: blend both controllers' rotations (XenHandleRigid, default off, saved)
+    // VR panel Debug tab, HAPTIC TEST (not saved): what the Buzz / ladder buttons send.
+    // Hand 0 = right, 1 = left, 2 = both; frequency 0 = the runtime's default.
+    extern float g_HapticTestHand;
+    extern float g_HapticTestFreq;
+    extern float g_HapticTestAmp;
+    extern float g_HapticTestMs;
+    // Haptic strength per category (weapons, reload, world, ui; Debug tab rows, saved as
+    // HapticScaleWeapons/Reload/World/Ui, 0..2, default 1).
+    extern float g_HapticScale[4];
+    // Crowbar hit feel (developer A/B rows, user 2026-12-15): CrowbarRing = three decaying
+    // 150 Hz ticks after the hit; CrowbarHitHz = the hit's frequency (40-160).
+    extern bool g_CrowbarRing;
+    extern float g_CrowbarHitHz;
+    const char* HapticTestStatusText();   // the Playing row (vr_weapon_menu.cpp)
+    extern float g_CollisionScale;  // VR panel debug row: wall-check box sizes x this (0.1..2, not saved)
+    extern bool g_DebugCollisionShapes;  // VR panel debug row: gun/crowbar wall-check sweeps as wire boxes (not saved)
     extern bool g_PauseMenuColourFromFrame; // pause-menu layer colour from the presented desktop frame (VR repaint stacks windows wrongly)
     extern float g_PauseMenuAlphaPasses; // pause-menu layer: N passes of a -> a + a(1-a), i.e. 1-(1-a)^(2^N); 0 = off
     // Flashlight from (FlashlightFrom): 0 = right (gun) hand (default), 1 = left hand (along the
@@ -414,16 +565,20 @@ namespace bmvr
     extern bool g_FlashlightOnSquare;    // left Square toggles the flashlight (replaces previous weapon)
     extern float g_FrameCapMode;         // fps_max: 0 = game's own, 1 = headset rate + 10, 2 = 2x headset rate
     extern bool g_VrHandThrow;           // frag leaves the hand at the hand's speed (Lambda1VR-style throw)
-    extern float g_MountedGunGain;       // mounted gun: barrel turn per degree of hand swing around the mount (1 = handle stays in the hand)
     extern float g_SnarkThrowScale;      // snark hand throw: x this on top of the frag throw speed
     extern float g_ThrowScale;           // hand speed x 2/3 x this, capped at 1500 u/s (Lambda1VR vr_throw_scale)
-    extern bool g_VrSkipMotionBlur;      // skip the engine motion blur pass in VR
     extern bool g_VrSkipScreenEffects;   // skip env_screeneffect overlays (stun / intro blur) in VR
     // EnvmapScaleWorld / EnvmapScaleModels (0..1, default 0.4 / 0.8): cubemap reflection
     // strength ($envmaptint) of brush materials / model materials in VR.
     // models/weapons/* (view models, hands) are never scaled.
     extern float g_EnvmapScaleWorld;
     extern float g_EnvmapScaleModels;
+    // Cubemap reflection on the game-drawn HEV gloves' orange metal parts
+    // (materials models/weapons/v_hand/v_hand and v_hand_m, masked by their
+    // normal-map alpha, which is high on the orange plates only): $envmaptint
+    // = this x a warm tint, like the mod's own glove shader (user 2026-12-07:
+    // the shine should be on every hand). 0 = the game's own tint.
+    extern float g_HandMetalReflect;
     extern bool g_StereoEnginePost;      // run engine_post (tonemap / colour correction / FXAA) on eyes, bloom zeroed
     // MaxEyeSize (default 4096, 2048..8192): largest eye RT side. Both axes
     // shrink by one factor when RenderScale asks for more. MulticoreMode also
@@ -503,6 +658,7 @@ namespace bmvr
     extern bool g_AutoSwitchPickup;
     extern bool g_AutoSwitchEmpty;
     extern bool g_ThrowStroke;           // frag throw velocity from the throwing stroke (far point of the hold -> release)
+    extern bool g_SnarkIdleAlive;        // snark idle/fidget clips play in the hand, the hand held on its idle anchor
     extern bool g_DeltaSeqIdle;          // a delta layer as the main viewmodel sequence shows idle (tau/crossbow)
     extern bool g_CrowbarHitDrawnBar;    // crowbar hit sweep along the drawn v_crowbar bar (not the old HL2VR grip frame)
     extern bool g_NoLowerAtFriendly;     // no lowered clip at friendlies (one or two hands), laser stays on
@@ -534,9 +690,23 @@ namespace bmvr
         kGestureQuickLoad,
         kGestureScreenshot,
         kGestureRecenter,
-        kGestureActionMax = kGestureRecenter
+        // Developer: writes a numbered mark into bmvr_log.txt (plus any
+        // debug history that is armed, e.g. the publish trace). Offered only
+        // while "Show developer rows" is on.
+        kGestureMarkLog,
+        // Developer: a log mark tagged as a verdict on what just happened
+        // (good / bad), same mark + dumps as Mark log with YES / NO on the
+        // line. About anything: what was judged logs its own details.
+        kGestureMarkYes,
+        kGestureMarkNo,
+        // Developer: the helper writes the last ~4 s of headset images to
+        // VR-side BMP files (both eyes), plus a log mark. The helper keeps that
+        // ring (~425 MB video memory) only while a zone has this action.
+        kGestureSaveFrames,
+        kGestureActionMax = kGestureSaveFrames
     };
     extern float g_GestureLeft[kGestureZoneCount];
+    bool GestureHasAction(int action);   // any left-hand zone
     // Hip zone height offset in cm (+ = up), [0] left hip, [1] right hip: moves
     // every box at that hip (holster, cross draw, ammo). GESTURES tab arrows.
     extern float g_GestureHipUpCm[2];
@@ -566,6 +736,13 @@ namespace bmvr
     // (debug A/B, not saved; on by default). Tunables in VR/config.txt and the
     // Debug tab GRAB ZONES rows.
     extern bool g_GestureBodyFrame;
+    // DynamicHolsterLongSwap (A/B row, user 2026-12-18 from Discord: replace vs draw was hard
+    // to keep track of): in a Dynamic zone that holds a weapon, a short grip (let go within
+    // 0.3 s) draws it, like a fixed zone; the grip kept down DynamicHolsterSwapSec (rising
+    // buzz) puts the held weapon there, then empty hands; let go during the buzz = nothing.
+    // An empty zone stores at once. Off = old: the grip there always puts the held weapon away.
+    extern bool g_DynamicHolsterLongSwap;
+    extern float g_DynamicHolsterSwapSec;
     // MenuRoomFront (panel GENERAL > MENUS, saved; default off): main menu +
     // pause overlay face the room's front (STAGE forward) at eye height unless
     // the head is > 90 deg off it, and an open menu re-anchors when the head
@@ -579,8 +756,16 @@ namespace bmvr
     // Name parts matched against the inventory's network / model names (nullptr-terminated).
     const char* const* GestureWeaponParts(int index);
     extern bool g_SettingsTriangleHold;  // Triangle/Y hold opens the VR settings panel, tap pauses on release
+    // Weapon menu old look (developer A/B row, off by default, user 2026-12-13):
+    // the textured hexes from before the hologram wheel (02917b9), loaded from
+    // VR\weapon_wheel\RadialMenu_Background_*.vtf if the install still has
+    // them (no longer shipped); without them the flat wheel.
+    extern bool g_WeaponMenuOldLook;
     extern bool g_WeaponMenuSettingsGear; // VR gear slot in the weapon menu (always shown without SettingsTriangleHold)
     extern bool g_WeaponMenuTilt;        // weapon menu opened low tilts back to face the eye
+    // Weapon menu tape look: flicker, row wobble, the band sweeping the pointed slot and glitch bursts
+    // (off: a still menu; user 2026-12-13). Row "Weapon menu animations" (GENERAL > WEAPON MENU).
+    extern bool g_WeaponMenuTapeFx;
     // CrouchStickHold=true: right stick down crouches only while held
     // (default false = each push toggles crouch).
     extern bool g_CrouchStickHold;
@@ -611,13 +796,13 @@ namespace bmvr
     extern bool g_SprintToggle;
     // VR settings panel pauses the game while open (setpause / unpause).
     extern bool g_VrSettingsPause;
-    // First-run welcome ("hold <button> to open the VR menu") done; written by
-    // the mod once the player opened the panel from it (VrWelcomeSeen=true).
+    // First-start setup wizard finished or skipped (VrWelcomeSeen=true, written by the mod;
+    // key from the welcome message it replaced, so existing players do not get it).
     extern bool g_VrWelcomeSeen;
     // Logs (and resets) the access-violation count since the last call.
     void LogFaultStats();
-    // Hide HEV gloves and wrist HUD until the HEV suit is picked up. Bare-hand
-    // GLBs still draw on the intro tram. Depends on a scanned m_bWearingSuit
+    // Hide HEV gloves and wrist HUD until the HEV suit is picked up. Bare
+    // hands still draw on the intro tram. Depends on a scanned m_bWearingSuit
     // offset; set false if the scan ever misfires.
     extern bool g_HideHandsWithoutSuit;
     // While scoped (crossbow), aim from the headset instead of the controller so
@@ -635,6 +820,20 @@ namespace bmvr
     extern bool g_ScopeFollowsGun;
     // Smoothing time in seconds for that gun-driven view (0 = raw aim).
     extern float g_ScopeGunSmoothSec;
+    // Crossbow's own motion smoothing (developer rows, user 2026-12-20): the
+    // same One Euro filter as MotionSmoothing on both controllers, but only
+    // with the crossbow. ScopeMotionSmoothing 0 = off, 1 = while scoped (zoom
+    // on or the lens picture showing), 2 = whenever the crossbow is in hand.
+    // Own strength 0..1. General MotionSmoothing on wins (its strength).
+    // While it filters, "Zoom smoothing" (ScopeGunSmoothSec) is not applied.
+    extern float g_ScopeMotionSmoothing;
+    extern float g_ScopeMotionSmoothingStrength;
+    // Virtual stock (vr_virtual_stock.h; developer rows, WEAPON GRIP): two hands on the MP5,
+    // shotgun or crossbow at the shoulder aim from a stock point behind the gun hand.
+    // VirtualStock 0 = off (default), 1 = light, 2 = strong. VirtualStockXen: the tau / gluon
+    // too, at any height (their handle sits beside the gun hand, a lever of only ~15 cm).
+    extern float g_VirtualStock;
+    extern bool g_VirtualStockXen;
     // Crossbow held with both hands and the gun hand brought within
     // ScopeRaiseMeters of the headset (pointing roughly where the head
     // looks) zooms in; taking it 0.10 m further away zooms out. Holds the
@@ -652,6 +851,35 @@ namespace bmvr
     // and only ScopeEye's copy matched the bolt (users closed the left eye).
     // ScopeEye then does nothing. Debug-tab A/B row, off = the old stereo zoom.
     extern bool g_ScopeMonoZoom;
+    // Scope picture (developer rows, default 1 since 2026-12-17): a third world view
+    // from the gun into its own texture (m_D9ScopeSurface), MulticoreMode
+    // only. Drawn through the left eye's targets before the left eye.
+    // ScopePip: 0 off (the model's own glass), 1 fades from the glass
+    // to the picture as the lens comes to an eye,
+    // 2 whenever an eye can see the lens. Both only with the crossbow in hand.
+    // ScopePipFov: its horizontal FOV. ScopePipEvery: new picture every Nth
+    // frame. ScopePipCoarse: 0 full shading rate, 1 = 2x2, 2 = 4x4 (driver
+    // clamps to its largest). ScopePipMsaa: eye MSAA in this view too.
+    extern float g_ScopePip;
+    extern float g_ScopePipFov;
+    extern float g_ScopePipEvery;
+    extern float g_ScopePipCoarse;
+    extern bool g_ScopePipMsaa;
+    // Mode 1's fade, in cm between the lens and the nearest eye: starts at
+    // ScopePipStartCm, full picture ScopePipFadeCm closer.
+    extern float g_ScopePipStartCm;
+    extern float g_ScopePipFadeCm;
+    // ScopePipLens: the picture on the crossbow's own lens. ScopePipEyebox:
+    // how much an eye off the scope's axis darkens it (1 = like a real scope,
+    // 0 = never).
+    extern bool g_ScopePipLens;
+    extern float g_ScopePipEyebox;
+    // ScopePipReticle: crosshair in the picture. The view runs along the
+    // shot's own line, so its centre is the aim point at any distance.
+    extern bool g_ScopePipReticle;
+    // ScopePipBulge: how much the picture is squeezed toward the rim, like
+    // seen through a curved lens (0 = none). Its middle stays in place.
+    extern float g_ScopePipBulge;
     // LeftEyeCullPad (default 0 = off since 2026-10-30, max 0.25): the left eye's right
     // edge is pushed out by this fraction of the half-FOV tangent (off-centre
     // CViewSetup) and submitted at that FOV (OpenXR explicit tangents, OpenVR
@@ -711,6 +939,9 @@ namespace bmvr
     // "keep above the water" clip, so the G-buffer has the world under the surface for the
     // engine's water intersection view (false = stock: black/fog-green lower part of the view).
     extern bool g_WaterLineClipFix;
+    // WaterReflectWorldAboveM (metres, 0 = off): from this high above a water surface its reflection draws the
+    // world only, as r_waterforcereflectentities 0 would; closer by nothing changes. The game's cvar is only read.
+    extern float g_WaterReflectWorldAboveM;
     // Screen-space quads (DrawScreenSpaceRectangle: underwater warp, post chain; lens flare layers) get an
     // identity model matrix around the draw. Both set identity view + projection but inherit the model
     // matrix; a leftover translation drew the warp / flares shifted for a whole launch (2026-11-17).
@@ -718,6 +949,10 @@ namespace bmvr
     // Reflective glass views (any plane, e.g. vertical tram windows): mirror the eye's off-centre window
     // left-right, as for mirror floors (2026-11-30, bs_c0m0c double/sliding reflections).
     extern bool g_GlassMirrorFix;
+    // Wet blood layer over the game's blood on the gloves and guns (vr_wet_blood.cpp): developer row,
+    // off by default (test, user 2026-12-08). Its textures are made from the game's splats at start.
+    extern bool g_WetBlood;
+    extern bool g_HeldInWater;   // hands, gun and body stay visible below a water surface (vr_held_water.h)
     // Reflective glass see-through (CRefractiveGlassView = one more world render per eye into
     // _rt_WaterRefraction): skipped; the eye image is copied into that texture right before the glass
     // draws (2026-11-30, Blue Shift tram perf). Downside: things between eye and glass show in it.
@@ -764,6 +999,17 @@ namespace bmvr
     // spaced copies of the mask blend instead of reading as stacked cards
     // that swing with the head. false = the game's blur.
     extern bool g_GodRayJitter;
+    // God rays final pass measured on a level plane facing the light instead of
+    // in eye UV (src/vr_godrays.h GodRaySunPatchPs). Developer rows, off = the
+    // game's look; DiscWorld default on, FadeWorld default off:
+    // - GodRayDiscWorld (bmvr_godray_disc_world): the sun disc + its rim + the
+    //   glow close to it, so it stays round off the view axis and does not turn
+    //   with head roll. Also the suns and moons drawn other ways: the moon sprite
+    //   (particle/moon) and the Xen suns' lens flare layers (hooks.cpp).
+    // - GodRayFadeWorld (bmvr_godray_fade_world): how the glow + rays fade with
+    //   distance from the light.
+    extern bool g_GodRayDiscWorld;
+    extern bool g_GodRayFadeWorld;
     extern float g_XenFogNoiseSize;
     extern float g_XenFogWorldNear;
     extern float g_XenFogWorldFar;
@@ -777,6 +1023,17 @@ namespace bmvr
     // Screen-aligned particles (spritecard: smoke, fog, steam) keep their
     // up with world up when the head rolls; they still turn with head yaw.
     extern bool g_ParticleLevel;
+    // SpriteFace ("Smoke faces you"): those particles face the point between the
+    // eyes, so they do not swing with head yaw either (vr_sprite_face.h; wins over
+    // ParticleLevel). SpriteFaceFrom: units from the head where a sprite fully
+    // faces it; view-aligned up to half of that.
+    extern bool g_SpriteFace;
+    extern float g_SpriteFaceFrom;
+    // Light glows (SpriteLevel on) face: 0 = each eye, 1 = the point between the eyes.
+    extern float g_GlowFaceMode;
+    // ScreenFlicker: how much of the game's fast brightness flicker monitors and TVs keep
+    // (1 = the game's own, 0 = steady; vr_screen_flicker.h).
+    extern float g_ScreenFlicker;
     // Muzzle flashes etc. follow the gun while moving (control point shifted
     // by the player's move since last frame's view).
     extern bool g_ViewmodelFxCatchUp;
@@ -882,6 +1139,14 @@ namespace bmvr
     // while a cutscene camera drives the view (fall + drag scene, tram), the
     // view takes its orientation with the head turning relative to it.
     extern bool g_FollowScriptedCamera;
+    // FollowRideYaw (default true, player row, cvar bmvr_follow_ride_yaw): a turn the
+    // game gives the player's view angles (a turning tram/train carries the flat view round)
+    // goes into the VR turn offset too. Off = the view keeps its world heading (old
+    // behaviour: each usercmd sends the head-driven yaw and overwrote that turn).
+    extern bool g_FollowRideYaw;
+    // RideYawSmoothSec (default 0.10, developer row, cvar bmvr_ride_yaw_smooth): time
+    // constant (s) for FollowRideYaw's turn; 0 = each tick's turn at once (stepped).
+    extern float g_RideYawSmoothSec;
     // OccluderViewPerEye (default true): the engine's occluder system
     // (r_occlusion, map func_occluder) takes its view in Push3DView, but the
     // client tests renderables against it before pushing the view. Flat, that
@@ -898,41 +1163,45 @@ namespace bmvr
     extern float g_VrHandsPoseRotX;
     extern float g_VrHandsPoseRotY;
     extern float g_VrHandsPoseRotZ;
-    // Index OpenXR: aim +Y is the controller face, ~90° from the palm.
-    // Applied only to hand poses around aim forward (weapons stay unrolled).
-    // Left = -deg, right = +deg. Flip the sign if palms go the wrong way.
-    extern float g_VrHandsIndexRollDeg;
     // Glove-only roll around the controller's forward axis so the drawn hands
     // match a hand wrapped around the grip (thumb up) instead of lying flat.
-    // Left = -deg, right = +deg, same convention as the Index roll. One value
-    // for every controller: on Index the pose already carries
-    // g_VrHandsIndexRollDeg, so the glove adds only the difference (90 = as
-    // before). Also on a hand posed on a weapon (it then sits under the gun);
+    // Left = -deg, right = +deg. One value for every controller. Also on a
+    // hand posed on a weapon (it then sits under the gun);
     // never touches the tracked pose, so guns and aim are unaffected.
     extern float g_VrHandsRollDeg;
     // VR panel DEBUG "Show developer rows" (VrPanelDevRows, default off): shows the
     // developer groups (A/B switches, tests, engine cvars) on the DEBUG tab.
     extern bool g_PanelDevRows;
+    // GRAPHICS tab "Warn when too heavy" (GameVideoWarn, default on): one headset
+    // warning while Black Mesa's own video options are too heavy for VR.
+    extern bool g_GameVideoWarn;
+    // VR panel headings folded shut with "Show developer rows" on (VrPanelCollapsed,
+    // heading labels joined by '|'; vr_settings_panel.cpp SectionCollapsed).
+    extern std::string g_PanelCollapsed;
     extern float g_VrHandsGunGripRight;
     extern float g_VrHandsGunGripUp;
     extern float g_VrHandsGunGripForward;
     // Gesture easter egg: while the G-Man is in front of you, grip shows only
     // the middle finger extended.
     extern bool g_VrGmanGesture;
-    // How far past the glove's rest pose the gesture finger bends back
-    // (curl units, 0 = rest pose with its natural bend, default 0.3 ~ 20 degrees
-    // per joint, tuned in the headset 2026-11-04). Config VrGmanFingerStraight, cvar bmvr_gman_finger_straight.
+    // Gesture middle finger, same model as the push-button index finger
+    // (g_ButtonFingerStraight / g_ButtonFingerRot): straightened along the
+    // knuckle line (0 = the glove's bent rest pose .. 1 = straight, above =
+    // bent back), then per joint (base, middle, tip) bend (+ toward the palm),
+    // side (+ toward the thumb), twist (about the finger), degrees, mirrored
+    // per hand. Config VrGmanFingerStraighten, VrGmanFinger{Base,Mid,Tip}{Bend,Side,Twist}
+    // (old VrGmanFingerTwist = base twist); dev rows G-MAN GESTURE TUNING.
     extern float g_VrGmanFingerStraight;
+    extern float g_VrGmanFingerRot[3][3];   // [joint][bend, side, twist]
+    // Index, ring and pinky curl at full grip (0 = open .. 1 = fist). Config VrGmanFoldCurl.
+    extern float g_VrGmanFoldCurl;
     // Gesture thumb: g_VrGmanThumbCurl scales its joint angles (1 = rests on the
-    // folded fingers, more presses into them), g_VrGmanThumbSwing is the sideways
-    // swing at its root in radians (0 = plain curl, which goes through the fingers).
-    // Config VrGmanThumbCurl / VrGmanThumbSwing, cvars bmvr_gman_thumb_curl / _swing.
+    // folded fingers, more presses into them), g_VrGmanThumbSwingDeg is the swing
+    // across the fingers at its root (0 = plain curl, which goes through them).
+    // Config VrGmanThumbCurl / VrGmanThumbSwingDeg (old VrGmanThumbSwing in radians),
+    // cvars bmvr_gman_thumb_curl / _swing.
     extern float g_VrGmanThumbCurl;
-    extern float g_VrGmanThumbSwing;
-    // Gesture middle finger turned about its own length, degrees (same visual
-    // direction on both hands; Black Mesa gloves). Config VrGmanFingerTwist,
-    // cvar bmvr_gman_finger_twist, no panel row.
-    extern float g_VrGmanFingerTwistDeg;
+    extern float g_VrGmanThumbSwingDeg;
     // Test aid (cvar bmvr_gman_gesture_force, not saved): gesture on without a G-Man in view.
     extern bool g_VrGmanGestureForce;
     // L4D2VR BuildControllerWorld local translation (meters, before model
@@ -955,12 +1224,6 @@ namespace bmvr
     extern float g_VrHandsRightGripRotX;
     extern float g_VrHandsRightGripRotY;
     extern float g_VrHandsRightGripRotZ;
-    // Prefer ripped HEV GLBs in VR/hands when present.
-    extern bool g_VrHandsUseHevGloves;
-    // Gloves built from Black Mesa's own viewmodel arms (installed VPKs). Always on
-    // (no config key since 2026-11-18); the glove files are only the fallback
-    // when building them fails. Cvar bmvr_hands_blackmesa stays for A/B tests.
-    extern bool g_VrHandsBlackMesa;
     extern bool g_EngineOffHand; // off hand drawn by the game as the gun's own left hand (vr_engine_offhand.h)
     extern float g_VrHandsBlackMesaScale;
     // The weapon's own right hand (viewmodel arms, left arm + forearms collapsed) on the gun.
@@ -1032,6 +1295,22 @@ namespace bmvr
     extern float g_ReloadGuideStrength;
     // Shotgun manual reload: one push loads two shells (on by default).
     extern bool g_ShotgunTwoShells;
+    // MP5 handle / glock slide on a chambered gun and the seated MP5 magazine
+    // can be taken any time (user 2026-12-01). Off: the handle / slide only
+    // when the gun needs it (no round chambered), no squeeze on a seated
+    // magazine; the grip wins there (as the shotgun pump). Developer row.
+    extern bool g_ActionGrabAnyTime;
+    // MP5 / glock: a full magazine seated behind a chambered round holds one
+    // more (glock 18, MP5 31). Off (Casual preset, user 2026-12-05:
+    // not HL1): the chambered round counts as one of the magazine's.
+    extern bool g_ChamberPlusOne;
+    // Push-in magazines (MagSlideIn) lock onto the rail from a relaxed hold:
+    // within 55 deg / 5 cm instead of the gun's own 25-40 deg / 3 cm (Casual
+    // preset on, Simulation off; user 2026-12-05).
+    extern bool g_MagCaptureEasy;
+    // Gunplay style "Custom" copy of the rows the presets cover ("Key=v,...",
+    // vr_settings_panel.cpp GunplayNext); kept when a preset replaces them.
+    extern std::string g_WeaponPresetCustom;
     // Magazines slide in (MagReload WeaponDef::slideDepth: glock, MP5,
     // crossbow magazine / Blue Shift's bolt): one in
     // line with the magwell locks onto its axis and has to be pushed home
@@ -1042,6 +1321,67 @@ namespace bmvr
     // Only the lever moves (turned 180 deg about the gun's up axis); the gun
     // and the hands stay as they are.
     extern bool g_CrossbowLeftHandle;
+    // Fast fire after a manual reload (user 2026-12-10): once the hands have
+    // finished a reload (magazine seated + chambered, pump forward, cylinder
+    // closed, rocket seated, string drawn) the game's own wait (its reload /
+    // pump / cycle animation) is cut until the first shot (hooks.cpp
+    // ApplyFastFire). Only with physical reloads on (else the game's
+    // animation still plays). Developer row, off by default (A/B).
+    extern bool g_FastFireAfterReload;
+    // Crowbar: quicker second hit (user 2026-12-10): refire 0.25 s instead of
+    // 0.4 s, a new hit only after the swing slowed once (one swing, one
+    // hit), and the game's own crowbar wait cut at each hit. Developer row,
+    // off by default (A/B).
+    extern bool g_CrowbarFastRefire;
+    // The crowbar's search for its place at a surface (vr_gun_collision.cpp) finds the same places with fewer engine
+    // traces and a time limit (user 2026-12-24: up to 4 ms a frame before).
+    // That search for the free hands too: the same places with a third fewer traces, but dearer ones: hands moving fast
+    // over a desk cost up to twice as much in the slow frames (p95 1.4 / 0.8 ms). Off; config.txt only.
+    extern bool g_CollisionSearchHands;
+    // New search: ms a frame (each hand its own), then the rest goes on the next frame; 0 = no limit. config.txt only.
+    extern float g_CollisionSearchMs;
+    // Shotgun slam fire (developer row, off by default, user 2026-12-10):
+    // a trigger held through the pump fires as the action closes. Off = a
+    // modern pump gun's disconnector: let go and pull again after the pump.
+    extern bool g_ShotgunSlamFire;
+    // Gun weight (A/B, user 2026-12-11: guns felt "loose" / floaty, hard-locked to the
+    // controllers): the drawn gun's turn follows the hands through an angular spring-damper
+    // about the gun hand (VR::ApplyGunWeight); the shot follows the drawn gun. GunWeight
+    // 0 = off (stock), 1 = medium, 2 = heavy; per gun from pistol (light) to tau / RPG.
+    // GunWeightTwoHand: spring stiffness with the second hand on the gun (x, 1..4).
+    // GunWeightCrisp: small aim errors pulled in faster (fine aim stays crisp, flicks swing).
+    // GunWeightDroop: long gun held in one hand, the muzzle sags this many degrees (level).
+    // Recoil goes into the same spring while gun weight is on (GunWeightRecoil retired
+    // 2026-12-14). Developer rows, GUN FEEL section.
+    extern float g_GunWeight;
+    extern float g_GunWeightTwoHand;
+    extern bool g_GunWeightCrisp;
+    extern float g_GunWeightDroop;
+    // GunWeightLift (user 2026-12-11: letting go of the support hand snapped the gun up,
+    // weightless): one hand, the spring lifts the muzzle slower than it lets it fall
+    // (stronger with weight and droop), and a long gun dips as the support hand lets go.
+    extern bool g_GunWeightLift;
+    // GunWeightReleaseHold (user 2026-12-17: letting go of the support hand still lifted a
+    // heavy gun, despite the droop; the right wrist drifts while two hands aim): the gun
+    // stays where the two-hand aim left it, the gap to the wrist's aim fades out over
+    // GunWeightReleaseSec (smoothstep); turning the wrist toward the gun takes up the gap
+    // with a share that grows as it closes (30 % -> 100 % of the wrist's turn).
+    extern bool g_GunWeightReleaseHold;
+    extern float g_GunWeightReleaseSec;
+    // RecoilReturn (user 2026-12-15: in an MP5 burst the muzzle pulled back down between shots
+    // faster than expected): while a burst plays (0.12 s after a kick) the spring brings the
+    // gun back at this share of its speed (same damping ratio), easing to full over 0.35 s.
+    // The kick itself (the way up) is unchanged. 1 = old. Developer row, GUN FEEL.
+    extern float g_RecoilReturn;
+    // Rapid-fire climb (plan bmvr-gun-feel, 2026-12-14; VR::UpdateVrRecoil): each shot adds
+    // heat (cools ~4 shots/s); the climb added per shot grows with heat squared up to
+    // RecoilClimb (one hand) / RecoilClimbTwoHand degrees at RecoilClimbShots of heat, plus a
+    // random sideways wander (RecoilClimbWander deg at full heat, scaled like the climb by
+    // hands). Climb returns with a 0.35 s time constant. Needs Recoil on.
+    extern float g_RecoilClimb;
+    extern float g_RecoilClimbTwoHand;
+    extern float g_RecoilClimbShots;
+    extern float g_RecoilClimbWander;
     // Motion smoothing (VR::ConsumeOpenXrTracking, One Euro filter on both
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).
@@ -1050,6 +1390,21 @@ namespace bmvr
     // frame is shown exactly twice (VR::UpdateHalfRatePacing). Off = as fast
     // as the game can.
     extern bool g_HalfRatePacing;
+    // MulticoreMode: a Present that finds the material thread's eye copy
+    // already done publishes nothing (21b1748, no old pair re-sent with the
+    // next frame's pose). Off = the old Present fallback, for A/B (developer row).
+    extern bool g_McDupSkip;
+    // Frame handoff thread (developer A/B row, on): a small thread checks the
+    // GPU copy of each finished pair about every millisecond and hands it to
+    // the helper as soon as it is done, so every pair goes out at the same
+    // point. Off = only the frame loop's polls hand it over: usually a frame
+    // later at the next copy, now and then early at Present; an early one
+    // overtakes its predecessor at the helper (skip + repeat), which made the
+    // held gun / HUD step back and forth (user 2026-12-13).
+    extern bool g_HandoffThread;
+    extern float g_HelperReadWaitMs;
+    extern bool g_HelperWaitStopsEarly;
+    extern float g_HelperPhaseMode;
     extern float g_MotionSmoothingStrength;
     // Eye near clip plane, game units (BM's own is 7, ~18 cm at the VR
     // scale). Lower = guns/hands held at the face clip later (sights), at
@@ -1066,9 +1421,149 @@ namespace bmvr
     // ~0.15 s); both hands on the gun cut it to 30 % (pistol grip 50 %).
     // Off by default (user A/B). Strength scales every weapon's kick.
     extern bool g_VrRecoil;
-    // Physical ladders: grip a ladder with either hand and pull/push to
-    // climb (the stick still climbs too). On by default.
-    extern bool g_PhysicalLadders;
+    // How each interaction is worked (panel rows "Ladders", "Valves", "Levers",
+    // "Doors", "Buttons"; user 2026-12-23): 0 = by hand only, 1 = both, 2 = the
+    // game's way (Use button; ladders: the stick). By hand takes Use away only
+    // where a hand can do it: other buttons and doors keep it.
+    extern float g_LaddersBy, g_ValvesBy, g_LeversBy, g_DoorsBy, g_ButtonsBy;
+    inline bool HandOnlyMode(float by) { return by < 0.5f; }
+    // Physical ladders: grip a ladder with either hand and pull/push to climb.
+    inline bool LaddersByHand() { return g_LaddersBy < 1.5f; }
+    inline bool LaddersByStick() { return g_LaddersBy > 0.5f; }   // the stick mounts (walk-on, mount assist) and climbs; else sv_ladder_useonly
+    inline bool ValvesByHand() { return g_ValvesBy < 1.5f; }
+    inline bool LeversByHand() { return g_LeversBy < 1.5f; }
+    inline bool DoorsByHand() { return g_DoorsBy < 1.5f; }
+    inline bool ButtonsByHand() { return g_ButtonsBy < 1.5f; }
+    // Physical valves (player row, default on): grip a valve wheel
+    // (momentary_rot_button) with either hand and turn it by hand; wheels
+    // that spin back need a hand on them (two hands to re-grip).
+    // Physical levers (player row, default on; own toggle since
+    // 2026-12-08): lever handles pulled by hand.
+    // With physical levers: the rail trams' speed lever too, orange and yellow (developer row, default on; vr_tram.cpp, 2026-12-22).
+    extern bool g_PhysicalTramLever;
+    // Rail trams tipping onto a slope keep a player who touches the console aboard (vr_tram.cpp HoldRider; stock Black
+    // Mesa drives out from under them, to the rear railing). Developer row, default on (2026-12-22).
+    extern bool g_TramHoldRider;
+    // A rail tram that changes direction in a bend turns over about a second (vr_tram.cpp EaseTurn; stock Black Mesa
+    // snaps it up to ~10 degrees in a tick or two). Developer row, default on (2026-12-23).
+    extern bool g_TramEaseTurn;
+    // Physical doors tuning (developer rows, DOORS section, 2026-12-18): push
+    // strength of an open hand / the gun / the body (x the angle each pushes
+    // the door this tick, so also the speed it swings on with), the gap a hand
+    // or the gun keeps to the door's face, how far off the body keeps a free
+    // door (u), and the swing's slowdown (per s exponential + deg/s^2) and top speed.
+    extern float g_DoorPushHand, g_DoorPushGun, g_DoorPushBody;
+    extern float g_DoorPushGapHu, g_DoorBodyGapHu;
+    extern float g_DoorFriction, g_DoorDrag, g_DoorMaxSpeed;
+    extern float g_DoorThrow;     // door handle let go: x the speed the hand swung the door at
+    extern float g_DoorHandSmash; // open hand bumping an ajar door: x the hand's speed it swings off with
+    extern float g_DoorBarKick;   // push bar: x the hand's speed the door swings off with
+    inline bool PhysicalValvesOrLevers() { return ValvesByHand() || LeversByHand() || DoorsByHand() || ButtonsByHand(); }
+    // Push small buttons by finger (player row "Physical buttons",
+    // default on; vr_valves.cpp PhysicalButton*): an empty hand near a usable
+    // func_button points its index finger; the fingertip in the button's box
+    // uses it (+ a buzz). Big buttons stay on Use. Health/HEV chargers (palm
+    // held) do not depend on it: always on.
+    // Pointing finger (developer rows): how far the index finger is
+    // straightened (0 = the glove's bent rest pose .. 1 = along the knuckle
+    // line; above 1 = past it, bent back), then its curl on top (negative = bent back).
+    extern float g_ButtonFingerStraight;
+    // Per joint of the pointing index finger (base, middle, tip), degrees,
+    // in the finger's own frame after the straightening: bend (toward the
+    // palm +), side (+ toward the thumb), twist (about the finger). Mirrored
+    // per hand. Thumb: curl 0..1 over the folded fingers.
+    extern float g_ButtonFingerRot[3][3];   // [joint][bend, side, twist]
+    extern float g_ButtonThumbCurl;
+    // Pointing finger presses this far inside a small button's Use box
+    // (cm; at most half its thinnest side). The hands pass those boxes, so
+    // the finger reaches the drawn button behind (user 2026-12-18).
+    extern float g_ButtonPressDepthCm;
+    // Big push buttons (developer rows; Use box over 32 u on a side, or a
+    // fire box pane): a flat open hand instead of the pointing finger,
+    // pressed with the palm, and only on a quick move (any direction).
+    extern float g_ButtonFlatStraight;     // fingers straightened, 0 .. 1.5 (as ButtonFingerStraight)
+    extern float g_ButtonFlatBendDeg;      // all finger joints toward the palm (+), degrees
+    extern float g_ButtonFlatSpreadDeg;    // fingers fanned apart, degrees per finger
+    extern float g_ButtonFlatThumbCurl;    // 0 .. 1
+    extern float g_ButtonFlatThumbSwingDeg;   // thumb in (+, toward the palm) / out
+    extern float g_ButtonPalmFwdCm, g_ButtonPalmSideCm, g_ButtonPalmUpCm;   // press point from the palm centre, controller frame (side + = right)
+    extern float g_ButtonPalmRadiusCm;     // press sphere round that point
+    extern bool g_PhysicalVents;           // flat hand / held gun smashes breakable vents (vr_valves.cpp)
+    extern float g_VentSmashSpeedCmS;      // hand / gun speed needed for a vent smash, cm/s (0 = any)
+    extern float g_VentSmashDamage;        // club damage one smash deals (TakeDamage)
+    extern bool g_PropSmash;               // a swung or thrown prop breaks windows, vents, fire-box glass (vr_prop_smash.h)
+    extern float g_PropSmashCmS;           // speed into it needed, cm/s: held prop (the hand's own speed)
+    extern float g_PropSmashThrowCmS;      // ... thrown prop from 2 kg (the prop's speed: ~3.7 x the hand's, ThrowScale)
+    extern float g_PropSmashLightCmS;      // ... thrown prop under 2 kg (the game lets those bounce off glass)
+    extern float g_ButtonSlamSpeedCmS;     // hand speed needed for a big button press, cm/s (0 = any)
+    // Xen stick levers (jumpplatform_lever) follow the "Levers" row (own row
+    // dropped, user 2026-12-24): by hand they are drawn g_XenLeverLength
+    // bigger, and a bump with a hand or the held gun throws them.
+    // Physical valves: one grip turns a wheel at most this far either way
+    // (degrees, a wrist and arm's reach), then the hand stops: more turns go
+    // hand over hand. 0 = no limit. Developer row.
+    extern float g_ValveHandTurnDeg;
+    // Physical carry (always on since 2026-12-07, vr_carry.cpp): a carried
+    // prop keeps the pose it had in the hand when grabbed (turns with the
+    // hand), does not block the player, is drawn at the hand's latest pose
+    // and leaves the hand with its velocity. Flare rows below: developer.
+    // ThrowByWeight: a thrown prop leaves at the hand's speed x sqrt(10 kg / mass), 0.35..1
+    // (10 kg and lighter = full speed). ThrowBreaksCrates: a thrown supply crate (CItem_Crate)
+    // takes the game's first-impact x10 damage as when launched (HL2VR does the same for
+    // item crates), so it breaks open. Developer A/B rows (user 2026-12-15).
+    extern bool g_ThrowByWeight;
+    extern bool g_ThrowBreaksCrates;
+    // ThrowCrateEnergyScale: a thrown supply crate's m_impactEnergyScale (map physdamagescale,
+    // 0.1 on BM's supply crates) is raised to this until its first impact; 0 = keep the map's.
+    extern float g_ThrowCrateEnergyScale;
+    // CarryCrateEnergyScale: a carried supply crate's m_impactEnergyScale while in the hand
+    // (game carry mass 1 kg vs HL2VR's 10 kg: 1.0 = HL2VR's smack-into-the-floor break);
+    // 0 = keep the map's. CrateRearmFirstImpact: a thrown crate's first contact within 0.1 s
+    // of the let-go that did no damage does not spend the x10 first impact. Developer rows.
+    extern float g_CarryCrateEnergyScale;
+    extern bool g_CrateRearmFirstImpact;
+    // LetGoPassesHands: a prop just let go (dropped or thrown) is no wall / push for the hands
+    // and guns until it is clear of both hands (3 s at most), so it falls out of the hand
+    // instead of being pushed up off the palm (user 2026-12-20: a dropped flare floated and
+    // jittered in the hand). Developer A/B row.
+    extern bool g_LetGoPassesHands;
+    // CarryFitHands: the glove closes round a carried prop as its shape is, and the prop sits in the
+    // palm for it (vr_prop_grip.h); off = the fingers follow the controller. Developer A/B row.
+    extern bool g_CarryFitHands;
+    // PropWeight 0..2: carried props hang on the hand by their weight (vr_prop_weight.h: they sag, come along late, tip
+    // toward the heavy end); 0 = stuck to the hand. HeavyPropsTwoHands: props too heavy or big for one hand (barrels,
+    // crates) are lifted with both, one only drags and tips them; off = any prop in one hand (vr_heavy_props.cpp).
+    // PropSecondHand: the other hand's Use on a carried prop with room for it holds it too, and the hand that stays keeps
+    // it; off = it takes the prop over at once. HeldPropSolid: a carried prop stops the other hand and the weapon in it,
+    // and gives way to them (vr_held_touch.cpp); off = they pass through it. Player rows (user 2026-12-25).
+    extern float g_PropWeight;
+    extern bool g_HeavyPropsTwoHands;
+    extern bool g_PropSecondHand;
+    extern bool g_HeldPropSolid;
+    // DroppedMagWalkCarry 0..1: share of the body's (stick walking) velocity a magazine
+    // ejected from the gun or let go from the hand keeps; the hand's own motion is kept in
+    // full. 1 = full physics (it falls beside you), 0 = you walk on past it. Developer row.
+    extern float g_DroppedMagWalkCarry;
+    extern float g_CarryFlareScale;
+    extern float g_CarryFlareTilt;
+    extern float g_CarryFlareSideTilt;
+    extern float g_CarryFlareGrip;
+    extern float g_CarryFlareForward;
+    extern float g_CarryFlareUp;
+    // Physical levers: Xen jump-platform lever handles (a stick, grabbed from
+    // the side) drawn this much bigger, scaled about the pivot (client model
+    // scale only: saves and the server keep 1). 1 = the game's size.
+    extern float g_XenLeverLength;
+    // Xen stick levers: a hand / gun still moving this fast (cm/s) as it goes
+    // through the stick, the way it is thrown, throws it. A hand reaching to
+    // grip it slows down before that.
+    extern float g_XenLeverBumpCmS;
+    // ... and they can be gripped too: the stick follows the hand and tips
+    // over by itself after XenLeverTipCm of hand travel (cm).
+    extern bool g_XenLeverGrab;
+    extern float g_XenLeverTipCm;
+    extern float g_CarryFlareLeft;
+    extern float g_CarryFlareFingerCurl, g_CarryFlareIndexCurl, g_CarryFlareThumbCurl, g_CarryFlareThumbSwing;   // glove holding a carried flare
     // Physical crouching: the head this many cm below the recenter height
     // crouches the player (back up 6 cm higher stands again). The view stays
     // at the real head: the engine's lower crouch eye is added back while
@@ -1082,11 +1577,41 @@ namespace bmvr
     // Turns pivot around the head. On by default.
     extern bool g_Roomscale;
     extern float g_RoomscaleDeadzoneCm;
+    // Lean over tables / railings (user 2026-12-21: desk buttons out of reach): where the body is held
+    // (desk, wall), the view may go up to g_RoomscaleLeanCm from the body while a head-sized trace from
+    // above the body to the real head is clear (never into a wall). Player row, on.
+    extern bool g_RoomscaleLean;
+    extern float g_RoomscaleLeanCm;
+    // Stand closer to low obstacles (user 2026-12-21: stopped too far from desks; railings, crates and low walls too): the player's box is 82 cm wide and never
+    // turns, so the body stops 41 cm from a straight desk and up to 58 cm from one at 45 degrees. While the stick
+    // pushes on against something low, the view glides on until the body would be g_RoomscaleCloserGapCm from it.
+    extern bool g_RoomscaleCloser;
+    extern float g_RoomscaleCloserGapCm;
+    // That gap is for something to work by hand (button, lever, valve, charger, tram lever) ahead within
+    // g_RoomscaleCloserUseM metres of the body; else the plain one (user 2026-12-22: plain railings and low windows
+    // were leaned through at the short gap). 0 m = always the plain gap.
+    extern float g_RoomscaleCloserPlainGapCm;
+    extern float g_RoomscaleCloserUseM;
+    // The body against loose props (user 2026-12-22: props were shoved away before a hand reached them): half its
+    // width; the game's box is 82 cm wide. It still shoves what it touches; walls keep the game's box
+    // (vr_body_radius.cpp). config.txt only; 0 = the game's box. Used from the next level load.
+    // Only with the developer row on (off by default; read at the game's start).
+    extern bool g_PropBodySlim;
+    extern float g_PropBodyRadiusCm;
+    // Debug A/B (not saved, default on), report 2026-12-06 "sluggish/nauseating vs HL2VR": the body's
+    // walk speed grows with the distance to the head (was a flat ~60 u/s within reach), and the view
+    // only stops at deadzone + 10 cm when the body is blocked (wall), not while it is catching up
+    // (then up to 38 cm, inside the hull);
+    // the limit then shrinks with the head, never pulls the view back. Off = old behaviour.
+    extern bool g_RoomscaleKeepUp;
+    extern int g_HevrTrace;        // config HevrTrace=N: log N body poses (tests)
     extern int g_RoomscaleTrace;   // config RoomscaleTrace=N: log N follow steps (tests)
     // VR panel DEBUG "HELD WEAPON ANGLE": pitch/yaw/roll (degrees) of the held
     // weapon, on top of the built-in table; live, saved per weapon in
     // VR/viewmodel_offsets.txt (ax ay az), not in config.txt.
     extern float g_VmTunePitch, g_VmTuneYaw, g_VmTuneRoll;
+    // Same rows: position extras (Source units, ox oy oz in the file; + = back / left / down).
+    extern float g_VmTuneOx, g_VmTuneOy, g_VmTuneOz;
     // Same rows: support (left) hand point along the held gun, cm (+ = forward).
     extern float g_VmTuneSupportCm;
     // Same rows: how close (cm, magazine centre to the well) and how
@@ -1106,9 +1631,10 @@ namespace bmvr
     // when off the ladder), 1 = only an empty hand grabs a ladder (default),
     // 2 = grabbing holsters it and it stays holstered.
     extern float g_LadderGunHand;
-    // Physical ladders: the stick also mounts (walk-on, mount assist) and
-    // climbs, as before hand climbing. Off = hands only (sv_ladder_useonly).
-    extern bool g_LadderStickClimb;
+    // Physical ladders: near the top, a hand pull the engine no longer turns
+    // into height steps off like the stick does (no stick needed). Developer
+    // row, default off (A/B, user 2026-12-07).
+    extern bool g_LadderPullOver;
     // Physical ladders: glove this far (units) in front of the rung it holds.
     extern float g_LadderHandBack;
     // Physical ladders: the glove on a rung is turned so its fist closes round
@@ -1119,6 +1645,23 @@ namespace bmvr
     // VR panel DEBUG "LADDER GRIP TUNING": the last held ladder model's grip
     // (out toward the player / up, cm; curl), saved in VR/ladder_grip.txt.
     extern float g_LadderTuneOutCm, g_LadderTuneUpCm, g_LadderTuneCurl;
+    // DEBUG "LEVER GRIP TUNING" rows: the last held lever model's values (VR::SyncLeverGripRows, VR/lever_grip.txt).
+    extern float g_LeverTuneOutCm, g_LeverTuneTowardCm, g_LeverTuneAlongCm, g_LeverTuneRollDeg, g_LeverTuneTiltDeg,
+        g_LeverTuneCurl, g_LeverTuneThumbCurl, g_LeverTuneThumbSwingDeg,
+        g_LeverTuneBarOutCm, g_LeverTuneBarAcrossCm, g_LeverTuneBarTiltDeg, g_LeverTuneBarTurnDeg;
+    // DEBUG "VALVE GRIP TUNING (ALL WHEELS)" rows, saved in config.txt: one set
+    // for every valve wheel (user 2026-12-08: both wheels off by the same amount).
+    // Rim out (from the hub, cm), toward you (along the wheel axis, cm), fist
+    // toward its knuckles / wrist (hand frame, cm), turn round the rim, tilt
+    // off it (deg), finger / thumb curl, thumb in (deg). Tune with the hand
+    // frame ones: rim out / toward you go with the wheel, so they fit only
+    // wheels lying the same way as the one tuned on.
+    extern float g_ValveTuneRimOutCm, g_ValveTuneTowardCm, g_ValveTuneKnucklesCm, g_ValveTuneWristCm, g_ValveTuneRollDeg,
+        g_ValveTuneTiltDeg, g_ValveTuneCurl, g_ValveTuneThumbCurl, g_ValveTuneThumbSwingDeg;
+    // Panel row `f` is a lever grip row: `def` = the held lever model's built-in
+    // value (unchanged marker, "Reset tab"), not a fixed default.
+    bool LeverGripRowDefault(const float* f, float& def);
+    bool IsXenLeverModel(int model);   // vr_valves.cpp: a lever_tune / kLeverModels index
     // VR panel DEBUG "AMMO HUD (SAVED PER WEAPON)": the ammo panel beside the gun
     // hand, for the weapon in the hand. Forward / sideways (+ = away from the
     // gun) / up in game units, tilt / turn / roll in degrees, size in game units
@@ -1135,10 +1678,13 @@ namespace bmvr
     extern float g_SatchelBagDepth;
     extern float g_RpgFistCurl, g_RpgFistOutCm;
     extern float g_RpgHandTurn, g_RpgHandRoll, g_RpgHandSpin, g_RpgHandFwdCm, g_RpgHandUpCm, g_RpgHandSideCm; // RPG rocket in the left hand: finger curl, rocket out of the palm (cm)
-    extern float g_GlockMagTurn, g_GlockMagRoll, g_GlockMagSpin, g_GlockMagFwdCm, g_GlockMagUpCm, g_GlockMagSideCm, g_GlockThumbCurl, g_GlockThumbBase; // glock magazine in the left hand: tuning on top of the reload-clip pose
     extern float g_SatchelBagTurn, g_SatchelBagInCm, g_SatchelBagUpCm; // satchel bag hand tuning
     extern float g_SatchelBagRoll, g_SatchelBagSpin, g_SatchelBagSideCm; // satchel bag top this far into the fist (units at scale 1)
     extern float g_SatchelGripCurl; // left glove fist round the satchel bag top
+    // Thumb on top of the finger curl while the left fist holds the RPG rocket / satchel bag:
+    // curl added to the fingers' (clamped 0-1), swing in/out (degrees, as the lever rows).
+    extern float g_RpgThumbCurl, g_RpgThumbSwing, g_SatchelThumbCurl, g_SatchelThumbSwing;
+    extern float g_SatchelRadioFwdCm, g_SatchelRadioSideCm, g_SatchelRadioUpCm; // detonator hand trim (cm, controller frame)
     extern float g_PauseSkipPaints; // pause-menu paints dropped at the start of each pause
     extern bool g_TripmineFaceAim;
     extern bool g_PauseCaptureArm; // DEBUG: capture the next pause (not saved)
@@ -1153,6 +1699,21 @@ namespace bmvr
     // Kick with the second hand on the gun, as a share of the one-handed kick (default 0.3;
     // pistols use x5/3 of it, capped at 1).
     extern float g_VrRecoilTwoHand;
+    // Bullet spread of the player's own primary fire (all bullet guns except the shotgun), as a
+    // share of the weapon script's cone: one hand on the gun / second hand on it too. 1 = game
+    // (glock 1 deg, MP5 1.75 deg, .357), 0 = none. Hands & Weapons tab rows next to recoil,
+    // independent of it (user 2026-12-10, issue #31).
+    // Long guns: VrSpreadOneHand / VrSpreadTwoHand; pistols (glock, .357): VrSpreadPistol*.
+    extern float g_VrSpreadOneHand;
+    extern float g_VrSpreadTwoHand;
+    extern float g_VrSpreadPistolOneHand;
+    extern float g_VrSpreadPistolTwoHand;
+    // Any spread row off the game's cone (the bullet hooks only act then).
+    inline bool SpreadRowsChanged()
+    {
+        return g_VrSpreadOneHand != 1.f || g_VrSpreadTwoHand != 1.f
+            || g_VrSpreadPistolOneHand != 1.f || g_VrSpreadPistolTwoHand != 1.f;
+    }
     // Show the RPG rocket whenever the RPG is loaded (stock loses it on a save load / a cut-off clip).
     extern bool g_RpgRocketShown;
     extern float g_DebugVmSeq, g_DebugVmCycle; // debug: hold the viewmodel on a sequence/cycle (-1 = off)
@@ -1179,9 +1740,14 @@ namespace bmvr
     // Gun's own hands get the forearm stump + arm caps (2026-12-01 Blue Shift work) only in mods
     // with their own arm models; Black Mesa itself keeps the point fold + HEV wrist cap.
     bool ModArmRig();
+    extern bool g_ArmClip;       // mods' arms (ModArmRig): cut behind the cuff at model load (off = the stump squash)
+    extern float g_ArmClipCuff;  // how much sleeve stays, model units from where it starts
     // Folder of the running game: <game root>\bms, or the -game folder (a name next to bms.exe or a full
     // path, e.g. a workshop addon started from the addon list).
     std::wstring GameDirPath();
+    // Black Mesa own folder (bms next to bms.exe), also in test runs, where
+    // GameDirPath is the test folder: for reading the stock archives.
+    std::wstring StockGameDirPath();
     // Wrist HUD, weapon-wheel chrome, HUD icons, and the pause cursor use
     // Calhoun blue (64,168,255) instead of HEV orange.
     bool UseBlueHud();
@@ -1223,6 +1789,15 @@ namespace bmvr
     // 2D GameUI in the HMD: fraction of the full-width letterbox (1 = glued to
     // the view). ~0.70 is a closer monitor; lower = farther / smaller.
     extern float g_MenuPanelScale;
+    // Main menu background size (MenuBackgroundSize, GAME MENUS row, saved; user
+    // 2026-12-08 A/B): 0 = off (one menu picture), 1/2/3 = the background map
+    // alone on a quad 1.5x/2x/3x the menu's size behind it. New game UI only.
+    extern float g_MenuBackgroundSize;
+    // With it on: the menu's translucent backdrop shown this opaque over the
+    // map (MenuBackdropOpacity, GAME MENUS row, saved; the game draws it ~0.74;
+    // opaque text and thumbnails unchanged). >= 0.74 = as the game draws it.
+    extern float g_MenuBackdropOpacity;
+    float MenuBackgroundScale();
     // HL2VR hlvr_menu_forward / overlay width, in metres (main menu quad and
     // pause overlay; the game publishes them to the OpenXR helper, bridge v16).
     // 1.4 m × 1.6 m (~60°) since 2026-10-26: 0.65 m × 1.05 m (~78°, 2026-09-03)

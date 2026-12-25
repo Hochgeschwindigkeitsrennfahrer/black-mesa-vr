@@ -115,6 +115,24 @@ namespace bmvr::seh
         return ok;
     }
 
+    __declspec(noinline) bool CopyGuarded(void* dst, const void* src, size_t size)
+    {
+        if (!dst || !src)
+            return false;
+        auto* out = static_cast<unsigned char*>(dst);
+        auto* in = static_cast<const volatile unsigned char*>(src);
+        BMVR_TRY
+        {
+            for (size_t i = 0; i < size; ++i)
+                out[i] = in[i];
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+        return true;
+    }
+
     bool IsReadable(const void* p, size_t size)
     {
         if (!p || size == 0)

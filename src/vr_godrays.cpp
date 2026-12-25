@@ -8,6 +8,7 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <utility>
 
 namespace bmvr
 {
@@ -44,6 +45,51 @@ namespace bmvr
             return __builtin_bit_cast(uint32_t, v);
         }
 
+        // End token, first instruction (after dcl/def), highest temp +
+        // constant register, vPos declared? 0 = not found.
+        struct ShaderLayout
+        {
+            size_t end = 0, firstCode = 0;
+            uint32_t maxTemp = 0, maxConst = 0;
+            bool vpos = false;
+        };
+        ShaderLayout ScanShader(const uint32_t* t)
+        {
+            ShaderLayout s;
+            for (size_t i = 1; i < 8192; )
+            {
+                const uint32_t tok = t[i];
+                if (tok == 0x0000FFFFu)
+                {
+                    s.end = i;
+                    break;
+                }
+                if ((tok & 0xFFFFu) == 0xFFFEu)
+                {
+                    i += 1 + ((tok >> 16) & 0x7FFFu);
+                    continue;
+                }
+                const uint32_t op = tok & 0xFFFFu;
+                const uint32_t len = (tok >> 24) & 0xFu;
+                if (op != 0x1F && op != 0x51 && s.firstCode == 0)
+                    s.firstCode = i;
+                const uint32_t nParams = op == 0x51 ? 1u : len;   // def: register + 4 raw floats
+                for (uint32_t k = 1; k <= nParams; ++k)
+                {
+                    const uint32_t p = t[i + k];
+                    const uint32_t type = RegType(p);
+                    if (type == 0)
+                        s.maxTemp = std::max(s.maxTemp, RegNum(p));
+                    else if (type == 2)
+                        s.maxConst = std::max(s.maxConst, RegNum(p));
+                    else if (type == 17 && RegNum(p) == 0)
+                        s.vpos = true;
+                }
+                i += 1 + len;
+            }
+            return s;
+        }
+
         // ps_3_0, hand-assembled:
         //   def c0, 2, -2, -1, 1
         //   def c1, 0.5, 0, 0, 0
@@ -56,9 +102,9 @@ namespace bmvr
         //   mad r0.xy, r0, c0.xy, c0.zw      NDC
         //   mov r0.z, c104.z                 the light's depth
         //   mov r0.w, c0.w
-        //   dp4 r1.x..w, r0, c52..c55        inverse view-projection
+        //   dp4 r1.x..w, r0, c108..c111      inverse view-projection
         //   rcp r1.w, r1.w
-        //   mad r1.xyz, r1, r1.w, -c51       V = ray to the light's depth plane (view depth zL)
+        //   mad r1.xyz, r1, r1.w, -c107      V = ray to the light's depth plane (view depth zL)
         //   dp3 r2.x, r1, c105               V . a (a = reference axis, unit)
         //   mul r2.x, r2.x, c104.w           1 / view depth of the threshold point
         //   mad_sat r2.x, r2.x, c104.x, c104.y   -> depth buffer value
@@ -79,12 +125,12 @@ namespace bmvr
             0x04000004u, 0x80030000u, 0x80E40000u, 0xA0E40000u, 0xA0EE0000u,
             0x02000001u, 0x80040000u, 0xA0AA0068u,
             0x02000001u, 0x80080000u, 0xA0FF0000u,
-            0x03000009u, 0x80010001u, 0x80E40000u, 0xA0E40034u,
-            0x03000009u, 0x80020001u, 0x80E40000u, 0xA0E40035u,
-            0x03000009u, 0x80040001u, 0x80E40000u, 0xA0E40036u,
-            0x03000009u, 0x80080001u, 0x80E40000u, 0xA0E40037u,
+            0x03000009u, 0x80010001u, 0x80E40000u, 0xA0E4006Cu,
+            0x03000009u, 0x80020001u, 0x80E40000u, 0xA0E4006Du,
+            0x03000009u, 0x80040001u, 0x80E40000u, 0xA0E4006Eu,
+            0x03000009u, 0x80080001u, 0x80E40000u, 0xA0E4006Fu,
             0x02000006u, 0x80080001u, 0x80FF0001u,
-            0x04000004u, 0x80070001u, 0x80E40001u, 0x80FF0001u, 0xA1E40033u,
+            0x04000004u, 0x80070001u, 0x80E40001u, 0x80FF0001u, 0xA1E4006Bu,
             0x03000008u, 0x80010002u, 0x80E40001u, 0xA0E40069u,
             0x03000005u, 0x80010002u, 0x80000002u, 0xA0FF0068u,
             0x04000004u, 0x80110002u, 0x80000002u, 0xA0000068u, 0xA0550068u,
@@ -186,44 +232,11 @@ namespace bmvr
         out.clear();
         if (!GodRayIsBlurPs(t))
             return false;
-        // Pass 1: end, highest temp + constant register, vPos already declared?
-        size_t end = 0, firstCode = 0;
-        uint32_t maxTemp = 0, maxConst = 0;
-        bool vpos = false;
-        for (size_t i = 1; i < 8192; )
-        {
-            const uint32_t tok = t[i];
-            if (tok == 0x0000FFFFu)
-            {
-                end = i;
-                break;
-            }
-            if ((tok & 0xFFFFu) == 0xFFFEu)
-            {
-                i += 1 + ((tok >> 16) & 0x7FFFu);
-                continue;
-            }
-            const uint32_t op = tok & 0xFFFFu;
-            const uint32_t len = (tok >> 24) & 0xFu;
-            if (op != 0x1F && op != 0x51 && firstCode == 0)
-                firstCode = i;
-            const uint32_t nParams = op == 0x51 ? 1u : len;   // def: register + 4 raw floats
-            for (uint32_t k = 1; k <= nParams; ++k)
-            {
-                const uint32_t p = t[i + k];
-                const uint32_t type = RegType(p);
-                if (type == 0)
-                    maxTemp = std::max(maxTemp, RegNum(p));
-                else if (type == 2)
-                    maxConst = std::max(maxConst, RegNum(p));
-                else if (type == 17 && RegNum(p) == 0)
-                    vpos = true;
-            }
-            i += 1 + len;
-        }
-        if (end == 0 || firstCode == 0 || vpos || maxTemp >= 31 || maxConst >= 223)
+        const ShaderLayout s = ScanShader(t);
+        if (s.end == 0 || s.firstCode == 0 || s.vpos || s.maxTemp >= 31 || s.maxConst >= 223)
             return false;
-        const uint32_t J = maxTemp + 1, K = std::max(maxConst + 1, 1u);
+        const size_t end = s.end, firstCode = s.firstCode;
+        const uint32_t J = s.maxTemp + 1, K = std::max(s.maxConst + 1, 1u);
         // Instructions 0 and 1 are the add/mul GodRayIsBlurPs checked; the
         // third must be the first tap position: mad rA.zw, rD, c(1/N), vM.
         size_t third = firstCode;
@@ -295,6 +308,246 @@ namespace bmvr
         return c10 && c11 && dp2add && pw && texld >= 1 && texld <= 4 && count < 160;
     }
 
+    bool GodRaySunPatchPs(const uint32_t* t, std::vector<uint32_t>& out)
+    {
+        out.clear();
+        if (!GodRayIsFinalPs(t))
+            return false;
+        const ShaderLayout s = ScanShader(t);
+        if (s.end == 0 || s.firstCode == 0 || s.maxTemp >= 29 || s.maxConst >= kGodRaySunConstReg)
+            return false;
+        const uint32_t Q = s.maxTemp + 1, V = s.maxTemp + 2, D = s.maxTemp + 3;
+        // M = the texcoord input (register type 1) read next to c10.
+        int M = -1;
+        int replaced = 0, fades = 0;
+        out.assign(t, t + s.end + 1);
+        for (size_t i = s.firstCode; i < s.end; )
+        {
+            const uint32_t tok = out[i];
+            if ((tok & 0xFFFFu) == 0xFFFEu)
+            {
+                i += 1 + ((tok >> 16) & 0x7FFFu);
+                continue;
+            }
+            const uint32_t op = tok & 0xFFFFu;
+            const uint32_t len = (tok >> 24) & 0xFu;
+            // add, sub, mad, mul, dp2add (dst + sources)
+            if (op == 0x02 || op == 0x03 || op == 0x04 || op == 0x05 || op == 0x5A)
+            {
+                bool c10 = false;
+                for (uint32_t k = 2; k <= len; ++k)
+                    c10 |= RegType(out[i + k]) == 2 && RegNum(out[i + k]) == 10;
+                for (uint32_t k = 2; c10 && k <= len; ++k)
+                {
+                    const uint32_t p = out[i + k];
+                    if (RegType(p) != 1)
+                        continue;
+                    if (M < 0)
+                        M = static_cast<int>(RegNum(p));
+                    if (static_cast<int>(RegNum(p)) != M)
+                        return out.clear(), false;
+                    out[i + k] = (p & ~(0x70000000u | 0x00001800u | 0x7FFu)) | V;   // vM -> rV
+                    ++replaced;
+                }
+            }
+            // The falloff: pow rN, distance, c11.w -> our own distance rD.x
+            else if (op == 0x20 && len == 3 && RegType(out[i + 3]) == 2 && RegNum(out[i + 3]) == 11)
+            {
+                if (RegType(out[i + 2]) != 0 || replaced == 0)
+                    return out.clear(), false;
+                out[i + 2] = 0x80000000u | D;
+                ++fades;
+            }
+            i += 1 + len;
+        }
+        if (M < 0 || replaced == 0 || fades != 1)
+            return out.clear(), false;
+        const uint32_t vM = 0x90E40000u | static_cast<uint32_t>(M);
+        const uint32_t cA = 0xA0000000u | kGodRaySunConstReg;
+        const uint32_t rQ = 0x80000000u | Q, rV = 0x80000000u | V, rD = 0x80000000u | D;
+        const uint32_t cS = cA + 3;   // x = disc, y = fade (1 = level plane, 0 = stock), z = 0, w = 1e-12
+        const uint32_t cN = cA + 4;   // near weight = sat(plane distance^2 * x + y): 1 at the light, 0 away from it
+        const uint32_t prologue[] = {
+            0x0400005Au, rQ | 0x00010000u, vM, cA | 0x00E40000u, cA | 0x00AA0000u,               // dp2add rQ.x, vM, c107, c107.z
+            0x0400005Au, rQ | 0x00020000u, vM, (cA + 1) | 0x00E40000u, (cA + 1) | 0x00AA0000u,   // dp2add rQ.y, vM, c108, c108.z
+            0x0400005Au, rQ | 0x00040000u, vM, (cA + 2) | 0x00E40000u, (cA + 2) | 0x00AA0000u,   // dp2add rQ.z, vM, c109, c109.z
+            0x0300000Bu, rQ | 0x00010000u, rQ | 0x00000000u, cA | 0x00FF0000u,                    // max rQ.x, rQ.x, c107.w
+            0x02000006u, rQ | 0x00080000u, rQ | 0x00000000u,                                       // rcp rQ.w, rQ.x
+            0x04000004u, rV | 0x00030000u, rQ | 0x00A90000u, rQ | 0x00FF0000u, 0xA0E4000Au,       // mad rV.xy, rQ.yzzz, rQ.w, c10
+            0x03000002u, rQ | 0x00030000u, rV | 0x00E40000u, 0xA1E4000Au,                         // add rQ.xy, rV, -c10
+            0x0400005Au, rQ | 0x00010000u, rQ | 0x00E40000u, rQ | 0x00E40000u, cS | 0x00AA0000u,  // dp2add rQ.x, rQ, rQ, c110.z
+            0x04000004u, rQ | 0x00110000u, rQ | 0x00000000u, cN | 0x00000000u, cN | 0x00550000u,  // mad_sat rQ.x, rQ.x, c111.x, c111.y
+            0x0300000Bu, rQ | 0x00010000u, rQ | 0x00000000u, cS | 0x00550000u,                    // max rQ.x, rQ.x, c110.y
+            0x04000012u, rD | 0x00030000u, rQ | 0x00000000u, rV | 0x00E40000u, vM,                // lrp rD.xy, rQ.x, rV, vM
+            0x04000012u, rV | 0x00030000u, cS | 0x00000000u, rV | 0x00E40000u, vM,                // lrp rV.xy, c110.x, rV, vM
+            // rD.x = the game's distance: |(rD - c10) * (c10.w, 1)|, at least 1e-6
+            0x03000002u, rD | 0x00030000u, rD | 0x00E40000u, 0xA1E4000Au,                         // add rD.xy, rD, -c10
+            0x03000005u, rD | 0x00010000u, rD | 0x00000000u, 0xA0FF000Au,                         // mul rD.x, rD.x, c10.w
+            0x0400005Au, rD | 0x00010000u, rD | 0x00E40000u, rD | 0x00E40000u, cS | 0x00AA0000u,  // dp2add rD.x, rD, rD, c110.z
+            0x0300000Bu, rD | 0x00010000u, rD | 0x00000000u, cS | 0x00FF0000u,                    // max rD.x, rD.x, c110.w
+            0x02000007u, rD | 0x00010000u, rD | 0x00000000u,                                       // rsq rD.x, rD.x
+            0x02000006u, rD | 0x00010000u, rD | 0x00000000u,                                       // rcp rD.x, rD.x
+        };
+        out.insert(out.begin() + static_cast<std::ptrdiff_t>(s.firstCode), std::begin(prologue), std::end(prologue));
+        return true;
+    }
+
+    bool GodRayView(const float viewProj[16], float out[20])
+    {
+        double a[4][8] = {};
+        for (int r = 0; r < 4; ++r)
+        {
+            for (int k = 0; k < 4; ++k)
+            {
+                if (!std::isfinite(viewProj[r * 4 + k]))
+                    return false;
+                a[r][k] = viewProj[r * 4 + k];
+            }
+            a[r][4 + r] = 1.0;
+        }
+        // w row = the view axis; zero = a flat (screen-space) matrix.
+        if (!(std::hypot(a[3][0], a[3][1], a[3][2]) > 1e-3))
+            return false;
+        for (int c = 0; c < 4; ++c)
+        {
+            int p = c;
+            for (int r = c + 1; r < 4; ++r)
+                if (std::fabs(a[r][c]) > std::fabs(a[p][c]))
+                    p = r;
+            if (std::fabs(a[p][c]) < 1e-9)
+                return false;
+            if (p != c)
+                std::swap(a[p], a[c]);
+            const double d = a[c][c];
+            for (double& x : a[c])
+                x /= d;
+            for (int r = 0; r < 4; ++r)
+            {
+                const double f = a[r][c];
+                if (r == c || f == 0.0)
+                    continue;
+                for (int k = 0; k < 8; ++k)
+                    a[r][k] -= f * a[c][k];
+            }
+        }
+        // The eye has clip x = y = w = 0: the inverse's z column.
+        const double w = a[3][6];
+        if (std::fabs(w) < 1e-12)
+            return false;
+        for (int k = 0; k < 3; ++k)
+            out[k] = static_cast<float>(a[k][6] / w);
+        out[3] = 0.f;
+        for (int r = 0; r < 4; ++r)
+            for (int k = 0; k < 4; ++k)
+                out[4 + r * 4 + k] = static_cast<float>(a[r][4 + k]);
+        return true;
+    }
+
+    bool GodRaySunConstants(int eye, const float c10[4], const float eyePos[4], const float m[16], float out[20])
+    {
+        if ((!g_GodRayDiscWorld && !g_GodRayFadeWorld) || (eye != 1 && eye != 2) || !std::isfinite(c10[0]) || !std::isfinite(c10[1])
+            || !(c10[3] > 0.1f && c10[3] < 10.f))
+            return false;
+        // Same check as the mask: a projection's w row (w the same over the screen).
+        if (!(std::fabs(m[14]) > 1e-12f && std::fabs(m[12]) < 1e-4f * std::fabs(m[14])
+            && std::fabs(m[13]) < 1e-4f * std::fabs(m[14])))
+            return false;
+        // Ray direction through UV (u, v), linear in u and v: the point at
+        // NDC depth 0.5 minus the eye, both times w (w > 0 kept forward).
+        auto ray = [&](float u, float v, float r[3]) {
+            const float p[4] = { 2.f * u - 1.f, 1.f - 2.f * v, 0.5f, 1.f };
+            float w4[4];
+            for (int k = 0; k < 4; ++k)
+                w4[k] = m[k * 4] * p[0] + m[k * 4 + 1] * p[1] + m[k * 4 + 2] * p[2] + m[k * 4 + 3] * p[3];
+            const float sgn = w4[3] < 0.f ? -1.f : 1.f;
+            for (int k = 0; k < 3; ++k)
+                r[k] = sgn * (w4[k] - eyePos[k] * w4[3]);
+        };
+        auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+        float g0[3], gu[3], gv[3], tmp[3];
+        ray(0.f, 0.f, g0);
+        ray(1.f, 0.f, tmp);
+        for (int k = 0; k < 3; ++k) gu[k] = tmp[k] - g0[k];
+        ray(0.f, 1.f, tmp);
+        for (int k = 0; k < 3; ++k) gv[k] = tmp[k] - g0[k];
+        // View axis f (perpendicular to the screen's u and v directions);
+        // F = every ray's length along it. Scale so rays are (tan x, tan y, 1).
+        float f[3] = { gu[1] * gv[2] - gu[2] * gv[1], gu[2] * gv[0] - gu[0] * gv[2], gu[0] * gv[1] - gu[1] * gv[0] };
+        const float fl = std::sqrt(dot(f, f));
+        if (!(fl > 0.f) || !std::isfinite(fl))
+            return false;
+        for (float& x : f) x /= fl;
+        float F = dot(g0, f) + 0.5f * dot(gu, f) + 0.5f * dot(gv, f);
+        if (std::fabs(F) < 1e-12f)
+            return false;
+        if (F < 0.f)
+        {
+            for (float& x : f) x = -x;
+            F = -F;
+        }
+        for (int k = 0; k < 3; ++k)
+        {
+            g0[k] /= F;
+            gu[k] /= F;
+            gv[k] /= F;
+        }
+        const float spanU = std::sqrt(dot(gu, gu)), spanV = std::sqrt(dot(gv, gv));   // tangent per UV unit
+        if (!(spanU > 1e-4f) || !(spanV > 1e-4f))
+            return false;
+        // The light's direction n; right = n x up(world z), up' = right x n.
+        float n[3];
+        for (int k = 0; k < 3; ++k) n[k] = g0[k] + c10[0] * gu[k] + c10[1] * gv[k];
+        const float nl = std::sqrt(dot(n, n));
+        if (!(nl > 0.f))
+            return false;
+        for (float& x : n) x /= nl;
+        float right[3] = { n[1], -n[0], 0.f };
+        const float rl = std::sqrt(dot(right, right));
+        // Light within ~6 deg of straight up/down: no level frame, stock.
+        if (!(rl > 0.1f))
+            return false;
+        for (float& x : right) x /= rl;
+        const float up[3] = { right[1] * n[2] - right[2] * n[1], right[2] * n[0] - right[0] * n[2], right[0] * n[1] - right[1] * n[0] };
+        // Rows over (u, v, 1): depth along n, right / spanU, -up / spanV (UV v runs down).
+        auto row = [&](const float* axis, float scale, float* o) {
+            o[0] = scale * dot(gu, axis);
+            o[1] = scale * dot(gv, axis);
+            o[2] = scale * dot(g0, axis);
+            o[3] = 0.f;
+        };
+        row(n, 1.f, out);
+        out[3] = 0.02f;   // ~89 deg from the light: pushed far off instead of mirrored
+        // The game's distance is |(du * c10.w, dv)| with c10.w = the target's
+        // width / height: round only where pixels are square. PSVR2 eyes are
+        // 2.79 x 2.15 in tangents on 3328 x 3184 (sun 25 % too wide), so the
+        // sideways offset is scaled to come out in the same unit as dv.
+        row(right, 1.f / (spanV * c10[3]), out + 4);
+        row(up, -1.f / spanV, out + 8);
+        out[12] = g_GodRayDiscWorld ? 1.f : 0.f;
+        out[13] = g_GodRayFadeWorld ? 1.f : 0.f;
+        out[14] = 0.f;
+        out[15] = 1e-12f;
+        // The glow close to the sun reads as part of it (Xen suns have almost
+        // no disc): on the plane up to ~11 deg from the light, back to the
+        // game's own distance by ~27 deg, so the rays at the edge of the view
+        // keep the stock look.
+        constexpr float kNearFull = 0.2f * 0.2f, kNearEnd = 0.5f * 0.5f;   // tan^2
+        // Off again as the light leaves the view (45..60 deg off the view axis,
+        // the same for both eyes): the plane distance is much shorter than the
+        // stock one there and would spread the glow of an unseen sun inwards.
+        const float offAxis = std::acos(std::clamp(dot(n, f), -1.f, 1.f)) * 57.29578f;
+        const float seen = g_GodRayDiscWorld ? std::clamp((60.f - offAxis) / 15.f, 0.f, 1.f) : 0.f;
+        out[16] = -seen * spanV * spanV / (kNearEnd - kNearFull);
+        out[17] = seen * kNearEnd / (kNearEnd - kNearFull);
+        out[18] = 0.f;
+        out[19] = 0.f;
+        if (TraceTake())
+            Game::logMsg("God rays trace %u: sun plane eye %d uv %.3f,%.3f dir (%.3f %.3f %.3f) eye (%.0f %.0f %.0f) span %.3f x %.3f disc %d fade %d",
+                g_TraceSeq, eye, c10[0], c10[1], n[0], n[1], n[2], eyePos[0], eyePos[1], eyePos[2], spanU, spanV,
+                int(g_GodRayDiscWorld), int(g_GodRayFadeWorld));
+        return true;
+    }
+
     int GodRayBlurDivisor()
     {
         const int v = static_cast<int>(g_GodRayBlurScale + 0.5f);
@@ -325,7 +578,7 @@ namespace bmvr
             Game::logMsg("God rays trace %u: blur eye %d #%d uv %.3f,%.3f", g_TraceSeq, eye, e.pending - 1, c10[0], c10[1]);
     }
 
-    bool GodRayMaskConstants(int eye, float lightDepth, const float c51[4], const float m[16], float out[8])
+    bool GodRayMaskConstants(int eye, float lightDepth, const float eyePos[4], const float m[16], float out[8])
     {
         if (!g_GodRayRadialMask || (eye != 1 && eye != 2))
             return false;
@@ -360,11 +613,10 @@ namespace bmvr
             w4[r] = m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3] * p[3];
         if (!(w4[3] > 1e-12f))
             return false;
-        const float dx = w4[0] / w4[3] - c51[0], dy = w4[1] / w4[3] - c51[1], dz = w4[2] / w4[3] - c51[2];
+        const float dx = w4[0] / w4[3] - eyePos[0], dy = w4[1] / w4[3] - eyePos[1], dz = w4[2] / w4[3] - eyePos[2];
         const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
         const float viewZ = 1.f / w4[3];           // c55 row = 1 / view depth
-        // c51-c55 are the game's per-view constants (eye, inverse view-projection)
-        // left by this eye's lighting passes; c55 must be a projection's w row.
+        // m's last row must be a projection's w row.
         const bool invOk = std::fabs(m[14]) > 1e-12f && std::fabs(m[12]) < 1e-4f * std::fabs(m[14])
             && std::fabs(m[13]) < 1e-4f * std::fabs(m[14]);
         if (!(dist > 1.f && dist < 1e7f) || !invOk)

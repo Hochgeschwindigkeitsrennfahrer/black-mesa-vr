@@ -2,6 +2,7 @@
 
 #include "vr_hand_math.h"
 #include "bmvr_flags.h"
+#include "hevr_stains.h"
 
 #include <Windows.h>
 #include <d3d9.h>
@@ -37,8 +38,12 @@ namespace
     IDirect3DDevice9* g_HandStateBlockDevice = nullptr;
     IDirect3DStateBlock9* g_HandStateBlock = nullptr;
 
+    IDirect3DPixelShader9* coatShader=nullptr;
+    bool triedCoat=false;
     void ReleaseHandStateBlock()
     {
+        if(coatShader){coatShader->Release();coatShader=nullptr;}
+        triedCoat=false;
         if (g_HandStateBlock)
         {
             g_HandStateBlock->Release();
@@ -82,6 +87,7 @@ namespace
         {
             device->SetSamplerState(0, ss, 0);
             device->SetSamplerState(1, ss, 0);
+            device->SetSamplerState(2, ss, 0);
         }
         // SetFVF is the same device state as the vertex declaration.
         device->SetVertexDeclaration(decl);
@@ -89,12 +95,13 @@ namespace
         device->SetPixelShader(nullptr);
         device->SetTexture(0, nullptr);
         device->SetTexture(1, nullptr);
+        device->SetTexture(2, nullptr);
         // DrawPrimitiveUP also resets stream 0.
         device->SetStreamSource(0, nullptr, 0, 0);
         device->SetIndices(nullptr);
         static const float kZero[4 * (kBoneConstantStart + kMaxShaderBones * 3)]{};
         device->SetVertexShaderConstantF(0, kZero, kBoneConstantStart + kMaxShaderBones * 3);
-        device->SetPixelShaderConstantF(0, kZero, 5);
+        device->SetPixelShaderConstantF(0, kZero, 6);
         D3DVIEWPORT9 vp{};
         vp.Width = 1;
         vp.Height = 1;
@@ -202,6 +209,10 @@ VS_OUTPUT main(VS_INPUT input)
 
     const char* kPixelShaderSource = R"HLSL(
 sampler2D gTexture : register(s0);
+#ifdef HEVR_COAT
+sampler2D gCoat : register(s2);
+float4 gStain : register(c5);
+#endif
 samplerCUBE gEnv : register(s1);
 float4 gSceneLightRgb : register(c0);
 float4 gEyePosition : register(c1);
@@ -221,6 +232,12 @@ struct PS_INPUT
 float4 main(PS_INPUT input) : COLOR0
 {
     float4 color = tex2D(gTexture, input.uv);
+    #ifdef HEVR_COAT
+    if(gStain.x>0.0){
+        float4 mark=tex2Dlod(gCoat,float4(frac((input.uv-.5)*2.5+.5),0,0));
+        color.rgb=lerp(color.rgb,mark.rgb,saturate(mark.a*gStain.x));
+    }
+    #endif
     // Inside of the glove (seen through the open cuff): back faces, drawn
     // dark instead of lit like the outside (user 2026-11-19: hollow hands).
     // gFace.x = sign of a front face's VFACE, 0 = off.
@@ -284,7 +301,24 @@ float4 main(PS_INPUT input) : COLOR0
     const char* kGhostVertexShaderSource = R"HLSL(
 float4 gViewProjRows[4] : register(c0);
 float4 gInflate : register(c4);      // x = push along the welded normal (world units)
+float4 gTape : register(c5);         // x = time (s), y = nearness, z = colour bleed side (0 none), w = glitch strength
+float4 gPart : register(c6);         // xyz = the part's long axis (its own frame), w = part units per cm
 float4 gBoneRows[192] : register(c8);
+
+float Hash(float n) { return frac(sin(n) * 43758.5453); }
+// The weapon wheel's tape glitch (vr_weapon_menu.cpp), from the time alone
+// so both eyes and every pass agree: in 1 of 10 quarter-second slots (about
+// every 2.5 s; up to 3 in 20 as the hand / magazine nears, user 2026-12-12)
+// a 60-140 ms burst, stuttering on and off.
+float TapeGlitch(float t, float nearness, float s)
+{
+    float slot = floor(t * 4.0);
+    float hit = step(1.0 - (0.1 + 0.05 * saturate(nearness)) * s, Hash(slot * 0.731 + 3.1)) * step(0.001, s);
+    float len = 0.06 + 0.08 * Hash(slot * 1.37 + 7.0);
+    float amp = (0.35 + 0.4 * Hash(slot * 2.11 + 1.0)) * lerp(0.35, 1.0, saturate(s));
+    float stutter = Hash(floor(t * 30.0) * 0.71) > 0.3 ? 1.0 : 0.35;
+    return hit * step(frac(t * 4.0) * 0.25, len) * amp * stutter;
+}
 
 struct VS_INPUT
 {
@@ -300,6 +334,7 @@ struct VS_OUTPUT
     float4 position : POSITION0;
     float3 localPos : TEXCOORD3;
     float3 localNormal : TEXCOORD4;
+    float2 lineDir : TEXCOORD5;   // the part's long axis on screen (pixel y down)
 };
 
 VS_OUTPUT main(VS_INPUT input)
@@ -317,6 +352,31 @@ VS_OUTPUT main(VS_INPUT input)
     wp += sn * gInflate.x;
     float4 w = float4(wp, 1.0);
     o.position = float4(dot(w, gViewProjRows[0]), dot(w, gViewProjRows[1]), dot(w, gViewProjRows[2]), dot(w, gViewProjRows[3]));
+    // The part's long axis on screen, for the scanlines across it (user
+    // 2026-12-12: along the gun, not the view's rows).
+    float3 ax = float3(dot(gPart.xyz, gBoneRows[row + 0].xyz), dot(gPart.xyz, gBoneRows[row + 1].xyz),
+        dot(gPart.xyz, gBoneRows[row + 2].xyz));
+    float axl = dot(ax, ax);
+    ax = axl > 1e-12 ? ax * rsqrt(axl) : float3(0.0, 0.0, 1.0);
+    float4 w1 = float4(wp + ax, 1.0);
+    float4 at1 = float4(dot(w1, gViewProjRows[0]), dot(w1, gViewProjRows[1]), dot(w1, gViewProjRows[2]), dot(w1, gViewProjRows[3]));
+    float2 sd = at1.xy / max(at1.w, 1e-4) - o.position.xy / max(o.position.w, 1e-4);
+    o.lineDir = float2(sd.x, -sd.y);
+    // Glitch: the hologram tears sideways in ~2.3 cm blocks along the part,
+    // by the same angle in both eyes (a shift in NDC), so its depth stays.
+    float g = TapeGlitch(gTape.x, gTape.y, gTape.w);
+    if (g > 0.0)
+    {
+        float seed = fmod(floor(gTape.x * 24.0), 89.0) * 2.11 + 0.5;
+        float block = floor(dot(input.position, gPart.xyz) / max(gPart.w, 1e-3) / 2.3 + Hash(seed) * 4.0);
+        float tear = (Hash(block * 7.31 + seed) - 0.5) * 0.28 * g;
+        o.position.x += tear * 0.1 * o.position.w;
+    }
+    // Colour bleed passes (gTape.z: +1 red, -1 blue): the outline shell
+    // shifted sideways; none at rest, faint with the hand / magazine near
+    // (gTape.y = nearness), a little more in a glitch.
+    if (gTape.z != 0.0)
+        o.position.x += gTape.z * (0.0025 * gTape.y + 0.006 * g) * o.position.w;
     o.localPos = input.position;
     o.localNormal = input.normal;
     return o;
@@ -324,21 +384,34 @@ VS_OUTPUT main(VS_INPUT input)
 )HLSL";
 
     const char* kGhostPixelShaderSource = R"HLSL(
-float4 gColor : register(c0);  // rgb glow colour, a = brightness of this pass
+float4 gColor : register(c0);  // rgb = glow colour (the weapon wheel's), a = brightness of this pass
 float4 gEye : register(c1);    // w = time (s)
-float4 gParams : register(c2); // x = nearness 0..1, y = part units per cm, w = mode
-float4 gAxis : register(c3);   // xyz = the part's long axis (its own frame)
+float4 gParams : register(c2); // x = nearness 0..1, y = part units per cm, z = glow ring place 0..1, w = mode
+float4 gAxis : register(c3);   // xyz = the part's long axis (its own frame), w = glitch strength
 float4 gAxis2 : register(c4);  // xyz = its second axis
-float4 gHot : register(c5);    // rgb = the hot outline colour
+float4 gHot : register(c5);    // rgb = the hot core colour, w = scanline strength (0 = plain fill)
+float4 gOutside : register(c6); // plane in the part's frame: only where xyz . p + w > 0 (0 0 0 1 = everywhere)
 
+// The weapon wheel's hologram (vr_weapon_menu.cpp kWheelPs) on a gun part,
+// (user 2026-12-12: the same treatment, kept to the guide's own outline
+// look after trying more): a breathing outline with the wheel's smooth
+// breathing glow, the guide's faint body with its rolling bright lines
+// and the tape's tracking band, colour bleed at the outline, the tape
+// flicker and the glitch (tearing in the vertex shader, a jump in level and
+// the red / blue colour error here). Scanlines on screen across the part's
+// long axis; glitch
+// blocks in the part's own frame, so they turn with the gun. One time per
+// frame: both eyes alike.
 struct PS_INPUT
 {
     float3 localPos : TEXCOORD3;
     float3 localNormal : TEXCOORD4;
+    float2 lineDir : TEXCOORD5;
+    float2 vpos : VPOS;
 };
 
-// 1 on thin lines, 0 between; faded to the average when the lines get
-// finer than a couple of pixels.
+float Hash(float n) { return frac(sin(n) * 43758.5453); }
+// Thin lines (1 on them), faded to their average where finer than ~2 pixels.
 float Lines(float x, float width)
 {
     float w = max(fwidth(x), 1e-4);
@@ -346,50 +419,77 @@ float Lines(float x, float width)
     float l = smoothstep(1.0 - width - w, 1.0 - width + w, d);
     return lerp(width, l, saturate(1.0 - w * 1.5));
 }
-
-float Hash(float n) { return frac(sin(n) * 43758.5453); }
+// Same as the vertex shader's: one glitch for all.
+float TapeGlitch(float t, float nearness, float s)
+{
+    float slot = floor(t * 4.0);
+    float hit = step(1.0 - (0.1 + 0.05 * saturate(nearness)) * s, Hash(slot * 0.731 + 3.1)) * step(0.001, s);
+    float len = 0.06 + 0.08 * Hash(slot * 1.37 + 7.0);
+    float amp = (0.35 + 0.4 * Hash(slot * 2.11 + 1.0)) * lerp(0.35, 1.0, saturate(s));
+    float stutter = Hash(floor(t * 30.0) * 0.71) > 0.3 ? 1.0 : 0.35;
+    return hit * step(frac(t * 4.0) * 0.25, len) * amp * stutter;
+}
 
 float4 main(PS_INPUT i) : COLOR0
 {
+    clip(dot(i.localPos, gOutside.xyz) + gOutside.w);
     float t = gEye.w;
+    float g = TapeGlitch(t, saturate(gParams.x), gAxis.w);
+    float seed = fmod(floor(t * 24.0), 89.0) * 2.11 + 0.5;
     float cm = max(gParams.y, 1e-3);
     float nearness = saturate(gParams.x);
-    float mode = gParams.w; // 0 = fill, 1 = outline, 2 = glow ring
+    float mode = gParams.w; // 0 = fill, 1 = outline, 2 = glow ring, 3 / 4 = colour bleed red / blue
     float pulse = 0.5 + 0.5 * sin(t * 4.4);
-    // Beat: every 2 s a brighter flash, up in ~80 ms, fading over ~0.5 s
-    // (user 2026-12-01), on top of the breathing above.
-    float beatPhase = frac(t * 0.5);
-    float beat = saturate(beatPhase * 25.0) * exp(-beatPhase * 5.0);
-    // Tape flicker: a random dip ~14 times a second, deeper on the fill
-    // than on the outline (same for both eyes: one t per frame; user
-    // 2026-11-30: more apparent).
-    float h = Hash(floor(t * 14.0));
-    float flicker = 0.72 + 0.28 * h;
-    float edgeFlicker = 0.82 + 0.18 * h;
+    float3 base = gColor.rgb;
     float3 hot = gHot.rgb;
+    // The wheel's tape flicker (none with the glitch off: the item highlight);
+    // in a glitch a jump in level and the colour error per ~2.3 cm block.
+    float flicker = gAxis.w > 0.0 ? 0.88 + 0.12 * Hash(floor(t * 14.0)) : 1.0;
+    float block = floor(dot(i.localPos, gAxis.xyz) / cm / 2.3 + Hash(seed) * 4.0);
+    float level = flicker * (1.0 + 0.2 * g * Hash(block + seed));
+    float chroma = (Hash(block * 3.17 + seed) - 0.5) * 2.0 * g;
+    float3 fringe = float3(1.0, 0.18, 0.06) * max(chroma, 0.0) + float3(0.12, 0.55, 1.0) * max(-chroma, 0.0);
+    float k = gColor.a;
 
+    if (mode > 2.5)
+    {
+        // Colour bleed: the sliver the shifted outline shows past the real one.
+        float3 c = mode > 3.5 ? float3(0.12, 0.55, 1.0) : float3(1.0, 0.18, 0.06);
+        return float4(c * 0.35 * k * level, 0.0);
+    }
     if (mode > 1.5)
     {
-        // Soft orange glow round the outline (two fading rings).
-        float ga = (0.85 + 0.3 * pulse) * (1.0 + 0.9 * beat) * edgeFlicker * gColor.a;
-        return float4(gColor.rgb * ga, 0.0);
+        // Glow: the wheel's halo, smooth and breathing. Each ring (gParams.z
+        // = its place out, 0..1) steps a little down an exp falloff that
+        // reaches further out and brighter on the pulse.
+        float f = gParams.z;
+        float fall = exp(-f * 3.2 / (0.8 + 0.4 * pulse));
+        float ga = (0.85 + 0.3 * pulse) * fall * k;
+        return float4((base + fringe * 0.35) * ga * level, 0.0);
     }
     if (mode > 0.5)
     {
         // Outline: solid, hot amber, breathing.
-        float oa = (0.95 + 0.3 * pulse + 0.35 * nearness) * (1.0 + 0.7 * beat) * edgeFlicker * gColor.a;
-        float3 oc = lerp(gColor.rgb, hot, saturate(0.55 + 0.3 * nearness + 0.3 * beat));
-        return float4(oc * oa, 0.0);
+        float oa = (0.95 + 0.3 * pulse + 0.35 * nearness) * k;
+        float3 oc = lerp(base, hot, saturate(0.55 + 0.3 * nearness));
+        return float4((oc + fringe * 0.35) * oa * level, 0.0);
     }
-    // Fill: a faint body with thin scanlines across the part, rolling along
-    // it (~1.2 cm/s, user 2026-11-30: the slow drift was not noticeable).
-    float across = abs(dot(normalize(i.localNormal + 1e-6), gAxis.xyz));
-    float3 lineAxis = across > 0.7 ? gAxis2.xyz : gAxis.xyz;
-    float along = dot(i.localPos, lineAxis) / cm;
-    float scan = Lines(along * 3.0 - t * 3.6, 0.2);
-    float a = 0.07 + 0.04 * pulse + 0.12 * nearness + scan * 0.24;
-    float3 col = lerp(gColor.rgb, hot, nearness * 0.2);
-    a *= flicker * gColor.a * (0.8 + 0.6 * nearness) * (1.0 + 1.2 * beat);
+    // Fill: a faint body with thin bright scanlines, the same on every part
+    // and face (user 2026-12-12: in the part's own frame they differed):
+    // every 6 pixels on screen, across the part's long axis as it is seen
+    // (along the gun, not the view's rows), rolling slowly along it. The
+    // tape's tracking band drifts along the lines; the lines in it wobble.
+    float dl = length(i.lineDir);
+    float2 dir = dl > 1e-6 ? i.lineDir / dl : float2(0.0, 1.0);
+    float row = dot(i.vpos.xy, dir) / 6.0;
+    float bandPos = frac(t * 0.07) * 600.0 - 200.0;
+    float inBand = exp(-abs(row - bandPos) * 0.06);
+    float noiseSeed = fmod(floor(t * 30.0), 97.0) * 1.37;
+    float wobble = (Hash(floor(row) * 2.17 + noiseSeed) - 0.5) * 0.3 * inBand;
+    float scan = Lines(row - t * 3.6 + wobble, 0.25);
+    float a = 0.07 + 0.04 * pulse + 0.12 * nearness + scan * 0.24 * gHot.w;
+    float3 col = lerp(base, hot, nearness * 0.2) + fringe * 0.3;
+    a *= k * (0.8 + 0.6 * nearness) * level;
     return float4(col * a, 0.0);
 }
 )HLSL";
@@ -1015,7 +1115,6 @@ bool VrHandRendererD3D9::Draw(
     else
     {
         device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
         device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
         device->SetRenderState(D3DRS_COLORWRITEENABLE,
             maskPass ? 0u : (D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA));
@@ -1047,6 +1146,22 @@ bool VrHandRendererD3D9::Draw(
     device->SetRenderState(D3DRS_FOGENABLE, FALSE);
     device->SetTexture(0, mesh.texture);
     device->SetTexture(1, envCubemap);
+    const bool coated=hevr::stainMap && asset.sourcePath.rfind("hevr_native:",0)==0;
+    if(coated&&!triedCoat&&g_HandStateBlockDevice==device){
+        triedCoat=true;
+        std::string err,source=std::string("#define HEVR_COAT 1\n")+kPixelShaderSource;
+        CompileHlsl(device,source.c_str(),"ps_3_0",false,reinterpret_cast<void**>(&coatShader),err);
+    }
+    if(coated&&coatShader&&g_HandStateBlockDevice==device){
+        device->SetPixelShader(coatShader);
+        float coating[4]={hevr::stainAmount,0,0,0};
+        device->SetPixelShaderConstantF(5,coating,1);
+        device->SetTexture(2,hevr::stainMap);
+        device->SetSamplerState(2,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+        device->SetSamplerState(2,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+        device->SetSamplerState(2,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
+        device->SetSamplerState(2,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
+    }
     device->SetStreamSource(0, mesh.vertexBuffer, 0, sizeof(VrHandVertex));
     device->SetIndices(mesh.indexBuffer);
     device->SetVertexShaderConstantF(0, wvpRows.data(), 4);
@@ -1291,19 +1406,25 @@ bool VrHandRendererD3D9::DrawGhost(
         device->SetVertexShaderConstantF(0, wvpRows.data(), 4);
         device->SetVertexShaderConstantF(kBoneConstantStart, palette.front().v.data(), static_cast<UINT>(palette.size() * 3u));
     };
-    auto pass = [&](float inflateCm, float mode, float strength) {
+    auto pass = [&](float inflateCm, float mode, float strength, float ringPlace = 0.f) {
         const float inflate[4] = { inflateCm * params.worldUnitsPerCm, 0.f, 0.f, 0.f };
         device->SetVertexShaderConstantF(4, inflate, 1);
-        // Deep VHS orange (Blue Shift / Azure Sheep: Calhoun blue, as their
-        // HUD); brightness = fade-in * setting.
+        // Tape glitch in the vertex shader: the time; blocks along the part;
+        // nearness and the side for the colour bleed passes (modes 3 / 4).
+        const float tape[4] = { params.time, std::clamp(params.nearness, 0.f, 1.f),
+            mode > 3.5f ? -1.f : (mode > 2.5f ? 1.f : 0.f), std::clamp(params.glitch, 0.f, 1.f) };
+        device->SetVertexShaderConstantF(5, tape, 1);
+        // The weapon wheel's colours (vr_weapon_menu.cpp: amber; Blue Shift /
+        // Azure Sheep: Calhoun blue, as their HUD); brightness = fade-in * setting.
         const bool blue = bmvr::UseBlueHud();
         const float a = std::clamp(params.brightness, 0.f, 3.f) * strength;
-        const float color[4] = { blue ? 0.06f : 1.0f, blue ? 0.45f : 0.42f, blue ? 1.0f : 0.06f, a };
-        const float hot[4] = { blue ? 0.62f : 1.0f, blue ? 0.88f : 0.86f, blue ? 1.0f : 0.52f, 0.f };
+        const float color[4] = { blue ? 0.18f : 1.0f, blue ? 0.60f : 0.58f, blue ? 1.0f : 0.07f, a };
+        const float hot[4] = { blue ? 0.72f : 1.0f, blue ? 0.92f : 0.88f, blue ? 1.0f : 0.50f, 
+            std::clamp(params.scanlines, 0.f, 1.f) };
         const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params.time };
         const float p2[4] = { std::clamp(params.nearness, 0.f, 1.f),
-            params.partUnitsPerCm > 1e-3f ? params.partUnitsPerCm : 0.3937f, 0.f, mode };
-        const float axis[4] = { params.axis[0], params.axis[1], params.axis[2], 0.f };
+            params.partUnitsPerCm > 1e-3f ? params.partUnitsPerCm : 0.3937f, ringPlace, mode };
+        const float axis[4] = { params.axis[0], params.axis[1], params.axis[2], std::clamp(params.glitch, 0.f, 1.f) };
         const float axis2[4] = { params.axis2[0], params.axis2[1], params.axis2[2], 0.f };
         device->SetPixelShaderConstantF(0, color, 1);
         device->SetPixelShaderConstantF(1, eye, 1);
@@ -1311,6 +1432,8 @@ bool VrHandRendererD3D9::DrawGhost(
         device->SetPixelShaderConstantF(3, axis, 1);
         device->SetPixelShaderConstantF(4, axis2, 1);
         device->SetPixelShaderConstantF(5, hot, 1);
+        const float partVs[4] = { params.axis[0], params.axis[1], params.axis[2], p2[1] };
+        device->SetVertexShaderConstantF(6, partVs, 1);
         const HRESULT r = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, mesh.vertexCount, 0, mesh.indexCount / 3u);
         if (FAILED(r))
             hr = r;
@@ -1337,16 +1460,20 @@ bool VrHandRendererD3D9::DrawGhost(
     // One layer, split into the visible part (depth-tested, full) and the
     // covered part (no depth test, dim); the stencil op marks each pixel
     // as drawn, so the second pass only fills what the first left.
-    auto layer = [&](float inflateCm, float mode, float strength) {
+    static const float kEverywhere[4] = { 0.f, 0.f, 0.f, 1.f };
+    device->SetPixelShaderConstantF(6, kEverywhere, 1);
+    auto layer = [&](float inflateCm, float mode, float strength, float ringPlace = 0.f) {
         if (depthDim)
         {
             depth(true);
-            pass(inflateCm, mode, strength);
+            device->SetPixelShaderConstantF(6, params.outside, 1);
+            pass(inflateCm, mode, strength, ringPlace);
+            device->SetPixelShaderConstantF(6, kEverywhere, 1);
             depth(false);
-            pass(inflateCm, mode, strength * dim);
+            pass(inflateCm, mode, strength * dim, ringPlace);
         }
         else
-            pass(inflateCm, mode, strength);
+            pass(inflateCm, mode, strength, ringPlace);
     };
     if (stencil && SUCCEEDED(hr))
     {
@@ -1360,16 +1487,33 @@ bool VrHandRendererD3D9::DrawGhost(
         //    pixel once (its bit set as it is drawn).
         stencilState(D3DCMP_EQUAL, 0u, kGhostBits, kGhostOutlineBit, D3DSTENCILOP_INVERT);
         layer(params.outlineCm, 1.f, 1.f);
-        // 3. Soft glow round the outline: two wider rings, fading out, each
-        //    only where nothing is drawn yet.
+        // 3. Colour bleed (the weapon wheel's): the outline shifted to either
+        //    side, only the sliver past the real outline shows (red one side,
+        //    blue the other). None at rest (no shift: all of it is behind the
+        //    outline), faint with the hand / magazine near, more in a glitch.
         stencilState(D3DCMP_EQUAL, 0u, kGhostBits, kGhostGlowBit, D3DSTENCILOP_INVERT);
-        layer(params.outlineCm + params.glowCm * 0.45f, 2.f, 0.22f);
-        layer(params.outlineCm + params.glowCm, 2.f, 0.09f);
-        // 4. Fill: inside the silhouette, each pixel once (its bit cleared as
+        layer(params.outlineCm, 3.f, 1.f);
+        layer(params.outlineCm, 4.f, 1.f);
+        // 4. Glow round the outline, the weapon wheel's: smooth and breathing
+        //    (user 2026-12-12: not two hard rings). Eight thin rings out to
+        //    1.6x glowCm, each only where nothing is drawn yet; the shader
+        //    steps each a little down an exp falloff that swells with the
+        //    pulse, so the steps are too small to read as rings.
+        constexpr int kGlowRings = 8;
+        for (int ring = 0; ring < kGlowRings; ++ring)
+        {
+            const float place = (ring + 0.5f) / kGlowRings;
+            layer(params.outlineCm + params.glowCm * 1.6f * (ring + 1) / kGlowRings, 2.f, 0.26f, place);
+        }
+        // 5. Fill: inside the silhouette, each pixel once (its bit cleared as
         //    it is drawn), so the insides never add up.
-        stencilState(D3DCMP_EQUAL, kGhostInsideBit, kGhostInsideBit, kGhostInsideBit, D3DSTENCILOP_INVERT);
-        layer(0.f, 0.f, 1.f);
-        // 5. Leave the stencil as it was found (bits zero).
+        //    Off (params.fill): the bits are cleared below all the same.
+        if (params.fill)
+        {
+            stencilState(D3DCMP_EQUAL, kGhostInsideBit, kGhostInsideBit, kGhostInsideBit, D3DSTENCILOP_INVERT);
+            layer(0.f, 0.f, 1.f);
+        }
+        // 6. Leave the stencil as it was found (bits zero).
         depth(false);
         const HRESULT z = ZeroStencilBits(device, vp, kGhostBits);
         if (FAILED(z))
@@ -1420,4 +1564,10 @@ void VrHandRendererD3D9::OnDeviceLost()
         ReleaseMesh(mesh);
     ReleaseShared();
     SafeRelease(m_Device);
+}
+
+// For the mod's other small D3D9 passes (vr_held_water.cpp).
+bool VrCompileHlsl(IDirect3DDevice9* device, const char* source, bool vertex, void** outShader, std::string& outError)
+{
+    return CompileHlsl(device, source, vertex ? "vs_3_0" : "ps_3_0", vertex, outShader, outError);
 }

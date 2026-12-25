@@ -6,7 +6,14 @@
 #include "../util/util_shared_res.h"
 #include "../util/util_win32_compat.h"
 
+#include "L4D2VR/game.h"
+
 #include <algorithm>
+#include <atomic>
+
+// BMVR: bytes of mapped buffers behind D3D9 textures (SYSTEMMEM/SCRATCH,
+// locked render targets), logged with "DXVK memory".
+extern "C" volatile long long g_BmvrD3d9TexBufferBytes = 0;
 
 namespace dxvk {
 
@@ -71,8 +78,12 @@ namespace dxvk {
       }
 
       if (pSharedHandle && *pSharedHandle == nullptr) {
-        *pSharedHandle = m_image->sharedHandle();
-        ExportImageInfo();
+        if (m_bmvrNtHandle) {
+          *pSharedHandle = m_bmvrNtHandle;
+        } else {
+          *pSharedHandle = m_image->sharedHandle();
+          ExportImageInfo();
+        }
       }
 
       if ((m_image->info().usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0)
@@ -103,10 +114,15 @@ namespace dxvk {
 
 
   D3D9CommonTexture::~D3D9CommonTexture() {
+    if (m_bmvrBufferBytes)
+      InterlockedExchangeAdd64(&g_BmvrD3d9TexBufferBytes, -(long long)m_bmvrBufferBytes);
     if (m_size != 0)
       m_device->ChangeReportedMemory(m_size);
 
     m_device->RemoveMappedTexture(this);
+
+    if (m_bmvrNtHandle)
+      ::CloseHandle(m_bmvrNtHandle);
 
     if (m_desc.Pool == D3DPOOL_DEFAULT)
       m_device->DecrementLosableCounter();
@@ -300,6 +316,9 @@ namespace dxvk {
     if (likely(m_buffer != nullptr))
       return;
 
+    InterlockedExchangeAdd64(&g_BmvrD3d9TexBufferBytes, (long long)Size);
+    m_bmvrBufferBytes = Size;
+
     DxvkBufferCreateInfo info;
     info.size   = Size;
     info.usage  = VK_BUFFER_USAGE_TRANSFER_SRC_BIT
@@ -468,7 +487,53 @@ namespace dxvk {
     if (!CheckImageSupport(&imageInfo, imageInfo.tiling))
       return nullptr;
 
-    return m_device->GetDXVKDevice()->createImage(imageInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    Rc<DxvkImage> image = m_device->GetDXVKDevice()->createImage(imageInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+
+    // BMVR: the driver refused the KMT handle (Intel Arc on Windows, issue #44), which leaves an image
+    // nobody else can open: no headset picture, no picture from the game's new menu (two devices in this
+    // process). Drivers that accept KMT never get here.
+    if (unlikely(imageInfo.sharing.mode != DxvkSharedHandleMode::None && image != nullptr && !image->isShared())) {
+      Rc<DxvkImage> ntImage = CreateNtSharedImage(imageInfo);
+
+      if (ntImage != nullptr)
+        return ntImage;
+    }
+
+    return image;
+  }
+
+
+  Rc<DxvkImage> D3D9CommonTexture::CreateNtSharedImage(DxvkImageCreateInfo imageInfo) const {
+    static std::atomic<uint32_t> s_serial = { 0u };
+    static std::atomic<uint32_t> s_failLogs = { 0u };
+
+    const bool isExport = imageInfo.sharing.mode == DxvkSharedHandleMode::Export;
+    imageInfo.sharing.type = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+    // Left out as in the build that was tested on an Arc B580
+    imageInfo.usage &= ~VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
+
+    Rc<DxvkImage> image = m_device->GetDXVKDevice()->createImage(imageInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    HANDLE handle = image != nullptr && image->isShared() && isExport ? image->sharedHandle() : nullptr;
+
+    if (image == nullptr || !image->isShared() || (isExport && (!handle || handle == INVALID_HANDLE_VALUE))) {
+      if (s_failLogs++ < 8u)
+        Game::logMsg("Texture sharing: driver refuses KMT and NT handles (%s %ux%u format=%d)",
+          isExport ? "create" : "open", m_desc.Width, m_desc.Height, int(imageInfo.format));
+      return nullptr;
+    }
+
+    // The creator owns the handle, an opened one belongs to the texture it came from
+    if (isExport) {
+      const uint32_t serial = ++s_serial;
+      m_bmvrNtHandle = handle;
+      m_bmvrNtValue  = uint64_t(uint32_t(reinterpret_cast<uintptr_t>(handle))) | (uint64_t(serial) << 32);
+
+      if (serial == 1)
+        Game::logMsg("Texture sharing: driver refuses KMT handles, using NT handles (first: %ux%u format=%d)",
+          m_desc.Width, m_desc.Height, int(imageInfo.format));
+    }
+
+    return image;
   }
 
 

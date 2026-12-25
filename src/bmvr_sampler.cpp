@@ -12,6 +12,7 @@
 // (The first version suspended threads ~1 kHz to sample them; that paused
 // lock holders and invented contention, and its stack chains were stale.)
 #include "bmvr_sampler.h"
+#include "bmvr_session_log.h"
 #include "bmvr_flags.h"
 #include "bmvr_prof.h"
 #include "bmvr_seh.h"
@@ -712,6 +713,13 @@ namespace bmvr::sampler
                         s_intervals[n * 99 / 100], s_intervals[n - 1],
                         static_cast<int>(bmvr::g_Foveated + 0.5f), bmvr::g_FoveatedInner,
                         std::max(bmvr::g_FoveatedMid, bmvr::g_FoveatedInner), bmvr::g_FoveatedSoftEdge);
+                    // The same window for the launcher (bmvr_session.jsonl): stable field names, not the log wording.
+                    bmvr::session::Line("frames").Num("seconds", (now - s_startMs) / 1000.0, 1).Int("frames", n)
+                        .Num("on_time_pct", 100.0 * fast / n, 1).Num("on_time_ms", onTimeMs).Int("hz", refHz).Bool("hz_known", hz > 0)
+                        .Num("p50", s_intervals[n / 2]).Num("p95", s_intervals[n * 95 / 100])
+                        .Num("p99", s_intervals[n * 99 / 100]).Num("max", s_intervals[n - 1], 1)
+                        .Num("fps", 1000.0 / wall, 1).Num("render_work_ms", rr - pace).Num("render_pct", 100.0 * (rr - pace) / wall, 1)
+                        .Num("main_cpu_ms", same ? 0.0 : mm).Num("pose_wait_ms", pose);
                 }
             }
         }

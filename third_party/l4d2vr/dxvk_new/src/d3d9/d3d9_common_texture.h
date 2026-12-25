@@ -10,6 +10,8 @@
 #include "../util/util_bit.h"
 #include "../util/util_unmap.h"
 
+extern "C" volatile long long g_BmvrD3d9TexBufferBytes;
+
 namespace dxvk {
 
   class D3D9DeviceEx;
@@ -80,6 +82,13 @@ namespace dxvk {
     // BMVR: created/opened with a shared handle (new game UI layers). The
     // device reports binds of such textures (SetTexture) to the mod.
     bool m_bmvrShared = false;
+
+    // BMVR: NT handle of a shared texture, only when the driver refuses the normal KMT one
+    // (Intel Arc on Windows, issue #44). Value for the OpenXR helper = handle | serial << 32: Windows
+    // reuses handle numbers, the serial keeps the helper from taking a new texture for one it already opened.
+    mutable HANDLE   m_bmvrNtHandle = nullptr;
+    uint32_t         m_bmvrBufferBytes = 0;  // BMVR: size of m_buffer, for g_BmvrD3d9TexBufferBytes
+    mutable uint64_t m_bmvrNtValue  = 0;
 
     D3D9CommonTexture(
             D3D9DeviceEx*             pDevice,
@@ -255,6 +264,10 @@ namespace dxvk {
      * Destroys mapping and staging buffers for a given subresource
      */
     void DestroyBuffer() {
+      if (m_buffer && m_bmvrBufferBytes) {
+        InterlockedExchangeAdd64(&g_BmvrD3d9TexBufferBytes, -(long long)m_bmvrBufferBytes);
+        m_bmvrBufferBytes = 0;
+      }
       m_buffer = nullptr;
       MarkAllNeedReadback();
     }
@@ -587,6 +600,12 @@ namespace dxvk {
             VkImageUsageFlags         Usage) const;
 
     void ExportImageInfo();
+
+    /**
+     * \brief BMVR: same image, shared through an NT handle
+     * \returns nullptr if the driver refuses that too
+     */
+    Rc<DxvkImage> CreateNtSharedImage(DxvkImageCreateInfo imageInfo) const;
 
   };
 

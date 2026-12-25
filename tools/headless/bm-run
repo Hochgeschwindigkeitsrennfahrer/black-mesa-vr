@@ -15,14 +15,19 @@
 #      Every mode unlocks a locked desktop first (see below).
 #      BMVR_LAVAPIPE (dir with a 32-bit lavapipe ICD; crashes on map load since 2026-10-12)
 #      BMVR_DISPLAY (:78)  BMVR_SCREEN  BMVR_W/BMVR_H (window, default 1920x1080 = the player's own setup)
-#      BMVR_NEWUI=1 (no -oldgameui)
+#      BMVR_OLDUI=1 (-oldgameui; default = the game's new UI, what players use. The new UI has its own D3D9 device + thread)
 #      BMVR_DLLOVERRIDES (WINEDLLOVERRIDES for the game; default d3d9=n,b, empty = unset)
+#      BMVR_HEAP_ARGS="..." (extra heap options, e.g. the old README's "-heapsize 524288 -processheap" for an
+#      address-space A/B; default none, as players run since 2026-12-20)
 #      BMVR_REAL_ARGS=1 (exactly the player's launch arguments: no -w/-h/-noborder/-nosound; the size comes from videoconfig)
 #      BMVR_PUT="src:game/relative/dst ..." (extra files for the run, e.g. a test cfg to +exec; never in the real folder)
 #      BMVR_PUTMOD="src:mod/relative/dst ..." (same, into the -game mod folder, e.g. a save: save/x.sav)
 #      BMVR_KEEP_UPPER=1 (keep the overlay's written files, e.g. to read a save the run made)
 #      BMVR_HIDE="bshift ..." (hide these entries next to bms.exe for the run, e.g. a mod's game link)
 #      -game 'Z:\...\<mod>' (an addon by its own folder, e.g. in the workshop: overlaid like a linked mod)
+#      BMVR_AUTOCONFIG=<n> (AutoConfigVersion the tested build expects: stable 26768221 = 13, beta 27526170 = 14;
+#       another number in videoconfig.cfg makes the game reset its video settings)
+#      BMVR_GAME_LOWER=<dir> (run another copy of the game, e.g. an older Steam build: it appears at the normal path)
 set -euo pipefail
 out=$(realpath -m "$1"); shift
 STEAM=~/.local/share/Steam
@@ -32,6 +37,8 @@ SLR="$STEAM/steamapps/common/SteamLinuxRuntime_4"
 DLLS=(d3d9.dll bin/d3d9.dll bin/thirdparty/dxvk-windows-x86/d3d9.dll)
 : "${BMVR_PREFIX:?prefix copy}"
 [[ -d $BMVR_PREFIX/pfx ]] || { echo "no prefix copy at $BMVR_PREFIX" >&2; exit 1; }
+[[ -z ${BMVR_GAME_LOWER:-} || -f $BMVR_GAME_LOWER/bms.exe ]] || { echo "no game in BMVR_GAME_LOWER=$BMVR_GAME_LOWER" >&2; exit 1; }
+[[ ${BMVR_GAME_LOWER:-} != *[:,]* ]] || { echo "BMVR_GAME_LOWER: no ':' or ',' in the path (overlayfs options)" >&2; exit 1; }
 pgrep -x bms.exe >/dev/null && { echo "Black Mesa is already running" >&2; exit 1; }
 pgrep -x vrserver >/dev/null && { echo "SteamVR is running; not testing next to it" >&2; exit 1; }
 mkdir -p "$out"
@@ -107,12 +114,16 @@ else
 	for f in "${DLLS[@]}"; do put "$dll" "$f"; done
 	echo "test DLL $(sha256sum < "$dll" | cut -c1-12) in overlay $(date +%T)" > "$out/run.log"
 fi
+if [[ -n ${BMVR_GAME_LOWER:-} ]]; then echo "game files from $BMVR_GAME_LOWER" >> "$out/run.log"; fi
 profile=${BMVR_SETTINGS:-$([[ -n ${BMVR_FLAT:-} ]] && echo flat || echo vr)}
 if [[ $profile != live ]]; then
 	pdir=$GAME/.bmvr-settings/$profile
 	[[ -f $pdir/config.cfg && -f $pdir/videoconfig.cfg ]] || { echo "no settings profile $pdir" >&2; exit 1; }
 	put "$pdir/videoconfig.cfg" bms/videoconfig.cfg
 	put "$pdir/config.cfg" bms/cfg/config.cfg
+	if [[ -n ${BMVR_AUTOCONFIG:-} ]]; then
+		sed -i "s/\(\"AutoConfigVersion\"[[:space:]]*\"\)[0-9]*\"/\1$BMVR_AUTOCONFIG\"/" "$upper/bms/videoconfig.cfg"
+	fi
 	if [[ $GAMEDIR != bms && -z ${BMVR_FLAT:-} ]]; then
 		putmod "$pdir/videoconfig.cfg" videoconfig.cfg
 		putmod "$pdir/config.cfg" cfg/config.cfg
@@ -201,6 +212,12 @@ fi
 export VR_PATHREG_OVERRIDE=/nonexistent/openvrpaths.vrpath XR_RUNTIME_JSON=/nonexistent/openxr.json
 export SDL_AUDIODRIVER=dummy PULSE_SERVER=/nonexistent ALSA_CONFIG_PATH=/nonexistent
 export DXVK_LOG_PATH="Z:${out//\//\\}" DXVK_STATE_CACHE=0 DXVK_LOG_LEVEL=${DXVK_LOG_LEVEL:-warn}
+# BMVR_STATE_CACHE=<bms.dxvk-cache>: run with a COPY of that DXVK state cache (real sessions use Steam's
+# shadercache/362890/DXVK_state_cache/bms.dxvk-cache; its pipelines cost 32-bit address space).
+if [[ -n ${BMVR_STATE_CACHE:-} ]]; then
+	mkdir -p "$out/statecache" && cp "$BMVR_STATE_CACHE" "$out/statecache/bms.dxvk-cache"
+	export DXVK_STATE_CACHE=1 DXVK_STATE_CACHE_PATH="Z:${out//\//\\}\\statecache"
+fi
 [[ -n ${BMVR_PROTON_LOG:-} ]] && export PROTON_LOG=1 PROTON_LOG_DIR="$out" WINEDEBUG=${WINEDEBUG:-+seh,+loaddll}
 export STEAM_COMPAT_CLIENT_INSTALL_PATH=$STEAM STEAM_COMPAT_DATA_PATH=$BMVR_PREFIX STEAM_COMPAT_INSTALL_PATH=$GAME
 export STEAM_COMPAT_APP_ID=362890 SteamAppId=362890 SteamGameId=362890
@@ -212,14 +229,17 @@ export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
 if [[ -n ${BMVR_DLLOVERRIDES-d3d9=n,b} ]]; then export WINEDLLOVERRIDES="${BMVR_DLLOVERRIDES-d3d9=n,b}"; else unset WINEDLLOVERRIDES; fi
 export BMVR_TESTDIR="Z:${out//\//\\}"
 
-# BMVR_NEWUI=1: Black Mesa's new (QML) game UI instead of -oldgameui
-ui_arg=-oldgameui
-[[ -n ${BMVR_NEWUI:-} ]] && ui_arg=
+# Default: Black Mesa's new (QML) game UI, as the players run it. BMVR_OLDUI=1: -oldgameui. Until 2026-12-17 the
+# old UI was the default, which hid a hang that needed the new UI's own D3D9 device.
+ui_arg=
+[[ -n ${BMVR_OLDUI:-} ]] && ui_arg=-oldgameui
 
+heap_args=()
+[[ -v BMVR_HEAP_ARGS ]] && read -r -a heap_args <<<"$BMVR_HEAP_ARGS"
 if [[ -n ${BMVR_REAL_ARGS:-} ]]; then
-	launch_args=(-steam -heapsize 524288 -processheap -high -novid -windowed $ui_arg -enabledxvk)
+	launch_args=(-steam "${heap_args[@]}" -high -novid -windowed $ui_arg -enabledxvk)
 else
-	launch_args=(-steam -heapsize 524288 -processheap -novid -windowed -noborder $ui_arg -enabledxvk -nosound -w "$W" -h "$H")
+	launch_args=(-steam "${heap_args[@]}" -novid -windowed -noborder $ui_arg -enabledxvk -nosound -w "$W" -h "$H")
 fi
 # Start the game WITH the profile's settings: some are read only once at startup (nr_lights_quality picks the G-buffer
 # layout), and the game takes config.cfg from Steam Cloud = the live mode's settings; the later bmvr_local exec
@@ -255,7 +275,7 @@ fi
 # the real uid, because Wine and Steam refuse to run as root.
 ns_setup='
 	game=$1 upper=$2 work=$3 uid=$4 gid=$5 modreal=$6 modupper=$7 nrm=$8; shift 8
-	mount -t overlay overlay -o "lowerdir=$game,upperdir=$upper,workdir=$work,userxattr" "$game" || exit 90
+	mount -t overlay overlay -o "lowerdir=${BMVR_GAME_LOWER:-$game},upperdir=$upper,workdir=$work,userxattr" "$game" || exit 90
 	if [ -n "$modreal" ]; then
 		mount -t overlay overlay -o "lowerdir=$modreal,upperdir=$modupper,workdir=$modupper/../mod-work,userxattr" "$modreal" || exit 91
 	fi

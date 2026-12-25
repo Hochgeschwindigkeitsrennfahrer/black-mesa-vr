@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <iostream>
 #include "MinHook.h"
 
@@ -94,6 +95,7 @@ typedef void(__thiscall* tDrawFilledRect)(void* thisptr, int x0, int y0, int x1,
 typedef void(__thiscall* tDrawTexturedRect)(void* thisptr, int x0, int y0, int x1, int y1);
 typedef void(__thiscall* tPanelSetSize)(void* thisptr, unsigned int vpanel, int wide, int tall);
 typedef float(__thiscall* tGetViewModelFOV)(void* thisptr);
+typedef void(__thiscall* tDrawViewModelList)(void* thisptr, void* list, int flags);
 typedef BOOL(WINAPI* tGetCursorPos)(LPPOINT point);
 typedef BOOL(WINAPI* tSetCursorPos)(int x, int y);
 typedef void(__thiscall* tEndFrame)(void* thisptr);
@@ -104,11 +106,14 @@ typedef void(__thiscall* tBmFlashlightUpdate)(void* thisptr, Vector* pos, void* 
 typedef Vector*(__thiscall* tWeaponShootPosition)(void* thisptr, Vector* out);
 typedef void(__thiscall* tGrabSetTarget)(void* thisptr, Vector* pos, QAngle* ang);
 typedef void(__thiscall* tPlayerUse)(void* thisptr);
+typedef int(__thiscall* tObjectCaps)(void* thisptr);
 typedef void(__thiscall* tGetShootAngles)(void* thisptr, QAngle* out);
 typedef void*(__cdecl* tGrenadeCreate)(int type, Vector* velocity, void* angImpulse, void* owner, void* thrower, int mode);
 typedef bool(__cdecl* tGrenadeThrowPosition)(void* grenade, Vector* pos, QAngle* ang, void* owner);
 typedef void(__fastcall* tSnarkThrow)(void* weapon, void* edx, void* owner, float fspeed, float uspeed);
 typedef bool(__fastcall* tShouldSwitchWeapon)(void* rules, void* edx, void* player, void* weapon);
+typedef bool(__fastcall* tWeaponCanSwitchTo)(void* player, void* edx, void* weapon);
+typedef bool(__fastcall* tSwitchToNextBestWeapon)(void* player, void* edx, void* current);
 typedef void(__thiscall* tSetAbsVelocity)(void* entity, const Vector* velocity);
 typedef void*(__cdecl* tProjectileCreate)(int type, Vector* target, float speed, void* owner, void* thrower);
 typedef int(__thiscall* tGetAttachmentVec)(void* thisptr, int number, Vector* origin, QAngle* angles);
@@ -118,6 +123,10 @@ typedef void(__thiscall* tTauBeamView)(void* thisptr, Vector* startEnd, void* a2
 typedef void(__thiscall* tTauBeamWorld)(void* thisptr, Vector* impact, Vector* normal, float width);
 typedef void(__thiscall* tTauBeamFireTrace)(void* thisptr);
 typedef void(__thiscall* tGluonImpactTrace)(void* thisptr, void* player, CGameTrace* trace);
+// BM weapons' shared bullet routine (Offsets::kBmBulletFire_Server / _Client): this = shooter.
+typedef void*(__thiscall* tBmBulletFire)(void* thisptr, void* a1, void* angles, int weaponId, int attack, int a5);
+// BM weapons' WeaponSound(type, soundtime, extra) (Offsets::kBmWeaponSound_Client / _Server): this = weapon.
+typedef void(__thiscall* tBmWeaponSound)(void* thisptr, int type, float soundtime, int extra);
 typedef void(__thiscall* tGluonBeamUpdate)(void* thisptr);
 typedef void(__thiscall* tGluonBeamFxSet)(void* thisptr, void* viewmodel, Vector* start, Vector* mid, Vector* end);
 typedef int(__thiscall* tGluonBeamFxDraw)(void* thisptr, unsigned flags);
@@ -190,6 +199,7 @@ public:
     static inline Hook<tDrawTexturedRect> hkDrawTexturedRect;
     static inline Hook<tPanelSetSize> hkPanelSetSize;
     static inline Hook<tGetViewModelFOV> hkGetViewModelFOV;
+    static inline Hook<tDrawViewModelList> hkDrawViewModelList;
     static inline Hook<tGetCursorPos> hkGetCursorPos;
     static inline Hook<tSetCursorPos> hkSetCursorPos;
     static inline Hook<tEndFrame> hkEndFrame;
@@ -203,13 +213,22 @@ public:
     static inline Hook<tWeaponShootPosition> hkServerBmShootSource;
     static inline Hook<tGrabSetTarget> hkGrabSetTarget;
     static inline Hook<tPlayerUse> hkPlayerUse;
+    static inline Hook<tPlayerUse> hkBmPlayerUse;   // CBlackMesaPlayer::PlayerUse (the one the game runs)
+    static inline Hook<tObjectCaps> hkButtonObjectCaps;
+    static inline Hook<tObjectCaps> hkMomentaryObjectCaps;
+    static inline Hook<tObjectCaps> hkPropDoorObjectCaps;
+    static inline Hook<tObjectCaps> hkBrushDoorObjectCaps;
     static inline Hook<tGetShootAngles> hkGetShootAngles;
     static inline Hook<tGetShootAngles> hkClientGetShootAngles;
     static inline Hook<tGrenadeCreate> hkGrenadeCreate;
     static inline Hook<tGrenadeThrowPosition> hkGrenadeThrowPosition;
     static inline Hook<tSnarkThrow> hkSnarkThrow;
     static inline Hook<tShouldSwitchWeapon> hkShouldSwitchWeapon;
+    static inline Hook<tWeaponCanSwitchTo> hkWeaponCanSwitchTo;
+    static inline Hook<tSwitchToNextBestWeapon> hkSwitchToNextBestWeapon;
     static inline Hook<tGrenadeThrowPosition> hkSnarkPlace;
+    static inline Hook<void(__thiscall*)(void*, void*)> hkPickupTouch;
+    static inline Hook<void(__thiscall*)(void*, void*)> hkWeaponTouch;
     static inline Hook<tProjectileCreate> hkProjectileCreate;
     static inline Hook<tGetAttachmentVec> hkGetAttachmentVec;
     static inline Hook<tFormatViewModelAttachment> hkFormatViewModelAttachment;
@@ -218,6 +237,10 @@ public:
     static inline Hook<tTauBeamWorld> hkTauBeamWorld;
     static inline Hook<tTauBeamFireTrace> hkTauBeamFireTrace;
     static inline Hook<tGluonImpactTrace> hkGluonImpactTrace;
+    static inline Hook<tBmBulletFire> hkBmBulletFireServer;
+    static inline Hook<tBmBulletFire> hkBmBulletFireClient;
+    static inline Hook<tBmWeaponSound> hkBmWeaponSoundClient;
+    static inline Hook<tBmWeaponSound> hkBmWeaponSoundServer;
     static inline Hook<tGluonBeamUpdate> hkGluonBeamUpdate;
     static inline Hook<tGluonBeamFxSet> hkGluonBeamFxSet;
     static inline Hook<tGluonBeamFxDraw> hkGluonBeamFxDraw;
@@ -288,6 +311,7 @@ public:
     static void __fastcall dDrawTexturedRect(void* ecx, void* edx, int x0, int y0, int x1, int y1);
     static void __fastcall dPanelSetSize(void* ecx, void* edx, unsigned int vpanel, int wide, int tall);
     static float __fastcall dGetViewModelFOV(void* ecx, void* edx);
+    static void __fastcall dDrawViewModelList(void* ecx, void* edx, void* list, int flags);
     static BOOL WINAPI dGetCursorPos(LPPOINT point);
     static BOOL WINAPI dSetCursorPos(int x, int y);
     static void __fastcall dEndFrame(void* ecx, void* edx);
@@ -300,18 +324,48 @@ public:
     static Vector* __fastcall dServerBmShootSource(void* ecx, void* edx, Vector* out);
     static void __fastcall dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle* ang);
     static void __fastcall dPlayerUse(void* ecx, void* edx);
+    static void __fastcall dBmPlayerUse(void* ecx, void* edx);
+    static void PlayerUseAround(void* ecx, tPlayerUse original);
+    // The player uses a server entity (its "Use" input). useType: 0 off, 1 on, 3 toggle. False = not possible here.
+    static bool ServerUse(void* player, void* ent, int useType);
+    static int __fastcall dButtonObjectCaps(void* ecx, void* edx);
+    static int __fastcall dMomentaryObjectCaps(void* ecx, void* edx);
+    static int __fastcall dPropDoorObjectCaps(void* ecx, void* edx);
+    static int __fastcall dBrushDoorObjectCaps(void* ecx, void* edx);
     static void __fastcall dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, void* player, Vector* fwd, Vector* right, Vector* up);
     static void __fastcall dGetShootAngles(void* ecx, void* edx, QAngle* out);
     static void __fastcall dClientGetShootAngles(void* ecx, void* edx, QAngle* out);
     static void* __cdecl dGrenadeCreate(int type, Vector* velocity, void* angImpulse, void* owner, void* thrower, int mode);
     static void __fastcall dSnarkThrow(void* weapon, void* edx, void* owner, float fspeed, float uspeed);
+    static void __fastcall dPickupTouch(void* item, void* edx, void* other);
+    static void __fastcall dWeaponTouch(void* weapon, void* edx, void* other);
     static bool __cdecl dSnarkPlace(void* snark, Vector* pos, QAngle* ang, void* owner);
     static bool __fastcall dShouldSwitchWeapon(void* rules, void* edx, void* player, void* weapon);
+    static bool __fastcall dSwitchToNextBestWeapon(void* player, void* edx, void* current);
+    // GetTickCount of the last empty auto-switch refused for an exhaustible weapon (RPG, frag,
+    // snark, tripmine, satchel; repeats every frame while it stays empty). Server -> VR thread:
+    // VR::UpdateEmptyAutoSwitch puts the hands empty for the throwables.
+    static inline std::atomic<unsigned long> s_EmptySwitchRefusedTick{ 0 };
+    static inline std::atomic<void*> s_EmptySwitchRefusedWeapon{ nullptr };   // server weapon refused
+    // VR -> server: the RPG's last rocket left the tube (GetTickCount); the next refused RPG switch
+    // plays "ammo depleted" then, like the guns' last shot, not when the last rocket left the reserve.
+    static inline std::atomic<unsigned long> s_RpgLastRocketFiredTick{ 0 };
     // One-byte auto-switch toggles (AutoSwitchEmpty / AutoSwitchPickup); called per CreateMove.
     static void ApplyAutoSwitchPatches();
     static inline bool s_AutoSwitchSitesTried = false;
     static inline unsigned char* s_AutoSwitchEmptyInsn = nullptr;
     static inline unsigned char* s_AutoSwitchEquipInsn = nullptr;
+    // Guns with no ammo at all can be drawn when the player picks them (AutoSwitchEmpty off only:
+    // with it on the game would switch straight away again).
+    static bool __fastcall dWeaponCanSwitchTo(void* player, void* edx, void* weapon);
+    static bool CanDrawEmptyGuns();
+    static void RequestWeapon(int entityIndex);   // the weapon the player asked for (CreateMove)
+    static inline std::atomic<int> s_RequestedWeapon{ 0 };
+    static inline std::atomic<unsigned long> s_RequestedWeaponTick{ 0 };
+    static inline unsigned char* s_CanSwitchAmmoInsn = nullptr;
+    static inline unsigned char* s_DeployAmmoInsn = nullptr;
+    static inline unsigned char* s_ShotgunHevPushInsn = nullptr;   // permanent `jmp` over the game's HEV call
+    static inline bool s_ShotgunHevSkipped = false;
     static bool __cdecl dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* ang, void* owner);
     static void* __cdecl dProjectileCreate(int type, Vector* target, float speed, void* owner, void* thrower);
     static int __fastcall dGetAttachmentVec(void* ecx, void* edx, int number, Vector* origin, QAngle* angles);
@@ -321,6 +375,10 @@ public:
     static void __fastcall dTauBeamWorld(void* ecx, void* edx, Vector* impact, Vector* normal, float width);
     static void __fastcall dTauBeamFireTrace(void* ecx, void* edx);
     static void __fastcall dGluonImpactTrace(void* ecx, void* edx, void* player, CGameTrace* trace);
+    static void* __fastcall dBmBulletFireServer(void* ecx, void* edx, void* a1, void* angles, int weaponId, int attack, int a5);
+    static void* __fastcall dBmBulletFireClient(void* ecx, void* edx, void* a1, void* angles, int weaponId, int attack, int a5);
+    static void __fastcall dBmWeaponSoundClient(void* ecx, void* edx, int type, float soundtime, int extra);
+    static void __fastcall dBmWeaponSoundServer(void* ecx, void* edx, int type, float soundtime, int extra);
     static void __fastcall dGluonBeamUpdate(void* ecx, void* edx);
     static void __fastcall dGluonBeamFxSet(void* ecx, void* edx, void* viewmodel, Vector* start, Vector* mid, Vector* end);
     static int __fastcall dGluonBeamFxDraw(void* ecx, void* edx, unsigned flags);

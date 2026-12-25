@@ -7,10 +7,15 @@
 #include <string>
 
 struct IDirect3DDevice9;
+namespace hevr { struct Input; }
 
 // Game thread: sample GetLightForPoint at a hand (0 left, 1 right) for the
 // glove shading; the draw path (material thread) only reads the cache.
 void VrHands_UpdatePalmLight(int hand, const Vector& pos);
+
+// World -> clip of an eye (row by row), the matrix DrawForEye draws the gloves with.
+void VrHands_EyeMatrixRows(int stereoEye, const Vector& eyeOrigin, const Vector& viewAngles, float horizontalFovDegrees,
+    float aspectRatio, float zNear, float zFar, float rows[16]);
 
 // Ladder rung wrap applied to the glove drawn this eye (0 left, 1 right; set
 // by BmVrGloves::DrawForEye, read by the wrist HUD drawn after it): a world
@@ -42,6 +47,9 @@ extern VrGloveRungXform g_VrGloveRungXform[2];
 // hand on a bolt): the hand HUD rides it (user 2026-12-02: it stayed at the
 // controller while racking). Right-handed mode only; includes the rung turn.
 extern VrGloveRungXform g_VrOffHandHudXform;
+// Each hand as drawn this eye (0 = the off hand, 1 = the gun hand; the gun's own hand, the game's or the glove) against
+// the empty hand at its controller: what a controller lying in the drawn hand takes (vr_world_hints.cpp).
+extern VrGloveRungXform g_VrHandOnController[2];
 
 // BM hybrid gloves: L4D2VR GLB + summary-curl mechanism only.
 // No ValveBiped VM-pose, magazine interaction, or world-model pose relay.
@@ -77,13 +85,14 @@ public:
         const QAngle& rightAngles,
         float zNear,
         float zFar,
-        bool overlayNoDepth = false);
+        bool overlayNoDepth = false,
+        const hevr::Input* nativeBody = nullptr, bool bodySceneDepth = false);
 
     bool AssetsReady() const;
     bool HasBareHands() const;
     bool Failed() const;
     const std::string& FailureReason() const;
-    bool WarmupGpu(IDirect3DDevice9* device);
+    bool WarmupGpu(IDirect3DDevice9* device, const hevr::Input* nativeBody = nullptr);
 
 private:
     struct Impl;
