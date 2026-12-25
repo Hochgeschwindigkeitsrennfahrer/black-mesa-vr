@@ -2,11 +2,13 @@
 
 #include "game.h"
 #include "openxr_bridge_protocol.h"
+#include "vr_button_map.h"
 
 #include <Windows.h>
 #include <wincodec.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -370,6 +372,7 @@ namespace
         float p[3][3];
         float uv[3][2];
         int tex = -1;
+        int part = -1;   // button, -1 = body
     };
 
     struct Mesh
@@ -501,6 +504,7 @@ namespace
                         }
                     }
                     t.tex = tex;
+                    t.part = part;
                     m.tris.push_back(t);
                 }
             }
@@ -701,8 +705,75 @@ namespace
         }
     }
 
+    // The hologram mesh: grip space, vertices at the same spot shared (per
+    // part), normals the mean of the faces around them weighted by their area.
+    template <class ToGrip>
+    void BuildHolo(const Mesh& m, const ToGrip& toGrip, bmvr::ctlmodel::HoloMesh& out)
+    {
+        using Vert = bmvr::ctlmodel::HoloMesh::Vert;
+        std::map<std::array<int, 4>, uint32_t> at;
+        for (int part = -1; part < kPartCount; ++part)
+        {
+            const uint32_t first = static_cast<uint32_t>(out.indices.size());
+            const size_t firstVert = out.verts.size();
+            for (const Tri& t : m.tris)
+            {
+                if (t.part != part)
+                    continue;
+                float p[3][3];
+                uint32_t idx[3];
+                for (int c = 0; c < 3; ++c)
+                {
+                    toGrip(t.p[c], p[c]);
+                    // 0.05 mm cells: the same corner, written once per face or component.
+                    const std::array<int, 4> key = { part, static_cast<int>(std::lround(p[c][0] * 20000.f)),
+                        static_cast<int>(std::lround(p[c][1] * 20000.f)), static_cast<int>(std::lround(p[c][2] * 20000.f)) };
+                    const auto added = at.emplace(key, static_cast<uint32_t>(out.verts.size()));
+                    if (added.second)
+                        out.verts.push_back(Vert{ { p[c][0], p[c][1], p[c][2] }, {} });
+                    idx[c] = added.first->second;
+                }
+                if (idx[0] == idx[1] || idx[1] == idx[2] || idx[2] == idx[0])
+                    continue;
+                float a[3], b[3], n[3];
+                for (int d = 0; d < 3; ++d)
+                {
+                    a[d] = p[1][d] - p[0][d];
+                    b[d] = p[2][d] - p[0][d];
+                }
+                Cross(a, b, n);
+                for (const uint32_t i : idx)
+                {
+                    out.indices.push_back(i);
+                    for (int d = 0; d < 3; ++d)
+                        out.verts[i].n[d] += n[d];
+                }
+            }
+            if (part >= 0)
+            {
+                out.first[part] = first;
+                out.count[part] = static_cast<uint32_t>(out.indices.size()) - first;
+                float mn[3] = { 1e9f, 1e9f, 1e9f }, mx[3] = { -1e9f, -1e9f, -1e9f }, diag = 0.f;
+                for (size_t v = firstVert; v < out.verts.size(); ++v)
+                    for (int d = 0; d < 3; ++d)
+                    {
+                        mn[d] = (std::min)(mn[d], out.verts[v].p[d]);
+                        mx[d] = (std::max)(mx[d], out.verts[v].p[d]);
+                    }
+                for (int d = 0; d < 3 && out.count[part]; ++d)
+                {
+                    out.centre[part][d] = (mn[d] + mx[d]) * 0.5f;
+                    diag += (mx[d] - mn[d]) * (mx[d] - mn[d]);
+                }
+                out.radius[part] = 0.42f * std::sqrt(diag);
+            }
+        }
+        for (Vert& v : out.verts)
+            Normalize(v.n);
+    }
+
     bool LoadHand(const std::vector<fs::path>& roots, const std::vector<std::string>& names, int hand,
-        int picW, int picH, bmvr::ctlmodel::HandModel& hm)
+        bmvr::ctlmodel::HandModel& hm)
     {
         std::error_code ec;
         for (const std::string& name : names)
@@ -751,9 +822,12 @@ namespace
 
                 hm.name = name;
                 // OpenXR grip pose = device pose * openxr_grip (SteamVR); points
-                // in grip space = R^T (p - origin).
+                // in grip space = R^T (p - origin). Models without it (Index,
+                // Vive wands) have the older "handgrip", which is within 1 cm
+                // and 15 deg of it on the Touch models that have both.
                 float gripOrigin[3] = {}, gripRot[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
-                if (const JVal* g = comps->get("openxr_grip"))
+                const char* gripName = comps->get("openxr_grip") ? "openxr_grip" : "handgrip";
+                if (const JVal* g = comps->get(gripName))
                     if (const JVal* local = g->get("component_local"))
                     {
                         float deg[3] = {};
@@ -789,11 +863,12 @@ namespace
                 for (int d = 0; d < 3; ++d)
                     hm.deviceCenter[d] = (mn[d] + mx[d]) * 0.5f;
                 toGrip(hm.deviceCenter, hm.gripCenter);
-                RenderPicture(mesh, hand, picW, picH, hm);
+                RenderPicture(mesh, hand, bmvr::ctlmodel::kPictureW, bmvr::ctlmodel::kPictureH, hm);
+                BuildHolo(mesh, toGrip, hm.holo);
                 hm.ok = !hm.picture.px.empty();
-                Game::logMsg("Controller model %s: %s, %zu triangles, %zu textures, grip %s, parts%s%s%s%s%s%s%s%s%s",
-                    hand ? "right" : "left", dir.string().c_str(), mesh.tris.size(), mesh.textures.size(),
-                    hm.gripKnown ? "openxr_grip" : "device origin",
+                Game::logMsg("Controller model %s: %s, %zu triangles, %zu textures, hologram %zu vertices, grip %s, parts%s%s%s%s%s%s%s%s%s",
+                    hand ? "right" : "left", dir.string().c_str(), mesh.tris.size(), mesh.textures.size(), hm.holo.verts.size(),
+                    hm.gripKnown ? gripName : "device origin",
                     hm.has[0] ? " trigger" : "", hm.has[1] ? " grip" : "", hm.has[2] ? " face1" : "",
                     hm.has[3] ? " face2" : "", hm.has[4] ? " stick" : "", hm.has[5] ? " menu" : "",
                     hm.has[6] ? " face3" : "", hm.has[7] ? " face4" : "", hm.has[8] ? " bumper" : "");
@@ -806,12 +881,30 @@ namespace
     std::shared_ptr<const bmvr::ctlmodel::Models> g_Current;
     std::string g_RequestedKey;
     std::atomic<int> g_Generation{ 0 };
+    std::atomic<int> g_Loads{ 0 };       // running
 }
 
-void bmvr::ctlmodel::Request(uint32_t family, const char* systemName, int picW, int picH)
+int bmvr::ctlmodel::PartOf(uint32_t family, int hand, BindInput input)
+{
+    // Steam Frame left hand: the four D-pad directions are one mesh.
+    const bool dpad = hand == 0 && family == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME;
+    switch (input)
+    {
+    case BindInput::Trigger: return kTrigger;
+    case BindInput::Grip: return kGrip;
+    case BindInput::Face1: return kFace1;
+    case BindInput::Face2: return dpad ? kFace1 : kFace2;
+    case BindInput::Face3: return dpad ? kFace1 : kFace3;
+    case BindInput::Face4: return dpad ? kFace1 : kFace4;
+    case BindInput::Bumper: return kBumper;
+    default: return kStick;
+    }
+}
+
+void bmvr::ctlmodel::Request(uint32_t family, const char* systemName)
 {
     char key[160]{};
-    _snprintf(key, sizeof(key) - 1, "%u|%s|%dx%d", family, systemName ? systemName : "", picW, picH);
+    _snprintf(key, sizeof(key) - 1, "%u|%s", family, systemName ? systemName : "");
     {
         std::lock_guard<std::mutex> lock(g_Lock);
         if (g_RequestedKey == key)
@@ -825,7 +918,8 @@ void bmvr::ctlmodel::Request(uint32_t family, const char* systemName, int picW, 
     }
     const std::string sys = systemName ? systemName : "";
     const std::string k = key;
-    std::thread([family, sys, k, picW, picH]() {
+    ++g_Loads;
+    std::thread([family, sys, k]() {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         const DWORD t0 = GetTickCount();
         auto models = std::make_shared<Models>();
@@ -837,7 +931,7 @@ void bmvr::ctlmodel::Request(uint32_t family, const char* systemName, int picW, 
             const std::vector<std::string> names = Candidates(family, sys.c_str(), hand);
             if (names.empty())
                 continue;
-            if (LoadHand(roots, names, hand, picW, picH, models->hand[hand]))
+            if (LoadHand(roots, names, hand, models->hand[hand]))
                 any = true;
             else
                 Game::logMsg("Controller model %s: none of %zu names found in %zu folders (family %s, system \"%s\")",
@@ -853,10 +947,13 @@ void bmvr::ctlmodel::Request(uint32_t family, const char* systemName, int picW, 
                 ++g_Generation;
             }
         }
+        --g_Loads;
         if (SUCCEEDED(co))
             CoUninitialize();
     }).detach();
 }
+
+bool bmvr::ctlmodel::Loading() { return g_Loads.load(std::memory_order_acquire) > 0; }
 
 bool bmvr::ctlmodel::FindModelDir(uint32_t family, const char* systemName, int hand, std::string& dir)
 {

@@ -69,6 +69,8 @@ set(BMVR_SOURCES
   src/vr_grab_zones.cpp
   src/bmvr_crashinfo.cpp
   src/vr_weapon_menu.cpp
+  src/vr_holo_look.cpp
+  src/vr_world_hints.cpp
   src/vr_haptics.cpp
   src/vr_settings_panel.cpp
   src/vr_hands.cpp

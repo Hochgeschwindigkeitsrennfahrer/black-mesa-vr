@@ -543,6 +543,7 @@ namespace bmvr
     // (1.6 u at 2.3 u/frame); off + the per-frame snapshot kept gun, HUD,
     // laser and cuff cap on the same frame for hand steps and walking.
     float g_SyncProbeEyes = 0.f;
+    float g_TestHint = 0.f;
     float g_TramTrace = 0.f;
     float g_HoldTrace = 0.f;
     bool g_SkyWaterPerEye = true;

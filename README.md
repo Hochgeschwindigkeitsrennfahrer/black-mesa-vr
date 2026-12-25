@@ -93,8 +93,9 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 - **Health, suit and ammo on your hands**, an ammo counter on the weapon (with health next to it while both hands hold
   the gun), and a **short red flash over the view when
   you get hit**. HUD style **Standard** or **Compact**, sizes and placement: Hands & Weapons > HUD.
-- **Usage hints:** short messages the first times you carry a prop or take a mounted gun, naming your own alt-fire
-  button, and when a reload step is missing ("PUMP IT"). General tab > Usage hints.
+- **Usage hints:** a small hologram by your hand the first times you carry a prop, take a mounted gun or miss a reload
+  step ("PUMP IT"), with a line to the button on a see-through model of your own controller and a path to where the
+  hand has to go. It goes once you have done the step. General tab > Usage hints.
 - **Aim marker and laser:** one preset: off, a red dot only on guns without sights (tau, gluon, crossbow; default), a red dot on every gun, or a red dot with a laser beam. Dot and beam glow in the world itself: water reflects them, and haze and dust light up in the beam.
 - **Flashlight** on the right grip, optionally in the left hand or on the left Square/X button.
 - Snap or smooth turning, crouch while held or toggle, sprint toggle, recenter. Cutscene cameras can take your view

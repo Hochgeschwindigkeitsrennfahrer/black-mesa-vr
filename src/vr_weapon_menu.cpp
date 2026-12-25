@@ -3,6 +3,7 @@
 #include "in_buttons.h"
 #include "bmvr_flags.h"
 #include "bmvr_gamefiles.h"
+#include "vr_holo_look.h"
 #include "vr_hud_icons.h"
 #include "vr_mag_reload.h"
 #include "hooks.h"
@@ -19,7 +20,6 @@
 #include <thread>
 #include <vector>
 #include <d3d9.h>
-#include <d3dcompiler.h>
 #include "bmvr_seh.h"
 
 namespace
@@ -47,6 +47,8 @@ namespace
     // ~1.64R tall, which leaves a gutter like the sketch (close, not touching).
     constexpr float kHexSize = (2.f * kRadiusHu) / kSqrt3;
 
+    extern bmvr::holo::ShaderPair g_WheelShaders;
+
     void YawAroundZ(Vector& v, float yawDeg)
     {
         const float rad = yawDeg * (3.14159265f / 180.f);
@@ -57,8 +59,6 @@ namespace
         v.x = nx;
         v.y = ny;
     }
-
-    void KickWheelShaderCompile();
 
     Vector MenuPlayerBody(const VR* vr)
     {
@@ -1645,7 +1645,7 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
     }
     // The wheel's hologram shaders: built once on a worker thread, so the
     // first open does not wait for them.
-    KickWheelShaderCompile();
+    g_WheelShaders.Kick();
 
     if (stickClickHeld && !m_WeaponMenuClickHeld)
     {
@@ -2051,22 +2051,6 @@ namespace
     // in the headset, 0.92 too big (user 2026-12-13): between. Spacing as
     // before (OffsetToPlane, centres 2 R apart in a column).
     constexpr float kHexApothemR = 0.8f;
-    const char kWheelVs[] = R"HLSL(
-float4 gProj : register(c0);   // x, y = scale (right, up); z, w = off-center offset (x, y)
-struct VS_IN { float3 pos : POSITION0; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
-struct VS_OUT { float4 pos : POSITION0; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
-VS_OUT main(VS_IN i)
-{
-    VS_OUT o;
-    float z = i.pos.z;
-    o.pos = float4(i.pos.x * gProj.x + gProj.z * z, i.pos.y * gProj.y + gProj.w * z, z - 1.0, z);
-    o.a = i.a;
-    o.b = i.b;
-    o.c = i.c;
-    return o;
-}
-)HLSL";
-
     const char kWheelPs[] = R"HLSL(
 sampler2D gTex : register(s0);
 float4 gTime : register(c0);   // x = time (s), y = tape flicker, z = open 0..1, w = glitch 0..1
@@ -2080,15 +2064,6 @@ float4 gNoise : register(c5);  // x = glitch seed, y = tracking band row (wheel 
 // wheel (slot radii), c.z = mode.
 struct PS_IN { float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
 
-float Hash(float n) { return frac(sin(n) * 43758.5453); }
-// Thin dark lines, faded to their average where finer than ~2 pixels.
-float Lines(float x, float width)
-{
-    float w = max(fwidth(x), 1e-4);
-    float d = abs(frac(x) - 0.5) * 2.0;
-    float l = smoothstep(1.0 - width - w, 1.0 - width + w, d);
-    return lerp(width, l, saturate(1.0 - w * 1.5));
-}
 // Flat-top hexagon, r = apothem; < 0 inside.
 float HexSd(float2 p, float r)
 {
@@ -2097,10 +2072,6 @@ float HexSd(float2 p, float r)
     p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
     p -= float2(clamp(p.x, -k.z * r, k.z * r), r);
     return length(p) * sign(p.y);
-}
-float Band(float d, float halfW, float px)
-{
-    return 1.0 - smoothstep(halfW - px, halfW + px, abs(d));
 }
 // Sideways shift of a tape row at wheel height y (slot radii): a faint
 // line wobble always (time-base error), the rows in the tracking band
@@ -2211,85 +2182,8 @@ float4 main(PS_IN i) : COLOR0
 }
 )HLSL";
 
-    struct WheelVert
-    {
-        float x, y, z;   // eye space (right, up, forward)
-        float a[4];
-        float b[4];
-        float c[4];
-    };
-    constexpr DWORD kWheelFvf = D3DFVF_XYZ | D3DFVF_TEX3 | D3DFVF_TEXCOORDSIZE4(0)
-        | D3DFVF_TEXCOORDSIZE4(1) | D3DFVF_TEXCOORDSIZE4(2);
-
-    struct WheelShaderCode
-    {
-        std::atomic<int> state{ 0 };   // 0 not started, 1 compiling, 2 ready, 3 failed
-        std::vector<DWORD> vs, ps;
-    };
-    WheelShaderCode g_WheelCode;
-
-    struct WheelShaders
-    {
-        IDirect3DDevice9* device = nullptr;
-        IDirect3DVertexShader9* vs = nullptr;
-        IDirect3DPixelShader9* ps = nullptr;
-    };
-    WheelShaders g_WheelShaders;
-
-    void KickWheelShaderCompile()
-    {
-        int expect = 0;
-        if (!g_WheelCode.state.compare_exchange_strong(expect, 1, std::memory_order_acq_rel))
-            return;
-        std::thread([] {
-            HMODULE dll = LoadLibraryA("d3dcompiler_47.dll");
-            if (!dll)
-                dll = LoadLibraryA("d3dcompiler_43.dll");
-            using Compile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const void*, void*, LPCSTR, LPCSTR, UINT, UINT,
-                ID3DBlob**, ID3DBlob**);
-            auto compile = dll ? reinterpret_cast<Compile>(GetProcAddress(dll, "D3DCompile")) : nullptr;
-            auto build = [&](const char* src, size_t len, const char* target, std::vector<DWORD>& out) -> bool {
-                ID3DBlob* code = nullptr;
-                ID3DBlob* err = nullptr;
-                const HRESULT hr = compile(src, len, "weapon_wheel.hlsl", nullptr, nullptr, "main", target, 0, 0, &code, &err);
-                const bool ok = SUCCEEDED(hr) && code && code->GetBufferSize() >= 4;
-                if (ok)
-                {
-                    out.resize((code->GetBufferSize() + 3) / 4);
-                    std::memcpy(out.data(), code->GetBufferPointer(), code->GetBufferSize());
-                }
-                else
-                    Game::logMsg("Weapon wheel hologram: %s compile failed: %s", target,
-                        err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
-                if (code)
-                    code->Release();
-                if (err)
-                    err->Release();
-                return ok;
-            };
-            if (!compile)
-                Game::logMsg("Weapon wheel hologram: D3DCompile missing, the wheel is drawn flat");
-            const bool ok = compile && build(kWheelVs, sizeof(kWheelVs) - 1, "vs_3_0", g_WheelCode.vs)
-                && build(kWheelPs, sizeof(kWheelPs) - 1, "ps_3_0", g_WheelCode.ps);
-            g_WheelCode.state.store(ok ? 2 : 3, std::memory_order_release);
-        }).detach();
-    }
-
-    // Render thread. False = draw the flat wheel.
-    bool WheelShadersFor(IDirect3DDevice9* device)
-    {
-        if (g_WheelCode.state.load(std::memory_order_acquire) != 2)
-            return false;
-        if (g_WheelShaders.device == device)
-            return g_WheelShaders.vs && g_WheelShaders.ps;
-        // A new device: the old shaders went with the old one.
-        g_WheelShaders = WheelShaders{};
-        g_WheelShaders.device = device;
-        const bool ok = SUCCEEDED(device->CreateVertexShader(g_WheelCode.vs.data(), &g_WheelShaders.vs)) && g_WheelShaders.vs
-            && SUCCEEDED(device->CreatePixelShader(g_WheelCode.ps.data(), &g_WheelShaders.ps)) && g_WheelShaders.ps;
-        Game::logMsg("Weapon wheel hologram: shaders %s", ok ? "ready" : "unavailable, the wheel is drawn flat");
-        return ok;
-    }
+    using WheelVert = bmvr::holo::QuadVert;
+    bmvr::holo::ShaderPair g_WheelShaders("Weapon wheel hologram", "the wheel is drawn flat", bmvr::holo::kQuadVs, kWheelPs);
 }
 
 namespace
@@ -2496,9 +2390,8 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         }
     }
 
-    const bool blue = bmvr::UseBlueHud();
     const bool oldLook = bmvr::g_WeaponMenuOldLook && OldWheelTexturesFor(device);
-    if (!oldLook && WheelShadersFor(device))
+    if (!oldLook && g_WheelShaders.Ready(device))
     {
         // Eye-space quads; the shader draws each shape from its own
         // coordinates in slot radii (R), so edges stay sharp at any size.
@@ -2556,11 +2449,11 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
 
         const float open = bmvr::g_WeaponMenuTapeFx ? std::clamp((s_t - s_openT) / 0.15f, 0.f, 1.f) : 1.f;
         const float time[4] = { s_t, s_flicker, open, s_glitch };
-        const float base[4] = { blue ? 0.18f : 1.f, blue ? 0.60f : 0.58f, blue ? 1.f : 0.07f, 1.f };
-        const float hot[4] = { blue ? 0.72f : 1.f, blue ? 0.92f : 0.88f, blue ? 1.f : 0.50f, 1.f };
+        const bmvr::holo::Colours hud = bmvr::holo::HudColours();
         const float dryCol[4] = { 1.f, 0.20f, 0.14f, 1.f };
         const float shape[4] = { kHexApothemR, kCursorRadiusHu / kRadiusHu, 0.f, 0.f };
-        const float proj[4] = { ep.sx / ep.tanHalf, ep.sy * ep.aspect / ep.tanHalf, ep.ox, ep.oy };
+        float proj[4];
+        ep.ShaderScale(proj);
 
         IDirect3DVertexShader9* oldVs = nullptr;
         IDirect3DPixelShader9* oldPs = nullptr;
@@ -2569,29 +2462,16 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         DWORD oldZ = 0, oldCull = 0;
         device->GetRenderState(D3DRS_ZENABLE, &oldZ);
         device->GetRenderState(D3DRS_CULLMODE, &oldCull);
-        device->SetVertexShader(g_WheelShaders.vs);
-        device->SetPixelShader(g_WheelShaders.ps);
+        g_WheelShaders.Bind(device);
         device->SetVertexShaderConstantF(0, proj, 1);
         device->SetPixelShaderConstantF(0, time, 1);
-        device->SetPixelShaderConstantF(1, base, 1);
-        device->SetPixelShaderConstantF(2, hot, 1);
+        device->SetPixelShaderConstantF(1, hud.base, 1);
+        device->SetPixelShaderConstantF(2, hud.hot, 1);
         device->SetPixelShaderConstantF(3, dryCol, 1);
         device->SetPixelShaderConstantF(4, shape, 1);
         device->SetPixelShaderConstantF(5, s_noise, 1);
-        device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
-        device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-        device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-        // Premultiplied: rgb adds light, alpha darkens what is behind a hex.
-        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
-        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-        device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
-        device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-        device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-        device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-        device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-        device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-        device->SetTexture(0, nullptr);
-        device->SetFVF(kWheelFvf);
+        bmvr::holo::SetGlowState(device);
+        device->SetFVF(bmvr::holo::kQuadFvf);
         if (!hexes.empty())
             device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(hexes.size() / 3), hexes.data(), sizeof(WheelVert));
 

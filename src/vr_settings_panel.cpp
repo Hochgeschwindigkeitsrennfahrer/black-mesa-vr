@@ -21,6 +21,7 @@
 #include "vr_hud_font.h"
 #include "vr_mag_reload.h"
 #include "vr_controller_models.h"
+#include "vr_gdi_canvas.h"
 #include "openxr_helper_bridge.h"
 #include <d3dcompiler.h>
 
@@ -1603,7 +1604,7 @@ namespace
     // the right edge, in "wings" of the panel texture), so the panel keeps its
     // size. Inside, one card per button; a line runs from each card out of the
     // panel to its button. Card lines are the hand's Bind rows (same picker).
-    constexpr int kPicW = 460, kPicH = 760;
+    constexpr int kPicW = bmvr::ctlmodel::kPictureW, kPicH = bmvr::ctlmodel::kPictureH;
     constexpr int kWingPx = kPicW + 40;
     constexpr int kCardX0 = 40, kCardW = kColW - 80, kCardHeadPx = 38, kCardLinePx = 46, kCardGap = 10;
 
@@ -1695,17 +1696,10 @@ namespace
                 if (BindRowHidden(r))
                     continue;
                 const BindRowSpec b = ParseBindRow(r);
-                int part = bmvr::ctlmodel::kStick;
+                int part = bmvr::ctlmodel::PartOf(g_PanelFamily, hand, b.input);
                 std::string caption;
                 switch (b.input)
                 {
-                case bmvr::BindInput::Trigger: part = bmvr::ctlmodel::kTrigger; break;
-                case bmvr::BindInput::Grip: part = bmvr::ctlmodel::kGrip; break;
-                case bmvr::BindInput::Face1: part = bmvr::ctlmodel::kFace1; break;
-                case bmvr::BindInput::Face2: part = bmvr::ctlmodel::kFace2; break;
-                case bmvr::BindInput::Face3: part = bmvr::ctlmodel::kFace3; break;
-                case bmvr::BindInput::Face4: part = bmvr::ctlmodel::kFace4; break;
-                case bmvr::BindInput::Bumper: part = bmvr::ctlmodel::kBumper; break;
                 case bmvr::BindInput::StickClick: caption = "Click"; break;
                 case bmvr::BindInput::StickUp: caption = "Up"; break;
                 case bmvr::BindInput::StickDown: caption = "Down"; break;
@@ -1718,7 +1712,6 @@ namespace
                         || b.input == bmvr::BindInput::Face3 || b.input == bmvr::BindInput::Face4);
                 if (dpad)
                 {
-                    part = bmvr::ctlmodel::kFace1;
                     caption = b.input == bmvr::BindInput::Face1 ? "Down" : b.input == bmvr::BindInput::Face2 ? "Right"
                         : b.input == bmvr::BindInput::Face3 ? "Left" : "Up";
                 }
@@ -3511,88 +3504,7 @@ namespace
         g_Gfx = PanelGfx{};
     }
 
-    // GDI canvas: top-down 32-bit DIB.
-    struct Canvas
-    {
-        HDC dc = nullptr;
-        HBITMAP bmp = nullptr;
-        HGDIOBJ old = nullptr;
-        uint32_t* px = nullptr;
-        int w = 0, h = 0;
-        Canvas(int width, int height) : w(width), h(height)
-        {
-            BITMAPINFO bi{};
-            bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-            bi.bmiHeader.biWidth = width;
-            bi.bmiHeader.biHeight = -height;
-            bi.bmiHeader.biPlanes = 1;
-            bi.bmiHeader.biBitCount = 32;
-            bi.bmiHeader.biCompression = BI_RGB;
-            dc = CreateCompatibleDC(nullptr);
-            void* bits = nullptr;
-            bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-            px = static_cast<uint32_t*>(bits);
-            if (dc && bmp)
-                old = SelectObject(dc, bmp);
-            SetBkMode(dc, TRANSPARENT);
-        }
-        ~Canvas()
-        {
-            if (dc && old) SelectObject(dc, old);
-            if (bmp) DeleteObject(bmp);
-            if (dc) DeleteDC(dc);
-        }
-        bool ok() const { return dc && bmp && px; }
-        void fill(int x0, int y0, int x1, int y1, COLORREF c)
-        {
-            RECT r{ x0, y0, x1, y1 };
-            HBRUSH b = CreateSolidBrush(c);
-            FillRect(dc, &r, b);
-            DeleteObject(b);
-        }
-        int textWidth(const char* s, int height, bool bold)
-        {
-            HFONT f = CreateFontA(-height, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE,
-                ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
-                DEFAULT_PITCH | FF_SWISS, "Arial");
-            HGDIOBJ of = SelectObject(dc, f);
-            SIZE sz{};
-            GetTextExtentPoint32A(dc, s, static_cast<int>(std::strlen(s)), &sz);
-            SelectObject(dc, of);
-            DeleteObject(f);
-            return sz.cx;
-        }
-        void text(const char* s, int x0, int y0, int x1, int y1, COLORREF c, int height, bool bold, UINT align)
-        {
-            HFONT f = CreateFontA(-height, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE,
-                ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
-                DEFAULT_PITCH | FF_SWISS, "Arial");
-            HGDIOBJ of = SelectObject(dc, f);
-            SetTextColor(dc, c);
-            RECT r{ x0, y0, x1, y1 };
-            DrawTextA(dc, s, -1, &r, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            SelectObject(dc, of);
-            DeleteObject(f);
-        }
-        // GDI leaves alpha undefined; the whole panel gets one opacity.
-        void setAlpha(uint8_t a)
-        {
-            GdiFlush();
-            for (int i = 0; i < w * h; ++i)
-                px[i] = (px[i] & 0x00FFFFFFu) | (static_cast<uint32_t>(a) << 24);
-        }
-        void setAlpha(uint8_t a, const RECT& r)
-        {
-            GdiFlush();
-            const int x0 = (std::max)(0, static_cast<int>(r.left)), x1 = (std::min)(w, static_cast<int>(r.right));
-            for (int y = (std::max)(0, static_cast<int>(r.top)); y < (std::min)(h, static_cast<int>(r.bottom)); ++y)
-                for (int x = x0; x < x1; ++x)
-                {
-                    uint32_t& p = px[static_cast<size_t>(y) * w + x];
-                    p = (p & 0x00FFFFFFu) | (static_cast<uint32_t>(a) << 24);
-                }
-        }
-    };
+    using bmvr::Canvas;
 
     // Hover-only repaints (2026-11-27 handover: a full repaint per hover change
     // cost ~41 ms on the render thread on the DEBUG tab): body-texture rects
@@ -3611,22 +3523,6 @@ namespace
             if (RectsOverlap(c, r))
                 return true;
         return false;
-    }
-
-    bool Upload(IDirect3DDevice9* device, const Canvas& c, IDirect3DTexture9*& sys, IDirect3DTexture9*& gpu)
-    {
-        if (!sys && FAILED(device->CreateTexture(c.w, c.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr)))
-            return false;
-        if (!gpu && FAILED(device->CreateTexture(c.w, c.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &gpu, nullptr)))
-            return false;
-        D3DLOCKED_RECT lr{};
-        if (FAILED(sys->LockRect(0, &lr, nullptr, 0)))
-            return false;
-        for (int y = 0; y < c.h; ++y)
-            std::memcpy(static_cast<uint8_t*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch,
-                c.px + static_cast<size_t>(y) * c.w, static_cast<size_t>(c.w) * 4u);
-        sys->UnlockRect(0);
-        return SUCCEEDED(device->UpdateTexture(sys, gpu));
     }
 
     // Panel canvases, kept between repaints while the panel is open. Each
@@ -5201,14 +5097,7 @@ IDirect3DTexture9* VR::SettingsGearTexture(IDirect3DDevice9* device)
         c.fill(0, 0, c.w, c.h, RGB(0, 0, 0));
         c.text("VR", 0, 0, c.w, 92, RGB(255, 255, 255), 84, true, DT_CENTER);
         c.text("SETTINGS", 0, 84, c.w, 124, RGB(255, 255, 255), 30, true, DT_CENTER);
-        // Alpha from brightness: white text on a transparent background.
-        GdiFlush();
-        for (int i = 0; i < c.w * c.h; ++i)
-        {
-            const uint32_t p = c.px[i];
-            const uint32_t a = (std::max)({ p & 0xFF, (p >> 8) & 0xFF, (p >> 16) & 0xFF });
-            c.px[i] = (a << 24) | 0x00FFFFFFu;
-        }
+        c.whiteOnClear();
         IDirect3DTexture9* sys = nullptr;
         if (!Upload(device, c, sys, g_Gfx.gearGpu))
         {
@@ -5832,7 +5721,7 @@ void VR::UpdateSettingsPanel()
             L4D2VR_ControllerFamilyName(g_PanelFamily));
     }
     if (bmvr::g_ControlsPicture && (g_PanelFamily != 0 || g_PanelSystem[0]))
-        bmvr::ctlmodel::Request(g_PanelFamily, g_PanelSystem, kPicW, kPicH);
+        bmvr::ctlmodel::Request(g_PanelFamily, g_PanelSystem);
     Vector origin, fwd, right, up;
     SettingsPanelFrame(origin, fwd, right, up);
 
@@ -7048,215 +6937,26 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
     device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
 }
 
-namespace
-{
-    // Usage hints are remembered per playthrough, on disk (user 2026-11-30:
-    // they came back every time the game was started again). VR\
-    // hints_seen.txt (Blue Shift: hints_seen_bshift.txt): "hint <name>
-    // <count>" and "sound <group>" lines; the campaign's first map clears it
-    // (a new game). Names, not numbers, so new hints never shift old counts.
-    const char* const kUsageHintNames[] = {
-        "ChargingHandle", "RackSlide", "Pump", "FlickClose", "TiltDump", "CarryThrow", "MountedFire",
-        "GrabMag", "GrabShell", "GrabRocket", "GrabLoader", "EjectMag", "InsertMag", "GrenadeThrow",
-        "DrawString", "BothHands",
-    };
-    struct HintMemory
-    {
-        bool loaded = false;
-        bool blueShift = false;
-        int shown[64]{};
-        std::vector<std::string> sounded; // groups whose first hint already blipped
-    };
-    HintMemory g_HintMemory;
-
-    std::string HintMemoryFile()
-    {
-        return bmvr::VrFilePath(bmvr::IsBlueShift() ? "hints_seen_bshift.txt" : "hints_seen.txt");
-    }
-
-    void SaveHintMemory()
-    {
-        FILE* f = nullptr;
-        if (fopen_s(&f, HintMemoryFile().c_str(), "wb") != 0 || !f)
-            return;
-        std::fprintf(f, "# Black Mesa VR: usage hints shown this playthrough (a new game clears it).\n");
-        for (size_t i = 0; i < sizeof(kUsageHintNames) / sizeof(kUsageHintNames[0]); ++i)
-            if (g_HintMemory.shown[i] > 0)
-                std::fprintf(f, "hint %s %d\n", kUsageHintNames[i], g_HintMemory.shown[i]);
-        for (const std::string& g : g_HintMemory.sounded)
-            std::fprintf(f, "sound %s\n", g.c_str());
-        std::fclose(f);
-    }
-
-    void LoadHintMemory()
-    {
-        if (g_HintMemory.loaded && g_HintMemory.blueShift == bmvr::IsBlueShift())
-            return;
-        g_HintMemory = HintMemory{};
-        g_HintMemory.loaded = true;
-        g_HintMemory.blueShift = bmvr::IsBlueShift();
-        FILE* f = nullptr;
-        if (fopen_s(&f, HintMemoryFile().c_str(), "rb") != 0 || !f)
-            return;
-        char line[128];
-        int hints = 0;
-        while (std::fgets(line, sizeof(line), f))
-        {
-            char kind[16]{}, name[64]{};
-            int count = 0;
-            const int got = std::sscanf(line, "%15s %63s %d", kind, name, &count);
-            if (got >= 3 && std::strcmp(kind, "hint") == 0)
-            {
-                for (size_t i = 0; i < sizeof(kUsageHintNames) / sizeof(kUsageHintNames[0]); ++i)
-                    if (std::strcmp(name, kUsageHintNames[i]) == 0)
-                    {
-                        g_HintMemory.shown[i] = count;
-                        ++hints;
-                    }
-            }
-            else if (got >= 2 && std::strcmp(kind, "sound") == 0)
-                g_HintMemory.sounded.emplace_back(name);
-        }
-        std::fclose(f);
-        Game::logMsg("Usage hints: %d already shown this playthrough (%s)", hints, HintMemoryFile().c_str());
-    }
-}
-
-void VR::ResetUsageHints(const char* why)
-{
-    LoadHintMemory();
-    const bool blue = g_HintMemory.blueShift;
-    g_HintMemory = HintMemory{};
-    g_HintMemory.loaded = true;
-    g_HintMemory.blueShift = blue;
-    SaveHintMemory();
-    Game::logMsg("Usage hints: reset (%s)", why);
-}
-
-bool VR::ShowUsageHint(UsageHint id, const char* text, int maxPerStart, const char* detail)
-{
-    static_assert(sizeof(kUsageHintNames) / sizeof(kUsageHintNames[0]) == static_cast<size_t>(UsageHint::Count),
-        "a name for every usage hint");
-    const int i = static_cast<int>(id);
-    if (!bmvr::g_VrUsageHints || i < 0 || i >= static_cast<int>(UsageHint::Count))
-        return false;
-    LoadHintMemory();
-    if (g_HintMemory.shown[i] >= maxPerStart)
-        return false;
-    ++g_HintMemory.shown[i];
-    // 3.6 s (user 2026-11-30: 1.8 s went too quickly).
-    ShowToast(text, detail ? 4000 : 3600, detail);
-    m_ToastSmall = !detail;
-    // A short notification blip, like Half-Life: Alyx's hint sound: the HEV
-    // suit's own (hev_vox). Only with a weapon's (or action's) first hint
-    // this playthrough, not with each step after it (user 2026-11-30).
-    char group[32];
-    if (id == UsageHint::GrenadeThrow)
-        strncpy_s(group, "grenade", _TRUNCATE);
-    else if (id == UsageHint::CarryThrow)
-        strncpy_s(group, "carry", _TRUNCATE);
-    else if (id == UsageHint::MountedFire)
-        strncpy_s(group, "mounted", _TRUNCATE);
-    else
-        std::snprintf(group, sizeof(group), "%s", MagReload::Def(MagReload::g_Weapon.load()).name);
-    const bool firstOfGroup = std::find(g_HintMemory.sounded.begin(), g_HintMemory.sounded.end(), group)
-        == g_HintMemory.sounded.end();
-    if (firstOfGroup)
-    {
-        g_HintMemory.sounded.emplace_back(group);
-        if (m_Game)
-            m_Game->PlayUiSound("hev_vox/blip.wav");
-    }
-    SaveHintMemory();
-    Game::logMsg("Usage hint %d: \"%s\"%s (%d/%d this playthrough%s)", i, text, detail ? " + detail line" : "",
-        g_HintMemory.shown[i], maxPerStart, firstOfGroup ? ", blip" : "");
-    return true;
-}
-
-// Usage hints and LOADING in the wrist HUD's 5x7 pixel font (vr_hud_font.h)
-// and its amber, with a dark orange glow round the letters and the reload
-// guides' VHS look: thin scanlines rolling down, the same tape flicker and
-// pulse; new hints type in left to right. One time per frame (both eyes
-// alike), head-locked where the old toast sat.
-void VR::DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
+// LOADING in the wrist HUD's 5x7 pixel font (vr_hud_font.h) and its amber, with a dark orange glow round the letters
+// and still scanlines, head-locked. It is painted on the eye pair the helper then holds, frozen, through the load: no
+// fade-in (painted at age 0 it was invisible until the load ended) and no animation (user 2026-11-30).
+void VR::DrawLoadingText(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
 {
     EyeProjection ep;
     if (!MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, ep))
         return;
-    auto project = [&](const Vector& world, float& sx, float& sy, float& rhw) { return ep.Project(world, sx, sy, rhw); };
-    // One time per frame (the HUD's present tick), so both eyes match.
-    const float t = OverlaySeconds();
-    auto hash = [](float n) { const float x = std::sin(n) * 43758.5453f; return x - std::floor(x); };
-
     const char* text = m_ToastText;
     const int len = static_cast<int>(std::strlen(text));
-    if (len <= 0)
-        return;
-    const bool loading = std::strcmp(text, "LOADING") == 0;
-    // Same spot as the old toast: 30 units ahead, 5 down, head-locked.
-    const Vector po = HeadDrawOrigin() + fwd * 30.f - up * 5.f;
-    // Cell = one font pixel; advance 6 cells, line pitch 10. Every hint has
-    // the same letter size (user 2026-11-30: long ones came out smaller);
-    // a long one wraps at spaces onto more lines instead.
-    const float cell = loading ? 0.17f : 0.11f;
-    const int maxCols = (std::max)(8, static_cast<int>(16.f / (6.f * cell)));
-    struct Line { int start, count; };
-    Line lines[6]{};
-    int lineCount = 0;
-    for (int pos = 0; pos < len && lineCount < 6;)
-    {
-        while (pos < len && text[pos] == ' ')
-            ++pos;
-        if (pos >= len)
-            break;
-        int end = (std::min)(len, pos + maxCols);
-        if (end < len)
-        {
-            int brk = end;
-            while (brk > pos && text[brk] != ' ')
-                --brk;
-            if (brk > pos)
-                end = brk;
-        }
-        int count = end - pos;
-        while (count > 0 && text[pos + count - 1] == ' ')
-            --count;
-        lines[lineCount++] = { pos, count };
-        pos = end;
-    }
-    if (lineCount == 0)
-        return;
-    const float linePitch = 10.f * cell;
-    const float blockH = (lineCount - 1) * linePitch + 7.f * cell;
-
-    const DWORD now = GetTickCount();
-    const float age = m_ToastStartMs ? (now - m_ToastStartMs) * 0.001f : 1.f;
-    const int left = static_cast<int>(m_ToastUntilMs - now);
-    // LOADING is painted on the eye pair the helper then holds, frozen,
-    // through the load: no fade-in (painted at age 0 it was invisible until
-    // the load ended) and no animation (user 2026-11-30), a still frame of
-    // the same look.
-    const float fadeIn = loading ? 1.f : (std::min)(1.f, age / 0.12f);
-    const float fade = (std::min)(1.f, (std::max)(0.f, left / 400.f)) * fadeIn;
-    const float ta = loading ? 0.f : t;
-    // The reload guides' VHS look, stronger (user 2026-11-30): a deeper tape
-    // flicker, a strong breathing glow, scanlines rolling down through the
-    // letters with a clear dark gap, and now and then one row slipping
-    // sideways like a tracking error.
-    const float flicker = loading ? 1.f : 0.6f + 0.4f * hash(std::floor(ta * 14.f));
-    const float pulse = loading ? 0.6f : 0.5f + 0.5f * std::sin(ta * 4.4f);
-    auto scanline = [&](float v) {
-        // v in font pixels; one thin line per ~1.2 pixels, rolling down.
-        const float x = v / 1.2f - ta * 2.6f;
-        const float d = std::fabs(x - std::floor(x) - 0.5f) * 2.f; // 1 at a line
-        return d > 0.65f ? 1.f : 0.f;
+    // Same spot as the other messages: 30 units ahead, 5 down.
+    constexpr float cell = 0.17f;   // one font pixel; advance 6 cells
+    const Vector origin = HeadDrawOrigin() + fwd * 30.f - up * 5.f - right * ((len * 6.f - 1.f) * cell * 0.5f) + up * (3.5f * cell);
+    const float fade = std::clamp(static_cast<int>(m_ToastUntilMs - GetTickCount()) / 400.f, 0.f, 1.f);
+    auto scanline = [](float v) {
+        // v in font pixels; one thin line per ~1.2 pixels.
+        const float x = v / 1.2f;
+        return std::fabs(x - std::floor(x) - 0.5f) * 2.f > 0.65f ? 1.f : 0.f;
     };
-    const float slot = std::floor(ta * 6.f);
-    const int slipRow = (!loading && hash(slot * 1.7f) > 0.8f) ? static_cast<int>(hash(slot * 3.1f) * 7.f) : -1;
-    const float slip = (hash(slot * 5.3f) - 0.5f) * 1.6f * cell;
-    // Typing in: ~30 characters a second, line after line.
-    const int shown = loading ? len : static_cast<int>(age * 30.f) + 1;
 
     // The wrist HUD's colours (amber, or Blue Shift blue) with a dark glow.
     const bool blue = bmvr::UseBlueHud();
@@ -7267,18 +6967,16 @@ void VR::DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     std::vector<MenuVert> quads;
     quads.reserve(static_cast<size_t>(len) * 35 * 18);
     bool ok = true;
-    Vector origin = po;
     auto quad = [&](float u, float v, float qw, float qh, const Rgb& c, float a) {
         if (a <= 0.003f)
             return;
-        const int ai = (std::min)(255, static_cast<int>(a * 255.f));
-        const D3DCOLOR col = D3DCOLOR_ARGB(ai, (std::min)(255, c.r), (std::min)(255, c.g), (std::min)(255, c.b));
+        const D3DCOLOR col = D3DCOLOR_ARGB((std::min)(255, static_cast<int>(a * 255.f)), c.r, c.g, c.b);
         const Vector p[4] = { origin + right * u - up * v, origin + right * (u + qw) - up * v,
             origin + right * u - up * (v + qh), origin + right * (u + qw) - up * (v + qh) };
         MenuVert mv[4]{};
         for (int i = 0; i < 4; ++i)
         {
-            if (!project(p[i], mv[i].x, mv[i].y, mv[i].rhw))
+            if (!ep.Project(p[i], mv[i].x, mv[i].y, mv[i].rhw))
             {
                 ok = false;
                 return;
@@ -7291,54 +6989,34 @@ void VR::DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     };
     // Layer: 0 = outer glow, 1 = inner glow, 2 = the letters (three strips
     // per font pixel, so the scanlines are thinner than the pixels).
-    const float glowA = fade * flicker * (0.65f + 0.7f * pulse);
-    const float letterFlicker = 0.72f + 0.28f * (flicker - 0.6f) / 0.4f;
     for (int layer = 0; layer < 3 && ok; ++layer)
-    {
-        int typed = 0;
-        for (int ln = 0; ln < lineCount && ok; ++ln)
+        for (int i = 0; i < len && ok; ++i)
         {
-            const Line& L = lines[ln];
-            const float lineW = (L.count * 6.f - 1.f) * cell;
-            origin = po - right * (lineW * 0.5f) + up * (blockH * 0.5f - ln * linePitch);
-            for (int i = 0; i < L.count && ok; ++i, ++typed)
-            {
-                if (typed >= shown)
-                    break;
-                const uint8_t* g = bmvr::HudGlyph5x7(text[L.start + i]);
-                if (!g)
-                    continue;
-                for (int row = 0; row < 7; ++row)
+            const uint8_t* g = bmvr::HudGlyph5x7(text[i]);
+            if (!g)
+                continue;
+            for (int row = 0; row < 7; ++row)
+                for (int col = 0; col < 5; ++col)
                 {
-                    const float dx = (row == slipRow && ln == static_cast<int>(slot) % lineCount) ? slip : 0.f;
-                    for (int col = 0; col < 5; ++col)
+                    if (!(g[row] & (0x10 >> col)))
+                        continue;
+                    const float u = (i * 6.f + col) * cell, v = row * cell;
+                    if (layer < 2)
                     {
-                        if (!(g[row] & (0x10 >> col)))
-                            continue;
-                        const float u = (i * 6.f + col) * cell + dx, v = row * cell;
-                        switch (layer)
-                        {
-                        case 0: { const float e = cell * 1.2f; quad(u - e, v - e, cell + 2.f * e, cell + 2.f * e, glow, 0.11f * glowA); break; }
-                        case 1: { const float e = cell * 0.5f; quad(u - e, v - e, cell + 2.f * e, cell + 2.f * e, glow, 0.22f * glowA); break; }
-                        default:
-                            for (int s3 = 0; s3 < 3; ++s3)
-                            {
-                                // The wrist HUD's own amber at its opacity; the
-                                // scanlines and flicker change only how bright
-                                // it is, so the dark glow under the letters
-                                // never shifts the tone.
-                                const float sv = v + s3 * cell * 0.28f;
-                                const float k = (0.6f + 0.4f * scanline(row + (s3 + 0.5f) / 3.f)) * letterFlicker;
-                                const Rgb c{ static_cast<int>(core.r * k), static_cast<int>(core.g * k), static_cast<int>(core.b * k) };
-                                quad(u, sv, cell * 0.84f, cell * 0.28f, c, (235.f / 255.f) * fade);
-                            }
-                            break;
-                        }
+                        const float e = cell * (layer == 0 ? 1.2f : 0.5f);
+                        quad(u - e, v - e, cell + 2.f * e, cell + 2.f * e, glow, (layer == 0 ? 0.118f : 0.235f) * fade);
+                        continue;
+                    }
+                    for (int s3 = 0; s3 < 3; ++s3)
+                    {
+                        // The wrist HUD's own amber at its opacity; the scanlines change only how
+                        // bright it is, so the dark glow under the letters never shifts the tone.
+                        const float k = 0.6f + 0.4f * scanline(row + (s3 + 0.5f) / 3.f);
+                        const Rgb c{ static_cast<int>(core.r * k), static_cast<int>(core.g * k), static_cast<int>(core.b * k) };
+                        quad(u, v + s3 * cell * 0.28f, cell * 0.84f, cell * 0.28f, c, (235.f / 255.f) * fade);
                     }
                 }
-            }
         }
-    }
     if (!ok || quads.empty())
         return;
     device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
@@ -7785,7 +7463,7 @@ void VR::DrawGestureZoneHolograms(IDirect3DDevice9* device, int stereoEye, UINT 
     device->SetRenderState(D3DRS_DESTBLEND, oldDst);
 }
 
-bool VR::FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label, int& hand, bool& hold) const
+bool VR::FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label, int& hand, bool& hold, bmvr::BindInput* which) const
 {
     const L4D2VROpenXrInputStateDesc& in = m_OpenXrLastInputState;
     const uint32_t family = in.reserved0;
@@ -7815,6 +7493,8 @@ bool VR::FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label,
                 label = l;
                 hand = h;
                 hold = wantHold;
+                if (which)
+                    *which = input;
                 return true;
             }
     }
@@ -7870,11 +7550,6 @@ bool VR::BoundButtonPhrase(bmvr::BindAction a, const char* fallback, const char*
 
 void VR::ShowToast(const char* text, DWORD ms, const char* detail)
 {
-    m_ToastSmall = false;
-    // A new message types in again (holographic hints); the same one shown
-    // again while still up keeps going.
-    if (!ToastVisible() || std::strcmp(m_ToastText, text ? text : "") != 0 || m_ToastStartMs == 0)
-        m_ToastStartMs = GetTickCount();
     strncpy_s(m_ToastText, text ? text : "", _TRUNCATE);
     strncpy_s(m_ToastDetail, detail ? detail : "", _TRUNCATE);
     m_ToastUntilMs = GetTickCount() + ms;
@@ -7889,28 +7564,11 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
 {
     // Short head-locked message (quick save), slightly below the view centre.
-    {
-        // Test only: BMVR_TEST_TOAST=<text> shows it as a small reload hint
-        // for 10 min from the first frame (headless size checks).
-        static int s_testToast = -1;
-        if (s_testToast < 0)
-        {
-            char v[64]{};
-            s_testToast = GetEnvironmentVariableA("BMVR_TEST_TOAST", v, sizeof(v)) && v[0] ? 1 : 0;
-            if (s_testToast)
-            {
-                ShowToast(v, 600000);
-                m_ToastSmall = true;
-                Game::logMsg("Test toast: \"%s\"", v);
-            }
-        }
-    }
     if (!device || !ToastVisible())
         return;
-    // Usage hints and LOADING: the holographic HUD-font look.
-    if (m_ToastDetail[0] == 0 && (m_ToastSmall || std::strcmp(m_ToastText, "LOADING") == 0))
+    if (m_ToastDetail[0] == 0 && std::strcmp(m_ToastText, "LOADING") == 0)
     {
-        DrawHoloToast(device, stereoEye, w, h, eyeOrig, fwd, right, up);
+        DrawLoadingText(device, stereoEye, w, h, eyeOrig, fwd, right, up);
         return;
     }
     if (g_Gfx.device && g_Gfx.device != device)
@@ -7984,10 +7642,9 @@ void VR::DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     // Both eyes share the head-centred placement, so it fuses at 30 HU.
     const Vector po = HeadDrawOrigin() + fwd * 30.f - up * 5.f;
     const Vector qr = right, qu = up;
-    // Small (reload hints): 4.2 (3.5 was hard to read, user 2026-11-18).
     // hw is per 512 texels, so a wider texture keeps the letter size.
     const float texScale = static_cast<float>(g_Gfx.toastW) / 512.f;
-    const float hw0 = m_ToastSmall ? 4.2f : detail ? 10.f : 6.f;  // warnings: larger, readable
+    const float hw0 = detail ? 10.f : 6.f;  // warnings: larger, readable
     const float hw = hw0 * texScale, hh = hw0 * static_cast<float>(texH) / 512.f;
     const Vector corners[4] = { po - qr * hw + qu * hh, po + qr * hw + qu * hh, po - qr * hw - qu * hh, po + qr * hw - qu * hh };
     const int left = static_cast<int>(m_ToastUntilMs - GetTickCount());

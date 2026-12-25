@@ -11,6 +11,7 @@
 #include "vr_runtime_backend.h"
 #include "vr_button_map.h"
 #include "vr_reload_ghost.h"
+#include "vr_world_hints.h"
 #include "vr_haptics.h"
 #include "vr_lever_chain.h"
 #include "vr_prop_grip.h"
@@ -385,6 +386,14 @@ public:
             float rhw;
             return Project(world, px, py, rhw, 4.f) && px > -margin && py > -margin && px < w + margin && py < h + margin;
         }
+        // For vertex shaders that take eye space (vr_holo_look.h kQuadVs): x, y = scale (right, up), z, w = off-centre offset.
+        void ShaderScale(float out[4]) const
+        {
+            out[0] = sx / tanHalf;
+            out[1] = sy * aspect / tanHalf;
+            out[2] = ox;
+            out[3] = oy;
+        }
     };
     // False when there is no usable field of view (draw nothing).
     bool MakeEyeProjection(int stereoEye, UINT w, UINT h, const Vector& eyeOrig, const Vector& fwd,
@@ -430,6 +439,9 @@ public:
     // filled from AimControllerRole(). Independent hand meshes use these.
     Vector m_LeftControllerPosAbs{};
     QAngle m_LeftControllerAngAbs{};
+    // Per physical hand (0 = left): the grip pose's x, y, z axes in the frame of the hand's angles (forward, right,
+    // up), which are the aim pose's on some controllers.
+    Vector m_CtrlGripAxes[2][3]{};
     vr::HmdMatrix34_t m_LeftControllerTracking{};
     vr::TrackedDeviceIndex_t m_LeftControllerDevice = vr::k_unTrackedDeviceIndexInvalid;
     bool m_LeftControllerTrackingValid = false;
@@ -2080,6 +2092,8 @@ public:
         float gunWristL[12]{};
         unsigned gunArmMaskL = 0;
         float gunArmL[5][12]{};
+        // The usage hint in the world (vr_world_hints.cpp).
+        WorldHints::Frame worldHint{};
         // Reload guide of this frame (ReloadGhost::ReadLatest at capture).
         bool ghostOk = false;
         ReloadGhost::GhostFrame ghost{};
@@ -2947,8 +2961,8 @@ public:
     void ResetDevCheatRows();
     // Short head-locked message (quick save); detail = optional smaller second line.
     void ShowToast(const char* text, DWORD ms = kToastMs, const char* detail = nullptr);
-    // Usage hint (small toast), each id at most maxPerStart times per game
-    // start (not saved); VrUsageHints off = never.
+    // Usage hint, a hologram in the world by the hand it is about (vr_world_hints.h), up until its step is done;
+    // each id at most maxPerStart times per playthrough; VrUsageHints off = never.
     enum class UsageHint : uint8_t
     {
         ChargingHandle, RackSlide, Pump, FlickClose, TiltDump, // reload steps
@@ -2959,12 +2973,29 @@ public:
         BothHands,                                             // a prop too heavy for one hand
         Count
     };
-    // With `detail`: the larger toast with a second line, 4 s (e.g. the action
-    // is on no button).
     // Forget which usage hints were shown (a new game).
     void ResetUsageHints(const char* why);
-    // True when it showed (not over its count this playthrough, hints on).
+    // True when it showed (not over its count this playthrough, hints on). detail = optional smaller second line.
     bool ShowUsageHint(UsageHint id, const char* text, int maxPerStart = 2, const char* detail = nullptr);
+    bool StartWorldHint(UsageHint id, const char* text, const char* detail, bool test);
+    bool UsageHintDone(UsageHint id, int weapon, float age, bool& pressed) const;
+    void UpdateWorldHint();
+    bool WorldHintVisible() const;
+    bool AmmoZoneSpot(Vector& at) const;
+    void CaptureWorldHint(WorldHints::Frame& out) const;
+    // The physical hands as drawn this frame (0 = left), and what turns tracking space into the world for them.
+    struct HintHands
+    {
+        bool ok[2];
+        Vector pos[2];
+        QAngle ang[2];
+        Vector body;
+        const TrackFrame* track;
+    };
+    // Last thing drawn over an eye. eyeDepth = its depth buffer (may be null; written to, nothing reads it after).
+    void DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const WorldHints::Frame& f, const HintHands& hands,
+        IDirect3DSurface9* eyeDepth, const D3DVIEWPORT9& eyeVp);
+    static void ReleaseWorldHintGpu();
     // "LEFT HIP" etc.: the first grab zone set to Ammo for the off hand
     // (nullptr = none).
     const char* AmmoZoneName() const;
@@ -2972,24 +3003,21 @@ public:
     bool ShowAmmoZoneHint(UsageHint id, const char* what);
     // The button the player has set to action `a` on the detected controller
     // (press slot first unless holdFirst; the default layout while mapping is
-    // off). False = none bound.
-    bool FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label, int& hand, bool& hold) const;
+    // off). False = none bound. which = the input itself.
+    bool FindBoundButton(bmvr::BindAction a, bool holdFirst, const char*& label, int& hand, bool& hold,
+        bmvr::BindInput* which = nullptr) const;
     // Hint text "<BUTTON> = <what>", e.g. "CIRCLE = THROW", "HOLD B = THROW",
     // "RIGHT GRIP = FIRE" (hand named when the other hand has the same button);
     // "<fallback> = <what>" and false when the action is not bound.
     bool BoundButtonHint(bmvr::BindAction a, const char* fallback, const char* what, char* out, size_t n) const;
     // "PRESS <BUTTON> TO <what>" ("HOLD ..." for a hold slot).
     bool BoundButtonPhrase(bmvr::BindAction a, const char* fallback, const char* what, char* out, size_t n) const;
-    bool m_ToastSmall = false;
     bool ToastVisible() const;
     void DrawToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
-    // Usage hints and LOADING (one line, no detail): the HUD's 5x7 pixel font
-    // as an animated orange hologram (glow, scanlines, flicker, typing in),
-    // matching the reload guides (user 2026-11-30).
-    void DrawHoloToast(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
+    // LOADING: the HUD's 5x7 pixel font as an orange hologram.
+    void DrawLoadingText(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
-    DWORD m_ToastStartMs = 0;
     // Window-blit fallback: the hand renderer (which draws toasts) does not run
     // there, so draw a visible toast straight onto an eye surface.
     void DrawToastOnEyeSurface(IDirect3DSurface9* eyeSurf, int stereoEye);

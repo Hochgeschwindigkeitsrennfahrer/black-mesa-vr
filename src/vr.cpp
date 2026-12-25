@@ -8225,8 +8225,8 @@ void VR::ProcessInput()
         const bool gunHeld = m_OnGun && gunPins != 0;
         if (gunHeld && !s_gunHintWas)
         {
-            char hint[32]{};
-            BoundButtonHint(bmvr::BindAction::Fire, "TRIGGER", "FIRE", hint, sizeof(hint));
+            char hint[64]{};
+            BoundButtonPhrase(bmvr::BindAction::Fire, "TRIGGER", "FIRE", hint, sizeof(hint));
             ShowUsageHint(UsageHint::MountedFire, hint, 2, nullptr);
         }
         s_gunHintWas = gunHeld;
@@ -8442,6 +8442,7 @@ void VR::ProcessInput()
     m_TriggerBeforeMagFilter.store((buttons & IN_ATTACK) != 0, std::memory_order_release);
     UpdateMagReload(buttons);
     UpdateGrenadePin(buttons);
+    UpdateWorldHint();
     UpdateSnarkThrow(buttons);
     m_HeldButtons.store(buttons, std::memory_order_release);
 
@@ -16219,6 +16220,21 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
             RecordThrowPose(throwHand.pos, poseNs);
         }
     }
+    for (int h = 0; h < 2; ++h)
+    {
+        const Sample& hand = h == 0 ? physLeft : physRight;
+        if (!hand.valid)
+            continue;
+        Vector hf, hr, hu;
+        QAngle::AngleVectors(hand.ang, &hf, &hr, &hu);
+        const auto& m = hand.pose.mDeviceToAbsoluteTracking.m;
+        for (int k = 0; k < 3; ++k)
+        {
+            Vector axis(-m[2][k], -m[0][k], m[1][k]);   // as HmdMatrixToSourcePos
+            PivotYaw(axis, turnYaw);
+            m_CtrlGripAxes[h][k] = Vector(axis.Dot(hf), axis.Dot(hr), axis.Dot(hu));
+        }
+    }
     m_LeftControllerTrackingValid = physLeft.valid;
     m_LeftControllerDevice = physLeft.idx;
     if (physLeft.valid)
@@ -16540,6 +16556,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         }
     }
     s.ghostOk = ReloadGhost::ReadLatest(s.ghost);
+    CaptureWorldHint(s.worldHint);
     // HEVR Route B: capture every body input on the game thread, in the
     // immutable hand snapshot. No live engine state reads by the body solver.
     if (bmvr::g_HevrNativeBody && bmvr::g_McHandSnapshot && bmvr::g_MulticoreMode
@@ -17474,6 +17491,12 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
 
     const bool drawBoxes = drawOverlays && bmvr::g_VrHandsDebugBoxes && m_HasHevSuit;
     bool wantHandHud = drawOverlays && bmvr::g_HandHud && m_Game && m_HasHevSuit && !m_ScopeZoomActive && !gameArms;
+    // Without a snapshot: taken with the first eye, the same for both.
+    static WorldHints::Frame s_liveHint;
+    if (!snap && stereoEye != 2)
+        CaptureWorldHint(s_liveHint);
+    const WorldHints::Frame& hint = snap ? snap->worldHint : s_liveHint;
+    bool wantHint = drawOverlays && hint.on && !m_ScopeZoomActive && !gameArms;
     bool wantOverlay = drawOverlays && (drawBoxes
         || WeaponMenuOpen()
         || SettingsPanelOpen()
@@ -17482,7 +17505,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         || bmvr::g_DebugGripZones
         || bmvr::g_DebugCollisionShapes
         || bmvr::g_DebugBlankEye >= 0.5f); // keep the blanked eye after the panel closes
-    if ((wantOverlay || wantHandHud) && !bmvr::TryHandOverlay())
+    if ((wantOverlay || wantHandHud || wantHint) && !bmvr::TryHandOverlay())
     {
         static int s_skipOverlayLog;
         if (s_skipOverlayLog < 2)
@@ -17492,6 +17515,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
         }
         wantOverlay = false;
         wantHandHud = false;
+        wantHint = false;
     }
 
     // Weapon menu / debug boxes on the post-RenderView device, then gloves.
@@ -18193,6 +18217,29 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             leftOk, toWorld(leftPos), leftAng,
             rightOk, toWorld(rightPos), rightAng,
             eyeOrig, fwd, right, up);
+        device->SetFVF(0);
+        restoreEngineDrawState();
+        if (stereoEye == 2)
+            bmvr::EndRisky(L"hand_overlay");
+    }
+
+    if (wantHint)
+    {
+        BMVR_PROF("hands: usage hint");
+        restoreEngineDrawState();
+        device->SetViewport(&eyeVp);
+        static bool s_hintFlag;
+        if (!s_hintFlag)
+        {
+            s_hintFlag = true;
+            bmvr::BeginRisky(L"hand_overlay");
+        }
+        applyHandOverlayState();
+        // Sharp text, as the panel and the wheel above.
+        if (bmvr::g_FoveatedAtStart)
+            bmvr::FoveationSelect(device, 0, m_RenderWidth, m_RenderHeight, 0.5f, 0.5f);
+        const HintHands hands{ { leftOk, rightOk }, { toWorld(leftPos), toWorld(rightPos) }, { leftAng, rightAng }, body, track };
+        DrawWorldHint(device, ep, hint, hands, gloveDepth, eyeVp);
         device->SetFVF(0);
         restoreEngineDrawState();
         if (stereoEye == 2)
@@ -24567,7 +24614,7 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     if (!IsMenuUp()
         && (bmvr::g_VrHandsGlovesEnabled || bmvr::g_VrHandsDebugBoxes || bmvr::g_HandHud || bmvr::g_DamageFlash
             || WeaponMenuOpen() || SettingsPanelOpen() || AimCrosshairVisible()
-            || (hands && hands->valid && (hands->aimBeamValid || hands->aimCrosshairValid))
+            || (hands && hands->valid && (hands->aimBeamValid || hands->aimCrosshairValid || hands->worldHint.on))
             || ToastVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones || bmvr::g_DebugCollisionShapes))
     {
         t_HandSnap = (hands && hands->valid && bmvr::g_McHandSnapshot) ? hands : nullptr;
@@ -26048,6 +26095,7 @@ void VR::ReleaseVRRenderTargetsForDeviceReset()
 {
     bmvr::InvalidateClientSizeCache();
     ReleasePauseLayerCopies();
+    ReleaseWorldHintGpu();
     GpuTimerReleaseAll();
     std::lock_guard<TextureStateMutex> lock(m_TextureMutex);
     // Reset rebinds RT0 / recreates the backbuffer behind the hooks.
@@ -29360,13 +29408,21 @@ void VR::UpdateGrenadePin(uint32_t& buttons)
         s_trigSeen = false;
     }
     g_PinWeapon.store(on);
+    auto throwHint = [&] {
+        const char* label = nullptr;
+        int hand = 0;
+        bool hold = false;
+        char text[64];
+        std::snprintf(text, sizeof(text), "HOLD %s, LET GO TO THROW", FindBoundButton(bmvr::BindAction::Fire, false, label, hand, hold) ? label : "TRIGGER");
+        ShowUsageHint(UsageHint::GrenadeThrow, _strupr(text));
+    };
     // Without the pin step (setting off, or physical weapons off) the throw
     // hint comes with the grenade itself.
     {
         static bool s_grenadeWas = false;
         const bool grenadeOut = isGrenade && m_HasHeldWeapon && !m_EmptyHands && m_GameplayEligible;
         if (grenadeOut && !s_grenadeWas && !on && bmvr::g_VrHandThrow)
-            ShowUsageHint(UsageHint::GrenadeThrow, "HOLD TRIGGER, LET GO TO THROW");
+            throwHint();
         s_grenadeWas = grenadeOut;
     }
     if (!on)
@@ -29421,7 +29477,7 @@ void VR::UpdateGrenadePin(uint32_t& buttons)
         else if (g_PinPull.load() >= 2.5f)
         {
             s_state = kPinPulledInHand;
-            ShowUsageHint(UsageHint::GrenadeThrow, "HOLD TRIGGER, LET GO TO THROW");
+            throwHint();
             s_trigSeen = false;
             if (m_Game)
                 m_Game->PlayUiSound("weapons/grenade/special1.wav");

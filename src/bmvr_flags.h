@@ -444,6 +444,8 @@ namespace bmvr
     // gun wrist, cuff-cap wrist, laser start in world units) for an offline
     // frame-by-frame check of what each consumer draws (2026-11-27).
     extern float g_SyncProbeEyes;
+    // bmvr_test_hint N: usage hint N stays up, for looking at it (vr_world_hints.cpp).
+    extern float g_TestHint;
     // cvar bmvr_tram_trace N (tests): the next N frames on a rail tram log its drawn yaw, the view turn and the eye on it.
     extern float g_TramTrace;
     extern float g_HoldTrace;     // the next N draws of a hand on a door / lever handle: hand against the drawn handle
