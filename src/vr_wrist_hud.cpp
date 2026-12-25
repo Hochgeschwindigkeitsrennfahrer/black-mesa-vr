@@ -18,36 +18,94 @@ namespace holo = bmvr::holo;
 
 namespace
 {
-    // c.z = mode, c.y = place for the flicker's lines, in kUnit game units:
-    //  0 the disc   a.xy = place, 1 = its ring; b.x = how much of the ring is lit 0..1 (from the top, clockwise),
-    //               b.z > 0.5: that part red; b.w = opacity
+    // c.z = mode, c.y = place for the flicker's lines, in kUnit game units, b.w = opacity, b.z > 0.5: red.
+    //  0 oval    a.xy = place, 1 = its ring; a.zw = its half axes, units; b.x = how much of the ring is lit 0..1, clockwise from
+    //            the turn b.y
     //  1 digit   a.xy = uv (texture: r = its glow, a = its shape); b = colour, opacity
     //  2 icon    a.xy = uv (its shape in the alpha); b = colour, opacity
+    //  3 tank    a as 0; b.x = how full; c.x = height in it, -1..1
+    //  4 cuff    a.x = turn round the arm 0..1, a.y = across it 0..1; b.x = how much is lit, to both sides of the turn b.y
+    //  5 arcs    a as 0; b.x = how much of them is lit, from the bottom
+    //  6 cells   a.xy = place 0..1, a.z = cells, a.w = width of one over its height; b.x = how much is lit
     const char kWristPs[] = R"HLSL(
 sampler2D gTex : register(s0);
 struct PS_IN { float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
+// Distance to the oval's edge in units (< 0 inside), near it.
+float Oval(float2 n, float2 axes)
+{
+    float r = max(length(n), 1e-3);
+    return (r - 1.0) * r / max(length(n / axes), 1e-3);
+}
 float4 main(PS_IN i) : COLOR0
 {
     float mode = i.c.z;
+    float3 ink = i.b.z > 0.5 ? float3(1.0, 0.2, 0.13) : lerp(gBase.rgb, gHot.rgb, 0.2);
     float4 o;
-    if (mode > 0.5)
+    // Gradients: outside the branches.
+    float edge = Oval(i.a.xy, max(i.a.zw, 0.01)), px = clamp(fwidth(edge), 1e-4, 0.2);
+    float2 cell = float2(i.a.x * i.a.z, i.a.y), cw = max(fwidth(cell), 1e-4);
+    float hw = max(fwidth(i.c.x), 1e-4), uw = max(fwidth(i.a.y), 1e-4);
+    float4 tx = tex2D(gTex, i.a.xy);
+    if (mode < 0.5)
     {
-        float4 tx = tex2D(gTex, i.a.xy);
+        // Smoked glass in one ring, which is the gauge.
+        float glass = 1.0 - smoothstep(-0.12, 0.0, edge);
+        float ring = 1.0 - smoothstep(0.03, 0.03 + px, abs(edge));
+        float turn = frac(atan2(i.a.x, i.a.y) / 6.2831853 - i.b.y + 2.0), w = 0.004;
+        float lit = max(saturate((i.b.x - turn) / w + 0.5) * step(0.001, i.b.x), step(0.999, i.b.x));
+        o = float4(ink * (ring * lerp(0.22, 1.0, lit) + exp(-abs(edge) * 12.0) * 0.14 * lit), max(0.55 * glass, ring * lerp(0.5, 0.85, lit)));
+    }
+    else if (mode < 2.5)
+    {
         o = float4(i.b.rgb * tx.a, tx.a);
         if (mode < 1.5)
             o += float4(i.b.rgb * tx.r * (1.0 - tx.a) * 0.6, (1.0 - tx.a) * tx.r * 0.3);
     }
+    else if (mode < 3.5)
+    {
+        // Glass filled to a line that stays level however the wrist turns.
+        float in0 = 1.0 - smoothstep(-px, px, edge), rim = 1.0 - smoothstep(0.018, 0.018 + px, abs(edge));
+        float side = i.a.x * 3.1 + i.a.y * 2.3;
+        float top = i.b.x * 2.0 - 1.0 + gNoise.w * 0.03 * (sin(side * 2.0 + gTime.x * 2.1) + sin(side * 3.7 - gTime.x * 1.3)) * step(0.01, i.b.x);
+        float under = saturate((top - i.c.x) / hw + 0.5) * in0 * step(0.001, i.b.x);
+        float skin = (1.0 - smoothstep(0.03, 0.03 + hw, abs(i.c.x - top))) * in0 * step(0.001, i.b.x);
+        float deep = saturate((top - i.c.x) * 0.5);
+        o = float4(ink * (under * lerp(0.32, 0.12, deep) + skin * 0.7 + rim * 0.55), max(in0 * 0.5, rim * 0.6));
+    }
+    else if (mode < 4.5)
+    {
+        // A cuff of light round the arm, in pieces.
+        const float n = 28.0;
+        float t = i.a.x * n, f = abs(frac(t) - 0.5), tw = clamp(fwidth(t), 1e-4, 0.5);
+        float body = 1.0 - smoothstep(0.36 - tw, 0.36 + tw, f);
+        float across = smoothstep(0.0, uw, i.a.y) * smoothstep(0.0, uw, 1.0 - i.a.y);
+        float mid = (floor(t) + 0.5) / n, d = abs(frac(mid - i.b.y + 1.5) - 0.5) * 2.0;
+        float lit = step(d, i.b.x) * step(0.001, i.b.x);
+        float edgeLit = lerp(0.6, 1.0, saturate(1.0 - i.a.y));   // brighter where the arm ends
+        o = float4(ink * lerp(0.10, 0.85, lit) * edgeLit, lerp(0.35, 0.7, lit)) * body * across;
+    }
+    else if (mode < 5.5)
+    {
+        // Two brackets left and right of the readout.
+        float turn = atan2(i.a.y, abs(i.a.x)) / 0.95;   // -1..1 from the bottom to the top of an arc
+        float tw = 0.02;
+        float arc = 1.0 - smoothstep(1.0 - tw, 1.0, abs(turn));
+        float line0 = 1.0 - smoothstep(0.045, 0.045 + px, abs(edge));
+        float thin = 1.0 - smoothstep(0.012, 0.012 + px, abs(edge - 0.13));
+        float lit = saturate((i.b.x * 2.0 - 1.0 - turn) / tw + 0.5) * step(0.001, i.b.x);
+        o = float4(ink * (line0 * lerp(0.2, 1.0, lit) + thin * 0.45 + exp(-abs(edge) * 14.0) * 0.16 * lit),
+            max(line0 * lerp(0.45, 0.85, lit), thin * 0.35)) * arc;
+    }
     else
     {
-        float r = length(i.a.xy), px = max(fwidth(r), 1e-4);
-        // Smoked glass in one ring, which is the gauge.
-        float glass = 1.0 - smoothstep(0.88, 0.97, r);
-        float ring = 1.0 - smoothstep(0.024, 0.024 + px, abs(r - 0.97));
-        float turn = frac(atan2(i.a.x, i.a.y) / 6.2831853 + 1.0), w = px / 6.2831853;
-        float lit = saturate((i.b.x - turn) / w + 0.5) * step(0.001, i.b.x);
-        lit = max(lit, step(0.999, i.b.x));
-        float3 col = i.b.z > 0.5 ? float3(1.0, 0.2, 0.13) : lerp(gBase.rgb, gHot.rgb, 0.2);
-        o = float4(col * (ring * lerp(0.22, 1.0, lit) + exp(-abs(r - 0.97) * 18.0) * 0.12 * lit), max(0.6 * glass, ring * lerp(0.5, 0.85, lit)));
+        // Slanted cells.
+        float x = cell.x + (i.a.y - 0.5) * 0.35 / i.a.w;
+        float f = abs(frac(x) - 0.5), k = floor(x);
+        float gap = 0.5 - 0.10 / i.a.w, aa = cw.x + cw.y;
+        float body = (1.0 - smoothstep(gap - aa, gap, f)) * smoothstep(0.0, cw.y, i.a.y) * smoothstep(0.0, cw.y, 1.0 - i.a.y)
+            * step(0.0, k) * step(k, i.a.z - 0.5);
+        float lit = step(k + 0.5, i.b.x * i.a.z + 0.49) * step(0.001, i.b.x);
+        o = float4(ink * lerp(0.28, 1.0, lit), lerp(0.55, 0.85, lit)) * body;
     }
     o.rgb *= Level(i.c.y);
     return o * i.b.w;
@@ -112,6 +170,20 @@ float4 main(PS_IN i) : COLOR0
 
     struct Colour { float r, g, b; };
     constexpr Colour kRed{ 1.f, 0.2f, 0.13f };
+
+    // Row "Wrist HUD look" (VrWristHudLook). All: the readout itself floats at the end of the arm and faces the eyes.
+    enum WristLook
+    {
+        kOval,      // a pane of glass the shape of the wrist on its end, its rim the gauge
+        kTank,      // ... filled as high as the gauge, level however the hand turns
+        kCuff,      // a band of light round the arm, its lit part on the side seen
+        kArcs,      // brackets left and right of the readout, facing the eyes with it
+        kCells,     // rows of cells under the numbers
+        kPlain,     // the numbers
+        kLooks
+    };
+    // Room of the readout on its diagonal, in half thicknesses of the arm.
+    constexpr float kRoom[kLooks] = { 1.95f, 1.95f, 2.2f, 2.2f, 2.5f, 2.5f };
 
     // One wrist's readout. Places are in its own units from the upper left corner, x along the text, y down.
     struct Readout
@@ -178,6 +250,13 @@ float4 main(PS_IN i) : COLOR0
             Quad(x + (size - iw) * 0.5f, y + (size - ih) * 0.5f, iw, ih, 0.f, 0.f, 1.f, 1.f, 0.f,
                 { c.r, c.g, c.b, alpha * strength }, 2.f, icons.back().v);
         }
+        // A row of n cells across the width, `lit` of them on.
+        void Cells(float y, float ch, int n, float lit, bool red)
+        {
+            Add(plain, 0.f, y, w, ch, 0.f, 0.f, 1.f, 1.f, static_cast<float>(n), { lit, 0.f, red ? 1.f : 0.f, alpha }, 6.f);
+            for (size_t i = plain.size() - 6; i < plain.size(); ++i)
+                plain[i].a[3] = w / n / ch;
+        }
         void Draw(IDirect3DDevice9* device) const
         {
             auto draw = [&](IDirect3DTexture9* tex, const holo::QuadVert* v, size_t n) {
@@ -194,33 +273,77 @@ float4 main(PS_IN i) : COLOR0
         }
     };
 
-    // The disc off the end of a wrist, with room for w x h in it. It goes with the hand and leans a little to the eyes; `hint`
-    // is up on it. gauge: how much of its ring is lit; low: in red.
-    Readout Disc(const VR::EyeProjection& ep, const Vector& head, const VrDrawnWrist& at, const Vector& hint, float w, float h, float gauge, bool low)
+    // Half the size of a flat shape with half axes a, b (along x, y) seen along `d`.
+    float Reach(const Vector& x, const Vector& y, float a, float b, const Vector& d) { return std::fabs(x.Dot(d)) * a + std::fabs(y.Dot(d)) * b; }
+
+    // The readout at the end of a wrist, with room for w x h, and what its look has round it. It faces the eyes, upright, however
+    // the hand turns, and moves out along the arm as far as it needs to stay clear of it. gauge: 0..1; low: in red.
+    Readout AtWrist(WristLook look, const VR::EyeProjection& ep, const Vector& head, const VrDrawnWrist& at, float w, float h, float gauge, bool low)
     {
-        constexpr float kLean = 0.4f;   // rad at most
-        const float radius = 0.35f * at.hand, gap = 0.3f * at.hand;
-        const Vector mid = at.centre + at.out * gap;
-        Vector eye = head - mid;
-        VectorNormalize(eye);
-        const float facing = eye.Dot(at.out), t = std::clamp(facing / 0.3f, 0.f, 1.f), alpha = t * t * (3.f - 2.f * t);
-        Vector aside = eye - at.out * facing, face = at.out;
-        if (VectorNormalize(aside) > 0.001f)
-        {
-            const float lean = (std::min)(0.6f * std::acos(std::clamp(facing, -1.f, 1.f)), kLean);
-            face = at.out * std::cos(lean) + aside * std::sin(lean);
-        }
-        Vector up = hint - face * hint.Dot(face);
+        constexpr float kMargin = 1.1f;   // the oval round the arm, a little wider than the glove
+        const float ax = at.halfThumb * kMargin, ay = at.halfPalm * kMargin, gap = 0.05f * at.hand;
+        const Vector end = at.centre + at.out * gap;
+        const float scale = kRoom[look] * at.halfPalm / std::sqrt(w * w + h * h), hw = 0.5f * w * scale, hh = 0.5f * h * scale;
+        Vector face = head - end;
+        VectorNormalize(face);
+        Vector up = ep.up - face * ep.up.Dot(face);
         VectorNormalize(up);
         const Vector right = CrossProduct(up, face);
-        Readout r{ ep, mid + face * (0.05f * at.hand), right, up, w, h, 1.5f * radius / std::sqrt(w * w + h * h), alpha, {}, {}, {} };
-        constexpr float kEdge = 1.15f;
-        for (const int k : { 0, 1, 2, 2, 1, 3 })
+        const float facing = face.Dot(at.out);
+        // Pointing at the eyes, the hand hides the end of its arm: the readout goes up over it.
+        // Its corners are empty: a little less than all of it.
+        const Vector mid = end + at.out * (0.7f * Reach(right, up, hw, hh, at.out)) + face * (0.1f * at.hand)
+            + up * ((std::max)(0.f, -facing) * (Reach(at.thumb, at.palm, ax, ay, up) + hh));
+        Readout r{ ep, mid, right, up, w, h, scale, 1.f, {}, {}, {} };
+        const float red = low ? 1.f : 0.f;
+        auto vert = [&](const Vector& p, const float (&a)[4], float b1, float c0, float c1, float mode) {
+            const Vector d = p - ep.eye;
+            r.plain.push_back({ d.Dot(ep.right), d.Dot(ep.up), d.Dot(ep.fwd), { a[0], a[1], a[2], a[3] }, { gauge, b1, red, r.alpha },
+                { c0, c1, mode, 0.f } });
+        };
+        // A pane round `o`: an oval with half axes a, b along x, y in it.
+        auto pane = [&](const Vector& o, const Vector& x, const Vector& y, float a, float b, float edge, float b1, const Vector& high, float mode) {
+            const float hx = x.Dot(high) * a, hy = y.Dot(high) * b, top = (std::max)(std::sqrt(hx * hx + hy * hy), 0.01f);
+            for (const int k : { 0, 1, 2, 2, 1, 3 })
+            {
+                const float u = (k & 1) ? edge : -edge, v = k < 2 ? edge : -edge;
+                vert(o + x * (u * a) + y * (v * b), { u, v, a, b }, b1, (u * hx + v * hy) / top, v * b / kUnit, mode);
+            }
+        };
+        // Up as seen, in the plane of the arm's end: where the ring's gauge starts and the tank's level is.
+        Vector high = up - at.out * up.Dot(at.out);
+        if (VectorNormalize(high) < 0.05f)
+            high = at.thumb;
+        if (look == kOval)
         {
-            const float x = (k & 1) ? kEdge : -kEdge, y = k < 2 ? kEdge : -kEdge;
-            const Vector l = right * (x * radius) + up * (y * radius), d = mid + l - ep.eye;
-            r.plain.push_back({ d.Dot(ep.right), d.Dot(ep.up), d.Dot(ep.fwd), { x, y, 0.f, 0.f }, { gauge, 0.f, low ? 1.f : 0.f, alpha },
-                { x * radius / kUnit, y * radius / kUnit, 0.f, 0.f } });
+            // The shader's turn is clockwise from `palm` to `thumb`; clockwise as seen from the end of the arm.
+            const bool flip = CrossProduct(at.palm, at.thumb).Dot(at.out) > 0.f;
+            const Vector x = flip ? at.thumb * -1.f : at.thumb;
+            pane(end, x, at.palm, ax, ay, 1.3f, std::atan2(x.Dot(high) / ax, at.palm.Dot(high) / ay) / 6.2831853f, high, 0.f);
+        }
+        else if (look == kTank)
+            pane(end, at.thumb, at.palm, ax, ay, 1.15f, 0.f, high, 3.f);
+        else if (look == kArcs)
+            pane(mid, right, up, hw + 0.13f * at.hand, (std::max)(hh, 0.8f * hw) + 0.06f * at.hand, 1.4f, 0.f, up, 5.f);
+        else if (look == kCuff)
+        {
+            // The side of the arm that is seen: to the eyes, up when looking straight at the end.
+            Vector seen = face - at.out * facing + high * 0.35f;
+            VectorNormalize(seen);
+            const float ref = std::atan2(seen.Dot(at.palm) / ay, seen.Dot(at.thumb) / ax) / 6.2831853f + 1.f;
+            constexpr int kSides = 56;
+            const Vector to = at.centre + at.out * (0.06f * at.hand), from = at.centre - at.out * (0.05f * at.hand);
+            auto rim = [&](const Vector& o, int k) {
+                const float t = 6.2831853f * k / kSides;
+                return o + at.thumb * (std::cos(t) * ax * 1.06f) + at.palm * (std::sin(t) * ay * 1.06f);
+            };
+            for (int k = 0; k < kSides; ++k)
+                for (const int c : { 0, 1, 2, 2, 1, 3 })
+                {
+                    const int s = k + (c & 1);
+                    const float v = c < 2 ? 0.f : 1.f;
+                    vert(rim(c < 2 ? to : from, s), { static_cast<float>(s) / kSides, v, 0.f, 0.f }, ref, 0.f, v * 0.1f, 4.f);
+                }
         }
         return r;
     }
@@ -245,6 +368,10 @@ void VR::DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect
         return Colour{ mix(0), mix(1), mix(2) };
     };
     const Colour bright = ink(0.35f, 1.15f), dim = ink(0.f, 0.75f);
+    const auto look = static_cast<WristLook>(std::clamp(static_cast<int>(bmvr::g_VrWristHudLook + 0.5f), 0, kLooks - 1));
+    // Cells: under a number, their height and all they take.
+    constexpr float kCellH1 = 0.17f, kCellGap = 0.1f;
+    const float cells = look == kCells ? kCellH1 + kCellGap : 0.f;
 
     // Once per frame, the same for both eyes.
     static holo::Tape s_tape;
@@ -262,19 +389,24 @@ void VR::DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect
             hurts += (hazards & hz.bit) ? 1 : 0;
         const bool showArmor = armor >= 0 && armor <= 200, showAir = air >= 0 && air <= 100, low = health <= bmvr::kHudLowHealth;
         constexpr float kBig = 0.62f, kSmall = 0.4f, kGap = 0.2f, kIcon = 0.42f;
-        // Up: the palm under a gun, else between it and the thumb's side.
-        const Vector up = WantsOffhandGloveWeaponGripCurl() ? off.palm : off.thumb + off.palm * 0.6f;
         const float hurtsW = hurts * kIcon + (hurts - 1) * 0.08f;
         // Room for three places, so that it does not change its size with the numbers.
         const float w = (std::max)(1.22f * kBig + 3.f * Readout::Advance(kBig), hurtsW);
-        const float h = kBig + ((showArmor ? 1 : 0) + (showAir ? 1 : 0)) * (kGap + kSmall) + (hurts ? kGap + kIcon : 0.f);
-        Readout p = Disc(ep, head, off, up, w, h, health * 0.01f, low);
+        const float h = kBig + cells + (showArmor ? kGap + kSmall + cells : 0.f) + (showAir ? kGap + kSmall : 0.f) + (hurts ? kGap + kIcon : 0.f);
+        Readout p = AtWrist(look, ep, head, off, w, h, health * 0.01f, low);
         p.Line(bmvr::AcquireHudIcon(device, "hud_health_overlay.vtf"), 0.f, kBig, health, low ? kRed : bright);
         float y = kBig + kGap;
+        if (cells > 0.f)
+        {
+            p.Cells(kBig + kCellGap, kCellH1, 10, health * 0.01f, low);
+            y += cells;
+        }
         if (showArmor)
         {
             p.Line(bmvr::AcquireHudIcon(device, "hud_hev_overlay.vtf"), y, kSmall, armor, dim);
-            y += kSmall + kGap;
+            if (cells > 0.f)
+                p.Cells(y + kSmall + kCellGap, kCellH1, 10, armor * 0.01f, false);
+            y += kSmall + kGap + cells;
         }
         if (showAir)
         {
@@ -305,13 +437,17 @@ void VR::DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect
         const bool both = showClip && showReserve;
         const int first = showClip ? clip : showReserve ? reserve : secondary;
         const int lines = (both ? 1 : 0) + (showSecond && (showClip || showReserve) ? 1 : 0);
-        const float w = 3.f * Readout::Advance(kBig), h = kBig + lines * (kGap + kSmall);
+        const float w = 3.f * Readout::Advance(kBig), h = kBig + cells + lines * (kGap + kSmall);
         // The magazine once round; guns without one: all of it.
         const int kind = MagReloadWeaponKind(), full = showClip && kind != MagReload::kWeaponNone ? MagReload::Def(kind).maxClip : 0;
-        Readout p = Disc(ep, head, gun, gun.thumb, w, h, full > 0 ? static_cast<float>(clip) / full : 1.f, first == 0);
+        const float gauge = full > 0 ? static_cast<float>(clip) / full : first > 0 ? 1.f : 0.f;
+        Readout p = AtWrist(look, ep, head, gun, w, h, gauge, first == 0);
         // Nothing left in the gun: red.
         p.Number((w - Readout::Places(first) * Readout::Advance(kBig)) * 0.5f, 0.f, kBig, first, first == 0 ? kRed : bright);
-        float y = kBig + kGap;
+        // A cell per round where they fit.
+        if (cells > 0.f)
+            p.Cells(kBig + kCellGap, kCellH1, full > 0 && full <= 12 ? full : 10, gauge, first == 0);
+        float y = kBig + kGap + cells;
         if (both)
         {
             p.Line(icon, y, kSmall, reserve, dim);

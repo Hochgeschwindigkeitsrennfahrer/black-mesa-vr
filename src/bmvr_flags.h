@@ -327,8 +327,9 @@ namespace bmvr
     extern bool g_VrHandsDebugBoxes;
     // Wrist HUD: health+suit flat on the off-hand, ammo sideways beside the gun hand.
     extern bool g_HandHud;
-    // ... on discs off the ends of the wrists instead: health on the off hand's, the ammo on the gun hand's with both hands on the gun.
+    // ... at the ends of the wrists instead: health at the off hand's, the ammo at the gun hand's with both hands on the gun.
     extern bool g_VrWristHud;
+    extern float g_VrWristHudLook;   // WristLook (vr_wrist_hud.cpp): 0 oval, 1 tank, 2 cuff, 3 arcs, 4 cells, 5 numbers only
     // Red flash on the eye edges when health or armor drops; strength = peak alpha.
     extern bool g_DamageFlash;
     extern float g_DamageFlashStrength;

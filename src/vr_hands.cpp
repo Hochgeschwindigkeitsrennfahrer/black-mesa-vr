@@ -2247,7 +2247,7 @@ namespace
             out.palm = out.palm * -1.f;
         // Where the arm stops, in hand lengths from the wrist joint (once per glove): how far back it goes, and the middle of
         // its last bit across.
-        struct End { const VrHandMeshAsset* asset = nullptr; float back = 0.f, thumb = 0.f, palm = 0.f; };
+        struct End { const VrHandMeshAsset* asset = nullptr; float back = 0.f, thumb = 0.f, palm = 0.f, halfThumb = 0.f, halfPalm = 0.f; };
         static End s_end[2];
         End& e = s_end[role];
         if (e.asset != &asset)
@@ -2266,18 +2266,28 @@ namespace
             }
             Vector lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
             for (const Vector& p : at)
-                if (p.x < back + 0.3f)
+                if (p.x < back + 0.2f)
                     for (int a = 1; a < 3; ++a)
                     {
                         (&lo.x)[a] = (std::min)((&lo.x)[a], (&p.x)[a]);
                         (&hi.x)[a] = (std::max)((&hi.x)[a], (&p.x)[a]);
                     }
-            e = { &asset, back, 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z) };
+            e = { &asset, back, 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z), 0.5f * (hi.y - lo.y), 0.5f * (hi.z - lo.z) };
+            // A wrist is wider than thick; a slanted cut hides that (the right glove's is nearly round).
+            constexpr float kWiderBy = 1.3f;
+            if (e.halfThumb < e.halfPalm * kWiderBy)
+            {
+                const float mean = std::sqrt(e.halfThumb * e.halfPalm), k = std::sqrt(kWiderBy);
+                e.halfThumb = mean * k;
+                e.halfPalm = mean / k;
+            }
             Game::logMsg("Wrist HUD: %s arm stops %.2f hand lengths behind the wrist, %.2f x %.2f across (hand %.2f units)",
                 role ? "right" : "left", -back, hi.y - lo.y, hi.z - lo.z, hand);
         }
         out.out = along * -1.f;
         out.hand = hand;
+        out.halfThumb = e.halfThumb * hand;
+        out.halfPalm = e.halfPalm * hand;
         out.centre = wrist + (along * e.back + out.thumb * e.thumb + out.palm * e.palm) * hand;
         return true;
     }
