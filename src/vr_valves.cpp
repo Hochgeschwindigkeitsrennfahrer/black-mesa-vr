@@ -2083,9 +2083,16 @@ namespace
     // hand turns the entity between those angles, its Use goes out at the end
     // of the travel (or let go past kLeverFinish), and the game's own move
     // does what is left. Let go before that, it stays where it is.
+    // A wheel on a motor (bm_c3a1a's hatch): the wheel hangs on a func_rotating
+    // and an invisible func_button in front of it starts that motor and opens
+    // the hatch. The hand turns the motor's entity from its start angle, the way
+    // StartForward turns it, and the button gets the Use.
+    constexpr float kMotorWheelDeg = 270.f;      // that hand turn (the map spins it 450 deg)
+    constexpr float kMotorWheelButtonHu = 12.f;  // button box centre this close to the wheel's disc (there: 3.5)
     struct RotWheel
     {
         int index = 0;
+        int button = 0;       // wheel on a motor: the func_button that gets the Use (index = the motor)
         bool held = false;
         bool stuck = false;   // locked, used or moving: does not turn
         bool done = false;    // Use sent by this hand
@@ -2106,6 +2113,7 @@ namespace
         bool atStart = false; // never used (TS_AT_BOTTOM)
         bool atEnd = false;   // resting thrown, and the next Use brings it back (toggle)
         bool lever = false;   // carries a lever handle, not a wheel
+        bool motorOn = false; // wheel on a motor: the map is spinning it
         HandleRead handle;
     };
 
@@ -2306,6 +2314,50 @@ namespace
         }
     }
 
+    // A wheel on a motor (RotWheel::button); button 0: only the wheel itself (the scan, before a button is found).
+    RotWheelRead ReadMotorWheel(Game* game, int index, int button, const Vector& playerPos)
+    {
+        RotWheelRead r;
+        void* ent = game->ServerEntityByIndex(index);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        void* btn = button ? game->ServerEntityByIndex(button) : nullptr;
+        const void* bm = btn ? DataMapOf(btn) : nullptr;
+        float move[3]{}, speed = 0.f;
+        int toggle = kTsAtBottom;
+        if (!ClassIs(map, "CFuncRotating") || !CarriesWheel(game, ent, map)
+            || !ReadBytes(ent, FieldOf(map, "m_angStart", kFieldVector), r.a1, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_vecMoveAng", kFieldVector), move, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_flSpeed", kFieldFloat), &speed, 4)
+            || !ReadBytes(ent, FieldOf(map, "m_angRotation", kFieldVector), r.w.ang, 12)
+            || !ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &r.w.origin, 12))
+            return r;
+        if (button && (!ClassIs(bm, "CBaseButton")
+            || !ReadBytes(btn, FieldOf(bm, "m_toggle_state", kFieldInteger), &toggle, 4)
+            || !ReadBytes(btn, FieldOf(bm, "m_bLocked", kFieldBoolean), &r.w.locked, 1)))
+            return r;
+        for (int k = 0; k < 3; ++k)
+        {
+            r.a2[k] = r.a1[k];
+            if (fabsf(move[k]) > 0.5f)
+            {
+                r.w.axis = k;
+                r.range = move[k] > 0.f ? kMotorWheelDeg : -kMotorWheelDeg;
+            }
+        }
+        if (r.range == 0.f)
+            return r;
+        r.a2[r.w.axis] += r.range;
+        r.w.deg = r.w.ang[r.w.axis];
+        r.w.moveDist = kMotorWheelDeg;
+        r.motorOn = speed != 0.f;
+        r.atStart = toggle == kTsAtBottom && !r.motorOn;
+        r.axis = AxisFor(r.w.ang, r.w.axis);
+        r.w.ok = std::isfinite(r.w.deg) && std::isfinite(r.axis.x + r.axis.y + r.axis.z)
+            && std::isfinite(r.w.origin.x + r.w.origin.y + r.w.origin.z);
+        r.ok = WheelFromModel(game, index, ent, playerPos, r.w, &r.axis);
+        return r;
+    }
+
     RotWheelRead ReadRotWheel(Game* game, int index, const Vector& playerPos)
     {
         RotWheelRead r;
@@ -2358,6 +2410,11 @@ namespace
             && std::isfinite(r.w.origin.x + r.w.origin.y + r.w.origin.z);
         r.ok = WheelFromModel(game, index, ent, playerPos, r.w, &r.axis);
         return r;
+    }
+
+    RotWheelRead ReadRotWheel(Game* game, const RotWheel& rw, const Vector& playerPos)
+    {
+        return rw.button ? ReadMotorWheel(game, rw.index, rw.button, playerPos) : ReadRotWheel(game, rw.index, playerPos);
     }
 
     float RotWheelFrac(const RotWheelRead& r)
@@ -3292,6 +3349,7 @@ void VR::PhysicalValveServerTick(void* player)
         struct LockedDoor { int index; Vector lo, hi; };
         std::vector<LockedDoor> lockedDoors;   // brush doors with a locked sound (FakeDoor::lock)
         std::vector<RotWheel> rotWheels;
+        std::vector<Found> motorWheels;   // func_rotating carrying a wheel; at = the disc's centre
         std::vector<Door> propDoors;
         struct Portal { int index; std::string target, name; };
         std::vector<Portal> portals;
@@ -3350,6 +3408,13 @@ void VR::PhysicalValveServerTick(void* player)
                     continue;
                 }
             }
+            if (ClassIs(map, "CFuncRotating"))
+            {
+                if (bmvr::ValvesByHand() && SetLocalAnglesFn())
+                    if (const RotWheelRead rr = ReadMotorWheel(m_Game, i, 0, Vector{}); rr.ok)
+                        motorWheels.push_back(Found{ i, rr.w.origin + rr.axis * rr.w.planeOff });
+                continue;
+            }
             const bool isButton = ClassIs(map, "CBaseButton");
             const bool isDoor = !isButton && ClassIs(map, "CRotDoor");
             if (!isButton && !isDoor)
@@ -3400,6 +3465,24 @@ void VR::PhysicalValveServerTick(void* player)
                     doors.push_back(Found{ i, at, (flags & kSfDoorUseOpens) != 0 });
                 }
             }
+        }
+        for (const Found& mw : motorWheels)
+        {
+            RotWheel rw;
+            rw.index = mw.index;
+            float best = kMotorWheelButtonHu;
+            for (const Found& b : buttons)
+                if (const float d = (b.at - mw.at).Length(); d < best)
+                {
+                    best = d;
+                    rw.button = b.index;
+                }
+            if (!rw.button)
+                continue;   // a wheel the map only spins for show
+            for (const RotWheel& old : s_rotWheels)
+                if (old.index == rw.index && old.button == rw.button)
+                    rw = old;
+            rotWheels.push_back(rw);
         }
         s_rotWheels.swap(rotWheels);
         // Each door's area portals (by the door's name), opened / shut as the
@@ -3741,7 +3824,7 @@ void VR::PhysicalValveServerTick(void* player)
                 add(index, em && LeverChildOf(m_Game, e, em) ? 1 : 0);
             }
             for (const RotWheel& rw : s_rotWheels)
-                add(rw.index, ReadRotWheel(m_Game, rw.index, Vector{}).lever ? 1 : 0);
+                add(rw.button ? rw.button : rw.index, ReadRotWheel(m_Game, rw, Vector{}).lever ? 1 : 0);
             for (const Lever& l : s_levers)
                 add(l.button, 1);
             for (const DummyLever& l : s_dummies)
@@ -4135,13 +4218,14 @@ void VR::PhysicalValveServerTick(void* player)
     // Valves that are buttons to the game (RotWheel).
     for (RotWheel& rw : s_rotWheels)
     {
-        const RotWheelRead r = ReadRotWheel(m_Game, rw.index, playerPos);
+        const RotWheelRead r = ReadRotWheel(m_Game, rw, playerPos);
         if (!r.ok)
             continue;
         void* ent = m_Game->ServerEntityByIndex(rw.index);
+        void* used = rw.button ? m_Game->ServerEntityByIndex(rw.button) : ent;   // what gets the Use
         const bool nowHeld = held[0] == rw.index || held[1] == rw.index;
         auto use = [&](const char* how) {
-            SendUse(ent, player);
+            SendUse(used, player);
             rw.done = true;
             rw.doneMs = now;
             buzz = rw.index;
@@ -4157,6 +4241,9 @@ void VR::PhysicalValveServerTick(void* player)
             rw.done = false;
         if (r.lever && rw.done && (rw.back ? r.atEnd : r.atStart) && now - rw.doneMs > 3000)
             rw.done = false;
+        // The hand has turned it: the map's own spin does not go on under a hand still on the rim.
+        if (r.motorOn && rw.done && nowHeld)
+            SendInput(ent, "Stop", player);
         const bool stuck = r.w.locked || !(r.atStart || r.atEnd) || rw.done;
         auto turnTo = [&](float f) {
             rw.f = f;
@@ -4198,7 +4285,7 @@ void VR::PhysicalValveServerTick(void* player)
                 rw.tryDeg += fabsf(pendingDeg);
             if (r.w.locked && r.atStart && !rw.done && rw.tryDeg >= 8.f && now - rw.lastTryMs > 700)
             {
-                SendUse(ent, player);
+                SendUse(used, player);
                 buzz = rw.index;
                 rw.tryDeg = 0.f;
                 rw.lastTryMs = now;
@@ -8239,7 +8326,7 @@ namespace
     // used (bm_c2a4a gas / water / hatch, bm_c1a4c oxygen / fuel; its datamap
     // is CBaseButton's), or an invisible func_button in front of a wheel
     // (bm_c3a1a). Their boxes are button-sized, but nobody pokes a wheel with
-    // a finger: they stay on Use (user 2026-12-16).
+    // a finger: the hands turn them (RotWheel), or they stay on Use (user 2026-12-16).
     constexpr float kWheelButtonHu = 16.f;   // wheel prop origin this close to a button's box (measured 1..12)
     std::vector<Vector> WheelProps(Game* game)
     {
