@@ -46,6 +46,7 @@ namespace PropGrip
             std::vector<Part> parts;
             V3 lo, hi;
             Clock::time_point asked;
+            float gameMs = 0.f;        // what collecting it cost the game thread
         };
 
         enum Phase { kIdle, kAsked, kWorking, kReady, kFailed };
@@ -208,9 +209,9 @@ namespace PropGrip
             if (why)
                 LogFail(name, why);
             else
-                Game::logMsg("Prop grip: %s, %zu triangles: %s, touching %s%s%s%s%s%s, moved %.1f u, turned %.0f deg, cost %.2f; mesh %.1f ms, fit %.1f ms (%d tries), %.0f ms after the grab",
+                Game::logMsg("Prop grip: %s, %zu triangles: %s, touching %s%s%s%s%s%s, moved %.1f u, turned %.0f deg, cost %.2f; game thread %.2f ms, mesh %.1f ms, fit %.1f ms (%d tries), %.0f ms after the grab",
                     name.c_str(), mesh->Triangles(), KindName(hold.kind), hold.touch & 1 ? "T" : "-", hold.touch & 2 ? "I" : "-", hold.touch & 4 ? "M" : "-",
-                    hold.touch & 8 ? "R" : "-", hold.touch & 16 ? "P" : "-", hold.touch & 32 ? " palm" : "", hold.moved, hold.turned, hold.cost, loadMs, fitMs, hold.tries,
+                    hold.touch & 8 ? "R" : "-", hold.touch & 16 ? "P" : "-", hold.touch & 32 ? " palm" : "", hold.moved, hold.turned, hold.cost, j.gameMs, loadMs, fitMs, hold.tries,
                     MsSince(j.asked));
             std::lock_guard<std::mutex> lock(S.lock);
             if (S.id != j.id || S.phase != kWorking)
@@ -396,6 +397,7 @@ namespace PropGrip
     void Collect(Game* game, int index, const int* parts, int partCount, void (*invalidate)(void* clientEnt))
     {
         using ServerDataMap::ReadAt;
+        const auto t0 = Clock::now();
         auto job = std::make_unique<Job>();
         {
             std::lock_guard<std::mutex> lock(S.lock);
@@ -466,6 +468,7 @@ namespace PropGrip
             return;
         }
         S.phase = kWorking;
+        job->gameMs = MsSince(t0);
         S.job = std::move(job);
         if (!S.worker)
         {
