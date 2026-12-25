@@ -295,9 +295,6 @@ text, one `Key=value` per line).
   pass at 1x that MSAA cannot reach. FXAA softens it.
 - **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws each eye separately,
   and its render thread is the limit there.
-- **A button, power switch or valve you can't reach by hand:** set Buttons, Levers or Valves (General > Physical
-  interactions) to Both and use the Use button. The small turn-style door buttons on Xen are
-  pushed with a finger, not turned.
 - **Your hands disappear below the water surface** when you reach into water.
 - **Switching to an addon from the game's new menu (Blue Shift, Military, ...) restarts the game:** the game would
   restart its engine in place, which the mod cannot follow, so the mod closes the game and starts it again with the
