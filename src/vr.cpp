@@ -10593,6 +10593,7 @@ void VR::RoomscaleFollowBody(const Vector& viewOrigin)
         if (add.x != 0.f || add.y != 0.f)
         {
             shiftZero(add * -1.f, "closer");
+            r.viewHeld += add * -1.f;
             h = headOffset();
         }
     }
@@ -10660,6 +10661,7 @@ void VR::RoomscaleFollowBody(const Vector& viewOrigin)
     if (hl > limit)
     {
         shiftZero(h * (1.f - limit / hl), "hold");
+        r.viewHeld += h * (1.f - limit / hl);
         r.clampedUnits += hl - limit;
     }
     if ((r.followedUnits + r.clampedUnits > 0.5f || r.leanUnits > 0.5f) && now - r.lastLogMs > 5000)
@@ -16408,7 +16410,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         const int flags = m_Game->LocalPlayerFlags(), move = m_Game->LocalPlayerMoveType();
         const int ground = m_Game->LocalPlayerGroundIndex();
         const int water = m_Game->LocalPlayerWaterLevel();
-        if (flags >= 0 && ground >= 0 && water >= 0 && water < 2 && (move == 2 || move == 9)
+        if (flags >= 0 && ground >= 0 && water >= 0 && (move == 2 || move == 9)
             && m_Game->LocalPlayerAbsOrigin(origin) && m_Game->LocalPlayerVelocity(velocity))
         {
             static uint64_t serial = 0;
@@ -16423,6 +16425,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             b.grounded = (flags & 1) != 0;
             b.crouch = (flags & 2) != 0 || m_CrouchView.active;
             b.ladder = move == 9 || m_LadderView.active;
+            b.swim = water >= 2 && !b.grounded && !b.ladder;
             b.carrier = b.grounded ? ground : 0;
             b.lefty = bmvr::g_LeftHanded;
             b.head = vec(s.eyeOrig[0]);
@@ -16480,12 +16483,26 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             b.tracking22=b.motion22=b.fix23=b.fix24=b.fix26=bmvr::g_HevrBodyTracking;
             if(b.fix26 && !b.ladder && bmvr::g_Roomscale && !m_MirrorCamActive && s.track.valid && s.track.originLatched){
                 // Same post-RoomscaleFollow stereo sample and world transform as the gloves.
-                b.roomHead=hevr::xy(vec(ControllerTrackingToWorld(s.body,s.track.hmdPos,&s.track)));
+                // The neck, not the headset: looking down swings the headset 4-5 cm forward about it, and the
+                // body went along into view (user 2026-12-25). Same pivot as UpdateBodyFrame.
+                const float neckAhead=.09f*m_VRScale,neckBelow=.10f*m_VRScale;
+                Vector neck=s.fwd*-neckAhead-s.up*neckBelow;
+                const hevr::V neckWorld=hevr::xy(vec(neck));
+                PivotYaw(neck,-s.track.yaw);
+                const Vector neckTrack=s.track.hmdPos+neck;
+                b.roomHead=hevr::xy(vec(ControllerTrackingToWorld(s.body,s.track.hmdPos,&s.track)))+neckWorld;
                 // Absolute tracking XY is independent of the moving BMVR zero.
                 if(std::isfinite(m_VRScale)&&m_VRScale>0.f){
-                    b.roomCm=hevr::xy(vec(s.track.hmdPos))*(100.f/m_VRScale);
+                    b.roomCm=hevr::xy(vec(neckTrack))*(100.f/m_VRScale);
                     b.roomOn=hevr::finite(b.roomHead)&&hevr::finite(b.roomCm);
+                    // The room's zero in the world. RoomscaleFollow moves the hull and the recenter
+                    // point together, so this stands still while the hull walks after the head.
+                    Vector head=neckTrack;
+                    PivotYaw(head,s.track.yaw);
+                    b.roomOrigin=b.roomHead-hevr::xy(vec(head))+hevr::xy(vec(m_Roomscale.viewHeld));
+                    b.roomOriginOk=b.roomOn&&hevr::finite(b.roomOrigin);
                 }
+                b.roomFollow=GetTickCount64()<m_Roomscale.wishUntilMs;
                 b.stickMove=std::fabs(m_WalkForward.load(std::memory_order_acquire))+
                     std::fabs(m_WalkSide.load(std::memory_order_acquire))>.05f;
             }
@@ -16528,7 +16545,8 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             // Scaling already accounts for the offset. Avoid a second pelvis correction.
             if(!bmvr::g_HevrScale&&bmvr::g_HevrCalibrateHeight&&s.track.valid&&std::isfinite(s.track.heightUnits)&&std::isfinite(m_VRScale)&&m_VRScale>0.f)
                 b.heightReferenceCorrection=std::clamp(.12f*m_VRScale-s.track.heightUnits,-24.f,24.f);
-            b.backset=bmvr::g_HevrBodyBackset;
+            // From the eyes looking straight ahead; with roomscale the solver counts from the neck.
+            b.backset=bmvr::g_HevrBodyBackset-(b.roomOn?.09f*m_VRScale:0.f);
             b.sideTrim=bmvr::g_HevrBodySide;
             b.heightTrim=bmvr::g_HevrBodyHeight;
             b.legacyCrouch=bmvr::g_HevrLegacyCrouch;
@@ -16570,7 +16588,10 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
                 if (model && model[0])
                 {
                     std::snprintf(b.engineWalk.model, sizeof(b.engineWalk.model), "%.127s", model);
-                    b.engineWalk.captured = m_Game->ClientSetupBones(player, b.engineWalk.bone);
+                    // The campaign's own player model is Half-Life 2's placeholder: no walk in it, other
+                    // bone names. No bone setup for it; the solver's own steps are used.
+                    if (_stricmp(model, "models/player.mdl") != 0)
+                        b.engineWalk.captured = m_Game->ClientSetupBones(player, b.engineWalk.bone);
                 }
             }
             // Two conservative support-plane probes. The solver uses these
@@ -16582,7 +16603,9 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
                 const hevr::V lateral = hevr::cross({0,0,1},b.forward);
                 for (int side = 0; side < 2; ++side)
                 {
-                    const hevr::V at = b.root + lateral * (side ? -5.f : 5.f)
+                    // Roomscale: the body stands under the head, not at the hull.
+                    const hevr::V under = b.roomOn ? hevr::V{b.roomHead.x,b.roomHead.y,b.root.z} : b.root;
+                    const hevr::V at = under + lateral * (side ? -5.f : 5.f)
                         + hevr::clampLen(hevr::xy(b.velocity)*.08f,12.f);
                     Ray_t ray;
                     ray.Init(Vector(at.x,at.y,at.z+22.f), Vector(at.x,at.y,at.z-32.f));

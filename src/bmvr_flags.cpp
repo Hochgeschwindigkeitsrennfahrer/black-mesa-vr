@@ -197,7 +197,7 @@ namespace bmvr
     bool g_VrHandsGlovesEnabled = true;
     float g_HevrHeightCm=0.f;
     bool g_HevrBank = false;
-    bool g_HevrBodyTracking = false;
+    bool g_HevrBodyTracking = true;    // only with g_HevrNativeBody; off = the body hangs on the hull, which roomscale walks about
     bool g_HevrStretch = false;
     bool g_HevrTiptoe = false;
     bool g_HevrScale = false;
@@ -208,7 +208,7 @@ namespace bmvr
     bool g_HevrLegacyWalking = true, g_HevrLegacyCrouch = true;
     bool g_HevrRequireEngineWalking = false;
     bool g_HevrShowArms=true, g_HevrLadderClearance=true, g_HevrChestClearance=true;
-    float g_HevrBodyBackset=3.f, g_HevrBodySide=0.f, g_HevrBodyHeight=0.f;
+    float g_HevrBodyBackset=5.5f, g_HevrBodySide=0.f, g_HevrBodyHeight=0.f;
     bool g_VrHandsRightEnabled = false;
     float g_VrHandsModelScale = 0.85f;
     bool g_VrHandsDebugBoxes = false;
@@ -798,6 +798,7 @@ namespace bmvr
     bool g_PropBodySlim = true;          // developer row, on (user 2026-12-24: one slim body, for doors swung by hand too)
     float g_PropBodyRadiusCm = 20.f;     // config.txt only (user 2026-12-22)
     bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
+    int g_HevrTrace = 0;
     int g_RoomscaleTrace = 0;
     float g_VmTunePitch = 0.f, g_VmTuneYaw = 0.f, g_VmTuneRoll = 0.f, g_VmTuneSupportCm = 0.f;
     float g_VmTuneOx = 0.f, g_VmTuneOy = 0.f, g_VmTuneOz = 0.f;
@@ -2402,6 +2403,8 @@ namespace bmvr
                 g_PhysicalCrouch = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "Roomscale") == 0)
                 g_Roomscale = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrTrace") == 0)
+                g_HevrTrace = atoi(val);
             else if (std::strcmp(n, "RoomscaleTrace") == 0)
                 g_RoomscaleTrace = atoi(val);
             else if (std::strcmp(n, "RoomscaleDeadzoneCm") == 0)

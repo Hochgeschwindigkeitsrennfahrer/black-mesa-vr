@@ -32,7 +32,7 @@ bool NativeBody::load(bool suit){
     try{
         StockFiles files;if(!files.open()){Game::logMsg("HEVR native: stock VPKs unavailable");return false;}
         const Fetch fetch=[&](const std::string& p,Bytes& b){return files.get(p,b);};
-        const char* models[2]={suit?"models/humans/hev_gordon":"models/player/mp_scientist",suit?"models/player/mp_scientist_hev":nullptr};
+        const char* models[2]={suit?"models/player/mp_scientist_hev":"models/player/mp_scientist",suit?"models/humans/hev_gordon":nullptr};
         for(auto name:models){
             if(!name)continue;
             Bytes mdl,vvd,vtx;Body b;std::string err;
@@ -156,15 +156,15 @@ void NativeBody::draw(IDirect3DDevice9* device,int eye,const Input& input,bool s
         serial_=input.serial;poseReady_=false;
         if(!sceneDepth){if(!depthWarned_){Game::logMsg("HEVR native: matching scene eye depth unavailable; body skipped");depthWarned_=true;}state_={};return;}
         if(!input.valid||!gpuReady_||failed_||selected_!=(input.suit?1:0)){state_={};return;}
+        Input processed=input;
         try{
-            Input processed=input;
             if(!state_.valid)tracking_={};
             prepareTracking22(processed,tracking_);
             processed.animated={};
-            if((!input.bank||banks_[selected_].clips.empty())&&input.engineWalk.requested&&!input.ladder&&walkRigReady_&&walkModel_==path(input.engineWalk.model))
+            if((!input.bank||banks_[selected_].clips.empty())&&input.engineWalk.requested&&!input.ladder&&!input.swim&&walkRigReady_&&walkModel_==path(input.engineWalk.model))
                 sampleAnimatedLegs(input.engineWalk,walkRig_,body_[selected_].rig,input.root,processed.animated);
             if(!input.bank||!state_.valid)clock_={};
-            if(input.bank)processed.baked=banks_[selected_].sample(processed,clock_,processed.animated);
+            if(input.bank&&!input.swim)processed.baked=banks_[selected_].sample(processed,clock_,processed.animated);
             if(processed.baked){
                 processed.motionState=clock_.id;processed.bankAge=clock_.age;
                 gaitReference23(processed,banks_[selected_].clips[clock_.id],clock_.age);
@@ -175,17 +175,28 @@ void NativeBody::draw(IDirect3DDevice9* device,int eye,const Input& input,bool s
                     motion>0?"CHANGING":"STATIC WHILE MOVING (verify source animation)",input.engineWalk.model,len(xy(input.velocity)));
                 motionStatus_=motion;
             }
-            const bool strictMissing=input.engineWalk.required&&input.engineWalk.requested&&!input.ladder&&!processed.animated.valid;
-            const int mode=processed.baked?5:strictMissing?4:input.ladder&&input.engineWalk.requested?3:input.engineWalk.requested?(processed.animated.valid?1:0):2;
+            const bool strictMissing=input.engineWalk.required&&input.engineWalk.requested&&!input.ladder&&!input.swim&&!processed.animated.valid;
+            const int mode=processed.baked?5:strictMissing?4:input.swim&&!input.ladder?6:input.ladder&&input.engineWalk.requested?3:input.engineWalk.requested?(processed.animated.valid?1:0):2;
             if(mode!=walkStatus_){
                 if(walkChanges_++<24)
-                    Game::logMsg("HEVR playable: legs=%s source=%s captured=%d",mode==5?"DEV LAB 8.7 BANK":mode==1?"ENGINE ANIMATION ACTIVE":mode==0?"RC1 FALLBACK (game animation unavailable)":mode==3?"LEGACY DISTANCE-DRIVEN LADDER":mode==4?"ENGINE ANIMATION REQUIRED - body skipped":"RC1 PROCEDURAL (legacy animation not selected)",input.engineWalk.model,int(input.engineWalk.captured));
+                    Game::logMsg("HEVR playable: legs=%s source=%s captured=%d",mode==5?"DEV LAB 8.7 BANK":mode==1?"ENGINE ANIMATION ACTIVE":mode==0?"RC1 FALLBACK (game animation unavailable)":mode==3?"LEGACY DISTANCE-DRIVEN LADDER":mode==4?"ENGINE ANIMATION REQUIRED - body skipped":mode==6?"SWIMMING":"RC1 PROCEDURAL (legacy animation not selected)",input.engineWalk.model,int(input.engineWalk.captured));
                 walkStatus_=mode;
             }
             if(strictMissing){state_={};return;}
             poseReady_=pose(processed,body_[selected_].rig,state_,palette_);
         }catch(const std::exception& e){Game::logMsg("HEVR native: pose failed: %s",e.what());failed_=true;return;}
         if(!poseReady_){state_={};return;}
+        if(bmvr::g_HevrTrace>0){
+            --bmvr::g_HevrTrace;
+            const auto& r=body_[selected_].rig;
+            auto at=[&](int j){const auto& m=palette_[j].v;const V p=r.bind[j].p;
+                return V{m[0]*p.x+m[1]*p.y+m[2]*p.z+m[3],m[4]*p.x+m[5]*p.y+m[6]*p.z+m[7],m[8]*p.x+m[9]*p.y+m[10]*p.z+m[11]};};
+            const V hip=at(r.pelvis),fl=at(r.foot[0]),fr=at(r.foot[1]);
+            Game::logMsg("HEVR trace: t %.4f head (%.2f %.2f %.2f) hull (%.2f %.2f %.2f) hip (%.2f %.2f %.2f) hullspeed %.1f planted %d follow %d swim %d mode %d feet (%.2f %.2f %.2f) (%.2f %.2f %.2f)",
+                input.seconds,input.head.x,input.head.y,input.head.z,input.root.x,input.root.y,input.root.z,hip.x,hip.y,hip.z,
+                len(xy(input.velocity)),int(processed.roomPlanted),int(input.roomFollow),int(input.swim),walkStatus_,
+                fl.x,fl.y,fl.z,fr.x,fr.y,fr.z);
+        }
         const int trackingMode=(input.fix26?1:0)|(input.roomOn?2:0)|(input.bank?4:0);
         if(trackingMode!=trackingMode_){
             Game::logMsg("HEVR R3.1.1 tracking=%d roomscale=%d bank=%d",
@@ -196,7 +207,7 @@ void NativeBody::draw(IDirect3DDevice9* device,int eye,const Input& input,bool s
         light_=light;exposure_=exposure;
         // Only hide chest in close crouch/air states, never normal standing.
         hideChest_=(input.legacyCrouch?state_.legacy.chestHidden:
-            (input.chestClearance&&(input.crouch||!input.grounded)&&input.head.z-input.root.z<45.f))
+            (input.chestClearance&&(input.crouch||(!input.grounded&&!input.swim))&&input.head.z-input.root.z<45.f))
             ||(input.ladder&&input.ladderClearance);
         if(input.fix24&&input.ladder)hideChest_=false;
         if(input.showChestInAir&&!input.grounded&&!input.ladder)hideChest_=false;

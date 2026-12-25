@@ -822,9 +822,6 @@ namespace
             // whether a scene is CPU- or GPU-limited.
             { "GPU timing in log", RowKind::Toggle, "GpuPassTiming", &bmvr::g_GpuPassTiming, nullptr, 0, 0, 0, nullptr },
             { "Blank eye", RowKind::Choice, nullptr, nullptr, &bmvr::g_DebugBlankEye, 1.f, 0.f, 2.f, "Off|Left|Right" },
-            // HEVR (hevr_render.h): the player body, experimental, by Z!LEX.
-            { "HEVR body (experimental)", RowKind::Toggle, "HevrNativeBody", &bmvr::g_HevrNativeBody, nullptr, 0, 0, 0, nullptr },
-            { "HEVR body backset", RowKind::Number, "HevrBodyBackset", nullptr, &bmvr::g_HevrBodyBackset, .5f, -12.f, 24.f, "%+.1f HU" },
             // Support-hand grab zones on two-handed guns as wire boxes (yellow, green = hand in
             // the zone, cyan = held). Not saved.
             { "Show grip zones", RowKind::Toggle, nullptr, &bmvr::g_DebugGripZones, nullptr, 0, 0, 0, nullptr },
@@ -1304,6 +1301,23 @@ namespace
             { "Head hold: angle", RowKind::Number, "PoseHoldDeg", nullptr, &bmvr::g_PoseHoldDeg, 0.02f, 0.f, 1.f, "%.2f\xB0" },
             { "Head hold: distance", RowKind::Number, "PoseHoldMm", nullptr, &bmvr::g_PoseHoldMm, 0.5f, 0.f, 20.f, "%.1f mm" },
             { "Freeze head pose", RowKind::Toggle, nullptr, &bmvr::g_FreezeHead, nullptr, 0, 0, 0, nullptr },
+            // The player body (hevr_render.h), experimental, by Z!LEX. All off with the first row off.
+            { "HEVR PLAYER BODY", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "HEVR body (experimental)", RowKind::Toggle, "HevrNativeBody", &bmvr::g_HevrNativeBody, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: follows the headset (roomscale)", RowKind::Toggle, "HevrBodyTracking", &bmvr::g_HevrBodyTracking, nullptr, 0, 0, 0, nullptr },
+            { "HEVR body backset", RowKind::Number, "HevrBodyBackset", nullptr, &bmvr::g_HevrBodyBackset, .5f, -12.f, 24.f, "%+.1f HU" },
+            { "HEVR body to the side", RowKind::Number, "HevrBodySide", nullptr, &bmvr::g_HevrBodySide, .5f, -12.f, 12.f, "%+.1f HU" },
+            { "HEVR body height", RowKind::Number, "HevrBodyHeight", nullptr, &bmvr::g_HevrBodyHeight, .5f, -12.f, 12.f, "%+.1f HU" },
+            { "HEVR: scale to your height", RowKind::Toggle, "HevrScale", &bmvr::g_HevrScale, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: arms", RowKind::Toggle, "HevrShowArms", &bmvr::g_HevrShowArms, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: arms stretch", RowKind::Toggle, "HevrStretch", &bmvr::g_HevrStretch, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: shoulders reach along", RowKind::Toggle, "HevrAdaptiveReach", &bmvr::g_HevrAdaptiveReach, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: hide chest when crouched", RowKind::Toggle, "HevrChestClearance", &bmvr::g_HevrChestClearance, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: chest in the air", RowKind::Toggle, "HevrShowChestInAir", &bmvr::g_HevrShowChestInAir, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: the game's walk animation", RowKind::Toggle, "HevrLegacyWalking", &bmvr::g_HevrLegacyWalking, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: walk file VR/HEVR87.bin", RowKind::Toggle, "HevrBank", &bmvr::g_HevrBank, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: tiptoe (walk file)", RowKind::Toggle, "HevrTiptoe", &bmvr::g_HevrTiptoe, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: blood and acid stains", RowKind::Toggle, "HevrStains", &bmvr::g_HevrStains, nullptr, 0, 0, 0, nullptr },
             // Report 2026-12-06 (roomscale sluggish/nauseating vs HL2VR): off = old follow.
             { "ROOMSCALE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Body keeps up, view held only at walls", RowKind::Toggle, nullptr, &bmvr::g_RoomscaleKeepUp, nullptr, 0, 0, 0, nullptr },
@@ -1340,7 +1354,7 @@ namespace
             "PickupCarryGlow",   // user 2026-12-15: not for players
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
-            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "HevrNativeBody", "HevrBodyBackset", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
+            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
             "PropBodySlim",   // developer toggle, on (user 2026-12-24)
@@ -2006,8 +2020,8 @@ namespace
         if (PanelNoDevTest())
             return false;
         const auto& rows = Rows();
-        // A tuned HEVR fit is private to the developer panel, even when changed.
-        if (rows[i].f == &bmvr::g_HevrBodyBackset)
+        // The HEVR body's options stay developer rows, even when changed; its on/off row shows like any other.
+        if (rows[i].key && std::strncmp(rows[i].key, "Hevr", 4) == 0 && rows[i].b != &bmvr::g_HevrNativeBody)
             return false;
         if (g_DevShownSticky.size() != rows.size())
             g_DevShownSticky.assign(rows.size(), 0);

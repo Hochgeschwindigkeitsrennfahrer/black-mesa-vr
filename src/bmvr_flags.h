@@ -1598,6 +1598,7 @@ namespace bmvr
     // (then up to 38 cm, inside the hull);
     // the limit then shrinks with the head, never pulls the view back. Off = old behaviour.
     extern bool g_RoomscaleKeepUp;
+    extern int g_HevrTrace;        // config HevrTrace=N: log N body poses (tests)
     extern int g_RoomscaleTrace;   // config RoomscaleTrace=N: log N follow steps (tests)
     // VR panel DEBUG "HELD WEAPON ANGLE": pitch/yaw/roll (degrees) of the held
     // weapon, on top of the built-in table; live, saved per weapon in

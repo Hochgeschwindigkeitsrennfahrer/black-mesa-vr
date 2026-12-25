@@ -1432,6 +1432,7 @@ public:
         float holdLen = 0.f;        // current view limit (units), shrinks toward the base limit
         float leanUnits = 0.f;      // furthest lean past the hold limit since the last summary (RoomscaleLean)
         bool leanBlocked = false;   // ... and whether a head trace cut one short
+        Vector viewHeld{0.f, 0.f, 0.f};    // recenter moves that only held or slid the view, added up (world, for the HEVR body)
         Vector stickWish{0.f, 0.f, 0.f};   // the stick's wish velocity in the world (last CreateMove)
         Vector closer{0.f, 0.f, 0.f};      // head offset added by RoomscaleCloser (tracking frame)
         LONGLONG closerQpc = 0;            // its last step

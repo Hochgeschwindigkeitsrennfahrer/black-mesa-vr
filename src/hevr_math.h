@@ -83,6 +83,12 @@ struct Input {
     bool fix23=false,fix24=false,fix26=false;
     bool roomOn=false,stickMove=false,seated26=false,roomPlanted=false;
     V roomHead{},roomCm{},seatDelta{};
+    // Roomscale: the player's hull walks after the head. Its moves are not the player's steps.
+    bool roomFollow=false,      // the hull is being walked after the head now
+        roomOriginOk=false;     // roomOrigin is set
+    V roomOrigin{},             // where the room's zero is in the world, without the view hold at walls
+        roomDrift{};            // out: the room's move since the last sample (lift, tram, a push)
+    bool swim=false;            // waist deep or more, feet off the ground
     V rungFace{},gloveSpan[2]{};
     V ladderShift{};
     float bankAge=0,gaitDrop=0, gaitBlend=0;
@@ -180,12 +186,12 @@ inline void updateLegacyPosture(LegacyPosture& p,const Input& in,float dt,bool r
     }else p.physicalLatch=false;
     // Stock mesh cannot reproduce the legacy split caps/alpha fades.
     // Use a hysteretic visibility mask; never hide normal standing chest.
-    if(in.showChestInAir&&!in.grounded&&!in.ladder){p.cover=0;p.chestHidden=false;return;}
-    const bool wantCover=in.chestClearance&&!in.ladder&&(!in.grounded||p.progress>.15f||smooth(physical)>.85f);
+    if(in.showChestInAir&&!in.grounded&&!in.swim&&!in.ladder){p.cover=0;p.chestHidden=false;return;}
+    const bool wantCover=in.chestClearance&&!in.ladder&&((!in.grounded&&!in.swim)||p.progress>.15f||smooth(physical)>.85f);
     p.cover=reset?(wantCover?1.f:0.f):sat(p.cover+(wantCover?dt:-dt)/.16f);
     if(!in.chestClearance||in.ladder)p.chestHidden=false;
     else if(p.cover>=.6f||(!in.suit&&p.progress>.15f))p.chestHidden=true;
-    else if(p.cover<=.25f&&in.grounded&&p.progress<=.15f)p.chestHidden=false;
+    else if(p.cover<=.25f&&(in.grounded||in.swim)&&p.progress<=.15f)p.chestHidden=false;
 }
 struct IdleHip {
     bool planted=false,releasing=false;
@@ -233,6 +239,7 @@ struct Tracking22 {
     // Keep both spaces from the same stereo pair. Only a timed stop
     // uses this sample. Stick turns and stick stops plant at the live pose.
     bool sampled=false,centering=false;
+    bool originOk=false; V origin{};
     V savedCm{},savedSeat{},centerStart{};
     double centerSince=0;
     float fitBlend=0, stepAge=0, stepDuration=0;
@@ -258,8 +265,9 @@ inline bool outsideLeanZone(V displacement,V heading,float virtualYaw){
 inline void prepareTracking22(Input& in,Tracking22& t){
     if(!in.tracking22||!in.valid||!std::isfinite(in.virtualYaw)){t={};return;}
     const V up{0,0,1};
-    in.seated26=false;in.roomPlanted=false;in.seatDelta={};
-    const bool room=in.fix26&&in.roomOn&&!in.ladder&&!in.carrier&&finite(in.roomHead)&&finite(in.roomCm)&&finite(in.root);
+    in.seated26=false;in.roomPlanted=false;in.seatDelta={};in.roomDrift={};
+    // On a lift, tram or prop too, where the snapshot says how the room moves.
+    const bool room=in.fix26&&in.roomOn&&!in.ladder&&(!in.carrier||in.roomOriginOk)&&finite(in.roomHead)&&finite(in.roomCm)&&finite(in.root);
     if(room){
         // Use the entire resolved head XY once. No pending engine displacement.
         in.root.x=in.roomHead.x;in.root.y=in.roomHead.y;
@@ -272,11 +280,19 @@ inline void prepareTracking22(Input& in,Tracking22& t){
     const bool turning=!reset&&std::abs(std::remainder(in.virtualYaw-t.yaw,360.f))>.01f;
     // Only check engine coasting after actual stick input. The hull can
     // move under a stationary user during ordinary roomscale follow.
-    const bool coasting=!reset&&t.wasWalking&&len(xy(in.velocity))>=8.f;
+    const bool coasting=!reset&&t.wasWalking&&!in.roomFollow&&len(xy(in.velocity))>=8.f;
     const bool driven=in.stickMove||coasting;
     const bool standing=room&&in.grounded&&!in.crouch;
     const bool freeRoom=standing&&!driven&&!turning;
     bool replant=false;
+    // The room itself moved (lift, tram, a push): everything standing in it goes along.
+    if(room&&!reset&&!turning&&in.roomOriginOk&&t.originOk){
+        const V d=xy(in.roomOrigin-t.origin);
+        if(finite(d)&&len(d)<48.f){
+            in.roomDrift=d;
+            t.lastHead=t.lastHead+d;t.seat=t.seat+d;t.savedSeat=t.savedSeat+d;t.centerStart=t.centerStart+d;
+        }
+    }
     if(room&&!reset){
         const V head=xy(in.root);
         const V cm=xy(in.roomCm);
@@ -292,6 +308,11 @@ inline void prepareTracking22(Input& in,Tracking22& t){
             t.sampled=t.centering=false;
             t.stillSince=in.seconds;t.stillCm=cm;
             if(turning&&!driven&&standing)in.velocity.x=in.velocity.y=0;
+            // Crouched: the head's own move, not the hull's catching up.
+            else if(!driven&&!turning&&in.grounded&&dt>0){
+                const V own=clampLen((head-xy(t.lastHead))*(1.f/dt),150.f);
+                in.velocity.x=own.x;in.velocity.y=own.y;
+            }
         }else{
             V travel{};
             if(t.planted&&!t.physicalStep&&outsideLeanZone(cm-t.anchorCm,t.seatHeading,in.virtualYaw)){
@@ -470,6 +491,7 @@ inline void prepareTracking22(Input& in,Tracking22& t){
         in.roomPlanted=t.planted&&!t.physicalStep&&len(xy(in.velocity))<3.f;
         in.seated26=true;
     }
+    t.origin=in.roomOrigin;t.originOk=room&&in.roomOriginOk;
     t.valid=true;t.time=in.seconds;t.serial=in.serial;t.root=in.root;t.yaw=in.virtualYaw;
     in.forward=t.forward;in.physicalLean=t.lean;
 }
@@ -620,6 +642,7 @@ inline bool poseLocal(const Input& in,const Rig& r,State& st,std::vector<VrHandM
                 if(!st.locked||std::abs(std::remainder(in.virtualYaw-st.footYaw,360.f))>1.f){
                     st.plantedFoot[s]=xy(ankle.p);st.contactDelta[s]={};
                 }
+                st.plantedFoot[s]=st.plantedFoot[s]+in.roomDrift;
                 V offset=easing?st.contactDelta[s]*(1.f-smooth(in.bankAge/.1f)):
                     clampLen(st.plantedFoot[s]-xy(ankle.p),1.25f);
                 if(planting)st.contactDelta[s]=offset;
@@ -696,6 +719,12 @@ inline bool poseLocal(const Input& in,const Rig& r,State& st,std::vector<VrHandM
         // A missing trace uses the engine origin floor; ladder/air use body-relative feet.
         if(resetFeet){ft.swinging=false;ft.anchor=target;ft.normal=in.floor[s].valid?unit(in.floor[s].normal):up;}
         else if(in.carrier>0){ft.anchor=ft.anchor+carry;ft.from=ft.from+carry;ft.to=ft.to+carry;}
+        if(in.swim&&!in.ladder){
+            // Afloat: legs trail behind the hips with a slow kick.
+            ft.swinging=false;ft.anchor=target;
+            const float kick=std::sin(float(std::fmod(in.seconds,1000.))*(3.f+sat(speed/120.f)*3.f)+(s?3.14159265f:0.f));
+            goal[s]=rest+up*3.f-fwd*(6.f+kick*5.f);continue;
+        }
         if(!in.grounded||in.ladder){
             ft.swinging=false;ft.anchor=target;float phase=(in.engineWalk.requested||(in.fix24&&in.ladder))?st.rungCycle*6.28318531f:float(in.seconds*std::clamp(std::abs(in.velocity.z)*.04f,1.f,6.f));float climb = std::sin(phase+(s?3.14159265f:0.f));
             goal[s]=rest+up*(in.ladder?(1.f+climb*6.f):4.f)+(in.ladder?fwd*3.f:V{});continue;
@@ -904,7 +933,7 @@ inline bool pose(Input in,const Rig& r,State& st,std::vector<VrHandMatrixRows3x4
     auto normalizePoint=[&](V& v){v=in.root+(v-in.root)*(1/k);};
     normalizePoint(in.head);normalizePoint(in.zone);
     for(int i=0;i<2;++i){normalizePoint(in.wrist[i]);normalizePoint(in.floor[i].point);}
-    in.seatDelta=in.seatDelta*(1/k);in.backset/=k;in.heightTrim/=k;in.sideTrim/=k;in.physicalLean=in.physicalLean*(1/k);in.ladderShift=in.ladderShift*(1/k);
+    in.seatDelta=in.seatDelta*(1/k);in.backset/=k;in.heightTrim/=k;in.sideTrim/=k;in.physicalLean=in.physicalLean*(1/k);in.ladderShift=in.ladderShift*(1/k);in.roomDrift=in.roomDrift*(1/k);
     if(in.tracking22)in.eyeHeight/=k;
     if(!poseLocal(in,r,st,out))return false;
     for(auto& row:out){

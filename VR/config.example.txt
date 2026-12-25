@@ -229,16 +229,16 @@
 # HevrRequireEngineWalking=false
 # Visual trims, in game units. Positive backset moves the body backwards.
 # Debug > Show developer rows > HEVR body backset (0.5 HU steps).
-# HevrBodyBackset=3
+# HevrBodyBackset=5.5
 # HevrBodySide=0
 # HevrBodyHeight=0
 # HevrShowArms=true
 # HevrChestClearance=true
 # HevrLadderClearance=true
-# File-only options. Restart after editing. Set HevrNativeBody and HevrBodyTracking
-# to true for the integrated solver. Roomscale uses BMVR's existing controls.
+# Debug > Haptics, body > HEVR PLAYER BODY (developer rows) has most of these, live.
+# The body follows the headset (needed for roomscale); false = it hangs on the game's player box.
 # Set HevrBank=true only with a locally generated VR/HEVR87.bin (Dev Lab 8.7).
-# HevrBodyTracking=false
+# HevrBodyTracking=true
 # HevrBank=false
 # HevrStretch=false
 # HevrTiptoe=false
