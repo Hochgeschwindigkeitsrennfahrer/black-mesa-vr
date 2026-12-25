@@ -60,5 +60,7 @@ namespace BmHands
     // Black Mesa's, then a loose file. Cached per path, failures too.
     constexpr int kPickupMaxBones = 64;   // the ghost shader's palette (vr_hand_renderer_d3d9.cpp)
     constexpr const char* kPickupModelJoint = "model";
+    // Opens the archives PickupMesh reads from (up to 10 ms), so that the first prop does not wait for it. Any thread.
+    void OpenPickupArchives();
     bool PickupMesh(const std::string& modelPath, VrHandMeshAsset& out, float lo[3], float hi[3], std::string& error);
 }

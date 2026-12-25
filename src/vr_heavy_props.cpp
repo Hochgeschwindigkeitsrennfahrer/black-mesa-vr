@@ -37,7 +37,6 @@ namespace
     constexpr float kApart = 11.f;           // lifted: hands this much further apart than at the start
     constexpr float kThrowSpeed = 60.f;      // hand faster than this at the let-go: a throw (vr_carry.cpp kThrowMinSpeed)
     constexpr float kLiftShare = 0.6f;       // of its weight, one hand's pull
-    constexpr float kEaseSec = 0.16f;        // onto the fitted hold
     constexpr double kFitWaitSec = 0.8, kTakeWaitSec = 0.6, kDropWaitSec = 0.6;
     constexpr float kFadeSec = 0.045f;       // a hand that let go: back to its controller
 
@@ -49,15 +48,11 @@ namespace
     {
         bool on = false;
         bool mute = false;       // its press is spent until it is let go
-        M34 grab, palm, fit;     // prop -> hand: as gripped; with the palm brought to its box; the fingers' fit
-        double t0 = 0.0, since = 0.0;   // gripped; fit answered (0 = not yet)
-        M34 Now(double now) const
-        {
-            if (since <= 0.0)
-                return grab;
-            const float t = std::clamp(static_cast<float>(now - since) / kEaseSec, 0.f, 1.f);
-            return PropGrip::Between(grab, fit, t * t * (3.f - 2.f * t));
-        }
+        M34 grab, palm;          // prop -> hand: as gripped; with the palm brought to its box
+        PropGrip::Eased fit;     // ... the fingers' fit
+        unsigned asked = 0;      // ... and which request it is
+        double t0 = 0.0;         // gripped
+        M34 Now(double now) const { return fit.At(grab, now); }
     };
     // All of it under VR::m_ControllerMutex.
     struct Heavy
@@ -336,7 +331,7 @@ void VR::HeavyGrip(int h)
     if (Len(way) > 1.f)
         palm.Move(prop.Dir(way * (1.f - 1.f / Len(way))));
     g.palm = Mul(PropWeight::Inverse(palm), prop);
-    PropGrip::Ask(h == 0, g.grab, Of(box.mins), Of(box.maxs));
+    g.asked = PropGrip::Ask(h == 0, g.grab, Of(box.mins), Of(box.maxs));
     Buzz(bmvr::haptics::Ev::TwoHandGrab, Role(h));
     HeavyPropFrameStart();
     if (g_Logs++ < kLogs)
@@ -408,15 +403,13 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
     for (int h = 0; h < 2; ++h)
     {
         Grip& g = H.hand[h];
-        if (!g.on || g.since > 0.0)
+        if (!g.on)
             continue;
-        if (PropGrip::Answer(h == 0, g.fit))
-            g.since = now;
-        else if (!PropGrip::Waiting(h == 0) || now - g.t0 > kFitWaitSec)
-        {
-            g.fit = g.palm;
-            g.since = now;
-        }
+        M34 hold;
+        if (PropGrip::Answer(h == 0, hold, g.fit.Any() ? g.asked : 0))   // the carry's own request is not for here
+            g.fit.Add(hold, now);
+        else if (!g.fit.Any() && (!PropGrip::Waiting(h == 0) || now - g.t0 > kFitWaitSec))
+            g.fit.Add(g.palm, now);
     }
 
     // Lifted, or about to be.

@@ -50,12 +50,12 @@ namespace PropGrip
             float gameMs = 0.f;        // what collecting it cost the game thread
         };
 
-        enum Phase { kIdle, kAsked, kWorking, kReady, kFailed };
+        enum Phase { kIdle, kAsked, kWorking, kGuessed, kReady, kFailed };   // kGuessed: a first hold is there, the worker improves it
         struct Slot   // one hand
         {
             Phase phase = kIdle;
             unsigned id = 0;
-            bool taken = false;
+            bool fresh = false;                     // a hold Answer has not given out yet
             Grab grab;
             V3 lo, hi;
             Clock::time_point asked;
@@ -199,7 +199,8 @@ namespace PropGrip
         {
             const std::string name = j.parts.empty() ? "brush prop" : j.parts[0].model;
             const auto t0 = Clock::now();
-            Hold hold;
+            Hold hold, guessed;
+            float guessMs = 0.f;
             const char* why = nullptr;
             const std::shared_ptr<const Mesh> mesh = MeshOf(j, j.glove->mirrored);
             const float loadMs = MsSince(t0);
@@ -211,29 +212,46 @@ namespace PropGrip
                 Grab g = j.grab;
                 if (j.glove->mirrored)
                     g.prop = Mirrored(g.prop);
-                if (!Fit(j.glove->hand, *mesh, g, hold))
+                const bool ok = Fit(j.glove->hand, *mesh, g, hold, [&](const Hold& guess) {
+                    std::lock_guard<std::mutex> lock(S.lock);
+                    // The hand has something to close to: the rest may wait for the game.
+                    if (!S.hurried)
+                        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                    Slot& h = Of(j.left);
+                    if (h.id != j.id || h.phase != kWorking)
+                        return;
+                    h.hold = guess;
+                    h.used = j.glove;
+                    h.phase = kGuessed;
+                    h.fresh = true;
+                    guessMs = MsSince(j.asked);
+                    guessed = guess;
+                });
+                if (!ok && guessed.ok)
+                    hold = guessed;   // the prop is on its way there already
+                else if (!ok)
                     why = "no hold found";
             }
             const float fitMs = MsSince(t1);
             if (why)
                 LogFail(name, why);
             else
-                Game::logMsg("Prop grip: %s, %zu triangles: %s, touching %s%s%s%s%s%s, moved %.1f u, turned %.0f deg, cost %.2f; game thread %.2f ms, mesh %.1f ms, fit %.1f ms (%d tries), %.0f ms after the grab",
+                Game::logMsg("Prop grip: %s, %zu triangles: %s, touching %s%s%s%s%s%s, moved %.1f u, turned %.0f deg, cost %.2f; game thread %.2f ms, mesh %.1f ms, fit %.1f ms (%d tries), %.0f ms after the grab; first guess after %.0f ms, cost %.2f, core %lu",
                     name.c_str(), mesh->Triangles(), KindName(hold.kind), hold.touch & 1 ? "T" : "-", hold.touch & 2 ? "I" : "-", hold.touch & 4 ? "M" : "-",
                     hold.touch & 8 ? "R" : "-", hold.touch & 16 ? "P" : "-", hold.touch & 32 ? " palm" : "", hold.moved, hold.turned, hold.cost, j.gameMs, loadMs, fitMs, hold.tries,
-                    MsSince(j.asked));
+                    MsSince(j.asked), guessMs, guessed.cost, GetCurrentProcessorNumber());
             std::lock_guard<std::mutex> lock(S.lock);
             Slot& h = Of(j.left);
-            if (h.id != j.id || h.phase != kWorking)
+            if (h.id != j.id || (h.phase != kWorking && h.phase != kGuessed))
                 return;   // let go or handed over meanwhile
             h.hold = hold;
             h.used = j.glove;
             h.phase = why ? kFailed : kReady;
+            h.fresh = !why;
         }
 
         void Worker()
         {
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             for (;;)
             {
                 std::unique_ptr<Job> job;
@@ -242,11 +260,10 @@ namespace PropGrip
                     S.wake.wait(lock, [] { return S.hand[0].job || S.hand[1].job; });
                     Slot& h = S.hand[S.hand[0].job && (!S.hand[1].job || S.hand[0].id < S.hand[1].id) ? 0 : 1];
                     job = std::move(h.job);
-                    if (S.hurried)
-                        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
                     S.hurried = false;
                 }
                 Work(*job);
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);   // up to the next first guess
             }
         }
 
@@ -315,8 +332,9 @@ namespace PropGrip
             if (s.phase != kIdle && s.phase != kFailed)
             {
                 hold = true;
-                a.glove = s.phase == kReady ? s.used : s.glove;
-                if (s.phase == kReady)
+                const bool known = s.phase == kReady || s.phase == kGuessed;
+                a.glove = known ? s.used : s.glove;
+                if (known)
                 {
                     std::memcpy(bend, s.hold.bend, sizeof(bend));
                     swing = s.hold.swing;
@@ -377,31 +395,32 @@ namespace PropGrip
         return true;
     }
 
-    void Ask(bool left, const M34& grab, const V3& lo, const V3& hi)
+    unsigned Ask(bool left, const M34& grab, const V3& lo, const V3& hi)
     {
         std::lock_guard<std::mutex> lock(S.lock);
         Slot& s = Of(left);
         s.id = ++S.id;
         s.job.reset();
         s.phase = bmvr::g_CarryFitHands ? kAsked : kIdle;
-        s.taken = false;
+        s.fresh = false;
         s.grab = Grab{};
         s.grab.prop = grab;
         s.lo = lo;
         s.hi = hi;
         s.asked = Clock::now();
         s.used = nullptr;
+        return s.id;
     }
 
-    bool Answer(bool left, M34& prop)
+    bool Answer(bool left, M34& prop, unsigned request)
     {
         std::lock_guard<std::mutex> lock(S.lock);
         Slot& s = Of(left);
-        if (s.phase == kWorking && !S.hurried && S.worker && MsSince(s.asked) > kOverdueMs)
+        if ((s.phase == kWorking || s.phase == kGuessed) && !S.hurried && S.worker && MsSince(s.asked) > kOverdueMs)
             S.hurried = SetThreadPriority(S.worker, THREAD_PRIORITY_NORMAL) != 0;
-        if (s.phase != kReady || s.taken)
+        if (!s.fresh || (request && request != s.id) || (s.phase != kReady && s.phase != kGuessed))
             return false;
-        s.taken = true;
+        s.fresh = false;
         prop = s.used->mirrored ? Mirrored(s.hold.prop) : s.hold.prop;
         return true;
     }

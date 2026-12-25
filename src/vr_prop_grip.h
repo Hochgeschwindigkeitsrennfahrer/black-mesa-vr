@@ -10,7 +10,9 @@
 // mesh, the worker thread) is vr_prop_grip_game.cpp.
 #include "vr_finger_fit.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace PropGrip
@@ -154,5 +156,31 @@ namespace PropGrip
     // Between two rigid poses, share 0..1 of the way (the turn along its shortest arc).
     M34 Between(const M34& a, const M34& b, float share);
 
-    bool Fit(const Hand& hand, const Mesh& mesh, const Grab& grab, Hold& out);
+    // Where a prop is held against the hand: from the grab onto the fitted hold, and smoothly on to a better one that comes later.
+    struct Eased
+    {
+        double since = 0.0, turned = 0.0;   // the first hold and the latest one came in (seconds); 0 = none yet
+        M34 from, to;
+        bool Any() const { return since > 0.0; }
+        void Add(const M34& hold, double now)
+        {
+            from = Any() ? Goal(now) : hold;
+            to = hold;
+            turned = now;
+            if (!Any())
+                since = now;
+        }
+        M34 At(const M34& grab, double now) const { return Any() ? Between(grab, Goal(now), Smooth(now - since)) : grab; }
+
+    private:
+        M34 Goal(double now) const { return Between(from, to, Smooth(now - turned)); }
+        static float Smooth(double sec)
+        {
+            const float t = std::clamp(static_cast<float>(sec / 0.16), 0.f, 1.f);
+            return t * t * (3.f - 2.f * t);
+        }
+    };
+
+    // early: called once with a first guess, after about a sixth of the work; `out` is that one improved.
+    bool Fit(const Hand& hand, const Mesh& mesh, const Grab& grab, Hold& out, const std::function<void(const Hold&)>& early = {});
 }

@@ -1114,6 +1114,40 @@ namespace
     }
 }
 
+namespace
+{
+    // g_Mutex held.
+    void OpenPickupVpks()
+    {
+        // The running game's models (as the reload guides), then Black Mesa's
+        // (Blue Shift), then a loose file in the game folder (custom maps).
+        const bool blueShift = bmvr::IsBlueShift();
+        if (!g_GhostVpkTried)
+        {
+            g_GhostVpkTried = true;
+            g_GhostVpkOk = g_GhostVpk.Open(blueShift ? std::filesystem::path(bmvr::GameDirPath()) / "bshift_models_dir.vpk"
+                                                     : GameDir() / "bms_models_dir.vpk");
+        }
+        if (blueShift && !g_BmsVpkTried)
+        {
+            g_BmsVpkTried = true;
+            g_BmsVpkOk = g_BmsVpk.Open(GameDir() / "bms_models_dir.vpk");
+        }
+        if (!g_Hl2VpkTried)
+        {
+            g_Hl2VpkTried = true;
+            g_Hl2VpkOk = g_Hl2Vpk.Open(GameDir().parent_path() / "hl2" / "hl2_models_dir.vpk");
+            Game::logMsg("Pickup highlight: HL2 models %s", g_Hl2VpkOk ? "mounted" : "not found");
+        }
+    }
+}
+
+void BmHands::OpenPickupArchives()
+{
+    std::lock_guard<std::mutex> lock(g_Mutex);
+    OpenPickupVpks();
+}
+
 bool BmHands::PickupMesh(const std::string& modelPath, VrHandMeshAsset& out, float lo[3], float hi[3], std::string& error)
 {
     std::lock_guard<std::mutex> lock(g_Mutex);
@@ -1148,26 +1182,7 @@ bool BmHands::PickupMesh(const std::string& modelPath, VrHandMeshAsset& out, flo
     if (dot == std::string::npos || base.empty())
         return fail("not a model");
     base.resize(dot);
-    // The running game's models (as the reload guides), then Black Mesa's
-    // (Blue Shift), then a loose file in the game folder (custom maps).
-    const bool blueShift = bmvr::IsBlueShift();
-    if (!g_GhostVpkTried)
-    {
-        g_GhostVpkTried = true;
-        g_GhostVpkOk = g_GhostVpk.Open(blueShift ? std::filesystem::path(bmvr::GameDirPath()) / "bshift_models_dir.vpk"
-                                                 : GameDir() / "bms_models_dir.vpk");
-    }
-    if (blueShift && !g_BmsVpkTried)
-    {
-        g_BmsVpkTried = true;
-        g_BmsVpkOk = g_BmsVpk.Open(GameDir() / "bms_models_dir.vpk");
-    }
-    if (!g_Hl2VpkTried)
-    {
-        g_Hl2VpkTried = true;
-        g_Hl2VpkOk = g_Hl2Vpk.Open(GameDir().parent_path() / "hl2" / "hl2_models_dir.vpk");
-        Game::logMsg("Pickup highlight: HL2 models %s", g_Hl2VpkOk ? "mounted" : "not found");
-    }
+    OpenPickupVpks();
     Bytes mdl, vvd, vtx;
     auto fromVpk = [&](const Vpk& v) {
         return v.Get(base + ".mdl", mdl) && v.Get(base + ".vvd", vvd) && v.Get(base + ".dx90.vtx", vtx);

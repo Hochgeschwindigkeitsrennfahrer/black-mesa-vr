@@ -1,4 +1,5 @@
 #include "vr.h"
+#include "vr_bm_hands.h"
 #include "vr_engine_offhand.h"
 #include "bmvr_session_log.h"
 #include "vr_pose_edit.h"
@@ -33,6 +34,7 @@
 #include "vr_hud_font.h"
 #include "openxr_helper_bridge.h"
 
+#include <thread>
 #include <d3dcompiler.h>
 #include <intrin.h>
 #include <algorithm>
@@ -4045,6 +4047,12 @@ void VR::OnLevelInit(const char* newmap)
     m_EngineFovStableValue = 0.f;
     m_EngineFovStableSinceMs = 0;
     m_EngineZoomAltFireMs = 0;
+    static bool s_archives = false;
+    if (m_GameplayEligible && !s_archives)
+    {
+        s_archives = true;
+        std::thread([] { BmHands::OpenPickupArchives(); }).detach();
+    }
     Game::logMsg("LevelInit map=%s eligible=%d", m_CurrentMapName.c_str(), m_GameplayEligible ? 1 : 0);
     bmvr::session::Line("level").Str("map", m_CurrentMapName.c_str()).Bool("gameplay", m_GameplayEligible);
     ResetDevCheatRows();

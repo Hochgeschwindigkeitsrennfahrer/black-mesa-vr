@@ -485,7 +485,8 @@ namespace PropGrip
         {
         public:
             Fitter(const Hand& hand, const Mesh& mesh, const Grab& grab) : H(hand), M(mesh), G(grab), m_Cell(kCells * kCells * kCells, 0.f) {}
-            bool Run(Hold& out);
+            bool Run(Hold& out, const std::function<void(const Hold&)>& early);
+            void Put(const Eval& e, Hold& out) const;
             int tries = 0;
 
         private:
@@ -1106,7 +1107,29 @@ namespace PropGrip
             m_Bar = least < 0.22f && m_Thin < 5.5f;
         }
 
-        bool Fitter::Run(Hold& out)
+        void Fitter::Put(const Eval& e, Hold& out) const
+        {
+            out = Hold{};
+            out.cost = e.cost;
+            out.tries = tries;
+            if (e.cost > kNoHold)
+                return;
+            out.ok = true;
+            out.prop = e.prop;
+            std::memcpy(out.bend, e.bend, sizeof(out.bend));
+            out.swing = e.swing;
+            for (int f = 0; f < 5; ++f)
+                out.touch |= e.on[f].touch ? 1u << f : 0u;
+            out.touch |= e.palm > 0.f ? 1u << 5 : 0u;
+            out.moved = Len(e.prop.Point(m_Anchor) - m_Start.Point(m_Anchor));
+            out.turned = Deg(TurnAngle(e.prop, m_Start));
+            float bent = 0.f;
+            for (int f = 1; f < 5; ++f)
+                bent += (e.bend[f][0] + e.bend[f][1]) * 0.25f;
+            out.kind = e.around < 0.35f ? kFlat : !(out.touch & 32) ? kPinch : m_Thin < 2.f && bent < 0.7f ? kEdge : m_Bar && m_Thin < 1.6f && M.Radius() > 2.5f ? kHandle : kWrap;
+        }
+
+        bool Fitter::Run(Hold& out, const std::function<void(const Hold&)>& early)
         {
             const M34 to = FingerFit::Hand::Inverse(G.prop);
             m_Start = G.prop;
@@ -1228,6 +1251,13 @@ namespace PropGrip
                 least = std::min(least, done.back().first.cost);
             }
             std::sort(done.begin(), done.end(), [](const auto& a, const auto& b) { return a.first.cost < b.first.cost; });
+            if (early && !done.empty())
+            {
+                Hold guess;
+                Put(done[0].first, guess);
+                if (guess.ok)
+                    early(guess);
+            }
             Eval best;
             bool pushed = true;
             for (size_t i = 0; i < done.size() && i < 3; ++i)
@@ -1263,26 +1293,8 @@ namespace PropGrip
             }
             if (full.cost < 1e8f)
                 best = full;
-            out = Hold{};
-            out.cost = best.cost;
-            out.tries = tries;
-            if (best.cost > kNoHold)
-                return false;
-
-            out.ok = true;
-            out.prop = best.prop;
-            std::memcpy(out.bend, best.bend, sizeof(out.bend));
-            out.swing = best.swing;
-            for (int f = 0; f < 5; ++f)
-                out.touch |= best.on[f].touch ? 1u << f : 0u;
-            out.touch |= best.palm > 0.f ? 1u << 5 : 0u;
-            out.moved = Len(best.prop.Point(m_Anchor) - m_Start.Point(m_Anchor));
-            out.turned = Deg(TurnAngle(best.prop, m_Start));
-            float bent = 0.f;
-            for (int f = 1; f < 5; ++f)
-                bent += (best.bend[f][0] + best.bend[f][1]) * 0.25f;
-            out.kind = best.around < 0.35f ? kFlat : !(out.touch & 32) ? kPinch : m_Thin < 2.f && bent < 0.7f ? kEdge : m_Bar && m_Thin < 1.6f && radius > 2.5f ? kHandle : kWrap;
-            return true;
+            Put(best, out);
+            return out.ok;
         }
     }
 
@@ -1301,12 +1313,12 @@ namespace PropGrip
         return o;
     }
 
-    bool Fit(const Hand& hand, const Mesh& mesh, const Grab& grab, Hold& out)
+    bool Fit(const Hand& hand, const Mesh& mesh, const Grab& grab, Hold& out, const std::function<void(const Hold&)>& early)
     {
         out = Hold{};
         if (!hand.ok || mesh.Empty())
             return false;
         Fitter f(hand, mesh, grab);
-        return f.Run(out);
+        return f.Run(out, early);
     }
 }

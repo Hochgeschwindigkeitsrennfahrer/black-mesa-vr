@@ -126,12 +126,6 @@ namespace
 
     // Where the prop is held against the hand: as it was grabbed, then eased to the fitted hold (vr_prop_grip.h) when the
     // answer is there. The server's target and the drawn prop both ask here; the glove closes its fingers for the same hold.
-    constexpr float kFitEaseSec = 0.16f;
-    struct FittedHold
-    {
-        double since = 0.0;   // 0 = none (yet)
-        PropGrip::M34 pose;
-    };
     PropGrip::M34 GripPose(const Vector& pos, const Mat3& rot)
     {
         PropGrip::M34 m;
@@ -144,12 +138,11 @@ namespace
         }
         return m;
     }
-    void HeldPose(const FittedHold& fit, double now, Vector& localPos, Mat3& localRot)
+    void HeldPose(const PropGrip::Eased& fit, double now, Vector& localPos, Mat3& localRot)
     {
-        if (fit.since <= 0.0)
+        if (!fit.Any())
             return;
-        const float t = std::clamp(static_cast<float>(now - fit.since) / kFitEaseSec, 0.f, 1.f);
-        const PropGrip::M34 m = PropGrip::Between(GripPose(localPos, localRot), fit.pose, t * t * (3.f - 2.f * t));
+        const PropGrip::M34 m = fit.At(GripPose(localPos, localRot), now);
         for (int c = 0; c < 3; ++c)
             localRot.c[c] = Vector(m.m[0][c], m.m[1][c], m.m[2][c]);
         localPos = Vector(m.m[0][3], m.m[1][3], m.m[2][3]);
@@ -335,7 +328,7 @@ namespace
         bool left = false;
         Vector localPos{};
         Mat3 localRot{};
-        FittedHold fit;
+        PropGrip::Eased fit;
         Vector target{};
         float err = 0.f;
         int savedGroup = -1;     // group to put back (-1 = not changed)
@@ -804,7 +797,7 @@ namespace
         bool flare = false;
         Vector localPos{};
         Mat3 localRot{};
-        FittedHold fit;
+        PropGrip::Eased fit;
         PropWeight::What weight;
         PropGrip::V3 boxCentre, boxSize;
         float err = 0.f;
@@ -962,7 +955,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         g_C.localPos = ApplyT(handRot, o - hand);
         g_C.localRot = MulT(handRot, propRot);
         g_C.target = Vector(0.f, 0.f, 0.f);
-        g_C.fit = FittedHold{};
+        g_C.fit = PropGrip::Eased{};
         if (!g_C.flare)
             askGrip();
         CarryThrowBegin(left);
@@ -1075,8 +1068,8 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
 
     if (g_C.flare)
         FlareHandPose(g_C.left, g_C.localPos, g_C.localRot);
-    else if (g_C.fit.since <= 0.0 && PropGrip::Answer(g_C.left, g_C.fit.pose))
-        g_C.fit.since = NowSec();
+    else if (PropGrip::M34 hold; PropGrip::Answer(g_C.left, hold))
+        g_C.fit.Add(hold, NowSec());
     Vector heldPos = g_C.localPos;
     Mat3 heldRot = g_C.localRot;
     HeldPose(g_C.fit, NowSec(), heldPos, heldRot);
@@ -1424,7 +1417,7 @@ bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float
     bool left = false;
     Vector localPos{};
     Mat3 localRot{};
-    FittedHold fit;
+    PropGrip::Eased fit;
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         if (!g_Shared.active || g_Shared.err > kDrawMaxErr)
