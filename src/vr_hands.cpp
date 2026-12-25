@@ -2221,7 +2221,105 @@ namespace
         return mirror;
     }
 
-    // g_VrHandOnController of a glove drawn at `world`, or (null) of the gun model's own wrist as drawn.
+    // The cut-off end of the wrist of an empty glove at `world` in its rest pose.
+    bool WristEnd(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette, const VrHandMatrix4& world,
+        const Vector& wrist, int role, VrDrawnWrist& out)
+    {
+        const char* const names[2][3] = { { "finger_index_0_l", "finger_middle_0_l", "finger_pinky_0_l" },
+            { "finger_index_0_r", "finger_middle_0_r", "finger_pinky_0_r" } };
+        Vector k[3];
+        for (int i = 0; i < 3; ++i)
+        {
+            int j = FindNameIndex(asset.jointNames, names[role][i]);
+            if (j < 0)
+                j = FindNameIndex(asset.jointNames, names[1 - role][i]);
+            if (!GloveJointWorld(asset, palette, world, j, k[i]))
+                return false;
+        }
+        Vector along = k[1] - wrist;
+        const float hand = VectorNormalize(along);
+        out.thumb = k[0] - k[2];
+        out.thumb = out.thumb - along * out.thumb.Dot(along);
+        if (hand < 0.5f || VectorNormalize(out.thumb) < 0.1f)
+            return false;
+        out.palm = CrossProduct(along, out.thumb);
+        if ((role == 1) != bmvr::g_LeftHanded)   // a right hand as seen
+            out.palm = out.palm * -1.f;
+        auto at = [&](int i) {
+            const float* v = asset.vertices[static_cast<size_t>(i)].position;
+            Vector p;
+            for (int r = 0; r < 3; ++r)
+                (&p.x)[r] = VrHandMath::Get(world, r, 0) * v[0] + VrHandMath::Get(world, r, 1) * v[1]
+                    + VrHandMath::Get(world, r, 2) * v[2] + VrHandMath::Get(world, r, 3);
+            return p;
+        };
+        // Its outline, once per glove: the fan BmHands::Build closes an open cuff with (round the mesh's last vertex).
+        // Hands closed by the model itself have none: an oval over the last bit of the arm.
+        struct End { const VrHandMeshAsset* asset = nullptr; std::vector<std::pair<int, int>> rim; std::vector<int> last; };
+        static End s_end[2];
+        End& e = s_end[role];
+        if (e.asset != &asset)
+        {
+            e = { &asset, {}, {} };
+            const int hub = static_cast<int>(asset.vertices.size()) - 1;
+            for (size_t t = 0; t + 2 < asset.indices.size(); t += 3)
+                if (asset.indices[t + 2] == hub)
+                    e.rim.push_back({ asset.indices[t], asset.indices[t + 1] });
+            if (e.rim.size() < 8 || e.rim.size() > VrDrawnWrist::kEdges)
+            {
+                e.rim.clear();
+                float back = 1e9f;
+                for (int i = 0; i <= hub; ++i)
+                    back = (std::min)(back, (at(i) - wrist).Dot(along));
+                for (int i = 0; i <= hub; ++i)
+                    if ((at(i) - wrist).Dot(along) < back + 0.12f * hand)
+                        e.last.push_back(i);
+            }
+            Game::logMsg("Wrist HUD: %s wrist's end: %zu edges, %zu points of a closed one (hand %.2f units)", role ? "right" : "left",
+                e.rim.size(), e.last.size(), hand);
+        }
+        out.out = along * -1.f;
+        if (!e.rim.empty())
+        {
+            Vector sum(0.f, 0.f, 0.f), n(0.f, 0.f, 0.f);
+            out.edges = 0;
+            for (const auto& r : e.rim)
+            {
+                out.rim[out.edges][0] = at(r.first);
+                out.rim[out.edges][1] = at(r.second);
+                sum = sum + out.rim[out.edges][0] + out.rim[out.edges][1];
+                ++out.edges;
+            }
+            out.centre = sum * (0.5f / static_cast<float>(out.edges));
+            for (int i = 0; i < out.edges; ++i)
+                n = n + CrossProduct(out.rim[i][0] - out.centre, out.rim[i][1] - out.centre);
+            if (VectorNormalize(n) > 1e-4f)
+                out.out = n.Dot(along) > 0.f ? n * -1.f : n;
+            return true;
+        }
+        if (e.last.size() < 3)
+            return false;
+        float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+        const Vector ax[3] = { along, out.thumb, out.palm };
+        for (const int i : e.last)
+            for (int a = 0; a < 3; ++a)
+            {
+                const float d = (at(i) - wrist).Dot(ax[a]);
+                lo[a] = (std::min)(lo[a], d);
+                hi[a] = (std::max)(hi[a], d);
+            }
+        out.centre = wrist + along * lo[0] + out.thumb * (0.5f * (lo[1] + hi[1])) + out.palm * (0.5f * (lo[2] + hi[2]));
+        out.edges = 24;
+        for (int i = 0; i < out.edges; ++i)
+            for (int s = 0; s < 2; ++s)
+            {
+                const float w = 6.2831853f * static_cast<float>(i + s) / static_cast<float>(out.edges);
+                out.rim[i][s] = out.centre + out.thumb * (std::cos(w) * 0.45f * (hi[1] - lo[1])) + out.palm * (std::sin(w) * 0.45f * (hi[2] - lo[2]));
+            }
+        return true;
+    }
+
+    // g_VrHandOnController (and g_VrDrawnWrist) of a glove drawn at `world`, or (null) of the gun model's own wrist as drawn.
     void NoteHandOnController(int role, const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         const VrHandMatrix4* world, const Vector& controller, const QAngle& controllerAng, float unitsPerMeter, float scale)
     {
@@ -2253,6 +2351,18 @@ namespace
         // A turn only (one of the two reflected = not the wrist as drawn), and not a wrist from somewhere else.
         const float det = x.Dir(Vector(1.f, 0.f, 0.f)).Dot(CrossProduct(x.Dir(Vector(0.f, 1.f, 0.f)), x.Dir(Vector(0.f, 0.f, 1.f))));
         x.valid = det > 0.9f && (tt - tf).LengthSqr() < 48.f * 48.f;
+        VrDrawnWrist end;
+        if (bmvr::g_VrWristHud && x.valid && WristEnd(asset, s_bind[role], free, tf, role, end))
+        {
+            end.centre = x.Point(end.centre);
+            for (Vector* v : { &end.out, &end.palm, &end.thumb })
+                *v = x.Dir(*v);
+            for (int i = 0; i < end.edges; ++i)
+                for (Vector& v : end.rim[i])
+                    v = x.Point(v);
+            end.valid = true;
+            g_VrDrawnWrist[role] = end;
+        }
     }
 
     // The hand HUD onto the left wrist the gun model drew this frame (the
@@ -2337,6 +2447,7 @@ bool BmVrGloves::DrawForEye(
     g_VrGloveRungXform[0].valid = g_VrGloveRungXform[1].valid = false;
     g_VrOffHandHudXform.valid = false;
     g_VrHandOnController[0].valid = g_VrHandOnController[1].valid = false;
+    g_VrDrawnWrist[0].valid = g_VrDrawnWrist[1].valid = false;
     if (!device || !m_Impl || !m_Impl->EnsureAssets())
         return false;
 
@@ -3923,6 +4034,7 @@ bool BmVrGloves::DrawForEye(
 VrGloveRungXform g_VrGloveRungXform[2];
 VrGloveRungXform g_VrOffHandHudXform;
 VrGloveRungXform g_VrHandOnController[2];
+VrDrawnWrist g_VrDrawnWrist[2];
 
 void VrHands_UpdatePalmLight(int hand, const Vector& pos)
 {

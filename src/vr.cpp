@@ -29,6 +29,7 @@
 #include "trace.h"
 #include "texture.h"
 #include "vr_hands.h"
+#include "vr_wrist_hud.h"
 #include "vr_held_water.h"
 #include "vr_hud_icons.h"
 #include "vr_hud_font.h"
@@ -17213,6 +17214,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     g_VrGloveRungXform[0].valid = g_VrGloveRungXform[1].valid = false;
     g_VrOffHandHudXform.valid = false;
     g_VrHandOnController[0].valid = g_VrHandOnController[1].valid = false;
+    g_VrDrawnWrist[0].valid = g_VrDrawnWrist[1].valid = false;
     if (snap)
     {
         leftOk = snap->leftOk;
@@ -18213,10 +18215,23 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
                     snap ? snap->viewAngles.y : GetViewAngle().y, capYaw, rightAng.y, GetCurrentThreadId());
             }
         }
+        // Inside the wrists (vr_wrist_hud.h); what it does not show stays where it was.
+        bool healthOnWrist = false, ammoOnWrist = false;
+        EyeProjection wristEp;
+        if (bmvr::g_VrWristHud && MakeEyeProjection(stereoEye, w, h, eyeOrig, fwd, right, up, wristEp))
+        {
+            if (bmvr::g_FoveatedAtStart)
+                bmvr::FoveationSelect(device, 0, m_RenderWidth, m_RenderHeight, 0.5f, 0.5f);
+            const bool scene = gloveDepth == oldDepth || (stereoEye == 1 && gloveDepth == m_D9LeftEyeDepthSurface)
+                || (stereoEye == 2 && gloveDepth == m_D9RightEyeDepthSurface);
+            DrawWristHud(device, wristEp, scene ? gloveDepth : nullptr, eyeZNear, eyeZFar, healthOnWrist, ammoOnWrist);
+            restoreEngineDrawState();
+            applyHandOverlayState();
+        }
         DrawHandHud(device, stereoEye, w, h,
             leftOk, toWorld(leftPos), leftAng,
             rightOk, toWorld(rightPos), rightAng,
-            eyeOrig, fwd, right, up);
+            eyeOrig, fwd, right, up, !healthOnWrist, !ammoOnWrist);
         device->SetFVF(0);
         restoreEngineDrawState();
         if (stereoEye == 2)
@@ -18590,7 +18605,7 @@ void VR::DrawDamageFlash(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h
 void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     bool leftOk, const Vector& leftOrigin, const QAngle& leftAng,
     bool rightOk, const Vector& rightOrigin, const QAngle& rightAng,
-    const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up)
+    const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up, bool showHealth, bool showAmmo)
 {
     if (!m_Game || !device)
         return;
@@ -18784,7 +18799,6 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         : D3DCOLOR_RGBA(255, 176, 0, 55);
     const D3DCOLOR red = D3DCOLOR_RGBA(255, 48, 32, 240);
     const D3DCOLOR redBack = D3DCOLOR_RGBA(255, 48, 32, 60);
-    constexpr int kLowHealth = 25;
     const bool rightDominant = !bmvr::g_LeftHanded;
     // Ammo panel orientation: the gun hand, or the two-hand aim (long guns).
     const QAngle gunCtrlAng = rightDominant ? rightAng : leftAng;
@@ -18868,15 +18882,9 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     // Hazard icons (fire, freezing, shock, poison, radiation) as the flat HUD's damage
     // icons, while the player was hurt by one in the last seconds. Right of the health and armor
     // rows, as tall as those together, so the numbers keep their size (user 2026-12-24).
-    struct HazardIcon { int bit; const char* vtf; };
-    static constexpr HazardIcon kHazardIcons[] = {
-        { Game::kHazardBurn, "damage_burn.vtf" }, { Game::kHazardFreeze, "damage_paralyze.vtf" },
-        { Game::kHazardShock, "damage_shock.vtf" }, { Game::kHazardPoison, "damage_poison.vtf" },
-        { Game::kHazardRadiation, "damage_radiation.vtf" },
-    };
     const int hazards = HudHazardsForDraw();
     int hazardCount = 0;
-    for (const HazardIcon& hz : kHazardIcons)
+    for (const bmvr::HazardIcon& hz : bmvr::kHazardIcons)
         hazardCount += (hazards & hz.bit) ? 1 : 0;
     // Rows of the health panel: health, armor, air.
     const bool showArmor = armor >= 0 && armor <= 200;
@@ -18884,7 +18892,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
     const int healthRows = 1 + (showArmor ? 1 : 0) + (showAir ? 1 : 0);
     bool hazardsLeft = false;   // the ammo panel is on the right: the icons go on the other side
 
-    if (health >= 0 && health <= 200)
+    if (showHealth && health >= 0 && health <= 200)
     {
         const bool offOk = rightDominant ? leftOk : rightOk;
         if (offOk)
@@ -18976,7 +18984,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                     / static_cast<float>(rows);
                 const float cell = rowH / 7.f;
                 float y = pad;
-                const bool low = health <= kLowHealth;
+                const bool low = health <= bmvr::kHudLowHealth;
                 layoutRow(handPanel, pad, y, rowH, cell, health,
                     low ? red : theme, healthZeros ? (low ? redBack : themeBack) : 0,
                     bmvr::AcquireHudIcon(device, "hud_health_overlay.vtf"));
@@ -19003,12 +19011,9 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                     const float rowsHalf = 0.5f * (3.f * 6.f * cell + iconGap + rowH);
                     const float mid = handPanel.width * 0.5f;
                     float x = hazardsLeft ? mid - rowsHalf - gap - iconS : mid + rowsHalf + gap;
-                    // They pulse once a second between 59% and full, as the flat HUD's
-                    // (client.dll CHudDamageType icon panel: 0.794 + 0.206 cos(2 pi t)).
-                    const float phase = static_cast<float>(GetTickCount64() % 1000) * 0.001f;
-                    const float pulse = 0.794f + 0.206f * cosf(6.2831853f * phase);
+                    const float pulse = bmvr::HazardPulse();
                     const D3DCOLOR iconRed = D3DCOLOR_RGBA(255, 48, 32, static_cast<int>(240.f * pulse));
-                    for (const HazardIcon& hz : kHazardIcons)
+                    for (const bmvr::HazardIcon& hz : bmvr::kHazardIcons)
                     {
                         if (!(hazards & hz.bit))
                             continue;
@@ -19020,7 +19025,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         }
     }
 
-    const bool hasAmmoHud = !GunOutOfSight()
+    const bool hasAmmoHud = showAmmo && !GunOutOfSight()
         && ((clip >= 0 && clip <= 999) || (reserve >= 0 && reserve <= 999)
             || (secondary >= 0 && secondary <= 999));
     const bool gunOk = rightDominant ? rightOk : leftOk;
@@ -19039,16 +19044,8 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             IDirect3DTexture9* ammoIcon =
                 bmvr::AcquireHudIcon(device, bmvr::PrimaryAmmoIconVtf(model, nullptr));
             // Two-digit fields (leading zeros "05", not "005") where the count
-            // never reaches 100: crossbow, RPG and the grenades (user
-            // 2026-11-30); three everywhere else.
-            std::string lowerModel = weaponModel;
-            for (char& ch : lowerModel)
-                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            auto modelHas = [&](const char* s) { return lowerModel.find(s) != std::string::npos; };
-            // The .357 too (6 + 12 at most; user 2026-12-01).
-            const bool twoDigits = modelHas("crossbow") || modelHas("rpg") || modelHas("grenade")
-                || modelHas("satchel") || modelHas("tripmine") || modelHas("squeak") || modelHas("357");
-            const int ammoDigits = twoDigits ? 2 : 3;
+            // never reaches 100 (user 2026-11-30).
+            const int ammoDigits = bmvr::AmmoHudDigits(model);
 
             const float pad = weaponPanel.width * 0.08f;
             const float gap = weaponPanel.width * 0.06f;
@@ -26096,6 +26093,7 @@ void VR::ReleaseVRRenderTargetsForDeviceReset()
     bmvr::InvalidateClientSizeCache();
     ReleasePauseLayerCopies();
     ReleaseWorldHintGpu();
+    ReleaseWristHudGpu();
     GpuTimerReleaseAll();
     std::lock_guard<TextureStateMutex> lock(m_TextureMutex);
     // Reset rebinds RT0 / recreates the backbuffer behind the hooks.

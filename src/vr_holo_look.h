@@ -9,6 +9,7 @@
 
 namespace bmvr::holo
 {
+    constexpr const char* kFont = "Bahnschrift";   // their letters: Windows' DIN
     // Eye-space quad (right, up, forward in game units) with three free float4s for the pixel shader.
     struct QuadVert
     {

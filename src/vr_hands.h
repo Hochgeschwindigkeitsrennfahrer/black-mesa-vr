@@ -50,6 +50,18 @@ extern VrGloveRungXform g_VrOffHandHudXform;
 // Each hand as drawn this eye (0 = the off hand, 1 = the gun hand; the gun's own hand, the game's or the glove) against
 // the empty hand at its controller: what a controller lying in the drawn hand takes (vr_world_hints.cpp).
 extern VrGloveRungXform g_VrHandOnController[2];
+// The cut-off end of each wrist as drawn this eye (same order), world.
+struct VrDrawnWrist
+{
+    static constexpr int kEdges = 32;
+    bool valid = false;
+    Vector centre{};
+    Vector out{};                   // out of the arm's end (unit)
+    Vector palm{}, thumb{};         // out of the palm, to the thumb's side (unit)
+    Vector rim[kEdges][2]{};        // its outline, edge by edge
+    int edges = 0;
+};
+extern VrDrawnWrist g_VrDrawnWrist[2];
 
 // BM hybrid gloves: L4D2VR GLB + summary-curl mechanism only.
 // No ValveBiped VM-pose, magazine interaction, or world-model pose relay.

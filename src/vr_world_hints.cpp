@@ -141,12 +141,6 @@ sampler2D gTex : register(s0);
 float4 gHint : register(c3);   // x = opacity of lines and light, y = how much it is lit, as a wheel slot pointed at 0..1
 struct PS_IN { float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
 
-float Box(float2 p, float2 h)
-{
-    float2 q = abs(p) - h;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-}
-
 float4 main(PS_IN i) : COLOR0
 {
     float t = gTime.x, open = gTime.z, hover = gHint.y;
@@ -247,7 +241,6 @@ float4 main(PS_IN i) : COLOR0
     // ---- Text and controller meshes on the GPU (render thread) ----
 
     constexpr float kUnit = 2.f;                       // what the shaders call 1, game units (5 cm)
-    constexpr const char* kFont = "Bahnschrift";       // Windows' DIN
     constexpr int kTextPx = 48, kLinePx = 56, kDetailPx = 32, kDetailLinePx = 38, kDetailGapPx = 8, kGlowPx = 20, kWrapPx = 780;
     constexpr float kUnitsPerPx = 0.0185f;             // capitals 0.6 units high: about 1.7 deg at arm's length
 
@@ -295,36 +288,6 @@ float4 main(PS_IN i) : COLOR0
         return best;
     }
 
-    // The letters' alpha, blurred, as red: the glow round them.
-    void GlowInRed(bmvr::Canvas& c, int r)
-    {
-        std::vector<float> a(static_cast<size_t>(c.w) * c.h), b(a.size());
-        for (size_t i = 0; i < a.size(); ++i)
-            a[i] = static_cast<float>(c.px[i] >> 24);
-        auto blur = [r](const std::vector<float>& from, std::vector<float>& to, int n, int lines, int step, int lineStep) {
-            for (int l = 0; l < lines; ++l)
-            {
-                float sum = 0.f;
-                for (int i = -r; i < n; ++i)
-                {
-                    if (i + r < n)
-                        sum += from[static_cast<size_t>(l) * lineStep + static_cast<size_t>(i + r) * step];
-                    if (i - r - 1 >= 0)
-                        sum -= from[static_cast<size_t>(l) * lineStep + static_cast<size_t>(i - r - 1) * step];
-                    if (i >= 0)
-                        to[static_cast<size_t>(l) * lineStep + static_cast<size_t>(i) * step] = sum / (2 * r + 1);
-                }
-            }
-        };
-        for (int pass = 0; pass < 2; ++pass)
-        {
-            blur(a, b, c.w, c.h, 1, c.w);
-            blur(b, a, c.h, c.w, c.w, 1);
-        }
-        for (size_t i = 0; i < a.size(); ++i)
-            c.px[i] = (c.px[i] & 0xFF00FFFFu) | (static_cast<uint32_t>(std::clamp(a[i] * 1.6f, 0.f, 255.f)) << 16);
-    }
-
     bool TextFor(IDirect3DDevice9* device, TextTexture& t, const char* text, const char* detailText)
     {
         if (t.device == device && (t.gpu || t.failed) && std::strcmp(t.text, text) == 0 && std::strcmp(t.detail, detailText) == 0)
@@ -344,7 +307,7 @@ float4 main(PS_IN i) : COLOR0
             bmvr::Canvas probe(16, 16);
             if (!probe.ok())
                 return false;
-            probe.face = kFont;
+            probe.face = bmvr::holo::kFont;
             main = Lines(probe, text, textPx, kWrapPx * t.scale);
             detail = Lines(probe, detailText, detailPx, kWrapPx * t.scale);
             for (const std::string& l : main)
@@ -358,7 +321,7 @@ float4 main(PS_IN i) : COLOR0
         bmvr::Canvas c(w, h);
         if (!c.ok())
             return false;
-        c.face = kFont;
+        c.face = bmvr::holo::kFont;
         c.fill(0, 0, w, h, RGB(0, 0, 0));
         int y = glowPx;
         for (const std::string& l : main)
@@ -373,7 +336,7 @@ float4 main(PS_IN i) : COLOR0
             y += detailLinePx;
         }
         c.whiteOnClear();
-        GlowInRed(c, glowPx / 3);
+        c.glowInRed(glowPx / 3);
         IDirect3DTexture9* sys = nullptr;
         const bool ok = Upload(device, c, sys, t.gpu);
         if (sys)

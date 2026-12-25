@@ -3360,7 +3360,11 @@ private:
     void DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         bool leftOk, const Vector& leftOrigin, const QAngle& leftAng,
         bool rightOk, const Vector& rightOrigin, const QAngle& rightAng,
-        const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
+        const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up, bool showHealth, bool showAmmo);
+    // The HUD inside the wrists (vr_wrist_hud.cpp), behind what is nearer in the eye's scene depth (null: over everything).
+    // Out: which parts it took over.
+    void DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect3DSurface9* sceneDepth, float zNear, float zFar, bool& healthDrawn, bool& ammoDrawn);
+    static void ReleaseWristHudGpu();
     // Red eye-edge flash when health/armor drop (the flat HUD's damage
     // indicator is never drawn in the eyes). Sampled once per frame on eye 1.
     void UpdateDamageFlash(int stereoEye);

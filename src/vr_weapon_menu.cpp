@@ -1412,6 +1412,17 @@ void bmvr::PumpHudIconUploads(IDirect3DDevice9* device)
     DrainOneHudIconUpload(device);
 }
 
+int bmvr::AmmoHudDigits(const char* model)
+{
+    std::string m = model ? model : "";
+    for (char& ch : m)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    for (const char* two : { "crossbow", "rpg", "grenade", "satchel", "tripmine", "squeak", "357" })
+        if (m.find(two) != std::string::npos)
+            return 2;
+    return 3;
+}
+
 const char* bmvr::PrimaryAmmoIconVtf(const char* model, const char* net)
 {
     switch (KindFromNames(model, net))
