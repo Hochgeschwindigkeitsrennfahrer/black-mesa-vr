@@ -11872,7 +11872,8 @@ namespace
             // side or the back it does not go in (user, 2026-11-18).
             static thread_local bool s_engaged = false;
             static thread_local DWORD s_inHandMs = 0;
-            if (now - s_inHandMs > 250)
+            const bool fresh = now - s_inHandMs > 250;
+            if (fresh)
                 s_engaged = false;
             s_inHandMs = now;
             Vector ax(seat[0], seat[4], seat[8]);
@@ -11902,16 +11903,31 @@ namespace
                 // to 10 units away): it snapped onto the muzzle too easily and
                 // then sat there without the hand (user 2026-11-19). Now 2.5
                 // units / ~25 deg to engage, off again past 4 units / ~40 deg.
-                const float tol = 2.5f * vmScale;
+                // The Classic Weapons Pack's rocket is half as long, so its window
+                // was half as deep, and a push a little off or tilted went through
+                // it unnoticed (user 2026-12-25): 4 units / ~37 deg to engage, off
+                // past 6.4 units / ~50 deg, and a push that came from in front of
+                // the tube still engages further in. From the side it does not.
+                const bool shortRocket = (MagReload::RigFlags(weapon) & MagReload::kRigClassicRpg) != 0;
+                const float tol = (shortRocket ? 4.f : 2.5f) * vmScale;
+                const float minAlign = shortRocket ? 0.8f : 0.9f;
+                static thread_local bool s_fromFront = false;
+                if (fresh || radial > 2.f * tol)
+                    s_fromFront = false;
+                else if (along > 0.6f * len && align > 0.6f)
+                    s_fromFront = true;
+                const float minAlong = shortRocket && s_fromFront ? -0.3f * len : 0.4f * len;
+                const float maxAlong = (shortRocket ? 1.1f : 0.95f) * len;
                 static thread_local float s_engageAlong = 0.f;
-                if (!s_engaged && along > 0.4f * len && along < 0.95f * len && radial < tol && align > 0.9f)
+                if (!s_engaged && along > minAlong && along < maxAlong && radial < tol && align > minAlign)
                 {
                     s_engaged = true;
                     s_engageAlong = along;
                     Game::logMsg("Mag reload: rpg rocket engaged at the muzzle (along %.1f radial %.1f align %.2f)",
                         along / vmScale, radial / vmScale, align);
                 }
-                else if (s_engaged && (radial > 1.6f * tol || along > 1.05f * len || align < 0.75f))
+                else if (s_engaged && (radial > 1.6f * tol || along > (shortRocket ? 1.3f : 1.05f) * len
+                    || align < (shortRocket ? 0.65f : 0.75f)))
                 {
                     s_engaged = false;
                     Game::logMsg("Mag reload: rpg rocket off the tube (along %.1f radial %.1f align %.2f)",
