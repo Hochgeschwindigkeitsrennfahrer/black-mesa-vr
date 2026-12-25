@@ -17045,6 +17045,13 @@ namespace
     };
     std::mutex g_AutoPoseMutex;
     std::unordered_map<std::string, AutoPoseEntry> g_AutoPoses;
+    // Weapon model name -> the model actually drawn for it, when they differ.
+    // Juniez's Classic Weapons Pack (Workshop 2332773947) swaps the view
+    // model to v_<gun>_classic.mdl while the weapon still reports
+    // v_<gun>.mdl (the name the pose table classifies), so the auto pose
+    // looked up Black Mesa's own (precached) model and never corrected the
+    // pack's guns (user 2026-12-06: shotgun, .357 a hand ahead).
+    std::unordered_map<std::string, std::string> g_AutoPoseAlias;
 
     std::string AutoPoseName(const char* modelName)
     {
@@ -17060,7 +17067,11 @@ namespace
     bool FindAutoPose(const char* modelName, AutoPoseEntry& out)
     {
         std::lock_guard<std::mutex> lock(g_AutoPoseMutex);
-        const auto it = g_AutoPoses.find(AutoPoseName(modelName));
+        std::string name = AutoPoseName(modelName);
+        const auto alias = g_AutoPoseAlias.find(name);
+        if (alias != g_AutoPoseAlias.end())
+            name = alias->second;
+        const auto it = g_AutoPoses.find(name);
         if (it == g_AutoPoses.end())
             return false;
         out = it->second;
@@ -17075,6 +17086,30 @@ void VR::NoteViewmodelIdlePose(const char* modelName, const unsigned char* hdr)
     const std::string name = AutoPoseName(modelName);
     if (name.compare(0, 2, "v_") != 0)
         return;
+    // A pack's swapped model ("v_mp5_classic.mdl" drawn for "v_mp5.mdl"):
+    // the weapon's name looks up this one from now on.
+    bool aliasChanged = false;
+    std::string aliasOf;
+    static const char kClassic[] = "_classic.mdl";
+    constexpr size_t kClassicLen = sizeof(kClassic) - 1;
+    if (name.size() > kClassicLen + 2 && name.compare(name.size() - kClassicLen, kClassicLen, kClassic) == 0)
+    {
+        aliasOf = name.substr(0, name.size() - kClassicLen) + ".mdl";
+        std::lock_guard<std::mutex> lock(g_AutoPoseMutex);
+        std::string& to = g_AutoPoseAlias[aliasOf];
+        if (to != name)
+        {
+            to = name;
+            aliasChanged = true;
+        }
+    }
+    if (aliasChanged)
+    {
+        Game::logMsg("Gun idle pose: %s drawn for %s (auto pose measures the drawn model)", name.c_str(), aliasOf.c_str());
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        if (AutoPoseName(m_LastViewmodelModel.c_str()) == aliasOf)
+            m_LastViewmodelModel.clear();
+    }
     {
         std::lock_guard<std::mutex> lock(g_AutoPoseMutex);
         if (g_AutoPoses.count(name))
@@ -17104,7 +17139,8 @@ void VR::NoteViewmodelIdlePose(const char* modelName, const unsigned char* hdr)
         Game::logMsg("Gun idle pose %s: not measured (%s), no auto pose", name.c_str(), why ? why : "?");
     // The held gun was classified before its pose was known: classify again.
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    if (m_VmClass.autoPosePending && AutoPoseName(m_LastViewmodelModel.c_str()) == name)
+    const std::string held = AutoPoseName(m_LastViewmodelModel.c_str());
+    if (m_VmClass.autoPosePending && (held == name || (!aliasOf.empty() && held == aliasOf)))
         m_LastViewmodelModel.clear();
 }
 
@@ -25190,6 +25226,7 @@ std::atomic<float> MagReload::g_GunWrist[2][12]{};
 std::atomic<float> MagReload::g_GunArmBones[2][5][12]{};
 std::atomic<bool> MagReload::g_GunArmsForeign{ false };
 std::atomic<unsigned> MagReload::g_GunArmMask[2]{};
+std::atomic<int> MagReload::g_GunArmsClassic{ 0 };
 std::atomic<unsigned> MagReload::g_GunWristMs[2]{};
 std::atomic<float> MagReload::g_LeftTunnelLocal[6]{};
 std::atomic<unsigned> MagReload::g_LeftTunnelMs{ 0 };
@@ -25479,7 +25516,72 @@ bool MagReload::PumpFollowsSupportHand()
     return g_Weapon.load(std::memory_order_relaxed) == kWeaponShotgun;
 }
 
+std::atomic<unsigned> MagReload::g_RigFlags{ 0 };
+
 const MagReload::WeaponDef& MagReload::Def(int weapon)
+{
+    const int i = (weapon >= 0 && weapon < kWeaponCount) ? weapon : 0;
+    const unsigned rig = RigFlags(i);
+    if (!rig)
+        return BaseDef(i);
+    // Juniez's Classic Weapons Pack crossbow (v_crossbow_classic.mdl): Black
+    // Mesa's crossbow rig at about 1.2x (bow bones 1.2x further out, the
+    // slider's travel 14.73 vs the handle's 12.27 units; tools/mdl_anim.py),
+    // the knob on the slider's right side: vertices of slider_export_bone at
+    // x 3.35..4.14, y -5.07..-0.87 (the stem down), z 1.78..2.60 in its frame,
+    // Black Mesa's lever 1.2x larger in the same place. Grab point = its
+    // outer end as on Black Mesa's lever (0.5 of 3.9 from the end there, 0.6
+    // here). The magazine (clip_export_bone) box sits 1.36 lower and 0.33
+    // further back in its frame than Black Mesa's and is 1.05x taller.
+    // Travel and string draw as Black Mesa's (vr_xbow_cock_classic.h).
+    static const WeaponDef kXbowClassic = [] {
+        WeaponDef d = BaseDef(kWeaponCrossbow);
+        d.boltBone = "slider_export_bone";
+        d.boltTravel = 14.73f;
+        d.magCenter[0] = 0.07f;
+        d.magCenter[1] = -0.66f;
+        d.magCenter[2] = -1.16f;
+        d.boltCenter[0] = 3.74f;
+        d.boltCenter[1] = -4.47f;
+        d.boltCenter[2] = 2.19f;
+        d.magBelowCentre = 6.55f;
+        d.slideDepth = 2.2f;
+        return d;
+    }();
+    if ((rig & kRigXbowSlider) && i == kWeaponCrossbow && !BaseDef(i).singleShot)
+        return kXbowClassic;
+    // Juniez's Classic Weapons Pack shotgun (v_shotgun_classic.mdl): the
+    // loading port (the slot under the receiver, user 2026-12-06 screenshot)
+    // is 5.35 units further forward on bone_gun than Black Mesa's; the shell
+    // guide and the seat check sat behind it.
+    static const WeaponDef kShotgunClassic = [] {
+        WeaponDef d = BaseDef(kWeaponShotgun);
+        d.wellCenter[0] = 12.55f;
+        d.wellCenter[1] = -1.30f;
+        d.wellCenter[2] = 1.14f;
+        return d;
+    }();
+    if ((rig & kRigClassicShotgun) && i == kWeaponShotgun)
+        return kShotgunClassic;
+    // No bolt / slide / handle on the model (the pack's MP5): as the RPG and
+    // the .357, nothing to rack (the gun is chambered with the magazine in).
+    if (rig & kRigNoBolt)
+    {
+        static const auto kNoBolt = [] {
+            std::array<WeaponDef, kWeaponCount> a{};
+            for (int k = 0; k < kWeaponCount; ++k)
+            {
+                a[k] = BaseDef(k);
+                a[k].boltBone = nullptr;
+            }
+            return a;
+        }();
+        return kNoBolt[i];
+    }
+    return BaseDef(i);
+}
+
+const MagReload::WeaponDef& MagReload::BaseDef(int weapon)
 {
     // Sounds: Black Mesa has one wav per whole reload, so the handling sounds
     // come from the Half-Life 2 sounds the game mounts itself (hl2/).

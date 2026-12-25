@@ -438,7 +438,31 @@ namespace
         { "gauss", 1847955252, "", 0.000f, 0.000f, true, { 13.555f, -12.428f, -17.828f } },
         { "gluon", -1941257158, "", 0.000f, 0.000f, true, { 23.496f, -29.963f, -17.627f } },
         { "hgun", 455268085, "muzzle", 6.691f, 12.532f, true, { 29.442f, -13.974f, -33.373f } },
+        { "crowbar", 1357021329, "", 0.000f, 0.000f, true, { 14.864f, -8.355f, -10.925f } },
     };
+
+    // Gluon: the mod draws the gun's right hand on its top handle
+    // (hooks.cpp SnapGluonRightHand), so the idle fist (beside the gun) is
+    // not where the hand is. The fist on the handle instead: Egon_handle at
+    // idle1 frame 0 x the baked grip (R_Wrist + R_Middle1-3 average).
+    // Black Mesa: vr_gluon_grip.h; Juniez's Classic Weapons Pack
+    // (v_egon_classic.mdl): vr_gluon_grip_classic.h (2026-12-06).
+    struct GripFist
+    {
+        int checksum;
+        float fist[3];
+    };
+    const GripFist kGripFist[] = {
+        { -1941257158, { 19.665f, -8.921f, -2.832f } },
+        { -1493738926, { 26.368f, -7.555f, -10.050f } },
+    };
+    const float* GripFistOf(int checksum)
+    {
+        for (const GripFist& g : kGripFist)
+            if (g.checksum == checksum)
+                return g.fist;
+        return nullptr;
+    }
 }
 
 Delta Correction(const char* weaponKey, const IdlePose& mod)
@@ -467,12 +491,17 @@ Delta Correction(const char* weaponKey, const IdlePose& mod)
         d.day = yaw;      // + ay turns the gun left (+ model yaw)
         d.dax = pitch;    // + ax turns the muzzle up
     }
-    if (ref->hasFist && mod.hasFist)
+    const float* refGrip = GripFistOf(ref->checksum);
+    const float* modGrip = GripFistOf(mod.checksum);
+    const bool grip = refGrip && modGrip;
+    if ((ref->hasFist && mod.hasFist) || grip)
     {
         d.position = true;
         // Where the mod's fist lands after the angle correction (turned about
         // the model origin: yaw about z, then pitch about the turned y).
-        float f[3] = { mod.fist[0], mod.fist[1], mod.fist[2] };
+        const float* mf = grip ? modGrip : mod.fist;
+        const float* rf = grip ? refGrip : ref->fist;
+        float f[3] = { mf[0], mf[1], mf[2] };
         if (d.angle && d.angleInRange)
         {
             const float cy = std::cos(yaw / 57.2957795f), sy = std::sin(yaw / 57.2957795f);
@@ -484,7 +513,7 @@ Delta Correction(const char* weaponKey, const IdlePose& mod)
             f[0] = x2;
             f[2] = z2;
         }
-        const float mx = ref->fist[0] - f[0], my = ref->fist[1] - f[1], mz = ref->fist[2] - f[2];
+        const float mx = rf[0] - f[0], my = rf[1] - f[1], mz = rf[2] - f[2];
         d.positionInRange = std::fabs(mx) <= kMaxMoveUnits && std::fabs(my) <= kMaxMoveUnits
             && std::fabs(mz) <= kMaxMoveUnits;
         // + ox pulls back, + oy moves left, + oz moves down; the gun's offset

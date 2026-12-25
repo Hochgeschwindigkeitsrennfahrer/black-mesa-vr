@@ -118,7 +118,30 @@ namespace MagReload
         // 2026-12-01).
         float tipSnapCm = 0.f;
     };
+    // The running game's numbers for the held gun's own model: BaseDef(), with
+    // the parts its model lacks taken out (RigFlags).
     const WeaponDef& Def(int weapon);
+    // Black Mesa's (or Blue Shift's) numbers, as tuned on their own v_*.mdl.
+    const WeaponDef& BaseDef(int weapon);
+
+    // A gun model without a part BaseDef() names (a weapon pack's own model,
+    // e.g. Juniez's Classic Weapons Pack, Workshop 2332773947: its MP5 has no
+    // charging handle bone Bolt_New, its crossbow's cocking knob is part of
+    // the slider, slider_export_bone, with no "handle" bone). Read from the
+    // drawn model's bones by the viewmodel draw (NoteReloadRig, hooks.cpp):
+    // bits 0..7 = kRig* flags, bits 8..15 = the weapon they were read for.
+    enum : unsigned
+    {
+        kRigNoBolt = 1u,      // no bolt / slide / handle: nothing to rack
+        kRigXbowSlider = 2u,  // crossbow: the string is drawn by the slider's knob
+        kRigClassicShotgun = 4u, // Juniez's Classic Weapons Pack shotgun: its own loading port
+    };
+    extern std::atomic<unsigned> g_RigFlags;
+    inline unsigned RigFlags(int weapon)
+    {
+        const unsigned v = g_RigFlags.load(std::memory_order_relaxed);
+        return ((v >> 8) & 0xffu) == static_cast<unsigned>(weapon) ? (v & 0xffu) : 0u;
+    }
 
     // Game thread -> draw.
     extern std::atomic<int> g_Weapon;      // weapon the state below is for
@@ -357,6 +380,12 @@ namespace MagReload
     // no arm / cuff caps, they are cut from Blue Shift's own sleeves.
     extern std::atomic<bool> g_GunArmsForeign;   // [side 0 left][bone][3x4]
     extern std::atomic<unsigned> g_GunArmMask[2];
+    // The drawn gun is one of Juniez's Classic Weapons Pack (v_*_classic.mdl,
+    // Workshop 2332773947): 0 no, 1 yes, 2 its .357 (right glove rigid on
+    // R_Wrist). Its gloves get their own cuff caps (BmHands::ClassicCuffCaps)
+    // and g_GunArmBones[side][3] holds HEV_Forearm_<side> instead of the
+    // SCI_Hand_Forearm the pack's gloves are not skinned to.
+    extern std::atomic<int> g_GunArmsClassic;
     // GetTickCount of the last input frame with the detonate trigger held
     // (satchel hands): the radio's own thumb is drawn on the button at once,
     // the game's detonate clip only arrives a few frames after the blast.

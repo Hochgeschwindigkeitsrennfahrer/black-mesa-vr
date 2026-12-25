@@ -43,6 +43,12 @@ namespace BmHands
         int skinLoops = 0, clothLoops = 0, rejected = 0;
     };
     bool GunArmCaps(Variant variant, int side, ArmCaps& out);
+    // Juniez's Classic Weapons Pack (MagReload::g_GunArmsClassic): the cap of
+    // its glove's open cuff (vr_classic_cuff.h), skinned like that ring to
+    // joint 0 (wrist) and joint 3 (HEV_Forearm, published in that slot).
+    // which: 0 left, 1 right, 2 right of its .357 (rigid on the wrist). In
+    // out.cloth; draw as GunArmCaps.
+    bool ClassicCuffCaps(int which, ArmCaps& out);
     // Reload guide mesh (ReloadGhost::Part): the part's triangles from its
     // viewmodel, vertices in their palette bone's own frame (model units),
     // joint j = ReloadGhost::Def(part).bones[j]. Built once, then cached.

@@ -11,6 +11,8 @@ blended visibly, user 2026-12-01).
 usage: python3 -I tools/bake_xbow_cock.py <v_crossbow.mdl> [out.h] [namespace]
   Blue Shift (bshift_models_dir.vpk): src/vr_xbow_cock_bshift.h, XbowCock
   Black Mesa (bms_models_dir.vpk):    src/vr_xbow_cock_bm.h, XbowCockBm
+  Juniez's Classic Weapons Pack (Workshop 2332773947, 0_classic_weapons_pack.vpk,
+  models/weapons/v_crossbow_classic.mdl): src/vr_xbow_cock_classic.h, XbowCockClassic
 (the .mdl from the VPK: tools/vpk.py ... models/weapons/v_crossbow.mdl)
 """
 import os
