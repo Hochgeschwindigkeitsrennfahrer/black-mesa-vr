@@ -604,7 +604,7 @@ namespace FingerFit
         return std::atan2(Dot(w, hd.ey) * (h.right ? -1.f : 1.f), Dot(w, hd.ex)) * 57.29578f;
     }
 
-    // The hold with the wrist there, between the two nearest rows; past the ends, the end's.
+    // The hold with the wrist there, between the two nearest rows; past the ends, the end's. One row: always that.
     inline Joints Turned(const Hand& h, const Handle& hd, float wrist, M34& world)
     {
         const TurnGrips t = TurnGripsOf(hd.section);
@@ -612,8 +612,8 @@ namespace FingerFit
         int i = 0;
         while (i + 2 < t.n && wrist > t.row[i + 1].wrist)
             ++i;
-        const TurnGrip &a = t.row[i], &b = t.row[i + 1];
-        const float k = (wrist - a.wrist) / (b.wrist - a.wrist);
+        const TurnGrip &a = t.row[i], &b = t.row[std::min(i + 1, t.n - 1)];
+        const float k = b.wrist > a.wrist ? (wrist - a.wrist) / (b.wrist - a.wrist) : 0.f;
         auto mix = [k](float p, float q) { return p + (q - p) * k; };
         const float my = h.right ? -1.f : 1.f;
         auto in = [&](const V3& v) { return hd.ex * v.x + hd.ey * (v.y * my) + hd.ez * v.z; };

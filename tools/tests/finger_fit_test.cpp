@@ -35,6 +35,15 @@ int main(int argc, char** argv)
             hd.ex = { 1, 0, 0 }; hd.ey = { 0, 1, 0 }; hd.ez = { 0, 0, 1 };
             AddStand(hd, 1.f);
             float worst = 0.f, step = 0.f, off = 0.f;
+            // Gordon's locker: its outline is a bar, the knob is round (r 0.78 at its face, 0.86 at 0.75 and 1.5 at 1.25 behind it).
+            auto distance = [&](const V3& p) {
+                if (s != kLockerDial)
+                    return hd.Distance(p);
+                const float in = std::clamp(-p.x, 0.f, 1.25f), r = in < 0.75f ? 0.78f + in * 0.107f : 0.86f + (in - 0.75f) * 1.28f;
+                const float knob = std::max(p.x, std::sqrt(p.y * p.y + p.z * p.z) - r);
+                const float side = std::min({ 2.5f - std::fabs(p.y), 4.f - p.z, p.z + 3.f });
+                return std::min(knob, std::max(p.x - 0.25f, std::min(side, p.x + 1.25f)));
+            };
             V3 was{};
             for (int a = -100; a <= 120; ++a)
             {
@@ -46,14 +55,14 @@ int main(int argc, char** argv)
                 const V3 wrist = w.Point({});
                 if (a > -100) step = std::max(step, Len(wrist - was));
                 was = wrist;
-                for (const V3& p : h.palm) worst = std::max(worst, -hd.Distance(w.Point(p)));
+                for (const V3& p : h.palm) worst = std::max(worst, -distance(w.Point(p)));
                 for (int f = 0; f < 5; ++f)
                 {
                     M34 m[3];
                     h.Pose(f, Mul(w, h.bind[h.parent0[f]]), j.curl[f], f ? 0.f : j.swing, m);
                     for (int g = 0; g < 3; ++g)
                         for (const V3& p : h.skin[f][g])
-                            worst = std::max(worst, -hd.Distance(m[g].Point(p)));
+                            worst = std::max(worst, -distance(m[g].Point(p)));
                 }
             }
             std::printf("section %d: turned round it: at most %.2f u inside, wrist %.2f deg off, %.2f u a degree\n", s, worst, off, step);

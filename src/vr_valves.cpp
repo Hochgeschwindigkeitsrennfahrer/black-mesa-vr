@@ -5345,7 +5345,15 @@ void VR::PhysicalValveStep()
     auto doorNearSide = [&](const ValveInfo& v, const Vector& hand, float& dist) {
         const DoorModel& dm = DoorModelRow(v.model - kDoorTuneBase);
         // A push bar is pressed, not gripped: only a fixed grip on its other face (BS pull handle) is.
-        const bool bare = dm.pushBar || dm.fixedSides, g0 = !bare || dm.fixedGrip(0), g1 = !bare || dm.fixedGrip(1);
+        const bool bare = dm.pushBar || dm.fixedSides;
+        bool g0 = !bare || dm.fixedGrip(0), g1 = !bare || dm.fixedGrip(1);
+        // Shut, the player only reaches the grip on their own side. A hand pushed through a thin locker door was nearer the
+        // one inside, and the glove went in there (user 2026-12-25, the lockers beside Gordon's).
+        if (dm.fixedSides && g0 && g1 && fabsf(v.doorRel) < 10.f)
+        {
+            g0 = (GetViewOrigin(BodyOrigin()) - v.origin).Dot(v.hF) < dm.slabMid;
+            g1 = !g0;
+        }
         if (!g0 && !g1)
         {
             dist = 1e9f;
