@@ -257,6 +257,16 @@ bool VR::IsNearbyNpc(const void* clientEnt) const
     return std::find(m_NearbyNpcs.begin(), m_NearbyNpcs.end(), clientEnt) != m_NearbyNpcs.end();
 }
 
+bool VR::ServerPropBox(void* serverEnt, PropBox& out)
+{
+    const void* map = serverEnt ? DataMapOf(serverEnt) : nullptr;
+    if (!map)
+        return false;
+    const EntFields& f = FieldsOf(map);
+    return f.phys > 0 && !f.grenade && ReadAt(serverEnt, f.phys, out.phys) && out.phys && ReadAt(serverEnt, f.absOrigin, out.origin)
+        && ReadAt(serverEnt, f.absAngles, out.angles) && ReadAt(serverEnt, f.mins, out.mins) && ReadAt(serverEnt, f.maxs, out.maxs);
+}
+
 void VR::RefreshNearbyEntities(const Vector& body)
 {
     LARGE_INTEGER now{}, freq{};
@@ -579,6 +589,8 @@ void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, co
         if (it == m_PushProps.end())
             return;
         p = *it;
+        if (p.index == HeavyPropGripped())
+            return;   // the hands pull at it (vr_heavy_props.cpp)
     }
     if (std::find(m_PushedThisFrame.begin(), m_PushedThisFrame.end(), p.index) != m_PushedThisFrame.end())
         return;

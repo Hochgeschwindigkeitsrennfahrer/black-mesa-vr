@@ -39,6 +39,7 @@
 #include "bmvr_seh.h"
 #include "server_datamap.h"
 #include "vr_phys.h"
+#include "vr_heavy_props.h"
 #include "vr_prop_grip_game.h"
 #include "vr_prop_smash.h"
 #include "in_buttons.h"
@@ -59,6 +60,7 @@ namespace
     constexpr float kHullHalf = 16.f, kHullHeight = 72.f, kHullMargin = 2.f;
     constexpr float kHandOverReach = 10.f;   // free hand this close to the carried prop's box: Use takes it over
     constexpr float kThrowMinSpeed = 60.f;   // hand slower than this at the release: a plain drop (u/s)
+    constexpr float kThrowJoule = 260.f;     // most energy of a throw ("Throw speed by prop weight")
     constexpr float kThrowMaxSpeed = 500.f;  // ~13 m/s; flares: the grenade estimator's cap
     // Flare in the fist: developer rows bmvr::g_CarryFlare* (FlareHandPose).
     constexpr float kFlareSpinDeg = 540.f;   // thrown flare: end over end (local y, deg/s)
@@ -368,6 +370,8 @@ namespace
         float handSpeedAtRelease = 0.f;
         float propSpeedMax = 0.f;
         float mass = -1.f;           // kg, the prop's own (not the 1 kg it is carried at)
+        PropWeight::What weight;     // what it weighs in the hand (vr_prop_weight.h)
+        PropGrip::V3 boxCentre, boxSize;
         float gameErr = -1.f, gameErrTime = -1.f;   // CGrabController m_error / m_errorTime, last target
         // Draw diagnostics (per 2 s window while held): the server prop's
         // distance from its last target, ticks past kDrawMaxErr (drawn where
@@ -797,6 +801,8 @@ namespace
         Vector localPos{};
         Mat3 localRot{};
         FittedHold fit;
+        PropWeight::What weight;
+        PropGrip::V3 boxCentre, boxSize;
         float err = 0.f;
         int parts[Carry::kMaxChildren] = {};
         int partCount = 0;
@@ -816,10 +822,46 @@ namespace
         g_Shared.localPos = g_C.localPos;
         g_Shared.localRot = g_C.localRot;
         g_Shared.fit = g_C.fit;
+        g_Shared.weight = g_C.weight;
+        g_Shared.boxCentre = g_C.boxCentre;
+        g_Shared.boxSize = g_C.boxSize;
         g_Shared.err = g_C.err;
         g_Shared.partCount = g_C.partCount;
         for (int i = 0; i < g_C.partCount; ++i)
             g_Shared.parts[i] = g_C.parts[i];
+    }
+}
+
+namespace HeavyProps
+{
+    M34 Pose(const Vector& origin, const QAngle& angles) { return GripPose(origin, FromAngles(angles)); }
+
+    void Unpose(const M34& m, Vector& origin, QAngle& angles)
+    {
+        Mat3 r;
+        for (int c = 0; c < 3; ++c)
+            r.c[c] = Vector(m.m[0][c], m.m[1][c], m.m[2][c]);
+        origin = Vector(m.m[0][3], m.m[1][3], m.m[2][3]);
+        angles = ToAngles(r);
+    }
+
+    Carried CarriedNow()
+    {
+        Carried c;
+        std::lock_guard<std::mutex> lock(g_Shared.lock);
+        if (!g_Shared.active)
+            return c;
+        c.index = g_Shared.index;
+        c.left = g_Shared.left;
+        c.flare = g_Shared.flare;
+        c.weight = g_Shared.weight;
+        c.centre = g_Shared.boxCentre;
+        c.size = g_Shared.boxSize;
+        Vector pos = g_Shared.localPos;
+        Mat3 rot = g_Shared.localRot;
+        HeldPose(g_Shared.fit, NowSec(), pos, rot);
+        c.hold = GripPose(pos, rot);
+        return c;
     }
 }
 
@@ -926,8 +968,10 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
 
     if (!g_C.active || g_C.handle != propH || g_C.pickupHandle != pickupH || g_C.ent != prop)
     {
-        // New carry: store the prop's pose in hand space.
-        const float pulled = pullIn(origin);
+        // New carry: store the prop's pose in hand space. In both hands (vr_heavy_props.cpp): it stays where it is, they
+        // have it already.
+        const bool bothHands = HeavyPropGripped() == index;
+        const float pulled = bothHands ? 0.f : pullIn(origin);
         // A carry the game replaced without a release (user 2026-12-14: a
         // second pickup of the same plug left the first holding it): its
         // groups back first.
@@ -965,10 +1009,16 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
         g_C.localRot = MulT(handRot, propRot);
         const char* cls = DataMapClass(omap);
         g_C.flare = IsFlareClass(cls);
-        if (!g_C.flare)
+        if (!g_C.flare && !bothHands)
             askGrip();
         g_C.crate = cls && (std::strcmp(cls, "CItem_Crate") == 0 || std::strcmp(cls, "CItem_ItemCrate") == 0);
         ReadAt(grabController, g_PickupF.savedMass, g_C.mass);
+        g_C.boxCentre = { centreLocal.x, centreLocal.y, centreLocal.z };
+        g_C.boxSize = { size.x, size.y, size.z };
+        {
+            C_BaseEntity* client = m_Game->GetClientEntity(index);
+            g_C.weight = PropWeight::Of(client ? m_Game->GetEntityModelName(client) : nullptr, g_C.mass, g_C.boxSize);
+        }
         SmashBegin(m_Game, true);
         CarryThrowBegin(left);
         // A carried supply crate breaks when smacked into something, as in HL2VR:
@@ -1012,8 +1062,8 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
             ReadAt(player, g_PlayerF.absOrigin, po);
             char cs[160];
             FormatConstraint(ReadMoveConstraint(player), po, cs, sizeof cs);
-            Game::logMsg("Physical carry: entity %d name '%s', own mass %.1f kg (carried at %.1f), moveable %d, parent %s %d; prop centre (%.0f %.0f %.0f) %.0f u from the player at (%.0f %.0f %.0f), hand %.0f u from the player; %s",
-                index, name, g_C.mass, VrPhys::GetMass(phys), VrPhys::IsMoveable(phys) ? 1 : 0, parentCls, parentIdx,
+            Game::logMsg("Physical carry: entity %d name '%s', own mass %.1f kg (carried at %.1f), in the hand %.2f kg%s, moveable %d, parent %s %d; prop centre (%.0f %.0f %.0f) %.0f u from the player at (%.0f %.0f %.0f), hand %.0f u from the player; %s",
+                index, name, g_C.mass, VrPhys::GetMass(phys), g_C.weight.kg, bothHands ? " (both hands)" : "", VrPhys::IsMoveable(phys) ? 1 : 0, parentCls, parentIdx,
                 centre.x, centre.y, centre.z, (centre - po).Length(), po.x, po.y, po.z, (hand - po).Length(), cs);
         }
         g_W.jumpLines = 0;
@@ -1021,13 +1071,14 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
 
     if (g_C.flare)
         FlareHandPose(g_C.left, g_C.localPos, g_C.localRot);
-    else if (g_C.fit.since <= 0.0 && PropGrip::Answer(g_C.fit.pose))
+    else if (g_C.fit.since <= 0.0 && PropGrip::Answer(g_C.left, g_C.fit.pose))
         g_C.fit.since = NowSec();
     Vector heldPos = g_C.localPos;
     Mat3 heldRot = g_C.localRot;
     HeldPose(g_C.fit, NowSec(), heldPos, heldRot);
     pos = hand + Apply(handRot, heldPos);
     ang = ToAngles(Mul(handRot, heldRot));
+    HeavyPropPose(index, pos, ang);
     // How far the server prop is from where it should be (its last
     // target; the first tick: from where it is going). Large = pulled in
     // still, or blocked: drawn where the server has it.
@@ -1099,9 +1150,13 @@ void VR::PhysicalCarryServerTick(void* player)
                 float mass = -1.f, weightScale = 1.f;
                 if (bmvr::g_ThrowByWeight && !g_C.flare)
                 {
-                    mass = VrPhys::GetMass(PropPhys(g_C.ent));
+                    mass = g_C.weight.kg;
                     if (mass > 0.f && std::isfinite(mass))
                         weightScale = std::clamp(std::sqrt(10.f / mass), 0.35f, 1.f);
+                    // And no more than arms can put into it: 20 kg at 5 m/s.
+                    const float most = 39.37f * std::sqrt(2.f * kThrowJoule / (std::max)(mass, 0.01f)), fast = v.Length() * weightScale;
+                    if (fast > most)
+                        weightScale *= most / fast;
                     v = v * weightScale;
                 }
                 Vector playerVel{};
@@ -1312,7 +1367,7 @@ void VR::PhysicalCarryServerTick(void* player)
     }
 }
 
-bool VR::CarryServerUseDrop(void* player, void(__thiscall* playerUse)(void*))
+bool VR::CarryServerUseDrop(void* player, void(__thiscall* playerUse)(void*), const char* why)
 {
     if (!player || !playerUse)
         return false;
@@ -1340,8 +1395,8 @@ bool VR::CarryServerUseDrop(void* player, void(__thiscall* playerUse)(void*))
     WriteAt(player, g_PlayerF.buttonPressed, pressed);
     uint32_t after = 0;
     const bool dropped = ok && ReadAt(player, g_PlayerF.useEntity, after) && after != useH;
-    Game::logMsg("Carry: Use near a ladder sent to the server's PlayerUse only (no ladder mount): %s",
-        !ok ? "PlayerUse faulted" : dropped ? "dropped" : "still held");
+    Game::logMsg("Carry: Use sent to the server's PlayerUse only (%s): %s",
+        why, !ok ? "PlayerUse faulted" : dropped ? "dropped" : "still held");
     return ok;
 }
 
@@ -1374,6 +1429,8 @@ bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles, float
         if (g_Shared.flare)
             scale = bmvr::g_CarryFlareScale;
     }
+    if (HeavyPropPose(index, origin, angles))
+        return true;
     HeldPose(fit, NowSec(), localPos, localRot);
     Vector hand{};
     QAngle handAng{};
@@ -1407,24 +1464,30 @@ bool VR::CarryFlareInHand(bool physicalLeft) const
 
 bool VR::CarryPropInHand(bool physicalLeft) const
 {
+    if (HeavyPropInHand(physicalLeft))
+        return true;
     std::lock_guard<std::mutex> lock(g_Shared.lock);
     return g_Shared.active && !g_Shared.flare && g_Shared.left == physicalLeft;
 }
 
 void VR::CarryCollectGrip(void (*invalidateBones)(void* clientEnt))
 {
-    if (!PropGrip::Collecting())
-        return;
-    int index = 0, count = 0, parts[Carry::kMaxChildren];
+    for (const bool left : { true, false })
     {
-        std::lock_guard<std::mutex> lock(g_Shared.lock);
-        if (!g_Shared.active || g_Shared.flare)
-            return;
-        index = g_Shared.index;
-        count = g_Shared.partCount;
-        std::copy(g_Shared.parts, g_Shared.parts + count, parts);
+        if (!PropGrip::Collecting(left))
+            continue;
+        int index = HeavyPropInHand(left) ? HeavyPropGripped() : 0, count = 0, parts[Carry::kMaxChildren];
+        if (!index)
+        {
+            std::lock_guard<std::mutex> lock(g_Shared.lock);
+            if (!g_Shared.active || g_Shared.flare || g_Shared.left != left)
+                continue;
+            index = g_Shared.index;
+            count = g_Shared.partCount;
+            std::copy(g_Shared.parts, g_Shared.parts + count, parts);
+        }
+        PropGrip::Collect(m_Game, left, index, parts, count, invalidateBones);
     }
-    PropGrip::Collect(m_Game, index, parts, count, invalidateBones);
 }
 
 bool VR::PhysicalCarryHandNear(bool left) const
@@ -1485,8 +1548,10 @@ bool VR::IsCarriedPart(IHandleEntity* ent) const
 {
     if (!ent || !m_Game)
         return false;
-    int idx[Carry::kMaxChildren + 2];
+    int idx[Carry::kMaxChildren + 3];
     int n = 0;
+    if (const int heavy = HeavyPropGripped())
+        idx[n++] = heavy;
     {
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         if (g_Shared.letGoIndex > 0 && bmvr::g_LetGoPassesHands)

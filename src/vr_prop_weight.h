@@ -1,0 +1,69 @@
+#pragma once
+// What a carried prop weighs and how that feels in the hands. No game types here: tools/tests/prop_weight_test.cpp runs
+// vr_prop_weight.cpp by itself. The game's side is vr_heavy_props.cpp.
+//
+// The weight is the hand's: the prop's physics mass in the game stays as the map has it.
+#include "vr_finger_fit.h"
+
+namespace PropWeight
+{
+    using FingerFit::M34;
+    using FingerFit::V3;
+
+    constexpr float kGravity = 386.f;   // u/s^2, 1 u = 1 inch
+
+    struct What
+    {
+        float kg = 1.f;
+        int hands = 1;        // 2 = too heavy or too big for one hand
+        bool named = false;   // from the table, not from the game's mass
+    };
+    // model: any path; declaredKg: the prop's own mass in the game (1 = nobody set it); size: its box, units.
+    What Of(const char* model, float declaredKg, const V3& size);
+
+    // One thing on a hand (or between two): it hangs on the arm's strength. It sags, comes along late when it is swung,
+    // goes up slower than down, and tips toward its heavy end as far as the wrist cannot hold it.
+    struct Load
+    {
+        float kg = 1.f;       // felt: times the "Prop weight" setting
+        V3 centre;            // the thing's middle, from what holds it (`want`'s frame)
+        V3 size;
+        float apart = 0.f;    // two hands: how far from each other (units), 0 = one hand
+    };
+    class Swing
+    {
+    public:
+        void Reset(const M34& at);
+        // want: where the hands put it (tracking space, z up, units). Where it is now.
+        M34 Step(const M34& want, const Load& load, float dt);
+        bool Running() const { return m_On; }
+    private:
+        bool m_On = false;
+        M34 m_At, m_Want;
+        V3 m_Vel, m_Spin;   // against the hands
+        V3 m_WantVel, m_WantSpin;
+    };
+
+    // One thing in two hands: where the hands put it, from how they were when both had it.
+    class Pair
+    {
+    public:
+        void Begin(const M34& prop, const M34 hand[2]);
+        M34 Prop(const M34 hand[2]) const;
+        float Apart(const M34 hand[2]) const;   // hands further from each other than they were (units; negative = closer)
+        float Width() const { return m_Width; }
+        V3 Middle() const { return (m_At[0] + m_At[1]) * 0.5f; }   // of the hands, in the prop's frame
+    private:
+        V3 m_At[2];     // the hands in the prop's frame
+        M34 m_Turn[2];  // prop's turn in each hand
+        float m_Width = 0.f;
+    };
+
+    // A hand that holds a prop it cannot lift: the push it gives it in one physics step (kg u/s, at the grip).
+    // share: of the prop's weight it can lift (one hand on a barrel: tips it, never picks it up).
+    V3 Pull(const V3& hand, const V3& grip, const V3& gripVel, const V3& centre, const V3& size, float kg, float feltKg, float share, float dt);
+
+    M34 Inverse(const M34& m);                      // of a turn and a move
+    M34 Turned(const M34& m, const V3& w);          // m's axes turned about w (length = angle); its place stays
+    V3 TurnBetween(const M34& a, const M34& b);     // the w that takes a's axes onto b's
+}

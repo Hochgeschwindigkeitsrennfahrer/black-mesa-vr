@@ -433,6 +433,9 @@ namespace
             { "Smash vents by hand", RowKind::Toggle, "PhysicalVents", &bmvr::g_PhysicalVents, nullptr, 0, 0, 0, nullptr },
             { "Vent smash: speed", RowKind::Number, "VentSmashSpeed", nullptr, &bmvr::g_VentSmashSpeedCmS, 10.f, 0.f, 600.f, "%.0f cm/s" },
             { "Vent smash: damage", RowKind::Number, "VentSmashDamage", nullptr, &bmvr::g_VentSmashDamage, 1.f, 1.f, 100.f, "%.0f" },
+            // What is carried has a weight; barrels and crates want both hands (vr_heavy_props.cpp). Player rows (user 2026-12-25).
+            { "Prop weight", RowKind::Number, "PropWeight", nullptr, &bmvr::g_PropWeight, 0.1f, 0.f, 2.f, "%.1f" },
+            { "Heavy props need both hands", RowKind::Toggle, "HeavyPropsTwoHands", &bmvr::g_HeavyPropsTwoHands, nullptr, 0, 0, 0, nullptr },
             // A prop swung in the hand or thrown breaks windows, vents and fire-box glass (vr_prop_smash.h). Player row, on.
             { "Smash glass with props", RowKind::Toggle, "PropSmash", &bmvr::g_PropSmash, nullptr, 0, 0, 0, nullptr },
             { "Prop smash: swing speed", RowKind::Number, "PropSmashSpeed", nullptr, &bmvr::g_PropSmashCmS, 25.f, 50.f, 1500.f, "%.0f cm/s" },
@@ -7028,7 +7031,7 @@ namespace
     const char* const kUsageHintNames[] = {
         "ChargingHandle", "RackSlide", "Pump", "FlickClose", "TiltDump", "CarryThrow", "MountedFire",
         "GrabMag", "GrabShell", "GrabRocket", "GrabLoader", "EjectMag", "InsertMag", "GrenadeThrow",
-        "DrawString",
+        "DrawString", "BothHands",
     };
     struct HintMemory
     {

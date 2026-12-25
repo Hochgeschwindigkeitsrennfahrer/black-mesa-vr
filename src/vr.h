@@ -12,6 +12,7 @@
 #include "vr_reload_ghost.h"
 #include "vr_haptics.h"
 #include "vr_lever_chain.h"
+#include "vr_prop_weight.h"
 #include <cstdint>
 #include <array>
 #include <atomic>
@@ -1591,7 +1592,32 @@ public:
     // once with IN_USE only in m_afButtonPressed, so the held prop drops
     // without the usercmd carrying a fresh IN_USE (LadderMove would mount a
     // ladder in reach and swallow the press). False = nothing held / failed.
-    bool CarryServerUseDrop(void* serverPlayer, void(__thiscall* playerUse)(void*));
+    bool CarryServerUseDrop(void* serverPlayer, void(__thiscall* playerUse)(void*), const char* why);
+    // Heavy and big props want both hands, and what is carried has a weight (vr_heavy_props.cpp, vr_prop_weight.h).
+    // Input, before the fire button and the game's Use: the gun hand's trigger is a grip now / the hands on a heavy
+    // prop, their presses taken out (true = the game's Use grab is this prop's: no UpdateUseGrab).
+    bool HeavyPropTakesTrigger(bool trigger);
+    bool UpdateHeavyProps(bool& leftUse, bool& rightUse);
+    // CreateMove, before PhysicalCarryServerTick: the game's pickup and drop, one hand's pull.
+    // The carried prop let go by the server itself (a Use press to drop it did not get through); false = nothing carried.
+    bool AskServerDrop();
+    void HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*));
+    void HeavyPropFrameStart();                 // where a gripped prop is drawn this frame
+    int HeavyPropGripped() const;               // entity a hand grips (0 = none), lifted or not
+    bool HeavyPropInHand(bool physLeft) const;
+    bool HeavyPropPose(int index, Vector& origin, QAngle& angles) const;   // lifted by both hands: where it is
+    // Once per controller pose update (m_ControllerMutex held): the weight's play.
+    void StepPropWeight();
+    // The drawn hand with what it holds: on the heavy prop it grips, or behind the controller by the weight. Tracking
+    // position, world angles; m_ControllerMutex held.
+    void LoadedHandPose(bool physLeft, const Vector& body, Vector& trackingPos, QAngle& ang) const;
+    bool HeavyHandRoom(int h, FingerFit::M34& room) const;
+    FingerFit::M34 HeavyToWorld(const FingerFit::M34& room) const;
+    FingerFit::M34 HeavyToRoom(const FingerFit::M34& world, const FingerFit::M34& near_) const;   // near_: a place in it
+    int HeavyPropAtHand(int h, bool& at);
+    void HeavyGrip(int h);
+    void HeavyLetGo(int h, bool mute);
+    void HeavyHint(int h);
     // Physical carry throws use the grenade estimator (TryGetThrowVelocity)
     // on the carrying hand: Begin at the grab (samples that hand, pin pulled),
     // Release at the grip open, End after the throw.
@@ -2524,6 +2550,9 @@ public:
     // unless ONOFF (`test al, 0x40` at +0x12DE6E). A carriable prop: impulse
     // only (kUseCapsCarry), so the pointed Use sends toggle as the game does.
     static bool ServerUseCaps(void* serverEnt, int& caps);
+    struct PropBox { Vector origin{}, mins{}, maxs{}; QAngle angles{}; void* phys = nullptr; };
+    static bool ServerPropBox(void* serverEnt, PropBox& out);   // false: no physics prop (or a thrown grenade)
+    bool IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const;
     static constexpr int kUseCapsCarry = 0x10;
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but
@@ -2901,6 +2930,7 @@ public:
         GrabMag, GrabShell, GrabRocket, GrabLoader,            // where the ammo pouch is
         EjectMag, InsertMag, GrenadeThrow,                     // first steps (pistol, grenade)
         DrawString,                                            // crossbow (Black Mesa): handle back after a shot
+        BothHands,                                             // a prop too heavy for one hand
         Count
     };
     // With `detail`: the larger toast with a second line, 4 s (e.g. the action

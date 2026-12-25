@@ -19,11 +19,13 @@ namespace PropGrip
     bool CloseGlove(bool physLeft, bool carrying, const VrHandMeshAsset& asset, float seconds, std::vector<VrHandMatrixRows3x4>& palette);
 
     // Carry (server tick): a prop was taken, or went to the other hand. grab: prop -> hand frame there and then; lo, hi: its box.
+    // One hold per hand (a heavy prop is in both).
     void Ask(bool left, const M34& grab, const V3& lo, const V3& hi);
-    // The hold asked for last, once: where the prop goes.
-    bool Answer(M34& prop);
+    // The hold asked for last for that hand, once: where the prop goes.
+    bool Answer(bool left, M34& prop);
+    bool Waiting(bool left);   // asked for, no answer yet
     // Game thread, client side: hands the prop's model and bones to the worker while one is asked for. invalidate: called
     // before a model's bones are read, so that they go with where the entity is now. parts: its children (a plug on its box).
-    void Collect(Game* game, int index, const int* parts, int partCount, void (*invalidate)(void* clientEnt));
-    bool Collecting();
+    void Collect(Game* game, bool left, int index, const int* parts, int partCount, void (*invalidate)(void* clientEnt));
+    bool Collecting(bool left);
 }

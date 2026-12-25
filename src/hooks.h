@@ -325,6 +325,8 @@ public:
     static void __fastcall dPlayerUse(void* ecx, void* edx);
     static void __fastcall dBmPlayerUse(void* ecx, void* edx);
     static void PlayerUseAround(void* ecx, tPlayerUse original);
+    // The player uses a server entity (its "Use" input). useType: 0 off, 1 on, 3 toggle. False = not possible here.
+    static bool ServerUse(void* player, void* ent, int useType);
     static int __fastcall dButtonObjectCaps(void* ecx, void* edx);
     static int __fastcall dMomentaryObjectCaps(void* ecx, void* edx);
     static int __fastcall dPropDoorObjectCaps(void* ecx, void* edx);

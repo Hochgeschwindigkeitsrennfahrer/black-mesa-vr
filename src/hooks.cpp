@@ -14280,6 +14280,8 @@ namespace
         if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
             return;
         if (frameStart)
+            Hooks::m_VR->HeavyPropFrameStart();
+        if (frameStart)
             Hooks::m_VR->CarryCollectGrip([](void* e) { InvalidateBoneCache(static_cast<C_BaseEntity*>(e)); });
         int index = 0;
         Vector o{};
@@ -17639,6 +17641,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f);
         TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever);
         MountedGun::ServerTick(m_Game, serverPlayer, m_VR->HoldsMountedGun());
+        m_VR->HeavyPropServerTick(serverPlayer, hkPlayerUse.fOriginal);
         m_VR->PhysicalCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();
         m_VR->PhysicalButtonServerTick(serverPlayer);
@@ -18251,7 +18254,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         // press, so no mount; stripping it would make the next tick one.
         const bool carryHeldUse = nearLadder && s_prevCmdUse
             && (m_VR->CarriedPropClientEntity() != nullptr || m_VR->GrabControllerRecentlyActive());
-        if (serverPlayer && hkPlayerUse.fOriginal && m_VR->CarryServerUseDrop(serverPlayer, hkPlayerUse.fOriginal))
+        if (serverPlayer && hkPlayerUse.fOriginal && m_VR->CarryServerUseDrop(serverPlayer, hkPlayerUse.fOriginal, "near a ladder"))
         {
             cmd->buttons &= ~IN_USE;
             s_carryUseSwallow = true;
@@ -22955,6 +22958,24 @@ void __fastcall Hooks::dBmPlayerUse(void* ecx, void* edx)
     PlayerUseAround(ecx, hkBmPlayerUse.fOriginal);
 }
 
+bool Hooks::ServerUse(void* player, void* ent, int useType)
+{
+    if (!player || !ent || !BMVR_OFFSET_OK(kServerEntity_AcceptInputVtOff))
+        return false;
+    struct Variant { uint32_t v[3]; uint32_t ehandle; int fieldType; };
+    using tAcceptInput = bool(__thiscall*)(void*, const char*, void*, void*, Variant, int);
+    bool ok = false;
+    BMVR_TRY
+    {
+        const Variant empty{ { 0, 0, 0 }, 0xFFFFFFFFu, 0 };
+        reinterpret_cast<tAcceptInput>(*reinterpret_cast<void**>(*reinterpret_cast<char**>(ent) + Offsets::kServerEntity_AcceptInputVtOff))(
+            ent, "Use", player, player, empty, useType);
+        ok = true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    return ok;
+}
+
 void Hooks::PlayerUseAround(void* ecx, tPlayerUse original)
 {
     // Once per call chain (an override calling its base would run it twice).
@@ -22966,15 +22987,10 @@ void Hooks::PlayerUseAround(void* ecx, tPlayerUse original)
         return;
     }
     ++s_depth;   // (no RAII here: BMVR_TRY below)
-    struct Variant { uint32_t v[3]; uint32_t ehandle; int fieldType; };
     using tObjectCaps = int(__thiscall*)(void*);
-    using tAcceptInput = bool(__thiscall*)(void*, const char*, void*, void*, Variant, int);
     auto serverEntity = [](int index) { return m_Game->ServerEntityByIndex(index); };
     auto vfn = [](void* ent, int off) { return *reinterpret_cast<void**>(*reinterpret_cast<char**>(ent) + off); };
-    auto use = [&](void* ent, int useType) {
-        const Variant empty{ { 0, 0, 0 }, 0xFFFFFFFFu, 0 };
-        reinterpret_cast<tAcceptInput>(vfn(ent, Offsets::kServerEntity_AcceptInputVtOff))(ent, "Use", ecx, ecx, empty, useType);
-    };
+    auto use = [&](void* ent, int useType) { return ServerUse(ecx, ent, useType); };
     // A Use press on a lit carriable prop (vr_pickup.cpp): the game's pass
     // without the press, then the press's Use (toggle, as PlayerUse sends it
     // for an impulse-use entity) on that prop.
@@ -22984,16 +23000,7 @@ void Hooks::PlayerUseAround(void* ecx, tPlayerUse original)
     if (original)
         original(ecx);
     if (carryProp)
-    {
-        bool used = false;
-        BMVR_TRY
-        {
-            use(carryProp, 3);
-            used = true;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { used = false; }
-        m_VR->PointedCarryEnd(ecx, pressedOff, pressed, carryProp, used);
-    }
+        m_VR->PointedCarryEnd(ecx, pressedOff, pressed, carryProp, use(carryProp, 3));
     if (!slotsOk || !m_VR || !m_Game || !ecx)
     {
         --s_depth;

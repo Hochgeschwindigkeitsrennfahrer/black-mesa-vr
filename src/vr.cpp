@@ -8064,8 +8064,9 @@ void VR::ProcessInput()
         UpdateMountedGun();
         const int gunPins = m_GunPins.load(std::memory_order_acquire);
         const bool gunGripRight = m_OnGun || gunPins != 0;
+        const bool heavyTrigger = HeavyPropTakesTrigger(primaryHeld && !menuOwnsButtons && !gunGripRight && !satchelHands);
         static bool s_detWas = false;
-        if (!menuOwnsButtons && primaryHeld && !emptyHands && !IsCrowbarEquipped() && !gunGripRight)
+        if (!menuOwnsButtons && primaryHeld && !emptyHands && !IsCrowbarEquipped() && !gunGripRight && !heavyTrigger)
         {
             buttons |= satchelHands ? IN_ATTACK2 : IN_ATTACK;
             if (satchelHands)
@@ -8195,7 +8196,7 @@ void VR::ProcessInput()
         // without any weapon.
         // Hold to hold a pickup; release pulses a second Use to drop.
         m_UseFireHeld = (buttons & (IN_ATTACK | IN_ATTACK2)) != 0;
-        bool rightUse = !menuOwnsButtons && (emptyHands || gunGripRight) && primaryHeld;
+        bool rightUse = !menuOwnsButtons && (emptyHands || gunGripRight || heavyTrigger) && primaryHeld;
         // Hands-only ladders: on / climbing / mounting a ladder the triggers
         // are no Use at all. A whole-hand squeeze on a rung also pulls the
         // trigger; f05009d dropped that IN_USE for the game, but the Use grab
@@ -8240,7 +8241,11 @@ void VR::ProcessInput()
             leftUse = m_GrabHandLeft;
             rightUse = !m_GrabHandLeft;
         }
-        UpdateUseGrab(buttons, leftUse, rightUse);
+        {
+            bool leftFree = leftUse, rightFree = rightUse;
+            if (!UpdateHeavyProps(leftFree, rightFree))
+                UpdateUseGrab(buttons, leftFree, rightFree);
+        }
         if (!menuOwnsButtons && PressedDigitalAction(m_ActionReload))
             buttons |= IN_RELOAD;
         {
@@ -12249,6 +12254,14 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
         if (heldProp || GrabControllerActiveAfter(m_UseDropPulseEndTick + kGrabLagMs))
         {
             Game::logMsg("Use drop pulse missed, retry %d", m_UseDropRetries + 1);
+            // The press does not get through here: the server is asked directly.
+            if (m_UseDropRetries < 3 && AskServerDrop())
+            {
+                ++m_UseDropRetries;
+                m_UseDropPulseEndTick = GetTickCount64();
+                m_UseDropSettleUntilMs = now + 220.0;
+                return;
+            }
             startDropPulse();
             if (m_UseDropPulseUntilMs <= 0.0)
                 m_UseDropSettleUntilMs = 0.0;
@@ -16298,6 +16311,8 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         ApplyGunLowerToHandPoses(s.leftPos, s.leftAng, s.rightPos, s.rightAng);
         CheckGunLowerLock(gunHandPosRaw, gunHandAngRaw,
             bmvr::g_LeftHanded ? s.leftPos : s.rightPos, bmvr::g_LeftHanded ? s.leftAng : s.rightAng);
+        LoadedHandPose(true, s.body, s.leftPos, s.leftAng);
+        LoadedHandPose(false, s.body, s.rightPos, s.rightAng);
         s.pinned[0] = PinnedHandDrawPos(true, s.body, s.leftPos, &s.pinShift[0]);
         s.pinned[1] = PinnedHandDrawPos(false, s.body, s.rightPos, &s.pinShift[1]);
         for (int h = 0; h < 2; ++h)
@@ -16792,6 +16807,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             rightAng = snapAng;
         }
         ApplyGunLowerToHandPoses(leftPos, leftAng, rightPos, rightAng);
+        LoadedHandPose(true, body, leftPos, leftAng);
+        LoadedHandPose(false, body, rightPos, rightAng);
         pinned[0] = PinnedHandDrawPos(true, body, leftPos, &pinShift[0]);
         pinned[1] = PinnedHandDrawPos(false, body, rightPos, &pinShift[1]);
     }
@@ -19302,6 +19319,7 @@ void VR::ApplyViewmodelBasisOffsets()
     }
     ApplyTwoHandWeaponAim();
     ApplyGunWeight();
+    StepPropWeight();
     // VR recoil: muzzle up around the gun hand (after the two-hand aim, so it
     // shows with both hands too; GetAimAngles' two-hand path reads this basis).
     if (const float kick = m_RecoilKickDeg.load(std::memory_order_relaxed) + m_RecoilClimbDeg.load(std::memory_order_relaxed);
@@ -21774,7 +21792,8 @@ bool VR::PinnedHandDrawPos(bool physicalLeft, const Vector& body, Vector& tracki
 {
     const Vector before = trackingPos;
     const bool pinned = TryGetLadderPinDrawPos(physicalLeft, body, trackingPos);
-    ApplyFreeHandSolid(physicalLeft, trackingPos);
+    if (!HeavyPropInHand(physicalLeft))   // on the prop, wherever that is
+        ApplyFreeHandSolid(physicalLeft, trackingPos);
     if (shift)
         *shift = trackingPos - before;
     return pinned;
@@ -29291,6 +29310,7 @@ bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang) const
     // A hand on a ladder rung is drawn there, as the glove pass places it
     // (the game-drawn hands' pose is relative to that spot; from the bare
     // controller they floated wherever it was, user 2026-12-02).
+    LoadedHandPose(!right, body, tracking, ang);
     const Vector raw = tracking;
     const bool pinned = PinnedHandDrawPos(!right, body, tracking, nullptr);
     // The game-drawn hand's pose comes from the last glove pass (it runs

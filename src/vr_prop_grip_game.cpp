@@ -40,6 +40,7 @@ namespace PropGrip
         struct Job
         {
             unsigned id = 0;
+            bool left = false;
             std::shared_ptr<const Glove> glove;
             Grab grab;
             M34 entity;                // entity to world, no scale
@@ -50,22 +51,30 @@ namespace PropGrip
         };
 
         enum Phase { kIdle, kAsked, kWorking, kReady, kFailed };
+        struct Slot   // one hand
+        {
+            Phase phase = kIdle;
+            unsigned id = 0;
+            bool taken = false;
+            Grab grab;
+            V3 lo, hi;
+            Clock::time_point asked;
+            Hold hold;                              // in the glove's own (unmirrored) frame
+            std::shared_ptr<const Glove> glove;     // on this hand now
+            std::shared_ptr<const Glove> used;      // the one the hold is for
+            std::unique_ptr<Job> job;
+        };
         struct State
         {
             std::mutex lock;
             std::condition_variable wake;
             unsigned id = 0;
-            Phase phase = kIdle;
-            bool left = false, taken = false;
-            Grab grab;
-            V3 lo, hi;
-            Clock::time_point asked;
-            Hold hold;                              // in the glove's own (unmirrored) frame
-            std::shared_ptr<const Glove> glove[2];  // [0] = on the left controller
-            std::shared_ptr<const Glove> used;      // the one the hold is for
-            std::unique_ptr<Job> job;
-            bool worker = false;
+            Slot hand[2];   // [0] = the left controller's
+            HANDLE worker = nullptr;
+            bool hurried = false;
         } S;
+        Slot& Of(bool left) { return S.hand[left ? 0 : 1]; }
+        constexpr float kOverdueMs = 120.f;   // no answer by then: other programs keep the PC busy, the worker goes to normal priority
 
         M34 Rows(const float* m)
         {
@@ -214,11 +223,12 @@ namespace PropGrip
                     hold.touch & 8 ? "R" : "-", hold.touch & 16 ? "P" : "-", hold.touch & 32 ? " palm" : "", hold.moved, hold.turned, hold.cost, j.gameMs, loadMs, fitMs, hold.tries,
                     MsSince(j.asked));
             std::lock_guard<std::mutex> lock(S.lock);
-            if (S.id != j.id || S.phase != kWorking)
+            Slot& h = Of(j.left);
+            if (h.id != j.id || h.phase != kWorking)
                 return;   // let go or handed over meanwhile
-            S.hold = hold;
-            S.used = j.glove;
-            S.phase = why ? kFailed : kReady;
+            h.hold = hold;
+            h.used = j.glove;
+            h.phase = why ? kFailed : kReady;
         }
 
         void Worker()
@@ -229,8 +239,12 @@ namespace PropGrip
                 std::unique_ptr<Job> job;
                 {
                     std::unique_lock<std::mutex> lock(S.lock);
-                    S.wake.wait(lock, [] { return S.job != nullptr; });
-                    job = std::move(S.job);
+                    S.wake.wait(lock, [] { return S.hand[0].job || S.hand[1].job; });
+                    Slot& h = S.hand[S.hand[0].job && (!S.hand[1].job || S.hand[0].id < S.hand[1].id) ? 0 : 1];
+                    job = std::move(h.job);
+                    if (S.hurried)
+                        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                    S.hurried = false;
                 }
                 Work(*job);
             }
@@ -281,7 +295,7 @@ namespace PropGrip
         if (s_logs++ < 12)
             Game::logMsg("Prop grip: %s glove%s %s", physLeft ? "left" : "right", mirrored ? " (mirrored)" : "", g->hand.ok ? "ready" : "NOT usable, props are held as before");
         std::lock_guard<std::mutex> lock(S.lock);
-        S.glove[h] = g->hand.ok ? g : nullptr;
+        S.hand[h].glove = g->hand.ok ? g : nullptr;
     }
 
     bool CloseGlove(bool physLeft, bool carrying, const VrHandMeshAsset& asset, float seconds, std::vector<VrHandMatrixRows3x4>& palette)
@@ -297,14 +311,15 @@ namespace PropGrip
         if (carrying)
         {
             std::lock_guard<std::mutex> lock(S.lock);
-            if (S.left == physLeft && S.phase != kIdle && S.phase != kFailed)
+            const Slot& s = Of(physLeft);
+            if (s.phase != kIdle && s.phase != kFailed)
             {
                 hold = true;
-                a.glove = S.phase == kReady ? S.used : S.glove[physLeft ? 0 : 1];
-                if (S.phase == kReady)
+                a.glove = s.phase == kReady ? s.used : s.glove;
+                if (s.phase == kReady)
                 {
-                    std::memcpy(bend, S.hold.bend, sizeof(bend));
-                    swing = S.hold.swing;
+                    std::memcpy(bend, s.hold.bend, sizeof(bend));
+                    swing = s.hold.swing;
                 }
             }
         }
@@ -365,60 +380,72 @@ namespace PropGrip
     void Ask(bool left, const M34& grab, const V3& lo, const V3& hi)
     {
         std::lock_guard<std::mutex> lock(S.lock);
-        ++S.id;
-        S.job.reset();
-        S.phase = bmvr::g_CarryFitHands ? kAsked : kIdle;
-        S.left = left;
-        S.taken = false;
-        S.grab = Grab{};
-        S.grab.prop = grab;
-        S.lo = lo;
-        S.hi = hi;
-        S.asked = Clock::now();
-        S.used = nullptr;
+        Slot& s = Of(left);
+        s.id = ++S.id;
+        s.job.reset();
+        s.phase = bmvr::g_CarryFitHands ? kAsked : kIdle;
+        s.taken = false;
+        s.grab = Grab{};
+        s.grab.prop = grab;
+        s.lo = lo;
+        s.hi = hi;
+        s.asked = Clock::now();
+        s.used = nullptr;
     }
 
-    bool Answer(M34& prop)
+    bool Answer(bool left, M34& prop)
     {
         std::lock_guard<std::mutex> lock(S.lock);
-        if (S.phase != kReady || S.taken)
+        Slot& s = Of(left);
+        if (s.phase == kWorking && !S.hurried && S.worker && MsSince(s.asked) > kOverdueMs)
+            S.hurried = SetThreadPriority(S.worker, THREAD_PRIORITY_NORMAL) != 0;
+        if (s.phase != kReady || s.taken)
             return false;
-        S.taken = true;
-        prop = S.used->mirrored ? Mirrored(S.hold.prop) : S.hold.prop;
+        s.taken = true;
+        prop = s.used->mirrored ? Mirrored(s.hold.prop) : s.hold.prop;
         return true;
     }
 
-    bool Collecting()
+    bool Waiting(bool left)
     {
         std::lock_guard<std::mutex> lock(S.lock);
-        return S.phase == kAsked;
+        const Phase p = Of(left).phase;
+        return p == kAsked || p == kWorking;
     }
 
-    void Collect(Game* game, int index, const int* parts, int partCount, void (*invalidate)(void* clientEnt))
+    bool Collecting(bool left)
+    {
+        std::lock_guard<std::mutex> lock(S.lock);
+        return Of(left).phase == kAsked;
+    }
+
+    void Collect(Game* game, bool left, int index, const int* parts, int partCount, void (*invalidate)(void* clientEnt))
     {
         using ServerDataMap::ReadAt;
         const auto t0 = Clock::now();
         auto job = std::make_unique<Job>();
         {
             std::lock_guard<std::mutex> lock(S.lock);
-            if (S.phase != kAsked)
+            Slot& s = Of(left);
+            if (s.phase != kAsked)
                 return;
-            job->glove = S.glove[S.left ? 0 : 1];
+            job->left = left;
+            job->glove = s.glove;
             if (!job->glove)
             {
                 // Its glove may show a moment later (the gun just put away).
-                if (MsSince(S.asked) > 1500.f)
+                if (MsSince(s.asked) > 1500.f)
                 {
-                    S.phase = kFailed;
+                    s.phase = kFailed;
                     LogFail("hand", "no glove to fit");
                 }
                 return;
             }
-            job->id = S.id;
-            job->grab = S.grab;
-            job->lo = S.lo;
-            job->hi = S.hi;
-            job->asked = S.asked;
+            job->id = s.id;
+            job->grab = s.grab;
+            job->lo = s.lo;
+            job->hi = s.hi;
+            job->asked = s.asked;
         }
         auto place = [&](const void* ent, float scale, M34& out) {
             Vector o{};
@@ -459,21 +486,23 @@ namespace PropGrip
                     studio(parts[i]);
         }
         std::lock_guard<std::mutex> lock(S.lock);
-        if (S.phase != kAsked || S.id != job->id)
+        Slot& s = Of(left);
+        if (s.phase != kAsked || s.id != job->id)
             return;
         if (!there)
         {
-            if (MsSince(S.asked) > 1500.f)
-                S.phase = kFailed;
+            if (MsSince(s.asked) > 1500.f)
+                s.phase = kFailed;
             return;
         }
-        S.phase = kWorking;
+        s.phase = kWorking;
         job->gameMs = MsSince(t0);
-        S.job = std::move(job);
+        s.job = std::move(job);
         if (!S.worker)
         {
-            S.worker = true;
-            std::thread(Worker).detach();
+            std::thread t(Worker);
+            DuplicateHandle(GetCurrentProcess(), t.native_handle(), GetCurrentProcess(), &S.worker, 0, FALSE, DUPLICATE_SAME_ACCESS);
+            t.detach();
         }
         S.wake.notify_one();
     }
