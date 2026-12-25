@@ -1565,3 +1565,9 @@ void VrHandRendererD3D9::OnDeviceLost()
     ReleaseShared();
     SafeRelease(m_Device);
 }
+
+// For the mod's other small D3D9 passes (vr_held_water.cpp).
+bool VrCompileHlsl(IDirect3DDevice9* device, const char* source, bool vertex, void** outShader, std::string& outError)
+{
+    return CompileHlsl(device, source, vertex ? "vs_3_0" : "ps_3_0", vertex, outShader, outError);
+}

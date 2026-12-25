@@ -1943,6 +1943,9 @@ public:
     // Brackets the held weapon's draws: they wait for a pipeline that is not
     // compiled yet (new light count, 1x/2x eye) instead of being skipped.
     void QueueViewmodelDraws(bool begin);
+    void QueueHeldWaterLift();   // vr_held_water.h: before the eye's gun draws
+    void LiftHeldWaterNow(int eye, const struct HeldWaterFrame& frame);
+    bool HeldThingUnderWater(const Vector& eye, float& z) const;
     bool McPipelineEnabled() const;
     // One log line when the gameplay render path changes (best / fallback + why).
     void LogRenderPathIfChanged();

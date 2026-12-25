@@ -1,4 +1,5 @@
 #include "vr_hands.h"
+#include "bmvr_prof.h"
 #include "hevr_render.h"
 
 #include "bmvr_flags.h"
@@ -2190,6 +2191,37 @@ namespace
     }
 }
 
+// World -> clip of an eye, the same matrix the gloves are drawn with (so it meets the scene's depth).
+static VrHandMatrix4 EyeProjectionMatrix(int stereoEye, float horizontalFovDegrees, float aspectRatio, float zNear, float zFar)
+{
+    const float nearPlane = (zNear > 0.01f) ? zNear : kEyeZNear;
+    const float farPlane = (zFar > nearPlane + 1.f) ? zFar : kEyeZFar;
+    VrHandMatrix4 projection = VrHandMath::BuildPerspective(
+        horizontalFovDegrees, aspectRatio, nearPlane, farPlane);
+    // OffCenterEyes: clip' = clip * s + w * o on x/y (union NDC -> eye NDC).
+    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
+    if (g_Game && g_Game->m_VR && g_Game->m_VR->OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy))
+    {
+        for (int c = 0; c < 4; ++c)
+        {
+            const float w = VrHandMath::Get(projection, 3, c);
+            VrHandMath::Set(projection, 0, c, VrHandMath::Get(projection, 0, c) * ocSx + w * ocOx);
+            VrHandMath::Set(projection, 1, c, VrHandMath::Get(projection, 1, c) * ocSy + w * ocOy);
+        }
+    }
+    return projection;
+}
+
+void VrHands_EyeMatrixRows(int stereoEye, const Vector& eyeOrigin, const Vector& viewAngles, float horizontalFovDegrees,
+    float aspectRatio, float zNear, float zFar, float rows[16])
+{
+    const VrHandMatrix4 m = VrHandMath::Multiply(EyeProjectionMatrix(stereoEye, horizontalFovDegrees, aspectRatio, zNear, zFar),
+        VrHandMath::BuildSourceView(eyeOrigin, viewAngles));
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            rows[r * 4 + c] = VrHandMath::Get(m, r, c);
+}
+
 bool BmVrGloves::DrawForEye(
     IDirect3DDevice9* device,
     int stereoEye,
@@ -2217,21 +2249,7 @@ bool BmVrGloves::DrawForEye(
         return false;
 
     const float scale = std::clamp(modelScale, 0.2f, 2.0f);
-    const float nearPlane = (zNear > 0.01f) ? zNear : kEyeZNear;
-    const float farPlane = (zFar > nearPlane + 1.f) ? zFar : kEyeZFar;
-    VrHandMatrix4 projection = VrHandMath::BuildPerspective(
-        horizontalFovDegrees, aspectRatio, nearPlane, farPlane);
-    // OffCenterEyes: clip' = clip * s + w * o on x/y (union NDC -> eye NDC).
-    float ocSx = 1.f, ocOx = 0.f, ocSy = 1.f, ocOy = 0.f;
-    if (g_Game && g_Game->m_VR && g_Game->m_VR->OffCenterNdc(stereoEye, ocSx, ocOx, ocSy, ocOy))
-    {
-        for (int c = 0; c < 4; ++c)
-        {
-            const float w = VrHandMath::Get(projection, 3, c);
-            VrHandMath::Set(projection, 0, c, VrHandMath::Get(projection, 0, c) * ocSx + w * ocOx);
-            VrHandMath::Set(projection, 1, c, VrHandMath::Get(projection, 1, c) * ocSy + w * ocOy);
-        }
-    }
+    const VrHandMatrix4 projection = EyeProjectionMatrix(stereoEye, horizontalFovDegrees, aspectRatio, zNear, zFar);
     const VrHandMatrix4 camera = VrHandMath::BuildSourceView(eyeOrigin, viewAngles);
     hevr::Input bodyInput{};
     if (nativeBody) bodyInput = *nativeBody;
@@ -3833,6 +3851,7 @@ bool BmVrGloves::DrawForEye(
 
     if (nativeBody && stereoEye >= 1 && stereoEye <= 2)
     {
+        BMVR_PROF("hevr: pose + draw calls (render thread)");
         float exposure = .45f;
         const Vector bodyPoint(bodyInput.head.x, bodyInput.head.y, bodyInput.head.z);
         const Vector rgb = stereoEye == 1 ? SamplePalmSceneLight(bodyPoint, exposure) : Vector(1,1,1);

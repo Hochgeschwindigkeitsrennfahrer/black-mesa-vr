@@ -307,15 +307,14 @@ namespace bmvr
     extern bool g_VrHandsGlovesEnabled;
     extern bool g_HevrShowArms, g_HevrLadderClearance, g_HevrChestClearance;
     extern float g_HevrBodyBackset, g_HevrBodySide, g_HevrBodyHeight;
-    extern float g_HevrHeightCm;
+    extern float g_HevrSuitModel;   // 0 = Gordon's suit, 1 = the multiplayer one
     extern bool g_HevrBank;
     extern bool g_HevrBodyTracking;
     extern bool g_HevrStretch;
     extern bool g_HevrTiptoe;
-    extern bool g_HevrScale;
     extern bool g_HevrNeutral;
     extern bool g_HevrStains;
-    extern bool g_HevrCalibrateHeight, g_HevrAdaptiveReach, g_HevrShowChestInAir, g_HevrRefineBend;
+    extern bool g_HevrAdaptiveReach, g_HevrShowChestInAir, g_HevrRefineBend;
     extern bool g_HevrLegacyWalking, g_HevrLegacyCrouch, g_HevrRequireEngineWalking;
     extern bool g_HevrNativeBody; // experimental, restart required
     // Temporary: right HEV glove off while holding a gun. Left stays on.
@@ -951,6 +950,7 @@ namespace bmvr
     // Wet blood layer over the game's blood on the gloves and guns (vr_wet_blood.cpp): developer row,
     // off by default (test, user 2026-12-08). Its textures are made from the game's splats at start.
     extern bool g_WetBlood;
+    extern bool g_HeldInWater;   // hands, gun and body stay visible below a water surface (vr_held_water.h)
     // Reflective glass see-through (CRefractiveGlassView = one more world render per eye into
     // _rt_WaterRefraction): skipped; the eye image is copied into that texture right before the glass
     // draws (2026-11-30, Blue Shift tram perf). Downside: things between eye and glass show in it.

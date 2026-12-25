@@ -71,12 +71,11 @@ struct AnimatedLegs {
     V thighDir[2]{},calfDir[2]{};
     M ankleDelta[2]{};
 };
-// Offset is measured from the approved +12 cm fit. Never scale
+// The menu's height offset, measured from the approved +12 cm fit. Never scale
 // from live headset height, which changes during crouch and tiptoe.
-inline float fittedBodyScale(float heightCm,float offsetCm){
-    if(!(heightCm>=120.f&&heightCm<=220.f))heightCm=170.f;
+inline float fittedBodyScale(float offsetCm){
     if(!std::isfinite(offsetCm))offsetCm=12.f;
-    return std::clamp((heightCm+(offsetCm-12.f))/170.f,.7f,1.3f);
+    return std::clamp((170.f+(offsetCm-12.f))/170.f,.7f,1.3f);
 }
 struct Input {
     bool bank=false,baked=false,stretch=false,neutral=false,stains=false;
@@ -95,6 +94,7 @@ struct Input {
     bool tracking22=false,motion22=false,leanValid=false; int motionState=-1;
     V physicalLean{}; float virtualYaw=0;
     float scale=1,rise=0;
+    int suitModel=0;            // 0 = Gordon's suit, 1 = the multiplayer one
     bool valid=false,suit=false,grounded=false,crouch=false,ladder=false,lefty=false;
     int carrier=0;
     uint64_t serial=0;
@@ -104,7 +104,6 @@ struct Input {
     float backset=3,sideTrim=0,heightTrim=0;
     bool showArms=true,ladderClearance=false,chestClearance=true,legacyCrouch=false,legacyHipPlant=false;
     bool adaptiveReach=false,showChestInAir=false,refineBend=false;
-    float heightReferenceCorrection=0;
     float lookDown=0;
     // Already-latched BMVR observations; never inferred from gaze direction.
     bool eyeHeightValid=false, physicalDropValid=false, carrierOriginValid=false;
@@ -566,8 +565,7 @@ inline bool poseLocal(const Input& in,const Rig& r,State& st,std::vector<VrHandM
     }else st.idleHip={};
     // Stock model dimensions, not hardcoded engine movement speeds.
     // Visual reference only. Keep real HMD, hands, world origin and physics unchanged.
-    const float correction=std::isfinite(in.heightReferenceCorrection)?std::clamp(in.heightReferenceCorrection,-24.f,24.f):0.f;
-    float eyeRef=r.bind[r.neck].p.z+5.f-r.sole-correction;
+    float eyeRef=r.bind[r.neck].p.z+5.f-r.sole;
     float drop=std::clamp(eyeRef-(in.head.z-root.z),0.f,24.f);
     if(animated){
         // Game animation already contains the crouch/air posture.

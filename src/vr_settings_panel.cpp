@@ -1289,6 +1289,7 @@ namespace
             { "TRACKING, HANDS & HUD", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Hands + laser per-frame snapshot", RowKind::Toggle, nullptr, &bmvr::g_McHandSnapshot, nullptr, 0, 0, 0, nullptr },
             { "Pump stroke at the controller", RowKind::Toggle, nullptr, &bmvr::g_PumpStrokeAtController, nullptr, 0, 0, 0, nullptr },
+            { "Hands, gun, body seen in water", RowKind::Toggle, "HeldInWater", &bmvr::g_HeldInWater, nullptr, 0, 0, 0, nullptr },
             // Test (user 2026-12-08): wet, shiny blood over the game's own on the gloves and guns.
             { "Wet blood on hands and guns (test)", RowKind::Toggle, "WetBlood", &bmvr::g_WetBlood, nullptr, 0, 0, 0, nullptr },
             // User 2026-12-01 (Blue Shift gun hand ended in a long open "stick"): forearm
@@ -1305,10 +1306,9 @@ namespace
             { "HEVR PLAYER BODY", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "HEVR body (experimental)", RowKind::Toggle, "HevrNativeBody", &bmvr::g_HevrNativeBody, nullptr, 0, 0, 0, nullptr },
             { "HEVR: follows the headset (roomscale)", RowKind::Toggle, "HevrBodyTracking", &bmvr::g_HevrBodyTracking, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: suit model", RowKind::Choice, "HevrSuitModel", nullptr, &bmvr::g_HevrSuitModel, 1.f, 0.f, 1.f, "Gordon|Multiplayer" },
             { "HEVR body backset", RowKind::Number, "HevrBodyBackset", nullptr, &bmvr::g_HevrBodyBackset, .5f, -12.f, 24.f, "%+.1f HU" },
             { "HEVR body to the side", RowKind::Number, "HevrBodySide", nullptr, &bmvr::g_HevrBodySide, .5f, -12.f, 12.f, "%+.1f HU" },
-            { "HEVR body height", RowKind::Number, "HevrBodyHeight", nullptr, &bmvr::g_HevrBodyHeight, .5f, -12.f, 12.f, "%+.1f HU" },
-            { "HEVR: scale to your height", RowKind::Toggle, "HevrScale", &bmvr::g_HevrScale, nullptr, 0, 0, 0, nullptr },
             { "HEVR: arms", RowKind::Toggle, "HevrShowArms", &bmvr::g_HevrShowArms, nullptr, 0, 0, 0, nullptr },
             { "HEVR: arms stretch", RowKind::Toggle, "HevrStretch", &bmvr::g_HevrStretch, nullptr, 0, 0, 0, nullptr },
             { "HEVR: shoulders reach along", RowKind::Toggle, "HevrAdaptiveReach", &bmvr::g_HevrAdaptiveReach, nullptr, 0, 0, 0, nullptr },
@@ -3087,6 +3087,12 @@ namespace
         using namespace bmvr;
         if (IsGameValueKey(r.key))
             return r.f && *r.f == kEngUnread;   // not read (or the game no longer has it)
+        if (is({ "HevrStretch", "HevrAdaptiveReach" }))
+            return !g_HevrNativeBody || !g_HevrShowArms;
+        if (is({ "HevrTiptoe" }))
+            return !g_HevrNativeBody || !g_HevrBank;
+        if (r.key && std::strncmp(r.key, "Hevr", 4) == 0 && r.b != &g_HevrNativeBody)
+            return !g_HevrNativeBody;
         if (is({ "game_video_fix" }))
             return GameVideoCount(2) == 0;
         if (is({ "AimMarker" }))

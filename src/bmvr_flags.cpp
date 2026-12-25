@@ -195,16 +195,15 @@ namespace bmvr
     bool g_HideLocalPlayerModel = true;
     bool g_HideViewmodelArms = true;
     bool g_VrHandsGlovesEnabled = true;
-    float g_HevrHeightCm=0.f;
+    float g_HevrSuitModel = 0.f;       // 0 = Gordon's suit, 1 = the multiplayer one
     bool g_HevrBank = false;
     bool g_HevrBodyTracking = true;    // only with g_HevrNativeBody; off = the body hangs on the hull, which roomscale walks about
     bool g_HevrStretch = false;
     bool g_HevrTiptoe = false;
-    bool g_HevrScale = false;
     bool g_HevrNeutral = false;
     bool g_HevrStains = false;
     bool g_HevrNativeBody = false;
-    bool g_HevrCalibrateHeight = false, g_HevrAdaptiveReach = false, g_HevrShowChestInAir = false, g_HevrRefineBend = false;
+    bool g_HevrAdaptiveReach = false, g_HevrShowChestInAir = false, g_HevrRefineBend = false;
     bool g_HevrLegacyWalking = true, g_HevrLegacyCrouch = true;
     bool g_HevrRequireEngineWalking = false;
     bool g_HevrShowArms=true, g_HevrLadderClearance=true, g_HevrChestClearance=true;
@@ -553,6 +552,7 @@ namespace bmvr
     bool g_ScreenSpaceModelFix = true;
     bool g_GlassMirrorFix = true;
     bool g_WetBlood = false;
+    bool g_HeldInWater = true;
     bool g_GlassRefractFromEye = true;
     bool g_DebugModelReset = false;
     bool g_WorldModelFix = true;
@@ -1423,20 +1423,16 @@ namespace bmvr
                 g_HevrLadderClearance = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HevrChestClearance") == 0)
                 g_HevrChestClearance = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "HevrCalibrateHeight") == 0)
-                g_HevrCalibrateHeight = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HevrAdaptiveReach") == 0)
                 g_HevrAdaptiveReach = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HevrShowChestInAir") == 0)
                 g_HevrShowChestInAir = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "HevrHeightCm")==0) {
-                float cm=float(atof(val)); if(cm==0||(cm>=120&&cm<=220))g_HevrHeightCm=cm;
-            }
+            else if (std::strcmp(n, "HevrSuitModel") == 0)
+                g_HevrSuitModel = atof(val) >= 0.5 ? 1.f : 0.f;
             else if (std::strcmp(n, "HevrBodyTracking") == 0) g_HevrBodyTracking = !std::strcmp(val,"true") || !std::strcmp(val,"1");
             else if (std::strcmp(n, "HevrBank") == 0) g_HevrBank = !std::strcmp(val,"true") || !std::strcmp(val,"1");
             else if (std::strcmp(n, "HevrStretch") == 0) g_HevrStretch = !std::strcmp(val,"true") || !std::strcmp(val,"1");
             else if (std::strcmp(n, "HevrTiptoe") == 0) g_HevrTiptoe = !std::strcmp(val,"true") || !std::strcmp(val,"1");
-            else if (std::strcmp(n, "HevrScale") == 0) g_HevrScale = !std::strcmp(val,"true") || !std::strcmp(val,"1");
             else if (std::strcmp(n, "HevrNeutral") == 0) g_HevrNeutral = !std::strcmp(val,"true") || !std::strcmp(val,"1");
             else if (std::strcmp(n, "HevrStains") == 0) g_HevrStains = !std::strcmp(val,"true") || !std::strcmp(val,"1");
             else if (std::strcmp(n, "HevrRefineBend") == 0)
@@ -1998,6 +1994,8 @@ namespace bmvr
                 g_ScreenSpaceModelFix = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GlassMirrorFix") == 0)
                 g_GlassMirrorFix = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HeldInWater") == 0)
+                g_HeldInWater = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WetBlood") == 0)
                 g_WetBlood = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GlassRefractFromEye") == 0)

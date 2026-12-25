@@ -13,6 +13,10 @@ namespace hevr { struct Input; }
 // glove shading; the draw path (material thread) only reads the cache.
 void VrHands_UpdatePalmLight(int hand, const Vector& pos);
 
+// World -> clip of an eye (row by row), the matrix DrawForEye draws the gloves with.
+void VrHands_EyeMatrixRows(int stereoEye, const Vector& eyeOrigin, const Vector& viewAngles, float horizontalFovDegrees,
+    float aspectRatio, float zNear, float zFar, float rows[16]);
+
 // Ladder rung wrap applied to the glove drawn this eye (0 left, 1 right; set
 // by BmVrGloves::DrawForEye, read by the wrist HUD drawn after it): a world
 // point p of the controller frame is drawn at R (p - from) + to. The wrist

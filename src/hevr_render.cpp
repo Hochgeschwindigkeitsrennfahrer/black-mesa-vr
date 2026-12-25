@@ -26,13 +26,14 @@ struct StockFiles {
     }
 };
 }
-bool NativeBody::load(bool suit){
-    int i=suit?1:0;if(status_[i])return status_[i]>0;
+bool NativeBody::load(int i){
+    if(status_[i])return status_[i]>0;
     status_[i]=-1;
     try{
         StockFiles files;if(!files.open()){Game::logMsg("HEVR native: stock VPKs unavailable");return false;}
         const Fetch fetch=[&](const std::string& p,Bytes& b){return files.get(p,b);};
-        const char* models[2]={suit?"models/player/mp_scientist_hev":"models/player/mp_scientist",suit?"models/humans/hev_gordon":nullptr};
+        const char *gordon="models/humans/hev_gordon",*multi="models/player/mp_scientist_hev";
+        const char* models[2]={!i?"models/player/mp_scientist":i==1?gordon:multi,!i?nullptr:i==1?multi:gordon};
         for(auto name:models){
             if(!name)continue;
             Bytes mdl,vvd,vtx;Body b;std::string err;
@@ -40,7 +41,7 @@ bool NativeBody::load(bool suit){
                 Game::logMsg("HEVR native: %s files unavailable",name);continue;}
             if(!parseStudio(mdl,vvd,vtx,b,err)){Game::logMsg("HEVR native: %s rejected: %s",name,err.c_str());continue;}
             // Resolve every visible material. No untextured white body on
-            // failure; a failed preferred model may fall back to MP HEV.
+            // failure; a failed preferred model may fall back to the other suit.
             std::map<std::string,Bytes> cache;bool ok=true;
             for(size_t k=0;k<b.parts.size();++k){
                 auto& part=b.parts[k];auto& mesh=part.mesh;
@@ -102,7 +103,7 @@ void NativeBody::prepareWalking(const Input& input){
 void NativeBody::warmup(IDirect3DDevice9* device,const Input& input){
     if(failed_||!input.valid)return;
 
-    const int sel=input.suit?1:0;if(!load(input.suit)){state_={};gpuReady_=false;return;}
+    const int sel=slot(input);if(!load(sel)){state_={};gpuReady_=false;return;}
     if(input.bank&&!tried_[sel]){
         tried_[sel]=true;
         int idx=!sel?0:body_[sel].model=="models/humans/hev_gordon"?1:2;
@@ -152,10 +153,10 @@ void NativeBody::warmup(IDirect3DDevice9* device,const Input& input){
 }
 void NativeBody::draw(IDirect3DDevice9* device,int eye,const Input& input,bool sceneDepth,
         const VrHandMatrix4& vp,const Vector& eyeOrigin,const Vector& light,float exposure){
-    if(eye==1&&!(input.tracking22&&input.valid&&sceneDepth&&gpuReady_&&poseReady_&&!failed_&&selected_==(input.suit?1:0)&&serial_==input.serial)){
+    if(eye==1&&!(input.tracking22&&input.valid&&sceneDepth&&gpuReady_&&poseReady_&&!failed_&&selected_==slot(input)&&serial_==input.serial)){
         serial_=input.serial;poseReady_=false;
         if(!sceneDepth){if(!depthWarned_){Game::logMsg("HEVR native: matching scene eye depth unavailable; body skipped");depthWarned_=true;}state_={};return;}
-        if(!input.valid||!gpuReady_||failed_||selected_!=(input.suit?1:0)){state_={};return;}
+        if(!input.valid||!gpuReady_||failed_||selected_!=slot(input)){state_={};return;}
         Input processed=input;
         try{
             if(!state_.valid)tracking_={};

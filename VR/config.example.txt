@@ -242,16 +242,12 @@
 # HevrBank=false
 # HevrStretch=false
 # HevrTiptoe=false
-# Scaling uses the existing fit at HeightOffset=12 cm. Each cm above or below
-# changes effective height by one cm, bounded to 70-130% of the stock model.
-# HevrScale=false
-# Zero uses the latched headset height. Override in cm.
-# HevrHeightCm=0
+# The suit: 0 = Gordon's, 1 = the multiplayer one. The body follows the headset and HeightOffset by itself.
+# HevrSuitModel=0
 # HevrNeutral=false
 # Glove events require WetBlood. Acid uses the HUD damage message.
 # HevrStains=false
-# Optional refinements. Height offset reference is 12 cm.
-# HevrCalibrateHeight=false
+# Optional refinements.
 # HevrAdaptiveReach=false
 # HevrShowChestInAir=false
 # HevrRefineBend=false
