@@ -5,7 +5,6 @@
 #include "in_buttons.h"
 
 #include "bmvr_flags.h"
-#include "vr_heavy_props.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -509,11 +508,7 @@ void VR::UpdateCrowbarMelee()
     // Same crowbar/wrench test as IsCrowbarWeaponModel, classified once in
     // NoteViewmodelModel; the old per-frame std::string copy of the model
     // path under m_ControllerMutex heap-allocated every Present.
-    // Nor while the game carries something: the crowbar is put away then, and an attack makes the game drop it.
-    const bool carrying = HeavyProps::CarriedNow().index != 0;
-    if (carrying)
-        m_MeleeAttackUntilMs = 0;
-    if (!ViewmodelIsCrowbar() || carrying || GunOutOfSight())
+    if (!ViewmodelIsCrowbar() || GunOutOfSight())
     {
         m_MeleeNewSwing = true;
         m_MeleeHitEntity = nullptr;

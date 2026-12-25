@@ -1,5 +1,6 @@
 #include "hooks.h"
 #include "vr_mag_palm.h"
+#include "vr_carry_weapon.h"
 #include "vr_glock_slide_grips.h"
 #include "vr_crowbar_hand_pose.h"
 #include "vr_357_loader_rounds.h"
@@ -18200,8 +18201,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     }
     // Alt-fire while carrying a prop (VR input): the pickup controller's
     // throw is a fire press; IN_ATTACK2 would drop it instead.
+    // With the weapon left out behind the empty hands it would fire that too: vr_carry_weapon.cpp gives it to the prop.
     if (m_VR && m_VR->CarryThrowActive())
-        cmd->buttons = (cmd->buttons & ~IN_ATTACK2) | IN_ATTACK;
+        cmd->buttons = (cmd->buttons & ~IN_ATTACK2) | (CarryWeapon::On() ? 0 : IN_ATTACK);
     // Hands-only physical ladders: a Use press near a ladder (left trigger,
     // or the empty right hand) made HL2's LadderMove mount it and pull the
     // player on (user 2026-11-20). Not on a ladder and not during a hand
@@ -22324,6 +22326,11 @@ namespace
         return ExecutableBytesMatch(p, hex) ? p : FindPatternInModule(mod, hex, true);
     }
 
+}
+bool bmvr::CodeMatches(const unsigned char* p, const char* hex) { return p && ExecutableBytesMatch(p, hex); }
+unsigned char* bmvr::FindUniqueCode(HMODULE mod, const char* hex) { return FindPatternInModule(mod, hex, true); }
+namespace
+{
     // The one way to hook a game function by its offsets.h address: only when its bytes match there, or
     // (FindUnique) at the one place in the DLL where they occur. Every failure is logged, counted for the
     // out-of-date toast, and final: pTarget is parked, so the caller does not try again every tick.
@@ -22680,6 +22687,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
         "558BEC83EC185356578BF98B87D80A00000B87DC0A00000B87E00A0000A820",
         &dBmPlayerUse, "server BM PlayerUse", IfMoved::Skip,
         "pointed carry and free-hand Use off");
+    CarryWeapon::Install(server);
     // Physical valves / levers without the Use button (ValvesBy / LeversBy 0):
     // their ObjectCaps lose the Use bits (VR::ValveObjectCaps).
     if (server && !hkButtonObjectCaps.pTarget)
@@ -25574,6 +25582,7 @@ bool __fastcall Hooks::dWeaponCanSwitchTo(void* player, void* edx, void* weapon)
 {
     if (!hkWeaponCanSwitchTo.fOriginal)
         return false;
+    const CarryWeapon::PropAside aside(player);   // the game refuses with a prop held
     if (player && weapon && BMVR_OFFSET_OK(kServerWeapon_HasAnyAmmoVt) && BMVR_OFFSET_OK(kServerPlayer_GetAmmoCountVt))
     {
         typedef bool(__thiscall* tHasAnyAmmo)(void* weapon);

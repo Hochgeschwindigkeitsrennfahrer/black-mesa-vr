@@ -334,6 +334,12 @@ int bmvr::BuildRva(const char* module, int newestRva)
     return newestRva;
 }
 
+void* bmvr::FindClassVtable(void* module, const char* cls)
+{
+    std::lock_guard<std::recursive_mutex> lock(g_BuildMutex);
+    return module ? reinterpret_cast<void*>(FindVtable(reinterpret_cast<uintptr_t>(module), 4, cls, 0)) : nullptr;
+}
+
 bool bmvr::OffsetGate::Resolve()
 {
     VerifyGameOffsets();

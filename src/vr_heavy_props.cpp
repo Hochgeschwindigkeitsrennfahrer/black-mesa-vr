@@ -7,7 +7,8 @@
 //  - one hand let go: it falls, the other hand still has hold of it. Let go while swinging it: thrown;
 //  - a prop the game picks up in one hand some other way is put down again.
 // Any other carried prop with room for it takes the second hand too (row "Second hand holds props too"): it moves with
-// both, and stays in whichever hand is left on it (a weapon stays put away until the prop is let go). The game's Use stays with the hand that carries.
+// both, and stays in whichever hand is left on it. The game's Use stays with the hand that carries.
+// A hand with a weapon holds nothing else (its trigger fires): both hands empty for all of this but the plain carry.
 // No game address of its own: the Use input, PlayerUse and the physics calls are the checked ones other features have.
 #include "vr.h"
 #include "game.h"
@@ -35,7 +36,6 @@ namespace
 
     constexpr float kTouch = 5.f;            // hand this near its box: at it (units)
     constexpr float kReach = 11.f;           // also when it is pointed at, or the other hand has it
-    constexpr float kGunReach = 2.f;         // the hand with a gun at a light prop: closer, or it could not fire past it
     constexpr double kThrowWaitSec = 0.12;   // swung and one hand opens: the other one's let-go this soon after is the same throw
     constexpr float kSlip = 18.f;            // hand this far from where it holds: it slips off
     constexpr float kApart = 11.f;           // lifted: hands this much further apart than at the start
@@ -69,8 +69,6 @@ namespace
         V3 centre, size;
         Grip hand[2];            // [0] left
         int first = 0;           // the hand that had it first
-        bool gunTrigger = false; // the trigger that fires is a grip until it is let go
-        int gunHand = 1;         // ... and its hand
         double since = 0.0;      // the phase
         bool sent = false;       // kAsked: the Use went to the server
         double dropNext = 0.0;
@@ -308,31 +306,6 @@ static bool OnProp(int h, M34& world)
     return true;
 }
 
-bool VR::HeavyPropTakesTrigger(bool trigger, int hand)
-{
-    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    static bool s_was;
-    const bool press = trigger && !s_was;
-    s_was = trigger;
-    M34 room;
-    PropBox box;
-    if (!trigger)
-        H.gunTrigger = false;
-    else if (press && H.phase == kHeld && H.hand[1 - hand].on && !H.hand[hand].on && !m_EmptyHands && m_HasHeldWeapon && m_Game
-        && HeavyHandRoom(hand, room) && ServerPropBox(m_Game->ServerEntityByIndex(H.index), box)
-        && Gap(HeavyToWorld(room).Origin(), box) <= kReach)
-    {
-        H.gunTrigger = true;
-        H.gunHand = hand;
-    }
-    else if (press && H.phase == kNone && !m_EmptyHands && m_HasHeldWeapon && PropTakesSecondHand(hand, GunReach()))
-    {
-        H.gunTrigger = true;
-        H.gunHand = hand;
-    }
-    return H.gunTrigger;
-}
-
 void VR::HeavyGrip(int h, const M34* drawn)
 {
     PropBox box;
@@ -384,16 +357,17 @@ void VR::HeavyLetGo(int h, bool mute)
     g.mute = g.mute || mute;
 }
 
-void VR::HeavyHint(int h)
+void VR::HeavyHint(int h, bool miss)
 {
-    Buzz(bmvr::haptics::Ev::PickupMiss, Role(h));
-    ShowUsageHint(UsageHint::BothHands, "TOO HEAVY FOR ONE HAND", 2, "GRIP IT WITH BOTH HANDS");
+    if (miss)
+        Buzz(bmvr::haptics::Ev::PickupMiss, Role(h));
+    ShowUsageHint(UsageHint::BothHands, "TOO HEAVY FOR ONE HAND", 2,
+        GunInHand() ? "PUT THE WEAPON AWAY, USE BOTH HANDS" : "GRIP IT WITH BOTH HANDS");
 }
 
-// The hand with a weapon: put away for the carry it is a hand like the other.
-float VR::GunReach() const { return GunOutOfSight() ? kReach : kGunReach; }
+bool VR::CarryLeavesAimToGun() const { return GunInHand() && CarriedNow().index != 0; }
 
-bool VR::PropTakesSecondHand(int h, float reach) const
+bool VR::PropTakesSecondHand(int h) const
 {
     const Carried c = CarriedNow();
     M34 room;
@@ -412,7 +386,7 @@ bool VR::PropTakesSecondHand(int h, float reach) const
     box.angles = a;
     box.mins = Of(c.centre - c.size * 0.5f);
     box.maxs = Of(c.centre + c.size * 0.5f);
-    return Gap(HeavyToWorld(room).Origin(), box) <= reach;
+    return Gap(HeavyToWorld(room).Origin(), box) <= kReach;
 }
 
 // Both hands had it, `keep` still has: from where it is drawn it comes back to that hand.
@@ -445,7 +419,7 @@ void VR::UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& 
             int index = 0;
             float scale = 1.f;
             M34 room[2];
-            if (!press[h] || H.hand[h].mute || !PropTakesSecondHand(h, H.gunTrigger && H.gunHand == h ? GunReach() : kReach)
+            if (!press[h] || H.hand[h].mute || !PropTakesSecondHand(h)
                 || !HeavyHandRoom(0, room[0]) || !HeavyHandRoom(1, room[1]) || !PhysicalCarryDrawPose(index, o, a, scale))
                 continue;
             const int f = 1 - h;
@@ -530,6 +504,10 @@ void VR::UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& 
 bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (HandHoldsProp(!bmvr::g_LeftHanded))
+        m_OffGripSpent.store(true, std::memory_order_relaxed);
+    else if (PhysicalGripValue(GunHandIsLeft() ? 1 : 0) < 0.2f)
+        m_OffGripSpent.store(false, std::memory_order_relaxed);
     static bool s_was[2];
     const bool pressed[2] = { leftUse, rightUse }, press[2] = { leftUse && !s_was[0], rightUse && !s_was[1] };
     s_was[0] = leftUse;
@@ -617,9 +595,8 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
             const bool thrown = speed >= kThrowSpeed;
             if (H.phase == kCarried)
                 PhysicalCarryNoteGripOpen();
-            const bool gun = H.gunTrigger && !pressed[1 - H.gunHand];   // only the gun hand left on it: that has a gun
             for (int h = 0; h < 2; ++h)
-                if (!pressed[h] || apart || thrown || gun)
+                if (!pressed[h] || apart || thrown)
                     HeavyLetGo(h, true);
             if (apart)
             {
@@ -707,6 +684,8 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
             HeavyGrip(h);
             if (!H.hand[h].on)
                 enter(kNone);
+            else if (GunInHand())
+                HeavyHint(h, false);   // the other hand cannot help yet
         }
         if (H.phase == kHeld && H.hand[0].on && H.hand[1].on)
         {

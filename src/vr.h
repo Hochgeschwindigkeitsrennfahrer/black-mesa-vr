@@ -1605,9 +1605,8 @@ public:
     // ladder in reach and swallow the press). False = nothing held / failed.
     bool CarryServerUseDrop(void* serverPlayer, void(__thiscall* playerUse)(void*), const char* why);
     // Heavy and big props want both hands, and what is carried has a weight (vr_heavy_props.cpp, vr_prop_weight.h).
-    // Input, before the fire button and the game's Use: the gun hand's trigger is a grip now / the hands on a heavy
-    // prop, their presses taken out (true = the game's Use grab is this prop's: no UpdateUseGrab).
-    bool HeavyPropTakesTrigger(bool trigger, int hand);   // hand: the one with the Fire button (0 left, 1 right)
+    // Input, before the game's Use: the hands on a heavy prop, their presses taken out (true = the game's Use grab is this
+    // prop's: no UpdateUseGrab).
     bool UpdateHeavyProps(bool& leftUse, bool& rightUse);
     // CreateMove, before PhysicalCarryServerTick: the game's pickup and drop, one hand's pull.
     // The carried prop let go by the server itself (a Use press to drop it did not get through); false = nothing carried.
@@ -1628,12 +1627,19 @@ public:
     int HeavyPropAtHand(int h, bool& at);
     void HeavyGrip(int h, const FingerFit::M34* drawn = nullptr);   // drawn: the prop, when not where the server has it
     // A carried prop in one hand that the other may hold too (PropSecondHand).
-    bool PropTakesSecondHand(int h, float reach) const;
-    float GunReach() const;
+    bool PropTakesSecondHand(int h) const;
     void UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& leftUse, bool& rightUse);
     void PropBackToOneHand(int keep);
     void HeavyLetGo(int h, bool mute);
-    void HeavyHint(int h);
+    void HeavyHint(int h, bool miss = true);
+    // That hand holds a prop, a flare, or its side of a heavy one.
+    bool HandHoldsProp(bool physLeft) const { return CarryPropInHand(physLeft) || CarryFlareInHand(physLeft); }
+    // A weapon in the gun hand, to be seen and used. A prop in the other hand leaves it out (vr_carry_weapon.h); the gun
+    // hand takes props with empty hands only.
+    bool GunInHand() const { return m_HasHeldWeapon && !GunOutOfSight(); }
+    // The gun hand's aim is the command's while the other hand carries: nothing of the carry goes by those angles.
+    bool CarryLeavesAimToGun() const;
+    std::atomic<bool> m_OffGripSpent{ false };   // the off hand's grip closed round a prop: no grip on the gun until let go
     // Physical carry throws use the grenade estimator (TryGetThrowVelocity)
     // on the carrying hand: Begin at the grab (samples that hand, pin pulled),
     // Release at the grip open, End after the throw.
@@ -1848,7 +1854,7 @@ public:
     {
         return UseGrabRedirectsFire()
             || (m_GrabLatched && m_UseWasHeld
-                && (GetTickCount64() - m_UsePressTick < 300 || !m_UseFireHeld));
+                && (GetTickCount64() - m_UsePressTick < 300 || (!m_UseFireHeld && !CarryLeavesAimToGun())));
     }
     // The server grab controller sets its target every tick while the player
     // carries something (Hooks::dGrabSetTarget). The client's m_hUseEntity
