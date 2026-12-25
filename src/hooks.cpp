@@ -22747,6 +22747,8 @@ void Hooks::EnsureWeaponShootOriginHooks()
     BodyRadius::Install(server);
     hookServerFn(hkPickupTouch, Offsets::kCBasePickup_PickupTouch_Server, "558BEC568BF180BEE0040000",
         &dPickupTouch, "server item touch (walk-over pickup)");
+    hookServerFn(hkWeaponTouch, Offsets::kCBaseCombatWeapon_DefaultTouch_Server,
+        "558BEC568BF18B8608010000C1E81DA8017562578B7D08", &dWeaponTouch, "server dropped weapon touch (walk-over pickup)");
     hookServerFn(hkSnarkPlace, Offsets::kSnarkPlace_Server, "558BEC83EC18538B5D1485DB",
         &dSnarkPlace, "server snark placement");
     hookServerFn(hkShouldSwitchWeapon, Offsets::kSpRules_FShouldSwitchWeapon_Server, "558BEC56578B7D0C8BCF8B078B8018040000",
@@ -25834,6 +25836,16 @@ void __fastcall Hooks::dPickupTouch(void* item, void* edx, void* other)
         return;
     if (hkPickupTouch.fOriginal)
         hkPickupTouch.fOriginal(item, other);
+}
+
+// The same for a weapon entity: the guns and grenades of a killed soldier.
+void __fastcall Hooks::dWeaponTouch(void* weapon, void* edx, void* other)
+{
+    (void)edx;
+    if (m_VR && m_VR->BlockWalkOverPickup(weapon, other))
+        return;
+    if (hkWeaponTouch.fOriginal)
+        hkWeaponTouch.fOriginal(weapon, other);
 }
 
 bool __cdecl Hooks::dSnarkPlace(void* snark, Vector* pos, QAngle* ang, void* owner)

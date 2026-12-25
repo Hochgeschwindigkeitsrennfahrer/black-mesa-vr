@@ -225,6 +225,12 @@ bool VR::IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const
     if (!client || index == m_PushGroundIndex || !ReadAt(client, Offsets::kCBaseEntity_MoveType, moveType) || moveType != kMoveTypeVPhysics
         || !ServerPropBox(server, box) || !CanLiftWithBoth(box.phys) || !VrPhys::IsMoveable(box.phys) || !ServerUseCaps(server, caps) || !(caps & 0x10) || (caps & 0x40))   // as the lit props (vr_pickup.cpp)
         return false;
+    // An item is taken, not carried: the gun a soldier drops has a use, moves and weighs enough for both hands, and Use
+    // on it did nothing (2026-12-25).
+    PickupTaker taker;
+    const void* map = DataMapOf(server);
+    if (map && FindPickupTaker(server, FindField(map, "m_pfnTouch", kFieldFunction), taker))
+        return false;
     // The game's pickup limits (CBasePlayer::CanPickupObject): a tram has a use and moves too.
     const float mass = VrPhys::GetMass(box.phys);
     const Vector size = box.maxs - box.mins;
