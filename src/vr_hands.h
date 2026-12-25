@@ -53,13 +53,11 @@ extern VrGloveRungXform g_VrHandOnController[2];
 // The cut-off end of each wrist as drawn this eye (same order), world.
 struct VrDrawnWrist
 {
-    static constexpr int kEdges = 32;
     bool valid = false;
-    Vector centre{};
-    Vector out{};                   // out of the arm's end (unit)
+    Vector centre{};                // middle of the arm where it stops
+    Vector out{};                   // along the arm, away from the hand (unit)
     Vector palm{}, thumb{};         // out of the palm, to the thumb's side (unit)
-    Vector rim[kEdges][2]{};        // its outline, edge by edge
-    int edges = 0;
+    float hand = 0.f;               // wrist to the middle knuckle, units
 };
 extern VrDrawnWrist g_VrDrawnWrist[2];
 

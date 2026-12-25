@@ -128,7 +128,7 @@ namespace bmvr
               Kind::Float, -12.f, 12.f, nullptr, &g_VrHandsGunGripForward },
             { "bmvr_hand_hud", "VR: health/suit panel on the off-hand and ammo beside the gun hand",
               Kind::Bool, 0.f, 1.f, &g_HandHud, nullptr },
-            { "bmvr_wrist_hud", "VR: that HUD in the ends of the wrists (ammo there with both hands on the gun)",
+            { "bmvr_wrist_hud", "VR: that HUD on discs off the ends of the wrists (ammo there with both hands on the gun)",
               Kind::Bool, 0.f, 1.f, &g_VrWristHud, nullptr },
             { "bmvr_damage_flash", "VR: red flash on the eye edges when health or armor drops (flat HUD damage indicator)",
               Kind::Bool, 0.f, 1.f, &g_DamageFlash, nullptr },

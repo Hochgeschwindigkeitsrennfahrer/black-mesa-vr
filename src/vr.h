@@ -530,6 +530,8 @@ public:
     std::atomic<unsigned> m_SnarkHandThrowUntil{ 0 };
     std::atomic<bool> m_ThrowFromLeft{ false }; // satchel: throw samples from the left hand
     int MagReloadWeaponNow(bool holstered = false) const;
+    // Which of the guns of MagReload::Def the viewmodel is (kWeaponNone: another), whatever the reload setting.
+    int MagReloadWeaponKind() const;
     // The carried RPG's client entity (in hand or not), null if none.
     C_BaseEntity* CarriedRpgEntity();
     // Counts up each time the hands finish a manual reload (the mod stops

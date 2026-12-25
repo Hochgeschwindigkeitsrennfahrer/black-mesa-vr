@@ -29801,6 +29801,11 @@ int VR::MagReloadWeaponNow(bool holstered) const
     // here: with empty hands no viewmodel shows, only its reload clips hide.
     if (holstered ? !m_EmptyHands : (!m_HasHeldWeapon || m_EmptyHands))
         return MagReload::kWeaponNone;
+    return MagReloadWeaponKind();
+}
+
+int VR::MagReloadWeaponKind() const
+{
     if (ViewmodelIsMp5())
         return MagReload::kWeaponMp5;
     if (ViewmodelIsGlock())

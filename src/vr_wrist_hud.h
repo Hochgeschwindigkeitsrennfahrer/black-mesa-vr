@@ -1,7 +1,7 @@
 #pragma once
-// The HUD inside the wrists (row "HUD inside the wrists", VrWristHud): in the cut-off end of the arm, which faces the player
-// while the hand holds something. Health, armor, air and what hurts in the off hand's, the ammo in the gun hand's while both
-// hands hold the gun. In the look of vr_holo_look.h.
+// The HUD on the wrists (row "HUD inside the wrists", VrWristHud): a round hologram floating a little off the end of the arm,
+// where the player looks at while the hand holds something. Health, armor, air and what hurts on the off hand's, the ammo on
+// the gun hand's while both hands hold the gun. In the look of vr_holo_look.h.
 #include "game.h"
 
 #include <Windows.h>

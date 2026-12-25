@@ -2245,77 +2245,40 @@ namespace
         out.palm = CrossProduct(along, out.thumb);
         if ((role == 1) != bmvr::g_LeftHanded)   // a right hand as seen
             out.palm = out.palm * -1.f;
-        auto at = [&](int i) {
-            const float* v = asset.vertices[static_cast<size_t>(i)].position;
-            Vector p;
-            for (int r = 0; r < 3; ++r)
-                (&p.x)[r] = VrHandMath::Get(world, r, 0) * v[0] + VrHandMath::Get(world, r, 1) * v[1]
-                    + VrHandMath::Get(world, r, 2) * v[2] + VrHandMath::Get(world, r, 3);
-            return p;
-        };
-        // Its outline, once per glove: the fan BmHands::Build closes an open cuff with (round the mesh's last vertex).
-        // Hands closed by the model itself have none: an oval over the last bit of the arm.
-        struct End { const VrHandMeshAsset* asset = nullptr; std::vector<std::pair<int, int>> rim; std::vector<int> last; };
+        // Where the arm stops, in hand lengths from the wrist joint (once per glove): how far back it goes, and the middle of
+        // its last bit across.
+        struct End { const VrHandMeshAsset* asset = nullptr; float back = 0.f, thumb = 0.f, palm = 0.f; };
         static End s_end[2];
         End& e = s_end[role];
         if (e.asset != &asset)
         {
-            e = { &asset, {}, {} };
-            const int hub = static_cast<int>(asset.vertices.size()) - 1;
-            for (size_t t = 0; t + 2 < asset.indices.size(); t += 3)
-                if (asset.indices[t + 2] == hub)
-                    e.rim.push_back({ asset.indices[t], asset.indices[t + 1] });
-            if (e.rim.size() < 8 || e.rim.size() > VrDrawnWrist::kEdges)
+            std::vector<Vector> at;   // along the arm, to the thumb's side, out of the palm
+            float back = 1e9f;
+            for (const VrHandVertex& v : asset.vertices)
             {
-                e.rim.clear();
-                float back = 1e9f;
-                for (int i = 0; i <= hub; ++i)
-                    back = (std::min)(back, (at(i) - wrist).Dot(along));
-                for (int i = 0; i <= hub; ++i)
-                    if ((at(i) - wrist).Dot(along) < back + 0.12f * hand)
-                        e.last.push_back(i);
+                Vector p;
+                for (int r = 0; r < 3; ++r)
+                    (&p.x)[r] = VrHandMath::Get(world, r, 0) * v.position[0] + VrHandMath::Get(world, r, 1) * v.position[1]
+                        + VrHandMath::Get(world, r, 2) * v.position[2] + VrHandMath::Get(world, r, 3);
+                p = p - wrist;
+                at.push_back(Vector(p.Dot(along), p.Dot(out.thumb), p.Dot(out.palm)) * (1.f / hand));
+                back = (std::min)(back, at.back().x);
             }
-            Game::logMsg("Wrist HUD: %s wrist's end: %zu edges, %zu points of a closed one (hand %.2f units)", role ? "right" : "left",
-                e.rim.size(), e.last.size(), hand);
+            Vector lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
+            for (const Vector& p : at)
+                if (p.x < back + 0.3f)
+                    for (int a = 1; a < 3; ++a)
+                    {
+                        (&lo.x)[a] = (std::min)((&lo.x)[a], (&p.x)[a]);
+                        (&hi.x)[a] = (std::max)((&hi.x)[a], (&p.x)[a]);
+                    }
+            e = { &asset, back, 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z) };
+            Game::logMsg("Wrist HUD: %s arm stops %.2f hand lengths behind the wrist, %.2f x %.2f across (hand %.2f units)",
+                role ? "right" : "left", -back, hi.y - lo.y, hi.z - lo.z, hand);
         }
         out.out = along * -1.f;
-        if (!e.rim.empty())
-        {
-            Vector sum(0.f, 0.f, 0.f), n(0.f, 0.f, 0.f);
-            out.edges = 0;
-            for (const auto& r : e.rim)
-            {
-                out.rim[out.edges][0] = at(r.first);
-                out.rim[out.edges][1] = at(r.second);
-                sum = sum + out.rim[out.edges][0] + out.rim[out.edges][1];
-                ++out.edges;
-            }
-            out.centre = sum * (0.5f / static_cast<float>(out.edges));
-            for (int i = 0; i < out.edges; ++i)
-                n = n + CrossProduct(out.rim[i][0] - out.centre, out.rim[i][1] - out.centre);
-            if (VectorNormalize(n) > 1e-4f)
-                out.out = n.Dot(along) > 0.f ? n * -1.f : n;
-            return true;
-        }
-        if (e.last.size() < 3)
-            return false;
-        float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-        const Vector ax[3] = { along, out.thumb, out.palm };
-        for (const int i : e.last)
-            for (int a = 0; a < 3; ++a)
-            {
-                const float d = (at(i) - wrist).Dot(ax[a]);
-                lo[a] = (std::min)(lo[a], d);
-                hi[a] = (std::max)(hi[a], d);
-            }
-        out.centre = wrist + along * lo[0] + out.thumb * (0.5f * (lo[1] + hi[1])) + out.palm * (0.5f * (lo[2] + hi[2]));
-        out.edges = 24;
-        for (int i = 0; i < out.edges; ++i)
-            for (int s = 0; s < 2; ++s)
-            {
-                const float w = 6.2831853f * static_cast<float>(i + s) / static_cast<float>(out.edges);
-                out.rim[i][s] = out.centre + out.thumb * (std::cos(w) * 0.45f * (hi[1] - lo[1])) + out.palm * (std::sin(w) * 0.45f * (hi[2] - lo[2]));
-            }
+        out.hand = hand;
+        out.centre = wrist + (along * e.back + out.thumb * e.thumb + out.palm * e.palm) * hand;
         return true;
     }
 
@@ -2357,9 +2320,6 @@ namespace
             end.centre = x.Point(end.centre);
             for (Vector* v : { &end.out, &end.palm, &end.thumb })
                 *v = x.Dir(*v);
-            for (int i = 0; i < end.edges; ++i)
-                for (Vector& v : end.rim[i])
-                    v = x.Point(v);
             end.valid = true;
             g_VrDrawnWrist[role] = end;
         }
