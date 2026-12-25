@@ -30478,6 +30478,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
         findRoundFloor();
         g_RoundEjectTick.store(now ? now : 1);
         tinkLater(false);
+        // The seated magazine's last round: empty as after the last shot. The
+        // game refills its count at 0 by itself, and the next stroke chambered
+        // from that (user 2026-12-25: 0 -> 17 with no magazine swapped). Not
+        // while a just seated magazine still waits for its refill.
+        if (clip == 0 && w.mag == kLoaded && w.seatShow < 0 && !w.parked)
+            markEmpty(weapon, "last round racked out");
     };
     if (s_tinkAt && static_cast<int>(now - s_tinkAt) >= 0)
     {
