@@ -121,9 +121,12 @@ namespace
     // <g_pGameRules>` at +0x13, `mov eax,[eax+1A0h] / call eax` at +0x21), then GetAmmoDef() (call at +0x34) ->
     // MaxCarry(type) (call at +0x3B) minus [player + type * 4 + 0x708]. Its addresses are read out of that code, after
     // checking the bytes. -1 = not known.
-    int AmmoRoom(void* player, int type)
+    // most: MaxCarry(type) alone, 0 = not known.
+    int AmmoRoom(void* player, int type, int* most = nullptr)
     {
         int room = -1;
+        if (most)
+            *most = 0;
         BMVR_TRY
         {
             const auto* fn = (*reinterpret_cast<const unsigned char* const* const*>(player))[0x440 / 4];
@@ -137,6 +140,8 @@ namespace
                 using CanFn = bool(__thiscall*)(void*, void*, int);
                 using DefFn = void*(__cdecl*)();
                 using MaxFn = int(__thiscall*)(void*, int);
+                if (most)
+                    *most = reinterpret_cast<MaxFn>(max)(reinterpret_cast<DefFn>(def)(), type);
                 if (rules && !reinterpret_cast<CanFn>((*static_cast<uintptr_t**>(rules))[0x1A0 / 4])(rules, player, type))
                     room = 0;
                 else if (rules)
@@ -863,6 +868,12 @@ void VR::PickupServerTick(void* player)
     for (int s = 0; s < 2; ++s)
         if (const int index = m_PickupRequest[s].exchange(0, std::memory_order_acq_rel))
             TakePickup(player, index, s);
+    if (!bmvr::g_VrWristHud || !m_Game || !player)
+        return;
+    int type = -1, most = 0;
+    if (void* gun = m_Game->ServerActiveWeapon(); gun && ReadAt(gun, Offsets::kServerWeapon_PrimaryAmmoType, type) && type >= 0)
+        AmmoRoom(player, type, &most);
+    m_AmmoMost.store(most, std::memory_order_relaxed);
 }
 
 // The item at hand s ([0] off, [1] gun hand): its own touch, with the player.

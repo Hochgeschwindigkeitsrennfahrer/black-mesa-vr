@@ -1471,7 +1471,7 @@ namespace bmvr
             else if (std::strcmp(n, "VrWristHud") == 0)
                 g_VrWristHud = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWristHudLook") == 0)
-                g_VrWristHudLook = static_cast<float>(std::clamp(atoi(val), 0, 4));
+                g_VrWristHudLook = static_cast<float>(std::clamp(atoi(val), 0, 8));
             else if (std::strcmp(n, "DamageFlash") == 0)
                 g_DamageFlash = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "DamageFlashStrength") == 0)

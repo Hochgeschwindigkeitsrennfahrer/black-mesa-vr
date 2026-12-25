@@ -2549,6 +2549,8 @@ public:
     // the item it points at (the hand's Use stays off until released).
     bool PickupOnUsePress(bool left);
     void PickupServerTick(void* player);
+    // As many rounds as the player can carry for the gun in hand, 0 = not known (server tick; the wrist HUD's outer arcs).
+    std::atomic<int> m_AmmoMost{ 0 };
     struct PickupGlow
     {
         bool active = false;
