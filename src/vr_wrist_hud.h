@@ -1,6 +1,6 @@
 #pragma once
 // The HUD at the ends of the wrists (row "HUD inside the wrists", VrWristHud; six looks, row "Wrist HUD look"). Health, armor,
-// air and what hurts at the off hand's, the ammo at the gun hand's while both hands hold the gun. The readouts face the eyes
+// air and what hurts at the off hand's, the ammo at the gun hand's while both hands hold the gun. The readouts stay upright
 // however the hands turn. In the look of vr_holo_look.h.
 #include "game.h"
 

@@ -2254,8 +2254,9 @@ namespace
         {
             std::vector<Vector> at;   // along the arm, to the thumb's side, out of the palm
             float back = 1e9f;
-            for (const VrHandVertex& v : asset.vertices)
+            for (const auto index : asset.indices)   // what is drawn: the list has unused ones too
             {
+                const VrHandVertex& v = asset.vertices[index];
                 Vector p;
                 for (int r = 0; r < 3; ++r)
                     (&p.x)[r] = VrHandMath::Get(world, r, 0) * v.position[0] + VrHandMath::Get(world, r, 1) * v.position[1]
@@ -2264,6 +2265,35 @@ namespace
                 at.push_back(Vector(p.Dot(along), p.Dot(out.thumb), p.Dot(out.palm)) * (1.f / hand));
                 back = (std::min)(back, at.back().x);
             }
+            // The cut is not straight: how far the arm goes on each side of it, and of those the third furthest.
+            constexpr int kSides = 8;
+            float side[kSides];
+            std::fill(side, side + kSides, 1e9f);
+            Vector mid(0.f, 0.f, 0.f);
+            int n = 0;
+            for (const Vector& p : at)
+                if (p.x < back + 0.2f)
+                {
+                    mid += p;
+                    ++n;
+                }
+            mid = mid * (1.f / (std::max)(n, 1));
+            for (const Vector& p : at)
+            {
+                const float y = p.y - mid.y, z = p.z - mid.z;
+                if (y * y + z * z < 0.12f * 0.12f)
+                    continue;   // the lid over the cut
+                float& s = side[static_cast<int>((std::atan2(z, y) / 6.2831853f + 1.f) * kSides) % kSides];
+                s = (std::min)(s, p.x);
+            }
+            std::string sides;
+            for (const float s : side)
+                sides += " " + std::to_string(static_cast<int>(std::lround(-100.f * s)));
+            Game::logMsg("Wrist HUD: %s arm's end, 1/100 hand lengths behind the wrist: furthest %d, round it%s", role ? "right" : "left",
+                static_cast<int>(std::lround(-100.f * back)), sides.c_str());
+            std::sort(side, side + kSides);
+            if (side[2] < 1e8f)
+                back = side[2];
             Vector lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
             for (const Vector& p : at)
                 if (p.x < back + 0.2f)
@@ -2327,6 +2357,11 @@ namespace
         VrDrawnWrist end;
         if (bmvr::g_VrWristHud && x.valid && WristEnd(asset, s_bind[role], free, tf, role, end))
         {
+            // The game's own drawing of the off hand folds Black Mesa's forearm into the wrist (CollapseViewmodelArmBones), so
+            // that arm stops this much sooner than the glove's (seen from the side in the test game, 2026-12-25).
+            constexpr float kFoldedShorter = 0.08f;
+            if (!world && role == 0 && !(bmvr::g_GunHandStump && bmvr::ModArmRig()))
+                end.centre = end.centre - end.out * (kFoldedShorter * end.hand);
             end.centre = x.Point(end.centre);
             for (Vector* v : { &end.out, &end.palm, &end.thumb })
                 *v = x.Dir(*v);

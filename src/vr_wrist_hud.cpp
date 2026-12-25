@@ -171,13 +171,13 @@ float4 main(PS_IN i) : COLOR0
     struct Colour { float r, g, b; };
     constexpr Colour kRed{ 1.f, 0.2f, 0.13f };
 
-    // Row "Wrist HUD look" (VrWristHudLook). All: the readout itself floats at the end of the arm and faces the eyes.
+    // Row "Wrist HUD look" (VrWristHudLook). All: the readout itself lies on the end of the arm, upright.
     enum WristLook
     {
         kOval,      // a pane of glass the shape of the wrist on its end, its rim the gauge
         kTank,      // ... filled as high as the gauge, level however the hand turns
-        kCuff,      // a band of light round the arm, its lit part on the side seen
-        kArcs,      // brackets left and right of the readout, facing the eyes with it
+        kCuff,      // a band of light round the arm, its lit part from the top down
+        kArcs,      // brackets left and right of the readout
         kCells,     // rows of cells under the numbers
         kPlain,     // the numbers
         kLooks
@@ -273,27 +273,26 @@ float4 main(PS_IN i) : COLOR0
         }
     };
 
-    // Half the size of a flat shape with half axes a, b (along x, y) seen along `d`.
-    float Reach(const Vector& x, const Vector& y, float a, float b, const Vector& d) { return std::fabs(x.Dot(d)) * a + std::fabs(y.Dot(d)) * b; }
-
-    // The readout at the end of a wrist, with room for w x h, and what its look has round it. It faces the eyes, upright, however
-    // the hand turns, and moves out along the arm as far as it needs to stay clear of it. gauge: 0..1; low: in red.
+    // The readout at the end of a wrist, with room for w x h, and what its look has round it. All of it lies on the end of the
+    // arm and goes with it, but does not turn with a twist: up stays up (user 2026-12-25: not turned to the eyes either).
+    // gauge: 0..1; low: in red.
     Readout AtWrist(WristLook look, const VR::EyeProjection& ep, const Vector& head, const VrDrawnWrist& at, float w, float h, float gauge, bool low)
     {
         constexpr float kMargin = 1.1f;   // the oval round the arm, a little wider than the glove
-        const float ax = at.halfThumb * kMargin, ay = at.halfPalm * kMargin, gap = 0.05f * at.hand;
-        const Vector end = at.centre + at.out * gap;
+        const float ax = at.halfThumb * kMargin, ay = at.halfPalm * kMargin;
+        const Vector end = at.centre + at.out * (0.045f * at.hand);   // closer, the uneven cut comes through the glass
         const float scale = kRoom[look] * at.halfPalm / std::sqrt(w * w + h * h), hw = 0.5f * w * scale, hh = 0.5f * h * scale;
         Vector face = head - end;
         VectorNormalize(face);
-        Vector up = ep.up - face * ep.up.Dot(face);
-        VectorNormalize(up);
-        const Vector right = CrossProduct(up, face);
-        const float facing = face.Dot(at.out);
-        // Pointing at the eyes, the hand hides the end of its arm: the readout goes up over it.
-        // Its corners are empty: a little less than all of it.
-        const Vector mid = end + at.out * (0.7f * Reach(right, up, hw, hh, at.out)) + face * (0.1f * at.hand)
-            + up * ((std::max)(0.f, -facing) * (Reach(at.thumb, at.palm, ax, ay, up) + hh));
+        // Up as seen, the head held level (looking straight up or down: as the head is), then in the plane of the arm's end.
+        Vector level = CrossProduct(ep.fwd, Vector(0.f, 0.f, 1.f)) + ep.right * 0.15f;
+        VectorNormalize(level);
+        Vector up = CrossProduct(level, ep.fwd);
+        up = up - face * up.Dot(face);
+        up = up - at.out * up.Dot(at.out);
+        if (VectorNormalize(up) < 0.05f)
+            up = at.thumb;
+        const Vector right = CrossProduct(up, at.out), mid = end + at.out * (0.02f * at.hand);
         Readout r{ ep, mid, right, up, w, h, scale, 1.f, {}, {}, {} };
         const float red = low ? 1.f : 0.f;
         auto vert = [&](const Vector& p, const float (&a)[4], float b1, float c0, float c1, float mode) {
@@ -310,29 +309,22 @@ float4 main(PS_IN i) : COLOR0
                 vert(o + x * (u * a) + y * (v * b), { u, v, a, b }, b1, (u * hx + v * hy) / top, v * b / kUnit, mode);
             }
         };
-        // Up as seen, in the plane of the arm's end: where the ring's gauge starts and the tank's level is.
-        Vector high = up - at.out * up.Dot(at.out);
-        if (VectorNormalize(high) < 0.05f)
-            high = at.thumb;
         if (look == kOval)
         {
             // The shader's turn is clockwise from `palm` to `thumb`; clockwise as seen from the end of the arm.
             const bool flip = CrossProduct(at.palm, at.thumb).Dot(at.out) > 0.f;
             const Vector x = flip ? at.thumb * -1.f : at.thumb;
-            pane(end, x, at.palm, ax, ay, 1.3f, std::atan2(x.Dot(high) / ax, at.palm.Dot(high) / ay) / 6.2831853f, high, 0.f);
+            pane(end, x, at.palm, ax, ay, 1.3f, std::atan2(x.Dot(up) / ax, at.palm.Dot(up) / ay) / 6.2831853f, up, 0.f);
         }
         else if (look == kTank)
-            pane(end, at.thumb, at.palm, ax, ay, 1.15f, 0.f, high, 3.f);
+            pane(end, at.thumb, at.palm, ax, ay, 1.15f, 0.f, up, 3.f);
         else if (look == kArcs)
             pane(mid, right, up, hw + 0.13f * at.hand, (std::max)(hh, 0.8f * hw) + 0.06f * at.hand, 1.4f, 0.f, up, 5.f);
         else if (look == kCuff)
         {
-            // The side of the arm that is seen: to the eyes, up when looking straight at the end.
-            Vector seen = face - at.out * facing + high * 0.35f;
-            VectorNormalize(seen);
-            const float ref = std::atan2(seen.Dot(at.palm) / ay, seen.Dot(at.thumb) / ax) / 6.2831853f + 1.f;
+            const float ref = std::atan2(up.Dot(at.palm) / ay, up.Dot(at.thumb) / ax) / 6.2831853f + 1.f;   // lit from the top
             constexpr int kSides = 56;
-            const Vector to = at.centre + at.out * (0.06f * at.hand), from = at.centre - at.out * (0.05f * at.hand);
+            const Vector to = end, from = end - at.out * (0.12f * at.hand);
             auto rim = [&](const Vector& o, int k) {
                 const float t = 6.2831853f * k / kSides;
                 return o + at.thumb * (std::cos(t) * ax * 1.06f) + at.palm * (std::sin(t) * ay * 1.06f);
@@ -345,6 +337,8 @@ float4 main(PS_IN i) : COLOR0
                     vert(rim(c < 2 ? to : from, s), { static_cast<float>(s) / kSides, v, 0.f, 0.f }, ref, 0.f, v * 0.1f, 4.f);
                 }
         }
+        // The numbers go as they are seen from the side, before they would be seen from behind.
+        r.alpha = std::clamp(face.Dot(at.out) / 0.12f, 0.f, 1.f);
         return r;
     }
 }
@@ -475,8 +469,7 @@ void VR::DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect
     }
     device->SetFVF(holo::kQuadFvf);
     for (const Readout& p : readouts)
-        if (p.alpha > 0.01f)
-            p.Draw(device);
+        p.Draw(device);
     device->SetVertexShader(nullptr);
     device->SetPixelShader(nullptr);
 }
