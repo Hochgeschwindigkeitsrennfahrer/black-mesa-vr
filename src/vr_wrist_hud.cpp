@@ -337,7 +337,8 @@ float4 main(PS_IN i) : COLOR0
         constexpr float kMargin = 1.1f;   // the oval round the arm, a little wider than the glove
         const float ax = at.halfThumb * kMargin, ay = at.halfPalm * kMargin;
         const Vector end = at.centre + at.out * (0.045f * at.hand);   // closer, the uneven cut comes through the glass
-        const float scale = kRoom[look] * at.halfPalm / std::sqrt(w * w + h * h);
+        const float size = look == kArcs ? 0.88f : 1.f;   // a bit smaller (user 2026-12-25), still outside the glove
+        const float scale = size * kRoom[look] * at.halfPalm / std::sqrt(w * w + h * h);
         Vector face = head - end;
         VectorNormalize(face);
         const Vector up = OnEnd(level, at), right = CrossProduct(up, at.out), mid = end + at.out * (0.02f * at.hand);
@@ -366,7 +367,7 @@ float4 main(PS_IN i) : COLOR0
         }
         else if (arcs)
             // On the wrist, along the palm and the back of the hand; the numbers fit between them at any twist.
-            pane(end, at.palm, at.thumb, ay + 0.05f * at.hand, ax + 0.05f * at.hand, 1.4f, 0.f, 4.f);
+            pane(end, at.palm, at.thumb, size * (ay + 0.05f * at.hand), size * (ax + 0.05f * at.hand), 1.4f, 0.f, 4.f);
         else if (look == kCuff)
         {
             const float ref = std::atan2(up.Dot(at.palm) / ay, up.Dot(at.thumb) / ax) / 6.2831853f + 1.f;   // lit from the top
