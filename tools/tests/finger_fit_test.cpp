@@ -3,13 +3,10 @@
 // HAND_GLOVE.txt: the left glove as the mod writes it (VR\hand_glove.txt, once a flare was held).
 // Closes the hand round every handle from 12 sides, both ways round; prints how deep the fingers end up in the
 // outline and how long one hold takes. --dump: every pose, for a check against the handle's real mesh.
-#include "vr_finger_fit.h"
+#include "hand_glove.h"
 
 #include <chrono>
 #include <cstdio>
-#include <fstream>
-#include <sstream>
-#include <string>
 
 using namespace FingerFit;
 
@@ -18,40 +15,12 @@ int main(int argc, char** argv)
     if (argc < 2)
         return std::fprintf(stderr, "usage: %s HAND_GLOVE.txt [--dump]\n", argv[0]), 2;
     const bool dump = argc > 2;
-    std::ifstream in(argv[1]);
-    std::string line, key;
-    int fj[5][3]{}, right = 0;
-    M34 world;
-    std::vector<int> parents, vj;
-    std::vector<M34> bind;
-    std::vector<V3> v;
-    while (std::getline(in, line))
-    {
-        std::istringstream s(line);
-        s >> key;
-        if (key == "glove") { std::string q; int n; s >> q >> n >> q >> right; }
-        else if (key == "world") for (auto& r : world.m) for (float& x : r) s >> x;
-        else if (key == "finger") { int f, g; s >> f >> g; s >> fj[f][g]; }
-        else if (key == "joint")
-        {
-            int i, p; std::string n; float x; M34 ib;
-            s >> i >> p >> n;
-            for (int k = 0; k < 16; ++k) s >> x;
-            for (auto& r : ib.m) for (float& y : r) s >> y;
-            parents.push_back(p);
-            bind.push_back(Hand::Inverse(ib));
-        }
-        else if (key == "v")
-        {
-            V3 p; float uv; int j[4]; float w[4]; int b = 0;
-            s >> p.x >> p.y >> p.z >> uv >> uv >> j[0] >> j[1] >> j[2] >> j[3] >> w[0] >> w[1] >> w[2] >> w[3];
-            for (int k = 1; k < 4; ++k) if (w[k] > w[b]) b = k;
-            v.push_back(p);
-            vj.push_back(j[b]);
-        }
-    }
+    GloveFile g;
+    if (!g.Read(argv[1]))
+        return std::fprintf(stderr, "cannot read %s\n", argv[1]), 2;
+    const M34& world = g.world;
     Hand h;
-    h.Build(right != 0, fj, parents, bind, static_cast<int>(v.size()), [&](int i, V3& p, int& j) { p = v[i]; j = vj[i]; });
+    h.Build(g.right != 0, g.fj, g.parents, g.bind, static_cast<int>(g.v.size()), [&](int i, V3& p, int& j) { p = g.v[i]; j = g.joint[i]; });
     if (!h.ok)
         return std::fprintf(stderr, "no hand in %s\n", argv[1]), 2;
     const float scale = Len(world.Dir({ 1, 0, 0 }));
