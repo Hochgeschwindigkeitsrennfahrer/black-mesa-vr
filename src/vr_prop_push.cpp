@@ -234,7 +234,7 @@ bool VR::IsPushableProp(const void* clientEnt) const
     std::lock_guard<std::mutex> lock(m_PushPropsMutex);
     for (const PushProp& p : m_PushProps)
         if (p.client == clientEnt)
-            return true;
+            return !p.held || m_HandTraceHeldProp;
     return false;
 }
 
@@ -301,6 +301,14 @@ void VR::RefreshNearbyEntities(const Vector& body)
     const bool wantPickups = bmvr::PickupGrabOn();
     m_PushGroundIndex = -1;
     m_PushFeetValid = false;
+    const C_BaseEntity* carried = CarriedPropClientEntity();
+    if (NoteHeldProp(carried))
+    {
+        PushProp p;
+        p.client = carried;
+        p.held = p.gunPass = true;
+        props.push_back(p);
+    }
     if ((wantProps || wantPickups) && m_IsVREnabled && m_Game && m_Game->m_ClientEntityList && m_Game->m_EngineClient
         && body.LengthSqr() > 1.f)
     {
@@ -316,7 +324,6 @@ void VR::RefreshNearbyEntities(const Vector& body)
         const float pickupScan = std::max(kPickupScanRadius, PickupReach() * 1.5f + 32.f);
         const int self = m_Game->m_EngineClient->GetLocalPlayer();
         const int hi = std::min(m_Game->m_ClientEntityList->GetHighestEntityIndex(), 8191);
-        const C_BaseEntity* carried = CarriedPropClientEntity();
         const void* letGo = LetGoPropInHand();
         // Which entities are near is looked up for an eighth of them each frame (all after a jump); only those are
         // read below, every frame. The margin: how far something can come in that time.
@@ -589,6 +596,11 @@ void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, co
         if (it == m_PushProps.end())
             return;
         p = *it;
+        if (p.held)
+        {
+            TouchHeldProp(contact, into, v, depth, inside, role);
+            return;
+        }
         if (p.index == HeavyPropGripped())
             return;   // the hands pull at it (vr_heavy_props.cpp)
     }
@@ -817,7 +829,7 @@ void VR::PushPropsWithPart(const Vector& a, const Vector& b, const Vector& a0, c
 }
 
 // Anything to push in the box around the parts, now and the frame before.
-bool VR::PropsNearParts(const Vector* a, const Vector* b, const Vector* a0, const Vector* b0, int n) const
+bool VR::PropsNearParts(const Vector* a, const Vector* b, const Vector* a0, const Vector* b0, const float* half, int n) const
 {
     if (!m_Game || !m_Game->m_EngineTrace || n < 1)
         return false;
@@ -836,7 +848,9 @@ bool VR::PropsNearParts(const Vector* a, const Vector* b, const Vector* a0, cons
             }
     if ((hi - lo).Length() > 200.f)
         return false;   // a teleport
-    const Vector c = (lo + hi) * 0.5f, ext = (hi - lo) * 0.5f + Vector(3.f, 3.f, 3.f);
+    // As thick as the thickest part (an MP5's body: 4.3 u; looked for 3 u around its middle, props it stopped at were not found).
+    const float room = std::max(3.f, *std::max_element(half, half + n) * CollisionBoxScale() + kHeldProbe);
+    const Vector c = (lo + hi) * 0.5f, ext = (hi - lo) * 0.5f + Vector(room, room, room);
     PushPropsFilter filter(this);
     Ray_t ray;
     ray.Init(c, c, ext * -1.f, ext);
@@ -876,7 +890,7 @@ int VR::HeldPropContacts(const WeaponSweepShape& shape, const HeldWeaponPose& he
         sa[i] = place(held.target, held.targetAxis, held.targetDeg, shape.a[i]) - da[i];
         sb[i] = place(held.target, held.targetAxis, held.targetDeg, shape.b[i]) - db[i];
     }
-    if (!PropsNearParts(da, db, da, db, n))
+    if (!PropsNearParts(da, db, da, db, shape.half, n))
         return 0;
     int count = 0;
     for (int i = 0; i < n; ++i)
@@ -963,7 +977,7 @@ void VR::PushPropsWithShape(const WeaponSweepShape& shape, const Vector& pivot, 
         m_PushGunVelA[i] += (da * (1.f / m_PushDt) - m_PushGunVelA[i]) * k;
         m_PushGunVelB[i] += (db * (1.f / m_PushDt) - m_PushGunVelB[i]) * k;
     }
-    if (prev && !held && PropsNearParts(a, b, m_PushGunPrevA, m_PushGunPrevB, n))
+    if (prev && !held && PropsNearParts(a, b, m_PushGunPrevA, m_PushGunPrevB, shape.half, n))
         for (int i = 0; i < n; ++i)
             PushPropsWithPart(a[i], b[i], m_PushGunPrevA[i], m_PushGunPrevB[i], shape.half[i] * CollisionBoxScale(), role);
     // Held at a surface: the prop the drawn weapon rests on (its parts a

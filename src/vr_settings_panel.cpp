@@ -437,6 +437,7 @@ namespace
             { "Prop weight", RowKind::Number, "PropWeight", nullptr, &bmvr::g_PropWeight, 0.1f, 0.f, 2.f, "%.1f" },
             { "Heavy props need both hands", RowKind::Toggle, "HeavyPropsTwoHands", &bmvr::g_HeavyPropsTwoHands, nullptr, 0, 0, 0, nullptr },
             { "Second hand holds props too", RowKind::Toggle, "PropSecondHand", &bmvr::g_PropSecondHand, nullptr, 0, 0, 0, nullptr },
+            { "Held props are solid", RowKind::Toggle, "HeldPropSolid", &bmvr::g_HeldPropSolid, nullptr, 0, 0, 0, nullptr },
             // A prop swung in the hand or thrown breaks windows, vents and fire-box glass (vr_prop_smash.h). Player row, on.
             { "Smash glass with props", RowKind::Toggle, "PropSmash", &bmvr::g_PropSmash, nullptr, 0, 0, 0, nullptr },
             { "Prop smash: swing speed", RowKind::Number, "PropSmashSpeed", nullptr, &bmvr::g_PropSmashCmS, 25.f, 50.f, 1500.f, "%.0f cm/s" },

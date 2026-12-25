@@ -770,6 +770,7 @@ namespace bmvr
     float g_PropWeight = 1.f;
     bool g_HeavyPropsTwoHands = true;
     bool g_PropSecondHand = true;
+    bool g_HeldPropSolid = true;
     bool g_LetGoPassesHands = true;    // A/B (user 2026-12-20: a dropped flare floated in the hand)
     float g_ThrowCrateEnergyScale = 1.f;   // A/B: thrown crate physics damage scale until the first impact (map 0.1), 0 = map value   // A/B (user 2026-12-15: supply crates break when thrown, as in HL2VR)
     float g_CarryFlareTilt = 68.50f;   // flare axis, degrees up from the hand's forward
@@ -2304,6 +2305,8 @@ namespace bmvr
                 g_HeavyPropsTwoHands = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PropSecondHand") == 0)
                 g_PropSecondHand = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HeldPropSolid") == 0)
+                g_HeldPropSolid = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "LetGoPassesHands") == 0)
                 g_LetGoPassesHands = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowCrateEnergyScale") == 0)

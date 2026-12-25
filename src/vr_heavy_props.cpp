@@ -863,6 +863,7 @@ void VR::StepPropWeight()
     const float dt = static_cast<float>((std::min)(now - s_last, 1.0));
     s_last = now;
     const Carried carried = CarriedNow();
+    const PropWeight::Touch touch = TakeTouch();
     if (H.phase == kShared)
         H.hand[H.first].grab = carried.hold;
     const float amount = std::clamp(bmvr::g_PropWeight, 0.f, 2.f);
@@ -914,6 +915,7 @@ void VR::StepPropWeight()
         l.kg = (std::max)(carried.weight.kg * amount, g.asGripped ? 0.15f : 0.f);   // with the weight off it still comes to the hand smoothly
         l.centre = carried.hold.Point(carried.centre);
         l.size = carried.size;
+        l.touch = touch;
         const M34 at = g.swing.Step(want, l, dt);
         hang(h, at);
         g_Most.Note(carried.index, l.kg, false, want, at);

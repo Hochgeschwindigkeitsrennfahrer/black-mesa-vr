@@ -39,10 +39,10 @@ namespace
     {
     public:
         HandWallFilter(const VR* vr, IHandleEntity* player, IHandleEntity* vm, IHandleEntity* carried)
-            : CTraceFilterSkipTwoEntities(player, vm, 0, carried), m_VR(vr) {}
+            : CTraceFilterSkipTwoEntities(player, vm, 0), m_VR(vr), m_Held(carried) {}
         bool ShouldHitEntity(IHandleEntity* ent, int mask) override
         {
-            if (!CTraceFilterSkipTwoEntities::ShouldHitEntity(ent, mask) || bmvr::staticprops::IsMisplaced(ent) || m_VR->IsCarriedPart(ent) || m_VR->IsLeverBox(ent) || m_VR->IsButtonBox(ent))
+            if (!CTraceFilterSkipTwoEntities::ShouldHitEntity(ent, mask) || bmvr::staticprops::IsMisplaced(ent) || (ent && ent == m_Held ? !m_VR->m_HandTraceHeldProp : m_VR->IsCarriedPart(ent)) || m_VR->IsLeverBox(ent) || m_VR->IsButtonBox(ent))
                 return false;
             if (m_VR->m_HandTraceNpcsPass && ent && m_VR->IsNearbyNpc(ent))
                 return false;
@@ -58,6 +58,7 @@ namespace
 
     protected:
         const VR* m_VR;
+        const IHandleEntity* m_Held;   // the carried prop: solid for the hand that does not hold it
     };
     // The arm line (chest to hand): walls and railings only, never a prop the
     // hand can push (user 2026-12-13: pulling a crate in with the crowbar's
@@ -82,6 +83,19 @@ namespace
         ~PropsSolidScope() { m_VR->m_HandTracePropsSolid = m_Prev; }
         PropsSolidScope(const PropsSolidScope&) = delete;
         PropsSolidScope& operator=(const PropsSolidScope&) = delete;
+
+    private:
+        VR* m_VR;
+        bool m_Prev;
+    };
+    // The traces of one hand and its weapon: a prop the other hand holds is solid for them (vr_held_touch.cpp).
+    class HeldPropScope
+    {
+    public:
+        HeldPropScope(VR* vr, bool physLeft) : m_VR(vr), m_Prev(vr->m_HandTraceHeldProp) { vr->m_HandTraceHeldProp = vr->HeldPropSolidFor(physLeft); }
+        ~HeldPropScope() { m_VR->m_HandTraceHeldProp = m_Prev; }
+        HeldPropScope(const HeldPropScope&) = delete;
+        HeldPropScope& operator=(const HeldPropScope&) = delete;
 
     private:
         VR* m_VR;
@@ -133,6 +147,9 @@ namespace
     // it was easy to push through).
     constexpr float kProxyResetM = 0.5f;
     constexpr float kProxyTeleportM = 1.2f;
+    // Caught behind a prop in the other hand: it lets go of the hand / weapon sooner than the world does.
+    constexpr float kHeldPastM = 0.15f;
+    constexpr DWORD kHeldPastMs = 200;
     // Letting go of a prop the pose rested on (within kPropGlideMs of the
     // last contact): this part of the way to the controller per frame
     // (~0.1 s at 90 Hz), done within kGlideEnd units.
@@ -520,6 +537,19 @@ bool VR::HandShapeFromJoints(const Vector* j, HandShape& out)
     return true;
 }
 
+template <class Clear> bool VR::PastHeldProp(float offM, DWORD& since, Clear&& clear) const
+{
+    if (!m_HandTraceHeldProp || offM < kHeldPastM || !HeldPropTouched() || !clear())
+    {
+        since = 0;
+        return false;
+    }
+    const DWORD now = std::max<DWORD>(GetTickCount(), 1u);
+    if (!since)
+        since = now;
+    return now - since > kHeldPastMs;
+}
+
 bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector& chest, float scale, Vector& normal, HandProxy& hp)
 {
     C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
@@ -639,6 +669,29 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
     if (!restart && (hp.p - target).Length() > kProxyResetM * scale && !hp.armSince
         && !ArmBlocked(chest, hp.p + palm, palmHalf))
         restart = !box(chest, target + palm, palmHalf, fromChest);
+    // Behind a prop in the other hand, and clear at the controller: there through it, in a few frames.
+    if (!restart && !hp.throughSince && PastHeldProp((hp.p - target).Length() / scale, hp.pastSince, [&] {
+            CGameTrace tr;
+            bool hit = false;
+            eachNear(hand.n < 32 ? (1u << hand.n) - 1u : ~0u, target, hand.at, target, hand.at,
+                [&](int i) { hit = hit || box(target + hand.at[i], target + hand.at[i], hand.half[i], tr); });
+            m_HandTraceHeldProp = false;
+            hit = hit || box(chest, target + palm, palmHalf, tr);
+            m_HandTraceHeldProp = true;
+            return !hit;
+        }))
+        hp.throughSince = std::max<DWORD>(GetTickCount(), 1u);
+    if (hp.throughSince)
+    {
+        hp.pastSince = 0;
+        const bool there = restart || (target - hp.p).Length() < kGlideEnd || GetTickCount() - hp.throughSince > kGlideMaxMs;
+        hp.p = there ? target : hp.p + (target - hp.p) * kGlideFrac;
+        hp.n = hand.n;
+        std::copy(hand.at, hand.at + hand.n, hp.at);
+        if (there)
+            hp.throughSince = 0;
+        return !there;
+    }
     if (restart)
     {
         hp.p = (!box(chest, target + palm, palmHalf, fromChest) || fromChest.startsolid) ? target : fromChest.endpos - palm;
@@ -804,6 +857,31 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
     }
     hp.p = pos;
     return blocked || (pos - target).LengthSqr() > 0.25f;
+}
+
+bool VR::StepHandAtHeldProp(const Vector& target, const HandShape& hand, const Vector& chest, float scale, Vector& normal, HandProxy& hp)
+{
+    if (!m_HandTraceHeldProp || !hp.valid || hp.n != hand.n || hand.n < 1)
+        return StepHandProxy(target, hand, chest, scale, normal, hp);
+    Vector was[HandShape::kMax];
+    for (int i = 0; i < hp.n; ++i)
+        was[i] = hp.p + hp.at[i];
+    if (HeldPropSwept(was, was, hand.half, hp.n))
+        MoveWithHeldProp(hp.p, nullptr);
+    const Vector rest = hp.p;
+    const bool blocked = StepHandProxy(target, hand, chest, scale, normal, hp);
+    // A small prop moves a hair, a finger is in it, and the hand jumps to its other side and back the next frame (a mug,
+    // 2 u to and fro): it stays, unless that brings it nearer to the controller or the prop is well into it.
+    constexpr float kJump = 0.3f, kGain = 0.25f, kInto = 0.5f;
+    if (hp.throughSince || !HeldPropTouched() || (hp.p - rest).Length() < kJump
+        || (hp.p - target).Length() < (rest - target).Length() - kGain)
+        return blocked;
+    for (int i = 0; i < hand.n; ++i)
+        was[i] = rest + hand.at[i];
+    if (HeldPropIn(was, hand.half, hand.n, kInto))
+        return blocked;
+    hp.p = rest;
+    return true;
 }
 
 void VR::BuildGunSweepShape(const Vector& muzzleRel, const Vector& drawnCtrl, bool lowered, const Vector& lowerAxis,
@@ -1055,6 +1133,24 @@ namespace
         }
         Vector operator()(const Vector& r) const { return p + (deg != 0.f ? VectorRotate(r, axis, deg) : r); }
     };
+}
+
+void VR::SolidPoseWithHeldProp(const Vector& rawDir, const WeaponSweepShape& s)
+{
+    if (!m_HandTraceHeldProp || !m_SolidPoseValid)
+        return;
+    const WeaponPlace at(rawDir, m_SolidPoseP, m_SolidPoseD);
+    Vector a[WeaponSweepShape::kMax], b[WeaponSweepShape::kMax];
+    float half[WeaponSweepShape::kMax];
+    const int n = std::min(s.n, WeaponSweepShape::kMax);
+    for (int i = 0; i < n; ++i)
+    {
+        a[i] = at(s.a[i]);
+        b[i] = at(s.b[i]);
+        half[i] = s.half[i] * CollisionScale();
+    }
+    if (HeldPropSwept(a, b, half, n))
+        m_SolidPoseN = MoveWithHeldProp(m_SolidPoseP, &m_SolidPoseD);
 }
 
 unsigned VR::WeaponPartsNear(const WeaponSweepShape& s, const Vector& rawDir, const Vector& p0, const Vector& d0,
@@ -1390,6 +1486,19 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
     // the controller was in plain view of the body).
     else if (off > kProxyResetM * scale && !m_SolidPoseArmSince && !ArmBlocked(chest, m_SolidPoseP + shape.palm, palmHalf))
         restart = handInTheOpen(true);
+    if (!restart && PastHeldProp(off / scale, m_SolidPosePastMs, [&] {
+            if (poseHit(targetP, targetD, nullptr) != 0)
+                return false;
+            m_HandTraceHeldProp = false;
+            const bool open = handInTheOpen(false);
+            m_HandTraceHeldProp = true;
+            return open;
+        }))
+    {
+        restart = true;
+        m_SolidPoseLetGo = crowbar;
+        m_SolidPosePastMs = 0;
+    }
     // Resting on a prop the hand can push (a claw pull the prop did not
     // follow, the hand gone on), or a crowbar that lets go: no jump to the
     // controller, the pose glides there through the prop over a few frames.
@@ -1582,6 +1691,24 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
                         p0 = p0 + dirs[i] * k;
                         start = true;
                     }
+        }
+        // In a prop the other hand holds, and in nothing else: no jump out of it, through it to the controller.
+        if (!start && m_HandTraceHeldProp)
+        {
+            m_HandTraceHeldProp = false;
+            const bool only = poseHit(p0, d0, nullptr) == 0;
+            m_HandTraceHeldProp = true;
+            if (only)
+            {
+                m_SolidPoseGlide = 2;
+                m_SolidPoseGlideMs = GetTickCount();
+                outP = p0 + (targetP - p0) * kGlideFrac;
+                outD = lerpDir(d0, targetD, kGlideFrac);
+                normal = m_SolidPoseN = Vector{};
+                m_SolidPoseP = outP;
+                m_SolidPoseD = outD;
+                return false;
+            }
         }
         // Started inside (first frame, after a reset or weapon switch with the
         // controller in a wall): the same pose drawn back along the arm toward
@@ -2098,6 +2225,7 @@ void VR::UpdateFreeHandsSolid()
             m_FreeHandShiftValid[hnd] = false;
             continue;
         }
+        const HeldPropScope heldProp(this, left);
         // The drawn hand, all of it (user 2026-12-04: the box sat at the wrist
         // and the fingers went through; 2026-12-22: one cube around the 16
         // joints was far bigger than the hand), from the joints the glove pass
@@ -2146,7 +2274,7 @@ void VR::UpdateFreeHandsSolid()
             m_HandProxyHit = nullptr;
         }
         else
-            blocked = StepHandProxy(ctrl, hand, chest, scale, normal, m_FreeHandProxy[hnd]);
+            blocked = StepHandAtHeldProp(ctrl, hand, chest, scale, normal, m_FreeHandProxy[hnd]);
         // The off hand next to a held gun: it stops at the gun and the gun
         // hand too (not where it grabs or loads, StepOffhandAgainstGun).
         if (!gunHand && gunHeld && bmvr::g_OffhandGunCollision)
@@ -3041,6 +3169,7 @@ void VR::UpdateGunWallBlock()
         // Props are solid here (not for the lowering above): the gun stops at
         // them and slides, and pushes them from there (user 2026-12-13: a gun
         // that passed props got them stuck on it and spinning).
+        const HeldPropScope heldProp(this, GunHandIsLeft());
         Vector targetD = VectorRotate(dir, axis, outDeg);
         VectorNormalize(targetD);
         Vector drawnP{}, drawnD{}, n{};
@@ -3048,6 +3177,7 @@ void VR::UpdateGunWallBlock()
         {
             PropsSolidScope solidProps(this);
             CarrySolidPoseWithProp();
+            SolidPoseWithHeldProp(dir, shape);
             held = SolidPoseStep(dir, shape, wanted, targetD, chest, scale, drawnP, drawnD, n);
         }
         // Against a door the other hand holds: a knock (a wall's is above, a prop's is its push).
@@ -3211,7 +3341,8 @@ void VR::UpdateThrowableHandBlock(const Vector& body, float dt)
     Vector normal{};
     // A hand: it stops at props and pushes them (vr_prop_push.cpp).
     PropsSolidScope solidProps(this);
-    const bool blocked = StepHandProxy(pivot, hand, chest, scale, normal, m_HandProxy);
+    const HeldPropScope heldProp(this, GunHandIsLeft());
+    const bool blocked = StepHandAtHeldProp(pivot, hand, chest, scale, normal, m_HandProxy);
     PushPropsWithHandProxy(2, m_HandProxy.p, pivot, hand, GunHandRole());
     m_PushGunPrevValid = false;
     Vector pull = m_HandProxy.p - pivot;
@@ -3363,11 +3494,13 @@ void VR::UpdateCrowbarWallBlock(float dt)
     QueryPerformanceCounter(&qpc0);
     m_WallTraceCount = 0;
     bool held = false;
+    const HeldPropScope heldProp(this, GunHandIsLeft());
     {
         // Props are solid for the bar as walls are (user 2026-12-13: props
         // the bar passed got stuck on it and spun).
         PropsSolidScope solidProps(this);
         CarrySolidPoseWithProp();
+        SolidPoseWithHeldProp(tDir, shape);
         held = SolidPoseStep(tDir, shape, pivot, tDir, chest, scale, drawnP, drawnD, normal);
     }
     Vector axis{};
