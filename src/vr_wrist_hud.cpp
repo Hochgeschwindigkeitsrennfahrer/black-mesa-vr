@@ -23,10 +23,9 @@ namespace
     //            the turn b.y
     //  1 digit   a.xy = uv (texture: r = its glow, a = its shape); b = colour, opacity
     //  2 icon    a.xy = uv (its shape in the alpha); b = colour, opacity
-    //  3 tank    a as 0; b.x = how full; c.x = height in it, -1..1
-    //  4 cuff    a.x = turn round the arm 0..1, a.y = across it 0..1; b.x = how much is lit, to both sides of the turn b.y
-    //  5 arcs    a as 0; b.x = how much of them is lit, from the bottom
-    //  6 cells   a.xy = place 0..1, a.z = cells, a.w = width of one over its height; b.x = how much is lit
+    //  3 cuff    a.x = turn round the arm 0..1, a.y = across it 0..1; b.x = how much is lit, to both sides of the turn b.y
+    //  4 arcs    a as 0; b.x = how much of them is lit, from the bottom
+    //  5 cells   a.xy = place 0..1, a.z = cells, a.w = width of one over its height; b.x = how much is lit
     const char kWristPs[] = R"HLSL(
 sampler2D gTex : register(s0);
 struct PS_IN { float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
@@ -44,7 +43,7 @@ float4 main(PS_IN i) : COLOR0
     // Gradients: outside the branches.
     float edge = Oval(i.a.xy, max(i.a.zw, 0.01)), px = clamp(fwidth(edge), 1e-4, 0.2);
     float2 cell = float2(i.a.x * i.a.z, i.a.y), cw = max(fwidth(cell), 1e-4);
-    float hw = max(fwidth(i.c.x), 1e-4), uw = max(fwidth(i.a.y), 1e-4);
+    float uw = max(fwidth(i.a.y), 1e-4);
     float4 tx = tex2D(gTex, i.a.xy);
     if (mode < 0.5)
     {
@@ -63,17 +62,6 @@ float4 main(PS_IN i) : COLOR0
     }
     else if (mode < 3.5)
     {
-        // Glass filled to a line that stays level however the wrist turns.
-        float in0 = 1.0 - smoothstep(-px, px, edge), rim = 1.0 - smoothstep(0.018, 0.018 + px, abs(edge));
-        float side = i.a.x * 3.1 + i.a.y * 2.3;
-        float top = i.b.x * 2.0 - 1.0 + gNoise.w * 0.03 * (sin(side * 2.0 + gTime.x * 2.1) + sin(side * 3.7 - gTime.x * 1.3)) * step(0.01, i.b.x);
-        float under = saturate((top - i.c.x) / hw + 0.5) * in0 * step(0.001, i.b.x);
-        float skin = (1.0 - smoothstep(0.03, 0.03 + hw, abs(i.c.x - top))) * in0 * step(0.001, i.b.x);
-        float deep = saturate((top - i.c.x) * 0.5);
-        o = float4(ink * (under * lerp(0.32, 0.12, deep) + skin * 0.7 + rim * 0.55), max(in0 * 0.5, rim * 0.6));
-    }
-    else if (mode < 4.5)
-    {
         // A cuff of light round the arm, in pieces.
         const float n = 28.0;
         float t = i.a.x * n, f = abs(frac(t) - 0.5), tw = clamp(fwidth(t), 1e-4, 0.5);
@@ -84,7 +72,7 @@ float4 main(PS_IN i) : COLOR0
         float edgeLit = lerp(0.6, 1.0, saturate(1.0 - i.a.y));   // brighter where the arm ends
         o = float4(ink * lerp(0.10, 0.85, lit) * edgeLit, lerp(0.35, 0.7, lit)) * body * across;
     }
-    else if (mode < 5.5)
+    else if (mode < 4.5)
     {
         // Two brackets, at either end of x.
         float turn = atan2(i.a.y, abs(i.a.x)) / 0.95;   // -1..1 from the bottom to the top of an arc
@@ -175,7 +163,6 @@ float4 main(PS_IN i) : COLOR0
     enum WristLook
     {
         kOval,      // a pane of glass the shape of the wrist on its end, its rim the gauge
-        kTank,      // ... filled as high as the gauge, level however the hand turns
         kCuff,      // a band of light round the arm, its lit part from the top down
         kArcs,      // brackets on the wrist, at the palm and the back of the hand
         kCells,     // rows of cells under the numbers
@@ -183,7 +170,7 @@ float4 main(PS_IN i) : COLOR0
         kLooks
     };
     // Room of the readout on its diagonal, in half thicknesses of the arm.
-    constexpr float kRoom[kLooks] = { 1.95f, 1.95f, 2.2f, 2.2f, 2.5f, 2.5f };
+    constexpr float kRoom[kLooks] = { 1.95f, 2.2f, 2.2f, 2.5f, 2.5f };
 
     // One wrist's readout. Places are in its own units from the upper left corner, x along the text, y down.
     struct Readout
@@ -253,7 +240,7 @@ float4 main(PS_IN i) : COLOR0
         // A row of n cells across the width, `lit` of them on.
         void Cells(float y, float ch, int n, float lit, bool red)
         {
-            Add(plain, 0.f, y, w, ch, 0.f, 0.f, 1.f, 1.f, static_cast<float>(n), { lit, 0.f, red ? 1.f : 0.f, alpha }, 6.f);
+            Add(plain, 0.f, y, w, ch, 0.f, 0.f, 1.f, 1.f, static_cast<float>(n), { lit, 0.f, red ? 1.f : 0.f, alpha }, 5.f);
             for (size_t i = plain.size() - 6; i < plain.size(); ++i)
                 plain[i].a[3] = w / n / ch;
         }
@@ -305,18 +292,17 @@ float4 main(PS_IN i) : COLOR0
         const Vector up = OnEnd(level, at), right = CrossProduct(up, at.out), mid = end + at.out * (0.02f * at.hand);
         Readout r{ ep, mid, right, up, w, h, scale, 1.f, {}, {}, {} };
         const float red = low ? 1.f : 0.f;
-        auto vert = [&](const Vector& p, const float (&a)[4], float b1, float c0, float c1, float mode) {
+        auto vert = [&](const Vector& p, const float (&a)[4], float b1, float c1, float mode) {
             const Vector d = p - ep.eye;
             r.plain.push_back({ d.Dot(ep.right), d.Dot(ep.up), d.Dot(ep.fwd), { a[0], a[1], a[2], a[3] }, { gauge, b1, red, r.alpha },
-                { c0, c1, mode, 0.f } });
+                { 0.f, c1, mode, 0.f } });
         };
         // A pane round `o`: an oval with half axes a, b along x, y in it.
-        auto pane = [&](const Vector& o, const Vector& x, const Vector& y, float a, float b, float edge, float b1, const Vector& high, float mode) {
-            const float hx = x.Dot(high) * a, hy = y.Dot(high) * b, top = (std::max)(std::sqrt(hx * hx + hy * hy), 0.01f);
+        auto pane = [&](const Vector& o, const Vector& x, const Vector& y, float a, float b, float edge, float b1, float mode) {
             for (const int k : { 0, 1, 2, 2, 1, 3 })
             {
                 const float u = (k & 1) ? edge : -edge, v = k < 2 ? edge : -edge;
-                vert(o + x * (u * a) + y * (v * b), { u, v, a, b }, b1, (u * hx + v * hy) / top, v * b / kUnit, mode);
+                vert(o + x * (u * a) + y * (v * b), { u, v, a, b }, b1, v * b / kUnit, mode);
             }
         };
         if (look == kOval)
@@ -324,13 +310,11 @@ float4 main(PS_IN i) : COLOR0
             // The shader's turn is clockwise from `palm` to `thumb`; clockwise as seen from the end of the arm.
             const bool flip = CrossProduct(at.palm, at.thumb).Dot(at.out) > 0.f;
             const Vector x = flip ? at.thumb * -1.f : at.thumb;
-            pane(end, x, at.palm, ax, ay, 1.3f, std::atan2(x.Dot(up) / ax, at.palm.Dot(up) / ay) / 6.2831853f, up, 0.f);
+            pane(end, x, at.palm, ax, ay, 1.3f, std::atan2(x.Dot(up) / ax, at.palm.Dot(up) / ay) / 6.2831853f, 0.f);
         }
-        else if (look == kTank)
-            pane(end, at.thumb, at.palm, ax, ay, 1.15f, 0.f, up, 3.f);
         else if (look == kArcs)
             // On the wrist, along the palm and the back of the hand; the numbers fit between them at any twist.
-            pane(end, at.palm, at.thumb, ay + 0.05f * at.hand, ax + 0.05f * at.hand, 1.4f, 0.f, at.thumb, 5.f);
+            pane(end, at.palm, at.thumb, ay + 0.05f * at.hand, ax + 0.05f * at.hand, 1.4f, 0.f, 4.f);
         else if (look == kCuff)
         {
             const float ref = std::atan2(up.Dot(at.palm) / ay, up.Dot(at.thumb) / ax) / 6.2831853f + 1.f;   // lit from the top
@@ -345,7 +329,7 @@ float4 main(PS_IN i) : COLOR0
                 {
                     const int s = k + (c & 1);
                     const float v = c < 2 ? 0.f : 1.f;
-                    vert(rim(c < 2 ? to : from, s), { static_cast<float>(s) / kSides, v, 0.f, 0.f }, ref, 0.f, v * 0.1f, 4.f);
+                    vert(rim(c < 2 ? to : from, s), { static_cast<float>(s) / kSides, v, 0.f, 0.f }, ref, v * 0.1f, 3.f);
                 }
         }
         // The numbers go as they are seen from the side, before they would be seen from behind.
