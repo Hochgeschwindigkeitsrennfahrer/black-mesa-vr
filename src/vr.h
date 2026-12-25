@@ -1589,7 +1589,7 @@ public:
     // the palm, floating and jittering): LetGoPropIndex (0 = none, age since
     // the let-go), cleared by RefreshNearbyEntities once both hands are clear.
     bool IsCarriedPart(IHandleEntity* ent) const;
-    int LetGoPropIndex(double& ageSec) const;
+    int LetGoPropIndex(int which, double& ageSec) const;   // which: 1 = the second prop's
     void ClearLetGoProp(int index);
     // Invisible pivot / Use box of a lever the hands own (vr_valves.cpp): no wall for hands and guns.
     bool IsLeverBox(const void* clientEnt) const;
@@ -1611,6 +1611,19 @@ public:
     // ent is the carried prop or parented to it (free-hand Use skips it: a
     // Use on the plug's model started a second pickup of the plug).
     bool CarryOwnsServerEntity(void* ent) const;
+    // A prop in each hand (row "A prop in each hand", vr_second_prop.cpp): the game carries one, the mod the other.
+    // Input, before UpdateHeavyProps: the second hand's presses, taken out.
+    void UpdateSecondProp(bool& leftUse, bool& rightUse);
+    bool HandMayTakeSecond(int h) const;        // the other hand carries one, this one is free
+    int SecondPropHand() const;                 // 0 left, 1 right, -1 none
+    const void* SecondPropClientEntity() const;
+    bool SecondPropHandVelocity(Vector& out) const;
+    void NoteSecondPropHand(const Vector& trackingPos, int64_t poseTimeNs);   // m_ControllerMutex held
+    bool SecondCarryTake(bool left, int index);
+    void SecondCarryServerTick(void* player);
+    void SecondCarryLetGo(void* player, const Vector* speed, const char* why);
+    bool CarryDrawPoseOf(bool second, int& index, Vector& origin, QAngle& angles, float& scale) const;
+    int m_SecondPassOn = -1;                    // its hand presses the game's Use this frame: the game takes the prop over
     // Something held (server m_hUseEntity): runs the server's PlayerUse
     // once with IN_USE only in m_afButtonPressed, so the held prop drops
     // without the usercmd carrying a fresh IN_USE (LadderMove would mount a
@@ -1657,6 +1670,7 @@ public:
     // Physical carry throws use the grenade estimator (TryGetThrowVelocity)
     // on the carrying hand: Begin at the grab (samples that hand, pin pulled),
     // Release at the grip open, End after the throw.
+    static float ThrowSpeedScale();
     void CarryThrowBegin(bool left);
     void CarryThrowRelease();
     void CarryThrowEnd();
@@ -2405,7 +2419,7 @@ public:
     // with world". Game thread (UpdateHandTraces); the list is read by the
     // trace filters.
     void RefreshNearbyEntities(const Vector& body);
-    const void* LetGoPropInHand();
+    const void* LetGoPropInHand(int which);
     // A moveable prop near the player that hands and guns push.
     bool IsPushableProp(const void* clientEnt) const;
     // One the gun's lowering ignores (the solid pose holds the gun at its

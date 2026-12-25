@@ -163,13 +163,6 @@ namespace
         o.Move(m.Dir(by));
         return o;
     }
-    float Gap(const V3& p, const VR::PropBox& b)   // from its box, 0 = in it
-    {
-        const V3 l = PropWeight::Inverse(Pose(b.origin, b.angles)).Point(p);
-        const V3 out{ (std::max)({ b.mins.x - l.x, l.x - b.maxs.x, 0.f }), (std::max)({ b.mins.y - l.y, l.y - b.maxs.y, 0.f }),
-            (std::max)({ b.mins.z - l.z, l.z - b.maxs.z, 0.f }) };
-        return Len(out);
-    }
     vr::ETrackedControllerRole Role(int h) { return h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand; }
     const char* Name(int h) { return h == 0 ? "left" : "right"; }
     constexpr int kLogs = 200;
@@ -185,6 +178,13 @@ namespace
     }
 }
 
+float HeavyProps::Gap(const V3& p, const VR::PropBox& b)
+{
+    const V3 l = PropWeight::Inverse(Pose(b.origin, b.angles)).Point(p);
+    const V3 out{ (std::max)({ b.mins.x - l.x, l.x - b.maxs.x, 0.f }), (std::max)({ b.mins.y - l.y, l.y - b.maxs.y, 0.f }),
+        (std::max)({ b.mins.z - l.z, l.z - b.maxs.z, 0.f }) };
+    return Len(out);
+}
 int VR::HeavyPropGripped() const { return g_Gripped.load(std::memory_order_acquire); }
 
 bool VR::HeavyPropSolidFor(bool physLeft) const
@@ -522,7 +522,7 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
     else if (PhysicalGripValue(GunHandIsLeft() ? 1 : 0) < 0.2f)
         m_OffGripSpent.store(false, std::memory_order_relaxed);
     static bool s_was[2];
-    const bool pressed[2] = { leftUse, rightUse }, press[2] = { leftUse && !s_was[0], rightUse && !s_was[1] };
+    const bool pressed[2] = { leftUse, rightUse }, press[2] = { leftUse && !s_was[0] && m_SecondPassOn != 0, rightUse && !s_was[1] && m_SecondPassOn != 1 };
     s_was[0] = leftUse;
     s_was[1] = rightUse;
     const double now = Now();
@@ -912,29 +912,38 @@ void VR::StepPropWeight()
             if (H.hand[h].on)
                 hang(h, Mul(H.prop, PropWeight::Inverse(H.hand[h].Now(now))));
     }
-    const int h = carried.left ? 0 : 1;
-    if (!lifted && carried.index && !carried.flare && ok[h] && (amount > 0.01f || (g_Hang[h].asGripped && g_Hang[h].index == carried.index)))
-    {
+    // In one hand each.
+    bool used[2] = { false, false };
+    auto single = [&](const Carried& c, bool first) {
+        const int h = c.left ? 0 : 1;
+        if (!c.index || c.flare || !ok[h] || !(amount > 0.01f || (g_Hang[h].asGripped && g_Hang[h].index == c.index)))
+            return;
         Hang& g = g_Hang[h];
-        g_Hang[1 - h].index = 0;
-        if (g.index != carried.index || !g.swing.Running())
+        used[h] = true;
+        if (g.index != c.index || !g.swing.Running())
         {
-            g.index = carried.index;
+            g.index = c.index;
             g.asGripped = false;
             g.swing.Reset(room[h]);
         }
-        const M34 want = g.Want(room[h], carried.hold);
+        const M34 want = g.Want(room[h], c.hold);
         PropWeight::Load l;
-        l.kg = (std::max)(carried.weight.kg * amount, g.asGripped ? 0.15f : 0.f);   // with the weight off it still comes to the hand smoothly
-        l.centre = carried.hold.Point(carried.centre);
-        l.size = carried.size;
-        l.touch = touch;
+        l.kg = (std::max)(c.weight.kg * amount, g.asGripped ? 0.15f : 0.f);   // with the weight off it still comes to the hand smoothly
+        l.centre = c.hold.Point(c.centre);
+        l.size = c.size;
+        if (first)
+            l.touch = touch;
         const M34 at = g.swing.Step(want, l, dt);
         hang(h, at);
-        g_Most.Note(carried.index, l.kg, false, want, at);
-    }
-    else
-        g_Hang[0].index = g_Hang[1].index = 0;
+        if (first)
+            g_Most.Note(c.index, l.kg, false, want, at);
+    };
+    if (!lifted)
+        single(carried, true);
+    single(SecondNow(), false);
+    for (int h = 0; h < 2; ++h)
+        if (!used[h])
+            g_Hang[h].index = 0;
     if (!carried.index && g_Most.index)
         g_Most.Done(0);
     for (int k = 0; k < 2; ++k)

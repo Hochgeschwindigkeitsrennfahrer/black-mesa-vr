@@ -19,6 +19,8 @@ namespace HeavyProps
         V3 centre, size;     // its box, in its own frame
     };
     Carried CarriedNow();
+    Carried SecondNow();     // the one in the other hand, moved by the mod (vr_second_prop.cpp)
+    float Gap(const V3& p, const VR::PropBox& b);   // from its box, 0 = in it
     // What the other hand or its weapon does to the prop (vr_held_touch.cpp), a blow once. VR::m_ControllerMutex held.
     PropWeight::Touch TakeTouch();
     M34 Pose(const Vector& origin, const QAngle& angles);

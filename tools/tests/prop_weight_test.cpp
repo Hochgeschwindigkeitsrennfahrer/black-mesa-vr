@@ -95,6 +95,7 @@ int main(int argc, char** argv)
     Check(kg("models/props_junk/taco.mdl", 30.f, { 2, 6, 4 }).kg < 0.5f, "taco, 30 kg in the game", kg("taco.mdl", 30.f, { 2, 6, 4 }).kg);
     Check(kg("models/props_blackmesa/barrel01.mdl", 30.f, { 30, 30, 46 }).hands == 2, "barrel: both hands", 2.f);
     Check(kg("models/props_generic/crate_48x48.mdl", 20.f, { 49, 49, 48 }).hands == 2, "large crate: both hands", 2.f);
+    Check(kg("models/props_generic/bm_supplycrate01.mdl", 20.f, { 47, 45, 27 }).hands == 1, "supply crate: one hand", 1.f);
     Check(kg("models/props_junk/cardboardbox04.mdl", 3.f, { 25, 19, 12 }).hands == 2, "large cardboard box: both hands", 2.f);
     Check(kg("models/props_junk/cardboardbox01b.mdl", 1.f, { 14, 10, 11 }).hands == 1, "small cardboard box: one hand", 1.f);
     Check(kg("models/props_junk/popcan01a.mdl", 1.f, { 4, 4, 7 }).kg < 0.5f, "can", kg("popcan01a", 1.f, { 4, 4, 7 }).kg);

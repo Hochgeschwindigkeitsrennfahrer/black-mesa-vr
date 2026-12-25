@@ -990,6 +990,9 @@ bool VR::TryGetThrowOrigin(Vector& out)
     return true;
 }
 
+// Row "Throw strength": the hand's speed -> what it throws leaves with.
+float VR::ThrowSpeedScale() { return (2.f / 3.f) * std::max(0.1f, bmvr::g_ThrowScale); }
+
 bool VR::TryGetThrowVelocity(Vector& out, bool atRelease)
 {
     constexpr double kBeforeReleaseSec = 0.15;
@@ -1354,7 +1357,7 @@ bool VR::TryGetThrowVelocity(Vector& out, bool atRelease)
     float s = 0.f, c = 1.f;
     SinCos(DEG2RAD(m_RotationOffsetY.load(std::memory_order_acquire)), &s, &c);
     Vector world(best.x * c - best.y * s, best.x * s + best.y * c, best.z);
-    world *= (2.f / 3.f) * std::max(0.1f, bmvr::g_ThrowScale);
+    world *= ThrowSpeedScale();
     const float speed = world.Length();
     diag.uncapped = speed;
     if (speed > 0.f)

@@ -1339,7 +1339,7 @@ namespace
         // all at the pose the gloves are drawn with (user 2026-12-07: the
         // flare fire trailed the hand by a frame). Only while carrying.
         if (Hooks::m_VR && Hooks::m_VR->m_IsVREnabled && Hooks::m_VR->IsGameplayEligible()
-            && Hooks::m_VR->CarriedPropClientEntity())
+            && (Hooks::m_VR->CarriedPropClientEntity() || Hooks::m_VR->SecondPropHand() >= 0))
         {
             static bool s_logged = false;
             if (!s_logged)
@@ -14605,6 +14605,7 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
+    void SnapPropInHand(bool second, bool frameStart);
     void SnapCarriedProp(bool frameStart)
     {
         if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
@@ -14613,11 +14614,17 @@ namespace
             Hooks::m_VR->HeavyPropFrameStart();
         if (frameStart)
             Hooks::m_VR->CarryCollectGrip([](void* e) { InvalidateBoneCache(static_cast<C_BaseEntity*>(e)); });
+        SnapPropInHand(true, frameStart);
+        SnapPropInHand(false, frameStart);
+    }
+
+    void SnapPropInHand(bool second, bool frameStart)
+    {
         int index = 0;
         Vector o{};
         QAngle a{};
         float scale = 0.f;
-        if (!Hooks::m_VR->PhysicalCarryDrawPose(index, o, a, scale))
+        if (!Hooks::m_VR->CarryDrawPoseOf(second, index, o, a, scale))
             return;
         C_BaseEntity* ent = Hooks::m_Game->GetClientEntity(index);
         if (!ent)
@@ -14632,10 +14639,10 @@ namespace
                     o += moved;
             }
         }
-        static int s_loggedIndex = 0;
-        if (s_loggedIndex != index)
+        static int s_logged[2] = {};
+        if (s_logged[second ? 1 : 0] != index)
         {
-            s_loggedIndex = index;
+            s_logged[second ? 1 : 0] = index;
             Vector was{};
             BMVR_TRY { was = *reinterpret_cast<const Vector*>(reinterpret_cast<const char*>(ent) + Offsets::kCBaseEntity_AbsOrigin); }
             __except (EXCEPTION_EXECUTE_HANDLER) { was = o; }
@@ -14664,6 +14671,12 @@ namespace
         const float origin3[3] = { o.x, o.y, o.z };
         const float angles3[3] = { a.x, a.y, a.z };
         CallSetAbsOriginAngles(ent, origin3, angles3);
+        if (second)
+        {
+            if (!frameStart)
+                InvalidateBoneCache(ent);
+            return;
+        }
         // Frame-start pose vs this frame's eye pose (log, per 2 s): how far
         // the bones built at frame start were off the drawn gloves.
         static Vector s_startO{};
@@ -18065,6 +18078,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         MountedGun::ServerTick(m_Game, serverPlayer, m_VR->HoldsMountedGun());
         m_VR->HeavyPropServerTick(serverPlayer, hkPlayerUse.fOriginal);
         m_VR->PhysicalCarryServerTick(serverPlayer);
+        m_VR->SecondCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();
         m_VR->PhysicalButtonServerTick(serverPlayer);
         // An item taken by pointing (vr_pickup.cpp): its own touch, on the player.

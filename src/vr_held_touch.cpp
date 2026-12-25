@@ -88,7 +88,7 @@ PropWeight::Touch HeavyProps::TakeTouch()
 
 bool VR::HeldPropSolidFor(bool physLeft) const
 {
-    return g_Held.client && g_Held.left != physLeft && !HeavyPropInHand(physLeft);
+    return g_Held.client && g_Held.left != physLeft && !HeavyPropInHand(physLeft) && SecondPropHand() < 0;   // a prop in each hand: they pass
 }
 
 bool VR::HeldPropTouched() const

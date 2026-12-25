@@ -556,6 +556,8 @@ void VR::UpdatePickupTargets(const Vector& body)
     QAngle ang[2]{};
     bool valid[2]{};
     bool eligible[2]{};
+    const int second = SecondPropHand();   // that hand is full too
+    bool carryFor[2]{};
     bool carryOk = !CarriedPropClientEntity();   // nothing carried: a prop may be lit
     const bool base = bmvr::PickupGrabOn() && m_IsVREnabled && m_ControllerPoseValid && m_Game
         && m_Game->m_EngineTrace && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
@@ -578,7 +580,9 @@ void VR::UpdatePickupTargets(const Vector& body)
         }
         head = GetViewOrigin(body);
         const bool holding = m_GrabLatched;
-        carryOk = carryOk && !holding && !m_GrabUseEntityHeld;
+        carryOk = (carryOk && !holding && !m_GrabUseEntityHeld);
+        for (int s = 0; s < 2; ++s)
+            carryFor[s] = carryOk || HandMayTakeSecond((s == 0) != bmvr::g_LeftHanded ? 0 : 1);   // or one in the other hand only
         eligible[0] = base && valid[0] && !m_TwoHandActive && !satchel && !(holding && m_GrabHandLeft != bmvr::g_LeftHanded);
         eligible[1] = base && valid[1] && (m_EmptyHands || !m_HasHeldWeapon) && !(holding && m_GrabHandLeft == bmvr::g_LeftHanded);
     }
@@ -598,7 +602,7 @@ void VR::UpdatePickupTargets(const Vector& body)
     float nearness[2]{};
     for (int s = 0; s < 2; ++s)
     {
-        if (!eligible[s] || flying[s])
+        if (!eligible[s] || flying[s] || second == ((s == 0) != bmvr::g_LeftHanded ? 0 : 1))
             continue;
         Vector f{};
         QAngle::AngleVectors(ang[s], &f, nullptr, nullptr);
@@ -614,7 +618,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         int nb = 0;
         for (const PickupCand& c : m_PickupCands)
         {
-            if (c.carry && !carryOk)
+            if (c.carry && !carryFor[s])
                 continue;
             if (c.index == suppressIndex && now - suppressMs < kSuppressMs)
                 continue;   // just taken with Use

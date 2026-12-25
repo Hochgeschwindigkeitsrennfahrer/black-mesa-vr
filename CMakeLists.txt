@@ -60,6 +60,7 @@ set(BMVR_SOURCES
   src/vr_prop_weight.cpp
   src/vr_heavy_props.cpp
   src/vr_held_touch.cpp
+  src/vr_second_prop.cpp
   src/vr_carry_weapon.cpp
   src/vr_body_radius.cpp
   src/vr_prop_push.cpp

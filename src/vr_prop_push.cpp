@@ -324,7 +324,8 @@ void VR::RefreshNearbyEntities(const Vector& body)
         const float pickupScan = std::max(kPickupScanRadius, PickupReach() * 1.5f + 32.f);
         const int self = m_Game->m_EngineClient->GetLocalPlayer();
         const int hi = std::min(m_Game->m_ClientEntityList->GetHighestEntityIndex(), 8191);
-        const void* letGo = LetGoPropInHand();
+        const void* letGo[2] = { LetGoPropInHand(0), LetGoPropInHand(1) };
+        const void* second = SecondPropClientEntity();   // moved by its hand, no prop to push
         // Which entities are near is looked up for an eighth of them each frame (all after a jump); only those are
         // read below, every frame. The margin: how far something can come in that time.
         static std::vector<unsigned char> s_near;
@@ -358,7 +359,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
             if (!s_near[e] || e == self)
                 continue;
             const void* ent = m_Game->m_ClientEntityList->GetClientEntity(e);
-            if (!ent || ent == carried)
+            if (!ent || ent == carried || ent == second)
                 continue;
             Vector origin{};
             unsigned char moveType = 0;
@@ -431,7 +432,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
                     m_PickupCands.push_back(c);
                 }
             }
-            if (propNear && f.phys > 0 && !f.grenade && ent != letGo)
+            if (propNear && f.phys > 0 && !f.grenade && ent != letGo[0] && ent != letGo[1])
             {
                 void* phys = nullptr;
                 if (!ReadAt(server, f.phys, phys) || !phys || !VrPhys::IsMoveable(phys))
@@ -473,10 +474,10 @@ void VR::RefreshNearbyEntities(const Vector& body)
 // 2026-12-20, a dropped flare; a prop let go by a hand inside it). Once
 // both hands are clear of it (or after kLetGoMaxSec) it is a prop again:
 // a thrown one can be knocked in the air.
-const void* VR::LetGoPropInHand()
+const void* VR::LetGoPropInHand(int which)
 {
     double age = 0.0;
-    const int index = LetGoPropIndex(age);
+    const int index = LetGoPropIndex(which, age);
     if (index <= 0)
         return nullptr;
     C_BaseEntity* ent = m_Game->GetClientEntity(index);
@@ -1199,6 +1200,7 @@ void VR::TickPropWatch()
         std::lock_guard<std::mutex> lock(m_PushPropsMutex);
         props = m_PushProps;
     }
+    props.erase(std::remove_if(props.begin(), props.end(), [](const PushProp& p) { return p.held; }), props.end());   // the carried one: no body in it
     std::sort(props.begin(), props.end(), [&](const PushProp& x, const PushProp& y) {
         return (x.centre - at).LengthSqr() < (y.centre - at).LengthSqr(); });
     for (size_t i = 0; i < props.size() && i < 6; ++i)

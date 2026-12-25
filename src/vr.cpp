@@ -8359,6 +8359,7 @@ void VR::ProcessInput()
         }
         {
             bool leftFree = leftUse, rightFree = rightUse;
+            UpdateSecondProp(leftFree, rightFree);
             if (!UpdateHeavyProps(leftFree, rightFree))
                 UpdateUseGrab(buttons, leftFree, rightFree);
         }
@@ -12190,7 +12191,7 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
             if (!pressed[s])
                 s_pickLock[s] = false;
             else if (!s_was[s] && !(m_GrabLatched && m_UseWasHeld && m_GrabHandLeft == (s == 0))   // that hand has a prop already (vr_heavy_props.cpp)
-                && PickupOnUsePress(s == 0))
+                && m_SecondPassOn != s && PickupOnUsePress(s == 0))
                 s_pickLock[s] = true;
             s_was[s] = pressed[s];
         }
@@ -12303,6 +12304,8 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
 
     if (useHeld)
     {
+        if (!m_UseWasHeld)
+            m_UseDropRetries = 0;   // pressed again before the drop went through: quick presses used the tries up, the prop stayed
         m_UseDropGapUntilMs = 0.0;
         m_UseDropPulseUntilMs = 0.0;
         m_UseDropClassifyUntilMs = 0.0;
@@ -16219,6 +16222,10 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
                     aimLeftHand ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT].displayTime;
             RecordThrowPose(throwHand.pos, poseNs);
         }
+        // The second prop's hand (vr_second_prop.cpp).
+        if (const int second = SecondPropHand(); second >= 0 && (second == 0 ? physLeft : physRight).valid)
+            NoteSecondPropHand((second == 0 ? physLeft : physRight).pos, m_OpenXrHelperBridgeActive
+                ? m_OpenXrLastInputState.controllerPoses[second == 0 ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT].displayTime : 0);
     }
     for (int h = 0; h < 2; ++h)
     {

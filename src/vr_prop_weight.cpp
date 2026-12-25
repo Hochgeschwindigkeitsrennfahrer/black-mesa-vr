@@ -41,7 +41,7 @@ namespace PropWeight
             { "cardboard_box", 5.f, 0 }, { "cardboard_48", 9.f, 2 }, { "cardboard_64", 9.f, 2 }, { "cardboard_32", 6.f, 2 }, { "cardboard_open", 5.f, 2 },
             { "plasticcrate", 2.5f, 1 }, { "plasticbasket", 1.f, 1 }, { "box01a", .4f, 1 }, { "bogroll", .15f, 1 },
             { "missile_crate_lid", 7.f, 0 }, { "missile_crate", 24.f, 2 }, { "storagetrunk", 14.f, 2 }, { "hardcase", 4.f, 1 }, { "ammobox", 9.f, 1 },
-            { "smalltoolbox", 7.f, 1 }, { "supplycrate01a_lid", 5.f, 0 }, { "securitycrate01a_lid", 5.f, 0 }, { "supplycrate", 16.f, 2 }, { "securitycrate", 16.f, 2 },
+            { "smalltoolbox", 7.f, 1 }, { "supplycrate01a_lid", 5.f, 0 }, { "securitycrate01a_lid", 5.f, 0 }, { "supplycrate", 8.f, 1 } /* carried and thrown with one hand (user 2026-12-25) */, { "securitycrate", 16.f, 2 },
             // barrels, tanks, cans
             { "rumpled", 16.f, 2 }, { "barrel01_explosive", 26.f, 2 }, { "oildrum001_explosive", 26.f, 2 }, { "int_barrel", 20.f, 2 }, { "barrel", 18.f, 2 }, { "oildrum", 18.f, 2 },
             { "nitrogentank_xl", 34.f, 2 }, { "nitrogentank", 24.f, 2 }, { "chloride_tank", 20.f, 2 }, { "gascanister", 11.f, 1 }, { "petrolcan", 7.f, 1 }, { "gascan", 7.f, 1 },
