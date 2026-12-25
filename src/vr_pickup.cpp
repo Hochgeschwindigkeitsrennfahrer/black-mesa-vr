@@ -723,7 +723,8 @@ bool VR::PickupOnUsePress(bool left)
 {
     if (!bmvr::PickupGrabOn())
         return false;
-    int s = left ? 0 : 1;
+    const bool off = left != bmvr::g_LeftHanded;   // the targets are by role: [0] off, [1] gun hand
+    int s = off ? 0 : 1;
     int index = m_PickupTarget[s].load(std::memory_order_acquire);
     // Use pressed on the hand that points at nothing: the item the other one lit (what glows can be taken).
     if (!index && !m_PickupTargetCarry[1 - s].load(std::memory_order_relaxed))
@@ -745,7 +746,7 @@ bool VR::PickupOnUsePress(bool left)
         m_CarryRequestSeq.fetch_add(1, std::memory_order_acq_rel);
         static int s_logs;
         if (s_logs++ < 40)
-            Game::logMsg("Pickup by pointing: Use pressed on the lit prop (entity %d, %s hand)", index, left ? "off" : "gun");
+            Game::logMsg("Pickup by pointing: Use pressed on the lit prop (entity %d, %s hand)", index, off ? "off" : "gun");
         return false;
     }
     PickupFlight f;
@@ -777,7 +778,7 @@ bool VR::PickupOnUsePress(bool left)
     static int s_logs;
     if (s_logs++ < 40)
         Game::logMsg("Pickup: entity %d (%s) flies to the %s hand, %.0f u in %.0f ms%s", index, cls, s == 0 ? "off" : "gun",
-            (f.to - f.from).Length(), f.durMs, (s == 0) == left ? "" : ", Use pressed on the other hand");
+            (f.to - f.from).Length(), f.durMs, (s == 0) == off ? "" : ", Use pressed on the other hand");
     std::lock_guard<std::mutex> lock(m_PickupMutex);
     m_PickupFlight[s] = f;
     m_PickupFlightEnt[s].store(index, std::memory_order_release);
