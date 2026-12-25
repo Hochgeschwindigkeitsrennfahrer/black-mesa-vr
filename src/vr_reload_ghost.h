@@ -33,6 +33,11 @@ namespace ReloadGhost
                        // the MP5's (same 9 mm), drawn solid brass (vr_hands.cpp)
         kCount,
     };
+    // Meshes: the running game's parts, then the same parts of Juniez's
+    // Classic Weapons Pack (Workshop 2332773947), if it is installed: its guns
+    // have other shapes, so Black Mesa's parts never fitted them.
+    constexpr int kMeshCount = kCount * 2;
+    constexpr int MeshOf(int part, bool pack) { return pack ? part + kCount : part; }
     constexpr int kMaxBones = 3;
 
     struct PartDef
@@ -43,8 +48,11 @@ namespace ReloadGhost
         // Also take the triangles of the bones' descendants (magazine rounds,
         // crossbow bolts), placed in the bind pose relative to their ancestor.
         bool withChildren;
+        // Only the triangles beyond this x in the first bone's frame (the
+        // pack's crossbow: the knob, not the carriage it is part of).
+        float minX = -1e9f;
     };
-    const PartDef& Def(int part);
+    const PartDef& Def(int mesh);
 
     // Bone code -> glove draw. g_Ms = GetTickCount of the last publish
     // (0 = never); a stale publish (no gun drawn) hides the guide.
@@ -52,6 +60,7 @@ namespace ReloadGhost
     extern std::atomic<float> g_Bones[kMaxBones][12]; // bone-to-world 3x4 rows, as drawn
     extern std::atomic<float> g_Near;                 // 0..1: the hand is at the part
     extern std::atomic<unsigned> g_Ms;
+    extern std::atomic<bool> g_PackGun;               // the drawn gun is the weapon pack's (hooks.cpp)
     extern std::atomic<unsigned> g_SinceMs;           // when this part started showing (fade-in)
 
     // Guides only show once the player has tried to use an empty weapon
@@ -90,6 +99,7 @@ namespace ReloadGhost
     struct GhostFrame
     {
         int part = kNone;
+        int mesh = kNone;                             // MeshOf(part, ...)
         float bones[kMaxBones][12]{};
         float nearness = 0.f;
         unsigned sinceMs = 0;

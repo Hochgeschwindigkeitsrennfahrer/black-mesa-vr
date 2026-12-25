@@ -43,12 +43,6 @@ namespace BmHands
         int skinLoops = 0, clothLoops = 0, rejected = 0;
     };
     bool GunArmCaps(Variant variant, int side, ArmCaps& out);
-    // Juniez's Classic Weapons Pack (MagReload::g_GunArmsClassic): the cap of
-    // its glove's open cuff (vr_classic_cuff.h), skinned like that ring to
-    // joint 0 (wrist) and joint 3 (HEV_Forearm, published in that slot).
-    // which: 0 left, 1 right, 2 right of its .357 (rigid on the wrist). In
-    // out.cloth; draw as GunArmCaps.
-    bool ClassicCuffCaps(int which, ArmCaps& out);
     // The darkest spot of an arms material's texture (materials/models/weapons/
     // v_hand/<material>.vtf of the running mod, then Black Mesa's): the inside
     // of a cut sleeve (vr_arm_clip.h DarkTexelFn). Read once per material.

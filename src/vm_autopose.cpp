@@ -364,7 +364,7 @@ bool Measure(const uint8_t* hdr, size_t len, IdlePose& out, const char** whyNot)
 
     // Barrel attachment.
     const int nAtt = r.i32(240), attIdx = r.i32(244);
-    static const char* const kAttachments[] = { "muzzle", "bolt_spawn" };
+    static const char* const kAttachments[] = { "muzzle", "bolt_spawn", "fire01" };
     for (const char* want : kAttachments)
     {
         for (int k = 0; k < nAtt && k < 256 && !out.attachment[0]; ++k)
@@ -435,8 +435,8 @@ namespace
         { "shotgun", 1709031184, "muzzle", 3.347f, 2.016f, true, { 9.575f, -8.548f, -11.241f } },
         { "crossbow", 1851878852, "bolt_spawn", 3.792f, -0.582f, true, { 11.908f, -11.497f, -13.173f } },
         { "rpg", -1785189871, "muzzle", 2.987f, 0.000f, true, { 12.533f, -12.072f, -8.107f } },
-        { "gauss", 1847955252, "", 0.000f, 0.000f, true, { 13.555f, -12.428f, -17.828f } },
-        { "gluon", -1941257158, "", 0.000f, 0.000f, true, { 23.496f, -29.963f, -17.627f } },
+        { "gauss", 1847955252, "fire01", 8.790f, 5.380f, true, { 13.555f, -12.428f, -17.828f } },
+        { "gluon", -1941257158, "fire01", 0.980f, 0.010f, true, { 23.496f, -29.963f, -17.627f } },
         { "hgun", 455268085, "muzzle", 6.691f, 12.532f, true, { 29.442f, -13.974f, -33.373f } },
         { "crowbar", 1357021329, "", 0.000f, 0.000f, true, { 14.864f, -8.355f, -10.925f } },
     };
@@ -497,23 +497,13 @@ Delta Correction(const char* weaponKey, const IdlePose& mod)
     if ((ref->hasFist && mod.hasFist) || grip)
     {
         d.position = true;
-        // Where the mod's fist lands after the angle correction (turned about
-        // the model origin: yaw about z, then pitch about the turned y).
+        // No turn of the fist here: the offsets are applied along the gun's
+        // own, already turned axes (VR::GetRecommendedViewmodelAbsPos), so
+        // the fist stays at the controller whatever the angle correction.
+        // Turning it first moved the pack's .357 (5 deg) 3 cm sideways.
         const float* mf = grip ? modGrip : mod.fist;
         const float* rf = grip ? refGrip : ref->fist;
-        float f[3] = { mf[0], mf[1], mf[2] };
-        if (d.angle && d.angleInRange)
-        {
-            const float cy = std::cos(yaw / 57.2957795f), sy = std::sin(yaw / 57.2957795f);
-            const float x = f[0] * cy - f[1] * sy, y = f[0] * sy + f[1] * cy;
-            f[0] = x;
-            f[1] = y;
-            const float cp = std::cos(pitch / 57.2957795f), sp = std::sin(pitch / 57.2957795f);
-            const float x2 = f[0] * cp - f[2] * sp, z2 = f[0] * sp + f[2] * cp;
-            f[0] = x2;
-            f[2] = z2;
-        }
-        const float mx = rf[0] - f[0], my = rf[1] - f[1], mz = rf[2] - f[2];
+        const float mx = rf[0] - mf[0], my = rf[1] - mf[1], mz = rf[2] - mf[2];
         d.positionInRange = std::fabs(mx) <= kMaxMoveUnits && std::fabs(my) <= kMaxMoveUnits
             && std::fabs(mz) <= kMaxMoveUnits;
         // + ox pulls back, + oy moves left, + oz moves down; the gun's offset

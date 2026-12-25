@@ -24,7 +24,7 @@ from mdl_anim import Model, mul, _cstr  # noqa: E402
 WEAPONS = [('glock', 'v_glock'), ('357', 'v_357'), ('mp5', 'v_mp5'), ('shotgun', 'v_shotgun'),
            ('crossbow', 'v_crossbow'), ('rpg', 'v_rpg'), ('gauss', 'v_gauss'), ('gluon', 'v_egon'),
            ('hgun', 'v_hgun'), ('crowbar', 'v_crowbar')]
-ATTACHMENTS = ('muzzle', 'bolt_spawn')
+ATTACHMENTS = ('muzzle', 'bolt_spawn', 'fire01')
 FIST = ('r_wrist', 'r_middle1', 'r_middle2', 'r_middle3')
 
 

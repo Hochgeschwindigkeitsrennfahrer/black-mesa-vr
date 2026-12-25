@@ -122,9 +122,9 @@ namespace bmvr
                     if (IEq(rest, "Forearm"))
                         fore[s] = i;
                 }
-                else if (IEq(n, "SCI_Hand_Forearm_L") || IEq(n, "gman_arms_l"))
+                else if (IEq(n, "SCI_Hand_Forearm_L") || IEq(n, "gman_arms_l") || IEq(n, "HEV_Forearm_L"))
                     s = 0;
-                else if (IEq(n, "SCI_Hand_Forearm_R") || IEq(n, "gman_arms_r"))
+                else if (IEq(n, "SCI_Hand_Forearm_R") || IEq(n, "gman_arms_r") || IEq(n, "HEV_Forearm_R"))
                     s = 1;
                 if (s >= 0 && rest == n)
                     rig.part[i] = kFore;
@@ -640,25 +640,36 @@ namespace bmvr
                     // starts at its foremost forearm vertex.
                     int sleeve = -1;
                     float start = 0.f, reach = 0.f;
-                    for (int m = 0; m < nMesh; ++m)
-                    {
-                        float lo = 1e9f, hi = -1e9f;
-                        for (const Group& g : meshes[m].groups)
-                            for (int j = 0; j < g.nIndices; ++j)
-                            {
-                                const Vert v = c.Get(SlotVert(meshes[m], g, U16(g.indices + j * 2)));
-                                if (c.PartOf(v, s) != kFore)
-                                    continue;
-                                const float x = c.Ax(v, s);
-                                lo = std::min(lo, x);
-                                hi = std::max(hi, x);
-                            }
-                        if (hi > lo && hi > reach)
+                    auto findSleeve = [&](uint8_t part, float from) {
+                        for (int m = 0; m < nMesh; ++m)
                         {
-                            sleeve = m;
-                            start = lo;
-                            reach = hi;
+                            float lo = 1e9f, hi = -1e9f;
+                            for (const Group& g : meshes[m].groups)
+                                for (int j = 0; j < g.nIndices; ++j)
+                                {
+                                    const Vert v = c.Get(SlotVert(meshes[m], g, U16(g.indices + j * 2)));
+                                    const float x = c.Ax(v, s);
+                                    if (c.PartOf(v, s) != part || x < from)
+                                        continue;
+                                    lo = std::min(lo, x);
+                                    hi = std::max(hi, x);
+                                }
+                            if (hi > lo && hi > reach)
+                            {
+                                sleeve = m;
+                                start = lo;
+                                reach = hi;
+                            }
                         }
+                    };
+                    findSleeve(kFore, -1e9f);
+                    // An arm skinned to its wrist alone (Classic Weapons Pack
+                    // .357, right armour): what of it lies behind the wrist.
+                    if (sleeve < 0)
+                    {
+                        findSleeve(kHand, 0.f);
+                        if (reach < 6.f)
+                            sleeve = -1;    // just a hand
                     }
                     // Arm vertices far in front of their wrist: the mesh was not
                     // bound to this pose, lengths along it mean nothing.

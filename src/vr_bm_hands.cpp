@@ -8,7 +8,6 @@
 #include "bmvr_flags.h"
 #include "bmvr_gamefiles.h"
 #include "game.h"
-#include "vr_classic_cuff.h"
 #include "vr_reload_ghost.h"
 
 #include <Windows.h>
@@ -930,15 +929,46 @@ namespace
         bool ok = false;
         VrHandMeshAsset asset;
     };
-    GhostCache g_Ghost[ReloadGhost::kCount];
+    GhostCache g_Ghost[ReloadGhost::kMeshCount];
     Vpk g_GhostVpk;
     bool g_GhostVpkTried = false, g_GhostVpkOk = false;
+    Vpk g_PackVpk;
+    bool g_PackVpkTried = false, g_PackVpkOk = false;
+
+    // The vpk of Juniez's Classic Weapons Pack: subscribed on the Workshop
+    // (steamapps/workshop/content/362890/2332773947 beside common/), else put
+    // into bms/custom by hand.
+    bool OpenPackVpk()
+    {
+        if (g_PackVpkTried)
+            return g_PackVpkOk;
+        g_PackVpkTried = true;
+        const std::filesystem::path places[] = {
+            GameDir().parent_path().parent_path().parent_path() / "workshop" / "content" / "362890" / "2332773947",
+            GameDir() / "custom" };
+        for (const auto& place : places)
+        {
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it(place, ec), end; !ec && it != end; it.increment(ec))
+            {
+                if (_stricmp(it->path().extension().string().c_str(), ".vpk") != 0)
+                    continue;
+                Vpk v;
+                if (v.Open(it->path()) && v.entries.count("models/weapons/v_glock_classic.mdl"))
+                {
+                    g_PackVpk = std::move(v);
+                    return g_PackVpkOk = true;
+                }
+            }
+        }
+        return false;
+    }
 }
 
 bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
 {
     std::lock_guard<std::mutex> lock(g_Mutex);
-    if (part < 0 || part >= ReloadGhost::kCount)
+    if (part < 0 || part >= ReloadGhost::kMeshCount)
     {
         error = "bad part";
         return false;
@@ -967,15 +997,21 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
     // Its folder is the running game's (the Workshop copy is not Black
     // Mesa\bshift, and the two can be different versions).
     const bool blueShift = bmvr::IsBlueShift();
+    const bool pack = part >= ReloadGhost::kCount;
+    if (pack && !OpenPackVpk())
+    {
+        error = "weapon pack not installed";
+        return false;
+    }
     const std::filesystem::path vpkPath = blueShift
         ? std::filesystem::path(bmvr::GameDirPath()) / "bshift_models_dir.vpk"
         : GameDir() / "bms_models_dir.vpk";
-    if (!g_GhostVpkTried)
+    if (!pack && !g_GhostVpkTried)
     {
         g_GhostVpkTried = true;
         g_GhostVpkOk = g_GhostVpk.Open(vpkPath);
     }
-    if (!g_GhostVpkOk)
+    if (!pack && !g_GhostVpkOk)
     {
         error = blueShift ? "cannot open bshift_models_dir.vpk" : "cannot open bms_models_dir.vpk";
         Game::logMsg("Reload guide %s: %s", def.name, error.c_str());
@@ -985,8 +1021,9 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
     const size_t dot = base.rfind(".mdl");
     if (dot != std::string::npos)
         base.resize(dot);
+    const Vpk& vpk = pack ? g_PackVpk : g_GhostVpk;
     Bytes mdl, vvd, vtx;
-    if (!g_GhostVpk.Get(base + ".mdl", mdl) || !g_GhostVpk.Get(base + ".vvd", vvd) || !g_GhostVpk.Get(base + ".dx90.vtx", vtx))
+    if (!vpk.Get(base + ".mdl", mdl) || !vpk.Get(base + ".vvd", vvd) || !vpk.Get(base + ".dx90.vtx", vtx))
     {
         error = "model files missing: " + base;
         Game::logMsg("Reload guide %s: %s", def.name, error.c_str());
@@ -1019,6 +1056,14 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
     V3 lo{ 1e9f, 1e9f, 1e9f }, hi{ -1e9f, -1e9f, -1e9f };
     for (const auto& t : model.tris)
     {
+        if (def.minX > -1e8f)
+        {
+            bool beyond = true;
+            for (int k = 0; k < 3; ++k)
+                beyond = beyond && XformP(toBone[0], model.verts[t[k]].pos).x > def.minX;
+            if (!beyond)
+                continue;
+        }
         std::uint16_t idx[3];
         bool ok = true;
         for (int k = 0; k < 3 && ok; ++k)
@@ -1344,6 +1389,14 @@ namespace
     {
         struct Entry { bool ok = false; float uv[2]{}; };
         static std::map<std::string, Entry> s_known;
+        // Juniez's Classic Weapons Pack gloves (ld_hands_diffuse.vtf, both
+        // materials): its darkest 32 px, found from the texture.
+        if (_strnicmp(material.c_str(), "ld_hands", 8) == 0)
+        {
+            uv[0] = 0.8203f;
+            uv[1] = 0.1406f;
+            return true;
+        }
         const auto it = s_known.find(material);
         if (it != s_known.end())
         {
@@ -1772,112 +1825,6 @@ bool BmHands::GunArmCaps(Variant variant, int side, ArmCaps& out)
     if (g_ArmCapsState[vi][side] != 1)
         return false;
     out = g_ArmCaps[vi][side];
-    return true;
-}
-
-bool BmHands::ClassicCuffCaps(int which, ArmCaps& out)
-{
-    out = ArmCaps{};
-    if (which < 0 || which > 2)
-        return false;
-    const int side = which == 0 ? 0 : 1;
-    const ClassicCuff::Side& cs = ClassicCuff::kSides[side];
-    const bool rigid = which == 2;
-    // Inverse binds: joint 0 the wrist, joint 3 HEV_Forearm (g_GunArmsClassic).
-    auto invert = [](const float* m, float* o) {
-        const float a = m[0], b = m[1], c = m[2], d = m[4], e = m[5], f = m[6], g = m[8], h = m[9], i = m[10];
-        const float A = e * i - f * h, B = f * g - d * i, C = d * h - e * g;
-        const float det = a * A + b * B + c * C;
-        if (std::fabs(det) < 1e-8f)
-            return false;
-        const float r[9] = { A / det, (c * h - b * i) / det, (b * f - c * e) / det,
-                             B / det, (a * i - c * g) / det, (c * d - a * f) / det,
-                             C / det, (b * g - a * h) / det, (a * e - b * d) / det };
-        for (int row = 0; row < 3; ++row)
-        {
-            o[row * 4 + 0] = r[row * 3 + 0];
-            o[row * 4 + 1] = r[row * 3 + 1];
-            o[row * 4 + 2] = r[row * 3 + 2];
-            o[row * 4 + 3] = -(r[row * 3 + 0] * m[3] + r[row * 3 + 1] * m[7] + r[row * 3 + 2] * m[11]);
-        }
-        return true;
-    };
-    for (int j = 0; j < kArmCapBoneCount; ++j)
-        for (int k = 0; k < 12; ++k)
-            out.invBind[j][k] = (k % 5 == 0) ? 1.f : 0.f;
-    if (!invert(cs.wristBind, out.invBind[0]) || !invert(cs.hevBind, out.invBind[3]))
-        return false;
-    const float ww = rigid ? 1.f : cs.wristWeight;
-    auto weigh = [&](VrHandVertex& v) {
-        v.joints[0] = 0;
-        v.weights[0] = ww;
-        if (ww < 1.f)
-        {
-            v.joints[1] = 3;
-            v.weights[1] = 1.f - ww;
-        }
-    };
-    constexpr int n = ClassicCuff::kRing;
-    float c[3]{};
-    for (int i = 0; i < n; ++i)
-        for (int k = 0; k < 3; ++k)
-            c[k] += cs.ring[i][k] / n;
-    // Normal: the ring's plane, facing away from the hand (the wrist bone's
-    // origin lies on the hand's side of the cuff).
-    float nrm[3]{};
-    for (int i = 0; i < n; ++i)
-    {
-        const float* a = cs.ring[i];
-        const float* b = cs.ring[(i + 1) % n];
-        const float u[3] = { a[0] - c[0], a[1] - c[1], a[2] - c[2] };
-        const float w[3] = { b[0] - c[0], b[1] - c[1], b[2] - c[2] };
-        nrm[0] += u[1] * w[2] - u[2] * w[1];
-        nrm[1] += u[2] * w[0] - u[0] * w[2];
-        nrm[2] += u[0] * w[1] - u[1] * w[0];
-    }
-    const float out3[3] = { c[0] - cs.wristBind[3], c[1] - cs.wristBind[7], c[2] - cs.wristBind[11] };
-    if (nrm[0] * out3[0] + nrm[1] * out3[1] + nrm[2] * out3[2] < 0.f)
-        for (float& x : nrm)
-            x = -x;
-    const float nl = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
-    if (nl < 1e-6f)
-        return false;
-    VrHandMeshAsset& cap = out.cloth;
-    for (int i = 0; i <= n; ++i)
-    {
-        VrHandVertex v{};
-        const float* p = i < n ? cs.ring[i] : c;
-        for (int k = 0; k < 3; ++k)
-        {
-            v.position[k] = p[k];
-            v.normal[k] = nrm[k] / nl;
-        }
-        v.uv[0] = 0.5f / 16.f;
-        v.uv[1] = 0.5f;
-        weigh(v);
-        cap.vertices.push_back(v);
-    }
-    // Both windings: seen from the forearm side and from inside the glove.
-    for (int i = 0; i < n; ++i)
-    {
-        const std::uint16_t a = static_cast<std::uint16_t>(i), b = static_cast<std::uint16_t>((i + 1) % n), ci = n;
-        cap.indices.insert(cap.indices.end(), { b, a, ci, a, b, ci });
-    }
-    cap.jointNames.assign(kArmCapBones[side], kArmCapBones[side] + kArmCapBoneCount);
-    cap.jointParents.assign(kArmCapBoneCount, -1);
-    cap.bindMatrices.resize(kArmCapBoneCount);
-    cap.inverseBindMatrices.resize(kArmCapBoneCount);
-    for (int j = 0; j < kArmCapBoneCount; ++j)
-        for (int k = 0; k < 4; ++k)
-        {
-            cap.bindMatrices[j].m[k * 5] = 1.f;
-            cap.inverseBindMatrices[j].m[k * 5] = 1.f;
-        }
-    // The inside of the glove: dark, as Black Mesa's cuff caps.
-    PaletteBmp(cap.baseColorTextureBytes, { { 34.f, 32.f, 30.f } });
-    cap.sourcePath = std::string("classic:cuff_cap_") + (which == 0 ? "left" : which == 1 ? "right" : "right_rigid");
-    out.usedMask = rigid ? 1u : (1u | 8u);
-    out.clothLoops = 1;
     return true;
 }
 

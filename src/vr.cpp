@@ -29328,7 +29328,6 @@ std::atomic<unsigned> MagReload::g_ScopeBoneMs{ 0 };
 std::atomic<float> MagReload::g_GunArmBones[2][5][12]{};
 std::atomic<bool> MagReload::g_GunArmsForeign{ false };
 std::atomic<unsigned> MagReload::g_GunArmMask[2]{};
-std::atomic<int> MagReload::g_GunArmsClassic{ 0 };
 std::atomic<unsigned> MagReload::g_GunWristMs[2]{};
 std::atomic<float> MagReload::g_LeftTunnelLocal[6]{};
 std::atomic<unsigned> MagReload::g_LeftTunnelMs{ 0 };

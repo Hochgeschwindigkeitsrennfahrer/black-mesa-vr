@@ -133,10 +133,10 @@ private:
     // 0-3 gloves (hev/bare x left/right), 4 the satchel detonator (BMVR).
     // BMVR: 5/6 = gun-hand cuff caps, 17/18 + 22/23 + 20/21 + 4/7 gun arm
     // caps, 24.. = reload guide parts (kGhostMeshBase; was 8, which ran into
-    // the arm caps' slots once there were ten parts), 36/37 = the pickup
+    // the arm caps' slots once there were ten parts), 48/49 = the pickup
     // highlight (kPickupMeshBase, one per hand; vr_pickup.cpp).
-    std::array<MeshResources, 40> m_Meshes{};
+    std::array<MeshResources, 52> m_Meshes{};
 public:
     static constexpr int kGhostMeshBase = 24;
-    static constexpr int kPickupMeshBase = 36;
+    static constexpr int kPickupMeshBase = 48;
 };

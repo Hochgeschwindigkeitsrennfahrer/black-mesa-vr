@@ -23,7 +23,7 @@ namespace vm_autopose
     struct IdlePose
     {
         int checksum = 0;
-        char attachment[16]{};   // "muzzle" / "bolt_spawn" / "" (none)
+        char attachment[16]{};   // "muzzle" / "bolt_spawn" / "fire01" (tau, gluon) / "" (none)
         float yaw = 0.f;         // barrel attachment forward, degrees (+ = left)
         float pitch = 0.f;       // degrees (+ = up)
         bool hasFist = false;

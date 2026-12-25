@@ -27,6 +27,7 @@
 #include "vr_shotgun_bolt_patch.h"
 #include "vr_console_meter_patch.h"
 #include "vr_arm_clip.h"
+#include "vr_pack_sequences.h"
 #include "vr.h"
 #include "offsets.h"
 #include "vr_tram.h"
@@ -3317,6 +3318,7 @@ namespace
     // behind the hand (ArmsClipped), no squash and no separate caps.
     constexpr int kMaxClippedModels = 128;
     std::atomic<uint32_t> g_ClippedModels[kMaxClippedModels]{};
+    std::atomic<bool> g_AnyClipped{ false };
 
     void NoteClippedModel(uint32_t checksum, bool clipped)
     {
@@ -3334,7 +3336,10 @@ namespace
                 freeAt = i;
         }
         if (clipped && freeAt >= 0)
+        {
             g_ClippedModels[freeAt].store(checksum, std::memory_order_relaxed);
+            g_AnyClipped.store(true, std::memory_order_relaxed);
+        }
     }
 
     uint8_t* SehCacheVertexData(void* studioHdr)
@@ -3391,6 +3396,46 @@ namespace
         return _strnicmp(leaf, "v_", 2) == 0 && checksum != 0;
     }
 
+    // Juniez's Classic Weapons Pack (Workshop 2332773947): every viewmodel is
+    // compiled as "../v_<gun>_classic.mdl" (studiohdr_t name), the detonator as
+    // "../custom/juniez/models/weapons\v_satchel_radio.mdl", on Black Mesa's arm rig plus the HEV
+    // Mark IV armour on HEV_Forearm_R/L.
+    bool IsClassicPackModel(const char* name)
+    {
+        const size_t n = std::strlen(name);
+        constexpr char kEnd[] = "_classic.mdl";
+        return n >= sizeof(kEnd) && _stricmp(name + n - (sizeof(kEnd) - 1), kEnd) == 0
+            || _strnicmp(name, "../custom/juniez/", 17) == 0;
+    }
+
+    int SehOrderPackSequences(void* hdr)
+    {
+        BMVR_TRY { return bmvr::OrderPackSequences(static_cast<uint8_t*>(hdr)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    }
+
+    // The weapon pack's clips numbered as Black Mesa's (vr_pack_sequences.h), as the model loads and again at a draw
+    // of a header that came back into the cache without a load. True = changed now.
+    bool OrderClassicPackClips(void* studioHdr)
+    {
+        char name[65]{};
+        uint32_t checksum = 0;
+        if (!SehViewmodelName(studioHdr, name, checksum) || !IsClassicPackModel(name))
+            return false;
+        const int moved = SehOrderPackSequences(studioHdr);
+        if (moved)
+            Game::logMsg(moved > 0 ? "Weapon pack: %s clips numbered as Black Mesa's (%d moved)"
+                                   : "Weapon pack: %s clip table not as expected, left as it is (%d)", name, moved);
+        return moved > 0;
+    }
+
+    // Arms cut at load: mods with their own arms, and the weapon pack's guns
+    // (its armour runs to the elbow; the cut keeps the plates on the hands).
+    bool WantsClippedArms(const char* name)
+    {
+        return bmvr::ModArmRig() || IsClassicPackModel(name);
+    }
+
     void ClipArmsInPlace(const uint8_t* hdr, uint8_t* vvd, uint8_t* vtx, bmvr::ArmClipUndo* undo, bmvr::ArmClipResult* out)
     {
         *out = bmvr::ClipViewmodelArms(hdr, vvd, vtx, bmvr::g_ArmClipCuff, *undo, &BmHands::DarkTexel);
@@ -3413,7 +3458,7 @@ namespace
     {
         char name[65]{};
         uint32_t checksum = 0;
-        if (!bmvr::ModArmRig() || !SehViewmodelName(studioHdr, name, checksum))
+        if (!SehViewmodelName(studioHdr, name, checksum) || !WantsClippedArms(name))
             return false;
         NoteClippedModel(checksum, false);
         uint8_t* vvd = bmvr::g_ArmClip ? SehCacheVertexData(studioHdr) : nullptr;
@@ -3665,6 +3710,8 @@ namespace
                     r == -1 ? (why ? why : "layout") : r == -2 ? "vtx data not writable" : "fault reading it");
             }
         }
+        if (studioHdr)
+            OrderClassicPackClips(studioHdr);
         bool loaded = false;
         if (studioHdr && vtx && hwData && LoadModelWithClippedArms(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
@@ -3681,7 +3728,7 @@ namespace
     bool ArmsClipped(const unsigned char* hdr)
     {
         uint32_t checksum = 0;
-        if (!hdr || !bmvr::ModArmRig())
+        if (!hdr || !g_AnyClipped.load(std::memory_order_relaxed))
             return false;
         BMVR_TRY { std::memcpy(&checksum, hdr + 8, 4); }
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -5191,8 +5238,7 @@ namespace
     const char* StudioRelString(const unsigned char* base, int rel);
     bool StudioHdrMatchesModel(unsigned char* hdr, const char* model);
     bool ClassicXbowHdr(unsigned char* hdr);
-    int ClassicPackHdr(unsigned char* hdr);
-    void HideClassicRevolverArmour(unsigned char* hdr);
+    bool ClassicPackHdr(const unsigned char* hdr);
 
     // Base and model count of a body part ("rocket", "arms"...); false if absent.
     bool FindBodypartBase(unsigned char* hdr, const char* name, int& base, int& models)
@@ -5657,7 +5703,17 @@ namespace
                     l = p + 1;
             return l;
         };
-        return _stricmp(leaf(name), leaf(model)) == 0;
+        const char* have = leaf(name);
+        const char* want = leaf(model);
+        if (_stricmp(have, want) == 0)
+            return true;
+        // The pack's gun drawn for a weapon that still has Black Mesa's name (a save made without the pack), or
+        // compared with Black Mesa's gun: the same gun. Without this the draw skip, the brass and reload sound
+        // mutes and the laser rules left the pack's guns out (user 2026-12-25: the .357 played its draw).
+        constexpr char kPack[] = "_classic.mdl";
+        const size_t lh = std::strlen(have), lp = sizeof(kPack) - 1;
+        return lh > lp && _stricmp(have + lh - lp, kPack) == 0 && std::strlen(want) == lh - lp + 4
+            && _strnicmp(have, want, lh - lp) == 0 && _stricmp(want + lh - lp, ".mdl") == 0;
     }
 
     void SuppressViewmodelMovementAnims(void* viewmodel)
@@ -5876,7 +5932,7 @@ namespace
             // cached header can still be the previous gun's, and a crossbow
             // sequence index written into another model crashed the game.
             const bool crossbowHdr = MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
-                && (StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl") || ClassicXbowHdr(hdr));
+                && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl");
             // Blue Shift's single-shot crossbow: the mod draws its unloaded /
             // cocking pose itself (ApplyXbowCock) over the game's own idle, so
             // its sequence never switches (switching blended the crossbow
@@ -6661,7 +6717,7 @@ namespace
                 BMVR_TRY { szname = *reinterpret_cast<int*>(bone); }
                 __except (EXCEPTION_EXECUTE_HANDLER) { continue; }
                 const char* n = StudioRelString(bone, szname);
-                if (_strnicmp(n, "R_", 2) == 0 || _stricmp(n, "SCI_Hand_Forearm_R") == 0 || _stricmp(n, "gman_arms_r") == 0)
+                if (_strnicmp(n, "R_", 2) == 0 || _stricmp(n, "SCI_Hand_Forearm_R") == 0 || _stricmp(n, "gman_arms_r") == 0 || _stricmp(n, "HEV_Forearm_R") == 0)
                     s_idx[s_n++] = i;
             }
         }
@@ -6852,14 +6908,11 @@ namespace
         static thread_local unsigned char* s_hdr = nullptr;
         static thread_local int s_w[2] = { -1, -1 };
         static thread_local int s_arm[2][BmHands::kArmCapBoneCount];
-        static thread_local int s_hev[2] = { -1, -1 };
         if (s_hdr != hdr)
         {
             s_hdr = hdr;
             s_w[0] = FindStudioBoneIndex(hdr, "L_Wrist");
             s_w[1] = FindStudioBoneIndex(hdr, "R_Wrist");
-            s_hev[0] = FindStudioBoneIndex(hdr, "HEV_Forearm_L");
-            s_hev[1] = FindStudioBoneIndex(hdr, "HEV_Forearm_R");
             for (int sd = 0; sd < 2; ++sd)
                 for (int j = 0; j < BmHands::kArmCapBoneCount; ++j)
                     s_arm[sd][j] = FindStudioBoneIndex(hdr, BmHands::kArmCapBones[sd][j]);
@@ -6869,10 +6922,6 @@ namespace
         // round the snark's hands).
         // Arms cut at load bring their own closed end (ArmsClipped).
         MagReload::g_GunArmsForeign.store(FindForeignArms(hdr).index >= 0 || ArmsClipped(hdr), std::memory_order_relaxed);
-        // Juniez's Classic Weapons Pack: its glove cuffs are skinned to the
-        // wrist and HEV_Forearm (vr_classic_cuff.h); slot 3 carries that bone.
-        const int classic = ClassicPackHdr(hdr);
-        MagReload::g_GunArmsClassic.store(classic, std::memory_order_relaxed);
         for (int sd = 0; sd < 2; ++sd)
         {
             // Arm caps (BmHands::GunArmCaps): before the wrist's release store.
@@ -6881,7 +6930,7 @@ namespace
             unsigned mask = 0;
             for (int j = 0; j < BmHands::kArmCapBoneCount; ++j)
             {
-                const int bone = classic && j == 3 ? s_hev[sd] : s_arm[sd][j];
+                const int bone = s_arm[sd][j];
                 if (bone < 0 || bone >= nBones)
                     continue;
                 const float* m = bones + bone * 12;
@@ -9407,7 +9456,7 @@ namespace
     {
         return bmvr::g_CrossbowLeftHandle
             && (hdr ? bmvr::PhysicalWeapon(bmvr::g_VrMagReload)
-                        && (StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl") || ClassicXbowHdr(hdr))
+                        && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl")
                     : MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow)
             && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow))
             && !MagReload::Def(MagReload::kWeaponCrossbow).singleShot;
@@ -9487,7 +9536,8 @@ namespace
         if (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponCrossbow || !hdr || !bones)
             return;
         const MagReload::WeaponDef& def = MagReload::Def(MagReload::kWeaponCrossbow);
-        if (def.singleShot && MagReload::StringDrawn(def) && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl"))
+        if (def.singleShot && MagReload::StringDrawn(def) && !ClassicXbowHdr(hdr)
+            && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl"))
         {
             // Blue Shift: the slider, string and bow as far as the knob has
             // drawn them; drawn, the game's own loaded idle stands.
@@ -9496,7 +9546,7 @@ namespace
                 ApplyXbowCockTable(hdr, bones, nBones, XbowCock::kBones, t);
         }
         else if (MagReload::StringDrawn(def) && MagReload::g_NeedRack.load(std::memory_order_relaxed)
-            && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl"))
+            && !ClassicXbowHdr(hdr) && StudioHdrMatchesModel(hdr, "models/weapons/v_crossbow.mdl"))
         {
             const float t = MagReload::g_BoltGrab.load(std::memory_order_relaxed)
                 ? std::clamp(MagReload::g_BoltPull.load(std::memory_order_relaxed), 0.f, 1.f) : 0.f;
@@ -9606,32 +9656,19 @@ namespace
         return s_yes;
     }
 
-    // Juniez's Classic Weapons Pack (Workshop 2332773947): every viewmodel is
-    // compiled as "../v_<gun>_classic.mdl" (studiohdr_t name) on Black Mesa's
-    // arm rig plus HEV_Forearm_R/L (the armour). 0 no, 1 yes, 2 its .357,
-    // whose right arm (armour and glove) is rigid on R_Wrist instead
-    // (tools/bake_classic_cuff.py, mesh weights of v_357_classic.mdl).
-    int ClassicPackHdr(unsigned char* hdr)
+    // One of Juniez's Classic Weapons Pack's viewmodels, by its header name.
+    bool ClassicPackHdr(const unsigned char* hdr)
     {
-        static thread_local unsigned char* s_hdr = nullptr;
-        static thread_local int s_kind = 0;
+        static thread_local const unsigned char* s_hdr = nullptr;
+        static thread_local bool s_yes = false;
         if (hdr != s_hdr)
         {
             s_hdr = hdr;
-            s_kind = 0;
             char name[65]{};
-            if (hdr)
-            {
-                BMVR_TRY { std::memcpy(name, hdr + 12, 64); }
-                __except (EXCEPTION_EXECUTE_HANDLER) { name[0] = 0; }
-            }
-            for (char* c = name; *c; ++c)
-                *c = static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
-            if (name[0] && std::strstr(name, "_classic.mdl") && FindStudioBoneIndex(hdr, "HEV_Forearm_R") >= 0
-                && FindStudioBoneIndex(hdr, "HEV_Forearm_L") >= 0)
-                s_kind = std::strstr(name, "v_357_classic.mdl") ? 2 : 1;
+            uint32_t checksum = 0;
+            s_yes = hdr && SehViewmodelName(hdr, name, checksum) && IsClassicPackModel(name);
         }
-        return s_kind;
+        return s_yes;
     }
 
     // MagReload::g_RigFlags from the drawn gun's bones: the parts
@@ -9669,6 +9706,7 @@ namespace
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
     {
         t_Ghost = GhostCapture{};
+        ReloadGhost::g_PackGun.store(ClassicPackHdr(hdr), std::memory_order_relaxed);
         NoteReloadRig(hdr, MagReload::g_Weapon.load(std::memory_order_relaxed));
         ApplyMagReloadBonesTracked(vr, hdr, bones, nBones, gunOrigin, gunAng, vmScale);
         ApplyXbowCock(hdr, bones, nBones);
@@ -9684,7 +9722,11 @@ namespace
             if (s_ghHdr != hdr)
             {
                 s_ghHdr = hdr;
-                s_gh = FindStudioBoneIndex(hdr, MagReload::Def(MagReload::kWeaponCrossbow).boltBone);
+                // By the model, not Def(): on the first frame of a draw the rig
+                // flags are still the last gun's, Def() named Black Mesa's
+                // "handle" and the pack's lever stayed on the right.
+                s_gh = FindStudioBoneIndex(hdr, ClassicXbowHdr(hdr) ? "slider_export_bone"
+                    : MagReload::Def(MagReload::kWeaponCrossbow).boltBone);
                 s_ghBody = FindStudioBoneIndex(hdr, "body_export_bone");
             }
             const bool classic = ClassicXbowHdr(hdr);
@@ -9694,18 +9736,6 @@ namespace
                 && s_gh >= 0 && s_gh < nBones && GhostMatrixUsable(bones + s_gh * 12))
             {
                 std::memcpy(t_Ghost.boltM, bones + s_gh * 12, sizeof(t_Ghost.boltM));
-                if (classic)
-                {
-                    // The guide is Black Mesa's handle mesh (its knob: x 2.05..
-                    // 2.70, y -3.91..-0.06, z -0.28..0.38 of "handle"); the
-                    // pack's knob is that knob at 1.2x on the slider (x 3.35..
-                    // 4.14, y -5.07..-0.87, z 1.78..2.60): knob centre onto knob
-                    // centre (user 2026-12-06: the guide sat off the knob).
-                    const float k[3][4] = { { 1.2f, 0.f, 0.f, 0.895f }, { 0.f, 1.2f, 0.f, -0.588f }, { 0.f, 0.f, 1.2f, 2.13f } };
-                    float g[3][4];
-                    MulMatrix3x4(reinterpret_cast<const float (*)[4]>(t_Ghost.boltM), k, g);
-                    std::memcpy(t_Ghost.boltM, g, sizeof(t_Ghost.boltM));
-                }
                 t_Ghost.bolt = true;
             }
         }
@@ -10873,6 +10903,27 @@ namespace
         // Rail -> seated: where along its rail the magazine was when it locked
         // in; it is drawn sliding the rest of the way home (user 2026-12-02:
         // it snapped all the way in at once).
+        // A magazine moved p (< 0: below its seat) along its rail's axis a. The
+        // Classic Weapons Pack's glock magazine: its lips and top round stand
+        // 0.34 units further forward than its body (bone_clip y -1.72 / -1.38;
+        // Black Mesa's top is the narrower end) and cut through the grip's
+        // front on the way in, so it runs that much further back in the well,
+        // and comes forward over the last 1.5 units.
+        const float noseBack = weapon == MagReload::kWeaponGlock && ClassicPackHdr(hdr) ? 0.40f : 0.f;
+        const auto alongRail = [noseBack, vmScale](float* mm, const Vector& a, float p)
+        {
+            Vector d = a * p;
+            if (noseBack > 0.f && p < 0.f)
+            {
+                Vector back(mm[1], mm[5], mm[9]);
+                VectorNormalize(back);
+                const float k = std::clamp(-p / (1.5f * vmScale), 0.f, 1.f);
+                d = d + back * (noseBack * vmScale * k * k * (3.f - 2.f * k));
+            }
+            mm[3] += d.x;
+            mm[7] += d.y;
+            mm[11] += d.z;
+        };
         static thread_local float s_railLastP = 0.f;
         static thread_local Vector s_railLastA(0.f, 0.f, 0.f);
         static thread_local DWORD s_railLastMs = 0, s_seatAnimMs = 0;
@@ -11070,9 +11121,7 @@ namespace
                 else
                 {
                     const float p = s_seatAnimP * (1.f - k) * (1.f - k);
-                    m[3] += s_railLastA.x * p;
-                    m[7] += s_railLastA.y * p;
-                    m[11] += s_railLastA.z * p;
+                    alongRail(m, s_railLastA, p);
                 }
             }
             else
@@ -12171,9 +12220,7 @@ namespace
                     const float p = palm ? (MagPalm::DrawnIn(s_palm.push.in) - 1.f) * depth
                         : detent ? std::clamp(along, -depth, catchP) : std::clamp(along, -depth, 0.f);
                     std::memcpy(m, seat, sizeof(seat));
-                    m[3] += A.x * p;
-                    m[7] += A.y * p;
-                    m[11] += A.z * p;
+                    alongRail(m, A, p);
                     s_railLastP = p;
                     s_railLastA = A;
                     s_railLastMs = now ? now : 1;
@@ -12232,9 +12279,7 @@ namespace
                     s_palm.Step(vr->OverlaySeconds(), 0.f, 0.f);
                     float onLine[12];
                     std::memcpy(onLine, seat, sizeof(onLine));
-                    onLine[3] += A.x * s_railLastP;
-                    onLine[7] += A.y * s_railLastP;
-                    onLine[11] += A.z * s_railLastP;
+                    alongRail(onLine, A, s_railLastP);
                     if (s_palm.onLine > 0.f || s_palm.open > 0.f)
                         placePalm(onLine);
                 }
@@ -12437,18 +12482,28 @@ namespace
             return;
         }
         static thread_local unsigned char* s_hdr = nullptr;
-        static thread_local int s_pin[3] = { -1, -1, -1 };
+        static thread_local int s_pin[3] = { -1, -1, -1 }, s_pins = 3;   // the ring is the last
         if (s_hdr != hdr)
         {
             s_hdr = hdr;
             s_pin[0] = FindStudioBoneIndex(hdr, "Grenade_Pin2");
             s_pin[1] = FindStudioBoneIndex(hdr, "Grenade_Pin1");
             s_pin[2] = FindStudioBoneIndex(hdr, "Grenad_Pin1");
-            Game::logMsg("Grenade pin: bones %d %d %d", s_pin[0], s_pin[1], s_pin[2]);
+            s_pins = 3;
+            if (s_pin[0] < 0 && FindStudioBoneIndex(hdr, "ld_pin") >= 0)
+            {
+                // Juniez's Classic Weapons Pack: rod and ring under other names.
+                s_pin[0] = FindStudioBoneIndex(hdr, "ld_pin");
+                s_pin[1] = FindStudioBoneIndex(hdr, "ld_ring");
+                s_pins = 2;
+            }
+            Game::logMsg("Grenade pin: bones %d %d %d", s_pin[0], s_pin[1], s_pins == 3 ? s_pin[2] : -1);
         }
-        for (int i = 0; i < 3; ++i)
+        const int pins = s_pins;
+        for (int i = 0; i < pins; ++i)
             if (s_pin[i] < 0 || s_pin[i] >= nBones)
                 return;
+        ReloadGhost::g_PackGun.store(ClassicPackHdr(hdr), std::memory_order_relaxed);
         Vector hand;
         QAngle handAng;
         if (!OffhandPoseInGunFrame(vr, hand, handAng))
@@ -12463,8 +12518,9 @@ namespace
             fist = hand + hf * MagReload::g_LeftPalmLocal[0].load(std::memory_order_relaxed)
                 + hr * MagReload::g_LeftPalmLocal[1].load(std::memory_order_relaxed)
                 + hu * MagReload::g_LeftPalmLocal[2].load(std::memory_order_relaxed);
-        const float* ring = bones + s_pin[2] * 12;
-        const float rc[3] = { 0.f, 0.05f, -0.74f };
+        const float* ring = bones + s_pin[pins - 1] * 12;
+        // The ring's centre in its bone's frame (it lies in x/z in both models).
+        const float rc[3] = { pins == 3 ? 0.f : -0.10f, pins == 3 ? 0.05f : 0.f, pins == 3 ? -0.74f : -0.72f };
         const Vector ringPos(ring[0] * rc[0] + ring[1] * rc[1] + ring[2] * rc[2] + ring[3],
             ring[4] * rc[0] + ring[5] * rc[1] + ring[6] * rc[2] + ring[7],
             ring[8] * rc[0] + ring[9] * rc[1] + ring[10] * rc[2] + ring[11]);
@@ -12480,8 +12536,8 @@ namespace
         {
             // Left-handed mode: where the pin is drawn (reflected).
             float pm[ReloadGhost::kMaxBones][12];
-            const float* pb[ReloadGhost::kMaxBones];
-            for (int k = 0; k < ReloadGhost::kMaxBones; ++k)
+            const float* pb[ReloadGhost::kMaxBones]{};
+            for (int k = 0; k < pins; ++k)
             {
                 std::memcpy(pm[k], bones + s_pin[k] * 12, sizeof(pm[k]));
                 MirrorGunMatrix(pm[k]);
@@ -12508,7 +12564,7 @@ namespace
         static thread_local Vector s_grabOffset; // ring - fist at the grab
         static thread_local Vector s_lastDelta;  // last pin move (for the drop)
         auto move = [&](const Vector& d) {
-            for (int i = 0; i < 3; ++i)
+            for (int i = 0; i < pins; ++i)
             {
                 float* m = bones + s_pin[i] * 12;
                 m[3] += d.x;
@@ -12557,9 +12613,10 @@ namespace
                 for (int k = 0; k < 12; ++k)
                     W[k] = MagReload::g_LeftClipWrist[k].load(std::memory_order_relaxed);
                 const float* O = ClipHandPose::Get(pinPose).object;
+                constexpr float kClipRing[3] = { 0.f, 0.05f, -0.74f };   // the pose is Black Mesa's
                 float p[3];
                 for (int i = 0; i < 3; ++i)
-                    p[i] = (O[i * 4 + 0] * rc[0] + O[i * 4 + 1] * rc[1] + O[i * 4 + 2] * rc[2] + O[i * 4 + 3]) * unit;
+                    p[i] = (O[i * 4 + 0] * kClipRing[0] + O[i * 4 + 1] * kClipRing[1] + O[i * 4 + 2] * kClipRing[2] + O[i * 4 + 3]) * unit;
                 Vector local(0.f, 0.f, 0.f);
                 for (int c = 0; c < 3; ++c)
                     local = local + Vector(W[0 * 4 + c], W[1 * 4 + c], W[2 * 4 + c]) * p[c];
@@ -12584,7 +12641,7 @@ namespace
             move(s_lastDelta - Vector(0.f, 0.f, (std::min)(0.5f * 386.f * t * t, 48.f)));
             return;
         }
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < pins; ++i)
         {
             float* m = bones + s_pin[i] * 12;
             for (int r = 0; r < 3; ++r)
@@ -13493,6 +13550,8 @@ namespace
             s_done |= 1u << i;
             if (Hooks::m_VR)
                 Hooks::m_VR->NoteViewmodelIdlePose(kPrepatchViewmodels[i], hdr);
+            if (OrderClassicPackClips(hdr))
+                g_LastViewmodelIdleHdr = nullptr;
             ApplyFidgetSoundMute(hdr);
             Apply357BrassMute(hdr);
             ApplyStockReloadSoundMute(hdr);
@@ -13528,8 +13587,9 @@ namespace
         if (hdr)
         {
             g_LastViewmodelStudioHdr = hdr;
+            if (OrderClassicPackClips(hdr))
+                g_LastViewmodelIdleHdr = nullptr;
             ApplyFidgetSoundMute(hdr);
-            HideClassicRevolverArmour(hdr);
             Apply357BrassMute(hdr);
             ApplyStockReloadSoundMute(hdr);
         }
@@ -13567,170 +13627,6 @@ namespace
         }
     }
 
-    // Juniez's Classic Weapons Pack .357 (v_357_classic.mdl): its right arm's
-    // HEV armour is skinned rigid to R_Wrist (not HEV_Forearm_R as on the
-    // pack's other guns), so the arm fold cannot take it away (user
-    // 2026-12-06: "Revolver arm is still showing"). Its HEV arms model (arms
-    // part, model 0) has two meshes: 0 = ld_hands_metal (armour, wrist rings,
-    // knuckle plates), 1 = ld_hands_mat (the glove; tools/bake_classic_cuff.py
-    // weights). The model's mesh list is moved on by one mesh (meshindex +=
-    // sizeof(mstudiomesh_t), nummeshes 2 -> 1): studiorender draws each mesh
-    // by its own meshid, so only the glove is drawn. Count first, then index;
-    // undone in the other order with the arm patches (RestoreArmBodypartMeshes).
-    // Separate from g_ArmHdrPatches: the arms hide zeroes and restores the
-    // same mesh count (to 1 then, which keeps the two consistent).
-    struct ArmourPatch
-    {
-        unsigned char* hdr = nullptr;
-        int checksum = 0;
-        char name[64]{};
-        int* pNum = nullptr;
-        int* pIdx = nullptr;
-        int origIdx = 0;
-    };
-    constexpr int kStudioMeshSize = 116;          // mstudiomesh_t
-    constexpr int kStudioModelMeshIndex = 76;     // mstudiomodel_t::meshindex
-    constexpr int kStudioMeshModelIndex = 4;      // mstudiomesh_t::modelindex (mesh -> model)
-    constexpr int kStudioHdrNumTextures = 204, kStudioHdrTextureIndex = 208;
-    constexpr int kStudioHdrNumSkinRef = 220, kStudioHdrNumSkinFamilies = 224, kStudioHdrSkinIndex = 228;
-    constexpr int kStudioTextureSize = 64;        // mstudiotexture_t
-    ArmourPatch g_ArmourPatches[4]{};
-    int g_ArmourPatchCount = 0;
-
-    bool ArmourPatchStillOurs(const ArmourPatch& e)
-    {
-        if (!e.hdr || !bmvr::seh::IsReadable(e.hdr, 76) || !bmvr::seh::IsReadable(e.pIdx, sizeof(int))
-            || !bmvr::seh::IsReadable(e.pNum, sizeof(int)))
-            return false;
-        bool same = false;
-        BMVR_TRY
-        {
-            same = *reinterpret_cast<int*>(e.hdr + 8) == e.checksum && std::memcmp(e.hdr + 12, e.name, sizeof(e.name)) == 0
-                && *e.pIdx == e.origIdx + kStudioMeshSize;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { same = false; }
-        return same;
-    }
-
-    void HideClassicRevolverArmour(unsigned char* hdr)
-    {
-        static thread_local unsigned char* s_hdr = nullptr;
-        static thread_local unsigned s_gen = 0;
-        const unsigned gen = g_VmPrepatchGen.load(std::memory_order_acquire);
-        if (!hdr || (hdr == s_hdr && gen == s_gen))
-            return;
-        if (ClassicPackHdr(hdr) != 2)
-        {
-            s_hdr = hdr;
-            s_gen = gen;
-            return;
-        }
-        for (int i = 0; i < g_ArmourPatchCount; ++i)
-            if (g_ArmourPatches[i].hdr == hdr && ArmourPatchStillOurs(g_ArmourPatches[i]))
-            {
-                s_hdr = hdr;
-                s_gen = gen;
-                return;
-            }
-        if (g_ArmourPatchCount >= 4)
-            return;
-        int length = 0, numbody = 0, bodyindex = 0;
-        int numTex = 0, texIndex = 0, numSkinRef = 0, numFam = 0, skinIndex = 0;
-        BMVR_TRY
-        {
-            length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
-            numbody = *reinterpret_cast<int*>(hdr + kStudioHdrNumBodyparts);
-            bodyindex = *reinterpret_cast<int*>(hdr + kStudioHdrBodypartIndex);
-            numTex = *reinterpret_cast<int*>(hdr + kStudioHdrNumTextures);
-            texIndex = *reinterpret_cast<int*>(hdr + kStudioHdrTextureIndex);
-            numSkinRef = *reinterpret_cast<int*>(hdr + kStudioHdrNumSkinRef);
-            numFam = *reinterpret_cast<int*>(hdr + kStudioHdrNumSkinFamilies);
-            skinIndex = *reinterpret_cast<int*>(hdr + kStudioHdrSkinIndex);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return; }
-        if (length < 256 || length > 4 * 1024 * 1024 || numbody <= 0 || numbody > 16 || bodyindex < 0
-            || bodyindex + numbody * kStudioBodypartSize > length || numTex <= 0 || numTex > 64 || numFam <= 0
-            || numSkinRef <= 0 || numSkinRef > 64 || skinIndex < 0 || skinIndex + numSkinRef * 2 > length
-            || texIndex < 0 || texIndex + numTex * kStudioTextureSize > length
-            || !bmvr::seh::IsReadable(hdr, static_cast<size_t>(length)))
-            return;
-        auto StrContainsI = [](const char* hay, const char* needle) {
-            if (!hay || !needle)
-                return false;
-            const size_t n = std::strlen(needle);
-            for (; *hay; ++hay)
-                if (_strnicmp(hay, needle, n) == 0)
-                    return true;
-            return false;
-        };
-        // Texture name of a mesh's skin reference (skin family 0).
-        auto texName = [&](int skinRef) -> const char* {
-            if (skinRef < 0 || skinRef >= numSkinRef)
-                return "";
-            const int tex = *reinterpret_cast<const short*>(hdr + skinIndex + skinRef * 2);
-            if (tex < 0 || tex >= numTex)
-                return "";
-            const unsigned char* t = hdr + texIndex + tex * kStudioTextureSize;
-            return StudioRelString(t, *reinterpret_cast<const int*>(t));
-        };
-        const char* why = "no arms part";
-        BMVR_TRY
-        {
-            for (int bi = 0; bi < numbody; ++bi)
-            {
-                unsigned char* bp = hdr + bodyindex + bi * kStudioBodypartSize;
-                if (_stricmp(StudioRelString(bp, *reinterpret_cast<int*>(bp)), "arms") != 0)
-                    continue;
-                const int nummodels = *reinterpret_cast<int*>(bp + 4);
-                const int modelindex = *reinterpret_cast<int*>(bp + 12);
-                unsigned char* model = bp + modelindex;
-                why = "arms model 0 not as expected";
-                if (nummodels <= 0 || model < hdr || model + kStudioModelSize > hdr + length)
-                    break;
-                int* pNum = reinterpret_cast<int*>(model + kStudioModelNumMeshes);
-                int* pIdx = reinterpret_cast<int*>(model + kStudioModelMeshIndex);
-                const int meshIndex = *pIdx;
-                unsigned char* mesh0 = model + meshIndex;
-                if (*pNum != 2 || mesh0 < hdr || mesh0 + 2 * kStudioMeshSize > hdr + length)
-                    break;
-                // Both meshes point back at this model: the mesh size is right.
-                why = "mesh layout";
-                if (*reinterpret_cast<int*>(mesh0 + kStudioMeshModelIndex) != -meshIndex
-                    || *reinterpret_cast<int*>(mesh0 + kStudioMeshSize + kStudioMeshModelIndex) != -(meshIndex + kStudioMeshSize))
-                    break;
-                const char* t0 = texName(*reinterpret_cast<int*>(mesh0));
-                const char* t1 = texName(*reinterpret_cast<int*>(mesh0 + kStudioMeshSize));
-                why = "mesh materials";
-                if (!StrContainsI(t0, "ld_hands_metal") || StrContainsI(t1, "metal"))
-                    break;
-                ArmourPatch& e = g_ArmourPatches[g_ArmourPatchCount];
-                e.hdr = hdr;
-                e.checksum = *reinterpret_cast<int*>(hdr + 8);
-                std::memcpy(e.name, hdr + 12, sizeof(e.name));
-                e.pNum = pNum;
-                e.pIdx = pIdx;
-                e.origIdx = meshIndex;
-                why = "write failed";
-                if (!PokeInt(pNum, 1))
-                    break;
-                if (!PokeInt(pIdx, meshIndex + kStudioMeshSize))
-                {
-                    PokeInt(pNum, 2);
-                    break;
-                }
-                ++g_ArmourPatchCount;
-                why = nullptr;
-                Game::logMsg("Classic Weapons Pack .357: armour mesh (%s) not drawn, glove (%s) kept", t0, t1);
-                break;
-            }
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { why = "read fault"; }
-        s_hdr = hdr;
-        s_gen = gen;
-        if (why)
-            Game::logMsg("Classic Weapons Pack .357: armour left as is (%s)", why);
-    }
-
     void RestoreArmBodypartMeshes()
     {
         int n = 0, stale = 0;
@@ -13752,22 +13648,6 @@ namespace
         if (g_ArmHdrPatchCount)
             Game::logMsg("HideViewmodelArms restored %d studiohdr patches (%d left alone: header gone or changed)", n, stale);
         g_ArmHdrPatchCount = 0;
-        // After the arm patches (they put a hidden count back to 1 first).
-        for (int i = 0; i < g_ArmourPatchCount; ++i)
-        {
-            ArmourPatch& e = g_ArmourPatches[i];
-            if (ArmourPatchStillOurs(e) && PokeInt(e.pIdx, e.origIdx))
-            {
-                BMVR_TRY
-                {
-                    if (*e.pNum == 1)
-                        PokeInt(e.pNum, 2);
-                }
-                __except (EXCEPTION_EXECUTE_HANDLER) {}
-            }
-            e = {};
-        }
-        g_ArmourPatchCount = 0;
         // The event moves above were undone too: walk those headers again,
         // and pre-patch the undrawn guns again (the first gun draw of a
         // session lands here through the GunRightHand toggle).
@@ -20130,7 +20010,7 @@ namespace
     {
         const char* view;        // in the viewmodel's name
         const char* bone;        // its bone that carries the item, all of the item on it or on bones under it
-        const char* group;       // its body group that shows the item (model 0 = empty hand), or null: always there
+        const char* group;       // its body group that shows the item (a model without vertices = empty hand), or null: always there
         const char* world;
         unsigned checksum;       // of the world model the fit is for
         float fit[12];           // world model's space -> that bone (3x4 rows): meshes laid over each other (q95 0.2-0.3 units)
@@ -20153,18 +20033,45 @@ namespace
         float bones[8][3][4];
     };
 
+    // The group's model picked by body has a mesh. By its vertices, not its number: Black Mesa's tripmine lists the
+    // empty hand first, the weapon pack's the mine. True when the group is not there (as before).
+    bool BodyGroupShows(unsigned char* hdr, const char* group, int body)
+    {
+        BMVR_TRY
+        {
+            const int n = *reinterpret_cast<int*>(hdr + kStudioHdrNumBodyparts), len = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
+            const int at = *reinterpret_cast<int*>(hdr + kStudioHdrBodypartIndex);
+            for (int i = 0; i < n && i < 16; ++i)
+            {
+                const int o = at + i * kStudioBodypartSize;   // mstudiobodyparts_t: name, nummodels, base, modelindex
+                const int* bp = reinterpret_cast<const int*>(hdr + o);
+                if (_stricmp(StudioRelString(hdr + o, bp[0]), group) != 0)
+                    continue;
+                if (bp[1] <= 0 || bp[2] <= 0)
+                    return true;
+                const int m = o + bp[3] + (body / bp[2]) % bp[1] * 148;   // mstudiomodel_t, numvertices at 80
+                return m <= 0 || m > len - 148 || *reinterpret_cast<const int*>(hdr + m + 80) > 0;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+        return true;
+    }
+
     // Works out the world model's bones and folds the viewmodel's item. False (nothing changed): the viewmodel stays.
     // body: the viewmodel's, a tripmine just placed is switched off in it until the next one is in the hand.
     bool TakeWholeItem(const char* modelName, unsigned char* hdr, float* bones, int nBones, int body, WholeItemDraw& out)
     {
         if (!modelName || !hdr || !bones || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
             return false;
+        // Juniez's Classic Weapons Pack: the same items on the same bones (bind pose and extents equal), in
+        // v_tripmine_classic and v_satchel_classic.
+        const bool pack = ClassicPackHdr(hdr);
         for (const WholeItem& item : kWholeItems)
         {
-            if (!std::strstr(modelName, item.view))
+            if (!std::strstr(modelName, item.view) && !(pack && std::strcmp(item.view, "v_satchel.") == 0
+                    && std::strstr(modelName, "v_satchel_classic")))
                 continue;
-            int groupBase = 0, groupModels = 0;
-            if (item.group && FindBodypartBase(hdr, item.group, groupBase, groupModels) && (body / groupBase) % groupModels == 0)
+            if (item.group && !BodyGroupShows(hdr, item.group, body))
                 return false;
             const int slot = static_cast<int>(&item - kWholeItems);
             auto refuse = [&](const char* why) {
