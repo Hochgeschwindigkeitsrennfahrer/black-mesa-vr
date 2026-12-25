@@ -1605,6 +1605,10 @@ public:
     bool CarryHandPose(bool left, Vector& origin, QAngle& angles) const;
     // A carried flare in that physical hand (its glove: CarryFlareFinger/ThumbCurl).
     bool CarryFlareInHand(bool physicalLeft) const;
+    // Any other prop carried in that hand (the glove closes round it, vr_prop_grip_game.h).
+    bool CarryPropInHand(bool physicalLeft) const;
+    // Game thread, once a frame: the prop's shape for the glove, while a new carry waits for it.
+    void CarryCollectGrip(void (*invalidateBones)(void* clientEnt));
     struct ValvePin
     {
         bool valid = false;

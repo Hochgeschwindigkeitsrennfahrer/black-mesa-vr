@@ -778,6 +778,20 @@ namespace PropGrip
                 if (e.on[f].touch)
                     against = against + e.on[f].normal;
             against = Len(against) > 0.2f ? Unit(against) : e.palm > 0.f ? e.palmN : V3{};
+            // Not in the fingers to begin with.
+            auto free = [&](const float a[3], float swing) {
+                M34 m[3];
+                H.Pose(0, to, a, swing, m);
+                for (int g = 1; g < 3; ++g)
+                    for (size_t q = 0; q < H.skin[0][g].size() && q < m_Points; ++q)
+                        for (const Bone& b : bones)
+                        {
+                            const V3 e = b.b - b.a, p = m[g].Point(H.skin[0][g][q]) - b.a;
+                            if (Len(p - e * std::clamp(Dot(p, e) / std::max(Dot(e, e), 1e-9f), 0.f, 1.f)) < kFingerR)
+                                return false;
+                        }
+                return true;
+            };
             struct Way { float s0, s1, c0, c1; };
             // Bent across the palm at one swing; from far round in, against the fingers; from beside the hand onto a face.
             static const Way kWays[] = { { 20.f, 20.f, -0.3f, 1.f }, { 45.f, 45.f, -0.3f, 1.f }, { 68.f, 68.f, -0.3f, 1.f },
@@ -794,7 +808,7 @@ namespace PropGrip
                     lo[g] = w.c0 < 0.f ? w.c0 * H.stretchBy[0][g] : w.c0 * kThumbFull[g];
                     hi[g] = w.c1 < 0.f ? w.c1 * H.stretchBy[0][g] : w.c1 * kThumbFull[g];
                 }
-                if (!Clear(0, to, lo, w.s0))
+                if (!Clear(0, to, lo, w.s0) || !free(lo, w.s0))
                     continue;
                 const int part = Sweep(0, to, lo, hi, w.s0, w.s1, 0, bones, a, swing);
                 const bool hit = part < 3;
@@ -842,8 +856,8 @@ namespace PropGrip
             {
                 // Nothing for it: at rest beside the hand, if there is room.
                 const float rest[3] = { 0.05f, 0.12f, 0.1f };
-                for (const float s : { 15.f, 0.f })
-                    if (Clear(0, to, rest, s))
+                for (const float s : { 15.f, 0.f, -15.f })
+                    if (Clear(0, to, rest, s) && free(rest, s))
                     {
                         e.swing = s;
                         std::memcpy(e.bend[0], rest, sizeof(rest));
@@ -1267,6 +1281,21 @@ namespace PropGrip
             out.kind = best.around < 0.35f ? kFlat : !(out.touch & 32) ? kPinch : m_Thin < 2.f && bent < 0.7f ? kEdge : m_Bar && m_Thin < 1.6f && radius > 2.5f ? kHandle : kWrap;
             return true;
         }
+    }
+
+    M34 Between(const M34& a, const M34& b, float share)
+    {
+        share = std::clamp(share, 0.f, 1.f);
+        M34 back = FingerFit::Hand::Inverse(a);
+        const M34 d = Mul(b, back);   // b's turn on top of a's
+        const V3 ax{ d.m[2][1] - d.m[1][2], d.m[0][2] - d.m[2][0], d.m[1][0] - d.m[0][1] };
+        const float s = Len(ax), angle = std::atan2(s * 0.5f, (d.m[0][0] + d.m[1][1] + d.m[2][2] - 1.f) * 0.5f);
+        M34 o = s > 1e-5f ? Mul(Turn(ax * (1.f / s), angle * share), a) : share < 0.5f ? a : b;
+        const V3 p = a.Origin() + (b.Origin() - a.Origin()) * share;
+        o.m[0][3] = p.x;
+        o.m[1][3] = p.y;
+        o.m[2][3] = p.z;
+        return o;
     }
 
     bool Fit(const Hand& hand, const Mesh& mesh, const Grab& grab, Hold& out)

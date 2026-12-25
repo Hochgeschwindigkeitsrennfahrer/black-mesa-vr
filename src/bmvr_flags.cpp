@@ -752,6 +752,7 @@ namespace bmvr
     float g_CarryCrateEnergyScale = 1.f;   // A/B (user 2026-12-20: held crates break when smacked down, as in HL2VR)
     bool g_CrateRearmFirstImpact = true;
     float g_DroppedMagWalkCarry = 0.25f; // A/B (user 2026-12-20: an ejected magazine kept walking pace beside you)
+    bool g_CarryFitHands = true;       // A/B: hand poses from the prop's shape
     bool g_LetGoPassesHands = true;    // A/B (user 2026-12-20: a dropped flare floated in the hand)
     float g_ThrowCrateEnergyScale = 1.f;   // A/B: thrown crate physics damage scale until the first impact (map 0.1), 0 = map value   // A/B (user 2026-12-15: supply crates break when thrown, as in HL2VR)
     float g_CarryFlareTilt = 68.50f;   // flare axis, degrees up from the hand's forward
@@ -2232,6 +2233,8 @@ namespace bmvr
                 g_CrateRearmFirstImpact = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "DroppedMagWalkCarry") == 0)
                 g_DroppedMagWalkCarry = std::clamp(static_cast<float>(atof(val)), 0.f, 1.f);
+            else if (std::strcmp(n, "CarryFitHands") == 0)
+                g_CarryFitHands = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "LetGoPassesHands") == 0)
                 g_LetGoPassesHands = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowCrateEnergyScale") == 0)

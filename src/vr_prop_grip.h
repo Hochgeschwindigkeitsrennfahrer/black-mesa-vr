@@ -151,5 +151,8 @@ namespace PropGrip
         V3 aim{ 1.f, 0.f, 0.f };  // which way the hand points (hand frame): where a prop out of reach was grabbed
     };
 
+    // Between two rigid poses, share 0..1 of the way (the turn along its shortest arc).
+    M34 Between(const M34& a, const M34& b, float share);
+
     bool Fit(const Hand& hand, const Mesh& mesh, const Grab& grab, Hold& out);
 }

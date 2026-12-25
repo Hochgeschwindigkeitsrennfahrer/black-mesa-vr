@@ -14266,6 +14266,8 @@ namespace
     {
         if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
             return;
+        if (frameStart)
+            Hooks::m_VR->CarryCollectGrip([](void* e) { InvalidateBoneCache(static_cast<C_BaseEntity*>(e)); });
         int index = 0;
         Vector o{};
         QAngle a{};

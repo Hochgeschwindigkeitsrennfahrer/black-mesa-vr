@@ -950,6 +950,7 @@ namespace
             { "Thrown crate damage scale", RowKind::Number, "ThrowCrateEnergyScale", nullptr, &bmvr::g_ThrowCrateEnergyScale, 0.25f, 0.f, 5.f, "%.2f" },
             { "Held crate damage scale", RowKind::Number, "CarryCrateEnergyScale", nullptr, &bmvr::g_CarryCrateEnergyScale, 0.25f, 0.f, 5.f, "%.2f" },
             { "Crate throw: skip instant contact", RowKind::Toggle, "CrateRearmFirstImpact", &bmvr::g_CrateRearmFirstImpact, nullptr, 0, 0, 0, nullptr },
+            { "Hand closes round held props", RowKind::Toggle, "CarryFitHands", &bmvr::g_CarryFitHands, nullptr, 0, 0, 0, nullptr },
             // A let-go prop falls out of the hand (user 2026-12-20: a dropped flare floated in it).
             { "Let-go prop passes the hands", RowKind::Toggle, "LetGoPassesHands", &bmvr::g_LetGoPassesHands, nullptr, 0, 0, 0, nullptr },
             { "GRENADES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -1342,7 +1343,7 @@ namespace
             "PhysicalTramLever", "TramHoldRider", "TramEaseTurn",
             "DoorPushHand", "DoorPushGun", "DoorPushBody", "DoorPushGapHu", "DoorBodyGapHu", "DoorFriction", "DoorDrag", "DoorMaxSpeed", "DoorBarKick", "DoorThrow", "DoorHandSmash",
             "ValveTuneRimOutCm", "ValveTuneTowardCm", "ValveTuneKnucklesCm", "ValveTuneWristCm", "ValveTuneRollDeg", "ValveTuneTiltDeg", "ValveTuneCurl", "ValveTuneThumbCurl", "ValveTuneThumbSwingDeg",
-            "ThrowByWeight", "ThrowBreaksCrates", "ThrowCrateEnergyScale", "CarryCrateEnergyScale", "CrateRearmFirstImpact", "LetGoPassesHands", "CarryFlareScale", "CarryFlareTilt", "CarryFlareSideTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareIndexCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
+            "ThrowByWeight", "ThrowBreaksCrates", "ThrowCrateEnergyScale", "CarryCrateEnergyScale", "CrateRearmFirstImpact", "LetGoPassesHands", "CarryFitHands", "CarryFlareScale", "CarryFlareTilt", "CarryFlareSideTilt", "CarryFlareGrip", "CarryFlareForward", "CarryFlareUp", "CarryFlareLeft", "CarryFlareFingerCurl", "CarryFlareIndexCurl", "CarryFlareThumbCurl", "CarryFlareThumbSwing",
             "McDupSkip", "HandoffThread", "HelperReadWaitMs", "HelperWaitStopsEarly", "HelperPhaseMode", "MsaaParticles1x", "FxaaSubpixel", "FxaaEdgeThreshold", "FxaaEdgeThresholdMin",
             "EnvmapScaleWorld", "EnvmapScaleModels", "LodBias",
             "FlareFadeAngle", "FlareLightScale", "FlareHazeScale", "FlareHazeMinSize", "FlareGhostScale", "flare_default",

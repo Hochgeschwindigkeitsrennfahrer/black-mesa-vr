@@ -10,6 +10,7 @@
 #include "vr_mag_reload.h"
 #include "vr_engine_offhand.h"
 #include "vr_finger_fit.h"
+#include "vr_prop_grip_game.h"
 #include "vr_reload_ghost.h"
 #include "vr_pose_edit.h"
 
@@ -1132,6 +1133,24 @@ namespace
     // the wrist -> middle knuckle distance against Black Mesa's own (5.894
     // model units, rigid in every clip frame measured) gives game units per
     // model unit at the glove's size.
+    // The glove's place in its controller's frame (x forward, y left, z up; game units).
+    FingerFit::M34 GloveInHandFrame(const VrHandMatrix4& world, const Vector& controller, const QAngle& controllerAng)
+    {
+        Vector f, r, u;
+        QAngle::AngleVectors(controllerAng, &f, &r, &u);
+        const Vector ax[3] = { f, r * -1.f, u };
+        FingerFit::M34 o;
+        for (int c = 0; c < 4; ++c)
+        {
+            Vector v(VrHandMath::Get(world, 0, c), VrHandMath::Get(world, 1, c), VrHandMath::Get(world, 2, c));
+            if (c == 3)
+                v = v - controller;
+            for (int k = 0; k < 3; ++k)
+                o.m[k][c] = v.Dot(ax[k]);
+        }
+        return o;
+    }
+
     // The left glove holding a carried flare, for the desktop editor's flare
     // page (user 2026-12-18): VR/hand_glove.txt (rig, mesh, and where the
     // glove sits against the controller the flare follows, VR::CarryHandPose)
@@ -1147,19 +1166,9 @@ namespace
         static DWORD s_lastMs = 0;
         if (!rig.valid || !asset.IsValid())
             return;
-        Vector f, r, u;
-        QAngle::AngleVectors(controllerAng, &f, &r, &u);
-        const Vector ax[3] = { f, r * -1.f, u };   // hand frame: forward, left, up
         float rel[12];
-        for (int k = 0; k < 3; ++k)
-        {
-            for (int c = 0; c < 3; ++c)
-                rel[k * 4 + c] = ax[k].x * VrHandMath::Get(world, 0, c) + ax[k].y * VrHandMath::Get(world, 1, c)
-                    + ax[k].z * VrHandMath::Get(world, 2, c);
-            const Vector d(VrHandMath::Get(world, 0, 3) - controller.x, VrHandMath::Get(world, 1, 3) - controller.y,
-                VrHandMath::Get(world, 2, 3) - controller.z);
-            rel[k * 4 + 3] = d.Dot(ax[k]);
-        }
+        const FingerFit::M34 place = GloveInHandFrame(world, controller, controllerAng);
+        std::memcpy(rel, place.m, sizeof(rel));
         float diff = 0.f;
         for (int k = 0; k < 12; ++k)
             diff = std::max(diff, std::fabs(rel[k] - s_rel[k]) * ((k % 4) == 3 ? 1.f : 40.f));
@@ -2604,8 +2613,10 @@ bool BmVrGloves::DrawForEye(
                 struct Wait { ULONGLONG since = 0; float open[5]{}; };
                 static Wait s_wait[2];
                 Wait& w = s_wait[physLeft ? 0 : 1];
+                // A lit prop the same: its hold comes a moment later (vr_prop_grip_game.h).
                 const bool atHandle = !rungGrip && !bagGrip && g_Game && g_Game->m_VR
-                    && g_Game->m_VR->m_ValveTouch[physLeft ? 0 : 1].load(std::memory_order_acquire);
+                    && (g_Game->m_VR->m_ValveTouch[physLeft ? 0 : 1].load(std::memory_order_acquire)
+                        || (bmvr::g_CarryFitHands && g_Game->m_VR->m_PickupTargetCarry[rightHand ? 1 : 0].load(std::memory_order_relaxed)));
                 if (!atHandle || summary.flFingerCurl[2] < 0.5f)
                 {
                     w.since = 0;
@@ -2885,6 +2896,13 @@ bool BmVrGloves::DrawForEye(
         {
             FitGloveToHandle(hand.asset, hand.rig, handle, rungWheelAxis.LengthSqr() > 0.25f, freeWorld, world, hand.palette, g_VrGloveRungXform[physLeft ? 0 : 1]);
             hand.rig.paletteValid = false;
+        }
+        // A free hand's fingers round the prop it carries.
+        if (!rungGrip && !gripCurl && drawnClip == ClipHandPose::kNone && !drawnStock && hand.rig.valid && hand.rig.valveBiped && g_Game && g_Game->m_VR)
+        {
+            PropGrip::NoteGlove(physLeft, lefty, rightHand, hand.asset, hand.rig.fingerJoint, GloveInHandFrame(world, *origins[i], *angles[i]));
+            if (PropGrip::CloseGlove(physLeft, g_Game->m_VR->CarryPropInHand(physLeft), hand.asset, g_Game->m_VR->OverlaySeconds(), hand.palette))
+                hand.rig.paletteValid = false;
         }
         // The left-glove data is stored unreflected: it is read in the gun's
         // unreflected frame (hooks.cpp GunMirror) with the same controller.

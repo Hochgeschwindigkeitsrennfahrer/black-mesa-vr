@@ -1,0 +1,477 @@
+#include "vr_prop_grip_game.h"
+
+#include "bmvr_flags.h"
+#include "game.h"
+#include "offsets.h"
+#include "sdk.h"
+#include "server_datamap.h"
+#include "vr_bm_hands.h"
+#include "vr_hand_types.h"
+
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <windows.h>
+
+namespace PropGrip
+{
+    namespace
+    {
+        using Clock = std::chrono::steady_clock;
+        float MsSince(Clock::time_point t) { return std::chrono::duration<float, std::milli>(Clock::now() - t).count(); }
+
+        struct Glove
+        {
+            Hand hand;
+            bool mirrored = false;
+            std::vector<M34> inverseBind;
+        };
+        struct Part   // one studio model, as the game has it
+        {
+            std::string model;
+            M34 world;                 // entity to world, with the model's scale
+            std::vector<M34> bones;    // bone to world; empty = unknown
+        };
+        struct Job
+        {
+            unsigned id = 0;
+            std::shared_ptr<const Glove> glove;
+            Grab grab;
+            M34 entity;                // entity to world, no scale
+            std::vector<Part> parts;
+            V3 lo, hi;
+            Clock::time_point asked;
+        };
+
+        enum Phase { kIdle, kAsked, kWorking, kReady, kFailed };
+        struct State
+        {
+            std::mutex lock;
+            std::condition_variable wake;
+            unsigned id = 0;
+            Phase phase = kIdle;
+            bool left = false, taken = false;
+            Grab grab;
+            V3 lo, hi;
+            Clock::time_point asked;
+            Hold hold;                              // in the glove's own (unmirrored) frame
+            std::shared_ptr<const Glove> glove[2];  // [0] = on the left controller
+            std::shared_ptr<const Glove> used;      // the one the hold is for
+            std::unique_ptr<Job> job;
+            bool worker = false;
+        } S;
+
+        M34 Rows(const float* m)
+        {
+            M34 o;
+            std::memcpy(o.m, m, sizeof(o.m));
+            return o;
+        }
+        M34 FromMatrix4(const VrHandMatrix4& m)   // column major
+        {
+            M34 o;
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c)
+                    o.m[r][c] = m.m[c * 4 + r];
+            return o;
+        }
+        // The same thing seen in the mirror of the hand's vertical plane (left-handed mode draws the gloves so).
+        M34 Mirrored(M34 m)
+        {
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c)
+                    if ((r == 1) != (c == 1))
+                        m.m[r][c] = -m.m[r][c];
+            return m;
+        }
+
+        // Once per model and reason.
+        void LogFail(const std::string& what, const char* why)
+        {
+            static std::mutex s_lock;
+            static std::set<std::string> s_said;
+            std::lock_guard<std::mutex> lock(s_lock);
+            if (s_said.size() < 40 && s_said.insert(what + why).second)
+                Game::logMsg("Prop grip: %s: %s, the hand stays as it is", what.c_str(), why);
+        }
+
+        // ---- worker ----
+        struct Cached { std::shared_ptr<const Mesh> mesh; std::vector<M34> pose; bool mirrored = false; };
+        std::unordered_map<std::string, Cached> g_Meshes;   // worker only
+
+        bool SamePose(const std::vector<M34>& a, const std::vector<M34>& b)
+        {
+            if (a.size() != b.size())
+                return false;
+            for (size_t i = 0; i < a.size(); ++i)
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 4; ++c)
+                        if (std::fabs(a[i].m[r][c] - b[i].m[r][c]) > (c == 3 ? 0.06f : 0.004f))
+                            return false;
+            return true;
+        }
+
+        std::shared_ptr<const Mesh> MeshOf(const Job& j, bool mirrored)
+        {
+            const M34 toEntity = FingerFit::Hand::Inverse(j.entity);
+            const std::string key = j.parts.size() == 1 ? j.parts[0].model + (mirrored ? "|m" : "") : std::string();
+            std::vector<V3> verts;
+            std::vector<int> tris;
+            std::vector<M34> pose;
+            for (const Part& p : j.parts)
+            {
+                // Bones against the entity: the prop may lie anywhere, the same model stays the same.
+                pose.clear();
+                pose.push_back(Mul(toEntity, p.world));
+                for (const M34& b : p.bones)
+                    pose.push_back(Mul(toEntity, b));
+                if (!key.empty())
+                {
+                    const auto at = g_Meshes.find(key);
+                    if (at != g_Meshes.end() && SamePose(at->second.pose, pose))
+                        return at->second.mesh;
+                }
+                VrHandMeshAsset a;
+                float lo[3], hi[3];
+                std::string error;
+                if (!BmHands::PickupMesh(p.model, a, lo, hi, error))
+                {
+                    LogFail(p.model, error.c_str());
+                    continue;
+                }
+                const bool one = a.jointNames.size() == 1 && a.jointNames[0] == BmHands::kPickupModelJoint;
+                const bool posed = !one && p.bones.size() >= a.jointNames.size() && a.inverseBindMatrices.size() == a.jointNames.size();
+                std::vector<M34> place;
+                for (size_t b = 0; b < a.jointNames.size(); ++b)
+                    place.push_back(posed ? Mul(pose[b + 1], FromMatrix4(a.inverseBindMatrices[b])) : pose[0]);
+                const int first = static_cast<int>(verts.size());
+                for (const VrHandVertex& v : a.vertices)
+                {
+                    const size_t b = v.joints[0] < place.size() ? v.joints[0] : 0;
+                    V3 q = place[b].Point({ v.position[0], v.position[1], v.position[2] });
+                    if (mirrored)
+                        q.y = -q.y;
+                    verts.push_back(q);
+                }
+                for (const auto i : a.indices)
+                    tris.push_back(first + static_cast<int>(i));
+            }
+            if (j.parts.empty())
+            {
+                // Brush work: its box.
+                const float y0 = mirrored ? -j.hi.y : j.lo.y, y1 = mirrored ? -j.lo.y : j.hi.y;
+                for (int i = 0; i < 8; ++i)
+                    verts.push_back({ i & 1 ? j.hi.x : j.lo.x, i & 2 ? y1 : y0, i & 4 ? j.hi.z : j.lo.z });
+                tris = { 0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5 };
+            }
+            for (const V3& v : verts)
+                if (!(std::fabs(v.x) + std::fabs(v.y) + std::fabs(v.z) < 4096.f))
+                    return nullptr;
+            auto mesh = std::make_shared<Mesh>();
+            mesh->Build(verts, tris);
+            if (mesh->Empty())
+                return nullptr;
+            if (!key.empty())
+            {
+                if (g_Meshes.size() > 64)
+                    g_Meshes.clear();
+                g_Meshes[key] = { mesh, pose, mirrored };
+            }
+            return mesh;
+        }
+
+        void Work(const Job& j)
+        {
+            const std::string name = j.parts.empty() ? "brush prop" : j.parts[0].model;
+            const auto t0 = Clock::now();
+            Hold hold;
+            const char* why = nullptr;
+            const std::shared_ptr<const Mesh> mesh = MeshOf(j, j.glove->mirrored);
+            const float loadMs = MsSince(t0);
+            const auto t1 = Clock::now();
+            if (!mesh)
+                why = "no mesh";
+            else
+            {
+                Grab g = j.grab;
+                if (j.glove->mirrored)
+                    g.prop = Mirrored(g.prop);
+                if (!Fit(j.glove->hand, *mesh, g, hold))
+                    why = "no hold found";
+            }
+            const float fitMs = MsSince(t1);
+            if (why)
+                LogFail(name, why);
+            else
+                Game::logMsg("Prop grip: %s, %zu triangles: %s, touching %s%s%s%s%s%s, moved %.1f u, turned %.0f deg, cost %.2f; mesh %.1f ms, fit %.1f ms (%d tries), %.0f ms after the grab",
+                    name.c_str(), mesh->Triangles(), KindName(hold.kind), hold.touch & 1 ? "T" : "-", hold.touch & 2 ? "I" : "-", hold.touch & 4 ? "M" : "-",
+                    hold.touch & 8 ? "R" : "-", hold.touch & 16 ? "P" : "-", hold.touch & 32 ? " palm" : "", hold.moved, hold.turned, hold.cost, loadMs, fitMs, hold.tries,
+                    MsSince(j.asked));
+            std::lock_guard<std::mutex> lock(S.lock);
+            if (S.id != j.id || S.phase != kWorking)
+                return;   // let go or handed over meanwhile
+            S.hold = hold;
+            S.used = j.glove;
+            S.phase = why ? kFailed : kReady;
+        }
+
+        void Worker()
+        {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            for (;;)
+            {
+                std::unique_ptr<Job> job;
+                {
+                    std::unique_lock<std::mutex> lock(S.lock);
+                    S.wake.wait(lock, [] { return S.job != nullptr; });
+                    job = std::move(S.job);
+                }
+                Work(*job);
+            }
+        }
+
+        // A number that changes when the glove or its place does.
+        float Print(const VrHandMeshAsset& a, const M34& m, bool mirrored)
+        {
+            float s = static_cast<float>(a.vertices.size()) + (mirrored ? 0.5f : 0.f);
+            for (size_t i = 0; i < a.vertices.size(); i += 97)
+                s += a.vertices[i].position[0] * 31.f + a.vertices[i].position[1] * 17.f + a.vertices[i].position[2] * 7.f;
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c)
+                    s += std::round(m.m[r][c] * (c == 3 ? 50.f : 10.f)) * (0.013f * (r * 4 + c + 1));
+            return s;
+        }
+    }
+
+    void NoteGlove(bool physLeft, bool mirrored, bool rightGlove, const VrHandMeshAsset& asset, const int fingerJoint[5][3], const M34& gloveToHand)
+    {
+        static float s_print[2] = { -1.f, -1.f };   // glove pass only
+        const int h = physLeft ? 0 : 1;
+        const float print = Print(asset, gloveToHand, mirrored);
+        if (std::fabs(print - s_print[h]) < 0.02f)
+            return;
+        s_print[h] = print;
+        auto g = std::make_shared<Glove>();
+        g->mirrored = mirrored;
+        std::vector<M34> bind;
+        for (const VrHandMatrix4& m : asset.bindMatrices)
+            bind.push_back(FromMatrix4(m));
+        for (const VrHandMatrix4& m : asset.inverseBindMatrices)
+            g->inverseBind.push_back(FromMatrix4(m));
+        g->hand.Build(rightGlove, fingerJoint, asset.jointParents, bind, gloveToHand, static_cast<int>(asset.vertices.size()), [&](int i, V3& p, int& j) {
+            const VrHandVertex& v = asset.vertices[static_cast<size_t>(i)];
+            const int b = static_cast<int>(std::max_element(std::begin(v.weights), std::end(v.weights)) - std::begin(v.weights));
+            p = { v.position[0], v.position[1], v.position[2] };
+            j = v.joints[b];
+        }, [&](int i, int* j, float* w) {
+            const VrHandVertex& v = asset.vertices[static_cast<size_t>(i)];
+            for (int q = 0; q < 4; ++q)
+            {
+                j[q] = v.joints[q];
+                w[q] = v.weights[q];
+            }
+        });
+        static int s_logs = 0;
+        if (s_logs++ < 12)
+            Game::logMsg("Prop grip: %s glove%s %s", physLeft ? "left" : "right", mirrored ? " (mirrored)" : "", g->hand.ok ? "ready" : "NOT usable, props are held as before");
+        std::lock_guard<std::mutex> lock(S.lock);
+        S.glove[h] = g->hand.ok ? g : nullptr;
+    }
+
+    bool CloseGlove(bool physLeft, bool carrying, const VrHandMeshAsset& asset, float seconds, std::vector<VrHandMatrixRows3x4>& palette)
+    {
+        struct Anim { float seconds = -1.f, share = 0.f, bend[5][3]{}, swing = 0.f; unsigned id = 0; std::shared_ptr<const Glove> glove; };
+        static Anim s_anim[2];   // glove pass only
+        Anim& a = s_anim[physLeft ? 0 : 1];
+        // Between the grab and the answer the fingers are open round it: closed at once, they would be a fist in it.
+        static const float kOpen[5][3] = { { 0.05f, 0.1f, 0.1f }, { 0.12f, 0.15f, 0.1f }, { 0.12f, 0.15f, 0.1f }, { 0.14f, 0.17f, 0.1f }, { 0.16f, 0.2f, 0.1f } };
+        bool hold = false;
+        float bend[5][3], swing = 12.f;
+        std::memcpy(bend, kOpen, sizeof(bend));
+        if (carrying)
+        {
+            std::lock_guard<std::mutex> lock(S.lock);
+            if (S.left == physLeft && S.phase != kIdle && S.phase != kFailed)
+            {
+                hold = true;
+                a.glove = S.phase == kReady ? S.used : S.glove[physLeft ? 0 : 1];
+                if (S.phase == kReady)
+                {
+                    std::memcpy(bend, S.hold.bend, sizeof(bend));
+                    swing = S.hold.swing;
+                }
+            }
+        }
+        const float dt = a.seconds < 0.f ? 0.f : seconds - a.seconds;
+        a.seconds = seconds;
+        if (dt < 0.f || dt > 0.5f)
+            a.share = 0.f;
+        if (!hold && a.share <= 0.f)
+            return false;
+        const float k = dt > 0.f && dt <= 0.5f ? 1.f - std::exp(-dt / 0.05f) : 0.f;
+        if (hold && a.share <= 0.f)
+        {
+            std::memcpy(a.bend, bend, sizeof(bend));
+            a.swing = swing;
+        }
+        a.share += ((hold ? 1.f : 0.f) - a.share) * k;
+        if (!hold && a.share < 0.01f)
+            a.share = 0.f;
+        if (hold)
+        {
+            a.share = std::max(a.share, 0.02f);
+            for (int f = 0; f < 5; ++f)
+                for (int g = 0; g < 3; ++g)
+                    a.bend[f][g] += (bend[f][g] - a.bend[f][g]) * k;
+            a.swing += (swing - a.swing) * k;
+        }
+        if (a.share <= 0.f || !a.glove || a.glove->inverseBind.size() != asset.inverseBindMatrices.size() || palette.size() != a.glove->inverseBind.size())
+            return false;
+        const Hand& h = a.glove->hand;
+        std::vector<M34> model(h.base.bind);   // wrist and palm stay as they are, in the glove's own space
+        const M34 toGlove = FingerFit::Hand::Inverse(h.world);
+        for (int f = 0; f < 5; ++f)
+        {
+            M34 m[3];
+            h.Pose(f, M34{}, a.bend[f], f ? 0.f : a.swing, m);
+            for (int g = 0; g < 3; ++g)
+            {
+                M34& o = model[static_cast<size_t>(h.base.joint[f][g])];
+                o = Mul(toGlove, m[g]);
+                for (int r = 0; r < 3; ++r)   // the inverse of a scaled pose
+                    for (int c = 0; c < 4; ++c)
+                        o.m[r][c] /= h.size * h.size;
+            }
+        }
+        for (size_t j = 0; j < model.size(); ++j)
+        {
+            const M34 m = Mul(model[j], a.glove->inverseBind[j]);
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c)
+                {
+                    float& v = palette[j].v[static_cast<size_t>(r * 4 + c)];
+                    v += (m.m[r][c] - v) * a.share;
+                }
+        }
+        return true;
+    }
+
+    void Ask(bool left, const M34& grab, const V3& lo, const V3& hi)
+    {
+        std::lock_guard<std::mutex> lock(S.lock);
+        ++S.id;
+        S.job.reset();
+        S.phase = bmvr::g_CarryFitHands ? kAsked : kIdle;
+        S.left = left;
+        S.taken = false;
+        S.grab = Grab{};
+        S.grab.prop = grab;
+        S.lo = lo;
+        S.hi = hi;
+        S.asked = Clock::now();
+        S.used = nullptr;
+    }
+
+    bool Answer(M34& prop)
+    {
+        std::lock_guard<std::mutex> lock(S.lock);
+        if (S.phase != kReady || S.taken)
+            return false;
+        S.taken = true;
+        prop = S.used->mirrored ? Mirrored(S.hold.prop) : S.hold.prop;
+        return true;
+    }
+
+    bool Collecting()
+    {
+        std::lock_guard<std::mutex> lock(S.lock);
+        return S.phase == kAsked;
+    }
+
+    void Collect(Game* game, int index, const int* parts, int partCount, void (*invalidate)(void* clientEnt))
+    {
+        using ServerDataMap::ReadAt;
+        auto job = std::make_unique<Job>();
+        {
+            std::lock_guard<std::mutex> lock(S.lock);
+            if (S.phase != kAsked)
+                return;
+            job->glove = S.glove[S.left ? 0 : 1];
+            if (!job->glove)
+            {
+                // Its glove may show a moment later (the gun just put away).
+                if (MsSince(S.asked) > 1500.f)
+                {
+                    S.phase = kFailed;
+                    LogFail("hand", "no glove to fit");
+                }
+                return;
+            }
+            job->id = S.id;
+            job->grab = S.grab;
+            job->lo = S.lo;
+            job->hi = S.hi;
+            job->asked = S.asked;
+        }
+        auto place = [&](const void* ent, float scale, M34& out) {
+            Vector o{};
+            QAngle a{};
+            if (!ent || !ReadAt(ent, Offsets::kCBaseEntity_AbsOrigin, o) || !ReadAt(ent, Offsets::kCBaseEntity_AbsAngles, a))
+                return false;
+            Vector f, r, u;
+            QAngle::AngleVectors(a, &f, &r, &u);
+            const float m[12] = { f.x * scale, -r.x * scale, u.x * scale, o.x, f.y * scale, -r.y * scale, u.y * scale, o.y, f.z * scale, -r.z * scale, u.z * scale, o.z };
+            out = Rows(m);
+            return true;
+        };
+        auto studio = [&](int i) {
+            C_BaseEntity* ent = game->GetClientEntity(i);
+            const char* name = ent ? game->GetEntityModelName(ent) : nullptr;
+            const size_t len = name ? std::strlen(name) : 0;
+            if (len <= 4 || _stricmp(name + len - 4, ".mdl") != 0)
+                return;
+            Part p;
+            p.model = name;
+            float scale = 1.f;
+            if (!ReadAt(ent, Offsets::kC_BaseAnimating_ModelScale, scale) || !(scale > 0.05f && scale < 20.f))
+                scale = 1.f;
+            invalidate(ent);
+            static float s_bones[Offsets::kMaxStudioBones][12];   // game thread only
+            if (game->ClientSetupBones(ent, s_bones))
+                for (int b = 0; b < BmHands::kPickupMaxBones; ++b)
+                    p.bones.push_back(Rows(s_bones[b]));
+            if (place(ent, scale, p.world))
+                job->parts.push_back(std::move(p));
+        };
+        const bool there = place(game->GetClientEntity(index), 1.f, job->entity);
+        if (there)
+        {
+            studio(index);
+            if (job->parts.empty())
+                for (int i = 0; i < partCount; ++i)
+                    studio(parts[i]);
+        }
+        std::lock_guard<std::mutex> lock(S.lock);
+        if (S.phase != kAsked || S.id != job->id)
+            return;
+        if (!there)
+        {
+            if (MsSince(S.asked) > 1500.f)
+                S.phase = kFailed;
+            return;
+        }
+        S.phase = kWorking;
+        S.job = std::move(job);
+        if (!S.worker)
+        {
+            S.worker = true;
+            std::thread(Worker).detach();
+        }
+        S.wake.notify_one();
+    }
+}

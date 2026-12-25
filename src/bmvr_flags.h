@@ -1512,6 +1512,9 @@ namespace bmvr
     // instead of being pushed up off the palm (user 2026-12-20: a dropped flare floated and
     // jittered in the hand). Developer A/B row.
     extern bool g_LetGoPassesHands;
+    // CarryFitHands: the glove closes round a carried prop as its shape is, and the prop sits in the
+    // palm for it (vr_prop_grip.h); off = the fingers follow the controller. Developer A/B row.
+    extern bool g_CarryFitHands;
     // DroppedMagWalkCarry 0..1: share of the body's (stick walking) velocity a magazine
     // ejected from the gun or let go from the hand keeps; the hand's own motion is kept in
     // full. 1 = full physics (it falls beside you), 0 = you walk on past it. Developer row.
