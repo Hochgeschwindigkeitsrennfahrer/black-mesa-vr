@@ -2122,7 +2122,9 @@ float4 main(PS_IN i) : COLOR0
     float apo = gShape.x;
     float d = HexSd(p, apo);
     float sweepY = frac(age * 0.85) * 2.4 - 1.2;
-    float4 o = Glass(d, HexSd(p + float2(bleed, 0.0), apo), HexSd(p - float2(bleed, 0.0), apo), p.y - sweepY, hover, age, base, hot);
+    // Its outline: thin idle, thicker pointed at.
+    float4 o = Glass(d, HexSd(p + float2(bleed, 0.0), apo), HexSd(p - float2(bleed, 0.0), apo), 0.018 + 0.022 * hover,
+        p.y - sweepY, hover, age, base, hot);
     // Equipped: an inner frame.
     o.rgb += EdgeColour(hover, base, hot) * Band(d + 0.13, 0.009, max(fwidth(d), 1e-4)) * equipped * (0.7 - 0.3 * hover);
     return float4(o.rgb * level, o.a) * reveal;

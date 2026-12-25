@@ -98,7 +98,7 @@ namespace
 
     // ---- The hint that is up ----
 
-    constexpr float kFadeOutSec = 0.25f;
+    constexpr float kFadeOutSec = 0.2f;
     constexpr float kMinShowSec = 0.3f;       // no step counts as done before that (its state may be a tick behind)
     constexpr float kModelWaitSec = 1.f;      // for the controller models, else it comes up without them
 
@@ -138,7 +138,7 @@ namespace
     //  3 light   a.xy = place; b = strength, radius, -, -
     const char kHintPs[] = R"HLSL(
 sampler2D gTex : register(s0);
-float4 gHint : register(c3);   // x = fade out 1..0, y = how much it is lit, as a wheel slot pointed at 0..1
+float4 gHint : register(c3);   // x = opacity of lines and light, y = how much it is lit, as a wheel slot pointed at 0..1
 struct PS_IN { float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
 
 float Box(float2 p, float2 h)
@@ -191,10 +191,11 @@ float4 main(PS_IN i) : COLOR0
         {
             float2 at = p + float2(shift, 0.0), side = float2(bleed, 0.0);
             float sweepY = (frac(i.b.w * 0.85) * 2.4 - 1.2) * i.b.y * 1.5;
-            o = Glass(Box(at, i.b.xy), Box(at + side, i.b.xy), Box(at - side, i.b.xy), at.y - sweepY, hover, i.b.w, base, hot);
+            o = Glass(Box(at, i.b.xy), Box(at + side, i.b.xy), Box(at - side, i.b.xy), 0.011, at.y - sweepY, hover, i.b.w, base, hot);
         }
-        o.rgb *= Level(p.y);
-        o *= i.b.z;
+        // The flicker at half strength on the letters, for reading.
+        o.rgb *= Level(p.y) * (mode > 0.5 ? 0.5 + 0.5 / gTime.y : 1.0);
+        return o * i.b.z;
     }
     return o * gHint.x;
 }
@@ -235,7 +236,7 @@ float4 main(PS_IN i) : COLOR0
     c = lerp(c, lerp(gHot.rgb, 1.0, 0.65) * (0.75 + 0.25 * Pulse()) * (0.8 + 0.2 * facing), gPart.x);
     dark = lerp(dark, 0.95, gPart.x);
     c *= Level(i.g.z * 20.0);   // m -> about slot radii, as the panel's
-    return float4(c, dark * gPart.z) * gPart.y * gTime.z;
+    return float4(c, dark * gPart.z) * gPart.y;
 }
 )HLSL";
 
@@ -462,6 +463,15 @@ float4 main(PS_IN i) : COLOR0
     constexpr Key kTextOn[] = { { 0.5f, 0.f }, { 0.51f, 0.3f }, { 0.56f, 0.f }, { 0.61f, 0.4f }, { 0.69f, 0.f }, { 0.71f, 0.5f },
         { 0.74f, 0.f }, { 0.78f, 0.6f }, { 0.83f, 0.1f }, { 0.84f, 0.7f }, { 0.89f, 0.f }, { 0.94f, 0.6f }, { 1.f, 1.f } };
     constexpr Key kOff[] = { { 0.1f, 1.f }, { 0.11f, 0.3f }, { 0.35f, 0.4f }, { 0.51f, 0.2f }, { 0.64f, 0.f } };
+    // While it is up its light keeps wavering, panel, line and controller together: smooth, mostly 2-14 Hz, about 16 %
+    // either way, as measured in Alyx's (user 2026-12-25). Always, unlike the tape effects.
+    float Flicker(float t)
+    {
+        float k = 1.f;
+        for (const float hz : { 1.1f, 3.1f, 6.7f, 12.3f, 14.2f })
+            k += 0.1f * std::sin(6.2831853f * hz * t + hz * hz);
+        return std::clamp(k, 0.65f, 1.3f);
+    }
     template <size_t N>
     float Opacity(const Key (&k)[N], float t)
     {
@@ -924,11 +934,13 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
     }
     const Vector plate = ro + rx * at.room.x + ry * at.room.y + rz * at.room.z;
     // It grows as it opens and shrinks as it goes.
-    const float size = at.size * (0.8f + 0.2f * Smooth(f.age / 0.3f)) * (0.9f + 0.1f * f.fade), unit = kUnit * size;
+    const float size = at.size * (0.8f + 0.2f * Smooth(f.age / 0.3f)) * (0.9f + 0.1f * Smooth(f.fade)), unit = kUnit * size;
     const Facing face(plate, head, upHint);
 
     bmvr::holo::Tape tape = at.tape;
+    tape.time[1] *= Flicker(f.seconds);
     tape.time[2] = open;
+    const float off = Opacity(kOff, 1.f - f.fade), shows = Opacity(kPanelOn, f.age / 0.3f) * off;
     float proj[4];
     ep.ShaderScale(proj);
     bmvr::holo::SetGlowState(device);
@@ -976,7 +988,7 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
             const UINT litFirst = s.part >= 0 ? s.model->holo.first[s.part] : g.indices;
             const UINT litCount = s.part >= 0 ? s.model->holo.count[s.part] : 0;
             auto look = [&](float lit, float strength, float dark) {
-                const float p[4] = { lit, strength * f.fade, dark, 0.f };
+                const float p[4] = { lit, strength * shows, dark, 0.f };
                 device->SetPixelShaderConstantF(3, p, 1);
             };
             if (depth)
@@ -1019,7 +1031,7 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
 
     // ---- Lines, plate, text ----
     Builder b(ep);
-    const float panel[4] = { halfW * size / unit, halfH * size / unit, Opacity(kPanelOn, f.age / 0.3f) * Opacity(kOff, 1.f - f.fade), f.age };
+    const float panel[4] = { halfW * size / unit, halfH * size / unit, shows, f.age };
     for (int i = 0; i < count; ++i)
     {
         // One straight line from the middle of the panel's edge to the button (user 2026-12-25).
@@ -1037,13 +1049,13 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
     const float halo = 0.4f * unit;
     b.Flat(plate, face, halfW * size + halo, halfH * size + halo, unit, 0.f, panel);
     const UINT shapes = static_cast<UINT>(b.v.size());
-    const float text[4] = { panel[0], panel[1], Opacity(kTextOn, f.age / 0.4f) * Opacity(kOff, 1.f - f.fade), f.age };
+    const float text[4] = { panel[0], panel[1], Opacity(kTextOn, f.age / 0.4f) * off, f.age };
     b.Flat(plate, face, textW * size, textH * size, unit, 1.f, text);
 
     g_HintShaders.Bind(device);
     device->SetVertexShaderConstantF(0, proj, 1);
     tape.Set(device);
-    const float hint[4] = { f.fade, kLit, 0.f, 0.f };
+    const float hint[4] = { shows, kLit, 0.f, 0.f };
     device->SetPixelShaderConstantF(3, hint, 1);
     device->SetFVF(bmvr::holo::kQuadFvf);
     device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, shapes / 3, b.v.data(), sizeof(b.v[0]));

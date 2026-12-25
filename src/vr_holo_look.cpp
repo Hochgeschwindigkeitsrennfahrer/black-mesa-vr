@@ -61,15 +61,14 @@ float Level(float y)
 float Bleed(float hover) { return 0.006 * hover + 0.025 * gTime.w; }
 float3 EdgeColour(float hover, float3 base, float3 hot) { return lerp(base, hot, 0.25 + 0.75 * hover); }
 // A pane of dark glass with a lit outline. d = distance to its edge (< 0 inside), dR / dB = the same a Bleed to either
-// side, sweepD = height above the bright band that goes up through it, age = seconds since it lit up.
-float4 Glass(float d, float dR, float dB, float sweepD, float hover, float age, float3 base, float3 hot)
+// side, ow = half the outline's width, sweepD = height above the bright band that goes up through it, age = seconds
+// since it lit up.
+float4 Glass(float d, float dR, float dB, float ow, float sweepD, float hover, float age, float3 base, float3 hot)
 {
     float pulse = Pulse();
     float px = max(fwidth(d), 1e-4);
     float inside = 1.0 - smoothstep(-px, px, d);
-    // Outline just inside the edge: thin idle, thicker and hot pointed at,
-    // with the tape's red / blue fringe either side.
-    float ow = 0.018 + 0.022 * hover;
+    // Outline just inside the edge, with the tape's red / blue fringe either side.
     float edge = Band(d + ow, ow, px);
     float edgeR = Band(dR + ow, ow, px);
     float edgeB = Band(dB + ow, ow, px);
