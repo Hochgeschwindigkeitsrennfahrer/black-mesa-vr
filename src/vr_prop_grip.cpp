@@ -1134,7 +1134,7 @@ namespace PropGrip
 
             const float small = std::clamp((14.f - radius) / 9.f, 0.f, 1.f);   // 1 up to 5 units, 0 from 14 on
             m_Small = small;
-            m_TurnMax = Rad(m_Far ? 55.f + 15.f * small : 26.f + 44.f * small);   // from afar it comes flying: a turn more is no jump
+            m_TurnMax = Rad(m_Far ? 55.f + 15.f * small : 38.f + 32.f * small);   // from afar it comes flying: a turn more is no jump
             m_MoveMax = (m_Far ? 5.f : 2.2f) + 1.6f * small;
 
             struct Seed { M34 p; bool push; };
