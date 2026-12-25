@@ -2138,6 +2138,16 @@ namespace
         return false;
     }
 
+    bool CarriesAnyModel(Game* game, void* ent, const void* map)
+    {
+        return CarriesModel(game, ent, map, [](const char* m) {
+            bool is = false;
+            BMVR_TRY { is = m && std::strstr(m, ".mdl") != nullptr; }
+            __except (EXCEPTION_EXECUTE_HANDLER) { is = false; }
+            return is;
+        });
+    }
+
     bool CarriesWheel(Game* game, void* ent, const void* map)
     {
         return CarriesModel(game, ent, map, [](const char* m) { return WheelModelOf(m) != nullptr; });
@@ -3375,7 +3385,11 @@ void VR::PhysicalValveServerTick(void* player)
                 }
                 const WheelState w = ReadWheel(ent);
                 const bool throttle = w.ok && !(w.spawnflags & kSfUseActivates) && IsThrottle(m_Game, ent, map);
-                if (w.ok && ((w.spawnflags & kSfUseActivates) || throttle))
+                // Nothing on it = no wheel, only an invisible box that wants Use held: Blue Shift's retina scanners, cargo
+                // locks, retro health chargers, the interceptor's controls. They keep their Use button, a scanner takes the
+                // finger (IsScanner; 2026-12-25).
+                const bool drawn = CarriesAnyModel(m_Game, ent, map);
+                if (w.ok && (((w.spawnflags & kSfUseActivates) && drawn) || throttle))
                     s_valves.push_back(i);
                 if (throttle)
                     throttleHandle = i;
@@ -7851,11 +7865,34 @@ namespace
     }
 
     // A usable func_button's own box (any size: callers check it).
+    // Blue Shift's retina scanners (Azure Sheep's too): a bare box the game turns while Use is held, 90 degrees at 77 a
+    // second. In Black Mesa a scanner is a push button of the same size that scans by itself after one press; here one
+    // finger press holds Use until the scan is through (user 2026-12-25). Longer holds (cargo locks, 7.5 s) and larger
+    // boxes (retro chargers, the interceptor) stay on the Use button.
+    constexpr float kScanMaxS = 2.f;
+    bool IsScanner(Game* game, void* ent, const void* map, float* seconds = nullptr)
+    {
+        if (!IsValveClass(map))
+            return false;
+        ResolveFields(map);
+        if (!g_Fields.ok)
+            return false;
+        const WheelState w = ReadWheel(ent);
+        float speed = 0.f;
+        ButtonInfo b;
+        if (!w.ok || !(w.spawnflags & kSfUseActivates) || !ReadBytes(ent, g_Fields.speed, &speed, 4) || !(speed > 1.f)
+            || w.moveDist / speed > kScanMaxS || !ReadBox(ent, map, b, kButtonMaxHu) || IsBigButton(b) || CarriesAnyModel(game, ent, map))
+            return false;
+        if (seconds)
+            *seconds = w.moveDist / speed;
+        return true;
+    }
+
     bool ReadButtonAnySize(Game* game, int index, ButtonInfo& out)
     {
         void* ent = game->ServerEntityByIndex(index);
         const void* map = ent ? DataMapOf(ent) : nullptr;
-        if (!ClassIs(map, "CBaseButton"))
+        if (!ClassIs(map, "CBaseButton") && !IsScanner(game, ent, map))
             return false;
         int flags = 0;
         ButtonInfo b;
@@ -8354,11 +8391,10 @@ namespace
             int doorModel = 0, leaf = 0;
             if (RotDoorEligible(game, ent, &doorModel, &leaf))
                 continue;
-            uint32_t childHandle = 0xFFFFFFFFu;
-            float ext = 0.f;
-            for (int k = 0; k < 3; ++k)
-                ext = std::max(ext, std::max(fabsf(mn[k]), fabsf(mx[k])));
-            if ((ext < 40.f || LeverChildOf(game, ent, map)) && ReadBytes(ent, FieldOf(map, "m_hMoveChild", 13), &childHandle, 4) && childHandle != 0xFFFFFFFFu)
+            // Only a pivot with a known lever handle: any other small hinge with something on it (a gauge needle, a microwave
+            // door, a lift telephone's cover, a hatch) took the button beside it, which then was left to Use (2026-12-25:
+            // Blast Pit's launch button bm_c1a4b, 14 in Blue Shift).
+            if (LeverChildOf(game, ent, map))
                 pivots.push_back(Found{ i, at });
         }
         std::vector<int> out;
@@ -8970,9 +9006,44 @@ void VR::PhysicalButtonServerTick(void* player)
         Game::logMsg("Vent smash: %s hit vent %d at %.0f cm/s, %.0f damage, TakeDamage %d, health %d -> %s", v.gun ? "gun" : "hand",
             v.index, v.speedCmS, bmvr::g_VentSmashDamage, answer, before, still ? std::to_string(left).c_str() : "broken");
     }
+    // Scans under way (IsScanner): Use every tick, as the game's PlayerUse does for a held button, until the scanner is
+    // all the way round (the map then locks it) or the time is up.
+    struct Scan { int index; ULONGLONG endMs; bool full; };
+    static std::vector<Scan> s_scans;
     for (int index : presses)
         if (void* ent = m_Game->ServerEntityByIndex(index))
-            SendUse(ent, player);
+        {
+            float seconds = 0.f;
+            if (IsScanner(m_Game, ent, DataMapOf(ent), &seconds) && !ReadWheel(ent).locked)
+            {
+                if (std::none_of(s_scans.begin(), s_scans.end(), [&](const Scan& s) { return s.index == index; }))
+                    s_scans.push_back(Scan{ index, now + static_cast<ULONGLONG>(seconds * 1500.f) + 500, false });
+            }
+            else
+                SendUse(ent, player);
+        }
+    for (size_t i = 0; i < s_scans.size();)
+    {
+        Scan& s = s_scans[i];
+        void* ent = m_Game->ServerEntityByIndex(s.index);
+        const bool there = ent && IsScanner(m_Game, ent, DataMapOf(ent));
+        const WheelState w = there ? ReadWheel(ent) : WheelState{};
+        if (there && !s.full && WheelPos(w) > 0.999f)
+        {
+            s.full = true;
+            s.endMs = std::min(s.endMs, now + 150);   // a map that does not lock it: no second scan
+        }
+        if (!there || w.locked || now > s.endMs)
+        {
+            static int s_scanLogs = 0;
+            if (s_scanLogs++ < 20)
+                Game::logMsg("Physical button: scanner %d %s", s.index, there && (w.locked || s.full) ? "scan done" : "scan stopped early");
+            s_scans.erase(s_scans.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        SendUse(ent, player);
+        ++i;
+    }
     // A palm on a charger: as the game's PlayerUse does for a held Use
     // button: every tick while the charger takes continuous Use (it switches
     // itself off ~0.25 s after the last one), once per contact otherwise (an
