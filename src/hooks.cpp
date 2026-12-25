@@ -9123,7 +9123,9 @@ namespace
             s_obj = FindStudioBoneIndex(hdr, P.objectBone);
             s_wrist = FindStudioBoneIndex(hdr, "L_Wrist");
             s_ok = s_obj >= 0 && s_obj < nBones && s_wrist >= 0 && s_wrist < nBones
-                && InvertMatrix3x4General(reinterpret_cast<const float (*)[4]>(P.object), s_objInv);
+                // The clip's own grip, never the fitted one of this grab: kept from there, the rear grip later sat
+                // where that one's wrist goes, beside the gun (user 2026-12-25).
+                && InvertMatrix3x4General(reinterpret_cast<const float (*)[4]>(ClipHandPose::Get(pose).object), s_objInv);
             static const char* kFinger[5] = { "Thumb", "Index", "Middle", "Ring", "Pinky" };
             for (int f = 0; f < 5 && s_ok; ++f)
                 for (int seg = 0; seg < 3 && s_ok; ++seg)
@@ -10101,10 +10103,11 @@ namespace
                 const float upNow = (strokeAt - gunOrigin).Dot(u);
                 if (!s_grabbing)
                 {
-                    // Front limit of the clip's own grip at the stock grab spot: further towards the
-                    // muzzle the fingers went through the gun (user 2026-12-01).
+                    // The clip's own grip stays at the stock grab spot: further towards the muzzle the fingers went
+                    // through the gun (user 2026-12-01), and its thumb and index are at the slide's rear edge already:
+                    // further back they held nothing (2.5 units behind it, user 2026-12-25).
                     const float raw = (fistCentre - boltPos).Dot(f);
-                    s_grabAt = std::clamp(raw, -2.5f * vmScale, 0.f);
+                    s_grabAt = 0.f;
                     t_SlideGrip.on = false;
                     if (weapon == MagReload::kWeaponGlock)
                     {
@@ -10114,17 +10117,27 @@ namespace
                         if (angle > 150.f)
                             angle -= 360.f;
                         const float at = raw / (vmScale > 0.01f ? vmScale : 1.f);
-                        if (at > 0.5f || angle > 35.f)
+                        // The same for the way its fingers point (L_Wrist x): along the gun = the wrist toward the player.
+                        const float along = (hf * 0.985f + hr * -0.0971f + hu * -0.1424f).Dot(f);
+                        const bool behind = along > GlockSlideGrip::kBehindAlong;
+                        if (behind)
+                        {
+                            t_SlideGrip.pose = GlockSlideGrip::kBehind;
+                            t_SlideGrip.on = true;
+                            s_grabAt = std::clamp(at + def.boltCenter[0] - GlockSlideGrip::kBehindCentre,
+                                GlockSlideGrip::kBehindMin, GlockSlideGrip::kBehindMax) * vmScale;
+                        }
+                        else if (at > 0.5f || angle > 35.f)
                             t_SlideGrip.on = GlockSlideGrip::At(angle, t_SlideGrip.pose);
-                        if (t_SlideGrip.on)
+                        if (t_SlideGrip.on && !behind)
                             s_grabAt = std::clamp(at + def.boltCenter[0] - GlockSlideGrip::kCentre,
                                 GlockSlideGrip::kShiftMin, GlockSlideGrip::kShiftMax) * vmScale;
                         static int s_gripLog = 0;
                         if (s_gripLog < 40)
                         {
                             ++s_gripLog;
-                            Game::logMsg("Glock slide taken %.1f forward, back of the hand %.0f deg: %s grip", at, angle,
-                                t_SlideGrip.on ? "fitted" : "rear");
+                            Game::logMsg("Glock slide taken %.1f forward, back of the hand %.0f deg, fingers %.2f along the gun: %s grip", at, angle, along,
+                                behind ? "behind" : t_SlideGrip.on ? "fitted" : "rear");
                         }
                     }
                     s_grabUp = upNow;

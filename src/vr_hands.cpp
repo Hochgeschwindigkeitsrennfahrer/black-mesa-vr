@@ -1738,6 +1738,7 @@ namespace
         float dialSign = 1.f;
         float wrist = 0.f, wristAt = 0.f;   // a handle the hand turns about (Turned): where the wrist is, and in the last answer
         float age = 0.f;                    // seconds since the grab
+        std::vector<VrHandMatrixRows3x4> from;   // the glove's fingers at the grab (kEaseIn)
     };
     GloveFit g_GloveFit[2];
 
@@ -1847,8 +1848,16 @@ namespace
         // Closed from the first frame on: the hand is on the handle at once, and opened there it showed a wide open hand
         // for a frame or two on every grab (twist lock, user 2026-12-24).
         if (fresh)
+        {
             g.now = g.want;
+            g.from = palette;
+        }
         g.age = fresh ? 0.f : g.age + dt;
+        // A locker's dial: the glove goes over to its hold instead of jumping there (user 2026-12-25), from where the hand
+        // is now and from its fingers at the grab.
+        constexpr float kEaseIn = 0.18f;
+        const float share = hd.section == kLockerDial ? std::clamp(g.age / kEaseIn, 0.f, 1.f) : 1.f;
+        const float ease = share * share * (3.f - 2.f * share);
         // Closed on such a handle, the fingers go with the turn at once: late, they would lift off it.
         const float k = fresh ? 0.f : turning.n && g.age > 0.25f ? 1.f : 1.f - std::exp(-dt / 0.045f);
         for (int f = 0; f < 5; ++f)
@@ -1867,8 +1876,29 @@ namespace
             w.m[1][c] = v.y;
             w.m[2][c] = v.z;
         }
+        // Share k of the way from a to b (the same scale), the point `pivot` in a straight line.
+        auto mix = [](const M34& a, const M34& b, const V3& pivot, float k) {
+            const float s = Len(b.Dir({ 1.f, 0.f, 0.f }));
+            float ra[3][3], rb[3][3], ro[3][3];
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c)
+                {
+                    ra[r][c] = a.m[r][c] / s;
+                    rb[r][c] = b.m[r][c] / s;
+                }
+            MagPalm::MixTurn(ra, rb, k, ro);
+            M34 o;
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c)
+                    o.m[r][c] = ro[r][c] * s;
+            const V3 pa = a.Point(pivot), pb = b.Point(pivot);
+            o.Move(pa + (pb - pa) * k - o.Point(pivot));
+            return o;
+        };
         // Where the free glove goes (controller model, hand HUD).
         const M34 was = ToFit(free);
+        if (ease < 1.f)
+            w = mix(was, w, g.hand.mid, ease);
         const M34 turn = Mul(w, [&was] {
             M34 i = Hand::Inverse(was);
             const V3 x = was.Dir({ 1.f, 0.f, 0.f });
@@ -1893,7 +1923,24 @@ namespace
         for (int f = 0; f < 5; ++f)
         {
             M34 m[3];
-            g.hand.Pose(f, g.hand.bind[static_cast<size_t>(g.hand.parent0[f])], g.now.curl[f], f ? 0.f : g.now.swing, m);
+            const M34& root = g.hand.bind[static_cast<size_t>(g.hand.parent0[f])];
+            g.hand.Pose(f, root, g.now.curl[f], f ? 0.f : g.now.swing, m);
+            if (ease < 1.f && g.from.size() == model.size())
+            {
+                // Joint by joint, so that the fingers keep their length.
+                M34 to = root, from = root, out = root;
+                for (int s = 0; s < 3; ++s)
+                {
+                    const size_t j = static_cast<size_t>(g.hand.joint[f][s]);
+                    M34 p;
+                    std::memcpy(p.m, g.from[j].v.data(), sizeof(p.m));
+                    const M34 at = Mul(p, g.hand.bind[j]);
+                    const M34 a = Mul(Hand::Inverse(from), at), b = Mul(Hand::Inverse(to), m[s]);
+                    from = at;
+                    to = m[s];
+                    m[s] = out = Mul(out, mix(a, b, {}, ease));
+                }
+            }
             for (int s = 0; s < 3; ++s)
                 model[static_cast<size_t>(g.hand.joint[f][s])] = m[s];
         }
