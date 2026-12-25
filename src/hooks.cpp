@@ -23385,7 +23385,7 @@ int __fastcall Hooks::dMomentaryObjectCaps(void* ecx, void* edx)
 {
     (void)edx;
     const int caps = hkMomentaryObjectCaps.fOriginal ? hkMomentaryObjectCaps.fOriginal(ecx) : 0;
-    return VR::ValveObjectCaps(ecx, caps);
+    return VR::ButtonObjectCaps(ecx, VR::ValveObjectCaps(ecx, caps));   // a retina scanner is a finger button (IsScanner)
 }
 
 int __fastcall Hooks::dPropDoorObjectCaps(void* ecx, void* edx)

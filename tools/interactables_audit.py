@@ -576,6 +576,16 @@ class Map:
                 m = unknown[0]
                 reasons.append(('carries model %s (not a known wheel): disc from the brush bounds' % ', '.join(unknown),
                                 group('valve:model:' + m, 'Valves carrying %s (not in kWheelModels): disc from the brush bounds' % m)))
+            elif bb and not kid_models:
+                size = max(bb[1][i] - bb[0][i] for i in range(3))
+                secs = float(e.get('distance', 0) or 0) / max(float(e.get('speed', 0) or 0), 0.01)
+                if size <= 32 and secs <= 2:   # IsScanner
+                    self.item('finger button', e, pos, 'check', [('retina scanner that wants Use held: one finger press runs the whole scan',
+                        group('button:scanner', 'Retina scanners (Blue Shift)', 'Press it once with your fingertip and take the hand away: the scan runs to the end and the door opens.'))],
+                        ['starts locked'] if int(e.get('spawnflags', '0') or 0) & 2048 else [])
+                else:
+                    self.item('valve', e, pos, 'use', [('nothing drawn on it: a box that wants Use held for %.0f s (cargo lock, retro charger), no wheel' % secs, None)], [])
+                continue
             elif bb:
                 ext = sorted(bb[1][i] - bb[0][i] for i in range(3))
                 info.append('brush wheel %.0fx%.0fx%.0f' % tuple(ext))
@@ -722,8 +732,7 @@ class Map:
                   and int(e.get('spawnflags', '0') or 0) & 1024 and self.brush(e)]
         taken = set()   # buttons that work a lever (LeverButtons)
         for d in self.ents:
-            bb = self.brush(d) if d.get('classname') == 'func_door_rotating' else None
-            if not bb or max(max(abs(v) for v in bb[0]), max(abs(v) for v in bb[1])) >= 40 or not self.children.get((d.get('targetname') or '#').lower()):
+            if d.get('classname') != 'func_door_rotating' or not any(k['model'].lower().split('/')[-1] in self.lever_tab for k in self.kids(d)):
                 continue
             o = vec(d.get('origin'))
             near = sorted((length(sub(self.centre(b), o)), i) for i, b in enumerate(usable))
@@ -754,6 +763,14 @@ class Map:
             bb, o, (f, l, u) = self.brush(e), vec(e.get('origin')), axes(ent_angles(e))
             loc = lambda p: (dot(sub(p, o), f), dot(sub(p, o), l), dot(sub(p, o), u))
             if any(dist(bb, loc(w)) < 16 for w in wheels):
+                motor = next((r for r in self.ents if r.get('classname') == 'func_rotating' and any(k['model'].lower().split('/')[-1] in self.wheels
+                              and length(sub(vec(k.get('origin')), self.centre(e))) < 14 for k in self.kids(r))), None)
+                if motor or any(k in self.wheels for k in kid):
+                    self.item('valve', e, self.centre(e), 'check', [('valve wheel that is a button to the game%s' % (', on a motor (func_rotating)' if motor else ''),
+                        group('valve:motor' if motor else 'valve:button', 'Valve wheels on a motor' if motor else 'Valve wheels that are buttons to the game',
+                              'Grip the rim and turn it until the map answers. Letting go early should leave it where it is.', TUNE_VALVE))], [])
+                else:
+                    self.item('valve', e, self.centre(e), 'use', [('button beside a valve wheel the hands do not turn: Use only', None)], [])
                 continue
             sf = int(e.get('spawnflags', '0') or 0)
             big = max(bb[1][k] - bb[0][k] for k in range(3)) > 32
@@ -789,7 +806,49 @@ class Map:
             if not hits and big:
                 self.item('finger button', e, self.centre(e), 'use', [('large Use box with no known drawn button in it: Use only', None)], info)
             elif not hits:
-                self.item('finger button', e, self.centre(e), 'ok', [], info + ['small button, pressed with the fingertip (headset OK 2026-12-20)'], sf & 2048)
+                self.item('finger button', e, self.centre(e), 'ok', [], info + ['small button, pressed with the fingertip (the kind was tried 2026-12-20, not this one)'], sf & 2048)
+
+    def cross_checks(self):
+        """What the rules above can not see: a drawn button two Use boxes share with different outputs and no nearer one
+        (ZonesToNearestButton), and usable buttons no rule listed (they were dropped without a word before 2026-12-25)."""
+        listed = {i['hammerid'] for i in self.items}
+        usable = [e for e in self.ents if e.get('classname') in ('func_button', 'func_rot_button')
+                  and int(e.get('spawnflags', '0') or 0) & 1024 and self.brush(e)]
+        lever_btn = set()
+        for d in self.ents:
+            if d.get('classname') == 'func_door_rotating' and any(k['model'].lower().split('/')[-1] in self.lever_tab for k in self.kids(d)):
+                near = sorted((length(sub(self.centre(b), vec(d.get('origin')))), b['hammerid']) for b in usable if b.get('hammerid'))
+                if near and near[0][0] < 72:
+                    lever_btn.add(near[0][1])
+        for e in usable:
+            if e.get('hammerid') not in listed and e.get('hammerid') not in lever_btn:
+                self.item('finger button', e, self.centre(e), 'use', [('no rule lists this button: look at it', None)], [])
+        props = [(e['model'].lower().replace('\\', '/').split('/')[-1], vec(e.get('origin')), ent_angles(e)) for e in self.ents
+                 if e.get('classname', '').startswith('prop_dynamic') and e.get('model', '').lower().endswith('.mdl')]
+        props += [(n.split('/')[-1], o, a) for n, o, a in self.props]
+        for n, po, pa in props:
+            if n not in HAND[2]:
+                continue
+            mn, mx, slam = HAND[2][n]
+            pf, pl, pu = axes(pa)
+            c = add(add(add(po, pf, (mn[0] + mx[0]) / 2), pl, (mn[1] + mx[1]) / 2), pu, (mn[2] + mx[2]) / 2)
+            boxes = []
+            for e in usable:
+                bb = self.brush(e)
+                if not slam and max(bb[1][k] - bb[0][k] for k in range(3)) <= 32:
+                    continue
+                f, l, u = axes(ent_angles(e))
+                v = sub(c, vec(e.get('origin')))
+                q = (dot(v, f), dot(v, l), dot(v, u))
+                d = math.sqrt(sum(max(bb[0][i] - q[i], q[i] - bb[1][i], 0) ** 2 for i in range(3)))
+                if d <= 4 or length(sub(po, self.centre(e))) <= 4:
+                    boxes.append((d, e))
+            boxes.sort(key=lambda b: b[0])
+            if len(boxes) > 1 and boxes[1][0] - boxes[0][0] <= 2 and sorted(boxes[0][1]['_outputs']) != sorted(boxes[1][1]['_outputs']):
+                for it in self.items:
+                    if it['hammerid'] in (boxes[0][1].get('hammerid'), boxes[1][1].get('hammerid')):
+                        it['tier'], it['solo'] = 'check', True
+                        it['reasons'].append('its drawn button lies as near to another Use box that does something else')
 
     # ---- breakable vents (ReadVent; a prop's health comes from its model, not the map)
     def vents(self):
@@ -1123,7 +1182,7 @@ def main():
     for game, name, load in maps:
         try:
             m = Map(game, name, load(), tables)
-            m.ladders(); m.valves(); m.levers(); m.knobs(); m.doors(); m.buttons(); m.vents(); m.chargers(); m.trams(); m.suns()
+            m.ladders(); m.valves(); m.levers(); m.knobs(); m.doors(); m.buttons(); m.cross_checks(); m.vents(); m.chargers(); m.trams(); m.suns()
             items += m.items
         except Exception as ex:   # one broken map must not stop the audit
             errors.append('%s/%s: %s' % (game, name, ex))
