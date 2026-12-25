@@ -810,14 +810,14 @@ struct BmVrGloves::Impl
     int gunCapLoaded[2][2] = {};           // 0 not tried, 1 loaded, -1 none (cuff closed)
     // Reload guide meshes (BmHands::GhostPart), cut from the game's
     // viewmodels once; ghostTried keeps a missing part from retrying.
-    VrHandMeshAsset ghost[ReloadGhost::kCount];
-    bool ghostLoaded[ReloadGhost::kCount] = {};
+    VrHandMeshAsset ghost[ReloadGhost::kMeshCount];
+    bool ghostLoaded[ReloadGhost::kMeshCount] = {};
     bool ghostTried = false;
     std::vector<VrHandMatrixRows3x4> ghostPalette;
     // Per part: its long axis and its second axis, in the mesh's own frame
     // (the guide's scanlines run along the part, not the world).
-    float ghostAxis[ReloadGhost::kCount][3]{};
-    float ghostAxis2[ReloadGhost::kCount][3]{};
+    float ghostAxis[ReloadGhost::kMeshCount][3]{};
+    float ghostAxis2[ReloadGhost::kMeshCount][3]{};
 
     // Pickup highlight (vr_pickup.cpp): one mesh per hand slot, the item's
     // whole world model (BmHands::PickupMesh), reloaded when the model changes.
@@ -852,7 +852,7 @@ struct BmVrGloves::Impl
             return;
         ghostTried = true;
         int ok = 0;
-        for (int p = 0; p < ReloadGhost::kCount; ++p)
+        for (int p = 0; p < ReloadGhost::kMeshCount; ++p)
         {
             std::string error;
             ghostLoaded[p] = BmHands::GhostPart(p, ghost[p], error);
@@ -905,7 +905,7 @@ struct BmVrGloves::Impl
             }
             ok += ghostLoaded[p] ? 1 : 0;
         }
-        Game::logMsg("Reload guides: %d/%d part meshes built", ok, static_cast<int>(ReloadGhost::kCount));
+        Game::logMsg("Reload guides: %d/%d part meshes built", ok, static_cast<int>(ReloadGhost::kMeshCount));
     }
     VrHandRendererD3D9 renderer;
     hevr::NativeBody nativeBody;
@@ -1108,7 +1108,7 @@ bool BmVrGloves::WarmupGpu(IDirect3DDevice9* device, const hevr::Input* nativeBo
         warmup(3, m_Impl->bare[1], "bare-right");
     }
     // Reload guide meshes: uploaded with the gloves, not on the first reload.
-    for (int p = 0; p < ReloadGhost::kCount; ++p)
+    for (int p = 0; p < ReloadGhost::kMeshCount; ++p)
     {
         if (!m_Impl->ghostLoaded[p])
             continue;
@@ -2476,12 +2476,12 @@ bool BmVrGloves::DrawForEye(
         const bool have = g_Game->m_VR->ReloadGhostForDraw(gs) && gs.part >= 0 && gs.part < ReloadGhost::kCount;
         if (have)
             m_Impl->LoadReloadGhosts();
-        const bool drawable = have && m_Impl->ghostLoaded[gs.part];
+        const bool drawable = have && m_Impl->ghostLoaded[gs.mesh];
         int drawPart = -1;
         VrGhostParams gp;
         if (drawable)
         {
-            const VrHandMeshAsset& ga = m_Impl->ghost[gs.part];
+            const VrHandMeshAsset& ga = m_Impl->ghost[gs.mesh];
             const size_t n = (std::min)(ga.jointNames.size(), static_cast<size_t>(ReloadGhost::kMaxBones));
             m_Impl->ghostPalette.resize(n);
             for (size_t j = 0; j < n; ++j)
@@ -2511,8 +2511,8 @@ bool BmVrGloves::DrawForEye(
             gp.partUnitsPerCm = 39.37f * 0.01f; // model units (inches) before the viewmodel scale
             for (int k = 0; k < 3; ++k)
             {
-                gp.axis[k] = m_Impl->ghostAxis[gs.part][k];
-                gp.axis2[k] = m_Impl->ghostAxis2[gs.part][k];
+                gp.axis[k] = m_Impl->ghostAxis[gs.mesh][k];
+                gp.axis2[k] = m_Impl->ghostAxis2[gs.mesh][k];
             }
             // Parts that go into the gun: what the gun (or a hand) covers
             // is dimmer (user 2026-11-30: half the crossbow magazine sits
@@ -2572,7 +2572,7 @@ bool BmVrGloves::DrawForEye(
             s_lastPart = gs.part;
             s_lastPal = m_Impl->ghostPalette;
             s_lastGp = gp;
-            drawPart = gs.part;
+            drawPart = gs.mesh;
         }
         else
             s_lastPart = -1;
@@ -2593,7 +2593,7 @@ bool BmVrGloves::DrawForEye(
     // Pickup highlight (vr_pickup.cpp): the item a Use hand points at, as a
     // reload-guide hologram over the item; what covers it shows dimmer. Fades
     // in quickly and out where it was (taken, or the hand moved off).
-    static_assert(VrHandRendererD3D9::kGhostMeshBase + ReloadGhost::kCount <= VrHandRendererD3D9::kPickupMeshBase,
+    static_assert(VrHandRendererD3D9::kGhostMeshBase + ReloadGhost::kMeshCount <= VrHandRendererD3D9::kPickupMeshBase,
         "reload guide mesh slots run into the pickup highlight's");
     if (g_Game && g_Game->m_VR && bmvr::PickupGrabOn())
     {

@@ -929,15 +929,46 @@ namespace
         bool ok = false;
         VrHandMeshAsset asset;
     };
-    GhostCache g_Ghost[ReloadGhost::kCount];
+    GhostCache g_Ghost[ReloadGhost::kMeshCount];
     Vpk g_GhostVpk;
     bool g_GhostVpkTried = false, g_GhostVpkOk = false;
+    Vpk g_PackVpk;
+    bool g_PackVpkTried = false, g_PackVpkOk = false;
+
+    // The vpk of Juniez's Classic Weapons Pack: subscribed on the Workshop
+    // (steamapps/workshop/content/362890/2332773947 beside common/), else put
+    // into bms/custom by hand.
+    bool OpenPackVpk()
+    {
+        if (g_PackVpkTried)
+            return g_PackVpkOk;
+        g_PackVpkTried = true;
+        const std::filesystem::path places[] = {
+            GameDir().parent_path().parent_path().parent_path() / "workshop" / "content" / "362890" / "2332773947",
+            GameDir() / "custom" };
+        for (const auto& place : places)
+        {
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it(place, ec), end; !ec && it != end; it.increment(ec))
+            {
+                if (_stricmp(it->path().extension().string().c_str(), ".vpk") != 0)
+                    continue;
+                Vpk v;
+                if (v.Open(it->path()) && v.entries.count("models/weapons/v_glock_classic.mdl"))
+                {
+                    g_PackVpk = std::move(v);
+                    return g_PackVpkOk = true;
+                }
+            }
+        }
+        return false;
+    }
 }
 
 bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
 {
     std::lock_guard<std::mutex> lock(g_Mutex);
-    if (part < 0 || part >= ReloadGhost::kCount)
+    if (part < 0 || part >= ReloadGhost::kMeshCount)
     {
         error = "bad part";
         return false;
@@ -966,15 +997,21 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
     // Its folder is the running game's (the Workshop copy is not Black
     // Mesa\bshift, and the two can be different versions).
     const bool blueShift = bmvr::IsBlueShift();
+    const bool pack = part >= ReloadGhost::kCount;
+    if (pack && !OpenPackVpk())
+    {
+        error = "weapon pack not installed";
+        return false;
+    }
     const std::filesystem::path vpkPath = blueShift
         ? std::filesystem::path(bmvr::GameDirPath()) / "bshift_models_dir.vpk"
         : GameDir() / "bms_models_dir.vpk";
-    if (!g_GhostVpkTried)
+    if (!pack && !g_GhostVpkTried)
     {
         g_GhostVpkTried = true;
         g_GhostVpkOk = g_GhostVpk.Open(vpkPath);
     }
-    if (!g_GhostVpkOk)
+    if (!pack && !g_GhostVpkOk)
     {
         error = blueShift ? "cannot open bshift_models_dir.vpk" : "cannot open bms_models_dir.vpk";
         Game::logMsg("Reload guide %s: %s", def.name, error.c_str());
@@ -984,8 +1021,9 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
     const size_t dot = base.rfind(".mdl");
     if (dot != std::string::npos)
         base.resize(dot);
+    const Vpk& vpk = pack ? g_PackVpk : g_GhostVpk;
     Bytes mdl, vvd, vtx;
-    if (!g_GhostVpk.Get(base + ".mdl", mdl) || !g_GhostVpk.Get(base + ".vvd", vvd) || !g_GhostVpk.Get(base + ".dx90.vtx", vtx))
+    if (!vpk.Get(base + ".mdl", mdl) || !vpk.Get(base + ".vvd", vvd) || !vpk.Get(base + ".dx90.vtx", vtx))
     {
         error = "model files missing: " + base;
         Game::logMsg("Reload guide %s: %s", def.name, error.c_str());
@@ -1018,6 +1056,14 @@ bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
     V3 lo{ 1e9f, 1e9f, 1e9f }, hi{ -1e9f, -1e9f, -1e9f };
     for (const auto& t : model.tris)
     {
+        if (def.minX > -1e8f)
+        {
+            bool beyond = true;
+            for (int k = 0; k < 3; ++k)
+                beyond = beyond && XformP(toBone[0], model.verts[t[k]].pos).x > def.minX;
+            if (!beyond)
+                continue;
+        }
         std::uint16_t idx[3];
         bool ok = true;
         for (int k = 0; k < 3 && ok; ++k)
@@ -1343,6 +1389,14 @@ namespace
     {
         struct Entry { bool ok = false; float uv[2]{}; };
         static std::map<std::string, Entry> s_known;
+        // Juniez's Classic Weapons Pack gloves (ld_hands_diffuse.vtf, both
+        // materials): its darkest 32 px, found from the texture.
+        if (_strnicmp(material.c_str(), "ld_hands", 8) == 0)
+        {
+            uv[0] = 0.8203f;
+            uv[1] = 0.1406f;
+            return true;
+        }
         const auto it = s_known.find(material);
         if (it != s_known.end())
         {

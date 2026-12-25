@@ -18,12 +18,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mdl_anim import Model, mul, _cstr  # noqa: E402
 
-# Weapon key (VR::ClassifyViewmodel numpadKey) -> model file. Guns only: the crowbar,
-# grenade, snark, satchel and tripmine have their own hold code.
+# Weapon key (VR::ClassifyViewmodel numpadKey) -> model file. The guns, and the crowbar (its fist
+# only, it has no barrel attachment: Juniez's Classic Weapons Pack holds it 3 units lower and 1.7
+# further forward). The grenade, snark, satchel and tripmine have their own hold code.
 WEAPONS = [('glock', 'v_glock'), ('357', 'v_357'), ('mp5', 'v_mp5'), ('shotgun', 'v_shotgun'),
            ('crossbow', 'v_crossbow'), ('rpg', 'v_rpg'), ('gauss', 'v_gauss'), ('gluon', 'v_egon'),
-           ('hgun', 'v_hgun')]
-ATTACHMENTS = ('muzzle', 'bolt_spawn')
+           ('hgun', 'v_hgun'), ('crowbar', 'v_crowbar')]
+ATTACHMENTS = ('muzzle', 'bolt_spawn', 'fire01')
 FIST = ('r_wrist', 'r_middle1', 'r_middle2', 'r_middle3')
 
 

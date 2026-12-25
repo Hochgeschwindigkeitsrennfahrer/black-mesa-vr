@@ -23,7 +23,7 @@ namespace vm_autopose
     struct IdlePose
     {
         int checksum = 0;
-        char attachment[16]{};   // "muzzle" / "bolt_spawn" / "" (none)
+        char attachment[16]{};   // "muzzle" / "bolt_spawn" / "fire01" (tau, gluon) / "" (none)
         float yaw = 0.f;         // barrel attachment forward, degrees (+ = left)
         float pitch = 0.f;       // degrees (+ = up)
         bool hasFist = false;
@@ -54,8 +54,17 @@ namespace vm_autopose
     Delta Correction(const char* weaponKey, const IdlePose& mod);
 
     // Limits: larger differences are not a "same gun, different idle" case.
+    // Move 8 -> 12 (2026-12-06): Juniez's Classic Weapons Pack (Workshop
+    // 2332773947, same arm rig as Black Mesa's) idles its fists 7..11 units
+    // further forward (shotgun 10.2, .357 10.9, tau 9.1, MP5 7.6, glock 7.2;
+    // tools/vm_autopose_ref.py on its v_*_classic.mdl): at 8 the shotgun,
+    // .357 and tau got no correction and sat a hand ahead of the controller
+    // (user). Its gluon is compared by the fist on the top handle instead
+    // (the idle hand is beside the gun, the mod draws it on the handle:
+    // SnapGluonRightHand; vm_autopose.cpp kGripFist, 6.7 forward, 7.2 down).
+    // Blue Shift's guns are unchanged (hand-tuned, or under 1 unit).
     constexpr float kMaxAngleDeg = 8.f;
-    constexpr float kMaxMoveUnits = 8.f;
+    constexpr float kMaxMoveUnits = 12.f;
     // Below these the correction is not applied (measurement noise).
     constexpr float kMinAngleDeg = 0.25f;
     constexpr float kMinMoveUnits = 0.5f;

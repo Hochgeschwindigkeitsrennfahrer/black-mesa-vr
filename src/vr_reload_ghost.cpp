@@ -14,6 +14,7 @@ std::atomic<int> ReloadGhost::g_Part{ ReloadGhost::kNone };
 std::atomic<float> ReloadGhost::g_Bones[ReloadGhost::kMaxBones][12]{};
 std::atomic<float> ReloadGhost::g_Near{ 0.f };
 std::atomic<unsigned> ReloadGhost::g_Ms{ 0 };
+std::atomic<bool> ReloadGhost::g_PackGun{ false };
 std::atomic<unsigned> ReloadGhost::g_SinceMs{ 0 };
 std::atomic<int> ReloadGhost::g_ArmedWeapon{ -1 };
 std::atomic<bool> ReloadGhost::g_PinArmed{ false };
@@ -21,7 +22,7 @@ std::atomic<bool> ReloadGhost::g_ArmedReload{ false };
 std::atomic<bool> ReloadGhost::g_PumpQuiet{ false };
 std::atomic<unsigned> ReloadGhost::g_FadeOutMs{ 0 };
 
-const ReloadGhost::PartDef& ReloadGhost::Def(int part)
+const ReloadGhost::PartDef& ReloadGhost::Def(int part) // a mesh (MeshOf)
 {
     // Bone names as in vr.cpp MagReload::Def / hooks.cpp ApplyGrenadePinBones.
     static const PartDef kDefs[kCount] = {
@@ -55,8 +56,25 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part)
         { "none", nullptr, { nullptr, nullptr, nullptr }, false },
     };
     static const PartDef kNoneDef{ "none", nullptr, { nullptr, nullptr, nullptr }, false };
-    if (part < 0 || part >= kCount)
+    // Juniez's Classic Weapons Pack (its vpk, BmHands::GhostPart).
+    static const PartDef kPack[kCount] = {
+        { "pack_glock_mag", "models/weapons/v_glock_classic.mdl", { "bone_clip", nullptr, nullptr }, true },
+        { "pack_glock_slide", "models/weapons/v_glock_classic.mdl", { "Bone01", nullptr, nullptr }, false },
+        { "pack_mp5_mag", "models/weapons/v_mp5_classic.mdl", { "Clip_New", nullptr, nullptr }, true },
+        { "none", nullptr, { nullptr, nullptr, nullptr }, false },  // no charging handle
+        { "pack_shotgun_shell", "models/weapons/v_shotgun_classic.mdl", { "bone_shell", nullptr, nullptr }, false },
+        { "pack_shotgun_pump", "models/weapons/v_shotgun_classic.mdl", { "bone_pump", nullptr, nullptr }, false },
+        { "pack_crossbow_mag", "models/weapons/v_crossbow_classic.mdl", { "clip_export_bone", nullptr, nullptr }, true },
+        { "pack_grenade_pin", "models/weapons/v_grenade_classic.mdl", { "ld_pin", "ld_ring", nullptr }, false },
+        { "pack_357_loader", "models/weapons/v_357_classic.mdl", { "speed_loader", nullptr, nullptr }, false },
+        // Its knob is part of the slider: carriage x -2.25..2.53, knob up to 4.14.
+        { "pack_crossbow_handle", "models/weapons/v_crossbow_classic.mdl", { "slider_export_bone", nullptr, nullptr }, false, 2.4f },
+        { "none", nullptr, { nullptr, nullptr, nullptr }, false },
+    };
+    if (part < 0 || part >= kMeshCount)
         return kNoneDef;
+    if (part >= kCount)
+        return bmvr::IsBlueShift() ? kNoneDef : kPack[part - kCount];
     return bmvr::IsBlueShift() ? kBlueShift[part] : kDefs[part];
 }
 
@@ -243,6 +261,7 @@ bool ReloadGhost::ReadLatest(GhostFrame& out)
         out.part = kNone;
         return false;
     }
+    out.mesh = MeshOf(out.part, g_PackGun.load(std::memory_order_relaxed));
     for (int b = 0; b < kMaxBones; ++b)
         for (int k = 0; k < 12; ++k)
             out.bones[b][k] = g_Bones[b][k].load(std::memory_order_relaxed);

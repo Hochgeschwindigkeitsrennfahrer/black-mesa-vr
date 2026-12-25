@@ -136,12 +136,18 @@ namespace PoseEdit
         // are the defaults; the editor is a developer tool, not shipped). A
         // VR/hand_poses.txt replaces a model's built-in entry wholesale for
         // every key it names. Same format as the file.
+        // Juniez's Classic Weapons Pack (v_*_classic): the automatic pose
+        // (vm_autopose) puts its guns where Black Mesa's sit, so they take
+        // Black Mesa's own values here. The RPG's, shotgun's and crowbar's
+        // first ones were tuned without it and moved the guns twice (user
+        // 2026-12-25: shotgun far behind the hand, dot to the left, RPG high).
         const char* const kDefaultPoses = R"BMVR(
 v_357@c7c181f6 grip controller move -3.7 -0.7 -1.9
+v_357_classic@f9b77036 grip controller move -3.7 -0.7 -1.9
 v_crowbar@50e28091 grip controller move -1.4 -0.4 -2.7
-v_crowbar_classic@e3a6af35 grip controller move -1.4 -1.7 -10
+v_crowbar_classic@e3a6af35 grip controller move -1.4 -0.4 -2.7
 v_glock@a188fd7c grip controller move -2.7 0 1.7
-v_glock_classic@92417971 grip controller move -1.6 2.3 2.7
+v_glock_classic@92417971 grip controller move -2 0.9 2.7
 v_grenade@df30fbb1 scale 1.25
 v_grenade@df30fbb1 grip R_Index1 0 -11.5 0
 v_grenade@df30fbb1 grip R_Index3 0 -20 0
@@ -158,8 +164,7 @@ v_grenade@df30fbb1 grip R_Thumb3 0 0 -7
 v_grenade@fb71f7f3 grip R_Pinky3 0 -8.5 0
 v_grenade@fb71f7f3 grip R_Thumb2 0 10 0
 v_mp5@ca752aae grip controller move -2.3 0 0
-v_rpg_classic@fa8f0d37 grip controller move 9 -5 -13
-v_rpg_classic@fa8f0d37 grip controller turn 0 4.5 0
+v_mp5_classic@ca4eff2c grip controller move -2.3 0 0
 v_satchel_radio@9394c401 grip R_Index1 0 -18.5 0
 v_satchel_radio@9394c401 grip R_Index2 0 21.5 0
 v_satchel_radio@9394c401 grip R_Index3 0 -18.5 0
@@ -168,8 +173,6 @@ v_satchel_radio@9394c401 grip R_Pinky2 0 -60 0
 v_satchel_radio@9394c401 grip R_Pinky3 0 55.5 0
 v_satchel_radio@9394c401 grip R_Thumb1 0 0 5.5
 v_satchel_radio@9394c401 grip R_Thumb3 0 0 -14.5
-v_shotgun_classic@032f7e3e grip controller move 16 1.6 -0.6
-v_shotgun_classic@032f7e3e grip controller turn 12 16.5 0
 v_squeak@03589e92 grip R_Middle3 0 -34.5 0
 v_squeak@03589e92 grip R_Ring3 0 8.5 0
 v_squeak@03589e92 grip R_Thumb1 0 8.5 13
