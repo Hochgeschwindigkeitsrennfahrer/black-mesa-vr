@@ -1615,6 +1615,8 @@ public:
     void HeavyPropFrameStart();                 // where a gripped prop is drawn this frame
     int HeavyPropGripped() const;               // entity a hand grips (0 = none), lifted or not
     bool HeavyPropInHand(bool physLeft) const;
+    // Gripped by the other hand only, not lifted: for this one and its weapon a prop like those lying around.
+    bool HeavyPropSolidFor(bool physLeft) const;
     bool HeavyPropPose(int index, Vector& origin, QAngle& angles) const;   // lifted by both hands: where it is
     // Once per controller pose update (m_ControllerMutex held): the weight's play.
     void StepPropWeight();
@@ -2403,6 +2405,21 @@ public:
     bool IsNearbyNpc(const void* clientEnt) const;
     // The gun's traces pass NPCs while set (NpcsPassScope, UpdateGunWallBlock).
     bool m_HandTraceNpcsPass = false;
+    // A carried prop is solid for the other hand and the weapon in it, and gives way to them (row "Held props are solid",
+    // vr_held_touch.cpp). Set while the traces of such a hand run (HeldPropScope): the hand that holds it passes it.
+    bool m_HandTraceHeldProp = false;
+    bool m_HandTraceHeavyProp = false;   // ... the heavy one the other hand only grips (HeavyPropSolidFor)
+    bool HeldPropSolidFor(bool physLeft) const;
+    bool NoteHeldProp(const C_BaseEntity* carried);   // once a frame, before the traces
+    bool HeldPropSwept(const Vector* a, const Vector* b, const float* half, int n) const;   // its move since then went through these boxes
+    bool HeldPropIn(const Vector* at, const float* half, int n, float deep) const;   // further than that in one of these boxes
+    Vector MoveWithHeldProp(Vector& p, Vector* dir) const;   // the way out of it there
+    struct WeaponSweepShape;
+    // Caught behind it, this far from the controller, which is in the clear: true when it is time to go through it.
+    template <class Clear> bool PastHeldProp(float offM, DWORD& since, Clear&& clear) const;
+    bool HeldPropTouched() const;   // the other hand or its weapon was at it just now
+    void SolidPoseWithHeldProp(const Vector& rawDir, const WeaponSweepShape& shape);
+    void TouchHeldProp(const Vector& contact, Vector into, const Vector& v, float depth, bool inside, vr::ETrackedControllerRole role);
     std::vector<const void*> m_NearbyNpcs;  // client entities, under m_PushPropsMutex
     // One part of a weapon, a box of half size along a..b now and a0..b0 the
     // frame before (world), not held by anything: only a part inside a prop
@@ -2431,6 +2448,7 @@ public:
         float mass = 0.f;
         bool gunPass = false;
         bool ragdoll = false;   // CRagdollProp (dropped health kits): client traces miss it, TraceRayProps
+        bool held = false;      // carried: only for the other hand (m_HandTraceHeldProp), pushed in the hand (TouchHeldProp)
         Vector origin{};
         Vector centre{};    // of its collision box (world): where pushes act, so they do not tip it over
         Vector lead{};      // server minus client origin: the prop is this far ahead of where it is drawn and traced
@@ -2609,12 +2627,16 @@ public:
         Vector p{};              // the hand's reference point as drawn (world)
         bool valid = false;
         DWORD armSince = 0;      // kept back because its arm crosses something since (0 = not)
+        DWORD pastSince = 0;     // caught behind a prop the other hand holds since (PastHeldProp)
+        DWORD throughSince = 0;  // ... on its way through it to the controller
         int n = 0;               // its boxes as of the last step
         int last = 0;            // the box that stopped it last: asked first, nothing else
         Vector at[HandShape::kMax]{};
         Vector Palm() const { return n > 0 ? p + at[0] : p; }
     };
     bool StepHandProxy(const Vector& target, const HandShape& hand, const Vector& chest, float scale, Vector& normal, HandProxy& proxy);
+    // The same for a hand that may meet a prop the other hand holds (vr_held_touch.cpp).
+    bool StepHandAtHeldProp(const Vector& target, const HandShape& hand, const Vector& chest, float scale, Vector& normal, HandProxy& proxy);
     // The hand of the game's 16 hand joints (EngineOffHand's order), relative to the reference point; false: no hand.
     static bool HandShapeFromJoints(const Vector* joints, HandShape& out);
     // A hand that holds no weapon (the off hand, both with empty hands): it
@@ -2759,7 +2781,7 @@ public:
         bool hook = false;        // by the claw, sideways: it drags
         float score = 0.f;
     };
-    bool PropsNearParts(const Vector* a, const Vector* b, const Vector* a0, const Vector* b0, int n) const;
+    bool PropsNearParts(const Vector* a, const Vector* b, const Vector* a0, const Vector* b0, const float* half, int n) const;
     int HeldPropContacts(const WeaponSweepShape& shape, const HeldWeaponPose& held, const Vector* a, const Vector* b,
         bool prev, PropContact* out, int max);
     // What the prop pushes of this frame did, for "Show collision shapes".
@@ -2817,6 +2839,7 @@ public:
     bool m_SolidPoseValid = false;
     bool m_SolidPoseHeld = false;     // held at a surface last step
     bool m_SolidPoseHooked = false;   // held: the crowbar is behind something that does not move, pulled against it
+    DWORD m_SolidPosePastMs = 0;      // caught behind a prop the other hand holds since (PastHeldProp)
     bool m_SolidPoseLetGo = false;    // this step the caught crowbar let go (kCaughtPullM)
     DWORD m_SolidPoseCaughtMs = 0;    // caught, the hand well away from it, since (0 = not)
     Vector m_SolidPoseBehindN{}, m_SolidPoseBesideN{};   // while held: the surface it is behind, and another it rests on

@@ -335,6 +335,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_HeavyPropsTwoHands, nullptr },
             { "bmvr_prop_second_hand", "VR: the other hand can hold a carried prop too (0 = it takes the prop over)",
               Kind::Bool, 0.f, 1.f, &g_PropSecondHand, nullptr },
+            { "bmvr_held_prop_solid", "VR: a carried prop stops the other hand and its weapon, and gives way to them (0 = they pass through it)",
+              Kind::Bool, 0.f, 1.f, &g_HeldPropSolid, nullptr },
             { "bmvr_tram_hold_rider", "VR: rail trams keep you in place when they tip onto a slope (0 = the game's: slide to the rear railing)",
               Kind::Bool, 0.f, 1.f, &g_TramHoldRider, nullptr },
             { "bmvr_tram_ease_turn", "VR: rail trams that change direction in a bend turn smoothly (0 = the game's: they snap a few degrees at once)",
