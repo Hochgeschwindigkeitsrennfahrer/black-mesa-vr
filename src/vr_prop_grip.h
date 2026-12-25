@@ -62,7 +62,7 @@ namespace PropGrip
         V3 pad[5];                       // middle of the last part's inner side, in its joint
         std::vector<V3> palm;            // wrist and palm, hand frame
         struct Soft { V3 p; int joint[4]; float w[4]; };   // skin between two parts: joint = finger * 3 + part, 15 = the palm
-        std::vector<Soft> soft;          // ... glove space
+        std::vector<Soft> softAll, soft; // ... glove space; soft = some of them
         V3 stretch[5][3];                // axis and angle that straighten the joint
         float stretchBy[5][3]{};
         V3 n, f, k, c;                   // out of the palm, along the fingers, toward the index finger; the palm's middle on its skin
@@ -73,7 +73,7 @@ namespace PropGrip
         {
             base.Build(right, fj, parents, bind, n_, vert);
             std::vector<V3> all[5][3], rest, between;
-            std::vector<Soft> softAll;
+            softAll.clear();
             for (int i = 0; i < n_; ++i)
             {
                 V3 p;

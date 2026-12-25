@@ -462,6 +462,8 @@ namespace PropGrip
         constexpr float kThumbFull[3] = { 0.6f, 0.9f, 0.75f };
         constexpr float kRelaxed[3] = { 0.33f, 0.36f, 0.24f };
 
+        constexpr float kNoHold = 9.f;      // a cost above this is no hold: better the hand as it is without a fit
+
         struct Contact { bool touch = false; float gap = 9.f; V3 normal, at; };
 
         struct Eval
@@ -491,6 +493,7 @@ namespace PropGrip
             M34 m_Start;             // the grab, brought to the palm when it was out of reach
             V3 m_Anchor;             // the grabbed spot, prop space
             V3 m_AnchorN;            // ... and the way its surface faces
+            float m_TurnWall = 1.6f; // more turn than this many times m_TurnMax is out of the question
             float m_TurnMax = 0.6f, m_MoveMax = 3.f;
             bool m_Far = false;
             float m_Thin = 1e9f;     // thickness behind the grabbed spot
@@ -516,8 +519,15 @@ namespace PropGrip
                 const V3 mid = m_CellLo + V3{ x + 0.5f, y + 0.5f, z + 0.5f } * kCell;
                 if (c == 0.f)
                 {
-                    c = std::max(M.Distance(mid, 12.f), 1e-6f);
-                    if (M.Inside(mid))
+                    c = std::max(M.Distance(mid, 4.f), 1e-6f);
+                    // In or out as the cell next to it, when no surface can lie between the two.
+                    const int next[6] = { x > 0 ? -1 : 0, x + 1 < kCells ? 1 : 0, y > 0 ? -kCells : 0, y + 1 < kCells ? kCells : 0,
+                        z > 0 ? -kCells * kCells : 0, z + 1 < kCells ? kCells * kCells : 0 };
+                    float seen = 0.f;
+                    for (const int o : next)
+                        if (o && std::fabs((&c)[o]) + c > kCell * 1.01f && (&c)[o] != 0.f)
+                            seen = (&c)[o];
+                    if (seen != 0.f ? seen < 0.f : M.Inside(mid))
                         c = -c;
                 }
                 d = c;
@@ -854,8 +864,10 @@ namespace PropGrip
                 p.Move(H.n * d0);
                 M34 to = FingerFit::Hand::Inverse(p);
                 bool free = true;
-                for (size_t i = 0; i < H.palm.size() && free; i += 5)
+                for (size_t i = 0; i < H.palm.size() && free; ++i)
                     free = !In(to.Point(H.palm[i]));
+                for (size_t i = 0; i < H.root.size() && free; i += 2)
+                    free = !In(to.Point(H.root[i]));
                 if (!free)
                     continue;
                 float t = 0.f;
@@ -894,7 +906,7 @@ namespace PropGrip
         float Fitter::Moved(const M34& prop) const
         {
             const float side = Len(prop.Point(m_Anchor) - m_Start.Point(m_Anchor)) / m_MoveMax, turn = TurnAngle(prop, m_Start) / m_TurnMax;
-            return 0.45f * side * side + turn * turn + (turn > 1.f ? (turn - 1.f) * 6.f : 0.f);
+            return 0.45f * side * side + (turn < 1.f ? turn * turn : 1.f + (turn - 1.f) * 1.8f) + std::max(0.f, turn - m_TurnWall) * 8.f;
         }
 
         float Fitter::Misses(const Eval& e, int from, V3* fingers, int* touching) const
@@ -956,7 +968,7 @@ namespace PropGrip
                 }
                 in[15] = Mul(to, H.world);
                 float deep = 0.f;
-                for (const Hand::Soft& s : H.soft)
+                for (const Hand::Soft& s : m_Points < kSkin ? H.soft : H.softAll)
                 {
                     V3 p;
                     for (int q = 0; q < 4; ++q)
@@ -1048,6 +1060,7 @@ namespace PropGrip
         // What the prop is like at the grabbed spot: thickness, and a bar's direction.
         void Fitter::Look()
         {
+            m_Thin = 1e9f;
             Mesh::Hit h;
             if (M.Ray(m_Anchor - m_AnchorN * 0.02f, m_AnchorN * -1.f, 60.f, h))
                 m_Thin = h.d;
@@ -1114,9 +1127,42 @@ namespace PropGrip
             std::vector<Seed> seeds;
             const V3 back = H.n * -1.f;   // the surface faces this way when the palm lies on it
             auto add = [&](const M34& p, bool push) { seeds.push_back({ p, push }); };
+            // Another side of it, one that faces the palm: the nearest to the grabbed spot.
+            if (Dot(m_Start.Dir(m_AnchorN), back) < 0.6f)
+            {
+                const M34 st = FingerFit::Hand::Inverse(m_Start);
+                Mesh::Hit best;
+                for (int i = 0; i < 9 * 7; ++i)
+                {
+                    const float s = std::max(1.f, radius * 0.25f);
+                    const V3 from = H.c + H.f * ((i % 9 - 4) * s) + H.k * ((i / 9 - 3) * s) + back * (radius * 2.f + 20.f);
+                    Mesh::Hit r;
+                    if (!M.Ray(st.Point(from), st.Dir(H.n), 400.f, r) || Dot(m_Start.Dir(r.normal), back) < 0.6f)
+                        continue;
+                    const float d = Len(r.at - m_Anchor);
+                    if (d < best.d)
+                    {
+                        best = r;
+                        best.d = d;
+                    }
+                }
+                M34 p = m_Start;
+                p.Move(H.c - p.Point(best.at));
+                if (m_Far && best.d < 1e8f)   // free to choose: this is the spot then
+                {
+                    m_Start = p;
+                    m_Anchor = best.at;
+                    m_AnchorN = best.normal;
+                    Look();
+                }
+                else if (best.d < 8.f)
+                    add(p, true);
+            }
             add(m_Start, true);
             const V3 an = m_Start.Dir(m_AnchorN);
-            const M34 flat = TurnedAbout(m_Start, TurnTo(an, back, m_TurnMax), H.c);
+            const float turnMost = std::min(m_TurnMax * 1.75f, Rad(75.f));
+            m_TurnWall = turnMost / m_TurnMax;
+            const M34 flat = TurnedAbout(m_Start, TurnTo(an, back, turnMost), H.c);
             add(flat, true);
             add(TurnedAbout(m_Start, TurnTo(an, back, m_TurnMax * 0.5f), H.c), true);
             for (const M34& b : { m_Start, flat })
@@ -1142,38 +1188,6 @@ namespace PropGrip
                 M34 p = flat;
                 p.Move(H.f * o);
                 add(p, true);
-            }
-            // Another side of it, one that faces the palm: the nearest to the grabbed spot.
-            if (Dot(an, back) < 0.6f)
-            {
-                const M34 st = FingerFit::Hand::Inverse(m_Start);
-                Mesh::Hit best;
-                for (int i = 0; i < 9 * 7; ++i)
-                {
-                    const float s = std::max(1.f, radius * 0.25f);
-                    const V3 from = H.c + H.f * ((i % 9 - 4) * s) + H.k * ((i / 9 - 3) * s) + back * (radius * 2.f + 20.f);
-                    Mesh::Hit r;
-                    if (!M.Ray(st.Point(from), st.Dir(H.n), 400.f, r) || Dot(m_Start.Dir(r.normal), back) < 0.6f)
-                        continue;
-                    const float d = Len(r.at - m_Anchor);
-                    if (d < best.d)
-                    {
-                        best = r;
-                        best.d = d;
-                    }
-                }
-                if (best.d < 1e8f)
-                {
-                    M34 p = m_Start;
-                    p.Move(H.c - p.Point(best.at));
-                    add(p, true);
-                    if (m_Far)   // free to choose: this is the spot then
-                    {
-                        m_Start = p;
-                        m_Anchor = best.at;
-                        m_AnchorN = best.normal;
-                    }
-                }
             }
             // A thin thing between thumb and fingertips.
             const V3 pinch = H.c + H.f * 2.6f + H.n * 1.5f + H.k * 0.9f;
@@ -1203,7 +1217,7 @@ namespace PropGrip
             {
                 if (done[i].first.cost > 1e8f)
                     break;
-                Refine(done[i].first, done[i].second, 3);
+                Refine(done[i].first, done[i].second, 1);
                 if (done[i].first.cost < best.cost)
                 {
                     best = done[i].first;
@@ -1212,11 +1226,17 @@ namespace PropGrip
             }
             if (best.cost > 1e8f)
                 return false;
-            Refine(best, pushed, 3);
+            Refine(best, pushed, 4);
             m_Points = kSkin;
             // Every skin point now: as it is, or a hair further off.
             Eval full;
-            for (int i = 0; i < 4; ++i)
+#ifdef GRIP_TRACE
+            for (const auto& d : done)
+                std::printf("  seed %.2f palm %.2f moved %.2f turned %.0f\n", d.first.cost, d.first.palm, Moved(d.first.prop), Deg(TurnAngle(d.first.prop, m_Start)));
+            std::printf("  best %.2f palm %.2f blocked %d%d%d%d%d touch %d%d%d%d%d\n", best.cost, best.palm, best.blocked[0], best.blocked[1], best.blocked[2], best.blocked[3], best.blocked[4],
+                best.on[0].touch, best.on[1].touch, best.on[2].touch, best.on[3].touch, best.on[4].touch);
+#endif
+            for (int i = 0; i < 5; ++i)
             {
                 M34 p = best.prop;
                 p.Move(H.n * (0.035f * i));
@@ -1226,8 +1246,12 @@ namespace PropGrip
             }
             if (full.cost < 1e8f)
                 best = full;
-
             out = Hold{};
+            out.cost = best.cost;
+            out.tries = tries;
+            if (best.cost > kNoHold)
+                return false;
+
             out.ok = true;
             out.prop = best.prop;
             std::memcpy(out.bend, best.bend, sizeof(out.bend));
@@ -1237,8 +1261,6 @@ namespace PropGrip
             out.touch |= best.palm > 0.f ? 1u << 5 : 0u;
             out.moved = Len(best.prop.Point(m_Anchor) - m_Start.Point(m_Anchor));
             out.turned = Deg(TurnAngle(best.prop, m_Start));
-            out.cost = best.cost;
-            out.tries = tries;
             float bent = 0.f;
             for (int f = 1; f < 5; ++f)
                 bent += (best.bend[f][0] + best.bend[f][1]) * 0.25f;
