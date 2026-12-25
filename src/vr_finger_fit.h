@@ -119,10 +119,12 @@ namespace FingerFit
         float wall = 0.f, wallX = 0.f, wallY = 0.f;     // > 0: solid from this far behind, (wallX, wallY) = out of it
         // to > from: the palm stays on the front, its back this far round the bar from ex (radians, + = toward the wrist).
         float faceFrom = 0.f, faceTo = 0.f;
-        float slot[4]{};        // a slot through it along ey: ex from, to; ez from, to (from the outline's middle). from == to: none
+        // A slot through it along ey, ex from, to (from == to: none). The thumb lies over it, not in it: from below its tip
+        // came out inside the handle (user 2026-12-25: "clips into the handle"), so Distance has the bar solid.
+        float slot[2]{};
         bool HasSlot() const { return slot[1] > slot[0]; }
-        // Middle of the slot at the hand.
-        V3 SlotAt() const { return o + ex * ((slot[0] + slot[1]) * 0.5f); }
+        // How far w is from the slot's line across the bar.
+        float FromSlot(const V3& w) const { return std::fabs(Dot(w - o, ex) - (slot[0] + slot[1]) * 0.5f); }
 
         // + outside, - inside.
         float Distance(const V3& w) const
@@ -157,10 +159,7 @@ namespace FingerFit
             if (ring > 0.f)
                 return a;
             const float e = std::max(s.lo - z, z - s.hi);
-            float bar = a > 0.f && e > 0.f ? std::sqrt(a * a + e * e) : std::max(a, e);
-            if (HasSlot())   // as far as it is to the slot's sides
-                bar = std::max(bar, std::min(std::min(x - slot[0], slot[1] - x), std::min(z - slot[2], slot[3] - z)));
-            return std::min(stand, bar);
+            return std::min(stand, a > 0.f && e > 0.f ? std::sqrt(a * a + e * e) : std::max(a, e));
         }
     };
 
@@ -200,13 +199,11 @@ namespace FingerFit
         case kFreezerBar:
             h.wall = 1.2f;   // the panel, 0.2 behind its back (static props in bm_c1a2c, bm_c2a5b)
             h.wallX = 1.f;
-            // The thumb reaches the slot from -0.1 to 0.42 (tried every 6 degrees with the left glove, both ways round).
+            // The thumb reaches the middle of the bar from -0.1 to 0.42 (tried every 6 degrees with the left glove, both ways round).
             h.faceFrom = -0.1f;
             h.faceTo = 0.42f;
             h.slot[0] = -0.25f;
             h.slot[1] = 0.75f;
-            h.slot[2] = -2.9f;   // model x -15..-9
-            h.slot[3] = 2.9f;
             [[fallthrough]];
         case kPowerBar: case kBreakerPlate: case kThrowPaddle:
             h.along = side * PairOffset(h.section);
@@ -248,6 +245,7 @@ namespace FingerFit
         std::vector<M34> bind;               // joint -> glove
         M34 local[5][3];                     // joint -> its parent at rest
         std::vector<V3> skin[5][3];          // points of the glove's surface, in their joint
+        std::vector<V3> thumb[3];            // more of the thumb's, for over a slot: on a flat side a bump between points shows
         std::vector<V3> palm;                // the same on the palm and wrist, glove space
         std::vector<V3> root;                // ... and on the finger roots
         V3 pad;                              // the thumb's last part, its middle (in its joint)
@@ -296,10 +294,16 @@ namespace FingerFit
                         root.insert(root.end(), skin[f][g].begin(), skin[f][g].end());
                     for (V3& p : skin[f][g])
                         p = to.Point(p);
+                    if (f == 0)
+                    {
+                        thumb[g] = Spread(all[f][g], 32);
+                        for (V3& p : thumb[g])
+                            p = to.Point(p);
+                    }
                 }
             pad = V3{};
-            for (const V3& p : skin[0][2])
-                pad = pad + p * (1.f / skin[0][2].size());
+            for (const V3& p : thumb[2])
+                pad = pad + p * (1.f / thumb[2].size());
             V3 tip{};
             mid = V3{};
             for (int f = 1; f < 5; ++f)
@@ -428,7 +432,7 @@ namespace FingerFit
                 h.Pose(f, base, a, swing, m);
                 float d = 1e9f;
                 for (int g = from; g < 3; ++g)
-                    for (const V3& s : h.skin[f][g])
+                    for (const V3& s : f || !hd.HasSlot() ? h.skin[f][g] : h.thumb[g])
                     {
                         const V3 p = m[g].Point(s);
                         d = std::min(d, hd.Distance(p));
@@ -441,17 +445,18 @@ namespace FingerFit
                     }
                 return d;
             };
+            const float soft = !f && hd.HasSlot() ? 0.f : kFingerIn;   // a thumb on a flat side shows every bit it is in
             auto run = [&](float swing, float a[3]) {   // returns how far it is still inside
                 a[0] = a[1] = a[2] = 0.f;
-                const float lim = f ? 1.15f : 0.8f, open = f ? -0.3f : -0.15f;
+                const float lim = f ? 1.15f : 0.8f, open = f || hd.HasSlot() ? -0.3f : -0.15f;   // over a slot back a little, not splayed out
                 float d = dist(a, 0, swing);
-                while (d < -kFingerIn && a[0] > open)
+                while (d < -soft && a[0] > open)
                 {
                     for (int g = 0; g < 3; ++g)
                         a[g] -= 0.05f;
                     d = dist(a, 0, swing);
                 }
-                const float bad = std::max(0.f, -kFingerIn - d);
+                const float bad = std::max(0.f, -soft - d);
                 for (int g = 0; g < 3; ++g)
                 {
                     float lo[3], hi[3], b[3];
@@ -465,7 +470,7 @@ namespace FingerFit
                     auto at = [&](float k) {
                         for (int q = 0; q < 3; ++q)
                             b[q] = lo[q] + (hi[q] - lo[q]) * k;
-                        return dist(b, g, swing) < -kFingerIn;
+                        return dist(b, g, swing) < -soft;
                     };
                     float k0 = 0.f, k1 = 1.f;
                     bool hit = false;
@@ -505,12 +510,12 @@ namespace FingerFit
                     M34 m[3];
                     h.Pose(0, base, a, swing, m);
                     float gap = 1e9f;
-                    for (const V3& s : h.skin[0][2])
+                    for (const V3& s : hd.HasSlot() ? h.thumb[2] : h.skin[0][2])
                         gap = std::min(gap, hd.Distance(m[2].Point(s)));
-                    if (hd.HasSlot())   // it rests in the slot
-                        gap = Len(m[2].Point(h.pad) - hd.SlotAt()) * 0.5f;
+                    if (hd.HasSlot())   // it rests over the slot
+                        gap = std::fabs(gap) + hd.FromSlot(m[2].Point(h.pad)) * 0.5f;
                     const bool stay = was && std::fabs(was->swing - swing) <= 1.f;
-                    const float cost = std::max(0.f, bad - (stay ? kThumbStayIn : 0.f)) * 20.f + std::fabs(gap) + std::fabs(swing - 15.f) * 0.004f + std::max(0.f, -a[0])
+                    const float cost = std::max(0.f, bad - (stay ? kThumbStayIn : 0.f)) * 20.f + std::fabs(gap) + std::fabs(swing - 15.f) * (hd.HasSlot() ? 0.012f : 0.004f) + std::max(0.f, -a[0])
                         + (was && !stay ? kThumbStay : 0.f);
                     if (cost < best)
                     {
