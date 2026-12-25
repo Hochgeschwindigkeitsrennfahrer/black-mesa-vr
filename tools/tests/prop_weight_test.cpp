@@ -99,6 +99,8 @@ int main(int argc, char** argv)
     Check(kg("models/props_junk/cardboardbox01b.mdl", 1.f, { 14, 10, 11 }).hands == 1, "small cardboard box: one hand", 1.f);
     Check(kg("models/props_junk/popcan01a.mdl", 1.f, { 4, 4, 7 }).kg < 0.5f, "can", kg("popcan01a", 1.f, { 4, 4, 7 }).kg);
     Check(std::fabs(kg("some/new_thing.mdl", 7.f, { 14, 14, 14 }).kg - 7.f) < 0.01f, "unknown prop keeps the mass the game gives it", 7.f);
+    Check(kg("models/weapons/w_mp5.mdl", 20.f, { 31, 20, 5 }).hands == 1 && kg("models/weapons/w_mp5.mdl", 20.f, { 31, 20, 5 }).kg < 5.f, "a soldier's MP5, 20 kg in the game: one hand", 1.f);
+    Check(kg("models/weapons/w_addon_gun.mdl", 20.f, { 31, 20, 5 }).hands == 1, "an unknown weapon: one hand", 1.f);
     Check(kg("some/new_thing.mdl", 1.f, { 14, 14, 14 }).kg > 2.f, "unknown prop with the default of 1 kg: by its size", kg("x", 1.f, { 14, 14, 14 }).kg);
 
     for (const float dt : { 1.f / 144.f, 1.f / 90.f, 1.f / 45.f, 1.f / 25.f })

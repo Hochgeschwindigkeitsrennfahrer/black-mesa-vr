@@ -15,6 +15,10 @@ namespace PropWeight
         // model's file name. hands: 0 = by weight and size, 1 = one is enough (a handle, a rim, a stand), 2 = both.
         struct Row { const char* name; float kg; int hands; };
         const Row kTable[] = {
+            // weapons and their ammo (the game's MP5 is 20 kg)
+            { "w_mp5grenade", .3f, 1 }, { "w_mp5", 3.f, 1 }, { "w_shotgun", 3.6f, 1 }, { "w_357ammobox", .5f, 1 }, { "w_357", 1.4f, 1 }, { "w_glock", 1.f, 1 },
+            { "w_crossbow_clip", .4f, 1 }, { "w_crossbow", 4.f, 1 }, { "w_rpgammo", 3.f, 1 }, { "w_rpg_projectile", 3.f, 1 }, { "w_rpg", 7.f, 1 },
+            { "w_gaussammo", 2.f, 1 }, { "w_gauss", 9.f, 1 }, { "w_egon", 11.f, 1 }, { "w_hgun", 5.f, 1 },
             // names that hold another row's name
             { "mopbucket", 6.f, 1 }, { "chemjar", 1.5f, 1 }, { "ivstand_bag", .6f, 1 }, { "hevplate", 3.f, 1 }, { "portablebattery", 14.f, 0 }, { "cardboardbox01", 1.6f, 1 },
             { "calhoun_book", .8f, 1 }, { "life_preserver", 3.f, 1 },
@@ -164,6 +168,13 @@ namespace PropWeight
         if (model && *model == '*')   // a map's own piece (a power plug in an unseen box): light, never in the way of the story
         {
             w.kg = std::min(w.kg, 3.f);
+            hands = 1;
+        }
+        // Any other weapon lying around: one hand holds it. Heavy, it was let go at once whenever it could not be taken
+        // (user 2026-12-25: a soldier's MP5 with full ammo).
+        if (model && !w.named && (std::strstr(model, "weapons/w_") || std::strstr(model, "weapons\\w_")))
+        {
+            w.kg = std::min(w.kg, 5.f);
             hands = 1;
         }
         w.hands = hands;
