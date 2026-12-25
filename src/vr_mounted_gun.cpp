@@ -14,6 +14,7 @@
 #include "offsets.h"
 #include "bmvr_flags.h"
 #include "bmvr_seh.h"
+#include "server_datamap.h"
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -187,4 +188,67 @@ bool MountedGun::Now(Pose& p)
     if (g_Ok)
         p = g_Pose;
     return g_Ok;
+}
+
+// The game turns the gun toward the aim at 10 x the angle left per second, but at most the map's yawrate / pitchrate
+// (func_tank; 60 / 45 deg/s on bm_c2a5g). A hand is faster: the gun went along, stayed behind and caught up again
+// (user 2026-12-24). Held by hand the limit is raised; the map's own values come back on letting go.
+void MountedGun::ServerTick(Game* game, void* player, bool held)
+{
+    using namespace ServerDataMap;
+    constexpr float kHandRate = 720.f;
+    static void* s_gun = nullptr;
+    static int s_index = 0, s_yawOff = -1, s_pitchOff = -1;
+    static float s_yaw = 0.f, s_pitch = 0.f;
+    void* gun = nullptr;
+    int index = 0;
+    if (held && game && player)
+    {
+        uint32_t use = 0xFFFFFFFFu;
+        const void* map = DataMapOf(player);
+        static const void* s_map = nullptr;
+        static int s_useOff = -1;
+        if (map && map != s_map)
+        {
+            s_map = map;
+            s_useOff = FindField(map, "m_hUseEntity", kFieldEHandle);
+        }
+        if (map && ReadAt(player, s_useOff, use) && use != 0xFFFFFFFFu)
+        {
+            index = static_cast<int>(use & Offsets::kEHandleEntryMask);
+            gun = index > 0 ? game->ServerEntityByIndex(index) : nullptr;
+        }
+    }
+    float raised = 0.f;
+    if (gun == s_gun && (!gun || (ReadAt(gun, s_yawOff, raised) && raised == kHandRate)))
+        return;   // (a load in between puts the map's value back)
+    if (s_gun && game && game->ServerEntityByIndex(s_index) == s_gun)
+    {
+        // Only what was raised here: a map change can put something else at that address.
+        float now = 0.f;
+        if (ReadAt(s_gun, s_yawOff, now) && now == kHandRate)
+            WriteAt(s_gun, s_yawOff, s_yaw);
+        if (ReadAt(s_gun, s_pitchOff, now) && now == kHandRate)
+            WriteAt(s_gun, s_pitchOff, s_pitch);
+    }
+    s_gun = nullptr;
+    const void* map = gun ? DataMapOf(gun) : nullptr;
+    if (!map)
+        return;
+    s_yawOff = FindField(map, "m_yawRate", kFieldFloat);
+    s_pitchOff = FindField(map, "m_pitchRate", kFieldFloat);
+    if (!ReadAt(gun, s_yawOff, s_yaw) || !ReadAt(gun, s_pitchOff, s_pitch))
+        return;
+    // A save made while holding it has the raised values: the maps' usual ones instead.
+    if (s_yaw >= kHandRate)
+        s_yaw = 60.f;
+    if (s_pitch >= kHandRate)
+        s_pitch = 45.f;
+    s_gun = gun;
+    s_index = index;
+    WriteAt(gun, s_yawOff, kHandRate);
+    WriteAt(gun, s_pitchOff, kHandRate);
+    static int s_logs = 0;
+    if (s_logs++ < 12)
+        Game::logMsg("Mounted gun: entity %d turns with the hands (the map's limit: %.0f / %.0f deg/s)", index, s_yaw, s_pitch);
 }

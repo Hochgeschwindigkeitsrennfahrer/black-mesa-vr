@@ -9,7 +9,7 @@ fast-forward only, never force-push.
 
 **Version** = the Black Mesa Steam buildid the release targets, plus `.N` for further releases on the same game build
 (`26768221`, `26768221.1`, ...). Tag and zip: `stable-<version>`, `Black-Mesa-VR-stable-<version>.zip`
-(`experimental-<version>` for a pre-release).
+(`experimental-beta-<version>` for a pre-release: the launcher only offers pre-releases with "beta" in the tag).
 
 ## 1. Checking pass (on the release branch)
 

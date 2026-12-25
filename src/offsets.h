@@ -465,6 +465,17 @@ public:
     // engine.dll: Play(0, 0, DSBPLAY_LOOPING) of the sound mix buffer (vr_audio_focus.cpp).
     static inline int kMixPlayInsnRva = 0x5FB13; // beta 27526170 (was 0x5FAE3)
 
+    // The player's body against loose props (vr_body_radius.cpp), server.dll; what each does is described there.
+    static inline int kCBasePlayer_InitVCollision_Server = 0x22F0A0; // beta 27526170 (was 0x22EDA0); CBasePlayer::InitVCollision(origin, velocity): makes the player's physics shadow
+    static inline int kPhysCreateBbox_Server = 0x21C920; // beta 27526170 (was 0x21C620); PhysCreateBbox(mins, maxs), cdecl
+    static inline int kCGameMovement_LockTraceFilter_Server = 0x1A6F90; // CGameMovement::LockTraceFilter(group)
+    static inline int kCGameMovement_TracePlayerBBox_Server = 0x1A8940; // CGameMovement::TracePlayerBBox(start, end, mask, group, trace)
+    static inline int kCGameMovement_TestPlayerPosition_Server = 0x1A8820; // CGameMovement::TestPlayerPosition(ret, pos, group, trace)
+    static inline int kCGameMovement_GetPlayerMins_Server = 0x1A60B0; // CGameMovement::GetPlayerMins(ret)
+    static inline int kCGameMovement_GetPlayerMaxs_Server = 0x1A5F10; // CGameMovement::GetPlayerMaxs(ret)
+    static inline int kUtilTraceEntity_Server = 0x2B98F0; // beta 27526170 (was 0x2B95F0); UTIL_TraceEntity(entity, start, end, mask, ignore, group, trace), cdecl
+    static inline int kCTraceFilterEntity_ShouldHitEntity_Server = 0x2B7E90; // beta 27526170 (was 0x2B7B90); CTraceFilterEntity::ShouldHitEntity(entity, mask)
+
     // server.dll grenade spawn, cdecl (type, Vector* velocity, AngularImpulse*,
     // CBaseEntity* owner, CBaseEntity* thrower, int mode) -> grenade. Type 1 =
     // frag: CWeapon_Frag's throw (FUN_10487250, vtable 0x10729204) builds

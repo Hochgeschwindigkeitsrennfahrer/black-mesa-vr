@@ -5,7 +5,7 @@
                                      [--launcher-build DIR | --no-launcher] [--out DIR] [--compare OLD.zip]
 
 <version> is the Black Mesa buildid [.N], e.g. 26768221.6. The tag and zip are named
-stable-<version> (or experimental-<version>), e.g. Black-Mesa-VR-stable-26768221.6.zip.
+stable-<version> (or experimental-beta-<version>), e.g. Black-Mesa-VR-stable-26768221.6.zip.
 The optional launcher ships as its own zip next to it, BMVR-Launcher-stable-26768221.6.zip (a second
 release asset, not in the mod zip). Its name must not contain "Black-Mesa-VR": the launcher's update
 check takes the asset with that name as the mod zip (launcher/src/Core/ReleaseFeed.cs).
@@ -63,7 +63,7 @@ def git(*args, binary=False):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("version")
-    ap.add_argument("--experimental", action="store_true", help="pre-release: experimental-<version>")
+    ap.add_argument("--experimental", action="store_true", help="pre-release: experimental-beta-<version> (the launcher offers only tags with \"beta\" as pre-releases)")
     ap.add_argument("--build", default="build-beta", help="DLL build dir (default build-beta)")
     ap.add_argument("--helper-build", default="build-beta-helper", help="helper build dir (default build-beta-helper)")
     ap.add_argument("--launcher-build", default="launcher/bin/Release",
@@ -76,7 +76,7 @@ def main():
     ver = a.version
     if not all(p.isdigit() for p in ver.split(".")) or ver.count(".") > 1:
         die(f"version must be a Black Mesa buildid [.N], got '{ver}'")
-    tag = ("experimental-" if a.experimental else "stable-") + ver
+    tag = ("experimental-beta-" if a.experimental else "stable-") + ver
     if git("status", "--porcelain", "--untracked-files=no"):
         die("uncommitted changes: the zip must match a commit")
     head = git("rev-parse", "--short=7", "HEAD")

@@ -1395,6 +1395,11 @@ public:
     // taken out of the head offset (zero shifts), so the view stays where
     // the real head is; then the head offset is held within deadzone + 10 cm.
     void RoomscaleFollow(const Vector& viewOrigin);
+    void RoomscaleFollowBody(const Vector& viewOrigin);
+    bool RoomscaleGamePaused() const;
+    // Around RoomscaleFollowBody, m_ControllerMutex held by neither.
+    void RoomscalePauseBegin(bool paused);
+    void RoomscalePauseEnd();
     // Turn around the head instead of the recenter point (roomscale on):
     // rebases the zero for a turn offset change before -> after. Caller
     // holds m_ControllerMutex.
@@ -1407,6 +1412,14 @@ public:
         float carriedUnits = 0.f;   // body moves not from its own velocity (since the last summary)
         ULONGLONG wishUntilMs = 0;  // absorb body moves until (wish + settle)
         bool paused = true;         // last RoomscaleWish verdict, for the log
+        // Game paused (menu, settings panel): the player may walk about; on the way back they stand where they paused.
+        std::atomic<bool> pauseSeen{ false };   // paused since the last RoomscaleFollow (ProcessInput)
+        bool inPause = false;
+        bool haveLast = false;      // lastZero / lastOffset are set
+        Vector lastZero{0.f, 0.f, 0.f};    // recenter point after the last RoomscaleFollow: another value now = a recenter
+        Vector lastOffset{0.f, 0.f, 0.f};  // head from that point then (tracking frame, flat)
+        Vector pauseOffset{0.f, 0.f, 0.f}; // ... as it was when the pause began
+        Vector pauseShift{0.f, 0.f, 0.f};  // how far the view hold moved the recenter point during the pause
         const char* pauseWhy = "";
         float followedUnits = 0.f;  // since the last summary line
         float clampedUnits = 0.f;
@@ -1671,7 +1684,7 @@ public:
     bool HeldDoorNow(int h, const Vector& hand, HeldDoorPose& p) const;
     // Any hand on a door: its index and the drawn pose (from the stored
     // controller poses; hooks.cpp snaps the client entity to it).
-    bool HeldDoorDrawPose(HeldDoorPose& p) const;
+    bool HeldDoorDrawPose(HeldDoorPose& p, int fromHand = 0) const;
     // A hand's world point for drawing: the stereo frame's latched controller pose while
     // one is up (as the gloves use), else the live one. Door and glove both go by it, so
     // a fast hand does not put the glove in the handle (user 2026-12-22).
@@ -1684,9 +1697,14 @@ public:
     // The held door's pose for hand h as this draw shows it: from the frame's hand snapshot on
     // the render thread (multicore draws frame N while the game thread is on N+1), else now.
     bool HeldDoorForDraw(int h, HeldDoorPose& p) const;
+    // The rail tram's handle as it is now, whether or not the hand (h) still holds it.
+    bool TramHandleNow(int h, int index, HeldDoorPose& p) const;
+    static bool HandleFrame(const HeldDoorPose& p, Vector& o, Vector& f, Vector& r, Vector& u);
     // Both hands on one lever: how far along its bar (world) this one is held off the middle (FingerFit::PairOffset).
     Vector LeverPairShift(int h, const HeldDoorPose* now, float* side = nullptr, const Vector* ez = nullptr) const;
     bool GloveHandle(bool physicalLeft, FingerFit::Handle& out) const;
+    // A hinged leaf held by a fixed handle (locker, fridge, stall door, fence gate): its face toward that hand.
+    bool HeldLeafFace(bool physicalLeft, Vector& face, Vector* edge = nullptr) const;
     bool HoldsDoorLever(bool physicalLeft) const;   // a door's lever handle (lying bar): held palm down
     // Doors drawn by the mod this frame (hooks.cpp SnapHeldDoor): the held one at the hand,
     // and one the hands moved, swinging on or pushed by the body, at the server's live
@@ -1714,6 +1732,10 @@ public:
     // The held door's face normal toward `at` (flat): the way a gun it swings into is pushed.
     bool HeldDoorFaceToward(const Vector& at, Vector& normal) const;
     ValvePin m_ValvePin[2];
+    // What the hand holds, for drawing: the drawn frame's (HandDrawSnap), not the live pin a frame ahead. Mixed, a hand
+    // was drawn in the new pose at the old spot for a frame, on the grab and on letting go (user 2026-12-24).
+    const ValvePin& ValvePinForDraw(int h) const;
+    const LadderPin& LadderPinForDraw(int h) const;
     // Hand at / on a valve: its grip is a grab there, not the mapped action.
     std::atomic<bool> m_ValveTouch[2]{};
     bool TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos) const;
@@ -1744,6 +1766,7 @@ public:
     // with both hands gets off, and the barrel swings around its mount
     // opposite to the hands (MountedGunAim).
     bool OnMountedGun() const { return m_OnGun; }
+    bool HoldsMountedGun() const { return m_OnGun && m_GunPins.load(std::memory_order_acquire) != 0; }   // by its handles
     // Free-hand Use (VR::UpdateUseGrab): the hand that is not the latched Use
     // hand, its target (UpdateFreeHandUseTarget, client entity index = server
     // index, 0 = none) and a press counter for impulse Use (Hooks::dPlayerUse).
@@ -1972,6 +1995,9 @@ public:
         // Per physical hand: the door handle it holds as the eyes drew it (HeldDoorNow at capture).
         bool doorOk[2] = { false, false };
         HeldDoorPose door[2]{};
+        // ... and what it holds: the glove's wrap goes by the same moment as its spot above.
+        ValvePin valvePin[2]{};
+        LadderPin ladderPin[2]{};
         Vector fwd{}, right{}, up{};
         Vector eyeOrig[3]{};
         Vector viewAngles{};

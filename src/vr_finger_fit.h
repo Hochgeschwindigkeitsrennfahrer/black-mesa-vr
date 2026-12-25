@@ -11,7 +11,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <vector>
+
+#include "vr_latch_grips.h"
 
 namespace FingerFit
 {
@@ -225,8 +228,6 @@ namespace FingerFit
         case kFridgeBar:
             h.wall = 1.9f;
             h.wallX = 1.f;
-            h.faceFrom = -0.6f;   // further round, two fingers no longer get behind the bar (door) or the palm misses it
-            h.faceTo = 0.42f;
             break;
         // Held below its head, above the bracket at -4.2.
         case kThrottleGrip: h.along = -1.5f; h.o = h.o + h.ez * h.along; break;
@@ -539,8 +540,7 @@ namespace FingerFit
     }
 
     // Too close to what is behind it for a fist: thumb and fingertips either side (Dial).
-    inline bool Pinched(int section) { return section == kDial || section == kPanelBar || section == kLockerKnob
-        || section == kLockerLatch || section == kLockerPlate || section == kLockerDial; }
+    inline bool Pinched(int section) { return section == kDial || section == kPanelBar || section == kLockerKnob; }
 
     // A dial knob: thumb and fingertips either side of its ridge, on the dial. One pose (found offline
     // 2026-12-23 for the left glove, at most 2 mm into the knob), in the dial's axes; sign: which way along
@@ -580,6 +580,67 @@ namespace FingerFit
                     break;
                 out.curl[f][0] -= 0.02f;
             }
+        return out;
+    }
+
+    // Handles of a hinged leaf that is pulled round the player: the hand turns about them (vr_latch_grips.h).
+    struct TurnGrips { const TurnGrip* row = nullptr; int n = 0; };
+    inline TurnGrips TurnGripsOf(int section)
+    {
+        switch (section)
+        {
+        case kFridgeBar: return { kFridgeGrips, static_cast<int>(std::size(kFridgeGrips)) };
+        case kLockerLatch: return { kLatchGrips, static_cast<int>(std::size(kLatchGrips)) };
+        case kLockerPlate: return { kPlateGrips, static_cast<int>(std::size(kPlateGrips)) };
+        case kLockerDial: return { kDialGrips, static_cast<int>(std::size(kDialGrips)) };
+        default: return {};
+        }
+    }
+
+    // Where the hand's wrist is round the handle (TurnGrip::wrist).
+    inline float WristRound(const Hand& h, const Handle& hd, const M34& world)
+    {
+        const V3 w = world.Dir(h.fingers) * -1.f;
+        return std::atan2(Dot(w, hd.ey) * (h.right ? -1.f : 1.f), Dot(w, hd.ex)) * 57.29578f;
+    }
+
+    // The hold with the wrist there, between the two nearest rows; past the ends, the end's.
+    inline Joints Turned(const Hand& h, const Handle& hd, float wrist, M34& world)
+    {
+        const TurnGrips t = TurnGripsOf(hd.section);
+        wrist = std::clamp(wrist, t.row[0].wrist, t.row[t.n - 1].wrist);
+        int i = 0;
+        while (i + 2 < t.n && wrist > t.row[i + 1].wrist)
+            ++i;
+        const TurnGrip &a = t.row[i], &b = t.row[i + 1];
+        const float k = (wrist - a.wrist) / (b.wrist - a.wrist);
+        auto mix = [k](float p, float q) { return p + (q - p) * k; };
+        const float my = h.right ? -1.f : 1.f;
+        auto in = [&](const V3& v) { return hd.ex * v.x + hd.ey * (v.y * my) + hd.ez * v.z; };
+        const float at = wrist * 0.0174533f, down = mix(a.down, b.down), roll = mix(a.roll, b.roll);
+        // The left hand: fingers, knuckle line (thumb up, then turned over), out of the palm.
+        const V3 fingers{ -std::cos(at) * std::cos(down), -std::sin(at) * std::cos(down), std::sin(down) };
+        const V3 up{ 0.f, 0.f, 1.f };
+        const V3 thumbUp = Unit(up - fingers * Dot(up, fingers));
+        const V3 knuckles = thumbUp * std::cos(roll) + Cross(fingers, thumbUp) * std::sin(roll);
+        const V3 to[3] = { in(knuckles), in(fingers), in(Cross(fingers, knuckles)) };
+        const V3 from[3] = { h.knuckles, h.fingers, h.out };
+        const float s = Len(world.Dir({ 1.f, 0.f, 0.f }));
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+            {
+                float v = 0.f;
+                for (int q = 0; q < 3; ++q)
+                    v += (r == 0 ? to[q].x : r == 1 ? to[q].y : to[q].z) * (c == 0 ? from[q].x : c == 1 ? from[q].y : from[q].z);
+                world.m[r][c] = v * s;
+            }
+        const V3 mid{ mix(a.x, b.x), mix(a.y, b.y), mix(a.z, b.z) };
+        world.Move(hd.o + in(mid) * (s / 33.4645f) - world.Point(h.mid));   // found at this glove size
+        Joints out;
+        for (int f = 0; f < 5; ++f)
+            for (int g = 0; g < 3; ++g)
+                out.curl[f][g] = mix(a.curl[f][g], b.curl[f][g]);
+        out.swing = mix(a.swing, b.swing);
         return out;
     }
 }

@@ -178,6 +178,7 @@ namespace bmvr
     float g_PostCopySwapAlpha = 1.f;
     volatile unsigned long g_PostSwapArmThread = 0;
     volatile unsigned long g_FullOverwriteArmThread = 0;
+    bool g_SunShadowAlign = true;
     bool g_MsaaParticles1x = true;   // no-op while Msaa is 0
     float g_MsaaF = 0.f;
     bool g_AlphaToCoverage = true;   // no-op while Msaa is 0
@@ -225,12 +226,12 @@ namespace bmvr
     float g_VrBeamWorldCore = 0.05f;
     float g_VrBeamWorldGlow = 0.f;
     float g_VrBeamWorldGlowSize = 10.f;
-    float g_VrBeamWorldHaze = 0.5f;
-    float g_VrBeamWorldHazeCm = 40.f;
-    float g_VrBeamWorldDust = 0.25f;
-    float g_VrBeamWorldDustSize = 0.4f;
-    float g_VrBeamWorldDustLight = 1.f;
-    float g_VrBeamWorldDrift = 0.75f;
+    float g_VrBeamWorldHaze = 0.9f;
+    float g_VrBeamWorldHazeCm = 75.f;
+    float g_VrBeamWorldDust = 0.15f;
+    float g_VrBeamWorldDustSize = 0.3f;
+    float g_VrBeamWorldDustLight = 0.4f;
+    float g_VrBeamWorldDrift = 0.5f;
     float g_VrLaserStartForward = 0.f;
     bool g_AimDebug = false;
     bool g_AimHitLog = false;
@@ -711,9 +712,9 @@ namespace bmvr
     float g_CaptionScale = 1.f;
     bool g_VrRecoil = true;          // Simulation preset (user 2026-12-08)
     // 0 by hand, 1 both, 2 the game's way (user 2026-12-23: all by hand)
-    float g_LaddersBy = 0.f, g_ValvesBy = 0.f, g_LeversBy = 0.f, g_DoorsBy = 0.f, g_ButtonsBy = 0.f, g_XenLeversBy = 0.f;
+    float g_LaddersBy = 0.f, g_ValvesBy = 0.f, g_LeversBy = 0.f, g_DoorsBy = 0.f, g_ButtonsBy = 0.f;
     // Old on/off keys in config.txt (-1 absent): Physical*, and the "Use button / stick too" ones. Migrated once.
-    static int s_oldBy[6] = { -1, -1, -1, -1, -1, -1 }, s_oldAlso[3] = { -1, -1, -1 };
+    static int s_oldBy[5] = { -1, -1, -1, -1, -1 }, s_oldAlso[3] = { -1, -1, -1 };
     float g_ValveHandTurnDeg = 240.f; // no single-hand spinning in the air, never blocks a natural turn (user 2026-12-15; 180 on 2026-12-14)
     // Pointing finger: the user's headset tuning (2026-12-11).
     float g_ButtonFingerStraight = 0.5f;
@@ -777,7 +778,7 @@ namespace bmvr
     float g_RoomscaleCloserGapCm = 12.f; // developer row: distance kept to the desk with a button / lever / valve ahead
     float g_RoomscaleCloserPlainGapCm = 25.f; // developer row: ... without one (user 2026-12-22, headset-tuned: 12 was too close at metal railings)
     float g_RoomscaleCloserUseM = 1.f;   // developer row: how near that control has to be; 0 = always the plain gap
-    bool g_PropBodySlim = false;         // developer row, off (user 2026-12-22: next to the desk leaning work)
+    bool g_PropBodySlim = true;          // developer row, on (user 2026-12-24: one slim body, for doors swung by hand too)
     float g_PropBodyRadiusCm = 20.f;     // config.txt only (user 2026-12-22)
     bool g_RoomscaleKeepUp = true;       // Debug A/B, not saved (2026-12-06)
     int g_RoomscaleTrace = 0;
@@ -1722,6 +1723,8 @@ namespace bmvr
                 g_LodBias = std::clamp(static_cast<float>(atof(val)), -1.f, 2.f);
             else if (std::strcmp(n, "AlphaToCoverage") == 0)
                 g_AlphaToCoverage = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SunShadowAlign") == 0)
+                g_SunShadowAlign = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MsaaParticles1x") == 0)
                 g_MsaaParticles1x = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MsaaPostSwitch") == 0)
@@ -2116,8 +2119,6 @@ namespace bmvr
                 g_LeversBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "DoorsBy") == 0)
                 g_DoorsBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
-            else if (std::strcmp(n, "XenLeversBy") == 0)
-                g_XenLeversBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "ButtonsBy") == 0)
                 g_ButtonsBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "PhysicalLadders") == 0)
@@ -2215,8 +2216,8 @@ namespace bmvr
                 ;   // retired 2026-12-23: mounted guns are always held by their handles
             else if (std::strcmp(n, "PhysicalTramLever") == 0)
                 g_PhysicalTramLever = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "PhysicalXenLevers") == 0)
-                s_oldBy[5] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PhysicalXenLevers") == 0 || std::strcmp(n, "XenLeversBy") == 0)
+                ;   // retired 2026-12-24: Xen's levers follow LeversBy
             else if (std::strcmp(n, "ThrowByWeight") == 0)
                 g_ThrowByWeight = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ThrowBreaksCrates") == 0)
@@ -3682,12 +3683,11 @@ namespace bmvr
         if (std::any_of(std::begin(s_oldBy), std::end(s_oldBy), [](int v) { return v >= 0; })
             || std::any_of(std::begin(s_oldAlso), std::end(s_oldAlso), [](int v) { return v >= 0; }))
         {
-            struct { float* by; const char* key; int also; } rows[6] = { { &g_LaddersBy, "LaddersBy", s_oldAlso[0] },
+            struct { float* by; const char* key; int also; } rows[5] = { { &g_LaddersBy, "LaddersBy", s_oldAlso[0] },
                 { &g_ValvesBy, "ValvesBy", s_oldAlso[1] }, { &g_LeversBy, "LeversBy", s_oldAlso[1] },
-                { &g_DoorsBy, "DoorsBy", s_oldAlso[2] }, { &g_ButtonsBy, "ButtonsBy", -1 },
-                { &g_XenLeversBy, "XenLeversBy", -1 } };
+                { &g_DoorsBy, "DoorsBy", s_oldAlso[2] }, { &g_ButtonsBy, "ButtonsBy", -1 } };
             std::vector<std::pair<std::string, std::string>> set;
-            for (int i = 0; i < 6; ++i)
+            for (int i = 0; i < 5; ++i)
             {
                 const float def = *rows[i].by;
                 if (s_oldBy[i] == 0)
@@ -3698,9 +3698,9 @@ namespace bmvr
                     set.emplace_back(rows[i].key, std::to_string(static_cast<int>(*rows[i].by)));
             }
             const bool ok = WriteVrConfigValues(set, { "PhysicalLadders", "PhysicalValves", "PhysicalLevers", "PhysicalDoors",
-                "PhysicalSmallButtons", "PhysicalXenLevers", "LadderStickClimb", "ValveUseButton", "DoorUseButton" });
-            Log("Physical interactions: old on/off keys migrated: ladders %g, valves %g, levers %g, doors %g, buttons %g, Xen levers %g (0 by hand, 1 both, 2 the game's way), %s",
-                g_LaddersBy, g_ValvesBy, g_LeversBy, g_DoorsBy, g_ButtonsBy, g_XenLeversBy, ok ? "ok" : "FAILED");
+                "PhysicalSmallButtons", "PhysicalXenLevers", "XenLeversBy", "LadderStickClimb", "ValveUseButton", "DoorUseButton" });
+            Log("Physical interactions: old on/off keys migrated: ladders %g, valves %g, levers %g, doors %g, buttons %g (0 by hand, 1 both, 2 the game's way), %s",
+                g_LaddersBy, g_ValvesBy, g_LeversBy, g_DoorsBy, g_ButtonsBy, ok ? "ok" : "FAILED");
         }
         MigrateShippedUserConfig(ExeDir() + L"\\VR\\config.txt");   // after the key migrations above
         g_FoveatedAtStart = g_Foveated > 0.f;
