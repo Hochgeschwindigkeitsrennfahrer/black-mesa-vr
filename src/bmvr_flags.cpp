@@ -745,7 +745,7 @@ namespace bmvr
     float g_ButtonFlatThumbSwingDeg = 0.f;
     float g_ButtonPalmFwdCm = 0.f, g_ButtonPalmSideCm = 0.f, g_ButtonPalmUpCm = 0.f;
     float g_ButtonPalmRadiusCm = 4.f;
-    float g_ButtonSlamSpeedCmS = 60.f;
+    float g_ButtonSlamSpeedCmS = 35.f;   // 60 before (user 2026-12-25: should not need such a slam)
     // Smash breakable vent covers / grates with a flat hand or the held gun (new 2026-12-21, user: not as a weapon,
     // vents only). Player row, on. Damage 12 = the vent covers' prop_data health (one push breaks them).
     bool g_PhysicalVents = true;

@@ -30388,7 +30388,13 @@ void VR::UpdateMagReload(uint32_t& buttons)
             else if (w.mag != kLoaded)
                 unpark("filled with the magazine out");
             else if (clip < w.parkFill)
+            {
+                // The round put back hides the shot's drop in the count from the string check below (user 2026-12-25:
+                // the first shot after a reload with a bolt on the string needed no pull).
                 unpark("first shot");
+                if (StringDrawn(def))
+                    w.chambered = false;
+            }
             else if (clip > w.parkFill)
                 w.parkFill = clip;
         }

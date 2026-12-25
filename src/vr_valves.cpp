@@ -8182,6 +8182,61 @@ namespace
         return z.origin + z.f * ((z.mn[0] + z.mx[0]) * 0.5f) - z.r * ((z.mn[1] + z.mx[1]) * 0.5f) + z.u * ((z.mn[2] + z.mx[2]) * 0.5f);
     }
 
+    // A drawn button belongs to the Use box nearest it. Lambda Core's blast doors have a button on either side, close
+    // enough that both boxes took both drawn ones, and the first in the list got every press: on bm_c3a2c's orange door
+    // the far side's, which only toggles the door, not the level change (user 2026-12-25). Measured on all maps: its own
+    // box 1.3 u away, the other side's 6.7. Boxes about as near (two states of one button) keep it both, and a box
+    // keeps its zones when none is its own.
+    void ZonesToNearestButton(Game* game, std::vector<ModelZone>& zones)
+    {
+        constexpr float kNearerHu = 2.f;
+        std::vector<float> dist(zones.size(), 0.f);
+        for (size_t i = 0; i < zones.size(); ++i)
+            if (ButtonInfo b; ReadButtonAnySize(game, zones[i].button, b))
+                dist[i] = ButtonDistance(b, ZoneCentre(zones[i].at));
+        std::vector<bool> other(zones.size(), false);
+        for (size_t i = 0; i < zones.size(); ++i)
+            for (size_t k = 0; k < zones.size(); ++k)
+                if (zones[k].button != zones[i].button && zones[k].at.prop == zones[i].at.prop
+                    && (zones[k].at.origin - zones[i].at.origin).LengthSqr() < 0.01f && dist[k] + kNearerHu < dist[i])
+                    other[i] = true;
+        std::vector<ModelZone> kept;
+        for (size_t i = 0; i < zones.size(); ++i)
+        {
+            bool hasOwn = false;
+            for (size_t k = 0; k < zones.size(); ++k)
+                hasOwn = hasOwn || (zones[k].button == zones[i].button && !other[k]);
+            if (!other[i] || !hasOwn)
+                kept.push_back(zones[i]);
+        }
+        zones.swap(kept);
+    }
+
+    // The brush door a drawn button sits in, 0 = none. Lambda Core's blast doors: the door you see is a model, the
+    // moving brush is an invisible slab whose face is 8 u in front of the drawn button. The hand stopped there, 20 cm
+    // short, and only a hard punch through it pressed (user 2026-12-25). A button seen inside a brush means the brush
+    // is not seen: the hands pass it and stop at the model.
+    int DoorSlabAround(Game* game, int button, const ButtonModelProp& drawn)
+    {
+        constexpr float kInsideHu = 1.f, kDoorMaxHu = 512.f;
+        const Vector at = ZoneCentre(drawn);
+        // The Use brush's parent name does not resolve on some of these doors, the drawn button's does.
+        for (int part : { drawn.prop, button })
+        {
+            void* ent = part ? game->ServerEntityByIndex(part) : nullptr;
+            uint32_t ph = 0xFFFFFFFFu;
+            if (!ent || !ReadBytes(ent, FieldOf(DataMapOf(ent), "m_hMoveParent", kFieldEHandle), &ph, 4) || ph == 0xFFFFFFFFu || ph == 0)
+                continue;
+            const int index = static_cast<int>(ph & Offsets::kEHandleEntryMask);
+            void* door = game->ServerEntityByIndex(index);
+            const void* map = door ? DataMapOf(door) : nullptr;
+            ButtonInfo box;
+            if (map && ClassIs(map, "CBaseDoor") && ReadBox(door, map, box, kDoorMaxHu) && ButtonDepth(box, at) >= kInsideHu)
+                return index;
+        }
+        return 0;
+    }
+
     // The drawn buttons in a big Use box. A box with glass panes in it (fire
     // box): only the slam models (wgh_firebutton), each behind its nearest pane
     // within kPaneNearHu (user 2026-12-21: the old pane zones pressed through
@@ -8294,6 +8349,11 @@ namespace
                     buttons.push_back(Found{ i, at + Vector(mn[0] + mx[0], mn[1] + mx[1], mn[2] + mx[2]) * 0.5f });
                 continue;
             }
+            // A door the hands open is no lever: a locker 65 u from a vending machine took its button (user 2026-12-25,
+            // bm_c3a1b).
+            int doorModel = 0, leaf = 0;
+            if (RotDoorEligible(game, ent, &doorModel, &leaf))
+                continue;
             uint32_t childHandle = 0xFFFFFFFFu;
             float ext = 0.f;
             for (int k = 0; k < 3; ++k)
@@ -8688,6 +8748,7 @@ void VR::PhysicalButtonServerTick(void* player)
             else
                 ++s_bigSkipped;
         }
+        ZonesToNearestButton(m_Game, s_modelZones);
         {
             int n = 0;
             auto add = [&](int index) {
@@ -8850,6 +8911,9 @@ void VR::PhysicalButtonServerTick(void* player)
         box.recess = bmvr::buttonmodels::kModels[at.model].recess;
         box.passBox = true;   // the hands pass the button's own Use box (a whole console / the fire-door slab)
         infos.push_back(box);
+        if (box.big)
+            if (const int slab = DoorSlabAround(m_Game, z.button, at))
+                passBoxes.push_back(slab);
     }
     for (int index : s_chargers)
     {

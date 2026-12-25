@@ -14879,6 +14879,98 @@ namespace
         }
     }
 
+    // Beam_t fields of a jagged beam (client.dll build 26768221, traced 2026-12-25): UpdateBeam (0x1ECA90) adds the
+    // frame time to freq and, with amplitude != 0, fills the noise (ends 0x160 and 0x360 zeroed, 0x80 divisions);
+    // DrawBeam hands lea [esi+0x160] and 0x80 to the segment draw, and width / freq / amplitude from 0xCC / 0xC4 / 0xD8.
+    // Not a build's addresses: BeamNoiseLayoutOk looks for them in the running game's DrawBeam.
+    constexpr int kBeamFreq = 0xC4, kBeamWidth = 0xCC, kBeamAmplitude = 0xD8, kBeamNoise = 0x160, kBeamNoiseCount = 0x81;
+
+    // DrawBeam's own code reads them there.
+    bool BeamNoiseLayoutOk(const void* drawBeam)
+    {
+        static const unsigned char kNoise[] = { 0x8D, 0x86, 0x60, 0x01, 0x00, 0x00, 0x57, 0x50, 0x68, 0x80, 0x00, 0x00, 0x00 };
+        // fld [esi+freq]; fstp; fld [esi+amplitude]; fstp; fld [esi+width]
+        static const unsigned char kFields[] = { 0xD9, 0x86, 0xC4, 0x00, 0x00, 0x00, 0xD9, 0x5C, 0x24, 0x08,
+            0xD9, 0x86, 0xD8, 0x00, 0x00, 0x00, 0xD9, 0x5C, 0x24, 0x04, 0xD9, 0x86, 0xCC, 0x00, 0x00, 0x00 };
+        constexpr size_t kLen = 0x300;
+        bool noise = false, fields = false;
+        BMVR_TRY
+        {
+            const auto* p = static_cast<const unsigned char*>(drawBeam);
+            for (size_t i = 0; p && i + sizeof(kFields) <= kLen; ++i)
+            {
+                noise = noise || std::memcmp(p + i, kNoise, sizeof(kNoise)) == 0;
+                fields = fields || std::memcmp(p + i, kFields, sizeof(kFields)) == 0;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        return noise && fields;
+    }
+
+    // Jagged beams (lightning, the manta rays' beam: env_beam / env_laser with noise): the game sets the beam up anew
+    // for every view it draws and rolls new random noise each time, so each eye saw another zigzag (user 2026-12-25).
+    // The first view of a stereo pair keeps its noise, the others draw the same beam with it. Several equal beams
+    // between the same points stay different: each view takes the kept ones in turn.
+    void ShareBeamNoise(void* beam, const void* drawBeam)
+    {
+        VR* vr = Hooks::m_VR;
+        if (!beam || !vr || !vr->m_IsVREnabled || vr->m_StereoEye == 0)
+            return;
+        static const bool s_ok = [&]() {
+            const bool ok = BeamNoiseLayoutOk(drawBeam);
+            Game::logMsg("Beam noise: %s", ok ? "one zigzag for both eyes" : "DrawBeam code not as known, each eye gets its own");
+            if (!ok)
+                Game::noteMissingOffset("Beam noise (lightning the same in both eyes)");
+            return ok;
+        }();
+        if (!s_ok)
+            return;
+        constexpr int kKeyFloats = 8;   // start, delta, width, amplitude
+        struct Kept
+        {
+            int type;
+            float key[kKeyFloats];
+            float freq;
+            float noise[kBeamNoiseCount];
+            unsigned drawnIn;            // views that had it, one bit each
+        };
+        constexpr size_t kMaxKept = 256;
+        static std::vector<Kept> s_kept;   // main thread
+        static int s_pairSeq = -1;
+        if (s_pairSeq != bmvr::g_StereoPairSeq)
+        {
+            s_pairSeq = bmvr::g_StereoPairSeq;
+            s_kept.clear();
+        }
+        const unsigned view = 1u << (vr->m_ScopePipPass ? 0 : vr->m_StereoEye);
+        char* b = static_cast<char*>(beam);
+        Kept now;
+        const auto read = [&](void* to, int off, size_t size) { return bmvr::seh::CopyGuarded(to, b + off, size); };
+        if (!read(&now.type, Offsets::kBeam_t_type, 4) || !read(now.key, Offsets::kBeam_t_start, 12)
+            || !read(now.key + 3, Offsets::kBeam_t_delta, 12) || !read(&now.key[6], kBeamWidth, 4)
+            || !read(&now.key[7], kBeamAmplitude, 4) || now.key[7] == 0.f   // 0: a straight beam
+            || !read(&now.freq, kBeamFreq, 4) || !read(now.noise, kBeamNoise, sizeof(now.noise)))
+            return;
+        for (Kept& k : s_kept)
+        {
+            if (k.type != now.type || (k.drawnIn & view))
+                continue;
+            bool same = true;
+            for (int i = 0; i < kKeyFloats; ++i)
+                same = same && fabsf(k.key[i] - now.key[i]) < 0.01f;
+            if (!same)
+                continue;
+            k.drawnIn |= view;
+            std::memcpy(b + kBeamNoise, k.noise, sizeof(k.noise));
+            std::memcpy(b + kBeamFreq, &k.freq, 4);
+            return;
+        }
+        if (s_kept.size() >= kMaxKept)
+            return;
+        now.drawnIn = view;
+        s_kept.push_back(now);
+    }
+
     void SnapLocalViewmodelForFire()
     {
         if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled)
@@ -24046,6 +24138,7 @@ void __fastcall Hooks::dViewRenderBeamsDraw(void* ecx, void* edx, void* beam)
         ++s_enter;
     }
     RetargetRpgLaserBeam(beam);
+    ShareBeamNoise(beam, hkViewRenderBeamsDraw.pTarget);
     if (hkViewRenderBeamsDraw.fOriginal)
         hkViewRenderBeamsDraw.fOriginal(ecx, beam);
 }
