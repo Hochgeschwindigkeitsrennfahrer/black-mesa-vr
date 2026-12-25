@@ -405,6 +405,7 @@ namespace
         int index = 0;
         bool held = false;
         float mass = -1.f;
+        float slowed = 1.f;     // thrown: how much its weight in the hand took off its speed
         double t0 = 0.0, stepT[PropSmash::Prop::kSteps]{};
         Vector v[PropSmash::Prop::kSteps]{};   // newest first
         int steps = 0;
@@ -421,7 +422,7 @@ namespace
         }
     } g_ST;
 
-    void SmashBegin(Game* game, bool held)
+    void SmashBegin(Game* game, bool held, float slowed = 1.f)
     {
         g_ST = SmashTrack{};
         if (!bmvr::g_PropSmash || g_C.flare || !(g_C.mass >= kSmashMinKg))
@@ -430,6 +431,7 @@ namespace
         g_ST.index = g_C.index;
         g_ST.held = held;
         g_ST.mass = g_C.mass;
+        g_ST.slowed = slowed;
         g_ST.t0 = NowSec();
         PropSmash::Scan(game);
     }
@@ -457,7 +459,9 @@ namespace
         PropSmash::Prop p;
         p.index = g_ST.index;
         p.held = g_ST.held;
-        p.needCmS = g_ST.held ? bmvr::g_PropSmashCmS : g_ST.mass < kSmashLightKg ? bmvr::g_PropSmashLightCmS : bmvr::g_PropSmashThrowCmS;
+        // Slowed by its weight it breaks the glass from the same throw (as the supply crates).
+        p.needCmS = g_ST.held ? bmvr::g_PropSmashCmS
+            : (g_ST.mass < kSmashLightKg ? bmvr::g_PropSmashLightCmS : bmvr::g_PropSmashThrowCmS) / g_ST.slowed;
         const Mat3 r = FromAngles(a);
         p.centre = o + Apply(r, (mins + maxs) * 0.5f);
         const Vector half = (maxs - mins) * 0.5f;
@@ -1170,7 +1174,7 @@ void VR::PhysicalCarryServerTick(void* player)
                 const Vector spin(0.f, kFlareSpinDeg, 0.f);
                 how = PhysSetVelocity(g_C.ent, v, g_C.flare ? &spin : nullptr) ? "throw" : "throw failed";
                 if (std::strcmp(how, "throw") == 0)
-                    SmashBegin(m_Game, false);
+                    SmashBegin(m_Game, false, slowed);
                 if (mass > 0.f)
                     Game::logMsg("Physical carry: throw of a %.1f kg prop at x%.2f speed", mass, weightScale);
                 // A thrown supply crate breaks like a launched prop: CPhysicsProp's first
