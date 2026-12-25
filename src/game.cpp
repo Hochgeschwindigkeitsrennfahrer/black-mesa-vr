@@ -8,6 +8,7 @@
 #include "offsets.h"
 #include "d3d9_vr.h"
 #include "bmvr_flags.h"
+#include "hevr_stains.h"
 
 #include <unordered_map>
 #include <initializer_list>
@@ -2167,6 +2168,8 @@ namespace
         if (nbits < 32)
             return;
         const ULONGLONG now = GetTickCount64();
+        if(bmvr::g_HevrNativeBody && bmvr::g_HevrStains)
+            hevr::coat.damage(bits,now);
         for (const HazardFromDmg& h : kHazardFromDmg)
         {
             if (!(bits & h.dmg))

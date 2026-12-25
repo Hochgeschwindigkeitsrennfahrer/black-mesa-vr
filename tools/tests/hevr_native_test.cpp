@@ -1,4 +1,5 @@
 #include "hevr_material.h"
+#include "hevr_legacy_walk.h"
 #include <cassert>
 #include <iostream>
 #include <fstream>
@@ -86,6 +87,716 @@ int exercise(Rig r){
     p.valid=false;assert(!pose(p,r,state,palette));p.valid=true;p.head.x=std::numeric_limits<float>::quiet_NaN();assert(!pose(p,r,state,palette));
     std::cout<<"poses "<<count<<" parent lengths maintained; stationary contact anchor drift "<<maxLockedDrift<<" HU; max wrist reach shortfall "<<maxArmError<<" HU\n";return count;
 }
+void animatedWalkTest(const Rig& r){
+    WalkRig src;auto f=fixture();assert(readWalkRig(f.mdl,src));
+    auto bad=f.mdl;put<int>(bad,160,-1);assert(!readWalkRig(bad,src));assert(readWalkRig(f.mdl,src));
+    Input p;p.valid=true;p.grounded=true;p.wristOk[0]=p.wristOk[1]=true;
+    p.engineWalk.requested=true;p.engineWalk.captured=true;p.legacyCrouch=true;
+    State st;std::vector<VrHandMatrixRows3x4> palette;
+    int count=0;
+    for(int i=0;i<720;++i){
+        p.serial=i+1;p.seconds=double(i)/90;
+        p.root={i*.6f,2.f,0};p.zone=p.root;p.head=p.root+V{2,0,65};
+        p.crouch=i>=300&&i<450;p.grounded=!(i>=500&&i<540);
+        if(p.crouch)p.head.z-=12;
+        p.wrist[0]=p.root+V{10,13,50-(p.crouch?10.f:0.f)};
+        p.wrist[1]=p.root+V{14,-12,51-(p.crouch?10.f:0.f)};
+        float yaw=i*.015f;V fwd{std::cos(yaw),std::sin(yaw),0},left=cross({0,0,1},fwd);
+        M frame=mul(M{fwd,left,{0,0,1},p.root+V{0,0,p.crouch?-12.f:0.f}},inv(r.modelFrame));
+        std::vector<M> m(r.bind.size());for(size_t j=0;j<m.size();++j)m[j]=mul(frame,r.bind[j]);
+        for(int side=0;side<2;++side){
+            float phase=float(i)*.08f+(side?3.14159265f:0.f);int a=r.thigh[side],b=r.calf[side],c=r.foot[side];
+            float swing=std::sin(phase)*.36f;
+            V d1=unit(fwd*swing+V{0,0,-1}),d2=unit(fwd*(swing-.20f)+V{0,0,-1});
+            m[a]=aim(m[a],m[b].p-m[a].p,d1);propagate(r,m,a);
+            m[b]=aim(m[b],m[c].p-m[b].p,d2);propagate(r,m,b);
+        }
+        for(size_t j=0;j<m.size();++j){auto a=rows(m[j]);std::copy(a.v.begin(),a.v.end(),p.engineWalk.bone[j]);}
+        assert(sampleAnimatedLegs(p.engineWalk,src,r,p.root,p.animated));
+        assert(pose(p,r,st,palette));assert(st.animatedWalking);checkPose(r,palette);
+        for(int j=0;j<2;++j){
+            M a=mul(fromRows(palette[r.thigh[j]]),r.bind[r.thigh[j]]);
+            M b=mul(fromRows(palette[r.calf[j]]),r.bind[r.calf[j]]);
+            M c=mul(fromRows(palette[r.foot[j]]),r.bind[r.foot[j]]);
+            assert(dot(unit(b.p-a.p),p.animated.thighDir[j])>.999f);
+            assert(dot(unit(c.p-b.p),p.animated.calfDir[j])>.999f);
+        }
+        ++count;
+    }
+    p.engineWalk.bone[src.pelvis][0]=42;assert(!sampleAnimatedLegs(p.engineWalk,src,r,p.root,p.animated));
+    p.serial++;p.seconds+=.02;assert(pose(p,r,st,palette)&&!st.animatedWalking);
+    p.ladder=true;p.grounded=false;float cycle=st.rungCycle;
+    for(int i=0;i<30;++i){p.serial++;p.seconds+=.01;assert(pose(p,r,st,palette));assert(st.rungCycle==cycle);}
+    p.root.z+=4;p.zone.z+=4;p.head.z+=4;p.wrist[0].z+=4;p.wrist[1].z+=4;p.serial++;p.seconds+=.01;
+    assert(pose(p,r,st,palette)&&std::abs(st.rungCycle-.125f)<.001f);
+    std::cout<<"engine pose retarget: "<<count<<" synthetic animated frames; segment direction, fixed lengths, malformed fallback, distance-driven ladder PASS\n";
+}
+void legacyTransitionTest(const Rig& r){
+    Input p;p.valid=true;p.grounded=true;p.suit=true;p.legacyCrouch=true;
+    p.eyeHeightValid=true;p.eyeHeight=64;
+    p.physicalDropValid=true;p.crouchThresholdCm=40;
+    LegacyPosture q;
+    updateLegacyPosture(q,p,0,true);assert(q.progress==0&&!q.chestHidden);
+    // Head pitch alone is not a crouch signal.
+    p.headForward={0,0,-1};updateLegacyPosture(q,p,.02f,false);
+    assert(q.progress==0&&!q.chestHidden);
+    p.crouch=true;for(int j=0;j<11;++j)updateLegacyPosture(q,p,.02f,false);
+    assert(q.progress>.999f&&q.chestHidden);
+    p.crouch=false;for(int j=0;j<5;++j)updateLegacyPosture(q,p,.02f,false);
+    float mid=q.progress;p.crouch=true;updateLegacyPosture(q,p,.02f,false);
+    assert(q.progress>mid&&q.progress<1);
+    p.crouch=false;for(int j=0;j<20;++j)updateLegacyPosture(q,p,.02f,false);
+    assert(q.progress==0&&!q.chestHidden);
+    p.physicalDropCm=40;for(int j=0;j<8;++j)updateLegacyPosture(q,p,.02f,false);
+    assert(q.physicalLatch&&q.chestHidden);
+    p.physicalDropCm=35;updateLegacyPosture(q,p,.02f,false);assert(q.physicalLatch);
+    p.physicalDropCm=20;for(int j=0;j<10;++j)updateLegacyPosture(q,p,.02f,false);
+    assert(!q.physicalLatch&&!q.chestHidden);
+    p.grounded=false;p.eyeHeight=42;updateLegacyPosture(q,p,.02f,false);assert(q.airOffset==-22);
+    p.eyeHeight=70;updateLegacyPosture(q,p,.02f,false);assert(q.airOffset==0);
+    p.eyeHeight=8;updateLegacyPosture(q,p,.02f,false);assert(q.airOffset==-40);
+    p.ladder=true;updateLegacyPosture(q,p,.02f,false);assert(q.airOffset==0&&!q.chestHidden);
+    p.ladder=false;p.grounded=true;p.eyeHeight=64;updateLegacyPosture(q,p,.02f,false);
+    p.grounded=false;p.eyeHeight=42;updateLegacyPosture(q,p,.02f,true);assert(q.airOffset==0);
+    // Real carrier translation is not the player's own velocity.
+    State st;std::vector<VrHandMatrixRows3x4> palette;
+    p.grounded=true;p.carrier=9;p.carrierOriginValid=true;p.carrierOrigin={100,100,100};
+    p.eyeHeight=64;p.head={2,0,65};p.wristOk[0]=p.wristOk[1]=true;
+    p.wrist[0]={10,13,50};p.wrist[1]={14,-12,51};p.serial=1;p.seconds=1;
+    assert(pose(p,r,st,palette));V old=st.feet[0].anchor;
+    V trans{.5f,-.2f,.3f};p.root=p.root+trans;p.zone=p.zone+trans;p.head=p.head+trans;
+    p.wrist[0]=p.wrist[0]+trans;p.wrist[1]=p.wrist[1]+trans;p.carrierOrigin=p.carrierOrigin+trans;
+    p.velocity={30,0,0};p.serial++;p.seconds+=.02;
+    assert(pose(p,r,st,palette));assert(len(st.feet[0].anchor-old-trans)<.001f);checkPose(r,palette);
+    // Air root correction must not be used a second time as posture drop.
+    Input air;air.valid=true;air.legacyCrouch=true;air.grounded=true;air.eyeHeightValid=true;air.eyeHeight=64;
+    air.head={0,0,r.bind[r.neck].p.z+5-r.sole};air.wristOk[0]=air.wristOk[1]=true;
+    air.wrist[0]={10,13,50};air.wrist[1]={14,-12,51};air.serial=1;air.seconds=1;
+    State airState;assert(pose(air,r,airState,palette));assert(airState.legacy.eyeReady);
+    air.grounded=false;air.eyeHeight=42;air.head.z-=22;air.serial++;air.seconds+=.02;
+    assert(pose(air,r,airState,palette));assert(airState.legacy.airOffset==-22&&airState.crouch<.001f);
+    checkPose(r,palette);
+    IdleHip hip;V start{3,4,0};assert(len(stabilizeHip(hip,start,true,.6f,.01f,false)-start)<.001f);
+    V leaned=start+V{6,3,0};assert(len(stabilizeHip(hip,leaned,true,.6f,.01f,false)-start)<.001f);
+    V released=stabilizeHip(hip,leaned,false,.6f,.02f,false);
+    assert(len(released-start)<len(leaned-start)&&hip.releasing);
+    for(int k=0;k<15;++k)released=stabilizeHip(hip,leaned,false,.6f,.02f,false);
+    assert(len(released-leaned)<.001f&&!hip.releasing);
+    stabilizeHip(hip,start,true,.7f,.01f,false);
+    assert(len(stabilizeHip(hip,start+V{40,0,0},true,.7f,.01f,false)-(start+V{40,0,0}))<.001f);
+    std::cout<<"legacy idle hip anchor, gradual release and large move reset PASS\n";
+    std::cout<<"legacy transitions: .22s crouch, reversals, physical hysteresis, air clamp/reset, carrier translation PASS\n";
+}
+void refinementTest(const Rig& r){
+    Input p;p.valid=true;p.grounded=true;p.legacyCrouch=true;p.serial=1;p.seconds=1;
+    p.head={2,0,55};p.wristOk[0]=p.wristOk[1]=true;
+    p.wrist[0]={40,13,50};p.wrist[1]={40,-12,51};
+    State baseline,corrected,reach;std::vector<VrHandMatrixRows3x4> a,b;
+    assert(pose(p,r,baseline,a));checkPose(r,a);
+    p.head.z-=4.7244f;p.heightReferenceCorrection=4.7244f;
+    assert(pose(p,r,corrected,b));assert(std::abs(baseline.crouch-corrected.crouch)<.001f);
+    p.head.z+=4.7244f;p.heightReferenceCorrection=0;p.adaptiveReach=true;
+    assert(pose(p,r,reach,b));
+    for(int side=0;side<2;++side){
+        assert(reach.wristError[side]<baseline.wristError[side]-1.f);
+        int upper=r.upper[side],lower=r.lower[side],hand=r.hand[side];
+        M u=mul(fromRows(b[upper]),r.bind[upper]),l=mul(fromRows(b[lower]),r.bind[lower]),h=mul(fromRows(b[hand]),r.bind[hand]);
+        assert(std::abs(len(l.p-u.p)-len(r.local[lower].p))<.025f);
+        assert(std::abs(len(h.p-l.p)-len(r.local[hand].p))<.025f);
+    }
+    for(auto m:b)assert(rigid(fromRows(m)));
+    p.adaptiveReach=false;p.refineBend=true;p.head.x+=8;State bend;
+    assert(pose(p,r,bend,b));checkPose(r,b);
+    WalkMotionProbe probe;Input walk;walk.grounded=true;walk.velocity={100,0,0};
+    AnimatedLegs legs;legs.valid=true;legs.thighDir[0]={0,0,-1};
+    int result=0;
+    for(int i=0;i<=15;++i){walk.seconds=i*.05;result=probe.sample(walk,legs);}
+    assert(result==-1);
+    for(int i=16;i<=30;++i){walk.seconds=i*.05;legs.thighDir[0]={float(i-15)*.01f,0,-1};result=probe.sample(walk,legs);}
+    assert(result==1);
+    std::cout<<"engine motion diagnostic: static versus changing PASS\n";
+    std::cout<<"refinement: 12cm reference equivalence, bounded reach, rigid bones, refined bend PASS\n";
+}
+#include "hevr_bank.h"
+#include "hevr_stains.h"
+#include <sstream>
+static void r2Test(const Rig& r){
+    Coating c;float amount=0;
+    c.damage(0x30000,200);assert(c.read(200,amount)==-1);
+    c.damage(0x100008,250);assert(c.read(250,amount)==2);
+    assert(c.read(60250,amount)==-1);
+    for(int j=0;j<3;j++){
+        c.hit(j,100);assert(c.read(100,amount)==j&&amount==1);
+        assert(c.read(57600,amount)==j&&amount==.5f);assert(c.read(60100,amount)==-1);
+    }
+    Bank bank;std::stringstream data;
+    float h[]={8702,0,1};data.write(reinterpret_cast<char*>(h),sizeof h);
+    Bank::Clip clip{};clip.duration=.4f;clip.stride=50;
+    for(auto& f:clip.keys)f={0,0,0,-1,0,0,-1,1,0,0,0,1,0,0,0,-1,0,0,-1,1,0,0,0,1,0};
+    for(int j=0;j<18;j++)data.write(reinterpret_cast<char*>(&clip),sizeof clip);
+    assert(bank.load(data,0));assert(bank.recovery);
+    if(auto path=std::getenv("HEVR_FIXTURE")){
+        std::ifstream file(path,std::ios::binary);assert(bank.load(file,0));
+    }
+    Bank::Clock clock;AnimatedLegs a;Input in;in.valid=in.grounded=in.baked=in.stretch=in.neutral=true;
+    in.head={0,0,64};in.wristOk[0]=in.wristOk[1]=true;
+    in.wrist[0]={90,8,50};in.wrist[1]={90,-8,50};
+    State st;std::vector<VrHandMatrixRows3x4> palette;
+    auto tick=[&](int id){
+        in.seconds+=.01;++in.serial;assert(bank.sample(in,clock,a));assert(clock.id==id);
+        in.animated=a;assert(pose(in,r,st,palette));
+        for(auto& row:palette)for(float x:row.v)assert(std::isfinite(x));
+    };
+    tick(0);in.rise=5;for(int i=0;i<20;i++)tick(0);assert(clock.toe==1);
+    in.scale=1.1f;
+    for(int j=0;j<4;j++){in.velocity=V{float(j==0?100:j==1?-100:0),float(j==2?100:j==3?-100:0),0};tick(5+j);}
+    in.crouch=true;tick(16);in.velocity={};tick(1);in.crouch=false;
+    in.grounded=false;in.velocity.z=60;tick(2);in.velocity.z=-10;tick(3);in.grounded=true;tick(4);
+    for(int i=0;i<60;i++){in.seconds+=.01;assert(bank.sample(in,clock,a));}assert(clock.id==0);
+    std::istringstream bad("short");assert(!bank.load(bad,0)&&bank.clips.empty());
+    std::cout<<"R2 motion states, toe blend, scale, reach pose, truncated bank, stain timing PASS\n";
+}
+static void r22Test(const Rig& r){
+    Bank::Clip clip{};clip.duration=.4f;clip.stride=50;
+    for(auto& f:clip.keys)f={0,0,0,-1,0,0,-1,1,0,0,0,1,0,0,0,-1,0,0,-1,1,0,0,0,1,0};
+    std::ostringstream data(std::ios::binary);
+    for(int model=0;model<3;model++){
+        float h[]={8702,float(model),1};data.write(reinterpret_cast<char*>(h),sizeof h);
+        for(int j=0;j<18;j++)data.write(reinterpret_cast<char*>(&clip),sizeof clip);
+    }
+    std::string packed=data.str();assert(packed.size()==3*Bank::segmentBytes);
+    for(int model=0;model<3;model++){
+        std::istringstream file(packed);Bank b;assert(b.loadModel(file,model)&&b.clips.size()==18);
+    }
+    std::istringstream bad(packed.substr(0,packed.size()-1));Bank b;assert(!b.loadModel(bad,0));
+    std::istringstream file(packed);assert(b.loadModel(file,0));
+    Tracking22 tracking;Input in;in.valid=in.grounded=in.tracking22=in.motion22=in.leanValid=true;
+    in.serial=1;in.seconds=1;prepareTracking22(in,tracking);
+    V last=in.forward;float biggest=0;
+    for(int i=1;i<=360;i++){
+        float a=float(i)*.01745329252f;
+        in.forward={std::cos(a),std::sin(a),0};in.physicalLean={10*std::cos(a),10*std::sin(a),0};
+        ++in.serial;in.seconds+=.01;prepareTracking22(in,tracking);
+        biggest=std::max(biggest,len(last-in.forward));last=in.forward;
+    }
+    assert(biggest<.041f);
+    // Virtual snap-turn is exact. A vertical gaze cannot inject new heading.
+    V expected=rotate(in.forward,{0,0,1},1.f,0.f);
+    in.virtualYaw=90;in.forward={-1,0,0};in.lookDown=1;in.serial++;in.seconds+=.01;prepareTracking22(in,tracking);
+    assert(len(in.forward-expected)<.001f);
+    std::cout<<"R22 three bank segments, truncation, circular HMD rate "<<biggest<<", exact snap turn and vertical gaze PASS\n";
+    Input p;p.valid=p.grounded=p.baked=p.tracking22=p.motion22=p.legacyCrouch=true;
+    p.wristOk[0]=p.wristOk[1]=true;p.wristAxisOk[0]=p.wristAxisOk[1]=true;
+    p.wrist[0]={10,13,48};p.wrist[1]={10,-13,48};p.wristUp[0]=p.wristUp[1]={0,0,1};
+    p.head={0,0,67};p.eyeHeightValid=true;p.eyeHeight=64;p.serial=1;p.seconds=1;
+    Bank::decode(clip.keys[0],p.animated);
+    State st;std::vector<VrHandMatrixRows3x4> palette;
+    auto step=[&](){p.serial++;p.seconds+=.01;assert(pose(p,r,st,palette));};
+    auto pos=[&](int j){return mul(fromRows(palette[j]),r.bind[j]).p;};
+    step();V hip=pos(r.pelvis),neck=pos(r.neck);
+    p.physicalLean={8,0,0};p.head.x+=8;step();
+    assert(pos(r.neck).x-neck.x>pos(r.pelvis).x-hip.x+.1f);
+    assert(std::abs(pos(r.pelvis).x-hip.x-.8f)<.01f);
+    p.physicalLean={};p.head.x=0;step();
+    V ankle=pos(r.foot[0]),shoulder=pos(r.upper[0]);
+    p.grounded=false;p.root.z+=20;p.eyeHeight=44;p.head.z=67;
+    p.wrist[0].z=48;p.wrist[1].z=48;step();
+    assert(st.airCorrection==-20);
+    assert(std::abs(pos(r.foot[0]).z-ankle.z)<.01f);
+    p.grounded=true;p.root.z=0;p.eyeHeight=64;p.crouch=true;p.head.z=42;
+    p.wrist[0].z=26;p.wrist[1].z=26;
+    p.animated.pelvisDrop=10;
+    for(int i=0;i<30;i++)step();
+    assert(st.airCorrection==0&&st.shoulderShift<-.5f&&pos(r.upper[0]).z<shoulder.z-10);
+    // Vary wrist twist around the actual solved forearm axis.
+    p.crouch=false;p.head.z=67;p.wrist[0]={10,13,48};p.wrist[1]={10,-13,48};p.animated.pelvisDrop=0;
+    for(int i=0;i<30;i++)step();
+    V axis=unit(pos(r.hand[0])-pos(r.lower[0]));M skin=fromRows(palette[r.lower[0]]);
+    V ref=unit(cross(axis,{0,0,1}),{1,0,0});
+    p.wristUp[0]=ref;for(int i=0;i<40;i++)step();float rollA=st.roll[0];
+    p.wristUp[0]=rotate(ref,axis,1.f,0.f);for(int i=0;i<40;i++)step();
+    assert(std::abs(st.roll[0]-rollA)>.5f);assert(len(pos(r.hand[0])-p.wrist[0])<.01f);
+    assert(rigid(fromRows(palette[r.lower[0]])));(void)skin;
+    std::cout<<"R22 independent spine translation, baked hull lift cancellation, crouched shoulder fit, wrist roll and fixed wrist endpoint PASS\n";
+    // Idle pose no longer cycles, toe rise works, crouched landing runs once.
+    Bank::Clock clock;AnimatedLegs a;p.crouch=false;p.velocity={};p.rise=0;
+    assert(b.sample(p,clock,a));
+    for(int i=0;i<50;i++){p.seconds+=.01;assert(b.sample(p,clock,a));assert(clock.phase==0);}
+    p.rise=5;for(int i=0;i<20;i++){p.seconds+=.01;assert(b.sample(p,clock,a));}assert(clock.toe==1);
+    p.grounded=false;p.velocity.z=-10;p.seconds+=.01;assert(b.sample(p,clock,a)&&clock.id==3);
+    p.grounded=true;p.crouch=true;p.velocity={};p.seconds+=.01;assert(b.sample(p,clock,a)&&clock.id==4);
+    for(int i=0;i<60;i++){p.seconds+=.01;assert(b.sample(p,clock,a));}assert(clock.id==1);
+    // Same walking/running samples after transition stabilizes, independently of idle/landing fix.
+    Input w;w.valid=w.grounded=true;w.velocity={100,0,0};Bank::Clock old,newer;
+    for(int i=0;i<100;i++){w.seconds+=.01;w.motion22=false;assert(b.sample(w,old,a));w.motion22=true;AnimatedLegs v;assert(b.sample(w,newer,v));assert(old.id==newer.id&&old.phase==newer.phase);}
+    // Compare the same bank frame with and without the bounded pelvis
+    // correction; only position is stabilized, original ankle goals survive.
+    p.crouch=false;p.grounded=true;p.motionState=5;p.velocity={100,0,0};
+    p.animated.thighDir[0]=p.animated.thighDir[1]=unit({.2f,0,-1});
+    p.animated.calfDir[0]=p.animated.calfDir[1]=unit({-.45f,0,-1});
+    p.animated.pelvisDrop=2;step();
+    State refState=st;auto refInput=p;refInput.motion22=false;
+    float peak=0;float difference=0;
+    for(int j=0;j<90;j++){
+        p.animated.pelvisDrop=2+std::sin(j*.2f);
+        step();refInput=p;refInput.motion22=false;
+        std::vector<VrHandMatrixRows3x4> refPalette;
+        assert(pose(refInput,r,refState,refPalette));
+        for(int side=0;side<2;side++){
+            int foot=r.foot[side];
+            peak=std::max(peak,len(pos(foot)-mul(fromRows(refPalette[foot]),r.bind[foot]).p));
+        }
+        difference=std::max(difference,std::abs(pos(r.pelvis).z-mul(fromRows(refPalette[r.pelvis]),r.bind[r.pelvis]).p.z));
+    }
+    assert(peak<.025f&&difference>.1f&&difference<=1.501f);
+    std::cout<<"R22 bounded gait stabilization: ankle displacement "<<peak<<" HU, pelvis correction "<<difference<<" HU PASS\n";
+    std::cout<<"R22 idle hold, toe blend, crouched landing recovery and unchanged walk phase PASS\n";
+    p.fix23=true;st={};p.velocity={};p.motionState=0;p.animated.pelvisDrop=0;
+    step();V planted=pos(r.pelvis);
+    for(int j=0;j<360;j++){
+        float t=j*.017453293f;
+        p.physicalLean={14*std::cos(t),14*std::sin(t),0};
+        p.root.x=j<180?0.f:7.f;
+        p.lookDown=std::sin(t);step();
+        assert(len(pos(r.pelvis)-planted)<.001f);
+    }
+    p.velocity={100,0,0};p.physicalLean={};p.lookDown=0;
+    for(int j=0;j<26;j++){V prev=pos(r.pelvis);step();assert(len(pos(r.pelvis)-prev)<.6f);}
+    assert(!st.idleHip.planted&&!st.idleHip.releasing);
+    std::cout<<"R23 planted circle, 7 HU root step and .24s release PASS\n";
+    auto cycle=clip;
+    for(int i=0;i<33;i++)cycle.keys[i][0]=2+std::sin(i*.19634954f);
+    p.carrier=9;
+    for(int id=5;id<=12;id++){
+        p.motionState=id;gaitReference23(p,cycle,.2f);
+        float start=0;
+        for(int i=0;i<33;i++){
+            p.root.z=.1f*i;p.animated.pelvisDrop=cycle.keys[i][0];step();
+            float z=pos(r.pelvis).z-p.root.z;
+            if(!i)start=z;
+            assert(std::abs(start-z)<.003f);
+            for(float error:st.footError)assert(error<.01f);
+        }
+    }
+    std::cout<<"R23 eight gait sectors, fixed local pelvis, platform Z and ankle contact PASS\n";
+    p.carrier=0;p.root={};p.velocity={};p.ladder=true;p.grounded=false;p.baked=false;p.animated={};
+    p.engineWalk.requested=true;st={};step();float originZ=pos(r.pelvis).z;
+    for(int j=1;j<=120;j++){
+        p.root.z=float(j/4);p.ladderShift.z=j*.25f-p.root.z;
+        p.head.z=67+j*.25f;step();
+        assert(std::abs(pos(r.pelvis).z-originZ-j*.25f)<.01f);
+    }
+    assert(std::abs(st.rungCycle-30.f/32.f)<.001f);
+    std::cout<<"R23 ladder bursts + render offset, unchanged rung cycle PASS\n";
+    p.root={};p.ladderShift={};p.grounded=true;p.ladder=false;p.baked=true;p.motionState=0;
+    p.head={0,0,67};Bank::decode(clip.keys[0],p.animated);st={};
+    for(int side=0;side<2;side++){
+        p.wristAxisOk[side]=false;step();
+        V elbow=pos(r.lower[side]),hand=pos(r.hand[side]),ax=unit(hand-elbow);
+        M hm=mul(fromRows(palette[r.hand[side]]),r.bind[r.hand[side]]);
+        V basis=hm.z-ax*dot(hm.z,ax);if(len(basis)<.2f)basis=hm.y-ax*dot(hm.y,ax);
+        p.wristAxisOk[side]=true;
+        for(float angle:{.65f,-.65f}){
+            p.wristUp[side]=rotate(unit(basis),ax,std::sin(angle),std::cos(angle));
+            for(int j=0;j<60;j++)step();
+            assert(std::abs(st.roll[side]+angle)<.01f);
+            assert(len(pos(r.lower[side])-elbow)<.001f&&len(pos(r.hand[side])-hand)<.001f);
+        }
+    }
+    std::cout<<"R23 bilateral signed sleeve roll PASS\n";
+    p.fix24=true;p.bankAge=1;st={};
+    for(int side=0;side<2;side++){
+        p.wristAxisOk[side]=false;step();
+        V elbow=pos(r.lower[side]),hand=pos(r.hand[side]),ax=unit(hand-elbow);
+        M hm=mul(fromRows(palette[r.hand[side]]),r.bind[r.hand[side]]);
+        V basis=hm.z-ax*dot(hm.z,ax);if(len(basis)<.2f)basis=hm.y-ax*dot(hm.y,ax);
+        p.wristAxisOk[side]=true;
+        for(float angle:{.65f,-.65f}){
+            p.wristUp[side]=rotate(unit(basis),ax,std::sin(angle),std::cos(angle));
+            for(int j=0;j<60;j++)step();
+            assert(std::abs(st.roll[side]-angle)<.01f);
+            assert(len(pos(r.lower[side])-elbow)<.001f&&len(pos(r.hand[side])-hand)<.001f);
+        }
+    }
+    // Opposite anatomical index-to-pinky bases, same physical roll.
+    auto asset=synthetic();
+    for(int side=0;side<2;side++)for(int digit:{1,4}){
+        M bind=r.bind[r.hand[side]];
+        bind.p=bind.p+V{0,float((side?1:-1)*(digit==1?1:-1)),0};
+        asset.jointNames.push_back(std::string("ValveBiped.Bip01_")+(side?"R_":"L_")+"Finger"+std::to_string(digit));
+        asset.jointParents.push_back(r.hand[side]);
+        asset.bindMatrices.push_back(writeM(bind));asset.inverseBindMatrices.push_back(writeM(inv(bind)));
+    }
+    Rig fingers;assert(makeRig(asset,fingers));
+    State fs;Input fp=p;fp.wristAxisOk[0]=fp.wristAxisOk[1]=false;
+    std::vector<VrHandMatrixRows3x4> bones;
+    auto advance=[&](){fp.seconds+=.01;fp.serial++;assert(pose(fp,fingers,fs,bones));};
+    auto loc=[&](int j){return mul(fromRows(bones[j]),fingers.bind[j]).p;};
+    advance();
+    for(int s=0;s<2;s++){
+        V ax=unit(loc(fingers.hand[s])-loc(fingers.lower[s]));
+        V span=loc(fingers.indexBase[s])-loc(fingers.littleBase[s]);
+        fp.gloveSpan[s]=rotate(span,ax,std::sin(.55f),std::cos(.55f));
+        fp.wristAxisOk[s]=true;
+    }
+    for(int i=0;i<50;i++)advance();
+    for(float a:fs.roll)assert(std::abs(a-.55f)<.01f);
+    for(float h:{120.f,160.f,170.f,190.f,220.f}){
+        assert(fittedBodyScale(h,12.f)==h/170.f);
+        assert(fittedBodyScale(h,0.f)<fittedBodyScale(h,12.f));
+        assert(fittedBodyScale(h,20.f)>fittedBodyScale(h,12.f));
+        assert(fittedBodyScale(h,-60.f)>=.7f&&fittedBodyScale(h,60.f)<=1.3f);
+    }
+    assert(fittedBodyScale(0,12)==1&&fittedBodyScale(170,NAN)==1);
+    std::cout<<"R311 +12 cm scale reference, offsets, bounds and fallback PASS\n";
+    std::cout<<"R24 mirrored anatomical spans PASS\n";
+    V locked=pos(r.pelvis),boot=pos(r.foot[0]);
+    for(int j=0;j<360;j++){
+        float a=j*.01745329f;
+        p.physicalLean={14*std::cos(a),14*std::sin(a),0};
+        p.root.x=j<180?0.f:14.f;step();
+        assert(len(pos(r.pelvis)-locked)<.002f&&len(pos(r.foot[0])-boot)<.002f);
+    }
+    Input z;z.valid=z.tracking22=z.fix23=z.fix24=z.grounded=true;
+    Tracking22 tr;auto tick=[&](){z.serial++;z.seconds+=.01;prepareTracking22(z,tr);};
+    tick();z.headForward={.5f,.8660254f,0};
+    for(int j=0;j<60;j++)tick();
+    assert(std::abs(std::atan2(z.forward.y,z.forward.x)-.345575f)<.005f);
+    for(int j=0;j<350;j++)tick();
+    assert(dot(z.forward,z.headForward)>.999f);
+    z.ladder=true;z.grounded=false;z.rungFace={0,-1,0};
+    for(int j=0;j<90;j++)tick();
+    z.rungFace={};z.virtualYaw=90;tick();assert(z.forward.y<-.999f);
+    p.velocity={100,0,0};p.physicalLean={};p.carrier=2;
+    for(int id=5;id<=12;id++){
+        p.motionState=id;gaitReference23(p,cycle,.2f);float start=0;
+        for(int i=0;i<33;i++){
+            p.root.z=.1f*i;p.animated.pelvisDrop=cycle.keys[i][0];step();
+            float h=pos(r.pelvis).z-p.root.z;
+            if(!i)start=h;
+            assert(std::abs(h-start)<.003f);
+            for(float error:st.footError)assert(error<.01f);
+        }
+    }
+    std::cout<<"R24 eight gait sectors and moving platform height PASS\n";
+    p.carrier=0;p.root={};p.velocity={};
+    p.ladder=true;p.grounded=false;p.baked=false;p.animated={};st={};step();
+    for(int j=1;j<=120;j++){
+        p.root.z=float(j/4);p.ladderShift.z=j*.25f-p.root.z;step();
+        assert(std::abs(st.rungCycle*32.f-j*.25f)<.09f);
+    }
+    std::cout<<"R24 idle lock, yaw dwell, ladder facing and phase PASS\n";
+    std::cout<<"R24 bilateral signed sleeve roll, elbow and wrist invariance PASS\n";
+    for(int hz:{60,90,120}){
+        Input raw;
+        raw.valid=raw.grounded=raw.tracking22=raw.motion22=true;
+        raw.fix23=raw.fix24=raw.fix26=raw.roomOn=true;
+        raw.forward=raw.headForward={1,0,0};
+        raw.head={0,0,64};raw.backset=5.5f;
+        Tracking22 t;
+        auto feed=[&](float x,float y=0.f){
+            Input f=raw;
+            f.seconds=(raw.seconds+=1./hz);f.serial=++raw.serial;
+            f.roomCm={x,y,0};f.roomHead=f.roomCm*.3937f;
+            f.head=f.roomHead+V{0,0,64};
+            prepareTracking22(f,t);return f;
+        };
+        assert(feed(0).roomPlanted);
+        for(V d:{V{40,0,0},V{-12,0,0},V{0,35,0},V{0,-35,0},V{24,28,0},V{-7.2f,28,0}}){
+            assert(feed(d.x,d.y).roomPlanted);
+            assert(!feed(d.x*1.01f,d.y*1.01f).roomPlanted&&t.physicalStep);
+            t={};feed(0);
+        }
+        // Long leaned gaze never triggers a recenter. No dwell past 33%.
+        raw.headForward={.5f,.8660254f,0};
+        for(int i=0;i<5*hz;i++)assert(feed(26).roomPlanted);
+        assert(std::abs(std::atan2(t.forward.y,t.forward.x)-.345575f)<.002f);
+        raw.virtualYaw=90;raw.headForward={0,1,0};
+        auto turn=feed(26);
+        assert(!turn.roomPlanted&&!t.physicalStep&&turn.forward.y>.999f&&len(turn.root-turn.roomHead)<.001f);
+        assert(feed(26).roomPlanted);
+        assert(feed(66).roomPlanted);
+        feed(68);assert(t.physicalStep);
+        for(int i=1;i<3*hz;i++){
+            raw.headForward={1,0,0};
+            auto f=feed(i<=hz?68:(i<=2*hz?69:70));
+            assert(!f.roomPlanted&&t.physicalStep);
+            assert(t.sampled==(i>=2*hz));
+            if(i>hz)assert(len(f.root-f.roomHead)<.001f&&f.forward.x>.99f);
+        }
+        assert(feed(70).roomPlanted&&!t.physicalStep&&t.centering);
+        assert(t.anchorCm.x==69);
+        raw.headForward={0,1,0};
+        for(int i=1;i<=hz;i++){
+            auto f=feed(70);
+            assert(f.roomPlanted&&t.centering==(i<hz));
+            assert(f.root.x>=69*.3937f-.001f&&f.root.x<=70*.3937f+.001f);
+        }
+        assert(std::abs(t.seat.x-69*.3937f)<.001f&&t.seatHeading.y>.999f);
+        raw.headForward={1,0,0};
+        assert(feed(68).roomPlanted);
+        feed(68,40);assert(t.physicalStep);
+        // Slow drift exceeds the fixed 3 cm tolerance before timeout.
+        for(int i=1;i<=5*hz;i++)assert(!feed(68,40+2.f*i/hz).roomPlanted);
+        raw.stickMove=true;raw.velocity={80,0,0};
+        feed(68,50);assert(!t.physicalStep);
+        raw.stickMove=false;
+        assert(!feed(68,50).roomPlanted);
+        raw.velocity={};assert(feed(68,50).roomPlanted&&!t.centering);
+        feed(68,94);assert(t.physicalStep);
+        for(int i=0;i<2*hz;i++)feed(68,94);
+        raw.ladder=true;raw.grounded=false;raw.rungFace={0,-1,0};
+        State onBody,offBody;Tracking22 off;
+        for(int i=0;i<hz;i++){
+            raw.seconds+=1./hz;raw.serial++;raw.root.z+=20.f/hz;
+            raw.head.z=raw.root.z+64;
+            raw.wristOk[0]=raw.wristOk[1]=true;
+            raw.wrist[0]=raw.head+V{12,-12,-12};raw.wrist[1]=raw.head+V{-12,-12,-16};
+            Input on=raw;on.roomCm={58,26,0};on.roomHead={30,30,0};
+            Input plain=raw;plain.roomOn=false;
+            prepareTracking22(on,t);prepareTracking22(plain,off);
+            assert(!t.physicalStep&&!on.seated26&&on.forward.y<-.999f);
+            assert(pose(on,r,onBody,palette));const auto expected=palette;
+            assert(pose(plain,r,offBody,palette));
+            assert(expected.size()==palette.size()&&!std::memcmp(expected.data(),palette.data(),palette.size()*sizeof(palette[0])));
+        }
+        raw.ladder=false;raw.grounded=true;assert(feed(68,94).roomPlanted);
+        // Keep room walking through a virtual turn. Turning and jumping
+        // cannot themselves enter walking or carry a stale timer forward.
+        feed(68,140);assert(t.physicalStep);
+        raw.virtualYaw=180;feed(68,140);assert(t.physicalStep);
+        raw.grounded=false;
+        for(int j=0;j<4*hz;j++)assert(!feed(68,140).roomPlanted);
+        raw.grounded=true;
+        for(int j=1;j<3*hz;j++)assert(!feed(68+2*std::sin(j*.21f),140).roomPlanted);
+        assert(feed(68,140).roomPlanted);
+        assert(t.centering);
+        raw.stickMove=true;feed(69,140);assert(!t.centering&&!t.sampled);
+        raw.stickMove=false;assert(feed(69,140).roomPlanted&&!t.centering);
+        assert(t.anchorCm.x==69);
+        std::cout<<"R311 "<<hz<<"Hz second-two sample, auto-only centering and cancellation PASS\n";
+        std::cout<<"R311 "<<hz<<"Hz XY limits, lean, 3s timeout, slow drift, coast, turn, ladder on/off palette equivalence PASS\n";
+    }
+    for(int hz:{60,90,120}){
+        std::istringstream file(packed);
+        Bank bank;assert(bank.loadModel(file,0));
+        Tracking22 history;State body;Bank::Clock gait;
+        Input live;live.valid=live.grounded=live.tracking22=live.motion22=true;
+        live.fix23=live.fix24=live.fix26=live.roomOn=true;
+        live.backset=5.5f;live.wristOk[0]=live.wristOk[1]=true;
+        auto sample=[&](float x){
+            live.serial++;live.seconds+=1./hz;
+            Input frame=live;
+            frame.roomCm={x*2.54f,0,0};frame.roomHead={x,0,0};frame.head={x,0,64};
+            frame.wrist[0]={x+12,12,44};frame.wrist[1]={x+12,-12,44};
+            prepareTracking22(frame,history);
+            frame.baked=bank.sample(frame,gait,frame.animated);
+            assert(frame.baked);frame.motionState=gait.id;frame.bankAge=gait.age;
+            gaitReference23(frame,bank.clips[gait.id],gait.age);
+            assert(pose(frame,r,body,palette));
+            return frame;
+        };
+        sample(0);const V base=pos(r.pelvis);
+        live.backset=6;sample(0);assert(std::abs(pos(r.pelvis).x-base.x+.5f)<.001f);
+        live.backset=5.5f;sample(0);
+        float previous=base.x,peak=0;int walking=0;
+        for(int i=1;i<=hz*2;i++){
+            const float x=15.f*i/hz;
+            Input frame=sample(x);
+            float now=pos(r.pelvis).x;
+            peak=std::max(peak,std::abs(now-previous)*hz);
+            assert(now>=previous-.001f);
+            if(x<=15.74f)assert(gait.id==0&&std::abs(now-base.x)<.001f);
+            if(x>16&&x<28){assert(gait.id==5);walking++;}
+            if(x>=29)assert(std::abs(frame.root.x-x)<.002f);
+            previous=now;
+        }
+        assert(peak<46&&walking>0&&history.physicalStep);
+        assert(!sample(30).roomPlanted&&gait.id==0);
+        live.headForward={0,1,0};
+        for(int j=0;j<hz;j++)sample(30);
+        assert(history.physicalStep&&history.forward.y>.998f);
+        live.lookDown=1;live.headForward={-1,0,0};sample(30);
+        assert(history.forward.y>.998f);
+        for(int j=0;j<2*hz;j++)sample(30);
+        assert(!history.physicalStep&&history.planted&&history.forward.y>.998f);
+        live.lookDown=0;live.stickMove=true;live.velocity={100,0,0};
+        sample(31);assert(!history.physicalStep);
+        live.stickMove=false;live.velocity={};
+        assert(sample(31).roomPlanted);
+        // A short backward step ends below R2.8's 20 HU release radius.
+        // Repeat the same stereo path with two different hull timelines.
+        for(int direction:{-1,1}){
+            std::vector<V> first;
+            for(int hull:{0,1}){
+                history={};body={};gait={};live.headForward={1,0,0};
+                live.velocity={};live.root={};sample(0);
+                bool stepped=false;
+                for(int i=1;i<=hz*2;i++){
+                    float x=(direction<0?-6.f:18.f)*std::min(1.f,2.f*i/hz);
+                    live.root.x=hull?x*.8f:0;
+                    live.velocity.x=hull&&i%3?direction*75.f:0;
+                    auto f=sample(x);
+                    stepped|=gait.id==(direction<0?6:5);
+                    if(!hull)first.push_back(pos(r.pelvis));
+                    else assert(len(first[i-1]-pos(r.pelvis))<.001f);
+                    if(i>hz*3/2)assert(!f.roomPlanted&&std::abs(f.root.x-x)<.002f);
+                }
+                assert(stepped);
+                float end=direction<0?-6.f:18.f;
+                for(int j=0;j<hz*3;j++)sample(end);
+                assert(sample(end+1).roomPlanted);
+                assert(std::abs(pos(r.pelvis).x-base.x-end)<.002f);
+            }
+        }
+        std::cout<<"R311 short backward/forward steps, replant, lean yaw and hull independence PASS\n";
+        std::cout<<"R311 "<<hz<<"Hz live trim, walk bank, immediate plant, heading handoff PASS. Peak pelvis speed "<<peak<<" HU/s for 15 HU/s input\n";
+    }
+    for(int hz:{60,90,120}){
+        Input raw;raw.valid=raw.grounded=raw.tracking22=raw.motion22=raw.fix23=raw.fix24=raw.roomOn=raw.leanValid=true;
+        raw.headForward=raw.forward={1,0,0};raw.head={0,0,64};raw.baked=true;raw.bankAge=1;raw.backset=5.5f;raw.motionState=0;
+        Bank::decode(clip.keys[0],raw.animated);
+        State body;Tracking22 tracker;
+        V start{},prior{};float maxErr=0,maxStep=0;
+        for(int i=0;i<6*hz;++i){
+            float sec=float(i)/hz;
+            float h=20*smooth(sec-1)-20*smooth(sec-3);
+            float hull=8*smooth((sec-1.75f)*4);
+            float yaw=sec>=2.5f&&sec<4.5f?90.f:0.f;
+            raw.virtualYaw=yaw;
+            raw.headForward=raw.forward=yaw==0?V{1,0,0}:V{0,1,0};
+            raw.root.x=hull;raw.head.x=h;raw.physicalLean.x=h-hull;
+            raw.velocity.x=sec>=1.75f&&sec<2?32:0;
+            raw.fix26=true;raw.roomHead.x=h;raw.roomCm.x=h*2.54f;
+            raw.seconds+=1./hz;raw.serial++;
+            Input sample=raw;
+            const float angle=-raw.virtualYaw*.01745329252f;
+            sample.roomCm=rotate(raw.roomHead,{0,0,1},std::sin(angle),std::cos(angle))*2.54f;
+            sample.wristOk[0]=sample.wristOk[1]=true;sample.wrist[0]=raw.head+V{10,13,-16};sample.wrist[1]=raw.head+V{10,-13,-16};
+            prepareTracking22(sample,tracker);
+            assert(pose(sample,r,body,palette));
+            V hip=xy(pos(r.pelvis));if(!i)start=prior=hip;
+            V offset=start;
+            if(yaw!=0)offset=V{-start.y,start.x,0};
+            maxErr=std::max(maxErr,len(hip-offset-xy(raw.head)));
+            if(i==3*hz)assert(len(hip-offset-xy(raw.head))<.003f);
+            maxStep=std::max(maxStep,len(hip-prior));prior=hip;
+        }
+        // An idle lean is intentional. Check the release envelope and final
+        // fit rather than requiring the pelvis to trace the entire HMD path.
+        assert(maxErr<=17.f&&len(prior-start)<.001f&&maxStep<8.f);
+        std::cout<<"R311 lean, hull shift, 90 degree turn and return "<<hz<<"Hz max separation "<<maxErr<<" max step "<<maxStep<<" return "<<len(prior-start)<<"\n";
+    }
+    for(int hz:{60,90,120}){
+        Input raw;raw.valid=raw.grounded=raw.tracking22=raw.motion22=raw.fix23=raw.fix24=raw.fix26=raw.roomOn=raw.leanValid=true;
+        raw.headForward=raw.forward={1,0,0};raw.head={16,0,64};raw.roomHead={16,0,0};
+        raw.baked=true;raw.bankAge=1;raw.backset=5.5f;raw.motionState=0;
+        Bank::decode(clip.keys[0],raw.animated);
+        State body;Tracking22 tracker;
+        auto frame=[&](){
+            raw.seconds+=1./hz;raw.serial++;
+            Input sample=raw;
+            const float angle=-raw.virtualYaw*.01745329252f;
+            sample.roomCm=rotate(raw.roomHead,{0,0,1},std::sin(angle),std::cos(angle))*2.54f;
+            sample.wristOk[0]=sample.wristOk[1]=true;sample.wrist[0]=raw.head+V{10,13,-16};sample.wrist[1]=raw.head+V{10,-13,-16};
+            prepareTracking22(sample,tracker);
+            assert(pose(sample,r,body,palette));
+            return sample;
+        };
+        frame();V baseline=pos(r.pelvis);
+        for(int i=1;i<=hz;++i){
+            raw.root.x=16.f*i/hz;raw.physicalLean.x=16-raw.root.x;raw.velocity.x=65;
+            raw.forward=i%2?V{0,1,0}:V{1,0,0};
+            auto sample=frame();
+            assert(len(sample.velocity)<.001f&&len(pos(r.pelvis)-baseline)<.001f);
+        }
+        // An in-zone ellipse and a sustained lean must leave actual hips and
+        // feet in place. Keep hull velocity nonzero during the entire arc.
+        V footStart=pos(r.foot[0]),neckStart=pos(r.neck);
+        float maxDrift=0,maxBoot=0,neckTravel=0;
+        for(int i=0;i<hz*4;i++){
+            const float a=6.2831853f*i/hz;
+            const V offset=i<2*hz?V{1.8f*std::sin(a),6*std::cos(a),0}:V{6,0,0};
+            raw.roomHead=V{16,0,0}+offset;raw.head=raw.roomHead+V{0,0,64};
+            auto sample=frame();
+            assert(sample.roomPlanted&&len(sample.velocity)<.001f);
+            maxDrift=std::max(maxDrift,len(xy(pos(r.pelvis)-baseline)));
+            maxBoot=std::max(maxBoot,len(xy(pos(r.foot[0])-footStart)));
+            neckTravel=std::max(neckTravel,len(xy(pos(r.neck)-neckStart)));
+        }
+        assert(maxDrift<.001f&&maxBoot<.001f&&neckTravel>1.f);
+        std::cout<<"R311 idle "<<hz<<"Hz hip drift "<<maxDrift<<" boot drift "<<maxBoot<<" neck travel "<<neckTravel<<" HU PASS\n";
+        raw.roomHead={16,0,0};raw.head={16,0,64};
+        raw.headForward={.5f,.8660254f,0};
+        for(int j=0;j<hz/2;j++)frame();
+        assert(std::abs(std::atan2(tracker.forward.y,tracker.forward.x)-.345575f)<.01f);
+        assert(len(xy(pos(r.pelvis)-baseline))<.002f);
+        raw.headForward={1,0,0};
+        for(int j=0;j<hz;j++)frame();
+        raw.virtualYaw=90;raw.headForward={0,1,0};
+        auto snap=frame();
+        assert(len(snap.root-raw.roomHead)<.001f&&len(snap.forward-raw.headForward)<.001f);
+        raw.velocity={};frame();V prev=snap.root;
+        for(int i=1;i<=hz*4;i++){
+            float a=3.14159265f*i/hz;
+            raw.roomHead={16+9*std::sin(a),9*(1-std::cos(a)),0};raw.head=raw.roomHead+V{0,0,64};
+            auto sample=frame();
+            assert(len(sample.root-raw.roomHead)<40.f*.3937f+.5f);
+            assert(len(sample.root-prev)<1.5f);prev=sample.root;
+        }
+        raw.stickMove=true;raw.velocity={0,120,0};
+        for(int i=0;i<hz;++i){raw.roomHead.y+=120.f/hz;raw.head.y=raw.roomHead.y;assert(frame().velocity.y==120);}
+        assert(len(body.root-raw.roomHead)<.001f);
+        raw.stickMove=false;raw.velocity={};
+        for(int i=0;i<hz;++i)frame();
+        assert(tracker.planted);
+        V stopped=pos(r.pelvis);
+        raw.roomHead.y+=7;raw.head.y+=7;
+        for(int i=0;i<hz;++i)frame();
+        assert(len(xy(pos(r.pelvis)-stopped))<.002f);
+        raw.stickMove=true;raw.velocity={0,120,0};
+        for(int i=0;i<hz;++i){
+            raw.roomHead.y+=120.f/hz;raw.head.y=raw.roomHead.y;
+            auto moving=frame();
+            assert(!moving.roomPlanted);
+            if(!i)assert(len(xy(pos(r.pelvis)-stopped))<120.f/hz+.2f);
+            if(i>hz/4)assert(len(moving.root-raw.roomHead)<.002f);
+        }
+        raw.stickMove=false;raw.velocity={};
+        for(int i=0;i<hz;i++)frame();
+        assert(tracker.planted);
+        // Physical travel below and then past the BMVR follow boundary.
+        int releasedAt=0;
+        for(int i=1;i<=hz*1.3f;i++){
+            raw.roomHead.y+=50.f/hz;raw.head.y=raw.roomHead.y;
+            auto moving=frame();
+            if(!moving.roomPlanted&&!releasedAt)releasedAt=i;
+            if(i>hz*1.2f){
+                assert(moving.velocity.y>45.f);
+                assert(len(moving.root-raw.roomHead)<.002f);
+            }
+        }
+        assert(releasedAt>0&&float(releasedAt)/hz<.34f);
+        for(int i=0;i<hz*3;i++)frame();
+        assert(tracker.planted);
+        raw.roomHead.x+=5.f;
+        assert(frame().roomPlanted);
+        raw.virtualYaw=180;raw.headForward={-1,0,0};
+        auto spun=frame();
+        assert(!spun.roomPlanted&&spun.forward.x<-.999f);
+        for(int i=0;i<hz/2;i++)frame();
+        assert(len(body.root-raw.roomHead)<.002f);
+        std::cout<<"R311 physical step release "<<float(releasedAt)/hz<<"s, stop, leaned stick pivot PASS\n";
+        raw.root.z=25;raw.grounded=false;assert(frame().root.z==25);
+        raw.grounded=true;raw.carrier=121;assert(len(frame().root-raw.root)<.001f);
+        raw.carrier=0;raw.ladder=true;assert(!frame().seated26);
+        raw.ladder=false;raw.roomOn=false;assert(!frame().seated26);
+        raw.roomOn=true;raw.fix26=false;assert(!frame().seated26);
+        std::cout<<"R311 "<<hz<<"Hz stationary hull follow, real palette, turn pivot, circle, stick, air Z and bypass PASS\n";
+    }
+
+}
+
 int main(int argc,char** argv){
     int n=0;for(int x=-18;x<=18;++x)for(int y=-18;y<=18;++y)for(int z=-18;z<=18;++z){
         if(!x&&!y&&!z)continue;
@@ -93,8 +804,11 @@ int main(int argc,char** argv){
     }
     assert(!solve({},{},17,18,{1,0,0}).valid);assert(!solve({},{1,0,0},0,18,{1,0,0}).valid);
     std::cout<<n<<" two-link geometry cases passed\n";
-    Rig r;assert(makeRig(synthetic(),r));assert(dot(r.modelFrame.x,{0,-1,0})>.99f);exercise(r);
+    Rig r;assert(makeRig(synthetic(),r));assert(dot(r.modelFrame.x,{0,-1,0})>.99f);exercise(r);animatedWalkTest(r);legacyTransitionTest(r);refinementTest(r);r2Test(r);r22Test(r);
     auto f=fixture();Body b;std::string err;assert(parseStudio(f.mdl,f.vvd,f.vtx,b,err));assert(b.parts.size()==1&&b.parts[0].mesh.indices.size()==3&&b.multi==3);assert(b.parts[0].mesh.vertices[0].weights[0]>.59f&&b.parts[0].mesh.vertices[0].weights[1]>.39f);
+    auto armFixture=f;for(int j=0;j<3;++j){put<uint8_t>(armFixture.vvd,64+j*48+12,14);put<uint8_t>(armFixture.vvd,64+j*48+13,15);}
+    Body sleeve;assert(parseStudio(armFixture.mdl,armFixture.vvd,armFixture.vtx,sleeve,err));
+    assert(sleeve.parts.size()==1&&sleeve.parts[0].arm&&!sleeve.parts[0].chest);
     auto bad=f;put<int>(bad.vtx,16,42);assert(!parseStudio(bad.mdl,bad.vvd,bad.vtx,b,err));bad=f;put<uint16_t>(bad.vtx,152,65535);assert(!parseStudio(bad.mdl,bad.vvd,bad.vtx,b,err));
     bad=f;put<uint8_t>(bad.vvd,64+12,255);assert(!parseStudio(bad.mdl,bad.vvd,bad.vtx,b,err));
     bad=f;put<int>(bad.mdl,160,-1);assert(!parseStudio(bad.mdl,bad.vvd,bad.vtx,b,err));

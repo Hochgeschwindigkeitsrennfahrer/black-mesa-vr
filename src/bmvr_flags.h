@@ -295,6 +295,18 @@ namespace bmvr
     // The mod's gloves (Black Mesa's arms, built from the game files) on each
     // controller where the game does not draw the hand. Default on.
     extern bool g_VrHandsGlovesEnabled;
+    extern bool g_HevrShowArms, g_HevrLadderClearance, g_HevrChestClearance;
+    extern float g_HevrBodyBackset, g_HevrBodySide, g_HevrBodyHeight;
+    extern float g_HevrHeightCm;
+    extern bool g_HevrBank;
+    extern bool g_HevrBodyTracking;
+    extern bool g_HevrStretch;
+    extern bool g_HevrTiptoe;
+    extern bool g_HevrScale;
+    extern bool g_HevrNeutral;
+    extern bool g_HevrStains;
+    extern bool g_HevrCalibrateHeight, g_HevrAdaptiveReach, g_HevrShowChestInAir, g_HevrRefineBend;
+    extern bool g_HevrLegacyWalking, g_HevrLegacyCrouch, g_HevrRequireEngineWalking;
     extern bool g_HevrNativeBody; // experimental, restart required
     // Temporary: right HEV glove off while holding a gun. Left stays on.
     // Both hands still draw when inventory is empty (intro tram, after HEV

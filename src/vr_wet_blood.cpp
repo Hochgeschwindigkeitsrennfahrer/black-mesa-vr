@@ -1,6 +1,7 @@
 // Wet blood on the first-person models (see vr_wet_blood.h).
 
 #include "vr_wet_blood.h"
+#include "hevr_stains.h"
 
 #include "bmvr_flags.h"
 #include "bmvr_seh.h"
@@ -450,6 +451,9 @@ void WetBlood::DrawAfter(DrawFn draw, void* modelRender, void* state, const Mode
     float m[4][4];
     float scale[2] = { 1.f, 1.f };
     float alpha = 0.f;
+    static int previousType=-1;
+    static float previousX=0,previousY=0;
+    if(!blood)previousType=-1;
     if (!blood)
     {
         if (s_wi < 0 || s_glove != v.glove || !v.wet[s_wi].ok)
@@ -530,6 +534,12 @@ void WetBlood::DrawAfter(DrawFn draw, void* modelRender, void* state, const Mode
         const float own = linger();
         alpha = game > own ? game : own;
         s_wi = static_cast<int>(w - v.wet);
+        // Observe a new game proxy stamp once, independent of eye count.
+        if(bmvr::g_HevrNativeBody && bmvr::g_HevrStains && (s_wi!=previousType ||
+            std::abs(previousX-m[0][3])>.001f || std::abs(previousY-m[1][3])>.001f)){
+            hevr::coat.hit(s_wi,GetTickCount64());
+            previousType=s_wi;previousX=m[0][3];previousY=m[1][3];
+        }
         std::memcpy(s_m, m, sizeof(s_m));
         s_glove = v.glove;
     }

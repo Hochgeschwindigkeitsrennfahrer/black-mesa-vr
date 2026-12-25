@@ -193,7 +193,20 @@ namespace bmvr
     bool g_HideLocalPlayerModel = true;
     bool g_HideViewmodelArms = true;
     bool g_VrHandsGlovesEnabled = true;
+    float g_HevrHeightCm=0.f;
+    bool g_HevrBank = false;
+    bool g_HevrBodyTracking = false;
+    bool g_HevrStretch = false;
+    bool g_HevrTiptoe = false;
+    bool g_HevrScale = false;
+    bool g_HevrNeutral = false;
+    bool g_HevrStains = false;
     bool g_HevrNativeBody = false;
+    bool g_HevrCalibrateHeight = false, g_HevrAdaptiveReach = false, g_HevrShowChestInAir = false, g_HevrRefineBend = false;
+    bool g_HevrLegacyWalking = true, g_HevrLegacyCrouch = true;
+    bool g_HevrRequireEngineWalking = false;
+    bool g_HevrShowArms=true, g_HevrLadderClearance=true, g_HevrChestClearance=true;
+    float g_HevrBodyBackset=3.f, g_HevrBodySide=0.f, g_HevrBodyHeight=0.f;
     bool g_VrHandsRightEnabled = false;
     float g_VrHandsModelScale = 0.85f;
     bool g_VrHandsDebugBoxes = false;
@@ -1379,6 +1392,51 @@ namespace bmvr
                 g_HideLocalPlayerModel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HideViewmodelArms") == 0)
                 g_HideViewmodelArms = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrShowArms") == 0)
+                g_HevrShowArms = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrLadderClearance") == 0)
+                g_HevrLadderClearance = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrChestClearance") == 0)
+                g_HevrChestClearance = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrCalibrateHeight") == 0)
+                g_HevrCalibrateHeight = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrAdaptiveReach") == 0)
+                g_HevrAdaptiveReach = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrShowChestInAir") == 0)
+                g_HevrShowChestInAir = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrHeightCm")==0) {
+                float cm=float(atof(val)); if(cm==0||(cm>=120&&cm<=220))g_HevrHeightCm=cm;
+            }
+            else if (std::strcmp(n, "HevrBodyTracking") == 0) g_HevrBodyTracking = !std::strcmp(val,"true") || !std::strcmp(val,"1");
+            else if (std::strcmp(n, "HevrBank") == 0) g_HevrBank = !std::strcmp(val,"true") || !std::strcmp(val,"1");
+            else if (std::strcmp(n, "HevrStretch") == 0) g_HevrStretch = !std::strcmp(val,"true") || !std::strcmp(val,"1");
+            else if (std::strcmp(n, "HevrTiptoe") == 0) g_HevrTiptoe = !std::strcmp(val,"true") || !std::strcmp(val,"1");
+            else if (std::strcmp(n, "HevrScale") == 0) g_HevrScale = !std::strcmp(val,"true") || !std::strcmp(val,"1");
+            else if (std::strcmp(n, "HevrNeutral") == 0) g_HevrNeutral = !std::strcmp(val,"true") || !std::strcmp(val,"1");
+            else if (std::strcmp(n, "HevrStains") == 0) g_HevrStains = !std::strcmp(val,"true") || !std::strcmp(val,"1");
+            else if (std::strcmp(n, "HevrRefineBend") == 0)
+                g_HevrRefineBend = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrRequireEngineWalking") == 0)
+                g_HevrRequireEngineWalking = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrLegacyWalking") == 0)
+                g_HevrLegacyWalking = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrLegacyCrouch") == 0)
+                g_HevrLegacyCrouch = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HevrBodyBackset") == 0)
+            {
+                const float f=static_cast<float>(atof(val));
+                if(f>=-12.f&&f<=24.f)g_HevrBodyBackset=f;
+            }
+            else if (std::strcmp(n, "HevrBodySide") == 0)
+            {
+                const float f=static_cast<float>(atof(val));
+                if(f>=-12.f&&f<=12.f)g_HevrBodySide=f;
+            }
+            else if (std::strcmp(n, "HevrBodyHeight") == 0)
+            {
+                const float f=static_cast<float>(atof(val));
+                if(f>=-12.f&&f<=12.f)g_HevrBodyHeight=f;
+            }
             else if (std::strcmp(n, "HevrNativeBody") == 0)
                 g_HevrNativeBody = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrHandsGlovesEnabled") == 0)

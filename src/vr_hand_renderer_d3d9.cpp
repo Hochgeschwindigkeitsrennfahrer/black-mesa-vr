@@ -2,6 +2,7 @@
 
 #include "vr_hand_math.h"
 #include "bmvr_flags.h"
+#include "hevr_stains.h"
 
 #include <Windows.h>
 #include <d3d9.h>
@@ -37,8 +38,12 @@ namespace
     IDirect3DDevice9* g_HandStateBlockDevice = nullptr;
     IDirect3DStateBlock9* g_HandStateBlock = nullptr;
 
+    IDirect3DPixelShader9* coatShader=nullptr;
+    bool triedCoat=false;
     void ReleaseHandStateBlock()
     {
+        if(coatShader){coatShader->Release();coatShader=nullptr;}
+        triedCoat=false;
         if (g_HandStateBlock)
         {
             g_HandStateBlock->Release();
@@ -82,6 +87,7 @@ namespace
         {
             device->SetSamplerState(0, ss, 0);
             device->SetSamplerState(1, ss, 0);
+            device->SetSamplerState(2, ss, 0);
         }
         // SetFVF is the same device state as the vertex declaration.
         device->SetVertexDeclaration(decl);
@@ -89,12 +95,13 @@ namespace
         device->SetPixelShader(nullptr);
         device->SetTexture(0, nullptr);
         device->SetTexture(1, nullptr);
+        device->SetTexture(2, nullptr);
         // DrawPrimitiveUP also resets stream 0.
         device->SetStreamSource(0, nullptr, 0, 0);
         device->SetIndices(nullptr);
         static const float kZero[4 * (kBoneConstantStart + kMaxShaderBones * 3)]{};
         device->SetVertexShaderConstantF(0, kZero, kBoneConstantStart + kMaxShaderBones * 3);
-        device->SetPixelShaderConstantF(0, kZero, 5);
+        device->SetPixelShaderConstantF(0, kZero, 6);
         D3DVIEWPORT9 vp{};
         vp.Width = 1;
         vp.Height = 1;
@@ -202,6 +209,10 @@ VS_OUTPUT main(VS_INPUT input)
 
     const char* kPixelShaderSource = R"HLSL(
 sampler2D gTexture : register(s0);
+#ifdef HEVR_COAT
+sampler2D gCoat : register(s2);
+float4 gStain : register(c5);
+#endif
 samplerCUBE gEnv : register(s1);
 float4 gSceneLightRgb : register(c0);
 float4 gEyePosition : register(c1);
@@ -221,6 +232,12 @@ struct PS_INPUT
 float4 main(PS_INPUT input) : COLOR0
 {
     float4 color = tex2D(gTexture, input.uv);
+    #ifdef HEVR_COAT
+    if(gStain.x>0.0){
+        float4 mark=tex2Dlod(gCoat,float4(frac((input.uv-.5)*2.5+.5),0,0));
+        color.rgb=lerp(color.rgb,mark.rgb,saturate(mark.a*gStain.x));
+    }
+    #endif
     // Inside of the glove (seen through the open cuff): back faces, drawn
     // dark instead of lit like the outside (user 2026-11-19: hollow hands).
     // gFace.x = sign of a front face's VFACE, 0 = off.
@@ -1127,6 +1144,22 @@ bool VrHandRendererD3D9::Draw(
     device->SetRenderState(D3DRS_FOGENABLE, FALSE);
     device->SetTexture(0, mesh.texture);
     device->SetTexture(1, envCubemap);
+    const bool coated=hevr::stainMap && asset.sourcePath.rfind("hevr_native:",0)==0;
+    if(coated&&!triedCoat&&g_HandStateBlockDevice==device){
+        triedCoat=true;
+        std::string err,source=std::string("#define HEVR_COAT 1\n")+kPixelShaderSource;
+        CompileHlsl(device,source.c_str(),"ps_3_0",false,reinterpret_cast<void**>(&coatShader),err);
+    }
+    if(coated&&coatShader&&g_HandStateBlockDevice==device){
+        device->SetPixelShader(coatShader);
+        float coating[4]={hevr::stainAmount,0,0,0};
+        device->SetPixelShaderConstantF(5,coating,1);
+        device->SetTexture(2,hevr::stainMap);
+        device->SetSamplerState(2,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+        device->SetSamplerState(2,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+        device->SetSamplerState(2,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
+        device->SetSamplerState(2,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
+    }
     device->SetStreamSource(0, mesh.vertexBuffer, 0, sizeof(VrHandVertex));
     device->SetIndices(mesh.indexBuffer);
     device->SetVertexShaderConstantF(0, wvpRows.data(), 4);

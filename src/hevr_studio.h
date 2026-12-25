@@ -4,6 +4,7 @@
 #include "hevr_math.h"
 #include <cstring>
 #include <map>
+#include <tuple>
 #include <limits>
 #include <stdexcept>
 #include <cstddef>
@@ -18,9 +19,10 @@ struct Read {
     size_t rel(size_t base,size_t p)const{auto a=u(p);require(base,a);return base+a;}
     std::string str(size_t p)const{require(p,1);std::string s;while(p<d.size()&&d[p]&&s.size()<512)s+=char(d[p++]);if(p>=d.size()||d[p])throw std::runtime_error("unterminated studio string");return s;}
 };
-struct Part { VrHandMeshAsset mesh;std::string material;bool chest=false; };
+struct Part { VrHandMeshAsset mesh;std::string material;bool chest=false,arm=false; };
 struct Body { std::vector<Part> parts; Rig rig;std::vector<std::string> dirs;std::string model;size_t multi=0; };
 inline bool hideBone(std::string n){n=lower(n);return n.find("head")!=std::string::npos||n.find("neck")!=std::string::npos||n.find("finger")!=std::string::npos||n.find("_hand")!=std::string::npos||n.find("wrist")!=std::string::npos||n.find("eye")!=std::string::npos||n.find("jaw")!=std::string::npos;}
+inline bool armBone(std::string n){n=lower(n);return n.find("upperarm")!=std::string::npos||n.find("forearm")!=std::string::npos;}
 inline bool chestBone(std::string n){n=lower(n);return n.find("spine")!=std::string::npos||n.find("clavicle")!=std::string::npos;}
 inline bool weights(VrHandVertex& v,size_t n){
     float sum=0;for(int i=0;i<4;++i){if(!std::isfinite(v.weights[i])||v.weights[i]<0||v.joints[i]>=n)return false;sum+=v.weights[i];}
@@ -82,17 +84,18 @@ inline bool parseStudio(const Bytes& mdl,const Bytes& vvd,const Bytes& vtx,Body&
         }
         // Per material and upper chest region. A triangle with any dominant
         // head/hand vertex is omitted; retained vertices preserve 3 influences.
-        std::map<std::pair<size_t,bool>,size_t> batches;
+        std::map<std::tuple<size_t,bool,bool>,size_t> batches;
         std::vector<std::map<size_t,uint16_t>> remaps;
         size_t tris=0; float sole=std::numeric_limits<float>::max();
         auto tri=[&](size_t mat,size_t a,size_t b,size_t c){
             if(a>=n0||b>=n0||c>=n0||mat>=names.size())throw std::runtime_error("triangle index out of bounds");
             if(a==b||b==c||a==c||hidden[a]||hidden[b]||hidden[c])return;
             bool chest=chestBone(skeleton.jointNames[dominant[a]])&&chestBone(skeleton.jointNames[dominant[b]])&&chestBone(skeleton.jointNames[dominant[c]]);
-            auto key=std::make_pair(mat,chest);auto it=batches.find(key);
+            bool arm=armBone(skeleton.jointNames[dominant[a]])&&armBone(skeleton.jointNames[dominant[b]])&&armBone(skeleton.jointNames[dominant[c]]);
+            auto key=std::make_tuple(mat,chest,arm);auto it=batches.find(key);
             if(it==batches.end()){
                 if(out.parts.size()>=32)throw std::runtime_error("too many material batches");
-                size_t id=out.parts.size();batches[key]=id;out.parts.push_back({skeleton,names[mat],chest});remaps.emplace_back();it=batches.find(key);
+                size_t id=out.parts.size();batches[key]=id;out.parts.push_back({skeleton,names[mat],chest,arm});remaps.emplace_back();it=batches.find(key);
             }
             size_t idx=it->second;auto& batch=out.parts[idx].mesh;auto& map=remaps[idx];
             for(size_t j:{a,b,c}){auto old=map.find(j);if(old==map.end()){

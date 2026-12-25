@@ -214,6 +214,39 @@
 # Requires stock campaign, multicore hand snapshot, native gloves, matched eye depth.
 # Does not require the legacy tracker, SourceMod, MetaMod, or Workshop models.
 # HevrNativeBody=true
+# Prefer validated engine-evaluated player legs: no procedural foot IK when available.
+# HevrLegacyWalking=true
+# HevrLegacyCrouch=true
+# Strict diagnostic hides the body when the engine animation is unavailable.
+# HevrRequireEngineWalking=false
+# Visual trims, in game units. Positive backset moves the body backwards.
+# Debug > Show developer rows > HEVR body backset (0.5 HU steps).
+# HevrBodyBackset=3
+# HevrBodySide=0
+# HevrBodyHeight=0
+# HevrShowArms=true
+# HevrChestClearance=true
+# HevrLadderClearance=true
+# File-only options. Restart after editing. Set HevrNativeBody and HevrBodyTracking
+# to true for the integrated solver. Roomscale uses BMVR's existing controls.
+# Set HevrBank=true only with a locally generated VR/HEVR87.bin (Dev Lab 8.7).
+# HevrBodyTracking=false
+# HevrBank=false
+# HevrStretch=false
+# HevrTiptoe=false
+# Scaling uses the existing fit at HeightOffset=12 cm. Each cm above or below
+# changes effective height by one cm, bounded to 70-130% of the stock model.
+# HevrScale=false
+# Zero uses the latched headset height. Override in cm.
+# HevrHeightCm=0
+# HevrNeutral=false
+# Glove events require WetBlood. Acid uses the HUD damage message.
+# HevrStains=false
+# Optional refinements. Height offset reference is 12 cm.
+# HevrCalibrateHeight=false
+# HevrAdaptiveReach=false
+# HevrShowChestInAir=false
+# HevrRefineBend=false
 
 # Your body against loose things (crates, cans, chairs): half its width in cm (default 20).
 # The game uses a box 82 cm wide, which pushes them away before a hand gets there. You still

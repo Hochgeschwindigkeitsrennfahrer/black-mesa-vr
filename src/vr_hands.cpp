@@ -3134,10 +3134,35 @@ bool BmVrGloves::DrawForEye(
                 hevr::V p{wrist.m[12], wrist.m[13], wrist.m[14]};
                 if (hevr::finite(p))
                 {
+                    if(bodyInput.fix24){
+                        // Use the same final palette as the visible glove, including mirroring.
+                        auto jointPoint=[&](const char* name,hevr::V& result){
+                            const int j=FindNameIndex(hand.asset.jointNames,name);
+                            if(j<0||size_t(j)>=hand.palette.size()||size_t(j)>=hand.asset.sourceBoneBind.size())return false;
+                            VrHandMatrix4 skin=VrHandMath::Identity();
+                            for(int row=0;row<3;row++)for(int col=0;col<4;col++)
+                                VrHandMath::Set(skin,row,col,hand.palette[j].v[row*4+col]);
+                            const auto boneWorld=VrHandMath::Multiply(world,VrHandMath::Multiply(skin,hand.asset.sourceBoneBind[j]));
+                            result={boneWorld.m[12],boneWorld.m[13],boneWorld.m[14]};
+                            return hevr::finite(result);
+                        };
+                        hevr::V idx{},little{};
+                        if(jointPoint(i?"finger_index_0_r":"finger_index_0_l",idx)&&
+                           jointPoint(i?"finger_pinky_0_r":"finger_pinky_0_l",little)){
+                            bodyInput.gloveSpan[physical]=idx-little;
+                            // Tiny overlap inside the palm, derived independently on each side.
+                            p=p+hevr::clampLen(((idx+little)*.5f-p)*.12f,.4f);
+                        }
+                    }
                     bodyInput.wrist[physical] = p;
                     bodyInput.wristOk[physical] = true;
                     bodyInput.wristUp[physical] = hevr::unit({wrist.m[8],wrist.m[9],wrist.m[10]});
                     bodyInput.wristAxisOk[physical] = true;
+                    if(bodyInput.tracking22){
+                        bodyInput.wristSide[physical]=hevr::unit({wrist.m[4],wrist.m[5],wrist.m[6]});
+                        // Actual visible glove wins over the previous gun draw.
+                        bodyInput.elbowCueOk[physical]=false;
+                    }
                 }
             }
         }
