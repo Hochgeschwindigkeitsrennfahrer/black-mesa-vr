@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 namespace bmvr
 {
@@ -89,6 +90,35 @@ namespace bmvr
                 const uint32_t a = (std::max)({ p & 0xFF, (p >> 8) & 0xFF, (p >> 16) & 0xFF });
                 px[i] = (a << 24) | 0x00FFFFFFu;
             }
+        }
+        // After whiteOnClear: the letters' alpha, blurred over r pixels, as red: the glow round them.
+        void glowInRed(int r)
+        {
+            std::vector<float> a(static_cast<size_t>(w) * h), b(a.size());
+            for (size_t i = 0; i < a.size(); ++i)
+                a[i] = static_cast<float>(px[i] >> 24);
+            auto blur = [r](const std::vector<float>& from, std::vector<float>& to, int n, int lines, int step, int lineStep) {
+                for (int l = 0; l < lines; ++l)
+                {
+                    float sum = 0.f;
+                    for (int i = -r; i < n; ++i)
+                    {
+                        if (i + r < n)
+                            sum += from[static_cast<size_t>(l) * lineStep + static_cast<size_t>(i + r) * step];
+                        if (i - r - 1 >= 0)
+                            sum -= from[static_cast<size_t>(l) * lineStep + static_cast<size_t>(i - r - 1) * step];
+                        if (i >= 0)
+                            to[static_cast<size_t>(l) * lineStep + static_cast<size_t>(i) * step] = sum / (2 * r + 1);
+                    }
+                }
+            };
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                blur(a, b, w, h, 1, w);
+                blur(b, a, h, w, w, 1);
+            }
+            for (size_t i = 0; i < a.size(); ++i)
+                px[i] = (px[i] & 0xFF00FFFFu) | (static_cast<uint32_t>((std::min)(a[i] * 1.6f, 255.f)) << 16);
         }
         void setAlpha(uint8_t a, const RECT& r)
         {

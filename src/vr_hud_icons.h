@@ -21,4 +21,6 @@ namespace bmvr
     // network name. Never return null.
     const char* PrimaryAmmoIconVtf(const char* model, const char* net);
     const char* SecondaryAmmoIconVtf(const char* model, const char* net);
+    // Places of its ammo counts: two where they never reach 100 (crossbow, RPG, the grenades, .357), else three.
+    int AmmoHudDigits(const char* model);
 }

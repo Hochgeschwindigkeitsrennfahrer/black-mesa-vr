@@ -2217,7 +2217,108 @@ namespace
         return mirror;
     }
 
-    // g_VrHandOnController of a glove drawn at `world`, or (null) of the gun model's own wrist as drawn.
+    // The cut-off end of the wrist of an empty glove at `world` in its rest pose.
+    bool WristEnd(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette, const VrHandMatrix4& world,
+        const Vector& wrist, int role, VrDrawnWrist& out)
+    {
+        const char* const names[2][3] = { { "finger_index_0_l", "finger_middle_0_l", "finger_pinky_0_l" },
+            { "finger_index_0_r", "finger_middle_0_r", "finger_pinky_0_r" } };
+        Vector k[3];
+        for (int i = 0; i < 3; ++i)
+        {
+            int j = FindNameIndex(asset.jointNames, names[role][i]);
+            if (j < 0)
+                j = FindNameIndex(asset.jointNames, names[1 - role][i]);
+            if (!GloveJointWorld(asset, palette, world, j, k[i]))
+                return false;
+        }
+        Vector along = k[1] - wrist;
+        const float hand = VectorNormalize(along);
+        out.thumb = k[0] - k[2];
+        out.thumb = out.thumb - along * out.thumb.Dot(along);
+        if (hand < 0.5f || VectorNormalize(out.thumb) < 0.1f)
+            return false;
+        out.palm = CrossProduct(along, out.thumb);
+        if ((role == 1) != bmvr::g_LeftHanded)   // a right hand as seen
+            out.palm = out.palm * -1.f;
+        // Where the arm stops, in hand lengths from the wrist joint (once per glove): how far back it goes, and the middle of
+        // its last bit across.
+        struct End { const VrHandMeshAsset* asset = nullptr; float back = 0.f, thumb = 0.f, palm = 0.f, halfThumb = 0.f, halfPalm = 0.f; };
+        static End s_end[2];
+        End& e = s_end[role];
+        if (e.asset != &asset)
+        {
+            std::vector<Vector> at;   // along the arm, to the thumb's side, out of the palm
+            float back = 1e9f;
+            for (const auto index : asset.indices)   // what is drawn: the list has unused ones too
+            {
+                const VrHandVertex& v = asset.vertices[index];
+                Vector p;
+                for (int r = 0; r < 3; ++r)
+                    (&p.x)[r] = VrHandMath::Get(world, r, 0) * v.position[0] + VrHandMath::Get(world, r, 1) * v.position[1]
+                        + VrHandMath::Get(world, r, 2) * v.position[2] + VrHandMath::Get(world, r, 3);
+                p = p - wrist;
+                at.push_back(Vector(p.Dot(along), p.Dot(out.thumb), p.Dot(out.palm)) * (1.f / hand));
+                back = (std::min)(back, at.back().x);
+            }
+            // The cut is not straight: how far the arm goes on each side of it, and of those the third furthest.
+            constexpr int kSides = 8;
+            float side[kSides];
+            std::fill(side, side + kSides, 1e9f);
+            Vector mid(0.f, 0.f, 0.f);
+            int n = 0;
+            for (const Vector& p : at)
+                if (p.x < back + 0.2f)
+                {
+                    mid += p;
+                    ++n;
+                }
+            mid = mid * (1.f / (std::max)(n, 1));
+            for (const Vector& p : at)
+            {
+                const float y = p.y - mid.y, z = p.z - mid.z;
+                if (y * y + z * z < 0.12f * 0.12f)
+                    continue;   // the lid over the cut
+                float& s = side[static_cast<int>((std::atan2(z, y) / 6.2831853f + 1.f) * kSides) % kSides];
+                s = (std::min)(s, p.x);
+            }
+            std::string sides;
+            for (const float s : side)
+                sides += " " + std::to_string(static_cast<int>(std::lround(-100.f * s)));
+            Game::logMsg("Wrist HUD: %s arm's end, 1/100 hand lengths behind the wrist: furthest %d, round it%s", role ? "right" : "left",
+                static_cast<int>(std::lround(-100.f * back)), sides.c_str());
+            std::sort(side, side + kSides);
+            if (side[2] < 1e8f)
+                back = side[2];
+            Vector lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
+            for (const Vector& p : at)
+                if (p.x < back + 0.2f)
+                    for (int a = 1; a < 3; ++a)
+                    {
+                        (&lo.x)[a] = (std::min)((&lo.x)[a], (&p.x)[a]);
+                        (&hi.x)[a] = (std::max)((&hi.x)[a], (&p.x)[a]);
+                    }
+            e = { &asset, back, 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z), 0.5f * (hi.y - lo.y), 0.5f * (hi.z - lo.z) };
+            // A wrist is wider than thick; a slanted cut hides that (the right glove's is nearly round).
+            constexpr float kWiderBy = 1.3f;
+            if (e.halfThumb < e.halfPalm * kWiderBy)
+            {
+                const float mean = std::sqrt(e.halfThumb * e.halfPalm), k = std::sqrt(kWiderBy);
+                e.halfThumb = mean * k;
+                e.halfPalm = mean / k;
+            }
+            Game::logMsg("Wrist HUD: %s arm stops %.2f hand lengths behind the wrist, %.2f x %.2f across (hand %.2f units)",
+                role ? "right" : "left", -back, hi.y - lo.y, hi.z - lo.z, hand);
+        }
+        out.out = along * -1.f;
+        out.hand = hand;
+        out.halfThumb = e.halfThumb * hand;
+        out.halfPalm = e.halfPalm * hand;
+        out.centre = wrist + (along * e.back + out.thumb * e.thumb + out.palm * e.palm) * hand;
+        return true;
+    }
+
+    // g_VrHandOnController (and g_VrDrawnWrist) of a glove drawn at `world`, or (null) of the gun model's own wrist as drawn.
     void NoteHandOnController(int role, const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         const VrHandMatrix4* world, const Vector& controller, const QAngle& controllerAng, float unitsPerMeter, float scale)
     {
@@ -2249,6 +2350,20 @@ namespace
         // A turn only (one of the two reflected = not the wrist as drawn), and not a wrist from somewhere else.
         const float det = x.Dir(Vector(1.f, 0.f, 0.f)).Dot(CrossProduct(x.Dir(Vector(0.f, 1.f, 0.f)), x.Dir(Vector(0.f, 0.f, 1.f))));
         x.valid = det > 0.9f && (tt - tf).LengthSqr() < 48.f * 48.f;
+        VrDrawnWrist end;
+        if (bmvr::g_VrWristHud && x.valid && WristEnd(asset, s_bind[role], free, tf, role, end))
+        {
+            // The game's own drawing of the off hand folds Black Mesa's forearm into the wrist (CollapseViewmodelArmBones), so
+            // that arm stops this much sooner than the glove's (seen from the side in the test game, 2026-12-25).
+            constexpr float kFoldedShorter = 0.08f;
+            if (!world && role == 0 && !(bmvr::g_GunHandStump && bmvr::ModArmRig()))
+                end.centre = end.centre - end.out * (kFoldedShorter * end.hand);
+            end.centre = x.Point(end.centre);
+            for (Vector* v : { &end.out, &end.palm, &end.thumb })
+                *v = x.Dir(*v);
+            end.valid = true;
+            g_VrDrawnWrist[role] = end;
+        }
     }
 
     // The hand HUD onto the left wrist the gun model drew this frame (the
@@ -2333,6 +2448,7 @@ bool BmVrGloves::DrawForEye(
     g_VrGloveRungXform[0].valid = g_VrGloveRungXform[1].valid = false;
     g_VrOffHandHudXform.valid = false;
     g_VrHandOnController[0].valid = g_VrHandOnController[1].valid = false;
+    g_VrDrawnWrist[0].valid = g_VrDrawnWrist[1].valid = false;
     if (!device || !m_Impl || !m_Impl->EnsureAssets())
         return false;
 
@@ -3905,6 +4021,7 @@ bool BmVrGloves::DrawForEye(
 VrGloveRungXform g_VrGloveRungXform[2];
 VrGloveRungXform g_VrOffHandHudXform;
 VrGloveRungXform g_VrHandOnController[2];
+VrDrawnWrist g_VrDrawnWrist[2];
 
 void VrHands_UpdatePalmLight(int hand, const Vector& pos)
 {

@@ -531,6 +531,8 @@ public:
     std::atomic<unsigned> m_SnarkHandThrowUntil{ 0 };
     std::atomic<bool> m_ThrowFromLeft{ false }; // satchel: throw samples from the left hand
     int MagReloadWeaponNow(bool holstered = false) const;
+    // Which of the guns of MagReload::Def the viewmodel is (kWeaponNone: another), whatever the reload setting.
+    int MagReloadWeaponKind() const;
     // The carried RPG's client entity (in hand or not), null if none.
     C_BaseEntity* CarriedRpgEntity();
     // Counts up each time the hands finish a manual reload (the mod stops
@@ -3375,7 +3377,11 @@ private:
     void DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         bool leftOk, const Vector& leftOrigin, const QAngle& leftAng,
         bool rightOk, const Vector& rightOrigin, const QAngle& rightAng,
-        const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up);
+        const Vector& eyeOrig, const Vector& fwd, const Vector& right, const Vector& up, bool showHealth, bool showAmmo);
+    // The HUD inside the wrists (vr_wrist_hud.cpp), behind what is nearer in the eye's scene depth (null: over everything).
+    // Out: which parts it took over.
+    void DrawWristHud(IDirect3DDevice9* device, const EyeProjection& ep, IDirect3DSurface9* sceneDepth, float zNear, float zFar, bool& healthDrawn, bool& ammoDrawn);
+    static void ReleaseWristHudGpu();
     // Red eye-edge flash when health/armor drop (the flat HUD's damage
     // indicator is never drawn in the eyes). Sampled once per frame on eye 1.
     void UpdateDamageFlash(int stereoEye);

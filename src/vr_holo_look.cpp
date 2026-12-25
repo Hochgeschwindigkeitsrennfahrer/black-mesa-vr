@@ -35,6 +35,12 @@ float Band(float d, float halfW, float px)
 {
     return 1.0 - smoothstep(halfW - px, halfW + px, abs(d));
 }
+// Distance to a box of half size h (< 0 inside).
+float Box(float2 p, float2 h)
+{
+    float2 q = abs(p) - h;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
 float Pulse() { return 0.5 + 0.5 * sin(gTime.x * 4.4); }
 // Sideways shift of a tape row at height y: a faint line wobble always
 // (time-base error), the rows in the tracking band more, and in a glitch
@@ -96,13 +102,14 @@ namespace bmvr::holo
 {
     const char kQuadVs[] = R"HLSL(
 float4 gProj : register(c0);   // x, y = scale (right, up); z, w = off-center offset (x, y)
+float4 gDepth : register(c1);  // depth = x + y / distance (ShaderPair::Bind)
 struct VS_IN { float3 pos : POSITION0; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
 struct VS_OUT { float4 pos : POSITION0; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
 VS_OUT main(VS_IN i)
 {
     VS_OUT o;
     float z = i.pos.z;
-    o.pos = float4(i.pos.x * gProj.x + gProj.z * z, i.pos.y * gProj.y + gProj.w * z, z - 1.0, z);
+    o.pos = float4(i.pos.x * gProj.x + gProj.z * z, i.pos.y * gProj.y + gProj.w * z, z * gDepth.x + gDepth.y, z);
     o.a = i.a;
     o.b = i.b;
     o.c = i.c;
@@ -263,5 +270,7 @@ bool bmvr::holo::ShaderPair::Bind(IDirect3DDevice9* device)
         return false;
     device->SetVertexShader(m_Vs);
     device->SetPixelShader(m_Ps);
+    const float depth[4] = { 1.f, -1.f, 0.f, 0.f };
+    device->SetVertexShaderConstantF(1, depth, 1);
     return true;
 }
