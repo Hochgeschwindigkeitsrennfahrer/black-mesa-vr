@@ -12184,7 +12184,8 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
         {
             if (!pressed[s])
                 s_pickLock[s] = false;
-            else if (!s_was[s] && PickupOnUsePress(s == 0))
+            else if (!s_was[s] && !(m_GrabLatched && m_UseWasHeld && m_GrabHandLeft == (s == 0))   // that hand has a prop already (vr_heavy_props.cpp)
+                && PickupOnUsePress(s == 0))
                 s_pickLock[s] = true;
             s_was[s] = pressed[s];
         }

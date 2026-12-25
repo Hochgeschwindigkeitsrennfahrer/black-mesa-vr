@@ -1528,6 +1528,21 @@ void VR::PhysicalCarryHandOver(bool left)
         g_C.left ? "left" : "right", left ? "left" : "right");
 }
 
+void VR::PhysicalCarryStaysIn(bool left, const FingerFit::M34& grab, const PropGrip::Eased& fit)
+{
+    if (!g_C.active)
+        return;
+    g_C.left = left;
+    g_C.reanchor = false;
+    g_C.localPos = Vector(grab.m[0][3], grab.m[1][3], grab.m[2][3]);
+    for (int c = 0; c < 3; ++c)
+        g_C.localRot.c[c] = Vector(grab.m[0][c], grab.m[1][c], grab.m[2][c]);
+    g_C.fit = fit;
+    CarryThrowEnd();
+    CarryThrowBegin(left);
+    PublishShared();
+}
+
 bool VR::CarryOwnsServerEntity(void* ent) const
 {
     if (!ent || !g_C.active || !g_C.ent)

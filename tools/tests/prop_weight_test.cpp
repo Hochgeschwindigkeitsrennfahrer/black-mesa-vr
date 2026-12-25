@@ -152,6 +152,29 @@ int main(int argc, char** argv)
         Check(std::fabs(p.Apart(tip)) < 3.f, "... the hands further apart by (u)", p.Apart(tip));
     }
     {
+        // Back from both hands to one: goes on from where it is, no jump, and ends up in the hand.
+        const Load l = ::Of(6.f, { 8, 0, 0 }, { 25, 29, 46 });
+        Swing both, one;
+        const M34 at = Turn({ 0, 0, 1 }, 1.1f, { 12, 5, 0 }), hand = Place({});
+        both.Reset(at);
+        one.GoOn(at, hand, both);
+        M34 was = at;
+        float jump = 0.f, turn = 0.f;
+        for (int i = 0; i < 270; ++i)
+        {
+            const M34 is = one.Step(hand, l, 0.011f);
+            jump = std::max(jump, Len(is.Origin() - was.Origin()));
+            turn = std::max(turn, Deg(is, was));
+            was = is;
+        }
+        Check(jump < 2.f, "second hand off: most it moves in a frame (u)", jump);
+        Check(turn < 9.f, "... and turns (deg)", turn);
+        Check(Len(was.Origin()) < 3.f, "... and hangs this far off the hand at the end (u)", Len(was.Origin()));
+        Check(RoomForTwo("models/x/stackingchair01.mdl", { 25, 29, 46 }) && RoomForTwo("m.mdl", { 12, 19, 25 }) && RoomForTwo("m.mdl", { 98, 1, 7 })
+            && !RoomForTwo("m.mdl", { 4, 7, 4 }) && !RoomForTwo("m.mdl", { 5, 5, 16.5f }) && !RoomForTwo("*17", { 30, 30, 30 }) && !RoomForTwo(nullptr, { 30, 30, 30 }),
+            "a chair, a box and a plank take two hands; a can, a bottle and a power plug do not", 0.f);
+    }
+    {
         // One hand on a barrel on the floor: a pull, never more than half its weight up.
         const float kg = 30.f, dt = 0.015f;
         const V3 j = Pull({ 0, 0, 60 }, { 15, 0, 40 }, {}, { 0, 0, 23 }, { 30, 30, 46 }, kg, 18.f, 0.5f, dt);

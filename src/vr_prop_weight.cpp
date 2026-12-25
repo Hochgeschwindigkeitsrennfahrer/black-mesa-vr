@@ -170,11 +170,31 @@ namespace PropWeight
         return w;
     }
 
+    bool RoomForTwo(const char* model, const V3& size)
+    {
+        float d[3] = { size.x, size.y, size.z };
+        std::sort(d, d + 3);
+        return model && *model != '*' && (d[2] >= 17.f || (d[2] >= 12.f && d[1] >= 9.f));
+    }
+
     void Swing::Reset(const M34& at)
     {
         m_On = true;
         m_At = m_Want = at;
         m_Vel = m_Spin = m_WantVel = m_WantSpin = V3{};
+    }
+
+    void Swing::GoOn(const M34& at, const M34& want, const Swing& from)
+    {
+        const Swing f = from;
+        Reset(at);
+        m_Want = want;
+        if (!f.m_On)
+            return;
+        m_Vel = f.m_Vel;
+        m_Spin = f.m_Spin;
+        m_WantVel = f.m_WantVel;
+        m_WantSpin = f.m_WantSpin;
     }
 
     M34 Swing::Step(const M34& want, const Load& load, float dt)
@@ -209,6 +229,8 @@ namespace PropWeight
         // Tracking noise is not a swing: the hands' speed a little smoothed.
         const float smooth = 1.f - std::exp(-h / 0.012f);
         V3 p = m_At.Origin();
+        // Further off than it may hang (GoOn): from there it only comes closer.
+        const float mostOff = std::max(kMaxOff, Len(p - from)), mostTilt = std::max(kMaxTilt, Len(TurnBetween(turnFrom, m_At)));
         for (int i = 1; i <= n; ++i)
         {
             const float t = static_cast<float>(i) / n;
@@ -221,9 +243,9 @@ namespace PropWeight
             m_Vel = m_Vel + a * h;
             p = p + m_Vel * h;
             const V3 off = p - goal;
-            if (Len(off) > kMaxOff)
+            if (Len(off) > mostOff)
             {
-                p = goal + Unit(off) * kMaxOff;
+                p = goal + Unit(off) * mostOff;
                 m_Vel = m_WantVel;
             }
             // Its own weight, and being swung, turn it about the hand.
@@ -233,9 +255,9 @@ namespace PropWeight
             m_Spin = m_Spin + b * h;
             m_At = Turned(m_At, m_Spin * h);
             const V3 tilt = TurnBetween(goalTurn, m_At);
-            if (Len(tilt) > kMaxTilt)
+            if (Len(tilt) > mostTilt)
             {
-                m_At = Turned(goalTurn, Capped(tilt, kMaxTilt));
+                m_At = Turned(goalTurn, Capped(tilt, mostTilt));
                 m_Spin = m_WantSpin;
             }
         }

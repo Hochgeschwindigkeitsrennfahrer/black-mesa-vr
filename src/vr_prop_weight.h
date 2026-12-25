@@ -20,6 +20,8 @@ namespace PropWeight
     };
     // model: any path; declaredKg: the prop's own mass in the game (1 = nobody set it); size: its box, units.
     What Of(const char* model, float declaredKg, const V3& size);
+    // The second hand finds a place on it (a chair, a box, a plank; not a can or a map's own piece, a power plug).
+    bool RoomForTwo(const char* model, const V3& size);
 
     // One thing on a hand (or between two): it hangs on the arm's strength. It sags, comes along late when it is swung,
     // goes up slower than down, and tips toward its heavy end as far as the wrist cannot hold it.
@@ -34,6 +36,8 @@ namespace PropWeight
     {
     public:
         void Reset(const M34& at);
+        // Goes on from another hold of the same thing: it is at `at`, the hands now put it at `want`.
+        void GoOn(const M34& at, const M34& want, const Swing& from);
         // want: where the hands put it (tracking space, z up, units). Where it is now.
         M34 Step(const M34& want, const Load& load, float dt);
         bool Running() const { return m_On; }

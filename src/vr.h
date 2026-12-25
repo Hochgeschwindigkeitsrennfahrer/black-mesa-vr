@@ -13,6 +13,7 @@
 #include "vr_reload_ghost.h"
 #include "vr_haptics.h"
 #include "vr_lever_chain.h"
+#include "vr_prop_grip.h"
 #include "vr_prop_weight.h"
 #include <cstdint>
 #include <array>
@@ -1593,6 +1594,8 @@ public:
     // kHandOverReach of the carried prop takes it over (UpdateUseGrab).
     bool PhysicalCarryHandNear(bool left) const;
     void PhysicalCarryHandOver(bool left);
+    // Both hands had it and the carrying one let go: it is in this one now, held as that hand already does.
+    void PhysicalCarryStaysIn(bool left, const FingerFit::M34& grab, const PropGrip::Eased& fit);
     // ent is the carried prop or parented to it (free-hand Use skips it: a
     // Use on the plug's model started a second pickup of the plug).
     bool CarryOwnsServerEntity(void* ent) const;
@@ -1623,7 +1626,11 @@ public:
     FingerFit::M34 HeavyToWorld(const FingerFit::M34& room) const;
     FingerFit::M34 HeavyToRoom(const FingerFit::M34& world, const FingerFit::M34& near_) const;   // near_: a place in it
     int HeavyPropAtHand(int h, bool& at);
-    void HeavyGrip(int h);
+    void HeavyGrip(int h, const FingerFit::M34* drawn = nullptr);   // drawn: the prop, when not where the server has it
+    // A carried prop in one hand that the other may hold too (PropSecondHand).
+    bool PropTakesSecondHand(int h, float reach) const;
+    void UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& leftUse, bool& rightUse);
+    void PropBackToOneHand(int keep);
     void HeavyLetGo(int h, bool mute);
     void HeavyHint(int h);
     // Physical carry throws use the grenade estimator (TryGetThrowVelocity)

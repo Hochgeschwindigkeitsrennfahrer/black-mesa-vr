@@ -1531,9 +1531,11 @@ namespace bmvr
     // PropWeight 0..2: carried props hang on the hand by their weight (vr_prop_weight.h: they sag, come along late, tip
     // toward the heavy end); 0 = stuck to the hand. HeavyPropsTwoHands: props too heavy or big for one hand (barrels,
     // crates) are lifted with both, one only drags and tips them; off = any prop in one hand (vr_heavy_props.cpp).
-    // Player rows (user 2026-12-25).
+    // PropSecondHand: the other hand's Use on a carried prop with room for it holds it too, and the hand that stays keeps
+    // it; off = it takes the prop over at once. Player rows (user 2026-12-25).
     extern float g_PropWeight;
     extern bool g_HeavyPropsTwoHands;
+    extern bool g_PropSecondHand;
     // DroppedMagWalkCarry 0..1: share of the body's (stick walking) velocity a magazine
     // ejected from the gun or let go from the hand keeps; the hand's own motion is kept in
     // full. 1 = full physics (it falls beside you), 0 = you walk on past it. Developer row.
