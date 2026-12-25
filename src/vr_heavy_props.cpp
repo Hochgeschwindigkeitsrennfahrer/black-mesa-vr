@@ -7,7 +7,7 @@
 //  - one hand let go: it falls, the other hand still has hold of it. Let go while swinging it: thrown;
 //  - a prop the game picks up in one hand some other way is put down again.
 // Any other carried prop with room for it takes the second hand too (row "Second hand holds props too"): it moves with
-// both, and stays in whichever hand is left on it. The game's Use stays with the hand that carries.
+// both, and stays in whichever hand is left on it (a weapon stays put away until the prop is let go). The game's Use stays with the hand that carries.
 // No game address of its own: the Use input, PlayerUse and the physics calls are the checked ones other features have.
 #include "vr.h"
 #include "game.h"
@@ -53,6 +53,7 @@ namespace
         bool on = false;
         bool mute = false;       // its press is spent until it is let go
         M34 grab, palm;          // prop -> hand: as gripped; with the palm brought to its box
+        M34 from;                // as grab, but by the controller itself: the pull goes by how far that went since
         PropGrip::Eased fit;     // ... the fingers' fit
         unsigned asked = 0;      // ... and which request it is
         double t0 = 0.0;         // gripped
@@ -324,7 +325,7 @@ bool VR::HeavyPropTakesTrigger(bool trigger, int hand)
         H.gunTrigger = true;
         H.gunHand = hand;
     }
-    else if (press && H.phase == kNone && !m_EmptyHands && m_HasHeldWeapon && PropTakesSecondHand(hand, kGunReach))
+    else if (press && H.phase == kNone && !m_EmptyHands && m_HasHeldWeapon && PropTakesSecondHand(hand, GunReach()))
     {
         H.gunTrigger = true;
         H.gunHand = hand;
@@ -338,12 +339,19 @@ void VR::HeavyGrip(int h, const M34* drawn)
     M34 room;
     if (!ServerPropBox(H.server, box) || !HeavyHandRoom(h, room))
         return;
-    const M34 prop = drawn ? *drawn : Pose(box.origin, box.angles), hand = HeavyToWorld(room);
+    const M34 prop = drawn ? *drawn : Pose(box.origin, box.angles), bare = HeavyToWorld(room);
+    // From the glove as drawn: a real hand goes into the prop, the glove stops at it (as the carry takes it, vr_carry.cpp).
+    M34 hand = bare;
+    Vector at{};
+    QAngle turn{};
+    if (CarryHandPose(h == 0, at, turn) && Len(Of(at) - bare.Origin()) < kSlip)
+        hand = Pose(at, turn);
     Grip& g = H.hand[h];
     g = Grip{};
     g.on = true;
     g.t0 = Now();
     g.grab = Mul(PropWeight::Inverse(hand), prop);
+    g.from = Mul(PropWeight::Inverse(bare), prop);
     // No fit: the palm at its box.
     const V3 l = PropWeight::Inverse(prop).Point(hand.Origin());
     const V3 q{ std::clamp(l.x, box.mins.x, box.maxs.x), std::clamp(l.y, box.mins.y, box.maxs.y), std::clamp(l.z, box.mins.z, box.maxs.z) };
@@ -381,6 +389,9 @@ void VR::HeavyHint(int h)
     Buzz(bmvr::haptics::Ev::PickupMiss, Role(h));
     ShowUsageHint(UsageHint::BothHands, "TOO HEAVY FOR ONE HAND", 2, "GRIP IT WITH BOTH HANDS");
 }
+
+// The hand with a weapon: put away for the carry it is a hand like the other.
+float VR::GunReach() const { return GunOutOfSight() ? kReach : kGunReach; }
 
 bool VR::PropTakesSecondHand(int h, float reach) const
 {
@@ -434,7 +445,7 @@ void VR::UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& 
             int index = 0;
             float scale = 1.f;
             M34 room[2];
-            if (!press[h] || H.hand[h].mute || !PropTakesSecondHand(h, H.gunTrigger && H.gunHand == h ? kGunReach : kReach)
+            if (!press[h] || H.hand[h].mute || !PropTakesSecondHand(h, H.gunTrigger && H.gunHand == h ? GunReach() : kReach)
                 || !HeavyHandRoom(0, room[0]) || !HeavyHandRoom(1, room[1]) || !PhysicalCarryDrawPose(index, o, a, scale))
                 continue;
             const int f = 1 - h;
@@ -492,14 +503,7 @@ void VR::UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& 
         Vector v{};
         if (H.opened <= 0.0 && CarryHandVelocity(v) && v.Length() >= kThrowSpeed)
             H.opened = now;
-        if (H.gunTrigger && s == H.gunHand)
-        {
-            // Only the gun hand left on it: that has a gun.
-            PropBackToOneHand(f);
-            H.hand[s].mute = true;
-            how = "has a gun, lets go of";
-        }
-        else if (H.opened > 0.0 && now - H.opened < kThrowWaitSec)
+        if (H.opened > 0.0 && now - H.opened < kThrowWaitSec)
             use[f] = true;
         else
         {
@@ -744,6 +748,7 @@ void VR::HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*))
     if (!player || !m_Game)
         return;
     void *take = nullptr, *pulled = nullptr;
+    void* still = nullptr;
     const char* drop = nullptr;
     V3 hand[2], grip[2];
     bool pull[2] = { false, false };
@@ -759,15 +764,37 @@ void VR::HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*))
         else if (bmvr::g_HeavyPropsTwoHands && H.phase <= kHeld && !carried.flare && carried.weight.hands == 2 && !m_OnGun
             && ServerPropBox(m_Game->ServerEntityByIndex(carried.index), box) && CanLiftWithBoth(box.phys))
         {
+            const int h = carried.left ? 0 : 1;
+            M34 room;
             if (H.refused != carried.index)
             {
                 H.refused = carried.index;
                 H.refusals = 0;
-                H.hand[carried.left ? 0 : 1].mute = true;
-                HeavyHint(carried.left ? 0 : 1);
+                if (H.phase == kNone && HeavyHandRoom(h, room) && Gap(HeavyToWorld(room).Origin(), box) <= kReach)
+                {
+                    // Its hand is there: it keeps hold of it (kDropping), the prop stays where it is.
+                    H.index = carried.index;
+                    H.server = m_Game->ServerEntityByIndex(carried.index);
+                    H.what = carried.weight;
+                    H.centre = carried.centre;
+                    H.size = carried.size;
+                    H.first = h;
+                    H.lifted = false;
+                    HeavyGrip(h);
+                    H.phase = kDropping;
+                    H.since = now;
+                    H.drops = 0;
+                    H.dropNext = 0.0;
+                }
+                else
+                {
+                    H.hand[h].mute = true;
+                    HeavyHint(h);
+                }
             }
-            if (H.refusals++ < 3)
+            if (H.phase != kDropping && H.refusals++ < 3)
                 drop = "too heavy for one hand";
+            still = box.phys;   // the game had begun to pull it to the hand
         }
         if (H.dropAsked && carried.index && !drop)
             drop = "the Use press to let go was missed";
@@ -801,7 +828,7 @@ void VR::HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*))
                 // At the glove on the prop, by how far the hand went since it gripped (from a little off the prop: that
                 // gap alone does not drag it in).
                 grip[h] = Mul(prop, PropWeight::Inverse(H.hand[h].Now(now))).Origin();
-                hand[h] = HeavyToWorld(room).Origin() + grip[h] - Mul(prop, PropWeight::Inverse(H.hand[h].grab)).Origin();
+                hand[h] = HeavyToWorld(room).Origin() + grip[h] - Mul(prop, PropWeight::Inverse(H.hand[h].from)).Origin();
             }
             pulled = H.server;
             feltKg = H.what.kg;
@@ -811,6 +838,11 @@ void VR::HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*))
         Game::logMsg("Heavy prop: Use not possible");
     if (drop)
         CarryServerUseDrop(player, playerUse, drop);
+    if (still && drop)
+    {
+        const Vector none{};
+        VrPhys::SetVelocity(still, none, &none);
+    }
     if (!pulled)
         return;
     const M34 prop = Pose(box.origin, box.angles);
@@ -822,10 +854,17 @@ void VR::HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*))
         if (!pull[h] || !(kg > 0.f) || !VrPhys::GetVelocity(box.phys, v, &w))
             continue;
         const V3 spin = prop.Dir({ DEG2RAD(w.x), DEG2RAD(w.y), DEG2RAD(w.z) });
-        const V3 push = PropWeight::Pull(hand[h], grip[h], Of(v) + Cross(spin, grip[h] - centre), centre, Of(box.maxs - box.mins), kg, feltKg,
+        const V3 push = PropWeight::Pull(prop, hand[h], grip[h], Of(v) + Cross(spin, grip[h] - centre), centre, Of(box.maxs - box.mins), kg, feltKg,
             kLiftShare, dt);
         const Vector at = Of(grip[h]);
         VrPhys::ApplyForceOffset(box.phys, Of(push), at);
+        V3 apart;
+        const V3 turn = PropWeight::Steady(prop, { DEG2RAD(w.x), DEG2RAD(w.y), DEG2RAD(w.z) }, Of(box.maxs - box.mins), kg, dt, apart);
+        if (Len(turn) > 0.01f)
+        {
+            VrPhys::ApplyForceOffset(box.phys, Of(turn), Of(grip[h] + apart));
+            VrPhys::ApplyForceOffset(box.phys, Of(turn * -1.f), at);
+        }
     }
 }
 

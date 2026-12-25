@@ -1629,6 +1629,7 @@ public:
     void HeavyGrip(int h, const FingerFit::M34* drawn = nullptr);   // drawn: the prop, when not where the server has it
     // A carried prop in one hand that the other may hold too (PropSecondHand).
     bool PropTakesSecondHand(int h, float reach) const;
+    float GunReach() const;
     void UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& leftUse, bool& rightUse);
     void PropBackToOneHand(int keep);
     void HeavyLetGo(int h, bool mute);

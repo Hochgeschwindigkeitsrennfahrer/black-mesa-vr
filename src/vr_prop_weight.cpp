@@ -296,16 +296,34 @@ namespace PropWeight
         return At(turn, mid - turn.Dir((m_At[0] + m_At[1]) * 0.5f));
     }
 
-    V3 Pull(const V3& hand, const V3& grip, const V3& gripVel, const V3& centre, const V3& size, float kg, float feltKg, float share, float dt)
+    V3 Steady(const M34& prop, const V3& spin, const V3& size, float kg, float dt, V3& apart)
     {
-        constexpr float kTau = 0.07f;
+        constexpr float kLag = 0.1f, kArm = 8.f;
+        const V3 w = PropWeight::Inverse(prop).Dir(spin);
+        const V3 turn = prop.Dir({ w.x * (size.y * size.y + size.z * size.z), w.y * (size.x * size.x + size.z * size.z), w.z * (size.x * size.x + size.y * size.y) })
+            * (-kg / 12.f * (1.f - std::exp(-dt / kLag)));
+        const V3 across = std::fabs(turn.z) > 0.7f * Len(turn) ? V3{ 1.f, 0.f, 0.f } : V3{ 0.f, 0.f, 1.f };
+        apart = Unit(Cross(turn, across)) * kArm;
+        return Cross(turn, apart) * (1.f / (kArm * kArm));
+    }
+
+    V3 Pull(const M34& prop, const V3& hand, const V3& grip, const V3& gripVel, const V3& centre, const V3& size, float kg, float feltKg, float share, float dt)
+    {
+        constexpr float kTau = 0.07f, kLag = 0.035f;   // to the hand; to that speed (called more often than the physics step: no overshoot)
         const V3 way = hand - grip;
         const V3 want = Capped(way * (1.f / kTau), std::clamp(2600.f / std::max(feltKg, 1.f), 60.f, 180.f)) - gripVel;
-        // What the grip feels of the mass: less off its middle, where it turns instead.
-        const V3 r = grip - centre, dir = Unit(want);
-        const V3 arm = Cross(r, dir);
-        const float inertia = std::max(Dot(size, size) / 12.f, 1.f);
-        V3 push = want * (0.8f * kg / (1.f + Dot(arm, arm) / inertia));
+        // What the grip feels of the mass: less off its middle, where the prop turns instead. Taken as a box; with the
+        // mass guessed too high there, a barrel held at its side turned back and forth every frame (user 2026-12-25).
+        const V3 r = grip - centre;
+        const V3 ease{ 12.f / std::max(size.y * size.y + size.z * size.z, 12.f), 12.f / std::max(size.x * size.x + size.z * size.z, 12.f),
+            12.f / std::max(size.x * size.x + size.y * size.y, 12.f) };
+        auto answer = [&](const V3& f) {   // the grip's speed after a push f, for 1 kg
+            const V3 t = PropWeight::Inverse(prop).Dir(Cross(r, f));
+            return f + Cross(prop.Dir({ t.x * ease.x, t.y * ease.y, t.z * ease.z }), r);
+        };
+        const V3 a = answer({ 1.f, 0.f, 0.f }), b = answer({ 0.f, 1.f, 0.f }), c = answer({ 0.f, 0.f, 1.f });
+        const float det = Dot(a, Cross(b, c));   // 1 or more
+        V3 push = V3{ Dot(want, Cross(b, c)), Dot(want, Cross(c, a)), Dot(want, Cross(a, b)) } * (kg * (1.f - std::exp(-dt / kLag)) / det);
         const float weight = kg * kGravity * dt;
         const float level = std::sqrt(push.x * push.x + push.y * push.y), mostLevel = 2.2f * weight;   // the floor holds it with up to its weight
         if (level > mostLevel)

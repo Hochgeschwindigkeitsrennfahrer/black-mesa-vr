@@ -65,7 +65,10 @@ namespace PropWeight
 
     // A hand that holds a prop it cannot lift: the push it gives it in one physics step (kg u/s, at the grip).
     // share: of the prop's weight it can lift (one hand on a barrel: tips it, never picks it up).
-    V3 Pull(const V3& hand, const V3& grip, const V3& gripVel, const V3& centre, const V3& size, float kg, float feltKg, float share, float dt);
+    // prop: its pose (size is along its own axes).
+    V3 Pull(const M34& prop, const V3& hand, const V3& grip, const V3& gripVel, const V3& centre, const V3& size, float kg, float feltKg, float share, float dt);
+    // ... and its grip against turning: two pushes, one each way, `apart` from each other (first at grip + apart, second at grip).
+    V3 Steady(const M34& prop, const V3& spin, const V3& size, float kg, float dt, V3& apart);
 
     M34 Inverse(const M34& m);                      // of a turn and a move
     M34 Turned(const M34& m, const V3& w);          // m's axes turned about w (length = angle); its place stays

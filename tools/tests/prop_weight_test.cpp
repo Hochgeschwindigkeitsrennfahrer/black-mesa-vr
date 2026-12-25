@@ -177,14 +177,14 @@ int main(int argc, char** argv)
     {
         // One hand on a barrel on the floor: a pull, never more than half its weight up.
         const float kg = 30.f, dt = 0.015f;
-        const V3 j = Pull({ 0, 0, 60 }, { 15, 0, 40 }, {}, { 0, 0, 23 }, { 30, 30, 46 }, kg, 18.f, 0.5f, dt);
+        const V3 j = Pull({}, { 0, 0, 60 }, { 15, 0, 40 }, {}, { 0, 0, 23 }, { 30, 30, 46 }, kg, 18.f, 0.5f, dt);
         Check(j.z > 0.f && j.z <= 0.5f * kg * kGravity * dt + 0.01f, "one hand pulls a barrel up with (of its weight)", j.z / (kg * kGravity * dt));
         // Hanging on it as a step by step run: comes to the hand, does not swing up.
         V3 at{ 0, 0, 0 }, vel;
         float most = 0.f;
         for (int i = 0; i < 200; ++i)
         {
-            const V3 push = Pull({ 10, 0, 0 }, at, vel, at, { 30, 30, 46 }, kg, 18.f, 0.5f, dt);
+            const V3 push = Pull({}, { 10, 0, 0 }, at, vel, at, { 30, 30, 46 }, kg, 18.f, 0.5f, dt);
             vel = vel + V3{ push.x / kg, 0, 0 };
             const float drag = 0.5f * kGravity * dt;   // the floor
             vel.x = std::fabs(vel.x) > drag ? vel.x - std::copysign(drag, vel.x) : 0.f;
@@ -192,6 +192,44 @@ int main(int argc, char** argv)
             most = std::fmax(most, at.x);
         }
         Check(at.x > 8.5f && most < 10.8f, "dragged 10 along the floor: gets to", at.x);
+    }
+    {
+        // Held at its side with a hand that trembles: it comes to rest there, it does not turn back and forth. The physics
+        // run at 66 Hz, the pushes come at 90 (they add up until the next step). A round barrel, free to slide.
+        const float kg = 30.f, frame = 1.f / 90.f, step = 1.f / 66.f, spinInertia = kg * 15.f * 15.f * 0.5f;
+        V3 centre{ 0, 0, 0 }, vel, add;
+        float yaw = 0.f, spin = 0.f, addSpin = 0.f, next = 0.f, most = 0.f, off = 0.f;
+        for (int i = 0; i < 270; ++i)
+        {
+            const float t = i * frame;
+            for (; next <= t; next += step)
+            {
+                vel = vel + add * (1.f / kg);
+                spin += addSpin / spinInertia;
+                add = {};
+                addSpin = 0.f;
+                centre = centre + vel * step;
+                yaw += spin * step;
+            }
+            M34 prop;
+            prop.m[0][0] = prop.m[1][1] = std::cos(yaw);
+            prop.m[1][0] = std::sin(yaw);
+            prop.m[0][1] = -prop.m[1][0];
+            prop.Move(centre);
+            const V3 grip = prop.Point({ 15, 0, 0 }), r = grip - centre;
+            const V3 hand{ 17.f + 0.05f * std::sin(57 * t), 5.f + 0.05f * std::sin(63 * t), 0.f };
+            const V3 push = Pull(prop, hand, grip, vel + V3{ -spin * r.y, spin * r.x, 0 }, centre, { 30, 30, 46 }, kg, 18.f, 0.5f, frame);
+            add = add + V3{ push.x, push.y, 0 };
+            addSpin += r.x * push.y - r.y * push.x;
+            if (i > 135)
+            {
+                most = std::fmax(most, std::fabs(spin) * 57.3f);
+                off = std::fmax(off, Len(hand - grip));
+            }
+        }
+        const float tremble = 63.f * 0.05f / 15.f * 57.3f;   // the hand alone (the push of before made it 1.8 times that)
+        Check(most < 1.3f * tremble, "a barrel held at its side turns no more than the hand trembles (times)", most / tremble);
+        Check(off < 0.5f, "... and stays in the hand, off by at most", off);
     }
     std::printf(g_Bad ? "%d BAD\n" : "all ok\n", g_Bad);
     return g_Bad ? 1 : 0;
