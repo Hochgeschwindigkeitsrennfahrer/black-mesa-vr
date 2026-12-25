@@ -246,6 +246,40 @@ namespace
 
     bool TextHas(const char* s, const char* needle) { return s && L4D2VR_TextContainsI(s, needle); }
 
+    // Windows Mixed Reality (Reverb G2 and the others): Windows keeps the headset's own controller models in
+    // %LOCALAPPDATA%/Microsoft/Windows/OpenVR/controller_<ids>_<n>/controller.json (SteamVR layout). Used when the system
+    // name says so, or without a name when its OpenXR runtime is the active one. The left one has the X / Y buttons, the
+    // right one A / B. Empty = not there. The G2's openxr_grip is the origin of its .glb, and that is the runtime's grip
+    // pose (its driver's .inf has the same step from HoldingPose to PointingPose), so the hologram lines up.
+    fs::path WmrModelJson(const char* systemName, int hand)
+    {
+        bool wmr = TextHas(systemName, "Mixed Reality") || TextHas(systemName, "Reverb") || TextHas(systemName, "WMR")
+            || TextHas(systemName, "holographic");
+        if (!systemName || !*systemName)
+        {
+            char rt[512]{};
+            DWORD len = sizeof(rt);
+            wmr = RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Khronos\\OpenXR\\1", "ActiveRuntime",
+                RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, rt, &len) == ERROR_SUCCESS && TextHas(rt, "MixedReality");
+        }
+        char local[MAX_PATH]{};
+        std::error_code ec;
+        if (!wmr || !GetEnvironmentVariableA("LOCALAPPDATA", local, MAX_PATH))
+            return {};
+        for (const auto& e : fs::directory_iterator(fs::path(local) / "Microsoft" / "Windows" / "OpenVR", ec))
+        {
+            const fs::path json = e.path() / "controller.json";
+            std::string text;
+            if (e.path().filename().string().rfind("controller_", 0) != 0 || !fs::exists(json, ec) || !ReadFile(json, text))
+                continue;
+            const bool left = text.find("\"X\"") != std::string::npos || text.find("\"Y\"") != std::string::npos;
+            const bool right = text.find("\"A\"") != std::string::npos || text.find("\"B\"") != std::string::npos;
+            if (left != right && left == (hand == 0))
+                return json;
+        }
+        return {};
+    }
+
     std::vector<std::string> Candidates(uint32_t family, const char* sys, int hand)
     {
         const std::string side = hand ? "right" : "left";
@@ -294,19 +328,19 @@ namespace
         static const std::vector<const char*> trig = { "trigger" };
         // Rift CV1 names its parts a_button / x_button / grip / enter_button;
         // "grip" last: the other Touch models also have a "grip" (the whole
-        // handle), after their button_grip.
-        static const std::vector<const char*> gripL = { "button_grip", "squeeze", "rgrip", "lgrip", "grip" };
-        static const std::vector<const char*> gripR = { "button_grip", "squeeze", "lgrip", "rgrip", "grip" };
+        // handle), after their button_grip. handgrip, A, B, X, Y, menu_button: Windows Mixed Reality.
+        static const std::vector<const char*> gripL = { "button_grip", "squeeze", "rgrip", "lgrip", "grip", "handgrip" };
+        static const std::vector<const char*> gripR = { "button_grip", "squeeze", "lgrip", "rgrip", "grip", "handgrip" };
         // "dpad": the Steam Frame's left hand (its four directions = face1..4).
-        static const std::vector<const char*> f1 = { "button_a", "button_x", "a_button", "x_button", "dpad" };
-        static const std::vector<const char*> f2 = { "button_b", "button_y", "b_button", "y_button" };
+        static const std::vector<const char*> f1 = { "button_a", "button_x", "a_button", "x_button", "dpad", "A", "X" };
+        static const std::vector<const char*> f2 = { "button_b", "button_y", "b_button", "y_button", "B", "Y" };
         // Frame right X / Y: on other controllers these names are already
         // face1 / face2, and a component goes to the first part that names it.
         static const std::vector<const char*> f3 = { "button_x" };
         static const std::vector<const char*> f4 = { "button_y" };
         static const std::vector<const char*> bumper = { "bumper" };
         static const std::vector<const char*> stick = { "thumbstick", "trackpad" };
-        static const std::vector<const char*> menu = { "button_option", "button_enter", "button", "button_menu", "enter_button", "button_view" };
+        static const std::vector<const char*> menu = { "button_option", "button_enter", "button", "button_menu", "enter_button", "button_view", "menu_button" };
         static const std::vector<const char*> none;
         switch (part)
         {
@@ -772,108 +806,112 @@ namespace
             Normalize(v.n);
     }
 
-    bool LoadHand(const std::vector<fs::path>& roots, const std::vector<std::string>& names, int hand,
+    bool LoadHand(const std::vector<fs::path>& roots, const std::vector<std::string>& names,
+        const char* systemName, int hand,
         bmvr::ctlmodel::HandModel& hm)
     {
         std::error_code ec;
+        std::vector<fs::path> files;
+        if (const fs::path wmr = WmrModelJson(systemName, hand); !wmr.empty())
+            files.push_back(wmr);
         for (const std::string& name : names)
             for (const fs::path& root : roots)
+                if (const fs::path json = root / name / (name + ".json"); fs::exists(json, ec))
+                    files.push_back(json);
+        for (const fs::path& json : files)
+        {
+            const fs::path dir = json.parent_path();
+            JVal j;
+            if (!ParseJsonFile(json, j))
             {
-                const fs::path dir = root / name;
-                const fs::path json = dir / (name + ".json");
-                if (!fs::exists(json, ec))
-                    continue;
-                JVal j;
-                if (!ParseJsonFile(json, j))
-                {
-                    Game::logMsg("Controller model %s: bad json", json.string().c_str());
-                    continue;
-                }
-                const JVal* comps = j.get("components");
-                if (!comps || comps->t != JVal::Obj)
-                    continue;
-                Mesh mesh;
-                // Which part each component is.
-                std::map<std::string, int> partOf;
-                for (int part = 0; part < kPartCount; ++part)
-                    for (const char* pn : PartNames(part, hand))
-                        if (comps->get(pn) && comps->get(pn)->get("filename") && !partOf.count(pn))
-                        {
-                            bool taken = false;
-                            for (const auto& kv : partOf)
-                                taken |= kv.second == part;
-                            if (!taken)
-                                partOf[pn] = part;
-                        }
-                for (const auto& kv : comps->o)
-                {
-                    const JVal* file = kv.second.get("filename");
-                    if (!file || file->t != JVal::Str)
-                        continue;
-                    if (const JVal* vis = kv.second.get("visibility"))
-                        if (const JVal* def = vis->get("default"))
-                            if (def->t == JVal::Bool && !def->b)
-                                continue;
-                    auto it = partOf.find(kv.first);
-                    LoadObj(mesh, dir, file->s, it == partOf.end() ? -1 : it->second);
-                }
-                if (mesh.tris.empty())
-                    continue;
-
-                hm.name = name;
-                // OpenXR grip pose = device pose * openxr_grip (SteamVR); points
-                // in grip space = R^T (p - origin). Models without it (Index,
-                // Vive wands) have the older "handgrip", which is within 1 cm
-                // and 15 deg of it on the Touch models that have both.
-                float gripOrigin[3] = {}, gripRot[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
-                const char* gripName = comps->get("openxr_grip") ? "openxr_grip" : "handgrip";
-                if (const JVal* g = comps->get(gripName))
-                    if (const JVal* local = g->get("component_local"))
-                    {
-                        float deg[3] = {};
-                        if (Vec3(local->get("origin"), gripOrigin))
-                        {
-                            Vec3(local->get("rotate_xyz"), deg);
-                            EulerXyz(deg, gripRot);
-                            hm.gripKnown = true;
-                        }
-                    }
-                auto toGrip = [&](const float p[3], float o[3]) {
-                    const float d[3] = { p[0] - gripOrigin[0], p[1] - gripOrigin[1], p[2] - gripOrigin[2] };
-                    for (int i = 0; i < 3; ++i)
-                        o[i] = gripRot[0][i] * d[0] + gripRot[1][i] * d[1] + gripRot[2][i] * d[2];
-                };
-                for (int part = 0; part < kPartCount; ++part)
-                {
-                    if (!mesh.count[part])
-                        continue;
-                    hm.has[part] = true;
-                    for (int d = 0; d < 3; ++d)
-                        hm.devicePoint[part][d] = static_cast<float>(mesh.sum[part][d] / mesh.count[part]);
-                    toGrip(hm.devicePoint[part], hm.gripPoint[part]);
-                }
-                float mn[3] = { 1e9f, 1e9f, 1e9f }, mx[3] = { -1e9f, -1e9f, -1e9f };
-                for (const Tri& t : mesh.tris)
-                    for (int c = 0; c < 3; ++c)
-                        for (int d = 0; d < 3; ++d)
-                        {
-                            mn[d] = (std::min)(mn[d], t.p[c][d]);
-                            mx[d] = (std::max)(mx[d], t.p[c][d]);
-                        }
-                for (int d = 0; d < 3; ++d)
-                    hm.deviceCenter[d] = (mn[d] + mx[d]) * 0.5f;
-                toGrip(hm.deviceCenter, hm.gripCenter);
-                RenderPicture(mesh, hand, bmvr::ctlmodel::kPictureW, bmvr::ctlmodel::kPictureH, hm);
-                BuildHolo(mesh, toGrip, hm.holo);
-                hm.ok = !hm.picture.px.empty();
-                Game::logMsg("Controller model %s: %s, %zu triangles, %zu textures, hologram %zu vertices, grip %s, parts%s%s%s%s%s%s%s%s%s",
-                    hand ? "right" : "left", dir.string().c_str(), mesh.tris.size(), mesh.textures.size(), hm.holo.verts.size(),
-                    hm.gripKnown ? gripName : "device origin",
-                    hm.has[0] ? " trigger" : "", hm.has[1] ? " grip" : "", hm.has[2] ? " face1" : "",
-                    hm.has[3] ? " face2" : "", hm.has[4] ? " stick" : "", hm.has[5] ? " menu" : "",
-                    hm.has[6] ? " face3" : "", hm.has[7] ? " face4" : "", hm.has[8] ? " bumper" : "");
-                return hm.ok;
+                Game::logMsg("Controller model %s: bad json", json.string().c_str());
+                continue;
             }
+            const JVal* comps = j.get("components");
+            if (!comps || comps->t != JVal::Obj)
+                continue;
+            Mesh mesh;
+            // Which part each component is.
+            std::map<std::string, int> partOf;
+            for (int part = 0; part < kPartCount; ++part)
+                for (const char* pn : PartNames(part, hand))
+                    if (comps->get(pn) && comps->get(pn)->get("filename") && !partOf.count(pn))
+                    {
+                        bool taken = false;
+                        for (const auto& kv : partOf)
+                            taken |= kv.second == part;
+                        if (!taken)
+                            partOf[pn] = part;
+                    }
+            for (const auto& kv : comps->o)
+            {
+                const JVal* file = kv.second.get("filename");
+                if (!file || file->t != JVal::Str)
+                    continue;
+                if (const JVal* vis = kv.second.get("visibility"))
+                    if (const JVal* def = vis->get("default"))
+                        if (def->t == JVal::Bool && !def->b)
+                            continue;
+                auto it = partOf.find(kv.first);
+                LoadObj(mesh, dir, file->s, it == partOf.end() ? -1 : it->second);
+            }
+            if (mesh.tris.empty())
+                continue;
+
+            hm.name = dir.filename().string();
+            // OpenXR grip pose = device pose * openxr_grip (SteamVR); points
+            // in grip space = R^T (p - origin). Models without it (Index,
+            // Vive wands) have the older "handgrip", which is within 1 cm
+            // and 15 deg of it on the Touch models that have both.
+            float gripOrigin[3] = {}, gripRot[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+            const char* gripName = comps->get("openxr_grip") ? "openxr_grip" : "handgrip";
+            if (const JVal* g = comps->get(gripName))
+                if (const JVal* local = g->get("component_local"))
+                {
+                    float deg[3] = {};
+                    if (Vec3(local->get("origin"), gripOrigin))
+                    {
+                        Vec3(local->get("rotate_xyz"), deg);
+                        EulerXyz(deg, gripRot);
+                        hm.gripKnown = true;
+                    }
+                }
+            auto toGrip = [&](const float p[3], float o[3]) {
+                const float d[3] = { p[0] - gripOrigin[0], p[1] - gripOrigin[1], p[2] - gripOrigin[2] };
+                for (int i = 0; i < 3; ++i)
+                    o[i] = gripRot[0][i] * d[0] + gripRot[1][i] * d[1] + gripRot[2][i] * d[2];
+            };
+            for (int part = 0; part < kPartCount; ++part)
+            {
+                if (!mesh.count[part])
+                    continue;
+                hm.has[part] = true;
+                for (int d = 0; d < 3; ++d)
+                    hm.devicePoint[part][d] = static_cast<float>(mesh.sum[part][d] / mesh.count[part]);
+                toGrip(hm.devicePoint[part], hm.gripPoint[part]);
+            }
+            float mn[3] = { 1e9f, 1e9f, 1e9f }, mx[3] = { -1e9f, -1e9f, -1e9f };
+            for (const Tri& t : mesh.tris)
+                for (int c = 0; c < 3; ++c)
+                    for (int d = 0; d < 3; ++d)
+                    {
+                        mn[d] = (std::min)(mn[d], t.p[c][d]);
+                        mx[d] = (std::max)(mx[d], t.p[c][d]);
+                    }
+            for (int d = 0; d < 3; ++d)
+                hm.deviceCenter[d] = (mn[d] + mx[d]) * 0.5f;
+            toGrip(hm.deviceCenter, hm.gripCenter);
+            RenderPicture(mesh, hand, bmvr::ctlmodel::kPictureW, bmvr::ctlmodel::kPictureH, hm);
+            BuildHolo(mesh, toGrip, hm.holo);
+            hm.ok = !hm.picture.px.empty();
+            Game::logMsg("Controller model %s: %s, %zu triangles, %zu textures, hologram %zu vertices, grip %s, parts%s%s%s%s%s%s%s%s%s",
+                hand ? "right" : "left", dir.string().c_str(), mesh.tris.size(), mesh.textures.size(), hm.holo.verts.size(),
+                hm.gripKnown ? gripName : "device origin",
+                hm.has[0] ? " trigger" : "", hm.has[1] ? " grip" : "", hm.has[2] ? " face1" : "",
+                hm.has[3] ? " face2" : "", hm.has[4] ? " stick" : "", hm.has[5] ? " menu" : "",
+                hm.has[6] ? " face3" : "", hm.has[7] ? " face4" : "", hm.has[8] ? " bumper" : "");
+            return hm.ok;
+        }
         return false;
     }
 
@@ -929,9 +967,7 @@ void bmvr::ctlmodel::Request(uint32_t family, const char* systemName)
         for (int hand = 0; hand < 2; ++hand)
         {
             const std::vector<std::string> names = Candidates(family, sys.c_str(), hand);
-            if (names.empty())
-                continue;
-            if (LoadHand(roots, names, hand, models->hand[hand]))
+            if (LoadHand(roots, names, sys.c_str(), hand, models->hand[hand]))
                 any = true;
             else
                 Game::logMsg("Controller model %s: none of %zu names found in %zu folders (family %s, system \"%s\")",
@@ -957,46 +993,14 @@ bool bmvr::ctlmodel::Loading() { return g_Loads.load(std::memory_order_acquire) 
 
 bool bmvr::ctlmodel::FindModelDir(uint32_t family, const char* systemName, int hand, std::string& dir)
 {
-    // Windows Mixed Reality (Reverb G2 and the others): Windows keeps the
-    // headset's own controller models in %LOCALAPPDATA%/Microsoft/Windows/
-    // OpenVR/controller_<ids>_<n> (controller.json, SteamVR layout). Used when
-    // the WMR OpenXR runtime is active or the system name says so; the left
-    // one has the X / Y buttons, the right one A / B.
+    std::error_code ec;
+    const fs::path wmr = WmrModelJson(systemName, hand);
+    if (!wmr.empty())
     {
-        bool wmr = TextHas(systemName, "Mixed Reality") || TextHas(systemName, "Reverb") || TextHas(systemName, "WMR");
-        if (!wmr)
-        {
-            char rt[512]{};
-            DWORD len = sizeof(rt);
-            if (RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Khronos\\OpenXR\\1", "ActiveRuntime",
-                    RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, rt, &len) == ERROR_SUCCESS)
-                wmr = TextHas(rt, "MixedReality");
-        }
-        char local[MAX_PATH]{};
-        std::error_code ec;
-        if (wmr && GetEnvironmentVariableA("LOCALAPPDATA", local, MAX_PATH))
-        {
-            const fs::path base = fs::path(local) / "Microsoft" / "Windows" / "OpenVR";
-            for (const auto& e : fs::directory_iterator(base, ec))
-            {
-                const fs::path json = e.path() / "controller.json";
-                if (!e.is_directory(ec) || e.path().filename().string().rfind("controller_", 0) != 0 || !fs::exists(json, ec))
-                    continue;
-                std::string text;
-                if (!ReadFile(json, text))
-                    continue;
-                const bool left = text.find("\"X\"") != std::string::npos || text.find("\"Y\"") != std::string::npos;
-                const bool right = text.find("\"A\"") != std::string::npos || text.find("\"B\"") != std::string::npos;
-                if ((hand == 0 && left && !right) || (hand == 1 && right && !left))
-                {
-                    dir = e.path().string();
-                    return true;
-                }
-            }
-        }
+        dir = wmr.parent_path().string();
+        return true;
     }
     const std::vector<fs::path> roots = ModelRoots();
-    std::error_code ec;
     for (const std::string& name : Candidates(family, systemName ? systemName : "", hand))
         for (const fs::path& root : roots)
             if (fs::exists(root / name / (name + ".json"), ec))

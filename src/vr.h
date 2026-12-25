@@ -3004,7 +3004,6 @@ public:
     bool UsageHintDone(UsageHint id, int weapon, float age, bool& pressed) const;
     void UpdateWorldHint();
     bool WorldHintVisible() const;
-    bool AmmoZoneSpot(Vector& at) const;
     void CaptureWorldHint(WorldHints::Frame& out) const;
     // The physical hands as drawn this frame (0 = left), and what turns tracking space into the world for them.
     struct HintHands

@@ -8457,18 +8457,6 @@ namespace
         // The frag grenade publishes its pin from ApplyGrenadePinBones.
         if (MagReload::g_PinWeapon.load(std::memory_order_relaxed))
             return;
-        // Usage hints point at these (vr_world_hints.h), guide or not.
-        if (WorldHints::GunPartWanted())
-        {
-            const MagReload::WeaponDef& def = MagReload::Def(MagReload::g_Weapon.load(std::memory_order_relaxed));
-            auto point = [](WorldHints::Goal part, bool have, const float* m, const float* c) {
-                if (have)
-                    WorldHints::PublishGunPart(part, MirrorGunPoint(Vector(m[0] * c[0] + m[1] * c[1] + m[2] * c[2] + m[3],
-                        m[4] * c[0] + m[5] * c[1] + m[6] * c[2] + m[7], m[8] * c[0] + m[9] * c[1] + m[10] * c[2] + m[11])));
-            };
-            point(WorldHints::Goal::GunBolt, t_Ghost.bolt, t_Ghost.boltM, def.boltCenter);
-            point(WorldHints::Goal::GunMag, t_Ghost.mag, t_Ghost.magM, def.magCenter);
-        }
         int part = ReloadGhost::WantedGunPart();
         // A guide no longer wanted fades out for 0.4 s where it is, on the
         // gun as drawn now (user 2026-12-02: the fade stayed where the gun had

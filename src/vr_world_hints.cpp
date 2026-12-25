@@ -18,7 +18,6 @@
 #include <vector>
 
 namespace ctlmodel = bmvr::ctlmodel;
-using WorldHints::Goal;
 
 namespace
 {
@@ -117,16 +116,6 @@ namespace
     Live g_Live;
     std::atomic<bool> g_LiveOn{ false };      // g_Live.on
 
-    // The drawn gun's parts (bone code -> game thread).
-    std::atomic<bool> g_GunPartWanted{ false };
-    struct GunPart
-    {
-        std::atomic<float> at[3]{};
-        std::atomic<DWORD> ms{ 0 };
-    };
-    GunPart g_GunParts[2];                    // bolt, magazine
-    GunPart& PartOf(Goal g) { return g_GunParts[g == Goal::GunMag ? 1 : 0]; }
-
     float SecondsNow()
     {
         LARGE_INTEGER f{}, c{};
@@ -145,10 +134,8 @@ namespace
     // Coordinates in kUnit game units. c.z = mode:
     //  0 panel   a.xy = place on it; b = half width, half height, opacity, seconds since it came up
     //  1 text    a.xy = uv (texture: r = its glow, a = its letters), a.z = uv per unit; b as above; c.xy = place on the panel
-    //  2 marks   the four corners of a square: a.xy = place; b = strength, half its side, -, -
-    //  3 line    a = across, along 0..1, -, its length
-    //  4 path    as 3, along = the way to go; b.x = strength
-    //  5 light   a.xy = place; b = strength, radius, -, -
+    //  2 line    a = across, along 0..1, -, its length
+    //  3 light   a.xy = place; b = strength, radius, -, -
     const char kHintPs[] = R"HLSL(
 sampler2D gTex : register(s0);
 float4 gHint : register(c3);   // x = fade out 1..0, y = how much it is lit, as a wheel slot pointed at 0..1
@@ -167,46 +154,20 @@ float4 main(PS_IN i) : COLOR0
     float3 base = gBase.rgb, hot = gHot.rgb;
     float3 ink = EdgeColour(hover, base, hot);
     float4 o;
-    if (mode > 4.5)
+    if (mode > 2.5)
     {
         float r = length(i.a.xy) / i.b.y;
         float k = exp(-r * r * 3.5) * (1.0 - smoothstep(0.8, 1.0, r)) * i.b.x * open;
         o = float4(hot * k * (0.8 + 0.2 * Pulse()), 0.0);
     }
-    else if (mode > 2.5)
-    {
-        float x = abs(i.a.x);
-        float px = max(fwidth(i.a.x), 1e-4);
-        if (mode > 3.5)
-        {
-            // Chevrons walking the way the hand has to go, brighter towards the end.
-            float s = (i.a.y * i.a.w + x * 0.8) / 0.34 - t * 1.1;
-            float w = max(fwidth(s), 1e-4);
-            float d = abs(frac(s) - 0.5);
-            float on = 1.0 - smoothstep(0.15 - w, 0.15 + w, d);
-            on = lerp(on, 0.3, saturate(w * 2.0 - 0.6));
-            float strip = 1.0 - smoothstep(0.085 - px, 0.085 + px, x);
-            float k = (0.35 + 0.65 * i.a.y) * i.b.x * saturate(i.a.y * 8.0) * saturate((1.0 - i.a.y) * 8.0) * saturate((open - i.a.y * 0.6) * 5.0);
-            o = float4(ink * (on * strip + exp(-x * 14.0) * 0.16) * k, on * strip * 0.45 * k);
-        }
-        else
-        {
-            // A strand of light 1.5 mm wide, never thinner than a pixel.
-            float k = saturate((open * 1.7 - i.a.y) * 10.0) * gTime.y;
-            float core = Band(x, max(0.015, px * 0.65), px * 0.65);
-            o = float4(ink * (core + exp(-x * 40.0) * 0.18) * k, core * 0.35 * k);
-        }
-    }
     else if (mode > 1.5)
     {
-        float2 q = abs(i.a.xy);
-        float d = max(q.x, q.y) - i.b.y;
-        float px = max(fwidth(q.x) + fwidth(q.y), 1e-4) * 0.7;
-        float hw = max(0.018, px * 0.7);
-        float corner = saturate((min(q.x, q.y) - i.b.y * 0.52) / px);
-        float edge = Band(d, hw, px) * corner;
-        float halo = exp(-abs(d) * 20.0) * 0.3 * smoothstep(0.35, 0.65, min(q.x, q.y) / i.b.y);
-        o = float4(ink * (edge + halo) * gTime.y, edge * 0.5) * i.b.x;
+        // A strand of light 1.5 mm wide, never thinner than a pixel.
+        float x = abs(i.a.x);
+        float px = max(fwidth(i.a.x), 1e-4);
+        float k = saturate((open * 1.7 - i.a.y) * 10.0) * gTime.y;
+        float core = Band(x, max(0.015, px * 0.65), px * 0.65);
+        o = float4(ink * (core + exp(-x * 40.0) * 0.18) * k, core * 0.35 * k);
     }
     else
     {
@@ -555,30 +516,22 @@ float4 main(PS_IN i) : COLOR0
             }
             Quad(c);
         }
-        // Ribbon through n points, facing the head.
-        void Ribbon(const Vector* p, int n, const Vector& head, float half, float unit, float mode, float strength)
+        // A straight line from a to z, its flat side to the head.
+        void Line(const Vector& a, const Vector& z, const Vector& head, float half, float unit)
         {
-            float total = 0.f;
-            for (int i = 1; i < n; ++i)
-                total += (p[i] - p[i - 1]).Length();
-            if (total < 0.05f)
+            const float length = (z - a).Length();
+            if (length < 0.05f)
                 return;
-            const float b[4] = { strength, 0.f, 0.f, 0.f };
-            float along = 0.f;
+            const float b[4]{};
             bmvr::holo::QuadVert c[4];
-            for (int i = 0; i < n; ++i)
+            for (int k = 0; k < 4; ++k)
             {
-                if (i)
-                    along += (p[i] - p[i - 1]).Length();
-                const Vector tangent = p[(std::min)(i + 1, n - 1)] - p[(std::max)(i - 1, 0)];
-                const Vector side = Unit(CrossProduct(tangent, p[i] - head), Vector(0.f, 0.f, 1.f)) * half;
-                c[2] = At(p[i] - side, -half / unit, along / total, 0.f, total / unit, b, 0.f, 0.f, mode);
-                c[3] = At(p[i] + side, half / unit, along / total, 0.f, total / unit, b, 0.f, 0.f, mode);
-                if (i)
-                    Quad(c);
-                c[0] = c[2];
-                c[1] = c[3];
+                const Vector& p = k < 2 ? a : z;
+                const float across = (k & 1) ? half : -half;
+                const Vector side = Unit(CrossProduct(z - a, p - head), Vector(0.f, 0.f, 1.f));
+                c[k] = At(p + side * across, across / unit, k < 2 ? 0.f : 1.f, 0.f, length / unit, b, 0.f, 0.f, 2.f);
             }
+            Quad(c);
         }
     };
 
@@ -610,23 +563,10 @@ float4 main(PS_IN i) : COLOR0
         bool ok = false;
         Vector room{};
         float size = 1.f;
-        float path = 0.f;                   // strength of the chevrons
         float age = 0.f;                    // the hint's then
         bmvr::holo::Tape tape;
     };
     Placed g_Placed;
-}
-
-bool WorldHints::GunPartWanted() { return g_GunPartWanted.load(std::memory_order_relaxed); }
-
-void WorldHints::PublishGunPart(Goal part, const Vector& at)
-{
-    GunPart& p = PartOf(part);
-    p.at[0].store(at.x, std::memory_order_relaxed);
-    p.at[1].store(at.y, std::memory_order_relaxed);
-    p.at[2].store(at.z, std::memory_order_relaxed);
-    const DWORD now = GetTickCount();
-    p.ms.store(now ? now : 1, std::memory_order_release);
 }
 
 void VR::ResetUsageHints(const char* why)
@@ -715,16 +655,9 @@ bool VR::StartWorldHint(UsageHint id, const char* text, const char* detail, bool
     switch (id)
     {
     case UsageHint::ChargingHandle: case UsageHint::RackSlide: case UsageHint::Pump: case UsageHint::DrawString:
-        h.f.target[0] = { true, off, ctlmodel::kGrip };
-        h.f.goal = Goal::GunBolt;
-        break;
     case UsageHint::InsertMag:
-        h.f.target[0] = { true, off, ctlmodel::kGrip };
-        h.f.goal = Goal::GunMag;
-        break;
     case UsageHint::GrabMag: case UsageHint::GrabShell: case UsageHint::GrabRocket: case UsageHint::GrabLoader:
         h.f.target[0] = { true, off, ctlmodel::kGrip };
-        h.f.goal = Goal::AmmoZone;
         break;
     case UsageHint::EjectMag:
         button(bmvr::BindAction::Reload, -1);
@@ -846,47 +779,12 @@ void VR::UpdateWorldHint()
     if (h.done)
         h.f.fade -= dt / kFadeOutSec;
     h.on = h.f.fade > 0.f;
-    g_GunPartWanted.store(h.on && (h.f.goal == Goal::GunBolt || h.f.goal == Goal::GunMag), std::memory_order_relaxed);
     g_LiveOn.store(h.on, std::memory_order_release);
 }
 
 bool VR::WorldHintVisible() const
 {
     return g_LiveOn.load(std::memory_order_acquire) && !WeaponMenuOpen() && !SettingsPanelOpen();
-}
-
-// The middle of the front half of the grab zone the ammo is in (tracking space): where a hand comes into it.
-bool VR::AmmoZoneSpot(Vector& at) const
-{
-    const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
-    for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
-    {
-        if (static_cast<int>(std::lround(bmvr::g_GestureLeft[z])) != bmvr::kGestureAmmo)
-            continue;
-        Vector o, ahead, side;
-        GestureBox b;
-        if (z == bmvr::kGestureHead)
-        {
-            if (!ForeheadFrame(o, ahead, side))
-                return false;
-            b = ForeheadBoxMeters();
-        }
-        else
-        {
-            GestureZone gz;
-            if (!m_BodyFrameValid || !SlotGestureZone(z, true, gz))
-                return false;
-            b = GestureBoxMeters(gz);
-            b.back = (std::max)(b.back, -0.35f);
-            o = m_ZoneOrigin;
-            ahead = m_ZoneFwd;
-            side = m_ZoneRight * (b.side * (bmvr::g_LeftHanded ? -1.f : 1.f));   // inverse of ZoneCoords
-        }
-        at = o + ahead * ((b.back + 3.f * b.front) * 0.25f * scale) + side * ((b.latLo + b.latHi) * 0.5f * scale)
-            + Vector(0.f, 0.f, (b.lo + b.hi) * 0.5f * scale);
-        return true;
-    }
-    return false;
 }
 
 void VR::CaptureWorldHint(WorldHints::Frame& out) const
@@ -907,16 +805,6 @@ void VR::CaptureWorldHint(WorldHints::Frame& out) const
     out.seconds = SecondsNow();
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     std::memcpy(out.gripAxes, m_CtrlGripAxes, sizeof(out.gripAxes));
-    if (out.goal == Goal::AmmoZone)
-        out.goalOk = AmmoZoneSpot(out.goalPos);
-    else if (out.goal != Goal::None)
-    {
-        const GunPart& p = PartOf(out.goal);
-        const DWORD ms = p.ms.load(std::memory_order_acquire);
-        out.goalOk = ms != 0 && GetTickCount() - ms < 150;
-        out.goalPos = Vector(p.at[0].load(std::memory_order_relaxed), p.at[1].load(std::memory_order_relaxed),
-            p.at[2].load(std::memory_order_relaxed));
-    }
 }
 
 void VR::ReleaseWorldHintGpu()
@@ -946,7 +834,6 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
         Vector origin, axes[3];         // grip space (m) -> world
         Vector at;                      // the button, or the middle of the controller
         float reach = 0.f;              // units from there to its edge
-        bool marked = false;            // no model to light up: corner marks round it
         Vector World(const Vector& p) const { return origin + axes[0] * p.x + axes[1] * p.y + axes[2] * p.z; }
     };
     Shown shown[2];
@@ -981,16 +868,10 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
                 r = s.model->holo.radius[t.part];
         }
         s.at = s.World(p);
-        s.marked = !lit && r > 0.f;
         s.reach = r > 0.f ? std::clamp(r * m_VRScale, 0.3f, 0.9f) : 1.4f;
     }
     if (count == 0)
         return;
-
-    // ---- Where that hand has to go ----
-    const bool gunGoal = f.goalOk && f.goal != Goal::AmmoZone;
-    const Vector goal = !f.goalOk ? Vector{} : gunGoal ? f.goalPos : ControllerTrackingToWorld(hands.body, f.goalPos, hands.track);
-    const float goalMarks = gunGoal ? 0.75f : 2.f;
 
     // ---- The panel: size, then place ----
     // Half sizes, at size 1; the texture has room for the glow round the text.
@@ -1021,16 +902,10 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
             base = (shown[0].at + shown[1].at) * 0.5f;
             inward = 0.f;
         }
-        else if (gunGoal)
-        {
-            // At the gun: over it, clear of both hands.
-            base = goal * 0.7f + base * 0.3f;
-            inward *= 0.5f;
-        }
         const Vector side = Unit(Vector(ep.right.x, ep.right.y, 0.f), ep.right);
         const float want = std::clamp((base - head).Length() / 22.f, 0.85f, 1.5f);
         const float size = fresh ? want : at.size;
-        Vector to = base + Vector(0.f, 0.f, (gunGoal ? 5.f : 5.8f) + halfH * size) + side * (inward * 1.6f);
+        Vector to = base + Vector(0.f, 0.f, 5.8f + halfH * size) + side * (inward * 1.6f);
         // Never out of sight, wherever the hand is.
         {
             const Vector d = to - head;
@@ -1046,11 +921,6 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
         const float k = fresh ? 1.f : 1.f - std::exp(-dt / 0.11f);
         at.room = fresh ? room : at.room + (room - at.room) * k;
         at.size += (want - at.size) * k;
-
-        // Chevrons only while the hand is still away from where it has to go.
-        const float gap = f.goalOk ? (goal - shown[0].at).Length() : 0.f;
-        const float strength = Smooth((gap - 3.f) / 3.f);
-        at.path = fresh ? strength : at.path + (strength - at.path) * k;
     }
     const Vector plate = ro + rx * at.room.x + ry * at.room.y + rz * at.room.z;
     // It grows as it opens and shrinks as it goes.
@@ -1147,42 +1017,8 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
             oldDepth->Release();
     }
 
-    // ---- Path, marks, lines, plate, text ----
+    // ---- Lines, plate, text ----
     Builder b(ep);
-    // The marks close in on their place as the hint opens.
-    const float settle = 1.f + 0.9f * (1.f - open);
-    auto marks = [&](const Vector& c, const Facing& fc, float side, float strength) {
-        const float w[4] = { strength * open, side * settle / kUnit, 0.f, 0.f };
-        const float half = side * settle + 0.5f;
-        b.Flat(c, fc, half, half, kUnit, 2.f, w);
-    };
-    // From c towards p, seen from the head: out of what is there. square = marks of that half side round it.
-    auto edgeOf = [&](const Vector& c, const Facing& fc, float reach, bool square, const Vector& p) {
-        const Vector d = p - c;
-        const float x = d.Dot(fc.right), y = d.Dot(fc.up);
-        const float n = square ? (std::max)(std::fabs(x), std::fabs(y)) : std::sqrt(x * x + y * y);
-        return n < 1e-3f ? c : c + (fc.right * x + fc.up * y) * (reach / n);
-    };
-    if (f.goalOk)
-    {
-        const Facing fc(goal, head, upHint);
-        marks(goal, fc, goalMarks, 1.f);
-        if (at.path > 0.01f)
-        {
-            const Shown& s = shown[0];
-            const Facing sf(s.at, head, upHint);
-            const Vector p0 = edgeOf(s.at, sf, s.reach, s.marked, goal), p2 = edgeOf(goal, fc, goalMarks, true, s.at);
-            const Vector p1 = (p0 + p2) * 0.5f + Vector(0.f, 0.f, 0.16f * (p2 - p0).Length());
-            constexpr int kPoints = 17;
-            Vector p[kPoints];
-            for (int i = 0; i < kPoints; ++i)
-            {
-                const float t = static_cast<float>(i) / (kPoints - 1);
-                p[i] = p0 * ((1.f - t) * (1.f - t)) + p1 * (2.f * t * (1.f - t)) + p2 * (t * t);
-            }
-            b.Ribbon(p, kPoints, head, 0.3f * kUnit, kUnit, 4.f, at.path);
-        }
-    }
     const float panel[4] = { halfW * size / unit, halfH * size / unit, Opacity(kPanelOn, f.age / 0.3f) * Opacity(kOff, 1.f - f.fade), f.age };
     for (int i = 0; i < count; ++i)
     {
@@ -1190,14 +1026,12 @@ void VR::DrawWorldHint(IDirect3DDevice9* device, const EyeProjection& ep, const 
         const Shown& s = shown[i];
         const Facing sf(s.at, head, upHint);
         const Vector end = plate + face.up * ((s.at - plate).Dot(face.up) > 0.f ? halfH * size : -halfH * size);
-        const Vector p[2] = { s.marked ? edgeOf(s.at, sf, s.reach, true, end) : s.at, end };
-        b.Ribbon(p, 2, head, 0.2f * kUnit, kUnit, 3.f, 1.f);
-        if (s.marked)
-            marks(s.at, sf, s.reach, 1.f);
-        else if (s.part >= 0)
+        b.Line(s.at, end, head, 0.2f * kUnit, kUnit);
+        if (s.part >= 0)
         {
-            const float radius = s.reach * 1.2f + 0.35f, light[4] = { 0.4f, radius / kUnit, 0.f, 0.f };
-            b.Flat(s.at, sf, radius, radius, kUnit, 5.f, light);
+            // Without a model to light up there is only this at the button's usual place.
+            const float radius = s.reach * 1.2f + 0.35f, light[4] = { s.model ? 0.4f : 1.f, radius / kUnit, 0.f, 0.f };
+            b.Flat(s.at, sf, radius, radius, kUnit, 3.f, light);
         }
     }
     const float halo = 0.4f * unit;
