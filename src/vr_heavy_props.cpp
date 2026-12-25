@@ -69,7 +69,8 @@ namespace
         V3 centre, size;
         Grip hand[2];            // [0] left
         int first = 0;           // the hand that had it first
-        bool gunTrigger = false; // the gun hand's trigger is a grip until it is let go
+        bool gunTrigger = false; // the trigger that fires is a grip until it is let go
+        int gunHand = 1;         // ... and its hand
         double since = 0.0;      // the phase
         bool sent = false;       // kAsked: the Use went to the server
         double dropNext = 0.0;
@@ -161,6 +162,15 @@ namespace
     const char* Name(int h) { return h == 0 ? "left" : "right"; }
     constexpr int kLogs = 200;
     int g_Logs = 0;
+
+    // The game calls a lift with both hands needs are there. After a game update they may not be: every prop then goes
+    // in one hand as before, or a heavy one could not be carried at all.
+    bool CanLiftWithBoth(void* phys)
+    {
+        return Hooks::hkGrabSetTarget.fOriginal && BMVR_OFFSET_OK(kServerEntity_AcceptInputVtOff) && BMVR_OFFSET_OK(kServerEntity_ObjectCapsVtOff)
+            && VrPhys::Slot(phys, Offsets::kIPhysicsObject_IsMoveableVt, Offsets::kCPhysicsObject_IsMoveable_VPhysics)
+            && VrPhys::Slot(phys, Offsets::kIPhysicsObject_GetMassVt, Offsets::kCPhysicsObject_GetMass_VPhysics);
+    }
 }
 
 int VR::HeavyPropGripped() const { return g_Gripped.load(std::memory_order_acquire); }
@@ -203,7 +213,7 @@ bool VR::IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const
     C_BaseEntity* client = server ? m_Game->GetClientEntity(index) : nullptr;
     unsigned char moveType = 0;
     if (!client || index == m_PushGroundIndex || !ReadAt(client, Offsets::kCBaseEntity_MoveType, moveType) || moveType != kMoveTypeVPhysics
-        || !ServerPropBox(server, box) || !VrPhys::IsMoveable(box.phys) || !ServerUseCaps(server, caps) || !(caps & 0x10) || (caps & 0x40))   // as the lit props (vr_pickup.cpp)
+        || !ServerPropBox(server, box) || !CanLiftWithBoth(box.phys) || !VrPhys::IsMoveable(box.phys) || !ServerUseCaps(server, caps) || !(caps & 0x10) || (caps & 0x40))   // as the lit props (vr_pickup.cpp)
         return false;
     // The game's pickup limits (CBasePlayer::CanPickupObject): a tram has a use and moves too.
     const float mass = VrPhys::GetMass(box.phys);
@@ -286,7 +296,7 @@ static bool OnProp(int h, M34& world)
     return true;
 }
 
-bool VR::HeavyPropTakesTrigger(bool trigger)
+bool VR::HeavyPropTakesTrigger(bool trigger, int hand)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     static bool s_was;
@@ -296,10 +306,13 @@ bool VR::HeavyPropTakesTrigger(bool trigger)
     PropBox box;
     if (!trigger)
         H.gunTrigger = false;
-    else if (press && H.phase == kHeld && H.hand[0].on && !H.hand[1].on && !m_EmptyHands && m_HasHeldWeapon && m_Game
-        && HeavyHandRoom(1, room) && ServerPropBox(m_Game->ServerEntityByIndex(H.index), box)
+    else if (press && H.phase == kHeld && H.hand[1 - hand].on && !H.hand[hand].on && !m_EmptyHands && m_HasHeldWeapon && m_Game
+        && HeavyHandRoom(hand, room) && ServerPropBox(m_Game->ServerEntityByIndex(H.index), box)
         && Gap(HeavyToWorld(room).Origin(), box) <= kReach)
+    {
         H.gunTrigger = true;
+        H.gunHand = hand;
+    }
     return H.gunTrigger;
 }
 
@@ -439,7 +452,7 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
             const bool thrown = speed >= kThrowSpeed;
             if (H.phase == kCarried)
                 PhysicalCarryNoteGripOpen();
-            const bool gun = H.gunTrigger && !pressed[0];   // only the gun hand left on it: that has a gun
+            const bool gun = H.gunTrigger && !pressed[1 - H.gunHand];   // only the gun hand left on it: that has a gun
             for (int h = 0; h < 2; ++h)
                 if (!pressed[h] || apart || thrown || gun)
                     HeavyLetGo(h, true);
@@ -582,7 +595,8 @@ void VR::HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*))
         const double now = Now();
         if (!carried.index)
             H.refused = 0;
-        else if (bmvr::g_HeavyPropsTwoHands && H.phase <= kHeld && !carried.flare && carried.weight.hands == 2 && !m_OnGun)
+        else if (bmvr::g_HeavyPropsTwoHands && H.phase <= kHeld && !carried.flare && carried.weight.hands == 2 && !m_OnGun
+            && ServerPropBox(m_Game->ServerEntityByIndex(carried.index), box) && CanLiftWithBoth(box.phys))
         {
             if (H.refused != carried.index)
             {

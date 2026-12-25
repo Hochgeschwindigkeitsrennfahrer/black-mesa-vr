@@ -1286,6 +1286,12 @@ public:
     // gun. On aim-pose controllers (Touch family, PSVR2 as SteamVR reports
     // it) the aim origin is cm ahead of the grip (user 2026-12-14).
     Vector GunHandPointAbs(const Vector& body) const;
+    // The hand that uses and carries, by the real hand (m_GrabHandLeft): the right one is the off hand when left-handed.
+    Vector UseHandPointAbs(bool left, const Vector& body) const;
+    QAngle UseHandAngle(bool left) const;
+    bool UseHandTracked(bool left) const;
+    // Use on the right controller and Fire on the left one (the Left-handed preset).
+    bool UseFireSwapped() const;
     QAngle GetRightControllerAbsAngle() const;
     Vector GetLeftControllerAbsPos(const Vector& eyePosition) const;
     QAngle GetLeftControllerAbsAngle() const;
@@ -1598,7 +1604,7 @@ public:
     // Heavy and big props want both hands, and what is carried has a weight (vr_heavy_props.cpp, vr_prop_weight.h).
     // Input, before the fire button and the game's Use: the gun hand's trigger is a grip now / the hands on a heavy
     // prop, their presses taken out (true = the game's Use grab is this prop's: no UpdateUseGrab).
-    bool HeavyPropTakesTrigger(bool trigger);
+    bool HeavyPropTakesTrigger(bool trigger, int hand);   // hand: the one with the Fire button (0 left, 1 right)
     bool UpdateHeavyProps(bool& leftUse, bool& rightUse);
     // CreateMove, before PhysicalCarryServerTick: the game's pickup and drop, one hand's pull.
     // The carried prop let go by the server itself (a Use press to drop it did not get through); false = nothing carried.
@@ -1857,7 +1863,7 @@ public:
     {
         if (!m_GrabLatched)
             return false;
-        return m_GrabHandLeft ? m_LeftControllerTrackingValid : m_RightControllerTrackingValid;
+        return UseHandTracked(m_GrabHandLeft);
     }
     bool TryGetVrUseOrigin(Vector& origin) const;
     // carryRadius: the game's own hold clearance (prop extent + player hull,

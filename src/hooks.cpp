@@ -18298,7 +18298,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const Vector body = m_VR->BodyOrigin();
             for (int h = 0; h < 2 && !atEntity && body.LengthSqr() > 1.f; ++h)
             {
-                Vector toHand = (h ? m_VR->GunHandPointAbs(body) : m_VR->GetLeftControllerAbsPos(body)) - eye;
+                Vector toHand = m_VR->UseHandPointAbs(h == 0, body) - eye;
                 if (VectorNormalize(toHand) < 8.f)
                     continue;
                 Ray_t handRay;

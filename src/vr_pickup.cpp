@@ -494,7 +494,7 @@ void VR::UpdatePickupTargets(const Vector& body)
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         // [0] the off hand (Use on its trigger), [1] the gun hand (Use only
-        // with empty hands), as UpdateUseGrab's left / right Use.
+        // with empty hands).
         for (int s = 0; s < 2; ++s)
         {
             const bool physLeft = (s == 0) != bmvr::g_LeftHanded;
@@ -507,8 +507,8 @@ void VR::UpdatePickupTargets(const Vector& body)
         }
         const bool holding = m_GrabLatched;
         carryOk = carryOk && !holding && !m_GrabUseEntityHeld;
-        eligible[0] = base && valid[0] && !m_TwoHandActive && !satchel && !(holding && m_GrabHandLeft);
-        eligible[1] = base && valid[1] && (m_EmptyHands || !m_HasHeldWeapon) && !(holding && !m_GrabHandLeft);
+        eligible[0] = base && valid[0] && !m_TwoHandActive && !satchel && !(holding && m_GrabHandLeft != bmvr::g_LeftHanded);
+        eligible[1] = base && valid[1] && (m_EmptyHands || !m_HasHeldWeapon) && !(holding && m_GrabHandLeft == bmvr::g_LeftHanded);
     }
     for (int s = 0; s < 2; ++s)
     {

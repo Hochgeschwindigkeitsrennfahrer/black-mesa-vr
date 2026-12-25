@@ -8064,7 +8064,8 @@ void VR::ProcessInput()
         UpdateMountedGun();
         const int gunPins = m_GunPins.load(std::memory_order_acquire);
         const bool gunGripRight = m_OnGun || gunPins != 0;
-        const bool heavyTrigger = HeavyPropTakesTrigger(primaryHeld && !menuOwnsButtons && !gunGripRight && !satchelHands);
+        const bool heavyTrigger = HeavyPropTakesTrigger(primaryHeld && !menuOwnsButtons && !gunGripRight && !satchelHands,
+            UseFireSwapped() ? 0 : 1);
         static bool s_detWas = false;
         if (!menuOwnsButtons && primaryHeld && !emptyHands && !IsCrowbarEquipped() && !gunGripRight && !heavyTrigger)
         {
@@ -8197,6 +8198,9 @@ void VR::ProcessInput()
         // Hold to hold a pickup; release pulses a second Use to drop.
         m_UseFireHeld = (buttons & (IN_ATTACK | IN_ATTACK2)) != 0;
         bool rightUse = !menuOwnsButtons && (emptyHands || gunGripRight || heavyTrigger) && primaryHeld;
+        // From here on left and right are the real hands. The satchel's Use is the off hand's grip.
+        if (satchelHands ? bmvr::g_LeftHanded : UseFireSwapped())
+            std::swap(leftUse, rightUse);
         // Hands-only ladders: on / climbing / mounting a ladder the triggers
         // are no Use at all. A whole-hand squeeze on a rung also pulls the
         // trigger; f05009d dropped that IN_USE for the game, but the Use grab
@@ -9133,6 +9137,36 @@ Vector VR::GunHandPointAbs(const Vector& body) const
     return GetRightControllerAbsPos(body);
 }
 
+Vector VR::UseHandPointAbs(bool left, const Vector& body) const
+{
+    if (left)
+        return GetLeftControllerAbsPos(body);
+    if (!bmvr::g_LeftHanded)
+        return GunHandPointAbs(body);
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    return ControllerTrackingToWorld(body, m_PhysicalRightPosAbs);
+}
+
+QAngle VR::UseHandAngle(bool left) const
+{
+    if (left)
+        return GetLeftControllerAbsAngle();
+    if (!bmvr::g_LeftHanded)
+        return GetRightControllerAbsAngle();
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    return m_PhysicalRightAngAbs;
+}
+
+bool VR::UseHandTracked(bool left) const
+{
+    return left ? m_LeftControllerTrackingValid : bmvr::g_LeftHanded ? m_PhysicalRightTrackingValid : m_RightControllerTrackingValid;
+}
+
+bool VR::UseFireSwapped() const
+{
+    return m_ButtonMapper.ActionHand(bmvr::BindAction::Use) == 1 && m_ButtonMapper.ActionHand(bmvr::BindAction::Fire) == 0;
+}
+
 Vector VR::GetLeftControllerAbsPos(const Vector& eyePosition) const
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -9295,7 +9329,7 @@ QAngle VR::GetAimAngles() const
 
 QAngle VR::GetUseAimAngles() const
 {
-    QAngle aim = UseFollowsLeftHand() ? GetLeftControllerAbsAngle() : GetRightControllerAbsAngle();
+    QAngle aim = UseHandAngle(UseFollowsLeftHand());
     if (aim.x > 180.f) aim.x -= 360.f;
     if (aim.x < -180.f) aim.x += 360.f;
     if (aim.x > 89.f) aim.x = 89.f;
@@ -11601,12 +11635,10 @@ void VR::ShootOriginBackToHand(Vector& origin) const
 bool VR::TryGetVrUseOrigin(Vector& origin) const
 {
     const bool left = UseFollowsLeftHand();
-    if (left && !m_LeftControllerTrackingValid)
-        return false;
-    if (!left && !m_RightControllerTrackingValid)
+    if (!UseHandTracked(left))
         return false;
     Vector body = BodyOrigin();
-    origin = left ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
+    origin = left || bmvr::g_LeftHanded ? UseHandPointAbs(left, body) : GetRightControllerAbsPos(body);
     return origin.LengthSqr() > 1.f;
 }
 
@@ -11701,14 +11733,14 @@ void VR::MountedGunFrame()
         MountedGun::Frame(m_Game, BodyOrigin(), m_GameplayEligible);
 }
 
-// A hand (0 left, 1 right, by role) where a gun's handles can be gripped.
+// A hand (0 left, 1 right) where a gun's handles can be gripped.
 bool VR::HandAtMountedGun(int hand)
 {
     MountedGun::Pose gun;
     const Vector body = BodyOrigin();
     if (!MountedGun::Now(gun) || body.LengthSqr() <= 1.f)
         return false;
-    return gun.Near(hand == 0 ? GetLeftControllerAbsPos(body) : GunHandPointAbs(body), 16.f);
+    return gun.Near(UseHandPointAbs(hand == 0, body), 16.f);
 }
 
 bool VR::MountedGunAim(QAngle& out)
@@ -11893,12 +11925,12 @@ int VR::HandAimEntityIndex(bool left, C_BaseEntity** outEnt)
     if (outEnt)
         *outEnt = nullptr;
     if (!m_Game || !m_Game->m_EngineTrace || !m_Game->m_EngineClient || !m_Game->m_ClientEntityList
-        || !(left ? m_LeftControllerTrackingValid : m_RightControllerTrackingValid))
+        || !UseHandTracked(left))
         return 0;
     Vector body = BodyOrigin();
-    const Vector hand = left ? GetLeftControllerAbsPos(body) : GunHandPointAbs(body);
+    const Vector hand = UseHandPointAbs(left, body);
     Vector fwd{};
-    QAngle::AngleVectors(left ? GetLeftControllerAbsAngle() : GetRightControllerAbsAngle(), &fwd, nullptr, nullptr);
+    QAngle::AngleVectors(UseHandAngle(left), &fwd, nullptr, nullptr);
     if (hand.LengthSqr() <= 1.f || VectorNormalize(fwd) <= 0.01f)
         return 0;
     constexpr float kBehind = 8.f, kReach = 64.f, kHull = 3.f;
