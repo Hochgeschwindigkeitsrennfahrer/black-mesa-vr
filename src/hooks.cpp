@@ -14,6 +14,7 @@
 #include "vr_xbow_cock_classic.h"
 #include "vr_gluon_grip.h"
 #include "vr_gluon_grip_classic.h"
+#include "vr_pack_grips.h"
 #include "vr_bm_hands.h"
 #include "vr_reload_ghost.h"
 #include "vr_world_beam.h"
@@ -8807,7 +8808,8 @@ namespace
             BMVR_TRY { checksum = *reinterpret_cast<unsigned*>(hdr + 8); }
             __except (EXCEPTION_EXECUTE_HANDLER) { checksum = 0; }
             const float (*known)[12] = checksum == LoaderRounds::kBlackMesaChecksum ? LoaderRounds::kBlackMesa
-                : checksum == LoaderRounds::kBlueShiftChecksum ? LoaderRounds::kBlueShift : nullptr;
+                : checksum == LoaderRounds::kBlueShiftChecksum ? LoaderRounds::kBlueShift
+                : checksum == LoaderRounds::kClassicPackChecksum ? LoaderRounds::kClassicPack : nullptr;
             s_inLoaderValid = known != nullptr;
             if (known)
                 std::memcpy(s_inLoader, known, sizeof(s_inLoader));
@@ -9628,6 +9630,27 @@ namespace
             follow(k);
     }
 
+    // The weapon pack's .357 idles in one hand: its left arm where the pack holds the aimed gun with two (vr_pack_grips.h).
+    void PlacePack357LeftHand(unsigned char* hdr, float* bones, int nBones)
+    {
+        constexpr int kN = static_cast<int>(std::size(PackGrips::k357Left));
+        static thread_local unsigned char* s_hdr = nullptr;
+        static thread_local int s_gun = -1, s_idx[kN]{};
+        if (s_hdr != hdr)
+        {
+            s_hdr = hdr;
+            s_gun = FindStudioBoneIndex(hdr, "357");
+            for (int i = 0; i < kN; ++i)
+                s_idx[i] = FindStudioBoneIndex(hdr, PackGrips::k357Left[i].name);
+        }
+        if (s_gun < 0 || s_gun >= nBones)
+            return;
+        auto* all = reinterpret_cast<float (*)[3][4]>(bones);
+        for (int i = 0; i < kN; ++i)
+            if (s_idx[i] >= 0 && s_idx[i] < nBones)
+                MulMatrix3x4(all[s_gun], reinterpret_cast<const float (*)[4]>(PackGrips::k357Left[i].rel), all[s_idx[i]]);
+    }
+
     void SnapGluonRightHand(unsigned char* hdr, float* bones, int nBones)
     {
         if (ClassicPackHdr(hdr))
@@ -9692,6 +9715,8 @@ namespace
             rig |= MagReload::kRigXbowSlider;
         else if (weapon == MagReload::kWeaponShotgun && ClassicPackHdr(hdr))
             rig |= MagReload::kRigClassicShotgun;
+        else if (weapon == MagReload::kWeaponRpg && ClassicPackHdr(hdr))
+            rig |= MagReload::kRigClassicRpg;
         else if (base.boltBone && FindStudioBoneIndex(hdr, base.boltBone) < 0)
             rig |= MagReload::kRigNoBolt;
         const unsigned v = (static_cast<unsigned>(weapon) << 8) | rig;
@@ -9699,6 +9724,7 @@ namespace
             Game::logMsg("Mag reload: %s model%s%s", base.name, rig ? "" : " has every part",
                 (rig & MagReload::kRigXbowSlider) ? ": string drawn by the slider's knob (no \"handle\" bone)"
                 : (rig & MagReload::kRigClassicShotgun) ? ": Classic Weapons Pack loading port"
+                : (rig & MagReload::kRigClassicRpg) ? ": Classic Weapons Pack rocket"
                 : (rig & MagReload::kRigNoBolt) ? ": no bolt / slide bone, nothing to rack" : "");
     }
 
@@ -11698,7 +11724,7 @@ namespace
         // quarter of its length from the warhead, the tail out of the pinky
         // side (VrClipHandRpgFlip, default) or the thumb side. The tail goes
         // into the tube first.
-        if (weapon == MagReload::kWeaponRpg && bmvr::g_VrClipHandRpg)
+        if (weapon == MagReload::kWeaponRpg && bmvr::g_VrClipHandRpg && MagReload::InHandClipPose(weapon) < 0)
         {
             const unsigned tunMs = MagReload::g_LeftTunnelMs.load(std::memory_order_relaxed);
             Vector seatX(seat[0], seat[4], seat[8]);
@@ -20701,6 +20727,9 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     }
                     s_xenHeld = held;
                 }
+                if (std::strstr(modelName, "v_357") && ClassicPackHdr(hdr)
+                    && !MagReload::g_ScrubActive.load(std::memory_order_relaxed))
+                    PlacePack357LeftHand(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                 SampleStockOffhandFingers(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                 if (gunRightHand)
                 {
@@ -21060,6 +21089,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     {
                         s_scopeHdr = hdr;
                         s_scopeBone = FindStudioBoneIndex(hdr, "bone_scope");
+                        if (s_scopeBone < 0)   // Classic Weapons Pack: same axes, its own lens (VR::DrawScopeLens)
+                            s_scopeBone = FindStudioBoneIndex(hdr, "bone_scope001");
                     }
                     if (s_scopeBone >= 0 && s_scopeBone < nBones)
                     {

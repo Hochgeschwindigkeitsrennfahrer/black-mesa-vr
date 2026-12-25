@@ -141,6 +141,7 @@ namespace MagReload
         kRigNoBolt = 1u,      // no bolt / slide / handle: nothing to rack
         kRigXbowSlider = 2u,  // crossbow: the string is drawn by the slider's knob
         kRigClassicShotgun = 4u, // Juniez's Classic Weapons Pack shotgun: its own loading port
+        kRigClassicRpg = 8u,     // the same pack's RPG: a rocket half as long, held by its nose
     };
     extern std::atomic<unsigned> g_RigFlags;
     inline unsigned RigFlags(int weapon)

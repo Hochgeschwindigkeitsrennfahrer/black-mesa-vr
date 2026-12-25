@@ -10,6 +10,7 @@
 #include "vr_clip_hand_poses_bshift.h"
 #include "vr_glock_mag_pose.h"
 #include "vr_mp5_mag_pose.h"
+#include "vr_pack_grips.h"
 #include "vm_autopose.h"
 #include "bmvr_seh.h"
 #include "bmvr_prof.h"
@@ -19320,6 +19321,14 @@ namespace
         return s;
     }
 
+    // The weapon pack's gun is drawn for this weapon (or named itself).
+    bool DrawnAsPackGun(const char* modelName)
+    {
+        std::lock_guard<std::mutex> lock(g_AutoPoseMutex);
+        const std::string name = AutoPoseName(modelName);
+        return name.find("_classic.mdl") != std::string::npos || g_AutoPoseAlias.count(name) != 0;
+    }
+
     bool FindAutoPose(const char* modelName, AutoPoseEntry& out)
     {
         std::lock_guard<std::mutex> lock(g_AutoPoseMutex);
@@ -19652,6 +19661,8 @@ void VR::ClassifyViewmodel(const char* modelName, ViewmodelClass& out)
         // in play (2026-11-09 log: 0 of 23 squeezes, hand 1-4 cm off it or
         // further along the stock).
         setTwoHand(0.24f, 0.00f, 0.02f, true, false, 0.25f, 0.08f);
+    else if (out.rpg && DrawnAsPackGun(modelName))
+        ;   // Classic Weapons Pack: held with one hand, its left hand hangs far below the tube (user 2026-12-25)
     else if (out.rpg)
         // Fallback point; the stock left hand's L_Wrist (just ahead of the
         // right hand, flat bottom) is used once sampled. Crossbow-like radius
@@ -24800,21 +24811,36 @@ bool VR::ScopePipWanted()
     return (m_ScopePipFrame++ % every) == 0;
 }
 
+namespace
+{
+    // The drawn crossbow's rear lens on its scope bone, a hair on the eye's side of the glass: x of its middle, z of its
+    // axis, radius, and how much further forward the rim is.
+    struct ScopeLens { float x, z, r, dome; };
+    ScopeLens ScopeLensShape()
+    {
+        // Classic Weapons Pack: x 0.146 in the middle, 0.163 at r 0.28, 0.214 at 0.52, 0.307 at its rim 0.69.
+        if (MagReload::RigFlags(MagReload::kWeaponCrossbow) & MagReload::kRigXbowSlider)
+            return { 0.125f, 0.f, 0.7f, 0.15f };
+        return { 0.13f, 0.01f, 0.87f, 0.213f * 0.87f * 0.87f };
+    }
+}
+
 bool VR::AimDotBehindScopeLens(const Vector& eye, const Vector& dot, float halfAngle) const
 {
     const unsigned ms = MagReload::g_ScopeBoneMs.load(std::memory_order_acquire);
     if (!ViewmodelIsCrossbow() || ms == 0 || GetTickCount() - ms > 250)
         return false;
-    // bone_scope as drawn last (a frame old), the lens as in DrawScopeLens; a margin for the frame.
+    // bone_scope as drawn last (a frame old), a margin for the frame.
+    const ScopeLens lens = ScopeLensShape();
     const auto& b = MagReload::g_ScopeBone;
     const Vector f(b[0].load(std::memory_order_relaxed), b[4].load(std::memory_order_relaxed), b[8].load(std::memory_order_relaxed));
-    const Vector centre = Vector(b[3].load(std::memory_order_relaxed), b[7].load(std::memory_order_relaxed), b[11].load(std::memory_order_relaxed)) + f * 0.13f;
+    const Vector centre = Vector(b[3].load(std::memory_order_relaxed), b[7].load(std::memory_order_relaxed), b[11].load(std::memory_order_relaxed)) + f * lens.x;
     Vector dir = dot - eye;
     const float dist = VectorNormalize(dir);
     const float along = (centre - eye).Dot(dir);
     if (along <= 0.f || along >= dist)
         return false;
-    const float radius = 0.87f * f.Length() * 1.2f + halfAngle * along;
+    const float radius = lens.r * f.Length() * 1.2f + halfAngle * along;
     return (eye + dir * along - centre).LengthSqr() < radius * radius;
 }
 
@@ -24851,7 +24877,7 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
     // the eye, x 0.154 in the middle to 0.31 at the rim (0.154 + 0.213 r^2),
     // axis (0, 0.01), radius 0.86. The same dome just on the eye's side of it,
     // so it covers the glass and the tube round it still covers the picture.
-    constexpr float kLensX = 0.13f, kLensZ = 0.01f, kLensR = 0.87f, kLensDome = 0.213f * kLensR * kLensR;
+    const auto [kLensX, kLensZ, kLensR, kLensDome] = ScopeLensShape();
     Vector f(bone[0], bone[4], bone[8]);
     Vector u(bone[1], bone[5], bone[9]);
     const Vector bz(bone[2], bone[6], bone[10]);
@@ -29598,6 +29624,16 @@ const MagReload::WeaponDef& MagReload::Def(int weapon)
     }();
     if ((rig & kRigClassicShotgun) && i == kWeaponShotgun)
         return kShotgunClassic;
+    // The pack's RPG (v_rpg_classic.mdl): its rocket is x 0..14.8 on RPG_Projectile, Black Mesa's -15.6..12.7, so it
+    // sat 9 units off in the hand (user 2026-12-25).
+    static const WeaponDef kRpgClassic = [] {
+        WeaponDef d = BaseDef(kWeaponRpg);
+        d.magCenter[0] = 7.38f;
+        d.objLength = 14.78f;
+        return d;
+    }();
+    if ((rig & kRigClassicRpg) && i == kWeaponRpg)
+        return kRpgClassic;
     // No bolt / slide / handle on the model (the pack's MP5): as the RPG and
     // the .357, nothing to rack (the gun is chambered with the magazine in).
     if (rig & kRigNoBolt)
@@ -29749,7 +29785,11 @@ const ClipHandPose::Pose& ClipHandPose::Get(int id)
         return GlockMagPose::kPinch;
     // MP5: the fingers fitted to the magazine (vr_mp5_mag_pose.h).
     if (!bmvr::IsBlueShift())
-        return i == kMp5Mag ? Mp5MagPose::kGrip : kPoses[i];
+        return i == kMp5Mag ? Mp5MagPose::kGrip
+            : i == kXbowMag && (MagReload::RigFlags(MagReload::kWeaponCrossbow) & MagReload::kRigXbowSlider)
+            ? PackGrips::kXbowMag
+            : i == kRpgRocket && (MagReload::RigFlags(MagReload::kWeaponRpg) & MagReload::kRigClassicRpg)
+            ? PackGrips::kRpgRocket : kPoses[i];
     // MP5 magazine: Black Mesa's grip (user 2026-12-04: Blue Shift's own
     // reload frame looked strange). Blue Shift's magazine is Black Mesa's
     // mesh: Clip_New's rigid vertices of both v_mp5.mdl (tools/mdl_anim.py)
@@ -29782,7 +29822,7 @@ const ClipHandPose::Pose& ClipHandPose::Get(int id)
 
 bool MagReload::RocketInFist()
 {
-    return bmvr::g_VrClipHandRpg && bmvr::g_PhysicalWeapons
+    return bmvr::g_VrClipHandRpg && bmvr::g_PhysicalWeapons && InHandClipPose(kWeaponRpg) < 0
         && g_Weapon.load(std::memory_order_relaxed) == kWeaponRpg
         && g_State.load(std::memory_order_relaxed) == kInHand;
 }
@@ -29800,6 +29840,9 @@ int MagReload::InHandClipPose(int weapon)
     // pushing the rocket, which did not read as holding it (user
     // 2026-11-19); with VrClipHandRpg the glove closes into a fist and the
     // rocket runs through it instead (RocketInFist, ApplyMagReloadBones).
+    // The Classic Weapons Pack's hand does wrap round its rocket.
+    case kWeaponRpg:
+        return (RigFlags(kWeaponRpg) & kRigClassicRpg) && !bmvr::IsBlueShift() ? ClipHandPose::kRpgRocket : ClipHandPose::kNone;
     default: return ClipHandPose::kNone;
     }
 }
