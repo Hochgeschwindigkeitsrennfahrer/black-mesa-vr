@@ -5422,7 +5422,7 @@ void VR::PhysicalValveStep()
     // Gun hand: as on ladders (LadderGunHand): 0 = holstered for the turn
     // and drawn again after, 1 = only an empty hand grabs, 2 = holstered.
     const int gunHand = bmvr::g_LeftHanded ? 0 : 1;
-    const bool gunOut = m_HasHeldWeapon && !m_EmptyHands;
+    const bool gunOut = GunInHand();
     const int gunHandMode = static_cast<int>(bmvr::g_LadderGunHand + 0.5f);
 
     // Held doors: where the hand had the door over the last ticks (the speed it is let go with).
@@ -6100,7 +6100,7 @@ void VR::PhysicalValveStep()
         // Only a gun in the hand: put away it still has a pose at the controller. Pushing a door open with that
         // hand its muzzle was through the door, counted as behind it, and drew it shut again (user 2026-12-22).
         const bool crowbar = ViewmodelIsCrowbar();
-        if (m_HasHeldWeapon && !m_EmptyHands && !crowbar && GunFrameNow(go, gf, gr, gu) && TryGetVrMuzzleWorld(muzzle) && (muzzle - go).LengthSqr() < 60.f * 60.f)
+        if (GunInHand() && !crowbar && GunFrameNow(go, gf, gr, gu) && TryGetVrMuzzleWorld(muzzle) && (muzzle - go).LengthSqr() < 60.f * 60.f)
         {
             // The gun as the controller holds it, not as drawn: the gun
             // collision stops (lowers) the drawn gun at the door's face, so
@@ -6131,7 +6131,7 @@ void VR::PhysicalValveStep()
         }
         // The crowbar's "muzzle" is not on the bar, so it pushed no door (user 2026-12-24): its fist, the bar's middle and its tip,
         // as the controller holds them (UpdateCrowbarWallBlock).
-        else if (m_HasHeldWeapon && !m_EmptyHands && crowbar)
+        else if (GunInHand() && crowbar)
         {
             std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
             if (m_DrawnCrowbarMs != 0 && GetTickCount() - m_DrawnCrowbarMs < 1000)
@@ -6154,7 +6154,7 @@ void VR::PhysicalValveStep()
     bool barHand[kPushPoints]{};
     barHand[0] = ptValid[0];
     barHand[1] = ptValid[1];
-    if (m_HasHeldWeapon && !m_EmptyHands)
+    if (GunInHand())
     {
         barHand[gunHand] = false;
         if (m_TwoHandActive)
@@ -8902,7 +8902,7 @@ void VR::PhysicalButtonStep()
     }
     const bool blockedAll = infos.empty() || IsMenuUp() || m_WeaponMenuOpen;
     const int gunHand = bmvr::g_LeftHanded ? 0 : 1;
-    const bool gunOut = m_HasHeldWeapon && !m_EmptyHands;
+    const bool gunOut = GunInHand();
     const float ucm = (m_VRScale > 1.f ? m_VRScale : 39.37f) * 0.01f;   // units per cm
     float speedCm[2] = { 0.f, 0.f };
     for (int h = 0; h < 2; ++h)
