@@ -8294,6 +8294,11 @@ namespace
                     buttons.push_back(Found{ i, at + Vector(mn[0] + mx[0], mn[1] + mx[1], mn[2] + mx[2]) * 0.5f });
                 continue;
             }
+            // A door the hands open is no lever: a locker 65 u from a vending machine took its button (user 2026-12-25,
+            // bm_c3a1b).
+            int doorModel = 0, leaf = 0;
+            if (RotDoorEligible(game, ent, &doorModel, &leaf))
+                continue;
             uint32_t childHandle = 0xFFFFFFFFu;
             float ext = 0.f;
             for (int k = 0; k < 3; ++k)
