@@ -8212,6 +8212,31 @@ namespace
         zones.swap(kept);
     }
 
+    // The brush door a drawn button sits in, 0 = none. Lambda Core's blast doors: the door you see is a model, the
+    // moving brush is an invisible slab whose face is 8 u in front of the drawn button. The hand stopped there, 20 cm
+    // short, and only a hard punch through it pressed (user 2026-12-25). A button seen inside a brush means the brush
+    // is not seen: the hands pass it and stop at the model.
+    int DoorSlabAround(Game* game, int button, const ButtonModelProp& drawn)
+    {
+        constexpr float kInsideHu = 1.f, kDoorMaxHu = 512.f;
+        const Vector at = ZoneCentre(drawn);
+        // The Use brush's parent name does not resolve on some of these doors, the drawn button's does.
+        for (int part : { drawn.prop, button })
+        {
+            void* ent = part ? game->ServerEntityByIndex(part) : nullptr;
+            uint32_t ph = 0xFFFFFFFFu;
+            if (!ent || !ReadBytes(ent, FieldOf(DataMapOf(ent), "m_hMoveParent", kFieldEHandle), &ph, 4) || ph == 0xFFFFFFFFu || ph == 0)
+                continue;
+            const int index = static_cast<int>(ph & Offsets::kEHandleEntryMask);
+            void* door = game->ServerEntityByIndex(index);
+            const void* map = door ? DataMapOf(door) : nullptr;
+            ButtonInfo box;
+            if (map && ClassIs(map, "CBaseDoor") && ReadBox(door, map, box, kDoorMaxHu) && ButtonDepth(box, at) >= kInsideHu)
+                return index;
+        }
+        return 0;
+    }
+
     // The drawn buttons in a big Use box. A box with glass panes in it (fire
     // box): only the slam models (wgh_firebutton), each behind its nearest pane
     // within kPaneNearHu (user 2026-12-21: the old pane zones pressed through
@@ -8886,6 +8911,9 @@ void VR::PhysicalButtonServerTick(void* player)
         box.recess = bmvr::buttonmodels::kModels[at.model].recess;
         box.passBox = true;   // the hands pass the button's own Use box (a whole console / the fire-door slab)
         infos.push_back(box);
+        if (box.big)
+            if (const int slab = DoorSlabAround(m_Game, z.button, at))
+                passBoxes.push_back(slab);
     }
     for (int index : s_chargers)
     {
