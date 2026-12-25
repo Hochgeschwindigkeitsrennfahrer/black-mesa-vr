@@ -228,16 +228,18 @@ int VR::HeavyPropAtHand(int h, bool& at)
     int aim = m_PickupTarget[(h == 0) != bmvr::g_LeftHanded ? 0 : 1].load(std::memory_order_acquire);
     if (!aim)
         aim = HandAimEntityIndex(h == 0, nullptr);
-    if (aim && IsHeavyProp(aim, box, what))
+    const bool aimHeavy = aim && IsHeavyProp(aim, box, what);
+    const float aimGap = aimHeavy ? Gap(hand, box) : 0.f;
+    if (aimHeavy && aimGap <= kTouch)
     {
-        at = Gap(hand, box) <= kReach;
+        at = true;
         return aim;
     }
     int caps = 0;
-    if (aim && ServerUseCaps(m_Game->ServerEntityByIndex(aim), caps) && (caps & (0x10 | 0x20 | 0x40)))
+    if (aim && !aimHeavy && ServerUseCaps(m_Game->ServerEntityByIndex(aim), caps) && (caps & (0x10 | 0x20 | 0x40)))
         return 0;   // a button, a can on the crate
     int best = 0;
-    float gap = kTouch;
+    float gap = aimHeavy && aimGap > kReach ? kReach : kTouch;
     const int hi = (std::min)(m_Game->m_ClientEntityList->GetHighestEntityIndex(), 8191);
     for (int e = 1; e <= hi; ++e)
     {
@@ -251,6 +253,12 @@ int VR::HeavyPropAtHand(int h, bool& at)
             gap = g;
             best = e;
         }
+    }
+    // What it is at, before what it only points at (a supply crate on a big one).
+    if (!best && aimHeavy)
+    {
+        at = aimGap <= kReach;
+        return aim;
     }
     at = best != 0;
     return best;
@@ -615,8 +623,10 @@ void VR::HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*))
                 if (!H.hand[h].on || !HeavyHandRoom(h, room))
                     continue;
                 pull[h] = true;
-                hand[h] = HeavyToWorld(room).Origin();
+                // At the glove on the prop, by how far the hand went since it gripped (from a little off the prop: that
+                // gap alone does not drag it in).
                 grip[h] = Mul(prop, PropWeight::Inverse(H.hand[h].Now(now))).Origin();
+                hand[h] = HeavyToWorld(room).Origin() + grip[h] - Mul(prop, PropWeight::Inverse(H.hand[h].grab)).Origin();
             }
             pulled = H.server;
             feltKg = H.what.kg;

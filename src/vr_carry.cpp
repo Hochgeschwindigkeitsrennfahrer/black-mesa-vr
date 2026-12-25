@@ -1147,16 +1147,20 @@ void VR::PhysicalCarryServerTick(void* player)
                 if (!g_C.flare && s > kThrowMaxSpeed)
                     v = v * (kThrowMaxSpeed / s);
                 // Heavier props leave slower (an arm's push, not a fixed speed).
-                float mass = -1.f, weightScale = 1.f;
+                float mass = -1.f, weightScale = 1.f, slowed = 1.f;
                 if (bmvr::g_ThrowByWeight && !g_C.flare)
                 {
-                    mass = g_C.weight.kg;
-                    if (mass > 0.f && std::isfinite(mass))
-                        weightScale = std::clamp(std::sqrt(10.f / mass), 0.35f, 1.f);
-                    // And no more than arms can put into it: 20 kg at 5 m/s.
-                    const float most = 39.37f * std::sqrt(2.f * kThrowJoule / (std::max)(mass, 0.01f)), fast = v.Length() * weightScale;
-                    if (fast > most)
-                        weightScale *= most / fast;
+                    auto scale = [](float kg) { return kg > 0.f && std::isfinite(kg) ? std::clamp(std::sqrt(10.f / kg), 0.35f, 1.f) : 1.f; };
+                    mass = VrPhys::GetMass(PropPhys(g_C.ent));
+                    weightScale = scale(mass);
+                    if (bmvr::g_PropWeight > 0.f)
+                    {
+                        // By what it weighs in the hand, and no more than arms can put into it: 20 kg at 5 m/s.
+                        const float before = weightScale, most = 39.37f * std::sqrt(2.f * kThrowJoule / (std::max)(g_C.weight.kg, 0.01f));
+                        mass = g_C.weight.kg;
+                        weightScale = (std::min)(scale(mass), most / (std::max)(v.Length(), 1.f));
+                        slowed = (std::max)(before / weightScale, 1.f);
+                    }
                     v = v * weightScale;
                 }
                 Vector playerVel{};
@@ -1193,15 +1197,15 @@ void VR::PhysicalCarryServerTick(void* player)
                     g_CW.energy = cmap ? FindField(cmap, "m_impactEnergyScale", kFieldFloat) : -1;
                     ReadAt(g_C.ent, g_CW.health, g_CW.lastHp);
                     ReadAt(g_C.ent, g_CW.energy, g_CW.mapEnergy);
-                    if (bmvr::g_ThrowCrateEnergyScale > 0.f && g_CW.mapEnergy >= 0.f
-                        && bmvr::g_ThrowCrateEnergyScale > g_CW.mapEnergy
-                        && WriteAt(g_C.ent, g_CW.energy, bmvr::g_ThrowCrateEnergyScale))
+                    // Slowed by its weight it breaks from the same throw: the damage goes by speed squared.
+                    const float energyScale = bmvr::g_ThrowCrateEnergyScale * slowed * slowed;
+                    if (energyScale > 0.f && g_CW.mapEnergy >= 0.f && energyScale > g_CW.mapEnergy && WriteAt(g_C.ent, g_CW.energy, energyScale))
                         g_CW.energyRestored = false;
                     g_CW.lastSpeed = v.Length();
                     Game::logMsg("Crate throw: entity %d thrown at %.0f u/s: first-impact flag %s (fields %d/%d), health %d (field %d), "
                         "impact energy scale %.2f -> %.2f (field %d)",
                         g_C.index, v.Length(), ok ? "set" : "FIELD NOT FOUND", first, byPlayer, g_CW.lastHp, g_CW.health,
-                        g_CW.mapEnergy, g_CW.energyRestored ? g_CW.mapEnergy : bmvr::g_ThrowCrateEnergyScale, g_CW.energy);
+                        g_CW.mapEnergy, g_CW.energyRestored ? g_CW.mapEnergy : energyScale, g_CW.energy);
                 }
                 if (bmvr::g_PerfLog)
                     LogLastThrow();
