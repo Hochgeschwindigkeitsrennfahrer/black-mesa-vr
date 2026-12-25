@@ -193,9 +193,12 @@ void refinementTest(const Rig& r){
     p.wrist[0]={40,13,50};p.wrist[1]={40,-12,51};
     State baseline,corrected,reach;std::vector<VrHandMatrixRows3x4> a,b;
     assert(pose(p,r,baseline,a));checkPose(r,a);
-    p.head.z-=4.7244f;p.heightReferenceCorrection=4.7244f;
-    assert(pose(p,r,corrected,b));assert(std::abs(baseline.crouch-corrected.crouch)<.001f);
-    p.head.z+=4.7244f;p.heightReferenceCorrection=0;p.adaptiveReach=true;
+    // Height offset 12 cm lower: the body gets smaller with the eyes, the knees do not bend for it.
+    Input low=p;low.head.z=67.4f;assert(pose(low,r,baseline={},a));
+    const float straight=baseline.crouch;
+    low.scale=fittedBodyScale(0.f);low.head.z=67.4f*low.scale;
+    assert(pose(low,r,corrected,b));assert(std::abs(straight-corrected.crouch)<.01f);
+    p.adaptiveReach=true;
     assert(pose(p,r,reach,b));
     for(int side=0;side<2;++side){
         assert(reach.wristError[side]<baseline.wristError[side]-1.f);
@@ -441,13 +444,9 @@ static void r22Test(const Rig& r){
     }
     for(int i=0;i<50;i++)advance();
     for(float a:fs.roll)assert(std::abs(a-.55f)<.01f);
-    for(float h:{120.f,160.f,170.f,190.f,220.f}){
-        assert(fittedBodyScale(h,12.f)==h/170.f);
-        assert(fittedBodyScale(h,0.f)<fittedBodyScale(h,12.f));
-        assert(fittedBodyScale(h,20.f)>fittedBodyScale(h,12.f));
-        assert(fittedBodyScale(h,-60.f)>=.7f&&fittedBodyScale(h,60.f)<=1.3f);
-    }
-    assert(fittedBodyScale(0,12)==1&&fittedBodyScale(170,NAN)==1);
+    assert(fittedBodyScale(12.f)==1.f&&fittedBodyScale(NAN)==1.f);
+    assert(fittedBodyScale(0.f)<1.f&&fittedBodyScale(20.f)>1.f);
+    assert(fittedBodyScale(-60.f)>=.7f&&fittedBodyScale(-60.f)<fittedBodyScale(0.f)&&fittedBodyScale(60.f)<=1.3f);
     std::cout<<"R311 +12 cm scale reference, offsets, bounds and fallback PASS\n";
     std::cout<<"R24 mirrored anatomical spans PASS\n";
     V locked=pos(r.pelvis),boot=pos(r.foot[0]);

@@ -19706,6 +19706,8 @@ void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int 
     (void)edx;
     BMVR_PROF("hook DrawViewModelList");
     const unsigned before = t_ViewmodelDraws;
+    if (m_VR && flags == 0)
+        m_VR->QueueHeldWaterLift();
     if (m_VR)
         m_VR->QueueViewmodelDraws(true);
     hkDrawViewModelList.fOriginal(ecx, list, flags);

@@ -28,6 +28,7 @@
 #include "trace.h"
 #include "texture.h"
 #include "vr_hands.h"
+#include "vr_held_water.h"
 #include "vr_hud_icons.h"
 #include "vr_hud_font.h"
 #include "openxr_helper_bridge.h"
@@ -3645,6 +3646,105 @@ void VR::QueueViewmodelDraws(bool begin)
         return;
     functor->AddRef();
     QueueMcMatFunctor(functor, "QueueViewmodelDraws");
+}
+
+struct HeldWaterFrame { HeldWater::View view; };
+
+class HeldWaterFunctor : public RefCountedFunctor
+{
+public:
+    HeldWaterFunctor(VR* vr, int eye, const HeldWaterFrame& frame) : m_vr(vr), m_eye(eye), m_frame(frame) {}
+    void operator()() override { m_vr->LiftHeldWaterNow(m_eye, m_frame); }
+
+private:
+    VR* m_vr;
+    int m_eye;
+    HeldWaterFrame m_frame;
+};
+
+// Game thread: a water surface below the eye with a hand, the gun or the player body below it.
+bool VR::HeldThingUnderWater(const Vector& eye, float& z) const
+{
+    const Vector body = BodyOrigin();
+    auto below = [&](const Vector& p, float reach) {
+        float at = 0.f;
+        const Vector end(p.x, p.y, p.z - reach);
+        return eye.z > end.z && WaterOnTheWay(Vector(p.x, p.y, eye.z), end, at, z) && eye.z > z + 1.f;
+    };
+    if (bmvr::g_HevrNativeBody && below(Vector(eye.x, eye.y, body.z), 0.f))
+        return true;
+    constexpr float kHand = 8.f, kGun = 30.f;   // units
+    for (int side = 0; side < 2; ++side)
+    {
+        const bool ok = side ? m_StereoFrameRightCtrlValid : m_StereoFrameLeftCtrlValid;
+        if (!ok)
+            continue;
+        const Vector hand = ControllerTrackingToWorld(body, side ? m_StereoFrameRightCtrlPos : m_StereoFrameLeftCtrlPos);
+        if (below(hand, kHand))
+            return true;
+        Vector ahead;
+        QAngle::AngleVectors(side ? m_StereoFrameRightCtrlAng : m_StereoFrameLeftCtrlAng, &ahead, nullptr, nullptr);
+        if (!m_EmptyHands && (side == 1) != bmvr::g_LeftHanded && below(hand + ahead * kGun, kHand))
+            return true;
+    }
+    return false;
+}
+
+void VR::QueueHeldWaterLift()
+{
+    const int eye = m_StereoEye;
+    if (!bmvr::g_HeldInWater || !m_IsVREnabled || (eye != 1 && eye != 2) || m_ScopePipPass || !m_StereoFramePoseActive || IsMenuUp())
+        return;
+    BMVR_PROF("held water: look (game thread)");
+    static int s_pair = -1;   // main thread: one look per pair of eyes
+    static bool s_on = false;
+    static float s_z = 0.f;
+    const Vector body = BodyOrigin();
+    const Vector origin = eye == 1 ? GetViewOriginLeft(body) : GetViewOriginRight(body);
+    if (s_pair != bmvr::g_StereoPairSeq)
+    {
+        s_pair = bmvr::g_StereoPairSeq;
+        s_on = HeldThingUnderWater(origin, s_z);
+    }
+    if (!s_on || origin.z < s_z + 1.f)
+        return;
+    EyeProjection ep;
+    Vector fwd, right, up;
+    GetViewBasis(&fwd, &right, &up);
+    if (!MakeEyeProjection(eye, m_RenderWidth, m_RenderHeight, origin, fwd, right, up, ep))
+        return;
+    HeldWaterFrame frame;
+    frame.view.eye = origin;
+    frame.view.z = s_z;
+    VrHands_EyeMatrixRows(eye, origin, GetViewAngle(), ep.fov, ep.aspect, m_StereoZNear, m_StereoZFar, frame.view.rows.data());
+    if (!McPipelineEnabled())
+    {
+        LiftHeldWaterNow(eye, frame);
+        return;
+    }
+    auto* functor = new (std::nothrow) HeldWaterFunctor(this, eye, frame);
+    if (!functor)
+        return;
+    functor->AddRef();
+    QueueMcMatFunctor(functor, "QueueHeldWaterLift");
+}
+
+// Render thread. The viewmodel list is drawn once into the G-buffer too: only the eye's own picture counts.
+void VR::LiftHeldWaterNow(int eye, const HeldWaterFrame& frame)
+{
+    IDirect3DDevice9* device = nullptr;
+    if (!g_D3DVR9 || FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
+        return;
+    IDirect3DSurface9* depth = nullptr;
+    device->GetDepthStencilSurface(&depth);
+    if (depth && depth == (eye == 1 ? m_D9LeftEyeDepthSurface : m_D9RightEyeDepthSurface))
+    {
+        GpuTimerScope gpuScope(device, "held water: lift");
+        HeldWater::Lift(device, eye, frame.view);
+    }
+    if (depth)
+        depth->Release();
+    device->Release();
 }
 
 class McMatFunctor : public RefCountedFunctor
@@ -16404,6 +16504,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
         && !bmvr::IsBlueShift() && !bmvr::IsAzureSheep() && !bmvr::IsBmMilitary()
         && !bmvr::ModArmRig() && !(s.hudOk && s.hud[0] <= 0))
     {
+        BMVR_PROF("hevr: body input (game thread)");
         auto vec = [](const Vector& v) { return hevr::V{v.x, v.y, v.z}; };
         auto& b = s.nativeBody;
         Vector origin{}, velocity{};
@@ -16422,6 +16523,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             b.root = vec(origin);
             b.velocity = vec(velocity);
             b.suit = WearingHevSuit();
+            b.suitModel = bmvr::g_HevrSuitModel >= 0.5f ? 1 : 0;
             b.grounded = (flags & 1) != 0;
             b.crouch = (flags & 2) != 0 || m_CrouchView.active;
             b.ladder = move == 9 || m_LadderView.active;
@@ -16530,10 +16632,9 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             b.neutral=bmvr::g_HevrNeutral;
             b.stains=bmvr::g_HevrStains;
             if(s.track.valid&&s.track.originLatched&&m_VRScale>0.f){
-                float cm=bmvr::g_HevrHeightCm;
-                if(cm==0)cm=s.track.zero.z*100.f/m_VRScale;
-                if(bmvr::g_HevrScale)
-                    b.scale=hevr::fittedBodyScale(cm,s.track.heightUnits*100.f/m_VRScale);
+                // Recentering puts everyone's eyes at the game's own standing height, so the player's real height is
+                // not in the view: only the menu's height offset makes the eyes higher or lower than the model's.
+                b.scale=hevr::fittedBodyScale(s.track.heightUnits*100.f/m_VRScale);
                 if(bmvr::g_HevrTiptoe)b.rise=s.track.hmdPos.z-s.track.zero.z;
             }
             b.showArms=bmvr::g_HevrShowArms;
@@ -16542,9 +16643,6 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             b.adaptiveReach=bmvr::g_HevrAdaptiveReach;
             b.showChestInAir=bmvr::g_HevrShowChestInAir;
             b.refineBend=bmvr::g_HevrRefineBend;
-            // Scaling already accounts for the offset. Avoid a second pelvis correction.
-            if(!bmvr::g_HevrScale&&bmvr::g_HevrCalibrateHeight&&s.track.valid&&std::isfinite(s.track.heightUnits)&&std::isfinite(m_VRScale)&&m_VRScale>0.f)
-                b.heightReferenceCorrection=std::clamp(.12f*m_VRScale-s.track.heightUnits,-24.f,24.f);
             // From the eyes looking straight ahead; with roomscale the solver counts from the neck.
             b.backset=bmvr::g_HevrBodyBackset-(b.roomOn?.09f*m_VRScale:0.f);
             b.sideTrim=bmvr::g_HevrBodySide;
@@ -17954,6 +18052,11 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
             (snap && snap->nativeBody.valid && (stereoEye == 1 || stereoEye == 2)) ? &snap->nativeBody : nullptr,
             nativeDepthBound && gloveDepth && ((stereoEye == 1 && gloveDepth == m_D9LeftEyeDepthSurface)
                 || (stereoEye == 2 && gloveDepth == m_D9RightEyeDepthSurface)));
+        if (nativeDepthBound && (stereoEye == 1 || stereoEye == 2))
+        {
+            GpuTimerScope waterScope(device, "held water: finish");
+            HeldWater::Finish(device, stereoEye);
+        }
         BmvrSetWaitPipelines(device, false);
         static int s_gloveDepthLog;
         if (s_gloveDepthLog < 4)
@@ -25917,6 +26020,7 @@ void VR::ReleaseVRRenderTargetsForDeviceReset()
     ReleaseT(m_D9LeftEyeSubmitSurface);
     ReleaseT(m_D9RightEyeSubmitSurface);
     g_VrGloves.OnDeviceLost();
+    HeldWater::DeviceLost();
     if (m_SceneCubemap)
     {
         m_SceneCubemap->Release();

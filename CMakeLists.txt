@@ -74,6 +74,7 @@ set(BMVR_SOURCES
   src/vr_pose_edit.cpp
   src/vr_bm_hands.cpp
   src/hevr_render.cpp
+  src/vr_held_water.cpp
   src/vr_wet_blood.cpp
   src/vr_wet_blood_tex.cpp
   src/vr_reload_ghost.cpp
