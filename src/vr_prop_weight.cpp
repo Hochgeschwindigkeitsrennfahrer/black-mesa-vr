@@ -170,11 +170,31 @@ namespace PropWeight
         return w;
     }
 
+    bool RoomForTwo(const char* model, const V3& size)
+    {
+        float d[3] = { size.x, size.y, size.z };
+        std::sort(d, d + 3);
+        return model && *model != '*' && (d[2] >= 17.f || (d[2] >= 12.f && d[1] >= 9.f));
+    }
+
     void Swing::Reset(const M34& at)
     {
         m_On = true;
         m_At = m_Want = at;
         m_Vel = m_Spin = m_WantVel = m_WantSpin = V3{};
+    }
+
+    void Swing::GoOn(const M34& at, const M34& want, const Swing& from)
+    {
+        const Swing f = from;
+        Reset(at);
+        m_Want = want;
+        if (!f.m_On)
+            return;
+        m_Vel = f.m_Vel;
+        m_Spin = f.m_Spin;
+        m_WantVel = f.m_WantVel;
+        m_WantSpin = f.m_WantSpin;
     }
 
     M34 Swing::Step(const M34& want, const Load& load, float dt)
@@ -209,6 +229,8 @@ namespace PropWeight
         // Tracking noise is not a swing: the hands' speed a little smoothed.
         const float smooth = 1.f - std::exp(-h / 0.012f);
         V3 p = m_At.Origin();
+        // Further off than it may hang (GoOn): from there it only comes closer.
+        const float mostOff = std::max(kMaxOff, Len(p - from)), mostTilt = std::max(kMaxTilt, Len(TurnBetween(turnFrom, m_At)));
         for (int i = 1; i <= n; ++i)
         {
             const float t = static_cast<float>(i) / n;
@@ -221,9 +243,9 @@ namespace PropWeight
             m_Vel = m_Vel + a * h;
             p = p + m_Vel * h;
             const V3 off = p - goal;
-            if (Len(off) > kMaxOff)
+            if (Len(off) > mostOff)
             {
-                p = goal + Unit(off) * kMaxOff;
+                p = goal + Unit(off) * mostOff;
                 m_Vel = m_WantVel;
             }
             // Its own weight, and being swung, turn it about the hand.
@@ -233,9 +255,9 @@ namespace PropWeight
             m_Spin = m_Spin + b * h;
             m_At = Turned(m_At, m_Spin * h);
             const V3 tilt = TurnBetween(goalTurn, m_At);
-            if (Len(tilt) > kMaxTilt)
+            if (Len(tilt) > mostTilt)
             {
-                m_At = Turned(goalTurn, Capped(tilt, kMaxTilt));
+                m_At = Turned(goalTurn, Capped(tilt, mostTilt));
                 m_Spin = m_WantSpin;
             }
         }
@@ -274,16 +296,34 @@ namespace PropWeight
         return At(turn, mid - turn.Dir((m_At[0] + m_At[1]) * 0.5f));
     }
 
-    V3 Pull(const V3& hand, const V3& grip, const V3& gripVel, const V3& centre, const V3& size, float kg, float feltKg, float share, float dt)
+    V3 Steady(const M34& prop, const V3& spin, const V3& size, float kg, float dt, V3& apart)
     {
-        constexpr float kTau = 0.07f;
+        constexpr float kLag = 0.1f, kArm = 8.f;
+        const V3 w = PropWeight::Inverse(prop).Dir(spin);
+        const V3 turn = prop.Dir({ w.x * (size.y * size.y + size.z * size.z), w.y * (size.x * size.x + size.z * size.z), w.z * (size.x * size.x + size.y * size.y) })
+            * (-kg / 12.f * (1.f - std::exp(-dt / kLag)));
+        const V3 across = std::fabs(turn.z) > 0.7f * Len(turn) ? V3{ 1.f, 0.f, 0.f } : V3{ 0.f, 0.f, 1.f };
+        apart = Unit(Cross(turn, across)) * kArm;
+        return Cross(turn, apart) * (1.f / (kArm * kArm));
+    }
+
+    V3 Pull(const M34& prop, const V3& hand, const V3& grip, const V3& gripVel, const V3& centre, const V3& size, float kg, float feltKg, float share, float dt)
+    {
+        constexpr float kTau = 0.07f, kLag = 0.035f;   // to the hand; to that speed (called more often than the physics step: no overshoot)
         const V3 way = hand - grip;
         const V3 want = Capped(way * (1.f / kTau), std::clamp(2600.f / std::max(feltKg, 1.f), 60.f, 180.f)) - gripVel;
-        // What the grip feels of the mass: less off its middle, where it turns instead.
-        const V3 r = grip - centre, dir = Unit(want);
-        const V3 arm = Cross(r, dir);
-        const float inertia = std::max(Dot(size, size) / 12.f, 1.f);
-        V3 push = want * (0.8f * kg / (1.f + Dot(arm, arm) / inertia));
+        // What the grip feels of the mass: less off its middle, where the prop turns instead. Taken as a box; with the
+        // mass guessed too high there, a barrel held at its side turned back and forth every frame (user 2026-12-25).
+        const V3 r = grip - centre;
+        const V3 ease{ 12.f / std::max(size.y * size.y + size.z * size.z, 12.f), 12.f / std::max(size.x * size.x + size.z * size.z, 12.f),
+            12.f / std::max(size.x * size.x + size.y * size.y, 12.f) };
+        auto answer = [&](const V3& f) {   // the grip's speed after a push f, for 1 kg
+            const V3 t = PropWeight::Inverse(prop).Dir(Cross(r, f));
+            return f + Cross(prop.Dir({ t.x * ease.x, t.y * ease.y, t.z * ease.z }), r);
+        };
+        const V3 a = answer({ 1.f, 0.f, 0.f }), b = answer({ 0.f, 1.f, 0.f }), c = answer({ 0.f, 0.f, 1.f });
+        const float det = Dot(a, Cross(b, c));   // 1 or more
+        V3 push = V3{ Dot(want, Cross(b, c)), Dot(want, Cross(c, a)), Dot(want, Cross(a, b)) } * (kg * (1.f - std::exp(-dt / kLag)) / det);
         const float weight = kg * kGravity * dt;
         const float level = std::sqrt(push.x * push.x + push.y * push.y), mostLevel = 2.2f * weight;   // the floor holds it with up to its weight
         if (level > mostLevel)

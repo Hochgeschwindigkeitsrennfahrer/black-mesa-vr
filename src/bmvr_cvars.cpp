@@ -333,6 +333,8 @@ namespace bmvr
               Kind::Float, 0.f, 2.f, nullptr, &g_PropWeight },
             { "bmvr_heavy_props_two_hands", "VR: barrels, crates and other heavy or big props are lifted with both hands (0 = any prop in one hand)",
               Kind::Bool, 0.f, 1.f, &g_HeavyPropsTwoHands, nullptr },
+            { "bmvr_prop_second_hand", "VR: the other hand can hold a carried prop too (0 = it takes the prop over)",
+              Kind::Bool, 0.f, 1.f, &g_PropSecondHand, nullptr },
             { "bmvr_tram_hold_rider", "VR: rail trams keep you in place when they tip onto a slope (0 = the game's: slide to the rear railing)",
               Kind::Bool, 0.f, 1.f, &g_TramHoldRider, nullptr },
             { "bmvr_tram_ease_turn", "VR: rail trams that change direction in a bend turn smoothly (0 = the game's: they snap a few degrees at once)",

@@ -508,7 +508,7 @@ void VR::UpdateCrowbarMelee()
     // Same crowbar/wrench test as IsCrowbarWeaponModel, classified once in
     // NoteViewmodelModel; the old per-frame std::string copy of the model
     // path under m_ControllerMutex heap-allocated every Present.
-    if (!ViewmodelIsCrowbar())
+    if (!ViewmodelIsCrowbar() || GunOutOfSight())
     {
         m_MeleeNewSwing = true;
         m_MeleeHitEntity = nullptr;

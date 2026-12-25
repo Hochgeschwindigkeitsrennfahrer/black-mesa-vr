@@ -2054,7 +2054,7 @@ void VR::UpdateFreeHandsSolid()
         pos[1] = m_PhysicalRightPosAbs;
         ang[0] = m_LeftControllerAngAbs;
         ang[1] = m_PhysicalRightAngAbs;
-        gunHeld = m_HasHeldWeapon && !m_EmptyHands;
+        gunHeld = m_HasHeldWeapon && !GunOutOfSight();   // put away for a carry: a free hand
         twoHand = m_TwoHandActive;
         pinned[0] = m_LadderPin[0].valid && bmvr::LaddersByHand();
         pinned[1] = m_LadderPin[1].valid && bmvr::LaddersByHand();
@@ -2669,7 +2669,7 @@ void VR::UpdateGunWallBlock()
     if (ViewmodelIsSnark() || ViewmodelIsSatchel() || ThrownOrPlaced(model))
     {
         const bool handEligible = bmvr::g_WeaponCollision && m_IsVREnabled && m_ControllerPoseValid && m_Game
-            && m_Game->m_EngineTrace && m_HasHeldWeapon && !m_EmptyHands && !m_WeaponMenuOpen && !IsMenuUp()
+            && m_Game->m_EngineTrace && m_HasHeldWeapon && !GunOutOfSight() && !m_WeaponMenuOpen && !IsMenuUp()
             && !MenuGameplayBlocked() && body.LengthSqr() > 1.f;
         if (!handEligible)
         {
@@ -2682,7 +2682,7 @@ void VR::UpdateGunWallBlock()
     m_PushHandPrev[2].n = 0;   // the grenade hand's (UpdateThrowableHandBlock)
     const bool eligible = bmvr::g_WeaponCollision
         && m_IsVREnabled && m_ControllerPoseValid && m_Game && m_Game->m_EngineTrace
-        && m_HasHeldWeapon && !m_EmptyHands && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
+        && m_HasHeldWeapon && !GunOutOfSight() && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
         && !m_ScopeZoomActive && !IsCrowbarEquipped() && !ViewmodelIsSnark() && !ViewmodelIsSatchel()
         && !ThrownOrPlaced(model) && body.LengthSqr() > 1.f;
     if (!eligible)
@@ -3283,7 +3283,7 @@ void VR::UpdateCrowbarWallBlock(float dt)
         drawnMs = m_DrawnCrowbarMs;
     }
     const bool eligible = bmvr::g_WeaponCollision && m_IsVREnabled && m_ControllerPoseValid && m_Game
-        && m_Game->m_EngineTrace && !m_EmptyHands && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
+        && m_Game->m_EngineTrace && !GunOutOfSight() && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
         && body.LengthSqr() > 1.f && drawnMs != 0 && GetTickCount() - drawnMs < 1000;
     if (!eligible)
     {

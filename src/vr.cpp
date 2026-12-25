@@ -8152,7 +8152,9 @@ void VR::ProcessInput()
         if (satchelHands)
         {
             satchelThrow = leftUse;
-            leftUse = LeftSupportGripValue() > 0.6f;
+            // (The grip itself: with a prop in that hand it is what holds it. The bag waits meanwhile.)
+            leftUse = PhysicalGripValue(GunHandIsLeft() ? 1 : 0) > 0.6f;
+            satchelThrow = satchelThrow && !HandHoldsProp(!bmvr::g_LeftHanded);
         }
         // The settings panel takes trigger, Cross and Circle (reload / alt-fire).
         // They stay blocked after it (or the weapon menu) closes until they
@@ -8172,10 +8174,11 @@ void VR::ProcessInput()
         UpdateMountedGun();
         const int gunPins = m_GunPins.load(std::memory_order_acquire);
         const bool gunGripRight = m_OnGun || gunPins != 0;
-        const bool heavyTrigger = HeavyPropTakesTrigger(primaryHeld && !menuOwnsButtons && !gunGripRight && !satchelHands,
-            UseFireSwapped() ? 0 : 1);
+        // A trigger that was a grip (empty hands) does not fire the weapon that comes out meanwhile.
+        static bool s_gripTrigger = false;
+        s_gripTrigger = primaryHeld && (emptyHands || s_gripTrigger);
         static bool s_detWas = false;
-        if (!menuOwnsButtons && primaryHeld && !emptyHands && !IsCrowbarEquipped() && !gunGripRight && !heavyTrigger)
+        if (!menuOwnsButtons && primaryHeld && !emptyHands && !IsCrowbarEquipped() && !gunGripRight && !s_gripTrigger)
         {
             buttons |= satchelHands ? IN_ATTACK2 : IN_ATTACK;
             if (satchelHands)
@@ -8200,7 +8203,8 @@ void VR::ProcessInput()
         // the gun filters); never IN_ATTACK2 there, that drops the prop.
         // The grab controller ticking = a prop is carried, whatever FL_ONTRAIN says: real
         // train controls carry nothing, and Blue Shift sets that bit away from trains.
-        const bool carrying = m_GrabLatched && GrabControllerRecentlyActive() && !m_OnGun;
+        // With the weapon out, alt-fire is the weapon's.
+        const bool carrying = m_GrabLatched && GrabControllerRecentlyActive() && !m_OnGun && !GunInHand();
         static bool s_carryAltWas = false;
         const bool carryAlt = !menuOwnsButtons && carrying && PressedDigitalAction(m_ActionSecondaryAttack);
         if (carryAlt && !s_carryAltWas)
@@ -8305,7 +8309,7 @@ void VR::ProcessInput()
         // without any weapon.
         // Hold to hold a pickup; release pulses a second Use to drop.
         m_UseFireHeld = (buttons & (IN_ATTACK | IN_ATTACK2)) != 0;
-        bool rightUse = !menuOwnsButtons && (emptyHands || gunGripRight || heavyTrigger) && primaryHeld;
+        bool rightUse = !menuOwnsButtons && (emptyHands || gunGripRight) && primaryHeld;
         // From here on left and right are the real hands. The satchel's Use is the off hand's grip.
         if (satchelHands ? bmvr::g_LeftHanded : UseFireSwapped())
             std::swap(leftUse, rightUse);
@@ -12184,7 +12188,8 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
         {
             if (!pressed[s])
                 s_pickLock[s] = false;
-            else if (!s_was[s] && PickupOnUsePress(s == 0))
+            else if (!s_was[s] && !(m_GrabLatched && m_UseWasHeld && m_GrabHandLeft == (s == 0))   // that hand has a prop already (vr_heavy_props.cpp)
+                && PickupOnUsePress(s == 0))
                 s_pickLock[s] = true;
             s_was[s] = pressed[s];
         }
@@ -20169,9 +20174,9 @@ void VR::ApplyTwoHandWeaponAim()
         m_GripZoneDbg.valid = false;
     }
 
-    if (!m_VmClass.twoHand || m_EmptyHands || !m_HasHeldWeapon || IsMenuUp() || WeaponMenuOpen())
+    if (!m_VmClass.twoHand || !GunInHand() || HandHoldsProp(!bmvr::g_LeftHanded) || IsMenuUp() || WeaponMenuOpen())
     {
-        clearTwoHand("weapon/menu");
+        clearTwoHand("weapon/menu/prop");
         return;
     }
 
@@ -21869,7 +21874,7 @@ float VR::OffHandTriggerValue() const
 float VR::LeftSupportGripValue() const
 {
     // The off hand's grip (the right hand in the left-handed mode).
-    return PhysicalGripValue(GunHandIsLeft() ? 1 : 0);
+    return m_OffGripSpent.load(std::memory_order_relaxed) ? 0.f : PhysicalGripValue(GunHandIsLeft() ? 1 : 0);
 }
 
 namespace vm_numpad { float SupportForwardCm(const std::string& key); }

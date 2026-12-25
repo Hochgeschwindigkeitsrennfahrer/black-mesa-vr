@@ -62,6 +62,8 @@ namespace bmvr
     void SelectGameBuild();
     // An offsets.h address (newest build) -> the same address in the running build of `module`.
     int BuildRva(const char* module, int newestRva);
+    // The vtable of a class of a loaded game DLL by its RTTI name (".?AVCFoo@@"), nullptr = not found.
+    void* FindClassVtable(void* module, const char* cls);
     // Checks every module from the table that is loaded and not checked yet (server.dll
     // only exists once a map is loading, so call again from LevelInit). Failures are
     // logged by name and counted in Game::noteMissingOffset (the in-headset toast, or the

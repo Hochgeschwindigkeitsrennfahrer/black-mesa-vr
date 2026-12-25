@@ -20,6 +20,8 @@ namespace PropWeight
     };
     // model: any path; declaredKg: the prop's own mass in the game (1 = nobody set it); size: its box, units.
     What Of(const char* model, float declaredKg, const V3& size);
+    // The second hand finds a place on it (a chair, a box, a plank; not a can or a map's own piece, a power plug).
+    bool RoomForTwo(const char* model, const V3& size);
 
     // One thing on a hand (or between two): it hangs on the arm's strength. It sags, comes along late when it is swung,
     // goes up slower than down, and tips toward its heavy end as far as the wrist cannot hold it.
@@ -34,6 +36,8 @@ namespace PropWeight
     {
     public:
         void Reset(const M34& at);
+        // Goes on from another hold of the same thing: it is at `at`, the hands now put it at `want`.
+        void GoOn(const M34& at, const M34& want, const Swing& from);
         // want: where the hands put it (tracking space, z up, units). Where it is now.
         M34 Step(const M34& want, const Load& load, float dt);
         bool Running() const { return m_On; }
@@ -61,7 +65,10 @@ namespace PropWeight
 
     // A hand that holds a prop it cannot lift: the push it gives it in one physics step (kg u/s, at the grip).
     // share: of the prop's weight it can lift (one hand on a barrel: tips it, never picks it up).
-    V3 Pull(const V3& hand, const V3& grip, const V3& gripVel, const V3& centre, const V3& size, float kg, float feltKg, float share, float dt);
+    // prop: its pose (size is along its own axes).
+    V3 Pull(const M34& prop, const V3& hand, const V3& grip, const V3& gripVel, const V3& centre, const V3& size, float kg, float feltKg, float share, float dt);
+    // ... and its grip against turning: two pushes, one each way, `apart` from each other (first at grip + apart, second at grip).
+    V3 Steady(const M34& prop, const V3& spin, const V3& size, float kg, float dt, V3& apart);
 
     M34 Inverse(const M34& m);                      // of a turn and a move
     M34 Turned(const M34& m, const V3& w);          // m's axes turned about w (length = angle); its place stays
