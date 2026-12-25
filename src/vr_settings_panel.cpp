@@ -550,8 +550,8 @@ namespace
             // (HandHudSize = Health HUD size). Placement rows Up..Roll are developer rows.
             { "HUD", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Health/ammo on the hands", RowKind::Toggle, "VrHandHud", &bmvr::g_HandHud, nullptr, 0, 0, 0, nullptr },
-            // Health, armor, air and hazards at the end of the off hand's wrist; the ammo at the gun hand's while both
-            // hands hold the gun, else beside the gun as before (user 2026-12-25).
+            // Health, armor, air and hazards at the end of the off hand's wrist; the ammo at the gun hand's,
+            // not beside the gun (user 2026-12-25).
             { "HUD inside the wrists", RowKind::Toggle, "VrWristHud", &bmvr::g_VrWristHud, nullptr, 0, 0, 0, nullptr },
             { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 5.f, "Oval|Tank|Cuff|Arcs|Cells|Numbers only" },
             { "HUD style", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudstyle" },

@@ -128,7 +128,7 @@ namespace bmvr
               Kind::Float, -12.f, 12.f, nullptr, &g_VrHandsGunGripForward },
             { "bmvr_hand_hud", "VR: health/suit panel on the off-hand and ammo beside the gun hand",
               Kind::Bool, 0.f, 1.f, &g_HandHud, nullptr },
-            { "bmvr_wrist_hud", "VR: that HUD at the ends of the wrists (ammo there with both hands on the gun)",
+            { "bmvr_wrist_hud", "VR: that HUD at the ends of the wrists (the ammo at the gun hand's, not beside the gun)",
               Kind::Bool, 0.f, 1.f, &g_VrWristHud, nullptr },
             { "bmvr_wrist_hud_look", "VR: its look: 0 oval, 1 tank, 2 cuff, 3 arcs, 4 cells, 5 numbers only",
               Kind::Float, 0.f, 5.f, nullptr, &g_VrWristHudLook },

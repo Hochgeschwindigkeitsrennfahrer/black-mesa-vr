@@ -213,7 +213,7 @@ namespace bmvr
     bool g_VrHandsDebugBoxes = false;
     bool g_HandHud = true;
     bool g_VrWristHud = false;
-    float g_VrWristHudLook = 0.f;
+    float g_VrWristHudLook = 3.f;
     bool g_DamageFlash = true;
     float g_DamageFlashStrength = 0.6f;
     float g_HandHudSize = 2.5f;
