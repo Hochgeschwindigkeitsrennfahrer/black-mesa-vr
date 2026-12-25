@@ -1615,6 +1615,8 @@ public:
     void HeavyPropFrameStart();                 // where a gripped prop is drawn this frame
     int HeavyPropGripped() const;               // entity a hand grips (0 = none), lifted or not
     bool HeavyPropInHand(bool physLeft) const;
+    // Gripped by the other hand only, not lifted: for this one and its weapon a prop like those lying around.
+    bool HeavyPropSolidFor(bool physLeft) const;
     bool HeavyPropPose(int index, Vector& origin, QAngle& angles) const;   // lifted by both hands: where it is
     // Once per controller pose update (m_ControllerMutex held): the weight's play.
     void StepPropWeight();
@@ -2406,6 +2408,7 @@ public:
     // A carried prop is solid for the other hand and the weapon in it, and gives way to them (row "Held props are solid",
     // vr_held_touch.cpp). Set while the traces of such a hand run (HeldPropScope): the hand that holds it passes it.
     bool m_HandTraceHeldProp = false;
+    bool m_HandTraceHeavyProp = false;   // ... the heavy one the other hand only grips (HeavyPropSolidFor)
     bool HeldPropSolidFor(bool physLeft) const;
     bool NoteHeldProp(const C_BaseEntity* carried);   // once a frame, before the traces
     bool HeldPropSwept(const Vector* a, const Vector* b, const float* half, int n) const;   // its move since then went through these boxes

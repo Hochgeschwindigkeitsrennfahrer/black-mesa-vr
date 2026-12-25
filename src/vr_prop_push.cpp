@@ -492,6 +492,8 @@ const void* VR::LetGoPropInHand()
         bool inside = false;
         for (int left = 0; left < 2 && !inside; ++left)
         {
+            if (index == HeavyPropGripped() && HeavyPropInHand(left != 0))
+                continue;   // still on it, and passes it for that
             Vector at[2];
             int n = 0;
             QAngle a{};
@@ -601,8 +603,8 @@ void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, co
             TouchHeldProp(contact, into, v, depth, inside, role);
             return;
         }
-        if (p.index == HeavyPropGripped())
-            return;   // the hands pull at it (vr_heavy_props.cpp)
+        if (p.index == HeavyPropGripped() && !HeavyPropSolidFor(role == vr::TrackedControllerRole_LeftHand))
+            return;   // this hand pulls at it (vr_heavy_props.cpp)
     }
     if (std::find(m_PushedThisFrame.begin(), m_PushedThisFrame.end(), p.index) != m_PushedThisFrame.end())
         return;

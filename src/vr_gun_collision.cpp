@@ -92,14 +92,22 @@ namespace
     class HeldPropScope
     {
     public:
-        HeldPropScope(VR* vr, bool physLeft) : m_VR(vr), m_Prev(vr->m_HandTraceHeldProp) { vr->m_HandTraceHeldProp = vr->HeldPropSolidFor(physLeft); }
-        ~HeldPropScope() { m_VR->m_HandTraceHeldProp = m_Prev; }
+        HeldPropScope(VR* vr, bool physLeft) : m_VR(vr), m_Prev(vr->m_HandTraceHeldProp), m_PrevHeavy(vr->m_HandTraceHeavyProp)
+        {
+            vr->m_HandTraceHeldProp = vr->HeldPropSolidFor(physLeft);
+            vr->m_HandTraceHeavyProp = vr->HeavyPropSolidFor(physLeft);
+        }
+        ~HeldPropScope()
+        {
+            m_VR->m_HandTraceHeldProp = m_Prev;
+            m_VR->m_HandTraceHeavyProp = m_PrevHeavy;
+        }
         HeldPropScope(const HeldPropScope&) = delete;
         HeldPropScope& operator=(const HeldPropScope&) = delete;
 
     private:
         VR* m_VR;
-        bool m_Prev;
+        bool m_Prev, m_PrevHeavy;
     };
     // Gun traces that pass NPCs for the scope: aiming at a headcrab next to the
     // player lowered the gun as at a wall (user 2026-12-21). The crowbar, the

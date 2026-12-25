@@ -128,12 +128,14 @@ namespace
         }
     } g_Most;
     std::atomic<int> g_Gripped{ 0 }, g_Hands{ 0 };
+    std::atomic<bool> g_Lying{ false };   // gripped, not carried: the physics has it
 
     void Publish()
     {
         const int bits = (H.hand[0].on ? 1 : 0) | (H.hand[1].on ? 2 : 0);
         g_Hands.store(bits, std::memory_order_release);
         g_Gripped.store(H.phase != kNone ? H.index : 0, std::memory_order_release);
+        g_Lying.store(H.phase == kHeld, std::memory_order_release);
     }
     double Now()
     {
@@ -184,6 +186,11 @@ namespace
 }
 
 int VR::HeavyPropGripped() const { return g_Gripped.load(std::memory_order_acquire); }
+
+bool VR::HeavyPropSolidFor(bool physLeft) const
+{
+    return g_Lying.load(std::memory_order_acquire) && !HeavyPropInHand(physLeft) && bmvr::g_HeldPropSolid && bmvr::g_WeaponCollision;
+}
 
 bool VR::HeavyPropInHand(bool physLeft) const { return (g_Hands.load(std::memory_order_acquire) & (physLeft ? 1 : 2)) != 0; }
 
