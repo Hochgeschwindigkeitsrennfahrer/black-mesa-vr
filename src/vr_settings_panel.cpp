@@ -553,7 +553,7 @@ namespace
             // Health, armor, air and hazards at the end of the off hand's wrist; the ammo at the gun hand's,
             // not beside the gun (user 2026-12-25).
             { "HUD inside the wrists", RowKind::Toggle, "VrWristHud", &bmvr::g_VrWristHud, nullptr, 0, 0, 0, nullptr },
-            { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 8.f, "Oval|Cuff|Arcs|Arcs: double|Arcs: blocks|Arcs: scale|Arcs: band|Cells|Numbers only" },
+            { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 4.f, "Oval|Arcs|Arcs: double|Arcs: blocks|Numbers only" },
             { "HUD style", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudstyle" },
             // Health HUD placement presets (rows Up..Roll below): On top / Back of hand / Palm.
             { "Health HUD placement", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudspot" },

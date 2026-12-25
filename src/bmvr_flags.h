@@ -329,7 +329,7 @@ namespace bmvr
     extern bool g_HandHud;
     // ... at the ends of the wrists instead: health at the off hand's, the ammo at the gun hand's with both hands on the gun.
     extern bool g_VrWristHud;
-    extern float g_VrWristHudLook;   // WristLook (vr_wrist_hud.cpp): 0 oval, 1 cuff, 2..6 arcs, 7 cells, 8 numbers only
+    extern float g_VrWristHudLook;   // WristLook (vr_wrist_hud.cpp): 0 oval, 1 arcs, 2 double, 3 blocks, 4 numbers only
     // Red flash on the eye edges when health or armor drops; strength = peak alpha.
     extern bool g_DamageFlash;
     extern float g_DamageFlashStrength;
