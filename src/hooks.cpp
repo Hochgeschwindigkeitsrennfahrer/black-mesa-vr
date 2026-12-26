@@ -20319,6 +20319,8 @@ namespace
         bool ok = false;
         std::vector<VrHandMatrixRows3x4> bones;
         float toWorld[3][4]{};
+        int stain = -1;                 // on the suit now (WetBlood::DrawStain)
+        float stainStrength = 0.f;
         const char* refused = nullptr;
     };
     GameBody& Body()
@@ -20441,7 +20443,7 @@ namespace
     {
         VR* vr = Hooks::m_VR;
         Game* game = Hooks::m_Game;
-        if (!bmvr::g_HevrNativeBody || !bmvr::g_HevrGameBody || bmvr::g_LeftHanded || bmvr::g_HevrStains || !vr || !game
+        if (!bmvr::g_HevrNativeBody || !bmvr::g_HevrGameBody || !vr || !game
             || !game->m_ModelRender || !vr->m_IsVREnabled || !Hooks::hkDrawModelExecute.fOriginal
             || !vr->StereoWorldPassActive() || !vr->IsGameplayEligible() || !EngineInGame())
             return;
@@ -20454,6 +20456,8 @@ namespace
                 Game::logMsg("HEVR game body: not drawn by the game (%s)", why);
             b.refused = why;
         };
+        if (bmvr::g_LeftHanded)
+            return refuse("left-handed mode");
         static hevr::Input s_in;
         static const hevr::Body* s_body = nullptr;
         if (b.pair != bmvr::g_StereoPairSeq)
@@ -20473,6 +20477,12 @@ namespace
             b.ok = b.solver.bonesFor(s_in, b.bones);
             if (!b.ok)
                 return refuse("no pose");
+            b.stain = b.solver.stain(b.stainStrength);
+            if (b.stain >= 0 && !WetBlood::StainReady(b.stain))
+            {
+                b.ok = false;
+                return refuse("stained, and the stain's material is not ready");
+            }
             // Model to world: the feet, below the hips. The model's own lighting origin is then in the body.
             const auto& hip = b.bones[s_body->rig.pelvis].v;
             const hevr::V f = s_in.forward;
@@ -20521,6 +20531,9 @@ namespace
                 modulation.Shade(1.f);
             }
             drew = SehDrawGameBody(game->m_ModelRender, st, info, b.bones.data());
+            if (drew && b.stain >= 0)
+                WetBlood::DrawStain(b.stain, b.stainStrength, Hooks::hkDrawModelExecute.fOriginal, game->m_ModelRender, st, info,
+                    b.bones.data());
             SetCurrentlyDrawingEntity(viewRender, nullptr);
         }
         if (!drew)

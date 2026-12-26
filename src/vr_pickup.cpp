@@ -1118,8 +1118,10 @@ void VR::StashServerTick(void* player)
                 why = "no magazine made";
             else
             {
-                // The model is twice the size of the magazine in the gun.
-                WriteAt(mag, FindField(mm, "m_flModelScale", kFieldFloat), 0.5f);
+                // As long as the one pulled out of the gun in hand (user 2026-12-26: it was tiny): that one is 8.52 units
+                // in v_mp5 and drawn at the guns' scale, this model 14.89 (Blue Shift's 10.89). The game applies the scale twice to it
+                // (0.5 drew with bones of length 0.25), so the square root.
+                WriteAt(mag, FindField(mm, "m_flModelScale", kFieldFloat), std::sqrt(bmvr::g_ViewmodelScale * 8.52f / (OnBlueShiftMap() ? 10.89f : 14.89f)));
                 ReadAt(mag, FindField(mm, "m_pPhysicsObject", kFieldCustom), phys);
                 const Vector still(0.f, 0.f, 0.f);
                 if (!phys || !VrPhys::SetPosition(phys, at, ang) || !VrPhys::SetVelocity(phys, still))
