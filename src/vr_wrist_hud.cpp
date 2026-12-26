@@ -168,6 +168,9 @@ float4 main(PS_IN i) : COLOR0
     };
     // Room of the readout on its diagonal, in half thicknesses of the arm.
     constexpr float kRoom[kLooks] = { 1.95f, 2.2f, 2.2f, 2.2f, 2.5f };
+    // Blue Shift, numbers only: the guard's cuff leaves less room than the glove, at 2.5 "150" on the gun hand ran into it
+    // (seen headless).
+    float Room(WristLook look) { return bmvr::IsBlueShift() && look == kPlain ? 1.8f : kRoom[look]; }
 
     // One wrist's readout. Places are in its own units from the upper left corner, x along the text, y down.
     struct Readout
@@ -320,7 +323,7 @@ float4 main(PS_IN i) : COLOR0
         const float ax = at.halfThumb * kMargin * kSize, ay = at.halfPalm * kMargin * kSize;
         const Vector end = at.centre + at.out * (0.045f * at.hand);   // closer, the uneven cut comes through the glass
         const bool arcs = look >= kArcs && look <= kArcsBlocks;
-        const float scale = (arcs || look == kOval ? kSize : 1.f) * kRoom[look] * at.halfPalm / std::sqrt(w * w + h * h);
+        const float scale = (arcs || look == kOval ? kSize : 1.f) * Room(look) * at.halfPalm / std::sqrt(w * w + h * h);
         Vector face = head - end;
         VectorNormalize(face);
         const Vector up = OnEnd(level, at), right = CrossProduct(up, at.out), mid = end + at.out * (0.02f * at.hand);

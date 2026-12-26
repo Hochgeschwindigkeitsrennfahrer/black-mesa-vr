@@ -3592,6 +3592,9 @@ namespace bmvr
         InstallCrashHandler();
         StartWatchdog();
         DetectCampaignSession();
+        // Blue Shift: the arcs cut into the guard's sleeves (user 2026-12-26), numbers only.
+        if (g_IsBlueShift)
+            g_VrWristHudLook = 4.f;
         CapturePanelDefaults();   // before config.txt: the panel saves only values that differ
         ReadUserConfig(ExeDir() + L"\\VR\\config.txt");
         // Old grab-zone switches (user 2026-11-19: one row per zone, Off as a
