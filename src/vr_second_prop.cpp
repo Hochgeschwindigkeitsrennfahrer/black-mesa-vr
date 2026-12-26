@@ -385,6 +385,22 @@ void VR::UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned)
 }
 
 // An item the game itself carries (one in each hand: the other is the mod's) goes to its place on the body like the mod's.
+// At the pouch or chest: a light tick when it goes in there, a clear "no" when there is no room for it (user 2026-12-27:
+// the red outline is easily missed, and the pouch then seemed not to work).
+void VR::StashPlaceHaptic(int h, int index)
+{
+    const auto hand = h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
+    if (ItemWanted(index))
+    {
+        Buzz(bmvr::haptics::Ev::Hover, hand);
+        return;
+    }
+    RefuseHaptic(hand);
+    static int s_logs;
+    if (s_logs++ < 40)
+        Game::logMsg("Put away: entity %d at its place in the %s hand, no room for it", index, h == 0 ? "left" : "right");
+}
+
 void VR::UpdateCarriedItem(const bool (&pressed)[2])
 {
     struct Item
@@ -440,7 +456,7 @@ void VR::UpdateCarriedItem(const bool (&pressed)[2])
     }
     const bool there = HandAtStashPlace(h, place);
     if (there && !I.at)
-        Buzz(bmvr::haptics::Ev::Hover, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+        StashPlaceHaptic(h, c.index);
     I.at = there;
     I.away = I.away || !there;
     const bool opened = there && !pressed[h];
@@ -498,7 +514,7 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
             const StashPlace place = ItemStashPlace(index);
             const bool there = HandAtStashPlace(held, place);
             if (there && !S.atPlace)
-                Buzz(bmvr::haptics::Ev::Hover, held == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+                StashPlaceHaptic(held, index);
             S.atPlace = there;
             S.away = S.away || !there;
             // Brought there it goes in by itself, as a magazine into a gun (user 2026-12-26). Not one picked up right there, nor

@@ -2638,6 +2638,7 @@ public:
     bool ItemByGameCarry(int index) const;                    // the other hand has one: this one goes into the game's carry
     bool ItemWaitsForHand(int index) const;                   // ... which cannot take it now
     void UpdateCarriedItem(const bool (&pressed)[2]);         // m_ControllerMutex held
+    void StashPlaceHaptic(int h, int index);
     bool ItemWanted(int index) const;                         // the player has room for it
     bool TakeItemInHand(int h, int index);
     bool ItemInOtherHand(int h) const;                        // the item the other hand holds is at this one, which may take it
@@ -3502,6 +3503,7 @@ private:
     // Weapon wheel: the hovered weapon has no ammo at all (the game would
     // refuse the switch). Two short pulses on the wheel hand.
     void StartDenyHaptic();
+    void RefuseHaptic(vr::ETrackedControllerRole hand);   // "no": an item there is no room for
     // Reload feel (user, 2026-11-18: "doable by touch"): distinct patterns,
     // felt in both hands where the gun takes something in.
     enum class ReloadFeel { Seat, ShellIn, Chamber, PinTaken, PinPulled, Pump, Slap };

@@ -1491,7 +1491,7 @@ void VR::TakePickup(void* player, int index, int s)
     if (taken || (called && PlayerNeeds(player) != needs))   // an ammo box gives and stays
         Buzz(bmvr::haptics::Ev::Pickup, role);
     else
-        Buzz(bmvr::haptics::Ev::PickupMiss, role);
+        RefuseHaptic(role);
     static int s_logs;
     if (s_logs++ < 80)
     {
