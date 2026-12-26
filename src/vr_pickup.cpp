@@ -877,6 +877,15 @@ void VR::UpdatePickupTargets(const Vector& body)
         g.nearness = nearness[s];
         g.carry = carry[s];
         g.refused = !target[s] && shown == refused[s];
+        PropBox box;
+        PropWeight::What what;
+        g.bothHands = g.carry && bmvr::g_HeavyPropsTwoHands && IsHeavyProp(shown, box, what);
+        if (static int s_logged = 0, s_logs = 0; g.bothHands && shown != s_logged && s_logs < 40)
+        {
+            s_logged = shown;
+            ++s_logs;
+            Game::logMsg("Prop highlight: entity %d wants both hands, orange", shown);
+        }
     }
     std::lock_guard<std::mutex> lock(m_PickupMutex);
     for (int s = 0; s < 2; ++s)
