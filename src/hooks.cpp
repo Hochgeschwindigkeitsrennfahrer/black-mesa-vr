@@ -49,6 +49,7 @@ extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "vr_grip_approach.h"
 #include "vr_pin_ring.h"
 #include "vr_tripmine_hold.h"
+#include "vr_satchel_release.h"
 #include "bmvr_prof.h"
 #include "bmvr_sampler.h"
 #include <intrin.h>
@@ -7455,6 +7456,26 @@ namespace
         return true;
     }
 
+    // Where in its clips the satchel is thrown (vr_satchel_release.h).
+    void NoteSatchelThrowClips(unsigned char* hdr)
+    {
+        constexpr int kNumEvents = 24, kEventIndex = 28, kEventSize = 80;   // mstudioseqdesc_t; mstudioevent_t: cycle, event
+        SatchelRelease::Forget();
+        BMVR_TRY
+        {
+            const int n = *reinterpret_cast<int*>(hdr + kStudioHdrNumLocalSeq), at = *reinterpret_cast<int*>(hdr + kStudioHdrLocalSeqIndex);
+            for (int s = 0; s < n && s < 64 && at > 0; ++s)
+            {
+                const unsigned char* desc = hdr + at + s * kStudioSeqDescSize;
+                const int events = *reinterpret_cast<const int*>(desc + kNumEvents), first = *reinterpret_cast<const int*>(desc + kEventIndex);
+                for (int e = 0; e < events && e < 32; ++e)
+                    if (const unsigned char* ev = desc + first + e * kEventSize; *reinterpret_cast<const int*>(ev + 4) == SatchelRelease::kThrowEvent)
+                        SatchelRelease::NoteClip(s, *reinterpret_cast<const float*>(ev));
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { SatchelRelease::Forget(); }
+    }
+
     void SatchelBagToLeftHand(VR* vr, unsigned char* hdr, float* bones, int nBones)
     {
         static thread_local unsigned char* s_hdr = nullptr;
@@ -7502,6 +7523,7 @@ namespace
                 }
             }
             Game::logMsg("Satchel bag bone %d, %d bones under it", s_bag, s_kidCount);
+            NoteSatchelThrowClips(hdr);
         }
         if (s_bag < 0 || s_bag >= nBones)
             return;
@@ -7722,7 +7744,7 @@ namespace
         BMVR_TRY { seq = *reinterpret_cast<int*>(static_cast<char*>(vm) + kViewmodelSequence); }
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
         const char* label = seq >= 0 ? StudioSequenceLabel(hdr, seq) : nullptr;
-        return label && _stricmp(label, "throw") == 0;
+        return label && _strnicmp(label, "throw", 5) == 0;   // Blue Shift: throw2 as well
     }
 
     // Diagnostic: the drawn own right fist (R_Wrist + R_Middle1-3 average, as
@@ -18579,6 +18601,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         m_VR->PhysicalButtonServerTick(serverPlayer);
         // An item taken by pointing (vr_pickup.cpp): its own touch, on the player.
         m_VR->PickupServerTick(serverPlayer);
+        m_VR->SatchelReleaseServerTick(serverPlayer);
     }
     // Hand mount with jump held: ignore jump from now until it is let go,
     // or the tick after the mount (on the ladder, jump still held) would
@@ -26499,8 +26522,9 @@ void* __cdecl Hooks::dGrenadeCreate(int type, Vector* velocity, void* angImpulse
             }
             const Vector before = *velocity;
             *velocity = satHand + playerVel;
-            Game::logMsg("VR satchel throw: hand %.0f u/s -> (%.0f,%.0f,%.0f) (game %.0f u/s)",
-                satHand.Length(), velocity->x, velocity->y, velocity->z, before.Length());
+            Game::logMsg("VR satchel throw: hand %.0f u/s -> (%.0f,%.0f,%.0f) (game %.0f u/s), %u ms after the hand let go",
+                satHand.Length(), velocity->x, velocity->y, velocity->z, before.Length(),
+                static_cast<unsigned>(GetTickCount() - (until - VR::kHandThrowWindowMs)));
             g_VrSpawnPoint = satFrom;
             g_VrSpawnWhat = "VR satchel throw";
             g_VrSpawnLogBudget = -1;
