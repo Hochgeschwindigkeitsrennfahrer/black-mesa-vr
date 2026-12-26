@@ -57,7 +57,7 @@ DLL = {'client': 'bms/bin/client.dll', 'server': 'bms/bin/server.dll', 'engine':
        'materialsystem': 'bin/materialsystem.dll', 'shaderapidx9': 'bin/shaderapidx9.dll',
        'vphysics': 'bin/vphysics.dll', 'datacache': 'bin/datacache.dll',
        'studiorender': 'bin/studiorender.dll', 'vgui2': 'bin/vgui2.dll',
-       'vguimatsurface': 'bin/vguimatsurface.dll'}
+       'vguimatsurface': 'bin/vguimatsurface.dll', 'soundemittersystem': 'bin/soundemittersystem.dll'}
 
 # Module of every RVA constant in offsets.h (value >= 0x10000, or any value listed here).
 MODULES = {
@@ -108,6 +108,7 @@ MODULES = {
         ' kCPhysicsObject_IsMoveable_VPhysics kCPhysicsObject_GetMass_VPhysics kCPhysicsObject_ApplyForceOffset_VPhysics',
     'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva kStudioCacheVertexDataRva',
     'studiorender': 'kStudioRenderLoadModelRva kStudioRenderAddDecalRva',
+    'soundemittersystem': 'kSoundEmitterFlushRva kSoundEmitterClearOverridesRva',
 }
 # Vtable slot constants: 'module class object-offset unit': names. unit = 4 when the constant is a byte
 # offset (0x9C), 1 when it is an index. Trace a new one with vtable_slots.py first.

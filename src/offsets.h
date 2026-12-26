@@ -948,6 +948,13 @@ public:
     static constexpr int kIMatRenderContext_CullMode = 0xA0;
     static inline int kCMatRenderContext_CullModeRva = 0x688F0;
     static inline int kCMatQueuedRenderContext_CullModeRva = 0x49DF0;
+    // soundemittersystem.dll CSoundEmitterSystemBase (VSoundEmitter002, vtable rva 0x1E288), both thiscall without
+    // arguments. Flush = slot 47 (0xBC): calls the shutdown 0x53F0 and jumps to the init 0x51A0 (reads
+    // game_sounds_manifest.txt). ClearSoundOverrides = slot 43 (0xAC): prints "removing map sound overrides", puts the
+    // replaced sounds back and zeroes the list of override files (+0x64, count +0x70), which Flush leaves alone.
+    // Traced 2026-12-26; the DLL is the same file in every build we keep (26713286 .. 27526170).
+    static inline uint32_t kSoundEmitterFlushRva = 0x3EF0;
+    static inline uint32_t kSoundEmitterClearOverridesRva = 0x3390;
     // studiorender.dll CStudioRenderContext::LoadModel(studiohdr_t*, void* pVtxData, studiohwdata_t*), thiscall,
     // ret 0xC: builds a model's GPU meshes from its .vtx (Black Mesa shotgun handle/slide onto bone_breach,
     // src/vr_shotgun_bolt_patch.cpp). Traced 2026-12-07 (build 26768221, tools/offsets/vtable_slots.py):
