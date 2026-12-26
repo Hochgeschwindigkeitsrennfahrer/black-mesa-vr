@@ -30,17 +30,16 @@ namespace FingerTouch
     constexpr float kDrape = 0.3f;       // a surface this much more curl away draws the finger down on it
     constexpr float kSkin = 0.02f;       // units a finger may be in a plane
 
-    // The hand at rest: loose, the fingers close together (middle and ring touch) and
-    // bent more toward the little one, the thumb beside the index
+    // The hand at rest: loose, the fingers evenly close, a gap between each, and bent more toward the little one, the thumb beside the index
     // finger. (SteamVR's open hand, as in Half-Life: Alyx, straight and fanned 36 deg, looked ready for kung fu: user
     // 2026-12-26.) Each part of each finger, thumb first, in degrees: toward the thumb's side of the hand's length (wrist ->
     // middle knuckle), and down to the palm.
     constexpr float kRestDeg[5][3][2] = {
         { { 40.f, 22.f }, { 26.f, 24.f }, { 14.f, 26.f } },
-        { { -4.f, 15.f }, { -4.f, 39.f }, { -4.f, 53.f } },
-        { { -12.f, 18.f }, { -12.f, 46.f }, { -12.f, 62.f } },
-        { { -9.f, 19.f }, { -9.f, 48.f }, { -9.f, 65.f } },
-        { { -19.f, 21.f }, { -19.f, 52.f }, { -19.f, 71.f } },
+        { { -7.5f, 15.f }, { -7.5f, 39.f }, { -7.5f, 53.f } },
+        { { -10.f, 18.f }, { -10.f, 46.f }, { -10.f, 62.f } },
+        { { -12.5f, 20.f }, { -12.5f, 50.f }, { -12.5f, 68.f } },
+        { { -16.f, 21.f }, { -16.f, 52.f }, { -16.f, 71.f } },
     };
     // ... as a direction: along the hand, toward the thumb's side, out of the palm.
     inline V3 RestDir(int f, int g)
