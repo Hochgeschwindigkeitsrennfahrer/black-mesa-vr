@@ -357,6 +357,57 @@ namespace
             Game::logMsg("Wet blood: %s could not be precached: not drawn", name.c_str());
         L.ok = L.material && loaded && pre && L.baseXform && L.bumpXform && L.alpha;
     }
+
+    // The model once more with a layer's material, placed and faded.
+    bool DrawLayer(Layer& L, const float* xform, float alpha, void* setOverride, WetBlood::DrawFn draw, void* modelRender,
+        void* state, const ModelRenderInfo_t& info, void* bones)
+    {
+        void* setMat = CheckedSlot(L.baseXform, Offsets::kIMaterialVar_SetMatrixValueVt, "materialsystem.dll",
+            Offsets::kCMaterialVarSetMatrixValueRva, "material var SetMatrixValue");
+        void* setFloat = CheckedSlot(L.alpha, Offsets::kIMaterialVar_SetFloatValueVt, "materialsystem.dll",
+            Offsets::kCMaterialVarSetFloatValueRva, "material var SetFloatValue");
+        if (!setMat || !setFloat)
+            return false;
+        BMVR_TRY
+        {
+            if (std::memcmp(L.lastXform, xform, sizeof(L.lastXform)) != 0)
+            {
+                reinterpret_cast<void(__thiscall*)(void*, const float*)>(setMat)(L.baseXform, xform);
+                reinterpret_cast<void(__thiscall*)(void*, const float*)>(setMat)(L.bumpXform, xform);
+                std::memcpy(L.lastXform, xform, sizeof(L.lastXform));
+            }
+            if (alpha != L.lastAlpha)
+            {
+                reinterpret_cast<void(__thiscall*)(void*, float)>(setFloat)(L.alpha, alpha);
+                L.lastAlpha = alpha;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            TurnOff("fault setting the wet layer");
+            return false;
+        }
+        using tOverride = void(__thiscall*)(void*, void*, int);
+        BMVR_TRY
+        {
+            reinterpret_cast<tOverride>(setOverride)(modelRender, L.material, 0);
+            draw(modelRender, state, info, bones);
+            reinterpret_cast<tOverride>(setOverride)(modelRender, nullptr, 0);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            BMVR_TRY { reinterpret_cast<tOverride>(setOverride)(modelRender, nullptr, 0); }
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
+            TurnOff("fault drawing the wet layer");
+            return false;
+        }
+        return true;
+    }
+
+    bool Wanted()
+    {
+        return bmvr::g_WetBlood || (bmvr::g_HevrNativeBody && bmvr::g_HevrGameBody && bmvr::g_HevrStains);
+    }
 }
 
 // Developer row "Wet blood on hands and guns (test)" (bmvr::g_WetBlood, off
@@ -365,7 +416,7 @@ namespace
 
 void WetBlood::Prepare(void* gloveMaterial)
 {
-    if (!bmvr::g_WetBlood || g_Off || !gloveMaterial || g_Vars.glove == gloveMaterial)
+    if (!Wanted() || g_Off || !gloveMaterial || g_Vars.glove == gloveMaterial)
         return;
     // Its textures first (worker thread, once; vr_wet_blood_tex.cpp): a
     // material found before they are on disk would keep the error texture.
@@ -419,6 +470,29 @@ void WetBlood::Prepare(void* gloveMaterial)
         v.ok ? "ready" : "not ready", v.detail ? 1 : 0, v.detailScale ? 1 : 0, v.detailFactor ? 1 : 0,
         v.detailXform ? 1 : 0, v.wet[0].ok ? 1 : 0, v.wet[0].layer[1].ok ? 1 : 0, v.wet[1].ok ? 1 : 0,
         v.wet[1].layer[1].ok ? 1 : 0, v.wet[2].ok ? 1 : 0, v.wet[2].layer[1].ok ? 1 : 0);
+}
+
+bool WetBlood::StainReady(int type)
+{
+    return !g_Off && g_Vars.ok && type >= 0 && type < kNumTypes && g_Vars.wet[type].ok;
+}
+
+void WetBlood::DrawStain(int type, float strength, DrawFn draw, void* modelRender, void* state, const ModelRenderInfo_t& info, void* bones)
+{
+    if (!StainReady(type) || !draw || !modelRender)
+        return;
+    void* setOverride = CheckedSlot(modelRender, Offsets::kIVModelRender_ForcedMaterialOverride / 4, "engine.dll",
+        Offsets::kModelRenderForcedMaterialOverrideRva, "model render ForcedMaterialOverride");
+    if (!setOverride)
+        return;
+    // The splat's place on the suit as in the mod's own body shader (HEVR_COAT, vr_hand_renderer_d3d9.cpp).
+    static const float kPlace[16] = { 2.5f, 0.f, 0.f, -0.75f, 0.f, 2.5f, 0.f, -0.75f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f };
+    static bool s_logged = false;
+    if (DrawLayer(g_Vars.wet[type].layer[0], kPlace, strength, setOverride, draw, modelRender, state, info, bones) && !s_logged)
+    {
+        s_logged = true;
+        Game::logMsg("Wet blood: stain on the player body (%s, %.2f)", kTypes[type].material, strength);
+    }
 }
 
 void WetBlood::DrawAfter(DrawFn draw, void* modelRender, void* state, const ModelRenderInfo_t& info, void* bones)
@@ -574,53 +648,12 @@ void WetBlood::DrawAfter(DrawFn draw, void* modelRender, void* state, const Mode
     }
     const float alphas[kLayers] = { alpha, alpha * kLayer1Alpha };
     const float* xforms[kLayers] = { &m[0][0], &m1[0][0] };
-    void* setMat = CheckedSlot(w->layer[0].baseXform, Offsets::kIMaterialVar_SetMatrixValueVt, "materialsystem.dll",
-        Offsets::kCMaterialVarSetMatrixValueRva, "material var SetMatrixValue");
-    void* setFloat = CheckedSlot(w->layer[0].alpha, Offsets::kIMaterialVar_SetFloatValueVt, "materialsystem.dll",
-        Offsets::kCMaterialVarSetFloatValueRva, "material var SetFloatValue");
-    if (!setMat || !setFloat)
-        return;
-    using tOverride = void(__thiscall*)(void*, void*, int);
     int drawn = 0;
     for (int l = 0; l < kLayersOn; ++l)
-    {
-        Layer& L = w->layer[l];
-        if (!L.ok)
-            continue;
-        BMVR_TRY
-        {
-            if (std::memcmp(L.lastXform, xforms[l], sizeof(L.lastXform)) != 0)
-            {
-                reinterpret_cast<void(__thiscall*)(void*, const float*)>(setMat)(L.baseXform, xforms[l]);
-                reinterpret_cast<void(__thiscall*)(void*, const float*)>(setMat)(L.bumpXform, xforms[l]);
-                std::memcpy(L.lastXform, xforms[l], sizeof(L.lastXform));
-            }
-            if (alphas[l] != L.lastAlpha)
-            {
-                reinterpret_cast<void(__thiscall*)(void*, float)>(setFloat)(L.alpha, alphas[l]);
-                L.lastAlpha = alphas[l];
-            }
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            TurnOff("fault setting the wet layer");
-            return;
-        }
-        BMVR_TRY
-        {
-            reinterpret_cast<tOverride>(override_)(modelRender, L.material, 0);
-            draw(modelRender, state, info, bones);
-            reinterpret_cast<tOverride>(override_)(modelRender, nullptr, 0);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            BMVR_TRY { reinterpret_cast<tOverride>(override_)(modelRender, nullptr, 0); }
-            __except (EXCEPTION_EXECUTE_HANDLER) {}
-            TurnOff("fault drawing the wet layer");
-            return;
-        }
-        ++drawn;
-    }
+        if (w->layer[l].ok && DrawLayer(w->layer[l], xforms[l], alphas[l], override_, draw, modelRender, state, info, bones))
+            ++drawn;
+    if (drawn == 0)
+        return;
     static int s_logs = 0;
     if (s_logs < 3)
     {

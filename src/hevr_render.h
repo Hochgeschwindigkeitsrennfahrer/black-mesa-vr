@@ -53,5 +53,7 @@ public:
     const Body* modelFor(const Input& input);
     bool bonesFor(const Input& input,std::vector<VrHandMatrixRows3x4>& bones);
     bool failed()const{return failed_;}
+    // The stain on the last pose (hevr::coat): its type, -1 = none.
+    int stain(float& strength)const{strength=amount_;return coatType_;}
 };
 }
