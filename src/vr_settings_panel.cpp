@@ -1085,6 +1085,7 @@ namespace
             { "Scope picture: on the lens", RowKind::Toggle, "ScopePipLens", &bmvr::g_ScopePipLens, nullptr, 0, 0, 0, nullptr },
             { "Scope picture: dark off-axis", RowKind::Number, "ScopePipEyebox", nullptr, &bmvr::g_ScopePipEyebox, 0.25f, 0.f, 1.f, "%.2f" },
             { "Scope picture: edge distortion", RowKind::Number, "ScopePipBulge", nullptr, &bmvr::g_ScopePipBulge, 0.1f, 0.f, 0.6f, "%.1f" },
+            { "Scope picture: Blue Shift's crack", RowKind::Number, "ScopePipCrack", nullptr, &bmvr::g_ScopePipCrack, 0.05f, 0.f, 1.f, "%.2f" },
             { "Scope picture: crosshair", RowKind::Toggle, "ScopePipReticle", &bmvr::g_ScopePipReticle, nullptr, 0, 0, 0, nullptr },
             { "HEALTH HUD PLACEMENT", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Up from the hand", RowKind::Number, "HandHudUp", nullptr, &bmvr::g_HandHudUp, 0.25f, -4.f, 8.f, "%+.2f" },

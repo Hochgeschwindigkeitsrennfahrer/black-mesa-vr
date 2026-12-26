@@ -100,6 +100,8 @@ namespace bmvr
               Kind::Float, 0.f, 1.f, nullptr, &g_ScopePipEyebox },
             { "bmvr_scope_pip_bulge", "VR: scope picture test: picture squeezed toward the rim like through a curved lens (0 = none)",
               Kind::Float, 0.f, 0.6f, nullptr, &g_ScopePipBulge },
+            { "bmvr_scope_pip_crack", "VR: Blue Shift crossbow: how strongly the crack in the scope's glass shows over the picture (0 = off)",
+              Kind::Float, 0.f, 1.f, nullptr, &g_ScopePipCrack },
             { "bmvr_scope_pip_reticle", "VR: scope picture test: crosshair in the picture",
               Kind::Bool, 0.f, 1.f, &g_ScopePipReticle, nullptr },
             { "bmvr_scope_follows_gun", "VR: zoomed crossbow view follows the gun's aim instead of the head",

@@ -24825,16 +24825,43 @@ bool VR::ScopePipWanted()
 
 namespace
 {
-    // The drawn crossbow's rear lens on its scope bone, a hair on the eye's side of the glass: x of its middle, z of its
-    // axis, radius, and how much further forward the rim is.
-    struct ScopeLens { float x, z, r, dome; };
+    // The drawn crossbow's rear lens on its scope bone, a hair on the eye's side of the glass: x of its middle, y and z
+    // of its axis, radius, and how much further forward the rim is; Blue Shift's (cracked, and rolled in the hand).
+    struct ScopeLens { float x, y, z, r, dome; bool blueShift; };
     ScopeLens ScopeLensShape()
     {
         // Classic Weapons Pack: x 0.146 in the middle, 0.163 at r 0.28, 0.214 at 0.52, 0.307 at its rim 0.69.
         if (MagReload::RigFlags(MagReload::kWeaponCrossbow) & MagReload::kRigXbowSlider)
-            return { 0.125f, 0.f, 0.7f, 0.15f };
-        return { 0.13f, 0.01f, 0.87f, 0.213f * 0.87f * 0.87f };
+            return { 0.125f, 0.f, 0.f, 0.7f, 0.15f, false };
+        // Blue Shift's v_crossbow (03574252; bone_scope has the same axes): glass "xbow_scope" and, nearer the eye, its
+        // sheen "xbow_scope_rt": x -0.228 up to r 0.32, -0.181 at 0.57, 0.025 at 0.95; axis (-0.029, 0.018). The
+        // eyepiece in front of it opens to r 0.73..0.78. With Black Mesa's numbers the picture was behind the glass.
+        if (MagReload::Def(MagReload::kWeaponCrossbow).singleShot)
+            return { -0.305f, -0.029f, 0.018f, 0.77f, 0.316f * 0.77f * 0.77f, true };
+        return { 0.13f, 0.f, 0.01f, 0.87f, 0.213f * 0.87f * 0.87f, false };
     }
+
+    // The crack in Blue Shift's glass (its zoomed scope's picture dev/xbownewrgb, the same crack as in the glass' own
+    // xbow_scope_normal), as lines on the lens: right, up of its axis in bone_scope's units (the texture is 1.837 wide).
+    constexpr float kScopeCrack[][4] = {
+        { -0.29f, -0.79f, -0.28f, -0.75f }, { -0.28f, -0.75f, -0.23f, -0.65f }, { -0.23f, -0.65f, -0.21f, -0.63f },
+        { -0.21f, -0.63f, -0.22f, -0.53f }, { -0.22f, -0.53f, -0.21f, -0.47f }, { -0.21f, -0.47f, -0.16f, -0.39f },
+        { -0.16f, -0.39f, -0.14f, -0.31f }, { -0.14f, -0.31f, -0.13f, -0.27f }, { -0.13f, -0.27f, -0.11f, -0.19f },
+        { -0.11f, -0.19f, -0.09f, -0.12f }, { -0.09f, -0.12f, -0.04f, -0.08f }, { -0.04f, -0.08f, -0.02f, 0.09f },
+        { -0.02f, 0.09f, -0.04f, 0.20f }, { -0.31f, -0.67f, -0.28f, -0.75f }, { -0.24f, -0.72f, -0.23f, -0.65f },
+        { -0.04f, -0.08f, 0.02f, 0.00f }, { 0.02f, 0.00f, 0.01f, 0.11f }, { 0.01f, 0.11f, 0.02f, 0.19f },
+        { 0.02f, 0.19f, 0.10f, 0.37f }, { 0.10f, 0.37f, 0.15f, 0.48f }, { 0.15f, 0.48f, 0.14f, 0.54f },
+        { 0.14f, 0.54f, 0.15f, 0.68f }, { 0.15f, 0.68f, 0.17f, 0.70f }, { 0.17f, 0.70f, 0.19f, 0.77f },
+        { 0.01f, -0.07f, 0.02f, 0.00f }, { 0.02f, 0.00f, 0.04f, 0.03f }, { 0.04f, 0.03f, 0.19f, 0.11f },
+        { 0.19f, 0.11f, 0.22f, 0.16f }, { 0.22f, 0.16f, 0.30f, 0.21f }, { 0.30f, 0.21f, 0.41f, 0.34f },
+        { 0.41f, 0.34f, 0.50f, 0.41f }, { 0.50f, 0.41f, 0.52f, 0.49f }, { 0.52f, 0.49f, 0.55f, 0.57f },
+        { 0.55f, 0.57f, 0.55f, 0.69f }, { 0.52f, 0.49f, 0.51f, 0.63f }, { 0.51f, 0.63f, 0.50f, 0.72f },
+        { 0.14f, 0.35f, 0.17f, 0.54f }, { 0.17f, 0.54f, 0.22f, 0.63f }, { 0.22f, 0.63f, 0.22f, 0.73f },
+        { 0.22f, 0.63f, 0.26f, 0.73f }, { 0.26f, 0.73f, 0.31f, 0.81f }, { 0.17f, 0.54f, 0.23f, 0.55f },
+        { 0.23f, 0.55f, 0.28f, 0.64f }, { 0.02f, 0.19f, -0.01f, 0.24f }, { -0.01f, 0.24f, 0.02f, 0.33f },
+        { 0.02f, 0.33f, 0.01f, 0.42f }, { 0.01f, 0.42f, 0.01f, 0.50f }, { 0.01f, 0.50f, -0.05f, 0.51f },
+        { -0.05f, 0.51f, -0.09f, 0.60f }, { 0.01f, 0.42f, 0.06f, 0.44f },
+    };
 }
 
 bool VR::AimDotBehindScopeLens(const Vector& eye, const Vector& dot, float halfAngle) const
@@ -24846,7 +24873,10 @@ bool VR::AimDotBehindScopeLens(const Vector& eye, const Vector& dot, float halfA
     const ScopeLens lens = ScopeLensShape();
     const auto& b = MagReload::g_ScopeBone;
     const Vector f(b[0].load(std::memory_order_relaxed), b[4].load(std::memory_order_relaxed), b[8].load(std::memory_order_relaxed));
-    const Vector centre = Vector(b[3].load(std::memory_order_relaxed), b[7].load(std::memory_order_relaxed), b[11].load(std::memory_order_relaxed)) + f * lens.x;
+    auto col = [&](int k) {
+        return Vector(b[k].load(std::memory_order_relaxed), b[k + 4].load(std::memory_order_relaxed), b[k + 8].load(std::memory_order_relaxed));
+    };
+    const Vector centre = col(3) + f * lens.x + col(1) * lens.y + col(2) * lens.z;
     Vector dir = dot - eye;
     const float dist = VectorNormalize(dir);
     const float along = (centre - eye).Dot(dir);
@@ -24868,7 +24898,16 @@ bool VR::ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles)
     // Rolled with the gun like the lens it is drawn on (two-handed aim has no
     // roll of its own), so the picture stays level when the gun is tilted.
     Vector go{}, gf{}, gr{}, gu{};
-    if (GunFrameNow(go, gf, gr, gu))
+    bool haveUp = GunFrameNow(go, gf, gr, gu);
+    // Blue Shift's crossbow sits about 7 deg rolled in the hand: the drawn scope's own up, or the world leans in it.
+    const unsigned ms = MagReload::g_ScopeBoneMs.load(std::memory_order_acquire);
+    if (ScopeLensShape().blueShift && ms != 0 && GetTickCount() - ms <= 250)
+    {
+        const auto& b = MagReload::g_ScopeBone;
+        gu = Vector(b[1].load(std::memory_order_relaxed), b[5].load(std::memory_order_relaxed), b[9].load(std::memory_order_relaxed));
+        haveUp = VectorNormalize(gu) > 0.01f;
+    }
+    if (haveUp)
     {
         gu = gu - f * gu.Dot(f);
         if (VectorNormalize(gu) > 0.01f)
@@ -24889,14 +24928,14 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
     // the eye, x 0.154 in the middle to 0.31 at the rim (0.154 + 0.213 r^2),
     // axis (0, 0.01), radius 0.86. The same dome just on the eye's side of it,
     // so it covers the glass and the tube round it still covers the picture.
-    const auto [kLensX, kLensZ, kLensR, kLensDome] = ScopeLensShape();
+    const auto [kLensX, kLensY, kLensZ, kLensR, kLensDome, blueShift] = ScopeLensShape();
     Vector f(bone[0], bone[4], bone[8]);
     Vector u(bone[1], bone[5], bone[9]);
     const Vector bz(bone[2], bone[6], bone[10]);
     const float scale = f.Length();
     if (!(scale > 0.01f) || !(u.Length() > 0.01f))
         return;
-    const Vector centre = Vector(bone[3], bone[7], bone[11]) + f * kLensX + bz * kLensZ;
+    const Vector centre = Vector(bone[3], bone[7], bone[11]) + f * kLensX + u * kLensY + bz * kLensZ;
     f = f * (1.f / scale);
     u = u * (1.f / u.Length());
     const Vector r(f.y * u.z - f.z * u.y, f.z * u.x - f.x * u.z, f.x * u.y - f.y * u.x);
@@ -25003,7 +25042,8 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
     device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, k / 3, tris, sizeof(V));
     device->SetTexture(0, nullptr);
-    if (!bmvr::g_ScopePipReticle)
+    const float crack = blueShift ? bmvr::g_ScopePipCrack : 0.f;
+    if (!bmvr::g_ScopePipReticle && crack <= 0.f)
         return;
 
     // Crosshair in the middle of the picture, on the lens itself so both eyes
@@ -25018,6 +25058,52 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
     if (!(lensPx > 4.f))
         return;
     const Vector plane = centre - f * (0.02f * scale);   // just in front of the picture
+    const float px = 1.f / lensPx;                       // one eye pixel in lens radii
+    // A point of the lens (right, up in its radii) in eye pixels; false too near the eye.
+    auto onLens = [&](float x, float y, C& v) {
+        const Vector d = plane + f * (kLensDome * scale * (x * x + y * y)) + r * (x * radius) + u * (y * radius) - eyeOrig;
+        const float z = d.Dot(fwd);
+        if (z <= n)
+            return false;
+        v.x = ((d.Dot(right) / z * ndc[0] + ndc[1]) * 0.5f + 0.5f) * static_cast<float>(w) - 0.5f;
+        v.y = (0.5f - (d.Dot(up) / z * ndc[2] + ndc[3]) * 0.5f) * static_cast<float>(h) - 0.5f;
+        v.z = zf / (zf - n) * (1.f - n / z);
+        v.rhw = 1.f / z;
+        return true;
+    };
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    if (crack > 0.f)
+    {
+        // Blue Shift's cracked glass: faint, and gone round the middle, which it runs through (user 2026-12-26: not
+        // annoying to look through). Under the crosshair.
+        device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        const float side = (std::max)(0.005f, 0.6f * px);   // half its width
+        auto colour = [&](float x, float y) {
+            const float rad = std::sqrt(x * x + y * y);
+            const float in = std::clamp((rad - 0.12f) / 0.33f, 0.f, 1.f), out = std::clamp((1.f - rad) / 0.15f, 0.f, 1.f);
+            return D3DCOLOR_ARGB(static_cast<int>(static_cast<float>(alpha) * crack * in * in * (3.f - 2.f * in) * out), 205, 214, 220);
+        };
+        for (const float* s : kScopeCrack)
+        {
+            const float x0 = s[0] / kLensR, y0 = s[1] / kLensR, x1 = s[2] / kLensR, y1 = s[3] / kLensR;
+            const float len = std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+            if (len < 1e-4f || (x0 * x0 + y0 * y0 >= 1.f && x1 * x1 + y1 * y1 >= 1.f))
+                continue;
+            const float nx = -(y1 - y0) / len * side, ny = (x1 - x0) / len * side;
+            C v[4];
+            if (!onLens(x0 + nx, y0 + ny, v[0]) || !onLens(x1 + nx, y1 + ny, v[1])
+                || !onLens(x0 - nx, y0 - ny, v[2]) || !onLens(x1 - nx, y1 - ny, v[3]))
+                continue;
+            v[0].c = v[2].c = colour(x0, y0);
+            v[1].c = v[3].c = colour(x1, y1);
+            device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(C));
+        }
+        device->SetRenderState(D3DRS_ALPHABLENDENABLE, alpha < 255 ? TRUE : FALSE);
+        if (!bmvr::g_ScopePipReticle)
+            return;
+    }
     auto quad = [&](float x0, float y0, float x1, float y1, int red, int green, int blue) {
         const float mx = (x0 + x1) * 0.5f, my = (y0 + y1) * 0.5f;
         const float lx = mx + offX, ly = my + offY;
@@ -25030,23 +25116,12 @@ void VR::DrawScopeLens(IDirect3DDevice9* device, int stereoEye, const float bone
         C v[4];
         for (int i = 0; i < 4; ++i)
         {
-            const float qx = xs[i] + offX, qy = ys[i] + offY;
-            const Vector d = plane + f * (kLensDome * scale * (qx * qx + qy * qy)) + r * (qx * radius) + u * (qy * radius) - eyeOrig;
-            const float z = d.Dot(fwd);
-            if (z <= n)
+            if (!onLens(xs[i] + offX, ys[i] + offY, v[i]))
                 return;
-            v[i].x = ((d.Dot(right) / z * ndc[0] + ndc[1]) * 0.5f + 0.5f) * static_cast<float>(w) - 0.5f;
-            v[i].y = (0.5f - (d.Dot(up) / z * ndc[2] + ndc[3]) * 0.5f) * static_cast<float>(h) - 0.5f;
-            v[i].z = zf / (zf - n) * (1.f - n / z);
-            v[i].rhw = 1.f / z;
             v[i].c = col;
         }
         device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(C));
     };
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    const float px = 1.f / lensPx;                       // one eye pixel in lens radii
     const float half = (std::max)(0.010f, 0.75f * px);   // half an arm's width
     const float rim = (std::max)(0.006f, 0.75f * px);    // outline
     const float gap = (std::max)(0.06f, 4.f * px);

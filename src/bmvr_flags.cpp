@@ -530,6 +530,7 @@ namespace bmvr
     float g_ScopePipEyebox = 0.f;
     bool g_ScopePipReticle = true;
     float g_ScopePipBulge = 0.2f;
+    float g_ScopePipCrack = 0.25f;
     float g_LeftEyeCullPad = 0.f;
     bool g_MenuCursorHook = true;
     bool g_DebugDumps = false;
@@ -1897,6 +1898,8 @@ namespace bmvr
                 g_ScopePipEyebox = std::clamp(static_cast<float>(std::atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "ScopePipBulge") == 0)
                 g_ScopePipBulge = std::clamp(static_cast<float>(std::atof(val)), 0.f, 0.6f);
+            else if (std::strcmp(n, "ScopePipCrack") == 0)
+                g_ScopePipCrack = std::clamp(static_cast<float>(std::atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "ScopePipReticle") == 0)
                 g_ScopePipReticle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuCursorHook") == 0)
