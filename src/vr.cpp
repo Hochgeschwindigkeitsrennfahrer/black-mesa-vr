@@ -31668,7 +31668,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         Buzz(bmvr::haptics::Ev::BoltGrab, OffHandRole());
         Game::logMsg("Mag reload: %s bolt grabbed (chambered %d)", def.name, w.chambered ? 1 : 0);
     }
-    else if (weapon == kWeaponMp5 && w.mag == kEmpty && !boltGrab && TakeHeldMagazineForGun())
+    else if ((weapon == kWeaponMp5 || weapon == kWeaponGlock) && w.mag == kEmpty && !boltGrab
+        && TakeHeldMagazineForGun(weapon == kWeaponMp5 ? "item_ammo_mp5" : "item_ammo_glock"))
     {
         w.mag = kInHand;
         s_magOfHand = true;

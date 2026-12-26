@@ -1851,7 +1851,7 @@ bool VR::SecondCarryTake(bool left, int index, bool gun)
     Vector gunPos{};
     Mat3 gunRot;
     float axes[9];
-    const bool byGrip = gun && GunByItsGrip(gunPos, axes);
+    const bool byGrip = gun && cls && std::strcmp(cls, "CWeapon_MP5") == 0 && GunByItsGrip(gunPos, axes);
     for (int c = 0; byGrip && c < 3; ++c)
         gunRot.c[c] = Vector(axes[c * 3], axes[c * 3 + 1], axes[c * 3 + 2]);
     PropGrip::Ask(left, byGrip ? GripPose(gunPos, gunRot) : GripPose(ApplyT(handRot, o - hand), MulT(handRot, rot)), { mins.x, mins.y, mins.z },
