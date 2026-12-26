@@ -2701,12 +2701,9 @@ public:
     // The gun in use has its magazine out and the game's reload has not paid for the next one yet (it waits for a round left
     // in the chamber): the rounds it will take from the reserve count as room for ammo. As in the flat game, where Reload
     // takes them at once (user 2026-12-26, crossbow: full reserve, no magazine picked up until the next one was in).
-    // The shotgun always: shells it has fired can be picked up before the tube is filled (user 2026-12-27). Not as in the
-    // flat game, which looks at the reserve only; no more rounds in all than a full tube and a full reserve.
     std::atomic<uint32_t> m_MagOutGun{ 0 };   // its handle, 0 = none (UpdateMagReload)
     std::atomic<int> m_MagOutMax{ 0 };        // rounds in its magazine
     int MagOutRounds(int type) const;
-    uint32_t MagOutState() const;   // changes with that gun and its clip: a shot makes room without touching the reserve
     int AmmoRoomNow(void* player, int type) const;   // -1 = not known
     // Walking over it while the row says grabbing (Hooks::dPickupTouch).
     bool BlockWalkOverPickup(void* item, void* other) const;

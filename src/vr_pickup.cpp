@@ -428,14 +428,6 @@ int VR::MagOutRounds(int type) const
     return std::max(0, m_MagOutMax.load(std::memory_order_relaxed) - clip);
 }
 
-uint32_t VR::MagOutState() const
-{
-    const uint32_t gun = m_MagOutGun.load(std::memory_order_acquire);
-    void* weapon = gun && m_Game && m_Game->ActiveWeaponHandle() == gun ? m_Game->ServerActiveWeapon() : nullptr;
-    int clip = 0;
-    return weapon && ReadAt(weapon, Offsets::kServerWeapon_Clip1, clip) ? gun + (static_cast<uint32_t>(clip) + 1u) * 16777619u : gun;
-}
-
 int VR::AmmoRoomNow(void* player, int type) const
 {
     int most = 0, have = 0;
@@ -681,7 +673,7 @@ void VR::UpdatePickupTargets(const Vector& body)
     }
     const int flying[2] = { m_PickupFlightEnt[0].load(std::memory_order_relaxed), m_PickupFlightEnt[1].load(std::memory_order_relaxed) };
     void* player = base ? ServerPlayer(m_Game) : nullptr;
-    const uint32_t needs = player && m_PickupLeftIndex ? PlayerNeeds(player) + MagOutState() : 0;
+    const uint32_t needs = player && m_PickupLeftIndex ? PlayerNeeds(player) + m_MagOutGun.load(std::memory_order_relaxed) : 0;
     if (player && m_PickupLeftIndex && needs != m_PickupLeftPlayer)
         m_PickupLeftIndex = 0;
     int target[2]{}, refused[2]{};
@@ -1478,7 +1470,7 @@ void VR::TakePickup(void* player, int index, int s)
     {
         now = ReadAt(player, ammoOff, now) ? now + aside : have;
         WriteAt(player, ammoOff, now);
-        Game::logMsg("Pickup: the gun has room for %d rounds, kept out of the reserve meanwhile: reserve %d -> %d", aside, have, now);
+        Game::logMsg("Pickup: magazine out, %d rounds of the reserve are for the next one: reserve %d -> %d", aside, have, now);
     }
     // Taken: removed (single player), or hidden for a respawn (touch cleared).
     int eflags = 0, effects = 0;
@@ -1494,7 +1486,7 @@ void VR::TakePickup(void* player, int index, int s)
     else
     {
         m_PickupLeftIndex = index;
-        m_PickupLeftPlayer = PlayerNeeds(player) + MagOutState();
+        m_PickupLeftPlayer = PlayerNeeds(player) + m_MagOutGun.load(std::memory_order_relaxed);
     }
     if (taken || (called && PlayerNeeds(player) != needs))   // an ammo box gives and stays
         Buzz(bmvr::haptics::Ev::Pickup, role);

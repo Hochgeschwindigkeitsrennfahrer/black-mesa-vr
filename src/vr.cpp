@@ -30662,9 +30662,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     const bool chamberWithoutMag = def.boltBone && !def.tube && !def.singleShot
         && weapon != kWeaponRpg && weapon != kWeapon357;
     m_MagOutMax.store(def.maxClip, std::memory_order_relaxed);
-    // Shotgun: loose shells, so what the tube has free counts all the time (vr.h).
-    m_MagOutGun.store(def.tube || (chamberWithoutMag && (w.mag == kEmpty || w.mag == kInHand)) ? activeHandle : 0,
-        std::memory_order_release);
+    m_MagOutGun.store(chamberWithoutMag && (w.mag == kEmpty || w.mag == kInHand) ? activeHandle : 0, std::memory_order_release);
     // The seated magazine can be taken hold of and pulled out by hand (MP5,
     // Black Mesa crossbow: WeaponDef::tipSnapCm, the draw code's pull).
     const bool magPullable = def.tipSnapCm > 0.f && !def.singleShot;
