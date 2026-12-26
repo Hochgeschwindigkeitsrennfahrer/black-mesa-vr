@@ -1673,6 +1673,13 @@ public:
     void HeavyHint(int h, bool miss = true);
     // That hand holds a prop, or its side of a heavy one.
     bool HandHoldsProp(bool physLeft) const { return CarryPropInHand(physLeft); }
+    // The grip takes what the hand is at, as the trigger does (vr_second_prop.cpp). Physical hands, [0] left.
+    void UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned);
+    bool PropAtHand(int h);              // something in reach of the hand itself, not only pointed at
+    bool HeldPropAtHand(int h) const;    // a prop the other hand has (heavy or carried)
+    std::atomic<bool> m_GripAtProp[2]{};   // its grip is a grab there, not the mapped action
+    bool m_GripGrab[2]{};                  // the grip took something and is still closed
+    bool m_ZoneTakesGrip[2]{};             // by role ([0] off hand): in a gesture zone whose grip does something now
     // A weapon in the gun hand, to be seen and used. A prop in the other hand leaves it out (vr_carry_weapon.h); the gun
     // hand takes props with empty hands only.
     bool GunInHand() const { return m_HasHeldWeapon && !GunOutOfSight(); }
@@ -1828,6 +1835,11 @@ public:
     const LadderPin& LadderPinForDraw(int h) const;
     // Hand at / on a valve: its grip is a grab there, not the mapped action.
     std::atomic<bool> m_ValveTouch[2]{};
+    // ... and what it is at / holds takes the trigger too (no Use of its own: TriggerGrabs, vr_valves.cpp).
+    std::atomic<bool> m_HandleTrigger[2]{};
+    // That hand's Use button (the trigger; not one that fires), and when it was read: it holds handles as the grip does.
+    std::atomic<bool> m_HandTrigger[2]{};
+    std::atomic<uint64_t> m_HandTriggerMs{0};
     bool TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& trackingPos) const;
     // The drawn hand's spot: rung / valve pin, then the solid free hand
     // shift. Returns whether it is pinned; shift = what both moved it.

@@ -401,6 +401,15 @@ bool VR::PropTakesSecondHand(int h) const
     return Gap(HeavyToWorld(room).Origin(), box) <= kReach;
 }
 
+bool VR::HeldPropAtHand(int h) const
+{
+    PropBox box;
+    M34 room;
+    if (H.phase == kHeld && H.hand[1 - h].on)
+        return ServerPropBox(H.server, box) && HeavyHandRoom(h, room) && Gap(HeavyToWorld(room).Origin(), box) <= kReach;
+    return PropTakesSecondHand(h) || PhysicalCarryHandNear(h == 0);
+}
+
 // Both hands had it, `keep` still has: from where it is drawn it comes back to that hand.
 void VR::PropBackToOneHand(int keep)
 {
@@ -515,7 +524,7 @@ void VR::UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& 
 bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    if (HandHoldsProp(!bmvr::g_LeftHanded))
+    if (HandHoldsProp(!bmvr::g_LeftHanded) || m_GripGrab[bmvr::g_LeftHanded ? 1 : 0])
         m_OffGripSpent.store(true, std::memory_order_relaxed);
     else if (PhysicalGripValue(GunHandIsLeft() ? 1 : 0) < 0.2f)
         m_OffGripSpent.store(false, std::memory_order_relaxed);

@@ -7843,7 +7843,8 @@ void VR::UpdateButtonMap()
     const int offPhys = bmvr::g_LeftHanded ? 1 : 0;
     for (int phys = 0; phys < 2; ++phys)
         ctx.gripInGestureZone[phys] = (phys == offPhys ? m_GestureZoneLeft : m_GestureZoneRight) || onLadderNow
-            || m_LadderTouch[phys].load(std::memory_order_acquire) || m_ValveTouch[phys].load(std::memory_order_acquire);
+            || m_LadderTouch[phys].load(std::memory_order_acquire) || m_ValveTouch[phys].load(std::memory_order_acquire)
+            || m_GripAtProp[phys].load(std::memory_order_acquire);
     ctx.stickBlocked = m_WeaponMenuOpen;
     m_ButtonMapper.Update(in, ctx, GetTickCount());
 
@@ -8354,6 +8355,7 @@ void VR::ProcessInput()
         }
         else
             s_gunUseOff = false;
+        UpdateGripGrab(leftUse, rightUse, m_OnGun || gunPins != 0);
         // Any hand on the gun is one Use hold, on the hand that latched it: as
         // a "free hand" the second one sent the gun its own Use, and letting go
         // of the first got off with the other still holding.
@@ -8486,6 +8488,7 @@ void VR::ProcessInput()
     const bool rightGripGrab = rightShoulder
         || (!squareFlash && (m_LadderTouch[1].load(std::memory_order_acquire)
             || m_ValveTouch[1].load(std::memory_order_acquire)
+            || (!m_ButtonMapActive && m_GripAtProp[1].load(std::memory_order_acquire))   // the mapper keeps that grip out itself
             || m_LadderActive.load(std::memory_order_acquire)));
     vr::InputDigitalActionData_t flash{};
     static bool s_flashLatched = false;
@@ -21659,6 +21662,7 @@ bool VR::UpdateShoulderGestures(bool paused)
             z = Zone{};
         s_swap = Swap{};
         m_GestureZoneLeft = false;
+        m_ZoneTakesGrip[0] = m_ZoneTakesGrip[1] = false;
         return false;
     }
     auto gripValue = [&](vr::VRActionHandle_t h) {
@@ -21726,7 +21730,7 @@ bool VR::UpdateShoulderGestures(bool paused)
     // "Left" slots = the off hand, "right" slots = the gun hand (left-handed mode).
     const float leftGrip = PhysicalGripValue(GunHandIsLeft() ? 1 : 0);
     (void)gripValue;
-    bool leftAny = false;
+    bool leftAny = false, leftTakes = false;
     for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
     {
         const int a = leftAction(z);
@@ -21741,6 +21745,7 @@ bool VR::UpdateShoulderGestures(bool paused)
         const bool in = leftOn(z) && OffHandTrackingValid() && !m_TwoHandActive && !ladderBlocked
             && !MagReload::OffHandSqueezeIsGuns() && LeftHandInSlotZone(z);
         leftAny = leftAny || in;
+        leftTakes = leftTakes || (in && (a != bmvr::kGestureAmmo || m_AmmoGrabReady));
         // Ammo: no gesture, the manual-reload grab takes ammo there
         // (LeftHandInAmmoZone); the zone keeps the grip out of its mapped
         // action (m_GestureZoneLeft) and gives the same arming buzz as the
@@ -21793,6 +21798,7 @@ bool VR::UpdateShoulderGestures(bool paused)
         Game::logMsg("Gesture: left hand at the %s -> %s", bmvr::GestureZoneName(z), bmvr::GestureActionName(a));
     }
     m_GestureZoneLeft = leftAny;
+    m_ZoneTakesGrip[0] = leftTakes;
 
     // ---- Right hand: weapons ----
     // A weapon zone counts only while that weapon is carried (user
@@ -21987,6 +21993,7 @@ bool VR::UpdateShoulderGestures(bool paused)
 
     // Also for 1 s after leaving a zone, so the grip squeeze that took the
     // weapon cannot toggle the flashlight on the way forward.
+    m_ZoneTakesGrip[1] = anyRightIn;
     if (anyRightIn)
         s_rightLeftMs = GetTickCount();
     return anyRightIn || (s_rightLeftMs && GetTickCount() - s_rightLeftMs < 1000);

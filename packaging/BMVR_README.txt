@@ -85,6 +85,10 @@ Left controller                     Right controller
                 hold: VR settings     Cross (A)     reload
   Square (X)    previous weapon
 
+Grabbing: with your hand at a prop, item, door handle, valve or lever,
+grip and trigger both take it. From a distance only the trigger takes
+items and props. The hand with a gun fires with its trigger.
+
 Grab gestures: reach behind a shoulder, to a hip or (left hand) to your
 forehead and squeeze grip. By default the right hand draws the crowbar
 (right shoulder), pistol (right hip) and MP5 (left hip); the left hand

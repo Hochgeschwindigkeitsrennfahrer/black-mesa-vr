@@ -5288,11 +5288,20 @@ bool VR::HandleDoorCommand(const char* cmd)
     return true;
 }
 
+namespace
+{
+    // A trigger at its handle grabs it. Not where the row is on Both (Use works it there), nor a mounted gun (it fires).
+    bool TriggerGrabs(const ValveInfo& v)
+    {
+        return !v.gun && (v.door ? bmvr::g_DoorsBy : v.lever ? bmvr::g_LeversBy : bmvr::g_ValvesBy) < 0.5f;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Client tick (CreateMove).
 void VR::PhysicalValveStep()
 {
-    static bool s_prevGrip[2] = {};
+    static bool s_prevGrip[2] = {}, s_prevTrigger[2] = {};
     static bool s_autoHolstered = false;
     static ULONGLONG s_freeSince = 0;
     static int s_logs = 0;
@@ -5300,6 +5309,8 @@ void VR::PhysicalValveStep()
         m_ValvePin[0].valid = m_ValvePin[1].valid = false;
         m_ValveTouch[0].store(false, std::memory_order_release);
         m_ValveTouch[1].store(false, std::memory_order_release);
+        m_HandleTrigger[0].store(false, std::memory_order_release);
+        m_HandleTrigger[1].store(false, std::memory_order_release);
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         g_Shared.held[0] = g_Shared.held[1] = 0;
         g_Shared.pendingIndex = 0;
@@ -5324,7 +5335,7 @@ void VR::PhysicalValveStep()
     {
         if (m_ValvePin[0].valid || m_ValvePin[1].valid || m_ValveTouch[0].load() || m_ValveTouch[1].load())
             releaseAll();
-        s_prevGrip[0] = s_prevGrip[1] = false;
+        s_prevGrip[0] = s_prevGrip[1] = s_prevTrigger[0] = s_prevTrigger[1] = false;
         return;
     }
     std::vector<ValveInfo> infos;
@@ -5552,6 +5563,9 @@ void VR::PhysicalValveStep()
     {
         ValvePin& pin = m_ValvePin[h];
         const bool grip = m_LadderGrip[h].load(std::memory_order_acquire) && valid[h];
+        // The trigger holds a handle as well (user 2026-12-26, as in Half-Life: Alyx).
+        const bool trigger = m_HandTrigger[h].load(std::memory_order_acquire) && valid[h]
+            && GetTickCount64() - m_HandTriggerMs.load(std::memory_order_relaxed) < 250;
         const bool ladder = m_LadderPin[h].valid && bmvr::LaddersByHand();
         const bool blocked = !pin.valid && gunOut
             && ((h == gunHand && gunHandMode == 1) || (h != gunHand && m_SupportNearGun.load(std::memory_order_acquire)));
@@ -5569,7 +5583,7 @@ void VR::PhysicalValveStep()
                 else if (!pin.gunOffMs)
                     pin.gunOffMs = GetTickCount64();
             }
-            const char* why = !grip ? "grip released"
+            const char* why = !grip && !(trigger && v && TriggerGrabs(*v)) ? "grip released"
                 : pin.gun && pin.gunMounted && pin.gunOffMs && GetTickCount64() - pin.gunOffMs > 300 ? "the game took the player off the gun" : !v ? "valve gone" : v->tram && tramTaken ? "the tram set its own speed" : nullptr;
             if (!why)
             {
@@ -5895,7 +5909,7 @@ void VR::PhysicalValveStep()
         // A mounted gun takes a hand with a weapon out too (the game puts the
         // weapon away for it), but not one supporting it or a carried prop.
         const bool gunFree = m_OnGun || ((h == gunHand || !blocked || !m_TwoHandActive) && !GrabControllerRecentlyActive());
-        if (!pin.valid && valid[h] && !ladder)
+        if (!pin.valid && valid[h] && !ladder && !HandHoldsProp(h == 0))
         {
             // The first in reach, but of doors the nearest handle: two locker latches sit 5 u apart (bm_c2a2b).
             float doorDist = 0.f;
@@ -5959,7 +5973,8 @@ void VR::PhysicalValveStep()
                 }
             }
         }
-        if (at && grip && !s_prevGrip[h])
+        const bool takes = at && TriggerGrabs(*at);
+        if (at && ((grip && !s_prevGrip[h]) || (takes && trigger && !s_prevTrigger[h])))
         {
             float radius = 0.f, along = 0.f;
             pin.prevDir = planeDir(*at, world[h], radius, along);
@@ -6124,7 +6139,12 @@ void VR::PhysicalValveStep()
             }
         }
         m_ValveTouch[h].store(touch || pin.valid, std::memory_order_release);
+        if (!pin.valid)
+            m_HandleTrigger[h].store(takes, std::memory_order_release);
+        else if (const ValveInfo* v = findInfo(pin.index))
+            m_HandleTrigger[h].store(TriggerGrabs(*v), std::memory_order_release);
         s_prevGrip[h] = grip;
+        s_prevTrigger[h] = trigger;
     }
 
     m_GunPins.store((m_ValvePin[0].valid && m_ValvePin[0].gun ? 1 : 0) | (m_ValvePin[1].valid && m_ValvePin[1].gun ? 2 : 0),

@@ -84,6 +84,9 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 - **Doors by hand (beta, on by default):** press a door handle and swing the door open. The Use button does not open
   these doors; set **Doors** (General > Betas) to Both or Use button if you want it to.
 - **Health and HEV chargers by hand:** rest your palm on one to charge.
+- **Grip or trigger:** with your hand at a prop, an item, a door handle, valve or lever, either button takes it and you
+  hold it until you let go. From a distance the trigger takes the item or prop that glows. The hand with a gun keeps its
+  trigger for firing. Handles set to Both keep the trigger as the Use button.
 - **Physical carrying:** a prop stays in your hand the way you grabbed it and turns with your hand; swing and open your
   grip to throw it with your hand's speed; heavy props leave slower. Grab it with your free hand to pass it over.
   Flares sit in your hand like a real one.
@@ -97,7 +100,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   magazine, where the ammo is, how to flick the revolver shut, a mounted gun), with a line to a see-through model of
   your own controller and the button to press on it. It goes once you have done the step. General tab > Usage hints.
 - **Aim marker and laser:** one preset: off, a red dot only on guns without sights (tau, gluon, crossbow; default), a red dot on every gun, or a red dot with a laser beam. Dot and beam glow in the world itself: water reflects them, and haze and dust light up in the beam.
-- **Flashlight** on the right grip, optionally in the left hand or on the left Square/X button.
+- **Flashlight** on the right grip (an empty hand at something it can take grabs that instead), optionally in the left hand or on the left Square/X button.
 - Snap or smooth turning, crouch while held or toggle, sprint toggle, recenter. Cutscene cameras can take your view
   with them as the scene was made; turn that off if it is too much for your VR legs.
 - **Trains and trams turn your view with them** in corners, so you keep facing the same way inside (on by default).

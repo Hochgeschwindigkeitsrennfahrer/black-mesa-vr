@@ -11,6 +11,7 @@
 
 #include "bmvr_flags.h"
 #include "vr_heavy_props.h"
+#include "vr_mag_reload.h"
 #include "vr_phys.h"
 
 #include <algorithm>
@@ -24,6 +25,9 @@ namespace
     constexpr float kMaxKg = 35.f, kMaxSize = 128.f;   // the game's limits (CBasePlayer::CanPickupObject)
     constexpr float kReach = 60.f;                     // pointed at, not lit
     constexpr int kUseHeld = 0x10, kUseHold = 0x40;    // as the lit props (vr_pickup.cpp)
+    constexpr float kGripReach = 8.f;                  // hand to the prop's box: the grip takes it (a door handle's reach)
+    constexpr double kSqueezeSec = 0.3;                // trigger, then grip within this: one squeeze
+    constexpr double kLookSec = 0.05;                  // what the open hand is at, this often
     constexpr double kPassSec = 0.4, kPassAgainSec = 0.3;
     constexpr int kPassTries = 3;
     constexpr double kFitSec = 0.066, kMaxGapSec = 0.04;   // the throw, as VR::TryGetThrowVelocity
@@ -191,6 +195,103 @@ void VR::UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&wa
         m_StashPull = gun;
         m_StashPullHand = other;
         m_StashPullT = Now() * 1000.0;
+    }
+}
+
+// What the hand itself is at (not what it only points at): an item, a prop it can carry or push, the prop in the other hand.
+bool VR::PropAtHand(int h)
+{
+    if (!m_Game || (bmvr::StashOn() && HandAtGunMagazine(h)) || HeldPropAtHand(h))
+        return m_Game != nullptr;
+    M34 room;
+    if (!HeavyHandRoom(h, room))
+        return false;
+    const V3 hand = HeavyToWorld(room).Origin();
+    const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
+    int index = m_PickupTarget[s].load(std::memory_order_acquire);
+    const bool lit = index != 0;
+    if (!lit)
+        index = HandAimEntityIndex(h == 0, nullptr);   // props not lit: the rows for it are off
+    void* server = index > 0 ? m_Game->ServerEntityByIndex(index) : nullptr;
+    PropBox box;
+    if (server && ServerPropBox(server, box))
+    {
+        int caps = 0;
+        const Vector size = box.maxs - box.mins;
+        if (Gap(hand, box) <= kGripReach
+            && (lit || (ServerUseCaps(server, caps) && (caps & kUseHeld) && !(caps & kUseHold) && VrPhys::IsMoveable(box.phys)
+                && VrPhys::GetMass(box.phys) <= kMaxKg && (std::max)({ size.x, size.y, size.z }) <= kMaxSize)))
+            return true;
+    }
+    else if (lit)
+        for (const PickupCand& c : m_PickupCands)   // an item without a physics box
+            if (c.index == index && Len(V3{ c.centre.x, c.centre.y, c.centre.z } - hand) <= c.radius + kGripReach)
+                return true;
+    bool at = false;
+    return bmvr::g_HeavyPropsTwoHands && HeavyPropAtHand(h, at) != 0 && at;
+}
+
+// Half-Life: Alyx's rule (user 2026-12-26): grip and trigger both take what the hand is at, and it stays until every button
+// that holds it is open; from a distance only the trigger. The grip's own jobs come first: gesture zones, ladders, handles,
+// the gun's support hand and its reload.
+void VR::UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned)
+{
+    static bool s_was[2], s_trigWas[2], s_handle[2], s_target[2], s_at[2];
+    static double s_trigT[2], s_lookT[2];
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    bool* use[2] = { &leftUse, &rightUse };
+    const double now = Now();
+    const bool ladder = m_LadderActive.load(std::memory_order_acquire);
+    m_HandTriggerMs.store(GetTickCount64(), std::memory_order_relaxed);
+    for (int h = 0; h < 2; ++h)
+    {
+        const bool trigger = *use[h] && !handsOwned;
+        m_HandTrigger[h].store(trigger, std::memory_order_release);
+        const float g = PhysicalGripValue(h);
+        const bool grip = g >= (s_was[h] ? 0.45f : 0.55f), edge = grip && !s_was[h];
+        s_was[h] = grip;
+        const bool off = (h == 0) != bmvr::g_LeftHanded;
+        // The trigger took a handle: no Use until it opens.
+        if (!trigger)
+            s_handle[h] = false;
+        else if ((!s_trigWas[h] || m_ValvePin[h].valid) && m_HandleTrigger[h].load(std::memory_order_acquire) && !m_GripGrab[h])
+            s_handle[h] = true;
+        const bool trigEdge = trigger && !s_trigWas[h];
+        s_trigWas[h] = trigger;
+        if (s_handle[h])
+            *use[h] = false;
+        if (!grip || handsOwned)
+            m_GripGrab[h] = false;
+        const bool free = !handsOwned && !ladder && !s_handle[h] && !m_ValvePin[h].valid && !m_LadderPin[h].valid
+            && !m_LadderTouch[h].load(std::memory_order_acquire) && !m_ValveTouch[h].load(std::memory_order_acquire)
+            && !m_ZoneTakesGrip[off ? 0 : 1] && !m_WeaponMenuOpen && !m_SettingsOpen
+            && (off ? !m_TwoHandActive && !m_SupportNearGun.load(std::memory_order_acquire) && !MagReload::OffHandSqueezeIsGuns()
+                    && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kInHand && !SatchelHandsActive()
+                : m_EmptyHands || !m_HasHeldWeapon);
+        if (!free)
+            s_at[h] = false;
+        else if (!m_GripGrab[h] && !trigger && (edge || now - s_lookT[h] > kLookSec))
+        {
+            s_lookT[h] = now;
+            s_at[h] = !HandHoldsProp(h == 0) && PropAtHand(h);
+        }
+        if (trigEdge)
+        {
+            s_trigT[h] = now;
+            s_target[h] = s_at[h] || m_PickupTarget[off ? 0 : 1].load(std::memory_order_acquire) != 0;
+        }
+        // The whole hand closed, the trigger a moment before the grip: one squeeze.
+        const bool same = trigger && s_target[h] && now - s_trigT[h] < kSqueezeSec;
+        if (edge && free && (trigger ? same : s_at[h]))
+        {
+            m_GripGrab[h] = true;
+            static int s_logs = 0;
+            if (s_logs++ < 40)
+                Game::logMsg("Grip grab: %s hand%s", h == 0 ? "left" : "right", trigger ? ", with the trigger" : "");
+        }
+        m_GripAtProp[h].store(m_GripGrab[h] || (free && (trigger ? same : s_at[h])), std::memory_order_release);
+        if (m_GripGrab[h])
+            *use[h] = true;
     }
 }
 
