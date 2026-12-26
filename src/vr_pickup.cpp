@@ -529,14 +529,24 @@ bool VR::BlockWalkOverPickup(void* item, void* other) const
 void VR::NotePickupWalk(const Vector& body)
 {
     const float clock = m_Game ? m_Game->ClientCurTime() : 0.f;
+    if (clock < 0.f)
+        return;   // not known just now
     const float dx = body.x - m_PickupStart.x, dy = body.y - m_PickupStart.y;
-    if (clock < m_PickupClock || (body - m_PickupBody).Length() > 128.f)
+    // A load or a new map. Not every step back of the clock: a pause can make a small one, and after the VR menu closed the
+    // game then gave the player the batteries at their feet (user 2026-12-26).
+    if (clock < m_PickupClock - 1.f || (body - m_PickupBody).Length() > 128.f)
     {
+        static int s_logs;
+        if (m_PickupWalked && s_logs++ < 40)
+            Game::logMsg("Pickup: new start spot, items there are left to the game (clock %.3f -> %.3f, moved %.0f u)", m_PickupClock, clock,
+                (body - m_PickupBody).Length());
         m_PickupStart = body;
         m_PickupWalked = false;
     }
     else if (dx * dx + dy * dy > 40.f * 40.f)   // past anything the player's box still touches there
         m_PickupWalked = true;
+    if (static int s_back; clock < m_PickupClock && s_back++ < 20)
+        Game::logMsg("Pickup: clock stepped back %.3f s", m_PickupClock - clock);
     m_PickupClock = clock;
     m_PickupBody = body;
 }
@@ -766,12 +776,12 @@ void VR::UpdatePickupTargets(const Vector& body)
         if (static int s_logs = 0; refused[s] != std::exchange(m_PickupRefused[s], refused[s]) && refused[s] && s_logs++ < 40)
             Game::logMsg("Pickup refused now (%s hand): entity %d, red", s == 0 ? "off" : "gun", refused[s]);
 
-    // The glow trails a prop that moves, seen at every drop (user 2026-12-26): none on one just let go or still moving. It
-    // stays the target, so it can be caught.
-    static int s_held[3] = {};
-    static DWORD s_heldMs[3] = {};
-    const int holds[3] = { HeavyProps::CarriedNow().index, HeavyProps::SecondNow().index, HeavyPropGripped() };
-    for (int i = 0; i < 3; ++i)
+    // The glow trails a prop or an item that moves, seen at every drop (user 2026-12-26): none on one just let go or still
+    // moving. It stays the target, so it can be caught.
+    static int s_held[4] = {};
+    static DWORD s_heldMs[4] = {};
+    const int holds[4] = { HeavyProps::CarriedNow().index, HeavyProps::SecondNow().index, HeavyPropGripped(), heldGun };
+    for (int i = 0; i < 4; ++i)
         if (holds[i])
         {
             s_held[i] = holds[i];
@@ -779,27 +789,31 @@ void VR::UpdatePickupTargets(const Vector& body)
         }
     static int s_moving[2] = {};
     static DWORD s_movingMs[2] = {};
-    auto trails = [&](int s) {
-        for (int i = 0; i < 3; ++i)
-            if (s_held[i] == target[s] && now - s_heldMs[i] < kDroppedMs)
+    auto trails = [&](int s, int index) {
+        for (int i = 0; i < 4; ++i)
+            if (s_held[i] == index && now - s_heldMs[i] < kDroppedMs)
                 return true;
         PropBox box;
         Vector v{};
-        if (ServerPropBox(m_Game->ServerEntityByIndex(target[s]), box) && VrPhys::GetVelocity(box.phys, v) && v.Length() > kStillSpeed)
+        if (ServerPropBox(m_Game->ServerEntityByIndex(index), box) && VrPhys::GetVelocity(box.phys, v) && v.Length() > kStillSpeed)
         {
-            s_moving[s] = target[s];
+            s_moving[s] = index;
             s_movingMs[s] = now;
         }
-        return s_moving[s] == target[s] && now - s_movingMs[s] < kStillMs;
+        return s_moving[s] == index && now - s_movingMs[s] < kStillMs;
     };
 
     PickupGlow glow[2];
+    bool hide[2]{};
     for (int s = 0; s < 2; ++s)
     {
         m_PickupTargetCarry[s].store(target[s] && carry[s], std::memory_order_relaxed);
         m_PickupTarget[s].store(target[s], std::memory_order_release);
         const int shown = target[s] ? target[s] : flying[s] ? flying[s] : refused[s];
-        if (!shown || (!target[s] && shown != refused[s] && m_PickupFlight[s].state != PickupFlight::kOut) || (target[s] && carry[s] && trails(s)))
+        if (!shown || (!target[s] && shown != refused[s] && m_PickupFlight[s].state != PickupFlight::kOut))
+            continue;
+        hide[s] = shown != flying[s] && trails(s, shown);
+        if (hide[s])
             continue;
         const PickupCand* c = nullptr;
         for (const PickupCand& k : m_PickupCands)
@@ -874,7 +888,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             // Items fade out where they were (the draw), for a moment; props
             // go at once (no fade, user 2026-12-18).
             cur.active = false;
-            cur.offMs = cur.carry || m_PickupFlight[s].state != PickupFlight::kNone ? 0 : now;
+            cur.offMs = cur.carry || hide[s] || m_PickupFlight[s].state != PickupFlight::kNone ? 0 : now;
         }
     }
     static int s_last[2] = { -1, -1 };
