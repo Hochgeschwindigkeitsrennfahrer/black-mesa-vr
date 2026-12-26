@@ -38,6 +38,9 @@ namespace
     constexpr float kConeTan = 0.16f;       // + this per unit along the aim (~9 degrees)
     constexpr float kKeepLit = 1.1f;        // the lit item: this much more reach and cone before it goes off
     constexpr DWORD kRelightMs = 180;       // back within this of going off: no fade-in again
+    constexpr DWORD kDroppedMs = 1000;      // a prop let go: no glow for this long, and none until it lies still
+    constexpr DWORD kStillMs = 250;         // lies still: for this long
+    constexpr float kStillSpeed = 8.f;      // ... slower than this (units/s)
     constexpr DWORD kSuppressMs = 600;      // taken with Use: not lit again for this long
     constexpr int kEFL_KILLME = 1;          // m_iEFlags: removed at the end of the frame
 
@@ -763,13 +766,40 @@ void VR::UpdatePickupTargets(const Vector& body)
         if (static int s_logs = 0; refused[s] != std::exchange(m_PickupRefused[s], refused[s]) && refused[s] && s_logs++ < 40)
             Game::logMsg("Pickup refused now (%s hand): entity %d, red", s == 0 ? "off" : "gun", refused[s]);
 
+    // The glow trails a prop that moves, seen at every drop (user 2026-12-26): none on one just let go or still moving. It
+    // stays the target, so it can be caught.
+    static int s_held[3] = {};
+    static DWORD s_heldMs[3] = {};
+    const int holds[3] = { HeavyProps::CarriedNow().index, HeavyProps::SecondNow().index, HeavyPropGripped() };
+    for (int i = 0; i < 3; ++i)
+        if (holds[i])
+        {
+            s_held[i] = holds[i];
+            s_heldMs[i] = now;
+        }
+    static int s_moving[2] = {};
+    static DWORD s_movingMs[2] = {};
+    auto trails = [&](int s) {
+        for (int i = 0; i < 3; ++i)
+            if (s_held[i] == target[s] && now - s_heldMs[i] < kDroppedMs)
+                return true;
+        PropBox box;
+        Vector v{};
+        if (ServerPropBox(m_Game->ServerEntityByIndex(target[s]), box) && VrPhys::GetVelocity(box.phys, v) && v.Length() > kStillSpeed)
+        {
+            s_moving[s] = target[s];
+            s_movingMs[s] = now;
+        }
+        return s_moving[s] == target[s] && now - s_movingMs[s] < kStillMs;
+    };
+
     PickupGlow glow[2];
     for (int s = 0; s < 2; ++s)
     {
         m_PickupTargetCarry[s].store(target[s] && carry[s], std::memory_order_relaxed);
         m_PickupTarget[s].store(target[s], std::memory_order_release);
         const int shown = target[s] ? target[s] : flying[s] ? flying[s] : refused[s];
-        if (!shown || (!target[s] && shown != refused[s] && m_PickupFlight[s].state != PickupFlight::kOut))
+        if (!shown || (!target[s] && shown != refused[s] && m_PickupFlight[s].state != PickupFlight::kOut) || (target[s] && carry[s] && trails(s)))
             continue;
         const PickupCand* c = nullptr;
         for (const PickupCand& k : m_PickupCands)
