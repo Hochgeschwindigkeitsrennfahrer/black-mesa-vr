@@ -5,9 +5,11 @@
 // that prop: VR::PointedCarryBegin). So everything else a held prop does - the second hand on it, handing it over, what
 // it bumps into - only has to know the one the game carries.
 // Not here: flares (their place in the fist and their fire are the game's carry; taken first, the other hand can take a prop) and props that want both hands.
+#include "vr_dropped_gun.h"
 #include "vr.h"
 #include "game.h"
 #include "sdk.h"
+#include "offsets.h"
 
 #include "bmvr_flags.h"
 #include "vr_heavy_props.h"
@@ -16,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 
 namespace
@@ -159,7 +162,7 @@ bool VR::ItemInOtherHand(int h) const
 // The gun in the hand has no magazine and the off hand brings one that came out of another gun or off the floor: from here
 // on it is one as from the pouch (user 2026-12-26: it had to be put away and taken out again). Its rounds go to the reserve,
 // which the reload takes from.
-bool VR::TakeHeldMagazineForGun()
+bool VR::TakeHeldMagazineForGun(const char* ammo)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     const int h = bmvr::g_LeftHanded ? 1 : 0;
@@ -178,7 +181,8 @@ bool VR::TakeHeldMagazineForGun()
         return false;
     void* player = m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer());
     void* mag = m_Game->ServerEntityByIndex(index);
-    if (!player || !mag)
+    char cls[64];
+    if (!player || !mag || std::strcmp(ServerItemClass(mag, cls), ammo) != 0)
         return false;
     const bool room = ItemWanted(index);
     if (!room && !SendEntityInput(mag, "Kill", player))
@@ -205,6 +209,23 @@ void VR::NoteGunMagazine(int entityIndex, const Vector& at)
     std::lock_guard<std::mutex> lock(m_GunMagLock);
     m_GunMagIndex = entityIndex;
     m_GunMagAt = at;
+}
+
+void VR::NoteHeldGunPull(int gun)
+{
+    void* server = m_Game->ServerEntityByIndex(gun);
+    char cls[64];
+    const DroppedGun::Def* d = server ? DroppedGun::Of(ServerItemClass(server, cls)) : nullptr;
+    if (!d || d == &DroppedGun::kDefs[0])
+        return;   // the MP5's: from its draw
+    static float s_bones[Offsets::kMaxStudioBones][12];
+    void* ent = m_Game->GetClientEntity(gun);
+    if (!ent || !m_Game->ClientSetupBones(ent, s_bones))
+        return;
+    const float* b = s_bones[0];
+    const float* p = d->at;
+    NoteGunMagazine(gun, Vector(b[0] * p[0] + b[1] * p[1] + b[2] * p[2] + b[3], b[4] * p[0] + b[5] * p[1] + b[6] * p[2] + b[7],
+        b[8] * p[0] + b[9] * p[1] + b[10] * p[2] + b[11]));
 }
 
 bool VR::GunMagazineAt(int gun, Vector& at) const
@@ -247,6 +268,7 @@ void VR::UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&wa
         SecondCarryLetGo(player, nullptr, pressed[h] ? "switched off" : "grip opened", true);
         return;
     }
+    NoteHeldGunPull(gun);
     // The gun hand only without a weapon in it.
     const bool free = SecondPropHand() < 0 && !m_StashPull && !m_StashWait
         && ((other == 0) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon);

@@ -2641,7 +2641,7 @@ public:
     bool ItemWanted(int index) const;                         // the player has room for it
     bool TakeItemInHand(int h, int index);
     bool ItemInOtherHand(int h) const;                        // the item the other hand holds is at this one, which may take it
-    bool TakeHeldMagazineForGun();                            // the off hand has an MP5 magazine at the gun: it is the reload's now
+    bool TakeHeldMagazineForGun(const char* ammo);                       // the off hand has a magazine of its kind at the gun: it is the reload's now
     bool MagazineWentInGun(int entityIndex) const;            // ... and its item is not drawn any more (any thread)
     std::atomic<int> m_MagInGun{ 0 };
     std::atomic<DWORD> m_MagInGunMs{ 0 };
@@ -2650,6 +2650,7 @@ public:
     bool m_AtGunMag = false;
     bool GunByItsGrip(Vector& pos, float (&axes)[9]) const;
     void NoteGunMesh(int entityIndex, const Vector& origin, const QAngle& angles, const float mesh[12]);
+    void NoteHeldGunPull(int gun);                            // the same for a gun whose magazine is not drawn apart (game thread)
     void NoteGunMagazine(int entityIndex, const Vector& at);  // where it is drawn (render thread)
     bool GunMagazineAt(int gun, Vector& at) const;            // false: not drawn yet
     mutable std::mutex m_GunMagLock;
@@ -2676,11 +2677,12 @@ public:
         int rounds = 0, type = -1;
     };
     StashMag m_StashMags[8];
-    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; float drawn[12]{}; bool seen = false; } m_PulledMags[8];   // MP5 magazines drawn and held as the gun's own
+    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; float drawn[12]{}; int rounds = 0, shells = 0; bool seen = false; } m_PulledMags[8];   // out of guns; an MP5 one is drawn and held as the gun's own, shells (> 0) as loose ones
     int m_PulledMagNext = 0;
-    void NotePulledMag(int index, void* server);
-    void NotePulledMagDrawn(int index, const float bone[12]);  // where the gun's magazine is drawn for it (render thread)
-    bool PulledMagDrawn(int index, float bone[12]) const;      // false: drawn as the item itself
+    void NotePulledMag(int index, void* server, int rounds = 0);
+    int PulledRounds(int index) const;
+    void NotePulledMagDrawn(int index, const float bone[12], int shells);  // where the gun's magazine is drawn for it (render thread)
+    bool PulledMagDrawn(int index, float bone[12], int& shells) const;     // false: drawn as the item itself
     int m_StashPull = 0, m_StashPullHand = 0;                 // asked for: that gun's magazine into that hand
     int m_StashWait = 0;                                      // the new magazine, to be taken as soon as it is there
     double m_StashPullT = 0.0;
