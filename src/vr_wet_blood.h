@@ -23,4 +23,8 @@ namespace WetBlood
     // Right after a viewmodel's draw, with the same arguments: the wet layer,
     // when the glove has blood on it. Fail soft (logs once, then nothing).
     void DrawAfter(DrawFn draw, void* modelRender, void* state, const ModelRenderInfo_t& info, void* bones);
+
+    // A stain on the player body the game drew (DrawGameBody, hooks.cpp): type 0 red, 1 yellow, 2 slime (hevr::coat).
+    bool StainReady(int type);
+    void DrawStain(int type, float strength, DrawFn draw, void* modelRender, void* state, const ModelRenderInfo_t& info, void* bones);
 }
