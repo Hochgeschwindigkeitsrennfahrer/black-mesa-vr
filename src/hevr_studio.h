@@ -156,7 +156,8 @@ inline bool parseStudio(const Bytes& mdl,const Bytes& vvd,const Bytes& vtx,Body&
             const CrouchRegion region=crouchRegion(out.rig,dominant[a],dominant[b],dominant[c]);
             auto key=std::make_tuple(mat,chest,arm,region);auto it=batches.find(key);
             if(it==batches.end()){
-                if(out.parts.size()>=64)throw std::runtime_error("too many material batches");
+                if(out.parts.size()>=52) // the renderer's mesh slots (m_Meshes)
+                    throw std::runtime_error("too many material batches");
                 size_t id=out.parts.size();batches[key]=id;out.parts.push_back({skeleton,names[mat],chest,arm,{},region});remaps.emplace_back();it=batches.find(key);
             }
             size_t idx=it->second;auto& batch=out.parts[idx].mesh;auto& map=remaps[idx];

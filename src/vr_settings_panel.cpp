@@ -1313,8 +1313,6 @@ namespace
             { "HEVR: native stock motion", RowKind::Toggle, "HevrBank", &bmvr::g_HevrBank, nullptr, 0, 0, 0, nullptr },
             { "HEVR: tiptoe (stock motion)", RowKind::Toggle, "HevrTiptoe", &bmvr::g_HevrTiptoe, nullptr, 0, 0, 0, nullptr },
             { "HEVR: blood and acid stains", RowKind::Toggle, "HevrStains", &bmvr::g_HevrStains, nullptr, 0, 0, 0, nullptr },
-            { "HEVR: death gibs (factory pending)", RowKind::Toggle, "HevrGibs", &bmvr::g_HevrGibs, nullptr, 0, 0, 0, nullptr },
-            { "HEVR: gib diagnostics", RowKind::Toggle, "HevrGibDiagnostics", &bmvr::g_HevrGibDiagnostics, nullptr, 0, 0, 0, nullptr },
             // Report 2026-12-06 (roomscale sluggish/nauseating vs HL2VR): off = old follow.
             { "ROOMSCALE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Body keeps up, view held only at walls", RowKind::Toggle, nullptr, &bmvr::g_RoomscaleKeepUp, nullptr, 0, 0, 0, nullptr },

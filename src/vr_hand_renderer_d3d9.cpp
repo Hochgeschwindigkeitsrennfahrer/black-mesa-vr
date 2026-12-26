@@ -101,7 +101,9 @@ namespace
         device->SetIndices(nullptr);
         static const float kZero[4 * (kBoneConstantStart + kMaxShaderBones * 3)]{};
         device->SetVertexShaderConstantF(0, kZero, kBoneConstantStart + kMaxShaderBones * 3);
-        device->SetPixelShaderConstantF(0, kZero, 6);
+        // c0..c7: c6 = the reload guide's outside dim, c7 = body tint and fade. One left out
+        // stays set in the game's own shaders.
+        device->SetPixelShaderConstantF(0, kZero, 8);
         D3DVIEWPORT9 vp{};
         vp.Width = 1;
         vp.Height = 1;
