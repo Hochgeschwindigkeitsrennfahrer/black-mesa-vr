@@ -1676,7 +1676,7 @@ public:
     // The grip takes what the hand is at, as the trigger does (vr_second_prop.cpp). Physical hands, [0] left.
     void UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned);
     bool PropAtHand(int h);              // something in reach of the hand itself, not only pointed at
-    bool HeldPropAtHand(int h) const;    // a prop the other hand has (heavy or carried)
+    bool HeldPropAtHand(int h, float reach) const;    // a prop the other hand has (heavy or carried)
     std::atomic<bool> m_GripAtProp[2]{};   // its grip is a grab there, not the mapped action
     bool m_GripGrab[2]{};                  // the grip took something and is still closed
     bool m_ZoneTakesGrip[2]{};             // by role ([0] off hand): in a gesture zone whose grip does something now

@@ -25,7 +25,7 @@ namespace
     constexpr float kMaxKg = 35.f, kMaxSize = 128.f;   // the game's limits (CBasePlayer::CanPickupObject)
     constexpr float kReach = 60.f;                     // pointed at, not lit
     constexpr int kUseHeld = 0x10, kUseHold = 0x40;    // as the lit props (vr_pickup.cpp)
-    constexpr float kGripReach = 8.f;                  // hand to the prop's box: the grip takes it (a door handle's reach)
+    constexpr float kGripReach = 6.f;                  // hand to the prop's box: the grip takes it, 15 cm (user 2026-12-26: 20 was too far)
     constexpr double kSqueezeSec = 0.3;                // trigger, then grip within this: one squeeze
     constexpr double kLookSec = 0.05;                  // what the open hand is at, this often
     constexpr double kPassSec = 0.4, kPassAgainSec = 0.3;
@@ -201,7 +201,7 @@ void VR::UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&wa
 // What the hand itself is at (not what it only points at): an item, a prop it can carry or push, the prop in the other hand.
 bool VR::PropAtHand(int h)
 {
-    if (!m_Game || (bmvr::StashOn() && HandAtGunMagazine(h)) || HeldPropAtHand(h))
+    if (!m_Game || (bmvr::StashOn() && HandAtGunMagazine(h)) || HeldPropAtHand(h, kGripReach))
         return m_Game != nullptr;
     M34 room;
     if (!HeavyHandRoom(h, room))
@@ -228,7 +228,8 @@ bool VR::PropAtHand(int h)
             if (c.index == index && Len(V3{ c.centre.x, c.centre.y, c.centre.z } - hand) <= c.radius + kGripReach)
                 return true;
     bool at = false;
-    return bmvr::g_HeavyPropsTwoHands && HeavyPropAtHand(h, at) != 0 && at;
+    return bmvr::g_HeavyPropsTwoHands && (index = HeavyPropAtHand(h, at)) != 0 && at
+        && ServerPropBox(m_Game->ServerEntityByIndex(index), box) && Gap(hand, box) <= kGripReach;
 }
 
 // Half-Life: Alyx's rule (user 2026-12-26): grip and trigger both take what the hand is at, and it stays until every button

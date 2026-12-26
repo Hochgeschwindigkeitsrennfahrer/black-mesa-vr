@@ -401,13 +401,18 @@ bool VR::PropTakesSecondHand(int h) const
     return Gap(HeavyToWorld(room).Origin(), box) <= kReach;
 }
 
-bool VR::HeldPropAtHand(int h) const
+bool VR::HeldPropAtHand(int h, float reach) const
 {
     PropBox box;
     M34 room;
+    if (!HeavyHandRoom(h, room))
+        return false;
+    const V3 hand = HeavyToWorld(room).Origin();
     if (H.phase == kHeld && H.hand[1 - h].on)
-        return ServerPropBox(H.server, box) && HeavyHandRoom(h, room) && Gap(HeavyToWorld(room).Origin(), box) <= kReach;
-    return PropTakesSecondHand(h) || PhysicalCarryHandNear(h == 0);
+        return ServerPropBox(H.server, box) && Gap(hand, box) <= reach;
+    if (!PropTakesSecondHand(h) && !PhysicalCarryHandNear(h == 0))
+        return false;
+    return !ServerPropBox(m_Game->ServerEntityByIndex(CarriedNow().index), box) || Gap(hand, box) <= reach;   // no box: a flare
 }
 
 // Both hands had it, `keep` still has: from where it is drawn it comes back to that hand.
