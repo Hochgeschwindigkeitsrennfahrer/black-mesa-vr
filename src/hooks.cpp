@@ -18292,6 +18292,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         if (cmd->command_number)
         {
             m_VR->m_SeenGameplay = true;
+            m_VR->AllowMenuWorldMulticore();
             m_VR->MenuWorldServerTick(m_Game && m_Game->m_EngineClient
                 ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr);
         }

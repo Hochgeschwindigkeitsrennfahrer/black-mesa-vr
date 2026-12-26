@@ -4018,6 +4018,7 @@ void VR::OnLevelInit(const char* newmap)
     m_MenuWorldCameraFrames = 0;
     m_MenuWorldSinceMs = 0;
     m_MenuWorldPropTries = 0;
+    m_MenuWorldQueueAllowed = false;
     if (m_MenuWorld)
     {
         m_GameplayEligible = true;
@@ -7052,6 +7053,9 @@ bool VR::PublishOpenXrHudOverlay(uint32_t frameId)
 
     L4D2VR_PublishOpenXrOverlay(L4D2VR_OPENXR_OVERLAY_HUD, overlay);
     L4D2VR_PublishOpenXrOverlayFrame(frameId);
+    if (m_MenuWorld && !m_OpenXrHudOverlayPublished)
+        Game::logMsg("Main menu in the map: menu layer sent (%.2f m wide at %.2f m, %s)", overlay.widthMeters, overlay.distanceMeters,
+            (overlay.reserved1 & L4D2VR_OPENXR_OVERLAY_FLAG_ANCHOR_POSE) ? "fixed in the room" : "NOT anchored");
     m_OpenXrHudOverlayPublished = true;
     return true;
 }
@@ -14408,6 +14412,23 @@ void VR::AnchorMenuWorld(const QAngle& cameraAngles)
     m_LastGameplayCmdYawValid = false;
     Game::logMsg("Main menu in the map: camera (%.0f %.0f %.0f) yaw %.1f pitch %.1f entity 0x%X, panel yaw %.1f, turn offset %.1f",
         m_SetupOrigin.x, m_SetupOrigin.y, m_SetupOrigin.z, cameraAngles.y, cameraAngles.x, camera, m_MenuPanelTrackYaw, offset);
+}
+
+// Game thread, between frames (CreateMove): the engine turns multicore rendering on when a map is
+// loaded, but leaves it off for a main menu background map, whatever mat_queue_mode says. One core
+// then does the game and both eyes (50 fps instead of 94 at the same spot in the level, 2026-12-26).
+// The engine's own call, once per menu map; it turns it off again itself on the way out.
+void VR::AllowMenuWorldMulticore()
+{
+    if (m_MenuWorldQueueAllowed || !m_MenuWorldAnchored || !m_Game || m_Game->GetMatQueueMode() != 2)
+        return;
+    m_MenuWorldQueueAllowed = true;
+    HMODULE engine = GetModuleHandleA("engine.dll");
+    if (!engine || !BMVR_OFFSET_OK(kEngineAllowQueuedMaterialSystemRva))
+        return;
+    using tAllow = bool(__cdecl*)(bool);
+    const bool before = reinterpret_cast<tAllow>(reinterpret_cast<char*>(engine) + Offsets::kEngineAllowQueuedMaterialSystemRva)(true);
+    Game::logMsg("Main menu in the map: multicore rendering allowed (was %d)", before ? 1 : 0);
 }
 
 void VR::LatchMenuPanelIfNeeded()
@@ -24728,8 +24749,8 @@ bool VR::QueueMcMatFunctor(CFunctor* functor, const char* failTag)
         return false;
     if (m_MenuWorld)
     {
-        // The engine keeps its queue off while the main menu is up, whatever
-        // mat_queue_mode says: everything is then drawn right here in order, and so are
+        // Until AllowMenuWorldMulticore, with MulticoreMode off, or around a load there is
+        // no engine queue here: everything is then drawn right here in order, and so are
         // our steps between the passes. Only Black Mesa's slot is asked; the other one
         // returns something else when there is no queue.
         ICallQueue* menuQueue = nullptr;
