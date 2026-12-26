@@ -2,6 +2,7 @@
 #include "hevr_studio.h"
 #include <cctype>
 #include <functional>
+#include <sstream>
 namespace hevr {
 inline std::string path(std::string s){
     for(char& c:s)if(c=='\\')c='/';
@@ -48,6 +49,35 @@ inline KV resolve(const Fetch& fetch,const std::string& p,int depth=0){
     for(const auto& item:kv.child["insert"].value)base.value.emplace(item);
     for(const auto& item:kv.child["replace"].value)base.value[item.first]=item.second;
     return base;
+}
+// Translate the supported VertexLitGeneric subset into the glove shader.
+inline Surface finishFor(const KV& kv){
+    auto field=[&](const char* name){
+        auto it=kv.value.find(name);
+        return it==kv.value.end()?std::string{}:it->second;
+    };
+    auto number=[&](const char* name,float fallback,float limit){
+        float v;
+        std::istringstream input(field(name));
+        return input>>v && std::isfinite(v)?std::clamp(v,0.f,limit):fallback;
+    };
+    Surface s;
+    if(number("$phong",0,1)>0||field("$phong")=="true"){
+        s.boost=number("$phongboost",1,8);
+        s.exponent=std::max(1.f,number("$phongexponent",16,128));
+    }
+    const auto env=field("$envmap");
+    if(!env.empty()&&env!="0"&&env!="false"){
+        std::string text=field("$envmaptint");
+        const bool bytes=text.find('{')!=std::string::npos;
+        for(char& c:text)if(c=='['||c==']'||c=='{'||c=='}'||c==',')c=' ';
+        std::istringstream rgb(text);
+        for(float& channel:s.tint){
+            float v;
+            channel=rgb>>v&&std::isfinite(v)?std::clamp(v/(bytes?255.f:1.f),0.f,1.f):.15f;
+        }
+    }
+    return s;
 }
 inline bool opaque(const KV& k){
     for(const char* key:{"$translucent","$additive","$alphatest"}){auto it=k.value.find(key);if(it!=k.value.end()&&it->second!="0"&&it->second!="false")return false;}

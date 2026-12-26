@@ -2,6 +2,7 @@
 // Original, bounded studio parser for HEVR. No Source SDK code copied.
 // Stable .8's vr_bm_hands.cpp documents the same on-disk fields.
 #include "hevr_math.h"
+#include "hevr_stains.h"
 #include <cstring>
 #include <map>
 #include <tuple>
@@ -19,11 +20,71 @@ struct Read {
     size_t rel(size_t base,size_t p)const{auto a=u(p);require(base,a);return base+a;}
     std::string str(size_t p)const{require(p,1);std::string s;while(p<d.size()&&d[p]&&s.size()<512)s+=char(d[p++]);if(p>=d.size()||d[p])throw std::runtime_error("unterminated studio string");return s;}
 };
-struct Part { VrHandMeshAsset mesh;std::string material;bool chest=false,arm=false; };
+// A render-only coverage and translation state. It is not read by pose().
+struct CrouchVisual {
+    bool active=false;
+    float depth=0.f, backset=0.f, legs=1.f, torso=1.f;
+    double time=0;
+};
+inline bool crouchVisualEligible(const Input& in){
+    return in.valid&&in.baked&&in.tracking22&&in.grounded&&!in.ladder&&!in.swim&&
+        in.eyeHeightValid&&finite(in.head)&&finite(in.root)&&
+        std::isfinite(in.duckEye)&&in.duckEye>0.f&&std::isfinite(in.viewHeightOffset)&&
+        std::isfinite(in.unitsPerCm)&&in.unitsPerCm>0.f&&std::isfinite(in.seconds)&&
+        (in.motionState==0||(in.motionState>=5&&in.motionState<=12));
+}
+inline float visualDepthTarget(const Input& in){
+    // Use observed Source duck-eye height (not the VR crouch trigger or
+    // calibrated standing percentage). The view-height offset cancels
+    // the same offset included in the world-space tracked eye.
+    return sat(deepCrouchBelow(in)/(30.f*in.unitsPerCm));
+}
+inline CrouchVisual crouchCurve(float depth){
+    depth=sat(depth);
+    // Full rear travel takes 30 cm; leg fade completes at 26.67 cm.
+    // 9/8 normalized fade progression, with smooth endpoints.
+    return {true,depth,.25f*smooth(depth),1.f-smooth(depth*(9.f/8.f)),
+        1.f-smooth(depth*2.5f),0};
+}
+inline void updateCrouchVisual(CrouchVisual& v,const Input& in,bool reset,const Input* raw=nullptr){
+    if(!crouchVisualEligible(in)||!in.chestClearance){v={};return;}
+    const float goal=visualDepthTarget(raw?*raw:in);
+    const float dt=float(std::clamp(in.seconds-v.time,0.,.25));
+    const float depth=reset||!v.active||in.seconds<v.time||in.seconds-v.time>.25?goal:
+        v.depth+std::clamp(goal-v.depth,-dt/.20f,dt/.20f);
+    v=crouchCurve(depth);v.time=in.seconds;
+}
+// A rigid, horizontal offset of the entire lower mesh batch. All skin
+// influences receive the same translation, so bone lengths and Z are exact.
+inline void shiftedLegPalette(const std::vector<VrHandMatrixRows3x4>& original,
+        std::vector<VrHandMatrixRows3x4>& out,const Rig& r,const CrouchVisual& v,V forward,float scale){
+    out=original;
+    const float length=.5f*(len(r.local[r.calf[0]].p)+len(r.local[r.foot[0]].p)+
+        len(r.local[r.calf[1]].p)+len(r.local[r.foot[1]].p));
+    const V shift=unit(xy(forward),{1,0,0})*(-v.backset*length*scale);
+    for(auto& row:out){row.v[3]+=shift.x;row.v[7]+=shift.y;}
+}
+enum class CrouchRegion { Torso, Legs, Arms };
+struct Part { VrHandMeshAsset mesh;std::string material;bool chest=false,arm=false; Surface finish{}; CrouchRegion region=CrouchRegion::Torso; };
 struct Body { std::vector<Part> parts; Rig rig;std::vector<std::string> dirs;std::string model;size_t multi=0; };
 inline bool hideBone(std::string n){n=lower(n);return n.find("head")!=std::string::npos||n.find("neck")!=std::string::npos||n.find("finger")!=std::string::npos||n.find("_hand")!=std::string::npos||n.find("wrist")!=std::string::npos||n.find("eye")!=std::string::npos||n.find("jaw")!=std::string::npos;}
 inline bool armBone(std::string n){n=lower(n);return n.find("upperarm")!=std::string::npos||n.find("forearm")!=std::string::npos;}
 inline bool chestBone(std::string n){n=lower(n);return n.find("spine")!=std::string::npos||n.find("clavicle")!=std::string::npos;}
+// Separate the new deep-clearance region from the older chest-only mask.
+// A sleeve-border triangle is retained with the arms; pelvis/thigh seams
+// stay with the compressed legs. This is classification, not a new mesh.
+inline CrouchRegion crouchRegion(const Rig& r,int a,int b,int c){
+    int legs=0;
+    for(int j:{a,b,c}){
+        if(descendant(r,j,r.upper[0])||descendant(r,j,r.upper[1]))return CrouchRegion::Arms;
+        if(j==r.pelvis||descendant(r,j,r.thigh[0])||descendant(r,j,r.thigh[1]))++legs;
+    }
+    return legs>=2?CrouchRegion::Legs:CrouchRegion::Torso;
+}
+inline float crouchOpacity(const CrouchVisual& v,CrouchRegion region){
+    if(!v.active||region==CrouchRegion::Arms)return 1.f;
+    return region==CrouchRegion::Legs?v.legs:v.torso;
+}
 inline bool weights(VrHandVertex& v,size_t n){
     float sum=0;for(int i=0;i<4;++i){if(!std::isfinite(v.weights[i])||v.weights[i]<0||v.joints[i]>=n)return false;sum+=v.weights[i];}
     if(sum<.001f||!std::isfinite(sum))return false;
@@ -84,7 +145,7 @@ inline bool parseStudio(const Bytes& mdl,const Bytes& vvd,const Bytes& vtx,Body&
         }
         // Per material and upper chest region. A triangle with any dominant
         // head/hand vertex is omitted; retained vertices preserve 3 influences.
-        std::map<std::tuple<size_t,bool,bool>,size_t> batches;
+        std::map<std::tuple<size_t,bool,bool,CrouchRegion>,size_t> batches;
         std::vector<std::map<size_t,uint16_t>> remaps;
         size_t tris=0; float sole=std::numeric_limits<float>::max();
         auto tri=[&](size_t mat,size_t a,size_t b,size_t c){
@@ -92,10 +153,12 @@ inline bool parseStudio(const Bytes& mdl,const Bytes& vvd,const Bytes& vtx,Body&
             if(a==b||b==c||a==c||hidden[a]||hidden[b]||hidden[c])return;
             bool chest=chestBone(skeleton.jointNames[dominant[a]])&&chestBone(skeleton.jointNames[dominant[b]])&&chestBone(skeleton.jointNames[dominant[c]]);
             bool arm=armBone(skeleton.jointNames[dominant[a]])&&armBone(skeleton.jointNames[dominant[b]])&&armBone(skeleton.jointNames[dominant[c]]);
-            auto key=std::make_tuple(mat,chest,arm);auto it=batches.find(key);
+            const CrouchRegion region=crouchRegion(out.rig,dominant[a],dominant[b],dominant[c]);
+            auto key=std::make_tuple(mat,chest,arm,region);auto it=batches.find(key);
             if(it==batches.end()){
-                if(out.parts.size()>=32)throw std::runtime_error("too many material batches");
-                size_t id=out.parts.size();batches[key]=id;out.parts.push_back({skeleton,names[mat],chest,arm});remaps.emplace_back();it=batches.find(key);
+                if(out.parts.size()>=52) // the renderer's mesh slots (m_Meshes)
+                    throw std::runtime_error("too many material batches");
+                size_t id=out.parts.size();batches[key]=id;out.parts.push_back({skeleton,names[mat],chest,arm,{},region});remaps.emplace_back();it=batches.find(key);
             }
             size_t idx=it->second;auto& batch=out.parts[idx].mesh;auto& map=remaps[idx];
             for(size_t j:{a,b,c}){auto old=map.find(j);if(old==map.end()){

@@ -196,12 +196,13 @@ namespace bmvr
     bool g_HideViewmodelArms = true;
     bool g_VrHandsGlovesEnabled = true;
     float g_HevrSuitModel = 0.f;       // 0 = Gordon's suit, 1 = the multiplayer one
-    bool g_HevrBank = false;
+    bool g_HevrBank = true;            // legs from the game's own player animations; off = the solver's own steps
     bool g_HevrBodyTracking = true;    // only with g_HevrNativeBody; off = the body hangs on the hull, which roomscale walks about
     bool g_HevrStretch = false;
     bool g_HevrTiptoe = false;
     bool g_HevrNeutral = false;
     bool g_HevrStains = false;
+    bool g_HevrGibs = false, g_HevrGibDiagnostics = false;
     bool g_HevrNativeBody = false;
     bool g_HevrAdaptiveReach = false, g_HevrShowChestInAir = false, g_HevrRefineBend = false;
     bool g_HevrLegacyWalking = true, g_HevrLegacyCrouch = true;
@@ -1430,6 +1431,8 @@ namespace bmvr
             else if (std::strcmp(n, "HevrStretch") == 0) g_HevrStretch = !std::strcmp(val,"true") || !std::strcmp(val,"1");
             else if (std::strcmp(n, "HevrTiptoe") == 0) g_HevrTiptoe = !std::strcmp(val,"true") || !std::strcmp(val,"1");
             else if (std::strcmp(n, "HevrNeutral") == 0) g_HevrNeutral = !std::strcmp(val,"true") || !std::strcmp(val,"1");
+            else if (std::strcmp(n, "HevrGibs") == 0) g_HevrGibs = !std::strcmp(val,"true") || !std::strcmp(val,"1");
+            else if (std::strcmp(n, "HevrGibDiagnostics") == 0) g_HevrGibDiagnostics = !std::strcmp(val,"true") || !std::strcmp(val,"1");
             else if (std::strcmp(n, "HevrStains") == 0) g_HevrStains = !std::strcmp(val,"true") || !std::strcmp(val,"1");
             else if (std::strcmp(n, "HevrRefineBend") == 0)
                 g_HevrRefineBend = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);

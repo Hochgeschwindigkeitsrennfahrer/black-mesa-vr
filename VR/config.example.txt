@@ -237,9 +237,9 @@
 # HevrLadderClearance=true
 # Debug > Haptics, body > HEVR PLAYER BODY (developer rows) has most of these, live.
 # The body follows the headset (needed for roomscale); false = it hangs on the game's player box.
-# Set HevrBank=true only with a locally generated VR/HEVR87.bin (Dev Lab 8.7).
+# HevrBank: legs use the game's own player animations; false = computed footsteps.
 # HevrBodyTracking=true
-# HevrBank=false
+# HevrBank=true
 # HevrStretch=false
 # HevrTiptoe=false
 # The suit: 0 = Gordon's, 1 = the multiplayer one. The body follows the headset and HeightOffset by itself.
@@ -247,6 +247,9 @@
 # HevrNeutral=false
 # Glove events require WetBlood. Acid uses the HUD damage message.
 # HevrStains=false
+# Experimental gib preflight only: stock physics factory not yet verified.
+# HevrGibs=false
+# HevrGibDiagnostics=false
 # Optional refinements.
 # HevrAdaptiveReach=false
 # HevrShowChestInAir=false

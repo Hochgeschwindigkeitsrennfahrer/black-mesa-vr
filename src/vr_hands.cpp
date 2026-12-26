@@ -4006,7 +4006,8 @@ bool BmVrGloves::DrawForEye(
         const Vector bodyPoint(bodyInput.head.x, bodyInput.head.y, bodyInput.head.z);
         const Vector rgb = stereoEye == 1 ? SamplePalmSceneLight(bodyPoint, exposure) : Vector(1,1,1);
         m_Impl->nativeBody.draw(device, stereoEye, bodyInput, bodySceneDepth,
-            VrHandMath::Multiply(projection, camera), eyeOrigin, rgb, exposure);
+            VrHandMath::Multiply(projection, camera), eyeOrigin, rgb, exposure,
+            (g_Game && g_Game->m_VR) ? g_Game->m_VR->SceneCubemap() : nullptr);
     }
     if (drew && !m_Impl->loggedReady)
     {

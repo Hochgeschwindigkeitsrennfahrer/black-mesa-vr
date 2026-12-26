@@ -545,17 +545,17 @@ namespace
             { "Gun feel", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "gunfeel" },
             { "Recoil", RowKind::Toggle, "VrRecoil", &bmvr::g_VrRecoil, nullptr, 0, 0, 0, nullptr },
             // Wrist HUD (user 2026-12-11: own section, one style on top like Gunplay style).
-            // HUD style (StyleSets "hudstyle"): Standard / Compact set health size, ammo
-            // layout + size and leading zeros; a change shows Custom. Config keys kept
+            // HUD style (StyleSets "hudstyle"): Standard / Compact / Wrists set health size,
+            // ammo layout + size, leading zeros and the HUD inside the wrists; a change shows Custom. Config keys kept
             // (HandHudSize = Health HUD size). Placement rows Up..Roll are developer rows.
             { "HUD", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Health/ammo on the hands", RowKind::Toggle, "VrHandHud", &bmvr::g_HandHud, nullptr, 0, 0, 0, nullptr },
+            { "HUD style", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudstyle" },
             // Health, armor, air and hazards at the end of the off hand's wrist; the ammo at the gun hand's,
-            // not beside the gun (user 2026-12-25).
+            // not beside the gun (user 2026-12-25). On through HUD style "Wrists"; these three are developer rows (IsDevRow).
             { "HUD inside the wrists", RowKind::Toggle, "VrWristHud", &bmvr::g_VrWristHud, nullptr, 0, 0, 0, nullptr },
             { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 4.f, "Oval|Arcs|Arcs: double|Arcs: blocks|Numbers only" },
             { "Wrist HUD numbers stay level", RowKind::Toggle, "VrWristHudLevel", &bmvr::g_VrWristHudLevel, nullptr, 0, 0, 0, nullptr },
-            { "HUD style", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudstyle" },
             // Health HUD placement presets (rows Up..Roll below): On top / Back of hand / Palm.
             { "Health HUD placement", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudspot" },
             { "Health HUD size", RowKind::Number, "HandHudSize", nullptr, &bmvr::g_HandHudSize, 0.25f, 1.f, 6.f, "%.2f" },
@@ -1311,8 +1311,8 @@ namespace
             { "HEVR: hide chest when crouched", RowKind::Toggle, "HevrChestClearance", &bmvr::g_HevrChestClearance, nullptr, 0, 0, 0, nullptr },
             { "HEVR: chest in the air", RowKind::Toggle, "HevrShowChestInAir", &bmvr::g_HevrShowChestInAir, nullptr, 0, 0, 0, nullptr },
             { "HEVR: the game's walk animation", RowKind::Toggle, "HevrLegacyWalking", &bmvr::g_HevrLegacyWalking, nullptr, 0, 0, 0, nullptr },
-            { "HEVR: walk file VR/HEVR87.bin", RowKind::Toggle, "HevrBank", &bmvr::g_HevrBank, nullptr, 0, 0, 0, nullptr },
-            { "HEVR: tiptoe (walk file)", RowKind::Toggle, "HevrTiptoe", &bmvr::g_HevrTiptoe, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: native stock motion", RowKind::Toggle, "HevrBank", &bmvr::g_HevrBank, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: tiptoe (stock motion)", RowKind::Toggle, "HevrTiptoe", &bmvr::g_HevrTiptoe, nullptr, 0, 0, 0, nullptr },
             { "HEVR: blood and acid stains", RowKind::Toggle, "HevrStains", &bmvr::g_HevrStains, nullptr, 0, 0, 0, nullptr },
             // Report 2026-12-06 (roomscale sluggish/nauseating vs HL2VR): off = old follow.
             { "ROOMSCALE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -1350,6 +1350,7 @@ namespace
             "PickupCarryGlow",   // user 2026-12-15: not for players
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
+            "VrWristHud", "VrWristHudLook", "VrWristHudLevel",   // players: HUD style "Wrists" (user 2026-12-26)
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
@@ -2193,7 +2194,8 @@ namespace
     // help; Simulation = every manual step (default, user 2026-12-08).
     // HUD style (user 2026-12-11): Standard = the built-in HUD, Compact = the
     // user's headset tuning (smaller ammo panels close to the gun, health 1.25,
-    // no leading zeros). Health placement stays its own preset row.
+    // no leading zeros), Wrists = the HUD inside the wrists (user 2026-12-26; its ammo rows
+    // are for weapons without a hand, its look is not covered). Health placement stays its own preset row.
     bool WriteConfigValues(const std::vector<std::pair<std::string, std::string>>& kv,
         const std::vector<std::string>& drop);
     struct StyleField { const char* key; bool* b; float* f; };
@@ -2318,13 +2320,15 @@ namespace
               { { "HandHudSize", nullptr, &bmvr::g_HandHudSize },
                 { "AmmoHudLayout", nullptr, &bmvr::g_AmmoHudLayout },
                 { "AmmoHudScale", nullptr, &bmvr::g_AmmoHudScale },
-                { "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros } },
+                { "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros },
+                { "VrWristHud", &bmvr::g_VrWristHud, nullptr } },
               // Retro (= Standard + weapon menu tape) removed 2026-12-15 (user: a look is not a HUD
               // placement); the tape look is the WEAPON MENU row "Weapon menu animations". A kept
               // Custom copy's WeaponMenuTapeFx is skipped (unknown key).
-              //              health  ammo layout  ammo size  leading zeros
-              { { "Standard", { 2.5f, 0.f, 1.f, 0.f } },
-                { "Compact",  { 1.25f, 1.f, 1.f, 2.f } } },
+              //              health  ammo layout  ammo size  leading zeros  wrists
+              { { "Standard", { 2.5f, 0.f, 1.f, 0.f, 0.f } },
+                { "Compact",  { 1.25f, 1.f, 1.f, 2.f, 0.f } },
+                { "Wrists",   { -1.f, 1.f, 1.f, 2.f, 1.f } } },
               0, &bmvr::g_HudPresetCustom, "HudPresetCustom" },
         };
         return sets;
@@ -2377,6 +2381,9 @@ namespace
     {
         int n = 0;
         size_t p = 0;
+        // A HUD copy from before "Wrists" has no VrWristHud: it was made with the HUD on the hands.
+        if (std::strcmp(s.id, "hudstyle") == 0 && !saved.empty())
+            bmvr::g_VrWristHud = false;
         while (p < saved.size())
         {
             size_t e = saved.find(',', p);

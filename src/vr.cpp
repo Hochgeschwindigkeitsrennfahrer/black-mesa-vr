@@ -1,4 +1,5 @@
 #include "vr.h"
+#include "hevr_gibs.h"
 #include "vr_bm_hands.h"
 #include "vr_engine_offhand.h"
 #include "bmvr_session_log.h"
@@ -4005,6 +4006,7 @@ void VR::PollMapFromEngine()
 
 void VR::OnLevelInit(const char* newmap)
 {
+    hevr::deathGibs.reset();
     m_CurrentMapName = newmap ? newmap : "";
     Hooks::ForgetViewmodelStudioHdr();
     g_EyeRtReset = true;   // RTs may be recreated with the map: drop the per-eye copies (SkyWaterPerEye)
@@ -4261,6 +4263,7 @@ void VR::TickPhaseDump()
 
 void VR::OnLevelShutdown()
 {
+    hevr::deathGibs.reset();
     RestoreGodRaySamples();
     m_GameplayEligible = false;
     bmvr::SetGameplayWorldRts(false);
@@ -11092,6 +11095,11 @@ float VR::PhysicalCrouchViewOffset(float eyeZ)
     // Standing eye height (BM: 64), learnt while nothing asks for a duck.
     if (onGround && !ducked && !c.active && !c.otherDuck && eye > 40.f && eye < 80.f)
         c.standEye = eye;
+    if (onGround && ducked && eye >= 18.f && eye <= 35.f)
+    {
+        c.duckEye = c.duckEyeLearned ? std::min(c.duckEye, eye) : eye;
+        c.duckEyeLearned = true;
+    }
     float target = 0.f;
     if (c.owned)
     {
@@ -16730,6 +16738,10 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
                 Vector engineEye{};
                 if (m_Game->LocalPlayerEyePosition(engineEye))
                 {
+                    b.standEye=m_CrouchView.standEye;
+                    b.duckEye=m_CrouchView.duckEye;
+                    b.viewHeightOffset=s.track.heightUnits;
+                    b.buttonDuck=m_CrouchView.otherDuck||!m_CrouchView.owned;
                     b.eyeHeight=engineEye.z-origin.z;
                     b.eyeHeightValid=std::isfinite(b.eyeHeight)&&b.eyeHeight>=8.f&&b.eyeHeight<=100.f;
                 }
@@ -16738,6 +16750,8 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
                 if (s.track.valid && s.track.originLatched && m_VRScale>0.f)
                 {
                     b.physicalDropCm=(s.track.zero.z-s.track.hmdPos.z)/m_VRScale*100.f;
+                    b.calibratedCm=std::clamp(s.track.zero.z/m_VRScale*100.f,100.f,230.f);
+                    b.unitsPerCm=m_VRScale*.01f;
                     b.crouchThresholdCm=bmvr::g_PhysicalCrouchDropCm;
                     b.physicalDropValid=std::isfinite(b.physicalDropCm);
                 }
@@ -16794,6 +16808,22 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
             }
         }
     }
+    // Diagnostic preflight; actual entity creation is intentionally not called
+    // without a checked server factory. Preserve the last live rendered pose.
+    static bool gibWasEnabled=false;
+    const bool gibEnabled=bmvr::g_HevrNativeBody&&bmvr::g_HevrGibs;
+    if(gibEnabled){
+        if(!gibWasEnabled)Game::logMsg("HEVR gibs: stock physics factory unavailable; no entities will be spawned");
+        hevr::GibPlan plan;
+        s.nativeBody.gibEpoch=hevr::deathGibs.observe(m_GameplayEligible&&m_VrPhase==VrPhase::Gameplay&&!IsMenuUp(),
+            s.hudOk,s.hud[0],s.nativeBody.valid,GetTickCount64(),plan);
+        if(bmvr::g_HevrGibDiagnostics&&plan.pose.family!=hevr::GibFamily::None){
+            const auto& p=plan.pose;
+            Game::logMsg("HEVR gib preflight: %s lethal damage candidate 0x%08x, head %.1f %.1f %.1f, pelvis %.1f %.1f %.1f; stock physics factory not implemented",
+                hevr::gibModel(p.family,0).c_str(),plan.damage,p.head.x,p.head.y,p.head.z,p.origin.x,p.origin.y,p.origin.z);
+        }
+    }else if(gibWasEnabled)hevr::deathGibs.reset();
+    gibWasEnabled=gibEnabled;
     if (bmvr::g_HevrNativeBody && m_GameplayEligible && !s.nativeBody.valid)
     {
         static bool warned = false;

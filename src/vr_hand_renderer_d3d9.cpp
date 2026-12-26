@@ -101,7 +101,9 @@ namespace
         device->SetIndices(nullptr);
         static const float kZero[4 * (kBoneConstantStart + kMaxShaderBones * 3)]{};
         device->SetVertexShaderConstantF(0, kZero, kBoneConstantStart + kMaxShaderBones * 3);
-        device->SetPixelShaderConstantF(0, kZero, 6);
+        // c0..c7: c6 = the reload guide's outside dim, c7 = body tint and fade. One left out
+        // stays set in the game's own shaders.
+        device->SetPixelShaderConstantF(0, kZero, 8);
         D3DVIEWPORT9 vp{};
         vp.Width = 1;
         vp.Height = 1;
@@ -218,6 +220,7 @@ float4 gSceneLightRgb : register(c0);
 float4 gEyePosition : register(c1);
 float4 gLightDirectionAmbient : register(c2);
 float4 gEnvAmount : register(c3);
+float4 gBodyTint : register(c7);
 
 float4 gFace : register(c4);
 
@@ -231,6 +234,11 @@ struct PS_INPUT
 
 float4 main(PS_INPUT input) : COLOR0
 {
+    // UV-stable coverage: identical on both eyes, retains opaque depth.
+    if(gBodyTint.w < 0.999) {
+        float noise=frac(dot(floor(input.uv*1024.0),float2(0.75487766,0.56984029)));
+        clip(gBodyTint.w-noise);
+    }
     float4 color = tex2D(gTexture, input.uv);
     #ifdef HEVR_COAT
     if(gStain.x>0.0){
@@ -284,6 +292,11 @@ float4 main(PS_INPUT input) : COLOR0
     float envDim = lerp(0.55, 1.0, saturate(exposure * 1.8));
     spec += envCol * saturate(metalFresnel) * (0.85 * metal) * envDim;
 
+    if (gEnvAmount.w > 0.5) {
+        float shine = pow(saturate(dot(N,H)), max(1.0, gEnvAmount.z));
+        spec = scene * shine * rubberFresnel * gEnvAmount.y
+             + cubeSample * gBodyTint.rgb * gEnvAmount.x * envDim;
+    }
     return float4(saturate(lit + spec), 1.0);
 }
 )HLSL";
@@ -1062,6 +1075,10 @@ bool VrHandRendererD3D9::Draw(
     const float hevOrangeMetal =
         asset.sourcePath.find("hev_glove") != std::string::npos ? 1.0f : 0.0f;
     const float lightConst[4] = { 0.35f, -0.45f, -0.82f, hevOrangeMetal };
+    const bool bodySurface = asset.sourcePath.rfind("hevr_native:",0)==0;
+    const auto& finish = hevr::surface;
+    const float tint[4]={finish.tint[0],finish.tint[1],finish.tint[2],bodySurface?hevr::bodyOpacity:1.f};
+    const float bodyAmt[4]={envCubemap?1.f:0.f,finish.boost,finish.exponent,1.f};
     const float envAmt[4] = { (envCubemap && hevOrangeMetal > 0.5f) ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
     device->SetRenderState(D3DRS_ZENABLE, overlayNoDepth ? FALSE : TRUE);
     // The final color pass must write depth as well. Otherwise every triangle of the
@@ -1170,7 +1187,8 @@ bool VrHandRendererD3D9::Draw(
     device->SetPixelShaderConstantF(0, sceneConst, 1);
     device->SetPixelShaderConstantF(1, eyeConst, 1);
     device->SetPixelShaderConstantF(2, lightConst, 1);
-    device->SetPixelShaderConstantF(3, envAmt, 1);
+    device->SetPixelShaderConstantF(3, bodySurface && hevr::bodyMaterialEffects ? bodyAmt : envAmt, 1);
+    device->SetPixelShaderConstantF(7, tint, 1);
     // Glove inside dark (back faces); not for standalone meshes. Front faces
     // have VFACE > 0 with these meshes' winding (BMVR_TEST_HAND_FACE=-1/0
     // flips / disables, for checking).

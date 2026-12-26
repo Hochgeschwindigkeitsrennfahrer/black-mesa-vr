@@ -92,7 +92,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   or lags behind in heavy scenes or fast moves.
 - **Health, suit and ammo on your hands**, an ammo counter on the weapon (with health next to it while both hands hold
   the gun), and a **short red flash over the view when
-  you get hit**. HUD style **Standard** or **Compact**, sizes and placement: Hands & Weapons > HUD.
+  you get hit**. HUD style **Standard**, **Compact** or **Wrists** (inside your wrists), sizes and placement: Hands & Weapons > HUD.
 - **Usage hints:** a small hologram by your hand the first times something is not plain to see (which button drops the
   magazine, where the ammo is, how to flick the revolver shut, a mounted gun), with a line to a see-through model of
   your own controller and the button to press on it. It goes once you have done the step. General tab > Usage hints.
