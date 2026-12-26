@@ -449,6 +449,8 @@ namespace bmvr
               Kind::Float, 0.f, 1000.f, nullptr, &g_WaterReflectWorldAboveM },
             { "bmvr_water_bubbles_max", "VR: bubbles rising in water thin out from a third of this many metres on and are not drawn beyond it (0 = off: all, at any distance)",
               Kind::Float, 0.f, 1000.f, nullptr, &g_WaterBubblesMaxM },
+            { "bmvr_headphone_mix", "VR: sounds are panned for headphones, both ears hear every sound (0 = as the game: for two desktop speakers, one ear silent from 45 degrees off centre)",
+              Kind::Bool, 0.f, 1.f, &g_HeadphoneMix, nullptr },
             { "bmvr_screenspace_model_fix", "VR: screen-space quads (underwater warp, post passes, lens flares) are drawn with an identity model matrix, whatever an earlier draw left (0 = stock: inherit it)",
               Kind::Bool, 0.f, 1.f, &g_ScreenSpaceModelFix, nullptr },
             { "bmvr_glass_mirror_fix", "VR: reflective glass (any plane, e.g. tram windows) reads each eye's reflection from the matching part of the window (0 = old: only mirror floors did; glass reflections doubled and slid with the head)",

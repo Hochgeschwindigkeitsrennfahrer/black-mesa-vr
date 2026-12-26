@@ -3477,6 +3477,65 @@ static void InstallSoundListenerHmd()
     Game::logMsg("Sound listener: SetAudioState hook %s", ok ? "on" : "FAILED");
 }
 
+// Sound mix for headphones (HeadphoneMix). The engine pans for the speakers DirectSound reports,
+// and headsets mostly come up as plain "stereo speakers" (windows_speaker_config 4). That mode has
+// its speakers 45 degrees off centre and fades each one out over 90 degrees, so from 45 to 135
+// degrees off centre one ear gets nothing. Its headphone mode fades over 180 degrees. In VR that
+// mode is used, through a stand-in for the device (the function reads only the flags at +4..+6), so
+// the player's own speaker setting, which the game saves, stays as it is. Surround output is left alone.
+namespace
+{
+    using SpatializeChannelFn = void(__thiscall*)(void* self, int* volumes, int master, const Vector& dir, float gain, float mono);
+    SpatializeChannelFn g_OrigSpatializeChannel = nullptr;
+
+    // Headphone mode still leaves the far ear silent at exactly 90 degrees, where a real head lets
+    // sound around it: this much of the difference between the ears is added to the softer one (-14 dB there).
+    constexpr float kFarEarShare = 0.2f;
+
+    void __fastcall SpatializeChannelHook(void* self, void* edx, int* volumes, int master, const Vector& dir, float gain, float mono)
+    {
+        (void)edx;
+        VR* vr = Hooks::m_VR;
+        const auto* flags = static_cast<const unsigned char*>(self);
+        if (!bmvr::g_HeadphoneMix || !vr || !vr->m_IsVREnabled || flags[4] != 0)
+        {
+            g_OrigSpatializeChannel(self, volumes, master, dir, gain, mono);
+            return;
+        }
+        unsigned char headphones[16] = {};
+        headphones[6] = 1;
+        g_OrigSpatializeChannel(headphones, volumes, master, dir, gain, mono);
+        int& soft = volumes[0] < volumes[1] ? volumes[0] : volumes[1];
+        const int loud = volumes[0] < volumes[1] ? volumes[1] : volumes[0];
+        soft += static_cast<int>(static_cast<float>(loud - soft) * kFarEarShare);
+        static std::atomic<bool> s_logged{ false };
+        if (loud > 0 && !s_logged.exchange(true))
+            Game::logMsg("Sound mix: panned for headphones (the game: %s); first sound left %d right %d",
+                flags[6] ? "headphones" : "stereo speakers", volumes[0], volumes[1]);
+    }
+}
+
+static void InstallHeadphoneMix()
+{
+    const auto engine = reinterpret_cast<uintptr_t>(GetModuleHandleA("engine.dll"));
+    if (!engine)
+        return;
+    // push ebp; mov ebp,esp; sub esp,3Ch; movss xmm0,[0.0]; lea eax,[ebp-30h]; push esi;
+    // mov esi,[ebp+8]; push edi; push eax; push [ebp+10h]; mov edi,ecx
+    static const unsigned char kHead[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x3C, 0xF3, 0x0F, 0x10, 0x05 };
+    static const unsigned char kTail[] = { 0x8D, 0x45, 0xD0, 0x56, 0x8B, 0x75, 0x08, 0x57, 0x50, 0xFF, 0x75, 0x10, 0x8B, 0xF9 };
+    auto* fn = reinterpret_cast<unsigned char*>(engine + Offsets::kEngineSpatializeChannelRva);
+    if (std::memcmp(fn, kHead, sizeof(kHead)) != 0 || std::memcmp(fn + sizeof(kHead) + 4, kTail, sizeof(kTail)) != 0)
+    {
+        Game::logMsg("Sound mix: SpatializeChannel MISMATCH (not hooked; panned for desktop speakers)");
+        Game::noteMissingOffset("Sound mix for headphones");
+        return;
+    }
+    const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&SpatializeChannelHook), &g_OrigSpatializeChannel,
+        "Sound mix for headphones");
+    Game::logMsg("Sound mix: hook %s, headphone panning %s", ok ? "on" : "FAILED", bmvr::g_HeadphoneMix ? "on" : "off");
+}
+
 // Black Mesa shotgun handle + ejection-port slide onto the bolt bone as the
 // model's GPU meshes are built (src/vr_shotgun_bolt_patch.h): one-time, per
 // model load. The pump code slides bone_breach (WeaponDef boltRider).
@@ -4259,6 +4318,7 @@ static void InstallPixelVisPerEye()
     InstallPixelVisStats(client);
     InstallParticleLevel(client);
     InstallSoundListenerHmd();
+    InstallHeadphoneMix();
     InstallTranslucentPassHooks(client);
     InstallRefractiveGlassHook(client);
     InstallRenderLightShadowHook(client);
