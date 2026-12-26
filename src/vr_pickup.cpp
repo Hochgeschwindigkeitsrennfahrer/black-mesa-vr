@@ -894,14 +894,21 @@ VR::StashPlace VR::ItemStashPlace(int index) const
     return ammo && AmmoZoneName() ? StashPlace::Pouch : StashPlace::None;
 }
 
-bool VR::HandAtStashPlace(int h, StashPlace place) const
+bool VR::ItemWanted(int index) const
+{
+    void* ent = index > 0 && m_Game ? m_Game->ServerEntityByIndex(index) : nullptr;
+    const void* map = ent ? DataMapOf(ent) : nullptr;
+    return map && PickupWouldTake(ent, FindField(map, "m_pfnTouch", kFieldFunction));
+}
+
+bool VR::HandAtStashPlace(int h, StashPlace place, bool well) const
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     const Vector& at = h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
     if (place == StashPlace::Pouch)
     {
         for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
-            if (std::lround(bmvr::g_GestureLeft[z]) == bmvr::kGestureAmmo && PointInSlotZone(at, z, true, 0.04f))
+            if (std::lround(bmvr::g_GestureLeft[z]) == bmvr::kGestureAmmo && PointInSlotZone(at, z, true, well ? 0.f : 0.04f))
                 return true;
         return false;
     }
@@ -910,7 +917,8 @@ bool VR::HandAtStashPlace(int h, StashPlace place) const
     // The breast plate, from the eyes (ZoneCoords): the hand has a kit up to 35 cm long in front of it.
     float along = 0.f, lateral = 0.f, height = 0.f;
     ZoneCoords(at, along, lateral, height);
-    return along > -0.20f && along < 0.24f && std::fabs(lateral) < 0.22f && height > -0.58f && height < -0.16f;
+    const float in = well ? 0.04f : 0.f;
+    return along > -0.20f && along < 0.24f - in && std::fabs(lateral) < 0.22f - in && height > -0.58f + in && height < -0.16f - in;
 }
 
 bool VR::IsStashItem(void* server) const
@@ -1000,9 +1008,9 @@ bool VR::StashOnUsePress(int h)
     m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
     EndPickupGlowNow(s);
     if (place == StashPlace::Chest)
-        ShowUsageHint(UsageHint::StashHealth, "LET GO AT YOUR CHEST");
+        ShowUsageHint(UsageHint::StashHealth, "PUT AWAY AT YOUR CHEST");
     else if (place == StashPlace::Pouch)
-        ShowAmmoZoneHint(UsageHint::StashAmmo, "LET GO");
+        ShowAmmoZoneHint(UsageHint::StashAmmo, "PUT AWAY");
     return true;
 }
 
@@ -1168,7 +1176,7 @@ void VR::StashServerTick(void* player)
         if (m_Game->GetClientEntity(m_StashWait) && TakeItemInHand(m_StashPullHand, m_StashWait))
         {
             m_StashWait = 0;
-            ShowAmmoZoneHint(UsageHint::StashAmmo, "LET GO");
+            ShowAmmoZoneHint(UsageHint::StashAmmo, "PUT AWAY");
         }
         else if (now - m_StashPullT > 500.0)
         {

@@ -53,6 +53,7 @@ namespace
         double openT = 0.0;      // its grip opened
         bool item = false;       // an item on its way to its place on the body (vr_pickup.cpp)
         bool atPlace = false;    // ... and there now
+        bool away = false;       // ... was not there since it was taken
         int held = -1;           // the hand it was in last time
         // Its hand's last places (tracking space) by the runtime's pose time, for the throw.
         static constexpr int kN = 32;
@@ -136,7 +137,7 @@ bool VR::TakeItemInHand(int h, int index)
         return false;
     S.n = 0;
     S.item = true;
-    S.atPlace = false;
+    S.atPlace = S.away = false;
     S.held = h;
     S.openT = S.passT = S.waitUntil = 0.0;
     S.tries = 0;
@@ -349,10 +350,26 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
         else if (S.item)
         {
             use[held] = false;   // never the game's own carry
-            const bool there = HandAtStashPlace(held, ItemStashPlace(SecondNow().index));
+            const int index = SecondNow().index;
+            const StashPlace place = ItemStashPlace(index);
+            const bool there = HandAtStashPlace(held, place);
             if (there && !S.atPlace)
                 Buzz(bmvr::haptics::Ev::Hover, held == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
             S.atPlace = there;
+            S.away = S.away || !there;
+            // Brought there it goes in by itself, as a magazine into a gun (user 2026-12-26). Not one picked up right there, nor
+            // one the player has no room for: those stay in the hand.
+            if (S.away && HandAtStashPlace(held, place, true) && ItemWanted(index))
+            {
+                void* player = m_Game->m_EngineClient ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
+                SecondCarryLetGo(player, nullptr, "put away by itself");
+                StashPutAway(held, index);
+                S.held = -1;
+                S.mute[held] = true;
+                // The grip is still closed, in the ammo pouch: no magazine for the gun out of the same squeeze.
+                if ((held == 0) != bmvr::g_LeftHanded)
+                    MagReload::g_SqueezeSpent.store(true, std::memory_order_relaxed);
+            }
         }
         else
         {
