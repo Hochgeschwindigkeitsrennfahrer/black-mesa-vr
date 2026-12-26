@@ -509,6 +509,7 @@ namespace bmvr
     bool g_SprintToggle = true;
     bool g_VrSettingsPause = true;
     bool g_VrWelcomeSeen = false;
+    std::string g_SetupSeen;
     bool g_HideHandsWithoutSuit = true;
     bool g_ScopeUsesHmdAim = true;
     float g_ScopeZoomFovScale = 0.28f;
@@ -905,6 +906,7 @@ namespace bmvr
     float g_MenuPanelScale = 0.70f;
     float g_MenuBackgroundSize = 2.f;   // 2x (user 2026-12-08)
     float g_MenuBackdropOpacity = 0.3f; // user 2026-12-08
+    bool g_MenuInMap = true;            // on by default: user 2026-12-26
     float g_MenuForwardMeters = 1.7f;   // user 2026-12-08 (was 1.4)
     float g_MenuWidthMeters = 1.6f;
     float g_MenuHeightOffsetMeters = -0.02f;
@@ -1515,6 +1517,8 @@ namespace bmvr
                 g_GunAutoPose = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "MenuBackgroundSize") == 0)
                 g_MenuBackgroundSize = static_cast<float>(std::clamp(atoi(val), 0, 3));
+            else if (std::strcmp(n, "MenuInMap") == 0)
+                g_MenuInMap = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuBackdropOpacity") == 0)
                 g_MenuBackdropOpacity = std::clamp(static_cast<float>(atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "AimMarker") == 0)
@@ -1608,6 +1612,8 @@ namespace bmvr
                 g_VrSettingsPause = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWelcomeSeen") == 0)
                 g_VrWelcomeSeen = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SetupSeen") == 0)
+                g_SetupSeen = val;
             else if (std::strcmp(n, "VrShootFromMuzzle") == 0)
                 g_VrShootFromMuzzle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ShoulderGestures") == 0)

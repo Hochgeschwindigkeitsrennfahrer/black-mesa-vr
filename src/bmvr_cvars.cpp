@@ -447,7 +447,7 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_WaterLineClipFix, nullptr },
             { "bmvr_water_reflect_world_above", "VR: from this many metres above a water surface its reflection shows the world only, no props or characters (0 = off: always as the game's water detail says)",
               Kind::Float, 0.f, 1000.f, nullptr, &g_WaterReflectWorldAboveM },
-            { "bmvr_water_bubbles_max", "VR: bubbles rising in water thin out from 30 m on and are not drawn beyond this many metres (0 = off: all, at any distance)",
+            { "bmvr_water_bubbles_max", "VR: bubbles rising in water thin out from a third of this many metres on and are not drawn beyond it (0 = off: all, at any distance)",
               Kind::Float, 0.f, 1000.f, nullptr, &g_WaterBubblesMaxM },
             { "bmvr_screenspace_model_fix", "VR: screen-space quads (underwater warp, post passes, lens flares) are drawn with an identity model matrix, whatever an earlier draw left (0 = stock: inherit it)",
               Kind::Bool, 0.f, 1.f, &g_ScreenSpaceModelFix, nullptr },

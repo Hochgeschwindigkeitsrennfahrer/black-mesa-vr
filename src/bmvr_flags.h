@@ -815,6 +815,10 @@ namespace bmvr
     // First-start setup wizard finished or skipped (VrWelcomeSeen=true, written by the mod;
     // key from the welcome message it replaced, so existing players do not get it).
     extern bool g_VrWelcomeSeen;
+    // SetupSeen=pickup,doors,...: the setup choices this player was already asked (WizRow::ask
+    // ids, vr_settings_panel.cpp; written by the mod). Choices missing here are offered once to
+    // players who are past the setup. Ids, not a version number: branches merge in any order.
+    extern std::string g_SetupSeen;
     // Logs (and resets) the access-violation count since the last call.
     void LogFaultStats();
     // Hide HEV gloves and wrist HUD until the HEV suit is picked up. Bare
@@ -960,7 +964,7 @@ namespace bmvr
     // WaterReflectWorldAboveM (metres, 0 = off): from this high above a water surface its reflection draws the
     // world only, as r_waterforcereflectentities 0 would; closer by nothing changes. The game's cvar is only read.
     extern float g_WaterReflectWorldAboveM;
-    // WaterBubblesMaxM (metres, 0 = off): bubbles rising in water thin out from 30 m on; none are drawn beyond this.
+    // WaterBubblesMaxM (metres, 0 = off): bubbles rising in water thin out from a third of this on; none are drawn beyond it.
     extern float g_WaterBubblesMaxM;
     // Screen-space quads (DrawScreenSpaceRectangle: underwater warp, post chain; lens flare layers) get an
     // identity model matrix around the draw. Both set identity view + projection but inherit the model
@@ -1816,6 +1820,11 @@ namespace bmvr
     // map (MenuBackdropOpacity, GAME MENUS row, saved; the game draws it ~0.74;
     // opaque text and thumbnails unchanged). >= 0.74 = as the game draws it.
     extern float g_MenuBackdropOpacity;
+    // Main menu: stand in the background map (MenuInMap, GAME MENUS row, saved; user
+    // 2026-12-26): the map is drawn in stereo from its own camera spot, looking around
+    // only; the menu hangs still in front, where the map's camera points. New game UI
+    // only. Off = the map is a flat picture behind the menu. Read when the menu map loads.
+    extern bool g_MenuInMap;
     float MenuBackgroundScale();
     // HL2VR hlvr_menu_forward / overlay width, in metres (main menu quad and
     // pause overlay; the game publishes them to the OpenXR helper, bridge v16).

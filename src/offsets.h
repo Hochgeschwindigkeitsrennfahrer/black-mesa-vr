@@ -1127,6 +1127,11 @@ public:
     // slot 61, thiscall, ret 4) -> Host_SetAudioState: rep movsd 7 dwords into the
     // sound listener. The client calls it from CViewRender::SetUpView.
     static inline uint32_t kEngineSetAudioStateRva = 0xA78F0; // beta 27526170 (was 0xA78B0)
+    // engine.dll Host_AllowQueuedMaterialSystem(bool), cdecl, returns the old value (disassembled
+    // 2026-12-26, beta 27526170; stable 26768221 0x1BBDB0): material system AllowThreading. The
+    // engine calls it with true when a map is fully loaded, except for a main menu background map
+    // (0xC0390), and with false on every disconnect / load.
+    static inline uint32_t kEngineAllowQueuedMaterialSystemRva = 0x1BBE40;
     // A gun model's header and mesh data without a draw of it (hooks.cpp
     // EnsureHandDonor: the crowbar's borrowed left hand right after a
     // map load). Traced 2026-12-07 (build 26768221): engine.dll

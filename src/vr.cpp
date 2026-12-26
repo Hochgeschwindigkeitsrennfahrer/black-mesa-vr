@@ -4013,6 +4013,22 @@ void VR::OnLevelInit(const char* newmap)
     Hooks::ForgetViewmodelStudioHdr();
     g_EyeRtReset = true;   // RTs may be recreated with the map: drop the per-eye copies (SkyWaterPerEye)
     m_GameplayEligible = IsGameplayMapName(newmap);
+    m_MenuWorld = !m_GameplayEligible && bmvr::g_MenuInMap && m_IsVREnabled && bmvr::NewUiWindow()
+        && m_CurrentMapName.find("background") != std::string::npos;
+    m_MenuWorldAnchored = false;
+    m_MenuWorldCamera = 0;
+    m_MenuWorldCameraFrames = 0;
+    m_MenuWorldSinceMs = 0;
+    m_MenuWorldPropTries = 0;
+    m_MenuWorldQueueAllowed = false;
+    if (m_MenuWorld)
+    {
+        CloseSettingsPanel("main menu map");
+        m_GameplayEligible = true;
+        m_ScriptedCamActive = false;
+        m_ScriptedCamDiffersNow = false;
+        Game::logMsg("Main menu in the map: %s in stereo, menu as overlay, no movement", m_CurrentMapName.c_str());
+    }
     bmvr::NoteEngineMapName(newmap);
     bmvr::SetGameplayWorldRts(m_GameplayEligible);
     m_SeenGameplay = false;
@@ -4268,6 +4284,7 @@ void VR::OnLevelShutdown()
     hevr::deathGibs.reset();
     RestoreGodRaySamples();
     m_GameplayEligible = false;
+    m_MenuWorld = false;
     bmvr::SetGameplayWorldRts(false);
     m_SeenGameplay = false;
     m_SafeLookActive = false;
@@ -7039,6 +7056,9 @@ bool VR::PublishOpenXrHudOverlay(uint32_t frameId)
 
     L4D2VR_PublishOpenXrOverlay(L4D2VR_OPENXR_OVERLAY_HUD, overlay);
     L4D2VR_PublishOpenXrOverlayFrame(frameId);
+    if (m_MenuWorld && !m_OpenXrHudOverlayPublished)
+        Game::logMsg("Main menu in the map: menu layer sent (%.2f m wide at %.2f m, %s)", overlay.widthMeters, overlay.distanceMeters,
+            (overlay.reserved1 & L4D2VR_OPENXR_OVERLAY_FLAG_ANCHOR_POSE) ? "fixed in the room" : "NOT anchored");
     m_OpenXrHudOverlayPublished = true;
     return true;
 }
@@ -7224,7 +7244,7 @@ void VR::UpdateSaveThumbnailCapture()
 
 bool VR::WantsSaveThumbnail() const
 {
-    return m_IsVREnabled && m_GameplayEligible && m_SeenGameplay
+    return m_IsVREnabled && m_GameplayEligible && m_SeenGameplay && !m_MenuWorld
         && m_CreatedVRTextures.load(std::memory_order_acquire);
 }
 
@@ -7929,7 +7949,7 @@ void VR::ProcessInput()
     static bool s_crouchAxis;
     if (IsMenuUp())
         m_MenuLastVisibleMs = GetTickCount();
-    if (!m_GameplayEligible)
+    if (!m_GameplayEligible || m_MenuWorld)
     {
         m_ProcessInputEnabled = false;
         m_WalkForward.store(0.f, std::memory_order_release);
@@ -7950,8 +7970,41 @@ void VR::ProcessInput()
         }
         // GameUI / -oldgameui (no background map). Look and walk stay off.
         // Point+click / stick the captured menu in the HMD.
+        // VR settings over the main menu in its map: the menu gets no input, also not from the
+        // button that closed the panel until it is let go (Circle = "Really quit?" there).
+        static bool s_menuWaitRelease;
+        if (m_MenuWorld)
+        {
+            static bool s_panelPause;
+            const bool pauseHeldNow = PressedDigitalAction(m_ActionPause);
+            if (m_SettingsOpen && pauseHeldNow && !s_panelPause)
+                CloseSettingsPanel("triangle");
+            s_panelPause = pauseHeldNow;
+            UpdateSettingsPanel();
+            PumpHapticTest();
+            if (m_SettingsOpen)
+            {
+                s_menuWaitRelease = true;
+                return;
+            }
+            float trig = 0.f;
+            const bool trigHeld = MenuTriggerValue(trig) ? trig > kMenuTriggerRearm : PressedDigitalAction(m_ActionPrimaryAttack);
+            if (s_menuWaitRelease && (trigHeld || pauseHeldNow || MenuBackHeld() || MenuSelectHeld()))
+                return;
+        }
+        s_menuWaitRelease = false;
         ApplyMenuNavigation();
         ApplyMenuCursor();
+        if (m_MenuWorld)
+        {
+            m_MenuPanelUpForCursor.store(true, std::memory_order_relaxed);
+            // Right-stick click: menu and map in front of the head again.
+            static bool s_menuReset;
+            const bool reset = PressedDigitalAction(m_ActionResetPosition);
+            if (reset && !s_menuReset)
+                Recenter("right-stick tap in the main menu");
+            s_menuReset = reset;
+        }
         return;
     }
 
@@ -12801,7 +12854,7 @@ void VR::ApplyMenuNavigation()
         // button there is QUIT, so the key stays. Old UI: Escape.
         const bool newUi = bmvr::NewUiWindow() != nullptr;
         // Gameplay map, not IsInGame: the main menu's background map is "in game".
-        const bool inGame = m_GameplayEligible;
+        const bool inGame = m_GameplayEligible && !m_MenuWorld;
         if (newUi && inGame)
         {
             const UINT w = KnownWindowWidth(), h = KnownWindowHeight();
@@ -14289,7 +14342,8 @@ bool VR::MenuGameplayBlocked() const
 
 bool VR::PauseUiActive() const
 {
-    return IsMenuUp();
+    // The VR settings panel over the main menu standing in its map: the menu waits, unseen, until it closes.
+    return IsMenuUp() && !(m_MenuWorld && m_SettingsOpen);
 }
 
 bool VR::WantPauseWorldOverlay() const
@@ -14329,7 +14383,8 @@ bool VR::Want2dMenuPanel() const
 
 bool VR::WantMenuPanelLatch() const
 {
-    return Want2dMenuPanel() || WantPauseWorldOverlay();
+    // VR settings over the main menu in its map: the menu's place is kept (the map hangs on it).
+    return Want2dMenuPanel() || WantPauseWorldOverlay() || (m_MenuWorld && m_SettingsOpen);
 }
 
 void VR::GetMenuOverlayMetrics(float& distM, float& widthM, float& yOffM) const
@@ -14343,6 +14398,66 @@ void VR::GetMenuOverlayMetrics(float& distM, float& widthM, float& yOffM) const
         widthM = 1.6f;
     if (!(yOffM >= -0.5f && yOffM <= 0.5f))
         yOffM = -0.02f;
+}
+
+// Game thread, main view of a menu map (MenuInMap): puts the head's place at the map's
+// camera and turns the map so its camera direction runs through the menu panel. Once per
+// panel latch, so the map never moves with the head. Level: the camera's own pitch and
+// roll would tilt the room.
+void VR::AnchorMenuWorld(const QAngle& cameraAngles)
+{
+    if (!m_MenuWorld || !m_HmdPoseValid || !std::isfinite(cameraAngles.y))
+        return;
+    const DWORD now = GetTickCount();
+    if (!m_MenuWorldSinceMs)
+        m_MenuWorldSinceMs = now ? now : 1;
+    unsigned int camera = 0;
+    if (!m_Game || !m_Game->ReadLocalPlayerViewEntity(camera))
+        camera = 0;
+    if (camera != m_MenuWorldCamera)
+    {
+        m_MenuWorldCamera = camera;
+        m_MenuWorldCameraFrames = 0;
+        m_MenuWorldAnchored = false;
+    }
+    if (m_MenuWorldCameraFrames < 1000)
+        ++m_MenuWorldCameraFrames;
+    // The map switches its camera on just after the start; without one (addons) the
+    // player's own view after a second.
+    if (m_MenuWorldCameraFrames < 5 || (!camera && now - m_MenuWorldSinceMs < 1000))
+        return;
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (!m_MenuPanelPoseValid || (m_MenuWorldAnchored && m_MenuWorldAnchorEpoch == m_MenuPanelTrackEpoch))
+        return;
+    m_MenuWorldAnchored = true;
+    m_MenuWorldAnchorEpoch = m_MenuPanelTrackEpoch;
+    m_HmdPosAbsZero = m_MenuPanelTrackPos;
+    m_HmdOriginLatched = true;
+    m_CrouchView.carryZero = false;
+    float offset = cameraAngles.y - m_MenuPanelTrackYaw;
+    offset -= 360.f * floorf(offset / 360.f);
+    m_RotationOffsetY.store(offset, std::memory_order_release);
+    // The next load has to sync the turn to its own view, also when it is the last one played.
+    m_LastGameplayCmdYawValid = false;
+    Game::logMsg("Main menu in the map: camera (%.0f %.0f %.0f) yaw %.1f pitch %.1f entity 0x%X, panel yaw %.1f, turn offset %.1f",
+        m_SetupOrigin.x, m_SetupOrigin.y, m_SetupOrigin.z, cameraAngles.y, cameraAngles.x, camera, m_MenuPanelTrackYaw, offset);
+}
+
+// Game thread, between frames (CreateMove): the engine turns multicore rendering on when a map is
+// loaded, but leaves it off for a main menu background map, whatever mat_queue_mode says. One core
+// then does the game and both eyes (50 fps instead of 94 at the same spot in the level, 2026-12-26).
+// The engine's own call, once per menu map; it turns it off again itself on the way out.
+void VR::AllowMenuWorldMulticore()
+{
+    if (m_MenuWorldQueueAllowed || !m_MenuWorldAnchored || !m_Game || m_Game->GetMatQueueMode() != 2)
+        return;
+    m_MenuWorldQueueAllowed = true;
+    HMODULE engine = GetModuleHandleA("engine.dll");
+    if (!engine || !BMVR_OFFSET_OK(kEngineAllowQueuedMaterialSystemRva))
+        return;
+    using tAllow = bool(__cdecl*)(bool);
+    const bool before = reinterpret_cast<tAllow>(reinterpret_cast<char*>(engine) + Offsets::kEngineAllowQueuedMaterialSystemRva)(true);
+    Game::logMsg("Main menu in the map: multicore rendering allowed (was %d)", before ? 1 : 0);
 }
 
 void VR::LatchMenuPanelIfNeeded()
@@ -14378,7 +14493,8 @@ void VR::LatchMenuPanelIfNeeded()
         // headset put on after the startup menu latched, stood up / walked
         // (> 0.5 m sideways or 0.3 m up/down for 0.5 s), or turned > 90 deg
         // off the panel for 1 s. A short lean or glance keeps it static.
-        if (!bmvr::g_MenuRoomFront || !m_OpenXrLastHmdPose.valid || !m_HmdPoseValid)
+        if ((!bmvr::g_MenuRoomFront && !m_MenuWorld) || !m_OpenXrLastHmdPose.valid || !m_HmdPoseValid
+            || (m_MenuWorld && m_SettingsOpen))
             return;
         const DWORD nowMs = GetTickCount();
         const float* hp = m_OpenXrLastHmdPose.position;
@@ -14393,6 +14509,20 @@ void VR::LatchMenuPanelIfNeeded()
         // started). Follow a lasting change of > 12 cm after 1 s; a short
         // lean or a look at the bottom row keeps it still.
         const bool heightOff = fabsf(dy) > 0.12f;
+        if (m_MenuWorld)
+        {
+            // Standing in the map the menu is a fixed thing in it: looking round, leaning
+            // and ducking leave it alone. Only a head that ends up well above it (headset
+            // put on, stood up) takes menu and map along.
+            if (dy <= 0.3f)
+                m_MenuPanelHeightSinceMs = 0;
+            else if (m_MenuPanelHeightSinceMs == 0)
+                m_MenuPanelHeightSinceMs = nowMs ? nowMs : 1;
+            if (m_MenuPanelHeightSinceMs == 0 || nowMs - m_MenuPanelHeightSinceMs < 1000)
+                return;
+            Game::logMsg("Menu panel re-anchor in the map: head %.2f m above it", dy);
+            relatchWhy = "head higher";
+        }
         const float off = fabsf(WrapRad(OpenXrQuatYaw(m_OpenXrLastHmdPose.orientation)
             - OpenXrQuatYaw(m_MenuPanelPose.orientation)));
         const bool turned = off > 1.5707964f;
@@ -14408,7 +14538,9 @@ void VR::LatchMenuPanelIfNeeded()
             m_MenuPanelTurnedSinceMs = 0;
         else if (m_MenuPanelTurnedSinceMs == 0)
             m_MenuPanelTurnedSinceMs = nowMs ? nowMs : 1;
-        if (m_MenuPanelMovedSinceMs != 0 && nowMs - m_MenuPanelMovedSinceMs >= 500)
+        if (relatchWhy)
+            ;
+        else if (m_MenuPanelMovedSinceMs != 0 && nowMs - m_MenuPanelMovedSinceMs >= 500)
             relatchWhy = "head moved";
         else if (m_MenuPanelHeightSinceMs != 0 && nowMs - m_MenuPanelHeightSinceMs >= 1000)
             relatchWhy = "eye height changed";
@@ -14461,7 +14593,13 @@ void VR::LatchMenuPanelIfNeeded()
     const Vector va = GetViewAngle();
     const float yawOffDeg = WrapRad(panelYaw - headYaw) * 57.2957795f;
     QAngle::AngleVectors(QAngle(0.f, va.y + yawOffDeg, 0.f), &m_MenuPanelFwd, &m_MenuPanelRight, &m_MenuPanelUp);
-    m_MenuPanelPoseValid = true;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        m_MenuPanelTrackYaw = m_HmdAngAbs.y + yawOffDeg;
+        m_MenuPanelTrackPos = m_HmdPosAbs;
+        m_MenuPanelTrackEpoch = m_MenuOverlayEpoch;
+        m_MenuPanelPoseValid = true;
+    }
     float dist = 0.f, width = 0.f, yOff = 0.f;
     GetMenuOverlayMetrics(dist, width, yOff);
     Game::logMsg("Menu panel pose latched (%s, head %.0f deg off room front%s, eye y=%.2fm, dist=%.2fm width=%.2fm pause3d=%d seen=%d paused=%d epoch=%u)",
@@ -15049,6 +15187,14 @@ void VR::ApplyMenuCursor()
         const POINT clickPt{ wx, wy };
         if (pauseUi && PauseVrButtonShown() && PauseVrButtonRect(hudW, hudH, vrBtn) && PtInRect(&vrBtn, clickPt))
         {
+            if (m_MenuWorld)
+            {
+                // Main menu: nothing to close, it stays behind the panel (PauseUiActive).
+                Game::logMsg("Main menu VR button clicked at %d,%d", wx, wy);
+                m_MenuTriggerWasDown = click;
+                OpenSettingsPanel();
+                return;
+            }
             m_PauseButtonOpenMs = GetTickCount() ? GetTickCount() : 1;
             m_PendingGameUi.store(2, std::memory_order_release);
             Game::logMsg("Pause VR button clicked at %d,%d: gameui_hide queued, panel next", wx, wy);
@@ -15247,8 +15393,9 @@ void VR::DrawMenuCursorOnSurface(IDirect3DDevice9* device, IDirect3DSurface9* su
 
 bool VR::PauseVrButtonShown() const
 {
-    // In-game pause only (the VR panel needs a map). Both UIs: it is stamped
-    // on the finished overlay (VGUI paint or the QML layer).
+    // In-game pause and the main menu standing in its map (the VR panel needs
+    // a map). Both UIs: it is stamped on the finished overlay (VGUI paint or
+    // the QML layer).
     return m_GameplayEligible && WantPauseWorldOverlay();
 }
 
@@ -17198,7 +17345,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     char gpuLabel[48];
     std::snprintf(gpuLabel, sizeof(gpuLabel), "mod hands/HUD overlay e%d%s", stereoEye, drawOverlays ? " +overlays" : "");
     GpuTimerScope gpuScope(g_GpuTimer.device, gpuLabel);
-    if (IsMenuUp())
+    if (PauseUiActive())
         return false;
     if (!(m_Fov > 10.f) || !m_HmdOriginLatched)
         return false;
@@ -17206,7 +17353,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     // HUD would be drawn magnified across it (the two-hand support glove sat
     // over the lower half of the lens).
     // The game's own arms are acting out a scene: no second pair next to them.
-    const bool gameArms = GameArmsShown();
+    // Nor hands or a wrist HUD in the main menu's map (only the settings panel draws there).
+    const bool gameArms = GameArmsShown() || m_MenuWorld;
     const bool lensPass = drawGloves && !m_ScopeZoomActive;
     if (m_ScopeZoomActive || gameArms)
         drawGloves = false;
@@ -24600,7 +24748,8 @@ void VR::WaitPosesForStereoFrame(bool allowQueued)
         // for a WaitFrame pose. Do not skip the wait on focus-loss without
         // GameUI (SteamVR overlay). Do not set drawn here â leftover HWND
         // under GameUI must still paint the desktop pause screen.
-        if (WantPauseWorldOverlay() || (!AppActivated() && IsMenuUp()))
+        // The main menu in its map is a live world: paced like gameplay.
+        if ((WantPauseWorldOverlay() && !m_MenuWorld) || (!AppActivated() && IsMenuUp()))
         {
             ConsumeOpenXrTracking();
             UpdateTracking();
@@ -24666,6 +24815,33 @@ bool VR::QueueMcMatFunctor(CFunctor* functor, const char* failTag)
 {
     if (!functor)
         return false;
+    if (m_MenuWorld)
+    {
+        // Until AllowMenuWorldMulticore, with MulticoreMode off, or around a load there is
+        // no engine queue here: everything is then drawn right here in order, and so are
+        // our steps between the passes. Only Black Mesa's slot is asked; the other one
+        // returns something else when there is no queue.
+        ICallQueue* menuQueue = nullptr;
+        if (m_Game && m_Game->m_MaterialSystem)
+        {
+            if (IMatRenderContext* ctx = bmvr::SehGetRenderContext(m_Game->m_MaterialSystem))
+            {
+                menuQueue = SehCallQueueFromSlot(ctx, Offsets::kIMatRenderContext_GetCallQueueSlotBmShift);
+                bmvr::SehReleaseMatContext(ctx);
+            }
+        }
+        static int s_menuLog = -1;
+        if (s_menuLog != (menuQueue ? 1 : 0))
+        {
+            s_menuLog = menuQueue ? 1 : 0;
+            Game::logMsg("Main menu in the map: render steps %s", menuQueue ? "queued" : "run directly (no queue)");
+        }
+        if (menuQueue && SehQueueFunctorInternal(menuQueue, functor))
+            return true;
+        (*functor)();
+        functor->Release();
+        return true;
+    }
     ICallQueue* q = ProbeCallQueue();
     if (q && SehQueueFunctorInternal(q, functor))
         return true;
@@ -24752,7 +24928,7 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     m_McPairSinceLoad.store(true, std::memory_order_release);
     IDirect3DSurface9* left = m_D9LeftEyeSurface;
     IDirect3DSurface9* right = m_D9RightEyeSurface;
-    if (!IsMenuUp()
+    if (!PauseUiActive()
         && (bmvr::g_VrHandsGlovesEnabled || bmvr::g_VrHandsDebugBoxes || bmvr::g_HandHud || bmvr::g_DamageFlash
             || WeaponMenuOpen() || SettingsPanelOpen() || AimCrosshairVisible()
             || (hands && hands->valid && (hands->aimBeamValid || hands->aimCrosshairValid || hands->worldHint.on))
@@ -27948,7 +28124,8 @@ void VR::StampPauseOverlayCursor()
     const int alphaPasses = static_cast<int>(bmvr::g_PauseMenuAlphaPasses + 0.5f);
     // New game UI: the menu is the QML layer, not VGUI (that paint is empty,
     // so the old alpha-from-paint path published a transparent overlay).
-    const bool qml = !title && bmvr::NewUiWindow() && DrawNewUiLayerTo(device, m_D9HUDSurface);
+    const bool qml = !title && bmvr::NewUiWindow()
+        && DrawNewUiLayerTo(device, m_D9HUDSurface, m_MenuWorld ? bmvr::g_MenuBackdropOpacity : 1.f);
     // The QML layer brings its own alpha (backdrop 0.74, text 1): the classic
     // menu's alpha boost turned that backdrop opaque black (user 2026-11-30).
     if (title)
@@ -28744,7 +28921,9 @@ void VR::SubmitVRTextures()
         // (`WantPauseWorldOverlay`). Do not use IsMenuUp() here â that is
         // also true on the 2D main-menu panel. ICallQueue is already dead
         // (`MC Present fallback`) and the StretchRect is the crash.
-        if (WantPauseWorldOverlay())
+        // The main menu in its map (MenuInMap) keeps sending live eyes; deactivated it
+        // stops at the check below.
+        if (WantPauseWorldOverlay() && !m_MenuWorld)
         {
             if (!m_AppActivated.load(std::memory_order_relaxed))
             {

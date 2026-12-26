@@ -36,11 +36,12 @@
 # game's water detail asks for.
 #WaterReflectWorldAboveM=90
 
-# Bubbles rising in water thin out from 30 metres on, and beyond this many
-# metres none are drawn. From that far they are a few pixels at most, and each
-# one costs a draw call per view, also when it is hidden (the reservoir at the
-# dam in Surface Tension). Scopes always show them all. 0 = off: all of them, at
-# any distance.
+# Bubbles rising in water: beyond this many metres none are drawn, and from a
+# third of it on they thin out (90: all of them up to 30 metres, about a third
+# at 50, none beyond 90). Lower = fewer bubbles. Far ones are a few pixels at
+# most, and each one costs a draw call per view, also when it is hidden (the
+# reservoir at the dam in Surface Tension). Scopes always show them all.
+# 0 = off: all of them, at any distance.
 #WaterBubblesMaxM=90
 
 # The screen copy shiny floors and wired glass sample (_rt_PowerOfTwoFB) as a

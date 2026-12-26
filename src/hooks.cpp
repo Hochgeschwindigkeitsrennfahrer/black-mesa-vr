@@ -3297,8 +3297,9 @@ static void InstallWaterInfoHook(uintptr_t client)
 // at most 3 pixels of a headset eye. Here a far bubble leaves the render lists; it lives on and comes back when the
 // player gets closer. Decided once per frame from the point between the eyes, so both eyes always agree.
 // They thin out one by one instead of all at the limit (user 2026-12-26): each bubble has its own distance, spread so
-// that the share still drawn falls with the distance squared from kAllM on = as many bubbles per patch of the picture
-// as at kAllM (50 m: 36 %, 80 m: 14 %, beyond the limit none).
+// that the share still drawn falls with the distance squared from a third of the limit on = as many bubbles per patch
+// of the picture as there (limit 90 m: all up to 30 m, 50 m: 36 %, 80 m: 14 %, beyond the limit none). One setting
+// scales all of it, so a short limit thins out just as gradually instead of cutting a crowd off (user 2026-12-26).
 namespace
 {
     using AddVisibleTempEntityFn = int(__thiscall*)(void* self, void* tempEnt);
@@ -3309,11 +3310,11 @@ namespace
     // This bubble's own distance in metres. Its address picks it: fixed for its life, no pattern among neighbours.
     float BubbleMaxMetres(const void* tempEnt, float limit)
     {
-        constexpr float kAllM = 30.f;
+        const float allM = limit / 3.f;
         uint32_t h = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(tempEnt));
         h ^= h >> 16; h *= 0x85EBCA6Bu; h ^= h >> 13; h *= 0xC2B2AE35u; h ^= h >> 16;
         const float u = (static_cast<float>(h >> 8) + 1.f) / 16777216.f;   // (0, 1]
-        return (std::min)(limit, kAllM / std::sqrt(u));
+        return (std::min)(limit, allM / std::sqrt(u));
     }
 
     bool IsFarBubble(void* tempEnt, bool drawnNow)
@@ -17140,7 +17141,12 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         }
     }
     if (m_VR && mainView && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && inGame)
-        m_VR->UpdateScriptedCamera(setup.angles);
+    {
+        if (m_VR->MenuWorldActive())
+            m_VR->AnchorMenuWorld(QAngle(setup.angles.x, setup.angles.y, setup.angles.z));
+        else
+            m_VR->UpdateScriptedCamera(setup.angles);
+    }
 
     if (m_VR && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && inGame)
         m_VR->WaitPosesForStereoFrame();
@@ -17698,7 +17704,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
                 // RenderView on DXVK async; wait before the right eye starts.
                 m_VR->FlushStereoBlitGpu();
             }
-            if (!m_VR->IsMenuUp()
+            if (!m_VR->PauseUiActive()
                 && (bmvr::g_VrHandsGlovesEnabled || bmvr::g_VrHandsDebugBoxes || bmvr::g_HandHud || bmvr::g_DamageFlash
                 || m_VR->WeaponMenuOpen() || m_VR->SettingsPanelOpen() || m_VR->AimCrosshairVisible() || m_VR->ToastVisible() || m_VR->WorldHintVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones || bmvr::g_DebugCollisionShapes))
             {
@@ -17760,7 +17766,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
                 }
                 g_Cost.blitTicks += QpcNow() - t0;
             }
-            if (!m_VR->IsMenuUp()
+            if (!m_VR->PauseUiActive()
                 && (bmvr::g_VrHandsGlovesEnabled || bmvr::g_VrHandsDebugBoxes || bmvr::g_HandHud || bmvr::g_DamageFlash
                 || m_VR->WeaponMenuOpen() || m_VR->SettingsPanelOpen() || m_VR->AimCrosshairVisible() || m_VR->ToastVisible() || m_VR->WorldHintVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones || bmvr::g_DebugCollisionShapes))
             {
@@ -18363,6 +18369,26 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
                 Hooks::m_VR->NoteCmdAngles(cmd->viewangles.x, cmd->viewangles.y);
         }
     } cmdYawNote{ cmd };
+    if (m_VR && m_VR->m_IsVREnabled && m_VR->MenuWorldActive())
+    {
+        // Main menu in its map: the player only looks around (the view comes from the head
+        // and the map's camera); no walking, jumping, ducking or buttons.
+        const bool menuResult = hkCreateMove.fOriginal(ecx, flInputSampleTime, cmd);
+        cmd->forwardmove = 0.f;
+        cmd->sidemove = 0.f;
+        cmd->upmove = 0.f;
+        cmd->buttons = 0;
+        cmd->impulse = 0;
+        cmd->weaponselect = 0;
+        if (cmd->command_number)
+        {
+            m_VR->m_SeenGameplay = true;
+            m_VR->AllowMenuWorldMulticore();
+            m_VR->MenuWorldServerTick(m_Game && m_Game->m_EngineClient
+                ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr);
+        }
+        return menuResult;
+    }
     if (m_VR && m_VR->m_IsVREnabled && cmd->command_number)
     {
         m_VR->UpdateMirrorCamera();
