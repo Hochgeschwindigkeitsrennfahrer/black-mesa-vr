@@ -2634,7 +2634,9 @@ public:
     enum class StashPlace { None, Pouch, Chest };
     StashPlace ItemStashPlace(int index) const;               // None = taken at once as before
     bool HandAtStashPlace(int h, StashPlace place, bool well = false) const;   // h: 0 left, 1 right; well: 4 cm inside
-    bool ItemWaitsForHand(int index) const;                   // cannot be held now: the other hand has one
+    bool ItemByGameCarry(int index) const;                    // the other hand has one: this one goes into the game's carry
+    bool ItemWaitsForHand(int index) const;                   // ... which cannot take it now
+    void UpdateCarriedItem(const bool (&pressed)[2]);         // m_ControllerMutex held
     bool ItemWanted(int index) const;                         // the player has room for it
     bool TakeItemInHand(int h, int index);
     bool ItemInOtherHand(int h) const;                        // the item the other hand holds is at this one, which may take it
@@ -2684,6 +2686,8 @@ public:
     int m_StashPut[2]{};                                      // let go at its place: per hand
     void* m_StashHeld[2]{};                                   // the entity and the item it stands for
     double m_StashHeldT = 0.0;
+    void* m_StashCarried[2]{};                                // the same for the game's own carry
+    double m_StashCarriedT = 0.0;
     void* m_StashGun = nullptr;                               // the gun in the hand, or just let go
     double m_StashGunT = 0.0;
     struct EmptiedGun { std::atomic<int> index{ 0 }; void* server = nullptr; } m_EmptiedGuns[16];

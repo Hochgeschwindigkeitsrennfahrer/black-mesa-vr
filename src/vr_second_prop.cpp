@@ -362,6 +362,75 @@ void VR::UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned)
     }
 }
 
+// An item the game itself carries (one in each hand: the other is the mod's) goes to its place on the body like the mod's.
+void VR::UpdateCarriedItem(const bool (&pressed)[2])
+{
+    struct Item
+    {
+        int index = 0, h = 0, asks = 0;
+        bool away = false, at = false;   // was not at its place since it was taken; is there now
+        bool put = false, ask = false;   // on its way in; ask: the grip is still closed, the game has to let go of it
+        double t = 0.0, next = 0.0;
+    };
+    static Item I;
+    const Carried c = CarriedNow();
+    const double now = Now();
+    if (I.put)
+    {
+        if (c.index != I.index)
+        {
+            if (I.ask && pressed[I.h])
+            {
+                ClearUseGrab();
+                S.mute[I.h] = true;
+            }
+            StashPutAway(I.h, I.index);
+            I = Item{};
+            return;
+        }
+        I.ask = I.ask && pressed[I.h];   // opened after all: the usual release drops it
+        if (now - I.t > 1.0)
+        {
+            Game::logMsg("Put away: the game did not let go of entity %d", I.index);
+            I.put = I.away = false;
+        }
+        else if (I.ask && I.asks < 5 && now >= I.next)
+        {
+            ++I.asks;
+            I.next = now + 0.1;
+            AskServerDrop();
+        }
+        return;
+    }
+    const StashPlace place = c.index && m_Game && bmvr::StashOn() && !m_OnGun ? ItemStashPlace(c.index) : StashPlace::None;
+    if (place == StashPlace::None)
+    {
+        I = Item{};
+        return;
+    }
+    const int h = c.left ? 0 : 1;
+    if (I.index != c.index || I.h != h)
+    {
+        I = Item{};
+        I.index = c.index;
+        I.h = h;
+        Game::logMsg("Put away: entity %d is carried by the game in the %s hand, goes to its place too", c.index, h == 0 ? "left" : "right");
+    }
+    const bool there = HandAtStashPlace(h, place);
+    if (there && !I.at)
+        Buzz(bmvr::haptics::Ev::Hover, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+    I.at = there;
+    I.away = I.away || !there;
+    const bool opened = there && !pressed[h];
+    if (!opened && !(I.away && HandAtStashPlace(h, place, true) && ItemWanted(c.index)))
+        return;
+    I.put = true;
+    I.ask = !opened;
+    I.t = now;
+    if (!opened && (h == 0) != bmvr::g_LeftHanded)   // as for the mod's: no magazine for the gun out of the same squeeze
+        MagReload::g_SqueezeSpent.store(true, std::memory_order_relaxed);
+}
+
 void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -372,6 +441,7 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
     for (int h = 0; h < 2; ++h)
         if (!pressed[h])
             S.mute[h] = false;
+    UpdateCarriedItem(pressed);
     const int held = SecondPropHand();
     if (S.held >= 0 && held < 0 && pressed[S.held])
         S.mute[S.held] = true;   // it slipped out: the press does nothing else
