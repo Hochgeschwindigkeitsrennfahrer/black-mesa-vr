@@ -1436,13 +1436,13 @@ bool VrHandRendererD3D9::DrawGhost(
         // Azure Sheep: Calhoun blue, as their HUD); brightness = fade-in * setting.
         const bool blue = bmvr::UseBlueHud();
         const float a = std::clamp(params.brightness, 0.f, 3.f) * strength;
-        // Prop for both hands: with the prop highlight's gain the outline comes out near Half-Life's HUD orange
-        // (255, 160, 0), between the amber (pale yellow close by) and the red. Also with the blue HUD.
+        // Prop for both hands: with the prop highlight's gain the outline comes out near the Half-Life logo's
+        // orange (255, 130, 0; the HUD's 255, 160, 0 was too close to the amber, user 2026-12-27), between the amber (pale yellow close by) and the red. Also with the blue HUD.
         struct Tint { float base[3], hot[3]; };
         static constexpr Tint kAmber{ { 1.0f, 0.58f, 0.07f }, { 1.0f, 0.88f, 0.50f } };
         static constexpr Tint kBlue{ { 0.18f, 0.60f, 1.0f }, { 0.72f, 0.92f, 1.0f } };
         static constexpr Tint kRed{ { 1.0f, 0.06f, 0.04f }, { 1.0f, 0.35f, 0.28f } };
-        static constexpr Tint kOrange{ { 1.0f, 0.38f, 0.0f }, { 1.0f, 0.46f, 0.0f } };
+        static constexpr Tint kOrange{ { 1.0f, 0.29f, 0.0f }, { 1.0f, 0.38f, 0.0f } };
         const Tint& tint = params.refused ? kRed : params.bothHands ? kOrange : blue ? kBlue : kAmber;
         const float color[4] = { tint.base[0], tint.base[1], tint.base[2], a };
         const float hot[4] = { tint.hot[0], tint.hot[1], tint.hot[2], std::clamp(params.scanlines, 0.f, 1.f) };
