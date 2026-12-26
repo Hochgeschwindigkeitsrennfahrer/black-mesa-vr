@@ -196,7 +196,7 @@ namespace bmvr
     bool g_HideViewmodelArms = true;
     bool g_VrHandsGlovesEnabled = true;
     float g_HevrSuitModel = 0.f;       // 0 = Gordon's suit, 1 = the multiplayer one
-    bool g_HevrBank = false;
+    bool g_HevrBank = true;            // legs from the game's own player animations; off = the solver's own steps
     bool g_HevrBodyTracking = true;    // only with g_HevrNativeBody; off = the body hangs on the hull, which roomscale walks about
     bool g_HevrStretch = false;
     bool g_HevrTiptoe = false;

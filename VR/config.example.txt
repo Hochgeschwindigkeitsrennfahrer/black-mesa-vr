@@ -237,9 +237,9 @@
 # HevrLadderClearance=true
 # Debug > Haptics, body > HEVR PLAYER BODY (developer rows) has most of these, live.
 # The body follows the headset (needed for roomscale); false = it hangs on the game's player box.
-# HevrBank=true decodes installed stock animations in memory.
+# HevrBank: legs use the game's own player animations; false = computed footsteps.
 # HevrBodyTracking=true
-# HevrBank=false
+# HevrBank=true
 # HevrStretch=false
 # HevrTiptoe=false
 # The suit: 0 = Gordon's, 1 = the multiplayer one. The body follows the headset and HeightOffset by itself.
