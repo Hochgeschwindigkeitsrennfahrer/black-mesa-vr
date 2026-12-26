@@ -52,6 +52,7 @@ extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "vr_satchel_release.h"
 #include "bmvr_prof.h"
 #include "bmvr_sampler.h"
+#include "vr_npc_touch.h"
 #include <intrin.h>
 #include <map>
 #include <unordered_map>
@@ -21359,6 +21360,11 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         skipLocal = false;
         isViewmodel = false;
         Game::logMsg("DME info SEH - passthrough original");
+    }
+    if (!isViewmodel && pCustomBoneToWorld && NpcTouch::IsNear(entityIndex))
+    {
+        unsigned char* hdr = ResolveStudioHdr(state);
+        NpcTouch::NoteDrawn(entityIndex, hdr, static_cast<const float (*)[3][4]>(pCustomBoneToWorld), StudioHdrNumBones(hdr), info.hitboxset);
     }
     if (isViewmodel && !(modelName && std::strstr(modelName, "weapons/v_hands.mdl")))
     {

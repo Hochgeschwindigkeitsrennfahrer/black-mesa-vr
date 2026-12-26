@@ -2478,6 +2478,7 @@ public:
     bool IsNearbyNpc(const void* clientEnt) const;
     // The gun's traces pass NPCs while set (NpcsPassScope, UpdateGunWallBlock).
     bool m_HandTraceNpcsPass = false;
+    bool m_HandTraceNpcBodies = false;   // a hand: characters are their hitboxes (vr_npc_touch.h), not their upright box
     // A carried prop is solid for the other hand and the weapon in it, and gives way to them (row "Held props are solid",
     // vr_held_touch.cpp). Set while the traces of such a hand run (HeldPropScope): the hand that holds it passes it.
     bool m_HandTraceHeldProp = false;

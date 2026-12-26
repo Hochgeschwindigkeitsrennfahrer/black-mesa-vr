@@ -28,6 +28,7 @@
 // Items lying around (vr_pickup.cpp) are props too. Also the nearby-entity
 // scan the pickup highlight uses.
 #include "vr.h"
+#include "vr_npc_touch.h"
 #include "vr_hand_parts.h"
 #include "game.h"
 #include "sdk.h"
@@ -310,6 +311,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
 
     std::vector<PushProp> props;
     std::vector<const void*> npcs;
+    std::vector<std::pair<int, const void*>> bodies;
     m_PickupCands.clear();
     const bool wantProps = bmvr::g_WeaponCollision;
     const bool wantPickups = bmvr::PickupGrabOn();
@@ -393,7 +395,11 @@ void VR::RefreshNearbyEntities(const Vector& body)
             if (!map)
                 continue;
             if (npcNear && IsNpcMap(map))
+            {
                 npcs.push_back(ent);
+                if (wantProps)
+                    bodies.push_back({ e, ent });
+            }
             if (!propNear && !pickupNear)
                 continue;
             const EntFields& f = FieldsOf(map);
@@ -475,6 +481,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
             }
         }
     }
+    NpcTouch::SetNear(bodies);
     m_PushThreadId = GetCurrentThreadId();
     m_RagdollPropCount.store(static_cast<int>(std::count_if(props.begin(), props.end(),
         [](const PushProp& p) { return p.ragdoll; })), std::memory_order_relaxed);
