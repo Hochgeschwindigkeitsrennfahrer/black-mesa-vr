@@ -26465,6 +26465,10 @@ namespace
     // is kept (stale pose guard). Hornets: the game's point is ahead of the
     // eye, the muzzle is at arm's length, ~56 units apart headless.
     float g_VrSpawnMaxDist = 60.f;
+    // Set for what is thrown by hand (frag, satchel, snark): the hand is checked from the head instead, an arm's
+    // reach. The game's point for a satchel is so far ahead of the eye that a hand at the side was 62-69 units from
+    // it, and the satchel started there, not in the hand (user 2026-12-26).
+    bool g_VrSpawnByHand = false;
     // Snark hand throw: set while the server throws a snark of the local
     // player from the hand; the placement hook notes the new snark.
     bool g_VrSnarkThrow = false;
@@ -26529,9 +26533,9 @@ void* __cdecl Hooks::dGrenadeCreate(int type, Vector* velocity, void* angImpulse
             g_VrSpawnWhat = "VR satchel throw";
             g_VrSpawnLogBudget = -1;
             g_VrSpawnMaxDist = 60.f;
-            g_VrGrenadeSpawn = true;
+            g_VrGrenadeSpawn = g_VrSpawnByHand = true;
             void* satchel = hkGrenadeCreate.fOriginal(type, velocity, angImpulse, owner, thrower, kSpawnAtThrowPosition);
-            g_VrGrenadeSpawn = false;
+            g_VrGrenadeSpawn = g_VrSpawnByHand = false;
             return satchel;
         }
     }
@@ -26560,9 +26564,9 @@ void* __cdecl Hooks::dGrenadeCreate(int type, Vector* velocity, void* angImpulse
     // soft throws need them with Mark yes / Mark no). Once per throw.
     m_VR->LogLastThrow();
     g_VrSpawnWhat = "VR frag throw";
-    g_VrGrenadeSpawn = m_VR->TryGetThrowOrigin(g_VrSpawnPoint);
+    g_VrGrenadeSpawn = g_VrSpawnByHand = m_VR->TryGetThrowOrigin(g_VrSpawnPoint);
     void* grenade = hkGrenadeCreate.fOriginal(type, velocity, angImpulse, owner, thrower, kSpawnAtThrowPosition);
-    g_VrGrenadeSpawn = false;
+    g_VrGrenadeSpawn = g_VrSpawnByHand = false;
     return grenade;
 }
 
@@ -26806,7 +26810,7 @@ void __fastcall Hooks::dSnarkThrow(void* weapon, void* edx, void* owner, float f
     g_VrSpawnWhat = "VR snark throw";
     g_VrSpawnLogBudget = -1;
     g_VrSpawnMaxDist = 60.f;
-    g_VrGrenadeSpawn = true;
+    g_VrGrenadeSpawn = g_VrSpawnByHand = true;
     g_VrSnarkThrow = true;
     g_VrSnarkEntity = nullptr;
     // Zero speeds: the game's forward/up speeds reach the snark after this
@@ -26814,7 +26818,7 @@ void __fastcall Hooks::dSnarkThrow(void* weapon, void* edx, void* owner, float f
     // below came back with ~+780 u/s forward, so even a 0.1 scale flew at
     // ~820 u/s). Only the hand's velocity should move it.
     hkSnarkThrow.fOriginal(weapon, edx, owner, 0.f, 0.f);
-    g_VrGrenadeSpawn = false;
+    g_VrGrenadeSpawn = g_VrSpawnByHand = false;
     g_VrSnarkThrow = false;
     void* snark = g_VrSnarkEntity;
     g_VrSnarkEntity = nullptr;
@@ -27194,18 +27198,22 @@ bool __cdecl Hooks::dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* an
     const bool log = g_VrSpawnLogBudget != 0;
     if (g_VrSpawnLogBudget > 0)
         --g_VrSpawnLogBudget;
-    // The game's point is a little ahead of the eye after a trace from the
-    // eye; a hand far from it (arm through a wall, stale pose) keeps it.
-    if ((hand - *pos).LengthSqr() > g_VrSpawnMaxDist * g_VrSpawnMaxDist)
+    // The game's point is ahead of the eye after a trace from the eye; a hand
+    // far from it (stale pose) keeps it.
+    const bool byHand = g_VrSpawnByHand;
+    const Vector from = byHand ? m_VR->GetViewOrigin(m_VR->BodyOrigin()) : *pos;
+    if ((hand - from).LengthSqr() > g_VrSpawnMaxDist * g_VrSpawnMaxDist)
     {
         if (log)
-            Game::logMsg("%s: spawn point %.0f units from the game's point, kept the game's", g_VrSpawnWhat, (hand - *pos).Length());
+            Game::logMsg("%s: spawn point %.0f units from the %s, kept the game's", g_VrSpawnWhat, (hand - from).Length(),
+                byHand ? "head" : "game's point");
         return ok;
     }
     // The game's point passed its own trace from the eye. A hand reaching
     // through a wall, a door or a prop must not spawn the grenade on the
     // other side: trace from the game's point to the hand and keep the
-    // game's point if anything solid is in between. (Server and client run
+    // game's point if anything solid is in between (thrown by hand: from the
+    // head, and it starts in front of what is in between). (Server and client run
     // on the game thread in single player, so the client trace is safe here.)
     if (m_Game && m_Game->m_EngineTrace)
     {
@@ -27213,9 +27221,16 @@ bool __cdecl Hooks::dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* an
         C_BaseEntity* vm = m_Game->GetViewModelEntity();
         CTraceFilterSkipTwoEntities filter(player, vm, 0);
         Ray_t ray;
-        ray.Init(*pos, hand);
+        ray.Init(from, hand);
         CGameTrace tr{};
         m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &filter, &tr);
+        if (const float reach = (hand - from).Length(), clear = reach * tr.fraction - 6.f; byHand && !tr.startsolid && tr.fraction < 1.f && clear > 0.f)
+        {
+            if (log)
+                Game::logMsg("%s: hand behind geometry (fraction %.2f), spawned in front of it", g_VrSpawnWhat, tr.fraction);
+            *pos = from + (hand - from) * (clear / reach);
+            return ok;
+        }
         if (tr.startsolid || tr.fraction < 1.f)
         {
             if (log)
@@ -27224,7 +27239,8 @@ bool __cdecl Hooks::dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* an
         }
     }
     if (log)
-        Game::logMsg("%s: spawned at the VR point, %.0f units from the game's point", g_VrSpawnWhat, (hand - *pos).Length());
+        Game::logMsg("%s: spawned at the VR point, %.0f units from the game's point, %.0f from the head", g_VrSpawnWhat,
+            (hand - *pos).Length(), (hand - m_VR->GetViewOrigin(m_VR->BodyOrigin())).Length());
     *pos = hand;
     return ok;
 }
