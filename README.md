@@ -137,7 +137,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   glows shining through walls, Xen fog, and more.
 
 ### The VR settings panel
-**Hold Triangle/Y** (about half a second) or click **VR SETTINGS** on the pause menu. Six tabs:
+**Hold Triangle/Y** (about half a second) or click **VR SETTINGS** on the pause menu or the main menu. Six tabs:
 - **General:** turning and walk direction, physical ladders, valves, levers and buttons, physical crouching, view
   (roomscale, recenter, cutscene cameras, trains, subtitles, usage hints), weapon menu, this panel.
 

@@ -5317,7 +5317,8 @@ void VR::OpenSettingsPanel()
     m_SettingsBackHeld = true;
     Buzz(bmvr::haptics::Ev::PanelOpen, vr::TrackedControllerRole_RightHand);
     // Pause without Black Mesa's menu (that would close the panel).
-    m_SettingsPausedGame = bmvr::g_VrSettingsPause;
+    // Never in the main menu's map: nothing to pause there.
+    m_SettingsPausedGame = bmvr::g_VrSettingsPause && !m_MenuWorld;
     if (m_SettingsPausedGame)
         m_PendingPauseCmd.store(1, std::memory_order_release);
     Game::logMsg("VR settings panel opened pause=%d", m_SettingsPausedGame ? 1 : 0);
@@ -5514,7 +5515,7 @@ void VR::OpenWizardAt(int page)
         OpenSettingsPanel();
     g_Tab = 0;   // the wizard's rows sit on tab 0 (WizLayout)
     // Always paused, also with "Panel pauses the game" off.
-    if (!m_SettingsPausedGame)
+    if (!m_SettingsPausedGame && !m_MenuWorld)
     {
         m_SettingsPausedGame = true;
         m_PendingPauseCmd.store(1, std::memory_order_release);
@@ -5775,7 +5776,7 @@ void VR::UpdateSettingsPanel()
     // Test aids (bm-scenario "paneltab" / "panelclick"): a closed panel opens
     // first (user 2026-12-05: they are only used for that). The files stay
     // until the panel is open, then are read below.
-    if (!m_SettingsOpen && m_GameplayEligible && !PauseUiActive())
+    if (!m_SettingsOpen && m_GameplayEligible && (m_MenuWorld || !PauseUiActive()))
     {
         static DWORD s_testOpenCheckMs = 0;
         const DWORD nowMs = GetTickCount();
@@ -6498,9 +6499,9 @@ void VR::UpdateSettingsPanel()
                 m_SettingsHoverZone = -1;
                 s_repeatRow = -1;
             }
-            if (bmvr::g_VrSettingsPause != m_SettingsPausedGame)
+            if ((bmvr::g_VrSettingsPause && !m_MenuWorld) != m_SettingsPausedGame)
             {
-                m_SettingsPausedGame = bmvr::g_VrSettingsPause;
+                m_SettingsPausedGame = bmvr::g_VrSettingsPause && !m_MenuWorld;
                 m_PendingPauseCmd.store(m_SettingsPausedGame ? 1 : 2, std::memory_order_release);
             }
             break;
@@ -6686,9 +6687,9 @@ void VR::UpdateSettingsPanel()
         s_repeatRow = -1;
     }
     // Pause switched while the panel is open: apply it now.
-    if (r.b == &bmvr::g_VrSettingsPause && bmvr::g_VrSettingsPause != m_SettingsPausedGame)
+    if (r.b == &bmvr::g_VrSettingsPause && (bmvr::g_VrSettingsPause && !m_MenuWorld) != m_SettingsPausedGame)
     {
-        m_SettingsPausedGame = bmvr::g_VrSettingsPause;
+        m_SettingsPausedGame = bmvr::g_VrSettingsPause && !m_MenuWorld;
         m_PendingPauseCmd.store(m_SettingsPausedGame ? 1 : 2, std::memory_order_release);
     }
     if (const int gv = GameVideoIndex(r.key); gv >= 0)

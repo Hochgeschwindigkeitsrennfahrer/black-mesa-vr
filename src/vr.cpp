@@ -4021,6 +4021,7 @@ void VR::OnLevelInit(const char* newmap)
     m_MenuWorldQueueAllowed = false;
     if (m_MenuWorld)
     {
+        CloseSettingsPanel("main menu map");
         m_GameplayEligible = true;
         m_ScriptedCamActive = false;
         m_ScriptedCamDiffersNow = false;
@@ -7967,6 +7968,29 @@ void VR::ProcessInput()
         }
         // GameUI / -oldgameui (no background map). Look and walk stay off.
         // Point+click / stick the captured menu in the HMD.
+        // VR settings over the main menu in its map: the menu gets no input, also not from the
+        // button that closed the panel until it is let go (Circle = "Really quit?" there).
+        static bool s_menuWaitRelease;
+        if (m_MenuWorld)
+        {
+            static bool s_panelPause;
+            const bool pauseHeldNow = PressedDigitalAction(m_ActionPause);
+            if (m_SettingsOpen && pauseHeldNow && !s_panelPause)
+                CloseSettingsPanel("triangle");
+            s_panelPause = pauseHeldNow;
+            UpdateSettingsPanel();
+            PumpHapticTest();
+            if (m_SettingsOpen)
+            {
+                s_menuWaitRelease = true;
+                return;
+            }
+            float trig = 0.f;
+            const bool trigHeld = MenuTriggerValue(trig) ? trig > kMenuTriggerRearm : PressedDigitalAction(m_ActionPrimaryAttack);
+            if (s_menuWaitRelease && (trigHeld || pauseHeldNow || MenuBackHeld() || MenuSelectHeld()))
+                return;
+        }
+        s_menuWaitRelease = false;
         ApplyMenuNavigation();
         ApplyMenuCursor();
         if (m_MenuWorld)
@@ -14315,7 +14339,8 @@ bool VR::MenuGameplayBlocked() const
 
 bool VR::PauseUiActive() const
 {
-    return IsMenuUp();
+    // The VR settings panel over the main menu standing in its map: the menu waits, unseen, until it closes.
+    return IsMenuUp() && !(m_MenuWorld && m_SettingsOpen);
 }
 
 bool VR::WantPauseWorldOverlay() const
@@ -14355,7 +14380,8 @@ bool VR::Want2dMenuPanel() const
 
 bool VR::WantMenuPanelLatch() const
 {
-    return Want2dMenuPanel() || WantPauseWorldOverlay();
+    // VR settings over the main menu in its map: the menu's place is kept (the map hangs on it).
+    return Want2dMenuPanel() || WantPauseWorldOverlay() || (m_MenuWorld && m_SettingsOpen);
 }
 
 void VR::GetMenuOverlayMetrics(float& distM, float& widthM, float& yOffM) const
@@ -14464,7 +14490,8 @@ void VR::LatchMenuPanelIfNeeded()
         // headset put on after the startup menu latched, stood up / walked
         // (> 0.5 m sideways or 0.3 m up/down for 0.5 s), or turned > 90 deg
         // off the panel for 1 s. A short lean or glance keeps it static.
-        if ((!bmvr::g_MenuRoomFront && !m_MenuWorld) || !m_OpenXrLastHmdPose.valid || !m_HmdPoseValid)
+        if ((!bmvr::g_MenuRoomFront && !m_MenuWorld) || !m_OpenXrLastHmdPose.valid || !m_HmdPoseValid
+            || (m_MenuWorld && m_SettingsOpen))
             return;
         const DWORD nowMs = GetTickCount();
         const float* hp = m_OpenXrLastHmdPose.position;
@@ -15157,6 +15184,14 @@ void VR::ApplyMenuCursor()
         const POINT clickPt{ wx, wy };
         if (pauseUi && PauseVrButtonShown() && PauseVrButtonRect(hudW, hudH, vrBtn) && PtInRect(&vrBtn, clickPt))
         {
+            if (m_MenuWorld)
+            {
+                // Main menu: nothing to close, it stays behind the panel (PauseUiActive).
+                Game::logMsg("Main menu VR button clicked at %d,%d", wx, wy);
+                m_MenuTriggerWasDown = click;
+                OpenSettingsPanel();
+                return;
+            }
             m_PauseButtonOpenMs = GetTickCount() ? GetTickCount() : 1;
             m_PendingGameUi.store(2, std::memory_order_release);
             Game::logMsg("Pause VR button clicked at %d,%d: gameui_hide queued, panel next", wx, wy);
@@ -15355,9 +15390,10 @@ void VR::DrawMenuCursorOnSurface(IDirect3DDevice9* device, IDirect3DSurface9* su
 
 bool VR::PauseVrButtonShown() const
 {
-    // In-game pause only (the VR panel needs a map). Both UIs: it is stamped
-    // on the finished overlay (VGUI paint or the QML layer).
-    return m_GameplayEligible && !m_MenuWorld && WantPauseWorldOverlay();
+    // In-game pause and the main menu standing in its map (the VR panel needs
+    // a map). Both UIs: it is stamped on the finished overlay (VGUI paint or
+    // the QML layer).
+    return m_GameplayEligible && WantPauseWorldOverlay();
 }
 
 bool VR::PauseVrButtonRect(int w, int h, RECT& r)
@@ -17306,7 +17342,7 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     char gpuLabel[48];
     std::snprintf(gpuLabel, sizeof(gpuLabel), "mod hands/HUD overlay e%d%s", stereoEye, drawOverlays ? " +overlays" : "");
     GpuTimerScope gpuScope(g_GpuTimer.device, gpuLabel);
-    if (IsMenuUp())
+    if (PauseUiActive())
         return false;
     if (!(m_Fov > 10.f) || !m_HmdOriginLatched)
         return false;
@@ -17314,7 +17350,8 @@ bool VR::DrawIndependentHandMarkers(IDirect3DSurface9* eyeSurf, int stereoEye, b
     // HUD would be drawn magnified across it (the two-hand support glove sat
     // over the lower half of the lens).
     // The game's own arms are acting out a scene: no second pair next to them.
-    const bool gameArms = GameArmsShown();
+    // Nor hands or a wrist HUD in the main menu's map (only the settings panel draws there).
+    const bool gameArms = GameArmsShown() || m_MenuWorld;
     const bool lensPass = drawGloves && !m_ScopeZoomActive;
     if (m_ScopeZoomActive || gameArms)
         drawGloves = false;
@@ -24860,7 +24897,7 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
     m_McPairSinceLoad.store(true, std::memory_order_release);
     IDirect3DSurface9* left = m_D9LeftEyeSurface;
     IDirect3DSurface9* right = m_D9RightEyeSurface;
-    if (!IsMenuUp()
+    if (!PauseUiActive()
         && (bmvr::g_VrHandsGlovesEnabled || bmvr::g_VrHandsDebugBoxes || bmvr::g_HandHud || bmvr::g_DamageFlash
             || WeaponMenuOpen() || SettingsPanelOpen() || AimCrosshairVisible()
             || (hands && hands->valid && (hands->aimBeamValid || hands->aimCrosshairValid || hands->worldHint.on))

@@ -17613,7 +17613,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
                 // RenderView on DXVK async; wait before the right eye starts.
                 m_VR->FlushStereoBlitGpu();
             }
-            if (!m_VR->IsMenuUp()
+            if (!m_VR->PauseUiActive()
                 && (bmvr::g_VrHandsGlovesEnabled || bmvr::g_VrHandsDebugBoxes || bmvr::g_HandHud || bmvr::g_DamageFlash
                 || m_VR->WeaponMenuOpen() || m_VR->SettingsPanelOpen() || m_VR->AimCrosshairVisible() || m_VR->ToastVisible() || m_VR->WorldHintVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones || bmvr::g_DebugCollisionShapes))
             {
@@ -17675,7 +17675,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
                 }
                 g_Cost.blitTicks += QpcNow() - t0;
             }
-            if (!m_VR->IsMenuUp()
+            if (!m_VR->PauseUiActive()
                 && (bmvr::g_VrHandsGlovesEnabled || bmvr::g_VrHandsDebugBoxes || bmvr::g_HandHud || bmvr::g_DamageFlash
                 || m_VR->WeaponMenuOpen() || m_VR->SettingsPanelOpen() || m_VR->AimCrosshairVisible() || m_VR->ToastVisible() || m_VR->WorldHintVisible() || bmvr::g_DebugBlankEye >= 0.5f || bmvr::g_DebugGripZones || bmvr::g_DebugCollisionShapes))
             {

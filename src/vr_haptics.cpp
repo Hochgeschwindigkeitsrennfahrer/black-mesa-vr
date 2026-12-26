@@ -157,7 +157,7 @@ namespace
 
 void VR::SendHaptic(vr::ETrackedControllerRole hand, float amp, float hz, float ms, const char* what)
 {
-    if (!bmvr::g_Haptics || IsMenuUp() || !m_OpenXrHelperBridgeActive)
+    if (!bmvr::g_Haptics || PauseUiActive() || !m_OpenXrHelperBridgeActive)
         return;
     if (hand != vr::TrackedControllerRole_LeftHand && hand != vr::TrackedControllerRole_RightHand)
         return;
