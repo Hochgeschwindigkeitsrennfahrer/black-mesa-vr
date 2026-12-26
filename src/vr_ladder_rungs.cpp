@@ -1,5 +1,6 @@
 // Ladder rungs from the map's static and dynamic ladder props, see vr_ladder_rungs.h.
 #include "vr_ladder_rungs.h"
+#include "vr_finger_fit.h"
 #include "game.h"
 #include "bmvr_seh.h"
 #include "bmvr_lzma.h"
@@ -28,6 +29,11 @@ namespace
     // ladder inside the cage is a metalladder prop).
     // Sewer staples (props_sewer/*rung*) leave the wall, bend down ~4 u and
     // only then run across: z is the cross bar, not the wall entry.
+    // A hand-made rung that sags or leans: height and depth 5.4 u to either side of its middle and there
+    // (-lateral, middle, +lateral). A straight line through them was up to 0.5 u beside the bar.
+    struct BentRung { float z[3], d[3]; };
+    constexpr float kBentAt = 5.4f;
+
     struct RungModel
     {
         const char* name;   // path below models/, lower case
@@ -36,7 +42,10 @@ namespace
         float half;         // half rung length
         float z0, step;
         int count;
+        int section;        // its outline (FingerFit::Section), -1 = not measured: one fixed fist
+        float size;         // ... and how large
         const float* zs = nullptr;   // uneven rungs: count heights (z0/step unused)
+        const BentRung* bent = nullptr;   // count rows (depth/z0/step unused)
     };
     // Gasworks ladders: rung spacing varies 19.4..22.8 along the ladder.
     const float kGasworks128[] = { 22.42f, 42.76f, 62.19f, 82.78f, 103.12f };
@@ -48,50 +57,73 @@ namespace
     // Gasworks ladder top piece: two rungs (bm_c1a4e silo ladder; .vvd
     // 2026-12-09, same depth / width as the 128/256/512 pieces).
     const float kGasworksTop64[] = { 18.75f, 39.15f };
+    // Rungs measured 2026-12-26 from the .vvd triangles, cut across the bar.
+    // Three runs of 20, a wider gap between them.
+    const float kSiloPlatform[] = {
+        11.52f, 31.52f, 51.52f, 71.52f, 91.52f, 111.52f, 131.52f, 151.52f, 171.52f, 191.52f,
+        211.52f, 231.52f, 251.52f, 271.52f, 291.52f, 311.52f, 331.52f, 351.52f, 371.52f, 391.52f,
+        414.17f, 434.17f, 454.17f, 474.17f, 494.17f, 514.17f, 534.17f, 554.17f, 574.17f, 594.17f,
+        614.17f, 634.17f, 654.17f, 674.17f, 694.17f, 714.17f, 734.17f, 754.17f, 774.17f, 794.17f,
+        816.86f, 836.86f, 856.86f, 876.86f, 896.86f, 916.86f, 936.86f, 956.86f, 976.86f, 996.86f,
+        1016.86f, 1036.86f, 1056.86f, 1076.86f, 1096.86f, 1116.86f, 1136.86f, 1156.86f, 1176.86f, 1196.86f };
+    const float kXenScaffold[] = {
+        1.83f, 18.27f, 35.75f, 53.21f, 70.69f, 88.15f, 105.63f, 121.57f };
+    const float kXenScaffolding64[] = {
+        -9.44f, 1.36f, 12.16f, 22.75f, 33.34f, 44.14f, 54.94f };
+    const BentRung kSewerRungs[] = {
+        { { -54.27f, -54.40f, -54.41f }, { 7.35f, 7.35f, 7.35f } }, { { -38.64f, -38.88f, -39.03f }, { 7.36f, 7.36f, 7.36f } },
+        { { -22.65f, -23.42f, -23.40f }, { 7.04f, 7.36f, 7.39f } }, { { -7.93f, -7.43f, -7.19f }, { 7.36f, 7.36f, 7.36f } },
+        { { 8.46f, 8.07f, 8.61f }, { 7.36f, 7.36f, 7.36f } }, { { 24.50f, 24.00f, 24.42f }, { 7.36f, 7.36f, 7.36f } },
+        { { 40.67f, 40.73f, 40.73f }, { 7.35f, 7.35f, 7.35f } }, { { 56.92f, 56.80f, 56.82f }, { 7.04f, 6.99f, 6.91f } } };
+    const BentRung kSewerRung1[] = { { { -2.20f, -2.59f, -2.05f }, { 8.94f, 8.94f, 8.94f } } };
+    const BentRung kSewerRung2[] = { { { -1.60f, -2.37f, -2.35f }, { 8.70f, 9.02f, 9.05f } } };
+    const BentRung kHatchRungs[] = {
+        { { 3.95f, 3.41f, 3.80f }, { 9.94f, 9.94f, 9.94f } }, { { 19.65f, 19.63f, 20.40f }, { 10.05f, 10.02f, 9.70f } },
+        { { 35.95f, 35.41f, 35.80f }, { 9.94f, 9.94f, 9.94f } }, { { 51.95f, 51.41f, 51.80f }, { 9.94f, 9.94f, 9.94f } } };
     const RungModel kModels[] = {
-        { "props_c17/metalladder001.mdl", false, 0.0f, 10.5f, 8.f, 16.f, 8 },
-        { "props_c17/metalladder002.mdl", false, 8.0f, 10.8f, 8.f, 16.f, 8 },
-        { "props_c17/metalladder003.mdl", false, 8.0f, 10.8f, 8.f, 16.f, 73 },
-        { "props_sewer/ladderrung.mdl", true, 7.4f, 9.4f, -54.6f, 15.88f, 8 },
-        { "props_sewer/single_rung01.mdl", true, 8.9f, 9.4f, -2.5f, 0.f, 1 },
-        { "props_sewer/single_rung02.mdl", true, 8.9f, 9.4f, -2.1f, 0.f, 1 },
-        { "props_lambda/pool_ladder_section.mdl", false, 9.8f, 18.f, -14.6f, 14.f, 4 },
-        { "props_lambda/pool_ladder_top.mdl", false, 9.8f, 18.f, -30.6f, 14.f, 3 },
-        { "props_lambda/pool_ladder_bottom.mdl", false, 9.8f, 18.f, 3.4f, 0.f, 1 },
-        { "props_questionableethics/qe_ladder.mdl", false, 1.5f, 12.f, -73.5f, 17.f, 9 },
+        { "props_c17/metalladder001.mdl", false, 0.1f, 10.5f, 8.09f, 16.f, 8, FingerFit::kRungFlat, 1.f },
+        { "props_c17/metalladder002.mdl", false, 8.0f, 10.8f, 8.f, 16.f, 8, FingerFit::kRungRound, 1.f },
+        { "props_c17/metalladder003.mdl", false, 8.0f, 10.8f, 8.f, 16.f, 73, FingerFit::kRungRound, 1.f },
+        { "props_sewer/ladderrung.mdl", true, 7.4f, 9.4f, -54.6f, 15.88f, 8, FingerFit::kRungRound, 1.f, nullptr, kSewerRungs },
+        { "props_sewer/single_rung01.mdl", true, 8.9f, 9.4f, -2.5f, 0.f, 1, FingerFit::kRungRound, 1.f, nullptr, kSewerRung1 },
+        { "props_sewer/single_rung02.mdl", true, 8.9f, 9.4f, -2.1f, 0.f, 1, FingerFit::kRungRound, 1.f, nullptr, kSewerRung2 },
+        { "props_lambda/pool_ladder_section.mdl", false, 9.8f, 18.f, -14.55f, 14.f, 4, FingerFit::kRungStep, 1.f },
+        { "props_lambda/pool_ladder_top.mdl", false, 9.8f, 18.f, -30.55f, 14.f, 3, FingerFit::kRungStep, 1.f },
+        { "props_lambda/pool_ladder_bottom.mdl", false, 9.8f, 18.f, 3.45f, 0.f, 1, FingerFit::kRungStep, 1.f },
+        { "props_questionableethics/qe_ladder.mdl", false, 1.5f, 12.f, -73.5f, 17.f, 9, FingerFit::kRungRound, 1.f },
         // Hatch ladder (bm_c1a2a): its .vvd has the rungs along x at y -9.9, but
         // its idle pose turns the one bone (func_door_rotating003) +90 deg about
         // z, so drawn they run along the entity's y at x +9.9 (user 2026-12-08:
         // with the .vvd axes the grab spot was a staple leg). Heights = the
         // cross bars after the bend (3.5/19.9/35.6/51.6), as the sewer rungs.
-        { "props_office/ladder_hatch.mdl", false, 9.9f, 9.4f, 3.5f, 16.f, 4 },
-        { "props_silo/c2a2b_ladder_01.mdl", true, 0.f, 16.f, -248.f, 16.f, 31 },
-        { "props_silo/c2a2b_ladder_02.mdl", true, 0.f, 16.f, -200.f, 16.f, 25 },
-        { "props_silo/c2a2b_ladder_03.mdl", true, 0.f, 16.f, -216.f, 16.f, 27 },
-        { "props_silo/silo_platformladder.mdl", true, 0.5f, 16.f, 11.5f, 20.f, 60 },
-        { "props_xen/c4a1a/scafold_ladder00.mdl", true, 0.f, 18.f, 2.f, 17.1f, 8 },
+        { "props_office/ladder_hatch.mdl", false, 9.9f, 9.4f, 3.5f, 16.f, 4, FingerFit::kRungRound, 1.f, nullptr, kHatchRungs },
+        { "props_silo/c2a2b_ladder_01.mdl", true, 0.f, 16.f, -248.f, 16.f, 31, FingerFit::kRungRound, 1.5f },
+        { "props_silo/c2a2b_ladder_02.mdl", true, 0.f, 16.f, -200.f, 16.f, 25, FingerFit::kRungRound, 1.5f },
+        { "props_silo/c2a2b_ladder_03.mdl", true, 0.f, 16.f, -216.f, 16.f, 27, FingerFit::kRungRound, 1.5f },
+        { "props_silo/silo_platformladder.mdl", true, 0.55f, 16.f, 11.5f, 20.f, 60, FingerFit::kRungRound, 1.45f, kSiloPlatform },
+        { "props_xen/c4a1a/scafold_ladder00.mdl", true, 0.f, 18.f, 2.f, 17.1f, 8, FingerFit::kRungRound, 2.08f, kXenScaffold },
         // Hazard Course addon (props_hc) and the gasworks wall ladder it uses.
-        { "props_hc/ladders/ladder_256_free.mdl", false, -2.0f, 13.f, 15.5f, 16.f, 16 },
-        { "props_hc/ladders/ladder_128_free.mdl", false, -2.0f, 13.f, 15.5f, 16.f, 8 },
-        { "props_gasworks/gasworks_128_ladder.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 5, kGasworks128 },
-        { "props_gasworks/gasworks_256_ladder.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 11, kGasworks256 },
-        { "props_gasworks/gasworks_512_ladder.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 23, kGasworks512 },
-        { "props_gasworks/gasworks_64_ladder_top.mdl", false, 10.0f, 15.2f, 0.f, 0.f, 2, kGasworksTop64 },
+        { "props_hc/ladders/ladder_256_free.mdl", false, -2.0f, 13.f, 15.5f, 16.f, 16, -1, 1.f },
+        { "props_hc/ladders/ladder_128_free.mdl", false, -2.0f, 13.f, 15.5f, 16.f, 8, -1, 1.f },
+        { "props_gasworks/gasworks_128_ladder.mdl", false, 10.04f, 15.2f, 0.f, 0.f, 5, FingerFit::kRungChannel, 1.f, kGasworks128 },
+        { "props_gasworks/gasworks_256_ladder.mdl", false, 10.04f, 15.2f, 0.f, 0.f, 11, FingerFit::kRungChannel, 1.f, kGasworks256 },
+        { "props_gasworks/gasworks_512_ladder.mdl", false, 10.04f, 15.2f, 0.f, 0.f, 23, FingerFit::kRungChannel, 1.f, kGasworks512 },
+        { "props_gasworks/gasworks_64_ladder_top.mdl", false, 10.04f, 15.2f, 0.f, 0.f, 2, FingerFit::kRungChannel, 1.f, kGasworksTop64 },
         // metalladder002 pieces (Blue Shift uses them a lot): same rungs,
         // origin in the middle for _64/_96/a, the _nospprt ones without the
         // wall brackets (closer to the origin), _broken only its top three.
-        { "props_c17/metalladder002_96.mdl", false, 8.0f, 10.8f, -40.f, 16.f, 6 },
-        { "props_c17/metalladder002_64.mdl", false, 8.0f, 10.8f, -24.f, 16.f, 4 },
-        { "props_c17/metalladder002a.mdl", false, 8.0f, 10.8f, -56.f, 16.f, 8 },
-        { "props_c17/metalladder002_nospprt.mdl", false, 8.0f, 10.8f, 8.f, 16.f, 8 },
-        { "props_c17/metalladder002_96_nospprt.mdl", false, 2.1f, 10.8f, -37.7f, 16.f, 6 },
-        { "props_c17/metalladder002_64_nospprt.mdl", false, 2.6f, 10.8f, -23.8f, 16.f, 4 },
-        { "props_c17/metalladder002_broken.mdl", false, 8.0f, 10.8f, 24.f, 16.f, 3 },
+        { "props_c17/metalladder002_96.mdl", false, 8.0f, 10.8f, -39.88f, 16.f, 6, FingerFit::kRungRound, 1.f },
+        { "props_c17/metalladder002_64.mdl", false, 8.0f, 10.8f, -23.82f, 16.f, 4, FingerFit::kRungRound, 1.f },
+        { "props_c17/metalladder002a.mdl", false, 8.0f, 10.8f, -56.f, 16.f, 8, FingerFit::kRungRound, 1.f },
+        { "props_c17/metalladder002_nospprt.mdl", false, 8.0f, 10.8f, 8.f, 16.f, 8, FingerFit::kRungRound, 1.f },
+        { "props_c17/metalladder002_96_nospprt.mdl", false, 2.1f, 10.8f, -37.7f, 16.f, 6, FingerFit::kRungRound, 1.f },
+        { "props_c17/metalladder002_64_nospprt.mdl", false, 2.6f, 10.8f, -23.8f, 16.f, 4, FingerFit::kRungRound, 1.f },
+        { "props_c17/metalladder002_broken.mdl", false, 8.0f, 10.8f, 24.f, 16.f, 3, FingerFit::kRungRound, 1.f },
         // Blue Shift Xen ladders.
-        { "props_focalpoint/xen_scaffolding_ladder64.mdl", true, -1.0f, 11.8f, -9.4f, 10.8f, 7 },
-        { "props_focalpoint/xen_scaffolding_ladder128.mdl", true, -1.0f, 11.8f, 12.0f, 10.8f, 11 },
-        { "props_blueshift/bs_xen/bs_xen_survey_emergencyladder_frame.mdl", false, 0.f, 14.8f, -56.85f, 16.f, 8 },
-        { "props_blueshift/bs_xen/bs_xen_survey_emergencyladder_frame2.mdl", false, 0.f, 14.8f, 7.15f, 16.f, 4 },
+        { "props_focalpoint/xen_scaffolding_ladder64.mdl", true, -1.0f, 11.8f, -9.4f, 10.8f, 7, FingerFit::kRungRound, 1.8f, kXenScaffolding64 },
+        { "props_focalpoint/xen_scaffolding_ladder128.mdl", true, -1.0f, 11.8f, 12.0f, 10.8f, 11, FingerFit::kRungRound, 1.8f },
+        { "props_blueshift/bs_xen/bs_xen_survey_emergencyladder_frame.mdl", false, 0.f, 14.8f, -56.67f, 16.f, 8, FingerFit::kRungTread, 1.f },
+        { "props_blueshift/bs_xen/bs_xen_survey_emergencyladder_frame2.mdl", false, 0.f, 14.8f, 7.33f, 16.f, 4, FingerFit::kRungTread, 1.f },
     };
 
     constexpr int kModelCount = static_cast<int>(sizeof(kModels) / sizeof(kModels[0]));
@@ -147,21 +179,26 @@ namespace
     void AppendRungs(int mi, const Frame& fr, std::vector<bmvr::ladders::Rung>& rungs)
     {
         const RungModel& m = kModels[mi];
-        auto toWorld = [&](float x, float y, float z) { return fr.Point(Vector(x, y, z)); };
+        auto model = [&m](float along, float depth, float z) { return m.lateralX ? Vector(along, depth, z) : Vector(depth, along, z); };
         for (int k = 0; k < m.count; ++k)
         {
             const float z = m.zs ? m.zs[k] : m.z0 + m.step * k;
             bmvr::ladders::Rung rung;
             rung.model = mi;
-            if (m.lateralX)
+            rung.out = fr.Dir(model(0.f, 1.f, 0.f));
+            if (m.bent)
             {
-                rung.a = toWorld(-m.half, m.depth, z);
-                rung.b = toWorld(m.half, m.depth, z);
+                const BentRung& r = m.bent[k];
+                const Vector l = model(-kBentAt, r.d[0], r.z[0]), h = model(kBentAt, r.d[2], r.z[2]);
+                const Vector c = (l + h) * 0.5f, end = (h - l) * (0.5f * m.half / kBentAt);
+                rung.a = fr.Point(c - end);
+                rung.b = fr.Point(c + end);
+                rung.bow = fr.Dir(model(0.f, r.d[1], r.z[1]) - c);
             }
             else
             {
-                rung.a = toWorld(m.depth, -m.half, z);
-                rung.b = toWorld(m.depth, m.half, z);
+                rung.a = fr.Point(model(-m.half, m.depth, z));
+                rung.b = fr.Point(model(m.half, m.depth, z));
             }
             rungs.push_back(rung);
         }
@@ -834,7 +871,7 @@ namespace bmvr::ladders
     }
 
     bool NearestRung(const char* map, const Vector& p, float maxDist, Vector& onRung, float* dist, Vector* axis,
-        int* model)
+        const Rung** which)
     {
         const Rung* rungs = nullptr;
         const int n = MapRungs(map, &rungs);
@@ -851,7 +888,8 @@ namespace bmvr::ladders
             const float margin = len > 12.f ? 4.f / len : 0.f;
             float t = (p - rungs[i].a).Dot(ab) / len2;
             t = t < margin ? margin : (t > 1.f - margin ? 1.f - margin : t);
-            const Vector c = rungs[i].a + ab * t;
+            const float off = (t - 0.5f) * len / kBentAt;
+            const Vector c = rungs[i].a + ab * t + rungs[i].bow * (1.f - off * off);
             const float d2 = (p - c).LengthSqr();
             if (d2 < best)
             {
@@ -859,14 +897,36 @@ namespace bmvr::ladders
                 onRung = c;
                 if (axis)
                     *axis = ab * (1.f / len);
-                if (model)
-                    *model = rungs[i].model;
+                if (which)
+                    *which = &rungs[i];
                 found = true;
             }
         }
         if (found && dist)
             *dist = sqrtf(best);
         return found;
+    }
+
+    bool RungHandle(int model, const Vector& at, const Vector& axis, const Vector& out, const Vector& face, FingerFit::Handle& h)
+    {
+        if (model < 0 || model >= kModelCount || kModels[model].section < 0)
+            return false;
+        const auto v3 = [](const Vector& v) { return FingerFit::V3{ v.x, v.y, v.z }; };
+        const FingerFit::V3 along = FingerFit::Unit(v3(axis)), front = v3(out);
+        // The player's side of it; the outline is the model's own.
+        const float side = FingerFit::Dot(front, v3(face)) > 0.f ? -1.f : 1.f;
+        h = FingerFit::Handle{};
+        h.section = kModels[model].section;
+        h.sy = kModels[model].size;
+        h.sx = h.sy * side;
+        h.o = v3(at);
+        h.ex = FingerFit::Unit(front * side - along * (FingerFit::Dot(front, along) * side));
+        h.ey = FingerFit::Cross(along, h.ex);
+        if (h.ey.z < 0.f)
+            h.ey = h.ey * -1.f;
+        h.ez = FingerFit::Cross(h.ex, h.ey);
+        FingerFit::AddStand(h, 1.f);
+        return FingerFit::Len(h.ex) > 0.5f && FingerFit::Len(h.ey) > 0.5f;
     }
 
     bool RungAtOrBelow(const char* map, const Vector& p, float flatDist, float depth)

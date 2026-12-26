@@ -1498,6 +1498,7 @@ public:
         bool hasAxis = false;
         int model = -1;   // ladder model of the rung (per-model grip tuning)
         Vector face{};    // player -> rung, flat, unit (grip tuning "out" = against it)
+        Vector out{};     // the rung's own front or back (bmvr::ladders::Rung::out)
         // Hand -> pin (world) when a hand mount finished: a side mount slides
         // the body (and the hand with it) onto the ladder's centre, so the
         // hand is far off its rung without having moved. Counts as on it.
@@ -1631,7 +1632,7 @@ public:
     void SecondCarryLetGo(void* player, const Vector* speed, const char* why, bool gun = false);
     bool CarryDrawPoseOf(int which /* 0 the game's, 1 the second, 2 the gun */, int& index, Vector& origin, QAngle& angles) const;
     // A health kit (a ragdoll) in the hand: what takes its bones to the hand's pose.
-    bool HeldIsKit() const;
+    bool HeldIsKit(int which /* as CarryDrawPoseOf */, int entityIndex) const;
     bool HeldKitMove(int entityIndex, const void* boneToWorld, float out[12]) const;
     int m_SecondPassOn = -1;                    // its hand presses the game's Use this frame: the game takes the prop over
     // Something held (server m_hUseEntity): runs the server's PlayerUse
@@ -2693,6 +2694,7 @@ public:
     // only (kUseCapsCarry), so the pointed Use sends toggle as the game does.
     static bool ServerUseCaps(void* serverEnt, int& caps);
     struct PropBox { Vector origin{}, mins{}, maxs{}; QAngle angles{}; void* phys = nullptr; };
+    static bool KitBox(void* serverEnt, PropBox& box);   // a health kit's own pose and box (its entity's say nothing)
     static bool ServerPropBox(void* serverEnt, PropBox& out);   // false: no physics prop (or a thrown grenade)
     bool IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const;
     static constexpr int kUseCapsCarry = 0x10;

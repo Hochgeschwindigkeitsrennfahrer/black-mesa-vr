@@ -531,7 +531,8 @@ namespace PropGrip
         return Of(left).phase == kAsked;
     }
 
-    void Collect(Game* game, bool left, int index, const int* parts, int partCount, void (*invalidate)(void* clientEnt))
+    void Collect(Game* game, bool left, int index, const int* parts, int partCount, void (*invalidate)(void* clientEnt),
+        bool (*poseOfBones)(const void* boneToWorld, M34& out))
     {
         using ServerDataMap::ReadAt;
         const auto t0 = Clock::now();
@@ -583,7 +584,10 @@ namespace PropGrip
                 scale = 1.f;
             invalidate(ent);
             static float s_bones[Offsets::kMaxStudioBones][12];   // game thread only
-            if (game->ClientSetupBones(ent, s_bones))
+            const bool posed = game->ClientSetupBones(ent, s_bones);
+            if (poseOfBones && !(posed && poseOfBones(s_bones, job->entity)))
+                return;
+            if (posed)
                 for (int b = 0; b < BmHands::kPickupMaxBones; ++b)
                     p.bones.push_back(Rows(s_bones[b]));
             if (place(ent, scale, p.world))

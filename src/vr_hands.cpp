@@ -3150,7 +3150,7 @@ bool BmVrGloves::DrawForEye(
             }
         }
         FingerFit::Handle handle;
-        const bool fitted = rungGrip && rungValve && g_Game->m_VR->GloveHandle(physLeft, handle);
+        const bool fitted = rungGrip && g_Game->m_VR->GloveHandle(physLeft, handle);
         const VrHandMatrix4 freeWorld = world;
         if (!fitted)
             g_GloveFit[rightHand ? 1 : 0].held = false;

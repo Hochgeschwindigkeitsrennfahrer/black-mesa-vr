@@ -32,11 +32,11 @@ def load_tables():
     arrays = {a: [float(x.rstrip('f')) for x in re.findall(r'-?[\d.]+f?', b)]
               for a, b in re.findall(r'const float (k\w+)\[\] = \{([^}]*)\}', lad)}
     rungs = {}
-    for m in re.findall(r'\{ "(props[^"]+\.mdl)", (true|false), ([-\d.f]+), ([-\d.f]+), ([-\d.f]+), ([-\d.f]+), (\d+)(?:, (k\w+))? \}', lad):
+    for m in re.findall(r'\{ "(props[^"]+\.mdl)", (true|false), ([-\d.f]+), ([-\d.f]+), ([-\d.f]+), ([-\d.f]+), (\d+), [\w:-]+, [\d.f]+(?:, (k\w+))?[^}]*\}', lad):
         lx = m[1] == 'true'
         dep, half, z0, st = [float(x.rstrip('f')) for x in m[2:6]]
         c = int(m[6])
-        zs = arrays[m[7]] if m[7] else [z0 + st * i for i in range(c)]
+        zs = arrays[m[7]] if m[7] in arrays else [z0 + st * i for i in range(c)]
         rungs['models/' + m[0]] = (lx, dep, half, zs)
     val = open(os.path.join(SRC, 'vr_valves.cpp')).read()
     wheels = re.findall(r'\{ "([\w.]+\.mdl)", [-\d.f]+, [-\d.f]+, [-\d.f]+, [-\d.f]+ \}', val)

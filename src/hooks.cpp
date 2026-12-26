@@ -14919,8 +14919,6 @@ namespace
         int index = 0;
         Vector o{};
         QAngle a{};
-        if (which == 1 && Hooks::m_VR->HeldIsKit())
-            return;   // drawn by its bones (HeldKitMove)
         if (!Hooks::m_VR->CarryDrawPoseOf(which, index, o, a))
             return;
         C_BaseEntity* ent = Hooks::m_Game->GetClientEntity(index);

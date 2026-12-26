@@ -9883,13 +9883,15 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
             Vector onRung{};
             float rungDist = 0.f;
             Vector rungAxis{};
-            int rungModel = -1;
+            const bmvr::ladders::Rung* onto = nullptr;
             m_LadderPin[h].valid = bmvr::ladders::NearestRung(m_CurrentMapName.c_str(), world[h], kRungSnapHu, onRung,
-                &rungDist, &rungAxis, &rungModel);
+                &rungDist, &rungAxis, &onto);
+            const int rungModel = onto ? onto->model : -1;
             m_LadderPin[h].world = onRung;
             m_LadderPin[h].rung = onRung;
             m_LadderPin[h].hasAxis = false;
             m_LadderPin[h].model = rungModel;
+            m_LadderPin[h].out = onto ? onto->out : Vector(0.f, 0.f, 0.f);
             m_LadderPin[h].face = Vector(0.f, 0.f, 0.f);
             m_LadderPin[h].slack = Vector(0.f, 0.f, 0.f);
             if (m_LadderPin[h].valid)
@@ -22350,6 +22352,7 @@ namespace ladder_tune
     // Per ladder model: the wrapped glove's grip point moved out (toward the
     // player) / up, cm, and its finger curl. VR/ladder_grip.txt
     // ("model out_cm up_cm curl"); a model not in it = 0 0 g_LadderGripCurl.
+    // Only for ladders whose rungs are not measured: the glove closes round the others by itself (VR::GloveHandle).
     struct Grip
     {
         float out = 0.f, up = 0.f, curl = -1.f;   // curl < 0 = g_LadderGripCurl
@@ -22366,8 +22369,6 @@ namespace ladder_tune
         if (g_Loaded)
             return;
         g_Loaded = true;
-        // Built-in tuning (the user's headset values); the file overrides.
-        g_Grip["props_c17/metalladder001.mdl"] = Grip{ 1.f, -2.f, 0.15f };   // bm_c1a0b test chamber, 2026-11-20
         std::ifstream in(Path());
         std::string line;
         int n = 0;

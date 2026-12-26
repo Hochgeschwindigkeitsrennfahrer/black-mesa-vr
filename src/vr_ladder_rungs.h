@@ -14,6 +14,7 @@
 #include <vector>
 
 class Game;
+namespace FingerFit { struct Handle; }
 
 namespace bmvr::staticprops
 {
@@ -58,6 +59,8 @@ namespace bmvr::ladders
     struct Rung
     {
         Vector a, b;   // world end points (where the rails hold it)
+        Vector out;    // unit, the model's own way through the ladder (either side may be the player's)
+        Vector bow;    // a bent rung's middle, off the line a..b
         int model = -1; // ladder model (ModelName), for per-model grip tuning
     };
     // Path below models/ of a ladder model index ("props_c17/metalladder001.mdl").
@@ -76,7 +79,10 @@ namespace bmvr::ladders
     // little distance from the rails. False when none is that close.
     bool NearestRung(const char* map, const Vector& p, float maxDist, Vector& onRung, float* dist = nullptr,
         Vector* axis = nullptr,    // axis: unit vector along that rung (a -> b)
-        int* model = nullptr);     // that rung's ladder model
+        const Rung** which = nullptr);   // that rung, until the next change of map or RefreshMovingRungs
+    // What a glove closes round (vr_finger_fit.h) at a point of a rung. axis: along it (either way); out: Rung::out; face:
+    // from the player to it. False: that model's rungs are not measured.
+    bool RungHandle(int model, const Vector& at, const Vector& axis, const Vector& out, const Vector& face, FingerFit::Handle& h);
     // True when a rung's middle lies within flatDist of p sideways and from
     // depth below p up to a little above it. False = the hand is below all
     // the rung props there (rungs that only cover a ladder's top part).

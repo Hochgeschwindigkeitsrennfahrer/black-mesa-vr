@@ -7230,6 +7230,8 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
 {
     const int h = physicalLeft ? 0 : 1;
     const ValvePin& pin = ValvePinForDraw(h);
+    if (const LadderPin& rung = LadderPinForDraw(h); !pin.valid && rung.valid && rung.hasAxis)
+        return bmvr::g_LadderHandWrap && bmvr::ladders::RungHandle(rung.model, rung.rung, rung.axis, rung.out, rung.face, out);
     if (!pin.valid || pin.gun || !bmvr::g_LadderHandWrap || (!pin.door && !bmvr::PhysicalValvesOrLevers()))
         return false;
     auto v3 = [](const Vector& v) { return FingerFit::V3{ v.x, v.y, v.z }; };

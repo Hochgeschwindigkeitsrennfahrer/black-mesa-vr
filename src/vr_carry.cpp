@@ -269,9 +269,9 @@ namespace
     }
 
     // A lying health kit is a ragdoll of two bodies: its entity's angles say nothing, and its first body is on Bone02.
-    // Its pose = that body's x the bone's poseToBone (w_medkit.mdl, both builds); the box is the model's hull.
+    // Its pose = that body's x the bone's poseToBone (w_medkit.mdl, both builds); the box is the model's hull, turned as its mesh (long in y).
     constexpr int kKitBone = 1;
-    const Vector kKitAt(5.97f, 0.96f, -0.09f), kKitMins(-14.33f, -7.69f, 0.09f), kKitMaxs(12.47f, 8.93f, 3.70f);
+    const Vector kKitAt(5.97f, 0.96f, -0.09f), kKitMins(-7.69f, -12.47f, 0.09f), kKitMaxs(8.93f, 14.33f, 3.70f);
     const Mat3 kKitRot{ { Vector(0.f, -1.f, 0.f), Vector(1.f, 0.f, 0.f), Vector(0.f, 0.f, 1.f) } };
     bool IsKitClass(const char* cls) { return cls && std::strcmp(cls, "CItem_HealthKitRagdoll") == 0; }
     bool KitPose(void* phys, Vector& o, QAngle& a, Mat3& body)
@@ -284,6 +284,38 @@ namespace
         o = at + Apply(body, kKitAt);
         a = ToAngles(Mul(body, kKitRot));
         return true;
+    }
+    // The same from the drawn model's bones (3x4 rows each).
+    bool KitPoseOfBones(const void* boneToWorld, Vector& o, Mat3& rot)
+    {
+        float b[3][4];
+        BMVR_TRY { std::memcpy(b, static_cast<const float*>(boneToWorld) + kKitBone * 12, sizeof(b)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        Mat3 bone;
+        for (int c = 0; c < 3; ++c)
+            bone.c[c] = Vector(b[0][c], b[1][c], b[2][c]);
+        rot = Mul(bone, kKitRot);
+        o = Vector(b[0][3], b[1][3], b[2][3]) + Apply(bone, kKitAt);
+        return true;
+    }
+    bool KitGripPose(const void* boneToWorld, PropGrip::M34& out)
+    {
+        Vector o{};
+        Mat3 rot;
+        if (!KitPoseOfBones(boneToWorld, o, rot))
+            return false;
+        out = GripPose(o, rot);
+        return true;
+    }
+    // Back to its body: what the game's pickup moves.
+    void KitToBody(Vector& pos, QAngle& ang)
+    {
+        Mat3 back;   // kKitRot's inverse
+        for (int c = 0; c < 3; ++c)
+            back.c[c] = Vector(kKitRot.c[0][c], kKitRot.c[1][c], kKitRot.c[2][c]);
+        const Mat3 body = Mul(FromAngles(ang), back);
+        pos -= Apply(body, kKitAt);
+        ang = ToAngles(body);
     }
 
     // Through the checked slots (vr_phys.h).
@@ -1115,6 +1147,10 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
     if (!ReadAt(prop, g_PropF.absOrigin, origin) || !ReadAt(prop, g_PropF.absAngles, angles)
         || !ReadAt(prop, g_PropF.mins, mins) || !ReadAt(prop, g_PropF.maxs, maxs))
         return false;
+    Mat3 kitBody;
+    const bool kit = IsKitClass(DataMapClass(omap)) && KitPose(PropPhys(prop), origin, angles, kitBody);
+    if (kit)
+        mins = kKitMins, maxs = kKitMaxs;
 
     const Vector curOrigin = origin;
     const bool left = m_GrabHandLeft;
@@ -1181,6 +1217,7 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
             Loosen(m_Game, g_C, g_C.restoreEnt, g_C.restoreIndex, g_C.releaseT);
         g_C = Carry{};
         g_C.active = true;
+        g_C.kit = kit;
         {
             std::lock_guard<std::mutex> lock(g_Shared.lock);
             g_Shared.letGoIndex = 0;
@@ -1255,6 +1292,8 @@ bool VR::PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang)
     const bool wasOver = g_C.err > kDrawMaxErr;
     g_C.err = (curOrigin - (g_C.target.LengthSqr() > 0.f ? g_C.target : pos)).Length();
     g_C.target = pos;
+    if (kit)
+        KitToBody(pos, ang);
     PublishShared();
     {
         Vector pv{};
@@ -1520,10 +1559,21 @@ bool VR::CarryDrawPoseOf(int which, int& index, Vector& origin, QAngle& angles) 
     return true;
 }
 
-bool VR::HeldIsKit() const
+bool VR::HeldIsKit(int which, int entityIndex) const
 {
-    std::lock_guard<std::mutex> lock(g_SharedT.lock);
-    return g_SharedT.active && g_SharedT.kit;
+    Shared& sh = which ? g_SharedT : g_Shared;
+    std::lock_guard<std::mutex> lock(sh.lock);
+    return sh.active && sh.kit && sh.index == entityIndex;
+}
+
+bool VR::KitBox(void* serverEnt, PropBox& box)
+{
+    Mat3 body;
+    if (!IsKitClass(DataMapClass(DataMapOf(serverEnt))) || !KitPose(box.phys, box.origin, box.angles, body))
+        return false;
+    box.mins = kKitMins;
+    box.maxs = kKitMaxs;
+    return true;
 }
 
 bool VR::HeldKitMove(int entityIndex, const void* boneToWorld, float out[12]) const
@@ -1531,16 +1581,11 @@ bool VR::HeldKitMove(int entityIndex, const void* boneToWorld, float out[12]) co
     int index = 0;
     Vector o{};
     QAngle a{};
-    if (!boneToWorld || !HeldIsKit() || !CarryDrawPoseOf(1, index, o, a) || index != entityIndex)
+    const int which = HeldIsKit(0, entityIndex) ? 0 : HeldIsKit(1, entityIndex) ? 1 : -1;
+    Vector at{};
+    Mat3 is;
+    if (!boneToWorld || which < 0 || !CarryDrawPoseOf(which, index, o, a) || index != entityIndex || !KitPoseOfBones(boneToWorld, at, is))
         return false;
-    float b[3][4];
-    BMVR_TRY { std::memcpy(b, static_cast<const float*>(boneToWorld) + kKitBone * 12, sizeof(b)); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    Mat3 bone;
-    for (int c = 0; c < 3; ++c)
-        bone.c[c] = Vector(b[0][c], b[1][c], b[2][c]);
-    const Mat3 is = Mul(bone, kKitRot);
-    const Vector at = Vector(b[0][3], b[1][3], b[2][3]) + Apply(bone, kKitAt);
     // move x is = wanted
     const Mat3 want = FromAngles(a);
     for (int r = 0; r < 3; ++r)
@@ -1599,7 +1644,8 @@ void VR::CarryCollectGrip(void (*invalidateBones)(void* clientEnt))
             count = sh.partCount;
             std::copy(sh.parts, sh.parts + count, parts);
         }
-        PropGrip::Collect(m_Game, left, index, parts, count, invalidateBones);
+        const bool kit = HeldIsKit(0, index) || HeldIsKit(1, index);
+        PropGrip::Collect(m_Game, left, index, parts, count, invalidateBones, kit ? KitGripPose : nullptr);
     }
 }
 

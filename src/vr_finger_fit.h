@@ -56,7 +56,8 @@ namespace FingerFit
     enum Section { kPowerBar, kXenStick, kBreakerPlate, kThrowPaddle, kFreezerBar, kCrankBall, kTramBar, kWheelRim, kDial,
         kYellowTramBar, kPlungerBar, kDoorLever, kTwistBar,
         kThrottleGrip, kSmallKnob, kPanelBar, kLockerKnob, kRoundLever,
-        kFridgeBar, kLockerLatch, kLockerPlate, kLockerDial, kSectionCount };
+        kFridgeBar, kLockerLatch, kLockerPlate, kLockerDial,
+        kRungRound, kRungFlat, kRungStep, kRungChannel, kRungTread, kSectionCount };
     inline const Outline& OutlineOf(int s)
     {
         static const Outline k[kSectionCount] = {
@@ -106,6 +107,17 @@ namespace FingerFit
             { 8, { { -3.f, -5.f }, { -0.32f, -5.f }, { -0.32f, -0.89f }, { 0.f, -0.6f }, { 0.f, 0.6f }, { -0.32f, 0.89f }, { -0.32f, 5.f }, { -3.f, 5.f } }, -4.f, 4.f },
             // locker_door: the lock's dial in its recess (ex 0 = the dial's face).
             { 12, { { -3.f, -5.f }, { 0.25f, -5.f }, { 0.25f, -2.5f }, { -1.25f, -2.f }, { -1.25f, -1.5f }, { 0.f, -0.77f }, { 0.f, 0.77f }, { -1.25f, 1.5f }, { -1.25f, 2.f }, { 0.25f, 2.5f }, { 0.25f, 5.f }, { -3.f, 5.f } }, -1.5f, 1.5f },
+            // Ladder rungs (vr_ladder_rungs.cpp; ex = out of the ladder, ey = up), cut from their meshes.
+            // A round bar 1 u thick, sized to each ladder's (1..2.1).
+            { 8, { { -0.5f, 0.f }, { -0.36f, -0.36f }, { 0.f, -0.5f }, { 0.36f, -0.36f }, { 0.5f, 0.f }, { 0.36f, 0.36f }, { 0.f, 0.5f }, { -0.36f, 0.36f } }, -9.f, 9.f },
+            // metalladder001: 2.9 x 1.7, flat on top and a little tipped.
+            { 10, { { -1.46f, 0.71f }, { -1.42f, 0.27f }, { -1.18f, -0.25f }, { -0.74f, -0.65f }, { -0.18f, -0.83f }, { 0.68f, -0.67f }, { 1.12f, -0.31f }, { 1.46f, 0.33f }, { 1.36f, 0.47f }, { -1.32f, 0.83f } }, -9.f, 9.f },
+            // pool_ladder_* (Lambda Core): a step 4.4 deep and 1 thick on a tube.
+            { 12, { { -2.2f, 0.05f }, { -1.04f, 0.05f }, { -0.96f, -0.49f }, { -0.56f, -0.91f }, { 0.f, -1.05f }, { 0.56f, -0.91f }, { 0.96f, -0.49f }, { 1.04f, 0.05f }, { 2.2f, 0.05f }, { 2.2f, 0.85f }, { 1.94f, 1.05f }, { -2.2f, 1.05f } }, -9.f, 9.f },
+            // gasworks_*_ladder: 3 x 2.2.
+            { 10, { { -1.52f, -0.37f }, { -1.16f, -0.63f }, { -0.38f, -1.09f }, { 0.38f, -1.09f }, { 1.16f, -0.63f }, { 1.52f, -0.37f }, { 1.52f, 0.85f }, { 1.16f, 1.09f }, { -1.16f, 1.09f }, { -1.52f, 0.85f } }, -9.f, 9.f },
+            // bs_xen_survey_emergencyladder_frame*: a step 4.2 deep on a square beam.
+            { 10, { { -2.08f, 0.57f }, { -1.3f, 0.57f }, { -1.3f, -1.17f }, { -0.7f, -1.83f }, { 0.7f, -1.83f }, { 1.3f, -1.17f }, { 1.3f, 0.57f }, { 2.08f, 0.57f }, { 2.08f, 1.83f }, { -2.08f, 1.83f } }, -9.f, 9.f },
         };
         return k[s];
     }
@@ -122,6 +134,7 @@ namespace FingerFit
         float wall = 0.f, wallX = 0.f, wallY = 0.f;     // > 0: solid from this far behind, (wallX, wallY) = out of it
         // to > from: the palm stays on the front, its back this far round the bar from ex (radians, + = toward the wrist).
         float faceFrom = 0.f, faceTo = 0.f;
+        float edge = 0.f;       // held this far out along ex from its middle: a step by its front edge
         // A slot through it along ey, ex from, to (from == to: none). The thumb lies over it, not in it: from below its tip
         // came out inside the handle (user 2026-12-25: "clips into the handle"), so Distance has the bar solid.
         float slot[2]{};
@@ -228,6 +241,14 @@ namespace FingerFit
         case kFridgeBar:
             h.wall = 1.9f;
             h.wallX = 1.f;
+            break;
+        // Over the top or from the front, never from behind or below: the hands hang on a ladder.
+        case kRungRound: case kRungFlat: case kRungStep: case kRungChannel: case kRungTread:
+            h.faceFrom = -1.8f;
+            h.faceTo = 0.35f;
+            if (h.section >= kRungStep)
+                h.faceFrom = -1.6f;   // further over the top the little finger goes into the plate
+            h.edge = h.section == kRungStep || h.section == kRungTread ? 1.2f : h.section == kRungChannel ? 0.5f : 0.f;
             break;
         // Held below its head, above the bracket at -4.2.
         case kThrottleGrip: h.along = -1.5f; h.o = h.o + h.ez * h.along; break;
@@ -380,7 +401,8 @@ namespace FingerFit
             const V3 back = world.Dir(h.out) * -1.f;
             const float wrist = Dot(Cross(hd.ez, back), world.Dir(h.fingers)) > 0.f ? -1.f : 1.f;
             const float a = std::atan2(Dot(back, hd.ey), Dot(back, hd.ex));
-            const float turn = std::clamp(a * wrist, hd.faceFrom, hd.faceTo) * wrist - a;
+            const float middle = 0.5f * (hd.faceFrom + hd.faceTo), at = middle + std::remainder(a * wrist - middle, 6.2831853f);
+            const float turn = std::clamp(at, hd.faceFrom, hd.faceTo) * wrist - a;
             const float c = std::cos(turn), s = std::sin(turn);
             for (int k = 0; k < 3; ++k)
             {
@@ -392,7 +414,7 @@ namespace FingerFit
             }
         }
         const V3 n = Unit(world.Dir(h.out));
-        world.Move(hd.o - world.Point(h.mid) - n * 6.f);
+        world.Move(hd.o + hd.ex * hd.edge - world.Point(h.mid) - n * 6.f);
         std::vector<V3> p;
         p.reserve(h.palm.size() + h.root.size());
         for (const std::vector<V3>* s : { &h.palm, &h.root })

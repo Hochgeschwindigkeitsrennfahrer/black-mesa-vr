@@ -274,8 +274,11 @@ bool VR::ServerPropBox(void* serverEnt, PropBox& out)
     if (!map)
         return false;
     const EntFields& f = FieldsOf(map);
-    return f.phys > 0 && !f.grenade && ReadAt(serverEnt, f.phys, out.phys) && out.phys && ReadAt(serverEnt, f.absOrigin, out.origin)
+    const bool ok = f.phys > 0 && !f.grenade && ReadAt(serverEnt, f.phys, out.phys) && out.phys && ReadAt(serverEnt, f.absOrigin, out.origin)
         && ReadAt(serverEnt, f.absAngles, out.angles) && ReadAt(serverEnt, f.mins, out.mins) && ReadAt(serverEnt, f.maxs, out.maxs);
+    if (ok)
+        KitBox(serverEnt, out);
+    return ok;
 }
 
 void VR::RefreshNearbyEntities(const Vector& body)
