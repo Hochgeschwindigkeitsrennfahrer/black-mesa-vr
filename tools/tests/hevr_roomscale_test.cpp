@@ -69,7 +69,61 @@ int main(){
                 f=at(in,{5,0,0},{0,200.f*i/hz,0},hz);prepareTracking22(f,t);
                 assert(f.seated26&&f.roomPlanted&&len(f.seatDelta-lean)<.01f&&len(f.velocity)<.001f);
             }
+            in.velocity={0,200,0};in.stickMove=true;
+            f=at(in,{5,0,0},{0,201,0},hz);prepareTracking22(f,t);
+            assert(!f.roomPlanted);
+            in.stickMove=false;
+            f=at(in,{5,0,0},{0,202,0},hz);prepareTracking22(f,t);
+            assert(f.roomPlanted);
             std::cout<<hz<<" Hz moving floor PASS\n";
+        }
+        {   // Height-dependent turn thresholds and limited, live-head recenter.
+            Input in=base();Tracking22 t;Input f;
+            in.physicalDropValid=true;in.calibratedCm=180;
+            constexpr float rad=.01745329252f;
+            auto gaze=[&](float degrees){in.headForward={std::cos(degrees*rad),std::sin(degrees*rad),0};};
+            for(float frac:{1.f,.75f,.5f,.25f}){
+                in.physicalDropCm=(1.f-frac)*in.calibratedCm;
+                const float expected=65.f+45.f*sat((frac-.25f)/.5f);
+                assert(std::abs(anchorTurnThreshold(in)/rad-expected)<.001f);
+                t={};in.crouch=false;gaze(0);
+                f=at(in,{0,0,0},{},hz);prepareTracking22(f,t);assert(f.roomPlanted);
+                gaze(expected-1.f);
+                for(int i=0;i<hz;++i){f=at(in,{3,0,0},{},hz);prepareTracking22(f,t);assert(f.roomPlanted&&!t.turnReplant);}
+                V previous=t.forward;V root=f.root;
+                gaze(expected+1.f);
+                f=at(in,{3,0,0},{},hz);prepareTracking22(f,t);
+                assert(t.turnReplant&&!f.roomPlanted);
+                assert(std::abs(signedAngle(previous,t.forward,{0,0,1}))<=120.f*rad/hz+.001f);
+                previous=t.forward;root=f.root;
+                for(int i=0;i<2*hz;++i){
+                    f=at(in,{3,0,0},{},hz);prepareTracking22(f,t);
+                    assert(std::abs(signedAngle(previous,t.forward,{0,0,1}))<=120.f*rad/hz+.001f);
+                    assert(len(f.root-root)<1.f);root=f.root;previous=t.forward;
+                }
+                assert(f.roomPlanted&&!t.turnReplant&&len(f.root-f.roomHead)<.001f);
+                assert(len(t.anchorCm-f.roomCm)<.001f&&len(t.seatHeading-in.headForward)<.001f);
+            }
+            // Interrupt an active pivot: no deferred replant can leak into
+            // stick motion, ladder, or crouching. Re-enter at current head.
+            in.physicalDropCm=0;
+            for(int mode=0;mode<3;++mode){
+                t={};in.stickMove=in.crouch=in.ladder=false;in.grounded=true;
+                gaze(0);f=at(in,{0,0,0},{},hz);prepareTracking22(f,t);
+                gaze(-135);f=at(in,{3,0,0},{},hz);prepareTracking22(f,t);
+                assert(t.turnReplant&&!f.roomPlanted);
+                in.stickMove=mode==0;in.ladder=mode==1;in.crouch=mode==2;
+                f=at(in,{3,0,0},{},hz);prepareTracking22(f,t);
+                assert(!t.turnReplant&&!f.roomPlanted&&!t.centering);
+            }
+            // No turn anchor or auto replant while crouched, even after 2 seconds.
+            in.crouch=true;gaze(-90);
+            for(int i=0;i<3*hz;++i){
+                f=at(in,{5,0,0},{},hz);prepareTracking22(f,t);
+                assert(!f.roomPlanted&&!t.turnReplant&&!t.centering);
+                assert(len(f.root-f.roomHead)<.001f||i<hz/3);
+            }
+            std::cout<<hz<<" Hz height-dependent anchor turns, recenter, crouch bypass PASS\n";
         }
         {   // Crouched and still: the hull's pulses are not steps.
             Input in=base();Tracking22 t;in.crouch=true;Input f;

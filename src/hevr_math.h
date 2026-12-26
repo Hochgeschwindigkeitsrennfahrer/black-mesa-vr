@@ -99,7 +99,7 @@ struct Input {
     int carrier=0;
     uint64_t serial=0;
     double seconds=0;
-    uint64_t stainMs=0;
+    uint64_t stainMs=0, gibEpoch=0;
     V root{},zone{},head{},forward{1,0,0},headForward{1,0,0},velocity{};
     float backset=3,sideTrim=0,heightTrim=0;
     bool showArms=true,ladderClearance=false,chestClearance=true,legacyCrouch=false,legacyHipPlant=false;
@@ -107,6 +107,8 @@ struct Input {
     float lookDown=0;
     // Already-latched BMVR observations; never inferred from gaze direction.
     bool eyeHeightValid=false, physicalDropValid=false, carrierOriginValid=false;
+    float standEye=64.f;bool buttonDuck=false;
+    float calibratedCm=170.f, duckEye=28.f, viewHeightOffset=0.f, unitsPerCm=1.f/2.54f;
     float eyeHeight=0, physicalDropCm=0, crouchThresholdCm=0;
     V carrierOrigin{};
     Floor floor[2]{};
@@ -238,6 +240,9 @@ struct Tracking22 {
     // Keep both spaces from the same stereo pair. Only a timed stop
     // uses this sample. Stick turns and stick stops plant at the live pose.
     bool sampled=false,centering=false;
+    bool turnReplant=false;
+    V turnStartSeat{},turnStartTrim{},turnGoal{};
+    float turnAge=0,turnDuration=0;
     bool originOk=false; V origin{};
     V savedCm{},savedSeat{},centerStart{};
     double centerSince=0;
@@ -258,8 +263,16 @@ inline bool outsideLeanZone(V displacement,V heading,float virtualYaw){
     const V d=rotate(xy(displacement),{0,0,1},std::sin(a),std::cos(a));
     const float x=dot(d,heading);
     const float y=dot(d,cross({0,0,1},heading))/35.f;
-    const float u=x/(x<0?12.f:40.f);
+    const float u=x/(x<0?12.f:42.f);
     return u*u+y*y>1.000001f;
+}
+// Tuning applies only to the standing/anchored branch, never to the
+// existing continuously following crouch, ladder or airborne modes.
+inline float anchorTurnThreshold(const Input& in){
+    const float h=in.physicalDropValid&&std::isfinite(in.physicalDropCm)&&
+        std::isfinite(in.calibratedCm)&&in.calibratedCm>0.f?
+        sat(1.f-in.physicalDropCm/in.calibratedCm):1.f;
+    return (65.f+45.f*sat((h-.25f)/.5f))*.01745329252f;
 }
 inline void prepareTracking22(Input& in,Tracking22& t){
     if(!in.tracking22||!in.valid||!std::isfinite(in.virtualYaw)){t={};return;}
@@ -279,7 +292,7 @@ inline void prepareTracking22(Input& in,Tracking22& t){
     const bool turning=!reset&&std::abs(std::remainder(in.virtualYaw-t.yaw,360.f))>.01f;
     // Only check engine coasting after actual stick input. The hull can
     // move under a stationary user during ordinary roomscale follow.
-    const bool coasting=!reset&&t.wasWalking&&!in.roomFollow&&len(xy(in.velocity))>=8.f;
+    const bool coasting=!reset&&t.wasWalking&&!in.carrier&&!in.roomFollow&&len(xy(in.velocity))>=8.f;
     const bool driven=in.stickMove||coasting;
     const bool standing=room&&in.grounded&&!in.crouch;
     const bool freeRoom=standing&&!driven&&!turning;
@@ -290,12 +303,14 @@ inline void prepareTracking22(Input& in,Tracking22& t){
         if(finite(d)&&len(d)<48.f){
             in.roomDrift=d;
             t.lastHead=t.lastHead+d;t.seat=t.seat+d;t.savedSeat=t.savedSeat+d;t.centerStart=t.centerStart+d;
+            t.turnStartSeat=t.turnStartSeat+d;
         }
     }
     if(room&&!reset){
         const V head=xy(in.root);
         const V cm=xy(in.roomCm);
         if(!freeRoom){
+            t.turnReplant=false;
             if(t.planted){
                 t.release=clampLen(t.seat-xy(t.lastHead),18.f);
                 t.releaseTrim=t.seatTrim-t.lastTrim;
@@ -316,6 +331,8 @@ inline void prepareTracking22(Input& in,Tracking22& t){
             V travel{};
             if(t.planted&&!t.physicalStep&&outsideLeanZone(cm-t.anchorCm,t.seatHeading,in.virtualYaw)){
                 t.physicalStep=true;
+                if(t.turnReplant){t.plantTrim=t.seatTrim;t.fitBlend=0;}
+                t.turnReplant=false;
                 t.sampled=t.centering=false;
                 t.stillSince=in.seconds;t.stillCm=cm;
                 t.stepGap=head-t.seat;
@@ -327,16 +344,16 @@ inline void prepareTracking22(Input& in,Tracking22& t){
                 // deadband misses. Ignore hands, pitch, yaw and height.
                 // Do not treat isolated frame noise inside the sway radius
                 // as walking. During sustained travel track the final stop.
-                if(len(cm-t.stillCm)>3.f)t.lastTravel=in.seconds;
+                if(len(cm-t.stillCm)>2.25f)t.lastTravel=in.seconds;
                 if(t.lastTravel==in.seconds||(in.seconds-t.lastTravel<.15&&dt>0&&len(cm-t.previousCm)>dt*12.f)){
                     t.sampled=t.centering=false;
                     t.stillSince=in.seconds;t.stillCm=cm;
                 }
                 const double quiet=in.seconds-t.stillSince;
-                if(!t.sampled&&quiet>=2.-1e-8){
+                if(!t.sampled&&quiet>=1.-1e-8){
                     t.savedCm=cm;t.savedSeat=head;t.sampled=true;
                 }
-                if(quiet>=3.-1e-8){
+                if(quiet>=1.5-1e-8){
                     t.physicalStep=false;
                     t.centering=true;t.centerSince=in.seconds;
                     t.centerStart=head;
@@ -352,6 +369,14 @@ inline void prepareTracking22(Input& in,Tracking22& t){
                         t.releaseAge=.24f;
                     }
                 }else travel=head-xy(t.lastHead);
+            }
+            if(t.planted&&!t.physicalStep&&!t.centering&&!t.turnReplant&&
+                std::abs(in.lookDown)<.975f&&
+                std::abs(signedAngle(t.seatHeading,goal,up))>=anchorTurnThreshold(in)){
+                t.turnReplant=true;
+                t.turnStartSeat=t.seat;t.turnStartTrim=t.seatTrim;t.turnGoal=goal;
+                t.turnAge=0;
+                t.turnDuration=std::clamp(len(head-t.seat)*.052f,.24f,.84f);
             }
             const V speed=dt>0?clampLen(travel*(1.f/dt),150.f):V{};
             in.velocity.x=speed.x;in.velocity.y=speed.y;
@@ -373,6 +398,15 @@ inline void prepareTracking22(Input& in,Tracking22& t){
             float a=std::clamp(signedAngle(t.forward,target,up),-6.f*dt,6.f*dt);
             t.forward=rotate(t.forward,up,std::sin(a),std::cos(a));
             t.idle=false;t.climbing=true;
+        }else if(freeRoom&&t.turnReplant){
+            // Deliberate turn: move/yaw together. Keep the last reliable
+            // heading through vertical gaze and bound the angular step.
+            t.idle=false;t.dwell=0;
+            if(std::abs(in.lookDown)<.975f)t.turnGoal=goal;
+            const float delta=signedAngle(t.forward,t.turnGoal,up);
+            const float limit=2.0943951f*dt; // 120 degrees/sec
+            const float a=std::clamp(delta,-limit,limit);
+            t.forward=rotate(t.forward,up,std::sin(a),std::cos(a));
         }else if(freeRoom&&t.centering){
             // During the automatic settling second, align to full gaze
             // before switching to the normal anchored 33 percent response.
@@ -389,7 +423,8 @@ inline void prepareTracking22(Input& in,Tracking22& t){
             t.idle=false;
             if(std::abs(in.lookDown)<.975f){
                 const float arc=signedAngle(t.seatHeading,goal,up);
-                const float target=.33f*std::clamp(arc,-1.5707963f,1.5707963f);
+                const float threshold=anchorTurnThreshold(in);
+                const float target=.33f*std::clamp(arc,-threshold,threshold);
                 const float delta=target-signedAngle(t.seatHeading,t.forward,up);
                 const float a=std::clamp(delta*response(dt,.055f),-4.f*dt,4.f*dt);
                 t.forward=rotate(t.forward,up,std::sin(a),std::cos(a));
@@ -472,6 +507,20 @@ inline void prepareTracking22(Input& in,Tracking22& t){
             t.plantTrim=t.plantTrim-t.seatHeading*(in.backset-t.lastBackset);
             t.seatTrim=mix(t.plantTrim,trim,t.fitBlend);
         }
+        if(t.turnReplant){
+            // Keep the pivot in world space, slide the fitted belt towards
+            // the live head, then plant a new anchor at the completed pose.
+            // No old room anchor is reused; never change game or HMD position.
+            t.turnAge+=dt;
+            const float k=smooth(sat(t.turnAge/t.turnDuration));
+            t.seat=mix(t.turnStartSeat,head,k);
+            t.seatTrim=mix(t.turnStartTrim,trim,k);
+            if(k>=1.f&&std::abs(signedAngle(t.forward,t.turnGoal,up))<.0005f){
+                t.anchorCm=xy(in.roomCm);t.seatHeading=t.forward;
+                t.plantTrim=t.seatTrim=trim;t.fitBlend=0;
+                t.turnReplant=false;
+            }
+        }
         if(t.centering){
             const double elapsed=in.seconds-t.centerSince;
             t.seat=mix(t.centerStart,t.savedSeat,smooth(sat(float(elapsed))));
@@ -487,14 +536,28 @@ inline void prepareTracking22(Input& in,Tracking22& t){
         const V pivot=t.seat+(t.seatTrim-trim);
         in.seatDelta=head-t.seat;
         in.root.x=pivot.x;in.root.y=pivot.y;
-        in.roomPlanted=t.planted&&!t.physicalStep&&len(xy(in.velocity))<3.f;
+        in.roomPlanted=t.planted&&!t.physicalStep&&!t.turnReplant&&len(xy(in.velocity))<3.f;
         in.seated26=true;
     }
     t.origin=in.roomOrigin;t.originOk=room&&in.roomOriginOk;
     t.valid=true;t.time=in.seconds;t.serial=in.serial;t.root=in.root;t.yaw=in.virtualYaw;
     in.forward=t.forward;in.physicalLean=t.lean;
 }
+// Presentation-space clearance, independent of the physical knee dead zone.
+inline float deepCrouchBelow(const Input& in){
+    if(!in.tracking22||!in.grounded||in.ladder||in.swim||!in.eyeHeightValid)return 0.f;
+    return std::max(0.f,in.duckEye+in.viewHeightOffset-(in.head.z-in.root.z));
+}
+inline float physicalKneeLower(const Input& in){
+    float lower=0.f;
+    if(in.physicalDropValid&&std::isfinite(in.physicalDropCm))
+        lower=std::max(0.f,in.physicalDropCm-.25f*in.calibratedCm)*in.unitsPerCm;
+    if(in.buttonDuck&&in.eyeHeightValid&&in.eyeHeight<in.standEye-0.1f)
+        lower=std::max(lower,in.standEye+in.viewHeightOffset-(in.head.z-in.root.z));
+    return lower;
+}
 struct State {
+    float kneeDrop=0;
     bool valid=false;double time=0;V root{},fwd{1,0,0},pelvis{};
     int carrier=0,next=0;FootState feet[2];float crouch=0,rungCycle=0;
     bool grounded=false, animatedWalking=false, ladder=false;uint64_t serial=0;
@@ -586,7 +649,11 @@ inline bool poseLocal(const Input& in,const Rig& r,State& st,std::vector<VrHandM
         }else if(in.crouch)drop=std::max(drop,12.f);
         if(!in.grounded&&!in.ladder&&!legacyAir)drop=std::max(drop,7.f);
     }
-    if(!in.baked||!in.grounded||in.crouch||in.ladder||in.motionState<5||in.motionState>12)st.gaitId=-1;
+    const bool reactive=in.baked&&in.tracking22&&in.grounded&&!in.ladder&&!in.swim&&
+        (in.motionState==0||(in.motionState>=5&&in.motionState<=12));
+    const float lower=reactive?physicalKneeLower(in):0.f;
+    st.kneeDrop=!reactive||reset?lower:st.kneeDrop+(lower-st.kneeDrop)*response(dt,.045f);
+    if(!in.baked||!in.grounded||(!reactive&&in.crouch)||in.ladder||in.motionState<5||in.motionState>12)st.gaitId=-1;
     if(in.fix23&&in.ladder)drop=0.f; // View already contains hand climb displacement.
     if(in.baked)st.crouch=in.animated.pelvisDrop;
     else if(animated||in.legacyCrouch){
@@ -655,7 +722,7 @@ inline bool poseLocal(const Input& in,const Rig& r,State& st,std::vector<VrHandM
         // without changing clip timing or either animated ankle position.
         // This is a bounded two-link height correction, not the legacy
         // world-space footstep generator. Off by default.
-        if(in.motion22&&in.baked&&in.motionState>=5&&in.motionState<=12&&in.grounded&&!in.crouch&&!in.ladder){
+        if((reactive&&st.kneeDrop>.01f)||(in.motion22&&in.baked&&in.motionState>=5&&in.motionState<=12&&in.grounded&&!in.crouch&&!in.ladder)){
             st.pelvisSmooth=reset||!st.animatedWalking?st.crouch:st.pelvisSmooth+(st.crouch-st.pelvisSmooth)*response(dt,.12f);
             // Use a constant local height for a settled gait. World Z and
             // carrier translation stay in groundBase, outside the correction.
@@ -666,15 +733,26 @@ inline bool poseLocal(const Input& in,const Rig& r,State& st,std::vector<VrHandM
             const float maxDrop=in.fix24?8.f:4.f;
             float dz=in.fix23?std::clamp(st.crouch-(st.gaitFrom+(in.gaitDrop-st.gaitFrom)*in.gaitBlend),-maxDrop,maxDrop):
                 std::clamp(st.crouch-st.pelvisSmooth,-1.5f,1.5f);
+            if(reactive&&st.kneeDrop>.01f){
+                const float floor=23.5f;
+                const float room=std::max(0.f,r.bind[r.pelvis].p.z-r.sole-floor);
+                const float desired=std::min(room,2.5f+st.kneeDrop);
+                const float weight=smooth(st.kneeDrop/5.f);
+                if(in.motionState==0)dz=0;
+                dz+=(st.crouch-desired-dz)*weight;
+            }
             for(int side=0;side<2;++side){
                 V d=m[r.foot[side]].p-m[r.thigh[side]].p;
                 float reach=len(r.local[r.calf[side]].p)+len(r.local[r.foot[side]].p)-.002f;
                 dz=std::min(dz,d.z+std::sqrt(std::max(0.f,reach*reach-dot(xy(d),xy(d)))));
             }
             st.gaitPrevious=st.crouch-dz;
-            if(std::abs(dz)>.001f&&std::abs(dz)<=(in.fix23?maxDrop:1.5f)){
+            if(std::abs(dz)>.001f&&std::abs(dz)<=(reactive&&st.kneeDrop>.01f?32.f:in.fix23?maxDrop:1.5f)){
                 M ankle[2]={m[r.foot[0]],m[r.foot[1]]};
                 V pole[2]={m[r.calf[0]].p-m[r.thigh[0]].p,m[r.calf[1]].p-m[r.thigh[1]].p};
+                if(reactive&&st.kneeDrop>0){
+                    for(auto& hint:pole)hint=mix(hint,fwd*12.f,smooth(st.kneeDrop/5.f));
+                }
                 for(auto& bone:m)bone.p.z+=dz;
                 for(int side=0;side<2;++side){
                     if(!chain(r,m,r.thigh[side],r.calf[side],r.foot[side],ankle[side].p,pole[side]))return false;
@@ -918,7 +996,19 @@ inline bool poseLocal(const Input& in,const Rig& r,State& st,std::vector<VrHandM
         V axis=unit(r.bind[child].p-r.bind[j].p),d=dir(skin,axis)*(stretch[s]-1);
         skin.x=skin.x+d*axis.x; skin.y=skin.y+d*axis.y; skin.z=skin.z+d*axis.z;
         skin.p=skin.p-d*dot(axis,r.bind[j].p);
-    }out[j]=rows(skin);}
+    }
+        // Subtle chest expansion about the bone pivot, with no change to tracked joints.
+        if(in.baked&&!in.ladder&&in.tracking22&&std::isfinite(in.seconds)&&
+           (int(j)==r.spineChain.back()||(r.spineChain.size()>1&&int(j)==r.spineChain[r.spineChain.size()-2]))){
+            const bool run=in.motionState>=9&&in.motionState<=12;
+            const float amplitude=in.swim?.35f:in.crouch?.45f:run?1.5f:1.f;
+            const float breath=.0063f*amplitude*float(std::sin(in.seconds*6.283185307*(run?.65:.28)));
+            const V axis=r.modelFrame.x,d=dir(skin,axis)*breath;
+            skin.x=skin.x+d*axis.x;skin.y=skin.y+d*axis.y;skin.z=skin.z+d*axis.z;
+            skin.p=skin.p-d*dot(axis,r.bind[j].p);
+        }
+        out[j]=rows(skin);
+    }
     st.animatedWalking=animated;st.root=in.root;st.fwd=fwd;st.time=in.seconds;st.serial=in.serial;st.carrier=in.carrier;st.grounded=in.grounded;st.ladder=in.ladder;
     st.carrierOriginValid=in.carrierOriginValid&&finite(in.carrierOrigin);st.carrierOrigin=in.carrierOrigin;
     return true;
@@ -932,7 +1022,7 @@ inline bool pose(Input in,const Rig& r,State& st,std::vector<VrHandMatrixRows3x4
     normalizePoint(in.head);normalizePoint(in.zone);
     for(int i=0;i<2;++i){normalizePoint(in.wrist[i]);normalizePoint(in.floor[i].point);}
     in.seatDelta=in.seatDelta*(1/k);in.backset/=k;in.heightTrim/=k;in.sideTrim/=k;in.physicalLean=in.physicalLean*(1/k);in.ladderShift=in.ladderShift*(1/k);in.roomDrift=in.roomDrift*(1/k);
-    if(in.tracking22)in.eyeHeight/=k;
+    if(in.tracking22){in.eyeHeight/=k;in.standEye/=k;in.duckEye/=k;in.viewHeightOffset/=k;in.unitsPerCm/=k;}
     if(!poseLocal(in,r,st,out))return false;
     for(auto& row:out){
         for(float& x:row.v)x*=k;

@@ -1,3 +1,5 @@
+#include "hevr_stock_motion.h"
+#include "hevr_gibs.h"
 #include "hevr_render.h"
 #include "hevr_material.h"
 #include "bmvr_gamefiles.h"
@@ -42,6 +44,7 @@ bool NativeBody::load(int i){
             if(!parseStudio(mdl,vvd,vtx,b,err)){Game::logMsg("HEVR native: %s rejected: %s",name,err.c_str());continue;}
             // Resolve every visible material. No untextured white body on
             // failure; a failed preferred model may fall back to the other suit.
+            std::map<std::string,Surface> finishes;
             std::map<std::string,Bytes> cache;bool ok=true;
             for(size_t k=0;k<b.parts.size();++k){
                 auto& part=b.parts[k];auto& mesh=part.mesh;
@@ -56,12 +59,13 @@ bool NativeBody::load(int i){
                             KV kv=resolve(fetch,candidate);if(!opaque(kv)){err="nonopaque body material "+candidate;continue;}
                             std::string base=path(kv.value["$basetexture"]);Bytes vtf;
                             if(base.empty()||!files.get("materials/"+base+".vtf",vtf)){err="missing basetexture "+base;continue;}
-                            if(decodeVtf(vtf,bmp,err))break;
+                            if(decodeVtf(vtf,bmp,err)){finishes[part.material]=finishFor(kv);break;}
                         }catch(const std::exception& e){err=e.what();}
                     }
                     if(bmp.empty()){Game::logMsg("HEVR native: %s material %s rejected: %s",name,part.material.c_str(),err.c_str());ok=false;break;}
                     it=cache.emplace(part.material,std::move(bmp)).first;
                 }
+                part.finish=finishes.at(part.material);
                 mesh.baseColorTextureBytes=it->second;
                 mesh.sourcePath=std::string("hevr_native:")+name+":"+std::to_string(k);
                 mesh.fallbackColorArgb=0xffffffffu;
@@ -106,10 +110,14 @@ void NativeBody::warmup(IDirect3DDevice9* device,const Input& input){
     const int sel=slot(input);if(!load(sel)){state_={};gpuReady_=false;return;}
     if(input.bank&&!tried_[sel]){
         tried_[sel]=true;
-        int idx=!sel?0:body_[sel].model=="models/humans/hev_gordon"?1:2;
-        std::ifstream file(bmvr::VrFilePath("HEVR87.bin"),std::ios::binary);
-        bool ok=banks_[sel].loadModel(file,idx);
-        Game::logMsg("HEVR bank model %d: %s",idx,!ok?"missing/invalid - regular leg path":banks_[sel].recovery?"ready, procedural landing":"ready, Source landing");
+        std::string err;bool ok=false;
+        try{
+            StockFiles files;Bytes mdl;
+            if(files.open()&&files.get("models/player/bmdm_male_anims.mdl",mdl))
+                ok=stockmotion::build(mdl,body_[sel],banks_[sel],err);
+            else err="stock animation MDL unavailable";
+        }catch(const std::exception& e){err=e.what();}
+        Game::logMsg("HEVR stock motion: %s (%s)",ok?"ready; runtime cache, procedural landing":"unavailable - regular leg path",err.c_str());
     }
     if(!input.bank||banks_[sel].clips.empty())prepareWalking(input);
     if(selected_!=sel){clock_={};selected_=sel;state_={};tracking_={};gpuReady_=false;}
@@ -152,20 +160,29 @@ void NativeBody::warmup(IDirect3DDevice9* device,const Input& input){
     gpuReady_=true;Game::logMsg("HEVR native: GPU mesh ready");
 }
 void NativeBody::draw(IDirect3DDevice9* device,int eye,const Input& input,bool sceneDepth,
-        const VrHandMatrix4& vp,const Vector& eyeOrigin,const Vector& light,float exposure){
+        const VrHandMatrix4& vp,const Vector& eyeOrigin,const Vector& light,float exposure,IDirect3DBaseTexture9* cube){
     if(eye==1&&!(input.tracking22&&input.valid&&sceneDepth&&gpuReady_&&poseReady_&&!failed_&&selected_==slot(input)&&serial_==input.serial)){
         serial_=input.serial;poseReady_=false;
         if(!sceneDepth){if(!depthWarned_){Game::logMsg("HEVR native: matching scene eye depth unavailable; body skipped");depthWarned_=true;}state_={};return;}
         if(!input.valid||!gpuReady_||failed_||selected_!=slot(input)){state_={};return;}
         Input processed=input;
         try{
-            if(!state_.valid)tracking_={};
+            if(!state_.valid){tracking_={};visual_={};}
             prepareTracking22(processed,tracking_);
             processed.animated={};
             if((!input.bank||banks_[selected_].clips.empty())&&input.engineWalk.requested&&!input.ladder&&!input.swim&&walkRigReady_&&walkModel_==path(input.engineWalk.model))
                 sampleAnimatedLegs(input.engineWalk,walkRig_,body_[selected_].rig,input.root,processed.animated);
             if(!input.bank||!state_.valid)clock_={};
-            if(input.bank&&!input.swim)processed.baked=banks_[selected_].sample(processed,clock_,processed.animated);
+            if(input.bank){
+                if(input.tracking22&&input.grounded&&!input.ladder&&input.crouch){
+                    Input motion=processed;
+                    motion.crouch=false;
+                    motion.velocity=clampLen(motion.velocity,60.f);
+                    processed.baked=banks_[selected_].sample(motion,clock_,processed.animated);
+                }else{
+                    processed.baked=banks_[selected_].sample(processed,clock_,processed.animated);
+                }
+            }
             if(processed.baked){
                 processed.motionState=clock_.id;processed.bankAge=clock_.age;
                 gaitReference23(processed,banks_[selected_].clips[clock_.id],clock_.age);
@@ -177,16 +194,17 @@ void NativeBody::draw(IDirect3DDevice9* device,int eye,const Input& input,bool s
                 motionStatus_=motion;
             }
             const bool strictMissing=input.engineWalk.required&&input.engineWalk.requested&&!input.ladder&&!input.swim&&!processed.animated.valid;
-            const int mode=processed.baked?5:strictMissing?4:input.swim&&!input.ladder?6:input.ladder&&input.engineWalk.requested?3:input.engineWalk.requested?(processed.animated.valid?1:0):2;
+            const int mode=processed.baked?(input.swim?7:5):strictMissing?4:input.swim&&!input.ladder?6:input.ladder&&input.engineWalk.requested?3:input.engineWalk.requested?(processed.animated.valid?1:0):2;
             if(mode!=walkStatus_){
                 if(walkChanges_++<24)
-                    Game::logMsg("HEVR playable: legs=%s source=%s captured=%d",mode==5?"DEV LAB 8.7 BANK":mode==1?"ENGINE ANIMATION ACTIVE":mode==0?"RC1 FALLBACK (game animation unavailable)":mode==3?"LEGACY DISTANCE-DRIVEN LADDER":mode==4?"ENGINE ANIMATION REQUIRED - body skipped":mode==6?"SWIMMING":"RC1 PROCEDURAL (legacy animation not selected)",input.engineWalk.model,int(input.engineWalk.captured));
+                    Game::logMsg("HEVR playable: legs=%s source=%s captured=%d",mode==7?"NATIVE STOCK SWIM":mode==5?"NATIVE STOCK MOTION":mode==1?"ENGINE ANIMATION ACTIVE":mode==0?"RC1 FALLBACK (game animation unavailable)":mode==3?"LEGACY DISTANCE-DRIVEN LADDER":mode==4?"ENGINE ANIMATION REQUIRED - body skipped":mode==6?"SWIMMING":"RC1 PROCEDURAL (legacy animation not selected)",input.engineWalk.model,int(input.engineWalk.captured));
                 walkStatus_=mode;
             }
             if(strictMissing){state_={};return;}
             poseReady_=pose(processed,body_[selected_].rig,state_,palette_);
         }catch(const std::exception& e){Game::logMsg("HEVR native: pose failed: %s",e.what());failed_=true;return;}
         if(!poseReady_){state_={};return;}
+        if(processed.gibEpoch)deathGibs.record(gibPose(processed,body_[selected_].rig,palette_,body_[selected_].model));
         if(bmvr::g_HevrTrace>0){
             --bmvr::g_HevrTrace;
             const auto& r=body_[selected_].rig;
@@ -200,7 +218,7 @@ void NativeBody::draw(IDirect3DDevice9* device,int eye,const Input& input,bool s
         }
         const int trackingMode=(input.fix26?1:0)|(input.roomOn?2:0)|(input.bank?4:0);
         if(trackingMode!=trackingMode_){
-            Game::logMsg("HEVR R3.1.1 tracking=%d roomscale=%d bank=%d",
+            Game::logMsg("HEVR R3.3.4 tracking=%d roomscale=%d bank=%d",
                 int(input.fix26),int(input.roomOn),int(input.bank));
             trackingMode_=trackingMode;
         }
@@ -210,18 +228,30 @@ void NativeBody::draw(IDirect3DDevice9* device,int eye,const Input& input,bool s
         hideChest_=(input.legacyCrouch?state_.legacy.chestHidden:
             (input.chestClearance&&(input.crouch||(!input.grounded&&!input.swim))&&input.head.z-input.root.z<45.f))
             ||(input.ladder&&input.ladderClearance);
+        updateCrouchVisual(visual_,processed,false,&input);
+        if(visual_.active){
+            hideChest_=false;
+            if(visual_.backset>0.f&&visual_.legs>0.f)
+                shiftedLegPalette(palette_,legPalette_,body_[selected_].rig,visual_,processed.forward,processed.scale);
+        }
         if(input.fix24&&input.ladder)hideChest_=false;
         if(input.showChestInAir&&!input.grounded&&!input.ladder)hideChest_=false;
         hideArms_=!input.showArms;
     }
     if(!sceneDepth||eye<1||eye>2||!poseReady_||failed_||serial_!=input.serial||selected_<0)return;
-    struct ResetCoat { ~ResetCoat(){stainMap=nullptr;stainAmount=0;} } resetCoat;
+    struct ResetCoat { ~ResetCoat(){stainMap=nullptr;stainAmount=0;surface={};bodyOpacity=1.f;} } resetCoat;
     stainMap=coatType_>=0?stains_[coatType_]:nullptr;stainAmount=amount_;
     auto& b=body_[selected_];std::string error;
     for(size_t k=0;k<b.parts.size();++k){
-        if((hideChest_&&b.parts[k].chest)||(hideArms_&&b.parts[k].arm))continue;
-        if(!renderer_.Draw(device,int(k),b.parts[k].mesh,palette_,VrHandMath::Identity(),vp,
-                VrHandDrawPass::WorldDepth,light_,eyeOrigin,exposure_,nullptr,error)){
+        if((hideChest_&&b.parts[k].chest)||(hideArms_&&(b.parts[k].arm||(visual_.active&&b.parts[k].region==CrouchRegion::Arms))))continue;
+        // Material extension retained but disabled for movement validation.
+        surface=bodyMaterialEffects?b.parts[k].finish:Surface{};
+        if(visual_.active)bodyOpacity=crouchOpacity(visual_,b.parts[k].region);
+        else bodyOpacity=1.f;
+        if(bodyOpacity<=0.f)continue;
+        const auto& drawPalette=visual_.active&&visual_.backset>0.f&&b.parts[k].region==CrouchRegion::Legs?legPalette_:palette_;
+        if(!renderer_.Draw(device,int(k),b.parts[k].mesh,drawPalette,VrHandMath::Identity(),vp,
+                VrHandDrawPass::WorldDepth,light_,eyeOrigin,exposure_,bodyMaterialEffects?cube:nullptr,error)){
             Game::logMsg("HEVR native: draw failed, disabled this session: %s",error.c_str());failed_=true;poseReady_=false;return;}
     }
     if(eye==2&&++pairs_<=3)Game::logMsg("HEVR native: stereo pair %llu model %s pose bones %zu foot residual %.2f/%.2f HU wrist residual %.2f/%.2f HU",
