@@ -591,6 +591,135 @@ namespace bmvr::sampler
 }
 
 // ---------------------------------------------------------------------------
+// Stall report (always on): several very slow frames in a row, and the main thread is sampled for a moment; the log then
+// names the code it was in ("stall sample" lines, module+RVA). For stutters nobody can reproduce (user 2026-12-27: 4 s at
+// 5 fps at an ammo shelf, main thread busy, cause not in the log). Nothing runs before that.
+// ---------------------------------------------------------------------------
+namespace bmvr::sampler
+{
+    namespace
+    {
+        constexpr unsigned kStallFrameMs = 70;   // a frame this slow
+        constexpr int kStallFrames = 4;          // ... this many in a row (one alone is a load)
+        constexpr unsigned kStallSampleMs = 1500;
+        constexpr unsigned kStallGapMs = 20000;  // between two reports
+        constexpr int kStallReports = 3;         // per run
+        constexpr size_t kStallStack = 8192;     // dwords of the stack looked through
+
+        size_t CopyDeepStack(uintptr_t esp, uintptr_t* out)
+        {
+            volatile size_t n = 0;
+            BMVR_TRY
+            {
+                const uintptr_t* sp = reinterpret_cast<const uintptr_t*>(esp);
+                for (; n < kStallStack; n = n + 1)
+                    out[n] = sp[n];
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+            return n;
+        }
+
+        std::string StallName(int m, uintptr_t a)
+        {
+            char one[64];
+            _snprintf_s(one, sizeof(one), _TRUNCATE, "%s+%X", m >= 0 ? g_Mods[m].name : "?", static_cast<unsigned>(m >= 0 ? a - g_Mods[m].base : a));
+            return one;
+        }
+
+        void StallSampleRun(DWORD tid)
+        {
+            LoadModules();
+            HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
+            if (!th)
+                return;
+            std::vector<uintptr_t> stack(kStallStack);
+            std::map<std::string, int> in, chains;
+            int samples = 0;
+            const DWORD t0 = GetTickCount();
+            while (GetTickCount() - t0 < kStallSampleMs)
+            {
+                // Nothing that takes a lock or memory between these two: the thread may hold the heap's lock.
+                if (SuspendThread(th) == static_cast<DWORD>(-1))
+                    break;
+                CONTEXT ctx{};
+                ctx.ContextFlags = CONTEXT_CONTROL;
+                const bool ok = GetThreadContext(th, &ctx) != 0;
+                const size_t n = ok ? CopyDeepStack(ctx.Esp, stack.data()) : 0;
+                ResumeThread(th);
+                if (ok)
+                {
+                    ++samples;
+                    std::string chain = StallName(FindModule(ctx.Eip), ctx.Eip & ~uintptr_t(0xF));
+                    std::set<std::string> seen;
+                    int depth = 0;
+                    for (size_t i = 0; i < n; ++i)
+                    {
+                        const int m = FindModule(stack[i]);
+                        if (m < 0 || g_Mods[m].system || !SafeLooksLikeReturn(stack[i], m))
+                            continue;
+                        const std::string name = StallName(m, stack[i]);
+                        if (depth++ < 6)
+                            chain += " < " + name;
+                        seen.insert(name);
+                    }
+                    ++chains[chain];
+                    for (const std::string& name : seen)
+                        ++in[name];
+                }
+                Sleep(4);
+            }
+            CloseHandle(th);
+            auto sorted = [](const std::map<std::string, int>& from) {
+                std::vector<std::pair<int, std::string>> rows;
+                for (const auto& kv : from)
+                    rows.push_back({ kv.second, kv.first });
+                std::sort(rows.rbegin(), rows.rend());
+                return rows;
+            };
+            Game::logMsg("stall sample: main thread (tid %lu), %d samples in %.1f s", static_cast<unsigned long>(tid), samples, kStallSampleMs / 1000.0);
+            const auto busy = sorted(in);
+            std::string line;
+            for (size_t i = 0; i < busy.size() && i < 120 && busy[i].first * 20 >= samples; ++i)
+            {
+                line += " " + std::to_string(100 * busy[i].first / (std::max)(samples, 1)) + "% " + busy[i].second;
+                if (i % 10 == 9)
+                {
+                    Game::logMsg("stall sample in:%s", line.c_str());
+                    line.clear();
+                }
+            }
+            if (!line.empty())
+                Game::logMsg("stall sample in:%s", line.c_str());
+            const auto top = sorted(chains);
+            for (size_t i = 0; i < top.size() && i < 12; ++i)
+                Game::logMsg("stall sample at: %d x %s", top[i].first, top[i].second.c_str());
+        }
+    }
+
+    void NoteFrameInterval(unsigned ms)
+    {
+        static int s_slow, s_reports;   // the presenting thread only
+        static DWORD s_last;
+        s_slow = ms >= kStallFrameMs ? s_slow + 1 : 0;
+        if (s_slow < kStallFrames || s_reports >= kStallReports)
+            return;
+        s_slow = 0;
+        const DWORD now = GetTickCount(), tid = g_CpuTid[0].load(std::memory_order_relaxed);
+        bool expected = false;
+        if (!tid || (s_reports && now - s_last < kStallGapMs) || !g_CpuRunning.compare_exchange_strong(expected, true))
+            return;
+        ++s_reports;
+        s_last = now;
+        std::thread([tid]() {
+            StallSampleRun(tid);
+            g_CpuRunning.store(false);
+        }).detach();
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Frame budget line (always on, every 10 s): frame interval and CPU ms per
 // frame of the main (RenderView) thread, the render (Present) thread and all
 // other threads together, from GetThreadTimes (no PerfLog, no hooks). With

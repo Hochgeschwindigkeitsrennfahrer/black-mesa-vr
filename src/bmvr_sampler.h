@@ -8,6 +8,8 @@ namespace bmvr::sampler
     // CPU sampler (cvar bmvr_cpu_sample): 0 = main thread (RenderView), 1 = render thread (Present).
     void CpuNote(int which);
     bool CpuSampleStart(double seconds);
+    // Frame interval in gameplay, once per presented frame: slow ones in a row have the main thread sampled into the log.
+    void NoteFrameInterval(unsigned ms);
     // Frame budget log line (call once per presented frame on the render thread).
     void BudgetTick();
     // Time the render thread spent polling for the GPU (counts as CPU time; the budget line subtracts it).
