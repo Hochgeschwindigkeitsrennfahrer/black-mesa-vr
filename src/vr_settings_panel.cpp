@@ -5470,26 +5470,19 @@ void VR::WelcomeStep(bool paused)
 bool VR::OpenNewChoices()
 {
     g_NewRows.clear();
-    std::vector<const char*> found;
     std::string names;
     for (int k = 0; k < static_cast<int>(std::size(kWizRows)); ++k)
     {
         const WizRow& w = kWizRows[k];
         if (!w.ask || SetupAsked(w.ask))
             continue;
-        const int i = WizFindRow(w.id);
-        if (i < 0)
-            continue;
-        // Changed already: the player found it without us.
-        if (RowChanged(Rows()[i]))
-            found.push_back(w.ask);
-        else if (static_cast<int>(g_NewRows.size()) < kNewPerPage * (kWizPages - kWizNew))   // the rest next time
+        // Also a setting the player changed before: it may have a new option (HUD style "Wrists").
+        if (WizFindRow(w.id) >= 0 && static_cast<int>(g_NewRows.size()) < kNewPerPage * (kWizPages - kWizNew))   // the rest next time
         {
             g_NewRows.push_back(k);
             names += (names.empty() ? "" : ",") + std::string(w.ask);
         }
     }
-    MarkSetupAsked(found);
     if (g_NewRows.empty())
         return false;
     ++g_NewGen;
