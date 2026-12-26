@@ -1420,6 +1420,8 @@ namespace
     bool LeverAtStart(const Lever& l, const LeverRead& r) { return r.toggle == (l.back ? kTsAtTop : kTsAtBottom); }
 }
 
+bool VR::SendEntityInput(void* server, const char* input, void* player) { return SendInputOk(server, input, player); }
+
 namespace
 {
     // Stick lever handle drawn at scale (client m_flModelScale; the server

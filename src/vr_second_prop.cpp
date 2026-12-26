@@ -119,7 +119,20 @@ void VR::NoteSecondPropHand(const Vector& trackingPos, int64_t poseTimeNs)
 bool VR::TakeItemInHand(int h, int index)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    if (SecondPropHand() >= 0 || !SecondCarryTake(h == 0, index))
+    if (SecondPropHand() >= 0)
+        return false;
+    // Items a map pins in place (spawnflag 2 "Motion Disabled": a quarter of the health packs) counted as not holdable, so use
+    // took them at once (user 2026-12-26, bm_c2a5a). A ragdoll frees all its bodies by its own input, before its first one.
+    PropBox box;
+    void* server = m_Game ? m_Game->ServerEntityByIndex(index) : nullptr;
+    const bool pinned = server && ServerPropBox(server, box) && !VrPhys::IsMoveable(box.phys);
+    if (pinned)
+    {
+        const bool all = SendEntityInput(server, "EnableMotion", m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()));
+        const bool freed = VrPhys::IsMoveable(box.phys) || (VrPhys::EnableMotion(box.phys, true) && VrPhys::IsMoveable(box.phys));
+        Game::logMsg("Put away: entity %d was pinned by the map, %s", index, !freed ? "stays so" : all ? "freed (its own input)" : "freed");
+    }
+    if (!SecondCarryTake(h == 0, index))
         return false;
     S.n = 0;
     S.item = true;

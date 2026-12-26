@@ -2965,7 +2965,7 @@ bool BmVrGloves::DrawForEye(
                 }
             }
             const int clipId = (rightHand || rungGrip) ? ClipHandPose::kNone : MagReload::WantedClipHandPose();
-            if (clipId >= 0 && clipId < ClipHandPose::kCount)
+            if (clipId >= 0 && clipId < ClipHandPose::kAll)
             {
                 static const VrHandMeshAsset* s_clipAsset = nullptr;
                 static const ClipHandPose::Pose* s_clipPose = nullptr;

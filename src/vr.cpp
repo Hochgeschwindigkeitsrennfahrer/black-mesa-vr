@@ -12,6 +12,7 @@
 #include "vr_clip_hand_poses_bshift.h"
 #include "vr_glock_mag_pose.h"
 #include "vr_mp5_mag_pose.h"
+#include "vr_satchel_bag_pose.h"
 #include "vr_fitted_hand_poses.h"
 #include "vr_pack_grips.h"
 #include "vm_autopose.h"
@@ -20492,7 +20493,7 @@ void VR::ApplyTwoHandWeaponAim()
     if (pistol && !xenHandle)
     {
         const float gripCm = enterR / cmS, underCm = underR / cmS;
-        const GripApproach::PistolSpots& spots = ViewmodelIs357() ? GripApproach::kRevolverSpots : GripApproach::kGlockSpots;
+        const GripApproach::PistolSpots& spots = GripApproach::kPistolSpots;
         supportOut.pistol = (std::min)(supScore * gripCm - spots.grip, distUnder / cmS - spots.under);
         // Not where the hand is nearer to the slide.
         if (bmvr::g_GripApproach && (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponGlock
@@ -29949,6 +29950,8 @@ const MagReload::WeaponDef& MagReload::BaseDef(int weapon)
 
 const ClipHandPose::Pose& ClipHandPose::Get(int id)
 {
+    if (id == kSatchelBag)
+        return SatchelBagPose::kHold;
     const int i = (id >= 0 && id < kCount) ? id : 0;
     // Both games: held by its base, not as in the reload clip (vr_glock_mag_pose.h).
     if (i == kGlockMag)
@@ -30035,6 +30038,9 @@ int MagReload::WantedClipHandPose()
         if (s == kPinPulledInHand)
             return ClipHandPose::kPinPulled;
     }
+    // The satchel's bag in the hand (hooks.cpp, SatchelBagToLeftHand).
+    if (const unsigned bag = g_SatchelBagMs.load(std::memory_order_relaxed); bag && GetTickCount() - bag < 200)
+        return ClipHandPose::kSatchelBag;
     const int w = g_Weapon.load(std::memory_order_relaxed);
     // Also fired dry (user 2026-12-02: after emptying it the hand did not sit
     // on the held magazine until it came free; only kLoaded snapped).

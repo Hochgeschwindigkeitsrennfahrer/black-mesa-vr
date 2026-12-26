@@ -414,6 +414,12 @@ public:
     // position x0.0254 into IVP axes (x, -z, y), core->async_push_core (0x66590), Wake
     // (+0x60). Slot 59 (+0xEC, FUN_10017a70, ret 4) is ApplyForceCenter (one argument,
     // scaled by 1/mass). Call only when the slot holds these RVAs.
+    // slot 15 (+0x3C) EnableMotion(bool) FUN_10018a10, ret 4 (traced 2026-12-26): returns when IsStatic (+0x4) or when
+    // IsMotionEnabled (+0x24) is the argument already; pins or frees the core (0x64930, !enable), then RecheckCollisionFilter
+    // (+0x68) and +0x6C. server.dll's three "EnableMotion" inputs call it with 1, then Wake (+0x60); the ragdoll's (0x214C00 in stable 26768221)
+    // on every body of its list.
+    static constexpr int kIPhysicsObject_EnableMotionVt = 0x3C;
+    static inline int kCPhysicsObject_EnableMotion_VPhysics = 0x18A10;
     static constexpr int kIPhysicsObject_IsMoveableVt = 0x28;
     static constexpr int kIPhysicsObject_GetMassVt = 0x74;
     static constexpr int kIPhysicsObject_ApplyForceOffsetVt = 0xF0;

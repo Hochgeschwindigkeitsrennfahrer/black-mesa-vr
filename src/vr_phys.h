@@ -98,6 +98,19 @@ namespace VrPhys
         return r;
     }
 
+    // Frees (or pins) it where a map spawned it with its motion disabled. False: the slot is not the traced one.
+    inline bool EnableMotion(void* phys, bool on)
+    {
+        void* fn = Slot(phys, Offsets::kIPhysicsObject_EnableMotionVt, Offsets::kCPhysicsObject_EnableMotion_VPhysics);
+        if (!fn)
+            return false;
+        using Fn = void(__thiscall*)(void*, bool);
+        bool ok = false;
+        BMVR_TRY { reinterpret_cast<Fn>(fn)(phys, on); ok = true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
     // kg; <= 0 when unknown.
     inline float GetMass(void* phys)
     {

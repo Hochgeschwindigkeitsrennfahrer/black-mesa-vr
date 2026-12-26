@@ -837,8 +837,8 @@ namespace bmvr
     float g_SatchelBagDepth = 1.f;
     float g_RpgFistCurl = 0.f, g_RpgFistOutCm = 6.5f;
     float g_RpgHandTurn = -15.f, g_RpgHandRoll = 0.f, g_RpgHandSpin = 15.f, g_RpgHandFwdCm = 2.5f, g_RpgHandUpCm = 9.5f, g_RpgHandSideCm = -11.5f;
-    float g_SatchelBagTurn = -20.f, g_SatchelBagInCm = -3.5f, g_SatchelBagUpCm = 15.f;
-    float g_SatchelBagRoll = 25.f, g_SatchelBagSpin = 95.f, g_SatchelBagSideCm = -5.5f;
+    float g_SatchelBagTurn = kSatchelBagRows[0], g_SatchelBagInCm = kSatchelBagRows[3], g_SatchelBagUpCm = kSatchelBagRows[4];
+    float g_SatchelBagRoll = kSatchelBagRows[1], g_SatchelBagSpin = kSatchelBagRows[2], g_SatchelBagSideCm = kSatchelBagRows[5];
     // Detonator hand trim on top of the palm match (SatchelRadioToRightHand),
     // controller frame, cm (user 2026-12-14: still ahead of the empty hand).
     float g_SatchelRadioFwdCm = 0.f, g_SatchelRadioSideCm = 0.f, g_SatchelRadioUpCm = 0.f;

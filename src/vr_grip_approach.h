@@ -37,13 +37,13 @@ namespace GripApproach
     // The whole lean moves the hand this share of the way there, and moves and turns it no more than this.
     inline constexpr float kLeanHand = 0.2f, kLeanCm = 2.f, kLeanDeg = 12.f;
     // Pistol grips: the hand goes on round the grip spot and the spot under it, by its distance to them (cm): fully on at
-    // these, free from kPistolStart further out. Of their own, not the grab zones: the revolver's is twice the Glock's, and
-    // the hand locked on from too far (user 2026-12-26).
+    // these, free from kPistolStart further out. Of their own, not the grab zones; the same for the Glock and the revolver,
+    // whose spots are the same too (vr_grab_zones.cpp; user 2026-12-26).
     struct PistolSpots
     {
         float grip, under;
     };
-    inline constexpr PistolSpots kGlockSpots{ 4.2f, 6.5f }, kRevolverSpots{ 4.5f, 4.5f };
+    inline constexpr PistolSpots kPistolSpots{ 4.2f, 6.5f };
     // Once fully on, both are kPistolKeep further out, so that small movements do not move it (user 2026-12-26: wiggly). A
     // squeeze takes it until kPistolGrab outside the spots, or in the grab zone where that is bigger: everywhere the hand
     // can be fully on.

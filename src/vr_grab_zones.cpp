@@ -16,13 +16,11 @@ namespace bmvr::grabzones
         struct Builtin { const char* key; int zone; Tune t; };
         const Builtin kBuiltin[] = {
             { "357", kMagIn, { -4.5f, -2.0f, 0.0f, 0.45f } },
-            // Support grip 2 cm further back and 25 % bigger (user 2026-12-02).
-            // Its box reaches 10 cm further back, 3 cm right and 2 cm down
-            // over the gun hand (user 2026-12-03: cover the right hand; the
-            // drawn fist sits 12 cm behind and 4 cm under the controller,
-            // tester misses at 13-16 cm back). The spot (where the glove is
-            // drawn) stays.
-            { "357", kSupport, { -2.0f, 0.0f, 0.0f, 1.25f, { 10.0f, 0.0f, 0.0f, 3.0f, 2.0f, 0.0f } } },
+            // Both support spots as the Glock's below (user 2026-12-26: that one is good, imitate it). Its own spot was
+            // 8 cm further forward, beside the gun hand, with a box reaching back to where the hands really meet: the
+            // hand went on only with the controllers pushed together, and came off again easily.
+            { "357", kSupport, { -10.0f, 1.5f, -2.5f, 0.65f } },
+            { "357", kSupport2, { -3.0f, -1.0f, 1.2f, 0.65f } },
             { "crossbow", kBolt, { 0.0f, 0.0f, 0.0f, 0.50f } },
             { "crossbow", kSupport, { -1.0f, 0.0f, 0.0f, 0.80f } },
             { "glock", kBolt, { 0.0f, 0.0f, 0.0f, 0.45f } },

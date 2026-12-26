@@ -105,7 +105,7 @@ MODULES = {
         kCMaterialArtificialAddRefRva kCMaterialGetRealTimeVersionRva kCMaterialQueueFriendlyGetRealTimeVersionRva
         kMatQueuedVertexStackMaxPushInsnRva''',
     'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_SetPosition_VPhysics kCPhysicsObject_GetPosition_VPhysics kCPhysicsObject_GetVelocity_VPhysics'
-        ' kCPhysicsObject_IsMoveable_VPhysics kCPhysicsObject_GetMass_VPhysics kCPhysicsObject_ApplyForceOffset_VPhysics',
+        ' kCPhysicsObject_IsMoveable_VPhysics kCPhysicsObject_EnableMotion_VPhysics kCPhysicsObject_GetMass_VPhysics kCPhysicsObject_ApplyForceOffset_VPhysics',
     'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva kStudioCacheVertexDataRva',
     'studiorender': 'kStudioRenderLoadModelRva kStudioRenderAddDecalRva',
     'soundemittersystem': 'kSoundEmitterFlushRva kSoundEmitterClearOverridesRva',

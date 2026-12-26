@@ -6,7 +6,8 @@
 
 namespace ClipHandPose
 {
-    enum Id { kNone = -1, kMp5Mag = 0, kMp5Bolt = 1, kGlockMag = 2, kGlockSlide = 3, kXbowMag = 4, k357Loader = 5, kShell = 6, kRpgRocket = 7, kPinHold = 8, kPinPulled = 9, kCount = 10 };
+    enum Id { kNone = -1, kMp5Mag = 0, kMp5Bolt = 1, kGlockMag = 2, kGlockSlide = 3, kXbowMag = 4, k357Loader = 5, kShell = 6, kRpgRocket = 7, kPinHold = 8, kPinPulled = 9, kCount = 10,
+        kSatchelBag = kCount, kAll };   // not from a clip: vr_satchel_bag_pose.h
 
     struct Pose
     {

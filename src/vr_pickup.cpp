@@ -1005,6 +1005,9 @@ void VR::StashServerTick(void* player)
     for (EmptiedGun& g : m_EmptiedGuns)
         if (const int i = g.index.load(std::memory_order_relaxed); i && m_Game->ServerEntityByIndex(i) != g.server)
             g.index.store(0, std::memory_order_release);
+    for (int i = 0; i < 8; ++i)
+        if (const int m = m_PulledMags[i].load(std::memory_order_relaxed); m && m_Game->ServerEntityByIndex(m) != m_StashMags[i].server)
+            m_PulledMags[i].store(0, std::memory_order_relaxed);
     if (!bmvr::StashOn())
     {
         m_StashPull = m_StashWait = 0;
@@ -1118,7 +1121,8 @@ void VR::StashServerTick(void* player)
                 why = "no magazine made";
             else
             {
-                // As long as the one pulled out of the gun in hand (user 2026-12-26: it was tiny): that one is 8.52 units
+                // Drawn as the gun's own magazine (vr_pulled_mag_draw.h); this is the size of what the hand holds, and of the
+                // item where that is not possible. As long as the one pulled out of the gun in hand (user 2026-12-26: it was tiny): that one is 8.52 units
                 // in v_mp5 and drawn at the guns' scale, this model 14.89 (Blue Shift's 10.89). The game applies the scale twice to it
                 // (0.5 drew with bones of length 0.25), so the square root.
                 WriteAt(mag, FindField(mm, "m_flModelScale", kFieldFloat), std::sqrt(bmvr::g_ViewmodelScale * 8.52f / (OnBlueShiftMap() ? 10.89f : 14.89f)));
@@ -1135,6 +1139,7 @@ void VR::StashServerTick(void* player)
                     if (!m.index || m_Game->ServerEntityByIndex(m.index) != m.server)
                         slot = &m;
                 *slot = { m_StashWait, mag, rounds, type };
+                m_PulledMags[slot - m_StashMags].store(m_StashWait, std::memory_order_relaxed);
                 m_StashHeld[0] = m_StashHeld[1] = mag;
                 m_StashHeldT = now;
                 Game::logMsg("Put away: magazine with %d rounds (ammo type %d) out of gun %d = entity %d", rounds, type, gun, m_StashWait);

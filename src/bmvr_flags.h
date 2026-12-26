@@ -1694,6 +1694,9 @@ namespace bmvr
     extern float g_SatchelBagDepth;
     extern float g_RpgFistCurl, g_RpgFistOutCm;
     extern float g_RpgHandTurn, g_RpgHandRoll, g_RpgHandSpin, g_RpgHandFwdCm, g_RpgHandUpCm, g_RpgHandSideCm; // RPG rocket in the left hand: finger curl, rocket out of the palm (cm)
+    // Turn, roll, spin (degrees), in, up, right (cm): the defaults for the bag hung from the open hand. In the baked hold only
+    // what a row differs from them counts.
+    inline constexpr float kSatchelBagRows[6] = { -20.f, 25.f, 95.f, -3.5f, 15.f, -5.5f };
     extern float g_SatchelBagTurn, g_SatchelBagInCm, g_SatchelBagUpCm; // satchel bag hand tuning
     extern float g_SatchelBagRoll, g_SatchelBagSpin, g_SatchelBagSideCm; // satchel bag top this far into the fist (units at scale 1)
     extern float g_SatchelGripCurl; // left glove fist round the satchel bag top

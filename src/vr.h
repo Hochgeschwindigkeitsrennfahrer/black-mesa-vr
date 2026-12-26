@@ -2630,6 +2630,13 @@ public:
     bool StashOnUsePress(int h);                              // true: that press is an item's
     void StashPutAway(int h, int index);
     void StashServerTick(void* player);
+    bool IsPulledMagazine(int entityIndex) const              // out of a dropped gun (any thread)
+    {
+        for (const std::atomic<int>& i : m_PulledMags)
+            if (entityIndex > 0 && i.load(std::memory_order_relaxed) == entityIndex)
+                return true;
+        return false;
+    }
     bool DroppedGunEmptied(int entityIndex) const;            // its magazine was pulled (any thread)
     bool IsStashItem(void* server) const;                     // in the hand, or just let go
     struct StashMag   // pulled out of a dropped gun
@@ -2639,6 +2646,7 @@ public:
         int rounds = 0, type = -1;
     };
     StashMag m_StashMags[8];
+    std::atomic<int> m_PulledMags[8]{};                       // their entities, for the draw
     int m_StashPull = 0, m_StashPullHand = 0;                 // asked for: that gun's magazine into that hand
     int m_StashWait = 0;                                      // the new magazine, to be taken as soon as it is there
     double m_StashPullT = 0.0;
@@ -2694,6 +2702,7 @@ public:
     // only (kUseCapsCarry), so the pointed Use sends toggle as the game does.
     static bool ServerUseCaps(void* serverEnt, int& caps);
     struct PropBox { Vector origin{}, mins{}, maxs{}; QAngle angles{}; void* phys = nullptr; };
+    static bool SendEntityInput(void* server, const char* input, void* player);   // a map input with no value; false: it has none of that name
     static bool KitBox(void* serverEnt, PropBox& box);   // a health kit's own pose and box (its entity's say nothing)
     static bool ServerPropBox(void* serverEnt, PropBox& out);   // false: no physics prop (or a thrown grenade)
     bool IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const;

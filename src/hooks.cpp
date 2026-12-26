@@ -7400,6 +7400,57 @@ namespace
         std::memcpy(rot, nr, sizeof(nr));
     }
 
+    // The bag (its bone, 3x4 rows) in the hand's baked hold (vr_satchel_bag_pose.h), on the wrist as the glove pass last drew
+    // it; p, f, r, u: the off hand's controller. False: the glove is not in that pose.
+    bool BagInHand(const Vector& p, const Vector& f, const Vector& r, const Vector& u, float cm, float* m)
+    {
+        const unsigned ms = MagReload::g_LeftClipMs.load(std::memory_order_relaxed);
+        const float unit = MagReload::g_LeftClipUnit.load(std::memory_order_relaxed);
+        if (MagReload::g_LeftClipPose.load(std::memory_order_relaxed) != ClipHandPose::kSatchelBag || !ms || GetTickCount() - ms >= 500 || !(unit > 1e-4f))
+            return false;
+        float W[12];
+        for (int k = 0; k < 12; ++k)
+            W[k] = MagReload::g_LeftClipWrist[k].load(std::memory_order_relaxed);
+        MagPalm::Xf wrist, bag;
+        if (!MagPalm::FromRows(W, wrist) || !MagPalm::FromRows(ClipHandPose::Get(ClipHandPose::kSatchelBag).object, bag))
+            return false;
+        for (float& v : bag.t)
+            v *= unit;
+        bag = MagPalm::Mul(wrist, bag);
+        float rot[3][3];
+        Vector at = p + f * bag.t[0] + r * bag.t[1] + u * bag.t[2];
+        for (int c = 0; c < 3; ++c)
+        {
+            const Vector a = f * bag.r[0][c] + r * bag.r[1][c] + u * bag.r[2][c];
+            for (int i = 0; i < 3; ++i)
+                rot[i][c] = (&a.x)[i] * unit;
+        }
+        // The tuning rows on top, turns about the bag's middle.
+        const float now[6] = { bmvr::g_SatchelBagTurn, bmvr::g_SatchelBagRoll, bmvr::g_SatchelBagSpin,
+            bmvr::g_SatchelBagInCm, bmvr::g_SatchelBagUpCm, bmvr::g_SatchelBagSideCm };
+        float by[6];
+        for (int k = 0; k < 6; ++k)
+            by[k] = now[k] - bmvr::kSatchelBagRows[k];
+        const float mid[3] = { 2.89f, 0.77f, -0.28f };
+        const auto middle = [&] {
+            return Vector(rot[0][0] * mid[0] + rot[0][1] * mid[1] + rot[0][2] * mid[2], rot[1][0] * mid[0] + rot[1][1] * mid[1] + rot[1][2] * mid[2],
+                rot[2][0] * mid[0] + rot[2][1] * mid[1] + rot[2][2] * mid[2]);
+        };
+        const Vector centre = at + middle();
+        const Vector* const axis[3] = { &r, &f, &u };
+        for (int k = 0; k < 3; ++k)
+            if (by[k] != 0.f)
+                RotateBasis(rot, *axis[k], std::cos(by[k] * 0.0174533f), std::sin(by[k] * 0.0174533f));
+        at = centre - middle() - f * (by[3] * cm) + u * (by[4] * cm) + r * (by[5] * cm);
+        for (int i = 0; i < 3; ++i)
+        {
+            for (int c = 0; c < 3; ++c)
+                m[i * 4 + c] = rot[i][c];
+            m[i * 4 + 3] = (&at.x)[i];
+        }
+        return true;
+    }
+
     void SatchelBagToLeftHand(VR* vr, unsigned char* hdr, float* bones, int nBones)
     {
         static thread_local unsigned char* s_hdr = nullptr;
@@ -7480,151 +7531,157 @@ namespace
             float* m = bones + s_bag * 12;
             float bagOld[3][4];
             std::memcpy(bagOld, m, sizeof(bagOld));
-            const float L[3][3] = { { lf.x, lr.x, lu.x }, { lf.y, lr.y, lu.y }, { lf.z, lr.z, lu.z } };
-            const float R[3][3] = { { rf.x, rr.x, ru.x }, { rf.y, rr.y, ru.y }, { rf.z, rr.z, ru.z } };
-            float Q[3][3];
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
-                    Q[i][j] = L[i][0] * R[j][0] + L[i][1] * R[j][1] + L[i][2] * R[j][2];
-            float rot[3][3];
-            for (int r = 0; r < 3; ++r)
-                for (int col = 0; col < 3; ++col)
-                    rot[r][col] = Q[r][0] * m[col] + Q[r][1] * m[4 + col] + Q[r][2] * m[8 + col];
-            // Top of the bag: the bone axis most along the left controller's up.
-            int axis = 0;
-            float best = 0.f;
-            for (int k = 0; k < 3; ++k)
+            if (!BagInHand(lp, lf, lr, lu, (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f, m))
             {
-                const float dot = rot[0][k] * lu.x + rot[1][k] * lu.y + rot[2][k] * lu.z;
-                if (std::fabs(dot) > std::fabs(best))
-                {
-                    best = dot;
-                    axis = k;
-                }
-            }
-            float top[3];
-            for (int k = 0; k < 3; ++k)
-                top[k] = 0.5f * (kLo[k] + kHi[k]);
-            top[axis] = best >= 0.f ? kHi[axis] : kLo[axis];
-            // In the fist (user 2026-11-19: the closed fist sat above the
-            // bag's corner): the top edge lies in the curl of the fingers
-            // (glove fist tunnel), turned about the bag's up axis so its long
-            // top edge runs along the knuckle line, a little into the fist.
-            Vector hold = fist;
-            if (const unsigned tunMs = MagReload::g_LeftTunnelMs.load(std::memory_order_relaxed);
-                tunMs != 0 && now - tunMs < 500)
-            {
-                float T[6];
-                for (int k = 0; k < 6; ++k)
-                    T[k] = MagReload::g_LeftTunnelLocal[k].load(std::memory_order_relaxed);
-                hold = lp + lf * T[0] + lr * T[1] + lu * T[2];
-                Vector knuckle = lf * T[3] + lr * T[4] + lu * T[5];
-                // Bag up (world) and its long top edge: the bigger of the two other axes.
-                Vector up(rot[0][axis], rot[1][axis], rot[2][axis]);
-                if (best < 0.f)
-                    up = up * -1.f;
-                const float upLen = VectorNormalize(up);
-                int edge = -1;
-                float edgeLen = 0.f;
+                const float L[3][3] = { { lf.x, lr.x, lu.x }, { lf.y, lr.y, lu.y }, { lf.z, lr.z, lu.z } };
+                const float R[3][3] = { { rf.x, rr.x, ru.x }, { rf.y, rr.y, ru.y }, { rf.z, rr.z, ru.z } };
+                float Q[3][3];
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                        Q[i][j] = L[i][0] * R[j][0] + L[i][1] * R[j][1] + L[i][2] * R[j][2];
+                float rot[3][3];
+                for (int r = 0; r < 3; ++r)
+                    for (int col = 0; col < 3; ++col)
+                        rot[r][col] = Q[r][0] * m[col] + Q[r][1] * m[4 + col] + Q[r][2] * m[8 + col];
+                // Top of the bag: the bone axis most along the left controller's up.
+                int axis = 0;
+                float best = 0.f;
                 for (int k = 0; k < 3; ++k)
-                    if (k != axis && kHi[k] - kLo[k] > edgeLen)
+                {
+                    const float dot = rot[0][k] * lu.x + rot[1][k] * lu.y + rot[2][k] * lu.z;
+                    if (std::fabs(dot) > std::fabs(best))
                     {
-                        edgeLen = kHi[k] - kLo[k];
-                        edge = k;
+                        best = dot;
+                        axis = k;
                     }
-                knuckle = knuckle - up * knuckle.Dot(up);
-                Vector e(rot[0][edge], rot[1][edge], rot[2][edge]);
-                e = e - up * e.Dot(up);
-                if (upLen > 1e-4f && edge >= 0 && VectorNormalize(knuckle) > 1e-3f && VectorNormalize(e) > 1e-3f)
-                {
-                    // Smallest turn about up taking the edge onto the knuckle line (either way round).
-                    if (e.Dot(knuckle) < 0.f)
-                        knuckle = knuckle * -1.f;
-                    const float c = std::clamp(e.Dot(knuckle), -1.f, 1.f);
-                    const float s = CrossProduct(e, knuckle).Dot(up);
-                    const float ang = std::atan2(s, c);
-                    const float ca = std::cos(ang), sa = std::sin(ang);
-                    RotateBasis(rot, up, ca, sa);
                 }
-                // The top is ~5 units thick at the viewmodel scale, more than a
-                // fist closes round (user 2026-11-19: still hung below the
-                // hand): grip the top edge on the back-of-hand side, so the
-                // bag body hangs on the palm side (+right for the left hand).
-                if (edge >= 0)
+                float top[3];
+                for (int k = 0; k < 3; ++k)
+                    top[k] = 0.5f * (kLo[k] + kHi[k]);
+                top[axis] = best >= 0.f ? kHi[axis] : kLo[axis];
+                // In the fist (user 2026-11-19: the closed fist sat above the
+                // bag's corner): the top edge lies in the curl of the fingers
+                // (glove fist tunnel), turned about the bag's up axis so its long
+                // top edge runs along the knuckle line, a little into the fist.
+                Vector hold = fist;
+                if (const unsigned tunMs = MagReload::g_LeftTunnelMs.load(std::memory_order_relaxed);
+                    tunMs != 0 && now - tunMs < 500)
                 {
-                    const int thick = 3 - axis - edge;
-                    const float side = rot[0][thick] * lr.x + rot[1][thick] * lr.y + rot[2][thick] * lr.z;
-                    top[thick] = side > 0.f ? kLo[thick] : kHi[thick];
+                    float T[6];
+                    for (int k = 0; k < 6; ++k)
+                        T[k] = MagReload::g_LeftTunnelLocal[k].load(std::memory_order_relaxed);
+                    hold = lp + lf * T[0] + lr * T[1] + lu * T[2];
+                    Vector knuckle = lf * T[3] + lr * T[4] + lu * T[5];
+                    // Bag up (world) and its long top edge: the bigger of the two other axes.
+                    Vector up(rot[0][axis], rot[1][axis], rot[2][axis]);
+                    if (best < 0.f)
+                        up = up * -1.f;
+                    const float upLen = VectorNormalize(up);
+                    int edge = -1;
+                    float edgeLen = 0.f;
+                    for (int k = 0; k < 3; ++k)
+                        if (k != axis && kHi[k] - kLo[k] > edgeLen)
+                        {
+                            edgeLen = kHi[k] - kLo[k];
+                            edge = k;
+                        }
+                    knuckle = knuckle - up * knuckle.Dot(up);
+                    Vector e(rot[0][edge], rot[1][edge], rot[2][edge]);
+                    e = e - up * e.Dot(up);
+                    if (upLen > 1e-4f && edge >= 0 && VectorNormalize(knuckle) > 1e-3f && VectorNormalize(e) > 1e-3f)
+                    {
+                        // Smallest turn about up taking the edge onto the knuckle line (either way round).
+                        if (e.Dot(knuckle) < 0.f)
+                            knuckle = knuckle * -1.f;
+                        const float c = std::clamp(e.Dot(knuckle), -1.f, 1.f);
+                        const float s = CrossProduct(e, knuckle).Dot(up);
+                        const float ang = std::atan2(s, c);
+                        const float ca = std::cos(ang), sa = std::sin(ang);
+                        RotateBasis(rot, up, ca, sa);
+                    }
+                    // The top is ~5 units thick at the viewmodel scale, more than a
+                    // fist closes round (user 2026-11-19: still hung below the
+                    // hand): grip the top edge on the back-of-hand side, so the
+                    // bag body hangs on the palm side (+right for the left hand).
+                    if (edge >= 0)
+                    {
+                        const int thick = 3 - axis - edge;
+                        const float side = rot[0][thick] * lr.x + rot[1][thick] * lr.y + rot[2][thick] * lr.z;
+                        top[thick] = side > 0.f ? kLo[thick] : kHi[thick];
+                    }
+                    // Top edge at the fingers' curl, raised bmvr_satchel_bag_depth
+                    // (units at scale 1) further into the fist.
+                    const float sc = std::sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
+                    hold = hold + up * (bmvr::g_SatchelBagDepth * (sc > 0.05f ? sc : 1.f));
                 }
-                // Top edge at the fingers' curl, raised bmvr_satchel_bag_depth
-                // (units at scale 1) further into the fist.
-                const float sc = std::sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
-                hold = hold + up * (bmvr::g_SatchelBagDepth * (sc > 0.05f ? sc : 1.f));
-            }
-            // Hand-tuned on top (user 2026-11-19 screenshot: bag upright in
-            // front of the knuckles): turned about the left controller's right
-            // axis by bmvr_satchel_bag_turn (+90 = its top back toward the
-            // fist, the bag along the knuckle direction), then moved in toward
-            // the fist and up (cm).
-            // Turn (about the left controller's right axis: tips toward / away
-            // from the player), roll (about its forward axis) and spin (about
-            // its up axis), in that order.
-            auto rotateBag = [&](const Vector& axis, float deg) {
-                if (deg == 0.f)
-                    return;
-                const float a = deg * (3.14159265f / 180.f);
-                const float ca = std::cos(a), sa = std::sin(a);
-                RotateBasis(rot, axis, ca, sa);
-            };
-            // The turns go round the bag's own centre (user 2026-12-14: round
-            // the top edge it hangs from, every turn swung the whole bag away
-            // and each row needed every other one re-tuned). With no turn the
-            // bag sits as before: top edge at the hold point + in/up/right.
-            float rot0[3][3];
-            std::memcpy(rot0, rot, sizeof(rot0));
-            rotateBag(lr, bmvr::g_SatchelBagTurn);
-            rotateBag(lf, bmvr::g_SatchelBagRoll);
-            rotateBag(lu, bmvr::g_SatchelBagSpin);
-            const float ucm = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f;
-            hold = hold - lf * (bmvr::g_SatchelBagInCm * ucm) + lu * (bmvr::g_SatchelBagUpCm * ucm)
-                + lr * (bmvr::g_SatchelBagSideCm * ucm);
-            float ctr[3], ct[3];
-            for (int k = 0; k < 3; ++k)
-            {
-                ctr[k] = 0.5f * (kLo[k] + kHi[k]);
-                ct[k] = ctr[k] - top[k];
-            }
-            // Bag centre: where the unturned bag has it.
-            Vector centre = hold;
-            Vector oldPivotShift(0.f, 0.f, 0.f);   // what the old pivot (top edge) added
-            for (int r = 0; r < 3; ++r)
-            {
-                const float c0 = rot0[r][0] * ct[0] + rot0[r][1] * ct[1] + rot0[r][2] * ct[2];
-                const float c1 = rot[r][0] * ct[0] + rot[r][1] * ct[1] + rot[r][2] * ct[2];
-                (&centre.x)[r] += c0;
-                (&oldPivotShift.x)[r] = c1 - c0;
-            }
-            // Bone origin so that rot * centre + origin = the bag centre.
-            for (int r = 0; r < 3; ++r)
-            {
-                for (int col = 0; col < 3; ++col)
-                    m[r * 4 + col] = rot[r][col];
-                m[r * 4 + 3] = (&centre.x)[r] - (rot[r][0] * ctr[0] + rot[r][1] * ctr[1] + rot[r][2] * ctr[2]);
-            }
-            {
-                // The in/up/right values that put the bag where the old pivot
-                // had it with these turns (carrying a tuning over), on change.
-                static float s_key[6] = { 1e9f };
-                const float key[6] = { bmvr::g_SatchelBagTurn, bmvr::g_SatchelBagRoll, bmvr::g_SatchelBagSpin,
-                    bmvr::g_SatchelBagInCm, bmvr::g_SatchelBagUpCm, bmvr::g_SatchelBagSideCm };
-                if (std::memcmp(key, s_key, sizeof(key)) != 0)
+                // Hand-tuned on top (user 2026-11-19 screenshot: bag upright in
+                // front of the knuckles): turned about the left controller's right
+                // axis by bmvr_satchel_bag_turn (+90 = its top back toward the
+                // fist, the bag along the knuckle direction), then moved in toward
+                // the fist and up (cm).
+                // Turn (about the left controller's right axis: tips toward / away
+                // from the player), roll (about its forward axis) and spin (about
+                // its up axis), in that order.
+                auto rotateBag = [&](const Vector& axis, float deg) {
+                    if (deg == 0.f)
+                        return;
+                    const float a = deg * (3.14159265f / 180.f);
+                    const float ca = std::cos(a), sa = std::sin(a);
+                    RotateBasis(rot, axis, ca, sa);
+                };
+                // The turns go round the bag's own centre (user 2026-12-14: round
+                // the top edge it hangs from, every turn swung the whole bag away
+                // and each row needed every other one re-tuned). With no turn the
+                // bag sits as before: top edge at the hold point + in/up/right.
+                float rot0[3][3];
+                std::memcpy(rot0, rot, sizeof(rot0));
+                rotateBag(lr, bmvr::g_SatchelBagTurn);
+                rotateBag(lf, bmvr::g_SatchelBagRoll);
+                rotateBag(lu, bmvr::g_SatchelBagSpin);
+                const float ucm = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f;
+                hold = hold - lf * (bmvr::g_SatchelBagInCm * ucm) + lu * (bmvr::g_SatchelBagUpCm * ucm)
+                    + lr * (bmvr::g_SatchelBagSideCm * ucm);
+                float ctr[3], ct[3];
+                for (int k = 0; k < 3; ++k)
                 {
-                    std::memcpy(s_key, key, sizeof(key));
-                    Game::logMsg("Satchel bag: turn %.0f roll %.0f spin %.0f in %.1f up %.1f right %.1f; same place as the old top-edge pivot: in %.1f up %.1f right %.1f",
-                        key[0], key[1], key[2], key[3], key[4], key[5],
-                        key[3] - oldPivotShift.Dot(lf) / ucm, key[4] + oldPivotShift.Dot(lu) / ucm,
-                        key[5] + oldPivotShift.Dot(lr) / ucm);
+                    ctr[k] = 0.5f * (kLo[k] + kHi[k]);
+                    ct[k] = ctr[k] - top[k];
                 }
+                // Bag centre: where the unturned bag has it.
+                Vector centre = hold;
+                Vector oldPivotShift(0.f, 0.f, 0.f);   // what the old pivot (top edge) added
+                for (int r = 0; r < 3; ++r)
+                {
+                    const float c0 = rot0[r][0] * ct[0] + rot0[r][1] * ct[1] + rot0[r][2] * ct[2];
+                    const float c1 = rot[r][0] * ct[0] + rot[r][1] * ct[1] + rot[r][2] * ct[2];
+                    (&centre.x)[r] += c0;
+                    (&oldPivotShift.x)[r] = c1 - c0;
+                }
+                // Bone origin so that rot * centre + origin = the bag centre.
+                for (int r = 0; r < 3; ++r)
+                {
+                    for (int col = 0; col < 3; ++col)
+                        m[r * 4 + col] = rot[r][col];
+                    m[r * 4 + 3] = (&centre.x)[r] - (rot[r][0] * ctr[0] + rot[r][1] * ctr[1] + rot[r][2] * ctr[2]);
+                }
+                {
+                    // The in/up/right values that put the bag where the old pivot
+                    // had it with these turns (carrying a tuning over), on change.
+                    static float s_key[6] = { 1e9f };
+                    const float key[6] = { bmvr::g_SatchelBagTurn, bmvr::g_SatchelBagRoll, bmvr::g_SatchelBagSpin,
+                        bmvr::g_SatchelBagInCm, bmvr::g_SatchelBagUpCm, bmvr::g_SatchelBagSideCm };
+                    if (std::memcmp(key, s_key, sizeof(key)) != 0)
+                    {
+                        std::memcpy(s_key, key, sizeof(key));
+                        Game::logMsg("Satchel bag: turn %.0f roll %.0f spin %.0f in %.1f up %.1f right %.1f; same place as the old top-edge pivot: in %.1f up %.1f right %.1f",
+                            key[0], key[1], key[2], key[3], key[4], key[5],
+                            key[3] - oldPivotShift.Dot(lf) / ucm, key[4] + oldPivotShift.Dot(lu) / ucm,
+                            key[5] + oldPivotShift.Dot(lr) / ucm);
+                    }
+                }
+                static int s_log;
+                if (s_log++ < 2)
+                    Game::logMsg("Satchel bag: top along bone axis %d (%s), hung from the left fist", axis, best >= 0.f ? "+" : "-");
             }
             // The bones under it keep their place on the bag.
             float inv[3][4], D[3][4];
@@ -7642,9 +7699,6 @@ namespace
                     std::memcpy(all[b], out, sizeof(out));
                 }
             }
-            static int s_log;
-            if (s_log++ < 2)
-                Game::logMsg("Satchel bag: top along bone axis %d (%s), hung from the left fist", axis, best >= 0.f ? "+" : "-");
         }
         __except (EXCEPTION_EXECUTE_HANDLER) {}
         MagReload::g_SatchelBagMs.store(now ? now : 1, std::memory_order_relaxed);
@@ -10660,9 +10714,8 @@ namespace
                 t_SnapShift = Vector(0.f, 0.f, 0.f);
                 if (weapon != MagReload::kWeaponGlock || !handOk || (!taken && boltScore > 2.f))
                     return;
-                // The clip's own grip stays at the stock grab spot: further towards the muzzle the fingers went
-                // through the gun (user 2026-12-01), and its thumb and index are at the slide's rear edge already:
-                // further back they held nothing (2.5 units behind it, user 2026-12-25).
+                // From behind, or from any side: the clip's own grip (thumb and fingers inside the slide, for a hand never
+                // seen from there) is not used any more (user 2026-12-26: thumb beside the slide, check every side grab).
                 float grabAt = 0.f;
                 // The back of the hand (L_Wrist z) at the glove's usual place on the controller.
                 const Vector back = hf * -0.1464f + hr * -0.9070f + hu * -0.3947f;
@@ -10674,7 +10727,6 @@ namespace
                 const float along = (hf * 0.985f + hr * -0.0971f + hu * -0.1424f).Dot(f);
                 // Near a limit it keeps the grip it has (the hand is never quite still).
                 const float keep = was ? (kindWas == 2 ? -0.06f : 0.06f) : 0.f;
-                const float keepAt = was && kindWas == 1 ? 0.5f : 0.f;
                 const bool behind = along > GlockSlideGrip::kBehindAlong + keep;
                 if (behind)
                 {
@@ -10683,7 +10735,7 @@ namespace
                     t_SlideGrip.kind = 2;
                     grabAt = std::clamp(at + def.boltCenter[0] - GlockSlideGrip::kBehindPinch, 0.f, GlockSlideGrip::kBehindMax) * vmScale;
                 }
-                else if (at > 0.5f - keepAt || angle > 35.f - 10.f * keepAt)
+                else
                 {
                     t_SlideGrip.on = GlockSlideGrip::At(angle, t_SlideGrip.pose);
                     t_SlideGrip.kind = 1;
@@ -12833,6 +12885,7 @@ namespace
     // the next grenade. The ring centre is measured from v_grenade.
     void ApplyGrenadePinBones(VR* vr, unsigned char* hdr, float* bones, int nBones, float vmScale)
     {
+        t_GripSpots.pins = 0;
         if (!MagReload::g_PinWeapon.load(std::memory_order_relaxed) || !vr)
         {
             MagReload::g_PinNear.store(false);
@@ -12953,17 +13006,29 @@ namespace
             if (st == MagReload::kPinHeld)
                 MagReload::g_PinPull.store((held - ringPos).Length() / (vmScale > 0.05f ? vmScale : 1.f));
             Vector target = held;
+            static thread_local float s_toFingers = 0.f;
+            static thread_local DWORD s_blendMs = 0;
+            // The hand is on the ring until it is out (vr_grip_approach_draw.h; user 2026-12-26), both giving a little with
+            // the pull; then the ring goes back to the controller with the hand.
+            if (st == MagReload::kPinHeld && PinSnaps())
+            {
+                const Vector d = (held - ringPos) * 0.25f;
+                move(d);
+                t_GripSpots.ring = ringPos + d;
+                s_lastDelta = d;
+                s_toFingers = 1.f;
+                s_blendMs = now;
+                return;
+            }
             // With the reload-clip pose on the glove the ring is drawn where
             // Black Mesa's pinpullthrow hand holds it, round the finger
             // (gliding there over ~0.15 s; the grab offset can be ~10 cm with
             // the lenient grab radius). Was only after the pull: held, the
             // ring floated beside the fingers (user 2026-11-19).
-            static thread_local float s_toFingers = 0.f;
-            static thread_local DWORD s_blendMs = 0;
             const unsigned clipMs = MagReload::g_LeftClipMs.load(std::memory_order_relaxed);
             const float unit = MagReload::g_LeftClipUnit.load(std::memory_order_relaxed);
-            const int pinPose = st == MagReload::kPinHeld ? ClipHandPose::kPinHold : ClipHandPose::kPinPulled;
-            if (MagReload::g_LeftClipPose.load(std::memory_order_relaxed) == pinPose
+            const int pinPose = MagReload::g_LeftClipPose.load(std::memory_order_relaxed);
+            if ((pinPose == ClipHandPose::kPinHold || pinPose == ClipHandPose::kPinPulled)
                 && clipMs != 0 && now - clipMs < 500 && unit > 1e-4f)
             {
                 const float dt = s_blendMs ? (now - s_blendMs) * 0.001f : 0.f;
@@ -12988,6 +13053,9 @@ namespace
             const Vector d = target - ringPos;
             move(d);
             s_lastDelta = d;
+            t_GripSpots.ring = target;
+            t_GripSpots.pins = pins;
+            std::copy(s_pin, s_pin + 3, t_GripSpots.pin);
             return;
         }
         // Dropped: falls ~1 s from where the hand let go, then gone.
@@ -20919,7 +20987,7 @@ namespace
         return false;
     }
 
-    void DrawWholeItem(void* ecx, void* state, const ModelRenderInfo_t& info, WholeItemDraw& w)
+    void DrawWholeItem(void* ecx, void* state, const ModelRenderInfo_t& info, WholeItemDraw& w, void* bones = nullptr)
     {
         unsigned char st[64];
         BMVR_TRY { std::memcpy(st, state, sizeof(st)); }
@@ -20933,8 +21001,10 @@ namespace
         di.pModel = static_cast<model_t*>(w.model);
         di.skin = 0;
         di.body = 0;
-        Hooks::hkDrawModelExecute.fOriginal(ecx, st, di, w.bones);
+        Hooks::hkDrawModelExecute.fOriginal(ecx, st, di, bones ? bones : w.bones);
     }
+
+#include "vr_pulled_mag_draw.h"
 }
 
 static void DrawFlyingPickup(void* ecx, void* state, const ModelRenderInfo_t& info, void* bones, const float move[12])
@@ -21907,6 +21977,10 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         }
         pCustomBoneToWorld = bonesToDraw = mp5Bones;
     }
+
+    if (!isViewmodel && m_VR && m_VR->IsPulledMagazine(entityIndex) && hkDrawModelExecute.fOriginal
+        && DrawPulledMag(ecx, state, info, pCustomBoneToWorld))
+        return;
 
     // An item on its way to the hand (vr_pickup.cpp).
     float flight[12];

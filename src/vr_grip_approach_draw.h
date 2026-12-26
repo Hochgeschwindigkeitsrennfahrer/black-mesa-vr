@@ -9,8 +9,22 @@ struct GripSpots
     Vector mag{}, ring{};
     bool magOk = false, leverOk = false;
     float ringScore = 9.f;
+    int pin[3]{}, pins = 0;   // the pulled pin in the hand: its bones (ring = where its ring is)
 };
 thread_local GripSpots t_GripSpots;
+
+// The hand goes onto the grenade's ring with the squeeze and pulls it out there.
+bool PinSnaps()
+{
+    return bmvr::g_GripApproach && bmvr::g_VrClipHandPose && bmvr::g_VrStockHandPose && bmvr::g_PhysicalWeapons;
+}
+// The ring's middle in the wrist's frame of a pin pose (world units).
+void RingInHand(int pose, float unit, float p[3])
+{
+    const float* O = ClipHandPose::Get(pose).object;
+    for (int i = 0; i < 3; ++i)
+        p[i] = (O[i * 4 + 0] * kClipPinRing[0] + O[i * 4 + 1] * kClipPinRing[1] + O[i * 4 + 2] * kClipPinRing[2] + O[i * 4 + 3]) * unit;
+}
 
 // The gun model's own left hand: wrist + 15 finger joints, and what rides along (fingertip nubs with their finger's last
 // joint, any other kept bone with the wrist, the folded arm on the wrist's place).
@@ -248,10 +262,8 @@ bool GripOnPart(GripApproach::Part part, unsigned char* hdr, const float (*bones
     }
     case GripApproach::kPin:
     {
-        const float* O = ClipHandPose::Get(ClipHandPose::kPinHold).object;
         float p[3];
-        for (int i = 0; i < 3; ++i)
-            p[i] = (O[i * 4 + 0] * kClipPinRing[0] + O[i * 4 + 1] * kClipPinRing[1] + O[i * 4 + 2] * kClipPinRing[2] + O[i * 4 + 3]) * free.unit;
+        RingInHand(ClipHandPose::kPinHold, free.unit, p);
         return pointOn(ClipHandPose::kPinHold, p, t_GripSpots.ring);
     }
     default:
@@ -329,11 +341,14 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
     const bool support = supportGun && vr->m_VmClass.twoHand && bmvr::g_VrSupportHandLock
         && !MagReload::g_ScrubActive.load(std::memory_order_relaxed);
     const bool boltGun = bmvr::g_VrClipHandSnap && (weapon == MagReload::kWeaponMp5 || weapon == MagReload::kWeaponGlock);
+    const int pinState = MagReload::g_PinState.load(std::memory_order_relaxed);
     G::Part held = G::kNone;
     if (MagReload::g_BoltGrab.load(std::memory_order_relaxed) && (boltGun || lever))
         held = lever ? G::kLever : G::kBolt;
     else if (MagReload::g_MagHold.load(std::memory_order_relaxed) && (magState == MagReload::kLoaded || magState == MagReload::kDry))
         held = G::kMag;
+    else if (pinState == MagReload::kPinHeld && PinSnaps())
+        held = G::kPin;
     else if (support && vr->TwoHandGripActive())
         held = G::kSupport;
 
@@ -388,6 +403,8 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
     }
     else
     {
+        if (st.held)
+            st.Change();   // from the grip to the lean, or to its own place
         if (newFrame)
             st.fist = G::g_Grip.load(std::memory_order_relaxed) > G::kFist ? st.fist + dt : 0.f;
         bool pinned = false;
@@ -395,8 +412,7 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
         const bool elsewhere = (mode == kApproachFree && t_EngineOffAnchor != EngineOffHand::kController)
             || (EngineOffHand::ReadPin(0, pinned, pinShift, 100) && pinned)
             || magState == MagReload::kInHand || MagReload::PalmOnMag()
-            || MagReload::g_PinState.load(std::memory_order_relaxed) == MagReload::kPinHeld
-            || MagReload::g_PinState.load(std::memory_order_relaxed) == MagReload::kPinPulledInHand
+            || pinState == MagReload::kPinHeld || pinState == MagReload::kPinPulledInHand
             || vr->HandHoldsProp(!bmvr::g_LeftHanded);
         float want = 0.f;
         if (elsewhere)
@@ -477,9 +493,16 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
 
     if (mode == kApproachGlove)
     {
-        const bool show = held == G::kNone ? st.share > 0.f : held == G::kLever && GripOnPart(held, hdr, bones, nBones, vmScale, own, stock, on, grip);
+        bool show = held == G::kNone ? st.share > 0.f
+            : (held == G::kLever || held == G::kPin) && GripOnPart(held, hdr, bones, nBones, vmScale, own, stock, on, grip);
         if (show)
             hand = held == G::kNone ? hand : on;
+        else if (pinState == MagReload::kPinPulledInHand && st.Fading())
+        {
+            // Back to the controller with the ring, which follows the glove.
+            std::memcpy(hand.fingers, ClipHandPose::Get(ClipHandPose::kPinPulled).fingers, sizeof(hand.fingers));
+            show = true;
+        }
         G::PublishGlove(show ? st.Draw(G::Into(ctrl, hand)) : G::Into(ctrl, hand), show ? way : G::Way{}, GetTickCount());
         return false;
     }
@@ -491,5 +514,15 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
     for (int j = 0; j < 16; ++j)
         b[j] = bones[rig.joint[j]];
     G::ToBones(drawn, b);
+    if (t_GripSpots.pins > 0)
+    {
+        // The pulled ring comes along.
+        float p[3];
+        RingInHand(ClipHandPose::kPinPulled, drawn.unit, p);
+        const Vector d = XfPoint(drawn.wrist, p) - t_GripSpots.ring;
+        for (int k = 0; k < t_GripSpots.pins; ++k)
+            for (int r = 0; r < 3; ++r)
+                bones[t_GripSpots.pin[k]][r][3] += (&d.x)[r];
+    }
     return true;
 }
