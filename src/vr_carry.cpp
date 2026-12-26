@@ -269,9 +269,10 @@ namespace
     }
 
     // A lying health kit is a ragdoll of two bodies: its entity's angles say nothing, and its first body is on Bone02.
-    // Its pose = that body's x the bone's poseToBone (w_medkit.mdl, both builds); the box is the model's hull, turned as its mesh (long in y).
+    // Its pose = that body's x the bone's poseToBone (w_medkit.mdl, both builds); the box is its case, in the mesh's own axes:
+    // the belt beyond y 3.1 swings, it is not held by that.
     constexpr int kKitBone = 1;
-    const Vector kKitAt(5.97f, 0.96f, -0.09f), kKitMins(-7.69f, -12.47f, 0.09f), kKitMaxs(8.93f, 14.33f, 3.70f);
+    const Vector kKitAt(5.97f, 0.96f, -0.09f), kKitMins(-7.69f, -12.47f, 0.09f), kKitMaxs(8.93f, 3.15f, 3.70f);
     const Mat3 kKitRot{ { Vector(0.f, -1.f, 0.f), Vector(1.f, 0.f, 0.f), Vector(0.f, 0.f, 1.f) } };
     bool IsKitClass(const char* cls) { return cls && std::strcmp(cls, "CItem_HealthKitRagdoll") == 0; }
     bool KitPose(void* phys, Vector& o, QAngle& a, Mat3& body)

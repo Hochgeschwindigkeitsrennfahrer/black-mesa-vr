@@ -50,6 +50,7 @@ namespace PropGrip
             M34 entity;                // entity to world, no scale
             std::vector<Part> parts;
             V3 lo, hi;
+            bool boxOnly = false;   // only the triangles in lo..hi
             Clock::time_point asked;
             float gameMs = 0.f;        // what collecting it cost the game thread
         };
@@ -160,7 +161,7 @@ namespace PropGrip
         std::shared_ptr<const Mesh> MeshOf(const Job& j, bool mirrored)
         {
             const M34 toEntity = FingerFit::Hand::Inverse(j.entity);
-            const std::string key = j.parts.size() == 1 ? j.parts[0].model + (mirrored ? "|m" : "") : std::string();
+            const std::string key = j.parts.size() == 1 ? j.parts[0].model + (mirrored ? "|m" : "") + (j.boxOnly ? "|b" : "") : std::string();
             std::vector<V3> verts;
             std::vector<int> tris;
             std::vector<M34> pose;
@@ -202,8 +203,18 @@ namespace PropGrip
                         q.y = -q.y;
                     verts.push_back(q);
                 }
-                for (const auto i : a.indices)
-                    tris.push_back(first + static_cast<int>(i));
+                auto out = [&](size_t i) {
+                    const float* q = a.vertices[a.indices[i]].position;
+                    const float lows[3] = { j.lo.x, j.lo.y, j.lo.z }, highs[3] = { j.hi.x, j.hi.y, j.hi.z };
+                    for (int c = 0; c < 3; ++c)
+                        if (q[c] < lows[c] - 0.1f || q[c] > highs[c] + 0.1f)
+                            return true;
+                    return false;
+                };
+                for (size_t i = 0; i + 2 < a.indices.size(); i += 3)
+                    if (!j.boxOnly || !(out(i) || out(i + 1) || out(i + 2)))
+                        for (size_t k = i; k < i + 3; ++k)
+                            tris.push_back(first + static_cast<int>(a.indices[k]));
             }
             if (j.parts.empty())
             {
@@ -558,6 +569,7 @@ namespace PropGrip
             job->grab = s.grab;
             job->lo = s.lo;
             job->hi = s.hi;
+            job->boxOnly = poseOfBones != nullptr;
             job->asked = s.asked;
         }
         auto place = [&](const void* ent, float scale, M34& out) {
