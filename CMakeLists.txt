@@ -58,6 +58,7 @@ set(BMVR_SOURCES
   src/vr_prop_grip.cpp
   src/vr_prop_grip_game.cpp
   src/vr_prop_touch.cpp
+  src/vr_finger_touch_game.cpp
   src/vr_prop_weight.cpp
   src/vr_heavy_props.cpp
   src/vr_held_touch.cpp

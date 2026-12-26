@@ -1,4 +1,5 @@
 #include "vr_prop_grip_game.h"
+#include "vr_finger_touch_game.h"
 
 #include "bmvr_flags.h"
 #include "game.h"
@@ -373,6 +374,7 @@ namespace PropGrip
                 w[q] = v.weights[q];
             }
         });
+        FingerTouch::NoteGlove(physLeft, g->hand, mirrored);
         if (Recording())
         {
             Record rec;

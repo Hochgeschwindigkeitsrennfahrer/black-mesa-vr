@@ -16372,7 +16372,7 @@ bool VR::GetFingerCurls(vr::VRActionHandle_t skeletonAction, float outCurls[5]) 
     if (!outCurls)
         return false;
     auto applyRightWeaponPose = [&]() -> bool {
-        if (skeletonAction != m_ActionSkeletonRight)
+        if (skeletonAction != (bmvr::g_LeftHanded ? m_ActionSkeletonLeft : m_ActionSkeletonRight))   // the gun hand
             return false;
         bool any = false;
         float def[5]{};

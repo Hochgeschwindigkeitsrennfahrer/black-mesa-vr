@@ -14,6 +14,10 @@
 // put him where the shadow is") uses the full box too and gets the same treatment; without it
 // every prop inside the old box would hold the player back.
 //
+// The same function gives the player the shadow's height too: a prop that tips or rolls against the shadow lifts it, and
+// with it the view, a few units up and down (user 2026-12-26). On his feet he keeps his own, on a loose
+// prop too unless that goes up or down.
+//
 // Developer row "Slim body against props" (PropBodySlim), on. A door swung by hand or with a tool meets the player at
 // the same size (vr_valves.cpp DoorHitsSlimBody). Walls, desks and frozen props: the game's box ("Stand closer").
 #include "vr_body_radius.h"
@@ -29,6 +33,8 @@
 #include "vr.h"
 #include "vr_phys.h"
 #include <algorithm>
+#include <cmath>
+#include <intrin.h>
 #include <cstring>
 
 namespace
@@ -301,11 +307,64 @@ namespace
         return ret;
     }
 
+    // The player's VPhysicsShadowUpdate (0x2373E0, server.dll of build 26768221) at 0x237BD1: UTIL_TraceEntity(player, &shadowPos,
+    // &shadowPos, ...), and not stuck there, SetAbsOrigin(&shadowPos), the same local. Known by the code after the call
+    // (these bytes are in server.dll once); anywhere else: nothing is changed.
+    bool IsShadowMove(const void* ret)
+    {
+        static const unsigned char kAfter[] = { 0x83, 0xC4, 0x1C, 0x80, 0x7D, 0xD6, 0x00, 0x75, 0x14, 0x80, 0x7D, 0xD7, 0x00, 0x75, 0x0E,
+            0x8D, 0x85, 0x54, 0xFF, 0xFF, 0xFF, 0x8B, 0xCF, 0x50, 0xE8 };
+        static const void* s_yes = nullptr;
+        if (ret == s_yes)
+            return true;
+        const uintptr_t at = reinterpret_cast<uintptr_t>(ret);
+        if (at < g_ServerLo || at + sizeof(kAfter) > g_ServerHi || std::memcmp(ret, kAfter, sizeof(kAfter)) != 0)
+            return false;
+        s_yes = ret;
+        Game::logMsg("Body against loose props: the player keeps his own height at them");
+        return true;
+    }
+
+    constexpr float kKeepOnPropU = 1.5f;     // u: further from the prop he stands on he goes with it
+    constexpr float kPropLiftSpeed = 3.f;    // u/s up or down: it carries him
+
+    void KeepHeight(void* player, Vector& shadow)
+    {
+        static const void* s_map = nullptr;
+        static int s_flags = -1, s_ground = -1, s_origin = -1;
+        const void* map = DataMapOf(player);
+        if (map && map != s_map)
+        {
+            s_map = map;
+            s_flags = FindField(map, "m_fFlags", kFieldInteger);
+            s_ground = FindField(map, "m_hGroundEntity", kFieldEHandle);
+            s_origin = FindField(map, "m_vecAbsOrigin", kFieldPositionVector);
+        }
+        int flags = 0;
+        uint32_t ground = 0;
+        Vector own;
+        if (!map || !ReadAt(player, s_flags, flags) || !(flags & 1) || !ReadAt(player, s_ground, ground) || !ReadAt(player, s_origin, own))
+            return;   // 1 = FL_ONGROUND
+        if (ground != 0xFFFFFFFFu)
+            if (void* on = g_Game->ServerEntityByIndex(static_cast<int>(ground & 0xFFF)); on && IsLooseProp(static_cast<IHandleEntity*>(on)))
+            {
+                void* phys = nullptr;
+                Vector v{};
+                if (std::fabs(shadow.z - own.z) > kKeepOnPropU || !ReadAt(on, FieldsOf(DataMapOf(on)).phys, phys)
+                    || !VrPhys::GetVelocity(phys, v) || std::fabs(v.z) > kPropLiftSpeed)
+                    return;   // it carries him
+            }
+        if (std::isfinite(own.z))
+            shadow.z = own.z;
+    }
+
     // UTIL_TraceEntity: the player's own "am I stuck" after the physics step.
     void __cdecl dTraceEntity(void* ent, const Vector* start, const Vector* end, unsigned int mask, const void* ignore, int group, CGameTrace* tr)
     {
         if (!g_Player || ent != g_Player || group != kGroupPlayerMovement)
             return hkTraceEntity.fOriginal(ent, start, end, mask, ignore, group, tr);
+        if (start == end && IsShadowMove(_ReturnAddress()))
+            KeepHeight(ent, *const_cast<Vector*>(start));
         const Vector s = *start, e = *end;
         {
             Collecting c;
