@@ -2725,6 +2725,7 @@ public:
     static bool KitBox(void* serverEnt, PropBox& box);   // a health kit's own pose and box (its entity's say nothing)
     static bool ServerPropBox(void* serverEnt, PropBox& out);   // false: no physics prop (or a thrown grenade)
     bool IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const;
+    bool CarryPropInReach(int h, int index, const Vector& hand, bool lit) const;
     static constexpr int kUseCapsCarry = 0x10;
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but

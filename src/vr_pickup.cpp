@@ -97,6 +97,30 @@ namespace
         return hand;
     }
 
+    // Whether the way from the hand to `to` is free up to the thing's own box (`box`), else to its ball of radius r. Not
+    // the ball for a thing with a box: half a chair's diagonal reaches through the wall it stands at, and it lit on the
+    // other side (user 2026-12-26, bm_c2a5a).
+    bool Sees(Game* game, const Vector& from, const Vector& to, const VR::PropBox* box, const Vector& centre, float r)
+    {
+        CGameTrace tr{};
+        TraceSight(game, from, to, tr);
+        if (tr.startsolid || tr.fraction >= 1.f)
+            return true;
+        const Vector hit = from + (to - from) * tr.fraction;
+        return box ? HeavyProps::Gap({ hit.x, hit.y, hit.z }, *box) <= 1.f : (hit - centre).Length() <= r + 1.f;
+    }
+
+    // The point of the box the hand points at: the nearest one to its aim line, beside the centre.
+    Vector AimedPoint(const VR::PropBox& box, const Vector& hand, const Vector& aim, const Vector& centre)
+    {
+        const Vector at = hand + aim * std::max((centre - hand).Dot(aim), 0.f);
+        const FingerFit::M34 m = HeavyProps::Pose(box.origin, box.angles);
+        const FingerFit::V3 l = PropWeight::Inverse(m).Point({ at.x, at.y, at.z });
+        const FingerFit::V3 q = m.Point({ std::clamp(l.x, box.mins.x, box.maxs.x), std::clamp(l.y, box.mins.y, box.maxs.y),
+            std::clamp(l.z, box.mins.z, box.maxs.z) });
+        return Vector(q.x, q.y, q.z);
+    }
+
     double NowMs()
     {
         LARGE_INTEGER t{}, f{};
@@ -669,14 +693,19 @@ void VR::UpdatePickupTargets(const Vector& body)
             }
         }
         std::sort(best, best + nb, [](const Scored& a, const Scored& b) { return a.score < b.score; });
-        // The best one the hand can see (no wall between): at most four traces, and one or two for the hand itself.
+        // The best one the hand can see (no wall between): at most eight traces, and one or two for the hand itself.
         const Vector sight = nb ? SightStart(m_Game, head, pos[s]) : pos[s];
-        for (int i = 0; i < nb && i < 4; ++i)
+        for (int i = 0, seen = 0; i < nb && seen < 4; ++i)
         {
             const PickupCand& c = *best[i].c;
-            CGameTrace tr{};
-            TraceSight(m_Game, sight, c.centre, tr);
-            if (!tr.startsolid && tr.fraction < 1.f && (1.f - tr.fraction) * (c.centre - sight).Length() > c.radius + 1.f)
+            // Only what a press takes from here: a barrel for both hands lit from afar and was refused (user 2026-12-26).
+            if (c.carry && !CarryPropInReach((s == 0) != bmvr::g_LeftHanded ? 0 : 1, c.index, pos[s], c.index == prev))
+                continue;
+            ++seen;
+            PropBox box;
+            const bool boxed = ServerPropBox(c.server, box);
+            if (!Sees(m_Game, sight, c.centre, boxed ? &box : nullptr, c.centre, c.radius)
+                && !(boxed && Sees(m_Game, sight, AimedPoint(box, pos[s], f, c.centre), &box, c.centre, c.radius)))
                 continue;
             if (!c.carry)
             {

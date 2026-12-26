@@ -247,6 +247,26 @@ bool VR::IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const
     return what.hands == 2;
 }
 
+// Whether a press of hand h (at `hand`) takes the carriable prop `index` from there: within the game's pickup limits, and
+// one for both hands only near enough to grip it, with nothing else carried. lit: it glows already (no flicker at the edge).
+bool VR::CarryPropInReach(int h, int index, const Vector& hand, bool lit) const
+{
+    PropBox box;
+    void* server = index > 0 ? m_Game->ServerEntityByIndex(index) : nullptr;
+    if (!server || (index == HeavyPropGripped() && HeavyPropInHand(h == 0)))
+        return false;
+    if (!ServerPropBox(server, box))
+        return true;   // no box to go by: the game decides
+    const float mass = VrPhys::GetMass(box.phys);
+    const Vector size = box.maxs - box.mins;
+    if (mass > kMaxCarryKg || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize)
+        return false;
+    PropWeight::What what;
+    if (!bmvr::g_HeavyPropsTwoHands || !IsHeavyProp(index, box, what))
+        return true;
+    return !CarriedNow().index && Gap(Of(hand), box) <= (lit ? kReach : kReach - 1.f);
+}
+
 // The heavy prop that hand is at (at = true), or only points at. 0 = none, or something else there is meant.
 int VR::HeavyPropAtHand(int h, bool& at)
 {
