@@ -33,6 +33,7 @@
 #include "offsets.h"
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
+#include "hevr_render.h"
 #include "vr_yellow_tram_model.h"
 #include "vr_w_mp5_mag.h"
 #include "vr_screen_flicker.h"
@@ -5142,6 +5143,7 @@ namespace
     // (Hooks::dDrawViewModelList).
     thread_local unsigned t_ViewmodelDraws = 0;
     void PreloadHandDonorModel();
+    void PreloadGameBodyModel();
     int g_LastViewmodelIdleSeq = -1;
     const char* StudioSequenceLabel(unsigned char* hdr, int seq);
 
@@ -18066,6 +18068,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     {
         PrepatchViewmodelHeaders();
         PreloadHandDonorModel();
+        PreloadGameBodyModel();
         WetBlood::Prepare(m_VR->m_HandMatPlain);
     }
 
@@ -19183,6 +19186,66 @@ void __fastcall Hooks::dSetHeightClipModeQueued(void* ecx, void* edx, int mode)
     hkSetHeightClipModeQueued.fOriginal(ecx, WaterLineClipMode(mode));
 }
 
+    // The hands' wrists as the game drew them this stereo pair, for the player body's arms (DrawGameBody). 0 left, 1 right.
+    struct BodyWrist
+    {
+        int pair = -1;
+        hevr::V p, side, up, span;   // span: little finger to index, at their roots
+        bool spanOk = false;
+    };
+    BodyWrist g_BodyWrists[2];
+
+    void NoteBodyWrist(int s, const float w[12], const float* index, const float* little)
+    {
+        BodyWrist& b = g_BodyWrists[s];
+        const hevr::V up{ w[2], w[6], w[10] };
+        const hevr::V p{ w[3], w[7], w[11] };
+        if (!hevr::finite(p) || !(hevr::len(up) > 0.05f))
+            return;   // folded away: this draw has no such hand
+        b.p = p;
+        b.up = hevr::unit(up);
+        b.side = hevr::unit(hevr::V{ w[1], w[5], w[9] });
+        b.spanOk = index && little;
+        if (b.spanOk)
+        {
+            const hevr::V i{ index[3], index[7], index[11] }, l{ little[3], little[7], little[11] };
+            b.span = i - l;
+            // A little into the palm, as with the mod's glove (vr_hands.cpp).
+            b.p = b.p + hevr::clampLen(((i + l) * .5f - b.p) * .12f, .4f);
+        }
+        b.pair = bmvr::g_StereoPairSeq;
+    }
+
+    void NoteBodyWrists(unsigned char* hdr, const void* bones, int nBones)
+    {
+        if (!bmvr::g_HevrNativeBody || !bmvr::g_HevrGameBody || !hdr || !bones)
+            return;
+        struct Joints { unsigned char* hdr = nullptr; unsigned gen = 0; int j[2][3]; };
+        static Joints s_cache[4];
+        static int s_next = 0;
+        const unsigned gen = g_HandDonorGen.load(std::memory_order_relaxed);
+        Joints* c = nullptr;
+        for (Joints& e : s_cache)
+            if (e.hdr == hdr && e.gen == gen)
+                c = &e;
+        if (!c)
+        {
+            c = &s_cache[s_next];
+            s_next = (s_next + 1) % 4;
+            c->hdr = hdr;
+            c->gen = gen;
+            constexpr int kJoint[3] = { 0, 4, 13 };   // wrist, index and little finger roots
+            for (int s = 0; s < 2; ++s)
+                for (int k = 0; k < 3; ++k)
+                    c->j[s][k] = FindStudioBoneIndex(hdr, EngineOffHand::kBoneNames[s][kJoint[k]]);
+        }
+        const float* all = static_cast<const float*>(bones);
+        auto at = [&](int j) { return j >= 0 && j < nBones ? all + j * 12 : nullptr; };
+        for (int s = 0; s < 2; ++s)
+            if (const float* w = at(c->j[s][0]))
+                NoteBodyWrist(s, w, at(c->j[s][1]), at(c->j[s][2]));
+    }
+
 namespace
 {
     // Gun put away (empty hands): the gun's model drawn with only its hands,
@@ -19465,6 +19528,7 @@ namespace
                 if (have[h] && onHandle[h])
                     HoldTraceHand(h, B[c.joint[h][0]], hp[h], "empty");
             Hooks::hkDrawModelExecute.fOriginal(ecx, state, di, static_cast<void*>(B));
+            NoteBodyWrists(hdr, B, nBones);
             WetBlood::DrawAfter(Hooks::hkDrawModelExecute.fOriginal, ecx, state, di, static_cast<void*>(B));
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
@@ -20069,6 +20133,13 @@ namespace
                     color[0], color[1], color[2], blend);
             }
         }
+        // The next draws in this grey instead of white.
+        void Shade(float v)
+        {
+            const float c[3] = { v, v, v };
+            BMVR_TRY { reinterpret_cast<void(__thiscall*)(void*, const float*)>(fn[2])(rv, c); }
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
         ~RenderViewModulation()
         {
             if (!ok)
@@ -20187,6 +20258,242 @@ namespace
         }
         return drew;
     }
+
+    // The player body (hevr_render.h) drawn by the game in the viewmodel pass, after the hands, as DrawGameHandsNoGun
+    // draws those: the suit's own materials with bump maps and reflections, in the hands' light (user 2026-12-26: the
+    // mod's own shader left it flat, and bright beside dark hands). The pose is worked out here, on the game thread,
+    // once per stereo pair, with the arms at the wrists just drawn. Left-handed mode has the mod's gloves and keeps the
+    // mod's body to match, as does everything this refuses.
+    struct GameBody
+    {
+        hevr::NativeBody solver{ true };
+        std::string wanted;             // the model to load (PreloadGameBodyModel)
+        std::string name;               // ... and the one loaded
+        void* model = nullptr;
+        unsigned gen = 0;
+        int tries = 0;
+        int pair = -1;
+        bool ok = false;
+        std::vector<VrHandMatrixRows3x4> bones;
+        float toWorld[3][4]{};
+        const char* refused = nullptr;
+    };
+    GameBody& Body()
+    {
+        static GameBody* s = new GameBody;   // never freed: no teardown order at exit
+        return *s;
+    }
+
+    // Guarded reads and the draw, apart from the functions with objects (MSVC: no __try there).
+    bool SehIsStudioModel(void* model)
+    {
+        BMVR_TRY { return model && *reinterpret_cast<int*>(static_cast<unsigned char*>(model) + Offsets::kModelTType) == 3; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    bool SehDrawGameBody(void* modelRender, void* state, const ModelRenderInfo_t& info, void* bones)
+    {
+        BMVR_TRY
+        {
+            ForceStereoViewmodelWorldDepth(g_MatCtx);
+            Hooks::hkDrawModelExecute.fOriginal(modelRender, state, info, bones);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    // From CreateMove (main thread, outside a draw), as PreloadHandDonorModel.
+    void PreloadGameBodyModel()
+    {
+        if (!bmvr::g_HevrNativeBody || !bmvr::g_HevrGameBody || !Hooks::m_Game)
+            return;
+        GameBody& b = Body();
+        const unsigned gen = g_HandDonorGen.load(std::memory_order_relaxed);
+        if (b.gen != gen || b.name != b.wanted)
+        {
+            b.gen = gen;
+            b.name = b.wanted;
+            b.model = nullptr;
+            b.tries = 0;
+        }
+        if (b.model || b.name.empty() || b.tries >= 3)
+            return;
+        ++b.tries;
+        void* model = Hooks::m_Game->FindOrLoadModel((b.name + ".mdl").c_str());
+        if (SehIsStudioModel(model))
+            b.model = model;
+        if (b.model || b.tries == 3)
+            Game::logMsg("HEVR game body: %s %s", b.name.c_str(), b.model ? "loaded" : "could not be loaded; the mod draws the body");
+    }
+
+    // The body's model in the model cache, asked per draw (RefreshHandDonor). Null: why in `why`.
+    unsigned char* GameBodyMesh(void* model, const hevr::Body& body, void*& hw, const char*& why)
+    {
+        MdlCacheApi& mc = MdlCache();
+        unsigned char* hdr = nullptr;
+        why = "no model cache";
+        if (mc.state != 1)
+            return nullptr;
+        why = "no mesh in the model cache";
+        BMVR_TRY
+        {
+            const unsigned handle = *reinterpret_cast<unsigned short*>(static_cast<unsigned char*>(model) + Offsets::kModelTStudioHandle);
+            hdr = handle != 0xFFFF ? AsStudioHdr(mc.getStudioHdr(mc.cache, handle)) : nullptr;
+            hw = hdr ? mc.getHardwareData(mc.cache, handle) : nullptr;
+            if (hdr && (*reinterpret_cast<int*>(hdr + 8) != body.checksum
+                || StudioHdrNumBones(hdr) != static_cast<int>(body.rig.bind.size())))
+            {
+                why = "the loaded model is not the stock one";
+                return nullptr;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { hdr = nullptr; }
+        return hdr && hw ? hdr : nullptr;
+    }
+
+    // The arms' ends: the wrists drawn this pair, else the glove's last pose at the controller of now.
+    void GameBodyWrists(VR* vr, hevr::Input& in)
+    {
+        for (int s = 0; s < 2; ++s)
+        {
+            if (g_BodyWrists[s].pair != bmvr::g_StereoPairSeq)
+            {
+                float rel[EngineOffHand::kJoints][12];
+                int anchor = -1;
+                Vector hp;
+                QAngle ha;
+                if (EngineOffHand::Read(s, rel, 100, &anchor) && anchor == EngineOffHand::kController
+                    && vr->HandWorldPoseForDraw(s == 1, hp, ha))
+                {
+                    Vector f, r, u;
+                    QAngle::AngleVectors(ha, &f, &r, &u);
+                    float w[3][12];
+                    constexpr int kJoint[3] = { 0, 4, 13 };
+                    for (int k = 0; k < 3; ++k)
+                        for (int col = 0; col < 4; ++col)
+                        {
+                            const float* rl = rel[kJoint[k]];
+                            const Vector v = f * rl[col] + r * rl[4 + col] + u * rl[8 + col]
+                                + (col == 3 ? hp : Vector(0.f, 0.f, 0.f));
+                            w[k][col] = v.x;
+                            w[k][4 + col] = v.y;
+                            w[k][8 + col] = v.z;
+                        }
+                    NoteBodyWrist(s, w[0], w[1], w[2]);
+                }
+            }
+            const BodyWrist& b = g_BodyWrists[s];
+            if (b.pair != bmvr::g_StereoPairSeq)
+                continue;
+            in.wrist[s] = b.p;
+            in.wristUp[s] = b.up;
+            in.wristSide[s] = b.side;
+            in.wristOk[s] = in.wristAxisOk[s] = true;
+            if (b.spanOk)
+                in.gloveSpan[s] = b.span;
+        }
+    }
+
+    void DrawGameBody(void* viewRender)
+    {
+        VR* vr = Hooks::m_VR;
+        Game* game = Hooks::m_Game;
+        if (!bmvr::g_HevrNativeBody || !bmvr::g_HevrGameBody || bmvr::g_LeftHanded || bmvr::g_HevrStains || !vr || !game
+            || !game->m_ModelRender || !vr->m_IsVREnabled || !Hooks::hkDrawModelExecute.fOriginal
+            || !vr->StereoWorldPassActive() || !vr->IsGameplayEligible() || !EngineInGame())
+            return;
+        GameBody& b = Body();
+        C_BaseEntity* ent = game->GetLocalPlayerEntity();
+        if (!ent)
+            return;
+        auto refuse = [&](const char* why) {
+            if (b.refused != why)
+                Game::logMsg("HEVR game body: not drawn by the game (%s)", why);
+            b.refused = why;
+        };
+        static hevr::Input s_in;
+        static const hevr::Body* s_body = nullptr;
+        if (b.pair != bmvr::g_StereoPairSeq)
+        {
+            BMVR_PROF("hevr: game body pose (game thread)");
+            b.pair = bmvr::g_StereoPairSeq;
+            b.ok = false;
+            if (!vr->CaptureGameBody(s_in))
+                return;
+            s_body = b.solver.modelFor(s_in);
+            if (!s_body)
+                return refuse("no pose model");
+            b.wanted = s_body->model;
+            if (!b.model || b.name != b.wanted || b.gen != g_HandDonorGen.load(std::memory_order_relaxed))
+                return;   // PreloadGameBodyModel loads it
+            GameBodyWrists(vr, s_in);
+            b.ok = b.solver.bonesFor(s_in, b.bones);
+            if (!b.ok)
+                return refuse("no pose");
+            // Model to world: the feet, below the hips. The model's own lighting origin is then in the body.
+            const auto& hip = b.bones[s_body->rig.pelvis].v;
+            const hevr::V f = s_in.forward;
+            const float m[3][4] = { { f.x, -f.y, 0.f, hip[3] }, { f.y, f.x, 0.f, hip[7] }, { 0.f, 0.f, 1.f, s_in.root.z } };
+            std::memcpy(b.toWorld, m, sizeof(m));
+        }
+        if (!b.ok)
+            return;
+        void* hw = nullptr;
+        const char* why = nullptr;
+        unsigned char* hdr = GameBodyMesh(b.model, *s_body, hw, why);
+        if (!hdr)
+            return refuse(why);
+        void* const renderable = reinterpret_cast<unsigned char*>(ent) + 4;   // IClientRenderable (offsets.h kIClientRenderable_*)
+        ModelRenderInfo_t info;
+        info.origin = Vector(b.toWorld[0][3], b.toWorld[1][3], b.toWorld[2][3]);
+        info.angles = QAngle(0.f, std::atan2(b.toWorld[1][0], b.toWorld[0][0]) * 57.29578f, 0.f);
+        info.pRenderable = renderable;
+        info.pModel = static_cast<model_t*>(b.model);
+        info.pModelToWorld = reinterpret_cast<const matrix3x4_t*>(b.toWorld);
+        info.flags = 1;   // STUDIO_RENDER
+        info.entity_index = -1;
+        info.skin = 0;
+        info.body = 0;
+        info.hitboxset = 0;
+        info.instance = 0xFFFF;
+        unsigned char st[64]{};
+        auto* s = reinterpret_cast<DrawModelStateLite*>(st);
+        s->studioHdr = hdr;
+        s->studioHWData = hw;
+        s->renderable = renderable;
+        s->modelToWorld = b.toWorld;
+        bool drew = false;
+        {
+            RenderViewModulation modulation(game->m_RenderView);
+            SetCurrentlyDrawingEntity(viewRender, ent);
+            // First the insides, dark, as the mod's shader draws them: the view cuts a crouched player's knees and
+            // elbows open, and without them the ground showed through. Before the body, not after: the lab coat's
+            // material has $nocull, so this draws its outside too, and the body then has to land on top.
+            if (modulation.ok && g_MatCtx)
+            {
+                modulation.Shade(0.12f);
+                SetViewmodelCullMode(g_MatCtx, 1);
+                SehDrawGameBody(game->m_ModelRender, st, info, b.bones.data());
+                SetViewmodelCullMode(g_MatCtx, 0);
+                modulation.Shade(1.f);
+            }
+            drew = SehDrawGameBody(game->m_ModelRender, st, info, b.bones.data());
+            SetCurrentlyDrawingEntity(viewRender, nullptr);
+        }
+        if (!drew)
+        {
+            b.ok = false;
+            return refuse("draw fault");
+        }
+        vr->NoteGameBodyDrawn(b.pair);
+        b.refused = nullptr;
+        static std::string s_logged;
+        if (s_logged != b.name)
+        {
+            s_logged = b.name;
+            Game::logMsg("HEVR game body: %s drawn by the game, %d bones", b.name.c_str(), static_cast<int>(b.bones.size()));
+        }
+    }
 }
 
 void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int flags)
@@ -20202,6 +20509,8 @@ void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int 
     // The opaque list (flags 0), drawn inside the viewmodel stencil setup.
     if (flags == 0 && t_ViewmodelDraws == before)
         DrawGameHandsNoGun(ecx);
+    if (flags == 0)
+        DrawGameBody(ecx);
     if (m_VR)
         m_VR->QueueViewmodelDraws(false);
 }
@@ -21412,6 +21721,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             }
             else
                 hkDrawModelExecute.fOriginal(ecx, state, *infoToDraw, bonesToDraw);
+            if (isViewmodel && GunRightHandForModel(modelName))
+                NoteBodyWrists(ResolveStudioHdr(state), bonesToDraw, StudioHdrNumBones(ResolveStudioHdr(state)));
             if (isViewmodel)
                 WetBlood::DrawAfter(hkDrawModelExecute.fOriginal, ecx, state, *infoToDraw, bonesToDraw);
             if (whole.item)

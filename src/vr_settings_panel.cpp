@@ -1305,6 +1305,7 @@ namespace
             // The player body (hevr_render.h), experimental, by Z!LEX. All off with the first row off.
             { "HEVR PLAYER BODY", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "HEVR body (experimental)", RowKind::Toggle, "HevrNativeBody", &bmvr::g_HevrNativeBody, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: lit by the game, as the hands", RowKind::Toggle, "HevrGameBody", &bmvr::g_HevrGameBody, nullptr, 0, 0, 0, nullptr },
             { "HEVR: follows the headset (roomscale)", RowKind::Toggle, "HevrBodyTracking", &bmvr::g_HevrBodyTracking, nullptr, 0, 0, 0, nullptr },
             { "HEVR: suit model", RowKind::Choice, "HevrSuitModel", nullptr, &bmvr::g_HevrSuitModel, 1.f, 0.f, 1.f, "Gordon|Multiplayer" },
             { "HEVR body backset", RowKind::Number, "HevrBodyBackset", nullptr, &bmvr::g_HevrBodyBackset, .5f, -12.f, 24.f, "%+.1f HU" },

@@ -3,12 +3,16 @@
 #include "hevr_bank.h"
 #include "hevr_stains.h"
 #include "hevr_legacy_walk.h"
+#include "hevr_game_bones.h"
 #include "vr_hand_renderer_d3d9.h"
 #include "vector.h"
 struct IDirect3DBaseTexture9;
 namespace hevr {
-// Render-thread-owned. No shared-memory tracker, no new game hooks.
+// One thread each: the render thread's draws the body itself, the game thread's (forGame) only works out the
+// bones and the game draws them (DrawGameBody, hooks.cpp).
 class NativeBody {
+    const bool forGame_;
+    std::vector<int> foldRoot_[3];
     CrouchVisual visual_{};
     std::vector<VrHandMatrixRows3x4> legPalette_;
     // 0 = no suit, 1 = Gordon's suit first, 2 = the multiplayer suit first (HevrSuitModel)
@@ -36,11 +40,18 @@ class NativeBody {
     int trackingMode_=-1;
     void prepareWalking(const Input& input);
     bool load(int slot);
+    bool prepare(const Input& input);
+    void solve(const Input& input);
 public:
+    explicit NativeBody(bool forGame=false):forGame_(forGame){}
     ~NativeBody();
     void deviceLost();
     void warmup(IDirect3DDevice9* device,const Input& input);
     void draw(IDirect3DDevice9* device,int eye,const Input& input,bool sceneDepth,
         const VrHandMatrix4& viewProjection,const Vector& eyeOrigin,const Vector& light,float exposure,IDirect3DBaseTexture9* cube=nullptr);
+    // forGame: the model for this input (null: none), then its bones, world space, once per stereo pair.
+    const Body* modelFor(const Input& input);
+    bool bonesFor(const Input& input,std::vector<VrHandMatrixRows3x4>& bones);
+    bool failed()const{return failed_;}
 };
 }

@@ -222,6 +222,9 @@
 # Requires stock campaign, multicore hand snapshot, native gloves, matched eye depth.
 # Does not require the legacy tracker, SourceMod, MetaMod, or Workshop models.
 # HevrNativeBody=true
+# The game draws the body: its own materials, bump maps, reflections and light, as on the hands. false = the mod's
+# simple shader (also used in left-handed mode, and for the blood and acid stains).
+# HevrGameBody=true
 # Prefer validated engine-evaluated player legs: no procedural foot IK when available.
 # HevrLegacyWalking=true
 # HevrLegacyCrouch=true

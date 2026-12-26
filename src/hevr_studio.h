@@ -66,7 +66,7 @@ inline void shiftedLegPalette(const std::vector<VrHandMatrixRows3x4>& original,
 }
 enum class CrouchRegion { Torso, Legs, Arms };
 struct Part { VrHandMeshAsset mesh;std::string material;bool chest=false,arm=false; Surface finish{}; CrouchRegion region=CrouchRegion::Torso; };
-struct Body { std::vector<Part> parts; Rig rig;std::vector<std::string> dirs;std::string model;size_t multi=0; };
+struct Body { std::vector<Part> parts; Rig rig;std::vector<std::string> dirs;std::string model;size_t multi=0; int checksum=0; };
 inline bool hideBone(std::string n){n=lower(n);return n.find("head")!=std::string::npos||n.find("neck")!=std::string::npos||n.find("finger")!=std::string::npos||n.find("_hand")!=std::string::npos||n.find("wrist")!=std::string::npos||n.find("eye")!=std::string::npos||n.find("jaw")!=std::string::npos;}
 inline bool armBone(std::string n){n=lower(n);return n.find("upperarm")!=std::string::npos||n.find("forearm")!=std::string::npos;}
 inline bool chestBone(std::string n){n=lower(n);return n.find("spine")!=std::string::npos||n.find("clavicle")!=std::string::npos;}
@@ -97,6 +97,7 @@ inline bool parseStudio(const Bytes& mdl,const Bytes& vvd,const Bytes& vtx,Body&
         if(m.get<uint32_t>(0)!=0x54534449||v.get<uint32_t>(0)!=0x56534449||v.get<int>(4)!=4||x.get<int>(0)!=7)throw std::runtime_error("unsupported studio headers");
         const int version=m.get<int>(4);
         if(version<48||version>49||m.get<int>(8)!=v.get<int>(8)||m.get<int>(8)!=x.get<int>(16))throw std::runtime_error("studio version/checksum mismatch");
+        out.checksum=m.get<int>(8);
         VrHandMeshAsset skeleton;
         size_t nb=m.count(156,64),bi=m.u(160);
         if(!nb)throw std::runtime_error("no bones");
