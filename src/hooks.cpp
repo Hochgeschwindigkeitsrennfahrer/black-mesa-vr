@@ -17050,7 +17050,12 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         }
     }
     if (m_VR && mainView && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && inGame)
-        m_VR->UpdateScriptedCamera(setup.angles);
+    {
+        if (m_VR->MenuWorldActive())
+            m_VR->AnchorMenuWorld(QAngle(setup.angles.x, setup.angles.y, setup.angles.z));
+        else
+            m_VR->UpdateScriptedCamera(setup.angles);
+    }
 
     if (m_VR && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && inGame)
         m_VR->WaitPosesForStereoFrame();
@@ -18273,6 +18278,25 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
                 Hooks::m_VR->NoteCmdAngles(cmd->viewangles.x, cmd->viewangles.y);
         }
     } cmdYawNote{ cmd };
+    if (m_VR && m_VR->m_IsVREnabled && m_VR->MenuWorldActive())
+    {
+        // Main menu in its map: the player only looks around (the view comes from the head
+        // and the map's camera); no walking, jumping, ducking or buttons.
+        const bool menuResult = hkCreateMove.fOriginal(ecx, flInputSampleTime, cmd);
+        cmd->forwardmove = 0.f;
+        cmd->sidemove = 0.f;
+        cmd->upmove = 0.f;
+        cmd->buttons = 0;
+        cmd->impulse = 0;
+        cmd->weaponselect = 0;
+        if (cmd->command_number)
+        {
+            m_VR->m_SeenGameplay = true;
+            m_VR->MenuWorldServerTick(m_Game && m_Game->m_EngineClient
+                ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr);
+        }
+        return menuResult;
+    }
     if (m_VR && m_VR->m_IsVREnabled && cmd->command_number)
     {
         m_VR->UpdateMirrorCamera();

@@ -1027,7 +1027,7 @@ public:
         m_LastCmdPitch = pitch;
         m_LastCmdYaw = yaw;
         m_LastCmdYawValid = true;
-        if (m_GameplayEligible)
+        if (m_GameplayEligible && !m_MenuWorld)
         {
             m_LastGameplayCmdYaw = yaw;
             m_LastGameplayCmdYawValid = true;
@@ -1094,6 +1094,21 @@ public:
     // Fills w x h RGB rows, top row first (the game's ReadPixels layout).
     bool FillSaveThumbnail(unsigned char* rgb, int w, int h);
     bool m_GameplayEligible = false;
+    // Main menu in its map (MenuInMap): the background map runs as an eligible map with
+    // the menu as the pause overlay. No input reaches the player; the camera is the map's.
+    bool m_MenuWorld = false;
+    bool m_MenuWorldAnchored = false;
+    uint32_t m_MenuWorldAnchorEpoch = 0;
+    unsigned int m_MenuWorldCamera = 0;       // view entity the map set
+    int m_MenuWorldCameraFrames = 0;
+    DWORD m_MenuWorldSinceMs = 0;
+    float m_MenuPanelTrackYaw = 0.f;          // the menu panel in tracking space, at its latch
+    Vector m_MenuPanelTrackPos{};
+    uint32_t m_MenuPanelTrackEpoch = 0;
+    bool MenuWorldActive() const { return m_MenuWorld; }
+    void AnchorMenuWorld(const QAngle& cameraAngles);
+    void MenuWorldServerTick(void* player);
+    int m_MenuWorldPropTries = 0;   // game thread, 0 = not looked yet, -1 = done
     int m_GameplayFrames = 0;
     uint32_t m_PresentTick = 0;
     uint32_t m_EligiblePresents = 0;

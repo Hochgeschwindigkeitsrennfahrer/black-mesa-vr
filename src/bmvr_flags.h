@@ -1811,6 +1811,11 @@ namespace bmvr
     // map (MenuBackdropOpacity, GAME MENUS row, saved; the game draws it ~0.74;
     // opaque text and thumbnails unchanged). >= 0.74 = as the game draws it.
     extern float g_MenuBackdropOpacity;
+    // Main menu: stand in the background map (MenuInMap, GAME MENUS row, saved; user
+    // 2026-12-26): the map is drawn in stereo from its own camera spot, looking around
+    // only; the menu hangs still in front, where the map's camera points. New game UI
+    // only. Off = the map is a flat picture behind the menu. Read when the menu map loads.
+    extern bool g_MenuInMap;
     float MenuBackgroundScale();
     // HL2VR hlvr_menu_forward / overlay width, in metres (main menu quad and
     // pause overlay; the game publishes them to the OpenXR helper, bridge v16).

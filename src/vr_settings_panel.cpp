@@ -1123,6 +1123,8 @@ namespace
             // User 2026-12-08: main menu background map on its own bigger quad behind the
             // menu (new game UI). Saved: the panel is not up in the main menu.
             { "Main menu: background map size", RowKind::Choice, "MenuBackgroundSize", nullptr, &bmvr::g_MenuBackgroundSize, 1.f, 0.f, 3.f, "Off|1.5x|2x|3x" },
+            // User 2026-12-26: the map around you in 3D instead of a picture; from the next time the menu loads.
+            { "Main menu: stand in the map", RowKind::Toggle, "MenuInMap", &bmvr::g_MenuInMap, nullptr, 0, 0, 0, nullptr },
             // User 2026-12-08: the game's ~0.74 menu backdrop hid too much of the map.
             { "Main menu: backdrop opacity", RowKind::Number, "MenuBackdropOpacity", nullptr, &bmvr::g_MenuBackdropOpacity, 0.05f, 0.f, 1.f, "%.2f" },
             { "HANDS", RowKind::SubTab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
