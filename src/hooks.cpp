@@ -47,6 +47,8 @@ extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "bmvr_glowtrace.h"
 #include "vr_glow_smooth.h"
 #include "vr_grip_approach.h"
+#include "vr_pin_ring.h"
+#include "vr_tripmine_hold.h"
 #include "bmvr_prof.h"
 #include "bmvr_sampler.h"
 #include <intrin.h>
@@ -12986,12 +12988,60 @@ namespace
                 m[11] += d.z;
             }
         };
-        if (st == MagReload::kPinIn)
+        // Black Mesa's and Blue Shift's pin (vr_pin_ring.h); its place this frame, before it is moved.
+        MagPalm::Xf rod;
+        PinRing::State& pinRing = t_PinRing;
+        const float* rodBone = bones + s_pin[0] * 12;
+        const float pinUnit = std::sqrt(rodBone[0] * rodBone[0] + rodBone[4] * rodBone[4] + rodBone[8] * rodBone[8]);
+        const bool ownPin = pins == 3 && pinUnit > 1e-4f && MagPalm::FromRows(rodBone, rod);
+        const bool rail = ownPin && st == MagReload::kPinHeld && PinSnaps();
+        if (st == MagReload::kPinIn || rail)
         {
-            s_holding = false;
-            MagReload::g_PinPull.store(0.f);
+            pinRing.Go(rail, vr->OverlaySeconds());
+            if (rail)
+            {
+                // The controller in the rod's frame: only its way along the rod moves the pin.
+                const float at[3] = { hand.x, hand.y, hand.z };
+                float now3[3];
+                MagPalm::Apply(MagPalm::Inverse(rod), at, now3);
+                for (float& v : now3)
+                    v /= pinUnit;
+                static thread_local float s_grab[3];
+                if (!s_holding)
+                    std::memcpy(s_grab, now3, sizeof(s_grab));
+                s_holding = true;
+                pinRing.slide = PinRing::Slide(now3, s_grab);
+                MagReload::g_PinPull.store(PinRing::Pull(now3, s_grab));
+            }
+            else
+            {
+                s_holding = false;
+                MagReload::g_PinPull.store(0.f);
+            }
+            if (ownPin && (rail || pinRing.swing > 0.f))
+            {
+                // Let go of, it goes back in the way it came.
+                const float up = MagPalm::Smooth(pinRing.swing), slide = rail ? pinRing.slide : pinRing.slide * up;
+                t_GripSpots.rod = PinRing::Slid(rod, slide, pinUnit);
+                t_GripSpots.rodUnit = pinUnit;
+                t_GripSpots.rail = rail;
+                const Vector d = Vector(t_GripSpots.rod.t[0], t_GripSpots.rod.t[1], t_GripSpots.rod.t[2]) - Vector(rod.t[0], rod.t[1], rod.t[2]);
+                move(d);
+                MagPalm::Xf hang;
+                float* rb = bones + s_pin[2] * 12;
+                if (MagPalm::FromRows(rb, hang))
+                {
+                    const float end[3]{};
+                    PutPinBone(rb, MagPalm::Mix(hang, PinRing::OnRod(t_GripSpots.rod, PinFit(), pinRing.roll, pinUnit), up, end), pinUnit);
+                }
+                s_lastDelta = d;
+                s_grabOffset = ringPos + d - hand;
+            }
             return;
         }
+        pinRing.swing = 0.f;
+        static thread_local MagPalm::Xf s_lastRing;   // the ring as it was let go of
+        static thread_local bool s_ringTurned = false;
         if (st == MagReload::kPinHeld || st == MagReload::kPinPulledInHand)
         {
             // Anchored to the controller, not the drawn fist: the fist centre
@@ -13002,6 +13052,7 @@ namespace
                 s_holding = true;
                 s_grabOffset = ringPos - hand;
             }
+            // The weapon pack's pin, or without the hand going onto the ring (the others: `rail` above).
             // The pull is the hand's travel since the grab (ring kept where
             // the hand took it, against the ring's own spot on the grenade).
             const Vector held = hand + s_grabOffset;
@@ -13010,18 +13061,11 @@ namespace
             Vector target = held;
             static thread_local float s_toFingers = 0.f;
             static thread_local DWORD s_blendMs = 0;
-            // The hand is on the ring until it is out (vr_grip_approach_draw.h; user 2026-12-26), both giving a little with
-            // the pull; then the ring goes back to the controller with the hand.
-            if (st == MagReload::kPinHeld && PinSnaps())
-            {
-                const Vector d = (held - ringPos) * 0.25f;
-                move(d);
-                t_GripSpots.ring = ringPos + d;
-                s_lastDelta = d;
+            // Pulled out on the rod: it is on the finger already.
+            if (st == MagReload::kPinPulledInHand && PinSnaps())
                 s_toFingers = 1.f;
-                s_blendMs = now;
-                return;
-            }
+            MagPalm::Xf ringInHand;
+            bool turned = false;
             // With the reload-clip pose on the glove the ring is drawn where
             // Black Mesa's pinpullthrow hand holds it, round the finger
             // (gliding there over ~0.15 s; the grab offset can be ~10 cm with
@@ -13038,22 +13082,56 @@ namespace
                 float W[12];
                 for (int k = 0; k < 12; ++k)
                     W[k] = MagReload::g_LeftClipWrist[k].load(std::memory_order_relaxed);
-                const float* O = ClipHandPose::Get(pinPose).object;
                 float p[3];
-                for (int i = 0; i < 3; ++i)
-                    p[i] = (O[i * 4 + 0] * kClipPinRing[0] + O[i * 4 + 1] * kClipPinRing[1] + O[i * 4 + 2] * kClipPinRing[2] + O[i * 4 + 3]) * unit;
+                RingInHand(unit, p);
                 Vector local(0.f, 0.f, 0.f);
                 for (int c = 0; c < 3; ++c)
                     local = local + Vector(W[0 * 4 + c], W[1 * 4 + c], W[2 * 4 + c]) * p[c];
                 local = local + Vector(W[3], W[7], W[11]);
                 const Vector fingers = hand + hf * local.x + hr * local.y + hu * local.z;
                 target = target + (fingers - target) * s_toFingers;
+                // Round the finger, not as it hangs on the grenade.
+                MagPalm::Xf ctrl, wrist;
+                const Vector ax[3] = { hf, hr, hu };
+                for (int c = 0; c < 3; ++c)
+                {
+                    ctrl.r[0][c] = ax[c].x;
+                    ctrl.r[1][c] = ax[c].y;
+                    ctrl.r[2][c] = ax[c].z;
+                }
+                if (ownPin && MagPalm::FromRows(W, wrist))
+                {
+                    MagPalm::Xf hang;
+                    ringInHand = PinRing::InHand(MagPalm::Mul(ctrl, wrist), PinFit(), unit);
+                    if (MagPalm::FromRows(ring, hang))
+                    {
+                        float r[3][3];
+                        MagPalm::MixTurn(hang.r, ringInHand.r, s_toFingers, r);
+                        std::memcpy(ringInHand.r, r, sizeof(r));
+                        turned = true;
+                    }
+                }
             }
             else
                 s_toFingers = 0.f;
             s_blendMs = now;
             const Vector d = target - ringPos;
             move(d);
+            if (turned)
+            {
+                // Its middle where the finger is.
+                float c[3];
+                const float mid[3] = { rc[0] * pinUnit, rc[1] * pinUnit, rc[2] * pinUnit };
+                std::memset(ringInHand.t, 0, sizeof(ringInHand.t));
+                MagPalm::Apply(ringInHand, mid, c);
+                ringInHand.t[0] = target.x - c[0];
+                ringInHand.t[1] = target.y - c[1];
+                ringInHand.t[2] = target.z - c[2];
+                PutPulledPin(bones, s_pin, ringInHand, pinUnit);
+                s_lastRing = ringInHand;
+            }
+            s_ringTurned = turned;
+            t_GripSpots.rodUnit = ownPin ? pinUnit : 0.f;
             s_lastDelta = d;
             t_GripSpots.ring = target;
             t_GripSpots.pins = pins;
@@ -13066,7 +13144,21 @@ namespace
         const float t = drop ? (now - drop) * 0.001f : 99.f;
         if (t < 1.f)
         {
-            move(s_lastDelta - Vector(0.f, 0.f, (std::min)(0.5f * 386.f * t * t, 48.f)));
+            const Vector d = s_lastDelta - Vector(0.f, 0.f, (std::min)(0.5f * 386.f * t * t, 48.f));
+            if (ownPin && s_ringTurned)
+            {
+                MagPalm::Xf falling = s_lastRing;
+                float c[3];
+                const float mid[3] = { rc[0] * pinUnit, rc[1] * pinUnit, rc[2] * pinUnit };
+                std::memset(falling.t, 0, sizeof(falling.t));
+                MagPalm::Apply(falling, mid, c);
+                falling.t[0] = ringPos.x + d.x - c[0];
+                falling.t[1] = ringPos.y + d.y - c[1];
+                falling.t[2] = ringPos.z + d.z - c[2];
+                PutPulledPin(bones, s_pin, falling, pinUnit);
+            }
+            else
+                move(d);
             return;
         }
         for (int i = 0; i < pins; ++i)
@@ -13239,7 +13331,19 @@ namespace
                 for (int i = 0; i < nBones; ++i)
                     MulMatrix3x4(inv, reinterpret_cast<const float (*)[4]>(static_cast<const float*>(bones) + i * 12), s_pose[i]);
                 s_have = true;
-                Game::logMsg("Tripmine: hand pose taken from '%s', held through placing and the next mine", label);
+                // The clip's hand is partly in the mine (vr_tripmine_hold.h).
+                const int own[5] = { FindStudioBoneIndex(hdr, "R_Wrist"), FindStudioBoneIndex(hdr, "R_Thumb1"),
+                    FindStudioBoneIndex(hdr, "R_Thumb2"), FindStudioBoneIndex(hdr, "R_Thumb3"), FindStudioBoneIndex(hdr, "world.spawn") };
+                bool eased = true;
+                for (int b : own)
+                    eased = eased && b >= 0 && b < nBones;
+                if (eased)
+                {
+                    float (*const thumb[3])[4] = { s_pose[own[1]], s_pose[own[2]], s_pose[own[3]] };
+                    eased = TripmineHold::Ease(s_pose[own[0]], thumb, s_pose[own[4]]);
+                }
+                Game::logMsg("Tripmine: hand pose taken from '%s', held through placing and the next mine%s", label,
+                    eased ? "; hand eased out of the mine" : "; not the hold the easing is for, as it is");
             }
             for (int i = 0; i < nBones; ++i)
                 MulMatrix3x4(entity, s_pose[i], t_out[i]);
