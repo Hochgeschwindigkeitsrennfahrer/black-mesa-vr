@@ -964,7 +964,7 @@ namespace bmvr
     // WaterReflectWorldAboveM (metres, 0 = off): from this high above a water surface its reflection draws the
     // world only, as r_waterforcereflectentities 0 would; closer by nothing changes. The game's cvar is only read.
     extern float g_WaterReflectWorldAboveM;
-    // WaterBubblesMaxM (metres, 0 = off): bubbles rising in water thin out from 30 m on; none are drawn beyond this.
+    // WaterBubblesMaxM (metres, 0 = off): bubbles rising in water thin out from a third of this on; none are drawn beyond it.
     extern float g_WaterBubblesMaxM;
     // Screen-space quads (DrawScreenSpaceRectangle: underwater warp, post chain; lens flare layers) get an
     // identity model matrix around the draw. Both set identity view + projection but inherit the model
