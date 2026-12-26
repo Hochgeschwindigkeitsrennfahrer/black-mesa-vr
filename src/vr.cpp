@@ -20486,18 +20486,23 @@ void VR::ApplyTwoHandWeaponAim()
     // Pistols: the under-grip spot (cupping hand) counts as a grip zone for
     // the buzz, the debug boxes and BoltWins too, not only for the grab.
     const bool inUnder = distUnder < underR;
-    // The off hand is drawn on a pistol grip from a little outside these (vr_grip_approach.h): a squeeze takes it there too.
+    // The off hand is drawn on a pistol grip near its spots (vr_grip_approach.h): a squeeze takes it there too.
     const float gripOutCm = (supScore - 1.f) * enterR / cmS, underOutCm = (distUnder - underR) / cmS;
-    float pistolReach = 0.f;
+    float gripReach = 0.f, underReach = 0.f;   // cm outside the grab zones
     if (pistol && !xenHandle)
     {
-        supportOut.pistol = (std::min)(gripOutCm, underOutCm);
+        const float gripCm = enterR / cmS, underCm = underR / cmS;
+        const GripApproach::PistolSpots& spots = ViewmodelIs357() ? GripApproach::kRevolverSpots : GripApproach::kGlockSpots;
+        supportOut.pistol = (std::min)(supScore * gripCm - spots.grip, distUnder / cmS - spots.under);
         // Not where the hand is nearer to the slide.
         if (bmvr::g_GripApproach && (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponGlock
                 || supportOut.v < MagReload::g_BoltScore.load(std::memory_order_relaxed)))
-            pistolReach = GripApproach::kPistolGrab;
+        {
+            gripReach = (std::max)(0.f, spots.grip + GripApproach::kPistolGrab - gripCm);
+            underReach = (std::max)(0.f, spots.under + GripApproach::kPistolGrab - underCm);
+        }
     }
-    const bool inPistolReach = pistolReach > 0.f && supportOut.pistol < pistolReach;
+    const bool inPistolReach = pistol && !xenHandle && (gripOutCm < gripReach || underOutCm < underReach);
     // For a squeeze that reaches both the grip spot and a bolt/slide
     // (MagReload::BoltWins): how deep the hand is in the grip zone, at 1x
     // (a bigger panel zone does not win more of those squeezes).
@@ -20614,8 +20619,8 @@ void VR::ApplyTwoHandWeaponAim()
         if (pistol)
         {
             // Under the grip (cupping hand), see underX above.
-            onPoint = onPoint || (inPistolReach && gripOutCm < pistolReach);
-            if (underOutCm < pistolReach && (!onPoint || distUnder < distToGrip))
+            onPoint = onPoint || (inPistolReach && gripOutCm < gripReach);
+            if (underOutCm < underReach && (!onPoint || distUnder < distToGrip))
             {
                 onPoint = true;
                 gx = underX;

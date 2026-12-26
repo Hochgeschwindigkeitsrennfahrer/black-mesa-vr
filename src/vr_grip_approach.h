@@ -11,7 +11,7 @@
 //  - Every part the hand can take (support grip, slide, bolt, crossbow lever, seated magazine, grenade pin) has its grip
 //    pose. The part a squeeze would take now is the one the hand goes to.
 //  - Pistol grips (Glock, revolver): the whole way, as Alyx's pistol (its lower grip has the hand fully on at 4.0 inches,
-//    starts at 4.5 and lets go at 5.0): on it at the edge of the grab zone, and a squeeze takes it wherever it is on it.
+//    starts at 4.5 and lets go at 5.0): on it close to the grip, and a squeeze takes it wherever it is on it.
 //  - Every other part: only a lean, a little of the way and the fingers partly bent, inside the zone where a squeeze takes
 //    it. The player still takes it (user 2026-12-26: going all the way there came too early and from too far, looked
 //    attached where a squeeze did not reach yet, and got in the way of grabbing).
@@ -21,21 +21,40 @@
 // Maths and state only (no game types): the gun draw (hooks.cpp) finds the part and its pose; tools/tests/grip_approach_test.cpp.
 namespace GripApproach
 {
-    // The lean: how deep the hand is in a part's grab zone (0 its middle, 1 its edge): whole up to kFull, none from kStart.
-    inline constexpr float kFull = 0.4f, kStart = 1.1f;
-    // The whole lean: this share of the finger pose and of the way there, the hand moved and turned no more than this.
-    inline constexpr float kLeanFingers = 0.4f, kLeanHand = 0.2f, kLeanCm = 2.f, kLeanDeg = 12.f;
-    // Pistol grips, cm outside the grab zone: hand fully on until, hand free from; once fully on both are kPistolKeep
-    // further out, so that small movements do not move it (user 2026-12-26: wiggly). A squeeze takes it until kPistolGrab:
-    // everywhere the hand can be fully on.
-    inline constexpr float kPistolFull = 0.f, kPistolStart = 2.5f, kPistolKeep = 2.f, kPistolGrab = 3.f;
+    // The lean: how deep the hand is in a part's grab zone (0 its middle, 1 its edge): whole up to `full`, none from
+    // `start`; and how much of the finger pose the whole lean is (tuned in the headset, user 2026-12-26).
+    struct Lean
+    {
+        float full, start, fingers;
+    };
+    inline constexpr Lean kLean{ 0.4f, 1.1f, 0.4f };
+    // Shotgun, crossbow and MP5 grips, the MP5's magazine.
+    inline constexpr Lean kLeanMore{ 0.5f, 1.1f, 0.55f };
+    // The Glock's slide has a small zone: the hand over it bends from outside already.
+    inline constexpr Lean kLeanSlide{ 0.8f, 1.6f, 0.7f };
+    // The grenade ring's zone reaches over 30 cm.
+    inline constexpr Lean kLeanPin{ 0.3f, 0.6f, 0.5f };
+    // The whole lean moves the hand this share of the way there, and moves and turns it no more than this.
+    inline constexpr float kLeanHand = 0.2f, kLeanCm = 2.f, kLeanDeg = 12.f;
+    // Pistol grips: the hand goes on round the grip spot and the spot under it, by its distance to them (cm): fully on at
+    // these, free from kPistolStart further out. Of their own, not the grab zones: the revolver's is twice the Glock's, and
+    // the hand locked on from too far (user 2026-12-26).
+    struct PistolSpots
+    {
+        float grip, under;
+    };
+    inline constexpr PistolSpots kGlockSpots{ 4.2f, 6.5f }, kRevolverSpots{ 4.5f, 4.5f };
+    // Once fully on, both are kPistolKeep further out, so that small movements do not move it (user 2026-12-26: wiggly). A
+    // squeeze takes it until kPistolGrab outside the spots, or in the grab zone where that is bigger: everywhere the hand
+    // can be fully on.
+    inline constexpr float kPistolStart = 3.f, kPistolKeep = 2.f, kPistolGrab = 3.f;
     // The drawn hand is not pulled further than this from where it is held (cm: whole until, none from). The RPG's grip is
     // drawn 23 cm behind the middle of its zone.
     inline constexpr float kPullFull = 26.f, kPullNone = 36.f;
     // Nor turned round by more than this (degrees).
     inline constexpr float kTurnFull = 100.f, kTurnNone = 150.f;
     // The quickest it goes on (pistol grip / lean) and off, and the change from one pose to another (seconds).
-    inline constexpr float kOnTime = 0.1f, kLeanTime = 0.25f, kOffTime = 0.22f, kFadeTime = 0.12f;
+    inline constexpr float kOnTime = 0.18f, kLeanTime = 0.25f, kOffTime = 0.22f, kFadeTime = 0.12f;
     // A fist (grip value) closed this long before anything was taken is not there to take a part.
     inline constexpr float kFist = 0.6f, kFistTime = 0.15f;
 
@@ -43,7 +62,7 @@ namespace GripApproach
 
     // The off hand's grip value (VR::ApplyTwoHandWeaponAim -> gun draw).
     inline std::atomic<float> g_Grip{ 0.f };
-    // How far outside the pistol grip's grab zones the off hand is (cm, negative inside; same way). 99 = no pistol grip.
+    // How far outside the pistol grip's spots (PistolSpots) the off hand is (cm, negative inside; same way). 99 = none.
     inline std::atomic<float> g_PistolOut{ 99.f };
 
     // A left hand: its wrist (rotation + place), game units per model unit, and its finger joints in the wrist's frame
@@ -171,13 +190,13 @@ namespace GripApproach
     }
 
     // How far the free hand should be on the part (1 = the whole lean, or fully on the pistol grip).
-    inline float Share(bool pistol, float score, float outCm, const Hand& free, const Hand& part, float unitsPerCm)
+    inline float Share(bool pistol, const Lean& lean, float score, float outCm, const Hand& free, const Hand& part, float unitsPerCm)
     {
-        return (pistol ? Fade(outCm, kPistolFull, kPistolStart) : Fade(score, kFull, kStart))
+        return (pistol ? Fade(outCm, 0.f, kPistolStart) : Fade(score, lean.full, lean.start))
             * Fade(ApartCm(free, part, unitsPerCm), kPullFull, kPullNone) * Fade(TurnDeg(free.wrist, part.wrist), kTurnFull, kTurnNone);
     }
     // What that share is of the way there.
-    inline Way WayFor(bool pistol, float share, const Hand& free, const Hand& part, float unitsPerCm)
+    inline Way WayFor(bool pistol, const Lean& lean, float share, const Hand& free, const Hand& part, float unitsPerCm)
     {
         if (pistol)
             return { share, share };
@@ -187,7 +206,7 @@ namespace GripApproach
             k = kLeanCm / cm;
         if (deg * k > kLeanDeg)
             k = kLeanDeg / deg;
-        return { k * share, kLeanFingers * share };
+        return { k * share, lean.fingers * share };
     }
 
     // Which part a squeeze would take now; scores: 0 the zone's middle, 1 its edge, 9 = not there. The rules are the
@@ -197,31 +216,32 @@ namespace GripApproach
         float support = 9.f, bolt = 9.f, mag = 9.f, pin = 9.f;
         bool boltNeeded = false;   // the gun waits for its slide / bolt / lever
         bool lever = false;        // the bolt is the crossbow's lever
+        bool slide = false;        // the bolt is the Glock's slide
         float pistolOut = 99.f;    // g_PistolOut
     };
     inline Part Pick(const Scores& s, float& score)
     {
         score = 9.f;
-        if (s.pin < kStart)
+        if (s.pin < kLeanPin.start)
         {
             score = s.pin;
             return kPin;
         }
         // Not needed, a bolt takes the hand only well inside its zone.
-        const float bolt = s.boltNeeded ? s.bolt : s.bolt / 0.7f;
+        const float bolt = s.boltNeeded || s.slide ? s.bolt : s.bolt / 0.7f;
         const bool boltFirst = s.boltNeeded ? (s.lever ? bolt < 1.8f : bolt < s.support)
             : (s.support >= 1.f ? bolt < s.support : s.bolt < 0.5f * s.support);
-        if (s.mag < kStart && s.mag < s.bolt && (s.mag < 1.f || s.mag < s.support))
+        if (s.mag < kLean.start && s.mag < s.bolt && (s.mag < 1.f || s.mag < s.support))
         {
             score = s.mag;
             return kMag;
         }
-        if (bolt < kStart && boltFirst)
+        if (bolt < (s.slide ? kLeanSlide.start : kLean.start) && boltFirst)
         {
             score = bolt;
             return s.lever ? kLever : kBolt;
         }
-        if (s.support < kStart || (s.support < s.bolt && s.pistolOut < kPistolStart + kPistolKeep))
+        if (s.support < kLean.start || (s.support < s.bolt && s.pistolOut < kPistolStart + kPistolKeep))
         {
             score = s.support;
             return kSupport;
@@ -238,7 +258,7 @@ namespace GripApproach
         int grip = 0;            // which of its poses
         bool held = false;
         bool closed = false;     // fully on a pistol grip without holding it
-        bool away = true;        // toggle grip: let go, not yet gone from the part
+        bool away = false;       // toggle grip: let go, not yet gone from the part
         float fist = 0.f;        // seconds the free hand has been a fist
         Hand last, from;         // drawn last; what the current change started from (controller's frame)
         float lastT = -1.f, fadeT = -1.f;

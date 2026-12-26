@@ -95,7 +95,7 @@ int main()
         {
             float dt;
             if (st.Begin(t, dt))
-                st.Go(held ? 1.f : Share(true, 9.f, d, freeHand, part, 0.39f), dt);
+                st.Go(held ? 1.f : Share(true, kLean, 9.f, d, freeHand, part, 0.39f), dt);
             if (held != st.held)
             {
                 st.Change();
@@ -124,18 +124,18 @@ int main()
     // Far away or turned round: not pulled.
     Hand far = part;
     far.wrist.t[0] += 40.f * 0.39f;
-    Check(Share(true, 0.f, -1.f, far, part, 0.39f) == 0.f, "40 cm away: not pulled", 0.f);
+    Check(Share(true, kLean, 0.f, -1.f, far, part, 0.39f) == 0.f, "40 cm away: not pulled", 0.f);
     Hand round = part;
     round.wrist = MagPalm::Mul(part.wrist, Turn(170.f, 0, 0.f, 0.f, 0.f));
-    Check(Share(true, 0.f, -1.f, round, part, 0.39f) == 0.f, "turned round: not pulled", 0.f);
+    Check(Share(true, kLean, 0.f, -1.f, round, part, 0.39f) == 0.f, "turned round: not pulled", 0.f);
     // Other parts: a lean.
     Hand away = part;
     away.wrist = MagPalm::Mul(part.wrist, Turn(80.f, 0, 20.f * 0.39f, 0.f, 0.f));
-    const Hand lean = Mix(away, part, WayFor(false, Share(false, 0.f, 99.f, away, part, 0.39f), away, part, 0.39f));
+    const Hand lean = Mix(away, part, WayFor(false, kLean, Share(false, kLean, 0.f, 99.f, away, part, 0.39f), away, part, 0.39f));
     Check(ApartCm(away, lean, 0.39f) > 0.3f && ApartCm(away, lean, 0.39f) < kLeanCm + 0.1f, "lean: moved, cm", ApartCm(away, lean, 0.39f));
     Check(TurnDeg(away.wrist, lean.wrist) < kLeanDeg + 0.1f, "lean: turned, degrees", TurnDeg(away.wrist, lean.wrist));
-    Check(Share(false, kStart, 99.f, away, part, 0.39f) == 0.f, "no lean outside the grab zone", kStart);
-    Check(kPistolFull + kPistolKeep < kPistolGrab, "a hand fully on the pistol grip is one a squeeze takes", kPistolGrab);
+    Check(Share(false, kLean, kLean.start, 99.f, away, part, 0.39f) == 0.f, "no lean outside the grab zone", kLean.start);
+    Check(kPistolKeep < kPistolGrab, "a hand fully on the pistol grip is one a squeeze takes", kPistolGrab);
     // Which part.
     float sc;
     Scores s;
@@ -146,6 +146,12 @@ int main()
     s.bolt = 1.3f;
     Check(Pick(s, sc) == kNone, "not from outside when the slide is nearer", sc);
     s.pistolOut = 99.f;
+    s = Scores{};
+    s.slide = true;
+    s.bolt = 1.2f;
+    s.support = 2.5f;
+    Check(Pick(s, sc) == kBolt, "over the slide, a little outside its zone", sc);
+    s = Scores{};
     s.support = 0.5f;
     s.bolt = 0.4f;
     Check(Pick(s, sc) == kSupport, "support grip before a bolt that is not needed", sc);
