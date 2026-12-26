@@ -238,6 +238,17 @@ bool VR::IsPushableProp(const void* clientEnt) const
     return false;
 }
 
+float VR::PushablePropMass(const void* clientEnt) const
+{
+    if (!clientEnt)
+        return -1.f;
+    std::lock_guard<std::mutex> lock(m_PushPropsMutex);
+    for (const PushProp& p : m_PushProps)
+        if (p.client == clientEnt)
+            return std::max(p.mass, 0.f);
+    return -1.f;
+}
+
 bool VR::IsGunPassProp(const void* clientEnt) const
 {
     if (!clientEnt)

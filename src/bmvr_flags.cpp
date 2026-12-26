@@ -264,6 +264,7 @@ namespace bmvr
     bool g_VrShootFromMuzzle = true;
     bool g_TwoHandHoldWhileGrip = true;
     bool g_TwoHandGripToggle = false;
+    bool g_FingerTouch = true;        // user 2026-12-26
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
     std::atomic<float> g_MoveCmd[2]{};
     float g_PickupMode = 2.f;         // player row and setup page: 0 grab, 1 walk over, 2 both (default: walking over keeps working for existing players)
@@ -1634,6 +1635,8 @@ namespace bmvr
                 g_WeaponMenuTapeFx = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "TwoHandGripToggle") == 0)
                 g_TwoHandGripToggle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "FingerTouch") == 0)
+                g_FingerTouch = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponCollision") == 0)
                 g_WeaponCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PickupMode") == 0)

@@ -504,6 +504,7 @@ namespace bmvr
     // with the gun" + "Weapons stop at walls"; player row, beta, on by default):
     // contact pulses the hand, guns (and hands) lower / stop at the surface,
     // the crowbar stops and pivots about the hand instead of swinging through.
+    extern bool g_FingerTouch;   // a free hand's fingers bend on what they touch (vr_finger_touch.h)
     extern bool g_WeaponCollision;
     // How items are picked up (vr_pickup.cpp; user 2026-12-23): 0 grab (the item a Use hand points at in reach glows,
     // Use makes it fly to the hand; walking over items does not take them), 1 walk over (the game's own), 2 both.

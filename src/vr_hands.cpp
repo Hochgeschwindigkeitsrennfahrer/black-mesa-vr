@@ -14,6 +14,7 @@
 #include "vr_engine_offhand.h"
 #include "vr_finger_fit.h"
 #include "vr_prop_grip_game.h"
+#include "vr_finger_touch_game.h"
 #include "vr_reload_ghost.h"
 #include "vr_pose_edit.h"
 
@@ -3020,6 +3021,10 @@ bool BmVrGloves::DrawForEye(
                             : mode == 3 ? "grip curl (no stock pose)" : "controller curls");
                 }
             }
+            // The fingers on what the hand touches.
+            if (!stockPose && !clipPose && !pinch && !gripCurl && !rungGrip && !bagGrip && g_Game && g_Game->m_VR)
+                FingerTouch::Show(physLeft, hand.rig.valveBiped && gmanThumb == 0.f && straightMiddle == 0.f && straightIndex == 0.f
+                    && straightFlat == 0.f && !g_Game->m_VR->CarryPropInHand(physLeft), summary.flFingerCurl, g_Game->m_VR->OverlaySeconds());
             if (!stockPose && !clipPose
                 && !BuildSummaryCurlPalette(hand.asset, hand.rig, summary, hand.palette,
                     (gripCurl && !pinch && !xbowLever) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle, thumbSwing,

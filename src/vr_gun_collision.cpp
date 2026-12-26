@@ -2253,7 +2253,7 @@ void VR::UpdateFreeHandsSolid()
             for (int j = 0; j < EngineOffHand::kJoints && shaped; ++j)
                 joints[j] = f * rel[j][3] + r * rel[j][7] + u * rel[j][11];
             shaped = shaped && joints[0].Length() < 15.f && HandShapeFromJoints(joints, hand);
-            if (!shaped)
+            if (!shaped && !HandShapeFromGlove(hnd, f, r, u, hand))
             {
                 hand.n = 0;
                 hand.Add(f * 1.5f - u * 0.5f, 3.f * CollisionScale());
@@ -2271,6 +2271,12 @@ void VR::UpdateFreeHandsSolid()
         // it leaves, the hand starts over in front of the surfaces.
         const bool atRecess = recess[hnd].ms && GetTickCount64() - recess[hnd].ms < 250;
         bool blocked = false;
+        // Fingers that bend on what they touch are no part of what stops the hand (vr_finger_touch_game.cpp).
+        const bool atButton = button[hnd].ms && GetTickCount64() - button[hnd].ms < 250;
+        HandShape solid = hand;
+        unsigned stiff = 0;
+        const bool fingers = !atRecess && !atButton && FingersGiveWay(hnd, solid, stiff);
+        bool fingersTouch = false;
         if (atRecess)
         {
             const Vector& t = recess[hnd].tipLocal;
@@ -2282,7 +2288,7 @@ void VR::UpdateFreeHandsSolid()
             m_HandProxyHit = nullptr;
         }
         else
-            blocked = StepHandAtHeldProp(ctrl, hand, chest, scale, normal, m_FreeHandProxy[hnd]);
+            blocked = StepHandAtHeldProp(ctrl, solid, chest, scale, normal, m_FreeHandProxy[hnd]);
         // The off hand next to a held gun: it stops at the gun and the gun
         // hand too (not where it grabs or loads, StepOffhandAgainstGun).
         if (!gunHand && gunHeld && bmvr::g_OffhandGunCollision)
@@ -2293,6 +2299,30 @@ void VR::UpdateFreeHandsSolid()
         }
         else
             m_OffGunValid[hnd] = false;
+        if (fingers)
+        {
+            HandWallFilter filter(this, m_Game->GetLocalPlayerEntity(), m_Game->GetViewModelEntity(), CarriedPropClientEntity());
+            const auto trace = [&](const Vector& from, const Vector& to, const Vector& lo, const Vector& hi, CGameTrace& tr) {
+                Ray_t ray;
+                ray.Init(from, to, lo, hi);
+                tr = CGameTrace{};
+                tr.fraction = 1.f;
+                TraceRayProps(ray, kGunWallMask, &filter, &tr);
+                ++m_WallTraceCount;
+                return tr.startsolid || tr.fraction < 1.f;
+            };
+            Vector& p = m_FreeHandProxy[hnd].p;
+            const Vector push = SettleFingers(hnd, p, f, r, u, stiff, trace, fingersTouch);
+            if (push.LengthSqr() > 1e-6f)
+            {
+                const Vector h(hand.half[0], hand.half[0], hand.half[0]), from = p + hand.at[0];
+                CGameTrace tr;
+                trace(from, from + push, h * -1.f, h, tr);
+                if (!tr.startsolid)
+                    p += push * tr.fraction;
+                blocked = true;
+            }
+        }
         const bool armHeldNow = m_ArmHolds != holdsBefore;
         // A prop the hand stopped at is pushed by the controller behind it
         // (vr_prop_push.cpp).
@@ -2303,7 +2333,7 @@ void VR::UpdateFreeHandsSolid()
         QueryPerformanceFrequency(&qpcF);
         Vector drawn = m_FreeHandProxy[hnd].p;
         // The finger or palm on a drawn button (m_ButtonStop).
-        if (!atRecess && button[hnd].ms && GetTickCount64() - button[hnd].ms < 250)
+        if (!atRecess && atButton)
         {
             const Vector& t = button[hnd].tipLocal;
             const float in = (button[hnd].face - (drawn + f * t.x + r * t.y + u * t.z)).Dot(button[hnd].normal);
@@ -2351,7 +2381,7 @@ void VR::UpdateFreeHandsSolid()
             static float s_pulseDepth[2];
             static Vector s_prevPalm[2];
             const DWORD now = GetTickCount();
-            const bool touch = blocked || d.LengthSqr() > 0.25f;
+            const bool touch = blocked || fingersTouch || d.LengthSqr() > 0.25f;
             const float depth = d.Length();
             float speed = 0.f;
             if (s_prevMs[hnd] && now > s_prevMs[hnd] && now - s_prevMs[hnd] < 200)

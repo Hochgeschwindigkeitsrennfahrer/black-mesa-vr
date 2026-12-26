@@ -607,6 +607,8 @@ namespace
             // (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
             { "WEAPON COLLISION (BETA)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Weapons collide with world", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
+            // An empty hand's fingers bend on walls, tables and props (user 2026-12-26; vr_finger_touch.h).
+            { "Fingers react to surfaces", RowKind::Toggle, "FingerTouch", &bmvr::g_FingerTouch, nullptr, 0, 0, 0, nullptr },
             // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
             // (VR::StepOffhandAgainstGun; needs "Weapons collide with world").
             { "Off hand stops at gun", RowKind::Toggle, "OffhandGunCollision", &bmvr::g_OffhandGunCollision, nullptr, 0, 0, 0, nullptr },
@@ -3124,7 +3126,7 @@ namespace
             return !g_PropSmash;
         if (is({ "XenLeverTipCm" }))
             return !LeversByHand() || !g_XenLeverGrab;
-        if (is({ "OffhandGunCollision" }))
+        if (is({ "OffhandGunCollision", "FingerTouch" }))
             return !g_WeaponCollision;
         if (is({ "PhysicalCrouchDropCm" }))
             return !g_PhysicalCrouch;
