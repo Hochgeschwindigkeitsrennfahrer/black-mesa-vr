@@ -2627,10 +2627,11 @@ public:
     PickupFlight m_PickupFlight[2];           // written by the game thread under m_PickupMutex
     std::atomic<int> m_PickupFlightEnt[2]{};  // 0 = none
     // "Put items away by hand" (experiment, bmvr::StashOn; vr_pickup.cpp). An item is held as the second prop is
-    // (vr_second_prop.cpp); let go at its place on the body its own touch runs, anywhere else it drops.
+    // (vr_second_prop.cpp); brought to its place on the body its own touch runs, let go anywhere else it drops.
     enum class StashPlace { None, Pouch, Chest };
     StashPlace ItemStashPlace(int index) const;               // None = taken at once as before
-    bool HandAtStashPlace(int h, StashPlace place) const;     // h: 0 left, 1 right
+    bool HandAtStashPlace(int h, StashPlace place, bool well = false) const;   // h: 0 left, 1 right; well: 4 cm inside
+    bool ItemWanted(int index) const;                         // the player has room for it
     bool TakeItemInHand(int h, int index);
     bool HandAtGunMagazine(int h) const;                      // of the gun in the other hand
     void UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&was)[2]);
