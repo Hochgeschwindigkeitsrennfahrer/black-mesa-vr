@@ -2606,6 +2606,7 @@ public:
         float bone[kBones][12]{};
         float nearness = 0.f;
         bool carry = false;         // a carriable prop (drawn still), not an item (pulses)
+        bool refused = false;       // an item the player has no room or need for now: red (user 2026-12-26: dark looked like a bug)
         DWORD sinceMs = 0;          // lit since (fade in)
         DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
     };
@@ -2687,6 +2688,13 @@ public:
     void NoteEmptiedGun(int index, void* server);
     // False when the game would leave it lying now (full health, full ammo, switched off).
     bool PickupWouldTake(void* server, int touchOff) const;
+    // The gun in use has its magazine out and the game's reload has not paid for the next one yet (it waits for a round left
+    // in the chamber): the rounds it will take from the reserve count as room for ammo. As in the flat game, where Reload
+    // takes them at once (user 2026-12-26, crossbow: full reserve, no magazine picked up until the next one was in).
+    std::atomic<uint32_t> m_MagOutGun{ 0 };   // its handle, 0 = none (UpdateMagReload)
+    std::atomic<int> m_MagOutMax{ 0 };        // rounds in its magazine
+    int MagOutRounds(int type) const;
+    int AmmoRoomNow(void* player, int type) const;   // -1 = not known
     // Walking over it while the row says grabbing (Hooks::dPickupTouch).
     bool BlockWalkOverPickup(void* item, void* other) const;
     // Has the player left the spot where the map (a load, a teleport) put them? Maps lay the starting guns there.
@@ -2696,6 +2704,7 @@ public:
     bool m_PickupWalked = false;
     mutable std::mutex m_PickupMutex;
     PickupGlow m_PickupGlow[2];             // [0] off hand, [1] gun hand; under m_PickupMutex
+    int m_PickupRefused[2]{};               // pointed at, cannot be taken now; no target
     std::atomic<int> m_PickupTarget[2]{};   // entity index per hand ([0] off, [1] gun hand)
     std::atomic<bool> m_PickupTargetCarry[2]{};   // that target is a carriable prop
     // Taken with Use: that one is not lit again for a moment and its glow ends

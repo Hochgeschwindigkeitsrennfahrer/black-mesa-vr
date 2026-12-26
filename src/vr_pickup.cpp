@@ -218,7 +218,7 @@ namespace
     //   and Index(name) at +0x10.
     //  CItem_weapon_* (0x32D330): `mov eax,[edi] / mov ecx,edi / push esi / call [eax+3C4h]` at +0x29 = the ammo type;
     //   `call [edx+3BCh] / push eax / call <weapon to class name>` at +0x3B.
-    int ItemAmmoRoom(void* item, void* player, Game* game)
+    int ItemAmmoRoom(void* item, void* player, Game* game, int* ammoType = nullptr)
     {
         const char* weapon = nullptr;
         int type = -1;
@@ -254,6 +254,8 @@ namespace
             }
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { type = -1; weapon = nullptr; }
+        if (ammoType)
+            *ammoType = type;
         if (weapon && !OwnsWeapon(player, weapon, game))
             return 1;
         return type == -2 ? 0 : type < 0 ? -1 : AmmoRoom(player, type);
@@ -409,6 +411,26 @@ bool VR::FindPickupTaker(void* server, int touchOff, PickupTaker& out) const
     return true;
 }
 
+int VR::MagOutRounds(int type) const
+{
+    const uint32_t gun = m_MagOutGun.load(std::memory_order_acquire);
+    void* weapon = gun && m_Game && m_Game->ActiveWeaponHandle() == gun ? m_Game->ServerActiveWeapon() : nullptr;
+    int its = -1, clip = 0;
+    if (!weapon || type < 0 || !ReadAt(weapon, Offsets::kServerWeapon_PrimaryAmmoType, its) || its != type
+        || !ReadAt(weapon, Offsets::kServerWeapon_Clip1, clip) || clip < 0)
+        return 0;
+    return std::max(0, m_MagOutMax.load(std::memory_order_relaxed) - clip);
+}
+
+int VR::AmmoRoomNow(void* player, int type) const
+{
+    int most = 0, have = 0;
+    const int room = AmmoRoom(player, type, &most), out = room < 0 ? 0 : MagOutRounds(type);
+    if (out <= 0 || most <= 0 || !ReadAt(player, Offsets::kServerPlayer_Ammo + type * 4, have))
+        return room;
+    return std::max(room, most + out - have);   // less when some of it was picked up already
+}
+
 bool VR::PickupWouldTake(void* server, int touchOff) const
 {
     PickupTaker taker;
@@ -434,10 +456,11 @@ bool VR::PickupWouldTake(void* server, int touchOff) const
         if (bmvr::StashOn() && !std::strcmp(cls, "weapon_mp5") && OwnsWeapon(player, cls, m_Game) && IntField(taker.item, map, "m_iClip1", 0) <= 0)
             return false;   // its magazine is gone
         return !OwnsWeapon(player, cls, m_Game)
-            || (ReadAt(taker.item, Offsets::kServerWeapon_PrimaryAmmoType, type) && type >= 0 && AmmoRoom(player, type) != 0);
+            || (ReadAt(taker.item, Offsets::kServerWeapon_PrimaryAmmoType, type) && type >= 0 && AmmoRoomNow(player, type) != 0);
     }
-    const int room = ItemAmmoRoom(taker.item, player, m_Game);
-    return room != 0;
+    int type = -1;
+    const int room = ItemAmmoRoom(taker.item, player, m_Game, &type);
+    return room != 0 || (type >= 0 && AmmoRoomNow(player, type) > 0);
 }
 
 bool VR::BlockWalkOverPickup(void* item, void* other) const
@@ -634,11 +657,12 @@ void VR::UpdatePickupTargets(const Vector& body)
     }
     const int flying[2] = { m_PickupFlightEnt[0].load(std::memory_order_relaxed), m_PickupFlightEnt[1].load(std::memory_order_relaxed) };
     void* player = base ? ServerPlayer(m_Game) : nullptr;
-    const uint32_t needs = player && m_PickupLeftIndex ? PlayerNeeds(player) : 0;
+    const uint32_t needs = player && m_PickupLeftIndex ? PlayerNeeds(player) + m_MagOutGun.load(std::memory_order_relaxed) : 0;
     if (player && m_PickupLeftIndex && needs != m_PickupLeftPlayer)
         m_PickupLeftIndex = 0;
-    int target[2]{};
+    int target[2]{}, refused[2]{};
     bool carry[2]{};
+    const int inHand[2] = { HeavyProps::CarriedNow().index, HeavyProps::SecondNow().index };
     float nearness[2]{};
     for (int s = 0; s < 2; ++s)
     {
@@ -663,12 +687,12 @@ void VR::UpdatePickupTargets(const Vector& body)
                 continue;
             if (c.index == suppressIndex && now - suppressMs < kSuppressMs)
                 continue;   // just taken with Use
-            if (c.index == flying[0] || c.index == flying[1] || (!c.carry && c.index == m_PickupLeftIndex))
+            if (c.index == flying[0] || c.index == flying[1])
                 continue;
             // The one already lit stays lit a little past the edge of the reach
             // and the cone (user 2026-12-13: at the edge it went off and on,
             // fading in each time: it pulsed).
-            const bool lit = c.index == prev;
+            const bool lit = c.index == prev || (!prev && c.index == m_PickupRefused[s]);
             const Vector d = c.centre - pos[s];
             const float dist = d.Length();
             if (dist > ((c.carry ? kCarryReach : reach) + c.radius) * (lit ? kKeepLit : 1.f))
@@ -710,8 +734,15 @@ void VR::UpdatePickupTargets(const Vector& body)
             if (!c.carry)
             {
                 const void* map = DataMapOf(c.server);
-                if (!map || !PickupWouldTake(c.server, FindField(map, "m_pfnTouch", kFieldFunction)))
+                if (!map || c.index == m_PickupLeftIndex || !PickupWouldTake(c.server, FindField(map, "m_pfnTouch", kFieldFunction)))
+                {
+                    if (!refused[s] && map && c.index != inHand[0] && c.index != inHand[1])
+                    {
+                        refused[s] = c.index;
+                        nearness[s] = std::clamp(1.f - std::max(best[i].dist - c.radius, 0.f) / reach, 0.f, 1.f);
+                    }
                     continue;
+                }
             }
             target[s] = c.index;
             carry[s] = c.carry;
@@ -722,14 +753,23 @@ void VR::UpdatePickupTargets(const Vector& body)
     // One item lit once: both hands on it = the off hand's.
     if (target[0] && target[0] == target[1])
         target[1] = 0;
+    // Shown in red, only where nothing can be taken.
+    for (int s = 0; s < 2; ++s)
+        if (target[s] || refused[s] == target[1 - s])
+            refused[s] = 0;
+    if (refused[0] == refused[1])
+        refused[1] = 0;
+    for (int s = 0; s < 2; ++s)
+        if (static int s_logs = 0; refused[s] != std::exchange(m_PickupRefused[s], refused[s]) && refused[s] && s_logs++ < 40)
+            Game::logMsg("Pickup refused now (%s hand): entity %d, red", s == 0 ? "off" : "gun", refused[s]);
 
     PickupGlow glow[2];
     for (int s = 0; s < 2; ++s)
     {
         m_PickupTargetCarry[s].store(target[s] && carry[s], std::memory_order_relaxed);
         m_PickupTarget[s].store(target[s], std::memory_order_release);
-        const int shown = target[s] ? target[s] : flying[s];
-        if (!shown || (!target[s] && m_PickupFlight[s].state != PickupFlight::kOut))
+        const int shown = target[s] ? target[s] : flying[s] ? flying[s] : refused[s];
+        if (!shown || (!target[s] && shown != refused[s] && m_PickupFlight[s].state != PickupFlight::kOut))
             continue;
         const PickupCand* c = nullptr;
         for (const PickupCand& k : m_PickupCands)
@@ -763,7 +803,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             std::memcpy(g.bone, s_bones, sizeof(g.bone));
             g.bones = PickupGlow::kBones;
         }
-        if (!target[s])
+        if (!target[s] && shown != refused[s])
         {
             // On its way: the glow goes with it.
             const float* mv = m_PickupFlight[s].move;
@@ -785,6 +825,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         g.index = shown;
         g.nearness = nearness[s];
         g.carry = carry[s];
+        g.refused = !target[s] && shown == refused[s];
     }
     std::lock_guard<std::mutex> lock(m_PickupMutex);
     for (int s = 0; s < 2; ++s)
@@ -1147,6 +1188,7 @@ void VR::StashServerTick(void* player)
             if (mag)
             {
                 AmmoRoom(player, mag->type, &most);
+                most += MagOutRounds(mag->type);
                 ReadAt(player, ammoOff, before);
             }
             const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
@@ -1297,6 +1339,19 @@ void VR::TakePickup(void* player, int index, int s)
     using Fn = void(__thiscall*)(void*, void*);
     bool called = false;
     const uint32_t needs = PlayerNeeds(player);
+    // The game only looks at the reserve: what the gun's next magazine takes from it is out of it during the touch.
+    char cls[64];
+    ClassName(item, cls);
+    int type = -1, have = 0, aside = 0;
+    if (taker.fn == ServerBase() + Offsets::kCBaseCombatWeapon_DefaultTouch_Server)
+        ReadAt(item, Offsets::kServerWeapon_PrimaryAmmoType, type);
+    else if (!std::strncmp(cls, "item_ammo_", 10) || !std::strncmp(cls, "item_weapon_", 12))
+        ItemAmmoRoom(item, player, m_Game, &type);
+    const int ammoOff = Offsets::kServerPlayer_Ammo + type * 4;
+    if (type >= 0 && type < 32 && AmmoRoom(player, type) >= 0 && ReadAt(player, ammoOff, have))
+        aside = std::clamp(MagOutRounds(type), 0, std::max(have, 0));
+    if (aside > 0 && !WriteAt(player, ammoOff, have - aside))
+        aside = 0;
     t_TakingPickup = true;
     BMVR_TRY
     {
@@ -1305,6 +1360,12 @@ void VR::TakePickup(void* player, int index, int s)
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { called = false; }
     t_TakingPickup = false;
+    if (int now = 0; aside > 0)
+    {
+        now = ReadAt(player, ammoOff, now) ? now + aside : have;
+        WriteAt(player, ammoOff, now);
+        Game::logMsg("Pickup: magazine out, %d rounds of the reserve are for the next one: reserve %d -> %d", aside, have, now);
+    }
     // Taken: removed (single player), or hidden for a respawn (touch cleared).
     int eflags = 0, effects = 0;
     uintptr_t after = 0;
@@ -1319,7 +1380,7 @@ void VR::TakePickup(void* player, int index, int s)
     else
     {
         m_PickupLeftIndex = index;
-        m_PickupLeftPlayer = PlayerNeeds(player);
+        m_PickupLeftPlayer = PlayerNeeds(player) + m_MagOutGun.load(std::memory_order_relaxed);
     }
     if (taken || (called && PlayerNeeds(player) != needs))   // an ammo box gives and stays
         Buzz(bmvr::haptics::Ev::Pickup, role);

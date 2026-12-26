@@ -30487,6 +30487,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         s_pulseReload = false;
         s_handsDoneWeapon = kWeaponNone;
         g_BoltGrab.store(false);
+        m_MagOutGun.store(0, std::memory_order_release);
     }
     // Glock and MP5 share their rounds. One put away without a new magazine gives
     // the game's hidden refill back to the reserve, else those rounds are missing
@@ -30660,6 +30661,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // same (user 2026-12-18: it went with the magazine).
     const bool chamberWithoutMag = def.boltBone && !def.tube && !def.singleShot
         && weapon != kWeaponRpg && weapon != kWeapon357;
+    m_MagOutMax.store(def.maxClip, std::memory_order_relaxed);
+    m_MagOutGun.store(chamberWithoutMag && (w.mag == kEmpty || w.mag == kInHand) ? activeHandle : 0, std::memory_order_release);
     // The seated magazine can be taken hold of and pulled out by hand (MP5,
     // Black Mesa crossbow: WeaponDef::tipSnapCm, the draw code's pull).
     const bool magPullable = def.tipSnapCm > 0.f && !def.singleShot;

@@ -31,6 +31,7 @@ enum class VrHandDrawPass
 // BMVR reload guide draw parameters (VrHandRendererD3D9::DrawGhost).
 struct VrGhostParams
 {
+    bool refused = false;       // red: seen, but it cannot be taken now (pickup highlight)
     float time = 0.f;                    // s, one value per frame
     float brightness = 1.f;              // fade-in * setting
     float nearness = 0.f;                // 0..1, the hand at the part
