@@ -1021,8 +1021,16 @@ bool VR::DroppedGunEmptied(int entityIndex) const
 // Use pressed with an item lit for that hand: into the hand with it. False = not one of these, taken at once as before.
 bool VR::StashOnUsePress(int h)
 {
-    const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
-    const int index = m_PickupTarget[s].load(std::memory_order_acquire);
+    int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
+    int index = m_PickupTarget[s].load(std::memory_order_acquire);
+    // With both hands at it, it is lit for the off hand only. The hand that presses gets it: it flew to the other one and
+    // was used at once, never brought to the chest (user 2026-12-26).
+    bool gunLeft = false;
+    if (!index && (s == 0 || m_EmptyHands || !m_HasHeldWeapon) && !HandHoldsProp(h == 0) && !(HeldGun(gunLeft) && gunLeft == (h == 0)))
+    {
+        s = 1 - s;
+        index = m_PickupTarget[s].load(std::memory_order_acquire);
+    }
     if (!index || m_PickupTargetCarry[s].load(std::memory_order_relaxed) || m_StashPull || m_StashWait)
         return false;
     void* ent = m_Game->ServerEntityByIndex(index);
