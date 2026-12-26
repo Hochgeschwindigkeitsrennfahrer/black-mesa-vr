@@ -2327,8 +2327,13 @@ void VR::UpdateFreeHandsSolid()
         // A prop the hand stopped at is pushed by the controller behind it
         // (vr_prop_push.cpp).
         if (!atRecess)
-            PushPropsWithHandProxy(hnd, m_FreeHandProxy[hnd].p, ctrl, hand,
-                left ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+        {
+            HandShape at = fingers ? solid : hand, moved;
+            if (fingers)
+                FingersForPush(hnd, f, r, u, stiff, at, moved);
+            PushPropsWithHandProxy(hnd, m_FreeHandProxy[hnd].p, ctrl, at,
+                left ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand, fingers ? &moved : nullptr);
+        }
         QueryPerformanceCounter(&qpc1);
         QueryPerformanceFrequency(&qpcF);
         Vector drawn = m_FreeHandProxy[hnd].p;

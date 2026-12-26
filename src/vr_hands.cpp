@@ -211,6 +211,7 @@ namespace
         float lastGmanRot[3][3]{};
         float lastGmanStraight = 0.f;
         float lastThumbSwing = 0.f;
+        float lastRest = 0.f;
     };
 
     void BuildHandRig(const VrHandMeshAsset& asset, HandRig& rig)
@@ -298,7 +299,9 @@ namespace
         float straightMiddle = 0.f,
         float thumbSwingDeg = 0.f,
         float straightIndex = 0.f,
-        float straightFlat = 0.f)
+        float straightFlat = 0.f,
+        const FingerTouch::Rest* rest = nullptr,
+        float restShare = 0.f)
     {
         if (!rig.built)
             BuildHandRig(asset, rig);
@@ -340,7 +343,7 @@ namespace
             && rig.lastFlat[0] == straightFlat && rig.lastFlat[1] == bmvr::g_ButtonFlatBendDeg
             && rig.lastFlat[2] == bmvr::g_ButtonFlatSpreadDeg
             && std::memcmp(rig.lastGmanRot, bmvr::g_VrGmanFingerRot, sizeof(rig.lastGmanRot)) == 0
-            && rig.lastThumbSwing == thumbSwingDeg)
+            && rig.lastThumbSwing == thumbSwingDeg && rig.lastRest == restShare)
             return true;
 
         static const float kMaxCurlRadians[vr::VRFinger_Count][3] =
@@ -380,9 +383,25 @@ namespace
                         localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint], MakeLocalYRotation(swing));
                     }
                 }
+                const float back = rest && restShare > 0.f
+                    ? FingerTouch::Rest::Back(curls[finger]) * kMaxCurlRadians[finger][segment] * restShare : 0.f;
                 localMatrices[joint] = VrHandMath::Multiply(
                     localMatrices[joint],
-                    MakeLocalZRotation(radians));
+                    MakeLocalZRotation(radians - sign * back));
+                // The open hand's own pose (as FingerTouch::Rest::Joint), gone in a fist.
+                if (rest && restShare > 0.f)
+                {
+                    const FingerFit::V3& a = rest->axis[finger][segment];
+                    const float axis[3] = { a.x, a.y, a.z };
+                    localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint],
+                        MakeAxisRotation(axis, rest->angle[finger][segment] * FingerTouch::Rest::Share(curls[finger]) * restShare));
+                    if (back != 0.f)
+                    {
+                        const FingerFit::V3& b = rest->flat[finger][segment];
+                        const float flat[3] = { b.x, b.y, b.z };
+                        localMatrices[joint] = VrHandMath::Multiply(localMatrices[joint], MakeAxisRotation(flat, back));
+                    }
+                }
             }
         }
 
@@ -511,6 +530,7 @@ namespace
         rig.lastFlat[2] = bmvr::g_ButtonFlatSpreadDeg;
         std::memcpy(rig.lastGmanRot, bmvr::g_VrGmanFingerRot, sizeof(rig.lastGmanRot));
         rig.lastThumbSwing = thumbSwingDeg;
+        rig.lastRest = restShare;
         rig.lastGripCurlMin = gripCurlMin;
         rig.paletteValid = true;
         return true;
@@ -3022,13 +3042,19 @@ bool BmVrGloves::DrawForEye(
                 }
             }
             // The fingers on what the hand touches.
+            FingerTouch::Rest rest;
+            float restShare = 0.f;
             if (!stockPose && !clipPose && !pinch && !gripCurl && !rungGrip && !bagGrip && g_Game && g_Game->m_VR)
-                FingerTouch::Show(physLeft, hand.rig.valveBiped && gmanThumb == 0.f && straightMiddle == 0.f && straightIndex == 0.f
-                    && straightFlat == 0.f && !g_Game->m_VR->CarryPropInHand(physLeft), summary.flFingerCurl, g_Game->m_VR->OverlaySeconds());
+            {
+                const bool plain = hand.rig.valveBiped && gmanThumb == 0.f && straightMiddle == 0.f && straightIndex == 0.f
+                    && straightFlat == 0.f && !g_Game->m_VR->CarryPropInHand(physLeft);
+                FingerTouch::Show(physLeft, plain, summary.flFingerCurl, g_Game->m_VR->OverlaySeconds());
+                restShare = FingerTouch::RestShare(physLeft, plain, g_Game->m_VR->OverlaySeconds(), rest);
+            }
             if (!stockPose && !clipPose
                 && !BuildSummaryCurlPalette(hand.asset, hand.rig, summary, hand.palette,
                     (gripCurl && !pinch && !xbowLever) ? 0.40f : 0.f, gmanThumb, pinch ? 0.f : straightMiddle, thumbSwing,
-                    pinch ? 0.f : straightIndex, pinch ? 0.f : straightFlat))
+                    pinch ? 0.f : straightIndex, pinch ? 0.f : straightFlat, &rest, restShare))
                 BuildBindPosePalette(hand.asset, hand.palette);
             // The off hand going into a held pose (clip pose, pinch, fist, the
             // gun's grip) or out of it: blended over 0.12 s, so the fingers

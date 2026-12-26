@@ -21,13 +21,92 @@ namespace FingerTouch
     using FingerFit::Mul;
     using FingerFit::V3;
 
-    // Curl as the controllers give it: 0 = open, 1 = fist. Below 0 a little straighter than open (its rest pose is bent).
-    constexpr float kOpen = -0.3f, kFist = 1.f, kStep = 0.05f;
-    constexpr int kSteps = 27;
+    // Curl as the controllers give it: kRest = a hand that does nothing, 1 = fist, kOpen = bent back a little.
+    constexpr float kOpen = -0.1f, kFist = 1.f, kStep = 0.05f, kRest = 0.1f;
+    constexpr int kSteps = 23;
     constexpr float kFoldMost = 0.8f;    // a surface folds a finger back this far, then it stops the hand
     constexpr float kThumbMost = 0.6f;   // ... the thumb, which would end up under the palm
     constexpr float kDrape = 0.3f;       // a surface this much more curl away draws the finger down on it
     constexpr float kSkin = 0.02f;       // units a finger may be in a plane
+
+    // The hand at rest, as in Half-Life: Alyx: the fingers straight and a little fanned, the thumb off to the side (its hands
+    // follow SteamVR's hand skeleton; directions measured 2026-12-26 on its open hand). The game's gloves rest half bent.
+    // The first and the other two parts of each finger, thumb first: along the hand (wrist -> middle knuckle), toward the
+    // thumb's side, out of the palm.
+    constexpr float kRestDir[5][2][3] = {
+        { { 0.54f, 0.82f, 0.19f }, { 0.61f, 0.75f, 0.25f } },
+        { { 0.99f, -0.01f, 0.17f }, { 1.00f, -0.03f, 0.06f } },
+        { { 0.97f, -0.22f, 0.10f }, { 0.96f, -0.22f, 0.15f } },
+        { { 0.91f, -0.40f, 0.10f }, { 0.89f, -0.41f, 0.20f } },
+        { { 0.80f, -0.58f, 0.14f }, { 0.76f, -0.59f, 0.28f } },
+    };
+    // How a glove's joints turn for that, on top of their own curl: all of it up to kRest, none in a fist.
+    struct Rest
+    {
+        V3 axis[5][3];           // unit, in the joint
+        float angle[5][3]{};
+        V3 flat[5][3];           // ... after that turn: across the finger, in the palm's plane; + bends to the palm
+
+        static float Share(float curl) { return std::clamp((kFist - curl) / (kFist - kRest), 0.f, 1.f); }
+        // Bent back past rest (a surface pushes): about `flat`, or the fingers spread as they go (the gloves' joints lie askew).
+        static float Back(float curl) { return std::min(curl - kRest, 0.f); }
+        static M34 Turn(const V3& a, float rad)
+        {
+            const float c = std::cos(rad), s = std::sin(rad), t = 1.f - c;
+            M34 m;
+            const float r[3][3] = { { t * a.x * a.x + c, t * a.x * a.y - s * a.z, t * a.x * a.z + s * a.y },
+                { t * a.x * a.y + s * a.z, t * a.y * a.y + c, t * a.y * a.z - s * a.x },
+                { t * a.x * a.z - s * a.y, t * a.y * a.z + s * a.x, t * a.z * a.z + c } };
+            for (int i = 0; i < 3; ++i)
+                for (int k = 0; k < 4; ++k)
+                    m.m[i][k] = k < 3 ? r[i][k] : 0.f;
+            return m;
+        }
+        // A joint against the one before it at this curl, as BuildSummaryCurlPalette (vr_hands.cpp) on the game's gloves.
+        M34 Joint(const FingerFit::Hand& h, int f, int g, float curl) const
+        {
+            const float full = (f ? -1.f : 1.f) * FingerFit::kMaxCurl[f][g], back = Back(curl);
+            return Mul(Mul(Mul(h.local[f][g], FingerFit::RotZ((curl - back) * full)), Turn(axis[f][g], angle[f][g] * Share(curl))),
+                Turn(flat[f][g], back * FingerFit::kMaxCurl[f][g]));
+        }
+        void Build(const FingerFit::Hand& h)
+        {
+            const auto unit = [](const V3& v) { const float l = Len(v); return l > 1e-6f ? v * (1.f / l) : V3{ 1.f, 0.f, 0.f }; };
+            const auto at = [&](int j) { return h.bind[static_cast<size_t>(j)].Origin(); };
+            const V3 along = unit(at(h.joint[2][0]) - at(h.parent0[2]));
+            const V3 row = at(h.joint[1][0]) - at(h.joint[4][0]), side = unit(row - along * Dot(row, along));
+            V3 out = FingerFit::Cross(along, side);
+            if (Dot(out, h.out) < 0.f)
+                out = out * -1.f;
+            for (int f = 0; f < 5; ++f)
+            {
+                M34 m = h.bind[static_cast<size_t>(h.parent0[f])];
+                for (int g = 0; g < 3; ++g)
+                {
+                    axis[f][g] = { 0.f, 0.f, 1.f };
+                    angle[f][g] = 0.f;
+                    m = Mul(m, Joint(h, f, g, kRest));
+                    const float* d = kRestDir[f][g ? 1 : 0];
+                    const V3 want = along * d[0] + side * d[1] + out * d[2];
+                    const V3 bone = unit(h.local[f][g < 2 ? g + 1 : 2].Origin());   // toward the next joint; the last part goes on as the one before
+                    const V3 to = unit({ m.m[0][0] * want.x + m.m[1][0] * want.y + m.m[2][0] * want.z,
+                        m.m[0][1] * want.x + m.m[1][1] * want.y + m.m[2][1] * want.z,
+                        m.m[0][2] * want.x + m.m[1][2] * want.y + m.m[2][2] * want.z });
+                    const V3 about = FingerFit::Cross(bone, to);
+                    if (const float s = Len(about); s > 1e-4f)
+                    {
+                        axis[f][g] = about * (1.f / s);
+                        angle[f][g] = std::atan2(s, Dot(bone, to));
+                    }
+                    m = Mul(m, Turn(axis[f][g], angle[f][g]));
+                    const V3 over = unit(FingerFit::Cross(want, out));
+                    flat[f][g] = { m.m[0][0] * over.x + m.m[1][0] * over.y + m.m[2][0] * over.z,
+                        m.m[0][1] * over.x + m.m[1][1] * over.y + m.m[2][1] * over.z,
+                        m.m[0][2] * over.x + m.m[1][2] * over.y + m.m[2][2] * over.z };
+                }
+            }
+        }
+    };
 
     // Where a glove's finger joints are at every curl, relative to its controller (forward, left, up; units).
     struct Reach
@@ -37,6 +116,8 @@ namespace FingerTouch
         float half[5]{};                 // the box round a finger's bones (half its thickness)
         V3 lo, hi;                       // all of it
         V3 wrist;
+        V3 palm;                 // out of it, unit
+        Rest rest;
 
         void Build(const PropGrip::Hand& h, bool mirrored)
         {
@@ -46,15 +127,17 @@ namespace FingerTouch
             lo = { 1e9f, 1e9f, 1e9f };
             hi = { -1e9f, -1e9f, -1e9f };
             wrist = h.world.Point(h.base.bind[static_cast<size_t>(h.base.parent0[2])].Origin());
+            palm = h.n;
+            rest.Build(h.base);
             for (int f = 0; f < 5; ++f)
                 for (int s = 0; s < kSteps; ++s)
                 {
                     const float c = kOpen + kStep * s;
                     M34 m = Mul(h.world, h.base.bind[static_cast<size_t>(h.base.parent0[f])]);
                     V3 last;
-                    for (int g = 0; g < 3; ++g)   // as BuildSummaryCurlPalette (vr_hands.cpp) on the game's gloves
+                    for (int g = 0; g < 3; ++g)
                     {
-                        m = Mul(m, Mul(h.base.local[f][g], FingerFit::RotZ((f ? -1.f : 1.f) * c * FingerFit::kMaxCurl[f][g])));
+                        m = Mul(m, rest.Joint(h.base, f, g, c));
                         p[f][s][g] = m.Origin();
                         last = h.base.local[f][2].Origin();
                     }
@@ -71,7 +154,10 @@ namespace FingerTouch
             for (int f = 0; f < 5; ++f)
                 half[f] = (f ? 0.085f : 0.1f) * len;   // the glove's skin is 0.10 of the hand round the bones
             if (mirrored)
+            {
                 wrist.y = -wrist.y;
+                palm.y = -palm.y;
+            }
             ok = len > 1.f && len < 12.f;
         }
         V3 At(int f, int k, float curl) const
@@ -112,6 +198,7 @@ namespace FingerTouch
             const float was = std::clamp(last[f], kOpen, kFist);
             if (skip >> f & 1u)
                 continue;
+            const V3 palm = toWorld.Dir(r.palm);
             const float half = r.half[f], down = std::max(was, std::min(w + kDrape, kFist));
             auto at = [&](int k, float c) { return toWorld.Point(r.At(f, k, c)); };
             // Anything where the finger goes between these curls?
@@ -169,14 +256,19 @@ namespace FingerTouch
             auto fit = [&](float& c) {
                 constexpr float kFine = kStep * 0.5f, kOver = 0.25f;   // no further than that to another side
                 const float most = std::max({ w, was, std::min(f ? kFoldMost : kThumbMost, w + fold) });
+                // Bent back only by something under the palm: fingertips against a wall all fold in, none the other way.
+                float open = f ? std::max(kOpen, std::min(w, was)) : kOpen;
+                for (int i = 0; i < count; ++i)
+                    if (Dot(planes[i].n, palm) < -0.5f)
+                        open = kOpen;
                 auto free = [&](float x) { return clear(x) >= -kSkin; };
                 float from = was;
                 bool found = free(from);
                 // A hand that is not closed goes flat, also when that finger's lowest point is on the way there.
                 if (!found && w < 0.6f && was < 0.6f)
-                    for (float x = was; !found && x > kOpen;)
+                    for (float x = was; !found && x > open;)
                     {
-                        x = std::max(x - kFine, kOpen);
+                        x = std::max(x - kFine, open);
                         if ((found = free(x)))
                             from = x;
                     }
@@ -185,7 +277,7 @@ namespace FingerTouch
                     float d = kFine;
                     for (;; d += kFine)
                     {
-                        const float a = std::max(was - d, kOpen), b = std::min(was + d, most);
+                        const float a = std::max(was - d, open), b = std::min(was + d, most);
                         const bool fa = free(a), fb = free(b);
                         if (fa || fb)
                         {
@@ -199,7 +291,7 @@ namespace FingerTouch
                     {
                         // Held where it is least in, near where it was.
                         float least = -1e9f;
-                        for (float x = std::max(was - kOver, kOpen); x <= std::min(was + kOver, most) + 1e-4f; x += kFine)
+                        for (float x = std::max(was - kOver, open); x <= std::min(was + kOver, most) + 1e-4f; x += kFine)
                             if (const float v = clear(x); v > least + 1e-4f)
                             {
                                 least = v;

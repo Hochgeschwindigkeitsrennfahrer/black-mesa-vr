@@ -99,13 +99,49 @@ int main(int argc, char** argv)
     const V3 kn = r.At(2, 0, 0.f);
     printf("finger thickness %.2f u; middle tip from its knuckle: straight %.1f, open %.1f, half %.1f, fist %.1f u along the fingers\n", 2 * r.half[2],
         Dot(r.At(2, 3, kOpen) - kn, f), Dot(r.At(2, 3, 0.f) - kn, f), Dot(r.At(2, 3, 0.5f) - kn, f), Dot(r.At(2, 3, 1.f) - kn, f));
+    // At rest each part points where Alyx's does.
+    for (int q = 0; q < 5; ++q)
+    {
+        const V3 w = r.At(2, 0, kRest) - r.wrist, along = Unit(w), side = Unit(r.At(1, 0, kRest) - r.At(4, 0, kRest)
+            - along * Dot(r.At(1, 0, kRest) - r.At(4, 0, kRest), along));
+        V3 out = Cross(along, side);
+        if (Dot(out, n) < 0.f) out = out * -1.f;
+        float worst = 1.f;
+        for (int g = 0; g < 3; ++g)
+        {
+            const V3 d = Unit(r.At(q, g + 1, kRest) - r.At(q, g, kRest));
+            const float* t = kRestDir[q][g ? 1 : 0];
+            worst = std::min(worst, Dot(d, Unit(along * t[0] + side * t[1] + out * t[2])));
+        }
+        const V3 a0 = Unit(r.At(q, 1, kRest) - r.At(q, 0, kRest)), was = Unit(hand.world.Dir(Mul(Mul(hand.base.bind[size_t(hand.base.parent0[q])],
+            Mul(hand.base.local[q][0], FingerFit::RotZ((q ? -1.f : 1.f) * kRest * FingerFit::kMaxCurl[q][0]))), hand.base.local[q][1]).Origin()
+            - Mul(hand.base.bind[size_t(hand.base.parent0[q])], hand.base.local[q][0]).Origin()));
+        printf("finger %d at rest: %.1f deg off Alyx's; its first part was %.0f deg away\n", q, std::acos(std::min(worst, 1.f)) * 57.3f, std::acos(std::clamp(Dot(a0, was), -1.f, 1.f)) * 57.3f);
+        Check(worst > 0.999f, "the resting pose");
+    }
+    // Pressed on a surface or curling, the fingers never spread wider than at rest (the tester's wish, 2026-12-26).
+    {
+        const auto spread = [&](float c) {
+            const V3 al = Unit(r.At(2, 0, c) - r.wrist), row = r.At(1, 0, c) - r.At(4, 0, c), sd = Unit(row - al * Dot(row, al));
+            const auto to = [&](int q) { const V3 d = r.At(q, 3, c) - r.At(q, 0, c); return std::atan2(Dot(d, sd), Dot(d, al)) * 57.3f; };
+            return to(1) - to(4);
+        };
+        const float rest = spread(kRest);
+        printf("index to pinky: %.0f deg apart at rest;", rest);
+        for (float c : { kOpen, -0.05f, 0.f, 0.05f, 0.2f, 0.3f, 0.4f, 0.5f })
+        {
+            printf(" %.2f: %.0f", c, spread(c));
+            Check(spread(c) < rest + 3.f, "no more spread than at rest");
+        }
+        printf("\n");
+    }
     double sumUs = 0.;
     int sumTraces = 0, mostTraces = 0, runs = 0;
     // The hand moves from..to along dir, the rest stays; curls at a few spots and what must hold on the way.
-    auto run = [&](const char* name, const World& w, const float want[5], const V3& dir, float from, float to, float maxJump) {
+    auto run = [&](const char* name, const World& w, const float want[5], const V3& dir, float from, float to, float maxJump, bool foldsIn = false) {
         printf("%s\n", name);
         float last[5]{}, side[5]{}, jump = 0.f, deep = 0.f, still = 0.f;
-        bool first = true;
+        bool first = true, bentBack = false;
         std::copy(want, want + 5, side);
         const int kN = 400;
         const float fromWas = std::max(0.f, r.half[2] * 1.4f);
@@ -134,6 +170,7 @@ int main(int argc, char** argv)
                 if (!first) jump = std::max(jump, std::fabs(p.curl[q] - last[q]));
                 last[q] = p.curl[q];
                 side[q] = p.side[q];
+                bentBack |= foldsIn && q && p.curl[q] < want[q] - 0.001f;
                 // How deep the finger is still in something once the hand is moved out as asked.
                 V3 a = m.Point(r.At(q, 0, p.curl[q])) + p.push;
                 for (int s = 1; s < 4; ++s)
@@ -151,6 +188,7 @@ int main(int argc, char** argv)
         }
         printf("   biggest step %.3f a %.3f u move, deepest left in %.2f u\n", jump, std::fabs(to - from) / kN, deep);
         Check(jump < maxJump, "a finger jumps");
+        Check(!bentBack, "a finger bends back at a wall, against the others");
         Check(deep < (maxJump > 0.3f ? 0.35f : 0.12f), "a finger stays in the surface");
     };
     const float relaxed[5] = { 0.2f, 0.25f, 0.25f, 0.25f, 0.25f }, open[5]{}, fist[5] = { 1.f, 1.f, 1.f, 1.f, 1.f };
@@ -165,13 +203,13 @@ int main(int argc, char** argv)
     }
     {   // Fingertips straight into a wall.
         World w; w.b.push_back(slab(kn + f * 26.f, { 20.f, 60.f, 60.f }));
-        run("fingertips into a wall, open", w, open, f, 0.f, 5.5f, 0.2f);
+        run("fingertips into a wall, open", w, open, f, 0.f, 5.5f, 0.2f, true);
         w.fold = 0.15f;
-        run("fingertips into a light prop, open", w, open, f, 0.f, 5.5f, 0.2f);
+        run("fingertips into a light prop, open", w, open, f, 0.f, 5.5f, 0.2f, true);
     }
     {   // Along a table, over its edge.
         World w; w.b.push_back(slab(kn + n * 21.9f + f * -20.f, { 20.f, 60.f, 20.f }));
-        run("sliding back off a table's edge", w, relaxed, f, -4.f, 2.f, 0.35f);
+        run("sliding back off a table's edge", w, relaxed, f, -4.f, 2.f, 0.45f);   // it drops off the edge
     }
     {   // A pipe under the fingers, one finger beside a post.
         World w; w.b.push_back(slab(kn + n * 1.8f + f * 1.6f, { 0.5f, 30.f, 0.5f }));

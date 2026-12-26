@@ -80,6 +80,25 @@ bool FingerTouch::Show(bool physLeft, bool plain, float* curls, float seconds)
     return changed;
 }
 
+float FingerTouch::RestShare(bool physLeft, bool plain, float seconds, Rest& out)
+{
+    static float s_share[2], s_at[2] = { -1.f, -1.f };   // glove pass only
+    const int h = physLeft ? 0 : 1;
+    {
+        std::lock_guard<std::mutex> lock(g_Lock);
+        if (!g_Side[h].reach)
+            return s_share[h] = 0.f;
+        out = g_Side[h].reach->rest;
+    }
+    const float dt = seconds - s_at[h], step = dt / 0.12f;
+    s_at[h] = seconds;
+    if (dt < 0.f || dt > 0.5f)
+        s_share[h] = plain ? 1.f : 0.f;
+    else
+        s_share[h] = std::clamp(s_share[h] + (plain ? step : -step), 0.f, 1.f);
+    return s_share[h];
+}
+
 bool VR::HandShapeFromGlove(int hnd, const Vector& f, const Vector& r, const Vector& u, HandShape& out) const
 {
     std::shared_ptr<const Reach> reach;
@@ -99,6 +118,30 @@ bool VR::HandShapeFromGlove(int hnd, const Vector& f, const Vector& r, const Vec
         for (int k = 0; k < 3; ++k)
             joints[1 + 3 * a + k] = rel(reach->At(a, k, pose.curl[a]));
     return HandShapeFromJoints(joints, out);
+}
+
+void VR::FingersForPush(int hnd, const Vector& f, const Vector& r, const Vector& u, unsigned stiff, HandShape& at, HandShape& moved) const
+{
+    std::shared_ptr<const Reach> reach;
+    float lies[5], want[5];
+    {
+        std::lock_guard<std::mutex> lock(g_Lock);
+        const Side& s = g_Side[hnd];
+        reach = s.reach;
+        std::memcpy(lies, s.pose.curl, sizeof(lies));
+        std::memcpy(want, s.want, sizeof(want));
+    }
+    moved = at;
+    if (!reach)
+        return;
+    const auto rel = [&](const V3& p) { return f * p.x - r * p.y + u * p.z; };
+    for (int a = 0; a < 5; ++a)
+        for (int k = 1; k < 4 && !(stiff >> a & 1u); ++k)
+        {
+            const float half = reach->half[a] * 0.9f;   // on the surface they lie on, not in it
+            at.Add(rel(reach->At(a, k, lies[a])), half);
+            moved.Add(rel(reach->At(a, k, want[a])), half);
+        }
 }
 
 bool VR::FingersGiveWay(int hnd, HandShape& hand, unsigned& stiff) const

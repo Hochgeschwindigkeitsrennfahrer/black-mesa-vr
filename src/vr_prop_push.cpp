@@ -1041,7 +1041,7 @@ void VR::PushPropsWithShape(const WeaponSweepShape& shape, const Vector& pivot, 
 }
 
 void VR::PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& target, const HandShape& hand,
-    vr::ETrackedControllerRole role)
+    vr::ETrackedControllerRole role, const HandShape* moved)
 {
     if (key < 0 || key > 2)
         return;
@@ -1053,7 +1053,7 @@ void VR::PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& targ
     Vector v[HandShape::kMax];
     for (int i = 0; i < hand.n; ++i)
     {
-        const Vector now = target + hand.at[i], d = now - prev.at[i];
+        const Vector now = target + (moved ? moved->at[i] : hand.at[i]), d = now - prev.at[i];
         v[i] = had && m_PushDt > 0.f ? d * (1.f / m_PushDt) : Vector{};
         jumped |= d.Length() > kMaxStep || v[i].Length() > kMaxPartSpeed;
         prev.at[i] = now;

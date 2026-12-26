@@ -10,4 +10,6 @@ namespace FingerTouch
     // Glove pass: the fingers' curls, changed to how they lie. plain: nothing but the controller moves them now (else
     // whatever is left of it goes away). True when a curl was changed.
     bool Show(bool physLeft, bool plain, float* curls, float seconds);
+    // Glove pass: the resting pose of the glove on that hand (Rest) and how much of it shows: all for a plain hand, eased.
+    float RestShare(bool physLeft, bool plain, float seconds, Rest& out);
 }

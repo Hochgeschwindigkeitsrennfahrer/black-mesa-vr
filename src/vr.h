@@ -2485,8 +2485,9 @@ public:
     // target (inside the prop it stopped at). key 0 / 1 free hands, 2 the
     // grenade hand.
     struct HandShape;
+    // moved: the same parts for their speed, when the hand is not held as it is drawn (FingersForPush).
     void PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& target, const HandShape& hand,
-        vr::ETrackedControllerRole role);
+        vr::ETrackedControllerRole role, const HandShape* moved = nullptr);
     // The push at one contact: a part moving at v (world) meets prop ent at
     // contact; into = into the prop (inside: none, the part started in it);
     // depth = how far the controller is past the surface. claw: the claw is
@@ -2738,6 +2739,9 @@ public:
     bool HandShapeFromGlove(int hnd, const Vector& f, const Vector& r, const Vector& u, HandShape& out) const;
     // Fingers that lie on what the hand touches (vr_finger_touch_game.cpp, row "Fingers react to surfaces"). The boxes of the
     // fingers that give way go out of the hand's shape; stiff: those that do not (bits, thumb first). False: none does.
+    // ... and back in as they lie, for pushing props; moved: as the player holds them (how fast they go: a finger that folds
+    // back from a prop does not pull at it).
+    void FingersForPush(int hnd, const Vector& f, const Vector& r, const Vector& u, unsigned stiff, HandShape& at, HandShape& moved) const;
     bool FingersGiveWay(int hnd, HandShape& hand, unsigned& stiff) const;
     // ... then, with the hand's reference point at `at`: how they lie there. trace(from, to, lo, hi, tr): true = hit something.
     // Returns how far they move the hand (world); touching: a finger is bent by something.
