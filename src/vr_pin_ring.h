@@ -14,8 +14,11 @@ namespace PinRing
 {
     using MagPalm::Xf;
 
-    // The rod's way out, and the way after which it is out (MagReload: 2.5 since the grab).
-    inline constexpr float kOut = 2.5f;
+    // The rod's way until it is out: its inner end leaves the grenade at 0.65 (measured on both games' models). Then the hand has
+    // it, no longer the rod's line (user 2026-12-26: at 2.5 it was still held on the line in the air).
+    inline constexpr float kOut = 0.7f;
+    // It is stiff: it comes this much of the hand's way, so that the squeeze alone does not pull it (2.4 cm of hand).
+    inline constexpr float kGive = 0.5f;
     // A hand that pulls across the rod gets it out too, after this much more.
     inline constexpr float kAcross = 2.5f;
     inline constexpr float kSwingTime = 0.12f;
@@ -41,18 +44,17 @@ namespace PinRing
         return x;
     }
 
-    // The hand (rod's frame) against where it was at the grab: how far the rod is out, and how far that counts as pulled.
-    inline float Along(const float now[3], const float grab[3]) { return grab[1] - now[1]; }
+    // The hand (rod's frame) against where it was at the grab: how far the rod is out, and the pull (1: it is out).
     inline float Slide(const float now[3], const float grab[3])
     {
-        return (std::min)((std::max)(Along(now, grab), 0.f), kOut);
+        return (std::min)((std::max)((grab[1] - now[1]) * kGive, 0.f), kOut);
     }
     inline float Pull(const float now[3], const float grab[3])
     {
         float d = 0.f;
         for (int i = 0; i < 3; ++i)
             d += (now[i] - grab[i]) * (now[i] - grab[i]);
-        return (std::max)(Slide(now, grab), std::sqrt(d) - kAcross);
+        return (std::max)(Slide(now, grab), (std::sqrt(d) - kAcross) * kGive) / kOut;
     }
 
     // The rod slid out.

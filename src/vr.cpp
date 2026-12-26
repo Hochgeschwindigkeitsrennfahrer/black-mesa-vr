@@ -29885,7 +29885,7 @@ void VR::UpdateGrenadePin(uint32_t& buttons)
     case kPinHeld:
         if (!gripDown)
             s_state = kPinIn;
-        else if (g_PinPull.load() >= 2.5f)
+        else if (g_PinPull.load() >= 0.999f)
         {
             s_state = kPinPulledInHand;
             throwHint();

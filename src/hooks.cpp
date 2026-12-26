@@ -13057,7 +13057,7 @@ namespace
             // the hand took it, against the ring's own spot on the grenade).
             const Vector held = hand + s_grabOffset;
             if (st == MagReload::kPinHeld)
-                MagReload::g_PinPull.store((held - ringPos).Length() / (vmScale > 0.05f ? vmScale : 1.f));
+                MagReload::g_PinPull.store((held - ringPos).Length() / (2.5f * (vmScale > 0.05f ? vmScale : 1.f)));
             Vector target = held;
             static thread_local float s_toFingers = 0.f;
             static thread_local DWORD s_blendMs = 0;
