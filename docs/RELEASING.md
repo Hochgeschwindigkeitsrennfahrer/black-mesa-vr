@@ -18,6 +18,8 @@ everything is checked once against what actually ships:
 
 - **Switches turned off "for now"**: `git grep -n TODO` and the commit messages since the last tag; each one is either
   turned back on or a deliberate, noted decision.
+- **New player choices** (a setting players will really differ on, not every new row): on a setup wizard page
+  (`kWizRows`, `src/vr_settings_panel.cpp`) with an `ask` id, so existing players are offered it once too.
 - **Offsets** match the current game build: `Offset checks <dll>: N/N ok` for every module in `bmvr_log.txt`.
 - **`README.md`**: every feature, default, control, panel tab/section/row name and known issue matches the release.
   Remove what was dropped, add what is new.

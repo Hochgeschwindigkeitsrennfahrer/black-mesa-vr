@@ -815,6 +815,10 @@ namespace bmvr
     // First-start setup wizard finished or skipped (VrWelcomeSeen=true, written by the mod;
     // key from the welcome message it replaced, so existing players do not get it).
     extern bool g_VrWelcomeSeen;
+    // SetupSeen=pickup,doors,...: the setup choices this player was already asked (WizRow::ask
+    // ids, vr_settings_panel.cpp; written by the mod). Choices missing here are offered once to
+    // players who are past the setup. Ids, not a version number: branches merge in any order.
+    extern std::string g_SetupSeen;
     // Logs (and resets) the access-violation count since the last call.
     void LogFaultStats();
     // Hide HEV gloves and wrist HUD until the HEV suit is picked up. Bare
