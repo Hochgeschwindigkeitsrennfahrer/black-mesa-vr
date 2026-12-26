@@ -68,6 +68,8 @@ bool DrawPulledMag(void* ecx, void* state, const ModelRenderInfo_t& info, const 
             if (b != mag)
                 bones[b][r][3] = at[r];
     }
+    if (Hooks::m_VR)
+        Hooks::m_VR->NotePulledMagDrawn(info.entity_index, &bones[mag][0][0]);   // for its outline
     w.model = model;
     DrawWholeItem(ecx, state, info, w, bones);
     static bool s_told = false;

@@ -1260,6 +1260,9 @@ namespace
             // fast_normals are archived by the game and also set by its video menu; single_bump
             // reloads materials, the overrides (-1 = follow the video options) force a mat_reload
             // (minimal_mode_override mid-map broke the ground, 2026-11-30).
+            { "SOUND", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // User 2026-12-27: sounds are all left or all right. Off = the game's desktop speaker panning, to compare.
+            { "Sound mix for headphones", RowKind::Toggle, "HeadphoneMix", &bmvr::g_HeadphoneMix, nullptr, 0, 0, 0, nullptr },
             { "TERRAIN BLEND (GAME CVARS)", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "r_4way_minimal_mode", RowKind::Choice, "cvar:r_4way_minimal_mode", nullptr, &g_Eng4WayMinimal, 1.f, 0.f, 2.f, "0: full|1: cheap G-buffer|2: cheap both" },
             { "r_4way_force_single_bump", RowKind::Choice, "cvar:r_4way_force_single_bump", nullptr, &g_Eng4WaySingleBump, 1.f, 0.f, 1.f, "0: off|1: on" },

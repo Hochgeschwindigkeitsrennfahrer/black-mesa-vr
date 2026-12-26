@@ -44,6 +44,11 @@
 # 0 = off: all of them, at any distance.
 #WaterBubblesMaxM=90
 
+# Sounds are panned for headphones: a sound from the side is louder in the near
+# ear and softer in the other. false = as the game does it for two desktop
+# speakers: on a headset one ear hears nothing of sounds from the side.
+#HeadphoneMix=true
+
 # The screen copy shiny floors and wired glass sample (_rt_PowerOfTwoFB) as a
 # fraction of the eye size. At the engine's 1024x1024 the floor next to walls
 # and other floor types shows a blown-up copy of that edge: jagged junctions

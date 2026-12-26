@@ -53,6 +53,7 @@ namespace
         double openT = 0.0;      // its grip opened
         bool item = false;       // an item on its way to its place on the body (vr_pickup.cpp)
         bool atPlace = false;    // ... and there now
+        bool away = false;       // ... was not there since it was taken
         int held = -1;           // the hand it was in last time
         // Its hand's last places (tracking space) by the runtime's pose time, for the throw.
         static constexpr int kN = 32;
@@ -136,11 +137,63 @@ bool VR::TakeItemInHand(int h, int index)
         return false;
     S.n = 0;
     S.item = true;
-    S.atPlace = false;
+    S.atPlace = S.away = false;
     S.held = h;
     S.openT = S.passT = S.waitUntil = 0.0;
     S.tries = 0;
     Buzz(bmvr::haptics::Ev::Pickup, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+    return true;
+}
+
+bool VR::ItemInOtherHand(int h) const
+{
+    bool gunLeft = false;
+    M34 room;
+    PropBox box;
+    return m_Game && bmvr::StashOn() && S.item && !m_OnGun && SecondPropHand() == 1 - h && !(HeldGun(gunLeft) && gunLeft == (h == 0))
+        && ((h == 0) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon)
+        && HeavyHandRoom(h, room) && ServerPropBox(m_Game->ServerEntityByIndex(SecondNow().index), box)
+        && Gap(HeavyToWorld(room).Origin(), box) <= kGripReach;
+}
+
+// The gun in the hand has no magazine and the off hand brings one that came out of another gun or off the floor: from here
+// on it is one as from the pouch (user 2026-12-26: it had to be put away and taken out again). Its rounds go to the reserve,
+// which the reload takes from.
+bool VR::TakeHeldMagazineForGun()
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    const int h = bmvr::g_LeftHanded ? 1 : 0;
+    if (!m_Game || !m_Game->m_EngineClient || !bmvr::StashOn() || SecondPropHand() != h || !S.item || S.openT > 0.0
+        || !OffHandTrackingValid() || !GunHandPhysTrackingValid())
+        return false;
+    const int index = SecondNow().index;
+    if (!IsPulledMagazine(index))
+        return false;
+    // Hand to hand: before the magazine is at the well, where the reload's own rail takes it.
+    constexpr float kNearM = 0.35f;
+    const Vector body = BodyOrigin();
+    const float apart = (ControllerTrackingToWorld(body, OffHandPosAbs()) - ControllerTrackingToWorld(body, GunHandPhysPosAbs())).Length()
+        / (m_VRScale > 1.f ? m_VRScale : 39.37f);
+    if (!(apart < kNearM))
+        return false;
+    void* player = m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer());
+    void* mag = m_Game->ServerEntityByIndex(index);
+    if (!player || !mag)
+        return false;
+    const bool room = ItemWanted(index);
+    if (!room && !SendEntityInput(mag, "Kill", player))
+        return false;
+    m_MagInGunMs.store(GetTickCount(), std::memory_order_relaxed);
+    m_MagInGun.store(index, std::memory_order_release);
+    SecondCarryLetGo(player, nullptr, "for the gun");
+    if (room)
+        StashPutAway(h, index);
+    S.held = -1;
+    S.mute[h] = true;
+    // This squeeze is the reload's: it read the grip as open while the hand held a prop.
+    m_GripGrab[h] = false;
+    m_OffGripSpent.store(false, std::memory_order_relaxed);
+    Game::logMsg("Put away: magazine %d goes into the gun, hands %.0f cm apart%s", index, apart * 100.f, room ? "" : " (reserve full)");
     return true;
 }
 
@@ -214,7 +267,7 @@ void VR::UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&wa
 // What the hand itself is at (not what it only points at): an item, a prop it can carry or push, the prop in the other hand.
 bool VR::PropAtHand(int h)
 {
-    if (!m_Game || (bmvr::StashOn() && HandAtGunMagazine(h)) || HeldPropAtHand(h, kGripReach))
+    if (!m_Game || (bmvr::StashOn() && HandAtGunMagazine(h)) || HeldPropAtHand(h, kGripReach) || ItemInOtherHand(h))
         return m_Game != nullptr;
     M34 room;
     if (!HeavyHandRoom(h, room))
@@ -349,10 +402,26 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
         else if (S.item)
         {
             use[held] = false;   // never the game's own carry
-            const bool there = HandAtStashPlace(held, ItemStashPlace(SecondNow().index));
+            const int index = SecondNow().index;
+            const StashPlace place = ItemStashPlace(index);
+            const bool there = HandAtStashPlace(held, place);
             if (there && !S.atPlace)
                 Buzz(bmvr::haptics::Ev::Hover, held == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
             S.atPlace = there;
+            S.away = S.away || !there;
+            // Brought there it goes in by itself, as a magazine into a gun (user 2026-12-26). Not one picked up right there, nor
+            // one the player has no room for: those stay in the hand.
+            if (S.away && HandAtStashPlace(held, place, true) && ItemWanted(index))
+            {
+                void* player = m_Game->m_EngineClient ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
+                SecondCarryLetGo(player, nullptr, "put away by itself");
+                StashPutAway(held, index);
+                S.held = -1;
+                S.mute[held] = true;
+                // The grip is still closed, in the ammo pouch: no magazine for the gun out of the same squeeze.
+                if ((held == 0) != bmvr::g_LeftHanded)
+                    MagReload::g_SqueezeSpent.store(true, std::memory_order_relaxed);
+            }
         }
         else
         {
@@ -380,6 +449,20 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
     }
     else
         S.passT = 0.0;
+
+    // From hand to hand it stays an item (the game's own pickup took it: no pouch or chest after that, nor into the gun).
+    for (int h = 0; h < 2; ++h)
+        if (pressed[h] && !S.was[h] && !S.mute[h] && ItemInOtherHand(h))
+        {
+            const int index = SecondNow().index;
+            SecondCarryLetGo(m_Game->m_EngineClient ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr, nullptr,
+                "to the other hand");
+            S.held = -1;
+            if (TakeItemInHand(h, index))
+                use[h] = false;
+            S.mute[1 - h] = pressed[1 - h];
+            break;
+        }
 
     UpdateHeldGun(use, pressed, S.was);
     if (m_StashPull || m_StashWait)

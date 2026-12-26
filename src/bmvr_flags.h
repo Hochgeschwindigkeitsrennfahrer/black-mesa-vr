@@ -966,6 +966,9 @@ namespace bmvr
     extern float g_WaterReflectWorldAboveM;
     // WaterBubblesMaxM (metres, 0 = off): bubbles rising in water thin out from a third of this on; none are drawn beyond it.
     extern float g_WaterBubblesMaxM;
+    // HeadphoneMix: sounds are panned for headphones in VR. The game pans for two desktop speakers (what Windows
+    // and Proton report for most headsets): one ear gets nothing from 45 to 135 degrees off centre. false = as the game.
+    extern bool g_HeadphoneMix;
     // Screen-space quads (DrawScreenSpaceRectangle: underwater warp, post chain; lens flare layers) get an
     // identity model matrix around the draw. Both set identity view + projection but inherit the model
     // matrix; a leftover translation drew the warp / flares shifted for a whole launch (2026-11-17).

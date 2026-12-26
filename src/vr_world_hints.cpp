@@ -754,7 +754,7 @@ void VR::UpdateWorldHint()
             { "FLICK TO CLOSE" }, { "TILT UP TO DUMP" }, { "PRESS TRIGGER TO FIRE" }, { "MAGAZINES AT LEFT HIP" },
             { "SHELLS AT LEFT HIP" }, { "ROCKETS AT LEFT HIP" }, { "SPEED LOADERS AT LEFT HIP" },
             { "PRESS A TO EJECT MAGAZINE" }, { "HOLD TRIGGER, LET GO TO THROW" },
-            { "TOO HEAVY FOR ONE HAND", "PUT THE WEAPON AWAY, USE BOTH HANDS" }, { "LET GO AT LEFT HIP" }, { "LET GO AT YOUR CHEST" },
+            { "TOO HEAVY FOR ONE HAND", "PUT THE WEAPON AWAY, USE BOTH HANDS" }, { "PUT AWAY AT LEFT HIP" }, { "PUT AWAY AT YOUR CHEST" },
             { "PULL OUT THE MAGAZINE" },
         };
         if (test == kHintCount + 1)

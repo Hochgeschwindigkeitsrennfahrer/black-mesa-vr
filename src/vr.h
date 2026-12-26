@@ -1613,7 +1613,7 @@ public:
     // the palm, floating and jittering): LetGoPropIndex (0 = none, age since
     // the let-go), cleared by RefreshNearbyEntities once both hands are clear.
     bool IsCarriedPart(IHandleEntity* ent) const;
-    int LetGoPropIndex(int which, double& ageSec) const;   // which: 1 = the second prop's
+    int LetGoPropIndex(int which, double& ageSec) const;   // which: 1 = the second prop's, 2 = the lying gun's (HeldGun)
     void ClearLetGoProp(int index);
     // Invisible pivot / Use box of a lever the hands own (vr_valves.cpp): no wall for hands and guns.
     bool IsLeverBox(const void* clientEnt) const;
@@ -2608,6 +2608,7 @@ public:
         float bone[kBones][12]{};
         float nearness = 0.f;
         bool carry = false;         // a carriable prop (drawn still), not an item (pulses)
+        bool refused = false;       // an item the player has no room or need for now: red (user 2026-12-26: dark looked like a bug)
         DWORD sinceMs = 0;          // lit since (fade in)
         DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
     };
@@ -2629,11 +2630,17 @@ public:
     PickupFlight m_PickupFlight[2];           // written by the game thread under m_PickupMutex
     std::atomic<int> m_PickupFlightEnt[2]{};  // 0 = none
     // "Put items away by hand" (experiment, bmvr::StashOn; vr_pickup.cpp). An item is held as the second prop is
-    // (vr_second_prop.cpp); let go at its place on the body its own touch runs, anywhere else it drops.
+    // (vr_second_prop.cpp); brought to its place on the body its own touch runs, let go anywhere else it drops.
     enum class StashPlace { None, Pouch, Chest };
     StashPlace ItemStashPlace(int index) const;               // None = taken at once as before
-    bool HandAtStashPlace(int h, StashPlace place) const;     // h: 0 left, 1 right
+    bool HandAtStashPlace(int h, StashPlace place, bool well = false) const;   // h: 0 left, 1 right; well: 4 cm inside
+    bool ItemWanted(int index) const;                         // the player has room for it
     bool TakeItemInHand(int h, int index);
+    bool ItemInOtherHand(int h) const;                        // the item the other hand holds is at this one, which may take it
+    bool TakeHeldMagazineForGun();                            // the off hand has an MP5 magazine at the gun: it is the reload's now
+    bool MagazineWentInGun(int entityIndex) const;            // ... and its item is not drawn any more (any thread)
+    std::atomic<int> m_MagInGun{ 0 };
+    std::atomic<DWORD> m_MagInGunMs{ 0 };
     bool HandAtGunMagazine(int h) const;                      // of the gun in the other hand
     void UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&was)[2]);
     bool m_AtGunMag = false;
@@ -2665,9 +2672,11 @@ public:
         int rounds = 0, type = -1;
     };
     StashMag m_StashMags[8];
-    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; } m_PulledMags[8];   // MP5 magazines drawn and held as the gun's own
+    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; float drawn[12]{}; bool seen = false; } m_PulledMags[8];   // MP5 magazines drawn and held as the gun's own
     int m_PulledMagNext = 0;
     void NotePulledMag(int index, void* server);
+    void NotePulledMagDrawn(int index, const float bone[12]);  // where the gun's magazine is drawn for it (render thread)
+    bool PulledMagDrawn(int index, float bone[12]) const;      // false: drawn as the item itself
     int m_StashPull = 0, m_StashPullHand = 0;                 // asked for: that gun's magazine into that hand
     int m_StashWait = 0;                                      // the new magazine, to be taken as soon as it is there
     double m_StashPullT = 0.0;
@@ -2681,6 +2690,13 @@ public:
     void NoteEmptiedGun(int index, void* server);
     // False when the game would leave it lying now (full health, full ammo, switched off).
     bool PickupWouldTake(void* server, int touchOff) const;
+    // The gun in use has its magazine out and the game's reload has not paid for the next one yet (it waits for a round left
+    // in the chamber): the rounds it will take from the reserve count as room for ammo. As in the flat game, where Reload
+    // takes them at once (user 2026-12-26, crossbow: full reserve, no magazine picked up until the next one was in).
+    std::atomic<uint32_t> m_MagOutGun{ 0 };   // its handle, 0 = none (UpdateMagReload)
+    std::atomic<int> m_MagOutMax{ 0 };        // rounds in its magazine
+    int MagOutRounds(int type) const;
+    int AmmoRoomNow(void* player, int type) const;   // -1 = not known
     // Walking over it while the row says grabbing (Hooks::dPickupTouch).
     bool BlockWalkOverPickup(void* item, void* other) const;
     // Has the player left the spot where the map (a load, a teleport) put them? Maps lay the starting guns there.
@@ -2690,6 +2706,7 @@ public:
     bool m_PickupWalked = false;
     mutable std::mutex m_PickupMutex;
     PickupGlow m_PickupGlow[2];             // [0] off hand, [1] gun hand; under m_PickupMutex
+    int m_PickupRefused[2]{};               // pointed at, cannot be taken now; no target
     std::atomic<int> m_PickupTarget[2]{};   // entity index per hand ([0] off, [1] gun hand)
     std::atomic<bool> m_PickupTargetCarry[2]{};   // that target is a carriable prop
     // Taken with Use: that one is not lit again for a moment and its glow ends
@@ -2727,6 +2744,7 @@ public:
     static bool KitBox(void* serverEnt, PropBox& box);   // a health kit's own pose and box (its entity's say nothing)
     static bool ServerPropBox(void* serverEnt, PropBox& out);   // false: no physics prop (or a thrown grenade)
     bool IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const;
+    bool CarryPropInReach(int h, int index, const Vector& hand, bool lit) const;
     static constexpr int kUseCapsCarry = 0x10;
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but

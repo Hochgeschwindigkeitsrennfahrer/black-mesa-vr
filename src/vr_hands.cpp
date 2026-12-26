@@ -2685,15 +2685,27 @@ bool BmVrGloves::DrawForEye(
                     const float k = (now - g.offMs) / 180.f;
                     fade = (1.f - k) * (1.f - k);
                 }
-                if (fade <= 0.f || !g.model[0] || !m_Impl->LoadPickup(s, g.model))
+                // An MP5 magazine drawn as the gun's own: that one's shape, where it is drawn (user 2026-12-26: the
+                // outline was the ammo item's, much larger). Kept while it fades: the item can be gone by then.
+                static struct { int index = 0; float bone[12]{}; } s_mag[2];
+                if (float at[12]; g_Game->m_VR->PulledMagDrawn(g.index, at))
+                {
+                    s_mag[s].index = g.index;
+                    std::copy(std::begin(at), std::end(at), s_mag[s].bone);
+                }
+                else if (g.active)
+                    s_mag[s].index = 0;
+                const int magPart = ReloadGhost::kMp5Mag;
+                const bool asMag = g.index > 0 && s_mag[s].index == g.index && m_Impl->ghostLoaded[magPart];
+                if (fade <= 0.f || !g.model[0] || (!asMag && !m_Impl->LoadPickup(s, g.model)))
                     continue;
                 // Per bone: bone to world (as the game draws the item) x its
                 // poseToBone; without bones (or a one-joint mesh) the entity's
                 // model-to-world for every joint.
                 static_assert(VR::PickupGlow::kBones == BmHands::kPickupMaxBones, "pickup glow bones");
-                const VrHandMeshAsset& mesh = m_Impl->pickup[s];
+                const VrHandMeshAsset& mesh = asMag ? m_Impl->ghost[magPart] : m_Impl->pickup[s];
                 const size_t joints = mesh.jointNames.size();
-                const bool posed = g.bones > 0 && joints <= static_cast<size_t>(VR::PickupGlow::kBones)
+                const bool posed = !asMag && g.bones > 0 && joints <= static_cast<size_t>(VR::PickupGlow::kBones)
                     && mesh.inverseBindMatrices.size() == joints
                     && !(joints == 1 && mesh.jointNames[0] == BmHands::kPickupModelJoint);
                 std::vector<VrHandMatrixRows3x4> palette(joints);
@@ -2701,7 +2713,8 @@ bool BmVrGloves::DrawForEye(
                 {
                     if (!posed)
                     {
-                        std::copy(std::begin(g.world), std::end(g.world), palette[j].v.begin());
+                        const float* whole = asMag ? s_mag[s].bone : g.world;   // the magazine's mesh is in its bone's frame
+                        std::copy(whole, whole + 12, palette[j].v.begin());
                         continue;
                     }
                     const float* a = g.bone[j];
@@ -2719,21 +2732,22 @@ bool BmVrGloves::DrawForEye(
                 // Items: the breathing pulse only (glitch 0 = no flicker or glitch).
                 // Props: still, one fixed time (user 2026-12-13).
                 gp.time = g.carry ? 0.f : s_time;
+                gp.refused = g.refused;
                 gp.brightness = fade * std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f);
                 gp.nearness = g.nearness;
                 gp.worldUnitsPerCm = (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f;
                 gp.partUnitsPerCm = 39.37f * 0.01f;
                 for (int k = 0; k < 3; ++k)
                 {
-                    gp.axis[k] = m_Impl->pickupAxis[s][k];
-                    gp.axis2[k] = m_Impl->pickupAxis2[s][k];
+                    gp.axis[k] = asMag ? m_Impl->ghostAxis[magPart][k] : m_Impl->pickupAxis[s][k];
+                    gp.axis2[k] = asMag ? m_Impl->ghostAxis2[magPart][k] : m_Impl->pickupAxis2[s][k];
                 }
                 gp.occludedDim = 0.35f;
                 gp.scanlines = 0.f;   // outline and glow only (user 2026-12-13: lines over the item looked wrong)
                 gp.glitch = 0.f;
                 gp.fill = false;      // outline and glow only (user 2026-12-13)
                 std::string error;
-                if (!m_Impl->renderer.DrawGhost(device, VrHandRendererD3D9::kPickupMeshBase + s, m_Impl->pickup[s], palette,
+                if (!m_Impl->renderer.DrawGhost(device, asMag ? VrHandRendererD3D9::kGhostMeshBase + magPart : VrHandRendererD3D9::kPickupMeshBase + s, mesh, palette,
                         viewProj, eyeOrigin, gp, error))
                 {
                     static int s_fail;

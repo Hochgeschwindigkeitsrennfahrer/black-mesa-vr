@@ -1752,7 +1752,7 @@ bool VR::IsCarriedPart(IHandleEntity* ent) const
 
 int VR::LetGoPropIndex(int which, double& ageSec) const
 {
-    Shared& sh = which ? g_SharedT : g_Shared;
+    Shared& sh = which == 2 ? g_SharedG : which ? g_SharedT : g_Shared;
     std::lock_guard<std::mutex> lock(sh.lock);
     if (sh.letGoIndex <= 0 || !bmvr::g_LetGoPassesHands)
         return 0;

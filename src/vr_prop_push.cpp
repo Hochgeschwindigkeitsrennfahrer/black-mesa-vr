@@ -338,7 +338,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
         const float pickupScan = std::max(kPickupScanRadius, PickupReach() * 1.5f + 32.f);
         const int self = m_Game->m_EngineClient->GetLocalPlayer();
         const int hi = std::min(m_Game->m_ClientEntityList->GetHighestEntityIndex(), 8191);
-        const void* letGo[2] = { LetGoPropInHand(0), LetGoPropInHand(1) };
+        const void* letGo[3] = { LetGoPropInHand(0), LetGoPropInHand(1), LetGoPropInHand(2) };
         const void* second = SecondPropClientEntity();   // moved by its hand, no prop to push
         bool gunLeft = false;
         const int heldGun = HeldGun(gunLeft);            // nor this one
@@ -448,7 +448,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
                     m_PickupCands.push_back(c);
                 }
             }
-            if (propNear && f.phys > 0 && !f.grenade && ent != letGo[0] && ent != letGo[1])
+            if (propNear && f.phys > 0 && !f.grenade && ent != letGo[0] && ent != letGo[1] && ent != letGo[2])
             {
                 void* phys = nullptr;
                 if (!ReadAt(server, f.phys, phys) || !phys || !VrPhys::IsMoveable(phys))

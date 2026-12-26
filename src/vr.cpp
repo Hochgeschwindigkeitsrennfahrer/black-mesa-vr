@@ -30487,6 +30487,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         s_pulseReload = false;
         s_handsDoneWeapon = kWeaponNone;
         g_BoltGrab.store(false);
+        m_MagOutGun.store(0, std::memory_order_release);
     }
     // Glock and MP5 share their rounds. One put away without a new magazine gives
     // the game's hidden refill back to the reserve, else those rounds are missing
@@ -30660,6 +30661,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // same (user 2026-12-18: it went with the magazine).
     const bool chamberWithoutMag = def.boltBone && !def.tube && !def.singleShot
         && weapon != kWeaponRpg && weapon != kWeapon357;
+    m_MagOutMax.store(def.maxClip, std::memory_order_relaxed);
+    m_MagOutGun.store(chamberWithoutMag && (w.mag == kEmpty || w.mag == kInHand) ? activeHandle : 0, std::memory_order_release);
     // The seated magazine can be taken hold of and pulled out by hand (MP5,
     // Black Mesa crossbow: WeaponDef::tipSnapCm, the draw code's pull).
     const bool magPullable = def.tipSnapCm > 0.f && !def.singleShot;
@@ -30915,7 +30918,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
     const float grip = LeftSupportGripValue();
     const bool gripDown = grip > 0.6f;
     const bool gripEdge = gripDown && !s_gripWas;
-    const bool released = grip < 0.35f;
+    // A magazine off the floor may be held by the trigger alone.
+    static bool s_magOfHand = false;
+    if (w.mag != kInHand)
+        s_magOfHand = false;
+    const bool released = grip < 0.35f
+        && !(s_magOfHand && m_HandTrigger[GunHandIsLeft() ? 1 : 0].load(std::memory_order_acquire));
     // The same 0.4 s grace for the slide / handle / seated magazine: a
     // squeeze just before the hand reached it (two-hand grip: ApplyTwoHandWeaponAim).
     static DWORD s_gripEdgeMs = 0;
@@ -31660,6 +31668,15 @@ void VR::UpdateMagReload(uint32_t& buttons)
         Buzz(bmvr::haptics::Ev::BoltGrab, OffHandRole());
         Game::logMsg("Mag reload: %s bolt grabbed (chambered %d)", def.name, w.chambered ? 1 : 0);
     }
+    else if (weapon == kWeaponMp5 && w.mag == kEmpty && !boltGrab && TakeHeldMagazineForGun())
+    {
+        w.mag = kInHand;
+        s_magOfHand = true;
+        g_MagSlide.store(-1.f);
+        g_NearWell.store(false);
+        g_SqueezeSpent.store(true);
+        startGameReload(false);
+    }
     else if (w.mag == kEmpty && gripEdge && atLeftHip() && gameRounds == 0)
         outOfAmmo("magazine");
     else if (w.mag == kEmpty && gripEdge && atLeftHip())
@@ -32136,7 +32153,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // the reserve into its count; until the new magazine is seated the HUD
     // shows those rounds in the reserve (user 2026-11-19: the reserve dropped
     // the moment the gun ran dry).
-    const int kept = w.RoundsKept();
+    // The same for what was left in a magazine that is out (ejected, not lost): the next one is filled with it. It showed
+    // nowhere until then (user 2026-12-26, crossbow: 13 of 15). Not one pulled out by hand: those rounds are in the hand.
+    const bool shownInGun = roundWithoutMag && w.chambered && !w.parked;
+    const int kept = chamberWithoutMag && w.mag != kDry && !w.magPulled ? (shownInGun ? 1 : 0) : w.RoundsKept();
     g_DisplayReserveExtra.store(w.mag == kLoaded ? -seatAhead
         : kept >= 0 ? (std::max)(0, clip - kept) : 0);
     g_State.store(w.mag);

@@ -1127,6 +1127,11 @@ public:
     // slot 61, thiscall, ret 4) -> Host_SetAudioState: rep movsd 7 dwords into the
     // sound listener. The client calls it from CViewRender::SetUpView.
     static inline uint32_t kEngineSetAudioStateRva = 0xA78F0; // beta 27526170 (was 0xA78B0)
+    // engine.dll CAudioDeviceBase::SpatializeChannel(int* volumes, int master, const Vector& dir,
+    // float gain, float mono) (audio device vtable slot 11, thiscall, ret 0x14; disassembled
+    // 2026-12-27): direction of a sound -> its volume per ear (volumes[0] left, [1] right).
+    // Reads three flags of the device: +4 surround, +5 centre speaker, +6 headphones.
+    static inline uint32_t kEngineSpatializeChannelRva = 0x5CEB0; // beta 27526170 (stable 26768221 0x5CE80)
     // engine.dll Host_AllowQueuedMaterialSystem(bool), cdecl, returns the old value (disassembled
     // 2026-12-26, beta 27526170; stable 26768221 0x1BBDB0): material system AllowThreading. The
     // engine calls it with true when a map is fully loaded, except for a main menu background map

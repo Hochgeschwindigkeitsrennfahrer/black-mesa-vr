@@ -1436,8 +1436,9 @@ bool VrHandRendererD3D9::DrawGhost(
         // Azure Sheep: Calhoun blue, as their HUD); brightness = fade-in * setting.
         const bool blue = bmvr::UseBlueHud();
         const float a = std::clamp(params.brightness, 0.f, 3.f) * strength;
-        const float color[4] = { blue ? 0.18f : 1.0f, blue ? 0.60f : 0.58f, blue ? 1.0f : 0.07f, a };
-        const float hot[4] = { blue ? 0.72f : 1.0f, blue ? 0.92f : 0.88f, blue ? 1.0f : 0.50f, 
+        const bool red = params.refused;
+        const float color[4] = { red ? 1.0f : blue ? 0.18f : 1.0f, red ? 0.06f : blue ? 0.60f : 0.58f, red ? 0.04f : blue ? 1.0f : 0.07f, a };
+        const float hot[4] = { red ? 1.0f : blue ? 0.72f : 1.0f, red ? 0.35f : blue ? 0.92f : 0.88f, red ? 0.28f : blue ? 1.0f : 0.50f,
             std::clamp(params.scanlines, 0.f, 1.f) };
         const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params.time };
         const float p2[4] = { std::clamp(params.nearness, 0.f, 1.f),
