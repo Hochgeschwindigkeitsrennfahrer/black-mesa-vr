@@ -3,6 +3,13 @@
 #include <cstdint>
 struct IDirect3DTexture9;
 namespace hevr {
+struct Surface {
+    float tint[3]={0,0,0};
+    float boost=0, exponent=16;
+};
+inline thread_local Surface surface;
+inline thread_local float bodyOpacity=1.f;
+inline constexpr bool bodyMaterialEffects=false;
 struct Coating {
     std::atomic<uint64_t> stamp{0};
     void hit(int type,uint64_t ms){if(type>=0&&type<3)stamp.store(ms*4+type+1);}

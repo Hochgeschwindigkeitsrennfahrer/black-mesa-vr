@@ -15,3 +15,7 @@ if [[ "${HEVR_SANITIZE:-1}" == 1 ]]; then common+=(-fsanitize=address,undefined 
 cp src/hevr_render.{cpp,h} "$d/"
 "$cxx" -Itools/tests/hevr_mock -I"$d" "${common[@]}" "$d/hevr_render.cpp" tools/tests/hevr_renderer_contract_test.cpp -o "$d/mock"
 "$d/mock" "$d/stock"
+if [[ -n "${HEVR_MDL_DIR:-}" ]]; then
+    "$cxx" "${common[@]}" tools/tests/hevr_stock_motion_test.cpp -o "$d/stock-test"
+    "$d/stock-test" "$HEVR_MDL_DIR"/{bmdm_male_anims,mp_scientist,hev_gordon,mp_scientist_hev}.mdl
+fi

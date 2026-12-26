@@ -5,9 +5,12 @@
 #include "hevr_legacy_walk.h"
 #include "vr_hand_renderer_d3d9.h"
 #include "vector.h"
+struct IDirect3DBaseTexture9;
 namespace hevr {
 // Render-thread-owned. No shared-memory tracker, no new game hooks.
 class NativeBody {
+    CrouchVisual visual_{};
+    std::vector<VrHandMatrixRows3x4> legPalette_;
     // 0 = no suit, 1 = Gordon's suit first, 2 = the multiplayer suit first (HevrSuitModel)
     static int slot(const Input& input){return input.suit?1+(input.suitModel?1:0):0;}
     Body body_[3];int status_[3]{};
@@ -38,6 +41,6 @@ public:
     void deviceLost();
     void warmup(IDirect3DDevice9* device,const Input& input);
     void draw(IDirect3DDevice9* device,int eye,const Input& input,bool sceneDepth,
-        const VrHandMatrix4& viewProjection,const Vector& eyeOrigin,const Vector& light,float exposure);
+        const VrHandMatrix4& viewProjection,const Vector& eyeOrigin,const Vector& light,float exposure,IDirect3DBaseTexture9* cube=nullptr);
 };
 }

@@ -314,6 +314,7 @@ namespace bmvr
     extern bool g_HevrTiptoe;
     extern bool g_HevrNeutral;
     extern bool g_HevrStains;
+    extern bool g_HevrGibs, g_HevrGibDiagnostics;
     extern bool g_HevrAdaptiveReach, g_HevrShowChestInAir, g_HevrRefineBend;
     extern bool g_HevrLegacyWalking, g_HevrLegacyCrouch, g_HevrRequireEngineWalking;
     extern bool g_HevrNativeBody; // experimental, restart required

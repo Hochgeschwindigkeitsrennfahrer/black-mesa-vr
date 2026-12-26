@@ -1401,6 +1401,8 @@ public:
         bool active = false;      // head below the threshold (holds IN_DUCK)
         bool otherDuck = false;   // stick/button crouch this tick
         bool owned = false;       // the duck is ours: compensate the view
+        bool duckEyeLearned = false;
+        float duckEye = 28.f; // Source fallback, refined from observed duck eye
         float standEye = 64.f;    // eye above the origin standing (learnt)
         float offset = 0.f;       // last offset sent
         ULONGLONG lastMs = 0;

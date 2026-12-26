@@ -1309,9 +1309,11 @@ namespace
             { "HEVR: hide chest when crouched", RowKind::Toggle, "HevrChestClearance", &bmvr::g_HevrChestClearance, nullptr, 0, 0, 0, nullptr },
             { "HEVR: chest in the air", RowKind::Toggle, "HevrShowChestInAir", &bmvr::g_HevrShowChestInAir, nullptr, 0, 0, 0, nullptr },
             { "HEVR: the game's walk animation", RowKind::Toggle, "HevrLegacyWalking", &bmvr::g_HevrLegacyWalking, nullptr, 0, 0, 0, nullptr },
-            { "HEVR: walk file VR/HEVR87.bin", RowKind::Toggle, "HevrBank", &bmvr::g_HevrBank, nullptr, 0, 0, 0, nullptr },
-            { "HEVR: tiptoe (walk file)", RowKind::Toggle, "HevrTiptoe", &bmvr::g_HevrTiptoe, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: native stock motion", RowKind::Toggle, "HevrBank", &bmvr::g_HevrBank, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: tiptoe (stock motion)", RowKind::Toggle, "HevrTiptoe", &bmvr::g_HevrTiptoe, nullptr, 0, 0, 0, nullptr },
             { "HEVR: blood and acid stains", RowKind::Toggle, "HevrStains", &bmvr::g_HevrStains, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: death gibs (factory pending)", RowKind::Toggle, "HevrGibs", &bmvr::g_HevrGibs, nullptr, 0, 0, 0, nullptr },
+            { "HEVR: gib diagnostics", RowKind::Toggle, "HevrGibDiagnostics", &bmvr::g_HevrGibDiagnostics, nullptr, 0, 0, 0, nullptr },
             // Report 2026-12-06 (roomscale sluggish/nauseating vs HL2VR): off = old follow.
             { "ROOMSCALE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Body keeps up, view held only at walls", RowKind::Toggle, nullptr, &bmvr::g_RoomscaleKeepUp, nullptr, 0, 0, 0, nullptr },
