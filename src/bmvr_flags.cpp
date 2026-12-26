@@ -509,6 +509,7 @@ namespace bmvr
     bool g_SprintToggle = true;
     bool g_VrSettingsPause = true;
     bool g_VrWelcomeSeen = false;
+    std::string g_SetupSeen;
     bool g_HideHandsWithoutSuit = true;
     bool g_ScopeUsesHmdAim = true;
     float g_ScopeZoomFovScale = 0.28f;
@@ -1610,6 +1611,8 @@ namespace bmvr
                 g_VrSettingsPause = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWelcomeSeen") == 0)
                 g_VrWelcomeSeen = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SetupSeen") == 0)
+                g_SetupSeen = val;
             else if (std::strcmp(n, "VrShootFromMuzzle") == 0)
                 g_VrShootFromMuzzle = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ShoulderGestures") == 0)

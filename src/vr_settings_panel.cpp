@@ -2842,18 +2842,24 @@ namespace
     // of its own, plus big choice cards and Back / Skip / Next. Clicks on rows
     // take the normal path, so a page and its tab cannot disagree.
     // Order (user 2026-12-22): comfort first, then how to play, then what the buttons and body spots do.
-    enum WizPage { kWizWelcome, kWizComfort, kWizMovement, kWizGuns, kWizControls, kWizGestures, kWizReady, kWizPages };
+    // kWizNew.. are not setup steps: the choices added since an existing player's setup (OpenNewChoices).
+    enum WizPage { kWizWelcome, kWizComfort, kWizMovement, kWizGuns, kWizHands, kWizControls, kWizGestures, kWizReady, kWizSteps,
+        kWizNew = kWizSteps, kWizPages = kWizNew + 3 };
     static_assert(kWizGuns == 3, "WizNeedsGunPick");
-    const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "COMFORT", "MOVEMENT", "GUNS AND ITEMS", "CONTROLS", "GESTURES", "READY" };
+    const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "COMFORT", "MOVEMENT", "GUNS AND HUD", "USING YOUR HANDS", "CONTROLS", "GESTURES", "READY",
+        "NEW IN BLACK MESA VR", "NEW IN BLACK MESA VR", "NEW IN BLACK MESA VR" };
+    const char* const kWizNewIntro = "These choices were added since you set up the mod. They show how it plays now:\nchange what you like, or leave them. You find them all in the VR menu later.";
     const char* const kWizIntro[kWizPages] = {
         nullptr,   // WizIntro: names the pointing hand
         "Get comfortable. Not sure about one? The settings shown now are fine for most players.",
         "How do you want to turn and walk?",
         "How much of handling a gun do you want to do yourself?",
+        "Reach out and use things yourself, or keep the Use button for them. Both: either one works.",
         "These are your buttons. Click a line in a card to change what it does, or pick another preset.",
         "Spots on your body: bring a hand to one and squeeze the grip. A spot lights up here while your hand is in it.\n"
         "Click a line to change what it does. Spot in the wrong place? Hold the grip in it and move it.",
         "You are all set. Good to know:",
+        kWizNewIntro, kWizNewIntro, kWizNewIntro,
     };
     // The pointer is on the gun hand, so it changes sides with the first choice.
     const char* WizIntro(int page)
@@ -2864,7 +2870,10 @@ namespace
             ? "A few quick choices first. Aim at one with your left controller and pull the trigger to pick it.\nWhich hand do you want to shoot with?"
             : "A few quick choices first. Aim at one with your right controller and pull the trigger to pick it.\nWhich hand do you want to shoot with?";
     }
-    struct WizRow { int page; const char* id; const char* help; };   // id = config key, or label of a row without one
+    // id = config key, or label of a row without one. ask = also offer it, once, to players who did the
+    // setup before it existed (config SetupSeen): give every new choice players will differ on a short id,
+    // no ',' in it. Never reuse or rename an id; a new id on a reworked choice asks everyone again.
+    struct WizRow { int page; const char* id; const char* help; const char* ask = nullptr; };
     const WizRow kWizRows[] = {
         { kWizMovement, "SnapTurnAngle", "Snap turning: how far one flick turns you." },
         { kWizMovement, "TurnSpeed", "Smooth turning: how fast the stick turns you." },
@@ -2875,7 +2884,13 @@ namespace
         { kWizComfort, "FollowScriptedCamera", "On: cutscenes that move the camera move your view too.\nTry off if those scenes feel bad." },
         { kWizComfort, "MenuRoomFront", "On: the main and pause menu open at the front of\nyour play area. Off: they open where you are looking." },
         { kWizGuns, "AimMarker", "Shows where your gun points. Each style above sets its own;\nchange it here if you like." },
-        { kWizGuns, "PickupMode", "Grabbing: point a free hand at an item until it glows, press\nUse and it flies to you. Both: walking over it works too." },
+        { kWizGuns, "HUD style", "Where health and ammo are shown. Wrists: health and ammo\nare on the inside of your wrists.", "hudstyle" },
+        { kWizHands, "PickupMode", "Grabbing: point a free hand at an item until it glows, press\nUse and it flies to you. Both: walking over it works too.", "pickup" },
+        { kWizHands, "DoorsBy", "By hand: grip a door handle, push it down and\nswing the door.", "doors" },
+        { kWizHands, "LeversBy", "By hand: grip a lever and pull it.", "levers" },
+        { kWizHands, "ValvesBy", "By hand: grip a valve wheel and turn it.", "valves" },
+        { kWizHands, "ButtonsBy", "By hand: push buttons with your index finger.", "buttons" },
+        { kWizHands, "LaddersBy", "By hand: grip the rungs and climb.\nStick: climb with the stick, as in a flat game.", "ladders" },
         { kWizControls, "Preset", "Ready-made button layouts." },
     };
     // Choice cards; `lines` split at '\n'.
@@ -2914,6 +2929,44 @@ namespace
             }
         return -1;
     }
+    // The rows of kWizNew..: kWizRows indices, kNewPerPage a page. Filled by OpenNewChoices on the
+    // game thread while the panel is closed.
+    constexpr int kNewPerPage = 6;
+    std::vector<int> g_NewRows;
+    int g_NewGen = 0;
+    int NewPages() { return (static_cast<int>(g_NewRows.size()) + kNewPerPage - 1) / kNewPerPage; }
+    // The last page of the run `page` is in (setup steps, or the new choices).
+    int WizLastPage(int page) { return page >= kWizNew ? kWizNew + NewPages() - 1 : kWizSteps - 1; }
+    int WizFirstPage(int page) { return page >= kWizNew ? kWizNew : 0; }
+    std::vector<const WizRow*> WizPageRows(int page)
+    {
+        std::vector<const WizRow*> out;
+        if (page < kWizNew)
+        {
+            for (const WizRow& w : kWizRows)
+                if (w.page == page)
+                    out.push_back(&w);
+            return out;
+        }
+        const size_t from = static_cast<size_t>(page - kWizNew) * kNewPerPage;
+        for (size_t i = from; i < g_NewRows.size() && i < from + kNewPerPage; ++i)
+            out.push_back(&kWizRows[g_NewRows[i]]);
+        return out;
+    }
+    bool SetupAsked(const char* ask) { return ("," + bmvr::g_SetupSeen + ",").find("," + std::string(ask) + ",") != std::string::npos; }
+    // Adds ids to SetupSeen; ids this build does not know (a newer build's) stay.
+    void MarkSetupAsked(const std::vector<const char*>& ids)
+    {
+        std::string s = bmvr::g_SetupSeen;
+        for (const char* id : ids)
+            if (!SetupAsked(id))
+                s += (s.empty() ? "" : ",") + std::string(id);
+        if (s == bmvr::g_SetupSeen)
+            return;
+        bmvr::g_SetupSeen = s;
+        const bool ok = WriteConfigValues({ { "SetupSeen", s } }, {});
+        Game::logMsg("Setup wizard: SetupSeen=%s saved (%s)", s.c_str(), ok ? "ok" : "FAILED");
+    }
     // Card `i`'s choice is the one set now.
     bool WizCardOn(int i)
     {
@@ -2935,8 +2988,8 @@ namespace
     const Layout& WizLayout(int page, int want)
     {
         static Layout s_l[kWizPages];
-        static int s_for = -1;
-        if (s_for == want)
+        static int s_for = -1, s_newFor = -1;
+        if (s_for == want && s_newFor == g_NewGen)
             return s_l[page];
         const auto& rows = Rows();
         const int n = static_cast<int>(rows.size());
@@ -2949,9 +3002,9 @@ namespace
             for (std::vector<int>* v : { &l.col, &l.top, &l.x0, &l.x1, &l.folded })
                 v->assign(n, 0);
             int y = WizRowsY(p);
-            for (const WizRow& w : kWizRows)
+            for (const WizRow* w : WizPageRows(p))
             {
-                const int i = w.page == p ? WizFindRow(w.id) : -1;
+                const int i = WizFindRow(w->id);
                 if (i < 0)
                     continue;
                 l.tab[i] = 0;
@@ -3000,6 +3053,7 @@ namespace
             l.bottom = l.closeTop + kWizNavH + 8;
         }
         s_for = want;
+        s_newFor = g_NewGen;
         return s_l[page];
     }
 
@@ -3266,9 +3320,9 @@ namespace
             return RECT{ x, kWizCardY, x + w, kWizCardY + kWizCardH };
         }
         const int y0 = GetLayout().closeTop, y1 = y0 + kWizNavH;
-        if (e == kWizBack && page > 0)
+        if (e == kWizBack && page > WizFirstPage(page))
             return RECT{ 40, y0, 440, y1 };
-        if (e == kWizSkip && page < kWizPages - 1)
+        if (e == kWizSkip && (page >= kWizNew || page < WizLastPage(page)))
             return RECT{ kTexW / 2 - 200, y0, kTexW / 2 + 200, y1 };
         if (e == kWizNext)
             return RECT{ kTexW - 540, y0, kTexW - 40, y1 };
@@ -3276,8 +3330,8 @@ namespace
     }
     const char* WizElemName(int page, int e)
     {
-        return e == kWizBack ? "Back" : e == kWizSkip ? "Skip setup"
-            : e == kWizNext ? (page == kWizPages - 1 ? "Start playing" : "Next") : kWizCards[e - kWizElem].title;
+        return e == kWizBack ? "Back" : e == kWizSkip ? (page >= kWizNew ? "Run full setup" : "Skip setup")
+            : e == kWizNext ? (page < WizLastPage(page) ? "Next" : page >= kWizNew ? "Done" : "Start playing") : kWizCards[e - kWizElem].title;
     }
     // Elements of `page` for which fn(id, rect) is true; -1 = none.
     template <class F> int WizElemFind(int page, F fn)
@@ -4401,15 +4455,17 @@ namespace
             }
         };
         char step[32]{};
-        _snprintf(step, sizeof(step) - 1, "Step %d of %d", page + 1, static_cast<int>(kWizPages));
-        c.text(step, c.w - 440, 10, c.w - 40, kHeaderPx - 10, kDim, 34, false, DT_RIGHT);
+        const int first = WizFirstPage(page), steps = WizLastPage(page) - first + 1;
+        _snprintf(step, sizeof(step) - 1, page >= kWizNew ? "Page %d of %d" : "Step %d of %d", page - first + 1, steps);
+        if (steps > 1)
+            c.text(step, c.w - 440, 10, c.w - 40, kHeaderPx - 10, kDim, 34, false, DT_RIGHT);
         lines(WizIntro(page), 40, c.w - 40, kWizIntroY + 52, 46, 36, false, kText, DT_LEFT);
         const auto& rows = Rows();
-        for (const WizRow& w : kWizRows)
+        for (const WizRow* w : WizPageRows(page))
         {
-            const int i = w.page == page ? WizFindRow(w.id) : -1;
+            const int i = WizFindRow(w->id);
             if (i >= 0)
-                lines(w.help, kColW + 20, c.w - 40, RowTop(i) + RowHeight(rows[i]) / 2, 38, 30, false,
+                lines(w->help, kColW + 20, c.w - 40, RowTop(i) + RowHeight(rows[i]) / 2, 38, 30, false,
                     RowDisabled(rows[i]) ? kDim : kText, DT_LEFT);
         }
         WizElemFind(page, [&](int e, const RECT& r) {
@@ -5385,7 +5441,7 @@ static void GunHandChanged()
 
 void VR::WelcomeStep(bool paused)
 {
-    if (bmvr::g_VrWelcomeSeen || !WelcomeWritesAllowed())
+    if (!WelcomeWritesAllowed())
         return;
     const DWORD now = GetTickCount();
     if (m_WelcomeTriedThisMap || !m_IsVREnabled || !m_GameplayEligible || m_VrPhase != VrPhase::Gameplay
@@ -5403,20 +5459,62 @@ void VR::WelcomeStep(bool paused)
     if (now - m_WelcomeGameplaySinceMs < 250)
         return;
     m_WelcomeTriedThisMap = true;
-    OpenSetupWizard("first start");
+    if (bmvr::g_VrWelcomeSeen)
+        OpenNewChoices();
+    else
+        OpenSetupWizard("first start");
+}
+
+// The choices this player was not asked yet (WizRow::ask), without the rest of the setup.
+// False = nothing to ask.
+bool VR::OpenNewChoices()
+{
+    g_NewRows.clear();
+    std::vector<const char*> found;
+    std::string names;
+    for (int k = 0; k < static_cast<int>(std::size(kWizRows)); ++k)
+    {
+        const WizRow& w = kWizRows[k];
+        if (!w.ask || SetupAsked(w.ask))
+            continue;
+        const int i = WizFindRow(w.id);
+        if (i < 0)
+            continue;
+        // Changed already: the player found it without us.
+        if (RowChanged(Rows()[i]))
+            found.push_back(w.ask);
+        else if (static_cast<int>(g_NewRows.size()) < kNewPerPage * (kWizPages - kWizNew))   // the rest next time
+        {
+            g_NewRows.push_back(k);
+            names += (names.empty() ? "" : ",") + std::string(w.ask);
+        }
+    }
+    MarkSetupAsked(found);
+    if (g_NewRows.empty())
+        return false;
+    ++g_NewGen;
+    OpenWizardAt(kWizNew);
+    Game::logMsg("New choices opened (%s, map %s)", names.c_str(), m_CurrentMapName.c_str());
+    return true;
 }
 
 void VR::OpenSetupWizard(const char* why)
+{
+    g_WizGunPicked = false;
+    if (const StyleSet* s = FindStyleSet("gunplay"))
+        g_WizOwnStyle = StyleIndex(*s) != s->def || !s->custom->empty();
+    OpenWizardAt(0);
+    Game::logMsg("Setup wizard opened (%s, map %s)", why, m_CurrentMapName.c_str());
+}
+
+void VR::OpenWizardAt(int page)
 {
     const bool wasOpen = m_SettingsOpen;
     if (wasOpen)
         SaveSettingsPanel();
     g_PickerRow = -1;
-    g_WizGunPicked = false;
-    if (const StyleSet* s = FindStyleSet("gunplay"))
-        g_WizOwnStyle = StyleIndex(*s) != s->def || !s->custom->empty();
-    WizLayout(0, LayoutWant());   // built before the render thread can see the page
-    g_Wiz = 0;
+    WizLayout(page, LayoutWant());   // built before the render thread can see the page
+    g_Wiz = page;
     if (wasOpen)
         LatchSettingsPanel();   // another height than the tab it was opened from
     else
@@ -5431,7 +5529,6 @@ void VR::OpenSetupWizard(const char* why)
     m_SettingsHover = -1;
     m_SettingsHoverZone = -1;
     m_SettingsDirty = true;
-    Game::logMsg("Setup wizard opened (%s, map %s)", why, m_CurrentMapName.c_str());
 }
 
 // Next / Back: saves what changed, so an interrupted setup keeps its choices.
@@ -5485,7 +5582,7 @@ void VR::ShowSetupWizardPage(int page)
     m_SettingsHover = -1;
     m_SettingsHoverZone = -1;
     m_SettingsDirty = true;
-    Game::logMsg("Setup wizard: page %d/%d (%s)", page + 1, static_cast<int>(kWizPages), kWizTitle[page]);
+    Game::logMsg("Setup wizard: page %d/%d (%s)", page - WizFirstPage(page) + 1, WizLastPage(page) - WizFirstPage(page) + 1, kWizTitle[page]);
 }
 
 void VR::ClickSetupWizard(int elem)
@@ -5499,7 +5596,12 @@ void VR::ClickSetupWizard(int elem)
         ShowSetupWizardPage(page - 1);
         return;
     }
-    if (elem == kWizNext && page < kWizPages - 1)
+    if (elem == kWizSkip && page >= kWizNew)
+    {
+        OpenSetupWizard("new choices");   // finishing or skipping it covers these too
+        return;
+    }
+    if (elem == kWizNext && page < WizLastPage(page))
     {
         ShowSetupWizardPage(page + 1);
         return;
@@ -5514,11 +5616,20 @@ void VR::ClickSetupWizard(int elem)
             const bool ok = WriteConfigValues({ { "VrWelcomeSeen", "true" } }, {});
             Game::logMsg("Setup wizard: VrWelcomeSeen saved (%s)", ok ? "ok" : "FAILED");
         }
+        if (WelcomeWritesAllowed())
+        {
+            // The setup covers every choice; the new-choices pages only the ones they showed.
+            std::vector<const char*> asked;
+            for (int k = 0; k < static_cast<int>(std::size(kWizRows)); ++k)
+                if (kWizRows[k].ask && (page < kWizNew || std::find(g_NewRows.begin(), g_NewRows.end(), k) != g_NewRows.end()))
+                    asked.push_back(kWizRows[k].ask);
+            MarkSetupAsked(asked);
+        }
         const char* label = nullptr;
         int hand = 0;
         bool hold = false;
         const bool bound = FindBoundButton(bmvr::BindAction::VrSettings, true, label, hand, hold) && label;
-        CloseSettingsPanel(elem == kWizSkip ? "setup skipped" : "setup done");
+        CloseSettingsPanel(page >= kWizNew ? "new choices done" : elem == kWizSkip ? "setup skipped" : "setup done");
         if (elem == kWizSkip && bound)
         {
             char text[96]{};
@@ -6065,7 +6176,7 @@ void VR::UpdateSettingsPanel()
     }
     if (backEdge && g_Wiz >= 0)
     {
-        if (g_Wiz > 0)
+        if (g_Wiz > WizFirstPage(g_Wiz))
             ShowSetupWizardPage(g_Wiz - 1);
         return;
     }

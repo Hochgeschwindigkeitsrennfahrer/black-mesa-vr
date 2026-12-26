@@ -3178,9 +3178,12 @@ public:
     void SaveSettingsPanel();
     // First start: once per map until it was finished or skipped, the VR panel
     // opens as a setup wizard (WelcomeStep, vr_settings_panel.cpp). General >
-    // "Run setup again" opens it later.
+    // "Run setup again" opens it later. Players past the setup get only the choices
+    // added since (OpenNewChoices), once.
     void WelcomeStep(bool paused);
     void OpenSetupWizard(const char* why);
+    bool OpenNewChoices();
+    void OpenWizardAt(int page);
     void ShowSetupWizardPage(int page);
     void ClickSetupWizard(int elem);
     bool m_WelcomeTriedThisMap = false;
