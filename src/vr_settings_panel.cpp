@@ -5444,7 +5444,7 @@ void VR::WelcomeStep(bool paused)
     if (!WelcomeWritesAllowed())
         return;
     const DWORD now = GetTickCount();
-    if (m_WelcomeTriedThisMap || !m_IsVREnabled || !m_GameplayEligible || m_VrPhase != VrPhase::Gameplay
+    if (m_WelcomeTriedThisMap || !m_IsVREnabled || !m_GameplayEligible || m_MenuWorld || m_VrPhase != VrPhase::Gameplay
         || IsMenuUp() || m_SettingsOpen || m_WeaponMenuOpen || paused)
     {
         m_WelcomeGameplaySinceMs = 0;
