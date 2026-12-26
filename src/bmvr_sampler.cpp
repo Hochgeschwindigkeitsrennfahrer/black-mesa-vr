@@ -542,7 +542,7 @@ namespace bmvr::sampler
                 for (auto& kv : a.leaf)
                     rows.push_back({ kv.second, kv.first });
                 std::sort(rows.rbegin(), rows.rend());
-                for (size_t i = 0; i < rows.size() && i < 40; ++i)
+                for (size_t i = 0; i < rows.size() && i < 4000; ++i)
                     Game::logMsg("cpu sample %s leaf %5.2f%% %s+0x%X", kName[t], 100.0 * rows[i].first / a.samples,
                         rows[i].second.first >= 0 ? g_Mods[rows[i].second.first].name : "?", rows[i].second.second);
                 {

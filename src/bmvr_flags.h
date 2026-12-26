@@ -263,6 +263,10 @@ namespace bmvr
     // render call (light, atlas slot, flags) matches one the first eye made in this stereo
     // pair (same frame, same content). Saves engine CPU (shadow views) and GPU.
     extern bool g_ShadowsOncePerFrame;
+    // SunShadowsOncePerFrame: the sun's shadow maps are drawn by the first eye only, for the point between the eyes.
+    extern bool g_SunShadowsOncePerFrame;
+    // DeviceLockBias: the render thread takes the d3d9 device lock without a locked instruction (sync_recursive.h).
+    extern bool g_DeviceLockBias;
     extern bool g_DepthRt32;  // scene depth the lights read: 32-bit float instead of the game's 16-bit
     // Bumped once per stereo pair on the main thread (dRenderView), before the first eye.
     extern int g_StereoPairSeq;
@@ -955,6 +959,8 @@ namespace bmvr
     // WaterReflectWorldAboveM (metres, 0 = off): from this high above a water surface its reflection draws the
     // world only, as r_waterforcereflectentities 0 would; closer by nothing changes. The game's cvar is only read.
     extern float g_WaterReflectWorldAboveM;
+    // WaterBubblesMaxM (metres, 0 = off): bubbles rising in water thin out from 30 m on; none are drawn beyond this.
+    extern float g_WaterBubblesMaxM;
     // Screen-space quads (DrawScreenSpaceRectangle: underwater warp, post chain; lens flare layers) get an
     // identity model matrix around the draw. Both set identity view + projection but inherit the model
     // matrix; a leftover translation drew the warp / flares shifted for a whole launch (2026-11-17).

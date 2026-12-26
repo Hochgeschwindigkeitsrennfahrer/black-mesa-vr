@@ -111,6 +111,7 @@ namespace dxvk {
           HWND     hDestWindowOverride,
     const RGNDATA* pDirtyRegion,
           DWORD    dwFlags) {
+    m_parent->BmvrLockBiasTick();
     D3D9DeviceLock lock = m_parent->LockDevice();
 
     m_parent->BmvrPayCopyDebt("present");

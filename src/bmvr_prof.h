@@ -15,6 +15,7 @@
 namespace bmvr
 {
     extern bool g_PerfLog;
+    extern bool g_DeviceLockBias;
     namespace prof
     {
         struct Site
@@ -35,6 +36,8 @@ namespace bmvr
         // 1 exclusive, 2 Source frame ownership, +3 = draining in-flight calls.
         void LockWait(int kind, long long ticks, uint32_t ownerTid);
         void LockHold(int kind, long long ticks);
+        // DeviceLockBias, once per 1000 Presents: locks by other threads, and how often it was paused for them.
+        void NoteLockBias(uint32_t frames, uint32_t foreign, uint32_t pauses);
         void PushSite(int id);
         // Outermost / innermost active BMVR_PROF site of this thread (-1 none)
         // and a site's name.

@@ -1226,6 +1226,8 @@ namespace dxvk {
       return m_multithread.BeginSourceFrameOwnership();
     }
 
+    void BmvrLockBiasTick() { m_multithread.BiasTick(); }
+
     bool EndSourceFrameOwnership() {
       return m_multithread.EndSourceFrameOwnership();
     }

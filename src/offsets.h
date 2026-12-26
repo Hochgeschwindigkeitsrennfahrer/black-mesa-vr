@@ -1246,6 +1246,12 @@ public:
     // read at 0x1FA05E; +0x14 material, 0x1F9ECC). Render info = one byte of flags: 0x1 cheap, 0x2 reflect, 0x4 refract,
     // 0x8 reflect entities (set at 0x1FA0E0 when the cvar is on), 0x10 draw the surface, 0x20 opaque.
     static inline uint32_t kClientDetermineWaterRenderInfoRva = 0x1F9EB0; // beta 27526170
+    // CTempEnts: puts one temporary sprite into the render lists, once a frame from CTempEnts::Update (0x2D5A70);
+    // thiscall (self, C_LocalTempEntity*), returns 1 (0 = the caller ends the sprite's life). 26768221: 0x2CD7A0.
+    static inline uint32_t kClientAddVisibleTempEntityRva = 0x2CE740; // beta 27526170
+    // C_BaseEntity::RemoveFromLeafSystem (thiscall, no args), first call but one in CTempEnts' free (0x2D572A);
+    // render handle at +0x86 (0xFFFF = none). 26768221: 0xA0B90.
+    static inline uint32_t kClientRemoveFromLeafSystemRva = 0xA0E10; // beta 27526170
     // IMatRenderContext slot 17 = CopyRenderTargetToTexture(ITexture*) (calls the Ex slot with 0/NULL/NULL;
     // materialsystem CMatRenderContext 0x687A0, queued context 0x49310).
     static constexpr int kIMatRenderContext_CopyRenderTargetToTexture = 17 * 4;
@@ -1257,6 +1263,9 @@ public:
     // Sun shadow cascades: set up one cascade state from a view, thiscall (state, const CViewSetup*, 10 more), ret 0x2C.
     // Called from the cascade light manager's per-view update (26234270: 0xBD9C0, caller 0xB7350).
     static inline uint32_t kClientCascadeSetupRva = 0xBDD00; // beta 27526170 (was 0xBDA30)
+    // The cascade light manager's per-view update (caller of the set-up above): fits the cascades, draws all casters.
+    // thiscall (manager, const CViewSetup*), one caller (RenderView). 26234270: 0xB7350, 26768221: 0xB73C0.
+    static inline uint32_t kClientSunShadowUpdateRva = 0xB7690; // beta 27526170
     static inline uint32_t kClientParticleRenderStartRva = 0x197030; // beta 27526170 (was 0x196450)
     // Black Mesa's precipitation renderer (cdecl, no args; debug string "Rain render    : %du"; called from
     // 0x20444A): per precipitation entity GetMatrix(VIEW) -> local, LoadIdentity view, clip override, quads

@@ -393,6 +393,12 @@ namespace bmvr::prof
         }
     }
 
+    void NoteLockBias(uint32_t frames, uint32_t foreign, uint32_t pauses)
+    {
+        Game::logMsg("Device lock bias (tid %lu): other threads took it %.2f times per frame, paused %u times in %u frames",
+            static_cast<unsigned long>(GetCurrentThreadId()), static_cast<double>(foreign) / frames, pauses, frames);
+    }
+
     void LockWait(int kind, long long ticks, uint32_t ownerTid)
     {
         RecordLock(false, kind, ticks, ownerTid);

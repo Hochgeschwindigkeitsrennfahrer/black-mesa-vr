@@ -1243,6 +1243,11 @@ namespace
             { "LIGHTS & FRAME", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Lights culled per eye", RowKind::Toggle, nullptr, &bmvr::g_LightCullEyeView, nullptr, 0, 0, 0, nullptr },
             { "Light shadows: once per frame", RowKind::Toggle, "ShadowsOncePerFrame", &bmvr::g_ShadowsOncePerFrame, nullptr, 0, 0, 0, nullptr },
+            // CPU savings, off until they had some play time (user 2026-12-26).
+            { "Sun shadows: once per frame", RowKind::Toggle, "SunShadowsOncePerFrame", &bmvr::g_SunShadowsOncePerFrame, nullptr, 0, 0, 0, nullptr },
+            { "Cheaper graphics lock", RowKind::Toggle, "DeviceLockBias", &bmvr::g_DeviceLockBias, nullptr, 0, 0, 0, nullptr },
+            // One draw per bubble and view: ~2 ms a frame at the dam for bubbles nobody sees (2026-12-26). 0 = all.
+            { "Water bubbles up to", RowKind::Number, "WaterBubblesMaxM", nullptr, &bmvr::g_WaterBubblesMaxM, 10.f, 0.f, 200.f, "%.0f m" },
             { "Post copies: swap, no copy", RowKind::Toggle, "PostCopySwap", &bmvr::g_PostCopySwap, nullptr, 0, 0, 0, nullptr },
             { "World model leak fix", RowKind::Toggle, "WorldModelFix", &bmvr::g_WorldModelFix, nullptr, 0, 0, 0, nullptr },
             // The game's terrain blend cvars, read live (user 2026-12-16). minimal_mode and

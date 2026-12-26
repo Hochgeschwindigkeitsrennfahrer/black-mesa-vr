@@ -177,6 +177,27 @@ namespace dxvk {
         m_exclusiveRequests);
     }
 
+    // BMVR, once per Present before its lock: reserve the lock for the presenting thread. Other threads that
+    // take it often make that a loss: off for a while then.
+    void BiasTick() {
+      if (!m_protected)
+        return;
+      const uint32_t foreign = m_mutex.TakeForeignCount();
+      m_biasForeign += foreign;
+      if (++m_biasFrames >= 1000) {
+        if (::bmvr::g_DeviceLockBias)
+          ::bmvr::prof::NoteLockBias(m_biasFrames, m_biasForeign, m_biasOffs);
+        m_biasFrames = m_biasForeign = m_biasOffs = 0;
+      }
+      if (foreign > 200) {
+        m_biasPause = 100;
+        ++m_biasOffs;
+      }
+      if (m_biasPause)
+        --m_biasPause;
+      m_mutex.SetBias(::bmvr::g_DeviceLockBias && !m_biasPause);
+    }
+
     bool BeginSourceFrameOwnership() {
       D3D9Multithread*& owner = SourceFrameOwner();
       uint32_t& depth = SourceFrameDepth();
@@ -247,6 +268,7 @@ namespace dxvk {
     }
 
     BOOL            m_protected;
+    uint32_t        m_biasFrames = 0, m_biasForeign = 0, m_biasOffs = 0, m_biasPause = 0;
 
     sync::RecursiveSpinlock m_mutex;
     std::atomic<uint32_t> m_unprotectedActivity { 0 };

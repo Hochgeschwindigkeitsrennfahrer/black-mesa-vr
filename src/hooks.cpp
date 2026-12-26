@@ -3079,6 +3079,78 @@ static void RedrawSunStaticMap()
     }
 }
 
+// SunShadowsOncePerFrame: the engine fits the sun's cascades and draws every caster into them in each view, so
+// once per eye. The maps are world to light, and both eyes already share one culling volume (below), so the
+// second eye of a pair can sample the first eye's maps. The manager object keeps everything the later passes
+// read (matrices, scales, ready flags); RenderView only clears the two ready bytes before the update, so the
+// second eye puts those back and skips the update.
+using SunShadowUpdateFn = void(__fastcall*)(void* ecx, void* edx, const CViewSetup* view);
+static SunShadowUpdateFn g_OrigSunShadowUpdate = nullptr;
+namespace
+{
+    struct SunOnceState
+    {
+        int pairSeq = -1, firstEye = 0;
+        void* mgr = nullptr;
+        uint32_t readyOff = 0;   // the two ready bytes in the manager (0x992C stable, 0x9930 beta), read from the code
+        bool centre = false;     // the update running now is for both eyes
+        int skipped = 0, rendered = 0;
+    };
+    SunOnceState g_SunOnce;   // main thread
+}
+
+static void __fastcall SunShadowUpdateHook(void* ecx, void* edx, const CViewSetup* view)
+{
+    SunOnceState& st = g_SunOnce;
+    VR* vr = Hooks::m_VR;
+    const int eye = vr && vr->m_IsVREnabled && !vr->m_ScopePipPass ? vr->m_StereoEye : 0;
+    if (!bmvr::g_SunShadowsOncePerFrame || (eye != 1 && eye != 2))
+    {
+        st.pairSeq = -1;   // another view's cascades are in the maps now
+        g_OrigSunShadowUpdate(ecx, edx, view);
+        return;
+    }
+    auto* ready = static_cast<unsigned char*>(ecx) + st.readyOff;
+    if (st.pairSeq == bmvr::g_StereoPairSeq && st.firstEye != eye && st.mgr == ecx)
+    {
+        ready[0] = ready[1] = 1;
+        ++st.skipped;
+        st.pairSeq = -1;
+    }
+    else
+    {
+        st.centre = true;
+        g_OrigSunShadowUpdate(ecx, edx, view);
+        st.centre = false;
+        ++st.rendered;
+        const bool drawn = ready[0] == 1 && ready[1] == 1;
+        st.pairSeq = drawn ? bmvr::g_StereoPairSeq : -1;
+        st.firstEye = eye;
+        st.mgr = ecx;
+    }
+    if (st.skipped >= 2000)
+    {
+        Game::logMsg("Sun shadows once per frame: drawn %d, reused by the second eye %d", st.rendered, st.skipped);
+        st.skipped = st.rendered = 0;
+    }
+}
+
+static void InstallSunShadowUpdateHook(uintptr_t client)
+{
+    static const unsigned char kSig[] = { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x94, 0x01, 0x00, 0x00, 0xA1 };
+    auto* fn = reinterpret_cast<unsigned char*>(client + Offsets::kClientSunShadowUpdateRva);
+    // +0x25: mov byte [ebx + busy], 0; the ready bytes sit two before it.
+    if (std::memcmp(fn, kSig, sizeof(kSig)) != 0 || fn[0x25] != 0xC6 || fn[0x26] != 0x83 || fn[0x2B] != 0)
+    {
+        Game::logMsg("sun shadows once per frame: MISMATCH (not hooked; drawn per eye)");
+        return;
+    }
+    g_SunOnce.readyOff = *reinterpret_cast<const uint32_t*>(fn + 0x27) - 2;
+    const bool ok = g_SunOnce.readyOff > 0x9000 && g_SunOnce.readyOff < 0xA000
+        && HookOrNote(fn, reinterpret_cast<void*>(&SunShadowUpdateHook), &g_OrigSunShadowUpdate, "sun shadows once per frame");
+    Game::logMsg("sun shadows once per frame: hook %s, ready bytes at 0x%X", ok ? "on" : "FAILED", g_SunOnce.readyOff);
+}
+
 static void __fastcall CascadeSetupHook(void* ecx, void* edx, const CViewSetup* view, void* a2, uint32_t a3,
     uint32_t a4, uint32_t a5, uint32_t a6, uint32_t a7, uint32_t a8, uint32_t a9, uint32_t a10, uint32_t a11)
 {
@@ -3090,6 +3162,17 @@ static void __fastcall CascadeSetupHook(void* ecx, void* edx, const CViewSetup* 
     }
     CViewSetup both = *view;
     both.m_bOffCenter = false;
+    float mid[3];
+    if (g_SunOnce.centre && bmvr::NewestEyePairMid(mid))   // one set for both eyes: from the point between them
+    {
+        const float dx = mid[0] - both.origin.x, dy = mid[1] - both.origin.y, dz = mid[2] - both.origin.z;
+        if (dx * dx + dy * dy + dz * dz < 8.f * 8.f)
+        {
+            both.origin.x = mid[0];
+            both.origin.y = mid[1];
+            both.origin.z = mid[2];
+        }
+    }
     static bool s_logged;
     if (!s_logged)
     {
@@ -3204,6 +3287,95 @@ static void InstallWaterInfoHook(uintptr_t client)
         "Water reflection from high above (frame rate)");
     Game::logMsg("water reflection from high above: hook %s, world only above %.0f m", ok ? "on" : "FAILED",
         bmvr::g_WaterReflectWorldAboveM);
+}
+
+// Bubbles far away (WaterBubblesMaxM). The game keeps every bubble of an env_bubbles alive and in the render lists at
+// any distance, one draw call per bubble in the view through the water and again in the eye's own view: the river
+// 100 m below the dam (bm_c2a5a) had ~300, 2 of 12.2 ms a frame (2026-12-26). They are 10-20 cm across, so at 90 m
+// at most 3 pixels of a headset eye. Here a far bubble leaves the render lists; it lives on and comes back when the
+// player gets closer. Decided once per frame from the point between the eyes, so both eyes always agree.
+// They thin out one by one instead of all at the limit (user 2026-12-26): each bubble has its own distance, spread so
+// that the share still drawn falls with the distance squared from kAllM on = as many bubbles per patch of the picture
+// as at kAllM (50 m: 36 %, 80 m: 14 %, beyond the limit none).
+namespace
+{
+    using AddVisibleTempEntityFn = int(__thiscall*)(void* self, void* tempEnt);
+    using RemoveFromLeafSystemFn = void(__thiscall*)(void* entity);
+    AddVisibleTempEntityFn g_OrigAddVisibleTempEntity = nullptr;
+    RemoveFromLeafSystemFn g_RemoveFromLeafSystem = nullptr;
+
+    // This bubble's own distance in metres. Its address picks it: fixed for its life, no pattern among neighbours.
+    float BubbleMaxMetres(const void* tempEnt, float limit)
+    {
+        constexpr float kAllM = 30.f;
+        uint32_t h = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(tempEnt));
+        h ^= h >> 16; h *= 0x85EBCA6Bu; h ^= h >> 13; h *= 0xC2B2AE35u; h ^= h >> 16;
+        const float u = (static_cast<float>(h >> 8) + 1.f) / 16777216.f;   // (0, 1]
+        return (std::min)(limit, kAllM / std::sqrt(u));
+    }
+
+    bool IsFarBubble(void* tempEnt, bool drawnNow)
+    {
+        constexpr float kUnitsPerMetre = 39.37f, kBandM = 2.f;   // a drawn one goes this much further out
+        const float limit = bmvr::g_WaterBubblesMaxM;
+        VR* vr = Hooks::m_VR;
+        // A scope enlarges them.
+        if (limit <= 0.f || !vr || !vr->m_IsVREnabled || vr->ScopeZoomActive() || vr->m_ScopePipOn
+            || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
+            return false;
+        float mid[3];
+        if (!bmvr::NewestEyePairMid(mid))
+            return false;
+        // IClientRenderable at +4: slot 1 GetRenderOrigin, slot 9 GetModel (SDK order; the hooked function calls 9).
+        void* renderable = static_cast<char*>(tempEnt) + 4;
+        void** vt = *static_cast<void***>(renderable);
+        const float* at = reinterpret_cast<const float*(__thiscall*)(void*)>(vt[1])(renderable);
+        const float dx = at[0] - mid[0], dy = at[1] - mid[1], dz = at[2] - mid[2];
+        const float maxUnits = (BubbleMaxMetres(tempEnt, limit) + (drawnNow ? kBandM : 0.f)) * kUnitsPerMetre;
+        if (dx * dx + dy * dy + dz * dz <= maxUnits * maxUnits)
+            return false;
+        void* model = reinterpret_cast<void*(__thiscall*)(void*)>(vt[9])(renderable);
+        const char* name = model ? Hooks::m_Game->m_ModelInfo->GetModelName(model) : nullptr;
+        return name && _stricmp(name, "sprites/bubble.vmt") == 0;
+    }
+
+    int __fastcall AddVisibleTempEntityHook(void* self, void* edx, void* tempEnt)
+    {
+        (void)edx;
+        constexpr uint16_t kNoRenderHandle = 0xFFFF;
+        const bool drawnNow = *reinterpret_cast<const uint16_t*>(static_cast<const char*>(tempEnt) + 0x86) != kNoRenderHandle;
+        if (!IsFarBubble(tempEnt, drawnNow))
+            return g_OrigAddVisibleTempEntity(self, tempEnt);
+        if (drawnNow)
+            g_RemoveFromLeafSystem(tempEnt);
+        static bool s_logged;
+        if (!s_logged)
+        {
+            s_logged = true;
+            Game::logMsg("Far water bubbles: first one left out (from %.0f m, 0 = off; not logged again)", bmvr::g_WaterBubblesMaxM);
+        }
+        return 1;   // 0 would end its life
+    }
+}
+
+static void InstallFarBubblesHook(uintptr_t client)
+{
+    static const unsigned char kAdd[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x30, 0x53, 0x57, 0x8B, 0x7D, 0x08, 0x8B, 0x47, 0x04,
+        0x8D, 0x4F, 0x04, 0xFF, 0x50, 0x24, 0x85, 0xC0, 0x75, 0x08, 0x5F, 0x5B, 0x8B, 0xE5, 0x5D, 0xC2, 0x04, 0x00 };
+    static const unsigned char kRemove[] = { 0x56, 0x8B, 0xF1, 0x57, 0xBF, 0xFF, 0xFF, 0x00, 0x00, 0x0F, 0xB7, 0x96, 0x86, 0x00,
+        0x00, 0x00, 0x66, 0x3B, 0xD7, 0x74, 0x13 };
+    auto* add = reinterpret_cast<unsigned char*>(client + Offsets::kClientAddVisibleTempEntityRva);
+    auto* remove = reinterpret_cast<unsigned char*>(client + Offsets::kClientRemoveFromLeafSystemRva);
+    if (std::memcmp(add, kAdd, sizeof(kAdd)) != 0 || std::memcmp(remove, kRemove, sizeof(kRemove)) != 0)
+    {
+        Game::logMsg("far water bubbles: MISMATCH (not hooked; drawn at any distance)");
+        Game::noteMissingOffset("Far water bubbles left out (frame rate)");
+        return;
+    }
+    g_RemoveFromLeafSystem = reinterpret_cast<RemoveFromLeafSystemFn>(remove);
+    const bool ok = HookOrNote(add, reinterpret_cast<void*>(&AddVisibleTempEntityHook), &g_OrigAddVisibleTempEntity,
+        "Far water bubbles left out (frame rate)");
+    Game::logMsg("far water bubbles: hook %s, not drawn beyond %.0f m", ok ? "on" : "FAILED", bmvr::g_WaterBubblesMaxM);
 }
 
 static void InstallTranslucentPassHooks(uintptr_t client)
@@ -4088,7 +4260,9 @@ static void InstallPixelVisPerEye()
     InstallRefractiveGlassHook(client);
     InstallRenderLightShadowHook(client);
     InstallCascadeSetupHook(client);
+    InstallSunShadowUpdateHook(client);
     InstallWaterInfoHook(client);
+    InstallFarBubblesHook(client);
     InstallEngineWorldBatchStats();
     InstallBoneParticleProf(client);
     InstallParticleMgrSimulateHook(client);

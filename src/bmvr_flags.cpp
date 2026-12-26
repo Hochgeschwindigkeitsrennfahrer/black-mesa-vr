@@ -171,6 +171,8 @@ namespace bmvr
     bool g_MsaaPostSwitch = true;
     bool g_PostCopySwap = true;
     bool g_ShadowsOncePerFrame = true;
+    bool g_SunShadowsOncePerFrame = false;
+    bool g_DeviceLockBias = false;
     bool g_DepthRt32 = true;
     int g_StereoPairSeq = 0;
     bool g_ShadowsOnceTestSkipAll = false;
@@ -558,6 +560,7 @@ namespace bmvr
     bool g_EyeUnderwaterWorld = true;
     bool g_WaterLineClipFix = true;
     float g_WaterReflectWorldAboveM = 90.f;
+    float g_WaterBubblesMaxM = 90.f;
     bool g_ScreenSpaceModelFix = true;
     bool g_GlassMirrorFix = true;
     bool g_WetBlood = false;
@@ -1810,6 +1813,10 @@ namespace bmvr
                 g_DepthRt32 = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ShadowsOncePerFrame") == 0)
                 g_ShadowsOncePerFrame = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SunShadowsOncePerFrame") == 0)
+                g_SunShadowsOncePerFrame = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "DeviceLockBias") == 0)
+                g_DeviceLockBias = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PerfLog") == 0)
                 g_PerfLog = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ReflectionRtScale") == 0)
@@ -2002,6 +2009,8 @@ namespace bmvr
             }
             else if (std::strcmp(n, "WaterReflectWorldAboveM") == 0)
                 g_WaterReflectWorldAboveM = std::clamp(static_cast<float>(atof(val)), 0.f, 1000.f);
+            else if (std::strcmp(n, "WaterBubblesMaxM") == 0)
+                g_WaterBubblesMaxM = std::clamp(static_cast<float>(atof(val)), 0.f, 1000.f);
             else if (std::strcmp(n, "WaterLineClipFix") == 0)
                 g_WaterLineClipFix = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WorldModelFix") == 0)
