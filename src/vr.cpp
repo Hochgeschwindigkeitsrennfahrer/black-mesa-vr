@@ -10,6 +10,7 @@
 #include "vr_clip_hand_poses_bshift.h"
 #include "vr_glock_mag_pose.h"
 #include "vr_mp5_mag_pose.h"
+#include "vr_fitted_hand_poses.h"
 #include "vr_pack_grips.h"
 #include "vm_autopose.h"
 #include "bmvr_seh.h"
@@ -29800,7 +29801,9 @@ const ClipHandPose::Pose& ClipHandPose::Get(int id)
             : i == kXbowMag && (MagReload::RigFlags(MagReload::kWeaponCrossbow) & MagReload::kRigXbowSlider)
             ? PackGrips::kXbowMag
             : i == kRpgRocket && (MagReload::RigFlags(MagReload::kWeaponRpg) & MagReload::kRigClassicRpg)
-            ? PackGrips::kRpgRocket : kPoses[i];
+            ? PackGrips::kRpgRocket
+            : i == kShell ? FittedHandPose::kShell
+            : i == k357Loader ? FittedHandPose::k357Loader : kPoses[i];
     // MP5 magazine: Black Mesa's grip (user 2026-12-04: Blue Shift's own
     // reload frame looked strange). Blue Shift's magazine is Black Mesa's
     // mesh: Clip_New's rigid vertices of both v_mp5.mdl (tools/mdl_anim.py)
@@ -29828,7 +29831,10 @@ const ClipHandPose::Pose& ClipHandPose::Get(int id)
         }();
         return s_mp5Mag;
     }
-    return kPosesBlueShift[i];
+    // Clip frames with the hand off the part (user 2026-12-26: the shell floated between thumb and index finger).
+    return i == kShell ? FittedHandPose::kShellBlueShift
+        : i == kMp5Bolt ? FittedHandPose::kMp5BoltBlueShift
+        : i == kXbowMag ? FittedHandPose::kXbowBoltBlueShift : kPosesBlueShift[i];
 }
 
 bool MagReload::RocketInFist()

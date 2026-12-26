@@ -161,8 +161,38 @@ v_grenade@df30fbb1 grip R_Ring3 0 -8.5 0
 v_grenade@df30fbb1 grip R_Thumb1 27 0 11.5
 v_grenade@df30fbb1 grip R_Thumb2 -35.5 1.5 -5.5
 v_grenade@df30fbb1 grip R_Thumb3 0 0 -7
-v_grenade@fb71f7f3 grip R_Pinky3 0 -8.5 0
-v_grenade@fb71f7f3 grip R_Thumb2 0 10 0
+v_grenade@1ad13c19 scale 1.25
+v_grenade@1ad13c19 grip R_Index1 1.5 -13 3.5
+v_grenade@1ad13c19 grip R_Index2 0 -15.5 0
+v_grenade@1ad13c19 grip R_Index3 0 -7 0
+v_grenade@1ad13c19 grip R_Middle1 0 -12 -1
+v_grenade@1ad13c19 grip R_Middle2 0 -12 0
+v_grenade@1ad13c19 grip R_Middle3 0 -4 0
+v_grenade@1ad13c19 grip R_Pinky1 -1.5 -13.5 -3.5
+v_grenade@1ad13c19 grip R_Pinky2 0 -10.5 0
+v_grenade@1ad13c19 grip R_Pinky3 0 -4.5 0
+v_grenade@1ad13c19 grip R_Ring1 -1 -16.5 -1
+v_grenade@1ad13c19 grip R_Ring2 0 -12 0
+v_grenade@1ad13c19 grip R_Ring3 0 -5.5 0
+v_grenade@1ad13c19 grip R_Thumb1 -5 8.5 25.5
+v_grenade@1ad13c19 grip R_Thumb2 0 -2 -0.5
+v_grenade@1ad13c19 grip R_Thumb3 0 1 0
+v_grenade@fb71f7f3 scale 1.25
+v_grenade@fb71f7f3 grip R_Index1 1.5 -13 3.5
+v_grenade@fb71f7f3 grip R_Index2 0 -15.5 0
+v_grenade@fb71f7f3 grip R_Index3 0 -7 0
+v_grenade@fb71f7f3 grip R_Middle1 0 -12 -1
+v_grenade@fb71f7f3 grip R_Middle2 0 -12 0
+v_grenade@fb71f7f3 grip R_Middle3 0 -4 0
+v_grenade@fb71f7f3 grip R_Pinky1 -1.5 -13.5 -3.5
+v_grenade@fb71f7f3 grip R_Pinky2 0 -10.5 0
+v_grenade@fb71f7f3 grip R_Pinky3 0 -4.5 0
+v_grenade@fb71f7f3 grip R_Ring1 -1 -16.5 -1
+v_grenade@fb71f7f3 grip R_Ring2 0 -12 0
+v_grenade@fb71f7f3 grip R_Ring3 0 -5.5 0
+v_grenade@fb71f7f3 grip R_Thumb1 -5 8.5 25.5
+v_grenade@fb71f7f3 grip R_Thumb2 0 -2 -0.5
+v_grenade@fb71f7f3 grip R_Thumb3 0 1 0
 v_mp5@ca752aae grip controller move -2.3 0 0
 v_mp5_classic@ca4eff2c grip controller move -2.3 0 0
 v_satchel_radio@9394c401 grip R_Index1 0 -18.5 0

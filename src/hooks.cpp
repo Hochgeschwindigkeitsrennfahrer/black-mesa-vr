@@ -6507,7 +6507,8 @@ namespace
             // 2026-11-19: the smaller fist cut through the x1.25 grenade).
             if (!left)
             {
-                static const char* kHeld[] = { "GrenadeSpawn", "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" };
+                static const char* kHeld[] = { "GrenadeSpawn", "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1",
+                    "Grenade_Spoon" };   // Blue Shift: the safety lever is a bone of its own
                 for (const char* n : kHeld)
                 {
                     const int i = FindStudioBoneIndex(hdr, n);
@@ -6554,22 +6555,26 @@ namespace
     // VR/hand_poses.txt, PoseEdit::ItemScale): GrenadeSpawn and its pin bones
     // scaled by k about the right fist centre (R_Wrist + R_Middle1..3 as
     // posed), so a bigger grenade grows out of the palm. Bones by name only.
+    // Blue Shift's (the one with a Grenade_Spoon bone, its safety lever) lies
+    // 0.7 units deeper in the hand than Black Mesa's: at the same size it is
+    // also moved that far out of the palm (R_Wrist's -z), so that it sits as
+    // deep as Black Mesa's (0.57 / 0.58 units, measured on both meshes).
     void ScaleHeldGrenade(unsigned char* hdr, float* bones, int nBones, float k)
     {
         if (!bones || !(k >= 0.5f && k <= 2.f) || std::fabs(k - 1.f) < 0.005f)
             return;
         static thread_local unsigned char* s_hdr = nullptr;
-        static thread_local int s_held[4]{ -1, -1, -1, -1 }, s_centre[4]{ -1, -1, -1, -1 };
+        constexpr int kSpoon = 4;
+        static thread_local int s_held[5]{ -1, -1, -1, -1, -1 }, s_centre[4]{ -1, -1, -1, -1 };
         if (s_hdr != hdr)
         {
             s_hdr = hdr;
-            static const char* kHeld[4] = { "GrenadeSpawn", "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1" };
+            static const char* kHeld[5] = { "GrenadeSpawn", "Grenade_Pin2", "Grenade_Pin1", "Grenad_Pin1", "Grenade_Spoon" };
             static const char* kCentre[4] = { "R_Wrist", "R_Middle1", "R_Middle2", "R_Middle3" };
-            for (int i = 0; i < 4; ++i)
-            {
+            for (int i = 0; i < 5; ++i)
                 s_held[i] = FindStudioBoneIndex(hdr, kHeld[i]);
+            for (int i = 0; i < 4; ++i)
                 s_centre[i] = FindStudioBoneIndex(hdr, kCentre[i]);
-            }
             Game::logMsg("Grenade size: x%.2f (grenade bone %d)", k, s_held[0]);
         }
         float c[3] = { 0.f, 0.f, 0.f };
@@ -6582,7 +6587,9 @@ namespace
             c[1] += m[7] * 0.25f;
             c[2] += m[11] * 0.25f;
         }
-        for (int j = 0; j < 4; ++j)
+        const float out = s_held[kSpoon] >= 0 ? 0.7f : 0.f;
+        const float* wrist = bones + s_centre[0] * 12;
+        for (int j = 0; j < 5; ++j)
         {
             if (s_held[j] < 0 || s_held[j] >= nBones)
                 continue;
@@ -6592,7 +6599,7 @@ namespace
                 m[r * 4 + 0] *= k;
                 m[r * 4 + 1] *= k;
                 m[r * 4 + 2] *= k;
-                m[r * 4 + 3] = c[r] + (m[r * 4 + 3] - c[r]) * k;
+                m[r * 4 + 3] = c[r] + (m[r * 4 + 3] - c[r]) * k - wrist[r * 4 + 2] * out;
             }
         }
     }
