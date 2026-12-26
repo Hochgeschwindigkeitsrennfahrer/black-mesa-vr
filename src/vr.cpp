@@ -30915,7 +30915,12 @@ void VR::UpdateMagReload(uint32_t& buttons)
     const float grip = LeftSupportGripValue();
     const bool gripDown = grip > 0.6f;
     const bool gripEdge = gripDown && !s_gripWas;
-    const bool released = grip < 0.35f;
+    // A magazine off the floor may be held by the trigger alone.
+    static bool s_magOfHand = false;
+    if (w.mag != kInHand)
+        s_magOfHand = false;
+    const bool released = grip < 0.35f
+        && !(s_magOfHand && m_HandTrigger[GunHandIsLeft() ? 1 : 0].load(std::memory_order_acquire));
     // The same 0.4 s grace for the slide / handle / seated magazine: a
     // squeeze just before the hand reached it (two-hand grip: ApplyTwoHandWeaponAim).
     static DWORD s_gripEdgeMs = 0;
@@ -31659,6 +31664,15 @@ void VR::UpdateMagReload(uint32_t& buttons)
         g_SqueezeSpent.store(true);
         Buzz(bmvr::haptics::Ev::BoltGrab, OffHandRole());
         Game::logMsg("Mag reload: %s bolt grabbed (chambered %d)", def.name, w.chambered ? 1 : 0);
+    }
+    else if (weapon == kWeaponMp5 && w.mag == kEmpty && !boltGrab && TakeHeldMagazineForGun())
+    {
+        w.mag = kInHand;
+        s_magOfHand = true;
+        g_MagSlide.store(-1.f);
+        g_NearWell.store(false);
+        g_SqueezeSpent.store(true);
+        startGameReload(false);
     }
     else if (w.mag == kEmpty && gripEdge && atLeftHip() && gameRounds == 0)
         outOfAmmo("magazine");

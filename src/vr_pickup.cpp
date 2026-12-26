@@ -976,7 +976,38 @@ void VR::NotePulledMag(int index, void* server)
         return;
     PulledMagItem& m = m_PulledMags[m_PulledMagNext++ % 8];
     m.server = server;
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    m.seen = false;
     m.index.store(index, std::memory_order_relaxed);
+}
+
+void VR::NotePulledMagDrawn(int index, const float bone[12])
+{
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    for (PulledMagItem& m : m_PulledMags)
+        if (index > 0 && m.index.load(std::memory_order_relaxed) == index)
+        {
+            std::memcpy(m.drawn, bone, sizeof(m.drawn));
+            m.seen = true;
+        }
+}
+
+bool VR::PulledMagDrawn(int index, float bone[12]) const
+{
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    for (const PulledMagItem& m : m_PulledMags)
+        if (index > 0 && m.seen && m.index.load(std::memory_order_relaxed) == index)
+        {
+            std::memcpy(bone, m.drawn, sizeof(m.drawn));
+            return true;
+        }
+    return false;
+}
+
+bool VR::MagazineWentInGun(int entityIndex) const
+{
+    return entityIndex > 0 && m_MagInGun.load(std::memory_order_acquire) == entityIndex
+        && GetTickCount() - m_MagInGunMs.load(std::memory_order_relaxed) < 1000;
 }
 
 bool VR::DroppedGunEmptied(int entityIndex) const

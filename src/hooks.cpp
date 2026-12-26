@@ -22005,9 +22005,20 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         pCustomBoneToWorld = bonesToDraw = mp5Bones;
     }
 
-    if (!isViewmodel && m_VR && m_VR->IsPulledMagazine(entityIndex) && hkDrawModelExecute.fOriginal
-        && DrawPulledMag(ecx, state, info, pCustomBoneToWorld))
-        return;
+    if (!isViewmodel && m_VR && m_VR->MagazineWentInGun(entityIndex))
+        return;   // the reload draws it now, the item goes in a moment
+    if (!isViewmodel && m_VR && m_VR->IsPulledMagazine(entityIndex) && hkDrawModelExecute.fOriginal)
+    {
+        const void* itemBones = pCustomBoneToWorld;
+        float way[12], moved[3][4];   // on its way to the hand (vr_pickup.cpp): its one bone goes with it
+        if (itemBones && m_VR->PickupFlightMove(entityIndex, way))
+        {
+            MulMatrix3x4(reinterpret_cast<const float(*)[4]>(way), static_cast<const float(*)[4]>(itemBones), moved);
+            itemBones = moved;
+        }
+        if (DrawPulledMag(ecx, state, info, itemBones))
+            return;
+    }
 
     // An item on its way to the hand (vr_pickup.cpp).
     float flight[12];

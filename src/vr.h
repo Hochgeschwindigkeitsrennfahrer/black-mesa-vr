@@ -1612,7 +1612,7 @@ public:
     // the palm, floating and jittering): LetGoPropIndex (0 = none, age since
     // the let-go), cleared by RefreshNearbyEntities once both hands are clear.
     bool IsCarriedPart(IHandleEntity* ent) const;
-    int LetGoPropIndex(int which, double& ageSec) const;   // which: 1 = the second prop's
+    int LetGoPropIndex(int which, double& ageSec) const;   // which: 1 = the second prop's, 2 = the lying gun's (HeldGun)
     void ClearLetGoProp(int index);
     // Invisible pivot / Use box of a lever the hands own (vr_valves.cpp): no wall for hands and guns.
     bool IsLeverBox(const void* clientEnt) const;
@@ -2633,6 +2633,11 @@ public:
     bool HandAtStashPlace(int h, StashPlace place, bool well = false) const;   // h: 0 left, 1 right; well: 4 cm inside
     bool ItemWanted(int index) const;                         // the player has room for it
     bool TakeItemInHand(int h, int index);
+    bool ItemInOtherHand(int h) const;                        // the item the other hand holds is at this one, which may take it
+    bool TakeHeldMagazineForGun();                            // the off hand has an MP5 magazine at the gun: it is the reload's now
+    bool MagazineWentInGun(int entityIndex) const;            // ... and its item is not drawn any more (any thread)
+    std::atomic<int> m_MagInGun{ 0 };
+    std::atomic<DWORD> m_MagInGunMs{ 0 };
     bool HandAtGunMagazine(int h) const;                      // of the gun in the other hand
     void UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&was)[2]);
     bool m_AtGunMag = false;
@@ -2664,9 +2669,11 @@ public:
         int rounds = 0, type = -1;
     };
     StashMag m_StashMags[8];
-    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; } m_PulledMags[8];   // MP5 magazines drawn and held as the gun's own
+    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; float drawn[12]{}; bool seen = false; } m_PulledMags[8];   // MP5 magazines drawn and held as the gun's own
     int m_PulledMagNext = 0;
     void NotePulledMag(int index, void* server);
+    void NotePulledMagDrawn(int index, const float bone[12]);  // where the gun's magazine is drawn for it (render thread)
+    bool PulledMagDrawn(int index, float bone[12]) const;      // false: drawn as the item itself
     int m_StashPull = 0, m_StashPullHand = 0;                 // asked for: that gun's magazine into that hand
     int m_StashWait = 0;                                      // the new magazine, to be taken as soon as it is there
     double m_StashPullT = 0.0;
