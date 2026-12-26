@@ -9,24 +9,33 @@
 
 // The off hand goes onto a gun part as it comes near, and off it again (user 2026-12-26: as in Half-Life: Alyx).
 //  - Every part the hand can take (support grip, slide, bolt, crossbow lever, seated magazine, grenade pin) has its grip
-//    pose. The part a squeeze would take now is the one the hand goes to; how far, is set by how near it is to that
-//    part's grab zone. Alyx does the same: its pistol's lower grip has the hand fully on at 4.0 inches, starts at 4.5 and
-//    lets go at 5.0. The zones here are bigger and tuned per gun, so the way in is longer and in shares of the zone.
+//    pose. The part a squeeze would take now is the one the hand goes to.
+//  - Pistol grips (Glock, revolver): the whole way, as Alyx's pistol (its lower grip has the hand fully on at 4.0 inches,
+//    starts at 4.5 and lets go at 5.0): on it at the edge of the grab zone, and a squeeze takes it wherever it is on it.
+//  - Every other part: only a lean, a little of the way and the fingers partly bent, inside the zone where a squeeze takes
+//    it. The player still takes it (user 2026-12-26: going all the way there came too early and from too far, looked
+//    attached where a squeeze did not reach yet, and got in the way of grabbing).
 //  - A squeeze puts the hand fully on it and it stays there until the grip opens, wherever the controller goes (the holds
 //    themselves: VR::ApplyTwoHandWeaponAim, VR::UpdateMagReload). Then it goes back to what the distance gives.
 // Only the drawn hand moves: zones, strokes and touch keep measuring the controller.
 // Maths and state only (no game types): the gun draw (hooks.cpp) finds the part and its pose; tools/tests/grip_approach_test.cpp.
 namespace GripApproach
 {
-    // How deep the hand is in a part's grab zone (0 its middle, 1 its edge): fully on up to kFull, free from kStart.
-    inline constexpr float kFull = 0.6f, kStart = 1.5f;
+    // The lean: how deep the hand is in a part's grab zone (0 its middle, 1 its edge): whole up to kFull, none from kStart.
+    inline constexpr float kFull = 0.4f, kStart = 1.1f;
+    // The whole lean: this share of the finger pose and of the way there, the hand moved and turned no more than this.
+    inline constexpr float kLeanFingers = 0.4f, kLeanHand = 0.2f, kLeanCm = 2.f, kLeanDeg = 12.f;
+    // Pistol grips, cm outside the grab zone: hand fully on until, hand free from; once fully on both are kPistolKeep
+    // further out, so that small movements do not move it (user 2026-12-26: wiggly). A squeeze takes it until kPistolGrab:
+    // everywhere the hand can be fully on.
+    inline constexpr float kPistolFull = 0.f, kPistolStart = 2.5f, kPistolKeep = 2.f, kPistolGrab = 3.f;
     // The drawn hand is not pulled further than this from where it is held (cm: whole until, none from). The RPG's grip is
     // drawn 23 cm behind the middle of its zone.
     inline constexpr float kPullFull = 26.f, kPullNone = 36.f;
     // Nor turned round by more than this (degrees).
     inline constexpr float kTurnFull = 100.f, kTurnNone = 150.f;
-    // The quickest it goes on / off, and the change from one pose to another (seconds).
-    inline constexpr float kOnTime = 0.14f, kOffTime = 0.22f, kFadeTime = 0.12f;
+    // The quickest it goes on (pistol grip / lean) and off, and the change from one pose to another (seconds).
+    inline constexpr float kOnTime = 0.1f, kLeanTime = 0.25f, kOffTime = 0.22f, kFadeTime = 0.12f;
     // A fist (grip value) closed this long before anything was taken is not there to take a part.
     inline constexpr float kFist = 0.6f, kFistTime = 0.15f;
 
@@ -34,6 +43,8 @@ namespace GripApproach
 
     // The off hand's grip value (VR::ApplyTwoHandWeaponAim -> gun draw).
     inline std::atomic<float> g_Grip{ 0.f };
+    // How far outside the pistol grip's grab zones the off hand is (cm, negative inside; same way). 99 = no pistol grip.
+    inline std::atomic<float> g_PistolOut{ 99.f };
 
     // A left hand: its wrist (rotation + place), game units per model unit, and its finger joints in the wrist's frame
     // (model units, as ClipHandPose::Pose::fingers).
@@ -87,19 +98,26 @@ namespace GripApproach
         }
     }
 
-    inline Hand Mix(const Hand& a, const Hand& b, float k)
+    // How far the wrist and the fingers are on the way.
+    struct Way
     {
-        if (k <= 0.f)
+        float hand = 0.f, fingers = 0.f;
+    };
+    inline Hand Mix(const Hand& a, const Hand& b, Way w)
+    {
+        if (w.hand <= 0.f && w.fingers <= 0.f)
             return a;
-        if (k >= 1.f)
+        if (w.hand >= 1.f && w.fingers >= 1.f)
             return b;
+        const float k = w.hand;
         Hand o = a;
         o.unit = a.unit + (b.unit - a.unit) * k;
         const float palm[3] = { MagPalm::kPalm[0] * o.unit, MagPalm::kPalm[1] * o.unit, MagPalm::kPalm[2] * o.unit };
         o.wrist = MagPalm::Mix(a.wrist, b.wrist, k, palm);
-        MagPalm::OpenFingers(o.fingers, b.fingers, k);
+        MagPalm::OpenFingers(o.fingers, b.fingers, w.fingers);
         return o;
     }
+    inline Hand Mix(const Hand& a, const Hand& b, float k) { return Mix(a, b, Way{ k, k }); }
 
     // The same hand as seen from the frame `in`, and back.
     inline Hand Into(const MagPalm::Xf& in, Hand h)
@@ -140,8 +158,8 @@ namespace GripApproach
         return std::acos((std::min)((std::max)((tr - 1.f) * 0.5f, -1.f), 1.f)) * 57.29578f;
     }
 
-    // How far the free hand should be on the part, from its zone, the way it is pulled and the turn.
-    inline float Share(float score, const Hand& free, const Hand& part, float unitsPerCm)
+    // How far apart the two hands' palms are (cm).
+    inline float ApartCm(const Hand& free, const Hand& part, float unitsPerCm)
     {
         const float palm[3] = { MagPalm::kPalm[0] * free.unit, MagPalm::kPalm[1] * free.unit, MagPalm::kPalm[2] * free.unit };
         float a[3], b[3], d = 0.f;
@@ -149,8 +167,27 @@ namespace GripApproach
         MagPalm::Apply(part.wrist, palm, b);
         for (int i = 0; i < 3; ++i)
             d += (a[i] - b[i]) * (a[i] - b[i]);
-        return Fade(score, kFull, kStart) * Fade(std::sqrt(d) / (unitsPerCm > 0.01f ? unitsPerCm : 0.39f), kPullFull, kPullNone)
-            * Fade(TurnDeg(free.wrist, part.wrist), kTurnFull, kTurnNone);
+        return std::sqrt(d) / (unitsPerCm > 0.01f ? unitsPerCm : 0.39f);
+    }
+
+    // How far the free hand should be on the part (1 = the whole lean, or fully on the pistol grip).
+    inline float Share(bool pistol, float score, float outCm, const Hand& free, const Hand& part, float unitsPerCm)
+    {
+        return (pistol ? Fade(outCm, kPistolFull, kPistolStart) : Fade(score, kFull, kStart))
+            * Fade(ApartCm(free, part, unitsPerCm), kPullFull, kPullNone) * Fade(TurnDeg(free.wrist, part.wrist), kTurnFull, kTurnNone);
+    }
+    // What that share is of the way there.
+    inline Way WayFor(bool pistol, float share, const Hand& free, const Hand& part, float unitsPerCm)
+    {
+        if (pistol)
+            return { share, share };
+        const float cm = ApartCm(free, part, unitsPerCm), deg = TurnDeg(free.wrist, part.wrist);
+        float k = kLeanHand;
+        if (cm * k > kLeanCm)
+            k = kLeanCm / cm;
+        if (deg * k > kLeanDeg)
+            k = kLeanDeg / deg;
+        return { k * share, kLeanFingers * share };
     }
 
     // Which part a squeeze would take now; scores: 0 the zone's middle, 1 its edge, 9 = not there. The rules are the
@@ -160,6 +197,7 @@ namespace GripApproach
         float support = 9.f, bolt = 9.f, mag = 9.f, pin = 9.f;
         bool boltNeeded = false;   // the gun waits for its slide / bolt / lever
         bool lever = false;        // the bolt is the crossbow's lever
+        float pistolOut = 99.f;    // g_PistolOut
     };
     inline Part Pick(const Scores& s, float& score)
     {
@@ -183,7 +221,7 @@ namespace GripApproach
             score = bolt;
             return s.lever ? kLever : kBolt;
         }
-        if (s.support < kStart)
+        if (s.support < kStart || (s.support < s.bolt && s.pistolOut < kPistolStart + kPistolKeep))
         {
             score = s.support;
             return kSupport;
@@ -199,6 +237,7 @@ namespace GripApproach
         Part part = kNone;       // that part (kept while the hand still comes off it)
         int grip = 0;            // which of its poses
         bool held = false;
+        bool closed = false;     // fully on a pistol grip without holding it
         bool away = true;        // toggle grip: let go, not yet gone from the part
         float fist = 0.f;        // seconds the free hand has been a fist
         Hand last, from;         // drawn last; what the current change started from (controller's frame)
@@ -227,9 +266,9 @@ namespace GripApproach
                 fadeT = t;
             }
         }
-        void Go(float want, float dt)
+        void Go(float want, float dt, float onTime = kOnTime)
         {
-            share = want > share ? (std::min)(want, share + dt / kOnTime) : (std::max)(want, share - dt / kOffTime);
+            share = want > share ? (std::min)(want, share + dt / onTime) : (std::max)(want, share - dt / kOffTime);
         }
         // hand (controller's frame) -> the one to draw.
         Hand Draw(const Hand& hand)
@@ -256,7 +295,7 @@ namespace GripApproach
     {
         std::mutex mu;
         Hand hand;
-        float share = 0.f;
+        Way way;
         unsigned ms = 0;
         MagPalm::Xf freeWrist;   // the glove without this, from its own pass (controller's frame)
         float freeUnit = 1.f;
@@ -267,12 +306,12 @@ namespace GripApproach
         static ForGlove s;
         return s;
     }
-    inline void PublishGlove(const Hand& hand, float share, unsigned nowMs)
+    inline void PublishGlove(const Hand& hand, Way way, unsigned nowMs)
     {
         ForGlove& g = Glove();
         std::lock_guard<std::mutex> lock(g.mu);
         g.hand = hand;
-        g.share = share;
+        g.way = way;
         g.ms = nowMs ? nowMs : 1;
     }
     inline void PublishFreeGlove(const MagPalm::Xf& wrist, float unit, unsigned nowMs)
@@ -292,14 +331,14 @@ namespace GripApproach
         unit = g.freeUnit;
         return g.freeMs != 0;
     }
-    inline bool ReadGlove(Hand& hand, float& share, unsigned nowMs)
+    inline bool ReadGlove(Hand& hand, Way& way, unsigned nowMs)
     {
         ForGlove& g = Glove();
         std::lock_guard<std::mutex> lock(g.mu);
-        if (!g.ms || nowMs - g.ms > 100 || g.share <= 0.f)
+        if (!g.ms || nowMs - g.ms > 100 || (g.way.hand <= 0.f && g.way.fingers <= 0.f))
             return false;
         hand = g.hand;
-        share = g.share;
+        way = g.way;
         return true;
     }
 }

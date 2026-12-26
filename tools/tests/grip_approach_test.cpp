@@ -88,14 +88,14 @@ int main()
     for (int i = 0; i < 270; ++i)
     {
         t += 1.f / 90.f;
-        const float d = i < 90 ? 2.f - i / 60.f : i < 180 ? 0.5f : 0.5f + (i - 180) / 45.f;   // zone score
+        const float d = i < 90 ? 8.f - i / 10.f : i < 180 ? -1.f : -1.f + (i - 180) / 10.f;   // cm outside the pistol grip's zone
         const bool held = i >= 100 && i < 180;
         Hand shown[2];
         for (int e = 0; e < 2; ++e)
         {
             float dt;
             if (st.Begin(t, dt))
-                st.Go(held ? 1.f : Share(d, freeHand, part, 0.39f), dt);
+                st.Go(held ? 1.f : Share(true, 9.f, d, freeHand, part, 0.39f), dt);
             if (held != st.held)
             {
                 st.Change();
@@ -109,7 +109,7 @@ int main()
         if (i)
             jump = (std::max)(jump, Gap(last, shown[0]));
         last = shown[0];
-        if (i == 45)
+        if (i == 70)
             halfway = st.share;
         if (i == 150)
             atHold = Gap(last, part);
@@ -117,21 +117,35 @@ int main()
             atEnd = Gap(last, freeHand);
     }
     Check(eye < 1e-4f, "both eyes the same hand", eye);
-    Check(jump < 0.15f * Gap(freeHand, part), "largest step in a frame, share of the way", jump / Gap(freeHand, part));
+    Check(jump < 0.2f * Gap(freeHand, part), "largest step in a frame, share of the way", jump / Gap(freeHand, part));
     Check(halfway > 0.02f && halfway < 0.98f, "part way on when near", halfway);
     Check(atHold < 1e-3f, "held: exactly on the part", atHold);
     Check(atEnd < 1e-3f, "gone: exactly the free hand", atEnd);
     // Far away or turned round: not pulled.
     Hand far = part;
     far.wrist.t[0] += 40.f * 0.39f;
-    Check(Share(0.f, far, part, 0.39f) == 0.f, "40 cm away: not pulled", Share(0.f, far, part, 0.39f));
+    Check(Share(true, 0.f, -1.f, far, part, 0.39f) == 0.f, "40 cm away: not pulled", 0.f);
     Hand round = part;
     round.wrist = MagPalm::Mul(part.wrist, Turn(170.f, 0, 0.f, 0.f, 0.f));
-    Check(Share(0.f, round, part, 0.39f) == 0.f, "turned round: not pulled", Share(0.f, round, part, 0.39f));
+    Check(Share(true, 0.f, -1.f, round, part, 0.39f) == 0.f, "turned round: not pulled", 0.f);
+    // Other parts: a lean.
+    Hand away = part;
+    away.wrist = MagPalm::Mul(part.wrist, Turn(80.f, 0, 20.f * 0.39f, 0.f, 0.f));
+    const Hand lean = Mix(away, part, WayFor(false, Share(false, 0.f, 99.f, away, part, 0.39f), away, part, 0.39f));
+    Check(ApartCm(away, lean, 0.39f) > 0.3f && ApartCm(away, lean, 0.39f) < kLeanCm + 0.1f, "lean: moved, cm", ApartCm(away, lean, 0.39f));
+    Check(TurnDeg(away.wrist, lean.wrist) < kLeanDeg + 0.1f, "lean: turned, degrees", TurnDeg(away.wrist, lean.wrist));
+    Check(Share(false, kStart, 99.f, away, part, 0.39f) == 0.f, "no lean outside the grab zone", kStart);
+    Check(kPistolFull + kPistolKeep < kPistolGrab, "a hand fully on the pistol grip is one a squeeze takes", kPistolGrab);
     // Which part.
     float sc;
     Scores s;
     Check(Pick(s, sc) == kNone, "nothing near", sc);
+    s.support = 1.6f;
+    s.pistolOut = 2.f;
+    Check(Pick(s, sc) == kSupport, "pistol grip from outside its zone", sc);
+    s.bolt = 1.3f;
+    Check(Pick(s, sc) == kNone, "not from outside when the slide is nearer", sc);
+    s.pistolOut = 99.f;
     s.support = 0.5f;
     s.bolt = 0.4f;
     Check(Pick(s, sc) == kSupport, "support grip before a bolt that is not needed", sc);

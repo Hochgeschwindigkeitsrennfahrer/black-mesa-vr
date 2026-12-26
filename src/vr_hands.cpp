@@ -3514,20 +3514,21 @@ bool BmVrGloves::DrawForEye(
         if (i == 0 && lefty && !rungGrip)
         {
             GripApproach::Hand part;
-            float share = 0.f, rows[12], unit;
+            GripApproach::Way way;
+            float rows[12], unit;
             MagPalm::Xf ctrl;
             std::vector<VrHandMatrixRows3x4> pal;
             const bool measured = LeftClipWristRel(hand.asset, world, *origins[0], *angles[0], rows, unit) && MagPalm::FromRows(rows, ctrl);
             if (measured)
                 GripApproach::PublishFreeGlove(ctrl, unit, GetTickCount());
-            if (measured && GripApproach::ReadGlove(part, share, GetTickCount())
+            if (measured && GripApproach::ReadGlove(part, way, GetTickCount())
                 && BuildStockPosePalette(hand.asset, hand.rig, part.fingers, pal) && pal.size() == hand.palette.size())
             {
                 const float palm[3] = { MagPalm::kPalm[0] * unit, MagPalm::kPalm[1] * unit, MagPalm::kPalm[2] * unit };
-                PutGloveWrist(hand.asset, world, *origins[0], *angles[0], MagPalm::Mix(ctrl, part.wrist, share, palm));
+                PutGloveWrist(hand.asset, world, *origins[0], *angles[0], MagPalm::Mix(ctrl, part.wrist, way.hand, palm));
                 for (size_t j = 0; j < pal.size(); ++j)
                     for (int q = 0; q < 12; ++q)
-                        hand.palette[j].v[q] += (pal[j].v[q] - hand.palette[j].v[q]) * share;
+                        hand.palette[j].v[q] += (pal[j].v[q] - hand.palette[j].v[q]) * way.fingers;
                 hand.rig.paletteValid = false;
             }
         }

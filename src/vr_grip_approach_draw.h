@@ -338,6 +338,10 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
         held = G::kSupport;
 
     const G::Part partWas = st.part;
+    const float unitsPerCm = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f;
+    const float pistolOut = G::g_PistolOut.load(std::memory_order_relaxed);
+    const bool pistolGun = pistolOut < 98.f;
+    G::Way way{ 1.f, 1.f };
     G::Hand hand = own, on;
     int grip = 0;
     if (held != G::kNone)
@@ -368,6 +372,7 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
         st.part = held;
         st.grip = grip;
         st.share = 1.f;
+        st.closed = false;
         st.fist = 0.f;
         // Toggle grip: the squeeze that lets go leaves the hand at the part; it is let go of all the same.
         st.away = bmvr::g_TwoHandGripToggle && held == G::kSupport;
@@ -413,12 +418,17 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
                 sc.pin = t_GripSpots.ringScore;
             sc.boltNeeded = need || leverFree;
             sc.lever = lever;
+            sc.pistolOut = pistolOut;
             float score = 9.f;
             const G::Part part = G::Pick(sc, score);
             if (part == G::kNone)
                 st.away = false;
             else if (!st.away && GripOnPart(part, hdr, bones, nBones, vmScale, own, stock, on, grip))
-                want = G::Share(score, own, on, (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f);
+            {
+                const bool pistolGrip = pistolGun && part == G::kSupport;
+                st.closed = pistolGrip && st.part == part && (st.closed ? st.share > 0.5f : st.share > 0.99f);
+                want = G::Share(pistolGrip, score, pistolOut - (st.closed ? G::kPistolKeep : 0.f), own, on, unitsPerCm);
+            }
             if (want > 0.f && part != st.part)
             {
                 if (st.share > 0.02f)
@@ -428,7 +438,7 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
             }
         }
         if (newFrame)
-            st.Go(want, dt);
+            st.Go(want, dt, pistolGun && st.part == G::kSupport ? G::kOnTime : G::kLeanTime);
         if (st.share > 0.f && GripOnPart(st.part, hdr, bones, nBones, vmScale, own, stock, on, grip))
         {
             if (grip != st.grip)
@@ -437,7 +447,8 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
                     st.Change();
                 st.grip = grip;
             }
-            hand = mode == kApproachGlove ? on : G::Mix(own, on, st.share);
+            way = G::WayFor(pistolGun && st.part == G::kSupport, st.share, own, on, unitsPerCm);
+            hand = mode == kApproachGlove ? on : G::Mix(own, on, way);
         }
         else
             st.share = 0.f;
@@ -459,7 +470,7 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
         const bool show = held == G::kNone ? st.share > 0.f : held == G::kLever && GripOnPart(held, hdr, bones, nBones, vmScale, own, stock, on, grip);
         if (show)
             hand = held == G::kNone ? hand : on;
-        G::PublishGlove(show ? st.Draw(G::Into(ctrl, hand)) : G::Into(ctrl, hand), show ? st.share : 0.f, GetTickCount());
+        G::PublishGlove(show ? st.Draw(G::Into(ctrl, hand)) : G::Into(ctrl, hand), show ? way : G::Way{}, GetTickCount());
         return false;
     }
     const bool change = held != G::kNone ? mode == kApproachFree || st.Fading() : st.share > 0.f || st.Fading();
