@@ -29462,7 +29462,6 @@ void VR::Update()
     if (s_lastPresentMs != 0 && m_GameplayEligible && inGame)
     {
         const DWORD intervalMs = nowMs - s_lastPresentMs;
-        bmvr::sampler::NoteFrameInterval(intervalMs);
         if (intervalMs >= 50 && nowMs - s_lastStallLogMs >= 500)
         {
             s_lastStallLogMs = nowMs;
