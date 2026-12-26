@@ -2011,6 +2011,9 @@ public:
     // StereoEyeBlitActive / McPipelineEnabled stay on during pause VGUI and
     // must not steal GameUI onto the 1x eyes or lie GetScreenSize to HMD.
     bool StereoWorldPassActive() const;
+    // The player body drawn by the game (Hooks, DrawGameBody): its input for this stereo pair, and that it was drawn.
+    bool CaptureGameBody(hevr::Input& out);
+    void NoteGameBodyDrawn(int pair) { m_GameBodyPair = pair; }
     bool McRingReady() const { return m_McRingReady; }
     uint32_t McWriteBand() const { return m_McFrame % 3u; }
     // HWND leftover is always D3D 16:9 @0,0. World+lighting draw to 1x eyes
@@ -2152,7 +2155,8 @@ public:
         bool menuHandOk = false;
         Vector menuHand{};
     };
-    void CaptureHandDrawSnap(HandDrawSnap& s);
+    void CaptureHandDrawSnap(HandDrawSnap& s, bool forGameBody = false);
+    int m_GameBodyPair = -1;   // the stereo pair (g_StereoPairSeq) whose body the game drew
     // HandSyncLog (bmvr::g_HandSyncLog). CalcViewModelView: the gun-hand
     // controller pose the viewmodel is placed from; CaptureHandDrawSnap:
     // compared with the pose the HUD/gloves draw with; StereoCostLog: the

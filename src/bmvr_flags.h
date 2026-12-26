@@ -318,6 +318,7 @@ namespace bmvr
     extern bool g_HevrAdaptiveReach, g_HevrShowChestInAir, g_HevrRefineBend;
     extern bool g_HevrLegacyWalking, g_HevrLegacyCrouch, g_HevrRequireEngineWalking;
     extern bool g_HevrNativeBody; // experimental, restart required
+    extern bool g_HevrGameBody;
     // Temporary: right HEV glove off while holding a gun. Left stays on.
     // Both hands still draw when inventory is empty (intro tram, after HEV
     // before the first weapon).

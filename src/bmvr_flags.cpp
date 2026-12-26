@@ -204,6 +204,7 @@ namespace bmvr
     bool g_HevrStains = false;
     bool g_HevrGibs = false, g_HevrGibDiagnostics = false;
     bool g_HevrNativeBody = false;
+    bool g_HevrGameBody = true;        // the game draws the body, with the materials and light it gives the hands; off = the mod's shader
     bool g_HevrAdaptiveReach = false, g_HevrShowChestInAir = false, g_HevrRefineBend = false;
     bool g_HevrLegacyWalking = true, g_HevrLegacyCrouch = true;
     bool g_HevrRequireEngineWalking = false;
@@ -1459,6 +1460,8 @@ namespace bmvr
                 const float f=static_cast<float>(atof(val));
                 if(f>=-12.f&&f<=12.f)g_HevrBodyHeight=f;
             }
+            else if (std::strcmp(n, "HevrGameBody") == 0)
+                g_HevrGameBody = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "HevrNativeBody") == 0)
                 g_HevrNativeBody = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrHandsGlovesEnabled") == 0)

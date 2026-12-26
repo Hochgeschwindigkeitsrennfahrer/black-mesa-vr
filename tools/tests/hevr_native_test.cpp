@@ -1,6 +1,7 @@
 #include "hevr_material.h"
 #include "hevr_gibs.h"
 #include "hevr_legacy_walk.h"
+#include "hevr_game_bones.h"
 #include <cassert>
 #include <iostream>
 #include <fstream>
@@ -837,6 +838,40 @@ void r333Test(const Rig& r){
     for(auto fam:{GibFamily::Scientist,GibFamily::Hev})for(size_t i=0;i<5;i++)assert(!gibModel(fam,i).empty());
     std::cout<<"R333 gib preflight: stale camera prevention, fatal/nonfatal/NEVERGIB/reset/one-shot and model selection PASS (no spawner)\n";
 }
+// The bones the game draws the suit with: the pose itself, hidden parts at a point.
+void gameBonesTest(const Rig& r){
+    Body b;b.rig=r;b.parts.emplace_back();b.parts[0].mesh=synthetic();
+    const auto fold=foldRoots(b);
+    const int neck=r.neck,head=neck+1;
+    assert(fold[neck]==neck&&fold[head]==neck&&fold[r.hand[0]]==r.hand[0]&&fold[r.pelvis]<0&&fold[r.lower[0]]<0);
+    // Skin matrices of a body turned and moved.
+    std::vector<VrHandMatrixRows3x4> skin(r.bind.size()),out;
+    M turn;turn.x={0,1,0};turn.y={-1,0,0};turn.p={100,-50,20};
+    for(auto& s:skin)s=rows(turn);
+    auto at=[&](int j){return bonePoint(out[j]);};
+    auto want=[&](int j){return point(turn,r.bind[j].p);};
+    auto size=[&](int j){return len({out[j].v[0],out[j].v[4],out[j].v[8]});};
+    const CrouchVisual none;
+    gameBones(r,fold,skin,{},none,false,false,out);
+    for(size_t j=0;j<out.size();++j){
+        const int root=fold[j];
+        assert(len(at(int(j))-want(root>=0?root:int(j)))<(root>=0?.2f:.001f));
+        assert(root>=0?size(int(j))<.02f&&size(int(j))>0:std::abs(size(int(j))-1)<.001f);
+    }
+    gameBones(r,fold,skin,{},none,true,false,out);   // chest hidden: the arms and legs stay
+    assert(len(at(r.spineChain.back())-want(r.pelvis))<.5f&&size(r.spineChain.back())<.02f);
+    assert(len(at(r.lower[0])-want(r.lower[0]))<.001f&&size(r.thigh[1])>.99f);
+    gameBones(r,fold,skin,{},none,false,true,out);   // arms hidden
+    assert(size(r.lower[0])<.02f&&len(at(r.lower[1])-want(r.upper[1]))<.5f&&size(r.spineChain.back())>.99f);
+    auto legs=skin;for(auto& s:legs)s.v[3]+=5;
+    CrouchVisual deep;deep.active=true;deep.backset=.25f;deep.legs=.5f;deep.torso=0;
+    gameBones(r,fold,skin,legs,deep,false,false,out);
+    const V hip=want(r.pelvis)+V{5,0,0};
+    assert(len(at(r.pelvis)-hip)<.001f&&len(at(r.foot[0])-(hip+(want(r.foot[0])+V{5,0,0}-hip)*.5f))<.001f);
+    assert(size(r.spineChain.back())<.02f&&len(at(r.upper[0])-want(r.upper[0]))<.001f);
+    for(const auto& m:out)for(float x:m.v)assert(std::isfinite(x));
+    std::cout<<"game bones: pose kept, head and hands, chest, arms, deep crouch PASS\n";
+}
 int main(int argc,char** argv){
     KV material;
     assert(finishFor(material).tint[0]==0);
@@ -852,7 +887,7 @@ int main(int argc,char** argv){
     }
     assert(!solve({},{},17,18,{1,0,0}).valid);assert(!solve({},{1,0,0},0,18,{1,0,0}).valid);
     std::cout<<n<<" two-link geometry cases passed\n";
-    Rig r;assert(makeRig(synthetic(),r));assert(dot(r.modelFrame.x,{0,-1,0})>.99f);exercise(r);animatedWalkTest(r);legacyTransitionTest(r);refinementTest(r);r2Test(r);r22Test(r);r333Test(r);
+    Rig r;assert(makeRig(synthetic(),r));assert(dot(r.modelFrame.x,{0,-1,0})>.99f);exercise(r);animatedWalkTest(r);legacyTransitionTest(r);refinementTest(r);r2Test(r);r22Test(r);r333Test(r);gameBonesTest(r);
     auto f=fixture();Body b;std::string err;assert(parseStudio(f.mdl,f.vvd,f.vtx,b,err));assert(b.parts.size()==1&&b.parts[0].mesh.indices.size()==3&&b.multi==3);assert(b.parts[0].mesh.vertices[0].weights[0]>.59f&&b.parts[0].mesh.vertices[0].weights[1]>.39f);
     auto armFixture=f;for(int j=0;j<3;++j){put<uint8_t>(armFixture.vvd,64+j*48+12,14);put<uint8_t>(armFixture.vvd,64+j*48+13,15);}
     Body sleeve;assert(parseStudio(armFixture.mdl,armFixture.vvd,armFixture.vtx,sleeve,err));

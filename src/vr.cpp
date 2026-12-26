@@ -16454,7 +16454,17 @@ namespace
     thread_local const VR::HandDrawSnap* t_HandSnap = nullptr;
 }
 
-void VR::CaptureHandDrawSnap(HandDrawSnap& s)
+bool VR::CaptureGameBody(hevr::Input& out)
+{
+    if (m_ScopePipPass)
+        return false;
+    static HandDrawSnap s;   // game thread
+    CaptureHandDrawSnap(s, true);
+    out = s.nativeBody;
+    return out.valid;
+}
+
+void VR::CaptureHandDrawSnap(HandDrawSnap& s, bool forGameBody)
 {
     s = HandDrawSnap{};
     {
@@ -16580,7 +16590,8 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
     CaptureWorldHint(s.worldHint);
     // HEVR Route B: capture every body input on the game thread, in the
     // immutable hand snapshot. No live engine state reads by the body solver.
-    if (bmvr::g_HevrNativeBody && bmvr::g_McHandSnapshot && bmvr::g_MulticoreMode
+    const bool drawnByGame = !forGameBody && bmvr::g_HevrGameBody && m_GameBodyPair == bmvr::g_StereoPairSeq;
+    if (bmvr::g_HevrNativeBody && !drawnByGame && bmvr::g_McHandSnapshot && bmvr::g_MulticoreMode
         && m_Game && m_GameplayEligible && m_HmdPoseValid && m_HmdOriginLatched
         && (m_BodyFrameValid || (bmvr::g_HevrBodyTracking && s.track.valid && s.track.originLatched))
         && !GameArmsShown() && !m_ScopeZoomActive && !IsMenuUp()
@@ -16807,6 +16818,11 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s)
                 }
             }
         }
+    }
+    if (forGameBody || drawnByGame)
+    {
+        s.valid = true;
+        return;
     }
     // Diagnostic preflight; actual entity creation is intentionally not called
     // without a checked server factory. Preserve the last live rendered pose.
