@@ -49,6 +49,9 @@ namespace dxvk::sync {
     // Locks taken by other threads since the last call (each one costs a FlushProcessWriteBuffers).
     uint32_t TakeForeignCount() { return m_foreign.exchange(0, std::memory_order_relaxed); }
 
+    // This many locks by other threads since the last TakeForeignCount end the reservation.
+    static constexpr uint32_t MaxForeign = 64;
+
     // BMVR lock profiling: current owner thread id (0 = free).
     uint32_t owner() const { return m_owner.load(std::memory_order_relaxed); }
 
@@ -58,7 +61,7 @@ namespace dxvk::sync {
       std::atomic<uint32_t> tid   = { 0u };
       std::atomic<uint32_t> depth = { 0u };
     };
-    static constexpr uint32_t BiasSlots = 32;
+    static constexpr uint32_t BiasSlots = 1024;
 
     bool BiasedLock() {
       const uint32_t cur = m_biasCur.load(std::memory_order_acquire);

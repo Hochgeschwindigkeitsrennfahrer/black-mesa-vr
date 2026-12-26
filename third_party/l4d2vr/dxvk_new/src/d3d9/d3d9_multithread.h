@@ -189,8 +189,8 @@ namespace dxvk {
           ::bmvr::prof::NoteLockBias(m_biasFrames, m_biasForeign, m_biasOffs);
         m_biasFrames = m_biasForeign = m_biasOffs = 0;
       }
-      if (foreign > 200) {
-        m_biasPause = 100;
+      if (foreign >= sync::RecursiveSpinlock::MaxForeign) {
+        m_biasPause = 300;
         ++m_biasOffs;
       }
       if (m_biasPause)

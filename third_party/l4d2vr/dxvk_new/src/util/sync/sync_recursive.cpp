@@ -34,14 +34,17 @@ namespace dxvk::sync {
   void RecursiveSpinlock::Revoke() {
     if (m_revoke.load(std::memory_order_relaxed))
       return;
-    Bias& b = m_bias[m_biasCur.load(std::memory_order_relaxed)];
+    const uint32_t cur = m_biasCur.load(std::memory_order_relaxed);
+    Bias& b = m_bias[cur];
     const uint32_t bias = b.tid.load(std::memory_order_relaxed);
     if (likely(bias == 0 || bias == dxvk::this_thread::get_id()))
       return;
     m_revoke.store(1, std::memory_order_seq_cst);
     FlushProcessWriteBuffers();
     spin(2000, [&b] { return b.depth.load(std::memory_order_acquire) == 0; });
-    m_foreign.fetch_add(1, std::memory_order_relaxed);
+    // Too many in one frame (each one costs a flush): the reservation ends here. The next slot is empty.
+    if (m_foreign.fetch_add(1, std::memory_order_relaxed) + 1 >= MaxForeign)
+      m_biasCur.store(cur + 1, std::memory_order_release);
   }
 
 
@@ -49,7 +52,9 @@ namespace dxvk::sync {
     const uint32_t tid = dxvk::this_thread::get_id();
     Bias& now = m_bias[m_biasCur.load(std::memory_order_acquire)];
     const uint32_t seen = now.tid.load(std::memory_order_relaxed);
-    if (on == (seen == tid) || (!on && seen == 0))
+    // Off also ends another thread's reservation: after the menu the engine presents from a new thread, and the old
+    // one's stayed, so every lock paid for a flush (30 instead of 12 ms a frame, 2026-12-26).
+    if (on ? seen == tid : seen == 0)
       return;
     if (seen == tid && now.depth.load(std::memory_order_relaxed) != 0)
       return;
@@ -59,10 +64,11 @@ namespace dxvk::sync {
     Bias& b = m_bias[cur];
     const uint32_t owner = b.tid.load(std::memory_order_relaxed);
     if (m_counter == 0) {
+      // The last slot is never reserved, so there is always an empty one to move on to.
       if (owner == 0 || owner == tid)
-        b.tid.store(on ? tid : 0, std::memory_order_relaxed);
-      else if (cur + 1 < BiasSlots) {
-        m_bias[cur + 1].tid.store(on ? tid : 0, std::memory_order_relaxed);
+        b.tid.store(on && cur + 1 < BiasSlots ? tid : 0, std::memory_order_relaxed);
+      else {
+        m_bias[cur + 1].tid.store(on && cur + 2 < BiasSlots ? tid : 0, std::memory_order_relaxed);
         m_biasCur.store(cur + 1, std::memory_order_release);
       }
     }
