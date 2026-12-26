@@ -2848,7 +2848,7 @@ namespace
     static_assert(kWizGuns == 3, "WizNeedsGunPick");
     const char* const kWizTitle[kWizPages] = { "WELCOME TO BLACK MESA VR", "COMFORT", "MOVEMENT", "GUNS AND HUD", "USING YOUR HANDS", "CONTROLS", "GESTURES", "READY",
         "NEW IN BLACK MESA VR", "NEW IN BLACK MESA VR", "NEW IN BLACK MESA VR" };
-    const char* const kWizNewIntro = "These choices were added since you set up the mod. They show how it plays now:\nchange what you like, or leave them. You find them all in the VR menu later.";
+    const char* const kWizNewIntro = "These choices are new, or have a new option, since you set up the mod. They show what you play with now:\nchange what you like, or leave them. You find them all in the VR menu later.";
     const char* const kWizIntro[kWizPages] = {
         nullptr,   // WizIntro: names the pointing hand
         "Get comfortable. Not sure about one? The settings shown now are fine for most players.",
@@ -4486,7 +4486,7 @@ namespace
             const bool wait = e == kWizNext && WizNeedsGunPick();
             const bool main = e == kWizNext && !wait;
             c.fill(x0, y0, x1, y1, hover ? kText : main ? kAmber : wait ? kDisabledBtn : kBtn);
-            c.text(WizElemName(page, e), x0, y0, x1, y1, hover || main ? RGB(0, 0, 0) : e == kWizSkip || wait ? kDim : kText,
+            c.text(WizElemName(page, e), x0, y0, x1, y1, hover || main ? RGB(0, 0, 0) : (e == kWizSkip && page < kWizNew) || wait ? kDim : kText,
                 e == kWizNext ? 40 : 34, true, DT_CENTER);
             return false;
         });
