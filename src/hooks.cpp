@@ -3854,6 +3854,49 @@ static void InstallShotgunBoltPatch()
     Game::logMsg("Shotgun bolt: studiorender LoadModel hook %s", ok ? "on" : "FAILED");
 }
 
+// Blue Shift's guns silent in the first map after a start (game bug, flat too): maps/<map>_level_sounds.txt swaps gun
+// sounds for indoor ones. The server applies it and precaches those, then the client, seeing an addon for the first
+// time, reloads the sound scripts (Flush). That drops the swaps but not the list of files applied, so the client's own
+// AddSoundOverrides skips the file, and every shot asks for the normal sound, which was never precached. Taking the
+// swaps out properly first empties that list.
+namespace
+{
+    using SoundEmitterFn = void(__thiscall*)(void* self);
+    SoundEmitterFn g_OrigSoundEmitterFlush = nullptr;
+
+    void __fastcall SoundEmitterFlushHook(void* self, void*)
+    {
+        const auto mod = reinterpret_cast<uintptr_t>(GetModuleHandleA("soundemittersystem.dll"));
+        reinterpret_cast<SoundEmitterFn>(mod + Offsets::kSoundEmitterClearOverridesRva)(self);
+        g_OrigSoundEmitterFlush(self);
+        static bool s_logged = false;
+        if (!s_logged)
+            Game::logMsg("Sound scripts reloaded by the game: the map's own sound swaps can go in again");
+        s_logged = true;
+    }
+}
+
+static void InstallSoundEmitterFlushFix()
+{
+    static bool s_done = false;
+    const auto mod = s_done ? 0 : reinterpret_cast<uintptr_t>(GetModuleHandleA("soundemittersystem.dll"));
+    if (!mod)
+        return;   // done, or the game loads it a little later: asked again until then
+    s_done = true;
+    const char* what = "sound script reload (Blue Shift gun sounds)";
+    if (!BMVR_OFFSET_OK(kSoundEmitterFlushRva) || !BMVR_OFFSET_OK(kSoundEmitterClearOverridesRva))
+    {
+        Game::logMsg("%s: not hooked", what);
+        Game::noteMissingOffset(what);
+        return;
+    }
+    if (HookOrNote(reinterpret_cast<void*>(mod + Offsets::kSoundEmitterFlushRva), reinterpret_cast<void*>(&SoundEmitterFlushHook),
+            &g_OrigSoundEmitterFlush, what))
+        Game::logMsg("Hook enabled: %s", what);
+    else
+        g_OrigSoundEmitterFlush = nullptr;
+}
+
 // Particle systems' "Set Control Point To Player" places effects along the
 // local player's eye vectors (the particle query, Offsets::
 // kParticleQueryEyeVectors), which are the usercmd angles: in VR the gun hand's
@@ -23672,6 +23715,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
         "558BEC568BF18B06FF906C0200008B5508",
         &dClientGetShootAngles, "client GetShootAngles");
     bmvr::VerifyGameOffsets();   // server.dll came in after the check above
+    InstallSoundEmitterFlushFix();
     const bool vfxDone = EnsureWeaponVfxHooks();
     s_done = vfxDone
         && hkClientWeaponShootPosition.pTarget && hkGetAttachmentVec.pTarget
