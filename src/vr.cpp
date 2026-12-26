@@ -29768,7 +29768,7 @@ void VR::UpdateSnarkThrow(uint32_t& buttons)
     {
         s_held = false;
         s_pulseUntil = now + 120;
-        m_SnarkHandThrowUntil.store(now + 1500, std::memory_order_relaxed);
+        m_SnarkHandThrowUntil.store(now + kHandThrowWindowMs, std::memory_order_relaxed);
         // The release the throw speed is measured around: now, not when the
         // pulse below ends.
         Vector body = BodyOrigin();
@@ -29885,7 +29885,7 @@ void VR::UpdateGrenadePin(uint32_t& buttons)
     case kPinHeld:
         if (!gripDown)
             s_state = kPinIn;
-        else if (g_PinPull.load() >= 2.5f)
+        else if (g_PinPull.load() >= 0.999f)
         {
             s_state = kPinPulledInHand;
             throwHint();

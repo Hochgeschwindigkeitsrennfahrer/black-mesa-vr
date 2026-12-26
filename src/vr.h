@@ -528,6 +528,7 @@ public:
     void UpdateSnarkThrow(uint32_t& buttons);
     // GetTickCount until which a snark throw of the local player is a hand
     // throw (set at the trigger release).
+    static constexpr unsigned kHandThrowWindowMs = 1500;   // the release counts for this long
     std::atomic<unsigned> m_SnarkHandThrowUntil{ 0 };
     std::atomic<bool> m_ThrowFromLeft{ false }; // satchel: throw samples from the left hand
     int MagReloadWeaponNow(bool holstered = false) const;
@@ -2591,6 +2592,7 @@ public:
     // the item it points at (the hand's Use stays off until released).
     bool PickupOnUsePress(bool left);
     void PickupServerTick(void* player);
+    void SatchelReleaseServerTick(void* player);   // vr_satchel_release.cpp
     // As many rounds as the player can carry for the gun in hand, 0 = not known (server tick; the wrist HUD's outer arcs).
     std::atomic<int> m_AmmoMost{ 0 };
     struct PickupGlow

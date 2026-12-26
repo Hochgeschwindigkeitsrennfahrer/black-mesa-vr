@@ -453,7 +453,7 @@ namespace MagReload
     extern std::atomic<int> g_PinState;
     extern std::atomic<unsigned> g_PinDropTick;
     extern std::atomic<bool> g_PinNear;
-    extern std::atomic<float> g_PinPull;    // model units at scale 1 since the grab
+    extern std::atomic<float> g_PinPull;    // since the grab; 1 = the pin is out
     extern std::atomic<bool> g_PinThrown;   // set by the frag spawn hook: next grenade has its pin
 
     // Shotgun: the attached support hand holds the pump and works it (toggle

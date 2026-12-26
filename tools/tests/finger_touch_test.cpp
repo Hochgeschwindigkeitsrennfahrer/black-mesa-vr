@@ -99,7 +99,7 @@ int main(int argc, char** argv)
     const V3 kn = r.At(2, 0, 0.f);
     printf("finger thickness %.2f u; middle tip from its knuckle: straight %.1f, open %.1f, half %.1f, fist %.1f u along the fingers\n", 2 * r.half[2],
         Dot(r.At(2, 3, kOpen) - kn, f), Dot(r.At(2, 3, 0.f) - kn, f), Dot(r.At(2, 3, 0.5f) - kn, f), Dot(r.At(2, 3, 1.f) - kn, f));
-    // At rest each part points where Alyx's does.
+    // At rest each part points where it should (kRestDeg).
     for (int q = 0; q < 5; ++q)
     {
         const V3 w = r.At(2, 0, kRest) - r.wrist, along = Unit(w), side = Unit(r.At(1, 0, kRest) - r.At(4, 0, kRest)
@@ -110,13 +110,13 @@ int main(int argc, char** argv)
         for (int g = 0; g < 3; ++g)
         {
             const V3 d = Unit(r.At(q, g + 1, kRest) - r.At(q, g, kRest));
-            const float* t = kRestDir[q][g ? 1 : 0];
-            worst = std::min(worst, Dot(d, Unit(along * t[0] + side * t[1] + out * t[2])));
+            const V3 t = RestDir(q, g);
+            worst = std::min(worst, Dot(d, Unit(along * t.x + side * t.y + out * t.z)));
         }
         const V3 a0 = Unit(r.At(q, 1, kRest) - r.At(q, 0, kRest)), was = Unit(hand.world.Dir(Mul(Mul(hand.base.bind[size_t(hand.base.parent0[q])],
             Mul(hand.base.local[q][0], FingerFit::RotZ((q ? -1.f : 1.f) * kRest * FingerFit::kMaxCurl[q][0]))), hand.base.local[q][1]).Origin()
             - Mul(hand.base.bind[size_t(hand.base.parent0[q])], hand.base.local[q][0]).Origin()));
-        printf("finger %d at rest: %.1f deg off Alyx's; its first part was %.0f deg away\n", q, std::acos(std::min(worst, 1.f)) * 57.3f, std::acos(std::clamp(Dot(a0, was), -1.f, 1.f)) * 57.3f);
+        printf("finger %d at rest: %.1f deg off; its first part was %.0f deg away\n", q, std::acos(std::min(worst, 1.f)) * 57.3f, std::acos(std::clamp(Dot(a0, was), -1.f, 1.f)) * 57.3f);
         Check(worst > 0.999f, "the resting pose");
     }
     // Pressed on a surface or curling, the fingers never spread wider than at rest (the tester's wish, 2026-12-26).

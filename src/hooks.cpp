@@ -47,6 +47,9 @@ extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "bmvr_glowtrace.h"
 #include "vr_glow_smooth.h"
 #include "vr_grip_approach.h"
+#include "vr_pin_ring.h"
+#include "vr_tripmine_hold.h"
+#include "vr_satchel_release.h"
 #include "bmvr_prof.h"
 #include "bmvr_sampler.h"
 #include <intrin.h>
@@ -7513,6 +7516,26 @@ namespace
         return true;
     }
 
+    // Where in its clips the satchel is thrown (vr_satchel_release.h).
+    void NoteSatchelThrowClips(unsigned char* hdr)
+    {
+        constexpr int kNumEvents = 24, kEventIndex = 28, kEventSize = 80;   // mstudioseqdesc_t; mstudioevent_t: cycle, event
+        SatchelRelease::Forget();
+        BMVR_TRY
+        {
+            const int n = *reinterpret_cast<int*>(hdr + kStudioHdrNumLocalSeq), at = *reinterpret_cast<int*>(hdr + kStudioHdrLocalSeqIndex);
+            for (int s = 0; s < n && s < 64 && at > 0; ++s)
+            {
+                const unsigned char* desc = hdr + at + s * kStudioSeqDescSize;
+                const int events = *reinterpret_cast<const int*>(desc + kNumEvents), first = *reinterpret_cast<const int*>(desc + kEventIndex);
+                for (int e = 0; e < events && e < 32; ++e)
+                    if (const unsigned char* ev = desc + first + e * kEventSize; *reinterpret_cast<const int*>(ev + 4) == SatchelRelease::kThrowEvent)
+                        SatchelRelease::NoteClip(s, *reinterpret_cast<const float*>(ev));
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { SatchelRelease::Forget(); }
+    }
+
     void SatchelBagToLeftHand(VR* vr, unsigned char* hdr, float* bones, int nBones)
     {
         static thread_local unsigned char* s_hdr = nullptr;
@@ -7560,6 +7583,7 @@ namespace
                 }
             }
             Game::logMsg("Satchel bag bone %d, %d bones under it", s_bag, s_kidCount);
+            NoteSatchelThrowClips(hdr);
         }
         if (s_bag < 0 || s_bag >= nBones)
             return;
@@ -7780,7 +7804,7 @@ namespace
         BMVR_TRY { seq = *reinterpret_cast<int*>(static_cast<char*>(vm) + kViewmodelSequence); }
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
         const char* label = seq >= 0 ? StudioSequenceLabel(hdr, seq) : nullptr;
-        return label && _stricmp(label, "throw") == 0;
+        return label && _strnicmp(label, "throw", 5) == 0;   // Blue Shift: throw2 as well
     }
 
     // Diagnostic: the drawn own right fist (R_Wrist + R_Middle1-3 average, as
@@ -13046,12 +13070,60 @@ namespace
                 m[11] += d.z;
             }
         };
-        if (st == MagReload::kPinIn)
+        // Black Mesa's and Blue Shift's pin (vr_pin_ring.h); its place this frame, before it is moved.
+        MagPalm::Xf rod;
+        PinRing::State& pinRing = t_PinRing;
+        const float* rodBone = bones + s_pin[0] * 12;
+        const float pinUnit = std::sqrt(rodBone[0] * rodBone[0] + rodBone[4] * rodBone[4] + rodBone[8] * rodBone[8]);
+        const bool ownPin = pins == 3 && pinUnit > 1e-4f && MagPalm::FromRows(rodBone, rod);
+        const bool rail = ownPin && st == MagReload::kPinHeld && PinSnaps();
+        if (st == MagReload::kPinIn || rail)
         {
-            s_holding = false;
-            MagReload::g_PinPull.store(0.f);
+            pinRing.Go(rail, vr->OverlaySeconds());
+            if (rail)
+            {
+                // The controller in the rod's frame: only its way along the rod moves the pin.
+                const float at[3] = { hand.x, hand.y, hand.z };
+                float now3[3];
+                MagPalm::Apply(MagPalm::Inverse(rod), at, now3);
+                for (float& v : now3)
+                    v /= pinUnit;
+                static thread_local float s_grab[3];
+                if (!s_holding)
+                    std::memcpy(s_grab, now3, sizeof(s_grab));
+                s_holding = true;
+                pinRing.slide = PinRing::Slide(now3, s_grab);
+                MagReload::g_PinPull.store(PinRing::Pull(now3, s_grab));
+            }
+            else
+            {
+                s_holding = false;
+                MagReload::g_PinPull.store(0.f);
+            }
+            if (ownPin && (rail || pinRing.swing > 0.f))
+            {
+                // Let go of, it goes back in the way it came.
+                const float up = MagPalm::Smooth(pinRing.swing), slide = rail ? pinRing.slide : pinRing.slide * up;
+                t_GripSpots.rod = PinRing::Slid(rod, slide, pinUnit);
+                t_GripSpots.rodUnit = pinUnit;
+                t_GripSpots.rail = rail;
+                const Vector d = Vector(t_GripSpots.rod.t[0], t_GripSpots.rod.t[1], t_GripSpots.rod.t[2]) - Vector(rod.t[0], rod.t[1], rod.t[2]);
+                move(d);
+                MagPalm::Xf hang;
+                float* rb = bones + s_pin[2] * 12;
+                if (MagPalm::FromRows(rb, hang))
+                {
+                    const float end[3]{};
+                    PutPinBone(rb, MagPalm::Mix(hang, PinRing::OnRod(t_GripSpots.rod, PinFit(), pinRing.roll, pinUnit), up, end), pinUnit);
+                }
+                s_lastDelta = d;
+                s_grabOffset = ringPos + d - hand;
+            }
             return;
         }
+        pinRing.swing = 0.f;
+        static thread_local MagPalm::Xf s_lastRing;   // the ring as it was let go of
+        static thread_local bool s_ringTurned = false;
         if (st == MagReload::kPinHeld || st == MagReload::kPinPulledInHand)
         {
             // Anchored to the controller, not the drawn fist: the fist centre
@@ -13062,26 +13134,20 @@ namespace
                 s_holding = true;
                 s_grabOffset = ringPos - hand;
             }
+            // The weapon pack's pin, or without the hand going onto the ring (the others: `rail` above).
             // The pull is the hand's travel since the grab (ring kept where
             // the hand took it, against the ring's own spot on the grenade).
             const Vector held = hand + s_grabOffset;
             if (st == MagReload::kPinHeld)
-                MagReload::g_PinPull.store((held - ringPos).Length() / (vmScale > 0.05f ? vmScale : 1.f));
+                MagReload::g_PinPull.store((held - ringPos).Length() / (2.5f * (vmScale > 0.05f ? vmScale : 1.f)));
             Vector target = held;
             static thread_local float s_toFingers = 0.f;
             static thread_local DWORD s_blendMs = 0;
-            // The hand is on the ring until it is out (vr_grip_approach_draw.h; user 2026-12-26), both giving a little with
-            // the pull; then the ring goes back to the controller with the hand.
-            if (st == MagReload::kPinHeld && PinSnaps())
-            {
-                const Vector d = (held - ringPos) * 0.25f;
-                move(d);
-                t_GripSpots.ring = ringPos + d;
-                s_lastDelta = d;
+            // Pulled out on the rod: it is on the finger already.
+            if (st == MagReload::kPinPulledInHand && PinSnaps())
                 s_toFingers = 1.f;
-                s_blendMs = now;
-                return;
-            }
+            MagPalm::Xf ringInHand;
+            bool turned = false;
             // With the reload-clip pose on the glove the ring is drawn where
             // Black Mesa's pinpullthrow hand holds it, round the finger
             // (gliding there over ~0.15 s; the grab offset can be ~10 cm with
@@ -13098,22 +13164,56 @@ namespace
                 float W[12];
                 for (int k = 0; k < 12; ++k)
                     W[k] = MagReload::g_LeftClipWrist[k].load(std::memory_order_relaxed);
-                const float* O = ClipHandPose::Get(pinPose).object;
                 float p[3];
-                for (int i = 0; i < 3; ++i)
-                    p[i] = (O[i * 4 + 0] * kClipPinRing[0] + O[i * 4 + 1] * kClipPinRing[1] + O[i * 4 + 2] * kClipPinRing[2] + O[i * 4 + 3]) * unit;
+                RingInHand(unit, p);
                 Vector local(0.f, 0.f, 0.f);
                 for (int c = 0; c < 3; ++c)
                     local = local + Vector(W[0 * 4 + c], W[1 * 4 + c], W[2 * 4 + c]) * p[c];
                 local = local + Vector(W[3], W[7], W[11]);
                 const Vector fingers = hand + hf * local.x + hr * local.y + hu * local.z;
                 target = target + (fingers - target) * s_toFingers;
+                // Round the finger, not as it hangs on the grenade.
+                MagPalm::Xf ctrl, wrist;
+                const Vector ax[3] = { hf, hr, hu };
+                for (int c = 0; c < 3; ++c)
+                {
+                    ctrl.r[0][c] = ax[c].x;
+                    ctrl.r[1][c] = ax[c].y;
+                    ctrl.r[2][c] = ax[c].z;
+                }
+                if (ownPin && MagPalm::FromRows(W, wrist))
+                {
+                    MagPalm::Xf hang;
+                    ringInHand = PinRing::InHand(MagPalm::Mul(ctrl, wrist), PinFit(), unit);
+                    if (MagPalm::FromRows(ring, hang))
+                    {
+                        float r[3][3];
+                        MagPalm::MixTurn(hang.r, ringInHand.r, s_toFingers, r);
+                        std::memcpy(ringInHand.r, r, sizeof(r));
+                        turned = true;
+                    }
+                }
             }
             else
                 s_toFingers = 0.f;
             s_blendMs = now;
             const Vector d = target - ringPos;
             move(d);
+            if (turned)
+            {
+                // Its middle where the finger is.
+                float c[3];
+                const float mid[3] = { rc[0] * pinUnit, rc[1] * pinUnit, rc[2] * pinUnit };
+                std::memset(ringInHand.t, 0, sizeof(ringInHand.t));
+                MagPalm::Apply(ringInHand, mid, c);
+                ringInHand.t[0] = target.x - c[0];
+                ringInHand.t[1] = target.y - c[1];
+                ringInHand.t[2] = target.z - c[2];
+                PutPulledPin(bones, s_pin, ringInHand, pinUnit);
+                s_lastRing = ringInHand;
+            }
+            s_ringTurned = turned;
+            t_GripSpots.rodUnit = ownPin ? pinUnit : 0.f;
             s_lastDelta = d;
             t_GripSpots.ring = target;
             t_GripSpots.pins = pins;
@@ -13126,7 +13226,21 @@ namespace
         const float t = drop ? (now - drop) * 0.001f : 99.f;
         if (t < 1.f)
         {
-            move(s_lastDelta - Vector(0.f, 0.f, (std::min)(0.5f * 386.f * t * t, 48.f)));
+            const Vector d = s_lastDelta - Vector(0.f, 0.f, (std::min)(0.5f * 386.f * t * t, 48.f));
+            if (ownPin && s_ringTurned)
+            {
+                MagPalm::Xf falling = s_lastRing;
+                float c[3];
+                const float mid[3] = { rc[0] * pinUnit, rc[1] * pinUnit, rc[2] * pinUnit };
+                std::memset(falling.t, 0, sizeof(falling.t));
+                MagPalm::Apply(falling, mid, c);
+                falling.t[0] = ringPos.x + d.x - c[0];
+                falling.t[1] = ringPos.y + d.y - c[1];
+                falling.t[2] = ringPos.z + d.z - c[2];
+                PutPulledPin(bones, s_pin, falling, pinUnit);
+            }
+            else
+                move(d);
             return;
         }
         for (int i = 0; i < pins; ++i)
@@ -13299,7 +13413,19 @@ namespace
                 for (int i = 0; i < nBones; ++i)
                     MulMatrix3x4(inv, reinterpret_cast<const float (*)[4]>(static_cast<const float*>(bones) + i * 12), s_pose[i]);
                 s_have = true;
-                Game::logMsg("Tripmine: hand pose taken from '%s', held through placing and the next mine", label);
+                // The clip's hand is partly in the mine (vr_tripmine_hold.h).
+                const int own[5] = { FindStudioBoneIndex(hdr, "R_Wrist"), FindStudioBoneIndex(hdr, "R_Thumb1"),
+                    FindStudioBoneIndex(hdr, "R_Thumb2"), FindStudioBoneIndex(hdr, "R_Thumb3"), FindStudioBoneIndex(hdr, "world.spawn") };
+                bool eased = true;
+                for (int b : own)
+                    eased = eased && b >= 0 && b < nBones;
+                if (eased)
+                {
+                    float (*const thumb[3])[4] = { s_pose[own[1]], s_pose[own[2]], s_pose[own[3]] };
+                    eased = TripmineHold::Ease(s_pose[own[0]], thumb, s_pose[own[4]]);
+                }
+                Game::logMsg("Tripmine: hand pose taken from '%s', held through placing and the next mine%s", label,
+                    eased ? "; hand eased out of the mine" : "; not the hold the easing is for, as it is");
             }
             for (int i = 0; i < nBones; ++i)
                 MulMatrix3x4(entity, s_pose[i], t_out[i]);
@@ -18535,6 +18661,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         m_VR->PhysicalButtonServerTick(serverPlayer);
         // An item taken by pointing (vr_pickup.cpp): its own touch, on the player.
         m_VR->PickupServerTick(serverPlayer);
+        m_VR->SatchelReleaseServerTick(serverPlayer);
     }
     // Hand mount with jump held: ignore jump from now until it is let go,
     // or the tick after the mount (on the ladder, jump still held) would
@@ -26409,6 +26536,10 @@ namespace
     // is kept (stale pose guard). Hornets: the game's point is ahead of the
     // eye, the muzzle is at arm's length, ~56 units apart headless.
     float g_VrSpawnMaxDist = 60.f;
+    // Set for what is thrown by hand (frag, satchel, snark): the hand is checked from the head instead, an arm's
+    // reach. The game's point for a satchel is so far ahead of the eye that a hand at the side was 62-69 units from
+    // it, and the satchel started there, not in the hand (user 2026-12-26).
+    bool g_VrSpawnByHand = false;
     // Snark hand throw: set while the server throws a snark of the local
     // player from the hand; the placement hook notes the new snark.
     bool g_VrSnarkThrow = false;
@@ -26466,15 +26597,16 @@ void* __cdecl Hooks::dGrenadeCreate(int type, Vector* velocity, void* angImpulse
             }
             const Vector before = *velocity;
             *velocity = satHand + playerVel;
-            Game::logMsg("VR satchel throw: hand %.0f u/s -> (%.0f,%.0f,%.0f) (game %.0f u/s)",
-                satHand.Length(), velocity->x, velocity->y, velocity->z, before.Length());
+            Game::logMsg("VR satchel throw: hand %.0f u/s -> (%.0f,%.0f,%.0f) (game %.0f u/s), %u ms after the hand let go",
+                satHand.Length(), velocity->x, velocity->y, velocity->z, before.Length(),
+                static_cast<unsigned>(GetTickCount() - (until - VR::kHandThrowWindowMs)));
             g_VrSpawnPoint = satFrom;
             g_VrSpawnWhat = "VR satchel throw";
             g_VrSpawnLogBudget = -1;
             g_VrSpawnMaxDist = 60.f;
-            g_VrGrenadeSpawn = true;
+            g_VrGrenadeSpawn = g_VrSpawnByHand = true;
             void* satchel = hkGrenadeCreate.fOriginal(type, velocity, angImpulse, owner, thrower, kSpawnAtThrowPosition);
-            g_VrGrenadeSpawn = false;
+            g_VrGrenadeSpawn = g_VrSpawnByHand = false;
             return satchel;
         }
     }
@@ -26503,9 +26635,9 @@ void* __cdecl Hooks::dGrenadeCreate(int type, Vector* velocity, void* angImpulse
     // soft throws need them with Mark yes / Mark no). Once per throw.
     m_VR->LogLastThrow();
     g_VrSpawnWhat = "VR frag throw";
-    g_VrGrenadeSpawn = m_VR->TryGetThrowOrigin(g_VrSpawnPoint);
+    g_VrGrenadeSpawn = g_VrSpawnByHand = m_VR->TryGetThrowOrigin(g_VrSpawnPoint);
     void* grenade = hkGrenadeCreate.fOriginal(type, velocity, angImpulse, owner, thrower, kSpawnAtThrowPosition);
-    g_VrGrenadeSpawn = false;
+    g_VrGrenadeSpawn = g_VrSpawnByHand = false;
     return grenade;
 }
 
@@ -26749,7 +26881,7 @@ void __fastcall Hooks::dSnarkThrow(void* weapon, void* edx, void* owner, float f
     g_VrSpawnWhat = "VR snark throw";
     g_VrSpawnLogBudget = -1;
     g_VrSpawnMaxDist = 60.f;
-    g_VrGrenadeSpawn = true;
+    g_VrGrenadeSpawn = g_VrSpawnByHand = true;
     g_VrSnarkThrow = true;
     g_VrSnarkEntity = nullptr;
     // Zero speeds: the game's forward/up speeds reach the snark after this
@@ -26757,7 +26889,7 @@ void __fastcall Hooks::dSnarkThrow(void* weapon, void* edx, void* owner, float f
     // below came back with ~+780 u/s forward, so even a 0.1 scale flew at
     // ~820 u/s). Only the hand's velocity should move it.
     hkSnarkThrow.fOriginal(weapon, edx, owner, 0.f, 0.f);
-    g_VrGrenadeSpawn = false;
+    g_VrGrenadeSpawn = g_VrSpawnByHand = false;
     g_VrSnarkThrow = false;
     void* snark = g_VrSnarkEntity;
     g_VrSnarkEntity = nullptr;
@@ -27137,18 +27269,22 @@ bool __cdecl Hooks::dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* an
     const bool log = g_VrSpawnLogBudget != 0;
     if (g_VrSpawnLogBudget > 0)
         --g_VrSpawnLogBudget;
-    // The game's point is a little ahead of the eye after a trace from the
-    // eye; a hand far from it (arm through a wall, stale pose) keeps it.
-    if ((hand - *pos).LengthSqr() > g_VrSpawnMaxDist * g_VrSpawnMaxDist)
+    // The game's point is ahead of the eye after a trace from the eye; a hand
+    // far from it (stale pose) keeps it.
+    const bool byHand = g_VrSpawnByHand;
+    const Vector from = byHand ? m_VR->GetViewOrigin(m_VR->BodyOrigin()) : *pos;
+    if ((hand - from).LengthSqr() > g_VrSpawnMaxDist * g_VrSpawnMaxDist)
     {
         if (log)
-            Game::logMsg("%s: spawn point %.0f units from the game's point, kept the game's", g_VrSpawnWhat, (hand - *pos).Length());
+            Game::logMsg("%s: spawn point %.0f units from the %s, kept the game's", g_VrSpawnWhat, (hand - from).Length(),
+                byHand ? "head" : "game's point");
         return ok;
     }
     // The game's point passed its own trace from the eye. A hand reaching
     // through a wall, a door or a prop must not spawn the grenade on the
     // other side: trace from the game's point to the hand and keep the
-    // game's point if anything solid is in between. (Server and client run
+    // game's point if anything solid is in between (thrown by hand: from the
+    // head, and it starts in front of what is in between). (Server and client run
     // on the game thread in single player, so the client trace is safe here.)
     if (m_Game && m_Game->m_EngineTrace)
     {
@@ -27156,9 +27292,16 @@ bool __cdecl Hooks::dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* an
         C_BaseEntity* vm = m_Game->GetViewModelEntity();
         CTraceFilterSkipTwoEntities filter(player, vm, 0);
         Ray_t ray;
-        ray.Init(*pos, hand);
+        ray.Init(from, hand);
         CGameTrace tr{};
         m_Game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &filter, &tr);
+        if (const float reach = (hand - from).Length(), clear = reach * tr.fraction - 6.f; byHand && !tr.startsolid && tr.fraction < 1.f && clear > 0.f)
+        {
+            if (log)
+                Game::logMsg("%s: hand behind geometry (fraction %.2f), spawned in front of it", g_VrSpawnWhat, tr.fraction);
+            *pos = from + (hand - from) * (clear / reach);
+            return ok;
+        }
         if (tr.startsolid || tr.fraction < 1.f)
         {
             if (log)
@@ -27167,7 +27310,8 @@ bool __cdecl Hooks::dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* an
         }
     }
     if (log)
-        Game::logMsg("%s: spawned at the VR point, %.0f units from the game's point", g_VrSpawnWhat, (hand - *pos).Length());
+        Game::logMsg("%s: spawned at the VR point, %.0f units from the game's point, %.0f from the head", g_VrSpawnWhat,
+            (hand - *pos).Length(), (hand - m_VR->GetViewOrigin(m_VR->BodyOrigin())).Length());
     *pos = hand;
     return ok;
 }

@@ -2,6 +2,8 @@
 // The off hand going onto a gun part (src/vr_grip_approach.h): bones in = bones out, the hand on the part is exactly the
 // part's, no jump on the way in or out, on a grab, a release, or another part, and both eyes get the same hand.
 #include "vr_grip_approach.h"
+#include "vr_pin_ring.h"
+#include "vr_tripmine_hold.h"
 
 #include <cstdio>
 
@@ -55,6 +57,54 @@ static float Gap(const Hand& a, const Hand& b)
         m = (std::max)(m, std::sqrt(d));
     }
     return m;
+}
+
+// The grenade's pin (src/vr_pin_ring.h) and the hand on the tripmine (src/vr_tripmine_hold.h).
+static void PinAndMine()
+{
+    const float u = 0.68f;
+    for (const PinRing::Fit* fit : { &PinRing::kBlackMesa, &PinRing::kBlueShift })
+    {
+        const MagPalm::Xf rod = MagPalm::Mul(Turn(33.f, 0, 3.f, -7.f, 40.f), Turn(-71.f, 2, 0.f, 0.f, 0.f));
+        const float grab[3] = { 1.f, -6.f, 2.f }, side[3] = { 3.f, -6.f, 1.f }, back[3] = { 1.f, -4.f, 2.f }, half[3] = { 2.f, -6.8f, 1.f }, out[3] = { 1.f, -7.5f, 2.f };
+        Check(PinRing::Slide(side, grab) == 0.f && PinRing::Pull(side, grab) == 0.f, "pin: sideways moves nothing", PinRing::Pull(side, grab));
+        Check(PinRing::Slide(back, grab) == 0.f, "pin: pushed in further, stays", PinRing::Slide(back, grab));
+        Check(std::fabs(PinRing::Slide(half, grab) - 0.8f * PinRing::kGive) < 1e-4f && PinRing::Pull(half, grab) < 0.99f, "pin: moves by the way along the rod", PinRing::Slide(half, grab));
+        Check(PinRing::Slide(out, grab) == PinRing::kOut && PinRing::Pull(out, grab) >= 0.999f, "pin: held on the rod no further than it is out", PinRing::Slide(out, grab));
+        const MagPalm::Xf slid = PinRing::Slid(rod, 1.2f, u);
+        const MagPalm::Xf ring = PinRing::OnRod(slid, *fit, 0.7f, u), hand = PinRing::HandOn(ring, *fit, u);
+        const MagPalm::Xf again = PinRing::InHand(hand, *fit, u), rodAgain = PinRing::RodOf(ring, *fit, u);
+        float d = 0.f, r = 0.f;
+        for (int i = 0; i < 3; ++i)
+        {
+            d += std::fabs(again.t[i] - ring.t[i]);
+            r += std::fabs(rodAgain.t[i] - slid.t[i]);
+        }
+        Check(d < 1e-3f, "pin: the ring is on the finger of the hand put on it", d);
+        Check(r < 1e-3f, "pin: the rod stays on the ring", r);
+        const float roll = PinRing::RollFor(slid, *fit, hand);
+        Check(std::fabs(roll - 0.7f) < 1e-3f, "pin: turned to how the hand is held", roll);
+        const MagPalm::Xf held = MagPalm::Mul(hand, MagPalm::Mul(Turn(24.f, 0, 0.f, 0.f, 0.f), Turn(15.f, 1, 0.f, 0.f, 0.f)));
+        const float best = TurnDeg(held, PinRing::HandOn(PinRing::OnRod(slid, *fit, PinRing::RollFor(slid, *fit, held), u), *fit, u));
+        float least = 999.f;
+        for (int a = 0; a < 360; ++a)
+            least = (std::min)(least, TurnDeg(held, PinRing::HandOn(PinRing::OnRod(slid, *fit, a / 57.29578f, u), *fit, u)));
+        Check(best < least + 0.1f, "pin: no other way round is nearer, degrees", best);
+    }
+    float w[3][4], th[3][3][4], m[3][4];
+    const MagPalm::Xf wrist = Turn(50.f, 1, 4.f, 5.f, 6.f);
+    MagPalm::Xf clip, joint = wrist;
+    MagPalm::FromRows(TripmineHold::kClip, clip);
+    MagPalm::ToRows(wrist, &w[0][0]);
+    MagPalm::ToRows(MagPalm::Mul(wrist, clip), &m[0][0]);
+    for (auto& j : th)
+        MagPalm::ToRows(joint = MagPalm::Mul(joint, Turn(12.f, 2, 1.5f, 0.f, 0.f)), &j[0][0]);
+    float (*const thumb[3])[4] = { th[0], th[1], th[2] };
+    const float base = th[0][0][3], tip = th[2][0][3], mine = m[0][3];
+    const bool did = TripmineHold::Ease(w, thumb, m);
+    Check(did && th[0][0][3] == base && th[2][0][3] != tip && m[0][3] != mine, "tripmine: thumb turned at its joints, mine moved", m[0][3] - mine);
+    const float moved = m[0][3];
+    Check(!TripmineHold::Ease(w, thumb, m) && m[0][3] == moved, "tripmine: another hold is left alone", m[0][3] - moved);
 }
 
 int main()
@@ -160,6 +210,7 @@ int main()
     s.boltNeeded = false;
     s.mag = 0.2f;
     Check(Pick(s, sc) == kMag, "the magazine when nearest", sc);
+    PinAndMine();
     std::printf("%s\n", g_bad ? "FAILED" : "all ok");
     return g_bad ? 1 : 0;
 }

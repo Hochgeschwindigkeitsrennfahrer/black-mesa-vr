@@ -21,25 +21,32 @@ namespace FingerTouch
     using FingerFit::Mul;
     using FingerFit::V3;
 
-    // Curl as the controllers give it: kRest = a hand that does nothing, 1 = fist, kOpen = bent back a little.
-    constexpr float kOpen = -0.1f, kFist = 1.f, kStep = 0.05f, kRest = 0.1f;
-    constexpr int kSteps = 23;
+    // Curl as the controllers give it: kRest = a hand that does nothing, 1 = fist, kOpen = straight and a little back, as a surface
+    // under the palm presses it.
+    constexpr float kOpen = -0.4f, kFist = 1.f, kStep = 0.05f, kRest = 0.1f;
+    constexpr int kSteps = 29;
     constexpr float kFoldMost = 0.8f;    // a surface folds a finger back this far, then it stops the hand
     constexpr float kThumbMost = 0.6f;   // ... the thumb, which would end up under the palm
     constexpr float kDrape = 0.3f;       // a surface this much more curl away draws the finger down on it
     constexpr float kSkin = 0.02f;       // units a finger may be in a plane
 
-    // The hand at rest, as in Half-Life: Alyx: the fingers straight and a little fanned, the thumb off to the side (its hands
-    // follow SteamVR's hand skeleton; directions measured 2026-12-26 on its open hand). The game's gloves rest half bent.
-    // The first and the other two parts of each finger, thumb first: along the hand (wrist -> middle knuckle), toward the
-    // thumb's side, out of the palm.
-    constexpr float kRestDir[5][2][3] = {
-        { { 0.54f, 0.82f, 0.19f }, { 0.61f, 0.75f, 0.25f } },
-        { { 0.99f, -0.01f, 0.17f }, { 1.00f, -0.03f, 0.06f } },
-        { { 0.97f, -0.22f, 0.10f }, { 0.96f, -0.22f, 0.15f } },
-        { { 0.91f, -0.40f, 0.10f }, { 0.89f, -0.41f, 0.20f } },
-        { { 0.80f, -0.58f, 0.14f }, { 0.76f, -0.59f, 0.28f } },
+    // The hand at rest: loose, the fingers evenly close, a gap between each, and bent more toward the little one, the thumb beside the index
+    // finger. (SteamVR's open hand, as in Half-Life: Alyx, straight and fanned 36 deg, looked ready for kung fu: user
+    // 2026-12-26.) Each part of each finger, thumb first, in degrees: toward the thumb's side of the hand's length (wrist ->
+    // middle knuckle), and down to the palm.
+    constexpr float kRestDeg[5][3][2] = {
+        { { 40.f, 22.f }, { 26.f, 24.f }, { 14.f, 26.f } },
+        { { -7.5f, 15.f }, { -7.5f, 39.f }, { -7.5f, 53.f } },
+        { { -10.f, 18.f }, { -10.f, 46.f }, { -10.f, 62.f } },
+        { { -12.5f, 20.f }, { -12.5f, 50.f }, { -12.5f, 68.f } },
+        { { -16.f, 21.f }, { -16.f, 52.f }, { -16.f, 71.f } },
     };
+    // ... as a direction: along the hand, toward the thumb's side, out of the palm.
+    inline V3 RestDir(int f, int g)
+    {
+        const float a = kRestDeg[f][g][0] / 57.29578f, b = kRestDeg[f][g][1] / 57.29578f;
+        return { std::cos(a) * std::cos(b), std::sin(a) * std::cos(b), std::sin(b) };
+    }
     // How a glove's joints turn for that, on top of their own curl: all of it up to kRest, none in a fist.
     struct Rest
     {
@@ -86,8 +93,7 @@ namespace FingerTouch
                     axis[f][g] = { 0.f, 0.f, 1.f };
                     angle[f][g] = 0.f;
                     m = Mul(m, Joint(h, f, g, kRest));
-                    const float* d = kRestDir[f][g ? 1 : 0];
-                    const V3 want = along * d[0] + side * d[1] + out * d[2];
+                    const V3 d = RestDir(f, g), want = along * d.x + side * d.y + out * d.z;
                     const V3 bone = unit(h.local[f][g < 2 ? g + 1 : 2].Origin());   // toward the next joint; the last part goes on as the one before
                     const V3 to = unit({ m.m[0][0] * want.x + m.m[1][0] * want.y + m.m[2][0] * want.z,
                         m.m[0][1] * want.x + m.m[1][1] * want.y + m.m[2][1] * want.z,
@@ -321,6 +327,19 @@ namespace FingerTouch
                 c = x;
                 return true;
             };
+            // At a bar the first edge met can leave no room for a finger that lies on it well: it stays as it was, one already
+            // held straight a little straighter as the hand comes down.
+            auto stay = [&](float& c) {
+                const float least = was < w - 0.02f ? std::max(was - 3.f * kStep, kOpen) : was;
+                Hit h;
+                for (float x = was; x >= least - 1e-4f; x -= kStep * 0.5f)
+                    if (!blocked(x, h) && !h.inside)
+                    {
+                        c = x;
+                        return true;
+                    }
+                return false;
+            };
             // Bends the finger off everything on its way; false: no room.
             auto settle = [&](float& c) {
                 // What its tip meets between where it was and where the player has it.
@@ -335,7 +354,7 @@ namespace FingerTouch
                         {
                             add(h);
                             if (!fit(c))
-                                return false;
+                                return stay(c);
                         }
                         break;
                     }
@@ -348,7 +367,7 @@ namespace FingerTouch
                         return true;
                     add(h);
                     if (!fit(c))
-                        return false;
+                        return stay(c);
                 }
                 return true;
             };

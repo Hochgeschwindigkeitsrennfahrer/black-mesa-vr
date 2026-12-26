@@ -10,6 +10,10 @@ struct GripSpots
     bool magOk = false, leverOk = false;
     float ringScore = 9.f;
     int pin[3]{}, pins = 0;   // the pulled pin in the hand: its bones (ring = where its ring is)
+    // Black Mesa's and Blue Shift's pin (vr_pin_ring.h): held on its rod (rail), the rod's place, the pin's scale (0: another pin).
+    bool rail = false;
+    MagPalm::Xf rod{};
+    float rodUnit = 0.f;
 };
 thread_local GripSpots t_GripSpots;
 
@@ -18,10 +22,29 @@ bool PinSnaps()
 {
     return bmvr::g_GripApproach && bmvr::g_VrClipHandPose && bmvr::g_VrStockHandPose && bmvr::g_PhysicalWeapons;
 }
-// The ring's middle in the wrist's frame of a pin pose (world units).
-void RingInHand(int pose, float unit, float p[3])
+thread_local PinRing::State t_PinRing;
+const PinRing::Fit& PinFit() { return bmvr::IsBlueShift() ? PinRing::kBlueShift : PinRing::kBlackMesa; }
+void PutPinBone(float* bone, const MagPalm::Xf& x, float unit)
 {
-    const float* O = ClipHandPose::Get(pose).object;
+    MagPalm::ToRows(x, bone);
+    for (int i = 0; i < 12; ++i)
+        if (i % 4 != 3)
+            bone[i] *= unit;
+}
+// The pin that is out, by its ring (pin: rod, the bone between, ring).
+void PutPulledPin(float* bones, const int pin[3], const MagPalm::Xf& ring, float unit)
+{
+    const MagPalm::Xf rod = PinRing::RodOf(ring, PinFit(), unit);
+    PutPinBone(bones + pin[2] * 12, ring, unit);
+    PutPinBone(bones + pin[0] * 12, rod, unit);
+    float* between = bones + pin[1] * 12;   // has no mesh
+    for (int r = 0; r < 3; ++r)
+        between[r * 4 + 3] = rod.t[r];
+}
+// The ring's middle in the wrist's frame of the pin poses (world units).
+void RingInHand(float unit, float p[3])
+{
+    const float* O = PinFit().inHand;
     for (int i = 0; i < 3; ++i)
         p[i] = (O[i * 4 + 0] * kClipPinRing[0] + O[i * 4 + 1] * kClipPinRing[1] + O[i * 4 + 2] * kClipPinRing[2] + O[i * 4 + 3]) * unit;
 }
@@ -262,8 +285,17 @@ bool GripOnPart(GripApproach::Part part, unsigned char* hdr, const float (*bones
     }
     case GripApproach::kPin:
     {
+        if (t_GripSpots.rail)
+        {
+            // On the ring, which only moves along the rod.
+            out = free;
+            std::memcpy(out.fingers, ClipHandPose::Get(ClipHandPose::kPinHold).fingers, sizeof(out.fingers));
+            edited(PoseEdit::SlotForClipPose(ClipHandPose::kPinHold), out.fingers);
+            out.wrist = PinRing::HandOn(PinRing::OnRod(t_GripSpots.rod, PinFit(), t_PinRing.roll, t_GripSpots.rodUnit), PinFit(), free.unit);
+            return true;
+        }
         float p[3];
-        RingInHand(ClipHandPose::kPinHold, free.unit, p);
+        RingInHand(free.unit, p);
         return pointOn(ClipHandPose::kPinHold, p, t_GripSpots.ring);
     }
     default:
@@ -372,6 +404,8 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
     {
         const unsigned now = GetTickCount();
         t_ApproachHeldMs = now ? now : 1;
+        if (held == G::kPin && !st.held && t_GripSpots.rail)
+            t_PinRing.roll = PinRing::RollFor(t_GripSpots.rod, PinFit(), own.wrist);
         if (mode == kApproachFree)
         {
             // The lever's fist as the glove pass sets it, once it has settled.
@@ -508,17 +542,20 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
     }
     const bool change = held != G::kNone ? mode == kApproachFree || st.Fading() : st.share > 0.f || st.Fading();
     const G::Hand drawn = G::OutOf(ctrl, st.Draw(G::Into(ctrl, hand)));
+    const bool ownPin = t_GripSpots.pins == 3 && t_GripSpots.rodUnit > 0.f;
+    if (ownPin && mode == kApproachFree)
+        PutPulledPin(&bones[0][0][0], t_GripSpots.pin, PinRing::InHand(drawn.wrist, PinFit(), drawn.unit), t_GripSpots.rodUnit);
     if (!change || (mode == kApproachKept && bmvr::g_LeftHanded))
         return false;
     float (*b[16])[4];
     for (int j = 0; j < 16; ++j)
         b[j] = bones[rig.joint[j]];
     G::ToBones(drawn, b);
-    if (t_GripSpots.pins > 0)
+    if (t_GripSpots.pins > 0 && !ownPin)
     {
         // The pulled ring comes along.
         float p[3];
-        RingInHand(ClipHandPose::kPinPulled, drawn.unit, p);
+        RingInHand(drawn.unit, p);
         const Vector d = XfPoint(drawn.wrist, p) - t_GripSpots.ring;
         for (int k = 0; k < t_GripSpots.pins; ++k)
             for (int r = 0; r < 3; ++r)
