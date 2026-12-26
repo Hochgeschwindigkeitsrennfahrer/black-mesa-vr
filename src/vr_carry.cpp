@@ -30,6 +30,7 @@
 // GetObjectOffsetInHandSpace, CVRHandMotionController::DetachEntity,
 // CVRPlayerHand::ShouldClientOverrideControllerPosition). BM's classes are
 // not changed: their fields are read by name from the server datamaps.
+#include "vr_w_mp5_mag.h"
 #include "vr.h"
 #include "game.h"
 #include "sdk.h"
@@ -267,6 +268,24 @@ namespace
         return nullptr;
     }
 
+    // A lying health kit is a ragdoll of two bodies: its entity's angles say nothing, and its first body is on Bone02.
+    // Its pose = that body's x the bone's poseToBone (w_medkit.mdl, both builds); the box is the model's hull.
+    constexpr int kKitBone = 1;
+    const Vector kKitAt(5.97f, 0.96f, -0.09f), kKitMins(-14.33f, -7.69f, 0.09f), kKitMaxs(12.47f, 8.93f, 3.70f);
+    const Mat3 kKitRot{ { Vector(0.f, -1.f, 0.f), Vector(1.f, 0.f, 0.f), Vector(0.f, 0.f, 1.f) } };
+    bool IsKitClass(const char* cls) { return cls && std::strcmp(cls, "CItem_HealthKitRagdoll") == 0; }
+    bool KitPose(void* phys, Vector& o, QAngle& a, Mat3& body)
+    {
+        Vector at{};
+        QAngle ang{};
+        if (!VrPhys::GetPosition(phys, at, ang))
+            return false;
+        body = FromAngles(ang);
+        o = at + Apply(body, kKitAt);
+        a = ToAngles(Mul(body, kKitRot));
+        return true;
+    }
+
     // Through the checked slots (vr_phys.h).
     bool PhysGetVelocity(void* prop, Vector& v) { return VrPhys::GetVelocity(PropPhys(prop), v); }
     bool PhysSetVelocity(void* prop, const Vector& v, const Vector* angular = nullptr)
@@ -302,6 +321,7 @@ namespace
         Mat3 localRot{};
         PropGrip::Eased fit;
         Vector target{};
+        bool kit = false;   // a health kit (KitPose)
         float err = 0.f;
         int savedGroup = -1;     // group to put back (-1 = not changed)
         bool reanchor = false;   // handed to the other hand: pose in that hand at the next target
@@ -361,6 +381,7 @@ namespace
     // The second prop, in the other hand (vr_second_prop.cpp): the game carries one only, this one the mod moves. And
     // those let go from there, until their groups are back.
     Carry g_T;
+    Carry g_G;   // a lying gun held to pull its magazine (vr_pickup.cpp), the other hand may hold g_T
     Carry g_Loose[4];
 
     // The prop in the hand, or the one just thrown, against windows and vents (vr_prop_smash.h).
@@ -850,6 +871,7 @@ namespace
             o = Carry{};
         };
         from(g_T);
+        from(g_G);
         for (Carry& o : g_Loose)
             from(o);
         if (!g_C.active)
@@ -982,6 +1004,7 @@ namespace
         PropGrip::Eased fit;
         PropWeight::What weight;
         PropGrip::V3 boxCentre, boxSize;
+        bool kit = false;
         float err = 0.f;
         int parts[Carry::kMaxChildren] = {};
         int partCount = 0;
@@ -989,11 +1012,11 @@ namespace
         // until it is clear of them (VR::IsCarriedPart, vr_prop_push.cpp).
         int letGoIndex = 0;
         double letGoT = 0.0;
-    } g_Shared, g_SharedT;   // g_T's
+    } g_Shared, g_SharedT, g_SharedG;   // g_C's, g_T's, g_G's
 
     void PublishShared(const Carry& hold = g_C)
     {
-        Shared& sh = &hold == &g_T ? g_SharedT : g_Shared;
+        Shared& sh = &hold == &g_T ? g_SharedT : &hold == &g_G ? g_SharedG : g_Shared;
         std::lock_guard<std::mutex> lock(sh.lock);
         sh.active = hold.active;
         sh.index = hold.index;
@@ -1005,6 +1028,7 @@ namespace
         sh.boxCentre = hold.boxCentre;
         sh.boxSize = hold.boxSize;
         sh.err = hold.err;
+        sh.kit = hold.kit;
         sh.partCount = hold.partCount;
         for (int i = 0; i < hold.partCount; ++i)
             sh.parts[i] = hold.parts[i];
@@ -1463,12 +1487,12 @@ bool VR::PhysicalCarryNoteGripOpen()
 
 bool VR::PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles) const
 {
-    return CarryDrawPoseOf(false, index, origin, angles);
+    return CarryDrawPoseOf(0, index, origin, angles);
 }
 
-bool VR::CarryDrawPoseOf(bool second, int& index, Vector& origin, QAngle& angles) const
+bool VR::CarryDrawPoseOf(int which, int& index, Vector& origin, QAngle& angles) const
 {
-    Shared& sh = second ? g_SharedT : g_Shared;
+    Shared& sh = which == 2 ? g_SharedG : which ? g_SharedT : g_Shared;
     bool left = false;
     Vector localPos{};
     Mat3 localRot{};
@@ -1483,7 +1507,7 @@ bool VR::CarryDrawPoseOf(bool second, int& index, Vector& origin, QAngle& angles
         localRot = sh.localRot;
         fit = sh.fit;
     }
-    if (!second && HeavyPropPose(index, origin, angles))
+    if (!which && HeavyPropPose(index, origin, angles))
         return true;
     HeldPose(fit, NowSec(), localPos, localRot);
     Vector hand{};
@@ -1493,6 +1517,43 @@ bool VR::CarryDrawPoseOf(bool second, int& index, Vector& origin, QAngle& angles
     const Mat3 handRot = FromAngles(handAng);
     origin = hand + Apply(handRot, localPos);
     angles = ToAngles(Mul(handRot, localRot));
+    return true;
+}
+
+bool VR::HeldIsKit() const
+{
+    std::lock_guard<std::mutex> lock(g_SharedT.lock);
+    return g_SharedT.active && g_SharedT.kit;
+}
+
+bool VR::HeldKitMove(int entityIndex, const void* boneToWorld, float out[12]) const
+{
+    int index = 0;
+    Vector o{};
+    QAngle a{};
+    if (!boneToWorld || !HeldIsKit() || !CarryDrawPoseOf(1, index, o, a) || index != entityIndex)
+        return false;
+    float b[3][4];
+    BMVR_TRY { std::memcpy(b, static_cast<const float*>(boneToWorld) + kKitBone * 12, sizeof(b)); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    Mat3 bone;
+    for (int c = 0; c < 3; ++c)
+        bone.c[c] = Vector(b[0][c], b[1][c], b[2][c]);
+    const Mat3 is = Mul(bone, kKitRot);
+    const Vector at = Vector(b[0][3], b[1][3], b[2][3]) + Apply(bone, kKitAt);
+    // move x is = wanted
+    const Mat3 want = FromAngles(a);
+    for (int r = 0; r < 3; ++r)
+    {
+        for (int c = 0; c < 3; ++c)
+        {
+            float v = 0.f;
+            for (int k = 0; k < 3; ++k)
+                v += (&want.c[k].x)[r] * (&is.c[k].x)[c];
+            out[r * 4 + c] = v;
+        }
+        out[r * 4 + 3] = (&o.x)[r] - (out[r * 4] * at.x + out[r * 4 + 1] * at.y + out[r * 4 + 2] * at.z);
+    }
     return true;
 }
 
@@ -1529,7 +1590,8 @@ void VR::CarryCollectGrip(void (*invalidateBones)(void* clientEnt))
         int index = HeavyPropInHand(left) ? HeavyPropGripped() : 0, count = 0, parts[Carry::kMaxChildren];
         if (!index)
         {
-            Shared& sh = SecondPropHand() == (left ? 0 : 1) ? g_SharedT : g_Shared;
+            bool gunLeft = false;
+            Shared& sh = HeldGun(gunLeft) && gunLeft == left ? g_SharedG : SecondPropHand() == (left ? 0 : 1) ? g_SharedT : g_Shared;
             std::lock_guard<std::mutex> lock(sh.lock);
             if (!sh.active || sh.left != left)
                 continue;
@@ -1600,7 +1662,7 @@ bool VR::CarryOwnsServerEntity(void* ent) const
     void* e = ent;
     for (int depth = 0; e && depth < 5; ++depth)
     {
-        if ((g_C.active && e == g_C.ent) || (g_T.active && e == g_T.ent))
+        if ((g_C.active && e == g_C.ent) || (g_T.active && e == g_T.ent) || (g_G.active && e == g_G.ent))
             return true;
         uint32_t h = 0;
         if (!ReadAt(e, g_PropF.parent, h) || h == 0 || h == 0xFFFFFFFFu)
@@ -1614,11 +1676,11 @@ bool VR::IsCarriedPart(IHandleEntity* ent) const
 {
     if (!ent || !m_Game)
         return false;
-    int idx[2 * Carry::kMaxChildren + 5];
+    int idx[3 * Carry::kMaxChildren + 7];
     int n = 0;
     if (const int heavy = HeavyPropGripped(); heavy && !m_HandTraceHeavyProp)
         idx[n++] = heavy;
-    for (Shared* sh : { &g_Shared, &g_SharedT })
+    for (Shared* sh : { &g_Shared, &g_SharedT, &g_SharedG })
     {
         std::lock_guard<std::mutex> lock(sh->lock);
         if (sh->letGoIndex > 0 && bmvr::g_LetGoPassesHands)
@@ -1653,7 +1715,7 @@ int VR::LetGoPropIndex(int which, double& ageSec) const
 
 void VR::ClearLetGoProp(int index)
 {
-    for (Shared* s : { &g_Shared, &g_SharedT })
+    for (Shared* s : { &g_Shared, &g_SharedT, &g_SharedG })
     {
         std::lock_guard<std::mutex> lock(s->lock);
         if (s->letGoIndex == index)
@@ -1665,11 +1727,58 @@ bool ServerDataMap::SetServerCollisionGroup(void* ent, int group) { return SetCo
 
 // The second prop (vr_second_prop.cpp). No pickup of the game's: it is moved to the hand by its speed, as a thrown one
 // gets its own, so walls and other props still stop it.
-bool VR::SecondCarryTake(bool left, int index)
+void VR::NoteGunMesh(int entityIndex, const Vector& origin, const QAngle& angles, const float mesh[12])
 {
+    // Lit = lying there: one in a soldier's hands is drawn by the hand, not by its entity.
+    if (entityIndex != m_PickupTarget[0].load(std::memory_order_acquire) && entityIndex != m_PickupTarget[1].load(std::memory_order_acquire))
+        return;
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    if (m_GunMeshKnown)
+        return;
+    bmvr::wmp5::Mat m, ent, inv;
+    std::memcpy(m, mesh, sizeof(m));
+    const Mat3 r = FromAngles(angles);
+    for (int i = 0; i < 3; ++i)
+    {
+        for (int c = 0; c < 3; ++c)
+            ent[i][c] = (&r.c[c].x)[i];
+        ent[i][3] = (&origin.x)[i];
+    }
+    bmvr::wmp5::Inverse(ent, inv);
+    bmvr::wmp5::Mat rel;
+    bmvr::wmp5::Mul(inv, m, rel);
+    if (std::fabs(rel[0][3]) + std::fabs(rel[1][3]) + std::fabs(rel[2][3]) > 40.f)
+        return;   // not drawn where the entity is
+    std::memcpy(m_GunMeshInEntity, rel, sizeof(rel));
+    m_GunMeshKnown = true;
+    Game::logMsg("Dropped MP5: mesh in its entity: %.2f %.2f %.2f, x axis %.2f %.2f %.2f", rel[0][3], rel[1][3], rel[2][3], rel[0][0], rel[1][0], rel[2][0]);
+}
+
+// The pose of its entity in the hand that has the pistol grip in the fist and the barrel ahead.
+bool VR::GunByItsGrip(Vector& pos, float (&axes)[9]) const
+{
+    bmvr::wmp5::Mat rel, inv, at;
+    {
+        std::lock_guard<std::mutex> lock(m_GunMagLock);
+        if (!m_GunMeshKnown)
+            return false;
+        std::memcpy(rel, m_GunMeshInEntity, sizeof(rel));
+    }
+    bmvr::wmp5::Inverse(rel, inv);
+    bmvr::wmp5::Mul(bmvr::wmp5::kMeshInHand, inv, at);
+    for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r)
+            axes[c * 3 + r] = at[r][c];
+    pos = Vector(at[0][3], at[1][3], at[2][3]);
+    return true;
+}
+
+bool VR::SecondCarryTake(bool left, int index, bool gun)
+{
+    Carry& T = gun ? g_G : g_T;
     void* prop = index > 0 && m_Game ? m_Game->ServerEntityByIndex(index) : nullptr;
     const void* omap = prop ? DataMapOf(prop) : nullptr;
-    if (!omap || g_T.active || (g_C.active && g_C.ent == prop))
+    if (!omap || T.active || (g_C.active && g_C.ent == prop) || (gun ? g_T : g_G).ent == prop)
         return false;
     ResolveProp(omap);
     const char* cls = DataMapClass(omap);
@@ -1680,57 +1789,80 @@ bool VR::SecondCarryTake(bool left, int index)
         || !ReadAt(prop, g_PropF.absOrigin, o) || !ReadAt(prop, g_PropF.absAngles, a) || !ReadAt(prop, g_PropF.mins, mins)
         || !ReadAt(prop, g_PropF.maxs, maxs) || !CarryHandPose(left, hand, ha))
         return false;
+    Mat3 body;
+    const bool kit = IsKitClass(cls) && KitPose(phys, o, a, body);
+    if (kit)
+        mins = kKitMins, maxs = kKitMaxs;
     const Mat3 handRot = FromAngles(ha), rot = FromAngles(a);
     const Vector mid = (mins + maxs) * 0.5f, size = maxs - mins;
-    g_T = Carry{};
-    g_T.active = true;
-    g_T.index = index;
-    g_T.ent = prop;
-    g_T.left = left;
-    PropGrip::Ask(left, GripPose(ApplyT(handRot, o - hand), MulT(handRot, rot)), { mins.x, mins.y, mins.z }, { maxs.x, maxs.y, maxs.z });
-    const float pulled = PullIn(o, o + Apply(rot, mid), size, rot, hand);
-    g_T.localPos = ApplyT(handRot, o - hand);
-    g_T.localRot = MulT(handRot, rot);
-    g_T.crate = cls && (std::strcmp(cls, "CItem_Crate") == 0 || std::strcmp(cls, "CItem_ItemCrate") == 0);
-    g_T.mass = VrPhys::GetMass(phys);
-    g_T.boxCentre = { mid.x, mid.y, mid.z };
-    g_T.boxSize = { size.x, size.y, size.z };
+    T = Carry{};
+    T.kit = kit;
+    T.active = true;
+    T.index = index;
+    T.ent = prop;
+    T.left = left;
+    Vector gunPos{};
+    Mat3 gunRot;
+    float axes[9];
+    const bool byGrip = gun && GunByItsGrip(gunPos, axes);
+    for (int c = 0; byGrip && c < 3; ++c)
+        gunRot.c[c] = Vector(axes[c * 3], axes[c * 3 + 1], axes[c * 3 + 2]);
+    PropGrip::Ask(left, byGrip ? GripPose(gunPos, gunRot) : GripPose(ApplyT(handRot, o - hand), MulT(handRot, rot)), { mins.x, mins.y, mins.z },
+        { maxs.x, maxs.y, maxs.z });
+    const float pulled = byGrip ? (hand + Apply(handRot, gunPos) - o).Length() : PullIn(o, o + Apply(rot, mid), size, rot, hand);
+    T.localPos = byGrip ? gunPos : ApplyT(handRot, o - hand);
+    T.localRot = byGrip ? gunRot : MulT(handRot, rot);
+    T.crate = cls && (std::strcmp(cls, "CItem_Crate") == 0 || std::strcmp(cls, "CItem_ItemCrate") == 0);
+    T.mass = VrPhys::GetMass(phys);
+    T.boxCentre = { mid.x, mid.y, mid.z };
+    T.boxSize = { size.x, size.y, size.z };
     C_BaseEntity* client = m_Game->GetClientEntity(index);
-    g_T.weight = PropWeight::Of(client ? m_Game->GetEntityModelName(client) : nullptr, g_T.mass, g_T.boxSize);
-    Adopt(g_T);
-    BeginHold(m_Game, g_T, omap);
-    SmashBegin(m_Game, g_T, true);
+    T.weight = PropWeight::Of(client ? m_Game->GetEntityModelName(client) : nullptr, T.mass, T.boxSize);
+    Adopt(T);
+    BeginHold(m_Game, T, omap);
+    if (!gun)
+        SmashBegin(m_Game, T, true);
     ClearLetGoProp(index);
-    PublishShared(g_T);
+    PublishShared(T);
     Game::logMsg("Second prop: %s hand takes entity %d '%s' (%.1f kg, %.2f kg in the hand), pulled in %.1f u", left ? "left" : "right", index,
-        cls ? cls : "?", g_T.mass, g_T.weight.kg, pulled);
+        cls ? cls : "?", T.mass, T.weight.kg, pulled);
     return true;
 }
 
 void VR::SecondCarryServerTick(void* player)
 {
-    if (!m_Game || !g_T.active)
+    SecondCarryTick(player, false);
+    SecondCarryTick(player, true);
+}
+
+void VR::SecondCarryTick(void* player, bool gun)
+{
+    Carry& T = gun ? g_G : g_T;
+    if (!m_Game || !T.active)
         return;
     const double now = NowSec();
-    const float dt = static_cast<float>(now - g_T.throwT);   // since the last target
-    if (g_T.throwT > 0.0 && dt < 0.004f)
+    const float dt = static_cast<float>(now - T.throwT);   // since the last target
+    if (T.throwT > 0.0 && dt < 0.004f)
         return;
-    g_T.throwT = now;
-    void* phys = m_Game->ServerEntityByIndex(g_T.index) == g_T.ent ? PropPhys(g_T.ent) : nullptr;
+    T.throwT = now;
+    void* phys = m_Game->ServerEntityByIndex(T.index) == T.ent ? PropPhys(T.ent) : nullptr;
     Vector o{}, hand{};
     QAngle a{}, ha{};
-    if (!phys || !player || !VrPhys::IsMoveable(phys) || !ReadAt(g_T.ent, g_PropF.absOrigin, o) || !ReadAt(g_T.ent, g_PropF.absAngles, a))
+    if (!phys || !player || !VrPhys::IsMoveable(phys) || !ReadAt(T.ent, g_PropF.absOrigin, o) || !ReadAt(T.ent, g_PropF.absAngles, a))
     {
-        SecondCarryLetGo(player, nullptr, "gone");
+        SecondCarryLetGo(player, nullptr, "gone", gun);
         return;
     }
-    if (!CarryHandPose(g_T.left, hand, ha))
+    Mat3 body = FromAngles(a);
+    if (T.kit && !KitPose(phys, o, a, body))
         return;
-    if (PropGrip::M34 hold; PropGrip::Answer(g_T.left, hold))
-        g_T.fit.Add(hold, now);
-    Vector pos = g_T.localPos;
-    Mat3 rot = g_T.localRot;
-    HeldPose(g_T.fit, now, pos, rot);
+    if (!CarryHandPose(T.left, hand, ha))
+        return;
+    if (PropGrip::M34 hold; PropGrip::Answer(T.left, hold))
+        T.fit.Add(hold, now);
+    Vector pos = T.localPos;
+    Mat3 rot = T.localRot;
+    HeldPose(T.fit, now, pos, rot);
     const Mat3 handRot = FromAngles(ha), cur = FromAngles(a);
     pos = hand + Apply(handRot, pos);
     rot = Mul(handRot, rot);
@@ -1740,54 +1872,56 @@ void VR::SecondCarryServerTick(void* player)
     Vector v = (pos - o) * (1.f / kTau);
     if (const float s = v.Length(); s > kMostCatchUp)
         v = v * (kMostCatchUp / s);   // not rammed into what is in its way
-    if (g_T.target.LengthSqr() > 0.f && dt < 0.1f)
+    if (T.target.LengthSqr() > 0.f && dt < 0.1f)
     {
-        const Vector moved = pos - g_T.target;
+        const Vector moved = pos - T.target;
         if (moved.Length() < 24.f)   // not a teleport
             v += moved * (0.8f / dt);
     }
     if (const float s = v.Length(); s > kMost)
         v = v * (kMost / s);
     const PropWeight::V3 turn = PropWeight::TurnBetween(GripPose(o, cur), GripPose(o, rot));
-    Vector w = ApplyT(cur, Vector(turn.x, turn.y, turn.z)) * RAD2DEG(1.f / kTau);
+    Vector w = ApplyT(body, Vector(turn.x, turn.y, turn.z)) * RAD2DEG(1.f / kTau);
     if (const float s = w.Length(); s > kMostTurn)
         w = w * (kMostTurn / s);
-    g_T.err = g_T.target.LengthSqr() > 0.f ? (o - g_T.target).Length() : (o - pos).Length();
-    g_T.target = pos;
-    if (g_T.err < kBlockedU)
-        g_T.winT = now;
-    if (!std::isfinite(v.x + v.y + v.z + w.x + w.y + w.z) || (g_T.winT > 0.0 && now - g_T.winT > kBlockedSec))
+    T.err = T.target.LengthSqr() > 0.f ? (o - T.target).Length() : (o - pos).Length();
+    T.target = pos;
+    if (T.err < kBlockedU)
+        T.winT = now;
+    if (!std::isfinite(v.x + v.y + v.z + w.x + w.y + w.z) || (T.winT > 0.0 && now - T.winT > kBlockedSec))
     {
-        SecondCarryLetGo(player, nullptr, "caught behind something");
+        SecondCarryLetGo(player, nullptr, "caught behind something", gun);
         return;
     }
-    if (g_T.winT <= 0.0)
-        g_T.winT = now;
+    if (T.winT <= 0.0)
+        T.winT = now;
     if (!VrPhys::SetVelocity(phys, v, &w))
     {
-        SecondCarryLetGo(player, nullptr, "cannot be moved");
+        SecondCarryLetGo(player, nullptr, "cannot be moved", gun);
         return;
     }
-    g_T.total.Add(g_T.err, g_T.err > kDrawMaxErr, 0.f);
-    PublishShared(g_T);
+    T.total.Add(T.err, T.err > kDrawMaxErr, 0.f);
+    PublishShared(T);
 }
 
 // speed: the hand's, nullptr = just dropped.
-void VR::SecondCarryLetGo(void* player, const Vector* speed, const char* why)
+void VR::SecondCarryLetGo(void* player, const Vector* speed, const char* why, bool gun)
 {
-    if (!g_T.active)
+    Carry& T = gun ? g_G : g_T;
+    Shared& sh = gun ? g_SharedG : g_SharedT;
+    if (!T.active)
         return;
-    const bool gone = !m_Game || m_Game->ServerEntityByIndex(g_T.index) != g_T.ent;
+    const bool gone = !m_Game || m_Game->ServerEntityByIndex(T.index) != T.ent;
     const char* how = "dropped";
     if (player)
         if (const void* pmap = DataMapOf(player))
             ResolvePlayer(pmap);
     if (!gone)
     {
-        RestoreCarriedCrateEnergy(g_T);
-        g_T.active = false;
+        RestoreCarriedCrateEnergy(T);
+        T.active = false;
         if (speed && speed->Length() >= kThrowMinSpeed)
-            how = ThrowProp(m_Game, player, g_T, *speed);
+            how = ThrowProp(m_Game, player, T, *speed);
         else
         {
             // Not on at the speed that brought it to the hand.
@@ -1795,21 +1929,28 @@ void VR::SecondCarryLetGo(void* player, const Vector* speed, const char* why)
             if (player && g_PlayerF.absVelocity > 0 && ReadAt(player, g_PlayerF.absVelocity, pv))
                 v += pv;
             const Vector none{};
-            PhysSetVelocity(g_T.ent, v, &none);
+            PhysSetVelocity(T.ent, v, &none);
         }
     }
-    g_T.active = false;
-    LogCarryStats("second prop, held", g_T.index, g_T.total);
-    Game::logMsg("Second prop: entity %d let go by the %s hand (%s), hand %.0f u/s: %s", g_T.index, g_T.left ? "left" : "right", why,
+    T.active = false;
+    LogCarryStats("second prop, held", T.index, T.total);
+    Game::logMsg("Second prop: entity %d let go by the %s hand (%s), hand %.0f u/s: %s", T.index, T.left ? "left" : "right", why,
         speed ? speed->Length() : 0.f, gone ? "gone" : how);
     if (gone)
-        RestoreChildren(m_Game, g_T);
+        RestoreChildren(m_Game, T);
     else
-        Loosen(m_Game, g_T, g_T.ent, g_T.index, NowSec());
-    PublishShared(g_T);
-    std::lock_guard<std::mutex> lock(g_SharedT.lock);
-    g_SharedT.letGoIndex = gone || !bmvr::g_LetGoPassesHands ? 0 : g_T.index;
-    g_SharedT.letGoT = NowSec();
+        Loosen(m_Game, T, T.ent, T.index, NowSec());
+    PublishShared(T);
+    std::lock_guard<std::mutex> lock(sh.lock);
+    sh.letGoIndex = gone || !bmvr::g_LetGoPassesHands ? 0 : T.index;
+    sh.letGoT = NowSec();
+}
+
+int VR::HeldGun(bool& left) const
+{
+    std::lock_guard<std::mutex> lock(g_SharedG.lock);
+    left = g_SharedG.left;
+    return g_SharedG.active ? g_SharedG.index : 0;
 }
 
 int VR::SecondPropHand() const

@@ -80,7 +80,7 @@ MODULES = {
     'server': '''kCBasePlayer_Weapon_ShootPosition_Server kCBasePlayer_GrabHoldOrigin_Server
         kBlackMesaPlayer_ShootSource_Server kCGrabController_SetTargetPosition kGrabUpdateObjectSetTargetReturnRva kCBasePlayer_PlayerUse_Server
         kCBlackMesaPlayer_PlayerUse_Server
-        kCBasePickup_PickupTouch_Server kCBaseCombatWeapon_DefaultTouch_Server
+        kCBasePickup_PickupTouch_Server kCBasePlayer_GiveNamedItem_Server kCBaseCombatWeapon_DefaultTouch_Server
         kCItem_HealthKitRagdoll_Touch_Server
         kCBaseButton_ObjectCaps_Server kCMomentaryRotButton_ObjectCaps_Server kCBasePropDoor_ObjectCaps_Server kCBaseDoor_ObjectCaps_Server
         kCBaseEntity_EmitSound_Server kCBaseEntity_StopSound_Server kCOutputEvent_FireOutput_Server
@@ -104,7 +104,7 @@ MODULES = {
         kCMaterialVarSetMatrixValueRva kCMaterialVarGetMatrixValueRva kCMaterialIsPrecachedRva kCMaterialPrecacheRva
         kCMaterialArtificialAddRefRva kCMaterialGetRealTimeVersionRva kCMaterialQueueFriendlyGetRealTimeVersionRva
         kMatQueuedVertexStackMaxPushInsnRva''',
-    'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_GetVelocity_VPhysics'
+    'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_SetPosition_VPhysics kCPhysicsObject_GetPosition_VPhysics kCPhysicsObject_GetVelocity_VPhysics'
         ' kCPhysicsObject_IsMoveable_VPhysics kCPhysicsObject_GetMass_VPhysics kCPhysicsObject_ApplyForceOffset_VPhysics',
     'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva kStudioCacheVertexDataRva',
     'studiorender': 'kStudioRenderLoadModelRva kStudioRenderAddDecalRva',
@@ -119,7 +119,7 @@ SLOTS = {
     'client C_BaseAnimating 4 4': 'kIClientRenderable_LookupAttachment kIClientRenderable_GetAttachmentVec kIClientRenderable_SetupBones',
     'client C_BaseAnimating 4 1': 'kIClientRenderable_GetRenderBoundsWorldspace',
     'server CBaseEntity 0 4': 'kServerEntity_GetDataDescMapVtOff kServerEntity_ObjectCapsVtOff kServerEntity_AcceptInputVtOff',
-    'server CBlackMesaPlayer 0 4': 'kServerPlayer_GetAmmoCountVt',
+    'server CBlackMesaPlayer 0 4': 'kServerPlayer_GetAmmoCountVt kServerPlayer_GiveNamedItemVt',
     'server CBlackMesaBaseWeapon 0 4': 'kServerWeapon_HasAnyAmmoVt',
     'engine CVEngineServer 0 1': 'kEngineServer_PEntityOfEntIndexVt',
     'engine CEngineClient 0 1': 'kIEngineClient_GetLightForPoint',

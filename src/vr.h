@@ -1624,10 +1624,15 @@ public:
     const void* SecondPropClientEntity() const;
     bool SecondPropHandVelocity(Vector& out) const;
     void NoteSecondPropHand(const Vector& trackingPos, int64_t poseTimeNs);   // m_ControllerMutex held
-    bool SecondCarryTake(bool left, int index);
+    bool SecondCarryTake(bool left, int index, bool gun = false);   // gun: its own slot (HeldGun)
     void SecondCarryServerTick(void* player);
-    void SecondCarryLetGo(void* player, const Vector* speed, const char* why);
-    bool CarryDrawPoseOf(bool second, int& index, Vector& origin, QAngle& angles) const;
+    void SecondCarryTick(void* player, bool gun);
+    int HeldGun(bool& left) const;   // a lying gun held to pull its magazine: its entity, 0 = none
+    void SecondCarryLetGo(void* player, const Vector* speed, const char* why, bool gun = false);
+    bool CarryDrawPoseOf(int which /* 0 the game's, 1 the second, 2 the gun */, int& index, Vector& origin, QAngle& angles) const;
+    // A health kit (a ragdoll) in the hand: what takes its bones to the hand's pose.
+    bool HeldIsKit() const;
+    bool HeldKitMove(int entityIndex, const void* boneToWorld, float out[12]) const;
     int m_SecondPassOn = -1;                    // its hand presses the game's Use this frame: the game takes the prop over
     // Something held (server m_hUseEntity): runs the server's PlayerUse
     // once with IN_USE only in m_afButtonPressed, so the held prop drops
@@ -2586,6 +2591,47 @@ public:
     bool PickupFlightMove(int entityIndex, float out[12]) const;
     PickupFlight m_PickupFlight[2];           // written by the game thread under m_PickupMutex
     std::atomic<int> m_PickupFlightEnt[2]{};  // 0 = none
+    // "Put items away by hand" (experiment, bmvr::StashOn; vr_pickup.cpp). An item is held as the second prop is
+    // (vr_second_prop.cpp); let go at its place on the body its own touch runs, anywhere else it drops.
+    enum class StashPlace { None, Pouch, Chest };
+    StashPlace ItemStashPlace(int index) const;               // None = taken at once as before
+    bool HandAtStashPlace(int h, StashPlace place) const;     // h: 0 left, 1 right
+    bool TakeItemInHand(int h, int index);
+    bool HandAtGunMagazine(int h) const;                      // of the gun in the other hand
+    void UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&was)[2]);
+    bool m_AtGunMag = false;
+    bool GunByItsGrip(Vector& pos, float (&axes)[9]) const;
+    void NoteGunMesh(int entityIndex, const Vector& origin, const QAngle& angles, const float mesh[12]);
+    void NoteGunMagazine(int entityIndex, const Vector& at);  // where it is drawn (render thread)
+    bool GunMagazineAt(int gun, Vector& at) const;            // false: not drawn yet
+    mutable std::mutex m_GunMagLock;
+    float m_GunMeshInEntity[12]{};                            // the lying MP5's, from its drawn bones
+    bool m_GunMeshKnown = false;
+    int m_GunMagIndex = 0;
+    Vector m_GunMagAt{};
+    bool StashOnUsePress(int h);                              // true: that press is an item's
+    void StashPutAway(int h, int index);
+    void StashServerTick(void* player);
+    bool DroppedGunEmptied(int entityIndex) const;            // its magazine was pulled (any thread)
+    bool IsStashItem(void* server) const;                     // in the hand, or just let go
+    struct StashMag   // pulled out of a dropped gun
+    {
+        int index = 0;        // 0 = none
+        void* server = nullptr;
+        int rounds = 0, type = -1;
+    };
+    StashMag m_StashMags[8];
+    int m_StashPull = 0, m_StashPullHand = 0;                 // asked for: that gun's magazine into that hand
+    int m_StashWait = 0;                                      // the new magazine, to be taken as soon as it is there
+    double m_StashPullT = 0.0;
+    int m_StashPut[2]{};                                      // let go at its place: per hand
+    void* m_StashHeld[2]{};                                   // the entity and the item it stands for
+    double m_StashHeldT = 0.0;
+    void* m_StashGun = nullptr;                               // the gun in the hand, or just let go
+    double m_StashGunT = 0.0;
+    struct EmptiedGun { std::atomic<int> index{ 0 }; void* server = nullptr; } m_EmptiedGuns[16];
+    int m_EmptiedNext = 0;
+    void NoteEmptiedGun(int index, void* server);
     // False when the game would leave it lying now (full health, full ammo, switched off).
     bool PickupWouldTake(void* server, int touchOff) const;
     // Walking over it while the row says grabbing (Hooks::dPickupTouch).
@@ -3016,6 +3062,7 @@ public:
         GrabMag, GrabShell, GrabRocket, GrabLoader, // where the ammo pouch is
         EjectMag, GrenadeThrow,                     // first steps (pistol, grenade)
         BothHands,                                  // a prop too heavy for one hand
+        StashAmmo, StashHealth, PullMagazine,                     // where a held item goes
         Count
     };
     // Forget which usage hints were shown (a new game).

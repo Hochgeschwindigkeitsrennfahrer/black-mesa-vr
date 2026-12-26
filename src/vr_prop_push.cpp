@@ -326,6 +326,8 @@ void VR::RefreshNearbyEntities(const Vector& body)
         const int hi = std::min(m_Game->m_ClientEntityList->GetHighestEntityIndex(), 8191);
         const void* letGo[2] = { LetGoPropInHand(0), LetGoPropInHand(1) };
         const void* second = SecondPropClientEntity();   // moved by its hand, no prop to push
+        bool gunLeft = false;
+        const int heldGun = HeldGun(gunLeft);            // nor this one
         // Which entities are near is looked up for an eighth of them each frame (all after a jump); only those are
         // read below, every frame. The margin: how far something can come in that time.
         static std::vector<unsigned char> s_near;
@@ -359,7 +361,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
             if (!s_near[e] || e == self)
                 continue;
             const void* ent = m_Game->m_ClientEntityList->GetClientEntity(e);
-            if (!ent || ent == carried || ent == second)
+            if (!ent || ent == carried || ent == second || (heldGun && e == heldGun))
                 continue;
             Vector origin{};
             unsigned char moveType = 0;

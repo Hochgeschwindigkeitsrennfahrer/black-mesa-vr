@@ -384,6 +384,23 @@ public:
     static constexpr int kIPhysicsObject_GetVelocityVt = 0xCC;
     static inline int kCPhysicsObject_SetVelocity_VPhysics = 0x1AD20;
     static inline int kCPhysicsObject_GetVelocity_VPhysics = 0x190C0;
+    // Same vtable, slot 45 (+0xB4) SetPosition(const Vector&, const QAngle&, bool isTeleport), ret 0xC (traced 2026-12-26,
+    // the same vphysics.dll in 26768221 and 27526170): updates the shadow (+0x10) if there is one, position x0.0254 into
+    // IVP axes (x, -z, y), and with isTeleport on a moving object EnableCollisions(false) (+0x30), the core's beam call
+    // (0x63AF0), EnableCollisions(true). Call only when the slot holds this RVA.
+    static constexpr int kIPhysicsObject_SetPositionVt = 0xB4;
+    // Slot 47 (+0xBC) GetPosition(Vector*, QAngle*) const, ret 8 (traced 2026-12-26, both builds): the IVP matrix (0x641F0),
+    // position back into (x, z, -y) x39.37, angles by 0x1CA0; either pointer may be null.
+    static constexpr int kIPhysicsObject_GetPositionVt = 0xBC;
+    static inline int kCPhysicsObject_GetPosition_VPhysics = 0x18F00;
+    static inline int kCPhysicsObject_SetPosition_VPhysics = 0x1AAF0;
+    // server.dll CBasePlayer::GiveNamedItem, CBlackMesaPlayer vtable slot 422 (+0x698), thiscall, ret 0x14: (const char*
+    // name, int subType, int clip1, int clip2, bool) -> the entity, or null when a weapon of that name is owned already
+    // (0x1013E0). Creates it (0x1CA530) at the player's origin (SetLocalOrigin 0x11AE10), spawnflag 0x40000000, spawns it
+    // (0x2B2DC0), then its Touch (+0x1B0) with the player. The game's own calls pass (name, 0, -1, -1, 0) (stable
+    // 0x228D7A, 0x228E98). Only called when the slot holds this RVA.
+    static constexpr int kServerPlayer_GiveNamedItemVt = 0x698;
+    static inline int kCBasePlayer_GiveNamedItem_Server = 0x22E400; // beta 27526170 (was 0x22E100)
     // Same vtable, traced 2026-12-13 (vphysics.dll build of 2026-11-21, game 26768221) for
     // hands pushing props (vr_prop_push.cpp):
     // slot 10 (+0x28) IsMoveable FUN_10019b30: calls +0x4 (IsStatic) and +0x24

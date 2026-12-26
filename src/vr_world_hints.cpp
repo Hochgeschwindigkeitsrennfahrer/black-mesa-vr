@@ -32,7 +32,7 @@ namespace
     constexpr int kHintCount = static_cast<int>(VR::UsageHint::Count);
     const char* const kUsageHintNames[] = {
         "FlickClose", "TiltDump", "MountedFire", "GrabMag", "GrabShell", "GrabRocket", "GrabLoader", "EjectMag",
-        "GrenadeThrow", "BothHands",
+        "GrenadeThrow", "BothHands", "StashAmmo", "StashHealth", "PullMagazine",
     };
     static_assert(sizeof(kUsageHintNames) / sizeof(kUsageHintNames[0]) == kHintCount, "a name for every usage hint");
     struct HintMemory
@@ -675,6 +675,18 @@ bool VR::StartWorldHint(UsageHint id, const char* text, const char* detail, bool
         h.f.target[1] = { true, 1, ctlmodel::kGrip };
         h.maxSec = 5.f;
         break;
+    case UsageHint::StashAmmo: case UsageHint::StashHealth:
+        h.f.target[0] = { true, SecondPropHand() == 1 ? 1 : 0, -1 };
+        h.maxSec = 6.f;
+        break;
+    case UsageHint::PullMagazine:
+    {
+        bool left = false;
+        HeldGun(left);
+        h.f.target[0] = { true, left ? 1 : 0, -1 };   // the free hand
+        h.maxSec = 6.f;
+        break;
+    }
     default:   // FlickClose, TiltDump: the gun hand itself
         h.f.target[0] = { true, gun, -1 };
         break;
@@ -706,6 +718,13 @@ bool VR::UsageHintDone(UsageHint id, int weapon, float age, bool& pressed) const
     }
     case UsageHint::MountedFire: return !m_OnGun || (fire && age > 1.f);
     case UsageHint::BothHands: return HeavyPropInHand(true) && HeavyPropInHand(false);
+    case UsageHint::StashAmmo: case UsageHint::StashHealth: return SecondPropHand() < 0;
+    case UsageHint::PullMagazine:
+    {
+        bool left = false;
+        const int gun = HeldGun(left);
+        return !gun || DroppedGunEmptied(gun);
+    }
     default: break;
     }
     if (weapon != MagReloadWeaponNow())
@@ -735,7 +754,8 @@ void VR::UpdateWorldHint()
             { "FLICK TO CLOSE" }, { "TILT UP TO DUMP" }, { "PRESS TRIGGER TO FIRE" }, { "MAGAZINES AT LEFT HIP" },
             { "SHELLS AT LEFT HIP" }, { "ROCKETS AT LEFT HIP" }, { "SPEED LOADERS AT LEFT HIP" },
             { "PRESS A TO EJECT MAGAZINE" }, { "HOLD TRIGGER, LET GO TO THROW" },
-            { "TOO HEAVY FOR ONE HAND", "PUT THE WEAPON AWAY, USE BOTH HANDS" },
+            { "TOO HEAVY FOR ONE HAND", "PUT THE WEAPON AWAY, USE BOTH HANDS" }, { "LET GO AT LEFT HIP" }, { "LET GO AT YOUR CHEST" },
+            { "PULL OUT THE MAGAZINE" },
         };
         if (test == kHintCount + 1)
             ShowToast("LOADING", 3600000);

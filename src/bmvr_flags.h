@@ -510,6 +510,11 @@ namespace bmvr
     extern std::atomic<float> g_MoveCmd[2];   // forward, side of the last user command (for log lines)
     extern float g_PickupMode;
     inline bool PickupGrabOn() { return g_PickupMode < 0.5f || g_PickupMode > 1.5f; }
+    // Experiment (developer row, off; user 2026-12-26): a grabbed item stays in the hand until it is put away, ammo at the
+    // ammo pouch, health kits and batteries at the chest; the magazine comes out of a dropped MP5.
+    extern bool g_PickupStash;
+    extern bool g_StashFloorMag;   // A/B: that magazine comes straight off the lying gun; off = the gun is picked up first
+    inline bool StashOn() { return g_PickupStash && g_PickupMode < 0.5f; }   // "Grabbing" only: walking over items would take them (user 2026-12-26)
     // Off: the item pointed at does not light up; Use takes it all the same.
     extern bool g_PickupGlow;
     // With it: physics props the game lets you carry glow the same way when

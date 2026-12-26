@@ -34,6 +34,7 @@
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
 #include "vr_yellow_tram_model.h"
+#include "vr_w_mp5_mag.h"
 #include "vr_screen_flicker.h"
 
 // Diagnostic: DXVK logs every draw while this is set (BM deferred-light pass in a pass trace).
@@ -1338,8 +1339,9 @@ namespace
         // so the snap, the particles it emits (flare fire) and the bones are
         // all at the pose the gloves are drawn with (user 2026-12-07: the
         // flare fire trailed the hand by a frame). Only while carrying.
+        bool gunLeft = false;
         if (Hooks::m_VR && Hooks::m_VR->m_IsVREnabled && Hooks::m_VR->IsGameplayEligible()
-            && (Hooks::m_VR->CarriedPropClientEntity() || Hooks::m_VR->SecondPropHand() >= 0))
+            && (Hooks::m_VR->CarriedPropClientEntity() || Hooks::m_VR->SecondPropHand() >= 0 || Hooks::m_VR->HeldGun(gunLeft)))
         {
             static bool s_logged = false;
             if (!s_logged)
@@ -3676,6 +3678,47 @@ namespace
         return true;
     }
 
+    // The dropped MP5's magazine on its own bone (vr_w_mp5_mag.h). Only with the experiment on when the model loads.
+    std::atomic<bool> g_Mp5Split{ false };
+    bmvr::wmp5::Mat g_Mp5MagInGun, g_Mp5GunFromMesh;
+
+    bool SehSplitMp5(const void* hdr, const void* vtx, std::vector<uint8_t>* out)
+    {
+        BMVR_TRY { return bmvr::wmp5::Split(static_cast<const uint8_t*>(vtx), *out) && bmvr::wmp5::MagInGun(static_cast<const uint8_t*>(hdr), g_Mp5MagInGun, g_Mp5GunFromMesh); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    bool SehIsMp5(const void* hdr)
+    {
+        BMVR_TRY { return bmvr::wmp5::IsStock(static_cast<const uint8_t*>(hdr)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    bool SehMarkMp5(void* hdr)
+    {
+        BMVR_TRY { bmvr::wmp5::MarkMagBone(static_cast<uint8_t*>(hdr)); return true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    bool LoadDroppedMp5(void* ecx, void* studioHdr, void* vtx, void* hwData, bool& result)
+    {
+        if (!SehIsMp5(studioHdr))
+            return false;
+        g_Mp5Split.store(false, std::memory_order_release);
+        if (!bmvr::g_PickupStash)
+            return false;
+        std::vector<uint8_t> mesh;
+        if (!SehSplitMp5(studioHdr, vtx, &mesh) || !SehMarkMp5(studioHdr))
+        {
+            Game::logMsg("Dropped MP5: magazine stays on the gun (not the known model layout)");
+            return false;
+        }
+        result = g_OrigStudioLoadModel(ecx, studioHdr, mesh.data(), hwData);
+        g_Mp5Split.store(result, std::memory_order_release);
+        Game::logMsg("Dropped MP5: magazine on its own bone: %s", result ? "ok" : "LoadModel refused it");
+        return true;
+    }
+
     // The two-bone header for a draw or decal of the yellow train, else null.
     uint8_t* YellowCopyFor(const void* studioHdr)
     {
@@ -3743,6 +3786,8 @@ namespace
         if (studioHdr && vtx && hwData && LoadLabConsole(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         if (studioHdr && vtx && hwData && LoadPinBoard(ecx, studioHdr, vtx, hwData, loaded))
+            return loaded;
+        if (studioHdr && vtx && hwData && LoadDroppedMp5(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         if (studioHdr && vtx && hwData && LoadYellowTram(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
@@ -14636,7 +14681,7 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
-    void SnapPropInHand(bool second, bool frameStart);
+    void SnapPropInHand(int which, bool frameStart);
     void SnapCarriedProp(bool frameStart)
     {
         if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
@@ -14645,16 +14690,19 @@ namespace
             Hooks::m_VR->HeavyPropFrameStart();
         if (frameStart)
             Hooks::m_VR->CarryCollectGrip([](void* e) { InvalidateBoneCache(static_cast<C_BaseEntity*>(e)); });
-        SnapPropInHand(true, frameStart);
-        SnapPropInHand(false, frameStart);
+        SnapPropInHand(2, frameStart);
+        SnapPropInHand(1, frameStart);
+        SnapPropInHand(0, frameStart);
     }
 
-    void SnapPropInHand(bool second, bool frameStart)
+    void SnapPropInHand(int which, bool frameStart)
     {
         int index = 0;
         Vector o{};
         QAngle a{};
-        if (!Hooks::m_VR->CarryDrawPoseOf(second, index, o, a))
+        if (which == 1 && Hooks::m_VR->HeldIsKit())
+            return;   // drawn by its bones (HeldKitMove)
+        if (!Hooks::m_VR->CarryDrawPoseOf(which, index, o, a))
             return;
         C_BaseEntity* ent = Hooks::m_Game->GetClientEntity(index);
         if (!ent)
@@ -14669,10 +14717,10 @@ namespace
                     o += moved;
             }
         }
-        static int s_logged[2] = {};
-        if (s_logged[second ? 1 : 0] != index)
+        static int s_logged[3] = {};
+        if (s_logged[which] != index)
         {
-            s_logged[second ? 1 : 0] = index;
+            s_logged[which] = index;
             Vector was{};
             BMVR_TRY { was = *reinterpret_cast<const Vector*>(reinterpret_cast<const char*>(ent) + Offsets::kCBaseEntity_AbsOrigin); }
             __except (EXCEPTION_EXECUTE_HANDLER) { was = o; }
@@ -14681,7 +14729,7 @@ namespace
         const float origin3[3] = { o.x, o.y, o.z };
         const float angles3[3] = { a.x, a.y, a.z };
         CallSetAbsOriginAngles(ent, origin3, angles3);
-        if (second)
+        if (which)
         {
             if (!frameStart)
                 InvalidateBoneCache(ent);
@@ -21297,9 +21345,38 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         }
     }
 
+    // The dropped MP5's magazine: in the gun, or gone once it was pulled.
+    bmvr::wmp5::Mat mp5Bones[bmvr::wmp5::kBones];
+    if (!isViewmodel && g_Mp5Split.load(std::memory_order_acquire) && state && pCustomBoneToWorld
+        && SehIsMp5(static_cast<DrawModelStateLite*>(state)->studioHdr))
+    {
+        const bool gone = m_VR && m_VR->DroppedGunEmptied(entityIndex);
+        const auto* game = static_cast<const bmvr::wmp5::Mat*>(pCustomBoneToWorld);
+        bmvr::wmp5::Bones(game, g_Mp5MagInGun, gone, mp5Bones);
+        if (!gone && m_VR)
+        {
+            bmvr::wmp5::Mat mesh;
+            bmvr::wmp5::Mul(game[bmvr::wmp5::kGunBone], g_Mp5GunFromMesh, mesh);
+            m_VR->NoteGunMesh(entityIndex, info.origin, info.angles, &mesh[0][0]);
+            const float* m = bmvr::wmp5::kMagMid;
+            m_VR->NoteGunMagazine(entityIndex, Vector(mesh[0][0] * m[0] + mesh[0][1] * m[1] + mesh[0][2] * m[2] + mesh[0][3],
+                mesh[1][0] * m[0] + mesh[1][1] * m[1] + mesh[1][2] * m[2] + mesh[1][3],
+                mesh[2][0] * m[0] + mesh[2][1] * m[1] + mesh[2][2] * m[2] + mesh[2][3]));
+        }
+        static bool s_told[2];
+        if (!std::exchange(s_told[gone], true))
+        {
+            const auto* b = static_cast<const bmvr::wmp5::Mat*>(pCustomBoneToWorld) + bmvr::wmp5::kMagBone;
+            Game::logMsg("Dropped MP5: drawn %s its magazine, entity %d; the game's own bone is %.2f u off", gone ? "without" : "with", entityIndex,
+                std::fabs((*b)[0][3] - mp5Bones[3][0][3]) + std::fabs((*b)[1][3] - mp5Bones[3][1][3]) + std::fabs((*b)[2][3] - mp5Bones[3][2][3]));
+        }
+        pCustomBoneToWorld = bonesToDraw = mp5Bones;
+    }
+
     // An item on its way to the hand (vr_pickup.cpp).
     float flight[12];
-    if (!isViewmodel && m_VR && entityIndex > 0 && m_VR->PickupFlightMove(entityIndex, flight))
+    if (!isViewmodel && m_VR && entityIndex > 0
+        && (m_VR->PickupFlightMove(entityIndex, flight) || m_VR->HeldKitMove(entityIndex, pCustomBoneToWorld, flight)))
     {
         DrawFlyingPickup(ecx, state, info, pCustomBoneToWorld, flight);
         return;
