@@ -32153,7 +32153,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // the reserve into its count; until the new magazine is seated the HUD
     // shows those rounds in the reserve (user 2026-11-19: the reserve dropped
     // the moment the gun ran dry).
-    const int kept = w.RoundsKept();
+    // The same for what was left in a magazine that is out (ejected, not lost): the next one is filled with it. It showed
+    // nowhere until then (user 2026-12-26, crossbow: 13 of 15). Not one pulled out by hand: those rounds are in the hand.
+    const bool shownInGun = roundWithoutMag && w.chambered && !w.parked;
+    const int kept = chamberWithoutMag && w.mag != kDry && !w.magPulled ? (shownInGun ? 1 : 0) : w.RoundsKept();
     g_DisplayReserveExtra.store(w.mag == kLoaded ? -seatAhead
         : kept >= 0 ? (std::max)(0, clip - kept) : 0);
     g_State.store(w.mag);
