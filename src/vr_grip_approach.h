@@ -30,8 +30,8 @@ namespace GripApproach
     inline constexpr Lean kLean{ 0.4f, 1.1f, 0.4f };
     // Shotgun, crossbow and MP5 grips, the MP5's magazine.
     inline constexpr Lean kLeanMore{ 0.5f, 1.1f, 0.55f };
-    // The Glock's slide has a small zone: the hand over it bends from outside already.
-    inline constexpr Lean kLeanSlide{ 0.8f, 1.6f, 0.7f };
+    // The Glock's slide: the hand over it bends from a little outside its zone.
+    inline constexpr Lean kLeanSlide{ 0.6f, 1.25f, 0.7f };
     // The grenade ring's zone reaches over 30 cm.
     inline constexpr Lean kLeanPin{ 0.3f, 0.6f, 0.5f };
     // The whole lean moves the hand this share of the way there, and moves and turns it no more than this.
