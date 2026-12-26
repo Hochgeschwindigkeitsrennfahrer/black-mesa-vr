@@ -747,7 +747,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             if (!c.carry)
             {
                 const void* map = DataMapOf(c.server);
-                if (!map || c.index == m_PickupLeftIndex || !PickupWouldTake(c.server, FindField(map, "m_pfnTouch", kFieldFunction)))
+                if (!map || c.index == m_PickupLeftIndex || ItemWaitsForHand(c.index) || !PickupWouldTake(c.server, FindField(map, "m_pfnTouch", kFieldFunction)))
                 {
                     if (!refused[s] && map && c.index != inHand[0] && c.index != inHand[1])
                     {
@@ -936,7 +936,7 @@ bool VR::PickupOnUsePress(bool left)
         s = 1 - s;
         index = m_PickupTarget[s].load(std::memory_order_acquire);
     }
-    if (!index)
+    if (!index || (!m_PickupTargetCarry[s].load(std::memory_order_relaxed) && ItemWaitsForHand(index)))
         return false;
     m_PickupSuppressIndex.store(index, std::memory_order_relaxed);
     m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
@@ -1006,6 +1006,13 @@ VR::StashPlace VR::ItemStashPlace(int index) const
     // The big ammo box stays on its wall. No pouch in the gesture settings: ammo is taken at once.
     const bool ammo = (!std::strncmp(cls, "item_ammo_", 10) && std::strcmp(cls, "item_ammo_box") != 0) || !std::strncmp(cls, "item_grenade_", 13);
     return ammo && AmmoZoneName() ? StashPlace::Pouch : StashPlace::None;
+}
+
+// One that is put away by hand while the other hand holds something the mod carries: there is room for one of those only.
+// It was used at once instead (user 2026-12-27, a battery in each hand); now it stays lying, red.
+bool VR::ItemWaitsForHand(int index) const
+{
+    return bmvr::StashOn() && SecondPropHand() >= 0 && ItemStashPlace(index) != StashPlace::None;
 }
 
 bool VR::ItemWanted(int index) const

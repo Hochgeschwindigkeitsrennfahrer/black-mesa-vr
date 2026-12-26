@@ -2632,6 +2632,7 @@ public:
     enum class StashPlace { None, Pouch, Chest };
     StashPlace ItemStashPlace(int index) const;               // None = taken at once as before
     bool HandAtStashPlace(int h, StashPlace place, bool well = false) const;   // h: 0 left, 1 right; well: 4 cm inside
+    bool ItemWaitsForHand(int index) const;                   // cannot be held now: the other hand has one
     bool ItemWanted(int index) const;                         // the player has room for it
     bool TakeItemInHand(int h, int index);
     bool ItemInOtherHand(int h) const;                        // the item the other hand holds is at this one, which may take it
