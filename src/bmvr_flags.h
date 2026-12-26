@@ -1299,6 +1299,8 @@ namespace bmvr
     // While the MP5 bolt / glock slide is held: the gun's own left hand in that clip pose sits on
     // it (like the support-hand lock), the glove hides.
     extern bool g_VrClipHandSnap;
+    // The off hand goes onto the grips and moving parts of the gun as it comes near them (vr_grip_approach.h).
+    extern bool g_GripApproach;
     // RPG rocket held through a closed left fist (along the knuckle line).
     extern bool g_VrClipHandRpg;
     // That rocket's tail out of the pinky side (default, user 2026-11-19); off = thumb side.

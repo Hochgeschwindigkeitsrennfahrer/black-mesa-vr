@@ -11,6 +11,7 @@
 #include "vr_hand_renderer_d3d9.h"
 #include "vr_mag_palm.h"
 #include "vr_mag_reload.h"
+#include "vr_grip_approach.h"
 #include "vr_engine_offhand.h"
 #include "vr_finger_fit.h"
 #include "vr_prop_grip_game.h"
@@ -3507,6 +3508,27 @@ bool BmVrGloves::DrawForEye(
             {
                 const float palm[3] = { MagPalm::kPalm[0] * unit, MagPalm::kPalm[1] * unit, MagPalm::kPalm[2] * unit };
                 PutGloveWrist(hand.asset, world, *origins[0], *angles[0], MagPalm::Mix(ctrl, s_palmLast, share, palm));
+            }
+        }
+        // Left-handed mode: onto the gun part the hand is near (vr_grip_approach.h); otherwise the gun draw does it.
+        if (i == 0 && lefty && !rungGrip)
+        {
+            GripApproach::Hand part;
+            float share = 0.f, rows[12], unit;
+            MagPalm::Xf ctrl;
+            std::vector<VrHandMatrixRows3x4> pal;
+            const bool measured = LeftClipWristRel(hand.asset, world, *origins[0], *angles[0], rows, unit) && MagPalm::FromRows(rows, ctrl);
+            if (measured)
+                GripApproach::PublishFreeGlove(ctrl, unit, GetTickCount());
+            if (measured && GripApproach::ReadGlove(part, share, GetTickCount())
+                && BuildStockPosePalette(hand.asset, hand.rig, part.fingers, pal) && pal.size() == hand.palette.size())
+            {
+                const float palm[3] = { MagPalm::kPalm[0] * unit, MagPalm::kPalm[1] * unit, MagPalm::kPalm[2] * unit };
+                PutGloveWrist(hand.asset, world, *origins[0], *angles[0], MagPalm::Mix(ctrl, part.wrist, share, palm));
+                for (size_t j = 0; j < pal.size(); ++j)
+                    for (int q = 0; q < 12; ++q)
+                        hand.palette[j].v[q] += (pal[j].v[q] - hand.palette[j].v[q]) * share;
+                hand.rig.paletteValid = false;
             }
         }
         // Tau / gluon side handle: the glove takes Black Mesa's own left

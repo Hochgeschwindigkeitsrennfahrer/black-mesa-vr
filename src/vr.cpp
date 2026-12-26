@@ -7,6 +7,7 @@
 #include "vr_ladder_rungs.h"
 #include "vr_sound_cuts.h"
 #include "vr_mag_reload.h"
+#include "vr_grip_approach.h"
 #include "vr_grab_zones.h"
 #include "vr_clip_hand_poses_bshift.h"
 #include "vr_glock_mag_pose.h"
@@ -20296,6 +20297,7 @@ void VR::ApplyTwoHandWeaponAim()
     // during a menu / weapon switch / tracking loss went unseen and the next
     // squeeze did not count.
     const float gripVal = LeftSupportGripValue();
+    GripApproach::g_Grip.store(gripVal, std::memory_order_relaxed);
     const bool squeezing = gripVal >= 0.35f;
     const bool holdingSqueeze = gripVal >= 0.20f;
     const bool squeezeEdge = squeezing && !m_TwoHandGripWasDown;
@@ -20320,8 +20322,12 @@ void VR::ApplyTwoHandWeaponAim()
     // (PhysicalLadderStep: a support grip on the gun is not a ladder grab).
     m_SupportNearGun.store(false, std::memory_order_release);
     // Set again below once the grip zone is known (an early return left the
-    // last gun's score for the bolt / magazine priority).
-    MagReload::g_SupportScore.store(9.f, std::memory_order_relaxed);
+    // last gun's score for the bolt / magazine priority). On the way out, not here: the gun draw reads it at any moment.
+    struct ScoreOut
+    {
+        float v = 9.f;
+        ~ScoreOut() { MagReload::g_SupportScore.store(v, std::memory_order_relaxed); }
+    } supportOut;
     if (m_GripZoneDbg.valid)
     {
         std::lock_guard<std::mutex> lk(m_GripZoneDbgMutex);
@@ -20480,7 +20486,8 @@ void VR::ApplyTwoHandWeaponAim()
     // (MagReload::BoltWins): how deep the hand is in the grip zone, at 1x
     // (a bigger panel zone does not win more of those squeezes).
     const float supScore1 = bmvr::grabzones::EditScore(supHand, supC1, supH1);
-    MagReload::g_SupportScore.store((std::min)(supScore1, distUnder / underR1), std::memory_order_relaxed);
+    supportOut.v = (std::min)(supScore1, distUnder / underR1);
+    MagReload::g_SupportScore.store(supportOut.v, std::memory_order_relaxed);
     // Support hand at the gun (a little wider than the 1x grab zone): its
     // grip takes the gun, not a ladder rung behind it. Above 1x also inside
     // the bigger zone itself (a squeeze there takes the gun).
@@ -30009,7 +30016,7 @@ int MagReload::WantedClipHandPose()
     const int w = g_Weapon.load(std::memory_order_relaxed);
     // Also fired dry (user 2026-12-02: after emptying it the hand did not sit
     // on the held magazine until it came free; only kLoaded snapped).
-    if ((w == kWeaponMp5 || w == kWeaponCrossbow) && g_MagHold.load(std::memory_order_relaxed)
+    if ((w == kWeaponMp5 || w == kWeaponCrossbow || w == kWeaponGlock) && g_MagHold.load(std::memory_order_relaxed)
         && (g_State.load(std::memory_order_relaxed) == kLoaded || g_State.load(std::memory_order_relaxed) == kDry)
         && !g_BoltGrab.load(std::memory_order_relaxed))
         return InHandClipPose(w);

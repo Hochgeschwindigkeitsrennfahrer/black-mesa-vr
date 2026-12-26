@@ -78,58 +78,34 @@ namespace GlockSlideGrip
     // Middle knuckle in L_Wrist: what the wrist turns about between the fitted grips.
     inline constexpr float kKnuckle[3] = { 5.84f, -0.75f, 0.21f };
 
-    // From behind: the wrist toward the player, the slide pinched between thumb (right side) and index finger (left side), the
-    // other fingers folded (user 2026-12-25: a hand that points along the gun was turned across it, its wrist to the left;
-    // the whole hand laid over it from behind did not look like holding it). Fitted 2026-12-25 like the others.
+    // From behind, the wrist toward the player: the overhand pinch of Half-Life: Alyx's pistol (user 2026-12-26: take that one
+    // for ours): palm down over the slide's rear, thumb on its right side, the side of the bent index finger on its left, the
+    // other fingers folded beside it. Its joint positions and directions were measured there and fitted to this hand on the
+    // Glock's slide (nearly the same size): skin at most 0.09 units into it.
     inline constexpr ClipHandPose::Pose kBehind =
         { "glock slide", "behind", 0.f, "Bone01",
-          { 0.9951f, -0.0157f, -0.0973f, 5.7115f, -0.0946f, 0.1268f, -0.9874f, -3.0291f, 0.0278f, 0.9918f, 0.1247f, -2.8589f },
+          { 0.8757f, -0.4023f, -0.2672f, 5.3869f, -0.3819f, -0.2383f, -0.8930f, -1.9456f, 0.2955f, 0.8840f, -0.3623f, -1.8076f },
           {
-            { 0.4952f, 0.6533f, 0.5726f, 1.7720f, -0.8642f, 0.4378f, 0.2480f, -1.1680f, -0.0887f, -0.6177f, 0.7814f, -1.1980f }, // L_Thumb1
-            { 0.8013f, 0.1732f, 0.5726f, 3.1935f, -0.3707f, 0.8951f, 0.2480f, -3.6486f, -0.4696f, -0.4110f, 0.7814f, -1.4525f }, // L_Thumb2
-            { 0.8094f, -0.1304f, 0.5726f, 4.4387f, -0.0194f, 0.9686f, 0.2480f, -4.2247f, -0.5870f, -0.2118f, 0.7814f, -2.1822f }, // L_Thumb3
-            { 0.1673f, -0.3045f, 0.9377f, 5.8350f, 0.0535f, 0.9525f, 0.2998f, -1.9450f, -0.9844f, 0.0000f, 0.1757f, 0.1940f }, // L_Index1
-            { -0.2909f, -0.3045f, 0.9070f, 6.1224f, -0.0930f, 0.9525f, 0.2899f, -1.8531f, -0.9522f, 0.0000f, -0.3054f, -1.4967f }, // L_Index2
-            { -0.4530f, -0.3045f, 0.8379f, 5.7885f, -0.1448f, 0.9525f, 0.2679f, -1.9599f, -0.8796f, 0.0000f, -0.4756f, -2.5894f }, // L_Index3
-            { 0.5403f, 0.0000f, 0.8415f, 5.8420f, -0.0000f, 1.0000f, -0.0000f, -0.7530f, -0.8415f, 0.0000f, 0.5403f, 0.2140f }, // L_Middle1
-            { -0.6204f, 0.0000f, 0.7843f, 6.6274f, 0.0000f, 1.0000f, -0.0000f, -0.7530f, -0.7843f, 0.0000f, -0.6204f, -1.0092f }, // L_Middle2
-            { -0.9829f, 0.0000f, 0.1839f, 5.8730f, 0.0000f, 1.0000f, -0.0000f, -0.7530f, -0.1839f, 0.0000f, -0.9829f, -1.9629f }, // L_Middle3
-            { 0.4536f, 0.0000f, 0.8912f, 5.8530f, 0.0000f, 1.0000f, 0.0000f, 0.4150f, -0.8912f, 0.0000f, 0.4536f, 0.2560f }, // L_Ring1
-            { -0.7626f, 0.0000f, 0.6469f, 6.5882f, 0.0000f, 1.0000f, 0.0000f, 0.4150f, -0.6469f, 0.0000f, -0.7626f, -1.1885f }, // L_Ring2
-            { -0.9978f, 0.0000f, -0.0663f, 5.6427f, 0.0000f, 1.0000f, 0.0000f, 0.4150f, 0.0663f, 0.0000f, -0.9978f, -1.9907f }, // L_Ring3
-            { 0.4085f, 0.0000f, 0.9128f, 5.9300f, 0.0000f, 1.0000f, 0.0000f, 1.4600f, -0.9128f, 0.0000f, 0.4085f, 0.0000f }, // L_Pinky1
-            { -0.8256f, 0.0000f, 0.5643f, 6.5536f, 0.0000f, 1.0000f, 0.0000f, 1.4600f, -0.5643f, 0.0000f, -0.8256f, -1.3934f }, // L_Pinky2
-            { -0.9772f, 0.0000f, -0.2121f, 5.6689f, 0.0000f, 1.0000f, 0.0000f, 1.4600f, 0.2121f, 0.0000f, -0.9772f, -1.9980f }, // L_Pinky3
+            { 0.6924f, 0.7215f, -0.0030f, 1.7720f, -0.6694f, 0.6409f, -0.3759f, -1.1680f, -0.2694f, 0.2622f, 0.9266f, -1.1980f }, // L_Thumb1
+            { 0.9538f, 0.3004f, -0.0030f, 3.7594f, -0.2794f, 0.8836f, -0.3759f, -3.0893f, -0.1104f, 0.3593f, 0.9266f, -1.9712f }, // L_Thumb2
+            { 0.9932f, -0.1164f, -0.0030f, 5.2415f, 0.1068f, 0.9205f, -0.3759f, -3.5235f, 0.0464f, 0.3730f, 0.9266f, -2.1427f }, // L_Thumb3
+            { 0.9387f, -0.3429f, -0.0343f, 5.8350f, 0.3427f, 0.9394f, -0.0125f, -1.9450f, 0.0366f, 0.0000f, 0.9993f, 0.1940f }, // L_Index1
+            { 0.1952f, -0.3429f, 0.9189f, 7.4472f, 0.0713f, 0.9394f, 0.3354f, -1.3565f, -0.9782f, 0.0000f, 0.2078f, 0.2568f }, // L_Index2
+            { -0.4958f, -0.3429f, 0.7978f, 7.6712f, -0.1810f, 0.9394f, 0.2913f, -1.2747f, -0.8493f, 0.0000f, -0.5278f, -0.8657f }, // L_Index3
+            { 0.8322f, 0.0715f, 0.5498f, 5.8420f, -0.0597f, 0.9974f, -0.0394f, -0.7530f, -0.5512f, 0.0000f, 0.8344f, 0.2140f }, // L_Middle1
+            { -0.6227f, 0.0715f, 0.7792f, 7.0517f, 0.0446f, 0.9974f, -0.0559f, -0.8397f, -0.7812f, 0.0000f, -0.6243f, -0.5873f }, // L_Middle2
+            { -0.8057f, 0.0715f, -0.5880f, 6.2946f, 0.0578f, 0.9974f, 0.0421f, -0.7854f, 0.5895f, 0.0000f, -0.8078f, -1.5373f }, // L_Middle3
+            { 0.5324f, 0.0062f, 0.8465f, 5.8530f, -0.0033f, 1.0000f, -0.0052f, 0.4150f, -0.8465f, 0.0000f, 0.5324f, 0.2560f }, // L_Ring1
+            { -0.7968f, 0.0062f, 0.6042f, 6.7159f, 0.0049f, 1.0000f, -0.0037f, 0.4097f, -0.6042f, 0.0000f, -0.7968f, -1.1160f }, // L_Ring2
+            { -0.6589f, 0.0062f, -0.7522f, 5.7280f, 0.0041f, 1.0000f, 0.0046f, 0.4158f, 0.7523f, 0.0000f, -0.6589f, -1.8653f }, // L_Ring3
+            { 0.0321f, -0.3095f, 0.9504f, 5.9300f, 0.0105f, 0.9509f, 0.3093f, 1.4600f, -0.9994f, 0.0000f, 0.0338f, 0.0000f }, // L_Pinky1
+            { -0.8695f, -0.3095f, 0.3849f, 5.9791f, -0.2830f, 0.9509f, 0.1253f, 1.4760f, -0.4048f, 0.0000f, -0.9144f, -1.5257f }, // L_Pinky2
+            { -0.4368f, -0.3095f, -0.8446f, 5.0473f, -0.1422f, 0.9509f, -0.2749f, 1.1727f, 0.8882f, 0.0000f, -0.4594f, -1.9594f }, // L_Pinky3
           } };
-    // As kCentre, kShiftMin and kShiftMax: the fist's middle; from the finger pads on the slide's rear serrations to behind the front sight.
-    inline constexpr float kBehindCentre = 0.67f;
-    inline constexpr float kBehindMin = 1.57f, kBehindMax = 8.62f;
-    // From behind at the slide's rear: the index finger flat along its top, the thumb on its right side, the other fingers
-    // folded (user 2026-12-25, picked from pictures over the pinch). Fitted 2026-12-25 to the slide's real rear end: the palm
-    // is behind it, so further forward it would go into the gun and the pinch (kBehind) stays.
-    inline constexpr ClipHandPose::Pose kOnTop =
-        { "glock slide", "on top", 0.f, "Bone01",
-          { 0.9999f, -0.0130f, 0.0063f, 5.8718f, 0.0056f, -0.0527f, -0.9986f, -1.8959f, 0.0133f, 0.9985f, -0.0526f, -1.5426f },
-          {
-            { 0.8005f, 0.5992f, 0.0045f, 1.7720f, -0.5800f, 0.7769f, -0.2452f, -1.1680f, -0.1506f, 0.1937f, 0.9694f, -1.1980f }, // L_Thumb1
-            { 0.9609f, 0.2767f, 0.0045f, 4.0698f, -0.2672f, 0.9320f, -0.2452f, -2.8329f, -0.0722f, 0.2344f, 0.9694f, -1.6302f }, // L_Thumb2
-            { 0.9897f, -0.1427f, 0.0045f, 5.5630f, 0.1395f, 0.9594f, -0.2452f, -3.2481f, 0.0306f, 0.2434f, 0.9694f, -1.7423f }, // L_Thumb3
-            { 0.9879f, -0.0019f, 0.1548f, 5.8350f, 0.0019f, 1.0000f, 0.0003f, -1.9450f, -0.1548f, 0.0000f, 0.9879f, 0.1940f }, // L_Index1
-            { 0.9884f, -0.0019f, 0.1521f, 7.5317f, 0.0019f, 1.0000f, 0.0003f, -1.9418f, -0.1521f, 0.0000f, 0.9884f, -0.0719f }, // L_Index2
-            { 0.9879f, -0.0019f, 0.1549f, 8.6658f, 0.0019f, 1.0000f, 0.0003f, -1.9396f, -0.1549f, 0.0000f, 0.9879f, -0.2464f }, // L_Index3
-            { 0.1472f, 0.1983f, 0.9690f, 5.8420f, -0.0298f, 0.9801f, -0.1961f, -0.7530f, -0.9887f, 0.0000f, 0.1502f, 0.2140f }, // L_Middle1
-            { -0.7358f, 0.1983f, 0.6475f, 6.0560f, 0.1489f, 0.9801f, -0.1310f, -0.7963f, -0.6606f, 0.0000f, -0.7508f, -1.2231f }, // L_Middle2
-            { -0.9729f, 0.1983f, 0.1189f, 5.1612f, 0.1969f, 0.9801f, -0.0241f, -0.6152f, -0.1213f, 0.0000f, -0.9926f, -2.0264f }, // L_Middle3
-            { 0.1502f, 0.0130f, 0.9886f, 5.8530f, -0.0020f, 0.9999f, -0.0129f, 0.4150f, -0.9887f, 0.0000f, 0.1502f, 0.2560f }, // L_Ring1
-            { -0.7828f, 0.0130f, 0.6222f, 6.0965f, 0.0102f, 0.9999f, -0.0081f, 0.4118f, -0.6222f, 0.0000f, -0.7828f, -1.3464f }, // L_Ring2
-            { -0.9986f, 0.0130f, 0.0516f, 5.1259f, 0.0130f, 0.9999f, -0.0007f, 0.4245f, -0.0516f, 0.0000f, -0.9987f, -2.1180f }, // L_Ring3
-            { 0.2482f, 0.0000f, 0.9687f, 5.9300f, 0.0000f, 1.0000f, 0.0000f, 1.4600f, -0.9687f, 0.0000f, 0.2482f, 0.0000f }, // L_Pinky1
-            { -0.7508f, 0.0000f, 0.6606f, 6.3088f, 0.0000f, 1.0000f, 0.0000f, 1.4600f, -0.6606f, 0.0000f, -0.7508f, -1.4788f }, // L_Pinky2
-            { -0.9974f, 0.0000f, 0.0715f, 5.5044f, 0.0000f, 1.0000f, 0.0000f, 1.4600f, -0.0715f, 0.0000f, -0.9974f, -2.1866f }, // L_Pinky3
-          } };
-    // Where along the slide it sits (model units), and how far forward (Bone01 x) a hand that took the slide still gets it.
-    inline constexpr float kOnTopShift = 0.35f;
-    inline constexpr float kOnTopReach = 3.2f;
+    // Where the thumb and index finger pinch along the slide (Bone01 x), and how far forward of that the hand may sit before
+    // its palm comes down on the slide.
+    inline constexpr float kBehindPinch = 1.17f;
+    inline constexpr float kBehindMax = 0.6f;
     // How far the fingers point along the gun (cosine) for either: within 63 degrees (hands from behind came in at 0.52 to 0.95, across the gun at about 0).
     inline constexpr float kBehindAlong = 0.45f;
 

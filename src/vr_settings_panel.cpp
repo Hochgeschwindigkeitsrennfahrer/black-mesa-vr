@@ -589,6 +589,8 @@ namespace
             // (long guns: wider, lower and further forward, rear end and top fixed; pistols max 2x).
             { "WEAPON GRIP", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Toggle grip", RowKind::Toggle, "TwoHandGripToggle", &bmvr::g_TwoHandGripToggle, nullptr, 0, 0, 0, nullptr },
+            // The off hand goes onto the part a squeeze would take (vr_grip_approach.h); off = only once it holds it.
+            { "Hand moves to grips", RowKind::Toggle, "GripApproach", &bmvr::g_GripApproach, nullptr, 0, 0, 0, nullptr },
             { "Grip area scale", RowKind::Number, "TwoHandGripScale", nullptr, &bmvr::g_TwoHandGripScale, 0.1f, 0.5f, 3.f, "%.1fx" },
             // Developer rows (user 2026-12-22, headset feel test), vr_virtual_stock.h.
             { "Virtual stock", RowKind::Choice, "VirtualStock", nullptr, &bmvr::g_VirtualStock, 1.f, 0.f, 2.f, "Off|Light|Strong" },

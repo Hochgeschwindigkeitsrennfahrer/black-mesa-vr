@@ -45,6 +45,7 @@ extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "bmvr_flags.h"
 #include "bmvr_glowtrace.h"
 #include "vr_glow_smooth.h"
+#include "vr_grip_approach.h"
 #include "bmvr_prof.h"
 #include "bmvr_sampler.h"
 #include <intrin.h>
@@ -8855,9 +8856,25 @@ namespace
     struct SlideGrip
     {
         bool on = false;
+        int kind = 0;   // 0 the clip's, 1 across the slide, 2 from behind
         ClipHandPose::Pose pose{};
     };
     thread_local SlideGrip t_SlideGrip;
+    // The grenade pin's ring in the frame of the pin poses' object (Black Mesa's).
+    constexpr float kClipPinRing[3] = { 0.f, 0.05f, -0.74f };
+    // Where a magazine's centre is in the hand that holds it in that pose: from the wrist, in its axes, world units.
+    // The grasp stays in the fingers when the glove (unit) and the gun (vmScale) are drawn at different sizes.
+    void ClipGraspPoint(const ClipHandPose::Pose& pose, const float magCenter[3], float unit, float vmScale, float out[3])
+    {
+        const float* O = pose.object;
+        const float (*fing)[12] = pose.fingers;
+        for (int i = 0; i < 3; ++i)
+        {
+            const float centre = O[i * 4 + 3] + O[i * 4 + 0] * magCenter[0] + O[i * 4 + 1] * magCenter[1] + O[i * 4 + 2] * magCenter[2];
+            const float grasp = (fing[6][i * 4 + 3] + fing[7][i * 4 + 3] + fing[8][i * 4 + 3]) * 0.25f;
+            out[i] = grasp * unit + (centre - grasp) * vmScale;
+        }
+    }
     // Shotgun pump latched back (HL2VR's m_pumpBack), set by the stroke code.
     thread_local bool t_PumpBack = false;
 
@@ -9631,6 +9648,8 @@ namespace
             all[b][2][3] = wristNew[2][3];
         }
     }
+
+#include "vr_grip_approach_draw.h"
 
     // Blue Shift crossbow (single shot, rail mode slideAxis 3): the string,
     // limbs, wheels and slider are drawn by the mod between their unloaded and
@@ -10439,20 +10458,13 @@ namespace
             Vector ax[3], wo;
             if (!clipWrist(want, ax, wo, unit))
                 return false;
-            const float* O = ClipHandPose::Get(want).object;
-            const float (*fing)[12] = ClipHandPose::Get(want).fingers;
             float v[3];
-            for (int i = 0; i < 3; ++i)
-            {
-                const float centre = O[i * 4 + 3] + O[i * 4 + 0] * def.magCenter[0] + O[i * 4 + 1] * def.magCenter[1]
-                    + O[i * 4 + 2] * def.magCenter[2];
-                const float grasp = (fing[6][i * 4 + 3] + fing[7][i * 4 + 3] + fing[8][i * 4 + 3]) * 0.25f;
-                v[i] = grasp * unit + (centre - grasp) * vmScale;
-            }
+            ClipGraspPoint(ClipHandPose::Get(want), def.magCenter, unit, vmScale, v);
             out = wo + ax[0] * v[0] + ax[1] * v[1] + ax[2] * v[2];
             return true;
         };
 
+        t_GripSpots.magOk = t_GripSpots.leverOk = false;
         // ---- bolt / slide ----
         if (s_bolt >= 0 && s_bolt < nBones)
         {
@@ -10533,7 +10545,8 @@ namespace
                 }
             }
             MagReload::g_GloveLockTurn.store(holdHandle, std::memory_order_relaxed);
-            if (holdHandle)
+            t_GripSpots.leverOk = zb != b && handOk;
+            if (t_GripSpots.leverOk)
             {
                 // The lever's grip point (as drawn): the glove pass puts the
                 // pinch there after locking its turn (one place, no wobble).
@@ -10562,6 +10575,8 @@ namespace
                 VectorNormalize(knob);
                 const Vector tgt = MirrorGunPoint(local(zb, kKnobCentre));
                 const Vector kw = MirrorGunDir(knob);
+                if (holdHandle)
+                {
                 MagReload::g_HandleAxis[0].store(kw.x, std::memory_order_relaxed);
                 MagReload::g_HandleAxis[1].store(kw.y, std::memory_order_relaxed);
                 MagReload::g_HandleAxis[2].store(kw.z, std::memory_order_relaxed);
@@ -10569,6 +10584,7 @@ namespace
                 MagReload::g_HandleTarget[1].store(tgt.y, std::memory_order_relaxed);
                 MagReload::g_HandleTarget[2].store(tgt.z, std::memory_order_relaxed);
                 MagReload::g_HandleTargetMs.store(now ? now : 1, std::memory_order_relaxed);
+                }
                 {
                     Vector K = kw, D = MirrorGunDir(f) * -1.f;
                     VectorNormalize(K);
@@ -10635,6 +10651,55 @@ namespace
             // touch plus a little drift racked it (user, 2026-11-18). The
             // slide follows the hand up to its own travel.
             const float handStroke = (std::max)(travel, 2.4f);
+            // The Glock's slide: which grip the hand takes it with and where along it (t_SnapShift; it stays there while
+            // held). Also before it is taken: the hand goes there as it comes near (vr_grip_approach.h).
+            auto pickSlideGrip = [&](bool taken) {
+                const bool was = t_SlideGrip.on;
+                const int kindWas = t_SlideGrip.kind;
+                t_SlideGrip.on = false;
+                t_SnapShift = Vector(0.f, 0.f, 0.f);
+                if (weapon != MagReload::kWeaponGlock || !handOk || (!taken && boltScore > 2.f))
+                    return;
+                // The clip's own grip stays at the stock grab spot: further towards the muzzle the fingers went
+                // through the gun (user 2026-12-01), and its thumb and index are at the slide's rear edge already:
+                // further back they held nothing (2.5 units behind it, user 2026-12-25).
+                float grabAt = 0.f;
+                // The back of the hand (L_Wrist z) at the glove's usual place on the controller.
+                const Vector back = hf * -0.1464f + hr * -0.9070f + hu * -0.3947f;
+                float angle = std::atan2(back.Dot(r), back.Dot(u)) * 57.2958f;
+                if (angle > 150.f)
+                    angle -= 360.f;
+                const float at = (fistCentre - boltPos).Dot(f) / (vmScale > 0.01f ? vmScale : 1.f);
+                // The same for the way its fingers point (L_Wrist x): along the gun = the wrist toward the player.
+                const float along = (hf * 0.985f + hr * -0.0971f + hu * -0.1424f).Dot(f);
+                // Near a limit it keeps the grip it has (the hand is never quite still).
+                const float keep = was ? (kindWas == 2 ? -0.06f : 0.06f) : 0.f;
+                const float keepAt = was && kindWas == 1 ? 0.5f : 0.f;
+                const bool behind = along > GlockSlideGrip::kBehindAlong + keep;
+                if (behind)
+                {
+                    t_SlideGrip.pose = GlockSlideGrip::kBehind;
+                    t_SlideGrip.on = true;
+                    t_SlideGrip.kind = 2;
+                    grabAt = std::clamp(at + def.boltCenter[0] - GlockSlideGrip::kBehindPinch, 0.f, GlockSlideGrip::kBehindMax) * vmScale;
+                }
+                else if (at > 0.5f - keepAt || angle > 35.f - 10.f * keepAt)
+                {
+                    t_SlideGrip.on = GlockSlideGrip::At(angle, t_SlideGrip.pose);
+                    t_SlideGrip.kind = 1;
+                    if (t_SlideGrip.on)
+                        grabAt = std::clamp(at + def.boltCenter[0] - GlockSlideGrip::kCentre,
+                            GlockSlideGrip::kShiftMin, GlockSlideGrip::kShiftMax) * vmScale;
+                }
+                t_SnapShift = f * grabAt;
+                static int s_gripLog = 0;
+                if (taken && s_gripLog < 40)
+                {
+                    ++s_gripLog;
+                    Game::logMsg("Glock slide taken %.1f forward, back of the hand %.0f deg, fingers %.2f along the gun: %s grip", at, angle, along,
+                        behind ? "behind" : t_SlideGrip.on ? "fitted" : "rear");
+                }
+            };
             if (MagReload::g_BoltGrab.load() && handOk)
             {
                 // Stroke measured at the controller itself, not at the grab
@@ -10667,64 +10732,17 @@ namespace
                     s_homeHold = false;
                 if (s_homeHold && along > s_holdAlong + 0.33f * handStroke)
                     s_homeHold = false;
-                // Where along the slide the hand took it (glock: the hand
-                // stays there, t_SnapShift), within the slide's length.
-                static thread_local float s_grabAt = 0.f;
                 static thread_local float s_grabUp = 0.f;
                 const float upNow = (strokeAt - gunOrigin).Dot(u);
                 if (!s_grabbing)
                 {
-                    // The clip's own grip stays at the stock grab spot: further towards the muzzle the fingers went
-                    // through the gun (user 2026-12-01), and its thumb and index are at the slide's rear edge already:
-                    // further back they held nothing (2.5 units behind it, user 2026-12-25).
-                    const float raw = (fistCentre - boltPos).Dot(f);
-                    s_grabAt = 0.f;
-                    t_SlideGrip.on = false;
-                    if (weapon == MagReload::kWeaponGlock)
-                    {
-                        // The back of the hand (L_Wrist z) at the glove's usual place on the controller.
-                        const Vector back = hf * -0.1464f + hr * -0.9070f + hu * -0.3947f;
-                        float angle = std::atan2(back.Dot(r), back.Dot(u)) * 57.2958f;
-                        if (angle > 150.f)
-                            angle -= 360.f;
-                        const float at = raw / (vmScale > 0.01f ? vmScale : 1.f);
-                        // The same for the way its fingers point (L_Wrist x): along the gun = the wrist toward the player.
-                        const float along = (hf * 0.985f + hr * -0.0971f + hu * -0.1424f).Dot(f);
-                        const bool behind = along > GlockSlideGrip::kBehindAlong;
-                        const bool onTop = behind && at + def.boltCenter[0] < GlockSlideGrip::kOnTopReach;
-                        if (onTop)
-                        {
-                            t_SlideGrip.pose = GlockSlideGrip::kOnTop;
-                            t_SlideGrip.on = true;
-                            s_grabAt = GlockSlideGrip::kOnTopShift * vmScale;
-                        }
-                        else if (behind)
-                        {
-                            t_SlideGrip.pose = GlockSlideGrip::kBehind;
-                            t_SlideGrip.on = true;
-                            s_grabAt = std::clamp(at + def.boltCenter[0] - GlockSlideGrip::kBehindCentre,
-                                GlockSlideGrip::kBehindMin, GlockSlideGrip::kBehindMax) * vmScale;
-                        }
-                        else if (at > 0.5f || angle > 35.f)
-                            t_SlideGrip.on = GlockSlideGrip::At(angle, t_SlideGrip.pose);
-                        if (t_SlideGrip.on && !behind)
-                            s_grabAt = std::clamp(at + def.boltCenter[0] - GlockSlideGrip::kCentre,
-                                GlockSlideGrip::kShiftMin, GlockSlideGrip::kShiftMax) * vmScale;
-                        static int s_gripLog = 0;
-                        if (s_gripLog < 40)
-                        {
-                            ++s_gripLog;
-                            Game::logMsg("Glock slide taken %.1f forward, back of the hand %.0f deg, fingers %.2f along the gun: %s grip", at, angle, along,
-                                onTop ? "on top" : behind ? "behind" : t_SlideGrip.on ? "fitted" : "rear");
-                        }
-                    }
+                    pickSlideGrip(true);
                     s_grabUp = upNow;
                 }
                 {
                     const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
                     MagReload::g_BoltLiftCm.store((upNow - s_grabUp) / upm * 100.f);
                 }
-                t_SnapShift = weapon == MagReload::kWeaponGlock ? f * s_grabAt : Vector(0.f, 0.f, 0.f);
                 const bool grabStart = !s_grabbing;
                 if (!s_grabbing || along > s_startAlong || s_homeHold)
                 {
@@ -10790,8 +10808,7 @@ namespace
             else
             {
                 s_grabbing = false;
-                t_SlideGrip.on = false;
-                t_SnapShift = Vector(0.f, 0.f, 0.f);
+                pickSlideGrip(false);
                 t_PumpBack = false;
             }
             // Shotgun pump as drawn: eases to the back or front stop in
@@ -11476,6 +11493,8 @@ namespace
                 const Vector dm = fistCentre - c;
                 const float smScore = bmvr::grabzones::BoxScore(dm.Dot(f), dm.Dot(r), dm.Dot(u), smBase, smBase, smTall, smTune, upm * 0.01f);
                 MagReload::g_MagScore.store(smScore);
+                t_GripSpots.mag = local(m, def.magCenter);
+                t_GripSpots.magOk = true;
                 // Held: it comes out along the well's axis (as it went in),
                 // following the hand from where it took hold; the hand stays on
                 // it in its carrying pose; past 75 % of the way out (glock
@@ -11589,13 +11608,14 @@ namespace
                     m[3] += A.x * p;
                     m[7] += A.y * p;
                     m[11] += A.z * p;
+                    t_GripSpots.mag = seatC + A * p;
                     // The hand on it. Black Mesa crossbow: the glove keeps the
                     // controller's turn (as it held the magazine going in), its
                     // clip-pose grasp on the magazine; the gun's own hand turned
                     // onto the seated magazine looked tilted (user 2026-12-03).
                     Vector holdAt = magAnchor;
-                    if (weapon == MagReload::kWeaponCrossbow)
-                        clipPoseAnchor(ClipHandPose::kXbowMag, holdAt);
+                    if (weapon == MagReload::kWeaponCrossbow || weapon == MagReload::kWeaponGlock)
+                        clipPoseAnchor(MagReload::InHandClipPose(weapon), holdAt);
                     const Vector sh = (seatC + A * p) - holdAt;
                     // And its turn on the gun, about that grasp point (the
                     // glove pass, vr_hands.cpp): from the rail it rode in on,
@@ -12865,8 +12885,10 @@ namespace
         // Lenient like the bolt (user): fist centre or the controller spot,
         // 1.5x the grab radius.
         const float ringDist = (std::min)((fist - ringPos).Length(), (ctrlSpot - ringPos).Length());
-        MagReload::g_PinNear.store(st == MagReload::kPinIn
-            && ringDist < 1.5f * bmvr::g_VrBoltGrabRadius * vmScale);
+        const float ringReach = 1.5f * bmvr::g_VrBoltGrabRadius * vmScale;
+        MagReload::g_PinNear.store(st == MagReload::kPinIn && ringDist < ringReach);
+        t_GripSpots.ring = ringPos;
+        t_GripSpots.ringScore = st == MagReload::kPinIn && ringReach > 0.01f ? ringDist / ringReach : 9.f;
         // Reload guide: the pin (rod + ring) where it sits, while it waits
         // to be pulled (bones not moved yet at this point).
         if (const int gp = ReloadGhost::PinPart(); gp != ReloadGhost::kNone)
@@ -12950,10 +12972,9 @@ namespace
                 for (int k = 0; k < 12; ++k)
                     W[k] = MagReload::g_LeftClipWrist[k].load(std::memory_order_relaxed);
                 const float* O = ClipHandPose::Get(pinPose).object;
-                constexpr float kClipRing[3] = { 0.f, 0.05f, -0.74f };   // the pose is Black Mesa's
                 float p[3];
                 for (int i = 0; i < 3; ++i)
-                    p[i] = (O[i * 4 + 0] * kClipRing[0] + O[i * 4 + 1] * kClipRing[1] + O[i * 4 + 2] * kClipRing[2] + O[i * 4 + 3]) * unit;
+                    p[i] = (O[i * 4 + 0] * kClipPinRing[0] + O[i * 4 + 1] * kClipPinRing[1] + O[i * 4 + 2] * kClipPinRing[2] + O[i * 4 + 3]) * unit;
                 Vector local(0.f, 0.f, 0.f);
                 for (int c = 0; c < 3; ++c)
                     local = local + Vector(W[0 * 4 + c], W[1 * 4 + c], W[2 * 4 + c]) * p[c];
@@ -21448,6 +21469,11 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     && !MagReload::g_ScrubActive.load(std::memory_order_relaxed))
                     PlacePack357LeftHand(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                 SampleStockOffhandFingers(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
+                // The off hand going onto the gun's parts (vr_grip_approach_draw.h).
+                GripApproach::Hand approachStock;
+                bool approachStockOk = false;
+                const bool approachSupport = SupportHandFromGunModel(modelName) || m_VR->ViewmodelHasSideHandle();
+                t_GripSpots = GripSpots{};
                 if (gunRightHand)
                 {
                 {
@@ -21487,7 +21513,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     t_EngineOffHand = false;
                     if (!t_KeepLeftHand && gunRightHand && bmvr::g_EngineOffHand && !bmvr::g_LeftHanded
                         && !std::strstr(modelName, "v_satchel") && FindStudioBoneIndex(hdr, "L_Wrist") >= 0
-                        && EngineOffHand::Read(0, t_EngineOffRel, 100, &t_EngineOffAnchor))
+                        && ReadFreeOffHand(t_EngineOffRel, t_EngineOffAnchor))
                     {
                         t_EngineOffHand = true;
                         t_KeepLeftHand = true;
@@ -21495,6 +21521,9 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     else if (!t_KeepLeftHand && gunRightHand && bmvr::g_EngineOffHand && !bmvr::g_LeftHanded
                         && !std::strstr(modelName, "v_satchel") && FindStudioBoneIndex(hdr, "L_Wrist") < 0)
                         t_BorrowLeft = true;
+                    // Left-handed mode: the glove takes the part; the gun's own hand shows where, before it is folded away.
+                    approachStockOk = !t_KeepLeftHand && bmvr::g_LeftHanded
+                        && HandFromRig(LeftHandRigOf(hdr, nBones), g_ScaledViewmodelBones[slot], approachStock);
                     CollapseViewmodelArmBones(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, t_KeepLeftHand);
                     if (bmvr::g_VrSupportHandForce)
                     {
@@ -21610,45 +21639,12 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 {
                     // The glove's pose on the gun's own left hand, at the off
                     // hand's pose of this frame.
-                    static thread_local unsigned char* s_eoHdr = nullptr;
-                    static thread_local int s_eoBone[EngineOffHand::kJoints];
-                    static thread_local int s_eoNub[5];
-                    if (s_eoHdr != hdr)
-                    {
-                        s_eoHdr = hdr;
-                        for (int j = 0; j < EngineOffHand::kJoints; ++j)
-                            s_eoBone[j] = FindStudioBoneIndex(hdr, EngineOffHand::kBoneNames[0][j]);
-                        for (int f = 0; f < 5; ++f)
-                            s_eoNub[f] = FindStudioBoneIndex(hdr, EngineOffHand::kNubNames[0][f]);
-                    }
-                    // The kept left-hand bones the glove has no joint for
-                    // (fingertip nubs: with their finger's last joint; any
-                    // other: with the wrist) ride along rigidly.
-                    struct Rider { int bone, carrier; float rel[3][4]; };
-                    Rider riders[24];
-                    int nRiders = 0;
-                    for (int q = 0; q < t_LeftHandCount && nRiders < 24; ++q)
-                    {
-                        const int b = t_LeftHandBones[q];
-                        bool own = false;
-                        for (int j = 0; j < EngineOffHand::kJoints; ++j)
-                            own = own || s_eoBone[j] == b;
-                        if (own || b < 0 || b >= nBones)
-                            continue;
-                        int carrier = s_eoBone[0];
-                        for (int f = 0; f < 5; ++f)
-                            if (s_eoNub[f] == b)
-                                carrier = s_eoBone[1 + f * 3 + 2];
-                        if (carrier < 0 || carrier >= nBones)
-                            continue;
-                        float inv[3][4];
-                        if (!InvertMatrix3x4General(g_ScaledViewmodelBones[slot][carrier], inv))
-                            continue;
-                        Rider& rd = riders[nRiders++];
-                        rd.bone = b;
-                        rd.carrier = carrier;
-                        MulMatrix3x4(inv, g_ScaledViewmodelBones[slot][b], rd.rel);
-                    }
+                    const LeftHandRig& eoRig = LeftHandRigOf(hdr, nBones);
+                    const int (&s_eoBone)[EngineOffHand::kJoints] = eoRig.joint;
+                    // The kept left-hand bones the glove has no joint for ride along rigidly.
+                    LeftHandRiders riders;
+                    riders.Take(eoRig, g_ScaledViewmodelBones[slot], nBones);
+                    approachStockOk = HandFromRig(eoRig, g_ScaledViewmodelBones[slot], approachStock);
                     Vector hp;
                     QAngle ha;
                     Vector hf, hr, hu;
@@ -21720,24 +21716,11 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                             }
                             ++done;
                         }
-                        for (int q = 0; q < nRiders; ++q)
-                            MulMatrix3x4(g_ScaledViewmodelBones[slot][riders[q].carrier], riders[q].rel,
-                                g_ScaledViewmodelBones[slot][riders[q].bone]);
-                        // The folded forearm (a point at the wrist's place on
-                        // the gun) to the new wrist, as SnapLeftHandToClipObject
-                        // does: the wrist skin blended with it was drawn as a
-                        // black strip back to the gun (user 2026-12-02). The
-                        // mods' stump fold rides the wrist (RestoreKeptForearms).
+                        if (done == EngineOffHand::kJoints)
+                            ApproachGrips(m_VR, hdr, g_ScaledViewmodelBones[slot], nBones, needScale ? scale : 1.f, approachSupport,
+                                kApproachFree, approachStockOk ? &approachStock : nullptr);
+                        riders.Put(eoRig, g_ScaledViewmodelBones[slot], nBones);
                         const int wb = s_eoBone[0];
-                        if (wb >= 0 && wb < nBones)
-                            for (int q = 0; q < t_LeftArmCount; ++q)
-                            {
-                                const int b = t_LeftArmBones[q];
-                                if (b < 0 || b >= nBones)
-                                    continue;
-                                for (int r = 0; r < 3; ++r)
-                                    g_ScaledViewmodelBones[slot][b][r][3] = g_ScaledViewmodelBones[slot][wb][r][3];
-                            }
                         if (done > 0)
                         {
                             if (bmvr::g_HoldTrace >= 1.f && t_EngineOffAnchor == EngineOffHand::kDoorHandle && wb >= 0 && wb < nBones)
@@ -21745,6 +21728,21 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                             EngineOffHand::NoteDrawn(0);
                         }
                     }
+                }
+                if (gunRightHand && !t_EngineOffHand && !(bmvr::g_DebugDumpHandPose && bmvr::g_DebugVmSeq >= 0.f))
+                {
+                    if (t_KeepLeftHand && t_LeftHandCount > 0)
+                    {
+                        const LeftHandRig& keptRig = LeftHandRigOf(hdr, nBones);
+                        LeftHandRiders riders;
+                        riders.Take(keptRig, g_ScaledViewmodelBones[slot], nBones);
+                        if (ApproachGrips(m_VR, hdr, g_ScaledViewmodelBones[slot], nBones, needScale ? scale : 1.f, approachSupport,
+                                kApproachKept, nullptr))
+                            riders.Put(keptRig, g_ScaledViewmodelBones[slot], nBones);
+                    }
+                    else if (bmvr::g_LeftHanded)
+                        ApproachGrips(m_VR, hdr, g_ScaledViewmodelBones[slot], nBones, needScale ? scale : 1.f, approachSupport,
+                            kApproachGlove, approachStockOk ? &approachStock : nullptr);
                 }
                 if (gunRightHand)
                 {
