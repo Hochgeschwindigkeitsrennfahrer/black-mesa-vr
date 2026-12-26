@@ -1358,6 +1358,30 @@ namespace
     }
 }
 
+// The game's noise emitter (.pcf "emit noise", client vtable 0x503F28 of build 26768221) restarted after a stop: its
+// SkipToTime (slot 29, 0x34C300, called by StartEmission, slot 15) sets the particles emitted so far to
+// time * [this+0x34] + 1. That is the continuous emitter's rate; the noise emitter never fills it in (its own settings
+// are "emission minimum" / "emission maximum", +0x48 / +0x4C), so it holds whatever the heap left there. Crash dump
+// 2026-12-26 (Blue Shift bs_c3m1a, just after loading): 0x54FE7BF8 = 8.7e12, the next Emit turned that into 0x80000000
+// new particles and wrote through the heap on four threads at once. An impossible count starts the emitter afresh, as
+// its own InitializeContextData (slot 16) does.
+namespace
+{
+    using NoiseEmitterSkipFn = void(__thiscall*)(void* self, float time, void* particles, float* context);
+    Hook<NoiseEmitterSkipFn> g_NoiseEmitterSkip;
+    void __fastcall NoiseEmitterSkipHook(void* self, void*, float time, void* particles, float* context)
+    {
+        g_NoiseEmitterSkip.fOriginal(self, time, particles, context);
+        const float emitted = context ? context[0] : 0.f;
+        if (!context || (emitted >= 0.f && emitted < 1.0e6f))   // false for NaN too
+            return;
+        context[0] = 1.f;                            // emitted so far; context[1] = the same as an int, set to 0 by the game
+        static std::atomic<bool> s_logged{ false };
+        if (!s_logged.exchange(true))
+            Game::logMsg("Particles: noise emitter restarted with an unset rate (%g emitted): started afresh", emitted);
+    }
+}
+
 // Always on (one call per frame): the carry snap above; PerfLog times it.
 static void InstallParticleMgrSimulateHook(uintptr_t client)
 {
@@ -23700,6 +23724,11 @@ bool Hooks::EnsureWeaponVfxHooks()
     InstallCheckedHook(hkParticleMgrAddEffect, client, Offsets::kParticleMgr_AddEffect,
         "558BEC8B414C53568B7508",
         &dParticleMgrAddEffect, "particle AddEffect");
+    // Found by its bytes (one match in client.dll 26768221, traced there). TODO: an offsets.h constant once the
+    // newest build's client.dll is at hand for gen_offset_checks.py.
+    InstallCheckedHook(g_NoiseEmitterSkip, client, 0x34C300,
+        "558BEC51568B7510578BF9F30F104730F30F58460C0F2F4508F30F1145FC0F8383000000",
+        &NoiseEmitterSkipHook, "noise emitter restart", IfMoved::FindUnique);
     InstallCheckedHook(hkRpgUpdateLaser, client, Offsets::kCWeaponRpg_UpdateLaser,
         "558BEC83EC44A1????????33C58945FC8BC1568945D0",
         &dRpgUpdateLaser, "RPG laser", IfMoved::FindUnique);
