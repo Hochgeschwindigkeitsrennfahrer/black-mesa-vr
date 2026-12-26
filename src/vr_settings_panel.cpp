@@ -2931,7 +2931,7 @@ namespace
     }
     // The rows of kWizNew..: kWizRows indices, kNewPerPage a page. Filled by OpenNewChoices on the
     // game thread while the panel is closed.
-    constexpr int kNewPerPage = 6;
+    constexpr int kNewPerPage = 8;
     std::vector<int> g_NewRows;
     int g_NewGen = 0;
     int NewPages() { return (static_cast<int>(g_NewRows.size()) + kNewPerPage - 1) / kNewPerPage; }
