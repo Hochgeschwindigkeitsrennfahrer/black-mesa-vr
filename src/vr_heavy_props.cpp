@@ -37,7 +37,7 @@ namespace
     constexpr float kTouch = 5.f;            // hand this near its box: at it (units)
     constexpr float kReach = 11.f;           // also when it is pointed at, or the other hand has it
     constexpr double kThrowWaitSec = 0.12;   // swung and one hand opens: the other one's let-go this soon after is the same throw
-    constexpr float kSlip = 18.f;            // hand this far from where it holds: it slips off
+    constexpr float kSlip = 18.f;            // hand moved this far against the prop since it gripped: it slips off
     constexpr float kApart = 11.f;           // lifted: hands this much further apart than at the start
     constexpr float kThrowSpeed = 60.f;      // hand faster than this at the let-go: a throw (vr_carry.cpp kThrowMinSpeed)
     constexpr float kLiftShare = 0.6f;       // of its weight, one hand's pull
@@ -562,6 +562,10 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
     auto enter = [&](Phase p) {
         H.phase = p;
         H.since = now;
+        // Lying again after a lift: it hung and turned in the hands meanwhile, so the hand still on it counts from here.
+        for (int h = 0; h < 2 && p == kHeld && H.drawnOk; ++h)
+            if (M34 room; H.hand[h].on && HeavyHandRoom(h, room))
+                H.hand[h].from = Mul(PropWeight::Inverse(HeavyToWorld(room)), H.drawn);
     };
     auto drop = [&] {
         enter(kDropping);
@@ -676,14 +680,19 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
     {
         for (int h = 0; h < 2; ++h)
         {
-            M34 world, room;
+            M34 room;
             if (!H.hand[h].on)
                 continue;
-            const bool slip = OnProp(h, world) && HeavyHandRoom(h, room) && Len(HeavyToWorld(room).Origin() - world.Origin()) > kSlip;
+            // By how far the hand went since the grip, as the pull: not by its way to the glove. The glove goes to the prop
+            // from up to kReach away, and a barrel gripped from 8 u off slipped at once (user 2026-12-27).
+            const float gone = H.drawnOk && HeavyHandRoom(h, room)
+                ? Len(HeavyToWorld(room).Origin() - Mul(H.drawn, PropWeight::Inverse(H.hand[h].from)).Origin()) : 0.f;
+            const bool slip = gone > kSlip;
             if (!pressed[h] || slip)
             {
                 if (g_Logs++ < kLogs)
-                    Game::logMsg("Heavy prop: %s hand %s entity %d", Name(h), slip ? "slipped off" : "let go of", H.index);
+                    Game::logMsg("Heavy prop: %s hand %s entity %d, %.1f u from where it gripped, after %.2f s", Name(h),
+                        slip ? "slipped off" : "let go of", H.index, gone, now - H.hand[h].t0);
                 HeavyLetGo(h, slip);
                 if (slip)
                     Buzz(bmvr::haptics::Ev::PickupMiss, Role(h));
