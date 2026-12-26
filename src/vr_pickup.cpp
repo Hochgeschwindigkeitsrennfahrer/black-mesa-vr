@@ -933,6 +933,15 @@ void VR::NoteEmptiedGun(int index, void* server)
     g.index.store(index, std::memory_order_release);
 }
 
+void VR::NotePulledMag(int index, void* server)
+{
+    if (IsPulledMagazine(index))
+        return;
+    PulledMagItem& m = m_PulledMags[m_PulledMagNext++ % 8];
+    m.server = server;
+    m.index.store(index, std::memory_order_relaxed);
+}
+
 bool VR::DroppedGunEmptied(int entityIndex) const
 {
     for (const EmptiedGun& g : m_EmptiedGuns)
@@ -980,8 +989,13 @@ bool VR::StashOnUsePress(int h)
         return false;
     }
     else
+    {
+        // The same magazine, whether out of a gun or off the floor.
+        if (!std::strcmp(cls, "item_ammo_mp5"))
+            NotePulledMag(index, ent);
         Game::logMsg("Put away: entity %d (%s) into the %s hand, goes to the %s", index, cls, h == 0 ? "left" : "right",
             place == StashPlace::Pouch ? "ammo pouch" : "chest");
+    }
     m_PickupSuppressIndex.store(index, std::memory_order_relaxed);
     m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
     EndPickupGlowNow(s);
@@ -1005,9 +1019,9 @@ void VR::StashServerTick(void* player)
     for (EmptiedGun& g : m_EmptiedGuns)
         if (const int i = g.index.load(std::memory_order_relaxed); i && m_Game->ServerEntityByIndex(i) != g.server)
             g.index.store(0, std::memory_order_release);
-    for (int i = 0; i < 8; ++i)
-        if (const int m = m_PulledMags[i].load(std::memory_order_relaxed); m && m_Game->ServerEntityByIndex(m) != m_StashMags[i].server)
-            m_PulledMags[i].store(0, std::memory_order_relaxed);
+    for (PulledMagItem& m : m_PulledMags)
+        if (const int i = m.index.load(std::memory_order_relaxed); i && m_Game->ServerEntityByIndex(i) != m.server)
+            m.index.store(0, std::memory_order_relaxed);
     if (!bmvr::StashOn())
     {
         m_StashPull = m_StashWait = 0;
@@ -1139,7 +1153,7 @@ void VR::StashServerTick(void* player)
                     if (!m.index || m_Game->ServerEntityByIndex(m.index) != m.server)
                         slot = &m;
                 *slot = { m_StashWait, mag, rounds, type };
-                m_PulledMags[slot - m_StashMags].store(m_StashWait, std::memory_order_relaxed);
+                NotePulledMag(m_StashWait, mag);
                 m_StashHeld[0] = m_StashHeld[1] = mag;
                 m_StashHeldT = now;
                 Game::logMsg("Put away: magazine with %d rounds (ammo type %d) out of gun %d = entity %d", rounds, type, gun, m_StashWait);

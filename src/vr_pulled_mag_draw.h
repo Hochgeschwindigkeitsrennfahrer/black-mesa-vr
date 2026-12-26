@@ -1,21 +1,7 @@
 #pragma once
 // Part of hooks.cpp (included inside its anonymous namespace, after WholeItem's helpers): the magazine pulled out of a
-// dropped MP5 (vr_pickup.cpp). The item is w_9mmarclip, a block of 28 triangles; drawn in its place is the magazine of the
+// dropped MP5, or picked up (vr_pickup.cpp). The item is w_9mmarclip, a block of 28 triangles; drawn in its place is the magazine of the
 // gun in the hand (v_mp5, every other bone folded away), as large as one from the pouch (user 2026-12-26).
-struct PulledMagFit
-{
-    unsigned item, gun;      // checksums: w_9mmarclip.mdl, v_mp5.mdl
-    float rot[3][3];         // the gun model's Clip_New bone -> the item's model
-    float gunMid[3], itemMid[3];
-};
-// The two meshes laid over each other: 0.28 / 0.20 units apart (Blue Shift), the item 1.75 / 1.29 times as large.
-constexpr PulledMagFit kPulledMagFits[] = {
-    { 0xf5ba4269u, 0xca752aaeu, { { 0.f, -0.2504f, -0.9681f }, { 0.f, -0.9681f, 0.2504f }, { -1.f, 0.f, 0.f } },
-        { 0.f, -9.166f, -9.669f }, { 0.513f, 0.168f, 1.363f } },
-    { 0x730722d1u, 0x7eb0362bu, { { 0.f, 0.1925f, -0.9813f }, { 0.f, -0.9813f, -0.1925f }, { -1.f, 0.f, 0.f } },
-        { -0.011f, -0.25f, -0.467f }, { 0.12f, -0.024f, 0.662f } },
-};
-
 // False: draw the item itself.
 bool DrawPulledMag(void* ecx, void* state, const ModelRenderInfo_t& info, const void* itemBones)
 {
@@ -35,8 +21,8 @@ bool DrawPulledMag(void* ecx, void* state, const ModelRenderInfo_t& info, const 
     if (!itemBones || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
         return false;
     const unsigned item = checksumOf(ResolveStudioHdr(state));
-    const PulledMagFit* fit = nullptr;
-    for (const PulledMagFit& f : kPulledMagFits)
+    const PulledMag::Fit* fit = nullptr;
+    for (const PulledMag::Fit& f : PulledMag::kFits)
         if (f.item == item)
             fit = &f;
     if (!fit)

@@ -1,5 +1,6 @@
 #include "hooks.h"
 #include "vr_mag_palm.h"
+#include "vr_pulled_mag_fit.h"
 #include "vr_carry_weapon.h"
 #include "vr_glock_slide_grips.h"
 #include "vr_crowbar_hand_pose.h"

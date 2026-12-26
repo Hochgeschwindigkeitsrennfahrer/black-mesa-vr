@@ -549,9 +549,9 @@ namespace
         if (!rig.built)
             BuildHandRig(asset, rig);
         const size_t n = asset.jointNames.size();
-        if (!rig.valid || rig.rightHand || asset.sourceBoneBind.size() != n)
+        if (!rig.valid || asset.sourceBoneBind.size() != n)
             return false;
-        const int wrist = FindNameIndex(asset.jointNames, "wrist_l");
+        const int wrist = FindNameIndex(asset.jointNames, rig.rightHand ? "wrist_r" : "wrist_l");
         if (wrist < 0)
             return false;
         auto fromRows = [](const float* r) {
@@ -1181,6 +1181,8 @@ namespace
         }
         return o;
     }
+
+#include "vr_held_mag_grip.h"
 
     // The left glove for the host tests (tools/tests, hand_glove.h): VR/hand_glove.txt (rig, mesh, and where the glove
     // sits against the controller a held prop follows, VR::CarryHandPose) and VR/hand_glove.bmp (its texture). Written
@@ -3168,7 +3170,8 @@ bool BmVrGloves::DrawForEye(
         // A free hand's fingers round the prop it carries.
         if (!rungGrip && !gripCurl && drawnClip == ClipHandPose::kNone && !drawnStock && hand.rig.valid && hand.rig.valveBiped && g_Game && g_Game->m_VR)
         {
-            PropGrip::NoteGlove(physLeft, lefty, rightHand, hand.asset, hand.rig.fingerJoint, GloveInHandFrame(world, *origins[i], *angles[i]));
+            PropGrip::NoteGlove(physLeft, lefty, rightHand, hand.asset, hand.rig.fingerJoint, GloveInHandFrame(world, *origins[i], *angles[i]),
+                [&](PropGrip::MagGrip& mag) { return MagGripOf(hand.asset, hand.rig, world, *origins[i], *angles[i], mag); });
             if (PropGrip::CloseGlove(physLeft, g_Game->m_VR->CarryPropInHand(physLeft), hand.asset, g_Game->m_VR->OverlaySeconds(), hand.palette))
                 hand.rig.paletteValid = false;
         }

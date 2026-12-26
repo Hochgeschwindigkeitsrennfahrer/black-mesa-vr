@@ -10842,16 +10842,18 @@ namespace
 {
     // What stops a lean toward a control: not a lever's or plunger's invisible box, which can be far larger
     // than what is drawn (bm_c4a2b's plungers: 63 u tall, to the eyes; user 2026-12-24: could not get close).
+    // Nor what the hands hold (user 2026-12-26: the block round a held MP5).
     class CloserFilter : public CTraceFilterSkipSelf
     {
     public:
-        CloserFilter(C_BaseEntity* player, const VR* vr) : CTraceFilterSkipSelf(player, 0), m_Vr(vr) {}
+        CloserFilter(C_BaseEntity* player, const VR* vr, bool boxes) : CTraceFilterSkipSelf(player, 0), m_Vr(vr), m_Boxes(boxes) {}
         bool ShouldHitEntity(IHandleEntity* ent, int mask) override
         {
-            return CTraceFilterSkipSelf::ShouldHitEntity(ent, mask) && !m_Vr->IsLeverBox(ent);
+            return CTraceFilterSkipSelf::ShouldHitEntity(ent, mask) && !m_Vr->IsCarriedPart(ent) && (m_Boxes || !m_Vr->IsLeverBox(ent));
         }
     private:
         const VR* m_Vr;
+        bool m_Boxes;
     };
 }
 
@@ -10883,8 +10885,7 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
     {
         dir = dir * (1.f / push);
         C_BaseEntity* player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
-        CTraceFilterSkipSelf all(player, 0);
-        CloserFilter noBoxes(player, this);
+        CloserFilter all(player, this, true), noBoxes(player, this, false);
         // A thin box at desk height (18..42 u up) from the middle of the body.
         const Vector start(body.x, body.y, body.z + 30.f);
         auto trace = [&](const Vector& d, float dist, CGameTrace& tr, CTraceFilter& filter) {
@@ -11005,7 +11006,7 @@ float VR::RoomscaleLeanFree(const Vector& headWorld, const Vector& h, float want
     Vector start = headWorld - h;
     const Vector end = start + dir * want;
     C_BaseEntity* player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
-    CloserFilter filter(player, this);
+    CloserFilter filter(player, this, false);
     CGameTrace tr{};
     tr.fraction = 1.f;
     tr.startsolid = false;

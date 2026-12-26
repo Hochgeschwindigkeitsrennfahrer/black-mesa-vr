@@ -9,6 +9,10 @@
 #include "vr_bm_hands.h"
 #include "vr_hand_types.h"
 #include "vr_prop_touch.h"
+#include "vr_mag_reload.h"
+#include "vr_clip_hand_poses.h"
+#include "vr_pulled_mag_fit.h"
+#include "vr.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -31,6 +35,7 @@ namespace PropGrip
         struct Glove
         {
             Hand hand;
+            MagGrip mag;
             bool mirrored = false;
             std::vector<M34> inverseBind;
             std::vector<char> made;   // Record: what Hand::Build was given
@@ -51,6 +56,7 @@ namespace PropGrip
             std::vector<Part> parts;
             V3 lo, hi;
             bool boxOnly = false;   // only the triangles in lo..hi
+            Hold known;             // ok: held so, nothing to fit
             Clock::time_point asked;
             float gameMs = 0.f;        // what collecting it cost the game thread
         };
@@ -104,6 +110,50 @@ namespace PropGrip
                     if ((r == 1) != (c == 1))
                         m.m[r][c] = -m.m[r][c];
             return m;
+        }
+
+        // An MP5 magazine in the hand's pose for one from the pouch (ApplyMagReloadBonesInner's place for it, hooks.cpp), as
+        // the gun's own magazine is drawn on the item (vr_pulled_mag_draw.h). model: the item's space in its entity, scaled.
+        // The magazine is the same on both sides, so a hand the other way round takes it mirrored through its middle.
+        Hold MagHold(const Glove& glove, M34 model)
+        {
+            const PulledMag::Fit& fit = PulledMag::kFits[bmvr::IsBlueShift() ? 1 : 0];
+            const ClipHandPose::Pose& pose = ClipHandPose::Get(ClipHandPose::kMp5Mag);
+            const float size = bmvr::g_ViewmodelScale, unit = glove.mag.unit;
+            const float len = FingerFit::Len({ model.m[0][0], model.m[1][0], model.m[2][0] });
+            Hold h;
+            if (!(len > 1e-3f))
+                return h;
+            const V3 at = model.Point({ fit.itemMid[0], fit.itemMid[1], fit.itemMid[2] });
+            for (auto& row : model.m)
+                for (int c = 0; c < 3; ++c)
+                    row[c] /= len;
+            M34 item;   // the magazine's bone, game units -> the item's entity
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c)
+                    item.m[r][c] = fit.rot[r][c];
+            item = Mul(model, item);
+            item.m[0][3] = item.m[1][3] = item.m[2][3] = 0.f;
+            item.Move(at - item.Point({ fit.gunMid[0] * size, fit.gunMid[1] * size, fit.gunMid[2] * size }));
+            M34 held = Rows(pose.object);   // ... -> the wrist
+            for (int r = 0; r < 3; ++r)
+            {
+                const float grasp = (pose.fingers[6][r * 4 + 3] + pose.fingers[7][r * 4 + 3] + pose.fingers[8][r * 4 + 3]) * 0.25f;
+                held.m[r][3] = pose.object[r * 4 + 3] * size + grasp * (unit - size);
+            }
+            M34 flipY, flipX;
+            flipY.m[1][1] = flipX.m[0][0] = -1.f;
+            if (glove.hand.base.right)
+                held = Mul(flipY, held);
+            if (glove.hand.base.right != glove.mirrored)
+                held = Mul(held, flipX);
+            h.prop = Mul(Mul(glove.mag.wrist, held), FingerFit::Hand::Inverse(item));
+            if (glove.mirrored)
+                h.prop = Mul(h.prop, flipY);   // Answer turns both sides round
+            h.ok = h.mag = true;
+            h.kind = kWrap;
+            h.touch = 63;
+            return h;
         }
 
         // Once per model and reason.
@@ -258,7 +308,9 @@ namespace PropGrip
             const std::shared_ptr<const Mesh> mesh = MeshOf(j, j.glove->mirrored);
             const float loadMs = MsSince(t0);
             const auto t1 = Clock::now();
-            if (!mesh)
+            if (j.known.ok)
+                hold = j.known;
+            else if (!mesh)
                 why = "no mesh";
             else
             {
@@ -286,7 +338,7 @@ namespace PropGrip
                     why = "no hold found";
             }
             const float fitMs = MsSince(t1);
-            if (!why && Recording() && g_MeshMade)
+            if (!why && !hold.mag && Recording() && g_MeshMade)
             {
                 static int s_count = 0;
                 Grab g = j.grab;
@@ -306,12 +358,14 @@ namespace PropGrip
             }
             if (why)
                 LogFail(name, why);
+            else if (hold.mag)
+                Game::logMsg("Prop grip: %s in the %s hand as a magazine from the pouch, %.0f ms after the grab", name.c_str(), j.left ? "left" : "right", MsSince(j.asked));
             else
                 Game::logMsg("Prop grip: %s, %zu triangles: %s, touching %s%s%s%s%s%s, moved %.1f u, turned %.0f deg, cost %.2f; game thread %.2f ms, mesh %.1f ms, fit %.1f ms (%d tries), %.0f ms after the grab; first guess after %.0f ms, cost %.2f, core %lu",
                     name.c_str(), mesh->Triangles(), KindName(hold.kind), hold.touch & 1 ? "T" : "-", hold.touch & 2 ? "I" : "-", hold.touch & 4 ? "M" : "-",
                     hold.touch & 8 ? "R" : "-", hold.touch & 16 ? "P" : "-", hold.touch & 32 ? " palm" : "", hold.moved, hold.turned, hold.cost, j.gameMs, loadMs, fitMs, hold.tries,
                     MsSince(j.asked), guessMs, guessed.cost, GetCurrentProcessorNumber());
-            const auto solid = PropTouch::MakeSolid(mesh, j.glove->mirrored);
+            const auto solid = mesh ? PropTouch::MakeSolid(mesh, j.glove->mirrored) : nullptr;
             std::lock_guard<std::mutex> lock(S.lock);
             Slot& h = Of(j.left);
             if (h.id != j.id || (h.phase != kWorking && h.phase != kGuessed))
@@ -357,7 +411,8 @@ namespace PropGrip
         }
     }
 
-    void NoteGlove(bool physLeft, bool mirrored, bool rightGlove, const VrHandMeshAsset& asset, const int fingerJoint[5][3], const M34& gloveToHand)
+    void NoteGlove(bool physLeft, bool mirrored, bool rightGlove, const VrHandMeshAsset& asset, const int fingerJoint[5][3], const M34& gloveToHand,
+        const std::function<bool(MagGrip&)>& mag)
     {
         static float s_print[2] = { -1.f, -1.f };   // glove pass only
         const int h = physLeft ? 0 : 1;
@@ -386,6 +441,7 @@ namespace PropGrip
             }
         });
         FingerTouch::NoteGlove(physLeft, g->hand, mirrored);
+        g->mag.ok = mag && mag(g->mag);
         if (Recording())
         {
             Record rec;
@@ -414,12 +470,12 @@ namespace PropGrip
 
     bool CloseGlove(bool physLeft, bool carrying, const VrHandMeshAsset& asset, float seconds, std::vector<VrHandMatrixRows3x4>& palette)
     {
-        struct Anim { float seconds = -1.f, share = 0.f, bend[5][3]{}, swing = 0.f; unsigned id = 0; std::shared_ptr<const Glove> glove; };
+        struct Anim { float seconds = -1.f, share = 0.f, bend[5][3]{}, swing = 0.f, mag = 0.f; unsigned id = 0; std::shared_ptr<const Glove> glove; };
         static Anim s_anim[2];   // glove pass only
         Anim& a = s_anim[physLeft ? 0 : 1];
         // Between the grab and the answer the fingers are open round it: closed at once, they would be a fist in it.
         static const float kOpen[5][3] = { { 0.05f, 0.1f, 0.1f }, { 0.12f, 0.15f, 0.1f }, { 0.12f, 0.15f, 0.1f }, { 0.14f, 0.17f, 0.1f }, { 0.16f, 0.2f, 0.1f } };
-        bool hold = false;
+        bool hold = false, mag = false;
         float bend[5][3], swing = 12.f;
         std::memcpy(bend, kOpen, sizeof(bend));
         if (carrying)
@@ -433,8 +489,12 @@ namespace PropGrip
                 a.glove = known ? s.used : s.glove;
                 if (known)
                 {
-                    std::memcpy(bend, s.hold.bend, sizeof(bend));
-                    swing = s.hold.swing;
+                    mag = s.hold.mag;
+                    if (!mag)
+                    {
+                        std::memcpy(bend, s.hold.bend, sizeof(bend));
+                        swing = s.hold.swing;
+                    }
                 }
             }
         }
@@ -449,6 +509,7 @@ namespace PropGrip
         {
             std::memcpy(a.bend, bend, sizeof(bend));
             a.swing = swing;
+            a.mag = mag ? 1.f : 0.f;
         }
         a.share += ((hold ? 1.f : 0.f) - a.share) * k;
         if (!hold && a.share < 0.01f)
@@ -460,6 +521,7 @@ namespace PropGrip
                 for (int g = 0; g < 3; ++g)
                     a.bend[f][g] += (bend[f][g] - a.bend[f][g]) * k;
             a.swing += (swing - a.swing) * k;
+            a.mag += ((mag ? 1.f : 0.f) - a.mag) * k;
         }
         if (a.share <= 0.f || !a.glove || a.glove->inverseBind.size() != asset.inverseBindMatrices.size() || palette.size() != a.glove->inverseBind.size())
             return false;
@@ -480,8 +542,17 @@ namespace PropGrip
             }
         }
         for (size_t j = 0; j < model.size(); ++j)
+            model[j] = Mul(model[j], a.glove->inverseBind[j]);
+        for (int q = 0; a.mag > 0.f && a.glove->mag.ok && q < 15; ++q)
         {
-            const M34 m = Mul(model[j], a.glove->inverseBind[j]);
+            M34& o = model[static_cast<size_t>(h.base.joint[q / 3][q % 3])];
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c)
+                    o.m[r][c] += (a.glove->mag.skin[q / 3][q % 3].m[r][c] - o.m[r][c]) * a.mag;
+        }
+        for (size_t j = 0; j < model.size(); ++j)
+        {
+            const M34& m = model[j];
             for (int r = 0; r < 3; ++r)
                 for (int c = 0; c < 4; ++c)
                 {
@@ -612,6 +683,9 @@ namespace PropGrip
             if (job->parts.empty())
                 for (int i = 0; i < partCount; ++i)
                     studio(parts[i]);
+            if (job->glove->mag.ok && game->m_VR && game->m_VR->IsPulledMagazine(index) && job->parts.size() == 1 && !job->parts[0].bones.empty()
+                && job->parts[0].model.size() > 15 && _stricmp(job->parts[0].model.c_str() + job->parts[0].model.size() - 15, "w_9mmarclip.mdl") == 0)
+                job->known = MagHold(*job->glove, Mul(FingerFit::Hand::Inverse(job->entity), job->parts[0].bones[0]));
         }
         std::lock_guard<std::mutex> lock(S.lock);
         Slot& s = Of(left);

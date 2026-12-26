@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 
 namespace
@@ -180,9 +181,13 @@ bool VR::NoteHeldProp(const C_BaseEntity* carried)
         if (++g_Held.touchAge > 1 || !carried)
             g_Held.touch = PropWeight::Touch{};
     }
+    // A gun passes: its physics model is one block round all of it, 30 x 18 x 4 units for the MP5, and the other hand's gun
+    // stopped at the air in it (user 2026-12-26).
+    const char* cls = carried && m_Game ? m_Game->GetEntityClientClassName(const_cast<C_BaseEntity*>(carried)) : nullptr;
+    const bool gun = cls && std::strncmp(cls, "CWeapon", 7) == 0;
     Vector o{};
     QAngle a{};
-    if (!carried || !c.index || !bmvr::g_HeldPropSolid || !bmvr::g_WeaponCollision || !m_IsVREnabled || !m_Game || !m_Game->m_EngineTrace
+    if (!carried || gun || !c.index || !bmvr::g_HeldPropSolid || !bmvr::g_WeaponCollision || !m_IsVREnabled || !m_Game || !m_Game->m_EngineTrace
         || !ServerDataMap::ReadAt(carried, Offsets::kCBaseEntity_AbsOrigin, o) || !ServerDataMap::ReadAt(carried, Offsets::kCBaseEntity_AbsAngles, a)
         || !std::isfinite(o.x) || !std::isfinite(a.x))
     {

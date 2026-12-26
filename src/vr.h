@@ -2630,10 +2630,10 @@ public:
     bool StashOnUsePress(int h);                              // true: that press is an item's
     void StashPutAway(int h, int index);
     void StashServerTick(void* player);
-    bool IsPulledMagazine(int entityIndex) const              // out of a dropped gun (any thread)
+    bool IsPulledMagazine(int entityIndex) const              // out of a dropped gun, or picked up (any thread)
     {
-        for (const std::atomic<int>& i : m_PulledMags)
-            if (entityIndex > 0 && i.load(std::memory_order_relaxed) == entityIndex)
+        for (const PulledMagItem& m : m_PulledMags)
+            if (entityIndex > 0 && m.index.load(std::memory_order_relaxed) == entityIndex)
                 return true;
         return false;
     }
@@ -2646,7 +2646,9 @@ public:
         int rounds = 0, type = -1;
     };
     StashMag m_StashMags[8];
-    std::atomic<int> m_PulledMags[8]{};                       // their entities, for the draw
+    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; } m_PulledMags[8];   // MP5 magazines drawn and held as the gun's own
+    int m_PulledMagNext = 0;
+    void NotePulledMag(int index, void* server);
     int m_StashPull = 0, m_StashPullHand = 0;                 // asked for: that gun's magazine into that hand
     int m_StashWait = 0;                                      // the new magazine, to be taken as soon as it is there
     double m_StashPullT = 0.0;

@@ -16,7 +16,8 @@ namespace PropTouch { struct Solid; }
 namespace PropGrip
 {
     // Glove pass: a free hand's glove and where it sits against its controller. mirrored: drawn reflected (left-handed mode).
-    void NoteGlove(bool physLeft, bool mirrored, bool rightGlove, const VrHandMeshAsset& asset, const int fingerJoint[5][3], const M34& gloveToHand);
+    void NoteGlove(bool physLeft, bool mirrored, bool rightGlove, const VrHandMeshAsset& asset, const int fingerJoint[5][3], const M34& gloveToHand,
+        const std::function<bool(MagGrip&)>& mag);   // mag: asked when the glove or its place changed
     // Glove pass: the fingers round the prop in that hand (carrying: one is held there), eased in and out over the palette.
     // True when the palette was changed.
     bool CloseGlove(bool physLeft, bool carrying, const VrHandMeshAsset& asset, float seconds, std::vector<VrHandMatrixRows3x4>& palette);
