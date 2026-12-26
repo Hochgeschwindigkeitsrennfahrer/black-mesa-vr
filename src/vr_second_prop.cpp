@@ -47,6 +47,9 @@ namespace
         double passT = 0.0, waitUntil = 0.0;
         int tries = 0;
         double openT = 0.0;      // its grip opened
+        bool item = false;       // an item on its way to its place on the body (vr_pickup.cpp)
+        bool atPlace = false;    // ... and there now
+        int held = -1;           // the hand it was in last time
         // Its hand's last places (tracking space) by the runtime's pose time, for the throw.
         static constexpr int kN = 32;
         V3 at[kN];
@@ -109,6 +112,88 @@ void VR::NoteSecondPropHand(const Vector& trackingPos, int64_t poseTimeNs)
     S.seen = Now();
 }
 
+bool VR::TakeItemInHand(int h, int index)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    if (SecondPropHand() >= 0 || !SecondCarryTake(h == 0, index))
+        return false;
+    S.n = 0;
+    S.item = true;
+    S.atPlace = false;
+    S.held = h;
+    S.openT = S.passT = S.waitUntil = 0.0;
+    S.tries = 0;
+    Buzz(bmvr::haptics::Ev::Pickup, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+    return true;
+}
+
+void VR::NoteGunMagazine(int entityIndex, const Vector& at)
+{
+    bool left = false;
+    if (HeldGun(left) != entityIndex)
+        return;
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    m_GunMagIndex = entityIndex;
+    m_GunMagAt = at;
+}
+
+bool VR::GunMagazineAt(int gun, Vector& at) const
+{
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    if (m_GunMagIndex != gun)
+        return false;
+    at = m_GunMagAt;
+    return true;
+}
+
+bool VR::HandAtGunMagazine(int h) const
+{
+    bool left = false;
+    const int gun = HeldGun(left);
+    Vector hand{};
+    QAngle ha{};
+    if (!gun || left == (h == 0) || DroppedGunEmptied(gun) || !CarryHandPose(h == 0, hand, ha))
+        return false;
+    Vector at{};
+    constexpr float kReach = 7.f;
+    return GunMagazineAt(gun, at) && (at - hand).Length() < kReach;
+}
+
+// A lying MP5 of a kind the player has, picked up in one hand: the other one pulls its magazine out, letting go drops it.
+void VR::UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&was)[2])
+{
+    bool left = false;
+    const int gun = HeldGun(left);
+    if (!gun || !m_Game)
+    {
+        m_AtGunMag = false;
+        return;
+    }
+    const int h = left ? 0 : 1, other = 1 - h;
+    use[h] = false;
+    if (!pressed[h] || !bmvr::StashOn() || m_OnGun)
+    {
+        void* player = m_Game->m_EngineClient ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
+        SecondCarryLetGo(player, nullptr, pressed[h] ? "switched off" : "grip opened", true);
+        return;
+    }
+    // The gun hand only without a weapon in it.
+    const bool free = SecondPropHand() < 0 && !m_StashPull && !m_StashWait
+        && ((other == 0) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon);
+    const bool there = free && HandAtGunMagazine(other);
+    if (there && !m_AtGunMag)
+        Buzz(bmvr::haptics::Ev::Hover, other == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+    m_AtGunMag = there;
+    // The game's Use on the gun in the hand would collect it.
+    use[other] = false;
+    if (there && pressed[other] && !was[other])
+    {
+        m_StashPull = gun;
+        m_StashPullHand = other;
+        m_StashPullT = Now() * 1000.0;
+    }
+}
+
 void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -120,6 +205,9 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
         if (!pressed[h])
             S.mute[h] = false;
     const int held = SecondPropHand();
+    if (S.held >= 0 && held < 0 && pressed[S.held])
+        S.mute[S.held] = true;   // it slipped out: the press does nothing else
+    S.held = held;
     if (held >= 0 && m_Game)
     {
         const Carried carried = CarriedNow();
@@ -127,16 +215,29 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
             S.openT = now;
         if (S.openT > 0.0 && now - S.openT < kFitAfterSec)
             use[held] = false;
-        else if (S.openT > 0.0 || !bmvr::g_PropEachHand || m_OnGun)
+        else if (S.openT > 0.0 || !(S.item ? bmvr::StashOn() : bmvr::g_PropEachHand) || m_OnGun)
         {
             Vector v{};
             const bool open = S.openT > 0.0;
             void* player = m_Game->m_EngineClient ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
-            const bool swung = open && SecondPropHandVelocity(v);
+            const int index = SecondNow().index;
+            const bool put = open && S.item && HandAtStashPlace(held, ItemStashPlace(index));
+            const bool swung = open && !put && SecondPropHandVelocity(v);
             v = v * ThrowSpeedScale();
-            SecondCarryLetGo(player, swung ? &v : nullptr, open ? "grip opened" : "switched off");
+            SecondCarryLetGo(player, swung ? &v : nullptr, put ? "put away" : open ? "grip opened" : "switched off");
+            if (put)
+                StashPutAway(held, index);
+            S.held = -1;
             S.mute[held] = pressed[held];
             use[held] = false;
+        }
+        else if (S.item)
+        {
+            use[held] = false;   // never the game's own carry
+            const bool there = HandAtStashPlace(held, ItemStashPlace(SecondNow().index));
+            if (there && !S.atPlace)
+                Buzz(bmvr::haptics::Ev::Hover, held == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+            S.atPlace = there;
         }
         else
         {
@@ -165,6 +266,17 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
     else
         S.passT = 0.0;
 
+    UpdateHeldGun(use, pressed, S.was);
+    if (m_StashPull || m_StashWait)
+    {
+        if (pressed[m_StashPullHand])
+            use[m_StashPullHand] = false;
+        else
+            m_StashPull = m_StashWait = 0;   // let go before the magazine was there: it drops
+    }
+    for (int h = 0; h < 2; ++h)
+        if (bmvr::StashOn() && pressed[h] && !S.was[h] && !S.mute[h] && m_Game && SecondPropHand() < 0 && StashOnUsePress(h))
+            use[h] = false;
     for (int h = 0; h < 2 && SecondPropHand() < 0; ++h)
     {
         if (!pressed[h] || S.was[h] || S.mute[h] || !m_Game || !HandMayTakeSecond(h))
@@ -206,6 +318,7 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
             continue;
         }
         S.n = 0;
+        S.item = false;
         S.openT = 0.0;
         S.passT = S.waitUntil = 0.0;
         S.tries = 0;

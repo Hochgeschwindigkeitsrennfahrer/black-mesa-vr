@@ -16,9 +16,12 @@
 #include "bmvr_flags.h"
 #include "bmvr_seh.h"
 #include "server_datamap.h"
+#include "vr_heavy_props.h"
+#include "vr_phys.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace
 {
@@ -253,6 +256,8 @@ namespace
     }
 
     thread_local bool t_TakingPickup = false;   // this touch is the hand's
+    thread_local bool t_SpawningMag = false;    // GiveNamedItem's touch: the magazine is for the hand
+    constexpr double kLetGoSec = 1.0;           // so long after it was let go the player's own touch still does nothing
 
     uintptr_t ServerBase()
     {
@@ -402,6 +407,8 @@ bool VR::PickupWouldTake(void* server, int touchOff) const
     if (taker.fn == ServerBase() + Offsets::kCBaseCombatWeapon_DefaultTouch_Server)
     {
         int type = -1;
+        if (bmvr::StashOn() && !std::strcmp(cls, "weapon_mp5") && OwnsWeapon(player, cls, m_Game) && IntField(taker.item, map, "m_iClip1", 0) <= 0)
+            return false;   // its magazine is gone
         return !OwnsWeapon(player, cls, m_Game)
             || (ReadAt(taker.item, Offsets::kServerWeapon_PrimaryAmmoType, type) && type >= 0 && AmmoRoom(player, type) != 0);
     }
@@ -411,6 +418,8 @@ bool VR::PickupWouldTake(void* server, int touchOff) const
 
 bool VR::BlockWalkOverPickup(void* item, void* other) const
 {
+    if (t_SpawningMag || (!t_TakingPickup && m_Game && other && other == ServerPlayer(m_Game) && IsStashItem(item)))
+        return true;
     if (t_TakingPickup || bmvr::g_PickupMode >= 0.5f || !m_PickupWalked || !m_IsVREnabled || !m_ControllerPoseValid || !m_Game || !item
         || !other || other != ServerPlayer(m_Game))
         return false;
@@ -562,6 +571,8 @@ void VR::UpdatePickupTargets(const Vector& body)
     bool valid[2]{};
     bool eligible[2]{};
     const int second = SecondPropHand();   // that hand is full too
+    bool gunLeft = false;
+    const int heldGun = HeldGun(gunLeft), gunHand = !heldGun ? -1 : gunLeft ? 0 : 1;
     bool carryFor[2]{};
     bool carryOk = !CarriedPropClientEntity();   // nothing carried: a prop may be lit
     const bool base = bmvr::PickupGrabOn() && m_IsVREnabled && m_ControllerPoseValid && m_Game
@@ -607,7 +618,8 @@ void VR::UpdatePickupTargets(const Vector& body)
     float nearness[2]{};
     for (int s = 0; s < 2; ++s)
     {
-        if (!eligible[s] || flying[s] || second == ((s == 0) != bmvr::g_LeftHanded ? 0 : 1))
+        if (!eligible[s] || flying[s] || second == ((s == 0) != bmvr::g_LeftHanded ? 0 : 1)
+            || gunHand == ((s == 0) != bmvr::g_LeftHanded ? 0 : 1))
             continue;
         Vector f{};
         QAngle::AngleVectors(ang[s], &f, nullptr, nullptr);
@@ -623,7 +635,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         int nb = 0;
         for (const PickupCand& c : m_PickupCands)
         {
-            if (c.carry && !carryFor[s])
+            if ((c.carry && !carryFor[s]) || c.index == heldGun)
                 continue;
             if (c.index == suppressIndex && now - suppressMs < kSuppressMs)
                 continue;   // just taken with Use
@@ -863,8 +875,291 @@ bool VR::PickupOnUsePress(bool left)
     return true;
 }
 
+// ---- "Put items away by hand" (experiment, user 2026-12-26) ----
+
+VR::StashPlace VR::ItemStashPlace(int index) const
+{
+    void* ent = index > 0 && m_Game ? m_Game->ServerEntityByIndex(index) : nullptr;
+    const void* map = ent ? DataMapOf(ent) : nullptr;
+    PickupTaker taker;
+    if (!map || !FindPickupTaker(ent, FindField(map, "m_pfnTouch", kFieldFunction), taker))
+        return StashPlace::None;
+    char cls[64];
+    ClassName(taker.item, cls);
+    if (!std::strcmp(cls, "item_healthkit") || !std::strcmp(cls, "item_healthvial") || !std::strcmp(cls, "item_syringe")
+        || !std::strcmp(cls, "item_battery"))
+        return StashPlace::Chest;
+    // The big ammo box stays on its wall. No pouch in the gesture settings: ammo is taken at once.
+    const bool ammo = (!std::strncmp(cls, "item_ammo_", 10) && std::strcmp(cls, "item_ammo_box") != 0) || !std::strncmp(cls, "item_grenade_", 13);
+    return ammo && AmmoZoneName() ? StashPlace::Pouch : StashPlace::None;
+}
+
+bool VR::HandAtStashPlace(int h, StashPlace place) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    const Vector& at = h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
+    if (place == StashPlace::Pouch)
+    {
+        for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
+            if (std::lround(bmvr::g_GestureLeft[z]) == bmvr::kGestureAmmo && PointInSlotZone(at, z, true, 0.04f))
+                return true;
+        return false;
+    }
+    if (place != StashPlace::Chest || !m_BodyFrameValid)
+        return false;
+    // The breast plate, from the eyes (ZoneCoords): the hand has a kit up to 35 cm long in front of it.
+    float along = 0.f, lateral = 0.f, height = 0.f;
+    ZoneCoords(at, along, lateral, height);
+    return along > -0.20f && along < 0.24f && std::fabs(lateral) < 0.22f && height > -0.58f && height < -0.16f;
+}
+
+bool VR::IsStashItem(void* server) const
+{
+    if (server && server == m_StashGun && NowMs() - m_StashGunT < kLetGoSec * 1000.0)
+        return true;
+    return server && (server == m_StashHeld[0] || server == m_StashHeld[1]) && NowMs() - m_StashHeldT < kLetGoSec * 1000.0;
+}
+
+void VR::NoteEmptiedGun(int index, void* server)
+{
+    for (EmptiedGun& g : m_EmptiedGuns)
+        if (g.index.load(std::memory_order_relaxed) == index)
+        {
+            g.server = server;
+            return;
+        }
+    EmptiedGun& g = m_EmptiedGuns[m_EmptiedNext++ % 16];
+    g.server = server;
+    g.index.store(index, std::memory_order_release);
+}
+
+bool VR::DroppedGunEmptied(int entityIndex) const
+{
+    for (const EmptiedGun& g : m_EmptiedGuns)
+        if (entityIndex > 0 && g.index.load(std::memory_order_acquire) == entityIndex)
+            return true;
+    return false;
+}
+
+// Use pressed with an item lit for that hand: into the hand with it. False = not one of these, taken at once as before.
+bool VR::StashOnUsePress(int h)
+{
+    const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
+    const int index = m_PickupTarget[s].load(std::memory_order_acquire);
+    if (!index || m_PickupTargetCarry[s].load(std::memory_order_relaxed) || m_StashPull || m_StashWait)
+        return false;
+    void* ent = m_Game->ServerEntityByIndex(index);
+    void* player = ServerPlayer(m_Game);
+    if (!ent || !player)
+        return false;
+    char cls[64];
+    ClassName(ent, cls);
+    const StashPlace place = ItemStashPlace(index);
+    if (!std::strcmp(cls, "weapon_mp5") && OwnsWeapon(player, cls, m_Game) && AmmoZoneName() && bmvr::g_StashFloorMag)
+    {
+        m_StashPull = index;
+        m_StashPullHand = h;
+        m_StashPullT = NowMs();
+    }
+    else if (!std::strcmp(cls, "weapon_mp5") && OwnsWeapon(player, cls, m_Game) && AmmoZoneName())
+    {
+        bool left = false;
+        if (HeldGun(left) || !SecondCarryTake(h == 0, index, true))
+            return false;
+        Buzz(bmvr::haptics::Ev::Pickup, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+        const bool otherFree = (h == 1) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon;
+        ShowUsageHint(UsageHint::PullMagazine, otherFree ? "PULL OUT THE MAGAZINE" : "EMPTY YOUR OTHER HAND", 2,
+            otherFree ? nullptr : "TO PULL OUT THE MAGAZINE");
+        Game::logMsg("Put away: gun %d (%s) into the %s hand, the other one can take its magazine", index, cls, h == 0 ? "left" : "right");
+    }
+    else if (place == StashPlace::None || !TakeItemInHand(h, index))
+    {
+        static int s_logs;
+        if (place != StashPlace::None && s_logs++ < 10)
+            Game::logMsg("Put away: entity %d (%s) cannot be held, taken at once", index, cls);
+        return false;
+    }
+    else
+        Game::logMsg("Put away: entity %d (%s) into the %s hand, goes to the %s", index, cls, h == 0 ? "left" : "right",
+            place == StashPlace::Pouch ? "ammo pouch" : "chest");
+    m_PickupSuppressIndex.store(index, std::memory_order_relaxed);
+    m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
+    EndPickupGlowNow(s);
+    if (place == StashPlace::Chest)
+        ShowUsageHint(UsageHint::StashHealth, "LET GO AT YOUR CHEST");
+    else if (place == StashPlace::Pouch)
+        ShowAmmoZoneHint(UsageHint::StashAmmo, "LET GO");
+    return true;
+}
+
+void VR::StashPutAway(int h, int index)
+{
+    m_StashPut[h] = index;
+}
+
+void VR::StashServerTick(void* player)
+{
+    if (!player || !m_Game)
+        return;
+    const double now = NowMs();
+    for (EmptiedGun& g : m_EmptiedGuns)
+        if (const int i = g.index.load(std::memory_order_relaxed); i && m_Game->ServerEntityByIndex(i) != g.server)
+            g.index.store(0, std::memory_order_release);
+    if (!bmvr::StashOn())
+    {
+        m_StashPull = m_StashWait = 0;
+        return;
+    }
+    // Lying guns with nothing in them (also after a load).
+    for (const PickupCand& c : m_PickupCands)
+    {
+        char cls[64];
+        if (!c.carry && m_Game->ServerEntityByIndex(c.index) == c.server && !std::strcmp(ClassName(c.server, cls), "weapon_mp5")
+            && IntField(c.server, DataMapOf(c.server), "m_iClip1", 1) == 0)
+            NoteEmptiedGun(c.index, c.server);
+        else
+            for (EmptiedGun& g : m_EmptiedGuns)   // a new one has no rounds for a moment
+                if (g.index.load(std::memory_order_relaxed) == c.index)
+                    g.index.store(0, std::memory_order_release);
+    }
+    // Held: the player's body touching it does not take it.
+    if (const int index = HeavyProps::SecondNow().index)
+    {
+        void* ent = m_Game->ServerEntityByIndex(index);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        PickupTaker taker;
+        if (map && FindPickupTaker(ent, FindField(map, "m_pfnTouch", kFieldFunction), taker))
+        {
+            m_StashHeld[0] = ent;
+            m_StashHeld[1] = taker.item;
+            m_StashHeldT = now;
+        }
+    }
+    bool gunLeft = false;
+    if (const int gun = HeldGun(gunLeft))
+    {
+        m_StashGun = m_Game->ServerEntityByIndex(gun);
+        m_StashGunT = now;
+    }
+    // Let go at its place.
+    for (int h = 0; h < 2; ++h)
+        if (const int index = std::exchange(m_StashPut[h], 0))
+        {
+            StashMag* mag = nullptr;
+            for (StashMag& m : m_StashMags)
+                if (m.index == index && m.server == m_Game->ServerEntityByIndex(index))
+                    mag = &m;
+            int before = 0, most = 0;
+            const int ammoOff = mag ? Offsets::kServerPlayer_Ammo + mag->type * 4 : 0;
+            if (mag)
+            {
+                AmmoRoom(player, mag->type, &most);
+                ReadAt(player, ammoOff, before);
+            }
+            const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
+            TakePickup(player, index, s);
+            const bool taken = m_PickupResult[s].load(std::memory_order_relaxed) == 1;
+            if (mag && taken)
+            {
+                // The item gives a full magazine: what was in the gun counts.
+                int after = before;
+                ReadAt(player, ammoOff, after);
+                const int want = std::min(before + mag->rounds, std::max(most, before));
+                if (after > before && want != after)
+                    WriteAt(player, ammoOff, want);
+                Game::logMsg("Put away: magazine of %d rounds, reserve %d -> %d (the item alone: %d)", mag->rounds, before, want, after);
+                *mag = StashMag{};
+            }
+            Game::logMsg("Put away: entity %d %s", index, taken ? "taken" : "not needed, it drops");
+        }
+    // A magazine asked for: a real ammo item, put where the gun lies.
+    if (const int gun = std::exchange(m_StashPull, 0))
+    {
+        void* ent = m_Game->ServerEntityByIndex(gun);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        char cls[64];
+        const int clipOff = map ? FindField(map, "m_iClip1", kFieldInteger) : -1;
+        const uintptr_t give = ServerBase() + Offsets::kCBasePlayer_GiveNamedItem_Server;
+        int rounds = 0, type = -1;
+        Vector at{};
+        QAngle ang{};
+        void* mag = nullptr;
+        const char* why = nullptr;
+        if (!map || std::strcmp(ClassName(ent, cls), "weapon_mp5") != 0)
+            why = "the gun is gone";
+        else if (!ReadAt(ent, clipOff, rounds) || rounds <= 0 || !ReadAt(ent, Offsets::kServerWeapon_PrimaryAmmoType, type) || type < 0 || type >= 32)
+            why = "no rounds in it";
+        else if (!BMVR_OFFSET_OK(kCBasePlayer_GiveNamedItem_Server)
+            || reinterpret_cast<uintptr_t>(Vfn(player, Offsets::kServerPlayer_GiveNamedItemVt)) != give)
+            why = "GiveNamedItem is not where it was";
+        else if (!ReadAt(ent, FindField(map, "m_vecAbsOrigin", kFieldPositionVector), at) || !ReadAt(ent, FindField(map, "m_angAbsRotation", kFieldVector), ang))
+            why = "no place";
+        for (const PickupCand& c : m_PickupCands)
+            if (c.index == gun)
+                at = c.centre;
+        bool left = false;
+        if (HeldGun(left) == gun)
+            GunMagazineAt(gun, at);
+        if (!why)
+        {
+            t_SpawningMag = true;
+            BMVR_TRY
+            {
+                using Fn = void*(__thiscall*)(void*, const char*, int, int, int, int);
+                mag = reinterpret_cast<Fn>(give)(player, "item_ammo_mp5", 0, -1, -1, 0);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { mag = nullptr; }
+            t_SpawningMag = false;
+            const void* mm = mag ? DataMapOf(mag) : nullptr;
+            void* phys = nullptr;
+            std::uint32_t handle = 0;
+            if (!mm || !ReadAt(mag, Offsets::kServerEntity_RefEHandle, handle)
+                || m_Game->ServerEntityByIndex(static_cast<int>(handle & Offsets::kEHandleEntryMask)) != mag)
+                why = "no magazine made";
+            else
+            {
+                // The model is twice the size of the magazine in the gun.
+                WriteAt(mag, FindField(mm, "m_flModelScale", kFieldFloat), 0.5f);
+                ReadAt(mag, FindField(mm, "m_pPhysicsObject", kFieldCustom), phys);
+                const Vector still(0.f, 0.f, 0.f);
+                if (!phys || !VrPhys::SetPosition(phys, at, ang) || !VrPhys::SetVelocity(phys, still))
+                    Game::logMsg("Put away: the magazine starts at the player (physics object %p)", phys);
+                m_StashWait = static_cast<int>(handle & Offsets::kEHandleEntryMask);
+                m_StashPullT = now;
+                WriteAt(ent, clipOff, 0);
+                NoteEmptiedGun(gun, ent);
+                StashMag* slot = &m_StashMags[0];
+                for (StashMag& m : m_StashMags)
+                    if (!m.index || m_Game->ServerEntityByIndex(m.index) != m.server)
+                        slot = &m;
+                *slot = { m_StashWait, mag, rounds, type };
+                m_StashHeld[0] = m_StashHeld[1] = mag;
+                m_StashHeldT = now;
+                Game::logMsg("Put away: magazine with %d rounds (ammo type %d) out of gun %d = entity %d", rounds, type, gun, m_StashWait);
+            }
+        }
+        if (why)
+            Game::logMsg("Put away: no magazine out of entity %d: %s", gun, why);
+    }
+    else if (m_StashWait && now - m_StashPullT > 30.0)
+    {
+        // There on the client too, and moved by the physics once.
+        if (m_Game->GetClientEntity(m_StashWait) && TakeItemInHand(m_StashPullHand, m_StashWait))
+        {
+            m_StashWait = 0;
+            ShowAmmoZoneHint(UsageHint::StashAmmo, "LET GO");
+        }
+        else if (now - m_StashPullT > 500.0)
+        {
+            Game::logMsg("Put away: magazine %d did not get to the hand", m_StashWait);
+            m_StashWait = 0;
+        }
+    }
+}
+
 void VR::PickupServerTick(void* player)
 {
+    StashServerTick(player);
     for (int s = 0; s < 2; ++s)
         if (const int index = m_PickupRequest[s].exchange(0, std::memory_order_acq_rel))
             TakePickup(player, index, s);

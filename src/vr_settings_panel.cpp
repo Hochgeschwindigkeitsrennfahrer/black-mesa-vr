@@ -572,6 +572,10 @@ namespace
             { "HANDS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Grab: point at an item in reach, it glows, Use makes it fly to the hand (vr_pickup.cpp, user 2026-12-23).
             { "Pick up items by", RowKind::Choice, "PickupMode", nullptr, &bmvr::g_PickupMode, 1.f, 0.f, 2.f, "Grabbing|Walking over|Both" },
+            // Experiment (user 2026-12-26), developer row: the item stays in the hand until put away (vr_pickup.cpp).
+            { "Put items away by hand", RowKind::Toggle, "PickupStash", &bmvr::g_PickupStash, nullptr, 0, 0, 0, nullptr },
+            // A/B (user 2026-12-26): the magazine straight off the gun on the floor, or the gun picked up first.
+            { "Pull magazines off the floor", RowKind::Toggle, "StashFloorMag", &bmvr::g_StashFloorMag, nullptr, 0, 0, 0, nullptr },
             // Off: pointing + Use takes an item just the same, it only does not light up (user 2026-12-24).
             { "Items glow when pointed at", RowKind::Toggle, "PickupGlow", &bmvr::g_PickupGlow, nullptr, 0, 0, 0, nullptr },
             // Props you can carry glow too when pointed at (off; user 2026-12-13).
@@ -1347,6 +1351,7 @@ namespace
         static const char* kDev[] = {
             "LadderBodyFollowsArms", "LadderCentreHead", "LadderHandBack", "LadderHandWrap", "VrNearZ", "MenuHeightOffsetMeters", "MenuCursorSmoothSec",
             "PickupCarryGlow",   // user 2026-12-15: not for players
+            "PickupStash", "StashFloorMag",   // experiment (user 2026-12-26)
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "VrWristHud", "VrWristHudLook", "VrWristHudLevel",   // players: HUD style "Wrists" (user 2026-12-26)
@@ -3093,6 +3098,10 @@ namespace
             return WizNeedsGunPick();   // the style picked sets it
         if (is({ "PickupGlow" }))
             return !PickupGrabOn();
+        if (is({ "PickupStash" }))
+            return g_PickupMode >= 0.5f;   // with Grabbing only
+        if (is({ "StashFloorMag" }))
+            return !StashOn();
         if (is({ "SnapTurnAngle" }))
             return !g_SnapTurning;
         if (is({ "TurnSpeed" }))

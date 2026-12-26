@@ -60,6 +60,31 @@ namespace VrPhys
         return ok;
     }
 
+    inline bool GetPosition(void* phys, Vector& at, QAngle& ang)
+    {
+        void* fn = Slot(phys, Offsets::kIPhysicsObject_GetPositionVt, Offsets::kCPhysicsObject_GetPosition_VPhysics);
+        if (!fn)
+            return false;
+        using Fn = void(__thiscall*)(void*, Vector*, QAngle*);
+        bool ok = false;
+        BMVR_TRY { reinterpret_cast<Fn>(fn)(phys, &at, &ang); ok = true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
+    // Puts it there at once (nothing in between is hit); the entity follows on the next physics step while it is awake.
+    inline bool SetPosition(void* phys, const Vector& at, const QAngle& ang)
+    {
+        void* fn = Slot(phys, Offsets::kIPhysicsObject_SetPositionVt, Offsets::kCPhysicsObject_SetPosition_VPhysics);
+        if (!fn)
+            return false;
+        using Fn = void(__thiscall*)(void*, const Vector&, const QAngle&, bool);
+        bool ok = false;
+        BMVR_TRY { reinterpret_cast<Fn>(fn)(phys, at, ang, true); ok = true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
     // Not static and motion enabled. False also when the slot is not the traced one.
     inline bool IsMoveable(void* phys)
     {
