@@ -84,7 +84,7 @@ int main(){
             auto gaze=[&](float degrees){in.headForward={std::cos(degrees*rad),std::sin(degrees*rad),0};};
             for(float frac:{1.f,.75f,.5f,.25f}){
                 in.physicalDropCm=(1.f-frac)*in.calibratedCm;
-                const float expected=65.f+45.f*sat((frac-.25f)/.5f);
+                const float expected=50.f+20.f*sat((frac-.25f)/.5f);
                 assert(std::abs(anchorTurnThreshold(in)/rad-expected)<.001f);
                 t={};in.crouch=false;gaze(0);
                 f=at(in,{0,0,0},{},hz);prepareTracking22(f,t);assert(f.roomPlanted);

@@ -790,13 +790,13 @@ namespace
         // HC + addons, 133 of them in pairs; measured with tools/mdl_anim.py
         // 2026-12-21). Origin at the floor, slab 4.67 thick on the bar's
         // side of the hinge plane; bar 2.6..45.3 along, 48..52.7 up, outside
-        // 7.05 out, in 1.19 at "open" frame 8 of 18. The other face is bare
-        // (Use, or a push once the door is off shut). Hardware does not
+        // 7.05 out, in 1.19 at "open" frame 8 of 18. The other face is bare:
+        // held by the leaf's free edge there (2 u thick; tour 2026-12-27: shut from that side, nothing opened it any more). Hardware does not
         // matter (the bar is in the mesh).
         { "oc_door_l.mdl", "props_doors/oc_door_l.mdl", "oc_door.mdl", 48.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0, 2, kBarPress, 3, 6, 18,
-            90.f, 2.33f, 54.f, true, 2.6f, 45.3f, 48.f, 52.7f, 7.05f, 1.19f, 1.f },
+            90.f, 2.33f, 54.f, true, 2.6f, 45.3f, 48.f, 52.7f, 7.05f, 1.19f, 1.f, 1, 48.f, 0.f, 0.f, 50.f, { FingerFit::kDoorEdge, 0.f, 0.f, 0.f }, 0 },
         { "oc_door_r.mdl", "props_doors/oc_door_r.mdl", "oc_door.mdl", 48.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0, 2, kBarPress, 3, 6, 18,
-            -90.f, -2.33f, 54.f, true, 2.6f, 45.3f, 48.f, 52.7f, 7.05f, 1.19f, -1.f },
+            -90.f, -2.33f, 54.f, true, 2.6f, 45.3f, 48.f, 52.7f, 7.05f, 1.19f, -1.f, 2, 48.f, 0.f, 0.f, 50.f, { FingerFit::kDoorEdge, 0.f, 0.f, 0.f }, 1 },
         // Blue Shift metal doors with hardware 2 (2026-12-22; 13 in BS, until now Use only): the same models, a
         // push paddle across one face and a pull handle on the other (body part "handle01" model 2). Measured in
         // the entity frame (idle pose skinned, mdl_anim, all six variants): paddle (bone Pushbar) left 3.53..48.30,
@@ -862,9 +862,9 @@ namespace
     };
     constexpr RotDoorModel kRotDoorModels[] = {
         { "locker_door.mdl", "props_am/locker_door.mdl", -23.f, 14.f, -0.5f, 0.5f, 3.f, 99.f, 6.5f, 40.f, -2.5f, 1.8f, { FingerFit::kLockerDial, -1.55f, 0.f, -0.5f } },   // front: a small latch in a recess, 5.7..7.3, 38.7..43.2; back: its box, 1.5 out (mesh turned 90 deg to the prop)
-        { "lockerdoor.mdl", "props_lab/lockerdoorright.mdl", -8.f, 7.f, 0.f, 1.f, -31.f, 31.f, -5.f, 2.f, 0.f, 2.5f, { FingerFit::kLockerLatch, -1.78f, 0.06f, -1.0f } },
+        { "lockerdoor.mdl", "props_lab/lockerdoorright.mdl", -8.f, 7.f, 0.f, 1.f, -31.f, 31.f, -5.f, 2.f, 0.f, 2.5f, { FingerFit::kLockerLatch, -1.74f, 0.06f, 1.9f } },
         { "lockerdoor.mdl", "props_lab/lockerdoorleft.mdl", -8.f, 7.f, 0.f, 1.f, -31.f, 31.f, 5.1f, 2.f, 0.f, 2.5f, { FingerFit::kLockerPlate, -1.19f, 0.03f, 0.f } },
-        { "lockerdoor.mdl", "props_lab/lockerdoorsingle.mdl", -7.f, 7.f, 0.f, 1.f, -31.f, 31.f, -3.f, 2.f, 0.f, 2.5f, { FingerFit::kLockerLatch, -1.88f, 0.f, -1.0f } },
+        { "lockerdoor.mdl", "props_lab/lockerdoorsingle.mdl", -7.f, 7.f, 0.f, 1.f, -31.f, 31.f, -3.f, 2.f, 0.f, 2.5f, { FingerFit::kLockerLatch, -1.84f, 0.f, 1.9f } },
         { "frig_door.mdl", "props_generic/frig_door1.mdl", -16.1f, 16.1f, -1.f, 2.f, -27.8f, 27.8f, 12.9f, 21.6f, 0.f, 3.9f, { FingerFit::kFridgeBar, 0.1f, -0.1f, -1.f, 0.095f } },   // bar 16.5..26.5 up
         { "frig_door.mdl", "props_generic/frig_door2.mdl", -16.1f, 16.1f, -1.f, 2.f, -8.7f, 8.7f, 12.8f, -2.7f, 0.f, 3.9f, { FingerFit::kFridgeBar, 0.29f, -0.05f, -1.f, -0.095f } },
         { "am_stall_door.mdl", "props_am/am_stall_door.mdl", -42.2f, 0.f, -1.f, 1.f, -40.f, 40.f, -38.f, -3.8f, -3.f, 2.3f },   // knob one side, latch the other
@@ -992,6 +992,16 @@ namespace
         h.bar = r * cosf(a) - u * sinf(a);   // rest: toward the hinge (mesh -x = entity right)
         h.grip = h.rose + h.bar * m.arm;
         return h;
+    }
+
+    // A hand's touch on a push-bar door, m/s: how much of a strike it is (0: the door only follows it).
+    float StrikeShare(float ms) { return std::clamp((ms - 0.8f) / 0.8f, 0.f, 1.f); }
+
+    // A leaf held by its free edge: do this hand's fingers go round it (the palm on the face), or does the hand come from
+    // beyond the edge? along: hinge -> edge; out: of the face it is held on.
+    bool EdgeRound(const Vector& along, const Vector& up, const Vector& out, bool leftHand)
+    {
+        return (CrossProduct(up, out).Dot(along) > 0.f) == leftHand;
     }
 
     // The door frame (DoorModel::axisOff) of a door entity at `ang`.
@@ -5686,6 +5696,9 @@ void VR::PhysicalValveStep()
             g0 = (GetViewOrigin(BodyOrigin()) - v.origin).Dot(v.hF) < dm.slabMid;
             g1 = !g0;
         }
+        else if (dm.pushBar && fabsf(v.doorRel) < 10.f && (g0 || g1)
+            && ((GetViewOrigin(BodyOrigin()) - v.origin).Dot(v.hF) < dm.slabMid) != g0)
+            g0 = g1 = false;   // the grip is on the other side of a shut door
         if (!g0 && !g1)
         {
             dist = 1e9f;
@@ -6168,7 +6181,12 @@ void VR::PhysicalValveStep()
                     continue;
                 float d = 0.f;
                 if (v.door)
-                    doorNearSide(v, world[h], d);
+                {
+                    // The free edges of a pair meet: each hand takes the leaf its fingers go round.
+                    const int side = doorNearSide(v, world[h], d);
+                    if (DoorModelRow(v.model - kDoorTuneBase).hold.section == FingerFit::kDoorEdge && !EdgeRound(v.hR * -1.f, v.hU, v.hF * (side == 0 ? -1.f : 1.f), h == 0))
+                        d += kDoorGrabHu;
+                }
                 if (at && d >= doorDist)
                     continue;
                 at = &v;
@@ -6516,8 +6534,38 @@ void VR::PhysicalValveStep()
             }
         }
     }
+    struct Sample { Vector p; double t; };
+    static Sample s_hist[kPushPoints][16];   // the hands, the gun's points
+    static unsigned s_histN = 0;
+    // Hand (or gun point) h's fastest move along dir over the last 0.12 s, against the body (u/s).
+    auto fastestAlong = [&](int h, const Vector& dir) {
+        float fastest = 0.f;
+        for (unsigned k = 1; k < 16 && k < s_histN; ++k)
+        {
+            const Sample& a = s_hist[h][(s_histN - 1 - k) % 16];
+            const Sample& b = s_hist[h][(s_histN - k) % 16];
+            if (a.t < 0.0 || b.t < 0.0 || stepT - a.t > 0.12)
+                break;
+            if (b.t - a.t > 0.002)
+                fastest = std::max(fastest, (b.p - a.p).Dot(dir) / static_cast<float>(b.t - a.t));
+        }
+        return fastest;
+    };
+    {
+        for (int h = 0; h < 2; ++h)
+            s_hist[h][s_histN % 16] = { world[h] - body, valid[h] ? stepT : -1.0 };
+        // Another gun drawn: its muzzle is elsewhere at once, not a move.
+        static float s_gunLen = 0.f;
+        const float gunLen = ptValid[2] ? (pts[4] - pts[2]).Length() : 0.f;
+        const bool sameGun = ptValid[2] && fabsf(gunLen - s_gunLen) < 0.5f;
+        s_gunLen = gunLen;
+        for (int h = 2; h < kPushPoints; ++h)
+            s_hist[h][s_histN % 16] = { pts[h] - body, sameGun ? stepT : -1.0 };
+        ++s_histN;
+    }
     // Push-bar doors answer to a free hand only (user 2026-12-21: they opened from just walking into them): not
-    // the gun, nor a hand that holds it.
+    // a hand that holds the gun. The gun itself opens them with a strike into the bar (tour 2026-12-27: it did nothing at
+    // all), and pushes on while it stays on them; carried into one it does nothing.
     bool barHand[kPushPoints]{};
     barHand[0] = ptValid[0];
     barHand[1] = ptValid[1];
@@ -6527,6 +6575,11 @@ void VR::PhysicalValveStep()
         if (m_TwoHandActive)
             barHand[1 - gunHand] = false;
     }
+    constexpr float kBarGunMs = 1.2f;      // m/s into the bar, against the body: a strike
+    constexpr double kBarGunSec = 0.3;     // off the door this long: strike it again
+    static double s_barGunT = -1e9;
+    for (int h = 2; h < kPushPoints; ++h)
+        barHand[h] = ptValid[h];
     // Push bars: the deepest press of a hand into a bar (the
     // controller point, not the drawn glove: the hand solid stops at the bar).
     static int s_barLogged = 0;
@@ -6554,6 +6607,12 @@ void VR::PhysicalValveStep()
             // In from the bar's outside (+1 u for the palm), over twice the
             // bar's real travel (1.2 u is too fine to feel).
             const float press = std::clamp((dm.barOut + 1.f - out) / (2.f * dm.barTravel), 0.f, 1.f);
+            if (h >= 2 && press > 0.f)
+            {
+                if (stepT - s_barGunT > kBarGunSec && fastestAlong(h, v.hF * -dm.barSide) < kBarGunMs * m_VRScale)
+                    continue;
+                s_barGunT = stepT;
+            }
             if (press > barPress && (!barIndex || barIndex == v.index))
             {
                 barIndex = v.index;
@@ -6562,6 +6621,8 @@ void VR::PhysicalValveStep()
                 barUp = up;
             }
         }
+    for (int h = 2; h < kPushPoints; ++h)
+        barHand[h] = ptValid[h] && stepT - s_barGunT <= kBarGunSec;
     if (!barIndex)
         s_barLogged = 0;
     else if (s_barLogged != barIndex && barPress >= 0.6f)
@@ -6569,45 +6630,18 @@ void VR::PhysicalValveStep()
         s_barLogged = barIndex;
         static int s_barLogs = 0;
         if (s_barLogs++ < 60)
-            Game::logMsg("Door %d: bar pressed by the %s hand, %.1f u up (bar 48.0..52.7)", barIndex, barPresser == 0 ? "left" : "right", barUp);
+            Game::logMsg("Door %d: bar pressed by the %s, %.1f u up", barIndex, barPresser == 0 ? "left hand" : barPresser == 1 ? "right hand" : "weapon", barUp);
     }
     // The strike: the hand's fastest move into the bar over the last 0.12 s (against the body, so walking in with
     // a hand out does not count), sent once per press.
     float barKick = 0.f;
-    struct Sample { Vector p; double t; };
-    static Sample s_hist[kPushPoints][16];   // the hands, the gun's points
-    static unsigned s_histN = 0;
-    // Hand (or gun point) h's fastest move along dir over the last 0.12 s, against the body (u/s).
-    auto fastestAlong = [&](int h, const Vector& dir) {
-        float fastest = 0.f;
-        for (unsigned k = 1; k < 16 && k < s_histN; ++k)
-        {
-            const Sample& a = s_hist[h][(s_histN - 1 - k) % 16];
-            const Sample& b = s_hist[h][(s_histN - k) % 16];
-            if (a.t < 0.0 || b.t < 0.0 || stepT - a.t > 0.12)
-                break;
-            if (b.t - a.t > 0.002)
-                fastest = std::max(fastest, (b.p - a.p).Dot(dir) / static_cast<float>(b.t - a.t));
-        }
-        return fastest;
-    };
     {
         static bool s_struck = false;
-        for (int h = 0; h < 2; ++h)
-            s_hist[h][s_histN % 16] = { world[h] - body, valid[h] ? stepT : -1.0 };
-        // Another gun drawn: its muzzle is elsewhere at once, not a move.
-        static float s_gunLen = 0.f;
-        const float gunLen = ptValid[2] ? (pts[4] - pts[2]).Length() : 0.f;
-        const bool sameGun = ptValid[2] && fabsf(gunLen - s_gunLen) < 0.5f;
-        s_gunLen = gunLen;
-        for (int h = 2; h < kPushPoints; ++h)
-            s_hist[h][s_histN % 16] = { pts[h] - body, sameGun ? stepT : -1.0 };
-        ++s_histN;
         if (!barIndex || barPress < 0.2f)
             s_struck = false;
         for (const ValveInfo& v : infos)
         {
-            if (v.index != barIndex || s_struck || !v.door || barPresser > 1)
+            if (v.index != barIndex || s_struck || !v.door)
                 continue;
             const DoorModel& dm = DoorModelRow(v.model - kDoorTuneBase);
             if (barPress < dm.unlatch())
@@ -6615,8 +6649,11 @@ void VR::PhysicalValveStep()
             s_struck = true;
             const float fastest = fastestAlong(barPresser, v.hF * -dm.barSide);
             const float arm = std::clamp((pts[barPresser] - v.origin).Dot(v.hR * -1.f), 12.f, dm.width);
-            if (fastest > 0.4f * m_VRScale)   // slower: a plain push
-                barKick = (dm.barSide > 0.f ? 1.f : -1.f) * std::min(fastest, 6.f * m_VRScale) / arm * 57.2958f * bmvr::g_DoorBarKick;
+            // A hand's gentle press only follows it, a real strike throws it, in between by share (tour 2026-12-27: a light
+            // touch threw it far open).
+            const float strike = barPresser > 1 ? 1.f : StrikeShare(fastest / m_VRScale);
+            if (strike > 0.f && fastest > 0.4f * m_VRScale)
+                barKick = (dm.barSide > 0.f ? 1.f : -1.f) * std::min(fastest, 6.f * m_VRScale) / arm * 57.2958f * bmvr::g_DoorBarKick * strike;
             static int s_logs = 0;
             if (s_logs++ < 60)
                 Game::logMsg("Door %d: bar struck at %.0f cm/s, %.0f u from the hinge", barIndex, fastest / m_VRScale * 100.f, arm);
@@ -6741,6 +6778,8 @@ void VR::PhysicalValveStep()
                     h == 0 ? "left hand" : h == 1 ? "right hand" : "gun", at->index, cmS, bmvr::g_XenLeverBumpCmS, side, at->locked ? ", LOCKED" : "");
         }
     }
+    constexpr float kClawHu = 12.f;   // a crowbar's claw reaches this far in behind a door's edge
+    const bool claw = ViewmodelIsCrowbar();
     static int s_toolDoor = 0, s_toolSide = 0;   // the door a gun / crowbar pushed last, from which side
     static double s_toolT = -1e9;
     for (int h = 0; h < kPushPoints; ++h)
@@ -6759,8 +6798,16 @@ void VR::PhysicalValveStep()
                     continue;
                 if (dm.pushBar && !barHand[h])
                     continue;
-                wholeHand = h < 2 && barHand[h] && !dm.pushBar;
-                const Vector d = (wholeHand ? handMid[h] : pts[h]) - v.origin;
+                wholeHand = h < 2 && barHand[h];
+                Vector d = (wholeHand ? handMid[h] : pts[h]) - v.origin;
+                if (claw && h == 4 && ptValid[2])
+                {
+                    // Its end sticks out past the free edge: where the shaft lies on the edge.
+                    const Vector fist = pts[2] - v.origin;
+                    const float edge = dm.width - 0.5f, fistA = fist.Dot(v.hR * -1.f), tipA = d.Dot(v.hR * -1.f);
+                    if (tipA > edge && fistA < edge)
+                        d = fist + (d - fist) * ((edge - fistA) / (tipA - fistA));
+                }
                 const float a = d.Dot(v.hR * -1.f), across = d.Dot(v.hF) - dm.slabMid, up = d.Dot(v.hU) - dm.zMid;
                 if (a < 4.f || a > dm.width + 2.f || fabsf(up) > 56.f)
                     continue;
@@ -6825,13 +6872,25 @@ void VR::PhysicalValveStep()
         }
         else if (wholeHand)
         {
-            // Half the hand + half the slab. First seen closer (it just let go of the handle):
-            // from where it is, growing as it backs off, so the door is not shoved at once.
-            const float full = fullGap;
-            if (s_pushSide[h] == 0)
+            // Push-bar door: the hand comes from the side the head is on, or presses the bar of a shut one. A fast hand
+            // could first be seen past the slab and then pushed the door the wrong way (shut, onto the player).
+            const DoorModel& pm = DoorModelRow(hit->model - kDoorTuneBase);
+            const bool first = s_pushSide[h] == 0;
+            const int barFace = pm.barSide > 0.f ? -1 : 1;
+            if (first && pm.pushBar)
             {
-                s_pushGap[h] = std::min(full, fabsf(off));
-                if (fabsf(off) > 1.5f)
+                const float headAcross = (GetViewOrigin(m_SetupOrigin) - hit->origin).Dot(hit->hF) - pm.slabMid;
+                s_pushSide[h] = fabsf(hit->doorRel) < 0.5f ? barFace : fabsf(headAcross) > 6.f ? (headAcross > 0.f ? -1 : 1) : 0;
+            }
+            // Half the hand + half the slab, or up to the bar. First seen closer (it just let go of the handle, pressed the bar
+            // in): from where it is, growing as it backs off, so the door is not shoved at once.
+            const float up = (handMid[h] - hit->origin).Dot(hit->hU);
+            const bool onBar = pm.pushBar && s_pushSide[h] == barFace && up > pm.barZ0 - 3.f && up < pm.barZ1 + 3.f;
+            const float full = onBar ? pm.barOut - pm.barTravel - fabsf(pm.slabMid) + handHalf[h] : fullGap;
+            if (first)
+            {
+                s_pushGap[h] = std::min(full, s_pushSide[h] != 0 ? -off * s_pushSide[h] : fabsf(off));
+                if (s_pushSide[h] == 0 && fabsf(off) > 1.5f)
                     s_pushSide[h] = off < 0.f ? 1 : -1;
             }
             else if (off * s_pushSide[h] < 0.f)
@@ -6839,14 +6898,8 @@ void VR::PhysicalValveStep()
             gap = s_pushGap[h];
         }
         const float margin = atan2f(gap, along) * 57.2958f;
-        // Push-bar door: the hand comes from the side the head is on. A fast hand could first be seen past the slab
-        // and then pushed the door the wrong way (shut, onto the player).
-        if (const DoorModel& pm = DoorModelRow(hit->model - kDoorTuneBase); s_pushSide[h] == 0 && pm.pushBar)
-        {
-            const float headAcross = (GetViewOrigin(m_SetupOrigin) - hit->origin).Dot(hit->hF) - pm.slabMid;
-            if (fabsf(headAcross) > 6.f)
-                s_pushSide[h] = headAcross > 0.f ? -1 : 1;
-        }
+        if (const DoorModel& pm = DoorModelRow(hit->model - kDoorTuneBase); h >= 2 && s_pushSide[h] == 0 && pm.pushBar && fabsf(hit->doorRel) < 0.5f)
+            s_pushSide[h] = pm.barSide > 0.f ? -1 : 1;   // a shut one: from the bar's face
         if (s_pushSide[h] == 0)
         {
             s_pushSide[h] = beta > margin ? 1 : beta < -margin ? -1 : 0;
@@ -6854,28 +6907,28 @@ void VR::PhysicalValveStep()
             // it went round the door's free edge, not through the leaf (a shut door the other hand opens). Nor when it
             // just pushed the other way and slipped past the edge: taken back, it drew the door along until it is clear.
             // Standing near the edge, the hand is soon past the leaf's plane: with every such push refused, the door
-            // would not move until the player stepped back (user 2026-12-24).
+            // would not move until the player stepped back (user 2026-12-24). Not a crowbar: used on both faces of an open door
+            // in turn, every other hit was refused (tour 2026-12-27).
             const DoorModel& tm = DoorModelRow(hit->model - kDoorTuneBase);
             const Vector grip = pts[2] - hit->origin;
             const float gripOff = grip.Dot(hit->hF) - tm.slabMid;
-            const bool slipped = h >= 2 && s_pushSide[h] != 0 && s_toolDoor == hit->index && s_toolSide == -s_pushSide[h] && stepT - s_toolT < 1.0;
+            const bool slipped = h >= 2 && !claw && s_pushSide[h] != 0 && s_toolDoor == hit->index && s_toolSide == -s_pushSide[h] && stepT - s_toolT < 1.0;
             if (h > 2 && gripOff * s_pushSide[h] > 0.f)
             {
                 const float gripAlong = grip.Dot(hit->hR * -1.f);
                 const float crossAt = gripAlong + (along - gripAlong) * gripOff / (gripOff - off);   // off has the other sign
+                // A crowbar's claw hooks round the edge: its shaft crosses the leaf's plane a little inside it, and drawn back it
+                // pulls the door along (tour 2026-12-27: it never did).
+                const bool hook = claw && crossAt > tm.width - kClawHu;
                 if (slipped)
                     s_toolT = stepT;
-                if (slipped || crossAt < tm.width)
+                if (!hook && (slipped || crossAt < tm.width))
                     s_pushSide[h] = 0;
             }
             else if (slipped)   // the hand slipped past the edge as well: a second to take it back, then it is a reach around
                 s_pushSide[h] = 0;
         }
-        // A shut push-bar door: the push comes from the bar's face (the hand
-        // may already be inside the push gap when the bar frees the latch).
         const DoorModel& hm = DoorModelRow(hit->model - kDoorTuneBase);
-        if (s_pushSide[h] == 0 && hm.pushBar && fabsf(hit->doorRel) < 0.5f)
-            s_pushSide[h] = hm.barSide > 0.f ? -1 : 1;
         float push = 0.f;
         if (s_pushSide[h] > 0 && beta < margin)
             push = beta - margin;
@@ -6893,8 +6946,10 @@ void VR::PhysicalValveStep()
             s_touchLast[h] = stepT;
             const float dir = s_pushSide[h] > 0 ? 1.f : -1.f;   // the way along the door's normal the hand goes
             const float fastest = stepT - s_touchFrom[h] < 0.05 ? fastestAlong(h, hit->hF * dir) : 0.f;
-            const float vel = -dir * std::min(fastest, 6.f * m_VRScale) / std::max(along, 12.f) * 57.2958f * bmvr::g_DoorHandSmash;
-            if (fastest > 0.4f * m_VRScale && (!hitIndex || (hitIndex == hit->index && fabsf(vel) > fabsf(hitVel))))   // slower: a plain push
+            // A push-bar door only follows a gentle hand (StrikeShare); a real bump throws it as any door.
+            const float vel = -dir * std::min(fastest, 6.f * m_VRScale) / std::max(along, 12.f) * 57.2958f * bmvr::g_DoorHandSmash
+                * (h < 2 && hm.pushBar ? StrikeShare(fastest / m_VRScale) : 1.f);
+            if (fastest > 0.4f * m_VRScale && vel != 0.f && (!hitIndex || (hitIndex == hit->index && fabsf(vel) > fabsf(hitVel))))   // slower: a plain push
             {
                 hitIndex = hit->index;
                 hitVel = vel;
@@ -6907,6 +6962,8 @@ void VR::PhysicalValveStep()
         }
         if (h >= 2 && push != 0.f)
         {
+            if (hm.pushBar)
+                s_barGunT = stepT;
             s_toolDoor = hit->index;
             s_toolSide = s_pushSide[h];
             s_toolT = stepT;
@@ -7516,6 +7573,8 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
             return false;
         const FingerFit::V3 face = FingerFit::Unit(v3(now.out)), up = FingerFit::Unit(v3(now.bar));
         out.section = dm.hold.section;
+        if (out.section == FingerFit::kDoorEdge && !EdgeRound(now.grip - now.hinge, now.bar, now.out, physicalLeft))
+            out.section = FingerFit::kDoorEdgeFar;
         out.ez = FingerFit::Unit(up + face * dm.hold.lean);
         out.ey = FingerFit::Unit(FingerFit::Cross(out.ez, face));
         out.ex = FingerFit::Cross(out.ey, out.ez);
@@ -8952,6 +9011,8 @@ void PropSmash::Scan(Game* game)
     s_last = key;
 }
 
+int PropSmash::Crush(void* ent, void* player, const Vector& at, const Vector& dir) { return SmashVent(ent, player, at, dir, 100.f, kDmgCrush); }
+
 bool PropSmash::Check(Game* game, void* player, const Prop& p)
 {
     if (!game || !player || !bmvr::g_PropSmash)
@@ -9002,8 +9063,8 @@ bool PropSmash::Check(Game* game, void* player, const Prop& p)
         for (int k = 0; k < 3; ++k)
             at += ax[k] * (std::clamp)(c[k], b.mn[k], b.mx[k]);
         // A window shatters from crush damage of any size (what the game deals for a heavy thrown prop).
-        const int answer = SmashVent(game->ServerEntityByIndex(index), player, at, into,
-            window ? 100.f : bmvr::g_VentSmashDamage, window ? kDmgCrush : kDmgClub);
+        void* const target = game->ServerEntityByIndex(index);
+        const int answer = window ? Crush(target, player, at, into) : SmashVent(target, player, at, into, bmvr::g_VentSmashDamage);
         ButtonInfo after;
         bool w2 = false;
         const bool whole = ReadPropTarget(game, index, after, w2);

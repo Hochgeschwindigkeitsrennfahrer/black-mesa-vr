@@ -272,7 +272,8 @@ inline float anchorTurnThreshold(const Input& in){
     const float h=in.physicalDropValid&&std::isfinite(in.physicalDropCm)&&
         std::isfinite(in.calibratedCm)&&in.calibratedCm>0.f?
         sat(1.f-in.physicalDropCm/in.calibratedCm):1.f;
-    return (65.f+45.f*sat((h-.25f)/.5f))*.01745329252f;
+    // Was 65 + 45: standing, the feet stayed put until 110 degrees, which read as legs that do not turn at all (tour 2026-12-27).
+    return (50.f+20.f*sat((h-.25f)/.5f))*.01745329252f;
 }
 inline void prepareTracking22(Input& in,Tracking22& t){
     if(!in.tracking22||!in.valid||!std::isfinite(in.virtualYaw)){t={};return;}
@@ -556,6 +557,14 @@ inline float physicalKneeLower(const Input& in){
         lower=std::max(lower,in.standEye+in.viewHeightOffset-(in.head.z-in.root.z));
     return lower;
 }
+// Turning on the spot: a foot stays where it stands while the body turns over it, then steps after it. The game has no clip
+// for that, the legs just swivelled (tour 2026-12-27).
+struct TurnStep {
+    V at{},heading{};            // where it stands
+    V offset{}; float lag=0;     // that, off the pose's own foot: XY, and the turn (radians)
+    float t=1.f,duration=.25f;   // < 1: on its way over to the pose's foot
+    bool on=false;
+};
 struct State {
     float kneeDrop=0;
     bool valid=false;double time=0;V root{},fwd{1,0,0},pelvis{};
@@ -565,6 +574,7 @@ struct State {
     bool carrierOriginValid=false;V carrierOrigin{};
     float ladderZ=0,footYaw=0; V plantedFoot[2]{},contactDelta[2]{}; bool locked=false;
     V elbowPole[2]{}; bool poleValid[2]{}; float roll[2]{};
+    TurnStep turn[2]; int turnNext=0; float turnYaw=0;
     float footError[2]{},wristError[2]{}; float gaitPrevious=0,gaitFrom=0;int gaitId=-1; float shoulderShift=0,airCorrection=0,pelvisSmooth=0;
 };
 inline V floorAt(V p,const Floor& f,float fallback){
@@ -581,6 +591,64 @@ inline bool chain(const Rig& r,std::vector<M>& m,int a,int b,int c,V target,V po
     if(!s.valid)return false;
     m[a]=aim(m[a],m[b].p-m[a].p,s.knee-m[a].p);propagate(r,m,a);
     m[b]=aim(m[b],m[c].p-m[b].p,s.end-m[b].p);propagate(r,m,b);return true;
+}
+// The steps of a turn on the spot, on top of the idle pose. A foot is off the ground only while the other one stands.
+inline bool turnSteps(const Input& in,const Rig& r,State& st,std::vector<M>& m,V fwd,float dt,bool reset){
+    constexpr float kTurn=.33f,kOff=3.5f,kMostTurn=1.0f,kMostOff=9.f,kEase=.12f;   // radians, units, seconds
+    const V up{0,0,1};
+    const bool stands=in.fix24&&in.baked&&in.motionState==0&&in.grounded&&!in.ladder&&!in.swim&&(!in.carrier||in.roomOriginOk);
+    const float snap=std::abs(std::remainder(in.virtualYaw-st.turnYaw,360.f));
+    if(reset||snap>12.f)for(auto& f:st.turn)f={};   // a snap turn takes the feet along
+    st.turnYaw=in.virtualYaw;
+    float lag[2]{};V off[2]{};
+    for(int s=0;s<2;++s){
+        auto& f=st.turn[s];const V live=xy(m[r.foot[s]].p);
+        if(!stands){   // walking off: over to the clip's foot
+            const float k=std::max(0.f,1.f-dt/kEase);
+            f.offset=f.on?f.offset*k:V{};f.lag=f.on?f.lag*k:0.f;f.t=1.f;
+            if(len(f.offset)<.05f&&std::abs(f.lag)<.01f)f={};
+            continue;
+        }
+        if(!f.on){f.on=true;f.at=live;f.heading=fwd;f.t=1.f;}
+        f.at=f.at+in.roomDrift;
+        lag[s]=signedAngle(fwd,f.heading,up);
+        if(std::abs(lag[s])>kMostTurn){
+            lag[s]=std::clamp(lag[s],-kMostTurn,kMostTurn);
+            f.heading=rotate(fwd,up,std::sin(lag[s]),std::cos(lag[s]));
+        }
+        off[s]=clampLen(f.at-live,kMostOff);f.at=live+off[s];
+    }
+    if(stands)for(int i=0;i<2;++i){
+        const int s=i?1-st.turnNext:st.turnNext;auto& f=st.turn[s];
+        if(f.t<1.f||st.turn[1-s].t<1.f)continue;
+        const float need=std::max(std::abs(lag[s])/kTurn,len(off[s])/kOff);
+        const float other=std::max(std::abs(lag[1-s])/kTurn,len(off[1-s])/kOff);
+        // Once the first foot stepped, the second comes along for less.
+        if(need>=1.f&&(i==1||need>=other*.6f)||(need>=.45f&&st.turnNext==s&&other<.3f)){
+            f.t=0.f;f.duration=std::clamp(.30f-.05f*need,.18f,.28f);st.turnNext=1-s;
+        }
+    }
+    for(int s=0;s<2;++s){
+        auto& f=st.turn[s];if(!f.on)continue;
+        float lift=0.f;
+        if(stands){
+            f.offset=off[s];f.lag=lag[s];
+            if(f.t<1.f){
+                f.t=std::min(1.f,f.t+dt/f.duration);
+                const float k=1.f-smooth(f.t);f.offset=f.offset*k;f.lag*=k;
+                lift=std::sin(f.t*3.14159265f)*2.6f;
+                if(f.t>=1.f){f.at=xy(m[r.foot[s]].p);f.heading=fwd;f.offset={};f.lag=0.f;lift=0.f;}
+            }
+        }
+        if(len(f.offset)<.01f&&std::abs(f.lag)<.002f&&lift<.01f)continue;
+        const int a=r.thigh[s],b=r.calf[s],c=r.foot[s];
+        M ankle=m[c];const float sn=std::sin(f.lag),cs=std::cos(f.lag);
+        ankle.x=rotate(ankle.x,up,sn,cs);ankle.y=rotate(ankle.y,up,sn,cs);ankle.z=rotate(ankle.z,up,sn,cs);
+        const V pole=rotate(m[b].p-m[a].p,up,std::sin(f.lag*.5f),std::cos(f.lag*.5f));   // the knee half way
+        if(!chain(r,m,a,b,c,ankle.p+f.offset+up*lift,pole))return false;
+        ankle.p=m[c].p;m[c]=ankle;propagate(r,m,c);
+    }
+    return true;
 }
 // One call per stereo pair. World-space footsteps, bounded reach, and spine
 // pivot at waist (not whole-body tilt). No changes to player input or physics.
@@ -718,6 +786,7 @@ inline bool poseLocal(const Input& in,const Rig& r,State& st,std::vector<VrHandM
             }
             st.locked=true;st.footYaw=in.virtualYaw;
         }else st.locked=false;
+        if(!turnSteps(in,r,st,m,fwd,dt,resetFeet))return false;
         // V8.7 already stabilizes the gait offline. Limit remaining root bob
         // without changing clip timing or either animated ankle position.
         // This is a bounded two-link height correction, not the legacy

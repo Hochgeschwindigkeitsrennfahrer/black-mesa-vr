@@ -451,6 +451,29 @@ static void r22Test(const Rig& r){
     z.ladder=true;z.grounded=false;z.rungFace={0,-1,0};
     for(int j=0;j<90;j++)tick();
     z.rungFace={};z.virtualYaw=90;tick();assert(z.forward.y<-.999f);
+    // Turning on the spot: the feet step after the body, one at a time, and stand under it again at the end.
+    for(float way:{1.f,-1.f})for(int hz:{60,90,144}){
+        const Input keep=p;const State was=st;
+        p.physicalLean={};p.root={};p.forward=p.headForward={1,0,0};p.virtualYaw=0;st={};
+        for(int j=0;j<30;j++)step();
+        const float ground=pos(r.foot[0]).z,other=pos(r.foot[1]).z;
+        int steps[2]{};bool up[2]{};float most=0;
+        for(int j=1;j<=2*hz;j++){
+            const float a=way*std::min(j*120.f/hz,90.f)*.01745329f;
+            p.forward=p.headForward={std::cos(a),std::sin(a),0};
+            p.serial++;p.seconds+=1./hz;assert(pose(p,r,st,palette));
+            for(int s=0;s<2;s++){
+                const float lift=st.turn[s].t<1.f?1.f:0.f;
+                if(lift>0&&!up[s])steps[s]++;
+                up[s]=lift>0;most=std::max(most,std::abs(st.turn[s].lag));
+            }
+            assert(!(up[0]&&up[1]));
+        }
+        std::cout<<"turn "<<way*90<<" at "<<hz<<" Hz: steps "<<steps[0]<<" + "<<steps[1]<<", a foot behind by up to "<<most*57.3f<<" deg, at the end "<<st.turn[0].lag*57.3f<<" / "<<st.turn[1].lag*57.3f<<"\n";
+        assert(steps[0]>=1&&steps[1]>=1&&steps[0]+steps[1]<=8&&std::abs(st.turn[0].lag)<.34f&&std::abs(st.turn[1].lag)<.34f);
+        assert(std::abs(pos(r.foot[0]).z-ground)<.2f&&std::abs(pos(r.foot[1]).z-other)<.2f);
+        p=keep;st=was;p.serial++;
+    }
     p.velocity={100,0,0};p.physicalLean={};p.carrier=2;
     for(int id=5;id<=12;id++){
         p.motionState=id;gaitReference23(p,cycle,.2f);float start=0;
@@ -517,7 +540,7 @@ static void r22Test(const Rig& r){
             assert(f.root.x>=70*.3937f-.001f&&f.root.x<=72*.3937f+.001f);
         }
         assert(std::abs(t.seat.x-70*.3937f)<.001f&&t.seatHeading.y>.999f);
-        raw.headForward={1,0,0};
+        raw.headForward={.5f,.8660254f,0};   // under the turn threshold
         assert(feed(68).roomPlanted);
         feed(68,40);assert(t.physicalStep);
         // Slow drift exceeds the fixed 2.25 cm tolerance before timeout.

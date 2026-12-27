@@ -8,14 +8,16 @@ unchanged. Existing stock MDL motion remains the only motion-cache input.
 ## Tracking
 - Asymmetric lean ellipse: forward 42 cm, lateral 35 cm, backward 12 cm.
 - While anchored: 33% head-yaw following. Relative to anchor heading,
-  deliberate turn threshold is 110 degrees at 75–100% physical standing
-  height, 87.5 at 50%, 65 at 25% or below, linearly interpolated. No
+  deliberate turn threshold is 70 degrees at 75–100% physical standing
+  height, 60 at 50%, 50 at 25% or below, linearly interpolated (110,
+  87.5 and 65 until 2026-12-27: the feet seemed not to turn). No
   threshold is applied once gameplay crouch activates.
 - When crossing the threshold inside the lean ellipse, release the
   visual idle foot lock, rotate towards the head at up to 120 degrees/s,
   blend the fitted pelvis to the live head (respecting backset), replant
   the new heading and XY when the turn completes. No dedicated authored
-  turn-step clip is introduced; idle stance pivots during this transition.
+  turn-step clip is introduced: the feet stay where they stand and step after the
+  body one at a time (`turnSteps`, `src/hevr_math.h`), added on top of the idle pose.
   Stick motion, stick yaw, crouch, physical walking, ladder and tracking
   resets cancel the pivot. No HMD, player movement or physics writes.
 - On roomscale walking stop, sample the new anchor at 1.0 seconds of

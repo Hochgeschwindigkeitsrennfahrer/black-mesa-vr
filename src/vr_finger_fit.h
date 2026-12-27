@@ -56,7 +56,7 @@ namespace FingerFit
     enum Section { kPowerBar, kXenStick, kBreakerPlate, kThrowPaddle, kFreezerBar, kCrankBall, kTramBar, kWheelRim, kDial,
         kYellowTramBar, kPlungerBar, kDoorLever, kTwistBar,
         kThrottleGrip, kSmallKnob, kPanelBar, kLockerKnob, kRoundLever,
-        kFridgeBar, kLockerLatch, kLockerPlate, kLockerDial, kFlatKnob,
+        kFridgeBar, kLockerLatch, kLockerPlate, kLockerDial, kFlatKnob, kDoorEdge, kDoorEdgeFar,
         kRungRound, kRungFlat, kRungStep, kRungChannel, kRungTread, kSectionCount };
     inline const Outline& OutlineOf(int s)
     {
@@ -102,13 +102,16 @@ namespace FingerFit
             // frig_door1 / 2: the bow's straight part, 1.1 x 0.63, 2 u off the door (AddStand).
             { 4, { { -0.32f, -0.55f }, { 0.32f, -0.55f }, { 0.32f, 0.55f }, { -0.32f, 0.55f } }, -3.6f, 3.6f },
             // lockerdoorright / single: the latch, 0.66 wide, in its recess (ex 0 = the latch's top).
-            { 12, { { -3.f, -5.f }, { 0.36f, -5.f }, { 0.36f, -2.f }, { -0.51f, -1.33f }, { -0.51f, -0.33f }, { 0.f, -0.33f }, { 0.f, 0.33f }, { -0.51f, 0.33f }, { -0.51f, 1.33f }, { 0.36f, 2.f }, { 0.36f, 5.f }, { -3.f, 5.f } }, -5.f, 3.f },
-            // lockerdoorleft: a flat plate on the door, 0.32 high.
-            { 8, { { -3.f, -5.f }, { -0.32f, -5.f }, { -0.32f, -0.89f }, { 0.f, -0.6f }, { 0.f, 0.6f }, { -0.32f, 0.89f }, { -0.32f, 5.f }, { -3.f, 5.f } }, -4.f, 4.f },
+            { 12, { { -3.f, -5.f }, { 0.22f, -5.f }, { 0.22f, -2.f }, { -0.65f, -1.33f }, { -0.65f, -0.34f }, { 0.f, -0.34f }, { 0.f, 0.34f }, { -0.65f, 0.34f }, { -0.65f, 1.33f }, { 0.22f, 2.f }, { 0.22f, 5.f }, { -3.f, 5.f } }, -5.f, 3.f },
+            // lockerdoorleft: a raised plate on the door, narrower at its front.
+            { 8, { { -3.f, -5.f }, { -0.64f, -5.f }, { -0.64f, -0.95f }, { 0.f, -0.6f }, { 0.f, 0.6f }, { -0.64f, 0.95f }, { -0.64f, 5.f }, { -3.f, 5.f } }, -4.f, 4.f },
             // locker_door: the lock's dial in its recess (ex 0 = the dial's face).
             { 12, { { -3.f, -5.f }, { 0.25f, -5.f }, { 0.25f, -2.5f }, { -1.25f, -2.f }, { -1.25f, -1.5f }, { 0.f, -0.77f }, { 0.f, 0.77f }, { -1.25f, 1.5f }, { -1.25f, 2.f }, { 0.25f, 2.5f }, { 0.25f, 5.f }, { -3.f, 5.f } }, -1.5f, 1.5f },
             // door_locked_01: a flat round knob, wider toward the door, cut through its middle (ex 0 = its face).
             { 8, { { -3.f, -5.f }, { -1.22f, -5.f }, { -1.22f, -2.68f }, { 0.f, -2.17f }, { 0.f, 2.17f }, { -1.22f, 2.68f }, { -1.22f, 5.f }, { -3.f, 5.f } }, -2.17f, 2.17f },
+            // oc_door's free edge, 2 u thick, for the left hand (kDoorEdge, kDoorEdgeFar; ex 0 = the bare face, ey 0 = the edge).
+            { 4, { { -2.1f, -9.f }, { 0.f, -9.f }, { 0.f, 0.f }, { -2.1f, 0.f } }, -9.f, 9.f },
+            { 4, { { -2.1f, 0.f }, { 0.f, 0.f }, { 0.f, 9.f }, { -2.1f, 9.f } }, -9.f, 9.f },
             // Ladder rungs (vr_ladder_rungs.cpp; ex = out of the ladder, ey = up), cut from their meshes.
             // A round bar 1 u thick, sized to each ladder's (1..2.1).
             { 8, { { -0.5f, 0.f }, { -0.36f, -0.36f }, { 0.f, -0.5f }, { 0.36f, -0.36f }, { 0.5f, 0.f }, { 0.36f, 0.36f }, { 0.f, 0.5f }, { -0.36f, 0.36f } }, -9.f, 9.f },
@@ -617,6 +620,8 @@ namespace FingerFit
         case kLockerPlate: return { kPlateGrips, static_cast<int>(std::size(kPlateGrips)) };
         case kLockerDial: return { kDialGrips, static_cast<int>(std::size(kDialGrips)) };
         case kLockerKnob: return { kLockerKnobGrips, static_cast<int>(std::size(kLockerKnobGrips)) };
+        case kDoorEdge: return { kDoorEdgeGrips, static_cast<int>(std::size(kDoorEdgeGrips)) };
+        case kDoorEdgeFar: return { kDoorEdgeFarGrips, static_cast<int>(std::size(kDoorEdgeFarGrips)) };
         case kFlatKnob: return { kFlatKnobGrips, static_cast<int>(std::size(kFlatKnobGrips)) };
         default: return {};
         }

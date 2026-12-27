@@ -27,6 +27,7 @@
 #include "vr_prop_grip_game.h"
 #include "vr_pickup_signal.h"
 #include "vr_prop_smash.h"
+#include "vr_crate_smack.h"
 #include "in_buttons.h"
 #include <algorithm>
 #include <cmath>
@@ -377,6 +378,7 @@ namespace
         void* ent = nullptr;
         int index = 0;
         bool held = false;
+        bool crate = false;     // a supply crate (vr_crate_smack.h)
         float mass = -1.f;
         float slowed = 1.f;     // thrown: how much its weight in the hand took off its speed
         double t0 = 0.0, stepT[PropSmash::Prop::kSteps]{};
@@ -399,8 +401,10 @@ namespace
     {
         SmashTrack& st = g_STs[hold.left ? 0 : 1];
         st = SmashTrack{};
-        if (!bmvr::g_PropSmash || hold.flare || !(hold.mass >= kSmashMinKg))
+        const bool crate = held && hold.crate && bmvr::g_ThrowBreaksCrates;
+        if (!(bmvr::g_PropSmash || crate) || hold.flare || !(hold.mass >= kSmashMinKg))
             return;
+        st.crate = crate;
         st.ent = hold.ent;
         st.index = hold.index;
         st.held = held;
@@ -416,7 +420,7 @@ namespace
         if (!st.ent)
             return;
         const double now = NowSec();
-        if (!bmvr::g_PropSmash || game->ServerEntityByIndex(st.index) != st.ent || (st.held && !(g_H[which].active && g_H[which].ent == st.ent))
+        if (!(bmvr::g_PropSmash || st.crate) || game->ServerEntityByIndex(st.index) != st.ent || (st.held && !(g_H[which].active && g_H[which].ent == st.ent))
             || (!st.held && now - st.t0 > kSmashThrownSec))
         {
             st = SmashTrack{};
@@ -450,6 +454,8 @@ namespace
         for (int i = 0; i < st.steps && i < most && now - st.stepT[i] < kSmashStepSec; ++i)
             p.v[p.steps++] = st.v[i];
         PropSmash::Check(game, player, p);
+        if (st.crate && CrateSmack::Check(vr, game, player, p))
+            st = SmashTrack{};   // once per grab
     }
 
     void LogCarryStats(const char* what, int index, const Carry::Stats& st)

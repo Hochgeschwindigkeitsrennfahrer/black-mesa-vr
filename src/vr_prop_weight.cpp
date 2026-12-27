@@ -369,16 +369,19 @@ namespace PropWeight
             return f + Cross(prop.Dir({ t.x * ease.x, t.y * ease.y, t.z * ease.z }), r);
         };
         const V3 a = answer({ 1.f, 0.f, 0.f }), b = answer({ 0.f, 1.f, 0.f }), c = answer({ 0.f, 0.f, 1.f });
-        const float det = Dot(a, Cross(b, c));   // 1 or more
-        V3 push = V3{ Dot(want, Cross(b, c)), Dot(want, Cross(c, a)), Dot(want, Cross(a, b)) } * (kg * (1.f - std::exp(-dt / kLag)) / det);
-        const float weight = kg * kGravity * dt;
+        // Sideways and up apart from each other. Worked out together, as for a prop in the air, every pull up came with a push
+        // sideways against the tipping, and the floor does that already: a hand held still over its grip shoved a barrel
+        // about with most of its weight (tour 2026-12-27). One arm lifts only so much.
+        const float give = kg * (1.f - std::exp(-dt / kLag)), weight = kg * kGravity * dt;
+        const float flat = a.x * b.y - b.x * a.y;   // 1 or more, as c.z
+        V3 push{ (want.x * b.y - b.x * want.y) / flat * give, (a.x * want.y - want.x * a.y) / flat * give,
+            std::clamp(want.z / c.z * give, -0.5f * weight, share * weight) };
         const float level = std::sqrt(push.x * push.x + push.y * push.y), mostLevel = 2.2f * weight;   // the floor holds it with up to its weight
         if (level > mostLevel)
         {
             push.x *= mostLevel / level;
             push.y *= mostLevel / level;
         }
-        push.z = std::clamp(push.z, -0.5f * weight, share * weight);
         return push;
     }
 }

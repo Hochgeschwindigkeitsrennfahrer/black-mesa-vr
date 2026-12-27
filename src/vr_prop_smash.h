@@ -22,6 +22,8 @@ namespace PropSmash
         int steps = 0;
     };
     void Scan(Game* game);      // at a grab and a throw: lists the map's targets
+    // Crush damage enough for any window or crate, as from a heavy thrown prop. TakeDamage's answer, 0 = not possible.
+    int Crush(void* ent, void* player, const Vector& at, const Vector& dir);
     // True when it broke something.
     bool Check(Game* game, void* player, const Prop& p);
 }

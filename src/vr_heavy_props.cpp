@@ -40,6 +40,8 @@ namespace
     constexpr float kApart = 11.f;           // lifted: hands this much further apart than at the start
     constexpr float kThrowSpeed = 60.f;      // hand faster than this at the let-go: a throw (vr_carry.cpp kThrowMinSpeed)
     constexpr float kLiftShare = 0.6f;       // of its weight, one hand's pull
+    constexpr float kPullFrom = 2.f, kPullTo = 0.7f;   // units: one hand on it, this far from its grip it pulls, until this near
+    constexpr float kWristPlay = 0.2f;       // radians: one hand on it, turned less does not turn it
     constexpr double kFitWaitSec = 0.8, kTakeWaitSec = 0.6, kDropWaitSec = 0.6;
     constexpr float kFadeSec = 0.045f;       // a hand that let go: back to its controller
 
@@ -52,9 +54,12 @@ namespace
         bool mute = false;       // its press is spent until it is let go
         M34 grab, palm;          // prop -> hand: as gripped; with the palm brought to its box
         M34 from;                // as grab, but by the controller itself: the pull goes by how far that went since
+        M34 room;                // ... and that controller then, tracking space
         PropGrip::Eased fit;     // ... the fingers' fit
         unsigned asked = 0;      // ... and which request it is
         double t0 = 0.0;         // gripped
+        bool pulling = false;    // kPullFrom
+        void Regrip(const M34& at, const M34& to) { room = at; from = to; }
         M34 Now(double now) const { return fit.At(grab, now); }
     };
     // All of it under VR::m_ControllerMutex.
@@ -395,7 +400,7 @@ void VR::HeavyGrip(int h, const M34* drawn)
     g.on = true;
     g.t0 = Now();
     g.grab = Mul(PropWeight::Inverse(hand), prop);
-    g.from = Mul(PropWeight::Inverse(bare), prop);
+    g.Regrip(room, Mul(PropWeight::Inverse(bare), prop));
     // No fit: the palm at its box.
     const V3 l = PropWeight::Inverse(prop).Point(hand.Origin());
     const V3 q{ std::clamp(l.x, box.mins.x, box.maxs.x), std::clamp(l.y, box.mins.y, box.maxs.y), std::clamp(l.z, box.mins.z, box.maxs.z) };
@@ -600,7 +605,7 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
         // Lying again after a lift: it hung and turned in the hands meanwhile, so the hand still on it counts from here.
         for (int h = 0; h < 2 && p == kHeld && H.drawnOk; ++h)
             if (M34 room; H.hand[h].on && HeavyHandRoom(h, room))
-                H.hand[h].from = Mul(PropWeight::Inverse(HeavyToWorld(room)), H.drawn);
+                H.hand[h].Regrip(room, Mul(PropWeight::Inverse(HeavyToWorld(room)), H.drawn));
     };
     auto drop = [&] {
         enter(kDropping);
@@ -846,6 +851,7 @@ void VR::HeavyPropServerTick(void* player)
     void *take = nullptr, *pulled = nullptr;
     V3 hand[2], grip[2];
     bool pull[2] = { false, false };
+    float turnTo[2] = { 0.f, 0.f };   // one hand on it: to turn at about the world's up (radians/s)
     float feltKg = 1.f;
     float dt = 0.f;
     PropBox box;
@@ -872,10 +878,20 @@ void VR::HeavyPropServerTick(void* player)
                 if (!H.hand[h].on || !HeavyHandRoom(h, room))
                     continue;
                 pull[h] = true;
-                // At the glove on the prop, by how far the hand went since it gripped (from a little off the prop: that
-                // gap alone does not drag it in).
-                grip[h] = Mul(prop, PropWeight::Inverse(H.hand[h].Now(now))).Origin();
-                hand[h] = HeavyToWorld(room).Origin() + grip[h] - Mul(prop, PropWeight::Inverse(H.hand[h].from)).Origin();
+                // At the glove on the prop, by how far the hand went since it gripped (from a little off the prop: that gap
+                // alone does not drag it in). Both ends of the pull at the glove: measured at the controller, beside it, a
+                // hand held still kept turning a barrel round (tour 2026-12-27).
+                const V3 glove = PropWeight::Inverse(H.hand[h].Now(now)).Origin();
+                M34 then = H.hand[h].room;
+                then.Move(room.Origin() - then.Origin());   // Move adds
+                grip[h] = prop.Point(glove);
+                const M34 thenW = HeavyToWorld(then);
+                hand[h] = thenW.Point(H.hand[h].from.Point(glove));
+                // Held as it was turned, and the wrist turns it on beyond a little play: by its grip alone it swung round the
+                // hand from the least shake.
+                const float wrist = PropWeight::TurnBetween(thenW, HeavyToWorld(room)).z;
+                const float to = PropWeight::TurnBetween(prop, Mul(thenW, H.hand[h].from)).z + wrist - std::clamp(wrist, -kWristPlay, kWristPlay);
+                turnTo[h] = std::clamp(to / 0.25f, -1.5f, 1.5f);
             }
             pulled = H.server;
             feltKg = H.what.kg;
@@ -893,17 +909,33 @@ void VR::HeavyPropServerTick(void* player)
         Vector v{}, w{};
         if (!pull[h] || !(kg > 0.f) || !VrPhys::GetVelocity(box.phys, v, &w))
             continue;
+        const bool alone = !pull[1 - h];
+        // It stands by its weight until the hand really pulls: a push smaller than the floor's friction made it creep in the
+        // engine, the wrong way at that, so a barrel one hand held still swung round it (measured 2026-12-27).
+        bool& pulling = H.hand[h].pulling;
+        const float way = Len(hand[h] - grip[h]);
+        pulling = !alone || way > (pulling ? kPullTo : kPullFrom) || std::fabs(turnTo[h]) > (pulling ? 0.4f : 1.4f);
+        if (!pulling)
+            continue;
         const V3 spin = prop.Dir({ DEG2RAD(w.x), DEG2RAD(w.y), DEG2RAD(w.z) });
         const V3 push = PropWeight::Pull(prop, hand[h], grip[h], Of(v) + Cross(spin, grip[h] - centre), centre, Of(box.maxs - box.mins), kg, feltKg,
             kLiftShare, dt);
         const Vector at = Of(grip[h]);
         VrPhys::ApplyForceOffset(box.phys, Of(push), at);
         V3 apart;
-        const V3 turn = PropWeight::Steady(prop, { DEG2RAD(w.x), DEG2RAD(w.y), DEG2RAD(w.z) }, Of(box.maxs - box.mins), kg, dt, apart);
+        const V3 turn = PropWeight::Steady(prop, spin, Of(box.maxs - box.mins), kg, dt, apart);
         if (Len(turn) > 0.01f)
         {
             VrPhys::ApplyForceOffset(box.phys, Of(turn), Of(grip[h] + apart));
             VrPhys::ApplyForceOffset(box.phys, Of(turn * -1.f), at);
+        }
+        // Its turn about the world's up by the hand, firm enough for the friction too.
+        if (alone && VrPhys::GetVelocity(box.phys, v, &w))
+        {
+            const V3 now = prop.Dir({ DEG2RAD(w.x), DEG2RAD(w.y), DEG2RAD(w.z) });
+            const V3 more = PropWeight::Inverse(prop).Dir({ 0.f, 0.f, (turnTo[h] - now.z) * (1.f - std::exp(-dt / 0.02f)) });
+            w = Vector(w.x + RAD2DEG(more.x), w.y + RAD2DEG(more.y), w.z + RAD2DEG(more.z));
+            VrPhys::SetVelocity(box.phys, v, &w);
         }
     }
 }

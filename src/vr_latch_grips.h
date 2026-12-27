@@ -1,5 +1,5 @@
 #pragma once
-// The hand on a locker's latch or a fridge's bar, for every way the arm can come from: as the door opens, the grip
+// The hand on a fridge's bar, for every way the arm can come from: as the door opens, the grip
 // turns about the handle and the wrist stays where the player is. Each row is one hold, found offline with the left
 // glove's mesh against the handle's outline (vr_finger_fit.h): thumb one side, fingers the other (with the arm from
 // the back of the hand's side: the fingers along the latch), at most 6 mm into it, also on the way from one row to
@@ -26,25 +26,23 @@ namespace FingerFit
         { 80.f, -0.008f, -0.054f, 1.853f, -0.919f, 0.613f, { { 0.786f, 0.303f, -0.151f }, { 0.329f, 0.548f, 0.581f }, { 0.165f, 0.441f, 0.393f }, { 0.229f, 0.319f, 0.216f }, { 0.387f, 0.103f, 0.057f } }, -5.6f },
         { 102.f, -0.045f, -0.071f, 1.838f, -0.697f, 1.071f, { { 0.855f, 0.624f, 0.238f }, { 0.647f, 0.462f, 0.263f }, { 0.293f, 0.580f, 0.304f }, { 0.452f, 0.380f, 0.199f }, { 0.597f, 0.160f, 0.083f } }, -5.4f },
     };
+    // The small lockers: the latch, a thin blade in its recess, and the plate, pinched between the thumb and the fingertips.
+    // One hold each, fixed on the door like Gordon's below (tour 2026-12-27: straight fingers only rested on them). Found
+    // against the locker's own mesh (lockerdoorright / left): the tips within 0.1 u of its sides, at most 0.18 u in it.
     constexpr TurnGrip kLatchGrips[] = {
-        { -55.f, -0.164f, -0.015f, 0.359f, -1.174f, 2.329f, { { 0.721f, -0.147f, -0.137f }, { 0.167f, -0.034f, -0.030f }, { 0.174f, -0.102f, -0.039f }, { 0.038f, -0.037f, -0.029f }, { -0.165f, -0.023f, -0.022f } }, -31.0f },
-        { -38.f, -0.104f, 0.015f, 0.439f, -1.306f, 2.330f, { { 0.879f, -0.131f, -0.154f }, { 0.391f, 0.036f, 0.017f }, { 0.364f, -0.059f, 0.015f }, { 0.206f, 0.120f, 0.054f }, { -0.059f, 0.126f, 0.064f } }, -27.4f },
-        { -20.f, -0.280f, 0.012f, 0.617f, -1.566f, 2.873f, { { 0.977f, -0.107f, -0.076f }, { 0.345f, 0.122f, 0.087f }, { 0.371f, 0.282f, 0.085f }, { 0.143f, 0.088f, 0.028f }, { -0.119f, 0.018f, 0.018f } }, -17.1f },
-        { -5.f, -0.268f, 0.064f, 0.802f, -2.087f, 3.071f, { { 1.019f, -0.174f, -0.172f }, { 0.250f, 0.443f, 0.132f }, { 0.091f, 0.382f, 0.064f }, { 0.233f, 0.059f, 0.006f }, { 0.002f, -0.014f, -0.031f } }, 1.1f },
-        { 10.f, -0.085f, 0.039f, 1.349f, -1.896f, 2.557f, { { 0.869f, -0.106f, -0.127f }, { 0.336f, 0.355f, 0.314f }, { 0.103f, 0.283f, 0.399f }, { 0.062f, 0.255f, 0.222f }, { -0.053f, 0.145f, 0.122f } }, 1.7f },
-        { 30.f, 0.115f, 0.021f, 1.730f, -1.442f, 2.644f, { { 0.856f, -0.013f, -0.024f }, { 0.405f, 0.405f, 0.353f }, { -0.075f, 0.590f, 0.414f }, { -0.063f, 0.532f, 0.369f }, { -0.107f, 0.377f, 0.272f } }, 9.4f },
-        { 55.f, 0.253f, 0.006f, 1.798f, -0.911f, 2.522f, { { 0.670f, 0.205f, 0.156f }, { 0.236f, 0.549f, 0.376f }, { 0.123f, 0.477f, 0.304f }, { -0.113f, 0.441f, 0.266f }, { 0.044f, 0.446f, 0.271f } }, 8.0f },
-        { 80.f, 0.256f, 0.002f, 2.019f, -0.371f, 2.485f, { { 0.840f, 0.372f, -0.144f }, { 0.199f, 0.603f, 0.340f }, { 0.252f, 0.531f, 0.299f }, { 0.124f, 0.340f, 0.241f }, { 0.251f, 0.361f, 0.231f } }, 5.0f },
+        { 11.36f, 0.307f, 0.240f, 1.251f, -1.815f, -0.326f, { { 0.815f, 0.021f, -0.074f }, { 0.254f, 0.560f, 0.329f }, { 0.240f, 0.335f, 0.237f }, { 0.403f, 0.080f, 0.122f }, { 0.368f, -0.011f, -0.001f } }, 11.3f },
     };
     constexpr TurnGrip kPlateGrips[] = {
-        { -55.f, -0.004f, -0.047f, 0.171f, -1.970f, 2.099f, { { 0.850f, -0.162f, -0.151f }, { 0.320f, -0.106f, -0.027f }, { 0.215f, 0.020f, 0.008f }, { 0.116f, 0.076f, 0.034f }, { -0.053f, 0.120f, 0.052f } }, -32.2f },
-        { -38.f, 0.007f, -0.034f, 0.177f, -1.974f, 2.168f, { { 0.848f, -0.022f, 0.148f }, { 0.529f, 0.043f, 0.049f }, { 0.416f, 0.118f, 0.059f }, { 0.341f, 0.155f, 0.089f }, { 0.218f, 0.217f, 0.110f } }, -25.3f },
-        { -20.f, 0.208f, 0.017f, 0.312f, -2.085f, 2.057f, { { 1.023f, -0.074f, -0.111f }, { 0.539f, 0.373f, 0.215f }, { 0.475f, 0.380f, 0.267f }, { 0.543f, 0.264f, 0.179f }, { 0.437f, 0.192f, 0.140f } }, -11.2f },
-        { -5.f, 0.551f, 0.059f, 0.706f, -2.054f, 2.082f, { { 1.129f, -0.020f, -0.156f }, { 0.259f, 0.473f, 0.291f }, { 0.400f, 0.334f, 0.339f }, { 0.436f, 0.171f, 0.076f }, { 0.676f, -0.019f, 0.018f } }, 6.7f },
-        { 10.f, 0.616f, 0.036f, 1.153f, -2.172f, 2.087f, { { 1.056f, -0.061f, -0.125f }, { 0.254f, 0.425f, 0.131f }, { 0.044f, 0.575f, 0.057f }, { 0.285f, 0.454f, 0.150f }, { 0.248f, 0.401f, 0.174f } }, 15.1f },
-        { 30.f, 0.487f, -0.017f, 1.543f, -1.900f, 1.703f, { { 0.705f, -0.037f, 0.361f }, { 0.273f, 0.508f, 0.332f }, { 0.219f, 0.439f, 0.311f }, { 0.305f, 0.409f, 0.273f }, { 0.241f, 0.373f, 0.249f } }, 11.7f },
-        { 55.f, 0.460f, -0.010f, 2.062f, -1.048f, 2.050f, { { 0.448f, 0.333f, 0.503f }, { 0.268f, 0.574f, 0.334f }, { 0.239f, 0.453f, 0.270f }, { 0.256f, 0.389f, 0.229f }, { 0.202f, 0.313f, 0.201f } }, 13.2f },
-        { 80.f, 0.254f, -0.015f, 2.152f, -0.385f, 2.873f, { { 0.595f, 0.656f, 0.643f }, { 0.386f, 0.638f, 0.406f }, { 0.342f, 0.494f, 0.328f }, { 0.370f, 0.394f, 0.284f }, { 0.287f, 0.256f, 0.189f } }, 14.8f },
+        { 5.40f, 0.367f, 0.463f, 0.640f, -2.503f, 0.076f, { { 0.460f, -0.086f, -0.074f }, { 0.332f, 0.772f, 0.444f }, { 0.305f, 0.551f, 0.344f }, { 0.353f, 0.349f, 0.205f }, { 0.386f, 0.133f, 0.052f } }, 27.3f },
+    };
+    // The free edge of a fire exit door, on its bare face (oc_door, 2 u thick there; o = the face's corner). kDoorEdge: the palm
+    // on the face, the fingers bent round the edge. kDoorEdgeFar: the hand beyond the edge, the thumb on the face and the
+    // fingertips behind it. Found the same way, at most 0.05 u in it.
+    constexpr TurnGrip kDoorEdgeGrips[] = {
+        { -75.05f, 0.113f, 2.988f, 1.499f, 0.036f, 0.175f, { { 0.741f, 0.749f, 0.748f }, { 0.313f, 0.344f, 0.209f }, { 0.121f, 0.209f, 0.140f }, { 0.097f, 0.193f, 0.125f }, { 0.031f, 0.146f, 0.099f } }, -3.1f },
+    };
+    constexpr TurnGrip kDoorEdgeFarGrips[] = {
+        { -3.12f, 0.256f, 0.037f, -1.129f, -1.470f, -0.406f, { { -0.049f, -0.040f, 0.065f }, { 0.079f, 0.148f, 0.091f }, { 0.004f, 0.089f, 0.060f }, { 0.015f, 0.089f, 0.055f }, { -0.002f, 0.057f, 0.040f } }, 29.8f },
     };
     // Gordon's locker: one hold, fixed on the door, whichever way the hand comes (user 2026-12-25: turning about the knob it
     // twisted oddly and pinched its face). Thumb and fingers go round the knob, behind its face, in the recess. Fitted
