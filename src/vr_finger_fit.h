@@ -56,7 +56,7 @@ namespace FingerFit
     enum Section { kPowerBar, kXenStick, kBreakerPlate, kThrowPaddle, kFreezerBar, kCrankBall, kTramBar, kWheelRim, kDial,
         kYellowTramBar, kPlungerBar, kDoorLever, kTwistBar,
         kThrottleGrip, kSmallKnob, kPanelBar, kLockerKnob, kRoundLever,
-        kFridgeBar, kLockerLatch, kLockerPlate, kLockerDial,
+        kFridgeBar, kLockerLatch, kLockerPlate, kLockerDial, kFlatKnob,
         kRungRound, kRungFlat, kRungStep, kRungChannel, kRungTread, kSectionCount };
     inline const Outline& OutlineOf(int s)
     {
@@ -107,6 +107,8 @@ namespace FingerFit
             { 8, { { -3.f, -5.f }, { -0.32f, -5.f }, { -0.32f, -0.89f }, { 0.f, -0.6f }, { 0.f, 0.6f }, { -0.32f, 0.89f }, { -0.32f, 5.f }, { -3.f, 5.f } }, -4.f, 4.f },
             // locker_door: the lock's dial in its recess (ex 0 = the dial's face).
             { 12, { { -3.f, -5.f }, { 0.25f, -5.f }, { 0.25f, -2.5f }, { -1.25f, -2.f }, { -1.25f, -1.5f }, { 0.f, -0.77f }, { 0.f, 0.77f }, { -1.25f, 1.5f }, { -1.25f, 2.f }, { 0.25f, 2.5f }, { 0.25f, 5.f }, { -3.f, 5.f } }, -1.5f, 1.5f },
+            // door_locked_01: a flat round knob, wider toward the door, cut through its middle (ex 0 = its face).
+            { 8, { { -3.f, -5.f }, { -1.22f, -5.f }, { -1.22f, -2.68f }, { 0.f, -2.17f }, { 0.f, 2.17f }, { -1.22f, 2.68f }, { -1.22f, 5.f }, { -3.f, 5.f } }, -2.17f, 2.17f },
             // Ladder rungs (vr_ladder_rungs.cpp; ex = out of the ladder, ey = up), cut from their meshes.
             // A round bar 1 u thick, sized to each ladder's (1..2.1).
             { 8, { { -0.5f, 0.f }, { -0.36f, -0.36f }, { 0.f, -0.5f }, { 0.36f, -0.36f }, { 0.5f, 0.f }, { 0.36f, 0.36f }, { 0.f, 0.5f }, { -0.36f, 0.36f } }, -9.f, 9.f },
@@ -615,6 +617,7 @@ namespace FingerFit
         case kLockerLatch: return { kLatchGrips, static_cast<int>(std::size(kLatchGrips)) };
         case kLockerPlate: return { kPlateGrips, static_cast<int>(std::size(kPlateGrips)) };
         case kLockerDial: return { kDialGrips, static_cast<int>(std::size(kDialGrips)) };
+        case kFlatKnob: return { kFlatKnobGrips, static_cast<int>(std::size(kFlatKnobGrips)) };
         default: return {};
         }
     }

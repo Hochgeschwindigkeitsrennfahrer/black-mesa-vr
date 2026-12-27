@@ -52,4 +52,11 @@ namespace FingerFit
     constexpr TurnGrip kDialGrips[] = {
         { 13.08f, 0.477f, 0.773f, 1.030f, -1.678f, 1.774f, { { 0.515f, -0.060f, -0.138f }, { 0.250f, 0.341f, 0.239f }, { -0.105f, 0.406f, 0.284f }, { 0.056f, 0.279f, 0.195f }, { 0.244f, 0.203f, 0.142f } }, 44.7f },
     };
+    // door_locked_01's flat knob: held like a jar's lid, the palm over its face, the fingertips on its rim and the thumb
+    // on the rim opposite. Found the same way against the round knob itself (r 2.17 at its face, 2.68 at the door 1.22
+    // behind it): the tips within 0.02 u of the rim, nothing more than 3 mm in it. One row: the hand stays as it is on
+    // the knob, whichever way the door swings.
+    constexpr TurnGrip kFlatKnobGrips[] = {
+        { -51.65f, 1.068f, 2.629f, 1.546f, 0.666f, 1.989f, { { -0.163f, -0.099f, 0.735f }, { 0.131f, 0.229f, 0.149f }, { -0.003f, 0.152f, 0.125f }, { 0.020f, 0.180f, 0.117f }, { 0.083f, 0.202f, 0.129f } }, -2.3f },
+    };
 }

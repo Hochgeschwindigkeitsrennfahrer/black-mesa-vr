@@ -760,7 +760,7 @@ namespace
         // What the glove closes round on face holdSide (vr_finger_fit.h): the outline's middle from the grip, out of the
         // door, sideways (up x out) and up; lean = how far the bar leans out per unit up. section -1: the fixed fist.
         struct Hold { int section = -1; float out = 0.f, side = 0.f, up = 0.f, lean = 0.f; } hold;
-        int holdSide = 0;
+        int holdSide = 0;   // -1: both faces alike
         bool fixedGrip(int side) const { return ((fixedSides >> side) & 1) != 0; }
         float handleMax() const { return frameDeg[frameCount - 1]; }
         float unlatch() const { return 0.6f * handleMax(); }
@@ -817,9 +817,14 @@ namespace
             0.f, 0.f, 0.f, true, 3.54f, 48.3f, -10.96f, -6.22f, 6.14f, 1.8f, -1.f, 2, 45.94f, 0.f, 4.15f, -6.6f },
         // door_locked_01 (2026-12-22; 5 in BM): one static bone, no sequences but idle; a flat knob 1.2 u proud of
         // each face (out 2.22 / 2.40), left 40.2..44.6, up 6.3..10.6; slab out -1..1, along -1..47. Grabbed, a
-        // locked one rattles (the game's locked sound); unlocked by the map, it opens by the knob.
+        // locked one rattles (the game's locked sound); unlocked by the map, it opens by the knob. Held like a lid
+        // (kFlatKnobGrips), not by the fixed fist in front of it (user 2026-12-27).
         { "door_locked_01.mdl", "props_generic/door_locked_01.mdl", "door_locked_01.mdl", 47.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0, 0, kFixedPress, 2, 0, 1,
-            0.f, 0.f, 0.f, false, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 3, 42.4f, 3.2f, 3.4f, 8.4f },
+            0.f, 0.f, 0.f, false, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 3, 42.4f, 3.2f, 3.4f, 8.4f, { FingerFit::kFlatKnob, -0.99f, 0.f, 0.03f }, -1 },
+        // Blue Shift's always locked door, frame and leaf in one fixed model (323 in BS): the same knob, both faces, the
+        // origin in the middle of the leaf (knob left 16.6..22.2, up 9.65..15.2, out 2.40 / -2.22; from the .vvd).
+        { "bs_gen_doorframe_locked.mdl", "bs_generic/bs_gen_doorframe_locked.mdl", "door_locked_01.mdl", 47.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0, 0, kFixedPress, 2, 0, 1,
+            0.f, 0.f, 0.f, false, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 3, 19.4f, 3.2f, 3.4f, 12.4f, { FingerFit::kFlatKnob, -0.99f, 0.f, 0.03f }, -1 },
         // bm_c2a5g's trapped garage door (TrapDoor below): door01_left's leaf and handle inside the explosion's model,
         // hung without door01_left's root shift (bones and vertices read from the .mdl: every edge within 0.1 u).
         { "cinderblock_part2.mdl", "props_stu/cinderblock_part2.mdl", "door01_left.mdl", 48.f, 43.74f, -10.39f, 4.56f, -6.47f, 4.4f, 0.f, 0.f, 0, 0, kDoor01Deg, kDoor01N, 0, 1 },
@@ -1143,8 +1148,9 @@ namespace
         { "locker_cluster003.mdl", 24.5f, 0.2f, -90.f }, { "locker_cluster003.mdl", 88.5f, 0.3f, -90.f },
     };
     // lock: the map's own locked door over it (invisible, for the Use key), whose locked sound it makes. likeIt: only one
-    // of the same kind elsewhere on the map: its sound, played here. 0: none.
-    struct FakeDoor { int model = 0; Vector hinge{}; Vector latch{}; int lock = 0; bool likeIt = false; };
+    // of the same kind elsewhere on the map (a room door: any door with a locked sound): its sound, played here. 0: none.
+    // yaw: how the model's row is turned (0 for the rows of MakeRotDoorModel, which have it in them).
+    struct FakeDoor { int model = 0; Vector hinge{}; Vector latch{}; int lock = 0; bool likeIt = false; float yaw = 0.f; };
     constexpr int kFakeDoorIndex = 0x10000;   // past every entity index
     constexpr int kTrapDoorIndex = kFakeDoorIndex - 1;   // TrapDoor: its button is gone a second after the press
     struct DummyLever
@@ -3724,7 +3730,8 @@ void VR::PhysicalValveServerTick(void* player)
             }
         }
         s_levers.swap(levers);
-        // Locker, fridge and stall doors that are only scenery: held and rattled as a locked one (user 2026-12-24).
+        // Locker, fridge and stall doors that are only scenery: held and rattled as a locked one (user 2026-12-24); so are
+        // the always locked room doors (door_locked_01 1039 times in BM + BS, 5 real ones; user 2026-12-27).
         s_fakeDoors.clear();
         if (bmvr::DoorsByHand())
         {
@@ -3761,6 +3768,22 @@ void VR::PhysicalValveServerTick(void* player)
             {
                 if (fabsf(p.angles.x) > 1.f || fabsf(p.angles.z) > 1.f)
                     continue;
+                int row = 0;
+                if (const DoorModel* k = DoorModelOf(p.model.c_str(), &row); k && k->hold.section == FingerFit::kFlatKnob && s_fakeDoors.size() < 512)
+                {
+                    FakeDoor d;
+                    d.model = row;
+                    d.hinge = d.latch = p.origin;
+                    d.yaw = p.angles.y;
+                    for (const Door& o : s_doors)
+                        if (!d.lock && !LockedSoundOf(m_Game->ServerEntityByIndex(o.index)).empty())
+                        {
+                            d.lock = o.index;
+                            d.likeIt = true;
+                        }
+                    s_fakeDoors.push_back(d);
+                    continue;
+                }
                 for (const RotDoorModel& k : kRotDoorModels)
                     if (p.model.find(k.path) != std::string::npos && !std::strstr(k.path, "fence"))
                     {
@@ -5310,7 +5333,8 @@ void VR::PhysicalValveServerTick(void* player)
         vi.origin = d.hinge;
         vi.axis = Vector(0.f, 0.f, 1.f);
         vi.radius = dm.width;
-        DoorFrame(dm, QAngle(0.f, 0.f, 0.f), vi.hF, vi.hR, vi.hU);
+        vi.axisDeg = d.yaw;
+        DoorFrame(dm, QAngle(0.f, d.yaw, 0.f), vi.hF, vi.hR, vi.hU);
         vi.doorStuck = held[0] == index || held[1] == index;
         infos.push_back(vi);
     }
@@ -7482,7 +7506,7 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
     {
         const DoorModel& dm = DoorModelRow(pin.model - kDoorTuneBase);
         HeldDoorPose now;
-        if (dm.hold.section < 0 || pin.doorSide != dm.holdSide || !HeldDoorForDraw(h, now))
+        if (dm.hold.section < 0 || (dm.holdSide >= 0 && pin.doorSide != dm.holdSide) || !HeldDoorForDraw(h, now))
             return false;
         const FingerFit::V3 face = FingerFit::Unit(v3(now.out)), up = FingerFit::Unit(v3(now.bar));
         out.section = dm.hold.section;

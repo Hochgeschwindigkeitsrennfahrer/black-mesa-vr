@@ -391,7 +391,7 @@ namespace
         for (char& ch : n)
             ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
         const size_t slash = n.find_last_of("/\\");
-        for (const char* word : { "lever", "locker_cluster", "locker_door", "lockerdoor", "frig_door", "stall_door" })
+        for (const char* word : { "lever", "locker_cluster", "locker_door", "lockerdoor", "frig_door", "stall_door", "door_locked_01", "bs_gen_doorframe_locked" })
             if (n.find(word, slash == std::string::npos ? 0 : slash) != std::string::npos)
                 return n;
         return {};

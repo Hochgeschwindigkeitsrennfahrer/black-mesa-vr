@@ -37,6 +37,8 @@ int main(int argc, char** argv)
             float worst = 0.f, step = 0.f, off = 0.f;
             // Gordon's locker: its outline is a bar, the knob is round (r 0.78 at its face, 0.86 at 0.75 and 1.5 at 1.25 behind it).
             auto distance = [&](const V3& p) {
+                if (s == kFlatKnob)   // round, r 2.17 at its face, 2.68 at the door
+                    return std::min(std::max(p.x, (std::sqrt(p.y * p.y + p.z * p.z) - 2.17f + 0.42f * p.x) / 1.085f), p.x + 1.22f);
                 if (s != kLockerDial)
                     return hd.Distance(p);
                 const float in = std::clamp(-p.x, 0.f, 1.25f), r = in < 0.75f ? 0.78f + in * 0.107f : 0.86f + (in - 0.75f) * 1.28f;

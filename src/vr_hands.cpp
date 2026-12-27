@@ -1893,10 +1893,10 @@ namespace
             g.from = palette;
         }
         g.age = fresh ? 0.f : g.age + dt;
-        // A locker's dial: the glove goes over to its hold instead of jumping there (user 2026-12-25), from where the hand
+        // A locker's dial, a flat knob: the glove goes over to its hold instead of jumping there (user 2026-12-25), from where the hand
         // is now and from its fingers at the grab.
         constexpr float kEaseIn = 0.18f;
-        const float share = hd.section == kLockerDial ? std::clamp(g.age / kEaseIn, 0.f, 1.f) : 1.f;
+        const float share = hd.section == kLockerDial || hd.section == kFlatKnob ? std::clamp(g.age / kEaseIn, 0.f, 1.f) : 1.f;
         const float ease = share * share * (3.f - 2.f * share);
         // Closed on such a handle, the fingers go with the turn at once: late, they would lift off it.
         const float k = fresh ? 0.f : turning.n && g.age > 0.25f ? 1.f : 1.f - std::exp(-dt / 0.045f);
