@@ -25,10 +25,6 @@ namespace
 {
     using namespace HeavyProps;
 
-    constexpr float kMaxKg = 35.f, kMaxSize = 128.f;   // the game's limits (CBasePlayer::CanPickupObject)
-    constexpr float kReach = 60.f;                     // pointed at, not lit
-    constexpr int kUseHeld = 0x10, kUseHold = 0x40;    // as the lit props (vr_pickup.cpp)
-    constexpr float kGripReach = 6.f;                  // hand to the prop's box: the grip takes it, 15 cm (user 2026-12-26: 20 was too far)
     constexpr double kSqueezeSec = 0.3;                // trigger, then grip within this: one squeeze
     constexpr double kLookSec = 0.05;                  // what the open hand is at, this often
     constexpr double kPassSec = 0.4, kPassAgainSec = 0.3;
@@ -150,12 +146,12 @@ bool VR::TakeItemInHand(int h, int index)
 
 bool VR::ItemInOtherHand(int h) const
 {
-    bool gunLeft = false;
     M34 room;
     PropBox box;
-    return m_Game && bmvr::StashOn() && S.item && !m_OnGun && SecondPropHand() == 1 - h && !(HeldGun(gunLeft) && gunLeft == (h == 0))
+    const InHands hands = HandsNow();
+    return m_Game && bmvr::StashOn() && S.item && !m_OnGun && hands.by[1 - h] == InHands::By::Mod && hands.by[h] != InHands::By::Gun
         && ((h == 0) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon)
-        && HeavyHandRoom(h, room) && ServerPropBox(m_Game->ServerEntityByIndex(SecondNow().index), box)
+        && HeavyHandRoom(h, room) && ServerPropBox(m_Game->ServerEntityByIndex(hands.index[1 - h]), box)
         && Gap(HeavyToWorld(room).Origin(), box) <= kGripReach;
 }
 
@@ -304,11 +300,7 @@ bool VR::PropAtHand(int h)
     PropBox box;
     if (server && ServerPropBox(server, box))
     {
-        int caps = 0;
-        const Vector size = box.maxs - box.mins;
-        if (Gap(hand, box) <= kGripReach
-            && (lit || (ServerUseCaps(server, caps) && (caps & kUseHeld) && !(caps & kUseHold) && VrPhys::IsMoveable(box.phys)
-                && VrPhys::GetMass(box.phys) <= kMaxKg && (std::max)({ size.x, size.y, size.z }) <= kMaxSize)))
+        if (lit ? Gap(hand, box) <= kGripReach : HandTakesProp(h, index, PropAsk::Grip))
             return true;
     }
     else if (lit)
@@ -597,19 +589,12 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
         const Carried carried = CarriedNow();
         void* server = index > 0 && index != carried.index ? m_Game->ServerEntityByIndex(index) : nullptr;
         PropBox box, other;
-        PropWeight::What what;
         M34 room;
-        int caps = 0;
-        if (!server || CarryOwnsServerEntity(server) || index == m_PushGroundIndex || !ServerUseCaps(server, caps) || !(caps & kUseHeld)
-            || (caps & kUseHold) || !ServerPropBox(server, box) || !VrPhys::IsMoveable(box.phys) || !HeavyHandRoom(h, room))
+        if (!server || CarryOwnsServerEntity(server) || index == m_PushGroundIndex || !HandTakesProp(h, index, PropAsk::Second)
+            || !ServerPropBox(server, box) || !HeavyHandRoom(h, room))
             continue;
-        const float kg = VrPhys::GetMass(box.phys);
-        const Vector size = box.maxs - box.mins;
         const V3 hand = HeavyToWorld(room).Origin();
         const float gap = Gap(hand, box);
-        if (!(kg > 0.f && kg <= kMaxKg) || (std::max)({ size.x, size.y, size.z }) > kMaxSize || gap > kReach
-            || (bmvr::g_HeavyPropsTwoHands && IsHeavyProp(index, box, what)))
-            continue;
         // At the prop in the other hand as well: that one is meant when it is clearly nearer (to join or take it over).
         if ((PropTakesSecondHand(h) || PhysicalCarryHandNear(h == 0)) && ServerPropBox(m_Game->ServerEntityByIndex(carried.index), other)
             && Gap(hand, other) <= 0.6f * gap)

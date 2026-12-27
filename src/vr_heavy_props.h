@@ -9,6 +9,15 @@ namespace HeavyProps
     using FingerFit::M34;
     using FingerFit::V3;
 
+    // The game's pickup limits (CBasePlayer::CanPickupObject).
+    constexpr float kMaxCarryKg = 35.f, kMaxCarrySize = 128.f;
+    // How far from its box a hand takes something (units). Different on purpose:
+    constexpr float kGripReach = 6.f;        // the grip: what the hand is at, 15 cm (user 2026-12-26: 20 was too far)
+    constexpr float kTouch = 5.f;            // a prop for both hands: at it ...
+    constexpr float kHeavyReach = 11.f;      // ... also when it is pointed at, or the other hand has it
+    constexpr float kPointReach = 60.f;      // a second prop, pointed at with the trigger
+    // (Lit from afar: kCarryReach 48 for props and the reach row for items, vr_pickup.cpp, from the middle of the thing.)
+
     // The prop the game carries for the player now (any thread).
     struct Carried
     {

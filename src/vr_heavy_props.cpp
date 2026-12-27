@@ -34,8 +34,6 @@ namespace
     using namespace FingerFit;
     using namespace ServerDataMap;
 
-    constexpr float kTouch = 5.f;            // hand this near its box: at it (units)
-    constexpr float kReach = 11.f;           // also when it is pointed at, or the other hand has it
     constexpr double kThrowWaitSec = 0.12;   // swung and one hand opens: the other one's let-go this soon after is the same throw
     constexpr float kSlip = 18.f;            // hand moved this far against the prop since it gripped: it slips off
     constexpr float kApart = 11.f;           // lifted: hands this much further apart than at the start
@@ -44,7 +42,6 @@ namespace
     constexpr double kFitWaitSec = 0.8, kTakeWaitSec = 0.6, kDropWaitSec = 0.6;
     constexpr float kFadeSec = 0.045f;       // a hand that let go: back to its controller
 
-    constexpr float kMaxCarryKg = 35.f, kMaxCarrySize = 128.f;
     constexpr unsigned char kMoveTypeVPhysics = 6;
 
     enum Phase { kNone, kHeld, kAsked, kCarried, kDropping, kShared };   // kShared: carried by H.first, the other hand is on it too
@@ -185,6 +182,29 @@ float HeavyProps::Gap(const V3& p, const VR::PropBox& b)
         (std::max)({ b.mins.z - l.z, l.z - b.maxs.z, 0.f }) };
     return Len(out);
 }
+
+VR::InHands VR::HandsNow() const
+{
+    InHands n;
+    auto put = [&](int h, int index, InHands::By by) {
+        n.index[h] = index;
+        n.by[h] = by;
+    };
+    // While a prop goes from the mod's hold to the game's it can be in both: the mod's counts until it lets go.
+    if (const Carried c = CarriedNow(); c.index)
+        put(c.left ? 0 : 1, c.index, InHands::By::Game);
+    if (const Carried c = SecondNow(); c.index)
+        put(c.left ? 0 : 1, c.index, InHands::By::Mod);
+    bool gunLeft = false;
+    if (const int gun = HeldGun(gunLeft))
+        put(gunLeft ? 0 : 1, gun, InHands::By::Gun);
+    if (const int heavy = HeavyPropGripped())
+        for (int h = 0; h < 2; ++h)
+            if (HeavyPropInHand(h == 0) && !n.Full(h))
+                put(h, heavy, InHands::By::Grip);
+    return n;
+}
+
 int VR::HeavyPropGripped() const { return g_Gripped.load(std::memory_order_acquire); }
 
 bool VR::HeavyPropSolidFor(bool physLeft) const
@@ -247,24 +267,47 @@ bool VR::IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const
     return what.hands == 2;
 }
 
-// Whether a press of hand h (at `hand`) takes the carriable prop `index` from there: within the game's pickup limits, and
-// one for both hands only near enough to grip it, with nothing else carried. lit: it glows already (no flicker at the edge).
-bool VR::CarryPropInReach(int h, int index, const Vector& hand, bool lit) const
+// Use picks it up (impulse, not a button held in), it moves, and it is within the game's limits.
+VR::PropHands VR::PropHandsFor(int index, PropBox& box) const
 {
-    PropBox box;
-    void* server = index > 0 ? m_Game->ServerEntityByIndex(index) : nullptr;
-    if (!server || (index == HeavyPropGripped() && HeavyPropInHand(h == 0)))
-        return false;
+    void* server = index > 0 && m_Game ? m_Game->ServerEntityByIndex(index) : nullptr;
+    int caps = 0;
+    if (!server || !ServerUseCaps(server, caps) || !(caps & kUseCapsCarry) || (caps & 0x40))
+        return PropHands::None;
     if (!ServerPropBox(server, box))
-        return true;   // no box to go by: the game decides
+        return PropHands::Unread;
     const float mass = VrPhys::GetMass(box.phys);
     const Vector size = box.maxs - box.mins;
-    if (mass > kMaxCarryKg || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize)
-        return false;
+    if (mass > kMaxCarryKg || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize || !VrPhys::IsMoveable(box.phys))
+        return PropHands::None;
+    if (!(mass > 0.f))
+        return PropHands::Unread;
     PropWeight::What what;
-    if (!bmvr::g_HeavyPropsTwoHands || !IsHeavyProp(index, box, what))
-        return true;
-    return !CarriedNow().index && Gap(Of(hand), box) <= (lit ? kReach : kReach - 1.f);
+    return bmvr::g_HeavyPropsTwoHands && IsHeavyProp(index, box, what) ? PropHands::Both : PropHands::One;
+}
+
+bool VR::HandTakesProp(int h, int index, PropAsk ask) const
+{
+    const bool lit = ask == PropAsk::Lit || ask == PropAsk::StaysLit;
+    if (lit && index > 0 && index == HeavyPropGripped() && HeavyPropInHand(h == 0))
+        return false;
+    PropBox box;
+    M34 room;
+    const PropHands hands = PropHandsFor(index, box);
+    if (hands == PropHands::None)
+        return false;
+    if (hands == PropHands::Unread)
+        return lit;   // not one the mod can measure: the game decides
+    if (hands == PropHands::One && lit)
+        return true;   // how far: the highlight's own reach
+    if (!HeavyHandRoom(h, room))
+        return false;
+    const float gap = Gap(HeavyToWorld(room).Origin(), box);
+    if (hands == PropHands::One)
+        return gap <= (ask == PropAsk::Grip ? kGripReach : kPointReach);
+    // Both hands: only near enough to grip it, with nothing else carried. A unit more once lit: no flicker at the edge.
+    return ask == PropAsk::Second ? false : ask == PropAsk::Grip ? gap <= kGripReach
+        : !CarriedNow().index && gap <= (ask == PropAsk::StaysLit ? kHeavyReach : kHeavyReach - 1.f);
 }
 
 // The heavy prop that hand is at (at = true), or only points at. 0 = none, or something else there is meant.
@@ -292,7 +335,7 @@ int VR::HeavyPropAtHand(int h, bool& at)
     if (aim && !aimHeavy && ServerUseCaps(m_Game->ServerEntityByIndex(aim), caps) && (caps & (0x10 | 0x20 | 0x40)))
         return 0;   // a button, a can on the crate
     int best = 0;
-    float gap = aimHeavy && aimGap > kReach ? kReach : kTouch;
+    float gap = aimHeavy && aimGap > kHeavyReach ? kHeavyReach : kTouch;
     const int hi = (std::min)(m_Game->m_ClientEntityList->GetHighestEntityIndex(), 8191);
     for (int e = 1; e <= hi; ++e)
     {
@@ -310,7 +353,7 @@ int VR::HeavyPropAtHand(int h, bool& at)
     // What it is at, before what it only points at (a supply crate on a big one).
     if (!best && aimHeavy)
     {
-        at = aimGap <= kReach;
+        at = aimGap <= kHeavyReach;
         return aim;
     }
     at = best != 0;
@@ -418,7 +461,7 @@ bool VR::PropTakesSecondHand(int h) const
     box.angles = a;
     box.mins = Of(c.centre - c.size * 0.5f);
     box.maxs = Of(c.centre + c.size * 0.5f);
-    return Gap(HeavyToWorld(room).Origin(), box) <= kReach;
+    return Gap(HeavyToWorld(room).Origin(), box) <= kHeavyReach;
 }
 
 bool VR::HeldPropAtHand(int h, float reach) const
@@ -684,7 +727,7 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
             if (!H.hand[h].on)
                 continue;
             // By how far the hand went since the grip, as the pull: not by its way to the glove. The glove goes to the prop
-            // from up to kReach away, and a barrel gripped from 8 u off slipped at once (user 2026-12-27).
+            // from up to kHeavyReach away, and a barrel gripped from 8 u off slipped at once (user 2026-12-27).
             const float gone = H.drawnOk && HeavyHandRoom(h, room)
                 ? Len(HeavyToWorld(room).Origin() - Mul(H.drawn, PropWeight::Inverse(H.hand[h].from)).Origin()) : 0.f;
             const bool slip = gone > kSlip;
@@ -711,7 +754,7 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
         {
             PropBox box;
             M34 room;
-            if (!ServerPropBox(H.server, box) || !HeavyHandRoom(h, room) || Gap(HeavyToWorld(room).Origin(), box) > kReach)
+            if (!ServerPropBox(H.server, box) || !HeavyHandRoom(h, room) || Gap(HeavyToWorld(room).Origin(), box) > kHeavyReach)
                 continue;   // that hand is at something else
             HeavyGrip(h);
         }
@@ -803,7 +846,7 @@ void VR::HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*))
             {
                 H.refused = carried.index;
                 H.refusals = 0;
-                if (H.phase == kNone && HeavyHandRoom(h, room) && Gap(HeavyToWorld(room).Origin(), box) <= kReach)
+                if (H.phase == kNone && HeavyHandRoom(h, room) && Gap(HeavyToWorld(room).Origin(), box) <= kHeavyReach)
                 {
                     // Its hand is there: it keeps hold of it (kDropping), the prop stays where it is.
                     H.index = carried.index;

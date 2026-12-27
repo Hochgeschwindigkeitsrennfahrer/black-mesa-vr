@@ -1668,6 +1668,18 @@ public:
     void HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*));
     void HeavyPropFrameStart();                 // where a gripped prop is drawn this frame
     int HeavyPropGripped() const;               // entity a hand grips (0 = none), lifted or not
+    // What each hand has now ([0] left). Game: the game's own carry; Mod: the mod's, a second prop or an item; Gun: a lying
+    // gun held to unload it; Grip: a side of a prop for both hands, or the second hand on the game's.
+    struct InHands
+    {
+        enum class By { Nothing, Game, Mod, Gun, Grip };
+        int index[2] = {};
+        By by[2] = {};
+        bool Full(int h) const { return by[h] != By::Nothing; }
+        bool Has(int entity) const { return entity > 0 && (index[0] == entity || index[1] == entity); }
+        int IndexOf(By b) const { return by[0] == b ? index[0] : by[1] == b ? index[1] : 0; }
+    };
+    InHands HandsNow() const;
     bool HeavyPropInHand(bool physLeft) const;
     // Gripped by the other hand only, not lifted: for this one and its weapon a prop like those lying around.
     bool HeavyPropSolidFor(bool physLeft) const;
@@ -2755,7 +2767,13 @@ public:
     static bool KitBox(void* serverEnt, PropBox& box);   // a health kit's own pose and box (its entity's say nothing)
     static bool ServerPropBox(void* serverEnt, PropBox& out);   // false: no physics prop (or a thrown grenade)
     bool IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const;
-    bool CarryPropInReach(int h, int index, const Vector& hand, bool lit) const;
+    // What a hand can do with a prop, for the highlight, the grip, the trigger and the hints alike.
+    // Unread: no box or mass to go by, the game decides.
+    enum class PropHands { None, Unread, One, Both };
+    PropHands PropHandsFor(int index, PropBox& box) const;
+    // Whether hand h takes it now, from where it is.
+    enum class PropAsk { Lit, StaysLit, Grip, Second };   // the highlight; one already lit; the grip; a second prop
+    bool HandTakesProp(int h, int index, PropAsk ask) const;
     static constexpr int kUseCapsCarry = 0x10;
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but

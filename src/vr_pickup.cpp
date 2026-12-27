@@ -633,9 +633,7 @@ void VR::UpdatePickupTargets(const Vector& body)
     QAngle ang[2]{};
     bool valid[2]{};
     bool eligible[2]{};
-    const int second = SecondPropHand();   // that hand is full too
-    bool gunLeft = false;
-    const int heldGun = HeldGun(gunLeft), gunHand = !heldGun ? -1 : gunLeft ? 0 : 1;
+    const InHands hands = HandsNow();
     bool carryFor[2]{};
     bool carryOk = !CarriedPropClientEntity();   // nothing carried: a prop may be lit
     const bool base = bmvr::PickupGrabOn() && m_IsVREnabled && m_ControllerPoseValid && m_Game
@@ -678,12 +676,12 @@ void VR::UpdatePickupTargets(const Vector& body)
         m_PickupLeftIndex = 0;
     int target[2]{}, refused[2]{};
     bool carry[2]{};
-    const int inHand[2] = { HeavyProps::CarriedNow().index, HeavyProps::SecondNow().index };
     float nearness[2]{};
     for (int s = 0; s < 2; ++s)
     {
-        if (!eligible[s] || flying[s] || second == ((s == 0) != bmvr::g_LeftHanded ? 0 : 1)
-            || gunHand == ((s == 0) != bmvr::g_LeftHanded ? 0 : 1))
+        const int hand = (s == 0) != bmvr::g_LeftHanded ? 0 : 1;
+        // (The hand with the game's prop: `eligible`.)
+        if (!eligible[s] || flying[s] || hands.by[hand] == InHands::By::Mod || hands.by[hand] == InHands::By::Gun)
             continue;
         Vector f{};
         QAngle::AngleVectors(ang[s], &f, nullptr, nullptr);
@@ -699,7 +697,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         int nb = 0;
         for (const PickupCand& c : m_PickupCands)
         {
-            if ((c.carry && !carryFor[s]) || c.index == heldGun)
+            if ((c.carry && !carryFor[s]) || c.index == hands.IndexOf(InHands::By::Gun))
                 continue;
             if (c.index == suppressIndex && now - suppressMs < kSuppressMs)
                 continue;   // just taken with Use
@@ -739,7 +737,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         {
             const PickupCand& c = *best[i].c;
             // Only what a press takes from here: a barrel for both hands lit from afar and was refused (user 2026-12-26).
-            if (c.carry && !CarryPropInReach((s == 0) != bmvr::g_LeftHanded ? 0 : 1, c.index, pos[s], c.index == prev))
+            if (c.carry && !HandTakesProp(hand, c.index, c.index == prev ? PropAsk::StaysLit : PropAsk::Lit))
                 continue;
             ++seen;
             PropBox box;
@@ -758,7 +756,7 @@ void VR::UpdatePickupTargets(const Vector& body)
                     continue;
                 if (!map || c.index == m_PickupLeftIndex || ItemWaitsForHand(c.index) || !PickupWouldTake(c.server, FindField(map, "m_pfnTouch", kFieldFunction)))
                 {
-                    if (!refused[s] && map && c.index != inHand[0] && c.index != inHand[1])
+                    if (!refused[s] && map && !hands.Has(c.index))
                     {
                         refused[s] = c.index;
                         nearness[s] = std::clamp(1.f - std::max(best[i].dist - c.radius, 0.f) / reach, 0.f, 1.f);
@@ -794,7 +792,7 @@ void VR::UpdatePickupTargets(const Vector& body)
     // moving. It stays the target, so it can be caught.
     static int s_held[4] = {};
     static DWORD s_heldMs[4] = {};
-    const int holds[4] = { HeavyProps::CarriedNow().index, HeavyProps::SecondNow().index, HeavyPropGripped(), heldGun };
+    const int holds[4] = { hands.IndexOf(InHands::By::Game), hands.IndexOf(InHands::By::Mod), HeavyPropGripped(), hands.IndexOf(InHands::By::Gun) };
     for (int i = 0; i < 4; ++i)
         if (holds[i])
         {
@@ -885,8 +883,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         g.carry = carry[s];
         g.refused = !target[s] && shown == refused[s];
         PropBox box;
-        PropWeight::What what;
-        g.bothHands = g.carry && bmvr::g_HeavyPropsTwoHands && IsHeavyProp(shown, box, what);
+        g.bothHands = g.carry && PropHandsFor(shown, box) == PropHands::Both;
         if (static int s_logged = 0, s_logs = 0; g.bothHands && shown != s_logged && s_logs < 40)
         {
             s_logged = shown;
@@ -1167,8 +1164,7 @@ bool VR::StashOnUsePress(int h)
     int index = m_PickupTarget[s].load(std::memory_order_acquire);
     // With both hands at it, it is lit for the off hand only. The hand that presses gets it: it flew to the other one and
     // was used at once, never brought to the chest (user 2026-12-26).
-    bool gunLeft = false;
-    if (!index && (s == 0 || m_EmptyHands || !m_HasHeldWeapon) && !HandHoldsProp(h == 0) && !(HeldGun(gunLeft) && gunLeft == (h == 0)))
+    if (!index && (s == 0 || m_EmptyHands || !m_HasHeldWeapon) && !HandsNow().Full(h))
     {
         s = 1 - s;
         index = m_PickupTarget[s].load(std::memory_order_acquire);
