@@ -677,7 +677,7 @@ void VR::UpdatePickupTargets(const Vector& body)
     const uint32_t needs = player && m_PickupLeftIndex ? PlayerNeeds(player) + m_MagOutGun.load(std::memory_order_relaxed) : 0;
     if (player && m_PickupLeftIndex && needs != m_PickupLeftPlayer)
         m_PickupLeftIndex = 0;
-    int target[2]{}, refused[2]{};
+    int target[2]{}, refused[2]{}, tooFar[2]{};
     bool carry[2]{};
     float nearness[2]{};
     for (int s = 0; s < 2; ++s)
@@ -708,7 +708,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             // The one already lit stays lit a little past the edge of the reach
             // and the cone (user 2026-12-13: at the edge it went off and on,
             // fading in each time: it pulsed).
-            const bool lit = c.index == prev || (!prev && c.index == m_PickupRefused[s]);
+            const bool lit = c.index == prev || (!prev && (c.index == m_PickupRefused[s] || c.index == m_PickupTooFar[s].load(std::memory_order_relaxed)));
             const Vector d = c.centre - pos[s];
             const float dist = d.Length();
             if (dist > ((c.carry ? kCarryReach : reach) + c.radius) * (lit ? kKeepLit : 1.f))
@@ -720,7 +720,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             if (!touch && (along < 0.f || perp > allowed))
                 continue;
             float score = touch ? dist * 0.01f : perp / allowed + dist / reach * 0.5f;
-            if (c.index == prev)
+            if (c.index == prev || (!prev && c.index == m_PickupTooFar[s].load(std::memory_order_relaxed)))
                 score *= 0.7f;   // keep the item already lit against a neighbour
             const Scored sc{ &c, score, dist };
             if (nb < 8)
@@ -739,14 +739,22 @@ void VR::UpdatePickupTargets(const Vector& body)
         {
             const PickupCand& c = *best[i].c;
             // Only what a press takes from here: a barrel for both hands lit from afar and was refused (user 2026-12-26).
-            if (c.carry && !HandTakesProp(hand, c.index, c.index == prev ? PropAsk::StaysLit : PropAsk::Lit))
+            // ... but shown, dashed, when nothing else can be taken there: the press seemed to do nothing (user 2026-12-27).
+            PropBox box;
+            const bool far_ = c.carry && !HandTakesProp(hand, c.index, c.index == prev ? PropAsk::StaysLit : PropAsk::Lit);
+            if (far_ && (tooFar[s] || HeavyProps::CarriedNow().index || (c.index == HeavyPropGripped() && HeavyPropInHand(hand == 0))
+                || PropHandsFor(c.index, box) != PropHands::Both))
                 continue;
             ++seen;
-            PropBox box;
             const bool boxed = ServerPropBox(c.server, box);
             if (!Sees(m_Game, sight, c.centre, boxed ? &box : nullptr, c.centre, c.radius)
                 && !(boxed && Sees(m_Game, sight, AimedPoint(box, pos[s], f, c.centre), &box, c.centre, c.radius)))
                 continue;
+            if (far_)
+            {
+                tooFar[s] = c.index;
+                continue;
+            }
             if (!c.carry)
             {
                 const void* map = DataMapOf(c.server);
@@ -779,6 +787,16 @@ void VR::UpdatePickupTargets(const Vector& body)
             refused[s] = 0;
     if (refused[0] == refused[1])
         refused[1] = 0;
+    for (int s = 0; s < 2; ++s)
+    {
+        if (target[s] || refused[s])
+            tooFar[s] = 0;
+        m_PickupTooFar[s].store(tooFar[s], std::memory_order_relaxed);
+    }
+    // Drawn once, and whole when the other hand is at it.
+    for (int s = 0; s < 2; ++s)
+        if (tooFar[s] == target[1 - s] || (s == 1 && tooFar[1] == tooFar[0]))
+            tooFar[s] = 0;
     for (int s = 0; s < 2; ++s)
         if (static int s_logs = 0; refused[s] != std::exchange(m_PickupRefused[s], refused[s]) && refused[s] && s_logs++ < 40)
         {
@@ -828,8 +846,8 @@ void VR::UpdatePickupTargets(const Vector& body)
         }
         if (s == 1 && same)
             continue;
-        const int shown = target[s] ? target[s] : flying[s] ? flying[s] : refused[s];
-        if (!shown || (!target[s] && shown != refused[s] && m_PickupFlight[s].state != PickupFlight::kOut))
+        const int shown = target[s] ? target[s] : flying[s] ? flying[s] : refused[s] ? refused[s] : tooFar[s];
+        if (!shown || (!target[s] && shown != refused[s] && shown != tooFar[s] && m_PickupFlight[s].state != PickupFlight::kOut))
             continue;
         hide[s] = shown != flying[s] && trails(s, shown);
         if (hide[s])
@@ -866,7 +884,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             std::memcpy(g.bone, s_bones, sizeof(g.bone));
             g.bones = PickupGlow::kBones;
         }
-        if (!target[s] && shown != refused[s])
+        if (!target[s] && shown != refused[s] && shown != tooFar[s])
         {
             // On its way: the glow goes with it.
             const float* mv = m_PickupFlight[s].move;
@@ -887,7 +905,11 @@ void VR::UpdatePickupTargets(const Vector& body)
         g.active = true;
         g.index = shown;
         g.nearness = nearness[s];
-        g.carry = carry[s];
+        g.tooFar = !target[s] && shown == tooFar[s];
+        g.centre[0] = c->centre.x;
+        g.centre[1] = c->centre.y;
+        g.centre[2] = c->centre.z;
+        g.carry = carry[s] || g.tooFar;
         g.refused = !target[s] && shown == refused[s];
         PropBox box;
         g.bothHands = g.carry && PropHandsFor(shown, box) == PropHands::Both;

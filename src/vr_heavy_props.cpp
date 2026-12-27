@@ -344,6 +344,7 @@ int VR::HeavyPropAtHand(int h, bool& at)
     if (!aim)
         aim = HandAimEntityIndex(h == 0, nullptr);
     const bool aimHeavy = aim && IsHeavyProp(aim, box, what);
+    int farAim = 0;
     const float aimGap = aimHeavy ? Gap(hand, box) : 0.f;
     if (aimHeavy && aimGap <= kTouch)
     {
@@ -353,6 +354,10 @@ int VR::HeavyPropAtHand(int h, bool& at)
     int caps = 0;
     if (aim && !aimHeavy && ServerUseCaps(m_Game->ServerEntityByIndex(aim), caps) && (caps & (0x10 | 0x20 | 0x40)))
         return 0;   // a button, a can on the crate
+    // Outlined with dashes and not hit by the aim line itself: that one is meant, the press gets its hint.
+    if (!aimHeavy)
+        if (const int far_ = m_PickupTooFar[(h == 0) != bmvr::g_LeftHanded ? 0 : 1].load(std::memory_order_relaxed); far_ && IsHeavyProp(far_, box, what))
+            farAim = far_;
     int best = 0;
     float gap = aimHeavy && aimGap > kHeavyReach ? kHeavyReach : kTouch;
     const int hi = (std::min)(m_Game->m_ClientEntityList->GetHighestEntityIndex(), 8191);
@@ -375,6 +380,8 @@ int VR::HeavyPropAtHand(int h, bool& at)
         at = aimGap <= kHeavyReach;
         return aim;
     }
+    if (!best && farAim)
+        return farAim;
     at = best != 0;
     return best;
 }
@@ -452,12 +459,12 @@ void VR::HeavyLetGo(int h, bool mute)
     g.mute = g.mute || mute;
 }
 
-void VR::HeavyHint(int h, bool miss)
+void VR::HeavyHint(int h, bool miss, bool tooFar)
 {
     if (miss)
         Buzz(bmvr::haptics::Ev::PickupMiss, Role(h));
     ShowUsageHint(UsageHint::BothHands, "TOO HEAVY FOR ONE HAND", 2,
-        GunInHand() ? "PUT THE WEAPON AWAY, USE BOTH HANDS" : "GRIP IT WITH BOTH HANDS");
+        GunInHand() ? "PUT THE WEAPON AWAY, USE BOTH HANDS" : tooFar ? "MOVE CLOSER, GRIP IT WITH BOTH HANDS" : "GRIP IT WITH BOTH HANDS");
 }
 
 bool VR::CarryLeavesAimToGun() const { return GunInHand() && CarriedNow().index != 0; }
@@ -778,7 +785,7 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
             {
                 // Only pointed at, or the other hand is full.
                 H.hand[h].mute = true;
-                HeavyHint(h);
+                HeavyHint(h, true, !at && !carried.index);
                 if (g_Logs++ < kLogs)
                     Game::logMsg("Heavy prop: entity %d %s (%s hand)", index, carried.index ? "wanted while something is carried" : "is out of the hand's reach", Name(h));
                 continue;

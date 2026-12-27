@@ -1687,7 +1687,7 @@ public:
     void UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& leftUse, bool& rightUse);
     void PropBackToOneHand(int keep);
     void HeavyLetGo(int h, bool mute);
-    void HeavyHint(int h, bool miss = true);
+    void HeavyHint(int h, bool miss = true, bool tooFar = false);
     // That hand holds a prop, or its side of a heavy one.
     bool HandHoldsProp(bool physLeft) const { return CarryPropInHand(physLeft); }
     // The grip takes what the hand is at, as the trigger does (vr_second_prop.cpp). Physical hands, [0] left.
@@ -2610,6 +2610,8 @@ public:
         bool carry = false;         // a carriable prop (drawn still), not an item (pulses)
         bool refused = false;       // an item the player has no room or need for now: red (user 2026-12-26: dark looked like a bug)
         bool bothHands = false;     // a prop that is lifted with both hands: orange (user 2026-12-27)
+        bool tooFar = false;        // ... the hand has to get to it first: dashed (user 2026-12-27)
+        float centre[3]{};
         DWORD sinceMs = 0;          // lit since (fade in)
         DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
     };
@@ -2711,6 +2713,7 @@ public:
     mutable std::mutex m_PickupMutex;
     PickupGlow m_PickupGlow[2];             // [0] off hand, [1] gun hand; under m_PickupMutex
     int m_PickupRefused[2]{};               // pointed at, cannot be taken now; no target
+    std::atomic<int> m_PickupTooFar[2]{};   // a prop for both hands pointed at from too far away; no target
     std::atomic<int> m_PickupTarget[2]{};   // entity index per hand ([0] off, [1] gun hand)
     std::atomic<bool> m_PickupTargetCarry[2]{};   // that target is a carriable prop
     // Taken with Use: that one is not lit again for a moment and its glow ends
