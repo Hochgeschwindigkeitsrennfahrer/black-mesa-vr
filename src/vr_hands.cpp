@@ -12,6 +12,7 @@
 #include "vr_mag_palm.h"
 #include "vr_mag_reload.h"
 #include "vr_grip_approach.h"
+#include "vr_handle_approach.h"
 #include "vr_engine_offhand.h"
 #include "vr_finger_fit.h"
 #include "vr_prop_grip_game.h"
@@ -2991,6 +2992,14 @@ bool BmVrGloves::DrawForEye(
                     gmanThumb *= 1.f - point;
                     straightMiddle *= 1.f - point;
                 }
+            }
+            // Near a door handle, lever, valve or rung: the fingers partly round it already (vr_handle_approach.h).
+            if (g_Game && g_Game->m_VR)
+            {
+                const float bend = HandleApproach::Bend(physLeft ? 0 : 1, g_Game->m_VR->OverlaySeconds());
+                if (bend > 0.f && bmvr::g_GripApproach && !rungGrip && !bagGrip && !gripCurl && !g_Game->m_VR->CarryPropInHand(physLeft))
+                    for (float& curl : summary.flFingerCurl)
+                        curl = HandleApproach::Bent(curl, bmvr::g_LadderGripCurl, bend * (1.f - g_Game->m_VR->ButtonPointAmount(physLeft)));
             }
             const int clipId = (rightHand || rungGrip) ? ClipHandPose::kNone : MagReload::WantedClipHandPose();
             if (clipId >= 0 && clipId < ClipHandPose::kAll)

@@ -47,6 +47,7 @@ extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "bmvr_glowtrace.h"
 #include "vr_glow_smooth.h"
 #include "vr_grip_approach.h"
+#include "vr_handle_approach.h"
 #include "vr_pin_ring.h"
 #include "vr_tripmine_hold.h"
 #include "vr_satchel_release.h"
@@ -18774,6 +18775,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         // Keep the touch flags fresh-false when the step does not run.
         m_VR->m_LadderTouch[0].store(false, std::memory_order_release);
         m_VR->m_LadderTouch[1].store(false, std::memory_order_release);
+        HandleApproach::g_Rung[0].store(0.f, std::memory_order_relaxed);
+        HandleApproach::g_Rung[1].store(0.f, std::memory_order_relaxed);
     }
     // Hands only (LaddersBy 0): no stick mount
     // assist and no stick climbing; walking into a ladder does not mount it

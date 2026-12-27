@@ -27,6 +27,7 @@
 #include "vr_prop_smash.h"
 #include "vr_ladder_rungs.h"
 #include "vr_finger_fit.h"
+#include "vr_handle_approach.h"
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
 #include "vr_mag_reload.h"
@@ -5497,6 +5498,8 @@ void VR::PhysicalValveStep()
         m_ValveTouch[1].store(false, std::memory_order_release);
         m_HandleTrigger[0].store(false, std::memory_order_release);
         m_HandleTrigger[1].store(false, std::memory_order_release);
+        HandleApproach::g_Handle[0].store(0.f, std::memory_order_relaxed);
+        HandleApproach::g_Handle[1].store(0.f, std::memory_order_relaxed);
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         g_Shared.held[0] = g_Shared.held[1] = 0;
         g_Shared.pendingIndex = 0;
@@ -5672,6 +5675,26 @@ void VR::PhysicalValveStep()
     auto leverDist = [](const ValveInfo& v, const Vector& hand, float& along) {
         along = v.xen ? std::clamp((hand - v.grip).Dot(v.bar), -kXenGripDown * v.radius, kStickGripIn) : 0.f;
         return (hand - (v.grip + v.bar * along)).Length();
+    };
+    // How far a hand is from where it would hold a door handle, lever, valve or knob (HandleApproach; not mounted guns).
+    auto gripDist = [&](const ValveInfo& v, int h) {
+        float d = 1e9f, along = 0.f;
+        if (v.gun || (v.xen && !bmvr::g_XenLeverGrab))
+            return d;
+        if (v.door)
+            doorNearSide(v, world[h], d);
+        else if (v.tram)
+            d = TramLever::HandDist(h);
+        else if (v.lever)
+            d = leverDist(v, world[h], along);
+        else if (v.radius > 2.f || v.knob)
+        {
+            float radius = 0.f;
+            planeDir(v, world[h], radius, along);
+            const float in = v.knob ? std::max(0.f, radius - v.radius) : radius - v.radius;
+            d = std::hypot(in, std::max(0.f, std::fabs(along) - v.depth));
+        }
+        return d;
     };
     auto touching = [&](const ValveInfo& v, const Vector& hand) {
         if (v.door)
@@ -6089,6 +6112,7 @@ void VR::PhysicalValveStep()
         }
         // Touch / grab.
         bool touch = false;
+        float nearGrip = 0.f;
         const ValveInfo* at = nullptr;
         int gunHandle = -1;
         Vector gunLocal{};
@@ -6097,6 +6121,10 @@ void VR::PhysicalValveStep()
         const bool gunFree = m_OnGun || ((h == gunHand || !blocked || !m_TwoHandActive) && !GrabControllerRecentlyActive());
         if (!pin.valid && valid[h] && !ladder && !HandHoldsProp(h == 0))
         {
+            if (!blocked)
+                for (const ValveInfo& v : infos)
+                    if (!(m_ValvePin[1 - h].valid && m_ValvePin[1 - h].index == v.index && OneHandOnly(v)))
+                        nearGrip = std::max(nearGrip, HandleApproach::Share(gripDist(v, h), HandleApproach::kHandle));
             // The first in reach, but of doors the nearest handle: two locker latches sit 5 u apart (bm_c2a2b).
             float doorDist = 0.f;
             for (const ValveInfo& v : infos)
@@ -6324,6 +6352,7 @@ void VR::PhysicalValveStep()
                         at->lever ? at->grip.x : at->origin.x, at->lever ? at->grip.y : at->origin.y, at->lever ? at->grip.z : at->origin.z);
             }
         }
+        HandleApproach::g_Handle[h].store(pin.valid ? 1.f : nearGrip, std::memory_order_relaxed);   // let go: from bent to open
         m_ValveTouch[h].store(touch || pin.valid, std::memory_order_release);
         if (!pin.valid)
             m_HandleTrigger[h].store(takes, std::memory_order_release);
@@ -6474,7 +6503,7 @@ void VR::PhysicalValveStep()
     float barUp = 0.f;
     int barIndex = 0;
     float barPress = 0.f;
-    bool barNear[2] = { false, false };   // a hand reaching for a bar: the charger's flat hand
+    float barNear[2] = { 0.f, 0.f };   // a hand reaching for a bar: the charger's flat hand, by the distance as at a button
     for (int h = 0; h < kPushPoints; ++h)
         for (const ValveInfo& v : infos)
         {
@@ -6485,8 +6514,9 @@ void VR::PhysicalValveStep()
             const float a = d.Dot(v.hR * -1.f), out = d.Dot(v.hF) * dm.barSide, up = d.Dot(v.hU);
             if (a < dm.barA0 - 2.f || a > dm.barA1 + 2.f || up < dm.barZ0 - 8.f || up > dm.barZ1 + 8.f || out < 0.f)
                 continue;
-            if (h < 2 && out < dm.barOut + 10.f && fabsf(v.doorRel) < 30.f)
-                barNear[h] = true;
+            if (h < 2 && fabsf(v.doorRel) < 30.f)
+                barNear[h] = std::max(barNear[h], bmvr::g_GripApproach ? HandleApproach::Share(out - dm.barOut, HandleApproach::kButton)
+                    : out < dm.barOut + 10.f ? 1.f : 0.f);
             // On the bar itself (+ half a palm): lower, hands at rest pressed it on the way through.
             if (up < dm.barZ0 - 3.f || up > dm.barZ1 + 3.f)
                 continue;
@@ -6571,7 +6601,7 @@ void VR::PhysicalValveStep()
         for (int h = 0; h < 2; ++h)
         {
             float amt = m_DoorBarPalm[h].load(std::memory_order_relaxed);
-            amt = barNear[h] ? std::min(1.f, amt + bdt * 10.f) : std::max(0.f, amt - bdt * 5.f);
+            amt = barNear[h] > amt ? std::min(barNear[h], amt + bdt * 10.f) : std::max(barNear[h], amt - bdt * 5.f);
             m_DoorBarPalm[h].store(amt, std::memory_order_relaxed);
         }
     }
@@ -9719,9 +9749,20 @@ void VR::PhysicalButtonStep()
         if (point)
             m_ButtonFlat[h].store(b->big, std::memory_order_relaxed);   // kept while the pose blends out
         const float palmR = bmvr::g_ButtonPalmRadiusCm * ucm;
-        // Into the pose in ~0.1 s, out in ~0.2 s.
+        // Into the pose by the distance (vr_handle_approach.h), in ~0.1 s at the quickest, out in ~0.2 s. Row off: all of it
+        // from where the hand points on.
         float amt = m_ButtonPoint[h].load(std::memory_order_relaxed);
-        amt = point ? std::min(1.f, amt + dt * 10.f) : std::max(0.f, amt - dt * 5.f);
+        float want = point ? 1.f : 0.f;
+        if (bmvr::g_GripApproach && b)
+        {
+            const float d = nearD[h] < -500.f ? nearD[h] + 1000.f : nearD[h];   // the one pointed at is preferred by 1000
+            want = HandleApproach::Share(d, HandleApproach::kButton);
+            if (!point && amt < 0.05f)
+                m_ButtonFlat[h].store(b->big, std::memory_order_relaxed);
+            else if (m_ButtonFlat[h].load(std::memory_order_relaxed) != b->big)
+                want = 0.f;   // another kind of button is nearer now: out of that pose first
+        }
+        amt = want > amt ? std::min(want, amt + dt * 10.f) : std::max(want, amt - dt * 5.f);
         m_ButtonPoint[h].store(amt, std::memory_order_relaxed);
         if (point && b->hold)
         {
