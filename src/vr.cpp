@@ -2318,7 +2318,7 @@ namespace
     // window) the size can arrive clamped to the RT per axis; that must remap
     // too, or the view only fills part of the RT and the rest keeps an older
     // frame (2026-11-03: the menu lobby showing in bm_c2a2a's water).
-    bool MatchesWindowOnReflectionRt(UINT w, UINT h, UINT rw, UINT rh)
+    bool MatchesWindowOnRt(UINT w, UINT h, UINT rw, UINT rh)
     {
         if (ViewportMatchesWindow(w, h))
             return true;
@@ -2329,6 +2329,16 @@ namespace
         const int ch = static_cast<int>((std::min)(winH, rh));
         return (cw != static_cast<int>(winW) || ch != static_cast<int>(winH))
             && std::abs(static_cast<int>(w) - cw) <= 16 && std::abs(static_cast<int>(h) - ch) <= 16;
+    }
+
+    // The same for the eye. With the eye narrower than the window (1776x1904 on
+    // a 1920x1080 window) the engine clears 1776x1080: missed, the 3D sky's
+    // depth stayed below row 1080 and its ground covered the world there
+    // (issue 52, 2026-12-27). The MC ring holds several eyes: exact window only.
+    bool MatchesWindowOnEye(VR* vr, UINT w, UINT h)
+    {
+        return vr->D3dRt0IsMcRing() ? ViewportMatchesWindow(w, h)
+            : MatchesWindowOnRt(w, h, vr->m_RenderWidth, vr->m_RenderHeight);
     }
 
     void LogReflectionRemap(const char* what, UINT fromW, UINT fromH, UINT toW, UINT toH)
@@ -2692,7 +2702,7 @@ namespace
                     QueryGameClientSize(winW, winH);
                     Game::logMsg("D3D reflection RT %ux%u: viewport %ux%u @%u,%u (window %ux%u, match %d)",
                         rw, rh, pViewport->Width, pViewport->Height, pViewport->X, pViewport->Y,
-                        winW, winH, MatchesWindowOnReflectionRt(pViewport->Width, pViewport->Height, rw, rh) ? 1 : 0);
+                        winW, winH, MatchesWindowOnRt(pViewport->Width, pViewport->Height, rw, rh) ? 1 : 0);
                     ++s_reflVpLog;
                 }
             }
@@ -2759,7 +2769,7 @@ namespace
         else if (use == pViewport && pViewport && vr
             && pViewport->X <= 16 && pViewport->Y <= 16
             && Rt0IsGrownReflection(vr, reflW, reflH)
-            && MatchesWindowOnReflectionRt(pViewport->Width, pViewport->Height, reflW, reflH))
+            && MatchesWindowOnRt(pViewport->Width, pViewport->Height, reflW, reflH))
         {
             vp = *pViewport;
             vp.X = 0;
@@ -2770,7 +2780,7 @@ namespace
             LogReflectionRemap("viewport", pViewport->Width, pViewport->Height, reflW, reflH);
         }
         else if (use == pViewport && pViewport && vr
-            && ViewportMatchesWindow(pViewport->Width, pViewport->Height)
+            && MatchesWindowOnEye(vr, pViewport->Width, pViewport->Height)
             && ShouldExpandWindowVpOnWorldRt(device, vr))
         {
             vp = *pViewport;
@@ -2827,7 +2837,7 @@ namespace
             if (!vr->D3dRt0IsMcRing()
                 && pRect->left <= 16 && pRect->top <= 16
                 && Rt0IsGrownReflection(vr, reflW, reflH)
-                && MatchesWindowOnReflectionRt(w, h, reflW, reflH))
+                && MatchesWindowOnRt(w, h, reflW, reflH))
             {
                 expanded.left = 0;
                 expanded.top = 0;
@@ -2847,7 +2857,7 @@ namespace
                 use = &expanded;
             }
             else if (pRect
-                && ViewportMatchesWindow(w, h)
+                && MatchesWindowOnEye(vr, w, h)
                 && ShouldExpandWindowVpOnWorldRt(device, vr)
                 && ((pRect->left <= 16 && pRect->top <= 16)
                     || vr->McOriginIsRingBand(pRect->left, pRect->top)))
@@ -2902,7 +2912,7 @@ namespace
                 const LONG w = rects[0].x2 - rects[0].x1;
                 const LONG h = rects[0].y2 - rects[0].y1;
                 if (w > 0 && h > 0 && rects[0].x1 <= 16 && rects[0].y1 <= 16
-                    && MatchesWindowOnReflectionRt(static_cast<UINT>(w), static_cast<UINT>(h), reflW, reflH))
+                    && MatchesWindowOnRt(static_cast<UINT>(w), static_cast<UINT>(h), reflW, reflH))
                 {
                     full.x1 = 0;
                     full.y1 = 0;
@@ -2918,7 +2928,7 @@ namespace
         {
             D3DVIEWPORT9 vp{};
             if (g_OrigSetViewport && SUCCEEDED(device->GetViewport(&vp))
-                && ViewportMatchesWindow(vp.Width, vp.Height))
+                && MatchesWindowOnEye(vr, vp.Width, vp.Height))
             {
                 D3DVIEWPORT9 eye = vp;
                 int ex = 0, ey = 0, ew = 0, eh = 0;
@@ -2948,7 +2958,7 @@ namespace
                 const LONG w = rects[0].x2 - rects[0].x1;
                 const LONG h = rects[0].y2 - rects[0].y1;
                 if (w > 0 && h > 0
-                    && ViewportMatchesWindow(static_cast<UINT>(w), static_cast<UINT>(h))
+                    && MatchesWindowOnEye(vr, static_cast<UINT>(w), static_cast<UINT>(h))
                     && ((rects[0].x1 <= 16 && rects[0].y1 <= 16)
                         || vr->McOriginIsRingBand(rects[0].x1, rects[0].y1)))
                 {
