@@ -181,6 +181,14 @@ namespace PropWeight
         return w;
     }
 
+    // Not the whole table: its names are also in a cage ladder's of 1000 kg, a pile of tires', a fuel tank's.
+    float CarryLimit(const char* model, float most)
+    {
+        // chair_office01a: 50 kg in the game (user 2026-12-27, bm_c2a5a: did not light, no way to take it)
+        const bool chair = model && !std::strstr(model, "gibs/") && (std::strstr(model, "chair_office") || std::strstr(model, "office_chair"));
+        return chair ? std::max(most, 60.f) : most;
+    }
+
     bool RoomForTwo(const char* model, const V3& size)
     {
         float d[3] = { size.x, size.y, size.z };

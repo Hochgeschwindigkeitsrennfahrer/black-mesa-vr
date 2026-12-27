@@ -280,7 +280,7 @@ bool VR::IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const
     // The game's pickup limits (CBasePlayer::CanPickupObject): a tram has a use and moves too.
     const float mass = VrPhys::GetMass(box.phys);
     const Vector size = box.maxs - box.mins;
-    if (!(mass > 0.f && mass <= kMaxCarryKg) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize)
+    if (!(mass > 0.f && mass <= PropWeight::CarryLimit(m_Game->GetEntityModelName(client), kMaxCarryKg)) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize)
         return false;
     what = PropWeight::Of(m_Game->GetEntityModelName(client), mass, Of(size));
     return what.hands == 2;
@@ -297,7 +297,8 @@ VR::PropHands VR::PropHandsFor(int index, PropBox& box) const
         return PropHands::Unread;
     const float mass = VrPhys::GetMass(box.phys);
     const Vector size = box.maxs - box.mins;
-    if (mass > kMaxCarryKg || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize || !VrPhys::IsMoveable(box.phys))
+    C_BaseEntity* client = m_Game->GetClientEntity(index);
+    if (mass > PropWeight::CarryLimit(client ? m_Game->GetEntityModelName(client) : nullptr, kMaxCarryKg) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize || !VrPhys::IsMoveable(box.phys))
         return PropHands::None;
     if (!(mass > 0.f))
         return PropHands::Unread;
