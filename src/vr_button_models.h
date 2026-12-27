@@ -83,8 +83,11 @@ namespace bmvr::buttonmodels
         { "desk_console2.mdl", { -2.6f, -1.3f, 6.8f }, { 12.8f, 3.7f, 11.2f }, false, false, {}, 0.f, true },
         // Blue Shift's incident lift (bs_c1m0c): the flat keypad panel (front = -x), 2 u deep.
         { "bs_incident_elevator_console.mdl", { 79.5f, -82.f, -11.f }, { 82.f, -62.f, 10.2f } },
-        // Blue Shift's Xen relay (bs_c4m2a): the big round button in front, as posed once the console is open.
+        // Blue Shift's Xen relay (bs_c4m2a): the big round knob on top, as posed once the console is open, and the red
+        // button on its front, the one the map lights up: slams on it did nothing (user 2026-12-27, the palm 10 u from
+        // the knob every time).
         { "bs_xen_relaysite_controls.mdl", { 19.3f, -2.5f, 18.4f }, { 24.4f, 2.5f, 23.f }, true, false, { 0.f, 0.f, 1.f }, 22.48f },
+        { "bs_xen_relaysite_controls.mdl", { 29.f, -2.2f, 14.3f }, { 32.5f, 2.1f, 18.5f }, true, false, { 1.f, 0.f, 0.f }, 32.5f },
         // Storm drain console, HATCH RELEASE (bm_c2a5b, c2a5c; front = -y): the plate with the red button.
         { "st_drain_bottomconsole.mdl", { 15.6f, -3.3f, -1.6f }, { 21.6f, -1.f, 4.4f }, true, false, { 0.f, -1.f, 0.f }, 2.75f },
         // Xen survey box door (Blue Shift), Hazard Course door button.
@@ -106,6 +109,15 @@ namespace bmvr::buttonmodels
                 if (_strnicmp(path + p, kModels[i].name, n) == 0 && (p == 0 || path[p - 1] == '/' || path[p - 1] == '\\'))
                     return i;
         }
+        return -1;
+    }
+
+    // A model with several buttons has a row for each: Of gives the first, this the next one, or -1.
+    inline int Next(int row)
+    {
+        for (int i = row + 1; i < kCount; ++i)
+            if (std::strcmp(kModels[i].name, kModels[row].name) == 0)
+                return i;
         return -1;
     }
 }

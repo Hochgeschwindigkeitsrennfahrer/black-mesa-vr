@@ -122,6 +122,7 @@ namespace
         bool tram = false;       // a rail tram's speed lever (vr_tram.cpp)
         bool gun = false;        // a mounted gun by its handles (vr_mounted_gun.cpp)
         bool slide = false;      // a handle pushed straight along axis (HandCtl; lever is set too)
+        bool latch = false;      // ... a door's or locker's latch
         float travel = 0.f;      // slide: this far (u) for pos 0..1; twist console: this much wrist (deg)
     };
     // A door held by its handle, as the hand has it: the press, whether the latch is free (it depends on the presses
@@ -679,11 +680,12 @@ namespace
     }
 
     // No room for a second hand: the breakers' crossbar (two clipped its side arms) and twist locks / dials (two hands
-    // in the same spot). User 2026-12-24.
+    // in the same spot). User 2026-12-24. Nor on a door's handle or latch (user 2026-12-27: "things get weird"); the other
+    // hand can still push the leaf, or hold another door.
     bool OneHandOnly(const ValveInfo& v)
     {
         constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
-        return v.knob || (v.lever && !v.door && v.model >= 0 && v.model < n && kLeverModels[v.model].hold.section == FingerFit::kBreakerPlate);
+        return v.knob || v.door || v.latch || (v.lever && !v.door && v.model >= 0 && v.model < n && kLeverModels[v.model].hold.section == FingerFit::kBreakerPlate);
     }
     // The cabinet door prop the maps put next to a faf_lever_handle. Its
     // collision block (.phy) is turned 90 deg against the drawn door, as the
@@ -1649,7 +1651,7 @@ namespace
         { "door_handle.mdl", CtlKind::Latch, { { -3.6f, -4.5f, 0.f }, { -3.6f, -4.5f, 0.f } }, { 0.f, 1.f, 0.f }, "door01_left.mdl",
             { -1.f, 0.f, 0.f }, { 0.f, 0.f, -2.5f }, { FingerFit::kRoundLever } },
         { "insecurity_lockers_001_door.mdl", CtlKind::Latch, { { 0.9f, -32.8f, 0.5f }, { 0.9f, -32.8f, 0.5f } }, { 0.f, 0.f, 1.f },
-            "insecurity_lockers_001_door.mdl", { 1.f, 0.f, 0.f }, { 3.f, 0.f, 0.f }, { FingerFit::kLockerKnob, -0.48f, 0.f, -0.56f } },
+            "insecurity_lockers_001_door.mdl", { 1.f, 0.f, 0.f }, { 3.f, 0.f, 0.f }, { FingerFit::kLockerKnob, -0.06f, 0.f, -0.53f } },
         // Azure Sheep Reborn's own model of that name, turned a quarter: the entry whose latch is at the button counts.
         { "insecurity_lockers_001_door.mdl", CtlKind::Latch, { { -35.f, -0.6f, -1.f }, { -35.f, -0.6f, -1.f } }, { 0.f, 0.f, 1.f },
             "insecurity_lockers_001_door.mdl", { 0.f, -1.f, 0.f }, { 0.f, -3.f, 0.f } },
@@ -4566,6 +4568,7 @@ void VR::PhysicalValveServerTick(void* player)
             {
                 vi.lever = true;
                 vi.slide = c.kind != CtlKind::Grab;
+                vi.latch = c.kind == CtlKind::Latch;
                 vi.axis = vi.slide ? way : Vector(0.f, 0.f, 1.f);
                 VectorNormalize(vi.axis);
                 vi.travel = range;
@@ -4580,7 +4583,10 @@ void VR::PhysicalValveServerTick(void* player)
                 {
                     const Vector g0 = r.Point(m.grip[0]), g1 = r.Point(m.grip[1]);
                     const bool far1 = (g1 - playerPos).LengthSqr() < (g0 - playerPos).LengthSqr();
-                    vi.grip = (far1 ? g1 : g0) + way * c.f;
+                    // The locker's dial does not come along: the hand stays on it, the pull still counts (user 2026-12-27:
+                    // a gap between hand and locker).
+                    const bool stays = m.hold.section == FingerFit::kLockerKnob;
+                    vi.grip = (far1 ? g1 : g0) + (stays ? Vector(0.f, 0.f, 0.f) : way * c.f);
                     if (!far1 && (g1 - g0).LengthSqr() > 1.f)
                         out = out * -1.f;
                 }
@@ -8530,7 +8536,8 @@ namespace
         {
             ButtonModelProp p;
             if (ReadButtonModelProp(game, i, p))
-                out.push_back(p);
+                for (; p.model >= 0; p.model = bmvr::buttonmodels::Next(p.model))
+                    out.push_back(p);
         }
         std::vector<bmvr::staticprops::ButtonProp> statics;
         bmvr::staticprops::ButtonProps(statics);
@@ -9241,8 +9248,10 @@ void VR::PhysicalButtonServerTick(void* player)
     {
         ButtonInfo btn, box;
         ButtonModelProp at = z.at;
-        if (!ReadButtonAnySize(m_Game, z.button, btn) || (at.prop && (!ReadButtonModelProp(m_Game, at.prop, at) || at.model != z.at.model)))
+        if (!ReadButtonAnySize(m_Game, z.button, btn) || (at.prop && (!ReadButtonModelProp(m_Game, at.prop, at)
+            || std::strcmp(bmvr::buttonmodels::kModels[at.model].name, bmvr::buttonmodels::kModels[z.at.model].name) != 0)))
             continue;
+        at.model = z.at.model;   // the row of this zone, not the model's first
         SetModelBox(box, at);
         if (ButtonDistance(box, playerPos) >= kButtonNearHu)
             continue;

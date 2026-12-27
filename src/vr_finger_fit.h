@@ -94,8 +94,8 @@ namespace FingerFit
             { 8, { { -0.8f, 0.f }, { -0.57f, -0.57f }, { 0.f, -0.8f }, { 0.57f, -0.57f }, { 0.8f, 0.f }, { 0.57f, 0.57f }, { 0.f, 0.8f }, { -0.57f, 0.57f } }, -0.75f, 0.75f },
             // bs_xen_survey_mountconsole: the lever's bar, close above the panel (AddStand).
             { 8, { { -0.48f, 0.f }, { -0.34f, -0.34f }, { 0.f, -0.48f }, { 0.34f, -0.34f }, { 0.48f, 0.f }, { 0.34f, 0.34f }, { 0.f, 0.48f }, { -0.34f, 0.34f } }, -2.9f, 2.9f },
-            // insecurity_lockers_001_door (Blue Shift): the lock's knob (ex = out of the door), the door behind it (AddStand).
-            { 6, { { -0.35f, -1.06f }, { 0.f, -0.66f }, { 0.42f, -0.62f }, { 0.42f, 0.62f }, { 0.f, 0.66f }, { -0.35f, 1.06f } }, -0.65f, 0.65f },
+            // insecurity_lockers_001_door (Blue Shift): the lock's round dial on its plate, cut through its middle (ex 0 = its face).
+            { 8, { { -3.f, -5.f }, { -0.63f, -5.f }, { -0.63f, -0.64f }, { 0.f, -0.62f }, { 0.f, 0.62f }, { -0.63f, 0.64f }, { -0.63f, 5.f }, { -3.f, 5.f } }, -0.62f, 0.62f },
             // props_office/door_handle: a round lever, its leg to the door at one end (ex = out of the door).
             { 8, { { -0.43f, 0.f }, { -0.3f, -0.3f }, { 0.f, -0.44f }, { 0.3f, -0.3f }, { 0.43f, 0.f }, { 0.3f, 0.3f }, { 0.f, 0.44f }, { -0.3f, 0.3f } }, -3.f, 4.5f },
             // Hinged leaves of On A Rail and Gordon's locker (ex = out of the door, ez = up), from their meshes.
@@ -239,7 +239,6 @@ namespace FingerFit
             h.wallX = 1.f;
             break;
         }
-        case kLockerKnob: h.wall = 0.24f; h.wallX = 1.f; break;
         case kFridgeBar:
             h.wall = 1.9f;
             h.wallX = 1.f;
@@ -564,7 +563,7 @@ namespace FingerFit
     }
 
     // Too close to what is behind it for a fist: thumb and fingertips either side (Dial).
-    inline bool Pinched(int section) { return section == kDial || section == kPanelBar || section == kLockerKnob; }
+    inline bool Pinched(int section) { return section == kDial || section == kPanelBar; }
 
     // A dial knob: thumb and fingertips either side of its ridge, on the dial. One pose (found offline
     // 2026-12-23 for the left glove, at most 2 mm into the knob), in the dial's axes; sign: which way along
@@ -617,6 +616,7 @@ namespace FingerFit
         case kLockerLatch: return { kLatchGrips, static_cast<int>(std::size(kLatchGrips)) };
         case kLockerPlate: return { kPlateGrips, static_cast<int>(std::size(kPlateGrips)) };
         case kLockerDial: return { kDialGrips, static_cast<int>(std::size(kDialGrips)) };
+        case kLockerKnob: return { kLockerKnobGrips, static_cast<int>(std::size(kLockerKnobGrips)) };
         case kFlatKnob: return { kFlatKnobGrips, static_cast<int>(std::size(kFlatKnobGrips)) };
         default: return {};
         }
