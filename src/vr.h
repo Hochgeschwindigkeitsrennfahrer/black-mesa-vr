@@ -1896,6 +1896,8 @@ public:
     int HandAimEntityIndex(bool left, C_BaseEntity** outEnt);
     // Ticks the hand on a health/HEV charger while it actually charges (CreateMove).
     void UpdateChargerHaptics();
+    void UpdateHeartbeat();          // vr_heartbeat.h
+    float HeartGlow() const;
     // Alt-fire while carrying a prop: the game's throw (fire press) is due.
     void UpdateMountedGun();
     bool HandAtMountedGun(int hand);

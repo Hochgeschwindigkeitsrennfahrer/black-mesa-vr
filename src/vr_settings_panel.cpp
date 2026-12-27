@@ -554,8 +554,11 @@ namespace
             // Health, armor, air and hazards at the end of the off hand's wrist; the ammo at the gun hand's,
             // not beside the gun (user 2026-12-25). On through HUD style "Wrists"; these three are developer rows (IsDevRow).
             { "HUD inside the wrists", RowKind::Toggle, "VrWristHud", &bmvr::g_VrWristHud, nullptr, 0, 0, 0, nullptr },
-            { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 4.f, "Oval|Arcs|Arcs: double|Arcs: blocks|Numbers only" },
+            { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 1.f, "Arcs|Arcs: armor plates" },
+            { "Wrist HUD: round arcs", RowKind::Toggle, "VrWristHudRound", &bmvr::g_VrWristHudRound, nullptr, 0, 0, 0, nullptr },
+            { "Wrist HUD: tighter round arcs", RowKind::Toggle, "VrWristHudSnug", &bmvr::g_VrWristHudSnug, nullptr, 0, 0, 0, nullptr },
             { "Wrist HUD numbers stay level", RowKind::Toggle, "VrWristHudLevel", &bmvr::g_VrWristHudLevel, nullptr, 0, 0, 0, nullptr },
+            { "Wrist HUD arcs stay level", RowKind::Toggle, "VrWristHudArcsLevel", &bmvr::g_VrWristHudArcsLevel, nullptr, 0, 0, 0, nullptr },
             // Health HUD placement presets (rows Up..Roll below): On top / Back of hand / Palm.
             { "Health HUD placement", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudspot" },
             { "Health HUD size", RowKind::Number, "HandHudSize", nullptr, &bmvr::g_HandHudSize, 0.25f, 1.f, 6.f, "%.2f" },
@@ -566,6 +569,7 @@ namespace
             { "Leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
             { "Red edges when hit", RowKind::Toggle, "DamageFlash", &bmvr::g_DamageFlash, nullptr, 0, 0, 0, nullptr },
             { "Hit flash strength", RowKind::Number, "DamageFlashStrength", nullptr, &bmvr::g_DamageFlashStrength, 0.1f, 0.1f, 1.f, "%.1f" },
+            { "Low health vibration", RowKind::Toggle, "LowHealthHaptic", &bmvr::g_LowHealthHaptic, nullptr, 0, 0, 0, nullptr },
             // Hands and the weapon menu (user 2026-11-19 one group with the HUD; split 2026-12-11).
             // The developer rows (size, gun hand, roll) only show with "Show developer rows";
             // the tab reset covers them.
@@ -1372,7 +1376,7 @@ namespace
             "PickupStash", "StashFloorMag",   // experiment (user 2026-12-26)
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
-            "VrWristHud", "VrWristHudLook", "VrWristHudLevel",   // players: HUD style "Wrists" (user 2026-12-26)
+            "VrWristHud", "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel",   // players: HUD style "Wrists" (user 2026-12-26)
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
@@ -3209,8 +3213,9 @@ namespace
             return !g_DamageFlash;
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "AmmoHudLayout", "AmmoHudScale", "HudLeadingZeros", "VrWristHud", "hudspot" }))
             return !g_HandHud || (g_VrWristHud && is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "hudspot" }));
-        if (is({ "VrWristHudLook", "VrWristHudLevel" }))
-            return !g_HandHud || !g_VrWristHud;
+        if (is({ "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel" }))
+            return !g_HandHud || !g_VrWristHud || (g_IsBlueShift && is({ "VrWristHudLook", "VrWristHudRound", "VrWristHudArcsLevel" }))   // no arcs there
+                || (!g_VrWristHudLevel && is({ "VrWristHudArcsLevel" })) || (!g_VrWristHudRound && is({ "VrWristHudSnug" }));
         if (is({ "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagSlideIn", "MagCaptureEasy",
                 "CrossbowLeftHandle", "ActionGrabAnyTime", "FastFireAfterReload", "ShotgunSlamFire" }))
             return !g_PhysicalWeapons;

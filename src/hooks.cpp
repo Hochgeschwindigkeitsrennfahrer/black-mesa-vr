@@ -19372,6 +19372,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     {
         m_VR->UpdateFreeHandUseTarget();
         m_VR->UpdateChargerHaptics();
+        m_VR->UpdateHeartbeat();
     }
     const bool vguiAteAttack = (buttonsBeforeOriginal & (IN_ATTACK | IN_ATTACK2)) != 0
         && (cmd->buttons & (IN_ATTACK | IN_ATTACK2)) == 0;

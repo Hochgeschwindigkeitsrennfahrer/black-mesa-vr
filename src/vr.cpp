@@ -19072,6 +19072,9 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         : D3DCOLOR_RGBA(255, 176, 0, 55);
     const D3DCOLOR red = D3DCOLOR_RGBA(255, 48, 32, 240);
     const D3DCOLOR redBack = D3DCOLOR_RGBA(255, 48, 32, 60);
+    const float heart = HeartGlow();   // low health alone pulses with the heart
+    const D3DCOLOR heartRed = D3DCOLOR_RGBA(255, 48, 32, static_cast<int>(240.f * heart));
+    const D3DCOLOR heartBack = D3DCOLOR_RGBA(255, 48, 32, static_cast<int>(60.f * heart));
     const bool rightDominant = !bmvr::g_LeftHanded;
     // Ammo panel orientation: the gun hand, or the two-hand aim (long guns).
     const QAngle gunCtrlAng = rightDominant ? rightAng : leftAng;
@@ -19259,13 +19262,13 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                 float y = pad;
                 const bool low = health <= bmvr::kHudLowHealth;
                 layoutRow(handPanel, pad, y, rowH, cell, health,
-                    low ? red : theme, healthZeros ? (low ? redBack : themeBack) : 0,
+                    low ? heartRed : theme, healthZeros ? (low ? heartBack : themeBack) : 0,
                     bmvr::AcquireHudIcon(device, "hud_health_overlay.vtf"));
                 y += rowH + gap;
                 if (showArmor)
                 {
                     layoutRow(handPanel, pad, y, rowH, cell, armor,
-                        theme, healthZeros ? themeBack : 0,
+                        armor == 0 ? red : theme, healthZeros ? (armor == 0 ? redBack : themeBack) : 0,
                         bmvr::AcquireHudIcon(device, "hud_hev_overlay.vtf"));
                     y += rowH + gap;
                 }
@@ -19328,7 +19331,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             const float smallCell = lowerH / 7.f;
             const bool showClip = clip >= 0 && clip <= 999;
             const int primary = showClip ? clip : reserve;
-            // Nothing left in the gun: the count goes red, as low health does.
+            // What has run out goes red, as low health does.
             if (primary >= 0 && primary <= 999)
                 layoutRow(weaponPanel, pad, pad, primaryH, cell, primary,
                     primary == 0 ? red : theme, ammoZeros ? (primary == 0 ? redBack : themeBack) : 0, ammoIcon,
@@ -19350,12 +19353,12 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
             if (showRes)
             {
                 drawValueIcon(weaponPanel, cursor, y1, smallCell, smallFieldW, lowerH, smallIconS,
-                    reserve, themeDim, ammoZeros ? themeBack : 0, ammoIcon, ammoDigits);
+                    reserve, reserve == 0 ? red : themeDim, ammoZeros ? (reserve == 0 ? redBack : themeBack) : 0, ammoIcon, ammoDigits);
                 cursor += cellW + smallGap * 2.f;
             }
             if (showSec)
                 drawValueIcon(weaponPanel, cursor, y1, smallCell, smallFieldW, lowerH, smallIconS,
-                    secondary, themeDim, 0,
+                    secondary, secondary == 0 ? red : themeDim, 0,
                     bmvr::AcquireHudIcon(device, bmvr::SecondaryAmmoIconVtf(model, nullptr)));
         }
     }

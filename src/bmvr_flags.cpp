@@ -217,8 +217,11 @@ namespace bmvr
     bool g_VrHandsDebugBoxes = false;
     bool g_HandHud = true;
     bool g_VrWristHud = false;
-    float g_VrWristHudLook = 1.f;
+    float g_VrWristHudLook = 0.f;
     bool g_VrWristHudLevel = true;
+    bool g_VrWristHudSnug = false;
+    bool g_VrWristHudRound = false;
+    bool g_VrWristHudArcsLevel = false;
     bool g_DamageFlash = true;
     float g_DamageFlashStrength = 0.6f;
     float g_HandHudSize = 2.5f;
@@ -283,6 +286,7 @@ namespace bmvr
     float g_FlashlightFrom = 0.f;
     float g_LastShotHaptic = 1.f;
     float g_DryFireHaptic = 2.f;
+    bool g_LowHealthHaptic = true;
     float g_LastShotHapticStrength = 1.f;
     float g_DryFireHapticStrength = 0.8f;
     static bool g_FlashlightFromSeen = false;
@@ -1492,8 +1496,14 @@ namespace bmvr
                 g_VrWristHud = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWristHudLevel") == 0)
                 g_VrWristHudLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrWristHudSnug") == 0)
+                g_VrWristHudSnug = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrWristHudRound") == 0)
+                g_VrWristHudRound = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrWristHudArcsLevel") == 0)
+                g_VrWristHudArcsLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWristHudLook") == 0)
-                g_VrWristHudLook = static_cast<float>(std::clamp(atoi(val), 0, 4));
+                g_VrWristHudLook = atoi(val) == 1 ? 1.f : 0.f;
             else if (std::strcmp(n, "DamageFlash") == 0)
                 g_DamageFlash = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "DamageFlashStrength") == 0)
@@ -1743,6 +1753,8 @@ namespace bmvr
                 if (v >= 0 && v <= 2)
                     g_LastShotHaptic = static_cast<float>(v);
             }
+            else if (std::strcmp(n, "LowHealthHaptic") == 0)
+                g_LowHealthHaptic = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "DryFireHaptic") == 0)
             {
                 const int v = atoi(val);
@@ -3630,9 +3642,6 @@ namespace bmvr
         InstallCrashHandler();
         StartWatchdog();
         DetectCampaignSession();
-        // Blue Shift: the arcs cut into the guard's sleeves (user 2026-12-26), numbers only.
-        if (g_IsBlueShift)
-            g_VrWristHudLook = 4.f;
         CapturePanelDefaults();   // before config.txt: the panel saves only values that differ
         ReadUserConfig(ExeDir() + L"\\VR\\config.txt");
         // Old grab-zone switches (user 2026-11-19: one row per zone, Off as a

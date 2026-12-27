@@ -291,6 +291,8 @@ namespace bmvr
     // 2 = a quick "nope" double tick (default). Amplitude = DryFireHapticStrength (0.05-1).
     extern float g_DryFireHaptic;
     extern float g_DryFireHapticStrength;
+    // The heartbeat in both controllers while health is low (LowHealthHaptic, vr_heartbeat.h).
+    extern bool g_LowHealthHaptic;
     extern bool g_HideCrosshair;
     extern bool g_MatchHmdHz;
     extern bool g_DisableViewBob;
@@ -335,7 +337,10 @@ namespace bmvr
     extern bool g_HandHud;
     // ... at the ends of the wrists instead: health at the off hand's, the ammo at the gun hand's with both hands on the gun.
     extern bool g_VrWristHud;
-    extern float g_VrWristHudLook;   // WristLook (vr_wrist_hud.cpp): 0 oval, 1 arcs, 2 double, 3 blocks, 4 numbers only (Blue Shift's default)
+    extern float g_VrWristHudLook;   // 0 both arcs alike, 1 armor / the reserve in plates (vr_wrist_hud.cpp)
+    extern bool g_VrWristHudRound;   // the arcs on a circle, not on the wrist's oval
+    extern bool g_VrWristHudSnug;    // ... a closer one, by the wrist's narrow side
+    extern bool g_VrWristHudArcsLevel;   // the arcs stay level with the numbers (only while those do)
     extern bool g_VrWristHudLevel;   // its numbers stay level when the hand turns; off: fixed to the wrist, the thumb's side up
     // Red flash on the eye edges when health or armor drops; strength = peak alpha.
     extern bool g_DamageFlash;
