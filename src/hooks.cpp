@@ -15136,7 +15136,7 @@ namespace
     // The carried flare's fire, smoke and light follow its "fuse"
     // attachment only in its ClientThink, which ran before the snap this
     // frame: run it again at the hand (offsets.h kC_PropFlare_ClientThink).
-    void RethinkCarriedFlare(C_BaseEntity* ent)
+    bool RethinkCarriedFlare(C_BaseEntity* ent)   // true: a flare, its fire is at the hand now
     {
         static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
         static uintptr_t s_fn = 0;
@@ -15163,7 +15163,7 @@ namespace
                 Game::noteMissingOffset("client C_Prop_Flare::ClientThink (carried flare fire)");
         }
         if (s_state != 1)
-            return;
+            return false;
         using tClientThink = void(__thiscall*)(void*);
         BMVR_TRY
         {
@@ -15173,9 +15173,11 @@ namespace
             {
                 InvalidateBoneCache(ent);   // the attachment from the snapped pose
                 reinterpret_cast<tClientThink>(s_fn)(thinkable);
+                return true;
             }
         }
         __except (EXCEPTION_EXECUTE_HANDLER) {}
+        return false;
     }
 
     void SnapPropInHand(int which, bool frameStart);
@@ -15221,6 +15223,12 @@ namespace
             __except (EXCEPTION_EXECUTE_HANDLER) { was = o; }
             Game::logMsg("Physical carry: entity %d drawn at the hand (%.1f units from the interpolated pose)", index, (o - was).Length());
         }
+        Vector game = o;   // where the game has it: the fire of a flare is there until RethinkCarriedFlare
+        if (frameStart)
+        {
+            BMVR_TRY { game = *reinterpret_cast<const Vector*>(reinterpret_cast<const char*>(ent) + Offsets::kCBaseEntity_AbsOrigin); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { game = o; }
+        }
         const float origin3[3] = { o.x, o.y, o.z };
         const float angles3[3] = { a.x, a.y, a.z };
         CallSetAbsOriginAngles(ent, origin3, angles3);
@@ -15231,7 +15239,8 @@ namespace
             Vector start{};
             bool haveStart = false;
             int frames = 0;
-            float sum = 0.f, max = 0.f;
+            float sum = 0.f, max = 0.f, behind = 0.f;
+            int flares = 0;
             ULONGLONG logMs = 0;
         };
         static Drawn s_drawn[3];
@@ -15241,7 +15250,8 @@ namespace
         {
             d.start = o;
             d.haveStart = true;
-            RethinkCarriedFlare(ent);   // in either hand
+            d.behind = std::max(d.behind, (o - game).Length());
+            d.flares += RethinkCarriedFlare(ent) ? 1 : 0;   // in either hand
             return;
         }
         InvalidateBoneCache(ent);
@@ -15261,8 +15271,8 @@ namespace
             if (d.frames && s_lines < 60)
             {
                 ++s_lines;
-                Game::logMsg("Physical carry: draw, entity %d: frame-start pose vs eye pose avg %.2f max %.2f u over %d frames (bones %s)",
-                    index, d.sum / d.frames, d.max, d.frames, BoneCacheFieldsOk() ? "rebuilt at the eye pose" : "frame-start pose");
+                Game::logMsg("Physical carry: draw, entity %d: frame-start pose vs eye pose avg %.2f max %.2f u over %d frames (bones %s), game's own pose up to %.1f u behind, flare fire moved along %d times",
+                    index, d.sum / d.frames, d.max, d.frames, BoneCacheFieldsOk() ? "rebuilt at the eye pose" : "frame-start pose", d.behind, d.flares);
             }
             d = Drawn{};
             d.logMs = nowMs;
