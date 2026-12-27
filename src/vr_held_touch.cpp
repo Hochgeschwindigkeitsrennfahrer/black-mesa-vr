@@ -6,7 +6,7 @@
 //    too, so the two share the way, and the glove goes along with the prop. A new contact is a blow besides.
 //  - Moved into a hand or a weapon that keeps still, it takes the place they had last frame along (it would be in them
 //    before their next trace, and that starts out clear); from there they are traced back to their controller, up to it.
-// The prop's place is the drawn one, the client's (VR::PhysicalCarryDrawPose). A blow with the crowbar is the game's hit
+// The prop's place is the drawn one, the client's (VR::CarryDrawPoseOf). A blow with the crowbar is the game's hit
 // as well (VR::UpdateCrowbarMelee).
 // A prop in each hand (user 2026-12-25): the two stop at each other by their own meshes (vr_prop_touch.h).
 #include "vr.h"
@@ -165,7 +165,7 @@ PropWeight::Touch HeavyProps::TakeTouch()
 
 bool VR::HeldPropSolidFor(bool physLeft) const
 {
-    return g_Held.client && g_Held.left != physLeft && !HeavyPropInHand(physLeft) && SecondPropHand() < 0;   // a prop in each hand: those stop at each other
+    return g_Held.client && g_Held.left != physLeft && !HeavyPropInHand(physLeft) && !SecondNow().index;   // a prop in each hand: those stop at each other
 }
 
 bool VR::HeldPropTouched() const

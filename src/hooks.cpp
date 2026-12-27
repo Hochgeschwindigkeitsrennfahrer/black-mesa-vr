@@ -2,6 +2,7 @@
 #include "vr_mag_palm.h"
 #include "vr_pulled_mag_fit.h"
 #include "vr_carry_weapon.h"
+#include "vr_pickup_signal.h"
 #include "vr_glock_slide_grips.h"
 #include "vr_crowbar_hand_pose.h"
 #include "vr_357_loader_rounds.h"
@@ -1349,7 +1350,7 @@ namespace
         // flare fire trailed the hand by a frame). Only while carrying.
         bool gunLeft = false;
         if (Hooks::m_VR && Hooks::m_VR->m_IsVREnabled && Hooks::m_VR->IsGameplayEligible()
-            && (Hooks::m_VR->CarriedPropClientEntity() || Hooks::m_VR->SecondPropHand() >= 0 || Hooks::m_VR->HeldGun(gunLeft)))
+            && (Hooks::m_VR->CarriedPropClientEntity() || Hooks::m_VR->HeldGun(gunLeft)))
         {
             static bool s_logged = false;
             if (!s_logged)
@@ -15055,7 +15056,7 @@ namespace
     bool g_CarrySetupPlayerAbsValid = false;
 
     // Physical carry: the held prop drawn at the hand's latest pose
-    // (VR::PhysicalCarryDrawPose), not the last server tick's. frameStart:
+    // (VR::CarryDrawPoseOf), not the last server tick's. frameStart:
     // called before the frame's bone setup (ParticleMgrSimulateHook), which
     // is what the model is drawn with; the per-eye calls move only its origin.
     // C_BaseAnimating bone cache fields (offsets.h), checked once against
@@ -15137,7 +15138,7 @@ namespace
     // The carried flare's fire, smoke and light follow its "fuse"
     // attachment only in its ClientThink, which ran before the snap this
     // frame: run it again at the hand (offsets.h kC_PropFlare_ClientThink).
-    void RethinkCarriedFlare(C_BaseEntity* ent)
+    bool RethinkCarriedFlare(C_BaseEntity* ent)   // true: a flare, its fire is at the hand now
     {
         static int s_state = 0;   // 0 unchecked, 1 ok, -1 off
         static uintptr_t s_fn = 0;
@@ -15164,7 +15165,7 @@ namespace
                 Game::noteMissingOffset("client C_Prop_Flare::ClientThink (carried flare fire)");
         }
         if (s_state != 1)
-            return;
+            return false;
         using tClientThink = void(__thiscall*)(void*);
         BMVR_TRY
         {
@@ -15174,9 +15175,11 @@ namespace
             {
                 InvalidateBoneCache(ent);   // the attachment from the snapped pose
                 reinterpret_cast<tClientThink>(s_fn)(thinkable);
+                return true;
             }
         }
         __except (EXCEPTION_EXECUTE_HANDLER) {}
+        return false;
     }
 
     void SnapPropInHand(int which, bool frameStart);
@@ -15222,53 +15225,59 @@ namespace
             __except (EXCEPTION_EXECUTE_HANDLER) { was = o; }
             Game::logMsg("Physical carry: entity %d drawn at the hand (%.1f units from the interpolated pose)", index, (o - was).Length());
         }
+        Vector game = o;   // where the game has it: the fire of a flare is there until RethinkCarriedFlare
+        if (frameStart)
+        {
+            BMVR_TRY { game = *reinterpret_cast<const Vector*>(reinterpret_cast<const char*>(ent) + Offsets::kCBaseEntity_AbsOrigin); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { game = o; }
+        }
         const float origin3[3] = { o.x, o.y, o.z };
         const float angles3[3] = { a.x, a.y, a.z };
         CallSetAbsOriginAngles(ent, origin3, angles3);
-        if (which)
-        {
-            if (!frameStart)
-                InvalidateBoneCache(ent);
-            return;
-        }
         // Frame-start pose vs this frame's eye pose (log, per 2 s): how far
         // the bones built at frame start were off the drawn gloves.
-        static Vector s_startO{};
-        static bool s_haveStart = false;
-        static int s_frames = 0;
-        static float s_sum = 0.f, s_max = 0.f;
-        static ULONGLONG s_logMs = 0;
+        struct Drawn
+        {
+            Vector start{};
+            bool haveStart = false;
+            int frames = 0;
+            float sum = 0.f, max = 0.f, behind = 0.f;
+            int flares = 0;
+            ULONGLONG logMs = 0;
+        };
+        static Drawn s_drawn[3];
         static int s_lines = 0;
+        Drawn& d = s_drawn[which];
         if (frameStart)
         {
-            s_startO = o;
-            s_haveStart = true;
-            RethinkCarriedFlare(ent);
+            d.start = o;
+            d.haveStart = true;
+            d.behind = std::max(d.behind, (o - game).Length());
+            d.flares += RethinkCarriedFlare(ent) ? 1 : 0;   // in either hand
             return;
         }
         InvalidateBoneCache(ent);
-        if (s_haveStart)
+        if (d.haveStart)
         {
-            s_haveStart = false;
-            const float d = (o - s_startO).Length();
-            ++s_frames;
-            s_sum += d;
-            s_max = std::max(s_max, d);
+            d.haveStart = false;
+            const float off = (o - d.start).Length();
+            ++d.frames;
+            d.sum += off;
+            d.max = std::max(d.max, off);
         }
         const ULONGLONG nowMs = GetTickCount64();
-        if (!s_logMs)
-            s_logMs = nowMs;
-        if (nowMs - s_logMs >= 2000)
+        if (!d.logMs)
+            d.logMs = nowMs;
+        if (nowMs - d.logMs >= 2000)
         {
-            if (s_frames && s_lines < 60)
+            if (d.frames && s_lines < 60)
             {
                 ++s_lines;
-                Game::logMsg("Physical carry: draw, entity %d: frame-start pose vs eye pose avg %.2f max %.2f u over %d frames (bones %s)",
-                    index, s_sum / s_frames, s_max, s_frames, BoneCacheFieldsOk() ? "rebuilt at the eye pose" : "frame-start pose");
+                Game::logMsg("Physical carry: draw, entity %d: frame-start pose vs eye pose avg %.2f max %.2f u over %d frames (bones %s), game's own pose up to %.1f u behind, flare fire moved along %d times",
+                    index, d.sum / d.frames, d.max, d.frames, BoneCacheFieldsOk() ? "rebuilt at the eye pose" : "frame-start pose", d.behind, d.flares);
             }
-            s_logMs = nowMs;
-            s_frames = 0;
-            s_sum = s_max = 0.f;
+            d = Drawn{};
+            d.logMs = nowMs;
         }
     }
 
@@ -18724,9 +18733,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f);
         TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever);
         MountedGun::ServerTick(m_Game, serverPlayer, m_VR->HoldsMountedGun());
-        m_VR->HeavyPropServerTick(serverPlayer, hkPlayerUse.fOriginal);
+        m_VR->HeavyPropServerTick(serverPlayer);
         m_VR->PhysicalCarryServerTick(serverPlayer);
-        m_VR->SecondCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();
         m_VR->PhysicalButtonServerTick(serverPlayer);
         // An item taken by pointing (vr_pickup.cpp): its own touch, on the player.
@@ -19279,11 +19287,6 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             }
         }
     }
-    // Alt-fire while carrying a prop (VR input): the pickup controller's
-    // throw is a fire press; IN_ATTACK2 would drop it instead.
-    // With the weapon left out behind the empty hands it would fire that too: vr_carry_weapon.cpp gives it to the prop.
-    if (m_VR && m_VR->CarryThrowActive())
-        cmd->buttons = (cmd->buttons & ~IN_ATTACK2) | (CarryWeapon::On() ? 0 : IN_ATTACK);
     // Hands-only physical ladders: a Use press near a ladder (left trigger,
     // or the empty right hand) made HL2's LadderMove mount it and pull the
     // player on (user 2026-11-20). Not on a ladder and not during a hand
@@ -19304,19 +19307,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         s_ladderUseLogged = true;
         cmd->buttons &= ~IN_USE;
     }
-    // Holding something (a carried prop) near a ladder, hands-only ladders:
-    // a fresh IN_USE in the usercmd makes LadderMove mount the ladder in
-    // reach (sv_ladder_useonly: any facing counts) and swallow the press,
-    // so the prop stayed in hand and the player was on the ladder, where
-    // the stick climbed (user 2026-12-08). The press goes to the server's
-    // PlayerUse directly (VR::CarryServerUseDrop) and IN_USE stays out of
-    // the usercmd until it is let go (the next tick would be a fresh press).
-    static bool s_prevCmdUse = false;
-    static bool s_carryUseSwallow = false;
-    if (!(cmd->buttons & IN_USE))
-        s_carryUseSwallow = false;
-    if (s_carryUseSwallow)
-        cmd->buttons &= ~IN_USE;
+    // Near a ladder, hands-only ladders: a fresh IN_USE in the usercmd makes LadderMove mount the ladder in reach
+    // (sv_ladder_useonly: any facing counts), where the stick climbed (user 2026-12-08). A press for something the hand holds
+    // never gets here (vr_second_prop.cpp).
     if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::LaddersByHand() && !bmvr::LaddersByStick()
         && !onLadderNow && !m_VR->m_LadderMountActive.load(std::memory_order_relaxed)
         && m_Game->m_EngineTrace && m_VR->m_SetupOrigin.LengthSqr() > 1.f)
@@ -19337,19 +19330,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const float zHi = (std::max)(bottoms[i].z, tops[i].z) + 72.f;
             nearLadder = dx * dx + dy * dy < 120.f * 120.f && origin.z > zLo && origin.z < zHi;
         }
-        void* serverPlayer = nearLadder && !s_prevCmdUse && m_Game->m_EngineClient
-            ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
-        // Use held on from an earlier tick while carrying: not a fresh
-        // press, so no mount; stripping it would make the next tick one.
-        const bool carryHeldUse = nearLadder && s_prevCmdUse
-            && (m_VR->CarriedPropClientEntity() != nullptr || m_VR->GrabControllerRecentlyActive());
-        if (serverPlayer && hkPlayerUse.fOriginal && m_VR->CarryServerUseDrop(serverPlayer, hkPlayerUse.fOriginal, "near a ladder"))
-        {
-            cmd->buttons &= ~IN_USE;
-            s_carryUseSwallow = true;
-            s_ladderUseLogged = true;
-        }
-        else if (nearLadder && !carryHeldUse)
+        if (nearLadder)
         {
             Vector dir{};
             QAngle::AngleVectors(cmd->viewangles, &dir, nullptr, nullptr);
@@ -19405,7 +19386,6 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         }
     }
     applyLadderButtons();
-    s_prevCmdUse = (cmd->buttons & IN_USE) != 0;
     if (m_VR->m_ProcessInputEnabled)
         ApplyStopBrake(m_Game, m_VR, cmd);
 
@@ -24154,6 +24134,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
         &dBmPlayerUse, "server BM PlayerUse", IfMoved::Skip,
         "pointed carry and free-hand Use off");
     CarryWeapon::Install(server);
+    PickupSignal::Install(server);
     // Physical valves / levers without the Use button (ValvesBy / LeversBy 0):
     // their ObjectCaps lose the Use bits (VR::ValveObjectCaps).
     if (server && !hkButtonObjectCaps.pTarget)
@@ -24430,7 +24411,7 @@ int __fastcall Hooks::dBrushDoorObjectCaps(void* ecx, void* edx)
     return VR::ButtonObjectCaps(ecx, VR::DoorObjectCaps(ecx, caps));   // a scanner built as a sliding door (IsDoorScanner)
 }
 
-// Base CBasePlayer::PlayerUse (what CarryServerUseDrop calls directly) and
+// Base CBasePlayer::PlayerUse (the mod's own calls go there directly) and
 // the CBlackMesaPlayer override the game runs (offsets.h): the same wrapper.
 void __fastcall Hooks::dPlayerUse(void* ecx, void* edx)
 {
@@ -24556,15 +24537,7 @@ void __fastcall Hooks::dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle*
         p = *pos;
     if (ang)
         a = *ang;
-    Vector carryPos{};
-    QAngle carryAng{};
-    if (m_VR && pos && ang && m_VR->PhysicalCarryTarget(ecx, carryPos, carryAng))
-    {
-        // Physical carry: the prop's grab pose on the hand (vr_carry.cpp).
-        p = carryPos;
-        a = carryAng;
-    }
-    else if (m_VR && m_VR->UseGrabActive())
+    if (m_VR && m_VR->UseGrabActive())
     {
         // The game's carry radius (prop extent along the view + player hull),
         // read from UpdateObject's frame: the VR hold point keeps the same

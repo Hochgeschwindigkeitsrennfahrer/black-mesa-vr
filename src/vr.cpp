@@ -1,4 +1,5 @@
 #include "vr.h"
+#include "vr_heavy_props.h"
 #include "hevr_gibs.h"
 #include "vr_bm_hands.h"
 #include "vr_engine_offhand.h"
@@ -4010,6 +4011,7 @@ void VR::PollMapFromEngine()
 void VR::OnLevelInit(const char* newmap)
 {
     hevr::deathGibs.reset();
+    CarryNewLevel();
     m_CurrentMapName = newmap ? newmap : "";
     Hooks::ForgetViewmodelStudioHdr();
     g_EyeRtReset = true;   // RTs may be recreated with the map: drop the per-eye copies (SkyWaterPerEye)
@@ -8258,25 +8260,14 @@ void VR::ProcessInput()
         }
         else
             s_detWas = false;
-        // Carried prop (flare, can, crate; user 2026-11-24): alt-fire sends
-        // the game's own flat throw, a fire press on the pickup controller
-        // (fixed strength, along the usercmd angles, which follow the grab
-        // hand while carrying). One short pulse per press, added to the final
-        // usercmd in Hooks::dCreateMove (past the empty-hands fire strip and
-        // the gun filters); never IN_ATTACK2 there, that drops the prop.
-        // The grab controller ticking = a prop is carried, whatever FL_ONTRAIN says: real
-        // train controls carry nothing, and Blue Shift sets that bit away from trains.
+        // Alt-fire with a prop in the hand throws it straight ahead, as the game's own throw (user 2026-11-24).
         // With the weapon out, alt-fire is the weapon's.
-        const bool carrying = m_GrabLatched && GrabControllerRecentlyActive() && !m_OnGun && !GunInHand();
+        const bool carrying = HeavyProps::CarriedNow().index && !m_OnGun && !GunInHand();
         static bool s_carryAltWas = false;
         const bool carryAlt = !menuOwnsButtons && carrying && PressedDigitalAction(m_ActionSecondaryAttack);
         if (carryAlt && !s_carryAltWas)
         {
-            m_CarryThrowUntilMs.store(GetTickCount64() + kCarryThrowPulseMs, std::memory_order_release);
-            static int s_carryThrowLogs;
-            if (s_carryThrowLogs++ < 30)
-                Game::logMsg("Carry throw: alt-fire while carrying (%s hand) -> fire pulse %u ms",
-                    m_GrabHandLeft ? "left" : "right", static_cast<unsigned>(kCarryThrowPulseMs));
+            ThrowHeldAhead();
         }
         // Held on after the throw: no alt-fire for the gun until released.
         s_carryAltWas = carryAlt || (s_carryAltWas && PressedDigitalAction(m_ActionSecondaryAttack));
@@ -8422,8 +8413,12 @@ void VR::ProcessInput()
         }
         {
             bool leftFree = leftUse, rightFree = rightUse;
-            UpdateSecondProp(leftFree, rightFree);
-            if (!UpdateHeavyProps(leftFree, rightFree))
+            UpdateHeldProps(leftFree, rightFree);
+            const bool lifting = UpdateHeavyProps(leftFree, rightFree);
+            // A hand that holds something: its press is that, not the game's Use.
+            leftFree = leftFree && !HeavyProps::HeldIn(0).index;
+            rightFree = rightFree && !HeavyProps::HeldIn(1).index;
+            if (!lifting)
                 UpdateUseGrab(buttons, leftFree, rightFree);
         }
         if (!menuOwnsButtons && PressedDigitalAction(m_ActionReload))
@@ -12275,7 +12270,7 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
             if (!pressed[s])
                 s_pickLock[s] = false;
             else if (!s_was[s] && !(m_GrabLatched && m_UseWasHeld && m_GrabHandLeft == (s == 0))   // that hand has a prop already (vr_heavy_props.cpp)
-                && m_SecondPassOn != s && PickupOnUsePress(s == 0))
+                && PickupOnUsePress(s == 0))
                 s_pickLock[s] = true;
             s_was[s] = pressed[s];
         }
@@ -12292,37 +12287,14 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
     // Use until it is let go, so it cannot latch a new Use mid-press.
     {
         static bool s_freeLock[2];   // [0] left, [1] right
-        // A hand that handed its carried prop to the other one: out of Use
-        // until it lets go (its release must not drop the prop).
-        static bool s_gaveLock[2];
         if (!leftUse)
-            s_freeLock[0] = s_gaveLock[0] = false;
+            s_freeLock[0] = false;
         if (!rightUse)
-            s_freeLock[1] = s_gaveLock[1] = false;
-        if (s_gaveLock[0])
-            leftUse = false;
-        if (s_gaveLock[1])
-            rightUse = false;
+            s_freeLock[1] = false;
         if (m_GrabLatched && m_UseWasHeld && (m_GrabHandLeft ? rightUse : leftUse))
             s_freeLock[m_GrabHandLeft ? 1 : 0] = true;
-        bool freeLeft = s_freeLock[0] && leftUse, freeRight = s_freeLock[1] && rightUse;
+        const bool freeLeft = s_freeLock[0] && leftUse, freeRight = s_freeLock[1] && rightUse;
         const bool wasFree = m_FreeUseHeld.load(std::memory_order_relaxed);
-        // Hand-over (user 2026-12-14): the free hand's press at the carried
-        // prop takes it; the giving hand is out of Use until let go.
-        if ((freeLeft || freeRight) && !wasFree && m_GrabLatched && PhysicalCarryHandNear(freeLeft))
-        {
-            const bool newLeft = freeLeft;
-            PhysicalCarryHandOver(newLeft);
-            s_gaveLock[newLeft ? 1 : 0] = true;
-            s_freeLock[newLeft ? 0 : 1] = false;
-            if (newLeft)
-                rightUse = false;
-            else
-                leftUse = false;
-            m_GrabHandLeft = newLeft;
-            m_LastGrabHandLeft = newLeft;
-            freeLeft = freeRight = false;
-        }
         if ((freeLeft || freeRight) && !wasFree)
         {
             m_FreeUseLeft.store(freeLeft, std::memory_order_relaxed);
@@ -12440,9 +12412,7 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
         // second click whose press already dropped the prop must not pulse
         // (the pulse picked it up again), and a click released before the
         // controller started still has to drop it.
-        // Physical carry: the server says a prop is in this hand, so the
-        // drop pulse starts on the next call (a throw lets go at once).
-        m_GrabHoldingPhysics = PhysicalCarryNoteGripOpen();
+        m_GrabHoldingPhysics = false;
     }
     m_UseWasHeld = false;
 
@@ -12489,14 +12459,6 @@ void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
         if (heldProp || GrabControllerActiveAfter(m_UseDropPulseEndTick + kGrabLagMs))
         {
             Game::logMsg("Use drop pulse missed, retry %d", m_UseDropRetries + 1);
-            // The press does not get through here: the server is asked directly.
-            if (m_UseDropRetries < 3 && AskServerDrop())
-            {
-                ++m_UseDropRetries;
-                m_UseDropPulseEndTick = GetTickCount64();
-                m_UseDropSettleUntilMs = now + 220.0;
-                return;
-            }
             startDropPulse();
             if (m_UseDropPulseUntilMs <= 0.0)
                 m_UseDropSettleUntilMs = 0.0;
@@ -16417,10 +16379,11 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
                     aimLeftHand ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT].displayTime;
             RecordThrowPose(throwHand.pos, poseNs);
         }
-        // The second prop's hand (vr_second_prop.cpp).
-        if (const int second = SecondPropHand(); second >= 0 && (second == 0 ? physLeft : physRight).valid)
-            NoteSecondPropHand((second == 0 ? physLeft : physRight).pos, m_OpenXrHelperBridgeActive
-                ? m_OpenXrLastInputState.controllerPoses[second == 0 ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT].displayTime : 0);
+        // For what a hand lets go of (vr_second_prop.cpp).
+        for (int h = 0; h < 2; ++h)
+            if ((h == 0 ? physLeft : physRight).valid)
+                NoteHandPose(h, (h == 0 ? physLeft : physRight).pos, m_OpenXrHelperBridgeActive
+                    ? m_OpenXrLastInputState.controllerPoses[h == 0 ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT].displayTime : 0);
     }
     for (int h = 0; h < 2; ++h)
     {

@@ -12,7 +12,10 @@
 //  - Weapon_CanSwitchTo 0x47DD60 refuses with a prop held (vtable +0x7F0 = GetPlayerHeldEntity 0x471710: m_hUseEntity).
 // So: no active weapon while Init and Shutdown look for one, EF_NODRAW only for PostThink's look at it, no use entity for
 // the weapon's own turn and for the switch's question. Nothing of it is there outside these calls, so the client and a save never see it. The fire
-// buttons go to the weapon only; alt-fire with empty hands (VR::CarryThrowActive) is a fire press just for the prop.
+// buttons go to the weapon only.
+//
+// Since 2026-12-27 the mod holds what the hands take, so Init hands the prop over (VR::CarryFromGame) and none of the rest
+// happens. The rest is for a prop the mod could not take: the game carries that one, with the weapon out.
 //
 // No addresses in offsets.h: that needs the newest beta's DLLs too (gen_offset_checks.py). The functions are found by RTTI
 // class name + slot and by the calls in them, and each must have the traced code, which also holds every offset used here.
@@ -56,7 +59,6 @@ namespace
         char* weapon = nullptr;      // EF_NODRAW lent to it
         char* player = nullptr;
         int fire = 0;                // the fire buttons kept from the prop
-        bool thrown = false;         // a fire press lent for the throw: not for the weapon, though the prop is gone by then
         void GiveBack()
         {
             BMVR_TRY
@@ -117,6 +119,13 @@ namespace
 
     void __fastcall dInit(void* self, void*, void* player, void* prop)
     {
+        // The mod holds what the hands take (vr_carry.cpp). The game's own ends as its Init does when it may not go on: no
+        // player and no prop in it yet, so it only removes itself.
+        if (g_On && Hooks::m_VR && Hooks::m_VR->CarryFromGame(prop))
+        {
+            hkShutdown.fOriginal(self, 0);
+            return;
+        }
         const bool out = WeaponOut(player) != nullptr;
         const uint32_t weapon = out ? Dword(player, kActiveWeapon) : 0, hud = out ? Dword(player, kHideHud) : 0;
         if (out)
@@ -146,13 +155,6 @@ namespace
             Dword(player, kActiveWeapon) = weapon;
     }
 
-    void EndThrow(void* player)
-    {
-        if (g_Tick.thrown)
-            Dword(player, kButtons) &= ~static_cast<uint32_t>(IN_ATTACK);
-        g_Tick.thrown = false;
-    }
-
     void __fastcall dPostThink(void* player, void*)
     {
         if (Carries(player))
@@ -165,18 +167,13 @@ namespace
                 g_Tick.fire = static_cast<int>(Dword(player, kButtons)) & kAttacks;
                 Dword(player, kButtons) &= ~static_cast<uint32_t>(kAttacks);
             }
-            g_Tick.thrown = Hooks::m_VR && Hooks::m_VR->CarryThrowActive();
-            if (g_Tick.thrown)
-                Dword(player, kButtons) |= IN_ATTACK;
         }
         hkPostThink.fOriginal(player);
         g_Tick.GiveBack();   // died: no ItemPostFrame
-        EndThrow(player);
     }
 
     void __fastcall dItemPostFrame(void* player, void*)
     {
-        EndThrow(player);
         if (!g_Tick.weapon || g_Tick.player != player)
         {
             hkItemPostFrame.fOriginal(player);
